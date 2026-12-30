@@ -138,19 +138,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "an update within the function of an update is overwritten",
-      fn() {
-        c := Cell.new(1)
-        got := c.update(fn(n) {
-          c.set(50)
-          n + 1
-        })
-        try assert.equal(got, 2)
-        try assert.equal(c.get(), 2)
-        .Ok
-      },
-    )
-    .test(
       "two references share same cell",
       fn() {
         c := Cell.new(0)

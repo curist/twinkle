@@ -90,6 +90,7 @@ fn known(module: String) Vector<String> {
       "channel_recv_is_value",
       "channel_recv_value",
       "channel_send",
+      "is_same_host_object",
       "suspend_await",
       "suspend_try_await",
       "suspend_yield",

@@ -775,6 +775,7 @@ static tw_ref host_task_channel_recv(tw_ref channel) { return tw_channel_receive
 static int32_t host_task_channel_recv_is_value(tw_ref r) { return tw_is_value(r); }
 static tw_ref host_task_channel_recv_value(tw_ref r) { return r; }
 static void host_task_channel_close(tw_ref channel) { tw_channel_close(channel); }
+static int32_t host_task_is_same_host_object(tw_ref a, tw_ref b) { return a == b; }
 
 // ── Math ──────────────────────────────────────────────────────────────────────────────────
 

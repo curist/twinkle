@@ -454,7 +454,7 @@ pub fn collect_and_check(w: World) Result<World, String> {
   }
 
   alive := w.alive(known)
-  try w.check_tables(alive, without, used)
+  try w.check_tables(p, alive, without, used)
   try w.check_contents(alive)
   given_back := w.given_back
   w = try w.check_memory(without)
@@ -487,17 +487,29 @@ fn lines_in_block() Int {
   heap.block_size() / heap.line_size()
 }
 
-fn check_tables(w: World, alive: Dict<Address, Bool>, without: Dict<Address, Bool>, used: Int) Result<
-  Void,
-  String,
-> {
+fn check_tables(
+  w: World,
+  p: Places,
+  alive: Dict<Address, Bool>,
+  without: Dict<Address, Bool>,
+  used: Int,
+) Result<Void, String> {
   h := w.heap
   start := heap.start(h)
   starts := bits.origin(h, heap.starts(h))
-  used_lines: Dict<Int, Bool> = Dict.new()
+
+  // For each block with small objects which of its lines they use, and how many. The objects come in order, so
+  // `of_block` and `count` are those of the latest `block`.
+  used_lines: Dict<Int, Vector<Bool>> = Dict.new()
   in_block: Dict<Int, Int> = Dict.new()
+  block := -1
+  of_block: Vector<Bool> = []
+  count := 0
   large: Dict<Int, Int> = Dict.new()
-  for at, _ in alive {
+  for at in p.starts {
+    if !alive.has(at) {
+      continue
+    }
     if !bits.has(starts, at) {
       return .Err("the object at ${at} is alive, but not marked")
     }
@@ -509,13 +521,33 @@ fn check_tables(w: World, alive: Dict<Address, Bool>, without: Dict<Address, Boo
       }
       continue
     }
-    for line in (at - start) / heap.line_size()..(at + size - 1 - start) / heap.line_size() + 1 {
-      if !used_lines.has(line) {
-        used_lines[line] = true
-        block := line / lines_in_block()
-        in_block[block] = in_block[block].unwrap_or(0) + 1
+
+    // An object that is not large is in one block.
+    if (at - start) / heap.block_size() != block {
+      if count > 0 {
+        used_lines[block] = of_block
+        in_block[block] = count
+      }
+      block = (at - start) / heap.block_size()
+      of_block = Vector.make(lines_in_block(), false)
+      count = 0
+    }
+    from := at - start - block * heap.block_size()
+    for line in from / heap.line_size()..(from + size - 1) / heap.line_size() + 1 {
+      if !of_block[line] {
+        of_block[line] = true
+        count = .inc()
       }
     }
+  }
+  if count > 0 {
+    used_lines[block] = of_block
+    in_block[block] = count
+  }
+
+  all_used := 0
+  for _, count in in_block {
+    all_used = all_used + count
   }
 
   marked := 0
@@ -539,25 +571,29 @@ fn check_tables(w: World, alive: Dict<Address, Bool>, without: Dict<Address, Boo
         lines_in_block() - in_block[block].unwrap_or(0)
       },
     }
-    if !in_block.has(block) {
+    at := start + block * heap.block_size()
+    case used_lines[block] {
       // Most blocks of a large heap. This is quicker than to ask for each line.
-      if lines.used_in_block(h, start + block * heap.block_size()) != 0 {
+      .None => if lines.used_in_block(h, at) != 0 {
         return .Err("lines of block ${block} are used, but no small object is there")
-      }
-    } else {
-      for line in block * lines_in_block()..(block + 1) * lines_in_block() {
-        is_used := lines.is_used(h, start + heap.line_size() * line)
-        if is_used != used_lines.has(line) {
-          return .Err("line ${line}: used should be ${used_lines.has(line)}, but is ${is_used}")
+      },
+      .Some(of_block) => {
+        for should_be, line in of_block {
+          is_used := lines.is_used(h, at + heap.line_size() * line)
+          if is_used != should_be {
+            return .Err(
+              "line ${line} of block ${block}: used should be ${should_be}, but is ${is_used}",
+            )
+          }
         }
-      }
+      },
     }
     found := raw.load32(heap.blocks(h) + 4 * block)
     if found != expected {
       return .Err("the entry of block ${block} should be ${expected}, but is ${found}")
     }
   }
-  assert.equal(used, heap.line_size() * used_lines.len() + heap.block_size() * large.len())
+  assert.equal(used, heap.line_size() * all_used + heap.block_size() * large.len())
 }
 
 fn check_contents(w: World, alive: Dict<Address, Bool>) Result<Void, String> {
@@ -569,10 +605,12 @@ fn check_contents(w: World, alive: Dict<Address, Bool>) Result<Void, String> {
       wrong = wrong or raw.load64(at + offsets[k]) != reference
     }
     if offsets.is_empty() {
-      // Without `written_words`, since this happens far more often than anything else.
+      // Without `written_words` and `filler`, since this happens far more often than anything else.
       words := o.room() / 8
+      start := heap.start(w.heap)
       for word in 1..words.min(40000) {
-        wrong = wrong or raw.load64(at + 8 * word) != filler(w.heap, at, word)
+        place := at + 8 * word
+        wrong = wrong or raw.load64(place) != start + (place * 31 & 0xFFFF8)
       }
       if words > 40000 {
         wrong = wrong or raw.load64(at + 8 * (words - 1)) != filler(w.heap, at, words - 1)

@@ -275,8 +275,7 @@ pub fn suite() runner.Suite {
         t := Task.spawn(fn() Int {
           c.set(1)
           Task.yield()
-          c.set(c.get() + 10)
-          c.get()
+          c.update(fn(n) { n + 10 })
         })
         try assert.equal(t.await(), 11)
         .Ok
@@ -531,7 +530,9 @@ pub fn suite() runner.Suite {
           )
           sum := 0
           for x, i in steps.map(fn(x) { x * 10 }).filter(fn(x) { x != 10 }) {
-            log.set(log.get().concat("${name}${x} "))
+            _ := log.update(fn(s) {
+              s.concat("${name}${x} ")
+            })
             sum = sum + x + i
           }
           sum
@@ -557,7 +558,7 @@ pub fn suite() runner.Suite {
         )
         count := fn(it: Iterator<Int>) {
           for x in it {
-            seen.set(seen.get() + 1)
+            _ := seen.update(fn(n) { n + 1 })
           }
         }
         try assert.err_contains(Task.spawn(fn() { count(failing) }).try_await(), "no step 2")

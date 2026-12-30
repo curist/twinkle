@@ -5,7 +5,7 @@ failed: Cell<Int> = Cell.new(0)
 fn check(what: String, got: String, want: String) Void {
   if got != want {
     println("${what}: ${got}, want ${want}")
-    failed.set(failed.get() + 1)
+    _ := failed.update(fn(n) { n + 1 })
   }
 }
 

@@ -38,6 +38,8 @@ TOGETHER = {
     'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
     'tasks': ([f'{HERE}/task_check.py'], {}),
     'turns': ([f'{HERE}/turn_check.py'], {}),
+    'shared': ([f'{HERE}/shared_check.py'], {}),
+    'language_server': ([f'{HERE}/lsp_check.py'], {}),
     'forms': ([f'{HERE}/forms_check.py'], {}),
     'shared_heap': ([f'{HERE}/shared_heap_check.py'], {}),
     'connection': ([f'{HERE}/connection_check.py'], {}),

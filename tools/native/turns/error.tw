@@ -1,0 +1,9 @@
+// An error in a function of a task.
+fn element(of: Vector<Int>, at: Int) Int {
+  of[at]
+}
+
+t := Task.spawn(fn() {
+  element([1], 4)
+})
+println("${t.await()}")

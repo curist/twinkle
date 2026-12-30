@@ -59,6 +59,7 @@ static void give_turn(struct task *t) {
   if (t->state == NOT_STARTED) {
     t->stack = tw_get_stack();
     t->stack->task = t;
+    t->stack->cells_in_update = 0; // a task that failed left its own
     t->place = tw_new_place((char *)t->stack, start_task);
   }
   t->state = READY;

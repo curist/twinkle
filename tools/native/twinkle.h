@@ -254,6 +254,8 @@ struct tw_state {
   uint32_t random_left;
   // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw.
   int32_t was_replace, dict_order_index, dict_removed_index;
+  // The cells that the task is updating, see boot/compiler/codegen/emit/cell_update.tw. The collector finds them on the stack.
+  tw_ref cells_in_update;
   // Between the two calls that read a file into the linear memory.
   char *open_file;
   size_t open_size;

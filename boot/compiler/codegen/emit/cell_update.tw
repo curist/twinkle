@@ -1,0 +1,278 @@
+//! `Cell.update` in a program with tasks: no change of another task is lost.
+//!
+//! The function that computes the new value may wait, and in a native program its turn can end anywhere. So the cell is
+//! looked at again when the function has returned. If somebody else changed it meanwhile, the function is called again,
+//! with the new value.
+//!
+//! An old value cannot come back as another object, because the one that waits still holds it. A cell that got the
+//! same value again counts as unchanged, which is right: the result is then the one for that value.
+//!
+//! **A function that changes the cell itself** would be called again for ever. So each task knows the cells that it is
+//! updating, and `set` and `update` of one of them is an error. They are a list, and it is empty nearly always, so `set`
+//! mostly looks at one variable. The variable belongs to the task: in C it is in the state of its stack, and on Wasm the
+//! scheduler of the host changes it at each switch, with `__task_updates`.
+//!
+//! In a program without tasks nobody else can come in between, and none of this is there.
+
+use compiler.codegen.runtime.string_layout.{string_of_text}
+use compiler.codegen.runtime.task_abi as task_abi
+use compiler.codegen.type_order.{type_def_name}
+use compiler.codegen.wasm_ir.{ExportDef, FuncDef, GlobalDef, Instr, TypeDef, ValType}
+use compiler.mono_type.{MonoType}
+
+/// What a cell holds, as far as `update` has to know. Wasm cannot compare the objects of the host.
+type Content = { Int64, Float64, Int32, Object, HostObject }
+
+contents: Vector<Content> = [.Int64, .Float64, .Int32, .Object, .HostObject]
+
+fn struct_of(c: Content) String {
+  case c {
+    .Int64 => "$Cell_i64",
+    .Float64 => "$Cell_f64",
+    .Int32 => "$Cell_i32",
+    .Object => "$Cell_anyref",
+    .HostObject => "$Cell_anyref",
+  }
+}
+
+fn function_of(c: Content) String {
+  case c {
+    .Int64 => "cell_update_i64",
+    .Float64 => "cell_update_f64",
+    .Int32 => "cell_update_i32",
+    .Object => "cell_update_object",
+    .HostObject => "cell_update_host_object",
+  }
+}
+
+fn type_of(c: Content) ValType {
+  case c {
+    .Int64 => .I64,
+    .Float64 => .F64,
+    .Int32 => .I32,
+    .Object => .Anyref,
+    .HostObject => .Anyref,
+  }
+}
+
+/// The function for a cell with the struct `sym` that holds an `inner`. It takes the cell and the closure, and gives
+/// the value that it stored, in the form that it has in the cell.
+pub fn update_function(sym: String, inner: MonoType) String {
+  content: Content = case inner {
+    .ExternRef(_) => .HostObject,
+    _ => case contents.find(fn(c) { c.struct_of() == sym }) {
+      .Some(c) => c,
+      .None => error("no function to update a ${sym}"),
+    },
+  }
+  content.function_of()
+}
+
+// ── The cells that a task is updating ──────────────────────────────────
+
+/// The global with the innermost of them, or null.
+pub cells_in_update := "cells_in_update"
+
+in_update := "$CellInUpdate"
+
+in_update_REF: ValType = .Ref(true, .Named(in_update))
+
+object: ValType = .Ref(true, .Eq)
+
+must_not_be_in_update := "cell_must_not_be_in_update"
+
+task_updates := "__task_updates"
+
+/// What a program with tasks that updates cells has besides: types, globals, functions and exports.
+pub fn types() Vector<TypeDef> {
+  [
+    .Struct(
+      in_update,
+      [
+        .{ name: .Some("cell"), mutable: false, ty: object },
+        .{ name: .Some("outer"), mutable: false, ty: in_update_REF },
+      ],
+      .None,
+      true,
+    ),
+  ]
+}
+
+pub fn globals() Vector<GlobalDef> {
+  [
+    .{
+      name: cells_in_update,
+      mutable: true,
+      ty: in_update_REF,
+      init: [.RefNull(.Named(in_update))],
+    },
+  ]
+}
+
+pub fn exports() Vector<ExportDef> {
+  [.{ wasm_name: task_updates, func_sym: task_updates }]
+}
+
+/// `known` are the types of the program. The linker leaves out those functions that nobody calls.
+pub fn functions(known: Vector<TypeDef>) Vector<FuncDef> {
+  names: Dict<String, Bool> = Dict.new()
+  for t in known {
+    names[type_def_name(t)] = true
+  }
+  updates := collect c in contents {
+    if !names.has(c.struct_of()) {
+      continue
+    }
+    c.update_of()
+  }
+  updates.append(refusal()).append(switch())
+}
+
+/// Before the cell that `cell` puts on the stack is changed.
+pub fn refuse_if_in_update(cell: Vector<Instr>) Vector<Instr> {
+  [
+    .GlobalGet(cells_in_update),
+    .RefIsNull,
+    .I32Eqz,
+    .Unlikely,
+    .If(.None, cell.append(.Call(must_not_be_in_update)), []),
+  ]
+}
+
+fn refusal() FuncDef {
+  (cell, at) := (0, 1)
+  message := string_of_text("Cell.update: the function changes the cell that it is called for")
+  .{
+    name: must_not_be_in_update,
+    params: [object],
+    results: [],
+    locals: [in_update_REF],
+    body: [
+      .GlobalGet(cells_in_update),
+      .LocalSet(at),
+      .Loop(
+        "outer",
+        .None,
+        [
+          .LocalGet(at),
+          .RefIsNull,
+          .If(.None, [.Return], []),
+          .LocalGet(at),
+          .StructGet(in_update, 0),
+          .LocalGet(cell),
+          .RefEq,
+          .If(.None, message.append(.Call("rt_core__trap")).append(.Unreachable), []),
+          .LocalGet(at),
+          .StructGet(in_update, 1),
+          .LocalSet(at),
+          .Br("outer"),
+        ],
+      ),
+      .Unreachable,
+    ],
+  }
+}
+
+// Puts the cells of one task in the place of those of another.
+fn switch() FuncDef {
+  .{
+    name: task_updates,
+    params: [.Anyref],
+    results: [.Anyref],
+    locals: [],
+    body: [
+      .GlobalGet(cells_in_update),
+      .LocalGet(0),
+      .RefCast(true, .Named(in_update)),
+      .GlobalSet(cells_in_update),
+    ],
+  }
+}
+
+// ── The update ─────────────────────────────────────────────────────────
+closure := "rt_types__Closure"
+
+fn update_of(c: Content) FuncDef {
+  (cell, function) := (0, 1)
+  (old, new, here) := (2, 3, 4)
+  read := [Instr.LocalGet(cell), .StructGet(c.struct_of(), 0)]
+  called := [Instr.LocalGet(function), .StructGet(closure, 1), .LocalGet(old)]
+    .concat(c.to_object())
+    .concat([
+      .ArrayNewFixed("rt_types__Array", 1),
+      .LocalGet(function),
+      .StructGet(closure, 0),
+      .CallRef("rt_types__ClosureFunc"),
+    ])
+    .concat(c.from_object())
+
+  // `here` is read again behind the call. So it stays on the stack of the task until then, where the collector of a native
+  // program sees it.
+  store: Vector<Instr> = [
+    .LocalGet(cell),
+    .LocalGet(new),
+    .StructSet(c.struct_of(), 0),
+    .LocalGet(here),
+    .StructGet(in_update, 1),
+    .GlobalSet(cells_in_update),
+    .LocalGet(new),
+    .Return,
+  ]
+  round := read
+    .append(.LocalSet(old))
+    .concat(called)
+    .append(.LocalSet(new))
+    .concat(read)
+    .concat(c.is_same(old))
+    .append(.If(.None, store, []))
+    .append(.Br("again"))
+  .{
+    name: c.function_of(),
+    params: [.Ref(true, .Named(c.struct_of())), .Ref(true, .Named(closure))],
+    results: [c.type_of()],
+    locals: [c.type_of(), c.type_of(), in_update_REF],
+    body: refuse_if_in_update([.LocalGet(cell)]).concat([
+      .LocalGet(cell),
+      .GlobalGet(cells_in_update),
+      .StructNew(in_update),
+      .LocalTee(here),
+      .GlobalSet(cells_in_update),
+      .Loop("again", .None, round),
+      .Unreachable,
+    ]),
+  }
+}
+
+fn to_object(c: Content) Vector<Instr> {
+  case c {
+    .Int64 => [.StructNew("rt_types__BoxedInt")],
+    .Float64 => [.StructNew("rt_types__BoxedFloat")],
+    .Int32 => [.RefI31],
+    .Object => [],
+    .HostObject => [],
+  }
+}
+
+fn from_object(c: Content) Vector<Instr> {
+  case c {
+    .Int64 => [.RefCast(false, .Named("rt_types__BoxedInt")), .StructGet("rt_types__BoxedInt", 0)],
+    .Float64 => [
+      .RefCast(false, .Named("rt_types__BoxedFloat")),
+      .StructGet("rt_types__BoxedFloat", 0),
+    ],
+    .Int32 => [.RefCast(false, .I31), .I31GetS],
+    .Object => [],
+    .HostObject => [],
+  }
+}
+
+// Whether the value on the stack is that of the local `other`, for a number by its bits.
+fn is_same(c: Content, other: Int) Vector<Instr> {
+  case c {
+    .Int64 => [.LocalGet(other), .I64Eq],
+    .Float64 => [.I64ReinterpretF64, .LocalGet(other), .I64ReinterpretF64, .I64Eq],
+    .Int32 => [.LocalGet(other), .I32Eq],
+    .Object => [.RefCast(true, .Eq), .LocalGet(other), .RefCast(true, .Eq), .RefEq],
+    .HostObject => [.LocalGet(other), .Call(task_abi.sym_is_same_host_object)],
+  }
+}

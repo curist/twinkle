@@ -462,7 +462,7 @@ fn program_lines(ctx: Context, linked: LinkedModule, uses: Uses) Vector<String> 
   uses.data = Dict.new()
   uses.types = Dict.new()
 
-  roots := collect g in linked.globals {
+  roots := collect g in variables(linked) {
     if ctx.types.letter(g.ty) != "r" {
       continue
     }

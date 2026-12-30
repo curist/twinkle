@@ -1,6 +1,6 @@
 # Tasks on several cores
 
-**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects), the state at the end of the stack, [the two forms of a shared value](#changing-the-form-of-a-shared-value) and the [checks](#checks) are built, the rest is not. The steps are in [the plan](../plans/parallel-tasks.md). It continues
+**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects), the state at the end of the stack, [the two forms of a shared value](#changing-the-form-of-a-shared-value), the [checks](#checks) and [`update`](#cells) are built, the rest is not. The steps are in [the plan](../plans/parallel-tasks.md). It continues
 "Several threads" in [native-backend.md](native-backend.md#several-threads), where the goal was decided: native programs run tasks truly
 at the same time, as Go does. Wasm keeps one core, and the language promises neither.
 
@@ -165,8 +165,14 @@ them out of loops. What must hold everywhere: each value that a field ever has i
 - **A cell in a cell** needs nothing more: both are atomic, each for itself. Freezing ends at a cell, as what it holds was frozen when it was stored. There is no step over both, so a reader can
   see the new inner value with the old outer one.
 - **A buffer in a cell:** the cell protects which buffer it is, not what is in it. A task that got the buffer keeps it when the cell gets another one, and if that one is freed, it uses memory that may belong to somebody else.
-- If the function for `update` changes the same cell, native never ends, as in Clojure. Today, on both backends, the inner change is silently lost. The same holds if that function
-  waits: today updates of other tasks are lost (tried: 1 instead of 11), native will then run it again.
+- **`update` is built**, on both backends (`emit/cell_update.tw`), in programs with tasks. It compares after the call, and calls the function again if somebody else changed the cell. Before, updates of
+  other tasks were lost if the function waited (tried: 1 instead of 11). Wasm cannot compare the objects of the host, so a host function does that.
+- **A function for `update` that changes the same cell is an error** in programs with tasks. It would be called again for ever. Each task has a list of the cells that it is updating, innermost first. `set` and
+  `update` look at whether it is empty, which it nearly always is, and only else go through it. So the answer does not depend on how often something was tried, and a change by another task is
+  no error. The start of the list belongs to the task: in C it is in its state, on Wasm it is a global that the scheduler changes at a switch. A mark in the cell would be no simpler: it would have to name the task, and
+  several tasks can update one cell at the same time.
+- Two things nobody can notice: a function that waits for another task that changes the same cell is called for ever, and a function that sends or prints does so each time.
+- In a program without tasks nothing has changed: there the inner change is lost in silence. See the question under "Decisions".
 - Many threads that count in one cell get in each other's way. That is so with every method, and faster than a mutex only with few threads.
 
 ## 4. Collector
@@ -348,19 +354,18 @@ Text for section 15 of the specification, in place of its first paragraph and of
 Text for section 13.6, in place of the sentence about `update`:
 
 > A cell can be shared between tasks. `get` and `set` read and write the whole value. `update(f)` replaces the value by `f(value)` in one step: if another task changed the cell meanwhile, `f` is called
-> again with the new value. **So `f` can run more than once**, and should only calculate: no output, no waiting, no change to another cell or a buffer, which would happen again each time, and no change to the same cell, with which it may never end. `update` returns the value
+> again with the new value. **So `f` can run more than once**, and should only calculate: no output, no waiting, no change to another cell or a buffer, which would happen again each time. It is an error if `f` changes the same cell. `update` returns the value
 > that it stored. A `get` followed by a `set` is two steps, and a change between them is lost. There is no step over two cells. What has to change together goes into one record in one cell.
 
 `Buffer` in API.md: "Two tasks that use the same buffer at the same time have to agree on who writes where. Nothing protects its content. Making and freeing buffers is safe."
 
-**Wasm:** nothing has to change. Two places could follow the text more closely: `update` whose function waits, and one that changes its own cell. See the decisions.
+**Wasm** follows the text as well, since step 5.
 
 ## 7. Code of ours that relies on running undisturbed
 
 | Where | What |
 | --- | --- |
-| `boot/commands/lsp.tw` | **The only real case.** Two loops and tasks that wait share the cells `shared`, `gen` and `progress`. `begin_progress` and `schedule_diagnostics` count with `get` and `set`. `process_message` and `run_diagnostics_job` read the state, work on it for long, and set it. So does `take_over_checks`. With two cores, edits get lost. Best: one task owns the state, the other sends its result to it |
-| The same, `write_message` | Header and text have to be written in one piece |
+| `boot/commands/lsp.tw` | **The only real case, done.** Two loops and tasks that wait shared the state in cells, read it, worked on it for long, and set it, so edits could get lost. Now one task owns the state and all that the server writes. The reader, the timers and the worker that checks send it events over one channel. `tools/native/lsp_check.py` types quickly at a server whose turns end anywhere |
 | `boot/commands/lint.tw`, `lib/source/registry.tw`, `compiler/cursor.tw`, `base_env.tw`, `backend/context.tw`, `runtime_ownership.tw`, `opt/{inline,module_vars,defer_elim,value_at_end}` | Counters and caches in cells, one for each run and with one task. Fine until the compiler itself runs its passes in parallel |
 | `runtime/str.tw`, the comment about room behind a string | Says itself that it relies on one thread |
 | Module-level cells in `boot`, cells in the standard library | None found |
@@ -456,8 +461,12 @@ Made by the author on December 30, 2026:
 
 Follow from these, and are done as recommended above:
 
+- A function for `update` that changes the same cell is an error in programs with tasks (December 31).
 - Of the failures whose task is gone, only the one that was started first is kept.
 - The language server is made right in step 5, before there is a second thread. It is our own program that would break.
+
+**Open:** shall that also be an error in a program without tasks? There the change is lost in silence today. Proposal: yes. It is the same mistake, and a program should not behave in another way because a
+task was added somewhere. It costs one load and one jump for each `set`, only in programs that call `update` at all, and it changes what such Wasm programs do.
 
 ## What was read
 

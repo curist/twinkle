@@ -47,7 +47,6 @@ Built. How it works is in [the design](../design/parallel-tasks.md#changing-the-
 - A program without tasks has the same C as before.
 - `tools/native/turn_check.py` runs every kind of loop and circle, `tools/task_checks_mistakes.py` puts mistakes into the pass, `tools/native/turn_bench.py` counts the instructions.
 - The specification still says that control switches only at task points, and so does API.md. Both change with step 7, see the decisions.
-- Until step 5, code that relies on running undisturbed can go wrong natively, as another task can come in the middle of it now. That is `twk lsp` in a native `twk`, and `Cell.update` with a function that runs for long.
 
 Not done, each only if a real program needs it:
 
@@ -57,7 +56,11 @@ Not done, each only if a real program needs it:
 
 ## Step 5: what is shared
 
-- `Cell`: atomic, `update` with compare and swap. Since step 4 a turn can end inside of its function, so it already needs this with one thread. On Wasm `update` compares after the call and tries again. Room behind strings and vectors: compare and swap. Then `second_forms.tw` can add new keys and append strings. Lazily made values: release.
+`tools/native/shared_check.py` runs suites whose tests hold in every order (`boot/tests/in_any_order.tw`) with many seeds, and puts mistakes into the C.
+
+- `Cell.update`: **built**, see [the design](../design/parallel-tasks.md#cells). It compares and stores without a check in between, which is enough for one thread.
+- The language server: **built**. One task owns its state, see `boot/commands/lsp.tw`.
+- `Cell`: atomic, `update` with compare and swap. Room behind strings and vectors: compare and swap. Then `second_forms.tw` can add new keys and append strings. Lazily made values: release.
 - Module variables: take ownership away when stored, in programs with tasks. A loop at the top level keeps some in locals, where other tasks see an old value. `retire` writes only if needed.
 - `TW_TASK_CHECK`: the walk from the design.
 - `lsp.tw`: one task owns the state. A lint rule for `c.set(… c.get() …)`.

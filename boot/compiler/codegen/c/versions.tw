@@ -5,6 +5,7 @@
 //! clang rejects a program if a version in C has other parameters, and cannot link it if there is
 //! none. That the runtime still has all of them is for `boot/tests/suites/c_backend_suite.tw`.
 
+use compiler.codegen.emit.cell_update.{cells_in_update}
 use compiler.codegen.linker.{linked_symbol}
 use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.runtime.text as text_search
@@ -119,6 +120,9 @@ pub fn place_in_state(sym: String) String? {
     if sym == linked_symbol("rt.dict", name) {
       return .Some("TW_STATE->${name}")
     }
+  }
+  if sym == linked_symbol("user", cells_in_update) {
+    return .Some("TW_STATE->${cells_in_update}")
   }
   .None
 }

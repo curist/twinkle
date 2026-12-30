@@ -40,6 +40,7 @@ use .suites.c_files_suite
 use .suites.call_table_suite
 use .suites.calling_c_suite
 use .suites.case_coverage_suite
+use .suites.cell_update_suite
 use .suites.channel_suite
 use .suites.char_literal_suite
 use .suites.check_command_suite
@@ -271,6 +272,7 @@ suites := [
   values_in_parts_suite.suite(),
   api_option_result_suite.suite(),
   api_cell_suite.suite(),
+  cell_update_suite.suite(),
   api_vector_suite.suite(),
   api_string_suite.suite(),
   string_search_suite.suite(),
