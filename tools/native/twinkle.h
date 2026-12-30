@@ -198,7 +198,7 @@ struct tw_heap {
   char *next;
   uint64_t between; // so that clang does not load `next` and `limit` as a pair, which is slow
   char *limit;
-  uint64_t rest[34];
+  uint64_t rest[38];
 };
 extern struct tw_heap tw_heap;
 // More memory, if the range is full. Not inline: clang must not know that it leaves an object alone
@@ -394,6 +394,8 @@ TW_INLINE int64_t twinkle_raw__count_ones(int64_t n) { return __builtin_popcount
 TW_INLINE void twinkle_raw__fetch(int64_t at) { __builtin_prefetch((const void *)at); }
 // Address space for `n` bytes that are 0. It takes memory only where it is written to.
 int64_t twinkle_raw__reserve(int64_t n);
+// The bytes are 0 again and take no memory until they are written to.
+void twinkle_raw__give_back(int64_t at, int64_t size);
 _Noreturn void twinkle_raw__stop(int64_t reason);
 
 // ── The program ───────────────────────────────────────────────────────────────────────────

@@ -4,6 +4,7 @@ use @std.proc
 
 use tests.collector.high_memory
 use tests.collector.limit
+use tests.collector.little_memory
 use tests.collector.raw_memory
 use tests.collector.room
 use tests.collector.sequences
@@ -21,7 +22,9 @@ pub fn run_test() Result<String, String> {
     // The first seed, how many, and the steps for each.
     "sequences" => sequences.test(number(2), number(3), number(4)),
     "room" => room.test(number(2)),
-    "limit" => limit.test(),
+    // The first seed, how many, and the steps for each.
+    "little_memory" => little_memory.test(number(2), number(3), number(4)),
+    "limit" => limit.test(proc.args()[2]),
     "high_memory" => high_memory.test(number(2)),
     other => .Err("no test ${other}"),
   }

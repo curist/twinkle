@@ -28,6 +28,7 @@ pub fn module() WasmModule {
     zeros_below_fn(),
     fetch_fn(),
     reserve_fn(),
+    give_back_fn(),
     stop_fn(),
   ]
   .{
@@ -226,6 +227,11 @@ fn reserve_fn() FuncDef {
       .LocalGet(1),
     ],
   )
+}
+
+// give_back(at, n): linear memory never gets smaller, so only the bytes change.
+fn give_back_fn() FuncDef {
+  func("give_back", [.I64, .I64], [], [], [.LocalGet(0), .LocalGet(1), .Call("clear")])
 }
 
 // stop(reason): never returns.

@@ -15,6 +15,7 @@ extern twinkle_raw {
   fn zeros_below(number: Int) Int
   fn fetch(at: Int)
   fn reserve(size: Int) Int
+  fn give_back(at: Int, size: Int)
   fn stop(reason: Int) Never
 }
 
@@ -79,6 +80,12 @@ pub fn fetch(at: Int) {
 /// for the parts that they write to, so it can be far larger than what is needed.
 pub fn reserve(size: Int) Address {
   twinkle_raw.reserve(size)
+}
+
+/// Gives the memory of `size` bytes back to the system. The addresses stay reserved, and the bytes are
+/// 0 from now on, as in a new range. A native program gets memory for them again when it writes there.
+pub fn give_back(at: Address, size: Int) {
+  twinkle_raw.give_back(at, size)
 }
 
 /// Ends the program. A message would be an object, so there is only a number.

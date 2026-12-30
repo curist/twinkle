@@ -401,12 +401,43 @@ Code that loses the upper half of an address must not go unnoticed:
 - On macOS with arm64, code, stack and heap lie above 4 GB and nothing can be mapped below. An address that was cut off ends the program at once.
   On other systems the heap can be reserved at a high address.
 
+### Memory and its limit
+
+A program has a limit for the memory of its objects: half of the memory of the machine, or `TW_HEAP_MB`. **Addresses and memory are two things.** The heap reserves many times more addresses than the limit,
+which costs nothing, and the limit counts only blocks that have memory (`boot/collector/memory.tw`).
+
+- A block gets memory when it is used for the first time. When it is empty it keeps it, because the next object can have it, and new memory costs the system time.
+- When new blocks would need more than the limit leaves, empty blocks somewhere else give their memory back. As many as it takes and no more, the last ones in the heap first. A program that
+  stays below its limit never gives anything back.
+- Before that, an object goes to empty blocks that have memory.
+- When there is no memory for another block, an object of up to a block goes into a hole between others that is long enough. Below the limit it gets an empty block, because that is faster.
+
+Why this is needed: objects never move, so a few that stay alive are soon everywhere. When the heap had as many addresses as memory, a third of all blocks could be empty and an array of a few megabytes
+still found no row of them that was long enough.
+
+**How memory goes back.** Fresh memory is mapped over the old one (`mmap` with `MAP_FIXED`). That means the same on macOS and Linux: the bytes are 0, and the memory is gone at once. `madvise` differs in both. Neighbors
+stay one mapping on Linux, so its limit for the number of mappings is not in the way.
+
+**How many addresses.** Sixteen for each byte of the limit. The worst program for a heap that takes the first row that fits needs about as many times its memory as the number of blocks of the largest object has
+bits. A program that was made to be bad needed three times its memory. With 47 bits for addresses this is enough for limits of several terabytes. The tables beside the heap are reserved for all addresses, but have
+memory only up to the last block that was ever used, about a twentieth of what these blocks have. The limit does not count that.
+
+**What was looked at instead:**
+
+- **A range of its own for large objects.** It still needs more addresses than memory and a way to give memory back, since objects of different sizes leave gaps there too. And
+  what a large object leaves behind could not be used for small ones without a detour through the system, also far below the limit.
+- **Giving back all empty blocks after each collection.** The program touches most of them again soon, and pays for that each time.
+- **Holes first for medium objects**, also below the limit. In the compiler this takes more instructions, and the program does not get by with less memory.
+
+**What remains.** A block with one small object that is alive stays in use, and only holes in it can be used. Near its limit the compiler has something alive in nearly every block, while all of that together is about a quarter of the memory. If
+a large object comes then, the program ends with `out of memory`, although much is free between the objects. Only objects that move would change that.
+
 **Libraries.** [Whippet](https://github.com/wingo/whippet) is a collector in C with the same design. It does not build on macOS without porting, so there is no comparison, and it
 is not a quick way out either.
 
 ### Later
 
-- Give memory back to the system. (There is a limit, half of the memory of the machine or `TW_HEAP_MB`, and a message when a program holds more.)
+- Give memory back to other programs. Empty blocks do it only when the program itself needs it elsewhere, see [Memory and its limit](#memory-and-its-limit).
 - Marking on several threads. Possible with a stopped program.
 - Marking in small steps, for programs that need short pauses, such as a user interface. Needs a second kind of
   barrier.
@@ -941,9 +972,12 @@ they were. Where systems would show a difference, the runtime does the work itse
 | Standard output | musl ignores a wish for a larger buffer | We bring the buffer |
 | `sin`, `pow` and others | Last digit | Accepted, see [Host functions](#host-functions) |
 
-**Address space.** A program reserves more than it uses, for the heap, the stack and buffers. Linux allows that by default. If it is told to promise only the
+**Address space.** A program reserves far more than it uses, for the heap, the stack and buffers. For the heap it is about seventeen times its limit, see [Memory and its limit](#memory-and-its-limit). Linux allows that by default. If it is told to promise only the
 memory that it has (`vm.overcommit_memory=2`), or if there is a limit for the address space (`ulimit -v`), the program ends at the start with a message.
-A smaller `TW_HEAP_MB` helps then, as long as there is room for the stack.
+A smaller `TW_HEAP_MB` helps then, as long as there is room for the stack, and the message says so.
+
+**Large pages of memory.** Only whole pages can go back to the system. Pages are smaller than a block of the collector on all systems but some Linux machines with arm64, which have pages of 64 KB. There a block that goes back alone keeps
+its memory, so the program may take somewhat more than its limit.
 
 **A program for Linux is one file** that needs no library of the system, because musl is linked into it. So it runs on every distribution, and in an empty container. A program with
 glibc would need that version or a newer one on the other machine. What speaks for glibc, a fast `malloc`, does not matter here, since objects have a heap
@@ -985,7 +1019,7 @@ programs are for `make fuzz` and the nightly tests, which print the seed of a fa
 
 **On Linux** the same tests run. In CI (`.github/workflows/native.yml`) they do so on machines with each of the two processors. From another system, `tools/native/linux_check.sh` compiles there and
 runs the programs in a container, with `--arch amd64` for the other processor if the container system can emulate it. `NATIVE_TARGET` and `NATIVE_RUN` in `check.py` are
-what it is made of. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers and NaN. The
+what it is made of. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers, memory that goes back to the system, and NaN. The
 address sanitizer needs the clang of the system that the program runs on, so its builds are only for macOS and for Linux machines.
 
 [Wastrel](https://codeberg.org/andywingo/wastrel) compiles Wasm with garbage collection to C as well, and uses Whippet. It needs Linux, and GCC for tail calls, so it is nothing to build on, but

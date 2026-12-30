@@ -1,7 +1,11 @@
 //! What is in each block, as a number of 32 bits:
 //!
-//! - up to 256: the free lines that allocation can take. When it enters a block, this becomes 0
+//! - up to `lines_in_block`: the free lines that allocation can take. When it enters a block, this
+//!   becomes 0
+//! - `without_memory`: the block is empty, and the system has its memory back
 //! - `large + n`: a part of a large object, which starts n blocks before
+//!
+//! The blocks behind the end of the heap have no memory either. Nobody has asked for it yet.
 //!
 //! A large object is at the start of its first block, and nothing else is in its blocks. Their
 //! lines are free all the time.
@@ -13,6 +17,10 @@ use .raw.{Address}
 
 fn lines_in_block() Int {
   heap.block_size() / heap.line_size()
+}
+
+fn without_memory() Int {
+  lines_in_block() + 1
 }
 
 fn large() Int {
@@ -41,11 +49,51 @@ pub fn has_holes(h: Heap, block: Address) Bool {
   free > 0 and free < lines_in_block()
 }
 
-fn is_empty(h: Heap, block: Address) Bool {
+/// Whether the block has memory, and nothing in it is in use.
+pub fn is_empty(h: Heap, block: Address) Bool {
   free_lines(h, block) == lines_in_block()
 }
 
-/// The first empty block from `block` on, or the end of the heap.
+pub fn has_memory(h: Heap, block: Address) Bool {
+  block < heap.end(h) and free_lines(h, block) != without_memory()
+}
+
+/// The system has the memory of this block back.
+pub fn set_without_memory(h: Heap, block: Address) {
+  set_free_lines(h, block, without_memory())
+}
+
+// Whether an object can have the block, once it has memory.
+fn is_free(h: Heap, block: Address) Bool {
+  block >= heap.end(h) or is_empty(h, block) or !has_memory(h, block)
+}
+
+/// The first `count` blocks in a row from `block` on that are free, with or without memory. 0 if
+/// there are not enough addresses.
+pub fn free_row(h: Heap, block: Address, count: Int) Address {
+  start := block
+  for heap.reserved_end(h) - start >= count * heap.block_size() {
+    if block - start == count * heap.block_size() or block >= heap.end(h) {
+      return start
+    }
+    free := is_free(h, block)
+    block = block + heap.block_size()
+    if !free {
+      start = block
+    }
+  }
+  0
+}
+
+/// The first block from `block` on that has no memory. It may be the end of the heap.
+pub fn next_without_memory(h: Heap, block: Address) Address {
+  for has_memory(h, block) {
+    block = block + heap.block_size()
+  }
+  block
+}
+
+/// The first block with memory that is empty from `block` on, or the end of the heap.
 pub fn next_empty(h: Heap, block: Address) Address {
   for block < heap.end(h) and !is_empty(h, block) {
     block = block + heap.block_size()
@@ -53,7 +101,7 @@ pub fn next_empty(h: Heap, block: Address) Address {
   block
 }
 
-/// The first block from `block` on that is not empty, or `most`, or the end of the heap.
+/// The first block from `block` on that is not empty or has no memory, or `most`, or the end of the heap.
 pub fn end_of_empty(h: Heap, block: Address, most: Address) Address {
   most = .min(heap.end(h))
   for block < most and is_empty(h, block) {
@@ -90,7 +138,7 @@ pub fn set_large(h: Heap, block: Address, count: Int) {
   }
 }
 
-/// `count` blocks from `block` on are empty.
+/// `count` blocks from `block` on are empty and have memory.
 pub fn set_empty(h: Heap, block: Address, count: Int) {
   n := 0
   for n < count {

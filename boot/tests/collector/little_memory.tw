@@ -1,0 +1,88 @@
+//! Random programs that nearly use up their memory all the time, with objects of up to half of it. So
+//! empty blocks give their memory back again and again, and others get some.
+
+use collector.heap
+use tests.collector.model.{World, no_references, random, world_in}
+use tests.collector.types
+
+memory_blocks := 40
+
+// A size in bytes. For some time most are small, and then most are large.
+fn random_size(seed: Int, step: Int) Int {
+  choice := random(seed, step, 1, 100)
+  most_small := [90, 60, 20][random(seed, step / 40, 2, 3)]
+  cond {
+    choice < most_small => 8 * random(seed, step, 3, 16),
+    choice < 95 - (95 - most_small) / 2 => 8 * random(seed, step, 3, heap.block_size() / 8),
+    _ => 8 * random(seed, step, 3, memory_blocks / 2 * heap.block_size() / 8),
+  }
+}
+
+// Forgets objects until there is room for `size` bytes, since a program that holds too much ends.
+fn make_room(w: World, size: Int, step: Int) Result<World, String> {
+  round := 0
+  for w.available() < heap.blocks_for(size) * heap.block_size() {
+    if round > 0 {
+      roots := w.roots
+      w.roots = collect at, i in roots {
+        if random(w.seed, step, 100 * round + i, 3) == 0 {
+          continue
+        }
+        at
+      }
+
+      // An old address on the stack could keep the last one.
+      w.old_words = w.roots.len() > 0
+    }
+    w = try w.collect_and_check()
+    round = .inc()
+  }
+  w.old_words = true
+  .Ok(w)
+}
+
+fn run(seed: Int, steps: Int) Result<World, String> {
+  size := memory_blocks * heap.block_size()
+  w := world_in(16 * size, size, size / 2, seed)
+  for step in 0..steps {
+    length := random_size(seed, step)
+    w = try make_room(w, length + 8, step)
+    w = try case random(seed, step, 4, 4) {
+      // With references to some that are older.
+      0 => {
+        roots := w.roots
+        w.make(
+          types.array_of_references,
+          (length / 8).min(500),
+          fn(k) {
+            if k < 3 and roots.len() > 0 {
+              roots[random(seed, step, 5 + k, roots.len())]
+            } else {
+              0
+            }
+          },
+        )
+      },
+      _ => w.make(types.array_of_bytes, length, no_references),
+    }
+    if random(seed, step, 9, 3) > 0 {
+      w = .hold(w.latest)
+    }
+  }
+  w.collect_and_check()
+}
+
+/// With `count` seeds from `first` on.
+pub fn test(first: Int, count: Int, steps: Int) Result<String, String> {
+  out := ""
+  for seed in first..first + count {
+    w := try run(seed, steps).map_err(fn(message) {
+      "seed ${seed}, ${steps} steps: ${message}"
+    })
+    out = "${out}seed ${seed}: ${w.describe()}\n"
+    if w.given_back == 0 or heap.end(w.heap) - heap.start(w.heap) <= heap.most_memory(w.heap) {
+      return .Err("the blocks never move: ${out}")
+    }
+  }
+  .Ok(out)
+}

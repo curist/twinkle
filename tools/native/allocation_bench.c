@@ -8,10 +8,12 @@
 #include <time.h>
 
 typedef struct {
-  char *next, *limit;
-  uint64_t medium_next, medium_limit;
+  char *next;
+  uint64_t medium_next;
+  char *limit;
+  uint64_t medium_limit;
   uint64_t start, end;
-  uint64_t more[31];
+  uint64_t more[35];
 } Heap;
 static Heap heap;
 #define HEAP ((int64_t)&heap)
@@ -104,7 +106,7 @@ static void run(const Mix *m) {
   memcpy(t[ARRAY], (uint32_t[4]){8, 8, 1, 0}, 16);
   memcpy(t[BYTES], (uint32_t[4]){8, 1, 0, 0}, 16);
   heap = (Heap){0};
-  CREATE(HEAP, (int64_t)8 << 30, types, 16 << 20);
+  CREATE(HEAP, (int64_t)8 << 30, (int64_t)8 << 30, types, 16 << 20);
   slow_calls = slow_ns = collections = collect_ns = 0;
 
   double mean = 0;
@@ -136,7 +138,7 @@ static void run_dying(const char *name, uint64_t allowance) {
   int64_t types = twinkle_raw__reserve(4096);
   memcpy((char *)types + 16 * LEAF, (uint32_t[4]){32, 0, 0, 0}, 16);
   heap = (Heap){0};
-  CREATE(HEAP, (int64_t)8 << 30, types, (int64_t)allowance);
+  CREATE(HEAP, (int64_t)8 << 30, (int64_t)8 << 30, types, (int64_t)allowance);
   kept = 0, used = 0;
   uint64_t objects = 100000000;
   slow_calls = slow_ns = collections = collect_ns = 0;

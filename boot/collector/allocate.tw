@@ -6,7 +6,9 @@
 //! - a small object goes to the next hole, which is a range of free lines between used ones that
 //!   has room for every small object. When there are no holes left, it goes to an empty block
 //! - a medium object, up to a block, goes to a range of its own in a block that was empty, so
-//!   nobody has to look for a hole that is long enough
+//!   nobody has to look for a hole that is long enough. Only when there is no memory for another block
+//!   does it take such a hole: nearly every block can have something in it that is alive, and still
+//!   be nearly empty
 //! - a large object gets blocks of its own
 //!
 //! **What the program promises.** The memory holds old bytes. Before the program asks for the next
@@ -17,6 +19,7 @@ use .blocks
 use .heap
 use .heap.{Heap}
 use .lines
+use .memory
 use .raw
 use .raw.{Address}
 
@@ -58,6 +61,7 @@ pub fn close_ranges(h: Heap) {
 /// collection.
 pub fn start_again(h: Heap, allowance: Int) {
   heap.set_cursor(h, heap.start(h))
+  heap.set_medium_cursor(h, heap.start(h))
   heap.set_first_empty(h, heap.start(h))
   heap.set_taken(h, 0)
   heap.set_allowance(h, allowance)
@@ -88,10 +92,14 @@ fn first_of_range(h: Heap, at: Address, end: Address, size: Int) Address {
 
 fn medium(h: Heap, size: Int) Address {
   at := empty_blocks(h, 1)
-  if at == 0 {
-    return 0
-  }
   end := at + heap.block_size()
+  if at == 0 {
+    at = next_long_hole(h, size)
+    if at == 0 {
+      return 0
+    }
+    end = heap.medium_cursor(h)
+  }
   close_range(heap.medium_next(h), heap.medium_limit(h))
   take_range(h, at, end)
   heap.set_medium_range(h, at + size, end)
@@ -148,8 +156,33 @@ fn next_hole(h: Heap) Address {
   0
 }
 
-// `count` empty blocks in a row, the first ones there are, or else new ones. 0 if there is no
-// room for them.
+// Where the next hole with room for `size` bytes starts, or 0. It ends at the medium cursor then.
+//
+// Small and medium objects never share a block here: whoever takes the first hole of one gets the others
+// too, because nobody else finds free lines in the block any more.
+fn next_long_hole(h: Heap, size: Int) Address {
+  at := heap.medium_cursor(h)
+  for at < heap.end(h) {
+    end := heap.end_of_block(at)
+    if at != heap.block_of(at) or blocks.has_holes(h, at) {
+      at = lines.next_hole(h, at, end)
+      for at < end {
+        end_of_hole := lines.end_of_hole(h, at, end)
+        if size <= end_of_hole - at {
+          heap.set_medium_cursor(h, end_of_hole)
+          return at
+        }
+        at = lines.next_hole(h, end_of_hole, end)
+      }
+    }
+    at = end
+  }
+  heap.set_medium_cursor(h, at)
+  0
+}
+
+// `count` empty blocks in a row: the first ones that have memory, because new memory costs the
+// system time, or else new ones. 0 if there is no memory for them.
 fn empty_blocks(h: Heap, count: Int) Address {
   at := blocks.next_empty(h, heap.first_empty(h))
   heap.set_first_empty(h, at)
@@ -161,5 +194,5 @@ fn empty_blocks(h: Heap, count: Int) Address {
     }
     at = blocks.next_empty(h, end_of_empty)
   }
-  heap.grow(h, count)
+  memory.new_blocks(h, count)
 }
