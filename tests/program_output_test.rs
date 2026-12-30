@@ -1125,3 +1125,56 @@ println("${half_or_stop(8) + 1}")
 "#;
     assert_eq!(output_of("early-return", source), "goes on\n5");
 }
+
+#[test]
+fn an_arm_can_leave_the_function_or_give_a_variant() {
+    // The type of the first `.None` comes from the arm after it, and of the last one from the arm before.
+    let source = r#"
+fn half(n: Int) Int? { if n % 2 == 0 { .Some(n / 2) } else { .None } }
+fn f(xs: Vector<Int?>) Int? {
+  for x, i in xs {
+    found := case x {
+      .Some(n) => if n > 10 {
+        return .Some(n)
+      } else {
+        .None
+      },
+      _ => half(i),
+    }
+    if found.is_some() {
+      return found
+    }
+  }
+  .None
+}
+fn g(x: Int?, known: Bool) Int? {
+  found := case x {
+    .Some(n) => if known {
+      half(n)
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+  found
+}
+fn h(x: Int?, known: Bool) Int? {
+  found := case x {
+    .Some(n) => cond {
+      known => .None,
+      n > 3 => .Some(n),
+      _ => .None,
+    },
+    _ => half(6),
+  }
+  found
+}
+println("${h(.Some(4), true)} ${h(.Some(4), false)} ${h(.None, true)}")
+println("${g(.Some(4), true)} ${g(.Some(4), false)}")
+println("${f([.Some(3), .Some(12)])} ${f([.Some(3), .Some(4)])} ${f([.Some(3), .None, .None])}")
+"#;
+    assert_eq!(
+        output_of("arm-leaves-or-variant", source),
+        "None Some(4) Some(3)\nSome(2) None\nSome(12) None Some(1)"
+    );
+}
