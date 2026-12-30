@@ -578,6 +578,25 @@ Details that need care:
 `extern` blocks that name JavaScript objects (`console`, `canvas`) are an error at compile time for the native
 target.
 
+### Output that cannot be written
+
+All that a program prints goes through `tools/native/twinkle_output.c`, and so does every error of the system with it:
+
+| | The program |
+| --- | --- |
+| Nobody reads the output or the errors any more, as with `prog \| head` | Ends at once, without a word, with the exit code 0 |
+| Any other error, such as a full disk | Ends with `cannot write the output: No space left on device` and the exit code 1 |
+| It was started without output (`>&-`) | Goes on, and what it prints is lost |
+
+This is what `twk run` does. The differences that remain:
+
+- Natively, output is collected, so an error shows up when there is enough of it, when the program waits, or at its end. Nobody knows then which line it was. So the
+  message has no place in the source, and a task cannot catch it with `try_await`, as it can on Wasm.
+- A program that fails when nobody reads its errors any more ends with 1 natively. With `twk run` it ends with 0.
+
+`SIGPIPE` has a handler that does nothing, for connections as well. So writing gives an error, and other programs that this one starts still get the signal, as they
+would not if it were ignored. `tools/native/output_check.py` tests all of this, with a disk that is really full.
+
 ### Buffers
 
 `@std.buffer` addresses a linear memory with 32 bits, see [buffer.md](buffer.md). It promises that a mistake never reaches

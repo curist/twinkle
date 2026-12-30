@@ -24,13 +24,6 @@
 #undef errno
 #pragma GCC poison errno // tw_errno is the way to it
 
-// No signal when the other side is gone: Linux takes that with each call, and macOS once for the socket.
-#ifdef SO_NOSIGPIPE
-#define SEND_FLAGS 0
-#else
-#define SEND_FLAGS MSG_NOSIGNAL
-#endif
-
 // The most that one read gives. JavaScript has the same.
 #define MOST_AT_ONCE ((int64_t)64 << 10)
 // Lookups at the same time. Others wait for one of them to end.
@@ -139,10 +132,6 @@ static void before_the_first(void) {
   static bool done;
   if (done) return;
   done = true;
-  // If the program was started without input or output, the next socket would take their place, and get what is printed.
-  for (int fd = 0; fd <= 2; fd++) {
-    if (fcntl(fd, F_GETFD) < 0) open("/dev/null", O_RDWR);
-  }
   // Each connection needs a number of the system. Many systems allow few unless a program asks, as Node and Go do.
   struct rlimit limit;
   if (getrlimit(RLIMIT_NOFILE, &limit)) return;
@@ -158,9 +147,6 @@ static void turn_on(int fd, int level, int option) { setsockopt(fd, level, optio
 static void set_up(int fd) {
   fcntl(fd, F_SETFD, FD_CLOEXEC);
   fcntl(fd, F_SETFL, O_NONBLOCK);
-#ifdef SO_NOSIGPIPE
-  turn_on(fd, SOL_SOCKET, SO_NOSIGPIPE);
-#endif
   // Every write is meant to go out, not to wait for a next one.
   turn_on(fd, IPPROTO_TCP, TCP_NODELAY);
 }
@@ -446,7 +432,7 @@ const char *tw_net_write(int64_t id, const char *bytes, size_t length, int64_t m
       ssize_t n = 0;
       int error = 0;
       // No system takes more than 2 GB at once.
-      while (length && (n = send(o->source.fd, bytes, length < 1 << 30 ? length : 1 << 30, SEND_FLAGS)) >= 0) {
+      while (length && (n = send(o->source.fd, bytes, length < 1 << 30 ? length : 1 << 30, 0)) >= 0) {
         bytes += n;
         length -= (size_t)n;
       }

@@ -65,14 +65,13 @@ MISTAKES = [
     ('a write that is too late leaves the connection open', 'suite', 'twinkle_net.c', r'\n      tw_net_close\(id\);', ''),
     ('writers do not wait for their turn', 'suite', 'twinkle_net.c', r'in_turn \|\| !tw_is_awaited\(&o->source\.out\)', '1'),
     ('a writer goes behind the others', 'suite', 'twinkle_net.c', r'&o->source\.out, until, in_turn', '&o->source.out, until, false'),
-    ('a write to nobody is a signal', 'suite', 'twinkle_net.c', r'#define SEND_FLAGS MSG_NOSIGNAL', '#define SEND_FLAGS 0', 'linux'),
-    ('a write to nobody is a signal', 'suite', 'twinkle_net.c', r'\n  turn_on\(fd, SOL_SOCKET, SO_NOSIGPIPE\);', '', 'macos'),
+    ('a write to nobody is a signal', 'suite', 'twinkle_output.c', r'\n  sigaction\(SIGPIPE, &action, 0\);', ''),
     ('sockets block', 'suite', 'twinkle_net.c', r'\n  fcntl\(fd, F_SETFL, O_NONBLOCK\);', ''),
     ('other programs get the sockets', 'names', 'twinkle_net.c', r'\n  fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
     ('other programs get the pipe of a name', 'names that nobody finds', 'twinkle_net.c', r'\n  fcntl\(ends\[1\], F_SETFD, FD_CLOEXEC\);', ''),
     ('a slow name stops all tasks', 'names', 'twinkle_net.c', r'\n  numeric\.ai_flags \|= AI_NUMERICHOST;', ''),
     ('a listener does not rest', 'too many files', 'twinkle_net.c', r'tw_rest\([^;]*;', '', 'linux'),
-    ('a socket takes the place of the output', 'no output', 'twinkle_net.c', r'open\("/dev/null", O_RDWR\);', '{}'),
+    ('a socket takes the place of the output', 'no output', 'twinkle_output.c', r'open\("/dev/null", O_RDWR\) != fd', 'false'),
 ]
 # The same for Wasm: name, pattern and replacement in node_net.mjs.
 MISTAKES_IN_JS = [

@@ -37,7 +37,7 @@ ours that memory may not exist.
 
 | | What | Fix |
 |---|---|---|
-| [ ] | Errors when a program writes output are ignored: with a full disk it loses output and ends with 0. Deno reports them | One behaviour, checked in one place, with tests for a closed pipe and a full disk |
+| [x] | Errors when a program writes output are ignored: with a full disk it loses output and ends with 0. Deno reports them | One behaviour, checked in one place, with tests for a closed pipe and a full disk |
 | [ ] | `boot/lib/native/build.tw` searches the text of a C file to find out whether it has positions | A field in `CFile`, and a word in `files.txt` |
 | [ ] | `eq_record` is worked out from the instructions of its Wasm version | The runtime module gives a list of types and comparisons, and both backends write their form of it |
 | [ ] | Choices that nobody uses: `TW_DEBUG_ABORT`, the `#ifndef` around `TW_LEAST_ALLOWANCE`. Hidden ones: `TWINKLE_C_MISSING_HOSTS_TRAP`, `TW_TOUCH_MB` | Remove the first two, list or remove the others |

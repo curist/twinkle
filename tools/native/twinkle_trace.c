@@ -71,9 +71,10 @@ bool tw_program_runs;
 _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_trace *trace) {
   // Something is wrong with the trace itself. The first error is the one that matters.
   bool again = tw_report.message;
+  // First, because a program that cannot write its output ends with that error.
+  if (!again && tw_program_runs) tw_flush_output();
   if (!again) tw_report = (struct tw_report){message, length, trace};
   if (again || !tw_program_runs) tw_report_plainly();
-  fflush(stdout);
 #ifdef TW_DEBUG_ABORT
   tw_report_plainly();
 #endif

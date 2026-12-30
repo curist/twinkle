@@ -136,7 +136,7 @@ static void add_words(char *from, char *to) { tw_collector_add_words(HEAP, (int6
 // ── Collections ───────────────────────────────────────────────────────────────────────────
 
 _Noreturn static void mistake(const char *what, int64_t at) {
-  fflush(stdout);
+  tw_flush_output();
   fprintf(stderr, "error: collection %" PRIu64 " found a mistake: %s\n", stats.collections + 1, what);
   if (at) {
     uint64_t *words = (uint64_t *)at;

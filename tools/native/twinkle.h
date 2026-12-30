@@ -530,6 +530,12 @@ extern int tw_argc;
 extern char **tw_argv;
 _Noreturn void tw_exit(int code);
 
+// See twinkle_output.c. Everything that prints for the program uses the last one, and `line` adds the end of a line. All of
+// them end the program if the output cannot be written.
+void tw_start_output(void);
+void tw_flush_output(void);
+void tw_write(FILE *stream, const char *bytes, size_t length, bool line);
+
 // ── Tasks ─────────────────────────────────────────────────────────────────────────────────
 
 // See twinkle_tasks.c. A program without tasks is one as well. Before `program` it calls `prepare`, on a stack of
