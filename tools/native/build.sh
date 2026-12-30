@@ -95,8 +95,13 @@ out="$(cd "$(dirname "$out")" && pwd)/$(basename "$out")"
 export LC_ALL=C
 
 if [ "$(head -c 17 "$c")" = "// Written by twk" ]; then
-  awk -v folder="$files/" '/^\/\/ file: / { if (file) close(file); file = folder substr($0, 10) ".c" }
-    file { print > file }' "$c"
+  # Not with `awk`: it needs seconds for a large program on macOS, in every build.
+  n=0
+  csplit -s -n 5 -f "$temporary/part" "$c" '/^\/\/ file: /' "{$(($(grep -c '^// file: ' "$c") - 1))}"
+  while read -r _ _ name; do
+    n=$((n + 1))
+    mv "$temporary/part$(printf %05d "$n")" "$files/$name.c"
+  done < <(grep '^// file: ' "$c")
 else
   # C by hand can include what nobody here knows of. So the text that counts is what clang makes of it.
   # Not as `.i`, since zig takes no processor for such a file.
