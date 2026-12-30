@@ -222,9 +222,11 @@ fn test_rebinding_a_record_root_in_an_index() Result<Void, String> {
 }
 
 waiting_header: String =
-  \\gate := Cell.new(false)
+  \\arrived: Channel<Int> = Channel.bounded(100)
+  \\gate: Channel<Int> = Channel.new()
   \\fn wait() Int {
-  \\  for !gate.get() { Task.yield() }
+  \\  arrived.send(0)
+  \\  gate.recv()
   \\  0
   \\}
   \\
@@ -239,8 +241,8 @@ fn assert_index_kept(start: String, update: String, expected: String) Result<Voi
       .concat(waiting_header)
       .concat("n := 1\nm := \"\"\nm := 1\n")
       .concat("fn work() Bool {\n${body}}\nfn make() fn() Bool { fn() {\n${body}} }\n")
-      .concat("a := Task.spawn(work)\nb := Task.spawn(make())\nTask.yield()\n")
-      .concat("n = 2\nm = 2\ngate.set(true)\n")
+      .concat("a := Task.spawn(work)\nb := Task.spawn(make())\nfor _ in 0..2 { arrived.recv() }\n")
+      .concat("n = 2\nm = 2\ngate.close()\n")
       .concat("expect(a.await(), 1)\nexpect(b.await(), 2)\n"),
   )
 
@@ -291,7 +293,7 @@ fn test_top_level_targets_across_a_suspension() Result<Void, String> {
     header
       .concat(waiting_header)
       .concat(
-        "n := 1\nw := [[1], [2], [3]]\nt := Table.{ rows: [row(1), row(2)], names: Dict.new() }\njob := Task.spawn(fn() {\n  n := 2\n  w := w\n  w = []\n  t := t\n  t.rows = []\n  gate.set(true)\n  n\n})\nw[n][wait()] = .max(9)\nexpect(w == [[1], [9], [3]] and n == 1, 1)\nt.rows[n].items[wait()] = 5\nexpect(t.rows[1].items == [5, 3, 4] and t.rows.len() == 2, 2)\nn = 0\nw[n][wait()] = job.await()\nexpect(w == [[2], [9], [3]], 3)\n",
+        "n := 1\nw := [[1], [2], [3]]\nt := Table.{ rows: [row(1), row(2)], names: Dict.new() }\njob := Task.spawn(fn() {\n  arrived.recv()\n  n := 2\n  w := w\n  w = []\n  t := t\n  t.rows = []\n  gate.close()\n  n\n})\nw[n][wait()] = .max(9)\nexpect(w == [[1], [9], [3]] and n == 1, 1)\nt.rows[n].items[wait()] = 5\nexpect(t.rows[1].items == [5, 3, 4] and t.rows.len() == 2, 2)\nn = 0\nw[n][wait()] = job.await()\nexpect(w == [[2], [9], [3]], 3)\n",
       ),
   )
   assert.equal(code, 0)
