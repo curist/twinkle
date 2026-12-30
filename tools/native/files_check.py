@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""That tools/native/build.sh compiles only what changed, and that nobody can tell from the program.
+"""That `twk build --native` compiles only what changed, and that nobody can tell from the program.
 
-    tools/native/files_check.py
+    tools/native/files_check.py [--twk TWK]
 
 A program is edited step by step. After each step clang has to compile exactly the files whose text is new, and
 the program has to be the same, byte for byte, as one from an empty store. Then the ways in which a store could
 break: other options or headers, two builds at once, a build that somebody ends, a store that is too large or
-that disappears. All of this counts files and measures no time.
+that disappears. All of this counts files and measures no time. It uses a real C compiler. More about the store, with a
+script that stands for one, is in boot/tests/suites/native_build_suite.tw.
 """
 import argparse
 import os
@@ -51,11 +52,16 @@ def main():
             stores += 1
             return f'{folder}/store{stores}'
 
-        def command(name, store, *options, script=f'{HERE}/build.sh', **environment):
+        def command(name, store, *options, **environment):
             """Each program is in a folder of its own, since its name is in its signature on macOS."""
             os.makedirs(f'{folder}/{name}', exist_ok=True)
-            return ([script, f'{folder}/c', '-o', f'{folder}/{name}/program', '--verbose', *options],
-                    {**os.environ, 'NATIVE_STORE': store, **environment})
+            words = [args.twk, 'build', f'{folder}/c', '--native', '-o', f'{folder}/{name}/program', '--verbose']
+            if os.environ.get('NATIVE_TARGET'):
+                words += ['--system', os.environ['NATIVE_TARGET']]
+            if options:
+                words += ['--c-options', ' '.join(options)]
+            # The runtime of this folder, which can be newer than the one inside the compiler.
+            return words, {**os.environ, 'TWINKLE_STORE': store, 'TWINKLE_C_RUNTIME': HERE, **environment}
 
         def build(name, store, *options, **more):
             """The names of the files that clang compiled, how many there are, and the program."""
@@ -134,13 +140,11 @@ def main():
         report('another option', '' if len(names) == of else f'compiles {len(names)} of {of}')
         runtime = f'{folder}/runtime'
         copy_of_runtime(runtime)
-        # With the same C library for Linux: the one that zig makes in another cache has other bytes.
-        cache = os.environ.get('ZIG_GLOBAL_CACHE_DIR', f'{ROOT}/target/zig-cache')
-        names, of, copied = build('copy', store, script=f'{runtime}/build.sh', ZIG_GLOBAL_CACHE_DIR=cache)
+        names, of, copied = build('copy', store, TWINKLE_C_RUNTIME=runtime)
         report('the runtime in another folder', f'compiles {names}' if names else '' if copied == program else 'other bytes')
         with open(f'{runtime}/twinkle_host.h', 'a') as f:
             f.write('// Nothing.\n')
-        names, of, _ = build('header', store, script=f'{runtime}/build.sh')
+        names, of, _ = build('header', store, TWINKLE_C_RUNTIME=runtime)
         report('a changed header', '' if len(names) == of else f'compiles {len(names)} of {of}')
 
         # ── A store that breaks ──
@@ -154,8 +158,6 @@ def main():
         # Stands for clang and does something else at the first file that it compiles.
         def clang(name, act):
             real = 'zig cc' if shutil.which('zig') else 'clang'
-            if os.environ.get('NATIVE_TARGET'):
-                real += f' -target {os.environ["NATIVE_TARGET"]}'
             path = f'{folder}/{name}'
             with open(path, 'w') as f:
                 f.write(f'#!/usr/bin/env bash\nif [[ " $* " == *" -c "* ]] && mkdir "{path}.once" 2>/dev/null; then\n'
@@ -183,20 +185,9 @@ def main():
         report('a store that somebody empties', f'compiles {names}' if len(names) != 1 else '' if after == good else 'other bytes')
 
         small = empty()
-        _, _, after = build('small', small, NATIVE_STORE_MB='0')
+        _, _, after = build('small', small, TWINKLE_STORE_MB='0')
         left = os.listdir(small)
         report('a store without room', f'{left} stay' if left else '' if after == program else 'other bytes')
-
-        # Lists the store as if another build had removed something meanwhile.
-        os.makedirs(f'{folder}/bin')
-        with open(f'{folder}/bin/ls', 'w') as f:
-            f.write('#!/bin/sh\n/bin/ls "$@"\necho "ls: building.x: No such file or directory" >&2\nexit 1\n')
-        os.chmod(f'{folder}/bin/ls', 0o755)
-        try:
-            after = build('meanwhile', empty(), NATIVE_STORE_MB='0', PATH=f'{folder}/bin:{os.environ["PATH"]}')[2]
-            report('a store that others clean at the same time', '' if after == program else 'other bytes')
-        except RuntimeError as e:
-            report('a store that others clean at the same time', str(e))
     print(f'{failed} failed')
     return 1 if failed else 0
 

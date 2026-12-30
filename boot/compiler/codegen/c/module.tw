@@ -70,13 +70,20 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, missing_hosts_trap:
 
   .Ok(
     [
-      c_file("program", program_lines(ctx, linked, of_program)),
+      c_file("program", version_LINES.concat(program_lines(ctx, linked, of_program))),
       c_file("collector", collector_lines(collector)),
     ].concat(collect f in files {
       c_file(file_name(ctx, f.names[0]), function_file_lines(ctx, written, f, shared))
     }),
   )
 }
+
+// The number in tools/native/twinkle.h. A program with another runtime would crash at its start.
+version_LINES := [
+  "#if TW_RUNTIME_VERSION != 1",
+  "#error the runtime in tools/native and the compiler that wrote this program are not of the same version",
+  "#endif",
+]
 
 fn c_file(name: String, lines: Vector<String>) CFile {
   .{ name: "${name}.c", text: "#include \"twinkle.h\"\n${lines.join("\n")}\n" }

@@ -10,6 +10,10 @@
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
 
+// Goes up when code from the compiler and this folder change together. Each program has the number that its compiler
+// knows, from boot/compiler/codegen/c/module.tw, and clang refuses it if it is not this one.
+#define TW_RUNTIME_VERSION 1
+
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>
