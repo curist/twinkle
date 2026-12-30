@@ -1,0 +1,205 @@
+// Values that wait in a channel, or with a task that wants to send, while others allocate.
+type Item = .{ name: String, parts: Vector<String> }
+
+fn item(name: String, n: Int) Item {
+  .{
+    name: "${name}${n}",
+    parts: collect i in 0..n % 4 {
+      "${name}-${i}"
+    },
+  }
+}
+
+fn text(i: Item) String {
+  "${i.name} ${i.parts.join(",")}"
+}
+
+fn churn(rounds: Int) Int {
+  total := 0
+  for n in 0..rounds {
+    total = total + item("garbage", n).text().len()
+  }
+  total
+}
+
+fn sent(r: Result<Void, SendError>) String {
+  if r.is_ok() {
+    "sent"
+  } else {
+    "closed"
+  }
+}
+
+fn got(o: Item?) String {
+  case o {
+    .Some(i) => i.text(),
+    .None => "none",
+  }
+}
+
+// ── In the channel ──
+room: Channel<Item> = Channel.bounded(3)
+for n in 0..3 {
+  println(sent(room.send(item("kept", n + 1))))
+}
+churn(20)
+for _ in 0..3 {
+  println(got(room.recv()))
+}
+
+// Without a switch, as nobody has to wait.
+Task.spawn(fn() { println("the next turn") })
+room.send(item("quick", 1))
+println("${got(room.recv())}, the same turn")
+Task.yield()
+
+// Around the end of the ring, with more and more in it.
+ring: Channel<Item> = Channel.bounded(20)
+next := 0
+for round in 0..6 {
+  for _ in 0..round + 2 {
+    ring.send(item("r", next))
+    next = .inc()
+  }
+  for _ in 0..round {
+    println(got(ring.recv()))
+  }
+}
+churn(20)
+ring.close()
+println(sent(ring.send(item("late", 1))))
+for i in ring {
+  print("${i.text()}; ")
+}
+println("${got(ring.recv())} ${got(ring.recv())}")
+ring.close()
+
+// ── With those that wait to send ──
+direct: Channel<Item> = Channel.new()
+senders := collect n in 0..4 {
+  Task.spawn(fn() {
+    println("${n} ${sent(direct.send(item("direct", n)))}")
+  })
+}
+Task.yield()
+churn(20)
+for _ in 0..3 {
+  println(got(direct.recv()))
+}
+churn(5)
+direct.close()
+for s in senders {
+  s.await()
+}
+println(got(direct.recv()))
+
+// A full channel moves up when a value is taken.
+full: Channel<Item> = Channel.bounded(1)
+full.send(item("full", 0))
+more := collect n in 1..4 {
+  Task.spawn(fn() {
+    println("${n} ${sent(full.send(item("full", n)))}")
+  })
+}
+Task.yield()
+churn(20)
+for _ in 0..2 {
+  println(got(full.recv()))
+}
+churn(5)
+full.close()
+for m in more {
+  m.await()
+}
+println("${got(full.recv())} ${got(full.recv())}")
+
+// ── With those that wait to receive ──
+wanted: Channel<Item> = Channel.new()
+receivers := collect n in 0..4 {
+  Task.spawn(fn() {
+    println("${n} ${got(wanted.recv())}")
+  })
+}
+Task.yield()
+for n in 0..3 {
+  println(sent(wanted.send(item("wanted", n))))
+  churn(5)
+}
+wanted.close()
+for r in receivers {
+  r.await()
+}
+
+// ── Values without an object, and those that look like none ──
+numbers: Channel<Int?> = Channel.bounded(4)
+options: Vector<Int?> = [.Some(0), .None, .Some(9000000000000), .Some(-1)]
+for v in options {
+  numbers.send(v)
+}
+numbers.close()
+for v in numbers {
+  println(v)
+}
+empty: Channel<Void> = Channel.bounded(1)
+empty.send({})
+println(empty.recv().is_some())
+
+// ── Tasks in channels, and channels in channels ──
+work: Channel<Task<Item>> = Channel.bounded(2)
+maker := Task.spawn(fn() {
+  for n in 0..5 {
+    work.send(
+      Task.spawn(fn() {
+        churn(3)
+        item("made", n)
+      }),
+    )
+  }
+  work.close()
+})
+for t in work {
+  println(t.await().text())
+}
+maker.await()
+replies: Channel<Channel<Item>> = Channel.new()
+server := Task.spawn(fn() {
+  n := 0
+  for reply in replies {
+    n = .inc()
+    churn(3)
+    reply.send(item("reply", n))
+  }
+})
+for _ in 0..3 {
+  reply: Channel<Item> = Channel.new()
+  replies.send(reply)
+  println(got(reply.recv()))
+}
+replies.close()
+server.await()
+
+// ── A pipeline ──
+fn stage(input: Channel<Int>, f: fn(Int) Int) Channel<Int> {
+  out: Channel<Int> = Channel.new()
+  Task.spawn(fn() {
+    for v in input {
+      out.send(f(v))
+    }
+    out.close()
+  })
+  out
+}
+
+source: Channel<Int> = Channel.new()
+last := stage(stage(stage(source, fn(v) { v + 1 }), fn(v) { v * 3 }), fn(v) { v - 2 })
+Task.spawn(fn() {
+  for v in 0..30 {
+    source.send(v)
+  }
+  source.close()
+})
+total := 0
+for v in last {
+  total = total + v
+}
+println(total)

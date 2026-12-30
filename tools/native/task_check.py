@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Tasks where they depend on the system and its processor (tools/native/twinkle_tasks.c, twinkle_processor.h): switching
+between stacks, stacks that run out, many tasks, and waiting for input. What tasks do in any
+program is in tools/native/programs, and is compared with Wasm there.
+
+    tools/native/task_check.py [--builds O0,O2]
+"""
+import argparse
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+
+from check import BUILDS, HERE, ROOT, copy_of_runtime, natively, often, outcome
+
+# So long that only a program that waits for something that never comes reaches it.
+FAR_AWAY = 1200
+# A task for each number below 60000, and what the scheduler may hold in the end: stacks that it got, and those still kept,
+# results, failures. Each of the others is 0, and its tables are small again.
+COUNT = 60000
+MANY = [
+    ('one by one', COUNT, 2, 0, 0),
+    ('deep', 100, 101, 0, 0),
+    ('started at once', COUNT, 2, 0, 0),
+    ('in groups', COUNT, 11, 0, 0),
+    ('waiting at once', 2000, 2001, 0, 0),
+    ('channels', COUNT, 1, 0, 0),
+    ('values', COUNT, 1, 0, 0),
+    ('results', COUNT, 2, COUNT, 0),
+    ('failures', COUNT, 2, 0, COUNT),
+]
+OVERFLOWS = ['plain', 'numbers', 'objects', 'printing', 'files', 'channels', 'turns', 'tasks']
+SMALL_STACKS = ['-DTW_STACK_SIZE=1048576']
+# A name, the program that shows it, options, the processor that it is for, and the change. connection_check.py has
+# the mistakes that any program with tasks shows.
+MISTAKES = [
+    ('a switch forgets a register', 'switching.c', ['-O2', '-DTW_NEVER_FREE'], 'aarch64', 'twinkle_processor.h',
+     r'"ldp x19, x20, \[sp\]\\n ', '"ldp x20, x19, [sp]\\\\n '),
+    ('a switch forgets a register', 'switching.c', ['-O2', '-DTW_NEVER_FREE'], 'x86_64', 'twinkle_processor.h',
+     r'popq %r13\\n popq %r12', 'popq %r12\\\\n popq %r13'),
+    ('a switch forgets a register for numbers with a point', 'switching.c', ['-O2', '-DTW_NEVER_FREE'], 'aarch64',
+     'twinkle_processor.h', r'ldp d8, d9, \[sp, #96\]', 'ldp d9, d8, [sp, #96]'),
+    ('C code runs out of stack in the middle', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle.h',
+     r'#define TW_ROOM .*', '#define TW_ROOM (size_t)0'),
+    ('the handler of an overflow does not return', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle_tasks.c',
+     r'continue_with\(context, TW_EMPTY_STACK\(tw_stack_end\), overflowed\);',
+     'static void *here;\n    tw_switch(&here, tw_new_place(tw_stack_end, overflowed));'),
+]
+PROCESSOR = os.environ.get('NATIVE_TARGET', platform.machine()).split('-')[0].replace('arm64', 'aarch64')
+# An emulator has the file of the program open in place of an input that is not there.
+EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
+# What the program gets: what it has to print first, and the line that it is sent then. None ends its input.
+CONVERSATIONS = [
+    ('others go on', [('tick 2\n', 'one\n'), ('got one\n', 'two\n'), ('got two\n', None)],
+     'start tick 0 tick 1 tick 2 got one got two ended'),
+    ('two readers', [('both wait\n', 'one\n'), ('first got one\n', 'two\n')], 'both wait first got one second got two'),
+    ('times', [('both waited\n', 'one\n')], '0 0 false 0 false both waited late reader got one'),
+]
+
+
+def converse(command, steps):
+    """What the program prints, on one line, if it is sent each line when it has printed the text before it."""
+    p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    timer = threading.Timer(FAR_AWAY, p.kill)
+    timer.start()
+    printed = b''
+    try:
+        for awaited, line in steps:
+            while not printed.endswith(awaited.encode()):
+                byte = p.stdout.read(1)
+                if not byte:
+                    return f'ended early: {printed}'
+                printed += byte
+            if line is None:
+                p.stdin.close()
+            else:
+                p.stdin.write(line.encode())
+                p.stdin.flush()
+        printed += p.stdout.read()
+        p.wait()
+    finally:
+        timer.cancel()
+        p.kill()
+    return printed.decode().replace('\n', ' ').strip() + (f' (exit code {p.returncode})' if p.returncode else '')
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
+    p.add_argument('--builds', default='O0,O2')
+    args = p.parse_args()
+    failed = 0
+
+    def expect(name, got, want):
+        nonlocal failed
+        failed += got != want
+        print(f'{"ok" if got == want else "FAILED":7}{name}' + ('' if got == want else f': {got}, wanted {want}'), flush=True)
+
+
+    with tempfile.TemporaryDirectory() as folder:
+        def build(source, name, options, runtime=HERE):
+            source = f'{runtime}/{source}' if os.path.exists(f'{runtime}/{source}') else f'{HERE}/system/{source}'
+            subprocess.run([f'{runtime}/build.sh', source, '-o', f'{folder}/{name}', *options],
+                           check=True, env={**os.environ, 'TWK': args.twk})
+            return f'{folder}/{name}'
+
+        for which in args.builds.split(','):
+            options = BUILDS[which]
+            switching = build('switching.c', f'switching_{which}', [*options, '-DTW_NEVER_FREE'])
+            expect(f'{which} registers after switches', outcome(natively([switching])), (b'1620 switches, 0 wrong\n', None, 0))
+
+            # Small stacks run out after less work. The room that C code asks for is a part of them.
+            overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS])
+            want = ''.join(f'{name}: stack overflow\n' for name in OVERFLOWS * 3)
+            want += 'together: stack overflow\n' * len(OVERFLOWS) + ','.join(f'held {i}' for i in range(10)) + '\nend\n'
+            for mode, environment in {'': {}, ' with collections': {**often(1009), 'TW_GC_WORK_MB': '100'}}.items():
+                printed, error, code = outcome(natively([overflows]), environment)
+                printed, dots = re.subn(rb'^\.\n', b'', printed, flags=re.M)
+                expect(f'{which} overflows of small stacks{mode}', (printed.decode(), error, code), (want, 'stack overflow', 1))
+                expect(f'{which} calls on them{mode}', dots > 4 * 1000, True)
+
+            many = build('many_tasks.tw', f'many_{which}', options)
+            for case, count, stacks, results, failures in MANY:
+                got = subprocess.run(natively([many, case, str(count)]), capture_output=True, text=True,
+                                     env={**os.environ, 'TW_TASK_STATS': '1'})
+                found = re.search(r'system: (\d+), kept: (\d+); tasks: (\d+), results: (\d+), failures: (\d+), '
+                                  r'channels: (\d+), room: (\d+)', got.stderr)
+                total = sum(range(count)) if case != 'in groups' else count // 10 * 45
+                held = [int(x) for x in found.groups()] if found else got.stderr
+                expect(f'{which} {count} tasks or channels, {case}', (got.stdout, held[:-1]),
+                       (f'{total}\n', [stacks, 1 if case == 'deep' else min(stacks, 16), 0, results, failures, 0]))
+                if not results and not failures:
+                    expect(f'{which} small tables in the end, {case}', held[-1] <= 64, True)
+
+            # A system that gives no more stacks ends the program, whoever asked. Linux has this limit for address space.
+            if 'linux' in os.environ.get('NATIVE_TARGET', sys.platform):
+                little = ['sh', '-c', 'ulimit -v 9000000; exec "$0" "waiting at once" 100', many]
+                expect(f'{which} no more stacks', outcome(natively(little), {'TW_HEAP_MB': '100'}),
+                       (b'', 'the system gives no address space for the stack of another task (100 wait)', 1))
+
+            reads = build('reads.tw', f'reads_{which}', options)
+            for case, steps, want in CONVERSATIONS:
+                expect(f'{which} input, {case}', converse(natively([reads, case]), steps), want)
+            given = f'{folder}/given'
+            with open(given, 'w') as f:
+                f.write('some text\n' * 100)
+            for name, redirect, case, want in [
+                    ('a file', f'< {given}', 'small pieces', '1000'), ('nothing', '< /dev/null', 'any', 'end end end'),
+                    ('no input at all', '<&-', 'any', 'end end end'), ('a folder', f'< {folder}', 'any', 'end end end')]:
+                if name == 'no input at all' and EMULATED:
+                    continue
+                printed = outcome(natively(['sh', '-c', f'exec "$0" "$1" {redirect}', reads, case]))
+                expect(f'{which} input from {name}', printed, (f'{want}\n'.encode(), None, 0))
+
+        for n, (name, source, options, processor, *change) in enumerate(MISTAKES):
+            if processor not in (None, PROCESSOR):
+                continue
+            here = f'{folder}/mistake_{n}'
+            problem = copy_of_runtime(here, *change)
+            if problem:
+                expect(name, problem, 'a change')
+                continue
+            if source.endswith('.c'):
+                # It finds the changed files where it finds the others.
+                os.makedirs(f'{here}/system')
+                shutil.copy(f'{HERE}/system/{source}', f'{here}/system')
+                source = f'system/{source}'
+            printed, error, code = outcome(natively([build(source, f'mistake_{n}_program', options, here)]), limit=20)
+            fine = b' 0 wrong' not in printed if source.endswith('.c') else \
+                printed.count(b'stack overflow') < len(OVERFLOWS) * 4 or code != 1
+            expect(f'noticed: {name}', fine or (code, error), True)
+
+        # The program and the check itself, on the side that everything is compared with.
+        for case, steps, want in CONVERSATIONS:
+            expect(f'Wasm input, {case}', converse([args.twk, 'run', f'{HERE}/system/reads.tw', '--', case], steps), want)
+    print(f'{failed} failed')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

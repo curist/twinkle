@@ -1,0 +1,134 @@
+// Waiting for time and for input that has ended. Only the order is known, not how long it takes.
+use @std.io.stdin
+use @std.time
+
+log := Cell.new("")
+
+fn note(s: String) {
+  log.update(fn(all) {
+    "${all}${s} "
+  })
+}
+
+fn show() {
+  println(log.get())
+  log.set("")
+}
+
+// Others go on in the meantime, and the shorter one comes first. The difference is far longer than a busy
+// machine needs to start the second one.
+a := Task.spawn(fn() {
+  time.sleep(500)
+  note("long")
+})
+b := Task.spawn(fn() {
+  time.sleep(1)
+  note("short")
+})
+c := Task.spawn(fn() {
+  for _ in 0..3 {
+    Task.yield()
+  }
+  note("ready")
+})
+note("top")
+a.await()
+b.await()
+c.await()
+show()
+
+// The same time: in the order in which they began to wait. Zero is a wait as well.
+same := collect n in 0..5 {
+  Task.spawn(fn() {
+    time.sleep(3)
+    note("${n}")
+  })
+}
+for t in same {
+  t.await()
+}
+none := Task.spawn(fn() {
+  time.sleep(0)
+  note("after zero")
+})
+negative := Task.spawn(fn() {
+  time.sleep(-5)
+  note("after less")
+})
+Task.spawn(fn() { note("ready") }).await()
+none.await()
+negative.await()
+show()
+
+// Whoever was woken comes to the end before the next one is woken.
+done: Channel<Int> = Channel.bounded(2)
+for n in 0..2 {
+  Task.spawn(fn() {
+    time.sleep(5)
+    note("${n} wakes")
+    Task.spawn(fn() {
+      note("${n} next")
+      done.send(n)
+    })
+  })
+}
+done.recv()
+done.recv()
+show()
+
+// Tasks that never wait let time pass all the same.
+stop := Cell.new(false)
+Task.spawn(fn() {
+  time.sleep(10)
+  stop.set(true)
+})
+busy := collect _ in 0..2 {
+  Task.spawn(fn() {
+    for !stop.get() {
+      Task.yield()
+    }
+  })
+}
+for t in busy {
+  t.await()
+}
+println("stopped")
+
+// Objects of tasks that sleep.
+sleepers := collect n in 0..6 {
+  Task.spawn(fn() {
+    held := collect i in 0..n {
+      "${n}.${i}"
+    }
+    time.sleep(4)
+    held.join(",")
+  })
+}
+garbage := (collect i in 0..50 {
+  "${i}"
+}).join(" ")
+println(garbage.len())
+for t in sleepers {
+  println(t.await())
+}
+
+// Input that has ended, and reads that get no time.
+fn read_all() String {
+  chunks := 0
+  for !stdin.eof() {
+    bytes := stdin.read_chunk(100)
+    if bytes.len() > 0 {
+      chunks = .inc()
+    }
+  }
+  "${chunks} chunks"
+}
+
+reader := Task.spawn(fn() { read_all() })
+Task.yield()
+println(reader.await())
+println(
+  "${stdin.read_chunk(10).len()} ${stdin.read_timeout(10, 0).len()} ${stdin
+    .read_timeout(10, 1)
+    .len()}",
+)

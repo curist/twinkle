@@ -29,7 +29,7 @@ COMPILER = 'boot/main.tw'
 def run(command, environment={}):
     """Seconds, the largest memory in MB, and the line of the collector. Ends everything if the command
     fails."""
-    # Tasks and `run_wasm` have no version in C, and building does not need them. The program
+    # `run_wasm` has no version in C, and building does not need it. The program
     # traps if it does.
     env = {**os.environ, 'NO_COLOR': '1', 'TWINKLE_C_MISSING_HOSTS_TRAP': '1', 'TW_GC_STATS': '1', **environment}
     start = time.time()

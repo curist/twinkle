@@ -10,7 +10,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
-#include <poll.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -41,8 +40,9 @@ static tw_ref tw_new_text(const char *text) { return tw_new_string(text, strlen(
 
 // Memory for the time of a call. It must not hold references: nobody looks for them there.
 static void *tw_buffer(void *old, size_t size) {
+  tw_need_room();
   void *p = realloc(old, size ? size : 1);
-  if (!p) tw_trap("the system has no more memory");
+  if (!p) tw_die("the system has no more memory");
   return p;
 }
 // A copy that ends with a zero. Freed by the caller.
@@ -74,6 +74,7 @@ static tw_ref tw_new_result(int32_t variant, tw_ref value) {
 // ── Printing ──────────────────────────────────────────────────────────────────────────────
 
 static void tw_write(FILE *stream, const char *bytes, size_t length) {
+  tw_need_room();
   // The two streams can lead to the same place, where the order has to be right.
   if (stream == stderr) fflush(stdout);
   if (length) fwrite(bytes, 1, length, stream);
@@ -138,6 +139,7 @@ static int tw_shortest(double x, char digits[18], int *exponent) {
 
 // The text of a number in JavaScript.
 static int tw_format(double x, char out[40]) {
+  tw_need_room();
   if (x != x) return snprintf(out, 40, "NaN");
   if (x == 0) return snprintf(out, 40, "0");
   char *p = out;
@@ -260,18 +262,18 @@ static tw_ref host_twinkle_runtime_env(tw_ref name) {
   tw_put(r, 0, tw_new_text(value));
   return r;
 }
-_Noreturn static void host_twinkle_runtime_exit(int64_t code) { tw_exit((int)(code & 255)); }
+_Noreturn static void host_twinkle_runtime_exit(int64_t code) {
+  char number[40], message[60];
+  tw_format((double)code, number);
+  snprintf(message, sizeof message, "host.exit(%s)", number);
+  tw_exit_here((int)(code & 255), message);
+}
 static int32_t host_twinkle_runtime_is_terminal(int64_t fd) { return isatty((int)fd); }
 
 static double host_twinkle_runtime_now(void) {
   return (double)(tw_nanoseconds() - tw_start_time) / 1e6;
 }
-static void host_twinkle_runtime_sleep(int64_t ms) {
-  fflush(stdout);
-  if (ms <= 0) return;
-  struct timespec left = {ms / 1000, ms % 1000 * 1000000};
-  while (nanosleep(&left, &left) && errno == EINTR) {}
-}
+static void host_twinkle_runtime_sleep(int64_t ms) { tw_sleep(ms); }
 static int64_t host_twinkle_runtime_random_i64(void) {
   int64_t n;
   tw_random_bytes(&n, sizeof n);
@@ -580,25 +582,58 @@ static tw_ref host_twinkle_runtime_write_buffer_raw(tw_ref path, int64_t at, int
 
 // ── Input ─────────────────────────────────────────────────────────────────────────────────
 
-static tw_ref tw_read_input(int64_t most, int timeout_ms) {
-  fflush(stdout);
-  if (most <= 0) return tw_new_bytes("", 0);
+// Other tasks run in the meantime. A negative time is no limit.
+static tw_ref tw_read_input(int64_t most, int64_t ms) {
+  if (most <= 0 || tw_input_ended) {
+    // As with a read that has to wait, the others get their turn.
+    tw_yield();
+    return tw_new_bytes("", 0);
+  }
   if (most > 1 << 24) most = 1 << 24;
-  struct pollfd input = {.fd = 0, .events = POLLIN};
-  if (timeout_ms >= 0 && poll(&input, 1, timeout_ms) <= 0) return tw_new_bytes("", 0);
+  if (!tw_wait_for_input(ms)) return tw_new_bytes("", 0);
   char *bytes = tw_buffer(0, (size_t)most);
   ssize_t n;
-  while ((n = read(0, bytes, (size_t)most)) < 0 && errno == EINTR) {}
-  if (n == 0) tw_input_ended = true;
+  while ((n = read(0, bytes, (size_t)most)) < 0) {
+    if (errno == EINTR) continue;
+    if (errno != EAGAIN && errno != EWOULDBLOCK) break;
+    // Another process with the same input was faster.
+    if (!tw_wait_for_input(ms)) break;
+  }
+  // An error is the end as well, or a program that reads until the end would never stop.
+  if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) tw_input_ended = true;
   tw_ref r = tw_new_bytes(bytes, n > 0 ? (size_t)n : 0);
   free(bytes);
   return r;
 }
 static tw_ref host_twinkle_runtime_stdin_read_chunk(int64_t most) { return tw_read_input(most, -1); }
 static tw_ref host_twinkle_runtime_stdin_read_timeout(int64_t most, int64_t ms) {
-  return tw_read_input(most, ms < 0 ? 0 : ms > INT32_MAX ? INT32_MAX : (int)ms);
+  return tw_read_input(most, ms < 0 ? 0 : ms);
 }
 static int32_t host_twinkle_runtime_stdin_eof(void) { return tw_input_ended; }
+
+// ── Tasks and channels ────────────────────────────────────────────────────────────────────
+
+static int32_t host_task_task_create(tw_ref function) { return tw_task_create(function); }
+static tw_ref host_task_suspend_await(int32_t id) { return tw_task_await(id); }
+static tw_ref host_task_suspend_try_await(int32_t id) { return tw_task_try_await(id); }
+static int32_t host_task_try_await_is_ok(tw_ref r) { return tw_is_value(r); }
+static tw_ref host_task_try_await_ok_value(tw_ref r) { return r; }
+static tw_ref host_task_try_await_err_message(tw_ref r) {
+  size_t length;
+  const char *message = tw_failure_message(r, &length);
+  return tw_new_string(message, length);
+}
+static void host_task_suspend_yield(void) { tw_yield(); }
+static int32_t host_task_channel_new(void) { return tw_channel_new(0); }
+static int32_t host_task_channel_bounded(int32_t capacity) {
+  if (capacity < 1) tw_trap("Channel.bounded: capacity must be >= 1");
+  return tw_channel_new(capacity);
+}
+static int32_t host_task_channel_send(int32_t id, tw_ref v) { return tw_channel_send(id, v); }
+static tw_ref host_task_channel_recv(int32_t id) { return tw_channel_receive(id); }
+static int32_t host_task_channel_recv_is_value(tw_ref r) { return tw_is_value(r); }
+static tw_ref host_task_channel_recv_value(tw_ref r) { return r; }
+static void host_task_channel_close(int32_t id) { tw_channel_close(id); }
 
 // ── Math ──────────────────────────────────────────────────────────────────────────────────
 

@@ -75,7 +75,7 @@ fi
 # read through different struct types. Whether `char` has a sign depends on the system otherwise.
 clang=("${cc[@]}" -std=gnu23 "$level" ${flags[@]+"${flags[@]}"} -ffp-contract=off
   -fno-strict-aliasing -fsigned-char -I "$here")
-runtime=("$here/twinkle.c" "$here/twinkle_heap.c")
+runtime=("$here/twinkle.c" "$here/twinkle_heap.c" "$here/twinkle_tasks.c")
 parts="$(sed -n '2s,^// parts: ,,p' "$c")"
 if [ "${parts:-1}" -gt 1 ] && [ -z "$whole" ]; then
   objects="$(mktemp -d)"

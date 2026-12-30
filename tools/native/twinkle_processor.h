@@ -1,19 +1,70 @@
 // Where processors differ, and nothing else does: arm64 and x86-64. It is the same on all systems.
 #pragma once
 
+#include <stdint.h>
+#include <string.h>
+
 // Writes the registers that a function has to leave as they were to the address %0, with room for
 // TW_SAVED_REGISTERS words. They are the same on all systems, also for a function with TW_RESULTS.
 #define TW_SAVED_REGISTERS 20
+
+// `tw_switch(from, to)` goes on with another stack. It puts the same registers on the stack in use and the
+// place where it stopped into `*from`. `to` is such a place of another stack, where the call that
+// stopped there returns now. All other registers were saved by the caller, as for any function. What rounds
+// numbers has registers of its own, which nothing here changes.
+//
+// `tw_new_place(end, start)` is the place of a stack without calls that ends at `end`: going on there
+// calls `start`, which must not return. Some systems want the last 16 bytes of a stack left free. The registers
+// take TW_PLACE_SIZE bytes from the place on, so whoever searches the stack from there finds them.
+//
+// TW_EMPTY_STACK is where the stack pointer has to be when a function starts on such a stack.
 #if defined(__aarch64__)
 #define TW_SAVE_REGISTERS                                                                      \
   "stp x19, x20, [%0]\n stp x21, x22, [%0, #16]\n stp x23, x24, [%0, #32]\n"                   \
   "stp x25, x26, [%0, #48]\n stp x27, x28, [%0, #64]\n stp x29, x30, [%0, #80]\n"              \
   "stp d8, d9, [%0, #96]\n stp d10, d11, [%0, #112]\n stp d12, d13, [%0, #128]\n"              \
   "stp d14, d15, [%0, #144]\n"
+#define TW_EMPTY_STACK(end) ((uintptr_t)(end) - 16)
+#define TW_PLACE_SIZE 160
+__attribute__((naked, noinline)) static void tw_switch(void **from, void *to) {
+  __asm__(
+      "sub sp, sp, #160\n"
+      "stp x19, x20, [sp]\n stp x21, x22, [sp, #16]\n stp x23, x24, [sp, #32]\n"
+      "stp x25, x26, [sp, #48]\n stp x27, x28, [sp, #64]\n stp x29, x30, [sp, #80]\n"
+      "stp d8, d9, [sp, #96]\n stp d10, d11, [sp, #112]\n stp d12, d13, [sp, #128]\n"
+      "stp d14, d15, [sp, #144]\n"
+      "mov x9, sp\n str x9, [x0]\n mov sp, x1\n"
+      "ldp x19, x20, [sp]\n ldp x21, x22, [sp, #16]\n ldp x23, x24, [sp, #32]\n"
+      "ldp x25, x26, [sp, #48]\n ldp x27, x28, [sp, #64]\n ldp x29, x30, [sp, #80]\n"
+      "ldp d8, d9, [sp, #96]\n ldp d10, d11, [sp, #112]\n ldp d12, d13, [sp, #128]\n"
+      "ldp d14, d15, [sp, #144]\n"
+      "add sp, sp, #160\n ret\n");
+}
+static void *tw_new_place(char *end, void (*start)(void)) {
+  uint64_t *registers = (uint64_t *)(TW_EMPTY_STACK(end) - TW_PLACE_SIZE);
+  memset(registers, 0, TW_PLACE_SIZE);
+  registers[11] = (uint64_t)start; // x30, where a function returns to
+  return registers;
+}
 #elif defined(__x86_64__)
 #define TW_SAVE_REGISTERS                                                                      \
   "movq %%rbx, (%0)\n movq %%rbp, 8(%0)\n movq %%r12, 16(%0)\n movq %%r13, 24(%0)\n"           \
   "movq %%r14, 32(%0)\n movq %%r15, 40(%0)\n"
+// As if a call had just written its return address, which is 0 here.
+#define TW_EMPTY_STACK(end) ((uintptr_t)(end) - 24)
+#define TW_PLACE_SIZE 56
+__attribute__((naked, noinline)) static void tw_switch(void **from, void *to) {
+  __asm__(
+      "pushq %rbx\n pushq %rbp\n pushq %r12\n pushq %r13\n pushq %r14\n pushq %r15\n"
+      "movq %rsp, (%rdi)\n movq %rsi, %rsp\n"
+      "popq %r15\n popq %r14\n popq %r13\n popq %r12\n popq %rbp\n popq %rbx\n ret\n");
+}
+static void *tw_new_place(char *end, void (*start)(void)) {
+  uint64_t *registers = (uint64_t *)(TW_EMPTY_STACK(end) - TW_PLACE_SIZE);
+  memset(registers, 0, TW_PLACE_SIZE + 8);
+  registers[6] = (uint64_t)start;
+  return registers;
+}
 #else
 #error "which registers does a function have to save here?"
 #endif

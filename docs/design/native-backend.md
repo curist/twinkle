@@ -316,7 +316,7 @@ We write the code that has to follow this, but clang may rearrange it. What foll
 - Where clang could go further than that, an empty `asm` statement that uses the reference keeps it alive. Whether it is needed, and where,
   shows in tests that collect at every allocation.
 - Registers have to be saved to the stack before scanning.
-- The stack of every waiting task has to be scanned too.
+- The stack of every waiting task has to be scanned too, and all that the scheduler holds: functions that have not started, results, and values in channels or with waiting senders.
 - References must not hide in memory of C, see [Calling C](#calling-c).
 
 ### Which collector
@@ -567,21 +567,28 @@ of `Buffer` already take and return `Int`. Until then, no code should rely on sm
 
 ## Tasks
 
-The scheduler is JavaScript today and suspends with JSPI. Natively each task gets its own stack, and
-switching is a few instructions of assembly per processor. The rules for the order of tasks, for deadlocks
-and unobserved failures have to be the same as in `runtime.mjs`; the `tasks` generator of `program_fuzz`
-checks them.
+On Wasm the scheduler is JavaScript and suspends with JSPI. Natively it is in C, in `tools/native/twinkle_tasks.c`, and each task has its own stack.
+The rules for the order of tasks, for deadlocks and for failures that nobody waits for are the same as in `runtime.mjs`; the programs in `tools/native/programs` and the `tasks`
+generator of `program_fuzz` check them.
 
+- **Switching** is a few instructions of assembly for each processor, in `twinkle_processor.h`. It saves the registers that a call preserves and changes the stack pointer.
+- **The loop** that chooses the next task runs on the stack that the system gave us. The top level of the program is a task with a stack of its own.
+- **Stacks** reserve 1 GB of address space each. That allows deeper recursion than a task on V8, also without optimization. The system gives memory when it is touched. So a
+  task that waits costs one page of its stack, usually 4 KB on Linux and 16 KB on macOS, and a few more for what the system itself notes about the address space. One that
+  has not started costs nearly nothing. Some stacks are kept for the next tasks, and the others go back to the system.
 - **Waiting** for timers and input goes through `poll`, which every system has.
-- **`try_await`** catches traps in a task. A trap then has to leave the task instead of ending the program. No code
-  of the program runs after a trap, not even `defer`, so its stack can simply be dropped.
-- **Stack size.** Address space can be reserved generously and is only used when touched.
+- **An error** in a task ends the task, and goes to those that wait for it. No code of the program runs after that, not even `defer`, so the stack can simply be dropped.
+- **A stack overflow** is such an error too. In generated code it runs into the guard below the stack. The handler for that fault lets the program continue in a function that ends the
+  task, and returns. Code in C that must not stop in the middle asks for room first (`tw_need_room`).
+- **A task that never waits stops all others**, as on Wasm, and so does a C function that blocks.
+
+How this was chosen, what others do and what is still open: [native-tasks.md](../plans/archive/native-tasks.md).
 
 ### Deep recursion
 
-This gets much simpler. We choose the size of the stack: a gigabyte reserved costs nothing until it is used. A guard page
-and a handler on another stack turn an overflow into our own message. The transformation in
-[stack-safety-transform.md](../plans/stack-safety-transform.md) would then be needed for browsers only.
+This gets much simpler. We choose the size of the stack: a gigabyte reserved costs nothing until it is used. A guard
+and a handler on another stack turn an overflow into our own message, which `try_await` can catch. The transformation in
+[stack-safety-transform.md](../plans/stack-safety-transform.md) is then needed for browsers only.
 
 ### Several threads
 
@@ -923,15 +930,18 @@ the repository. The Rust compiler can stay as a second opinion for as long as it
 ### Systems
 
 Programs run on macOS with arm64, and on Linux with arm64 and x86-64. Browsers stay with Wasm. Windows is a separate project, mostly because of host
-functions. Tasks need code for each processor, to switch stacks.
+functions. Tasks need code for each processor, to switch stacks. It is there for these two.
 
 **There is one way for all systems, and no `#ifdef` for any of them.** What the runtime asks the system is POSIX, or a call that macOS and Linux share. If a system
 refuses something, the program ends with a message and does not try a second way. This also keeps the way open for Cosmopolitan, which offers the same calls everywhere. Only processors differ, in `tools/native/twinkle_processor.h`: which registers a function has to leave as
-they were. Where systems would show a difference, the runtime does the work itself:
+they were, and how to switch between stacks. One exception could not be avoided: after a stack overflow the program continues in another function, and each system has its own names for the registers in the context of a signal. Where systems would show a difference, the runtime does the work itself:
 
 | | What differs | What we do |
 | --- | --- | --- |
-| Stack | Each system has another function that says where it is, and other sizes of the guard behind it | The stack is memory of our own, with a guard that is larger than any frame. So the collector and the handler for faults know both ends |
+| Stack | Each system has another function that says where it is, and other sizes of the guard behind it | Each stack is memory of our own, with a guard that is larger than any frame. So the collector and the handler for faults know both ends |
+| Large pages | Linux may give 2 MB at once, for a task that needs a few KB | Stacks end in the middle between two places where so much fits |
+| Leaving the handler of a fault | On macOS a program that jumps out of it ends at the next fault | The handler changes where the program continues, and returns |
+| `poll` | macOS answers for `/dev/null` that it cannot be asked | Every answer except "nothing yet" means: read, which tells what is the matter |
 | Default size of the heap | A container can have far less memory than the machine, and is stopped without a message if it takes more | Half of what the machine has, or half of the limit of the container or service. No POSIX call tells that limit, so it is read from files (cgroup v2 and v1), which are not there on macOS |
 | Errors of files | The texts of macOS, glibc and musl differ, and all of them from those on Wasm | The code, text and full path that programs see on Wasm. Paths are resolved first, as there: `""` is the current folder, and `missing/..` exists |
 | Order of a folder | The system's own, different on each | By name |
@@ -943,7 +953,8 @@ they were. Where systems would show a difference, the runtime does the work itse
 
 **Address space.** A program reserves more than it uses, for the heap, the stack and buffers. Linux allows that by default. If it is told to promise only the
 memory that it has (`vm.overcommit_memory=2`), or if there is a limit for the address space (`ulimit -v`), the program ends at the start with a message.
-A smaller `TW_HEAP_MB` helps then, as long as there is room for the stack.
+A smaller `TW_HEAP_MB` helps then, as long as there is room for the stack. Each task that waits needs a stack as well. If the system gives no more, the program ends with a message that says so. On Linux
+the number of mappings has a limit too (`vm.max_map_count`), and each stack takes two.
 
 **A program for Linux is one file** that needs no library of the system, because musl is linked into it. So it runs on every distribution, and in an empty container. A program with
 glibc would need that version or a newer one on the other machine. What speaks for glibc, a fast `malloc`, does not matter here, since objects have a heap
@@ -966,7 +977,7 @@ others needs a signature from Apple's program.
 
 Two backends for the same module are the best test we can have: **every program must behave the same in both.**
 
-1. Fixtures and the boot suite, compiled natively.
+1. Fixtures and the boot suite, compiled natively. Some tests of the suite run Wasm themselves. They are named in a list, and `tools/native/suite_check.py` makes sure that they and no others stop at that.
 2. `program_fuzz`, `vector_fuzz` and `library_check` with a choice of target.
 3. The compiler, built natively, must write exactly the same Wasm for itself as the Deno version does. This exercises almost everything at once.
 4. Modes of the collector, chosen when a program starts (`tools/native/twinkle_heap.c`): collect at every allocation, or every n-th; fill freed memory with a pattern; check
@@ -985,7 +996,7 @@ programs are for `make fuzz` and the nightly tests, which print the seed of a fa
 
 **On Linux** the same tests run. In CI (`.github/workflows/native.yml`) they do so on machines with each of the two processors. From another system, `tools/native/linux_check.sh` compiles there and
 runs the programs in a container, with `--arch amd64` for the other processor if the container system can emulate it. `NATIVE_TARGET` and `NATIVE_RUN` in `check.py` are
-what it is made of. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers and NaN. The
+what it is made of. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers and NaN. For tasks it is `task_check.py`: switching, stacks that run out, very many tasks, and input that arrives in between. The
 address sanitizer needs the clang of the system that the program runs on, so its builds are only for macOS and for Linux machines.
 
 [Wastrel](https://codeberg.org/andywingo/wastrel) compiles Wasm with garbage collection to C as well, and uses Whippet. It needs Linux, and GCC for tail calls, so it is nothing to build on, but
@@ -1017,7 +1028,7 @@ Sizes are relative to each other.
 | 1b | **Trial for the collector**, done, see [the result](#written-in-twinkle). Raw memory, the check against allocation, and a marking loop in Twinkle on a native heap of more than 4 GB, against the same loop in C. Whippet on macOS and Wastrel in a container for comparison | S | Whether the collector can be written in Twinkle | The loop is clearly slower than in C and the reason cannot be removed. Then the collector is a library or written in C |
 | 2 | **Collector and host functions.** The compiler builds itself natively, with identical output | L | A real program, and a compiler without Deno for `build` and `check` | It needs much more time or memory than on V8, and sticky marks would not change that |
 | 3 | **C interface.** Numbers, strings, handles, buffers, linking, C files | M | The first thing Wasm cannot do | |
-| 4 | **Tasks**, traces, stack overflow | M | All programs work, except those that use JavaScript | |
+| 4 | **Tasks** and stack overflow, done. Traces | M | All programs work, except those that use JavaScript | |
 | 5 | **Speed.** Objects that are never made, repeated reads and checks, sticky marks, constants | L | Each part measured alone, and dropped if it does not pay | |
 | 6 | **`twk` without Deno**, for everything but running Wasm: language server, releases, Linux | M | The dream | |
 | 7 | **Bootstrapping from C** | S | Rust is optional | |
@@ -1025,13 +1036,17 @@ Sizes are relative to each other.
 ### When it is complete
 
 The native backend is complete when every program that uses no JavaScript of its own gives the same output as on Wasm, traps
-included, on macOS and Linux. A list of what does not work yet shows how far away that is.
+included, on macOS and Linux. What does not work yet:
+
+- An error shows its message, but no trace.
+- `run_wasm`, and `extern` blocks for JavaScript. Both stay with Wasm.
+- C libraries.
+- The message of a stack overflow is ours and not that of V8, which a program can see with `try_await`.
 
 After stage 2:
 
-1. **Linux early.** The native tests run there and in CI. Finding the stack and switching between tasks depend on the platform, so this
-   comes before tasks.
-2. Tasks and channels, see [the plan](../plans/native-tasks.md), then traces. Without tasks many programs do not work.
+1. **Linux early**, done. The native tests run there and in CI.
+2. Tasks and channels, done, see [Tasks](#tasks). Then traces.
 3. C libraries. They are something that Wasm cannot do.
 4. `twk` without Deno, then releases.
 
@@ -1122,15 +1137,14 @@ Recommended, to be confirmed before the stage that needs them:
 | Raw memory | Separate from `Buffer`, 64-bit addresses, only for the library | 1b, done |
 | Knowing the owner | A hint in the header beside the tracing collector, no exact counts, see [measurement A](#result-of-a) | 2 |
 | Linear memory | Reserve 4 GB, keep 32-bit addresses | 2 |
-| Tasks | A stack for each | 4 |
+| Tasks | A stack for each | 4, done |
 
 Open, and yours to decide:
 
 1. Is the [result of stage 1](#what-the-first-stage-showed) good enough to go on? The mark was: level with V8 over all of AWFY, and no program more than 1.5x slower, **as a mark and not as a verdict**.
    What misses it is looked into, and the cause decides: objects that need not be made, and repeated reads and checks, have known remedies.
    Slow calls, casts or allocation do not, and would be a reason to stop. Even without a gain in speed there remain a `twk` that stands on its own and the use of C.
-2. What comes first after the speed jobs, tasks or C libraries?
-3. Should `twk run` and `twk test` of the native version run native programs, with clang, or not exist there?
+2. Should `twk run` and `twk test` of the native version run native programs, with clang, or not exist there?
 
 ## All ideas in one table
 
@@ -1149,6 +1163,6 @@ So that nothing gets lost. **Ideas for speed and memory** have a list of their o
 | Interpreter for the `LinkedModule` | `twk run`, checks both backends | M | | Yes |
 | Threads with a heap each | Several cores | L | Collector state in one struct | |
 | Shared values between threads | The same without copies | XL | Safe ownership | |
-| Linux | More users of the binary. Done, without tasks | M | Stage 4 | |
+| Linux | More users of the binary. Done | M | Stage 4 | |
 | Raw memory for user code | Structs of C without copies | S | A decision on safety | |
 | Machine code without C | No clang, stack maps, any tail call | XL | Reuses collector and host functions | |

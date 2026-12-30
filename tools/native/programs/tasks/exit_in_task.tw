@@ -1,0 +1,9 @@
+// Only the task ends. When all others are done it is the exit code.
+use @std.proc
+
+Task.spawn(fn() { proc.exit(5) })
+Task.spawn(fn() {
+  Task.yield()
+  println("goes on")
+})
+println("end")

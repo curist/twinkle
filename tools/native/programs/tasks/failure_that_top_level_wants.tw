@@ -1,0 +1,9 @@
+t := Task.spawn(fn() Int { error("from the task") })
+Task.spawn(fn() {
+  for i in 0..100 {
+    Task.yield()
+    println(i)
+  }
+})
+println("before")
+println(t.await())

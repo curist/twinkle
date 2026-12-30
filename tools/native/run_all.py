@@ -37,14 +37,16 @@ TOGETHER = {
                often(7)),
     'collector': ([f'{HERE}/collector_check.py'], {}),
     'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
+    'tasks': ([f'{HERE}/task_check.py'], {}),
     'connection': ([f'{HERE}/connection_check.py'], {}),
     'allocations': ([f'{HERE}/allocation_check.py'], {}),
     'text': ([f'{HERE}/text_check.py'], {}),
     'system': ([f'{HERE}/system_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
 }
-# On its own: it prints times that should mean something, and needs much memory.
-ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('SELF_BUILD_FLAGS', ''))], {})}
+# On their own: they need much memory, and the first one prints times that should mean something.
+ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('SELF_BUILD_FLAGS', ''))], {}),
+         'suite': ([f'{HERE}/suite_check.py'], {})}
 
 
 def run(command, environment):

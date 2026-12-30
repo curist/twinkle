@@ -54,10 +54,14 @@
 
 // ── Traps ─────────────────────────────────────────────────────────────────────────────────
 
-// Ends the program with an error. Output that was printed before comes out first.
+// An error of the task that runs. It ends the program if it is the top level, or if nobody waits for the
+// task. Output that was printed before comes out first.
 _Noreturn __attribute__((cold, noinline)) void tw_trap(const char *message);
 // The same with a message that can contain zeros.
 _Noreturn __attribute__((cold, noinline)) void tw_fail(const char *message, size_t length);
+// Ends the program with an error, whoever runs: there is no memory, or something is broken.
+_Noreturn __attribute__((cold, noinline)) void tw_die(const char *message);
+_Noreturn void tw_die_with(const char *message, size_t length);
 
 #ifdef TW_NO_CHECKS
 #define TW_CHECK(ok, message) ((void)0)
@@ -427,14 +431,53 @@ extern tw_ref *const tw_globals[];
 extern const uint32_t tw_global_count;
 #endif
 
-// Between twinkle.c and twinkle_heap.c.
+// Between the files of the runtime.
 void tw_start_heap(void);
 void tw_end_heap(void);
 char *tw_reserve(size_t size);
-extern char *tw_stack_end;
 
-// Prepares memory and stack and runs `program`. Never returns.
-int tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void));
+// Prepares the memory and runs `program`. `call` calls a function of a task, and is null if there are no tasks.
+_Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
+                       tw_ref (*call)(tw_ref));
 extern int tw_argc;
 extern char **tw_argv;
 _Noreturn void tw_exit(int code);
+
+// ── Tasks ─────────────────────────────────────────────────────────────────────────────────
+
+// See twinkle_tasks.c. A program without tasks is one as well.
+_Noreturn void tw_run(void (*program)(void), tw_ref (*call)(tw_ref));
+void tw_end_tasks(void);
+
+// The stack in use.
+extern char *tw_stack_start, *tw_stack_end;
+
+// An overflow of the stack ends a task wherever it happens. Other tasks go on, so it must not happen in C code that
+// has a lock, or changes something that others use, as the C library, the collector and the scheduler
+// do. Such code calls this first, and then has more than enough.
+#define TW_ROOM ((size_t)256 << 10)
+TW_INLINE void tw_need_room(void) {
+  if (TW_UNLIKELY((uintptr_t)__builtin_frame_address(0) - (uintptr_t)tw_stack_start < TW_ROOM)) tw_trap("stack overflow");
+}
+
+int32_t tw_task_create(tw_ref function);
+tw_ref tw_task_await(int32_t id);
+tw_ref tw_task_try_await(int32_t id);
+void tw_yield(void);
+void tw_sleep(int64_t ms);
+bool tw_wait_for_input(int64_t ms);
+int32_t tw_channel_new(int32_t capacity);
+bool tw_channel_send(int32_t id, tw_ref v);
+tw_ref tw_channel_receive(int32_t id);
+void tw_channel_close(int32_t id);
+
+// Waiting for a task or a channel may give no value, but a failure or that the channel is closed. No
+// object has the type 0.
+TW_INLINE bool tw_is_value(tw_ref r) { return !r || tw_is_i31(r) || TW_TYPE(r); }
+const char *tw_failure_message(tw_ref r, size_t *length);
+
+// `proc.exit`. As with JavaScript, it is an error with this message in a task.
+_Noreturn void tw_exit_here(int code, const char *message);
+
+// Calls `reference` with all that the scheduler holds, and `words` with each stack but the one in use.
+void tw_each_task_root(void (*reference)(tw_ref), void (*words)(char *from, char *to));

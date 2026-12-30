@@ -1,5 +1,7 @@
+use @std.proc
 use @std.testing as runner
 
+use .helpers.in_tasks.{in_tasks}
 use .suites.access_runs_suite
 use .suites.alias_constructors_suite
 use .suites.alias_reexport_suite
@@ -235,7 +237,7 @@ use .suites.wasm_layout_suite
 use .suites.wasm_plan_suite
 use .suites.wat_suite
 
-runner.run_all([
+suites := [
   assert_helpers_suite.suite(),
   argparse_suite.suite(),
   alias_reexport_suite.suite(),
@@ -470,4 +472,10 @@ runner.run_all([
   stale_results_suite.suite(),
   opaque_types_suite.suite(),
   collector_suite.suite(),
-])
+]
+
+runner.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
+  suites.map(fn(s) { in_tasks(s) })
+} else {
+  suites
+})

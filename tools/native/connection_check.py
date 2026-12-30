@@ -11,15 +11,13 @@ the runs that notice it. `often` only collects often, and prints something else 
 import argparse
 import os
 import platform
-import re
-import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, RUNTIME, every, jobs, natively, outcome
+from check import BUILDS, HERE, ROOT, copy_of_runtime, every, jobs, natively, outcome
 
 # Some mistakes let a program run forever, without any allocation that could be counted. The limit is for
 # the time of the processor, so it does not depend on what else the machine does.
@@ -43,8 +41,8 @@ MISTAKES = [
      r'\n  add_registers_and_stack\(\);', ''),
     ('the stack is searched from the wrong end', 'collections', 'twinkle_heap.c',
      r'\(int64_t\)here, \(int64_t\)tw_stack_end', '(int64_t)here - (tw_stack_end - here), (int64_t)here'),
-    ('the search ends too early in the stack', 'registers', 'twinkle.c',
-     r'(\n  )(program\(\);)', r'\1tw_stack_end = (char *)__builtin_frame_address(0) - 400;\1\2', 'O2'),
+    ('the search ends too early in the stack', 'registers', 'twinkle_tasks.c',
+     r'(\n    )(program\(\);)', r'\1tw_stack_end = (char *)__builtin_frame_address(0) - 400;\1\2', 'O2'),
     ('a global is left out', 'collections', 'c',
      r'(tw_globals\[\] = \{\n)  &\w+,', r'\1'),
     ('a global of the program is left out', 'globals', 'c',
@@ -74,6 +72,43 @@ MISTAKES = [
      r'(static tw_ref tw_new_result\(int32_t variant, tw_ref value\) \{\n)(  tw_ref payload = tw_new_array\(1\);\n)',
      r'\1  uintptr_t hidden = ~(uintptr_t)value;\n  __asm__ volatile("" : "+r"(hidden));\n  value = 0;\n'
      r'\2  value = (tw_ref)~hidden;\n', 'O2'),
+    # What the scheduler holds (twinkle_tasks.c).
+    ('the stack of a waiting task is not searched', 'tasks', 'twinkle_tasks.c',
+     r'words\(t->place, t->stack \+ TW_STACK_SIZE\);', '{}'),
+    ('the stack of a waiting task is searched from the wrong end', 'tasks', 'twinkle_tasks.c',
+     r'words\(t->place, t->stack \+ TW_STACK_SIZE\);', 'words((char *)t->place - 4096, t->place);'),
+    ('the registers of a waiting task are left out', 'tasks', 'twinkle_tasks.c',
+     r'words\(t->place, t->stack', 'words((char *)t->place + TW_PLACE_SIZE, t->stack', 'O2'),
+    ('the stack of the top level is not searched while it waits', 'tasks', 'twinkle_tasks.c',
+     r'\n  add_stack_of\(&top, words\);', ''),
+    ('a function that has not started is no root', 'tasks', 'twinkle_tasks.c',
+     r'\n    reference\(t->value\);', r'\n    if (t->state != NOT_STARTED) reference(t->value);'),
+    ('a value with a waiting sender is no root', 'channels', 'twinkle_tasks.c',
+     r'\n    reference\(t->value\);', r'\n    if (t->state != IN_CHANNEL) reference(t->value);', 'O2'),
+    ('a value for a task that was woken is no root', 'channels', 'twinkle_tasks.c',
+     r'\n    reference\(t->value\);', r'\n    if (t->state != READY) reference(t->value);'),
+    ('a value for the top level is no root', 'channels', 'twinkle_tasks.c',
+     r'\n  reference\(top.value\);', ''),
+    ('a result is no root', 'tasks', 'twinkle_tasks.c',
+     r'\n  for EACH\(e, results\) reference\(e->value\);', ''),
+    ('a value in a channel is no root', 'channels', 'twinkle_tasks.c',
+     r'i < c->count; i\+\+\) reference\(', r'i < 0; i++) reference('),
+    ('a value around the end of the ring is no root', 'channels', 'twinkle_tasks.c',
+     r'reference\(c->values\[\(c->from \+ i\) & \(c->room - 1\)\]\)', 'if (c->from + i < c->room) reference(c->values[c->from + i])'),
+    # The order of turns, and who has which stack.
+    ('a stack is used again while its task waits', 'tasks', 'twinkle_tasks.c',
+     r'(\n  if \(t->state == ENDED\) finish\(t\);)', r'\1\n  else if (t != &top) give_back_stack(t->stack);'),
+    ('a task that is woken goes to the front', 'tasks', 'twinkle_tasks.c',
+     r'(t->state = READY;\n)  add\(&ready, t\);', r'\1  t->next = ready.first;\n  ready.first = t;\n  if (!ready.last) ready.last = t;'),
+    ('the last one that waits is woken first', 'channels', 'twinkle_tasks.c',
+     r'add\(&c->receivers, current\);',
+     'current->next = c->receivers.first;\n  c->receivers.first = current;\n  if (!c->receivers.last) c->receivers.last = current;'),
+    ('an await that has its answer gives up the turn', 'tasks', 'twinkle_tasks.c',
+     r'(\n  e = find\(&results, id\);)', r'\n  wake(current);\n  end_turn();\1'),
+    ('a send into free room gives up the turn', 'channels', 'twinkle_tasks.c',
+     r'(\n    add_value\(c, v\);)', r'\1\n    wake(current);\n    end_turn();'),
+    ('an error is kept for the next wait', 'task_errors', 'twinkle_tasks.c',
+     r'\n    current->failure = 0;', ''),
 ]
 
 
@@ -101,17 +136,12 @@ def main():
             c, want, n = programs[program]
             here = f'{folder}/{number}_{build}'
             os.makedirs(here)
-            for f in RUNTIME:
-                shutil.copy(f'{HERE}/{f}', here)
             with open(f'{here}/program.c', 'w') as f:
                 f.write(c)
-            path = f'{here}/{"program.c" if file == "c" else file}'
-            if name != NO_MISTAKE:
-                text, count = re.subn(pattern, replacement, open(path).read())
-                if count != 1:
-                    return {}, f'the text to change is there {count} times'
-                with open(path, 'w') as f:
-                    f.write(text)
+            change = () if name == NO_MISTAKE else ('program.c' if file == 'c' else file, pattern, replacement)
+            problem = copy_of_runtime(here, *change)
+            if problem:
+                return {}, problem
             built = subprocess.run([f'{here}/build.sh', f'{here}/program.c', '-o', f'{here}/program', *BUILDS[build]],
                                    capture_output=True, text=True)
             if built.returncode:

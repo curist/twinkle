@@ -1,0 +1,560 @@
+# Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.
+enums in containers::tasks and channels
+enum layout::programs whose types have the same ids
+nested closure captures::scalars at two and three levels
+nested closure captures::reference values at two and three levels
+nested closure captures::type-parameter values
+nested closure captures::captures used, reordered and shadowed by the middle closure
+nested closure captures::loop, pattern, tuple and block locals
+nested closure captures::closures stored in records, vectors and other closures
+nested closure captures::callbacks inside callbacks
+nested closure captures::collect, for, case and try in the inner closure
+nested closure captures::closures sharing one built vector
+nested closure captures::function values that build and return vectors
+nested closure captures::pattern locals of captured, global and tuple scrutinees
+nested closure captures::captured values stay frozen when the outer name is updated
+nested closure captures::type parameters that only a capture mentions
+nested closure captures::capture-only type parameters at depth
+nested closure captures::captures tell specializations apart
+nested closure captures::bounds used inside closures
+nested closure captures::generic containers in closures
+nested closure captures::generic closures as callbacks
+nested closure captures::closures in recursive generic functions
+control flow::nothing after a break or return runs
+check_command::a warning of the parser
+check_command::a warning of the parser in an imported module
+dict_secrets::dicts behave the same with all secrets
+dict_secrets::a program cannot find out the hash of a key
+dict_secrets::chosen numbers cost no more than others
+dict_secrets::chosen short texts cost no more than others
+dict_secrets::keys with one hash stay apart
+dict_secrets::keys spread as if their places were random
+dict_secrets::texts of all lengths have hashes of their own
+dict_secrets::versions of a dict do not change each other
+dict_secrets::chosen texts cost no more than others
+stdlib buffer::truncate does not make a region longer
+parser::a record literal does not replace what stands before it on the line
+expressions that never complete::return in every place
+expressions that never complete::break in every place
+expressions that never complete::continue in every place
+expressions that never complete::a call that never returns in every place
+expressions that never complete::constant conditions
+expressions that never complete::operands
+expressions that never complete::types that no value determines
+expressions that never complete::loops
+expressions that never complete::functions that never return, as values
+expressions that never complete::functions used before they are checked
+expressions that never complete::top-level variables
+expressions that never complete::assigned parts of a value that never arrives
+Never as a type::a function that never completes
+Never as a type::written type arguments
+Never as a type::inferred type arguments
+Never as a type::a variable bound again
+Never as a type::other holders bound again
+Never as a type::a type does not depend on the place
+Never as a type::a result that never returns
+Never as a type::a chain of functions that never return
+Never as a type::imported values that never return
+Never as a type::a top-level value known late
+Never as a type::a name hidden by another variable
+Never as a type::a loop condition that never completes
+Never as a type::a variable used at two types
+short_forms::any element of a vector literal gives the type
+short_forms::the type can be given for a part inside
+short_forms::any branch gives the type
+short_forms::operands and arguments give each other's type
+short_forms::the results of a function give each other's type
+short_forms::a part that never completes gives no type
+short_forms::evaluation order
+short_forms::the body of a generic function gives its result type
+short_forms::a caller does not give a generic function its result type
+short_forms::statements in an arm use the types of other arms
+contract methods::derived equality
+contract methods::own equality
+contract methods::own equality of a part
+contract methods::own equality of an enum without payloads
+contract methods::own equality of a generic type
+contract methods::cells
+contract methods::channels, tasks and iterators
+contract methods::values with shared parts
+contract methods::the same reference
+contract methods::values unequal to themselves in every place
+contract methods::the same long string
+contract methods::deep values of large types
+contract methods::an enum with very many variants
+contract methods::every part of a large value
+contract methods::functions named like builtins
+contract methods::another method called eq
+contract methods::equality of a recursive type with a literal
+contract methods::a method that needs itself for its elements
+contract methods::Stringify and Ord
+contract methods::access contracts
+contract methods::an interpolated element
+syntax of access contracts on types of the program::loops
+syntax of access contracts on types of the program::collect
+syntax of access contracts on types of the program::a type with both contracts
+syntax of access contracts on types of the program::leaving a loop and rebinding the collection
+syntax of access contracts on types of the program::reads
+syntax of access contracts on types of the program::writes
+syntax of access contracts on types of the program::nested writes
+syntax of access contracts on types of the program::writes on a type without `append`
+syntax of access contracts on types of the program::types of elements
+syntax of access contracts on types of the program::methods with inferred results
+syntax of access contracts on types of the program::types of the library
+syntax of access contracts on types of the program::traps
+syntax of access contracts on types of the program::private methods and types of other modules
+generic indexed assignment::IndexWrite alone
+generic indexed assignment::IndexRead and IndexWrite
+generic indexed assignment::nested targets
+generic indexed assignment::variables in the target
+fixture output::access_runs/values.tw
+fixture output::cfg/mutvec_call/arraylit_seed.tw
+fixture output::cfg/mutvec_call/caller_alias.tw
+fixture output::cfg/mutvec_call/mixed_owned.tw
+fixture output::cfg/mutvec_call/multi_wrap.tw
+fixture output::cfg/mutvec_call/recursive_record_alias.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_alias.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_capture.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_double_pass.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_escape.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_field_escape.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_mixed_lineage.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_mixed_mono.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_nested_borrow.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_sugar.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_swap.tw
+fixture output::cfg/mutvec_call/recursive_record_by_value_helper.tw
+fixture output::cfg/mutvec_call/recursive_record_escape.tw
+fixture output::cfg/mutvec_call/recursive_record_field_alias_escape.tw
+fixture output::cfg/mutvec_call/recursive_record_field_alias_hop.tw
+fixture output::cfg/mutvec_call/recursive_record_field_escape.tw
+fixture output::cfg/mutvec_call/recursive_record_fresh_lineage.tw
+fixture output::cfg/mutvec_call/recursive_record_fresh_substitute.tw
+fixture output::cfg/mutvec_call/recursive_record_helper_closure.tw
+fixture output::cfg/mutvec_call/recursive_record_helper_substitute.tw
+fixture output::cfg/mutvec_call/recursive_record_mixed_lineage.tw
+fixture output::cfg/mutvec_call/recursive_record_multi_scalar.tw
+fixture output::cfg/mutvec_call/recursive_record_mutual.tw
+fixture output::cfg/mutvec_call/recursive_record_other_field.tw
+fixture output::cfg/mutvec_call/recursive_record_scratch.tw
+fixture output::cfg/mutvec_call/recursive_record_shared_helper.tw
+fixture output::cfg/mutvec_call/recursive_record_two_hop.tw
+fixture output::cfg/mutvec_call/recursive_record_unsupported.tw
+fixture output::cfg/mutvec_call/sieve_escape.tw
+fixture output::cfg/mutvec_call/sieve_scratch.tw
+fixture output::cfg/mutvec_call/split_callers.tw
+fixture output::cfg/mutvec_call/wrap_capture.tw
+fixture output::cfg/mutvec_call/wrap_diff_return.tw
+fixture output::cfg/mutvec_call/wrap_multi_exit.tw
+fixture output::cfg/param_thaw/append_after_freeze.tw
+fixture output::cfg/param_thaw/arg_alias.tw
+fixture output::cfg/param_thaw/boxed_elements.tw
+fixture output::cfg/param_thaw/call_in_construction.tw
+fixture output::cfg/param_thaw/captured_producer.tw
+fixture output::cfg/param_thaw/captured_receiver.tw
+fixture output::cfg/param_thaw/collect_inline_arg.tw
+fixture output::cfg/param_thaw/collect_local.tw
+fixture output::cfg/param_thaw/early_return.tw
+fixture output::cfg/param_thaw/forwarded_handle.tw
+fixture output::cfg/param_thaw/function_value.tw
+fixture output::cfg/param_thaw/incoming_pvec.tw
+fixture output::cfg/param_thaw/inlined_local.tw
+fixture output::cfg/param_thaw/loop_handoff.tw
+fixture output::cfg/param_thaw/multi_sites.tw
+fixture output::cfg/param_thaw/mutual_recursive.tw
+fixture output::cfg/param_thaw/optional_read.tw
+fixture output::cfg/param_thaw/record_carrier.tw
+fixture output::cfg/param_thaw/recursive.tw
+fixture output::cfg/param_thaw/second_freeze.tw
+fixture output::cfg/param_thaw/sort_return.tw
+fixture output::cfg/param_thaw/sum_scalar.tw
+fixture output::cfg/param_thaw/two_callers.tw
+fixture output::cfg/param_thaw/two_receivers.tw
+fixture output::cfg/param_thaw/zero_iterations.tw
+fixture output::cfg/sound_uniqueness/field_dict_alias_old.tw
+fixture output::cfg/sound_uniqueness/field_dict_sibling_shared.tw
+fixture output::cfg/sound_uniqueness/field_dict_update.tw
+fixture output::cfg/sound_uniqueness/field_set_wrapper.tw
+fixture output::cfg/sound_uniqueness/field_shell_only.tw
+fixture output::cfg/sound_uniqueness/field_transport_ctx.tw
+fixture output::cfg/sound_uniqueness/field_vector_alias_old.tw
+fixture output::cfg/sound_uniqueness/field_vector_update.tw
+fixture output::cfg/sound_uniqueness/field_visit_rec.tw
+fixture output::cfg/sound_uniqueness/leak_ret.tw
+fixture output::cfg/sound_uniqueness/loop_field_alias.tw
+fixture output::cfg/sound_uniqueness/loop_field_dict_update.tw
+fixture output::cfg/sound_uniqueness/loop_set_insert.tw
+fixture output::cfg/sound_uniqueness/red_delegate_chain.tw
+fixture output::cfg/sound_uniqueness/red_delegate_read_after.tw
+fixture output::cfg/sound_uniqueness/red_mixed_delegate_update.tw
+fixture output::cfg/sound_uniqueness/red_transport_read_after.tw
+fixture output::cfg/sound_uniqueness/red_transport_wrapper_chain.tw
+fixture output::cfg/sound_uniqueness/ret_field_alias.tw
+fixture output::cfg/sound_uniqueness/ret_field_loop.tw
+fixture output::cfg/sound_uniqueness/ret_field_seq.tw
+fixture output::cfg/sound_uniqueness/shared_wrapper_set_at_split.tw
+fixture output::cfg/sound_uniqueness/transport_field_join_read.tw
+fixture output::cfg/sound_uniqueness/transport_field_loop.tw
+fixture output::cfg/sound_uniqueness/transport_field_reread_after.tw
+fixture output::cfg/sound_uniqueness/transport_fresh_wrap.tw
+fixture output::cfg/sound_uniqueness/transport_proj_wrap.tw
+fixture output::cfg/sound_uniqueness/transport_wrapper_single.tw
+fixture output::cfg/sound_uniqueness/visit_aliased.tw
+fixture output::cfg/sound_uniqueness/visit_rec.tw
+fixture output::cfg/sound_uniqueness/visit_rec_run.tw
+fixture output::sound_uniqueness/phase8a_vector_set_alias.tw
+fixture output::sound_uniqueness/phase8a_vector_set_fresh.tw
+fixture output::sound_uniqueness/phase8a_vector_set_loop.tw
+fixture output::sound_uniqueness/phase8b_vector_set_loop_alias.tw
+fixture output::sound_uniqueness/phase8b_vector_set_loop_read_helper.tw
+fixture output::sound_uniqueness/phase8b_vector_set_nested.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_distinct_locals_negative.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_duplicate_helper_arg_negative.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_get_after_set_negative.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_helper_mediated_positive.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_keys_after_set_negative.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_positive.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_retains_source_negative.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_unknown_call_negative.tw
+fixture output::sound_uniqueness/phase8d_dict_merge_helper_mixed_callers.tw
+fixture output::sound_uniqueness/phase8d_dict_merge_helper_return.tw
+fixture output::sound_uniqueness/phase8d_dict_merge_targeted_min.tw
+fixture output::sound_uniqueness/phase8d_dict_roundtrip.tw
+fixture output::sound_uniqueness/phase8d_dict_set_alias.tw
+fixture output::sound_uniqueness/phase8d_dict_set_fresh.tw
+fixture output::sound_uniqueness/phase8d_dict_set_loop_read_helper.tw
+fixture output::sound_uniqueness/phase8e_dict_remove_alias.tw
+fixture output::sound_uniqueness/phase8e_dict_remove_fresh.tw
+fixture output::sound_uniqueness/phase8e_dict_remove_keys_borrow_negative.tw
+fixture output::sound_uniqueness/phase8e_dict_remove_loop_read_helper.tw
+fixture output::sound_uniqueness/phase8e_dict_remove_roundtrip.tw
+fixture output::sound_uniqueness/phase8f_record_set_alias.tw
+fixture output::sound_uniqueness/phase8f_record_set_fresh.tw
+fixture output::sound_uniqueness/phase8h_ksu_battery.tw
+fixture output::sound_uniqueness/uneven_vector_set.tw
+fixture output::loops/record_in_loop.tw
+fixture output::loops/vector_in_loop.tw
+fixture output::records/fields_in_variables.tw
+fixture output::records/made_on_no_way.tw
+fixture output::records/same_record.tw
+fixture output::split/options_and_results.tw
+fixture output::iterators/loops_and_chains.tw
+fixture output::iterators/recursive_types.tw
+fixture output::helpers/early_returns.tw
+fixture output::helpers/updated_values.tw
+fixture output::records/known_conditions.tw
+fixture output::records/from_calls.tw
+fixture output::records/inside_another_in_loop.tw
+fixture output::records/decided_branches.tw
+fixture output::helpers/with_records.tw
+fixture output::records/through_calls.tw
+functions as values::arguments of builtins
+functions as values::tasks and channels
+functions as values::literals
+functions as values::chosen by a branch
+functions as values::top-level variables and captures
+functions as values::generic functions
+functions as values::builtins and externs
+functions as values::constructors
+functions as values::bound methods
+functions as values::functions that never return
+functions as values::arguments stay unchanged
+functions as values::unlike function types
+return of a call::without a result
+return of a call::with a result
+return of a call::new vectors
+return of a call::functions that never return
+return of a call::in branches
+return of a call::in loops
+return of a call::small helpers in loops
+return of a call::function values
+return of a call::function values in top-level variables
+return of a call::generic functions
+return of a call::self calls
+return of a call::defer, try and builtin functions
+return through a function value::last statement
+return through a function value::last expression without return
+return through a function value::bound and then returned
+return through a function value::inside the last if
+return through a function value::inside the last case
+return through a function value::inside the last cond
+return through a function value::inside a loop
+return through a function value::inside a nested closure
+return through a function value::after a defer
+return through a function value::generic functions
+return through a function value::builtin function values
+return through a function value::vectors built on another path
+return through a function value::bound branches without calls
+return through a function value::deep mutual recursion
+return through a function value::void operands keep their effects
+return through a function value::operands that never complete
+dce_funcs::drops the body of a closure that nothing creates
+dce_funcs::keeps the functions of a file without statements
+codegen integration (M11)::tuple pattern: flat irrefutable bind
+codegen integration (M11)::tuple pattern: nested variant-holding-tuple
+codegen integration (M11)::tuple pattern: refutable positions with fallthrough
+codegen integration (M11)::tuple pattern: nested sub-tuple
+codegen integration (M11)::tuple pattern: module-global scrutinee
+codegen integration (M11)::tuple pattern: module-global nested scrutinee
+codegen integration (M11)::tuple pattern: byte field rebound re-match
+codegen integration (M11)::projection move: sibling read in successor
+codegen integration (M11)::projection move: bound intermediate rebinds a fresh record
+codegen integration (M11)::projection move: rebound shell reads the fresh record
+codegen integration (M11)::match: module-global sum scrutinee
+codegen integration (M11)::let-pattern: flat destructure
+codegen integration (M11)::let-pattern: nested with wildcard
+codegen integration (M11)::let-pattern: single evaluation
+codegen integration (M11)::let-pattern: module global
+codegen integration (M11)::let-pattern: all-wildcard binder
+codegen integration (M11)::for: element-pattern destructure
+codegen integration (M11)::for: element-pattern destructure with index
+codegen integration (M11)::collect: element-pattern destructure
+codegen integration (M11)::byte literal: Vector.make fill
+codegen integration (M11)::byte literal: nested Vector.make
+codegen integration (M11)::byte literal: append and index write
+codegen integration (M11)::byte literal: collect body
+codegen integration (M11)::byte literal: Cell contents
+codegen integration (M11)::byte literal: dict key and value
+codegen integration (M11)::byte literal: closure argument
+codegen integration (M11)::byte literal: user-defined generics
+codegen integration (M11)::byte literal: function and case results
+codegen integration (M11)::types named like struct symbols
+fmt::a multiline return in an arm keeps its string
+fmt same program::keeps the text of a multiline string
+helper_alias::a field shared by a helper is not updated in place
+helper_alias::a parameter shared twice is not returned as uniquely owned
+helper_alias::facts about a replaced or copied field do not survive the call
+helper_alias::a helper that shares nothing leaves the caller's update correct
+value_alias::a value assigned to a second name is not updated in place through either
+value_alias::a branch result that still has another name is not updated in place
+value_alias::neither version of a persistently updated value is updated in place
+value_alias::a helper returning its parameter or a shared value does not return ownership
+value_alias::a builder started from a value in use does not make its result exclusive
+value_alias::no version of a vector shows an update made to another version
+value_alias::how a vector is stored never shows, whatever its length and element type
+value_alias::a vector that grows and shrinks shows neither old elements nor another version's
+value_alias::a collected vector has the elements of its loop, however the loop ends
+value_alias::a collected vector of any type of element can be changed, cut and joined
+value_alias::a vector that only loops append to is still not changed for its other names
+value_alias::a string that grows in a loop has its parts in order, and no other string changes
+value_alias::loops at the top level change variables that others read
+value_alias::only so many variables of the module become locals
+value_alias::loops at the top level change variables that are read through another module
+value_alias::loops at the top level change variables that tasks read
+value_alias::a vector that grew ends after its last element
+value_alias::a vector kept in another value keeps its content and its versions
+value_alias::bytes survive the way into strings, files and digests and back
+value_alias::a value whose earlier name is dead is updated correctly
+vector versions::elements that are null references
+vector versions::who shares an array, and what it keeps
+vector versions::an owner grows and shrinks in place
+vector representation agreement::a vector rebound to a boxed result
+vector representation agreement::an updated copy leaves the original alone
+vector representation agreement::reads and bulk operations on an updated copy
+vector representation agreement::record fields and variant payloads
+vector representation agreement::nested closures
+vector representation agreement::arguments, returns, branches and loops
+vector representation agreement::tuple patterns at every depth
+lint fixes::a record prefix is redundant where the type is known
+lint fixes::an import that the program does not need is unused
+lint fixes::a fix drops an import whose module only declares things
+lint fixes::an own `println` may need a string
+lint fixes::a fix after characters that are not ASCII
+lint fixes::a call in parentheses keeps them
+lint fixes::a copied record can have values in parentheses
+record parameters::a recursion makes no record to pass it
+record parameters::a record that exists is passed as it is
+record parameters::a record that is needed is made once, by the caller
+record parameters::a large function has one version
+record parameters::versions that call each other do not fill the stack
+record results::a result that is only read is not made
+record results::a result that is needed is made once, by the caller
+record results::a record that exists is returned as it is
+record results::a call as the last step does not fill the stack
+records in variables::a record that nothing needs whole is not made
+records in variables::only the ways that need a record make it
+records in variables::a loop makes no record for its next round
+records in variables::a record that is needed whole is made once
+access runs::reads of Int after an if that reads another field
+access runs::reads of Int after a case that reads another field
+access runs::reads of Int after a loop that reads another field
+access runs::reads of Int after nested bodies that reads another field
+access runs::deferred reads of Int
+access runs::reads of Float after an if that reads another field
+access runs::reads of Float after a case that reads another field
+access runs::reads of Float after a loop that reads another field
+access runs::reads of Float after nested bodies that reads another field
+access runs::deferred reads of Float
+multi-module compilation::a builtin type is the same type in every module
+multi-module compilation::modules that use each other share the builtin types
+multi-module compilation::only an imported module uses tasks
+multi-module compilation::a bound names an element type that the body does not use
+rebinding_rules::target without a variable
+rebinding_rules::valid rebinding
+rebinding_rules::tuple rebinding
+receiver shorthand::the method can stand on the next line
+defer in bare blocks::a block used as a statement
+defer in bare blocks::a block used as a value
+defer in bare blocks::return and try out of a block
+defer in bare blocks::blocks in and around loops
+defer in bare blocks::blocks inside branches, closures and defers
+defer in bare blocks::captured, shadowed and rebound variables
+defer in bare blocks::top-level blocks
+defer closures::captured parameters, locals and generics
+defer closures::rebinding after the defer
+defer closures::return, try, break and continue
+defer closures::own bindings at several exits
+defer closures::recursion and top-level blocks
+defer closures::defer inside a deferred block
+defer closures::closures nested in the deferred closure
+defer closures::closures shared by specializations
+defer closures::collections updated after the defer
+top-level captures::straight-line rebinding
+top-level captures::index update
+top-level captures::field update
+top-level captures::dict update
+top-level captures::nested update
+top-level captures::rebinding inside if
+top-level captures::rebinding inside case
+top-level captures::rebinding inside for
+top-level captures::rebinding inside a bare block
+top-level captures::a block-local copy keeps its value
+top-level captures::closures passed to functions and stored
+top-level captures::several closures over one variable
+top-level captures::nested closures
+top-level captures::closures created in loops
+top-level captures::named functions read the current value
+top-level captures::a closure that replaces itself calls the old one
+top-level captures::cells stay shared
+top-level captures::updates do not leak through sharing
+top-level captures::captured types
+top-level captures::imported variables
+top-level captures::defer keeps values from its statement
+top-level captures::closures created by a defer
+top-level captures::a defer that binds the name of its capture
+top-level captures::defers in top-level blocks
+top-level captures::tasks that outlive an update
+top-level captures::a long block after a closure
+top-level variables read by functions::assignment
+top-level variables read by functions::new binding of the same type
+top-level variables read by functions::rebinding in blocks and loops
+top-level variables read by functions::vectors
+top-level variables read by functions::records, dicts and strings
+top-level variables read by functions::functions called through others
+top-level variables read by functions::top-level closures still capture
+top-level variables read by functions::function values
+top-level variables read by functions::destructured names
+top-level variables read by functions::a name reused at another type
+top-level variables read by functions::an annotated last binding
+top-level variables read by functions::reads before the first binding
+top-level variables read by functions::a diverging assignment
+top-level variables read by functions::a task reads the current value
+top-level variables read by functions::imported modules
+top-level variables read by functions::an imported name reused at another type
+open_results::each use has its own type
+open_results::any part of a result can be open
+open_results::functions as values
+open_results::a part that nothing depends on
+open_results::functions that never return
+open_results::top-level values
+open_results::types that take many rounds
+open_results::type parameters with unusual names
+open_operators::the values are right
+open_operators::the result of a function
+open_operators::bitwise operators in a statement
+open_operators::a short form as the other operand
+alias_constructors::an alias from another module
+alias_constructors::an alias from an import cycle
+alias_constructors::an alias of the module itself
+alias_constructors::a type of its own with the same name
+cyclic_aliases::an alias stands for any type
+cyclic_aliases::a chain of aliases
+cyclic_aliases::methods
+cyclic_results::valid uses
+cyclic_results::a longer cycle
+cyclic_results::methods arrive with a type
+cyclic_results::contracts arrive with a type
+cyclic_results::types from values and with one name
+cyclic_results::any order of imports
+cyclic_results::own names first
+module_names::own function hides an import
+module_names::own function hides an import for other modules of a cycle
+module_names::an import hides the prelude
+module_names::an import hides a function that the compiler builds
+module_names::two names of one module as one
+module_names::a binding hides a module
+module_names::exported names can be imported
+module_names::an imported value with the name of a module
+module_names::two imports of a name
+module_names::two modules of a name
+module_names::a method next to a type of the same name
+module_names::private methods that stay usable
+module_names::a static function of an alias
+top_level_statements::a function can tell a type
+top_level_statements::a statement can tell a type
+top_level_statements::a function uses a later value
+top_level_statements::a function whose result is known
+top_level_statements::a name that is bound twice
+long programs::statements in a function
+long programs::calls at top level
+long programs::interpolations at top level
+long programs::tasks at top level
+long programs::rebinding a captured global
+long programs::equality of an enum with many variants
+order of type parameters::a chain of bounds
+order of type parameters::a call from a function with the same bounds
+order of type parameters::indexed assignment
+order of type parameters::iteration
+order of type parameters::a type with its own method
+operand order::call arguments
+operand order::callee
+operand order::operators
+operand order::method receivers
+operand order::record, tuple, vector and variant literals
+operand order::string interpolation
+operand order::index bases, ranges and conditions
+operand order::updates in a later operand
+operand order::update statements
+operand order::nesting and control flow
+operand order::parameters
+operand order::numbers across a suspension
+operand order::vectors across a suspension
+operand order::suspension in top-level code
+nested update targets::vectors of vectors
+nested update targets::an index that changes
+nested update targets::fields
+nested update targets::dict keys
+nested update targets::receiver shorthand
+nested update targets::rebinding in an index
+nested update targets::rebinding a record root in an index
+nested update targets::index variables across a suspension
+nested update targets::top-level targets across a suspension
+nested update targets::nested statements and sharing
+byte literals::an element of a vector literal
+byte literals::a branch of if, case and cond
+byte literals::nested in vectors, tuples, records and short forms
+byte literals::the results of a function and of a closure
+byte literals::a closure parameter without a type
+byte literals::a closure parameter that is an Int
+byte literals::a key of a Dict and an element of a Set
+byte literals::a literal without a Byte is an Int
+byte literals::a literal as the key of a Dict
+number rules::overflow, division and remainders
+number rules::divisions that trap
+number rules::gather traps on an index out of range
+number rules::slice traps on bounds out of range
+loop_exit::a string grown beside the exit is seen by the rest of the round
+loop_exit::a vector grown beside the exit is seen by the rest of the round
+loop_exit::a vector of references grown beside the exit is seen by the rest of the round
+param thaw runtime execution::a read out of bounds stops the program
+param thaw runtime execution::a write out of bounds stops the program
+extern option::`.None` and `.Some` in every place
+opaque types::everything that reveals nothing works outside
+opaque types::a set is opaque
+opaque types::`opaque` stays a name
+collector::raw memory loads, stores, copies and clears
+collector::heaps of special shapes agree with the model
+collector::random programs agree with the model
+collector::the memory that a program needs has a limit
+collector::a program that holds too much ends
+collector::mistakes in the collector are noticed

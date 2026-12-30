@@ -1,0 +1,4 @@
+c: Channel<Int> = Channel.new()
+println("before")
+c.recv()
+println("never")

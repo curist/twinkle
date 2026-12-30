@@ -1,27 +1,10 @@
-// The part of the runtime that is the same for all programs: stack, linear memory, errors, start and
-// end. The memory for objects is in twinkle_heap.c.
+// The part of the runtime that is the same for all programs: linear memory, errors, start and end. The
+// memory for objects is in twinkle_heap.c, and stacks and tasks are in twinkle_tasks.c.
 #include "twinkle.h"
 
-#include <errno.h>
-#include <pthread.h>
-#include <signal.h>
 #include <sys/mman.h>
 #include <sys/random.h>
 #include <unistd.h>
-
-#if defined(__has_feature)
-#if __has_feature(address_sanitizer)
-#define TW_ASAN
-#endif
-#endif
-
-// Address space costs nothing until it is touched. V8 gives a program 128 MB, and frames are
-// larger without optimization.
-#define STACK_SIZE ((size_t)1 << 30)
-#define ALTERNATE_STACK_SIZE ((size_t)64 << 10)
-// Memory below the stack that cannot be touched. It is larger than any frame, so that no function steps
-// over it, and a multiple of the page size of every system.
-#define GUARD_SIZE ((size_t)16 << 20)
 
 char *tw_memory;
 uint64_t tw_memory_size;
@@ -32,9 +15,6 @@ char *tw_open_file;
 size_t tw_open_size;
 bool tw_input_ended;
 static uint64_t most_memory;
-static char *stack;
-char *tw_stack_end;
-static void (*program)(void);
 #ifdef TW_COUNT
 uint64_t tw_allocations;
 uint64_t tw_allocated;
@@ -46,13 +26,14 @@ _Noreturn void tw_exit(int code) {
   fprintf(stderr, "allocations: %" PRIu64 ", bytes: %" PRIu64 "\n", tw_allocations, tw_allocated);
 #endif
   tw_end_heap();
+  tw_end_tasks();
   fflush(stderr);
   _exit(code & 255);
 }
 
-_Noreturn void tw_trap(const char *message) { tw_fail(message, strlen(message)); }
+_Noreturn void tw_die(const char *message) { tw_die_with(message, strlen(message)); }
 
-_Noreturn void tw_fail(const char *message, size_t length) {
+_Noreturn void tw_die_with(const char *message, size_t length) {
   fflush(stdout);
   fputs("error: ", stderr);
   fwrite(message, 1, length, stderr);
@@ -88,7 +69,8 @@ void tw_random_bytes(void *to, size_t size) {
   // From the system in larger pieces, because each call of it takes long.
   static char ready[256];
   static size_t left;
-  if (size > sizeof ready) tw_trap("internal: too many random bytes at once");
+  tw_need_room();
+  if (size > sizeof ready) tw_die("internal: too many random bytes at once");
   if (left < size) {
     if (getentropy(ready, sizeof ready)) tw_trap("the system has no random numbers");
     left = sizeof ready;
@@ -105,71 +87,33 @@ char *tw_reserve(size_t size) {
 
 int64_t twinkle_raw__reserve(int64_t n) {
   char *at = tw_reserve((size_t)n);
-  if (!at) tw_trap("no address space for the collector");
+  if (!at) tw_die("no address space for the collector");
   return (int64_t)at;
 }
 
 _Noreturn void twinkle_raw__stop(int64_t reason) {
   // See the end of boot/collector/heap.tw.
   if (reason == 1) tw_out_of_memory();
-  if (reason == 2) tw_trap("internal: the collector found something that is no object");
+  if (reason == 2) tw_die("internal: the collector found something that is no object");
   fflush(stdout);
   fprintf(stderr, "error: the collector stopped, reason %" PRId64 "\n", reason);
   tw_exit(1);
 }
 
-static void on_fault(int signal, siginfo_t *info, void *context) {
-  char *at = info->si_addr;
-  // Nothing here may allocate or take a lock that the program can hold.
-  static const char overflow[] = "error: stack overflow\n";
-  static const char other[] = "error: the program touched memory that it does not have\n";
-  if (at >= stack - GUARD_SIZE && at < stack) {
-    fflush(stdout);
-    write(2, overflow, sizeof overflow - 1);
-    _exit(1);
-  }
-  write(2, other, sizeof other - 1);
-  // Runs into the same fault again, now without this handler.
-  sigaction(signal, &(struct sigaction){.sa_handler = SIG_DFL}, 0);
-}
-
-static void *run(void *_) {
-#ifndef TW_ASAN
-  sigaltstack(&(stack_t){.ss_sp = tw_reserve(ALTERNATE_STACK_SIZE), .ss_size = ALTERNATE_STACK_SIZE}, 0);
-  struct sigaction action = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO | SA_ONSTACK};
-  sigaction(SIGSEGV, &action, 0);
-  sigaction(SIGBUS, &action, 0);
-#endif
-  program();
-  tw_exit(0);
-}
-
-int tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*run_program)(void)) {
+_Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
+                       tw_ref (*call)(tw_ref)) {
   tw_argc = argc;
   tw_argv = argv;
   tw_start_time = tw_nanoseconds();
-  program = run_program;
   // Not every system makes a buffer of the size that it is asked for.
   static char output[1 << 16];
   setvbuf(stdout, output, _IOFBF, sizeof output);
   tw_start_heap();
   if (most_pages) {
     tw_memory = tw_reserve((size_t)1 << 32);
-    if (!tw_memory) tw_trap("no address space for the linear memory");
+    if (!tw_memory) tw_die("no address space for the linear memory");
     most_memory = most_pages;
     tw_memory_size = (uint64_t)memory_pages << 16;
   }
-  pthread_attr_t attributes;
-  pthread_t thread;
-  pthread_attr_init(&attributes);
-  // The stack is our own memory, so that its place is known on every system.
-  stack = tw_reserve(GUARD_SIZE + STACK_SIZE);
-  if (!stack) tw_trap("no address space for the stack");
-  if (mprotect(stack, GUARD_SIZE, PROT_NONE)) tw_trap("the system does not protect the end of the stack");
-  stack += GUARD_SIZE;
-  tw_stack_end = stack + STACK_SIZE;
-  if (pthread_attr_setstack(&attributes, stack, STACK_SIZE)
-      || pthread_create(&thread, &attributes, run, 0)) tw_trap("the system gives the program no thread");
-  pthread_join(thread, 0);
-  return 0;
+  tw_run(program, call);
 }

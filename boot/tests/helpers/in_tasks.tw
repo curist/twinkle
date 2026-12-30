@@ -1,0 +1,20 @@
+//! Tests that go on after a trap: each runs in a task, and a trap makes it fail with that message.
+//! `tools/native/suite_check.py` wants this, because a native program cannot run Wasm and traps
+//! where a test does so.
+
+use @std.testing as runner
+
+pub fn in_tasks(s: runner.Suite) runner.Suite {
+  s.tests = collect t in s.tests {
+    runner.Test.{
+      name: t.name,
+      run: fn() {
+        case Task.spawn(t.run).try_await() {
+          .Ok(result) => result,
+          .Err(message) => .Err("trap: ${message}"),
+        }
+      },
+    }
+  }
+  s
+}

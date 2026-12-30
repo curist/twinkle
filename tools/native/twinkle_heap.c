@@ -56,7 +56,7 @@ _Noreturn void tw_out_of_memory(void) {
   snprintf(message, sizeof message, "out of memory: the program used up %zu MB, and never frees any (TW_HEAP_MB sets another limit)",
            heap_size >> 20);
 #endif
-  tw_trap(message);
+  tw_die(message);
 }
 #endif
 
@@ -64,7 +64,7 @@ _Noreturn void tw_out_of_memory(void) {
 
 void tw_start_heap(void) {}
 void tw_end_heap(void) {}
-_Noreturn void tw_out_of_memory(void) { tw_trap("out of memory (this program never frees any)"); }
+_Noreturn void tw_out_of_memory(void) { tw_die("out of memory (this program never frees any)"); }
 
 #elif defined(TW_NEVER_FREE)
 
@@ -112,7 +112,7 @@ static struct {
 
 // ── What the program holds ────────────────────────────────────────────────────────────────
 
-// The stack from this frame to the start of the program. Clang may keep only an address in the
+// The stack from this frame to the start of the task that runs. Clang may keep only an address in the
 // middle of an object, or the one behind it, which `add_words` knows.
 static __attribute__((noinline)) void add_stack(void) {
   char *here = __builtin_frame_address(0);
@@ -129,6 +129,9 @@ static __attribute__((noinline)) void add_registers_and_stack(void) {
   // The array is in use until here.
   __asm__ volatile("" : : "r"(registers) : "memory");
 }
+
+static void add_reference(tw_ref r) { tw_collector_add_root(HEAP, (int64_t)r); }
+static void add_words(char *from, char *to) { tw_collector_add_words(HEAP, (int64_t)from, (int64_t)to); }
 
 // ── Collections ───────────────────────────────────────────────────────────────────────────
 
@@ -149,6 +152,11 @@ _Noreturn static void mistake(const char *what, int64_t at) {
   tw_exit(70);
 }
 
+static void check_reference(tw_ref r) {
+  if (!tw_collector_is_sound_reference(HEAP, (int64_t)r)) mistake("a task or a channel holds an object that was freed", 0);
+}
+static void check_no_words(char *from, char *to) {}
+
 static void check_before(void) {
   tw_collector_know_new_objects(HEAP);
   int64_t broken = tw_collector_broken_object(HEAP, tw_type_count);
@@ -158,6 +166,7 @@ static void check_before(void) {
       mistake("a global refers to an object that was freed", 0);
     }
   }
+  tw_each_task_root(check_reference, check_no_words);
 }
 
 // Gives the bytes that are in use.
@@ -167,6 +176,7 @@ static __attribute__((noinline)) uint64_t collect(void) {
   if (options.check) check_before();
   for (uint32_t i = 0; i < tw_global_count; i++) tw_collector_add_root(HEAP, (int64_t)*tw_globals[i]);
   add_registers_and_stack();
+  tw_each_task_root(add_reference, add_words);
   tw_collector_trace(HEAP);
   if (options.check) {
     int64_t unknown = tw_collector_unknown_object(HEAP);
@@ -219,6 +229,7 @@ static void *allocate_and_count(size_t size) {
 }
 
 void *tw_allocate_slowly(size_t size) {
+  tw_need_room();
   if (TW_UNLIKELY(options.every)) return allocate_and_count(size);
   void *at = options.every_range ? 0 : (void *)tw_collector_allocate(HEAP, (int64_t)size);
   if (!at) {

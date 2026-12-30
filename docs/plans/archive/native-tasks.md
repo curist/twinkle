@@ -1,9 +1,9 @@
 # Native tasks and channels
 
-**Status:** planned. Starts when the native tests run on Linux, because switching stacks and waiting for input depend on the system.
+**Status:** built, on macOS and Linux. How it works now is in [the design](../../design/native-backend.md#tasks), and what was decided or found on the way [below](#what-building-it-showed).
 
 **Goal:** programs with `Task` and `Channel` run natively and print the same as on Wasm, errors and deadlocks included. The design is in
-[Tasks](../design/native-backend.md#tasks), the rules of the language in [spec.md](../spec.md).
+[Tasks](../../design/native-backend.md#tasks), the rules of the language in [spec.md](../../spec.md).
 
 ## Rules to match
 
@@ -16,6 +16,8 @@ They come from `createTaskScheduler` in `tools/js_runtime/runtime.mjs`. A progra
 - The top level is a task too. When it has ended the others run to their end.
 - An error at the top level ends the program at once. An error in a task goes to those that wait for it. If nobody ever does, it ends the program
   after all others are done, and of several the task that was started first counts.
+- `proc.exit` at the top level ends the program at once. In a task it is an error of the task, with a message such as `host.exit(1)`. If nobody waits for that task, the
+  program ends with this code after all others are done.
 - `try_await` gives the message of the error, without a trace.
 - If nothing can run and nothing from outside is awaited, the program ends with one of the two messages about a deadlock.
 - A closed channel gives what is still in it. Those that wait to send into it learn that it is closed.
@@ -27,7 +29,7 @@ They come from `createTaskScheduler` in `tools/js_runtime/runtime.mjs`. A progra
 
 **Stacks.** Each task has its own. All are of one size, on every system, with a page below that cannot be touched. The system gives memory when a page
 is first used. Stacks of tasks that ended are used again. If the system refuses another stack, that is an error with a clear message, like running out of memory,
-and there is no other way to get one. The size is to be measured: the deepest recursion that works in a task on V8 has to work here.
+and there is no other way to get one. The deepest recursion that works in a task on V8 has to work here, also without optimization. That takes 1 GB.
 
 **Switching** saves the registers that a call preserves and changes the stack pointer: a few lines of assembly each for arm64 and x86-64.
 `ucontext` is not used, as it is missing in musl and makes a system call for each switch.
@@ -37,6 +39,10 @@ are roots too: functions not yet started, results, values in channels and with w
 
 **Errors.** `tw_trap` in a task that is not the top level keeps the message, marks the task as failed and switches away for good. No code of the program runs
 after that, not even `defer`, as on Wasm.
+
+**C code is never interrupted by an overflow.** The collector, the C library and the scheduler change data that others need, and some hold locks. If the stack ended in the middle
+of that, the next task would find it half done. So such code asks for room when it is entered (`tw_need_room`), and the overflow happens there. Only generated code
+runs into the guard, and nothing in it is half done.
 
 **Stack overflow** in a task has to be told apart from other faults by the address, and is an error of that task like any other. The handler may not
 do much itself, so it lets the program continue in a function that does: it changes the saved stack pointer and program counter, and **returns**.
@@ -86,7 +92,28 @@ Reading:
 - [Representing control in the presence of one-shot continuations](https://doi.org/10.1145/231379.231395) (1996), why it is cheap if a stopped task goes on only once, as ours do.
 - [Continuing WebAssembly with effect handlers](https://doi.org/10.1145/3622814) (2023), switching stacks inside Wasm. It may one day replace JSPI there.
 
+## What building it showed
+
+- **The loop that chooses the next task runs on the stack that the system gave us**, and the top level has a stack like any other task. Each wait is two switches. In return nobody
+  runs on a stack that is given back, and there are no special cases for the top level.
+- **Large pages.** Linux may give 2 MB at once where so much fits. Each stack would then take 2 MB as soon as it is used. So a stack ends in the middle between two such places. That needs
+  no call that only Linux has.
+- **Values of a waiting task are in one place**, whether it waits to send, for a result, or has not started. One line in the collector covers them all, and the
+  deliberate mistakes tell the cases apart by the state of the task.
+- **A stack that was used deeply is given back** when its task ends, and only others are kept. Otherwise a few deep recursions would hold their memory for ever.
+- **A limit on Linux is the number of mappings** (`vm.max_map_count`), and each stack needs two. With the usual setting that allows some thirty thousand tasks that wait at the same time. Those that have not started need no stack.
+  On processors with a small address space, as on some small boards with arm64, it is some hundred.
+- **Two tasks that read input at once**: on Wasm the second one never got its input, because it stopped to listen after the first one had been faster. That was a mistake in `tools/js_runtime/node_host.mjs`.
+
+Open:
+
+- The message of a stack overflow is `stack overflow` here, and `Maximum call stack size exceeded` on Wasm, which is the text of V8. A program can see it with `try_await`.
+- Results, failures and open channels that nobody can use any more stay, as in JavaScript. Here `Task` and `Channel` are objects of our own heap, so the collector could find out.
+- `time.sleep` with more than about 24 days really waits here. On Wasm it ends at once, because the timers of JavaScript have this limit.
+
 ## Steps
+
+All done.
 
 1. Stacks and switching, tested alone in C: many switches, deep calls on both sides, and registers for whole numbers and for floating point.
 2. Tasks and channels without time and input. The collector searches all stacks.
@@ -107,4 +134,5 @@ Reading:
 ## Done when
 
 The boot test suite passes as a native program on macOS and Linux, except for the cases that run Wasm themselves, since native programs have no
-engine for it. Those need a way to be left out that names them, so that no other case can disappear unnoticed.
+engine for it. `tools/native/suite_check.py` does this. Each test runs in a task and goes on after an error. The cases that need Wasm are named in `tests_that_run_wasm.txt`, and each has to
+stop at exactly that call, so that no other case can disappear unnoticed.

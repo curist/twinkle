@@ -1,0 +1,106 @@
+// What stays when tasks and channels have ended, for task_check.py.
+use @std.proc
+
+fn number(i: Int) Int {
+  proc.args().get(i).and_then(fn(s) { Int.from_string(s) }).unwrap_or(0)
+}
+
+count := number(2)
+total := Cell.new(0)
+
+fn add(n: Int) {
+  total.update(fn(t) { t + n })
+}
+
+fn deep(n: Int) Int {
+  if n == 0 {
+    0
+  } else {
+    n % 2 + (deep(n - 1) ^ 1)
+  }
+}
+
+case proc.args().get(1).unwrap_or("") {
+  // Each ends before the next one starts.
+  "one by one" => {
+    for n in 0..count {
+      Task.spawn(fn() { add(n) }).await()
+    }
+  },
+  "deep" => {
+    for n in 0..count {
+      Task.spawn(fn() { add(deep(100000) * 0 + n) }).await()
+    }
+  },
+  // All exist, and each runs without waiting.
+  "started at once" => {
+    all := collect n in 0..count {
+      Task.spawn(fn() { add(n) })
+    }
+    for t in all {
+      t.await()
+    }
+  },
+  // All of them wait at the same time.
+  "waiting at once" => {
+    gate: Channel<Int> = Channel.new()
+    all := collect n in 0..count {
+      Task.spawn(fn() {
+        gate.recv()
+        add(n)
+      })
+    }
+    Task.yield()
+    gate.close()
+    for t in all {
+      t.await()
+    }
+  },
+  // The same number, but a few at a time.
+  "in groups" => {
+    for _ in 0..count / 10 {
+      group := collect n in 0..10 {
+        Task.spawn(fn() {
+          Task.yield()
+          add(n)
+        })
+      }
+      for t in group {
+        t.await()
+      }
+    }
+  },
+  "channels" => {
+    for n in 0..count {
+      c: Channel<Int> = Channel.bounded(2)
+      c.send(n)
+      c.close()
+      add(c.recv().unwrap_or(0))
+    }
+  },
+  // Channels that are closed while something is in them, and a long queue that is empty in the end.
+  "values" => {
+    c: Channel<Int> = Channel.bounded(count)
+    for n in 0..count {
+      c.send(n)
+    }
+    c.close()
+    for n in c {
+      add(n)
+    }
+  },
+  "results" => {
+    for n in 0..count {
+      add(Task.spawn(fn() { n }).await())
+    }
+  },
+  "failures" => {
+    for n in 0..count {
+      if Task.spawn(fn() Int { error(n) }).try_await().is_err() {
+        add(n)
+      }
+    }
+  },
+  _ => {},
+}
+println(total.get())

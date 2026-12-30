@@ -388,13 +388,36 @@ fn main_lines(ctx: Context, linked: LinkedModule) Vector<String> {
     .Some(m) => "${m.min_pages}, ${m.max_pages.unwrap_or(65536)}",
     .None => "0, 0",
   }
+  call := call_lines(ctx, linked)
+  call_name := if call.len() > 0 {
+    "call"
+  } else {
+    "0"
+  }
   ["", "static void program(void) {"]
     .concat(b.lines)
+    .append("}")
+    .concat(call)
     .concat([
-      "}",
       "",
       "int main(int argc, char **argv) {",
-      "  return tw_main(argc, argv, ${memory}, program);",
+      "  tw_main(argc, argv, ${memory}, program, ${call_name});",
       "}",
     ])
+}
+
+// How the scheduler runs the function of a task. Nothing for a program without tasks.
+fn call_lines(ctx: Context, linked: LinkedModule) Vector<String> {
+  for e in linked.exports {
+    if e.wasm_name == "__task_run" {
+      b := ctx.instrs(
+        [.Call(e.func_sym)],
+        empty_body().push(.{ expr: .Name("function"), ty: .Anyref }),
+      )
+      return ["", "static tw_ref call(tw_ref function) {"]
+        .concat(b.lines)
+        .concat(["  return ${b.peek(0).expr.text()};", "}"])
+    }
+  }
+  []
 }

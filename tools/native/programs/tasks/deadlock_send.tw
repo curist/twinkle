@@ -1,0 +1,10 @@
+// The top level has ended, and one task can never go on.
+c: Channel<Int> = Channel.bounded(1)
+Task.spawn(fn() {
+  println("work")
+  c.send(1)
+  c.send(2)
+  println("never")
+})
+Task.spawn(fn() Int { error("not the reason that counts") })
+println("end")

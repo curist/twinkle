@@ -65,6 +65,22 @@ fn known(module: String) Vector<String> {
       "tan",
       "tanh",
     ],
+    "task" => [
+      "channel_bounded",
+      "channel_close",
+      "channel_new",
+      "channel_recv",
+      "channel_recv_is_value",
+      "channel_recv_value",
+      "channel_send",
+      "suspend_await",
+      "suspend_try_await",
+      "suspend_yield",
+      "task_create",
+      "try_await_err_message",
+      "try_await_is_ok",
+      "try_await_ok_value",
+    ],
     _ => [],
   }
 }

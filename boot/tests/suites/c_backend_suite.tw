@@ -462,7 +462,16 @@ fn test_a_program() Result<Void, String> {
   artifacts := try programs.compile_source("println(\"hello\")\n")
   c := try c_of(programs.link(artifacts))
   try assert.is_true(c.contains("\"hello\""))
-  assert.is_true(c.contains("int main("))
+  try assert.is_true(c.contains("int main("))
+  assert.is_true(c.contains("program, 0);"))
+}
+
+// The scheduler is in C, and runs the function of a task through one of the program.
+fn test_a_program_with_tasks() Result<Void, String> {
+  artifacts := try programs.compile_source("Task.spawn(fn() { println(\"hello\") }).await()\n")
+  c := try c_of(programs.link(artifacts))
+  try assert.is_true(c.contains("static tw_ref call(tw_ref function) {"))
+  assert.is_true(c.contains("program, call);"))
 }
 
 // C has the functions for raw memory, for real addresses. The ones for Wasm are left out.
@@ -618,4 +627,5 @@ pub fn suite() runner.Suite {
     .test("the collector knows all references", test_the_collector_knows_all_references)
     .test("the collector is in native programs only", test_the_collector_is_in_native_programs_only)
     .test("a program", test_a_program)
+    .test("a program with tasks", test_a_program_with_tasks)
 }

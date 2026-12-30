@@ -12,7 +12,7 @@ Where we start (Apple M4):
 
 **Now:** the bytes are the same, in 3.9 s with 2.3 GB on a quiet machine, next to 3.5 s and 1.3 GB on V8. The collector of the step before took 4.6 s. With records in variables and vectors that shrink in place, both described in the [design](../design/native-backend.md#optimizations-that-were-measured), and with the limit of free memory apart from the pointer to it, it is 3.4 s with 2.0 GB. So the goals for time and memory are met. See [below](#where-the-time-and-the-memory-go).
 
-Files, printing and time already work natively. Of the host functions that the compiler uses, only tasks, channels and `run_wasm` are missing, and `build` and `check` do not call them.
+Files, printing and time already work natively. Of the host functions that the compiler uses, only `run_wasm` is missing, and `build` and `check` do not call it.
 
 ## The design question: marks and starts of objects
 

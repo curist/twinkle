@@ -1,5 +1,4 @@
-// The same as `run.tw`, for tests that are expected to fail: no message, only an exit code. Only on
-// Wasm, since a task is what catches a trap, and native programs have none yet.
+// The same as `run.tw`, for tests that are expected to fail: no message, only an exit code.
 use @std.proc
 
 use tests.collector.arguments.{run_test}

@@ -24,6 +24,7 @@ import collections
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -42,7 +43,7 @@ BUILDS = {
 if os.environ.get('NATIVE_TARGET'):
     del BUILDS['check']
 # What build.sh needs beside the program.
-RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle.h', 'twinkle_host.h', 'twinkle_processor.h',
+RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle_tasks.c', 'twinkle.h', 'twinkle_host.h', 'twinkle_processor.h',
            'twinkle_system.h', 'twinkle_text.h']
 
 
@@ -54,6 +55,23 @@ def jobs(most):
 def natively(command):
     """The command for a native program, which may have to run somewhere else."""
     return [*shlex.split(os.environ.get('NATIVE_RUN', '')), *command]
+
+
+def copy_of_runtime(folder, file=None, pattern='', replacement=''):
+    """Copies the runtime, to find out who notices a mistake: `pattern` in `file` becomes `replacement`. Gives
+    a reason if that is not possible."""
+    os.makedirs(folder, exist_ok=True)
+    for f in RUNTIME:
+        shutil.copy(f'{HERE}/{f}', folder)
+    if not file:
+        return None
+    with open(f'{folder}/{file}') as f:
+        text, count = re.subn(pattern, replacement, f.read())
+    if count != 1:
+        return f'the text to change is there {count} times'
+    with open(f'{folder}/{file}', 'w') as f:
+        f.write(text)
+    return None
 
 
 def often(every):

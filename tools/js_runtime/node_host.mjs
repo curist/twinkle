@@ -135,7 +135,8 @@ function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
     }
 
     timer = setTimeout(() => finish(Buffer.alloc(0)), Math.max(0, timeout));
-    process.stdin.once("readable", onReadable);
+    // More than once: another task that reads at the same time may have been faster.
+    process.stdin.on("readable", onReadable);
     process.stdin.once("end", onEnd);
   });
 }

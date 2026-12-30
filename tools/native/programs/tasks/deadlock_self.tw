@@ -1,0 +1,9 @@
+self: Channel<Task<Int>> = Channel.bounded(1)
+t := Task.spawn(fn() Int {
+  case self.recv() {
+    .Some(me) => me.await(),
+    .None => 0,
+  }
+})
+self.send(t)
+println("start")
