@@ -1,4 +1,4 @@
-//! Writes the C files of a program into a folder, for `tools/native/build.sh`.
+//! Writes the C files of a program into a folder, for somebody who wants to look at them, or to compile them later.
 
 use @std.fs
 use @std.path

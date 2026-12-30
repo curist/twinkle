@@ -1100,3 +1100,28 @@ fn statements_end_where_they_cannot_go_on() {
     let expected = include_str!("run/lines_and_statements.expected");
     assert_eq!(output_of("lines-and-statements", source), expected.trim_end());
 }
+
+/// The end of these functions is never reached. What they give back is only known from a `return` before it.
+#[test]
+fn a_function_can_return_before_an_end_that_is_never_reached() {
+    let source = r#"
+fn stop_if(bad: Bool) {
+  if !bad {
+    return
+  }
+  error("stops")
+}
+
+fn half_or_stop(n: Int) {
+  if n % 2 == 0 {
+    return n / 2
+  }
+  error("odd")
+}
+
+stop_if(false)
+println("goes on")
+println("${half_or_stop(8) + 1}")
+"#;
+    assert_eq!(output_of("early-return", source), "goes on\n5");
+}

@@ -395,6 +395,11 @@ impl TypeChecker {
                             // Only calls of itself give the result, so it never returns one.
                             body_ty = MonoType::Never;
                             self.meta_subst.insert(id, MonoType::Never);
+                        } else if body_ty == MonoType::Never
+                            && self.zonk(&MonoType::MetaVar(id)) != MonoType::MetaVar(id)
+                        {
+                            // The end is never reached, but a `return` before it said what comes back.
+                            body_ty = self.zonk(&MonoType::MetaVar(id));
                         } else {
                             let _ = self.solve_meta(id, body_ty.clone(), decl.body.span);
                         }

@@ -67,7 +67,7 @@ The syntax is not decided. The author sees a proposal first.
 | Collector (step 6) | `boot/collector`, `twinkle_heap.c` | `twinkle.h` |
 | Scheduler (step 7) | `twinkle_tasks.c` | `twinkle.h` |
 | C libraries | parser, checker, its own files in `codegen/c` and `tools/native` | `c/module.tw` |
-| `twk` without Deno | `boot/commands`, `twinkle_host.h` | |
+| `twk` without Deno | `boot/commands`, `boot/lib/native`, `twinkle_host.h`, `twinkle_process.c` | `twinkle_tasks.c`: waiting for a process |
 
 - A new thing gets a new file. A shared file gets only the lines that call it.
 - Whoever has to change a boundary says so first, and changes this file in the same commit.
@@ -92,10 +92,12 @@ Each of these does several things that different parts change. Code is moved and
 
 ## Building without a script
 
-`tools/native/build.sh` needs bash and about ten small tools. That is fine while we develop, but not for users. In the end one `twk` command builds a native program, and a C compiler is all that it needs:
+`twk build --native` makes a program with nothing but a C compiler. All of it is in `boot/lib/native`. `tools/native/build.sh` only calls it, with the runtime of this folder.
 
-1. `twk` writes the C files itself, into a folder with a list of them. In progress.
-2. `twk` finds out which files changed, keeps the compiled ones, and starts the C compiler. This is a part of "`twk` without Deno".
+- **A step between C and object,** goes into `make_object`, as the tables for traces do, in `build.tw`. Its options and version belong to the key in the store.
+- **More files of C and options for the linker,** such as those from `[c]` in `twinkle.toml`, go into `more_c` and `link_options` of the request (`request.tw`). Nothing else has to know about them.
+- **A new file `twinkle*.c` or `.h`** in `tools/native` is taken along without a list.
+- **`TW_RUNTIME_VERSION`** in `twinkle.h`, and the same number in `codegen/c/module.tw`, go up when both sides change together. Clang then refuses to mix versions.
 
 ## Order
 

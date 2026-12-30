@@ -96,6 +96,12 @@ function fsFailure(e) {
   return e?.message || String(e);
 }
 
+// An operation that not every host has.
+function fsOperation(host, name) {
+  if (!host[name]) throw new Error(`files here do not have the operation "${name}"`);
+  return host[name].bind(host);
+}
+
 // Runs a file operation that has no result. "" means that it went well.
 function fsStatus(b, operation) {
   try {
@@ -819,6 +825,10 @@ function makeHostImports(b, runtime) {
     sleep: (_ms) => {
       throw new Error("twinkle_runtime.sleep requires the async JSPI runtime");
     },
+    run_process: () => {
+      throw new Error("proc.run needs a runtime where a program can wait (JSPI), and does not work in a library");
+    },
+    runs_wasm: () => 1,
     run_wasm: (bytesRef, argvRef, srcRootRef) => {
       const childBytes = decodeByteArray(b, bytesRef);
       const childArgv = decodeStringArray(b, argvRef);
@@ -894,6 +904,28 @@ function makeHostImports(b, runtime) {
           (name) => (host.entryKind?.(host.resolvePath(dirPath, name)) ?? "o") + name,
         );
         return makeStringArray(b, ["", ...entries]);
+      } catch (e) {
+        return makeStringArray(b, [fsFailure(e)]);
+      }
+    },
+    rename: (fromRef, toRef) => {
+      const [from, to] = [fromRef, toRef].map((ref) => runtime.host.resolvePath(runtime.cwd, decodeString(b, ref)));
+      return fsStatus(b, () => fsOperation(runtime.host, "rename")(from, to));
+    },
+    remove: (pathRef) => {
+      const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
+      return fsStatus(b, () => fsOperation(runtime.host, "remove")(filePath));
+    },
+    touch: (pathRef) => {
+      const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
+      return fsStatus(b, () => fsOperation(runtime.host, "touch")(filePath));
+    },
+    // The status, the kind as in read_dir, the size in bytes, and the last change in seconds since 1970.
+    file_info: (pathRef) => {
+      const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
+      try {
+        const { kind, size, modified } = fsOperation(runtime.host, "info")(filePath);
+        return makeStringArray(b, ["", kind, `${size}`, `${modified}`]);
       } catch (e) {
         return makeStringArray(b, [fsFailure(e)]);
       }
@@ -1719,6 +1751,9 @@ function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
   };
 }
 
+// What a program wrote, which can be anything.
+const processText = (bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+
 const sleepFor = (ms) => new Promise((resolve) => setTimeout(resolve, Number(ms) > 0 ? Number(ms) : 0));
 
 // How an import that may suspend is made from a function that returns a Promise. With tasks,
@@ -2197,6 +2232,22 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
       async (maxBytes, timeoutMs) =>
         makeByteArray(b, await runtime.host.readStdinAsync(maxBytes, timeoutMs, runtime)),
     );
+
+    // The failure, or "", the exit code and what the program wrote.
+    rt.run_process = suspendHost(async (wordsRef, folderRef, envRef) => {
+      const [command, ...args] = decodeStringArray(b, wordsRef);
+      const cwd = runtime.host.resolvePath(runtime.cwd, decodeString(b, folderRef));
+      const pairs = decodeStringArray(b, envRef);
+      const env = { ...runtime.env };
+      for (let i = 0; i < pairs.length; i += 2) env[pairs[i]] = pairs[i + 1];
+      if (!runtime.host.runProcess) return makeStringArray(b, ["programs cannot be started here"]);
+      try {
+        const { code, stdout, stderr } = await runtime.host.runProcess(command, args, { cwd, env });
+        return makeStringArray(b, ["", `${code}`, processText(stdout), processText(stderr)]);
+      } catch (e) {
+        return makeStringArray(b, [fsFailure(e)]);
+      }
+    });
 
     // Wrap run_wasm as a suspending import so child programs can themselves use
     // JSPI suspending imports. In task-enabled programs this also preserves the

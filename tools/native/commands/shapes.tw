@@ -1,0 +1,20 @@
+/// Things with an area.
+pub type Shape = { Circle(Float), Square(Float) }
+
+pub fn name(s: Shape) String {
+  case s {
+    .Circle(_) => "circle",
+    .Square(_) => "square",
+  }
+}
+
+pub fn area(s: Shape) Float {
+  case s {
+    .Circle(r) => 3.14159 * r * r,
+    .Square(a) => a * a,
+  }
+}
+
+pub fn total(all: Vector<Shape>) Float {
+  all.map(fn(s) { s.area() }).fold(0.0, fn(a, b) { a + b })
+}

@@ -1,0 +1,200 @@
+//! The C compiler: which one, and with what options.
+
+use @std.fs
+use @std.path
+use @std.proc
+
+use lib.native.request.{Request}
+
+pub type Toolchain = .{
+  /// The program, by its full path, and what always comes first after it.
+  words: Vector<String>,
+  /// The same for each file. The last ones win where they contradict each other.
+  options: Vector<String>,
+  /// What clang calls the system that it compiles for.
+  system: String,
+  /// Tells this compiler from every other one, also from a later one in the same place.
+  identity: Vector<String>,
+}
+
+type Candidate = .{ words: Vector<String>, version: Vector<String> }
+
+type Found = .{ candidate: Candidate, identity: Vector<String> }
+
+nobody_there := "there is no C compiler: install zig (https://ziglang.org) or clang, or set CC to one that understands the options of clang"
+
+/// CC, zig or clang, in this order. They run in `folder`, since `zig cc --version` leaves a file where it runs.
+pub fn find(req: Request, folder: String) Result<Toolchain, String> {
+  checked := fn(name: String) {
+    req.c_options.any(fn(o) { o.starts_with("-fsanitize=") and o.contains(name) })
+  }
+  chosen := words_of(req.variable("CC"))
+  if req.system != "" and chosen.len() == 0 and checked("address") {
+    return .Err("-fsanitize=address needs the clang of the system that the program is for")
+  }
+
+  is_zig := false
+  found := cond {
+    chosen.len() > 0 => try named(req, chosen, folder).map_err(fn(why) {
+      "CC is '${req.variable("CC")}', but ${why}"
+    }),
+    _ => case zig(req, folder) {
+      // It accepts the address sanitizer and then checks nothing. For another system there is only zig, and it has
+      // the checks for undefined behaviour.
+      .Ok(found) => if req.system == "" and checked("") {
+        try clang(req, folder)
+      } else {
+        is_zig = true
+        found
+      },
+      .Err(_) => try clang(req, folder),
+    },
+  }
+
+  tools := Toolchain.{
+    words: found.candidate.words,
+    options: all_options(req),
+    system: "",
+    identity: found.identity,
+  }
+  if req.system != "" {
+    tools.words = .concat(["-target", req.system])
+  }
+  tools.system = (try output_of(tools.words.append("-dumpmachine"), folder)).trim()
+
+  // On Linux the C library becomes a part of the program, which then runs on every distribution.
+  if is_zig and req.system == "" and tools.system.contains("linux") {
+    target := "${tools.system.split("-")[0]}-linux-musl"
+    tools.words = .concat(["-target", target])
+    tools.system = target
+  }
+  .Ok(tools)
+}
+
+fn named(req: Request, words: Vector<String>, folder: String) Result<Found, String> {
+  words[0] = try locate(req, words[0])
+  identify(.{ words, version: words.append("--version") }, folder)
+}
+
+// For any processor of this kind and not only the one here, and without the checks for undefined
+// behaviour that zig adds to -O0.
+fn zig(req: Request, folder: String) Result<Found, String> {
+  program := try locate(req, "zig")
+  identify(
+    .{
+      words: [program, "cc", "-mcpu=baseline", "-fno-sanitize=undefined"],
+      version: [program, "version"],
+    },
+    folder,
+  )
+}
+
+fn clang(req: Request, folder: String) Result<Found, String> {
+  program := try locate(req, "clang").map_err(fn(_) { nobody_there })
+  identify(.{ words: [program], version: [program, "--version"] }, folder).map_err(fn(why) {
+    "${nobody_there} (${why})"
+  })
+}
+
+// Its version, and the file that it is, since another one can have the same version.
+fn identify(candidate: Candidate, folder: String) Result<Found, String> {
+  version := try output_of(candidate.version, folder)
+  file := case fs.info(candidate.words[0]) {
+    .Ok(info) => "${info.size} ${info.modified}",
+    .Err(_) => "",
+  }
+  .Ok(.{ candidate, identity: [version, file] })
+}
+
+// The full path of a program, because it runs in another folder and its path is a part of the key.
+fn locate(req: Request, name: String) Result<String, String> {
+  if name.contains("/") {
+    return .Ok(absolute(name))
+  }
+  for folder in req.variable("PATH").split(":") {
+    file := absolute(path.join(folder, name))
+    if folder != "" and is_file(file) {
+      return .Ok(file)
+    }
+  }
+  .Err("there is no program '${name}'")
+}
+
+fn is_file(file: String) Bool {
+  case fs.info(file) {
+    .Ok(info) => case info.kind {
+      .File => true,
+      _ => false,
+    },
+    .Err(_) => false,
+  }
+}
+
+/// The full path of a file, for a program that runs in another folder.
+pub fn absolute(file: String) String {
+  if path.is_absolute(file) {
+    file
+  } else {
+    path.join(proc.cwd(), file)
+  }
+}
+
+/// The words of a text with spaces between them.
+pub fn words_of(text: String) Vector<String> {
+  text.split(" ").filter(fn(word) { word != "" })
+}
+
+fn output_of(words: Vector<String>, folder: String) Result<String, String> {
+  cmd := proc.command(words)
+  cmd.folder = folder
+  case cmd.run() {
+    .Ok(done) => if done.exit_code == 0 {
+      .Ok(done.stdout)
+    } else {
+      .Err("'${words.join(" ")}' ends with exit code ${done.exit_code}\n${done.stderr.trim()}")
+    },
+    .Err(why) => .Err("'${words[0]}' cannot be started: ${why_not(why)}"),
+  }
+}
+
+pub fn why_not(why: proc.RunError) String {
+  case why {
+    .NotFound => "there is no such program",
+    .PermissionDenied => "permission denied",
+    .Other(message) => message,
+  }
+}
+
+// Floats: no `a * b + c` in one step, which would round differently. Aliasing: objects are read through
+// different struct types. Whether `char` has a sign depends on the system otherwise. Frame pointers: a trace follows
+// them, with the same few lines on each system, and so do debuggers. So nobody needs tables for unwinding.
+// Clang runs in a folder that has another name each time, and the last option keeps that out of what it writes. Zig
+// writes it into each program for Linux, also without -g.
+fn all_options(req: Request) Vector<String> {
+  level := if req.c_options.any(fn(o) { o.starts_with("-O") }) {
+    []
+  } else {
+    ["-O2"]
+  }
+  ["-std=gnu23"]
+    .concat(level)
+    .concat(req.c_options)
+    .concat([
+      "-ffp-contract=off",
+      "-fno-strict-aliasing",
+      "-fsigned-char",
+      "-fno-omit-frame-pointer",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fdebug-compilation-dir=.",
+    ])
+    .concat(if req.traces.is_some() {
+      ["-DTW_TRACES"]
+    } else {
+      []
+    })
+}
+
+pub fn is_for_macos(tools: Toolchain) Bool {
+  tools.system.contains("apple") or tools.system.contains("macos")
+}
