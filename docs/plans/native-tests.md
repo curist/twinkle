@@ -27,16 +27,16 @@ have to pass, all mistakes have to be noticed, and none by a limit.
 | T3 | The controls without a mistake are not built like the mistakes (`TW_TASK_SEED` is missing there) | C | Run each of the three programs without a mistake, with the same options and arguments | Done |
 | T4 | A deep recursion had its whole stack searched again after every few objects | S, C | Stacks count when deciding how soon to collect again. That was a fault of the collector, not of the test, so the test keeps its real stack | Done |
 | T5 | The tests of the compiler with every collection checked are one long process | S, C | The checks look at many words at once: done. One process for each suite (S) would be quicker still, but only hides that one program uses one core. With tasks on several cores the suites run side by side in one process | Part done, rest with the scheduler |
-| T6 | Nobody knows which tests of the compiler are the expensive ones | C | Let the test runner say how much each test did, then look at the most expensive | Open |
-| T7 | `little_memory` and `room` build large vectors and dicts again and again to check the collector (`boot/tests/collector/model.tw`) | C | Go through the numbers without building vectors, and keep the state of blocks in a compact form. The same addresses are looked at | Open |
+| T6 | Nobody knows which tests of the compiler are the expensive ones | C | Let the test runner say how much each test did, then look at the most expensive | Done. `TWK_TEST_REPORT=costs` lists the tests that took longest, by the clock and only when asked. Nothing that both Wasm and native programs could count says how much a test did, and a second way to measure for one of them would be a second list. Two of the suites were made cheaper. The list is [below](#the-most-expensive-tests-of-the-compiler) |
+| T7 | `little_memory` and `room` build large vectors and dicts again and again to check the collector (`boot/tests/collector/model.tw`) | C | Go through the numbers without building vectors, and keep the state of blocks in a compact form. The same addresses are looked at | Done. Most of the time went into dicts and lists of addresses that were made anew for every question. The model now has them in vectors with one place for each block or object, and reads the bits of a line as one word. Every load, store and clear inside of the heap is the same as before, compared one by one for all tests. `little_memory` needs about half of the instructions, and an eighth of the memory with sanitizers. About half of what `room` still does is a copy that the compiler makes, see [below](#what-is-left-in-room) |
 | T8 | The programs of `library` have all inputs as code, which clang has to optimize. Building them is most of the work of that part | S, C | Inputs as data that the program reads. Find out first how much that saves | Open |
 | T9 | The same question for the random programs | S, C | Measure them one by one before changing anything | Open |
 | T10 | `traces` compiles the same program for Wasm again for each case and each build | S, C | Compile it once, and ask once for each case | Open |
-| T11 | Each mistake in `text` builds a whole program to test one function | S, C | A driver in C like `system/switching.c`, against a simple loop. `strings.tw` stays as a whole program, and so do the two mistakes that clang has to reject | Open |
+| T11 | Each mistake in `text` builds a whole program to test one function | S, C | A driver in C like `system/switching.c`, against a simple loop. `strings.tw` stays as a whole program, and so do the two mistakes that clang has to reject | Done. `system/text.c` asks for all short lengths and positions and compares with loops. Each mistake builds only that and has to give its message. The part needs about a fifth of the processor time |
 | T12 | `files` builds a large program many times, one after the other | S | A smaller program proves the same. Real clang stays | Open |
 | T13 | `allocations` runs each program twice to read two things | C | Read both from one run | Open |
-| T14 | Making the C of the collector's mistakes takes longer than running them | C | Find out why | Open |
-| T15 | The 15 mistakes that the compiler rejects are tried in the boot suite and again here | S | Only in the boot suite, after a look that it has all of them | Open |
+| T14 | Making the C of the collector's mistakes takes longer than running them | C | Find out why | Done. Each mistake is somewhere else, so the collector and its tests are compiled as a whole for each, by a compiler that starts on V8. No single step stands out: half is linking and writing C, a third optimizing, the rest analyzing. Two things were made again for nothing: the collector of the program itself, which is the same for all, and the positions for traces |
+| T15 | The 15 mistakes that the compiler rejects are tried in the boot suite and again here | S | Only in the boot suite, after a look that it has all of them | Done. The boot suite has all of them, tried with the same function, and they are no longer written here |
 | T16 | `turns` runs every kind of loop with the real clock, though counting proves the same for each | S, C | One kind with the real clock, and the thread that watches it. All kinds by counting | Open |
 
 ## Mistakes that nobody notices in time
@@ -46,16 +46,16 @@ have to pass, all mistakes have to be noticed, and none by a limit.
 | M1 | `connection` leaves out a run that reached the limit if another one noticed the mistake | S, C | The first run that notices ends the others. Reaching a limit fails | Done |
 | M2 | Filling and checking are two switches, and a run with filling only depends on luck | S | One switch for both, everywhere. The check comes first | Done |
 | M3 | `fill_dead` goes on forever at an object of size 0 | S | It stops with a reason if a size is not sound | Done |
-| M4 | A new array that was not cleared is found after many collections | C | Look at the array directly: start with dirty memory, call the real macro, look at every slot | Open |
-| M5 | A root that is left out is found by its damage, and the check uses the same list of roots as the collector | C | Compare the roots that are visited with a list that was made in another way | Open |
-| M6 | Mistakes in the order of tasks need many whole programs | C | Look at the queue right after waking, awaiting and sending. Also when the queue grows and goes around its end | Open |
-| M7 | "A reference is hidden" is noticed by one path in one program only | S | A test of its own | Open |
+| M4 | A new array that was not cleared is found after many collections | C | Look at the array directly: start with dirty memory, call the real macro, look at every slot | Done, `system/memory.c`: memory is made dirty, then the real macro and the host function make arrays of each kind, and every slot is looked at, with what is next to it. The ring of a channel is in `system/scheduler.c`. A new part, `direct`, has all drivers for M4 to M7 and M13 |
+| M5 | A root that is left out is found by its damage, and the check uses the same list of roots as the collector | C | Compare the roots that are visited with a list that was made in another way | Done, `system/scheduler.c`: tasks in every state, of which the test knows what they have. `tw_each_task_root` has to name exactly that, and each stack from the saved registers to its end |
+| M6 | Mistakes in the order of tasks need many whole programs | C | Look at the queue right after waking, awaiting and sending. Also when the queue grows and goes around its end | Done, `system/scheduler.c`: the names in each queue after each step. The ring of a channel is compared with a list after every send and receive, while it grows with its first value at different places and goes around its end |
+| M7 | "A reference is hidden" is noticed by one path in one program only | S | A test of its own | Done, `system/memory.c`: `tw_new_result` and `tw_new_string` get something that nobody else has, with a collection at every allocation. It showed why the mistake was so hard to notice: a copy on the unused part of the stack, or the place behind the last object, keeps it alive |
 | M8 | `text` took the limit for a different answer | C | It asks for the answers of some searches first, and a limit is a failure | Done |
 | M9 | Each script has to remember that a limit is no success. `net` can take a run on Node that timed out for a good one, and lost runs on Wasm | S, C | In one place: `check.outcome` ends the test with an error. Before and after, a program that never ends has to make each part fail | Part done: `check.outcome` and `check.not_killed`. Scripts with their own limits: W19 |
-| M10 | Some parts take any other exit code or output for a noticed mistake: `collector`, `calls`, `output`, `turns`, `tasks`, `forms` | C | Say for each mistake which failure it must give | Open |
-| M11 | Searches in the collector's tests could go on forever: `lines.tw` without its end, `make_room` with nothing left to forget, `room.tw` | C | Each has an end that follows from the size of the heap, and an error behind it | Open |
+| M10 | Some parts take any other exit code or output for a noticed mistake: `collector`, `calls`, `output`, `turns`, `tasks`, `forms` | C | Say for each mistake which failure it must give | Done for `collector` and `tasks`: each mistake has its message, and the drivers stop at the first thing that is wrong. A switch now says which registers it does not keep. Before, one of these mistakes only crashed. Open: the other parts |
+| M11 | Searches in the collector's tests could go on forever: `lines.tw` without its end, `make_room` with nothing left to forget, `room.tw` | C | Each has an end that follows from the size of the heap, and an error behind it | Done. `make_room` ends when nothing is left to forget, and `room.tw` when more was taken without a collection than the heap allows. Each says so, and was tried with a mistake. `lines.tw` cannot go on forever: its search ends at the end of a table, at the latest with a fault, and the model notices the mistake before |
 | M12 | The check of the lists of tasks that wait goes through them without an end of its own | C | Count, and stop with an error | Done. No walk is longer than the number of those that wait, which is counted apart from the lists. Two lists that lead into themselves are among the mistakes |
-| M13 | Switches between stacks, and errors while an error is shown, could go around forever | C | Count switches in `switching.c`, and look that a broken renderer is tried once | Open |
+| M13 | Switches between stacks, and errors while an error is shown, could go around forever | C | Count switches in `switching.c`, and look that a broken renderer is tried once | Done. `switching.c` knows how many switches there have to be and stops at one more. `system/broken_renderer.c` fails in four ways while an error is shown: it has to be started once, and the first error has to be there |
 | M14 | Found with T3: a correct collector failed with the few random programs that the mistakes with several threads use, because these say nothing about how often memory is used again. Two of the mistakes were only noticed by that | T3 | The model looks at what the threads took itself: it never gets less before a collection, and is 0 after one. The comparison needs enough programs | Done |
 
 ## Tests that say nothing when something is missing
@@ -65,6 +65,25 @@ have to pass, all mistakes have to be noticed, and none by a limit.
 | H1 | `check.py` can count a program that does not compile as one that cannot run natively | C | A list of those that cannot, as `suite_check.py` has | Open |
 | H2 | `tools/native/twk` runs a program on Wasm if the C backend cannot build it | C | Say which backend ran, and compare with the list | Open |
 | H3 | `library` takes the expected answer where a host function is missing | C | The same list | Open |
+
+## The most expensive tests of the compiler
+
+By `TWK_TEST_REPORT=costs`, for the whole suite on Wasm. About twenty tests take half of the time. Nearly all of it is compiling.
+
+| Test | Why |
+| --- | --- |
+| `collector`: mistakes in the collector are noticed | Compiles the collector with its tests once for each mistake (T14), and runs each on Wasm. The most expensive one |
+| `value_alias`: a collected vector of any type | Takes a tenth of the time. The program compiles quickly and then calculates: it compares elements by making texts of them, twice for the vector and once for what it should be, for the same numbers again and again. Open, with a proposal: compare the elements themselves, and make a text only for the message |
+| `unused values`, `cyclic_aliases` | Very many small programs, because every place or order of declarations is a case. Each also analyzed the prelude again. They take what is known of it from `helpers/programs.tw` now, as other suites do: a fifth and a half of the time |
+| `stale results`: outdated checks | Stops a check of the language server at every place where it can stop, and then does two whole ones, which has to give the same errors |
+| `open_results`, `value_alias`: grows without a builder | Many small programs, each compiled as a whole, and most of them run |
+| `collector`: what is forbidden, the limit of memory, raw memory | Again the collector as a whole, each time |
+
+## What is left in `room`
+
+The model of the heap is a record in a `Result`. The compiler takes what is stored in an enum for shared, so each `try w.make()` loses the ownership of the dicts in it, and the
+next change of one copies a path. The test is written as anybody would write it. That the compiler keeps the ownership through `.Ok(x)` and `try` would
+help every program of this kind, and is a question for the optimizer.
 
 ## Waiting, sleeping and spinning
 
