@@ -59,25 +59,41 @@ _Noreturn void tw_out_of_memory(void) {
 
 void tw_start_heap(void) {}
 void tw_end_heap(void) {}
+void tw_close_room(struct tw_thread *thread) {}
 _Noreturn void tw_out_of_memory(void) { tw_die("out of memory (this program never frees any)"); }
 // Only the program that shows errors has a range, and gets no second one.
 void *tw_allocate_slowly(size_t size) { tw_report_plainly(); }
 
 #elif defined(TW_NEVER_FREE)
 
+static char *next_piece, *last_piece;
+
 void tw_start_heap(void) {
   choose_size();
-  struct tw_room *room = &TW_STATE->room;
-  room->next = tw_reserve(heap_size);
-  if (!room->next) tw_trap("no address space for objects");
-  room->limit = room->next + heap_size;
+  next_piece = tw_reserve(heap_size);
+  if (!next_piece) tw_trap("no address space for objects");
+  last_piece = next_piece + heap_size;
   char *touch = getenv("TW_TOUCH_MB");
-  if (touch) memset(room->next, 1, (size_t)atoll(touch) << 20);
+  if (touch) memset(next_piece, 1, (size_t)atoll(touch) << 20);
 }
 void tw_end_heap(void) {}
+void tw_close_room(struct tw_thread *thread) {}
+
+// Each thread takes a piece at a time.
 void *tw_allocate_slowly(size_t size) {
   if (tw_report.message) tw_report_plainly();
-  tw_out_of_memory();
+  size_t piece = size > (size_t)1 << 20 ? size : (size_t)1 << 20;
+  pthread_mutex_lock(&tw_heap_lock);
+  size_t rest = (size_t)(last_piece - next_piece);
+  if (size > rest) tw_out_of_memory();
+  char *at = next_piece;
+  next_piece += piece < rest ? piece : rest;
+  char *end = next_piece;
+  pthread_mutex_unlock(&tw_heap_lock);
+  struct tw_room *room = &TW_STATE->room;
+  room->next = at + size;
+  room->limit = end;
+  return at;
 }
 
 #else
@@ -109,31 +125,14 @@ static struct {
 // Where the end of the room is. With TW_GC_EVERY=N the program sees an empty one, so that each allocation comes here.
 static char **limit_of(struct tw_room *room) { return options.every ? &room->thread->limit : &room->limit; }
 
-static void close_ranges(void) {
-  struct tw_room *room = &TW_STATE->room;
-  tw_collector_close_ranges(room->thread->in_collector, (int64_t)&room->next, (int64_t)limit_of(room));
+// For the thread itself, or while it does not run.
+void tw_close_room(struct tw_thread *thread) {
+  struct tw_room *room = &thread->stack->room;
+  tw_collector_close_ranges(thread->in_collector, (int64_t)&room->next, (int64_t)limit_of(room));
   room->limit = room->next;
 }
 
 // ── What the program holds ────────────────────────────────────────────────────────────────
-
-// The stack from this frame to the start of the task that runs. Clang may keep only an address in the
-// middle of an object, or the one behind it, which `add_words` knows.
-static __attribute__((noinline)) void add_stack(void) {
-  char *here = __builtin_frame_address(0);
-  tw_collector_add_words(heap, (int64_t)here, (int64_t)TW_STATE);
-}
-
-// Registers that a function has to leave as they were can hold a reference of any caller. After
-// this they are in the frame of this function, which `add_stack` looks at. All other registers were
-// saved by whoever called the allocation.
-static __attribute__((noinline)) void add_registers_and_stack(void) {
-  uint64_t registers[TW_SAVED_REGISTERS];
-  __asm__ volatile(TW_SAVE_REGISTERS : : "r"(registers) : "memory");
-  add_stack();
-  // The array is in use until here.
-  __asm__ volatile("" : : "r"(registers) : "memory");
-}
 
 // After `trace`, only what is alive is known.
 static bool is_marked(tw_ref r) { return tw_collector_is_sound_reference(heap, (int64_t)r); }
@@ -165,6 +164,9 @@ static void check_reference(tw_ref r) {
 static void check_no_words(char *from, char *to) {}
 
 static void check_before(void) {
+  for (const struct tw_thread *t = tw_threads; t; t = t->next) {
+    if (t->stack->room.next || *limit_of(&t->stack->room)) mistake("a thread could go on in the room that it had before", 0);
+  }
   tw_collector_know_new_objects(heap);
   int64_t broken = tw_collector_broken_object(heap, tw_type_count);
   if (broken) mistake("an object is not complete, or refers to one that was freed", broken);
@@ -176,14 +178,20 @@ static void check_before(void) {
   tw_each_task_root(check_reference, check_no_words);
 }
 
-// Gives the bytes that are in use.
-static __attribute__((noinline)) uint64_t collect(void) {
+// While all other threads stand still. Clang may keep only an address in the middle of an object on a stack, or the one
+// behind it, which `add_words` knows. All registers that a function may change were saved by its callers.
+//
+// As a part of its caller, it would have most registers saved on the stack by chance, and no test would miss `registers`.
+static __attribute__((noinline)) void collect(void) {
   uint64_t start = tw_nanoseconds();
-  close_ranges();
+  for (struct tw_thread *t = tw_threads; t; t = t->next) tw_close_room(t);
   tw_collector_begin(heap);
   if (options.check) check_before();
   for (uint32_t i = 0; i < tw_global_count; i++) tw_collector_add_root(heap, (int64_t)*tw_globals[i]);
-  add_registers_and_stack();
+  for (struct tw_thread *t = tw_threads; t; t = t->next) {
+    add_words((char *)t->registers, (char *)(t->registers + TW_SAVED_REGISTERS));
+    add_words(t->place, (char *)t->stack);
+  }
   tw_each_task_root(add_reference, add_words);
   tw_collector_trace(heap);
   tw_forget_failures(is_marked);
@@ -199,32 +207,46 @@ static __attribute__((noinline)) uint64_t collect(void) {
   stats.ns += ns;
   if (ns > stats.longest_ns) stats.longest_ns = ns;
   if (used > stats.most_used) stats.most_used = used;
-  return used;
 }
 
 // ── Allocation ────────────────────────────────────────────────────────────────────────────
 
-static void *allocate(size_t size) {
+// Null if there has to be a collection first. For those who have the lock.
+static void *allocate_locked(size_t size) {
   struct tw_room *room = &TW_STATE->room;
   return (void *)tw_collector_allocate(heap, room->thread->in_collector, (int64_t)&room->next, (int64_t)limit_of(room), (int64_t)size);
+}
+
+static void *allocate(size_t size) {
+  pthread_mutex_lock(&tw_heap_lock);
+  tw_check_asked();
+  void *at = allocate_locked(size);
+  pthread_mutex_unlock(&tw_heap_lock);
+  return at;
+}
+
+// Null if another thread collected in the meantime, so that there is room again. Otherwise this one gets its room before the
+// others go on: they could take all of it, again and again.
+static void *collect_and_allocate(size_t size) {
+  if (!tw_stop_others()) return 0;
+  collect();
+  void *at = allocate_locked(size);
+  tw_go_on();
+  return at;
 }
 
 static void *allocate_and_count(size_t size) {
   static uint64_t allocations;
   struct tw_room *room = &TW_STATE->room;
+  bool now = __atomic_add_fetch(&allocations, 1, __ATOMIC_RELAXED) % options.every == 0;
   void *at = 0;
-  if (++allocations % options.every) {
-    if (size <= (size_t)(room->thread->limit - room->next)) {
-      at = room->next;
-      room->next += size;
-    } else {
-      at = allocate(size);
-    }
-  }
-  if (!at) {
-    collect();
+  if (!now && size <= (size_t)(room->thread->limit - room->next)) {
+    at = room->next;
+    room->next += size;
+  } else if (!now) {
     at = allocate(size);
   }
+  while (!at && !(at = collect_and_allocate(size))) at = allocate(size);
   room->limit = room->next;
   return at;
 }
@@ -233,12 +255,10 @@ void *tw_allocate_slowly(size_t size) {
   // The renderer of the trace has used up its memory, and the one of the program is not for it.
   if (tw_report.message) tw_report_plainly();
   tw_need_room();
+  if (TW_UNLIKELY(__atomic_load_n(&TW_STATE->asked, __ATOMIC_RELAXED) & TW_STAND_STILL)) tw_stand_still();
   if (TW_UNLIKELY(options.every)) return allocate_and_count(size);
   void *at = options.every_range ? 0 : allocate(size);
-  if (!at) {
-    collect();
-    at = allocate(size);
-  }
+  while (TW_UNLIKELY(!at) && !(at = collect_and_allocate(size))) at = allocate(size);
   return at;
 }
 
@@ -261,7 +281,6 @@ void tw_start_heap(void) {
     if (!options.every_range && (*end || !options.every)) tw_trap("TW_GC_EVERY has to be a number or `range`");
   }
   heap = tw_collector_create(ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_types, TW_LEAST_ALLOWANCE);
-  TW_STATE->room.thread->in_collector = tw_collector_new_thread();
 }
 
 void tw_end_heap(void) {

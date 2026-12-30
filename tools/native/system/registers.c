@@ -21,7 +21,7 @@ int main(void) {
   uint64_t saved[TW_SAVED_REGISTERS] = {0};
   EACH(FILL)
   EACH_FLOAT(FILL_FLOAT)
-  __asm__ volatile(TW_SAVE_REGISTERS : : "r"(saved) EACH(INPUT) EACH_FLOAT(INPUT_FLOAT) : "memory");
+  __asm__ volatile(TW_SAVE_REGISTERS("%0") : : "r"(saved) EACH(INPUT) EACH_FLOAT(INPUT_FLOAT) : "memory");
   for (uint64_t i = 0; i < sizeof names / sizeof *names; i++) {
     bool found = false;
     for (int j = 0; j < TW_SAVED_REGISTERS; j++) found |= saved[j] == 1000 + i;

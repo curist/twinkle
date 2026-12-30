@@ -1,0 +1,162 @@
+// See twinkle_threads.h.
+#include "twinkle_threads.h"
+
+struct tw_thread *tw_threads, *tw_stopper;
+pthread_mutex_t tw_heap_lock = PTHREAD_MUTEX_INITIALIZER;
+
+#define ME (TW_STATE->room.thread)
+
+// Something that threads wait for, with the lock.
+struct moment {
+  pthread_cond_t came;
+  int untold; // those that wait and were not woken since
+};
+static struct moment all_stand = {PTHREAD_COND_INITIALIZER, 0}, others_go_on = {PTHREAD_COND_INITIALIZER, 0};
+
+static bool somebody_runs(void) {
+  for (const struct tw_thread *t = tw_threads; t; t = t->next) {
+    if (t->doing == TW_RUNS) return true;
+  }
+  return false;
+}
+
+#ifdef TW_CHECK_STOPS
+static _Noreturn void wrong(const char *what) {
+  char text[160];
+  snprintf(text, sizeof text, "internal: %s", what);
+  tw_die(text);
+}
+static void check_waits(void) {
+  if (!tw_stopper && others_go_on.untold) wrong("a thread stands still, and nobody told it that the others go on");
+  if (tw_stopper && all_stand.untold && !somebody_runs()) wrong("a thread waits until all stand still, and nobody told it that they do");
+}
+static void check_others_stand(void) {
+  for (const struct tw_thread *t = tw_threads; t; t = t->next) {
+    if (t != tw_stopper && t->doing == TW_RUNS) wrong("a thread runs while another one has stopped all");
+  }
+}
+void tw_check_asked(void) {
+  if (tw_stopper && !(TW_STATE->asked & TW_STAND_STILL)) wrong("a thread goes on, because nobody asked it to stand still");
+}
+void tw_check_outside(void) {
+  if (ME->doing != TW_IS_OUTSIDE) wrong("a thread waits for something, and has not said that it is outside");
+}
+#else
+#define check_waits()
+#define check_others_stand()
+#endif
+
+static void lock(void) { pthread_mutex_lock(&tw_heap_lock); }
+static void unlock(void) {
+  check_waits();
+  pthread_mutex_unlock(&tw_heap_lock);
+}
+static void wait_for(struct moment *m) {
+  m->untold++;
+  check_waits();
+  pthread_cond_wait(&m->came, &tw_heap_lock);
+}
+static void tell(struct moment *m) {
+  m->untold = 0;
+  pthread_cond_broadcast(&m->came);
+}
+
+// This thread does not run any more.
+static void does(struct tw_thread *me, int what) {
+  me->doing = what;
+  if (tw_stopper && !somebody_runs()) tell(&all_stand);
+}
+
+static void wait_until_others_go_on(struct tw_thread *me) {
+  while (tw_stopper) wait_for(&others_go_on);
+  me->doing = TW_RUNS;
+  // Whoever asks has the lock, and nobody does now.
+  __atomic_fetch_and(&me->stack->asked, ~TW_STAND_STILL, __ATOMIC_RELAXED);
+}
+
+// ── Threads ───────────────────────────────────────────────────────────────────────────────
+
+void tw_thread_begins(struct tw_thread *me) {
+  struct tw_state *stack = TW_STATE;
+  stack->room = (struct tw_room){.thread = me};
+  me->stack = stack;
+#ifdef TW_COLLECTOR
+  if (!me->in_collector) me->in_collector = tw_collector_new_thread();
+#endif
+  lock();
+  wait_until_others_go_on(me);
+  __atomic_store_n(&me->next, tw_threads, __ATOMIC_RELAXED);
+  __atomic_store_n(&tw_threads, me, __ATOMIC_RELEASE);
+  unlock();
+}
+
+void tw_thread_ends(void) {
+  struct tw_thread *me = ME, **at = &tw_threads;
+  lock();
+  tw_check_asked();
+  tw_close_room(me);
+  while (*at != me) at = &(*at)->next;
+  __atomic_store_n(at, me->next, __ATOMIC_RELEASE);
+  does(me, TW_IS_OUTSIDE);
+  unlock();
+}
+
+void tw_forget_stack(void) {
+  lock();
+  unlock();
+}
+
+// ── Stops ─────────────────────────────────────────────────────────────────────────────────
+
+uint64_t tw_stop_from(uint64_t *registers, char *place) {
+  struct tw_thread *me = ME;
+  me->place = place;
+  lock();
+  if (tw_stopper) {
+    does(me, TW_STANDS);
+    wait_until_others_go_on(me);
+    unlock();
+    return false;
+  }
+  __atomic_store_n(&tw_stopper, me, __ATOMIC_SEQ_CST);
+  me->doing = TW_STANDS;
+  for (struct tw_thread *t = tw_threads; t; t = t->next) {
+    if (t != me) __atomic_fetch_or(&__atomic_load_n(&t->stack, __ATOMIC_SEQ_CST)->asked, TW_STAND_STILL, __ATOMIC_RELAXED);
+  }
+  while (somebody_runs()) wait_for(&all_stand);
+  check_others_stand();
+  return true;
+}
+
+void tw_go_on(void) {
+  check_others_stand();
+  tw_stopper->doing = TW_RUNS;
+  __atomic_store_n(&tw_stopper, (struct tw_thread *)0, __ATOMIC_SEQ_CST);
+  tell(&others_go_on);
+  unlock();
+}
+
+uint64_t tw_stand_from(uint64_t *registers, char *place) {
+  struct tw_thread *me = ME;
+  me->place = place;
+  lock();
+  if (tw_stopper) does(me, TW_STANDS);
+  wait_until_others_go_on(me);
+  unlock();
+  return 0;
+}
+
+uint64_t tw_outside_from(uint64_t *registers, char *place) {
+  struct tw_thread *me = ME;
+  me->place = place;
+  lock();
+  does(me, TW_IS_OUTSIDE);
+  unlock();
+  return 0;
+}
+
+void tw_outside_end(void) {
+  lock();
+  wait_until_others_go_on(ME);
+  unlock();
+}

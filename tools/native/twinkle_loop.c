@@ -38,7 +38,7 @@ static void start_task(void) {
 
 static void finish(struct task *t) {
   tw_give_back_stack(t->stack);
-  t->stack = 0;
+  t->stack = t->place = 0;
   if (t == &tw_tasks.top) return;
   if (t->error) tw_make_failure(t);
   struct tw_task *seen_as = t->seen_as;
@@ -63,17 +63,18 @@ static void give_turn(struct task *t) {
   }
   t->state = READY;
   tw_turn_begins(t->stack);
-  // The thread goes on there, with the room that it has for objects.
-  t->stack->room = TW_STATE->room;
+  tw_take_along(TW_STATE, t->stack);
+  void *place = t->place;
+  t->place = 0;
 #ifdef TW_ASAN
   __sanitizer_start_switch_fiber(&TW_STATE->room.thread->loop_sanitizer, tw_start_of_stack(t->stack), TW_STACK_SIZE);
 #endif
-  tw_switch(&TW_STATE->room.thread->loop, t->place);
+  tw_switch(&TW_STATE->room.thread->loop, place);
 #ifdef TW_ASAN
   __sanitizer_finish_switch_fiber(TW_STATE->room.thread->loop_sanitizer, 0, 0);
 #endif
   tw_turn_ends();
-  TW_STATE->room = t->stack->room;
+  tw_take_along(t->stack, TW_STATE);
   tw_tasks.latest = t->state == ENDED ? 0 : t;
   if (t->state == ENDED) finish(t);
 }
@@ -151,6 +152,7 @@ static _Noreturn void give_turns(void) {
   __sanitizer_finish_switch_fiber(0, 0, 0);
 #endif
   prepare();
+  tw_thread_begins(&first_thread);
   tw_prepare_turns();
   tw_handle_faults();
   add(&tw_tasks.ready, &tw_tasks.top);

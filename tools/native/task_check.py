@@ -60,8 +60,8 @@ MISTAKES = [
     # What clang may do with a variable of the thread, if a task goes on in another one.
     ('the address of a state is kept when another task runs', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle.h',
      r'#define TW_STATE \((.*)\)\n', r'static struct tw_state *tw_kept;\n#define TW_STATE (tw_kept ? tw_kept : (tw_kept = \1))\n'),
-    ('a task goes on with the room for objects that it had', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle_loop.c',
-     r'\n  t->stack->room = TW_STATE->room;', '\n  if (!t->stack->room.next) t->stack->room = TW_STATE->room;'),
+    ('a task goes on with the room for objects that it had', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle_threads.h',
+     r'\n  to->room = from->room;', '\n  if (!to->room.next) to->room = from->room;'),
 ]
 # The same for memory that is never freed, with the case of many_tasks.tw that needs too much then.
 KEPT = [

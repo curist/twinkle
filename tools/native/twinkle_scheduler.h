@@ -31,7 +31,7 @@ struct task {
   struct tw_task *seen_as;    // what the program has, null for the top level
   enum { NOT_STARTED, READY, IN_CHANNEL, FOR_TASK, OUTSIDE, ENDED } state;
   struct tw_state *stack; // the state at its end, or null
-  void *place; // where it stopped
+  void *place; // where it stopped, null while it runs
   void *sanitizer;
   // The function until the task starts, then what it sends, or what it waited for, and its result in the end.
   tw_ref value;
