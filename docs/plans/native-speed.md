@@ -53,7 +53,7 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
 | | Idea | What it could bring | Size |
 | --- | --- | --- | --- |
 | [ ] | Sticky marks: most collections look only at new objects | Large with a large heap. A self-build spends 0.8 of 3.5 s in collections | M |
-| [ ] | Marking on several threads | Medium with a large heap | M |
+| [ ] | Marking on several threads, see [Several cores](#several-cores) | Medium with a large heap | M |
 | [ ] | Marking in small steps | Short pauses. Needs sticky marks | L |
 | [ ] | Exact roots with a shadow stack | Allows moving objects | M |
 
@@ -78,6 +78,24 @@ Exact reference counts are not on the list: [measurement A](../design/native-bac
 | [ ] | Loops over leaves of vectors that clang can turn into vector instructions | Sums and the like over numbers | L | |
 | [ ] | Measure choices made for V8 again | Not known | S | |
 | [ ] | Profile-guided optimization of `twk` | Medium, for the compiler only | S | |
+
+## Several cores
+
+For much later, after Linux and tasks. A `Task` alone does not help: tasks take turns on one core, and the compiler hardly ever waits.
+The rows are in the order in which to try them.
+
+| | Idea | What it could bring | Size | Needs |
+| --- | --- | --- | --- | --- |
+| [ ] | The collector marks on several threads | A part of the 0.8 of 3.5 s that a self-build spends in collections | M | Nothing else: the program is stopped meanwhile |
+| [ ] | Threads with a heap each, and channels that copy | Programs with separate pieces of work and little data between them | L | State of the collector in one struct |
+| [ ] | Threads that share frozen values | Work on large shared data, such as the compiler's | XL | Safe ownership, and a collector that knows all threads |
+| [ ] | The compiler optimizes and writes functions on several threads | At best 1.7 times as fast with four cores: about 2.2 of 3.8 s on V8 are in steps that mostly take one function at a time | L | The row above |
+
+The two ways to have threads are described in [Several threads](../design/native-backend.md#several-threads).
+
+**Tried on Wasm in June 2026 and slower than one core:** several compilers in Deno workers, on the branch `parallel-compile-workers`. The output was
+identical, but workers cannot share objects of Wasm GC. Unpacking the 128 MB that they sent back took 3.3 s, when a whole build took 2.8 s. A
+faster format did not help. So copying between heaps is not enough for the compiler, unless much less has to be sent.
 
 ## Compile time
 
