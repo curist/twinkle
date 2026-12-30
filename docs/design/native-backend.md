@@ -1101,6 +1101,10 @@ runs the programs in a container, with `--arch amd64` for the other processor if
 what it is made of. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers, memory that goes back to the system, and NaN. For tasks it is `task_check.py`: switching, stacks that run out, very many tasks, and input that arrives in between. The
 address sanitizer needs the clang of the system that the program runs on, so its builds are only for macOS and for Linux machines.
 
+Rosetta, which emulates x86-64 on a Mac, also in containers, ends a program with an error of its own when the stack runs out between two pushes at the start of a function. A
+few lines of C show it, and whether it happens depends only on where the stack starts. So a program for x86-64 can crash there instead of saying `stack overflow`, and
+`task_check.py` tries two starts. CI has real processors.
+
 [Wastrel](https://codeberg.org/andywingo/wastrel) compiles Wasm with garbage collection to C as well, and uses Whippet. It needs Linux, and GCC for tail calls, so it is nothing to build on, but
 a good comparison: the same `.wasm`, with our host functions added, in a container.
 

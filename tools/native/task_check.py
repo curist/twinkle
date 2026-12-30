@@ -65,6 +65,11 @@ KEPT = [
 PROCESSOR = os.environ.get('NATIVE_TARGET', platform.machine()).split('-')[0].replace('arm64', 'aarch64')
 # An emulator has the file of the program open in place of an input that is not there.
 EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
+# Rosetta, which also runs containers for the other processor on a Mac, ends a program when the guard of a stack is
+# between two pushes at the start of a function. A few lines of C are enough for that, and a real processor
+# goes on. So another start of the stack is tried there. A mistake of ours would show with both.
+ROSETTA = EMULATED and PROCESSOR == 'x86_64'
+OTHER_START = (r'\(uintptr_t\)\(end\) - 24\)', '(uintptr_t)(end) - 40)')
 # What the program gets: what it has to print first, and the line that it is sent then. None ends its input.
 CONVERSATIONS = [
     ('others go on', [('tick 2\n', 'one\n'), ('got one\n', 'two\n'), ('got two\n', None)],
@@ -127,6 +132,11 @@ def main():
 
             # Small stacks run out after less work. The room that C code asks for is a part of them.
             overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS])
+            if ROSETTA and outcome(natively([overflows]))[2] != 1:
+                here = f'{folder}/other_start_{which}'
+                problem = copy_of_runtime(here, 'twinkle_processor.h', *OTHER_START)
+                expect(f'{which} another start of the stack', problem, None)
+                overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS], here)
             want = ''.join(f'{name}: stack overflow\n' for name in OVERFLOWS * 3)
             want += 'together: stack overflow\n' * len(OVERFLOWS) + ','.join(f'held {i}' for i in range(10)) + '\nend\n'
             for mode, environment in {'': {}, ' with collections': {**often(1009), 'TW_GC_WORK_MB': '100'}}.items():

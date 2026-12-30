@@ -21,8 +21,10 @@ from check import BUILDS, HERE, ROOT, copy_of_runtime, jobs, limited, natively, 
 
 TWK = os.environ.get('TWK', f'{ROOT}/target/twk')
 TRACES = f'{HERE}/traces'
+# An overflow fills a stack of 1 GB, which a container has no memory for. Elsewhere they have the size that programs get.
+SMALL_STACKS = ['-DTW_STACK_SIZE=67108864'] if os.environ.get('NATIVE_TARGET') else []
+OPTIONS = {**{name: [*BUILDS[name], *SMALL_STACKS] for name in ('O0', 'O2')}, 'check': ['--check']}
 # The arguments of each program, which choose an error.
-OPTIONS = {**{name: BUILDS[name] for name in ('O0', 'O2')}, 'check': ['--check']}
 CASES = {
     'traps.tw': ['divide', 'rest', 'pick', 'negative', 'large vector', 'put', 'byte', 'error', 'missing key', 'not a number',
                  'first of two', 'second of two', 'capacity'],
