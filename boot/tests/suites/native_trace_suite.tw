@@ -1,9 +1,9 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use lib.debug.function_key.{key_of}
 use lib.debug.native_calls.{CallTable}
 use lib.debug.native_positions
-use lib.debug.function_key.{key_of}
 use lib.debug.native_trace
 use lib.debug.section
 use lib.debug.section.{LineEntry}
