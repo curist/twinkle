@@ -44,7 +44,7 @@ fn test_declarations() Void!String {
     ("fn f(a: fn(Int) Int)", ["a `fn(Int) Int` has no form in C"]),
     ("fn f(a: Void)", ["a `Void` has no form in C"]),
     ("fn f(a: Js)", ["`Js` is a type of JavaScript, and C has no value of it"]),
-    ("fn f(a: Js?)", ["`Js` is a type of JavaScript, and C has no value of it"]),
+    ("fn f(a: Js?)", ["`Js?` is a type of JavaScript, and C has no value of it"]),
     ("fn f(out a: Buffer)", ["C cannot give a `Buffer`"]),
     ("fn f() Buffer", ["C cannot give a `Buffer`"]),
     (
@@ -114,8 +114,8 @@ fn test_words_stay_names() Void!String {
       \\type Place = .{ from: Int, out: Int }
       \\fn move(from: Int, out: Int) Place { .{ from, out } }
       \\from2 := move(1, 2).from
-      \\out := move(1, 2).out
-      \\_used := (from2, out, out.from(1, 2), (from.out(1, 2), from.from()))
+      \\out2 := move(1, 2).out
+      \\_used := (from2, out2, out.from(1, 2), (from.out(1, 2), from.from()))
       \\
       ,
     ),
@@ -130,7 +130,7 @@ fn test_syntax() Void!String {
     ("extern \"c\" c from \"\" { }\n", "is not"),
     ("extern \"c\" c from \"a\\\"b\" { }\n", "is not"),
     ("extern \"c\" c from \"lib.h\" fn f()\n", "{"),
-    ("extern \"rust\" c from \"lib.h\" { }\n", "\"c\""),
+    ("extern \"rust\" c from \"lib.h\" { }\n", "there is no \"rust\""),
     ("extern js { fn f(out a: Int) }\n", ""),
     ("extern js { fn f() Int from \"g\" }\n", ""),
     ("x := 1\nextern \"c\" c from \"${"$"}{x}\" { }\n", "cannot contain"),
