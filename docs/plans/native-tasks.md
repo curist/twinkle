@@ -41,8 +41,9 @@ after that, not even `defer`, as on Wasm.
 **Stack overflow** in a task has to be told apart from other faults by the address, and is an error of that task like any other. The handler may not
 do much itself, so it lets the program continue in a function that does.
 
-**Waiting.** `time.sleep` and reading from the terminal or a pipe let other tasks run: `kqueue` on macOS, `epoll` on Linux, in the one file for
-differences between systems. If no task can run the program sleeps there.
+**Waiting.** `time.sleep` and reading from the terminal or a pipe let other tasks run. `poll` does it on every system. If no task can run the program
+sleeps there until the next time or input. Any answer about an input means that it can be read, also `POLLNVAL`, which macOS gives for `/dev/null`: reading tells what is the
+matter. `epoll` and `kqueue` pay only with very many inputs at once, and differ between systems.
 
 **Where the scheduler is written.** In C, beside the rest of `tools/native`. It is mostly stacks, registers and system calls, and small. The queues
 could move to Twinkle later, like the collector.

@@ -572,7 +572,7 @@ switching is a few instructions of assembly per processor. The rules for the ord
 and unobserved failures have to be the same as in `runtime.mjs`; the `tasks` generator of `program_fuzz`
 checks them.
 
-- **Waiting** for timers and input goes through `kqueue` on macOS and `epoll` on Linux.
+- **Waiting** for timers and input goes through `poll`, which every system has.
 - **`try_await`** catches traps in a task. A trap then has to leave the task instead of ending the program. No code
   of the program runs after a trap, not even `defer`, so its stack can simply be dropped.
 - **Stack size.** Address space can be reserved generously and is only used when touched.
@@ -919,7 +919,11 @@ the repository. The Rust compiler can stay as a second opinion for as long as it
 
 ### Systems
 
-macOS on arm64 first. Linux on arm64 and x64 needs other code for switching stacks, the event loop and finding the stack. Browsers stay with Wasm.
+macOS on arm64 first, then Linux on arm64 and x64. Browsers stay with Wasm.
+
+**Plain POSIX wherever it is enough**, so that there is one way for all systems: `clock_gettime`, `getentropy`, `sysconf` for the size of the memory, `poll`, and a stack that we reserve
+ourselves and give to the thread, so that nobody has to be asked where it is. A call that only one system has needs a reason. What stays different is the processor: switching stacks
+and saving registers. This also keeps the way open for Cosmopolitan, which offers the same POSIX calls everywhere.
 Windows is a separate project, mostly because of host functions.
 
 Clang on macOS comes with the command line tools of Xcode. The linker signs programs for use on the same machine; passing them on to
