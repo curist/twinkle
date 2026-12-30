@@ -41,7 +41,9 @@ NAMES = b'timeout\nothers go on 0\nothers go on 1\nothers go on 2\n40\n'
 # only system where it is one.
 MISTAKES = [
     ('whoever is due last is first', 'suite', 'twinkle_wait.c', r'a->until < b->until', 'a->until > b->until'),
-    ('a time that is over counts more than what came', 'busy', 'twinkle_wait.c', r'\n  w->until = w->since;', ''),
+    ('one that has its answer waits as long as before', 'suite', 'twinkle_wait.c', r'\n  w->until = w->since;', ''),
+    ('a time that is over counts more than what came', 'busy', 'twinkle_wait.c', r'if \(!ready_count\) ask_the_system',
+     'if (!ready_count && (!heap_count || heap[0]->until > tw_nanoseconds())) ask_the_system'),
     ('one that has its answer is still in the line', 'suite', 'twinkle_wait.c', r'(TW_STOPPED;\n)    tw_wake\(w->who\);', r'\1'),
     ('a timeout stays in the line', 'suite', 'twinkle_wait.c', r'(else if \(w->source\) \{\n)    leave_line\(w\);', r'\1'),
     ('nobody asks when writing is possible', 'suite', 'twinkle_wait.c', r'wants\(&s->out\) \? POLLOUT : 0', '0'),
