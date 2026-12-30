@@ -6,6 +6,8 @@
 // length says where it ends.
 #pragma once
 
+TW_KEEP_CALLS_APART
+
 static int32_t tw_text_length(tw_ref s) {
   return TW_FIELD(rt_types__String, tw_nonnull(s), f_len);
 }
@@ -88,3 +90,5 @@ static int64_t twinkle_text__find(tw_ref s, tw_ref part, int64_t from) {
   }
   return -1;
 }
+
+TW_KEEP_CALLS_APART_END

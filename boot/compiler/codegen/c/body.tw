@@ -9,7 +9,10 @@
 
 use compiler.codegen.c.expr.{CExpr}
 use compiler.codegen.c.values.{Types}
+use compiler.codegen.debug_lines.{RawLine}
 use compiler.codegen.wasm_ir.{ValType}
+use lib.source.span
+use lib.source.span.{Span}
 
 pub type Operand = .{ expr: CExpr, ty: ValType }
 
@@ -25,6 +28,10 @@ pub type Body = .{
   live: Bool,
   // Whether the next `If` is hardly ever entered.
   unlikely: Bool,
+  // Where the instructions come from now, and the lines where that changes. Whatever can trap or call
+  // is written at once, so a line has one position, which is the one that Wasm has there.
+  span: Span,
+  marks: Vector<RawLine>,
 }
 
 /// Where a function that calls itself starts again.
@@ -43,10 +50,19 @@ pub fn empty_body() Body {
     jumped_to: Dict.new(),
     live: true,
     unlikely: false,
+    span: span.unknown(),
+    marks: [],
   }
 }
 
 pub fn line(b: Body, text: String) Body {
+  before := case b.marks.last() {
+    .Some(m) => m.span,
+    .None => span.unknown(),
+  }
+  if before != b.span {
+    b.marks = .append(.{ offset: b.lines.len(), span: b.span })
+  }
   b.lines = .append("${"  ".repeat(b.depth)}${text}")
   b
 }
@@ -65,6 +81,17 @@ pub fn leave(b: Body, text: String) Body {
 
 pub fn push(b: Body, operand: Operand) Body {
   b.stack = .append(operand)
+  b
+}
+
+/// The results in the variable `name`, which is a struct if there are several.
+pub fn push_all(b: Body, name: String, results: Vector<ValType>) Body {
+  if results.len() == 1 {
+    return b.push(.{ expr: .Name(name), ty: results[0] })
+  }
+  for ty, i in results {
+    b = .push(.{ expr: .Name("${name}.r${i}"), ty })
+  }
   b
 }
 

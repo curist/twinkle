@@ -1,4 +1,7 @@
 // Where processors differ, and nothing else does: arm64 and x86-64. It is the same on all systems.
+//
+// What they have in common: a function that calls others has a frame. A register leads to it, where the frame of
+// the caller is noted, and next to that the address to return to. All C is compiled that way (build.sh).
 #pragma once
 
 #include <stdint.h>
@@ -35,6 +38,8 @@ __attribute__((always_inline)) static inline char *tw_end_of_memory(void) {
 // calls `start`, which must not return. Some systems want the last 16 bytes of a stack left free. The registers
 // take TW_PLACE_SIZE bytes from the place on, so whoever searches the stack from there finds them.
 //
+// TW_FRAME_OF_PLACE is the frame of the function that stopped there.
+//
 // TW_EMPTY_STACK is where the stack pointer has to be when a function starts on such a stack.
 #if defined(__aarch64__)
 #define TW_SAVE_REGISTERS                                                                      \
@@ -44,6 +49,7 @@ __attribute__((always_inline)) static inline char *tw_end_of_memory(void) {
   "stp d14, d15, [%0, #144]\n"
 #define TW_EMPTY_STACK(end) ((uintptr_t)(end) - 16)
 #define TW_PLACE_SIZE 160
+#define TW_FRAME_OF_PLACE(place) (((const uint64_t *const *)(place))[10])
 __attribute__((naked, noinline)) static void tw_switch(void **from, void *to) {
   __asm__(
       "sub sp, sp, #160\n"
@@ -71,6 +77,7 @@ static void *tw_new_place(char *end, void (*start)(void)) {
 // As if a call had just written its return address, which is 0 here.
 #define TW_EMPTY_STACK(end) ((uintptr_t)(end) - 24)
 #define TW_PLACE_SIZE 56
+#define TW_FRAME_OF_PLACE(place) (((const uint64_t *const *)(place))[4])
 __attribute__((naked, noinline)) static void tw_switch(void **from, void *to) {
   __asm__(
       "pushq %rbx\n pushq %rbp\n pushq %r12\n pushq %r13\n pushq %r14\n pushq %r15\n"

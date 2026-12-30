@@ -33,6 +33,8 @@ fn known(module: String) Vector<String> {
       "stdin_read_chunk",
       "stdin_read_timeout",
       "stdout_write_bytes",
+      // Only for `boot/native_trace_renderer.tw`, and clang finds it nowhere else.
+      "trace_part",
       "write_buffer_raw",
       "write_bytes",
       "write_file",

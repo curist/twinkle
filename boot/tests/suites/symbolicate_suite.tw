@@ -18,36 +18,15 @@ fn sample() DebugSection {
       func_idx: 6,
       body_start: 100,
       lines: [
-        .{
-          offset: 0,
-          span: .{ file_id: 0, start: 0, end: 6 },
-          start_line: 1,
-          start_col: 1,
-          end_line: 1,
-          end_col: 7,
-        },
-        .{
-          offset: 8,
-          span: .{ file_id: 0, start: 7, end: 17 },
-          start_line: 2,
-          start_col: 1,
-          end_line: 2,
-          end_col: 11,
-        },
+        .{ offset: 0, span: .{ file_id: 0, start: 0, end: 6 }, start_line: 1, start_col: 1 },
+        .{ offset: 8, span: .{ file_id: 0, start: 7, end: 17 }, start_line: 2, start_col: 1 },
       ],
     },
     .{
       func_idx: 9,
       body_start: 200,
       lines: [
-        .{
-          offset: 0,
-          span: .{ file_id: 3, start: 19, end: 20 },
-          start_line: 2,
-          start_col: 3,
-          end_line: 2,
-          end_col: 4,
-        },
+        .{ offset: 0, span: .{ file_id: 3, start: 19, end: 20 }, start_line: 2, start_col: 3 },
       ],
     },
   ]
@@ -102,7 +81,7 @@ pub fn suite() runner.Suite {
           files: [.{ file_id: 0, path: "missing.tw" }, .{ file_id: 3, path: "util.tw" }],
           funcs: [],
         }
-        reg := symbolicate.build_disk_registry(sec, disk_registry_root)
+        reg := symbolicate.build_disk_registry(sec.files, disk_registry_root)
 
         // util.tw's "0" body is at byte 19 (line 2, col 3).
         lc := try reg.line_col(.{ file_id: 3, start: 19, end: 20 }).ok_or("no line_col")
@@ -179,8 +158,8 @@ pub fn suite() runner.Suite {
         try assert.equal((try resolved[1].location.ok_or("loc")).line, 2)
         try assert.equal((try resolved[2].location.ok_or("loc")).file, "util.tw")
 
-        // The parsed frame is carried through unchanged.
-        try assert.equal(resolved[1].frame.code_offset, 110)
+        // So does the name.
+        try assert.equal(resolved[1].name, .Some("frame"))
         .Ok
       },
     )

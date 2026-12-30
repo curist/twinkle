@@ -38,7 +38,7 @@ check_declarations() {
   local missing="$1" folder="$2" name key
   shift 2
   while read -r name key; do
-    case "$name" in calls_*) ;; *) continue ;; esac
+    case "$name" in plain/calls_*) ;; *) continue ;; esac
     "$@" -O0 -fno-caret-diagnostics -ferror-limit=0 -c "$name" -o "$folder/declarations.o" 2> "$folder/errors" ||
       { declaration_errors < "$folder/errors" >&2; return 1; }
   done < "$missing"

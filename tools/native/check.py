@@ -38,14 +38,17 @@ BUILDS = {
     'O2': ['-O2'],
     # With the collector, and a check of the type of each object at each access.
     'types': ['-O1', '-DTW_DEBUG', '-fsanitize=undefined', '-fno-sanitize-recover=all'],
-    'check': ['--check'],
+    # Without traces, for which the clang of a Linux system can be too old. trace_check.py has them with sanitizers.
+    'check': ['--check', '--strip-debug'],
 }
 if os.environ.get('NATIVE_TARGET'):
     del BUILDS['check']
-# What build.sh needs beside the program.
-RUNTIME = ['build.sh', 'c_libraries.sh', 'twinkle_calls.h', 'twinkle_strict.h',
-           'twinkle.c', 'twinkle_heap.c', 'twinkle_tasks.c', 'twinkle.h', 'twinkle_host.h', 'twinkle_processor.h',
-           'twinkle_system.h', 'twinkle_text.h']
+# What build.sh needs beside the program. The runtime is all files with this name.
+RUNTIME = ['build.sh', 'c_libraries.sh', *sorted(f for f in os.listdir(HERE) if re.fullmatch(r'twinkle\w*\.[ch]', f))]
+# The compiler's part of the same version, which build.sh looks for beside itself first.
+RENDERER = f'{ROOT}/target/renderer'
+# So does a copy of it, for `twk`.
+os.environ.setdefault('TWK', f'{ROOT}/target/twk')
 
 
 def jobs(most):
@@ -64,15 +67,20 @@ def copy_of_runtime(folder, file=None, pattern='', replacement=''):
     os.makedirs(folder, exist_ok=True)
     for f in RUNTIME:
         shutil.copy(f'{HERE}/{f}', folder)
+    shutil.copytree(RENDERER, f'{folder}/renderer', dirs_exist_ok=True)
     if not file:
         return None
-    with open(f'{folder}/{file}') as f:
-        text, count = re.subn(pattern, replacement, f.read())
-    if count != 1:
-        return f'the text to change is there {count} times'
-    with open(f'{folder}/{file}', 'w') as f:
-        f.write(text)
-    return None
+    # A folder stands for the one file in it that has the text.
+    path = f'{folder}/{file}'
+    counts = 0
+    for path in [e.path for e in os.scandir(path)] if os.path.isdir(path) else [path]:
+        with open(path) as f:
+            text, count = re.subn(pattern, replacement, f.read())
+        counts += count
+        if count:
+            with open(path, 'w') as f:
+                f.write(text)
+    return None if counts == 1 else f'the text to change is there {counts} times'
 
 
 def read_c(folder):
@@ -80,7 +88,8 @@ def read_c(folder):
     with open(f'{folder}/files.txt') as f:
         names = f.read().split()
     texts = {}
-    for name in names:
+    # Says whether the program has traces. It is no C, but belongs to it.
+    for name in ['traces.txt', *names]:
         with open(f'{folder}/{name}') as f:
             texts[name] = f.read()
     return texts
@@ -89,7 +98,7 @@ def read_c(folder):
 def write_c(folder, texts):
     """Writes them as the compiler does."""
     os.makedirs(folder)
-    for name, text in {**texts, 'files.txt': ''.join(f'{name}\n' for name in texts)}.items():
+    for name, text in {**texts, 'files.txt': ''.join(f'{name}\n' for name in texts if name != 'traces.txt')}.items():
         with open(f'{folder}/{name}', 'w') as f:
             f.write(text)
 

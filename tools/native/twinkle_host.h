@@ -14,6 +14,8 @@
 #undef errno
 #pragma GCC poison errno // tw_errno is the way to it
 
+TW_KEEP_CALLS_APART
+
 typedef struct rt_types__String tw_string;
 typedef struct rt_types__ArrayByte tw_byte_array;
 
@@ -614,6 +616,13 @@ static tw_ref host_twinkle_runtime_stdin_read_timeout(int64_t most, int64_t ms) 
   return tw_read_input(most, ms < 0 ? 0 : ms);
 }
 static int32_t host_twinkle_runtime_stdin_eof(void) { return tw_input_ended; }
+#ifdef TW_RENDERER
+static tw_ref host_twinkle_runtime_trace_part(int64_t part) {
+  size_t size;
+  const void *at = tw_trace_part(part, &size);
+  return tw_new_bytes(at, size);
+}
+#endif
 
 // ── Tasks and channels ────────────────────────────────────────────────────────────────────
 
@@ -623,8 +632,8 @@ static tw_ref host_task_suspend_try_await(tw_ref task) { return tw_task_try_awai
 static int32_t host_task_try_await_is_ok(tw_ref r) { return tw_is_value(r); }
 static tw_ref host_task_try_await_ok_value(tw_ref r) { return r; }
 static tw_ref host_task_try_await_err_message(tw_ref r) {
-  const struct tw_bytes *message = (const void *)((const struct tw_failure *)r)->message;
-  return tw_new_string(message->at, (size_t)TW_LENGTH(message));
+  const struct tw_failure *f = (const void *)r;
+  return tw_new_string(((const struct tw_bytes *)f->message)->at, f->length);
 }
 static void host_task_suspend_yield(void) { tw_yield(); }
 static tw_ref host_task_channel_new(void) { return tw_channel_new(0); }
@@ -680,3 +689,5 @@ static double host_Math_imul(double a, double b) {
 static double host_Math_random(void) {
   return (double)((uint64_t)host_twinkle_runtime_random_i64() >> 11) * 0x1p-53;
 }
+
+TW_KEEP_CALLS_APART_END
