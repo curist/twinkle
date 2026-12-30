@@ -264,7 +264,8 @@ renderer reads a source snippet (empty string disables snippet reads).
 | `twinkle_runtime.stderr_write_bytes` | `(ref null $ArrayByte) → ()` | Write raw bytes to stderr |
 | `twinkle_runtime.is_terminal` | `(i64) → (i32)` | True (1) when standard fd `0`, `1`, or `2` is attached to a terminal |
 
-**Async (JSPI):** `sleep`, `stdin_read_chunk`, `stdin_read_timeout`, and
+**Async (JSPI):** `sleep`, `stdin_read_chunk`, `stdin_read_timeout`, the
+functions of connections below that wait, and
 `run_wasm` are Promise-suspending under the JSPI runtime. The JS runtime installs
 their suspending implementations on `twinkle_runtime` after the extern imports are
 bridged (see the `hasJspi` block in `runtime.mjs`). Under a synchronous runtime,
@@ -273,6 +274,32 @@ bridged (see the `hasJspi` block in `runtime.mjs`). Under a synchronous runtime,
 | Import | Signature | Description |
 |---|---|---|
 | `twinkle_runtime.sleep` | `(i64) → ()` | Suspend for at least `ms` milliseconds (JSPI only) |
+
+### Connections (`@std.net`)
+
+| Import | Signature | Description |
+|---|---|---|
+| `twinkle_runtime.net_listen` | `(ref null $String, i64) → (ref null $Variant)` | Host and port. `Ok` with the number of a listener as text, or `Err` with the word for a failure |
+| `twinkle_runtime.net_port` | `(i64) → (i64)` | The port of a listener |
+| `twinkle_runtime.net_accept` | `(i64) → (i64)` | The number of the next connection, or 0 once the listener is stopped |
+| `twinkle_runtime.net_stop` | `(i64) → ()` | Close a listener |
+| `twinkle_runtime.net_connect` | `(ref null $String, i64, i64) → (ref null $Variant)` | Host, port and milliseconds, a result as of `net_listen` |
+| `twinkle_runtime.net_read` | `(i64, i64, i64) → (ref null $Variant)` | Connection, most bytes, milliseconds. `Ok` with bytes, none of them at the end |
+| `twinkle_runtime.net_write` | `(i64, ref null $ArrayByte, i64) → (ref null $String)` | Connection, bytes, milliseconds. The empty text, or the word for a failure |
+| `twinkle_runtime.net_close` | `(i64) → ()` | Close a connection |
+
+A listener or connection is a number that is never given out twice, so one that is closed never means another one. A
+word is `closed`, `timeout`, the name of an error as the system has it, such as `ECONNREFUSED`, or a text if there
+is no name. Only `boot/stdlib/net.tw` knows what they mean.
+
+`net_listen`, `net_accept`, `net_connect`, `net_read` and `net_write` wait. Calls that wait for the same thing get their turn in order. On Wasm the
+host adapter has an optional `openNet()`, which returns all that one program has open
+(`tools/js_runtime/node_net.mjs`, on `node:net`). The runtime asks for it when a program first wants a connection, and closes what is left when the program ends.
+An adapter without it, as in browsers, and an engine without JSPI give an `Err` with the reason. Natively this is
+`tools/native/twinkle_net.c`, which only programs with `@std.net` contain.
+
+Bytes go through the staging memory of the bridge. For each byte that is one `memcpy` in JavaScript and about ten Wasm
+instructions, in each direction (`boot/compiler/codegen/runtime/byte_copy.tw`): a body of 1 MB costs about ten million of them.
 
 ### One extern with several declarations
 

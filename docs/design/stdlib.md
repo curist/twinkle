@@ -132,7 +132,6 @@ These mirror `print`/`println` but target stderr.
 | Module       | Purpose |
 |--------------|---------|
 | `@std.json`  | JSON parse and encode, from `boot/lib/json.tw` |
-| `@std.net`   | TCP connections, see [web.md](web.md) |
 | `@std.http`  | HTTP server, client and router, see [web.md](web.md) |
 | `@std.html`  | HTML as values, see [web.md](web.md) |
 | `@std.math`  | `sqrt`, `floor`, `ceil`, `pow`, `abs`, trig |

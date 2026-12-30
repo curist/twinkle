@@ -2019,7 +2019,7 @@ signatures are in [docs/API.md](API.md).
   can make progress.
 
 Control switches between tasks only at these **task points** (`await`, `yield`), at
-channel operations (below) or at task-aware host operations (e.g. `time.sleep`, stdin
+channel operations (below) or at task-aware host operations (e.g. `time.sleep`, connections, stdin
 reads). Between task points a task runs without interruption, so ordinary immutable
 values are never observed mid-update by another task.
 
