@@ -5,7 +5,7 @@
 3	files	then another program, files that clang compiles
 0	files	the same program again, files that clang compiles
 457,933,171	instructions	the same program again, twk alone
-181,208	bytes	hello
+197,672	bytes	hello
 14,376,915	instructions	hello
 11,109,064	bytes	the compiler
 9,678,297,379	instructions	the compiler checks itself
