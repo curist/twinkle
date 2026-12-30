@@ -13,7 +13,6 @@ import os
 import re
 import resource
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -183,9 +182,7 @@ def main():
 
         def with_a_mistake(name, command, wanted):
             """What shows that there is a mistake, or None, and why that is wrong."""
-            printed, error, code = run(name, command, {'TW_GC_FILL': '1', 'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')}, limit=LIMIT)
-            if code in (None, -signal.SIGXCPU):
-                return None, f'{error}, and nothing noticed the mistake before'
+            printed, error, code = run(name, command, {'TW_GC_CHECK': '1', 'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')}, limit=LIMIT)
             if (code, error) != (wanted[2], wanted[1]):
                 return error or f'exit code {code}', None
             return ('other output', None) if printed != wanted[0] else (None, 'nobody notices it')
@@ -224,7 +221,7 @@ def main():
             return name, *with_a_mistake(f'{name} on Wasm', ['node', f'{here}/node_main.mjs', 'run', SUITE], want)
 
         if shutil.which('node'):
-            expect('the tests on Node', with_a_mistake('the tests on Node', ['node', f'{ROOT}/tools/js_runtime/node_main.mjs', 'run', SUITE], want)[0], None)
+            expect('the tests on Node', run('the tests on Node', ['node', f'{ROOT}/tools/js_runtime/node_main.mjs', 'run', SUITE], limit=LIMIT), want)
             for name, found, reason in pool.map(notices_in_js, enumerate(MISTAKES_IN_JS)):
                 expect(f'noticed on Wasm: {name}' + (f' ({found})' if found else ''), found or reason, found or 'something')
         else:

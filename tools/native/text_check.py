@@ -18,7 +18,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, ended, jobs, limited, natively, not_killed, outcome, read_c, write_c
+from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, jobs, limited, natively, not_killed, outcome, read_c, write_c
 
 # Who notices a mistake, and with which message: the function that gives another answer than a simple loop, or the sanitizer of
 # `check`, where it exists. A read outside of a string changes no answer, or only by chance.
@@ -114,9 +114,7 @@ def main():
             if problem:
                 return False, problem
             p = subprocess.run(limited(natively([exe]), 60), capture_output=True, text=True, errors='replace')
-            not_killed(p.returncode)
-            if not ended(p.returncode):
-                return False, 'it does not end'
+            not_killed(p.returncode, [exe])
             return p.returncode == 0 and bool(re.fullmatch(r'\d+ answers are the same\n', p.stdout)), p.stdout + p.stderr
 
         def noticed(number, mistake):

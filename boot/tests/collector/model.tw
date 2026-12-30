@@ -226,6 +226,9 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
   if w.taken() - taken > heap.blocks_for(size) * heap.block_size() {
     return .Err("more is counted than an object can take")
   }
+  if w.taken() < taken {
+    return .Err("what a thread took is forgotten")
+  }
   if at == 0 {
     new := heap.blocks_for(size) * heap.block_size()
     if !is_due and new <= w.available() and new <= heap.reserved_end(h) - heap.end(h) {
@@ -454,6 +457,7 @@ pub fn collect_and_check(w: World) Result<World, String> {
   if w.is_checked() {
     check.fill_dead(h)
   }
+  try assert.equal(w.taken(), 0)
 
   alive := w.alive(known)
   try w.check_tables(p, alive, without, used)

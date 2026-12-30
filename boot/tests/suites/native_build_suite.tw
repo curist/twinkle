@@ -455,7 +455,7 @@ pub fn suite() runner.Suite {
             own_one := own_c("collector", "collector.c", "frees memory", made)
             req.collector = .Some(own_one)
             try assert.equal(try p.compiled(req), ["collector.c"])
-            try assert.str_contains(p.read("out"), "[plain/collector.c]\nfrees memory")
+            try assert.str_contains(p.read("out"), "[collector/collector.c]\nfrees memory")
 
             // Another program takes it from the store, and with other options its C.
             files := own
@@ -477,7 +477,7 @@ pub fn suite() runner.Suite {
               },
             )
             _ := try p.compiled(shown)
-            try assert.str_contains(p.read("out"), "[plain/collector.c]\nfrees memory")
+            try assert.str_contains(p.read("out"), "[collector/collector.c]\nfrees memory")
             try assert.str_contains(p.read("out"), "[renderer/program.c]\nshows errors")
 
             // Another compiler writes its own.
