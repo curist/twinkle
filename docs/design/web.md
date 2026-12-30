@@ -2,17 +2,17 @@
 
 **Status:** design, not implemented.
 
-How a Twinkle program serves HTTP, and how a web app is put together on top of that.
+How a Twinkle program serves and calls HTTP, and how a web app is put together on top.
 There are two parts:
 
-1. **`@std.http`**, a small server API that ships with `twk`.
+1. **`@std.http`**, a small server and client that ship with `twk`.
 2. **A proof app** in `examples/web/`, with a router and an HTML library in ordinary
    Twinkle. If it needs a private hook into the server, the core is wrong.
 
 ## Why
 
 A language is expected to have an answer to "how do you serve the web?". The answer should
-feel as light as `fennel-webapp`, an earlier Fennel and redbean starter, with a firmer
+be useful out of the box, and feel as light as `fennel-webapp`, an earlier Fennel and redbean starter, with a firmer
 contract underneath. That contract comes from Clojure's Ring: an app is a function from a
 request to a response.
 
@@ -37,12 +37,13 @@ Goals:
 * Hello world in a few lines.
 * A handler can be tested by calling it, without a server or mocks.
 * A forgotten dependency is a compile error.
+* A handler can call other services, and its test can replace them.
 * Streaming, including server-sent events (SSE), works from the first version.
 
 Not in the first version: WebSockets, HTTP/2, TLS (a proxy can do it), handler timeouts
 (tasks cannot be cancelled yet, see
 [task-channel-api-maturation.md](../plans/task-channel-api-maturation.md)), streaming
-request bodies, multipart uploads, live reload, routing by file, bundling an app into one
+request bodies, reading a client response piece by piece, multipart uploads, live reload, routing by file, bundling an app into one
 executable, and running on several cores.
 
 Not wanted at all: a dependency-injection container, middleware registration, HTML builder
@@ -80,6 +81,21 @@ pub type Handler = fn(Request) Response
   fine.
 * The types are transparent, so that tests can write requests and inspect responses.
 
+### Modules
+
+`Request` and `Response` both want methods such as `.header(name)`, and a module can have
+only one function of a name. Each type therefore has a module of its own, and `@std.http`
+passes the types on:
+
+| Module | Holds |
+|---|---|
+| `@std.http` | `Handler`, the constructors, `serve`, and the types under their own names |
+| `@std.http.request`, `@std.http.response` | The two types with their methods |
+| `@std.http.client` | Calling other servers |
+
+Methods work wherever a value is, so most programs import only `@std.http`, and the client
+if they need it.
+
 ### Helpers
 
 Constructors return an ordinary `Response`, which methods then refine:
@@ -97,6 +113,9 @@ http.stream("text/event-stream", fn(out) { ... })
 | `.with_status(code)` | Replace the status |
 | `.with_header(name, value)` | Replace every header of that name |
 | `.add_header(name, value)` | Add one, keeping others of that name |
+| `.header(name) String?` | First value of a header |
+| `.body_text() String?` | Body as UTF-8; `.None` for a stream |
+| `.body_json() Result<Json, String>` | Body as JSON; `.Err` for a stream |
 
 | On `Request` | |
 |---|---|
@@ -140,6 +159,52 @@ the channels of open streams, and gives running handlers and producers 10 second
   cancelled, so returning would leave handlers running on closed dependencies.
 
 A second signal ends the process at once.
+
+## The client: `@std.http.client`
+
+```tw fragment
+pub type Call = .{
+  method: Method,
+  url: String,
+  headers: Vector<Header>,
+  body: Vector<Byte>,
+  timeout_ms: Int,           // 30 seconds by default
+  max_body: Int,             // 10 MiB by default
+}
+pub type ClientError = { Timeout, BadUrl, TooLarge, Other(String) }   // has `to_string`
+pub type Send = fn(Call) Result<Response, ClientError>
+```
+
+A call is built like a response, and sent at the end:
+
+```tw fragment
+res := try client.get("https://api.example.com/users/7")
+  .with_header("Accept", "application/json")
+  .with_timeout(2000)
+  .send()
+```
+
+* `get`, `post(url, body)`, `put`, `patch`, `delete` and `call(method, url)` make a `Call`.
+  `.with_json(value)` sets the body and its content type.
+* `Call` is not `Request`: it has a full URL and a timeout, which an incoming request has not.
+* **The result is the same `Response` that handlers return**, always with an `Empty` or
+  `Bytes` body. A handler can pass it on after dropping the headers that belong to the
+  connection.
+* **A 404 or a 500 is `.Ok`.** `.Err` means that there is no complete response.
+* Only the calling task waits, so other requests go on.
+* Timeouts work here, unlike for handlers, because the host cancels the call.
+* Redirects are followed as `fetch` does. There are no retries, cookies or caches.
+* The client also works in browsers with JSPI, within the limits of `fetch` there (CORS).
+
+A handler that calls out takes a `Send`, like any other dependency. The program passes
+`client.send`, and a test passes a function:
+
+```tw fragment
+fn weather(send: Send) Handler { ... }
+
+app := weather(client.send)
+test := weather(fn(_call) { .Ok(http.text("sunny")) })
+```
 
 ## How the server works
 
@@ -192,8 +257,9 @@ stream. The server sets `Content-Length` for `Bytes` and `Empty`.
 * The server needs WebAssembly JSPI. Without it, and in browsers, `serve` fails with a clear
   message. It must work in the standalone `twk` (Deno) and in the npm package, there with
   Node.js 26.
-* The standalone `twk` is built without network access. It needs Deno's `--allow-net`, which
-  lets every program that `twk` runs use the network through host functions.
+* The standalone `twk` is built without network access. Server and client need Deno's
+  `--allow-net`, and with it every program that `twk` runs can use the network. That is the
+  same trust it has for files today.
 * `proc.exit` in a handler does not end the server: it is a trap to `try_await`, and so a 500.
 
 ## Middleware and dependencies
@@ -248,7 +314,7 @@ dependencies, passes them on, and closes them.
 
 ## The proof app: `examples/web/`
 
-Five things, each with a test that calls the handler directly:
+Six things, each with a test that calls the handler directly:
 
 1. an HTML page that lists users;
 2. a JSON endpoint with an ID in the path, with a 404 for an unknown one;
@@ -256,7 +322,9 @@ Five things, each with a test that calls the handler directly:
 4. an SSE stream that sends the seconds since the start, every second (Twinkle has no
    wall clock);
 5. deleting a user by the ID in the path, for an admin with a bearer token only. This one
-   uses path parameters and a provided `Admin` together.
+   uses path parameters and a provided `Admin` together;
+6. a page that shows data from another HTTP service, with a 502 if that fails or is too slow.
+   The example starts a second small server for this, so it needs no internet.
 
 Users live in a `Cell` behind a capability record. A few tests go through a real socket:
 simultaneous slow and fast requests, a trap that becomes a 500, a body that is too large, a
