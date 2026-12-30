@@ -19,10 +19,10 @@ sys.path.insert(0, HERE)
 import models
 import outside
 import regexps
-from values import HELPERS, TRAP, Trap, same, text_literal
+from values import HELPERS, TRAP, Int, Trap, int_data, same, wrap
 
 sys.path.insert(1, f'{ROOT}/tools/native')
-from check import LIMIT, ended, limited, not_killed
+from check import LIMIT, limited, not_killed
 
 regexps.rules(models.F)
 NOT_FUNCTIONS = {'RegexError', 'CompileOptions', 'Match'}
@@ -70,29 +70,38 @@ def cases_of(entry, r, count):
 
 
 def program(entries):
-    """One function for each entry, and one that reads its cases. A case runs in a task, which survives a trap."""
-    uses = sorted({u for _, e, _ in entries for u in e.uses} | {'proc', 'queue'})
+    """One function for each entry, and one that calls it for each of its cases, which it reads from a file: they
+    would be most of what has to be compiled. The program is the same for all seeds. A case runs in a task, which
+    survives a trap."""
+    uses = sorted({u for _, e, _ in entries for u in e.uses} | {'fs', 'proc', 'queue'})
     head = [f'use @std.{u}' for u in uses] + [f'use @std.{u}.{{{TYPES[u]}}}' for u in uses if u in TYPES and u != 'buffer']
     body, calls = [], []
-    for n, e, cases in entries:
+    for n, e, _ in entries:
         names = 'abcd'[:len(e.args)]
         params = ', '.join(f'{x}: {t.name}' for x, t in zip(names, e.args))
         body.append(f'fn f{n}({params}) String {{\n r := {e.code}\n {e.result.show("r")}\n}}')
-        data = text_literal(''.join(t.data(v) for args, _ in cases for t, v in zip(e.args, args)))
         read = ''.join(f'  {x}: {t.name} = {t.read}\n' for x, t in zip(names, e.args))
-        body.append(f'fn g{n}() {{\n d := inputs({data})\n for i in 0..{len(cases)} {{\n{read}'
-                    f'  guarded("{n} ${{i}}", fn() {{ f{n}({", ".join(names)}) }})\n }}\n d.all_read()\n}}')
+        body.append(f'fn g{n}(d: Inputs) {{\n for i in 0..d.int() {{\n{read}  guarded("{n} ${{i}}", fn() {{ f{n}({", ".join(names)}) }})\n }}\n}}')
         calls.append(f'from_first({n}, g{n})')
     return '\n'.join(head + [HELPERS] + body + calls) + '\n'
 
 
-def answers(command, entries):
-    """What a program prints for each case. One that ends early goes on after the function that ended it."""
+def write_inputs(entries, folder):
+    """A file with the cases of each entry, for `program`."""
+    os.makedirs(folder)
+    for n, e, cases in entries:
+        with open(f'{folder}/{n}', 'wb') as f:
+            f.write((int_data(len(cases)) + ''.join(t.data(v) for args, _ in cases for t, v in zip(e.args, args))).encode())
+
+
+def answers(command, entries, folder):
+    """What a program prints for each case. It says on stderr which one it begins. If it ends early, it goes on after the
+    function that ended it."""
+    write_inputs(entries, folder)
     got, rest = {}, entries
     while rest:
-        p = subprocess.run(limited([*command, str(rest[0][0])], LIMIT), capture_output=True, text=True, errors='replace',
+        p = subprocess.run(limited([*command, folder, str(rest[0][0])], LIMIT), capture_output=True, text=True, errors='replace',
                            stdin=subprocess.DEVNULL, timeout=20 * LIMIT, env={**os.environ, 'NO_COLOR': '1'})
-        not_killed(p.returncode)
         got |= {(case[0], case[1]): case[2] for line in p.stdout.split('\n') if len(case := line.split(' ', 2)) == 3}
         if p.returncode == 0:
             break
@@ -100,8 +109,8 @@ def answers(command, entries):
         at = re.match(r'case (\d+) (\d+)\n', said)
         if not at:
             raise SystemExit(f'a program ends with code {p.returncode} before its first case:\n{p.stderr.strip()[:3000]}')
-        if not ended(p.returncode):
-            raise SystemExit(f'{next(e.code for n, e, _ in rest if str(n) == at[1])}: no end after {LIMIT} s of processor time')
+        code = next(e.code for n, e, _ in rest if str(n) == at[1])
+        not_killed(p.returncode, [*command, f'in case {at[2]} of {code}'])
         got[at[1], at[2]] = f'STOPPED {p.returncode} {said[at.end():].strip()[:600]}'
         rest = [e for e in rest if e[0] > int(at[1])]
     return got
@@ -111,7 +120,27 @@ def run(compiler, entries, folder):
     path = f'{folder}/p{entries[0][0]}.tw'
     with open(path, 'w', encoding='utf-8') as f:
         f.write(program(entries))
-    return answers([compiler, 'run', path, '--'], entries)
+    return answers([compiler, 'run', path, '--'], entries, f'{path}.inputs')
+
+
+def differences(prepared, got):
+    """Yields (entry, arguments, result, the right result or None if it has that)."""
+    for n, e, cases in prepared:
+        for i, (values, want) in enumerate(cases):
+            have = got.get((str(n), str(i)), 'NOTHING')
+            yield e, values, have, None if have == want or e.close and same(have, want) else want
+
+
+def check_this_check(compiler, folder):
+    """A wrong answer and a function that ends the program have to be seen, and nothing else."""
+    codes = {'right': 'a + 1', 'wrong': 'a + 2', 'after': 'a + 1',
+             'ends': '{ _ := proc.command(["sh", "-c", "kill -TERM $PPID"]).run()\n a + 1 }'}
+    entries = [models.Entry(key, codes[key], [Int], Int, lambda a: wrap(a + 1)) for key in ('right', 'wrong', 'ends', 'after')]
+    prepared = [(n, e, cases_of(e, random.Random(n), 3)) for n, e in enumerate(entries)]
+    seen = [(e.key, have.split(' ')[0]) for e, _, have, want in differences(prepared, run(compiler, prepared, folder)) if want is not None]
+    wrong = [('wrong', str(wrap(a + 2))) for (a,), _ in prepared[1][2]]
+    if seen != wrong + [('ends', 'STOPPED'), ('ends', 'NOTHING'), ('ends', 'NOTHING')]:
+        raise SystemExit(f'mistakes on purpose were not noticed as they should: {seen}')
 
 
 def main():
@@ -136,13 +165,14 @@ def main():
     groups = [g for g in (prepared[i::PROGRAMS] for i in range(PROGRAMS)) if g]
     compared, differing = collections.Counter(), collections.defaultdict(list)
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
+        os.mkdir(f'{folder}/itself')
+        itself = pool.submit(check_this_check, args.compiler, f'{folder}/itself')
         for group, got in zip(groups, pool.map(lambda g: run(args.compiler, g, folder), groups)):
-            for n, e, cases in group:
-                for i, (values, want) in enumerate(cases):
-                    have = got.get((str(n), str(i)), 'NOTHING')
-                    compared[e.key] += 1
-                    if not (have == want or e.close and same(have, want)):
-                        differing[e.key].append((e.code, values, have, want))
+            for e, values, have, want in differences(group, got):
+                compared[e.key] += 1
+                if want is not None:
+                    differing[e.key].append((e.code, values, have, want))
+        itself.result()
     if args.only in outside.KEYS and not args.inside:
         for key, right in outside.check(args.compiler):
             keys.add(key)

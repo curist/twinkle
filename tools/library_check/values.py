@@ -170,8 +170,8 @@ Texts = Vec(Text, [0, 1, 2, 3, 5, 33], long=False)
 Bytes = Vec(Byte, [0, 1, 2, 3, 54, 55, 56, 57, 63, 64, 65, 100, 119, 120, 128], long=False)
 
 HELPERS = r'''
-// The arguments of the cases, one after the other: numbers end with a space, and texts and vectors begin with
-// their length.
+// The cases of a function: how many, and then the arguments of each. Numbers end with a space, and texts and vectors
+// begin with their length.
 type Inputs = .{ all: String, at: Cell<Int> }
 fn inputs(all: String) Inputs { .{ all: all, at: Cell.new(0) } }
 fn int(d: Inputs) Int {
@@ -197,16 +197,20 @@ fn vector<T>(d: Inputs, one: fn(Inputs) T) Vector<T> {
   size := d.int()
   collect _ in 0..size { one(d) }
 }
-fn all_read(d: Inputs) {
-  if d.at.get() != d.all.len() { error("the program did not read all of its inputs") }
-}
 
-// A program can begin at a later function, to go on after one that ended it.
-first := case proc.args().get(1) {
-  .Some(n) => inputs("${n} ").int(),
-  .None => 0,
+// The folder with the inputs of each function, and the function to begin with, to go on after one that ended the program.
+folder := proc.args()[1]
+first := inputs("${proc.args()[2]} ").int()
+fn from_first(n: Int, run: fn(Inputs) Void) {
+  if n >= first {
+    d := case fs.read_text("${folder}/${n}") {
+      .Ok(all) => inputs(all),
+      .Err(_) => error("no inputs in ${folder}/${n}"),
+    }
+    run(d)
+    if d.at.get() != d.all.len() { error("the program did not read all of its inputs") }
+  }
 }
-fn from_first(n: Int, run: fn() Void) { if n >= first { run() } }
 
 fn byte(n: Int) Byte { Byte.from_int(n).unwrap() }
 fn show_float(x: Float) String { if x != x { "nan" } else { x.bits().to_string() } }

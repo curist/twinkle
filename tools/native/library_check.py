@@ -23,7 +23,7 @@ def run_natively(compiler, entries, folder):
                        capture_output=True, text=True, errors='replace', env={**os.environ, 'NO_COLOR': '1', 'TWK': compiler})
     if p.returncode:
         raise SystemExit(f'the program with {len(entries)} functions cannot be built:\n{p.stderr.strip()[:3000]}')
-    return run.answers(natively([path]), entries)
+    return run.answers(natively([path]), entries, f'{path}.inputs')
 
 
 def check_outside(compiler, check=run.outside.check):

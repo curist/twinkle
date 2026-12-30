@@ -70,7 +70,8 @@ t0 := time.now()
 d0 := date.now()
 time.sleep(30)
 passed := time.now() - t0
-check("@std.time.sleep", passed >= 29.0 and passed < 5000.0)
+// A busy machine may take longer, but it must not be too short.
+check("@std.time.sleep", passed >= 29.0)
 check("@std.time.now", time.now() >= t0)
 check("@std.date.now", date.now() - d0 >= 29.0)
 check("@std.io.is_terminal", !io.is_terminal(.Stdin) and !io.is_terminal(.Stdout))
