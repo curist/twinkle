@@ -226,10 +226,7 @@ struct tw_state {
     char *limit;
     uint64_t medium_limit;
   } ranges;
-  // Any processor is content with 16. But where the stack begins decides which instruction touches the guard first, and
-  // Rosetta, which runs programs for x86-64 on a Mac, ends the program if that is the second of two `push` that it has
-  // made into one. With 32 the usual small frames begin with the first.
-} __attribute__((aligned(32)));
+} __attribute__((aligned(16)));
 #define TW_STATE ((struct tw_state *)tw_end_of_memory() - 1)
 
 // ── Allocation ────────────────────────────────────────────────────────────────────────────
