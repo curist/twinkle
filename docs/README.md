@@ -18,6 +18,7 @@ Language design notes, rationale, and open questions.
 - [values-in-parts.md](design/values-in-parts.md) — How `Option` and `Result` are passed without an object
 - [vector-tails.md](design/vector-tails.md) — How versions of a vector share the room behind their last element
 - [native-backend.md](design/native-backend.md) — Exploration of native programs through C: objects, garbage collection, calling C, and in which order
+- [parallel-tasks.md](design/parallel-tasks.md) — How native programs can run tasks on several cores: alternatives, measurements, proposed text for the specification
 - [traits.md](design/traits.md) — Why no traits; records-of-functions instead
 - [iterator.md](design/iterator.md) — Iterator design
 - [defer.md](design/defer.md) — `defer` semantics
