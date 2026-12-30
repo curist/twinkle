@@ -4,17 +4,17 @@ use tiny_http.{Request, Response, text}
 
 pub fn hello(req: Request) Response {
   case req.path {
-    "/" => text(200, "Hello from Twinkle!\n"),
+    "/" => text(.Ok, "Hello from Twinkle!\n"),
     "/echo" => if req.method == "POST" {
-      .{ status: 200, headers: [], body: req.body }
+      .{ status: .Ok, headers: [], body: req.body }
     } else {
-      text(405, "Send something with POST.\n")
+      text(.MethodNotAllowed, "Send something with POST.\n")
     },
     "/error" => error("this handler has a mistake"),
     _ => if req.path.starts_with("/hello/") {
-      text(200, "Hello ${req.path[7..req.path.len()]}!\n")
+      text(.Ok, "Hello ${req.path[7..req.path.len()]}!\n")
     } else {
-      text(404, "There is nothing at ${req.path}.\n")
+      text(.NotFound, "There is nothing at ${req.path}.\n")
     },
   }
 }

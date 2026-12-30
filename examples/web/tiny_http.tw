@@ -6,17 +6,19 @@
 
 use @std.net.{Conn, Listener}
 
+use status.{Status}
+
 pub type Header = .{ name: String, value: String }
 
 pub type Request = .{ method: String, path: String, headers: Vector<Header>, body: Vector<Byte> }
 
-pub type Response = .{ status: Int, headers: Vector<Header>, body: Vector<Byte> }
+pub type Response = .{ status: Status, headers: Vector<Header>, body: Vector<Byte> }
 
 pub type Handler = fn(Request) Response
 
 /// What the first bytes of a connection are: a request and how many bytes it has, the start of one, or
 /// nothing that this server takes, with the status that says why.
-pub type Parsed = { Done(Request, Int), More, Bad(Int) }
+pub type Parsed = { Done(Request, Int), More, Bad(Status) }
 
 most_HEAD_BYTES := 16384
 
@@ -25,7 +27,7 @@ most_BODY_BYTES := 1048576
 // For a client that sends nothing, or takes nothing.
 patience_MS := 10000
 
-pub fn text(status: Int, body: String) Response {
+pub fn text(status: Status, body: String) Response {
   .{
     status,
     headers: [.{ name: "Content-Type", value: "text/plain; charset=utf-8" }],
@@ -51,36 +53,36 @@ pub fn parse(bytes: Vector<Byte>) Parsed {
     .None => bytes.len(),
   }
   if end > most_HEAD_BYTES {
-    return .Bad(431)
+    return .Bad(.HeadersTooLarge)
   }
   if end == bytes.len() {
     return .More
   }
   head := case String.from_utf8(bytes[0..end]) {
     .Some(head) => head.split("\r\n"),
-    .None => return .Bad(400),
+    .None => return .Bad(.BadRequest),
   }
   first := head[0].split(" ")
   if first.len() != 3 or first[0] == "" or !first[1].starts_with("/") {
-    return .Bad(400)
+    return .Bad(.BadRequest)
   }
   if first[2] != "HTTP/1.1" and first[2] != "HTTP/1.0" {
-    return .Bad(505)
+    return .Bad(.VersionNotSupported)
   }
 
   headers: Vector<Header> = []
   for line in head.drop_first() {
     case header_of(line) {
       .Some(h) => headers = .append(h),
-      .None => return .Bad(400),
+      .None => return .Bad(.BadRequest),
     }
   }
   length := case length_of_body(headers) {
     .Some(length) => length,
-    .None => return .Bad(400),
+    .None => return .Bad(.BadRequest),
   }
   if length > most_BODY_BYTES {
-    return .Bad(413)
+    return .Bad(.ContentTooLarge)
   }
 
   start := end + 4
@@ -139,7 +141,7 @@ pub fn render(res: Response, stays_open: Bool) Vector<Byte> {
   } else {
     "close"
   }
-  lines := ["HTTP/1.1 ${res.status} ${reason(res.status)}"]
+  lines := ["HTTP/1.1 ${res.status.to_int()} ${res.status.reason()}"]
     .concat(
       res.headers.map(fn(h) {
         "${h.name}: ${h.value}"
@@ -148,21 +150,6 @@ pub fn render(res: Response, stays_open: Bool) Vector<Byte> {
     .append("Content-Length: ${res.body.len()}")
     .append("Connection: ${connection}")
   "${lines.join("\r\n")}\r\n\r\n".utf8_bytes().concat(res.body)
-}
-
-fn reason(status: Int) String {
-  case status {
-    200 => "OK",
-    400 => "Bad Request",
-    404 => "Not Found",
-    405 => "Method Not Allowed",
-    408 => "Request Timeout",
-    413 => "Content Too Large",
-    431 => "Request Header Fields Too Large",
-    500 => "Internal Server Error",
-    505 => "HTTP Version Not Supported",
-    _ => "Status",
-  }
 }
 
 // ── The server ─────────────────────────────────────────────────────────
@@ -207,7 +194,7 @@ fn serve_connection(conn: Conn, app: Handler) Void {
         },
         .Err(.Timeout) => {
           if !bytes.is_empty() {
-            refuse(conn, 408)
+            refuse(conn, .RequestTimeout)
           }
           return
         },
@@ -230,13 +217,13 @@ fn answer_of(app: Handler, req: Request) Response {
     .Ok(res) => res,
     .Err(message) => {
       eprintln("${req.method} ${req.path}: ${message}")
-      text(500, "Something went wrong.\n")
+      text(.ServerError, "Something went wrong.\n")
     },
   }
 }
 
-fn refuse(conn: Conn, status: Int) Void {
-  case conn.write(text(status, "${reason(status)}\n").render(false), patience_MS) {
+fn refuse(conn: Conn, status: Status) Void {
+  case conn.write(text(status, "${status}\n").render(false), patience_MS) {
     .Ok(_) => read_the_rest(conn),
     .Err(_) => {},
   }

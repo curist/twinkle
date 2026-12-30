@@ -8,6 +8,8 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use app.{hello}
+use status
+use status.{Status}
 use tiny_http
 use tiny_http.{Parsed}
 
@@ -110,26 +112,35 @@ suite := runner
     "what could be read in two ways is refused",
     fn() {
       head := "GET / HTTP/1.1\r\n"
-      try assert.equal(parsed("${head}Content-Length: 1\r\nContent-Length: 1\r\n\r\nab"), "bad 400")
+      try assert.equal(
+        parsed("${head}Content-Length: 1\r\nContent-Length: 1\r\n\r\nab"),
+        "bad 400 Bad Request",
+      )
       try assert.equal(
         parsed("${head}Content-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"),
-        "bad 400",
+        "bad 400 Bad Request",
       )
-      try assert.equal(parsed("${head}Content-Length: +1\r\n\r\na"), "bad 400")
-      try assert.equal(parsed("${head}Content-Length: \r\n\r\na"), "bad 400")
-      try assert.equal(parsed("${head}Content-Length : 1\r\n\r\na"), "bad 400")
-      try assert.equal(parsed("${head}no colon\r\n\r\n"), "bad 400")
-      try assert.equal(parsed("${head}a: b\nc: d\r\n\r\n"), "bad 400")
-      try assert.equal(parsed("GET  / HTTP/1.1\r\n\r\n"), "bad 400")
-      try assert.equal(parsed("GET / HTTP/2\r\n\r\n"), "bad 505")
+      try assert.equal(parsed("${head}Content-Length: +1\r\n\r\na"), "bad 400 Bad Request")
+      try assert.equal(parsed("${head}Content-Length: \r\n\r\na"), "bad 400 Bad Request")
+      try assert.equal(parsed("${head}Content-Length : 1\r\n\r\na"), "bad 400 Bad Request")
+      try assert.equal(parsed("${head}no colon\r\n\r\n"), "bad 400 Bad Request")
+      try assert.equal(parsed("${head}a: b\nc: d\r\n\r\n"), "bad 400 Bad Request")
+      try assert.equal(parsed("GET  / HTTP/1.1\r\n\r\n"), "bad 400 Bad Request")
+      try assert.equal(parsed("GET / HTTP/2\r\n\r\n"), "bad 505 HTTP Version Not Supported")
       .Ok
     },
   )
   .test(
     "limits",
     fn() {
-      try assert.equal(parsed("GET /${"a".repeat(20000)}"), "bad 431")
-      try assert.equal(parsed("GET / HTTP/1.1\r\nContent-Length: 1048577\r\n\r\n"), "bad 413")
+      try assert.equal(
+        parsed("GET /${"a".repeat(20000)}"),
+        "bad 431 Request Header Fields Too Large",
+      )
+      try assert.equal(
+        parsed("GET / HTTP/1.1\r\nContent-Length: 1048577\r\n\r\n"),
+        "bad 413 Content Too Large",
+      )
       try assert.equal(parsed("GET / HTTP/1.1\r\nContent-Length: 1048576\r\n\r\n"), "more")
       .Ok
     },
@@ -137,9 +148,26 @@ suite := runner
   .test(
     "the app without a server",
     fn() {
-      try assert.equal(body_of("/"), "200 Hello from Twinkle!\n")
-      try assert.equal(body_of("/hello/you"), "200 Hello you!\n")
-      try assert.equal(body_of("/nowhere"), "404 There is nothing at /nowhere.\n")
+      try assert.equal(body_of("/"), "200 OK Hello from Twinkle!\n")
+      try assert.equal(body_of("/hello/you"), "200 OK Hello you!\n")
+      try assert.equal(body_of("/nowhere"), "404 Not Found There is nothing at /nowhere.\n")
+      .Ok
+    },
+  )
+  .test(
+    "a status is a number with a name",
+    fn() {
+      for n in 100..1000 {
+        try assert.equal(status.from_int(n).to_int(), n)
+      }
+      try assert.equal(status.from_int(404), .NotFound)
+      try assert.is_true(Status.Other(404) == .NotFound)
+      try assert.is_false(Status.Other(404) == .Ok)
+      try assert.equal(
+        "${status.from_int(404)}, ${Status.Other(404)}",
+        "404 Not Found, 404 Not Found",
+      )
+      try assert.equal("${status.from_int(799)}", "799")
       .Ok
     },
   )

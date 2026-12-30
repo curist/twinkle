@@ -1,0 +1,71 @@
+//! The status of a response: a name for each code that this example needs, in the shape that docs/design/web.md gives
+//! `@std.http.status`. What comes from the network is made with `from_int`, so a code that has a name never is in `Other`.
+
+pub type Status = {
+  Ok,
+  BadRequest,
+  NotFound,
+  MethodNotAllowed,
+  RequestTimeout,
+  ContentTooLarge,
+  HeadersTooLarge,
+  ServerError,
+  VersionNotSupported,
+  Other(Int),
+}
+
+pub fn to_int(s: Status) Int {
+  case s {
+    .Ok => 200,
+    .BadRequest => 400,
+    .NotFound => 404,
+    .MethodNotAllowed => 405,
+    .RequestTimeout => 408,
+    .ContentTooLarge => 413,
+    .HeadersTooLarge => 431,
+    .ServerError => 500,
+    .VersionNotSupported => 505,
+    .Other(n) => n,
+  }
+}
+
+pub fn from_int(n: Int) Status {
+  case n {
+    200 => .Ok,
+    400 => .BadRequest,
+    404 => .NotFound,
+    405 => .MethodNotAllowed,
+    408 => .RequestTimeout,
+    413 => .ContentTooLarge,
+    431 => .HeadersTooLarge,
+    500 => .ServerError,
+    505 => .VersionNotSupported,
+    _ => .Other(n),
+  }
+}
+
+/// By the number, so `Status.Other(404) == .NotFound`.
+pub fn eq(a: Status, b: Status) Bool {
+  a.to_int() == b.to_int()
+}
+
+/// What stands behind the number in the first line of a response, and nothing for a code without a name.
+pub fn reason(s: Status) String {
+  case from_int(s.to_int()) {
+    .Ok => "OK",
+    .BadRequest => "Bad Request",
+    .NotFound => "Not Found",
+    .MethodNotAllowed => "Method Not Allowed",
+    .RequestTimeout => "Request Timeout",
+    .ContentTooLarge => "Content Too Large",
+    .HeadersTooLarge => "Request Header Fields Too Large",
+    .ServerError => "Internal Server Error",
+    .VersionNotSupported => "HTTP Version Not Supported",
+    .Other(_) => "",
+  }
+}
+
+/// `404 Not Found`, or only the number.
+pub fn to_string(s: Status) String {
+  "${s.to_int()} ${s.reason()}".trim()
+}
