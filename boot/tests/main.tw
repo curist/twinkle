@@ -37,6 +37,7 @@ use .suites.byte_literal_suite
 use .suites.byte_suite
 use .suites.c_backend_suite
 use .suites.c_files_suite
+use .suites.calling_c_suite
 use .suites.case_coverage_suite
 use .suites.channel_suite
 use .suites.char_literal_suite
@@ -343,6 +344,7 @@ suites := [
   codegen_integration_suite.suite(),
   linker_suite.suite(),
   c_backend_suite.suite(),
+  calling_c_suite.suite(),
   c_files_suite.suite(),
   runtime_suite.suite(),
   module_loader_suite.suite(),

@@ -267,6 +267,7 @@ pub fn suite() runner.Suite {
     )
     .test("preserves interleaved binary comments", assert_fmt_case("interleaved_comments"))
     .test("groups extern declarations by module", assert_fmt_case("extern_decls"))
+    .test("keeps blocks with functions of C", assert_fmt_case("extern_c"))
     .test(
       "a comment follows its extern declaration into the block",
       assert_fmt_case("extern_comments"),

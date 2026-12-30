@@ -13,6 +13,15 @@ fn load_at(name: String, folder: String, files: Vector<(String, String)>) Result
   config.load("${root}/${folder}")
 }
 
+// What a project links with.
+fn linked(text: String) Result<(Vector<String>, Vector<String>)?, String> {
+  .Ok(
+    (try config.parse(text)).c.map(fn(c) {
+      (c.libraries, c.files)
+    }),
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("project config")
@@ -24,6 +33,30 @@ pub fn suite() runner.Suite {
         try assert.equal(cfg.project_entries.len(), 0)
         try assert.equal(cfg.test_entries.len(), 0)
         try assert.equal(cfg.lib_entries.len(), 0)
+        .Ok
+      },
+    )
+    .test(
+      "the section for C",
+      fn() {
+        try assert.equal(linked("[project]\nname = \"a\"\n"), .Ok(.None))
+        try assert.equal(linked("[c]\n"), .Ok(.Some(([], []))))
+        found := linked("[c]\nlibraries = [\"sqlite3\", \"c++\"]\nfiles = [\"native/a.c\"]\n")
+        try assert.equal(found, .Ok(.Some((["sqlite3", "c++"], ["native/a.c"]))))
+        for line in [
+          "libraries = [\"-lsqlite3\"]",
+          "libraries = [\"a b\"]",
+          "libraries = [\"\"]",
+          "files = [\"a.h\"]",
+          "files = [\"/a.c\"]",
+          "files = [\"../a.c\"]",
+          "flags = [\"-g\"]",
+        ] {
+          case config.parse("[c]\n${line}\n").and_then(config.validate) {
+            .Ok(_) => return .Err("accepted ${line}"),
+            .Err(_) => {},
+          }
+        }
         .Ok
       },
     )

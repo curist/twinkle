@@ -1,0 +1,6 @@
+[project]
+name = "values"
+entries = ["main.tw"]
+
+[c]
+files = ["native/things.c", "native/deeper/peak.c"]

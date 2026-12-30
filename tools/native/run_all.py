@@ -44,6 +44,7 @@ TOGETHER = {
     'files': ([f'{HERE}/files_check.py'], {}),
     'system': ([f'{HERE}/system_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
+    'calls': ([f'{HERE}/calls_check.py'], {}),
 }
 # On their own: they need much memory, and the first one prints times that should mean something.
 ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('SELF_BUILD_FLAGS', ''))], {}),

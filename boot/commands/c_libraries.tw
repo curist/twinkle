@@ -7,31 +7,52 @@ use @std.path
 use commands.common.{format_analysis_diags_with_env}
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.c_functions.{CFunction}
+use compiler.codegen.codegen
 use compiler.query.analyze.{AnalysisDiag, empty_type_names}
 use lib.project.config
 use lib.source.diagnostics as diag
 use lib.source.diagnostics.{DiagKind}
 use lib.source.identity
 
-// The first function of each header that the program can reach.
-fn reached(artifacts: PipelineArtifacts) Vector<CFunction> {
-  by_header: Dict<String, CFunction> = Dict.new()
+// The functions of C that the program declares. Some may only be called from what nobody calls.
+fn declared(artifacts: PipelineArtifacts) Vector<CFunction> {
+  found: Vector<CFunction> = []
   for _, ext in artifacts.opt.extern_imports {
     case ext.c {
-      .Some(c) => {
-        first := by_header.get(c.header.text).unwrap_or(c)
-        if c.span.start <= first.span.start or !by_header.has(c.header.text) {
-          by_header[c.header.text] = c
-        }
-      },
+      .Some(c) => found = .append(c),
       .None => {},
+    }
+  }
+  found
+}
+
+// Those that a run can reach, which only the linker knows.
+fn reached(artifacts: PipelineArtifacts) Vector<CFunction> {
+  if declared(artifacts).len() == 0 {
+    []
+  } else {
+    codegen.link_program(artifacts.opt, artifacts.env, artifacts.builtins, artifacts.debug_files).c_functions.values()
+  }
+}
+
+// The first of `functions` for each header, since one error for a header is enough.
+fn first_of_each(functions: Vector<CFunction>) Vector<CFunction> {
+  by_header: Dict<String, CFunction> = Dict.new()
+  for c in functions {
+    first := by_header.get(c.header.text).unwrap_or(c)
+    if c.span.file_id == first.span.file_id and c.span.start <= first.span.start {
+      by_header[c.header.text] = c
     }
   }
   by_header.values()
 }
 
-fn report(artifacts: PipelineArtifacts, problem: fn(CFunction) DiagKind) {
-  diagnostics := collect c in reached(artifacts) {
+fn report(
+  artifacts: PipelineArtifacts,
+  functions: Vector<CFunction>,
+  problem: fn(CFunction) DiagKind,
+) {
+  diagnostics := collect c in first_of_each(functions) {
     file := artifacts.debug_files.find(fn(f) { f.file_id == c.span.file_id }).unwrap()
     AnalysisDiag.{
       identity: identity.from_path(path.join(artifacts.project_root, file.path)),
@@ -47,17 +68,19 @@ fn report(artifacts: PipelineArtifacts, problem: fn(CFunction) DiagKind) {
 
 /// Whether the program can run as Wasm. Otherwise this prints why not.
 pub fn can_be_wasm(artifacts: PipelineArtifacts) Bool {
-  if reached(artifacts).len() == 0 {
+  functions := reached(artifacts)
+  if functions.len() == 0 {
     return true
   }
   report(
     artifacts,
+    functions,
     fn(c) {
       diag.error_with_help(
         c.span,
         "the program uses `${c.name}`, a function of C, which only a native program can call",
         [
-          "`twk build FILE --c-files DIR` writes a native program. `run`, `test` and all other builds make Wasm",
+          "`twk build FILE --c-files DIR` writes the C of a native program. `run`, `test` and all other builds make Wasm",
         ],
       )
     },
@@ -68,7 +91,8 @@ pub fn can_be_wasm(artifacts: PipelineArtifacts) Bool {
 /// What `tools/native/c_libraries.sh` reads: where the project is, and what the program is linked with.
 /// Nothing for a program without functions of C, and `.Err` if this has printed an error.
 pub fn outside_of(artifacts: PipelineArtifacts) Result<Vector<String>, Void> {
-  if reached(artifacts).len() == 0 {
+  functions := declared(artifacts)
+  if functions.len() == 0 {
     return .Ok([])
   }
   c := case config.load(artifacts.project_root) {
@@ -102,6 +126,7 @@ pub fn outside_of(artifacts: PipelineArtifacts) Result<Vector<String>, Void> {
     .None => {
       report(
         artifacts,
+        functions,
         fn(c) {
           diag.error_with_help(
             c.span,

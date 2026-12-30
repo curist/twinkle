@@ -1139,17 +1139,24 @@ fn format_extern_fn_body(decl: ExternFunctionDecl) Doc {
       format_param(p)
     }
   }
-  parts = .append(doc.tight_bracketed("(", ")", param_docs))
-
-  case decl.return_type {
-    .Some(ret) => {
-      parts = .append(doc.text(" "))
-      parts = .append(format_type_expr(ret))
-    },
-    .None => {},
+  brackets := doc.tight_bracketed("(", ")", param_docs)
+  tail: Vector<Doc> = case decl.return_type {
+    .Some(ret) => [doc.text(" "), format_type_expr(ret)],
+    .None => [],
   }
 
-  doc.concat(parts.append(format_from(decl.c)))
+  if decl.c.is_some() {
+    // The name in C can be long, so the parameters break if what follows them does not fit.
+    open := case brackets {
+      .Group(inner, _) => inner,
+      _ => brackets,
+    }
+    return doc.concat(
+      parts.append(doc.concat([open].concat(tail).append(format_from(decl.c))).group()),
+    )
+  }
+
+  doc.concat(parts.append(brackets).concat(tail))
 }
 
 fn format_extern_type_body(decl: ExternTypeDecl) Doc {

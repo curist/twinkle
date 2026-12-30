@@ -148,6 +148,7 @@ while read -r name key; do
   if [ ! -e "$objects/$key" ]; then printf '%s %s\n' "$name" "$key"; fi
 done < "$temporary/keys" > "$temporary/missing"
 if [ -s "$temporary/missing" ]; then
+  if [ -n "${project:-}" ]; then check_declarations "$temporary/missing" "$temporary" "${clang[@]}"; fi
   while read -r name key; do printf '%s %s %s\n' "$(wc -c < "$name")" "$name" "$key"; done < "$temporary/missing" |
     sort -rn | sed 's/^ *[0-9]* //' | tr ' ' '\n' |
     store="$store" objects="$objects" xargs -P "${JOBS:-8}" -n 2 bash -c '
