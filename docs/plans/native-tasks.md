@@ -39,7 +39,9 @@ are roots too: functions not yet started, results, values in channels and with w
 after that, not even `defer`, as on Wasm.
 
 **Stack overflow** in a task has to be told apart from other faults by the address, and is an error of that task like any other. The handler may not
-do much itself, so it lets the program continue in a function that does.
+do much itself, so it lets the program continue in a function that does: it changes the saved stack pointer and program counter, and **returns**.
+Never jump out of the handler with our own code for switching. macOS then takes the thread to be still in the handler, and the next overflow ends the
+program. Linux forgives it, so tests there do not show it. Tried on macOS with arm64, and on Linux with arm64 and x86-64. Only the names of the two fields differ between systems.
 
 **Waiting.** `time.sleep` and reading from the terminal or a pipe let other tasks run. `poll` does it on every system. If no task can run the program
 sleeps there until the next time or input. Any answer about an input means that it can be read, also `POLLNVAL`, which macOS gives for `/dev/null`: reading tells what is the
@@ -67,6 +69,14 @@ could move to Twinkle later, like the collector.
 - Fibers have a bad name in C++, see "Fibers under the magnifying glass". Its reasons are blocking calls, thread-local data, moving between threads, and collectors that do not know the stacks.
   We have one thread and our own collector, so the first is left: **a C function that blocks stops all tasks**. That matters for C libraries.
 
+From the source of [Cosmopolitan](https://github.com/jart/cosmopolitan), which has to know such differences between systems:
+
+- The note about leaving a handler (`libc/calls/sigenter-xnu.c`).
+- Keep the top 16 bytes of a stack free, and ask for it as a stack where a system wants that (`libc/intrin/stack.c`). Only OpenBSD does.
+- Few free stacks are kept there, and the others are given back. For us too: a program that once had many tasks should not hold their memory for ever.
+- The space for a handler grows with the registers of the processor on x86-64 (`libc/intrin/getminsigstksz.c`). Ours is far larger than needed.
+- `poll` on macOS reports errors only for inputs that are asked for reading or writing (`libc/calls/ppoll.c`). We always ask for reading.
+
 Reading:
 
 - [Retrofitting effect handlers onto OCaml](https://doi.org/10.1145/3453483.3454039) (2021), stacks for tasks in a language that had none, and a collector that searches them.
@@ -90,6 +100,7 @@ Reading:
 - All of it with a collection at every allocation, freed memory overwritten and the heap checked.
 - Deliberate mistakes that must be noticed: a waiting stack is not searched, or searched from the wrong end; its registers are left out; a result, a value in a channel, a
   waiting sender or a function not yet started is no root; a stack is used again too early; a woken task goes to the front of the queue.
+- Several stack overflows in one program, in different tasks, each caught by `try_await`.
 - A program that starts and ends very many tasks keeps its memory.
 - Nothing depends on the clock: what waits for time is checked by order, not by how long it took.
 
