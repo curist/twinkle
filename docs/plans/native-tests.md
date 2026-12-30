@@ -1,0 +1,121 @@
+# Tests of the native backend: quick, and the same on every machine
+
+**Status:** in progress. Two reviews looked at how the tests in `tools/native` work, one by a subagent (**S**) and one by Codex
+(**C**), without knowing of each other. Every finding of both is in the tables below, and each needs an outcome: done, or
+decided against with the reason. Nothing leaves this list without one.
+
+## What has to be true at the end
+
+1. No single test takes extremely long. If one does, the reason is found, not the limit raised.
+2. Nothing sleeps, spins or asks again and again to wait for something. It waits for the event itself, or a driver says what
+   happens next.
+3. Reaching a time limit is always a failure. It never counts as a mistake that was noticed.
+4. A mistake is looked for where it happens, not where its damage shows by chance.
+5. The result does not depend on how busy the machine is.
+
+No test is skipped, run less often, or answered from a cache to get there. The one exception is decided: T2.
+
+For each change, the list of mistakes and how each is noticed is compared before and after. The runs without a mistake
+have to pass, all mistakes have to be noticed, and none by a limit.
+
+## Single programs that take extremely long
+
+| | Finding | From | What to do | State |
+| --- | --- | --- | --- | --- |
+| T1 | The collector is compiled without optimization in programs that are, and then checks the whole heap at every allocation | S | Always compile `collector.c` with `-O2`, with all other options of the program. `twinkle_heap.c` keeps the options of the program, since it looks at stacks and registers | Done |
+| T2 | After T1, the collector's own tests at `-O0` test something that is no longer built | S, C | **Decided by the author, both reviewers agree:** drop these runs. `-O2` and the sanitizers stay, and so do all whole programs at `-O0`. The deliberate mistakes stay at `-O0`, because clang takes less time | Open |
+| T3 | The controls without a mistake are not built like the mistakes (`TW_TASK_SEED` is missing there) | C | Run each of the three programs without a mistake, with the same options and arguments | Open |
+| T4 | A deep recursion had its whole stack searched again after every few objects | S, C | Stacks count when deciding how soon to collect again. That was a fault of the collector, not of the test, so the test keeps its real stack | Done |
+| T5 | The tests of the compiler with every collection checked are one long process | S, C | The checks look at many words at once: done. One process for each suite (S) would be quicker still, but only hides that one program uses one core. With tasks on several cores the suites run side by side in one process | Part done, rest with the scheduler |
+| T6 | Nobody knows which tests of the compiler are the expensive ones | C | Let the test runner say how much each test did, then look at the most expensive | Open |
+| T7 | `little_memory` and `room` build large vectors and dicts again and again to check the collector (`boot/tests/collector/model.tw`) | C | Go through the numbers without building vectors, and keep the state of blocks in a compact form. The same addresses are looked at | Open |
+| T8 | The programs of `library` have all inputs as code, which clang has to optimize. Building them is most of the work of that part | S, C | Inputs as data that the program reads. Find out first how much that saves | Open |
+| T9 | The same question for the random programs | S, C | Measure them one by one before changing anything | Open |
+| T10 | `traces` compiles the same program for Wasm again for each case and each build | S, C | Compile it once, and ask once for each case | Open |
+| T11 | Each mistake in `text` builds a whole program to test one function | S, C | A driver in C like `system/switching.c`, against a simple loop. `strings.tw` stays as a whole program, and so do the two mistakes that clang has to reject | Open |
+| T12 | `files` builds a large program many times, one after the other | S | A smaller program proves the same. Real clang stays | Open |
+| T13 | `allocations` runs each program twice to read two things | C | Read both from one run | Open |
+| T14 | Making the C of the collector's mistakes takes longer than running them | C | Find out why | Open |
+| T15 | The 15 mistakes that the compiler rejects are tried in the boot suite and again here | S | Only in the boot suite, after a look that it has all of them | Open |
+| T16 | `turns` runs every kind of loop with the real clock, though counting proves the same for each | S, C | One kind with the real clock, and the thread that watches it. All kinds by counting | Open |
+
+## Mistakes that nobody notices in time
+
+| | Finding | From | What to do | State |
+| --- | --- | --- | --- | --- |
+| M1 | `connection` leaves out a run that reached the limit if another one noticed the mistake | S, C | The first run that notices ends the others. Reaching a limit fails | Open |
+| M2 | Filling and checking are two switches, and a run with filling only depends on luck | S | One switch for both, everywhere. The check comes first | Open |
+| M3 | `fill_dead` goes on forever at an object of size 0 | S | It stops with a reason if a size is not sound | Open |
+| M4 | A new array that was not cleared is found after many collections | C | Look at the array directly: start with dirty memory, call the real macro, look at every slot | Open |
+| M5 | A root that is left out is found by its damage, and the check uses the same list of roots as the collector | C | Compare the roots that are visited with a list that was made in another way | Open |
+| M6 | Mistakes in the order of tasks need many whole programs | C | Look at the queue right after waking, awaiting and sending. Also when the queue grows and goes around its end | Open |
+| M7 | "A reference is hidden" is noticed by one path in one program only | S | A test of its own | Open |
+| M8 | `text` took the limit for a different answer | C | It asks for the answers of some searches first, and a limit is a failure | Done |
+| M9 | Each script has to remember that a limit is no success. `net` can take a run on Node that timed out for a good one, and lost runs on Wasm | S, C | In one place: `check.outcome` ends the test with an error. Before and after, a program that never ends has to make each part fail | Open |
+| M10 | Some parts take any other exit code or output for a noticed mistake: `collector`, `calls`, `output`, `turns`, `tasks`, `forms` | C | Say for each mistake which failure it must give | Open |
+| M11 | Searches in the collector's tests could go on forever: `lines.tw` without its end, `make_room` with nothing left to forget, `room.tw` | C | Each has an end that follows from the size of the heap, and an error behind it | Open |
+| M12 | The check of the lists of tasks that wait goes through them without an end of its own | C | Count, and stop with an error | Open |
+| M13 | Switches between stacks, and errors while an error is shown, could go around forever | C | Count switches in `switching.c`, and look that a broken renderer is tried once | Open |
+
+## Tests that say nothing when something is missing
+
+| | Finding | From | What to do | State |
+| --- | --- | --- | --- | --- |
+| H1 | `check.py` can count a program that does not compile as one that cannot run natively | C | A list of those that cannot, as `suite_check.py` has | Open |
+| H2 | `tools/native/twk` runs a program on Wasm if the C backend cannot build it | C | Say which backend ran, and compare with the list | Open |
+| H3 | `library` takes the expected answer where a host function is missing | C | The same list | Open |
+
+## Waiting, sleeping and spinning
+
+One driver replaces most of these: it contains the real `twinkle_wait.c`, with a clock and answers of `poll` that a list in the test
+gives. It is of the same kind as `net_checks.h`, `stacks.c` and `switching.c`, which exist. It looks at which descriptors and what time
+the runtime asks for before it answers, and a question that the list does not expect ends the test at once.
+
+| | Where | From | What to do | State |
+| --- | --- | --- | --- | --- |
+| W1 | `tw_yield` looks at a clock of 4 ms, also with `TW_TASK_SEED` | S, C | With a seed it counts yields | Open |
+| W2 | `system/net_cases.tw`: times of 1 ms against each other, 10 and 60 ms of spinning, trying again if the machine was slow | S, C | The driver | Open |
+| W3 | `system/reads.tw`: two tasks spin 5 ms each | S, C | The driver. One conversation through a real pipe stays | Open |
+| W4 | `programs/time_and_input.tw`: sleeps of up to 500 ms for an order, yielding until time is over | S, C | The driver. Here only that a wait comes to its end | Open |
+| W5 | `programs/processes.tw`: shell loops that sleep, 0.1 s in the hope that all have ended, spinning on a file | S, C | Pipes and `wait`. Several ended programs in one answer: the driver | Open |
+| W6 | `system/net_checks.h`: asks every millisecond whether a file is there | S, C | A named pipe | Open |
+| W7 | `stdlib_net_suite.tw`: five sleeps so that others wait by then, short times, writing until it fails | S, C | Each task says on a channel that it starts. Times and failed writes: the driver. What only a real socket can show stays | Open |
+| W8 | `stdlib_net_suite.tw`, `programs/net.tw`: reading a fixed length never ends if the other side stops early | C | An empty read before the end is an error | Open |
+| W9 | `task_suite.tw`: spins for 60 ms and wants a sleeper to wake, and similar for 5 ms | S, C | Yield until it woke, with a fixed number of yields as the end. The order of time: the driver | Open |
+| W10 | `native_build_suite.tw`: a sleep so that one job ends later. `files`: two builds that only start together | S, C | Named pipes: both say that they are there, then go on | Open |
+| W11 | Yielding until a flag is set: `overflows.tw`, `many_tasks.tw`, `tasks.tw`, `channels.tw`, `tasks_as_values.tw`, `failures_of_lost_tasks.tw`, and programs inside `operand_order`, `nested_update`, `top_level_function_reads`, `top_level_capture` and `module_loops_tasks` | S, C | A channel. Yields stay where yielding is the subject | Open |
+| W12 | `program_fuzz/order.py`: both sides yield on flags, and a failed task leaves the other waiting forever | C | Channels, also for the failure | Open |
+| W13 | Random choices that try again: `small_helpers.py`, `patterns.py`, `keys.py` | C | Choose among what is possible, or end with the seed after a fixed number | Open |
+| W14 | `turns/works.tw` and `outside.tw` go on forever if turns are broken | S, C | First the runs that have an end, and stop there if they fail | Open |
+| W15 | `library_check/outside.py`: a sleep must take less than 5 s | S, C | Only that it is not too short | Open |
+| W16 | `examples/web`: limits of 0.5 to 600 s for the end of a connection | C | Say the end explicitly. Requests that stop in the middle: answers from a list | Open |
+| W17 | `limit_check.py`: burns a second twice to reach a limit | S, C | A script sends itself the signal. That the system counts is not our test | Open |
+| W18 | `task_check.py`: a limit of 60 s on the clock, and a second try with another stack on Rosetta | S, C | The usual limit. Choose the stack by the system, as `system_check.py` does | Open |
+| W19 | `forms_check.py`, `twk_check.py`, `library_check/run.py`, `program_fuzz/run.py`: limits on the clock for programs that calculate | S, C | `limited` from `check.py`, with one value in one place | Open |
+| W20 | `twk_check.py`: reads until an answer comes, without any end | S, C | Ask something that is always answered, as `lsp_check.py` does. The answer has to belong to the right version of the file | Open |
+| W21 | `boot/commands/lsp.tw`: asks for input every millisecond, and sleeps until messages are due | C | This is the product. The tests of `server_core` give the time themselves. Whether the server should wait for both at once is a question for the scheduler | Open |
+| W22 | `output_check.py`: writes until a small disk is full | C | It has to be the error for a full disk, and writing ends at the size of the disk | Open |
+| W23 | `library_check.py`: looks for a failing function by building halves again | C | The program says which function it is in | Open |
+| W24 | The retries in `twinkle_host.h` and `twinkle_net.c` after interrupted calls and lost addresses | C | The driver gives these answers one after another, and looks that a repeated wait keeps its end | Open |
+| W25 | The runtime for Wasm has the same rules with timers of JavaScript | C | The same lists of events for both, where the interface allows it | Open |
+
+## Decided against
+
+| Finding | From | Why |
+| --- | --- | --- |
+| One build with many mistakes, chosen when it runs | C for some, S against | Building is a small part of the time. The product would contain its mistakes, and a branch changes registers and stacks, which many of these mistakes depend on. C also wants it last and only where it pays |
+| Mocks of the collector, the scheduler, the generated code, the stack switch or the optimizer | S and C against | These are what is tested. A list of roots written by hand would always be right |
+| A clock that jumps ahead in whole programs | S against | With real sockets nobody knows whether data is still on its way |
+| Sleeps of a few milliseconds in `deadlocks.tw`, `programs/tasks` and `output.tw` | C | Nothing depends on how long they take. They are there because somebody has to be asleep |
+| The waits in `run_all.py`, `collector_check.py`, `self_build.py` and `second_forms.c` | C lists them as fine | They wait for the end of a program or thread, which is the event itself |
+| A limit in the search of a dict for a free slot | S against | It is on a hot path, and M2 and M4 notice the mistake before |
+| The thread that looks at the clock every 10 ms (`twinkle_turns.c`) | S and C list it as fine | This is the product. With a seed it is not there |
+
+## Order
+
+1. T1 to T3, M1 to M3 and M9: the extreme runs, and limits that hide something.
+2. In parallel, since they change different files: the driver and the waits (W), the checks right where a mistake happens (M4 to M7,
+   M10 to M13, H), and the large single parts (T7 to T16).
+3. T5 and W21 with the scheduler.
+
+Then everything runs once on macOS and Linux, and the times of the longest programs are written down here.
