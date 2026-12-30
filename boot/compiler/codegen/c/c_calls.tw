@@ -165,8 +165,8 @@ fn body(f: CFunction, result_letters: String) Vector<String> {
       .Text(_) => {
         // All checks come before the first copy, since nobody would free it after an error.
         before = .append("tw_check_text(${from}, ${who});")
-        copies = .append("char *${name} = tw_text_for_c(${from});")
-        frees = .append("free(${name});")
+        copies = .append("const char *${name} = tw_text_for_c(${from});")
+        frees = .append("free((void *)${name});")
         strict = .append("0")
         continue
       },

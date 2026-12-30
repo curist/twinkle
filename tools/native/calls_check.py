@@ -49,8 +49,8 @@ ERRORS = {
 # declaration fits, and the same way of testing has to accept it.
 DECLARATIONS = [
     ('right', 'fn next_int(x: CInt) Int', 'c.next_int(1)', None),
-    ('no such function', 'fn next_imt(x: CInt) Int', 'c.next_imt(1)', 'undeclared function'),
-    ('no such name after from', 'fn next(x: CInt) Int from "nxt"', 'c.next(1)', 'undeclared function'),
+    ('no such function', 'fn next_imt(x: CInt) Int', 'c.next_imt(1)', 'undeclared identifier|undeclared function'),
+    ('no such name after from', 'fn next(x: CInt) Int from "nxt"', 'c.next(1)', 'undeclared identifier|undeclared function'),
     ('too few parameters', 'fn next_int() Int', 'c.next_int()', 'too few arguments'),
     ('too many parameters', 'fn next_int(x: CInt, y: CInt) Int', 'c.next_int(1, 2)', 'too many arguments'),
     ('Int for an int', 'fn next_int(x: Int) Int', 'c.next_int(1)', 'loses integer precision'),
@@ -81,7 +81,7 @@ DECLARATIONS = [
     ('out of the wrong pointer', 'fn open_counter(a: String, out n: Named?) Int from "open_counter"', 'c.open_counter("")',
      'incompatible pointer'),
     ('Buffer for a number', 'fn next_int(x: Buffer) Int', 'c.next_int(buffer.new(8))', 'pointer to integer'),
-    ('no such type', 'type Lost from "lost"\n  fn counter_free(x: Lost)', 'fn f(x: Lost) { c.counter_free(x) }\nif false { f(error("")) }',
+    ('no such type', 'type Lost from "lost"\n  fn make(x: CInt) Lost from "counter_new"', 'c.make(1)',
      'undeclared identifier|unknown type'),
     ('no such header', None, 'c.none()', 'file not found'),
 ]
@@ -95,9 +95,9 @@ MISTAKES = [
     ('a null pointer', 'twinkle_calls.h', r'if \(!nullable\) tw_is_null\(function, value, type\);', '', 'null pointer'),
     ('a null text', 'twinkle_calls.h', r'if \(!nullable\) \*problem = [^;]*;', '', 'null text'),
     ('text that is not UTF-8', 'twinkle_calls.h', r'!tw_is_utf8\([^)]*\)[^)]*\)', '0', 'not utf8'),
-    ('copies that stay', 'calls', r'free\(c\d+\);', '', 'leaks'),
-    ('copies that go too early', 'calls', r'((?:const char \*problem\d = 0;\s*|#line.*\s*)*tw_ref r\d = tw_text_from_c.*\n)((?:#line.*\n|_Pragma.*\n)*)#line.*\nfree\(c0\);',
-     r'free(c0);\n\1\2', None),
+    ('copies that stay', 'calls', r'free\(\(void \*\)c\d+\);', '', 'leaks'),
+    ('copies that go too early', 'calls', r'((?:const char \*problem\d = 0;\s*|#line.*\s*)*tw_ref r\d = tw_text_from_c.*\n)((?:#line.*\n|_Pragma.*\n)*)#line.*\nfree\(\(void \*\)c0\);',
+     r'free((void *)c0);\n\1\2', None),
     ('a bare address', 'twinkle_calls.h', r'struct tw_pointer \*p = [^;]*;\n  p->at = at;\n  return \(tw_ref\)p;', 'return (tw_ref)at;', None),
     ('Bool from the low bits', 'twinkle_calls.h', r'tw_signed_truth\(int64_t n\) \{ return n != 0; \}',
      'tw_signed_truth(int64_t n) { return (unsigned char)n != 0; }', None),

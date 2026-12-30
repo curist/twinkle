@@ -53,9 +53,9 @@ pub fn results(f: CFunction) Vector<CParam> {
 /// What makes two declarations differ, without their positions.
 pub fn key(f: CFunction) String {
   params := collect p in f.params {
-    "${p.name} ${p.is_out} ${value_key(p.value)}"
+    "${p.name} ${p.is_out} ${p.value.value_key()}"
   }
-  result := f.result.map(fn(r) { value_key(r.value) }).unwrap_or("")
+  result := f.result.map(fn(r) { r.value.value_key() }).unwrap_or("")
   "${f.name} ${f.header.text} ${f.c_name} (${params.join(", ")}) ${result}"
 }
 

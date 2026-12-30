@@ -57,7 +57,7 @@ declaration_errors() {
     /^[^ ].*\.tw:[0-9]+:[0-9]+: (fatal )?error: / {
       match($0, /\.tw:[0-9]+:/)
       file = substr($0, 1, RSTART + 2)
-      n = substr($0, RSTART + 4, RLENGTH - 5)
+      n = substr($0, RSTART + 4, RLENGTH - 5) + 0
       message = $0
       sub(/^.*\.tw:[0-9]+:[0-9]+: (fatal )?error: /, "", message)
       shown = !((file, n, message) in seen)

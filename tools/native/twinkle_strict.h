@@ -5,5 +5,6 @@
 #pragma clang diagnostic error "-Wfloat-conversion"
 #pragma clang diagnostic error "-Wint-conversion"
 #pragma clang diagnostic error "-Wincompatible-pointer-types"
+#pragma clang diagnostic error "-Wincompatible-pointer-types-discards-qualifiers"
 #pragma clang diagnostic error "-Wpointer-sign"
 #pragma clang diagnostic error "-Wimplicit-function-declaration"
