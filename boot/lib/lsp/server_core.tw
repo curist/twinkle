@@ -1170,18 +1170,6 @@ fn project_root_for_document(file_path: String) String {
   }
 }
 
-pub fn next_poll_timeout_ms(state: State) Int? {
-  if !state.diagnostics_pending {
-    return .None
-  }
-
-  if date.now() >= state.diagnostics_deadline_ms {
-    .Some(0)
-  } else {
-    .Some(25)
-  }
-}
-
 pub fn diagnostics_due(state: State) Bool {
   state.diagnostics_pending and date.now() >= state.diagnostics_deadline_ms
 }

@@ -762,6 +762,19 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a check waits for its time",
+      fn() {
+        state := server_core.initial_state()
+        state.diagnostics_pending = true
+        state.diagnostics_deadline_ms = 1000000000000000.0
+        try assert.is_false(state.diagnostics_due())
+        early := state.publish_due_diagnostics()
+        try assert.is_true(early.state.diagnostics_pending)
+        state.diagnostics_deadline_ms = 0.0
+        assert.is_true(state.diagnostics_due())
+      },
+    )
+    .test(
       "formatting still runs while diagnostics are pending",
       fn() {
         docs := document_store
@@ -775,7 +788,7 @@ pub fn suite() runner.Suite {
           query_cache: query_cache.empty(),
           diagnostics_round: 0,
           diagnostics_pending: true,
-          diagnostics_deadline_ms: 999999999999.0,
+          diagnostics_deadline_ms: 1000000000000000.0,
           last_published: Dict.new(),
           client: client_capabilities.none(),
           diagnostics_tier: .Full,

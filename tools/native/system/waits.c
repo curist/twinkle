@@ -3,6 +3,7 @@
 //
 //     waits            prints the names of the cases
 //     waits CASE       prints `ok`, or the error that the case is about
+//     waits CASE list  prints its list, for times.tw
 //
 // **Each case is one list** of all that has to happen: what the runtime asks the system, with the answer, and what the tasks
 // say. Anything else than the next line of the list ends the program at once, with both lines. So does a program that ends before its
@@ -788,6 +789,10 @@ int main(int argc, char **argv) {
     } else if (!strcmp(argv[1], cases[i].name)) {
       name_of_case = cases[i].name, steps = cases[i].steps, step_count = (int)cases[i].count;
       chosen = cases[i].run;
+      if (argc > 2) {
+        for (int j = 0; j < step_count; j++) puts(steps[j].what);
+        return 0;
+      }
       tw_main(argc, argv, 0, 0, program, run_work);
     }
   }

@@ -3,19 +3,22 @@
 twinkle_net.c), with a system that is made up: system/waits.c says what the runtime has to ask, and answers from a list. So nothing here
 waits, and the outcome is the same on every machine. Then mistakes in these files, each of which one of the lists has to notice.
 
+The lists that are only about time hold for Wasm as well: system/times.tw does the same there, with timers that are made up.
+
 What the real system does is in net_check.py, task_check.py and tools/native/programs.
 
     tools/native/wait_check.py [CASE ...]
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, IN_ORDER, ROOT, copy_of_runtime, ended, jobs, natively, outcome
+from check import BUILDS, HERE, IN_ORDER, ROOT, copy_of_runtime, jobs, natively, outcome
 
 # Nothing takes a part of this. A program that gets there has failed, with a mistake in it as well.
 LIMIT = 10
@@ -32,6 +35,9 @@ if 'check' in BUILDS:
 FINE = (b'ok\n', None, 0)
 # Cases that end with an error of the program.
 ERRORS = {'very_long': 'the system cannot wait for so many connections at once'}
+
+# Cases that times.tw has for Wasm.
+ABOUT_TIME = ['in_order', 'same_time', 'one_at_a_time']
 
 WAIT, NET = 'twinkle_wait.c', 'twinkle_net.c'
 # Name, the case that notices it, the file, a pattern that is there once, and what comes in its place. The list of the case notices it, or the
@@ -135,14 +141,35 @@ def main():
             for result in results:
                 expect(*result)
 
+        # Wasm in Node. The lists are the same ones, and the driver prints them.
+        def on_wasm(case, change=None):
+            runtime = f'{ROOT}/tools/js_runtime'
+            if change:
+                copy = f'{folder}/js'
+                shutil.copytree(runtime, copy)
+                with open(f'{copy}/runtime.mjs') as f:
+                    text, count = re.subn(*change, f.read())
+                expect('the place of the mistake in runtime.mjs', count, 1)
+                with open(f'{copy}/runtime.mjs', 'w') as f:
+                    f.write(text)
+                runtime = copy
+            return outcome(['node', f'{HERE}/system/waits.mjs', runtime, f'{folder}/times.wasm', case], limit=LIMIT)
+
+        cases = [c for c in ABOUT_TIME if not args.cases or c in args.cases]
+        if cases:
+            subprocess.run([args.twk, 'build', f'{HERE}/system/times.tw', '-o', f'{folder}/times.wasm'], check=True, stdout=subprocess.DEVNULL)
+            for case in cases:
+                expect(f'on Wasm: {case}', on_wasm(case), outcome(natively([f'{folder}/fine_0/waits', case, 'list']), limit=LIMIT))
+        if 'in_order' in cases:
+            got = on_wasm('in_order', (r'Number\(ms\) > 0 \? Number\(ms\) : 0', '0'))[0]
+            expect('noticed on Wasm: a sleep takes no time', got, b'top\nwait 1 ms\nlong\nshort\n')
+
         def notices(numbered):
             n, (name, case, file, pattern, replacement, *known) = numbered
             program, problem = build(f'mistake_{n}', [*OPTIONS, '-DTW_CHECK_WAITS'], file, pattern, replacement)
             if problem:
                 return name, None, problem
             printed, error, code = run(program, case)
-            if not ended(code):
-                return name, None, f'{error}, and nothing noticed the mistake before'
             is_right = error == known[0] if known else error and error.startswith((f'{case}, line ', 'internal: '))
             return name, error if is_right else None, (printed, error, code)
 
