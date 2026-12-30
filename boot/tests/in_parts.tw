@@ -1,0 +1,8 @@
+//! The suites about the compiler doing its work in several tasks. tools/native/parts_check.py runs them with many
+//! orders of turns.
+
+use @std.testing as runner
+
+use .suites.parts_suite
+
+runner.run_all([parts_suite.suite()])

@@ -1,0 +1,132 @@
+//! Work that is divided between tasks gives what it gives when one task does all of it.
+
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.parts
+use tests.helpers.in_parts.{backwards, in_parts}
+
+fn squares(n: Int) Vector<Int> {
+  numbers := collect i in 0..n {
+    i
+  }
+  parts.map(numbers, fn(i) { i * i })
+}
+
+// Fewer things than tasks, none, and numbers that no number of parts divides.
+fn test_results_in_order() Result<Void, String> {
+  for n in [0, 1, 2, 6, 100, 1001] {
+    want := collect i in 0..n {
+      i * i
+    }
+    for tasks in [1, 2, 7] {
+      try assert.equal(in_parts(tasks, fn() { squares(n) }), want)
+      try assert.equal(backwards(tasks, fn() { squares(n) }), want)
+    }
+  }
+  .Ok
+}
+
+// A run is what one task does in one go, so that it can keep something from one thing to the next.
+fn test_runs_are_the_whole() Result<Void, String> {
+  words := collect i in 0..50 {
+    "w${i}"
+  }
+  for tasks in [1, 2, 7] {
+    runs := backwards(
+      tasks,
+      fn() {
+        parts.runs(words, fn(run) { run })
+      },
+    )
+    try assert.equal(runs.fold([], fn(all, run) { all.concat(run) }), words)
+    try assert.ok(runs.all(fn(run) { run.len() > 0 }), "an empty run")
+  }
+  .Ok
+}
+
+fn test_one_task_makes_one_run() Result<Void, String> {
+  assert.equal(
+    in_parts(
+      1,
+      fn() {
+        parts.runs([1, 2, 3], fn(run) { run.len() })
+      },
+    ),
+    [3],
+  )
+}
+
+// Without this, no other test here would show that anything is divided.
+fn test_several_tasks_work() Result<Void, String> {
+  waiting := Cell.new(0)
+  most := Cell.new(0)
+  in_parts(
+    3,
+    fn() {
+      parts.map(
+        squares(30),
+        fn(n) {
+          now := waiting.update(fn(w) { w + 1 })
+          most.update(fn(m) { m.max(now) })
+          Task.yield()
+          waiting.update(fn(w) { w - 1 })
+          n
+        },
+      )
+    },
+  )
+  assert.equal(most.get(), 3)
+}
+
+fn test_finishes_backwards() Result<Void, String> {
+  order: Cell<Vector<Int>> = Cell.new([])
+  backwards(
+    3,
+    fn() {
+      parts.runs(
+        [10, 20, 30],
+        fn(run) {
+          order.update(fn(o) { o.concat(run) })
+          0
+        },
+      )
+    },
+  )
+  assert.equal(order.get(), [30, 20, 10])
+}
+
+// The first one in order, and not the one that is found first.
+fn test_first_fault() Result<Void, String> {
+  numbers := collect i in 0..100 {
+    i
+  }
+  first := fn() {
+    parts.first(
+      numbers,
+      fn(n) {
+        if n % 30 == 29 {
+          .Some("fault at ${n}")
+        } else {
+          .None
+        }
+      },
+    )
+  }
+  for tasks in [1, 2, 7] {
+    try assert.equal(backwards(tasks, first), .Some("fault at 29"))
+  }
+  nothing: String? = parts.first([1, 2], fn(_) { .None })
+  assert.equal(nothing, .None)
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("parts")
+    .test("the results are in the order of the things", test_results_in_order)
+    .test("the runs together are all things", test_runs_are_the_whole)
+    .test("one task makes one run", test_one_task_makes_one_run)
+    .test("several tasks work at the same time", test_several_tasks_work)
+    .test("the runs can finish backwards", test_finishes_backwards)
+    .test("the first fault is the one that is reported", test_first_fault)
+}
