@@ -960,7 +960,6 @@ pub type Decoder<A> = .{ decode: fn(Json) Result<A, String> }
 |----------|-----------|-------------|
 | `json.parse(text)` | `fn(input: String) Result<Json, String>` | The value that a text stands for, or what is wrong and at which byte |
 | `.get(key)` | `fn(json: Json, key: String) Json?` | What an object has at this key, also if it is `null`. `.None` for a missing key, and for a value that is no object |
-| `decoder.decode(value)` | `fn(Json) Result<A, String>` | Take a value apart. This is the field of a decoder, so a decoder is made with it too |
 | `.to_string()` | `fn(json: Json) String` | JSON in one line, without spaces. Infinite numbers and NaN become `null` |
 | `json.object(fields)` | `fn(fields: Vector<(String, Json)>) Json` | An object of its keys and values. Of equal keys, the last one counts |
 | `json.string()` | `fn() Decoder<String>` | Takes a string |
@@ -987,7 +986,7 @@ It reads and writes what JavaScript does, with these differences:
 - Objects keep the order of their keys, also of those that look like numbers.
 - Arrays and objects that are nested more than 512 levels deep are an error, because text from outside could use up the stack otherwise.
 
-A decoder for a record is a function, as `user` above. It stops at the first field that does not fit, and any decoder can be used inside of others:
+`user.decode(value)` takes a value apart. It is the field of the decoder, so any function can be made a decoder, and one for a record is a function as `user` above. It stops at the first field that does not fit, and any decoder can be used inside of others:
 `json.field("users", user.list())`.
 
 ### `@std.html`
