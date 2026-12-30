@@ -9,6 +9,16 @@ there are several threads.
 What two sides have to agree on is written in one place, and the other side gets it from there. A check that compares two
 numbers is only for what cannot be derived.
 
+In Twinkle, the type checker should be what notices a mistake, before any test does:
+
+- **Who may change a field** is a variant in `FieldDef`, and the same for globals. Whoever defines one has to choose, and
+  a `case` without `_` makes each backend answer all of them. No list of names as text.
+- **What an instruction contains** comes from one `case` without `_`. A new instruction then does not compile until
+  somebody has said it.
+- **What a value is in C** is a variant and not a letter such as `"r"`.
+
+C cannot do that. So it gets what it shares with the compiler from one list, and as little as possible is written in C.
+
 ## Before several threads
 
 | | What | Why | Fix | Before step |
