@@ -1810,7 +1810,7 @@ fn format_binary(op: BinOp, lhs: Expr, rhs: Expr, tm: TriviaMap) Doc {
 }
 
 fn format_binary_inner(op: BinOp, lhs: Expr, rhs: Expr, tm: TriviaMap, indent_continuation: Bool) Doc {
-  op_str := binop_str(op)
+  op_str := op.symbol()
 
   case op {
     .Range => {
@@ -1865,7 +1865,7 @@ fn format_logical_or_binary(
 
   for piece, i in chain.pieces {
     parts = .append(tm.binary_chain_sep(prev_end, piece.expr.span))
-    parts = .append(doc.text("${binop_str(piece.op)} "))
+    parts = .append(doc.text("${piece.op.symbol()} "))
     parts = .append(format_chain_piece(chain.pieces, i, tm))
     prev_end = piece.expr.span.end
   }
@@ -1891,7 +1891,7 @@ fn format_chained_binary(op: BinOp, lhs: Expr, rhs: Expr, tm: TriviaMap, indent_
   for piece, i in chain.pieces {
     fill_children = .append(tm.binary_chain_sep(prev_end, piece.expr.span))
     piece_doc := doc.concat([
-      doc.text("${binop_str(piece.op)} "),
+      doc.text("${piece.op.symbol()} "),
       format_chain_piece(chain.pieces, i, tm),
     ])
     fill_children = .append(piece_doc)
@@ -2034,31 +2034,6 @@ fn binop_prec(op: BinOp) Int {
     .Mul => 22,
     .Div => 22,
     .Mod => 22,
-  }
-}
-
-fn binop_str(op: BinOp) String {
-  case op {
-    .Add => "+",
-    .Sub => "-",
-    .Mul => "*",
-    .Div => "/",
-    .Mod => "%",
-    .Eq => "==",
-    .Ne => "!=",
-    .Lt => "<",
-    .Le => "<=",
-    .Gt => ">",
-    .Ge => ">=",
-    .LogicalAnd => "and",
-    .LogicalOr => "or",
-    .BitAnd => "&",
-    .BitOr => "|",
-    .BitXor => "^",
-    .Shl => "<<",
-    .Shr => ">>",
-    .Range => "..",
-    .Assign => "=",
   }
 }
 

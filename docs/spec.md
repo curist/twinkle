@@ -841,8 +841,8 @@ of its own: `.None`, `.Ok`, `.{ x: 1 }` and `[]` are errors there. Write `{}` to
 no ceremony. Without the exception, the same line would have to change when it is the last one
 of a function or an arm, though the result type already says that no value is wanted. The price is
 that a forgotten result is not an error there. `twk lint` reports the ones that matter: a dropped
-`Result` or `Option` (`unused-must-use`), in all of these places. If it is dropped on purpose,
-write `_ := f()`.
+`Result` or `Option` (`unused-must-use`), and a value that was computed without any effect
+(`unused-value`), in all of these places. If it is dropped on purpose, write `_ := f()`.
 
 ---
 

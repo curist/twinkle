@@ -102,6 +102,8 @@ type InferCtx = .{
   lint_mode: Bool,
   rewrites: Vector<Rewrite>,
   lints: Vector<LintFinding>,
+  // The expressions whose value is not used, some of them more than once.
+  unused_values: Vector<Expr>,
 }
 
 // A short form or an integer literal that waits for its type, with what was in scope around it.
@@ -251,6 +253,8 @@ pub type CheckResult = .{
   dropped: Dict<Int, Bool>,
   rewrites: Vector<Rewrite>,
   lints: Vector<LintFinding>,
+  // For `twk lint` only: the expressions whose value is not used, some of them more than once.
+  unused_values: Vector<Expr>,
   timing: CheckTiming,
 }
 
@@ -313,6 +317,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     lint_mode,
     rewrites: [],
     lints: [],
+    unused_values: [],
   }
 }
 
@@ -3273,10 +3278,8 @@ fn maybe_inherent_rewrite(
 /// `Option` that is silently dropped (in `lint_mode`). `try`/`case`/binding all
 /// change the type away from Result/Option, so they never reach here.
 ///
-/// (L1 "unused pure result" — discarding any non-Void value — is deliberately
-/// NOT done here: without effect analysis it can't tell a forgotten rebinding
-/// from an effectful call whose value is legitimately ignored, e.g. a
-/// `Cell`-mutating `registry.add_file(...)`. It needs a purity flag first.)
+/// Other values are only reported if computing them shows no effect: see `unused_values`.
+/// A call can have one, as `registry.add_file(...)` does.
 fn maybe_unused_value(ctx: InferCtx, span: Span, ty: MonoType) InferCtx {
   if !ctx.lint_mode {
     return ctx
@@ -4903,6 +4906,10 @@ fn synth_unused(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
 
   if !r.ctx.is_cell_update(expr) {
     r.ctx = .maybe_unused_value(expr.span, ty)
+  }
+
+  if r.ctx.lint_mode {
+    r.ctx.unused_values = .append(expr)
   }
 
   .{ ty: .Void, ctx: r.ctx, diags: r.diags }
@@ -10510,6 +10517,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     dropped,
     rewrites: ctx.rewrites,
     lints: ctx.lints,
+    unused_values: ctx.unused_values,
     timing: .{
       setup: t_setup - t0,
       toplevel: t_toplevel - t_setup,

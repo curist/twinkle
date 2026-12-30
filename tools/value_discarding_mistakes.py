@@ -7,9 +7,10 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['value_discarding', 'lint_command']
+SUITES = ['value_discarding', 'unused_values', 'lint_command']
 CHECKER = 'compiler/checker.tw'
 LOWER = 'compiler/lower_core.tw'
+UNUSED = 'compiler/unused_values.tw'
 
 MISTAKES = [
     # What is evaluated
@@ -50,8 +51,53 @@ MISTAKES = [
     ('a dropped value of unknown type stays unknown', CHECKER,
      '.MetaVar(_) => r.ctx.dropped_types = .append(ty),', '.MetaVar(_) => {},'),
     ('an error in a dropped value is lost', CHECKER,
-     '    r.ctx = .maybe_unused_value(expr.span, ty)\n  }\n\n  .{ ty: .Void, ctx: r.ctx, diags: r.diags }',
-     '    r.ctx = .maybe_unused_value(expr.span, ty)\n  }\n\n  .{ ty: .Void, ctx: r.ctx, diags }'),
+     '    r.ctx.unused_values = .append(expr)\n  }\n\n  .{ ty: .Void, ctx: r.ctx, diags: r.diags }',
+     '    r.ctx.unused_values = .append(expr)\n  }\n\n  .{ ty: .Void, ctx: r.ctx, diags }'),
+    # What the linter says of values without an effect
+    ('a dropped value is not looked at', CHECKER,
+     'r.ctx.unused_values = .append(expr)', '{}'),
+    ('a value is reported each time it is checked', UNUSED,
+     '    seen[expr.id] = true\n', ''),
+    ('a dropped option is reported by both rules', UNUSED,
+     'l.rule != "unused-must-use" or !unused.has(l.span.start)', 'true'),
+    ('a dropped Void is reported', UNUSED,
+     '    .Void => return .None,\n', ''),
+    ('only operators are reported', UNUSED,
+     'if !ctx.has_no_effect(expr) and !ctx.only_computes(expr) {', 'if !ctx.only_computes(expr) {'),
+    ('an operator on a call is not reported', UNUSED,
+     'if !ctx.has_no_effect(expr) and !ctx.only_computes(expr) {', 'if !ctx.has_no_effect(expr) {'),
+    ('an interpolation that can run a function is reported', UNUSED,
+     'no_effect(value) and ctx.is_built_in(value)', 'no_effect(value)'),
+    ('a comparison that can run a function is reported', UNUSED,
+     '.Eq => ctx.is_built_in(left)', '.Eq => true'),
+    ('a vector of records counts as built in', UNUSED,
+     '.Vector(part) => is_built_in_type(part)', '.Vector(_) => true'),
+    ('the right side of `and` is not looked at', UNUSED,
+     'computes and no_effect(left) and no_effect(right)', 'computes and no_effect(left)'),
+    ('an `and` counts as an operator that only computes', UNUSED,
+     '.LogicalAnd => false', '.LogicalAnd => true'),
+    ('a division by any number is reported', UNUSED,
+     '.Div => is_nonzero_number(right)', '.Div => true'),
+    ('a remainder by any number is reported', UNUSED,
+     '.Mod => is_nonzero_number(right)', '.Mod => true'),
+    ('a division by zero is reported', UNUSED,
+     '.IntLit(n) => n != 0,', '.IntLit(_) => true,'),
+    ('any call is taken for a variant', UNUSED,
+     'names_variant(callee) and args.all(no_effect)', 'args.all(no_effect)'),
+    ('the parts of a vector are not looked at', UNUSED,
+     '.Array(parts) => parts.all(no_effect)', '.Array(_) => true'),
+    ('the fields of a record are not looked at', UNUSED,
+     'entry.value.map(fn(value) { ctx.has_no_effect(value) }).unwrap_or(true)', 'entry.value.map(fn(_) { true }).unwrap_or(true)'),
+    ('an operator at the start of a line is not noticed', UNUSED,
+     'if at.after_line_break {', 'if false {'),
+    ('an operator in the middle of a line is taken for one at its start', UNUSED,
+     'if at.after_line_break {', 'if true {'),
+    ('an operator in parentheses is said to begin a line', UNUSED,
+     'if ctx.has_parentheses(expr) {', 'if false {'),
+    ('a comment before the operator is not skipped', UNUSED,
+     "if c != '/' or ctx.source.get(pos + 1) != .Some('/') {", 'if true {'),
+    ('a long operand is written out', UNUSED,
+     'if text.len() > 30 or text.contains("\\n") {', 'if false {'),
 ]
 
 if __name__ == '__main__':

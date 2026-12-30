@@ -459,6 +459,7 @@ pub fn suite() runner.Suite {
           "inline-record-copy",
           "unreachable-code",
           "unused-must-use",
+          "unused-value",
           "unused-imports",
           "inherent-calls",
           "redundant-print-stringify",
