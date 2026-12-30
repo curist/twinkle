@@ -376,11 +376,7 @@ fn position_lines(
 ) Vector<String> {
   reg := sources(linked.debug_files)
   functions := collect w in written.values().filter(has_positions) {
-    native_positions.FunctionLines.{
-      symbol: ctx.name_of(w.name),
-      name: w.name,
-      lines: line_entries(reg, w.marks),
-    }
+    native_positions.FunctionLines.{ name: w.name, lines: line_entries(reg, w.marks) }
   }
   files := used_files(linked.debug_files, functions.map(fn(f) { f.lines }))
   bytes := native_positions.encode(root, files, functions)

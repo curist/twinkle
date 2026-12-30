@@ -27,7 +27,7 @@ OPTIONS = {**{name: [*BUILDS[name], *SMALL_STACKS] for name in ('O0', 'O2')}, 'c
 # The arguments of each program, which choose an error.
 CASES = {
     'traps.tw': ['divide', 'rest', 'pick', 'negative', 'large vector', 'put', 'byte', 'error', 'missing key', 'not a number',
-                 'first of two', 'second of two', 'capacity'],
+                 'first of two', 'second of two', 'capacity', 'letters'],
     'callers.tw': ['map', 'sort', 'fold', 'iterator', 'closure', 'generic', 'generic numbers', 'defer', 'in defer', 'tail calls',
                    'last calls', 'other shape', 'loop of calls', 'each other', 'recursion', 'deep', 'deep before'],
     'tasks.tw': ['awaited', 'awaited twice', 'awaited late', 'not awaited', 'caught', 'in the program', 'overflow',
@@ -65,8 +65,10 @@ MISTAKES = [
     ('clang makes one call out of two', 'O2', 'twinkle.h', r'__attribute__\(\(nomerge\)\)', '__attribute__((flatten))', 'traps.tw', 'first of two|second of two'),
     ('clang gives up frames', 'O2', 'twinkle.h', r'(#define TW_KEEPS_FRAME) __attribute__.*', r'\1', 'callers.tw', 'each other'),
     ('a call that was put in place counts as one of its caller', 'O2', 'calls', r' twinkle/[^ ]* @\[( twinkle/.*)$', r'\1', 'callers.tw', 'generic|recursion'),
-    ('each call has the line before it', 'O2', 'table', r'^(\t\.uleb128 .*tw\d+-.*,)(\d+)$',
+    ('each call has the line before it', 'O2', 'table', r'^(\t\.uleb128 \(.*tw\d+-.*\)\*\d\+)([1-6])$',
      lambda m: f'{m[1]}{int(m[2]) - 1}', 'callers.tw', 'defer|closure'),
+    ('no call says that it is in another function than the one before', 'O2', 'table', r'^(\t\.uleb128 \(.*tw\d+-.*\)\*\d\+7,\d+),\d+$',
+     lambda m: f'{m[1]},1', 'callers.tw', 'generic|recursion|closure'),
     ('an error loses its trace on the way out of a task', 'O2', 'twinkle_tasks.c', r'  memcpy\(e->message \+ length, trace->at, size\);',
      '  memset(e->message + length, 0, size);', 'tasks.tw', 'awaited'),
     ('waiting for a task gives the trace of who waits', 'O2', 'twinkle_tasks.c', r'(  struct tw_trace trace = trace_of\(f\);\n)(?=  if \(is_spawned)',

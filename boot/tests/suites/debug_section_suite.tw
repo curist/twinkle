@@ -3,30 +3,25 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use commands.common.{format_compile_error}
+use compiler.codegen.debug_lines
 use compiler.module_compiler
 use lib.debug.section
 use lib.debug.section.{DebugSection, FileEntry, FuncDebug}
 use lib.module.loader
+use lib.source.span
 
 fn sample() DebugSection {
   files: Vector<FileEntry> = [.{ file_id: 0, path: "main.tw" }, .{ file_id: 3, path: "util.tw" }]
   funcs: Vector<FuncDebug> = [
     .{
-      func_idx: 5,
       body_start: 200,
       lines: [
-        .{ offset: 0, span: .{ file_id: 0, start: 0, end: 6 }, start_line: 1, start_col: 1 },
-        .{ offset: 7, span: .{ file_id: 0, start: 7, end: 17 }, start_line: 2, start_col: 1 },
-        .{ offset: 19, span: .{ file_id: 3, start: 19, end: 20 }, start_line: 3, start_col: 1 },
+        .{ offset: 0, file_id: 0, line: 1, column: 1, width: 6 },
+        .{ offset: 7, file_id: 0, line: 2, column: 1, width: 10 },
+        .{ offset: 19, file_id: 3, line: 3, column: 1, width: 1 },
       ],
     },
-    .{
-      func_idx: 6,
-      body_start: 260,
-      lines: [
-        .{ offset: 0, span: .{ file_id: 3, start: 19, end: 20 }, start_line: 3, start_col: 1 },
-      ],
-    },
+    .{ body_start: 260, lines: [.{ offset: 0, file_id: 3, line: 3, column: 1, width: 1 }] },
   ]
   .{ files, funcs }
 }
@@ -45,16 +40,12 @@ pub fn suite() runner.Suite {
 
         try assert.equal(decoded.funcs.len(), 2)
         f0 := decoded.funcs[0]
-        try assert.equal(f0.func_idx, 5)
         try assert.equal(f0.body_start, 200)
         try assert.equal(f0.lines.len(), 3)
 
         // Delta-encoded offsets must round-trip to absolute.
-        try assert.equal(f0.lines[2].offset, 19)
-        try assert.equal(f0.lines[2].span.file_id, 3)
-        try assert.equal(f0.lines[2].span.end, 20)
-        try assert.equal(decoded.funcs[0].lines[1].start_line, 2)
-        try assert.equal(decoded.funcs[0].lines[1].start_col, 1)
+        try assert.is_true(f0.lines == original.funcs[0].lines)
+        try assert.equal(decoded.funcs[1].body_start, 260)
         .Ok
       },
     )
@@ -67,17 +58,17 @@ pub fn suite() runner.Suite {
         try assert.is_none(f.entry_at(-1))
 
         e0 := try f.entry_at(3).ok_or("no entry at 3")
-        try assert.equal(e0.span.start, 0)
+        try assert.equal(e0.line, 1)
 
         e1 := try f.entry_at(7).ok_or("no entry at 7")
-        try assert.equal(e1.span.start, 7)
+        try assert.equal(e1.line, 2)
 
         // Between entries falls back to the preceding one.
         e1b := try f.entry_at(18).ok_or("no entry at 18")
-        try assert.equal(e1b.span.start, 7)
+        try assert.equal(e1b.line, 2)
 
         e2 := try f.entry_at(100).ok_or("no entry at 100")
-        try assert.equal(e2.span.start, 19)
+        try assert.equal(e2.line, 3)
         .Ok
       },
     )
@@ -88,15 +79,43 @@ pub fn suite() runner.Suite {
 
         // PC 207 is in func 5 (body_start 200) at body_rel 7.
         e := try sec.lookup(207).ok_or("no lookup at 207")
-        try assert.equal(e.span.start, 7)
+        try assert.equal(e.line, 2)
 
         // PC 260 is the start of func 6.
         e2 := try sec.lookup(260).ok_or("no lookup at 260")
-        try assert.equal(e2.span.file_id, 3)
+        try assert.equal(e2.file_id, 3)
 
         // Before any function body.
         try assert.is_none(sec.lookup(10))
         .Ok
+      },
+    )
+    .test(
+      "a position has the characters of its line, and is there once",
+      fn() {
+        source := "x := \"äö\"[9]\ny := f(\n  1,\n)\n"
+        reg := debug_lines.sources([.{ file_id: 2, path: "main.tw", source }])
+        index := span.new(2, 5, 14)
+        call := span.new(2, 20, source.len() - 1)
+        lines := debug_lines.line_entries(
+          reg,
+          [
+            .{ offset: 1, span: index },
+            .{ offset: 4, span: index },
+            .{ offset: 6, span: span.new(2, 0, 1) },
+            .{ offset: 6, span: call },
+            .{ offset: 9, span: span.unknown() },
+          ],
+        )
+        try assert.equal(reg.snippet(index), .Some("\"äö\"[9]"))
+        assert.is_true(
+          lines
+            == [
+              .{ offset: 1, file_id: 2, line: 1, column: 6, width: 7 },
+              .{ offset: 6, file_id: 2, line: 2, column: 6, width: 2 },
+              .{ offset: 9, file_id: -1, line: 0, column: 0, width: 0 },
+            ],
+        )
       },
     )
     .test(

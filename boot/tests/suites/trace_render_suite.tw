@@ -38,11 +38,10 @@ fn sample_at(path: String) DebugSection {
   files: Vector<FileEntry> = [.{ file_id: 0, path }]
   funcs: Vector<FuncDebug> = [
     .{
-      func_idx: 6,
       body_start: 100,
       lines: [
-        .{ offset: 0, span: .{ file_id: 0, start: 0, end: 6 }, start_line: 1, start_col: 1 },
-        .{ offset: 8, span: .{ file_id: 0, start: 7, end: 17 }, start_line: 2, start_col: 1 },
+        .{ offset: 0, file_id: 0, line: 1, column: 1, width: 6 },
+        .{ offset: 8, file_id: 0, line: 2, column: 1, width: 10 },
       ],
     },
   ]
@@ -61,18 +60,13 @@ fn sample_mixed() DebugSection {
   files: Vector<FileEntry> = [.{ file_id: 0, path: rel_path }, .{ file_id: 1, path: "@std/io.tw" }]
   funcs: Vector<FuncDebug> = [
     .{
-      func_idx: 6,
       body_start: 100,
       lines: [
-        .{ offset: 0, span: .{ file_id: 0, start: 0, end: 6 }, start_line: 1, start_col: 1 },
-        .{ offset: 8, span: .{ file_id: 0, start: 7, end: 17 }, start_line: 2, start_col: 1 },
+        .{ offset: 0, file_id: 0, line: 1, column: 1, width: 6 },
+        .{ offset: 8, file_id: 0, line: 2, column: 1, width: 10 },
       ],
     },
-    .{
-      func_idx: 7,
-      body_start: 200,
-      lines: [.{ offset: 0, span: .{ file_id: 1, start: 0, end: 5 }, start_line: 19, start_col: 3 }],
-    },
+    .{ body_start: 200, lines: [.{ offset: 0, file_id: 1, line: 19, column: 3, width: 5 }] },
   ]
   .{ files, funcs }
 }

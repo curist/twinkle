@@ -1092,12 +1092,15 @@ does no more work. The other ways that were looked at are in [the plan](../plans
 
 1. The C of a function starts with `#line 1 "twinkle/NAME"`, so clang counts its lines from there, and the text has nothing that depends on other functions.
    Which line comes from where in Twinkle is in one block of data, `tw_positions` in the file `positions.c`, apart from all functions (`boot/lib/debug/native_positions.tw`).
-   A copy of a small function in the file of a caller counts the same lines under the same name.
+   A copy of a small function in the file of a caller counts the same lines under the same name. Only lines that contain a call have an entry, since nobody can ask for others.
 2. Clang writes assembly, with the line of each instruction and all functions that were put into each other on the way there. `twk call-table` puts a label behind each call and
    adds a table of them (`boot/compiler/codegen/c/call_table.tw`, read by `boot/lib/debug/native_calls.tw`). That works on the text, so there is no reader for object files or
    debug data, and nothing that differs between systems but how a section is called. A clang that does not write these calls is refused. A table is named after its file.
 3. The C in `target/renderer` is linked in, made from `boot/native_trace_renderer.tw`. It uses the modules that write the text for Wasm. It is a whole program of its own: the compiler puts
    a prefix in front of its names (`TWINKLE_C_PREFIX`), and `twinkle.h` renames the few that are the same in all programs (`TW_RENDERER`).
+
+Both blocks are small without having to be unpacked: names share their start with the one before, and positions and calls are steps from the one before
+(`boot/lib/debug/steps.tw`), which mostly need one byte. The section `twinkle.debug` of a Wasm module has the same steps.
 
 **When a program fails**, the addresses that the calls on the stack return to are noted by following the frame pointers. An error of a task keeps those of its own stack,
 whoever waits for it. Then the renderer runs on a new stack with fresh memory, so it does not matter whether the program has any left. If it fails too, the message

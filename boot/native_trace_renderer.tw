@@ -3,8 +3,8 @@
 //! It is a program of its own, with its own types and objects, and shares nothing with the one that failed. So
 //! that one needs no part of the library for it, and its memory may be full or in any state.
 
+use lib.debug.bytes.{read_number}
 use lib.debug.native_calls.{CallTable}
-use lib.debug.native_positions.{read_number}
 use lib.debug.native_trace
 use lib.source.report.{default_config}
 

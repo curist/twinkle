@@ -4,16 +4,21 @@
 //! change when code above them moves in a source file. A trace gets to a line of C with the tables that
 //! `native_calls` describes.
 //!
-//! The bytes: a version, the root folder of the project, the files, the number of functions, and for each its key,
-//! its name, the size of its line program and the line program itself. An offset there is a line of the
-//! C function, which starts with 1.
+//! The bytes: a version, the root folder of the project, the files, the number of functions, and the functions in
+//! the order of their names. Each has the length of the start that its name shares with the one before, the
+//! rest of the name, the size of its line program and the line program itself. An offset there is a line of the
+//! C function, which starts with 1. Only lines that call something have a position, since nobody can ask for another.
+//!
+//! The tables of `native_calls` have keys of the names in C, which follow from the names here.
 
+use compiler.codegen.c.names.{c_name}
+use lib.debug.bytes.{push_str, push_uleb, read_str, read_uleb}
 use lib.debug.function_key.{key_of}
 use lib.debug.section
 use lib.debug.section.{FileEntry, LineEntry}
 
-/// `symbol` is the name in C, and `name` the one in Twinkle.
-pub type FunctionLines = .{ symbol: String, name: String, lines: Vector<LineEntry> }
+/// `name` is the one in Twinkle.
+pub type FunctionLines = .{ name: String, lines: Vector<LineEntry> }
 
 pub type Positions = .{
   bytes: Vector<Byte>,
@@ -24,55 +29,66 @@ pub type Positions = .{
   functions: Int,
 }
 
-version := 1
+version := 2
 
 pub fn encode(root: String, files: Vector<FileEntry>, functions: Vector<FunctionLines>) Vector<Byte> {
-  out := section.push_uleb([], version)
-  out = section.push_str(out, root)
+  out := push_uleb([], version)
+  out = push_str(out, root)
   out = section.push_files(out, files)
-  out = section.push_uleb(out, functions.len())
-  for f in functions {
-    key := key_of(f.symbol)
-    for i in 0..8 {
-      out = .append(Byte.from_int(key >> 8 * i & 0xff).unwrap_or('\0'))
-    }
-    out = section.push_str(out, f.name)
+  out = push_uleb(out, functions.len())
+  before := ""
+  for f in functions.sort_by(fn(a, b) { a.name.compare(b.name) }) {
+    shared := same_start(before, f.name)
+    before = f.name
+    out = push_uleb(out, shared)
+    out = push_str(out, f.name.slice(shared, f.name.len()))
     lines := section.push_lines([], f.lines)
-    out = section.push_uleb(out, lines.len()).concat(lines)
+    out = push_uleb(out, lines.len()).concat(lines)
   }
   out
 }
 
-pub fn decode(bytes: Vector<Byte>) Positions? {
-  v := section.read_uleb(bytes, 0)
-  if v.value != version {
-    return .None
-  }
-  root := section.read_str(bytes, v.pos)
-  files := section.read_files(bytes, root.pos)
-  count := section.read_uleb(bytes, files.pos)
-  .Some(.{ bytes, root: root.value, files: files.files, count: count.value, functions: count.pos })
-}
-
-pub fn read_number(bytes: Vector<Byte>, at: Int, size: Int) Int {
+// How many bytes both start with. A name has no other characters than those of ASCII (`compiler.symbol_names`).
+fn same_start(a: String, b: String) Int {
   n := 0
-  for i in 0..size {
-    n = n | bytes[at + i].to_int() << 8 * i
+  for n < a.len() and n < b.len() and a.at(n) == b.at(n) {
+    n = .inc()
   }
   n
 }
 
-/// The name and the lines of the function with this key.
-pub fn function_with(p: Positions, key: Int) (String, Vector<LineEntry>)? {
+pub fn decode(bytes: Vector<Byte>) Positions? {
+  v := read_uleb(bytes, 0)
+  if v.value != version {
+    return .None
+  }
+  root := read_str(bytes, v.pos)
+  files := section.read_files(bytes, root.pos)
+  count := read_uleb(bytes, files.pos)
+  .Some(.{ bytes, root: root.value, files: files.files, count: count.value, functions: count.pos })
+}
+
+pub type Known = .{ key: Int, function: FunctionLines }
+
+/// Those of the functions that one of `keys` stands for.
+pub fn functions_with(p: Positions, keys: Vector<Int>) Vector<Known> {
+  found: Vector<Known> = []
   at := p.functions
+  name := ""
   for _ in 0..p.count {
-    found := read_number(p.bytes, at, 8)
-    name := section.read_str(p.bytes, at + 8)
-    size := section.read_uleb(p.bytes, name.pos)
-    if found == key {
-      return .Some((name.value, section.read_lines(p.bytes, size.pos).lines))
+    if found.len() == keys.len() {
+      break
+    }
+    shared := read_uleb(p.bytes, at)
+    rest := read_str(p.bytes, shared.pos)
+    size := read_uleb(p.bytes, rest.pos)
+    name = "${name.slice(0, shared.value)}${rest.value}"
+    key := key_of(c_name(name))
+    if keys.contains(key) {
+      lines := section.read_lines(p.bytes, size.pos).lines
+      found = .append(.{ key, function: .{ name, lines } })
     }
     at = size.pos + size.value
   }
-  .None
+  found
 }

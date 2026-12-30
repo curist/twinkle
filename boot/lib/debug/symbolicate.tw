@@ -1,11 +1,10 @@
 //! Symbolication: map parsed trap frames to Twinkle source locations.
 //!
 //! Given a decoded `twinkle.debug` section and the Wasm frames parsed from a
-//! trap's stack string, resolve each frame's module-absolute PC to a source
-//! `Span` and a human `file:line:col` location — both read straight off the
-//! section's embedded line/col, no source text required. A best-effort
-//! `FileRegistry` built from files readable on disk is available separately for
-//! rendering a source snippet; symbolication itself never touches disk.
+//! trap's stack string, resolve each frame's module-absolute PC to a
+//! human `file:line:col` location, read straight off the section, no source text
+//! required. `line_of_file` reads a line from disk separately, for a source
+//! snippet; symbolication itself never touches disk.
 //!
 //! V8 PCs and the section's `body_start` values share the module-absolute
 //! coordinate space, so no offset translation is needed — the frame's
@@ -16,36 +15,26 @@
 use @std.fs
 use @std.path
 
-use lib.source.registry
-use lib.source.registry.{FileRegistry}
-use lib.source.span.{Span}
-
 use .section
 use .section.{DebugSection, FileEntry, LineEntry}
 use .stack.{Frame}
 
-/// A frame's resolved source position: file name plus 1-based line/column.
-pub type FrameLoc = .{ file: String, line: Int, column: Int }
+/// A frame's resolved source position: file name plus 1-based line/column, and how many characters
+/// of the line belong to it.
+pub type FrameLoc = .{ file: String, line: Int, column: Int, width: Int }
 
 /// A frame with its mangled function name and its position, as far as they are known.
-pub type ResolvedFrame = .{ name: String?, span: Span?, location: FrameLoc? }
+pub type ResolvedFrame = .{ name: String?, location: FrameLoc? }
 
 /// A frame that is at `entry` of the line program of its function.
 pub fn frame_at(files: Vector<FileEntry>, name: String?, entry: LineEntry?) ResolvedFrame {
-  case entry {
-    .Some(e) => if e.span.is_unknown() {
-      .{ name, span: .None, location: .None }
-    } else {
-      .{
-        name,
-        span: .Some(e.span),
-        location: section
-          .file_path(files, e.span.file_id)
-          .map(fn(file) { FrameLoc.{ file, line: e.start_line, column: e.start_col } }),
-      }
-    },
-    .None => .{ name, span: .None, location: .None },
+  location := case entry {
+    .Some(e) => section
+      .file_path(files, e.file_id)
+      .map(fn(file) { FrameLoc.{ file, line: e.line, column: e.column, width: e.width } }),
+    .None => .None,
   }
+  .{ name, location }
 }
 
 /// Resolve every frame in stack order using only the section's embedded
@@ -64,55 +53,41 @@ pub fn symbolicate(sec: DebugSection, frames: Vector<Frame>) Vector<ResolvedFram
 /// anything that would read outside the root.
 ///
 /// Returns `.None` when `source_root` is empty, `rel` is `@`-logical (an
-/// stdlib/prelude path with no on-disk counterpart under the root), or the
-/// normalized join escapes `source_root` (e.g. `rel` is absolute or starts
-/// with `../`). Otherwise returns the normalized absolute path to read.
+/// stdlib/prelude path with no on-disk counterpart under the root), or it is
+/// absolute or has a `..`. Otherwise returns the absolute path to read.
 pub fn safe_join(source_root: String, rel: String) String? {
   // `path.join` concatenates its two segments (Node's `path.join` semantics)
   // rather than letting an absolute second segment override the first (as
   // e.g. Python's `os.path.join` does), so an absolute `rel` must be refused
-  // up front — otherwise `join("/p", "/abs/x")` produces `"/p/abs/x"`, which
-  // still normalizes under `source_root` and would slip past the prefix
-  // check below.
-  if source_root == "" or rel.starts_with("@") or path.is_absolute(rel) {
+  // too. The paths that the compiler writes have no `..`.
+  if source_root == ""
+    or rel.starts_with("@")
+    or path.is_absolute(rel)
+    or rel.split("/").contains("..") {
     return .None
   }
 
-  joined := path.normalize(path.join(source_root, rel))
-  root := path.normalize(source_root)
-  prefix := if root.ends_with("/") {
-    root
-  } else {
-    "${root}/"
-  }
+  .Some(path.join(source_root, rel))
+}
 
-  if joined == root or joined.starts_with(prefix) {
-    .Some(joined)
+/// Line `number` of the file, if it can be read under `source_root`. Nothing for a path that cannot be joined
+/// safely, for a file that was moved or deleted, and for one that is shorter now.
+pub fn line_of_file(source_root: String, rel: String, number: Int) String? {
+  text := try fs.read_text(try safe_join(source_root, rel)).ok()
+  line := 1
+  start := 0
+  for i in 0..text.len() {
+    if text.at(i) == '\n' {
+      if line == number {
+        return .Some(text.slice(start, i))
+      }
+      line = .inc()
+      start = i + 1
+    }
+  }
+  if line == number {
+    .Some(text.slice(start, text.len()))
   } else {
     .None
   }
-}
-
-/// Build a best-effort `FileRegistry` over those of `files` that are
-/// actually readable on disk under `source_root`, for the renderer's
-/// source-snippet block. Files whose path can't be safely joined under the
-/// root (empty root, `@`-logical path, escaping join) or that fail to read
-/// (moved, deleted, sandboxed) are silently skipped — the renderer falls back
-/// to location-only output for those. The registry stores each file under its
-/// original (relative/logical) `f.path` for display; only the disk read uses
-/// the joined absolute path.
-pub fn build_disk_registry(files: Vector<FileEntry>, source_root: String) FileRegistry {
-  reg := registry.empty()
-
-  for f in files {
-    case safe_join(source_root, f.path) {
-      .Some(abs) => case fs.read_text(abs) {
-        .Ok(src) => reg = .add_file_with_id(f.file_id, f.path, src),
-        .Err(_) => {},
-      },
-      .None => {},
-    }
-  }
-
-  reg
 }

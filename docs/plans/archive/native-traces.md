@@ -75,6 +75,20 @@ a file of its own, `positions.c`. The table of each file stays beside its code. 
 
 It uses the same encoding as the section `twinkle.debug` of a Wasm module, which became smaller on the way.
 
+What is stored, and what is not:
+
+| | |
+| --- | --- |
+| Names | In their order, each without the start that it shares with the one before. A search goes through all of them anyway, once for a trace |
+| Keys of the names | Only in the tables of calls, which must not depend on other files. The renderer calculates them from the names |
+| Lines without a call | Left out. No return address leads there. A line has a call if a name is followed by arguments, which may be a macro without one, but never misses any |
+| Offsets in the source | Left out. Line and column are enough, and the snippet is looked up by its line, also in a file that changed |
+| The end of a position | Its number of characters on the first line, which is what gets underlined |
+| Distance and line | In one number, if the line is the same or one of the next six |
+| Distances between calls | In units of four bytes on arm64 |
+
+Compressing the data (zlib) would save more. But it needs memory when a program fails because it has none.
+
 ## The text
 
 **The renderer in Twinkle is compiled to C and becomes a part of each program with traces**, as the collector is. So both backends run the same code from the frames on.
@@ -96,16 +110,15 @@ Instructions and bytes, which do not depend on what else a machine does. macOS o
 | --- | --- | --- | --- |
 | Benchmarks (`awfy.tw`), instructions | 9.905 G | 9.921 G | +0.2% |
 | The compiler checking itself, instructions | 8.58 G | 8.60 G | +0.2% |
-| `println("hello")`, file | 75 KB | 215 KB | The renderer is about 104 KB of code |
-| Benchmarks, file | 224 KB | 380 KB | |
-| The compiler, file | 8.6 MB | 11.1 MB | 0.5 MB is code with the renderer, 1.0 MB positions, 0.9 MB tables of calls |
+| `println("hello")`, file | 75 KB | 178 KB | The renderer is about 80 KB of code, and its names take 17 KB |
+| The compiler, file | 8.6 MB | 10.1 MB | 0.5 MB is code with the renderer, 0.5 MB positions, 0.5 MB tables of calls |
 
 - Before this, the compiler was 9.7 MB without any traces. 1 MB of that were tables for unwinding, which nobody reads and which are gone now.
 - The code that is added besides the renderer is in cold places: each trap has a call of its own.
 - A first build of the compiler takes more than a quarter more instructions: clang about 17% more, since it writes and reads assembly in between, and `twk call-table` another 10%.
   `twk` takes long to start on V8, so each of its processes gets several files. One process for each file needed three times as much.
 - After a typical commit the share of this work that is done again is the same as without traces: 12% for half of the commits in [the plan for C files](../per-module-compilation.md).
-- The new encoding also made the compiler as Wasm smaller, from 7.1 MB to 5.7.
+- The new encoding also made the compiler as Wasm smaller, from 7.1 MB to 5.4.
 - Storing the position before each call was not measured. It is at least one store for each call, and the other way costs none.
 
 ## What stays different

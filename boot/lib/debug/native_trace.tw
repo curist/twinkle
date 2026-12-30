@@ -1,9 +1,8 @@
 //! The trace of an error in a native program. The text is the one that `trace` writes for Wasm; here are
 //! the frames for it.
 
-use lib.debug.native_calls.{CallTable}
+use lib.debug.native_calls.{CallTable, Place}
 use lib.debug.native_positions
-use lib.debug.native_positions.{Positions}
 use lib.debug.section.{entry_in}
 use lib.debug.symbolicate.{ResolvedFrame, frame_at}
 use lib.debug.trace
@@ -16,19 +15,14 @@ use lib.source.report.{RenderConfig}
 /// one means nothing, or is the same if the function has called nobody yet.
 pub type Failure = .{ message: String, overflow: Int, returns: Vector<Int> }
 
-// A deep recursion returns to the same few addresses over and over.
-type Known = .{ address: Int, frames: Vector<ResolvedFrame> }
+// What an address leads to. A deep recursion returns to the same few addresses over and over.
+type Known = .{ address: Int, places: Vector<Place> }
 
-fn frames_at(p: Positions, tables: Vector<CallTable>, address: Int) Vector<ResolvedFrame> {
+fn places_at(tables: Vector<CallTable>, address: Int) Vector<Place> {
   for t in tables {
     at := t.places(address)
     if at.len() > 0 {
-      return collect place in at {
-        case p.function_with(place.function) {
-          .Some((name, lines)) => frame_at(p.files, .Some(name), entry_in(lines, place.line)),
-          .None => continue,
-        }
-      }
+      return at
     }
   }
   []
@@ -56,22 +50,44 @@ pub fn render(
     .Some(p) => p,
     .None => return trace.render_frames([], [], failure.message, config, ""),
   }
-  returns := if failure.overflow != 0 and frame_was_there(tables, failure) {
-    failure.returns.drop_first()
+  first := if failure.overflow != 0 and frame_was_there(tables, failure) {
+    1
   } else {
-    failure.returns
+    0
   }
 
   known: Vector<Known> = []
+  keys: Vector<Int> = []
+  for address, i in failure.returns {
+    if i < first {
+      continue
+    }
+    if known.any(fn(k) { k.address == address }) {
+      continue
+    }
+    places := places_at(tables, address)
+    known = .append(.{ address, places })
+    for place in places {
+      if !keys.contains(place.function) {
+        keys = .append(place.function)
+      }
+    }
+  }
+
+  // This goes through the names of all functions, so it happens once.
+  functions := p.functions_with(keys)
   frames: Vector<ResolvedFrame> = []
-  for address in returns {
-    case known.find(fn(k) { k.address == address }) {
-      .Some(k) => frames = .concat(k.frames),
-      .None => {
-        found := frames_at(p, tables, address)
-        known = .append(.{ address, frames: found })
-        frames = .concat(found)
-      },
+  for address, i in failure.returns {
+    if i < first {
+      continue
+    }
+    for place in known.find(fn(k) { k.address == address }).map(fn(k) { k.places }).unwrap_or([]) {
+      case functions.find(fn(f) { f.key == place.function }) {
+        .Some(f) => frames = .append(
+          frame_at(p.files, .Some(f.function.name), entry_in(f.function.lines, place.line)),
+        ),
+        .None => {},
+      }
     }
   }
   trace.render_frames(p.files, frames, failure.message, config, p.root)

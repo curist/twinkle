@@ -1,10 +1,10 @@
 //! `twinkle.debug` custom-section format: encode, decode, and PC lookup.
 //!
 //! The section is self-contained modulo source text — a reader needs only the
-//! module bytes to recover file paths, spans, and precomputed line/col. It
+//! module bytes to recover file paths and positions. It
 //! carries a file table (id -> path), a per-function table, and a per-function
-//! line program mapping a byte offset within the function body to the `Span`
-//! (plus its line and column) the instructions at that offset originate from.
+//! line program mapping a byte offset within the function body to the line and
+//! column that the instructions at that offset originate from.
 //! Runtime stack traces decode this to turn a wasm PC into a source
 //! `file:line:col`; reading the actual source snippet is the disk-backed
 //! renderer's job.
@@ -12,22 +12,25 @@
 //! Native programs carry the same file table and line programs in another frame, see
 //! `native_positions`.
 
-use lib.source.span as span
-use lib.source.span.{Span}
+use lib.debug.bytes.{byte_of, push_str, push_uleb, read_str, read_uleb}
+use lib.debug.steps.{push_step, read_step}
 
 // ── Model ───────────────────────────────────────────────────────────
 // One line-program entry: instructions starting at `offset` (bytes from the
-// function body content's first byte) originate at `span`. `start_line`/`start_col`
-// are the precomputed (1-based) position of `span.start`, so the renderer never
-// needs source text to print a location. An unknown span says that there is no
-// position from here on.
-pub type LineEntry = .{ offset: Int, span: Span, start_line: Int, start_col: Int }
+// function body content's first byte) originate at `line` and `column`, which count from
+// 1, with `width` characters from there on that line. A `file_id` of -1 says that there is
+// no position from here on.
+pub type LineEntry = .{ offset: Int, file_id: Int, line: Int, column: Int, width: Int }
+
+pub fn is_known(entry: LineEntry) Bool {
+  entry.file_id >= 0
+}
 
 // Per-function debug record. `body_start` is the function body content's first
 // byte as an absolute module offset, so a V8 PC maps in via `pc - body_start`.
-pub type FuncDebug = .{ func_idx: Int, body_start: Int, lines: Vector<LineEntry> }
+pub type FuncDebug = .{ body_start: Int, lines: Vector<LineEntry> }
 
-// A source file referenced by some span, identified by path only — no source
+// A source file referenced by some entry, identified by path only — no source
 // text. The trace renderer reads the file from disk when it needs a snippet.
 pub type FileEntry = .{ file_id: Int, path: String }
 
@@ -35,122 +38,7 @@ pub type DebugSection = .{ files: Vector<FileEntry>, funcs: Vector<FuncDebug> }
 
 pub section_name: String = "twinkle.debug"
 
-version: Int = 4
-
-// ── Byte writing ────────────────────────────────────────────────────
-fn byte_of(n: Int) Byte {
-  case Byte.from_int(n & 0xff) {
-    .Some(b) => b,
-    .None => error("debug.section: byte out of range"),
-  }
-}
-
-// Unsigned LEB128. Inputs here are always non-negative (ids, offsets, lengths).
-pub fn push_uleb(buf: Vector<Byte>, n: Int) Vector<Byte> {
-  out := buf
-  v := n
-
-  for true {
-    low := v & 0x7f
-    v = v >> 7
-
-    if v == 0 {
-      out = .append(byte_of(low))
-      break
-    }
-
-    out = .append(byte_of(low | 0x80))
-  }
-
-  out
-}
-
-pub fn push_str(buf: Vector<Byte>, s: String) Vector<Byte> {
-  bytes := s.utf8_bytes()
-  out := push_uleb(buf, bytes.len())
-
-  for b in bytes {
-    out = .append(b)
-  }
-
-  out
-}
-
-// ── Byte reading (position threaded, no cursor state) ────────────────
-pub type UlebRead = .{ value: Int, pos: Int }
-
-pub fn read_uleb(bytes: Vector<Byte>, pos: Int) UlebRead {
-  result := 0
-  shift := 0
-  p := pos
-  n := bytes.len()
-
-  for p < n {
-    byte := bytes[p].to_int()
-    p = .inc()
-    result = result | (byte & 0x7f) << shift
-
-    if (byte & 0x80) == 0 {
-      return .{ value: result, pos: p }
-    }
-
-    shift = shift + 7
-  }
-
-  // Ran off the end without a terminating byte: signal failure with a position
-  // past the end, which callers detect as a corrupt/truncated section.
-  .{ value: 0, pos: n + 1 }
-}
-
-pub type StrRead = .{ value: String, pos: Int }
-
-pub fn read_str(bytes: Vector<Byte>, pos: Int) StrRead {
-  lr := read_uleb(bytes, pos)
-  len := lr.value
-  n := bytes.len()
-
-  // Refuse a length header that overruns the buffer rather than reading past the
-  // end (which would trap inside the renderer). Signal failure with pos past end.
-  if lr.pos > n or lr.pos + len > n {
-    return .{ value: "", pos: n + 1 }
-  }
-
-  slice: Vector<Byte> = []
-  i := 0
-
-  for i < len {
-    slice = .append(bytes[lr.pos + i])
-    i = .inc()
-  }
-
-  // Invalid UTF-8 in a corrupt section degrades to failure instead of trapping.
-  case String.from_utf8(slice) {
-    .Some(str) => .{ value: str, pos: lr.pos + len },
-    .None => .{ value: "", pos: n + 1 },
-  }
-}
-
-// A number that can be negative, with the sign in the lowest bit.
-fn push_signed(buf: Vector<Byte>, n: Int) Vector<Byte> {
-  push_uleb(
-    buf,
-    if n < 0 {
-      -2 * n - 1
-    } else {
-      2 * n
-    },
-  )
-}
-
-fn read_signed(bytes: Vector<Byte>, pos: Int) UlebRead {
-  r := read_uleb(bytes, pos)
-  if (r.value & 1) == 1 {
-    r.value = -((r.value + 1) / 2)
-  } else {
-    r.value = r.value / 2
-  }
-  r
-}
+version: Int = 5
 
 // ── File table and line program ─────────────────────────────────────
 pub fn push_files(buf: Vector<Byte>, files: Vector<FileEntry>) Vector<Byte> {
@@ -183,36 +71,32 @@ pub fn read_files(bytes: Vector<Byte>, start: Int) FilesRead {
   .{ files, pos }
 }
 
-/// The entries of a line program, which are sorted by offset. Each is written as the difference
-/// from the one before, since neighbours mostly come from neighbouring lines of one file.
+/// The entries of a line program, which are sorted by offset. Each has the step from the one before, since
+/// neighbours mostly come from neighbouring lines of one file, and then its column and its width.
 pub fn push_lines(buf: Vector<Byte>, lines: Vector<LineEntry>) Vector<Byte> {
   out := push_uleb(buf, lines.len())
   offset := 0
   file := -1
-  start := 0
   line := 0
 
   for entry in lines {
-    changed := if entry.span.file_id != file {
-      1
+    changed: Int? = if entry.file_id != file {
+      .Some(entry.file_id + 1)
     } else {
-      0
+      .None
     }
-    out = push_uleb(out, 2 * (entry.offset - offset) + changed)
+    file = entry.file_id
+    next := if file < 0 {
+      line
+    } else {
+      entry.line
+    }
+    out = push_step(out, .{ distance: entry.offset - offset, lines: next - line, changed })
     offset = entry.offset
-
-    if changed == 1 {
-      file = entry.span.file_id
-      out = push_uleb(out, file + 1)
-    }
+    line = next
 
     if file >= 0 {
-      out = push_signed(out, entry.span.start - start)
-      out = push_uleb(out, entry.span.end - entry.span.start)
-      out = push_signed(out, entry.start_line - line)
-      out = push_uleb(out, entry.start_col)
-      start = entry.span.start
-      line = entry.start_line
+      out = push_uleb(push_uleb(out, entry.column), entry.width)
     }
   }
 
@@ -227,40 +111,27 @@ pub fn read_lines(bytes: Vector<Byte>, at: Int) LinesRead {
   lines: Vector<LineEntry> = []
   offset := 0
   file := -1
-  start := 0
   line := 0
 
   for lines.len() < count.value and pos <= bytes.len() {
-    head := read_uleb(bytes, pos)
-    pos = head.pos
-    offset = offset + head.value / 2
-
-    if (head.value & 1) == 1 {
-      id := read_uleb(bytes, pos)
-      pos = id.pos
-      file = id.value - 1
+    read := read_step(bytes, pos)
+    pos = read.pos
+    offset = offset + read.step.distance
+    line = line + read.step.lines
+    file = case read.step.changed {
+      .Some(id) => id - 1,
+      .None => file,
     }
 
     if file < 0 {
-      lines = .append(.{ offset, span: span.unknown(), start_line: 0, start_col: 0 })
+      lines = .append(.{ offset, file_id: -1, line: 0, column: 0, width: 0 })
       continue
     }
 
-    s := read_signed(bytes, pos)
-    len := read_uleb(bytes, s.pos)
-    l := read_signed(bytes, len.pos)
-    col := read_uleb(bytes, l.pos)
-    pos = col.pos
-    start = start + s.value
-    line = line + l.value
-    lines = .append(
-      .{
-        offset,
-        span: span.new(file, start, start + len.value),
-        start_line: line,
-        start_col: col.value,
-      },
-    )
+    column := read_uleb(bytes, pos)
+    width := read_uleb(bytes, column.pos)
+    pos = width.pos
+    lines = .append(.{ offset, file_id: file, line, column: column.value, width: width.value })
   }
 
   .{ lines, pos }
@@ -271,9 +142,12 @@ pub fn encode(section: DebugSection) Vector<Byte> {
   out := push_files([byte_of(version)], section.files)
   out = push_uleb(out, section.funcs.len())
 
+  // They are in the order of their bodies.
+  before := 0
+
   for fn_dbg in section.funcs {
-    out = push_uleb(out, fn_dbg.func_idx)
-    out = push_uleb(out, fn_dbg.body_start)
+    out = push_uleb(out, fn_dbg.body_start - before)
+    before = fn_dbg.body_start
     out = push_lines(out, fn_dbg.lines)
   }
 
@@ -293,13 +167,14 @@ pub fn decode(bytes: Vector<Byte>) DebugSection? {
   count := read_uleb(bytes, files.pos)
   pos := count.pos
   funcs: Vector<FuncDebug> = []
+  body_start := 0
 
   for funcs.len() < count.value and pos <= n {
-    idx := read_uleb(bytes, pos)
-    body := read_uleb(bytes, idx.pos)
+    body := read_uleb(bytes, pos)
+    body_start = body_start + body.value
     lines := read_lines(bytes, body.pos)
     pos = lines.pos
-    funcs = .append(.{ func_idx: idx.value, body_start: body.value, lines: lines.lines })
+    funcs = .append(.{ body_start, lines: lines.lines })
   }
 
   if pos > n {

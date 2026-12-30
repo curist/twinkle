@@ -106,6 +106,29 @@ pub fn line_col(reg: FileRegistry, s: Span) LineCol? {
   .Some(.{ line, column })
 }
 
+/// How many characters of the span are on the line where it starts, at least one.
+pub fn width(reg: FileRegistry, s: Span) Int? {
+  if s.start < 0 {
+    return .None
+  }
+
+  f := try reg.get_file(s.file_id)
+  next := find_line_index(f.line_starts, s.start) + 1
+  end := if next < f.line_starts.len() and f.line_starts[next] <= s.end {
+    f.line_starts[next] - 1
+  } else {
+    s.end
+  }
+  count := f.source.slice(s.start, end).char_len()
+  .Some(
+    if count == 0 {
+      1
+    } else {
+      count
+    },
+  )
+}
+
 pub fn file_name(reg: FileRegistry, file_id: Int) String? {
   f := try reg.get_file(file_id)
   .Some(f.name)

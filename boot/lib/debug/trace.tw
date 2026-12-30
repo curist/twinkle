@@ -21,13 +21,13 @@
 //! inventing a location.
 
 use lib.source.render
-use lib.source.report.{RenderConfig, Report, SpanLabel}
+use lib.source.report.{RenderConfig}
 
 use .demangle.{demangle_frame_name}
 use .section.{DebugSection, FileEntry}
 use .stack.{Frame}
 use .symbolicate
-use .symbolicate.{ResolvedFrame}
+use .symbolicate.{FrameLoc, ResolvedFrame}
 
 /// A frame counts as a user frame when it resolved to a source location whose
 /// file is a real project-relative path — i.e. not an `@`-logical stdlib,
@@ -51,17 +51,6 @@ fn user_frames(resolved: Vector<ResolvedFrame>) Vector<ResolvedFrame> {
   }
 
   out
-}
-
-fn primary_label(resolved: Vector<ResolvedFrame>) SpanLabel? {
-  for rf in resolved {
-    case rf.span {
-      .Some(sp) => return .Some(.{ span: sp, label: .None, is_primary: true }),
-      .None => {},
-    }
-  }
-
-  .None
 }
 
 /// The headline-only degradation shared by the trap renderers: `head` plus the
@@ -134,36 +123,31 @@ pub fn render_frames(
   } else {
     resolved
   }
-  primary := primary_label(chosen)
-
-  labels := case primary {
-    .Some(l) => [l],
+  head := render.headline(config, .Error, message)
+  source := case chosen.find(fn(rf) { rf.location.is_some() }).and_then(fn(rf) { rf.location }) {
+    .Some(at) => source_lines(at, config, source_root),
     .None => [],
   }
-
-  // Only the file of the snippet is read.
-  shown := files.filter(fn(f) {
-    labels.any(fn(l) { l.span.file_id == f.file_id })
-  })
-  reg := symbolicate.build_disk_registry(shown, source_root)
-  report: Report = .{ severity: .Error, title: message, labels, help_lines: [] }
-  head := render.render(report, reg, config)
   bt := backtrace_lines(chosen)
   if bt.len() > most_frames {
     bt = .slice(0, most_frames).append("  ... and more calls")
   }
 
-  snippet_ok := case primary {
-    .Some(l) => case reg.line_col(l.span) {
-      .Some(_) => true,
-      .None => false,
-    },
-    .None => false,
-  }
-
   cond {
     bt.len() == 0 => no_trace_note(head),
-    snippet_ok => "${head}\n\n${bt.join("\n")}",
+    source.len() > 0 => "${head}\n${source.join("\n")}\n\n${bt.join("\n")}",
     _ => "${head}\n\n${bt.join("\n")}\n\n  source unavailable",
+  }
+}
+
+// Empty if the file cannot be read, or does not have this line any more.
+fn source_lines(at: FrameLoc, config: RenderConfig, source_root: String) Vector<String> {
+  case symbolicate.line_of_file(source_root, at.file, at.line) {
+    .Some(text) => render.excerpt(
+      config,
+      at.file,
+      .{ text, line: at.line, column: at.column, width: at.width },
+    ),
+    .None => [],
   }
 }

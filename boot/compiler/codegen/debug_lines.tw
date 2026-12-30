@@ -20,13 +20,34 @@ pub fn sources(files: Vector<DebugFile>) FileRegistry {
   reg
 }
 
-/// Adds line and column, so that nobody needs the text of a file to name a place in it.
+/// The positions, so that nobody needs the text of a file to name a place in it. An entry that says the same as the one
+/// before is left out.
 pub fn line_entries(reg: FileRegistry, lines: Vector<RawLine>) Vector<LineEntry> {
-  collect l in lines {
-    at := reg
-      .line_col(span.new(l.span.file_id, l.span.start, l.span.start))
-      .unwrap_or(.{ line: 0, column: 0 })
-    .{ offset: l.offset, span: l.span, start_line: at.line, start_col: at.column }
+  entries: Vector<LineEntry> = []
+  last := RawLine.{ offset: 0, span: span.unknown() }
+  for l in lines {
+    if l.span == last.span and entries.len() > 0 {
+      continue
+    }
+    last = l
+    if entries.len() > 0 and entries[entries.len() - 1].offset == l.offset {
+      entries = .drop_last()
+    }
+    entries = .append(entry(reg, l))
+  }
+  entries
+}
+
+fn entry(reg: FileRegistry, l: RawLine) LineEntry {
+  case reg.line_col(l.span) {
+    .Some(at) => .{
+      offset: l.offset,
+      file_id: l.span.file_id,
+      line: at.line,
+      column: at.column,
+      width: reg.width(l.span).unwrap_or(1),
+    },
+    .None => .{ offset: l.offset, file_id: -1, line: 0, column: 0, width: 0 },
   }
 }
 
@@ -36,7 +57,7 @@ pub fn used_files(files: Vector<DebugFile>, programs: Vector<Vector<LineEntry>>)
   used: Dict<Int, Bool> = Dict.new()
   for lines in programs {
     for l in lines {
-      used[l.span.file_id] = true
+      used[l.file_id] = true
     }
   }
   collect f in files {

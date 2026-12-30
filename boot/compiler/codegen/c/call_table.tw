@@ -15,12 +15,13 @@
 //! No instruction changes, and nothing here depends on where a function is in a source file.
 
 use lib.debug.function_key.{key_of}
+use lib.debug.steps.{code_of, distance_scale, numbers_after}
 
 /// Stands for all that decides what this module makes of a text: a hash of its code, which `call_table_suite` compares
 /// and prints when it is another. A file goes through here only once as long as this stays the same, see
 /// `tools/native/build.sh`. The version of `twk` would be too much, since each build of it would do
 /// all files again.
-pub version: String = "54c4fda2"
+pub version: String = "6bcfc8c1"
 
 /// The table of the C file `name`.
 pub fn table_name(name: String) String {
@@ -45,12 +46,16 @@ type Function = .{
   // The index in `inlined`, from 1, by the text of the list entry.
   known: Dict<String, Int>,
   calls: Vector<String>,
-  // Where the last call returns to.
+  // Where the last call returns to, the inlined call that it is in, and its line.
   last: String,
+  last_inlined: Int,
+  last_line: Int,
 }
 
 type Table = .{
   dialect: Dialect,
+  // All distances between instructions are a multiple of this.
+  unit: Int,
   out: Vector<String>,
   functions: Vector<String>,
   records: Vector<String>,
@@ -136,8 +141,24 @@ fn add_call(t: Table, f: Function, comment: String) (Table, Function) {
     line = p.line
   }
   (with_label, label) := t.new_label()
-  f.calls = .append("${label}-${f.last},${call},${line}")
+  lines := line - f.last_line
+  changed: Int? = if call == f.last_inlined {
+    .None
+  } else {
+    .Some(call)
+  }
+  distance := "(${label}-${f.last})*${distance_scale / t.unit}+${code_of(lines, changed)}"
+  f.calls = .append(
+    numbers_after(lines, changed).fold(
+      distance,
+      fn(e, n) {
+        "${e},${n}"
+      },
+    ),
+  )
   f.last = label
+  f.last_inlined = call
+  f.last_line = line
   (with_label.write("${label}:"), f)
 }
 
@@ -150,16 +171,14 @@ fn list(entries: Vector<String>) Vector<String> {
 }
 
 fn end_function(t: Table, f: Function, end: String) Table {
-  (with_label, record) := t.new_label()
-  t = with_label
   frame := case f.frame {
     .Some(label) => "${label}-${f.symbol}",
     .None => "0",
   }
-  t.functions = .append(record).append(f.symbol)
-  t.records = .append("${record}:").append("\t.uleb128 ${end}-${f.symbol},${frame}").concat(
-    list(f.inlined),
-  ).concat(list(f.calls))
+  t.functions = .append(f.symbol)
+  t.records = .append("\t.uleb128 ${end}-${f.symbol},${frame}").concat(list(f.inlined)).concat(
+    list(f.calls),
+  )
   t
 }
 
@@ -188,6 +207,12 @@ pub fn add_call_table(assembly: String, table: String, for_debugger: Bool) Strin
       mach_o
     } else {
       elf
+    },
+    // Each instruction of arm64 has four bytes.
+    unit: if assembly.contains("\tx29, ") {
+      4
+    } else {
+      1
     },
     out: [],
     functions: [],
@@ -224,7 +249,16 @@ pub fn add_call_table(assembly: String, table: String, for_debugger: Bool) Strin
       t = .write(line)
       if line.starts_with(start) {
         reading = .Some(
-          .{ symbol, frame: .None, inlined: [], known: Dict.new(), calls: [], last: symbol },
+          .{
+            symbol,
+            frame: .None,
+            inlined: [],
+            known: Dict.new(),
+            calls: [],
+            last: symbol,
+            last_inlined: 1,
+            last_line: 0,
+          },
         )
       } else if line.starts_with(end) {
         case reading {
@@ -270,13 +304,14 @@ pub fn add_call_table(assembly: String, table: String, for_debugger: Bool) Strin
 
 fn table_lines(t: Table, name: String) Vector<String> {
   base := "${t.dialect.local}tw_calls"
-  heads := collect i in 0..t.functions.len() / 2 {
-    "\t.long ${t.functions[2 * i + 1]}-${base},${t.functions[2 * i]}-${base}"
+  heads := collect symbol in t.functions {
+    "\t.long ${symbol}-${base}"
   }
   names := t.names
     .keys()
     .map(fn(symbol) {
-      "\t.quad ${key_of(symbol)}"
+      key := key_of(symbol)
+      "\t.long ${key & 0xffffffff}\n\t.short ${key >> 32}"
     })
   [
     t.dialect.constants,
@@ -285,7 +320,7 @@ fn table_lines(t: Table, name: String) Vector<String> {
     "\t.p2align 2",
     "${name}:",
     "${base}:",
-    "\t.long ${base}_end-${base},${heads.len()},${base}_names-${base}",
+    "\t.long ${base}_end-${base},${heads.len()},${base}_names-${base},${t.unit}",
   ]
     .concat(heads)
     .concat(t.records)

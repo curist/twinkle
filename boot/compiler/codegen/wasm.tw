@@ -1783,7 +1783,7 @@ fn emit_wasm_parts(
   if !strip_debug and module_debug.len() > 0 {
     reg := sources(debug_files)
     enriched: Vector<section.FuncDebug> = collect rf in module_debug {
-      .{ func_idx: rf.func_idx, body_start: rf.body_start, lines: line_entries(reg, rf.lines) }
+      .{ body_start: rf.body_start, lines: line_entries(reg, rf.lines) }
     }
     files := used_files(debug_files, enriched.map(fn(f) { f.lines }))
     dbg_bytes := section.encode(.{ files, funcs: enriched })
