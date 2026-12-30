@@ -16,12 +16,11 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+sys.path.insert(1, f'{ROOT}/tools/native')
 import models
 import outside
 import regexps
 from values import HELPERS, TRAP, Int, Trap, int_data, same, wrap
-
-sys.path.insert(1, f'{ROOT}/tools/native')
 from check import LIMIT, limited, not_killed
 
 regexps.rules(models.F)
