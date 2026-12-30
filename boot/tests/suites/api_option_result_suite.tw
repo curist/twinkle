@@ -351,7 +351,7 @@ pub fn suite() runner.Suite {
         counter := Cell.new(0)
         opt: Int? = .Some(7)
         result := opt.ok_or_else(fn() String {
-          counter.set(counter.get() + 1)
+          counter.update(fn(old) { old + 1 })
           "fail"
         })
         try assert.is_ok(result)
@@ -370,7 +370,7 @@ pub fn suite() runner.Suite {
         counter := Cell.new(0)
         opt: Int? = .None
         result := opt.ok_or_else(fn() String {
-          counter.set(counter.get() + 1)
+          counter.update(fn(old) { old + 1 })
           "computed error"
         })
         try assert.is_err(result)
@@ -699,7 +699,7 @@ pub fn suite() runner.Suite {
         none: Int? = .None
         try assert.equal(
           some.unwrap_or_else(fn() {
-            called.set(called.get() + 1)
+            called.update(fn(old) { old + 1 })
             10
           }),
           3,
@@ -707,7 +707,7 @@ pub fn suite() runner.Suite {
         try assert.equal(called.get(), 0)
         try assert.equal(
           none.unwrap_or_else(fn() {
-            called.set(called.get() + 1)
+            called.update(fn(old) { old + 1 })
             10
           }),
           10,
@@ -752,7 +752,7 @@ pub fn suite() runner.Suite {
         try assert.equal(
           some
             .or_else(fn() {
-              called.set(called.get() + 1)
+              called.update(fn(old) { old + 1 })
               .Some(3)
             })
             .unwrap_or(0),
@@ -762,7 +762,7 @@ pub fn suite() runner.Suite {
         try assert.equal(
           none
             .or_else(fn() {
-              called.set(called.get() + 1)
+              called.update(fn(old) { old + 1 })
               .Some(3)
             })
             .unwrap_or(0),
@@ -809,7 +809,7 @@ pub fn suite() runner.Suite {
         called := Cell.new(0)
         try assert.equal(
           ok.unwrap_or_else(fn(e: String) {
-            called.set(called.get() + 1)
+            called.update(fn(old) { old + 1 })
             e.len()
           }),
           4,
@@ -817,7 +817,7 @@ pub fn suite() runner.Suite {
         try assert.equal(called.get(), 0)
         try assert.equal(
           err.unwrap_or_else(fn(e: String) {
-            called.set(called.get() + 1)
+            called.update(fn(old) { old + 1 })
             e.len()
           }),
           4,

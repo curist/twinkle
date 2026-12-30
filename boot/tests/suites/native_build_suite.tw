@@ -128,7 +128,7 @@ fn own_c(name: String, file: String, text: String, made: Cell<Int>) OwnC {
     name,
     compiler: "1",
     files: fn() {
-      made.set(made.get() + 1)
+      made.update(fn(old) { old + 1 })
       [Written.{ name: file, text }]
     },
   }

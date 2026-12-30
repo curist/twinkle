@@ -506,7 +506,7 @@ for step, n in steps {
   for uri in open_files {
     got := kept.shown[uri].unwrap_or("[]")
     wanted := new.shown[uri].unwrap_or("[]")
-    compared.set(compared.get() + 1)
+    compared.update(fn(old) { old + 1 })
 
     if got != wanted {
       report(uri, "diagnostics", got, wanted)
@@ -515,7 +515,7 @@ for step, n in steps {
 
     // Without a result of the check the kept server answers from the last one that it has.
     if new.server.query_cache.latest_typed(module_path(root, uri)).is_none() {
-      skipped.set(skipped.get() + 1)
+      skipped.update(fn(old) { old + 1 })
       last := case last_checks[module_path(root, uri)] {
         .Some(found) => found,
         .None => continue,
@@ -530,7 +530,7 @@ for step, n in steps {
         token := names[next_random(random, names.len())]
         answer := kept.compare_with_last(last, root, uri, token)
         kept = answer.client
-        remembered.set(remembered.get() + 1)
+        remembered.update(fn(old) { old + 1 })
 
         case answer.problem {
           .Some((got, wanted)) => {
@@ -575,7 +575,7 @@ for step, n in steps {
       b := new.ask(method, uri, place.line, place.character)
       kept = a.client
       new = b.client
-      compared.set(compared.get() + 1)
+      compared.update(fn(old) { old + 1 })
 
       if a.text != b.text {
         report(

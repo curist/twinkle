@@ -226,7 +226,7 @@ fn fresh_for(h: Holder, gid: GlobalId) LocalId? {
     return .None
   }
 
-  h.room.set(h.room.get() - 1)
+  h.room.update(fn(old) { old - 1 })
   h.global_types[gid.id].map(fn(ty) { h.fresh(ty) })
 }
 

@@ -1,0 +1,132 @@
+//! The lint rule `lost-update`.
+
+use @std.testing.assert
+use @std.testing as runner
+
+use commands.lint
+use compiler.lint.{LintFinding}
+use compiler.query.analyze
+use compiler.query.cache
+use lib.source.identity
+use lib.source.overlay
+use lib.source.report.{apply_edits}
+use tests.helpers.programs
+
+declarations :=
+  \\type P = .{ count: Cell<Int>, name: String }
+  \\fn next(n: Int) Int { n + 1 }
+  \\fn run(f: fn() Void) { f() }
+  \\fn made<A>(f: fn() A) A { f() }
+  \\c := Cell.new(1)
+  \\d := Cell.new(1)
+  \\text := Cell.new("")
+  \\later: Cell<fn() Int> = Cell.new(fn() { 1 })
+  \\p := P.{ count: c, name: "" }
+  \\
+
+no_fix := "no fix"
+
+/// For each finding in `line`, how the line reads after the fix. This has to be free of errors and findings.
+fn reported(line: String) Vector<String>!String {
+  lines := collect f in try findings(line) {
+    if f.edits.is_empty() {
+      no_fix
+    } else {
+      source := apply_edits("${declarations}${line}\n", f.edits)
+      fixed := source.slice(declarations.len(), source.len()).trim()
+      try assert.equal((try findings(fixed)).len(), 0)
+      fixed
+    }
+  }
+  .Ok(lines)
+}
+
+fn findings(line: String) Vector<LintFinding>!String {
+  id := identity.from_path("/tmp/lost_updates/main.tw")
+  source := "${declarations}${line}\n"
+  documents := overlay.from_documents([.{ identity: id, text: source, version: .Some(1) }])
+  state := analyze.new_state(programs.base_env, cache.empty(), documents, "/tmp/lost_updates")
+  state.lint_mode = true
+  result := analyze.analyze_module(id, programs.base_env, state)
+  errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.kind.message() })
+
+  if errors.len() > 0 {
+    return .Err("${line}: ${errors}")
+  }
+
+  .Ok(
+    collect l in result.lints {
+      if l.finding.rule == "lost-update" {
+        l.finding
+      } else {
+        continue
+      }
+    },
+  )
+}
+
+fn fixes(line: String, fixed: String) Void!String {
+  assert.equal(try reported(line), [fixed])
+}
+
+fn only_reports(line: String) Void!String {
+  assert.equal(try reported(line), [no_fix])
+}
+
+fn test_fixed() Void!String {
+  try fixes("c.set(c.get() + 1)", "c.update(fn(old) { old + 1 })")
+  try fixes("p.count.set(p.count.get() * d.get())", "p.count.update(fn(old) { old * d.get() })")
+  try fixes("c.set(c.get() * c.get())", "c.update(fn(old) { old * old })")
+  try fixes(
+    "text.set(text.get().concat(\"a\").concat(p.name))",
+    "text.update(fn(old) { old.concat(\"a\").concat(p.name) })",
+  )
+  try fixes("text.set(\"\${text.get()}old\")", "text.update(fn(current) { \"\${current}old\" })")
+
+  // Where a value may stand that nobody uses.
+  try fixes("fn f() Void { c.set(c.get() + 1) }", "fn f() Void { c.update(fn(old) { old + 1 }) }")
+  try fixes("run(fn() { c.set(c.get() + 1) })", "run(fn() { c.update(fn(old) { old + 1 }) })")
+  fixes(
+    "if d.get() > 0 { c.set(c.get() + 1) } else { {} }",
+    "if d.get() > 0 { c.update(fn(old) { old + 1 }) } else { {} }",
+  )
+}
+
+fn test_only_reported() Void!String {
+  // The function can change the cell itself, or do something that must not happen twice.
+  try only_reports("c.set(next(c.get()))")
+  try only_reports("c.set(if c.get() > 3 { 0 } else { 1 })")
+
+  // `update` gives another type.
+  try only_reports("fn f() { c.set(c.get() + 1) }")
+  try only_reports("made(fn() { c.set(c.get() + 1) })")
+
+  // `try` would leave the function of `update`.
+  try only_reports("fn g(n: Int?) Int? {\n  c.set(c.get() + try n)\n  n\n}")
+
+  // The comment would be lost.
+  only_reports("c.set( // one more\n  c.get() + 1)")
+}
+
+fn test_not_reported() Void!String {
+  lines := [
+    "c.set(d.get() + 1)",
+    "c.set(1)",
+    "c.update(fn(old) { old + 1 })",
+    "println(c.get() + 1)",
+    // This reads the cell later.
+    "later.set(fn() { later.get()() })",
+  ]
+  for line in lines {
+    try assert.equal(try reported(line), [])
+  }
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("lost updates")
+    .test("fixed by `update`", test_fixed)
+    .test("reported without a fix", test_only_reported)
+    .test("not reported", test_not_reported)
+}

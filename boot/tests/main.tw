@@ -113,6 +113,7 @@ use .suites.logical_chain_suite
 use .suites.long_programs_suite
 use .suites.loop_exit_suite
 use .suites.loop_optimizations_suite
+use .suites.lost_updates_suite
 use .suites.lsp_completion_suite
 use .suites.lsp_definition_suite
 use .suites.lsp_diagnostics_suite
@@ -409,6 +410,7 @@ suites := [
   lint_command_suite.suite(),
   lint_fix_suite.suite(),
   lint_pass_suite.suite(),
+  lost_updates_suite.suite(),
   rewrite_suite.suite(),
   query_diagnostics_suite.suite(),
   host_vectors_suite.suite(),

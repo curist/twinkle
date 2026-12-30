@@ -185,14 +185,14 @@ fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) Gat
   findings: Vector<Finding> = []
   diagnostics: Vector<analyze.AnalysisDiag> = []
   warnings: Vector<analyze.AnalysisDiag> = []
-  meter := Cell.new(progress.make_count("Linting"))
+  meter := progress.make_count("Linting")
   module_count := Cell.new(0)
   sink := fn(ev: query_progress.AnalysisProgress) {
     case ev.stage {
       .Loading => {
         n := module_count.get() + 1
         module_count.set(n)
-        meter.set(meter.get().update_count(n, ev.module))
+        _ := meter.update_count(n, ev.module)
       },
       _ => {},
     }
@@ -223,7 +223,7 @@ fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) Gat
     }
   }
 
-  meter.get().finish()
+  meter.finish()
   .{ result: .{ findings, diagnostics, warnings }, store }
 }
 
@@ -536,6 +536,7 @@ pub type FixFlags = .{
   prefer_cond: Bool,
   prefer_inc_dec: Bool,
   redundant_rebinding: Bool,
+  lost_update: Bool,
 }
 
 /// A `FixFlags` with every fix disabled — the base for `--fix-<rule>` selection
@@ -554,6 +555,7 @@ pub fn no_fixes() FixFlags {
     prefer_cond: false,
     prefer_inc_dec: false,
     redundant_rebinding: false,
+    lost_update: false,
   }
 }
 
@@ -572,6 +574,7 @@ fn wants(flags: FixFlags, rule: String) Bool {
     "prefer-cond" => flags.prefer_cond,
     "prefer-inc-dec" => flags.prefer_inc_dec,
     "redundant-rebinding" => flags.redundant_rebinding,
+    "lost-update" => flags.lost_update,
     _ => false,
   }
 }
@@ -593,6 +596,7 @@ fn fix_flags_from_args(parsed: ParseResult) FixFlags {
     prefer_cond: fix_all or parsed.has_flag("fix-prefer-cond"),
     prefer_inc_dec: fix_all or parsed.has_flag("fix-prefer-inc-dec"),
     redundant_rebinding: fix_all or parsed.has_flag("fix-redundant-rebinding"),
+    lost_update: fix_all or parsed.has_flag("fix-lost-update"),
   }
 }
 
@@ -610,6 +614,7 @@ fn any(flags: FixFlags) Bool {
     or flags.prefer_cond
     or flags.prefer_inc_dec
     or flags.redundant_rebinding
+    or flags.lost_update
 }
 
 /// Edits for the selected rules, grouped by file path (skips report-only and

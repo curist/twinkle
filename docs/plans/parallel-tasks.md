@@ -60,7 +60,7 @@ Not done, each only if a real program needs it:
 - `tools/native/forms_check.py` runs the functions of the runtime from several threads with the thread sanitizer: room behind strings and vectors, new keys, cells, literals, module variables, buffers.
 - `tools/shared_by_tasks_mistakes.py` puts mistakes into the compiler, and `shared_by_tasks_suite.tw` has to notice them.
 - `tools/native/lsp_check.py` types quickly at the language server, whose turns end anywhere. One task owns the state of `boot/commands/lsp.tw`.
-- The lint rule for `c.set(… c.get() …)` comes next.
+- The lint rule is `lost-update`.
 - Programs without tasks have the same C as before, and Wasm programs are the same.
 
 ## Step 6: collector

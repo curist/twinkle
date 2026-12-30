@@ -538,7 +538,9 @@ pub fn suite() runner.Suite {
           },
           .Some(
             fn(ev) {
-              events.set(events.get().append("${stage_tag(ev.stage)}:${ev.module}"))
+              events.update(fn(old) {
+                old.append("${stage_tag(ev.stage)}:${ev.module}")
+              })
             },
           ),
           fn() { false },

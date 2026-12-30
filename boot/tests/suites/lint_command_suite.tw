@@ -465,6 +465,7 @@ pub fn suite() runner.Suite {
           "redundant-print-stringify",
           "prefer-case-dispatch",
           "prefer-inc-dec",
+          "lost-update",
         ]
 
         for id in ids {

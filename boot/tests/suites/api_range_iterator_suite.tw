@@ -538,7 +538,7 @@ pub fn suite() runner.Suite {
           },
         )
         mapped := base.map(fn(x) {
-          seen.set(seen.get() + 1)
+          seen.update(fn(old) { old + 1 })
           x * 10
         })
         try assert.equal(seen.get(), 0)
@@ -607,7 +607,7 @@ pub fn suite() runner.Suite {
         )
         out := base
           .map(fn(x) {
-            seen.set(seen.get() + 1)
+            seen.update(fn(old) { old + 1 })
             x
           })
           .take(3)
