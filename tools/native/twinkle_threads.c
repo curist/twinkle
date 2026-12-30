@@ -1,6 +1,8 @@
 // See twinkle_threads.h.
 #include "twinkle_threads.h"
 
+#include <unistd.h>
+
 struct tw_thread *tw_threads, *tw_stopper;
 pthread_mutex_t tw_heap_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -22,9 +24,10 @@ static bool somebody_runs(void) {
 
 #ifdef TW_CHECK_STOPS
 static _Noreturn void wrong(const char *what) {
-  char text[160];
-  snprintf(text, sizeof text, "internal: %s", what);
-  tw_die(text);
+  // Without a trace, for which the program would need locks and stacks while others still run.
+  fprintf(stderr, "error: internal: %s\n", what);
+  fflush(stderr);
+  _exit(70);
 }
 static void check_waits(void) {
   if (!tw_stopper && others_go_on.untold) wrong("a thread stands still, and nobody told it that the others go on");
@@ -37,6 +40,12 @@ static void check_others_stand(void) {
 }
 void tw_check_asked(void) {
   if (tw_stopper && !(TW_STATE->asked & TW_STAND_STILL)) wrong("a thread goes on, because nobody asked it to stand still");
+}
+int tw_threads_that_wait(void) {
+  pthread_mutex_lock(&tw_heap_lock);
+  int count = others_go_on.untold;
+  pthread_mutex_unlock(&tw_heap_lock);
+  return count;
 }
 void tw_check_outside(void) {
   if (ME->doing != TW_IS_OUTSIDE) wrong("a thread waits for something, and has not said that it is outside");
@@ -63,6 +72,7 @@ static void tell(struct moment *m) {
 
 // This thread does not run any more.
 static void does(struct tw_thread *me, int what) {
+  tw_check_asked();
   me->doing = what;
   if (tw_stopper && !somebody_runs()) tell(&all_stand);
 }
@@ -93,7 +103,6 @@ void tw_thread_begins(struct tw_thread *me) {
 void tw_thread_ends(void) {
   struct tw_thread *me = ME, **at = &tw_threads;
   lock();
-  tw_check_asked();
   tw_close_room(me);
   while (*at != me) at = &(*at)->next;
   __atomic_store_n(at, me->next, __ATOMIC_RELEASE);

@@ -88,8 +88,14 @@ void tw_outside_end(void);
 // Tests are built with this. A thread that waits for something that does not come would only wait. So whenever somebody
 // gives back the lock, the program looks who waits for what, and ends with a message if that has happened already.
 #ifdef TW_CHECK_STOPS
+// A thread runs, so if somebody stops the others, it was asked too. With the lock.
 void tw_check_asked(void);
+// The thread waits for something that is not in here.
 void tw_check_outside(void);
+// How many wait until the others go on.
+int tw_threads_that_wait(void);
 #else
 #define tw_check_asked() ((void)0)
+#define tw_check_outside() ((void)0)
+#define tw_threads_that_wait() 0
 #endif
