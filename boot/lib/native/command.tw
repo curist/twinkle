@@ -6,6 +6,7 @@ use @std.path
 use compiler.codegen.c.call_table.{version}
 use compiler.native_renderer.{renderer_in_c}
 use lib.argparse.app.{ParseResult}
+use lib.module.core_lib
 use lib.native.build
 use lib.native.outside
 use lib.native.outside.{Outside}
@@ -66,6 +67,7 @@ pub fn read_c(file: String) Result<Source, String> {
 fn traces() Traces {
   .{
     version,
+    compiler: core_lib.sources,
     renderer: fn() {
       renderer_in_c().map(fn(f) { Written.{ name: f.name, text: f.text } })
     },

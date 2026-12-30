@@ -9,7 +9,10 @@ use lib.native.request.{Request}
 pub type Toolchain = .{
   /// The program, by its full path, and what always comes first after it.
   words: Vector<String>,
-  /// The same for each file. The last ones win where they contradict each other.
+  /// For each file, whatever is built.
+  always: Vector<String>,
+  /// For the files of the program: the same, and what somebody has chosen. The last ones win where they contradict
+  /// each other.
   options: Vector<String>,
   /// What clang calls the system that it compiles for.
   system: String,
@@ -53,7 +56,8 @@ pub fn find(req: Request, folder: String) Result<Toolchain, String> {
 
   tools := Toolchain.{
     words: found.candidate.words,
-    options: all_options(req),
+    always: ["-std=gnu23"].concat(always),
+    options: program_options(req),
     system: "",
     identity: found.identity,
   }
@@ -170,7 +174,17 @@ pub fn why_not(why: proc.RunError) String {
 // them, with the same few lines on each system, and so do debuggers. So nobody needs tables for unwinding.
 // Clang runs in a folder that has another name each time, and the last option keeps that out of what it writes. Zig
 // writes it into each program for Linux, also without -g.
-fn all_options(req: Request) Vector<String> {
+always := [
+  "-ffp-contract=off",
+  "-fno-strict-aliasing",
+  "-fsigned-char",
+  "-fno-omit-frame-pointer",
+  "-fno-unwind-tables",
+  "-fno-asynchronous-unwind-tables",
+  "-fdebug-compilation-dir=.",
+]
+
+fn program_options(req: Request) Vector<String> {
   level := if req.c_options.any(fn(o) { o.starts_with("-O") }) {
     []
   } else {
@@ -179,15 +193,7 @@ fn all_options(req: Request) Vector<String> {
   ["-std=gnu23"]
     .concat(level)
     .concat(req.c_options)
-    .concat([
-      "-ffp-contract=off",
-      "-fno-strict-aliasing",
-      "-fsigned-char",
-      "-fno-omit-frame-pointer",
-      "-fno-unwind-tables",
-      "-fno-asynchronous-unwind-tables",
-      "-fdebug-compilation-dir=.",
-    ])
+    .concat(always)
     .concat(if req.traces.is_some() {
       ["-DTW_TRACES"]
     } else {

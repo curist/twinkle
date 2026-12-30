@@ -1,0 +1,56 @@
+# Cleaning up the native backend
+
+From a review of the whole C backend on 2026-12-30, at `27843f2a`. The design held: no fallback and no second path in
+the core. The weak spot is agreements between two files that nothing checks. Several of them matter as soon as
+there are several threads.
+
+## The rule
+
+What two sides have to agree on is written in one place, and the other side gets it from there. A check that compares two
+numbers is only for what cannot be derived.
+
+In Twinkle, the type checker should be what notices a mistake, before any test does:
+
+- **Who may change a field** is a variant in `FieldDef`, and the same for globals. Whoever defines one has to choose, and
+  a `case` without `_` makes each backend answer all of them. No list of names as text.
+- **What an instruction contains** comes from one `case` without `_`. A new instruction then does not compile until
+  somebody has said it.
+- **What a value is in C** is a variant and not a letter such as `"r"`.
+
+C cannot do that. So it gets what it shares with the compiler from one list, and as little as possible is written in C.
+
+## Before several threads
+
+| | What | Why | Fix | Before step |
+|---|---|---|---|---|
+| [ ] | The size of the collector's state is compared with itself: `rest[37]` and the assert in `twinkle_heap.c`, while the real number is `state_size()` in `boot/collector/heap.tw` | One more word in `heap.tw`, and the collector writes over other data without a message | Only `heap.tw` knows the size. The compiler takes it from there into the program, which has the memory for it. No number in C | 6 |
+| [ ] | The type ids of the runtime are counted by hand: `TW_TASK` in `twinkle.h`, `first_of_program` in `type_ids.tw`, `offsets_of_tasks` in `collector.tw` | A type added in one place gets the id of another type | One list in `twinkle.h` with a line for each type, from which its id, name and layout come. The compiler counts the types of a program from 0, and C puts them behind those of the runtime. Clang finds the places of the references. No number in the compiler | any |
+| [ ] | `TW_RUNTIME_VERSION` goes up by hand, and nobody notices when it does not | C from an older `twk` passes the check and then fails in a strange way, or has wrong type ids | A hash of the code, with a test that says when it is out of date, as `call_table.version` has | any |
+| [ ] | Each pass over instructions is a walk of its own that ends in `_ =>` | A new instruction is skipped in silence: a lost tail call, or a function that is missing | One function that lists all instructions and gives their inner bodies and functions | 4 |
+| [ ] | What threads share is a list of names (`shared_fields.tw`, `versions.tw`) | A new field or global that changes is a race, and no test fails | Say it where the field or global is defined. A test fails for each one without an answer | 5 |
+| [ ] | Scheduler, collector and running thread are not separate in C | Nothing says which lock a variable belongs to, or whose stacks a collection has to search | Split `twinkle_tasks.c`, then one struct for what the scheduler's lock protects, and one for what a thread owns | 6, 7 |
+
+To check with it: `on_fault` reads the state of a stack through any stack pointer. On the stack of a thread that is not
+ours that memory may not exist.
+
+## Any time
+
+| | What | Fix |
+|---|---|---|
+| [ ] | Errors when a program writes output are ignored: with a full disk it loses output and ends with 0. Deno reports them | One behaviour, checked in one place, with tests for a closed pipe and a full disk |
+| [ ] | `boot/lib/native/build.tw` searches the text of a C file to find out whether it has positions | A field in `CFile`, and a word in `files.txt` |
+| [ ] | `eq_record` is worked out from the instructions of its Wasm version | The runtime module gives a list of types and comparisons, and both backends write their form of it |
+| [ ] | Choices that nobody uses: `TW_DEBUG_ABORT`, the `#ifndef` around `TW_LEAST_ALLOWANCE`. Hidden ones: `TWINKLE_C_MISSING_HOSTS_TRAP`, `TW_TOUCH_MB` | Remove the first two, list or remove the others |
+| [ ] | Written twice: decoding of UTF-8 in `twinkle_host.h`, names of registers in `twinkle_tasks.c` and `twinkle_trace.c`, sizes of blocks and type ids as bare numbers, the rule for the emulator in two tests, `copy_of_runtime` in `system_check.py` | One place each |
+| [ ] | `docs/design/native-backend.md` begins with "Nothing here is built" | Say what is |
+
+After `std-net` and `calling-c`: host functions are in a header that each C file compiles again, because the runtime does
+not know what a string is. With fixed ids for strings, byte arrays, arrays and variants they become ordinary C files,
+one for each area.
+
+## Not worth it
+
+- Records instead of numbered words in `heap.tw`: the collector may not make objects.
+- An unwinder instead of tables of calls: it brings back differences between systems.
+- Thread-local variables instead of `TW_STATE`: clang may keep their address while a task moves to another thread.
+- Generating the lists of registers or host functions: clang already reports a name that is missing.

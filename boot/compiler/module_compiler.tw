@@ -351,7 +351,8 @@ pub fn compile_analyzed_graph(
       .Collector(p) => "@collector/${p}",
       .Extern(p) => "@extern/${p}",
     }
-    .{ file_id: r.file_id, path: rel, source: r.source }
+    tree := query_cache.latest_parsed(cur_cache, r.path).map(fn(p) { p.module })
+    .{ file_id: r.file_id, path: rel, source: r.source, tree }
   }
   .Ok(
     .{

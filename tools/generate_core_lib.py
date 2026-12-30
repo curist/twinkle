@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Generate boot/lib/module/core_lib.tw from the sources in boot/prelude, boot/stdlib and
-boot/collector, the C runtime of native programs, what shows their errors, and the version."""
+boot/collector, the C runtime of native programs, what shows their errors, the version, and a hash
+of the compiler."""
 
+import hashlib
 import json
 import os
 import re
@@ -56,6 +58,16 @@ def with_imports(entry, folder, vroot):
             path = module.rstrip(".").replace(".", "/") + ".tw"
             waiting.append(f"{Path(name).parent}/{path}" if relative else path)
     return [(f"{vroot}/{name}", source) for name, source in found.items()]
+
+
+def hash_of_compiler(boot):
+    """Stands for all that decides what the compiler writes. Two that differ in it can still write the same."""
+    all_of_it = hashlib.sha256()
+    for file in sorted(boot.rglob("*.tw")):
+        name = file.relative_to(boot)
+        if name.parts[0] not in ("tests", "tmp", "repros", "bench") and file != out_path:
+            all_of_it.update(f"{name}\0".encode() + file.read_bytes() + b"\0")
+    return all_of_it.hexdigest()
 
 
 def build_dir_index(files, vroot):
@@ -140,6 +152,7 @@ def main():
     buf.append(f"pub root := {quote(VIRTUAL_ROOT)}\n\n")
     with open(project_root / "tools" / "npm" / "package.json", encoding="utf-8") as package:
         buf.append(f'pub version := {quote(json.load(package)["version"])}\n\n')
+    buf.append(f'pub sources := {quote(hash_of_compiler(project_root / "boot"))}\n\n')
     buf.append(f'fn join_chunks(chunks: Vector<String>) String {{ chunks.join({quote("")}) }}\n\n')
 
     # read_text function

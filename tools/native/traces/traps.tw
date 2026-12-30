@@ -76,6 +76,7 @@ result := cond {
     c.close()
     0
   },
+  kind == "letters" => "äöü€".len() + numbers(3)[7],
   _ => error("no such kind"),
 }
 println(result)

@@ -17,15 +17,15 @@
 
 // The program that shows errors, boot/native_trace_renderer.tw, is a part of each program with traces, see
 // twinkle_trace.c. The compiler puts a prefix in front of its names. These here are the other ones that both
-// have. It never frees anything, and does without all that is for finding mistakes in a program.
+// have. It never frees anything, and does without all that is for finding mistakes in a program. So its objects are
+// the same whatever the options of the program are, and build.sh makes them once for all programs.
 #ifdef TW_RENDERER
 #undef TW_TRACES
 #undef TW_DEBUG
 #undef TW_COUNT
+#undef TW_ALLOC_MALLOC
 #undef TW_NEVER_FREE
-#ifndef TW_ALLOC_MALLOC
 #define TW_NEVER_FREE
-#endif
 #define main tw_start_renderer
 #define tw_main tw_run_renderer
 #define tw_type_names tw_renderer_type_names

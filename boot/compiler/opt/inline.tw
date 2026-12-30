@@ -51,6 +51,8 @@ type Records = .{ reads: Vector<Bool>, makes: Bool }
 pub type Helpers = .{ all: Dict<Int, Helper>, with_records: Dict<Int, Helper> }
 
 type Inliner = .{
+  // Whether the calls are in a function of the library.
+  in_library: Bool,
   helpers: Helpers,
   uses: Dict<Int, Int>,
   next: Cell<Int>,
@@ -258,6 +260,7 @@ pub fn inline_helpers(func: AnfFunctionDef, helpers: Helpers) AnfFunctionDef? {
     return .None
   }
   inl := Inliner.{
+    in_library: is_in_library(func),
     helpers,
     uses: count_uses(func.body),
     next: Cell.new(next_local_id(func)),
@@ -414,6 +417,9 @@ fn put_in_place(
   }
 
   body := remap_expr(f.body, .{ locals: names, closures: Dict.new(), globals: Dict.new() })
+  if is_in_library(f) and !inl.in_library {
+    body = at_place(body, sp)
+  }
 
   // If there is only one way and it ends with another value, the assignment after the call does.
   stores := target
@@ -433,6 +439,24 @@ fn put_in_place(
     }
   }
   body
+}
+
+fn is_in_library(f: AnfFunctionDef) Bool {
+  f.name.starts_with("@")
+}
+
+// `expr` as if all of it was written at `sp`. A trace shows no places in the library if there are others, so an error in a
+// function of the library has to point to the call of it, also where there is none any more.
+fn at_place(expr: AnfExpr, sp: Span) AnfExpr {
+  case expr {
+    .Let(local, op, _, rest) => .Let(
+      local,
+      map_bodies(op, fn(body) { at_place(body, sp) }),
+      sp,
+      at_place(rest, sp),
+    ),
+    _ => expr,
+  }
 }
 
 // The variable `x` in `x = f(x, ...)`, if `x` is passed once and the result goes nowhere else.

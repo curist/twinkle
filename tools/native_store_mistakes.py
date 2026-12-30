@@ -21,8 +21,8 @@ SUITES = ['native_build']
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
     # Each part of the key
-    ('the options are not in the key', BUILD, '      store.key(tools.options),\n', ''),
-    ('what a file in an option has in it is not in the key', BUILD, '      store.key(tools.options.map(content_behind)),\n', ''),
+    ('the options are not in the key', BUILD, ' store.key(options),', ''),
+    ('what a file in an option has in it is not in the key', BUILD, ' store.key(options.map(content_behind)),', ''),
     ('the version of the compiler is not in the key', TOOLS, 'identity: [version, file]', 'identity: [file]'),
     ('the file of the compiler is not in the key', TOOLS, 'identity: [version, file]', 'identity: [version]'),
     ('the path of the compiler is not in the key', BUILD, 'store.key(tools.words)', '""'),
@@ -38,12 +38,13 @@ MISTAKES = [
     # Functions of C libraries
     ('headers around calls are not in the key', BUILD, '=> .Calls,\n', '=> .Plain,\n'),
     ('headers of the project are nowhere', BUILD, '["-iquote", b.project]', '[]'),
+    ('all files get the folder of the project', BUILD, '.concat(["-I."]).concat(words)', '.concat(["-I.", "-iquote", b.project]).concat(words)'),
     ('errors of declarations stay in C', BUILD, '      .Calls => b.declaration_errors(u.shown_name(), done.stderr),\n', ''),
     ('libraries come after those that they need', BUILD,
      '    .concat(req.link_options)\n    .concat(["-lm"])\n', '    .concat(["-lm"])\n    .concat(req.link_options)\n'),
     # Files in the store
-    ('half an object is kept', BUILD, '  messages = .concat(try b.compile(u, options.concat(["-c", source, "-o", object])))\n',
-     '  compiled := b.compile(u, options.concat(["-c", source, "-o", object]))\n  _ := b.kept.put(u.key, b.in_folder(object), b.folder)\n  messages = .concat(try compiled)\n'),
+    ('half an object is kept', BUILD, '  messages = .concat(try b.compile(u, options, ["-c", source, "-o", object]))\n',
+     '  compiled := b.compile(u, options, ["-c", source, "-o", object])\n  _ := b.kept.put(u.key, b.in_folder(object), b.folder)\n  messages = .concat(try compiled)\n'),
     ('nothing is kept', BUILD, '.put(u.key, b.in_folder(object), b.folder)', '.put("${u.key} ", b.in_folder(object), b.folder)'),
     ('using an object does not count', STORE, '      _ := fs.touch(kept)\n', ''),
     ('the newest goes first', STORE, 'b.modified.compare(a.modified)', 'a.modified.compare(b.modified)'),
@@ -51,9 +52,13 @@ MISTAKES = [
     ('folders of other builds go', STORE, ' and now - info.modified > seconds_in_DAY', ''),
     ('folders of builds stay', BUILD, '  store.remove_all(folder)\n', ''),
     # Traces
-    ('functions get no tables', BUILD, '    b.tables != "" and text', '    false and text'),
-    ('functions get tables without traces', BUILD, '    b.tables != "" and text', '    text'),
+    ('functions get no tables', BUILD, '    b.tables != "" and f.text', '    false and f.text'),
+    ('functions get tables without traces', BUILD, '    b.tables != "" and f.text', '    f.text'),
     ('what shows errors is compiled like the program', BUILD, 'b.unit(.Renderer, f)', 'b.unit(.Plain, f)'),
+    ('what shows errors gets the options of the program', BUILD, 'b.tools.always.concat(options_for_RENDERER)', 'b.tools.options.concat(options_for_RENDERER)'),
+    ('the C of what shows errors is made each time', BUILD, '    _ := b.kept.put(key, file, b.folder)\n', ''),
+    ('the C of what shows errors is that of an older compiler', BUILD, 'store.key(["renderer", traces.compiler])', 'store.key(["renderer"])'),
+    ('a part of the C of what shows errors is enough', BUILD, '    if at < start or at > text.len() {\n', '    if false {\n'),
     ('debuggers get no lines', BUILD, 'table_name(path.stem(u.name)), b.debugger)', 'table_name(path.stem(u.name)), false)'),
     # The program
     ('messages have folders that are gone', BUILD, '  done.stderr = .replace("${b.folder}/", "")\n', ''),

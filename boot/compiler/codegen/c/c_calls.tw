@@ -20,8 +20,16 @@ use lib.source.span.{Span}
 use lib.text.line_index
 use lib.text.line_index.{LineIndex}
 
-/// Every file of these functions includes this, after the headers of the libraries, and no other file does.
-pub strict_header := "twinkle_strict.h"
+prefix_of_FILES := "calls_"
+
+// Comes after the headers of the libraries.
+strict_header := "#include \"twinkle_strict.h\""
+
+/// Whether a file of a program has these functions. The name alone does not say so, since the others are
+/// named after functions.
+pub fn is_file_of_calls(name: String, text: String) Bool {
+  name.starts_with(prefix_of_FILES) and text.contains("\n${strict_header}\n")
+}
 
 /// The name of the function around `c`. Several modules can call the same one, which is there once.
 pub fn call_name(c: CFunction) String {
@@ -44,7 +52,7 @@ pub fn call_files(ctx: Context, linked: LinkedModule) Vector<(String, Vector<Str
   }
 
   collect header, syms in by_header {
-    name := "calls_${identifier(header)}_${(hash_text(header) & 0xFFFFFFFF).to_hex()}"
+    name := "${prefix_of_FILES}${identifier(header)}_${(hash_text(header) & 0xFFFFFFFF).to_hex()}"
     (name, file_lines(ctx, linked, syms, places))
   }
 }
@@ -118,7 +126,7 @@ fn file_lines(ctx: Context, linked: LinkedModule, syms: Vector<String>, places: 
   for _, header in headers {
     lines = .concat(places.at(header.span, ["#include \"${header.text}\""]))
   }
-  lines = .append("#include \"${strict_header}\"")
+  lines = .append(strict_header)
   for _, to in pointers {
     lines = .concat(places.at(to.span, ["_Static_assert(sizeof(${to.name} *), \"\");"]))
   }

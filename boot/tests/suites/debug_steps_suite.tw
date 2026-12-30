@@ -1,0 +1,49 @@
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use lib.debug.bytes.{push_uleb}
+use lib.debug.steps
+use lib.debug.steps.{Step}
+
+// Each one behind the one before, and nothing left at the end.
+fn test_round_trip() Result<Void, String> {
+  all: Vector<Step> = []
+  for distance in [0, 1, 15, 16, 5000] {
+    for lines in [0, 1, 6, 7, 8, -1, -2, -900, 100000] {
+      for changed in [Option.None, .Some(0), .Some(300)] {
+        all = .append(.{ distance, lines, changed })
+      }
+    }
+  }
+  bytes := all.fold([], steps.push_step)
+  pos := 0
+  for step in all {
+    read := steps.read_step(bytes, pos)
+    try assert.is_true(read.step == step)
+    pos = read.pos
+  }
+  assert.equal(pos, bytes.len())
+}
+
+fn test_size() Result<Void, String> {
+  close: Step = .{ distance: 15, lines: 6, changed: .None }
+  try assert.equal(steps.push_step([], close).len(), 1)
+  back: Step = .{ distance: 15, lines: -3, changed: .None }
+  assert.equal(steps.push_step([], back).len(), 2)
+}
+
+fn test_truncated() Result<Void, String> {
+  bytes := push_uleb(push_uleb([], 7), 5)
+  for size in 0..bytes.len() + 1 {
+    try assert.is_true(steps.read_step(bytes.slice(0, size), 0).pos > size)
+  }
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("debug_steps")
+    .test("reads what it wrote", test_round_trip)
+    .test("needs one byte for a close step", test_size)
+    .test("says when there is no whole step", test_truncated)
+}

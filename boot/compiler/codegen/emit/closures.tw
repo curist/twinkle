@@ -410,6 +410,11 @@ fn typed_trampoline(func_sym: String) String {
   "$typed${func_sym}"
 }
 
+/// Whether the linked name `sym` is that of a function that only calls the one of a closure.
+pub fn is_trampoline(sym: String) Bool {
+  sym.starts_with("user__$any$") or sym.starts_with("user__$typed$")
+}
+
 fn emit_universal_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx) FuncDef {
   // Universal trampoline: (env: anyref, args: anyref) → anyref
   func_sym := lookup_func_sym(ctx.func_sym_map, func.func_id)

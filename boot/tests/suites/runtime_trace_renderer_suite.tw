@@ -3,7 +3,7 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use lib.debug.section
-use lib.debug.section.{DebugSection, FileEntry, FuncDebug}
+use lib.debug.section.{DebugSection, FuncDebug, Origin}
 use lib.source.report
 use runtime_trace_renderer as renderer
 
@@ -91,18 +91,17 @@ fn write_main_tw() String {
 // fixture's relative path and a known-missing relative path so the same shape
 // drives both the snippet-present and source-unavailable cases.
 fn sample_at(path: String) DebugSection {
-  files: Vector<FileEntry> = [.{ file_id: 0, path }]
+  origins: Vector<Origin> = [.{ path, function: "" }]
   funcs: Vector<FuncDebug> = [
     .{
-      func_idx: 6,
       body_start: 100,
       lines: [
-        .{ offset: 0, span: .{ file_id: 0, start: 0, end: 6 }, start_line: 1, start_col: 1 },
-        .{ offset: 8, span: .{ file_id: 0, start: 7, end: 17 }, start_line: 2, start_col: 1 },
+        .{ offset: 0, origin: 0, line: 1, column: 1, width: 6 },
+        .{ offset: 8, origin: 0, line: 2, column: 1, width: 10 },
       ],
     },
   ]
-  .{ files, funcs }
+  .{ origins, funcs }
 }
 
 fn sample() DebugSection {
@@ -220,7 +219,7 @@ pub fn suite() runner.Suite {
         // decode_module must find the section by name, not by position; a
         // round-trip through wrap_module proves the framing walk.
         sec := try section.decode_module(module_bytes()).ok_or("expected a section")
-        try assert.equal(sec.files.len(), 1)
+        try assert.equal(sec.origins.len(), 1)
         try assert.equal(sec.funcs.len(), 1)
         try assert.equal(sec.funcs[0].body_start, 100)
         .Ok

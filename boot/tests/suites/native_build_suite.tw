@@ -38,6 +38,7 @@ compiler :=
   \\done
   \\if [ "$what" = compile ]; then
   \\  echo "$file" >> "$here/log"
+  \\  echo "$words" >> "$here/compiled"
   \\  echo half > "$out"
   \\  if grep -q WRONG "$file"; then echo "$(dirname $ZIG_LOCAL_CACHE_DIR)/$file is no C" >&2; exit 1; fi
   \\  if grep -q UNFITTING "$file"; then echo "main.tw:2:3: error: too few arguments" >&2; exit 1; fi
@@ -340,9 +341,12 @@ pub fn suite() runner.Suite {
             try assert.equal(try p.compiled(req), all)
             try assert.is_false(p.read("out").contains("tw_calls"))
 
+            made := Cell.new(0)
             traces := Traces.{
               version: "1",
+              compiler: "1",
               renderer: fn() {
+                made.set(made.get() + 1)
                 [Written.{ name: "program.c", text: "shows errors" }]
               },
             }
@@ -359,6 +363,13 @@ pub fn suite() runner.Suite {
             try assert.is_false(program.contains(".loc"))
             try assert.equal(try p.compiled(req), [])
 
+            // The program that shows errors is the same for all options, and its C comes from the store.
+            req.c_options = ["-DX"]
+            try assert.equal((try p.compiled(req)).sort(), ["a.c", "b.c", "program.c", "twinkle.c"])
+            try assert.str_contains(p.read("out"), "[renderer/program.c]\nshows errors")
+            req.c_options = []
+            try assert.equal(made.get(), 1)
+
             // The version of the tables only concerns the files that have some.
             traces.version = "2"
             req.traces = .Some(traces)
@@ -367,11 +378,31 @@ pub fn suite() runner.Suite {
               [Written.{ name: "program.c", text: "shows more" }]
             }
             req.traces = .Some(traces)
+            try assert.equal(try p.compiled(req), [])
+            traces.compiler = "2"
+            req.traces = .Some(traces)
             try assert.equal(try p.compiled(req), ["renderer/program.c"])
+
+            // What is in the store can be broken, and then nobody gets half of it.
+            for text in [
+              "",
+              "program.c 100\nshort",
+              "program.c",
+              "a b c\n",
+              "program.c x\n",
+              "program.c -12\n",
+            ] {
+              try p.write("broken", text)
+              try p.sh(
+                "for f in store/*.o; do if grep -q '^program.c 10$' $f; then cp broken $f; fi; done",
+              )
+              try assert.equal(try p.compiled(req), [])
+              try assert.str_contains(p.read("out"), "[renderer/program.c]\nshows more")
+            }
 
             // A debugger needs the lines.
             req.c_options = ["-g"]
-            _ := try build.build(req)
+            try assert.equal((try p.compiled(req)).sort(), ["a.c", "b.c", "program.c", "twinkle.c"])
             try assert.str_contains(p.read("out"), ".loc")
 
             // Without the lines there is no table, and no program that lacks it.
@@ -426,6 +457,36 @@ pub fn suite() runner.Suite {
             try p.write("lib/lib.h", "2")
             try assert.equal(try p.compiled(req), ["calls_lib.c"])
             assert.str_contains(p.read("bin/linked"), " -lone -ltwo -lm")
+          })
+        },
+      ),
+      test(
+        "what C libraries need concerns no other file",
+        fn() {
+          in_new_place(fn(p) {
+            traces := Traces.{
+              version: "1",
+              compiler: "1",
+              renderer: fn() {
+                [Written.{ name: "program.c", text: "shows errors" }]
+              },
+            }
+            try p.write("lib/hand.c", "by hand")
+            try p.write("lib/lib.h", "1")
+            with_c := p.ask(own.append(calls("some")))
+            with_c.traces = .Some(traces)
+            with_c.project = p.at("lib")
+            with_c.more_c = [p.at("lib/hand.c")]
+            with_c.link_options = ["-lone"]
+            _ := try p.compiled(with_c)
+            for word in ["-lone", "-iquote", "lib"] {
+              try assert.is_false(p.read("bin/compiled").contains(" ${word}"))
+            }
+
+            // So a program without any takes the same objects.
+            without := p.ask(own)
+            without.traces = .Some(traces)
+            assert.equal(try p.compiled(without), [])
           })
         },
       ),

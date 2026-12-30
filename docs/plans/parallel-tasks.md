@@ -15,9 +15,8 @@ Steps 1 to 5 run on one thread. Each is worth having even if there is never a se
 | 4. Checks, and `TW_TASK_SEED` | Finds code that relies on running undisturbed. A stop is possible | Random programs give the same with many seeds. Programs without tasks have the same C code as before | Programs with tasks lose more than 5% in the mean after counted loops run in pieces. Then look at which functions really need one |
 | 5. Cells, room, module variables, own code | The language server is right, whatever the order | `TW_TASK_CHECK` finds no owner. The language server passes its tests with many seeds | |
 | 6. Collector with several threads | Tested alone, from C, without the scheduler | Threads that make and drop objects while others collect at every range, with `TW_GC_CHECK`. One thread as fast as before | Making objects does not get faster with a second thread |
-| 7. Scheduler with several threads | The goal, behind `TW_THREADS` | Everything under "Tests" in the design, on macOS and Linux, arm64 and x86-64, for hours. Four independent calculations take not much more than the time of one | A failure that cannot be explained. The default stays one thread |
-| 8. Specification, documents, default | Programs get it without asking | Steps before it have been in use for some time | |
-| 9. Only if measured | | See below | |
+| 7. Scheduler with several threads | The goal. Every program with tasks uses all processors, and there is no flag | Everything under "Tests" in the design, on macOS and Linux, arm64 and x86-64, for hours. Four independent calculations take not much more than the time of one. The specification says what may run at the same time | A failure that cannot be explained. Then it stays on its branch until it is |
+| 8. Only if measured | | See below | |
 
 ## Step 1: tasks and channels as objects
 
@@ -63,12 +62,12 @@ Built. How it works is in [the design](../design/parallel-tasks.md#changing-the-
 - One lock, a loop for each thread, the watcher, idle threads. The lock goes over the switch with the task.
 - Signals for a stack that is full, on each thread. The state is found from the stack pointer that was interrupted.
 - Thread sanitizer with the calls that tell it about switches.
-- Count switches and time spent waiting for the lock, for step 9.
+- Count switches and time spent waiting for the lock, for step 8.
 
 **The boot suite is a real test for it**: it is large, makes many objects, and it is known what it has to print. With `TWK_TEST_IN_TASKS` each suite is a task already. It
 has to pass with one thread and with many, many times in a row, and with forced collections.
 
-## Step 9: only if measured
+## Step 8: only if measured
 
 | What | When |
 | --- | --- |

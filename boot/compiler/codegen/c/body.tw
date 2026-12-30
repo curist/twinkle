@@ -28,8 +28,8 @@ pub type Body = .{
   live: Bool,
   // Whether the next `If` is hardly ever entered.
   unlikely: Bool,
-  // Where the instructions come from now, and the lines where that changes. Whatever can trap or call
-  // is written at once, so a line has one position, which is the one that Wasm has there.
+  // Where the instructions come from now, and the lines that call something from another place than the one before.
+  // Whatever can trap or call is written at once, so a line has one position, which is the one that Wasm has there.
   span: Span,
   marks: Vector<RawLine>,
 }
@@ -60,11 +60,22 @@ pub fn line(b: Body, text: String) Body {
     .Some(m) => m.span,
     .None => span.unknown(),
   }
-  if before != b.span {
+  if before != b.span and calls_something(text) {
     b.marks = .append(.{ offset: b.lines.len(), span: b.span })
   }
   b.lines = .append("${"  ".repeat(b.depth)}${text}")
   b
+}
+
+// Whether there is a name with arguments: a function, or a macro, which may contain a call. Only the place of a call is
+// ever asked for, and an error is one too.
+fn calls_something(text: String) Bool {
+  for i in 1..text.len() {
+    if text.at(i) == '(' and (text.at(i - 1).is_alnum() or text.at(i - 1) == '_') {
+      return true
+    }
+  }
+  false
 }
 
 /// An expression for its effect, which uses up the last `n` operands.

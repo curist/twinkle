@@ -134,7 +134,9 @@ fn traced(start: Int) Result<Vector<CFile>, String> {
       ),
     ],
   )
-  linked.debug_files = [.{ file_id: 0, path: "main.tw", source: "ab\ncd\nef\ngh\nij\n" }]
+  linked.debug_files = [
+    .{ file_id: 0, path: "main.tw", source: "ab\ncd\nef\ngh\nij\n", tree: .None },
+  ]
   options := default_options()
   options.traced_from = .Some("/root")
   emit_c(linked, no_collector(), options).map_err(fn(problems) { problems.join("\n") })
