@@ -566,3 +566,5 @@ value discarding::tail calls
 void payload::the program that stage0 runs too prints what is expected
 void payload::a payload starts on the line of its variant
 void payload::goes through tasks and channels
+lines and statements::the program that stage0 runs too prints what is expected
+lines and statements::it prints the same after formatting
