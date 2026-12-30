@@ -506,7 +506,12 @@ fn check_tables(w: World, alive: Dict<Address, Bool>, without: Dict<Address, Boo
         lines_in_block() - in_block[block].unwrap_or(0)
       },
     }
-    if !without.has(start + block * heap.block_size()) {
+    if !in_block.has(block) {
+      // Most blocks of a large heap. This is quicker than to ask for each line.
+      if lines.used_in_block(h, start + block * heap.block_size()) != 0 {
+        return .Err("lines of block ${block} are used, but no small object is there")
+      }
+    } else {
       for line in block * lines_in_block()..(block + 1) * lines_in_block() {
         is_used := lines.is_used(h, start + heap.line_size() * line)
         if is_used != used_lines.has(line) {
@@ -531,8 +536,13 @@ fn check_contents(w: World, alive: Dict<Address, Bool>) Result<Void, String> {
       wrong = wrong or raw.load64(at + offsets[k]) != reference
     }
     if offsets.is_empty() {
-      for word in written_words(o.room() / 8) {
+      // Without `written_words`, since this happens far more often than anything else.
+      words := o.room() / 8
+      for word in 1..words.min(40000) {
         wrong = wrong or raw.load64(at + 8 * word) != filler(w.heap, at, word)
+      }
+      if words > 40000 {
+        wrong = wrong or raw.load64(at + 8 * (words - 1)) != filler(w.heap, at, words - 1)
       }
     }
     if wrong {

@@ -13,7 +13,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, copy_of_runtime, jobs, natively, outcome, read_c, write_c
+from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, jobs, natively, outcome, read_c, write_c
 
 CPU_SECONDS = 20
 
@@ -67,7 +67,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
         source = f'{HERE}/programs/strings.tw'
-        subprocess.run([args.twk, 'build', source, '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([builder(args.twk), 'build', source, '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
         want = outcome([args.twk, 'run', source])
 
         def run(number, build, name='', old='', new=''):

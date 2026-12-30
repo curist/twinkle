@@ -16,7 +16,8 @@
 #                                                    For Linux this is one file that needs no library
 #
 # NATIVE_STORE is the folder for what was compiled (default: target/native-store), NATIVE_STORE_MB its limit,
-# and JOBS says how many files are compiled at once. TWK and CC choose the compilers.
+# and JOBS says how many files are compiled at once. TWK and CC choose the compilers, and TWK_BUILDS another
+# one than TWK only for this.
 #
 # Useful options for clang: -g, and -DTW_NEVER_FREE (without the collector), -DTW_NO_CHECKS,
 # -DTW_ALLOC_MALLOC and -DTW_COUNT, which twinkle.h describes. An option cannot have spaces in it.
@@ -41,7 +42,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -z "$source" ] || [ -z "$out" ]; then
-  sed -n '2,25s/^# \{0,1\}//p' "$0" >&2
+  sed -n '2,26s/^# \{0,1\}//p' "$0" >&2
   exit 2
 fi
 if [ -n "$target" ]; then options+=(--system "$target"); fi
@@ -52,8 +53,10 @@ if [ -d "$here/../../target" ]; then
   : "${NATIVE_STORE:=$here/../../target/native-store}"
   export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$here/../../target/zig-cache}"
 fi
+# These are for the program, and not for a native compiler that builds it.
+unset TW_GC_EVERY TW_GC_CHECK TW_GC_FILL TW_GC_STATS TW_HEAP_MB
 export TWINKLE_C_RUNTIME="$here"
 export TWINKLE_STORE="${NATIVE_STORE:-${TMPDIR:-/tmp}/native-store}"
 export TWINKLE_STORE_MB="${NATIVE_STORE_MB:-1000}"
 export TWINKLE_JOBS="${JOBS:-8}"
-exec "${TWK:-$here/../../target/twk}" build "$source" --native -o "$out" ${options[@]+"${options[@]}"} >/dev/null
+exec "${TWK_BUILDS:-${TWK:-$here/../../target/twk}}" build "$source" --native -o "$out" ${options[@]+"${options[@]}"} >/dev/null

@@ -49,6 +49,12 @@ RUNTIME = ['build.sh', *sorted(f for f in os.listdir(HERE) if re.fullmatch(r'twi
 os.environ.setdefault('TWK', f'{ROOT}/target/twk')
 
 
+def builder(twk):
+    """What writes C and builds programs. run_all.py has the compiler as a native program for it, which starts at once.
+    What a program has to print still comes from `twk`."""
+    return os.environ.get('TWK_BUILDS', twk)
+
+
 def jobs(most):
     """How many programs may run at a time, for a check that wants `most`."""
     return min(most, int(os.environ.get('JOBS', most)))
@@ -154,7 +160,7 @@ def every(path):
 def judge(path, args, folder):
     """The reason why the program cannot run natively, or the differences."""
     base = os.path.join(folder, re.sub(r'\W', '_', os.path.relpath(path, ROOT)))
-    p = subprocess.run([args.twk, 'build', path, '--c-files', f'{base}_c'], capture_output=True, text=True,
+    p = subprocess.run([builder(args.twk), 'build', path, '--c-files', f'{base}_c'], capture_output=True, text=True,
                        env={**os.environ, 'NO_COLOR': '1'})
     if p.returncode:
         missing = re.findall(r'^error: the C backend has (.*)$', p.stderr, re.M)
