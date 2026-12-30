@@ -1,0 +1,16 @@
+type R = .{ a: Int; b: Int; }
+type Color = { Red; Green, ; Blue }
+
+extern host { fn f(); type T; fn g(x: Int; y: Int) Int; }
+
+r := R.{ a: 1; b: 2 }
+xs := [1; 2; 3;]
+t := (1; f(2; 3); 4)
+
+fn name(c: Color; n: Int;) String {
+  case c {
+    .Red => { x := n; "red" };
+    .Green => "green";
+    .Blue => cond { n > 1 => "blue"; _ => "dark" };
+  }
+}

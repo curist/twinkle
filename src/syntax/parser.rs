@@ -816,7 +816,7 @@ impl Parser {
         let module_tok = self.expect(TokenKind::Ident)?;
         let module = module_tok.text.clone();
 
-        // Check for grouped block: extern module { fn ...; fn ...; }
+        // Check for grouped block: extern module { fn ... \n fn ... }
         if self.peek_is(TokenKind::LBrace) {
             return self.parse_extern_block(is_pub, module, start.span);
         }
@@ -1789,10 +1789,11 @@ impl Parser {
         })
     }
 
-    fn arm_terminal_value_terminates(&self) -> bool {
+    /// Whether `return` or `break` stands without a value. A line break ends the statement.
+    fn terminal_value_terminates(&self) -> bool {
         matches!(
             self.peek_kind(),
-            Some(TokenKind::Comma | TokenKind::RBrace | TokenKind::Semi | TokenKind::Eof) | None
+            Some(TokenKind::Comma | TokenKind::RBrace | TokenKind::Eof) | None
         ) || self.peek_preceded_by_newline()
     }
 
@@ -1809,7 +1810,7 @@ impl Parser {
 
     fn parse_arm_return_expr(&mut self) -> ParseResult<Expr> {
         let start = self.expect(TokenKind::Return)?;
-        let value = if self.arm_terminal_value_terminates() {
+        let value = if self.terminal_value_terminates() {
             None
         } else {
             Some(self.parse_expr()?)
@@ -1823,7 +1824,7 @@ impl Parser {
 
     fn parse_arm_break_expr(&mut self) -> ParseResult<Expr> {
         let start = self.expect(TokenKind::Break)?;
-        let value = if self.arm_terminal_value_terminates() {
+        let value = if self.terminal_value_terminates() {
             None
         } else {
             Some(self.parse_expr()?)
@@ -2344,8 +2345,7 @@ impl Parser {
         let start = self.expect(TokenKind::Break)?;
 
         // Optional break value
-        let value = if !self.peek_is(TokenKind::RBrace)
-            && !self.is_eof()
+        let value = if !self.terminal_value_terminates()
             && !matches!(
                 self.peek_kind(),
                 Some(TokenKind::Break | TokenKind::Continue | TokenKind::Return | TokenKind::For)
@@ -2380,8 +2380,7 @@ impl Parser {
         let start = self.expect(TokenKind::Return)?;
 
         // Optional return value
-        let value = if !self.peek_is(TokenKind::RBrace)
-            && !self.is_eof()
+        let value = if !self.terminal_value_terminates()
             && !matches!(
                 self.peek_kind(),
                 Some(TokenKind::Break | TokenKind::Continue | TokenKind::Return | TokenKind::For)

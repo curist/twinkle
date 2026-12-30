@@ -1,0 +1,105 @@
+//! Where a statement ends, and what happens to a `;`, which is not part of the language. The
+//! sources in tests/parser_errors that begin with `semicolon` are for both compilers.
+
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.parser
+use tests.helpers.codegen_harness
+use tests.helpers.program_shape
+use tests.helpers.quick_fixes
+
+not_used := "`;` is not used in Twinkle"
+
+/// `;` is there once for each error, and the rest is the same program as `meant`.
+fn reads_as(source: String, meant: String) Void!String {
+  found := parser.parse(source, 0)
+  messages := found.diagnostics.map(fn(d) { d.message() })
+  expected := collect _ in 1..source.split(";").len() {
+    not_used
+  }
+  try assert.equal((source, messages), (source, expected))
+  right := parser.parse(meant, 0)
+  try assert.equal((meant, right.diagnostics.len()), (meant, 0))
+  assert.equal(program_shape.module_shape(found.value), program_shape.module_shape(right.value))
+}
+
+fn test_reads_as() Void!String {
+  for (source, meant) in [
+    ("a := 1; b := 2;", "a := 1\nb := 2"),
+    (";a := 1;;", "a := 1"),
+    ("f(); (g)(1); [a]; .None", "f()\n(g)(1)\n[a]\n.None"),
+    ("a := 1; (b, c) := d", "a := 1\n(b, c) := d"),
+    ("fn f() Int { return; g() }", "fn f() Int {\n  return\n  g()\n}"),
+    ("fn f() { g(); }", "fn f() { g() }"),
+    ("f := fn() { 5; }", "f := fn() { 5 }"),
+    ("if a { b; } else { c; };", "if a { b } else { c }"),
+    ("for a { break; b };", "for a {\n  break\n  b\n}"),
+    ("fn f() {}; type T = Int; use a; f()", "fn f() {}\ntype T = Int\nuse a\nf()"),
+    (
+      "pub a := 1; pub type T = .{ a: Int; b: Int; };",
+      "pub a := 1\npub type T = .{ a: Int, b: Int }",
+    ),
+    ("type T = { A; B(Int; Int); C, ; D; }", "type T = { A, B(Int, Int), C, D }"),
+    (
+      "extern m { fn f(); fn g(a: Int; b: Int) Int; type T; }",
+      "extern m {\n  fn f()\n  fn g(a: Int, b: Int) Int\n  type T\n}",
+    ),
+    ("a := T.{ x: 1; y: 2 };", "a := T.{ x: 1, y: 2 }"),
+    ("a := [1; 2; 3;]; f(1; [2;]; .{ x: { 3; } });", "a := [1, 2, 3]\nf(1, [2], .{ x: { 3 } })"),
+    ("a := [\n  1;\n  2;\n]", "a := [1, 2]"),
+    (
+      "case a { 1 => b; 2 => { c; d }; _ => return; };",
+      "case a { 1 => b, 2 => {\n  c\n  d\n}, _ => return }",
+    ),
+    ("cond { a => b; _ => c };", "cond { a => b, _ => c }"),
+    ("a := f(1; , 2)", "a := f(1, 2)"),
+    ("a := (1;)", "a := (1)"),
+    ("a := (1;;)", "a := (1)"),
+    ("type T = Int\na: T = { b; c }", "type T = Int\na: T = {\n  b\n  c\n}"),
+    ("type T = { A }\na = { b; c }", "type T = { A }\na = {\n  b\n  c\n}"),
+    ("extern m { type T; }\na = { b; c }", "extern m { type T }\na = {\n  b\n  c\n}"),
+    ("(a; b) := (1; 2)", "(a, b) := (1, 2)"),
+    ("a := b\n  .c();\nd := 1", "a := b.c()\nd := 1"),
+  ] {
+    try reads_as(source, meant)
+  }
+
+  .Ok
+}
+
+/// A `;` in a text or a comment is part of it.
+fn test_text() Void!String {
+  source := "a := \";\" // ;\n/// ;\nfn f() { ';' }\nb :=\n  \\\\ ; \${1} ;\n  \\\\ ;\nc := r\";\"\n"
+  assert.equal(parser.parse(source, 0).diagnostics.len(), 0)
+}
+
+fn test_formatted_program() Void!String {
+  program := try codegen_harness.shared_program("lines_and_statements")
+  program.source = try quick_fixes.formatted(program.source)
+  try assert.str_contains(program.source, "\na := 1\nb := a + 1\nprintln(")
+  program.check()
+}
+
+fn test_server() Void!String {
+  // Mistakes behind it are shown too, and the names around it are known.
+  found := quick_fixes.messages([("main.tw", "a := 1;\nb := a; c := [b 2]\nd := ) + c;\n")])
+  shown := "${not_used}\nhelp: leave it out, or start a new line"
+  assert.equal(
+    found,
+    [shown, shown, shown, "expected ',' or ']' in array literal", "expected expression"],
+  )
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("lines and statements")
+    .test(
+      "the program that stage0 runs too prints what is expected",
+      fn() { codegen_harness.check_shared_program("lines_and_statements") },
+    )
+    .test("it prints the same after formatting", test_formatted_program)
+    .test("a semicolon is one error, and what is around it is read as meant", test_reads_as)
+    .test("a semicolon in a text or a comment is part of it", test_text)
+    .test("the server shows each semicolon and later mistakes", test_server)
+}

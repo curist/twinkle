@@ -2600,6 +2600,18 @@ pub fn suite() runner.Suite {
       fn() { assert_snapshot("tests/parser_errors/unclosed_record_type.tw") },
     )
     .test(
+      "snapshot: semicolon_between_statements",
+      fn() { assert_snapshot("tests/parser_errors/semicolon_between_statements.tw") },
+    )
+    .test(
+      "snapshot: semicolon_in_lists",
+      fn() { assert_snapshot("tests/parser_errors/semicolon_in_lists.tw") },
+    )
+    .test(
+      "snapshot: semicolon_then_other_error",
+      fn() { assert_snapshot("tests/parser_errors/semicolon_then_other_error.tw") },
+    )
+    .test(
       "cond wildcard arm must be last",
       fn() {
         src := "fn f(x: Int) Int { cond { _ => 0, x > 0 => 1 } }"

@@ -1086,7 +1086,7 @@ fn verify_variant_payloads(
   vid: VariantId,
   args: Vector<PreparedAtom>,
 ) Result<Void, String> {
-  payload_types: Vector<ValType> = case ctx.backend.layout_of(result_info.mono) {
+  case ctx.backend.layout_of(result_info.mono) {
     .Sum(sum) => {
       for variant in sum.variants {
         if variant.variant_id.id == vid.id {
@@ -1113,8 +1113,6 @@ fn verify_variant_payloads(
     },
     _ => return fail_slot(ctx.pf, result_info, "variant result has non-sum layout"),
   }
-  payload_types
-  .Ok
 }
 
 fn verify_variant_payloads_for_types(

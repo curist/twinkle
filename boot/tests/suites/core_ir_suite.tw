@@ -604,7 +604,7 @@ pub fn suite() runner.Suite {
     .test(
       "lower let binding",
       fn() Result<Void, String> {
-        body := try lower_fn_body("fn f() Int { x := 5; x }")
+        body := try lower_fn_body("fn f() Int {\n  x := 5\n  x\n}")
 
         case body.kind {
           .Let(local, val, inner_body) => case val.kind {
@@ -824,7 +824,7 @@ pub fn suite() runner.Suite {
     .test(
       "lower simple assign",
       fn() Result<Void, String> {
-        src := "fn f() Int { x := 1; x = x + 1; x }"
+        src := "fn f() Int {\n  x := 1\n  x = x + 1\n  x\n}"
         lr := try lower_src(src)
         body := lr.module.functions[0].body
 
@@ -902,7 +902,7 @@ pub fn suite() runner.Suite {
     .test(
       "lower try in result-returning fn",
       fn() Result<Void, String> {
-        src := "fn parse(s: String) Result<Int, String> { .Ok(1) }\nfn f(s: String) Result<Int, String> { x := try parse(s); .Ok(x) }"
+        src := "fn parse(s: String) Result<Int, String> { .Ok(1) }\nfn f(s: String) Result<Int, String> {\n  x := try parse(s)\n  .Ok(x)\n}"
         lr := try lower_src_with_builtin_env(src)
 
         // f's body should contain a Match (try desugaring)
@@ -914,7 +914,7 @@ pub fn suite() runner.Suite {
     .test(
       "lower try in option-returning fn",
       fn() Result<Void, String> {
-        src := "fn find(x: Int) Int? { .Some(x) }\nfn f(x: Int) Int? { y := try find(x); .Some(y) }"
+        src := "fn find(x: Int) Int? { .Some(x) }\nfn f(x: Int) Int? {\n  y := try find(x)\n  .Some(y)\n}"
         lr := try lower_src_with_builtin_env(src)
         body := lr.module.functions[1].body
         try assert.ok(has_match(body), "expected Match from try desugaring")
@@ -1211,7 +1211,7 @@ pub fn suite() runner.Suite {
     .test(
       "monomorphize clones a closure once per type it depends on",
       fn() Result<Void, String> {
-        src := "fn keep<A, B>(a: A, b: B) fn() Int { fn() { x := a; 1 } }\nfn f() Int { keep(1, true)() + keep(1, 2)() + keep(true, 2)() }"
+        src := "fn keep<A, B>(a: A, b: B) fn() Int {\n  fn() {\n    x := a\n    1\n  }\n}\nfn f() Int { keep(1, true)() + keep(1, 2)() + keep(true, 2)() }"
         lr := try lower_src(src)
         result := monomorphize.monomorphize(lr.module, make_builtin_registry())
         names := collect func in result.functions {
@@ -1249,7 +1249,7 @@ pub fn suite() runner.Suite {
     .test(
       "lower field assignment",
       fn() Result<Void, String> {
-        src := "type Point = .{ x: Int, y: Int }\nfn f(p: Point) Point { p.x = 42; p }"
+        src := "type Point = .{ x: Int, y: Int }\nfn f(p: Point) Point {\n  p.x = 42\n  p\n}"
         lr := try lower_src(src)
         body := lr.module.functions[0].body
 
@@ -1269,7 +1269,7 @@ pub fn suite() runner.Suite {
     .test(
       "lower index assignment",
       fn() Result<Void, String> {
-        src := "fn f(xs: Vector<Int>) Vector<Int> { xs[0] = 99; xs }"
+        src := "fn f(xs: Vector<Int>) Vector<Int> {\n  xs[0] = 99\n  xs\n}"
         lr := try lower_src(src)
         body := lr.module.functions[0].body
 
@@ -1289,7 +1289,7 @@ pub fn suite() runner.Suite {
     .test(
       "lower dict assignment",
       fn() Result<Void, String> {
-        src := "fn f(m: Dict<String, Int>) Dict<String, Int> { m[\"k\"] = 1; m }"
+        src := "fn f(m: Dict<String, Int>) Dict<String, Int> {\n  m[\"k\"] = 1\n  m\n}"
         lr := try lower_src(src)
         body := lr.module.functions[0].body
 

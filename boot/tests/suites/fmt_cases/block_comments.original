@@ -4,7 +4,7 @@ fn f(a: Int) Int { // first
     // end of a block
   } // otherwise
   else { // small
-    println("x"); // after a semicolon
+    println("x") // printed
   }
 
   for a > 3 {
