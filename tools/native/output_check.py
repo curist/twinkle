@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, EMULATED, HERE, ROOT, copy_of_runtime, LIMIT, limited, natively, not_killed
+from check import BUILDS, EMULATED, HERE, ROOT, LIMIT, copy_of_runtime, limited, natively, not_killed
 
 LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
 FULL = 'No space left on device'
