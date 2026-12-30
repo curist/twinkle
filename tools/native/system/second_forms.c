@@ -29,20 +29,9 @@ struct thread {
   void *place, *back;
 };
 
-// None starts before all are there, and none ends before all are done: the sanitizer takes a thread that starts after
-// another one has ended for the same one, and forgets what a thread did that has ended. Then it says nothing about
-// races between them. This puts nothing in order, so it still sees all others.
-static void wait_for_all(int *missing) {
-  __atomic_sub_fetch(missing, 1, __ATOMIC_RELAXED);
-  while (__atomic_load_n(missing, __ATOMIC_RELAXED)) sched_yield();
-}
-static int to_start, to_end;
-
 static void on_own_stack(void) {
   struct thread *me = (struct thread *)TW_STATE->task;
-  wait_for_all(&to_start);
   me->work(me->number);
-  wait_for_all(&to_end);
   void *never;
   tw_switch(&never, me->back);
 }
@@ -65,7 +54,6 @@ static void run_threads(int count, void (*work)(int)) {
     *t = (struct thread){.number = i, .work = work, .range = from, .place = tw_new_place((char *)state, on_own_stack)};
     state->task = (struct task *)t;
   }
-  to_start = to_end = count;
   for (int i = 0; i < count; i++) pthread_create(&threads[i].id, 0, start, &threads[i]);
   for (int i = 0; i < count; i++) {
     pthread_join(threads[i].id, 0);
@@ -128,6 +116,32 @@ static void share(const char *name, tw_ref v, tw_ref same, int64_t (*read)(tw_re
   if (wrong != before) printf("%s: %d threads got something else\n", name, wrong - before);
 }
 
+// Two threads take the room behind one value. If one is done before the other looks, nothing goes wrong, even if taking it
+// is two steps. So the mistakes in forms_check.py call `meet_other` between the steps: then both find the room
+// free, whatever the machine does.
+static int not_met;
+void meet_other(void) {
+  if (!__atomic_load_n(&not_met, __ATOMIC_RELAXED)) return;
+  __atomic_sub_fetch(&not_met, 1, __ATOMIC_RELAXED);
+  while (__atomic_load_n(&not_met, __ATOMIC_RELAXED)) sched_yield();
+}
+
+static tw_ref (*append_to_it)(tw_ref, int64_t);
+static tw_ref longer[2];
+static const int64_t appended[2] = {7, 8000};
+static void append(int number) { longer[number] = append_to_it(shared, appended[number]); }
+
+// The first append to `v` gives a value that has room behind it, and the second one does not.
+static void take_room(const char *name, tw_ref v, tw_ref (*append_one)(tw_ref, int64_t), int64_t (*sum)(tw_ref)) {
+  shared = append_one(v, 1), append_to_it = append_one, not_met = 2;
+  tw_ref same = append_one(v, 1);
+  run_threads(2, append);
+  not_met = 0;
+  for (int i = 0; i < 2; i++) {
+    if (sum(longer[i]) != sum(append_one(same, appended[i]))) printf("%s: two threads took the same room\n", name), wrong++;
+  }
+}
+
 #ifdef RACE
 // Without this the check could be one that finds nothing.
 static int64_t race;
@@ -186,11 +200,8 @@ static void test(void) {
       if (!entries_kept(dict, d)) puts("a dict has changed for its readers, or has no second form"), wrong++;
     }
   }
-  // The sanitizer keeps only a few accesses to a place, so it can miss one of these. All of them it cannot miss.
-  for (int round = 0; round < 40 * ROUNDS; round++) {
-    share("room behind a vector", names(20), names(20), SUM_OF_NAMES, APPEND_NAMES);
-    share("room behind a string", text(20), text(20), SUM_OF_TEXT, CHANGE_TEXT);
-  }
+  take_room("vector", names(20), APPEND_NAME, SUM_OF_NAMES);
+  take_room("string", text(20), APPEND_TEXT, SUM_OF_TEXT);
   puts(wrong ? "wrong" : "right");
 }
 

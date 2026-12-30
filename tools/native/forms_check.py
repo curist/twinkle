@@ -20,15 +20,16 @@ from check import HERE, ROOT, RUNTIME, builder, jobs
 
 FUNCTIONS = ['numbers', 'names', 'entries', 'sum_of_numbers', 'sum_of_names', 'sum_of_entries', 'change_numbers',
              'change_names', 'change_entries', 'text', 'sum_of_text', 'change_text', 'first_use', 'count', 'counted', 'look',
-             'use_buffers', 'append_names']
+             'use_buffers', 'append_name', 'append_text']
 
 # What the check has to notice: a name, options, the file, and what is changed in it. PROGRAM stands for all C files of
 # the program: which function is in which of them is not decided here.
 PROGRAM = 'program'
 IN_TREE_OF_DICT = r'(rt_dict__tree_of\([^;{]*\{(?s:.*?))TW_PUBLISH_IN_FIELD\(rt_types__PDict, (.*), f_root, (\w+)\);'
-# A free slot is found and taken in two steps.
+# A free slot is found and taken in two steps, and another thread comes in between.
 SWAP_AT = r'TW_SWAP_AT\(rt_types__{}, (\w+), (\w+), (.+), (\w+)\);'
-TAKEN = r'TW_AT(rt_types__{0}, \1, \2) == \3 ? (TW_SET_AT(rt_types__{0}, \1, \2, \4), 1) : 0;'
+TAKEN = (r'({{ extern void meet_other(void); TW_AT(rt_types__{0}, \1, \2) == \3 ? '
+         r'(meet_other(), TW_SET_AT(rt_types__{0}, \1, \2, \4), 1) : 0; }});')
 MISTAKES = [
     # Zig's clang accepts the sanitizer and then checks nothing.
     ('two threads add to one variable', ['-DRACE'], None, '', ''),
@@ -117,9 +118,8 @@ def main():
                  '-lm', '-o', f'{here}/forms'], capture_output=True, text=True)
             if built.returncode:
                 return built.stderr
-            # The sanitizer says nothing about a race if it has forgotten how the other thread got there, so it has to remember more.
             ran = subprocess.run([f'{here}/forms'], capture_output=True, text=True, timeout=600,
-                                 env={**os.environ, 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66:history_size=7'})
+                                 env={**os.environ, 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66'})
             races = re.findall(r'WARNING: ThreadSanitizer: .*|SUMMARY: .*', ran.stderr)
             return (ran.stdout.split('\n')[-2:-1], ran.returncode, races)
 

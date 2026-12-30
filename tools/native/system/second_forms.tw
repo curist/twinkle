@@ -76,13 +76,13 @@ fn change_names(xs: Vector<String>, times: Int) Int {
   sum
 }
 
-// By itself, since other changes cut off the room behind the shared vector, and then nobody takes any.
-fn append_names(xs: Vector<String>, times: Int) Int {
-  sum := 0
-  for i in 1..times {
-    sum = sum + sum_of_names(xs.append("last").append("${i}"))
-  }
-  sum
+// These take the room behind a value that is shared. What they give is looked at when all are done.
+fn append_name(xs: Vector<String>, n: Int) Vector<String> {
+  xs.append("${n}")
+}
+
+fn append_text(s: String, n: Int) String {
+  s.concat("${n}")
 }
 
 fn change_entries(d: Dict<Int, Int>, times: Int) Int {
@@ -211,12 +211,14 @@ fn start_a_task() Void {
 // As values, so that they do not become a part of this code. What the runtime makes at its first use is there
 // afterwards.
 with_numbers := [change_numbers]
-with_names := [change_names, append_names]
+with_names := [change_names]
 with_entries := [change_entries]
 with_text := [change_text]
 others := [first_use, count, use_buffers]
 checks := [counted, look]
 starts := [start_a_task]
+longer_names := [append_name]
+longer_texts := [append_text]
 for n in [20, 1000] {
   println(sum_of_numbers(numbers(n)) + with_numbers[0](numbers(n), 4))
   println(sum_of_names(names(n)) + with_names[0](names(n), 4))
@@ -230,3 +232,4 @@ for i in 3..60 {
   is_shown.set(true)
 }
 println(others.len() + checks.len() + starts.len() + shown.len())
+println(longer_names[0](names(3), 4).len() + longer_texts[0](text(3), 4).len())
