@@ -12,8 +12,8 @@ fn check_body(results: Vector<ValType>, body: Vector<Instr>) Result<Void, String
     TypeDef.Struct(
       "Pair",
       [
-        FieldDef.{ name: .None, mutable: false, ty: .I64 },
-        FieldDef.{ name: .None, mutable: false, ty: .I64 },
+        FieldDef.{ name: .None, writes: .Never, ty: .I64 },
+        FieldDef.{ name: .None, writes: .Never, ty: .I64 },
       ],
       .None,
       false,

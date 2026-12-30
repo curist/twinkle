@@ -236,7 +236,7 @@ fn def_shape(g: Group, td: TypeDef) String {
 }
 
 fn field_shape(g: Group, f: FieldDef) String {
-  "${f.mutable} ${g.val_shape(f.ty)}"
+  "${f.is_mutable()} ${g.val_shape(f.ty)}"
 }
 
 fn val_shapes(g: Group, vts: Vector<ValType>) String {

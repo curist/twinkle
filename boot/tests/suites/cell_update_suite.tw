@@ -1,0 +1,247 @@
+//! `Cell.update` in a program with tasks: what other tasks change meanwhile is not lost, and a function that changes the cell
+//! itself is an error.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+type Size = .{ width: Int, height: Int }
+
+type Shape = { Nothing, Circle(Float), Box(Size) }
+
+type Node = .{ value: Int, next: Cell<Int> }
+
+// Another task puts `other` into a cell with `first` while the function of an update waits. Gives what the update stored.
+fn overtaken<T>(first: T, other: T, step: fn(T) T) T {
+  c := Cell.new(first)
+  waited := Cell.new(false)
+  started: Channel<Bool> = Channel.new()
+  go_on: Channel<Bool> = Channel.new()
+  t := Task.spawn(fn() {
+    c.update(fn(v) {
+      if !waited.get() {
+        waited.set(true)
+        _ := started.send(true)
+        _ := go_on.recv()
+      }
+      step(v)
+    })
+  })
+  _ := started.recv()
+  c.set(other)
+  _ := go_on.send(true)
+  t.await()
+}
+
+fn byte(n: Int) Byte {
+  Byte.from_int(n).unwrap()
+}
+
+// The error of a task that runs `f`.
+fn error_of(f: fn() Void) String {
+  case Task.spawn(f).try_await() {
+    .Ok(_) => "no error",
+    .Err(message) => message,
+  }
+}
+
+refused := "Cell.update: the function changes the cell that it is called for"
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("cell update beside tasks")
+    .test(
+      "the function is called again if another task was faster, whatever the cell holds",
+      fn() {
+        try assert.equal(overtaken(0, 10, fn(n) { n + 1 }), 11)
+        try assert.equal(overtaken(0.5, 2.0, fn(x) { x * 2.0 }), 4.0)
+        try assert.equal(overtaken(false, true, fn(x) { !x }), false)
+        try assert.equal(overtaken(byte(1), byte(200), fn(x) { byte(x.to_int() + 1) }), byte(201))
+        try assert.equal(overtaken("a", "b", fn(s) { s.concat("!") }), "b!")
+        try assert.equal(overtaken([1], [2, 3], fn(xs) { xs.append(4) }), [2, 3, 4])
+        try assert.equal(
+          overtaken(
+            (0, "a"),
+            (5, "b"),
+            fn(p) {
+              (n, s) := p
+              (n + 1, s.concat("!"))
+            },
+          ),
+          (6, "b!"),
+        )
+        try assert.equal(
+          overtaken(Dict.new(), Dict.new().set("a", 1), fn(d) { d.set("b", 2) }),
+          Dict.new().set("a", 1).set("b", 2),
+        )
+        nothing: Int? = .None
+        next := fn(o: Int?) Int? {
+          .Some(o.unwrap_or(0) + 1)
+        }
+        try assert.equal(overtaken(nothing, .Some(5), next), .Some(6))
+        try assert.equal(overtaken(.Some(5), nothing, next), .Some(1))
+
+        size := overtaken(
+          Size.{ width: 1, height: 1 },
+          .{ width: 2, height: 5 },
+          fn(s) {
+            s.width = .inc()
+            s
+          },
+        )
+        try assert.is_true(size == .{ width: 3, height: 5 })
+        circle: Shape = .Circle(1.5)
+        shape := overtaken(
+          Shape.Nothing,
+          circle,
+          fn(s) {
+            case s {
+              .Circle(r) => .Box(.{ width: r.to_int(), height: 2 }),
+              _ => .Nothing,
+            }
+          },
+        )
+        try assert.is_true(shape == .Box(.{ width: 1, height: 2 }))
+        one := fn(_: Int) Int { 1 }
+        two := fn(_: Int) Int { 2 }
+        twice := fn(f: fn(Int) Int) fn(Int) Int {
+          fn(n) { f(n) * 2 }
+        }
+        try assert.equal(overtaken(one, two, twice)(0), 4)
+        .Ok
+      },
+    )
+    .test(
+      "a number is the same if its bits are",
+      fn() {
+        nan := Cell.new(0.0 / 0.0)
+        try assert.is_true(nan.update(fn(x) { x + 1.0 }) != nan.get())
+        try assert.equal(overtaken(0.0, -0.0, fn(x) { 1.0 / x }), -1.0 / 0.0)
+        .Ok
+      },
+    )
+    .test(
+      "no update is lost when many tasks count",
+      fn() {
+        total := Cell.new(0)
+        text := Cell.new("")
+        tasks := collect _ in 0..8 {
+          Task.spawn(fn() {
+            for _ in 0..20 {
+              total.update(fn(n) {
+                Task.yield()
+                n + 1
+              })
+              text.update(fn(s) { s.concat("x") })
+            }
+          })
+        }
+        for t in tasks {
+          t.await()
+        }
+        try assert.equal((total.get(), text.get().len()), (160, 160))
+        .Ok
+      },
+    )
+    .test(
+      "changing the cell in the function is an error, and not one of the next try",
+      fn() {
+        c := Cell.new(0)
+        d := Cell.new(0.0)
+        for change in [
+          fn(n: Int) { c.set(n + 5) },
+          fn(n: Int) {
+            _ := c.update(fn(m) { m + n })
+          },
+          // Also if there is another update in between, or a wait.
+          fn(n: Int) {
+            _ := d.update(fn(x) {
+              Task.yield()
+              c.set(n)
+              x
+            })
+          },
+        ] {
+          tries := Cell.new(0)
+          message := error_of(fn() {
+            c.update(fn(n) {
+              if tries.update(fn(t) { t + 1 }) > 1 {
+                error("the function was called again")
+              }
+              change(n)
+              n + 1
+            })
+          })
+          try assert.equal(message, refused)
+        }
+        .Ok
+      },
+    )
+    .test(
+      "everything else is allowed in the function",
+      fn() {
+        c := Cell.new(1)
+        d := Cell.new(10)
+        sum := c.update(fn(n) {
+          d.set(20)
+          inner := d.update(fn(m) { m + c.get() })
+          n + inner
+        })
+        try assert.equal((sum, c.get(), d.get()), (22, 22, 21))
+        c.set(3)
+        d.set(4)
+
+        // A cell in the cell that is updated is another one.
+        node := Cell.new(Node.{ value: 1, next: c })
+        node.update(fn(n) {
+          n.next.set(7)
+          n.value = 2
+          n
+        })
+        try assert.equal((node.get().value, c.get()), (2, 7))
+        .Ok
+      },
+    )
+    .test(
+      "each task has its own updates",
+      fn() {
+        // The top level changes the cell while another task updates it, and may update it as well.
+        c := Cell.new(0)
+        waited := Cell.new(false)
+        started: Channel<Bool> = Channel.new()
+        go_on: Channel<Bool> = Channel.new()
+        t := Task.spawn(fn() {
+          c.update(fn(n) {
+            if !waited.get() {
+              waited.set(true)
+              _ := started.send(true)
+              _ := go_on.recv()
+            }
+            n + 1
+          })
+        })
+        _ := started.recv()
+        c.set(10)
+        try assert.equal(c.update(fn(n) { n + 10 }), 20)
+        _ := go_on.send(true)
+        try assert.equal(t.await(), 21)
+
+        // One that failed leaves nothing behind for those that get its stack.
+        for _ in 0..3 {
+          try assert.equal(
+            error_of(fn() {
+              c.update(fn(_) {
+                Task.yield()
+                error("no")
+              })
+            }),
+            "no",
+          )
+          c.set(1)
+          Task.spawn(fn() { c.set(2) }).await()
+          c.update(fn(n) { n + 1 })
+        }
+        try assert.equal(c.get(), 3)
+        .Ok
+      },
+    )
+}

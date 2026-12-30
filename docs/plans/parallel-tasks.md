@@ -1,6 +1,6 @@
 # Tasks on several cores: steps
 
-**Status:** step 1 is built, natively and on Wasm, and so are steps 2 and 3. The reasons are in [the design](../design/parallel-tasks.md), and the
+**Status:** step 1 is built, natively and on Wasm, and so are steps 2 to 6. The reasons are in [the design](../design/parallel-tasks.md), and the
 [decisions](../design/parallel-tasks.md#decisions) are made.
 
 **Goal:** native programs run tasks on several cores. A program without tasks costs what it does today.
@@ -25,7 +25,7 @@ Built. How it works is in [the design](../design/parallel-tasks.md#tasks-and-cha
 
 ## Step 2: state of the thread
 
-Built, see "What code needs all the time" in [native-backend.md](../design/native-backend.md#tasks). `tw_state` in `twinkle.h` is what is there, `new_stack` in `twinkle_tasks.c` makes the stacks, and the tests are
+Built, see "What code needs all the time" in [native-backend.md](../design/native-backend.md#tasks). `tw_state` in `twinkle.h` is what is there, `tw_new_stack` in `twinkle_stacks.c` makes the stacks, and the tests are
 `tools/native/system/stacks.c` and the mistakes in `task_check.py` and `connection_check.py`.
 
 - A stack ends 1 MB before the end of its range, because of large pages. That costs no memory, but one more instruction where the state is looked up.
@@ -36,31 +36,53 @@ Built, see "What code needs all the time" in [native-backend.md](../design/nativ
 
 Built. How it works is in [the design](../design/parallel-tasks.md#changing-the-form-of-a-shared-value), and the tests are `second_forms_suite.tw` and `tools/native/forms_check.py`.
 
-- The sanitizer also finds the free slot behind the tail of a boxed vector, which step 5 is about: two tasks that add new keys to the same dict both take it, in the order of the keys. The test leaves that out until then.
-
 ## Step 4: checks
 
-- Counted loops in pieces, in the C backend. Look at what clang makes of them: the inner loop has to stay as it was.
-- Other loops, functions in a circle of calls. Nothing in a program that never spawns.
-- `TW_TASK_SEED`. A loop of each kind that never ends, and another task that has to get a turn with the seed.
+**Built** on one thread: `codegen/c/checks.tw` decides where they are, `counted_loops.tw` makes the pieces, `call_graph.tw` finds the circles, `twinkle_turns.c` ends turns. How it works is in the
+[design](../design/parallel-tasks.md#checks), and what it costs too.
+
+- The gate is met, but not by much: the benchmarks lose 4.9% of instructions in the mean. The compiler itself loses 1.9%, and its file is 1.4% larger.
+- A program without tasks has the same C as before.
+- `tools/native/turn_check.py` runs every kind of loop and circle, `tools/task_checks_mistakes.py` puts mistakes into the pass, `tools/native/turn_bench.py` counts the instructions.
+- The specification still says that control switches only at task points, and so does API.md. Both change with step 7, see the decisions.
+
+Not done, each only if a real program needs it:
+
+- `float_write_in_order` takes 3.7 times the instructions. Clang does several of its rounds at once if it knows that the loop runs as a whole, and does not see that with a loop around it. It did when the C read the length of the vector once for each piece.
+- Loops up to and with the end (`i <= n`) check in each round. In pieces, the number after the largest `Int` needs care.
+- Loops with more conditions than the end check in each round. Pieces cost more there, as such loops mostly have few rounds.
 
 ## Step 5: what is shared
 
-- `Cell`: atomic, `update` with compare and swap. On Wasm `update` compares after the call and tries again. Room behind strings and vectors: compare and swap. Then `second_forms.tw` can add new keys and append strings. Lazily made values: release.
-- Module variables: take ownership away when stored, in programs with tasks. `retire` writes only if needed.
-- `TW_TASK_CHECK`: the walk from the design.
-- `lsp.tw`: one task owns the state. A lint rule for `c.set(… c.get() …)`.
-- The memory of `Buffer` behind a lock.
+**Built.** How it works is in [the design](../design/parallel-tasks.md#how-it-is-built), and [cells](../design/parallel-tasks.md#cells) have their own part there.
+
+- `tools/native/shared_check.py` runs suites whose tests hold in every order (`boot/tests/in_any_order.tw`) with many seeds and with `TW_TASK_CHECK`, and puts mistakes into the C.
+- `tools/native/forms_check.py` runs the functions of the runtime from several threads with the thread sanitizer: room behind strings and vectors, new keys, cells, literals, module variables, buffers.
+- `tools/shared_by_tasks_mistakes.py` puts mistakes into the compiler, and `shared_by_tasks_suite.tw` has to notice them.
+- `tools/native/lsp_check.py` types quickly at the language server, whose turns end anywhere. One task owns the state of `boot/commands/lsp.tw`.
+- The lint rule is `lost-update`.
+- Programs without tasks have the same C as before, and Wasm programs are the same.
 
 ## Step 6: collector
 
-- A thread takes blocks, `close_ranges` for all threads, `taken` added up. Stop, outside, go on.
-- A test in C like `collector_bench.c` that uses it from several threads.
+**Built**, and tested from C without the scheduler: `twinkle_threads.c` stops the threads, `twinkle_heap.c` collects, `boot/collector/allocate.tw` gives each thread its blocks. How
+it works is in the [design](../design/parallel-tasks.md#4-collector).
+
+- `tools/native/shared_heap_check.py` runs threads that make, change, swap and drop objects, also with the thread sanitizer, and makes the mistakes. The model of the collector has several
+  threads too, which take turns, so its mistakes are found on Wasm.
+- One thread is as fast as before: every benchmark needs less than 1% more instructions, and most of that is the start of the program. The holes of an own block need no lock.
+- **Still open:** whether making objects gets faster with more threads. `tools/native/shared_heap_bench.py` measures it, alone on the machine.
+- The runtime has no checks. So a hash or a copy of a huge value makes everybody wait for it.
+- A thread that is asked while the system runs another program holds up all others. Nothing here can help that.
 
 ## Step 7: scheduler
 
 - One lock, a loop for each thread, the watcher, idle threads. The lock goes over the switch with the task.
+- **Nobody makes an object or passes a check while they have this lock.** Who waits for the lock counts as running. So if its owner stopped all others, both would wait for ever. Today `finish` makes
+  the failure of a task in the middle of its work on the queues (`tw_make_failure`), and tasks and channels make objects too. That has to come before the lock. With `-DTW_CHECK_STOPS` one more line can test it.
+- Each thread calls `tw_thread_begins` and `tw_handle_faults`. An idle one is outside. So is one that waits for the end of another one.
 - Signals for a stack that is full, on each thread. The state is found from the stack pointer that was interrupted.
+- An error that ends the program while others run: see the last point of boundary 3 in [native-boundaries.md](native-boundaries.md).
 - Thread sanitizer with the calls that tell it about switches.
 - Count switches and time spent waiting for the lock, for step 8.
 

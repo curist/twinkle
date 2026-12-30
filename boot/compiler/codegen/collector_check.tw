@@ -7,6 +7,7 @@
 
 use compiler.codegen.emit.{function_symbol}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
+use compiler.codegen.refs.{fold_refs, functions_in}
 use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.wasm_ir.{FuncDef, Instr}
 use compiler.symbol_names.{collector, declared}
@@ -42,7 +43,7 @@ pub fn check_collector(linked: LinkedModule) Result<Void, String> {
     program.funcs[f.name] = f
   }
   for g in linked.globals {
-    if g.mutable {
+    if g.is_variable() {
       program.mutable_globals[g.name] = true
     }
   }
@@ -62,7 +63,7 @@ pub fn check_collector(linked: LinkedModule) Result<Void, String> {
       .Some(what) => return .Err("${way(caller, name)} ${what}"),
       .None => {},
     }
-    for called in calls(f.body, []) {
+    for called in functions_in(f.body) {
       if !caller.has(called) {
         caller[called] = .Some(name)
         queue = .append(called)
@@ -88,48 +89,35 @@ fn way(caller: Dict<String, String?>, name: String) String {
   names.join(" -> ")
 }
 
-fn calls(body: Vector<Instr>, found: Vector<String>) Vector<String> {
-  for instr in body {
-    found = case instr {
-      .Call(sym) => found.append(sym),
-      .ReturnCall(sym) => found.append(sym),
-      .If(_, yes, no) => calls(no, calls(yes, found)),
-      .Block(_, _, inner) => calls(inner, found),
-      .Loop(_, _, inner) => calls(inner, found),
-      _ => found,
-    }
-  }
-  found
-}
-
 fn forbidden(p: Program, body: Vector<Instr>) String? {
-  for instr in body {
-    found: String? = case instr {
-      .StructNew(sym) => makes("struct.new", sym),
-      .ArrayNew(sym) => makes("array.new", sym),
-      .ArrayNewDefault(sym) => makes("array.new_default", sym),
-      .ArrayNewFixed(sym, _) => makes("array.new_fixed", sym),
-      .ArrayNewData(sym, _) => makes("array.new_data", sym),
-      .CallRef(_) => .Some("calls a function value (call_ref)"),
-      .ReturnCallRef(_) => .Some("calls a function value (return_call_ref)"),
-      .CallIndirect(_, _) => .Some("calls a function value (call_indirect)"),
-      .GlobalGet(sym) => if p.mutable_globals.has(sym) {
-        .Some("reads a variable that is not in raw memory (global.get ${sym})")
-      } else {
-        .None
-      },
-      .If(_, yes, no) => p.forbidden(yes).or_some(p.forbidden(no)),
-      .Block(_, _, inner) => p.forbidden(inner),
-      .Loop(_, _, inner) => p.forbidden(inner),
-      _ => .None,
-    }
-    if found.is_some() {
-      return found
-    }
-  }
-  .None
+  fold_refs(
+    body,
+    .None,
+    fn(found: String?, r) {
+      found.or_else(fn() {
+        case r {
+          .Makes(sym) => makes(sym),
+          .MakesFromData(sym, _) => makes(sym),
+          .CallsValue(ty, _) => .Some("calls a function value (${ty})"),
+          .Global(sym) => if p.mutable_globals.has(sym) {
+            .Some("uses a variable that is not in raw memory (${sym})")
+          } else {
+            .None
+          },
+          .Nothing => .None,
+          .Bodies(_, _) => .None,
+          .Calls(_, _) => .None,
+          .TakesFunction(_) => .None,
+          .Uses(_) => .None,
+          .Copies(_, _) => .None,
+          .Tests(_) => .None,
+          .NullOf(_) => .None,
+        }
+      })
+    },
+  )
 }
 
-fn makes(instr: String, sym: String) String? {
-  .Some("makes an object (${instr} ${sym})")
+fn makes(sym: String) String? {
+  .Some("makes an object (${sym})")
 }

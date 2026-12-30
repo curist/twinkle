@@ -11,6 +11,7 @@
 
 use compiler.codegen.c.values.{Types}
 use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.refs.{fold_refs}
 use compiler.codegen.wasm_ir.{Instr}
 use compiler.graph_scc
 
@@ -125,18 +126,29 @@ fn type_node(text: String) String {
 }
 
 fn uses_of(body: Vector<Instr>, uses: Uses) Uses {
-  for instr in body {
-    case instr {
-      .ReturnCall(sym) => uses.calls = .append(sym),
-      .ReturnCallRef(ty) => uses.value_calls = .append(ty),
-      .RefFunc(sym) => uses.values[sym] = true,
-      .If(_, then_body, else_body) => uses = uses_of(else_body, uses_of(then_body, uses)),
-      .Block(_, _, inner) => uses = uses_of(inner, uses),
-      .Loop(_, _, inner) => uses = uses_of(inner, uses),
-      _ => {},
-    }
-  }
-  uses
+  fold_refs(
+    body,
+    uses,
+    fn(uses, r) {
+      case r {
+        .Calls(sym, .GivenUp) => uses.calls = .append(sym),
+        .CallsValue(ty, .GivenUp) => uses.value_calls = .append(ty),
+        .TakesFunction(sym) => uses.values[sym] = true,
+        .Calls(_, .Kept) => {},
+        .CallsValue(_, .Kept) => {},
+        .Nothing => {},
+        .Bodies(_, _) => {},
+        .Makes(_) => {},
+        .MakesFromData(_, _) => {},
+        .Uses(_) => {},
+        .Copies(_, _) => {},
+        .Tests(_) => {},
+        .NullOf(_) => {},
+        .Global(_) => {},
+      }
+      uses
+    },
+  )
 }
 
 fn class_of(cs: Classes, node: String) String {

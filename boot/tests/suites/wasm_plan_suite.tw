@@ -77,6 +77,7 @@ fn mk_module(funcs: Vector<AnfFunctionDef>) AnfModule {
     global_monos: Dict.new(),
     global_names: Dict.new(),
     lib_exports: [],
+    switches: .AtWaits,
   }
   m
 }
@@ -202,6 +203,7 @@ pub fn test_plan_empty_module() Result<Void, String> {
     global_monos: Dict.new(),
     global_names: Dict.new(),
     lib_exports: [],
+    switches: .AtWaits,
   }
   env := resolver.empty_env()
   builtins := empty_builtins()
@@ -1013,6 +1015,7 @@ pub fn test_plan_module_globals() Result<Void, String> {
     global_monos,
     global_names,
     lib_exports: [],
+    switches: .AtWaits,
   }
   reg := plan(anf, resolver.empty_env(), empty_builtins())
 

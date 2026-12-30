@@ -5,11 +5,14 @@
 //! but a program with little alive saves hardly any memory by that. The least time for all memory
 //! together is where the allowance grows with the square root of what is alive ("Optimal heap limits
 //! for reducing browser memory use", Kirisame and others, 2022).
+//!
+//! Stacks count like objects that are alive, because every collection searches them. A deep recursion can have a stack that is
+//! much larger than all its objects. Without this, it would be searched again after every few of them.
 
 use .heap
 use .heap.{Heap}
 
-/// The bytes that a program may take before the next collection, when `used` are in use now.
+/// The bytes that a program may take before the next collection, when `used` are in use now, by objects and on stacks.
 pub fn after(h: Heap, used: Int) Int {
   // In KB, because the product of two sizes in bytes can be too large for an `Int`.
   allowance := root((used >> 10) * (balance() >> 10)) << 10

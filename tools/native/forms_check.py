@@ -19,12 +19,17 @@ from concurrent.futures import ThreadPoolExecutor
 from check import HERE, ROOT, RUNTIME, builder, jobs
 
 FUNCTIONS = ['numbers', 'names', 'entries', 'sum_of_numbers', 'sum_of_names', 'sum_of_entries', 'change_numbers',
-             'change_names', 'change_entries']
+             'change_names', 'change_entries', 'text', 'sum_of_text', 'change_text', 'first_use', 'count', 'counted', 'look',
+             'use_buffers', 'append_name', 'append_text']
 
 # What the check has to notice: a name, options, the file, and what is changed in it. PROGRAM stands for all C files of
 # the program: which function is in which of them is not decided here.
 PROGRAM = 'program'
 IN_TREE_OF_DICT = r'(rt_dict__tree_of\([^;{]*\{(?s:.*?))TW_PUBLISH_IN_FIELD\(rt_types__PDict, (.*), f_root, (\w+)\);'
+# A free slot is found and taken in two steps, and another thread comes in between.
+SWAP_AT = r'TW_SWAP_AT\(rt_types__{}, (\w+), (\w+), (.+), (\w+)\);'
+TAKEN = (r'({{ extern void meet_other(void); TW_AT(rt_types__{0}, \1, \2) == \3 ? '
+         r'(meet_other(), TW_SET_AT(rt_types__{0}, \1, \2, \4), 1) : 0; }});')
 MISTAKES = [
     # Zig's clang accepts the sanitizer and then checks nothing.
     ('two threads add to one variable', ['-DRACE'], None, '', ''),
@@ -35,6 +40,16 @@ MISTAKES = [
     ('a dict loses its entries when it has a tree', [], PROGRAM, IN_TREE_OF_DICT,
      r'\g<0> TW_SET_FIELD(rt_types__PDict, \2, f_entries, 0);'),
     ('a tree is made for every change', [], PROGRAM, IN_TREE_OF_DICT, r'\1'),
+    ('a slot behind a vector is taken by an ordinary write', [], PROGRAM, SWAP_AT.format('Array'), TAKEN.format('Array')),
+    ('a byte behind a string is taken by an ordinary write', [], PROGRAM, SWAP_AT.format('ArrayByte'), TAKEN.format('ArrayByte')),
+    ('a longer tail is there before its new element', [], PROGRAM,
+     r'(rt_arr__push\([^;{]*\{(?s:.*?)TW_SWAP_AT(?s:.*?)more_tail_room.*\n(?:.*\n){2})(.*TW_SET_AT.*\n)((?s:.*?)\n      \}\n)', r'\1\3\2'),
+    ('an update of a cell is stored by an ordinary write', [], PROGRAM, r'TW_SWAP_FIELD\((\w+), (\S+), (\w+), (\w+), (\w+)\)',
+     r'(TW_FIELD(\1, \2, \3) == \4 ? (TW_SET_FIELD(\1, \2, \3, \5), 1) : 0)'),
+    ('a module variable or a literal is stored like a number', [], 'twinkle_shared.h', r'(#define TW_PUBLISH\(place, v\)) .*',
+     r'\1 ((place) = (v))'),
+    ('a string of one byte is stored like a number', [], PROGRAM, 'TW_PUBLISH_AT', 'TW_SET_AT'),
+    ('the memory for buffers has no lock', [], 'twinkle_shared.h', r'while \(!__atomic_compare_exchange_n\(&tw_has_memory.*\) \{', 'while (0) {'),
     # Any variable of the runtime will do.
     ('a second result is in a variable', [], PROGRAM, r'TW_STATE->was_replace', '*(int32_t *)&tw_start_time'),
 ]
@@ -72,6 +87,13 @@ def main():
         if len(names) != len(FUNCTIONS):
             print(f'FAILED not all functions are in the C files: {names}')
             return 1
+        # The start of the runtime, and what the program itself does.
+        with open(f'{written}/program.c') as f:
+            text = f.read()
+        *start, top_level = re.search(r'^static void program\(void\) \{\n(.*?)^\}$', text, re.M | re.S)[1].splitlines()
+        shown = re.search(r'\bglobal_user_\w*__is_shown_\w+', text)[0]
+        heads.append(f'#define IS_SHOWN __atomic_load_n(&{shown}, __ATOMIC_ACQUIRE)\n')
+        heads.append(f'#define START_RUNTIME() do {{ {" ".join(start)} }} while (0)\n#define TOP_LEVEL() {top_level.strip(" ;")}\n')
         with open(f'{written}/functions.h', 'w') as f:
             f.writelines(heads)
 

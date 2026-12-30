@@ -416,6 +416,7 @@ fn test_module() Result<Void, String> {
     global_monos: Dict.new(),
     global_names: Dict.new(),
     lib_exports: [],
+    switches: .AtWaits,
   }
   try assert.equal(module.functions.len(), 1)
 

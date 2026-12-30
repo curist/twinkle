@@ -74,6 +74,8 @@ static tw_ref names(int n) {
   TW_SET_FIELD(rt_types__PVec, v, f_own, 0);
   return v;
 }
+// No thread can own a string.
+static tw_ref text(int n) { return TEXT(n); }
 static tw_ref entries(int n) {
   tw_ref v = ENTRIES(n);
   TW_SET_FIELD(rt_types__PDict, v, f_own, 0);
@@ -114,14 +116,73 @@ static void share(const char *name, tw_ref v, tw_ref same, int64_t (*read)(tw_re
   if (wrong != before) printf("%s: %d threads got something else\n", name, wrong - before);
 }
 
+// Two threads take the room behind one value. If one is done before the other looks, nothing goes wrong, even if taking it
+// is two steps. So the mistakes in forms_check.py call `meet_other` between the steps: then both find the room
+// free, whatever the machine does.
+static int not_met;
+void meet_other(void) {
+  if (!__atomic_load_n(&not_met, __ATOMIC_RELAXED)) return;
+  __atomic_sub_fetch(&not_met, 1, __ATOMIC_RELAXED);
+  while (__atomic_load_n(&not_met, __ATOMIC_RELAXED)) sched_yield();
+}
+
+static tw_ref (*append_to_it)(tw_ref, int64_t);
+static tw_ref longer[2];
+static const int64_t appended[2] = {7, 8000};
+static void append(int number) { longer[number] = append_to_it(shared, appended[number]); }
+
+// The first append to `v` gives a value that has room behind it, and the second one does not.
+static void take_room(const char *name, tw_ref v, tw_ref (*append_one)(tw_ref, int64_t), int64_t (*sum)(tw_ref)) {
+  shared = append_one(v, 1), append_to_it = append_one, not_met = 2;
+  tw_ref same = append_one(v, 1);
+  run_threads(2, append);
+  not_met = 0;
+  for (int i = 0; i < 2; i++) {
+    if (sum(longer[i]) != sum(append_one(same, appended[i]))) printf("%s: two threads took the same room\n", name), wrong++;
+  }
+}
+
 #ifdef RACE
 // Without this the check could be one that finds nothing.
 static int64_t race;
 static void add(int number) { race += number; }
 #endif
 
+// The top level stores module variables, and is also the first one to use anything.
+static int top_level_runs = 1;
+static void beside_top_level(int number) {
+  if (!number) {
+    TOP_LEVEL();
+    __atomic_store_n(&top_level_runs, 0, __ATOMIC_RELAXED);
+    return;
+  }
+  while (__atomic_load_n(&top_level_runs, __ATOMIC_RELAXED)) {
+    if (IS_SHOWN && !LOOK()) __atomic_add_fetch(&wrong, 1, __ATOMIC_RELAXED);
+  }
+}
+
+static int64_t uses[READERS];
+static void use_first(int number) { uses[number] = FIRST_USE(3); }
+
+static void count(int number) { COUNT(20); }
+
+static void use_buffers(int number) {
+  if (USE_BUFFERS(60)) __atomic_add_fetch(&wrong, 1, __ATOMIC_RELAXED);
+}
+
 static void test(void) {
-  program();
+  START_RUNTIME();
+  run_threads(READERS, use_first);
+  for (int i = 1; i < READERS; i++) {
+    if (uses[i] != uses[0]) puts("what is made at its first use is not the same for all"), wrong++;
+  }
+  run_threads(READERS, beside_top_level);
+  if (wrong) puts("a module variable was not what the top level stored");
+  run_threads(READERS, count);
+  if (COUNTED() != READERS * 20 * 100001ll) puts("an update of a cell is lost"), wrong++;
+  int before = wrong;
+  run_threads(READERS, use_buffers);
+  if (wrong != before) puts("two threads have the same buffer");
 #ifdef RACE
   run_threads(2, add);
 #endif
@@ -132,13 +193,16 @@ static void test(void) {
       share("vector of Int", v, numbers(n), SUM_OF_NUMBERS, CHANGE_NUMBERS);
       if (!numbers_kept(vector, v)) puts("a vector has changed for its readers, or has no second form"), wrong++;
       share("vector of String", names(n), names(n), SUM_OF_NAMES, CHANGE_NAMES);
+      share("string", text(n), text(n), SUM_OF_TEXT, CHANGE_TEXT);
       tw_ref d = entries(n);
       struct rt_types__PDict dict = *(struct rt_types__PDict *)d;
       share("dict", d, entries(n), SUM_OF_ENTRIES, CHANGE_ENTRIES);
       if (!entries_kept(dict, d)) puts("a dict has changed for its readers, or has no second form"), wrong++;
     }
   }
+  take_room("vector", names(20), APPEND_NAME, SUM_OF_NAMES);
+  take_room("string", text(20), APPEND_TEXT, SUM_OF_TEXT);
   puts(wrong ? "wrong" : "right");
 }
 
-int main(int argc, char **argv) { tw_main(argc, argv, 0, 0, test, 0); }
+int main(int argc, char **argv) { tw_main(argc, argv, 16, 65536, test, 0); }

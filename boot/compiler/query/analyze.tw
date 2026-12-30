@@ -17,6 +17,7 @@ use compiler.graph_scc
 use compiler.imports
 use compiler.imports.{DependencyPlan}
 use compiler.lint
+use compiler.lost_updates.{lost_updates}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.needs.{Failure}
 use compiler.query.cache
@@ -1170,6 +1171,7 @@ fn lint_findings(state: AnalysisState, checked: checker.CheckResult, input: Modu
   findings := lint
     .lint_module(input.parsed.module, checked.env, checked.type_map, text)
     .concat(dropped)
+    .concat(lost_updates(input.parsed.module, checked, text))
   .{
     rewrites: collect rw in checked.rewrites {
       .{ path, rewrite: rw }

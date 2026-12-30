@@ -29,6 +29,7 @@ same, and formatting it once more must not change it. `make fuzz` does that for 
 | `equality` | `==`, `!=` and `eq` on nested types with an own `eq`, NaN, cells and shared parts | a model of the types |
 | `keys` | generic functions that use their type parameters as keys, directly, through each other and through `eq` and `to_string` | a model that follows every function with every type it is used at |
 | `tasks` | tasks, channels, failures and deadlocks | a model of the scheduler |
+| `turns` | tasks that calculate for long, with results that do not depend on who has the turn when. `tools/native/turn_check.py` runs them with many seeds for the turns | the same calculations in Python |
 | `vectors` | vectors of `Int`, `Float`, `Bool`, `Byte` and a record that move between variables, records, enums, tuples, closures and helpers of one module, and several versions made from one by appending, or kept while the vector is used as a stack | a model with values that cannot change |
 | `vector_flows` | the same vectors passed through another module: generic functions, cells, dicts, tasks, old versions beside updated ones | the same statements in Python |
 | `large_vectors` | slices, joins, updates and pushes and pops of vectors with up to some ten thousand elements, whose old versions are kept and used again, in many programs mostly by appending to them | lists in Python |

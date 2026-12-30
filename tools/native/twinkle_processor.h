@@ -25,8 +25,11 @@ __attribute__((always_inline)) static inline char *tw_end_of_memory(void) {
 #endif
 }
 
-// Writes the registers that a function has to leave as they were to the address %0, with room for
-// TW_SAVED_REGISTERS words. They are the same on all systems, also for a function with TW_RESULTS.
+// TW_SAVE_REGISTERS(at) writes the registers that a function has to leave as they were to the address in the register `at`, with
+// room for TW_SAVED_REGISTERS words. They are the same on all systems, also for a function with TW_RESULTS.
+//
+// `tw_save_and_call(registers, f)` does that and goes on in `f`, which gets the same address, and where the stack of the caller ends:
+// what the caller and everyone before it needs later is in one of the two.
 #define TW_SAVED_REGISTERS 20
 
 // `tw_switch(from, to)` goes on with another stack. It puts the same registers on the stack in use and the
@@ -42,11 +45,14 @@ __attribute__((always_inline)) static inline char *tw_end_of_memory(void) {
 //
 // TW_EMPTY_STACK is where the stack pointer has to be when a function starts on such a stack.
 #if defined(__aarch64__)
-#define TW_SAVE_REGISTERS                                                                      \
-  "stp x19, x20, [%0]\n stp x21, x22, [%0, #16]\n stp x23, x24, [%0, #32]\n"                   \
-  "stp x25, x26, [%0, #48]\n stp x27, x28, [%0, #64]\n stp x29, x30, [%0, #80]\n"              \
-  "stp d8, d9, [%0, #96]\n stp d10, d11, [%0, #112]\n stp d12, d13, [%0, #128]\n"              \
-  "stp d14, d15, [%0, #144]\n"
+#define TW_SAVE_REGISTERS(at)                                                                  \
+  "stp x19, x20, [" at "]\n stp x21, x22, [" at ", #16]\n stp x23, x24, [" at ", #32]\n"        \
+  "stp x25, x26, [" at ", #48]\n stp x27, x28, [" at ", #64]\n stp x29, x30, [" at ", #80]\n"   \
+  "stp d8, d9, [" at ", #96]\n stp d10, d11, [" at ", #112]\n stp d12, d13, [" at ", #128]\n"   \
+  "stp d14, d15, [" at ", #144]\n"
+__attribute__((naked, noinline)) static uint64_t tw_save_and_call(uint64_t *registers, uint64_t (*f)(uint64_t *, char *)) {
+  __asm__(TW_SAVE_REGISTERS("x0") "mov x2, x1\n mov x1, sp\n br x2\n" : :);
+}
 #define TW_EMPTY_STACK(end) ((uintptr_t)(end) - 16)
 #define TW_PLACE_SIZE 160
 #define TW_FRAME_OF_PLACE(place) (((const uint64_t *const *)(place))[10])
@@ -71,9 +77,12 @@ static void *tw_new_place(char *end, void (*start)(void)) {
   return registers;
 }
 #elif defined(__x86_64__)
-#define TW_SAVE_REGISTERS                                                                      \
-  "movq %%rbx, (%0)\n movq %%rbp, 8(%0)\n movq %%r12, 16(%0)\n movq %%r13, 24(%0)\n"           \
-  "movq %%r14, 32(%0)\n movq %%r15, 40(%0)\n"
+#define TW_SAVE_REGISTERS(at)                                                                  \
+  "movq %%rbx, (" at ")\n movq %%rbp, 8(" at ")\n movq %%r12, 16(" at ")\n"                     \
+  "movq %%r13, 24(" at ")\n movq %%r14, 32(" at ")\n movq %%r15, 40(" at ")\n"
+__attribute__((naked, noinline)) static uint64_t tw_save_and_call(uint64_t *registers, uint64_t (*f)(uint64_t *, char *)) {
+  __asm__(TW_SAVE_REGISTERS("%%rdi") "movq %%rsi, %%rax\n leaq 8(%%rsp), %%rsi\n jmp *%%rax\n" : :);
+}
 // As if a call had just written its return address, which is 0 here.
 #define TW_EMPTY_STACK(end) ((uintptr_t)(end) - 24)
 #define TW_PLACE_SIZE 56

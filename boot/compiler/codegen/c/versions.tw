@@ -5,9 +5,10 @@
 //! clang rejects a program if a version in C has other parameters, and cannot link it if there is
 //! none. That the runtime still has all of them is for `boot/tests/suites/c_backend_suite.tw`.
 
-use compiler.codegen.linker.{linked_symbol}
+use compiler.codegen.linker.{linked_symbol, name_in_module}
 use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.runtime.text as text_search
+use compiler.codegen.wasm_ir.{FuncDef, GlobalDef}
 
 /// `helpers` are functions that only the shared versions of the others call. A program in C has
 /// no use for them. A C file includes `header` if it uses one of the functions.
@@ -41,6 +42,7 @@ pub fn versions_in_c() Vector<InC> {
         "store64",
         "copy",
         "clear",
+        "fill",
         "count_ones",
         "zeros_below",
         "fetch",
@@ -52,7 +54,41 @@ pub fn versions_in_c() Vector<InC> {
       // All files have `twinkle.h`.
       header: .None,
     },
+    // Only in programs with tasks, see `runtime/locked_memory.tw`.
+    .{
+      namespace: "rt.buf",
+      functions: ["lock_memory", "unlock_memory"],
+      helpers: [],
+      header: .None,
+    },
   ]
+}
+
+/// What only C has, for programs with tasks: see `checks`. They are in `twinkle.h`.
+pub check: FuncDef = .{ name: "tw_check", params: [], results: [], locals: [], body: [] }
+
+pub piece: FuncDef = .{
+  name: "tw_piece",
+  params: [.I64, .I64],
+  results: [.I64],
+  locals: [],
+  body: [],
+}
+
+pub counted: FuncDef = .{
+  name: "tw_counted",
+  params: [.I64, .I64],
+  results: [.I64],
+  locals: [],
+  body: [],
+}
+
+pub at_most: FuncDef = .{
+  name: "tw_at_most",
+  params: [.I64, .I64],
+  results: [.I64],
+  locals: [],
+  body: [],
 }
 
 // The headers, by the names that the functions have in a linked module.
@@ -60,6 +96,9 @@ headers := symbols()
 
 fn symbols() Dict<String, String?> {
   found: Dict<String, String?> = Dict.new()
+  for f in [check, piece, counted, at_most] {
+    found[f.name] = .None
+  }
   for v in versions_in_c() {
     for name in v.functions.concat(v.helpers) {
       found[linked_symbol(v.namespace, name)] = v.header
@@ -78,16 +117,14 @@ pub fn header_of(sym: String) String? {
   headers.get(sym).unwrap_or(.None)
 }
 
-// Second results of functions of the shared runtime, which has them as globals. Several threads would share a
-// variable, so in C these are fields with the same names in `tw_state` (`tools/native/twinkle.h`).
-second_results := ["was_replace", "dict_order_index", "dict_removed_index"]
-
-/// What C has in place of the global `sym` of a linked module, if it does not have a variable.
-pub fn place_in_state(sym: String) String? {
-  for name in second_results {
-    if sym == linked_symbol("rt.dict", name) {
-      return .Some("TW_STATE->${name}")
-    }
+/// What C has in place of `global`, if it does not have a variable. Several threads would share one.
+pub fn place_in_state(global: GlobalDef) String? {
+  case global.writes {
+    .ByItsTask => .Some("TW_STATE->${name_in_module(global.name)}"),
+    .Never => .None,
+    .BeforeTasks => .None,
+    .ByTopLevel => .None,
+    .AtFirstUse => .None,
+    .UnderLock => .None,
   }
-  .None
 }

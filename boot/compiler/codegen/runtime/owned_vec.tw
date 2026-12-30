@@ -15,7 +15,9 @@
 //! vector which does own its tail.
 
 use compiler.codegen.runtime.arr.{pv_TAIL_LEN, size_of_copy, typed_update_fns}
-use compiler.codegen.wasm_ir.{ExportDef, FieldDef, FuncDef, Instr, TypeDef, ValType, WasmModule}
+use compiler.codegen.wasm_ir.{
+  ExportDef, FieldDef, FieldWrites, FuncDef, Instr, TypeDef, ValType, WasmModule,
+}
 
 pub own_TAIL := 1
 
@@ -231,7 +233,14 @@ pub fn add_functions(m: WasmModule, added: Vector<FuncDef>) WasmModule {
 fn add_own_field(t: TypeDef) TypeDef {
   case t {
     .Struct(name, fields, sup, is_final) => if has_own("rt_types__${name}") {
-      own := FieldDef.{ name: .Some("own"), mutable: true, ty: .I32 }
+      // Whoever shares a vector ends the ownership, and others can have it already. A node is only reached
+      // through its vector.
+      writes: FieldWrites = if "rt_types__${name}" == t_NODE {
+        .BeforeShared
+      } else {
+        .WhileRead
+      }
+      own := FieldDef.{ name: .Some("own"), writes, ty: .I32 }
       .Struct(name, fields.append(own), sup, is_final)
     } else {
       t

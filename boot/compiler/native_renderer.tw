@@ -3,21 +3,21 @@
 
 use compiler.codegen.c.module as c_backend
 use compiler.codegen.c.module.{CFile}
-use compiler.codegen.codegen.{runtime}
+use compiler.codegen.codegen.{link_program}
 use compiler.module_compiler
+use compiler.query.cache as query_cache
 use lib.module.loader
 
 /// It is a program of its own beside the one that it belongs to, so its names have a prefix. It shows no
 /// traces of itself, and frees no memory.
 pub fn renderer_in_c() Vector<CFile> {
   entry := loader.resolve_module_path(loader.resolve_renderer_root(), ["native_trace_renderer"])
-  a := case module_compiler.compile_entry(entry) {
+  a := case module_compiler.compile_entry_for(query_cache.empty(), entry, .Native) {
     .Ok(a) => a,
     .Err(_) => error("boot/native_trace_renderer.tw does not compile"),
   }
-  rt := runtime()
   written := c_backend.emit_c(
-    rt.link_program_with(a.opt, a.env, a.builtins, a.debug_files),
+    link_program(a.opt, a.env, a.builtins, a.debug_files),
     .{ missing_hosts_trap: false, traced_from: .None, prefix: "renderer_" },
   )
   case written {

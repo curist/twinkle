@@ -33,6 +33,6 @@ pub fn sweep(h: Heap) Int {
       block = block + heap.block_size()
     }
   }
-  allocate.start_again(h, allowance.after(h, used))
+  allocate.start_again(h, allowance.after(h, used + heap.searched(h)))
   used
 }

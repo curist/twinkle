@@ -70,7 +70,7 @@ pub fn declare(ctx: Context, uses: Uses, declared: Dict<String, Bool>) Vector<St
     )});"
   }
   globals := collect name in uses.globals.keys().sort() {
-    if place_in_state(name).is_some() {
+    if place_in_state(ctx.globals.get(name).unwrap()).is_some() {
       continue
     }
     "TW_LOCAL extern ${ctx.types.c_type(ctx.globals.get(name).unwrap().ty)} ${ctx.name_of(

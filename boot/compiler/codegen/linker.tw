@@ -13,9 +13,11 @@
 //!   6. Rewrite and keep the functions: all of them (`link`), or those that the exports,
 //!      tables and globals lead to (`link_reachable`)
 
+use compiler.anf.{Switches}
 use compiler.artifacts.{DebugFile}
 use compiler.c_functions.{CFunction}
 use compiler.codegen.linker_dce.{Reached, nothing_reached}
+use compiler.codegen.refs.{refs}
 use compiler.codegen.runtime.library_externs.{is_for_library}
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, ExportMeta, ExternMeta, FieldDef, FuncDef, GlobalDef, HeapType,
@@ -41,6 +43,8 @@ pub type LinkedModule = .{
   c_functions: Dict<String, CFunction>,
   // File table for the twinkle.debug section, set by link_program.
   debug_files: Vector<DebugFile>,
+  // What the program was compiled for, set by link_program.
+  switches: Switches,
 }
 
 /// Two things of the same kind must not have one name: only one of them would be in the program,
@@ -98,6 +102,14 @@ fn qualify(prefix: String, sym: String) String {
 /// The name that the function `sym` of the module `namespace` has in a linked module.
 pub fn linked_symbol(namespace: String, sym: String) String {
   qualify(ns_prefix(namespace), sym)
+}
+
+/// The name of the linked `sym` in the module where it is defined.
+pub fn name_in_module(sym: String) String {
+  case sym.index_of("__") {
+    .Some(at) => sym.slice(at + 2, sym.len()),
+    .None => sym,
+  }
 }
 
 fn retain_final_exports(ns: String) Bool {
@@ -204,6 +216,8 @@ fn rewrite_instr(
     .ArrayGet(sym) => Instr.ArrayGet(rename(type_renames, sym)),
     .ArrayGetU(sym) => Instr.ArrayGetU(rename(type_renames, sym)),
     .ArraySet(sym) => Instr.ArraySet(rename(type_renames, sym)),
+    .ArrayCompareSwap(sym) => Instr.ArrayCompareSwap(rename(type_renames, sym)),
+    .StructCompareSwap(sym, i) => Instr.StructCompareSwap(rename(type_renames, sym), i),
     .ArrayCopy(dst, src) => Instr.ArrayCopy(rename(type_renames, dst), rename(type_renames, src)),
     // References — type renames for heap types
     .RefNull(ht) => Instr.RefNull(rewrite_heap_type(type_renames, ht)),
@@ -225,14 +239,17 @@ fn rewrite_instr(
       rewrite_val_type_opt(type_renames, result),
       rewrite_instrs(prefix, import_redirects, type_renames, body),
     ),
-    // Everything else passes through unchanged
-    _ => instr,
+    // The others have no names.
+    _ => case refs(instr) {
+      .Nothing => instr,
+      _ => error("linker: an instruction keeps the names of its module"),
+    },
   }
 }
 
 // ── TypeDef rewriting ──────────────────────────────────────────────────
 fn rewrite_field_def(type_renames: Dict<String, String>, fd: FieldDef) FieldDef {
-  .{ name: fd.name, mutable: fd.mutable, ty: rewrite_val_type(type_renames, fd.ty) }
+  .{ name: fd.name, writes: fd.writes, ty: rewrite_val_type(type_renames, fd.ty) }
 }
 
 fn rewrite_type_def(type_renames: Dict<String, String>, td: TypeDef) TypeDef {
@@ -406,7 +423,7 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
       out_globals = .append(
         GlobalDef.{
           name: qualify(prefix, g.name),
-          mutable: g.mutable,
+          writes: g.writes,
           ty: rewrite_val_type(type_renames, g.ty),
           init: rewrite_instrs(prefix, import_redirects, type_renames, g.init),
         },
@@ -625,6 +642,7 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
       export_meta: [],
       c_functions: Dict.new(),
       debug_files: [],
+      switches: .AtWaits,
     },
   )
 }

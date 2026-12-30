@@ -2,6 +2,7 @@
 
 use compiler.codegen.c.instructions.{Context}
 use compiler.codegen.c.values.{function_type}
+use compiler.codegen.refs.{fold_refs}
 use compiler.codegen.wasm_ir.{HeapType, Instr}
 
 /// Names of the linked module. `functions` has those of the host as well.
@@ -48,42 +49,34 @@ fn united(a: Dict<String, Bool>, b: Dict<String, Bool>) Dict<String, Bool> {
 
 /// `u` with what `body` mentions.
 pub fn add(u: Uses, ctx: Context, body: Vector<Instr>) Uses {
-  for instr in body {
-    case instr {
-      .GlobalGet(sym) => u.globals[sym] = true,
-      .GlobalSet(sym) => u.globals[sym] = true,
-      .RefCast(_, ht) => u = .add_heap_type(ctx, ht),
-      .RefTest(_, ht) => u = .add_heap_type(ctx, ht),
-      .StructNew(sym) => u.types[sym] = true,
-      .StructGet(sym, _) => u.types[sym] = true,
-      .StructGetS(sym, _) => u.types[sym] = true,
-      .StructSet(sym, _) => u.types[sym] = true,
-      .ArrayNew(sym) => u.types[sym] = true,
-      .ArrayNewDefault(sym) => u.types[sym] = true,
-      .ArrayNewFixed(sym, _) => u.types[sym] = true,
-      .ArrayNewData(sym, data) => {
-        u.types[sym] = true
-        u.data[data] = true
-      },
-      .ArrayGet(sym) => u.types[sym] = true,
-      .ArrayGetU(sym) => u.types[sym] = true,
-      .ArraySet(sym) => u.types[sym] = true,
-      .ArrayCopy(to, from) => {
-        u.types[to] = true
-        u.types[from] = true
-      },
-      .Call(sym) => u = .add_function(ctx, sym),
-      .ReturnCall(sym) => u = .add_function(ctx, sym),
-      .RefFunc(sym) => u = .add_function(ctx, sym),
-      .CallRef(ty) => u = .add_pointer(ctx, ty),
-      .ReturnCallRef(ty) => u = .add_pointer(ctx, ty),
-      .If(_, yes, no) => u = .add(ctx, yes).add(ctx, no),
-      .Block(_, _, inner) => u = .add(ctx, inner),
-      .Loop(_, _, inner) => u = .add(ctx, inner),
-      _ => {},
-    }
-  }
-  u
+  fold_refs(
+    body,
+    u,
+    fn(u, r) {
+      case r {
+        .Nothing => {},
+        .Bodies(_, _) => {},
+        .Calls(sym, _) => u = .add_function(ctx, sym),
+        .CallsValue(ty, _) => u = .add_pointer(ctx, ty),
+        .TakesFunction(sym) => u = .add_function(ctx, sym),
+        .Makes(sym) => u.types[sym] = true,
+        .MakesFromData(sym, data) => {
+          u.types[sym] = true
+          u.data[data] = true
+        },
+        .Uses(sym) => u.types[sym] = true,
+        .Copies(to, from) => {
+          u.types[to] = true
+          u.types[from] = true
+        },
+        .Tests(ht) => u = .add_heap_type(ctx, ht),
+        // C has the same null for all types.
+        .NullOf(_) => {},
+        .Global(sym) => u.globals[sym] = true,
+      }
+      u
+    },
+  )
 }
 
 /// `u` with the function `sym`, but not what its body mentions.

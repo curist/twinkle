@@ -1,0 +1,14 @@
+//! The suites whose tests hold in whatever order tasks have their turns. tools/native/shared_check.py runs them with
+//! many orders.
+
+use @std.testing as runner
+
+use .suites.api_cell_suite
+use .suites.cell_update_suite
+use .suites.shared_module_variables_suite
+
+runner.run_all([
+  api_cell_suite.suite(),
+  cell_update_suite.suite(),
+  shared_module_variables_suite.suite(),
+])

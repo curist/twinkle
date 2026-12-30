@@ -2,14 +2,17 @@
 
 use @std.testing.assert as assert
 
+use collector.allocate
 use collector.allowance
+use collector.bits
 use collector.blocks
 use collector.check
 use collector.heap
 use collector.mark
 use collector.object
 use collector.raw
-use tests.collector.model.{World, check_soundness, no_references, world, world_in}
+use collector.sweep
+use tests.collector.model.{World, check_soundness, no_references, random, world, world_in}
 use tests.collector.types
 
 // Each object leads to the next one, and the last to the first.
@@ -52,7 +55,7 @@ fn test_full() Result<World, String> {
   w.old_words = false
   for _ in 0..3 {
     w = try w.make_many(types.pair, 0, size / 32)
-    try assert.equal(heap.next(w.heap), heap.limit(w.heap))
+    try assert.equal(heap.next(w.threads[0]), heap.limit(w.threads[0]))
     try assert.equal(heap.end(w.heap), heap.reserved_end(w.heap))
     w = try w.collect_with([w.roots[1]])
     w = try w.collect_with([])
@@ -252,6 +255,65 @@ fn test_allowance() Result<World, String> {
   .Ok(w)
 }
 
+// All stacks together count like objects that are alive, but only those of the latest collection.
+fn test_allowance_with_stacks() Result<World, String> {
+  mb := 1 << 20
+  w := world(1 << 16, mb, 12)
+  h := w.heap
+  stack := raw.reserve(20 * mb)
+  for bytes in [20 * mb, 8 * mb, 0] {
+    allocate.close_ranges(h, w.threads[0])
+    mark.begin(h)
+    mark.add_words(h, stack, stack + bytes / 4)
+    mark.add_words(h, stack + bytes / 4, stack + bytes)
+    mark.trace(h)
+    used := sweep.sweep(h)
+    try assert.equal(used, 0)
+    try assert.equal(heap.allowance(h), allowance.after(h, bytes))
+  }
+  try assert.equal(heap.allowance(h), mb)
+  .Ok(w)
+}
+
+// The search for bits that only one of two tables has, against one that looks at every place by itself.
+fn test_only_in_one_table() Result<World, String> {
+  w := world(1 << 18, 1 << 20, 13)
+  h := w.heap
+  first := bits.origin(h, heap.starts(h))
+  second := bits.origin(h, heap.marks(h))
+  start := heap.start(h)
+  end := start + 8 * 1000
+  for i in 0..1000 {
+    // Many in both tables, few in one of them, and some words with none.
+    kind := random(w.seed, i, 1, 40)
+    if i / 64 % 5 == 3 {
+      continue
+    }
+    if kind < 20 or kind == 30 {
+      bits.add(first, start + 8 * i)
+    }
+    if kind < 20 or kind == 31 {
+      bits.add(second, start + 8 * i)
+    }
+  }
+  expected := end
+  for i in 0..1000 {
+    at := end - 8 * (i + 1)
+    if bits.has(first, at) and !bits.has(second, at) {
+      expected = at
+    }
+    try assert.equal(bits.next_only_in(first, second, at, end), expected)
+  }
+  try assert.is_true(expected < end)
+
+  // The end can be anywhere.
+  try assert.equal(bits.next_only_in(first, second, start, expected), expected)
+  try assert.equal(bits.next_only_in(first, second, start, expected - 8), expected - 8)
+  bits.clear(h, heap.starts(h))
+  bits.clear(h, heap.marks(h))
+  .Ok(w)
+}
+
 // Each of these is what a program leaves behind that does not keep its promise, in small objects, in
 // arrays and in large ones.
 fn test_broken_objects() Result<World, String> {
@@ -270,6 +332,7 @@ fn test_broken_objects() Result<World, String> {
   // One that is new. It is too large for a hole, so it does not go where the dead one was.
   w = try w.make(types.array_of_references, 20, no_references)
   new := w.latest
+  allocate.close_ranges(w.heap, w.threads[0])
   mark.begin(h)
   try check_soundness(h)
 
@@ -320,6 +383,8 @@ pub fn test() Result<String, String> {
     ("scattered objects", test_scattered),
     ("many references at the end", test_late_references),
     ("allowance", test_allowance),
+    ("allowance with stacks", test_allowance_with_stacks),
+    ("only in one table", test_only_in_one_table),
     ("broken objects", test_broken_objects),
   ] {
     done := try test().map_err(fn(message) {

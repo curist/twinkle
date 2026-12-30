@@ -11,6 +11,7 @@ extern twinkle_raw {
   fn store64(at: Int, value: Int)
   fn copy(to: Int, from: Int, size: Int)
   fn clear(at: Int, size: Int)
+  fn fill(at: Int, size: Int, byte: Int)
   fn count_ones(number: Int) Int
   fn zeros_below(number: Int) Int
   fn fetch(at: Int)
@@ -58,6 +59,11 @@ pub fn copy(to: Address, from: Address, size: Int) {
 /// Sets `size` bytes to 0.
 pub fn clear(at: Address, size: Int) {
   twinkle_raw.clear(at, size)
+}
+
+/// Sets each of `size` bytes to `byte`, a number from 0 to 255.
+pub fn fill(at: Address, size: Int, byte: Int) {
+  twinkle_raw.fill(at, size, byte)
 }
 
 /// How many of the 64 bits are 1.

@@ -10,7 +10,28 @@ pub type HeapType = { Named(String), Any, Eq, I31, Func, None_, Extern }
 pub type ValType = { I8, I32, I64, F64, Anyref, I31ref, Funcref, Ref(Bool, HeapType) }
 
 // ── Field definitions ───────────────────────────────────────────────
-pub type FieldDef = .{ name: String?, mutable: Bool, ty: ValType }
+/// When a field gets another value after its object was made. Wasm runs one task at a time and only asks whether
+/// that happens at all. Natively, several threads can have the object.
+pub type FieldWrites = {
+  Never,
+  /// Only while no other task can have the object.
+  BeforeShared,
+  /// Also while others read it. Each value that it ever has is a right answer for them.
+  WhileRead,
+  /// By `Cell.set` and `Cell.update`, of any task.
+  AsCell,
+}
+
+pub type FieldDef = .{ name: String?, writes: FieldWrites, ty: ValType }
+
+pub fn is_mutable(field: FieldDef) Bool {
+  case field.writes {
+    .Never => false,
+    .BeforeShared => true,
+    .WhileRead => true,
+    .AsCell => true,
+  }
+}
 
 // ── Type definitions ────────────────────────────────────────────────
 pub type TypeDef = {
@@ -25,7 +46,7 @@ pub type TypeDef = {
 }
 
 pub fn enum_tag_field() FieldDef {
-  .{ name: .Some("tag"), mutable: false, ty: .I32 }
+  .{ name: .Some("tag"), writes: .Never, ty: .I32 }
 }
 
 // ── Instructions ────────────────────────────────────────────────────
@@ -129,6 +150,10 @@ pub type Instr = {
   ArrayGet(String),
   ArrayGetU(String),
   ArraySet(String),
+  // Only in C, for tasks that run at the same time: puts a new value into an element or a field if it still has the
+  // expected one, and says whether it did. Numbers are compared by their bits.
+  ArrayCompareSwap(String),
+  StructCompareSwap(String, Int),
   ArrayLen,
   ArrayCopy(String, String),
   Call(String),
@@ -184,7 +209,33 @@ pub type ImportDef = .{
 }
 
 // ── Globals ─────────────────────────────────────────────────────────
-pub type GlobalDef = .{ name: String, mutable: Bool, ty: ValType, init: Vector<Instr> }
+/// Who gives a global another value than its first one, and when. Natively, several threads can have it.
+pub type GlobalWrites = {
+  Never,
+  /// The start of the program, when there are no tasks.
+  BeforeTasks,
+  /// The top level, while tasks read it.
+  ByTopLevel,
+  /// Whoever needs it first. Several may do that at the same time, each with a value that is right.
+  AtFirstUse,
+  /// Any task, under the lock of the memory for buffers.
+  UnderLock,
+  /// Each task has one of its own. In C it is the field of `struct tw_state` with this name.
+  ByItsTask,
+}
+
+pub type GlobalDef = .{ name: String, writes: GlobalWrites, ty: ValType, init: Vector<Instr> }
+
+pub fn is_variable(global: GlobalDef) Bool {
+  case global.writes {
+    .Never => false,
+    .BeforeTasks => true,
+    .ByTopLevel => true,
+    .AtFirstUse => true,
+    .UnderLock => true,
+    .ByItsTask => true,
+  }
+}
 
 // ── Exports ─────────────────────────────────────────────────────────
 pub type ExportDef = .{ wasm_name: String, func_sym: String }

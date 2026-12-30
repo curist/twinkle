@@ -1274,7 +1274,7 @@ fn is_field_path(e: Expr) Bool {
 }
 
 /// Structural equality of field/index path expressions (no source text).
-fn same_path(a: Expr, b: Expr) Bool {
+pub fn same_path(a: Expr, b: Expr) Bool {
   case a.kind {
     .Ident(na) => case b.kind {
       .Ident(nb) => na == nb,

@@ -155,8 +155,8 @@ fn check_body(body: Vector<Instr>) Result<Void, String> {
       func("user__$main::b", body),
     ],
     globals: [
-      .{ name: "variable", mutable: true, ty: .I64, init: [.I64Const(0)] },
-      .{ name: "constant", mutable: false, ty: .I64, init: [.I64Const(0)] },
+      .{ name: "variable", writes: .ByTopLevel, ty: .I64, init: [.I64Const(0)] },
+      .{ name: "constant", writes: .Never, ty: .I64, init: [.I64Const(0)] },
     ],
     tables: [],
     elems: [],
@@ -168,21 +168,23 @@ fn check_body(body: Vector<Instr>) Result<Void, String> {
     extern_meta: [],
     export_meta: [],
     c_functions: Dict.new(),
+    switches: .AtWaits,
     debug_files: [],
   })
 }
 
 fn test_all_instructions() Result<Void, String> {
   forbidden: Vector<(Instr, String)> = [
-    (.StructNew("t"), "makes an object (struct.new t)"),
-    (.ArrayNew("t"), "makes an object (array.new t)"),
-    (.ArrayNewDefault("t"), "makes an object (array.new_default t)"),
-    (.ArrayNewFixed("t", 2), "makes an object (array.new_fixed t)"),
-    (.ArrayNewData("t", "d"), "makes an object (array.new_data t)"),
-    (.CallRef("f"), "calls a function value (call_ref)"),
-    (.ReturnCallRef("f"), "calls a function value (return_call_ref)"),
-    (.CallIndirect("f", 0), "calls a function value (call_indirect)"),
-    (.GlobalGet("variable"), "reads a variable that is not in raw memory (global.get variable)"),
+    (.StructNew("t"), "makes an object (t)"),
+    (.ArrayNew("t"), "makes an object (t)"),
+    (.ArrayNewDefault("t"), "makes an object (t)"),
+    (.ArrayNewFixed("t", 2), "makes an object (t)"),
+    (.ArrayNewData("t", "d"), "makes an object (t)"),
+    (.CallRef("f"), "calls a function value (f)"),
+    (.ReturnCallRef("f"), "calls a function value (f)"),
+    (.CallIndirect("f", 0), "calls a function value (f)"),
+    (.GlobalGet("variable"), "uses a variable that is not in raw memory (variable)"),
+    (.GlobalSet("variable"), "uses a variable that is not in raw memory (variable)"),
     (.Call("user__$main::extern:console.log"), "-> extern:console.log calls the host"),
     (.ReturnCall("user__$main::extern:console.log"), "-> extern:console.log calls the host"),
   ]

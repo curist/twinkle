@@ -4,13 +4,19 @@
 // the declarations of the functions before it, and their names are macros as well.
 #include <time.h>
 
-typedef struct {
-  struct tw_ranges *ranges;
-  uint64_t start, end;
-} Heap;
-static Heap *heap;
-static struct tw_ranges ranges;
-#define HEAP ((int64_t)heap)
+static int64_t heap, thread;
+static struct tw_room room;
+
+static void start_heap(int64_t types, int64_t allowance) {
+  room = (struct tw_room){0};
+  heap = HEAP_CREATE((int64_t)8 << 30, (int64_t)8 << 30, types, allowance);
+  thread = HEAP_NEW_THREAD();
+  HEAP_USE_RANGE(thread, (int64_t)&room.next, (int64_t)&room.limit);
+}
+static int64_t take(int64_t size) {
+  int64_t own = ALLOCATE_FROM_OWN(heap, thread, size);
+  return own ? own : ALLOCATE_ALLOCATE(heap, thread, size);
+}
 
 enum { LEAF = 1, ARRAY, BYTES, TYPES };
 
@@ -37,23 +43,24 @@ static uint64_t *kept;
 
 __attribute__((noinline)) static char *allocate_slowly(int64_t size) {
   uint64_t before = clock_ns();
-  int64_t at = ALLOCATE(HEAP, size);
+  int64_t at = take(size);
   slow_ns += clock_ns() - before, slow_calls++;
   if (!at) {
     before = clock_ns();
-    BEGIN(HEAP);
-    ADD_ROOT(HEAP, (int64_t)kept);
-    TRACE(HEAP);
-    used = (uint64_t)SWEEP(HEAP);
+    ALLOCATE_CLOSE_RANGES(heap, thread);
+    MARK_BEGIN(heap);
+    MARK_ADD_ROOT(heap, (int64_t)kept);
+    MARK_TRACE(heap);
+    used = (uint64_t)SWEEP_SWEEP(heap);
     collect_ns += clock_ns() - before, collections++;
-    at = ALLOCATE(HEAP, size);
+    at = take(size);
   }
   return (char *)at;
 }
 
 TW_INLINE uint64_t *allocate(size_t size, uint64_t header) {
-  char *at = ranges.next;
-  if (TW_LIKELY(size <= (size_t)(ranges.limit - at))) ranges.next = at + size;
+  char *at = room.next;
+  if (TW_LIKELY(size <= (size_t)(room.limit - at))) room.next = at + size;
   else at = allocate_slowly((int64_t)size);
   *(uint64_t *)at = header;
   return (uint64_t *)at;
@@ -63,7 +70,7 @@ TW_INLINE uint64_t *allocate(size_t size, uint64_t header) {
 static void print(const char *name, uint64_t objects, uint64_t allocated, uint64_t ns, uint64_t alive) {
   double clocks = clock_cost() * (double)slow_calls;
   printf("%s\t%llu\t%llu\t%.0f\t%llu\t%.0f\t%llu\t%llu\t%llu\t%llu\t%llu\n", name, objects, allocated, (double)ns - 2 * clocks,
-         slow_calls, (double)slow_ns - clocks, collections, collect_ns, alive, used, heap->end - heap->start);
+         slow_calls, (double)slow_ns - clocks, collections, collect_ns, alive, used, (unsigned long long)(HEAP_END(heap) - HEAP_START(heap)));
 }
 
 typedef struct {
@@ -99,9 +106,7 @@ static void run(const Mix *m) {
   memcpy(t[LEAF], (uint32_t[4]){32, 0, 0, 0}, 16);
   memcpy(t[ARRAY], (uint32_t[4]){8, 8, 1, 0}, 16);
   memcpy(t[BYTES], (uint32_t[4]){8, 1, 0, 0}, 16);
-  ranges = (struct tw_ranges){0};
-  heap = (Heap *)CREATE((int64_t)8 << 30, (int64_t)8 << 30, types, 16 << 20);
-  heap->ranges = &ranges;
+  start_heap(types, 16 << 20);
   slow_calls = slow_ns = collections = collect_ns = 0;
 
   double mean = 0;
@@ -122,7 +127,8 @@ static void run(const Mix *m) {
   uint64_t ns = clock_ns() - before;
 
   // Now everything that is dead goes.
-  BEGIN(HEAP), ADD_ROOT(HEAP, (int64_t)kept), TRACE(HEAP), used = (uint64_t)SWEEP(HEAP);
+  ALLOCATE_CLOSE_RANGES(heap, thread);
+  MARK_BEGIN(heap), MARK_ADD_ROOT(heap, (int64_t)kept), MARK_TRACE(heap), used = (uint64_t)SWEEP_SWEEP(heap);
   for (uint64_t i = 0; i < count; i++) alive += size_of((uint64_t *)array[1 + i]);
   alive += 8 + 8 * count;
   print(m->name, objects, allocated, ns, alive);
@@ -132,9 +138,7 @@ static void run(const Mix *m) {
 static void run_dying(const char *name, uint64_t allowance) {
   int64_t types = twinkle_raw__reserve(4096);
   memcpy((char *)types + 16 * LEAF, (uint32_t[4]){32, 0, 0, 0}, 16);
-  ranges = (struct tw_ranges){0};
-  heap = (Heap *)CREATE((int64_t)8 << 30, (int64_t)8 << 30, types, (int64_t)allowance);
-  heap->ranges = &ranges;
+  start_heap(types, (int64_t)allowance);
   kept = 0, used = 0;
   uint64_t objects = 100000000;
   slow_calls = slow_ns = collections = collect_ns = 0;

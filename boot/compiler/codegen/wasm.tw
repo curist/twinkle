@@ -12,6 +12,7 @@ use @std.proc
 use compiler.artifacts.{DebugFile}
 use compiler.codegen.debug_lines.{RawLine, sources}
 use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.refs.{functions_taken}
 use compiler.codegen.type_order.{compute_type_order, type_def_has_self_edge, type_def_name}
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, ExportMeta, ExternMeta, FieldDef, FuncDef, GlobalDef, HeapType,
@@ -462,7 +463,7 @@ fn encode_storage_type_into(buf: WasmBuf, vt: ValType, ctx: WasmCtx) WasmBuf {
 fn encode_field_type_into(buf: WasmBuf, f: FieldDef, ctx: WasmCtx) WasmBuf {
   buf
     .encode_storage_type_into(f.ty, ctx)
-    .emit_u8(if f.mutable {
+    .emit_u8(if f.is_mutable() {
       0x01
     } else {
       0x00
@@ -646,7 +647,7 @@ fn encode_global_section_payload(globals: Vector<GlobalDef>, ctx: WasmCtx) WasmB
   for g in globals {
     payload = .encode_val_type_into(g.ty, ctx)
     payload = .emit_u8(
-      if g.mutable {
+      if g.is_variable() {
         0x01
       } else {
         0x00
@@ -709,9 +710,7 @@ fn collect_ref_func_syms(funcs: Vector<FuncDef>, elems: Vector<ElemDef>) Vector<
   seen: Dict<String, Bool> = Dict.new()
 
   for f in funcs {
-    for instr in f.body {
-      seen = collect_ref_funcs_instr(instr, seen)
-    }
+    seen = functions_taken(f.body, seen)
   }
 
   for elem in elems {
@@ -721,44 +720,6 @@ fn collect_ref_func_syms(funcs: Vector<FuncDef>, elems: Vector<ElemDef>) Vector<
   }
 
   seen.keys().sort()
-}
-
-fn collect_ref_funcs_instr(instr: Instr, seen: Dict<String, Bool>) Dict<String, Bool> {
-  case instr {
-    .RefFunc(s) => seen.set(s, true),
-    .If(_, then_body, else_body) => {
-      s := seen
-
-      for i in then_body {
-        s = collect_ref_funcs_instr(i, s)
-      }
-
-      for i in else_body {
-        s = collect_ref_funcs_instr(i, s)
-      }
-
-      s
-    },
-    .Block(_, _, body) => {
-      s := seen
-
-      for i in body {
-        s = collect_ref_funcs_instr(i, s)
-      }
-
-      s
-    },
-    .Loop(_, _, body) => {
-      s := seen
-
-      for i in body {
-        s = collect_ref_funcs_instr(i, s)
-      }
-
-      s
-    },
-    _ => seen,
-  }
 }
 
 fn encode_elem_section_payload_with_refs(
@@ -1366,6 +1327,8 @@ fn encode_instr_cached(
       result := ctx.cached_type_idx_of(ty, cache)
       .{ buf: buf.emit_u8(0xFB).emit_u32_leb(14).emit_u32_leb(result.idx), cache: result.cache }
     },
+    .ArrayCompareSwap(_) => no_threads(),
+    .StructCompareSwap(_, _) => no_threads(),
     .ArrayLen => .{ buf: buf.emit_u8(0xFB).emit_u32_leb(15), cache },
     .ArrayCopy(dst, src) => {
       dst_result := ctx.cached_type_idx_of(dst, cache)
@@ -1796,4 +1759,8 @@ fn emit_wasm_parts(
   }
 
   buf
+}
+
+fn no_threads() Never {
+  error("this program was compiled for a native build, and Wasm has no threads")
 }

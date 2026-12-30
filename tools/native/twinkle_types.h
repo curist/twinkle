@@ -40,3 +40,12 @@ static const struct tw_type_table {
 };
 const struct tw_type *const tw_types = tw_type_table.types;
 #endif
+
+#ifdef TW_TASK_CHECK
+#ifdef TW_OWNERS_OF_PROGRAM
+#include "twinkle_task_check.h"
+#else
+// The program never starts a task.
+void tw_check_shared(tw_ref value) {}
+#endif
+#endif

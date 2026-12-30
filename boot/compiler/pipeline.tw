@@ -4,7 +4,7 @@ use compiler.artifacts.{CompileError, PipelineArtifacts}
 use compiler.builtins.{make_builtin_registry}
 use compiler.codegen.c.module as c_backend
 use compiler.codegen.codegen.{
-  Runtime, codegen, codegen_wasm, codegen_wasm_buffer, codegen_wasm_with, runtime,
+  Runtime, codegen, codegen_wasm, codegen_wasm_buffer, codegen_wasm_with, link_program,
 }
 use compiler.imports
 use compiler.module_compiler
@@ -33,12 +33,12 @@ pub fn compile_source(src: String) Result<PipelineArtifacts, String> {
 
 /// Like `compile_source`, with what is `known` from other compilations.
 pub fn compile_source_from(known: query_cache.Store, src: String) Result<PipelineArtifacts, String> {
-  compile_source_impl(known, src, false).map(fn(done) { done.artifacts })
+  compile_source_impl(known, src, .Wasm).map(fn(done) { done.artifacts })
 }
 
 /// What a compilation finds out about the prelude, which every program needs.
 pub fn known_prelude() query_cache.Store {
-  case compile_source_impl(query_cache.empty(), "", false) {
+  case compile_source_impl(query_cache.empty(), "", .Wasm) {
     .Ok(done) => done.store.clear_module(virtual_path),
     .Err(msg) => error("the prelude does not compile: ${msg}"),
   }
@@ -48,10 +48,18 @@ pub fn known_prelude() query_cache.Store {
 /// build: its eligible `pub` surface is selected into `anf.lib_exports` and any
 /// ineligible members are reported through `warnings`.
 pub fn compile_source_lib(src: String) Result<PipelineArtifacts, String> {
-  compile_source_impl(query_cache.empty(), src, true).map(fn(done) { done.artifacts })
+  compile_source_impl(query_cache.empty(), src, .WasmLibrary).map(fn(done) { done.artifacts })
 }
 
-fn compile_source_impl(known: query_cache.Store, src: String, lib_build: Bool) Result<
+/// Like `compile_source_from`, for a native program.
+pub fn compile_native_source_from(known: query_cache.Store, src: String) Result<
+  PipelineArtifacts,
+  String,
+> {
+  compile_source_impl(known, src, .Native).map(fn(done) { done.artifacts })
+}
+
+fn compile_source_impl(known: query_cache.Store, src: String, target: module_compiler.Target) Result<
   module_compiler.CompileGraphSuccess,
   String,
 > {
@@ -81,7 +89,7 @@ fn compile_source_impl(known: query_cache.Store, src: String, lib_build: Bool) R
     a_result.env,
     a_result.state,
     make_builtin_registry(),
-    lib_build,
+    target,
     a_result.diagnostics,
     .{ enabled: false, modules_start: 0.0 },
   )
@@ -151,6 +159,11 @@ pub fn compile_entry_path_lib(path: String) Result<PipelineArtifacts, CompileErr
   module_compiler.compile_entry_lib(path)
 }
 
+/// The program for `emit_c`.
+pub fn compile_entry_path_native(path: String) Result<PipelineArtifacts, CompileError> {
+  module_compiler.compile_entry_for(query_cache.empty(), path, .Native)
+}
+
 pub fn compile_path(path: String) Result<PipelineArtifacts, CompileError> {
   compile_entry_path(path)
 }
@@ -164,9 +177,8 @@ pub fn emit_c(artifacts: PipelineArtifacts, missing_hosts_trap: Bool) Result<
   Vector<c_backend.CFile>,
   Vector<String>,
 > {
-  rt := runtime()
   c_backend.emit_c(
-    rt.link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, artifacts.debug_files),
+    link_program(artifacts.opt, artifacts.env, artifacts.builtins, artifacts.debug_files),
     .{
       missing_hosts_trap,
       traced_from: if artifacts.strip_debug {

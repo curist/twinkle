@@ -1,26 +1,25 @@
 // Marking in Twinkle (boot/collector/mark.tw) against the same algorithm written by hand in C, and
 // against marks in the header of each object, in one program and on the same heaps. `collector_bench.py` adds this file to the C files of a program with the collector. It
-// puts the declarations of the functions before it, and CREATE and TRACE are their names.
+// puts the declarations of the functions before it, and HEAP_CREATE, MARK_TRACE and so on are their names.
 #include <time.h>
 
 // ── The collector in C ────────────────────────────────────────────────────────────────────
 
 #define LINE_BITS 4
 
-// The state, as boot/collector/heap.tw lays it out.
+// What the C needs of the state, which only boot/collector/heap.tw knows how to find.
 typedef struct {
-  uint64_t in_use;
-  uint64_t start, end, reserved_end;
+  uint64_t start, end;
   char *types;
-  uint64_t *lines;
-  uint32_t *blocks;
-  uint64_t *starts, *marks;
+  uint64_t *lines, *ranges, *starts, *marks;
   uint64_t **stack, **top;
-  uint64_t more[6];
-  uint64_t *ranges;
-  uint64_t memory, most_memory, first_without_memory, medium_cursor;
-  uint64_t queue[16];
+  uint64_t *queue;
 } Heap;
+static Heap state_of(int64_t heap) {
+  return (Heap){(uint64_t)HEAP_START(heap), (uint64_t)HEAP_END(heap), (char *)HEAP_TYPES(heap), (uint64_t *)HEAP_LINES(heap),
+                (uint64_t *)HEAP_RANGES(heap), (uint64_t *)HEAP_STARTS(heap), (uint64_t *)HEAP_MARKS(heap),
+                (uint64_t **)HEAP_STACK(heap), (uint64_t **)HEAP_STACK_TOP(heap), (uint64_t *)HEAP_QUEUE(heap)};
+}
 
 typedef struct {
   uint32_t size, element, references, offsets;
@@ -47,7 +46,8 @@ TW_INLINE uint64_t **reach(Marks kind, uint64_t reference, uint64_t *marks, uint
   return top + (is_object & ((header & MARK_BITS) != mark));
 }
 
-TW_INLINE void trace(Marks kind, Heap *heap) {
+TW_INLINE void trace(Marks kind, int64_t number) {
+  Heap state = state_of(number), *heap = &state;
   char *types = heap->types;
   uint64_t mark = mark_in_header;
   uint64_t **bottom = heap->stack, **top = heap->top;
@@ -56,17 +56,17 @@ TW_INLINE void trace(Marks kind, Heap *heap) {
   memset(heap->lines, 0, (heap->end - heap->start) >> (LINE_BITS + 3));
   memset(heap->ranges, 0, (heap->end - heap->start) >> (LINE_BITS + 3));
 
-  enum { QUEUE = sizeof heap->queue / sizeof *heap->queue };
+  uint64_t in_queue = (uint64_t)HEAP_QUEUE_LENGTH(), last_place = in_queue - 1;
   uint64_t entered = 0, left = 0;
   while (top > bottom || left < entered) {
-    if (top > bottom && entered - left < QUEUE) {
+    if (top > bottom && entered - left < in_queue) {
       uint64_t next = (uint64_t)*--top;
       __builtin_prefetch((void *)next);
       __builtin_prefetch(lines + (next >> (LINE_BITS + 6)));
-      heap->queue[entered++ % QUEUE] = next;
+      heap->queue[entered++ & last_place] = next;
       continue;
     }
-    uint64_t at = heap->queue[left++ % QUEUE];
+    uint64_t at = heap->queue[left++ & last_place];
     uint64_t header = *(uint64_t *)at, length = header >> 32;
     Type *type = (Type *)types + (header & 0xFFFFFF);
     uint64_t size = type->size + length * type->element;
@@ -86,21 +86,22 @@ TW_INLINE void trace(Marks kind, Heap *heap) {
       for (; offset < end; offset++) top = reach(kind, *(uint64_t *)(at + *offset), marks, mark, top);
     }
   }
-  heap->top = top;
-  uint64_t *starts = heap->starts;
-  heap->starts = heap->marks, heap->marks = starts;
+  HEAP_SET_STACK_TOP(number, (int64_t)top);
+  HEAP_SWAP_STARTS_AND_MARKS(number);
 }
 
-static void trace_with_table(int64_t heap) { trace(TABLE, (Heap *)heap); }
-static void trace_with_header(int64_t heap) { trace(HEADER, (Heap *)heap); }
+static void trace_with_table(int64_t heap) { trace(TABLE, heap); }
+static void trace_with_header(int64_t heap) { trace(HEADER, heap); }
 
 // What comes before, and is not measured.
-static void begin(Heap *heap, uint64_t root, bool in_header) {
+static void begin(int64_t number, uint64_t root, bool in_header) {
+  Heap state = state_of(number), *heap = &state;
   if (in_header) mark_in_header ^= MARK_BITS;
   memset(heap->marks, 0, (heap->end - heap->start) >> 6);
   heap->marks[(root - heap->start) >> 9] |= (uint64_t)1 << (root >> 3 & 63);
   *(uint64_t *)root = (*(uint64_t *)root & ~MARK_BITS) | mark_in_header;
-  *heap->top++ = (uint64_t *)root;
+  *heap->top = (uint64_t *)root;
+  HEAP_SET_STACK_TOP(number, (int64_t)(heap->top + 1));
 }
 
 // ── Heaps ─────────────────────────────────────────────────────────────────────────────────
@@ -134,16 +135,16 @@ static uint64_t next_random(void) {
 
 // A heap that is in use up to its end, as if everything had been allocated.
 static int64_t new_heap(uint64_t size) {
-  Heap *heap = (Heap *)CREATE((int64_t)size, (int64_t)size, types(), 0);
-  heap->end = heap->reserved_end;
-  heap->memory = heap->most_memory;
-  return (int64_t)heap;
+  int64_t heap = HEAP_CREATE((int64_t)size, (int64_t)size, types(), 0);
+  HEAP_SET_END(heap, HEAP_RESERVED_END(heap));
+  HEAP_SET_MEMORY(heap, HEAP_MOST_MEMORY(heap));
+  return heap;
 }
 
 // The places of `n` objects: one after the other, or in random order.
 static uint64_t *places(int64_t heap, uint64_t n, uint64_t size, bool shuffled) {
   uint64_t *at = malloc(n * sizeof *at);
-  for (uint64_t i = 0; i < n; i++) at[i] = ((Heap *)heap)->start + i * size;
+  for (uint64_t i = 0; i < n; i++) at[i] = (uint64_t)HEAP_START(heap) + i * size;
   if (shuffled) {
     for (uint64_t i = n - 1; i > 0; i--) {
       uint64_t j = next_random() % (i + 1), other = at[i];
@@ -211,7 +212,7 @@ static Case large_arrays(const char *name, uint64_t arrays, uint64_t length, uin
 static double measure(Case *c, void (*volatile marker)(int64_t), int times) {
   uint64_t sum = 0;
   for (int i = 0; i < times; i++) {
-    begin((Heap *)c->heap, c->root, marker == trace_with_header);
+    begin(c->heap, c->root, marker == trace_with_header);
     uint64_t before = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     marker(c->heap);
     sum += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - before;
@@ -222,8 +223,8 @@ static double measure(Case *c, void (*volatile marker)(int64_t), int times) {
 // Every line and object that is marked, so that all do the same work. The marks in headers are
 // compared through the number of objects.
 static uint64_t outcome(Case *c, void (*marker)(int64_t), bool in_header) {
-  Heap *h = (Heap *)c->heap;
   measure(c, marker, 1);
+  Heap state = state_of(c->heap), *h = &state;
   uint64_t hash = 0, marked = 0;
   for (uint64_t i = 0; i < (h->end - h->start) >> (LINE_BITS + 6); i++) hash = hash * 31 + h->lines[i];
   if (in_header) {
@@ -247,10 +248,10 @@ int main(int argc, char **argv) {
       large_arrays("large arrays, in cache", 4, 4000, 4000),
       large_arrays("large arrays", 40, 200000, 4000000),
   };
-  void (*markers[])(int64_t) = {TRACE, trace_with_table, trace_with_header};
+  void (*markers[])(int64_t) = {MARK_TRACE, trace_with_table, trace_with_header};
   for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
     Case *c = &cases[i];
-    uint64_t expected = outcome(c, TRACE, false);
+    uint64_t expected = outcome(c, MARK_TRACE, false);
     if (outcome(c, trace_with_table, false) != expected || outcome(c, trace_with_header, true) != expected) {
       tw_trap("not all mark the same");
     }

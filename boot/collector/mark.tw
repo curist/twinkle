@@ -1,8 +1,7 @@
-//! Finds the objects that are alive: `begin`, then `add_root` and `add_words` for what the
+//! Finds the objects that are alive: `allocate.close_ranges` for each thread and `begin`, then `add_root` and `add_words` for what the
 //! program holds, then `trace`. After that, the table `starts` has every object that the roots
 //! lead to and no other, and the lines it lies in are used.
 
-use .allocate
 use .bits
 use .blocks
 use .find
@@ -13,11 +12,11 @@ use .object
 use .raw
 use .raw.{Address}
 
-/// Starts a collection. What is alive is written to the table `marks`, so that `starts` still
+/// Starts a collection, in which no thread has a range for new objects any more. What is alive is written to the table `marks`, so that `starts` still
 /// says where the objects are.
 pub fn begin(h: Heap) {
-  allocate.close_ranges(h)
   bits.clear(h, heap.marks(h))
+  heap.set_searched(h, 0)
 }
 
 /// The program holds this reference.
@@ -30,6 +29,7 @@ pub fn add_root(h: Heap, reference: Int) {
 /// address in an object keeps it alive, and also the one just behind its end, where a loop
 /// may have stopped.
 pub fn add_words(h: Heap, from: Address, to: Address) {
+  heap.set_searched(h, heap.searched(h) + to - from)
   for from < to {
     number := raw.load64(from)
     add_root(h, find.object_at(h, number))

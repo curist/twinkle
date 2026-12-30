@@ -73,7 +73,7 @@ fn test_functions_with_one_user_are_beside_it() Result<Void, String> {
 fn records(names: Vector<String>) Vector<TypeDef> {
   collect name in names {
     fields := collect _ in 0..name.len() {
-      FieldDef.{ name: .None, mutable: true, ty: .Ref(true, .Named(name)) }
+      FieldDef.{ name: .None, writes: .BeforeShared, ty: .Ref(true, .Named(name)) }
     }
     .Struct(name, fields, .None, true)
   }
@@ -109,7 +109,7 @@ fn test_a_new_type_moves_few_others() Result<Void, String> {
 fn family(n: Int) Vector<TypeDef> {
   variants := numbered("E", n)
   [TypeDef.EnumBase("E", variants)].concat(collect name in variants {
-    .Struct(name, [.{ name: .None, mutable: false, ty: .I32 }], .Some("E"), true)
+    .Struct(name, [.{ name: .None, writes: .Never, ty: .I32 }], .Some("E"), true)
   })
 }
 
@@ -160,7 +160,7 @@ fn c_files(linked: LinkedModule) Result<Dict<String, String>, String> {
 }
 
 fn files_of_source(source: String) Result<Dict<String, String>, String> {
-  c_files(programs.link(try programs.compile_source(source)))
+  c_files(programs.link(try programs.compile_native(source)))
 }
 
 fn changed(before: Dict<String, String>, after: Dict<String, String>) Vector<String> {
@@ -198,7 +198,7 @@ fn test_only_files_with_a_change_change() Result<Void, String> {
 }
 
 fn test_the_order_of_the_module_does_not_matter() Result<Void, String> {
-  linked := programs.link(try programs.compile_source(source("", "b", "")))
+  linked := programs.link(try programs.compile_native(source("", "b", "")))
   before := try c_files(linked)
   linked.funcs = .reverse()
   linked.types = .reverse()

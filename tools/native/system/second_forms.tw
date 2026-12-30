@@ -1,4 +1,6 @@
 // For second_forms.c, which calls these functions from several threads. Appending leaves room at the end.
+use @std.buffer
+
 fn numbers(n: Int) Vector<Int> {
   xs: Vector<Int> = []
   for i in 0..n {
@@ -69,19 +71,141 @@ fn change_names(xs: Vector<String>, times: Int) Int {
   for i in 1..times {
     sum = sum
       + sum_of_names(xs.set_at(i, "other")) + sum_of_names(xs.concat(long))
-      + sum_of_names(long.concat(xs))
+      + sum_of_names(long.concat(xs)) + sum_of_names(xs.append("last").append("${i}"))
   }
   sum
 }
 
-// Without a new key, and above without an append to the strings: that takes the free slot behind the last element of a
-// vector that others share, which only one thread may do as long as it is an ordinary write.
+// These take the room behind a value that is shared. What they give is looked at when all are done.
+fn append_name(xs: Vector<String>, n: Int) Vector<String> {
+  xs.append("${n}")
+}
+
+fn append_text(s: String, n: Int) String {
+  s.concat("${n}")
+}
+
 fn change_entries(d: Dict<Int, Int>, times: Int) Int {
   sum := 0
   for i in 1..times {
-    sum = sum + sum_of_entries(d.set(i, 0)) + sum_of_entries(d.remove(i))
+    sum = sum
+      + sum_of_entries(d.set(i, 0)) + sum_of_entries(d.remove(i))
+      + sum_of_entries(d.set(100000 + i, 5))
   }
   sum
+}
+
+// ── Strings ───────────────────────────────────────────────────────────
+fn text(n: Int) String {
+  s := ""
+  for i in 0..n {
+    s = .concat("${i} ")
+  }
+  s
+}
+
+fn sum_of_text(s: String) Int {
+  sum := s.len()
+  for b in s {
+    sum = sum * 3 + b.to_int()
+  }
+  sum
+}
+
+// The first append can take the room behind `s`, and the last one never fits.
+fn change_text(s: String, times: Int) Int {
+  sum := 0
+  for i in 1..times {
+    longer := s.concat("and ${i}")
+    sum = sum + sum_of_text(longer) + sum_of_text(longer.concat("${i}")) + sum_of_text(s.concat(s))
+  }
+  sum
+}
+
+// ── What is made at its first use ──────────────────────────────────────
+// Several threads are the first ones to run this.
+fn first_use(n: Int) Int {
+  letters := text(20)
+  table := case n % 8 {
+    0 => 11,
+    1 => 5,
+    2 => 7,
+    3 => 3,
+    4 => 2,
+    5 => 13,
+    6 => 17,
+    _ => 1,
+  }
+  words := if n >= 0 {
+    "only used here"
+  } else {
+    ""
+  }
+  for i in 0..letters.len() {
+    table = table + sum_of_text(letters.slice(i, i + 1))
+  }
+  table + sum_of_text(words)
+}
+
+// ── Cells ─────────────────────────────────────────────────────────────
+counter: Cell<Int> = Cell.new(0)
+
+list: Cell<Vector<String>> = Cell.new([])
+
+fn count(times: Int) Int {
+  for i in 0..times {
+    counter.update(fn(n) { n + 1 })
+    list.update(fn(xs) {
+      xs.append("${i}")
+    })
+    _ := sum_of_names(list.get())
+  }
+  0
+}
+
+fn counted() Int {
+  counter.get() * 100000 + list.get().len()
+}
+
+// ── Buffers ───────────────────────────────────────────────────────────
+// Each has its own, but they come from the same memory. Gives how many hold something else than what was put there.
+fn use_buffers(times: Int) Int {
+  wrong := 0
+  for i in 0..times {
+    size := 8 * (1 + i % 5)
+    a := buffer.new(size)
+    b := buffer.new(100000)
+    a.set_i64(size - 8, i)
+    b.set_i64(99992, i * 3)
+    if a.get_i64(size - 8) != i or b.get_i64(99992) != i * 3 {
+      wrong = wrong + 1
+    }
+    a.free()
+    b.free()
+  }
+  wrong
+}
+
+// ── Module variables ──────────────────────────────────────────────────
+// The top level stores new ones below, while others look.
+shown := names(3)
+
+is_shown: Cell<Bool> = Cell.new(false)
+
+is_shown.set(true)
+
+// 1 if all is well.
+fn look() Int {
+  if !is_shown.get() or sum_of_names(shown) != 0 {
+    1
+  } else {
+    0
+  }
+}
+
+// Only a program with tasks is made for several threads. The scheduler has no part in this, so nobody calls it.
+fn start_a_task() Void {
+  Task.spawn(fn() { println("never") })
 }
 
 // As values, so that they do not become a part of this code. What the runtime makes at its first use is there
@@ -89,8 +213,23 @@ fn change_entries(d: Dict<Int, Int>, times: Int) Int {
 with_numbers := [change_numbers]
 with_names := [change_names]
 with_entries := [change_entries]
+with_text := [change_text]
+others := [first_use, count, use_buffers]
+checks := [counted, look]
+starts := [start_a_task]
+longer_names := [append_name]
+longer_texts := [append_text]
 for n in [20, 1000] {
   println(sum_of_numbers(numbers(n)) + with_numbers[0](numbers(n), 4))
   println(sum_of_names(names(n)) + with_names[0](names(n), 4))
   println(sum_of_entries(entries(n)) + with_entries[0](entries(n), 4))
+  println(sum_of_text(text(n)) + with_text[0](text(n), 4))
 }
+for i in 3..60 {
+  shown = names(i)
+
+  // Without this, the loop could keep the variable to itself.
+  is_shown.set(true)
+}
+println(others.len() + checks.len() + starts.len() + shown.len())
+println(longer_names[0](names(3), 4).len() + longer_texts[0](text(3), 4).len())

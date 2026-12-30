@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The versions in C of functions for strings (tools/native/twinkle_text.h). That they do the same as the
 shared versions is for `strings.tw` in tools/native/programs, which check.py compares with Wasm. This makes
-mistakes in them, one at a time, and sees that `strings.tw` notices each, or clang. It also calls them with null,
+mistakes in them, one at a time, and sees that `strings.tw` notices each, or clang. A search that gives a place
+before the one where it began would keep a program busy forever, so these answers are looked at first, by themselves.
+It also calls them with null,
 which no program does: that has to end with the error that Wasm has.
 
     tools/native/text_check.py
@@ -13,7 +15,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, jobs, natively, outcome, read_c, write_c
+from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, ended, jobs, natively, outcome, read_c, write_c
 
 CPU_SECONDS = 20
 
@@ -67,6 +69,10 @@ NO_MISTAKE = ('no mistake', '#pragma once', '#pragma once')
 NULLS = ['rt_str__eq(0, 0)', 'rt_str__eq(s, 0)', 'rt_str__eq(0, s)', 'rt_str__cmp(0, s)', 'rt_str__cmp(s, 0)',
          'twinkle_text__find(0, s, 0)', 'twinkle_text__find(s, 0, 0)', 'twinkle_text__same_at(0, 0, s)',
          'twinkle_text__same_at(s, 0, 0)']
+# Searches and the place that each has to find, also for the start.
+ANSWERS = [('twinkle_text__find(tw_new_text("aa"), tw_new_text("a"), 1)', 1),
+           ('twinkle_text__find(tw_new_text("abab"), tw_new_text("ab"), 1)', 2),
+           ('twinkle_text__find(tw_new_text("abab"), tw_new_text("ab"), 3)', -1)]
 NULL_ERROR = 'dereferencing a null pointer'
 START = 'static void program(void) {\n'
 
@@ -79,8 +85,20 @@ def main():
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
         source = f'{HERE}/programs/strings.tw'
-        subprocess.run([builder(args.twk), 'build', source, '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([builder(args.twk), 'build', source, '--c-files', f'{folder}/generated'], check=True, stdout=subprocess.DEVNULL)
         want = outcome([args.twk, 'run', source])
+
+        def at_start(c, name, body):
+            """Has the program call a function `name` first, which is in a file that knows the functions for strings."""
+            assert c['program.c'].count(START) == 1
+            c['program.c'] = c['program.c'].replace(START, f'void {name}(void);\n{START}  {name}();\n')
+            c[next(f for f, text in c.items() if '#include "twinkle_text.h"' in text)] += f'void {name}(void) {{\n{body}}}\n'
+
+        c = read_c(f'{folder}/generated')
+        at_start(c, 'answers', ''.join(
+            f'  if ({call} != {answer}) {{\n    fprintf(stderr, "error: wrong answer {i}\\n");\n    exit(3);\n  }}\n'
+            for i, (call, answer) in enumerate(ANSWERS, 1)))
+        write_c(f'{folder}/c', c)
 
         def run(number, build, name='', old='', new=''):
             """What the program does after the change, or an error of clang."""
@@ -108,18 +126,14 @@ def main():
         runs = [r for r in [(*NO_MISTAKE, build) for build in ('O2', 'check')] + MISTAKES if r[3] in BUILDS]
         results = pool.map(lambda r: run(r[0], r[1][3], *r[1][:3]), enumerate(runs))
         for (name, _, _, build), got in zip(runs, results):
-            fine = got == want if name == NO_MISTAKE[0] else not isinstance(got, str) and got != want
+            fine = got == want if name == NO_MISTAKE[0] else not isinstance(got, str) and got != want and ended(got[2])
             failed += not fine
             reason = '' if fine else f': {got}' if isinstance(got, str) else ': nobody notices it'
             print(f'{"ok" if fine else "FAILED":7}{build} {name}{reason}', flush=True)
 
         cases = ''.join(f'    case {i}: printf("%d", (int){call}); exit(0);\n' for i, call in enumerate(NULLS, 1))
-        calls = f'void nulls(void) {{\n  tw_ref s = tw_new_text("s");\n  switch (tw_argc > 1 ? atoi(tw_argv[1]) : 0) {{\n{cases}  }}\n}}\n'
         c = read_c(f'{folder}/c')
-        assert c['program.c'].count(START) == 1
-        c['program.c'] = c['program.c'].replace(START, 'void nulls(void);\n' + START + '  nulls();\n')
-        # In a file that has the declarations of these functions.
-        c[next(f for f, text in c.items() if '#include "twinkle_text.h"' in text)] += calls
+        at_start(c, 'nulls', f'  tw_ref s = tw_new_text("s");\n  switch (tw_argc > 1 ? atoi(tw_argv[1]) : 0) {{\n{cases}  }}\n')
         write_c(f'{folder}/nulls_c', c)
         subprocess.run([f'{HERE}/build.sh', f'{folder}/nulls_c', '-o', f'{folder}/nulls'], check=True)
         for i, call in enumerate(NULLS, 1):

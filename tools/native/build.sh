@@ -20,7 +20,7 @@
 # one than TWK only for this.
 #
 # Useful options for clang: -g, and -DTW_NEVER_FREE (without the collector), -DTW_NO_CHECKS,
-# -DTW_ALLOC_MALLOC and -DTW_COUNT, which twinkle.h describes. An option cannot have spaces in it.
+# -DTW_ALLOC_MALLOC, -DTW_COUNT and -DTW_TASK_SEED, which twinkle.h describes. An option cannot have spaces in it.
 # twinkle_heap.c has what can be chosen when the program runs: a limit for its memory, and ways to
 # find mistakes with the collector.
 set -euo pipefail

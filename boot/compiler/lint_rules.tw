@@ -285,6 +285,27 @@ pub fn describe(rule: String) RuleInfo? {
         ,
       },
     ),
+    "lost-update" => .Some(
+      .{
+        brief: "a cell is read and then set; a change of another task in between is lost",
+        detailed:
+          \\Another task can change a cell between its `get` and its `set`, and the
+          \\`set` then puts back a value that knows nothing about it. `update`
+          \\does both in one step:
+          \\
+          \\    // Avoid
+          \\    count.set(count.get() + 1)
+          \\
+          \\    // Prefer
+          \\    count.update(fn(old) { old + 1 })
+          \\
+          \\`update` calls its function again if another task was faster. So
+          \\`twk lint --fix-lost-update` only rewrites values that are made of
+          \\operators and methods of built-in types. Before you rewrite others
+          \\yourself, see that they do nothing else, and do not change the cell.
+        ,
+      },
+    ),
     "prefer-inc-dec" => .Some(
       .{
         brief: "a self-rebinding by one can use `inc` or `dec`",

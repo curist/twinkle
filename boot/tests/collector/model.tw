@@ -9,7 +9,7 @@ use collector.blocks
 use collector.check
 use collector.find
 use collector.heap
-use collector.heap.{Heap}
+use collector.heap.{Heap, Thread}
 use collector.lines
 use collector.mark
 use collector.object
@@ -23,10 +23,12 @@ pub type Object = .{ at: Address, type_id: Int, length: Int, references: Vector<
 
 /// `objects` are all that were alive in the last collection or are newer. The program holds the
 /// `roots`, and `latest` is what it made last. `words` stands for its stack, which may also have
-/// `old_words` that keep something alive by chance. `given_back` counts the blocks that lost their
+/// `old_words` that keep something alive by chance. Each object is made by any of the `threads`, which take
+/// turns here. `given_back` counts the blocks that lost their
 /// memory.
 pub type World = .{
   heap: Heap,
+  threads: Vector<Thread>,
   words: Address,
   old_words: Bool,
   objects: Dict<Address, Object>,
@@ -59,9 +61,9 @@ pub fn world(size: Int, allowance: Int, seed: Int) World {
 /// The same with so many `addresses` for `size` bytes of memory.
 pub fn world_in(addresses: Int, size: Int, allowance: Int, seed: Int) World {
   h := heap.create(addresses, size, types.write_table(), allowance)
-  heap.use_ranges(h, raw.reserve(32))
   .{
     heap: h,
+    threads: [new_thread()],
     words: raw.reserve(8 * most_words),
     old_words: true,
     objects: Dict.new(),
@@ -74,6 +76,21 @@ pub fn world_in(addresses: Int, size: Int, allowance: Int, seed: Int) World {
     collections: 0,
     given_back: 0,
   }
+}
+
+fn new_thread() Thread {
+  t := heap.new_thread()
+  words := raw.reserve(16)
+  heap.use_range(t, words, words + 8)
+  t
+}
+
+/// The same with `count` threads.
+pub fn with_threads(w: World, count: Int) World {
+  w.threads = collect _ in 0..count {
+    new_thread()
+  }
+  w
 }
 
 fn room(o: Object) Int {
@@ -99,14 +116,19 @@ fn written_words(words: Int) Vector<Int> {
 
 // ── The program ────────────────────────────────────────────────────────
 
-// What a program has in line, and the call if that is not enough.
-fn take(h: Heap, size: Int) Address {
-  at := heap.next(h)
-  if size <= heap.limit(h) - at {
-    heap.set_range(h, at + size, heap.limit(h))
+// What a thread can have by itself: what a program has in line, and the call if that is not enough.
+fn take_own(h: Heap, t: Thread, size: Int) Address {
+  at := heap.next(t)
+  if size <= heap.limit(t) - at {
+    heap.set_range(t, at + size, heap.limit(t))
     return at
   }
-  allocate.allocate(h, size)
+  allocate.from_own(h, t, size)
+}
+
+// What all have taken since the last collection.
+fn taken(w: World) Int {
+  w.threads.fold(heap.taken(w.heap), fn(sum, t) { sum + heap.own_taken(t) })
 }
 
 /// The bytes that new blocks can have, without a collection.
@@ -179,8 +201,7 @@ fn check_memory(w: World, before: Dict<Address, Bool>) Result<World, String> {
 pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<World, String> {
   h := w.heap
   size := types.room(type_id, length)
-  is_due := heap.taken(h) >= heap.allowance(h)
-  taken := heap.taken(h)
+  taken := w.taken()
 
   // In a large heap only collections look at this, since it takes long.
   is_watched := heap.most_memory(h) <= 1 << 22
@@ -189,9 +210,19 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
   } else {
     Dict.new()
   }
-  at := take(h, size)
-  if at != 0 and is_due and heap.taken(h) > taken {
-    return .Err("the collection does not come when it is due")
+  thread := w.threads[random(w.seed, w.allocated, 1, w.threads.len())]
+  at := take_own(h, thread, size)
+  is_due := false
+  if at == 0 {
+    // The other threads may have a little more that nobody knows of yet.
+    is_due = heap.taken(h) + heap.own_taken(thread) >= heap.allowance(h)
+    at = allocate.allocate(h, thread, size)
+    if at != 0 and is_due {
+      return .Err("the collection does not come when it is due")
+    }
+  }
+  if w.taken() - taken > heap.blocks_for(size) * heap.block_size() {
+    return .Err("more is counted than an object can take")
   }
   if at == 0 {
     new := heap.blocks_for(size) * heap.block_size()
@@ -199,12 +230,12 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
       return .Err("a collection without a reason")
     }
     w = try w.collect_and_check()
-    at = take(h, size)
+    at = allocate.allocate(h, thread, size)
   }
   if at % 8 != 0 or at < heap.start(h) or at + size > heap.end(h) or w.objects.has(at) {
     return .Err("no place for an object: ${at} in ${heap.start(h)} to ${heap.end(h)}")
   }
-  if is_watched and heap.taken(h) != taken {
+  if is_watched and w.taken() != taken {
     w = try w.check_memory(without)
   }
 
@@ -365,6 +396,9 @@ pub fn collect_and_check(w: World) Result<World, String> {
   without := w.without_memory()
 
   // Whether an address is asked for before others in the same place makes no difference.
+  for t in w.threads {
+    allocate.close_ranges(w.heap, t)
+  }
   mark.begin(h)
   if at_random(0, 2) == 0 {
     try w.check_search(p, numbers)
@@ -420,7 +454,7 @@ pub fn collect_and_check(w: World) Result<World, String> {
   }
 
   alive := w.alive(known)
-  try w.check_tables(alive, without, used)
+  try w.check_tables(p, alive, without, used)
   try w.check_contents(alive)
   given_back := w.given_back
   w = try w.check_memory(without)
@@ -453,17 +487,29 @@ fn lines_in_block() Int {
   heap.block_size() / heap.line_size()
 }
 
-fn check_tables(w: World, alive: Dict<Address, Bool>, without: Dict<Address, Bool>, used: Int) Result<
-  Void,
-  String,
-> {
+fn check_tables(
+  w: World,
+  p: Places,
+  alive: Dict<Address, Bool>,
+  without: Dict<Address, Bool>,
+  used: Int,
+) Result<Void, String> {
   h := w.heap
   start := heap.start(h)
   starts := bits.origin(h, heap.starts(h))
-  used_lines: Dict<Int, Bool> = Dict.new()
+
+  // For each block with small objects which of its lines they use, and how many. The objects come in order, so
+  // `of_block` and `count` are those of the latest `block`.
+  used_lines: Dict<Int, Vector<Bool>> = Dict.new()
   in_block: Dict<Int, Int> = Dict.new()
+  block := -1
+  of_block: Vector<Bool> = []
+  count := 0
   large: Dict<Int, Int> = Dict.new()
-  for at, _ in alive {
+  for at in p.starts {
+    if !alive.has(at) {
+      continue
+    }
     if !bits.has(starts, at) {
       return .Err("the object at ${at} is alive, but not marked")
     }
@@ -475,13 +521,33 @@ fn check_tables(w: World, alive: Dict<Address, Bool>, without: Dict<Address, Boo
       }
       continue
     }
-    for line in (at - start) / heap.line_size()..(at + size - 1 - start) / heap.line_size() + 1 {
-      if !used_lines.has(line) {
-        used_lines[line] = true
-        block := line / lines_in_block()
-        in_block[block] = in_block[block].unwrap_or(0) + 1
+
+    // An object that is not large is in one block.
+    if (at - start) / heap.block_size() != block {
+      if count > 0 {
+        used_lines[block] = of_block
+        in_block[block] = count
+      }
+      block = (at - start) / heap.block_size()
+      of_block = Vector.make(lines_in_block(), false)
+      count = 0
+    }
+    from := at - start - block * heap.block_size()
+    for line in from / heap.line_size()..(from + size - 1) / heap.line_size() + 1 {
+      if !of_block[line] {
+        of_block[line] = true
+        count = .inc()
       }
     }
+  }
+  if count > 0 {
+    used_lines[block] = of_block
+    in_block[block] = count
+  }
+
+  all_used := 0
+  for _, count in in_block {
+    all_used = all_used + count
   }
 
   marked := 0
@@ -505,25 +571,29 @@ fn check_tables(w: World, alive: Dict<Address, Bool>, without: Dict<Address, Boo
         lines_in_block() - in_block[block].unwrap_or(0)
       },
     }
-    if !in_block.has(block) {
+    at := start + block * heap.block_size()
+    case used_lines[block] {
       // Most blocks of a large heap. This is quicker than to ask for each line.
-      if lines.used_in_block(h, start + block * heap.block_size()) != 0 {
+      .None => if lines.used_in_block(h, at) != 0 {
         return .Err("lines of block ${block} are used, but no small object is there")
-      }
-    } else {
-      for line in block * lines_in_block()..(block + 1) * lines_in_block() {
-        is_used := lines.is_used(h, start + heap.line_size() * line)
-        if is_used != used_lines.has(line) {
-          return .Err("line ${line}: used should be ${used_lines.has(line)}, but is ${is_used}")
+      },
+      .Some(of_block) => {
+        for should_be, line in of_block {
+          is_used := lines.is_used(h, at + heap.line_size() * line)
+          if is_used != should_be {
+            return .Err(
+              "line ${line} of block ${block}: used should be ${should_be}, but is ${is_used}",
+            )
+          }
         }
-      }
+      },
     }
     found := raw.load32(heap.blocks(h) + 4 * block)
     if found != expected {
       return .Err("the entry of block ${block} should be ${expected}, but is ${found}")
     }
   }
-  assert.equal(used, heap.line_size() * used_lines.len() + heap.block_size() * large.len())
+  assert.equal(used, heap.line_size() * all_used + heap.block_size() * large.len())
 }
 
 fn check_contents(w: World, alive: Dict<Address, Bool>) Result<Void, String> {
@@ -535,10 +605,12 @@ fn check_contents(w: World, alive: Dict<Address, Bool>) Result<Void, String> {
       wrong = wrong or raw.load64(at + offsets[k]) != reference
     }
     if offsets.is_empty() {
-      // Without `written_words`, since this happens far more often than anything else.
+      // Without `written_words` and `filler`, since this happens far more often than anything else.
       words := o.room() / 8
+      start := heap.start(w.heap)
       for word in 1..words.min(40000) {
-        wrong = wrong or raw.load64(at + 8 * word) != filler(w.heap, at, word)
+        place := at + 8 * word
+        wrong = wrong or raw.load64(place) != start + (place * 31 & 0xFFFF8)
       }
       if words > 40000 {
         wrong = wrong or raw.load64(at + 8 * (words - 1)) != filler(w.heap, at, words - 1)

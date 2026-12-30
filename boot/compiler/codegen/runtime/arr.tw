@@ -422,10 +422,10 @@ pub fn module() WasmModule {
     imports: [],
     funcs,
     globals: [
-      .{ name: "empty_leaf", mutable: false, ty: arr_ref(), init: [.ArrayNewFixed(t_ARRAY, 0)] },
+      .{ name: "empty_leaf", writes: .Never, ty: arr_ref(), init: [.ArrayNewFixed(t_ARRAY, 0)] },
       .{
         name: "empty_pvec",
-        mutable: false,
+        writes: .Never,
         ty: pvec_ref(),
         init: [
           .I32Const(0),
@@ -438,13 +438,13 @@ pub fn module() WasmModule {
       },
       .{
         name: "empty_leaf_i64",
-        mutable: false,
+        writes: .Never,
         ty: arr_i64_ref(),
         init: [.ArrayNewFixed(t_ARRAY_I64, 0)],
       },
       .{
         name: "empty_pvec_i64",
-        mutable: false,
+        writes: .Never,
         ty: pvec_i64_ref(),
         init: [
           .I32Const(0),
@@ -456,13 +456,13 @@ pub fn module() WasmModule {
       },
       .{
         name: "empty_leaf_bool",
-        mutable: false,
+        writes: .Never,
         ty: arr_bool_ref(),
         init: [.ArrayNewFixed(t_ARRAY_BOOL, 0)],
       },
       .{
         name: "empty_pvec_bool",
-        mutable: false,
+        writes: .Never,
         ty: pvec_bool_ref(),
         init: [
           .I32Const(0),
@@ -474,13 +474,13 @@ pub fn module() WasmModule {
       },
       .{
         name: "empty_leaf_f64",
-        mutable: false,
+        writes: .Never,
         ty: arr_f64_ref(),
         init: [.ArrayNewFixed(t_ARRAY_F64, 0)],
       },
       .{
         name: "empty_pvec_f64",
-        mutable: false,
+        writes: .Never,
         ty: pvec_f64_ref(),
         init: [
           .I32Const(0),
@@ -492,13 +492,13 @@ pub fn module() WasmModule {
       },
       .{
         name: "empty_leaf_byte",
-        mutable: false,
+        writes: .Never,
         ty: arr_byte_ref(),
         init: [.ArrayNewFixed(t_ARRAY_BYTE, 0)],
       },
       .{
         name: "empty_pvec_byte",
-        mutable: false,
+        writes: .Never,
         ty: pvec_byte_ref(),
         init: [
           .I32Const(0),

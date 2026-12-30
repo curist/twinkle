@@ -312,6 +312,8 @@ fn effect_of(ctx: StackCheck, instr: Instr) Effect {
     .ArrayGet(_) => .{ pops: 2, pushes: 1 },
     .ArrayGetU(_) => .{ pops: 2, pushes: 1 },
     .ArraySet(_) => .{ pops: 3, pushes: 0 },
+    .ArrayCompareSwap(_) => .{ pops: 4, pushes: 1 },
+    .StructCompareSwap(_, _) => .{ pops: 3, pushes: 1 },
     .ArrayLen => .{ pops: 1, pushes: 1 },
     .ArrayCopy(_, _) => .{ pops: 5, pushes: 0 },
     .Call(sym) => arity_of(ctx.funcs, sym).call_effect(0),

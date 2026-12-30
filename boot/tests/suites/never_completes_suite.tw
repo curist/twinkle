@@ -12,7 +12,7 @@ header: String =
   \\type P = .{ x: Int, s: String, v: Vector<Int> }
   \\type E = { A, B(Int), C(Int, Int) }
   \\log := Cell.new("")
-  \\fn note(s: String) Void { log.set(log.get().concat(s)) }
+  \\fn note(s: String) Void { _ := log.update(fn(old) { old.concat(s) }) }
   \\fn say(n: Int) Int { note(n.to_string())
   \\ n }
   \\fn yes(n: Int) Bool { say(n) > 0 }

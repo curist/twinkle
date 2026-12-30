@@ -1,0 +1,121 @@
+//! Tasks that read module variables while the top level stores them. Whoever hears from a cell, or by being started,
+//! that the top level has stored something also sees it.
+//!
+//! The top level of this file is what is tested, and the tests only look at what the tasks have found.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+rounds := 60
+
+level := 0
+
+fn level_now() Int {
+  level
+}
+
+// ── A cell says how far the loop is ─────────────────────────────────────
+reached := Cell.new(0)
+
+// What the task saw in the variable, and what the cell had said before that.
+type Seen = .{ said: Int, was: Int }
+
+watcher := Task.spawn(fn() {
+  found: Vector<Seen> = []
+  for found.len() == 0 or found[found.len() - 1].said < rounds {
+    said := reached.get()
+    found = .append(.{ said, was: level_now() })
+    Task.yield()
+  }
+  found
+})
+
+for i in 1..rounds + 1 {
+  level = i
+  reached.set(i)
+}
+
+// ── A task starts ──────────────────────────────────────────────────────
+started := 0
+
+fn started_now() Int {
+  started
+}
+
+starters: Vector<Task<Bool>> = []
+for i in 1..rounds + 1 {
+  started = i
+  starters = .append(Task.spawn(fn() { started_now() >= i }))
+}
+
+// ── The top level goes on with a value that tasks have ─────────────────
+names := collect i in 0..40 {
+  "${i}"
+}
+
+ages: Dict<Int, Int> = Dict.new()
+for i in 0..40 {
+  ages[i] = i
+}
+
+// The number of entries, which is also in each of them.
+fn is_whole() Bool {
+  now := ages
+  n := now.len()
+  for k, v in now {
+    if v != k + n - 40 {
+      return false
+    }
+  }
+  texts := names
+  size := texts.len()
+  texts.all(fn(s) { s.len() > 0 }) and texts.len() == size and now.len() == n
+}
+
+is_done := Cell.new(false)
+
+readers := collect _ in 0..3 {
+  Task.spawn(fn() {
+    good := is_whole()
+    for good and !is_done.get() {
+      good = is_whole()
+      Task.yield()
+    }
+    good
+  })
+}
+for i in 40..rounds {
+  // Each version of the dict is a value on its own.
+  next := ages
+  for k in 0..i {
+    next[k] = k + i + 1 - 40
+  }
+  ages = next.set(i, i + i + 1 - 40)
+  names = .append("${i}")
+  Task.yield()
+}
+is_done.set(true)
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("module variables beside tasks")
+    .test(
+      "a cell that is stored after the variable",
+      fn() {
+        late := watcher.await().filter(fn(s) { s.was < s.said })
+        assert.equal(late.len(), 0)
+      },
+    )
+    .test(
+      "a task that is started after the variable was stored",
+      fn() {
+        assert.is_true(starters.all(fn(t) { t.await() }))
+      },
+    )
+    .test(
+      "a value that tasks read does not change",
+      fn() {
+        assert.is_true(readers.all(fn(t) { t.await() }))
+      },
+    )
+}

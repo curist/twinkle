@@ -1,0 +1,190 @@
+//! Taking the room behind a value that several threads have.
+//!
+//! Strings and boxed vectors that grew share an array, and whoever appends to the longest of them takes the slot behind
+//! it (`concat_long` in `rt.str`, `push` in `rt.arr`). There, finding a free slot and writing to it are two steps. If tasks
+//! run at the same time, two could find the same one. So here both are one step: compare and swap. Only one task gets the
+//! slot, and the others make a copy, as for a slot that was taken long ago.
+//!
+//! Also, a header can get another array for its tail while others read it. So each function reads that field once,
+//! and an array is complete before a header gets it.
+//!
+//! These are only in native programs with tasks (`Switches.Anywhere`), with the names of those that they replace.
+//! What a value looks like is the same.
+
+use compiler.codegen.runtime.arr.{pv_TAIL_LEN}
+use compiler.codegen.runtime.expr.{
+  Expr, assign, calc, call, give, int, local, next, put_at, seq, when,
+}
+use compiler.codegen.runtime.owned_vec.{init_own, pv_LEN, pv_ROOT, pv_SHIFT, pv_TAIL}
+use compiler.codegen.runtime.str.{first_room, larger_copy, unclaimed}
+use compiler.codegen.runtime.string_layout.{
+  byte_of, bytes_NULL, copy_from, get_BYTES, get_LENGTH, string_NULL, string_REF, string_from,
+  t_BYTES,
+}
+use compiler.codegen.wasm_ir.{FuncDef, ValType, WasmModule}
+
+leaf_LEN := 32
+
+t_LEAF := "rt_types__Array"
+
+t_VEC := "rt_types__PVec"
+
+leaf_ref: ValType = .Ref(false, .Named(t_LEAF))
+
+leaf_null: ValType = .Ref(true, .Named(t_LEAF))
+
+vec_ref: ValType = .Ref(false, .Named(t_VEC))
+
+/// The runtime for tasks that run at the same time. The modules went through all passes that complete them.
+pub fn with_shared_room(modules: Vector<WasmModule>) Vector<WasmModule> {
+  modules.map(fn(m) {
+    case m.namespace {
+      "rt.arr" => with_functions(m, [push_fn(), exact_tail_fn()]),
+      "rt.str" => with_functions(m, [concat_long_fn()]),
+      _ => m,
+    }
+  })
+}
+
+fn with_functions(m: WasmModule, functions: Vector<FuncDef>) WasmModule {
+  for f in functions {
+    i := case m.funcs.position(fn(g) { g.name == f.name }) {
+      .Some(i) => i,
+      .None => error("${m.namespace} has no function ${f.name}"),
+    }
+    m.funcs[i] = f
+  }
+  m
+}
+
+fn field(i: Int) Expr {
+  [.LocalGet(0), .StructGet(t_VEC, i)]
+}
+
+fn is_free(array: Expr, i: Expr, value: Expr) Expr {
+  array.concat(i).concat([.RefNull(.Any)]).concat(value).append(.ArrayCompareSwap(t_LEAF))
+}
+
+// push(vec, val) -> vec
+fn push_fn() FuncDef {
+  // L2=length of the tail, L3=its array
+  array: Expr = [.LocalGet(3), .RefAsNonNull]
+  own_array := seq([
+    assign(3, call("longer_leaf", [array, local(2), next(local(2))])),
+    put_at(array, local(2), local(1)),
+  ])
+  has_slot := calc(local(2), array.append(.ArrayLen), .I32LtS)
+  take := is_free(array, local(2), local(1)).append(.If(.None, [], own_array))
+
+  // The next append to the same vector finds this array, with the slot taken. For an empty vector that would not save
+  // anything.
+  more := seq([
+    assign(3, call("more_tail_room", [array, local(2)])),
+    put_at(array, local(2), local(1)),
+    when(local(2), seq([local(0), array, [.StructSet(t_VEC, pv_TAIL)]])),
+  ])
+
+  // A null would look like a free slot to the next one.
+  store := local(1).concat([
+    .RefIsNull,
+    .If(.None, own_array, has_slot.append(.If(.None, take, more))),
+  ])
+  .{
+    name: "push",
+    params: [vec_ref, .Anyref],
+    results: [vec_ref],
+    locals: [.I32, leaf_null],
+    body: init_own(
+      seq([
+        assign(2, field(pv_TAIL_LEN)),
+        when(
+          calc(local(2), int(leaf_LEN), .I32GeS),
+          give(call("push_new_leaf", [local(0), local(1)])),
+        ),
+        assign(3, field(pv_TAIL)),
+        store,
+        next(field(pv_LEN)),
+        field(pv_SHIFT),
+        field(pv_ROOT),
+        array,
+        next(local(2)),
+        [.StructNew(t_VEC)],
+      ]),
+    ),
+  }
+}
+
+// exact_tail(vec) -> array
+fn exact_tail_fn() FuncDef {
+  // L1=array
+  array: Expr = [.LocalGet(1), .RefAsNonNull]
+  count := field(pv_TAIL_LEN)
+  .{
+    name: "exact_tail",
+    params: [vec_ref],
+    results: [leaf_ref],
+    locals: [leaf_null],
+    body: seq([
+      assign(1, field(pv_TAIL)),
+      when(
+        calc(count, array.append(.ArrayLen), .I32LtS),
+        seq([
+          assign(1, call("longer_leaf", [array, count, count])),
+          local(0),
+          array,
+          [.StructSet(t_VEC, pv_TAIL)],
+        ]),
+      ),
+      array,
+    ]),
+  }
+}
+
+// concat_long(a, b) -> string
+fn concat_long_fn() FuncDef {
+  // L2=length of b, L3=length of a, L4=both, L5=bytes, L6=length of the array, L7=first byte of b
+  bytes: Expr = [.LocalGet(5), .RefAsNonNull]
+  total := local(4)
+
+  // Puts `first` behind `a`, if nobody else has.
+  take := fn(first: Expr) Expr {
+    seq([bytes, local(3), int(unclaimed), first, [.ArrayCompareSwap(t_BYTES)]])
+  }
+  mark := seq([bytes, total, int(unclaimed), [.ArraySet(t_BYTES)]])
+  go_on := seq([
+    copy_from(local(1), int(1), local(2).concat([.I32Const(1), .I32Sub]), bytes, next(local(3))),
+    mark,
+    give(string_from(bytes, total)),
+  ])
+
+  // `take` can put back what is there, so that it only looks.
+  double := assign(6, total.concat([.I32Const(1), .I32Shl]))
+  grows := take(int(unclaimed)).append(.If(.None, double, first_room))
+  fits := calc(total, local(6), .I32LtU)
+    .concat(calc(local(7), int(unclaimed), .I32Ne))
+    .append(.I32And)
+  .{
+    name: "concat_long",
+    params: [string_NULL, string_NULL],
+    results: [string_REF],
+    locals: [.I32, .I32, .I32, bytes_NULL, .I32, .I32],
+    body: seq([
+      assign(2, local(1).append(get_LENGTH)),
+      when(local(2).append(.I32Eqz), [.LocalGet(0), .RefAsNonNull, .Return]),
+      assign(3, local(0).append(get_LENGTH)),
+      assign(4, calc(local(3), local(2), .I32Add)),
+      assign(5, local(0).append(get_BYTES)),
+      assign(6, bytes.append(.ArrayLen)),
+      assign(7, byte_of(local(1), int(0))),
+      calc(local(6), local(3), .I32GtU),
+      [
+        .If(
+          .None,
+          fits.append(.If(.None, take(local(7)).append(.If(.None, go_on, first_room)), grows)),
+          first_room,
+        ),
+      ],
+      larger_copy(),
+    ]),
+  }
+}

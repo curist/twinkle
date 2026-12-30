@@ -756,7 +756,7 @@ test("twk build --c-files writes C into a folder, with a list of what belongs to
     assert.equal(traces(), "yes\n");
     assert.match(readFileSync(join(root, "made/c/version.txt"), "utf8"), /^[0-9a-f]+\n$/);
     assert.equal(twk(root, ["build", "a.tw", "--c-files", "made/c", "--strip-debug"]).status, 0);
-    assert.equal(traces(), "", "a stripped program has no traces");
+    assert.equal(traces(), "", "a stripped program has no tables");
     assert.ok(!readFileSync(list, "utf8").includes("positions.c"));
 
     writeFileSync(join(root, "made/c/earlier.c"), "");
@@ -905,4 +905,26 @@ test("a warning that several entries reach is shown once", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("twk lsp ends with the reason when the input is not of the protocol", () => {
+  const r = spawnSync("node", [entry, "lsp"], { input: "no header\r\n\r\n", encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr, "error: invalid LSP frame: invalid header line\n");
+  assert.equal(r.stdout, "");
+});
+
+test("twk lsp still publishes the errors of a file it was given when the input ends", () => {
+  const frame = (message) => {
+    const text = JSON.stringify({ jsonrpc: "2.0", ...message });
+    return `Content-Length: ${Buffer.byteLength(text)}\r\n\r\n${text}`;
+  };
+  const input = frame({ id: 1, method: "initialize", params: { capabilities: {} } })
+    + frame({
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri: "file:///nowhere/a.tw", languageId: "twinkle", version: 1, text: 'x: Int = "a"\n' } },
+    });
+  const r = spawnSync("node", [entry, "lsp"], { input, encoding: "utf8" });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /publishDiagnostics.*type mismatch/);
 });

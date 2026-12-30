@@ -1,7 +1,7 @@
 //! Which object a number from the stack may refer to, if it is an address at all.
 //!
 //! This only works after `mark.begin` and before `mark.trace`: it needs the lines and the table
-//! `starts` of the last collection, and the ends of the ranges for new objects.
+//! `starts` of the last collection, and the ends of the ranges for new objects (`allocate.close_ranges`).
 
 use .bits
 use .blocks

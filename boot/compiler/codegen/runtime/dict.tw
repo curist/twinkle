@@ -150,9 +150,9 @@ pub fn module() WasmModule {
     ],
     funcs,
     globals: [
-      GlobalDef.{ name: "was_replace", mutable: true, ty: .I32, init: [.I32Const(0)] },
-      GlobalDef.{ name: "dict_order_index", mutable: true, ty: .I32, init: [.I32Const(0)] },
-      GlobalDef.{ name: "dict_removed_index", mutable: true, ty: .I32, init: [.I32Const(0)] },
+      GlobalDef.{ name: "was_replace", writes: .ByItsTask, ty: .I32, init: [.I32Const(0)] },
+      GlobalDef.{ name: "dict_order_index", writes: .ByItsTask, ty: .I32, init: [.I32Const(0)] },
+      GlobalDef.{ name: "dict_removed_index", writes: .ByItsTask, ty: .I32, init: [.I32Const(0)] },
     ].concat(dict_hash.secrets()),
     tables: [],
     elems: [],

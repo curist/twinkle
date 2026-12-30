@@ -330,11 +330,16 @@ fn build_to(
   lib_build: Bool,
   parsed: ParseResult,
 ) BuildResult {
-  artifacts := case if lib_build {
-    pipeline.compile_entry_path_lib(file)
-  } else {
-    pipeline.compile_entry_path(file)
-  } {
+  compiled := case out {
+    .CFiles(_) => pipeline.compile_entry_path_native(file),
+    .Program(_) => pipeline.compile_entry_path_native(file),
+    .File(_) => if lib_build {
+      pipeline.compile_entry_path_lib(file)
+    } else {
+      pipeline.compile_entry_path(file)
+    },
+  }
+  artifacts := case compiled {
     .Ok(result) => result,
     .Err(err) => {
       result := print_compile_error(err, seen_diags)

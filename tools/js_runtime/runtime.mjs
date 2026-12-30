@@ -319,14 +319,15 @@ function makeLibraryCalls(wasmBytes) {
     asExport(fn) {
       const { scheduler } = this;
       if (!this.callsHost && !scheduler) return fn;
+      const runExport = scheduler ? scheduler.runExport : (f, args) => f(...args);
       return (...args) => {
         // The host calls an export while another one waits for it.
-        if (this.inExport) return fn(...args);
+        if (this.inExport) return runExport(fn, args);
         // In this order the two stay in step if there is no stack left to set the flag.
         set_flag(1);
         this.inExport = true;
         try {
-          return fn(...args);
+          return runExport(fn, args);
         } finally {
           set_flag(0);
           this.inExport = false;
@@ -1148,6 +1149,7 @@ function makeTaskUnavailableImports() {
     channel_recv_is_value: unavailable,
     channel_recv_value: unavailable,
     channel_close: unavailable,
+    is_same_host_object: unavailable,
   };
 }
 
@@ -1180,6 +1182,7 @@ class TaskState extends State {
     this.error = null;
     this.waiters = [];
     this.awaited = false;
+    this.updates = null; // the cells that it is updating, while others have the turn
   }
 }
 
@@ -1243,6 +1246,9 @@ function createTaskScheduler(bridge, library = null) {
     blockedOnChannel: 0, // tasks parked sending/receiving on a channel
     pumping: false,
     promisingTaskRun: null,
+    // Gives the cells that the running task is updating, and puts others in their place. Only programs with
+    // `Cell.update` have it.
+    swapUpdates: null,
     settled: false,
     topLevelDone: false,
     loaded: false, // the library is loaded, and its exports may start and wake tasks
@@ -1318,9 +1324,14 @@ function createTaskScheduler(bridge, library = null) {
     queueMicrotask(runOne);
   }
 
+  function endTurn() {
+    if (s.swapUpdates) s.current.updates = s.swapUpdates(null);
+    s.turnHeld = false;
+  }
+
   // The task that has the turn parked, completed or failed: let another one run.
   function yieldTurn() {
-    s.turnHeld = false;
+    endTurn();
     schedule();
   }
 
@@ -1334,6 +1345,10 @@ function createTaskScheduler(bridge, library = null) {
     s.turnHeld = true;
     const rec = entry.task;
     s.current = rec;
+    if (rec.updates) {
+      s.swapUpdates(rec.updates);
+      rec.updates = null;
+    }
     if (entry.kind === "start") {
       rec.state = "running";
       let p;
@@ -1478,7 +1493,7 @@ function createTaskScheduler(bridge, library = null) {
     const caller = s.current;
     // The turn ends here, but the next one starts only in resume(): the hop is
     // there to give the host event loop a pause from tasks.
-    s.turnHeld = false;
+    endTurn();
     return new Promise((resolve) => {
       const resume = () => {
         s.runnable.push({ kind: "resume", task: caller, fire: () => resolve() });
@@ -1680,9 +1695,23 @@ function createTaskScheduler(bridge, library = null) {
     channel_recv_is_value: channelRecvIsValue,
     channel_recv_value: channelRecvValue,
     channel_close: channelClose,
+    is_same_host_object: Object.is,
   };
 
   s.wrapHostSuspending = (op) => new WebAssembly.Suspending(wrapHostSuspending(op));
+
+  // An error leaves the cells that the export was updating, and the host may go on after it.
+  s.runExport = (fn, args) => {
+    if (!s.swapUpdates) return fn(...args);
+    const before = s.swapUpdates(null);
+    s.swapUpdates(before);
+    try {
+      return fn(...args);
+    } catch (e) {
+      s.swapUpdates(before);
+      throw e;
+    }
+  };
 
   s.schedule = schedule;
   s.runTopLevel = () => { s.current = top; };
@@ -2280,6 +2309,7 @@ export async function loadLibBytes(wasmBytes, opts = {}) {
   const start = instance.exports.__twinkle_start;
   if (runsTasks) {
     scheduler.promisingTaskRun = WebAssembly.promising(instance.exports.__task_run);
+    scheduler.swapUpdates = instance.exports.__task_updates ?? null;
     scheduler.runTopLevel();
     (start ? WebAssembly.promising(start)() : Promise.resolve())
       .then(scheduler.onTopLevelComplete, scheduler.onTopLevelFail);
@@ -2376,6 +2406,7 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
         // Stackful task path: drive top-level (pseudo-task 0) and the spawned
         // task bodies through the cooperative scheduler.
         scheduler.promisingTaskRun = WebAssembly.promising(instance.exports.__task_run);
+        scheduler.swapUpdates = instance.exports.__task_updates ?? null;
         const start = WebAssembly.promising(instance.exports.__twinkle_start);
         scheduler.runTopLevel();
         start().then(scheduler.onTopLevelComplete, scheduler.onTopLevelFail);

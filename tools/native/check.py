@@ -36,13 +36,15 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 PROGRAMS = [f'{HERE}/programs', f'{ROOT}/boot/tests/fixtures/one_field']
+# Tasks take turns in the order of Wasm, and no turn ends by the clock. turn_check.py is about such turns.
+IN_ORDER = '-DTW_TASK_SEED'
 BUILDS = {
-    'O0': ['-O0'],
-    'O2': ['-O2'],
+    'O0': ['-O0', IN_ORDER],
+    'O2': ['-O2', IN_ORDER],
     # With the collector, and a check of the type of each object at each access.
-    'types': ['-O1', '-DTW_DEBUG', '-fsanitize=undefined', '-fno-sanitize-recover=all'],
+    'types': ['-O1', IN_ORDER, '-DTW_DEBUG', '-fsanitize=undefined', '-fno-sanitize-recover=all'],
     # Without traces, for which the clang of a Linux system can be too old. trace_check.py has them with sanitizers.
-    'check': ['--check', '--strip-debug'],
+    'check': ['--check', '--strip-debug', IN_ORDER],
 }
 if os.environ.get('NATIVE_TARGET'):
     del BUILDS['check']
@@ -161,6 +163,14 @@ def difference(name, got, want):
 # input or output that is not there: that of the program.
 PROCESSOR = os.environ.get('NATIVE_TARGET', platform.machine()).split('-')[0].replace('arm64', 'aarch64')
 EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
+
+# Rosetta runs programs for x86-64 on a Mac, also in a container. It makes one step of `push; mov; push` at the start of a function,
+# and if the second `push` is the one that touches the guard of a stack, it ends the program without calling its handler. A real
+# processor goes on. Which `push` it is depends on where the stack begins and on what the program has on it already, so also on
+# the options of the build. So there a program that dies like this is built again with OTHER_START in twinkle_processor.h. A
+# mistake of ours shows with both.
+ROSETTA = EMULATED and PROCESSOR == 'x86_64'
+OTHER_START = (r'\(uintptr_t\)\(end\) - 24\)', '(uintptr_t)(end) - 40)')
 
 WITH_FOLDER = ['sh', '-c', 'folder=$(mktemp -d) && "$@" "$folder"; code=$?; rm -rf "$folder"; exit $code', 'sh']
 

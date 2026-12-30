@@ -1,0 +1,5 @@
+//! The language server and nothing else. tools/native/lsp_check.py builds this and talks to it.
+
+use commands.lsp.{run_lsp_command}
+
+run_lsp_command(.{ command: .Some("lsp"), flags: Dict.new(), options: Dict.new(), positional: [] })

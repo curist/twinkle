@@ -57,13 +57,13 @@ fn test_val_type_ref() Result<Void, String> {
 
 // ── FieldDef ────────────────────────────────────────────────────────
 fn test_field_def() Result<Void, String> {
-  f := FieldDef.{ name: .Some("x"), mutable: true, ty: .I64 }
+  f := FieldDef.{ name: .Some("x"), writes: .BeforeShared, ty: .I64 }
   name := case f.name {
     .Some(s) => s,
     .None => "",
   }
   try assert.equal(name, "x")
-  try assert.equal(f.mutable, true)
+  try assert.is_true(f.is_mutable())
 
   case f.ty {
     .I64 => .Ok,
@@ -74,8 +74,8 @@ fn test_field_def() Result<Void, String> {
 // ── TypeDef ─────────────────────────────────────────────────────────
 fn test_type_def_struct() Result<Void, String> {
   fields := [
-    FieldDef.{ name: .Some("tag"), mutable: false, ty: .I32 },
-    FieldDef.{ name: .Some("val"), mutable: false, ty: .I64 },
+    FieldDef.{ name: .Some("tag"), writes: .Never, ty: .I32 },
+    FieldDef.{ name: .Some("val"), writes: .Never, ty: .I64 },
   ]
   td: TypeDef = .Struct("$MyStruct", fields, .None, false)
 
@@ -95,13 +95,13 @@ fn test_type_def_struct() Result<Void, String> {
 }
 
 fn test_type_def_array() Result<Void, String> {
-  elem := FieldDef.{ name: .None, mutable: true, ty: .Anyref }
+  elem := FieldDef.{ name: .None, writes: .BeforeShared, ty: .Anyref }
   td: TypeDef = .Array("$ClosureEnv", elem)
 
   case td {
     .Array(name, f) => {
       try assert.equal(name, "$ClosureEnv")
-      try assert.equal(f.mutable, true)
+      try assert.is_true(f.is_mutable())
       .Ok
     },
     _ => assert.fail("expected Array"),
@@ -264,12 +264,12 @@ fn test_import_def() Result<Void, String> {
 fn test_global_def() Result<Void, String> {
   g := GlobalDef.{
     name: "$str_0",
-    mutable: true,
+    writes: .ByTopLevel,
     ty: .Ref(true, .Named("$String")),
     init: [.RefNull(.Named("$String"))],
   }
   try assert.equal(g.name, "$str_0")
-  try assert.equal(g.mutable, true)
+  try assert.is_true(g.is_variable())
   try assert.equal(g.init.len(), 1)
   .Ok
 }

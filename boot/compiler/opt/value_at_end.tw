@@ -80,7 +80,7 @@ fn branches_at_end(r: Rewrite, local: LocalId, op: AnfOp, sp: Span, after: AnfEx
 
   value := LocalId.{ id: r.next.get() }
   r.next.set(value.id + 1)
-  r.types.set(r.types.get().set(value.id, r.result))
+  r.types.update(fn(old) { old.set(value.id, r.result) })
   .Some(.Let(value, new_op, sp, .Atom(.ALocal(value))))
 }
 

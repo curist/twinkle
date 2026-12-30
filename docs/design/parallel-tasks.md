@@ -1,6 +1,6 @@
 # Tasks on several cores
 
-**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects) the state at the end of the stack, and [the two forms of a shared value](#changing-the-form-of-a-shared-value) are built, the rest is not. The steps are in [the plan](../plans/parallel-tasks.md). It continues
+**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects), the state at the end of the stack, [the two forms of a shared value](#changing-the-form-of-a-shared-value), the [checks](#checks), and all that [tasks share](#1-what-the-runtime-changes) are built. The collector and the scheduler still know one thread. The steps are in [the plan](../plans/parallel-tasks.md). It continues
 "Several threads" in [native-backend.md](native-backend.md#several-threads), where the goal was decided: native programs run tasks truly
 at the same time, as Go does. Wasm keeps one core, and the language promises neither.
 
@@ -8,8 +8,8 @@ at the same time, as Go does. Wasm keeps one core, and the language promises nei
 
 - **Share values, do not copy them.** All threads have one heap, and any task can run on any thread.
 - **Freezing needs no walk.** The compiler already takes ownership away from a value at the moment it is stored anywhere but in a local
-  variable. So all that can reach another task is frozen before it gets there. One gap is left, module variables, and closing it is
-  a small change.
+  variable. So all that can reach another task is frozen before it gets there. Module variables were a gap, and in programs with tasks
+  they now do the same.
 - **Ownership that names its task is not needed.** It would not even be enough: it stops two writers, but not a writer and a reader.
 - **The hard part is something else:** the runtime changes *shared* values too, when it gives them another form. A reader on another thread would then
   see half of it. New rule: **a shared object never changes, except that an empty field gets its value once, or a pointer is swapped for
@@ -71,7 +71,7 @@ Found by reading `boot/compiler/codegen/runtime`, `runtime_ownership.tw`, the em
 | `was_replace`, `dict_order_index`, `dict_removed_index`: second results of functions, in global variables | Another thread's answer | Into the state of the thread |
 | Free list and end of the memory of `Buffer`, growing it | Two get the same piece | A lock. `tw_memory_size` atomic |
 | Secrets for hashing | Set before the program starts | Nothing |
-| Module variables | Only the top level stores them, but tasks read them meanwhile | Store with release |
+| Module variables | Only the top level stores them, but tasks read them meanwhile | Store with release. A loop at the top level keeps some in locals (`opt/module_vars.tw`) and stores them before anything that can tell another task how far it is: waiting, a cell, a channel, a task that starts |
 | C: random bytes kept for later, `tw_open_file` between two calls, `tw_input_ended` | Another thread's bytes or file | The state of the thread, or the lock of the scheduler |
 | C: `println` is two writes | Lines get mixed | One lock around both |
 | C: all of `twinkle_tasks.c`, `tw_heap` | Everything | Sections 4 and 5 |
@@ -95,7 +95,7 @@ it became slower, and no reader has to look at the length of a tail. Nothing is 
 A field of its own for the tree was tried. It made each vector 8 bytes larger, and the compiler, which has millions of short ones, needed 6% more memory and 2.7% more instructions. In `root` it needs no more of
 either, since few values ever get a second form.
 
-The fields that may change while others read are listed in `shared_fields.tw`, and C has macros for them. `tools/native/forms_check.py` runs the code that the compiler writes in real threads under the thread sanitizer.
+Every definition of a field or global says when it is written (`FieldWrites` and `GlobalWrites` in `wasm_ir.tw`), and the C backend chooses the macro for it from that. `tools/native/forms_check.py` runs the code that the compiler writes in real threads under the thread sanitizer.
 
 A model of this in C, made before, with four readers and two threads that convert: as today, thousands of wrong reads in some ten million. Set once, none, and
 the thread sanitizer reports nothing.
@@ -112,7 +112,7 @@ goes through one of these:
 | Value sent | At the call of the host function. Parts of it when they were stored into it |
 | Result of a task | At the end of the function, which the runtime calls through a closure |
 | Stored in a cell, or returned by the function for `update` | At the call, and at the end of that function |
-| Module variable | **Not at all today**: each update looks at it instead |
+| Module variable | When it is stored, in programs with tasks. In others not at all: each update looks at it instead |
 
 So the cost is bounded by the number of fields that the compiler follows, whatever the size of the value, and sending again costs nothing. A program that
 changes the value afterwards finds it frozen and copies.
@@ -120,7 +120,7 @@ changes the value afterwards finds it frozen and copies.
 **Checked by an experiment.** A copy of the runtime walked through everything that a task got, at every spawn, send and result, and looked for a mark of an owner. In
 the programs for tasks in `tools/native/programs`, and in one written to break the claim (nested records, dicts in vectors, values changed before and after
 sending, results of tasks, cells), there was none. A walk from the module variables found many, as expected. With `retire` made to do nothing, the same walk
-found them everywhere, so it does look. This walk should become a permanent check, like `TW_GC_CHECK`.
+found them everywhere, so it does look. The walk is now a permanent check, `TW_TASK_CHECK` in `twinkle_task_check.h`, see [Tests](#10-tests).
 
 **Ownership that names its task**, worked out as asked:
 
@@ -165,24 +165,42 @@ them out of loops. What must hold everywhere: each value that a field ever has i
 - **A cell in a cell** needs nothing more: both are atomic, each for itself. Freezing ends at a cell, as what it holds was frozen when it was stored. There is no step over both, so a reader can
   see the new inner value with the old outer one.
 - **A buffer in a cell:** the cell protects which buffer it is, not what is in it. A task that got the buffer keeps it when the cell gets another one, and if that one is freed, it uses memory that may belong to somebody else.
-- If the function for `update` changes the same cell, native never ends, as in Clojure. Today, on both backends, the inner change is silently lost. The same holds if that function
-  waits: today updates of other tasks are lost (tried: 1 instead of 11), native will then run it again.
+- **`update` is built**, on both backends (`emit/cell_update.tw`), in programs with tasks. It compares after the call, and calls the function again if somebody else changed the cell. Before, updates of
+  other tasks were lost if the function waited (tried: 1 instead of 11). Wasm cannot compare the objects of the host, so a host function does that.
+- **A function for `update` that changes the same cell is an error** in programs with tasks. It would be called again for ever. Each task has a list of the cells that it is updating, innermost first. `set` and
+  `update` look at whether it is empty, which it nearly always is, and only else go through it. So the answer does not depend on how often something was tried, and a change by another task is
+  no error. The start of the list belongs to the task: in C it is in its state, on Wasm it is a global that the scheduler changes at a switch. A mark in the cell would be no simpler: it would have to name the task, and
+  several tasks can update one cell at the same time.
+- Two things nobody can notice: a function that waits for another task that changes the same cell is called for ever, and a function that sends or prints does so each time.
+- In a program without tasks nothing has changed: there the inner change is lost in silence. See the question under "Decisions".
 - Many threads that count in one cell get in each other's way. That is so with every method, and faster than a mutex only with few threads.
+
+### How it is built
+
+- A program that starts tasks (also through a value: that is a closure with the call inside) is compiled with `Switches.Anywhere` (`anf.tw`), any other with `.AtWaits`. All that differs asks for this, with a `case`. Wasm programs are always `.AtWaits`.
+- What is shared says so where it is defined: `writes` of `FieldDef` and `GlobalDef` in `wasm_ir.tw`. The C for it are the macros in `twinkle_shared.h`.
+- Taking room is another version of the function that appends, only for these programs (`runtime/shared_room.tw`). It looks at the tail once, and the new tail is complete before a header has it.
+- The memory for buffers is behind a lock (`runtime/locked_memory.tw`), which waits by trying again, as the one who has it never waits. A task that fails in there gives it back.
+- The benchmarks in a program with a task take 0.1% more instructions in the mean. Of single ones, those that nearly only append single elements take the most: 8% for `towers`, 4% for `to_hex`.
 
 ## 4. Collector
 
 **Making objects.** A thread takes a whole block of 32 KB under a lock, and then its holes and its free room without one. Blocks have to be the unit, since the table
 `ranges` has a word for 64 lines that neighbouring holes share. A block has whole words of its own.
 
-| In `boot/collector` | Assumes one thread? |
+**Built.** What a thread has is a `Thread` in `heap.tw`: its two ranges, where the search for holes goes on in its block, and what it took there.
+
+| In `boot/collector` | Who may call it |
 | --- | --- |
-| `heap.tw`: `next`, `limit`, medium range, cursors | Yes. Ranges move to the state of the thread, cursors stay behind the lock |
-| `allocate.tw`: `close_ranges` | Yes, closes one pair of ranges. Has to go through all threads |
-| `allocate.tw`: `next_hole` | Yes, the next hole of the heap. Becomes: the next in my block, else the next block |
-| `heap.taken`, `allowance` | Yes. Added up under the lock when a block is taken |
-| `memory.tw`: new blocks, giving memory back | Under the lock, or while all stand still |
-| `lines.take_range` | Safe within an own block |
-| `mark`, `find`, `sweep`, `bits`, `check` | Run while all stand still. Unchanged with one marker |
+| `allocate.from_own`: the rest of a range, the next hole of the own block | Each thread for itself, without a lock. It reads and writes only words of that block |
+| `allocate.allocate`: another block, long holes, large objects, new memory and giving it back | With the lock |
+| `allocate.close_ranges` | Once for each thread, while all stand still, or for a thread that ends |
+| `mark`, `find`, `sweep`, `bits`, `check` | While all stand still. Unchanged |
+
+- **Medium objects that need a hole** all come from one place behind the lock, as there is rarely one that is long enough. Only their empty blocks belong to a thread.
+- **What was taken** is added up when a thread wants another block, so each can be up to a block over the allowance. The first hole of a block is added at once. So the sum is 0 only if nobody has
+  taken anything since the last collection. That is how the collector knows that another one would not help, and it must not say "out of memory" while a thread has something that was not added.
+- **The thread that collects gets its room before the others go on.** Otherwise they could take all of it, again and again.
 
 **Stopping: check or signal.**
 
@@ -205,7 +223,14 @@ OCaml 5 has checks in loops and functions. Where they go:
 - Functions that can call themselves, in a circle or directly, tail calls included: a check at the start. Others need none.
 - Long work in the runtime (copying an array) is not interrupted.
 
-The word lies in the state of the thread, so one load and one jump that is never taken.
+The word lies in the state of the thread, so one load and one jump that is never taken. It has a bit for the end of a turn and one for a stop, and nobody clears what somebody else has asked for.
+
+**How a stop works** (`twinkle_threads.c`). One lock, the one for blocks, is for all of it, so nothing is decided from two words that change at different times:
+
+- Each thread runs, stands or is outside. Who wants to collect asks the stacks that all others use, and waits until none of them runs. Nobody counts them: it is looked up each time.
+- Whoever stands or goes outside writes its registers and where its stack ends into its `tw_thread`. The one that collects does the same. So the collector treats all alike.
+- A thread that goes on with another stack takes the question along: it first says which stack it uses, and then looks whether somebody stops all.
+- The loop has no check, but it either gives a turn, makes an object, or waits for the system.
 
 **A thread that waits in a system call** says before that it is *outside*, with its stack pointer and registers saved. The collector searches its stack and does not wait for it. When it comes
 back during a collection it waits until that is over. This has to be decided under one lock, or each could miss the other. It must not touch any object while outside: bytes for `write` are
@@ -253,8 +278,27 @@ has such a stack too, since it makes objects.
 **Tests** can build a program with `-DTW_THREADS=N`. No program that `twk` makes otherwise has this. One thread takes turns in the same order as Wasm, and a turn
 never ends by time then. So tests that compare the order with Wasm stay as they are. All of them also run with all processors, where only what does not depend on the order is compared.
 
-**A seed for tests:** `-DTW_TASK_SEED` lets such a build read `TW_TASK_SEED=N`. It runs one thread, and switches tasks at random checks. It finds code that relies on running undisturbed, and does the same again with the same seed.
-It is useful before there is a second thread.
+### Checks
+
+**Built.** A check looks at one word of the state of the thread, `asked`, and calls `tw_stop_here` if it is not 0. The end of a turn and a stop for the collector each have a bit in it.
+
+| Where | Check |
+| --- | --- |
+| A loop that only counts up to an end, with a short body | It runs in pieces of 4096 rounds, with the check between two pieces |
+| The same with less than 8192 rounds for sure | None |
+| A loop whose rounds all pass a check of a loop inside | None of its own |
+| Any other loop | In each round |
+| A circle of calls | In at least one of its functions, before the first call that goes on in the circle. With tail calls at the start of the function |
+| The runtime | None. Its loops end after as many rounds as a value is long, and some change what tasks share |
+
+- **A function value** can lead to every function of its type that is used as a value. This is coarse, but needs no analysis of values, and finds every circle.
+- **Which functions of a circle:** those that call themselves, those that a function value leads to, and then the one that most ways go through, until no circle is left.
+- **A loop in pieces** compares with the end of the piece. Clang then makes the same of the inner loop as before, if it is told that the counter stays between where the loop began and its end.
+- **A turn** takes 10 to 20 ms if others wait: a second thread looks every 10 ms whether the same task still has the turn. It runs no code of the program, and sleeps while the program waits for the system.
+- Programs without tasks have none of this, not even in their C.
+
+**A seed for tests:** `-DTW_TASK_SEED` lets such a build read `TW_TASK_SEED=N`. It runs one thread, ends turns after a random number of checks, and gives the next one to any of those that are ready. It finds code that relies on running undisturbed, and does the same again with the same seed.
+Without the variable, such a build takes turns in the order of Wasm, and none ends by time. All tests that compare the order are built that way.
 
 ## Tasks and channels as objects
 
@@ -318,25 +362,24 @@ Text for section 15 of the specification, in place of its first paragraph and of
 Text for section 13.6, in place of the sentence about `update`:
 
 > A cell can be shared between tasks. `get` and `set` read and write the whole value. `update(f)` replaces the value by `f(value)` in one step: if another task changed the cell meanwhile, `f` is called
-> again with the new value. **So `f` can run more than once**, and should only calculate: no output, no waiting, no change to another cell or a buffer, which would happen again each time, and no change to the same cell, with which it may never end. `update` returns the value
+> again with the new value. **So `f` can run more than once**, and should only calculate: no output, no waiting, no change to another cell or a buffer, which would happen again each time. It is an error if `f` changes the same cell. `update` returns the value
 > that it stored. A `get` followed by a `set` is two steps, and a change between them is lost. There is no step over two cells. What has to change together goes into one record in one cell.
 
 `Buffer` in API.md: "Two tasks that use the same buffer at the same time have to agree on who writes where. Nothing protects its content. Making and freeing buffers is safe."
 
-**Wasm:** nothing has to change. Two places could follow the text more closely: `update` whose function waits, and one that changes its own cell. See the decisions.
+**Wasm** follows the text as well, since step 5.
 
 ## 7. Code of ours that relies on running undisturbed
 
 | Where | What |
 | --- | --- |
-| `boot/commands/lsp.tw` | **The only real case.** Two loops and tasks that wait share the cells `shared`, `gen` and `progress`. `begin_progress` and `schedule_diagnostics` count with `get` and `set`. `process_message` and `run_diagnostics_job` read the state, work on it for long, and set it. So does `take_over_checks`. With two cores, edits get lost. Best: one task owns the state, the other sends its result to it |
-| The same, `write_message` | Header and text have to be written in one piece |
+| `boot/commands/lsp.tw` | **The only real case, done.** Two loops and tasks that wait shared the state in cells, read it, worked on it for long, and set it, so edits could get lost. Now one task owns the state and all that the server writes. The reader, the timers and the worker that checks send it events over one channel. `tools/native/lsp_check.py` types quickly at a server whose turns end anywhere |
 | `boot/commands/lint.tw`, `lib/source/registry.tw`, `compiler/cursor.tw`, `base_env.tw`, `backend/context.tw`, `runtime_ownership.tw`, `opt/{inline,module_vars,defer_elim,value_at_end}` | Counters and caches in cells, one for each run and with one task. Fine until the compiler itself runs its passes in parallel |
-| `runtime/str.tw`, the comment about room behind a string | Says itself that it relies on one thread |
+| `runtime/str.tw`, room behind a string | Relied on one thread. **Done**, with compare and swap in programs with tasks |
 | Module-level cells in `boot`, cells in the standard library | None found |
-| Tests | `task_suite`, `top_level_capture_suite`, `never_completes_suite` and some fixtures with tasks have `c.set(c.get() …)`. They have to use `update`, since they also run on all processors. They were found by a search for text on one line, so there can be more |
+| Tests | `task_suite`, `top_level_capture_suite`, `never_completes_suite` and some fixtures with tasks have `c.set(c.get() …)`. **Done**, they use `update`, since they also run on all processors |
 
-The linter should report `c.set(… c.get() …)`, with `update` as the fix.
+The linter reports `c.set(… c.get() …)` as `lost-update` (`lost_updates.tw`), with `update` as the fix. It offers the fix only if the value shows that it can be computed twice and does not change the cell. It does not see a value that goes through a variable first.
 
 ## 8. A program with one task
 
@@ -354,8 +397,8 @@ bind a task to it. Do not decide this now, but leave the loop on the main thread
 
 | What | How |
 | --- | --- |
-| Frozen values | The walk of the experiment as `TW_TASK_CHECK=1`: nothing that a task gets has an owner |
-| Races | Thread sanitizer with the system's clang, not `zig cc`, which ignores it silently. It has to be told about switches (`__tsan_switch_to_fiber`). The collector stops all threads, which it does not know either, so that part gets annotations |
+| Frozen values | **Built:** the walk of the experiment, in a build with `-DTW_TASK_CHECK`. Nothing that a task, a cell or a module variable gets has an owner. A variable of the environment was planned, but then every program would carry the walk. `shared_check.py` builds with it |
+| Races | Thread sanitizer with the system's clang, not `zig cc`, which ignores it silently. It has to be told about switches (`__tsan_switch_to_fiber`). The stops of the collector need no annotations, as it understands the lock |
 | Order | A build for one thread against Wasm, as today. `TW_TASK_SEED` for many seeds, same result expected |
 | Random programs | Those of `tools/program_fuzz/tasks.py` with real values, and written so that the result does not depend on the order: sums, sorted lines |
 | Collections | `TW_GC_EVERY` with several threads, so that all are stopped all the time |
@@ -400,6 +443,17 @@ Checks in the native benchmarks, time against today, best of 5 runs taken in tur
 
 Pieces were written by hand into the C code of those two loops only. The last column has a check in every function, also in those that need none, so it is an upper bound.
 
+**As built**, instructions of the same benchmarks in a program that also starts a task, against the same without checks. Geometric mean 1.049. The largest:
+
+| | Instructions | Why |
+| --- | --- | --- |
+| `float_write_in_order` | 3.70 | Clang no longer does several rounds at once |
+| `same_parameters`, `different_parameters` | 1.56 | Tail calls that do almost nothing. In time 1.00 and 1.04 |
+| `sum_numbers`, `bubble` | 1.40, 1.32 | Short inner loops |
+| `tak`, `fib` | 1.27, 1.21 | Calls that do almost nothing |
+| `function_in_record`, `json`, `append_pieces` | 1.19, 1.16, 1.16 | Many small calls or rounds |
+| The compiler compiles itself | 1.02 | |
+
 **Not measured:** collections with several threads, real programs on several cores, Linux and x86-64.
 
 ## Decisions
@@ -415,8 +469,12 @@ Made by the author on December 30, 2026:
 
 Follow from these, and are done as recommended above:
 
+- A function for `update` that changes the same cell is an error in programs with tasks (December 31).
 - Of the failures whose task is gone, only the one that was started first is kept.
 - The language server is made right in step 5, before there is a second thread. It is our own program that would break.
+
+**Open:** shall that also be an error in a program without tasks? There the change is lost in silence today. Proposal: yes. It is the same mistake, and a program should not behave in another way because a
+task was added somewhere. It costs one load and one jump for each `set`, only in programs that call `update` at all, and it changes what such Wasm programs do.
 
 ## What was read
 

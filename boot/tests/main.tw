@@ -40,6 +40,7 @@ use .suites.c_files_suite
 use .suites.call_table_suite
 use .suites.calling_c_suite
 use .suites.case_coverage_suite
+use .suites.cell_update_suite
 use .suites.channel_suite
 use .suites.char_literal_suite
 use .suites.check_command_suite
@@ -112,6 +113,7 @@ use .suites.logical_chain_suite
 use .suites.long_programs_suite
 use .suites.loop_exit_suite
 use .suites.loop_optimizations_suite
+use .suites.lost_updates_suite
 use .suites.lsp_completion_suite
 use .suites.lsp_definition_suite
 use .suites.lsp_diagnostics_suite
@@ -197,6 +199,8 @@ use .suites.semantic_control_flow_suite
 use .suites.semantic_suite
 use .suites.semantic_tree_stringify_suite
 use .suites.share_locals_suite
+use .suites.shared_by_tasks_suite
+use .suites.shared_module_variables_suite
 use .suites.short_forms_suite
 use .suites.signature_drift_suite
 use .suites.signature_loader_suite
@@ -224,6 +228,7 @@ use .suites.strip_debug_suite
 use .suites.symbol_names_suite
 use .suites.symbolicate_suite
 use .suites.tail_match_result_typing_suite
+use .suites.task_checks_suite
 use .suites.task_suite
 use .suites.text_diff_suite
 use .suites.top_level_capture_suite
@@ -271,6 +276,9 @@ suites := [
   values_in_parts_suite.suite(),
   api_option_result_suite.suite(),
   api_cell_suite.suite(),
+  cell_update_suite.suite(),
+  shared_module_variables_suite.suite(),
+  shared_by_tasks_suite.suite(),
   api_vector_suite.suite(),
   api_string_suite.suite(),
   string_search_suite.suite(),
@@ -356,6 +364,7 @@ suites := [
   codegen_integration_suite.suite(),
   linker_suite.suite(),
   c_backend_suite.suite(),
+  task_checks_suite.suite(),
   calling_c_suite.suite(),
   c_files_suite.suite(),
   runtime_suite.suite(),
@@ -403,6 +412,7 @@ suites := [
   lint_command_suite.suite(),
   lint_fix_suite.suite(),
   lint_pass_suite.suite(),
+  lost_updates_suite.suite(),
   rewrite_suite.suite(),
   query_diagnostics_suite.suite(),
   host_vectors_suite.suite(),
