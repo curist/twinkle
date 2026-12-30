@@ -27,7 +27,7 @@ what is left, by what is known about the gain and by what the later rows need:
 | [ ] | 3. Leave out pure calls whose result is not used, and make the same call only once | The smallest use of row 2, and a test of it | S | Yes |
 | [ ] | 4. Calculate pure calls with constant arguments at compile time, and store the result as [static data](#checks-constants-and-bytes) | Tables are ready when the program starts. Needs a limit on steps and size | M | Partly |
 | [ ] | 5. Records side by side in vectors, see [Fewer objects](#fewer-objects) | Perhaps the largest gain, for `nbody` and `bounce`, and the most work. Does not depend on the others | XL | |
-| [ ] | 6. A large `map` over a pure function on several cores, without a change to the program | Needs the scheduler for several threads, and a way to tell when the work is large enough | L | |
+| [ ] | 6. A large `collect` on several cores, without a change to the program. `map` and `filter` are written with it, so they gain too | Needs row 2, the scheduler for several threads, and a way to tell when the work is large enough | L | |
 
 **Pure functions.** Today the optimizer keeps every call whose result is not used (`is_pure` in `opt/use_count.tw`). Effects can only come from `Cell`, `Buffer`,
 tasks and channels, and calls to the host or to C. A function has an effect if it may reach one of these. What needs care:
@@ -36,6 +36,13 @@ tasks and channels, and calls to the host or to C. A function has an effect if i
 - For a call through a value, the function is often not known. A function like `map` is as pure as the one it gets, so the answer depends on the call.
 - Two results of the same call are one object afterwards. `==` can tell that where a value is not equal to itself, such as a record with a NaN.
 - A function that takes long must not run at compile time without a limit.
+
+**`collect` on several cores.** Each core takes a range of the input and makes a piece of the result, and the pieces are joined in order. The rounds must not depend on each other:
+
+- The body is pure, and does not assign to a variable from outside, as a running sum does.
+- `continue` is fine: a piece only gets shorter. `break`, `return` and `try` end the loop early, so they stay on one core at first.
+- If several rounds fail, the error of the first one in order is the one to show, as on one core.
+- Joining must not cost what the cores gain. Without `continue` the length is known before, and each core can write to its own part.
 
 Count first, in the compiler, `lint`, `fmt` and the benchmarks: how many functions are pure, how many of them can neither fail nor run forever, and how many calls, weighted by how often they run,
 rows 3 and 4 would change. Removing repeated reads sounded as good, and brought nothing.
