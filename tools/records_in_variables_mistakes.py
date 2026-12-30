@@ -123,7 +123,8 @@ def run(compiler, suites, mistake=()):
             done = subprocess.run([compiler, 'run', entry], capture_output=True, text=True, errors='replace',
                                   cwd=folder, timeout=600)
         except subprocess.TimeoutExpired:
-            return False, f'{STARTED}\n  x a test::does not end'
+            # A test that only hangs has not noticed anything. Without the text there is no `STARTED`.
+            return False, 'a test does not end'
     return done.returncode == 0, re.sub(r'\x1b\[[0-9;]*m', '', done.stdout + done.stderr)
 
 

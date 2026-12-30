@@ -14,27 +14,6 @@ use compiler.codegen.linker_dce.{nothing_reached}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FuncDef, TypeDef}
 
-/// The collector for programs that are only looked at as text.
-pub fn no_collector() LinkedModule {
-  .{
-    types: [],
-    imports: [],
-    funcs: [],
-    globals: [],
-    tables: [],
-    elems: [],
-    exports: [],
-    memory_exports: [],
-    memories: [],
-    data: [],
-    start: .None,
-    extern_meta: [],
-    export_meta: [],
-    c_functions: Dict.new(),
-    debug_files: [],
-  }
-}
-
 /// The functions of the collector that its exports lead to. Not the one that prepares its
 /// files: there is nothing to prepare, see `collector_check`. Raw memory has its versions in C.
 pub fn collector_functions(collector: LinkedModule) Vector<FuncDef> {

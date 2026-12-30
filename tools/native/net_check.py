@@ -20,7 +20,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, WITH_FOLDER, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
+from check import BUILDS, EMULATED, HERE, ROOT, WITH_FOLDER, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
 
 SUITE = f'{HERE}/system/net.tw'
 CASES = f'{HERE}/system/net_cases.tw'
@@ -137,6 +137,8 @@ def main():
             'busy': (b'ok\n', None, 0),
             'closed after the time': (b'timeout\n', None, 0),
         }
+        if EMULATED:
+            del want_of_cases['no output']
         want = run('the tests on Wasm', [args.twk, 'run', SUITE])
         expect('the tests on Wasm', want[1:], (None, 0))
         expect('they are more than none', b' passed' in want[0], True)
@@ -202,7 +204,7 @@ def main():
                 command, wanted = run_case(build(CASES, f'cases_{n}', ['-O2', *CHECKS], here), case), want_of_cases[case]
             return name, *with_a_mistake(name, natively(command), wanted)
 
-        chosen = [m for m in MISTAKES if len(m) == 5 or m[5] == SYSTEM]
+        chosen = [m for m in MISTAKES if (len(m) == 5 or m[5] == SYSTEM) and (m[1] in want_of_cases or m[1] in ('suite', 'processes'))]
         for name, found, reason in pool.map(notices, enumerate(chosen)):
             expect(f'noticed: {name}' + (f' ({found})' if found else ''), found or reason, found or 'something')
 

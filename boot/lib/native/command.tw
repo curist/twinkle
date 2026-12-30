@@ -3,6 +3,8 @@
 use @std.fs
 use @std.path
 
+use compiler.codegen.c.module.{CFile}
+use compiler.native_collector.{collector_in_c}
 use compiler.native_renderer.{renderer_in_c}
 use lib.argparse.app.{ParseResult}
 use lib.module.core_lib
@@ -10,12 +12,14 @@ use lib.native.build
 use lib.native.outside
 use lib.native.outside.{Outside}
 use lib.native.request
-use lib.native.request.{Program, Traces, Written}
+use lib.native.request.{OwnC, Program, Traces, Written}
 use lib.native.toolchain
 
 /// What a program is built from.
 pub type Source = .{
   program: Program,
+  /// None if the program has it already.
+  collector: OwnC?,
   /// Whether its C is made for traces.
   traced: Bool,
   outside: Outside,
@@ -38,7 +42,7 @@ pub fn is_c(file: String) Bool {
 /// The C behind such a path.
 pub fn read_c(file: String) Result<Source, String> {
   if path.extension(file) == ".c" {
-    return .Ok(.{ program: .ByHand(file), traced: false, outside: outside.none })
+    return .Ok(.{ program: .ByHand(file), collector: .None, traced: false, outside: outside.none })
   }
 
   list := fs.read_text(path.join(file, "files.txt")).unwrap_or("")
@@ -65,22 +69,37 @@ pub fn read_c(file: String) Result<Source, String> {
   }
   traced := fs.read_text(path.join(file, "traces.txt")).unwrap_or("").trim() != ""
   others := outside.read(fs.read_text(path.join(file, "outside.txt")).unwrap_or(""))
-  .Ok(.{ program: .Files(files), traced, outside: others })
+  .Ok(.{ program: .Files(files), collector: .None, traced, outside: others })
+}
+
+fn own_c(name: String, files: fn() Vector<CFile>) OwnC {
+  .{
+    name,
+    compiler: core_lib.sources,
+    files: fn() {
+      files().map(fn(f) { Written.{ name: f.name, text: f.text } })
+    },
+  }
+}
+
+/// What frees the memory of each program.
+pub fn collector() OwnC {
+  own_c(
+    "collector",
+    fn() {
+      [collector_in_c()]
+    },
+  )
 }
 
 fn traces() Traces {
-  .{
-    version: core_lib.call_tables,
-    compiler: core_lib.sources,
-    renderer: fn() {
-      renderer_in_c().map(fn(f) { Written.{ name: f.name, text: f.text } })
-    },
-  }
+  .{ version: core_lib.call_tables, renderer: own_c("renderer", renderer_in_c) }
 }
 
 /// Builds and says so. False if it does not work.
 pub fn build_program(source: Source, out: String, parsed: ParseResult) Bool {
   req := request.make(source.program, out)
+  req.collector = source.collector
   req.project = source.outside.project
   req.more_c = source.outside.files.map(fn(file) { path.join(req.project, file) })
   req.link_options = source.outside.libraries.map(fn(name) {

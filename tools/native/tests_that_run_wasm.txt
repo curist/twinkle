@@ -568,3 +568,7 @@ void payload::a payload starts on the line of its variant
 void payload::goes through tasks and channels
 lines and statements::the program that stage0 runs too prints what is expected
 lines and statements::it prints the same after formatting
+fixture output::one_field/own_rules.tw
+fixture output::one_field/self_containing.tw
+fixture output::one_field/values.tw
+records with one field::two modules have types and methods with the same names

@@ -61,12 +61,9 @@ pub fn default_options() Options {
   .{ missing_hosts_trap: false, traced_from: .None, prefix: "" }
 }
 
-/// The C program for `linked` with the `collector` that frees its memory, or what it needs that has
-/// no version in C.
-pub fn emit_c(linked: LinkedModule, collector: LinkedModule, options: Options) Result<
-  Vector<CFile>,
-  Vector<String>,
-> {
+/// The C program for `linked`, or what it needs that has no version in C. What frees its memory is the same for all programs,
+/// see `emit_collector`.
+pub fn emit_c(linked: LinkedModule, options: Options) Result<Vector<CFile>, Vector<String>> {
   problems := unsupported(linked, options.missing_hosts_trap)
   if problems.len() > 0 {
     return .Err(problems)
@@ -102,10 +99,7 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, options: Options) R
     .None => [],
   }
   .Ok(
-    [
-      c_file("program", program_lines(ctx, linked, of_program)),
-      c_file("collector", collector_lines(collector)),
-    ]
+    [c_file("program", program_lines(ctx, linked, of_program))]
       .concat(positions)
       .concat(of_functions)
       .concat(collect (name, lines) in call_files(ctx, linked) {
@@ -410,6 +404,10 @@ fn position_lines(
 }
 
 // ── The collector ──────────────────────────────────────────────────────
+pub fn emit_collector(collector: LinkedModule) CFile {
+  c_file("collector", collector_lines(collector))
+}
+
 fn collector_lines(collector: LinkedModule) Vector<String> {
   ctx := module_context(types_of(collector.types), collector, "")
   for name, c_name in collector_names(collector) {
