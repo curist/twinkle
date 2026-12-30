@@ -3,7 +3,6 @@ use @std.fs
 use @std.net
 use @std.net.{Conn, NetError}
 use @std.proc
-use @std.time
 
 far := 600000
 
@@ -19,7 +18,7 @@ fn number(at: Int) Int {
 }
 
 case proc.args()[1] {
-  // The names are only there when the program has made a file.
+  // The names are only there when the program has written to a pipe.
   "names" => {
     l := net.listen("127.0.0.1", 0).unwrap()
     asked := collect _ in 0..40 {
@@ -31,7 +30,7 @@ case proc.args()[1] {
       println("others go on ${i}")
     }
     if fs.write_text(proc.args()[2], "").is_err() {
-      error("no file for the names")
+      error("nobody waits for the names")
     }
     println(asked.map(fn(t) { t.await() }).filter(fn(s) { s == "ok" }).len())
   },
@@ -93,48 +92,6 @@ case proc.args()[1] {
       proc.exit(4)
     }
     proc.exit(7)
-  },
-  // What came while the program was busy is no timeout. Only here, because Deno sends and looks a little later.
-  "busy" => {
-    l := net.listen("127.0.0.1", 0).unwrap()
-    a := net.connect("127.0.0.1", l.port(), far).unwrap()
-    b := l.accept().unwrap()
-    for true {
-      start := time.now()
-      reader := Task.spawn(fn() { show(a.read(1, 50)) })
-      Task.yield()
-      b.write([1], far).unwrap()
-      in_time := time.now() < start + 50.0
-
-      // Nobody else gets a turn until the time of the reader is over.
-      for time.now() < start + 60.0 {}
-
-      // On a very busy machine the time can be over before the write.
-      result := reader.await()
-      if in_time {
-        println(result)
-        break
-      }
-      if result == "timeout" {
-        a.read(1, far).unwrap()
-      }
-    }
-  },
-  // The time of a reader is over, and before it has its turn another task closes the connection. Only here, because the order
-  // in which tasks go on after a pause is another one on Wasm.
-  "closed after the time" => {
-    l := net.listen("127.0.0.1", 0).unwrap()
-    a := net.connect("127.0.0.1", l.port(), far).unwrap()
-    reader := Task.spawn(fn() { show(a.read(1, 1)) })
-    Task.yield()
-    closer := Task.spawn(fn() { a.close() })
-    start := time.now()
-    for time.now() < start + 10.0 {}
-
-    // After so long without a pause this looks outside first, and the reader comes behind the closer.
-    Task.yield()
-    println(reader.await())
-    closer.await()
   },
   // So many connections that all wait, and then `rounds` messages through one after the other.
   "many" => {

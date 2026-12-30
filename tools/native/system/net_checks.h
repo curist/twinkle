@@ -1,4 +1,4 @@
-// For net_check.py, in each file of a program (`-include`): names that take until a file is there, and a look at
+// For net_check.py, in each file of a program (`-include`): names that take until the program writes to a pipe, and a look at
 // what would be left open for another program that this one starts. With TW_COUNT_POLLS it says how often the system was
 // asked, and about how many connections together.
 // build.sh gives the option also to what it assembles, and to what shows traces.
@@ -32,10 +32,22 @@ static inline _Noreturn void end_with(const char *message) {
 }
 
 __attribute__((unused)) static int slow_getaddrinfo(const char *host, const char *port, const struct addrinfo *hints, struct addrinfo **found) {
-  const char *file = getenv("TW_NAMES_FROM");
   bool is_name = !(hints->ai_flags & AI_NUMERICHOST);
   if (is_name && runs_tasks()) end_with("a name is looked up where tasks run, and stops all of them");
-  while (file && is_name && access(file, F_OK)) usleep(1000);
+  // A thread opens the pipe, which takes until the program does so too, and the others wait for that thread.
+  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+  static bool there;
+  const char *names = getenv("TW_NAMES_FROM");
+  if (names && is_name) {
+    pthread_mutex_lock(&lock);
+    if (!there) {
+      int fd = open(names, O_RDONLY | O_CLOEXEC);
+      if (fd < 0) end_with("there is no pipe for the names");
+      close(fd);
+      there = true;
+    }
+    pthread_mutex_unlock(&lock);
+  }
   return getaddrinfo(host, port, hints, found);
 }
 #define getaddrinfo slow_getaddrinfo

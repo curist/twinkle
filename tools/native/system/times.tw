@@ -1,0 +1,39 @@
+// The cases about time of waits.c for Wasm, where waits.mjs is the system and `println` is what the tasks say. wait_check.py compares
+// what happens with the lists in waits.c.
+use @std.proc
+use @std.time
+
+fn start(ms: Int, name: String) {
+  Task.spawn(fn() {
+    time.sleep(ms)
+    println(name)
+  })
+}
+
+fn wakes_and_starts(ms: Int, name: String) {
+  Task.spawn(fn() {
+    time.sleep(ms)
+    println(name)
+    Task.spawn(fn() { println("what it started") })
+  })
+}
+
+case proc.args()[1] {
+  "in_order" => {
+    start(500, "long")
+    start(1, "short")
+    println("top")
+  },
+  "same_time" => {
+    start(3, "first")
+    start(3, "second")
+    start(0, "zero")
+    start(3, "third")
+    start(-5, "less")
+  },
+  "one_at_a_time" => {
+    wakes_and_starts(5, "first")
+    wakes_and_starts(5, "second")
+  },
+  _ => error("no such case"),
+}

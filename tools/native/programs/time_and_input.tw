@@ -1,98 +1,40 @@
-// Waiting for time and for input that has ended. Only the order is known, not how long it takes.
+// Waiting for time and for input that has ended. Only that each wait comes to its end, and that others go on in the
+// meantime. The order of those that wait is in tools/native/system/waits.c, where no time passes.
 use @std.io.stdin
 use @std.time
 
-log := Cell.new("")
-
-fn note(s: String) {
-  log.update(fn(all) {
-    "${all}${s} "
-  })
-}
-
-fn show() {
-  println(log.get())
-  log.set("")
-}
-
-// Others go on in the meantime, and the shorter one comes first. The difference is far longer than a busy
-// machine needs to start the second one.
-a := Task.spawn(fn() {
-  time.sleep(500)
-  note("long")
-})
-b := Task.spawn(fn() {
-  time.sleep(1)
-  note("short")
-})
-c := Task.spawn(fn() {
-  for _ in 0..3 {
-    Task.yield()
-  }
-  note("ready")
-})
-note("top")
-a.await()
-b.await()
-c.await()
-show()
-
-// The same time: in the order in which they began to wait. Zero is a wait as well.
-same := collect n in 0..5 {
+// Zero and less than that are times as well.
+sleeping := collect ms in [1, 0, -5] {
   Task.spawn(fn() {
-    time.sleep(3)
-    note("${n}")
+    time.sleep(ms)
+    "slept ${ms}"
   })
 }
-for t in same {
-  t.await()
+println(Task.spawn(fn() { "goes on" }).await())
+for t in sleeping {
+  println(t.await())
 }
-none := Task.spawn(fn() {
-  time.sleep(0)
-  note("after zero")
-})
-negative := Task.spawn(fn() {
-  time.sleep(-5)
-  note("after less")
-})
-Task.spawn(fn() { note("ready") }).await()
-none.await()
-negative.await()
-show()
 
-// Whoever was woken comes to the end before the next one is woken.
-done: Channel<Int> = Channel.bounded(2)
-for n in 0..2 {
-  Task.spawn(fn() {
-    time.sleep(5)
-    note("${n} wakes")
-    Task.spawn(fn() {
-      note("${n} next")
-      done.send(n)
-    })
-  })
-}
-done.recv()
-done.recv()
-show()
-
-// Tasks that never wait let time pass all the same.
+// Tasks that never wait let time pass all the same. So many yields take far longer than the sleep.
 stop := Cell.new(false)
 Task.spawn(fn() {
-  time.sleep(10)
+  time.sleep(1)
   stop.set(true)
 })
 busy := collect _ in 0..2 {
   Task.spawn(fn() {
-    for !stop.get() {
+    for _ in 0..10000000 {
+      if stop.get() {
+        return "stopped"
+      }
       Task.yield()
     }
+    "nobody woke the one that sleeps"
   })
 }
 for t in busy {
-  t.await()
+  println(t.await())
 }
-println("stopped")
 
 // Objects of tasks that sleep.
 sleepers := collect n in 0..6 {
@@ -100,7 +42,7 @@ sleepers := collect n in 0..6 {
     held := collect i in 0..n {
       "${n}.${i}"
     }
-    time.sleep(4)
+    time.sleep(1)
     held.join(",")
   })
 }
