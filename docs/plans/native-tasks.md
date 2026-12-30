@@ -64,4 +64,5 @@ could move to Twinkle later, like the collector.
 
 ## Done when
 
-The boot test suite, which runs its cases in tasks, passes as a native program.
+The boot test suite passes as a native program on macOS and Linux, except for the cases that run Wasm themselves, since native programs have no
+engine for it. Those need a way to be left out that names them, so that no other case can disappear unnoticed.
