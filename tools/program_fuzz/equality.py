@@ -10,6 +10,12 @@ from typing import Callable, NamedTuple
 from case import Program, Ran
 
 MODULES = {
+    'ranks': '''pub type Rank = .{ n: Int }
+pub fn eq(x: Rank, y: Rank) Bool { x.n / 2 == y.n / 2 }
+''',
+    'lone': '''pub type Lone = .{ n: Int }
+pub fn eq(x: Lone, y: Lone) Bool { x.n == y.n and x.n != 1 }
+''',
     'hues': '''pub type Hue2 = { Red, Pink, Blue }
 fn group(h: Hue2) Int { case h { .Blue => 1, _ => 0 } }
 pub fn eq(x: Hue2, y: Hue2) Bool { group(x) == group(y) }
@@ -22,11 +28,15 @@ pub fn eq<A: Eq, B>(x: First<A, B>, y: First<A, B>) Bool { x.l == y.l }
 ''',
 }
 HEAD = '''use hues
+use ranks
+use lone
 use odds
 use first
 type Own = .{ a: Int, b: Int }
 fn eq(x: Own, y: Own) Bool { x.a == y.a }
 type Same = .{ a: Int, b: Int }
+type Only<T> = .{ v: T }
+type Around<T> = .{ held: Vector<T?> }
 type Tag = { Low(Int), High(Int, String), Off }
 type Box<T> = .{ v: T, n: Int }
 type Tree<T> = { Leaf, Node(Tree<T>, T, Tree<T>) }
@@ -77,7 +87,7 @@ class Type(NamedTuple):
     text: Callable             # value -> its text
     equal: Callable            # (value, value) -> Bool
     # Whether a value equals itself. Only a type that calls an own `eq` first can say no, and an
-    # option, result or step of an iterator, which are compared by what they hold.
+    # option, result, step of an iterator or record with one field, which are compared by what they hold.
     itself: Callable = lambda v: True
 
 
@@ -103,11 +113,11 @@ class Values:
         return self.r.randrange(3)
 
     def type(self, depth, odd=False):
-        plain = ['int', 'string', 'byte', 'own', 'own', 'hue', 'hue', 'same', 'tag', 'float']
-        kinds = plain + ['odd', 'nan'] * 3 if odd else plain
+        plain = ['int', 'string', 'byte', 'own', 'own', 'hue', 'hue', 'same', 'tag', 'float', 'rank']
+        kinds = plain + ['odd', 'nan', 'lone'] * 2 if odd else plain
         if depth:
             kinds = kinds + ['vector', 'vector', 'option', 'result', 'dict', 'box', 'first', 'tree', 'big', 'wide',
-                             'pair', 'step', 'phantom', 'identity', 'identity', 'set']
+                             'pair', 'step', 'phantom', 'identity', 'identity', 'set', 'only', 'only', 'around']
         t = getattr(self, self.r.choice(kinds))(*([lambda: self.inner(depth - 1, odd)] if depth else [None]))
         return t
 
@@ -146,6 +156,12 @@ class Values:
 
     def odd(self, _):
         return self.two('odds.Odd', lambda a, b: a[0] == b[0] != 1, lambda v: v[0] != 1)
+
+    def rank(self, _):
+        return Type('ranks.Rank', self.small, lambda v: f'ranks.Rank.{{ n: {v} }}', lambda a, b: a // 2 == b // 2)
+
+    def lone(self, _):
+        return Type('lone.Lone', self.small, lambda v: f'lone.Lone.{{ n: {v} }}', lambda a, b: a == b != 1, lambda v: v != 1)
 
     def hue(self, _):
         return Type('hues.Hue2', self.small, lambda v: 'hues.Hue2.' + ['Red', 'Pink', 'Blue'][v],
@@ -209,6 +225,15 @@ class Values:
         t = part()
         return Type(f'Box<{t.name}>', lambda: (t.make(), self.small()), lambda v: f'Box.{{ v: {t.text(v[0])}, n: {v[1]} }}',
                     lambda a, b: t.equal(a[0], b[0]) and a[1] == b[1])
+
+    def only(self, part):
+        t = part()
+        return Type(f'Only<{t.name}>', t.make, lambda v: f'Only.{{ v: {t.text(v)} }}', t.equal, t.itself)
+
+    def around(self, part):
+        t = self.option(part)
+        return Type(f'Around<{t.name[7:-1]}>', lambda: self.many(t), lambda v: f'.{{ held: [{", ".join(map(t.text, v))}] }}',
+                    lambda a, b: len(a) == len(b) and all(map(t.equal, a, b)))
 
     def phantom(self, part):
         return Type(f'Phantom<{part().name}>', self.small, lambda v: f'.{{ n: {v} }}', same)

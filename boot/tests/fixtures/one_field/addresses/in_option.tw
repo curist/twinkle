@@ -1,0 +1,27 @@
+// In an option as a result.
+type Address = .{ at: Int }
+
+fn address(n: Int) Address {
+  .{ at: n }
+}
+
+fn number(a: Address) Int {
+  a.at
+}
+
+fn find(n: Int) Address? {
+  if n % 2 == 0 {
+    .Some(address(n))
+  } else {
+    .None
+  }
+}
+
+sum := 0
+for i in 0..10000 {
+  case find(i) {
+    .Some(a) => sum = sum + number(a),
+    .None => {},
+  }
+}
+println(sum)

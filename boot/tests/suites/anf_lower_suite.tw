@@ -7,6 +7,7 @@ use compiler.checker
 use compiler.lower_anf
 use compiler.lower_core
 use compiler.monomorphize
+use compiler.one_field.{one_field_records}
 use compiler.parser
 use compiler.resolver
 
@@ -31,7 +32,11 @@ fn anf_src(src: String) Result<AnfModule, String> {
   }
 
   lr := lower_core.lower_module(parsed.value, check_result, make_builtin_registry())
-  mono := monomorphize.monomorphize(lr.module, make_builtin_registry())
+  mono := monomorphize.monomorphize(
+    lr.module,
+    make_builtin_registry(),
+    one_field_records(lr.module.type_env),
+  )
   .Ok(lower_anf.lower_module(mono))
 }
 

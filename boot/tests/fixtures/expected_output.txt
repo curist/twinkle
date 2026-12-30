@@ -1913,3 +1913,83 @@ Err(q43 at 2)
 [3, 8, 6]
 108
 23.5
+== one_field/own_rules.tw
+!ab [!ab, !abc] Some(!xy) <!ab> <[!xy]> <(1, !abc)>
+true false false true false
+false false <ab>
+false true !xy ab [!xy, !abc, !ab]
+true false
+true true
+true false
+true true false
+true false false true
+== one_field/self_containing.tw
+32
+35 false true true
+3 true false
+[35, 3]
+7 true false true
+6 true
+ab+c
+10
+== one_field/values.tw
+6 3
+10 3 6
+8 3
+[6, 70, 9] [6, 3, 9]
+field 5
+index 2
+value 6
+6
+first 1
+second 2
+2
+-1 -5 5
+Some(6) true
+end [4]
+5
+0
+1
+1 6 5 5 2
+abc
+1.5
+false
+200
+nothing
+again
+2 true
+11 16
+4 11
+40 5 1521
+x 6
+y 1
+true
+6
+true
+2 true false
+2
+a b
+4
+1.5 true
+moved 6, abc at 3, idle, many 40
+true false
+1 is odd None
+ok 2 Some(2)
+true false true
+true false
+18
+0
+1
+2
+7
+106
+0
+1
+2
+false true true false true
+false true true
+false true true true
+true true true
+true false
+false false false
+2 true true

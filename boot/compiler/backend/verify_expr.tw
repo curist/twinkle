@@ -1392,6 +1392,7 @@ fn verify_opkind_atom(ctx: VerifyCtx, atom: PreparedAtom, kind: OpKind, context:
       ReprKind.TypedSum(.Void),
       ReprKind.ErasedSum,
       ReprKind.OpaqueAnyref,
+      ReprKind.TypedVec(.I64),
     ],
   }
 

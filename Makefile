@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes task-checks-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes task-checks-mistakes
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -30,6 +30,7 @@ help:
 	@printf '  make symbol-names-mistakes  Check that the tests of the names in the output notice mistakes\n'
 	@printf '  make c-files-mistakes  Check that the tests of what keeps C files the same notice mistakes\n'
 	@printf '  make boxed-tails-mistakes  Check that the tests of growing and shrinking boxed vectors notice mistakes in it\n'
+	@printf '  make one-field-mistakes  Check that the tests of records with one field notice mistakes in it\n'
 	@printf '  make small-helpers-mistakes  Check that the tests of helpers put in place of their calls notice mistakes in it\n'
 	@printf '  make void-payload-mistakes  Check that the tests of variants without their Void payload notice mistakes in it\n'
 	@printf '  make value-discarding-mistakes  Check that the tests of values that are dropped notice mistakes\n'
@@ -105,6 +106,11 @@ boxed-tails-mistakes:
 # notice, for the target/twk that exists.
 small-helpers-mistakes:
 	python3 tools/small_helpers_mistakes.py
+
+# Mistakes in how a record with one field becomes its field, each of which the tests have to
+# notice, for the target/twk that exists.
+one-field-mistakes:
+	python3 tools/one_field_mistakes.py
 
 # Mistakes in variants without their `Void` payload, each of which the tests have to notice, for the
 # target/twk that exists.

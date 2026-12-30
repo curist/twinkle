@@ -1,0 +1,272 @@
+// Records with one field, everywhere a value can be.
+type Address = .{ at: Int }
+
+type Block = .{ start: Address, size: Int }
+
+type Outer = .{ inner: Address }
+
+type Name = .{ text: String }
+
+type Weight = .{ kg: Float }
+
+type Flag = .{ on: Bool }
+
+type Letter = .{ byte: Byte }
+
+type Nothing = .{ it: Void }
+
+type Step = .{ go: fn(Address) Address }
+
+type Corner = .{ xy: (Int, Address) }
+
+type Path = .{ stops: Vector<Address> }
+
+type Table = .{ rows: Dict<String, Address> }
+
+type Maybe = .{ found: Address? }
+
+type Counter = .{ cell: Cell<Int> }
+
+type Box<T> = .{ value: T }
+
+type Tagged<T> = .{ number: Int }
+
+type Event = { Moved(Address), Named(Name, Address), Idle(Nothing), Many(Path) }
+
+fn noted(label: String, n: Int) Int {
+  println("${label} ${n}")
+  n
+}
+
+fn shown(e: Event) String {
+  case e {
+    .Moved(a) => "moved ${a.at}",
+    .Named(n, a) => "${n.text} at ${a.at}",
+    .Idle(_) => "idle",
+    .Many(p) => "many ${p.stops.len()}",
+  }
+}
+
+fn same<T: Eq>(a: T, b: T) Bool {
+  a == b
+}
+
+fn passed<T>(value: T) T {
+  value
+}
+
+// Made, read and changed.
+a := Address.{ at: 3 }
+b := a
+a.at = a.at * 2
+println("${a.at} ${b.at}")
+block := Block.{ start: a, size: 1 }
+block.start.at = 10
+moved := block
+moved.start = b
+println("${block.start.at} ${moved.start.at} ${a.at}")
+outer := Outer.{ inner: b }
+outer.inner.at = 8
+println("${outer.inner.at} ${b.at}")
+xs := [a, b, .{ at: 9 }]
+ys := xs
+xs[1].at = 70
+println("${xs.map(fn(x) { x.at })} ${ys.map(fn(x) { x.at })}")
+
+// What is evaluated, and when.
+c := Address.{ at: noted("field", 5) }
+xs[noted("index", 2)].at = noted("value", 6)
+println(xs[2].at)
+println([Address.{ at: noted("first", 1) }, .{ at: noted("second", 2) }].len())
+
+fn left_early(n: Int) Address {
+  Address.{
+    at: if n > 0 {
+      return .{ at: -1 }
+    } else {
+      n
+    },
+  }
+}
+
+println("${left_early(1).at} ${left_early(-5).at} ${c.at}")
+
+fn tried(found: Address?) Address? {
+  .Some(.{ at: (try found).at + 1 })
+}
+
+println("${tried(.Some(c)).map(fn(x) { x.at })} ${tried(.None).is_none()}")
+
+// Functions in which only one thing has to do with such a record.
+fn changed(x: Address, n: Int) Address {
+  x.at = n
+  x
+}
+
+fn at_the_end(n: Int) Int {
+  defer println("end ${[Address.{ at: n }].map(fn(x) { x.at })}")
+  n + 1
+}
+
+fn in_a_branch(n: Int) Int {
+  if n > 0 {
+    x := Address.{ at: n }
+    println(x.at)
+  }
+  n
+}
+
+fn in_a_loop(n: Int) Int {
+  for i in 0..n {
+    println(Address.{ at: i }.at)
+  }
+  n
+}
+
+println("${changed(a, 1).at} ${a.at} ${at_the_end(4)} ${in_a_branch(5)} ${in_a_loop(2)}")
+
+// Fields of every type.
+name := Name.{ text: "ab" }
+name.text = .concat("c")
+println(name.text)
+weight := Weight.{ kg: 0.5 }
+weight.kg = weight.kg + 1.0
+println(weight.kg)
+flag := Flag.{ on: true }
+flag.on = !flag.on
+println(flag.on)
+letter: Letter = .{ byte: 200 }
+println(letter.byte)
+nothing := Nothing.{ it: println("nothing") }
+nothing.it = println("again")
+println("${[nothing, nothing].len()} ${nothing == Nothing.{ it: {} }}")
+step := Step.{ go: fn(x) { .{ at: x.at + c.at } } }
+go := step.go
+println("${go(a).at} ${step.go(go(a)).at}")
+corner := Corner.{ xy: (4, a) }
+corner.xy._1.at = 11
+println("${corner.xy._0} ${corner.xy._1.at}")
+path := Path.{ stops: [] }
+for i in 0..40 {
+  path.stops = .append(.{ at: i * i })
+}
+path.stops[2].at = 5
+println("${path.stops.len()} ${path.stops[2].at} ${path.stops[39].at}")
+table := Table.{ rows: Dict.new() }
+table.rows["x"] = a
+table.rows["y"] = .{ at: 1 }
+for k, v in table.rows {
+  println("${k} ${v.at}")
+}
+println(table.rows.get("z").is_none())
+maybe := Maybe.{ found: .Some(a) }
+println(maybe.found.map(fn(x) { x.at }).unwrap_or(0))
+maybe.found = .None
+println(maybe.found.is_none())
+counter := Counter.{ cell: Cell.new(1) }
+alias := counter
+alias.cell.set(2)
+println("${counter.cell.get()} ${counter == alias} ${counter == Counter.{ cell: Cell.new(2) }}")
+
+// Generic ones, also inside each other.
+deep := Box.{ value: Box.{ value: Address.{ at: 1 } } }
+deep.value.value.at = 2
+println(deep.value.value.at)
+texts := Box.{ value: ["a", "b"] }
+println(passed(texts).value.join(" "))
+tagged: Tagged<String> = .{ number: 4 }
+println(passed(tagged).number)
+println("${passed(Box.{ value: 1.5 }).value} ${passed(Box.{ value: true }).value}")
+
+// In enums, options and results, beside the same of a plain number.
+events: Vector<Event> = [.Moved(a), .Named(name, b), .Idle(nothing), .Many(path)]
+println(events.map(shown).join(", "))
+println("${events[0] == .Moved(.{ at: 6 })} ${events[1] == .Named(name, a)}")
+
+fn even(n: Int) Address? {
+  if n % 2 == 0 {
+    .Some(.{ at: n })
+  } else {
+    .None
+  }
+}
+
+fn even_number(n: Int) Int? {
+  even(n).map(fn(x) { x.at })
+}
+
+fn checked(n: Int) Result<Address, Name> {
+  even(n).ok_or(.{ text: "${n} is odd" })
+}
+
+for n in 1..3 {
+  case checked(n) {
+    .Ok(x) => println("ok ${x.at} ${even_number(n)}"),
+    .Err(e) => println("${e.text} ${even_number(n)}"),
+  }
+}
+println("${even(2) == even(2)} ${even(2) == even(4)} ${even_number(2) == even_number(2)}")
+println("${checked(2) == checked(2)} ${checked(1) == checked(3)}")
+
+// In closures, loops, iterators, cells, tasks and channels.
+total := a
+adders := collect i in 0..3 {
+  fn(x: Address) Address { .{ at: x.at + i + b.at } }
+}
+for f in adders {
+  total = f(total)
+}
+println(total.at)
+numbers := Iterator.unfold(
+  Address.{ at: 0 },
+  fn(s) {
+    if s.at < 3 {
+      .Yield(s, .{ at: s.at + 1 })
+    } else {
+      .Done
+    }
+  },
+)
+for n in numbers {
+  println(n.at)
+}
+held := Cell.new(a)
+held.update(fn(x) { .{ at: x.at + 1 } })
+println(held.get().at)
+task := Task.spawn(fn() { Address.{ at: a.at + 100 } })
+println(task.await().at)
+channel: Channel<Address> = Channel.new()
+sender := Task.spawn(fn() {
+  for i in 0..3 {
+    case channel.send(.{ at: i }) {
+      .Ok(_) => {},
+      .Err(_) => {},
+    }
+  }
+  channel.close()
+})
+for got in channel {
+  println(got.at)
+}
+sender.await()
+
+// Compared.
+println("${a == b} ${a == Address.{ at: 6 }} ${a != b} ${same(a, b)} ${same(a, a)}")
+println("${block == moved} ${block == block} ${outer == Outer.{ inner: .{ at: 8 } }}")
+println("${xs == ys} ${ys == [a, b, .{ at: 9 }]} ${ys.contains(b)} ${same(path, path)}")
+println(
+  "${same(name, .{ text: "abc" })} ${same(texts, .{ value: ["a", "b"] })} ${same(
+    maybe,
+    .{ found: .None },
+  )}",
+)
+println("${same(corner, .{ xy: (4, .{ at: 11 }) })} ${same(table, .{ rows: Dict.new() })}")
+
+// Like the number, and not like a record with more fields.
+nan := Weight.{ kg: 0.0 / 0.0 }
+println("${nan == nan} ${same(nan, nan)} ${same([nan], [nan])}")
+
+// Sets are such records too.
+seen: Set<Int> = Set.new()
+seen = .insert(3).insert(4).insert(3)
+println("${seen.len()} ${seen.contains(4)} ${seen == Set.from_vector([4, 3])}")

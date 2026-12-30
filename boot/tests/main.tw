@@ -154,6 +154,7 @@ use .suites.number_rules_suite
 use .suites.occurrence_build_suite
 use .suites.occurrence_enrich_suite
 use .suites.occurrences_suite
+use .suites.one_field_suite
 use .suites.opaque_types_suite
 use .suites.open_operators_suite
 use .suites.open_results_suite
@@ -323,6 +324,7 @@ suites := [
   contract_syntax_suite.suite(),
   index_write_suite.suite(),
   fixture_output_suite.suite(),
+  one_field_suite.suite(),
   function_value_suite.suite(),
   return_call_suite.suite(),
   return_through_function_value_suite.suite(),

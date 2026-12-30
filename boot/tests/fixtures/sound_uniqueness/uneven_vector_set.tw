@@ -1,7 +1,7 @@
 // Joining, cutting and shortening leave vectors that share nodes with their source,
 // and their tries are uneven. Every base here is dead after the operation, which is
 // the case where an in-place write would look most tempting.
-type Holder = .{ items: Vector<Int> }
+type Holder = .{ items: Vector<Int>, n: Int }
 
 fn joined() Vector<Int> {
   base := [1, 2, 3]
@@ -37,7 +37,7 @@ fn shortened() Vector<Int> {
 }
 
 fn joined_field() Holder {
-  h := Holder.{ items: [1, 2].concat([3]) }
+  h := Holder.{ items: [1, 2].concat([3]), n: 3 }
   h.items[0] = 10
   h.items[1] = 20
   h

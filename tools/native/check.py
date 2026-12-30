@@ -2,7 +2,8 @@
 """Run programs natively and compare them with `twk run`: what they print, the error that ends
 them, and the exit code.
 
-    tools/native/check.py                      the programs of tools/native/programs
+    tools/native/check.py                      the programs of tools/native/programs, and those of
+                                               the boot tests that show where types matter
     tools/native/check.py FILE_OR_FOLDER ...   others
     tools/native/check.py --builds O0,O2,types,check
                                                with these builds (default: all four)
@@ -33,6 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+PROGRAMS = [f'{HERE}/programs', f'{ROOT}/boot/tests/fixtures/one_field']
 # Tasks take turns in the order of Wasm, and no turn ends by the clock. turn_check.py is about such turns.
 IN_ORDER = '-DTW_TASK_SEED'
 # Seconds of processor time after which a program is ended, for a check that does not need less. No program that works comes
@@ -206,7 +208,7 @@ def judge(path, args, folder):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('paths', nargs='*', default=[f'{HERE}/programs'])
+    p.add_argument('paths', nargs='*', default=PROGRAMS)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     p.add_argument('--builds', default=','.join(BUILDS))
     p.add_argument('--jobs', type=int, default=jobs(os.cpu_count()))

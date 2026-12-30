@@ -11,7 +11,7 @@ place of another.
 The same statements are emitted in Python and run there, with records that cannot change. The model
 also knows which records are one and the same object (docs/contracts.md, "The same reference on
 both sides"): a record with a NaN in it equals itself, and does not equal another one with the same
-fields. So a record that is made a second time shows.
+fields. So a record that is made a second time shows. A record with one field is its field, also in that.
 
 `record_mistakes.py` puts mistakes into the model and checks that the programs notice them."""
 import functools
@@ -140,7 +140,8 @@ class Model:
             if a.type in self.own_eq:
                 field, never = self.own_eq[a.type]
                 return self.equal(getattr(a, field), getattr(b, field)) and (never is None or getattr(a, field) != never)
-            return a is b or all(self.equal(getattr(a, f), getattr(b, f)) for f in self.types[a.type])
+            fields = self.types[a.type]
+            return a is b and len(fields) > 1 or all(self.equal(getattr(a, f), getattr(b, f)) for f in fields)
         if isinstance(a, Some) and isinstance(b, Some):
             return self.equal(a.v, b.v)
         if isinstance(a, Vec):
