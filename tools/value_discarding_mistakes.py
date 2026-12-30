@@ -7,7 +7,7 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['value_discarding']
+SUITES = ['value_discarding', 'lint_command']
 CHECKER = 'compiler/checker.tw'
 LOWER = 'compiler/lower_core.tw'
 
@@ -44,12 +44,14 @@ MISTAKES = [
      'body_r := pr.ctx.synth_for(arm.expr, .Dropped, pr.diags)'),
     # What is said about it
     ('a dropped Result is not reported', CHECKER,
-     'ctx: r.ctx.maybe_unused_value(expr.span, ty)', 'ctx: r.ctx'),
+     'if !r.ctx.is_cell_update(expr) {', 'if false {'),
+    ('what Cell.update gives back is reported', CHECKER,
+     'if !r.ctx.is_cell_update(expr) {', 'if true {'),
     ('a dropped value of unknown type stays unknown', CHECKER,
      '.MetaVar(_) => r.ctx.dropped_types = .append(ty),', '.MetaVar(_) => {},'),
     ('an error in a dropped value is lost', CHECKER,
-     '  .{ ty: .Void, ctx: r.ctx.maybe_unused_value(expr.span, ty), diags: r.diags }',
-     '  .{ ty: .Void, ctx: r.ctx.maybe_unused_value(expr.span, ty), diags }'),
+     '    r.ctx = .maybe_unused_value(expr.span, ty)\n  }\n\n  .{ ty: .Void, ctx: r.ctx, diags: r.diags }',
+     '    r.ctx = .maybe_unused_value(expr.span, ty)\n  }\n\n  .{ ty: .Void, ctx: r.ctx, diags }'),
 ]
 
 if __name__ == '__main__':
