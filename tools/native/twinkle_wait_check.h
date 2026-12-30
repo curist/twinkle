@@ -7,6 +7,8 @@
 
 // All that wait, also those that were told to go on and have not done so yet.
 static struct tw_wait *all_waits;
+// Independent of all lists. No walk through one of them is longer, so none goes on forever if a list leads into itself.
+static uint32_t wait_count;
 // Counts how often anybody waited, for tests that must not try the same thing twice without a pause.
 unsigned long long tw_times_waited;
 
@@ -21,15 +23,35 @@ static void check_begins(struct tw_wait *w) {
   w->waits = WAITS(w);
   w->other = all_waits;
   all_waits = w;
+  wait_count++;
   tw_times_waited++;
 }
 static void check_ends(struct tw_wait *w) {
   if (w->source && w->outcome == TW_TOO_LATE) wrong("one whose time is over could use a connection that is closed");
   struct tw_wait **at = &all_waits;
-  while (*at != w) at = &(*at)->other;
+  for (uint32_t left = wait_count; *at != w; at = &(*at)->other) {
+    if (!left-- || !*at) wrong("one that waited is not among all that wait");
+  }
   *at = w->other;
   w->waits = 0;
+  wait_count--;
 }
+
+// Goes through a line, and says whether one is in it.
+static bool is_in_line(const struct tw_side *side, const struct tw_wait *wanted) {
+  bool found = false;
+  uint32_t left = wait_count;
+  for (const struct tw_wait *w = side->first; w; w = w->next) {
+    if (w->waits != WAITS(w)) wrong("one that has gone on is still in a line");
+    if (!left--) wrong("a line has no end");
+    found |= w == wanted;
+  }
+  return found;
+}
+static void check_is_in_line(const struct tw_wait *w) {
+  if (!is_in_line(w->side, w)) wrong("one that leaves its line is not in it");
+}
+static void check_line_ends(const struct tw_side *side) { is_in_line(side, 0); }
 
 static bool is_there_already(const struct tw_wait *w) { return w->outcome == TW_READY; }
 
@@ -49,10 +71,10 @@ static void check_heap(void) {
 }
 
 // Marks who is in the line.
-static void check_line(struct tw_side *side, uint32_t count) {
+static void check_line(struct tw_side *side) {
+  check_line_ends(side);
   const struct tw_wait *last = 0;
   for (struct tw_wait *w = side->first; w; w = w->next) {
-    if (w->waits != WAITS(w) || !count--) wrong("one that has gone on is still in a line");
     if (w->side != side || w->is_in_line) wrong("a line leads into another one");
     w->is_in_line = true;
     last = w;
@@ -60,9 +82,7 @@ static void check_line(struct tw_side *side, uint32_t count) {
   if (side->last != last) wrong("a line does not know its last one");
 }
 static void check_has_left(const struct tw_wait *w) {
-  for (const struct tw_wait *x = w->side->first; x; x = x->next) {
-    if (x == w) wrong("one whose time is over is still in its line");
-  }
+  if (is_in_line(w->side, w)) wrong("one whose time is over is still in its line");
 }
 static bool should_ask(const struct tw_side *side) { return side->first && !side->first->rests && !side->served; }
 static int events_for(const struct tw_source *s) { return (should_ask(&s->in) ? POLLIN : 0) | (should_ask(&s->out) ? POLLOUT : 0); }
@@ -72,10 +92,11 @@ static void check_books(void) {
   uint32_t count = 0;
   for (struct tw_wait *w = all_waits; w; w = w->other) {
     w->is_in_line = false;
-    count++;
+    if (count++ == wait_count) wrong("the list of all that wait has no end");
   }
+  if (count != wait_count) wrong("the list of all that wait has lost one");
   for (struct tw_wait *w = all_waits; w; w = w->other) {
-    if (w->source && w->side->first == w) check_line(w->side, count);
+    if (w->source && w->side->first == w) check_line(w->side);
   }
   for (struct tw_wait *w = all_waits; w; w = w->other) {
     // The source of one that was stopped may be gone, and one whose time is over has left.
@@ -96,6 +117,7 @@ static void check_books(void) {
 // Of programs that this one started: which have ended when the pipe is about to be read. One that ends afterwards writes into
 // it again, so nothing depends on when that is.
 static void check_children_before(struct tw_side *side) {
+  check_line_ends(side);
   for (struct tw_wait *w = side->first; w; w = w->next) {
     siginfo_t about = {0};
     const struct child *c = w->what;

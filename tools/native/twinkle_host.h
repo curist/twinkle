@@ -633,33 +633,23 @@ static tw_ref host_twinkle_runtime_write_buffer_raw(tw_ref path, int64_t at, int
 // ── Input ─────────────────────────────────────────────────────────────────────────────────
 
 // Other tasks run in the meantime. A negative time is no limit.
-static tw_ref tw_read_input(int64_t most, int64_t ms) {
+static tw_ref tw_input(int64_t most, int64_t ms) {
   if (most <= 0 || tw_input_ended) {
     // As with a read that has to wait, the others get their turn.
     tw_yield();
     return tw_new_bytes("", 0);
   }
-  if (most > 1 << 24) most = 1 << 24;
-  if (!tw_wait_for_input(ms)) return tw_new_bytes("", 0);
-  char *bytes = tw_buffer(0, (size_t)most);
-  ssize_t n;
-  int error = 0;
-  while ((n = read(0, bytes, (size_t)most)) < 0) {
-    error = tw_errno(); // before others run and have errors of their own
-    if (error == EINTR) continue;
-    if (error != EAGAIN && error != EWOULDBLOCK) break;
-    // Another process with the same input was faster.
-    if (!tw_wait_for_input(ms)) break;
-  }
-  // An error is the end as well, or a program that reads until the end would never stop.
-  if (n == 0 || (n < 0 && error != EAGAIN && error != EWOULDBLOCK)) tw_input_ended = true;
-  tw_ref r = tw_new_bytes(bytes, n > 0 ? (size_t)n : 0);
+  size_t length = 0;
+  char *bytes = tw_read_input(most < 1 << 24 ? most : 1 << 24, ms, &length);
+  if (!bytes) return tw_new_bytes("", 0);
+  if (!length) tw_input_ended = true;
+  tw_ref r = tw_new_bytes(bytes, length);
   free(bytes);
   return r;
 }
-static tw_ref host_twinkle_runtime_stdin_read_chunk(int64_t most) { return tw_read_input(most, -1); }
+static tw_ref host_twinkle_runtime_stdin_read_chunk(int64_t most) { return tw_input(most, -1); }
 static tw_ref host_twinkle_runtime_stdin_read_timeout(int64_t most, int64_t ms) {
-  return tw_read_input(most, ms < 0 ? 0 : ms);
+  return tw_input(most, ms < 0 ? 0 : ms);
 }
 static int32_t host_twinkle_runtime_stdin_eof(void) { return tw_input_ended; }
 #ifdef TW_RENDERER

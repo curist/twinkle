@@ -9,6 +9,7 @@ import argparse
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -17,9 +18,9 @@ import threading
 from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, copy_of_runtime, natively, often,
                    outcome)
 
-# So long that only a program that waits for something that never comes reaches it.
+# Seconds on the clock, so long that only a program that waits for something that never comes reaches it. As in check.py, that is an
+# error of the check, whatever it is about.
 FAR_AWAY = 1200
-NO_END = 'no end'
 # So many tasks or channels, and how many stacks come from the system for them.
 COUNT = 60000
 MANY = [
@@ -70,22 +71,21 @@ KEPT = [
     ('errors of lost tasks are kept', 'failures that nobody wants', 'twinkle_tasks.c', r'if \(u->of && !is_alive', 'if (false && !is_alive'),
     ('values that were taken stay in the channel', 'one after the other', 'twinkle_tasks.c', r'\n  c->values->at\[c->from\] = 0;', ''),
 ]
+# One conversation of each kind over a real pipe. All else about input, and the mistakes there, is in wait_check.py.
 # What the program gets: what it has to print first, and the line that it is sent then. None ends its input.
 CONVERSATIONS = [
     ('others go on', [('tick 2\n', 'one\n'), ('got one\n', 'two\n'), ('got two\n', None)],
      'start tick 0 tick 1 tick 2 got one got two ended'),
     ('two readers', [('both wait\n', 'one\n'), ('first got one\n', 'two\n')], 'both wait first got one second got two'),
-    ('two readers while others work', [('both wait\n', 'one\n'), ('still going on\n', 'two\n')],
-     'both wait first got one still going on second got two'),
     ('times', [('both waited\n', 'one\n')], '0 0 false 0 false both waited late reader got one'),
 ]
 
 
-def converse(command, steps, limit=FAR_AWAY):
+def converse(command, steps):
     """What the program prints, on one line, if it is sent each line when it has printed the text before it."""
     p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     at_the_limit = []
-    timer = threading.Timer(limit, lambda: (at_the_limit.append(True), p.kill()))
+    timer = threading.Timer(FAR_AWAY, lambda: (at_the_limit.append(True), p.kill()))
     timer.start()
     printed = b''
     try:
@@ -93,7 +93,7 @@ def converse(command, steps, limit=FAR_AWAY):
             while not printed.endswith(awaited.encode()):
                 byte = p.stdout.read(1)
                 if not byte and at_the_limit:
-                    return NO_END
+                    raise RuntimeError(f'no end after {FAR_AWAY} s: {command}')
                 if not byte:
                     return f'ended early: {printed}'
                 printed += byte
@@ -108,7 +108,7 @@ def converse(command, steps, limit=FAR_AWAY):
         timer.cancel()
         p.kill()
     if at_the_limit:
-        return NO_END
+        raise RuntimeError(f'no end after {FAR_AWAY} s: {command}')
     return printed.decode().replace('\n', ' ').strip() + (f' (exit code {p.returncode})' if p.returncode else '')
 
 
@@ -142,7 +142,8 @@ def main():
 
             # Small stacks run out after less work. The room that C code asks for is a part of them.
             overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS])
-            if ROSETTA and outcome(natively([overflows]))[2] != 1:
+            # Which start works there follows from the build, so it is the same one each time. Any other outcome is a failure of ours.
+            if ROSETTA and outcome(natively([overflows]))[2] == 128 + signal.SIGSEGV:
                 here = f'{folder}/other_start_{which}'
                 problem = copy_of_runtime(here, 'twinkle_processor.h', *OTHER_START)
                 expect(f'{which} another start of the stack', problem, None)
@@ -220,12 +221,6 @@ def main():
             count = next(count for c, count, _ in MANY if c == case)
             _, error, code = outcome(natively([program, case, str(count)]), {'TW_HEAP_MB': str(SMALL_HEAP_MB)})
             expect(f'noticed: {name}', ('out of memory' in str(error), code), (True, 1))
-
-        case, steps, want = next(c for c in CONVERSATIONS if c[0] == 'two readers while others work')
-        problem = copy_of_runtime(f'{folder}/two_readers', 'twinkle_wait.c', r'side->first && !side->served', 'side->first')
-        expect('the text to change is there', problem, None)
-        printed = converse(natively([build('reads.tw', 'two_readers_program', ['-O2', IN_ORDER, '-DTW_CHECK_WAITS'], f'{folder}/two_readers'), case]), steps, 60)
-        expect('noticed: two readers get the same input', printed not in (want, NO_END) or printed, True)
 
         # The program and the check itself, on the side that everything is compared with.
         for case, steps, want in CONVERSATIONS:
