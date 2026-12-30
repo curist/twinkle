@@ -8,8 +8,9 @@ fn number(i: Int) Int {
 count := number(2)
 total := Cell.new(0)
 
-fn add(n: Int) {
-  total.update(fn(t) { t + n })
+// Gives nothing, so that a task that ends with it leaves no result.
+fn add(n: Int) Void {
+  _ := total.update(fn(t) { t + n })
 }
 
 fn deep(n: Int) Int {
