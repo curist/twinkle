@@ -1,0 +1,78 @@
+//! Where the C of a native program comes from: for each function the positions of its lines.
+//!
+//! The compiler writes this once for a program, apart from the C of the functions. So their text does not
+//! change when code above them moves in a source file. A trace gets to a line of C with the tables that
+//! `native_calls` describes.
+//!
+//! The bytes: a version, the root folder of the project, the files, the number of functions, and for each its key,
+//! its name, the size of its line program and the line program itself. An offset there is a line of the
+//! C function, which starts with 1.
+
+use lib.debug.function_key.{key_of}
+use lib.debug.section
+use lib.debug.section.{FileEntry, LineEntry}
+
+/// `symbol` is the name in C, and `name` the one in Twinkle.
+pub type FunctionLines = .{ symbol: String, name: String, lines: Vector<LineEntry> }
+
+pub type Positions = .{
+  bytes: Vector<Byte>,
+  root: String,
+  files: Vector<FileEntry>,
+  count: Int,
+  // Where the functions start.
+  functions: Int,
+}
+
+version := 1
+
+pub fn encode(root: String, files: Vector<FileEntry>, functions: Vector<FunctionLines>) Vector<Byte> {
+  out := section.push_uleb([], version)
+  out = section.push_str(out, root)
+  out = section.push_files(out, files)
+  out = section.push_uleb(out, functions.len())
+  for f in functions {
+    key := key_of(f.symbol)
+    for i in 0..8 {
+      out = .append(Byte.from_int(key >> 8 * i & 0xff).unwrap_or('\0'))
+    }
+    out = section.push_str(out, f.name)
+    lines := section.push_lines([], f.lines)
+    out = section.push_uleb(out, lines.len()).concat(lines)
+  }
+  out
+}
+
+pub fn decode(bytes: Vector<Byte>) Positions? {
+  v := section.read_uleb(bytes, 0)
+  if v.value != version {
+    return .None
+  }
+  root := section.read_str(bytes, v.pos)
+  files := section.read_files(bytes, root.pos)
+  count := section.read_uleb(bytes, files.pos)
+  .Some(.{ bytes, root: root.value, files: files.files, count: count.value, functions: count.pos })
+}
+
+pub fn read_number(bytes: Vector<Byte>, at: Int, size: Int) Int {
+  n := 0
+  for i in 0..size {
+    n = n | bytes[at + i].to_int() << 8 * i
+  }
+  n
+}
+
+/// The name and the lines of the function with this key.
+pub fn function_with(p: Positions, key: Int) (String, Vector<LineEntry>)? {
+  at := p.functions
+  for _ in 0..p.count {
+    found := read_number(p.bytes, at, 8)
+    name := section.read_str(p.bytes, at + 8)
+    size := section.read_uleb(p.bytes, name.pos)
+    if found == key {
+      return .Some((name.value, section.read_lines(p.bytes, size.pos).lines))
+    }
+    at = size.pos + size.value
+  }
+  .None
+}

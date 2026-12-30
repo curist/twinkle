@@ -40,6 +40,7 @@ TOGETHER = {
     'forms': ([f'{HERE}/forms_check.py'], {}),
     'connection': ([f'{HERE}/connection_check.py'], {}),
     'allocations': ([f'{HERE}/allocation_check.py'], {}),
+    'traces': ([f'{HERE}/trace_check.py'], {}),
     'text': ([f'{HERE}/text_check.py'], {}),
     'files': ([f'{HERE}/files_check.py'], {}),
     'system': ([f'{HERE}/system_check.py'], {}),

@@ -6,6 +6,7 @@
 //!   types from their names, see `type_ids`.
 //! - `files` cuts the functions into files by their names, so a new function moves none.
 //! - A file declares only what it uses. What concerns the whole program is in a file of its own.
+//! - Lines of a function count from its start. Which line of the source they are, for traces, is in `positions.c`.
 //!
 //! The parts of the backend:
 //! - `type_ids`: which types are the same, and the ids of objects
@@ -17,8 +18,10 @@
 //! - `host`: the host functions that exist in C
 //! - `versions`: the functions of the runtime that exist in C as well
 //! - `names`, `literals`: identifiers and constants
+//! - `call_table`: for the assembly that clang makes of this, not a part of the C
 
 use compiler.codegen.c.body.{empty_body, start_label}
+use compiler.codegen.c.call_table.{file_prefix, table_name}
 use compiler.codegen.c.collector.{
   collector_functions, collector_names, exported, root_lines, type_table_lines,
 }
@@ -33,27 +36,43 @@ use compiler.codegen.c.type_ids.{is_object}
 use compiler.codegen.c.uses.{Uses, no_uses}
 use compiler.codegen.c.values.{Types, types_of}
 use compiler.codegen.c.versions.{is_in_c, place_in_state}
+use compiler.codegen.debug_lines.{RawLine, line_entries, sources, used_files}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.runtime.core.{eq_record_NAME}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr, TypeDef}
+use lib.debug.native_positions
 
 /// A file that clang compiles by itself.
 pub type CFile = .{ name: String, text: String }
 
+pub type Options = .{
+  // A call of a host function without a version in C ends the program, for looking at programs that cannot
+  // run natively yet.
+  missing_hosts_trap: Bool,
+  // The root folder of the project. An error shows where it happened.
+  traced_from: String?,
+  // In front of the names that other files see, for a program that becomes a part of another one.
+  prefix: String,
+}
+
+pub fn default_options() Options {
+  .{ missing_hosts_trap: false, traced_from: .None, prefix: "" }
+}
+
 /// The C program for `linked` with the `collector` that frees its memory, or what it needs that has
-/// no version in C. With `missing_hosts_trap`, a call of a host function without one ends the program
-/// instead, for looking at programs that cannot run natively yet.
-pub fn emit_c(linked: LinkedModule, collector: LinkedModule, missing_hosts_trap: Bool) Result<
+/// no version in C.
+pub fn emit_c(linked: LinkedModule, collector: LinkedModule, options: Options) Result<
   Vector<CFile>,
   Vector<String>,
 > {
-  problems := unsupported(linked, missing_hosts_trap)
+  problems := unsupported(linked, options.missing_hosts_trap)
   if problems.len() > 0 {
     return .Err(problems)
   }
 
-  ctx := module_context(types_of(linked.types), linked)
+  ctx := module_context(types_of(linked.types), linked, options.prefix)
+  traced := options.traced_from.is_some()
   written := functions(ctx, linked.funcs)
   of_program := program_uses(ctx, linked)
   files := files_of(written, of_program.functions).map(fn(names) { function_file(written, names) })
@@ -68,13 +87,26 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, missing_hosts_trap:
     }
   }
 
+  // The files with functions of the source.
+  tables: Vector<String> = []
+  of_functions := collect f in files {
+    name := file_name(ctx, f.names[0])
+    if f.names.concat(f.copies).any(fn(n) { written.get(n).unwrap().has_positions() }) {
+      tables = .append(name)
+    }
+    c_file(name, function_file_lines(ctx, written, f, shared, traced))
+  }
+  positions := case options.traced_from {
+    .Some(root) => [c_file("positions", position_lines(ctx, written, linked, root, tables))],
+    .None => [],
+  }
   .Ok(
     [
       c_file("program", program_lines(ctx, linked, of_program)),
       c_file("collector", collector_lines(collector)),
-    ].concat(collect f in files {
-      c_file(file_name(ctx, f.names[0]), function_file_lines(ctx, written, f, shared))
-    }),
+    ]
+      .concat(positions)
+      .concat(of_functions),
   )
 }
 
@@ -122,7 +154,7 @@ fn unsupported(linked: LinkedModule, missing_hosts_trap: Bool) Vector<String> {
   problems
 }
 
-fn module_context(ts: Types, linked: LinkedModule) Context {
+fn module_context(ts: Types, linked: LinkedModule, prefix: String) Context {
   ctx := Context.{
     types: ts,
     signatures: signatures(ts, linked),
@@ -144,12 +176,16 @@ fn module_context(ts: Types, linked: LinkedModule) Context {
     ctx.func_results[imp.as_sym] = imp.results
   }
   for f in linked.funcs {
-    ctx.names[f.name] = c_name(f.name)
+    ctx.names[f.name] = if is_in_c(f.name) {
+      c_name(f.name)
+    } else {
+      "${prefix}${c_name(f.name)}"
+    }
     ctx.func_params[f.name] = f.params
     ctx.func_results[f.name] = f.results
   }
   for g in linked.globals {
-    ctx.names[global_symbol(g.name)] = "global_${c_name(g.name)}"
+    ctx.names[global_symbol(g.name)] = "${prefix}global_${c_name(g.name)}"
     ctx.globals[g.name] = Global.{ ty: g.ty, mutable: g.mutable }
     case place_in_state(g.name) {
       .Some(place) => ctx.names[global_symbol(g.name)] = place,
@@ -157,7 +193,7 @@ fn module_context(ts: Types, linked: LinkedModule) Context {
     }
   }
   for d in linked.data {
-    ctx.names[data_symbol(d.name)] = "data_${c_name(d.name)}"
+    ctx.names[data_symbol(d.name)] = "${prefix}data_${c_name(d.name)}"
     ctx.data_sizes[d.name] = d.bytes.len()
   }
   ctx
@@ -165,8 +201,14 @@ fn module_context(ts: Types, linked: LinkedModule) Context {
 
 // ── Files of functions ─────────────────────────────────────────────────
 
-// A function without its head, and what it mentions.
-type Written = .{ name: String, body: Vector<String>, uses: Uses }
+// A function without its head, and what it mentions. `marks` says from where in the source its lines come, by the
+// line of the C function, which starts with 1. It is no part of the text, so that this stays the same when
+// only the place in the source is another.
+type Written = .{ name: String, body: Vector<String>, marks: Vector<RawLine>, uses: Uses }
+
+fn has_positions(w: Written) Bool {
+  w.marks.len() > 0
+}
 
 fn functions(ctx: Context, funcs: Vector<FuncDef>) Dict<String, Written> {
   written: Dict<String, Written> = Dict.new()
@@ -174,7 +216,8 @@ fn functions(ctx: Context, funcs: Vector<FuncDef>) Dict<String, Written> {
     if !is_in_c(f.name) and f.name != eq_record {
       uses := no_uses().add(ctx, f.body)
       uses.results[ctx.signatures.func_signature(f.name).results] = true
-      written[f.name] = .{ name: f.name, body: written_body(ctx, f), uses }
+      (body, marks) := written_body(ctx, f)
+      written[f.name] = .{ name: f.name, body, marks, uses }
     }
   }
   written
@@ -246,6 +289,7 @@ fn function_file_lines(
   written: Dict<String, Written>,
   file: FunctionFile,
   shared: Dict<String, Bool>,
+  traced: Bool,
 ) Vector<String> {
   own: Dict<String, Bool> = Dict.new()
   for name in file.names {
@@ -255,11 +299,26 @@ fn function_file_lines(
   }
 
   lines := declare(ctx, file.uses, own)
+
+  // Functions of the source keep their frames when they call another one at their end. The specification says
+  // which calls give it up, and only those do. Clang wants to know before the first call of the function.
+  frames := fn(name) {
+    if traced and written.get(name).unwrap().has_positions() {
+      "TW_KEEPS_FRAME "
+    } else {
+      ""
+    }
+  }
   for name in own.keys() {
-    lines = .append("static ${head(ctx, name)};")
+    lines = .append("static ${frames(name)}${head(ctx, name)};")
+  }
+  for name in file.names.concat(file.copies) {
+    if !own.has(name) and frames(name) != "" {
+      lines = .append("TW_LOCAL ${frames(name)}${head(ctx, name)};")
+    }
   }
   for name in file.copies {
-    lines = .concat(function_lines(ctx, "TW_COPY ", written.get(name).unwrap()))
+    lines = .concat(function_lines(ctx, "TW_COPY ", written.get(name).unwrap(), traced))
   }
   for name in file.names {
     linkage := if own.has(name) {
@@ -267,16 +326,26 @@ fn function_file_lines(
     } else {
       "TW_LOCAL "
     }
-    lines = .concat(function_lines(ctx, linkage, written.get(name).unwrap()))
+    lines = .concat(function_lines(ctx, linkage, written.get(name).unwrap(), traced))
   }
-  lines
+  lines.append("TW_KEEP_CALLS_APART_END")
 }
 
-fn function_lines(ctx: Context, linkage: String, w: Written) Vector<String> {
-  ["", "${linkage}${head(ctx, w.name)} {"].concat(w.body).append("}")
+fn function_lines(ctx: Context, linkage: String, w: Written, traced: Bool) Vector<String> {
+  start := cond {
+    !traced => ["", "${linkage}${head(ctx, w.name)} {"],
+    // Clang counts the lines from here, and says which function that is.
+    w.has_positions() => [
+      "",
+      "#line 1 \"${file_prefix}${ctx.name_of(w.name)}\"",
+      "${linkage}${head(ctx, w.name)} {",
+    ],
+    _ => ["", "#line 1 \"${ctx.name_of(w.name)}\"", "${linkage}${head(ctx, w.name)} {"],
+  }
+  start.concat(w.body).append("}")
 }
 
-fn written_body(ctx: Context, f: FuncDef) Vector<String> {
+fn written_body(ctx: Context, f: FuncDef) (Vector<String>, Vector<RawLine>) {
   ctx.name = f.name
   ctx.signature = ctx.signatures.func_signature(f.name)
   ctx.locals = f.params.concat(f.locals)
@@ -286,12 +355,58 @@ fn written_body(ctx: Context, f: FuncDef) Vector<String> {
   } else {
     []
   }
-  start.concat(ctx.local_lines(f.params.len())).concat(body.lines)
+  before := start.concat(ctx.local_lines(f.params.len()))
+  marks := body.marks.map(fn(m) {
+    m.offset = m.offset + before.len() + 2
+    m
+  })
+  (before.concat(body.lines), marks)
+}
+
+// ── Traces ─────────────────────────────────────────────────────────────
+
+// Changes whenever something in the source moves, so nothing else is in this file: the positions of all functions,
+// and the tables that `twk call-table` adds to the files `tables`.
+fn position_lines(
+  ctx: Context,
+  written: Dict<String, Written>,
+  linked: LinkedModule,
+  root: String,
+  tables: Vector<String>,
+) Vector<String> {
+  reg := sources(linked.debug_files)
+  functions := collect w in written.values().filter(has_positions) {
+    native_positions.FunctionLines.{
+      symbol: ctx.name_of(w.name),
+      name: w.name,
+      lines: line_entries(reg, w.marks),
+    }
+  }
+  files := used_files(linked.debug_files, functions.map(fn(f) { f.lines }))
+  bytes := native_positions.encode(root, files, functions)
+
+  // The names are those in the assembly, on any system.
+  ["#ifdef TW_TRACES"]
+    .concat(collect t in tables {
+      "extern const unsigned char ${table_name(t)}[] __asm__(\"${table_name(t)}\");"
+    })
+    .append("const unsigned char *const tw_call_tables[] = {")
+    .concat(collect t in tables {
+      "  ${table_name(t)},"
+    })
+    .append("  0};")
+    .append("const size_t tw_positions_size = ${bytes.len()};")
+    .append("const char tw_positions[] =")
+    .concat(collect l in string_lines(bytes) {
+      "  ${l}"
+    })
+    .append("  ;")
+    .append("#endif")
 }
 
 // ── The collector ──────────────────────────────────────────────────────
 fn collector_lines(collector: LinkedModule) Vector<String> {
-  ctx := module_context(types_of(collector.types), collector)
+  ctx := module_context(types_of(collector.types), collector, "")
   for name, c_name in collector_names(collector) {
     if !is_in_c(name) {
       ctx.names[name] = c_name
@@ -323,9 +438,9 @@ fn collector_lines(collector: LinkedModule) Vector<String> {
     } else {
       "static "
     }
-    lines = .concat(function_lines(ctx, linkage, w))
+    lines = .concat(function_lines(ctx, linkage, w, false))
   }
-  lines.append("#endif")
+  lines.append("#endif").append("TW_KEEP_CALLS_APART_END")
 }
 
 // ── The program as a whole ─────────────────────────────────────────────
@@ -358,6 +473,7 @@ fn program_lines(ctx: Context, linked: LinkedModule, uses: Uses) Vector<String> 
     .append("#endif")
     .concat(equal)
     .concat(main_lines(ctx, linked, start_functions(linked)))
+    .append("TW_KEEP_CALLS_APART_END")
 }
 
 fn program_uses(ctx: Context, linked: LinkedModule) Uses {

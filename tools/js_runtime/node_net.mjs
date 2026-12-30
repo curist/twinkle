@@ -120,8 +120,7 @@ class Connection {
   }
 
   close() {
-    // First these, or a write would get the error with which Node gives it up.
-    this.readers.settleAll("closed");
+    // First these, or they would get the error with which Node gives a write up. Readers go on with the event "close".
     this.writers.settleAll("closed");
     this.socket.destroy();
   }

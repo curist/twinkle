@@ -1229,7 +1229,7 @@ function createTaskScheduler(bridge, library = null) {
   // only V8's `.message`.
   const tryFailResult = (err) => ({
     kind: "err",
-    message: (err && (err.twinkleMessage ?? err.message)) ?? "runtime error",
+    message: messageOfFailure(err),
   });
 
   function settleDone(fn) {
@@ -1810,6 +1810,15 @@ function provideLibraryWaits(library, hostImports, jspi, scheduler, b, runtime) 
 // Public API — synchronous
 // ---------------------------------------------------------------------------
 
+// What an error says to the program, or to who runs it. Engines have their own words for a full stack, and
+// a program is the same on all of them, and as a native one.
+function messageOfFailure(e) {
+  if (e && e.twinkleMessage === undefined && /^(Maximum call stack size exceeded|too much recursion)/.test(e.message ?? "")) {
+    return "stack overflow";
+  }
+  return (e && (e.twinkleMessage ?? e.message)) ?? "runtime error";
+}
+
 // Normalize a caught child error into the renderer's trap-info shape. The host
 // `error` import tags its throw with the raw `twinkleMessage`; native wasm traps
 // (div0, OOB, unreachable) only carry V8's `.message`. A missing `.stack` is a
@@ -1817,7 +1826,7 @@ function provideLibraryWaits(library, hostImports, jspi, scheduler, b, runtime) 
 function trapInfoFromError(e) {
   return {
     stack: (e && e.stack) ?? "",
-    message: (e && (e.twinkleMessage ?? e.message)) ?? "runtime error",
+    message: messageOfFailure(e),
   };
 }
 
@@ -1865,6 +1874,8 @@ function renderChildTrace(runtime, childBytes, stack, message, sourceRoot) {
 // re-throws exactly as before (embeddable/web unaffected).
 function makeChildTrapHandler(runtime, sourceRoot) {
   if (!runtime.rendererWasm) return undefined;
+  // V8 keeps ten frames by itself, and most of them can be those of the prelude. The renderer decides how many to show.
+  Error.stackTraceLimit = 1000;
   return (trapInfo, childBytes) => {
     let out;
     try {

@@ -3,12 +3,30 @@
 //
 // The program can be compiled with
 //   -DTW_NO_CHECKS     null, bounds and casts are not checked. Only to measure what checks cost
+//   -DTW_TRACES        with the tables that `twk call-table` makes for traces (build.sh does both)
 //   -DTW_NEVER_FREE    without the collector: no memory is ever used again
 //   -DTW_ALLOC_MALLOC  each object comes from malloc, and none is ever freed
 //   -DTW_COUNT         prints the number and the size of the allocations at the end
 //   -DTW_DEBUG         each access checks that the object has the type that the code expects
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
+
+// The program that shows errors, boot/native_trace_renderer.tw, is a part of each program with traces, see
+// twinkle_trace.c. The compiler puts a prefix in front of its names. These here are the other ones that both
+// have. It never frees anything, and does without all that is for finding mistakes in a program.
+#ifdef TW_RENDERER
+#undef TW_TRACES
+#undef TW_DEBUG
+#undef TW_COUNT
+#undef TW_NEVER_FREE
+#ifndef TW_ALLOC_MALLOC
+#define TW_NEVER_FREE
+#endif
+#define main tw_start_renderer
+#define tw_main tw_run_renderer
+#define tw_type_names tw_renderer_type_names
+#define tw_type_count tw_renderer_type_count
+#endif
 
 #include <inttypes.h>
 #include <stdbool.h>
@@ -37,11 +55,31 @@
 // The call gives up the frame, at every optimization level, or does not compile.
 #define TW_TAIL __attribute__((musttail))
 
+// An error shows where it happened, and so do the calls that led there. So each call has to stay on its own: clang
+// would make one out of two that end in the same way. A call that `KEEP_CALLS_APART` cannot reach, since it
+// goes through a value, is a statement with TW_APART.
+// A function with TW_KEEPS_FRAME is still on the stack while something runs that it calls at its end, except with TW_TAIL.
+// It belongs to the declaration, since clang does not look at the definition any more after the first call.
+#ifdef TW_TRACES
+#define TW_KEEP_CALLS_APART \
+  _Pragma("clang attribute push(__attribute__((nomerge)), apply_to = function)")
+#define TW_KEEP_CALLS_APART_END _Pragma("clang attribute pop")
+#define TW_APART [[clang::nomerge]]
+#define TW_KEEPS_FRAME __attribute__((disable_tail_calls))
+#else
+#define TW_KEEP_CALLS_APART
+#define TW_KEEP_CALLS_APART_END
+#define TW_APART
+#define TW_KEEPS_FRAME
+#endif
+
 // A program comes in several C files. This is for what they share.
 #define TW_LOCAL __attribute__((visibility("hidden")))
 // A copy of a function of another file, which clang can put in place of a call. It never becomes a
 // function of its own: calls that stay go to the other file.
 #define TW_COPY extern inline __attribute__((gnu_inline, visibility("hidden")))
+
+TW_KEEP_CALLS_APART
 
 // ── Traps ─────────────────────────────────────────────────────────────────────────────────
 
@@ -52,12 +90,17 @@ _Noreturn __attribute__((cold, noinline)) void tw_trap(const char *message);
 _Noreturn __attribute__((cold, noinline)) void tw_fail(const char *message, size_t length);
 // Ends the program with an error, whoever runs: there is no memory, or something is broken.
 _Noreturn __attribute__((cold, noinline)) void tw_die(const char *message);
-_Noreturn void tw_die_with(const char *message, size_t length);
+_Noreturn __attribute__((noinline)) void tw_die_with(const char *message, size_t length);
+// The common ones, each with its message. Every check has a call of its own, which is a single instruction this way.
+_Noreturn __attribute__((cold, noinline)) void tw_trap_null(void);
+_Noreturn __attribute__((cold, noinline)) void tw_trap_bounds(void);
+_Noreturn __attribute__((cold, noinline)) void tw_trap_cast(void);
+_Noreturn __attribute__((cold, noinline)) void tw_trap_data(void);
 
 #ifdef TW_NO_CHECKS
-#define TW_CHECK(ok, message) ((void)0)
+#define TW_CHECK(ok, trap) ((void)0)
 #else
-#define TW_CHECK(ok, message) (TW_LIKELY(ok) ? (void)0 : tw_trap(message))
+#define TW_CHECK(ok, trap) (TW_LIKELY(ok) ? (void)0 : trap())
 #endif
 
 // ── Objects ───────────────────────────────────────────────────────────────────────────────
@@ -120,24 +163,24 @@ TW_INLINE tw_ref tw_checked(tw_ref r, uint32_t first, uint32_t last) {
   ({                                                                                           \
     tw_ref r_ = (r);                                                                           \
     uint32_t i_ = (uint32_t)(i);                                                               \
-    TW_CHECK(i_ < (uint32_t)TW_LENGTH(r_), "array element access out of bounds");              \
+    TW_CHECK(i_ < (uint32_t)TW_LENGTH(r_), tw_trap_bounds);                                    \
     TW_OBJECT(T, r_)->at[i_];                                                                  \
   })
 #define TW_SET_AT(T, r, i, v)                                                                  \
   ({                                                                                           \
     tw_ref r_ = (r);                                                                           \
     uint32_t i_ = (uint32_t)(i);                                                               \
-    TW_CHECK(i_ < (uint32_t)TW_LENGTH(r_), "array element access out of bounds");              \
+    TW_CHECK(i_ < (uint32_t)TW_LENGTH(r_), tw_trap_bounds);                                    \
     TW_OBJECT(T, r_)->at[i_] = (v);                                                            \
     (void)0;                                                                                   \
   })
 
 TW_INLINE tw_ref tw_nonnull(tw_ref r) {
-  TW_CHECK(r, "dereferencing a null pointer");
+  TW_CHECK(r, tw_trap_null);
   return r;
 }
 TW_INLINE tw_func tw_nonnull_func(tw_func f) {
-  TW_CHECK(f, "dereferencing a null pointer");
+  TW_CHECK(f, tw_trap_null);
   return f;
 }
 
@@ -156,19 +199,19 @@ TW_INLINE int32_t tw_any_is(tw_ref r, uint32_t first, uint32_t last) {
   return r && !tw_is_i31(r) && tw_in(r, first, last);
 }
 TW_INLINE tw_ref tw_cast(tw_ref r, uint32_t first, uint32_t last) {
-  TW_CHECK(tw_is(r, first, last), "illegal cast");
+  TW_CHECK(tw_is(r, first, last), tw_trap_cast);
   return r;
 }
 TW_INLINE tw_ref tw_any_cast(tw_ref r, uint32_t first, uint32_t last) {
-  TW_CHECK(tw_any_is(r, first, last), "illegal cast");
+  TW_CHECK(tw_any_is(r, first, last), tw_trap_cast);
   return r;
 }
 TW_INLINE tw_ref tw_cast_null(tw_ref r, uint32_t first, uint32_t last) {
-  TW_CHECK(!r || tw_in(r, first, last), "illegal cast");
+  TW_CHECK(!r || tw_in(r, first, last), tw_trap_cast);
   return r;
 }
 TW_INLINE tw_ref tw_any_cast_null(tw_ref r, uint32_t first, uint32_t last) {
-  TW_CHECK(!r || (!tw_is_i31(r) && tw_in(r, first, last)), "illegal cast");
+  TW_CHECK(!r || (!tw_is_i31(r) && tw_in(r, first, last)), tw_trap_cast);
   return r;
 }
 
@@ -178,15 +221,15 @@ TW_INLINE int32_t tw_i31_get_u(tw_ref r) {
   return (int32_t)((uint32_t)(uintptr_t)r >> 1);
 }
 TW_INLINE tw_ref tw_cast_i31(tw_ref r) {
-  TW_CHECK(tw_is_i31(r), "illegal cast");
+  TW_CHECK(tw_is_i31(r), tw_trap_cast);
   return r;
 }
 TW_INLINE tw_ref tw_cast_i31_null(tw_ref r) {
-  TW_CHECK(!r || tw_is_i31(r), "illegal cast");
+  TW_CHECK(!r || tw_is_i31(r), tw_trap_cast);
   return r;
 }
 TW_INLINE tw_ref tw_cast_none(tw_ref r) {
-  TW_CHECK(!r, "illegal cast");
+  TW_CHECK(!r, tw_trap_cast);
   return r;
 }
 
@@ -300,7 +343,7 @@ TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
     uint32_t f_ = (uint32_t)(from);                                                            \
     int32_t c_ = (n);                                                                          \
     size_t b_ = (size_t)(uint32_t)c_ * sizeof(((struct T *)0)->at[0]);                         \
-    TW_CHECK(f_ + b_ <= (size), "data segment out of bounds");                                 \
+    TW_CHECK(f_ + b_ <= (size), tw_trap_data);                                                 \
     tw_ref a_ = TW_NEW_ARRAY(T, c_);                                                           \
     memcpy(((struct T *)a_)->at, (data) + f_, b_);                                             \
     a_;                                                                                        \
@@ -312,7 +355,7 @@ TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
     uint32_t i_ = (uint32_t)(at_to), j_ = (uint32_t)(at_from), c_ = (uint32_t)(n);             \
     TW_CHECK((uint64_t)i_ + c_ <= (uint32_t)TW_LENGTH(d_) &&                                   \
                  (uint64_t)j_ + c_ <= (uint32_t)TW_LENGTH(s_),                                 \
-             "array element access out of bounds");                                            \
+             tw_trap_bounds);                                                                  \
     memmove(TW_OBJECT(T, d_)->at + i_, TW_OBJECT(U, s_)->at + j_,                              \
             (size_t)c_ * sizeof(((struct T *)0)->at[0]));                                      \
     (void)0;                                                                                   \
@@ -488,6 +531,7 @@ void tw_end_tasks(void);
 // The guard is larger than any frame, so that no function steps over it, and a multiple of the page size of every system.
 #define TW_LEAST_GUARD ((uintptr_t)16 << 20)
 _Static_assert(TW_STACK_SIZE <= TW_SPAN - TW_BEHIND - TW_LEAST_GUARD, "the guard is too small");
+TW_INLINE char *tw_start_of_stack(const struct tw_state *stack) { return (char *)(stack + 1) - TW_STACK_SIZE; }
 
 // An overflow of the stack ends a task wherever it happens. Other tasks go on, so it must not happen in C code that
 // has a lock, or changes something that others use, as the C library, the collector and the scheduler
@@ -523,8 +567,9 @@ struct tw_task {
 };
 struct tw_failure {
   uint64_t header;
-  tw_ref message;   // a `tw_bytes`
+  tw_ref message;   // a `tw_bytes`, with the addresses of the trace behind the message
   uint64_t started; // the number of its task
+  uint32_t length; // of the message alone
   int32_t code;
   bool exits; // `proc.exit`, which in a task ends only the task until nobody else is left
   bool asked; // whether somebody waited for the task, now or before
@@ -566,3 +611,45 @@ _Noreturn void tw_exit_here(int code, const char *message);
 void tw_each_task_root(void (*reference)(tw_ref), void (*words)(char *from, char *to));
 // After marking.
 void tw_forget_failures(bool (*is_alive)(tw_ref));
+
+// ── Traces ────────────────────────────────────────────────────────────────────────────────
+
+// See twinkle_trace.c. A trace has first where the stack ran out, or 0, and then what the calls on the stack return to, the
+// innermost first.
+// It is on the stack of whoever makes it, so that errors in several threads do not disturb each other.
+struct tw_trace {
+  size_t count;
+  uint64_t at[1001];
+};
+// Write a trace of the calls that led to `frame`, or to where a signal came because the stack was full. The stack is that
+// of the frame, and not always the one in use.
+void tw_trace_calls(struct tw_trace *trace, const void *frame, const struct tw_state *stack);
+void tw_trace_overflow(struct tw_trace *trace, const void *signal_context, const struct tw_state *stack);
+
+// The error that ends the program. There is one, for as long as one thread runs all tasks.
+extern struct tw_report {
+  const char *message;
+  size_t length;
+  const struct tw_trace *trace;
+} tw_report;
+extern bool tw_program_runs; // or is only about to start
+// Shows the error and ends the program, which is not needed any more. Everything here stays as it is until then.
+_Noreturn void tw_end_with(const char *message, size_t length, const struct tw_trace *trace);
+// Prints the message without its trace, and ends the program.
+_Noreturn void tw_report_plainly(void);
+// Prints it with its trace.
+_Noreturn void tw_report_with_trace(void);
+// What the renderer shows: 0 the message, 1 the addresses, 2 the positions, and from 3 on each table of calls.
+const void *tw_trace_part(int64_t part, size_t *size);
+// Runs `f` on a stack of its own instead of the one in use. It must not return.
+_Noreturn void tw_run_on_new_stack(void (*f)(void));
+
+#ifdef TW_TRACES
+// Written by the compiler: a table for each file of the program, and where its C comes from. See
+// boot/lib/debug/native_calls.tw and native_positions.tw.
+extern const unsigned char *const tw_call_tables[];
+extern const char tw_positions[];
+extern const size_t tw_positions_size;
+#endif
+
+TW_KEEP_CALLS_APART_END

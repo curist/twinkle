@@ -96,12 +96,15 @@ test("compiler emits the twinkle.debug section with a versioned line program", a
     return s;
   };
 
-  // Format v3 (portable disk-backed debug info): the file table carries only
-  // `file_id` + a project-relative or `@`-logical `path` — no inline source
-  // text and no absolute build path — and each line-program entry additionally
-  // precomputes absolute start/end line/col so the renderer never needs source
-  // to print a location.
-  assert.equal(u[p++], 3, "version byte");
+  // Version 4: the file table has only the id and a path, relative to the project
+  // or `@`-logical, with neither source text nor an absolute path. Entries of a
+  // line program are differences from the one before, and have line and column,
+  // so that the renderer needs no source to print a location.
+  assert.equal(u[p++], 4, "version byte");
+  const sleb = () => {
+    const n = uleb();
+    return n & 1 ? -((n + 1) / 2) : n / 2;
+  };
   const fileCount = uleb();
   assert.ok(fileCount > 0, "file table carries the referenced files");
   const fileIds = new Set();
@@ -121,20 +124,23 @@ test("compiler emits the twinkle.debug section with a versioned line program", a
     const bodyStart = uleb();
     assert.ok(bodyStart > 0 && bodyStart < wasm.length, "plausible body_start");
     const lineCount = uleb();
+    let fileId = -1;
+    let start = 0;
+    let line = 0;
     for (let j = 0; j < lineCount; j++) {
-      uleb(); // delta offset
-      const fileId = uleb();
-      uleb(); // span start
-      uleb(); // span end
-      const startLine = uleb();
-      const startCol = uleb();
-      const endLine = uleb();
-      const endCol = uleb();
+      const changesFile = uleb() & 1; // above it the distance from the last offset
+      if (changesFile) fileId = uleb() - 1;
+      if (fileId < 0) continue; // no position from here on
+      start += sleb();
+      uleb(); // length of the span
+      line += sleb();
+      const column = uleb();
       assert.ok(fileIds.has(fileId), "line-program file_id is present in the file table");
-      assert.ok(startLine > 0 && startCol > 0 && endLine > 0 && endCol > 0, "absolute 1-based line/col");
+      assert.ok(start >= 0 && line > 0 && column > 0, "absolute 1-based line/col");
       sawLine = true;
     }
   }
+  assert.equal(p, u.length, "nothing is left behind the last function");
   assert.ok(sawLine, "at least one line-program entry maps an offset to a span");
 });
 

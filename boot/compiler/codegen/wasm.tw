@@ -10,6 +10,7 @@ use @std.date
 use @std.proc
 
 use compiler.artifacts.{DebugFile}
+use compiler.codegen.debug_lines.{RawLine, line_entries, sources, used_files}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.type_order.{compute_type_order, type_def_has_self_edge, type_def_name}
 use compiler.codegen.wasm_ir.{
@@ -19,7 +20,6 @@ use compiler.codegen.wasm_ir.{
 }
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use lib.debug.section
-use lib.source.registry
 use lib.source.span as span
 use lib.source.span.{Span}
 
@@ -802,13 +802,6 @@ fn encode_elem_section_payload_with_refs(
 }
 
 type LocalGroup = .{ count: Int, ty: ValType }
-
-// One captured line-program entry before line/col enrichment: instructions
-// starting at `offset` (bytes from the function body content's first byte)
-// originate at `span`. Enriched into `section.LineEntry` (with precomputed
-// line/col) only at section-emit time, once a registry over the referenced
-// source is available.
-type RawLine = .{ offset: Int, span: Span }
 
 // A function's raw debug info gathered as its body is encoded, before
 // line/col enrichment. `body_start` is payload-relative while captured by
@@ -1784,55 +1777,16 @@ fn emit_wasm_parts(
   }
 
   // twinkle.debug custom section (id=0): source-mapped line program with
-  // precomputed line/col and a source-less file table. Line/col is computed
-  // here, once, from a throwaway registry built over the threaded source —
-  // the emitted section itself never carries source text; the disk-backed
-  // renderer re-reads files by path when it wants a snippet.
+  // precomputed line/col and a source-less file table. The emitted section
+  // itself never carries source text; the disk-backed renderer re-reads files
+  // by path when it wants a snippet.
   if !strip_debug and module_debug.len() > 0 {
-    reg := registry.empty()
-
-    for df in debug_files {
-      reg = .add_file_with_id(df.file_id, df.path, df.source)
-    }
-
+    reg := sources(debug_files)
     enriched: Vector<section.FuncDebug> = collect rf in module_debug {
-      lines: Vector<section.LineEntry> = collect e in rf.lines {
-        sc := case reg.line_col(span.new(e.span.file_id, e.span.start, e.span.start)) {
-          .Some(lc) => lc,
-          .None => .{ line: 0, column: 0 },
-        }
-        ec := case reg.line_col(span.new(e.span.file_id, e.span.end, e.span.end)) {
-          .Some(lc) => lc,
-          .None => .{ line: 0, column: 0 },
-        }
-        .{
-          offset: e.offset,
-          span: e.span,
-          start_line: sc.line,
-          start_col: sc.column,
-          end_line: ec.line,
-          end_col: ec.column,
-        }
-      }
-      .{ func_idx: rf.func_idx, body_start: rf.body_start, lines }
+      .{ func_idx: rf.func_idx, body_start: rf.body_start, lines: line_entries(reg, rf.lines) }
     }
-
-    // Only carry files the line program actually references, so a small
-    // program does not embed the whole prelude's file table.
-    referenced: Dict<Int, Bool> = Dict.new()
-
-    for fd in enriched {
-      for entry in fd.lines {
-        referenced[entry.span.file_id] = true
-      }
-    }
-
-    used_files: Vector<section.FileEntry> = collect df in debug_files.filter(fn(d) { referenced.has(
-      d.file_id,
-    ) }) {
-      .{ file_id: df.file_id, path: df.path }
-    }
-    dbg_bytes := section.encode(.{ files: used_files, funcs: enriched })
+    files := used_files(debug_files, enriched.map(fn(f) { f.lines }))
+    dbg_bytes := section.encode(.{ files, funcs: enriched })
     dbg_payload := empty_wasm_buf().emit_name(section.section_name).emit_bytes(dbg_bytes)
     buf = .emit_section_into(0x00, dbg_payload)
   }

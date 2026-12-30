@@ -1,0 +1,96 @@
+// Errors in tasks: the trace is the one of the task that failed, whoever waits for it.
+use @std.proc
+
+fn work(n: Int) Int {
+  Task.yield()
+  100 / n
+}
+
+fn wait_for(n: Int) Int {
+  t := Task.spawn(fn() { work(n) })
+  t.await() + 1
+}
+
+fn outer(n: Int) Int {
+  t := Task.spawn(fn() { wait_for(n) })
+  t.await() + 1
+}
+
+// More than enough for a collection between the error and its trace.
+fn use_memory() Int {
+  kept := 0
+  for i in 0..2000 {
+    kept = kept + "${i}".repeat(100).len()
+  }
+  kept
+}
+
+fn down(n: Int) Int {
+  1 + down(n + 1)
+}
+
+kind := proc.args()[1]
+println("before ${kind}")
+cond {
+  kind == "awaited" => println(wait_for(0)),
+  kind == "awaited twice" => println(outer(0)),
+  kind == "awaited late" => {
+    t := Task.spawn(fn() { work(0) })
+    Task.yield()
+    Task.yield()
+    println(use_memory())
+    println(t.await())
+  },
+  kind == "not awaited" => {
+    t := Task.spawn(fn() { work(0) })
+    println(use_memory())
+  },
+  kind == "caught" => {
+    t := Task.spawn(fn() { work(0) })
+    case t.try_await() {
+      .Ok(n) => println(n),
+      .Err(e) => println("caught ${e}"),
+    }
+
+    // This one has a trace of its own.
+    println(100 / (use_memory() - use_memory()))
+  },
+  kind == "in the program" => {
+    t := Task.spawn(fn() {
+      Task.yield()
+      println("still runs")
+    })
+    println(100 / (use_memory() - use_memory()))
+  },
+  kind == "overflow" => {
+    t := Task.spawn(fn() { down(0) })
+    println(t.await())
+  },
+  kind == "caught overflow" => {
+    t := Task.spawn(fn() { down(0) })
+    case t.try_await() {
+      .Ok(n) => println(n),
+      .Err(e) => println("caught ${e}"),
+    }
+    println(down(0))
+  },
+  kind == "closed channel" => {
+    c: Channel<Int> = Channel.new()
+    t := Task.spawn(fn() {
+      Task.yield()
+      c.close()
+    })
+    case c.send(1) {
+      .Ok(_) => println("sent"),
+      .Err(_) => error("not sent"),
+    }
+  },
+  kind == "nobody left" => {
+    c: Channel<Int> = Channel.new()
+    case c.recv() {
+      .Some(n) => println(n),
+      .None => println("closed"),
+    }
+  },
+  _ => error("no such kind"),
+}

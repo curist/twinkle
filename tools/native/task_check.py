@@ -72,19 +72,26 @@ KEPT = [
 PROCESSOR = os.environ.get('NATIVE_TARGET', platform.machine()).split('-')[0].replace('arm64', 'aarch64')
 # An emulator has the file of the program open in place of an input that is not there.
 EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
+# Rosetta, which also runs containers for the other processor on a Mac, ends a program when the guard of a stack is
+# between two pushes at the start of a function. A few lines of C are enough for that, and a real processor
+# goes on. So another start of the stack is tried there. A mistake of ours would show with both.
+ROSETTA = EMULATED and PROCESSOR == 'x86_64'
+OTHER_START = (r'\(uintptr_t\)\(end\) - 24\)', '(uintptr_t)(end) - 40)')
 # What the program gets: what it has to print first, and the line that it is sent then. None ends its input.
 CONVERSATIONS = [
     ('others go on', [('tick 2\n', 'one\n'), ('got one\n', 'two\n'), ('got two\n', None)],
      'start tick 0 tick 1 tick 2 got one got two ended'),
     ('two readers', [('both wait\n', 'one\n'), ('first got one\n', 'two\n')], 'both wait first got one second got two'),
+    ('two readers while others work', [('both wait\n', 'one\n'), ('still going on\n', 'two\n')],
+     'both wait first got one still going on second got two'),
     ('times', [('both waited\n', 'one\n')], '0 0 false 0 false both waited late reader got one'),
 ]
 
 
-def converse(command, steps):
+def converse(command, steps, limit=FAR_AWAY):
     """What the program prints, on one line, if it is sent each line when it has printed the text before it."""
     p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    timer = threading.Timer(FAR_AWAY, p.kill)
+    timer = threading.Timer(limit, p.kill)
     timer.start()
     printed = b''
     try:
@@ -137,6 +144,11 @@ def main():
 
             # Small stacks run out after less work. The room that C code asks for is a part of them.
             overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS])
+            if ROSETTA and outcome(natively([overflows]))[2] != 1:
+                here = f'{folder}/other_start_{which}'
+                problem = copy_of_runtime(here, 'twinkle_processor.h', *OTHER_START)
+                expect(f'{which} another start of the stack', problem, None)
+                overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS], here)
             want = ''.join(f'{name}: stack overflow\n' for name in OVERFLOWS * 3)
             want += 'together: stack overflow\n' * len(OVERFLOWS) + ','.join(f'held {i}' for i in range(10)) + '\nend\n'
             for mode, environment in {'': {}, ' with collections': {**often(1009), 'TW_GC_WORK_MB': '100'}}.items():
@@ -148,13 +160,16 @@ def main():
             many = build('many_tasks.tw', f'many_{which}', options)
             for case, count, stacks in MANY:
                 got = subprocess.run(natively([many, case, str(count)]), capture_output=True, text=True,
-                                     env={**os.environ, 'TW_TASK_STATS': '1', 'TW_HEAP_MB': str(SMALL_HEAP_MB)})
+                                     env={**os.environ, 'TW_TASK_STATS': '1', 'TW_HEAP_MB': str(SMALL_HEAP_MB),
+                                          'NO_COLOR': '1'})
                 found = re.search(r'system: (\d+), kept: (\d+); tasks: (\d+), failures: (\d+)', got.stderr)
                 held = [int(x) for x in found.groups()] if found else got.stderr
                 total = sum(range(count)) if case != 'in groups' else count // 10 * 45
                 lost = case == 'failures that nobody wants'
+                # The error is shown on one of the stacks that were kept.
+                kept = 1 if case == 'deep' else min(stacks, 16) - lost
                 expect(f'{which} {count} tasks or channels, {case}', (got.stdout, held[:-1], got.returncode, 'error: 0 xxx' in got.stderr),
-                       (f'{total}\n', [stacks, 1 if case == 'deep' else min(stacks, 16), 0], int(lost), lost))
+                       (f'{total}\n', [stacks, kept, 0], int(lost), lost))
                 # How many are left depends on the last collection, and on what the stack still has.
                 if found and 'failures' in case:
                     expect(f'{which} few errors are left, {case}', held[-1] < count // 2, True)
@@ -207,6 +222,12 @@ def main():
             count = next(count for c, count, _ in MANY if c == case)
             _, error, code = outcome(natively([program, case, str(count)]), {'TW_HEAP_MB': str(SMALL_HEAP_MB)})
             expect(f'noticed: {name}', ('out of memory' in str(error), code), (True, 1))
+
+        case, steps, want = next(c for c in CONVERSATIONS if c[0] == 'two readers while others work')
+        problem = copy_of_runtime(f'{folder}/two_readers', 'twinkle_wait.c', r'side->first && !side->served', 'side->first')
+        expect('the text to change is there', problem, None)
+        printed = converse(natively([build('reads.tw', 'two_readers_program', ['-O2'], f'{folder}/two_readers'), case]), steps, 60)
+        expect('noticed: two readers get the same input', printed != want, True)
 
         # The program and the check itself, on the side that everything is compared with.
         for case, steps, want in CONVERSATIONS:

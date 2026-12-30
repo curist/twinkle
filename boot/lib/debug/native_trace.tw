@@ -1,0 +1,78 @@
+//! The trace of an error in a native program. The text is the one that `trace` writes for Wasm; here are
+//! the frames for it.
+
+use lib.debug.native_calls.{CallTable}
+use lib.debug.native_positions
+use lib.debug.native_positions.{Positions}
+use lib.debug.section.{entry_in}
+use lib.debug.symbolicate.{ResolvedFrame, frame_at}
+use lib.debug.trace
+use lib.source.report.{RenderConfig}
+
+/// An error with the addresses that the calls on the stack return to, the innermost first.
+///
+/// If the stack ran out, that is at `overflow`, or else this is 0. The function there may have had no frame yet. Then
+/// the first address is the one that it returns to. Otherwise that is the second one, and the first
+/// one means nothing, or is the same if the function has called nobody yet.
+pub type Failure = .{ message: String, overflow: Int, returns: Vector<Int> }
+
+// A deep recursion returns to the same few addresses over and over.
+type Known = .{ address: Int, frames: Vector<ResolvedFrame> }
+
+fn frames_at(p: Positions, tables: Vector<CallTable>, address: Int) Vector<ResolvedFrame> {
+  for t in tables {
+    at := t.places(address)
+    if at.len() > 0 {
+      return collect place in at {
+        case p.function_with(place.function) {
+          .Some((name, lines)) => frame_at(p.files, .Some(name), entry_in(lines, place.line)),
+          .None => continue,
+        }
+      }
+    }
+  }
+  []
+}
+
+fn frame_was_there(tables: Vector<CallTable>, failure: Failure) Bool {
+  for t in tables {
+    case t.has_frame(failure.overflow) {
+      .Some(it_was) => return it_was,
+      .None => {},
+    }
+  }
+
+  // It is a function of the runtime in C. No call returns to the same place as the call of its caller.
+  failure.returns.len() > 1 and failure.returns[0] == failure.returns[1]
+}
+
+pub fn render(
+  positions: Vector<Byte>,
+  tables: Vector<CallTable>,
+  failure: Failure,
+  config: RenderConfig,
+) String {
+  p := case native_positions.decode(positions) {
+    .Some(p) => p,
+    .None => return trace.render_frames([], [], failure.message, config, ""),
+  }
+  returns := if failure.overflow != 0 and frame_was_there(tables, failure) {
+    failure.returns.drop_first()
+  } else {
+    failure.returns
+  }
+
+  known: Vector<Known> = []
+  frames: Vector<ResolvedFrame> = []
+  for address in returns {
+    case known.find(fn(k) { k.address == address }) {
+      .Some(k) => frames = .concat(k.frames),
+      .None => {
+        found := frames_at(p, tables, address)
+        known = .append(.{ address, frames: found })
+        frames = .concat(found)
+      },
+    }
+  }
+  trace.render_frames(p.files, frames, failure.message, config, p.root)
+}

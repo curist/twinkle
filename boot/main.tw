@@ -1,6 +1,7 @@
 use @std.proc
 
 use commands.build.{resolve_build_output, run_build_command}
+use commands.call_table.{run_call_table_command}
 use commands.check.{run_check_command}
 use commands.common.{exit_usage_error, get_positional}
 use commands.fmt.{run_fmt_command}
@@ -86,7 +87,10 @@ build_cmd := command
     "web",
     "Build the library entry and emit a runnable Vite web bundle under target/<name>/web/",
   )
-  .add_flag("strip-debug", "Omit the name and twinkle.debug custom sections from the .wasm output")
+  .add_flag(
+    "strip-debug",
+    "Leave out function names and positions, so that an error shows no trace",
+  )
 
 test_cmd := command
   .make("test", "Run configured project test entries")
@@ -119,6 +123,15 @@ wat_cmd := file_command("wat", "Print linked WAT, optionally filtered to one fun
   .add_flag("list", "With --func, print only matching function header lines")
   .add_flag("calls", "With --func, print only the call targets inside matching functions")
 
+call_table_cmd := command
+  .make(
+    "call-table",
+    "Add what traces need to the assembly of a native program (a step of tools/native/build.sh)",
+  )
+  .add_required_positional("file", "Path to assembly from clang, which is changed (repeatable)")
+  .add_flag("for-debugger", "Keep what clang wrote for debuggers")
+  .add_option("version", "Only if this twk writes this version of the table")
+
 cli := app
   .make("twk", "Twinkle compiler")
   .add_commands([
@@ -128,6 +141,7 @@ cli := app
     check_cmd,
     lint_cmd,
     build_cmd,
+    call_table_cmd,
     ir_cmd,
     parse_cmd,
     fmt_cmd,
@@ -233,6 +247,7 @@ fn run_command(parsed: ParseResult) {
     .Some("lint") => run_lint_command(parsed),
     .Some("ir") => run_ir_command(parsed),
     .Some("build") => run_build_command(parsed),
+    .Some("call-table") => run_call_table_command(parsed),
     .Some("lsp") => run_lsp_command(parsed),
     .Some("version") => run_version_command(),
     .Some("help") => run_help_command(parsed),

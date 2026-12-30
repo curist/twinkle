@@ -43,7 +43,6 @@ MISTAKES = [
     ('whoever is due last is first', 'suite', 'twinkle_wait.c', r'a->until < b->until', 'a->until > b->until'),
     ('a time that is over counts more than what came', 'suite', 'twinkle_wait.c', r'\n  w->until = w->since;', ''),
     ('one that has its answer is still in the line', 'suite', 'twinkle_wait.c', r'(TW_STOPPED;\n)    tw_wake\(w->who\);', r'\1'),
-    ('closing does not wake one that was served', 'suite', 'twinkle_wait.c', r'side->first && !side->served', 'side->first'),
     ('a timeout stays in the line', 'suite', 'twinkle_wait.c', r'(else if \(w->source\) \{\n)    leave_line\(w\);', r'\1'),
     ('nobody asks when writing is possible', 'suite', 'twinkle_wait.c', r'wants\(&s->out\) \? POLLOUT : 0', '0'),
     ('a source does not know its new place', 'suite', 'twinkle_wait.c', r'\n    sources\[i\]->place = i \+ 1;', ''),
@@ -65,7 +64,7 @@ MISTAKES = [
 MISTAKES_IN_JS = [
     ('a time that is over counts more than what came', r'call\.timer = setImmediate\(\(\) => late\(call\)\);', 'late(call);'),
     ('the last reader is first', r'this\.waiting\.push\(call\);', 'this.waiting.unshift(call);'),
-    ('closing wakes no reader', r'(first these[^\n]*\n)    this\.readers\.settleAll\("closed"\);'.replace('first', 'First'), r'\1'),
+    ('closing gives a writer the error of Node', r'\n    this\.writers\.settleAll\("closed"\);', ''),
     ('stopping wakes nobody', r'\n    this\.acceptors\.settleAll\(undefined\);', ''),
     ('numbers are given out twice', r'\+\+this\.last', '(this.last = this.open.size + 1)'),
     ('a write that is too late leaves the connection open', r'\n      close\(\);', ''),

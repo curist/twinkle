@@ -1,0 +1,42 @@
+//! Call table command: a step in building a native program. `tools/native/build.sh` calls it with the assembly that
+//! clang made of the C. See `compiler.codegen.c.call_table`.
+
+use @std.fs
+use @std.path
+use @std.proc
+
+use commands.common.{fs_error_message}
+use compiler.codegen.c.call_table.{add_call_table, table_name, version}
+use lib.argparse.app.{ParseResult}
+
+fn stop(message: String) Never {
+  eprintln("error: ${message}")
+  proc.exit(1)
+}
+
+/// Changes each file, and names the table in it after the file. What comes out goes into a store under the version in
+/// `traces.txt`, so another one must not get in there.
+pub fn run_call_table_command(parsed: ParseResult) {
+  case parsed.get_option("version") {
+    .Some(wanted) => if wanted != version {
+      stop("the C comes from another version of twk: tables ${wanted}, and these are ${version}")
+    },
+    .None => {},
+  }
+
+  for file in parsed.positional {
+    text := case fs.read_text(file) {
+      .Ok(text) => text,
+      .Err(err) => stop("failed to read '${file}': ${fs_error_message(err)}"),
+    }
+    name := table_name(path.stem(file))
+    result := case add_call_table(text, name, parsed.has_flag("for-debugger")) {
+      .Ok(result) => result,
+      .Err(problem) => stop("${file}: ${problem}"),
+    }
+    case fs.write_text(file, result) {
+      .Ok(_) => {},
+      .Err(err) => stop("failed to write '${file}': ${fs_error_message(err)}"),
+    }
+  }
+}

@@ -1,0 +1,11 @@
+// Two functions of different size call each other until the stack runs out, at any place in one of them.
+fn small(n: Int) Int {
+  1 + large("${n}".len(), n, n * 3, n * 5, n * 7)
+}
+
+fn large(size: Int, a: Int, b: Int, c: Int, d: Int) Int {
+  r := small(a + 1)
+  r + a * b + c * d + size
+}
+
+println(small(0))

@@ -94,6 +94,11 @@ fn report(name: String, r: Result<Int, String>) {
   }
 }
 
+// All start in the same way, so that a function always meets the end of the stack at the same place in its frame.
+fn started(c: Case) Task<Int> {
+  Task.spawn(fn() { c.run(0) })
+}
+
 over := Cell.new(false)
 holder := Task.spawn(fn() {
   held := collect i in 0..10 {
@@ -106,13 +111,13 @@ holder := Task.spawn(fn() {
 })
 for _ in 0..3 {
   for c in cases {
-    report(c.name, Task.spawn(fn() { c.run(0) }).try_await())
+    report(c.name, started(c).try_await())
   }
 }
 
 // Several at a time, each on its own stack.
 for t in collect c in cases {
-  Task.spawn(fn() { c.run(0) })
+  started(c)
 } {
   report("together", t.try_await())
 }
@@ -120,7 +125,7 @@ over.set(true)
 println(holder.await())
 
 // Nobody waits for this one, but the program goes on until nothing is left to do.
-Task.spawn(fn() { plain(0) })
+started(cases[0])
 Task.spawn(fn() {
   Task.yield()
   println("end")

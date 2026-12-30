@@ -604,6 +604,38 @@ test("twk run resolves a project-relative snippet path when launched from the pr
   }
 });
 
+test("a stack that runs out has a message of ours, and a trace that ends somewhere", () => {
+  const dir = mkdtempSync(join(tmpdir(), "twk-overflow-"));
+  const rendererDir = mkdtempSync(join(tmpdir(), "twk-renderer-"));
+  try {
+    const rendererPath = buildRenderer(rendererDir);
+    const file = join(dir, "down.tw");
+    writeFileSync(file, `fn down(n: Int) Int {
+  1 + down(n + 1)
+}
+
+case Task.spawn(fn() { down(0) }).try_await() {
+  .Ok(n) => println(n),
+  .Err(e) => println("task: \${e}"),
+}
+println(down(0))
+`);
+    const run = spawnSync("node", [entry, "run", file], {
+      encoding: "utf8",
+      env: { ...process.env, RENDERER_WASM: rendererPath, NO_COLOR: "1" },
+    });
+    assert.equal(run.status, 1);
+    assert.equal(run.stdout, "task: stack overflow\n");
+    assert.match(run.stderr, /^error: stack overflow\n --> down\.tw:2:7\n/);
+    // V8 alone would give ten calls.
+    assert.equal(run.stderr.match(/^  at down \(down\.tw:2:7\)$/gm).length, 30);
+    assert.match(run.stderr, /\n  \.\.\. and more calls\n$/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(rendererDir, { recursive: true, force: true });
+  }
+});
+
 test("twk run ./foo.tw with no manifest resolves its snippet via the entry-dir fallback", () => {
   // No `twinkle.toml` anywhere: `find_project_root(".")` returns `"."`, the
   // producer absolutizes it to the CWD (which contains the file), and the
@@ -719,8 +751,14 @@ test("twk build --c-files writes C into a folder, with a list of what belongs to
     const build = () => twk(root, ["build", "a.tw", "--c-files", "made/c"]);
     assert.equal(build().status, 0);
     const names = readFileSync(list, "utf8");
-    assert.deepEqual(names.trimEnd().split("\n").concat("files.txt").sort(), readdirSync(join(root, "made/c")).sort());
+    assert.deepEqual(names.trimEnd().split("\n").concat("files.txt", "traces.txt").sort(), readdirSync(join(root, "made/c")).sort());
     assert.match(readFileSync(join(root, "made/c/program.c"), "utf8"), /^#include "twinkle\.h"\n/);
+
+    const traces = () => readFileSync(join(root, "made/c/traces.txt"), "utf8");
+    assert.match(traces(), /^[0-9a-f]+\n$/);
+    assert.equal(twk(root, ["build", "a.tw", "--c-files", "made/c", "--strip-debug"]).status, 0);
+    assert.equal(traces(), "", "a stripped program has no version of the tables");
+    assert.ok(!readFileSync(list, "utf8").includes("positions.c"));
 
     writeFileSync(join(root, "made/c/earlier.c"), "");
     assert.equal(build().status, 0);
