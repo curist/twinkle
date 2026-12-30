@@ -1,7 +1,7 @@
 //! Writes the C of the tests in `boot/tests/collector` to a folder, for
-//! `tools/native/collector_check.py`: into `run` in it, and with `mistakes` into one more for each
-//! mistake in `helpers/collector_mistakes.tw`. Prints what each of these is, separated by tabs: `run`, its
-//! folder, the arguments, and the name of the mistake. For those that the compiler has to notice there
+//! `tools/native/collector_check.py`: into `run` in it, or with `mistakes` into one for each
+//! mistake in `helpers/collector_mistakes.tw`. Prints what each of these is as soon as it is there, separated by tabs:
+//! `run`, its folder, the arguments, and the name of the mistake. For those that the compiler has to notice there
 //! is no folder, and it prints `compiled` and what is wrong, if anything.
 //!
 //! Only a program with this code can compile them, see `helpers/collector_programs.tw`.
@@ -54,9 +54,10 @@ fn write_mistakes() Result<Void, String> {
   .Ok
 }
 
-result := write("run", [])
-if proc.args().contains("mistakes") {
-  result = .and_then(fn(_) { write_mistakes() })
+result := if proc.args().contains("mistakes") {
+  write_mistakes()
+} else {
+  write("run", [])
 }
 case result {
   .Ok(_) => {},

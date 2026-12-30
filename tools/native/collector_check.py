@@ -72,9 +72,11 @@ def main():
     with tempfile.TemporaryDirectory() as temporary, ThreadPoolExecutor(args.jobs) as pool:
         folder = args.keep or temporary
         os.makedirs(folder, exist_ok=True)
-        written = subprocess.run([args.twk, 'run', 'boot/tests/build_collector_programs.tw', '--', folder, 'mistakes'],
-                                 cwd=ROOT, stdout=subprocess.PIPE, text=True)
-        if written.returncode:
+        write = [args.twk, 'run', 'boot/tests/build_collector_programs.tw', '--', folder]
+        # The mistakes take long to write, so they are written beside the tests, and each is tried as soon as it is there.
+        mistakes = subprocess.Popen([*write, 'mistakes'], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+        if subprocess.run(write, cwd=ROOT).returncode:
+            mistakes.kill()
             report('the C of the tests', 'cannot be written')
             return 1
         builds = args.builds.split(',')
@@ -100,11 +102,6 @@ def main():
                   for *test, message in ERRORS if not (name == 'check' and message == FAULT)]
         sequences = {name: [pool.submit(seeds, name, exe, first) for first in range(args.first, end, SEEDS_IN_ONE_RUN)]
                      for name, exe in zip(builds, exes)}
-        for test in tests:
-            report(*test.result())
-        for name, parts in sequences.items():
-            report(f'{name} {args.seeds} random programs from seed {args.first}', '\n'.join(filter(None, (x.result() for x in parts))))
-
         # Without optimization, since clang takes longer than the test.
         def mistake(line):
             kind, c, arguments, name = line.split('\t')
@@ -115,7 +112,15 @@ def main():
             problem = {0: 'nobody notices it', None: out}.get(code)
             return name, problem, (out.strip().split('\n') or [''])[-1]
 
-        for name, problem, how in pool.map(mistake, written.stdout.splitlines()):
+        tried = [pool.submit(mistake, line.rstrip('\n')) for line in mistakes.stdout]
+        if mistakes.wait():
+            report('the C of the mistakes', 'cannot be written')
+
+        for test in tests:
+            report(*test.result())
+        for name, parts in sequences.items():
+            report(f'{name} {args.seeds} random programs from seed {args.first}', '\n'.join(filter(None, (x.result() for x in parts))))
+        for name, problem, how in (x.result() for x in tried):
             report(f'mistake: {name}' + ('' if problem else f' ({how})'), problem)
     print(f'{failed} failed')
     return 1 if failed else 0
