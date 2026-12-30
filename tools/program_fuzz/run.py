@@ -29,7 +29,7 @@ GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'e
 INTERNAL = re.compile(r"compiler bug|internal|CompileError|WebAssembly|illegal cast|null pointer|unreachable"
                       r"|unresolved|call stack|stack exhausted|verifier")
 # Warnings and runtime errors: a headline, lines that point into the source, and a trace.
-EXPECTED = re.compile(r'^(warning|error): .*\n?(( *-->| *\d* *\|| *=).*\n?)*(\n?(  (at |\(no ).*\n?)+)?', re.M)
+EXPECTED = re.compile(r'^(warning|error): .*\n?(( *-->| *\d* *\|| *=).*\n?)*(\n?(  (at |\(no |\.\.\. ).*\n?)+)?', re.M)
 PHASES = ('parse:', 'resolve:', 'import:', 'check:', 'lower:')
 
 
