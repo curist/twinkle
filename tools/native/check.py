@@ -22,6 +22,7 @@ A program that needs a host function without a version in C is counted, and not 
 import argparse
 import collections
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -154,6 +155,11 @@ def difference(name, got, want):
 
 # Gives the command that follows an empty folder as its last argument. It is made where the program runs, since
 # a folder from elsewhere, as containers have them, can have errors of its own.
+# The processor that programs are built for, and whether this machine only pretends to have it. Then a file is open in place of an
+# input or output that is not there: that of the program.
+PROCESSOR = os.environ.get('NATIVE_TARGET', platform.machine()).split('-')[0].replace('arm64', 'aarch64')
+EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
+
 WITH_FOLDER = ['sh', '-c', 'folder=$(mktemp -d) && "$@" "$folder"; code=$?; rm -rf "$folder"; exit $code', 'sh']
 
 

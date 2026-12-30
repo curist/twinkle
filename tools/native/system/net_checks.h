@@ -43,7 +43,16 @@ __attribute__((unused)) static int slow_getaddrinfo(const char *host, const char
 // One for all files.
 __attribute__((weak)) unsigned long long test_polls, test_entries;
 
+// The pipe of a name is there as long as somebody waits for the name. At the end of the program it may be gone already.
+static void look_for_pipes(void) {
+  for (int fd = 3; fd < 1000; fd++) {
+    struct stat s;
+    if (!fstat(fd, &s) && S_ISFIFO(s.st_mode) && !(fcntl(fd, F_GETFD) & FD_CLOEXEC)) end_with("a new program would get a pipe");
+  }
+}
+
 __attribute__((unused)) static int counted_poll(struct pollfd *asked, nfds_t count, int ms) {
+  if (getenv("TW_SHOW_OPEN")) look_for_pipes();
   test_polls++;
   test_entries += count;
   return poll(asked, count, ms);
@@ -69,14 +78,12 @@ __attribute__((unused)) static void look_at_the_end(void) {
   if (getenv("TW_COUNT_POLLS")) fprintf(stderr, "polls: %llu, entries: %llu\n", test_polls, test_entries);
   if (!getenv("TW_SHOW_OPEN")) return;
   for (int fd = 3; fd < 1000; fd++) {
-    struct stat s;
     struct sockaddr_storage at;
     socklen_t size = sizeof at;
-    if (fstat(fd, &s)) continue;
     // Looking up a name leaves sockets of the system open, which are of another kind.
-    if (!S_ISFIFO(s.st_mode) && (getsockname(fd, (struct sockaddr *)&at, &size) || (at.ss_family != AF_INET && at.ss_family != AF_INET6))) continue;
-    if (!(fcntl(fd, F_GETFD) & FD_CLOEXEC)) printf("a new program would get %s %d\n", S_ISFIFO(s.st_mode) ? "pipe" : "socket", fd);
-    if (!(fcntl(fd, F_GETFL) & O_NONBLOCK) && S_ISSOCK(s.st_mode)) printf("%d can block\n", fd);
+    if (getsockname(fd, (struct sockaddr *)&at, &size) || (at.ss_family != AF_INET && at.ss_family != AF_INET6)) continue;
+    if (!(fcntl(fd, F_GETFD) & FD_CLOEXEC)) printf("a new program would get socket %d\n", fd);
+    if (!(fcntl(fd, F_GETFL) & O_NONBLOCK)) printf("%d can block\n", fd);
   }
   fflush(stdout);
 }

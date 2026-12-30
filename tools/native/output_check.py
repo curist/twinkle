@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, HERE, ROOT, copy_of_runtime, limited, natively, not_killed
+from check import BUILDS, EMULATED, HERE, ROOT, copy_of_runtime, limited, natively, not_killed
 
 LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
 FULL = 'No space left on device'
@@ -128,6 +128,8 @@ def main():
         for name in 'O0', 'O2':
             program = build(name, BUILDS[name])
             for place, case, want, *_ in CASES:
+                if place == 'no output' and EMULATED:
+                    continue
                 expect(f'{name} {place}, {case}', fits(outcome(place, case, program, True), want), want)
         printed = subprocess.run(natively([*program, 'child']), capture_output=True, text=True).stdout
         expect('programs that this one starts end with the signal', printed, '141 \n')
@@ -139,6 +141,8 @@ def main():
 
         wants = {(place, case): want for place, case, want, *_ in CASES}
         for i, (name, file, pattern, replacement, noticed) in enumerate(MISTAKES):
+            if noticed[0] == 'no output' and EMULATED:
+                continue
             problem = copy_of_runtime(f'{folder}/mistake_{i}', file, pattern, replacement)
             if problem:
                 expect(name, problem, None)

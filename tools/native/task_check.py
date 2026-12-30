@@ -7,7 +7,6 @@ waiting for input. What tasks do in any program is in tools/native/programs, and
 """
 import argparse
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -15,7 +14,7 @@ import sys
 import tempfile
 import threading
 
-from check import BUILDS, HERE, ROOT, copy_of_runtime, ended, natively, often, outcome
+from check import BUILDS, EMULATED, HERE, PROCESSOR, ROOT, copy_of_runtime, ended, natively, often, outcome
 
 # So long that only a program that waits for something that never comes reaches it.
 FAR_AWAY = 1200
@@ -70,9 +69,6 @@ KEPT = [
     ('errors of lost tasks are kept', 'failures that nobody wants', r'if \(u->of && !is_alive', 'if (false && !is_alive'),
     ('values that were taken stay in the channel', 'one after the other', r'\n  c->values->at\[c->from\] = 0;', ''),
 ]
-PROCESSOR = os.environ.get('NATIVE_TARGET', platform.machine()).split('-')[0].replace('arm64', 'aarch64')
-# An emulator has the file of the program open in place of an input that is not there.
-EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
 # Rosetta, which also runs containers for the other processor on a Mac, ends a program when the guard of a stack is
 # between two pushes at the start of a function. A few lines of C are enough for that, and a real processor
 # goes on. So another start of the stack is tried there. A mistake of ours would show with both.

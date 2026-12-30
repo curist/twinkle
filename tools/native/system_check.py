@@ -14,14 +14,13 @@ import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, HERE, ROOT, RUNTIME, copy_of_runtime, natively, outcome
+from check import BUILDS, EMULATED, HERE, ROOT, RUNTIME, copy_of_runtime, natively, outcome
 
 LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
 # Rosetta runs programs for x86-64 on a Mac, also in a container. It makes one step of `push; mov; push` at the start of a
 # function, and if the second `push` is the one that touches the guard, it ends the program without calling its handler.
 # Which one that is depends on where the stack begins. An endless recursion always meets it with the same `push`, so for
 # this one program the stack begins 16 bytes lower there. A real processor has no such trouble.
-EMULATED = bool(os.environ.get('NATIVE_RUN')) and os.environ.get('NATIVE_TARGET', '').startswith('x86_64')
 UNLIMITED_V1 = '9223372036854771712'
 # A name, the files that the program sees, and the limit that it has to find.
 GROUPS = [
