@@ -97,9 +97,11 @@ fn room(o: Object) Int {
   types.room(o.type_id, o.length)
 }
 
-// What a word that is no reference holds. It looks like one, so nobody can mix them up.
+// What a word that is no reference holds. It looks like one, so nobody can mix them up. Like all that is random here, it depends
+// on places in the heap and not on where the system has put the heap, so that each run does the same.
 fn filler(h: Heap, at: Address, word: Int) Int {
-  heap.start(h) + ((at + 8 * word) * 31 & 0xFFFF8)
+  start := heap.start(h)
+  start + ((at + 8 * word - start) * 31 & 0xFFFF8)
 }
 
 // The words behind the header that are written and checked: of a huge object the first ones, and
@@ -179,7 +181,7 @@ fn check_memory(w: World, before: Dict<Address, Bool>) Result<World, String> {
       word := case k {
         0 => 0,
         1 => last,
-        _ => random(w.seed, block + w.allocated, k, last),
+        _ => random(w.seed, block - heap.start(h) + w.allocated, k, last),
       }
       if raw.load64(block + 8 * word) != 0 {
         return .Err("somebody wrote to ${block + 8 * word}, which has no memory")
@@ -610,7 +612,7 @@ fn check_contents(w: World, alive: Dict<Address, Bool>) Result<Void, String> {
       start := heap.start(w.heap)
       for word in 1..words.min(40000) {
         place := at + 8 * word
-        wrong = wrong or raw.load64(place) != start + (place * 31 & 0xFFFF8)
+        wrong = wrong or raw.load64(place) != start + ((place - start) * 31 & 0xFFFF8)
       }
       if words > 40000 {
         wrong = wrong or raw.load64(at + 8 * (words - 1)) != filler(w.heap, at, words - 1)
