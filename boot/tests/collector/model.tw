@@ -60,6 +60,7 @@ pub fn world(size: Int, allowance: Int, seed: Int) World {
 pub fn world_in(addresses: Int, size: Int, allowance: Int, seed: Int) World {
   h := raw.reserve(heap.state_size())
   heap.create(h, addresses, size, types.write_table(), allowance)
+  heap.use_ranges(h, raw.reserve(32))
   .{
     heap: h,
     words: raw.reserve(8 * most_words),
@@ -352,7 +353,7 @@ fn check_search(w: World, p: Places, numbers: Vector<Int>) Result<Void, String> 
       return .Err("the object at ${number} is ${object_at(p, number)}, but found is ${found}")
     }
   }
-  .Ok({})
+  .Ok
 }
 
 /// Collects, with roots of all kinds, and looks at everything that a collection leaves behind.
@@ -444,7 +445,7 @@ fn is_checked(w: World) Bool {
 pub fn check_soundness(h: Heap) Result<Void, String> {
   check.know_new_objects(h)
   case check.broken_object(h, types.count()) {
-    0 => .Ok({}),
+    0 => .Ok,
     at => .Err("the object at ${at} is broken"),
   }
 }
@@ -538,7 +539,7 @@ fn check_contents(w: World, alive: Dict<Address, Bool>) Result<Void, String> {
       return .Err("the object at ${at} of type ${o.type_id} has changed")
     }
   }
-  .Ok({})
+  .Ok
 }
 
 fn without_dead(w: World, p: Places, alive: Dict<Address, Bool>) World {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tasks where they depend on the system and its processor (tools/native/twinkle_tasks.c, twinkle_processor.h): switching
-between stacks, stacks that run out, far more tasks and channels than fit into memory, and waiting for input. What tasks do in any
-program is in tools/native/programs, and is compared with Wasm there.
+between stacks, the state at the end of each, stacks that run out, far more tasks and channels than fit into memory, and
+waiting for input. What tasks do in any program is in tools/native/programs, and is compared with Wasm there.
 
     tools/native/task_check.py [--builds O0,O2]
 """
@@ -53,8 +53,15 @@ MISTAKES = [
     ('C code runs out of stack in the middle', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle.h',
      r'#define TW_ROOM .*', '#define TW_ROOM (size_t)0'),
     ('the handler of an overflow does not return', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle_tasks.c',
-     r'continue_with\(context, TW_EMPTY_STACK\(tw_stack_end\), overflowed\);',
-     'static void *here;\n    tw_switch(&here, tw_new_place(tw_stack_end, overflowed));'),
+     r'continue_with\(context, TW_EMPTY_STACK\(stack\), overflowed\);',
+     'static void *here;\n    tw_switch(&here, tw_new_place((char *)stack, overflowed));'),
+    ('the handler of an overflow looks for the state on its own stack', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle_tasks.c',
+     r'\(uintptr_t\)STACK_POINTER\(\(ucontext_t \*\)context\)', '(uintptr_t)__builtin_frame_address(0)'),
+    # What clang may do with a variable of the thread, if a task goes on in another one.
+    ('the address of a state is kept when another task runs', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle.h',
+     r'#define TW_STATE \((.*)\)\n', r'static struct tw_state *tw_kept;\n#define TW_STATE (tw_kept ? tw_kept : (tw_kept = \1))\n'),
+    ('a task goes on with the room for objects that it had', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle_tasks.c',
+     r'\n  t->stack->ranges = TW_STATE->ranges;', '\n  if (!t->stack->ranges.next) t->stack->ranges = TW_STATE->ranges;'),
 ]
 # The same for memory that is never freed, with the case of many_tasks.tw that needs too much then.
 KEPT = [
@@ -125,6 +132,9 @@ def main():
             switching = build('switching.c', f'switching_{which}', [*options, '-DTW_NEVER_FREE'])
             expect(f'{which} registers after switches', outcome(natively([switching])), (b'1620 switches, 0 wrong\n', None, 0))
 
+            stacks = build('stacks.c', f'stacks_{which}', [*options, '-DTW_NEVER_FREE'])
+            expect(f'{which} the state at the end of each stack', outcome(natively([stacks]), {'TW_HEAP_MB': '100'}), (b'end\n', None, 0))
+
             # Small stacks run out after less work. The room that C code asks for is a part of them.
             overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS])
             want = ''.join(f'{name}: stack overflow\n' for name in OVERFLOWS * 3)
@@ -183,7 +193,7 @@ def main():
                 shutil.copy(f'{HERE}/system/{source}', f'{here}/system')
                 source = f'system/{source}'
             printed, error, code = outcome(natively([build(source, f'mistake_{n}_program', options, here)]), limit=20)
-            fine = b' 0 wrong' not in printed if source.endswith('.c') else \
+            fine = b' 0 wrong' not in printed if 'switching' in source else printed != b'end\n' if 'stacks' in source else \
                 printed.count(b'stack overflow') < len(OVERFLOWS) * 4 or code != 1
             expect(f'noticed: {name}', fine or (code, error), True)
 

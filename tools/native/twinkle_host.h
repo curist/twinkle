@@ -7,11 +7,12 @@
 #pragma once
 
 #include <dirent.h>
-#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#undef errno
+#pragma GCC poison errno // tw_errno is the way to it
 
 #include "twinkle_process.h"
 
@@ -388,7 +389,7 @@ static tw_ref tw_failure(int error, const char *call, const char *path) {
 static int tw_read_whole(const char *path, char **bytes, size_t *length) {
   if (!path) return TW_NO_PATH;
   int fd = open(path, O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return errno;
+  if (fd < 0) return tw_errno();
   struct stat info;
   size_t room = fstat(fd, &info) == 0 && info.st_size > 0 ? (size_t)info.st_size + 1 : 4096;
   char *out = tw_buffer(0, room);
@@ -396,9 +397,9 @@ static int tw_read_whole(const char *path, char **bytes, size_t *length) {
   for (;;) {
     if (have == room) out = tw_buffer(out, room *= 2);
     ssize_t n = read(fd, out + have, room - have);
-    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && tw_errno() == EINTR) continue;
     if (n < 0) {
-      int error = errno;
+      int error = tw_errno();
       close(fd);
       free(out);
       return error;
@@ -415,20 +416,20 @@ static int tw_read_whole(const char *path, char **bytes, size_t *length) {
 static int tw_write_file(const char *path, const char *bytes, size_t length) {
   if (!path) return TW_NO_PATH;
   int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
-  if (fd < 0) return errno;
+  if (fd < 0) return tw_errno();
   while (length) {
     // The system takes no more than 2 GB at once.
     ssize_t n = write(fd, bytes, length < 1 << 30 ? length : 1 << 30);
-    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && tw_errno() == EINTR) continue;
     if (n < 0) {
-      int error = errno;
+      int error = tw_errno();
       close(fd);
       return error;
     }
     bytes += n;
     length -= (size_t)n;
   }
-  return close(fd) ? errno : 0;
+  return close(fd) ? tw_errno() : 0;
 }
 // "" if it went well.
 static tw_ref tw_write_whole(tw_ref path, const char *bytes, size_t length) {
@@ -502,7 +503,7 @@ static tw_ref host_twinkle_runtime_mkdirp(tw_ref path) {
     char end = *p;
     *p = 0;
     if (mkdir(name, 0777)) {
-      error = errno;
+      error = tw_errno();
       struct stat info;
       // Systems name different reasons for a folder that is there and that nobody can make.
       bool exists = !stat(name, &info), folder = exists && S_ISDIR(info.st_mode);
@@ -526,17 +527,17 @@ static tw_ref host_twinkle_runtime_remove(tw_ref path) {
   char *name = tw_path(path);
   struct stat info;
   if (!name) return tw_done(TW_NO_PATH, "", name);
-  if (lstat(name, &info)) return tw_done(errno, "lstat", name);
+  if (lstat(name, &info)) return tw_done(tw_errno(), "lstat", name);
   bool folder = S_ISDIR(info.st_mode);
-  return tw_done((folder ? rmdir(name) : unlink(name)) ? errno : 0, folder ? "rmdir" : "unlink", name);
+  return tw_done((folder ? rmdir(name) : unlink(name)) ? tw_errno() : 0, folder ? "rmdir" : "unlink", name);
 }
 static tw_ref host_twinkle_runtime_touch(tw_ref path) {
   char *name = tw_path(path);
-  return tw_done(!name ? TW_NO_PATH : utimensat(AT_FDCWD, name, 0, 0) ? errno : 0, "utime", name);
+  return tw_done(!name ? TW_NO_PATH : utimensat(AT_FDCWD, name, 0, 0) ? tw_errno() : 0, "utime", name);
 }
 static tw_ref host_twinkle_runtime_rename(tw_ref from, tw_ref to) {
   char *old = tw_path(from), *new = tw_path(to);
-  int error = !old || !new ? TW_NO_PATH : rename(old, new) ? errno : 0;
+  int error = !old || !new ? TW_NO_PATH : rename(old, new) ? tw_errno() : 0;
   // The message names both, with an arrow between them.
   char *names = 0;
   if (error > 0) {
@@ -552,7 +553,7 @@ static tw_ref host_twinkle_runtime_rename(tw_ref from, tw_ref to) {
 static tw_ref host_twinkle_runtime_file_info(tw_ref path) {
   char *name = tw_path(path);
   struct stat info;
-  int error = !name ? TW_NO_PATH : stat(name, &info) ? errno : 0;
+  int error = !name ? TW_NO_PATH : stat(name, &info) ? tw_errno() : 0;
   tw_ref status = tw_done(error, "stat", name);
   tw_ref r = tw_new_array(error ? 1 : 4);
   tw_put(r, 0, status);
@@ -581,7 +582,7 @@ static tw_ref host_twinkle_runtime_read_dir(tw_ref path) {
   char *name = tw_path(path);
   DIR *folder = name ? opendir(name) : 0;
   if (!folder) {
-    int error = name ? errno : TW_NO_PATH;
+    int error = name ? tw_errno() : TW_NO_PATH;
     tw_ref r = tw_new_array(1);
     tw_put(r, 0, tw_failure(error, "readdir", name));
     free(name);
@@ -623,15 +624,16 @@ static char *tw_memory_range(int64_t at, uint64_t length) {
 }
 static int64_t host_twinkle_runtime_read_buffer_open(tw_ref path) {
   char *name = tw_path(path);
-  int error = tw_read_whole(name, &tw_open_file, &tw_open_size);
+  int error = tw_read_whole(name, &TW_STATE->open_file, &TW_STATE->open_size);
   free(name);
-  if (!error) return (int64_t)tw_open_size;
+  if (!error) return (int64_t)TW_STATE->open_size;
   return error == ENOENT ? -1 : error == EACCES || error == EPERM ? -2 : -3;
 }
 static void host_twinkle_runtime_read_buffer_take(int64_t at) {
-  memcpy(tw_memory_range(at, tw_open_size), tw_open_file, tw_open_size);
-  free(tw_open_file);
-  tw_open_file = 0;
+  struct tw_state *state = TW_STATE;
+  memcpy(tw_memory_range(at, state->open_size), state->open_file, state->open_size);
+  free(state->open_file);
+  state->open_file = 0;
 }
 static tw_ref host_twinkle_runtime_write_buffer_raw(tw_ref path, int64_t at, int64_t length) {
   return tw_write_whole(path, tw_memory_range(at, (uint64_t)length), (size_t)length);
@@ -650,14 +652,16 @@ static tw_ref tw_read_input(int64_t most, int64_t ms) {
   if (!tw_wait_for_input(ms)) return tw_new_bytes("", 0);
   char *bytes = tw_buffer(0, (size_t)most);
   ssize_t n;
+  int error = 0;
   while ((n = read(0, bytes, (size_t)most)) < 0) {
-    if (errno == EINTR) continue;
-    if (errno != EAGAIN && errno != EWOULDBLOCK) break;
+    error = tw_errno(); // before others run and have errors of their own
+    if (error == EINTR) continue;
+    if (error != EAGAIN && error != EWOULDBLOCK) break;
     // Another process with the same input was faster.
     if (!tw_wait_for_input(ms)) break;
   }
   // An error is the end as well, or a program that reads until the end would never stop.
-  if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) tw_input_ended = true;
+  if (n == 0 || (n < 0 && error != EAGAIN && error != EWOULDBLOCK)) tw_input_ended = true;
   tw_ref r = tw_new_bytes(bytes, n > 0 ? (size_t)n : 0);
   free(bytes);
   return r;
@@ -693,7 +697,7 @@ static tw_ref tw_text_of(FILE *file) {
   char *bytes = tw_buffer(0, length);
   while (have < length) {
     ssize_t n = pread(fd, bytes + have, length - have, (off_t)have);
-    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && tw_errno() == EINTR) continue;
     if (n <= 0) break;
     have += (size_t)n;
   }
@@ -729,7 +733,7 @@ static tw_ref host_twinkle_runtime_run_process(tw_ref command, tw_ref in, tw_ref
   char **words = tw_c_strings(command), **env = tw_c_strings(variables), *folder = tw_path(in);
   FILE *out = tmpfile(), *err = out ? tmpfile() : 0;
   pid_t process;
-  int error = err ? tw_start_process(words, folder, env, out, err, &process) : errno;
+  int error = err ? tw_start_process(words, folder, env, out, err, &process) : tw_errno();
   tw_ref status = !err ? tw_new_text("there is no place for a temporary file with the output")
       : error ? tw_failure(error, "spawn", words[0]) : tw_new_text("");
   tw_free_strings(words);

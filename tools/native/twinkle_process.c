@@ -23,6 +23,7 @@ static int ended[2] = {-1, -1};
 static void on_end(int signal) {
   (void)signal;
   int before = errno;
+  // The only place that touches `errno` itself: what was interrupted may be about to read it.
   // A full pipe says enough already.
   if (write(ended[1], "", 1) < 0) {}
   errno = before;
@@ -31,13 +32,13 @@ static void on_end(int signal) {
 static int prepare(void) {
   static bool ready;
   if (ready) return 0;
-  if (ended[0] < 0 && pipe(ended)) return errno;
+  if (ended[0] < 0 && pipe(ended)) return tw_errno();
   for (int i = 0; i < 2; i++) {
-    if (fcntl(ended[i], F_SETFD, FD_CLOEXEC) || fcntl(ended[i], F_SETFL, O_NONBLOCK)) return errno;
+    if (fcntl(ended[i], F_SETFD, FD_CLOEXEC) || fcntl(ended[i], F_SETFL, O_NONBLOCK)) return tw_errno();
   }
   // On the stack for faults, since a task may be at the end of its own. Nothing else notices it.
   struct sigaction action = {.sa_handler = on_end, .sa_flags = SA_RESTART | SA_ONSTACK | SA_NOCLDSTOP};
-  if (sigaction(SIGCHLD, &action, 0)) return errno;
+  if (sigaction(SIGCHLD, &action, 0)) return tw_errno();
   ready = true;
   return 0;
 }
@@ -52,7 +53,7 @@ void tw_forget_ended_processes(void) {
 bool tw_process_has_ended(pid_t process, int *status) {
   int found;
   pid_t answer;
-  while ((answer = waitpid(process, &found, WNOHANG)) < 0 && errno == EINTR) {}
+  while ((answer = waitpid(process, &found, WNOHANG)) < 0 && tw_errno() == EINTR) {}
   if (!answer) return false;
   if (answer < 0) tw_die("internal: a process that was started is not there");
   *status = WIFSIGNALED(found) ? 128 + WTERMSIG(found) : WEXITSTATUS(found);

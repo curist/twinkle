@@ -10,7 +10,7 @@ use compiler.codegen.c.uses.{Uses}
 use compiler.codegen.c.values.{
   Types, convention, field_name, parameter_types, result_type, type_of_letter,
 }
-use compiler.codegen.c.versions.{header_of, is_in_c}
+use compiler.codegen.c.versions.{header_of, is_in_c, place_in_state}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{ImportDef, TypeDef}
 
@@ -63,6 +63,9 @@ pub fn declare(ctx: Context, uses: Uses, declared: Dict<String, Bool>) Vector<St
     )});"
   }
   globals := collect name in uses.globals.keys().sort() {
+    if place_in_state(name).is_some() {
+      continue
+    }
     "TW_LOCAL extern ${ctx.types.c_type(ctx.globals.get(name).unwrap().ty)} ${ctx.name_of(
       global_symbol(name),
     )};"

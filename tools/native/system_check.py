@@ -14,9 +14,14 @@ import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, HERE, ROOT, RUNTIME, natively, outcome
+from check import BUILDS, HERE, ROOT, RUNTIME, copy_of_runtime, natively, outcome
 
 LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
+# Rosetta runs programs for x86-64 on a Mac, also in a container. It makes one step of `push; mov; push` at the start of a
+# function, and if the second `push` is the one that touches the guard, it ends the program without calling its handler.
+# Which one that is depends on where the stack begins. An endless recursion always meets it with the same `push`, so for
+# this one program the stack begins 16 bytes lower there. A real processor has no such trouble.
+EMULATED = bool(os.environ.get('NATIVE_RUN')) and os.environ.get('NATIVE_TARGET', '').startswith('x86_64')
 UNLIMITED_V1 = '9223372036854771712'
 # A name, the files that the program sees, and the limit that it has to find.
 GROUPS = [
@@ -88,8 +93,8 @@ def main():
         print(f'{"ok" if got == want else "FAILED":7}{name}' + ('' if got == want else f': {got}, wanted {want}'), flush=True)
 
     with tempfile.TemporaryDirectory() as folder:
-        def build(source, name, options):
-            subprocess.run([f'{HERE}/build.sh', f'{HERE}/{source}', '-o', f'{folder}/{name}', *options],
+        def build(source, name, options, runtime=HERE):
+            subprocess.run([f'{runtime}/build.sh', f'{HERE}/{source}', '-o', f'{folder}/{name}', *options],
                            check=True, env={**os.environ, 'TWK': args.twk})
             return f'{folder}/{name}'
 
@@ -121,16 +126,24 @@ def main():
                            check=True, env={**os.environ, 'TWK': args.twk})
             expect(f'mistake: {name}', message in output([f'{copy}/exe']), True)
 
+        runtime = HERE
+        if EMULATED:
+            runtime = f'{folder}/lower_stacks'
+            expect('a runtime for Rosetta', copy_of_runtime(runtime, 'twinkle_processor.h', r'\(uintptr_t\)\(end\) - 24',
+                                                            '(uintptr_t)(end) - 40'), None)
         for build_name in args.builds.split(','):
             nan = build('system/nan.tw', f'nan_{build_name}', BUILDS[build_name])
             expect(f'{build_name} each NaN of a calculation has the same bits', set(output([nan]).split()), {str(NAN)})
 
-            endless = build('system/endless_recursion.tw', f'endless_{build_name}', BUILDS[build_name])
+            endless = build('system/endless_recursion.tw', f'endless_{build_name}', BUILDS[build_name], runtime)
             expect(f'{build_name} endless recursion', outcome(natively([endless])), (b'before\n', 'stack overflow', 1))
             if LINUX:
-                little = ['sh', '-c', 'ulimit -v 1000000; exec "$0"', nan]
-                expect(f'{build_name} too little address space', outcome(natively(little), {'TW_HEAP_MB': '2000'}),
-                       (b'', 'no address space for the collector (a smaller TW_HEAP_MB needs less)', 1))
+                # The first stack comes before the heap.
+                for kilobytes, error in [('1000000', 'no address space for the stack'),
+                                         ('4000000', 'no address space for the collector (a smaller TW_HEAP_MB needs less)')]:
+                    little = ['sh', '-c', 'ulimit -v "$1"; exec "$0"', nan, kilobytes]
+                    expect(f'{build_name} too little address space, {kilobytes} KB',
+                           outcome(natively(little), {'TW_HEAP_MB': '2000'}), (b'', error, 1))
 
         environment = {k: v for k, v in os.environ.items() if k != 'TW_HEAP_MB'}
         run = subprocess.run(natively([nan]), capture_output=True, text=True, env={**environment, 'TW_GC_STATS': '1'})

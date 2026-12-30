@@ -1,10 +1,10 @@
 // Tasks, channels, and waiting for time and input. They do what `createTaskScheduler` in
 // tools/js_runtime/runtime.mjs does for Wasm, and in the same order, because a program sees the order.
 //
-// Each task has a stack of its own, also the first one, which runs the top level of the program. The stack
-// that the system gave us is only for the loop in `tw_run`: a task that has to wait puts itself in a queue
-// and switches to this loop, which switches to the next task that can go on. So nobody runs on a
-// stack when it is given back.
+// Each task has a stack of its own, also the first one, which runs the top level of the program, and so has the loop
+// in `give_turns`: a task that has to wait puts itself in a queue and switches to this loop, which switches to the
+// next task that can go on. So nobody runs on a stack when it is given back. Each stack has a `tw_state` at its end. That
+// is why the loop does not stay on the one that the system gave us.
 //
 // Whatever a task needs to go on with is in its `struct task`, which exists until it ends and is in one queue at
 // most. What others can ask for later is in an object that the program holds: `tw_task`, `tw_channel`. When nobody
@@ -19,14 +19,14 @@
 #define _GNU_SOURCE // for the names of the registers in the context of a signal
 #include "twinkle.h"
 #include "twinkle_process.h"
-#include "twinkle_processor.h"
 
-#include <errno.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
+#undef errno
+#pragma GCC poison errno // tw_errno is the way to it
 
 #if defined(__has_feature)
 #if __has_feature(address_sanitizer)
@@ -41,7 +41,7 @@ struct task {
   uint64_t started;           // counts
   struct tw_task *seen_as;    // what the program has, null for the top level
   enum { NOT_STARTED, READY, IN_CHANNEL, FOR_TASK, OUTSIDE, ENDED } state;
-  char *stack; // where the usable part starts, or null
+  struct tw_state *stack; // the state at its end, or null
   void *place; // where it stopped
   void *sanitizer;
   // The function until the task starts, then what it sends, or what it waited for, and its result in the end.
@@ -70,10 +70,10 @@ struct error {
 
 static struct tw_queue ready, readers, parents;
 static struct task top;     // the top level of the program
-static struct task *current; // null while the loop runs
+// The task that runs, null for the loop.
+#define current (TW_STATE->task)
 static tw_ref (*call_function)(tw_ref);
-static void (*program)(void);
-char *tw_stack_start, *tw_stack_end;
+static void (*prepare)(void), (*program)(void);
 
 // ── Memory ────────────────────────────────────────────────────────────────────────────────
 
@@ -135,37 +135,44 @@ static void forget(struct task *t) {
 
 // ── Stacks ────────────────────────────────────────────────────────────────────────────────
 
-// Only address space, until it is used. Each task can recurse as deep as on V8, which gives it 128 MB, also
-// without optimization, where frames are larger.
-#ifndef TW_STACK_SIZE
-#define TW_STACK_SIZE ((size_t)1 << 30)
-#endif
-// Memory below the stack that cannot be touched. It is larger than any frame, so that no function steps
-// over it, and a multiple of the page size of every system.
-#define GUARD_SIZE ((size_t)16 << 20)
-// Linux may give 2 MB at once where so much fits into one piece of address space, which is far too much for most
-// tasks. So stacks end in the middle between two such places, and the first half of that comes in small pages.
-#define LARGE_PAGE ((size_t)2 << 20)
+// A stack is at the end of its range (TW_SPAN), with the guard before it. Behind it, a part of the range stays
+// without memory: Linux may give 2 MB at once where so much fits into one piece of address space, which is far too much
+// for most tasks. So stacks end in the middle between two such places, and the first half of that comes in small pages.
+_Static_assert(TW_BEHIND % ((uintptr_t)2 << 20) == (uintptr_t)1 << 20, "a stack ends where a large page does");
 // So many are kept for the next tasks, if no call went deeper than this. Others go back to the system, with the
 // memory that they used, or a program would hold for ever what a deep recursion once needed.
 #define KEPT_STACKS 16
 #define KEPT_DEPTH ((size_t)256 << 10)
 
-static char *kept[KEPT_STACKS];
+static struct tw_state *kept[KEPT_STACKS];
 static int kept_count;
 static uint64_t new_stacks;
 
-static char *get_stack(void) {
+static char *start_of(const struct tw_state *stack) { return (char *)(stack + 1) - TW_STACK_SIZE; }
+
+// Null if the system has no addresses for it.
+static struct tw_state *new_stack(void) {
+  // Of so many addresses, some TW_SPAN start at a multiple of it. The others go back.
+  size_t most = 2 * TW_SPAN;
+  char *from = mmap(0, most, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+  if (from == MAP_FAILED) return 0;
+  char *range = (char *)(((uintptr_t)from + TW_SPAN - 1) & -TW_SPAN), *end = from + most;
+  // If both halves would do: some systems go up and others go down, and there should be no hole between two stacks, which
+  // nobody could use. Then the parts of both that cannot be touched are also only one piece for the system.
+  static char *last;
+  if (range == from && end == last) range += TW_SPAN;
+  if (range > from && munmap(from, (size_t)(range - from))) return 0;
+  if (end > range + TW_SPAN && munmap(range + TW_SPAN, (size_t)(end - range - TW_SPAN))) return 0;
+  last = range;
+  struct tw_state *stack = (struct tw_state *)(range + TW_SPAN - TW_BEHIND) - 1;
+  return mprotect(start_of(stack), TW_STACK_SIZE, PROT_READ | PROT_WRITE) ? 0 : stack;
+}
+
+static struct tw_state *get_stack(void) {
   if (kept_count) return kept[--kept_count];
-  size_t size = GUARD_SIZE + TW_STACK_SIZE;
-  char *from = tw_reserve(size + LARGE_PAGE);
   new_stacks++;
-  if (from) {
-    size_t before = (LARGE_PAGE + LARGE_PAGE / 2 - (uintptr_t)(from + size) % LARGE_PAGE) % LARGE_PAGE;
-    char *guard = from + before;
-    if ((!before || !munmap(from, before)) && !munmap(guard + size, LARGE_PAGE - before)
-        && !mprotect(guard, GUARD_SIZE, PROT_NONE)) return guard + GUARD_SIZE;
-  }
+  struct tw_state *stack = new_stack();
+  if (stack) return stack;
   char message[160];
   snprintf(message, sizeof message, "the system gives no address space for the stack of another task (%u wait)", task_count);
   tw_die(task_count ? message : "no address space for the stack");
@@ -175,16 +182,16 @@ static char *get_stack(void) {
 #ifdef TW_ASAN
 __attribute__((no_sanitize("address")))
 #endif
-static bool was_deep(const char *stack) {
-  const uint64_t *words = (const uint64_t *)(stack + TW_STACK_SIZE - KEPT_DEPTH);
+static bool was_deep(const struct tw_state *stack) {
+  const uint64_t *words = (const uint64_t *)((const char *)(stack + 1) - KEPT_DEPTH);
   uint64_t any = 0;
   for (int i = 0; i < 64; i++) any |= words[i];
   return any;
 }
 
-static void give_back_stack(char *stack) {
+static void give_back_stack(struct tw_state *stack) {
   if (kept_count < KEPT_STACKS && !was_deep(stack)) kept[kept_count++] = stack;
-  else munmap(stack - GUARD_SIZE, GUARD_SIZE + TW_STACK_SIZE);
+  else munmap((void *)((uintptr_t)stack & -TW_SPAN), TW_SPAN);
 }
 
 // ── Turns ─────────────────────────────────────────────────────────────────────────────────
@@ -271,7 +278,7 @@ void tw_forget_failures(bool (*is_alive)(tw_ref)) {
   }
 }
 
-// Makes `t->failure`. The collector does not look at the stack of the loop, so what this makes is in `t` at once.
+// Makes `t->failure`.
 static void make_failure(struct task *t) {
   const struct error *e = t->error;
   size_t size = (sizeof(struct tw_bytes) + e->length + 7) & ~(size_t)7;
@@ -310,21 +317,20 @@ static void finish(struct task *t) {
 static void give_turn(struct task *t) {
   if (t->state == NOT_STARTED) {
     t->stack = get_stack();
-    t->place = tw_new_place(t->stack + TW_STACK_SIZE, start_task);
+    t->stack->task = t;
+    t->place = tw_new_place((char *)t->stack, start_task);
   }
   t->state = READY;
-  current = t;
-  tw_stack_start = t->stack;
-  tw_stack_end = t->stack + TW_STACK_SIZE;
+  // The thread goes on there, with the room that it has for objects.
+  t->stack->ranges = TW_STATE->ranges;
 #ifdef TW_ASAN
-  __sanitizer_start_switch_fiber(&loop_sanitizer, t->stack, TW_STACK_SIZE);
+  __sanitizer_start_switch_fiber(&loop_sanitizer, start_of(t->stack), TW_STACK_SIZE);
 #endif
   tw_switch(&loop, t->place);
 #ifdef TW_ASAN
   __sanitizer_finish_switch_fiber(loop_sanitizer, 0, 0);
 #endif
-  current = 0;
-  tw_stack_start = tw_stack_end = 0;
+  TW_STATE->ranges = t->stack->ranges;
   if (t->state == ENDED) finish(t);
 }
 
@@ -365,29 +371,35 @@ static _Noreturn void overflowed(void) { tw_trap("stack overflow"); }
 
 // The function that a signal interrupted does not go on. When the handler returns, `f` runs with another
 // stack pointer. No call does this, and each system has its own names for these registers.
-static void continue_with(ucontext_t *context, uintptr_t stack_pointer, void (*f)(void)) {
 #if defined(__APPLE__) && defined(__aarch64__)
-  context->uc_mcontext->__ss.__sp = stack_pointer;
-  context->uc_mcontext->__ss.__pc = (uintptr_t)f;
+#define STACK_POINTER(context) (context)->uc_mcontext->__ss.__sp
+#define NEXT_INSTRUCTION(context) (context)->uc_mcontext->__ss.__pc
 #elif defined(__APPLE__)
-  context->uc_mcontext->__ss.__rsp = stack_pointer;
-  context->uc_mcontext->__ss.__rip = (uintptr_t)f;
+#define STACK_POINTER(context) (context)->uc_mcontext->__ss.__rsp
+#define NEXT_INSTRUCTION(context) (context)->uc_mcontext->__ss.__rip
 #elif defined(__aarch64__)
-  context->uc_mcontext.sp = stack_pointer;
-  context->uc_mcontext.pc = (uintptr_t)f;
+#define STACK_POINTER(context) (context)->uc_mcontext.sp
+#define NEXT_INSTRUCTION(context) (context)->uc_mcontext.pc
 #else
-  context->uc_mcontext.gregs[REG_RSP] = (greg_t)stack_pointer;
-  context->uc_mcontext.gregs[REG_RIP] = (greg_t)f;
+#define STACK_POINTER(context) (context)->uc_mcontext.gregs[REG_RSP]
+#define NEXT_INSTRUCTION(context) (context)->uc_mcontext.gregs[REG_RIP]
 #endif
+static void continue_with(ucontext_t *context, uintptr_t stack_pointer, void (*f)(void)) {
+  STACK_POINTER(context) = stack_pointer;
+  NEXT_INSTRUCTION(context) = (uintptr_t)f;
 }
 
 static void on_fault(int signal, siginfo_t *info, void *context) {
-  char *at = info->si_addr;
-  if (current && at >= current->stack - GUARD_SIZE && at < current->stack) {
+  // The handler has a stack of its own, without a state. Whom it interrupted is found from that one's stack pointer, which can be
+  // in the guard already. That is in the same range.
+  uintptr_t range = (uintptr_t)STACK_POINTER((ucontext_t *)context) & -TW_SPAN;
+  struct tw_state *stack = (struct tw_state *)(range + TW_SPAN - TW_BEHIND) - 1;
+  uintptr_t at = (uintptr_t)info->si_addr;
+  if (at >= range && at < (uintptr_t)start_of(stack) && stack->task) {
     // An overflow is an error of the task like any other, but this handler can do very little. It has to return:
     // macOS takes whoever leaves in another way to be still in the handler, and ends the program at the
     // next overflow. The stack is empty from now on, since nothing on it runs any more.
-    continue_with(context, TW_EMPTY_STACK(tw_stack_end), overflowed);
+    continue_with(context, TW_EMPTY_STACK(stack), overflowed);
     return;
   }
   static const char other[] = "error: the program touched memory that it does not have\n";
@@ -518,7 +530,7 @@ static void look_outside(void) {
     struct pollfd fds[] = {{.fd = reader ? 0 : -1, .events = POLLIN},
                            {.fd = parents.first ? tw_ended_processes() : -1, .events = POLLIN}};
     int answers = reader || parents.first || ms ? poll(fds, 2, ms) : 0;
-    if (answers < 0 && errno == EINTR) continue;
+    if (answers < 0 && tw_errno() == EINTR) continue;
     bool found = fds[0].revents;
     if (fds[1].revents) {
       tw_forget_ended_processes();
@@ -575,9 +587,11 @@ static _Noreturn void end(void) {
   tw_exit(0);
 }
 
-_Noreturn void tw_run(void (*run_program)(void), tw_ref (*call)(tw_ref)) {
-  program = run_program;
-  call_function = call;
+static _Noreturn void give_turns(void) {
+#ifdef TW_ASAN
+  __sanitizer_finish_switch_fiber(0, 0, 0);
+#endif
+  prepare();
 #ifndef TW_ASAN
   size_t size = (size_t)64 << 10;
   char *stack = tw_reserve(size);
@@ -597,6 +611,24 @@ _Noreturn void tw_run(void (*run_program)(void), tw_ref (*call)(tw_ref)) {
       end();
     }
   }
+}
+
+_Noreturn void tw_run(void (*first)(void), void (*run_program)(void), tw_ref (*call)(tw_ref)) {
+  prepare = first;
+  program = run_program;
+  call_function = call;
+  struct tw_state *stack = new_stack();
+  if (!stack) {
+    // All else needs a stack with a state.
+    fputs("error: no address space for the stack\n", stderr);
+    _exit(1);
+  }
+#ifdef TW_ASAN
+  __sanitizer_start_switch_fiber(0, start_of(stack), TW_STACK_SIZE);
+#endif
+  void *never;
+  tw_switch(&never, tw_new_place((char *)stack, give_turns));
+  __builtin_unreachable();
 }
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────────────────
@@ -762,7 +794,7 @@ void tw_channel_close(tw_ref r) {
 
 static void add_stack_of(const struct task *t, void (*words)(char *, char *)) {
   // One that has not started has no stack, and the collector itself looks at the one in use.
-  if (t->stack && t != current) words(t->place, t->stack + TW_STACK_SIZE);
+  if (t->stack && t != current) words(t->place, (char *)t->stack);
 }
 
 static void look_at(const struct task *t, void (*reference)(tw_ref), void (*words)(char *, char *)) {
