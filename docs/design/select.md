@@ -1,6 +1,6 @@
 # Waiting for several channels at once
 
-**Status:** proposal, not built. The author likes the form as a function. The points under "To decide" are open.
+**Status: first draft.** Nothing here is decided or built. The author likes the direction, a function and not syntax. The exact design, so names, types and rules, is to be worked out in more rounds. The examples show an idea, not an interface to rely on.
 
 ## The form
 
@@ -72,9 +72,11 @@ ready arm and putting in the entries happen under the lock of the scheduler, so 
 
 ## To decide
 
+Everything above is open. These points matter most:
+
 1. Whether `on_recv` gets `A?`, as above, or only `A`. With `A`, a closed channel would need a rule of its own: never ready, which hides that a source has ended, or an error. Proposal: `A?`.
 2. The names `on_recv`, `on_send`, `select_now` and `Arm`.
 
 ## Order
 
-After the scheduler for several threads is merged. First the rules as tests with whole programs on both backends, then Wasm, then native, with deliberate mistakes: two arms happen, a losing arm keeps its value, an entry stays behind.
+First the design is agreed on with the author. Building starts after that, and after the scheduler for several threads is merged: the rules as tests with whole programs on both backends, then Wasm, then native, with deliberate mistakes: two arms happen, a losing arm keeps its value, an entry stays behind.

@@ -153,7 +153,7 @@ scheduler design has been reviewed.
 
 ### Deliverables
 
-- [x] Write a design document ([select.md](../design/select.md)) with chosen semantics, rationale, worked examples, type rules,
+- [ ] Write a design document (first draft, to be worked out further: [select.md](../design/select.md)) with chosen semantics, rationale, worked examples, type rules,
   and the runtime waiter-registration protocol.
 - [ ] Review the design with the API owner.
 - [ ] After approval, create a separate implementation plan covering the parser
