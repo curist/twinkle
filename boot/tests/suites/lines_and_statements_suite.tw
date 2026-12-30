@@ -53,6 +53,12 @@ fn test_reads_as() Void!String {
       "case a { 1 => b, 2 => {\n  c\n  d\n}, _ => return }",
     ),
     ("cond { a => b; _ => c };", "cond { a => b, _ => c }"),
+    ("a := f(1; , 2)", "a := f(1, 2)"),
+    ("a := (1;)", "a := (1)"),
+    ("a := (1;;)", "a := (1)"),
+    ("type T = Int\na: T = { b; c }", "type T = Int\na: T = {\n  b\n  c\n}"),
+    ("type T = { A }\na = { b; c }", "type T = { A }\na = {\n  b\n  c\n}"),
+    ("extern m { type T; }\na = { b; c }", "extern m { type T }\na = {\n  b\n  c\n}"),
     ("(a; b) := (1; 2)", "(a, b) := (1, 2)"),
     ("a := b\n  .c();\nd := 1", "a := b.c()\nd := 1"),
   ] {

@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt records-in-variables-mistakes bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test boxed-tails-mistakes small-helpers-mistakes void-payload-mistakes record-parameters-mistakes record-results-mistakes value-discarding-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt records-in-variables-mistakes bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test boxed-tails-mistakes small-helpers-mistakes void-payload-mistakes record-parameters-mistakes record-results-mistakes value-discarding-mistakes semicolon-mistakes
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -30,6 +30,7 @@ help:
 	@printf '  make small-helpers-mistakes  Check that the tests of helpers put in place of their calls notice mistakes in it\n'
 	@printf '  make void-payload-mistakes  Check that the tests of variants without their Void payload notice mistakes in it\n'
 	@printf '  make value-discarding-mistakes  Check that the tests of values that are dropped notice mistakes\n'
+	@printf '  make semicolon-mistakes  Check that the tests of `;`, which is an error, notice mistakes\n'
 	@printf '  make stage0            Build the Rust stage0 compiler\n'
 	@printf '  make stage2            Rebuild target/boot.wasm via self-host loop\n'
 	@printf '  make quick-stage2      Rebuild target/boot.wasm from its previous version, without stage0\n'
@@ -98,6 +99,11 @@ void-payload-mistakes:
 # for the target/twk that exists.
 value-discarding-mistakes:
 	python3 tools/value_discarding_mistakes.py
+
+# Mistakes in how `;` is reported and taken out, each of which the tests have to notice, for the
+# target/twk that exists.
+semicolon-mistakes:
+	python3 tools/semicolon_mistakes.py
 
 # Every function of docs/API.md against a model (tools/library_check/README.md), for the
 # target/twk that exists.
