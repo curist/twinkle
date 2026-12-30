@@ -84,7 +84,7 @@ pub fn suite() runner.Suite {
         first := ranges[0]
         try assert.equal(first.start_line, 0)
         try assert.equal(first.end_line, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -107,7 +107,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -126,7 +126,7 @@ pub fn suite() runner.Suite {
         first := ranges[0]
         try assert.equal(first.start_line, 0)
         try assert.equal(first.end_line, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -157,7 +157,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.ok(found, "expected an imports folding range")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -177,7 +177,7 @@ pub fn suite() runner.Suite {
 
         // Should have at least the function range + the if range.
         try assert.ok(ranges.len() >= 2, "expected at least 2 folding ranges for nested blocks")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -188,7 +188,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(folding_range_request(1, "file:///unknown.tw"))
         ranges := try parse_folding_ranges(step)
         try assert.equal(ranges.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
 }

@@ -27,7 +27,7 @@ fn passes(args: Vector<String>) Result<Void, String> {
     try run_program("run", [], args)
     return .Err("this fails: ${args.join(" ")}")
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_raw_memory() Result<Void, String> {
@@ -43,7 +43,7 @@ fn test_raw_memory() Result<Void, String> {
       return .Err("no error: ${name}")
     }
   }
-  .Ok({})
+  .Ok
 }
 
 // ── Raw memory is only for the library ─────────────────────────────────
@@ -106,7 +106,7 @@ fn test_limit() Result<Void, String> {
       return .Err("no error: ${name}")
     }
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_wrong_results() Result<Void, String> {
@@ -118,7 +118,7 @@ fn test_wrong_results() Result<Void, String> {
       .ByCompiler(_) => return .Err("${m.name} is not for a test"),
     }
   }
-  .Ok({})
+  .Ok
 }
 
 // ── The check against allocation ───────────────────────────────────────
@@ -130,7 +130,7 @@ fn test_forbidden() Result<Void, String> {
       .ByTest(_) => return .Err("${m.name} is not for the compiler"),
     }
   }
-  .Ok({})
+  .Ok
 }
 
 // A program of `collector.a`, which calls `b`, which has `body`.
@@ -223,7 +223,7 @@ fn test_edits_that_do_not_fit() Result<Void, String> {
       .Err(message) => try assert.is_true(message.contains("times and not once")),
     }
   }
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

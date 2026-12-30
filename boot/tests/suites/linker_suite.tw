@@ -189,7 +189,7 @@ fn test_link_empty_modules() Result<Void, String> {
     },
     "no start",
   )
-  .Ok({})
+  .Ok
 }
 
 fn test_link_single_module_qualifies_funcs() Result<Void, String> {
@@ -219,7 +219,7 @@ fn test_link_single_module_qualifies_funcs() Result<Void, String> {
   linked := try link_ok([m], .None)
   try assert.equal(linked.funcs.len(), 1)
   try assert.equal(linked.funcs[0].name, "math__add")
-  .Ok({})
+  .Ok
 }
 
 fn test_link_single_module_qualifies_types() Result<Void, String> {
@@ -253,7 +253,7 @@ fn test_link_single_module_qualifies_types() Result<Void, String> {
     },
     "type should be qualified as geom__Point",
   )
-  .Ok({})
+  .Ok
 }
 
 fn test_link_single_module_qualifies_globals() Result<Void, String> {
@@ -275,7 +275,7 @@ fn test_link_single_module_qualifies_globals() Result<Void, String> {
   linked := try link_ok([m], .None)
   try assert.equal(linked.globals.len(), 1)
   try assert.equal(linked.globals[0].name, "state__counter")
-  .Ok({})
+  .Ok
 }
 
 fn test_link_qualifies_data_segments() Result<Void, String> {
@@ -297,7 +297,7 @@ fn test_link_qualifies_data_segments() Result<Void, String> {
   linked := try link_ok([m], .None)
   try assert.equal(linked.data.len(), 1)
   try assert.equal(linked.data[0].name, "user__d0")
-  .Ok({})
+  .Ok
 }
 
 // ── Tests: symbol rewriting in instructions ─────────────────────────
@@ -323,7 +323,7 @@ fn test_link_rewrites_call_in_func_body() Result<Void, String> {
   linked := try link_ok([m], .None)
   f := try find_func(linked, "a__f").ok_or("missing a__f")
   try assert.ok(instr_has_call(f.body, "a__g"), "call should be rewritten to a__g")
-  .Ok({})
+  .Ok
 }
 
 fn test_link_rewrites_global_get_set() Result<Void, String> {
@@ -376,7 +376,7 @@ fn test_link_rewrites_global_get_set() Result<Void, String> {
 
   try assert.ok(found_get, "GlobalGet should be rewritten to ns__counter")
   try assert.ok(found_set, "GlobalSet should be rewritten to ns__counter")
-  .Ok({})
+  .Ok
 }
 
 fn test_link_rewrites_struct_new_and_get() Result<Void, String> {
@@ -421,7 +421,7 @@ fn test_link_rewrites_struct_new_and_get() Result<Void, String> {
   }
 
   try assert.ok(found, "StructGet should be rewritten to mod__Pt")
-  .Ok({})
+  .Ok
 }
 
 fn test_link_rewrites_ref_cast_type() Result<Void, String> {
@@ -461,7 +461,7 @@ fn test_link_rewrites_ref_cast_type() Result<Void, String> {
   }
 
   try assert.ok(found, "RefCast heap type should be rewritten to ns__Foo")
-  .Ok({})
+  .Ok
 }
 
 fn test_link_rewrites_if_block_loop_result_types() Result<Void, String> {
@@ -529,7 +529,7 @@ fn test_link_rewrites_if_block_loop_result_types() Result<Void, String> {
 
   try assert.ok(found_block, "Block result type should be rewritten to ns__Box")
   try assert.ok(found_if, "If result type should be rewritten to ns__Box")
-  .Ok({})
+  .Ok
 }
 
 fn test_link_rewrites_func_param_result_types() Result<Void, String> {
@@ -574,7 +574,7 @@ fn test_link_rewrites_func_param_result_types() Result<Void, String> {
     _ => return assert.fail("local should be ref to ns__Rec"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── Tests: cross-module import resolution ───────────────────────────
@@ -628,7 +628,7 @@ fn test_link_resolves_import_to_export() Result<Void, String> {
   // The call in "main" should now target the qualified export symbol
   f := try find_func(linked, "app__main").ok_or("missing app__main")
   try assert.ok(instr_has_call(f.body, "lib__helper"), "call should target lib__helper")
-  .Ok({})
+  .Ok
 }
 
 fn test_link_preserves_host_imports() Result<Void, String> {
@@ -669,7 +669,7 @@ fn test_link_preserves_host_imports() Result<Void, String> {
     has_import(linked, "twinkle_runtime", "print"),
     "twinkle_runtime import should be preserved",
   )
-  .Ok({})
+  .Ok
 }
 
 fn test_link_unresolved_import_is_external() Result<Void, String> {
@@ -694,7 +694,7 @@ fn test_link_unresolved_import_is_external() Result<Void, String> {
     has_import(linked, "missing_lib", "foo"),
     "unresolved import should be preserved as external",
   )
-  .Ok({})
+  .Ok
 }
 
 // ── Tests: start function synthesis ─────────────────────────────────
@@ -735,7 +735,7 @@ fn test_link_synthesizes_init_from_multiple_starts() Result<Void, String> {
   init_fn := try find_func(linked, "__linked_init").ok_or("missing __linked_init")
   try assert.ok(instr_has_call(init_fn.body, "a__init_a"), "should call a__init_a")
   try assert.ok(instr_has_call(init_fn.body, "b__init_b"), "should call b__init_b")
-  .Ok({})
+  .Ok
 }
 
 fn test_link_single_start_no_synth() Result<Void, String> {
@@ -758,7 +758,7 @@ fn test_link_single_start_no_synth() Result<Void, String> {
   // Single start → exported directly as __twinkle_start, no __linked_init needed
   exp := try find_export(linked, "__twinkle_start").ok_or("missing __twinkle_start export")
   try assert.equal(exp.func_sym, "app__init")
-  .Ok({})
+  .Ok
 }
 
 fn test_link_entry_appended_to_init() Result<Void, String> {
@@ -785,7 +785,7 @@ fn test_link_entry_appended_to_init() Result<Void, String> {
   init_fn := try find_func(linked, "__linked_init").ok_or("missing __linked_init")
   try assert.ok(instr_has_call(init_fn.body, "app__init"), "should call app__init")
   try assert.ok(instr_has_call(init_fn.body, "app__main"), "should call app__main")
-  .Ok({})
+  .Ok
 }
 
 // ── Tests: namespace dot replacement ────────────────────────────────
@@ -806,7 +806,7 @@ fn test_link_dots_in_namespace_replaced() Result<Void, String> {
   }
   linked := try link_ok([m], .None)
   try assert.equal(linked.funcs[0].name, "rt_arr__get")
-  .Ok({})
+  .Ok
 }
 
 // ── Tests: supertype rewriting ──────────────────────────────────────
@@ -837,7 +837,7 @@ fn test_link_rewrites_struct_supertype() Result<Void, String> {
     .None => return assert.fail("missing ns__Child"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── Tests: elem segment rewriting ───────────────────────────────────
@@ -864,7 +864,7 @@ fn test_link_rewrites_elem_func_syms() Result<Void, String> {
   try assert.equal(linked.elems[0].func_syms[0], "ns__f1")
   try assert.equal(linked.elems[0].func_syms[1], "ns__f2")
   try assert.equal(linked.elems[0].table, "ns__tbl")
-  .Ok({})
+  .Ok
 }
 
 // ── Tests: export rewriting ─────────────────────────────────────────
@@ -886,7 +886,7 @@ fn test_link_qualifies_exports() Result<Void, String> {
   linked := try link_ok([m], .None)
   try assert.equal(linked.exports.len(), 1)
   try assert.equal(linked.exports[0].func_sym, "app__main")
-  .Ok({})
+  .Ok
 }
 
 // ── Tests: RefFunc and ArrayNewData rewriting ───────────────────────
@@ -928,7 +928,7 @@ fn test_link_rewrites_ref_func() Result<Void, String> {
   }
 
   try assert.ok(found, "RefFunc should be rewritten to ns__target")
-  .Ok({})
+  .Ok
 }
 
 fn test_link_rewrites_array_new_data() Result<Void, String> {
@@ -968,7 +968,7 @@ fn test_link_rewrites_array_new_data() Result<Void, String> {
   }
 
   try assert.ok(found, "ArrayNewData should rewrite both type and data syms")
-  .Ok({})
+  .Ok
 }
 
 // ── Suite ───────────────────────────────────────────────────────────

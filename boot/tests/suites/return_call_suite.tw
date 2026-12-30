@@ -67,7 +67,7 @@ fn test_with_result() Result<Void, String> {
         .replace("TEST", test),
     )
   }
-  .Ok({})
+  .Ok
 }
 
 // One of the two functions could return its new vector in a form of its own.
@@ -268,7 +268,7 @@ fn test_function_values_in_top_level_variables() Result<Void, String> {
         .replace("VALUE", value),
     )
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_generic_functions() Result<Void, String> {
@@ -362,7 +362,7 @@ fn test_plain_calls_keep_the_frame() Result<Void, String> {
     )
     try assert.is_false(wat.contains("return_call"))
   }
-  .Ok({})
+  .Ok
 }
 
 // The trace of an error shows the function that called `error`, with `return` too.
@@ -374,7 +374,7 @@ fn test_errors_keep_the_frame() Result<Void, String> {
     )
     try assert.is_false(wat.contains("return_call"))
   }
-  .Ok({})
+  .Ok
 }
 
 // The host cannot call on in the same frame, so the caller may as well stay in the trace.
@@ -386,7 +386,7 @@ fn test_extern_calls_keep_the_frame() Result<Void, String> {
     )
     try assert.is_false(wat.contains("return_call"))
   }
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

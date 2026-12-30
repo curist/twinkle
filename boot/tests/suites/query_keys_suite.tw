@@ -11,7 +11,7 @@ pub fn suite() runner.Suite {
       fn() {
         // Rust: hash_text("") = 4808886099364463827i64
         try assert.equal(keys.hash_text(""), 4808886099364463827)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -19,7 +19,7 @@ pub fn suite() runner.Suite {
       fn() {
         // Rust: hash_text("a") = 7852112099385141351i64
         try assert.equal(keys.hash_text("a"), 7852112099385141351)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -27,7 +27,7 @@ pub fn suite() runner.Suite {
       fn() {
         // Rust: hash_text("hello") = -383672018962587131i64
         try assert.equal(keys.hash_text("hello"), 0 - 383672018962587131)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -35,7 +35,7 @@ pub fn suite() runner.Suite {
       fn() {
         // Rust: hash_text("parse") = -7279295567456500006i64
         try assert.equal(keys.hash_text("parse"), 0 - 7279295567456500006)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -44,7 +44,7 @@ pub fn suite() runner.Suite {
         a := keys.hash_text("test string")
         b := keys.hash_text("test string")
         try assert.equal(a, b)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -53,7 +53,7 @@ pub fn suite() runner.Suite {
         a := keys.hash_text("foo")
         b := keys.hash_text("bar")
         try assert.is_true(a != b)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -67,7 +67,7 @@ pub fn suite() runner.Suite {
 
         // Rust: parse_key("test.tw", source_hash) = -8184021968052220895i64
         try assert.equal(pk, 0 - 8184021968052220895)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -77,7 +77,7 @@ pub fn suite() runner.Suite {
         a := keys.parse_key("a.tw", sh)
         b := keys.parse_key("b.tw", sh)
         try assert.is_true(a != b)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -86,7 +86,7 @@ pub fn suite() runner.Suite {
         a := keys.parse_key("test.tw", keys.hash_text("v1"))
         b := keys.parse_key("test.tw", keys.hash_text("v2"))
         try assert.is_true(a != b)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -96,7 +96,7 @@ pub fn suite() runner.Suite {
         a := keys.resolve_key("test.tw", sh, 100)
         b := keys.resolve_key("test.tw", sh, 200)
         try assert.is_true(a != b)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -106,7 +106,7 @@ pub fn suite() runner.Suite {
         a := keys.typecheck_key("test.tw", sh, 0, true)
         b := keys.typecheck_key("test.tw", sh, 0, false)
         try assert.is_true(a != b)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -116,7 +116,7 @@ pub fn suite() runner.Suite {
         a := keys.lower_key("test.tw", sh, 0, 100)
         b := keys.lower_key("test.tw", sh, 0, 200)
         try assert.is_true(a != b)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -128,7 +128,7 @@ pub fn suite() runner.Suite {
           keys.DepEntry.{ path: "b.tw", hash: 200 },
         ]
         try assert.equal(keys.deps_hash(entries), 0 - 3408744791725452791)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -144,7 +144,7 @@ pub fn suite() runner.Suite {
           keys.DepEntry.{ path: "a.tw", hash: 1 },
         ]
         try assert.equal(keys.deps_hash(forward), keys.deps_hash(reversed))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -155,7 +155,7 @@ pub fn suite() runner.Suite {
         // Should still produce a valid hash (just hash_text("deps"))
         result := keys.deps_hash(entries)
         try assert.is_true(result != 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -166,7 +166,7 @@ pub fn suite() runner.Suite {
 
         // Rust: module_hash(source_hash, dh) = 5800117160120315122i64
         try assert.equal(keys.module_hash(source_hash, dh), 5800117160120315122)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -181,7 +181,7 @@ pub fn suite() runner.Suite {
           keys.DepEntry.{ path: "x.tw", hash: 10 },
         ]
         try assert.equal(keys.context_hash(a), keys.context_hash(b))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -191,7 +191,7 @@ pub fn suite() runner.Suite {
 
         // context_hash uses "ctx" tag, deps_hash uses "deps" tag
         try assert.is_true(keys.context_hash(entries) != keys.deps_hash(entries))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -206,7 +206,7 @@ pub fn suite() runner.Suite {
 
         // Should be deterministic
         try assert.equal(result, keys.with_context(base, ctx))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -219,7 +219,7 @@ pub fn suite() runner.Suite {
         a := keys.parse_key("test.tw", sh)
         b := keys.parse_key("test.tw", sh)
         try assert.equal(a, b)
-        .Ok({})
+        .Ok
       },
     )
 }

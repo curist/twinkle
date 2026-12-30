@@ -137,7 +137,7 @@ fn test_builtin_and_generic() Void!String {
     try assert.equal(try quick_fixes.formatted(done), done)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Nothing else fits every type if `error` is not the function of the prelude.
@@ -160,7 +160,7 @@ fn test_other_error() Void!String {
     try assert.str_contains(try fixed(text, "case"), "    false => {},\n")
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_nested() Void!String {
@@ -262,7 +262,7 @@ fn test_unused_import() Void!String {
     try assert.equal(quick_fixes.messages([("main.tw", action.text), library]), [])
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_one_of_several_unused_imports() Void!String {
@@ -300,7 +300,7 @@ fn test_one_of_several_unused_imports() Void!String {
     try assert.equal(quick_fixes.messages([("main.tw", found[1].text), library]), [])
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Nothing is offered for an error that has no fix.
@@ -407,7 +407,7 @@ fn test_what_can_be_imported() Void!String {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_variant_without_type() Void!String {
@@ -437,7 +437,7 @@ fn test_variant_without_type() Void!String {
     try assert.equal(action.text.split("use ").len(), text.split("use ").len())
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_not_offered() Void!String {
@@ -479,7 +479,7 @@ fn test_not_offered() Void!String {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_place() Void!String {
@@ -539,7 +539,7 @@ fn test_place() Void!String {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_long_import() Void!String {
@@ -602,7 +602,7 @@ fn test_path_style() Void!String {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_order() Void!String {

@@ -63,7 +63,7 @@ pub fn suite() runner.Suite {
         d["a"] = 2
         try assert.equal(old.get("a"), .Some(1))
         try assert.equal(d.get("a"), .Some(2))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -76,7 +76,7 @@ pub fn suite() runner.Suite {
         try assert.equal(ys[4], 5)
         try assert.equal(xs.len(), 4)
         try assert.equal(xs[0], 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -87,7 +87,7 @@ pub fn suite() runner.Suite {
         xs[0] = 9
         try assert.equal(b.items[0], 7)
         try assert.equal(xs[0], 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -101,7 +101,7 @@ pub fn suite() runner.Suite {
           .None => try assert.is_true(false),
         }
         try assert.equal(xs[0], 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -116,7 +116,7 @@ pub fn suite() runner.Suite {
           .None => try assert.is_true(false),
         }
         try assert.equal(xs[0], 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -128,7 +128,7 @@ pub fn suite() runner.Suite {
         got := c.get()
         try assert.equal(got[0], 1)
         try assert.equal(xs[0], 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -140,7 +140,7 @@ pub fn suite() runner.Suite {
         got := gpub.get()
         try assert.equal(got[0], 7)
         try assert.equal(xs[0], 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -151,7 +151,7 @@ pub fn suite() runner.Suite {
         xs[0] = 9
         try assert.equal(reader(), 3)
         try assert.equal(xs[0], 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -163,7 +163,7 @@ pub fn suite() runner.Suite {
         xs[0] = 9
         try assert.equal(t.await(), 7)
         try assert.equal(xs[0], 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -178,7 +178,7 @@ pub fn suite() runner.Suite {
           .None => try assert.is_true(false),
         }
         try assert.equal(xs[0], 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -189,7 +189,7 @@ pub fn suite() runner.Suite {
         xs[0] = 100
         try assert.equal(held.items[0], 5)
         try assert.equal(xs[0], 100)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -200,7 +200,7 @@ pub fn suite() runner.Suite {
         inner[0] = 9
         try assert.equal(outer[0][0], 1)
         try assert.equal(inner[0], 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -208,7 +208,7 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.equal(chain(true), .Ok(2))
         try assert.equal(chain(false), .Err("no"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -219,7 +219,7 @@ pub fn suite() runner.Suite {
         e = .add_type("b", 2)
         try assert.equal(e.types.get("a"), .Some(1))
         try assert.equal(e.types.get("b"), .Some(2))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -231,7 +231,7 @@ pub fn suite() runner.Suite {
         try assert.equal(s.seen.get("a"), .Some(0))
         try assert.equal(s.seen.get("b"), .Some(1))
         try assert.equal(s.count, 2)
-        .Ok({})
+        .Ok
       },
     )
 }

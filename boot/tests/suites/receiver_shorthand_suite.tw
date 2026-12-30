@@ -22,7 +22,7 @@ pub fn suite() runner.Suite {
         try assert.equal(xs.len(), 3)
         try assert.equal(xs[0], 1)
         try assert.equal(xs[2], 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -35,7 +35,7 @@ pub fn suite() runner.Suite {
           ),
           5,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -47,7 +47,7 @@ pub fn suite() runner.Suite {
         try assert.equal(xs[0], 30)
         try assert.equal(xs[1], 40)
         try assert.equal(xs[2], 50)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -59,7 +59,7 @@ pub fn suite() runner.Suite {
         try assert.equal(s.items.len(), 2)
         try assert.equal(s.items[0], 42)
         try assert.equal(s.items[1], 99)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -69,7 +69,7 @@ pub fn suite() runner.Suite {
         buf = .concat([3, 4])
         try assert.equal(buf.len(), 4)
         try assert.equal(buf[3], 4)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -83,7 +83,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected Some"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -93,7 +93,7 @@ pub fn suite() runner.Suite {
         o.inner.count = .append(2)
         try assert.equal(o.inner.count.len(), 2)
         try assert.equal(o.inner.count[1], 2)
-        .Ok({})
+        .Ok
       },
     )
 }

@@ -38,7 +38,7 @@ fn assert_runs(body: String) Result<Void, String> {
     try assert.ok(code == 0, "${elem.name}: check ${code} failed")
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_rebinds() Result<Void, String> {
@@ -281,7 +281,7 @@ fn assert_naming_is_free(body: String) Result<Void, String> {
     try assert.ok(unboxed, "`total` must index the field unboxed in:\n${src}")
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_naming() Result<Void, String> {

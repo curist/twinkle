@@ -33,7 +33,7 @@ fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
   got := try codegen_harness.run_path_exit_code("${root}/main.tw")
 
   if got == expected {
-    .Ok({})
+    .Ok
   } else {
     .Err("exit code ${got}, not ${expected}: ${modules}")
   }
@@ -83,7 +83,7 @@ fn assert_error(
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn main_with(uses: String, value: String) (String, String) {
@@ -134,7 +134,7 @@ fn test_own_function_hides_import_for_others() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // `len` and `print` are functions of the prelude.
@@ -330,7 +330,7 @@ fn test_own_type_with_imported_name() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── Methods ─────────────────────────────────────────────────────────
@@ -379,7 +379,7 @@ fn test_method_on_type_and_alias() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_method_on_two_aliases() Result<Void, String> {
@@ -409,7 +409,7 @@ fn test_method_on_two_aliases() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Aliases that name each other have an end where methods are looked up.
@@ -428,7 +428,7 @@ fn test_methods_of_circular_aliases() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // A type that only has the name of another module's type.
@@ -514,7 +514,7 @@ fn test_binding_hides_module() Result<Void, String> {
     try assert_exits(modules.append(main_with("use e\nuse f\n${declarations}", value)), expected)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── Imports of names that a module does not have ────────────────────
@@ -553,7 +553,7 @@ fn assert_import_error(
   if found.len() == 1
     and found[0]._0.ends_with("/${at}.tw")
     and (found[0]._1, found[0]._2, found[0]._3) == (place, title, help) {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}, not ${expected}: ${modules}")
   }
@@ -602,7 +602,7 @@ fn test_missing_import() Result<Void, String> {
     try assert_import_error([e, f, ("main", source)], "main", place, title, help, store)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn extern_help(name: String) String {
@@ -652,7 +652,7 @@ fn test_missing_import_in_a_cycle() Result<Void, String> {
     try assert_import_error([main, a, ("b", source)], "b", place, title, help, store)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_every_missing_import_is_reported() Result<Void, String> {
@@ -667,7 +667,7 @@ fn test_every_missing_import_is_reported() Result<Void, String> {
   expected := ["module `e` has no `no`", "module `e` has no `No`", "undefined type: Other"]
 
   if found == expected {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}")
   }
@@ -735,7 +735,7 @@ fn test_imported_value_with_the_name_of_a_module() Result<Void, String> {
     try assert_exits([a, config, date, main_with(uses, value)], expected)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── Functions without `pub` ─────────────────────────────────────────
@@ -844,7 +844,7 @@ fn test_help_for_private_method() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The module that calls the method does not import the one that declares it.
@@ -932,7 +932,7 @@ fn test_static_function_of_alias() Result<Void, String> {
   )
 
   if found.len() == 1 and found[0].contains("mismatch") {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}, not a type mismatch")
   }
@@ -973,7 +973,7 @@ fn test_editor_offers_no_private_method() Result<Void, String> {
     return .Err("${labels}")
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_definition_of_modules_with_one_name() Result<Void, String> {
@@ -997,7 +997,7 @@ fn test_definition_of_modules_with_one_name() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

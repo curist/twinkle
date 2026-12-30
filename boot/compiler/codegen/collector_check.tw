@@ -30,7 +30,7 @@ pub fn check_collector(linked: LinkedModule) Result<Void, String> {
     }
   }
   if queue.len() == 0 {
-    return .Ok({})
+    return .Ok
   }
 
   program := Program.{ funcs: Dict.new(), mutable_globals: Dict.new() }
@@ -65,7 +65,7 @@ pub fn check_collector(linked: LinkedModule) Result<Void, String> {
       }
     }
   }
-  .Ok({})
+  .Ok
 }
 
 // The calls from the collector to `name`.

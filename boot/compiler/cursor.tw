@@ -51,6 +51,12 @@ pub fn preceded_by_newline(c: Cursor) Bool {
   }
 }
 
+// Whether `c`, right after the name of a variant, is at its payload. A `(` that begins a new line
+// belongs to what comes next.
+pub fn opens_payload(c: Cursor) Bool {
+  c.kind() == .LParen and !c.preceded_by_newline()
+}
+
 pub fn advance(c: Cursor) Cursor {
   c.pos = .inc()
   c

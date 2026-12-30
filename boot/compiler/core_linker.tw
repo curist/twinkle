@@ -467,7 +467,7 @@ pub fn validate_compiled_module_links(
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── Combined init ───────────────────────────────────────────────────

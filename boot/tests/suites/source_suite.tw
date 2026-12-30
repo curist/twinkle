@@ -15,7 +15,7 @@ pub fn suite() runner.Suite {
       fn() {
         s := span.new(0, 10, 20)
         try assert.equal(s.len(), 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -23,7 +23,7 @@ pub fn suite() runner.Suite {
       fn() {
         s := span.new(0, 5, 5)
         try assert.is_true(s.is_empty())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -31,7 +31,7 @@ pub fn suite() runner.Suite {
       fn() {
         s := span.new(0, 5, 10)
         try assert.is_false(s.is_empty())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -41,7 +41,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(s.contains(10))
         try assert.is_true(s.contains(15))
         try assert.is_true(s.contains(19))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -50,7 +50,7 @@ pub fn suite() runner.Suite {
         s := span.new(0, 10, 20)
         try assert.is_false(s.contains(9))
         try assert.is_false(s.contains(20))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -61,7 +61,7 @@ pub fn suite() runner.Suite {
         m := a.merge(b)
         try assert.equal(m.start, 10)
         try assert.equal(m.end, 25)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -72,7 +72,7 @@ pub fn suite() runner.Suite {
         m := a.merge(b)
         try assert.equal(m.start, 10)
         try assert.equal(m.end, 25)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -83,7 +83,7 @@ pub fn suite() runner.Suite {
         r2 := registry.add_file(reg, "b.tw", "world")
         try assert.equal(r1.file_id, 0)
         try assert.equal(r2.file_id, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -97,7 +97,7 @@ pub fn suite() runner.Suite {
           .None => "NONE",
         }
         try assert.equal(snip, "world")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -106,7 +106,7 @@ pub fn suite() runner.Suite {
         reg := registry.empty()
         s := span.new(99, 0, 5)
         try assert.is_none(registry.snippet(reg, s))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -121,7 +121,7 @@ pub fn suite() runner.Suite {
           .Some(pos) => {
             try assert.equal(pos.line, 1)
             try assert.equal(pos.column, 1)
-            .Ok({})
+            .Ok
           },
           .None => assert.fail("expected Some"),
         }
@@ -141,7 +141,7 @@ pub fn suite() runner.Suite {
           .Some(pos) => {
             try assert.equal(pos.line, 2)
             try assert.equal(pos.column, 1)
-            .Ok({})
+            .Ok
           },
           .None => assert.fail("expected Some"),
         }
@@ -161,7 +161,7 @@ pub fn suite() runner.Suite {
           .Some(pos) => {
             try assert.equal(pos.line, 1)
             try assert.equal(pos.column, 4)
-            .Ok({})
+            .Ok
           },
           .None => assert.fail("expected Some"),
         }
@@ -181,7 +181,7 @@ pub fn suite() runner.Suite {
           .Some(pos) => {
             try assert.equal(pos.line, 3)
             try assert.equal(pos.column, 2)
-            .Ok({})
+            .Ok
           },
           .None => assert.fail("expected Some"),
         }
@@ -205,7 +205,7 @@ pub fn suite() runner.Suite {
 
             // character column should be 6, not 7
             try assert.equal(pos.column, 6)
-            .Ok({})
+            .Ok
           },
           .None => assert.fail("expected Some"),
         }
@@ -225,7 +225,7 @@ pub fn suite() runner.Suite {
           .Some(pos) => {
             try assert.equal(pos.line, 1)
             try assert.equal(pos.column, 3)
-            .Ok({})
+            .Ok
           },
           .None => assert.fail("expected Some"),
         }
@@ -245,7 +245,7 @@ pub fn suite() runner.Suite {
           .None => "NONE",
         }
         try assert.equal(text, "line 2\n")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -260,7 +260,7 @@ pub fn suite() runner.Suite {
           .None => "NONE",
         }
         try assert.equal(text, "bbb")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -269,7 +269,7 @@ pub fn suite() runner.Suite {
         reg := registry.empty()
         s := span.new(99, 0, 1)
         try assert.is_none(registry.line_col(reg, s))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -279,7 +279,7 @@ pub fn suite() runner.Suite {
         registry.add_file(reg, "test.tw", "hello")
         s := span.new(0, -1, 5)
         try assert.is_none(registry.line_col(reg, s))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -289,7 +289,7 @@ pub fn suite() runner.Suite {
         registry.add_file(reg, "test.tw", "hello")
         s := span.new(0, -1, 5)
         try assert.is_none(registry.line_text(reg, s))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -298,7 +298,7 @@ pub fn suite() runner.Suite {
         id := try identity.from_file_uri("file:///tmp/twinkle%20space/../source.tw")
         try assert.equal(id.path, "/tmp/source.tw")
         try assert.equal(id.uri, "file:///tmp/source.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -306,7 +306,7 @@ pub fn suite() runner.Suite {
       fn() {
         id := try identity.from_file_uri("file://localhost/tmp/source.tw")
         try assert.equal(id.path, "/tmp/source.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -314,7 +314,7 @@ pub fn suite() runner.Suite {
       fn() {
         res := identity.from_file_uri("file://example.com/tmp/source.tw")
         try assert.is_err(res)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -322,7 +322,7 @@ pub fn suite() runner.Suite {
       fn() {
         uri := identity.path_to_file_uri("/tmp/a b#c.tw")
         try assert.equal(uri, "file:///tmp/a%20b%23c.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -341,7 +341,7 @@ pub fn suite() runner.Suite {
           .None => return assert.fail("expected overlay version"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -352,7 +352,7 @@ pub fn suite() runner.Suite {
         try assert.equal(d.message(), "something went wrong")
         try assert.equal(d.span().start, 0)
         try assert.equal(d.span().end, 5)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -362,7 +362,7 @@ pub fn suite() runner.Suite {
         sr := diag.stage_result(42, [d])
         try assert.equal(sr.value, 42)
         try assert.equal(sr.diagnostics.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
 }

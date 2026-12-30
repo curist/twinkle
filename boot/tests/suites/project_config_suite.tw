@@ -24,7 +24,7 @@ pub fn suite() runner.Suite {
         try assert.equal(cfg.project_entries.len(), 0)
         try assert.equal(cfg.test_entries.len(), 0)
         try assert.equal(cfg.lib_entries.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -32,7 +32,7 @@ pub fn suite() runner.Suite {
       fn() {
         cfg := try config.parse("name = \"twinkle-boot\"")
         try assert.equal(cfg.name, .Some("twinkle-boot"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -45,7 +45,7 @@ pub fn suite() runner.Suite {
         try assert.equal(cfg.project_entries.len(), 2)
         try assert.equal(cfg.project_entries[0], "cmd/app.tw")
         try assert.equal(cfg.project_entries[1], "cmd/server.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -54,7 +54,7 @@ pub fn suite() runner.Suite {
         cfg := try config.parse("[test]\nentries = [\"tests/main.tw\"]\n")
         try assert.equal(cfg.test_entries.len(), 1)
         try assert.equal(cfg.test_entries[0], "tests/main.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -63,7 +63,7 @@ pub fn suite() runner.Suite {
         cfg := try config.parse("[lib]\nentry = \"demo.tw\"\n")
         try assert.equal(cfg.lib_entries.len(), 1)
         try assert.equal(cfg.lib_entries[0], "demo.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -73,7 +73,7 @@ pub fn suite() runner.Suite {
         try assert.equal(cfg.lib_entries.len(), 2)
         try assert.equal(cfg.lib_entries[0], "math.tw")
         try assert.equal(cfg.lib_entries[1], "text.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -81,7 +81,7 @@ pub fn suite() runner.Suite {
       fn() {
         cfg := try config.parse("# a comment\n\n[project]\n  # indented comment\nname = \"x\"\n")
         try assert.equal(cfg.name, .Some("x"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -89,7 +89,7 @@ pub fn suite() runner.Suite {
       fn() {
         case config.parse("[project]\nbogus = \"y\"\n") {
           .Ok(_) => .Err("expected unknown-key error"),
-          .Err(_) => .Ok({}),
+          .Err(_) => .Ok,
         }
       },
     )
@@ -98,7 +98,7 @@ pub fn suite() runner.Suite {
       fn() {
         case config.parse("not a valid line") {
           .Ok(_) => .Err("expected malformed-line error"),
-          .Err(_) => .Ok({}),
+          .Err(_) => .Ok,
         }
       },
     )
@@ -107,7 +107,7 @@ pub fn suite() runner.Suite {
       fn() {
         cfg := try config.parse("[test]\nentries = [\"tests/main.tw\"]\n")
         try cfg.validate()
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -116,7 +116,7 @@ pub fn suite() runner.Suite {
         cfg := try config.parse("[test]\nentries = [\"tests/main.txt\"]\n")
         case cfg.validate() {
           .Ok(_) => .Err("expected non-.tw rejection"),
-          .Err(_) => .Ok({}),
+          .Err(_) => .Ok,
         }
       },
     )
@@ -126,7 +126,7 @@ pub fn suite() runner.Suite {
         cfg := try config.parse("[project]\nentries = [\"../outside.tw\"]\n")
         case cfg.validate() {
           .Ok(_) => .Err("expected escaping-path rejection"),
-          .Err(_) => .Ok({}),
+          .Err(_) => .Ok,
         }
       },
     )
@@ -136,7 +136,7 @@ pub fn suite() runner.Suite {
         cfg := try config.load("/nonexistent-twinkle-dir-xyz")
         try assert.equal(cfg.name, .None)
         try assert.equal(cfg.project_entries.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -150,7 +150,7 @@ pub fn suite() runner.Suite {
         try assert.equal(all[0], "cmd/app.tw")
         try assert.equal(all[1], "tests/main.tw")
         try assert.equal(all[2], "demo.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -160,7 +160,7 @@ pub fn suite() runner.Suite {
         paths := cfg.entry_paths("/proj")
         try assert.equal(paths.len(), 1)
         try assert.equal(paths[0], "/proj/tests/main.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -168,7 +168,7 @@ pub fn suite() runner.Suite {
       fn() {
         cfg := config.empty()
         try assert.equal(cfg.entry_paths("/proj").len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(

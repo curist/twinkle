@@ -84,7 +84,7 @@ pub fn suite() runner.Suite {
         n: Int? = .None
         try assert.is_some(s)
         try assert.is_none(n)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -102,7 +102,7 @@ pub fn suite() runner.Suite {
         // Payload that is itself Stringify (a String) nests fine:
         word: String? = .Some("hi")
         try assert.equal(word.to_string(), "Some(hi)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -114,7 +114,7 @@ pub fn suite() runner.Suite {
         try assert.equal(red.tag, 0)
         try assert.equal(green.tag, 5)
         try assert.equal(blue.tag, 6)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -129,13 +129,13 @@ pub fn suite() runner.Suite {
         // unmapped int → None
         try case TagColor.from_tag(99) {
           .Some(_) => assert.fail("expected None for unmapped 99"),
-          .None => .Ok({}),
+          .None => .Ok,
         }
 
         // a hole between explicit values → None
         case TagColor.from_tag(1) {
           .Some(_) => assert.fail("expected None for hole 1"),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )
@@ -148,7 +148,7 @@ pub fn suite() runner.Suite {
           .None => 0,
         }
         try assert.equal(result, 11)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -160,7 +160,7 @@ pub fn suite() runner.Suite {
           .None => -1,
         }
         try assert.equal(result, -1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -176,7 +176,7 @@ pub fn suite() runner.Suite {
           .None => "outer none",
         }
         try assert.equal(msg, "found 5")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -186,7 +186,7 @@ pub fn suite() runner.Suite {
         err: Result<Int, String> = .Err("bad")
         try assert.is_ok(ok)
         try assert.is_err(err)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -200,7 +200,7 @@ pub fn suite() runner.Suite {
         // Interpolation goes through the Stringify witness:
         try assert.equal("${ok}", "Ok(7)")
         try assert.equal("r=${err}", "r=Err(nope)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -212,7 +212,7 @@ pub fn suite() runner.Suite {
           .Err(n) => "err: ${n}",
         }
         try assert.equal(val, "hello")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -224,7 +224,7 @@ pub fn suite() runner.Suite {
           .Err(n) => "err: ${n}",
         }
         try assert.equal(val, "err: 404")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -233,7 +233,7 @@ pub fn suite() runner.Suite {
         r := try_both(100, 0, 5)
         try assert.is_err(r)
         try assert.err_eq(r, "division by zero")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -246,7 +246,7 @@ pub fn suite() runner.Suite {
           .Err(_) => -1,
         }
         try assert.equal(val, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -255,7 +255,7 @@ pub fn suite() runner.Suite {
         r := try_both(100, 5, 0)
         try assert.is_err(r)
         try assert.err_eq(r, "division by zero")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -263,7 +263,7 @@ pub fn suite() runner.Suite {
       fn() {
         empty: Vector<Int> = []
         try assert.is_none(find_positive(empty))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -277,7 +277,7 @@ pub fn suite() runner.Suite {
           .None => -999,
         }
         try assert.equal(val, 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -291,7 +291,7 @@ pub fn suite() runner.Suite {
           .Err(_) => -1,
         }
         try assert.equal(val, 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -301,7 +301,7 @@ pub fn suite() runner.Suite {
         result := opt.ok_or("missing")
         try assert.is_err(result)
         try assert.err_eq(result, "missing")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -310,7 +310,7 @@ pub fn suite() runner.Suite {
         opt: Int? = .Some(10)
         x := try opt.ok_or("no value")
         try assert.equal(x, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -320,7 +320,7 @@ pub fn suite() runner.Suite {
         r: Result<Int, String> = ok_or_try_helper(opt)
         try assert.is_err(r)
         try assert.err_eq(r, "was none")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -330,7 +330,7 @@ pub fn suite() runner.Suite {
         try assert.is_ok(ok_r)
         err_r: Result<Int, LookupErr> = ok_or_enum_helper(.None)
         try assert.is_err(err_r)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -342,7 +342,7 @@ pub fn suite() runner.Suite {
         try assert.is_err(try_case_enum(.None, true))
         try assert.is_ok(try_block_enum(.Some(1)))
         try assert.is_err(try_block_enum(.None))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -361,7 +361,7 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(val, 7)
         try assert.equal(counter.get(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -376,7 +376,7 @@ pub fn suite() runner.Suite {
         try assert.is_err(result)
         try assert.err_eq(result, "computed error")
         try assert.equal(counter.get(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -385,7 +385,7 @@ pub fn suite() runner.Suite {
         opt: Int? = .Some(99)
         x := try opt.ok_or_else(fn() String { "lazy err" })
         try assert.equal(x, 99)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -398,7 +398,7 @@ pub fn suite() runner.Suite {
           .None => -1,
         }
         try assert.equal(val, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -406,7 +406,7 @@ pub fn suite() runner.Suite {
       fn() {
         result := first_some(.None, .Some(7))
         try assert.is_none(result)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -414,7 +414,7 @@ pub fn suite() runner.Suite {
       fn() {
         result := first_some(.Some(3), .None)
         try assert.is_none(result)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -422,7 +422,7 @@ pub fn suite() runner.Suite {
       fn() {
         result := first_some(.None, .None)
         try assert.is_none(result)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -436,7 +436,7 @@ pub fn suite() runner.Suite {
           .Err(_) => .Some(-1),
         }
         try assert.is_none(inner)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -455,7 +455,7 @@ pub fn suite() runner.Suite {
           .None => -1,
         }
         try assert.equal(val, 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -465,7 +465,7 @@ pub fn suite() runner.Suite {
         result := opt.transpose()
         try assert.is_err(result)
         try assert.err_eq(result, "bad")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -479,7 +479,7 @@ pub fn suite() runner.Suite {
           .None => -1,
         }
         try assert.equal(val, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -494,7 +494,7 @@ pub fn suite() runner.Suite {
         }
         try assert.is_err(inner)
         try assert.err_eq(inner, "fail")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -503,7 +503,7 @@ pub fn suite() runner.Suite {
         res: Result<Int?, String> = .Ok(.None)
         result := res.transpose()
         try assert.is_none(result)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -523,7 +523,7 @@ pub fn suite() runner.Suite {
           .Err(_) => -1,
         }
         try assert.equal(val, 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -540,7 +540,7 @@ pub fn suite() runner.Suite {
           .None => -1,
         }
         try assert.equal(val, 30)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -568,7 +568,7 @@ pub fn suite() runner.Suite {
           .None => -1,
         }
         try assert.equal(val, 12)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -579,7 +579,7 @@ pub fn suite() runner.Suite {
           .Some(x + 1)
         })
         try assert.is_none(out)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -597,7 +597,7 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(val, 12)
         try assert.err_eq(mapped_err, "bad")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -631,7 +631,7 @@ pub fn suite() runner.Suite {
         })
         try assert.is_err(still_failed)
         try assert.err_eq(still_failed, "boom")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -639,7 +639,7 @@ pub fn suite() runner.Suite {
       fn() {
         opt: Int? = .Some(42)
         try assert.equal(opt.unwrap_or(0), 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -647,7 +647,7 @@ pub fn suite() runner.Suite {
       fn() {
         opt: Int? = .None
         try assert.equal(opt.unwrap_or(99), 99)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -657,7 +657,7 @@ pub fn suite() runner.Suite {
         none: String? = .None
         try assert.equal(some.unwrap_or("default"), "hello")
         try assert.equal(none.unwrap_or("default"), "default")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -667,7 +667,7 @@ pub fn suite() runner.Suite {
         d["x"] = 10
         try assert.equal(d["x"].unwrap_or(0), 10)
         try assert.equal(d["missing"].unwrap_or(-1), -1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -675,7 +675,7 @@ pub fn suite() runner.Suite {
       fn() {
         opt: Int? = .None
         try assert.equal(opt.unwrap_or(7), 7)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -688,7 +688,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(none.is_some())
         try assert.is_true(none.is_none())
         try assert.equal(some.unwrap(), 8)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -713,7 +713,7 @@ pub fn suite() runner.Suite {
           10,
         )
         try assert.equal(called.get(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -726,7 +726,7 @@ pub fn suite() runner.Suite {
         try assert.is_some(kept)
         try assert.is_none(dropped)
         try assert.is_none(none.filter(fn(x: Int) { x > 0 }))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -738,7 +738,7 @@ pub fn suite() runner.Suite {
         try assert.equal(nested.flatten().unwrap_or(0), 5)
         try assert.is_none(inner_none.flatten())
         try assert.is_none(outer_none.flatten())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -769,7 +769,7 @@ pub fn suite() runner.Suite {
           3,
         )
         try assert.equal(called.get(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -783,7 +783,7 @@ pub fn suite() runner.Suite {
         try assert.equal(observed.unwrap_or(0), 9)
         try assert.is_none(skipped)
         try assert.equal(seen.get(), 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -798,7 +798,7 @@ pub fn suite() runner.Suite {
         try assert.equal(ok.unwrap(), 11)
         try assert.equal(ok.unwrap_or(0), 11)
         try assert.equal(err.unwrap_or(7), 7)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -823,7 +823,7 @@ pub fn suite() runner.Suite {
           4,
         )
         try assert.equal(called.get(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -840,7 +840,7 @@ pub fn suite() runner.Suite {
           .Err(n) => n,
         }
         try assert.equal(err_len, 4)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -858,7 +858,7 @@ pub fn suite() runner.Suite {
         try assert.is_ok(recovered_err)
         try assert.equal(recovered_ok.unwrap_or(0), 5)
         try assert.equal(recovered_err.unwrap_or(0), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -870,7 +870,7 @@ pub fn suite() runner.Suite {
         try assert.is_none(ok.err())
         try assert.is_none(err.ok())
         try assert.equal(err.err().unwrap_or(""), "lost")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -906,7 +906,7 @@ pub fn suite() runner.Suite {
           .Err(_) => -1,
         }
         try assert.equal(rval, 15)
-        .Ok({})
+        .Ok
       },
     )
 }

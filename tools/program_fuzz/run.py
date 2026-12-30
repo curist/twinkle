@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compile and run random programs whose outcome is known. See README.md."""
 import argparse
+import glob
 import importlib
 import itertools
 import math
@@ -23,7 +24,7 @@ from case import Broken, Program, Ran, Rejected, agrees
 GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'keys', 'tasks',
               'vectors', 'vector_flows', 'large_vectors', 'vector_versions', 'index_writes', 'captures', 'function_values',
               'options', 'iterators', 'patterns', 'records',
-              'dicts', 'small_helpers', 'decided']
+              'dicts', 'small_helpers', 'decided', 'dropped']
 # Errors of the compiler itself, or of the engine, that no program should see.
 INTERNAL = re.compile(r"compiler bug|internal|CompileError|WebAssembly|illegal cast|null pointer|unreachable"
                       r"|unresolved|call stack|stack exhausted|verifier")
@@ -83,6 +84,25 @@ def outcome(compiler, path, limit):
     return Ran(out, errors[0])
 
 
+def formatting(compiler, folder, entry, limit, before):
+    """What `twk fmt` breaks in the program of a folder, or None. The formatted program has to do the same
+    as `before`, and formatting it again must not change it."""
+    texts = lambda: {name: open(name).read() for name in glob.glob(f'{folder}/**/*.tw', recursive=True)}
+
+    def run(*command):
+        p = subprocess.run([compiler, *command], capture_output=True, text=True, errors='replace', timeout=limit)
+        return p.stdout + p.stderr if p.returncode else None
+
+    if said := run('fmt', *texts()):
+        return f'twk fmt failed: {said[:1500]}'
+    after, once = outcome(compiler, f'{folder}/{entry}.tw', limit), texts()
+    if after != before:
+        return difference(after, before)
+    if said := run('fmt', *once):
+        return f'the second twk fmt failed: {said[:1500]}'
+    return None if texts() == once else 'formatting the formatted program changes it'
+
+
 def judge(generator, seed, args):
     """Runs the programs of one seed. Returns the first failure, or whether they were rejected."""
     try:
@@ -104,6 +124,10 @@ def judge(generator, seed, args):
             with open(f'{folder}/failure.txt', 'w') as f:
                 f.write(f'got: {got}\n\nwanted: {want}\n')
             return f'{folder}/{program.entry}.tw\n{difference(got, want)}'
+        if args.formatted and not isinstance(got, Rejected):
+            broken = formatting(args.compiler, folder, program.entry, args.limit, got)
+            if broken:
+                return f'{folder}/{program.entry}.tw, now formatted\n  {broken}'
     shutil.rmtree(home, ignore_errors=True)
     return isinstance(first, Rejected)
 
@@ -127,6 +151,8 @@ def parse():
     p.add_argument('--limit', type=float, default=20, help='seconds of processor time that one program may take (default: 20)')
     p.add_argument('--compiler', default=f'{ROOT}/target/twk', help='default: target/twk')
     p.add_argument('--out', default=f'{ROOT}/target/program_fuzz', help='where failing programs are kept')
+    p.add_argument('--formatted', action='store_true',
+                   help='also format each program, which must not change what it does')
     p.add_argument('--write', action='store_true', help='only write the programs of the seeds, do not run them')
     args = p.parse_args()
     for name in args.generators:

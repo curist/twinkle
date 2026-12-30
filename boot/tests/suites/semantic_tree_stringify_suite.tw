@@ -36,7 +36,7 @@ pub fn suite() runner.Suite {
         try assert.equal(tree.to_string(), expected)
         try assert.equal("${tree}", expected)
         try assert.equal(show(tree), expected)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -45,7 +45,7 @@ pub fn suite() runner.Suite {
         tree := sample_tree()
         trees: Vector<Tree<Int>> = [tree, Tree.Empty]
         try assert.equal(trees.to_string(), "[${expected_tree_string}, Empty]")
-        .Ok({})
+        .Ok
       },
     )
 }

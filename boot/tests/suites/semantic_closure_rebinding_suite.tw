@@ -23,7 +23,7 @@ pub fn suite() runner.Suite {
         f := fn() Int { x }
         x = 99
         try assert.equal(f(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -36,7 +36,7 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(inner(), 10)
         try assert.equal(x, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -48,7 +48,7 @@ pub fn suite() runner.Suite {
         x = 3
         try assert.equal(f(), 1)
         try assert.equal(x, 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -60,7 +60,7 @@ pub fn suite() runner.Suite {
         g := fn() Int { x }
         try assert.equal(f(), 10)
         try assert.equal(g(), 20)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -73,7 +73,7 @@ pub fn suite() runner.Suite {
         try assert.equal(fns[1](), 1)
         try assert.equal(fns[2](), 2)
         try assert.equal(fns[3](), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -88,7 +88,7 @@ pub fn suite() runner.Suite {
         try assert.equal(greeters[0](), "hi alice")
         try assert.equal(greeters[1](), "hi bob")
         try assert.equal(greeters[2](), "hi carol")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -100,7 +100,7 @@ pub fn suite() runner.Suite {
         }
         inner := outer()
         try assert.equal(inner(), 5)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -111,7 +111,7 @@ pub fn suite() runner.Suite {
         try assert.equal(add5(1), 6)
         try assert.equal(add100(1), 101)
         try assert.equal(add5(add100(0)), 105)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -121,7 +121,7 @@ pub fn suite() runner.Suite {
         try assert.equal(count(), 1)
         try assert.equal(count(), 2)
         try assert.equal(count(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -137,7 +137,7 @@ pub fn suite() runner.Suite {
         try assert.equal(get(), 2)
         inc()
         try assert.equal(get(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -150,7 +150,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(acc, 15)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -163,7 +163,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(x, 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -177,7 +177,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(x, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -191,7 +191,7 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(val, 7)
         try assert.equal(x, 100)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -202,7 +202,7 @@ pub fn suite() runner.Suite {
         xs = .append(4)
         try assert.equal(ys.len(), 3)
         try assert.equal(xs.len(), 4)
-        .Ok({})
+        .Ok
       },
     )
 }

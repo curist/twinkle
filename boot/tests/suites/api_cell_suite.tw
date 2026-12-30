@@ -19,7 +19,7 @@ pub fn suite() runner.Suite {
       fn() {
         c := Cell.new(42)
         try assert.equal(c.get(), 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -28,7 +28,7 @@ pub fn suite() runner.Suite {
         c := Cell.new(1)
         c.set(2)
         try assert.equal(c.get(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -37,7 +37,7 @@ pub fn suite() runner.Suite {
         c := Cell.new(10)
         c.update(fn(n) { n * 2 })
         try assert.equal(c.get(), 20)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -48,7 +48,7 @@ pub fn suite() runner.Suite {
         c.update(fn(n) { n + 1 })
         c.update(fn(n) { n + 1 })
         try assert.equal(c.get(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -91,7 +91,7 @@ pub fn suite() runner.Suite {
         })
         try assert.equal(moved.x, 5)
         try assert.equal(moved.seen, [1])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -105,7 +105,7 @@ pub fn suite() runner.Suite {
         try assert.equal(next() * 10 + next(), 34)
         try assert.equal(bump_with(c, Cell.update), 5)
         try assert.equal(update_any(Cell.new(["a"]), fn(xs) { xs.append("b") }), ["a", "b"])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -134,7 +134,7 @@ pub fn suite() runner.Suite {
         })
         p.seen[0] = 100
         try assert.equal(r.get().seen, [7, 8])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -147,7 +147,7 @@ pub fn suite() runner.Suite {
         })
         try assert.equal(got, 2)
         try assert.equal(c.get(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -159,7 +159,7 @@ pub fn suite() runner.Suite {
         try assert.equal(alias.get(), 5)
         alias.set(10)
         try assert.equal(c.get(), 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -173,7 +173,7 @@ pub fn suite() runner.Suite {
         inc()
         inc()
         try assert.equal(c.get(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -186,7 +186,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(sum.get(), 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -195,7 +195,7 @@ pub fn suite() runner.Suite {
         c := Cell.new("hello")
         c.set("world")
         try assert.equal(c.get(), "world")
-        .Ok({})
+        .Ok
       },
     )
 }

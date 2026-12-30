@@ -504,5 +504,5 @@ pub fn check_rejected(m: Mistake, parts: Vector<String>) Result<Void, String> {
       return .Err("${m.name}: `${part}` is not in: ${message}")
     }
   }
-  .Ok({})
+  .Ok
 }

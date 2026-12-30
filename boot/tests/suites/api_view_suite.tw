@@ -71,7 +71,7 @@ pub fn suite() runner.Suite {
         v := view.from([1, 2, 3])
         try assert.is_true(v.drop_first() == view.from([1, 2, 3]).drop_first())
         try assert.is_false(v == v.drop_first())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -83,7 +83,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(v.is_empty())
         try assert.equal(v.at(0), 10)
         try assert.equal(v.at(2), 30)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -92,7 +92,7 @@ pub fn suite() runner.Suite {
         v := view.from([10, 20, 30])
         try assert.equal(unwrap_or(v.first(), -1), 10)
         try assert.equal(unwrap_or(v.last(), -1), 30)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -104,7 +104,7 @@ pub fn suite() runner.Suite {
         try assert.equal(v.len(), 0)
         try assert.is_none(v.first())
         try assert.is_none(v.last())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -115,7 +115,7 @@ pub fn suite() runner.Suite {
         try assert.equal(v.len(), 3)
         try assert.equal(v.at(0), 20)
         try assert.equal(unwrap_or(v.last(), -1), 40)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -126,7 +126,7 @@ pub fn suite() runner.Suite {
         try assert.equal(v.len(), 3)
         try assert.equal(unwrap_or(v.last(), -1), 30)
         try assert.equal(v.at(0), 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -138,7 +138,7 @@ pub fn suite() runner.Suite {
         v = .drop_last()
         try assert.equal(v.len(), 0)
         try assert.is_true(v.is_empty())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -149,7 +149,7 @@ pub fn suite() runner.Suite {
         try assert.equal(w.len(), 3)
         try assert.equal(w.at(0), 20)
         try assert.equal(w.at(2), 40)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -160,7 +160,7 @@ pub fn suite() runner.Suite {
         try assert.equal(w.len(), 3)
         try assert.equal(w.at(0), 20)
         try assert.equal(w.at(2), 40)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -173,7 +173,7 @@ pub fn suite() runner.Suite {
         xs := middle_via_sliceable([10, 20, 30, 40, 50])
         try assert.equal(xs.len(), 2)
         try assert.equal(xs[0], 20)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -184,7 +184,7 @@ pub fn suite() runner.Suite {
         try assert.equal(w.len(), 3)
         try assert.equal(w.at(0), 10)
         try assert.equal(w.at(2), 30)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -195,7 +195,7 @@ pub fn suite() runner.Suite {
         try assert.equal(w.len(), 3)
         try assert.equal(w.at(0), 30)
         try assert.equal(w.at(2), 50)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -205,7 +205,7 @@ pub fn suite() runner.Suite {
         w := v.sub(8, 3)
         try assert.equal(w.len(), 0)
         try assert.is_true(w.is_empty())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -218,7 +218,7 @@ pub fn suite() runner.Suite {
         try assert.equal(w.len(), 2)
         try assert.equal(w.at(0), 30)
         try assert.equal(w.at(1), 40)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -234,7 +234,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(sum, 15)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -245,7 +245,7 @@ pub fn suite() runner.Suite {
         try assert.equal(out.len(), 2)
         try assert.equal(out[0], 20)
         try assert.equal(out[1], 30)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -254,7 +254,7 @@ pub fn suite() runner.Suite {
         v := view.from([1, 2, 3, 4]).drop_first()
         total := v.fold(0, fn(acc, x) { acc + x })
         try assert.equal(total, 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -266,7 +266,7 @@ pub fn suite() runner.Suite {
         w := v.sub(1, 4) // "ell"
         try assert.equal(w.len(), 3)
         try assert.equal(w.at(0).to_int(), 101) // 'e'
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -279,7 +279,7 @@ pub fn suite() runner.Suite {
         try assert.equal(v.drop(-2).to_vector(), [10, 20, 30])
         try assert.equal(v.drop(2).to_vector(), [30])
         try assert.equal(v.drop(99).to_vector(), [])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -290,7 +290,7 @@ pub fn suite() runner.Suite {
         try assert.equal(v.drop_while(fn(x) { x < 3 }).to_vector(), [3, 2, 1])
         try assert.equal(v.take_while(fn(x) { x < 0 }).len(), 0)
         try assert.equal(v.drop_while(fn(x) { x < 9 }).len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -314,7 +314,7 @@ pub fn suite() runner.Suite {
         try assert.equal(value, 30)
         try assert.equal(calls.get(), 3)
         try assert.equal(view.from([1, 2, 3, 4]).count_where(fn(x) { x % 2 == 0 }), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -332,7 +332,7 @@ pub fn suite() runner.Suite {
         try assert.equal(windows[1].to_vector(), [2, 3, 4])
         try assert.equal(view.from([1, 2]).windows(3).len(), 0)
         try assert.equal(view.from([1, 2]).windows(0).len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -351,7 +351,7 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(found, 3)
         try assert.equal(pos, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -367,7 +367,7 @@ pub fn suite() runner.Suite {
         // The materialize path that replaces View.map/filter: go through iter().
         try assert.equal(v.iter().map(fn(x) { x * 2 }).to_vector(), [40, 60])
         try assert.equal(v.iter().filter(fn(x) { x == 20 }).to_vector(), [20])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -376,7 +376,7 @@ pub fn suite() runner.Suite {
         v := view.from([10, 20, 30])
         try assert.equal(count_via_index_read(v), 3)
         try assert.equal(index_via_bracket(v, 1), 20)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -389,7 +389,7 @@ pub fn suite() runner.Suite {
         // The fix: C = View<Vector<Int>>; E must resolve to Int so E: Eq holds.
         try assert.is_true(is_palindrome(view.from([1, 2, 3, 2, 1])))
         try assert.is_false(is_palindrome(view.from([1, 2, 3])))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -401,7 +401,7 @@ pub fn suite() runner.Suite {
         // String backing too: C = String, E = Byte.
         try assert.is_true(palindrome_via_view("racecar"))
         try assert.is_false(palindrome_via_view("hello"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -413,7 +413,7 @@ pub fn suite() runner.Suite {
         for i in [-1, 2, 9] {
           try assert.is_err(Task.spawn(fn() { window.at(i) }).try_await())
         }
-        .Ok({})
+        .Ok
       },
     )
 }

@@ -98,7 +98,7 @@ fn test_vector_and_buffer() Result<Void, String> {
       try assert.ok(has(again, n, value), "${label}: a second to_bytes")
     }
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_buffer_to_string() Result<Void, String> {
@@ -118,7 +118,7 @@ fn test_buffer_to_string() Result<Void, String> {
     }
   }
   b.free()
-  .Ok({})
+  .Ok
 }
 
 fn test_vector_and_string() Result<Void, String> {
@@ -131,7 +131,7 @@ fn test_vector_and_string() Result<Void, String> {
       try assert.ok(has(s.utf8_bytes(), n, letter), "${label}: utf8_bytes")
     }
   }
-  .Ok({})
+  .Ok
 }
 
 // Texts and whether they are UTF-8.
@@ -193,7 +193,7 @@ fn test_validation() Result<Void, String> {
       }
     }
   }
-  .Ok({})
+  .Ok
 }
 
 // A string that starts as the bytes of `v` keeps them, whatever is done with either.
@@ -232,7 +232,7 @@ fn test_changes_after_from_utf8() Result<Void, String> {
       }
     }
   }
-  .Ok({})
+  .Ok
 }
 
 // The mark behind a string and what a vector leaves behind its end look the same.
@@ -272,7 +272,7 @@ fn test_leftovers_behind_a_vector() Result<Void, String> {
     try assert.equal(w[n].to_int(), 8)
     try assert.equal(w.len(), n + 2)
   }
-  .Ok({})
+  .Ok
 }
 
 // A vector from a string keeps its bytes, and so do the string and all others with its array.
@@ -311,7 +311,7 @@ fn test_changes_after_utf8_bytes() Result<Void, String> {
       }
     }
   }
-  .Ok({})
+  .Ok
 }
 
 type Held = .{ bytes: Vector<Byte>, text: String }
@@ -355,7 +355,7 @@ fn test_there_and_back() Result<Void, String> {
       try assert.equal(held.text.utf8_bytes(), models[i])
     }
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_files() Result<Void, String> {
@@ -380,7 +380,7 @@ fn test_files() Result<Void, String> {
     try fs.write_text(path, s).map_err(failed)
     try assert.equal(try fs.read_text(path).map_err(failed), s)
   }
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

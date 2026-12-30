@@ -14,7 +14,7 @@ compiler-recognized contract reference is [contracts.md](contracts.md).
 | `Float` | f64 | 64-bit floating-point |
 | `Bool` | i32 | Boolean (`true` / `false`) |
 | `Byte` | i32 | Single byte (0–255) |
-| `Void` | — | Effect-only result type; no literal, cannot be stored or bound (spec §2) |
+| `Void` | — | Effect-only result type; no literal, cannot be stored or bound (spec §2). A function declared to return it may end in any value, which is dropped (spec §7.10) |
 | `Never` | — | The type of expressions that never return normally (`error(...)`, `proc.exit(...)`). Has no values; used mostly as a return type |
 
 ## Built-in Types
@@ -114,7 +114,7 @@ Typed channel for passing values between tasks. Send and receive are task points
 
 `SendError` has one variant, `.Closed`. Because values are immutable, the
 caller retains the attempted value after a failed send. `.Err(.Closed)`
-guarantees that value was not delivered; `.Ok({})` records a completed send but
+guarantees that value was not delivered; `.Ok` records a completed send but
 does not guarantee that a receiver remains alive afterward.
 
 ### `Range`

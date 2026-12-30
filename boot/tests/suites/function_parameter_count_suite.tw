@@ -73,7 +73,7 @@ fn assert_everywhere(function: String, expected: String?) Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_closures() Result<Void, String> {
@@ -91,7 +91,7 @@ fn test_closures() Result<Void, String> {
     try assert_everywhere("fn(${params}) { error(\"stop\") }", .Some(expected))
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_named_functions() Result<Void, String> {
@@ -99,7 +99,7 @@ fn test_named_functions() Result<Void, String> {
     try assert_everywhere(name, .Some("type mismatch"))
   }
 
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

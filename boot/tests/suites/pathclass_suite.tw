@@ -14,7 +14,7 @@ pub fn suite() runner.Suite {
           pathclass.classify("/p/src/a.tw", "/p", "/std", "/prel"),
           PathClass.Project("src/a.tw"),
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -24,7 +24,7 @@ pub fn suite() runner.Suite {
           pathclass.classify("/std/vector.tw", "/p", "/std", "/prel"),
           PathClass.Std("vector.tw"),
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -34,7 +34,7 @@ pub fn suite() runner.Suite {
           pathclass.classify("/prel/io.tw", "/p", "/std", "/prel"),
           PathClass.Prelude("io.tw"),
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -44,7 +44,7 @@ pub fn suite() runner.Suite {
           pathclass.classify("/other/x.tw", "/p", "/std", "/prel"),
           PathClass.Extern("x.tw"),
         )
-        .Ok({})
+        .Ok
       },
     )
 }

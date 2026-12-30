@@ -95,7 +95,7 @@ pub fn verify_prepared_module_with_level(
     eprintln("[time:verify] slot_checks=${t_slots}ms  expr_walk=${t_expr}ms")
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Module-global types, keyed by linked GlobalId. This is the authoritative

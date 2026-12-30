@@ -27,7 +27,7 @@ pub fn suite() runner.Suite {
         try assert.equal(context.derive_target_name("cmd/server.tw"), "server")
         try assert.equal(context.derive_target_name("cmd/server/main.tw"), "main")
         try assert.equal(context.derive_target_name("main.tw"), "main")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -39,7 +39,7 @@ pub fn suite() runner.Suite {
         try assert.equal(ctx.project_entries[0].name, "server")
         try assert.equal(ctx.project_entries[0].rel_path, "cmd/server.tw")
         try assert.equal(ctx.project_entries[0].abs_path, "/proj/cmd/server.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -51,7 +51,7 @@ pub fn suite() runner.Suite {
         try assert.equal(ctx.test_entries.len(), 1)
         try assert.equal(ctx.test_entries[0].rel_path, "tests/main.tw")
         try assert.equal(ctx.test_entries[0].abs_path, "/proj/tests/main.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -60,7 +60,7 @@ pub fn suite() runner.Suite {
         cfg := cfg_with(.None, ["cmd/server.tw", "other/server.tw"], [])
         case context.from_root("/proj", cfg) {
           .Ok(_) => .Err("expected duplicate target-name rejection"),
-          .Err(_) => .Ok({}),
+          .Err(_) => .Ok,
         }
       },
     )
@@ -80,7 +80,7 @@ pub fn suite() runner.Suite {
           try assert.is_false(m.starts_with("/__twinkle_core"))
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -92,7 +92,7 @@ pub fn suite() runner.Suite {
 
         // main.tw + other.tw + the shared helper.tw, counted once.
         try assert.equal(r.modules.len(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -119,7 +119,7 @@ pub fn suite() runner.Suite {
 
         // The sibling entry is still fully discovered.
         try assert.is_true(r.modules.len() >= 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -129,7 +129,7 @@ pub fn suite() runner.Suite {
         ctx := try context.from_root("/proj", cfg)
         e := try ctx.select_single(.None)
         try assert.equal(e.name, "app")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -139,7 +139,7 @@ pub fn suite() runner.Suite {
         ctx := try context.from_root("/proj", cfg)
         e := try ctx.select_single(.Some("server"))
         try assert.equal(e.rel_path, "cmd/server.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -149,7 +149,7 @@ pub fn suite() runner.Suite {
         ctx := try context.from_root("/proj", cfg)
         case ctx.select_single(.Some("nope")) {
           .Ok(_) => .Err("expected unknown-target error"),
-          .Err(_) => .Ok({}),
+          .Err(_) => .Ok,
         }
       },
     )
@@ -160,7 +160,7 @@ pub fn suite() runner.Suite {
         ctx := try context.from_root("/proj", cfg)
         case ctx.select_single(.None) {
           .Ok(_) => .Err("expected ambiguous-target error"),
-          .Err(_) => .Ok({}),
+          .Err(_) => .Ok,
         }
       },
     )
@@ -171,7 +171,7 @@ pub fn suite() runner.Suite {
         ctx := try context.from_root("/proj", cfg)
         case ctx.select_single(.None) {
           .Ok(_) => .Err("expected no-entries error"),
-          .Err(_) => .Ok({}),
+          .Err(_) => .Ok,
         }
       },
     )
@@ -182,7 +182,7 @@ pub fn suite() runner.Suite {
         ctx := try context.from_root("/proj", cfg)
         targets := try ctx.select_build_targets(.None, true)
         try assert.equal(targets.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -192,7 +192,7 @@ pub fn suite() runner.Suite {
         ctx := try context.from_root("/proj", cfg)
         case ctx.select_build_targets(.None, false) {
           .Ok(_) => .Err("expected ambiguous-target error"),
-          .Err(_) => .Ok({}),
+          .Err(_) => .Ok,
         }
       },
     )
@@ -204,7 +204,7 @@ pub fn suite() runner.Suite {
         targets := try ctx.select_build_targets(.None, false)
         try assert.equal(targets.len(), 1)
         try assert.equal(targets[0].name, "app")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -214,7 +214,7 @@ pub fn suite() runner.Suite {
         ctx := try context.from_root("/proj", cfg)
         out := ctx.default_output_path(ctx.project_entries[0])
         try assert.equal(out, "/proj/target/server.wasm")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -226,7 +226,7 @@ pub fn suite() runner.Suite {
         out := ctx.default_lib_output_path(ctx.lib_entries[0])
         try assert.equal(out, "/proj/target/demo/demo.lib.wasm")
         try assert.equal(context.bundle_dir("/proj", "demo"), "/proj/target/demo")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -252,7 +252,7 @@ pub fn suite() runner.Suite {
         picked := try solo.select_lib_targets(.None, false)
         try assert.equal(picked.len(), 1)
         try assert.equal(picked[0].name, "only")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -261,7 +261,7 @@ pub fn suite() runner.Suite {
         // Same stem via different paths → ambiguous grouped output name.
         cfg := cfg_with_lib(.None, [], [], ["math.tw", "sub/math.tw"])
         try assert.is_err(context.from_root("/proj", cfg))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -275,7 +275,7 @@ pub fn suite() runner.Suite {
         try assert.equal(all[1].rel_path, "cmd/server.tw")
         try assert.equal(all[2].rel_path, "tests/main.tw")
         try assert.equal(all[3].rel_path, "demo.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -288,7 +288,7 @@ pub fn suite() runner.Suite {
         try assert.equal(ctx.project_entries[0].rel_path, "main.tw")
         try assert.equal(ctx.test_entries.len(), 1)
         try assert.equal(ctx.test_entries[0].rel_path, "other.tw")
-        .Ok({})
+        .Ok
       },
     )
 }

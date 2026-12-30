@@ -61,7 +61,7 @@ fn test_wasm_val_type_variants() Result<Void, String> {
   _b: WasmValType = .WI64
   _c: WasmValType = .WF64
   _d: WasmValType = .WAnyref
-  .Ok({})
+  .Ok
 }
 
 // ── layout_of: primitives ───────────────────────────────────────────
@@ -70,7 +70,7 @@ fn test_layout_int() Result<Void, String> {
   l := layout_of(.Int, env)
 
   case l {
-    .Scalar(.WI64) => .Ok({}),
+    .Scalar(.WI64) => .Ok,
     _ => assert.fail("expected Scalar(WI64)"),
   }
 }
@@ -80,7 +80,7 @@ fn test_layout_float() Result<Void, String> {
   l := layout_of(.Float, env)
 
   case l {
-    .Scalar(.WF64) => .Ok({}),
+    .Scalar(.WF64) => .Ok,
     _ => assert.fail("expected Scalar(WF64)"),
   }
 }
@@ -90,7 +90,7 @@ fn test_layout_bool() Result<Void, String> {
   l := layout_of(.Bool, env)
 
   case l {
-    .Scalar(.WI32) => .Ok({}),
+    .Scalar(.WI32) => .Ok,
     _ => assert.fail("expected Scalar(WI32)"),
   }
 }
@@ -100,7 +100,7 @@ fn test_layout_byte() Result<Void, String> {
   l := layout_of(.Byte, env)
 
   case l {
-    .Scalar(.WI32) => .Ok({}),
+    .Scalar(.WI32) => .Ok,
     _ => assert.fail("expected Scalar(WI32) for Byte"),
   }
 }
@@ -110,7 +110,7 @@ fn test_layout_void() Result<Void, String> {
   l := layout_of(.Void, env)
 
   case l {
-    .Scalar(.WAnyref) => .Ok({}),
+    .Scalar(.WAnyref) => .Ok,
     _ => assert.fail("expected Scalar(WAnyref) for Void"),
   }
 }
@@ -120,7 +120,7 @@ fn test_layout_string() Result<Void, String> {
   l := layout_of(.String, env)
 
   case l {
-    .Scalar(.WAnyref) => .Ok({}),
+    .Scalar(.WAnyref) => .Ok,
     _ => assert.fail("expected Scalar(WAnyref) for String"),
   }
 }
@@ -140,7 +140,7 @@ fn test_layout_record() Result<Void, String> {
       try assert.equal(rec.fields.len(), 2)
       try assert.equal(rec.fields[0].name, "x")
       try assert.equal(rec.fields[1].name, "y")
-      .Ok({})
+      .Ok
     },
     _ => assert.fail("expected Record layout"),
   }
@@ -166,7 +166,7 @@ fn test_layout_sum() Result<Void, String> {
       try assert.equal(sum.variants[0].name, "Circle")
       try assert.equal(sum.variants[1].name, "Rect")
       try assert.equal(sum.variants[2].name, "Unit")
-      .Ok({})
+      .Ok
     },
     _ => assert.fail("expected Sum layout"),
   }
@@ -182,7 +182,7 @@ fn test_layout_optional() Result<Void, String> {
       try assert.equal(sum.variants.len(), 2)
       try assert.equal(sum.variants[0].name, "None")
       try assert.equal(sum.variants[1].name, "Some")
-      .Ok({})
+      .Ok
     },
     _ => assert.fail("expected Sum layout for Optional"),
   }
@@ -197,7 +197,7 @@ fn test_layout_result() Result<Void, String> {
       try assert.equal(sum.variants.len(), 2)
       try assert.equal(sum.variants[0].name, "Ok")
       try assert.equal(sum.variants[1].name, "Err")
-      .Ok({})
+      .Ok
     },
     _ => assert.fail("expected Sum layout for Result"),
   }
@@ -209,7 +209,7 @@ fn test_layout_vector() Result<Void, String> {
   l := layout_of(.Vector(.String), env)
 
   case l {
-    .Vector_(_) => .Ok({}),
+    .Vector_(_) => .Ok,
     _ => assert.fail("expected Vector_ layout"),
   }
 }
@@ -226,7 +226,7 @@ fn test_layout_dict() Result<Void, String> {
       }
 
       case vl {
-        .Scalar(.WI64) => .Ok({}),
+        .Scalar(.WI64) => .Ok,
         _ => assert.fail("expected val Scalar(WI64)"),
       }
     },
@@ -242,7 +242,7 @@ fn test_layout_closure() Result<Void, String> {
   case l {
     .Closure(c) => {
       try assert.equal(c.param_types.len(), 2)
-      .Ok({})
+      .Ok
     },
     _ => assert.fail("expected Closure layout"),
   }
@@ -259,7 +259,7 @@ fn test_layout_generic_alias_substitutes_args() Result<Void, String> {
       try assert.equal(ok_payload.len(), 1)
 
       case ok_payload[0] {
-        .I64 => .Ok({}),
+        .I64 => .Ok,
         _ => assert.fail("expected generic alias payload to substitute Int -> I64"),
       }
     },
@@ -273,7 +273,7 @@ fn test_layout_closure_never_return() Result<Void, String> {
 
   case l {
     .Closure(c) => if c.result_types.len() == 0 {
-      .Ok({})
+      .Ok
     } else {
       assert.fail("expected closure with Never return to have no result type")
     },
@@ -286,7 +286,7 @@ fn test_val_type_of_scalar_i64() Result<Void, String> {
   vt := val_type_of(.Scalar(.WI64))
 
   case vt {
-    .I64 => .Ok({}),
+    .I64 => .Ok,
     _ => assert.fail("expected I64"),
   }
 }
@@ -295,7 +295,7 @@ fn test_val_type_of_scalar_i32() Result<Void, String> {
   vt := val_type_of(.Scalar(.WI32))
 
   case vt {
-    .I32 => .Ok({}),
+    .I32 => .Ok,
     _ => assert.fail("expected I32"),
   }
 }
@@ -304,7 +304,7 @@ fn test_val_type_of_scalar_f64() Result<Void, String> {
   vt := val_type_of(.Scalar(.WF64))
 
   case vt {
-    .F64 => .Ok({}),
+    .F64 => .Ok,
     _ => assert.fail("expected F64"),
   }
 }
@@ -313,7 +313,7 @@ fn test_val_type_of_scalar_anyref() Result<Void, String> {
   vt := val_type_of(.Scalar(.WAnyref))
 
   case vt {
-    .Anyref => .Ok({}),
+    .Anyref => .Ok,
     _ => assert.fail("expected Anyref"),
   }
 }
@@ -373,7 +373,7 @@ fn test_val_type_of_mono_int() Result<Void, String> {
   vt := val_type_of_mono(.Int, env)
 
   case vt {
-    .I64 => .Ok({}),
+    .I64 => .Ok,
     _ => assert.fail("expected I64"),
   }
 }
@@ -383,7 +383,7 @@ fn test_val_type_of_mono_bool() Result<Void, String> {
   vt := val_type_of_mono(.Bool, env)
 
   case vt {
-    .I32 => .Ok({}),
+    .I32 => .Ok,
     _ => assert.fail("expected I32"),
   }
 }
@@ -393,7 +393,7 @@ fn test_val_type_of_mono_anyref_marker() Result<Void, String> {
   vt := val_type_of_mono(.Anyref_, env)
 
   case vt {
-    .Anyref => .Ok({}),
+    .Anyref => .Ok,
     _ => assert.fail("expected Anyref"),
   }
 }
@@ -406,43 +406,43 @@ fn test_mono_to_key_primitives() Result<Void, String> {
   try assert.equal(mono_to_key(.Byte), "i32b")
   try assert.equal(mono_to_key(.String), "str")
   try assert.equal(mono_to_key(.Void), "void")
-  .Ok({})
+  .Ok
 }
 
 fn test_mono_to_key_named() Result<Void, String> {
   k := mono_to_key(.Named(TypeId.{ id: 3 }, [.Int, .Bool]))
   try assert.equal(k, "t3_i64_i32")
-  .Ok({})
+  .Ok
 }
 
 fn test_mono_to_key_vector() Result<Void, String> {
   k := mono_to_key(.Vector(.Int))
   try assert.equal(k, "vec_i64")
-  .Ok({})
+  .Ok
 }
 
 fn test_mono_to_key_dict() Result<Void, String> {
   k := mono_to_key(.Dict(.String, .Int))
   try assert.equal(k, "dict_str_i64")
-  .Ok({})
+  .Ok
 }
 
 fn test_mono_to_key_function() Result<Void, String> {
   k := mono_to_key(.Function([.Int, .Float], .Bool))
   try assert.equal(k, "fn2_i64_f64_i32")
-  .Ok({})
+  .Ok
 }
 
 fn test_mono_to_key_optional() Result<Void, String> {
   k := mono_to_key(.Optional(.Int))
   try assert.equal(k, "opt_i64")
-  .Ok({})
+  .Ok
 }
 
 fn test_mono_to_key_result() Result<Void, String> {
   k := mono_to_key(.Result(.Int, .String))
   try assert.equal(k, "res_i64_str")
-  .Ok({})
+  .Ok
 }
 
 fn test_mono_to_key_stable() Result<Void, String> {

@@ -54,6 +54,8 @@ pub type ErrorDiag = {
   AmbiguousType(.{ span: Span }),
   InvalidMethodSig(.{ span: Span, name: String }),
   NotARecord(.{ span: Span, ty: MonoType }),
+  // A variant without its payload, which is not `Void`.
+  MissingPayload(.{ span: Span, written: String, ty: MonoType }),
   VariantTypeMismatch(.{ span: Span, name: String, ty: MonoType }),
   ByteOutOfRange(.{ span: Span, value: Int }),
   InvalidScrutinee(.{ span: Span, ty: MonoType }),
@@ -173,6 +175,7 @@ pub fn span(kind: DiagKind) Span {
       .AmbiguousType(d) => d.span,
       .InvalidMethodSig(d) => d.span,
       .NotARecord(d) => d.span,
+      .MissingPayload(d) => d.span,
       .VariantTypeMismatch(d) => d.span,
       .ByteOutOfRange(d) => d.span,
       .InvalidScrutinee(d) => d.span,
@@ -253,6 +256,7 @@ pub fn message(kind: DiagKind) String {
       .AmbiguousType(_) => "cannot infer type for this expression",
       .InvalidMethodSig(d) => "invalid method signature for '${d.name}'",
       .NotARecord(d) => "expected a record type, got ${ty_to_string(d.ty)}",
+      .MissingPayload(d) => "`${d.written}` needs a value of type `${ty_to_string(d.ty)}`",
       .VariantTypeMismatch(d) => "variant .${d.name} used where ${ty_to_string(d.ty)} expected",
       .ByteOutOfRange(d) => "integer literal ${d.value.to_string()} is out of range for Byte (0..255)",
       .InvalidScrutinee(d) => "cannot match on ${ty_to_string(d.ty)}: case scrutinee must be a sum type or primitive (Int, Bool, String)",
@@ -316,6 +320,11 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
       .ParseError(d) => d.help_lines,
       .NotIterable(d) => d.help_lines,
       .NotIndexable(d) => d.help_lines,
+      .TypeMismatch(d) => if d.expected == .Void {
+        ["`Void` has no value to give; to ignore this one, write `_ := ...`"]
+      } else {
+        []
+      },
       .UnsupportedKey(d) => unsupported_key_help(d.ty),
       .OpaqueType(d) => opaque_type_help(d.module_name, d.functions),
       .MissingImport(d) => missing_import_help(d.name, d.reason),

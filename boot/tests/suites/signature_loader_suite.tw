@@ -50,7 +50,7 @@ pub fn suite() runner.Suite {
       "load_signatures succeeds",
       fn() {
         _ := try load_signatures(signatures_dir(), builtin_type_env())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -60,7 +60,7 @@ pub fn suite() runner.Suite {
 
         // 10 files: string, vector, dict, cell, iterator, int, float, bool, byte, range
         try assert.equal(groups.len() >= 10, true)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -68,7 +68,7 @@ pub fn suite() runner.Suite {
       fn() {
         groups := try load_signatures(signatures_dir(), builtin_type_env())
         try assert.is_some(find_group(groups, "String"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -76,7 +76,7 @@ pub fn suite() runner.Suite {
       fn() {
         groups := try load_signatures(signatures_dir(), builtin_type_env())
         try assert.is_some(find_group(groups, "Vector"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -84,7 +84,7 @@ pub fn suite() runner.Suite {
       fn() {
         groups := try load_signatures(signatures_dir(), builtin_type_env())
         try assert.is_some(find_group(groups, "Dict"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -92,7 +92,7 @@ pub fn suite() runner.Suite {
       fn() {
         groups := try load_signatures(signatures_dir(), builtin_type_env())
         try assert.is_some(find_group(groups, "Cell"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -100,7 +100,7 @@ pub fn suite() runner.Suite {
       fn() {
         groups := try load_signatures(signatures_dir(), builtin_type_env())
         try assert.is_some(find_group(groups, "Iterator"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -108,7 +108,7 @@ pub fn suite() runner.Suite {
       fn() {
         groups := try load_signatures(signatures_dir(), builtin_type_env())
         try assert.is_some(find_group(groups, "Int"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -116,7 +116,7 @@ pub fn suite() runner.Suite {
       fn() {
         groups := try load_signatures(signatures_dir(), builtin_type_env())
         try assert.is_some(find_group(groups, "Byte"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -129,7 +129,7 @@ pub fn suite() runner.Suite {
         try assert.equal(sig.params.len(), 1)
 
         case sig.params[0] {
-          .String => .Ok({}),
+          .String => .Ok,
           _ => .Err("expected first param to be String"),
         }
       },
@@ -144,7 +144,7 @@ pub fn suite() runner.Suite {
         inner := try sig.ret.ok_or("expected Some return")
 
         case inner {
-          .Optional(.Byte) => .Ok({}),
+          .Optional(.Byte) => .Ok,
           _ => .Err("expected Optional(Byte) return"),
         }
       },
@@ -156,7 +156,7 @@ pub fn suite() runner.Suite {
         group := try find_group(groups, "String").ok_or("no String group")
         sig := try find_sig(group.sigs, "concat").ok_or("no concat sig")
         try assert.equal(sig.params.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -168,7 +168,7 @@ pub fn suite() runner.Suite {
         inner := try sig.ret.ok_or("expected Some return")
 
         case inner {
-          .Vector(.Byte) => .Ok({}),
+          .Vector(.Byte) => .Ok,
           _ => .Err("expected Vector(Byte) return"),
         }
       },
@@ -182,7 +182,7 @@ pub fn suite() runner.Suite {
         try assert.equal(sig.type_params.len(), 1)
         try assert.equal(sig.type_params[0].name, "T")
         try assert.equal(sig.params.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -194,7 +194,7 @@ pub fn suite() runner.Suite {
         inner := try sig.ret.ok_or("expected Some return")
 
         case inner {
-          .Optional(.Var(_)) => .Ok({}),
+          .Optional(.Var(_)) => .Ok,
           _ => .Err("expected Optional(Var(_)) return"),
         }
       },
@@ -213,7 +213,7 @@ pub fn suite() runner.Suite {
           }
         })
         try assert.is_some(range_group)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -235,7 +235,7 @@ pub fn suite() runner.Suite {
           .ok_or("no range group")
         _ := try find_sig(range_group.sigs, "range").ok_or("no range sig")
         _ := try find_sig(range_group.sigs, "range_step").ok_or("no range_step sig")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -245,7 +245,7 @@ pub fn suite() runner.Suite {
         group := try find_group(groups, "Cell").ok_or("no Cell group")
         sig := try find_sig(group.sigs, "new").ok_or("no new sig")
         try assert.equal(sig.type_params.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -255,7 +255,7 @@ pub fn suite() runner.Suite {
         group := try find_group(groups, "Cell").ok_or("no Cell group")
         _ := try find_sig(group.sigs, "get").ok_or("no get sig")
         _ := try find_sig(group.sigs, "set").ok_or("no set sig")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -265,7 +265,7 @@ pub fn suite() runner.Suite {
         group := try find_group(groups, "Byte").ok_or("no Byte group")
         _ := try find_sig(group.sigs, "to_int").ok_or("no to_int sig")
         _ := try find_sig(group.sigs, "from_int").ok_or("no from_int sig")
-        .Ok({})
+        .Ok
       },
     )
 }

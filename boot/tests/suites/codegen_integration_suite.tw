@@ -19,7 +19,7 @@ fn codegen_src(src: String) Result<String, String> {
 
 fn assert_module_wat(wat: String, label: String) Result<Void, String> {
   try assert.str_contains(wat, "(module")
-  .Ok({})
+  .Ok
 }
 
 fn assert_codegen_src_compiles(src: String, label: String) Result<String, String> {
@@ -49,7 +49,7 @@ fn test_emit_wat_basic() Result<Void, String> {
     .Err(_) => return assert.fail("link should succeed for single module"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_codegen_end_to_end_simple_program() Result<Void, String> {
@@ -57,7 +57,7 @@ fn test_codegen_end_to_end_simple_program() Result<Void, String> {
   try assert.str_contains(wat, "user__")
   try assert.str_contains(wat, "i64.const 42")
   try assert.str_contains(wat, "rt_types__String")
-  .Ok({})
+  .Ok
 }
 
 fn test_phase1_option_boundary_fixture() Result<Void, String> {
@@ -66,19 +66,19 @@ fn test_phase1_option_boundary_fixture() Result<Void, String> {
     "phase 1 option boundary fixture",
   )
   try assert.str_contains(wat, "rt_types__Variant")
-  .Ok({})
+  .Ok
 }
 
 fn test_bound_only_element_slot_builtin_backings() Result<Void, String> {
   src := "fn has_empty_slot<C: IndexRead<E>, E>(c: C) Bool { best: E? = .None case best { .Some(_) => true, .None => false } }\nprintln(has_empty_slot([1, 2, 3]).to_string())\nprintln(has_empty_slot(\"abc\").to_string())\n"
   try assert_codegen_src_compiles(src, "bound-only IndexRead element over builtin backings")
-  .Ok({})
+  .Ok
 }
 
 fn test_bound_only_element_slot_view_backing() Result<Void, String> {
   src := "use @std.view\nfn slot<C: IndexRead<E>, E>(c: C) Bool { best: E? = .None case best { .Some(_) => true, .None => false } }\nprintln(slot(view.from([1, 2, 3])).to_string())\n"
   try assert_codegen_src_compiles(src, "bound-only IndexRead element over View backing")
-  .Ok({})
+  .Ok
 }
 
 fn test_phase2_return_inside_if() Result<Void, String> {
@@ -87,7 +87,7 @@ fn test_phase2_return_inside_if() Result<Void, String> {
     "phase 2 return inside if",
   )
   try assert.str_contains(wat, "return")
-  .Ok({})
+  .Ok
 }
 
 fn test_phase2_return_inside_for() Result<Void, String> {
@@ -96,7 +96,7 @@ fn test_phase2_return_inside_for() Result<Void, String> {
     "phase 2 return inside for",
   )
   try assert.str_contains(wat, "loop")
-  .Ok({})
+  .Ok
 }
 
 fn test_generic_io_stringifies_before_sink() Result<Void, String> {
@@ -107,13 +107,13 @@ fn test_generic_io_stringifies_before_sink() Result<Void, String> {
     "generic io stringifies before sink",
   )
   try assert.str_contains(wat, "println")
-  .Ok({})
+  .Ok
 }
 
 fn test_phase3_string_get_fixture() Result<Void, String> {
   wat := try assert_codegen_path_compiles("tests/run/string_get.tw", "phase 3 string.get fixture")
   try assert.str_contains(wat, "Option_opt_i32b")
-  .Ok({})
+  .Ok
 }
 
 fn test_phase3_bool_case() Result<Void, String> {
@@ -122,7 +122,7 @@ fn test_phase3_bool_case() Result<Void, String> {
     "phase 3 bool case",
   )
   try assert.str_contains(wat, "i32.eq")
-  .Ok({})
+  .Ok
 }
 
 fn test_phase4_record_field_access() Result<Void, String> {
@@ -137,7 +137,7 @@ fn test_phase4_record_field_access() Result<Void, String> {
     .concat("{p.y}\") }\nmain()\n")
   wat := try assert_codegen_src_compiles(src, "phase 4 record field access")
   try assert.str_contains(wat, "struct.get")
-  .Ok({})
+  .Ok
 }
 
 fn test_cell_record_field_uses_declared_typed_cell_symbol() Result<Void, String> {
@@ -156,7 +156,7 @@ fn test_cell_record_field_uses_declared_typed_cell_symbol() Result<Void, String>
     !wat.contains("$$Cell_anyref"),
     "cell codegen should not reference unqualified $$Cell_anyref",
   )
-  .Ok({})
+  .Ok
 }
 
 fn test_phase3_large_string_index_fixture() Result<Void, String> {
@@ -165,7 +165,7 @@ fn test_phase3_large_string_index_fixture() Result<Void, String> {
     "phase 3 large string index fixture",
   )
   try assert.str_contains(wat, "Option_opt_i32b")
-  .Ok({})
+  .Ok
 }
 
 // ── rt.buf module shape ─────────────────────────────────────────────
@@ -189,14 +189,14 @@ fn test_rt_buf_module_shape() Result<Void, String> {
   try assert.ok(names.contains("buf_store_f64"), "exports buf_store_f64")
   try assert.ok(names.contains("buf_load_bytes"), "exports buf_load_bytes")
   try assert.ok(names.contains("buf_store_bytes"), "exports buf_store_bytes")
-  .Ok({})
+  .Ok
 }
 
 // ── runtime_modules tests ───────────────────────────────────────────
 fn test_runtime_modules_count() Result<Void, String> {
   mods := runtime_modules([])
   try assert.equal(mods.len(), 9)
-  .Ok({})
+  .Ok
 }
 
 fn test_runtime_modules_namespaces() Result<Void, String> {
@@ -213,7 +213,7 @@ fn test_runtime_modules_namespaces() Result<Void, String> {
   try assert.ok(names[6] == "codegen.intrinsics", "seventh module should be codegen.intrinsics")
   try assert.ok(names[7] == "twinkle_raw", "eighth module should be twinkle_raw")
   try assert.ok(names[8] == "twinkle_text", "ninth module should be twinkle_text")
-  .Ok({})
+  .Ok
 }
 
 // ── Link runtime modules together ───────────────────────────────────
@@ -237,7 +237,7 @@ fn test_link_runtime_resolves_imports() Result<Void, String> {
     },
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_link_runtime_emits_valid_wat() Result<Void, String> {
@@ -261,7 +261,7 @@ fn test_link_runtime_emits_valid_wat() Result<Void, String> {
     .Err(_) => return assert.fail("link should succeed"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Every runtime function that `name` can call, directly or through others.
@@ -302,7 +302,7 @@ fn test_slice_never_copies_the_whole_source() Result<Void, String> {
   try assert.is_true(reached.contains("$rt_arr__slice_trim_left"))
   try assert.ok(!reached.contains("$rt_arr__to_array"), "slice copies the source into an array")
   try assert.ok(!reached.contains("$rt_arr__copy_leaves"), "slice copies every leaf of the source")
-  .Ok({})
+  .Ok
 }
 
 // The height rules keep every shift at 35 or below. Descending from a higher one traps,
@@ -352,7 +352,7 @@ fn test_link_runtime_host_imports_preserved() Result<Void, String> {
     .Err(_) => return assert.fail("link should succeed"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_link_runtime_start_section() Result<Void, String> {
@@ -370,7 +370,7 @@ fn test_checked_narrowing_vector_index() Result<Void, String> {
     "checked narrowing vector index",
   )
   try assert.str_contains(wat, "i64.const 2147483647")
-  .Ok({})
+  .Ok
 }
 
 fn test_checked_narrowing_runtime_call() Result<Void, String> {
@@ -380,7 +380,7 @@ fn test_checked_narrowing_runtime_call() Result<Void, String> {
     "checked narrowing runtime call",
   )
   try assert.str_contains(wat, "i64.const 2147483647")
-  .Ok({})
+  .Ok
 }
 
 fn test_checked_narrowing_string_index() Result<Void, String> {
@@ -394,7 +394,7 @@ fn test_checked_narrowing_string_index() Result<Void, String> {
   // Out-of-bounds string indexing routes through the rich __panic_oob helper
   // (like Vector), not a bare `unreachable`.
   try assert.str_contains(wat, "rt_arr____panic_oob")
-  .Ok({})
+  .Ok
 }
 
 fn test_large_vector_literal_uses_runtime_push() Result<Void, String> {
@@ -414,7 +414,7 @@ fn test_bool_vector_call_arg_is_unboxed() Result<Void, String> {
     "Bool typed vector direct-call arg",
   )
   try assert.str_contains(wat, "(param $p0 (ref null $rt_types__PVecBool))")
-  .Ok({})
+  .Ok
 }
 
 // ── Closure representation tests ────────────────────────────────────
@@ -427,7 +427,7 @@ fn test_closure_first_class_function_arg() Result<Void, String> {
   )
   try assert.str_contains(wat, "struct.new $user__$closure_")
   try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
-  .Ok({})
+  .Ok
 }
 
 fn test_closure_struct_is_subtype_of_base() Result<Void, String> {
@@ -437,7 +437,7 @@ fn test_closure_struct_is_subtype_of_base() Result<Void, String> {
     "closure subtype",
   )
   try assert.str_contains(wat, "sub final $rt_types__Closure")
-  .Ok({})
+  .Ok
 }
 
 fn test_closure_call_uses_universal_funcref() Result<Void, String> {
@@ -447,7 +447,7 @@ fn test_closure_call_uses_universal_funcref() Result<Void, String> {
     "closure universal call",
   )
   try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
-  .Ok({})
+  .Ok
 }
 
 fn test_iterator_unfold_wraps_named_step_as_closure() Result<Void, String> {
@@ -457,7 +457,7 @@ fn test_iterator_unfold_wraps_named_step_as_closure() Result<Void, String> {
   )
   try assert.str_contains(wat, "$tramp_")
   try assert.str_contains(wat, "struct.new $user__$closure_")
-  .Ok({})
+  .Ok
 }
 
 fn test_cell_update_wraps_named_function_as_closure() Result<Void, String> {
@@ -467,7 +467,7 @@ fn test_cell_update_wraps_named_function_as_closure() Result<Void, String> {
   )
   try assert.str_contains(wat, "$tramp_")
   try assert.str_contains(wat, "struct.get $rt_types__Closure 0")
-  .Ok({})
+  .Ok
 }
 
 fn test_builtin_first_class_function_arg() Result<Void, String> {
@@ -477,7 +477,7 @@ fn test_builtin_first_class_function_arg() Result<Void, String> {
   )
   try assert.str_contains(wat, "struct.new $user__$closure_fn")
   try assert.str_contains(wat, "call $rt_str__from_i64")
-  .Ok({})
+  .Ok
 }
 
 fn test_byte_to_string_builtin_first_class_function_arg() Result<Void, String> {
@@ -488,7 +488,7 @@ fn test_byte_to_string_builtin_first_class_function_arg() Result<Void, String> {
   try assert.str_contains(wat, "struct.new $user__$closure_fn")
   try assert.str_contains(wat, "i64.extend_i32_u")
   try assert.str_contains(wat, "call $rt_str__from_i64")
-  .Ok({})
+  .Ok
 }
 
 fn test_cell_update_builtin_first_class_function_arg() Result<Void, String> {
@@ -499,7 +499,7 @@ fn test_cell_update_builtin_first_class_function_arg() Result<Void, String> {
   try assert.str_contains(wat, "struct.new $user__$closure_fn")
   try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
   try assert.str_contains(wat, "struct.set $user__$Cell_i64 0")
-  .Ok({})
+  .Ok
 }
 
 fn test_iterator_unfold_builtin_first_class_function_arg() Result<Void, String> {
@@ -509,7 +509,7 @@ fn test_iterator_unfold_builtin_first_class_function_arg() Result<Void, String> 
   )
   try assert.str_contains(wat, "struct.new $user__$closure_fn")
   try assert.str_contains(wat, "struct.new $user__$Iterator_i64")
-  .Ok({})
+  .Ok
 }
 
 fn test_builtin_stored_in_variable_then_called() Result<Void, String> {
@@ -521,7 +521,7 @@ fn test_builtin_stored_in_variable_then_called() Result<Void, String> {
   )
   try assert.str_contains(wat, "$tramp_")
   try assert.str_contains(wat, "struct.new $user__$closure_fn")
-  .Ok({})
+  .Ok
 }
 
 fn test_builtin_returned_from_function_then_called() Result<Void, String> {
@@ -533,7 +533,7 @@ fn test_builtin_returned_from_function_then_called() Result<Void, String> {
   )
   try assert.str_contains(wat, "$tramp_")
   try assert.str_contains(wat, "struct.new $user__$closure_fn")
-  .Ok({})
+  .Ok
 }
 
 fn test_builtin_stored_in_record_field_then_called() Result<Void, String> {
@@ -545,7 +545,7 @@ fn test_builtin_stored_in_record_field_then_called() Result<Void, String> {
   )
   try assert.str_contains(wat, "$tramp_")
   try assert.str_contains(wat, "struct.new $user__$closure_fn")
-  .Ok({})
+  .Ok
 }
 
 fn test_user_function_stored_in_record_field_then_called() Result<Void, String> {
@@ -555,7 +555,7 @@ fn test_user_function_stored_in_record_field_then_called() Result<Void, String> 
   )
   try assert.str_contains(wat, "struct.new $user__$closure_")
   try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
-  .Ok({})
+  .Ok
 }
 
 fn test_user_function_returned_from_function_then_called() Result<Void, String> {
@@ -565,7 +565,7 @@ fn test_user_function_returned_from_function_then_called() Result<Void, String> 
   )
   try assert.str_contains(wat, "struct.new $user__$closure_")
   try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
-  .Ok({})
+  .Ok
 }
 
 // ── Match emission coverage ──────────────────────────────────────────
@@ -580,7 +580,7 @@ fn test_match_wildcard_and_var_binding() Result<Void, String> {
 
   // Var binding emits local.set for the bound variable
   try assert.str_contains(wat, "local.set")
-  .Ok({})
+  .Ok
 }
 
 fn test_match_literal_string() Result<Void, String> {
@@ -590,7 +590,7 @@ fn test_match_literal_string() Result<Void, String> {
     "match literal string",
   )
   try assert.str_contains(wat, "rt_str__eq")
-  .Ok({})
+  .Ok
 }
 
 fn test_match_string_trie_dispatch() Result<Void, String> {
@@ -601,7 +601,7 @@ fn test_match_string_trie_dispatch() Result<Void, String> {
   try assert.str_contains(wat, "string_case")
   try assert.str_contains(wat, "struct.get $rt_types__String 0")
   try assert.str_contains(wat, "rt_str__eq")
-  .Ok({})
+  .Ok
 }
 
 fn test_match_literal_int() Result<Void, String> {
@@ -611,7 +611,7 @@ fn test_match_literal_int() Result<Void, String> {
     "match literal int",
   )
   try assert.str_contains(wat, "i64.eq")
-  .Ok({})
+  .Ok
 }
 
 fn test_match_dense_int_data_table() Result<Void, String> {
@@ -622,7 +622,7 @@ fn test_match_dense_int_data_table() Result<Void, String> {
     "match dense int data table",
   )
   try assert.str_contains(wat, "array.get $rt_types__ArrayI64")
-  .Ok({})
+  .Ok
 }
 
 fn test_match_dense_byte_data_table() Result<Void, String> {
@@ -632,7 +632,7 @@ fn test_match_dense_byte_data_table() Result<Void, String> {
     "match dense byte data table",
   )
   try assert.str_contains(wat, "array.get $rt_types__ArrayI64")
-  .Ok({})
+  .Ok
 }
 
 fn test_match_sparse_int_stays_chain() Result<Void, String> {
@@ -643,7 +643,7 @@ fn test_match_sparse_int_stays_chain() Result<Void, String> {
     "match sparse int chain",
   )
   try assert.str_contains(wat, "i64.eq")
-  .Ok({})
+  .Ok
 }
 
 fn test_match_result_ok_err() Result<Void, String> {
@@ -655,7 +655,7 @@ fn test_match_result_ok_err() Result<Void, String> {
 
   // Variant dispatch reads the tag field
   try assert.str_contains(wat, "struct.get")
-  .Ok({})
+  .Ok
 }
 
 fn test_match_wildcard_catch_all() Result<Void, String> {
@@ -665,7 +665,7 @@ fn test_match_wildcard_catch_all() Result<Void, String> {
     "match wildcard catch-all",
   )
   try assert.str_contains(wat, "is_some")
-  .Ok({})
+  .Ok
 }
 
 fn test_match_all_diverging_arms() Result<Void, String> {
@@ -678,7 +678,7 @@ fn test_match_all_diverging_arms() Result<Void, String> {
 
   // Both arms trap; the if block should have no result type
   try assert.str_contains(wat, "unreachable")
-  .Ok({})
+  .Ok
 }
 
 fn test_match_named_sum_multi_variant() Result<Void, String> {
@@ -691,7 +691,7 @@ fn test_match_named_sum_multi_variant() Result<Void, String> {
   // Tag check and payload extraction
   try assert.str_contains(wat, "struct.get")
   try assert.str_contains(wat, "f64.mul")
-  .Ok({})
+  .Ok
 }
 
 // ── Tuple case-arm patterns (end-to-end execution) ───────────────────
@@ -819,7 +819,7 @@ fn test_byte_literal_out_of_range_generic() Result<Void, String> {
       .Err(msg) => try assert.is_true(msg.contains("300")),
     }
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_tuple_pattern_flat_irrefutable_bind() Result<Void, String> {
@@ -1167,7 +1167,7 @@ fn test_structural_linked_module_exports_entry() Result<Void, String> {
     },
     "linked program should not use a Wasm start section",
   )
-  .Ok({})
+  .Ok
 }
 
 fn test_structural_linked_module_has_runtime_types() Result<Void, String> {
@@ -1176,7 +1176,7 @@ fn test_structural_linked_module_has_runtime_types() Result<Void, String> {
   try assert.ok(has_type_named(linked, "rt_types__String"), "missing rt_types__String type")
   try assert.ok(has_type_named(linked, "rt_types__Array"), "missing rt_types__Array type")
   try assert.ok(has_type_named(linked, "rt_types__Closure"), "missing rt_types__Closure type")
-  .Ok({})
+  .Ok
 }
 
 fn test_structural_user_func_present() Result<Void, String> {
@@ -1191,7 +1191,7 @@ fn test_structural_user_func_present() Result<Void, String> {
   }
 
   try assert.ok(found, "expected at least one user function in linked module")
-  .Ok({})
+  .Ok
 }
 
 fn test_structural_host_imports_are_host_only() Result<Void, String> {
@@ -1205,7 +1205,7 @@ fn test_structural_host_imports_are_host_only() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_structural_option_produces_typed_sum_struct() Result<Void, String> {
@@ -1225,7 +1225,7 @@ fn test_structural_option_produces_typed_sum_struct() Result<Void, String> {
   }
 
   try assert.ok(found_option, "expected a typed Option struct in linked module types")
-  .Ok({})
+  .Ok
 }
 
 fn test_dict_index_makes_no_option() Result<Void, String> {
@@ -1255,7 +1255,7 @@ fn test_dict_index_makes_no_option() Result<Void, String> {
   try assert.ok(found_get, "expected dict indexing to call rt_dict__get")
   try assert.ok(!found_get_option, "dict indexing should not call rt_dict__get_option")
   try assert.ok(!found_option_struct, "the lookup should not make an Option<Int>")
-  .Ok({})
+  .Ok
 }
 
 // ── Suite ───────────────────────────────────────────────────────────
@@ -1270,7 +1270,7 @@ fn test_converted_extern_results_are_not_tail_calls() Result<Void, String> {
     try assert.ok(wat.contains("return_call $user__$f"), "a call of `load` should be a tail call")
     try assert.ok(!wat.contains("return_call $user__$extern"), "the result of type ${ty} is lost")
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_extern_vector_byte_import_uses_packed_bytes() Result<Void, String> {
@@ -1294,7 +1294,7 @@ fn test_extern_vector_byte_import_uses_packed_bytes() Result<Void, String> {
   // Call site must convert the result to a PVec after the call
   try assert.str_contains(wat, "call $rt_arr__owned_from_array_byte")
 
-  .Ok({})
+  .Ok
 }
 
 fn test_extern_omitted_return_type_is_void() Result<Void, String> {
@@ -1308,7 +1308,7 @@ fn test_extern_omitted_return_type_is_void() Result<Void, String> {
   // i.e. the omitted return type lowered to Void rather than a stray value.
   try assert.str_contains(wat, "(import \"host\" \"log\"")
   try assert.str_contains(wat, "(func (param (ref null $rt_types__String)))")
-  .Ok({})
+  .Ok
 }
 
 // A user indexed read `xs[i]` emits the rich out-of-bounds guard at the call
@@ -1320,7 +1320,7 @@ fn test_index_read_emits_panic_oob_call() Result<Void, String> {
     "index read emits panic_oob",
   )
   try assert.str_contains(wat, "rt_arr____panic_oob")
-  .Ok({})
+  .Ok
 }
 
 // Every user-reachable write/mutation entry in rt.arr — the functional `set`,
@@ -1351,7 +1351,7 @@ fn test_index_write_and_mutvec_emit_panic_oob() Result<Void, String> {
     return assert.fail("expected at least one guarded write/mutvec function")
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The type ids are not known here, so there is a type for every id near them.
@@ -1579,7 +1579,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Msg = { Hello(.{ name: String }), Bye } fn greet(m: Msg) String { case m { .Hello(h) => h.name, .Bye => \"bye\" } } greet(Msg.Hello(.{ name: \"world\" }))"
         try assert_codegen_src_compiles(src, "anon record variant")
-        .Ok({})
+        .Ok
       },
     )
     .test(

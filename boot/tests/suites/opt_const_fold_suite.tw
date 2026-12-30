@@ -107,7 +107,7 @@ fn test_fold_int_div_by_zero_kept() Result<Void, String> {
   try assert.is_false(r.changed)
 
   case r.expr {
-    .Let(_, .ABinOp(_, _, _, _), _, _) => .Ok({}),
+    .Let(_, .ABinOp(_, _, _, _), _, _) => .Ok,
     _ => .Err("expected ABinOp preserved"),
   }
 }
@@ -166,7 +166,7 @@ fn test_fold_float_add() Result<Void, String> {
 
   case r.expr {
     .Let(_, .AInit(.ALitFloat(f)), _, _) => if f == 4.0 {
-      .Ok({})
+      .Ok
     } else {
       .Err("expected 4.0, got ${f}")
     },
@@ -332,7 +332,7 @@ fn test_branch_value_that_is_discarded() Result<Void, String> {
   types[1] = .Int
 
   case branch_simplify(expr, types).expr {
-    .Let(_, .AInit(.ALitVoid), _, _) => .Ok({}),
+    .Let(_, .AInit(.ALitVoid), _, _) => .Ok,
     _ => .Err("expected Let(0, AInit(void), ...)"),
   }
 }

@@ -66,7 +66,7 @@ fn assert_expr_kind(expr: ast.Expr, expected: String) Result<Void, String> {
   if actual != expected {
     .Err("expected ${expected}, got ${actual}")
   } else {
-    .Ok({})
+    .Ok
   }
 }
 
@@ -89,7 +89,7 @@ fn type_is_path(ty: ast.TypeExpr, expected_last_seg: String) Bool {
 fn assert_ident_pattern(p: ast.Pattern, name: String) Result<Void, String> {
   case p.kind {
     .Ident(n) => if n == name {
-      .Ok({})
+      .Ok
     } else {
       .Err("expected ident pattern '${name}', got '${n}'")
     },
@@ -99,7 +99,7 @@ fn assert_ident_pattern(p: ast.Pattern, name: String) Result<Void, String> {
 
 fn assert_wildcard_pattern(p: ast.Pattern) Result<Void, String> {
   case p.kind {
-    .Wildcard => .Ok({}),
+    .Wildcard => .Ok,
     _ => .Err("expected wildcard pattern"),
   }
 }
@@ -134,9 +134,9 @@ fn assert_snapshot(fixture_path: String) Result<Void, String> {
       trimmed := expected.trim()
 
       cond {
-        actual == trimmed => .Ok({}),
+        actual == trimmed => .Ok,
         update => case fs.write_text(expected_path, "${actual}\n") {
-          .Ok(_) => .Ok({}),
+          .Ok(_) => .Ok,
           .Err(_) => .Err("failed to write snapshot: ${expected_path}"),
         },
         _ => .Err(
@@ -146,7 +146,7 @@ fn assert_snapshot(fixture_path: String) Result<Void, String> {
     },
     .Err(_) => if update {
       case fs.write_text(expected_path, "${actual}\n") {
-        .Ok(_) => .Ok({}),
+        .Ok(_) => .Ok,
         .Err(_) => .Err("failed to write snapshot: ${expected_path}"),
       }
     } else {
@@ -663,7 +663,7 @@ pub fn suite() runner.Suite {
           .StringLit(s) => {
             // lexer preserves surrounding quotes in token text
             try assert.is_true(s.contains("hello"))
-            .Ok({})
+            .Ok
           },
           _ => assert.fail("expected StringLit"),
         }
@@ -939,7 +939,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1402,7 +1402,7 @@ pub fn suite() runner.Suite {
             try assert.equal(s.body.stmts.len(), 1)
 
             case s.body.stmts[0] {
-              .Break(_) => .Ok({}),
+              .Break(_) => .Ok,
               _ => assert.fail("expected Break"),
             }
           },
@@ -1415,7 +1415,7 @@ pub fn suite() runner.Suite {
             try assert.equal(s.body.stmts.len(), 1)
 
             case s.body.stmts[0] {
-              .Continue(_) => .Ok({}),
+              .Continue(_) => .Ok,
               _ => assert.fail("expected Continue"),
             }
           },
@@ -1523,7 +1523,7 @@ pub fn suite() runner.Suite {
               .Result(ok_ty, err_ty) => {
                 // ok side should be Void (or a path to Void)
                 try assert.is_true(type_is_path(err_ty, "String"))
-                .Ok({})
+                .Ok
               },
               _ => assert.fail("expected Result type"),
             },
@@ -1571,7 +1571,7 @@ pub fn suite() runner.Suite {
         case expr.kind {
           .Case(_, arms, _) => {
             try case arms[0].pattern.kind {
-              .Wildcard => .Ok({}),
+              .Wildcard => .Ok,
               _ => assert.fail("expected Wildcard pattern"),
             }
 
@@ -1747,7 +1747,7 @@ pub fn suite() runner.Suite {
         }
 
         case mod.items[2] {
-          .Stmt(_) => .Ok({}),
+          .Stmt(_) => .Ok,
           _ => assert.fail("expected third item to be stmt"),
         }
       },
@@ -1876,6 +1876,22 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "postfix: newline before ( ends a variant without a payload",
+      fn() {
+        for variant in [".None", "Option.None"] {
+          block := try parse_first_fn_body(
+            "fn f() { x = ${variant}\n(a, b) := y\n${variant}\n(1, 2) }",
+          )
+          try assert.equal(block.stmts.len(), 3)
+          try assert.is_true(block.tail.is_some())
+        }
+
+        // On the same line it opens the payload.
+        block := try parse_first_fn_body("fn f() { x = .Some(\n1)\n(2, 3) }")
+        assert.equal(block.stmts.len(), 1)
+      },
+    )
+    .test(
       "postfix: newline before [ or ( starts a new statement",
       fn() {
         block := try parse_first_fn_body("fn f() { foo := \"asdf\"\n[1, 22, 3]\nbar\n(1) }")
@@ -1910,7 +1926,7 @@ pub fn suite() runner.Suite {
           .None => try assert.fail("expected tail expr"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1933,7 +1949,7 @@ pub fn suite() runner.Suite {
           _ => try assert.fail("expected call expr"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2034,7 +2050,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(parsed.diagnostics.len() > 0)
         try assert.equal(parsed.value.items.len(), 2)
         try case parsed.value.items[0] {
-          .ErrorItem(_) => .Ok({}),
+          .ErrorItem(_) => .Ok,
           _ => assert.fail("expected error node"),
         }
 
@@ -2595,7 +2611,7 @@ pub fn suite() runner.Suite {
 
         msg := parsed.diagnostics[0].message()
         try assert.is_true(msg.contains("last arm"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2615,7 +2631,7 @@ pub fn suite() runner.Suite {
                 try assert.is_true(elems.len() == 2)
                 try assert_ident_pattern(elems[0], "a")
                 try assert_ident_pattern(elems[1], "b")
-                .Ok({})
+                .Ok
               },
               _ => assert.fail("expected tuple pattern"),
             }
@@ -2760,7 +2776,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2816,7 +2832,7 @@ pub fn suite() runner.Suite {
           try assert.equal(text.slice(expr.span.start, expr.span.end), src)
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2840,7 +2856,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
 }

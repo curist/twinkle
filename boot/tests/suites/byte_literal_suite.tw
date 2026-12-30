@@ -65,7 +65,7 @@ fn assert_all(cases: Vector<(String, Int)>) Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The one error of `body` contains `expected`.
@@ -73,7 +73,7 @@ fn assert_error(body: String, expected: String) Result<Void, String> {
   found := messages("${header}b := \"\\x07\"[0]\nn := 3\n${body}\n")
 
   if found.len() == 1 and found[0].contains(expected) {
-    .Ok({})
+    .Ok
   } else {
     .Err("expected ${expected}, found ${found}: ${body}")
   }
@@ -317,7 +317,7 @@ pub fn suite() runner.Suite {
           try assert_error(body, message)
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -332,7 +332,7 @@ pub fn suite() runner.Suite {
         }
 
         if found == ["\"s\""] {
-          .Ok({})
+          .Ok
         } else {
           .Err("found ${found}")
         }

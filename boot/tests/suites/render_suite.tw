@@ -51,7 +51,7 @@ pub fn suite() runner.Suite {
         }
         out := render.render(report, reg, no_color())
         try assert.equal(out, "error: something went wrong")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -61,7 +61,7 @@ pub fn suite() runner.Suite {
         report := Report.{ severity: .Warning, title: "unused value", labels: [], help_lines: [] }
         out := render.render(report, reg, no_color())
         try assert.equal(out, "warning: unused value")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -85,7 +85,7 @@ pub fn suite() runner.Suite {
           "  |         ^^^",
         ])
         try assert.equal(out, expected)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -108,7 +108,7 @@ pub fn suite() runner.Suite {
           "  |         ^^^ not found",
         ])
         try assert.equal(out, expected)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -133,7 +133,7 @@ pub fn suite() runner.Suite {
           "  = help: run `twk lint --fix-unused-imports` to remove automatically",
         ])
         try assert.equal(out, expected)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -149,7 +149,7 @@ pub fn suite() runner.Suite {
         out := render.render(report, reg, no_color())
         expected := lines(["error: some error", "  = help: try something else"])
         try assert.equal(out, expected)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -180,7 +180,7 @@ pub fn suite() runner.Suite {
           "  |     - first defined here",
         ])
         try assert.equal(out, expected)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -203,7 +203,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(out.contains("  --> test.tw:10:1"))
         try assert.is_true(out.contains("10 | line 10"))
         try assert.is_true(out.contains("   | ^^^^"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -218,7 +218,7 @@ pub fn suite() runner.Suite {
 
         // Bold escape for title
         try assert.is_true(out.contains("\e[1msomething\e[0m"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -228,7 +228,7 @@ pub fn suite() runner.Suite {
         report := Report.{ severity: .Warning, title: "heads up", labels: [], help_lines: [] }
         out := render.render(report, reg, with_color())
         try assert.is_true(out.contains("\e[33;1mwarning\e[0m"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -246,7 +246,7 @@ pub fn suite() runner.Suite {
 
         // Gutter lines (separator | and source |) should use cyan
         try assert.is_true(out.contains("\e[36m"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -262,7 +262,7 @@ pub fn suite() runner.Suite {
         }
         out := render.render(report, reg, with_color())
         try assert.is_true(out.contains("\e[31;1m^^^"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -278,7 +278,7 @@ pub fn suite() runner.Suite {
         }
         out := render.render(report, reg, no_color())
         try assert.is_false(out.contains("\e["))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -298,7 +298,7 @@ pub fn suite() runner.Suite {
         out := render.render(report, reg, no_color())
         try assert.is_false(out.contains("\r"))
         try assert.is_true(out.contains("let x = 1"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -316,7 +316,7 @@ pub fn suite() runner.Suite {
         }
         out := render.render(report, reg, no_color())
         try assert.is_true(out.contains("^"))
-        .Ok({})
+        .Ok
       },
     )
 }

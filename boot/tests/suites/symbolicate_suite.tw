@@ -56,7 +56,7 @@ fn sample() DebugSection {
 
 fn write_fixture(path: String, content: String) Result<Void, String> {
   case fs.write_text(path, content) {
-    .Ok(_) => .Ok({}),
+    .Ok(_) => .Ok,
     .Err(_) => .Err("failed to write fixture: ${path}"),
   }
 }
@@ -86,7 +86,7 @@ pub fn suite() runner.Suite {
         try assert.is_none(symbolicate.safe_join("/p", "@std/x.tw"))
         try assert.is_none(symbolicate.safe_join("", "src/a.tw"))
         try assert.is_none(symbolicate.safe_join("/p", "/abs/x"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -116,7 +116,7 @@ pub fn suite() runner.Suite {
 
         // The missing file (sparse id 0) never made it into the registry.
         try assert.is_none(reg.file_name(0))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -135,7 +135,7 @@ pub fn suite() runner.Suite {
         sp := try resolved[0].span.ok_or("expected a span")
         try assert.equal(sp.start, 7)
         try assert.equal(sp.end, 17)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -145,7 +145,7 @@ pub fn suite() runner.Suite {
         loc := try resolved[0].location.ok_or("expected a resolved location")
         try assert.equal(loc.line, 1)
         try assert.equal(loc.column, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -156,7 +156,7 @@ pub fn suite() runner.Suite {
         try assert.equal(loc.file, "util.tw")
         try assert.equal(loc.line, 2)
         try assert.equal(loc.column, 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -167,7 +167,7 @@ pub fn suite() runner.Suite {
         try assert.equal(resolved.len(), 1)
         try assert.is_none(resolved[0].span)
         try assert.is_none(resolved[0].location)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -181,7 +181,7 @@ pub fn suite() runner.Suite {
 
         // The parsed frame is carried through unchanged.
         try assert.equal(resolved[1].frame.code_offset, 110)
-        .Ok({})
+        .Ok
       },
     )
 }

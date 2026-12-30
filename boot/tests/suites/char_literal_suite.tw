@@ -15,7 +15,7 @@ pub fn suite() runner.Suite {
         try assert.equal('0', 48)
         try assert.equal(' ', 32)
         try assert.equal('~', 126)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -24,7 +24,7 @@ pub fn suite() runner.Suite {
         x := 'A'
         try assert.equal(x + 1, 66)
         try assert.equal('z' - 'a', 25)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -34,7 +34,7 @@ pub fn suite() runner.Suite {
         try assert.equal(b.to_int(), 65)
         bytes: Vector<Byte> = ['a', 'b', 'c']
         try assert.equal(bytes[1].to_int(), 98)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -48,7 +48,7 @@ pub fn suite() runner.Suite {
         try assert.equal('\"', 34)
         try assert.equal('\0', 0)
         try assert.equal('\e', 27)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -58,7 +58,7 @@ pub fn suite() runner.Suite {
         try assert.equal('\x7e', 126)
         try assert.equal('\u{41}', 65)
         try assert.equal('\u{1F600}', 128512)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -68,7 +68,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(s[0] == 'A')
         try assert.is_true(s[1] >= '0' and s[1] <= '9')
         try assert.is_true(s[2] == ' ')
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -76,7 +76,7 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.equal(classify('7'), "digit")
         try assert.equal(classify('q'), "other")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -89,7 +89,7 @@ pub fn suite() runner.Suite {
         try assert_char_diag("'\\u{12xz}'", "contains a non-hex digit")
         try assert_char_diag("'\\u{D800}'", "cannot be a surrogate")
         try assert_char_diag("'\\u{110000}'", "outside the valid Unicode range")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -98,7 +98,7 @@ pub fn suite() runner.Suite {
         try assert_char_diag("''", "empty character literal")
         try assert_char_diag("'ab'", "exactly one ASCII character")
         try assert_char_diag("'é'", "use a Unicode escape")
-        .Ok({})
+        .Ok
       },
     )
 }

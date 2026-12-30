@@ -188,7 +188,7 @@ fn test_ids_of_two_trees() Result<Void, String> {
     "§z§ := 2.5\n§a§ := 1\n§b§ := \"s\"\n§c§ := [§a§]\n§y§ := §good§(\n",
     ["nothing", "Int", "String", "Vector<Int>", "Int", "nothing", "nothing"],
   )
-  .Ok({})
+  .Ok
 }
 
 /// A small program with something to hover on. `more` is a line in front of it.
@@ -238,7 +238,7 @@ fn test_kinds_of_errors() Result<Void, String> {
       })
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_two_distant_edits() Result<Void, String> {
@@ -249,7 +249,7 @@ fn test_two_distant_edits() Result<Void, String> {
     marked,
     ["fn twice(n: Int) Int | Twice.", "fn twice(n: Int) Int | Twice.", "nothing"],
   )
-  .Ok({})
+  .Ok
 }
 
 fn test_changed_tokens() Result<Void, String> {
@@ -274,7 +274,7 @@ fn test_changed_tokens() Result<Void, String> {
     _ := try client().open("main.tw", before).pause().edit("main.tw", marked, expected)
   }
 
-  .Ok({})
+  .Ok
 }
 
 dep := "/// A place.\npub type Point = .{ x: Int }\npub size := 1\n/// Makes one.\npub fn make() Point { .{ x: size } }\n"
@@ -310,7 +310,7 @@ fn test_errors_in_an_import() Result<Void, String> {
     c = try c.edit("main.tw", "new := (\n${importer_marked}", importer_types(place_doc))
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_removed_import() Result<Void, String> {
@@ -318,7 +318,7 @@ fn test_removed_import() Result<Void, String> {
   c = try c.see("main.tw", importer_marked, importer_types(place_doc))
   c = try c.pause().see("main.tw", importer_marked, importer_types(place_doc))
   c = try c.edit("main.tw", "new := 1\n${importer_marked}", importer_types(place_doc))
-  .Ok({})
+  .Ok
 }
 
 fn test_import_with_another_type() Result<Void, String> {
@@ -336,7 +336,7 @@ fn test_import_with_another_type() Result<Void, String> {
     c = try c.see("main.tw", marked, ["String", "String"])
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_import_changes_behind_an_error() Result<Void, String> {
@@ -353,7 +353,7 @@ fn test_import_changes_behind_an_error() Result<Void, String> {
   // And the new one once the file is checked again.
   new := old.replace("x: Int", "x: Int, y: Int")
   c = try c.edit("main.tw", "use dep.{§Point§}\np := Point.{ x: 1, y: 2 }\n", [new])
-  .Ok({})
+  .Ok
 }
 
 fn test_text_outside_ascii() Result<Void, String> {
@@ -373,7 +373,7 @@ fn test_text_outside_ascii() Result<Void, String> {
     "s := §\"è\"§; §size§ := 1\nt := 1\nbad := (\n",
     ["nothing", "Int"],
   )
-  .Ok({})
+  .Ok
 }
 
 fn test_documentation() Result<Void, String> {
@@ -417,7 +417,7 @@ fn test_documentation() Result<Void, String> {
   c = try c.edit("main.tw", "bad := (\n${importer_marked}", some_place)
   c = .change("dep.tw", dep.replace("A place", "No place")).pause()
   c = try c.see("main.tw", "bad := (\n${importer_marked}", some_place)
-  .Ok({})
+  .Ok
 }
 
 fn test_result_that_comes_back() Result<Void, String> {
@@ -438,7 +438,7 @@ fn test_result_that_comes_back() Result<Void, String> {
     c = try c.edit("main.tw", "bad := (\n${marked}", ["Int", "Int"])
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_import_cycle() Result<Void, String> {
@@ -456,7 +456,7 @@ fn test_import_cycle() Result<Void, String> {
     ["fn odd(n: Int) Bool", "fn even(n: Int) Bool", "fn wrong() Int"],
   )
   c = try c.edit("a.tw", "fn bad(\n${a_marked}", types)
-  .Ok({})
+  .Ok
 }
 
 fn test_file_that_starts_broken() Result<Void, String> {
@@ -468,7 +468,7 @@ fn test_file_that_starts_broken() Result<Void, String> {
   // Once it is repaired, there is something to remember.
   c = try c.edit("main.tw", "§size§ := 1\nx := §size§\n", ["Int", "Int"])
   c = try c.edit("main.tw", marked, ["Int", "Int"])
-  .Ok({})
+  .Ok
 }
 
 fn test_type_errors() Result<Void, String> {
@@ -481,7 +481,7 @@ fn test_type_errors() Result<Void, String> {
 
   // A check with type errors counts as the last one.
   c = try c.edit("main.tw", "new := 2.5\n§size§ := \"\"\nx: Int = size\ngone := (\n", ["String"])
-  .Ok({})
+  .Ok
 }
 
 other_requests := [
@@ -517,7 +517,7 @@ fn compare_other_requests(c: Client, name: String, marked: String) Result<Void, 
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_other_requests() Result<Void, String> {

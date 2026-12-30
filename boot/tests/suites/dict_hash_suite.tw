@@ -26,7 +26,7 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(v1, 1)
         try assert.equal(v2, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -47,7 +47,7 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(v1, 99)
         try assert.equal(v2, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -64,7 +64,7 @@ pub fn suite() runner.Suite {
           .None => -1,
         }
         try assert.equal(v2, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -80,7 +80,7 @@ pub fn suite() runner.Suite {
         try assert.equal(ks[0], "c")
         try assert.equal(ks[1], "a")
         try assert.equal(ks[2], "b")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -95,7 +95,7 @@ pub fn suite() runner.Suite {
         try assert.equal(ks.len(), 2)
         try assert.equal(ks[0], "x")
         try assert.equal(ks[1], "z")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -124,7 +124,7 @@ pub fn suite() runner.Suite {
         try assert.equal(sum, 3) // 0 + 1 + 2, unaffected by the remove
         try assert.equal(ks.len(), 3) // snapshot keeps all three keys
         try assert.equal(d.len(), 2) // {1:1, 2:2}
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -171,7 +171,7 @@ pub fn suite() runner.Suite {
           },
           10499,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -205,7 +205,7 @@ pub fn suite() runner.Suite {
           },
           "max",
         )
-        .Ok({})
+        .Ok
       },
     )
 }

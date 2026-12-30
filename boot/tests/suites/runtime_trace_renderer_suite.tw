@@ -193,7 +193,7 @@ pub fn suite() runner.Suite {
         deeper_at := try stripped.index_of("user__deeper").ok_or("deeper missing")
         main_at := try stripped.index_of("user__main").ok_or("main missing")
         try assert.is_true(deeper_at < main_at)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -211,7 +211,7 @@ pub fn suite() runner.Suite {
         try assert.str_contains(stripped, "at user__deeper (${missing_rel_path}:2:1)")
         try assert.str_contains(stripped, "at user__main (${missing_rel_path}:1:1)")
         try assert.str_contains(stripped, "source unavailable")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -225,7 +225,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(stripped.contains("-->"))
         try assert.str_contains(stripped, "at user__deeper (${rel_path}:2:1)")
         try assert.str_contains(stripped, "source unavailable")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -237,7 +237,7 @@ pub fn suite() runner.Suite {
         try assert.equal(sec.files.len(), 1)
         try assert.equal(sec.funcs.len(), 1)
         try assert.equal(sec.funcs[0].body_start, 100)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -249,7 +249,7 @@ pub fn suite() runner.Suite {
         stripped := strip_ansi(out)
         try assert.str_contains(stripped, "error: boom")
         try assert.str_contains(stripped, "no Twinkle stack trace available")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -260,7 +260,7 @@ pub fn suite() runner.Suite {
         stripped := strip_ansi(out)
         try assert.str_contains(stripped, "error: boom")
         try assert.str_contains(stripped, "no Twinkle stack trace available")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -273,7 +273,7 @@ pub fn suite() runner.Suite {
         } else {
           try assert.is_false(out.contains("\e["))
         }
-        .Ok({})
+        .Ok
       },
     )
 }

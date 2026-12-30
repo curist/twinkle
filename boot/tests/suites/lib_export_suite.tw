@@ -121,7 +121,7 @@ pub fn suite() runner.Suite {
         try assert.equal(lib_type_eq(add.params[0], .Int), true)
         try assert.equal(lib_type_eq(add.params[1], .Int), true)
         try assert.equal(lib_type_eq(add.ret, .Int), true)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -130,7 +130,7 @@ pub fn suite() runner.Suite {
         artifacts := try pipeline.compile_source_lib(eligible_src)
         f := try find_export(artifacts.anf.lib_exports, "is_positive").ok_or("missing")
         try assert.equal(lib_type_eq(f.ret, .Bool), true)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -142,7 +142,7 @@ pub fn suite() runner.Suite {
         try assert.equal(pi.wasm_name, "__get_pi")
         try assert.equal(pi.params.len(), 0)
         try assert.equal(lib_type_eq(pi.ret, .Float), true)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -156,7 +156,7 @@ pub fn suite() runner.Suite {
         try assert.equal(lib_type_eq(greet.params[0], .Str), true)
         try assert.equal(lib_type_eq(greet.ret, .Str), true)
         try assert.equal(warning_text(artifacts.warnings).contains("greet"), false)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -169,7 +169,7 @@ pub fn suite() runner.Suite {
         try assert.equal(g.wasm_name, "__get_greeting")
         try assert.equal(g.params.len(), 0)
         try assert.equal(lib_type_eq(g.ret, .Str), true)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -181,7 +181,7 @@ pub fn suite() runner.Suite {
         try assert.equal(e.params.len(), 2)
         try assert.equal(lib_type_eq(e.params[0], .Str), true)
         try assert.equal(lib_type_eq(e.params[1], .Fn([.Str], .Void)), true)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -191,7 +191,7 @@ pub fn suite() runner.Suite {
         artifacts := try pipeline.compile_source_lib(src)
         e := try find_export(artifacts.anf.lib_exports, "pick").ok_or("pick not exported")
         try assert.equal(lib_type_eq(e.params[1], .Fn([.Int], .Bool)), true)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -209,7 +209,7 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(lib_type_eq(e.params[2], want_pt), true)
         try assert.equal(lib_type_eq(e.ret, want_pt), true)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -220,7 +220,7 @@ pub fn suite() runner.Suite {
         e := try find_export(artifacts.anf.lib_exports, "size").ok_or("size missing")
         try assert.equal(lib_type_eq(e.params[0], .Vec(.Byte)), true)
         try assert.equal(warning_text(artifacts.warnings).contains("size"), false)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -230,7 +230,7 @@ pub fn suite() runner.Suite {
         artifacts := try pipeline.compile_source_lib(src)
         try assert.equal(find_export(artifacts.anf.lib_exports, "go").is_some(), false)
         try assert.str_contains(warning_text(artifacts.warnings), "`go`")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -240,7 +240,7 @@ pub fn suite() runner.Suite {
         artifacts := try pipeline.compile_source_lib(src)
         try assert.equal(find_export(artifacts.anf.lib_exports, "identity").is_some(), false)
         try assert.str_contains(warning_text(artifacts.warnings), "`identity`")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -256,7 +256,7 @@ pub fn suite() runner.Suite {
         try assert.equal(artifacts.anf.lib_exports.len(), 0)
         try assert.str_contains(warning_text(artifacts.warnings), "`made`")
         try assert.str_contains(warning_text(artifacts.warnings), "`width`")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -266,7 +266,7 @@ pub fn suite() runner.Suite {
         artifacts := try pipeline.compile_source_lib(src)
         try assert.equal(find_export(artifacts.anf.lib_exports, "secret").is_some(), false)
         try assert.equal(warning_text(artifacts.warnings).contains("secret"), false)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -277,7 +277,7 @@ pub fn suite() runner.Suite {
         wat := codegen.codegen(artifacts.opt, artifacts.env, artifacts.builtins)
         try assert.str_contains(wat, "__lib_make_cb_str__void")
         try assert.str_contains(wat, "cb_str__void")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -290,7 +290,7 @@ pub fn suite() runner.Suite {
         wat := codegen.codegen(artifacts.opt, artifacts.env, artifacts.builtins)
         try assert.str_contains(wat, "__lib_make_cb_i32__void")
         try assert.str_contains(wat, "cb_i32__void")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -323,7 +323,7 @@ pub fn suite() runner.Suite {
           codegen.export_type_json(.Rec("Pt", "$Pt$t30", [.{ name: "x", ty: .Int }])),
           "{\"kind\":\"rec\",\"name\":\"Pt\",\"id\":\"Pt$t30\",\"fields\":[[\"x\",\"int\"]]}",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -331,7 +331,7 @@ pub fn suite() runner.Suite {
       fn() {
         artifacts := try pipeline.compile_source(eligible_src)
         try assert.equal(artifacts.anf.lib_exports.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
 }

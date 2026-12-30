@@ -24,7 +24,7 @@ fn test_heap_type_variants() Result<Void, String> {
   _f: HeapType = .Func
   _n: HeapType = .None_
   _x: HeapType = .Extern
-  .Ok({})
+  .Ok
 }
 
 // ── ValType ─────────────────────────────────────────────────────────
@@ -36,7 +36,7 @@ fn test_val_type_scalars() Result<Void, String> {
   _e: ValType = .Anyref
   _f: ValType = .I31ref
   _g: ValType = .Funcref
-  .Ok({})
+  .Ok
 }
 
 fn test_val_type_ref() Result<Void, String> {
@@ -66,7 +66,7 @@ fn test_field_def() Result<Void, String> {
   try assert.equal(f.mutable, true)
 
   case f.ty {
-    .I64 => .Ok({}),
+    .I64 => .Ok,
     _ => assert.fail("expected I64"),
   }
 }
@@ -86,7 +86,7 @@ fn test_type_def_struct() Result<Void, String> {
       try assert.equal(nf, false)
 
       case sup {
-        .None => .Ok({}),
+        .None => .Ok,
         _ => assert.fail("expected no supertype"),
       }
     },
@@ -102,7 +102,7 @@ fn test_type_def_array() Result<Void, String> {
     .Array(name, f) => {
       try assert.equal(name, "$ClosureEnv")
       try assert.equal(f.mutable, true)
-      .Ok({})
+      .Ok
     },
     _ => assert.fail("expected Array"),
   }
@@ -116,7 +116,7 @@ fn test_type_def_func_type() Result<Void, String> {
       try assert.equal(name, "$ft_i64_i64")
       try assert.equal(ps.len(), 1)
       try assert.equal(rs.len(), 1)
-      .Ok({})
+      .Ok
     },
     _ => assert.fail("expected FuncType"),
   }
@@ -138,7 +138,7 @@ fn test_instr_constants() Result<Void, String> {
     _ => return .Err("expected I64Const"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_instr_local_ops() Result<Void, String> {
@@ -161,7 +161,7 @@ fn test_instr_local_ops() Result<Void, String> {
     _ => return .Err("expected LocalTee"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_instr_struct_ops() Result<Void, String> {
@@ -178,7 +178,7 @@ fn test_instr_struct_ops() Result<Void, String> {
     .StructGet(s, i) => {
       try assert.equal(s, "$Point")
       try assert.equal(i, 0)
-      .Ok({})
+      .Ok
     },
     _ => .Err("expected StructGet"),
   }
@@ -198,7 +198,7 @@ fn test_instr_call() Result<Void, String> {
     _ => return .Err("expected CallRef"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_instr_control_flow() Result<Void, String> {
@@ -208,7 +208,7 @@ fn test_instr_control_flow() Result<Void, String> {
     .Block(label, result, body) => {
       try assert.equal(label, "$exit")
       try assert.equal(body.len(), 1)
-      .Ok({})
+      .Ok
     },
     _ => assert.fail("expected Block"),
   }
@@ -221,7 +221,7 @@ fn test_instr_if() Result<Void, String> {
     .If(result, then_body, else_body) => {
       try assert.equal(then_body.len(), 1)
       try assert.equal(else_body.len(), 1)
-      .Ok({})
+      .Ok
     },
     _ => assert.fail("expected If"),
   }
@@ -240,7 +240,7 @@ fn test_func_def() Result<Void, String> {
   try assert.equal(f.params.len(), 2)
   try assert.equal(f.results.len(), 1)
   try assert.equal(f.body.len(), 4)
-  .Ok({})
+  .Ok
 }
 
 // ── ImportDef ───────────────────────────────────────────────────────
@@ -257,7 +257,7 @@ fn test_import_def() Result<Void, String> {
   try assert.equal(imp.as_sym, "$rt_core__print")
   try assert.equal(imp.params.len(), 1)
   try assert.equal(imp.results.len(), 0)
-  .Ok({})
+  .Ok
 }
 
 // ── GlobalDef ───────────────────────────────────────────────────────
@@ -271,7 +271,7 @@ fn test_global_def() Result<Void, String> {
   try assert.equal(g.name, "$str_0")
   try assert.equal(g.mutable, true)
   try assert.equal(g.init.len(), 1)
-  .Ok({})
+  .Ok
 }
 
 // ── ExportDef ───────────────────────────────────────────────────────
@@ -279,7 +279,7 @@ fn test_export_def() Result<Void, String> {
   e := ExportDef.{ wasm_name: "main", func_sym: "$user__main" }
   try assert.equal(e.wasm_name, "main")
   try assert.equal(e.func_sym, "$user__main")
-  .Ok({})
+  .Ok
 }
 
 // ── TableDef & ElemDef ──────────────────────────────────────────────
@@ -293,14 +293,14 @@ fn test_table_def() Result<Void, String> {
     .None => return .Err("expected Some"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_elem_def() Result<Void, String> {
   e := ElemDef.{ table: "$func_table", offset: [.I32Const(0)], func_syms: ["$f1", "$f2"] }
   try assert.equal(e.table, "$func_table")
   try assert.equal(e.func_syms.len(), 2)
-  .Ok({})
+  .Ok
 }
 
 // ── DataSegment ─────────────────────────────────────────────────────
@@ -308,7 +308,7 @@ fn test_data_segment() Result<Void, String> {
   d := DataSegment.{ name: "$data_0", offset: [.I32Const(0)], bytes: [104, 105] }
   try assert.equal(d.name, "$data_0")
   try assert.equal(d.bytes.len(), 2)
-  .Ok({})
+  .Ok
 }
 
 // ── WasmModule ──────────────────────────────────────────────────────
@@ -330,7 +330,7 @@ fn test_wasm_module_empty() Result<Void, String> {
   try assert.equal(m.namespace, "user")
   try assert.equal(m.types.len(), 0)
   try assert.equal(m.funcs.len(), 0)
-  .Ok({})
+  .Ok
 }
 
 fn test_wasm_module_with_func() Result<Void, String> {

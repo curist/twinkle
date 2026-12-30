@@ -662,7 +662,10 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
       _ => tm,
     }
     item_doc := doc.concat([
-      format_item(item, item_tm),
+      case item {
+        .Stmt(stmt) => format_stmt(stmt, item_tm),
+        _ => format_item(item, item_tm),
+      },
       emit_trailing_trivia(tm.stmt_trailing_trivia(end)),
     ])
     result = doc.concat([result, item_doc.accepting(start, tm.end_before(start), end)])
@@ -1654,7 +1657,11 @@ fn format_expr(expr: Expr, tm: TriviaMap) Doc {
     }),
     .Unary(op, inner) => format_unary(op, inner, tm),
     .Binary(op, lhs, rhs) => format_binary(op, lhs, rhs, tm),
-    .Call(callee, args) => format_call(callee, args, expr.span, tm),
+    .Call(callee, args) => if tm.can_leave_out_payload(expr) {
+      format_expr(callee, tm)
+    } else {
+      format_call(callee, args, expr.span, tm)
+    },
     .Field(obj, name) => {
       recv := format_receiver(obj, tm)
       gap := non_blank_trivia(tm.get_trivia_in_range(obj.span.end, expr.span.end))
@@ -1692,14 +1699,109 @@ fn format_expr(expr: Expr, tm: TriviaMap) Doc {
     .Tuple(elems) => format_expr_items("(", ")", elems, tm),
     .Record(entries) => format_record_entries(entries, tm),
     .NamedRecord(name, entries) => doc.concat([doc.text(name), format_record_entries(entries, tm)]),
-    .Variant(name, fields) => if fields.len() == 0 {
-      doc.text(".${name}")
-    } else {
-      doc.concat([doc.text(".${name}"), format_expr_items("(", ")", fields, tm)])
-    },
+    .Variant(name, fields) => format_variant(expr, name, fields, tm),
     .Closure(params, ret_ty, body) => format_closure(params, ret_ty, body, tm),
     .Collect(coll) => format_collect(coll, tm),
     .ErrorExpr => doc.unprintable(expr.span),
+  }
+}
+
+fn format_variant(expr: Expr, name: String, fields: Vector<Expr>, tm: TriviaMap) Doc {
+  short := doc.text(".${name}")
+
+  if fields.len() == 0 {
+    return short
+  }
+
+  if tm.can_leave_out_payload(expr) {
+    short
+  } else {
+    doc.concat([short, format_expr_items("(", ")", fields, tm)])
+  }
+}
+
+// Whether `expr` is a variant with `{}` for its only payload, as `.Ok({})` or `Result.Ok({})`, or
+// one like `Option.None()`, that can be written without the parentheses. A comment in them needs
+// them, and what follows on the line would read as a part of the shorter form, or look like one.
+fn can_leave_out_payload(tm: TriviaMap, expr: Expr) Bool {
+  (args, name_end) := case expr.kind {
+    .Variant(_, args) => if args.len() > 0 {
+      (args, expr.name_span.end)
+    } else {
+      return false
+    },
+    .Call(callee, args) => if names_variant(callee) {
+      (args, callee.span.end)
+    } else {
+      return false
+    },
+    _ => return false,
+  }
+
+  if args.len() > 1 or args.len() == 1 and !is_empty_block(args[0]) {
+    return false
+  }
+
+  // From the opening parenthesis to the one that closes it.
+  idx := tm.token_index(name_end)
+  depth := 1
+
+  if has_comment_in_trivia(tm.tokens[idx].leading_trivia)
+    or has_comment_in_trivia(tm.get_trailing_trivia(name_end)) {
+    return false
+  }
+
+  for depth > 0 {
+    if has_comment_in_trivia(tm.tokens[idx].trailing_trivia) {
+      return false
+    }
+
+    idx = .inc()
+
+    if has_comment_in_trivia(tm.tokens[idx].leading_trivia) {
+      return false
+    }
+
+    case tm.tokens[idx].kind {
+      .LParen => depth = .inc(),
+      .RParen => depth = .dec(),
+      _ => {},
+    }
+  }
+
+  next := tm.token_index(expr.span.end)
+
+  case tm.tokens[next].kind {
+    .LParen => tm.tokens[next].preceded_by_newline,
+    .LBracket => tm.tokens[next].preceded_by_newline,
+    // On a new line, `.Some` and `.{` start a statement, and `.map` goes on with this one.
+    .Dot => tm.tokens[next].preceded_by_newline
+      and (tm.tokens[next + 1].kind != .Ident or is_upper_name(tm.tokens[next + 1].text)),
+    _ => true,
+  }
+}
+
+fn is_empty_block(expr: Expr) Bool {
+  case expr.kind {
+    .BlockExpr(block) => block.stmts.len() == 0 and block.tail.is_none(),
+    _ => false,
+  }
+}
+
+// Whether `callee` is a variant with the name of its type, as `Result.Ok`. Only variants have
+// an uppercase name there.
+fn names_variant(callee: Expr) Bool {
+  case callee.kind {
+    .Field(base, name) => is_upper_name(name) and is_dotted_name(base),
+    _ => false,
+  }
+}
+
+fn is_dotted_name(expr: Expr) Bool {
+  case expr.kind {
+    .Ident(_) => true,
+    .Field(base, _) => is_dotted_name(base),
+    _ => false,
   }
 }
 
@@ -2704,7 +2806,7 @@ fn format_inline_closure_body(body: Block, tm: TriviaMap) Doc? {
     },
   }
 
-  if is_simple_expr(expr)
+  if is_simple_expr(expr, tm)
     and !has_comment_in_trivia(tm.get_trivia(expr.span.start))
     and tm.stmt_trailing_trivia(expr.span.end).len() == 0 and !has_comment_at_braces(body, tm) {
     close := if body.tail.is_some() {
@@ -3037,42 +3139,23 @@ fn is_self_breaking_arg(expr: Expr) Bool {
   }
 }
 
-fn is_simple_stmt(stmt: Stmt, allow_return_inline: Bool) Bool {
-  case stmt {
-    .Return(s) => {
-      if !allow_return_inline {
-        return false
-      }
-
-      case s.value {
-        .Some(expr) => is_simple_expr(expr),
-        .None => true,
-      }
-    },
-    .Break(s) => case s.value {
-      .Some(expr) => is_simple_expr(expr),
-      .None => true,
-    },
-    .Continue(_) => true,
-    .Let(s) => s.ty.is_none() and is_simple_expr(s.value),
-    .Expr(s) => is_simple_expr(s.expr),
-    _ => false,
-  }
-}
-
-fn is_simple_expr(expr: Expr) Bool {
+fn is_simple_expr(expr: Expr, tm: TriviaMap) Bool {
   case expr.kind {
     .Ident(_) => true,
     .IntLit(_) => true,
     .FloatLit(_) => true,
     .StringLit(_) => true,
     .BoolLit(_) => true,
-    .Variant(_, fields) => fields.len() == 0,
+    .Variant(_, fields) => fields.len() == 0 or tm.can_leave_out_payload(expr),
     .Unary(_, _) => true,
     .Binary(_, _, _) => true,
     .Call(_, args) => {
+      if tm.can_leave_out_payload(expr) {
+        return true
+      }
+
       for arg in args {
-        if !is_simple_expr(arg) {
+        if !is_simple_expr(arg, tm) {
           return false
         }
       }
@@ -3081,8 +3164,8 @@ fn is_simple_expr(expr: Expr) Bool {
     },
     .Field(_, _) => true,
     .Index(_, _) => true,
-    .Record(entries) => are_simple_record_entries(entries),
-    .NamedRecord(_, entries) => are_simple_record_entries(entries),
+    .Record(entries) => are_simple_record_entries(entries, tm),
+    .NamedRecord(_, entries) => are_simple_record_entries(entries, tm),
     _ => false,
   }
 }
@@ -3134,14 +3217,14 @@ fn callee_needs_parens(callee: Expr) Bool {
   }
 }
 
-fn are_simple_record_entries(entries: Vector<RecordEntry>) Bool {
+fn are_simple_record_entries(entries: Vector<RecordEntry>, tm: TriviaMap) Bool {
   if entries.len() > 4 {
     return false
   }
 
   for entry in entries {
     case entry.value {
-      .Some(expr) => if !is_simple_expr(expr) {
+      .Some(expr) => if !is_simple_expr(expr, tm) {
         return false
       },
       .None => {},

@@ -30,7 +30,7 @@ fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
     })
 
   if got == expected {
-    .Ok({})
+    .Ok
   } else {
     .Err("exit code ${got}, not ${expected}: ${modules}")
   }
@@ -90,7 +90,7 @@ fn assert_alias(target: String, made: String, used: String) Result<Void, String>
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_targets() Result<Void, String> {
@@ -117,7 +117,7 @@ fn test_targets() Result<Void, String> {
     try assert_alias(target, made, used)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Each alias names one of the other module.
@@ -136,7 +136,7 @@ fn test_chain() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The methods of a type stay with it, also if the other module names it by an alias.
@@ -155,7 +155,7 @@ fn test_methods() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_circular() Result<Void, String> {
@@ -183,7 +183,7 @@ fn test_circular() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

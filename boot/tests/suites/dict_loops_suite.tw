@@ -211,7 +211,7 @@ fn check<K>(s: State<K>, numbers: Dict<K, Int>, wanted: Seen, form: String) Resu
     try same(all_entries(d, numbers), seen_in(model), "${form}, a kept version")
     try assert.equal(sum(d), sum_of_model(model))
   }
-  .Ok({})
+  .Ok
 }
 
 // Without a loop over the dict, and without a closure that has it, since that counts as shared.
@@ -384,7 +384,7 @@ fn random_chains<K>(key: fn(Int) K) Result<Void, String> {
       }
     }
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_number_keys() Result<Void, String> {
@@ -428,7 +428,7 @@ fn test_byte_keys() Result<Void, String> {
       try assert.equal(again, wanted)
     }
   }
-  .Ok({})
+  .Ok
 }
 
 // Nothing else has the dict in these, so the first update in the loop could write where it reads.
@@ -483,7 +483,7 @@ fn each_update_alone<K>(key: fn(Int) K) Result<Void, String> {
       }
     }
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_each_update_alone() Result<Void, String> {
@@ -524,7 +524,7 @@ fn test_the_same_dict_in_nested_loops() Result<Void, String> {
       },
     )
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_values_that_are_nothing() Result<Void, String> {
@@ -602,7 +602,7 @@ fn test_a_set_is_updated_in_its_loops() Result<Void, String> {
       older.to_vector(),
     )
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_values_of_all_kinds() Result<Void, String> {
@@ -671,7 +671,7 @@ fn test_another_task_updates() Result<Void, String> {
     try assert.equal(seen, size)
     try assert.equal(sum(d), collect_sevens(size))
   }
-  .Ok({})
+  .Ok
 }
 
 fn collect_sevens(size: Int) Int {

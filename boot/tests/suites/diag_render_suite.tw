@@ -41,7 +41,7 @@ pub fn suite() runner.Suite {
           .Warning => return assert.fail("expected Error severity"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -52,7 +52,7 @@ pub fn suite() runner.Suite {
         )
         r := diag_render.to_report(kind, ctx())
         try assert.equal(r.title, "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -71,7 +71,7 @@ pub fn suite() runner.Suite {
           .Some(text) => {
             try assert.is_true(text.contains("Int"))
             try assert.is_true(text.contains("String"))
-            .Ok({})
+            .Ok
           },
           .None => assert.fail("expected label text"),
         }
@@ -93,7 +93,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(r.labels[0].is_primary)
         try assert.equal(r.labels[0].span.start, 4)
         try assert.is_none(r.labels[0].label)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -111,7 +111,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(r.title.contains("5"))
         try assert.equal(r.labels.len(), 1)
         try assert.is_true(r.labels[0].is_primary)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -155,7 +155,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.help_lines.len(), 3)
         try assert.is_true(r.help_lines[1].contains("true"))
         try assert.is_true(r.help_lines[2].contains("false"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -187,7 +187,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.help_lines[0], "add missing arms:")
         try assert.equal(r.help_lines[1], "    .Circle(value0) => {},")
         try assert.equal(r.help_lines[2], "    .UnitSquare => {},")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -202,7 +202,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(r.title.contains("x"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -223,7 +223,7 @@ pub fn suite() runner.Suite {
           .None => return assert.fail("expected secondary label"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -256,7 +256,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.help_lines.len(), 1)
         try assert.is_true(r.help_lines[0].contains("String.concat"))
         try assert.is_true(r.help_lines[0].contains("interpolation"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -278,7 +278,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.labels.len(), 1)
         try assert.is_true(r.labels[0].is_primary)
         try assert.is_none(r.labels[0].label)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -300,7 +300,7 @@ pub fn suite() runner.Suite {
         try assert.is_none(r.labels[0].label)
         try assert.equal(r.help_lines.len(), 1)
         try assert.is_true(r.help_lines[0].contains("remove"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -310,7 +310,7 @@ pub fn suite() runner.Suite {
         kind := DiagKind.Error(.MissingField(.{ span: s(0, 10), name: "y", ty: tid }))
         r := diag_render.to_report(kind, ctx())
         try assert.is_true(r.title.contains("Named(99)"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -330,7 +330,7 @@ pub fn suite() runner.Suite {
         r := diag_render.to_report(kind, snapshot_ctx)
         try assert.is_true(r.title.contains("Point"))
         try assert.is_false(r.title.contains("Named("))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -358,7 +358,7 @@ pub fn suite() runner.Suite {
           try assert.is_true(title.contains("`${expected}`"))
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -368,7 +368,7 @@ pub fn suite() runner.Suite {
         r := diag_render.to_report(kind, ctx())
         try assert.equal(r.labels[0].span.start, 7)
         try assert.equal(r.labels[0].span.end, 14)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -380,7 +380,7 @@ pub fn suite() runner.Suite {
         r := diag_render.to_report(kind, ctx())
         try assert.equal(r.title, "cannot infer the type of variant `.Missing`")
         try assert.is_false(r.title.contains("?"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -392,7 +392,7 @@ pub fn suite() runner.Suite {
         r := diag_render.to_report(kind, ctx())
         try assert.is_true(r.title.contains("does not belong to"))
         try assert.is_true(r.title.contains("Int"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -421,7 +421,7 @@ pub fn suite() runner.Suite {
         }
         try assert.is_true(label.contains("(Int, Int)"))
         try assert.is_false(label.contains("Tuple2<"))
-        .Ok({})
+        .Ok
       },
     )
 }

@@ -207,7 +207,7 @@ pub fn suite() runner.Suite {
         result_body := prepared.anf.functions[0].body
         try assert.equal(count_wraps_expr(result_body), 0)
         try assert.equal(count_unwraps_expr(result_body), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -238,7 +238,7 @@ pub fn suite() runner.Suite {
         // L0 → slot 0 (Param), L10 → slot 1 (Local)
         try assert.equal(find_slot_id_by_local(pf, 0), 0)
         try assert.equal(find_slot_id_by_local(pf, 10), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -286,7 +286,7 @@ pub fn suite() runner.Suite {
           _ := try find_slot_id_by_local_result(pf, l)
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -322,7 +322,7 @@ pub fn suite() runner.Suite {
         // 0 captures + 1 param (x) + 3 locals: wrap temp (Int→anyref), raw call result (anyref),
         // t0 unwrap target (anyref→String, since String is a typed ref not anyref-exact) = 4
         try assert.equal(total_slots, 4)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -364,7 +364,7 @@ pub fn suite() runner.Suite {
           _ := try find_slot_id_by_local_result(pf, l)
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -402,7 +402,7 @@ pub fn suite() runner.Suite {
 
         // The pre-boundary anf (original) has no wrap
         try assert.equal(count_wraps_expr(anf.functions[0].body), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -439,7 +439,7 @@ pub fn suite() runner.Suite {
               _ => return .Err("rewritten hoisted body did not use the explicit capture param"),
             }
 
-            .Ok({})
+            .Ok
           },
         }
       },
@@ -483,7 +483,7 @@ pub fn suite() runner.Suite {
               _ => return .Err("rewritten hoisted body did not rewrite captured assign target"),
             }
 
-            .Ok({})
+            .Ok
           },
         }
       },
@@ -531,7 +531,7 @@ pub fn suite() runner.Suite {
               .Let(_, .AMakeClosure(_, free_vars), _, _) => {
                 try assert.equal(free_vars.len(), 1)
                 try assert.equal(free_vars[0].id, middle_caps[0].param_local.id)
-                .Ok({})
+                .Ok
               },
               _ => .Err("rewritten middle body did not preserve nested closure creation"),
             }
@@ -577,7 +577,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -615,7 +615,7 @@ pub fn suite() runner.Suite {
             try assert.equal(caps[0].local_id.id, 1)
 
             case caps[0].ty {
-              .String => .Ok({}),
+              .String => .Ok,
               _ => .Err("captured pattern local did not keep its String mono"),
             }
           },
@@ -640,7 +640,7 @@ pub fn suite() runner.Suite {
           .Some(caps) => {
             try assert.equal(caps.len(), 1)
             try assert.equal(caps[0].local_id.id, 0)
-            .Ok({})
+            .Ok
           },
         }
       },

@@ -63,6 +63,7 @@ allocated and freed; see [docs/design/buffer.md](design/buffer.md)).
 * `Byte` → wasm `i32`, range `0..255`
 * `Void` → effect-only; used as a function return type and as the value of a
   block with no final expression. It has no literal and cannot be stored or bound.
+  A function that is declared to return `Void` may end in a value, which is dropped (§7.10).
 
 ### References (GC)
 
@@ -149,6 +150,44 @@ Where the context gives the type, `.Circle(3.0)` is short for `Shape.Circle(3.0)
 
 Variant names are `PascalCase`. A `case` on an enum must be exhaustive, also
 in its nested patterns (§12), unless it uses a `_ => ...` catch-all.
+
+### Leaving out a `Void` payload
+
+A variant with exactly one payload can be written without it, and `.Ok` then means `.Ok({})`. `{}` is
+the only value of `Void`, so writing it says nothing. This holds for every enum:
+
+```tw
+type Step<T> = { Done(T), Next }
+
+fn save(path: String) Void!String {
+  if path == "" {
+    return .Err("no path")
+  }
+
+  .Ok
+}
+
+steps: Vector<Step<Void>> = [.Next, .Done]
+
+case save("notes") {
+  .Ok => println("saved"),
+  .Err(e) => println(e),
+}
+```
+
+* A payload of any other type has to be there. `.Ok` for a `Result<Int, String>` is an error:
+  "`.Ok` needs a value of type `Int`". A payload whose type is a type parameter has to be there too.
+* In a pattern, `.Ok` takes all values of the variant and binds nothing, like `.Ok(_)`.
+* `.Ok()` means the same as `.Ok`, as `.None()` means `.None`.
+* A variant with several payloads needs all of them, also the ones of type `Void`.
+* The name of the type changes nothing: `Result.Ok` means `.Ok`. It is a value, not a function (§7.8).
+* `.Ok` *is* `.Ok({})`, so it can also decide a type that is open. After `x := Option.Some`, the type of
+  `x` is `Void?`. If the value was only forgotten there, the error comes later, where the `Void` does not
+  fit, for example at `x = Option.Some(1)`.
+
+`twk fmt` writes `.Ok({})` as `.Ok`, and `Result.Ok({})` as `Result.Ok`. It keeps the braces if there is
+a comment in them, or if something follows that would be read differently, as in `.Ok({}).is_ok()`. A
+compiler from before this rule cannot read `.Ok` for `.Ok({})`.
 
 ### Integer tags (field-less enums)
 
@@ -239,7 +278,7 @@ try expr
 
 * **On `Result<T,E>`:** returns early with `Err(e)` on error, extracts `Ok(v)` on
   success. For `Result<Void,E>` the `Ok` branch carries no value; present a `Void`
-  success as `.Ok({})` (since `{}` evaluates to `Void`).
+  success as `.Ok` (§5).
 * **On `Option<T>`:** returns early with `None` on absence, extracts `Some(v)` on
   success. Only valid in functions returning `Option<U>`. To use `try` on an
   `Option` inside a `Result`-returning function, bridge first:
@@ -277,12 +316,14 @@ fn f(x: Int, y: Int) Int { x + y }
 
 Function parameters must be explicitly annotated. The return type is written
 after the parameter list (no `->`); it may be omitted when inference suffices, in
-which case the body's value determines it.
+which case the body's value determines it. If it is written as `Void`, the body may end in
+a value of any type, which is dropped (§7.10).
 
 For **function expressions** (`fn (...) { ... }`) used as callbacks, parameter and
 return types may be omitted when a contextual function type is available (from a
 parameter type or an annotated binding). Explicit callback annotations, if
-present, must agree with that contextual type.
+present, must agree with that contextual type. Where the contextual type has the result
+`Void`, the value of the body is dropped (§7.10).
 
 Functions cannot mutate caller-visible values via assignment; all assignment-like
 updates create new values and rebind local names. Side effects are explicit
@@ -587,12 +628,11 @@ an expression of that type may, and means the same as a function expression that
 | Declared, imported, or extern | `inc`, `geometry.area`, `console.log` |
 | Method of a built-in type, with the receiver as first parameter | `String.len`, `Cell.update` |
 | Method of one receiver, evaluated once at that point | `"abc".concat`, `counter.set` |
-| Variant constructor with a payload | `Option.Some`, `Shape.Rect` |
 | `from_tag` of a field-less enum | `Color.from_tag` |
 
 ```tw
 lengths := ["a", "bcd"].map(String.len)      // [1, 3]
-options := [1, 2].map(Option.Some)           // [.Some(1), .Some(2)]
+options := [1, 2].map(fn(x) { Option.Some(x) })
 ```
 
 * A function value has one concrete type. The type arguments of a generic function come
@@ -600,8 +640,10 @@ options := [1, 2].map(Option.Some)           // [.Some(1), .Some(2)]
   after `f := id`, the call `f(1)` makes `f` a `fn(Int) Int`, and `f("a")` is then an error.
   If no use tells the type, `f := id` is an error.
 * The bounds of a generic function must hold for those type arguments, as in a call.
-* A constructor needs its type name: `Option.Some`, not `.Some`.
-* A variant without a payload is a value of its enum and not a function.
+* A variant is always a value and never a function, with the name of its type too. `Option.Some` means
+  `Option.Some({})` (§5), so `[1, 2].map(Option.Some)` is an error. Write the function, as above.
+* A function with a result does not fit where one without is expected: `fn(Int) Int` is not
+  a `fn(Int) Void`. Write a closure around it, whose value is dropped (§7.10).
 
 ### 7.9 Calls That Give Up the Frame
 
@@ -642,10 +684,101 @@ The frame stays if something is left to do after the call, or if the call leaves
 * `f` is an extern function or built into the runtime.
 * `f` never returns (`Never`), and it is a function value or the function around the call
   has another result type.
+* `f` gives a value that is dropped, as `f(x)` at the end of a function that returns `Void`
+  (§7.10). This never concerns a call of the function itself, which gives no value then.
 
 A call of *another* function as the last expression, without `return`, keeps the frame on
 purpose: the function then shows up in the trace of an error (§6). A function that gave up
 its frame is missing there, and the trace goes on with its caller.
+
+### 7.10 Value Discarding
+
+A value that nothing asks for is dropped. A statement does this with a value of any type:
+
+```tw
+count := Cell.new(0)
+count.update(fn(n) { n + 1 })   // gives 1, which nobody uses
+```
+
+The last expression of a block is normally not a statement but the value of the block. Where
+the value is declared to be `Void`, it is treated like a statement all the same: it is
+evaluated, and its value is dropped, whatever its type. **This is an exception.** Everywhere
+else, a value has to have the type that its place expects. The exception is called *value
+discarding*, as in Scala; Kotlin calls it coercion to `Unit`.
+
+```tw
+log := Cell.new([""])
+
+fn note(s: String) Void {
+  log.update(fn(l) { l.append(s) })   // gives the new vector, which is dropped
+}
+
+fn each(xs: Vector<Int>, f: fn(Int) Void) Void {
+  for x in xs { f(x) }
+}
+
+each([1, 2], fn(x) { x * 2 })         // the closure is a `fn(Int) Void`
+```
+
+**The places.** A value of any type is dropped
+
+* as a statement, also at top level, and as the expression of a `defer`;
+* at the end of the body of a function whose result is declared as `Void`;
+* at the end of the body of a closure that declares the result `Void`, or that stands where a
+  function type with the result `Void` is written: the type of a parameter, a field, a payload,
+  an annotated binding or a declared result;
+* at the end of the body of a `for`;
+* in the branches of an `if` and the arms of a `case` or `cond` that stand in one of these
+  places, and in those of an `if` without `else` or a `cond` without a last arm that takes
+  everything, which have no value anywhere.
+
+A block in one of these places passes this on to its last expression. The branches and arms need
+not have the same type there:
+
+```tw
+log := Cell.new([""])
+
+fn put(s: String, times: Int) Void {
+  case times {
+    0 => {},
+    1 => log.update(fn(l) { l.append(s) }),   // a Vector<String>
+    _ => s.len(),                             // an Int
+  }
+}
+```
+
+**What it does not cover.** Only the end of a body is dropped. It is not a conversion, and `Void`
+does not accept other types:
+
+* `x: Void = 5`, `return 5` in a function that returns `Void`, and `5` as an argument, a field or
+  a payload of type `Void` are errors. So is `.Ok(5)` for a `Result<Void, E>`: write `.Ok`.
+* A function without a declared result returns what its body gives, and so does a closure of which
+  nothing says the type.
+* A function value keeps its type: a `fn(Int) Int` is not a `fn(Int) Void`. Write
+  `fn(n) { f(n) }` around it.
+* The `Void` has to be **written** in the type that the place declares. A type parameter that
+  turns out to be `Void` does not count, so that it never matters in which order types are found
+  out:
+
+```tw
+fn run<T>(f: fn() T) T { f() }
+
+n: Int = run(fn() { 5 })      // the closure gives an `Int`
+run(fn() Void { 5 })          // its value is dropped: the closure says so
+```
+
+  Accordingly `x: Task<Void> = Task.spawn(fn() { 5 })` is an error, and the type of
+  `Task.spawn(fn() { 5 })` is always `Task<Int>`.
+
+The dropped expression itself is checked as usual. As its place expects no type, it has to have one
+of its own: `.None`, `.Ok`, `.{ x: 1 }` and `[]` are errors there. Write `{}` to do nothing.
+
+**Why.** Statements ignore values anyway, so that a call like `count.update(...)` needs
+no ceremony. Without the exception, the same line would have to change when it is the last one
+of a function or an arm, though the result type already says that no value is wanted. The price is
+that a forgotten result is not an error there. `twk lint` reports the ones that matter: a dropped
+`Result` or `Option` (`unused-must-use`), in all of these places. If it is dropped on purpose,
+write `_ := f()`.
 
 ---
 
@@ -661,7 +794,8 @@ level, in any order:
 * **Type declarations** (`type`) — nominal record or enum types.
 * **Function declarations** (`fn`) — named functions.
 * **Value bindings** (`:=` or `: T =`) — module-level names bound to values.
-* **Expression statements** — side-effecting expressions (must be `Void`).
+* **Expression statements** — side-effecting expressions, of any type; the value is dropped
+  (§7.10).
 
 ```tw
 pi: Float = 3.14159
@@ -701,7 +835,7 @@ this.
 **Initialization order:** type and function declarations are available everywhere
 (no forward-declaration restriction). Value bindings and top-level expression
 statements execute top-to-bottom in source order, interleaved. Top-level
-expression statements introduce no name and must have type `Void`.
+expression statements introduce no name. Their value is dropped (§7.10).
 
 **Type checking:** the top-level statements are checked first, in source order, like those of
 a function body. A statement can use only the values bound before it. Where it needs a type,
@@ -723,7 +857,7 @@ annotation. It makes no difference what else is annotated:
 
 ```tw
 names: Cell<Vector<String>> = Cell.new([])   // an error without the type
-fn add(name: String) Void { _ := names.update(fn(all) { all.append(name) }) }
+fn add(name: String) Void { names.update(fn(all) { all.append(name) }) }
 add("ada")
 println("${names.get()[0].len()}")
 ```
@@ -1105,7 +1239,8 @@ There is no automatic wrapping of `T` into `Encoder<T>`, no rewriting of
 `Vector<T>` into `Vector<Encoder<T>>`, and no chained/inferred conversions. Any
 adapter logic is explicit in user code. Built-in numeric operators do define
 explicit typing/promotion rules (e.g. `Byte` arithmetic yields `Int`; see §14),
-but those are operator semantics, not general implicit conversions.
+but those are operator semantics, not general implicit conversions. Neither is value
+discarding (§7.10): it drops a value at the end of a body and converts none.
 
 ---
 
@@ -1219,6 +1354,9 @@ Conceptually, `"n=${n}"` lowers to `"n=".concat(n.to_string())`.
 if x > 0 { a } else { b }     // expression
 ```
 
+The branches have the same type, unless the value is not used: as a statement, or at the end of a
+function that returns `Void`, they may have any types (§7.10). An `if` without `else` has no value.
+
 ### `case`
 
 The arms must take every value, or it is a compile-time error that names an example of what is
@@ -1256,13 +1394,16 @@ case opt {
 
 Use a block for multi-statement or non-terminal arms.
 
+As with `if`, the arms have the same type, unless the value is not used (§7.10).
+
 ### `cond`
 
 Multi-way conditional; the first arm whose boolean condition is `true` wins, with
 `_` as default. As an **expression** a `_` arm is required for exhaustiveness; in
 statement position it may be omitted (the `cond` evaluates to `Void` if nothing
 matches). `return`/`break`/`continue` are allowed as terminal arm bodies; use a
-block for multi-statement bodies. `cond` nests.
+block for multi-statement bodies. `cond` nests. The arms have the same type, unless the
+value is not used (§7.10).
 
 ```tw fragment
 result := cond {
@@ -1401,7 +1542,7 @@ if ready { handler = fn(n: Int) { n + 1 } }   // handler: fn(Int) Int
 ### `defer`
 
 `defer expr` schedules an expression to run when the **enclosing block** exits. It
-is a statement and produces no value; the deferred result is discarded.
+is a statement and produces no value; the deferred result is dropped (§7.10).
 
 ```tw fragment
 fn write_file(path: String, data: String) !IoError {
@@ -1896,7 +2037,8 @@ ambiguity by first character.
 * `.{ ... }` on the same line → a record of the type named before it. After anything that
   is not a name, it starts a new statement.
 
-**Newline boundary:** a `(` or `[` that begins a new line is never postfix, and
+**Newline boundary:** a `(` or `[` that begins a new line is never postfix, nor is such a `(`
+the payload of a variant before it, and
 `.Foo`/`.{` beginning a new line starts a fresh prefix expression (variant literal,
 constructor path, or record literal) rather than continuing the previous line. This
 keeps statement boundaries unambiguous:

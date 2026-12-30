@@ -95,7 +95,7 @@ fn assert_role(pf: PreparedFunc, lid: Int, expected: SlotRole) Result<Void, Stri
       }
 
       if role_ok {
-        .Ok({})
+        .Ok
       } else {
         assert.fail("L${lid}: wrong role")
       }
@@ -141,7 +141,7 @@ fn assert_mono(pf: PreparedFunc, lid: Int, expected: MonoType) Result<Void, Stri
       }
 
       if mono_ok {
-        .Ok({})
+        .Ok
       } else {
         assert.fail("L${lid}: wrong mono")
       }
@@ -184,7 +184,7 @@ fn test_simple_params_and_local() Result<Void, String> {
   try assert_slot_id(pf, 0, 0)
   try assert_slot_id(pf, 1, 1)
   try assert_slot_id(pf, 2, 2)
-  .Ok({})
+  .Ok
 }
 
 // Closure function: capture params come first in ABI order.
@@ -215,7 +215,7 @@ fn test_capture_params_precede_declared_params() Result<Void, String> {
   try assert_mono(pf, 50, MonoType.String)
   try assert_slot_id(pf, 10, 1)
   try assert_role(pf, 10, .Param)
-  .Ok({})
+  .Ok
 }
 
 // Multiple captures, ordering preserved.
@@ -237,7 +237,7 @@ fn test_multiple_captures_ordered() Result<Void, String> {
   try assert_role(pf, 21, .CaptureParam)
   try assert_role(pf, 23, .CaptureParam)
   try assert_role(pf, 27, .CaptureParam)
-  .Ok({})
+  .Ok
 }
 
 // Never-typed local gets DeadPlaceholder role.
@@ -255,7 +255,7 @@ fn test_dead_placeholder_for_never_local() Result<Void, String> {
   pf := assign_slots(func, no_captures(), resolver.empty_env(), Dict.new())
   try assert_role(pf, 1, .DeadPlaceholder)
   try assert_mono(pf, 1, MonoType.Never)
-  .Ok({})
+  .Ok
 }
 
 // AAssign target and init local both get Local role.
@@ -286,7 +286,7 @@ fn test_assign_target_is_local() Result<Void, String> {
   try assert_role(pf, 0, .Local)
   try assert_mono(pf, 0, MonoType.Int)
   try assert_role(pf, 1, .Local)
-  .Ok({})
+  .Ok
 }
 
 // Pattern local in match arm gets PatternLocal role with correct mono
@@ -328,7 +328,7 @@ fn test_pattern_local_in_match() Result<Void, String> {
   try assert_role(pf, 1, .Local)
   try assert_role(pf, 2, .PatternLocal)
   try assert_mono(pf, 2, MonoType.Int)
-  .Ok({})
+  .Ok
 }
 
 // Wildcard and literal patterns don't introduce extra locals.
@@ -360,7 +360,7 @@ fn test_no_slots_for_non_binding_patterns() Result<Void, String> {
   try assert.equal(pf.captures.len(), 0)
   try assert.equal(pf.params.len(), 1)
   try assert.equal(pf.locals.len(), 1)
-  .Ok({})
+  .Ok
 }
 
 // source_local uniquely identifies each slot's semantic origin.
@@ -399,7 +399,7 @@ fn test_source_locals_are_unique() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Nested locals under ADefer still need slots because prepare_backend runs
@@ -433,7 +433,7 @@ fn test_collects_locals_inside_defer_body() Result<Void, String> {
   try assert_role(pf, 1, .Local)
   try assert_role(pf, 2, .Local)
   try assert_role(pf, 3, .Local)
-  .Ok({})
+  .Ok
 }
 
 // Closure free vars can reference locals declared earlier inside a match arm.
@@ -487,7 +487,7 @@ fn test_nested_pattern_scrutinee_uses_pattern_mono() Result<Void, String> {
   try assert_role(pf, 3, .PatternLocal)
   try assert_mono(pf, 2, MonoType.Optional(MonoType.Int))
   try assert_mono(pf, 3, MonoType.Int)
-  .Ok({})
+  .Ok
 }
 
 fn test_collects_arm_locals_used_as_closure_free_vars() Result<Void, String> {
@@ -553,7 +553,7 @@ fn test_collects_arm_locals_used_as_closure_free_vars() Result<Void, String> {
   try assert_role(pf, 3, .Local)
   try assert_role(pf, 5, .Local)
   try assert_role(pf, 6, .Local)
-  .Ok({})
+  .Ok
 }
 
 // ── Suite ────────────────────────────────────────────────────────────

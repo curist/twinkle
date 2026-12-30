@@ -1,0 +1,24 @@
+// A `(` that begins a line is never the payload of the variant before it.
+fn pair() (Int, Int) {
+  (1, 2)
+}
+
+fn check(n: Int) Result<Void, String> {
+  if n > 1 {
+    return .Err("too big")
+  }
+
+  done: Result<Void, String> = .Ok
+  (n + 1).to_string()
+  done
+}
+
+x: Int? = .None
+(a, b) := pair()
+println("${x} ${a + b}")
+y := Option.Some
+(3 + 4).to_string()
+println("${y.is_some()} ${check(1).is_ok()} ${check(2).is_ok()}")
+// On the line of its variant it is.
+z: Int? = .Some(a + b)
+println("${z}")

@@ -48,7 +48,7 @@ pub fn suite() runner.Suite {
         try assert.equal(d.diagnostics.len(), 0)
         entry_edges := get_vec(d.edges, canonical_entry)
         try assert.vec_contains(entry_edges, canonical_dep)
-        .Ok({})
+        .Ok
       },
     )
 }

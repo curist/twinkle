@@ -1780,7 +1780,7 @@ fn parse_pattern(c: Cursor) PatternParse {
     c = .advance()
     args: Vector<Pattern> = []
 
-    if c.kind() == .LParen {
+    if c.opens_payload() {
       parsed_args := parse_pattern_list(
         c.advance(),
         TokenKind.RParen,
@@ -1829,7 +1829,7 @@ fn parse_pattern(c: Cursor) PatternParse {
 
       args: Vector<Pattern> = []
 
-      if c.kind() == .LParen {
+      if c.opens_payload() {
         parsed_args := parse_pattern_list(
           c.advance(),
           TokenKind.RParen,
@@ -2295,7 +2295,7 @@ fn parse_prefix(c: Cursor) ExprParse {
         c = .at(2)
         args: Vector<Expr> = []
 
-        if c.kind() == .LParen {
+        if c.opens_payload() {
           parsed_args := parse_expr_list(
             c.advance(),
             TokenKind.RParen,

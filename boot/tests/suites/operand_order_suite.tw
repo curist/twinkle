@@ -301,7 +301,7 @@ fn assert_unchanged_by_wait(expression: String, expected: String) Result<Void, S
   code := try codegen_harness.run_exit_code(source)
 
   if code == 0 {
-    .Ok({})
+    .Ok
   } else {
     .Err("${expression}: exit code ${code}")
   }

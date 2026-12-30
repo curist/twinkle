@@ -155,7 +155,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.ok(found, "expected a function token with declaration modifier for 'foo'")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -189,7 +189,7 @@ pub fn suite() runner.Suite {
 
         try assert.equal(decl_count, 1)
         try assert.equal(call_count, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -217,7 +217,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.ok(found, "expected a type declaration token for 'Point'")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -246,7 +246,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.ok(ref_count >= 1, "expected at least one type reference token for 'Msg'")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -273,7 +273,7 @@ pub fn suite() runner.Suite {
 
         // T appears in 3 places: declaration, param type, return type
         try assert.ok(count >= 3, "expected at least 3 typeParameter tokens for 'T', got ${count}")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -300,7 +300,7 @@ pub fn suite() runner.Suite {
 
         // a and b: declarations + uses in body = at least 4
         try assert.ok(param_count >= 4, "expected at least 4 parameter tokens, got ${param_count}")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -328,7 +328,7 @@ pub fn suite() runner.Suite {
 
         // x (decl), y (decl), x (use) = at least 3
         try assert.ok(var_count >= 3, "expected at least 3 variable tokens, got ${var_count}")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -356,7 +356,7 @@ pub fn suite() runner.Suite {
 
         // x and y in the type decl + p.x field access = at least 3
         try assert.ok(prop_count >= 3, "expected at least 3 property tokens, got ${prop_count}")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -384,7 +384,7 @@ pub fn suite() runner.Suite {
 
         // Red, Green, Blue in decl + Red in expression = at least 4
         try assert.ok(enum_count >= 4, "expected at least 4 enumMember tokens, got ${enum_count}")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -432,7 +432,7 @@ pub fn suite() runner.Suite {
           !found_namespace_receiver,
           "local receiver `groups` must not be a namespace token",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -462,7 +462,7 @@ pub fn suite() runner.Suite {
 
         // "lib" in use statement and "lib" in lib.helper() = at least 1
         try assert.ok(ns_count >= 1, "expected at least 1 namespace token, got ${ns_count}")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -508,7 +508,7 @@ pub fn suite() runner.Suite {
 
         try assert.ok(found_pair, "expected the Pair identifier to get the type token")
         try assert.ok(!found_split_type_keyword, "type token must not cover `ype ` from `pub type`")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -548,7 +548,7 @@ pub fn suite() runner.Suite {
           i = .inc()
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -590,7 +590,7 @@ pub fn suite() runner.Suite {
           i = .inc()
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -601,7 +601,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(sem_tokens_request(1, "file:///a.tw"))
         data := try sem_token_data(step)
         try assert.equal(data.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -611,7 +611,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(sem_tokens_request(1, "file:///unknown.tw"))
         data := try sem_token_data(step)
         try assert.equal(data.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -639,7 +639,7 @@ pub fn suite() runner.Suite {
         // Should have "full" support
         full := try sem_cap.decode(json.field("full", json.bool()))
         try assert.equal(full, true)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -673,7 +673,7 @@ pub fn suite() runner.Suite {
 
         // Circle, Rect in type decl + .Circle, .Rect in pattern = at least 4
         try assert.ok(enum_count >= 4, "expected at least 4 enumMember tokens, got ${enum_count}")
-        .Ok({})
+        .Ok
       },
     )
     .test(

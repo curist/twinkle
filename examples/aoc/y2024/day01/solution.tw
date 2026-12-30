@@ -72,7 +72,7 @@ pub fn suite() {
       fn() {
         case aoc.read_input(dir) {
           .Some(inp) => assert.equal(part1(inp), 0),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )
@@ -81,7 +81,7 @@ pub fn suite() {
       fn() {
         case aoc.read_input(dir) {
           .Some(inp) => assert.equal(part2(inp), 0),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )

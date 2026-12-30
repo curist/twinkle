@@ -29,7 +29,7 @@ fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
   got := try codegen_harness.run_path_exit_code("${root}/main.tw")
 
   if got == expected {
-    .Ok({})
+    .Ok
   } else {
     .Err("exit code ${got}, not ${expected}: ${modules}")
   }
@@ -68,7 +68,7 @@ fn assert_error(modules: Program, at: String, expected: String) Result<Void, Str
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn main_with(uses: String, body: String) (String, String) {
@@ -122,7 +122,7 @@ fn test_valid_uses() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The type comes from the last of several modules, imported by name or under another one.
@@ -139,7 +139,7 @@ fn test_longer_cycle() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_wrong_uses() Result<Void, String> {
@@ -174,7 +174,7 @@ fn test_wrong_uses() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_types_without_answer() Result<Void, String> {
@@ -204,7 +204,7 @@ fn test_types_without_answer() Result<Void, String> {
 
   if found.len() > 0
     and found.all(fn(m) { m.contains("/b.tw: ") }) and found[0].contains("cannot interpolate") {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}")
   }
@@ -226,7 +226,7 @@ fn test_changed_dependency() Result<Void, String> {
   found := error_messages(second)
 
   if found.len() == 1 and found[0].contains("type mismatch") {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}, not a type mismatch")
   }
@@ -255,7 +255,7 @@ fn assert_arrives(d: String, b: String, a: String, body: String, expected: Int) 
     try assert_exits(modules, expected)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_methods_arrive_with_a_type() Result<Void, String> {
@@ -384,7 +384,7 @@ fn test_extern_types() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // All is annotated. The order of the imports decides which module of the cycle comes first.
@@ -415,7 +415,7 @@ fn test_order_of_imports() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Only values bring the methods. The names stay private to the modules that import them.
@@ -443,7 +443,7 @@ fn test_names_do_not_arrive() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // What a module declares hides a function it imports, and must not have the name of an
@@ -477,7 +477,7 @@ fn test_own_names_first() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Only another member of the cycle imports `d`.
@@ -511,7 +511,7 @@ fn test_changed_type_of_another_module() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The body needs no more than this, but the caller needs the type inside.
@@ -557,7 +557,7 @@ fn test_shown_names() Result<Void, String> {
   help := try signature_help.signature_help(snapshot, at + 1, source).ok_or("no signature")
 
   if help.name == "get" and help.label == "fn get(by: Int) Int" {
-    .Ok({})
+    .Ok
   } else {
     .Err("${help.name}: ${help.label}")
   }

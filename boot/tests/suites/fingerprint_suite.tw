@@ -25,7 +25,7 @@ pub fn suite() runner.Suite {
         fp1 := fingerprint.fingerprint_exports(exports_for(src))
         fp2 := fingerprint.fingerprint_exports(exports_for(src))
         try assert.equal(fp1, fp2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -36,7 +36,7 @@ pub fn suite() runner.Suite {
         fp1 := fingerprint.fingerprint_exports(exports_for(src1))
         fp2 := fingerprint.fingerprint_exports(exports_for(src2))
         try assert.equal(fp1, fp2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -47,7 +47,7 @@ pub fn suite() runner.Suite {
         fp1 := fingerprint.fingerprint_exports(exports_for(src1))
         fp2 := fingerprint.fingerprint_exports(exports_for(src2))
         try assert.is_true(fp1 != fp2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -58,7 +58,7 @@ pub fn suite() runner.Suite {
         fp1 := fingerprint.fingerprint_exports(exports_for(src1))
         fp2 := fingerprint.fingerprint_exports(exports_for(src2))
         try assert.is_true(fp1 != fp2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -69,7 +69,7 @@ pub fn suite() runner.Suite {
         fp1 := fingerprint.fingerprint_exports(exports_for(src1))
         fp2 := fingerprint.fingerprint_exports(exports_for(src2))
         try assert.is_true(fp1 != fp2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -80,7 +80,7 @@ pub fn suite() runner.Suite {
         fp1 := fingerprint.fingerprint_exports(exports_for(src1))
         fp2 := fingerprint.fingerprint_exports(exports_for(src2))
         try assert.equal(fp1, fp2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -91,7 +91,7 @@ pub fn suite() runner.Suite {
         fp1 := fingerprint.fingerprint_exports(exports_for(src1))
         fp2 := fingerprint.fingerprint_exports(exports_for(src2))
         try assert.is_true(fp1 != fp2)
-        .Ok({})
+        .Ok
       },
     )
 }

@@ -46,7 +46,7 @@ fn assert_covered(src: String, covered: Int, all: Int) Result<Void, String> {
   checked := count(wat, "call $rt_arr__read_tree_i64")
     + count(wat, "call $rt_arr__write_shared_i64")
   if always_copies() {
-    return .Ok({})
+    return .Ok
   }
   try assert.equal(checked, all)
   direct := count(wat, "array.get $rt_types__ArrayI64")
@@ -187,7 +187,7 @@ fn assert_reads_after(elem: String, c: Between) Result<Void, String> {
 fn assert_deferred_reads(elem: String) Result<Void, String> {
   code :=
     \\seen: Cell<Vector<Int>> = Cell.new([])
-    \\fn see(a: Elem, b: Elem) Void { _ := seen.update(fn(s) { s.append(num(a)).append(num(b)) }) }
+    \\fn see(a: Elem, b: Elem) Void { seen.update(fn(s) { s.append(num(a)).append(num(b)) }) }
     \\fn field(r: R, stop: Bool) Int {
     \\  defer see(r.items[0], r.items[1])
     \\  if stop { return 1 }

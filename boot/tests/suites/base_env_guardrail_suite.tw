@@ -62,7 +62,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -71,7 +71,7 @@ pub fn suite() runner.Suite {
         sig := try require_registered_sig("string$len")
         try assert.equal(sig.params.len(), 1)
         try assert.equal(sig.type_params.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -79,7 +79,7 @@ pub fn suite() runner.Suite {
       fn() {
         sig := try require_registered_sig("string$concat")
         try assert.equal(sig.params.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -90,7 +90,7 @@ pub fn suite() runner.Suite {
         inner := try sig.ret.ok_or("expected Some")
 
         case inner {
-          .Optional(.Byte) => .Ok({}),
+          .Optional(.Byte) => .Ok,
           _ => .Err("expected Optional(Byte)"),
         }
       },
@@ -102,7 +102,7 @@ pub fn suite() runner.Suite {
         try assert.equal(sig.type_params.len(), 1)
         try assert.equal(sig.type_params[0].name, "T")
         try assert.equal(sig.params.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -113,7 +113,7 @@ pub fn suite() runner.Suite {
         inner := try sig.ret.ok_or("expected Some")
 
         case inner {
-          .Optional(.Var(_)) => .Ok({}),
+          .Optional(.Var(_)) => .Ok,
           _ => .Err("expected Optional(Var(_))"),
         }
       },
@@ -124,7 +124,7 @@ pub fn suite() runner.Suite {
         sig := try require_registered_sig("vector$map")
         try assert.equal(sig.type_params.len(), 2)
         try assert.equal(sig.params.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -132,14 +132,14 @@ pub fn suite() runner.Suite {
       fn() {
         sig := try require_registered_sig("dict$new")
         try assert.equal(sig.type_params.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "builtin_env has dict$set",
       fn() {
         _ := try require_registered_sig("dict$set")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -148,7 +148,7 @@ pub fn suite() runner.Suite {
         sig := try require_sig("range_from")
         try assert.equal(sig.params.len(), 2)
         try assert.equal(sig.type_params.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -156,7 +156,7 @@ pub fn suite() runner.Suite {
       fn() {
         sig := try require_sig("range")
         try assert.equal(sig.params.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -164,7 +164,7 @@ pub fn suite() runner.Suite {
       fn() {
         sig := try require_sig("range_step")
         try assert.equal(sig.params.len(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -172,7 +172,7 @@ pub fn suite() runner.Suite {
       fn() {
         sig := try require_registered_sig("cell$new")
         try assert.equal(sig.type_params.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -180,7 +180,7 @@ pub fn suite() runner.Suite {
       fn() {
         sig := try require_registered_sig("cell$set")
         try assert.equal(sig.params.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -188,7 +188,7 @@ pub fn suite() runner.Suite {
       fn() {
         sig := try require_registered_sig("iterator$unfold")
         try assert.equal(sig.type_params.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -198,7 +198,7 @@ pub fn suite() runner.Suite {
           .Some(origin) => {
             try assert.str_contains(origin.module_path, "prelude/vector.tw")
             try assert.equal(origin.func_name, "map")
-            .Ok({})
+            .Ok
           },
           .None => .Err("expected builtin_env to record origin for vector$map"),
         }
@@ -210,7 +210,7 @@ pub fn suite() runner.Suite {
         sig := try require_registered_sig("iterator$map")
         try assert.equal(sig.type_params.len(), 2)
         try assert.equal(sig.params.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -219,7 +219,7 @@ pub fn suite() runner.Suite {
         sig := try require_registered_sig("option$map")
         try assert.equal(sig.type_params.len(), 2)
         try assert.equal(sig.params.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -228,7 +228,7 @@ pub fn suite() runner.Suite {
         sig := try require_registered_sig("result$map")
         try assert.equal(sig.type_params.len(), 3)
         try assert.equal(sig.params.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -236,7 +236,7 @@ pub fn suite() runner.Suite {
       fn() {
         sig := try require_registered_sig("byte$to_int")
         try assert.equal(sig.params.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -246,7 +246,7 @@ pub fn suite() runner.Suite {
         inner := try sig.ret.ok_or("expected Some")
 
         case inner {
-          .Optional(.Byte) => .Ok({}),
+          .Optional(.Byte) => .Ok,
           _ => .Err("expected Optional(Byte)"),
         }
       },
@@ -255,14 +255,14 @@ pub fn suite() runner.Suite {
       "builtin_env has int$to_string",
       fn() {
         _ := try require_registered_sig("int$to_string")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "builtin_env has float$to_string",
       fn() {
         _ := try require_registered_sig("float$to_string")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -275,7 +275,7 @@ pub fn suite() runner.Suite {
         try assert.is_none(lookup_function(builtin_env(), "string$substring"))
         try assert.is_none(lookup_function(builtin_env(), "vector$builder_new"))
         try assert.is_none(lookup_function(builtin_env(), "host_read_file"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -283,7 +283,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("String", "len")
         try assert.equal(fn_name, "string$len")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -291,7 +291,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("String", "get")
         try assert.equal(fn_name, "string$get")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -299,7 +299,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("String", "concat")
         try assert.equal(fn_name, "string$concat")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -307,7 +307,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("Vector", "len")
         try assert.equal(fn_name, "vector$len")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -315,7 +315,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("Vector", "append")
         try assert.equal(fn_name, "vector$append")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -323,7 +323,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("Vector", "map")
         try assert.equal(fn_name, "vector$map")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -331,7 +331,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("Dict", "get")
         try assert.equal(fn_name, "dict$get")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -339,7 +339,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("Cell", "set")
         try assert.equal(fn_name, "cell$set")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -347,7 +347,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("Int", "to_string")
         try assert.equal(fn_name, "int$to_string")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -355,7 +355,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("Byte", "to_int")
         try assert.equal(fn_name, "byte$to_int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -363,7 +363,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("Iterator", "unfold")
         try assert.equal(fn_name, "iterator$unfold")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -371,7 +371,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("Iterator", "map")
         try assert.equal(fn_name, "iterator$map")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -379,7 +379,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("Option", "map")
         try assert.equal(fn_name, "option$map")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -387,7 +387,7 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("Result", "map")
         try assert.equal(fn_name, "result$map")
-        .Ok({})
+        .Ok
       },
     )
 }

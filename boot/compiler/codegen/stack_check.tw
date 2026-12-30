@@ -76,7 +76,7 @@ pub fn check_stack(types: Vector<TypeDef>, imports: Vector<ImportDef>, funcs: Ve
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Checks one body, which starts with an empty stack and must end with `promised`

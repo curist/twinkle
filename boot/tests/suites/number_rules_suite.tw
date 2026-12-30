@@ -6,7 +6,7 @@ use tests.helpers.codegen_harness
 
 fn test_values() Result<Void, String> {
   case codegen_harness.run_path_exit_code("tests/run/number_rules.tw") {
-    .Ok(0) => .Ok({}),
+    .Ok(0) => .Ok,
     .Ok(code) => .Err("exit code ${code}"),
     .Err(message) => .Err(message),
   }
@@ -35,7 +35,7 @@ fn test_divisions_that_trap() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // An index that does not fit 32 bits is not cut to one that is in the vector.
@@ -51,7 +51,7 @@ fn test_gather_traps_out_of_range() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // An empty slice reads no element, and is out of range all the same.
@@ -74,7 +74,7 @@ fn test_slice_traps_out_of_range() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_literals_out_of_range() Result<Void, String> {
@@ -105,7 +105,7 @@ fn test_literals_out_of_range() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

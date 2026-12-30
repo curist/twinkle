@@ -26,7 +26,7 @@ pub fn suite() runner.Suite {
         try assert.str_contains(help, "Run '")
         try assert.str_contains(help, "twk <command> --help")
         try assert.str_contains(help, "' for more information.")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -36,7 +36,7 @@ pub fn suite() runner.Suite {
           common.usage_hint,
           "Usage: twk <command> [options]\nRun 'twk help' for usage.",
         )
-        .Ok({})
+        .Ok
       },
     )
 }

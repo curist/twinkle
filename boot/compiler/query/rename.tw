@@ -227,7 +227,7 @@ fn validate_new_name(kind: occ.SymbolKind, new_name: String) Result<Void, String
     return .Err("'${new_name}' is a reserved keyword")
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn valid_identifier(name: String, expect_upper: Bool) Bool {
