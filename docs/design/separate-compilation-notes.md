@@ -1,7 +1,7 @@
 # Notes on compiling module by module
 
 What others found out about checking and compiling modules by themselves, and what it means for Twinkle. These are
-notes from reading. What we do about it, and whether we do it at all, belongs in the design.
+notes from reading. What we do about it, and whether we do it at all, belongs in [the design](per-module-compilation.md).
 
 ## The idea
 
@@ -13,9 +13,9 @@ different reasons:
 
 If only the body of a generic function changes, nobody has to be checked again, but whoever uses it needs new code.
 
-**The boundaries need no walk of their own.** First the descriptions of all modules are collected, which needs no bodies, since functions state
-their types. Then each body is checked against the descriptions of what it uses. If all of them pass, all boundaries fit. Two things
-need care: a value of a module without a written type, whose module has to go first, and modules that import each other, which are one unit.
+**The boundaries need no walk of their own.** Each body is checked against the finished descriptions of what it uses. If all of them pass, all
+boundaries fit. In Twinkle a description is only finished once its module is checked: a result type can be left out, a value of a module can have no written
+type, and what a function needs of its type parameters is found in its body. So modules go in the order of their imports, and modules that import each other are one unit.
 
 **Copies of generic functions are the hard part.** To check `twice(1)` the signature of `twice` is enough. To compile it, somebody needs the body, and
 has to make the copy for `Int`. If the module that asks does it, several may make the same one. If one step does it for all, that step sees the
@@ -69,16 +69,61 @@ A way between "each module alone" and "the whole program at once":
 **For Twinkle**, step 2 could decide who makes which copy of a generic function, and choose layouts for the whole program. Two things are open:
 
 - A copy can need more copies: `f<Int>` calls `g<Vector<Int>>` in a third module. In C++ all copies exist before step 2, so the paper has no answer. The
-  summaries would have to say enough to follow such chains.
+  summaries would have to say enough to follow such chains. They could, see the design. Our chains have up to nine steps.
 - It was made for programs that take minutes. Ours take seconds, so reading results back has to cost very little. An earlier attempt with several workers failed
-  because of that.
+  because of that. With another format it does cost little now, see the measurements in the design.
 
-## Not read yet
+### The cost of selective recompilation and environment processing
 
-- [The cost of selective recompilation and environment processing](https://doi.org/10.1145/174634.174637), 1994, and
-  [Smartest recompilation](https://doi.org/10.1145/158511.158702), 1993: how much is compiled again without need.
+Rolf Adams, Walter Tichy and Annette Weinert, 1994, [DOI](https://doi.org/10.1145/174634.174637). Read: the abstract and the results in numbers, from a scan.
+
+They follow one industrial project for three years. Many compilations were not needed. Comparing what the compiler puts out saves about 25 %, looking at which declarations are used
+50 %, and the finest method up to 80 %. Less than 20 % of the declarations that a unit reads are used.
+
+**For Twinkle:** the same waste exists, a new public function has half of all modules checked again. But all of checking takes a second, and a finer method hardly
+helped in our own measurement.
+
+### Hierarchical modularity and intermodule optimization
+
+Matthias Blume, dissertation, 1997, [PDF](https://grosskurth.ca/bib/1997/blume.pdf). Read: the parts on stopping early and on moving small functions across modules. It covers the
+papers [Hierarchical modularity](https://doi.org/10.1145/325478.325518) and [Lambda-splitting](https://doi.org/10.1145/258948.258960), which we did not read.
+
+- The compiler for Standard ML compares a small hash of the description. If it is the same, importers are left alone.
+- Each module is split into a part that is compiled and a small one that importers copy. The decision is made without seeing the importers, so it follows simple rules of size.
+- A warning: if a body moves to another module, its calls to neighbours now cross a boundary and can cost more than before.
+
+**For Twinkle:** the second point is the price of deciding per module. We decide with the whole program in view.
+
+### The guide to the Rust compiler
+
+[Incremental compilation](https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation-in-detail.html) and
+[copies of generic functions](https://rustc-dev-guide.rust-lang.org/backend/monomorph.html). Read: both pages.
+
+- A result is reused if all direct inputs are unchanged. An input that has to be made again and comes out the same counts as unchanged.
+- **Numbers given out in order are useless in the next run**, so everything on disk uses the path of a definition. We have the same problem.
+- Hashing is the main reason why such a build can be slower than a plain one. Not everything is worth storing.
+- For each module of the source there are two units of code, one for ordinary functions and one for copies, as these change more often.
+- A crate can use copies of a crate below it, but not of one beside it ([change](https://github.com/rust-lang/rust/pull/48611), description only).
+
+### Manifest types, modules, and separate compilation
+
+Xavier Leroy, 1994, [PDF](https://xavierleroy.org/publi/manifest-types-popl.pdf). Read: the introduction only.
+
+A description has to say which types are hidden and which are known. He warns of leaving checks to the linker, as errors then come too late. **For Twinkle:** both are the case, with `pub opaque type` and
+checking in the order of imports.
+
+### Whole-program compilation in MLton
+
+Stephen Weeks, 2006. Read: his slides, not the [paper](https://doi.org/10.1145/1159876.1159877).
+
+The whole program is seen at once, generic functions are copied, and there is no reuse. It compiles 100,000 lines in minutes with 1 GB of memory, on machines of that time. **For Twinkle:** the
+copies are not what makes it slow. We make the same choice and take seconds.
+
+## Not read
+
+- [Smartest recompilation](https://doi.org/10.1145/158511.158702), 1993. The abstract: a module is compiled again only if its own source changes. Leroy criticizes that errors between modules then show only
+  when linking.
 - [Interprocedural optimization: eliminating unnecessary recompilation](https://doi.org/10.1145/12276.13317), 1986.
-- [Whole-program compilation in MLton](https://doi.org/10.1145/1159876.1159877), 2006: the opposite way.
-- [Manifest types, modules, and separate compilation](https://xavierleroy.org/publi/manifest-types-popl.pdf), 1994.
-- The guide to the Rust compiler on [incremental compilation](https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation.html) and
-  [copies of generic functions](https://rustc-dev-guide.rust-lang.org/backend/monomorph.html).
+- [Generics for the .NET Common Language Runtime](https://doi.org/10.1145/378795.378797), 2001.
+- [A sound and optimal incremental build system](https://doi.org/10.1145/2814270.2814316), 2015. Read: the abstract. It finds dependencies while it runs, and allows cycles, which it
+  repeats until nothing changes.
