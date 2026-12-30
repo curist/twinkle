@@ -71,6 +71,7 @@ type ShapeCtx = .{
   env: ResolvedEnv,
   // The vector and dict types that some update may own.
   updated: Dict<String, Bool>,
+  // The shapes that were asked for so far. Tasks share them, since a shape depends on the type alone.
   cache: Cell<Dict<String, Shape>>,
 }
 
@@ -91,9 +92,10 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
         .Some(s) => return s,
         .None => {},
       }
-      ctx.cache.update(fn(c) { c.set(key, .Plain) })
       shape := case ctx.env.lookup_type_def(tid) {
-        .Some(.Record(_, params, fields)) => {
+        .Some(.Record(_, params, fields)) => if contains_itself(ctx.env, ty) {
+          .Plain
+        } else {
           tracked: Vector<TrackedField> = []
           nodes: Vector<TrackedField> = []
           for f, i in fields {
@@ -126,6 +128,47 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
     },
     _ => .Plain,
   }
+}
+
+// Whether a record is in a field of itself, maybe with other records around it. Nobody can make such a record, and
+// following its fields would not end.
+fn contains_itself(env: ResolvedEnv, record: MonoType) Bool {
+  key := record.type_key()
+  seen: Dict<String, Bool> = Dict.new()
+  queue := [record]
+  next := 0
+  for next < queue.len() {
+    for ty in types_inside(env, queue[next]) {
+      inside := ty.type_key()
+      if inside == key {
+        return true
+      }
+      if !seen.has(inside) {
+        seen[inside] = true
+        queue = .append(ty)
+      }
+    }
+    next = .inc()
+  }
+  false
+}
+
+// The named types that a value of `ty` has directly in it.
+fn types_inside(env: ResolvedEnv, ty: MonoType) Vector<MonoType> {
+  all := case ty {
+    .Named(tid, args) => case env.lookup_type_def(tid) {
+      .Some(.Record(_, params, fields)) => fields.map(fn(f) { subst_type_params(f.ty, params, args) }),
+      .Some(.Alias(_, params, target)) => [subst_type_params(target, params, args)],
+      _ => [],
+    },
+    _ => [],
+  }
+  all.filter(fn(t) {
+    case t {
+      .Named(_, _) => true,
+      _ => false,
+    }
+  })
 }
 
 // The field once for each of its nodes, with only what that node stands for.

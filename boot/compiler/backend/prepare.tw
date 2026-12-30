@@ -89,7 +89,7 @@ pub fn prepare_backend(
   .{ anf: anf2, closure_captures, funcs: mutvec_repr.assign_mutvec_reprs(funcs2, env, builtins) }
 }
 
-fn empty_registry() WasmTypeRegistry {
+pub fn empty_registry() WasmTypeRegistry {
   .{
     type_defs: [],
     layout_cache: Dict.new(),

@@ -8,6 +8,19 @@ use @std.testing.assert
 use @std.testing as runner
 
 use compiler.anf.{AnfModule}
+use compiler.backend.closure_convert.{convert_closures}
+use compiler.backend.context.{backend_context}
+use compiler.backend.mutvec_repr.{assign_mutvec_reprs}
+use compiler.backend.prepare.{empty_registry, prepare_backend}
+use compiler.backend.repr_assign.{assign_repr_for_module}
+use compiler.backend.runtime_ownership.{insert_ownership}
+use compiler.backend.slot_assign.{assign_slots_for_module}
+use compiler.backend.typed_vector_ops.{use_typed_ops}
+use compiler.backend.verify.{verify_prepared_module}
+use compiler.codegen.builder_region
+use compiler.codegen.insert_boundaries.{insert_boundaries}
+use compiler.codegen.mutvec_region
+use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.lower_anf.{lower_module}
 use compiler.nesting
 use compiler.opt.dce_funcs.{sweep_dead_functions}
@@ -20,6 +33,7 @@ use compiler.opt.record_results.{return_fields}
 use compiler.opt.record_shapes.{Results}
 use compiler.opt.records_in_variables.{records_in_variables}
 use compiler.pipeline
+use tests.helpers.codegen_harness
 use tests.helpers.in_parts.{backwards, in_parts, runs_of}
 use tests.helpers.programs
 
@@ -87,6 +101,22 @@ fn test_c() Result<Void, String> {
   try same_in_parts(fn() { c(src) })
   with_tasks := try with_tasks()
   same_in_parts(fn() { c(with_tasks) })
+}
+
+// ── What must not depend on an earlier function ────────────────────────
+
+// Records that contain each other, so that what one holds leads to the other and back. Nobody can make one.
+fn test_records_that_contain_each_other() Result<Void, String> {
+  types := "type A = .{ b: B, v: Vector<Int> }\ntype B = .{ a: A, w: Vector<Int> }\n"
+  one := "fn one(a: A) A {\n  a.v = .append(1)\n  a.b.w = .append(2)\n  a\n}\n"
+  other := "fn other(b: B) B {\n  b.w = .append(1)\n  b.a.v = .append(2)\n  b\n}\n"
+  uses := "println([one].len() + [other].len())\n"
+  for name in ["one", "other"] {
+    first := try codegen_harness.user_func_wat("${types}${one}${other}${uses}", name)
+    second := try codegen_harness.user_func_wat("${types}${other}${one}${uses}", name)
+    try same(second, first)
+  }
+  .Ok
 }
 
 // ── What is divided ────────────────────────────────────────────────────
@@ -161,6 +191,85 @@ fn test_optimizing() Result<Void, String> {
   ])
 }
 
+fn test_preparing() Result<Void, String> {
+  a := try programs.compile_source(try program())
+  converted := convert_closures(a.opt, a.env)
+  prepared := prepare_backend(converted.anf, a.env, a.builtins, converted.captures)
+  steps_in_one_part([
+    .{
+      name: "regions of vectors",
+      run: fn() {
+        _ := mutvec_region.rewrite_module(a.opt, a.builtins)
+      },
+    },
+    .{
+      name: "regions of builders",
+      run: fn() {
+        _ := builder_region.rewrite_module(a.opt, a.builtins)
+      },
+    },
+    .{
+      name: "closures",
+      run: fn() {
+        _ := convert_closures(a.opt, a.env)
+      },
+    },
+    .{
+      name: "typed operations",
+      run: fn() {
+        _ := use_typed_ops(converted.anf, a.env, converted.captures, a.builtins)
+      },
+    },
+    .{
+      name: "boundaries",
+      run: fn() {
+        _ := insert_boundaries(converted.anf, empty_registry(), a.builtins, a.env)
+      },
+    },
+    .{
+      name: "slots",
+      run: fn() {
+        _ := assign_slots_for_module(
+          prepared.anf.functions,
+          converted.captures,
+          a.env,
+          prepared.anf.global_monos,
+        )
+      },
+    },
+    .{
+      name: "representations",
+      run: fn() {
+        _ := assign_repr_for_module(prepared.funcs, a.env, a.builtins)
+      },
+    },
+    .{
+      name: "flat vectors",
+      run: fn() {
+        _ := assign_mutvec_reprs(prepared.funcs, a.env, a.builtins)
+      },
+    },
+    .{
+      name: "ownership",
+      run: fn() {
+        _ := insert_ownership(prepared, a.env, a.builtins)
+      },
+    },
+    .{
+      name: "verifier",
+      run: fn() {
+        _ := verify_prepared_module(prepared, backend_context(a.env), a.builtins)
+      },
+    },
+    .{
+      name: "plan of types",
+      run: fn() {
+        _ := plan_wasm_types(prepared, backend_context(a.env), a.builtins)
+      },
+    },
+  ])
+}
+
 fn unchanged(module: AnfModule) Added {
   .{ module, versions: Dict.new(), others: Dict.new(), tried: 0, walks: 0 }
 }
@@ -172,5 +281,7 @@ pub fn suite() runner.Suite {
     .suite("output in parts")
     .test("Wasm", test_wasm)
     .test("C", test_c)
+    .test("records that contain each other", test_records_that_contain_each_other)
     .test("optimizing is divided", test_optimizing)
+    .test("preparing is divided", test_preparing)
 }
