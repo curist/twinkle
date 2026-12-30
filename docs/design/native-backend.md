@@ -298,7 +298,8 @@ The collector must know which locals hold references. C does not tell.
 | Stack maps | No cost while running | Not possible from C | Would come with a machine code backend |
 
 Recommended is conservative for stacks and registers, exact for the heap. This is easier than it sounds
-because collection can only start inside an allocation: there are no other threads to stop.
+because collection can only start inside an allocation. Other threads stand still then, at an allocation too, or at a [check](parallel-tasks.md#checks), where the same holds, or are outside of Twinkle
+code (`tools/native/twinkle_threads.h`).
 
 **Generated code and collector need a contract**, and it matters more than which collector it is. A collection can start in a function that
 allocates, and in any function that may lead to one, which includes C functions that call back. At each such call:
@@ -315,7 +316,7 @@ We write the code that has to follow this, but clang may rearrange it. What foll
   address just behind the end can occur as well.
 - Where clang could go further than that, an empty `asm` statement that uses the reference keeps it alive. Whether it is needed, and where,
   shows in tests that collect at every allocation.
-- Registers have to be saved to the stack before scanning.
+- Registers have to be saved before scanning, those of each thread that stands still too.
 - The stack of every waiting task has to be scanned too, and all that the scheduler holds: functions that have not started, results, and values in channels or with waiting senders.
 - References must not hide in memory of C, see [Calling C](#calling-c).
 
@@ -1200,7 +1201,8 @@ Two backends for the same module are the best test we can have: **every program 
 5. Clang's checks for undefined behavior and wrong addresses. The second needs help with a conservative collector.
 6. At `-O0` and `-O2`. A difference between them points to undefined behavior in our C.
 7. The collector alone, on Wasm: random heaps against a model that finds what is alive in the simplest way.
-8. The same program written as a loop, with recursion, with a helper, with a record field and with a closure. The times should be close to each other, on both
+8. The collector with several threads (`tools/native/shared_heap_check.py`), from C, with the thread sanitizer. A thread that waits for something that cannot come is found by looking who waits for what, never by a limit of time.
+9. The same program written as a loop, with recursion, with a helper, with a record field and with a closure. The times should be close to each other, on both
    targets, because speed must not depend on style. This is a measurement and not a test that can fail by chance.
 
 **The outcome must not depend on luck or on what else the machine is doing.** Limits count processor time, `make native-test` runs the same random

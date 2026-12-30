@@ -24,11 +24,17 @@ Steps 4 and 7 of [several cores](parallel-tasks.md) meet here.
 | `tw_stop_others`, `tw_go_on` | After the first, every other thread stands at a check, at an allocation or is outside |
 | `tw_outside_begin`, `tw_outside_end` | Around a call that may wait. The second one waits while a collection runs |
 
+The calls are in `twinkle_threads.h`, and `tw_take_along` there is for a thread that goes on with another stack.
+
+- `tw_stop_others` says false if another thread stopped all in the meantime. That one is done by then, and there may be room again.
 - **While outside,** a thread touches no object. What the call reads or writes was copied, or is memory that is not on the heap.
 - **The collector** asks for all stacks through one function. It does not know what a task is.
 - **The scheduler** does not know how marking works. The free ranges for new objects belong to the thread, and it carries them from the stack that stops to the one that goes on.
 - **`errno` is read before `tw_outside_end`,** which may make system calls of its own.
-- **Simple version:** one thread, all six do nothing.
+- **Who waits for another thread is outside,** or cannot be asked to stand still. For a lock that is too much work. So nobody who has a lock makes an object, passes a check, or waits for something else.
+- `tw_outside_begin` and `tw_outside_end` are called by the same function, since the registers and the stack are noted there. The frames of the calls in between are not searched.
+- **Tests** are built with `-DTW_CHECK_STOPS`. Then the program ends with a message when a thread waits for something that cannot come any more, or runs when it should stand still.
+- **Built** for the wait in `twinkle_wait.c`, and for several threads in `system/shared_heap.c`. Calls of C libraries do not use them yet.
 
 Steps 6 and 7 meet here, and later blocking calls of C libraries.
 
@@ -64,7 +70,7 @@ The syntax is in [Calling C](../design/calling-c.md). The calls are in `codegen/
 | Traces | `boot/lib/debug`, its own file in `tools/native`, `positions.c` in the C of a program | `twinkle.c`, `c/module.tw` |
 | Checks (step 4) | `codegen/c/checks.tw`, `counted_loops.tw` and `call_graph.tw`, `twinkle_turns.c` | `c/module.tw`, `c/versions.tw`, `twinkle.h` for the check itself, `twinkle_loop.c` where turns begin and end |
 | Cells and shared things (step 5) | `boot/commands/lsp.tw`, `codegen/c/shared_fields.tw`, the parts of the runtime for cells and buffers | `c/instructions.tw` |
-| Collector (step 6) | `boot/collector`, `twinkle_heap.c` | `twinkle.h` |
+| Collector (step 6) | `boot/collector`, `twinkle_heap.c`, `twinkle_threads.c` | `twinkle.h` |
 | Scheduler (step 7) | `twinkle_scheduler.h` with `twinkle_stacks.c`, `twinkle_tasks.c` and `twinkle_loop.c`, and `twinkle_wait.c` where tasks wait for the system | `twinkle.h` |
 | Connections | `twinkle_net.c`, `twinkle_host_net.h` | `twinkle_host.h`, `codegen/c/host.tw`, `build.sh` |
 | C libraries | parser, checker, its own files in `codegen/c` and `tools/native` | `c/module.tw` |

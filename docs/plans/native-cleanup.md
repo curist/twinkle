@@ -30,8 +30,7 @@ C cannot do that. So it gets what it shares with the compiler from one list, and
 | [ ] | What threads share is a list of names (`shared_fields.tw`, `versions.tw`) | A new field or global that changes is a race, and no test fails | Say it where the field or global is defined. A test fails for each one without an answer | 5 |
 | [x] | Scheduler, collector and running thread are not separate in C | Nothing says which lock a variable belongs to, or whose stacks a collection has to search | `twinkle_tasks.c` is split. `tw_tasks` in `twinkle_scheduler.h` is what the scheduler's lock will protect, `tw_thread` in `twinkle_threads.h` what a thread owns | 6, 7 |
 
-To check with it: `on_fault` reads the state of a stack through any stack pointer. On the stack of a thread that is not
-ours that memory may not exist.
+Done with it: the handler of faults only reads the state of a stack if it runs for one of our threads. It knows them by the stack that each gives to the handler.
 
 ## Any time
 

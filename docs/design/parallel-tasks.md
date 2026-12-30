@@ -174,15 +174,19 @@ them out of loops. What must hold everywhere: each value that a field ever has i
 **Making objects.** A thread takes a whole block of 32 KB under a lock, and then its holes and its free room without one. Blocks have to be the unit, since the table
 `ranges` has a word for 64 lines that neighbouring holes share. A block has whole words of its own.
 
-| In `boot/collector` | Assumes one thread? |
+**Built.** What a thread has is a `Thread` in `heap.tw`: its two ranges, where the search for holes goes on in its block, and what it took there.
+
+| In `boot/collector` | Who may call it |
 | --- | --- |
-| `heap.tw`: `next`, `limit`, medium range, cursors | Yes. Ranges move to the state of the thread, cursors stay behind the lock |
-| `allocate.tw`: `close_ranges` | Yes, closes one pair of ranges. Has to go through all threads |
-| `allocate.tw`: `next_hole` | Yes, the next hole of the heap. Becomes: the next in my block, else the next block |
-| `heap.taken`, `allowance` | Yes. Added up under the lock when a block is taken |
-| `memory.tw`: new blocks, giving memory back | Under the lock, or while all stand still |
-| `lines.take_range` | Safe within an own block |
-| `mark`, `find`, `sweep`, `bits`, `check` | Run while all stand still. Unchanged with one marker |
+| `allocate.from_own`: the rest of a range, the next hole of the own block | Each thread for itself, without a lock. It reads and writes only words of that block |
+| `allocate.allocate`: another block, long holes, large objects, new memory and giving it back | With the lock |
+| `allocate.close_ranges` | Once for each thread, while all stand still, or for a thread that ends |
+| `mark`, `find`, `sweep`, `bits`, `check` | While all stand still. Unchanged |
+
+- **Medium objects that need a hole** all come from one place behind the lock, as there is rarely one that is long enough. Only their empty blocks belong to a thread.
+- **What was taken** is added up when a thread wants another block, so each can be up to a block over the allowance. The first hole of a block is added at once. So the sum is 0 only if nobody has
+  taken anything since the last collection. That is how the collector knows that another one would not help, and it must not say "out of memory" while a thread has something that was not added.
+- **The thread that collects gets its room before the others go on.** Otherwise they could take all of it, again and again.
 
 **Stopping: check or signal.**
 
@@ -205,7 +209,14 @@ OCaml 5 has checks in loops and functions. Where they go:
 - Functions that can call themselves, in a circle or directly, tail calls included: a check at the start. Others need none.
 - Long work in the runtime (copying an array) is not interrupted.
 
-The word lies in the state of the thread, so one load and one jump that is never taken.
+The word lies in the state of the thread, so one load and one jump that is never taken. It has a bit for the end of a turn and one for a stop, and nobody clears what somebody else has asked for.
+
+**How a stop works** (`twinkle_threads.c`). One lock, the one for blocks, is for all of it, so nothing is decided from two words that change at different times:
+
+- Each thread runs, stands or is outside. Who wants to collect asks the stacks that all others use, and waits until none of them runs. Nobody counts them: it is looked up each time.
+- Whoever stands or goes outside writes its registers and where its stack ends into its `tw_thread`. The one that collects does the same. So the collector treats all alike.
+- A thread that goes on with another stack takes the question along: it first says which stack it uses, and then looks whether somebody stops all.
+- The loop has no check, but it either gives a turn, makes an object, or waits for the system.
 
 **A thread that waits in a system call** says before that it is *outside*, with its stack pointer and registers saved. The collector searches its stack and does not wait for it. When it comes
 back during a collection it waits until that is over. This has to be decided under one lock, or each could miss the other. It must not touch any object while outside: bytes for `write` are
@@ -255,7 +266,7 @@ never ends by time then. So tests that compare the order with Wasm stay as they 
 
 ### Checks
 
-**Built.** A check looks at one word of the state of the thread, `asked`, and calls `tw_stop_here` if it is not 0. So far only the end of a turn sets it. A stop for the collector will use the same word.
+**Built.** A check looks at one word of the state of the thread, `asked`, and calls `tw_stop_here` if it is not 0. The end of a turn and a stop for the collector each have a bit in it.
 
 | Where | Check |
 | --- | --- |
@@ -374,7 +385,7 @@ bind a task to it. Do not decide this now, but leave the loop on the main thread
 | What | How |
 | --- | --- |
 | Frozen values | The walk of the experiment as `TW_TASK_CHECK=1`: nothing that a task gets has an owner |
-| Races | Thread sanitizer with the system's clang, not `zig cc`, which ignores it silently. It has to be told about switches (`__tsan_switch_to_fiber`). The collector stops all threads, which it does not know either, so that part gets annotations |
+| Races | Thread sanitizer with the system's clang, not `zig cc`, which ignores it silently. It has to be told about switches (`__tsan_switch_to_fiber`). The stops of the collector need no annotations, as it understands the lock |
 | Order | A build for one thread against Wasm, as today. `TW_TASK_SEED` for many seeds, same result expected |
 | Random programs | Those of `tools/program_fuzz/tasks.py` with real values, and written so that the result does not depend on the order: sums, sorted lines |
 | Collections | `TW_GC_EVERY` with several threads, so that all are stopped all the time |
