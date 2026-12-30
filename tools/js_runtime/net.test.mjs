@@ -8,6 +8,7 @@ import { connect } from "node:net";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { openNet } from "./node_net.mjs";
 import { compile, loadLib } from "./index.mjs";
 import { createMemoryHost, runWasmBytesAsync } from "./runtime.mjs";
 
@@ -42,6 +43,21 @@ console.log("code", code);
   });
   assert.equal(error, null);
   assert.equal(stdout, "done\ncode 0\n");
+});
+
+test("what came while this process was busy is no timeout", async () => {
+  // Node sends at once what it can, so the byte is there before the time is over. Only nobody has looked.
+  const net = openNet();
+  const listener = await net.listen("127.0.0.1", 0);
+  const a = await net.connect("127.0.0.1", net.port(listener), 600_000);
+  const b = await net.accept(listener);
+  const read = net.read(a, 1, 50);
+  const written = net.write(b, new Uint8Array([7]), 600_000);
+  const start = performance.now();
+  while (performance.now() < start + 60);
+  assert.deepEqual([...await read], [7]);
+  assert.equal(await written, "");
+  net.end();
 });
 
 test("a library serves connections", async () => {

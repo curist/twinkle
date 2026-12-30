@@ -62,7 +62,6 @@ MISTAKES = [
 ]
 # The same for Wasm: name, pattern and replacement in node_net.mjs.
 MISTAKES_IN_JS = [
-    ('a time that is over counts more than what came', r'call\.timer = setImmediate\(\(\) => late\(call\)\);', 'late(call);'),
     ('the last reader is first', r'this\.waiting\.push\(call\);', 'this.waiting.unshift(call);'),
     ('closing gives a writer the error of Node', r'\n    this\.writers\.settleAll\("closed"\);', ''),
     ('stopping wakes nobody', r'\n    this\.acceptors\.settleAll\(undefined\);', ''),

@@ -317,21 +317,14 @@ pub fn suite() runner.Suite {
           for true {
             start := time.now()
             reader := Task.spawn(fn() { outcome(a.read(1, 50)) })
-            writer := Task.spawn(fn() {
-              outcome(b.write([1], far))
-            })
+            Task.yield()
+            b.write([1], far).unwrap()
+            in_time := time.now() < start + 50.0
 
-            // Has its turn when the byte is on its way and nobody has looked for it. Nobody gets one until the time of the
-            // reader is over.
-            busy := Task.spawn(fn() {
-              in_time := time.now() < start + 50.0
-              for time.now() < start + 60.0 {}
-              in_time
-            })
+            // Nobody else gets a turn until the time of the reader is over.
+            for time.now() < start + 60.0 {}
 
             // On a very busy machine the time can be over before the write.
-            in_time := busy.await()
-            try assert.equal(writer.await(), "ok")
             if in_time {
               return assert.equal(reader.await(), "ok")
             }
