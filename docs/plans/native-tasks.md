@@ -23,9 +23,11 @@ They come from `createTaskScheduler` in `tools/js_runtime/runtime.mjs`. A progra
 
 ## How
 
-**Stacks.** Each task has its own, reserved with a page below it that cannot be touched. Stacks of tasks that ended are used again.
-Many tasks must be possible, so the size reserved is less than for the top level. How much is to be measured: the deepest recursion that works in a task on
-V8 has to work here.
+**One way for all.** No second mechanism for some systems, sizes or kinds of tasks. What differs between systems is only how the same thing is asked for.
+
+**Stacks.** Each task has its own. All are of one size, on every system, with a page below that cannot be touched. The system gives memory when a page
+is first used. Stacks of tasks that ended are used again. If the system refuses another stack, that is an error with a clear message, like running out of memory,
+and there is no other way to get one. The size is to be measured: the deepest recursion that works in a task on V8 has to work here.
 
 **Switching** saves the registers that a call preserves and changes the stack pointer: a few lines of assembly each for arm64 and x86-64.
 `ucontext` is not used, as it is missing in musl and makes a system call for each switch.
@@ -55,8 +57,12 @@ could move to Twinkle later, like the collector.
 | No stack: turn functions into state machines | C++, Rust | No. It would have to be done to each function that may wait, also through function values |
 
 - **A stack takes at least one page** as soon as it is used: 4 KB on most Linux systems, 16 KB on macOS with arm64. That, and not switching, limits how many tasks fit in memory.
-- **Reserving can be refused on Linux** where overcommit is off. libmprompt then gives memory page by page in a signal handler.
-- **Stacks that are free are kept for the next task**, sorted by size, as OCaml does in `runtime/fiber.c`.
+- **Reserving can be refused on Linux** where overcommit is off, and the number of mappings has a limit there, so that the number of waiting tasks has one too. libmprompt has
+  a second way for the first case: a signal handler gives memory page by page. We do without. A system call that writes to a page not given yet fails
+  instead of calling the handler, so it would be a second set of errors that hardly anybody runs into, or tests.
+- **Stacks that are free are kept for the next task**, as OCaml does in `runtime/fiber.c`. With one size there is no sorting.
+- **A system thread for each task**, of which only one may run, would need no assembly and would work with every processor. But each switch goes through the system, and
+  the number of threads is limited to a few thousand.
 - Fibers have a bad name in C++, see "Fibers under the magnifying glass". Its reasons are blocking calls, thread-local data, moving between threads, and collectors that do not know the stacks.
   We have one thread and our own collector, so the first is left: **a C function that blocks stops all tasks**. That matters for C libraries.
 
