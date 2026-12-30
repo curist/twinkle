@@ -21,6 +21,8 @@ nested closure captures::generic containers in closures
 nested closure captures::generic closures as callbacks
 nested closure captures::closures in recursive generic functions
 control flow::nothing after a break or return runs
+a cell in its own update::a change of the cell is an error
+a cell in its own update::everything else is allowed
 check_command::a warning of the parser
 check_command::a warning of the parser in an imported module
 dict_secrets::dicts behave the same with all secrets

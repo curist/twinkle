@@ -6,7 +6,6 @@
 //   some 2
 //   [1, 2, 9]
 //   [1, 2]
-//   7 7
 
 fn add4(n: Int) Int {
   n + 4
@@ -41,10 +40,3 @@ copy := items.update(fn(xs) { xs.append(2) })
 copy = .append(9)
 println("${copy}")
 println("${items.get()}")
-
-// The function changes the cell itself. That change is lost here, and is an error in a program with tasks.
-last := counter.update(fn(n) {
-  counter.set(50)
-  n + 1
-})
-println("${last} ${counter.get()}")

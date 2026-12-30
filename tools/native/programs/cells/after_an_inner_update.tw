@@ -1,0 +1,10 @@
+// An inner update of another cell that is over leaves the outer one in the list.
+a := Cell.new("a")
+b := Cell.new("b")
+a.update(fn(s) {
+  b.update(fn(t) { t.concat(s) })
+  println(b.get())
+  a.set("lost")
+  s
+})
+println("not reached")

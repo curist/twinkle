@@ -1,0 +1,64 @@
+// `Cell.update` in a program without tasks, for each kind of content, and updates in updates.
+type Shape = { Nothing, Circle(Float), Box(Int, Int) }
+
+fn grown<T>(first: T, step: fn(T) T) T {
+  c := Cell.new(first)
+  c.update(step)
+  c.update(step)
+  c.get()
+}
+
+println(grown(1, fn(n) { n * 3 }))
+println(grown(0.5, fn(x) { x + 0.25 }))
+println(grown(true, fn(b) { !b }))
+println(grown(Byte.from_int(7).unwrap(), fn(b) { Byte.from_int(b.to_int() + 1).unwrap() }))
+println(grown("a", fn(s) { s.concat("b") }))
+println(grown([1], fn(xs) { xs.append(xs.len()) }))
+println(
+  grown(
+    Dict.new().set("a", 1),
+    fn(d) {
+      d.set("a${d.len()}", 2)
+    },
+  ).keys(),
+)
+nothing: Int? = .None
+println(
+  grown(
+    nothing,
+    fn(o) {
+      .Some(o.unwrap_or(0) + 1)
+    },
+  ),
+)
+shape := grown(
+  Shape.Circle(1.5),
+  fn(s) {
+    case s {
+      .Circle(r) => .Box(r.to_int(), 2),
+      .Box(a, b) => .Box(b, a),
+      .Nothing => .Nothing,
+    }
+  },
+)
+println(shape == .Box(2, 1))
+
+// Another cell can be changed in the function, and the outer ones are in the list again after an inner update.
+a := Cell.new(1)
+b := Cell.new(2)
+c := Cell.new(3)
+sum := a.update(fn(x) {
+  inner := b.update(fn(y) {
+    c.set(10)
+    y + c.update(fn(z) { z + a.get() })
+  })
+  c.set(c.get() + 1)
+  b.set(inner + 1)
+  x + b.get()
+})
+println("${sum} ${a.get()} ${b.get()} ${c.get()}")
+for i in 0..100 {
+  a.set(i)
+  a.update(fn(n) { n + b.update(fn(m) { m + 1 }) })
+}
+println("${a.get()} ${b.get()}")
