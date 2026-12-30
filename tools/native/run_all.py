@@ -43,6 +43,7 @@ TOGETHER = {
     'text': ([f'{HERE}/text_check.py'], {}),
     'files': ([f'{HERE}/files_check.py'], {}),
     'system': ([f'{HERE}/system_check.py'], {}),
+    'net': ([f'{HERE}/net_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
 }
 # On their own: they need much memory, and the first one prints times that should mean something.

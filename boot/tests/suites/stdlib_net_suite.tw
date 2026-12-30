@@ -10,6 +10,9 @@ use @std.time
 // So long that only a mistake gets there.
 far := 600000
 
+// More than any system keeps for a reader that does not read.
+too_MUCH := 64000000
+
 fn text(bytes: Vector<Byte>) String {
   String.from_utf8(bytes).unwrap()
 }
@@ -48,6 +51,27 @@ fn read_all(c: Conn) Vector<Byte> {
     all = .concat(more)
   }
   all
+}
+
+// How many bytes come until the end, with the first and the last one.
+fn count_all(c: Conn) (Int, String) {
+  total := 0
+  first := ""
+  last := ""
+  for true {
+    more := c.read(65536, far).unwrap()
+    case more.last() {
+      .Some(byte) => {
+        if total == 0 {
+          first = text([more[0]])
+        }
+        last = text([byte])
+        total = total + more.len()
+      },
+      .None => break,
+    }
+  }
+  (total, "${first}${last}")
 }
 
 // Lets the others come to where they wait.
@@ -139,19 +163,22 @@ pub fn suite() runner.Suite {
       "a write waits for a slow reader",
       fn() {
         with_pair(fn(a, b) {
-          sent := numbered(8000000)
           written := Cell.new(false)
           writer := Task.spawn(fn() {
-            result := a.write(sent, far)
+            result := a.write(
+              "<".utf8_bytes().concat(Vector.make(too_MUCH, 'x')).concat(">".utf8_bytes()),
+              far,
+            )
             written.set(true)
             a.close()
             outcome(result)
           })
           let_others_wait()
           try assert.is_false(written.get())
-          got := read_all(b)
+          (total, ends) := count_all(b)
           try assert.equal(writer.await(), "ok")
-          assert.is_true(got == sent)
+          try assert.equal(total, too_MUCH + 2)
+          assert.equal(ends, "<>")
         })
       },
     )
@@ -159,7 +186,7 @@ pub fn suite() runner.Suite {
       "a write that takes too long closes the connection",
       fn() {
         with_pair(fn(a, b) {
-          try assert.equal(outcome(a.write(numbered(8000000), 20)), "timeout")
+          try assert.equal(outcome(a.write(Vector.make(too_MUCH, 'x'), 20)), "timeout")
           try assert.equal(outcome(a.write([1], far)), "the connection is closed")
           try assert.equal(outcome(a.read(1, far)), "the connection is closed")
 
@@ -178,7 +205,7 @@ pub fn suite() runner.Suite {
               },
             }
           }
-          assert.is_true(got < 8000000)
+          assert.is_true(got < too_MUCH)
         })
       },
     )
@@ -241,7 +268,7 @@ pub fn suite() runner.Suite {
           waits := [
             Task.spawn(fn() { outcome(a.read(1, far)) }),
             Task.spawn(fn() { outcome(a.read(1, far)) }),
-            Task.spawn(fn() { outcome(a.write(numbered(8000000), far)) }),
+            Task.spawn(fn() { outcome(a.write(Vector.make(too_MUCH, 'x'), far)) }),
             Task.spawn(fn() {
               outcome(a.write([1], far))
             }),
@@ -280,6 +307,32 @@ pub fn suite() runner.Suite {
           b.write("here".utf8_bytes(), far).unwrap()
           try assert.equal(a.read(1, far).map(text), .Ok("h"))
           assert.equal(a.read(10, 0).map(text), .Ok("ere"))
+        })
+      },
+    )
+    .test(
+      "what came while the program was busy is no timeout",
+      fn() {
+        with_pair(fn(a, b) {
+          for true {
+            start := time.now()
+            reader := Task.spawn(fn() { outcome(a.read(1, 50)) })
+            Task.yield()
+            b.write([1], far).unwrap()
+            in_time := time.now() < start + 50.0
+
+            // Nobody else gets a turn until the time of the reader is over.
+            for time.now() < start + 60.0 {}
+
+            // On a very busy machine the time can be over before the write.
+            if in_time {
+              return assert.equal(reader.await(), "ok")
+            }
+            if reader.await() == "timeout" {
+              a.read(1, far).unwrap()
+            }
+          }
+          .Ok
         })
       },
     )

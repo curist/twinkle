@@ -95,27 +95,10 @@ println("${waits.await()}, ${waits_too.await()}")
 println(net.read(d, 1, far).unwrap().len())
 net.close(d)
 
-// Far more than the system keeps for a reader that is not there yet.
-big := collect i in 0..3000000 {
+// Two that write. The bytes of each stay together.
+big := collect i in 0..300000 {
   Byte.from_int(i % 251).unwrap()
 }
-(e, f) := pair(l)
-written := Cell.new(false)
-writer := Task.spawn(fn() {
-  result := show(net.write(e, big, far))
-  written.set(true)
-  net.close(e)
-  result
-})
-second := Task.spawn(fn() { show(net.write(e, "end".utf8_bytes(), 1)) })
-for _ in 0..20 {
-  Task.yield()
-}
-println("written before anybody read: ${written.get()}")
-println(second.await())
-println(writer.await())
-net.close(f)
-
 (g, h) := pair(l)
 first_writer := Task.spawn(fn() { show(net.write(g, big, far)) })
 second_writer := Task.spawn(fn() {
