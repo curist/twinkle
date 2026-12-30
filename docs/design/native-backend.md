@@ -1109,13 +1109,19 @@ included, on macOS and Linux. What does not work yet:
 - `run_wasm`, and `extern` blocks for JavaScript. Both stay with Wasm.
 - C libraries.
 - The message of a stack overflow is ours and not that of V8, which a program can see with `try_await`.
+- Results of tasks and open channels stay in memory until the end, on Wasm as well.
 
 After stage 2:
 
 1. **Linux early**, done. The native tests run there and in CI.
-2. Tasks and channels, done, see [Tasks](#tasks). Then traces.
-3. C libraries. They are something that Wasm cannot do.
-4. `twk` without Deno, then releases.
+2. Tasks and channels, done, see [Tasks](#tasks).
+3. **Results and channels that nobody can reach are freed.** Today the runtime keeps the result of every task until the program ends, so a server
+   that starts many small tasks grows, for example if each ends with `total.update(...)`. The collector already searches the heap: an entry whose
+   `Task` or `Channel` it does not find can go. A failure that nobody has asked for is still reported at the end. How tasks are stored
+   follows from the design for several cores, so that design comes first.
+4. Traces.
+5. C libraries. They are something that Wasm cannot do.
+6. `twk` without Deno, then releases.
 
 More speed waits in [a list](../plans/native-speed.md) until these are done.
 
