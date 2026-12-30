@@ -3,8 +3,8 @@ use @std.testing as runner
 
 use compiler.backend.repr_policy.{ElemRepr}
 use compiler.codegen.wasm_layout.{
-  WasmRecordLayout, WasmValType, layout_of, mono_to_key, nominal_struct_sym, pvec_wasm_type,
-  val_type_of, val_type_of_mono,
+  WasmRecordLayout, WasmValType, layout_of, mono_to_key, pvec_wasm_type, val_type_of,
+  val_type_of_mono,
 }
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
@@ -547,14 +547,9 @@ fn test_layout_sum_vector_string_payload_is_boxed() Result<Void, String> {
 }
 
 // ── Struct symbols ──────────────────────────────────────────────────
-// A type may be named like the symbol of another one, whatever its type id is.
+// A type may be named like the symbol of another one.
 fn test_symbols_of_lookalike_names() Result<Void, String> {
   inner: MonoType = .Named(TypeId.{ id: 26 }, [])
-  try assert.is_false(
-    nominal_struct_sym("Aa", .Named(TypeId.{ id: 25 }, [inner]))
-      == nominal_struct_sym("Aa_t25", inner),
-  )
-
   env := env_with_record("Option_opt", 26, [])
   option := val_type_of_mono(.Optional(inner), env)
   payload := val_type_of_mono(inner, env)

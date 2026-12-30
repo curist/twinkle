@@ -13,7 +13,6 @@ pub type StringPoolEntry = .{
   global_sym: String,
   getter_sym: String,
   data_segment_name: String,
-  byte_offset: Int,
   byte_len: Int,
 }
 
@@ -46,7 +45,6 @@ pub type WasmTypeRegistry = .{
   module_globals_order: Vector<Int>,
   string_pool: Dict<String, StringPoolEntry>,
   string_pool_order: Vector<String>,
-  string_pool_next_offset: Int,
   runtime_imports: Vector<ImportDef>,
   variant_singletons: Dict<String, VariantSingletonEntry>,
   dense_tables: Dict<String, DenseTableEntry>,

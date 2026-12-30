@@ -75,6 +75,7 @@ fn mk_module(funcs: Vector<AnfFunctionDef>) AnfModule {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
   }
   m
@@ -180,8 +181,7 @@ pub fn test_string_pool_entry() Result<Void, String> {
   e := StringPoolEntry.{
     global_sym: "$str_0",
     getter_sym: "$str_0_get",
-    data_segment_name: "$data_strings",
-    byte_offset: 0,
+    data_segment_name: "$str_0",
     byte_len: 5,
   }
   try assert.equal(e.global_sym, "$str_0")
@@ -196,6 +196,7 @@ pub fn test_plan_empty_module() Result<Void, String> {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
   }
   env := resolver.empty_env()
@@ -357,28 +358,18 @@ pub fn test_plan_string_offsets() Result<Void, String> {
   reg := plan(anf, resolver.empty_env(), empty_builtins())
   try assert.equal(reg.string_pool.len(), 3)
 
-  // Offsets should be cumulative: "ab"=0, "cde"=2, "f"=5
   case reg.string_pool["ab"] {
-    .Some(e) => {
-      try assert.equal(e.byte_offset, 0)
-      try assert.equal(e.byte_len, 2)
-    },
+    .Some(e) => try assert.equal(e.byte_len, 2),
     .None => return assert.fail("missing 'ab'"),
   }
 
   case reg.string_pool["cde"] {
-    .Some(e) => {
-      try assert.equal(e.byte_offset, 2)
-      try assert.equal(e.byte_len, 3)
-    },
+    .Some(e) => try assert.equal(e.byte_len, 3),
     .None => return assert.fail("missing 'cde'"),
   }
 
   case reg.string_pool["f"] {
-    .Some(e) => {
-      try assert.equal(e.byte_offset, 5)
-      try assert.equal(e.byte_len, 1)
-    },
+    .Some(e) => try assert.equal(e.byte_len, 1),
     .None => return assert.fail("missing 'f'"),
   }
 
@@ -460,10 +451,10 @@ pub fn test_plan_closure_registers_func_type() Result<Void, String> {
 
   for td in reg.type_defs {
     case td {
-      .FuncType(name, _, _) => if name.contains("$ft_") {
+      .FuncType(name, _, _) => if name.contains("$call:") {
         found_func_type = true
       },
-      .Struct(name, _, _, _) => if name.contains("$closure_") {
+      .Struct(name, _, _, _) => if name.contains("$closure:") {
         found_closure_struct = true
       },
       _ => {},
@@ -905,7 +896,6 @@ pub fn test_registry_empty() Result<Void, String> {
     module_globals_order: [],
     string_pool: Dict.new(),
     string_pool_order: [],
-    string_pool_next_offset: 0,
     runtime_imports: [],
     variant_singletons: Dict.new(),
     dense_tables: Dict.new(),
@@ -1009,11 +999,15 @@ pub fn test_plan_module_globals() Result<Void, String> {
   global_monos: Dict<Int, MonoType> = Dict.new()
   global_monos[0] = MonoType.Int
   global_monos[1] = MonoType.String
+  global_names: Dict<Int, String> = Dict.new()
+  global_names[0] = "main::count"
+  global_names[1] = "main::title"
   anf := AnfModule.{
     functions: [init_fn, user_fn],
     init_func_id: .Some(mk_func(1)),
     extern_imports: Dict.new(),
     global_monos,
+    global_names,
     lib_exports: [],
   }
   reg := plan(anf, resolver.empty_env(), empty_builtins())
@@ -1021,7 +1015,7 @@ pub fn test_plan_module_globals() Result<Void, String> {
   // local 0 should be a module global (referenced outside init, bound in init)
   try case reg.module_globals[0] {
     .Some(gentry) => {
-      try assert.str_contains(gentry.sym, "0")
+      try assert.equal(gentry.sym, "$main::count")
       result: Result<Void, String> = case gentry.mono {
         .Int => .Ok({}),
         _ => assert.fail("expected Int mono for global 0"),
@@ -1051,8 +1045,8 @@ pub fn test_plan_nested_record_dependencies_are_ordered() Result<Void, String> {
     mono,
   )
   reg := plan(mk_module([f]), env, empty_builtins())
-  inner_idx := try reg.type_index["$Inner$t10"].ok_or("missing Inner type index")
-  outer_idx := try reg.type_index["$Outer$t11"].ok_or("missing Outer type index")
+  inner_idx := try reg.type_index["$Inner"].ok_or("missing Inner type index")
+  outer_idx := try reg.type_index["$Outer"].ok_or("missing Outer type index")
   try assert.ok(inner_idx < outer_idx, "expected Inner to be registered before Outer")
   .Ok({})
 }
@@ -1071,7 +1065,7 @@ pub fn test_plan_recursive_record_terminates() Result<Void, String> {
   )
   reg := plan(mk_module([f]), env, empty_builtins())
 
-  case reg.type_index["$Node$t12"] {
+  case reg.type_index["$Node"] {
     .Some(_) => .Ok({}),
     .None => assert.fail("expected recursive Node type to be registered"),
   }

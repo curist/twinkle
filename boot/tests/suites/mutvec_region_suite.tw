@@ -148,7 +148,7 @@ fn is_named_wasm_type(info: SlotInfo, want: String) Bool {
 
 fn find_prepared_func(funcs: Vector<PreparedFunc>, name: String) PreparedFunc? {
   for pf in funcs {
-    if pf.name == name {
+    if pf.name == "${programs.module}::${name}" {
       return .Some(pf)
     }
   }

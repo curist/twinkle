@@ -129,24 +129,11 @@ fn is_non_local_atom(a: Atom) Bool {
 }
 
 // ── copy_propagate ──────────────────────────────────────────────────
-pub fn copy_propagate(expr: AnfExpr) PropResult {
-  copy_propagate_with_pinned(expr, Dict.new(), Dict.new())
-}
-
 // `written_globals` are the module globals assigned after their definition. Reading
 // one later could give a newer value than the copy holds.
-pub fn copy_propagate_with_pinned(
-  expr: AnfExpr,
-  pinned: Dict<Int, Bool>,
-  written_globals: Dict<Int, Bool>,
-) PropResult {
+pub fn copy_propagate(expr: AnfExpr, written_globals: Dict<Int, Bool>) PropResult {
   counts := count_uses_and_free_var_flags(expr)
   assigned := collect_assigned_locals(expr)
-
-  // Merge pinned into assigned so pinned locals are never propagated
-  for k in pinned.keys() {
-    assigned[k] = true
-  }
 
   copy_prop_inner(
     expr,

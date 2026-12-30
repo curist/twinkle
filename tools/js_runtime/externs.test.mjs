@@ -60,10 +60,10 @@ test("compiler emits the standard WebAssembly function name section", async () =
 
   assert.equal(sections.length, 1);
   const names = decodeFunctionNames(sections[0]);
-  assert.match(names.get(0), /\$extern_/, "imported function occupies index zero");
+  assert.match(names.get(0), /::extern:/, "imported function occupies index zero");
   assert.ok(
     [...names.entries()].some(
-      ([index, name]) => index > 0 && name.startsWith("user__") && !name.includes("$extern_"),
+      ([index, name]) => index > 0 && name.startsWith("user__") && !name.includes("::extern:"),
     ),
     "defined Twinkle functions follow imported functions in index space",
   );

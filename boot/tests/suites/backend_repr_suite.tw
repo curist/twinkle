@@ -58,7 +58,6 @@ fn empty_registry() WasmTypeRegistry {
     module_globals_order: [],
     string_pool: Dict.new(),
     string_pool_order: [],
-    string_pool_next_offset: 0,
     runtime_imports: [],
     variant_singletons: Dict.new(),
     dense_tables: Dict.new(),
@@ -284,6 +283,7 @@ fn mk_module(funcs: Vector<AnfFunctionDef>) AnfModule {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
   }
 }

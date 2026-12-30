@@ -10,7 +10,8 @@ use .builtins.{BuiltinRegistry}
 use .contracts.{BuiltinContract}
 use .core_fold.{fold_children}
 use .core_ir.{
-  CoreExpr, CoreExprKind, CoreModule, FieldInit, FuncId, FunctionDef, LocalId, MatchArm, Param,
+  CoreExpr, CoreExprKind, CoreModule, ExternImport, FieldInit, FuncId, FunctionDef, LocalId,
+  MatchArm, Param,
 }
 use .equality.{
   EqualityOps, compare_parts, has_primitive_eq, is_eq_signature, needs_generated_eq,
@@ -19,6 +20,7 @@ use .equality.{
 use .internal_error.{unexpected_program_message}
 use .mono_type.{MonoType, TypeId, stored_type, type_key}
 use .resolver.{FunctionSig, ResolvedEnv, lookup_registered_function}
+use .symbol_names.{applied}
 use .type_util.{builtin_container_elem, contains_var, match_type_against}
 
 // ── Type helpers ──────────────────────────────────────────────────
@@ -218,7 +220,7 @@ fn value_key(func_id: FuncId, ty: MonoType) String {
 // A closure needs a compiled function to call. Builtins and extern functions have none,
 // so as values they are represented by a function that calls them. It has the concrete
 // type of the use, and one is made for each type.
-fn bodiless_value_wrapper(value: BodilessValue, func_id: FuncId) FunctionDef {
+fn bodiless_value_wrapper(ctx: MonoCtx, value: BodilessValue, func_id: FuncId) FunctionDef {
   signature := case value.ty {
     .Function(param_tys, ret) => (param_tys, ret),
     _ => error(
@@ -238,7 +240,7 @@ fn bodiless_value_wrapper(value: BodilessValue, func_id: FuncId) FunctionDef {
   callee := CoreExpr.{ kind: .GlobalFunc(value.func_id), ty: value.ty, span: value.span }
   .{
     func_id,
-    name: "__function_value",
+    name: applied("${ctx.bodiless_name(value.func_id)}.value", [value.ty], ctx.env),
     is_init: false,
     type_params: [],
     params,
@@ -258,10 +260,19 @@ type MonoCtx = .{
   func_map: Dict<Int, FunctionDef>,
   env: ResolvedEnv,
   builtins: BuiltinRegistry,
+  extern_imports: Dict<Int, ExternImport>,
   method_table: Dict<String, FuncId>,
   // Nominal types that the runtime does not compare. See `types_with_generated_eq`.
   generated_eq: Dict<Int, Bool>,
   identity_types: Vector<TypeId>,
+}
+
+// The name of a function without a body.
+fn bodiless_name(ctx: MonoCtx, fid: FuncId) String {
+  case ctx.extern_imports[fid.id] {
+    .Some(ext) => ext.name,
+    .None => ctx.builtins.entry(fid).unwrap().name,
+  }
 }
 
 fn type_params_of(ctx: MonoCtx, fid: FuncId) Vector<String> {
@@ -885,14 +896,9 @@ fn collect_parts_eq(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) In
   }
 
   for part in parts {
-    suffix := if part.method == "eq" {
-      ""
-    } else {
-      "__${part.method.substring(3, part.method.len()).replace(" ", "_")}"
-    }
     queue.parts_eqs[parts_eq_key(ty, part.method)] = .{
       func_id: .{ id: -1 },
-      name: "eq__${type_key(ty)}${suffix}",
+      name: applied(part.method.replace(" ", "."), [ty], ctx.env),
       is_init: false,
       type_params: [],
       params: part.params,
@@ -1669,6 +1675,7 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry) CoreModule {
     func_map,
     env: module.type_env,
     builtins,
+    extern_imports: module.extern_imports,
     method_table: module.method_table,
     generated_eq: types_with_generated_eq(module.type_env, module.method_table),
     identity_types: builtin_refs.identity_type_ids(module.type_env),
@@ -1740,14 +1747,7 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry) CoreModule {
         next_func_id = .inc()
         spec_map[key] = new_fid
 
-        // Build specialized name
-        suffix_parts: Vector<String> = []
-
-        for ta in type_args {
-          suffix_parts = .append(type_key(ta))
-        }
-
-        spec_name := "${gf.name}__${suffix_parts.join("_")}"
+        spec_name := applied(gf.name, type_args, ctx.env)
 
         // Clone and substitute
         new_params: Vector<Param> = []
@@ -1798,7 +1798,7 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry) CoreModule {
     wrapper_id := FuncId.{ id: next_func_id }
     next_func_id = .inc()
     spec_map[key] = wrapper_id
-    rewritten = .append(value.bodiless_value_wrapper(wrapper_id))
+    rewritten = .append(ctx.bodiless_value_wrapper(value, wrapper_id))
   }
 
   for func in parts_eqs {

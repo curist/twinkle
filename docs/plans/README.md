@@ -41,7 +41,7 @@ throughput.
 |------|-------------|--------|---------|
 | Performance | Track compiled-program runtime performance, compiler performance, vector/order-by work, and dataframe benchmark context | In Progress | [performance/](performance/README.md) |
 | AWFY gaps | `towers` and `bounce`, the programs furthest behind Node: what was tried, what is not known, and how to start | Planned | [towers-and-bounce.md](towers-and-bounce.md) |
-| Reuse between builds | Generate code again only for functions that changed, and check only modules that changed. First stable names and stable C files. Design: [per-module-compilation.md](../design/per-module-compilation.md) | Proposed | [per-module-compilation.md](per-module-compilation.md) |
+| Reuse between builds | Generate code again only for functions that changed, and check only modules that changed. Stable names are done, stable C files are next. Design: [per-module-compilation.md](../design/per-module-compilation.md) | In progress | [per-module-compilation.md](per-module-compilation.md) |
 
 
 ### Later — Tooling & Ecosystem

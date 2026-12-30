@@ -494,7 +494,7 @@ fn test_many_fields_are_given_up_by_one_call() Result<Void, String> {
     \\
   try assert.is_false(try calls(src, "retire"))
   wat := try codegen_harness.user_func_wat(src, "f")
-  assert.is_true(wat.contains("_retire_fields"))
+  assert.is_true(wat.contains("call $user__$retire~"))
 }
 
 pub fn suite() runner.Suite {

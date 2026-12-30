@@ -1,0 +1,131 @@
+//! The names that the parts of a program have in the compiled output.
+//!
+//! A name tells where a thing is declared, or what it contains, and nothing else. So it stays the
+//! same when something is added before it, and does not depend on which modules were compiled
+//! again. Numbers that the compiler gives out, like the id of a type, never get into a name.
+//!
+//! | what                    | name                                              |
+//! |-------------------------|---------------------------------------------------|
+//! | module                  | `geometry/point`, `@std/view`, `@prelude/vector`  |
+//! | type                    | `geometry/point::Point`                           |
+//! | function, variable      | `geometry/point::translate`                       |
+//! | function without a name | `geometry/point::translate.fn2`                   |
+//! | copy for some types     | `geometry/point::map<Int|geometry/point::Point>`  |
+//! | version by an optimizer | `geometry/point::translate.fields`                |
+//!
+//! The text format of Wasm allows no brackets, commas or spaces in a name.
+
+use compiler.mono_type.{MonoType, TypeId, is_fields, record_type_number}
+use compiler.resolver.{ResolvedEnv}
+use lib.query.keys.{hash_text}
+use lib.source.pathclass
+
+/// The name of the module in the file `file`. All paths are absolute.
+pub fn module_name(file: String, project_root: String, stdlib_root: String, prelude_root: String) String {
+  (place, rel) := case pathclass.classify(file, project_root, stdlib_root, prelude_root) {
+    .Project(rel) => ("", rel),
+    .Std(rel) => ("@std/", rel),
+    .Prelude(rel) => ("@prelude/", rel),
+    .Extern(_) => ("@extern/", file),
+  }
+  "${place}${escape(rel.strip_suffix(".tw").unwrap_or(rel))}"
+}
+
+/// The name of something that the module `module` declares as `name`.
+pub fn declared(module: String, name: String) String {
+  "${module}::${name}"
+}
+
+/// The name of an extern function in the module that declares it.
+pub fn extern_function(host_module: String, name: String) String {
+  "extern:${escape(host_module)}.${escape(name)}"
+}
+
+/// The `n`th function without a name in the function `outer`.
+pub fn unnamed_function(outer: String, n: Int) String {
+  "${outer}.fn${n}"
+}
+
+/// `name` for the given types.
+pub fn applied(name: String, args: Vector<MonoType>, env: ResolvedEnv) String {
+  if args.len() == 0 {
+    return name
+  }
+
+  names := collect a in args {
+    type_name(a, env)
+  }
+  "${name}<${names.join("|")}>"
+}
+
+/// The name of a type. No two types share one.
+pub fn type_name(ty: MonoType, env: ResolvedEnv) String {
+  case ty {
+    .Int => "Int",
+    .Float => "Float",
+    .Bool => "Bool",
+    .Byte => "Byte",
+    .String => "String",
+    .Void => "Void",
+    .Anyref_ => "Anyref",
+    .Never => "Never",
+    .ExternRef(tid) => name_of(tid, env),
+    .Named(tid, args) => {
+      name := applied(name_of(.{ id: record_type_number(tid) }, env), args, env)
+
+      if is_fields(ty) {
+        "~${name}"
+      } else {
+        name
+      }
+    },
+    .Vector(elem) => applied("Vector", [elem], env),
+    .Dict(k, v) => applied("Dict", [k, v], env),
+    .Function(params, ret) => applied("Fn", params.append(ret), env),
+    .Optional(inner) => applied("Option", [inner], env),
+    .Result(ok, err) => applied("Result", [ok, err], env),
+    .Var(name) => "?${name}",
+    .MetaVar(_) => "?",
+    .ErrorType => "Error",
+  }
+}
+
+/// The name of a constant with the given content. The content can be long, so its hash stands
+/// for it.
+pub fn constant(kind: String, content: String) String {
+  "${kind}~${hash_text(content).to_hex()}"
+}
+
+// In the environment of a whole program, the origin of a type is its name. A builtin type has
+// none.
+fn name_of(tid: TypeId, env: ResolvedEnv) String {
+  case env.type_origins[tid.id] {
+    .Some(origin) => origin,
+    .None => case env.find_type_name(tid) {
+      .Some(name) => name,
+      .None => error("symbol names: the program has no type ${tid.id}"),
+    },
+  }
+}
+
+// Other characters are written as `%` and their hexadecimal digits, so two paths never get the
+// same name.
+fn escape(text: String) String {
+  (collect b in text {
+    if is_plain(b) {
+      String.from_char_code(b.to_int()).unwrap()
+    } else {
+      "%${(b.to_int() + 256).to_hex().slice(1, 3)}"
+    }
+  }).join("")
+}
+
+fn is_plain(b: Byte) Bool {
+  b >= 'a' and b <= 'z'
+    or b >= 'A' and b <= 'Z'
+    or b >= '0' and b <= '9'
+    or b == '_'
+    or b == '-'
+    or b == '.'
+    or b == '/'
+}

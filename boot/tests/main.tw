@@ -204,6 +204,7 @@ use .suites.string_edge_cases_suite
 use .suites.string_literal_suite
 use .suites.string_room_suite
 use .suites.strip_debug_suite
+use .suites.symbol_names_suite
 use .suites.symbolicate_suite
 use .suites.tail_match_result_typing_suite
 use .suites.task_suite
@@ -316,6 +317,7 @@ runner.run_all([
   wasm_ir_suite.suite(),
   wasm_layout_suite.suite(),
   wasm_plan_suite.suite(),
+  symbol_names_suite.suite(),
   insert_boundaries_suite.suite(),
   slot_assign_suite.suite(),
   backend_prepare_suite.suite(),

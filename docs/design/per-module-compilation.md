@@ -167,8 +167,9 @@ names, stored code, complete keys.
 ### D: in memory
 
 The code for it exists: a compilation can start from what an earlier one knows. **It does not work today if a source changed in between.**
-A new type gets a number that a type in a reused module already has, and the linker stops with "unmapped nominal TypeId". Three small files show it.
-Nobody meets it, since the editor only checks. Stable names repair it.
+When a module gets a new type that others cannot see, the module of the program is not checked again, and the types of the whole program were taken from
+its environment. That does not know the new type, so the linker stops with "unmapped nominal TypeId". Three small files show it. Worse, after a change of
+the fields of such a type it would know the old ones. Nobody meets it, since the editor only checks. The types have to come from all modules.
 
 D saves the format, which turned out to be cheap, and needs a process that runs. So it is not a way of its own. A `watch` command could use C with the store in
 memory.

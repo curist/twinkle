@@ -430,7 +430,7 @@ fn test_a_record_for_each_call() Result<Void, String> {
   ]
   for (says, body) in cases {
     wat := try codegen_harness.user_func_wat("${start}${body}${end}", "g")
-    try assert.ok(wat.contains("(param $p1 (ref null $user__$P"), says)
+    try assert.ok(wat.contains("(param $p1 (ref null $user__$${programs.module}::P"), says)
   }
   .Ok({})
 }
@@ -467,7 +467,10 @@ fn test_options() Result<Void, String> {
   ]
   for (says, by_fields, src) in cases {
     wat := try codegen_harness.user_func_wat("${start}${src}${end}", "g")
-    try assert.ok(wat.contains("(param $p1 (ref null $user__$O") != by_fields, says)
+    try assert.ok(
+      wat.contains("(param $p1 (ref null $user__$${programs.module}::O") != by_fields,
+      says,
+    )
   }
   .Ok({})
 }
@@ -501,10 +504,10 @@ fn test_no_fields_are_read_for_a_call() Result<Void, String> {
     \\println(f(3, .{ x: 1, y: 2 }).len())
     \\
   wat := try codegen_harness.user_func_wat(src, "f")
-  try assert.is_false(wat.contains("struct.get $user__$P"))
+  try assert.is_false(wat.contains("struct.get $user__$${programs.module}::P"))
 
   // Both calls are of the first version.
-  calls := wat.split("_g\n")
+  calls := wat.split("::g\n")
   try assert.equal(calls.len() - 1, 2)
   assert.equal(
     calls[0].slice(calls[0].len() - 5, calls[0].len()),

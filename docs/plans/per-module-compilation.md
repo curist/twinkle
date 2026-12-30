@@ -1,6 +1,6 @@
 # Plan: reuse what did not change
 
-The reasons, measurements and alternatives are in [the design](../design/per-module-compilation.md). Status: **proposed, not started.**
+The reasons, measurements and alternatives are in [the design](../design/per-module-compilation.md). Status: **step 1 is done, step 2 is next.** The others wait for a decision after step 2.
 
 Each step is useful by itself and can be the last one. "Typical" means the median over the commits that the design uses, replayed one after another. Compare instructions, not
 seconds, and alternate the two compilers.
@@ -15,16 +15,20 @@ asks for the forms it shows.
 - **Gate:** less memory at the highest point, natively and on V8. The trial gave 7 %.
 - **Stop if** it makes the code harder to follow. It is a small gain.
 
-## 1. Stable names
+## 1. Stable names (done)
 
 Types, functions, copies, functions without a name, and strings are named by where they are declared or what they contain. See the table in the design. Numbers remain inside,
 but none gets into a name or decides an order.
 
-Tests: a compilation that starts from an earlier one with other sources, which fails today. After a comment, a new function in the middle or a new type, all other functions in the
+The names are described in `boot/compiler/symbol_names.tw`. The linker refuses two things with the same name.
+
+Tests: a compilation that starts from an earlier one with other sources. After a comment, a new function in the middle or a new type, all other functions in the
 WAT are the same text.
 
 - **Gate:** a changed comment leaves the WAT as it is, apart from positions. A new function changes only itself and its callers. A build takes at most 2 % more instructions.
 - **Stop if** names cannot be made unique without the whole program. Then nothing below works.
+- **Result:** the gate holds, also when every module of the compiler gets a new type and function that nobody uses: the output is then the same file. A build takes 2 to 3 %
+  fewer instructions. The names of functions, which are kept for stack traces, make the compiler 3 % larger. Without them the size is the same.
 
 ## 2. C files that stay the same
 

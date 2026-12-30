@@ -55,12 +55,6 @@ If one function's ANF is nested deeper than `max_stack_safe_opt_depth` (512), th
 module skips the peephole loop (only `eliminate_defers` runs) to avoid deep recursion. Each
 binding nests the rest of its function one level deeper, so a long function counts too.
 
-### Pinned locals
-
-Module-level `$init` functions may bind locals that other functions reference
-(module-scope variables). `compute_pinned` identifies these cross-function locals so
-that dead let elimination and copy propagation never remove or inline them.
-
 ## Passes
 
 ### use_count.tw — Use Counting

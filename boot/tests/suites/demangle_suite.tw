@@ -7,56 +7,117 @@ pub fn suite() runner.Suite {
   runner
     .suite("demangle")
     .test(
-      "strips the namespace and $fN_ prefix from a regular function",
+      "drops the namespace and the module of a function",
       fn() {
-        try assert.equal(demangle.demangle_frame_name("user__$f350_cell"), "cell")
+        try assert.equal(demangle.demangle_frame_name("user__$app/cells::cell"), "cell")
         .Ok({})
       },
     )
     .test(
-      "maps the synthetic top-level body to <script>",
+      "a module of the standard library has a name of its own",
       fn() {
-        try assert.equal(demangle.demangle_frame_name("user__$f352__init"), "<script>")
+        try assert.equal(demangle.demangle_frame_name("user__$@std/view::from"), "from")
         .Ok({})
       },
     )
     .test(
-      "maps a hoisted lambda to <closure>",
+      "maps the top-level statements to <script>",
       fn() {
-        try assert.equal(demangle.demangle_frame_name("user__$f7___lambda"), "<closure>")
+        try assert.equal(demangle.demangle_frame_name("user__$main::$init"), "<script>")
         .Ok({})
       },
     )
     .test(
-      "maps a monomorphized lambda to <closure>",
+      "maps a function without a name to <closure>",
       fn() {
-        try assert.equal(demangle.demangle_frame_name("user__$f7___lambda__Int"), "<closure>")
+        try assert.equal(demangle.demangle_frame_name("user__$main::run.fn2"), "<closure>")
         .Ok({})
       },
     )
     .test(
-      "strips a monomorphization suffix to the base name",
+      "maps a copy of a function without a name to <closure>",
       fn() {
-        try assert.equal(demangle.demangle_frame_name("user__$f361_sort_by__Int"), "sort_by")
+        try assert.equal(demangle.demangle_frame_name("user__$main::run.fn2<Int>"), "<closure>")
         .Ok({})
       },
     )
     .test(
-      "keeps a genuine double-underscore user name intact",
+      "maps a function without a name in the top-level statements to <closure>",
       fn() {
-        try assert.equal(demangle.demangle_frame_name("user__$f5_my__thing"), "my__thing")
+        try assert.equal(demangle.demangle_frame_name("user__$main::$init.fn1"), "<closure>")
         .Ok({})
       },
     )
     .test(
-      "drops a non-user namespace prefix too",
+      "drops what the compiler adds for another version",
       fn() {
-        try assert.equal(demangle.demangle_frame_name("std_view__$f12_from"), "from")
+        try assert.equal(demangle.demangle_frame_name("user__$main::area.parts"), "area")
+        try assert.equal(
+          demangle.demangle_frame_name("user__$main::run.fn1.in<Int>.2"),
+          "<closure>",
+        )
         .Ok({})
       },
     )
     .test(
-      "leaves a name without the $f marker unchanged",
+      "drops the types of a copy",
+      fn() {
+        try assert.equal(
+          demangle.demangle_frame_name("user__$@prelude/vector::sort_by<Int>"),
+          "sort_by",
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "drops types that have a module",
+      fn() {
+        try assert.equal(
+          demangle.demangle_frame_name(
+            "user__$main::wrap<Vector<app/shapes::Shape>|Fn<Int|app/shapes::Box<Int>>>",
+          ),
+          "wrap",
+        )
+        .Ok({})
+      },
+    )
+    .test(
+      "keeps a double underscore in a name",
+      fn() {
+        try assert.equal(demangle.demangle_frame_name("user__$main::my__thing"), "my__thing")
+        .Ok({})
+      },
+    )
+    .test(
+      "keeps the name of a generated function",
+      fn() {
+        try assert.equal(demangle.demangle_frame_name("user__$eq<main::Point>"), "eq")
+        .Ok({})
+      },
+    )
+    .test(
+      "does not take a function called fn1 for one without a name",
+      fn() {
+        try assert.equal(demangle.demangle_frame_name("user__$main::fn1"), "fn1")
+        .Ok({})
+      },
+    )
+    .test(
+      "does not take a function called init for the top-level statements",
+      fn() {
+        try assert.equal(demangle.demangle_frame_name("user__$main::init"), "init")
+        .Ok({})
+      },
+    )
+    .test(
+      "drops another namespace too",
+      fn() {
+        try assert.equal(demangle.demangle_frame_name("std_view__$@std/view::from"), "from")
+        .Ok({})
+      },
+    )
+    .test(
+      "leaves the name of a function of the runtime unchanged",
       fn() {
         try assert.equal(demangle.demangle_frame_name("rt_arr__get"), "rt_arr__get")
         .Ok({})
@@ -66,48 +127,6 @@ pub fn suite() runner.Suite {
       "leaves an empty string unchanged",
       fn() {
         try assert.equal(demangle.demangle_frame_name(""), "")
-        .Ok({})
-      },
-    )
-    .test(
-      "leaves a $f marker with no digits unchanged",
-      fn() {
-        try assert.equal(demangle.demangle_frame_name("user__$foo"), "user__$foo")
-        .Ok({})
-      },
-    )
-    .test(
-      "leaves a $f marker with no separator unchanged",
-      fn() {
-        try assert.equal(demangle.demangle_frame_name("user__$f12"), "user__$f12")
-        .Ok({})
-      },
-    )
-    .test(
-      "does not treat a user function named init as the top-level body",
-      fn() {
-        try assert.equal(demangle.demangle_frame_name("user__$f9_init"), "init")
-        .Ok({})
-      },
-    )
-    .test(
-      "strips a composite type-key suffix (Vec_Int)",
-      fn() {
-        try assert.equal(demangle.demangle_frame_name("user__$f9_first__Vec_Int"), "first")
-        .Ok({})
-      },
-    )
-    .test(
-      "strips an id-shaped type-key suffix (T7)",
-      fn() {
-        try assert.equal(demangle.demangle_frame_name("user__$f9_wrap__T7_Int"), "wrap")
-        .Ok({})
-      },
-    )
-    .test(
-      "keeps a user __Word that is not a type key (parse__Http)",
-      fn() {
-        try assert.equal(demangle.demangle_frame_name("user__$f9_parse__Http"), "parse__Http")
         .Ok({})
       },
     )

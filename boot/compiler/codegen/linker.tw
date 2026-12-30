@@ -39,7 +39,31 @@ pub type LinkedModule = .{
   debug_files: Vector<DebugFile>,
 }
 
-pub type LinkError = { MissingExport(String, String) }
+/// Two things of the same kind must not have one name: only one of them would be in the program,
+/// and all that use the other would get it.
+pub type LinkError = { MissingExport(String, String), DuplicateSymbol(String) }
+
+fn duplicate_names(names: Vector<String>) Vector<LinkError> {
+  seen: Dict<String, Bool> = Dict.new()
+
+  collect name in names {
+    if !seen.has(name) {
+      seen[name] = true
+      continue
+    }
+
+    .DuplicateSymbol(name)
+  }
+}
+
+fn type_def_name(td: TypeDef) String {
+  case td {
+    .Struct(name, _, _, _) => name,
+    .Array(name, _) => name,
+    .FuncType(name, _, _) => name,
+    .EnumBase(name, _) => name,
+  }
+}
 
 // ── Naming helpers ─────────────────────────────────────────────────────
 fn ns_prefix(ns: String) String {
@@ -290,12 +314,8 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
 
     // Types
     for td in m.types {
-      case td {
-        .Struct(name, _, _, _) => type_renames[name] = qualify(prefix, name),
-        .Array(name, _) => type_renames[name] = qualify(prefix, name),
-        .FuncType(name, _, _) => type_renames[name] = qualify(prefix, name),
-        .EnumBase(name, _) => type_renames[name] = qualify(prefix, name),
-      }
+      name := type_def_name(td)
+      type_renames[name] = qualify(prefix, name)
     }
 
     all_type_renames = .append(type_renames)
@@ -449,6 +469,18 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
       },
       .None => {},
     }
+  }
+
+  // An import can have been replaced by a function of another module.
+  functions := pending.map(fn(p) { p.name }).concat(out_imports.map(fn(i) { i.as_sym }))
+  types := out_types.map(type_def_name)
+
+  for names in [functions, types, out_globals.map(fn(g) { g.name }), out_data.map(fn(d) { d.name })] {
+    errors = .concat(duplicate_names(names))
+  }
+
+  if errors.len() > 0 {
+    return .Err(errors)
   }
 
   // Phase 5: Synthesize entry function exported as __twinkle_start

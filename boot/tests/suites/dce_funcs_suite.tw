@@ -9,7 +9,7 @@ fn func_names(src: String) Result<Vector<String>, String> {
   a := try programs.compile_source(src)
   .Ok(
     collect f in a.opt.functions {
-      f.name
+      f.name.replace("${programs.module}::", "")
     },
   )
 }
@@ -52,7 +52,7 @@ fn test_unused_closures() Result<Void, String> {
 fn test_used_closures() Result<Void, String> {
   src := "fn call(f: fn() Int) Int { f() }\nfn two() Int { 2 }\nfn unused() Int { 1 }\npub fn g(n: Int) Int {\n  k := fn() { fn() { n } }\n  call(k()) + call(two)\n}\n"
   names := try func_names(src)
-  try assert.equal(names, ["call", "two", "unused", "g", "__lambda", "__lambda"])
+  try assert.equal(names, ["call", "two", "unused", "g", "g.fn2", "g.fn1"])
   try assert.equal(try codegen_harness.run_exit_code(src), 0)
 
   // The same functions when they run.

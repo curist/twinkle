@@ -1,76 +1,23 @@
 //! Fixed-point optimization pipeline: wire dead_let, copy_prop, const_fold,
-//! branch_simp into a loop, with module-level orchestration and pinned locals.
+//! branch_simp into a loop, with module-level orchestration.
 
 use @std.date
 use @std.proc
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
-use compiler.anf_analysis.{
-  collect_free_locals, collect_global_stores, collect_init_binding_locals, set_has,
-}
+use compiler.anf_analysis.{collect_global_stores}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.mono_type.{MonoType}
 use compiler.opt.branch_simp.{branch_simplify}
 use compiler.opt.const_fold.{constant_fold}
-use compiler.opt.copy_prop.{copy_propagate_with_pinned}
-use compiler.opt.dead_let.{dead_let_elim_with_pinned}
+use compiler.opt.copy_prop.{copy_propagate}
+use compiler.opt.dead_let.{dead_let_elim}
 use compiler.opt.defer_elim.{eliminate_defers}
 use compiler.opt.inline.{find_helpers, inline_helpers}
 use compiler.opt.record_parameters.{add_second_versions}
 use compiler.opt.record_results.{return_fields}
 use compiler.opt.records_in_variables.{records_in_variables}
 use compiler.resolver.{ResolvedEnv}
-
-// ── compute_pinned ──────────────────────────────────────────────────
-// Compute the set of locals in $init that are free in other functions.
-// These must not be eliminated or propagated away.
-fn compute_pinned(module: AnfModule) Dict<Int, Bool> {
-  pinned: Dict<Int, Bool> = Dict.new()
-
-  // Collect source-level bindings from all init functions. After module linking
-  // there may be multiple per-module init functions, and `init_func_id` may name
-  // only the synthesized entry init.
-  init_bound: Dict<Int, Bool> = Dict.new()
-  found_init := false
-
-  for f in module.functions {
-    if f.is_init {
-      bindings := collect_init_binding_locals(f.body)
-
-      for k in bindings.keys() {
-        init_bound[k] = true
-      }
-
-      found_init = true
-    }
-  }
-
-  if !found_init {
-    return pinned
-  }
-
-  // Collect free locals of all non-init functions, seeding with their params.
-  for f in module.functions {
-    if !f.is_init {
-      declared: Dict<Int, Bool> = Dict.new()
-
-      for p in f.params {
-        declared[p.local.id] = true
-      }
-
-      free := collect_free_locals(f.body, declared)
-
-      // Intersect with init's source-level bindings.
-      for k in free.keys() {
-        if set_has(init_bound, k) {
-          pinned[k] = true
-        }
-      }
-    }
-  }
-
-  pinned
-}
 
 // Module globals that more than one statement stores to. Only init functions store to
 // globals, and the first store of each comes before anything that reads it there.
@@ -96,7 +43,7 @@ fn compute_written_globals(module: AnfModule) Dict<Int, Bool> {
 // ── pass manager data ───────────────────────────────────────────────
 fixed_point_cap := 10
 
-type OptimizerContext = .{ pinned: Dict<Int, Bool>, written_globals: Dict<Int, Bool> }
+type OptimizerContext = .{ written_globals: Dict<Int, Bool> }
 
 type PassTiming = .{
   dead_let: Float,
@@ -136,7 +83,7 @@ fn add_pass_timing(a: PassTiming, b: PassTiming) PassTiming {
 }
 
 fn optimizer_context(module: AnfModule) OptimizerContext {
-  .{ pinned: compute_pinned(module), written_globals: compute_written_globals(module) }
+  .{ written_globals: compute_written_globals(module) }
 }
 
 // ── optimize_function_with_context ──────────────────────────────────
@@ -164,11 +111,11 @@ fn run_fixed_point_simplifications(expr: AnfExpr, types: Dict<Int, MonoType>, ct
   for round < cap {
     round = .inc()
     ta := date.now()
-    r1 := dead_let_elim_with_pinned(cur, ctx.pinned)
+    r1 := dead_let_elim(cur)
     cur = r1.expr
     tb := date.now()
     timing.dead_let = timing.dead_let + (tb - ta)
-    r2 := copy_propagate_with_pinned(cur, ctx.pinned, ctx.written_globals)
+    r2 := copy_propagate(cur, ctx.written_globals)
     cur = r2.expr
     tc := date.now()
     timing.copy_prop = timing.copy_prop + (tc - tb)

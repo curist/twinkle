@@ -13,6 +13,9 @@ use compiler.query.analyze
 /// What a compilation knows of the prelude, for tests that analyze programs.
 pub prelude := pipeline.known_prelude()
 
+/// The module of a program that is given as source, as it is in the names of the output.
+pub module := "@extern//__virtual__/input"
+
 /// The environment that every module starts from.
 pub base_env := analyze.with_base_env(prelude).env
 

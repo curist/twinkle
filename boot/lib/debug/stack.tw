@@ -4,7 +4,7 @@
 //! string: an `Error:` header, then `at ...` frames. The frames we care about
 //! are the child module's contiguous Wasm group, e.g.
 //!
-//!   at user__$f350_deeper (wasm://wasm/16d1f7aa:wasm-function[0]:0x246)
+//!   at user__$main::deeper (wasm://wasm/16d1f7aa:wasm-function[0]:0x246)
 //!
 //! Deno's standalone wrapper prints `wasm-function[0]` for every frame (the
 //! textual index is unusable), but the `0x` offset is a correct module-absolute

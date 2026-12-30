@@ -12,6 +12,7 @@ use compiler.mono_type.{MonoType, TypeId, is_fields, record_type_number}
 use compiler.resolver.{
   ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant, plain_resolved_type_params,
 }
+use compiler.symbol_names.{type_name}
 use compiler.type_util.{field_types, subst_type_params}
 
 // ── Wasm value type (simplified for layout) ─────────────────────────
@@ -79,7 +80,8 @@ pub type WasmIteratorLayout = .{
 }
 
 // ── mono_to_key ─────────────────────────────────────────────────────
-// Names the Wasm types and helpers that belong to a type, so no two types share a key.
+// Identifies a type within one run of the compiler: no two types share a key. It has the numbers
+// of types in it, so it must not get into the output. Names are made by `symbol_names`.
 pub fn mono_to_key(ty: MonoType) String {
   case ty {
     .Int => "i64",
@@ -121,15 +123,10 @@ pub fn mono_to_key(ty: MonoType) String {
   }
 }
 
-/// The wasm struct symbol for a nominal type (record or sum), from its source
-/// name and full `Named` monotype. The single source of truth for this format,
-/// shared by layout emission and lib-export record marshalling.
-///
-/// A source name cannot contain `$`, so the second `$` marks where it ends. Without it,
-/// `Aa<X>` and a type that the user calls `Aa_t25` could get the same symbol, and so could
-/// `Option<X>` and a type called `Option_opt`.
-pub fn nominal_struct_sym(name: String, ty: MonoType) String {
-  "$${name}$${mono_to_key(ty)}"
+/// The name of the Wasm struct for a record or an enum. Layouts and the exported helpers of a
+/// library agree on it.
+pub fn nominal_struct_sym(ty: MonoType, env: ResolvedEnv) String {
+  "$${type_name(ty, env)}"
 }
 
 /// Identifies a record towards the host of a library, in the names of the exported
@@ -271,7 +268,7 @@ fn layout_of_named(tid: TypeId, args: Vector<MonoType>, env: ResolvedEnv) WasmLa
         )
       }
 
-      sym := nominal_struct_sym(name, .Named(.{ id: record_type_number(tid) }, args))
+      sym := nominal_struct_sym(.Named(.{ id: record_type_number(tid) }, args), env)
       field_layouts := collect f, i in fields {
         // Substitute type params with concrete args
         field_ty := subst_type_params(f.ty, type_params, args)
@@ -318,7 +315,7 @@ fn layout_of_sum_def(
     }
     VariantPayload.{ name: v.name, types }
   }
-  .Sum(sum_layout(tid, nominal_struct_sym(name, .Named(tid, args)), payloads))
+  .Sum(sum_layout(tid, nominal_struct_sym(.Named(tid, args), env), payloads))
 }
 
 fn sum_layout(type_id: TypeId, sym: String, payloads: Vector<VariantPayload>) WasmSumLayout {
@@ -329,7 +326,8 @@ fn sum_layout(type_id: TypeId, sym: String, payloads: Vector<VariantPayload>) Wa
       name: p.name,
       payload_types: p.types,
       struct_sym: if with_payload > 1 and p.types.len() > 0 {
-        "${sym}.${p.name}"
+        // With a dot, it would be the name of the record type of a variant with named fields.
+        "${sym}#${p.name}"
       } else {
         sym
       },
@@ -373,7 +371,7 @@ fn layout_of_optional(inner: MonoType, env: ResolvedEnv) WasmLayout {
   .Sum(
     sum_layout(
       .{ id: -1 },
-      "$Option_${mono_to_key(.Optional(inner))}",
+      nominal_struct_sym(.Optional(inner), env),
       [.{ name: "None", types: [] }, .{ name: "Some", types: [val_type_of_mono(inner, env)] }],
     ),
   )
@@ -383,7 +381,7 @@ fn layout_of_result(ok: MonoType, err: MonoType, env: ResolvedEnv) WasmLayout {
   .Sum(
     sum_layout(
       .{ id: -1 },
-      "$Result_${mono_to_key(.Result(ok, err))}",
+      nominal_struct_sym(.Result(ok, err), env),
       [
         .{ name: "Ok", types: [val_type_of_mono(ok, env)] },
         .{ name: "Err", types: [val_type_of_mono(err, env)] },
@@ -397,13 +395,13 @@ fn layout_of_function(params: Vector<MonoType>, ret: MonoType, env: ResolvedEnv)
   for p in params {
     param_types = .concat(passed_types(p, env))
   }
-  key := mono_to_key(.Function(params, ret))
+  name := type_name(.Function(params, ret), env)
   .Closure(
     WasmClosureLayout.{
-      closure_sym: "$closure_${key}",
+      closure_sym: "$closure:${name}",
       universal_func_type_sym: "rt_types__ClosureFunc",
       env_sym: "rt_types__ClosureEnv",
-      typed_func_type_sym: "$ft_${key}",
+      typed_func_type_sym: "$call:${name}",
       param_types,
       result_types: result_types(ret, env),
     },
@@ -636,11 +634,11 @@ pub fn val_type_of_mono(ty: MonoType, env: ResolvedEnv) ValType {
       }
 
       case def {
-        .Record(name, _, _) => .Ref(
+        .Record(_, _, _) => .Ref(
           true,
-          .Named(nominal_struct_sym(name, .Named(.{ id: record_type_number(tid) }, args))),
+          .Named(nominal_struct_sym(.Named(.{ id: record_type_number(tid) }, args), env)),
         ),
-        .Sum(name, _, _) => .Ref(true, .Named(nominal_struct_sym(name, .Named(tid, args)))),
+        .Sum(_, _, _) => .Ref(true, .Named(nominal_struct_sym(.Named(tid, args), env))),
         .Alias(_, type_params, target) => val_type_of_mono(
           subst_type_params(target, type_params, args),
           env,
@@ -655,9 +653,9 @@ pub fn val_type_of_mono(ty: MonoType, env: ResolvedEnv) ValType {
     .Function(_, _) => .Ref(true, .Named("rt_types__Closure")),
     .Optional(inner) => case inner {
       .ExternRef(_) => .Ref(true, .Extern),
-      _ => .Ref(true, .Named("$Option_${mono_to_key(.Optional(inner))}")),
+      _ => .Ref(true, .Named(nominal_struct_sym(.Optional(inner), env))),
     },
-    .Result(ok, err) => .Ref(true, .Named("$Result_${mono_to_key(.Result(ok, err))}")),
+    .Result(ok, err) => .Ref(true, .Named(nominal_struct_sym(.Result(ok, err), env))),
     .Var(_) => error("val_type_of_mono called on Var — must be monomorphized"),
     .MetaVar(_) => error("val_type_of_mono called on MetaVar — must be resolved"),
     .ErrorType => error("val_type_of_mono called on ErrorType"),
