@@ -78,7 +78,7 @@ def main():
             report('the C of the tests', 'cannot be written')
             return 1
         builds = args.builds.split(',')
-        exes = list(pool.map(lambda b: build(f'{folder}/run.c', f'{folder}/run_{b}', BUILDS[b]), builds))
+        exes = list(pool.map(lambda b: build(f'{folder}/run', f'{folder}/run_{b}', BUILDS[b]), builds))
 
         def fixed(name, exe, test, message=None):
             """What is wrong with a test that has to pass, or to end with `message`."""
@@ -107,10 +107,10 @@ def main():
 
         # Without optimization, since clang takes longer than the test.
         def mistake(line):
-            kind, file, arguments, name = line.split('\t')
+            kind, c, arguments, name = line.split('\t')
             if kind == 'compiled':
-                return name, file, 'by the compiler'
-            exe = build(f'{folder}/{file}', f'{folder}/{file[:-2]}', ['-O0'])
+                return name, c, 'by the compiler'
+            exe = build(f'{folder}/{c}', f'{folder}/{c}_O0', ['-O0'])
             code, out = run([exe, *arguments.split()], 60)
             problem = {0: 'nobody notices it', None: out}.get(code)
             return name, problem, (out.strip().split('\n') or [''])[-1]

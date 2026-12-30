@@ -1,4 +1,4 @@
-// What the C that `twk build x.tw -o x.c` writes is made of: values, objects, allocation,
+// What the C that `twk build x.tw --c-files DIR` writes is made of: values, objects, allocation,
 // checks and the operations of Wasm. Clang only. See docs/design/native-backend.md.
 //
 // The program can be compiled with

@@ -142,11 +142,12 @@ fn test_a_new_type_beside_a_large_family_moves_few_others() Result<Void, String>
 
 // Each file by its name.
 fn c_files(linked: LinkedModule) Result<Dict<String, String>, String> {
-  c := try emit_c(linked, no_collector(), false).map_err(fn(problems) { problems.join("\n") })
+  written := try emit_c(linked, no_collector(), false).map_err(fn(problems) { problems.join("\n") })
   files: Dict<String, String> = Dict.new()
-  for text in c.split("\n// file: ").slice(1, c.split("\n// file: ").len()) {
-    files[text.lines()[0]] = text
+  for f in written {
+    files[f.name] = f.text
   }
+  try assert.equal(files.len(), written.len())
   .Ok(files)
 }
 
@@ -180,7 +181,7 @@ fn test_only_files_with_a_change_change() Result<Void, String> {
 
   // The new text is a constant of the program.
   text := try files_of_source(source("", "c", ""))
-  try assert.is_false(changed(before, text).contains("collector"))
+  try assert.is_false(changed(before, text).contains("collector.c"))
   try assert.is_true(changed(before, text).len() > 0)
 
   // A type that nobody uses is not in the program.
@@ -195,8 +196,8 @@ fn test_the_order_of_the_module_does_not_matter() Result<Void, String> {
   linked.types = .reverse()
   after := try c_files(linked)
 
-  // `program` has the types in their order.
-  assert.equal(changed(before, after).filter(fn(name) { name != "program" }), [])
+  // `program.c` has the types in their order.
+  assert.equal(changed(before, after).filter(fn(name) { name != "program.c" }), [])
 }
 
 pub fn suite() runner.Suite {

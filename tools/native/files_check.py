@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from check import HERE, ROOT, copy_of_runtime
+from check import HERE, ROOT, copy_of_runtime, read_c
 
 ENTRY = 'examples/performance/native/awfy.tw'
 # A name, a file of examples/performance/awfy/twinkle with a text and what comes in its place, and the most files that
@@ -54,7 +54,7 @@ def main():
         def command(name, store, *options, script=f'{HERE}/build.sh', **environment):
             """Each program is in a folder of its own, since its name is in its signature on macOS."""
             os.makedirs(f'{folder}/{name}', exist_ok=True)
-            return ([script, f'{folder}/program.c', '-o', f'{folder}/{name}/program', '--verbose', '--files', f'{folder}/{name}/c', *options],
+            return ([script, f'{folder}/c', '-o', f'{folder}/{name}/program', '--verbose', *options],
                     {**os.environ, 'NATIVE_STORE': store, **environment})
 
         def build(name, store, *options, **more):
@@ -72,22 +72,19 @@ def main():
             with open(f'{folder}/{name}/program', 'rb') as f:
                 return f.read()
 
-        def write_c():
-            subprocess.run([args.twk, 'build', f'{folder}/{ENTRY}', '-o', f'{folder}/program.c'], check=True, stdout=subprocess.DEVNULL)
-
-        def texts(name):
-            c = f'{folder}/{name}/c'
-            return {f: open(f'{c}/{f}').read() for f in os.listdir(c) if f.endswith('.c')}
+        def write():
+            """Always into the same folder, as somebody would who edits a program."""
+            subprocess.run([args.twk, 'build', f'{folder}/{ENTRY}', '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
+            return read_c(f'{folder}/c')
 
         # ── Edits ──
         store = empty()
-        write_c()
+        before = write()
         names, of, program = build('first', store)
         report('a first build compiles everything', '' if len(names) == of else f'{len(names)} of {of}')
         names, _, again = build('again', store)
         report('the same program again', f'compiles {names}' if names else '' if again == program else 'other bytes')
 
-        before = texts('first')
         for i, (name, file, old, new, most) in enumerate(EDITS):
             path = f'{folder}/examples/performance/awfy/twinkle/{file}.tw'
             with open(path) as f:
@@ -97,9 +94,8 @@ def main():
                 continue
             with open(path, 'w') as f:
                 f.write(text.replace(old, new, 1))
-            write_c()
+            after = write()
             names, _, program = build(f'edit{i}', store)
-            after = texts(f'edit{i}')
             changed = sorted(f for f in after if before.get(f) != after[f])
             before = after
             problem = ''
@@ -110,6 +106,19 @@ def main():
             elif build(f'whole{i}', empty())[2] != program:
                 problem = 'other bytes than with an empty store'
             report(name, problem)
+
+        # ── The folder with the C ──
+        with open(f'{folder}/c/left_over.c', 'w') as f:
+            f.write('This is no C.\n')
+        names, _, again = build('left_over', store)
+        report('a file of an earlier build', f'compiles {names}' if names else '' if again == program else 'other bytes')
+        os.rename(f'{folder}/c/files.txt', f'{folder}/list')
+        for name, make in [('no list', lambda: None), ('an empty list', lambda: open(f'{folder}/c/files.txt', 'w').close())]:
+            make()
+            words, environment = command('no_list', store)
+            ended = subprocess.run(words, env=environment, capture_output=True, text=True)
+            report(name, '' if ended.returncode and 'files.txt is missing, or empty' in ended.stderr else f'no error: {ended.stderr}')
+        os.replace(f'{folder}/list', f'{folder}/c/files.txt')
 
         # ── What else goes into a file ──
         names, of, _ = build('option', store, '-DTW_COUNT')

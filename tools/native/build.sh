@@ -5,8 +5,8 @@
 #   tools/native/build.sh prog.tw -o prog -O0        any other options go to clang
 #   tools/native/build.sh prog.tw -o prog --check    with the sanitizers of clang and a check of
 #                                                    the type of each object at each access
-#   tools/native/build.sh prog.c  -o prog            from C that was written before
-#   tools/native/build.sh prog.tw -o prog --files DIR   leaves the C files of the program in DIR
+#   tools/native/build.sh DIR     -o prog            from the C that `twk build prog.tw --c-files DIR` wrote
+#   tools/native/build.sh prog.c  -o prog            from C written by hand, in one file
 #   tools/native/build.sh prog.tw -o prog --verbose  says which files clang compiled
 #   tools/native/build.sh prog.tw -o prog --target x86_64-linux-musl
 #                                                    for another system, with zig. So does NATIVE_TARGET.
@@ -30,7 +30,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 twk="${TWK:-$here/../../target/twk}"
 target="${NATIVE_TARGET:-}"
-source="" out="" files="" verbose="" flags=() level="-O2"
+source="" out="" verbose="" flags=() level="-O2"
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift ;;
@@ -38,7 +38,6 @@ while [ $# -gt 0 ]; do
     # collector, which does not know that memory.
     --check) level="-O1"
       flags+=(-g -DTW_DEBUG -DTW_ALLOC_MALLOC -fsanitize=address,undefined -fno-sanitize-recover=all) ;;
-    --files) files="$2"; shift ;;
     --verbose) verbose=yes ;;
     --target) target="$2"; shift ;;
     -O*) level="$1" ;;
@@ -52,10 +51,11 @@ if [ -z "$source" ] || [ -z "$out" ]; then
   exit 2
 fi
 
-c="$source"
+temporary="$(mktemp -d "${TMPDIR:-/tmp}/native.XXXXXX")"
+trap 'rm -rf "$temporary"' EXIT
 if [ "${source##*.}" = tw ]; then
-  c="$out.c"
-  log="$("$twk" build "$source" -o "$c" 2>&1)" || { printf '%s\n' "$log" >&2; exit 1; }
+  log="$("$twk" build "$source" --c-files "$temporary/c" 2>&1)" || { printf '%s\n' "$log" >&2; exit 1; }
+  source="$temporary/c"
 fi
 
 if [ -n "${CC:-}" ]; then
@@ -86,26 +86,23 @@ options=(-std=gnu23 "$level" ${flags[@]+"${flags[@]}"} -ffp-contract=off -fno-st
   -fsigned-char -ffile-prefix-map="$here"=.)
 clang=("${cc[@]}" "${options[@]}" -I "$here")
 
-temporary="$(mktemp -d "${TMPDIR:-/tmp}/native.XXXXXX")"
-trap 'rm -rf "$temporary"' EXIT
-if [ -n "$files" ]; then rm -rf "$files"; else files="$temporary/files"; fi
-mkdir -p "$files"
-files="$(cd "$files" && pwd)"
 out="$(cd "$(dirname "$out")" && pwd)/$(basename "$out")"
 export LC_ALL=C
 
-if [ "$(head -c 17 "$c")" = "// Written by twk" ]; then
-  # Not with `awk`: it needs seconds for a large program on macOS, in every build.
-  n=0
-  csplit -s -n 5 -f "$temporary/part" "$c" '/^\/\/ file: /' "{$(($(grep -c '^// file: ' "$c") - 1))}"
-  while read -r _ _ name; do
-    n=$((n + 1))
-    mv "$temporary/part$(printf %05d "$n")" "$files/$name.c"
-  done < <(grep '^// file: ' "$c")
+# Copies, since somebody else could write into the folder while clang reads. Then the hash would be of
+# another text. Only the files in the list belong to the program: others can be from an earlier build.
+files="$temporary/files"
+mkdir "$files"
+if [ -d "$source" ]; then
+  if [ ! -s "$source/files.txt" ]; then
+    echo "$source has no C of a program: files.txt is missing, or empty as after a build that did not end" >&2
+    exit 1
+  fi
+  (cd "$source" && tr '\n' '\0' < files.txt | files="$files" xargs -0 sh -c 'cp -- "$@" "$files"' sh)
 else
   # C by hand can include what nobody here knows of. So the text that counts is what clang makes of it.
   # Not as `.i`, since zig takes no processor for such a file.
-  "${clang[@]}" -E "$c" -o "$files/$(basename "$c")"
+  "${clang[@]}" -E "$source" -o "$files/$(basename "$source")"
 fi
 cp "$here/twinkle.c" "$here/twinkle_heap.c" "$here/twinkle_tasks.c" "$files"
 

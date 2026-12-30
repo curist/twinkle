@@ -8,7 +8,7 @@ use compiler.codegen.c.collector.{no_collector}
 use compiler.codegen.c.expr.{CExpr, call, number}
 use compiler.codegen.c.host.{has_c_version}
 use compiler.codegen.c.literals.{float64, int32, int64, string_lines}
-use compiler.codegen.c.module.{emit_c}
+use compiler.codegen.c.module.{CFile, emit_c}
 use compiler.codegen.c.names.{c_name}
 use compiler.codegen.c.type_ids.{type_ids}
 use compiler.codegen.c.values.{types_of}
@@ -43,7 +43,15 @@ fn func(name: String, params: Vector<ValType>, results: Vector<ValType>, body: V
 }
 
 fn c_of(linked: LinkedModule) Result<String, String> {
-  emit_c(linked, no_collector(), false).map_err(fn(problems) { problems.join("\n") })
+  c_with(linked, no_collector())
+}
+
+fn c_with(linked: LinkedModule, collector: LinkedModule) Result<String, String> {
+  emit_c(linked, collector, false).map(all_files).map_err(fn(problems) { problems.join("\n") })
+}
+
+fn all_files(files: Vector<CFile>) String {
+  files.map(fn(f) { f.text }).join("")
 }
 
 // The lines of the function `name`, without those of its declaration.
@@ -443,7 +451,9 @@ fn test_what_is_missing_is_named() Result<Void, String> {
   }
   linked.funcs = [func("f", [], [], [.Call("log")])]
   case emit_c(linked, no_collector(), true) {
-    .Ok(c) => assert.is_true(c.contains("tw_trap(\"no host function console.log in C\")")),
+    .Ok(files) => assert.is_true(
+      all_files(files).contains("tw_trap(\"no host function console.log in C\")"),
+    ),
     .Err(problems) => .Err(problems.join("\n")),
   }
 }
@@ -592,9 +602,7 @@ fn test_the_collector_is_in_native_programs_only() Result<Void, String> {
   artifacts := try programs.compile_source("println(\"hello\")\n")
   linked := programs.link(artifacts)
   try assert.is_false(linked.funcs.any(fn(f) { f.name.contains("collector") }))
-  c := try emit_c(linked, link_collector(codegen.runtime()), false).map_err(fn(problems) { problems.join(
-    "\n",
-  ) })
+  c := try c_with(linked, link_collector(codegen.runtime()))
   for name in ["create", "allocate", "begin", "add_root", "add_words", "trace", "sweep"] {
     // A declaration and the function itself.
     uses := c.split("tw_collector_${name}(").len() - 1

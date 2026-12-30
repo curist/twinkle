@@ -16,6 +16,7 @@ collector says about its work.
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,9 +47,12 @@ def run(command, environment={}):
     return time.time() - start, usage.ru_maxrss / unit, collections[0] if collections else ''
 
 
-def same(a, b):
-    with open(a, 'rb') as x, open(b, 'rb') as y:
-        return x.read() == y.read()
+def content(output):
+    """Of the file, or of each file in the folder, by its path in there."""
+    if os.path.isfile(output):
+        with open(output, 'rb') as f:
+            return f.read()
+    return {name: content(f'{output}/{name}') for name in os.listdir(output)}
 
 
 def main():
@@ -67,16 +71,19 @@ def main():
         # the end of the name.
         native = f'{folder}/twk.tw'
         measured = []
-        for kind in 'c', 'wasm':
-            measured.append((f'{kind}, on V8', run([args.twk, 'build', args.entry, '-o', f'{folder}/v8.{kind}'])))
+        # Files of an earlier program would be a difference.
+        for maker in 'v8', 'native':
+            shutil.rmtree(f'{folder}/{maker}_c', ignore_errors=True)
+        for kind, option, end in ('c', '--c-files', '_c'), ('wasm', '-o', '.wasm'):
+            measured.append((f'{kind}, on V8', run([args.twk, 'build', args.entry, option, f'{folder}/v8{end}'])))
             if kind == 'c':
-                source = f'{folder}/v8.c'
+                source = f'{folder}/v8_c'
                 if args.entry != COMPILER:
-                    source = f'{folder}/compiler.c'
-                    run([args.twk, 'build', COMPILER, '-o', source])
+                    source = f'{folder}/compiler_c'
+                    run([args.twk, 'build', COMPILER, option, source])
                 run([f'{HERE}/build.sh', source, '-o', native, *options])
-            measured.append((f'{kind}, native', run(natively([native, 'build', args.entry, '-o', f'{folder}/native.{kind}']), environment)))
-            equal = same(f'{folder}/v8.{kind}', f'{folder}/native.{kind}')
+            measured.append((f'{kind}, native', run(natively([native, 'build', args.entry, option, f'{folder}/native{end}']), environment)))
+            equal = content(f'{folder}/v8{end}') == content(f'{folder}/native{end}')
             failed |= not equal
             print(f'{"ok" if equal else "FAILED":7}the {kind} of {args.entry} is {"" if equal else "not "}the same', flush=True)
     for name, (seconds, memory, collections) in measured:

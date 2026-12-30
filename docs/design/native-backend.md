@@ -45,7 +45,7 @@ native backend is a second way out of the same compiler, and both must give the 
 
 ```
 ANF → prepared IR → emit → link → LinkedModule ─┬→ .wasm / .wat     today
-                             ↑                  └→ .c → clang       new
+                             ↑                  └→ .c files → clang new
               runtime modules (rt.arr, rt.dict, rt.str, …)
 ```
 
@@ -937,7 +937,7 @@ and ordering functions by use come for nothing except build time.
 
 ### `twk build`
 
-`-o x.c` writes C, as `.wat` does for text. A native target runs clang on it. The part of the runtime that does not depend on
+`twk build prog.tw --c-files DIR` writes C, as [many files](#files-that-stay-the-same). A native target runs clang on them. The part of the runtime that does not depend on
 the program can be compiled once and kept, except where inlining into the program matters.
 
 ### Zig as the C compiler
@@ -970,13 +970,17 @@ What to know:
 
 Clang takes most of the time of a native build. So the C of a program is in many files, and `build.sh` compiles only those whose text is new.
 
+`twk` writes the files into a folder, with their names in `files.txt`. Only what is in that list belongs to the program. So `twk` never deletes a file, and
+one that is left from an earlier build does no harm. The list is empty while `twk` writes, and an empty one is an error for `build.sh`. The folder has an
+option of its own, `--c-files`, because `-o` names one file and its extension says what is in it.
+
 **Which text a function gets** depends only on the function and on what it uses:
 
 - A name in C comes from the name of the function, with a hash if C does not allow it. No number tells apart names that are alike.
 - A type gets its id from a hash of its name. A type with subtypes gets more ids than it needs, and places its subtypes in them the same way. So a new type
   rarely moves another one, and a new subtype moves nothing outside of its family. Not every id has a type.
 - A file declares what it uses and nothing else.
-- What concerns all types is in the file `program`: the structs, the table for the collector, the globals, and `eq_record`, which finds the comparison for a type.
+- What concerns all types is in the file `program.c`: the structs, the table for the collector, the globals, and `eq_record`, which finds the comparison for a type.
 
 **Which file a function is in** depends on its name. All functions are in the order of their names, and a file ends where the hash of the next name says so. A new function
 therefore changes the file that it is in, and at most the next one.

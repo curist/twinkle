@@ -1,5 +1,5 @@
 // Marking in Twinkle (boot/collector/mark.tw) against the same algorithm written by hand in C, and
-// against marks in the header of each object, in one program and on the same heaps. `collector_bench.py` adds this file to the C of a program with the collector. It
+// against marks in the header of each object, in one program and on the same heaps. `collector_bench.py` adds this file to the C files of a program with the collector. It
 // puts the declarations of the functions before it, and CREATE and TRACE are their names.
 #include <time.h>
 

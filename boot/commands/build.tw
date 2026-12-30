@@ -1,6 +1,7 @@
 //! Build command: compile to linked WAT or Wasm, or to C.
 //!
-//! Explicit mode builds the named file to `-o` (or a `.wat` beside the source).
+//! Explicit mode builds the named file to `-o` (or a `.wat` beside the source). C is
+//! more than one file, so it goes into the folder of `--c-files`.
 //! Project mode (no file argument) builds the configured project entries to
 //! `<root>/target/<name>.wasm`: the sole entry, the one named by `--target`, or
 //! every entry with `--all`.
@@ -9,6 +10,7 @@ use @std.fs
 use @std.path
 use @std.proc
 
+use commands.c_files.{write_c_files}
 use commands.common.{
   format_analysis_diags_with_env, format_compile_error, fs_error_message, print_new_warnings,
   unique_analysis_diags,
@@ -19,6 +21,9 @@ use lib.argparse.app.{ParseResult}
 use lib.module.loader
 use lib.project.bundle
 use lib.project.context
+
+// Where the result goes, which also says what it is.
+type Output = { File(String), CFiles(String) }
 
 type BuildResult = .{ ok: Bool, seen_diags: Dict<String, Bool> }
 
@@ -51,11 +56,34 @@ pub fn resolve_build_output(parsed: ParseResult, file: String) String!String {
 fn validate_output_ext(out: String) String!String {
   ext := path.extension(out)
 
-  if ext != ".wat" and ext != ".wasm" and ext != ".c" {
-    return .Err("boot build only supports .wat, .wasm or .c outputs")
+  if ext == ".c" {
+    return .Err("error: C is written into a folder: use --c-files DIR in place of -o ${out}")
+  }
+  if ext != ".wat" and ext != ".wasm" {
+    return .Err("boot build only supports .wat and .wasm outputs")
   }
 
   .Ok(out)
+}
+
+// What the options ask for, if they do.
+fn requested_output(parsed: ParseResult) Result<Output?, String> {
+  case (parsed.get_option("output"), parsed.get_option("c-files")) {
+    (.Some(_), .Some(_)) => .Err("error: -o/--output cannot be combined with --c-files"),
+    (_, .Some(folder)) => .Ok(.Some(.CFiles(folder))),
+    (.Some(out), _) => .Ok(.Some(.File(try validate_output_ext(out)))),
+    _ => .Ok(.None),
+  }
+}
+
+fn requested_output_or_exit(parsed: ParseResult) Output? {
+  case requested_output(parsed) {
+    .Ok(output) => output,
+    .Err(msg) => {
+      eprintln(msg)
+      proc.exit(1)
+    },
+  }
 }
 
 pub fn run_build_command(parsed: ParseResult) {
@@ -68,6 +96,11 @@ pub fn run_build_command(parsed: ParseResult) {
   // Bundle flags emit directories, so a single-file `-o` is meaningless there.
   if (want_node or want_web) and parsed.get_option("output").is_some() {
     eprintln("error: -o/--output cannot be combined with --node/--web")
+    proc.exit(1)
+  }
+
+  if lib_build and parsed.get_option("c-files").is_some() {
+    eprintln("error: --c-files cannot be combined with --lib/--node/--web")
     proc.exit(1)
   }
 
@@ -86,20 +119,15 @@ pub fn run_build_command(parsed: ParseResult) {
       return
     }
 
-    out := case parsed.get_option("output") {
-      .Some(_) => case resolve_build_output(parsed, file) {
-        .Ok(path) => path,
-        .Err(msg) => {
-          eprintln(msg)
-          proc.exit(1)
+    out := requested_output_or_exit(parsed).unwrap_or(
+      .File(
+        if lib_build {
+          default_lib_build_output(file)
+        } else {
+          default_build_output(file)
         },
-      },
-      .None => if lib_build {
-        default_lib_build_output(file)
-      } else {
-        default_build_output(file)
-      },
-    }
+      ),
+    )
 
     if !build_to(file, out, Dict.new(), lib_build, parsed.has_flag("strip-debug")).ok {
       proc.exit(1)
@@ -139,10 +167,10 @@ fn run_build_lib_project(parsed: ParseResult, want_node: Bool, want_web: Bool) {
     proc.exit(1)
   }
 
-  output_opt := parsed.get_option("output")
+  requested := requested_output_or_exit(parsed)
 
   // `-o` names one file, so it cannot fan out across multiple lib targets.
-  if targets.len() > 1 and output_opt.is_some() {
+  if targets.len() > 1 and requested.is_some() {
     eprintln(
       "error: -o cannot be used when building multiple lib targets; pass --target or drop -o",
     )
@@ -165,16 +193,7 @@ fn run_build_lib_project(parsed: ParseResult, want_node: Bool, want_web: Bool) {
         strip_debug,
       )
     } else {
-      out := case output_opt {
-        .Some(o) => case validate_output_ext(o) {
-          .Ok(valid) => valid,
-          .Err(msg) => {
-            eprintln(msg)
-            proc.exit(1)
-          },
-        },
-        .None => ctx.default_lib_output_path(entry),
-      }
+      out := requested.unwrap_or(.File(ctx.default_lib_output_path(entry)))
       build_to(entry.abs_path, out, seen_diags, true, strip_debug)
     }
 
@@ -211,10 +230,10 @@ fn run_build_project(parsed: ParseResult) {
     proc.exit(1)
   }
 
-  output_opt := parsed.get_option("output")
+  requested := requested_output_or_exit(parsed)
 
-  if targets.len() > 1 and output_opt.is_some() {
-    eprintln("error: -o cannot be used when building multiple targets; pass --target or drop -o")
+  if targets.len() > 1 and requested.is_some() {
+    eprintln("error: -o and --c-files cannot be used when building multiple targets; pass --target")
     proc.exit(1)
   }
 
@@ -223,17 +242,7 @@ fn run_build_project(parsed: ParseResult) {
   seen_diags: Dict<String, Bool> = Dict.new()
 
   for t in targets {
-    out := case output_opt {
-      .Some(o) => case validate_output_ext(o) {
-        .Ok(valid) => valid,
-        .Err(msg) => {
-          eprintln(msg)
-          proc.exit(1)
-        },
-      },
-      .None => ctx.default_output_path(t),
-    }
-
+    out := requested.unwrap_or(.File(ctx.default_output_path(t)))
     result := build_to(t.abs_path, out, seen_diags, false, strip_debug)
     seen_diags = result.seen_diags
 
@@ -247,11 +256,11 @@ fn run_build_project(parsed: ParseResult) {
   }
 }
 
-// Compile `file` and write the artifact to `out`, choosing Wasm, WAT or C by the
-// output extension. Returns whether the build succeeded.
+// Compile `file` and write the artifact to `out`, choosing Wasm or WAT by the
+// extension of a file. Returns whether the build succeeded.
 fn build_to(
   file: String,
-  out: String,
+  out: Output,
   seen_diags: Dict<String, Bool>,
   lib_build: Bool,
   strip_debug: Bool,
@@ -270,22 +279,14 @@ fn build_to(
   artifacts.strip_debug = strip_debug
   seen_diags = print_new_warnings(artifacts.warnings, seen_diags)
 
-  parent := path.dirname(out)
-
-  if parent != "." and parent != "" {
-    case fs.mkdirp(parent) {
-      .Ok(_) => {},
-      .Err(err) => {
-        eprintln("error: failed to create '${parent}': ${fs_error_message(err)}")
-        return .{ ok: false, seen_diags }
+  ok := case out {
+    .CFiles(folder) => write_c(artifacts, folder),
+    .File(out) => ensure_parent(out)
+      and if path.extension(out) == ".wasm" {
+        write_wasm(artifacts, out)
+      } else {
+        write_wat(artifacts, out)
       },
-    }
-  }
-
-  ok := case path.extension(out) {
-    ".wasm" => write_wasm(artifacts, out),
-    ".c" => write_c(artifacts, out),
-    _ => write_wat(artifacts, out),
   }
 
   .{ ok, seen_diags }
@@ -525,24 +526,22 @@ fn write_wat(artifacts: PipelineArtifacts, out: String) Bool {
 // C for clang, see `tools/native`. The program has to be one that needs nothing without a
 // version in C. TWINKLE_C_MISSING_HOSTS_TRAP builds others too, and calls of host functions
 // that do not exist in C end the program.
-fn write_c(artifacts: PipelineArtifacts, out: String) Bool {
-  text := case pipeline.emit_c(artifacts, proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some()) {
-    .Ok(text) => text,
+fn write_c(artifacts: PipelineArtifacts, folder: String) Bool {
+  case pipeline.emit_c(artifacts, proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some()) {
+    .Ok(files) => case write_c_files(files, folder) {
+      .Ok(_) => {
+        println("C output: ${folder}")
+        true
+      },
+      .Err(message) => {
+        eprintln("error: ${message}")
+        false
+      },
+    },
     .Err(problems) => {
       for problem in problems {
         eprintln("error: the C backend has ${problem}")
       }
-      return false
-    },
-  }
-
-  case fs.write_text(out, text) {
-    .Ok(_) => {
-      println("C output: ${out}")
-      true
-    },
-    .Err(err) => {
-      eprintln("error: failed to write '${out}': ${fs_error_message(err)}")
       false
     },
   }

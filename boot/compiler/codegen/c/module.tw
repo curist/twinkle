@@ -38,12 +38,14 @@ use compiler.codegen.runtime.core.{eq_record_NAME}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, TypeDef}
 
+/// A file that clang compiles by itself.
+pub type CFile = .{ name: String, text: String }
+
 /// The C program for `linked` with the `collector` that frees its memory, or what it needs that has
-/// no version in C. All files are in one text, and a line `// file: <name>` starts each. With
-/// `missing_hosts_trap`, a call of a host function without one ends the program instead, for
-/// looking at programs that cannot run natively yet.
+/// no version in C. With `missing_hosts_trap`, a call of a host function without one ends the program
+/// instead, for looking at programs that cannot run natively yet.
 pub fn emit_c(linked: LinkedModule, collector: LinkedModule, missing_hosts_trap: Bool) Result<
-  String,
+  Vector<CFile>,
   Vector<String>,
 > {
   problems := unsupported(linked, missing_hosts_trap)
@@ -66,17 +68,18 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, missing_hosts_trap:
     }
   }
 
-  lines := ["// Written by twk. tools/native/build.sh compiles it."]
-    .concat(file("program", program_lines(ctx, linked, of_program)))
-    .concat(file("collector", collector_lines(collector)))
-  for f in files {
-    lines = .concat(file(file_name(ctx, f.names[0]), function_file_lines(ctx, written, f, shared)))
-  }
-  .Ok("${lines.join("\n")}\n")
+  .Ok(
+    [
+      c_file("program", program_lines(ctx, linked, of_program)),
+      c_file("collector", collector_lines(collector)),
+    ].concat(collect f in files {
+      c_file(file_name(ctx, f.names[0]), function_file_lines(ctx, written, f, shared))
+    }),
+  )
 }
 
-fn file(name: String, lines: Vector<String>) Vector<String> {
-  ["// file: ${name}", "#include \"twinkle.h\""].concat(lines)
+fn c_file(name: String, lines: Vector<String>) CFile {
+  .{ name: "${name}.c", text: "#include \"twinkle.h\"\n${lines.join("\n")}\n" }
 }
 
 // Tells what is in the file for people, and is the same as long as its first function is there.
