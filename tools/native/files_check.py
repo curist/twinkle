@@ -163,8 +163,11 @@ def main():
         os.replace(f'{folder}/list', f'{folder}/c/files.txt')
 
         # ── What else goes into a file ──
-        names, of, _ = build('option', store, '-DTW_COUNT')
-        report('another option', '' if len(names) == of else f'compiles {len(names)} of {of}')
+        whole, _, _ = build('all', empty())
+        names, _, _ = build('option', store, '-DTW_COUNT')
+        # What shows errors gets no option of the program. Its files are among those of the first build with traces.
+        renderer = [f for f in whole if f.startswith('renderer/')]
+        report('another option', '' if renderer and sorted(names) == sorted(set(whole) - set(renderer)) else f'compiles {names} of {whole}')
         runtime = f'{folder}/runtime'
         copy_of_runtime(runtime)
         names, of, copied = build('copy', store, TWINKLE_C_RUNTIME=runtime)
