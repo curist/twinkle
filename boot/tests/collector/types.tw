@@ -63,14 +63,23 @@ pub fn room(type_id: Int, length: Int) Int {
   size(type_id, length) + 7 & -8
 }
 
-/// Where the references are, from the start of the object.
-pub fn reference_offsets(type_id: Int, length: Int) Vector<Int> {
+/// How many references are in an object.
+pub fn reference_count(type_id: Int, length: Int) Int {
   shape := shapes[type_id]
   if shape.element == 0 or shape.references.is_empty() {
-    return shape.references
+    shape.references.len()
+  } else {
+    length
   }
-  collect i in 0..length {
-    8 + 8 * i
+}
+
+/// Where the reference `k` is, from the start of the object.
+pub fn reference_offset(type_id: Int, k: Int) Int {
+  shape := shapes[type_id]
+  if shape.element == 0 {
+    shape.references[k]
+  } else {
+    8 + 8 * k
   }
 }
 
