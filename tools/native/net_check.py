@@ -41,7 +41,7 @@ NAMES = b'timeout\nothers go on 0\nothers go on 1\nothers go on 2\n40\n'
 # only system where it is one.
 MISTAKES = [
     ('whoever is due last is first', 'suite', 'twinkle_wait.c', r'a->until < b->until', 'a->until > b->until'),
-    ('a time that is over counts more than what came', 'suite', 'twinkle_wait.c', r'\n  w->until = w->since;', ''),
+    ('a time that is over counts more than what came', 'busy', 'twinkle_wait.c', r'\n  w->until = w->since;', ''),
     ('one that has its answer is still in the line', 'suite', 'twinkle_wait.c', r'(TW_STOPPED;\n)    tw_wake\(w->who\);', r'\1'),
     ('a timeout stays in the line', 'suite', 'twinkle_wait.c', r'(else if \(w->source\) \{\n)    leave_line\(w\);', r'\1'),
     ('nobody asks when writing is possible', 'suite', 'twinkle_wait.c', r'wants\(&s->out\) \? POLLOUT : 0', '0'),
@@ -108,6 +108,7 @@ def main():
             'names that nobody finds': (b'timeout\n', None, 0),
             'too many files': (b'too many open files\ntrue\ngoes on\n', None, 0),
             'no output': (b'', None, 7),
+            'busy': (b'ok\n', None, 0),
         }
         want = outcome([args.twk, 'run', SUITE])
         expect('the tests on Wasm', want[1:], (None, 0))

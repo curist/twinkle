@@ -1,7 +1,9 @@
 // For net_check.py, in each file of a program (`-include`): names that take until a file is there, and a look at
 // what would be left open for another program that this one starts. With TW_COUNT_POLLS it says how often the system was
 // asked, and about how many connections together.
+// build.sh gives the option also to what it assembles, and to what shows traces.
 #pragma once
+#if !defined(__ASSEMBLER__) && !defined(TW_RENDERER)
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
@@ -45,3 +47,4 @@ __attribute__((unused)) static void look_at_the_end(void) {
 }
 // Programs end with this.
 #define _exit(code) (look_at_the_end(), _exit(code))
+#endif

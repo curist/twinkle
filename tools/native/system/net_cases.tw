@@ -3,6 +3,7 @@ use @std.fs
 use @std.net
 use @std.net.{Conn, NetError}
 use @std.proc
+use @std.time
 
 far := 600000
 
@@ -92,6 +93,32 @@ case proc.args()[1] {
       proc.exit(4)
     }
     proc.exit(7)
+  },
+  // What came while the program was busy is no timeout. Only here, because Deno sends and looks a little later.
+  "busy" => {
+    l := net.listen("127.0.0.1", 0).unwrap()
+    a := net.connect("127.0.0.1", l.port(), far).unwrap()
+    b := l.accept().unwrap()
+    for true {
+      start := time.now()
+      reader := Task.spawn(fn() { show(a.read(1, 50)) })
+      Task.yield()
+      b.write([1], far).unwrap()
+      in_time := time.now() < start + 50.0
+
+      // Nobody else gets a turn until the time of the reader is over.
+      for time.now() < start + 60.0 {}
+
+      // On a very busy machine the time can be over before the write.
+      result := reader.await()
+      if in_time {
+        println(result)
+        break
+      }
+      if result == "timeout" {
+        a.read(1, far).unwrap()
+      }
+    }
   },
   // So many connections that all wait, and then `rounds` messages through one after the other.
   "many" => {

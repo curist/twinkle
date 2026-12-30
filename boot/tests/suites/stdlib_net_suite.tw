@@ -311,32 +311,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "what came while the program was busy is no timeout",
-      fn() {
-        with_pair(fn(a, b) {
-          for true {
-            start := time.now()
-            reader := Task.spawn(fn() { outcome(a.read(1, 50)) })
-            Task.yield()
-            b.write([1], far).unwrap()
-            in_time := time.now() < start + 50.0
-
-            // Nobody else gets a turn until the time of the reader is over.
-            for time.now() < start + 60.0 {}
-
-            // On a very busy machine the time can be over before the write.
-            if in_time {
-              return assert.equal(reader.await(), "ok")
-            }
-            if reader.await() == "timeout" {
-              a.read(1, far).unwrap()
-            }
-          }
-          .Ok
-        })
-      },
-    )
-    .test(
       "readers get their turn in order",
       fn() {
         with_pair(fn(a, b) {
