@@ -62,6 +62,9 @@ Built. How it works is in [the design](../design/parallel-tasks.md#tasks-and-cha
 - Thread sanitizer with the calls that tell it about switches.
 - Count switches and time spent waiting for the lock, for step 9.
 
+**The boot suite is a real test for it**: it is large, makes many objects, and it is known what it has to print. With `TWK_TEST_IN_TASKS` each suite is a task already. It
+has to pass with one thread and with many, many times in a row, and with forced collections.
+
 ## Step 9: only if measured
 
 | What | When |

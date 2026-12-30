@@ -143,7 +143,7 @@ There is no string-based dispatch in Core IR.
 ### Surface-to-Core Lowering Rules
 
 **Blocks → nested `Let`:**
-`{ a := e1; b := e2; a + b }` → `Let(a, e1, Let(b, e2, Add(a, b)))`
+`a := e1`, `b := e2` and `a + b`, each on its line → `Let(a, e1, Let(b, e2, Add(a, b)))`
 
 **Implicit return eliminated:**
 The last expression in a function body becomes the body expression directly.

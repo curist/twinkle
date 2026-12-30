@@ -1,0 +1,10 @@
+// A `;` in a comment and one in a string are text.
+a := "x; y"
+b := 1; c := 2
+println(a);
+
+fn f(x: Int) Int {
+  y := x;; z := 'a' + ';'
+  return; y
+  if y > z { y; } else { z }
+}

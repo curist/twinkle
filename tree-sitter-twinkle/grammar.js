@@ -15,6 +15,9 @@ module.exports = grammar({
     // The line break that ends a statement. A line that starts with an infix operator or
     // with `.lower` goes on with the statement before it.
     $._line_break,
+    // The end of a statement that has the next one on its line. Only where the statement ends
+    // with an expression, see `statements`.
+    $._statement_end,
     // The next line starts with `\\`. After a line of a multiline string it belongs to that
     // string, and after `return` it is the value.
     $._multiline_follows,
@@ -37,19 +40,16 @@ module.exports = grammar({
   rules: {
     // ===== Program Structure =====
 
-    source_file: $ => seq(
-      repeat(';'),
-      optional(statements($._top_level, $._terminator)),
-    ),
+    source_file: $ => optional(statements($, $._closed_top_level, $._open_top_level)),
 
-    _top_level: $ => choice(
+    _closed_top_level: $ => choice(
       $.use_declaration,
       $.type_declaration,
       seq($.function_declaration, optional($._no_operator)),
+      seq($.for_statement, optional($._no_operator)),
       $.extern_declaration,
       $.extern_type_declaration,
       $.extern_block,
-      $._top_level_statement,
     ),
 
     use_declaration: $ => seq(
@@ -80,9 +80,8 @@ module.exports = grammar({
       seq($.identifier, repeat(seq('.', $.identifier)), optional(seq('.', field('items', $.import_item_list)))),
     )),
 
-    _top_level_statement: $ => choice(
+    _open_top_level: $ => choice(
       $.top_level_let_binding,
-      seq($.for_statement, optional($._no_operator)),
       $.defer_statement,
       $.return_statement,
       $._expression,
@@ -92,9 +91,6 @@ module.exports = grammar({
       seq(optional('pub'), $.let_binding),
       seq('pub', alias($._opaque_binding, $.let_binding)),
     ),
-
-    // Statements on the same line need a `;` between them.
-    _terminator: $ => choice($._line_break, repeat1(';')),
 
     // ===== Type Declarations =====
 
@@ -196,7 +192,7 @@ module.exports = grammar({
       '{',
       repeat(seq(
         choice($.extern_signature, $.extern_type_signature),
-        optional($._terminator),
+        optional($._line_break),
       )),
       '}',
     ),
@@ -789,17 +785,19 @@ module.exports = grammar({
 
     block: $ => seq(
       '{',
-      repeat(';'),
-      optional(statements($._statement, $._terminator)),
+      optional(statements($, $._closed_statement, $._open_statement)),
       '}',
     ),
 
-    _statement: $ => choice(
+    _closed_statement: $ => choice(
       seq($.for_statement, optional($._no_operator)),
-      $.let_binding,
-      $.defer_statement,
       $.break_statement,
       $.continue_statement,
+    ),
+
+    _open_statement: $ => choice(
+      $.let_binding,
+      $.defer_statement,
       $.return_statement,
       $._expression,
     ),
@@ -834,7 +832,7 @@ module.exports = grammar({
     //   T?!E   → Result<Option<T>, E>
     //   !E     → Result<Void, E>   (leading `!`, no success type)
     // Bare `!` or `T!` without an error type are not valid.
-    type: $ => choice(
+    type: $ => prec.right(choice(
       // !E shorthand: Result<Void, E>
       seq(
         '!',
@@ -846,7 +844,7 @@ module.exports = grammar({
         optional('?'),
         optional(seq('!', field('error_type', $._base_type))),
       ),
-    ),
+    )),
 
     // Make function_type right-associative:
     // fn(A) fn(B) C  ==> fn(A) (fn(B) C)
@@ -941,7 +939,6 @@ module.exports = grammar({
     // Expected conflicts for ambiguous syntax
     [$.variant_expression],
     [$.type_name],
-    [$.type],
     // identifier '.' is ambiguous between field_access and type_name
     [$._primary_expression, $.type_name],
     // record_type_def is valid both as a type definition and as a base type
@@ -958,9 +955,16 @@ module.exports = grammar({
   ],
 });
 
-/** One or more of `statement`, with `terminator` between them and allowed at the end. */
-function statements(statement, terminator) {
-  return seq(statement, repeat(seq(terminator, statement)), optional(terminator));
+/**
+ * One or more statements. The parser knows by itself where a `closed` one ends. An `open` one
+ * ends with an expression, and there the scanner tells whether the code ahead goes on with it.
+ */
+function statements($, closed, open) {
+  const ended = choice(
+    seq(closed, optional($._line_break)),
+    seq(open, choice($._line_break, $._statement_end)),
+  );
+  return choice(seq(repeat1(ended), optional(open)), open);
 }
 
 /** `name := value` or `name: type = value`. */

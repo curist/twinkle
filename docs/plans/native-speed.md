@@ -153,9 +153,34 @@ The rows are in the order in which to try them.
 | [ ] | The collector marks on several threads | A part of the 0.8 of 3.5 s that a self-build spends in collections | M | Nothing else: the program is stopped meanwhile |
 | [ ] | Threads with a heap each, and channels that copy | Programs with separate pieces of work and little data between them | L | State of the collector in one struct |
 | [ ] | Threads that share frozen values | Work on large shared data, such as the compiler's | XL | Safe ownership, and a collector that knows all threads |
-| [ ] | The compiler optimizes and writes functions on several threads | At best 1.7 times as fast with four cores: about 2.2 of 3.8 s on V8 are in steps that mostly take one function at a time | L | The row above |
+| [ ] | **The compiler and the test runner use several cores**, see below | Perhaps half the time for a first build, and more for `twk test` | L | The row above |
 
 The two ways to have threads are described in [Several threads](../design/native-backend.md#several-threads).
+
+### The compiler and the test runner
+
+Only the native `twk` gains, and only after the scheduler for several threads (step 7 of [parallel-tasks.md](parallel-tasks.md)). `twk test` compiles all tests as one program and then runs it, so
+it gains from both. One step at a time, each measured:
+
+- [ ] 1. **Read and parse** files side by side. They do not depend on each other, but the names of the next ones are only known when a file is parsed. So a
+  task that has parsed a file reports its imports, and one place decides what is still to be read
+- [ ] 2. **Check types**: first collect the types and signatures of a module, then check the bodies of its functions side by side. Find out first what a module needs of others besides
+  signatures, such as the types of its global values, and what the checker counts or collects on the way
+- [ ] 3. **Optimize and write** functions side by side. The largest part: about 2.2 of 3.8 s on V8 are in steps that mostly take one function at a time. At best 1.7 times as fast with four
+  cores for a whole build
+- [ ] 4. **Run the test suites** each in a task. The runner can do that already on one core (`TWK_TEST_IN_TASKS`). Each suite collects what it prints, and the runner prints it in the usual order. Suites
+  that share a file, a variable of the environment or a `Cell` run alone
+
+What stays on one core at first: finding the versions of generic functions that a program needs, and linking.
+
+- **One compiler with one path.** Nothing asks whether it runs natively or on V8. The work is divided into about as many parts as there are cores, and a function of the library says how many
+  tasks can run at the same time, like `GOMAXPROCS` in Go. On V8 that is one, so there is one part. A task for each function would cost much there, since a switch goes through JavaScript.
+  If a build on V8 gets measurably slower, the way out is to make `Task` cheaper there, which all programs gain from, and not a second path. Find out first what costs: starting a task, waiting for
+  its result, or the switch through JavaScript
+- **The output must not depend on the number of cores**: the same bytes, and the same messages in the same order. So nothing may be numbered in the order in which
+  tasks finish. The names of compiled things follow that rule already. A test compares one thread with many.
+- **Making objects is the likely limit.** In the experiment, 8 threads that only did that were 2.3 times as fast as one.
+- Reuse of results for each function, see [Compile time](#compile-time), needs the same preparation: steps that take one function and depend on nothing hidden.
 
 **Tried on Wasm in June 2026 and slower than one core:** several compilers in Deno workers, on the branch `parallel-compile-workers`. The output was
 identical, but workers cannot share objects of Wasm GC. Unpacking the 128 MB that they sent back took 3.3 s, when a whole build took 2.8 s. A

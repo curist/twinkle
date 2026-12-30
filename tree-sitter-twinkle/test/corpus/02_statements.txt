@@ -1193,3 +1193,497 @@ Tuple with new values for existing names, and with new names
                             (multiplicative_expression
                               (unary_expression
                                 (identifier)))))))))))))))))
+
+================================================================================
+The next statement on the line of an expression
+================================================================================
+
+a b := c d
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        (multiplicative_expression
+                          (unary_expression
+                            (identifier))))))))))))))
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (identifier))))))))))))))))
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        (multiplicative_expression
+                          (unary_expression
+                            (identifier)))))))))))))))
+
+================================================================================
+An operator or a call on the line of an expression goes on with it
+================================================================================
+
+a -b
+a (b)
+a [b]
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        left: (additive_expression
+                          (multiplicative_expression
+                            (unary_expression
+                              (identifier))))
+                        right: (multiplicative_expression
+                          (unary_expression
+                            (identifier))))))))))))))
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        (multiplicative_expression
+                          (unary_expression
+                            (call_expression
+                              function: (identifier)
+                              arguments: (argument_list
+                                (arguments
+                                  (assignment_expression
+                                    (range_expression
+                                      (logical_or_expression
+                                        (logical_and_expression
+                                          (bitwise_or_expression
+                                            (bitwise_xor_expression
+                                              (bitwise_and_expression
+                                                (equality_expression
+                                                  (comparison_expression
+                                                    (shift_expression
+                                                      (additive_expression
+                                                        (multiplicative_expression
+                                                          (unary_expression
+                                                            (identifier))))))))))))))))))))))))))))))
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        (multiplicative_expression
+                          (unary_expression
+                            (index_access
+                              object: (identifier)
+                              index: (assignment_expression
+                                (range_expression
+                                  (logical_or_expression
+                                    (logical_and_expression
+                                      (bitwise_or_expression
+                                        (bitwise_xor_expression
+                                          (bitwise_and_expression
+                                            (equality_expression
+                                              (comparison_expression
+                                                (shift_expression
+                                                  (additive_expression
+                                                    (multiplicative_expression
+                                                      (unary_expression
+                                                        (identifier)))))))))))))))))))))))))))))
+
+================================================================================
+`!` on the line of an expression starts a statement, `!=` goes on with it
+================================================================================
+
+a !b
+a != b
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        (multiplicative_expression
+                          (unary_expression
+                            (identifier))))))))))))))
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        (multiplicative_expression
+                          (unary_expression
+                            operand: (unary_expression
+                              (identifier)))))))))))))))
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  left: (equality_expression
+                    (comparison_expression
+                      (shift_expression
+                        (additive_expression
+                          (multiplicative_expression
+                            (unary_expression
+                              (identifier)))))))
+                  right: (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        (multiplicative_expression
+                          (unary_expression
+                            (identifier)))))))))))))))
+
+================================================================================
+Declarations and loops on one line
+================================================================================
+
+use a.b as c type D = E for x { continue a } fn f() {} (g, h) := i
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (use_declaration
+    path: (module_path
+      (identifier)
+      (identifier))
+    alias: (identifier))
+  (type_declaration
+    name: (identifier)
+    definition: (type
+      (type_name
+        (identifier))))
+  (for_statement
+    condition: (for_while_condition
+      condition: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (identifier)))))))))))))))
+    body: (block
+      (continue_statement)
+      (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (identifier))))))))))))))))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block))
+  (top_level_let_binding
+    (let_binding
+      name: (tuple_pattern
+        (identifier_pattern
+          (identifier))
+        (identifier_pattern
+          (identifier)))
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (identifier)))))))))))))))))
+
+================================================================================
+Return takes a value from its own line only
+================================================================================
+
+fn f() { return a b }
+fn g() {
+  return
+  a
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (return_statement
+        value: (assignment_expression
+          (range_expression
+            (logical_or_expression
+              (logical_and_expression
+                (bitwise_or_expression
+                  (bitwise_xor_expression
+                    (bitwise_and_expression
+                      (equality_expression
+                        (comparison_expression
+                          (shift_expression
+                            (additive_expression
+                              (multiplicative_expression
+                                (unary_expression
+                                  (identifier)))))))))))))))
+      (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (identifier))))))))))))))))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (return_statement)
+      (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (identifier)))))))))))))))))
+
+================================================================================
+The rest of the line belongs to a multiline string
+================================================================================
+
+a := \\b ${c} d
+  \\e f
+g
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (multiline_string
+                                  (multiline_line
+                                    (multiline_content)
+                                    (interpolation
+                                      (assignment_expression
+                                        (range_expression
+                                          (logical_or_expression
+                                            (logical_and_expression
+                                              (bitwise_or_expression
+                                                (bitwise_xor_expression
+                                                  (bitwise_and_expression
+                                                    (equality_expression
+                                                      (comparison_expression
+                                                        (shift_expression
+                                                          (additive_expression
+                                                            (multiplicative_expression
+                                                              (unary_expression
+                                                                (identifier)))))))))))))))
+                                    (multiline_content))
+                                  (multiline_line
+                                    (multiline_content))))))))))))))))))
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        (multiplicative_expression
+                          (unary_expression
+                            (identifier)))))))))))))))
+
+================================================================================
+A comment after a statement
+================================================================================
+
+a // b := c
+d
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        (multiplicative_expression
+                          (unary_expression
+                            (identifier))))))))))))))
+  (comment)
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        (multiplicative_expression
+                          (unary_expression
+                            (identifier)))))))))))))))
+
+================================================================================
+The error type belongs to the innermost type
+================================================================================
+
+type A = B!C type D = fn(E) fn(F) G!H
+type I = J
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    name: (identifier)
+    definition: (type
+      (type_name
+        (identifier))
+      error_type: (type_name
+        (identifier))))
+  (type_declaration
+    name: (identifier)
+    definition: (type
+      (function_type
+        (type_list
+          (type
+            (type_name
+              (identifier))))
+        (type
+          (function_type
+            (type_list
+              (type
+                (type_name
+                  (identifier))))
+            (type
+              (type_name
+                (identifier))
+              error_type: (type_name
+                (identifier))))))))
+  (type_declaration
+    name: (identifier)
+    definition: (type
+      (type_name
+        (identifier)))))

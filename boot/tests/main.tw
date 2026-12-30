@@ -100,6 +100,7 @@ use .suites.last_hover_suite
 use .suites.lib_export_suite
 use .suites.lib_json_suite
 use .suites.line_index_suite
+use .suites.lines_and_statements_suite
 use .suites.linker_suite
 use .suites.lint_command_suite
 use .suites.lint_fix_suite
@@ -229,6 +230,7 @@ use .suites.typed_record_fields_suite
 use .suites.typed_vector_write_suite
 use .suites.uniqueness_guard_suite
 use .suites.unused_imports_suite
+use .suites.unused_values_suite
 use .suites.utf16_suite
 use .suites.value_alias_suite
 use .suites.value_discarding_suite
@@ -396,6 +398,7 @@ suites := [
   lib_json_suite.suite(),
   utf16_suite.suite(),
   line_index_suite.suite(),
+  lines_and_statements_suite.suite(),
   loop_optimizations_suite.suite(),
   record_parameters_suite.suite(),
   record_results_suite.suite(),
@@ -434,6 +437,7 @@ suites := [
   builtins_canonical_suite.suite(),
   signature_drift_suite.suite(),
   unused_imports_suite.suite(),
+  unused_values_suite.suite(),
   task_suite.suite(),
   channel_suite.suite(),
   typed_record_fields_suite.suite(),

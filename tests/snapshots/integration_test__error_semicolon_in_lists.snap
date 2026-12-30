@@ -1,0 +1,5 @@
+---
+source: tests/integration_test.rs
+expression: err_msg
+---
+"semicolon_in_lists.tw:1:19: `;` is not used in Twinkle; leave it out, or start a new line\n   1 | type R = .{ a: Int; b: Int; }\n\n                        ^"

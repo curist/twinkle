@@ -1384,27 +1384,16 @@ fn collect_vector_builder_slots_op(
           _ => {},
         }
       }
-
-      cur
     },
-    .AInit(.ASlot(src)) => {
-      if known.has(src.id) {
-        cur[sid.id] = true
-      }
-
-      cur
+    .AInit(.ASlot(src)) => if known.has(src.id) {
+      cur[sid.id] = true
     },
-    .AAssign(target, .ASlot(src)) => {
-      if known.has(src.id) {
-        cur[target.id] = true
-      }
-
-      cur
+    .AAssign(target, .ASlot(src)) => if known.has(src.id) {
+      cur[target.id] = true
     },
     .AIf(_, then_e, else_e) => {
       cur_stack = .append(else_e)
       cur_stack = .append(then_e)
-      cur
     },
     .AMatch(_, arms) => {
       i := arms.len() - 1
@@ -1413,18 +1402,14 @@ fn collect_vector_builder_slots_op(
         cur_stack = .append(arms[i].body)
         i = .dec()
       }
-
-      cur
     },
     .ALoop(body) => {
       cur_stack = .append(body)
-      cur
     },
     .ADefer(body) => {
       cur_stack = .append(body)
-      cur
     },
-    _ => cur,
+    _ => {},
   }
 
   .{ known: cur, stack: cur_stack }

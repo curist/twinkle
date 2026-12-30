@@ -1,0 +1,5 @@
+---
+source: tests/integration_test.rs
+expression: err_msg
+---
+"semicolon_then_other_error.tw:1:7: `;` is not used in Twinkle; leave it out, or start a new line\n   1 | a := 1;\n\n            ^"

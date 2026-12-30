@@ -162,6 +162,39 @@ pub fn describe(rule: String) RuleInfo? {
         ,
       },
     ),
+    "unused-value" => .Some(
+      .{
+        brief: "a value is computed and dropped, and nothing else happens",
+        detailed:
+          \\The value of this expression is not used, and computing it has no effect,
+          \\so the program is the same without it. Often a part of an expression was
+          \\cut off, a function returns something else than was meant, or a line that
+          \\starts with `-` is read as a subtraction from the line above:
+          \\
+          \\    // Avoid
+          \\    total := price
+          \\    tax
+          \\    log(total)
+          \\    -total
+          \\
+          \\    // Prefer
+          \\    total := price + tax
+          \\    log(total)
+          \\    (-total)
+          \\
+          \\Reported are names, literals, fields, operators, and interpolations,
+          \\records, tuples, vectors, variants and closures made of them. An
+          \\arithmetic, comparison or bitwise operator is also reported if a call is
+          \\an operand, as in `log(total) - total`: the call can have an effect, but
+          \\its result is lost. A call by itself is not, nor is an index or a division
+          \\that can stop the program, nor a comparison or interpolation of a type
+          \\that can bring its own function for it. The rule is report-only.
+          \\
+          \\A `Result` or `Option` that is only named or written down is reported by
+          \\this rule and not by `unused-must-use`.
+        ,
+      },
+    ),
     "unused-imports" => .Some(
       .{
         brief: "an imported name is never used",

@@ -73,12 +73,7 @@ fn piece_of(source: Parsed, item: Item) Piece {
     }
 
     if token.span.end == span.end {
-      last := if source.tokens[i + 1].kind == .Semi {
-        source.tokens[i + 1]
-      } else {
-        token
-      }
-      end = last.trailing_trivia.fold(last.span.end, fn(at, t) { at.max(t.span.end) })
+      end = token.trailing_trivia.fold(token.span.end, fn(at, t) { at.max(t.span.end) })
       break
     }
   }

@@ -1555,7 +1555,7 @@ pub fn suite() runner.Suite {
       "F3 try on Result threads error type unification",
       fn() {
         // Verify that try on Result properly threads u.ctx so MetaVar substitutions are preserved
-        src := "type E = { Bad }\nfn inner() Result<Int, E> { .Ok(1) }\nfn outer() Result<Int, E> { x := try inner(); .Ok(x) }"
+        src := "type E = { Bad }\nfn inner() Result<Int, E> { .Ok(1) }\nfn outer() Result<Int, E> {\n  x := try inner()\n  .Ok(x)\n}"
         r := try check_ok(src)
         .Ok
       },

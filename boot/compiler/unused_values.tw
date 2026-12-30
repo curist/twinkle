@@ -1,0 +1,266 @@
+//! The lint rule `unused-value`: a value that is computed and then dropped, though computing it can
+//! have no effect. Mostly it is a part of an expression that a line break or a missing operator cut
+//! off, or a value that was meant to be returned.
+//!
+//! It never reports what could have an effect or stop the program. So it knows nothing about calls,
+//! which `unused-must-use` looks at, but only about expressions that show all they do.
+
+use compiler.ast.{BinOp, Expr, RecordEntry, UnOp}
+use compiler.lint.{LintFinding}
+use compiler.mono_type.{MonoType}
+use compiler.resolver.{ResolvedEnv}
+use lib.source.span.{Span}
+
+rule := "unused-value"
+
+type Ctx = .{ env: ResolvedEnv, type_map: Dict<Int, MonoType>, source: String }
+
+// An operator that begins a line: its place, and the values that it stands between.
+type LineStart = .{ at: Int, op: BinOp, right: Expr }
+
+/// `lints` with a finding for each of `dropped`, expressions whose value nobody uses, that has no
+/// effect. What `unused-must-use` found there goes: there is no error to handle, as nothing ran.
+pub fn with_unused_values(
+  lints: Vector<LintFinding>,
+  dropped: Vector<Expr>,
+  env: ResolvedEnv,
+  type_map: Dict<Int, MonoType>,
+  source: String,
+) Vector<LintFinding> {
+  ctx := Ctx.{ env, type_map, source }
+
+  // The checker can look at an expression more than once.
+  seen: Dict<Int, Bool> = Dict.new()
+  unused: Dict<Int, Bool> = Dict.new()
+  found: Vector<LintFinding> = []
+
+  for expr in dropped {
+    if seen.has(expr.id) {
+      continue
+    }
+
+    seen[expr.id] = true
+
+    case ctx.finding(expr) {
+      .Some(f) => {
+        unused[expr.span.start] = true
+        found = .append(f)
+      },
+      .None => {},
+    }
+  }
+
+  lints.filter(fn(l) { l.rule != "unused-must-use" or !unused.has(l.span.start) }).concat(found)
+}
+
+fn finding(ctx: Ctx, expr: Expr) LintFinding? {
+  case try ctx.type_of(expr) {
+    .Void => return .None,
+    .Never => return .None,
+    .ErrorType => return .None,
+    .MetaVar(_) => return .None,
+    _ => {},
+  }
+
+  if !ctx.has_no_effect(expr) and !ctx.only_computes(expr) {
+    return .None
+  }
+
+  (span, message) := case ctx.operator_at_line_start(expr) {
+    .Some(start) => {
+      name := start.op.symbol()
+      way_out := if start.op == .Sub {
+        "; for a value of its own, write `(-${ctx.short_text(start.right)})`"
+      } else {
+        ""
+      }
+      (
+        Span.{ file_id: expr.span.file_id, start: start.at, end: start.right.span.end },
+        "a line that starts with `${name}` goes on with the line above, and nothing uses the result${way_out}",
+      )
+    },
+    .None => (
+      expr.span,
+      if ctx.has_no_effect(expr) {
+        "this value is not used, and computing it has no effect"
+      } else {
+        "nothing uses the result of this operator"
+      },
+    ),
+  }
+  .Some(.{ span, message, rule, edits: [] })
+}
+
+fn type_of(ctx: Ctx, expr: Expr) MonoType? {
+  .Some(ctx.env.expand_aliases(try ctx.type_map[expr.id]))
+}
+
+// Whether computing `expr` can neither have an effect nor stop the program.
+fn has_no_effect(ctx: Ctx, expr: Expr) Bool {
+  no_effect := fn(part: Expr) { ctx.has_no_effect(part) }
+
+  case expr.kind {
+    .Ident(_) => true,
+    .IntLit(_) => true,
+    .FloatLit(_) => true,
+    .StringLit(_) => true,
+    .BoolLit(_) => true,
+    .Closure(_, _, _) => true,
+    .StringInterp(parts) => parts.all(fn(part) {
+      case part {
+        .Literal(_) => true,
+        .Interpolation(value) => no_effect(value) and ctx.is_built_in(value),
+      }
+    }),
+    .Unary(_, operand) => ctx.only_computes(expr) and no_effect(operand),
+    .Binary(op, left, right) => {
+      computes := op == .LogicalAnd or op == .LogicalOr or op == .Range or ctx.only_computes(expr)
+      computes and no_effect(left) and no_effect(right)
+    },
+    .Field(base, _) => no_effect(base),
+    .Array(parts) => parts.all(no_effect),
+    .Tuple(parts) => parts.all(no_effect),
+    .Variant(_, parts) => parts.all(no_effect),
+    .Record(entries) => ctx.entries_have_no_effect(entries),
+    .NamedRecord(_, entries) => ctx.entries_have_no_effect(entries),
+    .Call(callee, args) => names_variant(callee) and args.all(no_effect),
+    _ => false,
+  }
+}
+
+fn entries_have_no_effect(ctx: Ctx, entries: Vector<RecordEntry>) Bool {
+  entries.all(fn(entry) { entry.value.map(fn(value) { ctx.has_no_effect(value) }).unwrap_or(true) })
+}
+
+// `Option.Some`, and not a function: those start with a lowercase letter.
+fn names_variant(callee: Expr) Bool {
+  case callee.kind {
+    .Field(_, name) => name.len() > 0 and name[0].is_upper(),
+    .Ident(name) => name[0].is_upper(),
+    _ => false,
+  }
+}
+
+// Whether the outermost operation of `expr` gives a value and does nothing else, whatever its
+// operands do. `and` and `or` decide whether their right side runs. A division can stop the
+// program, unless it is by a number other than zero. (By -1 it can overflow.)
+fn only_computes(ctx: Ctx, expr: Expr) Bool {
+  case expr.kind {
+    .Unary(op, _) => op != UnOp.Try,
+    .Binary(op, left, right) => case op {
+      .LogicalAnd => false,
+      .LogicalOr => false,
+      .Range => false,
+      .Assign => false,
+      .Div => is_nonzero_number(right),
+      .Mod => is_nonzero_number(right),
+      // For other types these can be functions of the program.
+      .Eq => ctx.is_built_in(left),
+      .Ne => ctx.is_built_in(left),
+      .Lt => ctx.is_built_in(left),
+      .Le => ctx.is_built_in(left),
+      .Gt => ctx.is_built_in(left),
+      .Ge => ctx.is_built_in(left),
+      _ => true,
+    },
+    _ => false,
+  }
+}
+
+fn is_nonzero_number(expr: Expr) Bool {
+  case expr.kind {
+    .IntLit(n) => n != 0,
+    .FloatLit(n) => n != 0.0,
+    _ => false,
+  }
+}
+
+// Whether the program itself cannot say how values of this type compare or print.
+fn is_built_in(ctx: Ctx, expr: Expr) Bool {
+  ctx.type_of(expr).map(is_built_in_type).unwrap_or(false)
+}
+
+fn is_built_in_type(ty: MonoType) Bool {
+  case ty {
+    .Int => true,
+    .Float => true,
+    .Bool => true,
+    .Byte => true,
+    .String => true,
+    .Void => true,
+    .Vector(part) => is_built_in_type(part),
+    .Optional(part) => is_built_in_type(part),
+    .Dict(key, value) => is_built_in_type(key) and is_built_in_type(value),
+    .Result(ok, err) => is_built_in_type(ok) and is_built_in_type(err),
+    _ => false,
+  }
+}
+
+// ── The operator at the start of a line ─────────────────────────────
+// The first one in `expr` that begins a line, not looking into parentheses or other expressions.
+fn operator_at_line_start(ctx: Ctx, expr: Expr) LineStart? {
+  case expr.kind {
+    .Binary(op, left, right) => if ctx.has_parentheses(expr) {
+      .None
+    } else {
+      case ctx.operator_at_line_start(left) {
+        .Some(found) => .Some(found),
+        .None => {
+          at := ctx.next_code(left.span.end)
+
+          if at.after_line_break {
+            .Some(.{ at: at.pos, op, right })
+          } else {
+            ctx.operator_at_line_start(right)
+          }
+        },
+      }
+    },
+    _ => .None,
+  }
+}
+
+fn has_parentheses(ctx: Ctx, expr: Expr) Bool {
+  case expr.kind {
+    .Binary(_, left, _) => expr.span.start < left.span.start and ctx.source[expr.span.start] == '(',
+    _ => false,
+  }
+}
+
+type NextCode = .{ pos: Int, after_line_break: Bool }
+
+// The next place from `pos` on that is neither space nor comment.
+fn next_code(ctx: Ctx, pos: Int) NextCode {
+  after_line_break := false
+  in_comment := false
+
+  for pos < ctx.source.len() {
+    c := ctx.source[pos]
+
+    if c == '\n' {
+      after_line_break = true
+      in_comment = false
+    } else if !in_comment and !c.is_space() {
+      if c != '/' or ctx.source.get(pos + 1) != .Some('/') {
+        break
+      }
+
+      in_comment = true
+    }
+
+    pos = .inc()
+  }
+
+  .{ pos, after_line_break }
+}
+
+// The text of a short operand, or `x` for a long one.
+fn short_text(ctx: Ctx, expr: Expr) String {
+  text := ctx.source.slice(expr.span.start, expr.span.end)
+
+  if text.len() > 30 or text.contains("\n") {
+    "x"
+  } else {
+    text
+  }
+}

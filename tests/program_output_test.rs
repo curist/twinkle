@@ -1092,3 +1092,11 @@ fn values_are_dropped_after_they_are_computed() {
     let source = include_str!("run/value_discarding.tw");
     assert_eq!(output_of("value-discarding", source), "ok");
 }
+
+/// The boot compiler runs the same program in its own tests.
+#[test]
+fn statements_end_where_they_cannot_go_on() {
+    let source = include_str!("run/lines_and_statements.tw");
+    let expected = include_str!("run/lines_and_statements.expected");
+    assert_eq!(output_of("lines-and-statements", source), expected.trim_end());
+}

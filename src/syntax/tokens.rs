@@ -79,7 +79,6 @@ pub enum TokenKind {
     Dot,        // .
     DotDot,     // ..
     Question,   // ?
-    Semi,       // ;
     FatArrow,   // =>
     Underscore, // _
 
@@ -225,7 +224,6 @@ impl TokenKind {
             TokenKind::Dot => ".",
             TokenKind::DotDot => "..",
             TokenKind::Question => "?",
-            TokenKind::Semi => ";",
             TokenKind::FatArrow => "=>",
             TokenKind::Underscore => "_",
             TokenKind::DollarBrace => "${",

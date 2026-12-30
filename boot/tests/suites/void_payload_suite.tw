@@ -1,11 +1,9 @@
 //! A variant with one payload can be written without it. The payload is then `Void`.
 
-use @std.fs
 use @std.testing.assert
 use @std.testing as runner
 
 use compiler.ir_print.{render_core_module}
-use lib.module.loader
 use tests.helpers.codegen_harness
 use tests.helpers.programs
 use tests.helpers.quick_fixes
@@ -62,26 +60,6 @@ fn same_code(short: String, long: String) Void!String {
   b := try programs.compile_source("${types}${long}")
   try assert.equal(render_core_module(a.core), render_core_module(b.core))
   assert.ok(programs.emit_wat(a) == programs.emit_wat(b), "different code for\n${short}")
-}
-
-fn test_program(name: String) Void!String {
-  folder := "${loader.find_project_root("boot")}/../tests/run"
-  source := try fs.read_text("${folder}/${name}.tw").map_err(fn(_) { "no program" })
-  expected := try fs.read_text("${folder}/${name}.expected").map_err(fn(_) { "no output" })
-
-  // It gathers what it would print, and exits with 1 if that is not its argument.
-  gathering :=
-    \\use @std.proc
-    \\said := Cell.new("")
-    \\fn say(x: String) Void { said.set(said.get().concat(x).concat("\n")) }
-    \\
-
-  check := "\nif proc.args()[0] != said.get() { println(said.get()) proc.exit(1) }\n"
-  code := try codegen_harness.run_with_args(
-    "${gathering}${source.replace("println(", "say(")}${check}",
-    [expected],
-  )
-  assert.equal(code, 0)
 }
 
 // What the server shows for the same mistakes, and the text after formatting.
@@ -150,9 +128,12 @@ pub fn suite() runner.Suite {
     .suite("void payload")
     .test(
       "the program that stage0 runs too prints what is expected",
-      fn() { test_program("void_payload") },
+      fn() { codegen_harness.check_shared_program("void_payload") },
     )
-    .test("a payload starts on the line of its variant", fn() { test_program("payload_line") })
+    .test(
+      "a payload starts on the line of its variant",
+      fn() { codegen_harness.check_shared_program("payload_line") },
+    )
     .test("goes through tasks and channels", test_tasks)
     .test("the short form makes the same code as the long one", test_same_code)
     .test(
@@ -184,7 +165,7 @@ pub fn suite() runner.Suite {
         "x: Void? = .Some({})",
         "x: Void? = .None\ny := case x { .Some() => 1, .None() => 2 }",
         "x: Void? = .None\ny := case x { Option.Some() => 1, Option.None => 2 }",
-        "x: Void? = .None\ny := case x { .Some(v) => { v; 1 }, .None => 2 }",
+        "x: Void? = .None\ny := case x { .Some(v) => {\n  v\n  1\n}, .None => 2 }",
       ]),
     )
     .test(
