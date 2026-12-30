@@ -36,9 +36,9 @@ OVER_VALUES = ['vector', 'index', 'write', 'strings', 'bytes', 'dict', 'fold', '
 NO_END = str(2**61)
 # A name, the file of the runtime, the change, and the program, its arguments and seed that show it.
 MISTAKES = [
-    ('nobody looks for those who wait for the outside', 'twinkle_tasks.c', r'if \(tw_pause && tw_pause\(\)\) return;', '',
+    ('nobody looks for those who wait for the outside', 'twinkle_loop.c', r'if \(tw_pause && tw_pause\(\)\) return;', '',
      'outside', [LONGER], 'too late'),
-    ('a task is lost when another one is next', 'twinkle_tasks.c', r'before->next = t->next;', 'before->next = t->next->next;',
+    ('a task is lost when another one is next', 'twinkle_loop.c', r'before->next = t->next;', 'before->next = t->next->next;',
      'order', [], 'other letters'),
     ('a check does nothing', 'twinkle_turns.c', r'\n  tw_let_others_go\(\);', '', 'works', ['range', LONG_ENOUGH], 'no turn'),
     ('one check is enough for a whole loop', 'twinkle.h', r'#define TW_PIECE 4096', '#define TW_PIECE INT64_MAX',

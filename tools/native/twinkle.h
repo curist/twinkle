@@ -240,16 +240,17 @@ TW_INLINE tw_ref tw_cast_none(tw_ref r) {
 
 // What the code that runs needs all the time or keeps between two calls, and what must not be in variables, as soon as
 // several threads run tasks. All code of the program and nearly all of the runtime runs on stacks
-// of our own (twinkle_tasks.c), and each has this at its end, found from the stack pointer.
+// of our own (twinkle_stacks.c), and each has this at its end, found from the stack pointer.
 //
 // There are no variables of a thread (`_Thread_local`): clang may keep the address of one, and a task can go on in another
 // thread. The address of this state never changes for a task.
 struct tw_state {
-  // The check at which the turn ends, with -DTW_TASK_SEED. Without it nobody uses this. It is there all the same, since the
-  // code that shows errors is compiled without options, and has to find the same places.
+#ifdef TW_TASK_SEED
+  // The check at which the turn ends. First, since the code that shows errors is compiled without this and finds all others from the end.
   uint64_t checks_left;
-  // Random bytes from the system that nobody has got yet.
-  char random[256];
+#endif
+  // Random bytes from the system that nobody has got yet. What is before them must not move the rest.
+  _Alignas(16) char random[256];
   uint32_t random_left;
   // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw.
   int32_t was_replace, dict_order_index, dict_removed_index;
@@ -260,6 +261,7 @@ struct tw_state {
   size_t open_size;
   struct task *task; // that runs here. Null for the loop that gives turns
   // Everything above belongs to the task, and the rest to the thread.
+  struct tw_thread *thread; // that runs here now, see twinkle_threads.h
   // Not 0 if the thread shall stop at its next check, see `tw_check`. Others write it.
   uint32_t asked;
   // This goes along at a switch: new objects lie one after the other from `next` to `limit`. See boot/collector/heap.tw.
@@ -585,7 +587,7 @@ void tw_write(FILE *stream, const char *bytes, size_t length, bool line);
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────────────────
 
-// See twinkle_tasks.c. A program without tasks is one as well. Before `program` it calls `prepare`, on a stack of
+// See twinkle_scheduler.h. A program without tasks is one as well. Before `program` it calls `prepare`, on a stack of
 // our own as well.
 _Noreturn void tw_run(void (*prepare)(void), void (*program)(void), tw_ref (*call)(tw_ref));
 void tw_end_tasks(void);
