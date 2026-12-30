@@ -61,6 +61,17 @@ The syntax is not decided. The author sees a proposal first.
 - Whoever has to change a boundary says so first, and changes this file in the same commit.
 - Branches merge into `native-c-backend` one at a time, and the others take that in before they go on.
 
+### Files to split
+
+Each of these does several things that different parts change. Code is moved and not changed, and the C output stays the same, byte for byte.
+
+| File | Into |
+| --- | --- |
+| `codegen/c/instructions.tw` | Calls and tail calls (traces, C libraries), blocks and loops (checks), structs and arrays (shared fields), casts and tests. What is left hands each instruction to one of them |
+| `codegen/c/module.tw` | The order of the files, types and shapes, functions, start of the program with the collector |
+| `twinkle_tasks.c` | Stacks and overflow (traces), tasks and channels, the loop that gives turns (scheduler) |
+| `twinkle.h` | Traps, objects and allocation, numbers, memory, tasks. `twinkle.h` includes them |
+
 ## Tests before the parts meet
 
 - The simple version on the other side is as unkind as it can be: it switches tasks or collects at every check, from a fixed seed.
@@ -70,6 +81,7 @@ The syntax is not decided. The author sees a proposal first.
 ## Order
 
 1. In progress: traces, steps 2 and 3, C files that stay the same.
-2. After step 2, since it changes where the state of a thread is: the simple versions of boundaries 1 and 2, in one small commit.
-3. Then in parallel: step 4, step 5, step 6, C libraries once the syntax is decided, and `twk` without Deno.
-4. Step 7 after 4, 5 and 6. It joins them, and nothing before it can show that they fit together under real load.
+2. When these are merged: the split below, in commits that only move code.
+3. The simple versions of boundaries 1 and 2, in one small commit.
+4. Then in parallel: step 4, step 5, step 6, C libraries once the syntax is decided, and `twk` without Deno.
+5. Step 7 after steps 4, 5 and 6. It joins them, and nothing before it can show that they fit together under real load.
