@@ -190,8 +190,13 @@ target/renderer.wasm: $(STAGE2_WASM) boot/runtime_trace_renderer.tw $(wildcard b
 	@printf '\n==> Build runtime trap-trace renderer -> $@\n'
 	BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build boot/runtime_trace_renderer.tw --lib -o $@
 
+# The same for native programs: C that `tools/native/build.sh` puts into each of them.
+target/renderer.c: $(STAGE2_WASM) boot/native_trace_renderer.tw $(wildcard boot/lib/debug/*.tw) $(wildcard boot/lib/source/*.tw)
+	@printf '\n==> Build native trace renderer -> $@\n'
+	BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build boot/native_trace_renderer.tw --strip-debug -o $@
+
 # Build the Deno standalone CLI from target/boot.wasm.
-target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
+target/twk: $(STAGE2_WASM) target/renderer.wasm target/renderer.c tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
 	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
 
 # Full standalone CLI rebuild: stage2 payload + Deno compile.

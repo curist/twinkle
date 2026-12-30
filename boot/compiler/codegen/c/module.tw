@@ -9,8 +9,10 @@
 //! - `host`: the host functions that exist in C
 //! - `versions`: the functions of the runtime that exist in C as well
 //! - `names`, `literals`: identifiers and constants
+//! - `call_table`: for the assembly that clang makes of this, not a part of the C
 
 use compiler.codegen.c.body.{empty_body, start_label}
+use compiler.codegen.c.call_table.{file_prefix}
 use compiler.codegen.c.collector.{
   collector_functions, collector_names, exported, root_lines, type_table_lines,
 }
@@ -25,17 +27,22 @@ use compiler.codegen.c.values.{
   types_of,
 }
 use compiler.codegen.c.versions.{is_in_c}
+use compiler.codegen.debug_lines.{RawLine, line_entries, sources, used_files}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FuncDef, ImportDef, TypeDef}
+use lib.debug.native_positions
 
 /// The C program for `linked` with the `collector` that frees its memory, or what it needs that has no version in C. With
 /// `missing_hosts_trap`, a call of a host function without one ends the program instead, for
-/// looking at programs that cannot run natively yet.
-pub fn emit_c(linked: LinkedModule, collector: LinkedModule, missing_hosts_trap: Bool) Result<
-  String,
-  Vector<String>,
-> {
+/// looking at programs that cannot run natively yet. With the root folder of the project as `traced_from`, an error
+/// shows where it happened.
+pub fn emit_c(
+  linked: LinkedModule,
+  collector: LinkedModule,
+  missing_hosts_trap: Bool,
+  traced_from: String?,
+) Result<String, Vector<String>> {
   problems := unsupported(linked, missing_hosts_trap)
   if problems.len() > 0 {
     return .Err(problems)
@@ -44,12 +51,16 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, missing_hosts_trap:
   ts := types_of(linked.types)
   ctx := module_context(ts, linked)
   written := linked.funcs.filter(fn(f) { !is_in_c(f.name) })
-  parts := parts_of(collect f in written {
-    function_lines(ctx, f)
-  })
+  traced := traced_from.is_some()
+  functions := collect f in written {
+    function_with_head(ctx, head(ctx, f), f, traced)
+  }
+  parts := parts_of(functions.map(fn(f) { f.text }))
+
   lines := [
     "// Written by twk. See tools/native for how to compile it.",
     "// parts: ${parts.len()}",
+    traces_line(traced),
     "#include \"twinkle.h\"",
   ]
     .concat(type_lines(ts, linked.types))
@@ -59,17 +70,25 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, missing_hosts_trap:
     .concat(stub_lines(ts, linked.imports))
     .concat(data_lines(ctx, linked))
     .concat(global_lines(ctx, linked))
-    .concat(collect f in linked.funcs {
-      if is_in_c(f.name) {
-        "${head_without_linkage(ctx, f)};"
-      } else {
-        "${head(ctx, f)};"
-      }
+    // The headers have the definitions of these.
+    .concat(collect f in linked.funcs.filter(fn(f) { is_in_c(f.name) }) {
+      "${head_without_linkage(ctx, f)};"
     })
+    .append("TW_KEEP_CALLS_APART")
+    .concat(collect f in written {
+      "${head(ctx, f)};"
+    })
+    .concat(frame_lines(functions))
+    .append("TW_KEEP_CALLS_APART_END")
   for part, i in parts {
     lines = .append("\n#if TW_PART(${i})").concat(part).append("#endif")
   }
-  last := collector_lines(ctx, linked, collector).concat(main_lines(ctx, linked))
+  last := collector_lines(ctx, linked, collector, traced)
+    .concat(main_lines(ctx, linked))
+    .concat(case traced_from {
+      .Some(root) => position_lines(functions, linked, root, parts.len()),
+      .None => [],
+    })
   .Ok("${lines.concat(in_first_part(last)).join("\n")}\n")
 }
 
@@ -302,29 +321,108 @@ fn head_without_linkage(ctx: Context, f: FuncDef) String {
   "${convention(sig.results)}${result_type(sig.results)} ${ctx.name_of(f.name)}(${list})"
 }
 
-fn function_lines(ctx: Context, f: FuncDef) Vector<String> {
-  function_with_head(ctx, head(ctx, f), f)
+// A function with where its lines come from. That is not in `text`, which depends on nothing but what the function
+// does, so that a compiler does not have to look at it again when only its place in the source has changed.
+type WrittenFunction = .{
+  symbol: String,
+  name: String,
+  text: Vector<String>,
+  marks: Vector<RawLine>,
 }
 
-fn function_with_head(ctx: Context, head: String, f: FuncDef) Vector<String> {
+fn function_with_head(ctx: Context, head: String, f: FuncDef, traced: Bool) WrittenFunction {
   ctx.name = f.name
   ctx.signature = ctx.signatures.func_signature(f.name)
   ctx.locals = f.params.concat(f.locals)
   body := ctx.function_body(f.body)
-  start := if body.is_loop() {
-    ["${start_label}:;"]
+  symbol := ctx.name_of(f.name)
+  top := (if body.is_loop() {
+    ["${head} {", "${start_label}:;"]
   } else {
-    []
+    ["${head} {"]
+  }).concat(ctx.local_lines(f.params.len()))
+  file := cond {
+    !traced => [],
+    // Clang counts the lines of each function from its start, and says which function that is.
+    body.marks.len() > 0 => ["#line 1 \"${file_prefix}${symbol}\""],
+    _ => ["#line 1 \"${symbol}\""],
   }
-  ["", "${head} {"]
-    .concat(start)
-    .concat(ctx.local_lines(f.params.len()))
-    .concat(body.lines)
-    .append("}")
+  .{
+    symbol,
+    name: f.name,
+    text: [""].concat(file).concat(top).concat(body.lines).append("}"),
+    marks: body.marks.map(fn(m) {
+      m.offset = m.offset + top.len() + 1
+      m
+    }),
+  }
+}
+
+// Functions of the source keep their frames when they call another one at their end. The specification
+// says which calls give it up, and only those do.
+fn frame_lines(functions: Vector<WrittenFunction>) Vector<String> {
+  collect f in functions.filter(fn(f) { f.marks.len() > 0 }) {
+    "TW_KEEPS_FRAME(${f.symbol})"
+  }
+}
+
+// ── Traces ─────────────────────────────────────────────────────────────
+// `tools/native/build.sh` looks for this.
+fn traces_line(traced: Bool) String {
+  if traced {
+    "// traces: yes"
+  } else {
+    "// traces: no"
+  }
+}
+
+fn position_lines(
+  functions: Vector<WrittenFunction>,
+  linked: LinkedModule,
+  root: String,
+  parts: Int,
+) Vector<String> {
+  reg := sources(linked.debug_files)
+  positions := collect f in functions.filter(fn(f) { f.marks.len() > 0 }) {
+    native_positions.FunctionLines.{
+      symbol: f.symbol,
+      name: f.name,
+      lines: line_entries(reg, f.marks),
+    }
+  }
+  files := used_files(linked.debug_files, positions.map(fn(p) { p.lines }))
+  bytes := native_positions.encode(root, files, positions)
+  tables := collect i in 0..parts {
+    "tw_calls_${i}"
+  }
+
+  // The names are those in the assembly, on any system.
+  ["", "#ifdef TW_TRACES"]
+    .concat(collect t in tables {
+      "extern const unsigned char ${t}[] __asm__(\"${t}\");"
+    })
+    .append("const unsigned char *const tw_call_tables[] = {")
+    .append("#ifdef TW_ONLY")
+    .concat(collect t in tables {
+      "  ${t},"
+    })
+    .append("#else")
+    .append("  tw_calls_0,")
+    .append("#endif")
+    .append("  0};")
+    .append("const size_t tw_positions_size = ${bytes.len()};")
+    .append("const char tw_positions[] =")
+    .concat(collect l in string_lines(bytes) {
+      "  ${l}"
+    })
+    .append("  ;")
+    .append("#endif")
 }
 
 // ── The collector ──────────────────────────────────────────────────────
-fn collector_lines(program: Context, linked: LinkedModule, collector: LinkedModule) Vector<String> {
+fn collector_lines(program: Context, linked: LinkedModule, collector: LinkedModule, traced: Bool) Vector<
+  String,
+> {
   ctx := module_context(types_of(collector.types), collector)
   for name, c_name in collector_names(collector) {
     if !is_in_c(name) {
@@ -343,7 +441,7 @@ fn collector_lines(program: Context, linked: LinkedModule, collector: LinkedModu
     heads[f.name] = "${linkage}${head_without_linkage(ctx, f)}"
   }
   bodies := collect f in funcs {
-    function_with_head(ctx, heads[f.name].unwrap_or(""), f).join("\n")
+    function_with_head(ctx, heads[f.name].unwrap_or(""), f, traced).text.join("\n")
   }
   roots := collect g in linked.globals {
     if program.types.letter(g.ty) != "r" {
@@ -351,7 +449,13 @@ fn collector_lines(program: Context, linked: LinkedModule, collector: LinkedModu
     }
     program.name_of(g.name)
   }
-  ["", "#ifdef TW_COLLECTOR"]
+  start := if traced {
+    ["", "#line 1 \"the rest of the program\""]
+  } else {
+    [""]
+  }
+  start
+    .append("#ifdef TW_COLLECTOR")
     .concat(collect text in heads.values() {
       "${text};"
     })

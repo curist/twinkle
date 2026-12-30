@@ -17,6 +17,7 @@ use compiler.codegen.codegen
 use compiler.codegen.linker.{LinkedModule, link, linked_symbol}
 use compiler.codegen.wasm_ir.{FieldDef, FuncDef, ImportDef, Instr, TypeDef, ValType}
 use compiler.native_collector.{link_collector}
+use lib.source.span
 use tests.helpers.programs
 
 fn program(types: Vector<TypeDef>, imports: Vector<ImportDef>, funcs: Vector<FuncDef>) LinkedModule {
@@ -43,7 +44,7 @@ fn func(name: String, params: Vector<ValType>, results: Vector<ValType>, body: V
 }
 
 fn c_of(linked: LinkedModule) Result<String, String> {
-  emit_c(linked, no_collector(), false).map_err(fn(problems) { problems.join("\n") })
+  emit_c(linked, no_collector(), false, .None).map_err(fn(problems) { problems.join("\n") })
 }
 
 // The lines of the function `name`, without those of its declaration.
@@ -98,6 +99,55 @@ fn test_operands_keep_their_value() Result<Void, String> {
       "return TW_MUL64(TW_ADD64(t0, p1), t1);",
     ],
   )
+}
+
+// The first call is at `start` in the source, and the second one gives up the frame.
+fn traced(start: Int) Result<String, String> {
+  linked := program(
+    [],
+    [],
+    [
+      func("g1", [.I64], [.I64], [.LocalGet(0)]),
+      func(
+        "f",
+        [.I64],
+        [.I64],
+        [
+          .SpanMark(span.new(0, start, start + 2)),
+          .LocalGet(0),
+          .Call("g1"),
+          .SpanMark(span.new(0, start + 3, start + 5)),
+          .ReturnCall("g1"),
+        ],
+      ),
+    ],
+  )
+  linked.debug_files = [.{ file_id: 0, path: "main.tw", source: "ab\ncd\nef\ngh\nij\n" }]
+  emit_c(linked, no_collector(), false, .Some("/root")).map_err(fn(problems) { problems.join("\n") })
+}
+
+fn before_positions(c: String) String {
+  c.split("const size_t tw_positions_size")[0]
+}
+
+fn test_positions_are_apart() Result<Void, String> {
+  c := try traced(0)
+
+  // Clang counts the lines of a function from here.
+  try assert.is_true(c.contains("#line 1 \"twinkle/f\"\nTW_LOCAL int64_t f(int64_t p0) {"))
+  try assert.is_true(c.contains("#line 1 \"g1\"\nTW_LOCAL int64_t g1("))
+  try assert.is_true(c.contains("TW_KEEPS_FRAME(f)"))
+  try assert.is_true(!c.contains("TW_KEEPS_FRAME(g1)"))
+
+  // Code above moves the function to another line, and nothing changes but the table.
+  moved := try traced(6)
+  try assert.equal(before_positions(moved), before_positions(c))
+  try assert.is_true(moved != c)
+
+  // Without a root there is no trace of all this.
+  linked := program([], [], [func("f", [], [], [.SpanMark(span.new(0, 0, 1)), .Unreachable])])
+  plain := try c_of(linked)
+  assert.is_true(!plain.contains("#line") and !plain.contains("tw_positions"))
 }
 
 fn test_traps_come_in_order() Result<Void, String> {
@@ -257,7 +307,7 @@ fn test_calls_of_function_values() Result<Void, String> {
     body_of(c, "go"),
     ["TW_TAIL return ((tw_function_lf_)tw_nonnull_func(p1))(p0, 0);"],
   )
-  assert.equal(body_of(c, "once"), ["((tw_function_lf_)p0)(1, 0);"])
+  assert.equal(body_of(c, "once"), ["TW_APART ((tw_function_lf_)p0)(1, 0);"])
 }
 
 fn test_several_results() Result<Void, String> {
@@ -436,7 +486,7 @@ fn test_what_is_missing_is_named() Result<Void, String> {
     [imp],
     [func("f", [], [], [.Block("b", .None, [.I32Const(0), .CallIndirect("T", 0)])])],
   )
-  case emit_c(linked, no_collector(), false) {
+  case emit_c(linked, no_collector(), false, .None) {
     .Ok(_) => try assert.fail("accepted"),
     .Err(problems) => try assert.equal(
       problems,
@@ -444,7 +494,7 @@ fn test_what_is_missing_is_named() Result<Void, String> {
     ),
   }
   linked.funcs = []
-  case emit_c(linked, no_collector(), true) {
+  case emit_c(linked, no_collector(), true, .None) {
     .Ok(c) => assert.is_true(c.contains("tw_trap(\"no host function console.log in C\")")),
     .Err(problems) => .Err(problems.join("\n")),
   }
@@ -592,7 +642,7 @@ fn test_the_collector_is_in_native_programs_only() Result<Void, String> {
   artifacts := try programs.compile_source("println(\"hello\")\n")
   linked := programs.link(artifacts)
   try assert.is_false(linked.funcs.any(fn(f) { f.name.contains("collector") }))
-  c := try emit_c(linked, link_collector(codegen.runtime()), false).map_err(fn(problems) { problems.join(
+  c := try emit_c(linked, link_collector(codegen.runtime()), false, .None).map_err(fn(problems) { problems.join(
     "\n",
   ) })
   for name in ["create", "allocate", "begin", "add_root", "add_words", "trace", "sweep"] {
@@ -609,6 +659,7 @@ pub fn suite() runner.Suite {
   runner
     .suite("C backend")
     .test("operands keep their value", test_operands_keep_their_value)
+    .test("positions are apart from the functions", test_positions_are_apart)
     .test("traps come in order", test_traps_come_in_order)
     .test("jumps", test_jumps)
     .test("checks follow the types", test_checks_follow_the_types)

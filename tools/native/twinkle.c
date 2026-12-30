@@ -31,13 +31,43 @@ _Noreturn void tw_exit(int code) {
   _exit(code & 255);
 }
 
+// ── Errors ────────────────────────────────────────────────────────────────────────────────
+
+struct tw_report tw_report;
+static bool program_runs;
+
+_Noreturn void tw_trap_null(void) { tw_trap("dereferencing a null pointer"); }
+_Noreturn void tw_trap_bounds(void) { tw_trap("array element access out of bounds"); }
+_Noreturn void tw_trap_cast(void) { tw_trap("illegal cast"); }
+_Noreturn void tw_trap_data(void) { tw_trap("data segment out of bounds"); }
+
 _Noreturn void tw_die(const char *message) { tw_die_with(message, strlen(message)); }
 
 _Noreturn void tw_die_with(const char *message, size_t length) {
+  tw_end_with(message, length, tw_trace, tw_note_calls(__builtin_frame_address(0)));
+}
+
+_Noreturn void tw_end_with(const char *message, size_t length, const uint64_t *trace, size_t count) {
+  // Something is wrong with the trace itself. The first error is the one that matters.
+  bool again = tw_report.message;
+  if (!again) tw_report = (struct tw_report){message, length, trace, count};
+  if (again || !program_runs) tw_report_plainly();
   fflush(stdout);
-  fputs("error: ", stderr);
-  fwrite(message, 1, length, stderr);
-  putc('\n', stderr);
+#ifdef TW_DEBUG_ABORT
+  tw_report_plainly();
+#endif
+  tw_run_on_new_stack(tw_report_with_trace);
+}
+
+// This is all that a program without positions prints. The one that runs as Wasm prints the same then, in
+// the same colors (`no_debug_fallback` in boot/runtime_trace_renderer.tw).
+_Noreturn void tw_report_plainly(void) {
+  char *no = getenv("NO_COLOR");
+  bool color = !no || !*no;
+  fputs(color ? "\033[31;1merror\033[0m: \033[1m" : "error: ", stderr);
+  fwrite(tw_report.message, 1, tw_report.length, stderr);
+  fputs(color ? "\033[0m\n" : "\n", stderr);
+  if (program_runs) fputs("  (no Twinkle stack trace available)\n", stderr);
 #ifdef TW_DEBUG_ABORT
   abort();
 #endif
@@ -134,5 +164,6 @@ _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t mo
     most_memory = most_pages;
     tw_memory_size = (uint64_t)memory_pages << 16;
   }
+  program_runs = true;
   tw_run(program, call);
 }

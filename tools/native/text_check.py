@@ -9,13 +9,12 @@ which no program does: that has to end with the error that Wasm has.
 import argparse
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, RUNTIME, jobs, natively, outcome
+from check import BUILDS, HERE, ROOT, copy_of_runtime, jobs, natively, outcome
 
 CPU_SECONDS = 20
 
@@ -77,9 +76,7 @@ def main():
         def run(number, build, name='', old='', new=''):
             """What the program does after the change, or an error of clang."""
             here = f'{folder}/{number}_{build}'
-            os.makedirs(here)
-            for f in RUNTIME:
-                shutil.copy(f'{HERE}/{f}', here)
+            copy_of_runtime(here)
             with open(f'{here}/twinkle_text.h') as f:
                 text = f.read()
             if text.count(old) != 1:

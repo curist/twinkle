@@ -77,7 +77,10 @@ void tw_start_heap(void) {
   if (touch) memset(tw_heap.next, 1, (size_t)atoll(touch) << 20);
 }
 void tw_end_heap(void) {}
-void *tw_allocate_slowly(size_t size) { tw_out_of_memory(); }
+void *tw_allocate_slowly(size_t size) {
+  if (tw_report.message) tw_report_plainly();
+  tw_out_of_memory();
+}
 
 #else
 
@@ -237,6 +240,8 @@ static void *allocate_and_count(size_t size) {
 }
 
 void *tw_allocate_slowly(size_t size) {
+  // The renderer of the trace has used up its memory, and the one of the program is not for it.
+  if (tw_report.message) tw_report_plainly();
   tw_need_room();
   if (TW_UNLIKELY(options.every)) return allocate_and_count(size);
   void *at = options.every_range ? 0 : (void *)tw_collector_allocate(HEAP, (int64_t)size);

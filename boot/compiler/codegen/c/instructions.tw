@@ -9,6 +9,8 @@ use compiler.codegen.c.values.{
   unpacked,
 }
 use compiler.codegen.wasm_ir.{HeapType, Instr, ValType}
+use lib.source.span
+use lib.source.span.{Span}
 
 /// What the instructions of a function need to know. `label` is the only part that differs
 /// inside a function.
@@ -39,13 +41,32 @@ pub fn name_of(ctx: Context, sym: String) String {
 }
 
 pub fn instrs(ctx: Context, body: Vector<Instr>, b: Body) Body {
-  for instr in body {
+  for instr, i in body {
     if !b.live {
+      // Wasm has the rest as well, and code behind it goes on with the position from there.
+      b.span = last_span(body.slice(i, body.len())).unwrap_or(b.span)
       break
     }
     b = ctx.instr(instr, b)
   }
   b
+}
+
+fn last_span(body: Vector<Instr>) Span? {
+  found: Span? = .None
+  for instr in body {
+    inner := case instr {
+      .SpanMark(at) => .Some(at),
+      .Block(_, _, inside) => last_span(inside),
+      .Loop(_, _, inside) => last_span(inside),
+      .If(_, yes, no) => last_span(yes.concat(no)),
+      _ => .None,
+    }
+    if inner.is_some() {
+      found = inner
+    }
+  }
+  found
 }
 
 // ── Shapes that many instructions share ─────────────────────────────────
@@ -340,11 +361,9 @@ fn push_results(ctx: Context, b: Body, n: Int, called: CExpr, results: Vector<Va
       name := b.next_temporary()
       b = .drop_operands(n)
       b.temporaries = .inc()
-      b = .line("${result_type(ctx.types.letters(results))} ${name} = ${called.text()};")
-      for ty, i in results {
-        b = .push(.{ expr: .Name("${name}.r${i}"), ty })
-      }
       b
+        .line("${result_type(ctx.types.letters(results))} ${name} = ${called.text()};")
+        .push_all(name, results)
     },
   }
 }
@@ -381,7 +400,18 @@ fn called_value(ctx: Context, b: Body, ty: String) CExpr {
 
 fn value_call(ctx: Context, b: Body, ty: String) Body {
   (params, results) := ctx.types.func_type_of(ty)
-  ctx.push_results(b, params.len() + 1, ctx.called_value(b, ty), results)
+  called := ctx.called_value(b, ty)
+  shape := ctx.types.letters(results)
+  b = .drop_operands(params.len() + 1)
+  if results.len() == 0 {
+    return b.line("TW_APART ${called.text()};")
+  }
+
+  // `TW_APART` is for statements, so the variable comes first.
+  name := b.next_temporary()
+  b.temporaries = .inc()
+  b = .line("${result_type(shape)} ${name};").line("TW_APART ${name} = ${called.text()};")
+  b.push_all(name, results)
 }
 
 // Where the signatures differ, the call is not part of a cycle, and nothing depends on the
@@ -389,11 +419,18 @@ fn value_call(ctx: Context, b: Body, ty: String) Body {
 fn tail_call(ctx: Context, b: Body, sig: Signature, called: CExpr) Body {
   text := called.text()
   same := sig.params == ctx.signature.params and sig.results == ctx.signature.results
-  cond {
+
+  // The frame is given up here. Where clang keeps it all the same, a trace leaves it out,
+  // because it has no position.
+  here := b.span
+  b.span = span.unknown()
+  b = cond {
     same => b.leave("TW_TAIL return ${text};"),
     sig.results == "" => b.line("${text};").leave("return;"),
     _ => b.leave("return ${text};"),
   }
+  b.span = here
+  b
 }
 
 // A call of the function itself is a loop.
@@ -732,7 +769,10 @@ fn instr(ctx: Context, instr: Instr, b: Body) Body {
       .I32,
     ),
     // Without effect on the program
-    .SpanMark(_) => b,
+    .SpanMark(at) => {
+      b.span = at
+      b
+    },
     .Unlikely => {
       b.unlikely = true
       b

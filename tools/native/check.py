@@ -38,13 +38,18 @@ BUILDS = {
     'O2': ['-O2'],
     # With the collector, and a check of the type of each object at each access.
     'types': ['-O1', '-DTW_DEBUG', '-fsanitize=undefined', '-fno-sanitize-recover=all'],
-    'check': ['--check'],
+    # Without traces, for which the clang of a Linux system can be too old. trace_check.py has them with sanitizers.
+    'check': ['--check', '--strip-debug'],
 }
 if os.environ.get('NATIVE_TARGET'):
     del BUILDS['check']
 # What build.sh needs beside the program.
 RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle_tasks.c', 'twinkle.h', 'twinkle_host.h', 'twinkle_processor.h',
-           'twinkle_system.h', 'twinkle_text.h']
+           'twinkle_system.h', 'twinkle_text.h', 'twinkle_trace.c']
+# The compiler's part of the same version, which build.sh looks for beside itself first.
+RENDERER = f'{ROOT}/target/renderer.c'
+# So does a copy of it, for `twk`.
+os.environ.setdefault('TWK', f'{ROOT}/target/twk')
 
 
 def jobs(most):
@@ -63,6 +68,7 @@ def copy_of_runtime(folder, file=None, pattern='', replacement=''):
     os.makedirs(folder, exist_ok=True)
     for f in RUNTIME:
         shutil.copy(f'{HERE}/{f}', folder)
+    shutil.copy(RENDERER, folder)
     if not file:
         return None
     with open(f'{folder}/{file}') as f:

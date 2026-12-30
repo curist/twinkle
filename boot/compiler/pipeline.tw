@@ -167,6 +167,11 @@ pub fn emit_c(artifacts: PipelineArtifacts, missing_hosts_trap: Bool) Result<Str
     rt.link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, artifacts.debug_files),
     link_collector(rt),
     missing_hosts_trap,
+    if artifacts.strip_debug {
+      .None
+    } else {
+      .Some(artifacts.project_root)
+    },
   )
 }
 

@@ -1,0 +1,32 @@
+//! Call table command: a step in building a native program. `tools/native/build.sh` calls it with the assembly that
+//! clang made of the C. See `compiler.codegen.c.call_table`.
+
+use @std.fs
+use @std.proc
+
+use commands.common.{fs_error_message}
+use compiler.codegen.c.call_table.{add_call_table}
+use lib.argparse.app.{ParseResult}
+
+fn stop(message: String) Never {
+  eprintln("error: ${message}")
+  proc.exit(1)
+}
+
+pub fn run_call_table_command(parsed: ParseResult) {
+  file := parsed.positional[0]
+  name := parsed.positional[1]
+  out := parsed.get_option("output").unwrap_or(file)
+  text := case fs.read_text(file) {
+    .Ok(text) => text,
+    .Err(err) => stop("failed to read '${file}': ${fs_error_message(err)}"),
+  }
+  result := case add_call_table(text, name, parsed.has_flag("for-debugger")) {
+    .Ok(result) => result,
+    .Err(problem) => stop(problem),
+  }
+  case fs.write_text(out, result) {
+    .Ok(_) => {},
+    .Err(err) => stop("failed to write '${out}': ${fs_error_message(err)}"),
+  }
+}

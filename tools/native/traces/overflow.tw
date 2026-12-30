@@ -1,0 +1,12 @@
+// The stack runs out. The two backends have stacks of different sizes, so the program calls nothing but itself.
+fn down(n: Int) Int {
+  1 + down(n + 1)
+}
+
+fn start(n: Int) Int {
+  x := down(n)
+  x + 1
+}
+
+println("before")
+println(start(0))

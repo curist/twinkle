@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""The trace of an error that ends a native program, compared line by line with the one on Wasm: the programs of
+tools/native/traces with every kind of error, in functions of the prelude, closures, generic functions, tasks and several files, and
+with a stack that runs out. How it is found is in docs/design/native-backend.md.
+
+    tools/native/trace_check.py [--builds O0,O2,check]
+
+And what a program shows whose source is not there any more, one without positions, and one without
+memory. Then mistakes in the runtime and in the tables, which one of the programs has to show.
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+from check import BUILDS, HERE, ROOT, copy_of_runtime, jobs, limited, natively, not_killed, often
+
+TWK = os.environ.get('TWK', f'{ROOT}/target/twk')
+TRACES = f'{HERE}/traces'
+# The arguments of each program, which choose an error.
+OPTIONS = {**{name: BUILDS[name] for name in ('O0', 'O2')}, 'check': ['--check']}
+CASES = {
+    'traps.tw': ['divide', 'rest', 'pick', 'negative', 'large vector', 'put', 'byte', 'error', 'missing key', 'not a number',
+                 'first of two', 'second of two', 'capacity'],
+    'callers.tw': ['map', 'sort', 'fold', 'iterator', 'closure', 'generic', 'generic numbers', 'defer', 'in defer', 'tail calls',
+                   'last calls', 'other shape', 'loop of calls', 'each other', 'recursion', 'deep', 'deep before'],
+    'tasks.tw': ['awaited', 'awaited twice', 'awaited late', 'not awaited', 'caught', 'in the program', 'overflow',
+                 'caught overflow', 'closed channel', 'nobody left'],
+    'deadlocks.tw': ['alone', 'a task waits first', 'the program waits first', 'after a yield', 'a task ends last',
+                     'the program has ended', 'for each other', 'after sleeping'],
+    'overflow.tw': [''],
+    'files/main.tw': [''],
+}
+OUT_OF_MEMORY = 'error: out of memory'
+STRIPPED = '  (no Twinkle stack trace available)\n'
+# A name, options, the change, and a program with the case that shows it. `calls` is a change of the assembly before
+# `twk call-table` reads it, and `table` one behind it.
+MISTAKES = [
+    ('clang makes one call out of two', 'O2', 'twinkle.h', r'__attribute__\(\(nomerge\)\)', '__attribute__((flatten))', 'traps.tw', 'first of two|second of two'),
+    ('clang gives up frames', 'O2', 'twinkle.h', r'(#define TW_KEEPS_FRAME\(f\)) TW_LOCAL.*', r'\1', 'callers.tw', 'each other'),
+    ('a call that was put in place counts as one of its caller', 'O2', 'calls', r' twinkle/[^ ]* @\[( twinkle/.*)$', r'\1', 'callers.tw', 'generic|recursion'),
+    ('each call has the line before it', 'O2', 'table', r'^(\t\.uleb128 .*tw\d+-.*,)(\d+)$',
+     lambda m: f'{m[1]}{int(m[2]) - 1}', 'callers.tw', 'defer|closure'),
+    ('an error loses its trace on the way out of a task', 'O2', 'twinkle_tasks.c', r'  memcpy\(e->message \+ length, tw_trace, trace\);',
+     '  memset(e->message + length, 0, trace);', 'tasks.tw', 'awaited'),
+    ('waiting for a task gives the trace of who waits', 'O2', 'twinkle_tasks.c', r'f->length, take_trace\(f\), f->exits',
+     'f->length, tw_note_calls(__builtin_frame_address(0)), f->exits', 'tasks.tw', 'awaited twice'),
+    ('the innermost frame is lost', 'O2', 'twinkle_tasks.c', r'  return add_returns\(1, frame\);',
+     '  return add_returns(1, **(void *const *const *)frame);', 'traps.tw', 'error|divide'),
+    ('an overflow has the calls of its handler', 'O0', 'twinkle_tasks.c', r'add_returns\(2, \(const uint64_t \*\)frame\)',
+     'add_returns(2, __builtin_frame_address(0))', 'overflow.tw', ''),
+    ('a program does without its colors', 'O2', 'renderer.c', r'NO_COLOR', 'NO_COLOUR', 'traps.tw', 'divide'),
+]
+
+
+def shown(command, colors=False, environment={}, feed=None):
+    """What the program prints, all of what it writes for errors, and its exit code."""
+    environment = {'TW_HEAP_MB': '2000', **os.environ, 'NO_COLOR': '' if colors else '1', **environment}
+    p = subprocess.run(limited(command, 120), capture_output=True, stdin=subprocess.DEVNULL, env=environment, timeout=2400)
+    not_killed(p.returncode)
+    return p.stdout.decode(errors='replace'), p.stderr.decode(errors='replace'), p.returncode
+
+
+def differences(what, got, want):
+    if got == want:
+        return []
+    texts = [f'{out}{err}(exit code {code})'.replace('\n', '\n      ') for out, err, code in (got, want)]
+    return [f'{what}\n    native\n      {texts[0]}\n    wanted\n      {texts[1]}']
+
+
+class DoesNotCompile(Exception):
+    pass
+
+
+class Check:
+    def __init__(self, folder, builds, pool):
+        self.folder, self.builds, self.pool = folder, builds, pool
+        self.wasm = {}
+
+    def native(self, source, name, options, script=f'{HERE}/build.sh', environment={}):
+        exe = f'{self.folder}/{re.sub(chr(92) + "W", "_", source)}_{name}'
+        p = subprocess.run([script, source, '-o', exe, *options], capture_output=True, text=True,
+                           env={**os.environ, 'TWK': TWK, **environment})
+        if p.returncode:
+            raise DoesNotCompile(f'{source} {name} does not compile\n{p.stderr[:3000]}')
+        return exe
+
+    def wanted(self, program, case, colors=False):
+        key = program, case, colors
+        if key not in self.wasm:
+            self.wasm[key] = shown([TWK, 'run', f'{TRACES}/{program}', '--', case], colors)
+        return self.wasm[key]
+
+    def compared(self, program, build):
+        """The differences of all cases of a program, with and without many collections."""
+        exe = self.native(f'{TRACES}/{program}', build, OPTIONS[build])
+        problems = []
+        for case in CASES[program]:
+            if build == 'check' and 'overflow' in program + case:
+                continue  # the sanitizer ends the program by itself
+            for mode, environment in {'': {}, ' with collections': often(1)}.items():
+                if mode and build == 'check':
+                    continue  # it has no collector
+                got = shown(natively([exe, case]), False, environment)
+                problems += differences(f'{program} {case}, {build}{mode}', got, self.wanted(program, case))
+        if build == 'check':
+            return problems
+        case = CASES[program][0]
+        problems += differences(f'{program} {case}, {build}, with colors', shown(natively([exe, case]), True),
+                                self.wanted(program, case, True))
+        return problems
+
+    def without_source(self, build):
+        """The source goes away while the program runs, so that neither backend finds it."""
+        texts = []
+        for name in 'native', 'wasm':
+            project = f'{self.folder}/gone_{build}_{name}/project'
+            os.makedirs(project)
+            for f in 'waits.tw', 'twinkle.toml':
+                shutil.copy(f'{TRACES}/{f}', project)
+            source = f'{project}/waits.tw'
+            command = natively([self.native(source, build, OPTIONS[build])]) if name == 'native' else [TWK, 'run', source]
+            p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                 env={**os.environ, 'NO_COLOR': '1'})
+            first = p.stdout.readline()
+            os.remove(source)
+            out, err = p.communicate(timeout=1200)
+            texts.append((first + out, err, p.returncode))
+        problems = differences(f'without its source, {build}', *texts)
+        if 'waits.tw:' not in texts[0][1]:
+            problems.append(f'without its source, {build}: no position\n{texts[0][1]}')
+        return problems
+
+    def stripped(self, build):
+        """No positions, no names, and the same text as a stripped program on Wasm."""
+        exe = self.native(f'{TRACES}/traps.tw', f'{build}_stripped', [*OPTIONS[build], '--strip-debug'])
+        problems = differences(f'stripped, {build}', shown(natively([exe, 'divide'])),
+                               ('before divide\n', f'error: divide by zero\n{STRIPPED}', 1))
+        problems += differences(f'stripped, {build}, with colors', shown(natively([exe, 'divide']), True),
+                                ('before divide\n', f'\x1b[31;1merror\x1b[0m: \x1b[1mdivide by zero\x1b[0m\n{STRIPPED}', 1))
+        with open(exe, 'rb') as f:
+            if b'traps.tw' in f.read():
+                problems.append(f'stripped, {build}: the name of the source is still there')
+        return problems
+
+    def without_memory(self, build):
+        exe = self.native(f'{TRACES}/memory.tw', build, OPTIONS[build])
+        out, err, code = shown(natively([exe]), False, {'TW_HEAP_MB': '48'})
+        if out == 'before\n' and code == 1 and err.startswith(OUT_OF_MEMORY) and re.search(
+                r'^  at grow \(memory\.tw:5:\d+\)\n  at <script> \(memory\.tw:14:8\)\n\Z', err, re.M):
+            return []
+        return [f'without memory, {build}\n{out}{err}(exit code {code})']
+
+    def overflow_of_two(self, build):
+        """Where the stack ends depends on the size of the frames. But no call can be missing, or be there twice."""
+        exe = self.native(f'{TRACES}/overflow_of_two.tw', build, OPTIONS[build])
+        problems = []
+        for command in natively([exe]), [TWK, 'run', f'{TRACES}/overflow_of_two.tw']:
+            out, err, code = shown(command)
+            calls = re.findall(r'^  at (\w+) \(overflow_of_two\.tw:[37]:\d+\)$', err, re.M)
+            if not (code == 1 and err.startswith('error: stack overflow\n') and len(calls) == 30
+                    and all(a != b for a, b in zip(calls, calls[1:]))):
+                problems.append(f'two functions that use up the stack, {build}: {command}\n{out}{err}(exit code {code})')
+        return problems
+
+    def noticed(self, number, mistake):
+        name, build, file, pattern, replacement, program, cases = mistake
+        copy = f'{self.folder}/mistake_{number}'
+        environment = {}
+        if file in ('calls', 'table'):
+            reason = copy_of_runtime(copy)
+            environment['TWK'] = f'{copy}/twk'
+            with open(f'{copy}/change.py', 'w') as f:
+                f.write(CHANGE)
+            with open(f'{copy}/twk', 'w') as f:
+                change = f'{sys.executable} "{copy}/change.py" {number} "$2"'
+                order = [f'"{TWK}" "$@"', change] if file == 'table' else [change, f'"{TWK}" "$@"']
+                f.write(f'#!/bin/sh\nset -e\nif [ "$1" != call-table ]; then exec "{TWK}" "$@"; fi\n' + '\n'.join(order) + '\n')
+            os.chmod(f'{copy}/twk', 0o755)
+        else:
+            reason = copy_of_runtime(copy, file, pattern, replacement)
+        if reason:
+            return [f'the mistake "{name}": {reason}']
+        exe = self.native(f'{TRACES}/{program}', f'mistake_{number}', OPTIONS[build], f'{copy}/build.sh', environment)
+        for case in cases.split('|'):
+            if shown(natively([exe, case])) != self.wanted(program, case):
+                return []
+        return [f'nobody notices the mistake "{name}"']
+
+
+# Changes a file of assembly as MISTAKES says.
+CHANGE = f'''import re, sys
+sys.path.insert(0, {HERE!r})
+from trace_check import MISTAKES
+_, _, _, pattern, replacement, _, _ = MISTAKES[int(sys.argv[1])]
+text, count = re.subn(pattern, replacement, open(sys.argv[2]).read(), flags=re.M)
+if not count:
+    sys.exit('there is nothing to change')
+open(sys.argv[2], 'w').write(text)
+'''
+
+
+def attempt(part, *arguments):
+    try:
+        return part(*arguments)
+    except DoesNotCompile as e:
+        return [str(e)]
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # With zig there is no sanitizer for addresses, and what other systems have as clang can be too old.
+    here = sys.platform == 'darwin' and not os.environ.get('NATIVE_TARGET')
+    p.add_argument('--builds', default='O0,O2,check' if here else 'O0,O2')
+    args = p.parse_args()
+    with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:
+        check = Check(folder, args.builds.split(','), pool)
+        work = []
+        for build in check.builds:
+            work += [(check.compared, program, build) for program in CASES]
+            work += [(check.without_source, build), (check.stripped, build)]
+            if build != 'check':
+                work += [(check.without_memory, build), (check.overflow_of_two, build)]
+        work += [(check.noticed, *m) for m in enumerate(MISTAKES)]
+        problems = [p for found in pool.map(lambda w: attempt(*w), work) for p in found]
+    for problem in problems:
+        print(problem)
+    print(f'traces: {len(problems)} problems')
+    return 1 if problems else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
