@@ -1057,3 +1057,15 @@ pub fn shown(s: Second) String { "second ${s.n}" }
         "first 1 second 20 first 3"
     );
 }
+
+/// The generic function is compiled for a closure with its own types, since one is passed to it.
+#[test]
+fn a_builtin_as_a_value_beside_a_closure() {
+    let source = r#"
+fn show_all(xs: Vector<Int>) Vector<String> { xs.map(Int.to_string) }
+fn mark_all(xs: Vector<Int>, s: String) Vector<String> { xs.map(fn(x) { "${s}${x}" }) }
+println(show_all([1, 2]).join(" "))
+println(mark_all([1, 2], "a").join(" "))
+"#;
+    assert_eq!(output_of("builtin-value", source), "1 2\na1 a2");
+}
