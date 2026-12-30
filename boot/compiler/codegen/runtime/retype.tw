@@ -6,6 +6,7 @@
 //! another element type. Only boxed vectors have a field for the length of the tail. For others
 //! that is the length of the array. Calls lead to the copy of the callee, where one is needed.
 
+use compiler.codegen.refs.{fold_refs, functions_in}
 use compiler.codegen.runtime.arr.{pv_TAIL_LEN}
 use compiler.codegen.runtime.owned_vec.{Family, pv_TAIL}
 use compiler.codegen.wasm_ir.{FuncDef, HeapType, Instr, ValType}
@@ -30,7 +31,7 @@ pub fn retyped(funcs: Vector<FuncDef>, roots: Vector<String>, f: Family) Vector<
     case by_name.get(name) {
       .Some(func) => if !reached.has(name) {
         reached[name] = func
-        for callee in calls(func.body, []) {
+        for callee in functions_in(func.body) {
           if !by_name.has("${callee}${f.suffix}") {
             work = .append(callee)
           }
@@ -51,7 +52,7 @@ pub fn retyped(funcs: Vector<FuncDef>, roots: Vector<String>, f: Family) Vector<
     settled = true
     for name, func in reached {
       if !copied.has(name)
-        and calls(func.body, []).any(fn(c) { copied.has(c) or by_name.has("${c}${f.suffix}") }) {
+        and functions_in(func.body).any(fn(c) { copied.has(c) or by_name.has("${c}${f.suffix}") }) {
         copied[name] = true
         settled = false
       }
@@ -60,7 +61,7 @@ pub fn retyped(funcs: Vector<FuncDef>, roots: Vector<String>, f: Family) Vector<
 
   r := Renaming.{ family: f, functions: Dict.new() }
   for name, _ in reached {
-    for callee in calls(reached.get(name).unwrap().body, []) {
+    for callee in functions_in(reached.get(name).unwrap().body) {
       if copied.has(callee) or by_name.has("${callee}${f.suffix}") {
         r.functions[callee] = "${callee}${f.suffix}"
       }
@@ -85,19 +86,6 @@ pub fn retyped(funcs: Vector<FuncDef>, roots: Vector<String>, f: Family) Vector<
 
 type Renaming = .{ family: Family, functions: Dict<String, String> }
 
-fn calls(body: Vector<Instr>, out: Vector<String>) Vector<String> {
-  for instr in body {
-    out = case instr {
-      .Call(name) => out.append(name),
-      .If(_, a, b) => calls(b, calls(a, out)),
-      .Block(_, _, a) => calls(a, out),
-      .Loop(_, _, a) => calls(a, out),
-      _ => out,
-    }
-  }
-  out
-}
-
 fn is_elem_name(name: String) Bool {
   name == t_VEC or name == t_LEAF
 }
@@ -115,20 +103,25 @@ fn type_names_elements(t: ValType) Bool {
 }
 
 fn body_names_elements(body: Vector<Instr>) Bool {
-  body.any(fn(instr) {
-    case instr {
-      .StructNew(name) => is_elem_name(name),
-      .StructGet(name, _) => is_elem_name(name),
-      .ArrayNew(name) => is_elem_name(name),
-      .ArrayGet(name) => is_elem_name(name),
-      .ArrayCopy(name, _) => is_elem_name(name),
-      .RefCast(_, .Named(name)) => is_elem_name(name),
-      .If(_, a, b) => body_names_elements(a) or body_names_elements(b),
-      .Block(_, _, a) => body_names_elements(a),
-      .Loop(_, _, a) => body_names_elements(a),
-      _ => false,
-    }
-  })
+  fold_refs(
+    body,
+    false,
+    fn(found: Bool, r) { found
+      or case r {
+        .Makes(name) => is_elem_name(name),
+        .MakesFromData(name, _) => is_elem_name(name),
+        .Uses(name) => is_elem_name(name),
+        .Copies(to, from) => is_elem_name(to) or is_elem_name(from),
+        .Tests(ht) => type_names_elements(.Ref(true, ht)),
+        .NullOf(ht) => type_names_elements(.Ref(true, ht)),
+        .Nothing => false,
+        .Bodies(_, _) => false,
+        .Calls(_, _) => false,
+        .CallsValue(_, _) => false,
+        .TakesFunction(_) => false,
+        .Global(_) => false,
+      } },
+  )
 }
 
 fn name(r: Renaming, n: String) String {

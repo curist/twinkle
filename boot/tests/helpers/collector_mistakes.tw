@@ -448,23 +448,19 @@ pub forbidden: Vector<Mistake> = [
     "a record in trace",
     // Only a function that stays a call needs the record whole.
     "slot = last_of(range_of(slot, slot & 127), slot & 3)",
-    ["trace makes an object (struct.new", "Extent"],
+    ["trace makes an object (", "Extent"],
   ),
-  in_trace(
-    "a closure",
-    "slot = apply(fn(x) { x + marks }, slot)",
-    ["calls a function value (call_ref)"],
-  ),
+  in_trace("a closure", "slot = apply(fn(x) { x + marks }, slot)", ["calls a function value ("]),
   in_trace(
     "a message",
     "if slot == 9 { error(\"nine\") }\nslot = slot + 8",
-    ["trace -> ", "global.get user__$str~"],
+    ["trace -> ", "uses a variable that is not in raw memory (user__$str~"],
   ),
   in_trace("something printed", "println(slot)\nslot = slot + 8", ["trace -> ", "makes an object"]),
   in_trace(
     "a variable of a file",
     "slot = slot + eight",
-    ["trace reads a variable that is not in raw memory"],
+    ["trace uses a variable that is not in raw memory"],
   ),
   rejected(
     "a vector in reach",

@@ -16,6 +16,7 @@
 use compiler.artifacts.{DebugFile}
 use compiler.c_functions.{CFunction}
 use compiler.codegen.linker_dce.{Reached, nothing_reached}
+use compiler.codegen.refs.{refs}
 use compiler.codegen.runtime.library_externs.{is_for_library}
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, ExportMeta, ExternMeta, FieldDef, FuncDef, GlobalDef, HeapType,
@@ -225,8 +226,11 @@ fn rewrite_instr(
       rewrite_val_type_opt(type_renames, result),
       rewrite_instrs(prefix, import_redirects, type_renames, body),
     ),
-    // Everything else passes through unchanged
-    _ => instr,
+    // The others have no names.
+    _ => case refs(instr) {
+      .Nothing => instr,
+      _ => error("linker: an instruction keeps the names of its module"),
+    },
   }
 }
 

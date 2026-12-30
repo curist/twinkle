@@ -13,7 +13,7 @@ In Twinkle, the type checker should be what notices a mistake, before any test d
 
 - **Who may change a field** is a variant in `FieldDef`, and the same for globals. Whoever defines one has to choose, and
   a `case` without `_` makes each backend answer all of them. No list of names as text.
-- **What an instruction contains** comes from one `case` without `_`. A new instruction then does not compile until
+- **What an instruction contains** comes from one `case` without `_` (`refs.tw`). A new instruction then does not compile until
   somebody has said it.
 - **What a value is in C** is a variant and not a letter such as `"r"`.
 
@@ -26,7 +26,7 @@ C cannot do that. So it gets what it shares with the compiler from one list, and
 | [ ] | The size of the collector's state is compared with itself: `rest[37]` and the assert in `twinkle_heap.c`, while the real number is `state_size()` in `boot/collector/heap.tw` | One more word in `heap.tw`, and the collector writes over other data without a message | Only `heap.tw` knows the size. The compiler takes it from there into the program, which has the memory for it. No number in C | 6 |
 | [ ] | The type ids of the runtime are counted by hand: `TW_TASK` in `twinkle.h`, `first_of_program` in `type_ids.tw`, `offsets_of_tasks` in `collector.tw` | A type added in one place gets the id of another type | One list in `twinkle.h` with a line for each type, from which its id, name and layout come. The compiler counts the types of a program from 0, and C puts them behind those of the runtime. Clang finds the places of the references. No number in the compiler | any |
 | [ ] | `TW_RUNTIME_VERSION` goes up by hand, and nobody notices when it does not | C from an older `twk` passes the check and then fails in a strange way, or has wrong type ids | A hash of the code, with a test that says when it is out of date, as `call_table.version` has | any |
-| [ ] | Each pass over instructions is a walk of its own that ends in `_ =>` | A new instruction is skipped in silence: a lost tail call, or a function that is missing | One function that lists all instructions and gives their inner bodies and functions | 4 |
+| [x] | Each pass over instructions is a walk of its own that ends in `_ =>` | A new instruction is skipped in silence: a lost tail call, or a function that is missing | `refs` in `boot/compiler/codegen/refs.tw` says for every instruction which instructions are inside, and which functions, types, globals and data it names. The passes go through `fold_refs`, and the linker stops at an instruction with names that it does not change | 4 |
 | [ ] | What threads share is a list of names (`shared_fields.tw`, `versions.tw`) | A new field or global that changes is a race, and no test fails | Say it where the field or global is defined. A test fails for each one without an answer | 5 |
 | [ ] | Scheduler, collector and running thread are not separate in C | Nothing says which lock a variable belongs to, or whose stacks a collection has to search | Split `twinkle_tasks.c`, then one struct for what the scheduler's lock protects, and one for what a thread owns | 6, 7 |
 

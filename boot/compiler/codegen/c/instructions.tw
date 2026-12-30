@@ -9,6 +9,7 @@ use compiler.codegen.c.values.{
   Types, field_name, function_type, heap_type, is_nullable, non_null, result_type, type_of_letter,
   unpacked,
 }
+use compiler.codegen.refs.{inside}
 use compiler.codegen.wasm_ir.{HeapType, ImportDef, Instr, ValType}
 use lib.source.span
 use lib.source.span.{Span}
@@ -66,15 +67,12 @@ pub fn instrs(ctx: Context, body: Vector<Instr>, b: Body) Body {
 fn last_span(body: Vector<Instr>) Span? {
   found: Span? = .None
   for instr in body {
-    inner := case instr {
+    last := case instr {
       .SpanMark(at) => .Some(at),
-      .Block(_, _, inside) => last_span(inside),
-      .Loop(_, _, inside) => last_span(inside),
-      .If(_, yes, no) => last_span(yes.concat(no)),
-      _ => .None,
+      _ => last_span(inside(instr)),
     }
-    if inner.is_some() {
-      found = inner
+    if last.is_some() {
+      found = last
     }
   }
   found
@@ -810,13 +808,7 @@ pub fn unsupported_instr(body: Vector<Instr>) String? {
     found: String? = case instr {
       .F64ReinterpretI32 => .Some("f64.reinterpret_i32"),
       .CallIndirect(_, _) => .Some("call_indirect"),
-      .If(_, yes, no) => case unsupported_instr(yes) {
-        .Some(name) => .Some(name),
-        .None => unsupported_instr(no),
-      },
-      .Block(_, _, inner) => unsupported_instr(inner),
-      .Loop(_, _, inner) => unsupported_instr(inner),
-      _ => .None,
+      _ => unsupported_instr(inside(instr)),
     }
     if found.is_some() {
       return found
