@@ -6,17 +6,21 @@ three files, which the tests have to notice. Everything connects only to itself.
     tools/native/net_check.py [--builds O0,O2,types,check]
 """
 import argparse
+import contextlib
 import glob
 import hashlib
 import os
 import re
+import resource
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, WITH_FOLDER, copy_of_runtime, jobs, limited, natively, often, outcome, read_c, write_c
+from check import BUILDS, HERE, ROOT, WITH_FOLDER, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
 
 SUITE = f'{HERE}/system/net.tw'
 CASES = f'{HERE}/system/net_cases.tw'
@@ -26,17 +30,19 @@ PROCESSES = f'{HERE}/programs/processes.tw'
 
 
 def with_checks():
-    """The options for net_checks.h. build.sh does not look into that file, so its hash says when it is another one."""
+    """The options for net_checks.h, and for twinkle_wait_check.h, with which a program ends as soon as what it has written
+    down about those that wait is wrong. build.sh does not look into the first file, so its hash says when it is another one."""
     path = f'{HERE}/system/net_checks.h'
     with open(path, 'rb') as f:
-        return [f'-include{path}', f'-DTW_CHECKS_HASH=0x{hashlib.sha256(f.read()).hexdigest()[:8]}']
+        return [f'-include{path}', f'-DTW_CHECKS_HASH=0x{hashlib.sha256(f.read()).hexdigest()[:8]}', '-DTW_CHECK_WAITS']
 
 
 CHECKS = with_checks()
 LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
 SYSTEM = 'linux' if LINUX else 'macos'
-# A mistake can let a program wait forever. A test never fails because something was slower than this.
-SECONDS_WITH_A_MISTAKE = 60
+# Seconds of processor time, and 20 times as many on the clock. This is only for what nobody thought of: a program that
+# gets there has failed the test, with a mistake in it as well, because nothing noticed the mistake.
+LIMIT = 30
 NAMES = b'timeout\nothers go on 0\nothers go on 1\nothers go on 2\n40\n'
 
 # Name, what notices it (`suite` or a case), the file, a pattern that is there once, what comes in its place, and the
@@ -48,6 +54,7 @@ MISTAKES = [
      'if (!ready_count && (!heap_count || heap[0]->until > tw_nanoseconds())) ask_the_system'),
     ('one that has its answer is still in the line', 'suite', 'twinkle_wait.c', r'(TW_STOPPED;\n)    tw_wake\(w->who\);', r'\1'),
     ('a timeout stays in the line', 'suite', 'twinkle_wait.c', r'(else if \(w->source\) \{\n)    leave_line\(w\);', r'\1'),
+    ('one whose time is over uses a connection that is closed', 'closed after the time', 'twinkle_wait.c', r'\n    w->source = 0; // Another[^\n]*', ''),
     ('of several programs that have ended only one is seen', 'processes', 'twinkle_wait.c', r'(if \(side->answers\(w->what\)\)) go_on\(w\);',
      r'\1 { go_on(w); return; }'),
     ('who waits for a program goes on when another one ends', 'processes', 'twinkle_wait.c', r'if \(!side->answers\) \{', '{'),
@@ -69,7 +76,7 @@ MISTAKES = [
 ]
 # The same for Wasm: name, pattern and replacement in node_net.mjs.
 MISTAKES_IN_JS = [
-    ('the last reader is first', r'this\.waiting\.push\(call\);', 'this.waiting.unshift(call);'),
+    ('the last reader is first', r'this\.waiting\.push\(call\);', 'this.waiting[more?.max ? "unshift" : "push"](call);'),
     ('closing gives a writer the error of Node', r'\n    this\.writers\.settleAll\("closed"\);', ''),
     ('stopping wakes nobody', r'\n    this\.acceptors\.settleAll\(undefined\);', ''),
     ('numbers are given out twice', r'\+\+this\.last', '(this.last = this.open.size + 1)'),
@@ -85,6 +92,18 @@ def main():
     p.add_argument('--jobs', type=int, default=jobs(6))
     args = p.parse_args()
     failed = 0
+    began = time.monotonic()
+    clock = []
+
+    @contextlib.contextmanager
+    def timed(name):
+        start = time.monotonic()
+        yield
+        clock.append((time.monotonic() - start, name))
+
+    def run(name, *how, **options):
+        with timed(name):
+            return outcome(*how, **options)
 
     def expect(name, got, want):
         nonlocal failed
@@ -99,16 +118,17 @@ def main():
             in_c[path] = to
 
         def build(path, name, options, runtime=HERE):
-            subprocess.run([f'{runtime}/build.sh', in_c[path], '-o', f'{folder}/{name}', *options], check=True)
+            with timed(f'building {name}'):
+                subprocess.run([f'{runtime}/build.sh', in_c[path], '-o', f'{folder}/{name}', *options], check=True)
             return f'{folder}/{name}'
 
         def run_case(program, case):
             """The outcome of a case, on the system where the program runs."""
-            run = 'ulimit -n 60; ' if case == 'too many files' else ''
-            run += 'TW_SHOW_OPEN=1 TW_NAMES_FROM="$2/names" "$0" "$1" "$2/names"' if case.startswith('names') else '"$0" "$1"'
+            script = 'ulimit -n 60; ' if case == 'too many files' else ''
+            script += 'TW_SHOW_OPEN=1 TW_NAMES_FROM="$2/names" "$0" "$1" "$2/names"' if case.startswith('names') else '"$0" "$1"'
             if case == 'no output':
-                run += ' <&- >&- 2>&-'
-            return [*WITH_FOLDER, 'sh', '-c', run, program, case]
+                script += ' <&- >&- 2>&-'
+            return [*WITH_FOLDER, 'sh', '-c', script, program, case]
 
         want_of_cases = {
             'names': (NAMES, None, 0),
@@ -116,28 +136,29 @@ def main():
             'too many files': (b'too many open files\ntrue\ngoes on\n', None, 0),
             'no output': (b'', None, 7),
             'busy': (b'ok\n', None, 0),
+            'closed after the time': (b'timeout\n', None, 0),
         }
-        want = outcome([args.twk, 'run', SUITE])
+        want = run('the tests on Wasm', [args.twk, 'run', SUITE])
         expect('the tests on Wasm', want[1:], (None, 0))
         expect('they are more than none', b' passed' in want[0], True)
 
-        example = outcome([args.twk, 'run', EXAMPLE])
+        example = run('the small web server on Wasm', [args.twk, 'run', EXAMPLE])
         expect('the small web server on Wasm', (b' passed' in example[0], *example[1:]), (True, None, 0))
 
         def in_build(which):
             suite, cases = build(SUITE, f'suite_{which}', BUILDS[which]), build(CASES, f'cases_{which}', [*BUILDS[which], *CHECKS])
-            results = [(f'{which} the tests', outcome(natively([suite])), want)]
+            results = [(n := f'{which} the tests', run(n, natively([suite])), want)]
             if which != 'check':
                 for every in 1, 7, 1009:
-                    results.append((f'{which} the tests, a collection every {every}', outcome(natively([suite]), often(every)), want))
+                    results.append((n := f'{which} the tests, a collection every {every}', run(n, natively([suite]), often(every)), want))
             server = build(EXAMPLE, f'example_{which}', BUILDS[which])
-            results.append((f'{which} the small web server', outcome(natively([server])), example))
+            results.append((n := f'{which} the small web server', run(n, natively([server])), example))
             if which != 'check':
-                results.append((f'{which} the small web server, a collection every 101', outcome(natively([server]), often(101)), example))
+                results.append((n := f'{which} the small web server, a collection every 101', run(n, natively([server]), often(101)), example))
             for case, wanted in want_of_cases.items():
-                results.append((f'{which} {case}', outcome(natively(run_case(cases, case))), wanted))
+                results.append((n := f'{which} {case}', run(n, natively(run_case(cases, case))), wanted))
             # Each connection is two files and two tasks that wait.
-            results.append((f'{which} many connections', outcome(natively([cases, 'many', '1000', '1000'])), (b'1000 connections, 124716\n', None, 0)))
+            results.append((n := f'{which} many connections', run(n, natively([cases, 'many', '1000', '1000'])), (b'1000 connections, 124716\n', None, 0)))
             return results
 
         for results in pool.map(in_build, args.builds.split(',')):
@@ -146,15 +167,20 @@ def main():
 
         want_of_processes = outcome([*WITH_FOLDER, args.twk, 'run', PROCESSES, '--'])
 
-        def with_a_mistake(command, wanted):
-            try:
-                p = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=SECONDS_WITH_A_MISTAKE,
-                                   env={**os.environ, 'NO_COLOR': '1', 'TW_GC_FILL': '1', 'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')})
-            except subprocess.TimeoutExpired:
-                return 'waits forever'
-            if p.returncode != wanted[2] or b'error:' in p.stderr:
-                return f'exit code {p.returncode}'
-            return 'other output' if p.stdout != wanted[0] else None
+        # The same programs as with the mistakes: without one, nothing complains.
+        for path, wanted in (SUITE, want), (PROCESSES, want_of_processes):
+            name = f'{os.path.basename(path)} looks at itself'
+            command = natively([*(WITH_FOLDER if path == PROCESSES else []), build(path, 'looks_at_itself', ['-O2', *CHECKS])])
+            expect(name, run(name, command), wanted)
+
+        def with_a_mistake(name, command, wanted):
+            """What shows that there is a mistake, or None, and why that is wrong."""
+            printed, error, code = run(name, command, {'TW_GC_FILL': '1', 'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')}, limit=LIMIT)
+            if code in (None, -signal.SIGXCPU):
+                return None, f'{error}, and nothing noticed the mistake before'
+            if (code, error) != (wanted[2], wanted[1]):
+                return error or f'exit code {code}', None
+            return ('other output', None) if printed != wanted[0] else (None, 'nobody notices it')
 
         def notices(numbered):
             n, (name, case, file, pattern, replacement, *system) = numbered
@@ -163,12 +189,12 @@ def main():
             if problem:
                 return name, None, problem
             if case == 'suite':
-                command, wanted = [build(SUITE, f'suite_{n}', ['-O2'], here)], want
+                command, wanted = [build(SUITE, f'suite_{n}', ['-O2', *CHECKS], here)], want
             elif case == 'processes':
-                command, wanted = [*WITH_FOLDER, build(PROCESSES, f'processes_{n}', ['-O2'], here)], want_of_processes
+                command, wanted = [*WITH_FOLDER, build(PROCESSES, f'processes_{n}', ['-O2', *CHECKS], here)], want_of_processes
             else:
                 command, wanted = run_case(build(CASES, f'cases_{n}', ['-O2', *CHECKS], here), case), want_of_cases[case]
-            return name, with_a_mistake(limited(natively(command), 20), wanted), 'nobody notices it'
+            return name, *with_a_mistake(name, natively(command), wanted)
 
         chosen = [m for m in MISTAKES if len(m) == 5 or m[5] == SYSTEM]
         for name, found, reason in pool.map(notices, enumerate(chosen)):
@@ -187,14 +213,18 @@ def main():
                 return name, None, f'the text to change is there {count} times'
             with open(f'{here}/node_net.mjs', 'w') as f:
                 f.write(text)
-            return name, with_a_mistake(['node', f'{here}/node_main.mjs', 'run', SUITE], want), 'nobody notices it'
+            return name, *with_a_mistake(f'{name} on Wasm', ['node', f'{here}/node_main.mjs', 'run', SUITE], want)
 
         if shutil.which('node'):
-            expect('the tests on Node', with_a_mistake(['node', f'{ROOT}/tools/js_runtime/node_main.mjs', 'run', SUITE], want), None)
+            expect('the tests on Node', with_a_mistake('the tests on Node', ['node', f'{ROOT}/tools/js_runtime/node_main.mjs', 'run', SUITE], want)[0], None)
             for name, found, reason in pool.map(notices_in_js, enumerate(MISTAKES_IN_JS)):
                 expect(f'noticed on Wasm: {name}' + (f' ({found})' if found else ''), found or reason, found or 'something')
         else:
             print('there is no node, so nobody looks at mistakes in node_net.mjs')
+    used = [sum(resource.getrusage(who)[:2]) for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)]
+    print(f'{time.monotonic() - began:.0f} s on the clock, {sum(used):.0f} s of processor time here. The slowest on the clock:')
+    for seconds, name in sorted(clock, reverse=True)[:8]:
+        print(f'  {seconds:5.1f} s  {name}')
     print(f'{failed} failed')
     return 1 if failed else 0
 

@@ -25,6 +25,11 @@ struct tw_wait {
   bool pauses;              // only lets the outside have a turn, and goes on without waiting for the time
   bool rests;               // wants to know nothing of the system before the time is over
   enum tw_outcome outcome;
+#ifdef TW_CHECK_WAITS // twinkle_wait_check.h
+  struct tw_wait *other;
+  uintptr_t waits;
+  bool is_in_line, child_has_ended;
+#endif
 };
 
 // Those that wait to read, or to write, in the order in which they get their turn.

@@ -119,11 +119,17 @@ void tw_net_close(int64_t id) {
   slots[n - 1] = (struct slot){.used_before = (slots[n - 1].used_before + 1) & INT32_MAX, .next_free = free_slot};
   free_slot = n;
   tw_stop_waiting(&o->source);
+#ifdef TW_CHECK_WAITS
+  if (tw_is_awaited(&o->source.in) || tw_is_awaited(&o->source.out)) tw_die("internal: somebody waits for a connection that is closed");
+#endif
   close(o->source.fd);
   free(o);
 }
 
 static struct open *new_open(int fd, bool listens) {
+#ifdef TW_CHECK_WAITS
+  if (!(fcntl(fd, F_GETFL) & O_NONBLOCK)) tw_die("internal: a call with this socket could stop all tasks");
+#endif
   struct open *o = memory(0, sizeof *o);
   *o = (struct open){.source.fd = fd, .listens = listens};
   return o;

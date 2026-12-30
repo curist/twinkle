@@ -187,8 +187,10 @@ pub fn suite() runner.Suite {
       fn() {
         with_pair(fn(a, b) {
           try assert.equal(outcome(a.write(Vector.make(too_MUCH, 'x'), 20)), "timeout")
-          try assert.equal(outcome(a.write([1], far)), "the connection is closed")
-          try assert.equal(outcome(a.read(1, far)), "the connection is closed")
+
+          // With the shortest time, because a connection that is still open would let both wait: nobody reads or writes there.
+          try assert.equal(outcome(a.write([1], 1)), "the connection is closed")
+          try assert.equal(outcome(a.read(1, 1)), "the connection is closed")
 
           // The other side gets a part, and then an end or an error.
           got := 0
@@ -328,6 +330,9 @@ pub fn suite() runner.Suite {
           }
           let_others_wait()
           b.write("abcdefghij".utf8_bytes(), far).unwrap()
+
+          // Whoever gets nothing because another one got too much learns that this is all.
+          b.close()
           all := collect _ in 0..10 {
             got.recv().unwrap()
           }

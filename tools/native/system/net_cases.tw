@@ -120,6 +120,22 @@ case proc.args()[1] {
       }
     }
   },
+  // The time of a reader is over, and before it has its turn another task closes the connection. Only here, because the order
+  // in which tasks go on after a pause is another one on Wasm.
+  "closed after the time" => {
+    l := net.listen("127.0.0.1", 0).unwrap()
+    a := net.connect("127.0.0.1", l.port(), far).unwrap()
+    reader := Task.spawn(fn() { show(a.read(1, 1)) })
+    Task.yield()
+    closer := Task.spawn(fn() { a.close() })
+    start := time.now()
+    for time.now() < start + 10.0 {}
+
+    // After so long without a pause this looks outside first, and the reader comes behind the closer.
+    Task.yield()
+    println(reader.await())
+    closer.await()
+  },
   // So many connections that all wait, and then `rounds` messages through one after the other.
   "many" => {
     count := number(2)

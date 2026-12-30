@@ -119,18 +119,18 @@ show(
 )
 helper.await()
 
-// Several end before anybody looks: nothing else has a turn until the last one is about to end.
+// Several end before anybody looks: nothing else has a turn until the last one is about to end,
+// and that one waits for the others.
 ended := collect i in 0..5 {
   script := if i < 4 {
-    "exit ${i}"
+    "touch '${folder}/ends${i}'; exit ${i}"
   } else {
-    "sleep 0.1; touch '${folder}/ended'"
+    "for i in 0 1 2 3; do while [ ! -e '${folder}/ends'$i ]; do sleep 0.01; done; done; sleep 0.1; touch '${folder}/ended'"
   }
   Task.spawn(fn() { sh(script).run() })
 }
 Task.yield()
-for !fs.exists("${folder}/ended") {
-}
+for !fs.exists("${folder}/ended") {}
 for t, i in ended {
   show("ended ${i}", t.await())
 }

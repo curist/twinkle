@@ -30,6 +30,22 @@ static struct pollfd *asked;
 static struct tw_source **sources;
 static uint32_t source_count, source_room;
 
+// What one that waits for another program knows of it.
+struct child {
+  pid_t process;
+  int status;
+};
+
+#ifdef TW_CHECK_WAITS
+#include "twinkle_wait_check.h"
+#else
+#define check_begins(w)
+#define check_ends(w)
+#define check_books()
+#define check_children_before(side)
+#define check_has_left(w)
+#endif
+
 static void *resized(void *old, size_t size) {
   void *p = realloc(old, size);
   if (!p) tw_die("the system has no more memory");
@@ -121,6 +137,7 @@ static void serve(struct tw_side *side) {
     go_on(side->first);
     return;
   }
+  check_children_before(side);
   side->take();
   for (struct tw_wait *w = side->first, *next; w; w = next) {
     next = w->next;
@@ -181,7 +198,9 @@ static enum tw_outcome wait_in_line(struct tw_source *source, struct tw_side *si
   }
   ask_for(source);
   if (until != TW_NEVER) add_to_heap(&w);
+  check_begins(&w);
   tw_park();
+  check_ends(&w);
   if (w.source && side->served == &w) {
     side->served = 0;
     ask_for(source);
@@ -201,7 +220,9 @@ void tw_sleep(int64_t ms) {
   tw_need_room();
   struct tw_wait w = new_wait(tw_in_ms(ms < 1 ? 1 : ms));
   add_to_heap(&w);
+  check_begins(&w);
   tw_park();
+  check_ends(&w);
 }
 
 void tw_yield(void) {
@@ -219,7 +240,9 @@ void tw_yield(void) {
   w.pauses = true;
   add_to_heap(&w);
   tw_outside_first = true;
+  check_begins(&w);
   tw_park();
+  check_ends(&w);
 }
 
 // False if nothing came in time. A negative time is no limit.
@@ -228,10 +251,6 @@ bool tw_wait_for_input(int64_t ms) {
   return tw_wait_for(&input, &input.in, ms < 0 ? TW_NEVER : tw_in_ms(ms), false) == TW_READY;
 }
 
-struct child {
-  pid_t process;
-  int status;
-};
 static bool child_has_ended(void *what) {
   struct child *c = what;
   return tw_process_has_ended(c->process, &c->status);
@@ -261,6 +280,7 @@ static void ask_the_system(void) {
       uint64_t now = tw_nanoseconds(), left = !next->pauses && next->until > now ? (next->until - now + MS - 1) / MS : 0;
       ms = left > INT32_MAX ? INT32_MAX : (int)left;
     }
+    check_books();
     int found = source_count || ms ? poll(asked, source_count, ms) : 0;
     if (found < 0 && tw_errno() != EINTR && tw_errno() != EAGAIN) tw_die("the system cannot wait for so many connections at once");
     // From the end, because a source that nobody wants to know more about leaves its place to the last one. Any
@@ -282,13 +302,16 @@ static bool look_outside(void) {
   tw_outside_first = false;
   if (!heap_count && !source_count) return false;
   if (!ready_count) ask_the_system();
+  check_books();
   struct tw_wait *w = heap[0];
   take_from_heap(w);
   if (w->outcome == TW_READY) {
     ready_count--;
   } else if (w->source) {
     leave_line(w);
+    check_has_left(w);
     ask_for(w->source);
+    w->source = 0; // Another task may close it before this one has its turn.
   }
   tw_wake(w->who);
   return true;

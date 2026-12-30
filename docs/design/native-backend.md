@@ -613,6 +613,8 @@ generator of `program_fuzz` check them.
   has not started costs nearly nothing. Some stacks are kept for the next tasks, and the others go back to the system.
 - **Waiting** for time, input and sockets is in `tools/native/twinkle_wait.c`, one place for all of them, with `poll`, which every system has. The system gets the whole list each time that no task can go on,
   so with many idle connections each message costs more. The scheduler only knows whether anybody waits, and a program that never waits for the outside does not contain this file's code.
+  With `-DTW_CHECK_WAITS`, which only tests use, a program looks at these lists before it asks the system, and ends with a message if they
+  are wrong, since a mistake there would let it wait forever (`twinkle_wait_check.h`).
 - **An error** in a task ends the task, and goes to those that wait for it. No code of the program runs after that, not even `defer`, so the stack can simply be dropped.
 - **A stack overflow** is such an error too. In generated code it runs into the guard below the stack. The handler for that fault lets the program continue in a function that ends the
   task, and returns. Code in C that must not stop in the middle asks for room first (`tw_need_room`).
