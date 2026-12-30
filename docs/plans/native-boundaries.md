@@ -66,6 +66,12 @@ The syntax is not decided. The author sees a proposal first.
 - Whoever has to change a boundary says so first, and changes this file in the same commit.
 - Branches merge into `native-c-backend` one at a time, and the others take that in before they go on.
 
+## Tests before the parts meet
+
+- The simple version on the other side is as unkind as it can be: it switches tasks or collects at every check, from a fixed seed.
+- Whoever builds a part also writes the whole programs that cannot run yet, and lists them as waiting for step 7. Step 7 is done when none waits.
+- Mistakes that need two cores at the same moment, in two parts, only show in step 7: long runs, the thread sanitizer, and Linux on both processors.
+
 ## Order
 
 1. In progress: traces, steps 2 and 3, C files that stay the same.
