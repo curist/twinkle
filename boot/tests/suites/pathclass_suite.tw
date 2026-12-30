@@ -42,7 +42,15 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.equal(
           pathclass.classify("/other/x.tw", "/p", "/std", "/prel"),
-          PathClass.Extern("x.tw"),
+          PathClass.Extern("../other/x.tw"),
+        )
+        try assert.equal(
+          pathclass.classify("/home/me/lib/x.tw", "/home/me/app/web", "/std", "/prel"),
+          PathClass.Extern("../../lib/x.tw"),
+        )
+        try assert.equal(
+          pathclass.classify("/home/me/app-2/x.tw", "/home/me/app", "/std", "/prel"),
+          PathClass.Extern("../app-2/x.tw"),
         )
         .Ok({})
       },

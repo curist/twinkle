@@ -304,7 +304,7 @@ fn note_progress(state: AnalysisState, stage: progress.AnalysisStage, canonical:
 
 /// Shorten an absolute canonical path to a readable module name by stripping the
 /// project / stdlib / prelude root it belongs to. Stdlib modules are marked with
-/// an `@std/` prefix; anything outside the known roots falls back to its filename.
+/// an `@std/` prefix; a file outside of all roots has its path from the project.
 fn display_module_name(state: AnalysisState, canonical: String) String {
   case pathclass.classify(
     canonical,
@@ -315,7 +315,7 @@ fn display_module_name(state: AnalysisState, canonical: String) String {
     .Std(rel) => "@std/${rel}",
     .Prelude(rel) => rel,
     .Project(rel) => rel,
-    .Extern(base) => base,
+    .Extern(rel) => rel,
   }
 }
 

@@ -1,5 +1,7 @@
 //! Compiles a project before and after an edit, and tells what the edit changed in the output.
 
+use @std.path
+
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.builtins.{make_builtin_registry}
 use compiler.module_compiler
@@ -16,26 +18,35 @@ pub type Build = .{ store: cache.Store, artifacts: PipelineArtifacts, wat: Strin
 /// a literal cannot contain.
 pub type Files = Vector<(String, String)>
 
-root := "/edited"
+folder := "/edited"
 
 pub fn build(files: Files) Result<Build, String> {
-  build_after(programs.prelude, files)
+  build_in(folder, files)
+}
+
+/// Build a project whose folder is `root`. The name of a file can lead out of it.
+pub fn build_in(root: String, files: Files) Result<Build, String> {
+  build_from(programs.prelude, root, files)
 }
 
 /// Build `files` with what an earlier build found.
 pub fn build_after(known: cache.Store, files: Files) Result<Build, String> {
+  build_from(known, folder, files)
+}
+
+fn build_from(known: cache.Store, root: String, files: Files) Result<Build, String> {
   ov := overlay.empty()
 
   for (name, written) in files {
     text := written.replace("#{", "$".concat("{"))
     ov = .put(
-      overlay.OverlayDocument.{ identity: identity.from_path(at(name)), text, version: .None },
+      overlay.OverlayDocument.{ identity: identity.from_path(at(root, name)), text, version: .None },
     )
   }
 
   base := analyze.with_base_env(known)
   state := analyze.new_state(base.env, base.store, ov, root)
-  entry := at(files[0]._0)
+  entry := at(root, files[0]._0)
   found := analyze.analyze_module(identity.from_path(entry), base.env, state)
 
   if !found.ok {
@@ -54,8 +65,8 @@ pub fn build_after(known: cache.Store, files: Files) Result<Build, String> {
   .Ok(.{ store: done.store, artifacts: done.artifacts, wat: programs.emit_wat(done.artifacts) })
 }
 
-fn at(name: String) String {
-  "${root}/${name}"
+fn at(root: String, name: String) String {
+  path.normalize("${root}/${name}")
 }
 
 /// The functions that the edit changed, in the order of their names: `+` stands for a new one, `-`

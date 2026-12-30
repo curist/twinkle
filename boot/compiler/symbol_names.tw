@@ -26,7 +26,7 @@ pub fn module_name(file: String, project_root: String, stdlib_root: String, prel
     .Project(rel) => ("", rel),
     .Std(rel) => ("@std/", rel),
     .Prelude(rel) => ("@prelude/", rel),
-    .Extern(_) => ("@extern/", file),
+    .Extern(rel) => ("@extern/", rel),
   }
   "${place}${escape(rel.strip_suffix(".tw").unwrap_or(rel))}"
 }

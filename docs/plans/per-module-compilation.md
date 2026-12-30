@@ -21,6 +21,7 @@ Types, functions, copies, functions without a name, and strings are named by whe
 but none gets into a name or decides an order.
 
 The names are described in `boot/compiler/symbol_names.tw`. The linker refuses two things with the same name.
+`make symbol-names-mistakes` checks that the tests notice mistakes in them.
 
 Tests: a compilation that starts from an earlier one with other sources. After a comment, a new function in the middle or a new type, all other functions in the
 WAT are the same text.

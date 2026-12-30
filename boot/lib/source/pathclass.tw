@@ -2,8 +2,6 @@
 //! and prelude roots, so callers (progress display, debug-info emission) can
 //! render a stable relative path without duplicating root-stripping logic.
 
-use @std.path
-
 pub type PathClass = { Project(String), Std(String), Prelude(String), Extern(String) }
 
 pub fn to_string(pc: PathClass) String {
@@ -35,7 +33,8 @@ pub fn strip_root(canonical: String, root: String) String? {
 }
 
 /// Classify `canonical` against the stdlib, prelude, and project roots (checked
-/// in that order), falling back to `Extern(basename)` when none match.
+/// in that order). A file outside of them is an `Extern` with its path from the project, like
+/// `../lib/x.tw`, so that nothing tells in which folder of a user the project is.
 pub fn classify(canonical: String, project_root: String, stdlib_root: String, prelude_root: String) PathClass {
   case strip_root(canonical, stdlib_root) {
     .Some(rel) => return .Std(rel),
@@ -49,5 +48,24 @@ pub fn classify(canonical: String, project_root: String, stdlib_root: String, pr
     .Some(rel) => return .Project(rel),
     .None => {},
   }
-  .Extern(path.basename(canonical))
+  .Extern(path_from(project_root, canonical))
+}
+
+// The path from the folder `root` to `file`. Both are absolute.
+fn path_from(root: String, file: String) String {
+  steps := fn(p: String) Vector<String> {
+    p.split("/").filter(fn(s) { s != "" })
+  }
+  from := steps(root)
+  to := steps(file)
+  shared := 0
+
+  for shared < from.len() and shared < to.len() and from[shared] == to[shared] {
+    shared = .inc()
+  }
+
+  up := collect _ in shared..from.len() {
+    ".."
+  }
+  up.concat(to.drop(shared)).join("/")
 }

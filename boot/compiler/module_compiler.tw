@@ -341,7 +341,7 @@ pub fn compile_analyzed_graph(
       .Project(p) => p,
       .Std(p) => "@std/${p}",
       .Prelude(p) => "@std/${p}",
-      .Extern(b) => "@extern/${b}",
+      .Extern(p) => "@extern/${p}",
     }
     .{ file_id: r.file_id, path: rel, source: r.source }
   }
