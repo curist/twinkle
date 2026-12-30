@@ -553,8 +553,9 @@ extern const uint32_t tw_global_count;
 // sees this as well, so clang refuses it if a function has other parameters.
 int64_t tw_collector_create(int64_t addresses, int64_t most_memory, int64_t types, int64_t least_allowance);
 int64_t tw_collector_new_thread(void);
+int64_t tw_collector_allocate_own(int64_t heap, int64_t thread, int64_t next, int64_t limit, int64_t size);
 int64_t tw_collector_allocate(int64_t heap, int64_t thread, int64_t next, int64_t limit, int64_t size);
-void tw_collector_close_ranges(int64_t thread, int64_t next, int64_t limit);
+void tw_collector_close_ranges(int64_t heap, int64_t thread, int64_t next, int64_t limit);
 void tw_collector_begin(int64_t heap);
 void tw_collector_add_root(int64_t heap, int64_t reference);
 void tw_collector_add_words(int64_t heap, int64_t from, int64_t to);

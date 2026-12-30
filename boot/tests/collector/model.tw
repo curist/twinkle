@@ -116,14 +116,19 @@ fn written_words(words: Int) Vector<Int> {
 
 // ── The program ────────────────────────────────────────────────────────
 
-// What a program has in line, and the call if that is not enough.
-fn take(h: Heap, t: Thread, size: Int) Address {
+// What a thread can have by itself: what a program has in line, and the call if that is not enough.
+fn take_own(h: Heap, t: Thread, size: Int) Address {
   at := heap.next(t)
   if size <= heap.limit(t) - at {
     heap.set_range(t, at + size, heap.limit(t))
     return at
   }
-  allocate.allocate(h, t, size)
+  allocate.from_own(h, t, size)
+}
+
+// What all have taken since the last collection.
+fn taken(w: World) Int {
+  w.threads.fold(heap.taken(w.heap), fn(sum, t) { sum + heap.own_taken(t) })
 }
 
 /// The bytes that new blocks can have, without a collection.
@@ -196,8 +201,7 @@ fn check_memory(w: World, before: Dict<Address, Bool>) Result<World, String> {
 pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<World, String> {
   h := w.heap
   size := types.room(type_id, length)
-  is_due := heap.taken(h) >= heap.allowance(h)
-  taken := heap.taken(h)
+  taken := w.taken()
 
   // In a large heap only collections look at this, since it takes long.
   is_watched := heap.most_memory(h) <= 1 << 22
@@ -207,9 +211,18 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
     Dict.new()
   }
   thread := w.threads[random(w.seed, w.allocated, 1, w.threads.len())]
-  at := take(h, thread, size)
-  if at != 0 and is_due and heap.taken(h) > taken {
-    return .Err("the collection does not come when it is due")
+  at := take_own(h, thread, size)
+  is_due := false
+  if at == 0 {
+    // The other threads may have a little more that nobody knows of yet.
+    is_due = heap.taken(h) + heap.own_taken(thread) >= heap.allowance(h)
+    at = allocate.allocate(h, thread, size)
+    if at != 0 and is_due {
+      return .Err("the collection does not come when it is due")
+    }
+  }
+  if w.taken() - taken > heap.blocks_for(size) * heap.block_size() {
+    return .Err("more is counted than an object can take")
   }
   if at == 0 {
     new := heap.blocks_for(size) * heap.block_size()
@@ -217,12 +230,12 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
       return .Err("a collection without a reason")
     }
     w = try w.collect_and_check()
-    at = take(h, thread, size)
+    at = allocate.allocate(h, thread, size)
   }
   if at % 8 != 0 or at < heap.start(h) or at + size > heap.end(h) or w.objects.has(at) {
     return .Err("no place for an object: ${at} in ${heap.start(h)} to ${heap.end(h)}")
   }
-  if is_watched and heap.taken(h) != taken {
+  if is_watched and w.taken() != taken {
     w = try w.check_memory(without)
   }
 
@@ -384,7 +397,7 @@ pub fn collect_and_check(w: World) Result<World, String> {
 
   // Whether an address is asked for before others in the same place makes no difference.
   for t in w.threads {
-    allocate.close_ranges(t)
+    allocate.close_ranges(w.heap, t)
   }
   mark.begin(h)
   if at_random(0, 2) == 0 {

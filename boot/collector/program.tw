@@ -18,15 +18,20 @@ pub fn new_thread() Address {
   heap.new_thread()
 }
 
-/// `next` and `limit` are where the words of `heap.use_range` are.
+/// Several threads can be in this one at the same time, each for itself. All others are for one thread at a time. `next` and `limit` are where the words of `heap.use_range` are.
+pub fn allocate_own(h: Address, thread: Address, next: Address, limit: Address, size: Int) Address {
+  heap.use_range(thread, next, limit)
+  allocation.from_own(h, thread, size)
+}
+
 pub fn allocate(h: Address, thread: Address, next: Address, limit: Address, size: Int) Address {
   heap.use_range(thread, next, limit)
   allocation.allocate(h, thread, size)
 }
 
-pub fn close_ranges(thread: Address, next: Address, limit: Address) {
+pub fn close_ranges(h: Address, thread: Address, next: Address, limit: Address) {
   heap.use_range(thread, next, limit)
-  allocation.close_ranges(thread)
+  allocation.close_ranges(h, thread)
 }
 
 pub fn begin(h: Address) {

@@ -24,6 +24,11 @@ fn in_sequences(name: String, file: String, from: String, to: String) Mistake {
   .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["sequences", "1", "2", "2500"]) }
 }
 
+// For those that need several threads. With these seeds, five take turns.
+fn in_threads(name: String, file: String, from: String, to: String) Mistake {
+  .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["sequences", "6", "3", "2500"]) }
+}
+
 // For those that need a program that nearly uses up its memory. All of these mistakes show with this seed.
 fn with_little_memory(name: String, file: String, from: String, to: String) Mistake {
   .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["little_memory", "6", "1", "100"]) }
@@ -128,7 +133,12 @@ pub wrong_results: Vector<Mistake> = [
   ),
   in_sequences("go on behind the end of a block", "lines.tw", "if at >= end {", "if false {"),
   // Ranges for new objects
-  in_sequences("do not note a range", "allocate.tw", "lines.take_range(h, at)", ""),
+  in_sequences(
+    "do not note a range",
+    "allocate.tw",
+    "lines.take_range(h, at)\n  heap.set_range",
+    "heap.set_range",
+  ),
   in_shapes(
     "end a range too late",
     "allocate.tw",
@@ -145,21 +155,16 @@ pub wrong_results: Vector<Mistake> = [
   in_sequences(
     "leave a medium range without an end",
     "allocate.tw",
-    "close_range(heap.medium_next(t), heap.medium_limit(t))\n  take_range",
-    "take_range",
+    "close_range(heap.medium_next(t), heap.medium_limit(t))\n  lines.take_range",
+    "lines.take_range",
   ),
   in_sequences(
     "leave a small range without an end",
     "allocate.tw",
-    "close_range(heap.next(t), heap.limit(t))\n  take_range",
-    "take_range",
+    "close_range(heap.next(t), heap.limit(t))\n  lines.take_range",
+    "lines.take_range",
   ),
-  in_sequences(
-    "take a block twice",
-    "allocate.tw",
-    "blocks.set_free_lines(h, heap.block_of(at), 0)",
-    "",
-  ),
+  in_shapes("take a block twice", "allocate.tw", "take_block(h, block)", ""),
   in_sequences("keep old ranges", "lines.tw", "raw.clear(heap.ranges(h), size)", ""),
   in_sequences(
     "look for a range only in one word",
@@ -341,14 +346,45 @@ pub wrong_results: Vector<Mistake> = [
   in_shapes(
     "use only one hole of a block",
     "allocate.tw",
-    "heap.set_cursor(h, lines.end_of_hole(h, at, end))",
-    "heap.set_cursor(h, end)",
+    "heap.set_holes(t, lines.end_of_hole(h, at, end))",
+    "heap.set_holes(t, end)",
   ),
   in_shapes(
     "never go back to the first empty block",
     "allocate.tw",
     "heap.set_first_empty(h, heap.start(h))",
     "",
+  ),
+  // Several threads
+  in_sequences(
+    "two threads take the same block",
+    "allocate.tw",
+    "heap.set_cursor(h, block + heap.block_size())\n    if blocks.has_holes(h, block) {\n      take_block(h, block)",
+    "if blocks.has_holes(h, block) {",
+  ),
+  in_threads(
+    "keep a block over a collection",
+    "allocate.tw",
+    "heap.set_holes(t, 0)\n  add_up(h, t)",
+    "add_up(h, t)",
+  ),
+  in_threads(
+    "forget what a thread took by itself",
+    "allocate.tw",
+    "add_taken(h, heap.own_taken(t))",
+    "",
+  ),
+  in_threads(
+    "add up twice what a thread took by itself",
+    "allocate.tw",
+    "heap.set_own_taken(t, 0)",
+    "",
+  ),
+  in_threads(
+    "add up only when a thread wants more",
+    "allocate.tw",
+    "heap.set_holes(t, 0)\n  add_up(h, t)",
+    "heap.set_holes(t, 0)",
   ),
   in_shapes("let a small program take too much", "allowance.tw", ".min(most_times() * used)", ""),
   in_shapes("collect too early", "allowance.tw", ".max(heap.least_allowance(h))", ""),
@@ -470,8 +506,9 @@ pub forbidden: Vector<Mistake> = [
     ["reach makes an object"],
   ),
   vector_in("allocate.tw", "allocate", "at := cond {"),
-  vector_in("allocate.tw", "small", "at := next_hole(h)"),
-  vector_in("allocate.tw", "medium", "take_range(h, at, end)\n  heap.set_medium_range"),
+  vector_in("allocate.tw", "from_own", "at := heap.holes(t)"),
+  vector_in("allocate.tw", "small", "block := next_block(h)"),
+  vector_in("allocate.tw", "medium", "lines.take_range(h, at)\n  heap.set_medium_range"),
   vector_in("allocate.tw", "large", "blocks.set_large(h, at, count)"),
   vector_in("allocate.tw", "next_long_hole", "heap.set_medium_cursor(h, end_of_hole)"),
   vector_in("memory.tw", "new_blocks", "end := at + size"),

@@ -128,7 +128,7 @@ static char **limit_of(struct tw_room *room) { return options.every ? &room->thr
 // For the thread itself, or while it does not run.
 void tw_close_room(struct tw_thread *thread) {
   struct tw_room *room = &thread->stack->room;
-  tw_collector_close_ranges(thread->in_collector, (int64_t)&room->next, (int64_t)limit_of(room));
+  tw_collector_close_ranges(heap, thread->in_collector, (int64_t)&room->next, (int64_t)limit_of(room));
   room->limit = room->next;
 }
 
@@ -217,7 +217,11 @@ static void *allocate_locked(size_t size) {
   return (void *)tw_collector_allocate(heap, room->thread->in_collector, (int64_t)&room->next, (int64_t)limit_of(room), (int64_t)size);
 }
 
+// The same for whoever has no lock.
 static void *allocate(size_t size) {
+  struct tw_room *room = &TW_STATE->room;
+  void *own = (void *)tw_collector_allocate_own(heap, room->thread->in_collector, (int64_t)&room->next, (int64_t)limit_of(room), (int64_t)size);
+  if (TW_LIKELY(own)) return own;
   pthread_mutex_lock(&tw_heap_lock);
   tw_check_asked();
   void *at = allocate_locked(size);

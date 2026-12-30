@@ -13,7 +13,10 @@ static void start_heap(int64_t types, int64_t allowance) {
   thread = HEAP_NEW_THREAD();
   HEAP_USE_RANGE(thread, (int64_t)&room.next, (int64_t)&room.limit);
 }
-static int64_t take(int64_t size) { return ALLOCATE_ALLOCATE(heap, thread, size); }
+static int64_t take(int64_t size) {
+  int64_t own = ALLOCATE_FROM_OWN(heap, thread, size);
+  return own ? own : ALLOCATE_ALLOCATE(heap, thread, size);
+}
 
 enum { LEAF = 1, ARRAY, BYTES, TYPES };
 
@@ -44,7 +47,7 @@ __attribute__((noinline)) static char *allocate_slowly(int64_t size) {
   slow_ns += clock_ns() - before, slow_calls++;
   if (!at) {
     before = clock_ns();
-    ALLOCATE_CLOSE_RANGES(thread);
+    ALLOCATE_CLOSE_RANGES(heap, thread);
     MARK_BEGIN(heap);
     MARK_ADD_ROOT(heap, (int64_t)kept);
     MARK_TRACE(heap);
@@ -124,7 +127,7 @@ static void run(const Mix *m) {
   uint64_t ns = clock_ns() - before;
 
   // Now everything that is dead goes.
-  ALLOCATE_CLOSE_RANGES(thread);
+  ALLOCATE_CLOSE_RANGES(heap, thread);
   MARK_BEGIN(heap), MARK_ADD_ROOT(heap, (int64_t)kept), MARK_TRACE(heap), used = (uint64_t)SWEEP_SWEEP(heap);
   for (uint64_t i = 0; i < count; i++) alive += size_of((uint64_t *)array[1 + i]);
   alive += 8 + 8 * count;

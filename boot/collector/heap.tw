@@ -143,8 +143,8 @@ pub fn set_stack_top(heap: Heap, top: Address) {
   raw.store64(word(heap, 10), top)
 }
 
-/// Where the search for holes goes on, which are free lines in a block that has used ones too:
-/// behind the last hole, or at the start of a block that nobody has looked at.
+/// The first block that nobody has taken or passed since the last collection, in the search for holes. These are free lines in a
+/// block that has used ones too.
 pub fn cursor(heap: Heap) Address {
   raw.load64(word(heap, 11))
 }
@@ -162,7 +162,8 @@ pub fn set_first_empty(heap: Heap, block: Address) {
   raw.store64(word(heap, 12), block)
 }
 
-/// The bytes that allocation took since the last collection.
+/// The bytes that allocation took since the last collection, but for `own_taken` of each thread. It is 0 only if no thread has taken
+/// anything.
 pub fn taken(heap: Heap) Int {
   raw.load64(word(heap, 13))
 }
@@ -218,7 +219,7 @@ pub fn set_first_without_memory(heap: Heap, block: Address) {
   raw.store64(word(heap, 20), block)
 }
 
-/// The same as `cursor` for medium objects.
+/// Where the search for long holes goes on, for medium objects: behind the last one, or at the start of a block.
 pub fn medium_cursor(heap: Heap) Address {
   raw.load64(word(heap, 0))
 }
@@ -239,13 +240,13 @@ pub fn queue_length() Int {
 
 // ── Threads ────────────────────────────────────────────────────────────
 
-/// What a thread has that makes objects: ranges of free room, which nobody else uses. A pair of zeros is no
+/// What a thread has that makes objects: ranges of free room and a block with more of them, which nobody else uses. A pair of zeros is no
 /// range. As with the heap, each word has a function here.
 pub type Thread = Address
 
 /// A thread without any room.
 pub fn new_thread() Thread {
-  raw.reserve(8 * 4)
+  raw.reserve(8 * 6)
 }
 
 /// Says where the two words are for the range of small objects: the next one goes to what `next` holds, up to
@@ -282,6 +283,25 @@ pub fn medium_limit(thread: Thread) Address {
 pub fn set_medium_range(thread: Thread, next: Address, limit: Address) {
   raw.store64(word(thread, 2), next)
   raw.store64(word(thread, 3), limit)
+}
+
+/// Where the search for holes goes on in the block that the thread has: behind the last hole. That can be where the block ends, or 0 if
+/// it has none.
+pub fn holes(thread: Thread) Address {
+  raw.load64(word(thread, 4))
+}
+
+pub fn set_holes(thread: Thread, at: Address) {
+  raw.store64(word(thread, 4), at)
+}
+
+/// What the thread took in its block, as far as `taken` does not have it yet.
+pub fn own_taken(thread: Thread) Int {
+  raw.load64(word(thread, 5))
+}
+
+pub fn set_own_taken(thread: Thread, bytes: Int) {
+  raw.store64(word(thread, 5), bytes)
 }
 
 // ── Making one ─────────────────────────────────────────────────────────

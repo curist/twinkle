@@ -271,7 +271,7 @@ fn test_broken_objects() Result<World, String> {
   // One that is new. It is too large for a hole, so it does not go where the dead one was.
   w = try w.make(types.array_of_references, 20, no_references)
   new := w.latest
-  allocate.close_ranges(w.threads[0])
+  allocate.close_ranges(w.heap, w.threads[0])
   mark.begin(h)
   try check_soundness(h)
 
