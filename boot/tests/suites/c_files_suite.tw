@@ -123,6 +123,18 @@ fn test_a_new_subtype_moves_no_other_type() Result<Void, String> {
   assert.is_true(first > after.first_id("E") and first <= after.last_id("E"))
 }
 
+// The first id of a family is that of the type above, whatever the names are.
+fn test_no_subtype_has_the_id_of_the_type_above() Result<Void, String> {
+  for n in 1..40 {
+    ids := type_ids(family(n))
+    for name in numbered("E", n) {
+      try assert.is_true(ids.first_id(name) > ids.first_id("E"))
+      try assert.is_true(ids.last_id(name) <= ids.last_id("E"))
+    }
+  }
+  .Ok
+}
+
 // Many types want a place that a large family has. They must not lie in a row behind it, or a new type
 // moves all that come after it.
 fn test_a_new_type_beside_a_large_family_moves_few_others() Result<Void, String> {
@@ -210,6 +222,7 @@ pub fn suite() runner.Suite {
       "a new type beside a large family moves few others",
       test_a_new_type_beside_a_large_family_moves_few_others,
     )
+    .test("no subtype has the id of the type above", test_no_subtype_has_the_id_of_the_type_above)
     .test("a new subtype moves no other type", test_a_new_subtype_moves_no_other_type)
     .test("only files with a change change", test_only_files_with_a_change_change)
     .test("the order of the module does not matter", test_the_order_of_the_module_does_not_matter)
