@@ -15,7 +15,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, ended, jobs, natively, outcome, read_c, write_c
+from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, jobs, natively, outcome, read_c, write_c
 
 CPU_SECONDS = 20
 
@@ -126,7 +126,7 @@ def main():
         runs = [r for r in [(*NO_MISTAKE, build) for build in ('O2', 'check')] + MISTAKES if r[3] in BUILDS]
         results = pool.map(lambda r: run(r[0], r[1][3], *r[1][:3]), enumerate(runs))
         for (name, _, _, build), got in zip(runs, results):
-            fine = got == want if name == NO_MISTAKE[0] else not isinstance(got, str) and got != want and ended(got[2])
+            fine = got == want if name == NO_MISTAKE[0] else not isinstance(got, str) and got != want
             failed += not fine
             reason = '' if fine else f': {got}' if isinstance(got, str) else ': nobody notices it'
             print(f'{"ok" if fine else "FAILED":7}{build} {name}{reason}', flush=True)

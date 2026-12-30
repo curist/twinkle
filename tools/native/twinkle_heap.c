@@ -8,8 +8,8 @@
 // and these find mistakes, with the collector:
 //   TW_GC_EVERY=N        collects at every N-th allocation, so also at every one
 //   TW_GC_EVERY=range    collects whenever a range for new objects is full
-//   TW_GC_FILL=1         after a collection, writes over all memory that is free
-//   TW_GC_CHECK=1        in each collection, checks all objects that were made and all globals
+//   TW_GC_CHECK=1        in each collection, checks all objects that were made and all globals, and then writes
+//                        over all memory that is free
 // With TW_NEVER_FREE:
 //   TW_TOUCH_MB=N        uses so much memory before the start, to measure without the time that the
 //                        system takes for memory that is used for the first time
@@ -113,7 +113,7 @@ static int64_t heap;
 
 static struct {
   uint64_t every;
-  bool every_range, fill, check, stats;
+  bool every_range, check, stats;
 } options;
 
 static struct {
@@ -200,7 +200,7 @@ static __attribute__((noinline)) void collect(void) {
     if (unknown) mistake("something was marked that is no object", unknown);
   }
   uint64_t used = (uint64_t)tw_collector_sweep(heap);
-  if (options.fill) tw_collector_fill_dead(heap);
+  if (options.check) tw_collector_fill_dead(heap);
 
   uint64_t ns = tw_nanoseconds() - start;
   stats.collections++;
@@ -275,7 +275,6 @@ static bool is_on(const char *name) {
 
 void tw_start_heap(void) {
   choose_size();
-  options.fill = is_on("TW_GC_FILL");
   options.check = is_on("TW_GC_CHECK");
   options.stats = is_on("TW_GC_STATS");
   if (is_on("TW_GC_EVERY")) {

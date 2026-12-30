@@ -1199,7 +1199,7 @@ Two backends for the same module are the best test we can have: **every program 
    those that are dead by now**: each was complete when the next one was made, and what it refers to was alive then. So a missing reference shows at the next collection, and does
    not depend on whether anybody uses it. `tools/native/connection_check.py` makes mistakes in the connection on purpose, and all have to be noticed.
 5. Clang's checks for undefined behavior and wrong addresses. The second needs help with a conservative collector.
-6. At `-O0` and `-O2`. A difference between them points to undefined behavior in our C.
+6. At `-O0` and `-O2`. A difference between them points to undefined behavior in our C. The collector is always built with `-O2`, so it is the sanitizers that look for that there.
 7. The collector alone, on Wasm: random heaps against a model that finds what is alive in the simplest way.
 8. The collector with several threads (`tools/native/shared_heap_check.py`), from C, with the thread sanitizer. A thread that waits for something that cannot come is found by looking who waits for what, never by a limit of time.
 9. The same program written as a loop, with recursion, with a helper, with a record field and with a closure. The times should be close to each other, on both
