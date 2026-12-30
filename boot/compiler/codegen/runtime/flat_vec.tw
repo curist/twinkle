@@ -511,7 +511,8 @@ fn to_tree(f: Family, vec: Int) Vector<Instr> {
 }
 
 // Runs before a write to a vector that may not be written in place: returns a changed copy
-// if it is flat and short, and otherwise leaves a tree in local 0.
+// if it is flat and short, and otherwise leaves a tree in local 0. If somebody has needed the tree before,
+// a short vector goes on as a tree too: a copy would be flat, and need a tree of its own the next time.
 fn unflatten(f: Family, value: Vector<Instr>, own: Int) Vector<Instr> {
   // An index out of range is reported by the write to the tree.
   in_range := ins([.LocalGet(1)]).concat(field(f, pv_LEN)).append(.I32LtU)
@@ -522,7 +523,12 @@ fn unflatten(f: Family, value: Vector<Instr>, own: Int) Vector<Instr> {
   is_flat(f).append(
     .If(
       .None,
-      is_short(f).concat(in_range).concat([.I32And, .If(.None, short, [])]).concat(longer),
+      is_short(f)
+        .concat(in_range)
+        .append(.I32And)
+        .concat(field(f, pv_ROOT))
+        .concat([.RefIsNull, .I32And, .If(.None, short, [])])
+        .concat(longer),
       [],
     ),
   )
