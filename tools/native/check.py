@@ -162,6 +162,14 @@ def difference(name, got, want):
 PROCESSOR = os.environ.get('NATIVE_TARGET', platform.machine()).split('-')[0].replace('arm64', 'aarch64')
 EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
 
+# Rosetta runs programs for x86-64 on a Mac, also in a container. It makes one step of `push; mov; push` at the start of a function,
+# and if the second `push` is the one that touches the guard of a stack, it ends the program without calling its handler. A real
+# processor goes on. Which `push` it is depends on where the stack begins and on what the program has on it already, so also on
+# the options of the build. So there a program that dies like this is built again with OTHER_START in twinkle_processor.h. A
+# mistake of ours shows with both.
+ROSETTA = EMULATED and PROCESSOR == 'x86_64'
+OTHER_START = (r'\(uintptr_t\)\(end\) - 24\)', '(uintptr_t)(end) - 40)')
+
 WITH_FOLDER = ['sh', '-c', 'folder=$(mktemp -d) && "$@" "$folder"; code=$?; rm -rf "$folder"; exit $code', 'sh']
 
 
