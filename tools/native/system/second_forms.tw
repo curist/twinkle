@@ -1,0 +1,96 @@
+// For second_forms.c, which calls these functions from several threads. Appending leaves room at the end.
+fn numbers(n: Int) Vector<Int> {
+  xs: Vector<Int> = []
+  for i in 0..n {
+    xs = .append(i * 3)
+  }
+  xs
+}
+
+fn names(n: Int) Vector<String> {
+  xs: Vector<String> = []
+  for i in 0..n {
+    xs = .append("${i}")
+  }
+  xs
+}
+
+fn entries(n: Int) Dict<Int, Int> {
+  d: Dict<Int, Int> = Dict.new()
+  for i in 0..n {
+    d[i] = i * 3
+  }
+  d
+}
+
+fn sum_of_numbers(xs: Vector<Int>) Int {
+  sum := 0
+  for x in xs {
+    sum = sum + x
+  }
+  for i in 0..xs.len() {
+    sum = sum * 3 + xs[xs.len() - 1 - i]
+  }
+  sum
+}
+
+fn sum_of_names(xs: Vector<String>) Int {
+  sum := 0
+  for x, i in xs {
+    sum = sum * 3 + x.len() + xs[i].len()
+  }
+  sum
+}
+
+fn sum_of_entries(d: Dict<Int, Int>) Int {
+  sum := 0
+  for k, v in d {
+    sum = sum * 3 + k + v + d.get(k).unwrap_or(0)
+  }
+  sum + d.keys().len()
+}
+
+// Each changes what it was given `times` times, so all of them start with the same version.
+fn change_numbers(xs: Vector<Int>, times: Int) Int {
+  long := numbers(300)
+  sum := 0
+  for i in 1..times {
+    sum = sum
+      + sum_of_numbers(xs.set_at(i, 0)) + sum_of_numbers(xs.append(i))
+      + sum_of_numbers(xs.concat(long)) + sum_of_numbers(long.concat(xs))
+      + sum_of_numbers(xs.slice(1, xs.len()))
+  }
+  sum
+}
+
+fn change_names(xs: Vector<String>, times: Int) Int {
+  long := names(300)
+  sum := 0
+  for i in 1..times {
+    sum = sum
+      + sum_of_names(xs.set_at(i, "other")) + sum_of_names(xs.concat(long))
+      + sum_of_names(long.concat(xs))
+  }
+  sum
+}
+
+// Without a new key, and above without an append to the strings: that takes the free slot behind the last element of a
+// vector that others share, which only one thread may do as long as it is an ordinary write.
+fn change_entries(d: Dict<Int, Int>, times: Int) Int {
+  sum := 0
+  for i in 1..times {
+    sum = sum + sum_of_entries(d.set(i, 0)) + sum_of_entries(d.remove(i))
+  }
+  sum
+}
+
+// As values, so that they do not become a part of this code. What the runtime makes at its first use is there
+// afterwards.
+with_numbers := [change_numbers]
+with_names := [change_names]
+with_entries := [change_entries]
+for n in [20, 1000] {
+  println(sum_of_numbers(numbers(n)) + with_numbers[0](numbers(n), 4))
+  println(sum_of_names(names(n)) + with_names[0](names(n), 4))
+  println(sum_of_entries(entries(n)) + with_entries[0](entries(n), 4))
+}

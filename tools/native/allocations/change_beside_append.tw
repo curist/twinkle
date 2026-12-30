@@ -1,0 +1,23 @@
+// Every round appends to a vector and then changes the same one, which is short enough to be copied for that. The
+// copy would need a new tree for the next append, so from then on it has to stay a tree.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+fn run(n: Int, length: Int) Int {
+  xs := collect i in 0..length {
+    i
+  }
+  for i in 0..n {
+    longer := xs.append(i)
+    xs[i % length] = longer.len() + longer[length]
+  }
+  xs[length / 2]
+}
+
+for length in [33, 64] {
+  println(run(rounds, length))
+}

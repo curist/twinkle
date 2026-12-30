@@ -6,7 +6,10 @@ Task.spawn(fn() {
   error("first")
 })
 Task.spawn(fn() { error("second") })
+// When a task that yields goes on depends on the time, so this one starts when the top level is done.
+done: Channel<Bool> = Channel.bounded(1)
 Task.spawn(fn() {
+  done.recv()
   for i in 0..3 {
     Task.yield()
     println(i)
@@ -15,3 +18,4 @@ Task.spawn(fn() {
 handled := Task.spawn(fn() Int { error("handled") })
 handled.try_await()
 println("end")
+done.send(true)

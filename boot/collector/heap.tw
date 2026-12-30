@@ -74,194 +74,205 @@ fn word(heap: Heap, n: Int) Address {
 
 /// The size of the state in bytes.
 pub fn state_size() Int {
-  8 * (25 + queue_length())
+  8 * (22 + queue_length())
 }
 
-/// Where the next small object goes. A program has the code for that in line: it adds the size to
-/// this word unless the result is more than `limit`, so C knows where these two words are. They are
-/// not next to each other: clang would load both with one instruction, and the processor has to
-/// wait if half of what it loads was stored just before.
-pub fn next(heap: Heap) Address {
+/// Where four words are: the next small object goes to the first, up to the third. The second and the
+/// fourth say the same for objects that are too large for a hole, which have a range of their own. A pair of
+/// zeros is no range.
+///
+/// They belong to the thread that makes objects and not to the heap, so a native program has them where the
+/// thread finds them fast (`tw_ranges` in `twinkle.h`), and sets this word before it calls the collector. The program
+/// has the code for small objects in line: it adds the size to the first word unless the result is more than
+/// the third. These two are not next to each other: clang would load both with one instruction, and the
+/// processor has to wait if half of what it loads was stored just before.
+fn ranges_in_use(heap: Heap) Address {
   raw.load64(word(heap, 0))
 }
 
+pub fn use_ranges(heap: Heap, ranges: Address) {
+  raw.store64(word(heap, 0), ranges)
+}
+
+pub fn next(heap: Heap) Address {
+  raw.load64(ranges_in_use(heap))
+}
+
 pub fn limit(heap: Heap) Address {
-  raw.load64(word(heap, 2))
+  raw.load64(ranges_in_use(heap) + 16)
 }
 
-/// New objects go between these addresses. Two times 0 if there is no such range.
 pub fn set_range(heap: Heap, next: Address, limit: Address) {
-  raw.store64(word(heap, 0), next)
-  raw.store64(word(heap, 2), limit)
+  raw.store64(ranges_in_use(heap), next)
+  raw.store64(ranges_in_use(heap) + 16, limit)
 }
 
-/// The same for objects that are too large for a hole, which have a range of their own.
 pub fn medium_next(heap: Heap) Address {
-  raw.load64(word(heap, 1))
+  raw.load64(ranges_in_use(heap) + 8)
 }
 
 pub fn medium_limit(heap: Heap) Address {
-  raw.load64(word(heap, 3))
+  raw.load64(ranges_in_use(heap) + 24)
 }
 
 pub fn set_medium_range(heap: Heap, next: Address, limit: Address) {
-  raw.store64(word(heap, 1), next)
-  raw.store64(word(heap, 3), limit)
+  raw.store64(ranges_in_use(heap) + 8, next)
+  raw.store64(ranges_in_use(heap) + 24, limit)
 }
 
 /// Where the first block starts.
 pub fn start(heap: Heap) Address {
-  raw.load64(word(heap, 4))
+  raw.load64(word(heap, 1))
 }
 
 /// Where the last block ends that was ever in use.
 pub fn end(heap: Heap) Address {
-  raw.load64(word(heap, 5))
+  raw.load64(word(heap, 2))
 }
 
 pub fn set_end(heap: Heap, end: Address) {
-  raw.store64(word(heap, 5), end)
+  raw.store64(word(heap, 2), end)
 }
 
 /// Where the reserved addresses end.
 pub fn reserved_end(heap: Heap) Address {
-  raw.load64(word(heap, 6))
+  raw.load64(word(heap, 3))
 }
 
 /// The table of types, see `object`.
 pub fn types(heap: Heap) Address {
-  raw.load64(word(heap, 7))
+  raw.load64(word(heap, 4))
 }
 
 /// The table of `lines`.
 pub fn lines(heap: Heap) Address {
-  raw.load64(word(heap, 8))
+  raw.load64(word(heap, 5))
 }
 
 /// The table of `blocks`.
 pub fn blocks(heap: Heap) Address {
-  raw.load64(word(heap, 9))
+  raw.load64(word(heap, 6))
 }
 
 /// Where the objects start that were alive in the last collection, see `bits`.
 pub fn starts(heap: Heap) Address {
-  raw.load64(word(heap, 10))
+  raw.load64(word(heap, 7))
 }
 
 /// Where the objects start that the running collection has found.
 pub fn marks(heap: Heap) Address {
-  raw.load64(word(heap, 11))
+  raw.load64(word(heap, 8))
 }
 
 /// What was found is now what was alive. The other table is free for the next collection.
 pub fn swap_starts_and_marks(heap: Heap) {
   marks := marks(heap)
-  raw.store64(word(heap, 11), starts(heap))
-  raw.store64(word(heap, 10), marks)
+  raw.store64(word(heap, 8), starts(heap))
+  raw.store64(word(heap, 7), marks)
 }
 
 /// The bottom of the stack of objects that are marked while what they lead to is not. It grows
 /// up.
 pub fn stack(heap: Heap) Address {
-  raw.load64(word(heap, 12))
+  raw.load64(word(heap, 9))
 }
 
 /// Where the next object on this stack goes.
 pub fn stack_top(heap: Heap) Address {
-  raw.load64(word(heap, 13))
+  raw.load64(word(heap, 10))
 }
 
 pub fn set_stack_top(heap: Heap, top: Address) {
-  raw.store64(word(heap, 13), top)
+  raw.store64(word(heap, 10), top)
 }
 
 /// Where the search for holes goes on, which are free lines in a block that has used ones too:
 /// behind the last hole, or at the start of a block that nobody has looked at.
 pub fn cursor(heap: Heap) Address {
-  raw.load64(word(heap, 14))
+  raw.load64(word(heap, 11))
 }
 
 pub fn set_cursor(heap: Heap, at: Address) {
-  raw.store64(word(heap, 14), at)
+  raw.store64(word(heap, 11), at)
 }
 
 /// No block before this one is empty.
 pub fn first_empty(heap: Heap) Address {
-  raw.load64(word(heap, 15))
+  raw.load64(word(heap, 12))
 }
 
 pub fn set_first_empty(heap: Heap, block: Address) {
-  raw.store64(word(heap, 15), block)
+  raw.store64(word(heap, 12), block)
 }
 
 /// The bytes that allocation took since the last collection.
 pub fn taken(heap: Heap) Int {
-  raw.load64(word(heap, 16))
+  raw.load64(word(heap, 13))
 }
 
 pub fn set_taken(heap: Heap, bytes: Int) {
-  raw.store64(word(heap, 16), bytes)
+  raw.store64(word(heap, 13), bytes)
 }
 
 /// The bytes that it may take before the next one.
 pub fn allowance(heap: Heap) Int {
-  raw.load64(word(heap, 17))
+  raw.load64(word(heap, 14))
 }
 
 pub fn set_allowance(heap: Heap, bytes: Int) {
-  raw.store64(word(heap, 17), bytes)
+  raw.store64(word(heap, 14), bytes)
 }
 
 /// The allowance is never less than this.
 pub fn least_allowance(heap: Heap) Int {
-  raw.load64(word(heap, 18))
+  raw.load64(word(heap, 15))
 }
 
 /// A word that is 0, for a write that should have no effect.
 pub fn spare(heap: Heap) Address {
-  word(heap, 19)
+  word(heap, 16)
 }
 
 /// The table of `ranges`, see `lines`.
 pub fn ranges(heap: Heap) Address {
-  raw.load64(word(heap, 20))
+  raw.load64(word(heap, 17))
 }
 
 /// The bytes of all blocks that have memory, also of those that are empty.
 pub fn memory(heap: Heap) Int {
-  raw.load64(word(heap, 21))
+  raw.load64(word(heap, 18))
 }
 
 pub fn set_memory(heap: Heap, bytes: Int) {
-  raw.store64(word(heap, 21), bytes)
+  raw.store64(word(heap, 18), bytes)
 }
 
 /// `memory` is never more than this.
 pub fn most_memory(heap: Heap) Int {
-  raw.load64(word(heap, 22))
+  raw.load64(word(heap, 19))
 }
 
 /// All blocks before this one have memory.
 pub fn first_without_memory(heap: Heap) Address {
-  raw.load64(word(heap, 23))
+  raw.load64(word(heap, 20))
 }
 
 pub fn set_first_without_memory(heap: Heap, block: Address) {
-  raw.store64(word(heap, 23), block)
+  raw.store64(word(heap, 20), block)
 }
 
 /// The same as `cursor` for medium objects.
 pub fn medium_cursor(heap: Heap) Address {
-  raw.load64(word(heap, 24))
+  raw.load64(word(heap, 21))
 }
 
 pub fn set_medium_cursor(heap: Heap, at: Address) {
-  raw.store64(word(heap, 24), at)
+  raw.store64(word(heap, 21), at)
 }
 
 /// Where objects wait in marking while they are fetched.
 pub fn queue(heap: Heap) Address {
-  word(heap, 25)
+  word(heap, 22)
 }
 
 /// A power of 2.
@@ -274,7 +285,7 @@ pub fn queue_length() Int {
 /// Makes a heap without objects. Its blocks have up to `most_memory` bytes of memory or a little
 /// more, somewhere in `addresses` bytes. `heap` is a place for the state, `state_size()` bytes that
 /// are 0. The program may take `least_allowance` bytes before a collection, which has to be more
-/// than 0.
+/// than 0. Before it makes an object it has to call `use_ranges`, with words that are 0 at first.
 pub fn create(heap: Heap, addresses: Int, most_memory: Int, types: Address, least_allowance: Int) {
   blocks := blocks_for(addresses)
   size := blocks * block_size()
@@ -283,30 +294,29 @@ pub fn create(heap: Heap, addresses: Int, most_memory: Int, types: Address, leas
   // One block more, so that the first one can start at a multiple of its size.
   start := block_of(raw.reserve(size + block_size()) + block_size() - 1)
 
-  // The heap has no range yet, so the words before are 0.
-  raw.store64(word(heap, 4), start)
-  raw.store64(word(heap, 5), start)
-  raw.store64(word(heap, 6), start + size)
-  raw.store64(word(heap, 7), types)
-  raw.store64(word(heap, 8), raw.reserve(size / line_size() / 8))
-  raw.store64(word(heap, 9), raw.reserve(blocks * 4))
-  raw.store64(word(heap, 10), raw.reserve(size / 64))
-  raw.store64(word(heap, 11), raw.reserve(size / 64))
+  raw.store64(word(heap, 1), start)
+  raw.store64(word(heap, 2), start)
+  raw.store64(word(heap, 3), start + size)
+  raw.store64(word(heap, 4), types)
+  raw.store64(word(heap, 5), raw.reserve(size / line_size() / 8))
+  raw.store64(word(heap, 6), raw.reserve(blocks * 4))
+  raw.store64(word(heap, 7), raw.reserve(size / 64))
+  raw.store64(word(heap, 8), raw.reserve(size / 64))
 
   // Every object is on the stack at most once, and the smallest has 8 bytes, as an entry has. All
   // objects are in blocks with memory. So there is always room, and nobody has to look. Marking also
   // writes the place above the top.
   stack := raw.reserve(most_memory + 8)
-  raw.store64(word(heap, 12), stack)
-  raw.store64(word(heap, 13), stack)
-  raw.store64(word(heap, 20), raw.reserve(size / line_size() / 8))
-  raw.store64(word(heap, 14), start)
-  raw.store64(word(heap, 15), start)
-  raw.store64(word(heap, 17), least_allowance)
-  raw.store64(word(heap, 18), least_allowance)
-  raw.store64(word(heap, 22), most_memory)
-  raw.store64(word(heap, 23), start)
-  raw.store64(word(heap, 24), start)
+  raw.store64(word(heap, 9), stack)
+  raw.store64(word(heap, 10), stack)
+  raw.store64(word(heap, 17), raw.reserve(size / line_size() / 8))
+  raw.store64(word(heap, 11), start)
+  raw.store64(word(heap, 12), start)
+  raw.store64(word(heap, 14), least_allowance)
+  raw.store64(word(heap, 15), least_allowance)
+  raw.store64(word(heap, 19), most_memory)
+  raw.store64(word(heap, 20), start)
+  raw.store64(word(heap, 21), start)
 }
 
 /// Ends the program: it holds so much that there is no memory left.

@@ -3,6 +3,7 @@
 use compiler.codegen.c.body.{Body, Operand, empty_body, start_label}
 use compiler.codegen.c.expr.{CExpr, call, local_name, number}
 use compiler.codegen.c.literals.{float64, int32, int64}
+use compiler.codegen.c.shared_fields.{reading, writing}
 use compiler.codegen.c.signatures.{Signature, Signatures, places}
 use compiler.codegen.c.values.{
   Types, field_name, function_type, heap_type, is_nullable, non_null, result_type, type_of_letter,
@@ -263,7 +264,7 @@ fn struct_new(ctx: Context, b: Body, sym: String) Body {
 fn struct_get(ctx: Context, b: Body, sym: String, field: Int, signed: Bool) Body {
   o := b.peek(0)
   f := ctx.types.fields_of(sym)[field]
-  read := call("TW_FIELD", [ctx.struct_type(sym), ctx.checked(o), .Name(field_name(f, field))])
+  read := call(reading(sym, f), [ctx.struct_type(sym), ctx.checked(o), .Name(field_name(f, field))])
   value := if signed {
     CExpr.Cast("int8_t", read)
   } else {
@@ -279,9 +280,15 @@ fn struct_get(ctx: Context, b: Body, sym: String, field: Int, signed: Bool) Body
 }
 
 fn struct_set(ctx: Context, b: Body, sym: String, field: Int) Body {
-  name := field_name(ctx.types.fields_of(sym)[field], field)
+  f := ctx.types.fields_of(sym)[field]
   object := ctx.checked(b.peek(1))
-  b.statement(2, call("TW_SET_FIELD", [ctx.struct_type(sym), object, .Name(name), b.peek(0).expr]))
+  b.statement(
+    2,
+    call(
+      writing(sym, f),
+      [ctx.struct_type(sym), object, .Name(field_name(f, field)), b.peek(0).expr],
+    ),
+  )
 }
 
 fn array_new(ctx: Context, b: Body, sym: String, operands: Int, maker: String) Body {

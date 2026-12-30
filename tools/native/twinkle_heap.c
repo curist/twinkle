@@ -17,11 +17,9 @@
 //   TW_TOUCH_MB=N        uses so much memory before the start, to measure without the time that the
 //                        system takes for memory that is used for the first time
 #include "twinkle.h"
-#include "twinkle_processor.h"
 
 #ifndef TW_ALLOC_MALLOC
 
-struct tw_heap tw_heap;
 static size_t heap_size;
 
 // More than this is moved to disk and back, or leaves nothing for other programs.
@@ -70,11 +68,12 @@ _Noreturn void tw_out_of_memory(void) { tw_die("out of memory (this program neve
 
 void tw_start_heap(void) {
   choose_size();
-  tw_heap.next = tw_reserve(heap_size);
-  if (!tw_heap.next) tw_trap("no address space for objects");
-  tw_heap.limit = tw_heap.next + heap_size;
+  struct tw_ranges *ranges = &TW_STATE->ranges;
+  ranges->next = tw_reserve(heap_size);
+  if (!ranges->next) tw_trap("no address space for objects");
+  ranges->limit = ranges->next + heap_size;
   char *touch = getenv("TW_TOUCH_MB");
-  if (touch) memset(tw_heap.next, 1, (size_t)atoll(touch) << 20);
+  if (touch) memset(ranges->next, 1, (size_t)atoll(touch) << 20);
 }
 void tw_end_heap(void) {}
 void *tw_allocate_slowly(size_t size) { tw_out_of_memory(); }
@@ -94,7 +93,13 @@ int32_t tw_collector_is_sound_reference(int64_t heap, int64_t reference);
 int64_t tw_collector_broken_object(int64_t heap, int64_t type_count);
 int64_t tw_collector_unknown_object(int64_t heap);
 void tw_collector_fill_dead(int64_t heap);
-#define HEAP ((int64_t)&tw_heap)
+
+// The state of the collector, see boot/collector/heap.tw. Its first word says where the ranges are of whoever makes an object.
+static struct {
+  struct tw_ranges *ranges;
+  uint64_t rest[37];
+} heap;
+#define HEAP ((int64_t)&heap)
 
 // The first collection comes after so many bytes, and later ones never after less.
 #ifndef TW_LEAST_ALLOWANCE
@@ -121,7 +126,7 @@ static struct {
 // middle of an object, or the one behind it, which `add_words` knows.
 static __attribute__((noinline)) void add_stack(void) {
   char *here = __builtin_frame_address(0);
-  tw_collector_add_words(HEAP, (int64_t)here, (int64_t)tw_stack_end);
+  tw_collector_add_words(HEAP, (int64_t)here, (int64_t)TW_STATE);
 }
 
 // Registers that a function has to leave as they were can hold a reference of any caller. After
@@ -204,9 +209,9 @@ static __attribute__((noinline)) uint64_t collect(void) {
 // ── Allocation ────────────────────────────────────────────────────────────────────────────
 
 static void *allocate_from_range(size_t size) {
-  char *p = tw_heap.next;
-  if (size > (size_t)(tw_heap.limit - p)) return 0;
-  tw_heap.next = p + size;
+  char *p = heap.ranges->next;
+  if (size > (size_t)(heap.ranges->limit - p)) return 0;
+  heap.ranges->next = p + size;
   return p;
 }
 
@@ -216,7 +221,7 @@ static char *limit_of_range;
 static uint64_t allocations, work;
 
 static void *allocate_and_count(size_t size) {
-  tw_heap.limit = limit_of_range;
+  heap.ranges->limit = limit_of_range;
   void *at = 0;
   if (++allocations % options.every) {
     at = allocate_from_range(size);
@@ -231,13 +236,14 @@ static void *allocate_and_count(size_t size) {
     }
     at = (void *)tw_collector_allocate(HEAP, (int64_t)size);
   }
-  limit_of_range = tw_heap.limit;
-  tw_heap.limit = tw_heap.next;
+  limit_of_range = heap.ranges->limit;
+  heap.ranges->limit = heap.ranges->next;
   return at;
 }
 
 void *tw_allocate_slowly(size_t size) {
   tw_need_room();
+  heap.ranges = &TW_STATE->ranges;
   if (TW_UNLIKELY(options.every)) return allocate_and_count(size);
   void *at = options.every_range ? 0 : (void *)tw_collector_allocate(HEAP, (int64_t)size);
   if (!at) {
@@ -270,7 +276,7 @@ void tw_start_heap(void) {
     options.work = strtoull(text, &end, 10) << 20;
     if (*end || !options.work) tw_trap("TW_GC_WORK_MB has to be a number of megabytes");
   }
-  _Static_assert(sizeof tw_heap == 8 * 41, "the size that boot/collector/heap.tw says");
+  _Static_assert(sizeof heap == 8 * 38, "the size that boot/collector/heap.tw says");
   tw_collector_create(HEAP, ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_types, TW_LEAST_ALLOWANCE);
 }
 
