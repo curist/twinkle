@@ -159,10 +159,10 @@ The two ways to have threads are described in [Several threads](../design/native
 
 ### The compiler and the test runner
 
-Only for the native `twk`, and after the scheduler for several threads (step 7 of [parallel-tasks.md](parallel-tasks.md)). `twk test` compiles all tests as one program and then runs it, so
+Only the native `twk` gains, and only after the scheduler for several threads (step 7 of [parallel-tasks.md](parallel-tasks.md)). `twk test` compiles all tests as one program and then runs it, so
 it gains from both. One step at a time, each measured:
 
-- [ ] 1. **Read and parse** each file in a task of its own. Files do not depend on each other, but the names of the next ones are only known when a file is parsed. So a
+- [ ] 1. **Read and parse** files side by side. They do not depend on each other, but the names of the next ones are only known when a file is parsed. So a
   task that has parsed a file reports its imports, and one place decides what is still to be read
 - [ ] 2. **Check types**: first collect the types and signatures of a module, then check the bodies of its functions side by side. Find out first what a module needs of others besides
   signatures, such as the types of its global values, and what the checker counts or collects on the way
@@ -173,6 +173,9 @@ it gains from both. One step at a time, each measured:
 
 What stays on one core at first: finding the versions of generic functions that a program needs, and linking.
 
+- **One compiler with one path.** Nothing asks whether it runs natively or on V8. The work is divided into about as many parts as there are cores, and a function of the library says how many
+  tasks can run at the same time, like `GOMAXPROCS` in Go. On V8 that is one, so there is one part. A task for each function would cost much there, since a switch goes through JavaScript.
+  A build on V8 must not get measurably slower, or the change does not go in
 - **The output must not depend on the number of cores**: the same bytes, and the same messages in the same order. So nothing may be numbered in the order in which
   tasks finish. The names of compiled things follow that rule already. A test compares one thread with many.
 - **Making objects is the likely limit.** In the experiment, 8 threads that only did that were 2.3 times as fast as one.
