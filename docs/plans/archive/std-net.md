@@ -1,8 +1,8 @@
 # TCP connections: `@std.net`
 
-**Status:** in progress.
+**Status:** done. The module is in `boot/stdlib/net.tw`, and [web.md](../../design/web.md) has what it showed for the server.
 
-**Goal:** the module that [web.md](../design/web.md#connections-stdnet) describes, the same on Wasm and in native programs, and a tiny HTTP server on top of it in
+**Goal:** the module that [web.md](../../design/web.md#connections-stdnet) describes, the same on Wasm and in native programs, and a tiny HTTP server on top of it in
 `examples/web/hello_net.tw` that shows whether the interface is enough. Not here: `@std.http`, routes, HTML, TLS, signals.
 
 ## Host functions
@@ -44,12 +44,21 @@ Few, and with as little meaning as possible. What an error is called and what is
 - All of it on Linux in a container, for both processors.
 - Nothing waits for a time that has to be long enough. A timeout is tested with a peer that stays silent until the timeout has come.
 
-## Open questions
+## Decisions
 
-Each with what is built unless the author wants something else.
+The author can still want something else.
 
 1. **Two readers of one connection** take turns, in the order in which they called, like receivers of a channel. Writers too, and what one `write` sends stays in one piece.
 2. **A `Conn` that nobody holds any more** stays open until the program ends. JavaScript could only tell with a `FinalizationRegistry`, and when is up to the collector.
 3. **A `write` that times out** has sent nobody knows how much. The connection is of no use then, so it is closed.
 4. **Closing while the client still sends** makes the system drop what we sent last, on every system. A server that answers before it has read everything needs a way around it.
 5. **`SIGINT` and `SIGTERM`** as the end of `accept` belong to the server, later.
+
+## What it costs
+
+- **Waiting:** each time that no task can go on, `poll` gets every connection that somebody waits for. One message there and back takes two such calls, or three when
+  the connection was silent before. So with 1000 silent connections the system looks at about 2500 entries for each message, and with 10 at 25. `kqueue` or `epoll`
+  would make that independent of the number, and is worth it for servers with more than some hundred connections that stay open. It would change only `twinkle_wait.c`.
+  `tools/native/net_bench.py` measures it.
+- **Bytes on Wasm:** one copy in JavaScript and about ten Wasm instructions for each byte, in each direction.
+- **Programs without the module** contain nothing of it. Those that sleep or read input are about a kilobyte larger, because there is one way to wait for everything.
