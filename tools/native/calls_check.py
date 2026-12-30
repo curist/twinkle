@@ -147,6 +147,9 @@ def main():
                 report(f'{name}.tw compiles', done.stderr)
                 return 1
 
+        original = f'{folder}/project'
+        shutil.copytree(VALUES, original)
+
         def build(name, exe, *options, source=None, runtime=HERE):
             done = run([f'{runtime}/build.sh', source or f'{folder}/{name}_c', '-o', exe, *options])
             return done.stderr if done.returncode else None
@@ -220,7 +223,7 @@ def main():
                               'build as text': ['build', 'main.tw', '-o', 'x.wat'], 'build as a library': ['build', 'main.tw', '--lib', '-o', 'x.wasm'],
                               'wat': ['wat', 'main.tw'], 'test': ['test']}.items():
             done = run([args.twk, *command], cwd=values)
-            good = done.returncode and first in done.stderr and '--> ' in done.stderr and 'things.tw:' in done.stderr
+            good = done.returncode and first in done.stderr and '--native' in done.stderr and '--> ' in done.stderr and 'things.tw:' in done.stderr
             report(f'no Wasm: {name}', None if good and not os.path.exists(f'{values}/x.wasm') else f'{done.returncode} {done.stderr}')
 
         # What nobody calls does not count.
@@ -245,6 +248,12 @@ def main():
             done = with_config(text)
             good = (done.returncode != 0 and message in done.stderr) if message else done.returncode == 0
             report(f'twinkle.toml with {name}', None if good else f'{done.returncode} {done.stderr}')
+
+        # Without a script, and with the runtime that is inside the compiler. In another folder than the project.
+        if not os.environ.get('NATIVE_TARGET'):
+            done = run([args.twk, 'build', 'project/main.tw', '--native', '-o', 'direct'], cwd=folder,
+                       environment={'TWINKLE_STORE': f'{folder}/direct_store'})
+            report('twk alone', done.stderr if done.returncode else compare(outcome([f'{folder}/direct']), wanted(None)))
 
         # The store has to notice what is not among the files of the program.
         with open(f'{values}/native/things.c') as f:
@@ -284,8 +293,6 @@ def main():
                 return problem
             environment = often(1) if name == 'a bare address' else {}
             return None if judge(which, exe, environment) else 'nobody notices'
-        original = f'{folder}/project'
-        shutil.copytree(VALUES, original)
         for name in ('main', 'errors'):
             shutil.rmtree(f'{folder}/{name}_c')
             run([args.twk, 'build', f'{original}/{name}.tw', '--c-files', f'{folder}/{name}_c'])

@@ -20,6 +20,9 @@ use lib.source.span.{Span}
 use lib.text.line_index
 use lib.text.line_index.{LineIndex}
 
+/// Every file of these functions includes this, after the headers of the libraries, and no other file does.
+pub strict_header := "twinkle_strict.h"
+
 /// The name of the function around `c`. Several modules can call the same one, which is there once.
 pub fn call_name(c: CFunction) String {
   "call_${identifier(c.name)}_${(hash_text(key(c)) & 0xFFFFFFFF).to_hex()}"
@@ -115,7 +118,7 @@ fn file_lines(ctx: Context, linked: LinkedModule, syms: Vector<String>, places: 
   for _, header in headers {
     lines = .concat(places.at(header.span, ["#include \"${header.text}\""]))
   }
-  lines = .append("#include \"twinkle_strict.h\"")
+  lines = .append("#include \"${strict_header}\"")
   for _, to in pointers {
     lines = .concat(places.at(to.span, ["_Static_assert(sizeof(${to.name} *), \"\");"]))
   }

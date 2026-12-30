@@ -160,9 +160,8 @@ pub fn emit_wat(artifacts: PipelineArtifacts) String {
   codegen(artifacts.opt, artifacts.env, artifacts.builtins)
 }
 
-/// C for the program, or what it needs that has no version in C. See `emit_c`. `prefix` is for the names that other files
-/// see.
-pub fn emit_c(artifacts: PipelineArtifacts, missing_hosts_trap: Bool, prefix: String) Result<
+/// C for the program, or what it needs that has no version in C. See `emit_c`.
+pub fn emit_c(artifacts: PipelineArtifacts, missing_hosts_trap: Bool) Result<
   Vector<c_backend.CFile>,
   Vector<String>,
 > {
@@ -177,7 +176,7 @@ pub fn emit_c(artifacts: PipelineArtifacts, missing_hosts_trap: Bool, prefix: St
       } else {
         .Some(artifacts.project_root)
       },
-      prefix,
+      prefix: "",
     },
   )
 }

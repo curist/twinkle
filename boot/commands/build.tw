@@ -1,7 +1,7 @@
-//! Build command: compile to linked WAT or Wasm, or to C.
+//! Build command: compile to linked WAT or Wasm, to C, or to a native program.
 //!
 //! Explicit mode builds the named file to `-o` (or a `.wat` beside the source). C is
-//! more than one file, so it goes into the folder of `--c-files`.
+//! more than one file, so it goes into the folder of `--c-files`. `--native` makes a program from it.
 //! Project mode (no file argument) builds the configured project entries to
 //! `<root>/target/<name>.wasm`: the sole entry, the one named by `--target`, or
 //! every entry with `--all`.
@@ -17,14 +17,19 @@ use commands.common.{
   unique_analysis_diags,
 }
 use compiler.artifacts.{CompileError, PipelineArtifacts}
+use compiler.codegen.c.module.{CFile}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
+use lib.module.core_lib
 use lib.module.loader
+use lib.native.command as native
+use lib.native.outside.{Outside}
+use lib.native.request.{Written}
 use lib.project.bundle
 use lib.project.context
 
 // Where the result goes, which also says what it is.
-type Output = { File(String), CFiles(String) }
+type Output = { File(String), CFiles(String), Program(String) }
 
 type BuildResult = .{ ok: Bool, seen_diags: Dict<String, Bool> }
 
@@ -69,6 +74,10 @@ fn validate_output_ext(out: String) String!String {
 
 // What the options ask for, if they do.
 fn requested_output(parsed: ParseResult) Result<Output?, String> {
+  if parsed.has_flag("native") {
+    return .Ok(parsed.get_option("output").map(fn(out) { Output.Program(out) }))
+  }
+
   case (parsed.get_option("output"), parsed.get_option("c-files")) {
     (.Some(_), .Some(_)) => .Err("error: -o/--output cannot be combined with --c-files"),
     (_, .Some(folder)) => .Ok(.Some(.CFiles(folder))),
@@ -105,8 +114,24 @@ pub fn run_build_command(parsed: ParseResult) {
     proc.exit(1)
   }
 
+  case native_options_problem(parsed, lib_build) {
+    .Some(problem) => {
+      eprintln("error: ${problem}")
+      proc.exit(1)
+    },
+    .None => {},
+  }
+
   if parsed.positional.len() > 0 {
     file := parsed.positional[0]
+
+    if parsed.has_flag("native") and native.is_c(file) {
+      if !build_from_c(file, parsed) {
+        proc.exit(1)
+      }
+
+      return
+    }
 
     if want_node or want_web {
       root := loader.find_project_root(path.dirname(file))
@@ -121,16 +146,14 @@ pub fn run_build_command(parsed: ParseResult) {
     }
 
     out := requested_output_or_exit(parsed).unwrap_or(
-      .File(
-        if lib_build {
-          default_lib_build_output(file)
-        } else {
-          default_build_output(file)
-        },
-      ),
+      cond {
+        parsed.has_flag("native") => .Program(native.default_program(file)),
+        lib_build => .File(default_lib_build_output(file)),
+        _ => .File(default_build_output(file)),
+      },
     )
 
-    if !build_to(file, out, Dict.new(), lib_build, parsed.has_flag("strip-debug")).ok {
+    if !build_to(file, out, Dict.new(), lib_build, parsed).ok {
       proc.exit(1)
     }
 
@@ -141,6 +164,43 @@ pub fn run_build_command(parsed: ParseResult) {
     run_build_lib_project(parsed, want_node, want_web)
   } else {
     run_build_project(parsed)
+  }
+}
+
+// Why the options for native programs cannot be used as they are.
+fn native_options_problem(parsed: ParseResult, lib_build: Bool) String? {
+  if !parsed.has_flag("native") {
+    for name in ["system", "c-options"] {
+      if parsed.get_option(name).is_some() {
+        return .Some("--${name} is only for --native")
+      }
+    }
+    return if parsed.has_flag("verbose") {
+      .Some("--verbose is only for --native")
+    } else {
+      .None
+    }
+  }
+
+  cond {
+    lib_build => .Some("--native makes programs, and cannot be combined with --lib/--node/--web"),
+    parsed.get_option("c-files").is_some() => .Some("--native cannot be combined with --c-files"),
+    _ => .None,
+  }
+}
+
+// From C that `--c-files` has written, or that somebody has written by hand.
+fn build_from_c(file: String, parsed: ParseResult) Bool {
+  case (parsed.get_option("output"), native.read_c(file)) {
+    (.None, _) => {
+      eprintln("error: a program from C needs a name: -o NAME")
+      false
+    },
+    (_, .Err(message)) => {
+      eprintln("error: ${message}")
+      false
+    },
+    (.Some(out), .Ok(source)) => ensure_parent(out) and source.build_program(out, parsed),
   }
 }
 
@@ -195,7 +255,7 @@ fn run_build_lib_project(parsed: ParseResult, want_node: Bool, want_web: Bool) {
       )
     } else {
       out := requested.unwrap_or(.File(ctx.default_lib_output_path(entry)))
-      build_to(entry.abs_path, out, seen_diags, true, strip_debug)
+      build_to(entry.abs_path, out, seen_diags, true, parsed)
     }
 
     seen_diags = result.seen_diags
@@ -238,13 +298,16 @@ fn run_build_project(parsed: ParseResult) {
     proc.exit(1)
   }
 
-  strip_debug := parsed.has_flag("strip-debug")
   failed := false
   seen_diags: Dict<String, Bool> = Dict.new()
 
   for t in targets {
-    out := requested.unwrap_or(.File(ctx.default_output_path(t)))
-    result := build_to(t.abs_path, out, seen_diags, false, strip_debug)
+    out := requested.unwrap_or(if parsed.has_flag("native") {
+      .Program(path.join(ctx.root, "target/native/${t.name}"))
+    } else {
+      .File(ctx.default_output_path(t))
+    })
+    result := build_to(t.abs_path, out, seen_diags, false, parsed)
     seen_diags = result.seen_diags
 
     if !result.ok {
@@ -264,7 +327,7 @@ fn build_to(
   out: Output,
   seen_diags: Dict<String, Bool>,
   lib_build: Bool,
-  strip_debug: Bool,
+  parsed: ParseResult,
 ) BuildResult {
   artifacts := case if lib_build {
     pipeline.compile_entry_path_lib(file)
@@ -277,11 +340,12 @@ fn build_to(
       return .{ ok: false, seen_diags: result }
     },
   }
-  artifacts.strip_debug = strip_debug
+  artifacts.strip_debug = parsed.has_flag("strip-debug")
   seen_diags = print_new_warnings(artifacts.warnings, seen_diags)
 
   ok := case out {
     .CFiles(folder) => write_c(artifacts, folder),
+    .Program(out) => ensure_parent(out) and build_native(artifacts, out, parsed),
     .File(out) => can_be_wasm(artifacts)
       and ensure_parent(out)
       and if path.extension(out) == ".wasm" {
@@ -295,11 +359,11 @@ fn build_to(
 }
 
 // The compiler's own package version, used to pin `@twinkle-lang/twinkle` in
-// generated bundles. `dev` when unset (an unpublished build).
+// generated bundles.
 fn compiler_version() String {
   case proc.env("TWK_VERSION") {
     .Some(v) => v,
-    .None => "dev",
+    .None => core_lib.version,
   }
 }
 
@@ -529,22 +593,36 @@ fn write_wat(artifacts: PipelineArtifacts, out: String) Bool {
   }
 }
 
-// C for clang, see `tools/native`. The program has to be one that needs nothing without a
-// version in C. TWINKLE_C_MISSING_HOSTS_TRAP builds others too, and calls of host functions
-// that do not exist in C end the program. TWINKLE_C_PREFIX is for the names of the program that
-// becomes a part of all others, see `tools/native/twinkle_trace.c`.
-fn write_c(artifacts: PipelineArtifacts, folder: String) Bool {
-  outside := case outside_of(artifacts) {
-    .Ok(outside) => outside,
-    .Err(_) => return false,
+// The C of a program, and what it needs besides. It has to be a program that needs nothing without a version in C.
+// TWINKLE_C_MISSING_HOSTS_TRAP builds others too, and calls of host functions that do not exist in C end the
+// program.
+fn c_of(artifacts: PipelineArtifacts) (Vector<CFile>, Outside)? {
+  outside := try outside_of(artifacts)
+  case pipeline.emit_c(artifacts, proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some()) {
+    .Ok(files) => .Some((files, outside)),
+    .Err(problems) => {
+      for problem in problems {
+        eprintln("error: the C backend has ${problem}")
+      }
+      .None
+    },
   }
-  written := pipeline.emit_c(
-    artifacts,
-    proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some(),
-    proc.env("TWINKLE_C_PREFIX").unwrap_or(""),
-  )
-  case written {
-    .Ok(files) => case write_c_files(files, outside, folder, !artifacts.strip_debug) {
+}
+
+fn build_native(artifacts: PipelineArtifacts, out: String, parsed: ParseResult) Bool {
+  case c_of(artifacts) {
+    .Some((files, outside)) => {
+      own := files.map(fn(f) { Written.{ name: f.name, text: f.text } })
+      source := native.Source.{ program: .Files(own), traced: !artifacts.strip_debug, outside }
+      source.build_program(out, parsed)
+    },
+    .None => false,
+  }
+}
+
+fn write_c(artifacts: PipelineArtifacts, folder: String) Bool {
+  case c_of(artifacts) {
+    .Some((files, outside)) => case write_c_files(files, outside, folder, !artifacts.strip_debug) {
       .Ok(_) => {
         println("C output: ${folder}")
         true
@@ -554,11 +632,6 @@ fn write_c(artifacts: PipelineArtifacts, folder: String) Bool {
         false
       },
     },
-    .Err(problems) => {
-      for problem in problems {
-        eprintln("error: the C backend has ${problem}")
-      }
-      false
-    },
+    .None => false,
   }
 }

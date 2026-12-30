@@ -9,6 +9,9 @@ use compiler.artifacts.{PipelineArtifacts}
 use compiler.c_functions.{CFunction}
 use compiler.codegen.codegen
 use compiler.query.analyze.{AnalysisDiag, empty_type_names}
+use lib.native.outside
+use lib.native.outside.{Outside}
+use lib.native.toolchain
 use lib.project.config
 use lib.source.diagnostics as diag
 use lib.source.diagnostics.{DiagKind}
@@ -79,50 +82,43 @@ pub fn can_be_wasm(artifacts: PipelineArtifacts) Bool {
       diag.error_with_help(
         c.span,
         "the program uses `${c.name}`, a function of C, which only a native program can call",
-        [
-          "`twk build FILE --c-files DIR` writes the C of a native program. `run`, `test` and all other builds make Wasm",
-        ],
+        ["`twk build FILE --native` makes one. `run`, `test` and other builds make Wasm"],
       )
     },
   )
   false
 }
 
-/// What `tools/native/c_libraries.sh` reads: where the project is, and what the program is linked with.
-/// Nothing for a program without functions of C, and `.Err` if this has printed an error.
-pub fn outside_of(artifacts: PipelineArtifacts) Result<Vector<String>, Void> {
+/// What the program needs from outside. None if this has printed an error.
+pub fn outside_of(artifacts: PipelineArtifacts) Outside? {
   functions := declared(artifacts)
   if functions.len() == 0 {
-    return .Ok([])
+    return .Some(outside.none)
   }
   c := case config.load(artifacts.project_root) {
     .Ok(cfg) => cfg.c,
     .Err(message) => {
       eprintln("error: ${message}")
-      return .Err
+      return .None
     },
   }
-  for file in c.map(fn(c) { c.files }).unwrap_or([]) {
-    whole := path.join(artifacts.project_root, file)
-    if !fs.exists(whole) {
-      eprintln("error: there is no ${whole}, which twinkle.toml lists in the section [c]")
-      return .Err
-    }
-  }
   case c {
-    .Some(c) => .Ok(
-      ["project ${artifacts.project_root}"]
-        .concat(
-          c.files.map(fn(file) {
-            "file ${file}"
-          }),
-        )
-        .concat(
-          c.libraries.map(fn(name) {
-            "library ${name}"
-          }),
-        ),
-    ),
+    .Some(c) => {
+      for file in c.files {
+        whole := path.join(artifacts.project_root, file)
+        if !fs.exists(whole) {
+          eprintln("error: there is no ${whole}, which twinkle.toml lists in the section [c]")
+          return .None
+        }
+      }
+      .Some(
+        .{
+          project: toolchain.absolute(artifacts.project_root),
+          files: c.files,
+          libraries: c.libraries,
+        },
+      )
+    },
     .None => {
       report(
         artifacts,
@@ -137,7 +133,7 @@ pub fn outside_of(artifacts: PipelineArtifacts) Result<Vector<String>, Void> {
           )
         },
       )
-      .Err
+      .None
     },
   }
 }

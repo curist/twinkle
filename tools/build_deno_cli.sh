@@ -54,6 +54,7 @@ fi
   --allow-read \
   --allow-write \
   --allow-env \
+  --allow-run \
   --include "$BOOT_ASSET" \
   --include "$PACKAGE_ASSET" \
   "${RENDERER_INCLUDE[@]}" \

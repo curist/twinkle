@@ -1,6 +1,6 @@
 //! C for a linked module, in files that stay the same when their part of the program does.
 //!
-//! Clang takes most of the time of a native build, so `tools/native/build.sh` compiles only files
+//! Clang takes most of the time of a native build, so `twk build --native` compiles only files
 //! whose text is new. This is what keeps the text the same:
 //! - No number that is given out in order gets into it. Names come from `names`, and the ids of
 //!   types from their names, see `type_ids`.
@@ -104,7 +104,7 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, options: Options) R
   }
   .Ok(
     [
-      c_file("program", program_lines(ctx, linked, of_program)),
+      c_file("program", version_LINES.concat(program_lines(ctx, linked, of_program))),
       c_file("collector", collector_lines(collector)),
     ]
       .concat(positions)
@@ -114,6 +114,13 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, options: Options) R
       }),
   )
 }
+
+// The number in tools/native/twinkle.h. A program with another runtime would crash at its start.
+version_LINES := [
+  "#if TW_RUNTIME_VERSION != 2",
+  "#error the runtime in tools/native and the compiler that wrote this program are not of the same version",
+  "#endif",
+]
 
 fn c_file(name: String, lines: Vector<String>) CFile {
   .{ name: "${name}.c", text: "#include \"twinkle.h\"\n${lines.join("\n")}\n" }
@@ -374,7 +381,7 @@ fn written_body(ctx: Context, f: FuncDef) (Vector<String>, Vector<RawLine>) {
 // ── Traces ─────────────────────────────────────────────────────────────
 
 // Changes whenever something in the source moves, so nothing else is in this file: the positions of all functions,
-// and the tables that `twk call-table` adds to the files `tables`.
+// and the tables that `lib.native.build` adds to the files `tables`.
 fn position_lines(
   ctx: Context,
   written: Dict<String, Written>,

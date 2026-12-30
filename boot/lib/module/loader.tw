@@ -59,6 +59,11 @@ pub fn resolve_collector_root() String {
   path.join(core_lib.root, "collector")
 }
 
+/// Return the root of the program that shows the errors of native programs. It is a project of its own.
+pub fn resolve_renderer_root() String {
+  path.join(core_lib.root, "renderer")
+}
+
 /// Resolve a stdlib import path from a given stdlib root.
 /// Strips leading "std" segment if present.
 /// e.g. stdlib_root + ["std", "path"] -> stdlib_root/path.tw

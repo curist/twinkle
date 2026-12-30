@@ -1,0 +1,72 @@
+//! Turns what clang says about the functions around those of a C library into errors of the program.
+//! `compiler.codegen.c.c_calls` gives each line of them the place of a declaration, so that is where clang
+//! sees the mistake.
+
+/// For clang: every error, and without the lines of the C that nobody has written.
+pub options := ["-fno-caret-diagnostics", "-ferror-limit=0"]
+
+type Place = .{ file: String, line: Int }
+
+/// The errors in `said`, or None if clang names none. `line_of` gives a line of a file of the program.
+pub fn explain(said: String, line_of: fn(String, Int) String) String? {
+  errors: Vector<String> = []
+  seen: Dict<String, Bool> = Dict.new()
+
+  // Notes belong to the error before them. Other messages about the program are about generated code.
+  shown := false
+  for line in said.split("\n") {
+    case (error_in(line), line.contains(": note: ")) {
+      (.Some((where, message)), _) => {
+        text := case place_in_program(where) {
+          .Some(p) => "the declaration does not fit the header: ${message}\n  --> ${p.file}:${p.line}\n   | ${line_of(
+            p.file,
+            p.line,
+          )}",
+          .None => "${where}: ${message}",
+        }
+        shown = !seen.has(text)
+        if shown {
+          seen[text] = true
+          errors = .append(text)
+        }
+      },
+      (_, true) => if shown and place_in_program(before(line, ": note: ")).is_none() {
+        errors[errors.len() - 1] = .concat("\n   = ${line}")
+      },
+      _ => {},
+    }
+  }
+  if errors.len() == 0 {
+    .None
+  } else {
+    .Some(errors.join("\nerror: "))
+  }
+}
+
+// Where an error is, and what it says.
+fn error_in(line: String) (String, String)? {
+  for word in [": fatal error: ", ": error: "] {
+    case line.index_of(word) {
+      .Some(at) => return .Some((line.slice(0, at), line.slice(at + word.len(), line.len()))),
+      .None => {},
+    }
+  }
+  .None
+}
+
+fn before(line: String, word: String) String {
+  line.slice(0, line.index_of(word).unwrap_or(line.len()))
+}
+
+// `where` is a file with a line and a column.
+fn place_in_program(where: String) Place? {
+  parts := where.split(":")
+  if parts.len() < 3 {
+    return .None
+  }
+  file := parts.slice(0, parts.len() - 2).join(":")
+  if !file.ends_with(".tw") {
+    return .None
+  }
+  .Some(.{ file, line: try Int.from_string(parts[parts.len() - 2]) })
+}

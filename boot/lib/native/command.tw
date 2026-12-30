@@ -1,0 +1,109 @@
+//! `twk build --native`: what the options of the command mean for a native build, and what it says.
+
+use @std.fs
+use @std.path
+
+use compiler.codegen.c.call_table.{version}
+use compiler.native_renderer.{renderer_in_c}
+use lib.argparse.app.{ParseResult}
+use lib.native.build
+use lib.native.outside
+use lib.native.outside.{Outside}
+use lib.native.request
+use lib.native.request.{Program, Traces, Written}
+use lib.native.toolchain
+
+/// What a program is built from.
+pub type Source = .{
+  program: Program,
+  /// Whether its C is made for traces.
+  traced: Bool,
+  outside: Outside,
+}
+
+/// The name of a program without -o: beside the source, without the extension.
+pub fn default_program(file: String) String {
+  path.join(path.dirname(file), path.stem(file))
+}
+
+/// Whether a path names C and not a program in Twinkle: a file of C, or a folder that `--c-files` has written.
+pub fn is_c(file: String) Bool {
+  path.extension(file) == ".c" or fs.list_dir(file).is_ok()
+}
+
+/// The C behind such a path.
+pub fn read_c(file: String) Result<Source, String> {
+  if path.extension(file) == ".c" {
+    return .Ok(.{ program: .ByHand(file), traced: false, outside: outside.none })
+  }
+
+  list := fs.read_text(path.join(file, "files.txt")).unwrap_or("")
+  names := list.split("\n").filter(fn(name) { name != "" })
+  if names.len() == 0 {
+    return .Err(
+      "${file} has no C of a program: files.txt is missing, or empty as after a build that did not end",
+    )
+  }
+  files: Vector<Written> = []
+  for name in names {
+    text := try fs
+      .read_text(path.join(file, name))
+      .map_err(fn(_) {
+        "cannot read '${path.join(file, name)}'"
+      })
+    files = .append(.{ name, text })
+  }
+  tables := fs.read_text(path.join(file, "traces.txt")).unwrap_or("").trim()
+  if tables != "" and tables != version {
+    return .Err(
+      "${file} comes from another version of twk: its tables are ${tables}, and these are ${version}",
+    )
+  }
+  others := outside.read(fs.read_text(path.join(file, "outside.txt")).unwrap_or(""))
+  .Ok(.{ program: .Files(files), traced: tables != "", outside: others })
+}
+
+fn traces() Traces {
+  .{
+    version,
+    renderer: fn() {
+      renderer_in_c().map(fn(f) { Written.{ name: f.name, text: f.text } })
+    },
+  }
+}
+
+/// Builds and says so. False if it does not work.
+pub fn build_program(source: Source, out: String, parsed: ParseResult) Bool {
+  req := request.make(source.program, out)
+  req.project = source.outside.project
+  req.more_c = source.outside.files.map(fn(file) { path.join(req.project, file) })
+  req.link_options = source.outside.libraries.map(fn(name) {
+    "-l${name}"
+  })
+  if source.traced and !parsed.has_flag("strip-debug") {
+    req.traces = .Some(traces())
+  }
+  req.system = parsed.get_option("system").unwrap_or("")
+  req.c_options = toolchain.words_of(parsed.get_option("c-options").unwrap_or(""))
+
+  case build.build(req) {
+    .Ok(report) => {
+      eprint(report.messages)
+      if parsed.has_flag("verbose") {
+        eprintln(
+          "compiled ${report.compiled.len()} of ${report.files} files:${report.compiled
+            .map(fn(name) {
+              " ${name}"
+            })
+            .join("")}",
+        )
+      }
+      println("Native output: ${out}")
+      true
+    },
+    .Err(message) => {
+      eprintln("error: ${message}")
+      false
+    },
+  }
+}

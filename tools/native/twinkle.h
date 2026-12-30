@@ -3,13 +3,17 @@
 //
 // The program can be compiled with
 //   -DTW_NO_CHECKS     null, bounds and casts are not checked. Only to measure what checks cost
-//   -DTW_TRACES        with the tables that `twk call-table` makes for traces (build.sh does both)
+//   -DTW_TRACES        with the tables that `twk` makes for traces (its build does both)
 //   -DTW_NEVER_FREE    without the collector: no memory is ever used again
 //   -DTW_ALLOC_MALLOC  each object comes from malloc, and none is ever freed
 //   -DTW_COUNT         prints the number and the size of the allocations at the end
 //   -DTW_DEBUG         each access checks that the object has the type that the code expects
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
+
+// Goes up when code from the compiler and this folder change together. Each program has the number that its compiler
+// knows, from boot/compiler/codegen/c/module.tw, and clang refuses it if it is not this one.
+#define TW_RUNTIME_VERSION 2
 
 // The program that shows errors, boot/native_trace_renderer.tw, is a part of each program with traces, see
 // twinkle_trace.c. The compiler puts a prefix in front of its names. These here are the other ones that both

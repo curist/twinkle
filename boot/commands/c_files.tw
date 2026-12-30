@@ -1,4 +1,4 @@
-//! Writes the C files of a program into a folder, for `tools/native/build.sh`.
+//! Writes the C files of a program into a folder, for somebody who wants to look at them, or to compile them later.
 
 use @std.fs
 use @std.path
@@ -6,6 +6,7 @@ use @std.path
 use commands.common.{fs_error_message}
 use compiler.codegen.c.call_table.{version}
 use compiler.codegen.c.module.{CFile}
+use lib.native.outside.{Outside}
 
 // The names of the files that belong to the program, one in each line.
 list_NAME := "files.txt"
@@ -17,8 +18,8 @@ outside_NAME := "outside.txt"
 traces_NAME := "traces.txt"
 
 /// The folder can have files of an earlier build, which stay. The list is empty until all files are
-/// there, so nobody takes a mixture of two builds for a program. `outside` is from `c_libraries`.
-pub fn write_c_files(files: Vector<CFile>, outside: Vector<String>, folder: String, traced: Bool) Result<
+/// there, so nobody takes a mixture of two builds for a program.
+pub fn write_c_files(files: Vector<CFile>, outside: Outside, folder: String, traced: Bool) Result<
   Void,
   String,
 > {
@@ -35,14 +36,7 @@ pub fn write_c_files(files: Vector<CFile>, outside: Vector<String>, folder: Stri
     .join("")
   no_files := CFile.{ name: list_NAME, text: "" }
   all_files := CFile.{ name: list_NAME, text: names }
-  others := CFile.{
-    name: outside_NAME,
-    text: outside
-      .map(fn(line) {
-        "${line}\n"
-      })
-      .join(""),
-  }
+  others := CFile.{ name: outside_NAME, text: outside.write() }
   traces := CFile.{
     name: traces_NAME,
     text: if traced {

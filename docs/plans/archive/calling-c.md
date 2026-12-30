@@ -15,7 +15,7 @@ structs and generated bindings come later.
 | Lowering, linker | A C function is an import like those of JavaScript, which carries the description and the place of the declaration |
 | Code generation | A small adapter for each function turns what C cannot know into plain values: `String?`, `Buffer`, and the tuple. Calls see an ordinary function |
 | C backend | One C function for each import, `c/c_calls.tw`, in a file for each header. It checks, copies, calls, checks again. `tw_outside_begin` and `tw_outside_end` will be around the one line with the call |
-| Build | `twk build --c-files` writes a list of what else belongs to the program, and `tools/native/c_libraries.sh` takes it from there |
+| Build | `twk build --native` compiles and links what else belongs to the program (`boot/lib/native`). With `--c-files` a list of it is in `outside.txt` |
 
 **For Wasm** the compiler refuses a program that reaches a C function, at the declaration. `twk check` does not, since it does not know the target.
 
@@ -35,7 +35,7 @@ anything. The address of an object never gets to C.
 
 ## Files
 
-New: `boot/compiler/c_functions.tw`, `boot/compiler/codegen/emit/c_functions.tw`, `boot/compiler/codegen/c/c_calls.tw`, `tools/native/twinkle_calls.h`, `tools/native/c_libraries.sh`,
+New: `boot/compiler/c_functions.tw`, `boot/compiler/codegen/emit/c_functions.tw`, `boot/compiler/codegen/c/c_calls.tw`, `tools/native/twinkle_calls.h`, `boot/lib/native/outside.tw`, `boot/lib/native/declarations.tw`,
 `tools/native/calls_check.py` and `tools/native/calls/`. Shared files get the lines that call them.
 
 ## Tests

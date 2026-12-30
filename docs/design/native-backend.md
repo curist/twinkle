@@ -941,12 +941,24 @@ and ordering functions by use come for nothing except build time.
 
 ### `twk build`
 
-`twk build prog.tw --c-files DIR` writes C, as [many files](#files-that-stay-the-same). A native target runs clang on them. The part of the runtime that does not depend on
-the program can be compiled once and kept, except where inlining into the program matters.
+`twk build prog.tw --native -o prog` makes a native program. A C compiler is all that it needs, and `twk` itself does the rest, the same way as a native program and with Deno (`boot/lib/native`):
+
+- **The C compiler** is the one in `CC`, or else zig, or else clang. If there is none, the error names them.
+- **The runtime** in C is a part of `twk`, like the library. So it always fits the compiler. `TWINKLE_C_RUNTIME` names a folder to take instead, for work on the runtime. A program
+  has the number of the runtime that its compiler expects, and clang refuses another one.
+- **Options:** `--system x86_64-linux-musl` for another system, `--c-options "-O0 -g"` for clang, and `--verbose` says which files were compiled. An option for clang cannot have a space in it.
+- **From C:** a folder that `twk build prog.tw --c-files DIR` has written, or one file of C written by hand, can take the place of `prog.tw`.
+
+- **Functions of C:** the libraries and files in the section `[c]` of `twinkle.toml` become a part of the program, see [Calling C](calling-c.md).
+
+Clang runs in a folder that only this build knows, and gets relative paths. So nobody can change a file between its hash and its compilation, and no place gets into the program.
+Several compilers run at once (`TWINKLE_JOBS`, 8 without it), one for each task of `twk`. `proc.run` lets other tasks go on, on V8 as well as natively.
+
+`tools/native/build.sh` calls this command with the runtime from its own folder, a store in `target/native-store`, and short options such as `--check`.
 
 ### Zig as the C compiler
 
-`tools/native/build.sh` uses `zig cc`, if there is a zig, and otherwise the clang of the system. It is a clang that comes in one
+`twk` uses `zig cc`, if there is a zig, and otherwise the clang of the system. It is a clang that comes in one
 download with a linker and the C libraries of other systems. So a user needs no tools from Apple, and one machine can build for others.
 
 Compared on 2026-12-30, zig 0.17.1 (clang 22) with Apple's clang 21, both `-O2`:
@@ -964,18 +976,18 @@ What to know:
   sanitizers use the clang of the system.
 - `-O0` has checks for undefined behaviour of its own, which are switched off.
 - Without `-mcpu=baseline` a program is made for the processor of this machine, and may not run on an older one.
-- **For another system** there is `--target`, or `NATIVE_TARGET` in the environment: `tools/native/build.sh prog.tw -o prog --target x86_64-linux-musl`. On a Linux machine
+- **For another system** there is `--target` of `build.sh`, `NATIVE_TARGET` in the environment, or `--system` of `twk build --native`. On a Linux machine
   musl is the default as well, see [Systems](#systems). There is no `--check` for another system.
 - `tools/native/install_zig.sh` fetches the version that the tests are made with, and checks its hash. CI uses it.
-- Zig keeps every object file without a limit. `build.sh` lets it do so only in a folder that goes at the end of the build. What zig has for all programs,
-  such as the C libraries, stays in `target/zig-cache`.
+- Zig keeps every object file without a limit. `twk` lets it do so only in a folder that goes at the end of the build. What zig has for all programs,
+  such as the C libraries, stays in its global cache, which `build.sh` puts into `target/zig-cache`.
 
 ### Files that stay the same
 
-Clang takes most of the time of a native build. So the C of a program is in many files, and `build.sh` compiles only those whose text is new.
+Clang takes most of the time of a native build. So the C of a program is in many files, and only those are compiled whose text is new.
 
-`twk` writes the files into a folder, with their names in `files.txt`. Only what is in that list belongs to the program. So `twk` never deletes a file, and
-one that is left from an earlier build does no harm. The list is empty while `twk` writes, and an empty one is an error for `build.sh`. The folder has an
+With `--c-files`, `twk` writes the files into a folder, with their names in `files.txt`. Only what is in that list belongs to the program. So `twk` never deletes a file, and
+one that is left from an earlier build does no harm. The list is empty while `twk` writes, and an empty one is an error for `--native`. The folder has an
 option of its own, `--c-files`, because `-o` names one file and its extension says what is in it.
 
 **Which text a function gets** depends only on the function and on what it uses:
@@ -998,14 +1010,15 @@ therefore changes the file that it is in, and at most the next one.
 
 Functions that no other file mentions are `static`. Constant strings have no copies: they are made once, and there are thousands.
 
-**The store.** Each object file is under a hash of all that goes into it: text, headers, options, version of the compiler and system. It lies in `target/native-store`
-(`NATIVE_STORE`), and what was not used for the longest time goes when it is larger than `NATIVE_STORE_MB`. There is no other way to build: a first build is one that finds
-nothing. The linker gets the objects under the names of their files. With the hashes as names, zig would put them in another order after each change. A file gets its name in the store only when it is complete, so builds at the same time do not disturb each other. The program is the same, byte for
-byte, whether its files were there or not, with the same C library: zig makes that for Linux, once for each cache folder. `tools/native/files_check.py` tests all of this.
+**The store.** Each object file is under a hash of all that goes into it: text, headers, options, version of the compiler and system. The store is one for all programs of a user, in
+`~/.cache/twinkle/native` (`TWINKLE_STORE`), since the runtime and much of the library are the same in all of them. What was not used for the longest time goes when it is larger than `TWINKLE_STORE_MB`. There is no other way to build: a first build is one that finds
+nothing. The linker gets the objects under the names of their files. With the hashes as names, zig would put them in another order after each change. A file gets its name in the store only when it is complete, so builds at the same time do not disturb each other. What a build finds it copies at once, and what is gone by then it compiles. The program is the same, byte for
+byte, whether its files were there or not, with the same C library: zig makes that for Linux, once for each cache folder. `tools/native/files_check.py` tests all of this with a real compiler, and
+`native_build_suite.tw` each part of the key, with a script in its place.
 
-**With traces**, a change that only moves lines of the source compiles `positions.c` and nothing else. What `twk call-table` makes is part of the object in the store. So the key of such a file also
+**With traces**, a change that only moves lines of the source compiles `positions.c` and nothing else. The table of calls is a part of the object in the store. So the key of such a file also
 has the version of the tables, a hash of the code that decides what is in them (`version` in `boot/compiler/codegen/c/call_table.tw`; a test fails when it is not that of the code). Any
-other new build of `twk` compiles nothing again. The compiler writes this version into `traces.txt` beside the C, or nothing with `--strip-debug`, and `twk call-table` refuses to work for another one.
+other new build of `twk` compiles nothing again. The compiler writes this version into `traces.txt` beside the C, or nothing with `--strip-debug`, and `twk build DIR --native` refuses C with another one.
 
 **Cosmopolitan** ([jart/cosmopolitan](https://github.com/jart/cosmopolitan), 5.1.0 of December 2026) is something to try for releases:
 one file that runs on Linux, macOS, Windows and the BSDs, on x64 and arm64. Windows would then need far less work of its own. Not for everyday builds: its default
@@ -1019,7 +1032,7 @@ have to be compiled with its tools or loaded at run time. To find out: does the 
 **The native `twk` does not run Wasm**, neither for `twk run` nor for `twk test`. So it needs no Wasm engine, and `run_wasm` stays without a native form.
 Its work is `build`, `check`, `fmt`, `lint`, `fix` and the language server. The version with Deno remains for running Wasm.
 
-Until something better exists, `run` and `test` of the native version end with a message that says to build the program, or to use the other version. The natural next step
+Until something better exists, `run` and `test` of the native version end, before anything is compiled, with a message that says to build the program, or to use the other version. The natural next step
 is to run the program as a native one: C, clang with `-O0`, start. That needs clang on the machine, and has to be measured: today `twk run` of a one-line program
 takes 0.14 s from source.
 
@@ -1093,11 +1106,11 @@ does no more work. The other ways that were looked at are in [the plan](../plans
 1. The C of a function starts with `#line 1 "twinkle/NAME"`, so clang counts its lines from there, and the text has nothing that depends on other functions.
    Which line comes from where in Twinkle is in one block of data, `tw_positions` in the file `positions.c`, apart from all functions (`boot/lib/debug/native_positions.tw`).
    A copy of a small function in the file of a caller counts the same lines under the same name.
-2. Clang writes assembly, with the line of each instruction and all functions that were put into each other on the way there. `twk call-table` puts a label behind each call and
+2. Clang writes assembly, with the line of each instruction and all functions that were put into each other on the way there. `twk` puts a label behind each call and
    adds a table of them (`boot/compiler/codegen/c/call_table.tw`, read by `boot/lib/debug/native_calls.tw`). That works on the text, so there is no reader for object files or
    debug data, and nothing that differs between systems but how a section is called. A clang that does not write these calls is refused. A table is named after its file.
-3. The C in `target/renderer` is linked in, made from `boot/native_trace_renderer.tw`. It uses the modules that write the text for Wasm. It is a whole program of its own: the compiler puts
-   a prefix in front of its names (`TWINKLE_C_PREFIX`), and `twinkle.h` renames the few that are the same in all programs (`TW_RENDERER`).
+3. The program that shows the error is linked in, made from `boot/native_trace_renderer.tw`. `twk` has the sources of it in itself, like those of the collector, and writes the C on each build
+   (`boot/compiler/native_renderer.tw`). It uses the modules that write the text for Wasm. It is a whole program of its own: the compiler puts a prefix in front of its names, and `twinkle.h` renames the few that are the same in all programs (`TW_RENDERER`).
 
 **When a program fails**, the addresses that the calls on the stack return to are noted by following the frame pointers. An error of a task keeps those of its own stack,
 whoever waits for it. Then the renderer runs on a new stack with fresh memory, so it does not matter whether the program has any left. If it fails too, the message
@@ -1109,7 +1122,7 @@ where the address of its caller is.
 What clang may not do in a program with traces: make one call out of two (`TW_KEEP_CALLS_APART`, `TW_APART`), and give up a frame that the specification keeps (`TW_KEEPS_FRAME`).
 A frame that it has to give up has no position, in case it stays.
 
-`tools/native/build.sh --strip-debug` leaves all of it out, and an error shows its message and a note, as with `twk build --strip-debug` for Wasm.
+`--strip-debug` leaves all of it out, and an error shows its message and a note, as in a build for Wasm.
 
 `tools/native/trace_check.py` compares the text of many errors with the one on Wasm.
 

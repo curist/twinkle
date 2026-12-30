@@ -1,0 +1,12 @@
+use shapes
+type T = { One, Two(Int) }
+
+fn f(t: T) Int {
+  case t {
+    .One => 1,
+  }
+}
+x: String = f(.One)
+println(unknown + 1)
+println(shapes.nothing())
+y := [1, "ä"]

@@ -1,0 +1,474 @@
+//! Makes a native program: writes C into a folder of its own, compiles what the store does not have, and links.
+//!
+//! Clang runs in that folder and gets only relative paths, so nothing that it writes depends on where
+//! somebody builds. Nobody else knows the folder, so what was hashed is what clang reads.
+
+use @std.crypto
+use @std.fs
+use @std.path
+use @std.proc
+
+use compiler.codegen.c.c_calls.{strict_header}
+use compiler.codegen.c.call_table.{add_call_table, file_prefix, table_name}
+use lib.native.declarations
+use lib.native.request.{Request, Written}
+use lib.native.runtime
+use lib.native.store
+use lib.native.store.{Store}
+use lib.native.toolchain
+use lib.native.toolchain.{Toolchain}
+
+// It runs once, at the end of a program, so only its size matters.
+options_for_RENDERER := ["-Oz", "-DTW_RENDERER"]
+
+/// What a build has done.
+pub type Report = .{
+  /// How many files belong to the program.
+  files: Int,
+  /// The names of those that were compiled.
+  compiled: Vector<String>,
+  /// Warnings of the C compiler.
+  messages: String,
+}
+
+// What happens to a file. It is also the folder that the file is in.
+type Kind = {
+  // It becomes an object at once.
+  Plain,
+  // A part of the program that shows errors.
+  Renderer,
+  // Functions of a program with traces: clang writes assembly, which gets a table of its calls.
+  Traced,
+  // Functions around those of C libraries, where an error is one of a declaration in the program.
+  Calls,
+}
+
+// One file that becomes one object.
+type Unit = .{
+  kind: Kind,
+  // With the folder.
+  name: String,
+  // None for a file that is in the folder already.
+  text: String?,
+  size: Int,
+  key: String,
+}
+
+type Build = .{
+  tools: Toolchain,
+  kept: Store,
+  folder: String,
+  common: String,
+  jobs: Int,
+  // Where headers of the project are, or "".
+  project: String,
+  // Whether the program is for a debugger.
+  debugger: Bool,
+  // The version of the tables for traces, "" without them.
+  tables: String,
+}
+
+// Compilers read these, so a file can become another object with another value.
+variables_of_COMPILERS := [
+  "SDKROOT",
+  "DEVELOPER_DIR",
+  "MACOSX_DEPLOYMENT_TARGET",
+  "CPATH",
+  "C_INCLUDE_PATH",
+  "COMPILER_PATH",
+  "CCC_OVERRIDE_OPTIONS",
+  "ZIG_LIB_DIR",
+]
+
+default_JOBS := 8
+
+pub fn build(req: Request) Result<Report, String> {
+  if fs.list_dir(req.out).is_ok() {
+    return .Err("'${req.out}' is a folder, so the program needs another name (-o)")
+  }
+  jobs := try store.number_in(req, "TWINKLE_JOBS", default_JOBS)
+  files := try runtime.files(req)
+  kept := try store.open(req)
+  folder := try kept.building_folder()
+  result := build_in_folder(req, files, kept, folder, jobs.max(1))
+  store.remove_all(folder)
+  result
+}
+
+fn build_in_folder(req: Request, files: Vector<Written>, kept: Store, folder: String, jobs: Int) Result<
+  Report,
+  String,
+> {
+  tools := try toolchain.find(req, folder)
+  debugger := req.c_options.contains("-g")
+  tables := case req.traces {
+    .Some(traces) => traces.version,
+    .None => "",
+  }
+  headers := files.filter(fn(f) { f.name.ends_with(".h") })
+  common := store.key(
+    [
+      store.key(tools.words),
+      store.key(tools.options),
+      store.key(tools.options.map(content_behind)),
+      store.key(tools.identity),
+      tools.system,
+      store.key(variables_of_COMPILERS.map(fn(name) { req.variable(name) })),
+    ].concat(
+      headers.map(fn(f) {
+        store.key([f.name, f.text])
+      }),
+    ),
+  )
+
+  b := Build.{ tools, kept, folder, common, jobs, project: req.project, debugger, tables }
+  b.build_with(req, files, headers)
+}
+
+// An option can name a file, as `-fprofile-use=FILE` does. Then its content counts.
+fn content_behind(option: String) String {
+  file := case option.index_of("=") {
+    .Some(at) => option.slice(at + 1, option.len()),
+    .None => option,
+  }
+  if !path.is_absolute(file) {
+    return ""
+  }
+  hash_of_file(file).unwrap_or("")
+}
+
+fn hash_of_file(file: String) Result<String, fs.FsError> {
+  content := try fs.read_buffer(file)
+  hash := crypto.sha256_buf(content).hex()
+  content.free()
+  .Ok(hash)
+}
+
+fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Written>) Result<
+  Report,
+  String,
+> {
+  for kind in [Kind.Plain, .Renderer, .Traced, .Calls] {
+    try b.make_folder("objects/${kind.folder_of()}")
+    try b.make_folder(kind.folder_of())
+  }
+  for header in headers {
+    try b.write(header.name, header.text)
+  }
+
+  sources := files.filter(fn(f) { f.name.ends_with(".c") })
+  by_hand := req.more_c
+  case req.program {
+    .Files(own) => sources = own.concat(sources),
+    .ByHand(file) => by_hand = [file].concat(by_hand),
+  }
+  units: Vector<Unit> = []
+  for f in sources {
+    units = .append(
+      case b.kind_of(f.text) {
+        .Calls => try b.preprocessed_calls(f),
+        kind => b.unit(kind, f),
+      },
+    )
+  }
+  case req.traces {
+    .Some(traces) => units = .concat(traces.renderer().map(fn(f) { b.unit(.Renderer, f) })),
+    .None => {},
+  }
+  for file, i in by_hand {
+    units = .append(try b.preprocessed(file, i))
+  }
+
+  // By name, so that a change moves nothing else in the program.
+  units = .sort_by(fn(x, y) { x.name.compare(y.name) })
+
+  missing := units.filter(fn(u) { !b.kept.take(u.key, b.in_folder(object_of(u.name))) })
+  messages := try b.compile_all(missing.sort_by(fn(x, y) { y.size.compare(x.size) }))
+  if missing.len() > 0 {
+    b.kept.clean(b.folder)
+  }
+  messages = .concat(try b.link(req, units))
+
+  .Ok(.{ files: units.len(), compiled: missing.map(fn(u) { u.shown_name() }), messages })
+}
+
+fn in_folder(b: Build, name: String) String {
+  path.join(b.folder, name)
+}
+
+fn object_of(name: String) String {
+  "objects/${name}.o"
+}
+
+fn make_folder(b: Build, name: String) Result<Void, String> {
+  fs
+    .mkdirp(b.in_folder(name))
+    .map_err(fn(_) {
+      "cannot make a folder in '${b.folder}'"
+    })
+}
+
+fn write(b: Build, name: String, text: String) Result<Void, String> {
+  fs
+    .write_text(b.in_folder(name), text)
+    .map_err(fn(_) {
+      "cannot write '${b.in_folder(name)}', maybe for lack of space"
+    })
+}
+
+fn folder_of(kind: Kind) String {
+  case kind {
+    .Plain => "plain",
+    .Renderer => "renderer",
+    .Traced => "traced",
+    .Calls => "calls",
+  }
+}
+
+// The compiler writes such a line in front of each function with positions.
+fn kind_of(b: Build, text: String) Kind {
+  cond {
+    text.contains("\n#include \"${strict_header}\"\n") => .Calls,
+    b.tables != "" and text.contains("\n#line 1 \"${file_prefix}") => .Traced,
+    _ => .Plain,
+  }
+}
+
+// The options that only files of this kind get.
+fn options_for(b: Build, kind: Kind) Vector<String> {
+  case kind {
+    .Plain => [],
+    .Renderer => options_for_RENDERER,
+    .Calls => declarations.options,
+    // Clang says in the assembly which line each call comes from. What debuggers read only gets into the program
+    // for one, and without the checksums of version 5, since there is no file for each function. Zig adds a -c to
+    // -S, and clang warns of that, and of options for C at the second step. Outlining makes functions of
+    // instructions that are the same in several places, and calls in them come from everywhere. Apple's clang does it
+    // below -O2.
+    .Traced => ["-mno-outline", "-Qunused-arguments"].concat(if b.debugger {
+      ["-gdwarf-4"]
+    } else {
+      ["-gline-tables-only", "-gno-column-info"]
+    }),
+  }
+}
+
+// All that happens to files of a kind.
+fn steps(b: Build, kind: Kind) String {
+  tables := case kind {
+    .Traced => b.tables,
+    _ => "",
+  }
+  store.key([kind.folder_of(), store.key(b.options_for(kind)), tables, "${b.debugger}"])
+}
+
+// The name is a part of the key, because it can be in the object.
+fn unit(b: Build, kind: Kind, f: Written) Unit {
+  .{
+    kind,
+    name: "${kind.folder_of()}/${f.name}",
+    text: .Some(f.text),
+    size: f.text.len(),
+    key: store.key([b.common, b.steps(kind), f.name, f.text]),
+  }
+}
+
+// Others know the files of the program without a folder.
+fn shown_name(u: Unit) String {
+  case u.kind {
+    .Renderer => u.name,
+    _ => path.basename(u.name),
+  }
+}
+
+fn preprocessed(b: Build, file: String, number: Int) Result<Unit, String> {
+  name := "${folder_of(.Plain)}/by_hand_${number}_${path.basename(file)}"
+  done := try b.preprocess(.Plain, toolchain.absolute(file), name)
+  if done.exit_code != 0 {
+    return .Err("the C compiler does not accept '${file}':\n${done.stderr}")
+  }
+  b.preprocessed_unit(.Plain, name)
+}
+
+// These include headers of libraries and of the project.
+fn preprocessed_calls(b: Build, f: Written) Result<Unit, String> {
+  try b.make_folder("written")
+  source := "written/${f.name}"
+  try b.write(source, f.text)
+  name := "${folder_of(.Calls)}/${f.name}"
+  done := try b.preprocess(.Calls, source, name)
+  if done.exit_code != 0 {
+    return .Err(b.declaration_errors(f.name, done.stderr))
+  }
+  b.preprocessed_unit(.Calls, name)
+}
+
+// C that includes what nobody here knows of. So the text that counts is what clang makes of it. Not as
+// `.i`, since zig takes no processor for such a file.
+fn preprocess(b: Build, kind: Kind, file: String, name: String) Result<proc.Finished, String> {
+  folders := if b.project == "" {
+    []
+  } else {
+    ["-iquote", b.project]
+  }
+  b.run_compiler(b.options_for(kind).concat(folders).concat(["-E", file, "-o", name]))
+}
+
+fn preprocessed_unit(b: Build, kind: Kind, name: String) Result<Unit, String> {
+  hash := try hash_of_file(b.in_folder(name)).map_err(fn(_) {
+    "cannot read what the C compiler made of ${path.basename(name)}"
+  })
+  .Ok(.{ kind, name, text: .None, size: 0, key: store.key([b.common, b.steps(kind), name, hash]) })
+}
+
+fn declaration_errors(b: Build, name: String, said: String) String {
+  line_of := fn(file: String, line: Int) {
+    text := fs.read_text(path.join(b.project, file)).unwrap_or("")
+    text.split("\n").get(line - 1).unwrap_or("")
+  }
+  declarations.explain(said, line_of).unwrap_or("the C compiler does not accept ${name}:\n${said}")
+}
+
+fn run_compiler(b: Build, words: Vector<String>) Result<proc.Finished, String> {
+  b.run(b.tools.words.concat(b.tools.options).concat(["-I."]).concat(words))
+}
+
+fn run(b: Build, words: Vector<String>) Result<proc.Finished, String> {
+  cmd := proc.command(words)
+  cmd.folder = b.folder
+  cmd.env["LC_ALL"] = "C"
+
+  // Zig keeps each object as well, but without a limit. So only until the end of this build. What it has for
+  // all programs is in its global cache.
+  cmd.env["ZIG_LOCAL_CACHE_DIR"] = b.in_folder("zig")
+  done := try cmd
+    .run()
+    .map_err(fn(why) {
+      "'${words[0]}' cannot be started: ${toolchain.why_not(why)}"
+    })
+
+  // Linkers write full paths. This folder is gone when somebody reads them.
+  done.stderr = .replace("${b.folder}/", "")
+  .Ok(done)
+}
+
+// What came of the file at a place in the list: warnings, or the error.
+type Compiled = .{ at: Int, result: Result<String, String> }
+
+// Several at a time: each task takes the next file until there is none, or until one fails. Gives the
+// warnings.
+fn compile_all(b: Build, units: Vector<Unit>) Result<String, String> {
+  next := Cell.new(0)
+  failed := Cell.new(false)
+  tasks := collect _ in 0..b.jobs.min(units.len()) {
+    Task.spawn(fn() {
+      done: Vector<Compiled> = []
+      for next.get() < units.len() and !failed.get() {
+        i := next.get()
+        next.set(i + 1)
+        result := b.make_object(units[i])
+        if result.is_err() {
+          failed.set(true)
+        }
+        done = .append(.{ at: i, result })
+      }
+      done
+    })
+  }
+
+  all: Vector<Compiled> = []
+  for task in tasks {
+    all = .concat(task.await())
+  }
+  warnings := ""
+  for entry in all.sort_by(fn(x, y) { x.at.compare(y.at) }) {
+    warnings = .concat(try entry.result)
+  }
+  .Ok(warnings)
+}
+
+// From the text to an object in the folder, which the store keeps. Whatever happens in between has to be in
+// the key.
+fn make_object(b: Build, u: Unit) Result<String, String> {
+  case u.text {
+    .Some(text) => try b.write(u.name, text),
+    .None => {},
+  }
+  object := object_of(u.name)
+  options := b.options_for(u.kind)
+  messages := ""
+  source := u.name
+  case u.kind {
+    .Traced => {
+      source = "${u.kind.folder_of()}/${path.stem(u.name)}.s"
+      messages = try b.compile(u, options.concat(["-S", u.name, "-o", source]))
+      try b.add_calls(u, source)
+    },
+    _ => {},
+  }
+  messages = .concat(try b.compile(u, options.concat(["-c", source, "-o", object])))
+  try b.kept
+    .put(u.key, b.in_folder(object), b.folder)
+    .map_err(fn(_) {
+      "cannot write into '${b.kept.folder}', maybe for lack of space"
+    })
+  .Ok(messages)
+}
+
+fn compile(b: Build, u: Unit, words: Vector<String>) Result<String, String> {
+  done := try b.run_compiler(words)
+  if done.exit_code == 0 {
+    .Ok(done.stderr)
+  } else {
+    .Err(
+      case u.kind {
+        .Calls => b.declaration_errors(u.shown_name(), done.stderr),
+        _ => "the C compiler does not accept ${u.shown_name()}:\n${done.stderr}",
+      },
+    )
+  }
+}
+
+// Puts the table for traces into the assembly in the folder.
+fn add_calls(b: Build, u: Unit, assembly: String) Result<Void, String> {
+  text := try fs
+    .read_text(b.in_folder(assembly))
+    .map_err(fn(_) {
+      "cannot read what the C compiler made of ${u.shown_name()}"
+    })
+  with_table := try add_call_table(text, table_name(path.stem(u.name)), b.debugger).map_err(fn(why) {
+    "${u.shown_name()}: ${why}"
+  })
+  b.write(assembly, with_table)
+}
+
+fn link(b: Build, req: Request, units: Vector<Unit>) Result<String, String> {
+  out := toolchain.absolute(req.out)
+
+  // On macOS a program has the names of these files, which are different each time. This leaves them out.
+  names := if b.tools.is_for_macos() and !b.debugger {
+    ["-Wl,-S"]
+  } else {
+    []
+  }
+  words := units
+    .map(fn(u) { object_of(u.name) })
+    .concat(["-o", out])
+    // A library can need functions from those after it.
+    .concat(req.link_options)
+    .concat(["-lm"])
+    .concat(names)
+  done := try b.run_compiler(words)
+  if done.exit_code != 0 {
+    return .Err("the program cannot be linked:\n${done.stderr}")
+  }
+
+  // On macOS the lines are only in the object files, which go now.
+  if b.tools.is_for_macos() and b.debugger {
+    collected := try b.run(["dsymutil", out])
+    if collected.exit_code != 0 {
+      return .Err("dsymutil fails:\n${collected.stderr}")
+    }
+  }
+  .Ok(done.stderr)
+}

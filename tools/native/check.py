@@ -44,10 +44,8 @@ BUILDS = {
 if os.environ.get('NATIVE_TARGET'):
     del BUILDS['check']
 # What build.sh needs beside the program. The runtime is all files with this name.
-RUNTIME = ['build.sh', 'c_libraries.sh', *sorted(f for f in os.listdir(HERE) if re.fullmatch(r'twinkle\w*\.[ch]', f))]
-# The compiler's part of the same version, which build.sh looks for beside itself first.
-RENDERER = f'{ROOT}/target/renderer'
-# So does a copy of it, for `twk`.
+RUNTIME = ['build.sh', *sorted(f for f in os.listdir(HERE) if re.fullmatch(r'twinkle\w*\.[ch]', f))]
+# Copies of build.sh are not beside the compiler.
 os.environ.setdefault('TWK', f'{ROOT}/target/twk')
 
 
@@ -67,20 +65,15 @@ def copy_of_runtime(folder, file=None, pattern='', replacement=''):
     os.makedirs(folder, exist_ok=True)
     for f in RUNTIME:
         shutil.copy(f'{HERE}/{f}', folder)
-    shutil.copytree(RENDERER, f'{folder}/renderer', dirs_exist_ok=True)
     if not file:
         return None
-    # A folder stands for the one file in it that has the text.
-    path = f'{folder}/{file}'
-    counts = 0
-    for path in [e.path for e in os.scandir(path)] if os.path.isdir(path) else [path]:
-        with open(path) as f:
-            text, count = re.subn(pattern, replacement, f.read())
-        counts += count
-        if count:
-            with open(path, 'w') as f:
-                f.write(text)
-    return None if counts == 1 else f'the text to change is there {counts} times'
+    with open(f'{folder}/{file}') as f:
+        text, count = re.subn(pattern, replacement, f.read())
+    if count != 1:
+        return f'the text to change is there {count} times'
+    with open(f'{folder}/{file}', 'w') as f:
+        f.write(text)
+    return None
 
 
 def read_c(folder):

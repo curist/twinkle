@@ -18,7 +18,7 @@ use lib.debug.function_key.{key_of}
 
 /// Stands for all that decides what this module makes of a text: a hash of its code, which `call_table_suite` compares
 /// and prints when it is another. A file goes through here only once as long as this stays the same, see
-/// `tools/native/build.sh`. The version of `twk` would be too much, since each build of it would do
+/// `lib.native.build`. The version of `twk` would be too much, since each build of it would do
 /// all files again.
 pub version: String = "54c4fda2"
 

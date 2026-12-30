@@ -45,6 +45,23 @@ names := fs.list_dir("caf\u{e9}").unwrap_or([]).map(fn(e) {
   case e.kind { .File => "${e.name}:f", .Dir => "${e.name}:d", .Other => e.name }
 }).sort()
 check("@std.fs.list_dir", names == ["sub:d", "text:f"])
+info := fs.info("data")
+check("@std.fs.info", info.map(fn(i) { i.size }).unwrap_or(0) == data.len() and failed(fs.info("missing")) == "not found")
+check("@std.fs.info", info.map(fn(i) { i.modified }).unwrap_or(0) == 1000000000)
+check("@std.fs.touch", fs.touch("data").is_ok() and failed(fs.touch("missing")) == "not found")
+check("@std.fs.touch", fs.info("data").map(fn(i) { i.modified }).unwrap_or(0) > 1000000000)
+check("@std.fs.rename", fs.rename("old", "new").is_ok() and failed(fs.rename("old", "new")) == "not found")
+check("@std.fs.remove", fs.remove("useless").is_ok() and failed(fs.remove("useless")) == "not found")
+cmd := proc.command(["sh", "-c", "pwd; printf '%s' \"$1$LIBRARY_CHECK_MORE\"; printf no >&2; exit 5", "sh", "a  \u{e9}"])
+cmd.folder = "caf\u{e9}/sub"
+cmd.env["LIBRARY_CHECK_MORE"] = "|b"
+case cmd.run() {
+  .Ok(done) => {
+    check("@std.proc.command", done.stdout.ends_with("/caf\u{e9}/sub\na  \u{e9}|b"))
+    check("@std.proc.run", done.exit_code == 5 and done.stderr == "no")
+  },
+  .Err(_) => check("@std.proc.run", false),
+}
 check("@std.proc.args", proc.args().drop_first() == ["one", "", "--two", "\u{e9} 3"])
 check("@std.proc.env", proc.env("LIBRARY_CHECK") == Option.Some("a=\u{e9}") and proc.env("LIBRARY_CHECK_NOT").is_none())
 check("@std.proc.cwd", proc.cwd().ends_with("work"))
@@ -94,6 +111,10 @@ def check(compiler):
         for name, data in [('data', DATA), ('café/text', TEXT.encode()), ('p.tw', PROGRAM.encode()), ('e.tw', b'error("why: ${1 + 1}")')]:
             with open(f'{work}/{name}', 'wb') as f:
                 f.write(data)
+        for name in 'old', 'new', 'useless':
+            with open(f'{work}/{name}', 'w') as f:
+                f.write(name)
+        os.utime(f'{work}/data', (1000000000, 1000000000))
         env = {**os.environ, 'LIBRARY_CHECK': 'a=é', 'NO_COLOR': '1'}
         p = subprocess.run([compiler, 'run', 'p.tw', '--', 'one', '', '--two', 'é 3'], cwd=work, env=env, input=DATA, capture_output=True, timeout=60)
         out = p.stdout.decode(errors='replace')
@@ -112,6 +133,9 @@ def check(compiler):
         for name, want in [('out_text', TEXT.encode()), ('out_bytes', DATA), ('out_buffer', DATA)]:
             with open(f'{work}/{name}', 'rb') as f:
                 yield {'out_text': '@std.fs.write_text', 'out_bytes': '@std.fs.write_bytes', 'out_buffer': '@std.fs.write_buffer'}[name], f.read() == want
+        with open(f'{work}/new') as f:
+            yield '@std.fs.rename', f.read() == 'old' and not os.path.exists(f'{work}/old')
+        yield '@std.fs.remove', not os.path.exists(f'{work}/useless')
         yield '@std.fs.mkdirp', os.path.isdir(f'{work}/d/e/é')
         p = subprocess.run([compiler, 'run', 'e.tw'], cwd=work, env=env, capture_output=True, timeout=60)
         yield 'I/O.error', p.returncode == 1 and b'why: 2' in p.stderr

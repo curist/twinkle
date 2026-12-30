@@ -501,8 +501,8 @@ files = ["native/helper.c"]
 
 Both keys are optional. `files` are C files of the project. Headers and files are found from the root of the project.
 
-A program that can reach such a function cannot be built for Wasm: `twk run`, `twk test` and `twk build` give an error at the
-declaration. `twk check` accepts it, and needs no C compiler.
+`twk build app.tw --native` builds such a program. It cannot be Wasm: `twk run`, `twk test` and `twk build` without `--native` give an
+error at the declaration if the program can reach such a function. `twk check` accepts it, and needs no C compiler.
 
 ### 7.3 Bindings
 

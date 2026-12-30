@@ -30,9 +30,7 @@ COMPILER = 'boot/main.tw'
 def run(command, environment={}):
     """Seconds, the largest memory in MB, and the line of the collector. Ends everything if the command
     fails."""
-    # `run_wasm` has no version in C, and building does not need it. The program
-    # traps if it does.
-    env = {**os.environ, 'NO_COLOR': '1', 'TWINKLE_C_MISSING_HOSTS_TRAP': '1', 'TW_GC_STATS': '1', **environment}
+    env = {**os.environ, 'NO_COLOR': '1', 'TW_GC_STATS': '1', **environment}
     start = time.time()
     with tempfile.TemporaryFile('w+') as log:
         p = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=log)
@@ -67,9 +65,7 @@ def main():
     with tempfile.TemporaryDirectory() as temporary:
         folder = os.path.abspath(args.keep or temporary)
         os.makedirs(folder, exist_ok=True)
-        # The arguments of a program start with its own file, as with `twk run`, and the compiler knows it by
-        # the end of the name.
-        native = f'{folder}/twk.tw'
+        native = f'{folder}/twk'
         measured = []
         # Files of an earlier program would be a difference.
         for maker in 'v8', 'native':
