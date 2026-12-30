@@ -96,6 +96,12 @@ def main():
         expect('nothing is lost', {''.join(sorted(o)) for o in orders}, {''.join(c * 12 for c in 'abcd')})
         expect('without a seed the turns are those of Wasm', said('order'), ''.join(c * 12 for c in 'abcd'))
 
+        # The code that shows errors is compiled without the options of the program.
+        to_c(f'{HERE}/turns/error.tw', 'error')
+        build('error', 'error', ['-O2', *SHORT])
+        errors = subprocess.run(natively([f'{folder}/error']), capture_output=True, text=True, env={**os.environ, 'NO_COLOR': '1'}).stderr
+        expect('an error shows where it happened', re.findall(r'^  at (\w+)', errors, re.M), ['element'])
+
         # Without any check nobody gets a turn, whatever the kind. So each of the kinds above depends on its own.
         texts = read_c(f'{folder}/works_c')
         without = {f: t.replace('tw_check();', '') for f, t in texts.items()}

@@ -245,10 +245,9 @@ TW_INLINE tw_ref tw_cast_none(tw_ref r) {
 // There are no variables of a thread (`_Thread_local`): clang may keep the address of one, and a task can go on in another
 // thread. The address of this state never changes for a task.
 struct tw_state {
-#ifdef TW_TASK_SEED
-  // The check at which the turn ends. First, since the code that shows errors is compiled without this and finds all others from the end.
-  _Alignas(16) uint64_t checks_left;
-#endif
+  // The check at which the turn ends, with -DTW_TASK_SEED. Without it nobody uses this. It is there all the same, since the
+  // code that shows errors is compiled without options, and has to find the same places.
+  uint64_t checks_left;
   // Random bytes from the system that nobody has got yet.
   char random[256];
   uint32_t random_left;
