@@ -105,7 +105,9 @@ else
   # Not as `.i`, since zig takes no processor for such a file.
   "${clang[@]}" -E "$source" -o "$files/$(basename "$source")"
 fi
-cp "$here/twinkle.c" "$here/twinkle_heap.c" "$here/twinkle_tasks.c" "$files"
+cp "$here/twinkle.c" "$here/twinkle_heap.c" "$here/twinkle_tasks.c" "$here/twinkle_wait.c" "$files"
+# Only programs that use the network get what is for it.
+if grep -qs host_twinkle_runtime_net_ "$files"/*.c; then cp "$here/twinkle_net.c" "$files"; fi
 
 sums() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 # What all files have in common. Without the folder of this script, which the option for it names.

@@ -1,0 +1,20 @@
+//! The app of `hello_net.tw`: it knows of requests and responses only, so a test can call it.
+
+use tiny_http.{Request, Response, text}
+
+pub fn hello(req: Request) Response {
+  case req.path {
+    "/" => text(200, "Hello from Twinkle!\n"),
+    "/echo" => if req.method == "POST" {
+      .{ status: 200, headers: [], body: req.body }
+    } else {
+      text(405, "Send something with POST.\n")
+    },
+    "/error" => error("this handler has a mistake"),
+    _ => if req.path.starts_with("/hello/") {
+      text(200, "Hello ${req.path[7..req.path.len()]}!\n")
+    } else {
+      text(404, "There is nothing at ${req.path}.\n")
+    },
+  }
+}

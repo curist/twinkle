@@ -43,8 +43,8 @@ BUILDS = {
 if os.environ.get('NATIVE_TARGET'):
     del BUILDS['check']
 # What build.sh needs beside the program.
-RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle_tasks.c', 'twinkle.h', 'twinkle_host.h', 'twinkle_processor.h',
-           'twinkle_system.h', 'twinkle_text.h']
+RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle_tasks.c', 'twinkle_wait.c', 'twinkle_net.c', 'twinkle.h',
+           'twinkle_wait.h', 'twinkle_net.h', 'twinkle_host.h', 'twinkle_host_net.h', 'twinkle_processor.h', 'twinkle_system.h', 'twinkle_text.h']
 
 
 def jobs(most):

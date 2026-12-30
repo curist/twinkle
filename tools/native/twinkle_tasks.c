@@ -1,4 +1,4 @@
-// Tasks, channels, and waiting for time and input. They do what `createTaskScheduler` in
+// Tasks and channels. They do what `createTaskScheduler` in
 // tools/js_runtime/runtime.mjs does for Wasm, and in the same order, because a program sees the order.
 //
 // Each task has a stack of its own, also the first one, which runs the top level of the program, and so has the loop
@@ -17,9 +17,8 @@
 //   TW_TASK_STATS=1      a variable of the environment: prints at the end how many stacks came from the system, and
 //                        what the scheduler still holds
 #define _GNU_SOURCE // for the names of the registers in the context of a signal
-#include "twinkle.h"
+#include "twinkle_wait.h"
 
-#include <poll.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/ucontext.h>
@@ -50,11 +49,6 @@ struct task {
   struct error *error;        // that it ended with
   bool asked;                 // whether anybody waited for this one
   struct tw_queue waiting;
-  // For those that wait for something outside. In nanoseconds, on the clock of tw_nanoseconds.
-  uint64_t since, until;
-  uint64_t number; // counts, for those with the same time
-  bool pauses;     // only lets the outside have a turn, and goes on without waiting for the time
-  bool can_read;
 };
 
 // An error before it is an object. The memory is not that of the collector.
@@ -65,7 +59,7 @@ struct error {
   char message[];
 };
 
-static struct tw_queue ready, readers;
+static struct tw_queue ready;
 static struct task top;     // the top level of the program
 // The task that runs, null for the loop.
 #define current (TW_STATE->task)
@@ -90,13 +84,6 @@ static struct task *take(struct tw_queue *q) {
   struct task *t = q->first;
   if (t && !(q->first = t->next)) q->last = 0;
   return t;
-}
-static void take_out(struct tw_queue *q, struct task *t) {
-  struct task *before = 0;
-  for (struct task *x = q->first; x != t; x = x->next) before = x;
-  if (before) before->next = t->next;
-  else q->first = t->next;
-  if (q->last == t) q->last = before;
 }
 
 // ── Objects ───────────────────────────────────────────────────────────────────────────────
@@ -405,128 +392,16 @@ static void on_fault(int signal, siginfo_t *info, void *context) {
   sigaction(signal, &(struct sigaction){.sa_handler = SIG_DFL}, 0);
 }
 
-// ── Time and input ────────────────────────────────────────────────────────────────────────
+// ── For twinkle_wait.c ────────────────────────────────────────────────────────────────────
 
-#define NEVER UINT64_MAX
-#define MS ((uint64_t)1000000)
-
-// Those that wait for a time: a heap, whose first one is due next.
-static struct task **sleepers;
-static uint32_t sleeper_count, sleeper_room;
-static uint64_t last_number;
-// Whether the outside comes before those that are ready.
-static bool outside_first;
-
-static bool is_before(const struct task *a, const struct task *b) {
-  return a->until != b->until ? a->until < b->until : a->number < b->number;
-}
-static void add_sleeper(struct task *t) {
-  if (sleeper_count == sleeper_room) {
-    sleeper_room = sleeper_room ? 2 * sleeper_room : 16;
-    sleepers = resized(sleepers, sleeper_room * sizeof *sleepers);
-  }
-  uint32_t i = sleeper_count++;
-  for (; i && is_before(t, sleepers[(i - 1) / 2]); i = (i - 1) / 2) sleepers[i] = sleepers[(i - 1) / 2];
-  sleepers[i] = t;
-}
-static struct task *take_sleeper(void) {
-  struct task *first = sleepers[0], *last = sleepers[--sleeper_count];
-  uint32_t i = 0;
-  for (uint32_t child; (child = 2 * i + 1) < sleeper_count; i = child) {
-    if (child + 1 < sleeper_count && is_before(sleepers[child + 1], sleepers[child])) child++;
-    if (!is_before(sleepers[child], last)) break;
-    sleepers[i] = sleepers[child];
-  }
-  sleepers[i] = last;
-  return first;
-}
-
-static uint64_t in_ms(uint64_t now, int64_t ms) {
-  return (uint64_t)ms > (NEVER - now) / MS ? NEVER : now + (uint64_t)ms * MS;
-}
-
-// The task that runs will wait for something outside.
-static void set_time(uint64_t until) {
+bool tw_outside_first;
+bool (*tw_look_outside)(void);
+struct task *tw_task_that_runs(void) { return current; }
+void tw_park(void) {
   current->state = OUTSIDE;
-  current->since = tw_nanoseconds();
-  current->until = until;
-  current->number = ++last_number;
-}
-
-void tw_sleep(int64_t ms) {
-  // JavaScript has no shorter time, and so no difference between 0 and 1.
-  tw_need_room();
-  set_time(in_ms(tw_nanoseconds(), ms < 1 ? 1 : ms));
-  current->pauses = false;
-  add_sleeper(current);
   end_turn();
 }
-
-void tw_yield(void) {
-  static uint64_t last_pause;
-  tw_need_room();
-  uint64_t now = tw_nanoseconds();
-  if (now - last_pause < 4 * MS) {
-    wake(current);
-  } else {
-    // Tasks that never stop to yield would keep the others from time and input.
-    last_pause = now;
-    set_time(now + MS);
-    current->pauses = true;
-    add_sleeper(current);
-    outside_first = true;
-  }
-  end_turn();
-}
-
-// False if nothing came in time. A negative time is no limit.
-bool tw_wait_for_input(int64_t ms) {
-  tw_need_room();
-  set_time(ms < 0 ? NEVER : in_ms(tw_nanoseconds(), ms));
-  add(&readers, current);
-  end_turn();
-  return current->can_read;
-}
-
-// Waits until something has happened outside and wakes one task for it: who waited longest. The next
-// one has to wait until those that are ready have had their turn, as in JavaScript.
-static void look_outside(void) {
-  fflush(stdout);
-  for (;;) {
-    struct task *sleeper = sleeper_count ? sleepers[0] : 0, *reader = readers.first, *late = reader;
-    for (struct task *t = reader; t; t = t->next) if (t->until < late->until) late = t;
-    uint64_t now = tw_nanoseconds(), next = NEVER;
-    if (sleeper) next = sleeper->pauses ? now : sleeper->until;
-    if (late && late->until < next) next = late->until;
-
-    // A little longer rather than a little shorter.
-    uint64_t left = next > now ? (next - now + MS - 1) / MS : 0;
-    int ms = next == NEVER ? -1 : left > INT32_MAX ? INT32_MAX : (int)left;
-    struct pollfd input = {.fd = 0, .events = POLLIN};
-    int found = reader || ms ? poll(&input, reader ? 1 : 0, ms) : 0;
-    if (found < 0 && tw_errno() == EINTR) continue;
-
-    now = tw_nanoseconds();
-    if (sleeper && !sleeper->pauses && sleeper->until > now) sleeper = 0;
-    if (late && late->until > now) late = 0;
-    if (late && sleeper && sleeper->until < late->until) late = 0;
-    uint64_t due = late ? late->until : sleeper ? sleeper->until : NEVER;
-    // Any answer but this one means that reading will tell more, also an error.
-    if (found && reader->since <= due) {
-      reader->can_read = true;
-      wake(take(&readers));
-    } else if (late) {
-      late->can_read = false;
-      take_out(&readers, late);
-      wake(late);
-    } else if (sleeper) {
-      wake(take_sleeper());
-    } else {
-      continue;
-    }
-    return;
-  }
-}
+void tw_wake(struct task *t) { wake(t); }
 
 void tw_end_tasks(void) {
   char *on = getenv("TW_TASK_STATS");
@@ -571,12 +446,9 @@ static _Noreturn void give_turns(void) {
 #endif
   add(&ready, &top);
   for (;;) {
-    if (ready.first && !outside_first) {
+    if (ready.first && !tw_outside_first) {
       give_turn(take(&ready));
-    } else if (sleeper_count || readers.first) {
-      outside_first = false;
-      look_outside();
-    } else {
+    } else if (!tw_look_outside || !tw_look_outside()) {
       end();
     }
   }

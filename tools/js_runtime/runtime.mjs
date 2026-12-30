@@ -952,9 +952,57 @@ function makeHostImports(b, runtime) {
     stderr_write_bytes: (bytesRef) => {
       runtime.stderr.write(decodeByteArray(b, bytesRef));
     },
+
+    // --- TCP connections (@std.net) ---
+    // Those that may wait are replaced where programs can: see netWaits.
+    net_listen: () => makeResultErr(b, encodeString(b, noNet(runtime))),
+    net_connect: () => makeResultErr(b, encodeString(b, noNet(runtime))),
+    net_accept: () => 0n,
+    net_read: () => makeResultErr(b, encodeString(b, "closed")),
+    net_write: () => encodeString(b, "closed"),
+    net_port: (id) => BigInt(runtime.net?.port(Number(id)) ?? 0),
+    net_stop: (id) => { runtime.net?.close(Number(id)); },
+    net_close: (id) => { runtime.net?.close(Number(id)); },
   };
 
   return { twinkle_runtime };
+}
+
+// Why a program gets no connection.
+const noNet = (runtime) => runtime.host.openNet
+  ? "TCP connections need WebAssembly JSPI, which this engine does not have; Node.js 26 has it"
+  : "there are no TCP connections here: browsers do not let programs have any";
+
+// The functions of @std.net that return a Promise. The host adapter does the work (node_net.mjs).
+function netWaits(b, runtime) {
+  if (!runtime.host.openNet) return {};
+  const net = async () => (runtime.net ??= await runtime.host.openNet());
+  const opened = (result) => result.failure === undefined
+    ? makeResultOk(b, encodeString(b, String(result)))
+    : makeResultErr(b, encodeString(b, result.failure));
+  return {
+    async net_listen(host, port) {
+      const name = decodeString(b, host);
+      return opened(await (await net()).listen(name, Number(port)));
+    },
+    async net_connect(host, port, ms) {
+      const name = decodeString(b, host);
+      return opened(await (await net()).connect(name, Number(port), Number(ms)));
+    },
+    async net_accept(id) {
+      return BigInt(await (await net()).accept(Number(id)));
+    },
+    async net_read(id, max, ms) {
+      const result = await (await net()).read(Number(id), Number(max), Number(ms));
+      return typeof result === "string"
+        ? makeResultErr(b, encodeString(b, result))
+        : makeResultOk(b, makeByteArray(b, result));
+    },
+    async net_write(id, bytes, ms) {
+      const copy = decodeByteArray(b, bytes);
+      return encodeString(b, await (await net()).write(Number(id), copy, Number(ms)));
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1702,7 +1750,7 @@ function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
 
   autoBridgeExternImports(mainModule, hostImports, b, jspi, imports, externMeta, scheduler, library);
   checkHostAbi(mainModule, externMeta);
-  if (library) provideLibraryWaits(library, hostImports, jspi, scheduler);
+  if (library) provideLibraryWaits(library, hostImports, jspi, scheduler, b, runtime);
 
   return {
     mainModule,
@@ -1727,7 +1775,7 @@ const suspendingWith = (scheduler) => (op) =>
   scheduler ? scheduler.wrapHostSuspending(op) : new WebAssembly.Suspending(op);
 
 // The operations of the runtime itself that wait: in a library, exports use them too.
-function provideLibraryWaits(library, hostImports, jspi, scheduler) {
+function provideLibraryWaits(library, hostImports, jspi, scheduler, b, runtime) {
   const rt = hostImports.twinkle_runtime;
   const unavailable = rt.sleep;
   rt.sleep = (ms) => {
@@ -1745,6 +1793,10 @@ function provideLibraryWaits(library, hostImports, jspi, scheduler) {
       bindings: [{ plain: rt.sleep, suspending: suspendingWith(scheduler)(sleepFor) }],
     },
   ];
+  for (const [name, op] of Object.entries(netWaits(b, runtime))) {
+    const plain = () => { throw library.cannotWait(name.replace("_", ".")); };
+    waits.push({ module: "twinkle_runtime", name, bindings: [{ plain, suspending: suspendingWith(scheduler)(op) }] });
+  }
   if (scheduler) {
     library.scheduler = scheduler;
     for (const [name, plain] of Object.entries(scheduler.plainImports)) {
@@ -2172,6 +2224,7 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
     const rt = hostImports.twinkle_runtime;
 
     rt.sleep = suspendHost(sleepFor);
+    for (const [name, op] of Object.entries(netWaits(b, runtime))) rt[name] = suspendHost(op);
 
     // Wrap stdin reads as suspending imports so the event loop stays free while
     // Twinkle waits for LSP input. Keep chunk and timeout reads on the same
@@ -2243,5 +2296,8 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
       return opts.childTrapHandler(trapInfoFromError(e), wasmBytes);
     }
     throw e;
+  } finally {
+    // This process may go on, and what is open would keep it from ending.
+    runtime.net?.end();
   }
 }

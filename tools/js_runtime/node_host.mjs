@@ -19,6 +19,8 @@
 //   isTerminal(fd, runtime) -> boolean            (fd 0/1/2)
 //   randomI64() -> bigint   (optional: 64 random bits, fit for secrets; without it the
 //                            runtime takes them from globalThis.crypto)
+//   openNet() -> Promise<Net>  (optional: TCP connections, see node_net.mjs; without it
+//                            @std.net fails with an error that says so)
 //
 // The stdin helpers set runtime.stdinEof when the stream reaches EOF.
 
@@ -160,6 +162,8 @@ export const nodeHost = {
   readStdin: readStdinTimeout,
   readStdinAsync: readStdinTimeoutAsync,
   isTerminal,
+  // Loaded only for programs that use it, since each start of twk would take longer otherwise.
+  async openNet() { return (await import("./node_net.mjs")).openNet(); },
 };
 
 // 128 MB, the size tools/deno_v8_flags gives the Deno builds.

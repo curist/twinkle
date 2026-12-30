@@ -615,6 +615,8 @@ static tw_ref host_twinkle_runtime_stdin_read_timeout(int64_t most, int64_t ms) 
 }
 static int32_t host_twinkle_runtime_stdin_eof(void) { return tw_input_ended; }
 
+#include "twinkle_host_net.h"
+
 // ── Tasks and channels ────────────────────────────────────────────────────────────────────
 
 static tw_ref host_task_task_create(tw_ref function) { return tw_task_create(function); }
