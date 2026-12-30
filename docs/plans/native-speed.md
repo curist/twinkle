@@ -23,12 +23,11 @@ what is left, by what is known about the gain and by what the later rows need:
 | | Idea | Why here | Size | Both |
 | --- | --- | --- | --- | --- |
 | [ ] | 1. Sticky marks, see [Collector](#collector) | The cost is known: 0.8 of 3.5 s of a self-build. Old objects hardly ever refer to newer ones, so few writes need a barrier | M | |
-| [ ] | 2. **Find out which functions are pure**. Count first, see below | Rows 3 to 5 and 7 need it | M | Yes |
+| [ ] | 2. **Find out which functions are pure**. Count first, see below | Rows 3, 4 and 6 need it | M | Yes |
 | [ ] | 3. Leave out pure calls whose result is not used, and make the same call only once | The smallest use of row 2, and a test of it | S | Yes |
 | [ ] | 4. Calculate pure calls with constant arguments at compile time, and store the result as [static data](#checks-constants-and-bytes) | Tables are ready when the program starts. Needs a limit on steps and size | M | Partly |
-| [ ] | 5. `map` and `filter` in a row without the vector in between, see [Fewer objects](#fewer-objects) | Changes the order of calls, so the functions must be pure | M | Yes |
-| [ ] | 6. Records side by side in vectors, see [Fewer objects](#fewer-objects) | Perhaps the largest gain, for `nbody` and `bounce`, and the most work. Does not depend on the others | XL | |
-| [ ] | 7. A large `map` over a pure function on several cores, without a change to the program | Needs the scheduler for several threads, and a way to tell when the work is large enough | L | |
+| [ ] | 5. Records side by side in vectors, see [Fewer objects](#fewer-objects) | Perhaps the largest gain, for `nbody` and `bounce`, and the most work. Does not depend on the others | XL | |
+| [ ] | 6. A large `map` over a pure function on several cores, without a change to the program | Needs the scheduler for several threads, and a way to tell when the work is large enough | L | |
 
 **Pure functions.** Today the optimizer keeps every call whose result is not used (`is_pure` in `opt/use_count.tw`). Effects can only come from `Cell`, `Buffer`,
 tasks and channels, and calls to the host or to C. A function has an effect if it may reach one of these. What needs care:
@@ -39,7 +38,7 @@ tasks and channels, and calls to the host or to C. A function has an effect if i
 - A function that takes long must not run at compile time without a limit.
 
 Count first, in the compiler, `lint`, `fmt` and the benchmarks: how many functions are pure, how many of them can neither fail nor run forever, and how many calls, weighted by how often they run,
-rows 3, 4 and 5 would change. Removing repeated reads sounded as good, and brought nothing.
+rows 3 and 4 would change. Removing repeated reads sounded as good, and brought nothing.
 
 ## Slower than it should be
 
@@ -81,7 +80,6 @@ Collecting more often is not the way, since that costs time everywhere.
 | --- | --- | --- | --- | --- |
 | [ ] | Second versions that take fields, for functions that do not call themselves, as in `dot(sub(a, b), c)` | Most of what `rays_and_spheres` and `record_through_recursion` still make. A few percent of the objects of a self-build. Only an upper bound | M | Yes |
 | [ ] | Records side by side in vectors | Very large for `nbody` and `bounce` | XL | |
-| [ ] | `map` and `filter` in a row without the vector in between | Not counted | M | Yes |
 | [ ] | Recursion whose result goes straight into a new object, such as `.Cons(x, f(rest))`, as a loop. OCaml does it where asked (`lambda/tmc.mli`), Koka by itself | No deep stack for functions that build a list or tree. Needs objects that are filled in later | M | Yes |
 | [ ] | Closures with typed captures | Medium for closures over numbers | M | Yes |
 | [ ] | Small objects on the stack | Not known. Needs to know what called functions keep | L | |
