@@ -33,9 +33,6 @@ pub type Decoder<A> = .{ run: fn(Json) Result<A, String> }
 /// One entry of an object, see `kv`.
 pub type Field = .{ key: String, value: Json }
 
-// Text from outside could use up the stack without a limit.
-most_NESTING := 512
-
 fn make<A>(f: fn(Json) Result<A, String>) Decoder<A> {
   .{ run: f }
 }
@@ -48,7 +45,7 @@ type ParseResult<A> = .{ value: A, next: Int }
 /// text that is nested more than 512 levels deep.
 pub fn parse(input: String) Result<Json, String> {
   start := skip_ws(input, 0)
-  parsed := try parse_value(input, start, 0)
+  parsed := try parse_value(input, start, 512)
   end := skip_ws(input, parsed.next)
 
   if end != input.len() {
@@ -74,8 +71,8 @@ fn skip_ws(input: String, i: Int) Int {
   j
 }
 
-// `depth` is the number of arrays and objects around the value.
-fn parse_value(input: String, i: Int, depth: Int) Result<ParseResult<Json>, String> {
+// `room` is how many arrays and objects may still be inside each other here. Without a limit, a text from outside could use up the stack.
+fn parse_value(input: String, i: Int, room: Int) Result<ParseResult<Json>, String> {
   j := skip_ws(input, i)
 
   if j >= input.len() {
@@ -83,15 +80,15 @@ fn parse_value(input: String, i: Int, depth: Int) Result<ParseResult<Json>, Stri
   }
 
   case input[j] {
-    'n' => parse_null(input, j),
-    't' => parse_true(input, j),
-    'f' => parse_false(input, j),
+    'n' => parse_word(input, j, "null", .Null),
+    't' => parse_word(input, j, "true", .Bool(true)),
+    'f' => parse_word(input, j, "false", .Bool(false)),
     '"' => {
       s := try parse_json_string(input, j)
       .Ok(.{ value: Json.Str(s.value), next: s.next })
     },
-    '[' => parse_array(input, j, depth + 1),
-    '{' => parse_object(input, j, depth + 1),
+    '[' => parse_array(input, j, room),
+    '{' => parse_object(input, j, room),
     _ => if input[j] == '-' or input[j].is_digit() {
       parse_number(input, j)
     } else {
@@ -100,33 +97,15 @@ fn parse_value(input: String, i: Int, depth: Int) Result<ParseResult<Json>, Stri
   }
 }
 
-fn starts_with_at(input: String, i: Int, text: String) Bool {
-  end := i + text.len()
-  end <= input.len() and input.slice(i, end) == text
-}
-
-fn parse_null(input: String, i: Int) Result<ParseResult<Json>, String> {
-  if starts_with_at(input, i, "null") {
-    .Ok(.{ value: Json.Null, next: i + 4 })
-  } else {
-    .Err("expected null at ${i}")
+fn parse_word(input: String, i: Int, word: String, value: Json) Result<ParseResult<Json>, String> {
+  for byte, k in word {
+    // Not with `slice`, which cannot end inside a letter of several bytes.
+    if input.get(i + k) != .Some(byte) {
+      return .Err("expected ${word} at ${i}")
+    }
   }
-}
 
-fn parse_true(input: String, i: Int) Result<ParseResult<Json>, String> {
-  if starts_with_at(input, i, "true") {
-    .Ok(.{ value: Json.Bool(true), next: i + 4 })
-  } else {
-    .Err("expected true at ${i}")
-  }
-}
-
-fn parse_false(input: String, i: Int) Result<ParseResult<Json>, String> {
-  if starts_with_at(input, i, "false") {
-    .Ok(.{ value: Json.Bool(false), next: i + 5 })
-  } else {
-    .Err("expected false at ${i}")
-  }
+  .Ok(.{ value, next: i + word.len() })
 }
 
 fn parse_number(input: String, i: Int) Result<ParseResult<Json>, String> {
@@ -335,9 +314,9 @@ fn code_point_string(code: Int) String {
   }
 }
 
-fn parse_array(input: String, i: Int, depth: Int) Result<ParseResult<Json>, String> {
-  if depth > most_NESTING {
-    return .Err("nested more than ${most_NESTING} levels deep at ${i}")
+fn parse_array(input: String, i: Int, room: Int) Result<ParseResult<Json>, String> {
+  if room == 0 {
+    return .Err("nested too deeply at ${i}")
   }
 
   items: Vector<Json> = []
@@ -348,7 +327,7 @@ fn parse_array(input: String, i: Int, depth: Int) Result<ParseResult<Json>, Stri
   }
 
   for true {
-    item := try parse_value(input, j, depth)
+    item := try parse_value(input, j, room - 1)
     items = .append(item.value)
     j = skip_ws(input, item.next)
 
@@ -376,9 +355,9 @@ fn parse_array(input: String, i: Int, depth: Int) Result<ParseResult<Json>, Stri
   .Err("unreachable")
 }
 
-fn parse_object(input: String, i: Int, depth: Int) Result<ParseResult<Json>, String> {
-  if depth > most_NESTING {
-    return .Err("nested more than ${most_NESTING} levels deep at ${i}")
+fn parse_object(input: String, i: Int, room: Int) Result<ParseResult<Json>, String> {
+  if room == 0 {
+    return .Err("nested too deeply at ${i}")
   }
 
   obj: Dict<String, Json> = Dict.new()
@@ -400,7 +379,7 @@ fn parse_object(input: String, i: Int, depth: Int) Result<ParseResult<Json>, Str
       return .Err("expected ':' after object key at ${j}")
     }
 
-    value := try parse_value(input, j + 1, depth)
+    value := try parse_value(input, j + 1, room - 1)
     obj[key.value] = value.value
     j = skip_ws(input, value.next)
 

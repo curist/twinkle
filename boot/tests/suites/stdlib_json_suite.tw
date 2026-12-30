@@ -227,6 +227,8 @@ pub fn suite() runner.Suite {
         try assert.is_err(json.parse("true false"))
         try assert.is_err(json.parse("\"\\ud834\""))
         try assert.is_err(json.parse("\"\\udd1e\""))
+        try assert.is_err(json.parse("\"\\ud834\\u0041\""))
+        try assert.is_err(json.parse("\"\\ud834\\ud834\""))
         .Ok
       },
     )
@@ -761,14 +763,20 @@ pub fn suite() runner.Suite {
       "text that is nested too deeply is an error",
       fn() {
         try assert.is_ok(json.parse(nested("[", "]", 512)))
-        try assert.err_eq(
-          json.parse(nested("[", "]", 513)),
-          "nested more than 512 levels deep at 512",
-        )
-        try assert.err_contains(json.parse(nested("{\"a\":", "}", 513)), "nested more than")
-        try assert.err_contains(json.parse("[".repeat(2000000)), "nested more than")
+        try assert.err_eq(json.parse(nested("[", "]", 513)), "nested too deeply at 512")
+        try assert.err_contains(json.parse(nested("{\"a\":", "}", 513)), "nested too deeply")
+        try assert.err_contains(json.parse("[".repeat(2000000)), "nested too deeply")
         siblings := "[".concat("[],".repeat(2000)).concat("[]]")
         try assert.is_ok(json.parse(siblings))
+        .Ok
+      },
+    )
+    .test(
+      "a word that breaks off is an error, also in a letter of several bytes",
+      fn() {
+        for text in ["n", "nul", "[tru", "é", "né", "nulé", "tr👍", "fals👍", "[1,tru日]"] {
+          try assert.is_err(json.parse(text))
+        }
         .Ok
       },
     )
