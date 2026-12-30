@@ -28,6 +28,14 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
 - [ ] `int_look_up_missing` and `queens`: 1.2 times
 - [ ] A dict in a record that another branch may need whole is copied once more than needed, since small helpers are put in place
 
+## The same program on macOS and Linux
+
+- [ ] Compare the same native programs on macOS and in a Linux container on the same Mac. Some programs are known to run faster in the container, although it is a
+  virtual machine. Where one of ours does, the reason is in the system and perhaps avoidable. To look at apart from each other: only computing, fresh memory,
+  many small files, starting a program. Likely reasons are the cost of the first touch of a page, large pages on Linux, which could also help
+  marking, and checks of files and programs by macOS. Files in a folder shared with the Mac are slow and say nothing.
+  Fresh memory matters to us already: on macOS the benchmarks took 0.85 instead of 0.98 of the time of V8 when it was touched beforehand.
+
 ## Fewer objects
 
 | | Idea | What it could bring | Size | Both |
