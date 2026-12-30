@@ -5,7 +5,7 @@
 
 A program is edited step by step. After each step clang has to compile exactly the files whose text is new, and
 the program has to be the same, byte for byte, as one from an empty store. This happens with traces and without.
-C from a `twk` that makes other tables is refused. Then the ways in which a store could
+C from another `twk` is refused. Then the ways in which a store could
 break: other options or headers, two builds at once, a build that somebody ends, a store that is too large or
 that disappears. All of this counts files and measures no time. It uses a real C compiler. More about the store, with a
 script that stands for one, is in boot/tests/suites/native_build_suite.tw.
@@ -134,16 +134,19 @@ def main():
             if options:
                 shutil.copytree(f'{ROOT}/examples/performance', f'{folder}/examples/performance', dirs_exist_ok=True)
 
-        # ── The compiler, which makes the tables of calls ──
-        with open(f'{folder}/c/traces.txt') as f:
-            version = f.read().strip()
-        with open(f'{folder}/c/traces.txt', 'w') as f:
-            f.write('later\n')
-        words, environment = command('wrong_version', store)
-        ended = subprocess.run(words, env=environment, capture_output=True, text=True)
-        report('C and tables from different compilers', '' if ended.returncode and 'later' in ended.stderr else f'no error: {ended.stderr}')
-        with open(f'{folder}/c/traces.txt', 'w') as f:
-            f.write(f'{version}\n')
+        # ── The compiler, which the runtime belongs to ──
+        with open(f'{folder}/c/version.txt') as f:
+            version = f.read()
+        for name, text in ('another compiler', f'0{version}'), ('a compiler that does not say its version', None):
+            os.remove(f'{folder}/c/version.txt')
+            if text:
+                with open(f'{folder}/c/version.txt', 'w') as f:
+                    f.write(text)
+            words, environment = command('wrong_version', store)
+            ended = subprocess.run(words, env=environment, capture_output=True, text=True)
+            report(f'C from {name}', '' if ended.returncode and 'another version of twk has written' in ended.stderr else f'no error: {ended.stderr}')
+            with open(f'{folder}/c/version.txt', 'w') as f:
+                f.write(version)
 
         # ── The folder with the C ──
         with open(f'{folder}/c/left_over.c', 'w') as f:

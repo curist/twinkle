@@ -99,7 +99,8 @@ Each of these does several things that different parts change. Code is moved and
 - **More files of C and options for the linker,** such as those from `[c]` in `twinkle.toml`, go into `more_c` and `link_options` of the request (`request.tw`). Nothing else has to know about them. With `--c-files` they are in `outside.txt` (`outside.tw`).
 - **C that includes headers which `twk` does not know,** such as the calls of C libraries, goes through the preprocessor first, and the key has what comes out. `project` in the request is where such headers are.
 - **A new file `twinkle*.c` or `.h`** in `tools/native` is taken along without a list.
-- **`TW_RUNTIME_VERSION`** in `twinkle.h`, and the same number in `codegen/c/module.tw`, go up when both sides change together. Clang then refuses to mix versions.
+- **A change that compiler and runtime have to make together** needs no number to go up: `twk` refuses C that another version of it has written. What each side may
+  rely on is under "What compiler and runtime agree on" in the [design](../design/native-backend.md#what-compiler-and-runtime-agree-on). Write a new such thing in one place, and add a line there.
 
 ## Order
 

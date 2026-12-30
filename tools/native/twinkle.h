@@ -11,10 +11,6 @@
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
 
-// Goes up when code from the compiler and this folder change together. Each program has the number that its compiler
-// knows, from boot/compiler/codegen/c/module.tw, and clang refuses it if it is not this one.
-#define TW_RUNTIME_VERSION 2
-
 // The program that shows errors, boot/native_trace_renderer.tw, is a part of each program with traces, see
 // twinkle_trace.c. The compiler puts a prefix in front of its names. These here are the other ones that both
 // have. It never frees anything, and does without all that is for finding mistakes in a program. So its objects are

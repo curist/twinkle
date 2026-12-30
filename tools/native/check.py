@@ -87,8 +87,8 @@ def read_c(folder):
     with open(f'{folder}/files.txt') as f:
         names = f.read().split()
     texts = {}
-    # Says whether the program has traces. It is no C, but belongs to it.
-    for name in ['traces.txt', *names]:
+    # Which compiler wrote it, and whether the program has traces. That is no C, but belongs to it.
+    for name in ['version.txt', 'traces.txt', *names]:
         with open(f'{folder}/{name}') as f:
             texts[name] = f.read()
     return texts
@@ -97,7 +97,7 @@ def read_c(folder):
 def write_c(folder, texts):
     """Writes them as the compiler does."""
     os.makedirs(folder)
-    for name, text in {**texts, 'files.txt': ''.join(f'{name}\n' for name in texts if name != 'traces.txt')}.items():
+    for name, text in {**texts, 'files.txt': ''.join(f'{name}\n' for name in texts if name.endswith('.c'))}.items():
         with open(f'{folder}/{name}', 'w') as f:
             f.write(text)
 

@@ -13,15 +13,12 @@
 //! then does all calculation with addresses. What clang wrote for debuggers is left out, if nobody wants it.
 //!
 //! No instruction changes, and nothing here depends on where a function is in a source file.
+//!
+//! A file goes through here only once as long as the code of this module and of those that it uses stays the same.
+//! `core_lib.call_tables` is a hash of it, see `lib.native.build`.
 
 use lib.debug.function_key.{key_of}
 use lib.debug.steps.{code_of, distance_scale, numbers_after}
-
-/// Stands for all that decides what this module makes of a text: a hash of its code, which `call_table_suite` compares
-/// and prints when it is another. A file goes through here only once as long as this stays the same, see
-/// `lib.native.build`. The version of `twk` would be too much, since each build of it would do
-/// all files again.
-pub version: String = "a9065a40"
 
 /// The table of the C file `name`.
 pub fn table_name(name: String) String {

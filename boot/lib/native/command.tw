@@ -3,7 +3,6 @@
 use @std.fs
 use @std.path
 
-use compiler.codegen.c.call_table.{version}
 use compiler.native_renderer.{renderer_in_c}
 use lib.argparse.app.{ParseResult}
 use lib.module.core_lib
@@ -21,6 +20,10 @@ pub type Source = .{
   traced: Bool,
   outside: Outside,
 }
+
+/// The file beside the C of a program that says which compiler wrote it, as a hash of its code. The runtime belongs to
+/// one compiler, and no file of C says so, since they would all be new for each version.
+pub version_NAME := "version.txt"
 
 /// The name of a program without -o: beside the source, without the extension.
 pub fn default_program(file: String) String {
@@ -45,6 +48,12 @@ pub fn read_c(file: String) Result<Source, String> {
       "${file} has no C of a program: files.txt is missing, or empty as after a build that did not end",
     )
   }
+  written_by := fs.read_text(path.join(file, version_NAME)).unwrap_or("").trim()
+  if written_by != core_lib.sources {
+    return .Err(
+      "another version of twk has written the C in ${file}, and the runtime of this one does not fit: write it again with --c-files",
+    )
+  }
   files: Vector<Written> = []
   for name in names {
     text := try fs
@@ -54,19 +63,14 @@ pub fn read_c(file: String) Result<Source, String> {
       })
     files = .append(.{ name, text })
   }
-  tables := fs.read_text(path.join(file, "traces.txt")).unwrap_or("").trim()
-  if tables != "" and tables != version {
-    return .Err(
-      "${file} comes from another version of twk: its tables are ${tables}, and these are ${version}",
-    )
-  }
+  traced := fs.read_text(path.join(file, "traces.txt")).unwrap_or("").trim() != ""
   others := outside.read(fs.read_text(path.join(file, "outside.txt")).unwrap_or(""))
-  .Ok(.{ program: .Files(files), traced: tables != "", outside: others })
+  .Ok(.{ program: .Files(files), traced, outside: others })
 }
 
 fn traces() Traces {
   .{
-    version,
+    version: core_lib.call_tables,
     compiler: core_lib.sources,
     renderer: fn() {
       renderer_in_c().map(fn(f) { Written.{ name: f.name, text: f.text } })

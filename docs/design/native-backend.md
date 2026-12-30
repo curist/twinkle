@@ -365,8 +365,8 @@ Marking takes between 0.97 and 1.09 of the time of the same algorithm written by
 the program, where the check below would not look. Only `tools/native/twinkle_heap.c` calls it. That is another file for clang, which therefore has to finish every object before
 the next call for memory.
 
-- **Types and globals:** the emitter writes a table with the size of each type and the places of its references, and a list of the globals with a reference. Clang fills in
-  the numbers with `sizeof` and `offsetof`, so they cannot differ from what the program does.
+- **Types and globals:** the emitter writes a list of the types with the names of the fields that are references, and a list of the globals with one. Clang makes a table for
+  the collector from the first, with `sizeof` and `offsetof`, so the numbers cannot differ from what the program does.
 - **Stack and registers:** a few lines of assembly store the registers that a function has to leave as they were. Then every word from there to the start of the program is
   looked at.
 - **Without it:** `-DTW_NEVER_FREE` builds a program that never uses memory again, to compare.
@@ -376,7 +376,7 @@ the next call for memory.
 - **The check against allocation** (`boot/compiler/codegen/collector_check.tw`) looks at the finished program, after all optimizations. It follows every call from a function in
   `boot/collector` and rejects instructions that make an object, calls through function values, calls of the host, and reads of variables of a file. The error names the way
   there. So a harmless edit cannot break the collector unnoticed.
-- **State is in raw memory**, with a named function for each word.
+- **State is in raw memory**, with a named function for each word. `create` reserves it, so nobody else knows its size.
 - Errors end the program with a number, since a message would be an object.
 
 What is awkward in the language: no distinct type over `Int` that costs nothing, so an address and a heap can be mixed up; and constants of a file cannot be used, so
@@ -947,8 +947,8 @@ and ordering functions by use come for nothing except build time.
 `twk build prog.tw --native -o prog` makes a native program. A C compiler is all that it needs, and `twk` itself does the rest, the same way as a native program and with Deno (`boot/lib/native`):
 
 - **The C compiler** is the one in `CC`, or else zig, or else clang. If there is none, the error names them.
-- **The runtime** in C is a part of `twk`, like the library. So it always fits the compiler. `TWINKLE_C_RUNTIME` names a folder to take instead, for work on the runtime. A program
-  has the number of the runtime that its compiler expects, and clang refuses another one.
+- **The runtime** in C is a part of `twk`, like the library. So it always fits the compiler. `TWINKLE_C_RUNTIME` names a folder to take instead, for work on the runtime. See
+  [What compiler and runtime agree on](#what-compiler-and-runtime-agree-on).
 - **Options:** `--system x86_64-linux-musl` for another system, `--c-options "-O0 -g"` for clang, and `--verbose` says which files were compiled. An option for clang cannot have a space in it.
 - **From C:** a folder that `twk build prog.tw --c-files DIR` has written, or one file of C written by hand, can take the place of `prog.tw`.
 
@@ -1020,8 +1020,8 @@ byte, whether its files were there or not, with the same C library: zig makes th
 `native_build_suite.tw` each part of the key, with a script in its place.
 
 **With traces**, a change that only moves lines of the source compiles `positions.c` and nothing else. The table of calls is a part of the object in the store. So the key of such a file also
-has the version of the tables, a hash of the code that decides what is in them (`version` in `boot/compiler/codegen/c/call_table.tw`; a test fails when it is not that of the code). Any
-other new build of `twk` compiles nothing again. The compiler writes this version into `traces.txt` beside the C, or nothing with `--strip-debug`, and `twk build DIR --native` refuses C with another one.
+has a hash of the code that decides what is in the tables, which is made when the library is embedded (`core_lib.call_tables`). Any
+other new build of `twk` compiles nothing again. `traces.txt` beside the C says whether the program has traces, and is empty with `--strip-debug`.
 
 **Cosmopolitan** ([jart/cosmopolitan](https://github.com/jart/cosmopolitan), 5.1.0 of December 2026) is something to try for releases:
 one file that runs on Linux, macOS, Windows and the BSDs, on x64 and arm64. Windows would then need far less work of its own. Not for everyday builds: its default
@@ -1029,6 +1029,22 @@ compiler is GCC, and we need clang for functions with several results, which it 
 have to be compiled with its tools or loaded at run time. To find out: does the compiler build, does it write the same Wasm, and how fast is it?
 
 `twk` could fetch a pinned zig with a checksum when there is no C compiler, as it is planned for the seed.
+
+### What compiler and runtime agree on
+
+Each such thing is written in one place, and the other side gets it from there. No number is counted by hand on both sides:
+
+| | Written in | How the other side gets it |
+| --- | --- | --- |
+| Types of the runtime: tasks, channels, pointers | `TW_TYPES_OF_RUNTIME` in `twinkle.h`, one line for each | The compiler does not know them. It counts the types of the program from 0, and `TW_ID` puts these behind. `twinkle_types.h` makes the names and the table for the collector from this list and the one of the program |
+| Places of fields, sizes | The structs | Clang works them out |
+| Memory for the state of the collector | `create` in `boot/collector/heap.tw`, which reserves it | The runtime gets the address |
+| Functions of the collector | `boot/collector/program.tw` | `twinkle.h` declares them for `twinkle_heap.c`. The C of the collector includes that too, so clang refuses other parameters |
+| Which compiler wrote the C in a folder | A hash of the code of the compiler, made when the library is embedded (`core_lib.sources`) | `--c-files` writes it into `version.txt`, and `twk build DIR --native` refuses any other |
+
+Nothing about versions is in the C, since each version would then compile all files again. A program that is built at once needs no check, because the compiler and its
+runtime are the same `twk`. With `TWINKLE_C_RUNTIME` the runtime is meant to be another one than that of `twk`. There clang notices what does not fit, as far as it is
+declared or defined on both sides. `tools/native/agree_check.py` tests this with changes on one side only.
 
 ### `twk run`
 

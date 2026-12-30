@@ -8,9 +8,11 @@ About 20 s of processor time.
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, natively, often, outcome
 
@@ -60,6 +62,24 @@ def main():
         _, _, said = with_runtime('collector', 'twinkle.h', r'(tw_collector_create\(int64_t addresses, )', r'\1int64_t more, ')
         report('a function of the collector with other parameters',
                '' if "conflicting types for 'tw_collector_create'" in said else f'clang says {said[:2000]!r}')
+
+        # ── The tables of calls ──
+        # Files with such a table are compiled again if something else would be in it, and `twk` finds out by a hash.
+        sys.path.insert(0, f'{ROOT}/tools')
+        from generate_core_lib import hash_of_call_tables
+        boot = Path(ROOT) / 'boot'
+        before = hash_of_call_tables(boot)
+        with open(f'{ROOT}/boot/lib/module/core_lib.tw') as f:
+            report('the hash of what makes tables is in twk', '' if f'pub call_tables := "{before}"' in f.read() else 'another one')
+        copied = Path(folder) / 'boot'
+        shutil.copytree(boot, copied, ignore=lambda at, names: [n for n in names if n in ('tests', 'tmp', 'bench', 'repros')])
+        for module in 'compiler/codegen/c/call_table.tw', 'lib/debug/function_key.tw', 'lib/debug/steps.tw':
+            text = (copied / module).read_text()
+            for name, change, is_same in ('a comment', '  // Nothing.\n', True), ('code', 'more := 1\n', False):
+                (copied / module).write_text(text + change)
+                same = hash_of_call_tables(copied) == before
+                report(f'the hash after {name} in {module}', '' if same == is_same else 'the same' if same else 'another one')
+            (copied / module).write_text(text)
     print(f'{failed} failed')
     return 1 if failed else 0
 
