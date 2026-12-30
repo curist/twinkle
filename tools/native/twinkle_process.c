@@ -1,7 +1,7 @@
 // Starts other programs, see twinkle_process.h.
 //
 // The system tells the end of a process with a signal, which can come at any time. Its handler only writes to a
-// pipe, which the loop in twinkle_tasks.c looks at together with everything else that it waits for. Only processes
+// pipe, which twinkle_wait.c looks at together with everything else that it waits for. Only processes
 // from here are asked for, each by its number, so those of a C library are left alone.
 #define _GNU_SOURCE // for posix_spawn_file_actions_addchdir_np
 #include "twinkle.h"

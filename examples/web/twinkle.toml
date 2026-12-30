@@ -1,0 +1,6 @@
+[project]
+name = "web"
+entries = ["hello_net.tw"]
+
+[test]
+entries = ["tests/main.tw"]

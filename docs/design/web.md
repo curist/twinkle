@@ -1,6 +1,6 @@
 # Serving the Web
 
-**Status:** design, not implemented.
+**Status:** design. Only `@std.net` is implemented.
 
 How a Twinkle program serves and calls HTTP, and how a web app is put together on top.
 It consists of small modules that ship with `twk`:
@@ -262,6 +262,19 @@ pub fn close(c: Conn) Void
 * Timeouts are part of the calls, since tasks cannot be cancelled. A server without them can
   be held up by clients that send nothing.
 * Closing a connection or stopping a listener wakes a task that waits for it.
+* Several tasks that read from one connection, or write to it, get their turn in the order in which they called. The bytes
+  of one `write` stay together.
+* A `write` that times out closes the connection, because nobody knows how much of it was sent.
+* A `Conn` that nobody holds any more stays open until the program ends. When a collector notices that is luck, and JavaScript
+  tells programs of it only with a `FinalizationRegistry`, so a program that forgets `close` would work on some days.
+* Every limit is a number. One without an end is a large number, and 0 takes only what is there already.
+* **The module exists**, in `boot/stdlib/net.tw`. `examples/web` has a small server on top of it. What that one showed:
+  * To close while the client still sends takes away the answer: the system throws away what the client has not received
+    yet. A server that refuses a large body has to read on for a while before it closes, or be able to end only its own direction. This
+    interface has no call for the second.
+  * Parsing from the start again whenever more bytes come is simple and enough for small heads. A head that comes byte by byte costs the square of its length then, so
+    `@std.http` should remember how far it has looked, and read a body as a list of pieces.
+  * An `Expect: 100-continue` has to be answered before the body comes, so the parser has to be able to say "here is the head" on its own.
 * `connect` is for other protocols. The HTTP client does not use it, see below.
 
 ## How the server works
@@ -351,23 +364,23 @@ On Wasm:
 
 * Server and client need JSPI, so Node.js 26 with the npm package. Without it they fail with a
   clear message. In browsers there is no server.
-* The standalone `twk` is built without network access. It needs Deno's `--allow-net`, and
+* The standalone `twk` is built with Deno's `--allow-net`, and
   with it every program that `twk` runs can use the network. That is the same trust it has
   for files today.
-* Bytes are copied between JavaScript and Twinkle. The cost for large bodies is to be
-  measured.
+* Bytes are copied between JavaScript and Twinkle. That takes about ten Wasm
+  instructions for a byte in each direction, so about ten million for 1 MB.
 
-What this asks of the native backend, beyond its present plan:
+What this asks of the native backend:
 
-* Tasks come first. The server cannot run without them.
-* `poll` has to wait for sockets that can be written to, not only for input, and for several
-  tasks at once with different timeouts.
+* Tasks exist there. `poll` waits for sockets to read and to write, for input and for time, in one place
+  (`tools/native/twinkle_wait.c`). It gets the list of all connections that somebody waits for each time, so with thousands of idle ones
+  every message costs more. `kqueue` and `epoll` do not have that cost, and would change only this file.
 * Every waiting task has a stack of at least a page, 16 KB on macOS. The server uses one task
   for a connection, one for a running handler, and one for a stream.
-* Looking up a host name blocks in C and would stop all tasks. `connect` and the client need
-  another way, such as a thread that only does this.
-* Writing to a closed connection must be an error and not the signal `SIGPIPE`.
-* `SIGINT` and `SIGTERM` have to reach the server as an end of `accept`.
+* Looking up a host name blocks in C and would stop all tasks. `connect` leaves it to threads that do only this. The client needs the same.
+* Writing to a closed connection is an error and not the signal `SIGPIPE`.
+* `SIGINT` and `SIGTERM` have to reach the server as an end of `accept`. The handler of a signal can write a byte into a pipe, a task
+  waits for that pipe as for a connection, and stops the listener.
 
 The same tests run on both, through a real socket.
 
@@ -502,6 +515,6 @@ Each step is useful alone. The first three need nothing from either backend.
 2. `@std.html`.
 3. The types of `@std.http`, the router, and the HTTP parser.
 4. `@std.http.client` on Wasm.
-5. `@std.net` and the server on Wasm.
+5. The server. `@std.net` is there, on both backends.
 6. The proof app.
-7. `@std.net`, server and client in native programs, once tasks work there.
+7. The client in native programs.

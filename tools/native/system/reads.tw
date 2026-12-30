@@ -53,6 +53,33 @@ case proc.args().get(1).unwrap_or("") {
     Task.yield()
     println("both wait")
   },
+  // One that has its line has not read it yet when the system is asked again, and that must not wake the other one, whose read
+  // would stop the whole program. For that others take turns that are so long that each of them asks.
+  "two readers while others work" => {
+    got := Cell.new(0)
+    for name in ["first", "second"] {
+      Task.spawn(fn() {
+        println("${name} got ${next()}")
+        got.update(fn(n) { n + 1 })
+      })
+    }
+    for name in ["one", "other"] {
+      Task.spawn(fn() {
+        said := false
+        for got.get() < 2 {
+          start := time.now()
+          for time.now() < start + 5.0 {}
+          if got.get() == 1 and !said and name == "one" {
+            println("still going on")
+            said = true
+          }
+          Task.yield()
+        }
+      })
+    }
+    Task.yield()
+    println("both wait")
+  },
   "times" => {
     println(
       "${stdin.read_timeout(100, 0).len()} ${stdin.read_timeout(100, 2).len()} ${stdin.eof()}",

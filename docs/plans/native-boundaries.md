@@ -65,7 +65,8 @@ The syntax is in [Calling C](../design/calling-c.md). The calls are in `codegen/
 | Checks (step 4) | its own pass in `codegen/c` | `c/body.tw` |
 | Cells and shared things (step 5) | `boot/commands/lsp.tw`, `codegen/c/shared_fields.tw`, the parts of the runtime for cells and buffers | `c/instructions.tw` |
 | Collector (step 6) | `boot/collector`, `twinkle_heap.c` | `twinkle.h` |
-| Scheduler (step 7) | `twinkle_tasks.c` | `twinkle.h` |
+| Scheduler (step 7) | `twinkle_tasks.c`, and `twinkle_wait.c` where tasks wait for the system | `twinkle.h` |
+| Connections | `twinkle_net.c`, `twinkle_host_net.h` | `twinkle_host.h`, `codegen/c/host.tw`, `build.sh` |
 | C libraries | parser, checker, its own files in `codegen/c` and `tools/native` | `c/module.tw` |
 | `twk` without Deno | `boot/commands`, `boot/lib/native`, `twinkle_host.h`, `twinkle_process.c` | `twinkle_tasks.c`: waiting for a process |
 

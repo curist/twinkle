@@ -1,0 +1,256 @@
+// The parts of the small server, and the server itself through a real socket. Runs on both backends:
+//
+//   cd examples/web && twk test
+//   tools/native/check.py examples/web/tests/main.tw
+use @std.net
+use @std.net.{Conn}
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use app.{hello}
+use status
+use status.{Status}
+use tiny_http
+use tiny_http.{Parsed}
+
+far := 600000
+
+fn get(path: String) String {
+  "GET ${path} HTTP/1.1\r\nHost: here\r\n\r\n"
+}
+
+fn post(body: String) String {
+  "POST /echo HTTP/1.1\r\nHost: here\r\nContent-Length: ${body.len()}\r\n\r\n${body}"
+}
+
+fn show(parsed: Parsed) String {
+  case parsed {
+    .Done(req, used) => "${req.method} ${req.path} ${req.headers
+      .map(fn(h) {
+        "${h.name}=${h.value}"
+      })
+      .join(",")} ${String.from_utf8(req.body).unwrap()} (${used})",
+    .More => "more",
+    .Bad(status) => "bad ${status}",
+  }
+}
+
+fn parsed(text: String) String {
+  show(tiny_http.parse(text.utf8_bytes()))
+}
+
+fn body_of(path: String) String {
+  res := hello(.{ method: "GET", path, headers: [], body: [] })
+  "${res.status} ${String.from_utf8(res.body).unwrap()}"
+}
+
+// ── Through a socket ───────────────────────────────────────────────────
+
+// Runs `work` with the port of a server, and ends the server afterwards.
+fn with_server(work: fn(Int) Result<Void, String>) Result<Void, String> {
+  listener := net.listen("127.0.0.1", 0).unwrap()
+  server := Task.spawn(fn() { tiny_http.serve(listener, hello) })
+  result := work(listener.port())
+  listener.stop()
+  server.await()
+  result
+}
+
+fn open(port: Int) Conn {
+  net.connect("127.0.0.1", port, far).unwrap()
+}
+
+// All until the server closes.
+fn rest(conn: Conn) String {
+  all: Vector<Byte> = []
+  for true {
+    more := conn.read(1000, far).unwrap()
+    if more.is_empty() {
+      break
+    }
+    all = .concat(more)
+  }
+  conn.close()
+  String.from_utf8(all).unwrap()
+}
+
+fn ask(port: Int, text: String) String {
+  conn := open(port)
+  conn.write(text.utf8_bytes(), far).unwrap()
+  rest(conn)
+}
+
+fn closing(text: String) String {
+  text.replace("Host: here", "Connection: close")
+}
+
+suite := runner
+  .suite("a small web server")
+  .test(
+    "a request is a value",
+    fn() {
+      try assert.equal(parsed(get("/a?b=c")), "GET /a?b=c Host=here  (35)")
+      try assert.equal(
+        parsed("${post("hello")}GET"),
+        "POST /echo Host=here,Content-Length=5 hello (59)",
+      )
+      .Ok
+    },
+  )
+  .test(
+    "every start of a request needs more, and the whole one no more",
+    fn() {
+      bytes := post("a body\r\n\r\n").utf8_bytes()
+      for n in 0..bytes.len() {
+        try assert.equal(show(tiny_http.parse(bytes[0..n])), "more")
+      }
+      try assert.is_true(show(tiny_http.parse(bytes)).starts_with("POST"))
+      .Ok
+    },
+  )
+  .test(
+    "what could be read in two ways is refused",
+    fn() {
+      head := "GET / HTTP/1.1\r\n"
+      try assert.equal(
+        parsed("${head}Content-Length: 1\r\nContent-Length: 1\r\n\r\nab"),
+        "bad 400 Bad Request",
+      )
+      try assert.equal(
+        parsed("${head}Content-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"),
+        "bad 400 Bad Request",
+      )
+      try assert.equal(parsed("${head}Content-Length: +1\r\n\r\na"), "bad 400 Bad Request")
+      try assert.equal(parsed("${head}Content-Length: \r\n\r\na"), "bad 400 Bad Request")
+      try assert.equal(parsed("${head}Content-Length : 1\r\n\r\na"), "bad 400 Bad Request")
+      try assert.equal(parsed("${head}no colon\r\n\r\n"), "bad 400 Bad Request")
+      try assert.equal(parsed("${head}a: b\nc: d\r\n\r\n"), "bad 400 Bad Request")
+      try assert.equal(parsed("GET  / HTTP/1.1\r\n\r\n"), "bad 400 Bad Request")
+      try assert.equal(parsed("GET / HTTP/2\r\n\r\n"), "bad 505 HTTP Version Not Supported")
+      .Ok
+    },
+  )
+  .test(
+    "limits",
+    fn() {
+      try assert.equal(
+        parsed("GET /${"a".repeat(20000)}"),
+        "bad 431 Request Header Fields Too Large",
+      )
+      try assert.equal(
+        parsed("GET / HTTP/1.1\r\nContent-Length: 1048577\r\n\r\n"),
+        "bad 413 Content Too Large",
+      )
+      try assert.equal(parsed("GET / HTTP/1.1\r\nContent-Length: 1048576\r\n\r\n"), "more")
+      .Ok
+    },
+  )
+  .test(
+    "the app without a server",
+    fn() {
+      try assert.equal(body_of("/"), "200 OK Hello from Twinkle!\n")
+      try assert.equal(body_of("/hello/you"), "200 OK Hello you!\n")
+      try assert.equal(body_of("/nowhere"), "404 Not Found There is nothing at /nowhere.\n")
+      .Ok
+    },
+  )
+  .test(
+    "a status is a number with a name",
+    fn() {
+      for n in 100..1000 {
+        try assert.equal(status.from_int(n).to_int(), n)
+      }
+      try assert.equal(status.from_int(404), .NotFound)
+      try assert.is_true(Status.Other(404) == .NotFound)
+      try assert.is_false(Status.Other(404) == .Ok)
+      try assert.equal(
+        "${status.from_int(404)}, ${Status.Other(404)}",
+        "404 Not Found, 404 Not Found",
+      )
+      try assert.equal("${status.from_int(799)}", "799")
+      .Ok
+    },
+  )
+  .test(
+    "one answer through a socket",
+    fn() {
+      with_server(fn(port) { assert.equal(
+        ask(port, closing(get("/hello/you"))),
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 11\r\nConnection: close\r\n\r\nHello you!\n",
+      ) })
+    },
+  )
+  .test(
+    "a request that comes byte by byte",
+    fn() {
+      with_server(fn(port) {
+        conn := open(port)
+        for byte in closing(get("/")) {
+          conn.write([byte], far).unwrap()
+        }
+        assert.is_true(rest(conn).ends_with("\r\n\r\nHello from Twinkle!\n"))
+      })
+    },
+  )
+  .test(
+    "several requests in one piece get their answers in order",
+    fn() {
+      with_server(fn(port) {
+        all := ask(port, "${get("/hello/a")}${post("in between")}${closing(get("/hello/b"))}")
+        try assert.equal(all.count("HTTP/1.1 200 OK"), 3)
+        a := all.index_of("Hello a!").unwrap()
+        between := all.index_of("in between").unwrap()
+        b := all.index_of("Hello b!").unwrap()
+        assert.is_true(a < between and between < b)
+      })
+    },
+  )
+  .test(
+    "a client that says nothing does not hold up others",
+    fn() {
+      with_server(fn(port) {
+        silent := open(port)
+        half := open(port)
+        half.write("GET / HT".utf8_bytes(), far).unwrap()
+        clients := collect n in 0..20 {
+          Task.spawn(fn() {
+            ask(port, closing(get("/hello/${n}")))
+          })
+        }
+        for task, n in clients {
+          try assert.is_true(task.await().ends_with("Hello ${n}!\n"))
+        }
+        silent.close()
+        half.close()
+        .Ok
+      })
+    },
+  )
+  .test(
+    "an error in the app is a 500, and the connection goes on",
+    fn() {
+      with_server(fn(port) {
+        all := ask(port, "${get("/error")}${closing(get("/"))}")
+        try assert.is_true(all.starts_with("HTTP/1.1 500 Internal Server Error\r\n"))
+        try assert.is_false(all.contains("mistake"))
+        assert.is_true(all.ends_with("Hello from Twinkle!\n"))
+      })
+    },
+  )
+  .test(
+    "a body that is too large gets its answer although nobody reads the body",
+    fn() {
+      with_server(fn(port) {
+        conn := open(port)
+        conn
+          .write("POST /echo HTTP/1.1\r\nContent-Length: 2000000\r\n\r\n".utf8_bytes(), far)
+          .unwrap()
+
+        // The server may close before it has all.
+        _ := conn.write(Vector.make(2000000, 'x'), far)
+        assert.is_true(rest(conn).starts_with("HTTP/1.1 413 Content Too Large\r\n"))
+      })
+    },
+  )
+
+runner.run_all([suite])

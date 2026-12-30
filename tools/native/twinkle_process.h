@@ -1,4 +1,4 @@
-// Other programs that this one starts. Waiting for them is in twinkle_tasks.c, since other tasks go on
+// Other programs that this one starts. Waiting for them is in twinkle_wait.c, since other tasks go on
 // in the meantime.
 #pragma once
 
@@ -18,5 +18,5 @@ bool tw_process_has_ended(pid_t process, int *status);
 int tw_ended_processes(void);
 void tw_forget_ended_processes(void);
 
-// Until it has ended. In twinkle_tasks.c.
+// Until it has ended. In twinkle_wait.c.
 int tw_wait_for_process(pid_t process);

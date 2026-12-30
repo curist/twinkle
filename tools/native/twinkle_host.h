@@ -681,6 +681,8 @@ static tw_ref host_twinkle_runtime_trace_part(int64_t part) {
 }
 #endif
 
+#include "twinkle_host_net.h"
+
 // ── Other programs ────────────────────────────────────────────────────────────────────────
 
 // How many of the bytes at `p` are one character, or how many are none, as a negative number: those that

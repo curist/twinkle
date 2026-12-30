@@ -1,0 +1,202 @@
+// What only a certain system or many connections show of `@std.net`, for net_check.py.
+use @std.fs
+use @std.net
+use @std.net.{Conn, NetError}
+use @std.proc
+use @std.time
+
+far := 600000
+
+fn show<T>(result: Result<T, NetError>) String {
+  case result {
+    .Ok(_) => "ok",
+    .Err(e) => "${e}",
+  }
+}
+
+fn number(at: Int) Int {
+  Int.from_string(proc.args()[at]).unwrap()
+}
+
+case proc.args()[1] {
+  // The names are only there when the program has made a file.
+  "names" => {
+    l := net.listen("127.0.0.1", 0).unwrap()
+    asked := collect _ in 0..40 {
+      Task.spawn(fn() { show(net.connect("localhost", l.port(), far)) })
+    }
+    println(show(net.connect("localhost", l.port(), 1)))
+    for i in 0..3 {
+      Task.yield()
+      println("others go on ${i}")
+    }
+    if fs.write_text(proc.args()[2], "").is_err() {
+      error("no file for the names")
+    }
+    println(asked.map(fn(t) { t.await() }).filter(fn(s) { s == "ok" }).len())
+  },
+  "names that nobody finds" => println(show(net.connect("localhost", 1, 1))),
+  // Each connection takes two numbers of the system, and at some time there are no more. The listener goes on when there
+  // are some again. Those that came in between are accepted then on Linux, and lost on macOS.
+  "too many files" => {
+    l := net.listen("127.0.0.1", 0).unwrap()
+    last: Channel<String> = Channel.new()
+    Task.spawn(fn() {
+      for true {
+        case l.accept() {
+          .Some(conn) => Task.spawn(fn() {
+            case conn.read(100, far) {
+              .Ok(got) => if got.is_empty() {
+                conn.close()
+              } else {
+                _ := last.send(String.from_utf8(got).unwrap())
+              },
+              .Err(_) => conn.close(),
+            }
+          }),
+          .None => break,
+        }
+      }
+    })
+    open: Vector<Conn> = []
+    why := ""
+    for why == "" {
+      case net.connect("127.0.0.1", l.port(), far) {
+        .Ok(conn) => open = .append(conn),
+        .Err(e) => why = "${e}",
+      }
+    }
+    println(why)
+    println(open.len() > 10)
+    for conn in open {
+      conn.close()
+    }
+    conn := net.connect("127.0.0.1", l.port(), far).unwrap()
+    conn.write("goes on".utf8_bytes(), far).unwrap()
+    println(last.recv().unwrap())
+    l.stop()
+  },
+  // Started without input or output. What is printed must not get into a connection.
+  "no output" => {
+    l := net.listen("127.0.0.1", 0).unwrap()
+    a := net.connect("127.0.0.1", l.port(), far).unwrap()
+    b := l.accept().unwrap()
+    println("secret")
+    eprintln("secret")
+    a.write("a".utf8_bytes(), far).unwrap()
+    b.write("b".utf8_bytes(), far).unwrap()
+    if a.read(10, far) != .Ok("b".utf8_bytes()) or b.read(10, far) != .Ok("a".utf8_bytes()) {
+      proc.exit(3)
+    }
+    println("still secret")
+    if a.read(10, 1) != .Err(.Timeout) or b.read(10, 1) != .Err(.Timeout) {
+      proc.exit(4)
+    }
+    proc.exit(7)
+  },
+  // What came while the program was busy is no timeout. Only here, because Deno sends and looks a little later.
+  "busy" => {
+    l := net.listen("127.0.0.1", 0).unwrap()
+    a := net.connect("127.0.0.1", l.port(), far).unwrap()
+    b := l.accept().unwrap()
+    for true {
+      start := time.now()
+      reader := Task.spawn(fn() { show(a.read(1, 50)) })
+      Task.yield()
+      b.write([1], far).unwrap()
+      in_time := time.now() < start + 50.0
+
+      // Nobody else gets a turn until the time of the reader is over.
+      for time.now() < start + 60.0 {}
+
+      // On a very busy machine the time can be over before the write.
+      result := reader.await()
+      if in_time {
+        println(result)
+        break
+      }
+      if result == "timeout" {
+        a.read(1, far).unwrap()
+      }
+    }
+  },
+  // The time of a reader is over, and before it has its turn another task closes the connection. Only here, because the order
+  // in which tasks go on after a pause is another one on Wasm.
+  "closed after the time" => {
+    l := net.listen("127.0.0.1", 0).unwrap()
+    a := net.connect("127.0.0.1", l.port(), far).unwrap()
+    reader := Task.spawn(fn() { show(a.read(1, 1)) })
+    Task.yield()
+    closer := Task.spawn(fn() { a.close() })
+    start := time.now()
+    for time.now() < start + 10.0 {}
+
+    // After so long without a pause this looks outside first, and the reader comes behind the closer.
+    Task.yield()
+    println(reader.await())
+    closer.await()
+  },
+  // So many connections that all wait, and then `rounds` messages through one after the other.
+  "many" => {
+    count := number(2)
+    rounds := number(3)
+    l := net.listen("127.0.0.1", 0).unwrap()
+    server := Task.spawn(fn() {
+      for true {
+        case l.accept() {
+          .Some(conn) => Task.spawn(fn() {
+            for true {
+              got := conn.read(100, far).unwrap()
+              if got.is_empty() {
+                break
+              }
+              conn.write(got, far).unwrap()
+            }
+            conn.close()
+          }),
+          .None => break,
+        }
+      }
+    })
+    conns := collect _ in 0..count {
+      net.connect("127.0.0.1", l.port(), far).unwrap()
+    }
+    answers := 0
+    for i in 0..rounds {
+      conn := conns[i % count]
+      conn.write([Byte.from_int(i % 256).unwrap()], far).unwrap()
+      answers = answers + conn.read(100, far).unwrap()[0].to_int()
+    }
+    for conn in conns {
+      conn.close()
+    }
+    l.stop()
+    server.await()
+    println("${count} connections, ${answers}")
+  },
+  // Sends `bytes` through a connection in pieces of `size`.
+  "stream" => {
+    bytes := number(2)
+    size := number(3)
+    l := net.listen("127.0.0.1", 0).unwrap()
+    a := net.connect("127.0.0.1", l.port(), far).unwrap()
+    b := l.accept().unwrap()
+    piece: Vector<Byte> = Vector.make(size, 'x')
+    Task.spawn(fn() {
+      for _ in 0..bytes / size {
+        a.write(piece, far).unwrap()
+      }
+      a.close()
+    })
+    total := 0
+    for true {
+      got := b.read(65536, far).unwrap()
+      if got.is_empty() {
+        break
+      }
+      total = total + got.len()
+    }
+    println("${total} bytes")
+  },
+  _ => error("no such case"),
+}

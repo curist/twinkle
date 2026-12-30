@@ -119,6 +119,22 @@ show(
 )
 helper.await()
 
+// Several end before anybody looks: nothing else has a turn until the last one is about to end,
+// and that one waits for the others.
+ended := collect i in 0..5 {
+  script := if i < 4 {
+    "touch '${folder}/ends${i}'; exit ${i}"
+  } else {
+    "for i in 0 1 2 3; do while [ ! -e '${folder}/ends'$i ]; do sleep 0.01; done; done; sleep 0.1; touch '${folder}/ended'"
+  }
+  Task.spawn(fn() { sh(script).run() })
+}
+Task.yield()
+for !fs.exists("${folder}/ended") {}
+for t, i in ended {
+  show("ended ${i}", t.await())
+}
+
 // Many, one after the other and several at a time. Each has to be asked for its end exactly once.
 next := Cell.new(0)
 sums := collect _ in 0..5 {

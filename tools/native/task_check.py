@@ -82,14 +82,16 @@ CONVERSATIONS = [
     ('others go on', [('tick 2\n', 'one\n'), ('got one\n', 'two\n'), ('got two\n', None)],
      'start tick 0 tick 1 tick 2 got one got two ended'),
     ('two readers', [('both wait\n', 'one\n'), ('first got one\n', 'two\n')], 'both wait first got one second got two'),
+    ('two readers while others work', [('both wait\n', 'one\n'), ('still going on\n', 'two\n')],
+     'both wait first got one still going on second got two'),
     ('times', [('both waited\n', 'one\n')], '0 0 false 0 false both waited late reader got one'),
 ]
 
 
-def converse(command, steps):
+def converse(command, steps, limit=FAR_AWAY):
     """What the program prints, on one line, if it is sent each line when it has printed the text before it."""
     p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    timer = threading.Timer(FAR_AWAY, p.kill)
+    timer = threading.Timer(limit, p.kill)
     timer.start()
     printed = b''
     try:
@@ -220,6 +222,12 @@ def main():
             count = next(count for c, count, _ in MANY if c == case)
             _, error, code = outcome(natively([program, case, str(count)]), {'TW_HEAP_MB': str(SMALL_HEAP_MB)})
             expect(f'noticed: {name}', ('out of memory' in str(error), code), (True, 1))
+
+        case, steps, want = next(c for c in CONVERSATIONS if c[0] == 'two readers while others work')
+        problem = copy_of_runtime(f'{folder}/two_readers', 'twinkle_wait.c', r'side->first && !side->served', 'side->first')
+        expect('the text to change is there', problem, None)
+        printed = converse(natively([build('reads.tw', 'two_readers_program', ['-O2'], f'{folder}/two_readers'), case]), steps, 60)
+        expect('noticed: two readers get the same input', printed != want, True)
 
         # The program and the check itself, on the side that everything is compared with.
         for case, steps, want in CONVERSATIONS:

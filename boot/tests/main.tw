@@ -210,6 +210,7 @@ use .suites.stdlib_crypto_suite
 use .suites.stdlib_heap_suite
 use .suites.stdlib_host_suite
 use .suites.stdlib_math_suite
+use .suites.stdlib_net_suite
 use .suites.stdlib_path_suite
 use .suites.stdlib_queue_suite
 use .suites.stdlib_regexp_suite
@@ -296,6 +297,7 @@ suites := [
   stdlib_buffer_suite.suite(),
   stdlib_math_suite.suite(),
   stdlib_host_suite.suite(),
+  stdlib_net_suite.suite(),
   stdlib_testing_suite.suite(),
   source_suite.suite(),
   diag_suite.suite(),

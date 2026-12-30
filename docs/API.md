@@ -91,7 +91,7 @@ Mutable reference cell for imperative state.
 
 ### `Task<T>`
 
-Cooperative task handle. Tasks run on the same program thread and switch only at explicit task points (`await`, `yield`) or task-aware host operations such as `time.sleep` / stdin reads; they are not CPU-parallel. An `await` of a task that has ended does not have to wait and does not switch. A loop that polls must call `Task.yield()`, or no other task runs.
+Cooperative task handle. Tasks run on the same program thread and switch only at explicit task points (`await`, `yield`) or task-aware host operations such as `time.sleep`, stdin reads and connections; they are not CPU-parallel. An `await` of a task that has ended does not have to wait and does not switch. A loop that polls must call `Task.yield()`, or no other task runs.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -604,7 +604,7 @@ fn single_number(nums: Vector<Int>) Int {
 
 Everything above (primitives, built-in types, I/O, type conversions, String/Vector/Dict methods, operators) is available as **prelude** — no import needed.
 
-Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.date`, `use @std.time`, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
+Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.date`, `use @std.time`, `use @std.net`, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
 
 ### `@std.crypto`
 
@@ -903,6 +903,36 @@ Runtime timing utilities.
 |----------|-----------|-------------|
 | `now` | `fn() Float` | Monotonic-ish milliseconds since the runtime time origin |
 | `sleep` | `fn(ms: Int) Void` | Suspend for at least `ms` milliseconds under the async/JSPI runtime |
+
+### `@std.net`
+
+TCP connections, in programs that Node or Deno runs and in native ones. A call that has to wait lets other
+tasks go on, so a server has one task for each connection. [examples/web](../examples/web) has a small one.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `listen` | `fn(host: String, port: Int) Result<Listener, NetError>` | Take connections at an address of this machine: `"127.0.0.1"` for programs on this machine only, `"0.0.0.0"` or `"::"` for all. Port `0` is any free one |
+| `.accept()` | `fn(l: Listener) Conn?` | Wait for the next connection. `.None` once the listener is stopped |
+| `.stop()` | `fn(l: Listener) Void` | Take no more connections, and wake every task in `accept`. Accepted connections stay open |
+| `.port()` | `fn(l: Listener) Int` | The port that it has, also after `stop` |
+| `connect` | `fn(host: String, port: Int, timeout_ms: Int) Result<Conn, NetError>` | Connect to a port of a machine, by name or address |
+| `.read(max, timeout_ms)` | `fn(c: Conn, max: Int, timeout_ms: Int) Result<Vector<Byte>, NetError>` | The next bytes, from 1 to `max` and at most 64 KB, as soon as there are any. An empty vector means that the other side sends no more. `max` must be at least 1 |
+| `.write(bytes, timeout_ms)` | `fn(c: Conn, bytes: Vector<Byte>, timeout_ms: Int) Result<Void, NetError>` | Send all bytes. Returns when the system has taken them, which does not mean that the other side has them |
+| `.close()` | `fn(c: Conn) Void` | Close the connection, and wake every task that waits for it with `.Err(.Closed)` |
+
+`Listener` and `Conn` are opaque. The errors, which have a text for messages:
+
+```tw
+pub type NetError = { AddressInUse, PermissionDenied, Refused, Closed, Timeout, Other(String) }
+```
+
+- **Time limits** are in milliseconds, and 0 or less takes only what is there already. After a `read` that ends with `.Timeout` the connection is as before. After such a
+  `write` nobody knows how much was sent, so it closes the connection.
+- **Several tasks at one connection** get their turn in the order in which they called. The bytes of one `write` stay together.
+- **A connection stays open until `close`**, also if nobody holds the `Conn` any more. The end of the program closes all.
+- **Closing before everything was read** that the other side sent can take away what it has not received yet. That is so on every system.
+- In browsers and on engines without JSPI, `listen` and `connect` give `.Err(.Other(...))` with the reason.
+- The standalone `twk` lets every program that it runs use the network, as it does with files.
 
 ### `@std.view`
 
