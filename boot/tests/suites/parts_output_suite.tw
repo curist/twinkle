@@ -18,9 +18,25 @@ use compiler.backend.slot_assign.{assign_slots_for_module}
 use compiler.backend.typed_vector_ops.{use_typed_ops}
 use compiler.backend.verify.{verify_prepared_module}
 use compiler.codegen.builder_region
+use compiler.codegen.c.call_graph.{call_graph}
+use compiler.codegen.c.checks.{with_checks}
+use compiler.codegen.c.module.{functions, module_context}
+use compiler.codegen.c.signatures.{signatures}
+use compiler.codegen.c.values.{types_of}
+use compiler.codegen.codegen.{prepare_codegen}
+use compiler.codegen.debug_lines.{Code, locate}
+use compiler.codegen.emit.iterators.{iterator_functions}
+use compiler.codegen.emit.{emit_module}
 use compiler.codegen.insert_boundaries.{insert_boundaries}
+use compiler.codegen.linker.{link_reachable}
 use compiler.codegen.mutvec_region
+use compiler.codegen.refs.{declared}
+use compiler.codegen.runtime.owned_vec.{with_ownership}
+use compiler.codegen.share_locals.{share_locals}
+use compiler.codegen.stack_check.{check_stack}
+use compiler.codegen.wasm.{emit_linked_wasm}
 use compiler.codegen.wasm_plan.{plan_wasm_types}
+use compiler.codegen.wat
 use compiler.lower_anf.{lower_module}
 use compiler.nesting
 use compiler.opt.dce_funcs.{sweep_dead_functions}
@@ -270,6 +286,118 @@ fn test_preparing() Result<Void, String> {
   ])
 }
 
+fn test_writing() Result<Void, String> {
+  a := try programs.compile_source(try program())
+  prepared := prepare_codegen(a.opt, a.env, a.builtins)
+  ctx := backend_context(a.env)
+  registry := plan_wasm_types(prepared, ctx, a.builtins)
+  module := emit_module(prepared, registry, a.builtins, ctx)
+  linked := programs.link(a)
+
+  // The bytes come after another step.
+  taken := runs_of(
+    4,
+    fn() {
+      _ := declared(linked.funcs, linked.elems)
+    },
+  )
+  try assert.ok(
+    runs_of(
+      4,
+      fn() {
+        _ := emit_linked_wasm(linked, true)
+      },
+    )
+      > taken,
+    "one task writes all bytes",
+  )
+  native := programs.link(try programs.compile_native(try with_tasks()))
+  types := types_of(native.types)
+  spans := collect f in linked.funcs {
+    Code.{ name: f.name, lines: [] }
+  }
+  steps_in_one_part([
+    .{
+      name: "instructions",
+      run: fn() {
+        _ := emit_module(prepared, registry, a.builtins, ctx)
+      },
+    },
+    .{
+      name: "iterators",
+      run: fn() {
+        _ := iterator_functions(prepared.funcs, a.builtins, Dict.new(), ctx)
+      },
+    },
+    .{
+      name: "owners",
+      run: fn() {
+        _ := with_ownership([module], false)
+      },
+    },
+    .{
+      name: "locals",
+      run: fn() {
+        _ := share_locals(module)
+      },
+    },
+    .{
+      name: "linker",
+      run: fn() {
+        _ := link_reachable([module], .None)
+      },
+    },
+    .{
+      name: "stack",
+      run: fn() {
+        _ := check_stack(linked.types, linked.imports, linked.funcs)
+      },
+    },
+    .{
+      name: "functions as values",
+      run: fn() {
+        _ := declared(linked.funcs, linked.elems)
+      },
+    },
+    .{
+      name: "positions",
+      run: fn() {
+        _ := locate([], spans)
+      },
+    },
+    .{
+      name: "text",
+      run: fn() {
+        _ := wat.emit_wat(linked)
+      },
+    },
+    .{
+      name: "signatures in C",
+      run: fn() {
+        _ := signatures(types, native)
+      },
+    },
+    .{
+      name: "calls in C",
+      run: fn() {
+        _ := call_graph(types.ids, native)
+      },
+    },
+    .{
+      name: "checks in C",
+      run: fn() {
+        _ := with_checks(types, native)
+      },
+    },
+    .{
+      name: "functions in C",
+      run: fn() {
+        _ := functions(module_context(types, native, ""), native.funcs)
+      },
+    },
+  ])
+}
+
 fn unchanged(module: AnfModule) Added {
   .{ module, versions: Dict.new(), others: Dict.new(), tried: 0, walks: 0 }
 }
@@ -284,4 +412,5 @@ pub fn suite() runner.Suite {
     .test("records that contain each other", test_records_that_contain_each_other)
     .test("optimizing is divided", test_optimizing)
     .test("preparing is divided", test_preparing)
+    .test("writing is divided", test_writing)
 }

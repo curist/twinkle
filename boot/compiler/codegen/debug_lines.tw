@@ -4,6 +4,7 @@
 use compiler.artifacts.{DebugFile}
 use compiler.codegen.enclosing_function
 use compiler.codegen.enclosing_function.{Part}
+use compiler.parts
 use lib.debug.demangle.{demangle_frame_name}
 use lib.debug.section.{LineEntry, Origin}
 use lib.source.registry
@@ -14,22 +15,77 @@ use lib.source.span.{Span}
 /// The code from `offset` on comes from `span`. What an offset counts depends on the backend.
 pub type RawLine = .{ offset: Int, span: Span }
 
-/// The files of a program, which stay in the compiler, and what the program needs of them.
-pub type Sources = .{
+/// The code of a function. `name` is the one that it has in the program.
+pub type Code = .{ name: String, lines: Vector<RawLine> }
+
+/// What a program carries: the line program of each function, and the origins that these refer to by their
+/// numbers. A number says which one was needed first.
+pub type Located = .{ origins: Vector<Origin>, lines: Vector<Vector<LineEntry>> }
+
+pub fn locate(files: Vector<DebugFile>, code: Vector<Code>) Located {
+  from := sources(files)
+  found := parts.gather(code, fn(run) { from.locate_run(run) }, with_later)
+  .{ origins: found.origins.values(), lines: found.lines }
+}
+
+// Like `Located`. The key of an origin is its place among the keys, and it says which file and function that is.
+type Found = .{ origins: Dict<String, Origin>, lines: Vector<Vector<LineEntry>> }
+
+fn locate_run(s: Sources, code: Vector<Code>) Found {
+  lines := collect c in code {
+    (with_origins, entries) := s.line_entries(c.name, c.lines)
+    s = with_origins
+    entries
+  }
+  origins: Dict<String, Origin> = Dict.new()
+  for key, i in s.known {
+    origins[key] = s.origins[i]
+  }
+  .{ origins, lines }
+}
+
+// Each run counts its origins from 0.
+fn with_later(all: Found, later: Found) Found {
+  numbers: Dict<String, Int> = Dict.new()
+  for key in all.origins.keys() {
+    numbers[key] = numbers.len()
+  }
+  number_of := collect key, origin in later.origins {
+    if !numbers.has(key) {
+      numbers[key] = numbers.len()
+      all.origins[key] = origin
+    }
+    numbers[key].unwrap()
+  }
+  for entries in later.lines {
+    all.lines = .append(
+      collect e in entries {
+        if e.origin >= 0 {
+          e.origin = number_of[e.origin]
+        }
+        e
+      },
+    )
+  }
+  all
+}
+
+// The files of a program, which stay in the compiler, and what the program needs of them.
+type Sources = .{
   files: Dict<Int, DebugFile>,
   reg: FileRegistry,
-  // The functions in each file, as soon as somebody asks for them.
-  parts: Dict<Int, Vector<Part>>,
+  // The functions in each file, as soon as somebody asks for them. Tasks share them, since they depend on the file alone.
+  parts: Cell<Dict<Int, Vector<Part>>>,
   // Only what some entry refers to, so that a small program does not carry the names of the whole prelude.
   origins: Vector<Origin>,
   known: Dict<String, Int>,
 }
 
-pub fn sources(files: Vector<DebugFile>) Sources {
+fn sources(files: Vector<DebugFile>) Sources {
   s := Sources.{
     files: Dict.new(),
     reg: registry.empty(),
-    parts: Dict.new(),
+    parts: Cell.new(Dict.new()),
     origins: [],
     known: Dict.new(),
   }
@@ -40,9 +96,9 @@ pub fn sources(files: Vector<DebugFile>) Sources {
   s
 }
 
-/// Line and column, so that nobody needs the text of a file to name a place in it. `name` is that of the code, as it is in the
-/// program. An entry that says the same as the one before is left out.
-pub fn line_entries(s: Sources, name: String, lines: Vector<RawLine>) (Sources, Vector<LineEntry>) {
+// Line and column, so that nobody needs the text of a file to name a place in it. An entry that says the same as the one
+// before is left out.
+fn line_entries(s: Sources, name: String, lines: Vector<RawLine>) (Sources, Vector<LineEntry>) {
   // The compiler makes some functions itself, such as the comparison of a type. They always keep their own name.
   own: String? = if name.split("<")[0].contains("::") {
     .Some(demangle_frame_name(name))
@@ -79,13 +135,7 @@ fn entry(s: Sources, own: String?, l: RawLine) (Sources, LineEntry) {
 
 // The place is in the function `own`, or else its origin has the name of the function that it is in.
 fn origin_of(s: Sources, own: String?, at: Span) (Sources, Int) {
-  if !s.parts.has(at.file_id) {
-    s.parts[at.file_id] = case s.files[at.file_id].and_then(fn(f) { f.tree }) {
-      .Some(tree) => enclosing_function.parts(tree),
-      .None => [],
-    }
-  }
-  name := enclosing_function.name_at(s.parts[at.file_id].unwrap_or([]), at.start)
+  name := enclosing_function.name_at(s.parts_of(at.file_id), at.start)
   if own.is_none() or own == .Some(name) {
     name = ""
   }
@@ -98,6 +148,20 @@ fn origin_of(s: Sources, own: String?, at: Span) (Sources, Int) {
       path := s.files[at.file_id].map(fn(f) { f.path }).unwrap_or("")
       s.origins = .append(.{ path, function: name })
       (s, i)
+    },
+  }
+}
+
+fn parts_of(s: Sources, file_id: Int) Vector<Part> {
+  case s.parts.get().get(file_id) {
+    .Some(known) => known,
+    .None => {
+      found := case s.files[file_id].and_then(fn(f) { f.tree }) {
+        .Some(tree) => enclosing_function.parts(tree),
+        .None => [],
+      }
+      s.parts.update(fn(parts) { parts.set(file_id, found) })
+      found
     },
   }
 }

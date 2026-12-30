@@ -4,12 +4,13 @@
 //! Uses Vector<String> line buffer to avoid quadratic string concatenation.
 
 use compiler.codegen.linker.{LinkedModule}
-use compiler.codegen.refs.{functions_taken}
+use compiler.codegen.refs.{declared}
 use compiler.codegen.type_order.{compute_type_order, find_type_def, type_def_has_self_edge}
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, FieldDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr,
   MemoryDef, MemoryExportDef, TableDef, TypeDef, ValType, WasmModule, enum_tag_field,
 }
+use compiler.parts
 
 // ── Helpers ────────────────────────────────────────────────────────────
 // Wasm symbols are $-prefixed. Since "$" before interpolation "${" is
@@ -131,8 +132,8 @@ fn emit_wat_parts(
     }
   }
 
-  for f in funcs {
-    for fl in emit_func_def(f) {
+  for block in parts.map(funcs, emit_func_def) {
+    for fl in block {
       lines = .append(fl)
     }
   }
@@ -151,7 +152,7 @@ fn emit_wat_parts(
     }
   }
 
-  ref_func_syms := collect_ref_func_syms(funcs, elems)
+  ref_func_syms := declared(funcs, elems)
 
   if ref_func_syms.len() > 0 {
     syms_str := (collect s in ref_func_syms {
@@ -719,24 +720,6 @@ fn hex_digit(n: Int) String {
       _ => "f",
     }
   }
-}
-
-// ── ref.func declarative segment collection ────────────────────────────
-fn collect_ref_func_syms(funcs: Vector<FuncDef>, elems: Vector<ElemDef>) Vector<String> {
-  seen: Dict<String, Bool> = Dict.new()
-
-  for f in funcs {
-    seen = functions_taken(f.body, seen)
-  }
-
-  // Remove syms already in active elem segments
-  for elem in elems {
-    for s in elem.func_syms {
-      seen = .remove(s)
-    }
-  }
-
-  seen.keys().sort()
 }
 
 // ── Inline instruction emission (for globals, data offsets, etc.) ──────
