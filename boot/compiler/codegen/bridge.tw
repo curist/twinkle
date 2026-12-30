@@ -50,21 +50,21 @@ fn export(f: FuncDef) ExportDef {
 
 fn types() Vector<TypeDef> {
   [
-    .Array(t_BYTES, FieldDef.{ name: .None, mutable: true, ty: .I8 }),
+    .Array(t_BYTES, FieldDef.{ name: .None, writes: .BeforeShared, ty: .I8 }),
     string_type(t_STRING, t_BYTES),
-    .Array("Array", FieldDef.{ name: .None, mutable: true, ty: .Anyref }),
+    .Array("Array", FieldDef.{ name: .None, writes: .BeforeShared, ty: .Anyref }),
     .Struct(
       "Variant",
       [
-        .{ name: .Some("type_id"), mutable: false, ty: .I32 },
-        .{ name: .Some("variant_id"), mutable: false, ty: .I32 },
-        .{ name: .Some("payload"), mutable: false, ty: array_null() },
+        .{ name: .Some("type_id"), writes: .Never, ty: .I32 },
+        .{ name: .Some("variant_id"), writes: .Never, ty: .I32 },
+        .{ name: .Some("payload"), writes: .Never, ty: array_null() },
       ],
       .None,
       true,
     ),
-    .Struct("BoxedInt", [.{ name: .Some("v"), mutable: false, ty: .I64 }], .None, true),
-    .Struct("BoxedFloat", [.{ name: .Some("v"), mutable: false, ty: .F64 }], .None, true),
+    .Struct("BoxedInt", [.{ name: .Some("v"), writes: .Never, ty: .I64 }], .None, true),
+    .Struct("BoxedFloat", [.{ name: .Some("v"), writes: .Never, ty: .F64 }], .None, true),
   ]
 }
 
@@ -176,13 +176,7 @@ fn bulk_funcs() Vector<FuncDef> {
       locals: [],
       body: string_from(from_memory, [.LocalGet(0)]),
     },
-    .{
-      name: "bulk_bytes_new",
-      params: [.I32],
-      results: [bytes_REF],
-      locals: [],
-      body: from_memory,
-    },
+    .{ name: "bulk_bytes_new", params: [.I32], results: [bytes_REF], locals: [], body: from_memory },
     .{
       name: "bulk_string_read",
       params: [string_NULL],

@@ -45,8 +45,8 @@ pub fn module() WasmModule {
       store_bytes_fn(),
     ],
     globals: [
-      GlobalDef.{ name: "buf_heap_ptr", mutable: true, ty: .I32, init: [.I32Const(8)] },
-      GlobalDef.{ name: "buf_free_head", mutable: true, ty: .I32, init: [.I32Const(0)] },
+      GlobalDef.{ name: "buf_heap_ptr", writes: .UnderLock, ty: .I32, init: [.I32Const(8)] },
+      GlobalDef.{ name: "buf_free_head", writes: .UnderLock, ty: .I32, init: [.I32Const(0)] },
     ],
     tables: [],
     elems: [],

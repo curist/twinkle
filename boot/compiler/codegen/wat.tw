@@ -124,7 +124,7 @@ fn emit_wat_parts(
     s := sym(g.name)
     vt := emit_val_type(g.ty)
 
-    if g.mutable {
+    if g.is_variable() {
       lines = .append("  (global ${s} (mut ${vt}) ${init_str})")
     } else {
       lines = .append("  (global ${s} ${vt} ${init_str})")
@@ -252,7 +252,7 @@ fn emit_typedef_line(td: TypeDef, indent: Int) String {
       }
     },
     .Array(name, field) => {
-      inner := if field.mutable {
+      inner := if field.is_mutable() {
         vt := emit_val_type(field.ty)
         "(mut ${vt})"
       } else {
@@ -274,7 +274,7 @@ fn emit_typedef_line(td: TypeDef, indent: Int) String {
 }
 
 fn emit_field_def(f: FieldDef) String {
-  ty_str := if f.mutable {
+  ty_str := if f.is_mutable() {
     vt := emit_val_type(f.ty)
     "(mut ${vt})"
   } else {

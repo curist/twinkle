@@ -103,7 +103,7 @@ fn test_rt_types_array() Result<Void, String> {
   case td {
     .Array(name, elem) => {
       try assert.equal(name, "Array")
-      try assert.ok(elem.mutable, "Array should be mutable")
+      try assert.ok(elem.is_mutable(), "Array should be mutable")
       try assert.ok(
         case elem.ty {
           .Anyref => true,
@@ -125,7 +125,7 @@ fn test_rt_types_string() Result<Void, String> {
   case find_type(m.types, "String") {
     .Some(.Struct(_, fields, supertype, is_final)) => {
       try assert.equal(fields.map(fn(f) { f.name.unwrap_or("") }), ["bytes", "len"])
-      try assert.is_true(fields.all(fn(f) { !f.mutable }))
+      try assert.is_true(fields.all(fn(f) { !f.is_mutable() }))
       try assert.is_none(supertype)
       try assert.is_true(is_final)
     },
@@ -267,7 +267,7 @@ fn test_rt_types_vec_children() Result<Void, String> {
   case td {
     .Array(name, elem) => {
       try assert.equal(name, "VecChildren")
-      try assert.ok(elem.mutable, "VecChildren should be mutable")
+      try assert.ok(elem.is_mutable(), "VecChildren should be mutable")
 
       case elem.ty {
         .Ref(nullable, .Eq) => try assert.ok(nullable, "VecChildren elem should be nullable eqref"),

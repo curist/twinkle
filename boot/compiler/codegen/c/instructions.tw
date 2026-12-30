@@ -3,14 +3,13 @@
 use compiler.codegen.c.body.{Body, Operand, empty_body, start_label}
 use compiler.codegen.c.expr.{CExpr, call, local_name, number}
 use compiler.codegen.c.literals.{float64, int32, int64}
-use compiler.codegen.c.shared_fields.{reading, writing}
 use compiler.codegen.c.signatures.{Signature, Signatures, places}
 use compiler.codegen.c.values.{
   Types, field_name, function_type, heap_type, is_nullable, non_null, result_type, type_of_letter,
   unpacked,
 }
 use compiler.codegen.refs.{inside}
-use compiler.codegen.wasm_ir.{HeapType, ImportDef, Instr, ValType}
+use compiler.codegen.wasm_ir.{FieldDef, GlobalDef, HeapType, ImportDef, Instr, ValType}
 use lib.source.span
 use lib.source.span.{Span}
 
@@ -21,7 +20,7 @@ pub type Context = .{
   signatures: Signatures,
   // Functions, and globals and constant data by `global_symbol` and `data_symbol`.
   names: Dict<String, String>,
-  globals: Dict<String, Global>,
+  globals: Dict<String, GlobalDef>,
   data_sizes: Dict<String, Int>,
   imports: Dict<String, ImportDef>,
   func_params: Dict<String, Vector<ValType>>,
@@ -33,8 +32,6 @@ pub type Context = .{
   // The C labels of the blocks and loops around the instruction.
   labels: Dict<String, String>,
 }
-
-pub type Global = .{ ty: ValType, mutable: Bool }
 
 /// Functions, globals and constant data can have the same name, which C does not allow.
 pub fn global_symbol(name: String) String {
@@ -280,10 +277,33 @@ fn struct_new(ctx: Context, b: Body, sym: String) Body {
   b
 }
 
+/// The macro that reads a field, see `tools/native/twinkle.h`.
+pub fn reading(field: FieldDef) String {
+  case field.writes {
+    .Never => "TW_FIELD",
+    .BeforeShared => "TW_FIELD",
+    .WhileRead => "TW_SHARED_FIELD",
+    .AsCell => "TW_FIELD",
+  }
+}
+
+/// The macro that writes it.
+pub fn writing(field: FieldDef) String {
+  case field.writes {
+    .Never => "TW_SET_FIELD",
+    .BeforeShared => "TW_SET_FIELD",
+    .WhileRead => case field.ty {
+      .Ref(_, _) => "TW_PUBLISH_IN_FIELD",
+      _ => "TW_SET_SHARED_NUMBER",
+    },
+    .AsCell => "TW_SET_FIELD",
+  }
+}
+
 fn struct_get(ctx: Context, b: Body, sym: String, field: Int, signed: Bool) Body {
   o := b.peek(0)
   f := ctx.types.fields_of(sym)[field]
-  read := call(reading(sym, f), [ctx.struct_type(sym), ctx.checked(o), .Name(field_name(f, field))])
+  read := call(reading(f), [ctx.struct_type(sym), ctx.checked(o), .Name(field_name(f, field))])
   value := if signed {
     CExpr.Cast("int8_t", read)
   } else {
@@ -291,7 +311,7 @@ fn struct_get(ctx: Context, b: Body, sym: String, field: Int, signed: Bool) Body
   }
 
   // What never changes can be read later as well.
-  if f.mutable or is_nullable(o.ty) {
+  if f.is_mutable() or is_nullable(o.ty) {
     ctx.stored(b, 1, value, unpacked(f.ty))
   } else {
     b.drop_operands(1).push_pure(ctx.types, value, unpacked(f.ty))
@@ -303,10 +323,7 @@ fn struct_set(ctx: Context, b: Body, sym: String, field: Int) Body {
   object := ctx.checked(b.peek(1))
   b.statement(
     2,
-    call(
-      writing(sym, f),
-      [ctx.struct_type(sym), object, .Name(field_name(f, field)), b.peek(0).expr],
-    ),
+    call(writing(f), [ctx.struct_type(sym), object, .Name(field_name(f, field)), b.peek(0).expr]),
   )
 }
 
@@ -600,7 +617,7 @@ fn instr(ctx: Context, instr: Instr, b: Body) Body {
         .push(.{ expr: .Local(i), ty: ctx.locals[i] })
     },
     .GlobalGet(sym) => case ctx.globals[sym] {
-      .Some(g) => if g.mutable {
+      .Some(g) => if g.is_variable() {
         b.push_stored(ts, .Name(ctx.name_of(global_symbol(sym))), g.ty)
       } else {
         b.push(.{ expr: .Name(ctx.name_of(global_symbol(sym))), ty: g.ty })

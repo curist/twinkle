@@ -101,6 +101,14 @@ pub fn linked_symbol(namespace: String, sym: String) String {
   qualify(ns_prefix(namespace), sym)
 }
 
+/// The name of the linked `sym` in the module where it is defined.
+pub fn name_in_module(sym: String) String {
+  case sym.index_of("__") {
+    .Some(at) => sym.slice(at + 2, sym.len()),
+    .None => sym,
+  }
+}
+
 fn retain_final_exports(ns: String) Bool {
   // Runtime module exports are only a linker-internal resolution surface.
   // Keeping them in the final flat module creates duplicate public export
@@ -236,7 +244,7 @@ fn rewrite_instr(
 
 // ── TypeDef rewriting ──────────────────────────────────────────────────
 fn rewrite_field_def(type_renames: Dict<String, String>, fd: FieldDef) FieldDef {
-  .{ name: fd.name, mutable: fd.mutable, ty: rewrite_val_type(type_renames, fd.ty) }
+  .{ name: fd.name, writes: fd.writes, ty: rewrite_val_type(type_renames, fd.ty) }
 }
 
 fn rewrite_type_def(type_renames: Dict<String, String>, td: TypeDef) TypeDef {
@@ -410,7 +418,7 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
       out_globals = .append(
         GlobalDef.{
           name: qualify(prefix, g.name),
-          mutable: g.mutable,
+          writes: g.writes,
           ty: rewrite_val_type(type_renames, g.ty),
           init: rewrite_instrs(prefix, import_redirects, type_renames, g.init),
         },

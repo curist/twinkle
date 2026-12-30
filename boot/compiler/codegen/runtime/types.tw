@@ -11,22 +11,22 @@ pub fn module() WasmModule {
   .{
     namespace: "rt.types",
     types: [
-      .Array("Array", .{ name: .None, mutable: true, ty: .Anyref }),
+      .Array("Array", .{ name: .None, writes: .BeforeShared, ty: .Anyref }),
       string_type("String", "ArrayByte"),
-      .Array("Strings", .{ name: .None, mutable: true, ty: .Ref(true, .Named("String")) }),
-      .Array("VecChildren", .{ name: .None, mutable: true, ty: .Ref(true, .Eq) }),
-      .Array("I32Array", .{ name: .None, mutable: true, ty: .I32 }),
-      .Array("ArrayI64", .{ name: .None, mutable: true, ty: .I64 }),
-      .Array("ArrayBool", .{ name: .None, mutable: true, ty: .I32 }),
-      .Array("ArrayF64", .{ name: .None, mutable: true, ty: .F64 }),
+      .Array("Strings", .{ name: .None, writes: .WhileRead, ty: .Ref(true, .Named("String")) }),
+      .Array("VecChildren", .{ name: .None, writes: .BeforeShared, ty: .Ref(true, .Eq) }),
+      .Array("I32Array", .{ name: .None, writes: .BeforeShared, ty: .I32 }),
+      .Array("ArrayI64", .{ name: .None, writes: .BeforeShared, ty: .I64 }),
+      .Array("ArrayBool", .{ name: .None, writes: .BeforeShared, ty: .I32 }),
+      .Array("ArrayF64", .{ name: .None, writes: .BeforeShared, ty: .F64 }),
       // Packed 1-byte leaf array backing PVecByte/MutVecByte and strings — reads via
       // array.get_u (unsigned) since i8 storage sign-extends otherwise.
-      .Array("ArrayByte", .{ name: .None, mutable: true, ty: .I8 }),
+      .Array("ArrayByte", .{ name: .None, writes: .BeforeShared, ty: .I8 }),
       .Struct(
         "VecInternal",
         [
-          .{ name: .Some("children"), mutable: false, ty: .Ref(false, .Named("VecChildren")) },
-          .{ name: .Some("sizes"), mutable: false, ty: .Ref(true, .Named("I32Array")) },
+          .{ name: .Some("children"), writes: .Never, ty: .Ref(false, .Named("VecChildren")) },
+          .{ name: .Some("sizes"), writes: .Never, ty: .Ref(true, .Named("I32Array")) },
         ],
         .None,
         true,
@@ -35,12 +35,12 @@ pub fn module() WasmModule {
         "PVec",
         [
           // An owner changes the two lengths in place, see `owned_tail.tw`.
-          .{ name: .Some("len"), mutable: true, ty: .I32 },
-          .{ name: .Some("shift"), mutable: false, ty: .I32 },
-          .{ name: .Some("root"), mutable: false, ty: .Ref(true, .Named("VecInternal")) },
+          .{ name: .Some("len"), writes: .BeforeShared, ty: .I32 },
+          .{ name: .Some("shift"), writes: .Never, ty: .I32 },
+          .{ name: .Some("root"), writes: .Never, ty: .Ref(true, .Named("VecInternal")) },
           // May be longer than the tail, see `push` in `rt.arr`.
-          .{ name: .Some("tail"), mutable: true, ty: .Ref(false, .Named("Array")) },
-          .{ name: .Some("tail_len"), mutable: true, ty: .I32 },
+          .{ name: .Some("tail"), writes: .WhileRead, ty: .Ref(false, .Named("Array")) },
+          .{ name: .Some("tail_len"), writes: .BeforeShared, ty: .I32 },
         ],
         .None,
         true,
@@ -48,10 +48,10 @@ pub fn module() WasmModule {
       .Struct(
         "PVecI64",
         [
-          .{ name: .Some("len"), mutable: false, ty: .I32 },
-          .{ name: .Some("shift"), mutable: false, ty: .I32 },
-          .{ name: .Some("root"), mutable: false, ty: .Ref(true, .Named("VecInternal")) },
-          .{ name: .Some("tail"), mutable: false, ty: .Ref(false, .Named("ArrayI64")) },
+          .{ name: .Some("len"), writes: .Never, ty: .I32 },
+          .{ name: .Some("shift"), writes: .Never, ty: .I32 },
+          .{ name: .Some("root"), writes: .Never, ty: .Ref(true, .Named("VecInternal")) },
+          .{ name: .Some("tail"), writes: .Never, ty: .Ref(false, .Named("ArrayI64")) },
         ],
         .None,
         true,
@@ -59,10 +59,10 @@ pub fn module() WasmModule {
       .Struct(
         "PVecBool",
         [
-          .{ name: .Some("len"), mutable: false, ty: .I32 },
-          .{ name: .Some("shift"), mutable: false, ty: .I32 },
-          .{ name: .Some("root"), mutable: false, ty: .Ref(true, .Named("VecInternal")) },
-          .{ name: .Some("tail"), mutable: false, ty: .Ref(false, .Named("ArrayBool")) },
+          .{ name: .Some("len"), writes: .Never, ty: .I32 },
+          .{ name: .Some("shift"), writes: .Never, ty: .I32 },
+          .{ name: .Some("root"), writes: .Never, ty: .Ref(true, .Named("VecInternal")) },
+          .{ name: .Some("tail"), writes: .Never, ty: .Ref(false, .Named("ArrayBool")) },
         ],
         .None,
         true,
@@ -70,10 +70,10 @@ pub fn module() WasmModule {
       .Struct(
         "PVecF64",
         [
-          .{ name: .Some("len"), mutable: false, ty: .I32 },
-          .{ name: .Some("shift"), mutable: false, ty: .I32 },
-          .{ name: .Some("root"), mutable: false, ty: .Ref(true, .Named("VecInternal")) },
-          .{ name: .Some("tail"), mutable: false, ty: .Ref(false, .Named("ArrayF64")) },
+          .{ name: .Some("len"), writes: .Never, ty: .I32 },
+          .{ name: .Some("shift"), writes: .Never, ty: .I32 },
+          .{ name: .Some("root"), writes: .Never, ty: .Ref(true, .Named("VecInternal")) },
+          .{ name: .Some("tail"), writes: .Never, ty: .Ref(false, .Named("ArrayF64")) },
         ],
         .None,
         true,
@@ -81,10 +81,10 @@ pub fn module() WasmModule {
       .Struct(
         "PVecByte",
         [
-          .{ name: .Some("len"), mutable: false, ty: .I32 },
-          .{ name: .Some("shift"), mutable: false, ty: .I32 },
-          .{ name: .Some("root"), mutable: false, ty: .Ref(true, .Named("VecInternal")) },
-          .{ name: .Some("tail"), mutable: false, ty: .Ref(false, .Named("ArrayByte")) },
+          .{ name: .Some("len"), writes: .Never, ty: .I32 },
+          .{ name: .Some("shift"), writes: .Never, ty: .I32 },
+          .{ name: .Some("root"), writes: .Never, ty: .Ref(true, .Named("VecInternal")) },
+          .{ name: .Some("tail"), writes: .Never, ty: .Ref(false, .Named("ArrayByte")) },
         ],
         .None,
         true,
@@ -96,8 +96,8 @@ pub fn module() WasmModule {
       .Struct(
         "MutVecI64",
         [
-          .{ name: .Some("data"), mutable: true, ty: .Ref(false, .Named("ArrayI64")) },
-          .{ name: .Some("len"), mutable: true, ty: .I32 },
+          .{ name: .Some("data"), writes: .BeforeShared, ty: .Ref(false, .Named("ArrayI64")) },
+          .{ name: .Some("len"), writes: .BeforeShared, ty: .I32 },
         ],
         .None,
         true,
@@ -108,8 +108,8 @@ pub fn module() WasmModule {
       .Struct(
         "MutVecBool",
         [
-          .{ name: .Some("data"), mutable: true, ty: .Ref(false, .Named("ArrayBool")) },
-          .{ name: .Some("len"), mutable: true, ty: .I32 },
+          .{ name: .Some("data"), writes: .BeforeShared, ty: .Ref(false, .Named("ArrayBool")) },
+          .{ name: .Some("len"), writes: .BeforeShared, ty: .I32 },
         ],
         .None,
         true,
@@ -120,8 +120,8 @@ pub fn module() WasmModule {
       .Struct(
         "MutVecF64",
         [
-          .{ name: .Some("data"), mutable: true, ty: .Ref(false, .Named("ArrayF64")) },
-          .{ name: .Some("len"), mutable: true, ty: .I32 },
+          .{ name: .Some("data"), writes: .BeforeShared, ty: .Ref(false, .Named("ArrayF64")) },
+          .{ name: .Some("len"), writes: .BeforeShared, ty: .I32 },
         ],
         .None,
         true,
@@ -132,8 +132,8 @@ pub fn module() WasmModule {
       .Struct(
         "MutVecByte",
         [
-          .{ name: .Some("data"), mutable: true, ty: .Ref(false, .Named("ArrayByte")) },
-          .{ name: .Some("len"), mutable: true, ty: .I32 },
+          .{ name: .Some("data"), writes: .BeforeShared, ty: .Ref(false, .Named("ArrayByte")) },
+          .{ name: .Some("len"), writes: .BeforeShared, ty: .I32 },
         ],
         .None,
         true,
@@ -141,8 +141,8 @@ pub fn module() WasmModule {
       .Struct(
         "MutVecBoxed",
         [
-          .{ name: .Some("data"), mutable: true, ty: .Ref(false, .Named("Array")) },
-          .{ name: .Some("len"), mutable: true, ty: .I32 },
+          .{ name: .Some("data"), writes: .BeforeShared, ty: .Ref(false, .Named("Array")) },
+          .{ name: .Some("len"), writes: .BeforeShared, ty: .I32 },
         ],
         .None,
         true,
@@ -150,10 +150,10 @@ pub fn module() WasmModule {
       .Struct(
         "HamtEntry",
         [
-          .{ name: .Some("hash"), mutable: false, ty: .I64 },
-          .{ name: .Some("key"), mutable: false, ty: .Anyref },
-          .{ name: .Some("val"), mutable: true, ty: .Anyref },
-          .{ name: .Some("order_index"), mutable: false, ty: .I32 },
+          .{ name: .Some("hash"), writes: .Never, ty: .I64 },
+          .{ name: .Some("key"), writes: .Never, ty: .Anyref },
+          .{ name: .Some("val"), writes: .BeforeShared, ty: .Anyref },
+          .{ name: .Some("order_index"), writes: .Never, ty: .I32 },
         ],
         .None,
         true,
@@ -161,8 +161,8 @@ pub fn module() WasmModule {
       .Struct(
         "HamtNode",
         [
-          .{ name: .Some("bitmap"), mutable: true, ty: .I32 },
-          .{ name: .Some("entries"), mutable: true, ty: .Ref(false, .Named("Array")) },
+          .{ name: .Some("bitmap"), writes: .BeforeShared, ty: .I32 },
+          .{ name: .Some("entries"), writes: .BeforeShared, ty: .Ref(false, .Named("Array")) },
         ],
         .None,
         true,
@@ -170,9 +170,9 @@ pub fn module() WasmModule {
       .Struct(
         "HamtCollision",
         [
-          .{ name: .Some("tag"), mutable: false, ty: .I32 },
-          .{ name: .Some("hash"), mutable: false, ty: .I64 },
-          .{ name: .Some("entries"), mutable: false, ty: .Ref(false, .Named("Array")) },
+          .{ name: .Some("tag"), writes: .Never, ty: .I32 },
+          .{ name: .Some("hash"), writes: .Never, ty: .I64 },
+          .{ name: .Some("entries"), writes: .Never, ty: .Ref(false, .Named("Array")) },
         ],
         .None,
         true,
@@ -180,21 +180,21 @@ pub fn module() WasmModule {
       .Struct(
         "PDict",
         [
-          .{ name: .Some("size"), mutable: true, ty: .I32 },
-          .{ name: .Some("root"), mutable: true, ty: .Ref(true, .Named("HamtNode")) },
-          .{ name: .Some("order"), mutable: true, ty: .Ref(false, .Named("PVec")) },
-          .{ name: .Some("tombstones"), mutable: true, ty: .I32 },
+          .{ name: .Some("size"), writes: .BeforeShared, ty: .I32 },
+          .{ name: .Some("root"), writes: .WhileRead, ty: .Ref(true, .Named("HamtNode")) },
+          .{ name: .Some("order"), writes: .BeforeShared, ty: .Ref(false, .Named("PVec")) },
+          .{ name: .Some("tombstones"), writes: .BeforeShared, ty: .I32 },
         ],
         .None,
         true,
       ),
-      .Array("ClosureEnv", .{ name: .None, mutable: false, ty: .Anyref }),
+      .Array("ClosureEnv", .{ name: .None, writes: .Never, ty: .Anyref }),
       .FuncType("ClosureFunc", [.Anyref, .Anyref], [.Anyref]),
       .Struct(
         "Closure",
         [
-          .{ name: .Some("func_ref"), mutable: false, ty: .Ref(true, .Named("ClosureFunc")) },
-          .{ name: .Some("env"), mutable: false, ty: .Ref(true, .Named("ClosureEnv")) },
+          .{ name: .Some("func_ref"), writes: .Never, ty: .Ref(true, .Named("ClosureFunc")) },
+          .{ name: .Some("env"), writes: .Never, ty: .Ref(true, .Named("ClosureEnv")) },
         ],
         .None,
         false,
@@ -202,20 +202,20 @@ pub fn module() WasmModule {
       .Struct(
         "Variant",
         [
-          .{ name: .Some("type_id"), mutable: false, ty: .I32 },
-          .{ name: .Some("variant_id"), mutable: false, ty: .I32 },
-          .{ name: .Some("payload"), mutable: false, ty: .Ref(true, .Named("Array")) },
+          .{ name: .Some("type_id"), writes: .Never, ty: .I32 },
+          .{ name: .Some("variant_id"), writes: .Never, ty: .I32 },
+          .{ name: .Some("payload"), writes: .Never, ty: .Ref(true, .Named("Array")) },
         ],
         .None,
         true,
       ),
-      .Struct("BoxedInt", [.{ name: .Some("v"), mutable: false, ty: .I64 }], .None, true),
-      .Struct("BoxedFloat", [.{ name: .Some("v"), mutable: false, ty: .F64 }], .None, true),
+      .Struct("BoxedInt", [.{ name: .Some("v"), writes: .Never, ty: .I64 }], .None, true),
+      .Struct("BoxedFloat", [.{ name: .Some("v"), writes: .Never, ty: .F64 }], .None, true),
       // The scheduler is a part of the host. It keeps the state of a Task<T> or Channel<T> in an
       // object of its own, which only this struct refers to, so both are freed together. What the
       // object is, only the host knows.
-      .Struct("Task", [.{ name: .Some("state"), mutable: false, ty: .Anyref }], .None, true),
-      .Struct("Channel", [.{ name: .Some("state"), mutable: false, ty: .Anyref }], .None, true),
+      .Struct("Task", [.{ name: .Some("state"), writes: .Never, ty: .Anyref }], .None, true),
+      .Struct("Channel", [.{ name: .Some("state"), writes: .Never, ty: .Anyref }], .None, true),
     ],
     imports: [],
     funcs: [],

@@ -313,7 +313,7 @@ fn test_structs_of_variants() Result<Void, String> {
 }
 
 fn test_group_holds_the_structs_of_one_enum() Result<Void, String> {
-  tag := FieldDef.{ name: .None, mutable: false, ty: .I32 }
+  tag := FieldDef.{ name: .None, writes: .Never, ty: .I32 }
   types: Vector<TypeDef> = [
     .Struct("A.x", [tag], .Some("A"), true),
     .EnumBase("A", ["A.x", "A.y"]),

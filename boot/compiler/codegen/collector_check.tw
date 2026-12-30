@@ -43,7 +43,7 @@ pub fn check_collector(linked: LinkedModule) Result<Void, String> {
     program.funcs[f.name] = f
   }
   for g in linked.globals {
-    if g.mutable {
+    if g.is_variable() {
       program.mutable_globals[g.name] = true
     }
   }

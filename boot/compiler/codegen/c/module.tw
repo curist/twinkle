@@ -32,7 +32,7 @@ use compiler.codegen.c.collector.{
 use compiler.codegen.c.declarations.{declare, head, host_name, type_lines}
 use compiler.codegen.c.files.{Placed, cut}
 use compiler.codegen.c.host.{has_c_version}
-use compiler.codegen.c.instructions.{Context, Global, data_symbol, global_symbol, unsupported_instr}
+use compiler.codegen.c.instructions.{Context, data_symbol, global_symbol, unsupported_instr}
 use compiler.codegen.c.literals.{string_lines}
 use compiler.codegen.c.names.{c_name}
 use compiler.codegen.c.signatures.{signatures}
@@ -193,8 +193,8 @@ fn module_context(ts: Types, linked: LinkedModule, prefix: String) Context {
   }
   for g in linked.globals {
     ctx.names[global_symbol(g.name)] = "${prefix}global_${c_name(g.name)}"
-    ctx.globals[g.name] = Global.{ ty: g.ty, mutable: g.mutable }
-    case place_in_state(g.name) {
+    ctx.globals[g.name] = g
+    case place_in_state(g) {
       .Some(place) => ctx.names[global_symbol(g.name)] = place,
       .None => {},
     }
@@ -540,7 +540,7 @@ fn eq_record_lines(ctx: Context, linked: LinkedModule) Vector<String> {
 
 // The globals that are variables in C.
 fn variables(linked: LinkedModule) Vector<GlobalDef> {
-  linked.globals.filter(fn(g) { place_in_state(g.name).is_none() })
+  linked.globals.filter(fn(g) { place_in_state(g).is_none() })
 }
 
 fn data_lines(ctx: Context, linked: LinkedModule) Vector<String> {

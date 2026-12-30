@@ -494,7 +494,7 @@ fn register_layout_type_def(reg: WasmTypeRegistry, layout: WasmLayout) WasmTypeR
       .Some(_) => reg,
       .None => {
         fields := collect f in rec.fields {
-          FieldDef.{ name: .Some(f.name), mutable: true, ty: f.val_type }
+          FieldDef.{ name: .Some(f.name), writes: .BeforeShared, ty: f.val_type }
         }
         td: TypeDef = .Struct(rec.sym, fields, .None, false)
         append_type_def(reg, rec.sym, td)
@@ -534,13 +534,13 @@ fn register_layout_type_def(reg: WasmTypeRegistry, layout: WasmLayout) WasmTypeR
           fields: Vector<FieldDef> = [
             .{
               name: .Some("universal_func"),
-              mutable: false,
+              writes: .Never,
               ty: .Ref(true, .Named(c.universal_func_type_sym)),
             },
-            .{ name: .Some("env"), mutable: false, ty: .Ref(true, .Named(c.env_sym)) },
+            .{ name: .Some("env"), writes: .Never, ty: .Ref(true, .Named(c.env_sym)) },
             .{
               name: .Some("typed_func"),
-              mutable: false,
+              writes: .Never,
               ty: .Ref(true, .Named(c.typed_func_type_sym)),
             },
           ]
@@ -567,7 +567,7 @@ fn register_layout_type_def(reg: WasmTypeRegistry, layout: WasmLayout) WasmTypeR
         .None => {
           td: TypeDef = .Struct(
             sym,
-            [.{ name: .Some("value"), mutable: true, ty: val_type_of(inner) }],
+            [.{ name: .Some("value"), writes: .AsCell, ty: val_type_of(inner) }],
             .None,
             false,
           )
@@ -583,7 +583,7 @@ fn struct_fields_of_payload(payload: Vector<ValType>) Vector<FieldDef> {
   fields := [enum_tag_field()]
 
   for ty, i in payload {
-    fields = .append(.{ name: .Some("payload_${i}"), mutable: false, ty })
+    fields = .append(.{ name: .Some("payload_${i}"), writes: .Never, ty })
   }
 
   fields

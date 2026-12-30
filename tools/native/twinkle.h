@@ -144,7 +144,7 @@ TW_INLINE tw_ref tw_checked(tw_ref r, uint32_t first, uint32_t last) {
 #define TW_FIELD(T, r, field) (TW_OBJECT(T, r)->field)
 #define TW_SET_FIELD(T, r, field, v) ((void)(TW_OBJECT(T, r)->field = (v)))
 
-// Fields that can change while other threads read the object (boot/compiler/codegen/c/shared_fields.tw). Each value that
+// Fields that can change while other threads read the object (`WhileRead` in boot/compiler/codegen/wasm_ir.tw). Each value that
 // such a field ever has is right for a reader. Who gives it a new object stores that with release, so that nobody sees the
 // address before the content. A reader only follows the address, and every processor keeps that order, so an
 // ordinary load does, which clang can take out of loops. The thread sanitizer wants to be told.

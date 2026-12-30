@@ -47,7 +47,7 @@ pub fn module() WasmModule {
       .{
         name: "one_byte_strings",
         ty: .Ref(false, .Named(t_STRINGS)),
-        mutable: false,
+        writes: .Never,
         init: [.I32Const(ascii_COUNT), .ArrayNewDefault(t_STRINGS)],
       },
     ],

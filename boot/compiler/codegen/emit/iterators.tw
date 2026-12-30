@@ -41,9 +41,9 @@ pub fn struct_type(layout: WasmIteratorLayout) TypeDef {
   .Struct(
     layout.sym,
     [
-      .{ name: .Some("seed"), mutable: false, ty: .Anyref },
-      .{ name: .Some("step"), mutable: false, ty: .Ref(true, .Named(t_closure)) },
-      .{ name: .Some("advance"), mutable: false, ty: .Ref(true, .Named(layout.advance_sym)) },
+      .{ name: .Some("seed"), writes: .Never, ty: .Anyref },
+      .{ name: .Some("step"), writes: .Never, ty: .Ref(true, .Named(t_closure)) },
+      .{ name: .Some("advance"), writes: .Never, ty: .Ref(true, .Named(layout.advance_sym)) },
     ],
     .None,
     true,

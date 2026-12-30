@@ -155,8 +155,8 @@ fn check_body(body: Vector<Instr>) Result<Void, String> {
       func("user__$main::b", body),
     ],
     globals: [
-      .{ name: "variable", mutable: true, ty: .I64, init: [.I64Const(0)] },
-      .{ name: "constant", mutable: false, ty: .I64, init: [.I64Const(0)] },
+      .{ name: "variable", writes: .ByTopLevel, ty: .I64, init: [.I64Const(0)] },
+      .{ name: "constant", writes: .Never, ty: .I64, init: [.I64Const(0)] },
     ],
     tables: [],
     elems: [],

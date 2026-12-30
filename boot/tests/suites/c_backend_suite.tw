@@ -6,16 +6,16 @@ use @std.testing as runner
 use compiler.codegen.c.body.{empty_body}
 use compiler.codegen.c.expr.{CExpr, call, number}
 use compiler.codegen.c.host.{has_c_version}
+use compiler.codegen.c.instructions.{reading, writing}
 use compiler.codegen.c.literals.{float64, int32, int64, string_lines}
 use compiler.codegen.c.module.{CFile, default_options, emit_c}
 use compiler.codegen.c.names.{c_name}
-use compiler.codegen.c.shared_fields
 use compiler.codegen.c.type_ids.{type_ids}
 use compiler.codegen.c.values.{types_of}
 use compiler.codegen.c.versions.{is_in_c, place_in_state, versions_in_c}
 use compiler.codegen.codegen
 use compiler.codegen.linker.{LinkedModule, link, linked_symbol}
-use compiler.codegen.wasm_ir.{FieldDef, FuncDef, ImportDef, Instr, TypeDef, ValType}
+use compiler.codegen.wasm_ir.{FieldDef, FieldWrites, FuncDef, ImportDef, Instr, TypeDef, ValType}
 use compiler.native_collector.{collector_in_c}
 use lib.source.span
 use tests.helpers.programs
@@ -25,7 +25,7 @@ fn program(types: Vector<TypeDef>, imports: Vector<ImportDef>, funcs: Vector<Fun
     types,
     imports,
     funcs,
-    globals: [.{ name: "g", mutable: true, ty: .I64, init: [.I64Const(0)] }],
+    globals: [.{ name: "g", writes: .ByTopLevel, ty: .I64, init: [.I64Const(0)] }],
     tables: [],
     elems: [],
     exports: [],
@@ -242,8 +242,8 @@ fn test_jumps() Result<Void, String> {
   )
 }
 
-fn point(name: String, mutable: Bool) TypeDef {
-  .Struct(name, [.{ name: .Some("x"), mutable, ty: .I64 }], .None, true)
+fn point(name: String, writes: FieldWrites) TypeDef {
+  .Struct(name, [.{ name: .Some("x"), writes, ty: .I64 }], .None, true)
 }
 
 fn ref(name: String, nullable: Bool) ValType {
@@ -251,7 +251,7 @@ fn ref(name: String, nullable: Bool) ValType {
 }
 
 fn test_checks_follow_the_types() Result<Void, String> {
-  types := [point("Fixed", false), point("Changing", true)]
+  types := [point("Fixed", .Never), point("Changing", .BeforeShared)]
   c := try c_of(
     program(
       types,
@@ -362,21 +362,21 @@ fn test_several_results() Result<Void, String> {
 
 // Wasm takes types of the same structure for one, but for the bases of enums.
 fn test_type_ids() Result<Void, String> {
-  tag := FieldDef.{ name: .Some("tag"), mutable: false, ty: .I32 }
+  tag := FieldDef.{ name: .Some("tag"), writes: .Never, ty: .I32 }
   ids := type_ids([
-    point("A", false),
-    point("B", false),
-    point("C", true),
+    point("A", .Never),
+    point("B", .Never),
+    point("C", .BeforeShared),
     .EnumBase("E", ["E1", "E2"]),
     .Struct("E1", [tag], .Some("E"), true),
-    .Struct("E2", [tag, .{ name: .None, mutable: false, ty: .I64 }], .Some("E"), true),
+    .Struct("E2", [tag, .{ name: .None, writes: .Never, ty: .I64 }], .Some("E"), true),
     .EnumBase("F", ["F1"]),
     .Struct("F1", [tag], .Some("F"), true),
     // They refer to each other, and so do the next two.
-    .Struct("P", [.{ name: .None, mutable: true, ty: ref("Q", true) }], .None, true),
-    .Struct("Q", [.{ name: .None, mutable: true, ty: ref("P", true) }, tag], .None, true),
-    .Struct("P2", [.{ name: .None, mutable: true, ty: ref("Q2", true) }], .None, true),
-    .Struct("Q2", [.{ name: .None, mutable: true, ty: ref("P2", true) }, tag], .None, true),
+    .Struct("P", [.{ name: .None, writes: .BeforeShared, ty: ref("Q", true) }], .None, true),
+    .Struct("Q", [.{ name: .None, writes: .BeforeShared, ty: ref("P", true) }, tag], .None, true),
+    .Struct("P2", [.{ name: .None, writes: .BeforeShared, ty: ref("Q2", true) }], .None, true),
+    .Struct("Q2", [.{ name: .None, writes: .BeforeShared, ty: ref("P2", true) }, tag], .None, true),
   ])
   try assert.equal(ids.first_id("A"), ids.first_id("B"))
   try assert.is_false(ids.first_id("A") == ids.first_id("C"))
@@ -617,7 +617,7 @@ fn test_second_results_are_not_variables() Result<Void, String> {
   c := try c_of(linked)
   found := 0
   for g in linked.globals {
-    case place_in_state(g.name) {
+    case place_in_state(g) {
       .Some(place) => {
         found = found + 1
         try assert.is_true(c.contains(place))
@@ -626,11 +626,10 @@ fn test_second_results_are_not_variables() Result<Void, String> {
       .None => {},
     }
   }
-  try assert.equal(found, 3)
-  assert.is_true(place_in_state("rt_dict__other") == .None)
+  assert.equal(found, 3)
 }
 
-// What `shared_fields.tw` names has to be there, or C would read and write it as if nobody shared it.
+// The runtime changes these fields under readers. A test of its own, since nothing fails at once if one of them says something else.
 fn test_fields_that_change_while_shared() Result<Void, String> {
   linked := programs.link(
     try programs.compile_source(
@@ -642,9 +641,9 @@ fn test_fields_that_change_while_shared() Result<Void, String> {
     case t {
       .Struct(sym, fields, _, _) => {
         for f in fields {
-          if shared_fields.reading(sym, f) != "TW_FIELD" {
-            try assert.is_true(f.mutable)
-            found = .append("${sym}.${f.name.unwrap_or("")} ${shared_fields.writing(sym, f)}")
+          if reading(f) != "TW_FIELD" {
+            try assert.is_true(f.is_mutable())
+            found = .append("${sym}.${f.name.unwrap_or("")} ${writing(f)}")
           }
         }
       },
@@ -691,7 +690,7 @@ fn test_strings_use_the_versions_in_c() Result<Void, String> {
 // What the collector reads: for each type its size and its references, and the globals with one.
 fn test_the_collector_knows_all_references() Result<Void, String> {
   field := fn(name: String, ty: ValType) FieldDef {
-    .{ name: .Some(name), mutable: true, ty }
+    .{ name: .Some(name), writes: .BeforeShared, ty }
   }
   linked := program(
     [
@@ -708,7 +707,9 @@ fn test_the_collector_knows_all_references() Result<Void, String> {
     [],
     [],
   )
-  linked.globals = .append(.{ name: "held", mutable: true, ty: .Anyref, init: [.RefNull(.None_)] })
+  linked.globals = .append(
+    .{ name: "held", writes: .ByTopLevel, ty: .Anyref, init: [.RefNull(.None_)] },
+  )
   c := try c_of(linked)
   for expected in [
     "RECORD(ID_Pair, Pair, TW_REFERENCE(Pair, f_a) TW_REFERENCE(Pair, f_b))",

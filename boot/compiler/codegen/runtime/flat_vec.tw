@@ -39,7 +39,7 @@ use compiler.codegen.runtime.owned_vec.{
 }
 use compiler.codegen.runtime.retype.{retyped}
 use compiler.codegen.runtime.string_layout.{t_BYTES}
-use compiler.codegen.wasm_ir.{FieldDef, FuncDef, Instr, TypeDef, ValType, WasmModule}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, TypeDef, ValType, WasmModule}
 
 leaf_LEN := 32
 
@@ -88,7 +88,16 @@ fn open_header(t: TypeDef) TypeDef {
     .Struct(name, fields, sup, is_final) => if flat_families().any(fn(f) { f.vec
       == "rt_types__${name}" }) {
       open := collect field in fields {
-        FieldDef.{ name: field.name, mutable: field.name != .Some("shift"), ty: field.ty }
+        field.writes = case field.name {
+          .Some("shift") => .Never,
+          .Some("len") => .BeforeShared,
+          // The second form, a tail without room, and the end of ownership.
+          .Some("root") => .WhileRead,
+          .Some("tail") => .WhileRead,
+          .Some("own") => .WhileRead,
+          _ => error("flat_vec: when is this field of ${name} written?"),
+        }
+        field
       }
       .Struct(name, open, sup, is_final)
     } else {

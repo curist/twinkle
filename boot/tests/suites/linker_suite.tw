@@ -241,7 +241,7 @@ fn test_link_single_module_qualifies_types() Result<Void, String> {
     types: [
       TypeDef.Struct(
         "Point",
-        [FieldDef.{ name: .Some("x"), mutable: false, ty: .I64 }],
+        [FieldDef.{ name: .Some("x"), writes: .Never, ty: .I64 }],
         .None,
         true,
       ),
@@ -275,7 +275,9 @@ fn test_link_single_module_qualifies_globals() Result<Void, String> {
     types: m.types,
     imports: m.imports,
     funcs: m.funcs,
-    globals: [GlobalDef.{ name: "counter", mutable: true, ty: .I64, init: [Instr.I64Const(0)] }],
+    globals: [
+      GlobalDef.{ name: "counter", writes: .ByTopLevel, ty: .I64, init: [Instr.I64Const(0)] },
+    ],
     tables: m.tables,
     elems: m.elems,
     exports: m.exports,
@@ -358,7 +360,9 @@ fn test_link_rewrites_global_get_set() Result<Void, String> {
         ],
       },
     ],
-    globals: [GlobalDef.{ name: "counter", mutable: true, ty: .I64, init: [Instr.I64Const(0)] }],
+    globals: [
+      GlobalDef.{ name: "counter", writes: .ByTopLevel, ty: .I64, init: [Instr.I64Const(0)] },
+    ],
     tables: [],
     elems: [],
     exports: [],
@@ -395,7 +399,7 @@ fn test_link_rewrites_struct_new_and_get() Result<Void, String> {
   m := WasmModule.{
     namespace: "mod",
     types: [
-      TypeDef.Struct("Pt", [FieldDef.{ name: .Some("x"), mutable: false, ty: .I64 }], .None, true),
+      TypeDef.Struct("Pt", [FieldDef.{ name: .Some("x"), writes: .Never, ty: .I64 }], .None, true),
     ],
     imports: [],
     funcs: [
@@ -946,7 +950,7 @@ fn test_link_rewrites_ref_func() Result<Void, String> {
 fn test_link_rewrites_array_new_data() Result<Void, String> {
   m := WasmModule.{
     namespace: "ns",
-    types: [TypeDef.Array("Bytes", FieldDef.{ name: .None, mutable: false, ty: .I8 })],
+    types: [TypeDef.Array("Bytes", FieldDef.{ name: .None, writes: .Never, ty: .I8 })],
     imports: [],
     funcs: [
       FuncDef.{
@@ -1005,7 +1009,7 @@ fn test_link_reachable() Result<Void, String> {
   lib.exports = ["last", "unused", "in_table", "in_global", "called"].map(export)
   lib.tables = [.{ name: "t", elem_type: .Funcref, min: 1, max: .Some(1) }]
   lib.elems = [.{ table: "t", offset: [.I32Const(0)], func_syms: ["in_table"] }]
-  lib.globals = [.{ name: "g", mutable: false, ty: .Funcref, init: [.RefFunc("in_global")] }]
+  lib.globals = [.{ name: "g", writes: .Never, ty: .Funcref, init: [.RefFunc("in_global")] }]
   main := empty_module("user")
   main.imports = [.{ module: "rt.lib", name: "called", as_sym: "f", params: [], results: [] }]
   main.funcs = [func("start", [.If(.None, [], [.Call("f")])]), func("private", [])]
@@ -1032,7 +1036,7 @@ fn test_link_reports_duplicates() Result<Void, String> {
   try assert.equal(names_used_twice(m), ["user__T"])
 
   m = empty_module("user")
-  g := GlobalDef.{ name: "g", mutable: true, ty: .I64, init: [Instr.I64Const(0)] }
+  g := GlobalDef.{ name: "g", writes: .ByTopLevel, ty: .I64, init: [Instr.I64Const(0)] }
   m.globals = [g, g]
   try assert.equal(names_used_twice(m), ["user__g"])
 

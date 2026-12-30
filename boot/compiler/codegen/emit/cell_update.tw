@@ -89,8 +89,8 @@ pub fn types() Vector<TypeDef> {
     .Struct(
       in_update,
       [
-        .{ name: .Some("cell"), mutable: false, ty: object },
-        .{ name: .Some("outer"), mutable: false, ty: in_update_REF },
+        .{ name: .Some("cell"), writes: .Never, ty: object },
+        .{ name: .Some("outer"), writes: .Never, ty: in_update_REF },
       ],
       .None,
       true,
@@ -102,7 +102,7 @@ pub fn globals() Vector<GlobalDef> {
   [
     .{
       name: cells_in_update,
-      mutable: true,
+      writes: .ByItsTask,
       ty: in_update_REF,
       init: [.RefNull(.Named(in_update))],
     },

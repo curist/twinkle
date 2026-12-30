@@ -73,7 +73,7 @@ fn test_functions_with_one_user_are_beside_it() Result<Void, String> {
 fn records(names: Vector<String>) Vector<TypeDef> {
   collect name in names {
     fields := collect _ in 0..name.len() {
-      FieldDef.{ name: .None, mutable: true, ty: .Ref(true, .Named(name)) }
+      FieldDef.{ name: .None, writes: .BeforeShared, ty: .Ref(true, .Named(name)) }
     }
     .Struct(name, fields, .None, true)
   }
@@ -109,7 +109,7 @@ fn test_a_new_type_moves_few_others() Result<Void, String> {
 fn family(n: Int) Vector<TypeDef> {
   variants := numbered("E", n)
   [TypeDef.EnumBase("E", variants)].concat(collect name in variants {
-    .Struct(name, [.{ name: .None, mutable: false, ty: .I32 }], .Some("E"), true)
+    .Struct(name, [.{ name: .None, writes: .Never, ty: .I32 }], .Some("E"), true)
   })
 }
 

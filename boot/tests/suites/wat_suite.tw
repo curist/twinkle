@@ -181,8 +181,8 @@ fn test_struct_type_def() Result<Void, String> {
     TypeDef.Struct(
       "Point",
       [
-        FieldDef.{ name: .Some("x"), mutable: true, ty: .I64 },
-        FieldDef.{ name: .Some("y"), mutable: true, ty: .I64 },
+        FieldDef.{ name: .Some("x"), writes: .BeforeShared, ty: .I64 },
+        FieldDef.{ name: .Some("y"), writes: .BeforeShared, ty: .I64 },
       ],
       .None,
       true,
@@ -199,7 +199,7 @@ fn test_struct_type_with_supertype() Result<Void, String> {
   m := mod_with_types([
     TypeDef.Struct(
       "Child",
-      [FieldDef.{ name: .None, mutable: false, ty: .Anyref }],
+      [FieldDef.{ name: .None, writes: .Never, ty: .Anyref }],
       .Some("Parent"),
       false,
     ),
@@ -211,7 +211,7 @@ fn test_struct_type_with_supertype() Result<Void, String> {
 
 fn test_non_final_struct_without_supertype() Result<Void, String> {
   m := mod_with_types([
-    TypeDef.Struct("Base", [FieldDef.{ name: .None, mutable: false, ty: .I32 }], .None, false),
+    TypeDef.Struct("Base", [FieldDef.{ name: .None, writes: .Never, ty: .I32 }], .None, false),
   ])
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(type $Base (sub (struct"), "non-final should have sub wrapper")
@@ -219,7 +219,9 @@ fn test_non_final_struct_without_supertype() Result<Void, String> {
 }
 
 fn test_array_type_def() Result<Void, String> {
-  m := mod_with_types([TypeDef.Array("MyArr", FieldDef.{ name: .None, mutable: true, ty: .Anyref })])
+  m := mod_with_types([
+    TypeDef.Array("MyArr", FieldDef.{ name: .None, writes: .BeforeShared, ty: .Anyref }),
+  ])
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(type $MyArr (array (mut anyref)))"), "should have array type")
   .Ok
@@ -290,8 +292,8 @@ fn test_function_with_extra_locals() Result<Void, String> {
 
 fn test_global_emission() Result<Void, String> {
   m := mod_with_globals([
-    GlobalDef.{ name: "g1", mutable: true, ty: .I64, init: [Instr.I64Const(42)] },
-    GlobalDef.{ name: "g2", mutable: false, ty: .I32, init: [Instr.I32Const(0)] },
+    GlobalDef.{ name: "g1", writes: .ByTopLevel, ty: .I64, init: [Instr.I64Const(42)] },
+    GlobalDef.{ name: "g2", writes: .Never, ty: .I32, init: [Instr.I32Const(0)] },
   ])
   wat := emit_wat_unlinked_for_test(m)
   try assert.ok(contains(wat, "(global $g1 (mut i64) i64.const 42)"), "mutable global")
@@ -384,8 +386,8 @@ fn test_ref_types_in_val_type() Result<Void, String> {
     TypeDef.Struct(
       "S",
       [
-        FieldDef.{ name: .None, mutable: false, ty: ValType.Ref(true, HeapType.Named("Foo")) },
-        FieldDef.{ name: .None, mutable: false, ty: ValType.Ref(false, HeapType.Eq) },
+        FieldDef.{ name: .None, writes: .Never, ty: ValType.Ref(true, HeapType.Named("Foo")) },
+        FieldDef.{ name: .None, writes: .Never, ty: ValType.Ref(false, HeapType.Eq) },
       ],
       .None,
       true,

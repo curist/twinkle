@@ -116,15 +116,15 @@ fn add_fields(t: TypeDef) TypeDef {
     .Struct("PDict", fields, sup, is_final) => {
       fields[pd_ORDER].ty = .Ref(true, .Named("PVec"))
       added: Vector<FieldDef> = [
-        .{ name: .Some("own"), mutable: true, ty: .I32 },
-        .{ name: .Some("updates"), mutable: true, ty: .I32 },
-        .{ name: .Some("slots"), mutable: true, ty: .Ref(true, .Named("ArrayI64")) },
-        .{ name: .Some("entries"), mutable: true, ty: .Ref(true, .Named("Array")) },
+        .{ name: .Some("own"), writes: .WhileRead, ty: .I32 },
+        .{ name: .Some("updates"), writes: .WhileRead, ty: .I32 },
+        .{ name: .Some("slots"), writes: .BeforeShared, ty: .Ref(true, .Named("ArrayI64")) },
+        .{ name: .Some("entries"), writes: .BeforeShared, ty: .Ref(true, .Named("Array")) },
       ]
       .Struct("PDict", fields.concat(added), sup, is_final)
     },
     .Struct("HamtNode", fields, sup, is_final) => {
-      own := FieldDef.{ name: .Some("own"), mutable: true, ty: .I32 }
+      own := FieldDef.{ name: .Some("own"), writes: .BeforeShared, ty: .I32 }
       .Struct("HamtNode", fields.append(own), sup, is_final)
     },
     _ => t,
@@ -149,13 +149,13 @@ fn add_operations(m: WasmModule, always_copy: Bool) WasmModule {
     [
       GlobalDef.{
         name: "no_slots",
-        mutable: false,
+        writes: .Never,
         ty: .Ref(false, .Named(t_SLOTS)),
         init: [.I64Const(0), .ArrayNewFixed(t_SLOTS, 1)],
       },
       GlobalDef.{
         name: "no_entries",
-        mutable: false,
+        writes: .Never,
         ty: .Ref(false, .Named(t_ENTRIES)),
         init: [.ArrayNewFixed(t_ENTRIES, 0)],
       },

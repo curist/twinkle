@@ -95,7 +95,7 @@ it became slower, and no reader has to look at the length of a tail. Nothing is 
 A field of its own for the tree was tried. It made each vector 8 bytes larger, and the compiler, which has millions of short ones, needed 6% more memory and 2.7% more instructions. In `root` it needs no more of
 either, since few values ever get a second form.
 
-The fields that may change while others read are listed in `shared_fields.tw`, and C has macros for them. `tools/native/forms_check.py` runs the code that the compiler writes in real threads under the thread sanitizer.
+Every definition of a field or global says when it is written (`FieldWrites` and `GlobalWrites` in `wasm_ir.tw`), and the C backend chooses the macro for it from that. `tools/native/forms_check.py` runs the code that the compiler writes in real threads under the thread sanitizer.
 
 A model of this in C, made before, with four readers and two threads that convert: as today, thousands of wrong reads in some ten million. Set once, none, and
 the thread sanitizer reports nothing.

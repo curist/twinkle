@@ -463,7 +463,7 @@ fn encode_storage_type_into(buf: WasmBuf, vt: ValType, ctx: WasmCtx) WasmBuf {
 fn encode_field_type_into(buf: WasmBuf, f: FieldDef, ctx: WasmCtx) WasmBuf {
   buf
     .encode_storage_type_into(f.ty, ctx)
-    .emit_u8(if f.mutable {
+    .emit_u8(if f.is_mutable() {
       0x01
     } else {
       0x00
@@ -647,7 +647,7 @@ fn encode_global_section_payload(globals: Vector<GlobalDef>, ctx: WasmCtx) WasmB
   for g in globals {
     payload = .encode_val_type_into(g.ty, ctx)
     payload = .emit_u8(
-      if g.mutable {
+      if g.is_variable() {
         0x01
       } else {
         0x00
