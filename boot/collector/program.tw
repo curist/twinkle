@@ -10,8 +10,8 @@ use .mark
 use .raw.{Address}
 use .sweep as sweeping
 
-pub fn create(h: Address, addresses: Int, most_memory: Int, types: Address, least_allowance: Int) {
-  heap.create(h, addresses, most_memory, types, least_allowance)
+pub fn create(addresses: Int, most_memory: Int, types: Address, least_allowance: Int) Address {
+  heap.create(addresses, most_memory, types, least_allowance)
 }
 
 pub fn allocate(h: Address, size: Int) Address {

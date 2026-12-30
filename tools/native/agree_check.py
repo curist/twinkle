@@ -54,6 +54,12 @@ def main():
             for mode, environment in {'': {}, ' with collections': often(1)}.items():
                 got = outcome(natively([program]), environment)
                 report(f'new types of the runtime{mode}', '' if got == want else f'{got}, wanted {want}')
+
+        # ── The collector ──
+        # The compiler has it as Twinkle, and the runtime calls it.
+        _, _, said = with_runtime('collector', 'twinkle.h', r'(tw_collector_create\(int64_t addresses, )', r'\1int64_t more, ')
+        report('a function of the collector with other parameters',
+               '' if "conflicting types for 'tw_collector_create'" in said else f'clang says {said[:2000]!r}')
     print(f'{failed} failed')
     return 1 if failed else 0
 
