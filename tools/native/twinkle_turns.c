@@ -1,5 +1,6 @@
 // See twinkle_turns.h.
 #include "twinkle_turns.h"
+#include "twinkle_processors.h"
 #include "twinkle_scheduler.h"
 #include "twinkle_wait.h"
 
@@ -100,7 +101,7 @@ uint32_t tw_most_threads(void) {
 #ifdef TW_THREADS
   return TW_THREADS;
 #else
-  return 1;
+  return tw_usable_processors("");
 #endif
 }
 
