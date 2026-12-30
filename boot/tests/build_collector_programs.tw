@@ -1,8 +1,8 @@
 //! Writes the C of the tests in `boot/tests/collector` to a folder, for
 //! `tools/native/collector_check.py`: into `run` in it, or with `mistakes` into one for each
-//! mistake in `helpers/collector_mistakes.tw`. Prints what each of these is as soon as it is there, separated by tabs:
-//! `run`, its folder, the arguments, and the name of the mistake. For those that the compiler has to notice there
-//! is no folder, and it prints `compiled` and what is wrong, if anything.
+//! mistake in `helpers/collector_mistakes.tw` that a test has to notice. Prints what each of these is as soon as it is there,
+//! separated by tabs: its folder, the arguments, a part of the message that it has to end with, and the name of the mistake.
+//! Those that the compiler has to notice are for `suites/collector_suite.tw`.
 //!
 //! Only a program with this code can compile them, see `helpers/collector_programs.tw`.
 //!
@@ -33,22 +33,16 @@ fn write(name: String, edits: Vector<Edit>) Result<Void, String> {
 }
 
 fn write_mistakes() Result<Void, String> {
-  for m, i in collector_mistakes.wrong_results.concat(collector_mistakes.forbidden) {
+  for m, i in collector_mistakes.wrong_results {
     case m.noticed {
-      .ByTest(args) => {
+      .ByTest(args, message) => {
         name := "mistake_${i}"
         try write(name, m.edits).map_err(fn(message) {
           "${m.name}: ${message}"
         })
-        println("run\t${name}\t${args.join(" ")}\t${m.name}")
+        println("${name}\t${args.join(" ")}\t${message}\t${m.name}")
       },
-      .ByCompiler(parts) => {
-        problem := case m.check_rejected(parts) {
-          .Ok(_) => "",
-          .Err(message) => message.replace("\n", " "),
-        }
-        println("compiled\t${problem}\t\t${m.name}")
-      },
+      .ByCompiler(_) => return .Err("${m.name} is not for a test"),
     }
   }
   .Ok
