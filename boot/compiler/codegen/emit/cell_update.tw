@@ -216,7 +216,7 @@ fn update_of(c: Content, switches: Switches) FuncDef {
     .LocalGet(new),
     .Return,
   ]
-  stored := case switches {
+  stored: Vector<Instr> = case switches {
     .AtWaits => read
       .concat(c.is_same(old))
       .append(
