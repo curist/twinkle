@@ -57,7 +57,8 @@ MISTAKES = [
     ('what shows errors is compiled like the program', BUILD, 'b.unit(.Renderer, f)', 'b.unit(.Plain, f)'),
     ('what shows errors gets the options of the program', BUILD, 'b.tools.always.concat(options_for_RENDERER)', 'b.tools.options.concat(options_for_RENDERER)'),
     ('the C of what shows errors is made each time', BUILD, '    _ := b.kept.put(key, file, b.folder)\n', ''),
-    ('the C of what shows errors is that of an older compiler', BUILD, 'store.key(["renderer", traces.compiler])', 'store.key(["renderer"])'),
+    ('the C that a compiler has in itself is that of an older one', BUILD, 'store.key([own.name, own.compiler])', 'store.key([own.name])'),
+    ('the collector and what shows errors are taken for the same', BUILD, 'store.key([own.name, own.compiler])', 'store.key([own.compiler])'),
     ('a part of the C of what shows errors is enough', BUILD, '    if at < start or at > text.len() {\n', '    if false {\n'),
     ('debuggers get no lines', BUILD, 'table_name(path.stem(u.name)), b.debugger)', 'table_name(path.stem(u.name)), false)'),
     # The program

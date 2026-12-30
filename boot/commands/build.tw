@@ -18,6 +18,7 @@ use commands.common.{
 }
 use compiler.artifacts.{CompileError, PipelineArtifacts}
 use compiler.codegen.c.module.{CFile}
+use compiler.native_collector.{collector_in_c}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
 use lib.module.core_lib
@@ -613,7 +614,12 @@ fn build_native(artifacts: PipelineArtifacts, out: String, parsed: ParseResult) 
   case c_of(artifacts) {
     .Some((files, outside)) => {
       own := files.map(fn(f) { Written.{ name: f.name, text: f.text } })
-      source := native.Source.{ program: .Files(own), traced: !artifacts.strip_debug, outside }
+      source := native.Source.{
+        program: .Files(own),
+        collector: .Some(native.collector()),
+        traced: !artifacts.strip_debug,
+        outside,
+      }
       source.build_program(out, parsed)
     },
     .None => false,
@@ -622,7 +628,12 @@ fn build_native(artifacts: PipelineArtifacts, out: String, parsed: ParseResult) 
 
 fn write_c(artifacts: PipelineArtifacts, folder: String) Bool {
   case c_of(artifacts) {
-    .Some((files, outside)) => case write_c_files(files, outside, folder, !artifacts.strip_debug) {
+    .Some((files, outside)) => case write_c_files(
+      files.append(collector_in_c()),
+      outside,
+      folder,
+      !artifacts.strip_debug,
+    ) {
       .Ok(_) => {
         println("C output: ${folder}")
         true

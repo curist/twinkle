@@ -11,7 +11,7 @@ use @std.proc
 use compiler.codegen.c.c_calls.{is_file_of_calls}
 use compiler.codegen.c.call_table.{add_call_table, file_prefix, table_name}
 use lib.native.declarations
-use lib.native.request.{Request, Traces, Written}
+use lib.native.request.{OwnC, Request, Written}
 use lib.native.runtime
 use lib.native.store
 use lib.native.store.{Store}
@@ -161,6 +161,10 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
     .Files(own) => sources = own.concat(sources),
     .ByHand(file) => by_hand = [file].concat(by_hand),
   }
+  case req.collector {
+    .Some(own) => sources = .concat(b.files_of(own)),
+    .None => {},
+  }
   units: Vector<Unit> = []
   for f in sources {
     units = .append(
@@ -171,7 +175,9 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
     )
   }
   case req.traces {
-    .Some(traces) => units = .concat(b.renderer_of(traces).map(fn(f) { b.unit(.Renderer, f) })),
+    .Some(traces) => units = .concat(
+      b.files_of(traces.renderer).map(fn(f) { b.unit(.Renderer, f) }),
+    ),
     .None => {},
   }
   for file, i in by_hand {
@@ -191,17 +197,17 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
   .Ok(.{ files: units.len(), compiled: missing.map(fn(u) { u.shown_name() }), messages })
 }
 
-// The C of the program that shows errors. It is another one only for another `twk`, so the store has it as well.
-fn renderer_of(b: Build, traces: Traces) Vector<Written> {
-  key := store.key(["renderer", traces.compiler])
-  file := b.in_folder("renderer.txt")
+// These are other ones only for another `twk`, so the store has them as well.
+fn files_of(b: Build, own: OwnC) Vector<Written> {
+  key := store.key([own.name, own.compiler])
+  file := b.in_folder("${own.name}.txt")
   if b.kept.take(key, file) {
     case fs.read_text(file).ok().and_then(files_in) {
       .Some(files) => return files,
       .None => {},
     }
   }
-  files := traces.renderer()
+  files := own.files()
 
   // Only for the next build, so it does not matter if there is no room.
   if fs.write_text(file, as_one(files)).is_ok() {

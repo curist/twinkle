@@ -5,11 +5,10 @@ use compiler.codegen.c.module as c_backend
 use compiler.codegen.c.module.{CFile}
 use compiler.codegen.codegen.{runtime}
 use compiler.module_compiler
-use compiler.native_collector.{link_collector}
 use lib.module.loader
 
 /// It is a program of its own beside the one that it belongs to, so its names have a prefix. It shows no
-/// traces of itself.
+/// traces of itself, and frees no memory.
 pub fn renderer_in_c() Vector<CFile> {
   entry := loader.resolve_module_path(loader.resolve_renderer_root(), ["native_trace_renderer"])
   a := case module_compiler.compile_entry(entry) {
@@ -19,7 +18,6 @@ pub fn renderer_in_c() Vector<CFile> {
   rt := runtime()
   written := c_backend.emit_c(
     rt.link_program_with(a.opt, a.env, a.builtins, a.debug_files),
-    link_collector(rt),
     .{ missing_hosts_trap: false, traced_from: .None, prefix: "renderer_" },
   )
   case written {

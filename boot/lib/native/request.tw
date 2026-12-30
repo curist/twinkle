@@ -13,19 +13,27 @@ pub type Program = {
   ByHand(String),
 }
 
+/// C that this `twk` writes from sources in itself, so it is the same for all programs.
+pub type OwnC = .{
+  name: String,
+  /// Stands for the code of this `twk`, since that decides what `files` gives.
+  compiler: String,
+  /// Takes a while, so it is only asked when there is a C compiler and the store does not have them.
+  files: fn() Vector<Written>,
+}
+
 /// What it takes to show where an error happened.
 pub type Traces = .{
   /// Of the tables of calls, see `compiler.codegen.c.call_table`.
   version: String,
-  /// Stands for the code of this `twk`, since that decides what `renderer` gives.
-  compiler: String,
-  /// The program that shows the error, in C. Only asked for when there is a C compiler and the store does not
-  /// have it.
-  renderer: fn() Vector<Written>,
+  /// The program that shows the error.
+  renderer: OwnC,
 }
 
 pub type Request = .{
   program: Program,
+  /// What frees the memory. None if it is one of the files of the program, or if that needs none.
+  collector: OwnC?,
   /// None if an error only shows its message.
   traces: Traces?,
   /// The path of the finished program.
@@ -47,6 +55,7 @@ pub type Request = .{
 pub fn make(program: Program, out: String) Request {
   .{
     program,
+    collector: .None,
     traces: .None,
     out,
     system: "",

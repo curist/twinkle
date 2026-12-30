@@ -3,7 +3,6 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.codegen.c.collector.{no_collector}
 use compiler.codegen.c.files.{Placed, cut}
 use compiler.codegen.c.module.{default_options, emit_c}
 use compiler.codegen.c.type_ids.{TypeIds, type_ids}
@@ -151,9 +150,7 @@ fn test_a_new_type_beside_a_large_family_moves_few_others() Result<Void, String>
 
 // Each file by its name.
 fn c_files(linked: LinkedModule) Result<Dict<String, String>, String> {
-  written := try emit_c(linked, no_collector(), default_options()).map_err(fn(problems) { problems.join(
-    "\n",
-  ) })
+  written := try emit_c(linked, default_options()).map_err(fn(problems) { problems.join("\n") })
   files: Dict<String, String> = Dict.new()
   for f in written {
     files[f.name] = f.text
