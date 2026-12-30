@@ -256,7 +256,7 @@ fn test_preparing() Result<Void, String> {
     .{
       name: "representations",
       run: fn() {
-        _ := assign_repr_for_module(prepared.funcs, a.env, a.builtins)
+        _ := assign_repr_for_module(prepared.funcs, a.env)
       },
     },
     .{

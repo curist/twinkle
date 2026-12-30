@@ -4,32 +4,25 @@
 //! defaults: OpaqueAnyref / Anyref) and fills in the correct ReprKind and
 //! wasm_type for each slot, using:
 //!
-//!   1. MonoType → ReprKind derivation (covers most slots)
-//!   2. Boundary-node override:
-//!      - AWrapAnyref result locals → OpaqueAnyref (the result is untyped anyref)
-//!      - AUnwrapAnyref result locals → repr derived from the unwrap target MonoType
-//!   3. DeadPlaceholder slots → DeadValue
+//!   1. MonoType → ReprKind derivation (covers most slots). Boundary nodes give their results the type
+//!      that fits, so they need nothing else
+//!   2. DeadPlaceholder slots → DeadValue
 //!
 //! Branch join rules: the type checker already unified branch result types,
-//! so the let-bound result local's MonoType is consistent. The mono-derived
-//! repr is correct for all branch joins that do not involve erasing boundaries.
-//! Erasing boundaries are explicit in post-boundary ANF as AUnwrapAnyref nodes,
-//! so the override in rule 2 handles those cases correctly.
+//! so the let-bound result local's MonoType is consistent, and the mono-derived
+//! repr is correct for all branch joins.
 //!
 //! ErasedSum is reserved for future use. It is not currently produced by this
 //! pass (it would require tracking which anyrefs previously held typed sums).
 
-use compiler.backend.prepared_ir.{
-  PreparedExpr, PreparedFunc, PreparedOp, ReprKind, SlotInfo, SlotRole,
-}
+use compiler.backend.prepared_ir.{PreparedFunc, ReprKind, SlotInfo, SlotRole}
 use compiler.backend.repr_policy.{elem_repr_of_mono_key}
-use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{
   WasmLayout, layout_of, mono_to_key, mutvec_wasm_type, pvec_wasm_type, travels_in_parts,
   val_type_of_mono,
 }
-use compiler.elem_family.{ElemFamily, all_families, elem_family_of, family_by_pvec_name}
+use compiler.elem_family.{ElemFamily, elem_family_of, family_by_pvec_name}
 use compiler.mono_type.{MonoType, is_fields}
 use compiler.parts
 use compiler.resolver.{ResolvedEnv}
@@ -45,20 +38,7 @@ type ReprAssignCache = .{
 
 type ReprAssignResult = .{ func: PreparedFunc, cache: ReprAssignCache }
 
-pub fn assign_repr_for_module(
-  funcs: Vector<PreparedFunc>,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-) Vector<PreparedFunc> {
-  // Builtin ids whose *result* is a transient builder of a vector; their result slots erase to OpaqueAnyref. Mirrors
-  // `builder_slot_ids`'s `creators` map in codegen/emit.tw.
-  creators: Dict<Int, Bool> = Dict.new()
-  creators[builtins.id("vector$builder_new").id] = true
-  creators[builtins.id("vector$builder_from").id] = true
-  for f in all_families() {
-    creators[builtins.id("vector$builder_new${f.suffix}").id] = true
-    creators[builtins.id("vector$builder_from${f.suffix}").id] = true
-  }
+pub fn assign_repr_for_module(funcs: Vector<PreparedFunc>, env: ResolvedEnv) Vector<PreparedFunc> {
   parts.gather(
     funcs,
     fn(run) {
@@ -68,7 +48,7 @@ pub fn assign_repr_for_module(
         layout_cache: Dict.new(),
       }
       collect pf in run {
-        result := assign_repr_for_func(pf, env, creators, cache)
+        result := assign_repr_for_func(pf, env, cache)
         cache = result.cache
         result.func
       }
@@ -77,33 +57,14 @@ pub fn assign_repr_for_module(
   )
 }
 
-fn assign_repr_for_func(
-  pf: PreparedFunc,
-  env: ResolvedEnv,
-  creators: Dict<Int, Bool>,
-  cache: ReprAssignCache,
-) ReprAssignResult {
-  // Pre-scan: find LocalIds bound by boundary ops.
-  // AWrapAnyref result → OpaqueAnyref
-  // AUnwrapAnyref result → repr derived from unwrap target MonoType (stored in op)
-  wrap_slots: Dict<Int, Bool> = Dict.new()
-  unwrap_monos: Dict<Int, MonoType> = Dict.new()
-  scan_body(pf.body, wrap_slots, unwrap_monos, creators)
-
+fn assign_repr_for_func(pf: PreparedFunc, env: ResolvedEnv, cache: ReprAssignCache) ReprAssignResult {
   // Refine each slot.
   new_slots: Dict<Int, SlotInfo> = Dict.new()
 
   for sid_int, info in pf.slots {
-    sid := info.slot.id
     result := case info.role {
       .DeadPlaceholder => .{ repr: .DeadValue, wasm_type: .Anyref, cache },
-      _ => case wrap_slots[sid] {
-        .Some(_) => .{ repr: .OpaqueAnyref, wasm_type: .Anyref, cache },
-        .None => case unwrap_monos[sid] {
-          .Some(target_mono) => repr_and_wasm_type_of(target_mono, info.mono, env, cache),
-          .None => repr_and_wasm_type_of(info.mono, info.mono, env, cache),
-        },
-      },
+      _ => repr_and_wasm_type_of(info.mono, env, cache),
     }
     cache = result.cache
     repr := if held_in_variable(info.role) {
@@ -150,52 +111,6 @@ fn in_parts(repr: ReprKind, env: ResolvedEnv) ReprKind {
       repr
     },
     _ => repr,
-  }
-}
-
-// ── Body scanning ────────────────────────────────────────────────────
-fn scan_body(
-  expr: PreparedExpr,
-  wrap_slots: Dict<Int, Bool>,
-  unwrap_monos: Dict<Int, MonoType>,
-  creators: Dict<Int, Bool>,
-) Void {
-  case expr {
-    .Let(slot, op, _, body) => {
-      scan_op(slot.id, op, wrap_slots, unwrap_monos, creators)
-      scan_body(body, wrap_slots, unwrap_monos, creators)
-    },
-    _ => {},
-  }
-}
-
-fn scan_op(
-  result_sid: Int,
-  op: PreparedOp,
-  wrap_slots: Dict<Int, Bool>,
-  unwrap_monos: Dict<Int, MonoType>,
-  creators: Dict<Int, Bool>,
-) Void {
-  case op {
-    .AWrapAnyref(_, _) => wrap_slots[result_sid] = true,
-    .AUnwrapAnyref(_, target_mono) => unwrap_monos[result_sid] = target_mono,
-    .ACall(callee, _) => case callee {
-      .AGlobalFunc(fid) => if creators.has(fid.id) {
-        wrap_slots[result_sid] = true
-      },
-      _ => {},
-    },
-    .AIf(_, then_e, else_e) => {
-      scan_body(then_e, wrap_slots, unwrap_monos, creators)
-      scan_body(else_e, wrap_slots, unwrap_monos, creators)
-    },
-    .AMatch(_, arms) => {
-      for arm in arms {
-        scan_body(arm.body, wrap_slots, unwrap_monos, creators)
-      }
-    },
-    .ALoop(inner) => scan_body(inner, wrap_slots, unwrap_monos, creators),
-    _ => {},
   }
 }
 
@@ -333,14 +248,9 @@ fn repr_of_named_cached(mono: MonoType, env: ResolvedEnv, cache: ReprAssignCache
 }
 
 // ── ValType derivation ───────────────────────────────────────────────
-fn repr_and_wasm_type_of(
-  repr_mono: MonoType,
-  wasm_mono: MonoType,
-  env: ResolvedEnv,
-  cache: ReprAssignCache,
-) ReprWasmResult {
-  repr_result := cached_repr_of_mono(repr_mono, env, cache)
-  vt_result := wasm_type_of_repr_cached(repr_result.repr, wasm_mono, env, repr_result.cache)
+fn repr_and_wasm_type_of(mono: MonoType, env: ResolvedEnv, cache: ReprAssignCache) ReprWasmResult {
+  repr_result := cached_repr_of_mono(mono, env, cache)
+  vt_result := wasm_type_of_repr_cached(repr_result.repr, mono, env, repr_result.cache)
   .{ repr: repr_result.repr, wasm_type: vt_result.val_type, cache: vt_result.cache }
 }
 
