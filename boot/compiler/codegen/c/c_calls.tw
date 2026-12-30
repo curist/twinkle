@@ -108,7 +108,10 @@ fn file_lines(ctx: Context, linked: LinkedModule, syms: Vector<String>, places: 
     }
   }
 
-  lines := declare(ctx, uses, Dict.new()).append("#include \"twinkle_calls.h\"")
+  // Nothing here is in a trace, and the functions of a library need nothing for one.
+  lines := declare(ctx, uses, Dict.new())
+    .filter(fn(line) { line != "TW_KEEP_CALLS_APART" })
+    .append("#include \"twinkle_calls.h\"")
   for _, header in headers {
     lines = .concat(places.at(header.span, ["#include \"${header.text}\""]))
   }

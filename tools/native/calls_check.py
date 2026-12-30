@@ -3,7 +3,7 @@
 
     tools/native/calls_check.py [--builds O0,O2,types,check]
 
-What a program prints, and the errors at calls, in each build and with a collection at every allocation. Declarations
+What a program prints, and the errors at calls with their traces, in each build and with a collection at every allocation. Declarations
 that do not fit the header, which clang has to refuse at their line in the Twinkle file. What the
 commands say that cannot build such a program. And mistakes in the functions around the calls, each
 of which one of these programs has to notice.
@@ -167,6 +167,19 @@ def main():
                     chosen = [c for c in cases if c != 'leaks' or (not mode and name in ('O0', 'O2'))]
                     for which, problem in zip(chosen, pool.map(lambda c: judge(c, exe, environment), chosen)):
                         report(f'{name}{mode} {which or "values"}', problem)
+
+        # The generated function is on the stack in between, and not a part of the trace.
+        with open(f'{values}/errors.tw') as f:
+            lines = f.read().split('\n')
+        last = next(n for n, line in enumerate(lines, 1) if line == '  fail(which)')
+        for name in args.builds.split(','):
+            for which in ERRORS:
+                case = next(n for n, line in enumerate(lines) if line.startswith(f'    "{which}" =>'))
+                call = next(n for n, line in enumerate(lines[case:], case + 1) if ' c.' in line or '(c.' in line)
+                ended = run(natively([f'{folder}/errors_{name}', which]))
+                calls = re.findall(r'^  at (.*):\d+\)$', ended.stderr, re.M)
+                want = [f'fail (errors.tw:{call}', f'<script> (errors.tw:{last}']
+                report(f'{name} trace of {which}', None if calls == want else f'{calls}, wanted {want}\n{ended.stderr}')
 
         def refused(case):
             i, (name, line, call, message) = case
