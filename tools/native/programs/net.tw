@@ -20,7 +20,7 @@ fn show<T>(result: Result<T, NetError>) String {
 fn read_all(c: Conn) String {
   all: Vector<Byte> = []
   for true {
-    more := net.read(c, 1000, far).unwrap()
+    more := c.read(1000, far).unwrap()
     if more.is_empty() {
       break
     }
@@ -31,86 +31,86 @@ fn read_all(c: Conn) String {
 
 // Both sides of a new connection.
 fn pair(l: Listener) (Conn, Conn) {
-  accepted := Task.spawn(fn() { net.accept(l).unwrap() })
-  one := net.connect("127.0.0.1", net.port(l), far).unwrap()
+  accepted := Task.spawn(fn() { l.accept().unwrap() })
+  one := net.connect("127.0.0.1", l.port(), far).unwrap()
   (one, accepted.await())
 }
 
 l := net.listen("127.0.0.1", 0).unwrap()
-println(net.port(l) > 0)
+println(l.port() > 0)
 
 // There and back, with every byte on its own.
 (a, b) := pair(l)
 echo := Task.spawn(fn() {
   for true {
-    got := net.read(b, 3, far).unwrap()
+    got := b.read(3, far).unwrap()
     if got.is_empty() {
       break
     }
-    net.write(b, got, far).unwrap()
+    b.write(got, far).unwrap()
   }
-  net.close(b)
+  b.close()
   "echo ended"
 })
 for byte in "hello, wörld" {
-  net.write(a, [byte], far).unwrap()
+  a.write([byte], far).unwrap()
 }
 back: Vector<Byte> = []
 for back.len() < 13 {
-  back = .concat(net.read(a, 100, far).unwrap())
+  back = .concat(a.read(100, far).unwrap())
 }
 println(text(back))
-println(show(net.write(a, [], far)))
-net.close(a)
+println(show(a.write([], far)))
+a.close()
 println(echo.await())
-println(show(net.read(a, 1, far)))
-println(show(net.write(a, [1], far)))
-net.close(a)
+println(show(a.read(1, far)))
+println(show(a.write([1], far)))
+a.close()
 
 // A time that is over, and the connection is as before.
 (c, d) := pair(l)
-println(show(net.read(c, 10, 1)))
-println(show(net.read(c, 10, 0)))
-println(show(net.read(c, 10, -1)))
-net.write(d, "late".utf8_bytes(), far).unwrap()
-println(text(net.read(c, 10, far).unwrap()))
+println(show(c.read(10, 1)))
+println(show(c.read(10, 0)))
+println(show(c.read(10, -1)))
+d.write("late".utf8_bytes(), far).unwrap()
+println(text(c.read(10, far).unwrap()))
 
 // Two tasks that read get their turn in the order in which they came.
 order: Channel<String> = Channel.bounded(10)
 for name in ["first", "second"] {
   Task.spawn(fn() {
-    order.send("${name} ${text(net.read(c, 1, far).unwrap())}")
+    order.send("${name} ${text(c.read(1, far).unwrap())}")
   })
 }
 Task.yield()
-net.write(d, "xy".utf8_bytes(), far).unwrap()
+d.write("xy".utf8_bytes(), far).unwrap()
 println("${order.recv().unwrap()}, ${order.recv().unwrap()}")
 
 // Closing wakes whoever waits.
-waits := Task.spawn(fn() { show(net.read(c, 1, far)) })
-waits_too := Task.spawn(fn() { show(net.read(c, 1, far)) })
+waits := Task.spawn(fn() { show(c.read(1, far)) })
+waits_too := Task.spawn(fn() { show(c.read(1, far)) })
 Task.yield()
-net.close(c)
+c.close()
 println("${waits.await()}, ${waits_too.await()}")
-println(net.read(d, 1, far).unwrap().len())
-net.close(d)
+println(d.read(1, far).unwrap().len())
+d.close()
 
 // Two that write. The bytes of each stay together.
 big := collect i in 0..300000 {
   Byte.from_int(i % 251).unwrap()
 }
 (g, h) := pair(l)
-first_writer := Task.spawn(fn() { show(net.write(g, big, far)) })
+first_writer := Task.spawn(fn() { show(g.write(big, far)) })
 second_writer := Task.spawn(fn() {
-  result := show(net.write(g, "end".utf8_bytes(), far))
-  net.close(g)
+  result := show(g.write("end".utf8_bytes(), far))
+  g.close()
   result
 })
 same := 0
 total := 0
 last := ""
 for true {
-  more := net.read(h, 100000, far).unwrap()
+  more := h.read(100000, far).unwrap()
   if more.is_empty() {
     break
   }
@@ -132,14 +132,12 @@ println("${first_writer.await()}, ${second_writer.await()}")
 server := Task.spawn(fn() {
   served := 0
   for true {
-    case net.accept(l) {
+    case l.accept() {
       .Some(conn) => {
         served = .inc()
         Task.spawn(fn() {
-          net
-            .write(conn, "you are ".utf8_bytes().concat(net.read(conn, 100, far).unwrap()), far)
-            .unwrap()
-          net.close(conn)
+          conn.write("you are ".utf8_bytes().concat(conn.read(100, far).unwrap()), far).unwrap()
+          conn.close()
         })
       },
       .None => break,
@@ -149,25 +147,25 @@ server := Task.spawn(fn() {
 })
 clients := collect n in 0..40 {
   Task.spawn(fn() {
-    conn := net.connect("localhost", net.port(l), far).unwrap()
-    net.write(conn, "${n}".utf8_bytes(), far).unwrap()
+    conn := net.connect("localhost", l.port(), far).unwrap()
+    conn.write("${n}".utf8_bytes(), far).unwrap()
     answer := read_all(conn)
-    net.close(conn)
+    conn.close()
     answer
   })
 }
 println(clients.map(fn(t) { t.await() }).join(", "))
 
 // The end of a listener. Nobody listens at its port then, and another can.
-more := Task.spawn(fn() { net.accept(l).is_none() })
+more := Task.spawn(fn() { l.accept().is_none() })
 Task.yield()
-net.stop(l)
-net.stop(l)
-println("${server.await()} served, ${more.await()}, ${net.accept(l).is_none()}")
-println(show(net.connect("127.0.0.1", net.port(l), far)))
-again := net.listen("127.0.0.1", net.port(l)).unwrap()
-println(show(net.listen("127.0.0.1", net.port(again))))
-net.stop(again)
+l.stop()
+l.stop()
+println("${server.await()} served, ${more.await()}, ${l.accept().is_none()}")
+println(show(net.connect("127.0.0.1", l.port(), far)))
+again := net.listen("127.0.0.1", l.port()).unwrap()
+println(show(net.listen("127.0.0.1", again.port())))
+again.stop()
 
 // What nobody has to ask the system for, and a name that cannot be one.
 println(show(net.listen("", 80)))
@@ -175,8 +173,8 @@ println(show(net.listen("127.0.0.1", 65536)))
 println(show(net.connect("127.0.0.1", 0, far)))
 println(show(net.connect("a\0b", 1, far)))
 println(show(net.connect("a".repeat(70), 1, far)))
-println(Task.spawn(fn() { net.read(a, 0, far) }).try_await().is_err())
+println(Task.spawn(fn() { a.read(0, far) }).try_await().is_err())
 
 // Nobody waits for this listener any more, so it does not keep the program from its end.
 forgotten := net.listen("127.0.0.1", 0).unwrap()
-println(net.port(forgotten) > 0)
+println(forgotten.port() > 0)
