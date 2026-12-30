@@ -75,6 +75,8 @@ pub type State = .{
   should_exit: Bool,
   documents: document_store.Store,
   query_cache: query_cache.Store,
+  // Counts what makes older checks outdated: each change of the open files, and each new wish for diagnostics.
+  diagnostics_round: Int,
   diagnostics_pending: Bool,
   diagnostics_deadline_ms: Float,
   diagnostics_tier: DiagTier,
@@ -100,6 +102,7 @@ pub fn initial_state() State {
     should_exit: false,
     documents: document_store.empty(),
     query_cache: query_cache.empty(),
+    diagnostics_round: 0,
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
     diagnostics_tier: .Full,
@@ -302,7 +305,10 @@ fn handle_did_close(state: State, note: protocol.Notification) Step {
       // disk-backed analysis, so refresh the remaining open docs. With nothing
       // open there is nothing to analyze, so just clear the dirty flag.
       if state.documents.is_empty() {
+        // Checks that are under way would show errors in the closed file.
         state.full_dirty = false
+        state.diagnostics_pending = false
+        state.diagnostics_round = .inc()
         .{ state, outgoing: [cleared] }
       } else {
         refreshed := state.mark_diagnostics_pending(.Full, .None)
@@ -1254,6 +1260,7 @@ fn publish_parse_diagnostics(state: State) Step {
 }
 
 fn mark_diagnostics_pending(state: State, tier: DiagTier, uri: String?) Step {
+  state.diagnostics_round = .inc()
   state.diagnostics_pending = true
   state.diagnostics_tier = tier
 
@@ -1282,6 +1289,14 @@ fn note_changed_document_source(state: State, uri: String, text: String) State {
   state.query_cache = .note_source_hash(canonical, keys.hash_text(text))
   state.full_dirty = true
   state
+}
+
+/// The state after `checked`, which began with a copy of this state. Meanwhile there may have been
+/// messages, but none that needs other diagnostics.
+pub fn take_checks(state: State, checked: State) State {
+  checked.shutdown_requested = state.shutdown_requested
+  checked.should_exit = state.should_exit
+  checked
 }
 
 /// Take what an outdated run of the diagnostics has checked, so that the next one need not do it

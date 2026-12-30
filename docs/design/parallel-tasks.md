@@ -354,8 +354,7 @@ Text for section 13.6, in place of the sentence about `update`:
 
 | Where | What |
 | --- | --- |
-| `boot/commands/lsp.tw` | **The only real case.** Two loops and tasks that wait share the cells `shared`, `gen` and `progress`. `begin_progress` and `schedule_diagnostics` count with `get` and `set`. `process_message` and `run_diagnostics_job` read the state, work on it for long, and set it. So does `take_over_checks`. With two cores, edits get lost. Best: one task owns the state, the other sends its result to it |
-| The same, `write_message` | Header and text have to be written in one piece |
+| `boot/commands/lsp.tw` | **The only real case, done.** Two loops and tasks that wait shared the state in cells, read it, worked on it for long, and set it, so edits could get lost. Now one task owns the state and all that the server writes. The reader, the timers and the worker that checks send it events over one channel. `tools/native/lsp_check.py` types quickly at a server whose turns end anywhere |
 | `boot/commands/lint.tw`, `lib/source/registry.tw`, `compiler/cursor.tw`, `base_env.tw`, `backend/context.tw`, `runtime_ownership.tw`, `opt/{inline,module_vars,defer_elim,value_at_end}` | Counters and caches in cells, one for each run and with one task. Fine until the compiler itself runs its passes in parallel |
 | `runtime/str.tw`, the comment about room behind a string | Says itself that it relies on one thread |
 | Module-level cells in `boot`, cells in the standard library | None found |
