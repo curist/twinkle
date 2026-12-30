@@ -516,6 +516,7 @@ TW_INLINE void twinkle_raw__copy(int64_t to, int64_t from, int64_t n) {
   memcpy((void *)to, (const void *)from, (size_t)n);
 }
 TW_INLINE void twinkle_raw__clear(int64_t at, int64_t n) { memset((void *)at, 0, (size_t)n); }
+TW_INLINE void twinkle_raw__fill(int64_t at, int64_t n, int64_t byte) { memset((void *)at, (int)(byte & 255), (size_t)n); }
 // The zeros below the lowest one of `n`, which is not 0.
 TW_INLINE int64_t twinkle_raw__zeros_below(int64_t n) { return __builtin_ctzll((uint64_t)n); }
 TW_INLINE int64_t twinkle_raw__count_ones(int64_t n) { return __builtin_popcountll((uint64_t)n); }

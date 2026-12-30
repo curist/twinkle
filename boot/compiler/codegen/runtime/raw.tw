@@ -24,6 +24,7 @@ pub fn module() WasmModule {
     store_fn("store64", [.I64Store(0, 0)]),
     copy_fn(),
     clear_fn(),
+    fill_fn(),
     count_ones_fn(),
     zeros_below_fn(),
     fetch_fn(),
@@ -133,6 +134,18 @@ fn copy_fn() FuncDef {
       .append(
         count_up(3, 2, plus(0, 3).concat(plus(1, 3)).concat([.Call("load8"), .Call("store8")])),
       ),
+  )
+}
+
+// fill(at, n, byte)
+fn fill_fn() FuncDef {
+  // L3=i
+  func(
+    "fill",
+    [.I64, .I64, .I64],
+    [],
+    [.I64],
+    [count_up(3, 1, plus(0, 3).concat([.LocalGet(2), .Call("store8")]))],
   )
 }
 

@@ -80,6 +80,19 @@ pub fn next(origin: Address, at: Address, end: Address) Address {
   end
 }
 
+/// The first address from `at` on that has a bit in the first table but none in the second, or `end`. All are multiples of
+/// 8. It looks at 64 of them at once.
+pub fn next_only_in(first: Address, second: Address, at: Address, end: Address) Address {
+  for at < end {
+    bits := raw.load64(word_of(first, at)) & ~raw.load64(word_of(second, at)) & -bit_of(at)
+    if bits != 0 {
+      return end.min((at & -512) + 8 * raw.zeros_below(bits))
+    }
+    at = (at & -512) + 512
+  }
+  end
+}
+
 /// Takes all bits away.
 pub fn clear(h: Heap, table: Address) {
   raw.clear(table, (heap.end(h) - heap.start(h)) / 64)

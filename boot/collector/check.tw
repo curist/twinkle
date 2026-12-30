@@ -116,19 +116,19 @@ pub fn unknown_object(h: Heap) Address {
   // After `trace` the tables have changed places.
   marked := bits.origin(h, heap.starts(h))
   known := bits.origin(h, heap.marks(h))
-  at := bits.next(marked, heap.start(h), heap.end(h))
+  at := bits.next_only_in(marked, known, heap.start(h), heap.end(h))
   for at < heap.end(h) {
-    if !bits.has(known, at) and !blocks.is_large(h, at) {
+    if !blocks.is_large(h, at) {
       return at
     }
-    at = bits.next(marked, at + 8, heap.end(h))
+    at = bits.next_only_in(marked, known, at + 8, heap.end(h))
   }
   0
 }
 
-// As a header it has a type that no program has, and as a reference it is no address on any system.
-fn dead_word() Int {
-  0x5A5A5A5A5A5A5A58
+// Eight of these as a header have a type that no program has, and as a reference they are no address of an object.
+fn dead_byte() Int {
+  0x5A
 }
 
 /// Writes over all memory that is not alive, so that nobody can go on with a dead object unnoticed.
@@ -142,10 +142,8 @@ pub fn fill_dead(h: Heap) {
     }
     end := heap.end_of_block(at)
     next := bits.next(starts, at, end)
-    for at < next {
-      raw.store64(at, dead_word())
-      at = at + 8
-    }
+    raw.fill(at, next - at, dead_byte())
+    at = next
     if next < end {
       at = next + object.room(heap.types(h), raw.load64(next))
     }

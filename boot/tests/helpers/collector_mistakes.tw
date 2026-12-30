@@ -388,6 +388,8 @@ pub wrong_results: Vector<Mistake> = [
   ),
   in_shapes("let a small program take too much", "allowance.tw", ".min(most_times() * used)", ""),
   in_shapes("collect too early", "allowance.tw", ".max(heap.least_allowance(h))", ""),
+  in_shapes("forget the stacks", "sweep.tw", " + heap.searched(h)", ""),
+  in_shapes("add up the stacks of all collections", "mark.tw", "  heap.set_searched(h, 0)\n", ""),
   in_shapes("start below the root", "allowance.tw", "65 - zeros_above(n)", "60 - zeros_above(n)"),
   // The search for mistakes
   in_shapes(
@@ -402,6 +404,14 @@ pub wrong_results: Vector<Mistake> = [
     "_ => bits.has(bits.origin(h, heap.starts(h)), reference)",
     "_ => find.object_at(h, reference) != 0",
   ),
+  in_shapes("search before the place to start", "bits.tw", " & -bit_of(at)\n", "\n"),
+  in_shapes(
+    "search behind the end",
+    "bits.tw",
+    "end.min((at & -512) + 8 * raw.zeros_below(bits))",
+    "(at & -512) + 8 * raw.zeros_below(bits)",
+  ),
+  in_shapes("find what both tables have", "bits.tw", " & ~raw.load64(word_of(second, at))", ""),
   in_shapes(
     "believe the end of an object",
     "check.tw",
