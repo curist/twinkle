@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compile, loadLib } from "./index.mjs";
+import { compile, loadLib, runSource } from "./index.mjs";
 
 const load = async (source, options) => loadLib(await compile({ source }, { lib: true }), options);
 
@@ -105,4 +105,52 @@ pub fn one() Int { 1 }
 `);
   assert.equal(lib.walk, undefined);
   assert.equal(lib.one(), 1n);
+});
+
+test("a record around a value of the host, wherever it is", async () => {
+  const seen = [];
+  const host = {
+    make: (n) => ({ n: Number(n) }),
+    find: (n) => n > 1n ? { n: Number(n) } : null,
+    show: (item) => { seen.push(item.n); },
+  };
+  const source = `
+extern host {
+  type Item
+  fn make(n: Int) Item
+  fn find(n: Int) Item?
+  fn show(item: Item) Void
+}
+type Held = .{ item: Item }
+type Maybe = .{ found: Item? }
+type Around = .{ held: Held? }
+fn show(h: Held) Void { host.show(h.item) }
+fn wrap(n: Int) Held { .{ item: host.make(n) } }
+fn find(n: Int) Held? { host.find(n).map(fn(item) { Held.{ item } }) }
+fn through<T>(x: T) T { x }
+
+show(through(wrap(1)))
+all := collect i in 2..5 { wrap(i) }
+all[1] = wrap(9)
+for h in all { show(h) }
+for i in 1..3 { case find(i) { .Some(h) => show(h), .None => {} } }
+maybe := Maybe.{ found: host.find(1) }
+println(maybe.found.is_none())
+maybe.found = host.find(5)
+case through(maybe).found { .Some(item) => host.show(item), .None => {} }
+many: Vector<Maybe?> = [.None, .Some(.{ found: .None }), .Some(maybe)]
+println(many.map(fn(m) { case m { .None => "none", .Some(x) => if x.found.is_none() { "empty" } else { "full" } } }).join(" "))
+around := Around.{ held: find(6) }
+f := fn() { around.held.map(show) }
+f() {}
+d: Dict<String, Held> = Dict.new()
+d["a"] = wrap(7)
+show(d["a"].unwrap())
+c := Cell.new(wrap(8))
+show(c.get())
+`;
+  const out = [];
+  await runSource(source, { imports: { host }, stdout: { write: (text) => { out.push(text); } } });
+  assert.deepEqual(seen, [1, 2, 9, 4, 2, 5, 6, 7, 8]);
+  assert.equal(out.join(""), "true\nnone empty full\n");
 });
