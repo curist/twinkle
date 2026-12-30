@@ -18,6 +18,7 @@ separate installation step — the stdlib is versioned with the compiler.
 **Small primitives that compose come first.** A module is a good fit if
 
 * it is plain data and plain functions, with what it needs in its arguments;
+* it is the same on every backend, with the part that touches the host as small as possible;
 * it is useful alone, and knows of other modules only through their public types;
 * somebody could replace it with their own without touching the rest.
 
@@ -131,6 +132,7 @@ These mirror `print`/`println` but target stderr.
 | Module       | Purpose |
 |--------------|---------|
 | `@std.json`  | JSON parse and encode, from `boot/lib/json.tw` |
+| `@std.net`   | TCP connections, see [web.md](web.md) |
 | `@std.http`  | HTTP server, client and router, see [web.md](web.md) |
 | `@std.html`  | HTML as values, see [web.md](web.md) |
 | `@std.math`  | `sqrt`, `floor`, `ceil`, `pow`, `abs`, trig |

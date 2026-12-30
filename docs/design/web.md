@@ -7,11 +7,15 @@ It consists of small modules that ship with `twk`:
 
 | Module | What it is | What it knows of the others |
 |---|---|---|
-| `@std.http` | Request, response, and a server | JSON |
+| `@std.net` | TCP connections | Nothing |
+| `@std.http` | Request, response, and a server | `@std.net`, JSON |
 | `@std.http.client` | Calls to other servers | The types of `@std.http` |
 | `@std.http.router` | A list of routes that becomes a `Handler` | The types of `@std.http` |
 | `@std.html` | HTML as values | Nothing; it renders to a `String` |
 | `@std.json` | JSON values, parsing and decoding | Nothing |
+
+Only `@std.net` and the client touch the host. The rest is Twinkle, and the same on Wasm and
+in native programs, see [Two backends](#two-backends).
 
 A proof app in `examples/web/` uses all of them. None may need a private hook into another:
 anybody can write a router or an HTML library of their own that fits as well.
@@ -19,9 +23,9 @@ anybody can write a router or an HTML library of their own that fits as well.
 ## Why
 
 A language is expected to have an answer to "how do you serve the web?". The answer should
-be useful out of the box, and feel as light as `fennel-webapp`, an earlier Fennel and redbean starter, with a firmer
-contract underneath. That contract comes from Clojure's Ring: an app is a function from a
-request to a response.
+be useful out of the box, and feel as light as `fennel-webapp`, an earlier Fennel and redbean
+starter, with a firmer contract underneath. That contract comes from Clojure's Ring: an app is
+a function from a request to a response.
 
 `fennel-webapp` has Ring's middleware shape but not its contract: what a handler returns
 means different things on different routes, middleware writes to the socket directly, and
@@ -50,9 +54,10 @@ Goals:
 
 Not in the first version: WebSockets, HTTP/2, TLS (a proxy can do it), handler timeouts
 (tasks cannot be cancelled yet, see
-[task-channel-api-maturation.md](../plans/task-channel-api-maturation.md)), streaming
-request bodies, reading a client response piece by piece, multipart uploads, live reload, routing by file, bundling an app into one
-executable, and running on several cores.
+[task-channel-api-maturation.md](../plans/task-channel-api-maturation.md)), Unix sockets, UDP,
+streaming request bodies, reading a client response piece by piece, multipart uploads, live
+reload, routing by file, and running on several cores. An app as one executable comes with the
+native backend and is no work of its own here.
 
 Not wanted at all: a dependency-injection container, middleware registration, HTML builder
 blocks with an implicit receiver, and new syntax for HTML.
@@ -142,11 +147,11 @@ to become `@std.json` first.
 ### Serving
 
 ```tw fragment
-pub type Options = .{ host: String, port: Int, max_body: Int }
+pub type Options = .{ host: String, port: Int, max_body: Int, max_connections: Int }
 pub type ServeError = { AddressInUse, PermissionDenied, Other(String) }
 
 pub fn to_string(e: ServeError) String  // for messages
-pub fn on_port(port: Int) Options       // 127.0.0.1, 1 MiB
+pub fn on_port(port: Int) Options       // 127.0.0.1, 1 MiB, 1000
 pub fn serve(app: Handler, options: Options) Result<Void, ServeError>
 ```
 
@@ -214,32 +219,73 @@ app := weather(client.send)
 test := weather(fn(_call) { .Ok(http.text("sunny")) })
 ```
 
+## Connections: `@std.net`
+
+```tw fragment
+pub type NetError = { AddressInUse, PermissionDenied, Refused, Closed, Timeout, Other(String) }
+
+pub fn listen(host: String, port: Int) Result<Listener, NetError>
+pub fn accept(l: Listener) Conn?                     // `.None` once stopped
+pub fn stop(l: Listener) Void
+pub fn port(l: Listener) Int                         // the real one, if 0 was asked for
+pub fn connect(host: String, port: Int, timeout_ms: Int) Result<Conn, NetError>
+
+pub fn read(c: Conn, max: Int, timeout_ms: Int) Result<Vector<Byte>, NetError>   // empty: ended
+pub fn write(c: Conn, bytes: Vector<Byte>, timeout_ms: Int) Result<Void, NetError>
+pub fn close(c: Conn) Void
+```
+
+* `Listener` and `Conn` are opaque. A module can have only one `close`, so a listener has
+  `stop`.
+* A call that has to wait lets other tasks go on. `write` returns when the system has
+  taken all bytes, so a slow client slows down only who writes to it.
+* Timeouts are part of the calls, since tasks cannot be cancelled. A server without them can
+  be held up by clients that send nothing.
+* Closing a connection or stopping a listener wakes a task that waits for it.
+* `connect` is for other protocols. The HTTP client does not use it, see below.
+
 ## How the server works
 
-**Requests are pulled.** Extern functions cannot take callbacks, so the host queues incoming
-requests and the server asks for the next one. The host function returns a Promise, and only
-the asking task waits:
+**HTTP/1.1 is written in Twinkle**, on `@std.net`. The alternative was to let the host hand
+over finished requests. That is less work on Node and Deno, whose servers parse HTTP, but a
+native program has no such server. It would need a second one in C that behaves the same.
+
+One task serves one connection:
 
 ```tw fragment
 for true {
-  case host.accept() {
-    .Some(exchange) => { Task.spawn(fn() { handle(app, exchange) }) },
+  case listener.accept() {
+    .Some(conn) => { Task.spawn(fn() { serve_connection(app, conn) }) },
     .None => break,           // shut down
   }
 }
 ```
 
-Host functions work with an opaque `Exchange` handle and with strings, numbers and byte
-vectors only. They are internal to `@std.http`. A write must wait while the client reads
-slowly, and must report when the client has gone.
+It reads a request, runs the handler, writes the response, and starts again if the client
+keeps the connection open. Beyond `max_connections`, new clients wait.
+
+**Parsing is strict**, since a lenient parser is a security problem, above all behind a proxy
+that reads the same bytes differently:
+
+* The parser is a pure function from bytes to a request, a need for more bytes, or an error.
+  It is tested without sockets, with bytes split at every position, and with random input.
+* A request with both `Content-Length` and `Transfer-Encoding`, with several lengths, with
+  an unknown encoding, or with a space before the colon of a header gets a 400, and the
+  connection is closed.
+* The request line and the headers have a size limit (431), and so has the body (413). A
+  request that arrives too slowly gets a 408.
+* Bodies come with a length or in chunks. `Expect: 100-continue` is answered.
+* The server refuses to send a header with a line break in it and answers with a 500, so
+  that input in a header cannot forge others.
+* Streams go out in chunks. To an HTTP/1.0 client, the end of the connection is their end.
 
 **Each handler runs in a task of its own**, awaited with `try_await`. That is the only
 boundary that catches a trap. A trap becomes a plain 500, and the message goes to stderr,
 never to the client.
 
-The scheduler keeps the result of a task for the life of the program. A handler's task must
-therefore return `Void` and hand its `Response` over in a `Cell`, or every body stays in
-memory. Failed tasks leave a small record too, which the scheduler should drop once awaited.
+The JavaScript scheduler keeps the result of a task for the life of the program. A handler's
+task must therefore return `Void` and hand its `Response` over in a `Cell`, or every body stays
+in memory. Failed tasks leave a small record too, which the scheduler should drop once awaited.
 
 **The server produces streams.** `Stream` holds a function, not a channel. The server makes
 the channel, runs the function in a task, awaits it with `try_await`, and closes the channel
@@ -262,13 +308,48 @@ stream. The server sets `Content-Length` for `Bytes` and `Empty`.
 
 * All requests share one thread. A handler that computes for a long time holds up all others.
 * `defer` does not run on a trap, so a handler that traps may leave a resource open.
-* The server needs WebAssembly JSPI. Without it, and in browsers, `serve` fails with a clear
-  message. It must work in the standalone `twk` (Deno) and in the npm package, there with
-  Node.js 26.
-* The standalone `twk` is built without network access. Server and client need Deno's
-  `--allow-net`, and with it every program that `twk` runs can use the network. That is the
-  same trust it has for files today.
-* `proc.exit` in a handler does not end the server: it is a trap to `try_await`, and so a 500.
+* A client that leaves is only noticed at the next read or write.
+* `proc.exit` in a handler does not end the server on Wasm: it is a trap to `try_await`, and
+  so a 500. The backends must agree on this.
+
+## Two backends
+
+A native backend that generates C is under way on the branch `native-c-backend`, in
+`docs/design/native-backend.md` and `docs/plans/native-tasks.md` there. What a program sees
+of these modules is the same on both. Only two things differ below:
+
+| | Wasm | Native |
+|---|---|---|
+| `@std.net` | `node:net`, in Node and Deno | POSIX sockets and `poll` |
+| Sending a `Call` | `fetch` | A C library that does TLS, such as libcurl |
+
+**The client is not built on `@std.net`**, because it needs TLS, which we should not write
+ourselves, and because a browser offers nothing but `fetch`. The library for native programs
+is not chosen yet.
+
+On Wasm:
+
+* Server and client need JSPI, so Node.js 26 with the npm package. Without it they fail with a
+  clear message. In browsers there is no server.
+* The standalone `twk` is built without network access. It needs Deno's `--allow-net`, and
+  with it every program that `twk` runs can use the network. That is the same trust it has
+  for files today.
+* Bytes are copied between JavaScript and Twinkle. The cost for large bodies is to be
+  measured.
+
+What this asks of the native backend, beyond its present plan:
+
+* Tasks come first. The server cannot run without them.
+* `poll` has to wait for sockets that can be written to, not only for input, and for several
+  tasks at once with different timeouts.
+* Every waiting task has a stack of at least a page, 16 KB on macOS. The server uses one task
+  for a connection, one for a running handler, and one for a stream.
+* Looking up a host name blocks in C and would stop all tasks. `connect` and the client need
+  another way, such as a thread that only does this.
+* Writing to a closed connection must be an error and not the signal `SIGPIPE`.
+* `SIGINT` and `SIGTERM` have to reach the server as an end of `accept`.
+
+The same tests run on both, through a real socket.
 
 ## Middleware and dependencies
 
@@ -384,10 +465,23 @@ Six things, each with a test that calls the handler directly:
    The example starts a second small server for this, so it needs no internet.
 
 Users live in a `Cell` behind a capability record. A few tests go through a real socket:
-simultaneous slow and fast requests, a trap that becomes a 500, a body that is too large, a
+simultaneous slow and fast requests, several
+requests on one connection, a trap that becomes a 500, a body that is too large, a
 client that leaves a stream, and shutdown.
 
 ## Left to the builder
 
-Names and signatures of the host functions, the size of queues, the default headers, the
-log format, the order of the work, and which attributes get a method of their own.
+Names and signatures of the host functions, the limits and timeouts that have no number here,
+the default headers, the log format, and which attributes get a method of their own.
+
+## Order of the work
+
+Each step is useful alone. The first three need nothing from either backend.
+
+1. `@std.json`, from the code that the compiler has.
+2. `@std.html`.
+3. The types of `@std.http`, the router, and the HTTP parser.
+4. `@std.http.client` on Wasm.
+5. `@std.net` and the server on Wasm.
+6. The proof app.
+7. `@std.net`, server and client in native programs, once tasks work there.
