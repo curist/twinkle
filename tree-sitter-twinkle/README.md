@@ -98,17 +98,20 @@ message := "Hello, ${name}!"
 result := "2 + 2 = ${2 + 2}"
 ```
 
-### Automatic Semicolon Insertion
+### Lines and Statements
 
-Semicolons are automatically inserted at newlines following Go-style ASI rules:
+A statement ends where it cannot go on; nothing stands between two statements. The external scanner
+(`src/scanner.c`) finds the line breaks that end one (see "Lines and statements" in `docs/spec.md`):
 
 ```twinkle
-x := 1  // ASI inserts semicolon
-y := 2  // ASI inserts semicolon
+x := 1
+y := 2 z := 3
 
-// Multi-line expressions work correctly
-z := 1 +
-     2  // No semicolon inserted after +
+// These go on with the line above
+total := 1 +
+  2
+long := xs
+  .map(f)
 ```
 
 ## License

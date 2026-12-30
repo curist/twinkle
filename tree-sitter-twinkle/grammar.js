@@ -37,10 +37,7 @@ module.exports = grammar({
   rules: {
     // ===== Program Structure =====
 
-    source_file: $ => seq(
-      repeat(';'),
-      optional(statements($._top_level, $._terminator)),
-    ),
+    source_file: $ => optional(statements($, $._top_level)),
 
     _top_level: $ => choice(
       $.use_declaration,
@@ -92,9 +89,6 @@ module.exports = grammar({
       seq(optional('pub'), $.let_binding),
       seq('pub', alias($._opaque_binding, $.let_binding)),
     ),
-
-    // Statements on the same line need a `;` between them.
-    _terminator: $ => choice($._line_break, repeat1(';')),
 
     // ===== Type Declarations =====
 
@@ -196,7 +190,7 @@ module.exports = grammar({
       '{',
       repeat(seq(
         choice($.extern_signature, $.extern_type_signature),
-        optional($._terminator),
+        optional($._line_break),
       )),
       '}',
     ),
@@ -789,8 +783,7 @@ module.exports = grammar({
 
     block: $ => seq(
       '{',
-      repeat(';'),
-      optional(statements($._statement, $._terminator)),
+      optional(statements($, $._statement)),
       '}',
     ),
 
@@ -958,9 +951,13 @@ module.exports = grammar({
   ],
 });
 
-/** One or more of `statement`, with `terminator` between them and allowed at the end. */
-function statements(statement, terminator) {
-  return seq(statement, repeat(seq(terminator, statement)), optional(terminator));
+/** One or more of `statement`. One also ends where it cannot go on, without a line break. */
+function statements($, statement) {
+  return seq(
+    statement,
+    repeat(seq(optional($._line_break), statement)),
+    optional($._line_break),
+  );
 }
 
 /** `name := value` or `name: type = value`. */

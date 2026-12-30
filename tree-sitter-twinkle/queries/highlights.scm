@@ -223,7 +223,6 @@
   ":"
   "."
   ","
-  ";"
   "=>"
 ] @punctuation.delimiter
 

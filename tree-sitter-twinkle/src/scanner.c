@@ -1,5 +1,5 @@
 // Finds the line breaks that end a statement. The rules are those of the compiler's parser:
-// see "Newline boundary" in docs/spec.md.
+// see "Lines and statements" in docs/spec.md.
 
 #include "tree_sitter/parser.h"
 
@@ -47,7 +47,6 @@ static bool is_continuing_word(TSLexer *lexer) {
 // Whether a statement ends before the character ahead without a line break.
 static bool ends_statement(TSLexer *lexer) {
   switch (lexer->lookahead) {
-    case ';':
     case ',':
     case ')':
     case ']':
