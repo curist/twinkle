@@ -96,8 +96,8 @@ records are updated in place one day, their fields are no longer stable in this 
 be used again, but a read may not be moved behind the update.
 
 **A record can be told from its copy today,** as [contracts.md](../contracts.md) describes. `==` first asks whether both sides are the same object, and only then compares the fields. For a
-record that holds a NaN, `p == p` is true and `p == copy` is false. The same goes for a part whose own `eq` does not make it equal to itself. `Option` and `Result`
-are always compared by content for this reason, see [values-in-parts.md](values-in-parts.md). Records that are taken apart, copied or stored in line
+record that holds a NaN, `p == p` is true and `p == copy` is false. The same goes for a part whose own `eq` does not make it equal to itself. `Option`, `Result`
+and records with one field are always compared by content for this reason, see [values-in-parts.md](values-in-parts.md). Records that are taken apart, copied or stored in line
 must either follow that rule too, or be left alone where the difference would show, as `opt/record_vars.tw` does.
 
 ## Where C is generated from
