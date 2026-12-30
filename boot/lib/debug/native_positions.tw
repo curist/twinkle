@@ -4,7 +4,7 @@
 //! change when code above them moves in a source file. A trace gets to a line of C with the tables that
 //! `native_calls` describes.
 //!
-//! The bytes: a version, the root folder of the project, the files, the number of functions, and the functions in
+//! The bytes: a version, the root folder of the project, the origins, the number of functions, and the functions in
 //! the order of their names. Each has the length of the start that its name shares with the one before, the
 //! rest of the name, the size of its line program and the line program itself. An offset there is a line of the
 //! C function, which starts with 1. Only lines that call something have a position, since nobody can ask for another.
@@ -15,7 +15,7 @@ use compiler.codegen.c.names.{c_name}
 use lib.debug.bytes.{push_str, push_uleb, read_str, read_uleb}
 use lib.debug.function_key.{key_of}
 use lib.debug.section
-use lib.debug.section.{FileEntry, LineEntry}
+use lib.debug.section.{LineEntry, Origin}
 
 /// `name` is the one in Twinkle.
 pub type FunctionLines = .{ name: String, lines: Vector<LineEntry> }
@@ -23,18 +23,18 @@ pub type FunctionLines = .{ name: String, lines: Vector<LineEntry> }
 pub type Positions = .{
   bytes: Vector<Byte>,
   root: String,
-  files: Vector<FileEntry>,
+  origins: Vector<Origin>,
   count: Int,
   // Where the functions start.
   functions: Int,
 }
 
-version := 2
+version := 3
 
-pub fn encode(root: String, files: Vector<FileEntry>, functions: Vector<FunctionLines>) Vector<Byte> {
+pub fn encode(root: String, origins: Vector<Origin>, functions: Vector<FunctionLines>) Vector<Byte> {
   out := push_uleb([], version)
   out = push_str(out, root)
-  out = section.push_files(out, files)
+  out = section.push_origins(out, origins)
   out = push_uleb(out, functions.len())
   before := ""
   for f in functions.sort_by(fn(a, b) { a.name.compare(b.name) }) {
@@ -63,9 +63,11 @@ pub fn decode(bytes: Vector<Byte>) Positions? {
     return .None
   }
   root := read_str(bytes, v.pos)
-  files := section.read_files(bytes, root.pos)
-  count := read_uleb(bytes, files.pos)
-  .Some(.{ bytes, root: root.value, files: files.files, count: count.value, functions: count.pos })
+  origins := section.read_origins(bytes, root.pos)
+  count := read_uleb(bytes, origins.pos)
+  .Some(
+    .{ bytes, root: root.value, origins: origins.origins, count: count.value, functions: count.pos },
+  )
 }
 
 pub type Known = .{ key: Int, function: FunctionLines }

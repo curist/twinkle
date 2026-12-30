@@ -30,13 +30,20 @@ CASES = {
                  'first of two', 'second of two', 'capacity', 'letters'],
     'callers.tw': ['map', 'sort', 'fold', 'iterator', 'closure', 'generic', 'generic numbers', 'defer', 'in defer', 'tail calls',
                    'last calls', 'other shape', 'loop of calls', 'each other', 'recursion', 'deep', 'deep in turns',
-                   'without a pattern', 'too deep', 'deep before'],
+                   'put in place', 'put in place by turns',
+                   'library', 'library with its own error', 'without a pattern', 'too deep', 'deep before'],
     'tasks.tw': ['awaited', 'awaited twice', 'awaited late', 'not awaited', 'caught', 'in the program', 'overflow',
                  'caught overflow', 'closed channel', 'nobody left'],
     'deadlocks.tw': ['alone', 'a task waits first', 'the program waits first', 'after a yield', 'a task ends last',
                      'the program has ended', 'for each other', 'after sleeping'],
     'overflow.tw': [''],
     'files/main.tw': [''],
+}
+# The functions of some traces: here the optimizer moves code, and does it for both backends.
+FUNCTIONS = {
+    ('callers.tw', 'put in place'): ['pick', '<script>'],
+    ('callers.tw', 'library'): ['cut', '<script>'],
+    ('callers.tw', 'library with its own error'): ['seen', '<script>'],
 }
 # A program of several files in C, and a small function that each of them has a copy of.
 MANY = 400
@@ -90,6 +97,23 @@ def shown(command, colors=False, environment={}, feed=None):
     return p.stdout.decode(errors='replace'), p.stderr.decode(errors='replace'), p.returncode
 
 
+def wrong_names(what, text, program, case):
+    """The function in each line of a trace is the one that its place is in, also if the optimizer moved the code."""
+    problems = []
+    names = re.findall(r'^  at (\S+)', text, re.M)
+    if names != FUNCTIONS.get((program, case), names):
+        problems.append(f'{what}: the functions are {names}')
+    for name, file, line in re.findall(r'^  at (\S+) \((\S+\.tw):(\d+):\d+\)$', text, re.M):
+        with open(f'{TRACES}/{file}') as f:
+            before = f.read().split('\n')[:int(line)]
+        # What is in a function is indented, and so are the lines of a long statement outside.
+        outside = [l for l in before if re.match(r'\w', l)]
+        start = re.match(r'(?:pub )?fn (\w+)', outside[-1])
+        if name not in (start[1] if start else '<script>', '<closure>'):
+            problems.append(f'{what}: line {line} of {file} is not in {name}')
+    return problems
+
+
 def differences(what, got, want):
     if got == want:
         return []
@@ -132,6 +156,7 @@ class Check:
                     continue  # it has no collector
                 got = shown(natively([exe, case]), False, environment)
                 problems += differences(f'{program} {case}, {build}{mode}', got, self.wanted(program, case))
+            problems += wrong_names(f'{program} {case}, {build}', got[1], program, case)
         if build == 'check':
             return problems
         case = CASES[program][0]

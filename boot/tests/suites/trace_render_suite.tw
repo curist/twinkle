@@ -2,7 +2,7 @@ use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use lib.debug.section.{DebugSection, FileEntry, FuncDebug}
+use lib.debug.section.{DebugSection, FuncDebug, Origin}
 use lib.debug.stack.{Frame}
 use lib.debug.trace
 use lib.source.report.{RenderConfig}
@@ -35,17 +35,17 @@ fn ensure_root() Result<Void, String> {
 }
 
 fn sample_at(path: String) DebugSection {
-  files: Vector<FileEntry> = [.{ file_id: 0, path }]
+  origins: Vector<Origin> = [.{ path, function: "" }]
   funcs: Vector<FuncDebug> = [
     .{
       body_start: 100,
       lines: [
-        .{ offset: 0, file_id: 0, line: 1, column: 1, width: 6 },
-        .{ offset: 8, file_id: 0, line: 2, column: 1, width: 10 },
+        .{ offset: 0, origin: 0, line: 1, column: 1, width: 6 },
+        .{ offset: 8, origin: 0, line: 2, column: 1, width: 10 },
       ],
     },
   ]
-  .{ files, funcs }
+  .{ origins, funcs }
 }
 
 fn sample() DebugSection {
@@ -57,18 +57,21 @@ fn sample() DebugSection {
 // frame_at(200,_) -> @std/io.tw:19:3 ; frame_at(110,_) -> src/a.tw:2:1 ;
 // frame_at(100,_) -> src/a.tw:1:1.
 fn sample_mixed() DebugSection {
-  files: Vector<FileEntry> = [.{ file_id: 0, path: rel_path }, .{ file_id: 1, path: "@std/io.tw" }]
+  origins: Vector<Origin> = [
+    .{ path: rel_path, function: "" },
+    .{ path: "@std/io.tw", function: "" },
+  ]
   funcs: Vector<FuncDebug> = [
     .{
       body_start: 100,
       lines: [
-        .{ offset: 0, file_id: 0, line: 1, column: 1, width: 6 },
-        .{ offset: 8, file_id: 0, line: 2, column: 1, width: 10 },
+        .{ offset: 0, origin: 0, line: 1, column: 1, width: 6 },
+        .{ offset: 8, origin: 0, line: 2, column: 1, width: 10 },
       ],
     },
-    .{ body_start: 200, lines: [.{ offset: 0, file_id: 1, line: 19, column: 3, width: 5 }] },
+    .{ body_start: 200, lines: [.{ offset: 0, origin: 1, line: 19, column: 3, width: 5 }] },
   ]
-  .{ files, funcs }
+  .{ origins, funcs }
 }
 
 fn frame_at(offset: Int, name: String) Frame {
@@ -134,6 +137,18 @@ pub fn suite() runner.Suite {
         try assert.str_contains(out, "at cell (${rel_path}:2:1)")
         try assert.str_contains(out, "at <script> (${rel_path}:1:1)")
         .Ok
+      },
+    )
+    .test(
+      "names the function that a place is in, and not the one that the optimizer put it into",
+      fn() {
+        section := sample()
+        section.origins = .append(.{ path: rel_path, function: "helper" })
+        section.funcs[0].lines[1].origin = 1
+        frames: Vector<Frame> = [frame_at(110, "user__$main::f"), frame_at(100, "user__$main::f")]
+        out := trace.render_trace(section, frames, "boom", plain(), root)
+        try assert.str_contains(out, "at helper (${rel_path}:2:1)")
+        assert.str_contains(out, "at f (${rel_path}:1:1)")
       },
     )
     .test(
@@ -204,7 +219,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "degrades to location-only for an @-logical FileEntry.path regardless of source_root",
+      "degrades to location-only for an @-logical Origin.path regardless of source_root",
       fn() {
         out := trace.render_trace(
           sample_at("@std/vector.tw"),

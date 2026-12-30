@@ -36,7 +36,8 @@ use compiler.codegen.c.type_ids.{is_object}
 use compiler.codegen.c.uses.{Uses, no_uses}
 use compiler.codegen.c.values.{Types, types_of}
 use compiler.codegen.c.versions.{is_in_c, place_in_state}
-use compiler.codegen.debug_lines.{RawLine, line_entries, sources, used_files}
+use compiler.codegen.debug_lines.{RawLine, sources}
+use compiler.codegen.emit.closures.{is_trampoline}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.runtime.core.{eq_record_NAME}
 use compiler.codegen.type_order.{type_def_name}
@@ -301,9 +302,10 @@ fn function_file_lines(
   lines := declare(ctx, file.uses, own)
 
   // Functions of the source keep their frames when they call another one at their end. The specification says
-  // which calls give it up, and only those do. Clang wants to know before the first call of the function.
+  // which calls give it up, and only those do. Clang wants to know before the first call of the function. What
+  // it puts a function into decides for that one too, so this also holds for the trampolines of closures.
   frames := fn(name) {
-    if traced and written.get(name).unwrap().has_positions() {
+    if traced and (written.get(name).unwrap().has_positions() or is_trampoline(name)) {
       "TW_KEEPS_FRAME "
     } else {
       ""
@@ -374,12 +376,13 @@ fn position_lines(
   root: String,
   tables: Vector<String>,
 ) Vector<String> {
-  reg := sources(linked.debug_files)
+  from := sources(linked.debug_files)
   functions := collect w in written.values().filter(has_positions) {
-    native_positions.FunctionLines.{ name: w.name, lines: line_entries(reg, w.marks) }
+    (with_origins, lines) := from.line_entries(w.name, w.marks)
+    from = with_origins
+    native_positions.FunctionLines.{ name: w.name, lines }
   }
-  files := used_files(linked.debug_files, functions.map(fn(f) { f.lines }))
-  bytes := native_positions.encode(root, files, functions)
+  bytes := native_positions.encode(root, from.origins, functions)
 
   // The names are those in the assembly, on any system.
   ["#ifdef TW_TRACES"]

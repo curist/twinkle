@@ -2,7 +2,10 @@
 //! carries (`lib.debug.section`). Both backends use it, so a trace names the same places.
 
 use compiler.artifacts.{DebugFile}
-use lib.debug.section.{FileEntry, LineEntry}
+use compiler.codegen.enclosing_function
+use compiler.codegen.enclosing_function.{Part}
+use lib.debug.demangle.{demangle_frame_name}
+use lib.debug.section.{LineEntry, Origin}
 use lib.source.registry
 use lib.source.registry.{FileRegistry}
 use lib.source.span
@@ -11,18 +14,41 @@ use lib.source.span.{Span}
 /// The code from `offset` on comes from `span`. What an offset counts depends on the backend.
 pub type RawLine = .{ offset: Int, span: Span }
 
-/// The text of the files, which stays in the compiler.
-pub fn sources(files: Vector<DebugFile>) FileRegistry {
-  reg := registry.empty()
-  for f in files {
-    reg = .add_file_with_id(f.file_id, f.path, f.source)
-  }
-  reg
+/// The files of a program, which stay in the compiler, and what the program needs of them.
+pub type Sources = .{
+  files: Dict<Int, DebugFile>,
+  reg: FileRegistry,
+  // The functions in each file, as soon as somebody asks for them.
+  parts: Dict<Int, Vector<Part>>,
+  // Only what some entry refers to, so that a small program does not carry the names of the whole prelude.
+  origins: Vector<Origin>,
+  known: Dict<String, Int>,
 }
 
-/// The positions, so that nobody needs the text of a file to name a place in it. An entry that says the same as the one
-/// before is left out.
-pub fn line_entries(reg: FileRegistry, lines: Vector<RawLine>) Vector<LineEntry> {
+pub fn sources(files: Vector<DebugFile>) Sources {
+  s := Sources.{
+    files: Dict.new(),
+    reg: registry.empty(),
+    parts: Dict.new(),
+    origins: [],
+    known: Dict.new(),
+  }
+  for f in files {
+    s.files[f.file_id] = f
+    s.reg = .add_file_with_id(f.file_id, f.path, f.source)
+  }
+  s
+}
+
+/// Line and column, so that nobody needs the text of a file to name a place in it. `name` is that of the code, as it is in the
+/// program. An entry that says the same as the one before is left out.
+pub fn line_entries(s: Sources, name: String, lines: Vector<RawLine>) (Sources, Vector<LineEntry>) {
+  // The compiler makes some functions itself, such as the comparison of a type. They always keep their own name.
+  own: String? = if name.split("<")[0].contains("::") {
+    .Some(demangle_frame_name(name))
+  } else {
+    .None
+  }
   entries: Vector<LineEntry> = []
   last := RawLine.{ offset: 0, span: span.unknown() }
   for l in lines {
@@ -33,37 +59,45 @@ pub fn line_entries(reg: FileRegistry, lines: Vector<RawLine>) Vector<LineEntry>
     if entries.len() > 0 and entries[entries.len() - 1].offset == l.offset {
       entries = .drop_last()
     }
-    entries = .append(entry(reg, l))
+    (with_origin, entry) := s.entry(own, l)
+    s = with_origin
+    entries = .append(entry)
   }
-  entries
+  (s, entries)
 }
 
-fn entry(reg: FileRegistry, l: RawLine) LineEntry {
-  case reg.line_col(l.span) {
-    .Some(at) => .{
-      offset: l.offset,
-      file_id: l.span.file_id,
-      line: at.line,
-      column: at.column,
-      width: reg.width(l.span).unwrap_or(1),
+fn entry(s: Sources, own: String?, l: RawLine) (Sources, LineEntry) {
+  case s.reg.line_col(l.span) {
+    .Some(at) => {
+      (with_origin, origin) := s.origin_of(own, l.span)
+      width := s.reg.width(l.span).unwrap_or(1)
+      (with_origin, .{ offset: l.offset, origin, line: at.line, column: at.column, width })
     },
-    .None => .{ offset: l.offset, file_id: -1, line: 0, column: 0, width: 0 },
+    .None => (s, .{ offset: l.offset, origin: -1, line: 0, column: 0, width: 0 }),
   }
 }
 
-/// Those of `files` that one of `programs` refers to, so that a small program does not carry the names of
-/// the whole prelude.
-pub fn used_files(files: Vector<DebugFile>, programs: Vector<Vector<LineEntry>>) Vector<FileEntry> {
-  used: Dict<Int, Bool> = Dict.new()
-  for lines in programs {
-    for l in lines {
-      used[l.file_id] = true
+// The place is in the function `own`, or else its origin has the name of the function that it is in.
+fn origin_of(s: Sources, own: String?, at: Span) (Sources, Int) {
+  if !s.parts.has(at.file_id) {
+    s.parts[at.file_id] = case s.files[at.file_id].and_then(fn(f) { f.tree }) {
+      .Some(tree) => enclosing_function.parts(tree),
+      .None => [],
     }
   }
-  collect f in files {
-    if !used.has(f.file_id) {
-      continue
-    }
-    .{ file_id: f.file_id, path: f.path }
+  name := enclosing_function.name_at(s.parts[at.file_id].unwrap_or([]), at.start)
+  if own.is_none() or own == .Some(name) {
+    name = ""
+  }
+  key := "${at.file_id} ${name}"
+  case s.known[key] {
+    .Some(i) => (s, i),
+    .None => {
+      i := s.origins.len()
+      s.known[key] = i
+      path := s.files[at.file_id].map(fn(f) { f.path }).unwrap_or("")
+      s.origins = .append(.{ path, function: name })
+      (s, i)
+    },
   }
 }

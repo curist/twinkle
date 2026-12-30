@@ -102,13 +102,13 @@ fn test_frame() Result<Void, String> {
 }
 
 fn line(offset: Int, line: Int) LineEntry {
-  .{ offset, file_id: 0, line, column: 3, width: 2 }
+  .{ offset, origin: 0, line, column: 3, width: 2 }
 }
 
 fn positions() Vector<Byte> {
   native_positions.encode(
     "/no/such/folder",
-    [.{ file_id: 0, path: "main.tw" }],
+    [.{ path: "main.tw", function: "" }],
     [
       .{ name: "user__$main::outer", lines: [line(2, 2), line(4, 4)] },
       .{ name: "user__$main::inner", lines: [line(6, 9)] },
@@ -120,7 +120,7 @@ fn positions() Vector<Byte> {
 fn test_positions() Result<Void, String> {
   p := try native_positions.decode(positions()).ok_or("does not decode")
   try assert.equal(p.root, "/no/such/folder")
-  try assert.equal(p.files.len(), 1)
+  try assert.equal(p.origins.len(), 1)
   found := p.functions_with([key("other"), key("nobody"), key("inner")])
   try assert.equal(
     found.map(fn(f) { f.function.name }),

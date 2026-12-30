@@ -15,26 +15,35 @@
 use @std.fs
 use @std.path
 
-use .section
-use .section.{DebugSection, FileEntry, LineEntry}
+use .section.{DebugSection, LineEntry, Origin}
 use .stack.{Frame}
 
 /// A frame's resolved source position: file name plus 1-based line/column, and how many characters
 /// of the line belong to it.
 pub type FrameLoc = .{ file: String, line: Int, column: Int, width: Int }
 
-/// A frame with its mangled function name and its position, as far as they are known.
+/// A frame with its mangled function name, or its name in the source, and its position, as far as they are known.
 pub type ResolvedFrame = .{ name: String?, location: FrameLoc? }
 
-/// A frame that is at `entry` of the line program of its function.
-pub fn frame_at(files: Vector<FileEntry>, name: String?, entry: LineEntry?) ResolvedFrame {
-  location := case entry {
-    .Some(e) => section
-      .file_path(files, e.file_id)
-      .map(fn(file) { FrameLoc.{ file, line: e.line, column: e.column, width: e.width } }),
-    .None => .None,
+/// A frame that is at `entry` of the line program of its function. `name` is that of the code, and gives way to the one of the
+/// function that the place is in.
+pub fn frame_at(origins: Vector<Origin>, name: String?, entry: LineEntry?) ResolvedFrame {
+  nowhere := ResolvedFrame.{ name, location: .None }
+  e := case entry {
+    .Some(e) => e,
+    .None => return nowhere,
   }
-  .{ name, location }
+  case origins.get(e.origin) {
+    .Some(o) => .{
+      name: if o.function == "" {
+        name
+      } else {
+        .Some(o.function)
+      },
+      location: .Some(.{ file: o.path, line: e.line, column: e.column, width: e.width }),
+    },
+    .None => nowhere,
+  }
 }
 
 /// Resolve every frame in stack order using only the section's embedded
@@ -43,7 +52,7 @@ pub fn symbolicate(sec: DebugSection, frames: Vector<Frame>) Vector<ResolvedFram
   resolved: Vector<ResolvedFrame> = []
 
   for fr in frames {
-    resolved = .append(frame_at(sec.files, fr.name, sec.lookup(fr.code_offset)))
+    resolved = .append(frame_at(sec.origins, fr.name, sec.lookup(fr.code_offset)))
   }
 
   resolved

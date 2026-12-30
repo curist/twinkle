@@ -10,7 +10,7 @@ use @std.date
 use @std.proc
 
 use compiler.artifacts.{DebugFile}
-use compiler.codegen.debug_lines.{RawLine, line_entries, sources, used_files}
+use compiler.codegen.debug_lines.{RawLine, sources}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.type_order.{compute_type_order, type_def_has_self_edge, type_def_name}
 use compiler.codegen.wasm_ir.{
@@ -808,6 +808,7 @@ type LocalGroup = .{ count: Int, ty: ValType }
 // `encode_code_section_payload`; the caller translates it to a module-absolute
 // offset once the code section's own module offset is known.
 type RawFunc = .{
+  name: String,
   func_idx: Int,
   body_start: Int,
   lines: Vector<RawLine>,
@@ -1027,6 +1028,7 @@ fn encode_code_section_payload(funcs: Vector<FuncDef>, ctx: WasmCtx) CodeSection
 
     captured = .append(
       .{
+        name: f.name,
         func_idx: ctx.func_idx_of(f.name),
         body_start,
         lines: cache.lines,
@@ -1752,6 +1754,7 @@ fn emit_wasm_parts(
     for cf in code.funcs {
       module_debug = .append(
         .{
+          name: cf.name,
           func_idx: cf.func_idx,
           body_start: payload_module_offset + cf.body_start,
           lines: cf.lines,
@@ -1777,16 +1780,17 @@ fn emit_wasm_parts(
   }
 
   // twinkle.debug custom section (id=0): source-mapped line program with
-  // precomputed line/col and a source-less file table. The emitted section
+  // precomputed line/col and a source-less table of origins. The emitted section
   // itself never carries source text; the disk-backed renderer re-reads files
   // by path when it wants a snippet.
   if !strip_debug and module_debug.len() > 0 {
-    reg := sources(debug_files)
+    from := sources(debug_files)
     enriched: Vector<section.FuncDebug> = collect rf in module_debug {
-      .{ body_start: rf.body_start, lines: line_entries(reg, rf.lines) }
+      (with_origins, lines) := from.line_entries(rf.name, rf.lines)
+      from = with_origins
+      .{ body_start: rf.body_start, lines }
     }
-    files := used_files(debug_files, enriched.map(fn(f) { f.lines }))
-    dbg_bytes := section.encode(.{ files, funcs: enriched })
+    dbg_bytes := section.encode(.{ origins: from.origins, funcs: enriched })
     dbg_payload := empty_wasm_buf().emit_name(section.section_name).emit_bytes(dbg_bytes)
     buf = .emit_section_into(0x00, dbg_payload)
   }

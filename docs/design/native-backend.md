@@ -1110,10 +1110,16 @@ comes alone.
 Of a long list the middle is left out, so the innermost calls stay and the outermost ones, which say where it started. V8 gives at most the 1000 innermost calls, and natively
 no more are noted. If there were more, nobody knows how many and where they started, and the trace says so.
 
+**Names after our own inliner**, on both backends: a line of the trace has the name of the function that its place is in, and not of the one that the optimizer put the code into. That name comes
+from the syntax tree (`boot/compiler/codegen/enclosing_function.tw`) and is stored with the file of the place. Code of the library that was put into a function of the program has the place of the
+call (`boot/compiler/opt/inline.tw`), since a trace shows no places in the library. The function that the code was put into has no line of its own. What that would take is in
+[the plan](../plans/archive/native-traces.md#a-line-for-each-call-that-our-inliner-removed).
+
 **When the stack runs out**, the handler of the signal has the registers. The innermost function never counts, since it had not started. Its table says whether it had its frame already, and so
 where the address of its caller is.
 
-What clang may not do in a program with traces: make one call out of two (`TW_KEEP_CALLS_APART`, `TW_APART`), and give up a frame that the specification keeps (`TW_KEEPS_FRAME`).
+What clang may not do in a program with traces: make one call out of two (`TW_KEEP_CALLS_APART`, `TW_APART`), and give up a frame that the specification keeps (`TW_KEEPS_FRAME`). The
+trampolines of closures keep theirs as well: clang puts the closure into them, and then the attribute of the trampoline decides.
 A frame that it has to give up has no position, in case it stays.
 
 `tools/native/build.sh --strip-debug` leaves all of it out, and an error shows its message and a note, as with `twk build --strip-debug` for Wasm.

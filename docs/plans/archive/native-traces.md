@@ -84,6 +84,7 @@ What is stored, and what is not:
 | Lines without a call | Left out. No return address leads there. A line has a call if a name is followed by arguments, which may be a macro without one, but never misses any |
 | Offsets in the source | Left out. Line and column are enough, and the snippet is looked up by its line, also in a file that changed |
 | The end of a position | Its number of characters on the first line, which is what gets underlined |
+| Functions | The name of the function that a place is in, with its file, and only if our inliner put the code into another one |
 | Distance and line | In one number, if the line is the same or one of the next six |
 | Distances between calls | In units of four bytes on arm64 |
 
@@ -110,8 +111,8 @@ Instructions and bytes, which do not depend on what else a machine does. macOS o
 | --- | --- | --- | --- |
 | Benchmarks (`awfy.tw`), instructions | 9.905 G | 9.921 G | +0.2% |
 | The compiler checking itself, instructions | 8.58 G | 8.60 G | +0.2% |
-| `println("hello")`, file | 75 KB | 178 KB | The renderer is about 80 KB of code, and its names take 17 KB |
-| The compiler, file | 8.6 MB | 10.1 MB | 0.5 MB is code with the renderer, 0.5 MB positions, 0.5 MB tables of calls |
+| `println("hello")`, file | 75 KB | 179 KB | The renderer is about 80 KB of code, and its names take 17 KB |
+| The compiler, file | 8.7 MB | 10.2 MB | 0.5 MB is code with the renderer, 0.5 MB positions, 0.5 MB tables of calls |
 
 - Before this, the compiler was 9.7 MB without any traces. 1 MB of that were tables for unwinding, which nobody reads and which are gone now.
 - The code that is added besides the renderer is in cold places: each trap has a call of its own.
@@ -139,6 +140,22 @@ And there are limits:
 - With the address sanitizer (`--check`) a full stack is reported by the sanitizer.
 - The file contains the path of the project's folder, since the source is read from there. `--strip-debug` leaves it out.
 - `cc` has to be clang 21 or later. With an older one there is only `--strip-debug`.
+
+## A line for each call that our inliner removed
+
+Not built. Today `f` calling `g` calling `h`, with `g` put into `f`, shows `h` and then `g`, with the place in `g`. The line of `f` is missing. Clang's own inlining does not have this problem, since
+its assembly names every function on the way.
+
+**How it could work.** The inliner copies a body and walks all of it anyway. For each call that it removes, it would make a number for "code of this file, called from there", and
+write it into the copied positions in place of the number of the file. So a position in the compiler stays as large as it is, and nothing else has to know. Calls inside of copied code
+refer to the number that they were copied under, which gives the whole way. Only `debug_lines.tw` resolves the numbers. An origin in the stored data gets the origin and the position of
+its call, and the renderer writes one line for each step. Code of the library would then need no rule of its own: its lines are left out like those of its frames.
+
+**What it costs**, as an estimate from the compiler: our inliner puts named functions into others in about 3,200 places. Each needs an origin of its own, about 8 to 12 bytes with the changes from
+and to it. That is 25 to 40 KB for the Wasm section and the same for the native file, less than half a percent of either. The work while compiling is one table entry for each removed call.
+Functions that only the inliner of closures and the simplifier move are not in that number.
+
+**What needs care:** passes that compare positions, a cache that stores optimized code, which would need the table too, and the limit of 1000 calls, which counts frames and not lines.
 
 ## What building it showed
 

@@ -87,7 +87,7 @@ pub fn render(
     for place in known.find(fn(k) { k.address == address }).map(fn(k) { k.places }).unwrap_or([]) {
       case functions.find(fn(f) { f.key == place.function }) {
         .Some(f) => frames = .append(
-          frame_at(p.files, .Some(f.function.name), entry_in(f.function.lines, place.line)),
+          frame_at(p.origins, .Some(f.function.name), entry_in(f.function.lines, place.line)),
         ),
         .None => {},
       }

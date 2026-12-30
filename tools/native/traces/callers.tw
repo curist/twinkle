@@ -1,5 +1,7 @@
 // Errors below functions of the prelude, closures, generic functions, `defer` and tail calls.
+use @std.buffer
 use @std.proc
+use @std.view
 
 type Pair<A> = .{ first: A, second: A }
 
@@ -108,6 +110,47 @@ fn wander(n: Int) Int {
   }
 }
 
+// The compiler puts the first of these into the second, and `after_even` into `before_odd`.
+fn pick(xs: Vector<Int>, i: Int) Int {
+  xs[i]
+}
+
+fn around(n: Int) Int {
+  pick([1, 2, 3], n) + 1
+}
+
+fn before_odd(n: Int, xs: Vector<Int>) Int {
+  if n == 0 {
+    xs[7]
+  } else {
+    1 + after_even(n - 1, xs)
+  }
+}
+
+fn after_even(n: Int, xs: Vector<Int>) Int {
+  1 + before_odd(n - 1, xs)
+}
+
+// Functions of the library in place of their calls. The first one fails in its own code.
+fn cut(n: Int) Int {
+  b := buffer.new(8)
+  sum := 0
+  for i in 0..n {
+    b = .truncate(8 - i)
+    sum = sum + b.len()
+  }
+  sum
+}
+
+fn seen(n: Int) Int {
+  v := view.from([1, 2, 3])
+  sum := 0
+  for i in 0..n {
+    sum = sum + v.at(i)
+  }
+  sum
+}
+
 kind := proc.args()[1]
 result := cond {
   kind == "map" => [2, 1, 0].map(fn(x) { invert(x) }).len(),
@@ -139,6 +182,14 @@ result := cond {
   kind == "recursion" => sum_down(5),
   kind == "deep" => sum_down(200),
   kind == "deep in turns" => [1].map(fn(x) { 1 + ping(40 * x) }).len(),
+  kind == "put in place" => around(9),
+  kind == "put in place by turns" => [1]
+    .map(fn(x) {
+      before_odd(40, [x])
+    })
+    .len(),
+  kind == "library" => cut(20),
+  kind == "library with its own error" => seen(20),
   kind == "without a pattern" => wander(60),
   kind == "too deep" => wander(1500),
   kind == "deep before" => sum_down(28),

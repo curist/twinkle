@@ -54,6 +54,7 @@ use .suites.core_ir_suite
 use .suites.cyclic_alias_suite
 use .suites.cyclic_results_suite
 use .suites.dce_funcs_suite
+use .suites.debug_lines_suite
 use .suites.debug_section_suite
 use .suites.debug_steps_suite
 use .suites.defer_block_suite
@@ -379,6 +380,7 @@ suites := [
   builtin_vectors_suite.suite(),
   query_analyze_suite.suite(),
   ast_path_suite.suite(),
+  debug_lines_suite.suite(),
   debug_section_suite.suite(),
   debug_steps_suite.suite(),
   stack_parse_suite.suite(),

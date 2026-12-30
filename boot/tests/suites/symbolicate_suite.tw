@@ -2,7 +2,7 @@ use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use lib.debug.section.{DebugSection, FileEntry, FuncDebug}
+use lib.debug.section.{DebugSection, FuncDebug, Origin}
 use lib.debug.stack.{Frame}
 use lib.debug.symbolicate
 
@@ -12,18 +12,18 @@ use lib.debug.symbolicate
 // module PCs, matching what the encoder records — so a frame's parsed
 // code_offset can be looked up directly with no translation.
 fn sample() DebugSection {
-  files: Vector<FileEntry> = [.{ file_id: 0, path: "main.tw" }, .{ file_id: 3, path: "util.tw" }]
+  origins: Vector<Origin> = [.{ path: "main.tw", function: "" }, .{ path: "util.tw", function: "" }]
   funcs: Vector<FuncDebug> = [
     .{
       body_start: 100,
       lines: [
-        .{ offset: 0, file_id: 0, line: 1, column: 1, width: 6 },
-        .{ offset: 8, file_id: 0, line: 2, column: 1, width: 10 },
+        .{ offset: 0, origin: 0, line: 1, column: 1, width: 6 },
+        .{ offset: 8, origin: 0, line: 2, column: 1, width: 10 },
       ],
     },
-    .{ body_start: 200, lines: [.{ offset: 0, file_id: 3, line: 2, column: 3, width: 1 }] },
+    .{ body_start: 200, lines: [.{ offset: 0, origin: 1, line: 2, column: 3, width: 1 }] },
   ]
-  .{ files, funcs }
+  .{ origins, funcs }
 }
 
 fn write_fixture(path: String, content: String) Result<Void, String> {
