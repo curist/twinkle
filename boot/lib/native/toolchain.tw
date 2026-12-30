@@ -23,8 +23,8 @@ type Found = .{ candidate: Candidate, identity: Vector<String> }
 
 nobody_there := "there is no C compiler: install zig (https://ziglang.org) or clang, or set CC to one that understands the options of clang"
 
-/// CC, zig or clang, in this order.
-pub fn find(req: Request) Result<Toolchain, String> {
+/// CC, zig or clang, in this order. They run in `folder`, since `zig cc --version` leaves a file where it runs.
+pub fn find(req: Request, folder: String) Result<Toolchain, String> {
   checked := fn(name: String) {
     req.c_options.any(fn(o) { o.starts_with("-fsanitize=") and o.contains(name) })
   }
@@ -35,18 +35,18 @@ pub fn find(req: Request) Result<Toolchain, String> {
 
   is_zig := false
   found := cond {
-    chosen.len() > 0 => try named(req, chosen).map_err(fn(why) {
+    chosen.len() > 0 => try named(req, chosen, folder).map_err(fn(why) {
       "CC is '${req.variable("CC")}', but ${why}"
     }),
-    _ => case zig(req) {
+    _ => case zig(req, folder) {
       // It accepts the address sanitizer and then checks nothing.
       .Ok(found) => if checked("") {
-        try clang(req)
+        try clang(req, folder)
       } else {
         is_zig = true
         found
       },
-      .Err(_) => try clang(req),
+      .Err(_) => try clang(req, folder),
     },
   }
 
@@ -59,7 +59,7 @@ pub fn find(req: Request) Result<Toolchain, String> {
   if req.system != "" {
     tools.words = .concat(["-target", req.system])
   }
-  tools.system = (try output_of(tools.words.append("-dumpmachine"))).trim()
+  tools.system = (try output_of(tools.words.append("-dumpmachine"), folder)).trim()
 
   // On Linux the C library becomes a part of the program, which then runs on every distribution.
   if is_zig and req.system == "" and tools.system.contains("linux") {
@@ -70,31 +70,34 @@ pub fn find(req: Request) Result<Toolchain, String> {
   .Ok(tools)
 }
 
-fn named(req: Request, words: Vector<String>) Result<Found, String> {
+fn named(req: Request, words: Vector<String>, folder: String) Result<Found, String> {
   words[0] = try locate(req, words[0])
-  identify(.{ words, version: words.append("--version") })
+  identify(.{ words, version: words.append("--version") }, folder)
 }
 
 // For any processor of this kind and not only the one here, and without the checks for undefined
 // behaviour that zig adds to -O0.
-fn zig(req: Request) Result<Found, String> {
+fn zig(req: Request, folder: String) Result<Found, String> {
   program := try locate(req, "zig")
-  identify(.{
-    words: [program, "cc", "-mcpu=baseline", "-fno-sanitize=undefined"],
-    version: [program, "version"],
-  })
+  identify(
+    .{
+      words: [program, "cc", "-mcpu=baseline", "-fno-sanitize=undefined"],
+      version: [program, "version"],
+    },
+    folder,
+  )
 }
 
-fn clang(req: Request) Result<Found, String> {
+fn clang(req: Request, folder: String) Result<Found, String> {
   program := try locate(req, "clang").map_err(fn(_) { nobody_there })
-  identify(.{ words: [program], version: [program, "--version"] }).map_err(fn(why) {
+  identify(.{ words: [program], version: [program, "--version"] }, folder).map_err(fn(why) {
     "${nobody_there} (${why})"
   })
 }
 
 // Its version, and the file that it is, since another one can have the same version.
-fn identify(candidate: Candidate) Result<Found, String> {
-  version := try output_of(candidate.version)
+fn identify(candidate: Candidate, folder: String) Result<Found, String> {
+  version := try output_of(candidate.version, folder)
   file := case fs.info(candidate.words[0]) {
     .Ok(info) => "${info.size} ${info.modified}",
     .Err(_) => "",
@@ -140,8 +143,9 @@ pub fn words_of(text: String) Vector<String> {
   text.split(" ").filter(fn(word) { word != "" })
 }
 
-fn output_of(words: Vector<String>) Result<String, String> {
+fn output_of(words: Vector<String>, folder: String) Result<String, String> {
   cmd := proc.command(words)
+  cmd.folder = folder
   case cmd.run() {
     .Ok(done) => if done.exit_code == 0 {
       .Ok(done.stdout)

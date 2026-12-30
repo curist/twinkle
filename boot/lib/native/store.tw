@@ -113,8 +113,8 @@ fn copy(from: String, to: String) Result<Void, fs.FsError> {
 type Kept = .{ file: String, size: Int, modified: Int }
 
 fn newest_first(a: Kept, b: Kept) Order {
-  case Int.compare(b.modified, a.modified) {
-    .Eq => String.compare(a.file, b.file),
+  case b.modified.compare(a.modified) {
+    .Eq => a.file.compare(b.file),
     order => order,
   }
 }
@@ -145,7 +145,7 @@ pub fn clean(store: Store, folder: String) {
   }
 
   all := 0
-  for k in kept.sort_by(fn(a, b) { newest_first(a, b) }) {
+  for k in kept.sort_by(fn(a, b) { a.newest_first(b) }) {
     all = all + k.size
     if all > store.most_mb << 20 {
       _ := fs.remove(k.file)

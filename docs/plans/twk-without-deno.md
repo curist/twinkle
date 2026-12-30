@@ -4,9 +4,12 @@
 the machine it builds native programs. The design is in [native-backend.md](../design/native-backend.md), the boundaries to other parts in
 [native-boundaries.md](native-boundaries.md).
 
-## What is missing
+**Status:** steps 1 to 5 are built. What is left are the [open questions](#open-questions), and the two parts for which there is a place in `boot/lib/native`:
+tables for traces, when that branch is merged, and C libraries.
 
-Found by reading. The test of step 1 shows whether the list is complete.
+## What was missing
+
+Found by reading. The test of step 1 shows that the list was complete.
 
 | | What happens natively | Step |
 | --- | --- | --- |
@@ -69,7 +72,7 @@ same code works on both sides:
   a library.
 - **Options.** `--system x86_64-linux-musl` for another system (`--target` chooses an entry of the project already), `--c-options "-O0 -g"` for clang, `--verbose` says what was compiled.
 - **The C compiler,** in the order of `build.sh`: `CC`, `zig cc`, `clang`. If there is none, an error that names all three.
-- **The runtime** (`tools/native/twinkle*.c` and `.h`) is embedded like the library, by the same generator, and so in both versions. The files are about 110 KB, or 30 KB compressed. boot.wasm has 7.4 MB. New files
+- **The runtime** (`tools/native/twinkle*.c` and `.h`) is embedded like the library, by the same generator, and so in both versions. The files are about 130 KB, or 35 KB compressed. boot.wasm has 7.7 MB, or 2.8 compressed. New files
   beside `twinkle.h` come along without being listed. `TWINKLE_C_RUNTIME` names a folder that is taken instead, for work on the runtime.
 - **What clang reads** is in a folder of this build alone, which `twk` writes from memory. Nobody else can change it between the hash and the compiler. Clang runs in that folder and gets only relative paths,
   so its name is in no object.
@@ -92,13 +95,16 @@ same code works on both sides:
 
 It becomes a thin caller of `twk`: it sets the runtime folder and the store of the repository, and turns `--check` into options. So the tests of the native backend all go through the new code. `twk build --native` therefore also takes a folder of
 `--c-files`, and a single file of C, as the script does. What the traces branch changes in the script moves into `twk` when that branch is merged.
+An option for clang cannot have a space in it any more, which nothing needed so far.
 
 ## Tests
 
 - `twk_check.py`: each command in both versions, and later the builds: both have to make the same program, byte for byte.
-- `files_check.py`: the same checks as for the script, now for `twk`. Mistakes in the store are made on purpose, one for each part of the key, and have to be noticed.
+- `files_check.py`: the same checks as for the script, now for `twk`, with a real compiler.
 - `proc.run` and the additions to `@std.fs`: one program that prints the same on Wasm and natively: many processes at once, much output, errors, signals, missing programs, and other tasks that go on in between.
-- Linux: the same programs in a container. There is no compiler there, which shows the error for that. For building, a stand-in for the C compiler shows that the steps and the store work.
+- `native_build_suite.tw`: the store and the steps, with a script in place of the C compiler. It runs on Wasm and natively, and in a container, which has no compiler. `tools/native_store_mistakes.py`
+  puts a mistake into each part of the key and into the store, and all have to be noticed.
+- Linux: the same programs in a container. There is no compiler there, which shows the error for that.
 
 ## Open questions
 

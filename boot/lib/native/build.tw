@@ -55,11 +55,19 @@ pub fn build(req: Request) Result<Report, String> {
     return .Err("'${req.out}' is a folder, so the program needs another name (-o)")
   }
   jobs := try store.number_in(req, "TWINKLE_JOBS", default_JOBS)
-  tools := try toolchain.find(req)
   files := try runtime.files(req)
   kept := try store.open(req)
   folder := try kept.building_folder()
+  result := build_in_folder(req, files, kept, folder, jobs.max(1))
+  store.remove_all(folder)
+  result
+}
 
+fn build_in_folder(req: Request, files: Vector<Written>, kept: Store, folder: String, jobs: Int) Result<
+  Report,
+  String,
+> {
+  tools := try toolchain.find(req, folder)
   headers := files.filter(fn(f) { f.name.ends_with(".h") })
   common := store.key(
     [
@@ -76,10 +84,8 @@ pub fn build(req: Request) Result<Report, String> {
     ),
   )
 
-  b := Build.{ tools, kept, folder, common, jobs: Int.max(jobs, 1) }
-  result := b.build_in_folder(req, files, headers)
-  store.remove_all(folder)
-  result
+  b := Build.{ tools, kept, folder, common, jobs }
+  b.build_with(req, files, headers)
 }
 
 // An option can name a file, as `-fprofile-use=FILE` does. Then its content counts.
@@ -101,7 +107,7 @@ fn hash_of_file(file: String) Result<String, fs.FsError> {
   .Ok(hash)
 }
 
-fn build_in_folder(b: Build, req: Request, files: Vector<Written>, headers: Vector<Written>) Result<
+fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Written>) Result<
   Report,
   String,
 > {
@@ -122,10 +128,10 @@ fn build_in_folder(b: Build, req: Request, files: Vector<Written>, headers: Vect
   }
 
   // By name, so that a change moves nothing else in the program.
-  units = .sort_by(fn(x, y) { String.compare(x.name, y.name) })
+  units = .sort_by(fn(x, y) { x.name.compare(y.name) })
 
   missing := units.filter(fn(u) { !b.kept.take(u.key, b.in_folder(object_of(u.name))) })
-  messages := try b.compile_all(missing.sort_by(fn(x, y) { Int.compare(y.size, x.size) }))
+  messages := try b.compile_all(missing.sort_by(fn(x, y) { y.size.compare(x.size) }))
   if missing.len() > 0 {
     b.kept.clean(b.folder)
   }
@@ -194,11 +200,15 @@ fn run(b: Build, words: Vector<String>) Result<proc.Finished, String> {
   // Zig keeps each object as well, but without a limit. So only until the end of this build. What it has for
   // all programs is in its global cache.
   cmd.env["ZIG_LOCAL_CACHE_DIR"] = b.in_folder("zig")
-  cmd
+  done := try cmd
     .run()
     .map_err(fn(why) {
       "'${words[0]}' cannot be started: ${toolchain.why_not(why)}"
     })
+
+  // Linkers write full paths. This folder is gone when somebody reads them.
+  done.stderr = .replace("${b.folder}/", "")
+  .Ok(done)
 }
 
 // What came of the file at a place in the list: warnings, or the error.
@@ -209,7 +219,7 @@ type Compiled = .{ at: Int, result: Result<String, String> }
 fn compile_all(b: Build, units: Vector<Unit>) Result<String, String> {
   next := Cell.new(0)
   failed := Cell.new(false)
-  tasks := collect _ in 0..Int.min(b.jobs, units.len()) {
+  tasks := collect _ in 0..b.jobs.min(units.len()) {
     Task.spawn(fn() {
       done: Vector<Compiled> = []
       for next.get() < units.len() and !failed.get() {
@@ -230,7 +240,7 @@ fn compile_all(b: Build, units: Vector<Unit>) Result<String, String> {
     all = .concat(task.await())
   }
   warnings := ""
-  for entry in all.sort_by(fn(x, y) { Int.compare(x.at, y.at) }) {
+  for entry in all.sort_by(fn(x, y) { x.at.compare(y.at) }) {
     warnings = .concat(try entry.result)
   }
   .Ok(warnings)

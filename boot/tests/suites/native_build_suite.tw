@@ -17,7 +17,7 @@ compiler :=
   \\#!/bin/sh
   \\here=$(dirname "$0")
   \\case "$*" in
-  \\  *--version*) cat "$here/version"; exit ;;
+  \\  *--version*) touch left_behind.o; cat "$here/version"; exit ;;
   \\  *-dumpmachine*) cat "$here/system"; exit ;;
   \\esac
   \\while [ $# -gt 0 ]; do
@@ -34,8 +34,8 @@ compiler :=
   \\if [ "$what" = compile ]; then
   \\  echo "$file" >> "$here/log"
   \\  echo half > "$out"
-  \\  if grep -q WRONG "$file"; then echo "$file is no C" >&2; exit 1; fi
-  \\  if grep -q ODD "$file"; then echo "warning about $file" >&2; fi
+  \\  if grep -q WRONG "$file"; then echo "$(dirname $ZIG_LOCAL_CACHE_DIR)/$file is no C" >&2; exit 1; fi
+  \\  if grep -q ODD "$file"; then echo "warning about $(dirname $ZIG_LOCAL_CACHE_DIR)/$file" >&2; fi
   \\  if grep -q SLOW "$file"; then sleep 0.05; fi
   \\  { echo "[$file]"; cat "$file"; } > "$out"
   \\elif [ "$what" = read ]; then
@@ -116,6 +116,7 @@ fn compiled(p: Place, req: Request) Result<Vector<String>, String> {
   report := try build.build(req)
   asked := p.read("bin/log").split("\n").filter(fn(line) { line != "" }).sort()
   try assert.equal(asked, report.compiled.sort())
+  try assert.is_false(fs.exists("left_behind.o"))
   for entry in fs.list_dir(p.variables["TWINKLE_STORE"].unwrap()).unwrap_or([]) {
     try assert.is_true(entry.name.ends_with(".o"))
   }
