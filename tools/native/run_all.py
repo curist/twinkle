@@ -11,7 +11,7 @@ by collecting far more often than usual (tools/native/twinkle_heap.c). Longer ve
     tools/native/benchmark_check.py --every 1009
     tools/native/self_build.py --every 500000
     tools/native/collector_check.py --seeds 5000
-    TW_GC_EVERY=1 TW_GC_CHECK=1 TW_GC_FILL=1 NATIVE_BUILD=-O0 \\
+    TW_GC_EVERY=1 TW_GC_CHECK=1 NATIVE_BUILD=-O0 \\
         tools/program_fuzz/run.py --compiler tools/native/twk --seconds 1000 --limit 100
 """
 import argparse

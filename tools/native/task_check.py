@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 
-from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, copy_of_runtime, ended, natively, often,
+from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, copy_of_runtime, natively, often,
                    outcome)
 
 # So long that only a program that waits for something that never comes reaches it.
@@ -208,7 +208,7 @@ def main():
             printed, error, code = outcome(natively([build(source, f'mistake_{n}_program', options, here)]), limit=20)
             fine = b' 0 wrong' not in printed if 'switching' in source else printed != b'end\n' if 'stacks' in source else \
                 printed.count(b'stack overflow') < len(OVERFLOWS) * 4 or code != 1
-            expect(f'noticed: {name}', fine and ended(code) or (code, error), True)
+            expect(f'noticed: {name}', fine or (code, error), True)
 
         for n, (name, case, *change) in enumerate(KEPT):
             here = f'{folder}/kept_{n}'

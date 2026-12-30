@@ -110,7 +110,7 @@ def write_c(folder, texts):
 
 def often(every):
     """The environment for a program that has to find mistakes with the collector."""
-    return {'TW_GC_EVERY': str(every), 'TW_GC_FILL': '1', 'TW_GC_CHECK': '1'}
+    return {'TW_GC_EVERY': str(every), 'TW_GC_CHECK': '1'}
 
 
 def limited(command, seconds):
@@ -119,31 +119,23 @@ def limited(command, seconds):
     return ['/bin/sh', '-c', f'ulimit -S -t {seconds}; exec "$0" "$@"', *command]
 
 
-def not_killed(code):
-    """Ends the check if the system killed the program, which it does if there is not enough memory for all that
-    run. That says nothing about the program, and must not pass for an error that somebody noticed."""
+def not_killed(code, command=()):
+    """Ends the check with an error if the system ended the program, because it reached its limit of processor time, or
+    because there is not enough memory for all that run. Neither is ever an error that somebody noticed: a program with
+    a mistake has to say what is wrong, and right away."""
+    name = shlex.join(command) or 'a program'
+    if code in (-signal.SIGXCPU, 128 + signal.SIGXCPU):
+        raise RuntimeError(f'no end within the limit of processor time: {name}')
     if code in (-signal.SIGKILL, 128 + signal.SIGKILL):
-        raise RuntimeError('the system killed a program, probably for lack of memory: try a smaller JOBS or TW_HEAP_MB')
-
-
-def ended(code):
-    """Whether a program ended by itself. One that reaches a limit has not shown any mistake: it has to say what is
-    wrong, and right away."""
-    return code not in (None, -signal.SIGXCPU, 128 + signal.SIGXCPU)
+        raise RuntimeError(f'the system killed it, probably for lack of memory (try a smaller JOBS or TW_HEAP_MB): {name}')
 
 
 def outcome(command, environment={}, limit=300):
-    """Prints, message of the error, exit code."""
-    try:
-        # The timeout is for programs that wait for something, and far away.
-        p = subprocess.run(limited(command, limit), capture_output=True, stdin=subprocess.DEVNULL, timeout=20 * limit,
-                           env={'TW_HEAP_MB': '6000', **os.environ, 'NO_COLOR': '1', **environment})
-    except subprocess.TimeoutExpired:
-        return b'', f'no end after {20 * limit} s', None
-    not_killed(p.returncode)
-    # A shell in between gives 128 and the signal.
-    if p.returncode in (-signal.SIGXCPU, 128 + signal.SIGXCPU):
-        return b'', f'no end after {limit} s of processor time', -signal.SIGXCPU
+    """Prints, message of the error, exit code. If the program has no end, that is an error of the check."""
+    # The timeout is for programs that wait for something, and far away.
+    p = subprocess.run(limited(command, limit), capture_output=True, stdin=subprocess.DEVNULL, timeout=20 * limit,
+                       env={'TW_HEAP_MB': '6000', **os.environ, 'NO_COLOR': '1', **environment})
+    not_killed(p.returncode, command)
     err = re.sub(r'\x1b\[[0-9;]*m', '', p.stderr.decode(errors='replace'))
     error = re.search(r'^error: (.*)$', err, re.M)
     return p.stdout, error[1] if error else None, p.returncode

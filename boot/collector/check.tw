@@ -145,7 +145,11 @@ pub fn fill_dead(h: Heap) {
     raw.fill(at, next - at, dead_byte())
     at = next
     if next < end {
-      at = next + object.room(heap.types(h), raw.load64(next))
+      size := object.room(heap.types(h), raw.load64(next))
+      if size < object.header_size() or size > end - next {
+        heap.broken()
+      }
+      at = next + size
     }
   }
 }

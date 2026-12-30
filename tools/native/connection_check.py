@@ -5,8 +5,8 @@ nobody knows whether check.py would find anything.
 
     tools/native/connection_check.py [--builds O0,O2]
 
-The programs without a mistake have to pass in the same runs. Prints for each mistake
-the runs that notice it. `often` only collects often, and prints something else or crashes. `fill` also writes over memory that was freed, and `check` checks all objects.
+Each program runs as in check.py: first as it is, then with collections that look at all objects. The first run that
+notices the mistake is the last, and its name is printed. The programs without a mistake have to pass in both.
 """
 import argparse
 import os
@@ -17,17 +17,10 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, ended, every, jobs, natively, outcome, read_c, write_c
+from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, every, jobs, natively, often, outcome, read_c, write_c
 
-# Some mistakes let a program run forever, without any allocation that could be counted. The limit is for
-# the time of the processor, so it does not depend on what else the machine does.
-# Programs without a mistake need at most a third of it.
-CPU_SECONDS = 20
-MODES = {
-    'often': {},
-    'fill': {'TW_GC_FILL': '1'},
-    'check': {'TW_GC_CHECK': '1'},
-}
+# Far away. A program that reaches it ends this check with an error.
+CPU_SECONDS = 60
 
 # A name, the program that shows it, the file (`c` for the C of the program), and a pattern with what
 # comes in its place. It has to be there exactly once. Without optimization nothing stays in registers
@@ -156,7 +149,7 @@ def main():
             programs[program] = (read_c(f'{folder}/{program}'), outcome([args.twk, 'run', path]), every(path))
 
         def noticed(mistake, number, build):
-            """The runs that notice the mistake with their messages, or a reason why there are none."""
+            """How the mistake is noticed, or None and the reason why it is not."""
             name, program, file, pattern, replacement, *_ = mistake
             c, want, n = programs[program]
             here = f'{folder}/{number}_{build}'.replace('/tasks/', '/tasks_')
@@ -168,25 +161,20 @@ def main():
                 c = {f: text for f, (text, _) in changed.items()}
                 problem = None if count == 1 else f'the text to change is there {count} times'
             if problem:
-                return {}, problem
+                return None, problem
             write_c(f'{here}/c', c)
             built = subprocess.run([f'{here}/build.sh', f'{here}/c', '-o', f'{here}/program', *BUILDS[build]],
                                    capture_output=True, text=True)
             if built.returncode:
-                return {}, built.stderr[:1000]
+                return None, built.stderr[:1000]
 
-            def run(mode):
-                # The check ends the program at the first mistake, so it has time for every allocation.
-                # Some mistakes last only until the next one.
-                often = 1 if mode == 'check' and name != NO_MISTAKE else n
-                return outcome(natively([f'{here}/program']), {'TW_GC_EVERY': str(often), **MODES[mode]}, CPU_SECONDS)
-
-            with ThreadPoolExecutor(len(MODES)) as modes:
-                outcomes = dict(zip(MODES, modes.map(run, MODES)))
-            # A run that takes too long says nothing about a mistake.
-            return {mode: got[1] or ('other output' if got[2] == 0 else f'exit code {got[2]}')
-                    for mode, got in outcomes.items()
-                    if got != want and (ended(got[2]) or name == NO_MISTAKE)}, 'nobody notices it'
+            # Some mistakes last only until the next collection, and the first that is noticed ends the program. So
+            # there is time for one at every allocation.
+            for mode, environment in ('plain', {}), ('collections', often(n if name == NO_MISTAKE else 1)):
+                got = outcome(natively([f'{here}/program']), environment, CPU_SECONDS)
+                if got != want:
+                    return f'{mode}: ' + (got[1] or ('other output' if got[2] == 0 else f'exit code {got[2]}')), ''
+            return None, 'nobody notices it'
 
         failed = 0
         runs = [(m, i, build) for build in args.builds.split(',') for i, m in enumerate(MISTAKES)
@@ -197,10 +185,9 @@ def main():
                 fine, note = not found, f' in {mistake[1]}'
             else:
                 fine, note = bool(found), '' if found else f': {reason}'
+            note += f' ({found})' if found else ''
             failed += not fine
-            print(f'{"ok" if fine else "FAILED":7}{build} {mistake[0]}{note}')
-            for mode, message in found.items():
-                print(f'         {mode:6} {message}', flush=True)
+            print(f'{"ok" if fine else "FAILED":7}{build} {mistake[0]}{note}', flush=True)
     print(f'{failed} failed')
     return 1 if failed else 0
 

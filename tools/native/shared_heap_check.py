@@ -20,13 +20,13 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, RUNTIME, BUILDS, builder, copy_of_runtime, ended, jobs, limited, natively, not_killed, read_c, write_c
+from check import HERE, RUNTIME, BUILDS, builder, copy_of_runtime, jobs, limited, natively, not_killed, read_c, write_c
 
 # The build with the thread sanitizer, which is not for build.sh.
 THREADS = 'threads'
 CASES = ['runs', 'outside', 'registers', 'back', 'stack', 'turn', 'ends']
 FOREIGN = 'error: the program touched memory that it does not have'
-RANGE = {'TW_GC_EVERY': 'range', 'TW_GC_FILL': '1', 'TW_GC_CHECK': '1', 'TW_HEAP_MB': '64'}
+RANGE = {'TW_GC_EVERY': 'range', 'TW_GC_CHECK': '1', 'TW_HEAP_MB': '64'}
 RANDOM = 'random 1 6 1000'
 RACE = 'ThreadSanitizer: '
 
@@ -124,14 +124,11 @@ def main():
             return program(name, THREADS if build == THREADS else [*BUILDS[build], '-DTW_CHECK_STOPS'], change)
 
         def run(exe, case, environment={}):
-            """What it printed, its message, and whether it ended by itself."""
-            try:
-                got = subprocess.run(limited(natively([exe, *case.split()]), 300), capture_output=True, text=True, errors='replace', timeout=1200,
-                                     env={**os.environ, **RANGE, 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66', **environment})
-            except subprocess.TimeoutExpired:
-                return '', 'it waits for ever', False
-            not_killed(got.returncode)
-            return got.stdout, got.stderr, ended(got.returncode)
+            """What it printed, and its message."""
+            got = subprocess.run(limited(natively([exe, *case.split()]), 300), capture_output=True, text=True, errors='replace', timeout=1200,
+                                 env={**os.environ, **RANGE, 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66', **environment})
+            not_killed(got.returncode, [exe, case])
+            return got.stdout, got.stderr
 
         failed = 0
 
@@ -157,7 +154,7 @@ def main():
             if build != THREADS:
                 runs.append((f'{build} foreign', pool.submit(run, exe, 'foreign')))
         for name, got in runs:
-            out, err, _ = got.result()
+            out, err = got.result()
             fine = err.strip() == FOREIGN if name.endswith('foreign') else (out, err) == ('right\n', '')
             report(name, None if fine else f'{out}{err[:3000]}')
 
@@ -166,9 +163,7 @@ def main():
             exe, problem = made(f'mistake_{number}', build, change)
             if problem:
                 return problem
-            out, err, has_ended = run(exe, case)
-            if not has_ended:
-                return f'it does not end: {err[:1000]}'
+            out, err = run(exe, case)
             return None if re.search(message, err) else f'nobody notices it: {out}{err[:1000]}'
 
         mistakes = [(i, m) for i, m in enumerate(MISTAKES) if m[1] in builds]
