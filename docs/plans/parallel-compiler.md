@@ -126,10 +126,12 @@ body sees. So there are two ways to divide, and both can be used:
 
 ## Tests
 
-- `parts_suite`: dividing itself.
+- `parts_suite`: dividing itself. `parts_turns_suite`: that several tasks really share the work, and that runs can finish in another order.
 - `parts_output_suite`: a program with at least two functions for whatever is named or numbered once for the whole program gives the same WAT, Wasm and C with 1, 2 and 7 tasks, and with runs
-  that finish backwards. Another test says which steps are divided, since a step that one task does alone gives the right output too.
-- `tools/native/parts_check.py`: the same natively, with turns in a random order for many seeds, and with deliberate mistakes.
+  that finish backwards. If many functions have a fault, the first one is reported. Another test says which steps are divided, since a step that one task does alone gives the right output too.
+- `tools/native/parts_check.py`: the same natively, with turns that end in random places, for many seeds. With `--large` also the next one.
+- `boot/tests/large_in_parts.tw`: the compiler itself, compiled in several tasks. It takes minutes, so it is not in the suite.
+- `make parts-mistakes` builds deliberate mistakes into the compiler. The suites have to notice each.
 
 ## Gates
 
