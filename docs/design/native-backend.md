@@ -997,11 +997,11 @@ After stage 2:
 
 1. **Linux early.** The native tests run there and in CI. Finding the stack and switching between tasks depend on the platform, so this
    comes before tasks.
-2. Tasks, traces and stack overflow, or C libraries. The order is open. Without tasks more programs do not work. C libraries are
-   something that Wasm cannot do.
-3. `twk` without Deno, then releases.
+2. Tasks and channels, see [the plan](../plans/native-tasks.md), then traces. Without tasks many programs do not work.
+3. C libraries. They are something that Wasm cannot do.
+4. `twk` without Deno, then releases.
 
-More speed waits in [a list](../plans/native-speed.md) and can go on beside all of this.
+More speed waits in [a list](../plans/native-speed.md) until these are done.
 
 Robustness is work of its own and not a by-product: a clear error for a stack overflow and for everything that is not supported, and programs that
 run for hours without growing.
