@@ -22,6 +22,7 @@ the other way round, so a new function cannot be forgotten.
 |---|---|
 | `models.py` | one entry for each function: a Twinkle expression, the types of its arguments, the model |
 | `regexps.py` | random patterns, compared with `re` |
+| `web.py` | `@std.json`, `@std.html` and `@std.http`, with a second parser of HTTP that has all bytes at once |
 | `outside.py` | files, standard streams, arguments and time, for which Python prepares a folder and looks at it afterwards |
 | `values.py` | the types: random values, how to write one in Twinkle, how both sides print one |
 | `run.py` | reads `docs/API.md`, writes the programs, runs them and compares |

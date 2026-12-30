@@ -604,7 +604,7 @@ fn single_number(nums: Vector<Int>) Int {
 
 Everything above (primitives, built-in types, I/O, type conversions, String/Vector/Dict methods, operators) is available as **prelude** — no import needed.
 
-Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.date`, `use @std.time`, `use @std.net`, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
+Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.date`, `use @std.time`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
 
 ### `@std.crypto`
 
@@ -933,6 +933,269 @@ pub type NetError = { AddressInUse, PermissionDenied, Refused, Closed, Timeout, 
 - **Closing before everything was read** that the other side sent can take away what it has not received yet. That is so on every system.
 - In browsers and on engines without JSPI, `listen` and `connect` give `.Err(.Other(...))` with the reason.
 - The standalone `twk` lets every program that it runs use the network, as it does with files.
+
+### `@std.json`
+
+JSON values, from text and to text, and decoders that turn them into the types of a program.
+
+```tw
+use @std.json
+
+type User = .{ name: String, age: Int? }
+
+user := json.map2(
+  json.field("name", json.string()),
+  json.optional_field("age", json.int()),
+  fn(name, age) { User.{ name, age } },
+)
+
+text := json.object([json.kv("name", .Str("Ada")), json.kv("age", .Int(36))]).to_string()
+case json.parse_decode(text, user) {
+  .Ok(u) => println("${u.name}, ${u.age}"),
+  .Err(message) => println(message),             // for example: field 'age': expected int
+}
+```
+
+```tw
+pub type Json = { Null, Bool(Bool), Int(Int), Float(Float), Str(String), Array(Vector<Json>), Object(Dict<String, Json>) }
+pub type Decoder<A> = .{ run: fn(Json) Result<A, String> }
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `json.parse(text)` | `fn(input: String) Result<Json, String>` | The value that a text stands for, or what is wrong and at which byte |
+| `json.parse_decode(text, decoder)` | `fn<A>(input: String, da: Decoder<A>) Result<A, String>` | `parse` and `decode` in one step |
+| `.decode(decoder)` | `fn<A>(json: Json, da: Decoder<A>) Result<A, String>` | Take a value apart |
+| `.to_string()` | `fn(json: Json) String` | JSON in one line, without spaces. Infinite numbers and NaN become `null` |
+| `json.object(fields)` | `fn(fields: Vector<Field>) Json` | An object of entries. Of equal keys, the last one counts |
+| `json.kv(key, value)` | `fn(key: String, value: Json) Field` | An entry for `object` |
+| `json.array(items)` | `fn(items: Vector<Json>) Json` | The same as `.Array(items)` |
+| `json.string()` | `fn() Decoder<String>` | Takes a string |
+| `json.int()` | `fn() Decoder<Int>` | Takes a number that is an `Int`. `1.0` and `1e3` are not |
+| `json.float()` | `fn() Decoder<Float>` | Takes any number |
+| `json.bool()` | `fn() Decoder<Bool>` | Takes `true` and `false` |
+| `json.raw()` | `fn() Decoder<Json>` | Takes any value, as it is |
+| `json.field(key, decoder)` | `fn<A>(key: String, da: Decoder<A>) Decoder<A>` | Takes an object, and decodes the value of a key that has to be there |
+| `json.optional_field(key, decoder)` | `fn<A>(key: String, da: Decoder<A>) Decoder<A?>` | The same, with `.None` for `null` or if the key is missing |
+| `json.index(i, decoder)` | `fn<A>(i: Int, da: Decoder<A>) Decoder<A>` | Takes an array, and decodes the item at this position |
+| `.list()` | `fn<A>(da: Decoder<A>) Decoder<Vector<A>>` | Takes an array, and decodes each item: `json.int().list()` |
+| `.dict()` | `fn<A>(da: Decoder<A>) Decoder<Dict<String, A>>` | Takes an object with any keys, and decodes each value |
+| `.nullable()` | `fn<A>(da: Decoder<A>) Decoder<A?>` | `.None` for `null` |
+| `.map(f)` | `fn<A, B>(da: Decoder<A>, f: fn(A) B) Decoder<B>` | Change the result |
+| `json.map2(a, b, f)` | `fn<A, B, C>(da: Decoder<A>, db: Decoder<B>, f: fn(A, B) C) Decoder<C>` | Give one value to two decoders, usually for two fields, and put the results together |
+| `json.map3(a, b, c, f)` | `fn<A, B, C, D>(da: Decoder<A>, db: Decoder<B>, dc: Decoder<C>, f: fn(A, B, C) D) Decoder<D>` | The same with three |
+| `.and_then(f)` | `fn<A, B>(da: Decoder<A>, f: fn(A) Decoder<B>) Decoder<B>` | Choose with the result what decodes the same value again |
+| `json.one_of(decoders)` | `fn<A>(decoders: Vector<Decoder<A>>) Decoder<A>` | The first decoder that takes the value gives the result |
+| `json.succeed(value)` | `fn<A>(value: A) Decoder<A>` | This result for any value |
+| `json.fail(message)` | `fn<A>(message: String) Decoder<A>` | An error for any value, for rules of a program: `json.int().and_then(fn(n) { ... })` |
+
+It reads and writes what JavaScript does, with these differences:
+
+- A number that is written without a fraction and an exponent is an `Int`, exactly. One that does not fit is a `Float`, as all others.
+- Half of a surrogate pair, such as `"\ud834"`, is an error, since no `String` can hold it.
+- Objects keep the order of their keys, also of those that look like numbers.
+- Arrays and objects that are nested more than 512 levels deep are an error, because text from outside could use up the stack otherwise.
+
+For more than three fields, a decoder can be a function, since the record is open:
+
+```tw
+use @std.json
+use @std.json.{Decoder}
+
+type Point = .{ x: Int, y: Int, z: Int, name: String }
+
+point: Decoder<Point> = .{
+  run: fn(value) {
+    .Ok(.{
+      x: try value.decode(json.field("x", json.int())),
+      y: try value.decode(json.field("y", json.int())),
+      z: try value.decode(json.field("z", json.int())),
+      name: try value.decode(json.field("name", json.string())),
+    })
+  },
+}
+```
+
+### `@std.html`
+
+HTML as values. An element is a function, and so are a component and a layout. Attributes are methods.
+
+```tw
+use @std.html.{Html, a, li, text, ul}
+
+fn links(names: Vector<String>) Html {
+  ul(names.map(fn(name) { li([a([text(name)]).href("/users/${name}")]) })).class("list")
+}
+
+println(links(["ada", "<bob>"]).render())
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `html.text(s)` | `fn(s: String) Html` | A text, in which nothing is a tag |
+| `html.raw(s)` | `fn(s: String) Html` | HTML that is written as it is. This is the only way around escaping |
+| `html.fragment(children)` | `fn(children: Vector<Html>) Html` | Several pieces beside each other, without an element around them. `fragment([])` is nothing |
+| `html.element(name, children)` | `fn(name: String, children: Vector<Html>) Html` | An element without a function of its own, such as those of SVG. Traps if the name cannot be one |
+| `.attr(name, value)` | `fn(node: Html, name: String, value: String) Html` | Set an attribute. One that is there already gets the new value |
+| `.flag(name)` | `fn(node: Html, name: String) Html` | Set an attribute without a value, such as `checked` |
+| `.id(value)` / `.class(value)` / `.lang(value)` / `.href(value)` / `.rel(value)` / `.src(value)` / `.alt(value)` / `.name(value)` / `.value(value)` / `.placeholder(value)` / `.action(value)` / `.method(value)` / `.content(value)` | `fn(node: Html, value: String) Html` | The same as `.attr` with this name |
+| `.render()` | `fn(node: Html) String` | What a browser gets, for a part of a page |
+| `.render_document()` | `fn(page: Html) String` | The same after `<!DOCTYPE html>`, for a whole page |
+
+`opaque Html` has a function for every element of HTML that is in use, under its name: `div`, `h1`, `table`, and so on. They take their children as
+`Vector<Html>`. Those that cannot have any take nothing: `area`, `base`, `br`, `col`, `embed`, `hr`, `img`, `input`, `link`, `meta`, `source`, `track` and `wbr`.
+
+- Attributes that share their name with an element or a word of the language have no method: `.attr("title", "...")`, `.attr("type", "email")`, `.attr("for", "name")`.
+- Only elements have attributes. On a text or a fragment, `.attr` traps, and it does if the name cannot be one.
+- A link is escaped and not checked. One from outside can begin with `javascript:`.
+- What is in `script` and `style` is no text of HTML for a browser. Give it as `raw`, and never with input in it.
+
+### `@std.http`
+
+Requests and responses of HTTP. An app is a function from one to the other. The server that calls it does not exist yet, see
+[web.md](design/web.md), but everything else works, and handlers are tested like this in any case:
+
+```tw
+use @std.http
+use @std.http.{Handler}
+use @std.http.request
+use @std.http.router
+
+fn hello(name: String) Handler {
+  fn(_) { http.text("hello ${name}") }
+}
+
+app := router.new([
+  router.get("/", fn(_) { hello("you") }),
+  router.get("/hello/:name", fn(params) { hello(params.get("name").unwrap()) }),
+])
+
+res := app(request.new(.Get, "/hello/Ada%20L"))
+println("${res.status}: ${res.body_text().unwrap()}")   // 200 OK: hello Ada L
+println(app(request.new(.Post, "/")).status)             // 405 Method Not Allowed
+```
+
+```tw fragment
+pub type Method = { Get, Head, Post, Put, Patch, Delete, Options, Other(String) }
+pub type Header = .{ name: String, value: String }
+pub type Request = .{ method: Method, path: String, query: String, headers: Vector<Header>, body: Vector<Byte> }
+pub type Body = { Empty, Bytes(Vector<Byte>), Stream(fn(Channel<Vector<Byte>>) Void) }
+pub type Response = .{ status: Status, headers: Vector<Header>, body: Body }
+pub type Handler = fn(Request) Response
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `http.text(body)` | `fn(body: String) Response` | 200 with a plain text |
+| `http.html(page)` | `fn(page: String) Response` | 200 with a page: `http.html(page.render_document())` |
+| `http.json(value)` | `fn(value: Json) Response` | 200 with a value as JSON |
+| `http.redirect(location)` | `fn(location: String) Response` | 303, after which the client asks for that address with `GET` |
+| `http.empty(status)` | `fn(status: Status) Response` | A response without a body |
+| `http.stream(content_type, produce)` | `fn(content_type: String, produce: fn(Channel<Vector<Byte>>) Void) Response` | 200 with a body that `produce` sends in pieces. It is done when it returns |
+
+The types and their methods are in modules of their own. `@std.http` passes the types on, and methods work wherever a value is, so most programs do not
+import these.
+
+### `@std.http.request`
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `request.new(method, target)` | `fn(method: Method, target: String) Request` | A request without headers and body, for tests: `request.new(.Get, "/users?page=2")` |
+| `.header(name)` | `fn(req: Request, name: String) String?` | The first header of this name, in any case |
+| `.segments()` | `fn(req: Request) Vector<String>?` | The path, split at `/` and then decoded. `/` is `[]`, and `/a/` is `["a", ""]`. `.None` if it cannot be decoded. A segment can be `..` or contain a `/` |
+| `.param(name)` | `fn(req: Request, name: String) String?` | The first value of this name in the query, decoded |
+| `.body_text()` | `fn(req: Request) String?` | The body as text, `.None` if it is not UTF-8 |
+| `.form()` | `fn(req: Request) Dict<String, String>?` | The body as a form of a page. The last value of a name wins. `.None` if it cannot be decoded |
+| `.body_json()` | `fn(req: Request) Result<Json, String>` | The body as JSON |
+
+`form` and `body_json` do not look at the header `Content-Type`.
+
+### `@std.http.response`
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `.with_status(status)` | `fn(res: Response, status: Status) Response` | Replace the status |
+| `.with_header(name, value)` | `fn(res: Response, name: String, value: String) Response` | Set a header, which replaces all of that name |
+| `.add_header(name, value)` | `fn(res: Response, name: String, value: String) Response` | Add a header, and keep others of that name |
+| `.header(name)` | `fn(res: Response, name: String) String?` | The first header of this name, in any case |
+| `.body_text()` | `fn(res: Response) String?` | The body as text. `.None` for a stream, or if it is not UTF-8 |
+| `.body_json()` | `fn(res: Response) Result<Json, String>` | The body as JSON. `.Err` for a stream |
+
+### `@std.http.status`
+
+`Status` has a variant for every registered code, and `Other(Int)` for the rest: `.Ok`, `.NotFound`, `.ContentTooLarge`, `.InternalServerError`. Two are equal if their
+numbers are, so `Status.Other(404) == .NotFound`.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `status.from_int(n)` | `fn(n: Int) Status` | 404 is `.NotFound`, 799 is `.Other(799)`. A number that has a name is never in `Other` |
+| `.to_int()` | `fn(s: Status) Int` | `.NotFound` is 404 |
+| `.to_string()` | `fn(s: Status) String` | "404 Not Found", and only the number for a code without a name |
+| `.is_success()` | `fn(s: Status) Bool` | 200 to 299 |
+| `.is_redirect()` | `fn(s: Status) Bool` | 300 to 399 |
+| `.is_client_error()` | `fn(s: Status) Bool` | 400 to 499 |
+| `.is_server_error()` | `fn(s: Status) Bool` | 500 to 599 |
+
+### `@std.http.method`
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `method.from_string(name)` | `fn(name: String) Method` | "GET" is `.Get`. Upper and lower case differ, so "get" is `.Other("get")` |
+| `.to_string()` | `fn(m: Method) String` | `.Get` is "GET". Two methods are equal if these are |
+
+### `@std.http.header`
+
+For lists of headers. Names are compared without regard to case.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `header.first(headers, name)` | `fn(headers: Vector<Header>, name: String) String?` | The value of the first header of this name |
+| `header.all(headers, name)` | `fn(headers: Vector<Header>, name: String) Vector<String>` | The values of all of them |
+| `header.without(headers, name)` | `fn(headers: Vector<Header>, name: String) Vector<Header>` | The headers of all other names |
+
+### `@std.http.router`
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `router.new(routes)` | `fn(routes: Vector<Route>) Handler` | The first route that fits path and method answers. Otherwise the answer is 404, or 405 with `Allow` if the path has routes for other methods, or 400 if it cannot be decoded |
+| `router.get(path, make)` / `router.post(path, make)` / `router.put(path, make)` / `router.patch(path, make)` / `router.delete(path, make)` | `fn(path: String, make: fn(Params) Handler) Route` | A route for this method. One for `GET` answers `HEAD` too |
+| `router.route(method, path, make)` | `fn(method: Method, path: String, make: fn(Params) Handler) Route` | The same for any method |
+
+- `/users/:id` fits `/users/7`, and neither `/users/` nor `/users/7/`. The parameter is decoded.
+- `opaque Route` has a function from the parameters to a handler, so any middleware fits around the handler.
+- A path that cannot be right traps when the app is built: one without `/` at the start, or with a name that is missing or there twice.
+
+### `@std.http.params`
+
+`opaque Params` is what a route gets.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `.get(name)` | `fn(p: Params, name: String) String?` | The part of the path with this name, `.None` if the route has no such name |
+| `params.from(pairs)` | `fn(pairs: Vector<(String, String)>) Params` | Parameters without a router, for tests: `params.from([("id", "7")])` |
+
+### `@std.http.parser`
+
+From the bytes of a connection to requests, without a connection. This is for servers. Other programs do not need it.
+
+```tw fragment
+pub type Limits = .{ head: Int, body: Int }
+pub type Incoming = .{ request: Request, stays_open: Bool, takes_chunks: Bool }
+pub type Step = { NeedsMore(Parser), SendContinue(Parser), Complete(Incoming, Parser), Refused(Status) }
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `parser.new(limits)` | `fn(limits: Limits) Parser` | The start of a connection. The limits are the most bytes of a head and of a body |
+| `.feed(bytes)` | `fn(p: Parser, bytes: Vector<Byte>) Parser` | Add what was read |
+| `.next()` | `fn(p: Parser) Step` | The next request, or what is missing for it. No bytes make it trap |
+| `.is_idle()` | `fn(p: Parser) Bool` | Whether nothing of a request is there |
+
+- `NeedsMore`: feed more, and ask again. `SendContinue`: the client waits for "100 Continue" before it sends the body. `Refused`: answer with this status, and close.
+- `opaque Parser` is a value, and looks at each byte once, however they are cut.
+- It takes HTTP/1.1 and 1.0, and refuses what could be read in more than one way: two lengths, a length and chunks, a space before a colon, line ends without `\r`, and any
+  `Transfer-Encoding` but `chunked`. Headers have to be UTF-8.
+- A head that is too large gets a 431, a body a 413 before it is read, and an unknown version a 505.
 
 ### `@std.view`
 

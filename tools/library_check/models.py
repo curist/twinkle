@@ -925,3 +925,8 @@ for name, code, args, result, model in [
     ('iter', B % 'b_.view_u8(b, 8).iter().to_vector()', [Room, Offset], Ints, lambda a, i: a[i:i + 8]),
 ]:
     F(f'@std.buffer.{name}', code, args, result, model, uses=BU)
+
+# ── @std.json, @std.html, @std.http ─────────────────────────────────────────
+import web  # noqa: E402
+
+web.rules(F, js_number)
