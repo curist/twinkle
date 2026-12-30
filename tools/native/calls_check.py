@@ -96,8 +96,9 @@ MISTAKES = [
     ('a null text', 'twinkle_calls.h', r'if \(!nullable\) \*problem = [^;]*;', '', 'null text'),
     ('text that is not UTF-8', 'twinkle_calls.h', r'!tw_is_utf8\([^)]*\)[^)]*\)', '0', 'not utf8'),
     ('copies that stay', 'calls', r'free\(\(void \*\)c\d+\);', '', 'leaks'),
+    # What somebody else would write into the memory after that.
     ('copies that go too early', 'calls', r'((?:const char \*problem\d = 0;\s*|#line.*\s*)*tw_ref r\d = tw_text_from_c.*\n)((?:#line.*\n|_Pragma.*\n)*)#line.*\nfree\(\(void \*\)c0\);',
-     r'free((void *)c0);\n\1\2', None),
+     r'free(memset((void *)c0, 63, strlen(c0)));\n\1\2', None),
     ('a bare address', 'twinkle_calls.h', r'struct tw_pointer \*p = [^;]*;\n  p->at = at;\n  return \(tw_ref\)p;', 'return (tw_ref)at;', None),
     ('Bool from the low bits', 'twinkle_calls.h', r'tw_signed_truth\(int64_t n\) \{ return n != 0; \}',
      'tw_signed_truth(int64_t n) { return (unsigned char)n != 0; }', None),
@@ -263,10 +264,8 @@ def main():
                 problem = None if count else 'the text to change is not there'
             else:
                 problem = copy_of_runtime(runtime, file, pattern, instead)
-            # Some only show if memory that was freed is not the same any more.
-            build_name = 'check' if name == 'copies that go too early' and 'check' in BUILDS else 'O0'
             exe = f'{folder}/mistake_{i}'
-            problem = problem or build(program, exe, *BUILDS[build_name], source=source, runtime=runtime)
+            problem = problem or build(program, exe, *BUILDS['O0'], source=source, runtime=runtime)
             if problem:
                 return problem
             environment = often(1) if name == 'a bare address' else {}
