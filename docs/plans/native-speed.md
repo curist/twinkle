@@ -47,6 +47,12 @@ tasks and channels, and calls to the host or to C. A function has an effect if i
 Count first, in the compiler, `lint`, `fmt` and the benchmarks: how many functions are pure, how many of them can neither fail nor run forever, and how many calls, weighted by how often they run,
 rows 3 and 4 would change. Removing repeated reads sounded as good, and brought nothing.
 
+## Notice when something gets slower
+
+- [ ] A part of `run_all.py` that counts the instructions of the benchmarks and of the compiler building itself, and compares each with a number in the repository, as
+  `allocation_check.py` does for objects. More than a small margin fails, fewer asks for the new number. Find out first how much the counts differ between runs, and
+  whether they can be read on Linux and in a container
+
 ## Slower than it should be
 
 Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30.
@@ -174,6 +180,7 @@ it gains from both. One step at a time, each measured:
 
 What stays on one core at first: finding the versions of generic functions that a program needs, and linking.
 
+- **Part of the main goal.** This and the reuse of results for each function come right after step 7, before the other ideas in this list: see "Worth the shift" in [native-backend.md](../design/native-backend.md)
 - **One compiler with one path.** Nothing asks whether it runs natively or on V8. The work is divided into about as many parts as there are cores, and a function of the library says how many
   tasks can run at the same time, like `GOMAXPROCS` in Go. On V8 that is one, so there is one part. A task for each function would cost much there, since a switch goes through JavaScript.
   If a build on V8 gets measurably slower, the way out is to make `Task` cheaper there, which all programs gain from, and not a second path. Find out first what costs: starting a task, waiting for
