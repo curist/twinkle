@@ -11,6 +11,8 @@ type Lists = .{
   c: Dict<String, Int>,
   d: Vector<Float>,
   e: Dict<Int, String>,
+  f: Vector<Bool>,
+  g: Vector<Point>,
   n: Int,
 }
 
@@ -20,6 +22,8 @@ fn add_a(l: Lists, n: Int) Lists {
   kept := [l]
   l.a = .append(n)
   l.b = .append("a${n}")
+  l.f = .append(true)
+  l.g = .append(.{ x: n, y: n })
   l.c["a"] = kept.len()
   l
 }
@@ -40,7 +44,7 @@ fn both(p: Pair) (Pair, Vector<Pair>) {
 }
 
 fn empty() Lists {
-  .{ a: [], b: [], c: Dict.new(), d: [], e: Dict.new(), n: 0 }
+  .{ a: [], b: [], c: Dict.new(), d: [], e: Dict.new(), f: [], g: [], n: 0 }
 }
 
 fn area(s: Shape) Int {
