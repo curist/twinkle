@@ -1,5 +1,5 @@
-// Finds the line breaks that end a statement. The rules are those of the compiler's parser:
-// see "Lines and statements" in docs/spec.md.
+// Finds the ends of statements, at line breaks and within a line. The rules are those of the
+// compiler's parser: see "Lines and statements" in docs/spec.md.
 
 #include "tree_sitter/parser.h"
 
@@ -7,6 +7,7 @@
 
 enum TokenType {
   LINE_BREAK,
+  STATEMENT_END,
   MULTILINE_FOLLOWS,
   RECORD_DOT,
   NO_OPERATOR,
@@ -44,7 +45,7 @@ static bool is_continuing_word(TSLexer *lexer) {
   return strcmp(word, "and") == 0 || strcmp(word, "or") == 0 || strcmp(word, "else") == 0;
 }
 
-// Whether a statement ends before the character ahead without a line break.
+// Whether the character ahead ends a statement by itself, or the file ends.
 static bool ends_statement(TSLexer *lexer) {
   switch (lexer->lookahead) {
     case ',':
@@ -87,6 +88,18 @@ static bool continues_expression(TSLexer *lexer) {
   }
 }
 
+// Whether the code ahead, on the line of an expression, goes on with it.
+static bool continues_line(TSLexer *lexer) {
+  switch (lexer->lookahead) {
+    case '(':
+    case '[':
+    case '.':
+      return true;
+    default:
+      return continues_expression(lexer);
+  }
+}
+
 bool tree_sitter_twinkle_external_scanner_scan(void *payload, TSLexer *lexer,
                                                const bool *valid_symbols) {
   bool recovering = valid_symbols[ERROR_SENTINEL];
@@ -123,9 +136,17 @@ bool tree_sitter_twinkle_external_scanner_scan(void *payload, TSLexer *lexer,
   }
 
   if (line_breaks == 0) {
-    if (recovering || !valid_symbols[RECORD_DOT] || after_comment || lexer->lookahead != '.') {
+    if (recovering || after_comment) {
       return false;
     }
+
+    if (lexer->lookahead != '.' || !valid_symbols[RECORD_DOT]) {
+      lexer->result_symbol = STATEMENT_END;
+      // After `return` and in a multiline string, the rest of the line belongs to them.
+      return valid_symbols[STATEMENT_END] && !valid_symbols[MULTILINE_FOLLOWS] &&
+             !ends_statement(lexer) && !continues_line(lexer);
+    }
+
     lexer->advance(lexer, false);
     lexer->mark_end(lexer);
     while (is_space(lexer->lookahead)) {

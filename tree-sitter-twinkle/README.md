@@ -101,7 +101,8 @@ result := "2 + 2 = ${2 + 2}"
 ### Lines and Statements
 
 A statement ends where it cannot go on; nothing stands between two statements. The external scanner
-(`src/scanner.c`) finds the line breaks that end one (see "Lines and statements" in `docs/spec.md`):
+(`src/scanner.c`) finds the line breaks that end one, and where an expression ends within a line (see
+"Lines and statements" in `docs/spec.md`):
 
 ```twinkle
 x := 1
