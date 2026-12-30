@@ -572,7 +572,7 @@ switching is a few instructions of assembly per processor. The rules for the ord
 and unobserved failures have to be the same as in `runtime.mjs`; the `tasks` generator of `program_fuzz`
 checks them.
 
-- **Waiting** for timers and input goes through `kqueue` on macOS and `epoll` on Linux.
+- **Waiting** for timers and input goes through `poll`, which every system has.
 - **`try_await`** catches traps in a task. A trap then has to leave the task instead of ending the program. No code
   of the program runs after a trap, not even `defer`, so its stack can simply be dropped.
 - **Stack size.** Address space can be reserved generously and is only used when touched.
@@ -923,10 +923,10 @@ the repository. The Rust compiler can stay as a second opinion for as long as it
 ### Systems
 
 Programs run on macOS with arm64, and on Linux with arm64 and x86-64. Browsers stay with Wasm. Windows is a separate project, mostly because of host
-functions. Tasks will need code for each system: switching stacks and the event loop.
+functions. Tasks need code for each processor, to switch stacks.
 
 **There is one way for all systems, and no `#ifdef` for any of them.** What the runtime asks the system is POSIX, or a call that macOS and Linux share. If a system
-refuses something, the program ends with a message and does not try a second way. Only processors differ, in `tools/native/twinkle_processor.h`: which registers a function has to leave as
+refuses something, the program ends with a message and does not try a second way. This also keeps the way open for Cosmopolitan, which offers the same calls everywhere. Only processors differ, in `tools/native/twinkle_processor.h`: which registers a function has to leave as
 they were. Where systems would show a difference, the runtime does the work itself:
 
 | | What differs | What we do |
@@ -1031,11 +1031,11 @@ After stage 2:
 
 1. **Linux early.** The native tests run there and in CI. Finding the stack and switching between tasks depend on the platform, so this
    comes before tasks.
-2. Tasks, traces and stack overflow, or C libraries. The order is open. Without tasks more programs do not work. C libraries are
-   something that Wasm cannot do.
-3. `twk` without Deno, then releases.
+2. Tasks and channels, see [the plan](../plans/native-tasks.md), then traces. Without tasks many programs do not work.
+3. C libraries. They are something that Wasm cannot do.
+4. `twk` without Deno, then releases.
 
-More speed waits in [a list](../plans/native-speed.md) and can go on beside all of this.
+More speed waits in [a list](../plans/native-speed.md) until these are done.
 
 Robustness is work of its own and not a by-product: a clear error for a stack overflow and for everything that is not supported, and programs that
 run for hours without growing.
