@@ -9,7 +9,6 @@ use tests.suites.api_vector_suite
 use tests.suites.assert_helpers_suite
 use tests.suites.dependency_graph_suite
 use tests.suites.imports_suite
-use tests.suites.stdlib_json_suite
 use tests.suites.module_loader_suite
 use tests.suites.multi_module_suite
 use tests.suites.project_config_suite
@@ -17,12 +16,23 @@ use tests.suites.query_analyze_suite
 use tests.suites.query_keys_suite
 use tests.suites.source_suite
 use tests.suites.stdlib_host_suite
+use tests.suites.stdlib_html_suite
+use tests.suites.stdlib_http_parser_suite
+use tests.suites.stdlib_http_router_suite
+use tests.suites.stdlib_http_status_suite
+use tests.suites.stdlib_http_suite
+use tests.suites.stdlib_json_suite
 use tests.suites.stdlib_path_suite
 use tests.suites.stdlib_testing_suite
 use tests.suites.string_search_suite
 
 runner.run_all([
   stdlib_json_suite.suite(),
+  stdlib_html_suite.suite(),
+  stdlib_http_suite.suite(),
+  stdlib_http_status_suite.suite(),
+  stdlib_http_router_suite.suite(),
+  stdlib_http_parser_suite.suite(),
   assert_helpers_suite.suite(),
   module_loader_suite.suite(),
   project_config_suite.suite(),

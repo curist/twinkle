@@ -212,6 +212,11 @@ use .suites.stdlib_buffer_suite
 use .suites.stdlib_crypto_suite
 use .suites.stdlib_heap_suite
 use .suites.stdlib_host_suite
+use .suites.stdlib_html_suite
+use .suites.stdlib_http_parser_suite
+use .suites.stdlib_http_router_suite
+use .suites.stdlib_http_status_suite
+use .suites.stdlib_http_suite
 use .suites.stdlib_json_suite
 use .suites.stdlib_math_suite
 use .suites.stdlib_net_suite
@@ -419,6 +424,11 @@ suites := [
   last_hover_suite.suite(),
   lib_export_suite.suite(),
   stdlib_json_suite.suite(),
+  stdlib_html_suite.suite(),
+  stdlib_http_suite.suite(),
+  stdlib_http_status_suite.suite(),
+  stdlib_http_router_suite.suite(),
+  stdlib_http_parser_suite.suite(),
   utf16_suite.suite(),
   line_index_suite.suite(),
   lines_and_statements_suite.suite(),
