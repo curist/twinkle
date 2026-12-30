@@ -18,12 +18,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "twinkle_system.h"
-
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma clang diagnostic ignored "-Wunused-variable"
 #pragma clang diagnostic ignored "-Wunused-label"
 #pragma clang diagnostic ignored "-Wparentheses-equality"
+
+#include "twinkle_processor.h"
+#include "twinkle_system.h"
 
 #define TW_INLINE static inline __attribute__((always_inline))
 #define TW_LIKELY(c) __builtin_expect(!!(c), 1)
@@ -181,6 +182,35 @@ TW_INLINE tw_ref tw_cast_none(tw_ref r) {
   return r;
 }
 
+// ── The state at the end of the stack ─────────────────────────────────────────────────────
+
+// What the code that runs needs all the time or keeps between two calls, and what must not be in variables, as soon as
+// several threads run tasks. All code of the program and nearly all of the runtime runs on stacks
+// of our own (twinkle_tasks.c), and each has this at its end, found from the stack pointer.
+//
+// There are no variables of a thread (`_Thread_local`): clang may keep the address of one, and a task can go on in another
+// thread. The address of this state never changes for a task.
+struct tw_state {
+  // Random bytes from the system that nobody has got yet.
+  char random[256];
+  uint32_t random_left;
+  // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw.
+  int32_t was_replace, dict_order_index, dict_removed_index;
+  // Between the two calls that read a file into the linear memory.
+  char *open_file;
+  size_t open_size;
+  struct task *task; // that runs here. Null for the loop that gives turns
+  // Everything above belongs to the task. This belongs to the thread, so it goes along at a switch: new
+  // objects lie one after the other from `next` to `limit`. See boot/collector/heap.tw.
+  struct tw_ranges {
+    char *next;
+    uint64_t medium_next;
+    char *limit;
+    uint64_t medium_limit;
+  } ranges;
+} __attribute__((aligned(16)));
+#define TW_STATE ((struct tw_state *)tw_end_of_memory() - 1)
+
 // ── Allocation ────────────────────────────────────────────────────────────────────────────
 
 // **What the collector needs from all code here, in twinkle_host.h and in the C of the program.** Any
@@ -196,15 +226,6 @@ TW_INLINE tw_ref tw_cast_none(tw_ref r) {
 #define TW_COLLECTOR
 #endif
 
-// New objects lie one after the other between these addresses. This is the start of the state of the
-// collector, see boot/collector/heap.tw.
-struct tw_heap {
-  char *next;
-  uint64_t between; // so that clang does not load `next` and `limit` as a pair, which is slow
-  char *limit;
-  uint64_t rest[38];
-};
-extern struct tw_heap tw_heap;
 // More memory, if the range is full. Not inline: clang must not know that it leaves an object alone
 // that is not complete.
 __attribute__((cold, noinline)) void *tw_allocate_slowly(size_t size);
@@ -225,9 +246,10 @@ TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
   char *p = malloc(size);
   if (TW_UNLIKELY(!p)) tw_out_of_memory();
 #else
-  char *p = tw_heap.next;
-  if (TW_LIKELY(size <= (size_t)(tw_heap.limit - p))) {
-    tw_heap.next = p + size;
+  struct tw_ranges *ranges = &TW_STATE->ranges;
+  char *p = ranges->next;
+  if (TW_LIKELY(size <= (size_t)(ranges->limit - p))) {
+    ranges->next = p + size;
   } else {
     p = tw_allocate_slowly(size);
   }
@@ -409,10 +431,8 @@ typedef struct {
   int32_t r1;
 } tw_results_di;
 
-// What the host functions remember between calls.
+// What the host functions remember about the program.
 extern uint64_t tw_start_time;
-extern char *tw_open_file;
-extern size_t tw_open_size;
 extern bool tw_input_ended;
 
 // Random bytes that are fit for secrets, at most 256 at once.
@@ -436,7 +456,7 @@ void tw_start_heap(void);
 void tw_end_heap(void);
 char *tw_reserve(size_t size);
 
-// Prepares the memory and runs `program`. `call` calls a function of a task, and is null if there are no tasks.
+// Runs `program`. `call` calls a function of a task, and is null if there are no tasks.
 _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
                        tw_ref (*call)(tw_ref));
 extern int tw_argc;
@@ -445,19 +465,27 @@ _Noreturn void tw_exit(int code);
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────────────────
 
-// See twinkle_tasks.c. A program without tasks is one as well.
-_Noreturn void tw_run(void (*program)(void), tw_ref (*call)(tw_ref));
+// See twinkle_tasks.c. A program without tasks is one as well. Before `program` it calls `prepare`, on a stack of
+// our own as well.
+_Noreturn void tw_run(void (*prepare)(void), void (*program)(void), tw_ref (*call)(tw_ref));
 void tw_end_tasks(void);
 
-// The stack in use.
-extern char *tw_stack_start, *tw_stack_end;
+// The bytes of each stack that can be used, up to its end and with the state. The rest before it is the guard, which cannot
+// be touched. Only address space, until it is used. Each task can recurse as deep as on V8, which gives it 128 MB, also
+// without optimization, where frames are larger.
+#ifndef TW_STACK_SIZE
+#define TW_STACK_SIZE (TW_SPAN - TW_BEHIND - TW_LEAST_GUARD)
+#endif
+// The guard is larger than any frame, so that no function steps over it, and a multiple of the page size of every system.
+#define TW_LEAST_GUARD ((uintptr_t)16 << 20)
+_Static_assert(TW_STACK_SIZE <= TW_SPAN - TW_BEHIND - TW_LEAST_GUARD, "the guard is too small");
 
 // An overflow of the stack ends a task wherever it happens. Other tasks go on, so it must not happen in C code that
 // has a lock, or changes something that others use, as the C library, the collector and the scheduler
 // do. Such code calls this first, and then has more than enough.
 #define TW_ROOM ((size_t)256 << 10)
 TW_INLINE void tw_need_room(void) {
-  if (TW_UNLIKELY((uintptr_t)__builtin_frame_address(0) - (uintptr_t)tw_stack_start < TW_ROOM)) tw_trap("stack overflow");
+  if (TW_UNLIKELY((uintptr_t)__builtin_frame_address(0) + TW_STACK_SIZE < (uintptr_t)tw_end_of_memory() + TW_ROOM)) tw_trap("stack overflow");
 }
 
 // What a `Task` or a `Channel` of the program refers to, and what these need. The compiler does not know these types, but

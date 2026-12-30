@@ -1,6 +1,6 @@
 # Tasks on several cores: steps
 
-**Status:** step 1 is built, natively and on Wasm. The reasons are in [the design](../design/parallel-tasks.md), and the
+**Status:** step 1 is built, natively and on Wasm, and step 2. The reasons are in [the design](../design/parallel-tasks.md), and the
 [decisions](../design/parallel-tasks.md#decisions) are made.
 
 **Goal:** native programs run tasks on several cores. A program without tasks costs what it does today.
@@ -26,9 +26,12 @@ Built. How it works is in [the design](../design/parallel-tasks.md#tasks-and-cha
 
 ## Step 2: state of the thread
 
-- Reserve twice 1 GB and give back what is not aligned. The state goes at the end, the guard page stays at the start, and large pages have to be looked at again, since they decided where a stack ends today.
-- `tw_heap.next` and `limit`, and `was_replace`, `dict_order_index`, `dict_removed_index` move there. So does what C keeps between two calls.
-- `errno` only in functions that do not switch and are not inlined.
+Built, see "What code needs all the time" in [native-backend.md](../design/native-backend.md#tasks). `tw_state` in `twinkle.h` is what is there, `new_stack` in `twinkle_tasks.c` makes the stacks, and the tests are
+`tools/native/system/stacks.c` and the mistakes in `task_check.py` and `connection_check.py`.
+
+- A stack ends 1 MB before the end of its range, because of large pages. That costs no memory, but one more instruction where the state is looked up.
+- The loop needs such a stack as well, since it makes objects.
+- `tw_input_ended` stays a variable: it is a fact about the program. It comes under the lock of the scheduler.
 
 ## Step 3: shared values keep their form
 

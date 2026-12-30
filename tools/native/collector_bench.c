@@ -12,7 +12,7 @@
 
 // The state, as boot/collector/heap.tw lays it out.
 typedef struct {
-  uint64_t next, medium_next, limit, medium_limit;
+  uint64_t ranges;
   uint64_t start, end, reserved_end;
   char *types;
   uint64_t *lines;

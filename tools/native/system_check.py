@@ -128,9 +128,12 @@ def main():
             endless = build('system/endless_recursion.tw', f'endless_{build_name}', BUILDS[build_name])
             expect(f'{build_name} endless recursion', outcome(natively([endless])), (b'before\n', 'stack overflow', 1))
             if LINUX:
-                little = ['sh', '-c', 'ulimit -v 1000000; exec "$0"', nan]
-                expect(f'{build_name} too little address space', outcome(natively(little), {'TW_HEAP_MB': '2000'}),
-                       (b'', 'no address space for the collector (a smaller TW_HEAP_MB needs less)', 1))
+                # The first stack comes before the heap.
+                for kilobytes, error in [('1000000', 'no address space for the stack'),
+                                         ('4000000', 'no address space for the collector (a smaller TW_HEAP_MB needs less)')]:
+                    little = ['sh', '-c', 'ulimit -v "$1"; exec "$0"', nan, kilobytes]
+                    expect(f'{build_name} too little address space, {kilobytes} KB',
+                           outcome(natively(little), {'TW_HEAP_MB': '2000'}), (b'', error, 1))
 
         environment = {k: v for k, v in os.environ.items() if k != 'TW_HEAP_MB'}
         run = subprocess.run(natively([nan]), capture_output=True, text=True, env={**environment, 'TW_GC_STATS': '1'})

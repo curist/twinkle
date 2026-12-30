@@ -1,6 +1,6 @@
 # Tasks on several cores
 
-**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects) are built, the rest is not. The steps are in [the plan](../plans/parallel-tasks.md). It continues
+**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects) and the state at the end of the stack are built, the rest is not. The steps are in [the plan](../plans/parallel-tasks.md). It continues
 "Several threads" in [native-backend.md](native-backend.md#several-threads), where the goal was decided: native programs run tasks truly
 at the same time, as Go does. Wasm keeps one core, and the language promises neither.
 
@@ -223,6 +223,9 @@ before and after waiting. Answer:
 - `errno` is only read in small functions that do not wait and are not inlined.
 
 What is in it: free room for objects, the word for the check, the number of the thread, second results of dict functions. The handler of faults finds it from the stack pointer that was interrupted.
+
+**Built** for one thread, as `tw_state` in `twinkle.h`. Only the free room is copied at a switch. Second results, random bytes and the open file belong to the task, so they stay where they are. The loop
+has such a stack too, since it makes objects.
 
 | Question | Answer |
 | --- | --- |

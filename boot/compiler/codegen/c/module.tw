@@ -24,7 +24,7 @@ use compiler.codegen.c.values.{
   Types, convention, field_name, function_type, parameter_types, result_type, type_of_letter,
   types_of,
 }
-use compiler.codegen.c.versions.{is_in_c}
+use compiler.codegen.c.versions.{is_in_c, place_in_state}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FuncDef, ImportDef, TypeDef}
@@ -162,6 +162,10 @@ fn module_context(ts: Types, linked: LinkedModule) Context {
   }
   for g in linked.globals {
     ctx.globals[g.name] = Global.{ ty: g.ty, mutable: g.mutable }
+    case place_in_state(g.name) {
+      .Some(place) => ctx.names[g.name] = place,
+      .None => {},
+    }
   }
   for d in linked.data {
     ctx.data_sizes[d.name] = d.bytes.len()
@@ -277,6 +281,9 @@ fn data_lines(ctx: Context, linked: LinkedModule) Vector<String> {
 
 fn global_lines(ctx: Context, linked: LinkedModule) Vector<String> {
   collect g in linked.globals {
+    if place_in_state(g.name).is_some() {
+      continue
+    }
     "TW_SHARED ${ctx.types.c_type(g.ty)} ${ctx.name_of(g.name)};"
   }
 }
@@ -368,6 +375,9 @@ fn collector_lines(program: Context, linked: LinkedModule, collector: LinkedModu
 fn main_lines(ctx: Context, linked: LinkedModule) Vector<String> {
   b := empty_body()
   for g in linked.globals {
+    if place_in_state(g.name).is_some() {
+      continue
+    }
     b = ctx.instrs(g.init, b)
     b = .drop_operands(1).line("${ctx.name_of(g.name)} = ${b.peek(0).expr.text()};")
   }

@@ -8,14 +8,12 @@
 #include <time.h>
 
 typedef struct {
-  char *next;
-  uint64_t medium_next;
-  char *limit;
-  uint64_t medium_limit;
+  struct tw_ranges *ranges;
   uint64_t start, end;
   uint64_t more[35];
 } Heap;
 static Heap heap;
+static struct tw_ranges ranges;
 #define HEAP ((int64_t)&heap)
 
 enum { LEAF = 1, ARRAY, BYTES, TYPES };
@@ -58,8 +56,8 @@ __attribute__((noinline)) static char *allocate_slowly(int64_t size) {
 }
 
 TW_INLINE uint64_t *allocate(size_t size, uint64_t header) {
-  char *at = heap.next;
-  if (TW_LIKELY(size <= (size_t)(heap.limit - at))) heap.next = at + size;
+  char *at = ranges.next;
+  if (TW_LIKELY(size <= (size_t)(ranges.limit - at))) ranges.next = at + size;
   else at = allocate_slowly((int64_t)size);
   *(uint64_t *)at = header;
   return (uint64_t *)at;
@@ -105,7 +103,8 @@ static void run(const Mix *m) {
   memcpy(t[LEAF], (uint32_t[4]){32, 0, 0, 0}, 16);
   memcpy(t[ARRAY], (uint32_t[4]){8, 8, 1, 0}, 16);
   memcpy(t[BYTES], (uint32_t[4]){8, 1, 0, 0}, 16);
-  heap = (Heap){0};
+  ranges = (struct tw_ranges){0};
+  heap = (Heap){.ranges = &ranges};
   CREATE(HEAP, (int64_t)8 << 30, (int64_t)8 << 30, types, 16 << 20);
   slow_calls = slow_ns = collections = collect_ns = 0;
 
@@ -137,7 +136,8 @@ static void run(const Mix *m) {
 static void run_dying(const char *name, uint64_t allowance) {
   int64_t types = twinkle_raw__reserve(4096);
   memcpy((char *)types + 16 * LEAF, (uint32_t[4]){32, 0, 0, 0}, 16);
-  heap = (Heap){0};
+  ranges = (struct tw_ranges){0};
+  heap = (Heap){.ranges = &ranges};
   CREATE(HEAP, (int64_t)8 << 30, (int64_t)8 << 30, types, (int64_t)allowance);
   kept = 0, used = 0;
   uint64_t objects = 100000000;
