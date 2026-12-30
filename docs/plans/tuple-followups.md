@@ -14,6 +14,7 @@ cosmetic/parity items remain. Each is independent; tackle in priority order.
 | A | `(a,b) :=` / `for` / param destructuring | feature | High | yes |
 | ~~B2~~ | ~~Module-global scrutinee erases to anyref~~ **DONE** | bug | Medium | no |
 | ~~B3~~ | ~~Byte tuple-field cast trap under re-match~~ **DONE** | bug | Low | no |
+| D | Tuple destructuring as the body of a `case` arm | gap | Low | no |
 | C | Cosmetic / parity cleanups (C1/C2/C5 done; C3/C4 deferred) | chore | Low | no |
 
 ---
@@ -188,3 +189,21 @@ unrelated).
    headline ergonomic. Do after B1.
 3. **B2** (global sum scrutinee) — medium, self-contained backend fix.
 4. **B3** + **C** — low priority; batch when touching the relevant files.
+
+---
+
+## D — Tuple destructuring as the body of a `case` arm
+
+`case x { 1 => y = 5, _ => {} }` is allowed, but `1 => (a, b) = pair` is a syntax
+error (``missing `,` after case arm``), and so is `1 => (a, b) := pair`. In braces
+both work. An arm should take the same statements with a tuple on the left as with
+a name.
+
+---
+
+## Proposed: keep the parentheses on the left
+
+`i, n := pair` would be no problem for the parser. But `for x, i in xs` already means
+element and index, and `for (a, b) in pairs` takes a tuple apart. So parentheses always
+mean a tuple. Without them the same spelling would mean two things. This is a proposal to the author, who
+brought up the short form.
