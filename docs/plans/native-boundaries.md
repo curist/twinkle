@@ -35,7 +35,12 @@ Steps 6 and 7 meet here, and later blocking calls of C libraries.
 - A stack is walked from a position that is handed over, never from "the current thread". So it works for a task that waits, for an overflow and in a callback.
 - Frames of C libraries are skipped and do not end the walk.
 
-The branch for traces delivers the calls. Tasks and C libraries only use them.
+The calls are in `twinkle_trace.c`. Tasks and C libraries only use them:
+
+| Call | Meaning |
+| --- | --- |
+| `tw_trace_calls`, `tw_trace_overflow` | Note the addresses, from a frame on the stack that is handed over, or from where a signal came |
+| `tw_end_with` | Shows a message with such a trace, and ends the program |
 
 ## 4. C functions: compiler and runtime
 

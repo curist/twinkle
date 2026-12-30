@@ -558,22 +558,29 @@ void tw_forget_failures(bool (*is_alive)(tw_ref));
 
 // ── Traces ────────────────────────────────────────────────────────────────────────────────
 
-// See twinkle_trace.c. An error ends the program: the message, and the addresses of a trace, which has at first where
-// the stack ran out, or 0, and then what the calls on the stack return to, the innermost first.
+// See twinkle_trace.c. A trace has first where the stack ran out, or 0, and then what the calls on the stack return to, the
+// innermost first.
+#define TW_TRACE_SIZE 1001
+// For the error that happens now. One is enough while there is one thread.
+extern uint64_t tw_trace[TW_TRACE_SIZE];
+// Write a trace and give its length: of the calls that led to `frame`, or to where a signal came because the stack was
+// full. The stack is that of the frame, and not always the one in use.
+size_t tw_trace_calls(uint64_t *trace, const void *frame, const char *stack_start, const char *stack_end);
+size_t tw_trace_overflow(uint64_t *trace, const void *signal_context, const char *stack_start, const char *stack_end);
+
+// The error that ends the program.
 extern struct tw_report {
   const char *message;
   size_t length;
   const uint64_t *trace;
   size_t count;
 } tw_report;
-// Notes the calls that led to `frame`. The addresses stay there until the next error.
-#define TW_MOST_RETURNS 1000
-extern uint64_t tw_trace[1 + TW_MOST_RETURNS];
-size_t tw_note_calls(const void *frame);
+extern bool tw_program_runs; // or is only about to start
+// Shows the error and ends the program, which is not needed any more. Everything here stays as it is until then.
 _Noreturn void tw_end_with(const char *message, size_t length, const uint64_t *trace, size_t count);
 // Prints the message without its trace, and ends the program.
 _Noreturn void tw_report_plainly(void);
-// Prints the message with its trace, and ends the program. The program is not needed any more.
+// Prints it with its trace.
 _Noreturn void tw_report_with_trace(void);
 // Runs `f` on a stack of its own instead of the one in use. It must not return.
 _Noreturn void tw_run_on_new_stack(void (*f)(void));

@@ -1041,9 +1041,37 @@ others needs a signature from Apple's program.
 
 ## Debugging
 
-- `SpanMark` becomes `#line`, and debuggers show Twinkle source and step through it.
-- Traps should print the same trace as today. That needs a table from code addresses to functions and positions, either from the debug
-  information or written by us, and frames that can be walked.
+### Traces
+
+An error prints the same text as on Wasm. The finished program has all it needs for that, and a program that does not fail
+does no more work. The other ways that were looked at are in [the plan](../plans/archive/native-traces.md).
+
+**While building:**
+
+1. The C of a function starts with `#line 1 "twinkle/NAME"`, so clang counts its lines from there, and the text has nothing that depends on other functions.
+   Which line comes from where in Twinkle is in one block of data, `tw_positions`, apart from all functions (`boot/lib/debug/native_positions.tw`).
+2. Clang writes assembly, with the line of each instruction and all functions that were put into each other on the way there. `twk call-table` puts a label behind each call and
+   adds a table of them (`boot/compiler/codegen/c/call_table.tw`, read by `boot/lib/debug/native_calls.tw`). That works on the text, so there is no reader for object files or
+   debug data, and nothing that differs between systems but how a section is called. A clang that does not write these calls is refused.
+3. `target/renderer.c` is linked in, the C of `boot/native_trace_renderer.tw`. It uses the modules that write the text for Wasm.
+
+**When a program fails**, the addresses that the calls on the stack return to are noted by following the frame pointers. An error of a task keeps those of its own stack,
+whoever waits for it. Then the renderer runs on a new stack with fresh memory, so it does not matter whether the program has any left. If it fails too, the message
+comes alone.
+
+**When the stack runs out**, the handler of the signal has the registers. The innermost function never counts, since it had not started. Its table says whether it had its frame already, and so
+where the address of its caller is.
+
+What clang may not do in a program with traces: make one call out of two (`TW_KEEP_CALLS_APART`, `TW_APART`), and give up a frame that the specification keeps (`TW_KEEPS_FRAME`).
+A frame that it has to give up has no position, in case it stays.
+
+`tools/native/build.sh --strip-debug` leaves all of it out, and an error shows its message and a note, as with `twk build --strip-debug` for Wasm.
+
+`tools/native/trace_check.py` compares the text of many errors with the one on Wasm.
+
+### Debuggers
+
+- With `-g`, a debugger finds its data and shows the functions of the C. Lines count from the start of each function.
 - Names in the debugger are the names in C. A script for `lldb` could show strings, vectors and dicts as values.
 - `perf` and Instruments work without any help from us.
 
@@ -1102,7 +1130,7 @@ Sizes are relative to each other.
 | 1b | **Trial for the collector**, done, see [the result](#written-in-twinkle). Raw memory, the check against allocation, and a marking loop in Twinkle on a native heap of more than 4 GB, against the same loop in C. Whippet on macOS and Wastrel in a container for comparison | S | Whether the collector can be written in Twinkle | The loop is clearly slower than in C and the reason cannot be removed. Then the collector is a library or written in C |
 | 2 | **Collector and host functions.** The compiler builds itself natively, with identical output | L | A real program, and a compiler without Deno for `build` and `check` | It needs much more time or memory than on V8, and sticky marks would not change that |
 | 3 | **C interface.** Numbers, strings, handles, buffers, linking, C files | M | The first thing Wasm cannot do | |
-| 4 | **Tasks** and stack overflow, done. Traces | M | All programs work, except those that use JavaScript | |
+| 4 | **Tasks**, stack overflow and traces, done | M | All programs work, except those that use JavaScript | |
 | 5 | **Speed.** Objects that are never made, repeated reads and checks, sticky marks, constants | L | Each part measured alone, and dropped if it does not pay | |
 | 6 | **`twk` without Deno**, for everything but running Wasm: language server, releases, Linux | M | The dream | |
 | 7 | **Bootstrapping from C** | S | Rust is optional | |
@@ -1112,17 +1140,15 @@ Sizes are relative to each other.
 The native backend is complete when every program that uses no JavaScript of its own gives the same output as on Wasm, traps
 included, on macOS and Linux. What does not work yet:
 
-- An error shows its message, but no trace.
 - `run_wasm`, and `extern` blocks for JavaScript. Both stay with Wasm.
 - C libraries.
-- The message of a stack overflow is ours and not that of V8, which a program can see with `try_await`.
 
 After stage 2:
 
 1. **Linux early**, done. The native tests run there and in CI.
 2. Tasks and channels, done, see [Tasks](#tasks).
 3. Results and channels that nobody can reach are freed, done, on Wasm as well.
-4. Traces.
+4. Traces, done, see [Traces](#traces).
 5. C libraries. They are something that Wasm cannot do.
 6. `twk` without Deno, then releases.
 

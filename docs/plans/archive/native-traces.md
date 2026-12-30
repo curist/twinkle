@@ -1,0 +1,132 @@
+# Traces of native programs
+
+**Status:** built, on macOS and Linux. The table of numbers is from the finished version.
+
+**Goal:** an error in a native program prints what it prints on Wasm: message, place, snippet, and the calls that led there. It works in a finished file, without
+a debugger, `dSYM` or `addr2line`, on macOS and Linux, arm64 and x86-64. A program that does not fail pays next to nothing.
+
+How it works now is in [the design](../../design/native-backend.md#traces). This is how it was chosen.
+
+## The problem
+
+When a program fails, the stack has addresses in machine code. Between them and a line of Twinkle are the C that we write, clang, which puts
+functions into each other, and an object format for each system. Four questions follow:
+
+1. How do we walk the stack?
+2. How do we get from an address to a line of C, and through functions that clang put in place?
+3. How do we get from there to Twinkle, without changing the C of a function when code above it moves?
+4. Who writes the text?
+
+## From an address to a line
+
+| Way | Exact with inlining | Cost while running | Size | Code for each system | |
+| --- | --- | --- | --- | --- | --- |
+| **The assembly that clang writes, read by `twk` while building** | Yes: each `.loc` names all functions on the way | None | A few bytes for each call | None: a text with two spellings | **Chosen** |
+| Debug data (DWARF) turned into a table while building | Yes | None | The same | Readers for ELF and Mach-O, with relocations, and for DWARF 5 | Much more code for the same table |
+| DWARF read when the program fails, as libbacktrace does | Yes | None | Several times the code | On macOS it stays in the `.o` files, so a finished file has none | Not possible with one file |
+| Labels from inline assembly at each call | No: clang copies and moves them, and nothing says into which function a copy went | It keeps clang from moving code | Small | None | Wrong with inlining |
+| A position passed to each trap | Only the innermost place, not the callers | None, cold | Code at each trap | None | Half of the job |
+| The position stored before each call, or a stack of our own | Yes | A store for each call, estimated at more than 1% | Code at each call | None | Not free |
+| Tables for C++ exceptions as call-site tables | No positions, only regions | None | Large | Unwinder of each system | Does not fit |
+
+With `-S` clang writes assembly in place of an object file. With `-gline-tables-only` it has the line of every instruction, and in a comment the way there:
+
+```text
+.loc  4 7 3     ; twinkle/pick:7:3 @[ twinkle/outer:12:16 @[ twinkle/main:3:1 ] ]
+bl    _rt_arr__get
+```
+
+`twk call-table` puts a label behind each call of Twinkle's code, writes a table with these labels at the end, and removes everything for debuggers. The
+assembler does the calculation with addresses. There is nothing to link differently, static functions are no problem, and a program in parts gets a table for each part.
+
+The weak point is that this comment is **not a promise of clang**. Clang 21 is the first that writes it, and it is there in 22, in zig 0.17 and
+in Apple's clang 21. An older one is refused by `twk call-table`, and the build ends. There is no second way. `--strip-debug` works with any clang.
+
+Go and Zig were looked at. Go's compiler writes tables from addresses to lines and inlined calls by itself, much like this one, which is possible because the
+compiler is its own. Zig reads DWARF when a program fails, and on macOS goes to the `.o` files for it, so a copy on another machine shows no lines.
+
+## Walking the stack
+
+**Frame pointers.** A frame has the address of the one before and the address to return to, on both processors and all systems. It is one loop. The builds have them already:
+arm64 has them by default, and zig keeps them on x86-64 as well. The option is now explicit.
+
+Tables for unwinding would free one register on x86-64. In return they need an unwinder for each system, and a program that ran out of stack in the middle
+of making a frame is hard for them too. On x86-64 (emulated, so this is not exact) frame pointers take about 1% more instructions, which programs have always paid.
+
+A task starts with a frame pointer of 0, where the walk ends. When the stack runs out, the handler of the signal has the registers. The function there may be about to make its
+frame. The table says from which instruction on it has one, so nothing is guessed.
+
+## Staying exact
+
+Clang changes calls in two ways that a trace shows:
+
+- **Two calls that end the same way become one**, for example two traps with the same message. `nomerge` forbids it.
+- **A call at the end becomes a jump**, and the frame is gone. The specification says exactly which calls give up their frame (`return f(x)`), and those have `musttail`. For the
+  others `disable_tail_calls` keeps the frame. A `return f(x)` that cannot be `musttail`, because the parameters differ, may keep a frame that Wasm has not. Its call has no
+  position, so the trace leaves it out.
+
+## Positions of Twinkle
+
+The C of each function starts with `#line 1 "twinkle/NAME"`. So lines count from the start of the function, and its text has nothing that depends on the rest of the
+program. The object file does not either. Only one block of data, apart from all functions, says which line of which function comes from where.
+
+**This fits C files with stable names and contents**: a comment added at the top of a source file changes that block and nothing else. The block has to be in a file that changes
+anyway, such as the one with `main`. The table of each file stays beside its code. The list of tables needs one line for each file.
+
+It uses the same encoding as the section `twinkle.debug` of a Wasm module, which became smaller on the way.
+
+## The text
+
+**The renderer in Twinkle is compiled to C and becomes a part of each program with traces**, as the collector is. So both backends run the same code from the frames on.
+
+| | |
+| --- | --- |
+| It fails | The message comes without a trace |
+| There is no memory | It gets fresh addresses of its own, and never touches the heap of the program |
+| The stack is full | It runs on another one |
+| Its names and types | It has its own, apart from those of the program |
+
+A second version in C would be smaller, and the two would drift apart.
+
+## Numbers
+
+Instructions and bytes, which do not depend on what else a machine does. macOS on arm64, zig 0.17.1, `-O2`.
+
+| | Without (`--strip-debug`) | With traces | |
+| --- | --- | --- | --- |
+| Benchmarks (`awfy.tw`), instructions | 9.870 G | 9.870 G | No difference |
+| The compiler checking itself, instructions | 8.28 G | 8.31 G | +0.4% |
+| `println("hello")`, file | 82 KB | 209 KB | The renderer is about 104 KB of code |
+| Benchmarks, file | 231 KB | 357 KB | |
+| The compiler, file | 8.7 MB | 11.2 MB | 0.5 MB is code with the renderer, 1.0 MB positions, 0.9 MB tables of calls |
+
+- Before this, the compiler was 9.7 MB without any traces. 1 MB of that were tables for unwinding, which nobody reads and which are gone now.
+- The code that is added besides the renderer is in cold places: each trap has a call of its own.
+- The new encoding also made the compiler as Wasm smaller, from 7.1 MB to 5.7.
+- Storing the position before each call was not measured. It is at least one store for each call, and the other way costs none.
+
+## What stays different
+
+Nothing in what is printed for the errors that `tools/native/trace_check.py` compares: traps, `error`, failed externs, a full stack, and tasks, at `-O0` and `-O2`. Two things
+can differ in principle:
+
+- **How deep a stack is when it is full.** The sizes differ, so of several functions that call each other another one can be the innermost.
+- **Errors that Wasm does not have**, such as a heap that is full. They have a trace too.
+
+And there are limits:
+
+- Only frames of Twinkle are shown. C libraries and the runtime are left out, as V8's frames are on Wasm. The walk needs their frame pointers. A C library that was
+  compiled without them can end it early, and then the callers behind it are missing. This matters for callbacks from C, which do not exist yet. The generated function
+  for a C call could note its own frame before the call, and a callback could go on from there.
+- At most 1000 frames are noted, and 30 shown, on both backends. V8 alone would give 10.
+- An error before the program starts, such as a wrong `TW_HEAP_MB`, has no trace.
+- With the address sanitizer (`--check`) a full stack is reported by the sanitizer.
+- The file contains the path of the project's folder, since the source is read from there. `--strip-debug` leaves it out.
+- `cc` has to be clang 21 or later. With an older one there is only `--strip-debug`.
+
+## What building it showed
+
+- **Outlining** makes functions of instructions that are the same in several places, and calls inside of them seem to come from nowhere. Apple's clang did it in a build below `-O2`. It is switched off
+  with `-mno-outline` for the C of a program.
+- **`.subsections_via_symbols`** stands behind the debug sections on macOS. Whoever cuts these out must keep it.
+- **A deadlock** has a trace on Wasm by chance: that of the last one that had to wait, or none if a task ended last. It is the same natively now.

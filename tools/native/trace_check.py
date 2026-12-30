@@ -48,11 +48,11 @@ MISTAKES = [
     ('an error loses its trace on the way out of a task', 'O2', 'twinkle_tasks.c', r'  memcpy\(e->message \+ length, tw_trace, trace\);',
      '  memset(e->message + length, 0, trace);', 'tasks.tw', 'awaited'),
     ('waiting for a task gives the trace of who waits', 'O2', 'twinkle_tasks.c', r'f->length, take_trace\(f\), f->exits',
-     'f->length, tw_note_calls(__builtin_frame_address(0)), f->exits', 'tasks.tw', 'awaited twice'),
-    ('the innermost frame is lost', 'O2', 'twinkle_tasks.c', r'  return add_returns\(1, frame\);',
-     '  return add_returns(1, **(void *const *const *)frame);', 'traps.tw', 'error|divide'),
-    ('an overflow has the calls of its handler', 'O0', 'twinkle_tasks.c', r'add_returns\(2, \(const uint64_t \*\)frame\)',
-     'add_returns(2, __builtin_frame_address(0))', 'overflow.tw', ''),
+     'f->length, tw_trace_calls(tw_trace, __builtin_frame_address(0), tw_stack_start, tw_stack_end), f->exits', 'tasks.tw', 'awaited twice'),
+    ('the innermost frame is lost', 'O2', 'twinkle_trace.c', r'add_returns\(trace, 1, frame,',
+     'add_returns(trace, 1, **(void *const *const *)frame,', 'traps.tw', 'error|divide'),
+    ('an overflow has the calls of its handler', 'O0', 'twinkle_trace.c', r'add_returns\(trace, 2, \(const uint64_t \*\)frame,',
+     'add_returns(trace, 2, __builtin_frame_address(0),', 'overflow.tw', ''),
     ('a program does without its colors', 'O2', 'renderer.c', r'NO_COLOR', 'NO_COLOUR', 'traps.tw', 'divide'),
 ]
 
@@ -155,6 +155,22 @@ class Check:
             return []
         return [f'without memory, {build}\n{out}{err}(exit code {code})']
 
+    def without_renderer(self):
+        """If showing the error fails as well, its message is still there, and nothing goes round in circles."""
+        problems = []
+        for number, (pattern, replacement) in enumerate([
+                (r'\(size_t\)1 << 30', '(size_t)1 << 12'),  # its memory is full
+                (r'  program\(\);', '  tw_trap("again");'),
+                (r'  program\(\);', '  *(volatile char *)(tw_stack_start - 1) = 0;')]):  # its stack is full
+            copy = f'{self.folder}/no_renderer_{number}'
+            reason = copy_of_runtime(copy, 'twinkle_trace.c', pattern, replacement)
+            if reason:
+                return [f'without the renderer: {reason}']
+            exe = self.native(f'{TRACES}/tasks.tw', f'no_renderer_{number}', OPTIONS['O2'], f'{copy}/build.sh')
+            problems += differences(f'without the renderer {number}', shown(natively([exe, 'awaited'])),
+                                    ('before awaited\n', f'error: divide by zero\n{STRIPPED}', 1))
+        return problems
+
     def overflow_of_two(self, build):
         """Where the stack ends depends on the size of the frames. But no call can be missing, or be there twice."""
         exe = self.native(f'{TRACES}/overflow_of_two.tw', build, OPTIONS[build])
@@ -225,6 +241,7 @@ def main():
             work += [(check.without_source, build), (check.stripped, build)]
             if build != 'check':
                 work += [(check.without_memory, build), (check.overflow_of_two, build)]
+        work += [(check.without_renderer,)]
         work += [(check.noticed, *m) for m in enumerate(MISTAKES)]
         problems = [p for found in pool.map(lambda w: attempt(*w), work) for p in found]
     for problem in problems:

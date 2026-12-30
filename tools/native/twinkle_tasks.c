@@ -344,26 +344,6 @@ static _Noreturn void end_program(const struct tw_failure *f) {
   tw_end_with(((const struct tw_bytes *)f->message)->at, f->length, tw_trace, take_trace(f));
 }
 
-uint64_t tw_trace[1 + TW_MOST_RETURNS];
-
-// Behind the `count` addresses that are there, adds those of the frames from `frame` on. What is no frame on the stack
-// of the task ends the list, as the 0 does that a stack starts with.
-static size_t add_returns(size_t count, const uint64_t *frame) {
-  const char *least = tw_stack_start;
-  while (count <= TW_MOST_RETURNS && (const char *)frame >= least && (const char *)(frame + 2) <= tw_stack_end
-         && !((uintptr_t)frame & 7)) {
-    if (frame[1]) tw_trace[count++] = frame[1];
-    least = (const char *)(frame + 2);
-    frame = (const uint64_t *)frame[0];
-  }
-  return count;
-}
-
-size_t tw_note_calls(const void *frame) {
-  tw_trace[0] = 0;
-  return add_returns(1, frame);
-}
-
 static bool is_spawned(void) { return current && current != &top; }
 
 // The task that runs has failed. No code of it runs any more, not even `defer`. There may be little left of the stack, too
@@ -387,7 +367,7 @@ static _Noreturn void fail_with(const char *message, size_t length, size_t count
 }
 
 _Noreturn void tw_fail(const char *message, size_t length) {
-  fail_with(message, length, tw_note_calls(__builtin_frame_address(0)));
+  fail_with(message, length, tw_trace_calls(tw_trace, __builtin_frame_address(0), tw_stack_start, tw_stack_end));
 }
 
 _Noreturn void tw_exit_here(int code, const char *message) {
@@ -398,32 +378,6 @@ _Noreturn void tw_exit_here(int code, const char *message) {
 // How many addresses the handler noted.
 static size_t overflow_count;
 static _Noreturn void overflowed(void) { fail_with("stack overflow", strlen("stack overflow"), overflow_count); }
-
-// Notes where the stack ran out. The function there may have been about to make its frame. Whether it has one is for the
-// renderer to find out, which has the tables for it. So the address that a function without a frame returns to comes
-// first, whether it is one or not.
-static void note_overflow(const ucontext_t *context) {
-#if defined(__APPLE__) && defined(__aarch64__)
-  uint64_t at = context->uc_mcontext->__ss.__pc, frame = context->uc_mcontext->__ss.__fp;
-  uint64_t caller = context->uc_mcontext->__ss.__lr;
-#elif defined(__APPLE__)
-  uint64_t at = context->uc_mcontext->__ss.__rip, frame = context->uc_mcontext->__ss.__rbp;
-  uint64_t stack = context->uc_mcontext->__ss.__rsp;
-#elif defined(__aarch64__)
-  uint64_t at = context->uc_mcontext.pc, frame = context->uc_mcontext.regs[29];
-  uint64_t caller = context->uc_mcontext.regs[30];
-#else
-  uint64_t at = (uint64_t)context->uc_mcontext.gregs[REG_RIP], frame = (uint64_t)context->uc_mcontext.gregs[REG_RBP];
-  uint64_t stack = (uint64_t)context->uc_mcontext.gregs[REG_RSP];
-#endif
-#ifndef __aarch64__
-  bool is_there = (char *)stack >= tw_stack_start && (char *)stack < tw_stack_end;
-  uint64_t caller = is_there ? *(const uint64_t *)stack : 0;
-#endif
-  tw_trace[0] = at;
-  tw_trace[1] = caller;
-  overflow_count = add_returns(2, (const uint64_t *)frame);
-}
 
 // The function that a signal interrupted does not go on. When the handler returns, `f` runs with another
 // stack pointer. No call does this, and each system has its own names for these registers.
@@ -454,7 +408,7 @@ static void on_fault(int signal, siginfo_t *info, void *context) {
     // An overflow is an error of the task like any other, but this handler can do very little. It has to return:
     // macOS takes whoever leaves in another way to be still in the handler, and ends the program at the
     // next overflow. The stack is empty from now on, since nothing on it runs any more.
-    note_overflow(context);
+    overflow_count = tw_trace_overflow(tw_trace, context, tw_stack_start, tw_stack_end);
     continue_with(context, TW_EMPTY_STACK(tw_stack_end), overflowed);
     return;
   }
@@ -621,14 +575,10 @@ void tw_end_tasks(void) {
 // The error has the trace of whoever was the last to wait, if it was not the end of a task that left the others
 // without help.
 static _Noreturn void deadlock(const char *message) {
-  tw_trace[0] = 0;
-  size_t count = 1;
-  if (latest) {
-    tw_stack_start = latest->stack;
-    tw_stack_end = latest->stack + TW_STACK_SIZE;
-    count = add_returns(count, TW_FRAME_OF_PLACE(latest->place));
-  }
-  tw_end_with(message, strlen(message), tw_trace, count);
+  const void *frame = latest ? TW_FRAME_OF_PLACE(latest->place) : 0;
+  const char *stack = latest ? latest->stack : 0;
+  tw_end_with(message, strlen(message), tw_trace,
+              tw_trace_calls(tw_trace, frame, stack, latest ? stack + TW_STACK_SIZE : 0));
 }
 
 // Nobody can go on, and nothing from outside will change that.
