@@ -753,9 +753,10 @@ test("twk build --c-files writes C into a folder, with a list of what belongs to
     assert.match(readFileSync(join(root, "made/c/program.c"), "utf8"), /^#include "twinkle\.h"\n/);
 
     const traces = () => readFileSync(join(root, "made/c/traces.txt"), "utf8");
-    assert.match(traces(), /^[0-9a-f]+\n$/);
+    assert.equal(traces(), "yes\n");
+    assert.match(readFileSync(join(root, "made/c/version.txt"), "utf8"), /^[0-9a-f]+\n$/);
     assert.equal(twk(root, ["build", "a.tw", "--c-files", "made/c", "--strip-debug"]).status, 0);
-    assert.equal(traces(), "", "a stripped program has no version of the tables");
+    assert.equal(traces(), "", "a stripped program has no tables");
     assert.ok(!readFileSync(list, "utf8").includes("positions.c"));
 
     writeFileSync(join(root, "made/c/earlier.c"), "");
