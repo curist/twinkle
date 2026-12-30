@@ -1,6 +1,6 @@
 # Calling C
 
-**Status:** steps 1 and 2 of the [order](#order) are built, see [the plan](../plans/calling-c.md). The rules for programs are in [the spec](../spec.md#functions-of-c). The reasons behind the wider design are in
+**Status:** steps 1 and 2 of the [order](#order) are built, see [the plan](../plans/archive/calling-c.md). The rules for programs are in [the spec](../spec.md#functions-of-c). The reasons behind the wider design are in
 [A native backend through C](native-backend.md#calling-c).
 
 ## What it looks like

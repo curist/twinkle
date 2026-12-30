@@ -47,7 +47,7 @@ The branch for traces delivers the calls. Tasks and C libraries only use them.
 - Generated code around it sees an ordinary call that may collect and may switch tasks.
 - C never gets the address of an object. It gets numbers, copies, raw memory or a handle.
 
-The syntax is not decided. The author sees a proposal first.
+The syntax is in [Calling C](../design/calling-c.md). The calls are in `codegen/c/c_calls.tw`, one line each, where `tw_outside_begin` and `tw_outside_end` belong.
 
 ## Who changes what
 

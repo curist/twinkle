@@ -1,6 +1,8 @@
 # Calling C, steps 1 and 2
 
-The design is in [calling-c.md](../design/calling-c.md), the boundary to the other parts of the native backend in [native-boundaries.md](native-boundaries.md#4-c-functions-compiler-and-runtime).
+**Done.**
+
+The design is in [calling-c.md](../../design/calling-c.md), the boundary to the other parts of the native backend in [native-boundaries.md](../native-boundaries.md#4-c-functions-compiler-and-runtime).
 This plan covers numbers, pointers, strings, `from`, linking and the errors of clang, then `out`, `Buffer` and C files of the project. Long calls, callbacks,
 structs and generated bindings come later.
 
@@ -47,6 +49,6 @@ New: `boot/compiler/c_functions.tw`, `boot/compiler/codegen/emit/c_functions.tw`
 
 ## Open questions
 
-- Which names for the sizes of numbers are needed? Proposal: those of C's own types, since a library uses those.
-- `[c]` has `libraries` and `files`. Folders with headers and libraries depend on the machine, so they are options of the build for now.
+- Whether the names for the sizes of numbers are the right ones. Built are those of C's own types.
+- `[c]` has `libraries` and `files`. Folders with headers and libraries depend on the machine, so they are options of the build (`-I`, `-L`) for now.
 - `errno` needs a function of the standard library, and is not in these two steps.
