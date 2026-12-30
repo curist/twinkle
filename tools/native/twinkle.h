@@ -238,6 +238,14 @@ TW_INLINE tw_ref tw_cast_none(tw_ref r) {
   return r;
 }
 
+// With -DTW_CHECK_STOPS, a test ends with a message where a thread could stand still and has a lock that others need, whether anybody
+// asks it to or not. See twinkle_threads.h.
+#if defined(TW_CHECK_STOPS) && !defined(TW_RENDERER)
+void tw_check_free(void);
+#else
+#define tw_check_free() ((void)0)
+#endif
+
 // ── The state at the end of the stack ─────────────────────────────────────────────────────
 
 // What the code that runs needs all the time or keeps between two calls, and what must not be in variables, as soon as
@@ -292,6 +300,7 @@ struct tw_state {
 enum { TW_END_TURN = 1, TW_STAND_STILL = 2 };
 __attribute__((preserve_most, cold, noinline)) void tw_stop_here(void);
 TW_INLINE void tw_check(void) {
+  tw_check_free();
 #ifdef TW_TASK_SEED
   if (TW_UNLIKELY(!--TW_STATE->checks_left)) __atomic_fetch_or(&TW_STATE->asked, TW_END_TURN, __ATOMIC_RELAXED);
 #endif
@@ -338,13 +347,15 @@ _Noreturn void tw_out_of_memory(void);
 #ifdef TW_COUNT
 extern uint64_t tw_allocations;
 extern uint64_t tw_allocated;
-#define TW_COUNTED(size) (tw_allocations++, tw_allocated += (size))
+#define TW_COUNTED(size)                                                                       \
+  (__atomic_fetch_add(&tw_allocations, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&tw_allocated, size, __ATOMIC_RELAXED))
 #else
 #define TW_COUNTED(size) ((void)0)
 #endif
 
 // `size` is a multiple of 8.
 TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
+  tw_check_free();
   TW_COUNTED(size);
 #ifdef TW_ALLOC_MALLOC
   char *p = malloc(size);
@@ -591,6 +602,8 @@ _Noreturn void tw_exit(int code);
 // them end the program if the output cannot be written.
 void tw_start_output(void);
 void tw_flush_output(void);
+bool tw_output_is_left(void);
+void tw_keep_output(void);
 void tw_write(FILE *stream, const char *bytes, size_t length, bool line);
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────────────────
@@ -719,7 +732,14 @@ struct tw_trace {
 void tw_trace_calls(struct tw_trace *trace, const void *frame, const struct tw_state *stack);
 void tw_trace_overflow(struct tw_trace *trace, const void *signal_context, const struct tw_state *stack);
 
-// The error that ends the program. There is one, for as long as one thread runs all tasks.
+// Several threads can want to end the program. The first one does, and this does not return for the others. From then on nobody
+// but the first one prints. What it waits for is only that a line which is being printed is complete.
+void tw_only_one_ends(void);
+// Whether this thread does it.
+struct tw_thread;
+bool tw_ends_program(const struct tw_thread *thread);
+
+// The error that ends the program. Only for the thread that ends it.
 extern struct tw_report {
   const char *message;
   size_t length;

@@ -67,7 +67,7 @@ MISTAKES = [
 ]
 # The same for memory that is never freed, with the case of many_tasks.tw that needs too much then.
 KEPT = [
-    ('a task that has ended is kept', 'results', 'twinkle_loop.c', r'\n  forget\(t\);\n  free\(t\);', ''),
+    ('a task that has ended is kept', 'results', 'twinkle_loop.c', r'\n    forget\(t\);\n    free\(t\);', ''),
     ('errors of lost tasks are kept', 'failures that nobody wants', 'twinkle_tasks.c', r'if \(u->of && !is_alive', 'if (false && !is_alive'),
     ('values that were taken stay in the channel', 'one after the other', 'twinkle_tasks.c', r'\n  c->values->at\[c->from\] = 0;', ''),
 ]
@@ -165,8 +165,7 @@ def main():
                 held = [int(x) for x in found.groups()] if found else got.stderr
                 total = sum(range(count)) if case != 'in groups' else count // 10 * 45
                 lost = case == 'failures that nobody wants'
-                # The error is shown on one of the stacks that were kept.
-                kept = 1 if case == 'deep' else min(stacks, 16) - lost
+                kept = 1 if case == 'deep' else min(stacks, 16)
                 expect(f'{which} {count} tasks or channels, {case}', (got.stdout, held[:-1], got.returncode, 'error: 0 xxx' in got.stderr),
                        (f'{total}\n', [stacks, kept, 0], int(lost), lost))
                 # How many are left depends on the last collection, and on what the stack still has.

@@ -101,7 +101,7 @@ MISTAKES = [
     ('the last one of the lost errors is kept', 'tasks/failures_of_lost_tasks', 'twinkle_tasks.c',
      r'u->failure->started < first->started', 'u->failure->started > first->started', 'O2'),
     ('an error counts although somebody asked for it', 'tasks/failures_of_lost_tasks', 'twinkle_tasks.c',
-     r'\n    seen_as->failure->asked = true;', ''),
+     r'\n  if \(seen_as->failure\) seen_as->failure->asked = true;', ''),
     # Where new objects go belongs to the thread, and is in the state at the end of each stack.
     ('a task goes on with the room for objects that it had', 'tasks', 'twinkle_loop.c',
      r'\n  (tw_take_along\(TW_STATE, t->stack\);)',
@@ -114,7 +114,7 @@ MISTAKES = [
      r'static struct tw_room *room;\n  if (!room) room = &thread->stack->room;'),
     # The order of turns, and who has which stack.
     ('a stack is used again while its task waits', 'tasks', 'twinkle_loop.c',
-     r'(\n  if \(t->state == ENDED\) finish\(t\);)', r'\1\n  else if (t != &tw_tasks.top) tw_give_back_stack(t->stack);'),
+     r'(\n  tw_tasks.latest = t;)', r'\1\n  if (t != &tw_tasks.top && tw_tasks.kept_count < KEPT_STACKS) tw_tasks.kept_stacks[tw_tasks.kept_count++] = t->stack;'),
     ('a task that is woken goes to the front', 'tasks', 'twinkle_scheduler.h',
      r'(t->state = READY;\n)  add\(&tw_tasks.ready, t\);',
      r'\1  t->next = tw_tasks.ready.first;\n  tw_tasks.ready.first = t;\n  if (!tw_tasks.ready.last) tw_tasks.ready.last = t;'),
@@ -122,9 +122,10 @@ MISTAKES = [
      r'add\(&c->receivers, current\);',
      'current->next = c->receivers.first;\n  c->receivers.first = current;\n  if (!c->receivers.last) c->receivers.last = current;'),
     ('an await that has its answer gives up the turn', 'tasks', 'twinkle_tasks.c',
-     r'(\n  return seen_as->result;)', r'\n  wake(current);\n  end_turn();\1'),
+     r'\n  tw_unlock_tasks\(\);(\n  // From here on nothing)', r'\n  wake(current);\n  end_turn();\1'),
     ('a send into free room gives up the turn', 'channels', 'twinkle_tasks.c',
-     r'(\n      add_value\(c, v\);)', r'\1\n      wake(current);\n      end_turn();'),
+     r'\n  else if \(open && c->count < c->capacity\) add_value\(c, v\);',
+     r'\n  else if (open && c->count < c->capacity) {\n    add_value(c, v);\n    wake(current);\n    end_turn();\n    return true;\n  }'),
     ('an error is kept for the next wait', 'task_errors', 'twinkle_tasks.c',
      r'\n    current->failure = 0;', ''),
 ]

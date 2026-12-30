@@ -10,12 +10,16 @@
 // sources, since `poll` gets all of them each time. `kqueue` and `epoll` do not have that cost, and would
 // change nothing outside of this file.
 //
-// Nothing here is for one thread only: with several, all of it is theirs together, and the lock of the scheduler is for it too.
+// **Several threads.** All here is behind the lock of the scheduler. One thread at a time waits for the system, without the lock and with a
+// copy of the questions. Meanwhile others can wait for something new, or close what the system was asked about. Then that thread has to
+// ask anew: a byte in a pipe, which it always asks about too, tells it. An answer to a question that has changed counts for nothing. That loses
+// nothing, since the system gives the same answer again as long as it is true.
 #include "twinkle_wait.h"
 #include "twinkle_process.h"
 #include "twinkle_threads.h"
 #include "twinkle_turns.h"
 
+#include <fcntl.h>
 #include <poll.h>
 #undef errno
 #pragma GCC poison errno // tw_errno is the way to it
@@ -27,10 +31,24 @@ static uint32_t heap_count, heap_room;
 static uint32_t ready_count; // of those in the heap, which the system named
 static uint64_t last_number;
 
-// What the system is asked about, and whose it is.
+// What the system is asked about, and whose it is. `questions` is another number whenever one of them changes.
 static struct pollfd *asked;
 static struct tw_source **sources;
+static uint64_t *questions;
 static uint32_t source_count, source_room;
+static uint64_t last_question;
+
+// The thread that waits for the system. Only this one uses the copies.
+static struct {
+  bool waits;
+  uint64_t until;                 // when it comes back by itself
+  bool asks_too_little, was_told; // that it has to come back
+  struct pollfd *asked;
+  uint64_t *questions;
+  uint32_t room;
+} asker;
+static uint64_t look_count;
+static int alarm_pipe[2] = {-1, -1};
 
 // What one that waits for another program knows of it.
 struct child {
@@ -82,6 +100,7 @@ static void add_to_heap(struct tw_wait *w) {
   }
   heap_count++;
   settle(w, heap_count - 1);
+  if (w->until < asker.until) asker.asks_too_little = true;
 }
 static void take_from_heap(struct tw_wait *w) {
   struct tw_wait *last = heap[--heap_count];
@@ -91,28 +110,33 @@ static void take_from_heap(struct tw_wait *w) {
 
 // ── Sources ───────────────────────────────────────────────────────────────────────────────
 
-static bool wants(const struct tw_side *side) { return side->first && !side->served && !side->first->rests; }
+static bool wants(const struct tw_side *side) { return side->first && !side->served && !side->in_use && !side->first->rests; }
 
 // Asks the system about exactly what somebody wants to know. A source has one entry for both sides, because there
 // may not be more entries than numbers that the program can have.
 static __attribute__((noinline)) void ask_for(struct tw_source *s) {
   short events = (short)((wants(&s->in) ? POLLIN : 0) | (wants(&s->out) ? POLLOUT : 0));
+  if (s->place ? events == asked[s->place - 1].events : !events) return;
+  asker.asks_too_little = true;
   if (events) {
     if (!s->place) {
       if (source_count == source_room) {
         source_room = source_room ? 2 * source_room : 16;
         asked = resized(asked, source_room * sizeof *asked);
         sources = resized(sources, source_room * sizeof *sources);
+        questions = resized(questions, source_room * sizeof *questions);
       }
       sources[source_count++] = s;
       s->place = source_count;
     }
     asked[s->place - 1] = (struct pollfd){.fd = s->fd, .events = events};
-  } else if (s->place) {
+    questions[s->place - 1] = ++last_question;
+  } else {
     uint32_t i = s->place - 1;
     source_count--;
     asked[i] = asked[source_count];
     sources[i] = sources[source_count];
+    questions[i] = questions[source_count];
     sources[i]->place = i + 1;
     s->place = 0;
   }
@@ -164,7 +188,6 @@ static void stop_side(struct tw_side *side) {
 }
 
 void tw_stop_waiting(struct tw_source *source) {
-  tw_need_room();
   stop_side(&source->in);
   stop_side(&source->out);
   ask_for(source);
@@ -178,24 +201,44 @@ uint64_t tw_in_ms(int64_t ms) {
   return (uint64_t)ms > (TW_NEVER - now) / MS ? TW_NEVER : now + (uint64_t)ms * MS;
 }
 
-static bool look_outside(void);
-static bool pause_for_outside(void);
+static const struct tw_outside outside;
+static bool needs_somebody(void) { return !asker.waits && (heap_count || source_count); }
 
 static struct tw_wait new_wait(uint64_t until) {
-  tw_look_outside = look_outside;
-  tw_pause = pause_for_outside;
+  tw_outside = &outside;
   return (struct tw_wait){
       .who = tw_task_that_runs(), .since = tw_nanoseconds(), .until = until, .number = ++last_number, .outcome = TW_TOO_LATE};
 }
 
-static enum tw_outcome wait_in_line(struct tw_source *source, struct tw_side *side, uint64_t until, bool before_others, bool rests, void *what) {
-  tw_need_room();
+// Where an answer of the system can be for several, nobody uses the side alone.
+static bool side_is_for_all(const struct tw_wait *w) { return w->side->answers; }
+
+// After a wait for nothing but a time.
+static void has_waited(struct tw_wait *w) {
+#ifdef TW_CHECK_WAITS
+  tw_lock_tasks();
+  check_ends(w);
+  tw_unlock_tasks();
+#endif
+}
+
+bool tw_try_use(struct tw_side *side, bool before_others) {
+  if (side->in_use || side->served || (side->first && !before_others)) return false;
+  return side->in_use = true;
+}
+void tw_end_use(struct tw_source *source, struct tw_side *side) {
+  side->in_use = false;
+  ask_for(source);
+}
+
+static enum tw_outcome wait_in_line(struct tw_source *source, struct tw_side *side, uint64_t until, bool had_turn, bool rests, void *what) {
   struct tw_wait w = new_wait(until);
   w.source = source;
   w.side = side;
   w.rests = rests;
   w.what = what;
-  if (before_others) {
+  if (had_turn) {
+    side->in_use = false;
     w.next = side->first;
     side->first = &w;
     if (!side->last) side->last = &w;
@@ -208,29 +251,29 @@ static enum tw_outcome wait_in_line(struct tw_source *source, struct tw_side *si
   if (until != TW_NEVER) add_to_heap(&w);
   check_begins(&w);
   tw_park();
+  tw_lock_tasks();
   check_ends(&w);
-  if (w.source && side->served == &w) {
-    side->served = 0;
-    ask_for(source);
-  }
-  return w.outcome;
+  if (w.outcome != TW_READY || side_is_for_all(&w)) return w.outcome;
+  if (!w.source) return TW_STOPPED;
+  side->served = 0;
+  side->in_use = true;
+  return TW_READY;
 }
 
-enum tw_outcome tw_wait_for(struct tw_source *source, struct tw_side *side, uint64_t until, bool before_others) {
-  return wait_in_line(source, side, until, before_others, false, 0);
+enum tw_outcome tw_wait_for(struct tw_source *source, struct tw_side *side, uint64_t until, bool had_turn) {
+  return wait_in_line(source, side, until, had_turn, false, 0);
 }
-enum tw_outcome tw_rest(struct tw_source *source, struct tw_side *side, uint64_t until) {
-  return wait_in_line(source, side, until, true, true, 0);
-}
+void tw_rest(struct tw_source *source, struct tw_side *side, uint64_t until) { wait_in_line(source, side, until, true, true, 0); }
 
 void tw_sleep(int64_t ms) {
   // JavaScript has no shorter time, and so no difference between 0 and 1.
   tw_need_room();
+  tw_lock_tasks();
   struct tw_wait w = new_wait(tw_in_ms(ms < 1 ? 1 : ms));
   add_to_heap(&w);
   check_begins(&w);
   tw_park();
-  check_ends(&w);
+  has_waited(&w);
 }
 
 // Tasks that never stop to yield would keep the others from time and input. So now and then a yield steps back: at the first
@@ -245,7 +288,7 @@ static bool is_time_to_step_back(void) { return tw_nanoseconds() - last_pause >=
 static void note_step_back(uint64_t now) { last_pause = now; }
 #endif
 
-// Ends the turn, and lets the outside have the next one.
+// Ends the turn, and lets the outside have the next one. With the lock, and comes back without it.
 static void step_back(void) {
   uint64_t now = tw_nanoseconds();
   note_step_back(now);
@@ -255,40 +298,57 @@ static void step_back(void) {
   tw_outside_first = true;
   check_begins(&w);
   tw_park();
-  check_ends(&w);
+  has_waited(&w);
 }
 static bool pause_for_outside(void) {
-  if (!heap_count && !source_count) return false;
+  if (!needs_somebody()) return false;
   step_back();
   return true;
 }
 
 void tw_yield(void) {
   tw_need_room();
-  if (is_time_to_step_back()) {
+  tw_lock_tasks();
+  // If a thread waits for the system already, the others need not.
+  if (!asker.waits && is_time_to_step_back()) {
     step_back();
   } else {
-    tw_wake(tw_task_that_runs());
-    tw_park();
+    tw_let_next_go();
   }
 }
 
+// The system may let us wait here, if another process with the same input was faster.
+static ssize_t read_outside(int fd, char *bytes, size_t most, int *error) {
+  tw_outside_begin();
+  ssize_t n = read(fd, bytes, most);
+  *error = n < 0 ? tw_errno() : 0;
+  tw_outside_end();
+  return n;
+}
 // Another process can have the same input, and be faster. Then there is nothing to read, and this waits again until the same time.
 char *tw_read_input(int64_t most, int64_t ms, size_t *length) {
   static struct tw_source input;
+  tw_need_room();
   uint64_t until = ms < 0 ? TW_NEVER : tw_in_ms(ms);
-  for (bool again = false;; again = true) {
-    if (tw_wait_for(&input, &input.in, until, again) != TW_READY) return 0;
-    char *bytes = resized(0, (size_t)most);
-    ssize_t n = read(input.fd, bytes, (size_t)most);
-    int error = n < 0 ? tw_errno() : 0;
+  tw_lock_tasks();
+  char *bytes = 0;
+  for (bool again = false; tw_wait_for(&input, &input.in, until, again) == TW_READY; again = true) {
+    tw_unlock_tasks();
+    bytes = resized(0, (size_t)most);
+    int error;
+    ssize_t n = read_outside(input.fd, bytes, (size_t)most, &error);
+    tw_lock_tasks();
     if (error != EINTR && error != EAGAIN) {
       // An error is the end as well, or a program that reads until the end would never stop.
       *length = n > 0 ? (size_t)n : 0;
-      return bytes;
+      tw_end_use(&input, &input.in);
+      break;
     }
     free(bytes);
+    bytes = 0;
   }
+  tw_unlock_tasks();
+  return bytes;
 }
 
 static bool child_has_ended(void *what) {
@@ -301,59 +361,101 @@ int tw_wait_for_process(pid_t process) {
   static struct tw_source ended = {.in = {.take = tw_forget_ended_processes, .answers = child_has_ended}};
   tw_need_room();
   struct child c = {.process = process};
-  if (child_has_ended(&c)) return c.status;
-  ended.fd = tw_ended_processes();
-  wait_in_line(&ended, &ended.in, TW_NEVER, false, false, &c);
+  tw_lock_tasks();
+  if (!child_has_ended(&c)) {
+    ended.fd = tw_ended_processes();
+    wait_in_line(&ended, &ended.in, TW_NEVER, false, false, &c);
+  }
+  tw_unlock_tasks();
   return c.status;
 }
 
 // ── The outside ───────────────────────────────────────────────────────────────────────────
 
-// Until something is due.
+// Waits without the lock, for up to `ms`. The answers are in the copy.
+static __attribute__((noinline)) int wait_for_system(int ms, uint64_t until, int *error) {
+  uint32_t count = source_count;
+  if (asker.room <= count) {
+    asker.room = 2 * count + 1;
+    asker.asked = resized(asker.asked, asker.room * sizeof *asker.asked);
+    asker.questions = resized(asker.questions, asker.room * sizeof *asker.questions);
+  }
+  if (count) memcpy(asker.asked, asked, count * sizeof *asked);
+  if (count) memcpy(asker.questions, questions, count * sizeof *questions);
+  bool has_alarm = tw_has_other_threads();
+  if (has_alarm && alarm_pipe[0] < 0) {
+    if (pipe(alarm_pipe)) tw_die("the system has no pipe for a thread that waits");
+    for (int i = 0; i < 2; i++) {
+      fcntl(alarm_pipe[i], F_SETFD, FD_CLOEXEC);
+      fcntl(alarm_pipe[i], F_SETFL, O_NONBLOCK);
+    }
+  }
+  if (has_alarm) asker.asked[count] = (struct pollfd){.fd = alarm_pipe[0], .events = POLLIN};
+  asker.waits = true;
+  asker.until = until;
+  asker.asks_too_little = asker.was_told = false;
+  tw_unlock_tasks();
+  tw_outside_begin();
+  tw_check_outside();
+  int found = poll(asker.asked, count + has_alarm, ms);
+  *error = tw_errno();
+  tw_outside_end();
+  tw_lock_tasks();
+  asker.waits = false;
+  asker.until = 0;
+  if (found > 0 && has_alarm && asker.asked[count].revents) {
+    char bytes[16];
+    while (read(alarm_pipe[0], bytes, sizeof bytes) > 0) {}
+    found--;
+  }
+  return found;
+}
+
+static bool is_due(void) { return ready_count || (heap_count && (heap[0]->pauses || heap[0]->until <= tw_nanoseconds())); }
+
+// Until something is due, or a task is ready.
 static void ask_the_system(void) {
-  tw_flush_output();
-  for (;;) {
+  do {
     struct tw_wait *next = heap_count ? heap[0] : 0;
-    int ms = -1;
-    if (next) {
+    int ms = tw_somebody_is_ready() ? 0 : -1;
+    if (next && ms) {
       // A little longer rather than a little shorter.
       uint64_t now = tw_nanoseconds(), left = !next->pauses && next->until > now ? (next->until - now + MS - 1) / MS : 0;
       ms = left > INT32_MAX ? INT32_MAX : (int)left;
     }
     check_books();
     int found = 0, error = 0;
+    uint32_t count = source_count;
+    struct pollfd *answers = asked;
     if (ms) {
-      tw_nobody_runs(true);
-      tw_outside_begin();
-      found = poll(asked, source_count, ms);
-      error = tw_errno();
-      tw_outside_end();
-      tw_nobody_runs(false);
-    } else if (source_count) {
-      found = poll(asked, source_count, 0);
+      found = wait_for_system(ms, next ? next->until : TW_NEVER, &error);
+      answers = asker.asked;
+    } else if (count) {
+      found = poll(asked, count, 0);
       error = tw_errno();
     }
     if (found < 0 && error != EINTR && error != EAGAIN) tw_die("the system cannot wait for so many connections at once");
     // From the end, because a source that nobody wants to know more about leaves its place to the last one. Any
     // answer means that reading or writing will tell more, also an error.
-    for (uint32_t i = source_count; found > 0 && i--;) {
-      short events = asked[i].revents;
+    for (uint32_t i = count; found > 0 && i--;) {
+      short events = answers[i].revents;
       if (!events) continue;
       found--;
+      if (ms && (i >= source_count || questions[i] != asker.questions[i])) continue;
       struct tw_source *s = sources[i];
       if (events & ~POLLOUT && wants(&s->in)) serve(&s->in);
       if (events & ~POLLIN && wants(&s->out)) serve(&s->out);
       ask_for(s);
     }
-    if (ready_count || (heap_count && (heap[0]->pauses || heap[0]->until <= tw_nanoseconds()))) return;
-  }
+  } while (!is_due() && !tw_somebody_is_ready());
 }
 
-static bool look_outside(void) {
+static void look_outside(void) {
+  look_count++;
   tw_outside_first = false;
-  if (!heap_count && !source_count) return false;
   if (!ready_count) ask_the_system();
   check_books();
+  if (!is_due()) return;
   struct tw_wait *w = heap[0];
   take_from_heap(w);
   if (w->outcome == TW_READY) {
@@ -365,5 +467,25 @@ static bool look_outside(void) {
     w->source = 0; // Another task may close it before this one has its turn.
   }
   tw_wake(w->who);
-  return true;
 }
+
+static bool is_asked(void) { return asker.waits; }
+static uint64_t looks(void) { return look_count; }
+static bool must_be_told(bool all_work) {
+  if (!asker.waits || asker.was_told || !(all_work || asker.asks_too_little)) return false;
+  return asker.was_told = true;
+}
+static void tell(void) {
+  // A full pipe says enough already.
+  if (write(alarm_pipe[1], "", 1) < 0) {}
+}
+
+static const struct tw_outside outside = {
+    .needs_somebody = needs_somebody,
+    .is_asked = is_asked,
+    .look = look_outside,
+    .looks = looks,
+    .pause = pause_for_outside,
+    .must_be_told = must_be_told,
+    .tell = tell,
+};

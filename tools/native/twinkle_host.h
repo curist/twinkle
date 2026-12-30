@@ -634,7 +634,7 @@ static tw_ref host_twinkle_runtime_write_buffer_raw(tw_ref path, int64_t at, int
 
 // Other tasks run in the meantime. A negative time is no limit.
 static tw_ref tw_input(int64_t most, int64_t ms) {
-  if (most <= 0 || tw_input_ended) {
+  if (most <= 0 || __atomic_load_n(&tw_input_ended, __ATOMIC_ACQUIRE)) {
     // As with a read that has to wait, the others get their turn.
     tw_yield();
     return tw_new_bytes("", 0);
@@ -642,7 +642,7 @@ static tw_ref tw_input(int64_t most, int64_t ms) {
   size_t length = 0;
   char *bytes = tw_read_input(most < 1 << 24 ? most : 1 << 24, ms, &length);
   if (!bytes) return tw_new_bytes("", 0);
-  if (!length) tw_input_ended = true;
+  if (!length) __atomic_store_n(&tw_input_ended, true, __ATOMIC_RELEASE);
   tw_ref r = tw_new_bytes(bytes, length);
   free(bytes);
   return r;
@@ -651,7 +651,7 @@ static tw_ref host_twinkle_runtime_stdin_read_chunk(int64_t most) { return tw_in
 static tw_ref host_twinkle_runtime_stdin_read_timeout(int64_t most, int64_t ms) {
   return tw_input(most, ms < 0 ? 0 : ms);
 }
-static int32_t host_twinkle_runtime_stdin_eof(void) { return tw_input_ended; }
+static int32_t host_twinkle_runtime_stdin_eof(void) { return __atomic_load_n(&tw_input_ended, __ATOMIC_ACQUIRE); }
 #ifdef TW_RENDERER
 static tw_ref host_twinkle_runtime_trace_part(int64_t part) {
   size_t size;

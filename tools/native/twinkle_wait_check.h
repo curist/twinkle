@@ -84,7 +84,7 @@ static void check_line(struct tw_side *side) {
 static void check_has_left(const struct tw_wait *w) {
   if (is_in_line(w->side, w)) wrong("one whose time is over is still in its line");
 }
-static bool should_ask(const struct tw_side *side) { return side->first && !side->first->rests && !side->served; }
+static bool should_ask(const struct tw_side *side) { return side->first && !side->first->rests && !side->served && !side->in_use; }
 static int events_for(const struct tw_source *s) { return (should_ask(&s->in) ? POLLIN : 0) | (should_ask(&s->out) ? POLLOUT : 0); }
 
 static void check_books(void) {

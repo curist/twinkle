@@ -81,7 +81,7 @@ void tw_close_room(struct tw_thread *thread) {}
 
 // Each thread takes a piece at a time.
 void *tw_allocate_slowly(size_t size) {
-  if (tw_report.message) tw_report_plainly();
+  if (tw_ends_program(TW_STATE->room.thread)) tw_report_plainly();
   size_t piece = size > (size_t)1 << 20 ? size : (size_t)1 << 20;
   pthread_mutex_lock(&tw_heap_lock);
   size_t rest = (size_t)(last_piece - next_piece);
@@ -142,6 +142,7 @@ static void add_words(char *from, char *to) { tw_collector_add_words(heap, (int6
 // ── Collections ───────────────────────────────────────────────────────────────────────────
 
 _Noreturn static void mistake(const char *what, int64_t at) {
+  tw_only_one_ends();
   tw_flush_output();
   fprintf(stderr, "error: collection %" PRIu64 " found a mistake: %s\n", stats.collections + 1, what);
   if (at) {
@@ -257,7 +258,7 @@ static void *allocate_and_count(size_t size) {
 
 void *tw_allocate_slowly(size_t size) {
   // The renderer of the trace has used up its memory, and the one of the program is not for it.
-  if (tw_report.message) tw_report_plainly();
+  if (TW_UNLIKELY(tw_ends_program(TW_STATE->room.thread))) tw_report_plainly();
   tw_need_room();
   if (TW_UNLIKELY(__atomic_load_n(&TW_STATE->asked, __ATOMIC_RELAXED) & TW_STAND_STILL)) tw_stand_still();
   if (TW_UNLIKELY(options.every)) return allocate_and_count(size);

@@ -4,8 +4,8 @@
 // pipe, which twinkle_wait.c looks at together with everything else that it waits for. Only processes
 // from here are asked for, each by its number, so those of a C library are left alone.
 #define _GNU_SOURCE // for posix_spawn_file_actions_addchdir_np
-#include "twinkle.h"
 #include "twinkle_process.h"
+#include "twinkle_threads.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -90,7 +90,10 @@ static char **variables(char *const env[], size_t *made) {
 }
 
 int tw_start_process(char *const words[], const char *folder, char *const env[], FILE *out, FILE *err, pid_t *process) {
+  tw_need_room();
+  tw_lock_tasks();
   int error = prepare();
+  tw_unlock_tasks();
   if (error) return error;
   posix_spawn_file_actions_t actions;
   if ((error = posix_spawn_file_actions_init(&actions))) return error;

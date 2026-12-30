@@ -48,7 +48,7 @@ void tw_forget_failures(bool (*is_alive)(tw_ref)) {
   }
 }
 
-// Makes `t->failure`.
+// Makes `t->failure`. Not with the lock, since it makes objects. Whether somebody has asked is for who has it.
 void tw_make_failure(struct task *t) {
   const struct error *e = t->error;
   size_t bytes = e->length + e->count * sizeof(uint64_t);
@@ -60,7 +60,7 @@ void tw_make_failure(struct task *t) {
   f->started = t->started;
   f->code = e->code;
   f->exits = e->exits;
-  f->asked = t->asked;
+  f->asked = false;
   t->failure = f;
   t->value = 0;
   free(t->error);
@@ -124,12 +124,15 @@ tw_ref tw_task_create(tw_ref function) {
   TW_NOW_SHARED(function);
   struct tw_task *seen_as = NEW(tw_task, TW_TASK);
   struct task *t = resized(0, sizeof *t);
-  *t = (struct task){.started = ++tw_tasks.started, .seen_as = seen_as, .value = function};
+  *t = (struct task){.seen_as = seen_as, .value = function};
   seen_as->runs = t;
   seen_as->failure = 0;
   seen_as->result = 0;
+  tw_lock_tasks();
+  t->started = ++tw_tasks.started;
   remember(t);
   add(&tw_tasks.ready, t);
+  tw_unlock_tasks();
   return (tw_ref)seen_as;
 }
 
@@ -137,6 +140,7 @@ tw_ref tw_task_create(tw_ref function) {
 tw_ref tw_task_try_await(tw_ref r) {
   tw_need_room();
   struct tw_task *seen_as = (struct tw_task *)r;
+  tw_lock_tasks();
   if (seen_as->runs) {
     struct task *t = seen_as->runs;
     t->asked = true;
@@ -149,11 +153,10 @@ tw_ref tw_task_try_await(tw_ref r) {
     current->value = 0;
     return found;
   }
-  if (seen_as->failure) {
-    seen_as->failure->asked = true;
-    return (tw_ref)seen_as->failure;
-  }
-  return seen_as->result;
+  if (seen_as->failure) seen_as->failure->asked = true;
+  tw_unlock_tasks();
+  // From here on nothing in it changes any more.
+  return seen_as->failure ? (tw_ref)seen_as->failure : seen_as->result;
 }
 
 tw_ref tw_task_await(tw_ref task) {
@@ -180,10 +183,11 @@ tw_ref tw_channel_new(int32_t capacity) {
 
 static uint32_t room_of(const struct tw_channel *c) { return c->values ? (uint32_t)TW_LENGTH(c->values) : 0; }
 
-// A larger ring. This makes an object, so whoever calls it looks at the channel again afterwards.
-static __attribute__((noinline)) void make_room(struct tw_channel *c) {
-  uint32_t before = room_of(c);
+// A larger ring than the one that had `before`. Called without the lock, since it makes an object, and comes back with it. So whoever
+// calls it looks at the channel again afterwards.
+static __attribute__((noinline)) void make_room(struct tw_channel *c, uint32_t before) {
   struct tw_values *values = new_values(before ? 2 * before : 4);
+  tw_lock_tasks();
   if (room_of(c) != before) return;
   for (uint32_t i = 0; i < c->count; i++) values->at[i] = c->values->at[(c->from + i) & (before - 1)];
   c->values = values;
@@ -207,7 +211,7 @@ static void answer(struct task *t, bool closed, tw_ref v) {
   wake(t);
 }
 
-// A function of its own, so that a value that waits is on no stack and only in `current`.
+// With the lock, which goes to the loop. A function of its own, so that a value that waits is on no stack and only in `current`.
 static __attribute__((noinline)) bool wait_to_send(struct tw_channel *c, tw_ref v) {
   current->state = IN_CHANNEL;
   current->value = v;
@@ -221,21 +225,19 @@ bool tw_channel_send(tw_ref r, tw_ref v) {
   tw_need_room();
   TW_NOW_SHARED(v);
   struct tw_channel *c = (struct tw_channel *)r;
-  for (;;) {
-    if (c->closed) return false;
-    struct task *receiver = take(&c->receivers);
-    if (receiver) {
-      answer(receiver, false, v);
-      return true;
-    }
-    if (c->count == c->capacity) break;
-    if (c->count < room_of(c)) {
-      add_value(c, v);
-      return true;
-    }
-    make_room(c);
+  struct task *receiver;
+  tw_lock_tasks();
+  while (!c->closed && !c->receivers.first && c->count < c->capacity && c->count == room_of(c)) {
+    uint32_t before = room_of(c);
+    tw_unlock_tasks();
+    make_room(c, before);
   }
-  return wait_to_send(c, v);
+  bool open = !c->closed;
+  if (open && (receiver = take(&c->receivers))) answer(receiver, false, v);
+  else if (open && c->count < c->capacity) add_value(c, v);
+  else if (open) return wait_to_send(c, v);
+  tw_unlock_tasks();
+  return open;
 }
 
 // The next value, or what is none if the channel is closed and empty.
@@ -243,6 +245,7 @@ tw_ref tw_channel_receive(tw_ref r) {
   tw_need_room();
   struct tw_channel *c = (struct tw_channel *)r;
   struct task *sender;
+  tw_lock_tasks();
   if (c->count) {
     tw_ref v = take_value(c);
     // Nobody waits to send into a closed channel.
@@ -252,14 +255,19 @@ tw_ref tw_channel_receive(tw_ref r) {
     }
     // One that was long once is not kept for ever.
     if (!c->count && room_of(c) > 64) c->values = 0;
+    tw_unlock_tasks();
     return v;
   }
   if ((sender = take(&c->senders))) {
     tw_ref v = sender->value;
     answer(sender, false, 0);
+    tw_unlock_tasks();
     return v;
   }
-  if (c->closed) return (tw_ref)&no_value;
+  if (c->closed) {
+    tw_unlock_tasks();
+    return (tw_ref)&no_value;
+  }
   current->state = IN_CHANNEL;
   add(&c->receivers, current);
   end_turn();
@@ -271,10 +279,13 @@ tw_ref tw_channel_receive(tw_ref r) {
 void tw_channel_close(tw_ref r) {
   tw_need_room();
   struct tw_channel *c = (struct tw_channel *)r;
-  if (c->closed) return;
-  c->closed = true;
-  for (struct task *t; (t = take(&c->receivers));) answer(t, true, 0);
-  for (struct task *t; (t = take(&c->senders));) answer(t, true, 0);
+  tw_lock_tasks();
+  if (!c->closed) {
+    c->closed = true;
+    for (struct task *t; (t = take(&c->receivers));) answer(t, true, 0);
+    for (struct task *t; (t = take(&c->senders));) answer(t, true, 0);
+  }
+  tw_unlock_tasks();
 }
 
 // ── What the collector has to know ────────────────────────────────────────────────────────

@@ -341,7 +341,7 @@ static tw_ref run_work(tw_ref unused) {
 // The others come to where they wait, and then the outside has a turn, as when the turn of this task is over.
 static void others_wait(void) {
   tw_yield();
-  tw_pause();
+  tw_let_others_go();
 }
 
 static void sleeps(int64_t ms, const char *name) {
@@ -470,7 +470,7 @@ static void answer_first(void) {
 
 // One that has its answer has not read yet when the system could be asked again. That must not wake the other one, whose read would
 // stop the whole program.
-static void takes_long(int64_t unused, const char *name) { tw_pause(); }
+static void takes_long(int64_t unused, const char *name) { tw_let_others_go(); }
 static const struct step two_readers_steps[] = {
     {"look: 0 in", .ready = {{0, POLLIN}}}, {"read 0", .gives = "one"}, {"first got one"}, {"look: 0 in"},
     {"wait forever: 0 in", .ready = {{0, POLLIN}}}, {"read 0", .gives = ""}, {"second got the end"},
@@ -550,7 +550,7 @@ static void closed_after_the_time(void) {
   tw_yield();
   start(closes, conn, 0);
   busy(10);
-  tw_pause();
+  tw_let_others_go();
 }
 
 // The system is asked about several, and each has its place there. One leaves from the middle and one from the start.

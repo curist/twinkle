@@ -55,16 +55,16 @@ CASES = [
 ]
 # A name, a file, a pattern, its replacement, and the case that has to notice it.
 MISTAKES = [
-    ('what is left at the end is not looked at', 'twinkle_output.c', r'if \(!is_over && fflush\(stdout\)\) failed\(tw_errno\(\)\);', 'fflush(stdout);',
+    ('what is left at the end is not looked at', 'twinkle_output.c', r'if \(fflush\(stdout\)\) error = tw_errno\(\);\n  __atomic', 'fflush(stdout);\n  __atomic',
      ('a full disk', 'little')),
-    ('nobody notices a message that is not written', 'twinkle_output.c', r'if \(length && fwrite\(bytes, 1, length, stream\) != length\) failed\(tw_errno\(\)\);',
-     'if (length) fwrite(bytes, 1, length, stream);', ('nobody reads errors', 'message')),
-    ('nobody notices the end of a line that is not written', 'twinkle_output.c', r"if \(line && putc\('\\n', stream\) == EOF\) failed\(tw_errno\(\)\);",
-     'if (line) putc(10, stream);', ('nobody reads errors', 'empty line')),
+    ('nobody notices a message that is not written', 'twinkle_output.c', r'if \(!error && length && fwrite\(bytes, 1, length, stream\) != length\) error = tw_errno\(\);',
+     'if (!error && length) fwrite(bytes, 1, length, stream);', ('nobody reads errors', 'message')),
+    ('nobody notices the end of a line that is not written', 'twinkle_output.c', r"if \(!error && line && putc\('\\n', stream\) == EOF\) error = tw_errno\(\);",
+     'if (!error && line) putc(10, stream);', ('nobody reads errors', 'empty line')),
     ('the signal ends the program', 'twinkle_output.c', r'\n  sigaction\(SIGPIPE, &action, 0\);', '', ('nobody reads it', 'little')),
     ('a closed pipe is an error', 'twinkle_output.c', r'\n  if \(error == EPIPE\) tw_exit\(0\);', '', ('nobody reads it', 'little')),
     ('a closed output is an error', 'twinkle_output.c', r'open\("/dev/null", O_RDWR\) != fd', 'false', ('no output', 'little')),
-    ('a program that waits keeps its output', 'twinkle_wait.c', r'\n  tw_flush_output\(\);', '', ('a full disk', 'waits')),
+    ('a program that waits keeps its output', 'twinkle_loop.c', r'tw_output_is_left\(\)', 'false', ('a full disk', 'waits')),
     ('an error comes before the output', 'twinkle_trace.c', r'\n  if \(!again && tw_program_runs\) tw_flush_output\(\);', '', ('a full disk', 'fails')),
 ]
 

@@ -1,6 +1,6 @@
 // The part of the runtime that is the same for all programs: linear memory, errors, start and end. The
 // memory for objects is in twinkle_heap.c, and twinkle_scheduler.h says where stacks and tasks are.
-#include "twinkle.h"
+#include "twinkle_threads.h"
 
 #include <sys/mman.h>
 #include <sys/random.h>
@@ -18,7 +18,22 @@ uint64_t tw_allocations;
 uint64_t tw_allocated;
 #endif
 
+static struct tw_thread *ends;
+
+bool tw_ends_program(const struct tw_thread *thread) { return thread && __atomic_load_n(&ends, __ATOMIC_ACQUIRE) == thread; }
+
+void tw_only_one_ends(void) {
+  struct tw_thread *me = TW_STATE->room.thread, *nobody = 0;
+  if (__atomic_compare_exchange_n(&ends, &nobody, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    tw_keep_output();
+    return;
+  }
+  // The program is about to end. This thread may have locks that others wait for, but the one that ends it needs none of them.
+  while (nobody != me) pause();
+}
+
 _Noreturn void tw_exit(int code) {
+  tw_only_one_ends();
   tw_flush_output();
 #ifdef TW_COUNT
   fprintf(stderr, "allocations: %" PRIu64 ", bytes: %" PRIu64 "\n", tw_allocations, tw_allocated);

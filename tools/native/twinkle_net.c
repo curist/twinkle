@@ -2,7 +2,11 @@
 //
 // No socket ever blocks. Each call first tries what it wants, and if the system has nothing for it, the task waits in
 // twinkle_wait.c and tries again. So it is in no hurry to know why it goes on, and a socket that was closed in the meantime is one that
-// `find` does not find any more. Nothing here keeps the address of a connection while others run.
+// `find` does not find any more.
+//
+// The lock of the scheduler is for all that is known here about connections. Calls of the system with a socket are made without it. In
+// the meantime another task can close the connection, and the system could give the same number to the next one. So the last one who
+// is still busy with the socket closes it (`users`).
 //
 // Every call that can wait lets others go on, also if it need not wait. A task whose other side always
 // has more would keep them from their turn otherwise, and it is so in JavaScript.
@@ -10,6 +14,7 @@
 // The one thing that blocks is looking up the name of a host. Threads do that, which know only `struct lookup`.
 #define _GNU_SOURCE
 #include "twinkle_net.h"
+#include "twinkle_threads.h"
 #include "twinkle_wait.h"
 
 #include <fcntl.h>
@@ -31,11 +36,14 @@
 // If the program has too many files open, a listener tries again after so long.
 #define REST_MS 100
 
-static void *memory(void *old, size_t size) {
-  tw_need_room();
+static void *resized(void *old, size_t size) {
   void *p = realloc(old, size ? size : 1);
   if (!p) tw_die("the system has no more memory");
   return p;
+}
+static void *memory(size_t size) {
+  tw_need_room();
+  return resized(0, size);
 }
 
 static const char *name_of(int error) {
@@ -74,7 +82,8 @@ static const char *name_of(int error) {
 
 struct open {
   struct tw_source source;
-  bool listens;
+  bool listens, is_closed;
+  uint32_t users; // calls of the system with this socket right now
 };
 // The number of one is that of its slot, from 1, and in the upper half how often the slot was used before.
 static struct slot {
@@ -84,10 +93,11 @@ static struct slot {
 static uint32_t slot_count, slot_room, free_slot;
 
 static int64_t add(struct open *o) {
+  tw_lock_tasks();
   if (!free_slot) {
     if (slot_count == slot_room) {
       slot_room = slot_room ? 2 * slot_room : 16;
-      slots = memory(slots, slot_room * sizeof *slots);
+      slots = resized(slots, slot_room * sizeof *slots);
     }
     slots[slot_count++] = (struct slot){0};
     free_slot = slot_count;
@@ -96,16 +106,35 @@ static int64_t add(struct open *o) {
   struct slot *s = &slots[n - 1];
   free_slot = s->next_free;
   s->open = o;
-  return (int64_t)((uint64_t)s->used_before << 32 | n);
+  int64_t id = (int64_t)((uint64_t)s->used_before << 32 | n);
+  tw_unlock_tasks();
+  return id;
 }
-// Null if it is closed.
+// Null if it is closed. From here on up to `leave`, all of this is for who has the lock.
 static struct open *find(int64_t id) {
   uint32_t n = (uint32_t)id;
   if (!n || n > slot_count || slots[n - 1].used_before != (uint64_t)id >> 32) return 0;
   return slots[n - 1].open;
 }
 
-void tw_net_close(int64_t id) {
+static void end(struct open *o) {
+  close(o->source.fd);
+  free(o);
+}
+// Around a call of the system without the lock. `leave` says whether the connection is still open. If not, `o` can be gone.
+static void use(struct open *o) {
+  o->users++;
+  tw_unlock_tasks();
+}
+static bool leave(struct open *o) {
+  tw_lock_tasks();
+  o->users--;
+  if (!o->is_closed) return true;
+  if (!o->users) end(o);
+  return false;
+}
+
+static void close_open(int64_t id) {
   struct open *o = find(id);
   if (!o) return;
   uint32_t n = (uint32_t)id;
@@ -115,23 +144,29 @@ void tw_net_close(int64_t id) {
 #ifdef TW_CHECK_WAITS
   if (tw_is_awaited(&o->source.in) || tw_is_awaited(&o->source.out)) tw_die("internal: somebody waits for a connection that is closed");
 #endif
-  close(o->source.fd);
-  free(o);
+  o->is_closed = true;
+  if (!o->users) end(o);
+}
+
+void tw_net_close(int64_t id) {
+  tw_need_room();
+  tw_lock_tasks();
+  close_open(id);
+  tw_unlock_tasks();
 }
 
 static struct open *new_open(int fd, bool listens) {
 #ifdef TW_CHECK_WAITS
   if (!(fcntl(fd, F_GETFL) & O_NONBLOCK)) tw_die("internal: a call with this socket could stop all tasks");
 #endif
-  struct open *o = memory(0, sizeof *o);
+  struct open *o = memory(sizeof *o);
   *o = (struct open){.source.fd = fd, .listens = listens};
   return o;
 }
 
 static void before_the_first(void) {
   static bool done;
-  if (done) return;
-  done = true;
+  if (__atomic_exchange_n(&done, true, __ATOMIC_RELAXED)) return;
   // Each connection needs a number of the system. Many systems allow few unless a program asks, as Node and Go do.
   struct rlimit limit;
   if (getrlimit(RLIMIT_NOFILE, &limit)) return;
@@ -248,7 +283,7 @@ static struct addrinfo *addresses_of(const char *host, const char *port, uint64_
   fcntl(ends[0], F_SETFD, FD_CLOEXEC);
   fcntl(ends[1], F_SETFD, FD_CLOEXEC);
   size_t room = strlen(host) + 1;
-  struct lookup *l = memory(0, sizeof *l + room + strlen(port) + 1);
+  struct lookup *l = memory(sizeof *l + room + strlen(port) + 1);
   *l = (struct lookup){.wake = ends[1], .port = l->host + room};
   strcpy(l->host, host);
   strcpy(l->host + room, port);
@@ -261,7 +296,9 @@ static struct addrinfo *addresses_of(const char *host, const char *port, uint64_
   }
   struct tw_source answer = {.fd = ends[0]};
   *waited = true;
+  tw_lock_tasks();
   tw_wait_for(&answer, &answer.in, until, false);
+  tw_unlock_tasks();
   close(ends[0]);
 
   pthread_mutex_lock(&lock);
@@ -305,41 +342,58 @@ int64_t tw_net_listen(const char *host, const char *port, const char **failure) 
 }
 
 int64_t tw_net_port(int64_t id) {
-  struct open *o = find(id);
   struct sockaddr_storage address;
   socklen_t size = sizeof address;
-  if (!o || getsockname(o->source.fd, (struct sockaddr *)&address, &size)) return 0;
+  tw_need_room();
+  tw_lock_tasks();
+  struct open *o = find(id);
+  bool known = o && !getsockname(o->source.fd, (struct sockaddr *)&address, &size);
+  tw_unlock_tasks();
+  if (!known) return 0;
   return ntohs(address.ss_family == AF_INET6 ? ((struct sockaddr_in6 *)&address)->sin6_port
                                              : ((struct sockaddr_in *)&address)->sin_port);
 }
 
 int64_t tw_net_accept(int64_t id) {
   bool waited = false;
+  // Whether this one uses the listener, see `tw_try_use`.
+  bool has_turn = false;
+  int fd = -1;
+  tw_need_room();
+  tw_lock_tasks();
   for (;;) {
     struct open *o = find(id);
-    if (!o || !o->listens) return 0;
-    if (waited || !tw_is_awaited(&o->source.in)) {
-      int fd = accept(o->source.fd, 0, 0);
-      if (fd >= 0) {
-        set_up(fd);
-        int64_t connection = add(new_open(fd, false));
-        let_others_go_on(waited);
-        return connection;
-      }
-      switch (tw_errno()) {
+    if (!o || !o->listens) break;
+    struct tw_side *in = &o->source.in;
+    if (has_turn || (has_turn = tw_try_use(in, waited))) {
+      use(o);
+      fd = accept(o->source.fd, 0, 0);
+      int error = fd < 0 ? tw_errno() : 0;
+      if (!leave(o)) has_turn = false;
+      else if (fd >= 0) tw_end_use(&o->source, in);
+      if (fd >= 0) break;
+      if (!has_turn) continue;
+      switch (error) {
       case EAGAIN: break;
       // There are too many files open, or no memory. The client waits, and the listener must not ask all the time.
       default:
-        tw_rest(&o->source, &o->source.in, tw_in_ms(REST_MS));
+        tw_rest(&o->source, in, tw_in_ms(REST_MS));
         waited = true;
+        has_turn = false;
         continue;
       // One that is gone already, or a signal.
       case ECONNABORTED: case EPROTO: case EINTR: continue;
       }
     }
-    tw_wait_for(&o->source, &o->source.in, TW_NEVER, waited);
+    has_turn = tw_wait_for(&o->source, in, TW_NEVER, has_turn) == TW_READY;
     waited = true;
   }
+  tw_unlock_tasks();
+  if (fd < 0) return 0;
+  set_up(fd);
+  int64_t connection = add(new_open(fd, false));
+  let_others_go_on(waited);
+  return connection;
 }
 
 // ── Connections ───────────────────────────────────────────────────────────────────────────
@@ -352,7 +406,10 @@ static const char *connect_to(int fd, const struct addrinfo *address, uint64_t u
   if (error != EINPROGRESS && error != EINTR) return name_of(error);
   struct tw_source source = {.fd = fd};
   *waited = true;
-  if (tw_wait_for(&source, &source.out, until, false) != TW_READY) return "timeout";
+  tw_lock_tasks();
+  enum tw_outcome outcome = tw_wait_for(&source, &source.out, until, false);
+  tw_unlock_tasks();
+  if (outcome != TW_READY) return "timeout";
   socklen_t size = sizeof error;
   if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size)) error = tw_errno();
   return !error ? 0 : error == ETIMEDOUT ? "timeout" : name_of(error);
@@ -381,85 +438,103 @@ int64_t tw_net_connect(const char *host, const char *port, int64_t ms, const cha
 }
 
 char *tw_net_read(int64_t id, int64_t most, int64_t ms, size_t *length, const char **failure) {
-  bool waited = false;
+  bool waited = false, has_turn = false;
   uint64_t until = tw_in_ms(ms);
+  size_t room = (size_t)(most < MOST_AT_ONCE ? most : MOST_AT_ONCE);
+  char *bytes = 0;
   *failure = 0;
+  tw_need_room();
+  tw_lock_tasks();
   for (;;) {
     struct open *o = find(id);
     if (!o || o->listens) {
       *failure = "closed";
       break;
     }
-    if (waited || !tw_is_awaited(&o->source.in)) {
-      char *bytes = memory(0, (size_t)(most < MOST_AT_ONCE ? most : MOST_AT_ONCE));
-      ssize_t n = recv(o->source.fd, bytes, (size_t)(most < MOST_AT_ONCE ? most : MOST_AT_ONCE), 0);
+    struct tw_side *in = &o->source.in;
+    if (has_turn || (has_turn = tw_try_use(in, false))) {
+      use(o);
+      bytes = resized(0, room);
+      ssize_t n = recv(o->source.fd, bytes, room, 0);
       int error = n < 0 ? tw_errno() : 0;
+      bool has_ended = n >= 0 || (error != EINTR && error != EAGAIN);
+      if (!leave(o)) has_turn = false;
+      else if (has_ended) tw_end_use(&o->source, in);
       if (n >= 0) {
         *length = (size_t)n;
-        let_others_go_on(waited);
-        return bytes;
+        break;
       }
       free(bytes);
-      if (error == EINTR) continue;
-      if (error != EAGAIN) {
+      bytes = 0;
+      if (has_ended) {
         *failure = name_of(error);
         break;
       }
+      if (!has_turn || error == EINTR) continue;
     }
-    if (tw_wait_for(&o->source, &o->source.in, until, waited) == TW_TOO_LATE) {
-      *failure = "timeout";
-      return 0;
-    }
+    enum tw_outcome outcome = tw_wait_for(&o->source, in, until, has_turn);
+    has_turn = outcome == TW_READY;
     waited = true;
+    if (outcome == TW_TOO_LATE) {
+      *failure = "timeout";
+      break;
+    }
   }
+  tw_unlock_tasks();
   let_others_go_on(waited);
-  return 0;
+  return bytes;
 }
 
 const char *tw_net_write(int64_t id, const char *bytes, size_t length, int64_t ms) {
-  bool waited = false, in_turn = false;
+  bool waited = false, has_turn = false;
   uint64_t until = tw_in_ms(ms);
   const char *failure = 0;
   char *copy = 0;
+  tw_need_room();
+  tw_lock_tasks();
   for (;;) {
     struct open *o = find(id);
     if (!o || o->listens) {
       failure = "closed";
       break;
     }
-    if (in_turn || !tw_is_awaited(&o->source.out)) {
-      in_turn = true;
+    struct tw_side *out = &o->source.out;
+    if (has_turn || (has_turn = tw_try_use(out, false))) {
+      use(o);
       ssize_t n = 0;
-      int error = 0;
       // No system takes more than 2 GB at once.
       while (length && (n = send(o->source.fd, bytes, length < 1 << 30 ? length : 1 << 30, 0)) >= 0) {
         bytes += n;
         length -= (size_t)n;
       }
+      int error = n < 0 ? tw_errno() : 0;
+      bool has_ended = !length || (error != EINTR && error != EAGAIN);
+      if (!leave(o)) has_turn = false;
+      else if (has_ended) tw_end_use(&o->source, out);
       if (!length) break;
-      error = tw_errno();
-      if (error == EINTR) continue;
-      if (error != EAGAIN) {
+      if (has_ended) {
         failure = name_of(error);
         break;
       }
+      if (!has_turn || error == EINTR) continue;
     }
     // Others go on now, and the bytes are in an object.
     if (!copy) {
-      copy = memory(0, length);
+      copy = resized(0, length);
       memcpy(copy, bytes, length);
       bytes = copy;
     }
-    enum tw_outcome outcome = tw_wait_for(&o->source, &o->source.out, until, in_turn);
+    enum tw_outcome outcome = tw_wait_for(&o->source, out, until, has_turn);
+    has_turn = outcome == TW_READY;
     waited = true;
     if (outcome == TW_TOO_LATE) {
       // Nobody can tell how much the other side got, so nobody can go on with it.
-      tw_net_close(id);
+      close_open(id);
       failure = "timeout";
       break;
     }
-    in_turn = true;
   }
+  tw_unlock_tasks();
   free(copy);
   let_others_go_on(waited);
   return failure;

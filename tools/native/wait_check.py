@@ -22,7 +22,8 @@ from check import BUILDS, HERE, IN_ORDER, ROOT, copy_of_runtime, jobs, natively,
 
 # Nothing takes a part of this. A program that gets there has failed, with a mistake in it as well.
 LIMIT = 10
-OPTIONS = ['-O2', '-DTW_NEVER_FREE']
+# Only the order of one thread can be in a list.
+OPTIONS = ['-O2', '-DTW_NEVER_FREE', '-DTW_THREADS=1']
 # With and without twinkle_wait_check.h, which has to find nothing here, and must not be needed either. Turns by the clock are those of a
 # program that somebody uses, and with a seed they are counted.
 WITHOUT_MISTAKES = {
@@ -31,7 +32,7 @@ WITHOUT_MISTAKES = {
     'in the order of tests': [*OPTIONS, '-DTW_CHECK_WAITS', IN_ORDER],
 }
 if 'check' in BUILDS:
-    WITHOUT_MISTAKES['with sanitizers'] = ['-O1', '-g', '-DTW_NEVER_FREE', '-DTW_CHECK_WAITS', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+    WITHOUT_MISTAKES['with sanitizers'] = ['-O1', '-g', '-DTW_NEVER_FREE', '-DTW_THREADS=1', '-DTW_CHECK_WAITS', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
 FINE = (b'ok\n', None, 0)
 # Cases that end with an error of the program.
 ERRORS = {'very_long': 'the system cannot wait for so many connections at once'}
@@ -47,7 +48,7 @@ MISTAKES = [
     ('whoever is due last is first', 'in_order', WAIT, r'a->until < b->until', 'a->until > b->until'),
     ('whoever came last is first', 'same_time', WAIT, r'a->number < b->number', 'a->number > b->number'),
     ('zero is no time', 'same_time', WAIT, r'ms < 1 \? 1 : ms', 'ms'),
-    ('all that are due wake at once', 'one_at_a_time', WAIT, r'(  tw_wake\(w->who\);\n)  return true;', r'\1  return !heap_count || heap[0]->until > tw_nanoseconds() || look_outside();'),
+    ('all that are due wake at once', 'one_at_a_time', WAIT, r'(  tw_wake\(w->who\);\n)\}\n\nstatic bool is_asked', r'\1  if (heap_count && heap[0]->until <= tw_nanoseconds()) look_outside();\n}\n\nstatic bool is_asked'),
     ('a wait is a little shorter', 'whole_time', WAIT, r'\+ MS - 1\) / MS', ') / MS'),
     ('an interrupted wait is over', 'whole_time', WAIT, r'if \(found < 0 && error != EINTR && error != EAGAIN\)', 'if (found < 0)', ERRORS['very_long']),
     ('a long time is another one', 'very_long', WAIT, r'left > INT32_MAX \? INT32_MAX : \(int\)left', '(int)left'),
@@ -80,11 +81,11 @@ MISTAKES = [
     # Connections.
     ('closing tells nobody', 'closing', NET, r'\n  tw_stop_waiting\(&o->source\);', ''),
     ('numbers are given out twice', 'closing', NET, r'slots\[n - 1\]\.used_before \+ 1', 'slots[n - 1].used_before'),
-    ('a write that is too late leaves the connection open', 'late_write', NET, r'\n      tw_net_close\(id\);', ''),
-    ('writers do not wait for their turn', 'writers', NET, r'in_turn \|\| !tw_is_awaited\(&o->source\.out\)', '1'),
-    ('a writer goes behind the others', 'writers', NET, r'&o->source\.out, until, in_turn', '&o->source.out, until, false'),
-    ('a reader goes behind the others', 'repeated_read', NET, r'&o->source\.in, until, waited', '&o->source.in, until, false'),
-    ('a repeated read of a connection gets its whole time again', 'repeated_read', NET, r'&o->source\.in, until, waited', '&o->source.in, tw_in_ms(ms), waited'),
+    ('a write that is too late leaves the connection open', 'late_write', NET, r'\n      close_open\(id\);', ''),
+    ('writers do not wait for their turn', 'writers', NET, r'tw_try_use\(out, false\)', '(out->in_use = true)'),
+    ('a writer goes behind the others', 'writers', NET, r'out, until, has_turn', 'out, until, (tw_end_use(&o->source, out), false)'),
+    ('a reader goes behind the others', 'repeated_read', NET, r'in, until, has_turn', 'in, until, (tw_end_use(&o->source, in), false)'),
+    ('a repeated read of a connection gets its whole time again', 'repeated_read', NET, r'in, until, has_turn', 'in, tw_in_ms(ms), has_turn'),
     ('sockets block', 'writers', NET, r'\n  fcntl\(fd, F_SETFL, O_NONBLOCK\);', ''),
     ('other programs get the sockets', 'several_connections', NET, r'\n  fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
     ('other programs get the pipe of a name', 'names', NET, r'\n  fcntl\(ends\[1\], F_SETFD, FD_CLOEXEC\);', ''),
