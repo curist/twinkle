@@ -1876,6 +1876,22 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "postfix: newline before ( ends a variant without a payload",
+      fn() {
+        for variant in [".None", "Option.None"] {
+          block := try parse_first_fn_body(
+            "fn f() { x = ${variant}\n(a, b) := y\n${variant}\n(1, 2) }",
+          )
+          try assert.equal(block.stmts.len(), 3)
+          try assert.is_true(block.tail.is_some())
+        }
+
+        // On the same line it opens the payload.
+        block := try parse_first_fn_body("fn f() { x = .Some(\n1)\n(2, 3) }")
+        assert.equal(block.stmts.len(), 1)
+      },
+    )
+    .test(
       "postfix: newline before [ or ( starts a new statement",
       fn() {
         block := try parse_first_fn_body("fn f() { foo := \"asdf\"\n[1, 22, 3]\nbar\n(1) }")

@@ -64,10 +64,10 @@ fn same_code(short: String, long: String) Void!String {
   assert.ok(programs.emit_wat(a) == programs.emit_wat(b), "different code for\n${short}")
 }
 
-fn test_program() Void!String {
+fn test_program(name: String) Void!String {
   folder := "${loader.find_project_root("boot")}/../tests/run"
-  source := try fs.read_text("${folder}/void_payload.tw").map_err(fn(_) { "no program" })
-  expected := try fs.read_text("${folder}/void_payload.expected").map_err(fn(_) { "no output" })
+  source := try fs.read_text("${folder}/${name}.tw").map_err(fn(_) { "no program" })
+  expected := try fs.read_text("${folder}/${name}.expected").map_err(fn(_) { "no output" })
 
   // It gathers what it would print, and exits with 1 if that is not its argument.
   gathering :=
@@ -148,7 +148,11 @@ fn test_same_code() Void!String {
 pub fn suite() runner.Suite {
   runner
     .suite("void payload")
-    .test("the program that stage0 runs too prints what is expected", test_program)
+    .test(
+      "the program that stage0 runs too prints what is expected",
+      fn() { test_program("void_payload") },
+    )
+    .test("a payload starts on the line of its variant", fn() { test_program("payload_line") })
     .test("goes through tasks and channels", test_tasks)
     .test("the short form makes the same code as the long one", test_same_code)
     .test(

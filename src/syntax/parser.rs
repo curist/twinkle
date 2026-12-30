@@ -156,6 +156,12 @@ impl Parser {
         self.peek_kind() == Some(kind)
     }
 
+    /// Whether the name of a variant is followed by its payload. A `(` that
+    /// begins a new line belongs to what comes next.
+    fn at_payload(&self) -> bool {
+        self.peek_is(TokenKind::LParen) && !self.peek_preceded_by_newline()
+    }
+
     fn peek_preceded_by_newline(&self) -> bool {
         self.peek().is_some_and(|t| t.preceded_by_newline)
     }
@@ -1638,7 +1644,7 @@ impl Parser {
             ));
         }
 
-        if self.peek_is(TokenKind::LParen) {
+        if self.at_payload() {
             // .Variant(fields)
             self.expect(TokenKind::LParen)?;
             let mut fields = Vec::new();
@@ -2002,7 +2008,7 @@ impl Parser {
                 let name = name_token.text.clone();
 
                 // Optional arguments: .Some(x) vs .None
-                let fields = if self.peek_is(TokenKind::LParen) {
+                let fields = if self.at_payload() {
                     self.expect(TokenKind::LParen)?;
                     let mut fields = Vec::new();
 
@@ -2048,7 +2054,7 @@ impl Parser {
                     let variant_token = self.expect(TokenKind::Ident)?;
                     let name = variant_token.text.clone();
 
-                    let (fields, span) = if self.peek_is(TokenKind::LParen) {
+                    let (fields, span) = if self.at_payload() {
                         self.expect(TokenKind::LParen)?;
                         let mut fields = Vec::new();
                         while !self.peek_is(TokenKind::RParen) && !self.is_eof() {
@@ -2943,6 +2949,16 @@ mod tests {
             ExprKind::FieldAccess { field, .. } => assert_eq!(field, "x"),
             _ => panic!("Expected field access"),
         }
+    }
+
+    #[test]
+    fn test_payload_requires_same_line() {
+        let file = parse_source("fn f() {\nx = .None\n(1, 2)\n}").unwrap();
+        let body = match &file.items[0] {
+            Item::Function(func) => &func.body,
+            _ => panic!("Expected function item"),
+        };
+        assert_eq!(body.stmts.len(), 2);
     }
 
     #[test]

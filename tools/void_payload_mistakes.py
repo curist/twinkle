@@ -58,8 +58,8 @@ MISTAKES = [
      '.LParen => true,\n    .LBracket => true,'),
     ('a method on the next line is not looked at', FMT,
      'and (tm.tokens[next + 1].kind != .Ident or is_upper_name(tm.tokens[next + 1].text)),', ','),
-    ('a parenthesis on the next line is not looked at', FMT,
-     'if !can_open or !next().outer_text(false).unwrap_or("").starts_with("(") {', 'if true {'),
+    ('a parenthesis on the next line opens a payload', 'compiler/cursor.tw',
+     'c.kind() == .LParen and !c.preceded_by_newline()\n}', 'c.kind() == .LParen\n}'),
     ('any function call without arguments is a variant', FMT,
      '.Field(base, name) => is_upper_name(name) and is_dotted_name(base),', '.Field(base, _) => is_dotted_name(base),'),
 ]

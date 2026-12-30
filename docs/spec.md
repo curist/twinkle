@@ -187,7 +187,6 @@ case save("notes") {
 
 `twk fmt` writes `.Ok({})` as `.Ok`, and `Result.Ok({})` as `Result.Ok`. It keeps the braces if there is
 a comment in them, or if something follows that would be read differently, as in `.Ok({}).is_ok()`. A
-line that starts with `(` after `.Ok` is still read as its payload, so there the braces stay too. A
 compiler from before this rule cannot read `.Ok` for `.Ok({})`.
 
 ### Integer tags (field-less enums)
@@ -2038,7 +2037,8 @@ ambiguity by first character.
 * `.{ ... }` on the same line → a record of the type named before it. After anything that
   is not a name, it starts a new statement.
 
-**Newline boundary:** a `(` or `[` that begins a new line is never postfix, and
+**Newline boundary:** a `(` or `[` that begins a new line is never postfix, nor is such a `(`
+the payload of a variant before it, and
 `.Foo`/`.{` beginning a new line starts a fresh prefix expression (variant literal,
 constructor path, or record literal) rather than continuing the previous line. This
 keeps statement boundaries unambiguous:

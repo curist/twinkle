@@ -42,12 +42,9 @@ type TriviaMap = .{
   tokens: Vector<Token>,
   // The id of an expression to put in parentheses because of where its line stands.
   wrapped: Int,
-  // The start of the next statement, if a variant without a payload would take it for one.
-  opens_payload: Int,
 }
 
 no_expr := -1
-no_place := -1
 
 type BinaryPiece = .{ op: BinOp, expr: Expr }
 
@@ -120,7 +117,6 @@ fn build_trivia_map(tokens: Vector<Token>, source: String) TriviaMap {
     trailing_positions,
     tokens,
     wrapped: no_expr,
-    opens_payload: no_place,
   }
 }
 
@@ -667,21 +663,7 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
     }
     item_doc := doc.concat([
       case item {
-        .Stmt(stmt) => if i + 1 < items.len() {
-          following := items[i + 1]
-          item_tm.format_stmt_before(
-            stmt,
-            fn() {
-              case following {
-                .Stmt(.Expr(s)) => format_expr(s.expr, tm.starting_item(s.expr, .Some(stmt))),
-                _ => format_item(following, tm),
-              }
-            },
-            item_span(following).start,
-          )
-        } else {
-          format_stmt(stmt, item_tm)
-        },
+        .Stmt(stmt) => format_stmt(stmt, item_tm),
         _ => format_item(item, item_tm),
       },
       emit_trailing_trivia(tm.stmt_trailing_trivia(end)),
@@ -1217,28 +1199,9 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
       .Expr(s) => tm.starting_line(s.expr, previous),
       _ => tm,
     }
-    stmt_text := if i + 1 < block.stmts.len() {
-      following := block.stmts[i + 1]
-      line_tm.format_stmt_before(
-        stmt,
-        fn() { format_line(following, stmt, tm) },
-        stmt_span(following).start,
-      )
-    } else {
-      case block.tail {
-        .Some(tail) => line_tm.format_stmt_before(
-          stmt,
-          fn() {
-            format_expr(tail, tm.starting_line(tail, .Some(stmt)))
-          },
-          tail.span.start,
-        ),
-        .None => format_stmt(stmt, line_tm),
-      }
-    }
     stmt_doc := doc.concat([
       emit_trivia(trivia),
-      stmt_text,
+      format_stmt(stmt, line_tm),
       if is_discarded_result(block, i) {
         doc.text(";")
       } else {
@@ -1296,13 +1259,6 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
     doc.hard_line(),
     doc.text("}"),
   ])
-}
-
-fn format_line(stmt: Stmt, previous: Stmt, tm: TriviaMap) Doc {
-  case stmt {
-    .Expr(s) => format_stmt(stmt, tm.starting_line(s.expr, .Some(previous))),
-    _ => format_stmt(stmt, tm),
-  }
 }
 
 // Whether a statement is an expression at the end of a block that is not its value. Only a `;`
@@ -1446,38 +1402,6 @@ fn starting_item(tm: TriviaMap, expr: Expr, previous: Stmt?) TriviaMap {
     },
     _ => tm.starting_line(expr, previous),
   }
-}
-
-// Whether `d` ends in a variant without a payload.
-fn ends_in_bare_variant(d: Doc) Bool {
-  text := d.outer_text(true).unwrap_or("")
-  text.len() > 1 and text[0] == '.' and is_upper_name(text.slice(1, text.len()))
-}
-
-// Like `format_stmt`. `next` prints the statement on the next line, which starts at `next_start`.
-// A `(` there would belong to a variant without a payload that this one ends in.
-fn format_stmt_before(tm: TriviaMap, stmt: Stmt, next: fn() Doc, next_start: Int) Doc {
-  d := format_stmt(stmt, tm)
-
-  if !ends_in_bare_variant(d) {
-    return d
-  }
-
-  // What else starts a statement never gets parentheses.
-  can_open := case tm.token_from(next_start).kind {
-    .LParen => true,
-    .Minus => true,
-    .Dot => true,
-    .Fn => true,
-    _ => false,
-  }
-
-  if !can_open or !next().outer_text(false).unwrap_or("").starts_with("(") {
-    return d
-  }
-
-  tm.opens_payload = next_start
-  format_stmt(stmt, tm)
 }
 
 fn format_stmt(stmt: Stmt, tm: TriviaMap) Doc {
@@ -1786,14 +1710,10 @@ fn format_variant(expr: Expr, name: String, fields: Vector<Expr>, tm: TriviaMap)
   short := doc.text(".${name}")
 
   if fields.len() == 0 {
-    return if tm.ends_before_payload(expr) {
-      parenthesized(short)
-    } else {
-      short
-    }
+    return short
   }
 
-  if tm.can_leave_out_payload(expr) and !tm.ends_before_payload(expr) {
+  if tm.can_leave_out_payload(expr) {
     short
   } else {
     doc.concat([short, format_expr_items("(", ")", fields, tm)])
@@ -1883,21 +1803,6 @@ fn is_dotted_name(expr: Expr) Bool {
     .Field(base, _) => is_dotted_name(base),
     _ => false,
   }
-}
-
-// Whether `expr` is the last thing before a `(` that would become its payload.
-fn ends_before_payload(tm: TriviaMap, expr: Expr) Bool {
-  if tm.opens_payload == no_place {
-    return false
-  }
-
-  idx := tm.token_index(expr.span.end)
-
-  for tm.tokens[idx].kind == .RParen or tm.tokens[idx].kind == .Semi {
-    idx = .inc()
-  }
-
-  tm.tokens[idx].span.start == tm.opens_payload
 }
 
 fn format_unary(op: UnOp, inner: Expr, tm: TriviaMap) Doc {

@@ -803,6 +803,7 @@ TypeName =
      - expr.UpperIdent    → PARSE ERROR if UpperIdent is the terminal segment on the
                             same line (ConstructorInPostfix error).
      - \n( / \n[         → NOT postfix; the newline ends the preceding expression.
+                            Nor is \n( the payload of a variant before it.
      - \n.lowerIdent      → still postfix (multiline method/field chain).
      - \n.UpperIdent      → the leading "." on a new line starts a fresh statement
                             (VariantExpr or constructor path). *)

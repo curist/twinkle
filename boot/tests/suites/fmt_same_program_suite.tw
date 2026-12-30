@@ -381,14 +381,14 @@ pub fn suite() runner.Suite {
       "keeps a payload where the next thing would be read as one",
       prints(
         "a := .Ok({}).f()\nb := .Ok({}).f().g()\nc := .Ok({})(x)\nd := .Ok({})[0]\ne := .Ok({})\n  .f()\nf := .Ok({})\n(x, y) := z\nf := x == .Ok({}); (x, y)\ng := .Ok({}); -x\nh := .Ok({}); (x).f()\nh := .Ok({}); [x]\nh := .Ok({})\n.Ok({})\n",
-        "a := .Ok({}).f()\nb := .Ok({}).f().g()\nc := .Ok({})(x)\nd := .Ok({})[0]\ne := .Ok({}).f()\nf := .Ok({})\n(x, y) := z\nf := x == .Ok({})\n(x, y)\ng := .Ok({})\n(-x)\nh := .Ok\nx.f()\nh := .Ok\n[x]\nh := .Ok\n.Ok\n",
+        "a := .Ok({}).f()\nb := .Ok({}).f().g()\nc := .Ok({})(x)\nd := .Ok({})[0]\ne := .Ok({}).f()\nf := .Ok\n(x, y) := z\nf := x == .Ok\n(x, y)\ng := .Ok\n(-x)\nh := .Ok\nx.f()\nh := .Ok\n[x]\nh := .Ok\n.Ok\n",
       ),
     )
     .test(
       "keeps a variant apart from a parenthesis on the next line",
       prints(
         "a := .None; (x, y) := z\nb := (.None)\n(x, y) := z\nc := f(.None)\n(x, y) := z\nfn f() {\n  a := .None; (x, y) := z\n  a := .Ok({}); (x, y)\n}\n",
-        "a := (.None)\n(x, y) := z\nb := (.None)\n(x, y) := z\nc := f(.None)\n(x, y) := z\n\nfn f() {\n  a := (.None)\n  (x, y) := z\n  a := .Ok({})\n  (x, y)\n}\n",
+        "a := .None\n(x, y) := z\nb := .None\n(x, y) := z\nc := f(.None)\n(x, y) := z\n\nfn f() {\n  a := .None\n  (x, y) := z\n  a := .Ok\n  (x, y)\n}\n",
       ),
     )
     .test(
