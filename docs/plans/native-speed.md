@@ -100,6 +100,16 @@ Exact reference counts are not on the list: [measurement A](../design/native-bac
 | [ ] | Measure choices made for V8 again | Not known | S | |
 | [ ] | Profile-guided optimization of `twk` | Medium, for the compiler only | S | |
 
+## Tasks
+
+Measured on December 30, 2026 on a busy machine with one thread, so only roughly: starting a task and waiting for it takes about 0.2 µs, sending a value to a task and getting one back about 0.09 µs. Go with one
+thread takes about 0.25 and 0.2.
+
+| | What | Why | Size |
+| --- | --- | --- | --- |
+| [ ] | **Get stacks from the system in groups** | 50,000 tasks that all wait at the same time take 1.1 s, nearly all of it in the system, and 0.1 s in Go. Find out first which call costs that: reserving, the guard, or the first use of a page | S |
+| [ ] | **Less memory for a waiting task** | At least one page, 16 KB on macOS. Go needs 2.7 KB, since its stacks can move, and ours cannot | Unknown |
+
 ## Several cores
 
 Tasks on several cores are a goal of the native backend, see [Several threads](../design/native-backend.md#several-threads). Here is what the collector and the compiler could gain from it.
