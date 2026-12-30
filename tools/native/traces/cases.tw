@@ -1,0 +1,17 @@
+// Runs a program that was compiled for Wasm once for each case, as `twk run` does it:
+//
+//   twk run cases.tw -- PROGRAM.wasm ROOT_OF_ITS_PROJECT CASE ...
+//
+// What each run writes to an output ends with a zero there, and its exit code follows on standard output, with a zero as well.
+use @std.fs
+use @std.proc
+
+args := proc.args()
+program := fs.read_bytes(args[1]).unwrap_or([])
+for case_, i in args {
+  if i > 2 {
+    code := proc.run_wasm(program, [args[1], case_], args[2])
+    print("\0${code}\0")
+    eprint("\0")
+  }
+}
