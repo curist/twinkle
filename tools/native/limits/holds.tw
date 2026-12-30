@@ -32,8 +32,9 @@ fn deep(n: Int, before: List) Int {
   }
 }
 
-// A few small objects are alive wherever small ones were, and then a string needs a sixth of the memory
-// in one piece. The rest is enough for that, but not in a row.
+// A few small objects are alive wherever small ones were, and then a string needs several megabytes in
+// one piece. The rest is enough for that, but not in a row. There is also room for the string of the round
+// before, which stays alive if its address is still somewhere in the frame. That depends on the processor.
 fn scattered() Int {
   held: Vector<List> = []
   sum := 0
@@ -43,7 +44,7 @@ fn scattered() Int {
       held = .append(list(1))
     }
     text := "0123456789"
-    for _ in 0..20 {
+    for _ in 0..19 {
       text = "${text}${text}"
     }
     sum = sum + text.len()

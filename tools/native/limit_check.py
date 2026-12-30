@@ -30,7 +30,7 @@ CASES = [
     ('deep', '64', None, FULL),
     ('garbage', '64', '4079800', None),
     ('a third', '64', '652509', None),
-    ('scattered', '64', '74479920', None),
+    ('scattered', '48', '43022640', None),
     ('garbage', '0', None, NO_NUMBER),
     ('garbage', '64MB', None, NO_NUMBER),
     ('garbage', '99999999999999', None, NO_NUMBER),
@@ -39,12 +39,12 @@ CASES = [
 
 # What the program of `scattered` may take from the system: the limit and a quarter more, for the tables of
 # the collector, the stack and the program itself.
-MOST_MB = 80
+MOST_MB = 60
 
 
 def largest_memory(exe):
-    """In MB, of a program with 64 MB for its objects, which uses far more addresses."""
-    environment = {**os.environ, 'TW_HEAP_MB': '64'}
+    """In MB, of a program with 48 MB for its objects, which uses far more addresses."""
+    environment = {**os.environ, 'TW_HEAP_MB': '48'}
     if not LINUX:
         p = subprocess.Popen([exe, 'scattered'], stdout=subprocess.DEVNULL, env=environment)
         _, status, usage = os.wait4(p.pid, 0)
@@ -94,7 +94,7 @@ def main():
             for case in CASES:
                 check(name, exe, *case)
             memory = largest_memory(exe)
-            expect(f'{name} the limit holds for the memory and not only for the count: {memory:.0f} MB', 32 < memory < MOST_MB)
+            expect(f'{name} the limit holds for the memory and not only for the count: {memory:.0f} MB', 24 < memory < MOST_MB)
             counts = []
             for work in ({}, {'TW_GC_WORK_MB': '1'}, {'TW_GC_WORK_MB': '1'}):
                 got = subprocess.run(natively([exe, 'garbage']), capture_output=True, text=True,
