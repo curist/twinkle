@@ -322,7 +322,7 @@ fn begin_progress(count: Int) String {
     protocol.request(
       .StringId("twinkle-lsp-create-${count}"),
       "window/workDoneProgress/create",
-      .Some(json.object([json.kv("token", .Str(token))])),
+      .Some(json.object([("token", .Str(token))])),
     ),
   )
   write_message(
@@ -349,19 +349,16 @@ fn write_progress(server: Server, kind: String, message: String) {
 }
 
 fn progress_notification(token: String, kind: String, title: String, message: String) json.Json {
-  value_fields: Vector<json.Field> = [
-    json.kv("kind", .Str(kind)),
-    json.kv("message", .Str(message)),
-  ]
+  value_fields: Vector<(String, json.Json)> = [("kind", .Str(kind)), ("message", .Str(message))]
 
   if title != "" {
-    value_fields = .append(json.kv("title", .Str(title)))
-    value_fields = .append(json.kv("cancellable", .Bool(false)))
+    value_fields = .append(("title", .Str(title)))
+    value_fields = .append(("cancellable", .Bool(false)))
   }
 
   protocol.notification(
     "$/progress",
-    .Some(json.object([json.kv("token", .Str(token)), json.kv("value", json.object(value_fields))])),
+    .Some(json.object([("token", .Str(token)), ("value", json.object(value_fields))])),
   )
 }
 

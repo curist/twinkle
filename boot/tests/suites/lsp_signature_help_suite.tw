@@ -43,11 +43,8 @@ fn state_with_warm_cache(uri: String, valid_text: String, incomplete_text: Strin
 
 fn sig_help_request(id: Int, uri: String, line: Int, character: Int) protocol.Message {
   params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
-    json.kv(
-      "position",
-      json.object([json.kv("line", .Int(line)), json.kv("character", .Int(character))]),
-    ),
+    ("textDocument", json.object([("uri", .Str(uri))])),
+    ("position", json.object([("line", .Int(line)), ("character", .Int(character))])),
   ])
   protocol.Message.Request(.{
     id: .IntId(id),
@@ -64,13 +61,13 @@ fn extract_sig_help(step: server_core.Step) SigHelpInfo?!String {
   }
 
   out := step.outgoing[0]
-  result := try out.decode(json.field("result", json.raw()))
+  result := try json.field("result", json.raw()).decode(out)
 
   case result {
     .Null => .Ok(.None),
     _ => {
-      active_param := try result.decode(json.field("activeParameter", json.int()))
-      sigs := try result.decode(json.field("signatures", json.raw()))
+      active_param := try json.field("activeParameter", json.int()).decode(result)
+      sigs := try json.field("signatures", json.raw()).decode(result)
       items := case sigs {
         .Array(arr) => arr,
         _ => return .Err("expected signatures array"),
@@ -81,8 +78,8 @@ fn extract_sig_help(step: server_core.Step) SigHelpInfo?!String {
       }
 
       sig := items[0]
-      label := try sig.decode(json.field("label", json.string()))
-      params_json := try sig.decode(json.field("parameters", json.raw()))
+      label := try json.field("label", json.string()).decode(sig)
+      params_json := try json.field("parameters", json.raw()).decode(sig)
       param_items := case params_json {
         .Array(arr) => arr,
         _ => [],
@@ -90,7 +87,7 @@ fn extract_sig_help(step: server_core.Step) SigHelpInfo?!String {
       param_labels: Vector<String> = []
 
       for p in param_items {
-        pl := try p.decode(json.field("label", json.string()))
+        pl := try json.field("label", json.string()).decode(p)
         param_labels = .append(pl)
       }
 
@@ -557,10 +554,10 @@ pub fn suite() runner.Suite {
         msg := protocol.Message.Request(.{ id: .IntId(1), method: "initialize", params: .None })
         step := server_core.initial_state().handle_message(msg)
         out := step.outgoing[0]
-        result := try out.decode(json.field("result", json.raw()))
-        caps := try result.decode(json.field("capabilities", json.raw()))
-        sig_help := try caps.decode(json.field("signatureHelpProvider", json.raw()))
-        triggers := try sig_help.decode(json.field("triggerCharacters", json.raw()))
+        result := try json.field("result", json.raw()).decode(out)
+        caps := try json.field("capabilities", json.raw()).decode(result)
+        sig_help := try json.field("signatureHelpProvider", json.raw()).decode(caps)
+        triggers := try json.field("triggerCharacters", json.raw()).decode(sig_help)
 
         case triggers {
           .Array(arr) => try assert.is_true(arr.len() >= 2),

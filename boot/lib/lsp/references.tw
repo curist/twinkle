@@ -22,10 +22,8 @@ pub fn references_response(
     }
 
     range := index.byte_range_to_range(result.span.start, result.span.end, .Utf16)
-    locations = .append(
-      json.object([json.kv("uri", .Str(result.uri)), json.kv("range", range_to_json(range))]),
-    )
+    locations = .append(json.object([("uri", .Str(result.uri)), ("range", range_to_json(range))]))
   }
 
-  json.array(locations)
+  .Array(locations)
 }

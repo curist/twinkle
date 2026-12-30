@@ -132,9 +132,7 @@ def json_rules(F, js_number):
     F('@std.json.to_string', 'json.Json.Float(a).to_string()', [Float], Text, write, uses=uses)
     F('@std.json.to_string', 'json.Json.Int(a).to_string()', [Int], Text, write, uses=uses)
     pairs = Vec(Tup(Part_of_few, Int), [0, 1, 2, 5], long=False)
-    F(p + 'object', 'json.object(a.map(fn(e) { json.kv(e._0, .Int(e._1)) })).to_string()', [pairs], Text, lambda es: write(dict(es)), uses=uses)
-    F(p + 'kv', '{ e := json.kv(a, .Int(b))\n (e.key, e.value.to_string()) }', [Text, Int], Tup(Text, Text), lambda k, v: (k, str(v)), uses=uses)
-    F(p + 'array', 'json.array(a.map(fn(n) { json.Json.Int(n) })).to_string()', [Ints], Text, write, uses=uses)
+    F(p + 'object', 'json.object(a.map(fn(e) { (e._0, json.Json.Int(e._1)) })).to_string()', [pairs], Text, lambda es: write(dict(es)), uses=uses)
 
     number = when(lambda v: isinstance(v, (int, float)) and not isinstance(v, bool))
     a_string, an_int, a_bool = when(lambda v: isinstance(v, str)), when(is_int), when(lambda v: isinstance(v, bool))
@@ -142,14 +140,10 @@ def json_rules(F, js_number):
     def one_of(v):
         return a_string(v) if isinstance(v, str) else str(an_int(v))
 
-    def both(v):
-        return field('a', an_int)(v), field('b', a_string)(v)
-
     def positive(v):
         return when(lambda n: n > 0)(an_int(v))
 
     for name, code, of, take in [
-        ('json.parse_decode', 'json.int()', Int, an_int),
         ('json.string', 'json.string()', Text, a_string),
         ('json.int', 'json.int()', Int, an_int),
         ('json.bool', 'json.bool()', Bool, a_bool),
@@ -162,9 +156,6 @@ def json_rules(F, js_number):
         ('json.index', 'json.index(1, json.string())', Text, index(1, a_string)),
         ('json.one_of', 'json.one_of([json.int().map(Int.to_string), json.string()])', Text, one_of),
         ('.map', 'json.int().map(fn(n) { n ^ 5 })', Int, lambda v: an_int(v) ^ 5),
-        ('json.map2', 'json.map2(json.field("a", json.int()), json.field("b", json.string()), fn(x, y) { (x, y) })', Tup(Int, Text), both),
-        ('json.map3', 'json.map3(json.field("a", json.int()), json.field("b", json.string()), json.succeed(3), fn(x, y, z) { (x, y, z) })', Tup(Int, Text, Int),
-         lambda v: (*both(v), 3)),
         ('.and_then', 'json.int().and_then(fn(n) { if n > 0 { json.succeed(n) } else { json.fail("no") } })', Int, positive),
         ('.nullable', 'json.int().nullable()', Opt(Int), lambda v: None if v is None else (an_int(v),)),
         ('.list', 'json.int().list()', Ints, lambda v: [an_int(x) for x in when(lambda v: isinstance(v, list))(v)]),
@@ -178,9 +169,9 @@ def json_rules(F, js_number):
             except Wrong:
                 return ('err', '')
         key = '@std.json.' + name.removeprefix('.')
-        F(key, f'json.parse_decode(a, {code})', [Fitting], result(of), model, uses=uses)
-    F('@std.json.decode', '(json.Json.Int(a).decode(json.int()), json.Json.Null.decode(json.int()).is_ok())', [Int], Tup(result(Int), Bool),
-      lambda n: (('ok', n), False), uses=uses)
+        F(key, f'json.parse(a).and_then({code}.decode)', [Fitting], result(of), model, uses=uses)
+    F('@std.json.get', 'json.parse(a).map(fn(v) { v.get("a").map(json.to_string) })', [Fitting], result(Opt(Text)),
+      lambda s: ('err', '') if (v := json_read(s)) == BROKEN else ('ok', (write(v['a']),) if isinstance(v, dict) and 'a' in v else None), uses=uses)
 
 
 # Often what the decoders above want.

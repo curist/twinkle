@@ -23,10 +23,8 @@ pub fn document_highlight_response(
       .Read => 2,
       .Write => 3,
     }
-    items = .append(
-      json.object([json.kv("range", range_to_json(range)), json.kv("kind", .Int(kind))]),
-    )
+    items = .append(json.object([("range", range_to_json(range)), ("kind", .Int(kind))]))
   }
 
-  json.array(items)
+  .Array(items)
 }

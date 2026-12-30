@@ -19,7 +19,7 @@ fn notes() Vector<Note> {
 }
 
 fn to_json(n: Note) Json {
-  json.object([json.kv("id", .Int(n.id)), json.kv("title", .Str(n.title))])
+  json.object([("id", .Int(n.id)), ("title", .Str(n.title))])
 }
 
 fn page() Html {
@@ -42,7 +42,7 @@ fn show_note(id: String) Response {
 }
 
 fn add_note(req: Request) Response {
-  title := req.body_json().and_then(fn(value) { value.decode(json.field("title", json.string())) })
+  title := req.body_json().and_then(fn(value) { json.field("title", json.string()).decode(value) })
   case title {
     .Ok(title) => http.json(to_json(.{ id: 3, title })).with_status(.Created),
     .Err(message) => http.text(message).with_status(.BadRequest),
@@ -158,4 +158,4 @@ all: Json = .Array(
 )
 again := json.parse(all.to_string()).unwrap()
 println(again == all)
-println(again.decode(json.field("title", json.string()).list()).unwrap().join("").len())
+println(json.field("title", json.string()).list().decode(again).unwrap().join("").len())

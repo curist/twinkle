@@ -943,14 +943,17 @@ use @std.json
 
 type User = .{ name: String, age: Int? }
 
-user := json.map2(
-  json.field("name", json.string()),
-  json.optional_field("age", json.int()),
-  fn(name, age) { User.{ name, age } },
-)
+user: json.Decoder<User> = .{
+  decode: fn(value) {
+    .Ok(.{
+      name: try json.field("name", json.string()).decode(value),
+      age: try json.optional_field("age", json.int()).decode(value),
+    })
+  },
+}
 
-text := json.object([json.kv("name", .Str("Ada")), json.kv("age", .Int(36))]).to_string()
-case json.parse_decode(text, user) {
+text := json.object([("name", .Str("Ada")), ("age", .Int(36))]).to_string()
+case json.parse(text).and_then(user.decode) {
   .Ok(u) => println("${u.name}, ${u.age}"),
   .Err(message) => println(message),             // for example: field 'age': expected int
 }
@@ -958,18 +961,16 @@ case json.parse_decode(text, user) {
 
 ```tw
 pub type Json = { Null, Bool(Bool), Int(Int), Float(Float), Str(String), Array(Vector<Json>), Object(Dict<String, Json>) }
-pub type Decoder<A> = .{ run: fn(Json) Result<A, String> }
+pub type Decoder<A> = .{ decode: fn(Json) Result<A, String> }
 ```
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `json.parse(text)` | `fn(input: String) Result<Json, String>` | The value that a text stands for, or what is wrong and at which byte |
-| `json.parse_decode(text, decoder)` | `fn<A>(input: String, da: Decoder<A>) Result<A, String>` | `parse` and `decode` in one step |
-| `.decode(decoder)` | `fn<A>(json: Json, da: Decoder<A>) Result<A, String>` | Take a value apart |
+| `.get(key)` | `fn(json: Json, key: String) Json?` | What an object has at this key, also if it is `null`. `.None` for a missing key, and for a value that is no object |
+| `decoder.decode(value)` | `fn(Json) Result<A, String>` | Take a value apart. This is the field of a decoder, so a decoder is made with it too |
 | `.to_string()` | `fn(json: Json) String` | JSON in one line, without spaces. Infinite numbers and NaN become `null` |
-| `json.object(fields)` | `fn(fields: Vector<Field>) Json` | An object of entries. Of equal keys, the last one counts |
-| `json.kv(key, value)` | `fn(key: String, value: Json) Field` | An entry for `object` |
-| `json.array(items)` | `fn(items: Vector<Json>) Json` | The same as `.Array(items)` |
+| `json.object(fields)` | `fn(fields: Vector<(String, Json)>) Json` | An object of its keys and values. Of equal keys, the last one counts |
 | `json.string()` | `fn() Decoder<String>` | Takes a string |
 | `json.int()` | `fn() Decoder<Int>` | Takes a number that is an `Int`. `1.0` and `1e3` are not |
 | `json.float()` | `fn() Decoder<Float>` | Takes any number |
@@ -982,8 +983,6 @@ pub type Decoder<A> = .{ run: fn(Json) Result<A, String> }
 | `.dict()` | `fn<A>(da: Decoder<A>) Decoder<Dict<String, A>>` | Takes an object with any keys, and decodes each value |
 | `.nullable()` | `fn<A>(da: Decoder<A>) Decoder<A?>` | `.None` for `null` |
 | `.map(f)` | `fn<A, B>(da: Decoder<A>, f: fn(A) B) Decoder<B>` | Change the result |
-| `json.map2(a, b, f)` | `fn<A, B, C>(da: Decoder<A>, db: Decoder<B>, f: fn(A, B) C) Decoder<C>` | Give one value to two decoders, usually for two fields, and put the results together |
-| `json.map3(a, b, c, f)` | `fn<A, B, C, D>(da: Decoder<A>, db: Decoder<B>, dc: Decoder<C>, f: fn(A, B, C) D) Decoder<D>` | The same with three |
 | `.and_then(f)` | `fn<A, B>(da: Decoder<A>, f: fn(A) Decoder<B>) Decoder<B>` | Choose with the result what decodes the same value again |
 | `json.one_of(decoders)` | `fn<A>(decoders: Vector<Decoder<A>>) Decoder<A>` | The first decoder that takes the value gives the result |
 | `json.succeed(value)` | `fn<A>(value: A) Decoder<A>` | This result for any value |
@@ -996,25 +995,8 @@ It reads and writes what JavaScript does, with these differences:
 - Objects keep the order of their keys, also of those that look like numbers.
 - Arrays and objects that are nested more than 512 levels deep are an error, because text from outside could use up the stack otherwise.
 
-For more than three fields, a decoder can be a function, since the record is open:
-
-```tw
-use @std.json
-use @std.json.{Decoder}
-
-type Point = .{ x: Int, y: Int, z: Int, name: String }
-
-point: Decoder<Point> = .{
-  run: fn(value) {
-    .Ok(.{
-      x: try value.decode(json.field("x", json.int())),
-      y: try value.decode(json.field("y", json.int())),
-      z: try value.decode(json.field("z", json.int())),
-      name: try value.decode(json.field("name", json.string())),
-    })
-  },
-}
-```
+A decoder for a record is a function, as `user` above. It stops at the first field that does not fit, and any decoder can be used inside of others:
+`json.field("users", user.list())`.
 
 ### `@std.html`
 

@@ -5,10 +5,15 @@
 //!
 //! type User = .{ name: String, age: Int }
 //!
-//! user := json.map2(json.field("name", json.string()), json.field("age", json.int()), fn(name, age) {
-//!   User.{ name, age }
-//! })
-//! found := json.parse_decode("{\"name\": \"Ada\", \"age\": 36}", user)
+//! user: json.Decoder<User> = .{
+//!   decode: fn(value) {
+//!     .Ok(.{
+//!       name: try json.field("name", json.string()).decode(value),
+//!       age: try json.field("age", json.int()).decode(value),
+//!     })
+//!   },
+//! }
+//! found := json.parse("[{\"name\": \"Ada\", \"age\": 36}]").and_then(user.list().decode)
 //! ```
 //!
 //! What JSON is, is taken literally (RFC 8259): no comments, no comma at the end, no line break in a string.
@@ -27,14 +32,12 @@ pub type Json = {
 
 /// Something that takes a value apart, and says in words what is wrong with one that does not fit.
 ///
-/// Decoders are put together from smaller ones. The record is open, so any function can be one: `.{ run: fn(value) { ... } }`.
-pub type Decoder<A> = .{ run: fn(Json) Result<A, String> }
-
-/// One entry of an object, see `kv`.
-pub type Field = .{ key: String, value: Json }
+/// Decoders are put together from smaller ones. The record is open, so any function can be one, as for the records of a program:
+/// `.{ decode: fn(value) { ... } }`.
+pub type Decoder<A> = .{ decode: fn(Json) Result<A, String> }
 
 fn make<A>(f: fn(Json) Result<A, String>) Decoder<A> {
-  .{ run: f }
+  .{ decode: f }
 }
 
 type ParseResult<A> = .{ value: A, next: Int }
@@ -53,12 +56,6 @@ pub fn parse(input: String) Result<Json, String> {
   } else {
     .Ok(parsed.value)
   }
-}
-
-/// `parse` and `decode` in one step.
-pub fn parse_decode<A>(input: String, da: Decoder<A>) Result<A, String> {
-  value := try parse(input)
-  value.decode(da)
 }
 
 fn skip_ws(input: String, i: Int) Int {
@@ -407,25 +404,15 @@ fn parse_object(input: String, i: Int, room: Int) Result<ParseResult<Json>, Stri
   .Err("unreachable")
 }
 
-/// An entry for `object`.
-pub fn kv(key: String, value: Json) Field {
-  .{ key, value }
-}
-
-/// `json.object([json.kv("id", .Int(7)), json.kv("tags", .Array([]))])`. Of several equal keys, the last one counts.
-pub fn object(fields: Vector<Field>) Json {
+/// `json.object([("id", .Int(7)), ("tags", .Array([]))])`. Of several equal keys, the last one counts.
+pub fn object(fields: Vector<(String, Json)>) Json {
   obj: Dict<String, Json> = Dict.new()
 
-  for field in fields {
-    obj[field.key] = field.value
+  for (key, value) in fields {
+    obj[key] = value
   }
 
   .Object(obj)
-}
-
-/// The same as `.Array(items)`.
-pub fn array(items: Vector<Json>) Json {
-  .Array(items)
 }
 
 /// Takes any value, as it is.
@@ -493,38 +480,9 @@ pub fn fail<A>(message: String) Decoder<A> {
 /// Decodes, and changes the result.
 pub fn map<A, B>(da: Decoder<A>, f: fn(A) B) Decoder<B> {
   make(fn(json: Json) {
-    case da.run(json) {
+    case da.decode(json) {
       .Ok(a) => .Ok(f(a)),
       .Err(e) => .Err(e),
-    }
-  })
-}
-
-/// Gives the same value to two decoders, usually one for each of two fields, and puts the results together.
-pub fn map2<A, B, C>(da: Decoder<A>, db: Decoder<B>, f: fn(A, B) C) Decoder<C> {
-  make(fn(json: Json) {
-    case da.run(json) {
-      .Err(e) => .Err(e),
-      .Ok(a) => case db.run(json) {
-        .Err(e) => .Err(e),
-        .Ok(b) => .Ok(f(a, b)),
-      },
-    }
-  })
-}
-
-/// The same with three. For more, a decoder can be a function: see `Decoder`.
-pub fn map3<A, B, C, D>(da: Decoder<A>, db: Decoder<B>, dc: Decoder<C>, f: fn(A, B, C) D) Decoder<D> {
-  make(fn(json: Json) {
-    case da.run(json) {
-      .Err(e) => .Err(e),
-      .Ok(a) => case db.run(json) {
-        .Err(e) => .Err(e),
-        .Ok(b) => case dc.run(json) {
-          .Err(e) => .Err(e),
-          .Ok(c) => .Ok(f(a, b, c)),
-        },
-      },
     }
   })
 }
@@ -532,9 +490,9 @@ pub fn map3<A, B, C, D>(da: Decoder<A>, db: Decoder<B>, dc: Decoder<C>, f: fn(A,
 /// Decodes, and chooses with the result what decodes the same value again.
 pub fn and_then<A, B>(da: Decoder<A>, f: fn(A) Decoder<B>) Decoder<B> {
   make(fn(json: Json) {
-    case da.run(json) {
+    case da.decode(json) {
       .Err(e) => .Err(e),
-      .Ok(a) => f(a).run(json),
+      .Ok(a) => f(a).decode(json),
     }
   })
 }
@@ -544,7 +502,7 @@ pub fn field<A>(key: String, da: Decoder<A>) Decoder<A> {
   make(fn(json: Json) {
     case json {
       .Object(obj) => case obj[key] {
-        .Some(value) => case da.run(value) {
+        .Some(value) => case da.decode(value) {
           .Ok(a) => .Ok(a),
           .Err(e) => .Err("field '${key}': ${e}"),
         },
@@ -562,7 +520,7 @@ pub fn optional_field<A>(key: String, da: Decoder<A>) Decoder<A?> {
       .Object(obj) => case obj[key] {
         .None => .Ok(.None),
         .Some(.Null) => .Ok(.None),
-        .Some(value) => case da.run(value) {
+        .Some(value) => case da.decode(value) {
           .Ok(a) => .Ok(.Some(a)),
           .Err(e) => .Err("field '${key}': ${e}"),
         },
@@ -581,7 +539,7 @@ pub fn index<A>(i: Int, da: Decoder<A>) Decoder<A> {
           return .Err("index ${i} out of bounds (length ${arr.len()})")
         }
 
-        case da.run(arr[i]) {
+        case da.decode(arr[i]) {
           .Ok(a) => .Ok(a),
           .Err(e) => .Err("index ${i}: ${e}"),
         }
@@ -596,7 +554,7 @@ pub fn nullable<A>(da: Decoder<A>) Decoder<A?> {
   make(fn(json: Json) {
     case json {
       .Null => .Ok(.None),
-      _ => case da.run(json) {
+      _ => case da.decode(json) {
         .Ok(a) => .Ok(.Some(a)),
         .Err(e) => .Err(e),
       },
@@ -612,7 +570,7 @@ pub fn list<A>(da: Decoder<A>) Decoder<Vector<A>> {
         out: Vector<A> = []
 
         for item, i in arr {
-          case da.run(item) {
+          case da.decode(item) {
             .Ok(a) => out = .append(a),
             .Err(e) => return .Err("index ${i}: ${e}"),
           }
@@ -641,7 +599,7 @@ fn decode_dict_values<A>(json: Json, da: Decoder<A>) Result<Dict<String, A>, Str
           .None => Json.Null,
         }
 
-        case da.run(value) {
+        case da.decode(value) {
           .Ok(a) => out[key] = a,
           .Err(e) => return .Err("key '${key}': ${e}"),
         }
@@ -659,7 +617,7 @@ pub fn one_of<A>(decoders: Vector<Decoder<A>>) Decoder<A> {
     i := 0
 
     for i < decoders.len() {
-      case decoders[i].run(json) {
+      case decoders[i].decode(json) {
         .Ok(a) => return .Ok(a),
         .Err(_) => {},
       }
@@ -671,9 +629,12 @@ pub fn one_of<A>(decoders: Vector<Decoder<A>>) Decoder<A> {
   })
 }
 
-/// Take a value apart: `value.decode(json.string().list())`.
-pub fn decode<A>(json: Json, da: Decoder<A>) Result<A, String> {
-  da.run(json)
+/// What an object has at this key, also if it is `null`. `.None` if it has no such key, or if the value is no object.
+pub fn get(json: Json, key: String) Json? {
+  case json {
+    .Object(obj) => obj[key],
+    _ => .None,
+  }
 }
 
 /// JSON in one line, without spaces. It also makes `"${value}"` work.

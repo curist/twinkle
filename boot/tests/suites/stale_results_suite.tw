@@ -167,8 +167,13 @@ fn client() Client {
   .{ server: server_core.initial_state(), errors: Dict.new() }
 }
 
-fn tell(c: Client, method: String, file: Vector<json.Field>, more: Vector<json.Field>) Client {
-  params := json.object([json.kv("textDocument", json.object(file))].concat(more))
+fn tell(
+  c: Client,
+  method: String,
+  file: Vector<(String, json.Json)>,
+  more: Vector<(String, json.Json)>,
+) Client {
+  params := json.object([("textDocument", json.object(file))].concat(more))
   c.server = .handle_message(.Notification(.{ method, params: .Some(params) })).state
   c
 }
@@ -177,30 +182,30 @@ fn open(c: Client, name: String, text: String) Client {
   c.tell(
     "textDocument/didOpen",
     [
-      json.kv("uri", uri(name)),
-      json.kv("languageId", .Str("twinkle")),
-      json.kv("version", .Int(1)),
-      json.kv("text", .Str(text)),
+      ("uri", uri(name)),
+      ("languageId", .Str("twinkle")),
+      ("version", .Int(1)),
+      ("text", .Str(text)),
     ],
     [],
   )
 }
 
 fn close(c: Client, name: String) Client {
-  c.tell("textDocument/didClose", [json.kv("uri", uri(name))], [])
+  c.tell("textDocument/didClose", [("uri", uri(name))], [])
 }
 
 fn change(c: Client, name: String, version: Int, text: String) Client {
   c.tell(
     "textDocument/didChange",
-    [json.kv("uri", uri(name)), json.kv("version", .Int(version))],
-    [json.kv("contentChanges", json.array([json.object([json.kv("text", .Str(text))])]))],
+    [("uri", uri(name)), ("version", .Int(version))],
+    [("contentChanges", .Array([json.object([("text", .Str(text))])]))],
   )
 }
 
 /// Save a file, which has the server check the project.
 fn save(c: Client, name: String) Client {
-  c.tell("textDocument/didSave", [json.kv("uri", uri(name))], []).run_check()
+  c.tell("textDocument/didSave", [("uri", uri(name))], []).run_check()
 }
 
 /// Wait until the server has checked all that it wants to after an edit.
@@ -218,19 +223,13 @@ fn run_check(c: Client) Client {
   c.server = step.state
 
   for out in step.outgoing {
-    c.errors = out
-      .decode(
-        json.field(
-          "params",
-          json.map2(
-            json.field("uri", json.string()),
-            json.field("diagnostics", json.list(json.field("message", json.string()))),
-            fn(file: String, messages: Vector<String>) { c.errors.set(file, messages.join("; ")) },
-          ),
-        ),
-      )
-      .ok()
+    params := out.get("params").unwrap()
+    file := json.field("uri", json.string()).decode(params).unwrap()
+    messages := json
+      .field("diagnostics", json.field("message", json.string()).list())
+      .decode(params)
       .unwrap()
+    c.errors[file] = messages.join("; ")
   }
 
   c
@@ -245,12 +244,9 @@ type Answer = .{ client: Client, text: String }
 /// The answer to a request about the name at a place in the first line.
 fn ask(c: Client, method: String, name: String, character: Int) Answer {
   params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", uri(name))])),
-    json.kv(
-      "position",
-      json.object([json.kv("line", .Int(0)), json.kv("character", .Int(character))]),
-    ),
-    json.kv("context", json.object([json.kv("includeDeclaration", .Bool(true))])),
+    ("textDocument", json.object([("uri", uri(name))])),
+    ("position", json.object([("line", .Int(0)), ("character", .Int(character))])),
+    ("context", json.object([("includeDeclaration", .Bool(true))])),
   ])
   step := c.server.handle_message(.Request(.{ id: .IntId(1), method, params: .Some(params) }))
   c.server = step.state

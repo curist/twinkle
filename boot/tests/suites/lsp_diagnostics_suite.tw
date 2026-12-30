@@ -27,24 +27,24 @@ pub fn suite() runner.Suite {
         }
         out := diagnostics.publish_diagnostics("file:///a.tw", .Some(2), index, [diag])
         try assert.equal(
-          try json.decode(out, json.field("method", json.string())),
+          try json.field("method", json.string()).decode(out),
           "textDocument/publishDiagnostics",
         )
-        params := try json.decode(out, json.field("params", json.raw()))
-        try assert.equal(try json.decode(params, json.field("uri", json.string())), "file:///a.tw")
-        try assert.equal(try json.decode(params, json.field("version", json.int())), 2)
-        items := try json.decode(params, json.field("diagnostics", json.list(json.raw())))
+        params := try json.field("params", json.raw()).decode(out)
+        try assert.equal(try json.field("uri", json.string()).decode(params), "file:///a.tw")
+        try assert.equal(try json.field("version", json.int()).decode(params), 2)
+        items := try json.field("diagnostics", json.raw().list()).decode(params)
         try assert.equal(items.len(), 1)
         item := items[0]
-        try assert.equal(try json.decode(item, json.field("severity", json.int())), 1)
-        try assert.equal(try json.decode(item, json.field("source", json.string())), "twinkle")
-        try assert.equal(try json.decode(item, json.field("message", json.string())), "bad")
-        range := try json.decode(item, json.field("range", json.raw()))
-        start := try json.decode(range, json.field("start", json.raw()))
-        end := try json.decode(range, json.field("end", json.raw()))
-        try assert.equal(try json.decode(start, json.field("line", json.int())), 0)
-        try assert.equal(try json.decode(start, json.field("character", json.int())), 1)
-        try assert.equal(try json.decode(end, json.field("character", json.int())), 3)
+        try assert.equal(try json.field("severity", json.int()).decode(item), 1)
+        try assert.equal(try json.field("source", json.string()).decode(item), "twinkle")
+        try assert.equal(try json.field("message", json.string()).decode(item), "bad")
+        range := try json.field("range", json.raw()).decode(item)
+        start := try json.field("start", json.raw()).decode(range)
+        end := try json.field("end", json.raw()).decode(range)
+        try assert.equal(try json.field("line", json.int()).decode(start), 0)
+        try assert.equal(try json.field("character", json.int()).decode(start), 1)
+        try assert.equal(try json.field("character", json.int()).decode(end), 3)
         .Ok
       },
     )
@@ -53,23 +53,27 @@ pub fn suite() runner.Suite {
       fn() {
         index := line_index.new("use foo.{A, B}\nx := A\n")
         data := json.object([
-          json.kv(
+          (
             "fixes",
-            json.array([
-              json.object([
-                json.kv("title", .Str("remove unused import `B`")),
-                json.kv(
-                  "edits",
-                  json.array([
-                    json.object([
-                      json.kv("start", .Int(0)),
-                      json.kv("end", .Int(15)),
-                      json.kv("replacement", .Str("use foo.{A}\n")),
-                    ]),
-                  ]),
-                ),
-              ]),
-            ]),
+            .Array(
+              [
+                json.object([
+                  ("title", .Str("remove unused import `B`")),
+                  (
+                    "edits",
+                    .Array(
+                      [
+                        json.object([
+                          ("start", .Int(0)),
+                          ("end", .Int(15)),
+                          ("replacement", .Str("use foo.{A}\n")),
+                        ]),
+                      ],
+                    ),
+                  ),
+                ]),
+              ],
+            ),
           ),
         ])
         diag := query_diagnostics.Diagnostic.{
@@ -83,19 +87,19 @@ pub fn suite() runner.Suite {
           kind: .None,
         }
         out := diagnostics.publish_diagnostics("file:///a.tw", .Some(1), index, [diag])
-        params := try json.decode(out, json.field("params", json.raw()))
-        items := try json.decode(params, json.field("diagnostics", json.list(json.raw())))
+        params := try json.field("params", json.raw()).decode(out)
+        items := try json.field("diagnostics", json.raw().list()).decode(params)
         try assert.equal(items.len(), 1)
         item := items[0]
-        try assert.equal(try json.decode(item, json.field("severity", json.int())), 2)
-        item_data := try json.decode(item, json.field("data", json.raw()))
-        fixes := try json.decode(item_data, json.field("fixes", json.list(json.raw())))
+        try assert.equal(try json.field("severity", json.int()).decode(item), 2)
+        item_data := try json.field("data", json.raw()).decode(item)
+        fixes := try json.field("fixes", json.raw().list()).decode(item_data)
         try assert.equal(fixes.len(), 1)
-        edits := try json.decode(fixes[0], json.field("edits", json.list(json.raw())))
-        try assert.equal(try json.decode(edits[0], json.field("start", json.int())), 0)
-        try assert.equal(try json.decode(edits[0], json.field("end", json.int())), 15)
+        edits := try json.field("edits", json.raw().list()).decode(fixes[0])
+        try assert.equal(try json.field("start", json.int()).decode(edits[0]), 0)
+        try assert.equal(try json.field("end", json.int()).decode(edits[0]), 15)
         try assert.equal(
-          try json.decode(edits[0], json.field("replacement", json.string())),
+          try json.field("replacement", json.string()).decode(edits[0]),
           "use foo.{A}\n",
         )
         .Ok
@@ -116,12 +120,12 @@ pub fn suite() runner.Suite {
           kind: .None,
         }
         out := diagnostics.publish_diagnostics("file:///a.tw", .Some(1), index, [diag])
-        params := try json.decode(out, json.field("params", json.raw()))
-        items := try json.decode(params, json.field("diagnostics", json.list(json.raw())))
+        params := try json.field("params", json.raw()).decode(out)
+        items := try json.field("diagnostics", json.raw().list()).decode(params)
         item := items[0]
 
         // data field should not be present — decoding it should fail
-        case json.decode(item, json.field("data", json.raw())) {
+        case json.field("data", json.raw()).decode(item) {
           .Ok(_) => assert.fail("expected no data field"),
           .Err(_) => .Ok,
         }
@@ -131,11 +135,11 @@ pub fn suite() runner.Suite {
       "clear diagnostics publishes empty list",
       fn() {
         out := diagnostics.clear_diagnostics("file:///a.tw", .None)
-        params := try json.decode(out, json.field("params", json.raw()))
-        items := try json.decode(params, json.field("diagnostics", json.list(json.raw())))
+        params := try json.field("params", json.raw()).decode(out)
+        items := try json.field("diagnostics", json.raw().list()).decode(params)
         try assert.equal(items.len(), 0)
 
-        case try json.decode(params, json.field("version", json.raw())) {
+        case try json.field("version", json.raw()).decode(params) {
           .Null => .Ok,
           _ => assert.fail("expected null version"),
         }

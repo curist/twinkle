@@ -10,7 +10,7 @@ use lib.text.line_index
 
 /// Build the semanticTokensProvider capability object for initialize.
 pub fn capability() json.Json {
-  token_types := json.array([
+  token_types := json.Json.Array([
     .Str("namespace"),
     .Str("type"),
     .Str("typeParameter"),
@@ -21,17 +21,14 @@ pub fn capability() json.Json {
     .Str("property"),
     .Str("enumMember"),
   ])
-  token_modifiers := json.array([
+  token_modifiers := json.Json.Array([
     .Str("declaration"),
     .Str("definition"),
     .Str("readonly"),
     .Str("defaultLibrary"),
   ])
-  legend := json.object([
-    json.kv("tokenTypes", token_types),
-    json.kv("tokenModifiers", token_modifiers),
-  ])
-  json.object([json.kv("legend", legend), json.kv("full", .Bool(true))])
+  legend := json.object([("tokenTypes", token_types), ("tokenModifiers", token_modifiers)])
+  json.object([("legend", legend), ("full", .Bool(true))])
 }
 
 /// Encode semantic tokens into the LSP response format.
@@ -81,7 +78,7 @@ pub fn semantic_tokens_response(
     prev_char = pos.character
   }
 
-  json.object([json.kv("data", json.array(data))])
+  json.object([("data", .Array(data))])
 }
 
 /// Simple insertion sort by start position — tokens are mostly sorted already.

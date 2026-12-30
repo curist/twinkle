@@ -191,7 +191,7 @@ pub fn suite() runner.Suite {
         try assert.equal(req.body_text(), .Some("{\"id\":7}"))
 
         // A body is a value, and can be read twice.
-        try assert.equal((try req.body_json()).decode(json.field("id", json.int())), .Ok(7))
+        try assert.equal(json.field("id", json.int()).decode(try req.body_json()), .Ok(7))
         try assert.is_err(with_body("{").body_json())
         req.body = invalid_utf8()
         try assert.equal(req.body_text(), .None)

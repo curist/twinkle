@@ -209,7 +209,7 @@ fn test_only_for_the_checked_text() Void!String {
 fn test_range_and_kinds() Void!String {
   text := "type T = { A, B }\nfn f(t: T) Int { case t { .A => 1 } }\nx := 1\n"
   state := quick_fixes.server_with([("main.tw", text)])
-  count := fn(line: Int, character: Int, context: Vector<json.Field>) {
+  count := fn(line: Int, character: Int, context: Vector<(String, json.Json)>) {
     at := quick_fixes.position(line, character)
     quick_fixes
       .request(state, quick_fixes.uri_of("main.tw"), at, at, context)
@@ -218,7 +218,7 @@ fn test_range_and_kinds() Void!String {
   try assert.equal(try count(1, 20, []), 1)
   try assert.equal(try count(2, 0, []), 0)
   only := fn(kinds: Vector<String>) {
-    count(1, 20, [json.kv("only", json.array(kinds.map(fn(k) { json.Json.Str(k) })))])
+    count(1, 20, [("only", .Array(kinds.map(fn(k) { json.Json.Str(k) })))])
   }
   try assert.equal(try only(["quickfix"]), 1)
   try assert.equal(try only([""]), 1)
@@ -228,12 +228,12 @@ fn test_range_and_kinds() Void!String {
 
   // An editor can ask for what is on the line of the cursor, with a range beside it.
   range := json.object([
-    json.kv("start", quick_fixes.position(1, 17)),
-    json.kv("end", quick_fixes.position(1, 35)),
+    ("start", quick_fixes.position(1, 17)),
+    ("end", quick_fixes.position(1, 35)),
   ])
-  named := json.object([json.kv("range", range), json.kv("message", .Str("non-exhaustive match"))])
-  try assert.equal(try count(1, 2, [json.kv("diagnostics", json.array([]))]), 0)
-  assert.equal(try count(1, 2, [json.kv("diagnostics", json.array([named]))]), 1)
+  named := json.object([("range", range), ("message", .Str("non-exhaustive match"))])
+  try assert.equal(try count(1, 2, [("diagnostics", .Array([]))]), 0)
+  assert.equal(try count(1, 2, [("diagnostics", .Array([named]))]), 1)
 }
 
 fn test_unused_import() Void!String {

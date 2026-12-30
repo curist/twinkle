@@ -31,27 +31,24 @@ fn capabilities(client: Client) json.Json {
     []
   }
   json.object([
-    json.kv(
+    (
       "workspace",
       json.object([
-        json.kv(
+        (
           "workspaceEdit",
-          json.object([
-            json.kv("documentChanges", .Bool(true)),
-            json.kv("resourceOperations", json.array(operations)),
-          ]),
+          json.object([("documentChanges", .Bool(true)), ("resourceOperations", .Array(operations))]),
         ),
       ]),
     ),
-    json.kv(
+    (
       "textDocument",
       json.object([
-        json.kv(
+        (
           "codeAction",
           json.object([
-            json.kv("codeActionLiteralSupport", json.object([])),
-            json.kv("disabledSupport", .Bool(client.shows_disabled)),
-            json.kv("resolveSupport", json.object([json.kv("properties", json.array(properties))])),
+            ("codeActionLiteralSupport", json.object([])),
+            ("disabledSupport", .Bool(client.shows_disabled)),
+            ("resolveSupport", json.object([("properties", .Array(properties))])),
           ]),
         ),
       ]),
@@ -64,7 +61,7 @@ fn send(state: server_core.State, method: String, params: json.Json) server_core
 }
 
 fn server_with(client: Client, files: Files) server_core.State {
-  params := json.object([json.kv("capabilities", capabilities(client))])
+  params := json.object([("capabilities", capabilities(client))])
   state := send(server_core.initial_state(), "initialize", params).state
 
   for (file, text) in files {
@@ -112,7 +109,7 @@ fn move_actions(
   files: Files,
   file: String,
   at: String,
-  context: Vector<json.Field>,
+  context: Vector<(String, json.Json)>,
 ) Vector<json.Json>!String {
   cursor := try cursor_at(try text_of(files, file), at)
   uri := uri_in(files, file).unwrap_or(file)
@@ -121,17 +118,17 @@ fn move_actions(
 }
 
 fn is_move(action: json.Json) Bool {
-  action.decode(json.field("kind", json.string())) == .Ok("refactor.move")
+  json.field("kind", json.string()).decode(action) == .Ok("refactor.move")
 }
 
 fn string_at(value: json.Json, key: String) String!String {
-  value.decode(json.field(key, json.string()))
+  json.field(key, json.string()).decode(value)
 }
 
 // ── The files after an edit ─────────────────────────────────────────
 fn applied(files: Files, action: json.Json) Files!String {
-  edit := try action.decode(json.field("edit", json.raw()))
-  changes := try edit.decode(json.field("documentChanges", json.raw().list()))
+  edit := try json.field("edit", json.raw()).decode(action)
+  changes := try json.field("documentChanges", json.raw().list()).decode(edit)
 
   for change in changes {
     if string_at(change, "kind") == .Ok("create") {
@@ -145,12 +142,12 @@ fn applied(files: Files, action: json.Json) Files!String {
       continue
     }
 
-    document := try change.decode(json.field("textDocument", json.raw()))
+    document := try json.field("textDocument", json.raw()).decode(change)
     uri := try string_at(document, "uri")
     text := try text_of(files, uri)
 
-    for e in try change.decode(json.field("edits", json.raw().list())) {
-      range := try e.decode(json.field("range", json.raw()))
+    for e in try json.field("edits", json.raw().list()).decode(change) {
+      range := try json.field("range", json.raw()).decode(e)
       start := try offset_of(range, "start", text)
       end := try offset_of(range, "end", text)
       text = "${text.slice(0, start)}${try string_at(e, "newText")}${text.slice(end, text.len())}"
@@ -171,9 +168,9 @@ fn applied(files: Files, action: json.Json) Files!String {
 }
 
 fn offset_of(range: json.Json, side: String, text: String) Int!String {
-  p := try range.decode(json.field(side, json.raw()))
-  line := try p.decode(json.field("line", json.int()))
-  character := try p.decode(json.field("character", json.int()))
+  p := try json.field(side, json.raw()).decode(range)
+  line := try json.field("line", json.int()).decode(p)
+  character := try json.field("character", json.int()).decode(p)
   line_index
     .new(text)
     .position_to_byte_offset(.{ line, character }, .Utf16)
@@ -220,7 +217,7 @@ fn moved(files: Files, file: String, name: String) Files!String {
   open_action := try possible(
     try move_actions(state, files, file, "${name}${after_name(files, file, name)}", []),
   )
-  try assert.is_true(open_action.decode(json.field("edit", json.raw())).is_err())
+  try assert.is_true(json.field("edit", json.raw()).decode(open_action).is_err())
   resolved := try quick_fixes.result_of(send(state, "codeAction/resolve", open_action))
   try assert.equal(try applied(files, resolved), done)
   .Ok(done)
@@ -249,7 +246,7 @@ fn possible(actions: Vector<json.Json>) json.Json!String {
 }
 
 fn reason_of(action: json.Json) String? {
-  disabled := try action.decode(json.field("disabled", json.raw())).ok()
+  disabled := try json.field("disabled", json.raw()).decode(action).ok()
   string_at(disabled, "reason").ok()
 }
 
@@ -269,7 +266,7 @@ fn refused(files: Files, file: String, name: String) String!String {
     .Some(early) => try assert.equal(early, reason),
     .None => {
       step := send(state, "codeAction/resolve", listed)
-      err := try step.outgoing[0].decode(json.field("error", json.raw()))
+      err := try json.field("error", json.raw()).decode(step.outgoing[0])
       try assert.equal(try string_at(err, "message"), "Can't move `${name}`: ${reason}")
     },
   }
@@ -846,7 +843,7 @@ fn test_duplicate_method() Void!String {
   )
 
   for action in offered {
-    about := try action.decode(json.field("diagnostics", json.raw().list()))
+    about := try json.field("diagnostics", json.raw().list()).decode(action)
     try assert.equal(try string_at(about[0], "message"), message)
     try assert.equal(problems(try applied(files, action)), [])
   }
@@ -1052,7 +1049,7 @@ fn test_only() Void!String {
   files := [("geo.tw", "use @std.path\n\npub type Name = .{ text: String }\n")]
   state := server_with(at_once, files)
   only := fn(kinds: Vector<String>) {
-    [json.kv("only", json.array(kinds.map(fn(k) { json.Json.Str(k) })))]
+    [("only", json.Json.Array(kinds.map(fn(k) { json.Json.Str(k) })))]
   }
 
   for (kinds, count) in [
@@ -1086,14 +1083,14 @@ fn test_client_without_support() Void!String {
 }
 
 fn test_provider() Void!String {
-  params := json.object([json.kv("capabilities", capabilities(later))])
+  params := json.object([("capabilities", capabilities(later))])
   result := try quick_fixes.result_of(send(server_core.initial_state(), "initialize", params))
-  provider := try (try result.decode(json.field("capabilities", json.raw()))).decode(
-    json.field("codeActionProvider", json.raw()),
-  )
-  try assert.is_true(try provider.decode(json.field("resolveProvider", json.bool())))
+  provider := try json
+    .field("codeActionProvider", json.raw())
+    .decode(try json.field("capabilities", json.raw()).decode(result))
+  try assert.is_true(try json.field("resolveProvider", json.bool()).decode(provider))
   assert.equal(
-    try provider.decode(json.field("codeActionKinds", json.string().list())),
+    try json.field("codeActionKinds", json.string().list()).decode(provider),
     ["quickfix", "refactor.move"],
   )
 }
@@ -1115,13 +1112,13 @@ fn test_resolve_after_edit() Void!String {
 
   // The type is gone.
   edited = quick_fixes.change(state, "geo.tw", "x := 1\n")
-  err := try send(edited, "codeAction/resolve", action).outgoing[0].decode(
-    json.field("error", json.raw()),
-  )
+  err := try json
+    .field("error", json.raw())
+    .decode(send(edited, "codeAction/resolve", action).outgoing[0])
   try assert.equal(try string_at(err, "message"), "Can't move `Name`: there is no type `Name`")
 
   // Any other action comes back as it is.
-  other := json.object([json.kv("title", .Str("other"))])
+  other := json.object([("title", .Str("other"))])
   assert.equal(try quick_fixes.result_of(send(state, "codeAction/resolve", other)), other)
 }
 

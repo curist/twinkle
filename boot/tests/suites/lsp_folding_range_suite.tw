@@ -32,7 +32,7 @@ fn state_with_doc(uri: String, text: String) server_core.State {
 }
 
 fn folding_range_request(id: Int, uri: String) protocol.Message {
-  params := json.object([json.kv("textDocument", json.object([json.kv("uri", .Str(uri))]))])
+  params := json.object([("textDocument", json.object([("uri", .Str(uri))]))])
   protocol.Message.Request(.{
     id: .IntId(id),
     method: "textDocument/foldingRange",
@@ -48,14 +48,14 @@ fn parse_folding_ranges(step: server_core.Step) Vector<FoldInfo>!String {
   }
 
   out := step.outgoing[0]
-  result := try out.decode(json.field("result", json.raw()))
-  items := try result.decode(json.raw().list())
+  result := try json.field("result", json.raw()).decode(out)
+  items := try json.raw().list().decode(result)
   ranges: Vector<FoldInfo> = []
 
   for item in items {
-    start_line := try item.decode(json.field("startLine", json.int()))
-    end_line := try item.decode(json.field("endLine", json.int()))
-    kind: String? = case item.decode(json.field("kind", json.string())) {
+    start_line := try json.field("startLine", json.int()).decode(item)
+    end_line := try json.field("endLine", json.int()).decode(item)
+    kind: String? = case json.field("kind", json.string()).decode(item) {
       .Ok(k) => .Some(k),
       .Err(_) => .None,
     }

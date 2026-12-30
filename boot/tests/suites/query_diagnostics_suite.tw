@@ -990,10 +990,10 @@ pub fn suite() runner.Suite {
 
             case d.data {
               .Some(data) => {
-                fixes := try json.decode(data, json.field("fixes", json.list(json.raw())))
+                fixes := try json.field("fixes", json.raw().list()).decode(data)
                 try assert.equal(fixes.len(), 1)
-                edits := try json.decode(fixes[0], json.field("edits", json.list(json.raw())))
-                replacement := try json.decode(edits[0], json.field("replacement", json.string()))
+                edits := try json.field("edits", json.raw().list()).decode(fixes[0])
+                replacement := try json.field("replacement", json.string()).decode(edits[0])
                 try assert.str_contains(replacement, "used_fn")
               },
               .None => return .Err("expected data on unused import diagnostic"),

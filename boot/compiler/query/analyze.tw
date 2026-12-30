@@ -1050,15 +1050,15 @@ pub fn fixes_to_json(fixes: Vector<report.SuggestedFix>) json.Json? {
   fix_objs := collect fix in fixes {
     edit_objs := collect e in fix.edits {
       json.object([
-        json.kv("start", .Int(e.start)),
-        json.kv("end", .Int(e.end)),
-        json.kv("replacement", .Str(e.replacement)),
+        ("start", .Int(e.start)),
+        ("end", .Int(e.end)),
+        ("replacement", .Str(e.replacement)),
       ])
     }
-    json.object([json.kv("title", .Str(fix.title)), json.kv("edits", json.array(edit_objs))])
+    json.object([("title", .Str(fix.title)), ("edits", .Array(edit_objs))])
   }
 
-  .Some(json.object([json.kv("fixes", json.array(fix_objs))]))
+  .Some(json.object([("fixes", .Array(fix_objs))]))
 }
 
 fn convert_unused_import_diags(

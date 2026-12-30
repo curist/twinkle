@@ -29,11 +29,8 @@ fn state_with_doc(uri: String, text: String) server_core.State {
 
 fn highlight_request(id: Int, uri: String, line: Int, character: Int) protocol.Message {
   params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
-    json.kv(
-      "position",
-      json.object([json.kv("line", .Int(line)), json.kv("character", .Int(character))]),
-    ),
+    ("textDocument", json.object([("uri", .Str(uri))])),
+    ("position", json.object([("line", .Int(line)), ("character", .Int(character))])),
   ])
   protocol.Message.Request(.{
     id: .IntId(id),
@@ -50,19 +47,19 @@ fn parse_highlights(step: server_core.Step) Vector<HighlightInfo>!String {
   }
 
   out := step.outgoing[0]
-  result := try out.decode(json.field("result", json.raw()))
-  items := try result.decode(json.raw().list())
+  result := try json.field("result", json.raw()).decode(out)
+  items := try json.raw().list().decode(result)
   highlights: Vector<HighlightInfo> = []
 
   for item in items {
-    range := try item.decode(json.field("range", json.raw()))
-    kind := try item.decode(json.field("kind", json.int()))
-    start := try range.decode(json.field("start", json.raw()))
-    end := try range.decode(json.field("end", json.raw()))
-    start_line := try start.decode(json.field("line", json.int()))
-    start_char := try start.decode(json.field("character", json.int()))
-    end_line := try end.decode(json.field("line", json.int()))
-    end_char := try end.decode(json.field("character", json.int()))
+    range := try json.field("range", json.raw()).decode(item)
+    kind := try json.field("kind", json.int()).decode(item)
+    start := try json.field("start", json.raw()).decode(range)
+    end := try json.field("end", json.raw()).decode(range)
+    start_line := try json.field("line", json.int()).decode(start)
+    start_char := try json.field("character", json.int()).decode(start)
+    end_line := try json.field("line", json.int()).decode(end)
+    end_char := try json.field("character", json.int()).decode(end)
     highlights = .append(.{ start_line, start_char, end_line, end_char, kind })
   }
 

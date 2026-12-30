@@ -35,11 +35,8 @@ pub fn state_with_docs(docs: document_store.Store) server_core.State {
 
 fn prepare_request(id: Int, uri: String, line: Int, character: Int) protocol.Message {
   params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
-    json.kv(
-      "position",
-      json.object([json.kv("line", .Int(line)), json.kv("character", .Int(character))]),
-    ),
+    ("textDocument", json.object([("uri", .Str(uri))])),
+    ("position", json.object([("line", .Int(line)), ("character", .Int(character))])),
   ])
   protocol.Message.Request(.{
     id: .IntId(id),
@@ -50,12 +47,9 @@ fn prepare_request(id: Int, uri: String, line: Int, character: Int) protocol.Mes
 
 pub fn rename_request(id: Int, uri: String, line: Int, character: Int, new_name: String) protocol.Message {
   params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
-    json.kv(
-      "position",
-      json.object([json.kv("line", .Int(line)), json.kv("character", .Int(character))]),
-    ),
-    json.kv("newName", .Str(new_name)),
+    ("textDocument", json.object([("uri", .Str(uri))])),
+    ("position", json.object([("line", .Int(line)), ("character", .Int(character))])),
+    ("newName", .Str(new_name)),
   ])
   protocol.Message.Request(.{ id: .IntId(id), method: "textDocument/rename", params: .Some(params) })
 }
@@ -65,7 +59,7 @@ fn response_has_error(step: server_core.Step) Bool!String {
     return .Err("expected one outgoing message")
   }
 
-  case step.outgoing[0].decode(json.field("error", json.raw())) {
+  case json.field("error", json.raw()).decode(step.outgoing[0]) {
     .Ok(_) => .Ok(true),
     .Err(_) => .Ok(false),
   }
@@ -76,7 +70,7 @@ fn result_is_null(step: server_core.Step) Bool!String {
     return .Err("expected one outgoing message")
   }
 
-  result := try step.outgoing[0].decode(json.field("result", json.raw()))
+  result := try json.field("result", json.raw()).decode(step.outgoing[0])
   case result {
     .Null => .Ok(true),
     _ => .Ok(false),
@@ -89,13 +83,13 @@ fn rename_edit_texts(step: server_core.Step, uri: String) Vector<String>!String 
     return .Err("expected one outgoing message")
   }
 
-  result := try step.outgoing[0].decode(json.field("result", json.raw()))
-  changes := try result.decode(json.field("changes", json.raw()))
-  edits := try changes.decode(json.field(uri, json.raw().list()))
+  result := try json.field("result", json.raw()).decode(step.outgoing[0])
+  changes := try json.field("changes", json.raw()).decode(result)
+  edits := try json.field(uri, json.raw().list()).decode(changes)
   texts: Vector<String> = []
 
   for edit in edits {
-    text := try edit.decode(json.field("newText", json.string()))
+    text := try json.field("newText", json.string()).decode(edit)
     texts = .append(text)
   }
 
@@ -144,28 +138,29 @@ pub fn marked_positions(marked: String) Vector<(Int, Int)> {
 }
 
 fn offset_at(text: String, position: json.Json) Int!String {
-  line := try position.decode(json.field("line", json.int()))
-  character := try position.decode(json.field("character", json.int()))
+  line := try json.field("line", json.int()).decode(position)
+  character := try json.field("character", json.int()).decode(position)
   .Ok(text.split("\n").slice(0, line).fold(character, fn(sum, l) { sum + l.len() + 1 }))
 }
 
 // The text of a module after the edits that a rename makes in it.
 fn renamed_text(step: server_core.Step, uri: String, text: String) String!String {
-  result := try step.outgoing[0]
-    .decode(json.field("result", json.raw()))
+  result := try json
+    .field("result", json.raw())
+    .decode(step.outgoing[0])
     .map_err(fn(_) {
       "no edits: ${json.to_string(step.outgoing[0])}"
     })
-  changes := try result.decode(json.field("changes", json.raw()))
+  changes := try json.field("changes", json.raw()).decode(result)
   edits: Vector<FixEdit> = []
 
-  for edit in changes.decode(json.field(uri, json.raw().list())).unwrap_or([]) {
-    range := try edit.decode(json.field("range", json.raw()))
+  for edit in json.field(uri, json.raw().list()).decode(changes).unwrap_or([]) {
+    range := try json.field("range", json.raw()).decode(edit)
     edits = .append(
       .{
-        start: try offset_at(text, try range.decode(json.field("start", json.raw()))),
-        end: try offset_at(text, try range.decode(json.field("end", json.raw()))),
-        replacement: try edit.decode(json.field("newText", json.string())),
+        start: try offset_at(text, try json.field("start", json.raw()).decode(range)),
+        end: try offset_at(text, try json.field("end", json.raw()).decode(range)),
+        replacement: try json.field("newText", json.string()).decode(edit),
       },
     )
   }
@@ -247,10 +242,10 @@ pub fn suite() runner.Suite {
         })
         step := state.handle_message(init)
         out := step.outgoing[0]
-        result := try out.decode(json.field("result", json.raw()))
-        caps := try result.decode(json.field("capabilities", json.raw()))
-        rename_cap := try caps.decode(json.field("renameProvider", json.raw()))
-        prepare := try rename_cap.decode(json.field("prepareProvider", json.bool()))
+        result := try json.field("result", json.raw()).decode(out)
+        caps := try json.field("capabilities", json.raw()).decode(result)
+        rename_cap := try json.field("renameProvider", json.raw()).decode(caps)
+        prepare := try json.field("prepareProvider", json.bool()).decode(rename_cap)
         try assert.equal(prepare, true)
         .Ok
       },
@@ -1334,13 +1329,13 @@ pub fn suite() runner.Suite {
         step := state_with_doc("file:///a.tw", src).handle_message(
           prepare_request(1, "file:///a.tw", 2, 14),
         )
-        range := try step.outgoing[0].decode(json.field("result", json.raw()))
+        range := try json.field("result", json.raw()).decode(step.outgoing[0])
         try assert.equal(
-          try offset_at(src, try range.decode(json.field("start", json.raw()))),
+          try offset_at(src, try json.field("start", json.raw()).decode(range)),
           src.len() - 8,
         )
         try assert.equal(
-          try offset_at(src, try range.decode(json.field("end", json.raw()))),
+          try offset_at(src, try json.field("end", json.raw()).decode(range)),
           src.len() - 5,
         )
         .Ok

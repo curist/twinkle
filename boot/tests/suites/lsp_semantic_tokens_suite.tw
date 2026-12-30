@@ -56,7 +56,7 @@ fn state_with_two_docs(uri_a: String, text_a: String, uri_b: String, text_b: Str
 }
 
 fn sem_tokens_request(id: Int, uri: String) protocol.Message {
-  params := json.object([json.kv("textDocument", json.object([json.kv("uri", .Str(uri))]))])
+  params := json.object([("textDocument", json.object([("uri", .Str(uri))]))])
   protocol.Message.Request(.{
     id: .IntId(id),
     method: "textDocument/semanticTokens/full",
@@ -71,8 +71,8 @@ fn sem_token_data(step: server_core.Step) Vector<Int>!String {
   }
 
   out := step.outgoing[0]
-  result := try out.decode(json.field("result", json.raw()))
-  data := try result.decode(json.field("data", json.int().list()))
+  result := try json.field("result", json.raw()).decode(out)
+  data := try json.field("data", json.int().list()).decode(result)
   .Ok(data)
 }
 
@@ -627,19 +627,19 @@ pub fn suite() runner.Suite {
         }
 
         out := step.outgoing[0]
-        result := try out.decode(json.field("result", json.raw()))
-        caps := try result.decode(json.field("capabilities", json.raw()))
-        sem_cap := try caps.decode(json.field("semanticTokensProvider", json.raw()))
+        result := try json.field("result", json.raw()).decode(out)
+        caps := try json.field("capabilities", json.raw()).decode(result)
+        sem_cap := try json.field("semanticTokensProvider", json.raw()).decode(caps)
 
         // Should have a "legend" with tokenTypes and tokenModifiers
-        legend := try sem_cap.decode(json.field("legend", json.raw()))
-        token_types := try legend.decode(json.field("tokenTypes", json.string().list()))
-        token_modifiers := try legend.decode(json.field("tokenModifiers", json.string().list()))
+        legend := try json.field("legend", json.raw()).decode(sem_cap)
+        token_types := try json.field("tokenTypes", json.string().list()).decode(legend)
+        token_modifiers := try json.field("tokenModifiers", json.string().list()).decode(legend)
         try assert.ok(token_types.len() > 0, "expected non-empty tokenTypes")
         try assert.ok(token_modifiers.len() > 0, "expected non-empty tokenModifiers")
 
         // Should have "full" support
-        full := try sem_cap.decode(json.field("full", json.bool()))
+        full := try json.field("full", json.bool()).decode(sem_cap)
         try assert.equal(full, true)
         .Ok
       },

@@ -60,27 +60,27 @@ fn parse_fix_edits(data: json.Json?) Vector<FixEdit> {
     .Some(v) => v,
     .None => return out,
   }
-  fixes := case value.decode(json.field("fixes", json.raw().list())) {
+  fixes := case json.field("fixes", json.raw().list()).decode(value) {
     .Ok(v) => v,
     .Err(_) => return out,
   }
 
   for fix_obj in fixes.slice((fixes.len() - 1).max(0), fixes.len()) {
-    edits := case fix_obj.decode(json.field("edits", json.raw().list())) {
+    edits := case json.field("edits", json.raw().list()).decode(fix_obj) {
       .Ok(v) => v,
       .Err(_) => continue,
     }
 
     for edit in edits {
-      start := case edit.decode(json.field("start", json.int())) {
+      start := case json.field("start", json.int()).decode(edit) {
         .Ok(s) => s,
         .Err(_) => continue,
       }
-      end := case edit.decode(json.field("end", json.int())) {
+      end := case json.field("end", json.int()).decode(edit) {
         .Ok(e) => e,
         .Err(_) => continue,
       }
-      replacement := case edit.decode(json.field("replacement", json.string())) {
+      replacement := case json.field("replacement", json.string()).decode(edit) {
         .Ok(r) => r,
         .Err(_) => continue,
       }
