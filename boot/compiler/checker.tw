@@ -3975,9 +3975,9 @@ fn try_synth_from_tag_call(
   diags: Vector<DiagKind>,
 ) SynthOut? {
   ty := MonoType.Optional(named_ty)
-  value_usediags := try ctx.check_from_tag(resolved.tid, s, diags)
+  use_diags := try ctx.check_from_tag(resolved.tid, s, diags)
   cond {
-    value_usediags.len() > diags.len() => .Some(.{ ty, ctx, diags: value_usediags }),
+    use_diags.len() > diags.len() => .Some(.{ ty, ctx, diags: use_diags }),
     args.len() != 1 => .Some(
       .{
         ty,
@@ -4023,10 +4023,10 @@ fn synth_field(
 
       if field_name == "from_tag" {
         case resolved.ctx.check_from_tag(resolved.tid, s, diags) {
-          .Some(value_usediags) => return .{
+          .Some(use_diags) => return .{
             ty: .Function([.Int], .Optional(named_ty)),
             ctx: resolved.ctx.set_type_map(base.id, named_ty),
-            diags: value_usediags,
+            diags: use_diags,
           },
           .None => {},
         }
@@ -4786,7 +4786,23 @@ fn synth_unused(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
     _ => {},
   }
 
-  .{ ty: .Void, ctx: r.ctx.maybe_unused_value(expr.span, ty), diags: r.diags }
+  if !r.ctx.is_cell_update(expr) {
+    r.ctx = .maybe_unused_value(expr.span, ty)
+  }
+
+  .{ ty: .Void, ctx: r.ctx, diags: r.diags }
+}
+
+// `Cell.update` gives back what the program has just computed itself, so an `Option` or `Result`
+// from it tells nothing that could be missed.
+fn is_cell_update(ctx: InferCtx, expr: Expr) Bool {
+  case expr.kind {
+    .Call(callee, _) => case ctx.method_calls[callee.id] {
+      .Some(method) => method.func_name == "cell$update",
+      .None => false,
+    },
+    _ => false,
+  }
 }
 
 // The error for a short form that nothing uses, so that nothing tells its type.
