@@ -75,11 +75,11 @@ _Noreturn void tw_report_with_trace(void) { tw_report_plainly(); }
 uint64_t tw_trace[TW_TRACE_SIZE];
 
 // Behind the `count` entries that are there, adds what the frames from `frame` on return to. What is no frame on this
-// stack ends the list, as the 0 does that a stack starts with.
+// stack ends the list, as the 0 does that a stack starts with. Without any frame there are none.
 static size_t add_returns(uint64_t *trace, size_t count, const uint64_t *frame, const char *stack_start,
                           const char *stack_end) {
   const char *least = stack_start;
-  while (count < TW_TRACE_SIZE && (const char *)frame >= least && (const char *)(frame + 2) <= stack_end
+  while (count < TW_TRACE_SIZE && frame && (const char *)frame >= least && (const char *)(frame + 2) <= stack_end
          && !((uintptr_t)frame & 7)) {
     if (frame[1]) trace[count++] = frame[1];
     least = (const char *)(frame + 2);

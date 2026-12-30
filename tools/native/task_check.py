@@ -138,13 +138,16 @@ def main():
             many = build('many_tasks.tw', f'many_{which}', options)
             for case, count, stacks in MANY:
                 got = subprocess.run(natively([many, case, str(count)]), capture_output=True, text=True,
-                                     env={**os.environ, 'TW_TASK_STATS': '1', 'TW_HEAP_MB': str(SMALL_HEAP_MB)})
+                                     env={**os.environ, 'TW_TASK_STATS': '1', 'TW_HEAP_MB': str(SMALL_HEAP_MB),
+                                          'NO_COLOR': '1'})
                 found = re.search(r'system: (\d+), kept: (\d+); tasks: (\d+), failures: (\d+)', got.stderr)
                 held = [int(x) for x in found.groups()] if found else got.stderr
                 total = sum(range(count)) if case != 'in groups' else count // 10 * 45
                 lost = case == 'failures that nobody wants'
+                # The error is shown on one of the stacks that were kept.
+                kept = 1 if case == 'deep' else min(stacks, 16) - lost
                 expect(f'{which} {count} tasks or channels, {case}', (got.stdout, held[:-1], got.returncode, 'error: 0 xxx' in got.stderr),
-                       (f'{total}\n', [stacks, 1 if case == 'deep' else min(stacks, 16), 0], int(lost), lost))
+                       (f'{total}\n', [stacks, kept, 0], int(lost), lost))
                 # How many are left depends on the last collection, and on what the stack still has.
                 if found and 'failures' in case:
                     expect(f'{which} few errors are left, {case}', held[-1] < count // 2, True)
