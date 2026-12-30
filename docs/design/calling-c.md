@@ -1,17 +1,17 @@
-# Calling C: proposal
+# Calling C
 
-**Status: a proposal, nothing is built.** Decisions for the author are at the end. The reasons behind the wider design are in
+**Status: nothing is built.** `from` is settled. The other decisions at the end stand as proposed unless the author changes them. The reasons behind the wider design are in
 [A native backend through C](native-backend.md#calling-c).
 
 ## What it looks like
 
 ```text
 extern "c" sqlite3 from "sqlite3.h" {
-  type sqlite3 as Db
-  fn sqlite3_open(path: String, out db: Db?) Int as open
-  fn sqlite3_close(db: Db) Int as close
-  fn sqlite3_errmsg(db: Db) String as message
-  fn sqlite3_busy_timeout(db: Db, ms: CInt) Int as busy_timeout
+  type Db from "sqlite3"
+  fn open(path: String, out db: Db?) Int from "sqlite3_open"
+  fn close(db: Db) Int from "sqlite3_close"
+  fn message(db: Db) String from "sqlite3_errmsg"
+  fn busy_timeout(db: Db, ms: CInt) Int from "sqlite3_busy_timeout"
 }
 
 (code, db) := sqlite3.open("notes.db")
@@ -27,13 +27,16 @@ files = ["native/helper.c"]
 
 ## Rules
 
-- **`as` gives the Twinkle name,** as in `use`. It is needed where the C name starts with an uppercase letter (`SDL_Init`), and saves writing `sqlite3.sqlite3_open`.
-- **`type sqlite3 as Db`** is a pointer to that C type, which Twinkle only hands around. `Db?` may be null. A null where `Db` is declared is an error at the call.
+- **`from` gives the C name,** after an ordinary signature. Without it both names are the same. The C name is a string, so `SDL_Init` or `struct point` need no exception from
+  the rule for uppercase and lowercase names. `from` and `out` stay free as names: they are only special before a string and before the name of a parameter.
+- **`type Db from "sqlite3"`** is a pointer to that C type, which Twinkle only hands around. Like every extern type it is opaque, so the word `opaque` is not used here. `Db?` may be null. A null where `Db` is declared is an error at the call.
 - **`out`** marks a pointer that C writes a result to. It is no argument in Twinkle, but one more part of the result, behind that of the function.
 - **Numbers are `Int` and `Float`.** For results nothing else is needed: the generated code knows the C type and widens it. For parameters the size has to
   be named when it is not 64 bits: `CInt`, `CUInt`, `CSize`, `CFloat` and a few more. They only exist in these declarations, and callers pass an `Int`. A value that does not fit stops the program with an error.
 - **`String` into C** is copied with a zero at the end, and lives until the call returns. A zero inside is an error.
 - **`String` from C** is copied. If C expects somebody to free it, it is declared as a pointer type, copied with a function of the library, and freed with `defer`.
+- **Methods work:** `db.close()`, as for extern functions today. A library around C best has a type of its own, `pub opaque type Database = .{ db: Db }`, so that its users never
+  hold the pointer.
 - **C never gets the address of an object.** Larger data goes through `Buffer`.
 - **Everything else** (macros with odd arguments, structs by value, callbacks) goes through a small C file of the project, until a later step.
 
@@ -56,16 +59,21 @@ Whether it can be that cheap has to be measured. If not, the choice between a ma
 
 ## Order
 
-1. Numbers, pointers, strings, `as`, linking, errors from clang at the right place.
+1. Numbers, pointers, strings, `from`, linking, errors from clang at the right place.
 2. `out`, `Buffer`, C files of the project.
 3. Long calls, together with several threads.
 4. Callbacks, structs, and bindings made from headers, when a program needs them.
+
+## Other languages
+
+From memory. OCaml, MoonBit and ReScript write `= "c_name"` after the signature, which reads like a body here. Haskell puts the C name first, Rust and Nim use an attribute, and Go
+and Zig do not rename. Nim is closest to us: it compiles to C as well, and names the header.
 
 ## Decisions
 
 | # | Question | Proposal | Otherwise |
 | --- | --- | --- | --- |
-| 1 | How is it declared? | A block `extern "c" name from "header.h"`, like the blocks for JavaScript | A keyword of its own |
+| 1 | How is it declared? | **Settled:** a block `extern "c" name from "header.h"`, and `from "c_name"` for each function or type | `as`, where a line starts with the C name, or `=` |
 | 2 | Are C's number types visible? | Only for parameters, only in declarations | Also as types of values: more to learn and to convert |
 | 3 | Results through pointers | `out`, and a tuple comes back | `Buffer` by hand: nothing new, but tedious, and wrong offsets stay unnoticed |
 | 4 | Long calls | No keyword, the runtime takes care | A mark on the declaration, which people forget |
