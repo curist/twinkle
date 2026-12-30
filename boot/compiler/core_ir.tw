@@ -5,6 +5,7 @@
 
 use lib.source.span.{Span}
 
+use .c_functions.{CFunction}
 use .contracts.{BuiltinContract}
 use .mono_type.{MonoType, TypeId}
 use .resolver.{ResolvedEnv, ResolvedTypeParam}
@@ -115,6 +116,8 @@ pub type ExternImport = .{
   wasm_name: String,
   param_tys: Vector<MonoType>,
   return_ty: MonoType?,
+  // What C needs to know, for a function of C.
+  c: CFunction?,
 }
 
 // The lib-ABI type descriptor: what a `pub` member's params/return marshal as

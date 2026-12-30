@@ -12,7 +12,21 @@ pub type Item = {
   ErrorItem(Span),
 }
 
-pub type ExternTypeDecl = .{ is_pub: Bool, module: String, name: String, span: Span }
+// `c` is set in a block `extern "c"`.
+pub type ExternTypeDecl = .{
+  is_pub: Bool,
+  module: String,
+  name: String,
+  name_span: Span,
+  c: CDecl?,
+  span: Span,
+}
+
+/// What a declaration in `extern "c" name from "header.h"` says about C. `from` is the name in C, if
+/// it is written, and `outs` has the places of the parameters with `out`.
+pub type CDecl = .{ header: CName, from: CName?, outs: Vector<Int> }
+
+pub type CName = .{ text: String, span: Span }
 
 pub type UseDecl = .{
   is_stdlib: Bool,
@@ -66,6 +80,7 @@ pub type ExternFunctionDecl = .{
   name_span: Span,
   params: Vector<Param>,
   return_type: TypeExpr?,
+  c: CDecl?,
   span: Span,
 }
 

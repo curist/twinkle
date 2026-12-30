@@ -11,11 +11,12 @@ use compiler.codegen.c.values.{
   Types, convention, field_name, parameter_types, result_type, type_of_letter,
 }
 use compiler.codegen.c.versions.{header_of, is_in_c}
+use compiler.codegen.emit.c_functions.{c_module}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{ImportDef, TypeDef}
 
 // Types that `twinkle_host.h` and `twinkle_text.h` need before them.
-types_of_headers := [
+pub types_of_headers := [
   "rt_types__String",
   "rt_types__Array",
   "rt_types__ArrayByte",
@@ -28,7 +29,9 @@ pub fn declare(ctx: Context, uses: Uses, declared: Dict<String, Bool>) Vector<St
   functions: Vector<String> = []
   for name in uses.functions.keys().sort() {
     case ctx.imports[name] {
-      .Some(imp) => if has_c_version(imp) {
+      .Some(imp) => if imp.module == c_module {
+        functions = .append("TW_LOCAL ${head(ctx, name)};")
+      } else if has_c_version(imp) {
         headers["twinkle_host.h"] = true
       } else {
         functions = .append(stub(ctx.types, imp))

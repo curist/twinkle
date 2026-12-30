@@ -100,6 +100,8 @@ if [ -d "$source" ]; then
     exit 1
   fi
   (cd "$source" && tr '\n' '\0' < files.txt | files="$files" xargs -0 sh -c 'cp -- "$@" "$files"' sh)
+  . "$here/c_libraries.sh"
+  outside "$source" "$files" "${clang[@]}"
 else
   # C by hand can include what nobody here knows of. So the text that counts is what clang makes of it.
   # Not as `.i`, since zig takes no processor for such a file.
@@ -175,7 +177,7 @@ while read -r name key; do
   ln "$objects/$key" "$objects/named/$name.o"
   objects_in_order+=("$objects/named/$name.o")
 done < "$temporary/keys"
-link=("${clang[@]}" "${objects_in_order[@]}" -o "$out" -lm)
+link=("${clang[@]}" "${objects_in_order[@]}" -o "$out" ${libraries[@]+"${libraries[@]}"} -lm)
 if [ "$(uname -s)" != Darwin ] || [ -n "$target" ]; then
   "${link[@]}"
 elif [[ " ${flags[*]+"${flags[*]}"}" == *" -g"* ]]; then

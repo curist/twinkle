@@ -21,11 +21,13 @@ use compiler.backend.prepare.{PreparedModule, prepare_backend}
 use compiler.backend.runtime_ownership
 use compiler.backend.verify.{VerifyLevel, verify_prepared_module_with_level}
 use compiler.builtins.{BuiltinRegistry}
+use compiler.c_functions.{CFunction}
 use compiler.codegen.builder_region
 use compiler.codegen.collector_check.{check_collector}
+use compiler.codegen.emit.c_functions.{import_symbol}
 use compiler.codegen.emit.{emit_module, function_symbol}
 use compiler.codegen.intrinsics as cg_intrinsics
-use compiler.codegen.linker.{LinkedModule, link_reachable}
+use compiler.codegen.linker.{LinkedModule, link_reachable, linked_symbol}
 use compiler.codegen.mutvec_region
 use compiler.codegen.runtime.arr as rt_arr
 use compiler.codegen.runtime.buf as rt_buf
@@ -325,6 +327,7 @@ fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
   // derived from the source extern_imports (MonoTypes), for the live imports.
   result.extern_meta = collect_extern_meta(anf, result.imports)
   result.export_meta = collect_export_meta(anf)
+  result.c_functions = collect_c_functions(anf, result.imports)
 
   // Conditional linear-memory emission: rt.buf's memory + globals survive the
   // linker (which only leaves out funcs), so drop them when no buffer op is live.
@@ -409,6 +412,26 @@ fn mono_type_kind(ty: MonoType) String {
     .Result(.Vector(.Byte), .String) => "readfile",
     _ => "ref",
   }
+}
+
+fn collect_c_functions(anf: AnfModule, imports: Vector<ImportDef>) Dict<String, CFunction> {
+  by_symbol: Dict<String, CFunction> = Dict.new()
+
+  for _, ext in anf.extern_imports {
+    case ext.c {
+      .Some(c) => by_symbol[linked_symbol("user", import_symbol(function_symbol(ext.name)))] = c,
+      .None => {},
+    }
+  }
+
+  found: Dict<String, CFunction> = Dict.new()
+  for imp in imports {
+    case by_symbol[imp.as_sym] {
+      .Some(c) => found[imp.as_sym] = c,
+      .None => {},
+    }
+  }
+  found
 }
 
 /// Build the FFI metadata of the externs that are among `imports`, from the source MonoTypes.

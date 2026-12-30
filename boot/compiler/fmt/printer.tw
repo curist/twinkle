@@ -1,5 +1,5 @@
 use compiler.ast.{
-  BinOp, Block, BreakStmt, CaseArm, CollectExpr, CondArm, DeferStmt, Expr, ExternFunctionDecl,
+  BinOp, Block, BreakStmt, CDecl, CaseArm, CollectExpr, CondArm, DeferStmt, Expr, ExternFunctionDecl,
   ExternTypeDecl, ForStmt, FunctionDecl, ImportItem, Item, LetPatternStmt, LetStmt, Module, Param,
   Pattern, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeExpr, TypeParam,
   TypePath, UnOp, UseDecl, VariantDecl, item_span, stmt_span,
@@ -619,14 +619,14 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
         last_end
       }
 
-      item_doc := if group_items.len() == 1 {
+      item_doc := if group_items.len() == 1 and extern_header(item).is_none() {
         // Single extern: emit standalone
         doc.concat([
           format_item(item, tm),
           emit_trailing_trivia(tm.get_trailing_trivia(item_span(item).end)),
         ])
       } else {
-        // Multiple externs with same module: emit as block
+        // Multiple externs with same module, or those of C, which have no other form: emit as block
         format_extern_block(mod_name, is_pub, group_items, tm)
       }
       result = doc.concat([result, item_doc.accepting(start, tm.end_before(start), slot_end)])
@@ -722,14 +722,28 @@ fn format_empty_extern(sp: Span, tm: TriviaMap) Doc {
     idx = .inc()
   }
 
-  if tm.tokens[idx].kind != .Extern or idx + 3 >= tm.tokens.len() {
+  // `extern name {`, or `extern "c" name from "header.h" {`
+  open := idx + 2
+  if tm.tokens[idx + 1].kind == .StringLit {
+    open = idx + 5
+  }
+
+  if tm.tokens[idx].kind != .Extern or open + 1 >= tm.tokens.len() {
     return doc.unprintable(sp)
   }
 
-  closer := tm.tokens[idx + 3]
+  closer := tm.tokens[open + 1]
 
-  if tm.tokens[idx + 2].kind != .LBrace or closer.kind != .RBrace {
+  if tm.tokens[open].kind != .LBrace or closer.kind != .RBrace {
     return doc.unprintable(sp)
+  }
+
+  words := collect token in tm.tokens.slice(idx, open) {
+    if token.kind == .StringLit {
+      "\"${token.text}\""
+    } else {
+      token.text
+    }
   }
 
   visibility := if is_pub {
@@ -737,9 +751,9 @@ fn format_empty_extern(sp: Span, tm: TriviaMap) Doc {
   } else {
     ""
   }
-  comments := tm.closing_comments(closer, tm.tokens[idx + 2].span.end)
+  comments := tm.closing_comments(closer, tm.tokens[open].span.end)
   doc.concat([
-    doc.text("${visibility}extern ${tm.tokens[idx + 1].text} {"),
+    doc.text("${visibility}${words.join(" ")} {"),
     comments.indent(),
     if has_comment_in_trivia(closer.leading_trivia) {
       doc.hard_line()
@@ -978,6 +992,15 @@ fn extern_module_name(item: Item) String {
   }
 }
 
+// The header of an extern item for C.
+fn extern_header(item: Item) String? {
+  case item {
+    .ExternFunction(decl) => decl.c.map(fn(c) { c.header.text }),
+    .ExternType(decl) => decl.c.map(fn(c) { c.header.text }),
+    _ => .None,
+  }
+}
+
 fn extern_is_pub(item: Item) Bool {
   case item {
     .ExternFunction(decl) => decl.is_pub,
@@ -992,7 +1015,8 @@ fn extern_group_end(items: Vector<Item>, first: Int) Int {
 
   for end < items.len()
     and extern_module_name(items[end]) == extern_module_name(items[first])
-    and extern_is_pub(items[end]) == extern_is_pub(items[first]) {
+    and extern_is_pub(items[end]) == extern_is_pub(items[first])
+    and extern_header(items[end]) == extern_header(items[first]) {
     end = .inc()
   }
 
@@ -1041,6 +1065,7 @@ fn split_extern_comments(tm: TriviaMap, items: Vector<Item>, i: Int, trivia: Vec
 fn extern_item_start(item: Item, tm: TriviaMap) Int {
   name_idx := case item {
     .ExternFunction(decl) => tm.token_index(decl.name_span.start),
+    .ExternType(decl) => tm.token_index(decl.name_span.start),
     _ => tm.token_index(item_span(item).end) - 1,
   }
 
@@ -1058,7 +1083,12 @@ fn format_extern_block(module: String, is_pub: Bool, items: Vector<Item>, tm: Tr
     parts = .append(doc.text("pub "))
   }
 
-  parts = .append(doc.text("extern ${module} {"))
+  parts = .append(
+    doc.text(case extern_header(items[0]) {
+      .Some(header) => "extern \"c\" ${module} from \"${header}\" {",
+      .None => "extern ${module} {",
+    }),
+  )
   inner_parts: Vector<Doc> = []
   prev_end := tm.end_before(extern_item_start(items[0], tm))
 
@@ -1101,8 +1131,13 @@ fn format_extern_block(module: String, is_pub: Bool, items: Vector<Item>, tm: Tr
 fn format_extern_fn_body(decl: ExternFunctionDecl) Doc {
   parts: Vector<Doc> = []
   parts = .append(doc.text("fn ${decl.name}"))
-  param_docs := collect p in decl.params {
-    format_param(p)
+  outs := decl.c.map(fn(c) { c.outs }).unwrap_or([])
+  param_docs := collect p, i in decl.params {
+    if outs.contains(i) {
+      doc.concat([doc.text("out "), format_param(p)])
+    } else {
+      format_param(p)
+    }
   }
   parts = .append(doc.tight_bracketed("(", ")", param_docs))
 
@@ -1114,11 +1149,19 @@ fn format_extern_fn_body(decl: ExternFunctionDecl) Doc {
     .None => {},
   }
 
-  doc.concat(parts)
+  doc.concat(parts.append(format_from(decl.c)))
 }
 
 fn format_extern_type_body(decl: ExternTypeDecl) Doc {
-  doc.text("type ${decl.name}")
+  doc.concat([doc.text("type ${decl.name}"), format_from(decl.c)])
+}
+
+// The name in C, after a declaration.
+fn format_from(c: CDecl?) Doc {
+  case c.and_then(fn(c) { c.from }) {
+    .Some(name) => doc.text(" from \"${name.text}\""),
+    .None => doc.nil(),
+  }
 }
 
 fn format_extern_fn(decl: ExternFunctionDecl) Doc {

@@ -30,6 +30,7 @@ pub fn no_collector() LinkedModule {
     start: .None,
     extern_meta: [],
     export_meta: [],
+    c_functions: Dict.new(),
     debug_files: [],
   }
 }

@@ -1,0 +1,303 @@
+//! What a program declares about functions of C.
+//!
+//! A declaration means two things. Twinkle code sees an ordinary signature: `CInt` is an `Int`
+//! there, and a parameter with `out` is one more result. The C backend needs the header, the names in C
+//! and the C type of each value, which is a `CFunction`. The two are made here, from the same line.
+
+use compiler.ast.{CDecl, CName, ExternFunctionDecl, TypeExpr}
+use compiler.mono_type.{MonoType, TypeId}
+use lib.source.diagnostics as diag
+use lib.source.diagnostics.{DiagKind}
+use lib.source.span.{Span}
+
+/// A type of a program that stands for a pointer to `name` in C.
+pub type CPointer = .{ name: String, header: CName, span: Span }
+
+/// How a value gets to C or comes from there.
+pub type CValue = {
+  // With the C type of a parameter. For a result it does not matter: its size comes from the header.
+  Integer(String),
+  Decimal(String),
+  Truth,
+  // Whether it may be null, also for a pointer.
+  Text(Bool),
+  Pointer(CPointer, Bool),
+  // The address of a `Buffer`.
+  Memory,
+}
+
+/// `written` is the type as the program sees it, for messages.
+pub type CParam = .{ name: String, is_out: Bool, value: CValue, written: String }
+
+pub type CFunction = .{
+  // As Twinkle calls it, `sqlite3.open`.
+  name: String,
+  header: CName,
+  c_name: String,
+  // In the order of C.
+  params: Vector<CParam>,
+  result: CParam?,
+  // The name in the declaration.
+  span: Span,
+}
+
+/// The results: that of the function, and then those that C writes through a pointer.
+pub fn results(f: CFunction) Vector<CParam> {
+  first := case f.result {
+    .Some(result) => [result],
+    .None => [],
+  }
+  first.concat(f.params.filter(fn(p) { p.is_out }))
+}
+
+/// What makes two declarations differ, without their positions.
+pub fn key(f: CFunction) String {
+  params := collect p in f.params {
+    "${p.name} ${p.is_out} ${value_key(p.value)}"
+  }
+  result := f.result.map(fn(r) { value_key(r.value) }).unwrap_or("")
+  "${f.name} ${f.header.text} ${f.c_name} (${params.join(", ")}) ${result}"
+}
+
+fn value_key(value: CValue) String {
+  case value {
+    .Integer(c_type) => c_type,
+    .Decimal(c_type) => c_type,
+    .Truth => "bool",
+    .Text(nullable) => "text ${nullable}",
+    .Pointer(p, nullable) => "${p.name}* from ${p.header.text} ${nullable}",
+    .Memory => "memory",
+  }
+}
+
+/// Names that stand for a size of numbers in the parameters of a C function, with the type in C.
+fn number_of(name: String) CValue? {
+  case name {
+    "CInt8" => .Some(.Integer("int8_t")),
+    "CUInt8" => .Some(.Integer("uint8_t")),
+    "CShort" => .Some(.Integer("short")),
+    "CUShort" => .Some(.Integer("unsigned short")),
+    "CInt" => .Some(.Integer("int")),
+    "CUInt" => .Some(.Integer("unsigned")),
+    "CLong" => .Some(.Integer("long")),
+    "CULong" => .Some(.Integer("unsigned long")),
+    "CLongLong" => .Some(.Integer("long long")),
+    "CULongLong" => .Some(.Integer("unsigned long long")),
+    "CUInt64" => .Some(.Integer("uint64_t")),
+    "CSize" => .Some(.Integer("size_t")),
+    "CFloat" => .Some(.Decimal("float")),
+    _ => .None,
+  }
+}
+
+fn written_number(ty: TypeExpr) (String, CValue)? {
+  path := case ty.kind {
+    .Path(path) => path,
+    _ => return .None,
+  }
+  if path.segments.len() != 1 {
+    return .None
+  }
+  value := try number_of(path.segments[0])
+  .Some((path.segments[0], value))
+}
+
+/// What the resolver knows about types.
+pub type TypeFacts = .{
+  resolve: fn(TypeExpr) (MonoType?, Vector<DiagKind>),
+  pointer: fn(TypeId) CPointer?,
+  is_buffer: fn(TypeId) Bool,
+  tuple: fn(Vector<MonoType>) MonoType,
+  show: fn(MonoType) String,
+}
+
+/// `params` and `ret` are for Twinkle, without the parameters with `out`.
+pub type Declared = .{
+  param_names: Vector<String>,
+  params: Vector<MonoType>,
+  ret: MonoType?,
+  c: CFunction,
+  diagnostics: Vector<DiagKind>,
+}
+
+// The most parts that a tuple has.
+most_RESULTS := 4
+
+type Place = { In, Out, Returned }
+
+type Described = .{ ty: MonoType, value: CValue, written: String, diagnostics: Vector<DiagKind> }
+
+pub fn declared(decl: ExternFunctionDecl, c: CDecl, types: TypeFacts) Declared {
+  diagnostics: Vector<DiagKind> = []
+  param_names: Vector<String> = []
+  params: Vector<MonoType> = []
+  results: Vector<MonoType> = []
+  c_params: Vector<CParam> = []
+
+  c_result: CParam? = case decl.return_type {
+    .None => .None,
+    .Some(written) => {
+      found := types.describe(written, .Returned)
+      diagnostics = .concat(found.diagnostics)
+
+      // `proc.exit` and others that do not come back.
+      if found.ty == .Void or found.ty == .Never {
+        results = .append(found.ty)
+        .None
+      } else {
+        results = .append(found.ty)
+        .Some(.{ name: "the result", is_out: false, value: found.value, written: found.written })
+      }
+    },
+  }
+
+  for p, i in decl.params {
+    is_out := c.outs.contains(i)
+    written := case p.ty {
+      .Some(written) => written,
+      .None => {
+        diagnostics = .append(.Error(.MissingTypeAnnotation(.{ span: p.span })))
+        param_names = .append(p.name)
+        params = .append(.ErrorType)
+        continue
+      },
+    }
+    place := if is_out {
+      Place.Out
+    } else {
+      .In
+    }
+    found := types.describe(written, place)
+    diagnostics = .concat(found.diagnostics)
+    c_params = .append(.{ name: p.name, is_out, value: found.value, written: found.written })
+    if is_out {
+      results = .append(found.ty)
+    } else {
+      param_names = .append(p.name)
+      params = .append(found.ty)
+    }
+  }
+
+  // With `out`, a function without a result gives only what C writes.
+  if results.len() > 1 and results[0] == .Void {
+    results = .slice(1, results.len())
+  }
+  if results.len() > most_RESULTS {
+    diagnostics = .append(
+      diag.error_with_help(
+        decl.name_span,
+        "`${decl.name}` has ${results.len()} results, and a tuple has at most ${most_RESULTS} parts",
+        ["put some of them into a `Buffer`, or write a small C file that takes fewer"],
+      ),
+    )
+    results = .slice(0, most_RESULTS)
+  }
+
+  .{
+    param_names,
+    params,
+    ret: case results.len() {
+      0 => .None,
+      1 => .Some(results[0]),
+      _ => .Some(types.tuple(results)),
+    },
+    c: .{
+      name: "${decl.module}.${decl.name}",
+      header: c.header,
+      c_name: c.from.map(fn(from) { from.text }).unwrap_or(decl.name),
+      params: c_params,
+      result: c_result,
+      span: decl.name_span,
+    },
+    diagnostics,
+  }
+}
+
+fn refused(problem: DiagKind) Described {
+  .{ ty: .ErrorType, value: .Integer("int"), written: "", diagnostics: [problem] }
+}
+
+fn describe(types: TypeFacts, written: TypeExpr, place: Place) Described {
+  case written_number(written) {
+    .Some((name, value)) => {
+      ty := case value {
+        .Decimal(_) => MonoType.Float,
+        _ => .Int,
+      }
+      if place == .Returned {
+        return refused(
+          diag.error_with_help(
+            written.span,
+            "`${name}` is only for parameters",
+            ["write `${types.show(ty)}`: the size of a result comes from the header"],
+          ),
+        )
+      }
+      return .{ ty, value, written: name, diagnostics: [] }
+    },
+    .None => {},
+  }
+
+  (resolved, diagnostics) := types.resolve(written)
+  ty := case resolved {
+    .Some(ty) => ty,
+    .None => return .{ ty: .ErrorType, value: .Integer("int"), written: "", diagnostics },
+  }
+  shown := types.show(ty)
+
+  if (ty == .Void or ty == .Never) and place == .Returned {
+    return .{ ty, value: .Truth, written: shown, diagnostics }
+  }
+
+  value := case ty {
+    .Int => CValue.Integer("int64_t"),
+    .Float => .Decimal("double"),
+    .Bool => .Truth,
+    .String => .Text(false),
+    .Optional(.String) => .Text(true),
+    .ExternRef(tid) => case types.pointer(tid) {
+      .Some(pointer) => .Pointer(pointer, false),
+      .None => return refused(not_of_c(written.span, shown)),
+    },
+    .Optional(.ExternRef(tid)) => case types.pointer(tid) {
+      .Some(pointer) => .Pointer(pointer, true),
+      .None => return refused(not_of_c(written.span, shown)),
+    },
+    .Named(tid, _) => if types.is_buffer(tid) {
+      if place != .In {
+        return refused(
+          diag.error_with_help(
+            written.span,
+            "C cannot give a `Buffer`",
+            ["make one with `buffer.new(..)`, and give it to C as a parameter without `out`"],
+          ),
+        )
+      }
+      .Memory
+    } else {
+      return refused(not_for_c(written.span, shown))
+    },
+    _ => return refused(not_for_c(written.span, shown)),
+  }
+
+  .{ ty, value, written: shown, diagnostics }
+}
+
+fn not_of_c(span: Span, shown: String) DiagKind {
+  diag.error_with_help(
+    span,
+    "`${shown}` is a type of JavaScript, and C has no value of it",
+    ["declare a pointer of C as `type Name from \"c_name\"` in a block `extern \"c\"`"],
+  )
+}
+
+fn not_for_c(span: Span, shown: String) DiagKind {
+  diag.error_with_help(
+    span,
+    "a `${shown}` has no form in C",
+    [
+      "a function of C has `Int`, `Float`, `Bool`, `String`, `Buffer` and pointer types, and `?` for a `String` or a pointer that can be null",
+      "for anything else, write a small C file and list it under `files` in the section `[c]` of twinkle.toml",
+    ],
+  )
+}

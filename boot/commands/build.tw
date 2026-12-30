@@ -11,6 +11,7 @@ use @std.path
 use @std.proc
 
 use commands.c_files.{write_c_files}
+use commands.c_libraries.{can_be_wasm, outside_of}
 use commands.common.{
   format_analysis_diags_with_env, format_compile_error, fs_error_message, print_new_warnings,
   unique_analysis_diags,
@@ -281,7 +282,8 @@ fn build_to(
 
   ok := case out {
     .CFiles(folder) => write_c(artifacts, folder),
-    .File(out) => ensure_parent(out)
+    .File(out) => can_be_wasm(artifacts)
+      and ensure_parent(out)
       and if path.extension(out) == ".wasm" {
         write_wasm(artifacts, out)
       } else {
@@ -323,6 +325,10 @@ fn build_lib_bundles(
   }
   artifacts.strip_debug = strip_debug
   seen_diags = print_new_warnings(artifacts.warnings, seen_diags)
+
+  if !can_be_wasm(artifacts) {
+    return .{ ok: false, seen_diags }
+  }
 
   bundle_root := context.bundle_dir(root, name)
   raw_path := path.join(bundle_root, "${name}.lib.wasm")
@@ -527,8 +533,12 @@ fn write_wat(artifacts: PipelineArtifacts, out: String) Bool {
 // version in C. TWINKLE_C_MISSING_HOSTS_TRAP builds others too, and calls of host functions
 // that do not exist in C end the program.
 fn write_c(artifacts: PipelineArtifacts, folder: String) Bool {
+  outside := case outside_of(artifacts) {
+    .Ok(outside) => outside,
+    .Err(_) => return false,
+  }
   case pipeline.emit_c(artifacts, proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some()) {
-    .Ok(files) => case write_c_files(files, folder) {
+    .Ok(files) => case write_c_files(files, outside, folder) {
       .Ok(_) => {
         println("C output: ${folder}")
         true

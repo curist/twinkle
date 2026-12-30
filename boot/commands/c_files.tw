@@ -9,9 +9,15 @@ use compiler.codegen.c.module.{CFile}
 // The names of the files that belong to the program, one in each line.
 list_NAME := "files.txt"
 
+// What is not here but belongs to the program: libraries, and C files of the project.
+outside_NAME := "outside.txt"
+
 /// The folder can have files of an earlier build, which stay. The list is empty until all files are
-/// there, so nobody takes a mixture of two builds for a program.
-pub fn write_c_files(files: Vector<CFile>, folder: String) Result<Void, String> {
+/// there, so nobody takes a mixture of two builds for a program. `outside` is from `c_libraries`.
+pub fn write_c_files(files: Vector<CFile>, outside: Vector<String>, folder: String) Result<
+  Void,
+  String,
+> {
   try fs
     .mkdirp(folder)
     .map_err(fn(err) {
@@ -25,7 +31,15 @@ pub fn write_c_files(files: Vector<CFile>, folder: String) Result<Void, String> 
     .join("")
   no_files := CFile.{ name: list_NAME, text: "" }
   all_files := CFile.{ name: list_NAME, text: names }
-  for f in [no_files].concat(files).append(all_files) {
+  others := CFile.{
+    name: outside_NAME,
+    text: outside
+      .map(fn(line) {
+        "${line}\n"
+      })
+      .join(""),
+  }
+  for f in [no_files].concat(files).append(others).append(all_files) {
     out := path.join(folder, f.name)
     try fs
       .write_text(out, f.text)

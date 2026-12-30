@@ -5,6 +5,7 @@
 
 use @std.proc
 
+use commands.c_libraries.{can_be_wasm}
 use commands.common.{format_compile_error, print_warnings}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
@@ -54,6 +55,9 @@ fn run_file(file: String, argv: Vector<String>) {
     },
   }
   print_warnings(artifacts.warnings)
+  if !can_be_wasm(artifacts) {
+    proc.exit(1)
+  }
   wasm_bytes := pipeline.emit_wasm(artifacts)
   exit_code := proc.run_wasm(wasm_bytes, argv, artifacts.project_root)
 

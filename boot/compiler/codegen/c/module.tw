@@ -15,10 +15,12 @@
 //! - `uses`, `declarations`: what a file mentions, and the lines for it
 //! - `collector`: its functions, and what it has to know about the program
 //! - `host`: the host functions that exist in C
+//! - `c_calls`: the functions around those of C libraries
 //! - `versions`: the functions of the runtime that exist in C as well
 //! - `names`, `literals`: identifiers and constants
 
 use compiler.codegen.c.body.{empty_body, start_label}
+use compiler.codegen.c.c_calls.{call_files, call_name}
 use compiler.codegen.c.collector.{
   collector_functions, collector_names, exported, root_lines, type_table_lines,
 }
@@ -72,9 +74,13 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, missing_hosts_trap:
     [
       c_file("program", program_lines(ctx, linked, of_program)),
       c_file("collector", collector_lines(collector)),
-    ].concat(collect f in files {
-      c_file(file_name(ctx, f.names[0]), function_file_lines(ctx, written, f, shared))
-    }),
+    ]
+      .concat(collect f in files {
+        c_file(file_name(ctx, f.names[0]), function_file_lines(ctx, written, f, shared))
+      })
+      .concat(collect (name, lines) in call_files(ctx, linked) {
+        c_file(name, lines)
+      }),
   )
 }
 
@@ -95,7 +101,7 @@ fn file_name(ctx: Context, first: String) String {
 fn unsupported(linked: LinkedModule, missing_hosts_trap: Bool) Vector<String> {
   problems: Vector<String> = []
   for imp in linked.imports {
-    if !missing_hosts_trap and !has_c_version(imp) {
+    if !missing_hosts_trap and !has_c_version(imp) and !linked.c_functions.has(imp.as_sym) {
       problems = .append("no host function `${imp.module}.${imp.name}`")
     }
   }
@@ -138,7 +144,10 @@ fn module_context(ts: Types, linked: LinkedModule) Context {
     labels: Dict.new(),
   }
   for imp in linked.imports {
-    ctx.names[imp.as_sym] = host_name(imp)
+    ctx.names[imp.as_sym] = case linked.c_functions[imp.as_sym] {
+      .Some(c) => call_name(c),
+      .None => host_name(imp),
+    }
     ctx.imports[imp.as_sym] = imp
     ctx.func_params[imp.as_sym] = imp.params
     ctx.func_results[imp.as_sym] = imp.results

@@ -167,6 +167,7 @@ fn check_body(body: Vector<Instr>) Result<Void, String> {
     start: .None,
     extern_meta: [],
     export_meta: [],
+    c_functions: Dict.new(),
     debug_files: [],
   })
 }

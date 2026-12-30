@@ -154,6 +154,14 @@ fn emit_direct_call(
     .Some(ext) => {
       // Extern import: marshal Vector<Byte>/Vector<String> args through a flat array
       for a, i in args {
+        if ext.c.is_some() {
+          // The adapter takes what an ordinary function does.
+          mono := ext.param_tys[i]
+          vt := val_type_of_mono(mono, ctx.env)
+          out = fns.emit_atom_for_expected(a, .{ vt: .Some(vt), mono, form: .Whole }, ctx, out)
+          continue
+        }
+
         out = fns.emit_atom(a, ctx, out)
 
         // The import takes its vectors boxed, whatever form the argument is in.
