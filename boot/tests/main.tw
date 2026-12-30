@@ -164,6 +164,8 @@ use .suites.opt_defer_elim_suite
 use .suites.opt_pipeline_suite
 use .suites.param_thaw_runtime_suite
 use .suites.parser_suite
+use .suites.parts_output_suite
+use .suites.parts_suite
 use .suites.pathclass_suite
 use .suites.project_config_suite
 use .suites.project_context_suite
@@ -311,6 +313,8 @@ suites := [
   diag_suite.suite(),
   render_suite.suite(),
   parser_suite.suite(),
+  parts_suite.suite(),
+  parts_output_suite.suite(),
   resolver_passes_suite.suite(),
   repeated_calls_suite.suite(),
   resolver_suite.suite(),
