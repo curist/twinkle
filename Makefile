@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -27,6 +27,7 @@ help:
 	@printf '  make record-parameters-mistakes  Check that the tests of second versions that take fields notice mistakes\n'
 	@printf '  make record-results-mistakes  Check that the tests of functions that return fields notice mistakes\n'
 	@printf '  make symbol-names-mistakes  Check that the tests of the names in the output notice mistakes\n'
+	@printf '  make c-files-mistakes  Check that the tests of what keeps C files the same notice mistakes\n'
 	@printf '  make boxed-tails-mistakes  Check that the tests of growing and shrinking boxed vectors notice mistakes in it\n'
 	@printf '  make small-helpers-mistakes  Check that the tests of helpers put in place of their calls notice mistakes in it\n'
 	@printf '  make stage0            Build the Rust stage0 compiler\n'
@@ -83,6 +84,11 @@ record-results-mistakes:
 # target/twk that exists.
 symbol-names-mistakes:
 	python3 tools/symbol_names_mistakes.py
+
+# Mistakes in what keeps the C files of a program the same, each of which the tests have to notice, for the
+# target/twk that exists.
+c-files-mistakes:
+	python3 tools/c_files_mistakes.py
 
 # Mistakes in how boxed vectors grow and shrink in place, each of which the tests have to notice, for
 # the target/twk that exists.

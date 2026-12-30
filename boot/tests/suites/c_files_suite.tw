@@ -1,0 +1,213 @@
+// The C of a program is in files that stay the same when their part of it does. What
+// `tools/native/build.sh` makes of that is for `tools/native/files_check.py`.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.c.collector.{no_collector}
+use compiler.codegen.c.files.{Placed, cut}
+use compiler.codegen.c.module.{emit_c}
+use compiler.codegen.c.type_ids.{TypeIds, type_ids}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.wasm_ir.{FieldDef, TypeDef}
+use tests.helpers.programs
+
+fn functions(names: Vector<String>) Dict<String, Placed> {
+  out: Dict<String, Placed> = Dict.new()
+  for name, i in names {
+    out[name] = .{ lines: 20 + i * 37 % 200, mentions: [] }
+  }
+  out
+}
+
+fn files_of(functions: Dict<String, Placed>) Vector<Vector<String>> {
+  cut(functions, Dict.new(), fn(_) { true })
+}
+
+fn numbered(prefix: String, n: Int) Vector<String> {
+  collect i in 0..n {
+    "${prefix}${i}"
+  }
+}
+
+fn test_a_new_function_moves_few_others() Result<Void, String> {
+  before := functions(numbered("f", 2000))
+  files := files_of(before)
+  try assert.is_true(files.len() > 5)
+  for i in 0..100 {
+    after := before
+    after["f${i * 19}_new"] = .{ lines: 30, mentions: [] }
+
+    // The file that it is in, and one more if it is the first of a file.
+    changed := files_of(after).filter(fn(names) { !files.contains(names) })
+    try assert.is_true(changed.len() <= 2)
+  }
+  .Ok({})
+}
+
+fn test_the_order_of_functions_does_not_matter() Result<Void, String> {
+  one := functions(numbered("f", 500))
+  other: Dict<String, Placed> = Dict.new()
+  for name in one.keys().reverse() {
+    other[name] = one.get(name).unwrap()
+  }
+  assert.equal(files_of(one), files_of(other))
+}
+
+fn test_functions_with_one_user_are_beside_it() Result<Void, String> {
+  calls := fn(mentions: Vector<String>) Placed { .{ lines: 1, mentions } }
+  functions: Dict<String, Placed> = Dict.new()
+  functions["m"] = calls(["a", "b", "z", "main"])
+  functions["n"] = calls(["b", "large"])
+  functions["z"] = calls(["c", "z"])
+  functions["a"] = calls([])
+  functions["b"] = calls([])
+  functions["c"] = calls([])
+  functions["large"] = calls([])
+  functions["main"] = calls([])
+  shared: Dict<String, Bool> = Dict.new()
+  shared["main"] = true
+  files := cut(functions, shared, fn(name) { name != "large" })
+  assert.equal(files, [["b", "large", "m", "a", "z", "c", "main", "n"]])
+}
+
+// Each refers to itself and has as many fields as its name is long. So no two are the same.
+fn records(names: Vector<String>) Vector<TypeDef> {
+  collect name in names {
+    fields := collect _ in 0..name.len() {
+      FieldDef.{ name: .None, mutable: true, ty: .Ref(true, .Named(name)) }
+    }
+    .Struct(name, fields, .None, true)
+  }
+}
+
+fn moved(before: TypeIds, after: TypeIds, names: Vector<String>) Int {
+  names
+    .filter(fn(name) { before.first_id(name) != after.first_id(name)
+      or before.last_id(name) != after.last_id(name) })
+    .len()
+}
+
+// Names of different lengths, so that no two types are the same.
+fn type_names(n: Int) Vector<String> {
+  collect i in 0..n {
+    "T".repeat(i + 1)
+  }
+}
+
+fn test_a_new_type_moves_few_others() Result<Void, String> {
+  names := type_names(100)
+  before := type_ids(records(names))
+  sum := 0
+  for i in 0..100 {
+    after := type_ids(records(names.append("New${i}".concat("_".repeat(100)))))
+    sum = sum + moved(before, after, names)
+  }
+
+  // In order, a new type would move half of the others.
+  assert.is_true(sum <= 100)
+}
+
+fn family(n: Int) Vector<TypeDef> {
+  variants := numbered("E", n)
+  [TypeDef.EnumBase("E", variants)].concat(collect name in variants {
+    .Struct(name, [.{ name: .None, mutable: false, ty: .I32 }], .Some("E"), true)
+  })
+}
+
+fn test_a_new_subtype_moves_no_other_type() Result<Void, String> {
+  names := type_names(100)
+  before := type_ids(records(names).concat(family(40)))
+  after := type_ids(records(names).concat(family(41)))
+  try assert.equal(moved(before, after, names.append("E")), 0)
+  first := after.first_id("E40")
+  assert.is_true(first > after.first_id("E") and first <= after.last_id("E"))
+}
+
+// Many types want a place that a large family has. They must not lie in a row behind it, or a new type
+// moves all that come after it.
+fn test_a_new_type_beside_a_large_family_moves_few_others() Result<Void, String> {
+  names := type_names(200)
+  others := records(names).concat(family(200))
+  before := type_ids(others)
+  sum := 0
+  for i in 0..30 {
+    after := type_ids(records(["A${i}".concat("_".repeat(200))]).concat(others))
+    sum = sum + moved(before, after, names)
+  }
+  assert.is_true(sum <= 30)
+}
+
+// Each file by its name.
+fn c_files(linked: LinkedModule) Result<Dict<String, String>, String> {
+  c := try emit_c(linked, no_collector(), false).map_err(fn(problems) { problems.join("\n") })
+  files: Dict<String, String> = Dict.new()
+  for text in c.split("\n// file: ").slice(1, c.split("\n// file: ").len()) {
+    files[text.lines()[0]] = text
+  }
+  .Ok(files)
+}
+
+fn files_of_source(source: String) Result<Dict<String, String>, String> {
+  c_files(programs.link(try programs.compile_source(source)))
+}
+
+fn changed(before: Dict<String, String>, after: Dict<String, String>) Vector<String> {
+  after.keys().filter(fn(name) { before[name] != after[name] })
+}
+
+fn source(comment: String, text: String, more: String) String {
+  [
+    "type Point = .{ x: Int, name: String }",
+    more,
+    "fn twice(p: Point) Point {",
+    comment,
+    "  .{ x: p.x * 2, name: \"${text}\".concat(p.name) }",
+    "}",
+    "for i in 0..3 {",
+    "  println(twice(.{ x: i, name: \"a\" }).name)",
+    "}",
+    "",
+  ].join("\n")
+}
+
+fn test_only_files_with_a_change_change() Result<Void, String> {
+  before := try files_of_source(source("", "b", ""))
+  comment := try files_of_source(source("// Nothing.\n", "b", ""))
+  try assert.equal(changed(before, comment), [])
+
+  // The new text is a constant of the program.
+  text := try files_of_source(source("", "c", ""))
+  try assert.is_false(changed(before, text).contains("collector"))
+  try assert.is_true(changed(before, text).len() > 0)
+
+  // A type that nobody uses is not in the program.
+  unused := try files_of_source(source("", "b", "type Other = .{ y: Int }"))
+  assert.equal(changed(before, unused), [])
+}
+
+fn test_the_order_of_the_module_does_not_matter() Result<Void, String> {
+  linked := programs.link(try programs.compile_source(source("", "b", "")))
+  before := try c_files(linked)
+  linked.funcs = .reverse()
+  linked.types = .reverse()
+  after := try c_files(linked)
+
+  // `program` has the types in their order.
+  assert.equal(changed(before, after).filter(fn(name) { name != "program" }), [])
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("C files")
+    .test("a new function moves few others", test_a_new_function_moves_few_others)
+    .test("the order of functions does not matter", test_the_order_of_functions_does_not_matter)
+    .test("functions with one user are beside it", test_functions_with_one_user_are_beside_it)
+    .test("a new type moves few others", test_a_new_type_moves_few_others)
+    .test(
+      "a new type beside a large family moves few others",
+      test_a_new_type_beside_a_large_family_moves_few_others,
+    )
+    .test("a new subtype moves no other type", test_a_new_subtype_moves_no_other_type)
+    .test("only files with a change change", test_only_files_with_a_change_change)
+    .test("the order of the module does not matter", test_the_order_of_the_module_does_not_matter)
+}

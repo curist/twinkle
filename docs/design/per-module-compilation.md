@@ -223,7 +223,7 @@ of 3.9. That is an estimate from the parts, not a measurement. Whether optimizin
 | Copy | number, with numbers of types in its name | name of the function and names of the type arguments |
 | Function without a name | a number | the function around it, and its place there |
 | String | its place in a list | its content |
-| C file | whatever fits up to a size | module and part |
+| C file | whatever fits up to a size | hashes of the names of functions |
 
 Numbers stay within the compiler. They are given out when the file is put together, or are never written anywhere.
 

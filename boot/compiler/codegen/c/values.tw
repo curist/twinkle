@@ -1,6 +1,6 @@
 //! The C types of values, fields and functions.
 
-use compiler.codegen.c.names.{c_names, identifier}
+use compiler.codegen.c.names.{c_name, identifier}
 use compiler.codegen.c.type_ids.{TypeIds, type_ids}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FieldDef, HeapType, TypeDef, ValType, enum_tag_field}
@@ -14,10 +14,12 @@ pub type Types = .{
 
 pub fn types_of(defs: Vector<TypeDef>) Types {
   by_name: Dict<String, TypeDef> = Dict.new()
+  structs: Dict<String, String> = Dict.new()
   for td in defs {
     by_name[type_def_name(td)] = td
+    structs[type_def_name(td)] = c_name(type_def_name(td))
   }
-  .{ defs: by_name, structs: c_names(defs.map(type_def_name)), ids: type_ids(defs) }
+  .{ defs: by_name, structs, ids: type_ids(defs) }
 }
 
 pub fn struct_name(ts: Types, sym: String) String {
@@ -27,7 +29,7 @@ pub fn struct_name(ts: Types, sym: String) String {
   }
 }
 
-fn def_of(ts: Types, sym: String) TypeDef {
+pub fn def_of(ts: Types, sym: String) TypeDef {
   case ts.defs[sym] {
     .Some(td) => td,
     .None => error("C backend: unknown type ${sym}"),

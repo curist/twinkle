@@ -5,7 +5,8 @@
 //! program. Its functions come into the same file as those of the program, but only
 //! `tools/native/twinkle_heap.c` calls them, by the names that it exports.
 
-use compiler.codegen.c.names.{identifier}
+use compiler.codegen.c.names.{c_name}
+use compiler.codegen.c.type_ids.{is_object}
 use compiler.codegen.c.values.{Types, field_name}
 use compiler.codegen.c.versions.{is_in_c}
 use compiler.codegen.linker.{LinkedModule}
@@ -64,7 +65,7 @@ pub fn collector_functions(collector: LinkedModule) Vector<FuncDef> {
 pub fn collector_names(collector: LinkedModule) Dict<String, String> {
   names: Dict<String, String> = Dict.new()
   for f in collector.funcs {
-    names[f.name] = "tw_internal_${identifier(f.name)}"
+    names[f.name] = "tw_internal_${c_name(f.name)}"
   }
   for name, sym in exported(collector) {
     names[sym] = "tw_collector_${name}"
@@ -117,8 +118,8 @@ pub fn type_table_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
     }
   }
 
-  // C has no empty arrays, and a program can have no types.
-  type_count := entries.len() + 1
+  // C has no empty arrays.
+  type_count := ts.ids.count
   [
     "#define TW_OFFSETS(n) (${type_count} * sizeof(struct tw_type) + (n) * sizeof(uint32_t))",
     "static const struct { struct tw_type types[${type_count}]; uint32_t offsets[${offsets.len() + 1}]; } tw_type_table = {",
@@ -131,13 +132,6 @@ pub fn type_table_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
     })
     .append("  }};")
     .append("const struct tw_type *const tw_types = tw_type_table.types;")
-}
-
-fn is_object(td: TypeDef) Bool {
-  case td {
-    .FuncType(_, _, _) => false,
-    _ => true,
-  }
 }
 
 /// The globals with a reference, by their C names.

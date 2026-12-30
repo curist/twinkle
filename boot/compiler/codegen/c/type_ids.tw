@@ -2,21 +2,27 @@
 //!
 //! Wasm compares types by structure: two types are the same if their recursive groups are.
 //! So they get the same id here, because a cast between them passes in Wasm. The subtypes of
-//! a type have the ids that follow its own, which makes a test for it one comparison.
+//! a type have ids that follow its own, which makes a test for it one comparison.
+//!
+//! The ids are in the code of the program. If they were given out in order, a new type would change
+//! that of functions all over the program. So a type gets its id from its name, and only if two
+//! want the same place, one of them moves. A type with subtypes gets more ids than it needs, so that a
+//! new subtype moves nothing outside of it.
 
 use compiler.codegen.type_order.{compute_type_order, type_def_name}
 use compiler.codegen.wasm_ir.{FieldDef, HeapType, TypeDef, ValType, enum_tag_field}
+use lib.query.keys.{hash_text}
 
 pub type TypeIds = .{
   // One name for all types that are the same.
   same: Dict<String, String>,
-  // By that name: the id and that of the last subtype.
+  // By that name: the id, and the last one that its subtypes can have.
   first: Dict<String, Int>,
   last: Dict<String, Int>,
   parent: Dict<String, String>,
+  // All ids are below this, and not all below it are in use.
+  count: Int,
 }
-
-type Numbering = .{ ids: TypeIds, next: Int }
 
 pub fn type_ids(types: Vector<TypeDef>) TypeIds {
   defs: Dict<String, TypeDef> = Dict.new()
@@ -24,7 +30,13 @@ pub fn type_ids(types: Vector<TypeDef>) TypeIds {
     defs[type_def_name(td)] = td
   }
 
-  ids := TypeIds.{ same: Dict.new(), first: Dict.new(), last: Dict.new(), parent: Dict.new() }
+  ids := TypeIds.{
+    same: Dict.new(),
+    first: Dict.new(),
+    last: Dict.new(),
+    parent: Dict.new(),
+    count: 0,
+  }
   groups: Dict<String, Vector<String>> = Dict.new()
   distinct: Vector<TypeDef> = []
 
@@ -58,28 +70,93 @@ pub fn type_ids(types: Vector<TypeDef>) TypeIds {
     }
   }
 
-  // 0 is not the type of any object.
-  n := Numbering.{ ids, next: 1 }
-  for td in distinct {
-    name := type_def_name(td)
-    if is_object(td) and !n.ids.parent.has(name) {
-      n = .number(name, children)
+  // Of all names of a type, the first one in the alphabet decides, whichever came first.
+  names: Dict<String, String> = Dict.new()
+  for name in ids.same.keys().sort() {
+    same := ids.same_of(name)
+    if !names.has(same) {
+      names[same] = name
     }
   }
-  n.ids
-}
-
-fn number(n: Numbering, name: String, children: Dict<String, Vector<String>>) Numbering {
-  n.ids.first[name] = n.next
-  n.next = .inc()
-  for child in children.get(name).unwrap_or([]) {
-    n = .number(child, children)
+  sorted := fn(syms: Vector<String>) Vector<String> {
+    syms.map(fn(sym) { names.get(sym).unwrap() }).sort().map(fn(name) { ids.same_of(name) })
   }
-  n.ids.last[name] = n.next - 1
-  n
+
+  roots := collect td in distinct {
+    name := type_def_name(td)
+    if !is_object(td) or ids.parent.has(name) {
+      continue
+    }
+    name
+  }
+
+  below: Dict<String, Vector<String>> = Dict.new()
+  for name, subtypes in children {
+    below[name] = sorted(subtypes)
+  }
+  family := Family.{ names, below }
+  top := sorted(roots)
+  ids.count = 64.max(family.room(top))
+  ids.placed(family, top, 0, ids.count)
 }
 
-fn is_object(td: TypeDef) Bool {
+// What decides the places: the name by which a type is known, and its subtypes in order.
+type Family = .{ names: Dict<String, String>, below: Dict<String, Vector<String>> }
+
+// How many ids a type gets, for itself and for its subtypes: a power of two.
+fn size(family: Family, name: String) Int {
+  case family.below[name] {
+    .Some(subtypes) => family.room(subtypes),
+    .None => 1,
+  }
+}
+
+// The ids for `types` and one more. At least half of them stay free. Then few types want a place that
+// is taken, and most new types fit in without more room.
+fn room(family: Family, types: Vector<String>) Int {
+  needed := 1
+  for name in types {
+    needed = needed + family.size(name)
+  }
+  room := 1
+  for room < 2 * needed {
+    room = room * 2
+  }
+  room
+}
+
+// `ids` with a place for each of `types`, and for their subtypes, in the `room` ids from `start` on.
+// The first of these is not free: it is that of the type above, or 0, which no object has.
+//
+// All sizes are powers of two, a place is a multiple of the size, and the largest come first. So what is
+// free is never cut into pieces that are too small, and everything fits.
+fn placed(ids: TypeIds, family: Family, types: Vector<String>, start: Int, room: Int) TypeIds {
+  taken := Vector.make(room, false)
+  taken[0] = true
+  for name in types.sort_by(fn(a, b) { family.size(b).compare(family.size(a)) }) {
+    size := family.size(name)
+    hash := hash_text(family.names.get(name).unwrap())
+    at := (hash & room - 1) / size * size
+
+    // The way from a taken place depends on the name as well. If it went to the next one, a large type
+    // would have a row of others behind it, which all move when one more comes. With an odd number of
+    // steps it comes to every place.
+    step := (hash >> 32 & room - 1 | 1) * size
+    for taken.slice(at, at + size).any(fn(t) { t }) {
+      at = (at + step) % room
+    }
+    for i in at..at + size {
+      taken[i] = true
+    }
+    ids.first[name] = start + at
+    ids.last[name] = start + at + size - 1
+    ids = .placed(family, family.below.get(name).unwrap_or([]), start + at, size)
+  }
+  ids
+}
+
+/// Whether a type is one of objects, and not of functions.
+pub fn is_object(td: TypeDef) Bool {
   case td {
     .FuncType(_, _, _) => false,
     _ => true,

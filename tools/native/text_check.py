@@ -108,10 +108,14 @@ def main():
             print(f'{"ok" if fine else "FAILED":7}{build} {name}{reason}', flush=True)
 
         cases = ''.join(f'    case {i}: printf("%d", (int){call}); exit(0);\n' for i, call in enumerate(NULLS, 1))
-        calls = f'  tw_ref s = tw_new_text("s");\n  switch (tw_argc > 1 ? atoi(tw_argv[1]) : 0) {{\n{cases}  }}\n'
+        calls = f'void nulls(void) {{\n  tw_ref s = tw_new_text("s");\n  switch (tw_argc > 1 ? atoi(tw_argv[1]) : 0) {{\n{cases}  }}\n}}\n'
         assert c.count(START) == 1
+        # In a file that has the declarations of these functions.
+        files = re.split(r'(?m)^(?=// file: )', c.replace(START, 'void nulls(void);\n' + START + '  nulls();\n'))
+        has_them = [i for i, text in enumerate(files) if '#include "twinkle_text.h"' in text]
+        files[has_them[0]] += calls
         with open(f'{folder}/nulls.c', 'w') as f:
-            f.write(c.replace(START, START + calls))
+            f.write(''.join(files))
         subprocess.run([f'{HERE}/build.sh', f'{folder}/nulls.c', '-o', f'{folder}/nulls'], check=True)
         for i, call in enumerate(NULLS, 1):
             got = outcome(natively([f'{folder}/nulls', str(i)]))

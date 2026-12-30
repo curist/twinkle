@@ -19,7 +19,6 @@ import os
 import shlex
 import subprocess
 import sys
-import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -41,6 +40,7 @@ TOGETHER = {
     'connection': ([f'{HERE}/connection_check.py'], {}),
     'allocations': ([f'{HERE}/allocation_check.py'], {}),
     'text': ([f'{HERE}/text_check.py'], {}),
+    'files': ([f'{HERE}/files_check.py'], {}),
     'system': ([f'{HERE}/system_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
 }
@@ -74,9 +74,9 @@ def main():
         if code:
             failed.append(name)
 
-    # Zig keeps every object file that it makes, and the programs here are new each time.
-    cache = tempfile.TemporaryDirectory(prefix='zig-cache-', ignore_cleanup_errors=True)
-    os.environ.setdefault('ZIG_GLOBAL_CACHE_DIR', cache.name)
+    # Also for the copies of build.sh that some parts make elsewhere.
+    os.environ.setdefault('ZIG_GLOBAL_CACHE_DIR', f'{ROOT}/target/zig-cache')
+    os.environ.setdefault('NATIVE_STORE', f'{ROOT}/target/native-store')
     with ThreadPoolExecutor(args.jobs) as pool:
         running = {pool.submit(run, *TOGETHER[name]): name for name in TOGETHER if name in chosen}
         for done in as_completed(running):

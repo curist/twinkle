@@ -1,10 +1,7 @@
 // What allocation costs with the collector in boot/collector, and how much memory it leaves
 // unused: a program that keeps some objects, and replaces one of them at random each time it makes a
-// new one. `collector_bench.py` builds it: PROGRAM is the C of a program with the collector, and
-// the names of the functions are macros as well.
-#define main unused_main
-#include PROGRAM
-#undef main
+// new one. `collector_bench.py` adds this file to the C of a program with the collector. It puts
+// the declarations of the functions before it, and their names are macros as well.
 #include <time.h>
 
 typedef struct {

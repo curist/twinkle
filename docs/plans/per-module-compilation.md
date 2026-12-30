@@ -1,6 +1,6 @@
 # Plan: reuse what did not change
 
-The reasons, measurements and alternatives are in [the design](../design/per-module-compilation.md). Status: **step 1 is done, step 2 is next.** The others wait for a decision after step 2.
+The reasons, measurements and alternatives are in [the design](../design/per-module-compilation.md). Status: **steps 1 and 2 are done.** The others wait for a decision.
 
 Each step is useful by itself and can be the last one. "Typical" means the median over the commits that the design uses, replayed one after another. Compare instructions, not
 seconds, and alternate the two compilers.
@@ -31,16 +31,36 @@ WAT are the same text.
 - **Result:** the gate holds, also when every module of the compiler gets a new type and function that nobody uses: the output is then the same file. A build takes 2 to 3 %
   fewer instructions. The names of functions, which are kept for stack traces, make the compiler 3 % larger. Without them the size is the same.
 
-## 2. C files that stay the same
+## 2. C files that stay the same (done)
 
-On the branch for native builds. One file per module, large modules in parts. The cut follows the functions, so an edit moves nothing into another part. A file has only the declarations that it uses. Compiled files are kept under
-the hash of their text, the flags and the version of clang.
+On the branch for native builds. How it works is in [the design of the native backend](../design/native-backend.md#files-that-stay-the-same).
 
-- **Measure first:** the time of a first build for several sizes. Many small files cost more.
-- **Gate:** clang does at most 15 % again after a typical commit. A first build takes at most a tenth longer. Native programs are as fast as before, since clang sees less at once.
-- **Stop if** programs get slower and larger files do not repair it.
+Clang's work after each commit that the design used, counted in instructions, with the compiled files of the commit before:
 
-This is the largest gain, and it needs no format. **After this step the author decides whether to go on.**
+| | Share of a whole build |
+| --- | --- |
+| Half of the commits | at most 14 % |
+| Three quarters | at most 29 % |
+| A change in one function | 2 % |
+| A small change that adds or removes constants | 2–4 % |
+| The largest feature, with a hundred new types | 74 % |
+
+**A first build** costs clang about a tenth more than before. All files need the headers, and each type is declared in many of them.
+**Speed:** the compiler built by itself needs 3 % fewer instructions than before, and the benchmark programs as many.
+
+What the measurements changed in the plan:
+
+- **Files are not modules.** Copies of generic functions belong to no module, and modules differ a lot in size. The hash of a name decides where a file ends.
+- **Clang needs small functions beside their callers.** Without that, a loop that writes to a vector was about a fifth slower. Larger files do not repair it, since it
+  then depends on luck where a file ends.
+- **Ids of types were the hardest part.** One new type moved hundreds of others at first: the closures are one large family, and what it pushed away lay in a row behind it.
+- **One comparison for all types** (`eq`) was about 6 % of clang's work, and changed with every new type. In C it is now a `switch` in the file for the whole program.
+
+**What is left** after a typical commit: the file `program` changes with every new constant or type. New types touch the files of all copies of generic functions for them.
+
+- **Gate:** clang does at most 15 % again after a typical commit. A first build takes at most a tenth longer. Native programs are as fast as before.
+
+**The author now decides whether to go on.**
 
 ## 3. Code in pieces
 

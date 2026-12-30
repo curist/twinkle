@@ -1,0 +1,111 @@
+//! What functions mention, so that a C file declares that and nothing else.
+
+use compiler.codegen.c.instructions.{Context}
+use compiler.codegen.c.values.{function_type}
+use compiler.codegen.wasm_ir.{HeapType, Instr}
+
+/// Names of the linked module. `functions` has those of the host as well.
+pub type Uses = .{
+  types: Dict<String, Bool>,
+  functions: Dict<String, Bool>,
+  globals: Dict<String, Bool>,
+  data: Dict<String, Bool>,
+  // By the C name of a pointer to functions: a type that has it.
+  pointers: Dict<String, String>,
+  // The results of functions, as `values.letters` writes them.
+  results: Dict<String, Bool>,
+}
+
+pub fn no_uses() Uses {
+  .{
+    types: Dict.new(),
+    functions: Dict.new(),
+    globals: Dict.new(),
+    data: Dict.new(),
+    pointers: Dict.new(),
+    results: Dict.new(),
+  }
+}
+
+pub fn merge(u: Uses, other: Uses) Uses {
+  u.types = united(u.types, other.types)
+  u.functions = united(u.functions, other.functions)
+  u.globals = united(u.globals, other.globals)
+  u.data = united(u.data, other.data)
+  u.results = united(u.results, other.results)
+  for name, ty in other.pointers {
+    u.pointers[name] = ty
+  }
+  u
+}
+
+fn united(a: Dict<String, Bool>, b: Dict<String, Bool>) Dict<String, Bool> {
+  for name in b.keys() {
+    a[name] = true
+  }
+  a
+}
+
+/// `u` with what `body` mentions.
+pub fn add(u: Uses, ctx: Context, body: Vector<Instr>) Uses {
+  for instr in body {
+    case instr {
+      .GlobalGet(sym) => u.globals[sym] = true,
+      .GlobalSet(sym) => u.globals[sym] = true,
+      .RefCast(_, ht) => u = .add_heap_type(ctx, ht),
+      .RefTest(_, ht) => u = .add_heap_type(ctx, ht),
+      .StructNew(sym) => u.types[sym] = true,
+      .StructGet(sym, _) => u.types[sym] = true,
+      .StructGetS(sym, _) => u.types[sym] = true,
+      .StructSet(sym, _) => u.types[sym] = true,
+      .ArrayNew(sym) => u.types[sym] = true,
+      .ArrayNewDefault(sym) => u.types[sym] = true,
+      .ArrayNewFixed(sym, _) => u.types[sym] = true,
+      .ArrayNewData(sym, data) => {
+        u.types[sym] = true
+        u.data[data] = true
+      },
+      .ArrayGet(sym) => u.types[sym] = true,
+      .ArrayGetU(sym) => u.types[sym] = true,
+      .ArraySet(sym) => u.types[sym] = true,
+      .ArrayCopy(to, from) => {
+        u.types[to] = true
+        u.types[from] = true
+      },
+      .Call(sym) => u = .add_function(ctx, sym),
+      .ReturnCall(sym) => u = .add_function(ctx, sym),
+      .RefFunc(sym) => u = .add_function(ctx, sym),
+      .CallRef(ty) => u = .add_pointer(ctx, ty),
+      .ReturnCallRef(ty) => u = .add_pointer(ctx, ty),
+      .If(_, yes, no) => u = .add(ctx, yes).add(ctx, no),
+      .Block(_, _, inner) => u = .add(ctx, inner),
+      .Loop(_, _, inner) => u = .add(ctx, inner),
+      _ => {},
+    }
+  }
+  u
+}
+
+/// `u` with the function `sym`, but not what its body mentions.
+pub fn add_function(u: Uses, ctx: Context, sym: String) Uses {
+  u.functions[sym] = true
+  u.results[ctx.signatures.func_signature(sym).results] = true
+  u
+}
+
+// Types of functions have no struct.
+fn add_heap_type(u: Uses, ctx: Context, ht: HeapType) Uses {
+  case ht {
+    .Named(sym) => if ctx.types.letter(.Ref(false, ht)) == "r" {
+      u.types[sym] = true
+    },
+    _ => {},
+  }
+  u
+}
+
+fn add_pointer(u: Uses, ctx: Context, ty: String) Uses {
+  sig := ctx.signatures.type_signature(ty)
+  u.pointers[function_type(sig.params, sig.results)] = ty
+  u
+}

@@ -72,11 +72,21 @@ def main():
         folder = args.keep or temporary
         subprocess.run([args.twk, 'run', 'boot/tests/build_collector_programs.tw', '--', folder], cwd=ROOT, check=True)
         c = open(f'{folder}/run.c').read()
-        names = [f'-D{f.upper()}=' + re.search(rf'\b(user____collector_\w+__{f})\(', c)[1] for f in FUNCTIONS]
+        c = c.replace('int main(', 'int unused_main(')
+        declared = ''
+        for f in FUNCTIONS:
+            # Other files can only call it if it is not `static`.
+            head = re.compile(rf'(?m)^(?:static|TW_LOCAL) (.*\b(user____collector_\w+__{f}(?:_[0-9a-f]+)?)\(.*\)) \{{$')
+            text, name = head.search(c).groups()
+            c = re.sub(rf'(?m)^static (?=.*\b{name}\()', 'TW_LOCAL ', c)
+            declared += f'TW_LOCAL {text};\n#define {f.upper()} {name}\n'
 
         def build(name):
-            subprocess.run([f'{HERE}/build.sh', f'{HERE}/{name}.c', '-o', f'{folder}/{name}', *options,
-                            f'-DPROGRAM="{folder}/run.c"', *names], check=True)
+            with open(f'{HERE}/{name}.c') as f:
+                text = f'{c}// file: {name}\n#include "twinkle.h"\n{declared}{f.read()}'
+            with open(f'{folder}/{name}.c', 'w') as f:
+                f.write(text)
+            subprocess.run([f'{HERE}/build.sh', f'{folder}/{name}.c', '-o', f'{folder}/{name}', *options], check=True)
             return f'{folder}/{name}'
         marking(build('collector_bench'), args.runs, args.rounds)
         allocation(build('allocation_bench'), min(args.runs, 3))

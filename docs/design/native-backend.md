@@ -958,7 +958,37 @@ What to know:
 - **For another system** there is `--target`, or `NATIVE_TARGET` in the environment: `tools/native/build.sh prog.tw -o prog --target x86_64-linux-musl`. On a Linux machine
   musl is the default as well, see [Systems](#systems). There is no `--check` for another system.
 - `tools/native/install_zig.sh` fetches the version that the tests are made with, and checks its hash. CI uses it.
-- Every object file stays in a cache, `target/zig-cache`. `make native-test` uses a cache that is removed at the end.
+- Zig keeps every object file without a limit. `build.sh` lets it do so only in a folder that goes at the end of the build. What zig has for all programs,
+  such as the C libraries, stays in `target/zig-cache`.
+
+### Files that stay the same
+
+Clang takes most of the time of a native build. So the C of a program is in many files, and `build.sh` compiles only those whose text is new.
+
+**Which text a function gets** depends only on the function and on what it uses:
+
+- A name in C comes from the name of the function, with a hash if C does not allow it. No number tells apart names that are alike.
+- A type gets its id from a hash of its name. A type with subtypes gets more ids than it needs, and places its subtypes in them the same way. So a new type
+  rarely moves another one, and a new subtype moves nothing outside of its family. Not every id has a type.
+- A file declares what it uses and nothing else.
+- What concerns all types is in the file `program`: the structs, the table for the collector, the globals, and `eq_record`, which finds the comparison for a type.
+
+**Which file a function is in** depends on its name. All functions are in the order of their names, and a file ends where the hash of the next name says so. A new function
+therefore changes the file that it is in, and at most the next one.
+
+**Clang has to see small functions where they are called**, or loops get slower. There are two ways, and both are needed:
+
+| | |
+| --- | --- |
+| A small function that only one other calls | is beside its caller, whatever its name. Clang puts it in place of the call and leaves it out |
+| One of a few lines with several callers | has a copy in each file that calls it. The copy is only for that and never becomes code of its own |
+
+Functions that no other file mentions are `static`. Constant strings have no copies: they are made once, and there are thousands.
+
+**The store.** Each object file is under a hash of all that goes into it: text, headers, options, version of the compiler and system. It lies in `target/native-store`
+(`NATIVE_STORE`), and what was not used for the longest time goes when it is larger than `NATIVE_STORE_MB`. There is no other way to build: a first build is one that finds
+nothing. A file gets its name in the store only when it is complete, so builds at the same time do not disturb each other. The program is the same, byte for
+byte, whether its files were there or not. `tools/native/files_check.py` tests all of this.
 
 **Cosmopolitan** ([jart/cosmopolitan](https://github.com/jart/cosmopolitan), 5.1.0 of December 2026) is something to try for releases:
 one file that runs on Linux, macOS, Windows and the BSDs, on x64 and arm64. Windows would then need far less work of its own. Not for everyday builds: its default
@@ -1136,7 +1166,7 @@ Callbacks, structs, generated bindings, threads and layouts come after stage 6, 
 
 It does not have to be complete, but must not make later choices impossible:
 
-- `LinkedModule` in, C files out, split by size.
+- `LinkedModule` in, C files out.
 - All reads, writes and references through macros.
 - The 8-byte header with a type id.
 - `swiftcall` for functions with several results, `musttail` where signatures are equal.
