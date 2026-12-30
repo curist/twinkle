@@ -191,6 +191,28 @@ fn test(name: String, run: fn() Result<Void, String>) runner.Test {
   .{ name, run }
 }
 
+// The collector is always optimized, so programs with other options share it. But it gets all others.
+fn test_collector_is_optimized() Result<Void, String> {
+  in_new_place(fn(p) {
+    req := p.ask(own.append(.{ name: "collector.c", text: "collector" }))
+    req.c_options = ["-O0", "-DX"]
+    try assert.equal((try p.compiled(req)).len(), all.len() + 1)
+    for line in p.read("bin/compiled").trim().split("\n") {
+      level := if line.contains("collector/collector.c") {
+        "-O2"
+      } else {
+        "-O0"
+      }
+      try assert.equal(line.split(" ").filter(fn(word) { word.starts_with("-O") }), [level])
+      try assert.str_contains(line, " -DX ")
+    }
+    req.c_options = ["-O2", "-DX"]
+    try assert.is_false((try p.compiled(req)).contains("collector.c"))
+    req.c_options = ["-O2"]
+    assert.is_true((try p.compiled(req)).contains("collector.c"))
+  })
+}
+
 fn count_kept(p: Place) Int {
   fs.list_dir(p.at("store")).unwrap_or([]).len()
 }
@@ -566,6 +588,7 @@ pub fn suite() runner.Suite {
         },
       ),
       test("errors of clang about declarations", test_explain),
+      test("the collector is always optimized", test_collector_is_optimized),
       test(
         "a folder with C says what else belongs to the program",
         fn() {
