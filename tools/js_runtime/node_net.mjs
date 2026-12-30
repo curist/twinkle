@@ -175,6 +175,7 @@ class Listener {
 /** All that one program has open. */
 class Net {
   open = new Map();
+  starting = new Set(); // what gives up a listener or a connection that is not open yet
   last = 0;
 
   add(opened) {
@@ -185,11 +186,18 @@ class Net {
   /** The number, or an object with the `failure`. */
   listen(host, port) {
     return new Promise((resolve) => {
-      const failed = (e) => resolve({ failure: reasonFor(e) });
+      const failed = (e) => {
+        this.starting.delete(giveUp);
+        resolve({ failure: reasonFor(e) });
+      };
       const server = createServer({ allowHalfOpen: true, noDelay: true });
+      const giveUp = () => server.close();
+      this.starting.add(giveUp);
       server.once("error", failed);
       server.once("listening", () => {
         server.off("error", failed);
+        // It may have looked for the address until now, and nothing stops that.
+        if (!this.starting.delete(giveUp)) return void server.close();
         resolve(this.add(new Listener(server)));
       });
       try {
@@ -216,8 +224,13 @@ class Net {
     return new Promise((resolve) => {
       let timer;
       let socket;
+      const giveUp = () => {
+        clearTimeout(timer);
+        socket.destroy();
+      };
       const settle = (result) => {
         clearTimeout(timer);
+        this.starting.delete(giveUp);
         resolve(result);
       };
       const failed = (e) => settle({ failure: e?.code === "ETIMEDOUT" ? "timeout" : reasonFor(e) });
@@ -227,6 +240,7 @@ class Net {
         failed(e);
         return;
       }
+      this.starting.add(giveUp);
       socket.once("error", failed);
       const connected = () => {
         const connection = new Connection(socket);
@@ -266,6 +280,8 @@ class Net {
 
   /** The program has ended, but this process may go on. */
   end() {
+    for (const giveUp of this.starting) giveUp();
+    this.starting.clear();
     for (const opened of this.open.values()) opened.abandon();
     this.open.clear();
   }

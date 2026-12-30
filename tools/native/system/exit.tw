@@ -1,0 +1,179 @@
+//! Programs that end with `proc.exit`, while other tasks still wait for something. The first argument says which one. What each of
+//! them writes, and its exit code, is in exit.json, for tools/js_runtime/exit.test.mjs and tools/native/exit_check.py. Whatever says
+//! "never" is not to run.
+
+use @std.io.stdin
+use @std.net
+use @std.proc
+use @std.time
+
+// Tells that it ran, whichever way a function ends that waits here.
+fn wait_for_ever(ready: Channel<Bool>, wait: fn() Void) {
+  defer println("never: defer of a task that waits")
+  _ := ready.send(true)
+  wait()
+  println("never: the end of a wait")
+}
+
+fn leave(code: Int) Never {
+  defer println("never: defer of the function that calls exit")
+  proc.exit(code)
+}
+
+fn leave_deeper(code: Int) Int {
+  defer println("never: defer of its caller")
+  if code > 0 {
+    defer println("never: defer of a block")
+    leave(code)
+  }
+  code
+}
+
+// The tasks behind `t` can be reached only through it.
+fn in_task(code: Int) Task<Int> {
+  Task.spawn(fn() { leave_deeper(code) })
+}
+
+nothing: Channel<Int> = Channel.new()
+ready: Channel<Bool> = Channel.new()
+
+case proc.args()[1] {
+  "top level" => {
+    defer println("never: defer at top level")
+    _ := Task.spawn(fn() {
+      wait_for_ever(
+        ready,
+        fn() {
+          _ := nothing.recv()
+        },
+      )
+    })
+    _ := ready.recv()
+    println("before")
+    proc.exit(3)
+  },
+  "function" => {
+    println("before")
+    println("never: ${leave_deeper(3)}")
+  },
+  "await" => {
+    println("before")
+    t := in_task(3)
+    println("never: ${t.await()}")
+  },
+  "try_await" => {
+    println("before")
+    t := in_task(3)
+    r := t.try_await()
+    println("never: ${r}")
+  },
+  // It is the inner task that calls it, and an outer one that would turn it into an error.
+  "task in a task" => {
+    println("before")
+    outer := Task.spawn(fn() { in_task(3).await() + 1 })
+    r := outer.try_await()
+    println("never: ${r}")
+  },
+  "nobody" => {
+    println("before")
+    _ := in_task(3)
+  },
+  "many wait for it" => {
+    go: Channel<Bool> = Channel.new()
+    t := Task.spawn(fn() {
+      _ := go.recv()
+      leave_deeper(3)
+    })
+    for i in 0..4 {
+      _ := Task.spawn(fn() {
+        wait_for_ever(
+          ready,
+          fn() {
+            if i % 2 == 0 {
+              _ := t.await()
+            } else {
+              _ := t.try_await()
+            }
+          },
+        )
+      })
+      _ := ready.recv()
+    }
+    println("before")
+    _ := go.send(true)
+    r := t.try_await()
+    println("never: ${r}")
+  },
+  // All that a task can wait for at the system.
+  "others wait outside" => {
+    l := net.listen("127.0.0.1", 0).unwrap()
+    here := net.connect("127.0.0.1", l.port(), 600000).unwrap()
+    _ := l.accept().unwrap()
+    waits: Vector<fn() Void> = [
+      fn() { time.sleep(600000) },
+      fn() {
+        _ := l.accept()
+      },
+      fn() {
+        _ := here.read(10, 600000)
+      },
+      fn() {
+        _ := stdin.read_chunk(10)
+      },
+    ]
+    for wait in waits {
+      _ := Task.spawn(fn() { wait_for_ever(ready, wait) })
+      _ := ready.recv()
+    }
+    println("before")
+    r := in_task(3).try_await()
+    println("never: ${r}")
+  },
+  "in Cell.update" => {
+    c := Cell.new(1)
+    println("before")
+    t := Task.spawn(fn() {
+      c.update(fn(n) { leave_deeper(n + 2) })
+    })
+    r := t.try_await()
+    println("never: ${r}")
+  },
+  "code zero" => {
+    // Nobody asked for this error. It would be the end of the program, if it did not end before.
+    failed: Channel<Bool> = Channel.bounded(1)
+    _ := Task.spawn(fn() {
+      defer println("never: defer of a task that failed")
+      _ := failed.send(true)
+      error("nobody asked for it")
+    })
+    _ := failed.recv()
+    println("before")
+    r := Task.spawn(fn() { proc.exit(0) }).try_await()
+    case r {
+      .Ok(_) => println("never: fine"),
+      .Err(e) => println("never: ${e}"),
+    }
+  },
+  "all output" => {
+    line := "0123456789".repeat(9)
+    t := Task.spawn(fn() {
+      for i in 0..3000 {
+        println("${i} ${line}")
+        if i % 1000 == 999 {
+          eprintln("error ${i}")
+        }
+      }
+      print("no line break")
+      proc.exit(3)
+    })
+    _ := t.try_await()
+    println("never")
+  },
+  // An error is still something that a program can go on after.
+  "error" => {
+    r := Task.spawn(fn() Int { error("a failure") }).try_await()
+    println(r)
+    proc.exit(4)
+  },
+  other => error("no case ${other}"),
+}
