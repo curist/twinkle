@@ -312,7 +312,9 @@ fn run_suite(opts: RunOptions, s: Suite) SuiteRun {
   for t in s.tests {
     if matches_filter(opts.filter, s.name, t.name) {
       before := opts.clock()
+      outer := proc.set_running_test(.Some("${s.name}::${t.name}"))
       outcome := t.run()
+      _ := proc.set_running_test(outer)
       if opts.report == .Costs {
         costs = .append(.{ name: "${s.name}::${t.name}", ms: opts.clock() - before })
       }

@@ -46,9 +46,36 @@ pub fn cwd() String {
   twinkle_runtime.cwd()
 }
 
-/// Exit the current process with status code.
+running_test: Cell<String?> = Cell.new(.None)
+
+/// End the whole program with this exit code, also when a task calls it. All that was printed before is written. Other
+/// tasks do not get to finish, whoever waits for this one gets no answer, and no `defer` runs. A task that only wants
+/// to end itself returns.
 pub fn exit(code: Int) Never {
-  twinkle_runtime.exit(code)
+  case running_test.get() {
+    .None => twinkle_runtime.exit(code),
+    .Some(name) => {
+      eprintln(
+        "\nerror: the test ${name} called proc.exit(${code}), which ended the program before all tests were done",
+      )
+
+      // The system keeps only the last eight bits, which are not to say that all went well.
+      failed := if code % 256 == 0 {
+        1
+      } else {
+        code
+      }
+      twinkle_runtime.exit(failed)
+    },
+  }
+}
+
+/// Tell which test runs from now on, if any, and get the one before. This is for test runners such as `@std.testing`:
+/// while a test runs, `exit` says which one it was, and never ends the program as if all went well.
+pub fn set_running_test(name: String?) String? {
+  before := running_test.get()
+  running_test.set(name)
+  before
 }
 
 /// Another program to run: its name or path, and its arguments. No shell looks at them.

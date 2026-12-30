@@ -97,7 +97,7 @@ Cooperative task handle. Tasks run on the same program thread and switch only at
 |----------|-----------|-------------|
 | `Task.spawn` | `fn<T>(f: fn() T) Task<T>` | Start `f` as a task and return a handle for its eventual result |
 | `Task.await` | `fn<T>(task: Task<T>) T` | Suspend until `task` completes, then return its result; propagates a task failure as a trap |
-| `Task.try_await` | `fn<T>(task: Task<T>) Result<T, String>` | Suspend until `task` completes; return `.Ok(value)` on success or `.Err(message)` for any failure raised by the task, including runtime traps |
+| `Task.try_await` | `fn<T>(task: Task<T>) Result<T, String>` | Suspend until `task` completes; return `.Ok(value)` on success or `.Err(message)` for any failure raised by the task, including runtime traps. `proc.exit` is no failure, it ends the program |
 | `Task.yield` | `fn() Void` | Yield control to the scheduler so another runnable task can make progress |
 
 ### `Channel<T>`
@@ -855,7 +855,8 @@ Process and environment.
 | `args` | `fn() Vector<String>` | The path of the program, then its arguments: those after `--` in `twk run file.tw -- a b` |
 | `env` | `fn(name: String) Option<String>` | Environment variable lookup |
 | `cwd` | `fn() String` | Current working directory |
-| `exit` | `fn(code: Int) Never` | Exit process (never returns) |
+| `exit` | `fn(code: Int) Never` | End the whole program with this exit code, also when a task calls it (see below) |
+| `set_running_test` | `fn(name: String?) String?` | For test runners: say which test runs from now on, and get the one before. While a test runs, `exit` prints its name, and never ends the program with the exit code 0 |
 | `command` | `fn(words: Vector<String>) Command` | A program and its arguments, with the environment and working directory of this process |
 | `.run()` | `fn(cmd: Command) Finished!RunError` | Start the program with an empty input, and wait for its end |
 
@@ -864,6 +865,11 @@ type Command = .{ words: Vector<String>, folder: String, env: Dict<String, Strin
 type Finished = .{ exit_code: Int, stdout: String, stderr: String }
 type RunError = { NotFound, PermissionDenied, Other(String) }
 ```
+
+`exit` ends all of the program. Everything printed before is written. Other tasks do not get to finish, whoever waits for the task that called it
+gets no answer, also not with `try_await`, and no `defer` runs. A task that only wants to end itself returns. A program that was started with
+`.run()` goes on without this one. Where JavaScript runs the program, `run` returns the exit code and the process goes on. A library from `twk build --lib` has
+ended after it as well: the call of the export throws an error with the name `HostExit` and the `code`, and so does each later call.
 
 No shell looks at the words. A name without `/` is looked up in `PATH`. `env` has variables beside those of this process or in place
 of them, and `folder` is another working directory. `NotFound` means that there is no such program or no such folder. If a signal ended the

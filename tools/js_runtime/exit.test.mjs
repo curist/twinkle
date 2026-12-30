@@ -29,9 +29,13 @@ let cases;
 const casesPath = () => (cases ??= compiled("cases", join(SYSTEM, "exit.tw")));
 
 /** Runs node with an input that stays open. Both outputs go to the same place. */
-function node(args, input = "") {
+function node(args, { input = "", env = {}, cwd } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn("sh", ["-c", 'exec node "$@" 2>&1', "sh", ...args], { stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn("sh", ["-c", 'exec node "$@" 2>&1', "sh", ...args], {
+      stdio: ["pipe", "pipe", "inherit"],
+      env: { ...process.env, ...env },
+      cwd,
+    });
     child.stdin.on("error", () => {}).write(input);
     let output = "";
     const limit = setTimeout(() => {
@@ -70,7 +74,7 @@ async function someTurns() {
   for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
-const inHost = (program, args, input) => node([HOST, here, program, ...args], input);
+const inHost = (program, args, input) => node([HOST, here, program, ...args], { input });
 
 for (const [name, { code, output }] of Object.entries(CASES)) {
   test(`exit: ${name}`, async () => {
@@ -197,6 +201,38 @@ _ := Task.spawn(fn() { proc.exit(3) }).try_await()
   const got = await inHost(outer, [inner]);
   assert.deepEqual(got, { code: 0, output: "the host goes on after 3\n" });
 });
+
+// --- a test that calls it is no success ---
+
+const SUITES = `
+use @std.proc
+use @std.testing
+
+testing.run_all([
+  testing.suite("some")
+    .test("before", fn() { .Ok })
+    .test("in a task", fn() {
+      code := proc.env("CODE").unwrap() == "0"
+      t := Task.spawn(fn() Int { proc.exit(if code { 0 } else { 7 }) })
+      _ := t.try_await()
+      .Ok
+    })
+    .test("after", fn() { .Ok }),
+])
+`;
+
+for (const [code, ends] of [["0", 1], ["7", 7]]) {
+  test(`exit: a test that calls proc.exit(${code}) fails the run`, async () => {
+    const project = mkdtempSync(join(folder, "tests-"));
+    writeFileSync(join(project, "twinkle.toml"), `[project]\nname = "some"\n\n[test]\nentries = ["tests.tw"]\n`);
+    writeFileSync(join(project, "tests.tw"), SUITES);
+    const twk = (args) => node([join(here, "node_main.mjs"), ...args], { env: { CODE: code, NO_COLOR: "1" }, cwd: project });
+    const message =
+      `.\nerror: the test some::in a task called proc.exit(${code}), which ended the program before all tests were done\n`;
+    assert.deepEqual(await twk(["run", "tests.tw"]), { code: ends, output: message });
+    assert.deepEqual(await twk(["test"]), { code: 1, output: message });
+  });
+}
 
 // --- libraries: the host goes on, and the library does not ---
 

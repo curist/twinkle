@@ -255,7 +255,7 @@ have to call back into it.
 | `twinkle_runtime.args` | `() → (ref $Array)` | Command-line arguments as array of strings |
 | `twinkle_runtime.env` | `(ref null $String) → (ref $Array)` | Get environment variable; returns 1-element array or empty |
 | `twinkle_runtime.cwd` | `() → (ref $String)` | Current working directory |
-| `twinkle_runtime.exit` | `(i64) → ()` | Exit process with given code (declared `Never`; must not return) |
+| `twinkle_runtime.exit` | `(i64) → ()` | End the whole program with this exit code (declared `Never`; must not return). See [the end of a program](#the-end-of-a-program) |
 | `twinkle_runtime.now` | `() → (f64)` | Milliseconds since the runtime time origin |
 | `twinkle_runtime.run_wasm` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | Run a child Wasm module (bytes, argv, source_root); returns its exit code |
 | `twinkle_runtime.runs_wasm` | `() → (i32)` | True (1) if `run_wasm` works. In a native program it does not |
@@ -339,6 +339,25 @@ about this.
 The plain function throws an error with the name of the extern if the host returns a Promise. The plain
 operations on tasks and channels throw one if they have no answer at once. The scheduler goes on after
 the library is loaded: the end of an export lets the tasks run that it started or woke.
+
+### The end of a program
+
+A program ends once: with `twinkle_runtime.exit`, or when its result is known. In the JS runtime this is
+its `ProgramEnd`. The process that runs the program may go on, so from then on
+
+- the scheduler gives no turn to any task, whatever they waited for;
+- what they wait for is given up, because it would keep the process from ending: timers, input, connections
+  and Wasm programs started with `run_wasm`. A program started with `run_process` goes on, but nobody waits for it;
+- the exports of a library throw the `HostExit` again.
+
+`exit` reaches the end before it throws, so no JS code between it and the scheduler can turn it into something
+else. A host operation that waits calls `end.onEnd(giveUp)`, and the function that this returns when it does not wait any
+more. Host adapters get the `ProgramEnd` as `runtime.end` in `readStdinAsync`, and as the last argument of `runProcess`.
+
+A promise from an extern of the user cannot be given up. When it is fulfilled later, nothing happens.
+
+If a task of a loaded library calls `exit`, no caller is there to get the error. It becomes an unhandled
+rejection, like a failure of a task that nobody asks for.
 
 ### Runtime trap traces
 
