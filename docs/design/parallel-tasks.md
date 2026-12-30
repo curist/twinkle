@@ -154,6 +154,9 @@ them out of loops. What must hold everywhere: each value that a field ever has i
   the walk that we just got rid of. This corrects what native-backend.md assumed. The price is about one nanosecond for each operation. In a program
   without tasks they stay ordinary loads and stores.
 - What is stored is frozen, as today.
+- **A cell in a cell** needs nothing more: both are atomic, each for itself. Freezing ends at a cell, as what it holds was frozen when it was stored. There is no step over both, so a reader can
+  see the new inner value with the old outer one.
+- **A buffer in a cell:** the cell protects which buffer it is, not what is in it. A task that got the buffer keeps it when the cell gets another one, and if that one is freed, it uses memory that may belong to somebody else.
 - If the function for `update` changes the same cell, native never ends, as in Clojure. Today, on both backends, the inner change is silently lost. The same holds if that function
   waits: today updates of other tasks are lost (tried: 1 instead of 11), native will then run it again.
 - Many threads that count in one cell get in each other's way. That is so with every method, and faster than a mutex only with few threads.
@@ -302,7 +305,7 @@ Text for section 15 of the specification, in place of its first paragraph and of
 Text for section 13.6, in place of the sentence about `update`:
 
 > A cell can be shared between tasks. `get` and `set` read and write the whole value. `update(f)` replaces the value by `f(value)` in one step: if another task changed the cell meanwhile, `f` is called
-> again with the new value. **So `f` can run more than once**, and should only calculate: no output, no waiting, and no change to the same cell, with which it may never end. `update` returns the value
+> again with the new value. **So `f` can run more than once**, and should only calculate: no output, no waiting, no change to another cell or a buffer, which would happen again each time, and no change to the same cell, with which it may never end. `update` returns the value
 > that it stored. A `get` followed by a `set` is two steps, and a change between them is lost. There is no step over two cells. What has to change together goes into one record in one cell.
 
 `Buffer` in API.md: "Two tasks that use the same buffer at the same time have to agree on who writes where. Nothing protects its content. Making and freeing buffers is safe."
