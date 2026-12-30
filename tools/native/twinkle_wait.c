@@ -46,6 +46,8 @@ struct child {
 #define check_books()
 #define check_children_before(side)
 #define check_has_left(w)
+#define check_is_in_line(w)
+#define check_line_ends(side)
 #endif
 
 static void *resized(void *old, size_t size) {
@@ -117,6 +119,7 @@ static __attribute__((noinline)) void ask_for(struct tw_source *s) {
 }
 
 static void leave_line(struct tw_wait *w) {
+  check_is_in_line(w);
   struct tw_wait *before = 0;
   for (struct tw_wait *x = w->side->first; x != w; x = x->next) before = x;
   if (before) before->next = w->next;
@@ -148,6 +151,7 @@ static void serve(struct tw_side *side) {
 }
 
 static void stop_side(struct tw_side *side) {
+  check_line_ends(side);
   if (side->served) side->served->source = 0;
   for (struct tw_wait *w; (w = side->first);) {
     side->first = w->next;
@@ -229,11 +233,23 @@ void tw_sleep(int64_t ms) {
   check_ends(&w);
 }
 
-// Ends the turn, and lets the outside have the next one.
+// Tasks that never stop to yield would keep the others from time and input. So now and then a yield steps back: at the first
+// one, and then after 4 ms. Tests cannot depend on a clock (twinkle_turns.h), and count.
+#ifdef TW_TASK_SEED
+static uint32_t yields_left;
+static bool is_time_to_step_back(void) { return !yields_left || !--yields_left; }
+static void note_step_back(uint64_t now) { yields_left = 64; }
+#else
 static uint64_t last_pause;
+static bool is_time_to_step_back(void) { return tw_nanoseconds() - last_pause >= 4 * MS; }
+static void note_step_back(uint64_t now) { last_pause = now; }
+#endif
+
+// Ends the turn, and lets the outside have the next one.
 static void step_back(void) {
-  last_pause = tw_nanoseconds();
-  struct tw_wait w = new_wait(last_pause + MS);
+  uint64_t now = tw_nanoseconds();
+  note_step_back(now);
+  struct tw_wait w = new_wait(now + MS);
   w.pauses = true;
   add_to_heap(&w);
   tw_outside_first = true;
@@ -249,19 +265,30 @@ static bool pause_for_outside(void) {
 
 void tw_yield(void) {
   tw_need_room();
-  if (tw_nanoseconds() - last_pause < 4 * MS) {
+  if (is_time_to_step_back()) {
+    step_back();
+  } else {
     tw_wake(tw_task_that_runs());
     tw_park();
-  } else {
-    // Tasks that never stop to yield would keep the others from time and input.
-    step_back();
   }
 }
 
-// False if nothing came in time. A negative time is no limit.
-bool tw_wait_for_input(int64_t ms) {
+// Another process can have the same input, and be faster. Then there is nothing to read, and this waits again until the same time.
+char *tw_read_input(int64_t most, int64_t ms, size_t *length) {
   static struct tw_source input;
-  return tw_wait_for(&input, &input.in, ms < 0 ? TW_NEVER : tw_in_ms(ms), false) == TW_READY;
+  uint64_t until = ms < 0 ? TW_NEVER : tw_in_ms(ms);
+  for (bool again = false;; again = true) {
+    if (tw_wait_for(&input, &input.in, until, again) != TW_READY) return 0;
+    char *bytes = resized(0, (size_t)most);
+    ssize_t n = read(input.fd, bytes, (size_t)most);
+    int error = n < 0 ? tw_errno() : 0;
+    if (error != EINTR && error != EAGAIN) {
+      // An error is the end as well, or a program that reads until the end would never stop.
+      *length = n > 0 ? (size_t)n : 0;
+      return bytes;
+    }
+    free(bytes);
+  }
 }
 
 static bool child_has_ended(void *what) {

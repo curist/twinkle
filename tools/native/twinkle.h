@@ -686,7 +686,9 @@ tw_ref tw_task_await(tw_ref task);
 tw_ref tw_task_try_await(tw_ref task);
 void tw_yield(void);
 void tw_sleep(int64_t ms);
-bool tw_wait_for_input(int64_t ms);
+// What there is to read, at most `most` bytes, as soon as there is something. No bytes are the end, and null means that
+// nothing came in time. A negative time is no limit. Freed by the caller.
+char *tw_read_input(int64_t most, int64_t ms, size_t *length);
 tw_ref tw_channel_new(int32_t capacity);
 bool tw_channel_send(tw_ref channel, tw_ref v);
 tw_ref tw_channel_receive(tw_ref channel);

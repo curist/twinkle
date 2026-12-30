@@ -895,7 +895,7 @@ is to be measured too: V8 may do much of it already, but code that it has not op
 `boot/compiler/codegen/c/versions.tw` lists the functions of the shared runtime that have a version in C. The emitter only declares these, so
 clang rejects a version with other parameters and does not link without one. The compiler's tests see to it that the runtime still has each of them.
 
-- Built: equality and order of strings, and search in them (`tools/native/twinkle_text.h`). `tools/native/text_check.py` makes mistakes in these on purpose.
+- Built: equality and order of strings, and search in them (`tools/native/twinkle_text.h`). `tools/native/text_check.py` compares them with simple loops, for all lengths and positions, and makes mistakes in them on purpose.
 - Copying bytes becomes `memcpy`, instead of groups of eight.
 - UTF-8 checks can use vector instructions.
 - The hash of dicts can use instructions for wide multiplication or AES. It must keep the guarantees of [dict-hash.md](dict-hash.md).
@@ -1198,6 +1198,8 @@ Two backends for the same module are the best test we can have: **every program 
    all objects before marking. Without them, missed roots show up as rare crashes far from the cause. The check looks at **all objects since the last collection, also
    those that are dead by now**: each was complete when the next one was made, and what it refers to was alive then. So a missing reference shows at the next collection, and does
    not depend on whether anybody uses it. `tools/native/connection_check.py` makes mistakes in the connection on purpose, and all have to be noticed.
+   `tools/native/direct_check.py` looks at parts of the runtime by themselves: drivers in C call the real scheduler and the real functions, and compare what is written down
+   after each step, such as the queue of tasks, the ring of a channel and the roots, with what has to be there.
 5. Clang's checks for undefined behavior and wrong addresses. The second needs help with a conservative collector.
 6. At `-O0` and `-O2`. A difference between them points to undefined behavior in our C. The collector is always built with `-O2`, so it is the sanitizers that look for that there.
 7. The collector alone, on Wasm: random heaps against a model that finds what is alive in the simplest way.
@@ -1211,7 +1213,8 @@ programs are for `make fuzz` and the nightly tests, which print the seed of a fa
 
 **On Linux** the same tests run. In CI (`.github/workflows/native.yml`) they do so on machines with each of the two processors. From another system, `tools/native/linux_check.sh` compiles there and
 runs the programs in a container, with `--arch amd64` for the other processor if the container system can emulate it. `NATIVE_TARGET` and `NATIVE_RUN` in `check.py` are
-what it is made of. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers, memory that goes back to the system, and NaN. For tasks it is `task_check.py`: switching, stacks that run out, very many tasks, and input that arrives in between. The
+what it is made of. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers, memory that goes back to the system, and NaN. For tasks it is `task_check.py`: switching, stacks that run out, very many tasks, and input that arrives in between. In which
+order tasks go on that wait for something is in `tools/native/wait_check.py`, with a system that is made up: a list says what the runtime has to ask, and gives the answers. The
 address sanitizer needs the clang of the system that the program runs on, so its builds are only for macOS and for Linux machines.
 
 Rosetta, which emulates x86-64 on a Mac, also in containers, ends a program with an error of its own when the stack runs out between two pushes at the start of a function. A

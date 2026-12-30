@@ -37,6 +37,7 @@ pub type World = .{
   dead: Vector<Address>,
   seed: Int,
   allocated: Int,
+  since_collection: Int,
   most_alive: Int,
   collections: Int,
   given_back: Int,
@@ -72,6 +73,7 @@ pub fn world_in(addresses: Int, size: Int, allowance: Int, seed: Int) World {
     dead: [],
     seed,
     allocated: 0,
+    since_collection: 0,
     most_alive: 0,
     collections: 0,
     given_back: 0,
@@ -97,21 +99,43 @@ fn room(o: Object) Int {
   types.room(o.type_id, o.length)
 }
 
-// What a word that is no reference holds. It looks like one, so nobody can mix them up.
+// What a word that is no reference holds. It looks like one, so nobody can mix them up. Like all that is random here, it depends
+// on places in the heap and not on where the system has put the heap, so that each run does the same.
 fn filler(h: Heap, at: Address, word: Int) Int {
-  heap.start(h) + ((at + 8 * word) * 31 & 0xFFFF8)
+  start := heap.start(h)
+  start + ((at + 8 * word - start) * 31 & 0xFFFF8)
 }
 
-// The words behind the header that are written and checked: of a huge object the first ones, and
-// the last.
-fn written_words(words: Int) Vector<Int> {
-  collect k in 1..words.min(40001) {
-    if k == 40000 {
-      words - 1
-    } else {
-      k
-    }
+// Of a huge object only so many words are written and checked, and the last one.
+most_checked := 40000
+
+// Writes all of these behind the header.
+fn write_words(h: Heap, at: Address, words: Int) {
+  start := heap.start(h)
+  for word in 1..words.min(most_checked) {
+    // The same as `filler`, for one after the other.
+    place := at + 8 * word
+    raw.store64(place, start + ((place - start) * 31 & 0xFFFF8))
   }
+  if words > most_checked {
+    raw.store64(at + 8 * (words - 1), filler(h, at, words - 1))
+  }
+}
+
+// Whether all of them still hold that.
+fn has_words(h: Heap, at: Address, words: Int) Bool {
+  start := heap.start(h)
+
+  // The bits that differ somewhere. So there is no jump for each word.
+  different := 0
+  for word in 1..words.min(most_checked) {
+    place := at + 8 * word
+    different = different | raw.load64(place) ^ start + ((place - start) * 31 & 0xFFFF8)
+  }
+  if words > most_checked {
+    different = different | raw.load64(at + 8 * (words - 1)) ^ filler(h, at, words - 1)
+  }
+  different == 0
 }
 
 // ── The program ────────────────────────────────────────────────────────
@@ -143,35 +167,38 @@ pub fn available(w: World) Int {
   heap.most_memory(h) - heap.memory(h) + empty
 }
 
-// The blocks that were in use once and have no memory now.
-fn without_memory(w: World) Dict<Address, Bool> {
+// For each block that was in use once, whether it has memory now.
+fn with_memory(w: World) Vector<Bool> {
   h := w.heap
-  found: Dict<Address, Bool> = Dict.new()
-  block := heap.start(h)
-  for block < heap.end(h) {
-    if !blocks.has_memory(h, block) {
-      found[block] = true
-    }
-    block = block + heap.block_size()
+  collect n in 0..(heap.end(h) - heap.start(h)) / heap.block_size() {
+    blocks.has_memory(h, heap.start(h) + n * heap.block_size())
   }
-  found
 }
 
 // The state counts the memory of all blocks, and within the limit. Blocks without memory hold nothing,
-// and nobody has touched them since they gave it back. `before` are those that had none before the
+// and nobody has touched them since they gave it back. `before` is what `with_memory` said before the
 // last object was made.
-fn check_memory(w: World, before: Dict<Address, Bool>) Result<World, String> {
+fn check_memory(w: World, before: Vector<Bool>) Result<World, String> {
   h := w.heap
-  now := w.without_memory()
-  counted := heap.end(h) - heap.start(h) - now.len() * heap.block_size()
+  now := w.with_memory()
+  counted := 0
+  for has_memory in now {
+    if has_memory {
+      counted = counted + heap.block_size()
+    }
+  }
   if heap.memory(h) != counted or counted > heap.most_memory(h) {
     return .Err(
       "the blocks have ${counted} bytes of at most ${heap.most_memory(h)}, but ${heap.memory(h)} are counted",
     )
   }
   given_back := 0
-  for block, _ in now {
-    if !before.has(block) {
+  for has_memory, n in now {
+    if has_memory {
+      continue
+    }
+    block := heap.start(h) + n * heap.block_size()
+    if n >= before.len() or before[n] {
       given_back = .inc()
     }
     for k in 0..6 {
@@ -179,7 +206,7 @@ fn check_memory(w: World, before: Dict<Address, Bool>) Result<World, String> {
       word := case k {
         0 => 0,
         1 => last,
-        _ => random(w.seed, block + w.allocated, k, last),
+        _ => random(w.seed, block - heap.start(h) + w.allocated, k, last),
       }
       if raw.load64(block + 8 * word) != 0 {
         return .Err("somebody wrote to ${block + 8 * word}, which has no memory")
@@ -205,10 +232,10 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
 
   // In a large heap only collections look at this, since it takes long.
   is_watched := heap.most_memory(h) <= 1 << 22
-  without := if is_watched {
-    w.without_memory()
+  before: Vector<Bool> = if is_watched {
+    w.with_memory()
   } else {
-    Dict.new()
+    []
   }
   thread := w.threads[random(w.seed, w.allocated, 1, w.threads.len())]
   at := take_own(h, thread, size)
@@ -235,20 +262,24 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
     w = try w.collect_and_check()
     at = allocate.allocate(h, thread, size)
   }
+
+  // All objects since the last collection lie in memory that nobody else has.
+  w.since_collection = w.since_collection + size
+  if w.since_collection > heap.most_memory(h) {
+    return .Err("no collection, although ${w.since_collection} bytes were taken since the last one")
+  }
   if at % 8 != 0 or at < heap.start(h) or at + size > heap.end(h) or w.objects.has(at) {
     return .Err("no place for an object: ${at} in ${heap.start(h)} to ${heap.end(h)}")
   }
   if is_watched and w.taken() != taken {
-    w = try w.check_memory(without)
+    w = try w.check_memory(before)
   }
 
   raw.store64(at, object.header(type_id, length))
-  for word in written_words(size / 8) {
-    raw.store64(at + 8 * word, filler(h, at, word))
-  }
-  references := collect offset, k in types.reference_offsets(type_id, length) {
+  write_words(h, at, size / 8)
+  references := collect k in 0..types.reference_count(type_id, length) {
     value := reference(k)
-    raw.store64(at + offset, value)
+    raw.store64(at + types.reference_offset(type_id, k), value)
     value
   }
   w.objects[at] = .{ at, type_id, length, references }
@@ -260,7 +291,7 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
 /// The reference `k` of the object at `at` becomes `value`.
 pub fn set_reference(w: World, at: Address, k: Int, value: Int) World {
   o := w.objects[at].unwrap()
-  raw.store64(at + types.reference_offsets(o.type_id, o.length)[k], value)
+  raw.store64(at + types.reference_offset(o.type_id, k), value)
   o.references[k] = value
   w.objects[at] = o
   w
@@ -286,23 +317,30 @@ pub fn make_many(w: World, type_id: Int, length: Int, count: Int) Result<World, 
 
 // ── The model ──────────────────────────────────────────────────────────
 
-// All objects, and where they start, in order.
-type Places = .{ starts: Vector<Address>, objects: Dict<Address, Object> }
+// All objects in the order of their addresses, with their first address and the one behind the last. What else is said
+// about each of them is in another vector, at the same place.
+type Places = .{ starts: Vector<Address>, ends: Vector<Address>, objects: Vector<Object> }
 
 fn places(w: World) Result<Places, String> {
   starts := w.objects.keys().sort()
+  objects := collect at in starts {
+    w.objects[at].unwrap()
+  }
   end := heap.start(w.heap)
-  for at in starts {
+  for at, i in starts {
     if at < end {
       return .Err("the object at ${at} starts before ${end}, where another one ends")
     }
-    end = at + w.objects[at].unwrap().room()
+    end = at + objects[i].room()
   }
-  .Ok(.{ starts, objects: w.objects })
+  ends := collect o in objects {
+    o.at + o.room()
+  }
+  .Ok(.{ starts, ends, objects })
 }
 
-// The start of the object that `number` is an address in, or 0.
-fn object_at(p: Places, number: Int) Address {
+// The place of the last object that does not start behind `number`, or -1.
+fn place_before(p: Places, number: Int) Int {
   low := 0
   high := p.starts.len()
   for low < high {
@@ -313,31 +351,32 @@ fn object_at(p: Places, number: Int) Address {
       high = middle
     }
   }
-  if low == 0 {
-    return 0
-  }
-  at := p.starts[low - 1]
-  if number < at + p.objects[at].unwrap().room() {
-    at
+  low - 1
+}
+
+// The start of the object that `number` is an address in, or 0.
+fn object_at(p: Places, number: Int) Address {
+  place := p.place_before(number)
+  if place >= 0 and number < p.ends[place] {
+    p.starts[place]
   } else {
     0
   }
 }
 
-fn alive(w: World, roots: Vector<Address>) Dict<Address, Bool> {
-  found: Dict<Address, Bool> = Dict.new()
+// Whether each object is a root or can be reached from one.
+fn alive(p: Places, roots: Vector<Address>) Vector<Bool> {
+  found := Vector.make(p.starts.len(), false)
   open := roots
   for open.len() > 0 {
     at := open[open.len() - 1]
     open = .drop_last()
-    case w.objects[at] {
-      .Some(o) => if !found.has(at) {
-        found[at] = true
-        for reference in o.references {
-          open = .append(reference)
-        }
-      },
-      .None => {},
+    place := p.place_before(at)
+    if place >= 0 and p.starts[place] == at and !found[place] {
+      found[place] = true
+      for reference in p.objects[place].references {
+        open = .append(reference)
+      }
     }
   }
   found
@@ -370,10 +409,10 @@ fn questions(w: World, p: Places) Vector<Int> {
     }
     if p.starts.len() > 0 {
       at := p.starts[at_random(200 + i, p.starts.len())]
-      room := w.objects[at].unwrap().room()
-      numbers = .concat(
-        [at, at - 1, at + 1, at + at_random(300 + i, room), at + room - 1, at + room, at + room + 8],
-      )
+      room := p.ends[p.place_before(at)] - at
+      numbers = .append(at).append(at - 1).append(at + 1).append(at + at_random(300 + i, room)).append(
+        at + room - 1,
+      ).append(at + room).append(at + room + 8)
     }
   }
   numbers
@@ -393,10 +432,11 @@ fn check_search(w: World, p: Places, numbers: Vector<Int>) Result<Void, String> 
 pub fn collect_and_check(w: World) Result<World, String> {
   h := w.heap
   w.collections = .inc()
+  w.since_collection = 0
   at_random := fn(k: Int, n: Int) Int { random(w.seed, -w.collections, k, n) }
   p := try w.places()
   numbers := w.questions(p)
-  without := w.without_memory()
+  before := w.with_memory()
 
   // Whether an address is asked for before others in the same place makes no difference.
   for t in w.threads {
@@ -455,13 +495,15 @@ pub fn collect_and_check(w: World) Result<World, String> {
   if w.is_checked() {
     check.fill_dead(h)
   }
-  try assert.equal(w.taken(), 0)
+  if w.taken() != 0 {
+    return .Err("${w.taken()} bytes are still counted after a collection")
+  }
 
-  alive := w.alive(known)
-  try w.check_tables(p, alive, without, used)
-  try w.check_contents(alive)
+  alive := p.alive(known)
+  try w.check_tables(p, alive, before, used)
+  try w.check_contents(p, alive)
   given_back := w.given_back
-  w = try w.check_memory(without)
+  w = try w.check_memory(before)
   try assert.equal(w.given_back, given_back)
   .Ok(w.without_dead(p, alive))
 }
@@ -491,161 +533,157 @@ fn lines_in_block() Int {
   heap.block_size() / heap.line_size()
 }
 
-fn check_tables(
-  w: World,
-  p: Places,
-  alive: Dict<Address, Bool>,
-  without: Dict<Address, Bool>,
-  used: Int,
-) Result<Void, String> {
+// The words that have a bit for each line of a block.
+fn words_of_block() Int {
+  lines_in_block() / 64
+}
+
+// The bits of the lines that the small objects from `place` on use in the block that starts at `block`, and how many of
+// these objects there are.
+type UsedLines = .{ words: Vector<Int>, objects: Int }
+
+fn lines_used_from(p: Places, alive: Vector<Bool>, place: Int, block: Address) UsedLines {
+  words := Vector.make(words_of_block(), 0)
+  first := place
+  for place < p.starts.len() and p.starts[place] < block + heap.block_size() {
+    if alive[place] {
+      o := p.objects[place]
+      from := o.at - block
+      last := (from + types.size(o.type_id, o.length) - 1) / heap.line_size()
+      line := from / heap.line_size()
+
+      // All lines up to the last one, or to the end of a word.
+      for line <= last {
+        count := (last - line + 1).min(64 - line % 64)
+        ones := if count == 64 {
+          -1
+        } else {
+          (1 << count) - 1
+        }
+        words[line / 64] = words[line / 64] | ones << line % 64
+        line = line + count
+      }
+    }
+    place = .inc()
+  }
+  .{ words, objects: place - first }
+}
+
+fn check_tables(w: World, p: Places, alive: Vector<Bool>, before: Vector<Bool>, used: Int) Result<
+  Void,
+  String,
+> {
   h := w.heap
   start := heap.start(h)
   starts := bits.origin(h, heap.starts(h))
-
-  // For each block with small objects which of its lines they use, and how many. The objects come in order, so
-  // `of_block` and `count` are those of the latest `block`.
-  used_lines: Dict<Int, Vector<Bool>> = Dict.new()
-  in_block: Dict<Int, Int> = Dict.new()
-  block := -1
-  of_block: Vector<Bool> = []
   count := 0
-  large: Dict<Int, Int> = Dict.new()
-  for at in p.starts {
-    if !alive.has(at) {
-      continue
-    }
-    if !bits.has(starts, at) {
-      return .Err("the object at ${at} is alive, but not marked")
-    }
-    o := w.objects[at].unwrap()
-    size := types.size(o.type_id, o.length)
-    if size > heap.block_size() {
-      for n in 0..heap.blocks_for(size) {
-        large[(at - start) / heap.block_size() + n] = n
-      }
-      continue
-    }
-
-    // An object that is not large is in one block.
-    if (at - start) / heap.block_size() != block {
-      if count > 0 {
-        used_lines[block] = of_block
-        in_block[block] = count
-      }
-      block = (at - start) / heap.block_size()
-      of_block = Vector.make(lines_in_block(), false)
-      count = 0
-    }
-    from := at - start - block * heap.block_size()
-    for line in from / heap.line_size()..(from + size - 1) / heap.line_size() + 1 {
-      if !of_block[line] {
-        of_block[line] = true
-        count = .inc()
+  for is_alive, place in alive {
+    if is_alive {
+      count = .inc()
+      if !bits.has(starts, p.starts[place]) {
+        return .Err("the object at ${p.starts[place]} is alive, but not marked")
       }
     }
   }
-  if count > 0 {
-    used_lines[block] = of_block
-    in_block[block] = count
-  }
-
-  all_used := 0
-  for _, count in in_block {
-    all_used = all_used + count
-  }
-
   marked := 0
+  found_starts := heap.starts(h)
   for i in 0..(heap.end(h) - start) / 512 {
-    word := raw.load64(heap.starts(h) + 8 * i)
-    for word != 0 {
-      word = word & word - 1
-      marked = .inc()
-    }
+    marked = marked + raw.count_ones(raw.load64(found_starts + 8 * i))
   }
-  if marked != alive.len() {
-    return .Err("${marked} are marked, but ${alive.len()} are alive")
+  if marked != count {
+    return .Err("${marked} are marked, but ${count} are alive")
   }
 
+  // The blocks and the objects in them, both in order.
+  table := heap.lines(h)
+  all_used := 0
+  place := 0
+  large_block := 0
+  end_of_large := 0
   for block in 0..(heap.end(h) - start) / heap.block_size() {
-    expected := case large[block] {
-      .Some(n) => (1 << 31) + n,
-      .None => if without.has(start + block * heap.block_size()) {
-        lines_in_block() + 1
-      } else {
-        lines_in_block() - in_block[block].unwrap_or(0)
-      },
-    }
     at := start + block * heap.block_size()
-    case used_lines[block] {
-      // Most blocks of a large heap. This is quicker than to ask for each line.
-      .None => if lines.used_in_block(h, at) != 0 {
-        return .Err("lines of block ${block} are used, but no small object is there")
-      },
-      .Some(of_block) => {
-        for should_be, line in of_block {
-          is_used := lines.is_used(h, at + heap.line_size() * line)
-          if is_used != should_be {
-            return .Err(
-              "line ${line} of block ${block}: used should be ${should_be}, but is ${is_used}",
-            )
-          }
+
+    // A large one is alone in its blocks.
+    if place < p.starts.len() and p.starts[place] == at {
+      o := p.objects[place]
+      size := types.size(o.type_id, o.length)
+      if size > heap.block_size() {
+        if alive[place] {
+          large_block = block
+          end_of_large = block + heap.blocks_for(size)
         }
-      },
+        place = .inc()
+      }
+    }
+    small := p.lines_used_from(alive, place, at)
+    place = place + small.objects
+    in_block := 0
+    for word, i in small.words {
+      in_block = in_block + raw.count_ones(word)
+      found := raw.load64(table + 8 * (block * words_of_block() + i))
+      if found != word {
+        line := 64 * i + raw.zeros_below(found ^ word)
+        return .Err(
+          "line ${line} of block ${block} is used and should not be, or the other way round",
+        )
+      }
+    }
+    all_used = all_used + heap.line_size() * in_block
+    expected := cond {
+      block < end_of_large => (1 << 31) + block - large_block,
+      block < before.len() and !before[block] => lines_in_block() + 1,
+      _ => lines_in_block() - in_block,
+    }
+    if block < end_of_large {
+      all_used = all_used + heap.block_size()
     }
     found := raw.load32(heap.blocks(h) + 4 * block)
     if found != expected {
       return .Err("the entry of block ${block} should be ${expected}, but is ${found}")
     }
   }
-  assert.equal(used, heap.line_size() * all_used + heap.block_size() * large.len())
+  assert.equal(used, all_used)
 }
 
-fn check_contents(w: World, alive: Dict<Address, Bool>) Result<Void, String> {
-  for at, _ in alive {
-    o := w.objects[at].unwrap()
-    wrong := raw.load64(at) != object.header(o.type_id, o.length)
-    offsets := types.reference_offsets(o.type_id, o.length)
+fn check_contents(w: World, p: Places, alive: Vector<Bool>) Result<Void, String> {
+  for is_alive, place in alive {
+    if !is_alive {
+      continue
+    }
+    o := p.objects[place]
+    right := raw.load64(o.at) == object.header(o.type_id, o.length)
     for reference, k in o.references {
-      wrong = wrong or raw.load64(at + offsets[k]) != reference
+      right = right and raw.load64(o.at + types.reference_offset(o.type_id, k)) == reference
     }
-    if offsets.is_empty() {
-      // Without `written_words` and `filler`, since this happens far more often than anything else.
-      words := o.room() / 8
-      start := heap.start(w.heap)
-      for word in 1..words.min(40000) {
-        place := at + 8 * word
-        wrong = wrong or raw.load64(place) != start + (place * 31 & 0xFFFF8)
-      }
-      if words > 40000 {
-        wrong = wrong or raw.load64(at + 8 * (words - 1)) != filler(w.heap, at, words - 1)
-      }
+    if o.references.is_empty() {
+      right = right and has_words(w.heap, o.at, o.room() / 8)
     }
-    if wrong {
-      return .Err("the object at ${at} of type ${o.type_id} has changed")
+    if !right {
+      return .Err("the object at ${o.at} of type ${o.type_id} has changed")
     }
   }
   .Ok
 }
 
-fn without_dead(w: World, p: Places, alive: Dict<Address, Bool>) World {
+fn without_dead(w: World, p: Places, alive: Vector<Bool>) World {
   objects: Dict<Address, Object> = Dict.new()
   dead: Vector<Address> = []
   bytes := 0
-  for at in p.starts {
-    o := w.objects[at].unwrap()
-    if alive.has(at) {
-      objects[at] = o
+  for o, place in p.objects {
+    if alive[place] {
+      objects[o.at] = o
       bytes = bytes + o.room()
       continue
     }
-    dead = .append(at)
+    dead = .append(o.at)
 
     // With some seeds the memory keeps its old bytes, which look like objects. With the others
     // it holds what cannot be one.
     if w.seed % 2 == 0 {
-      raw.store64(at, -1)
-      for word in written_words(o.room() / 8) {
-        raw.store64(at + 8 * word, -1)
+      words := o.room() / 8
+      raw.fill(o.at, 8 * words.min(most_checked), 0xFF)
+      if words > most_checked {
+        raw.store64(o.at + 8 * (words - 1), -1)
       }
     }
   }
