@@ -120,7 +120,7 @@ test("a trace shows the caller of a plain call, not of a returned one", () => {
 });
 
 test("an error in a small helper that a loop calls names the line in the helper", () => {
-  // The code of the helper is in the loop, so the helper has no frame of its own. How it is
+  // The code of the helper is in the loop, so there is one frame for both, with the name of the function that the line is in. How it is
   // written, straight or with branches, makes no difference to what is shown. The record is there
   // because one with branches only goes in place where that saves a record.
   const root = mkdtempSync(join(tmpdir(), "twk-trace-"));
@@ -144,7 +144,7 @@ test("an error in a small helper that a loop calls names the line in the helper"
       assert.notEqual(status, 0);
       const line = source.slice(0, source.indexOf("xs[")).split("\n").length;
       const frames = [...stderr.matchAll(/^\s*at (\S+) \(.*?:(\d+):/gm)].map((m) => [m[1], Number(m[2])]);
-      assert.deepEqual(frames, [["sum", line], ["<script>", source.split("\n").length - 1]], stderr);
+      assert.deepEqual(frames, [["helper", line], ["<script>", source.split("\n").length - 1]], stderr);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -627,9 +627,7 @@ println(down(0))
     assert.equal(run.status, 1);
     assert.equal(run.stdout, "task: stack overflow\n");
     assert.match(run.stderr, /^error: stack overflow\n --> down\.tw:2:7\n/);
-    // V8 alone would give ten calls.
-    assert.equal(run.stderr.match(/^  at down \(down\.tw:2:7\)$/gm).length, 30);
-    assert.match(run.stderr, /\n  \.\.\. and more calls\n$/);
+    assert.match(run.stderr, /\n\n  at down \(down\.tw:2:7\)\n  \.\.\. the same call over and over\n$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(rendererDir, { recursive: true, force: true });
@@ -751,7 +749,7 @@ test("twk build --c-files writes C into a folder, with a list of what belongs to
     const build = () => twk(root, ["build", "a.tw", "--c-files", "made/c"]);
     assert.equal(build().status, 0);
     const names = readFileSync(list, "utf8");
-    assert.deepEqual(names.trimEnd().split("\n").concat("files.txt", "traces.txt").sort(), readdirSync(join(root, "made/c")).sort());
+    assert.deepEqual(names.trimEnd().split("\n").concat("files.txt", "outside.txt", "traces.txt").sort(), readdirSync(join(root, "made/c")).sort());
     assert.match(readFileSync(join(root, "made/c/program.c"), "utf8"), /^#include "twinkle\.h"\n/);
 
     const traces = () => readFileSync(join(root, "made/c/traces.txt"), "utf8");

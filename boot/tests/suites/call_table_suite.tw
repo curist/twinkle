@@ -1,10 +1,8 @@
-use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.codegen.c.call_table.{add_call_table, version}
+use compiler.codegen.c.call_table.{add_call_table}
 use lib.debug.function_key.{key_of}
-use lib.query.keys.{hash_text}
 
 // What clang writes for a function that calls two others, where the second call is in a function that it put in
 // place. The instructions, the directives and the sections are those of each system.
@@ -53,28 +51,6 @@ elf := [
 fn added(lines: Vector<String>) Result<Vector<String>, String> {
   text := try add_call_table("${lines.join("\n")}\n", "tw_calls_3", false)
   .Ok(text.lines().filter(fn(l) { l != "" }))
-}
-
-// Objects stay in a store under this version. If the code changes and the version does not, a build takes old ones.
-fn test_version_is_that_of_the_code() Result<Void, String> {
-  code := ""
-  for file in [
-    "boot/compiler/codegen/c/call_table.tw",
-    "boot/lib/debug/function_key.tw",
-    "boot/lib/debug/steps.tw",
-  ] {
-    text := try fs
-      .read_text(file)
-      .map_err(fn(_) {
-        "cannot read ${file}"
-      })
-    for line in text.lines() {
-      if !line.trim().starts_with("//") and !line.starts_with("pub version") {
-        code = "${code}${line}\n"
-      }
-    }
-  }
-  assert.equal(version, (hash_text(code) & 0xFFFFFFFF).to_hex())
 }
 
 // The key of a name has two lines.
@@ -194,5 +170,4 @@ pub fn suite() runner.Suite {
     .test("labels calls and adds a table on Linux", test_linux)
     .test("keeps everything for a debugger", test_for_debugger)
     .test("says why it cannot", test_unfit_assembly)
-    .test("has a version that changes with the code", test_version_is_that_of_the_code)
 }

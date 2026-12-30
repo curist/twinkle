@@ -72,9 +72,9 @@ fn word(heap: Heap, n: Int) Address {
   heap + 8 * n
 }
 
-/// The size of the state in bytes.
-pub fn state_size() Int {
-  8 * (22 + queue_length())
+// So many words are here, each with its own number below this. Behind them is the queue.
+fn words() Int {
+  22
 }
 
 /// Where four words are: the next small object goes to the first, up to the third. The second and the
@@ -272,7 +272,7 @@ pub fn set_medium_cursor(heap: Heap, at: Address) {
 
 /// Where objects wait in marking while they are fetched.
 pub fn queue(heap: Heap) Address {
-  word(heap, 22)
+  word(heap, words())
 }
 
 /// A power of 2.
@@ -283,10 +283,12 @@ pub fn queue_length() Int {
 // ── Making one ─────────────────────────────────────────────────────────
 
 /// Makes a heap without objects. Its blocks have up to `most_memory` bytes of memory or a little
-/// more, somewhere in `addresses` bytes. `heap` is a place for the state, `state_size()` bytes that
-/// are 0. The program may take `least_allowance` bytes before a collection, which has to be more
-/// than 0. Before it makes an object it has to call `use_ranges`, with words that are 0 at first.
-pub fn create(heap: Heap, addresses: Int, most_memory: Int, types: Address, least_allowance: Int) {
+/// more, somewhere in `addresses` bytes. The program may take `least_allowance` bytes before a collection, which
+/// has to be more than 0. Before it makes an object it has to call `use_ranges`, with words that are 0 at first.
+///
+/// The memory for the state comes from here as well, so nobody else has to know how large it is.
+pub fn create(addresses: Int, most_memory: Int, types: Address, least_allowance: Int) Heap {
+  heap := raw.reserve(8 * (words() + queue_length()))
   blocks := blocks_for(addresses)
   size := blocks * block_size()
   most_memory = blocks_for(most_memory) * block_size()
@@ -317,6 +319,7 @@ pub fn create(heap: Heap, addresses: Int, most_memory: Int, types: Address, leas
   raw.store64(word(heap, 19), most_memory)
   raw.store64(word(heap, 20), start)
   raw.store64(word(heap, 21), start)
+  heap
 }
 
 /// Ends the program: it holds so much that there is no memory left.

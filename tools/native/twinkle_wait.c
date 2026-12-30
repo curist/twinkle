@@ -283,7 +283,7 @@ int tw_wait_for_process(pid_t process) {
 
 // Until something is due.
 static void ask_the_system(void) {
-  fflush(stdout);
+  tw_flush_output();
   for (;;) {
     struct tw_wait *next = heap_count ? heap[0] : 0;
     int ms = -1;

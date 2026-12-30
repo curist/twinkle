@@ -22,6 +22,7 @@ A program that needs a host function without a version in C is counted, and not 
 import argparse
 import collections
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -89,8 +90,8 @@ def read_c(folder):
     with open(f'{folder}/files.txt') as f:
         names = f.read().split()
     texts = {}
-    # Says whether the program has traces. It is no C, but belongs to it.
-    for name in ['traces.txt', *names]:
+    # Which compiler wrote it, and whether the program has traces. That is no C, but belongs to it.
+    for name in ['version.txt', 'traces.txt', *names]:
         with open(f'{folder}/{name}') as f:
             texts[name] = f.read()
     return texts
@@ -99,7 +100,7 @@ def read_c(folder):
 def write_c(folder, texts):
     """Writes them as the compiler does."""
     os.makedirs(folder)
-    for name, text in {**texts, 'files.txt': ''.join(f'{name}\n' for name in texts if name != 'traces.txt')}.items():
+    for name, text in {**texts, 'files.txt': ''.join(f'{name}\n' for name in texts if name.endswith('.c'))}.items():
         with open(f'{folder}/{name}', 'w') as f:
             f.write(text)
 
@@ -156,6 +157,11 @@ def difference(name, got, want):
 
 # Gives the command that follows an empty folder as its last argument. It is made where the program runs, since
 # a folder from elsewhere, as containers have them, can have errors of its own.
+# The processor that programs are built for, and whether this machine only pretends to have it. Then a file is open in place of an
+# input or output that is not there: that of the program.
+PROCESSOR = os.environ.get('NATIVE_TARGET', platform.machine()).split('-')[0].replace('arm64', 'aarch64')
+EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
+
 WITH_FOLDER = ['sh', '-c', 'folder=$(mktemp -d) && "$@" "$folder"; code=$?; rm -rf "$folder"; exit $code', 'sh']
 
 

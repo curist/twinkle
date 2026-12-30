@@ -43,11 +43,14 @@ TOGETHER = {
     'allocations': ([f'{HERE}/allocation_check.py'], {}),
     'traces': ([f'{HERE}/trace_check.py'], {}),
     'text': ([f'{HERE}/text_check.py'], {}),
+    'agree': ([f'{HERE}/agree_check.py'], {}),
     'files': ([f'{HERE}/files_check.py'], {}),
     'system': ([f'{HERE}/system_check.py'], {}),
+    'output': ([f'{HERE}/output_check.py'], {}),
     'net': ([f'{HERE}/net_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
     'calls': ([f'{HERE}/calls_check.py'], {}),
+    'costs': ([f'{HERE}/cost_check.py'], {}),
 }
 # On their own: they need much memory, and the first one prints times that should mean something.
 ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('SELF_BUILD_FLAGS', ''))], {}),

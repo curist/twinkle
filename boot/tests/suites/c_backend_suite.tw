@@ -4,7 +4,6 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.codegen.c.body.{empty_body}
-use compiler.codegen.c.collector.{no_collector}
 use compiler.codegen.c.expr.{CExpr, call, number}
 use compiler.codegen.c.host.{has_c_version}
 use compiler.codegen.c.literals.{float64, int32, int64, string_lines}
@@ -17,7 +16,7 @@ use compiler.codegen.c.versions.{is_in_c, place_in_state, versions_in_c}
 use compiler.codegen.codegen
 use compiler.codegen.linker.{LinkedModule, link, linked_symbol}
 use compiler.codegen.wasm_ir.{FieldDef, FuncDef, ImportDef, Instr, TypeDef, ValType}
-use compiler.native_collector.{link_collector}
+use compiler.native_collector.{collector_in_c}
 use lib.source.span
 use tests.helpers.programs
 
@@ -46,13 +45,7 @@ fn func(name: String, params: Vector<ValType>, results: Vector<ValType>, body: V
 }
 
 fn c_of(linked: LinkedModule) Result<String, String> {
-  c_with(linked, no_collector())
-}
-
-fn c_with(linked: LinkedModule, collector: LinkedModule) Result<String, String> {
-  emit_c(linked, collector, default_options())
-    .map(all_files)
-    .map_err(fn(problems) { problems.join("\n") })
+  emit_c(linked, default_options()).map(all_files).map_err(fn(problems) { problems.join("\n") })
 }
 
 fn all_files(files: Vector<CFile>) String {
@@ -139,7 +132,7 @@ fn traced(start: Int) Result<Vector<CFile>, String> {
   ]
   options := default_options()
   options.traced_from = .Some("/root")
-  emit_c(linked, no_collector(), options).map_err(fn(problems) { problems.join("\n") })
+  emit_c(linked, options).map_err(fn(problems) { problems.join("\n") })
 }
 
 fn test_positions_are_apart() Result<Void, String> {
@@ -184,7 +177,7 @@ fn test_prefix() Result<Void, String> {
   )
   options := default_options()
   options.prefix = "part_"
-  files := try emit_c(linked, no_collector(), options).map_err(fn(problems) { problems.join("\n") })
+  files := try emit_c(linked, options).map_err(fn(problems) { problems.join("\n") })
   c := all_files(files)
   try assert.is_true(c.contains("part_global_g = 1;"))
   try assert.is_true(c.contains("part_h();"))
@@ -525,7 +518,7 @@ fn test_what_is_missing_is_named() Result<Void, String> {
     [imp],
     [func("f", [], [], [.Block("b", .None, [.I32Const(0), .CallIndirect("T", 0)])])],
   )
-  case emit_c(linked, no_collector(), default_options()) {
+  case emit_c(linked, default_options()) {
     .Ok(_) => try assert.fail("accepted"),
     .Err(problems) => try assert.equal(
       problems,
@@ -535,7 +528,7 @@ fn test_what_is_missing_is_named() Result<Void, String> {
   linked.funcs = [func("f", [], [], [.Call("log")])]
   options := default_options()
   options.missing_hosts_trap = true
-  case emit_c(linked, no_collector(), options) {
+  case emit_c(linked, options) {
     .Ok(files) => assert.is_true(
       all_files(files).contains("tw_trap(\"no host function console.log in C\")"),
     ),
@@ -718,14 +711,10 @@ fn test_the_collector_knows_all_references() Result<Void, String> {
   linked.globals = .append(.{ name: "held", mutable: true, ty: .Anyref, init: [.RefNull(.None_)] })
   c := try c_of(linked)
   for expected in [
-    // The types and references of the runtime for tasks come first.
-    "TW_TASK_TYPES,",
-    "TW_TASK_OFFSETS,",
-    "] = {sizeof(struct Pair), 0, 2, TW_OFFSETS(4)},",
-    "offsetof(struct Pair, f_a),",
-    "offsetof(struct Pair, f_b),",
-    "= {sizeof(struct Numbers), sizeof(((struct Numbers *)0)->at[0]), 0, 0},",
-    "= {sizeof(struct Pairs), sizeof(((struct Pairs *)0)->at[0]), 1, 0},",
+    "RECORD(ID_Pair, Pair, TW_REFERENCE(Pair, f_a) TW_REFERENCE(Pair, f_b))",
+    "ARRAY(ID_Numbers, Numbers)",
+    "ARRAY(ID_Pairs, Pairs)",
+    "#include \"twinkle_types.h\"",
     "&global_held,",
     "tw_global_count = 1;",
   ] {
@@ -734,10 +723,15 @@ fn test_the_collector_knows_all_references() Result<Void, String> {
     }
   }
 
-  // No type has the id 0, which stands for no object. Numbers in globals are no references.
-  try assert.is_false(c.contains("[0] = {"))
+  // Numbers are no references. Only C knows which ids are for types of the runtime.
   try assert.is_false(c.contains("&global_g,"))
-  assert.is_false(c.contains("offsetof(struct Pair, f_n)"))
+  try assert.is_false(c.contains("TW_REFERENCE(Pair, f_n)"))
+  for line in c.lines() {
+    if line.starts_with("  ID_") {
+      try assert.equal(line.split("= TW_ID(").len(), 3)
+    }
+  }
+  .Ok
 }
 
 // Only C calls the collector, through these names, so no part of it ends up in the program.
@@ -745,7 +739,8 @@ fn test_the_collector_is_in_native_programs_only() Result<Void, String> {
   artifacts := try programs.compile_source("println(\"hello\")\n")
   linked := programs.link(artifacts)
   try assert.is_false(linked.funcs.any(fn(f) { f.name.contains("collector") }))
-  c := try c_with(linked, link_collector(codegen.runtime()))
+  try assert.is_false((try c_of(linked)).contains("tw_collector_"))
+  c := collector_in_c().text
   for name in ["create", "allocate", "begin", "add_root", "add_words", "trace", "sweep"] {
     // A declaration and the function itself.
     uses := c.split("tw_collector_${name}(").len() - 1

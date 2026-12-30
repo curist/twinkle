@@ -27,7 +27,7 @@ use compiler.codegen.c.c_calls.{call_files, call_name}
 use compiler.codegen.c.call_table.{file_prefix, table_name}
 use compiler.codegen.c.checks.{with_checks}
 use compiler.codegen.c.collector.{
-  collector_functions, collector_names, exported, root_lines, type_table_lines,
+  collector_functions, collector_names, exported, root_lines, type_list_lines,
 }
 use compiler.codegen.c.declarations.{declare, head, host_name, type_lines}
 use compiler.codegen.c.files.{Placed, cut}
@@ -36,7 +36,6 @@ use compiler.codegen.c.instructions.{Context, Global, data_symbol, global_symbol
 use compiler.codegen.c.literals.{string_lines}
 use compiler.codegen.c.names.{c_name}
 use compiler.codegen.c.signatures.{signatures}
-use compiler.codegen.c.type_ids.{is_object}
 use compiler.codegen.c.uses.{Uses, no_uses}
 use compiler.codegen.c.values.{Types, types_of}
 use compiler.codegen.c.versions.{is_in_c, place_in_state}
@@ -44,8 +43,7 @@ use compiler.codegen.debug_lines.{RawLine, sources}
 use compiler.codegen.emit.closures.{is_trampoline}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.runtime.core.{eq_record_NAME}
-use compiler.codegen.type_order.{type_def_name}
-use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr, TypeDef}
+use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
 use lib.debug.native_positions
 
 /// A file that clang compiles by itself.
@@ -65,12 +63,9 @@ pub fn default_options() Options {
   .{ missing_hosts_trap: false, traced_from: .None, prefix: "" }
 }
 
-/// The C program for `linked` with the `collector` that frees its memory, or what it needs that has
-/// no version in C.
-pub fn emit_c(linked: LinkedModule, collector: LinkedModule, options: Options) Result<
-  Vector<CFile>,
-  Vector<String>,
-> {
+/// The C program for `linked`, or what it needs that has no version in C. What frees its memory is the same for all programs,
+/// see `emit_collector`.
+pub fn emit_c(linked: LinkedModule, options: Options) Result<Vector<CFile>, Vector<String>> {
   problems := unsupported(linked, options.missing_hosts_trap)
   if problems.len() > 0 {
     return .Err(problems)
@@ -110,10 +105,7 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, options: Options) R
     .None => [],
   }
   .Ok(
-    [
-      c_file("program", version_LINES.concat(program_lines(ctx, linked, of_program))),
-      c_file("collector", collector_lines(collector)),
-    ]
+    [c_file("program", program_lines(ctx, linked, of_program))]
       .concat(positions)
       .concat(of_functions)
       .concat(collect (name, lines) in call_files(ctx, linked) {
@@ -121,13 +113,6 @@ pub fn emit_c(linked: LinkedModule, collector: LinkedModule, options: Options) R
       }),
   )
 }
-
-// The number in tools/native/twinkle.h. A program with another runtime would crash at its start.
-version_LINES := [
-  "#if TW_RUNTIME_VERSION != 2",
-  "#error the runtime in tools/native and the compiler that wrote this program are not of the same version",
-  "#endif",
-]
 
 fn c_file(name: String, lines: Vector<String>) CFile {
   .{ name: "${name}.c", text: "#include \"twinkle.h\"\n${lines.join("\n")}\n" }
@@ -425,6 +410,10 @@ fn position_lines(
 }
 
 // ── The collector ──────────────────────────────────────────────────────
+pub fn emit_collector(collector: LinkedModule) CFile {
+  c_file("collector", collector_lines(collector))
+}
+
 fn collector_lines(collector: LinkedModule) Vector<String> {
   ctx := module_context(types_of(collector.types), collector, "")
   for name, c_name in collector_names(collector) {
@@ -481,14 +470,13 @@ fn program_lines(ctx: Context, linked: LinkedModule, uses: Uses) Vector<String> 
   }
   equal := eq_record_lines(ctx, linked)
   type_lines(ctx.types, linked.types)
-    .concat(name_lines(ctx.types, linked.types))
+    .concat(type_list_lines(ctx.types, linked.types))
     .concat(declare(ctx, uses, Dict.new()))
     .concat(data_lines(ctx, linked))
     .concat(collect g in variables(linked) {
       "TW_LOCAL ${ctx.types.c_type(g.ty)} ${ctx.name_of(global_symbol(g.name))};"
     })
     .append("#ifdef TW_COLLECTOR")
-    .concat(type_table_lines(ctx.types, linked.types))
     .concat(root_lines(roots))
     .append("#endif")
     .concat(equal)
@@ -530,7 +518,9 @@ fn eq_record_lines(ctx: Context, linked: LinkedModule) Vector<String> {
             // Records of the same structure have one id.
             if !known.has(id) {
               known[id] = true
-              cases = .append("    case ${id}: return ${ctx.name_of(name)}(p0, p1);")
+              cases = .append(
+                "    case ID_${ctx.types.struct_name(sym)}: return ${ctx.name_of(name)}(p0, p1);",
+              )
             }
           },
           _ => error("C backend: ${name} compares no records"),
@@ -546,21 +536,6 @@ fn eq_record_lines(ctx: Context, linked: LinkedModule) Vector<String> {
         .concat(["    default: return 0;", "  }", "}"])
     },
   }
-}
-
-// The name of each type by its id, for messages.
-fn name_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
-  names := collect td in types {
-    sym := type_def_name(td)
-    if !is_object(td) or ts.ids.same_of(sym) != sym {
-      continue
-    }
-    "  [${ts.ids.first_id(sym)}] = \"${ts.struct_name(sym)}\","
-  }
-  ["const char *const tw_type_names[${ts.ids.count}] = {", "  \"nothing\", TW_TASK_TYPE_NAMES,"]
-    .concat(names)
-    .append("};")
-    .append("const uint32_t tw_type_count = ${ts.ids.count};")
 }
 
 // The globals that are variables in C.

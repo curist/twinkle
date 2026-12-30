@@ -49,9 +49,9 @@ rows 3 and 4 would change. Removing repeated reads sounded as good, and brought 
 
 ## Notice when something gets slower
 
-- [ ] A part of `run_all.py` that counts the instructions of the benchmarks and of the compiler building itself, and compares each with a number in the repository, as
-  `allocation_check.py` does for objects. More than a small margin fails, fewer asks for the new number. Find out first how much the counts differ between runs, and
-  whether they can be read on Linux and in a container
+- [x] `tools/native/cost_check.py` counts instructions, bytes and files that clang compiles: for each case of the benchmarks, for a small program and its build, and for the
+  compiler. More than the limits in `tools/native/costs.txt` fails, and a commit that raises one says why. With `-DTW_COUNTING` nothing is random, and the counts stay well within the margin
+  from run to run. Only macOS on arm64 has limits so far.
 
 ## A record with one field is its field
 

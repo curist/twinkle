@@ -82,26 +82,12 @@ void *tw_allocate_slowly(size_t size) {
 
 #else
 
-// boot/collector/program.tw. An address is an `Int` there.
-void tw_collector_create(int64_t heap, int64_t addresses, int64_t most_memory, int64_t types, int64_t least_allowance);
-int64_t tw_collector_allocate(int64_t heap, int64_t size);
-void tw_collector_begin(int64_t heap);
-void tw_collector_add_root(int64_t heap, int64_t reference);
-void tw_collector_add_words(int64_t heap, int64_t from, int64_t to);
-void tw_collector_trace(int64_t heap);
-int64_t tw_collector_sweep(int64_t heap);
-void tw_collector_know_new_objects(int64_t heap);
-int32_t tw_collector_is_sound_reference(int64_t heap, int64_t reference);
-int64_t tw_collector_broken_object(int64_t heap, int64_t type_count);
-int64_t tw_collector_unknown_object(int64_t heap);
-void tw_collector_fill_dead(int64_t heap);
-
-// The state of the collector, see boot/collector/heap.tw. Its first word says where the ranges are of whoever makes an object.
+// The state of the collector, which boot/collector/heap.tw makes. C only knows the first word: where the ranges are of
+// whoever makes an object.
 static struct {
   struct tw_ranges *ranges;
-  uint64_t rest[37];
-} heap;
-#define HEAP ((int64_t)&heap)
+} *heap;
+#define HEAP ((int64_t)heap)
 
 // The first collection comes after so many bytes, and later ones never after less.
 #ifndef TW_LEAST_ALLOWANCE
@@ -150,7 +136,7 @@ static void add_words(char *from, char *to) { tw_collector_add_words(HEAP, (int6
 // ── Collections ───────────────────────────────────────────────────────────────────────────
 
 _Noreturn static void mistake(const char *what, int64_t at) {
-  fflush(stdout);
+  tw_flush_output();
   fprintf(stderr, "error: collection %" PRIu64 " found a mistake: %s\n", stats.collections + 1, what);
   if (at) {
     uint64_t *words = (uint64_t *)at;
@@ -211,9 +197,9 @@ static __attribute__((noinline)) uint64_t collect(void) {
 // ── Allocation ────────────────────────────────────────────────────────────────────────────
 
 static void *allocate_from_range(size_t size) {
-  char *p = heap.ranges->next;
-  if (size > (size_t)(heap.ranges->limit - p)) return 0;
-  heap.ranges->next = p + size;
+  char *p = heap->ranges->next;
+  if (size > (size_t)(heap->ranges->limit - p)) return 0;
+  heap->ranges->next = p + size;
   return p;
 }
 
@@ -223,7 +209,7 @@ static char *limit_of_range;
 static uint64_t allocations;
 
 static void *allocate_and_count(size_t size) {
-  heap.ranges->limit = limit_of_range;
+  heap->ranges->limit = limit_of_range;
   void *at = 0;
   if (++allocations % options.every) {
     at = allocate_from_range(size);
@@ -233,8 +219,8 @@ static void *allocate_and_count(size_t size) {
     collect();
     at = (void *)tw_collector_allocate(HEAP, (int64_t)size);
   }
-  limit_of_range = heap.ranges->limit;
-  heap.ranges->limit = heap.ranges->next;
+  limit_of_range = heap->ranges->limit;
+  heap->ranges->limit = heap->ranges->next;
   return at;
 }
 
@@ -242,7 +228,7 @@ void *tw_allocate_slowly(size_t size) {
   // The renderer of the trace has used up its memory, and the one of the program is not for it.
   if (tw_report.message) tw_report_plainly();
   tw_need_room();
-  heap.ranges = &TW_STATE->ranges;
+  heap->ranges = &TW_STATE->ranges;
   if (TW_UNLIKELY(options.every)) return allocate_and_count(size);
   void *at = options.every_range ? 0 : (void *)tw_collector_allocate(HEAP, (int64_t)size);
   if (!at) {
@@ -270,8 +256,7 @@ void tw_start_heap(void) {
     options.every = options.every_range ? 0 : strtoull(every, &end, 10);
     if (!options.every_range && (*end || !options.every)) tw_trap("TW_GC_EVERY has to be a number or `range`");
   }
-  _Static_assert(sizeof heap == 8 * 38, "the size that boot/collector/heap.tw says");
-  tw_collector_create(HEAP, ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_types, TW_LEAST_ALLOWANCE);
+  heap = (void *)tw_collector_create(ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_types, TW_LEAST_ALLOWANCE);
 }
 
 void tw_end_heap(void) {

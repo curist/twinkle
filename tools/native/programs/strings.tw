@@ -61,7 +61,7 @@ fn searched(sum: Int, s: String, part: String) Int {
   sum
 }
 
-lengths := [0, 1, 7, 8, 9, 15, 16, 17, 24, 31, 32, 33, 64, 1000]
+lengths := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 24, 31, 32, 33, 64, 1000]
 
 for n in lengths {
   bytes := random_bytes(n, n, [0, 97, 128, 255])

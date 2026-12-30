@@ -20,13 +20,10 @@ pub type TypeIds = .{
   first: Dict<String, Int>,
   last: Dict<String, Int>,
   parent: Dict<String, String>,
-  // All ids are below this, and not all below it are in use.
+  // All ids are below this, and not all below it are in use. They start with 0, and C puts them behind those of the
+  // types that the runtime has.
   count: Int,
 }
-
-// The ids below are not for types of the program. 0 is not the type of any object, and the others are for
-// tasks, channels and pointers of C, see `TW_TASK` in `tools/native/twinkle.h`.
-first_of_program: Int = 7
 
 pub fn type_ids(types: Vector<TypeDef>) TypeIds {
   defs: Dict<String, TypeDef> = Dict.new()
@@ -100,8 +97,8 @@ pub fn type_ids(types: Vector<TypeDef>) TypeIds {
   }
   family := Family.{ names, below }
   top := sorted(roots)
-  ids.count = 64.max(family.room(top, first_of_program))
-  ids.placed(family, top, 0, ids.count, first_of_program)
+  ids.count = 64.max(family.room(top, 0))
+  ids.placed(family, top, 0, ids.count, 0)
 }
 
 // What decides the places: the name by which a type is known, and its subtypes in order.
@@ -130,8 +127,7 @@ fn room(family: Family, types: Vector<String>, others: Int) Int {
 }
 
 // `ids` with a place for each of `types`, and for their subtypes, in the `room` ids from `start` on.
-// The first `others` of these are not free: they are that of the type above, or those below the first of
-// the program.
+// The first `others` of these are not free: a type above has the first one.
 //
 // All sizes are powers of two, a place is a multiple of the size, and the largest come first. So what is
 // free is never cut into pieces that are too small, and everything fits.
@@ -148,8 +144,13 @@ fn placed(ids: TypeIds, family: Family, types: Vector<String>, start: Int, room:
     // would have a row of others behind it, which all move when one more comes. With an odd number of
     // steps it comes to every place.
     step := (hash >> 32 & room - 1 | 1) * size
+    tried := 1
     for taken.slice(at, at + size).any(fn(t) { t }) {
+      if tried * size >= room {
+        error("type_ids: no place for ${name}, which needs ${size} of ${room} ids")
+      }
       at = (at + step) % room
+      tried = .inc()
     }
     for i in at..at + size {
       taken[i] = true

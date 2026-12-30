@@ -1,4 +1,5 @@
 use @std.date
+use @std.proc
 
 /// One thing to measure. `run` gets `size`, does the work and returns a checksum that depends on all of it.
 /// `ops` is how many operations that is, so that the time can be given for one operation.
@@ -91,9 +92,13 @@ fn run_one(b: Benchmark) {
   println("bench\t${b.name}\t${b.ops}\t${times.len()}\t${columns.join("\t")}\t${checksum}")
 }
 
+/// Run the cases that are named as arguments of the program, or all.
 pub fn run_all(benches: Vector<Benchmark>) {
   println("#\tcase\tops\trounds\tmedian_ns\tq1_ns\tq3_ns\tmin_ns\tmean_ns\tlate/early\tchecksum")
+  names := proc.args().drop_first()
   for b in benches {
-    b.run_one()
+    if names.is_empty() or names.contains(b.name) {
+      b.run_one()
+    }
   }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate boot/lib/module/core_lib.tw from the sources in boot/prelude, boot/stdlib and
-boot/collector, the C runtime of native programs, what shows their errors, the version, and a hash
-of the compiler."""
+boot/collector, the C runtime of native programs, what shows their errors, the version, and hashes
+of the compiler and of a part of it."""
 
 import hashlib
 import json
@@ -68,6 +68,16 @@ def hash_of_compiler(boot):
         if name.parts[0] not in ("tests", "tmp", "repros", "bench") and file != out_path:
             all_of_it.update(f"{name}\0".encode() + file.read_bytes() + b"\0")
     return all_of_it.hexdigest()
+
+
+def hash_of_call_tables(boot):
+    """Stands for all that decides what tables of calls look like: the module that writes them, and those that it uses.
+    Comments do not count. Files with such a table are compiled again when this changes, and only then."""
+    code = hashlib.sha256()
+    for name, source in sorted(with_imports("compiler/codegen/c/call_table.tw", boot, "")):
+        lines = [line for line in source.splitlines() if not line.strip().startswith("//")]
+        code.update("\0".join([name, *lines, ""]).encode())
+    return code.hexdigest()
 
 
 def build_dir_index(files, vroot):
@@ -153,6 +163,7 @@ def main():
     with open(project_root / "tools" / "npm" / "package.json", encoding="utf-8") as package:
         buf.append(f'pub version := {quote(json.load(package)["version"])}\n\n')
     buf.append(f'pub sources := {quote(hash_of_compiler(project_root / "boot"))}\n\n')
+    buf.append(f'pub call_tables := {quote(hash_of_call_tables(project_root / "boot"))}\n\n')
     buf.append(f'fn join_chunks(chunks: Vector<String>) String {{ chunks.join({quote("")}) }}\n\n')
 
     # read_text function

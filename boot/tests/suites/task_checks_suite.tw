@@ -4,7 +4,6 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.codegen.c.checks.{with_checks}
-use compiler.codegen.c.collector.{no_collector}
 use compiler.codegen.c.module.{default_options, emit_c}
 use compiler.codegen.c.values.{types_of}
 use compiler.codegen.c.versions.{check, piece}
@@ -158,7 +157,7 @@ fn test_a_program_without_tasks_has_no_check() Result<Void, String> {
 }
 
 fn c_of(source: String) Result<String, String> {
-  emit_c(try linked(source), no_collector(), default_options())
+  emit_c(try linked(source), default_options())
     .map(fn(files) { files.map(fn(f) { f.text }).join("") })
     .map_err(fn(problems) { problems.join("\n") })
 }

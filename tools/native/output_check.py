@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""What happens when a program cannot write what it prints (tools/native/twinkle_output.c): nobody reads it any more, the disk is
+full, or there is no output at all. Natively and with `twk run`, which has to end the same way.
+
+    tools/native/output_check.py
+
+Nothing here depends on time: who reads a pipe is gone before the program starts. A full disk is /dev/full on Linux and a
+small image of a disk on macOS. Neither needs special rights. About 30 s of processor time.
+"""
+import argparse
+import contextlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+from check import BUILDS, EMULATED, HERE, ROOT, copy_of_runtime, limited, natively, not_killed
+
+LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
+FULL = 'No space left on device'
+# How a shell starts the program, with $d as a folder of its own. The reader of the pipe closes it, and only then
+# says so.
+PIPE = ('mkfifo "$d/gone"; { read _ < "$d/gone"; %s; echo $? > "$d/code"; } | { exec 0<&-; echo > "$d/gone"; }; '
+        'code=$(cat "$d/code")')
+PLACES = {
+    'nobody reads it': PIPE % '"$@" 2> "$d/err"',
+    'nobody reads it, and the signal is ignored': PIPE % '''trap '' PIPE; "$@" 2> "$d/err"''',
+    'a full disk': '"$@" > "$full" 2> "$d/err"; code=$?',
+    'a file that is too large': '''ulimit -f 8; trap '' XFSZ; "$@" > "$d/out" 2> "$d/err"; code=$?''',
+    'no output': '"$@" >&- 2> "$d/err"; code=$?',
+    'nobody reads errors': PIPE % '"$@" 2>&1 > "$d/out"',
+    'a full disk for errors': '"$@" > "$d/out" 2> "$full"; code=$?',
+}
+SHELL = 'd=$(mktemp -d); touch "$d/err"; %s; echo "$code"; [ -e "$d/effect" ] && echo effect; cat "$d/err"; rm -rf "$d"'
+QUIET = (0, None, False)
+# A place, the argument for system/output.tw, and how that ends: the code, the error, and whether the program did what comes after
+# its output. The last one is the code on Wasm if it is another one.
+CASES = [
+    *((place, case, QUIET) for place in list(PLACES)[:2] for case in ('little', 'much', 'waits', 'task', 'fails', 'exits')),
+    *(('a full disk', case, (1, FULL, False)) for case in ('little', 'much', 'waits', 'fails', 'exits')),
+    # On Wasm it is an error of the task, which another one can catch. Natively nobody knows whose output it was.
+    ('a full disk', 'task', (1, FULL, False), 0),
+    ('a file that is too large', 'much', (1, 'File too large', False)),
+    ('no output', 'little', (0, None, False)),
+    ('no output', 'waits', (0, None, True)),
+    ('no output', 'fails', (1, 'on purpose', False)),
+    ('no output', 'exits', (3, None, False)),
+    ('nobody reads errors', 'message', QUIET),
+    ('nobody reads errors', 'empty line', QUIET),
+    # Wasm loses the error and the code.
+    ('nobody reads errors', 'fails', (1, None, False), 0),
+    ('a full disk for errors', 'message', (1, None, False)),
+    ('a full disk for errors', 'fails', (1, None, False)),
+]
+# A name, a file, a pattern, its replacement, and the case that has to notice it.
+MISTAKES = [
+    ('what is left at the end is not looked at', 'twinkle_output.c', r'if \(!is_over && fflush\(stdout\)\) failed\(tw_errno\(\)\);', 'fflush(stdout);',
+     ('a full disk', 'little')),
+    ('nobody notices a message that is not written', 'twinkle_output.c', r'if \(length && fwrite\(bytes, 1, length, stream\) != length\) failed\(tw_errno\(\)\);',
+     'if (length) fwrite(bytes, 1, length, stream);', ('nobody reads errors', 'message')),
+    ('nobody notices the end of a line that is not written', 'twinkle_output.c', r"if \(line && putc\('\\n', stream\) == EOF\) failed\(tw_errno\(\)\);",
+     'if (line) putc(10, stream);', ('nobody reads errors', 'empty line')),
+    ('the signal ends the program', 'twinkle_output.c', r'\n  sigaction\(SIGPIPE, &action, 0\);', '', ('nobody reads it', 'little')),
+    ('a closed pipe is an error', 'twinkle_output.c', r'\n  if \(error == EPIPE\) tw_exit\(0\);', '', ('nobody reads it', 'little')),
+    ('a closed output is an error', 'twinkle_output.c', r'open\("/dev/null", O_RDWR\) != fd', 'false', ('no output', 'little')),
+    ('a program that waits keeps its output', 'twinkle_wait.c', r'\n  tw_flush_output\(\);', '', ('a full disk', 'waits')),
+    ('an error comes before the output', 'twinkle_trace.c', r'\n  if \(!again && tw_program_runs\) tw_flush_output\(\);', '', ('a full disk', 'fails')),
+]
+
+
+@contextlib.contextmanager
+def full_disk(folder):
+    """A file that has no room for a single byte, on this system."""
+    if sys.platform != 'darwin':
+        yield '/dev/full'
+        return
+    image, disk = f'{folder}/disk.dmg', f'{folder}/disk'
+    quietly = {'check': True, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
+    subprocess.run(['hdiutil', 'create', '-size', '1m', '-fs', 'HFS+', '-volname', 'full', '-o', image], **quietly)
+    subprocess.run(['hdiutil', 'attach', image, '-nobrowse', '-mountpoint', disk], **quietly)
+    try:
+        open(f'{disk}/out', 'w').close()
+        with open(f'{disk}/rest', 'wb', buffering=0) as f:
+            for size in (4096, 1):
+                with contextlib.suppress(OSError):
+                    while f.write(bytes(size)):
+                        pass
+        yield f'{disk}/out'
+    finally:
+        subprocess.run(['hdiutil', 'detach', disk, '-force'], **quietly)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
+    args = p.parse_args()
+    failed = 0
+
+    def expect(name, got, want):
+        nonlocal failed
+        failed += got != want
+        print(f'{"ok" if got == want else "FAILED":7}{name}' + ('' if got == want else f': {got}, wanted {want}'), flush=True)
+
+    source = f'{HERE}/system/output.tw'
+    with tempfile.TemporaryDirectory() as folder, full_disk(folder) as full:
+        def build(name, options, runtime=HERE):
+            subprocess.run([f'{runtime}/build.sh', source, '-o', f'{folder}/{name}', *options], check=True, env={**os.environ, 'TWK': args.twk})
+            return [f'{folder}/{name}']
+
+        def outcome(place, case, command, native):
+            # The effect is a file in the folder of the shell.
+            script = SHELL % PLACES[place].replace('"$@"', '"$@" "$d/effect"')
+            here = '/dev/full' if native and LINUX else full
+            whole = ['sh', '-c', f'full=$1; shift; {script}', 'sh', here, *command, case]
+            run = subprocess.run(natively(limited(whole, 100)) if native else limited(whole, 100), capture_output=True, text=True,
+                                 env={**os.environ, 'NO_COLOR': '1', 'TW_HEAP_MB': '500'}, stdin=subprocess.DEVNULL)
+            not_killed(run.returncode)
+            code, *rest = run.stdout.split('\n')
+            effect = rest[:1] == ['effect']
+            error = re.search(r'^error: (.*)$', run.stdout, re.M)
+            return int(code) if code.isdigit() else run.stdout + run.stderr, error[1] if error else None, effect
+
+        def fits(got, want):
+            """`got`, or `want` if the only difference is what else the message of the error says."""
+            return want if got[0] == want[0] and got[2] == want[2] and want[1] and want[1] in (got[1] or '') else got
+
+        for name in 'O0', 'O2':
+            program = build(name, BUILDS[name])
+            for place, case, want, *_ in CASES:
+                if place == 'no output' and EMULATED:
+                    continue
+                expect(f'{name} {place}, {case}', fits(outcome(place, case, program, True), want), want)
+        printed = subprocess.run(natively([*program, 'child']), capture_output=True, text=True).stdout
+        expect('programs that this one starts end with the signal', printed, '141 \n')
+
+        wasm = [args.twk, 'run', source, '--']
+        for place, case, want, *other in CASES:
+            got = fits(outcome(place, case, wasm, False), want)
+            expect(f'on Wasm: {place}, {case}', got[0] if other else got, other[0] if other else want)
+
+        wants = {(place, case): want for place, case, want, *_ in CASES}
+        for i, (name, file, pattern, replacement, noticed) in enumerate(MISTAKES):
+            if noticed[0] == 'no output' and EMULATED:
+                continue
+            problem = copy_of_runtime(f'{folder}/mistake_{i}', file, pattern, replacement)
+            if problem:
+                expect(name, problem, None)
+                continue
+            got = outcome(*noticed, build(f'mistake_{i}_program', ['-O0'], f'{folder}/mistake_{i}'), True)
+            expect(f'noticed: {name}', fits(got, wants[noticed]) != wants[noticed], True)
+    print(f'{failed} failed')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

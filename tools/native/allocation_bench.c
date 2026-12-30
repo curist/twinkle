@@ -7,11 +7,10 @@
 typedef struct {
   struct tw_ranges *ranges;
   uint64_t start, end;
-  uint64_t more[35];
 } Heap;
-static Heap heap;
+static Heap *heap;
 static struct tw_ranges ranges;
-#define HEAP ((int64_t)&heap)
+#define HEAP ((int64_t)heap)
 
 enum { LEAF = 1, ARRAY, BYTES, TYPES };
 
@@ -64,7 +63,7 @@ TW_INLINE uint64_t *allocate(size_t size, uint64_t header) {
 static void print(const char *name, uint64_t objects, uint64_t allocated, uint64_t ns, uint64_t alive) {
   double clocks = clock_cost() * (double)slow_calls;
   printf("%s\t%llu\t%llu\t%.0f\t%llu\t%.0f\t%llu\t%llu\t%llu\t%llu\t%llu\n", name, objects, allocated, (double)ns - 2 * clocks,
-         slow_calls, (double)slow_ns - clocks, collections, collect_ns, alive, used, heap.end - heap.start);
+         slow_calls, (double)slow_ns - clocks, collections, collect_ns, alive, used, heap->end - heap->start);
 }
 
 typedef struct {
@@ -101,8 +100,8 @@ static void run(const Mix *m) {
   memcpy(t[ARRAY], (uint32_t[4]){8, 8, 1, 0}, 16);
   memcpy(t[BYTES], (uint32_t[4]){8, 1, 0, 0}, 16);
   ranges = (struct tw_ranges){0};
-  heap = (Heap){.ranges = &ranges};
-  CREATE(HEAP, (int64_t)8 << 30, (int64_t)8 << 30, types, 16 << 20);
+  heap = (Heap *)CREATE((int64_t)8 << 30, (int64_t)8 << 30, types, 16 << 20);
+  heap->ranges = &ranges;
   slow_calls = slow_ns = collections = collect_ns = 0;
 
   double mean = 0;
@@ -134,8 +133,8 @@ static void run_dying(const char *name, uint64_t allowance) {
   int64_t types = twinkle_raw__reserve(4096);
   memcpy((char *)types + 16 * LEAF, (uint32_t[4]){32, 0, 0, 0}, 16);
   ranges = (struct tw_ranges){0};
-  heap = (Heap){.ranges = &ranges};
-  CREATE(HEAP, (int64_t)8 << 30, (int64_t)8 << 30, types, (int64_t)allowance);
+  heap = (Heap *)CREATE((int64_t)8 << 30, (int64_t)8 << 30, types, (int64_t)allowance);
+  heap->ranges = &ranges;
   kept = 0, used = 0;
   uint64_t objects = 100000000;
   slow_calls = slow_ns = collections = collect_ns = 0;

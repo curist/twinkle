@@ -3,7 +3,9 @@
 //! It is a module of its own, linked without the program. So a program for Wasm knows nothing of
 //! it, and no optimization can move a part of it into the program.
 
-use compiler.codegen.codegen.{Runtime}
+use compiler.codegen.c.module as c_backend
+use compiler.codegen.c.module.{CFile}
+use compiler.codegen.codegen.{Runtime, runtime}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.module_compiler
 use lib.module.loader
@@ -15,4 +17,9 @@ pub fn link_collector(runtime: Runtime) LinkedModule {
     .Ok(a) => runtime.link_program_with(a.opt, a.env, a.builtins, []),
     .Err(_) => error("the collector in boot/collector does not compile"),
   }
+}
+
+/// Its C, which is the same for all programs.
+pub fn collector_in_c() CFile {
+  c_backend.emit_collector(link_collector(runtime()))
 }

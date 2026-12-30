@@ -78,30 +78,19 @@ static tw_ref tw_new_result(int32_t variant, tw_ref value) {
 
 // ── Printing ──────────────────────────────────────────────────────────────────────────────
 
-static void tw_write(FILE *stream, const char *bytes, size_t length) {
-  tw_need_room();
-  // The two streams can lead to the same place, where the order has to be right.
-  if (stream == stderr) fflush(stdout);
-  if (length) fwrite(bytes, 1, length, stream);
+static void tw_write_string(FILE *stream, tw_ref s, bool line) {
+  size_t length = tw_string_length(s);
+  tw_write(stream, length ? tw_string_bytes(s) : "", length, line);
 }
-static void tw_write_string(FILE *stream, tw_ref s) {
-  if (s) tw_write(stream, tw_string_bytes(s), tw_string_length(s));
-}
-static void host_twinkle_runtime_print(tw_ref s) { tw_write_string(stdout, s); }
-static void host_twinkle_runtime_println(tw_ref s) {
-  tw_write_string(stdout, s);
-  putc('\n', stdout);
-}
-static void host_twinkle_runtime_eprint(tw_ref s) { tw_write_string(stderr, s); }
-static void host_twinkle_runtime_eprintln(tw_ref s) {
-  tw_write_string(stderr, s);
-  putc('\n', stderr);
-}
+static void host_twinkle_runtime_print(tw_ref s) { tw_write_string(stdout, s, false); }
+static void host_twinkle_runtime_println(tw_ref s) { tw_write_string(stdout, s, true); }
+static void host_twinkle_runtime_eprint(tw_ref s) { tw_write_string(stderr, s, false); }
+static void host_twinkle_runtime_eprintln(tw_ref s) { tw_write_string(stderr, s, true); }
 _Noreturn static void host_twinkle_runtime_error(tw_ref s) {
   tw_fail(s ? tw_string_bytes(s) : "", tw_string_length(s));
 }
 static void tw_write_bytes(FILE *stream, tw_ref bytes) {
-  if (bytes) tw_write(stream, (const char *)((tw_byte_array *)bytes)->at, (size_t)TW_LENGTH(bytes));
+  if (bytes) tw_write(stream, (const char *)((tw_byte_array *)bytes)->at, (size_t)TW_LENGTH(bytes), false);
 }
 static void host_twinkle_runtime_stdout_write_bytes(tw_ref bytes) { tw_write_bytes(stdout, bytes); }
 static void host_twinkle_runtime_stderr_write_bytes(tw_ref bytes) { tw_write_bytes(stderr, bytes); }

@@ -20,7 +20,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, IN_ORDER, ROOT, WITH_FOLDER, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
+from check import BUILDS, EMULATED, HERE, IN_ORDER, ROOT, WITH_FOLDER, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
 
 SUITE = f'{HERE}/system/net.tw'
 CASES = f'{HERE}/system/net_cases.tw'
@@ -65,14 +65,13 @@ MISTAKES = [
     ('a write that is too late leaves the connection open', 'suite', 'twinkle_net.c', r'\n      tw_net_close\(id\);', ''),
     ('writers do not wait for their turn', 'suite', 'twinkle_net.c', r'in_turn \|\| !tw_is_awaited\(&o->source\.out\)', '1'),
     ('a writer goes behind the others', 'suite', 'twinkle_net.c', r'&o->source\.out, until, in_turn', '&o->source.out, until, false'),
-    ('a write to nobody is a signal', 'suite', 'twinkle_net.c', r'#define SEND_FLAGS MSG_NOSIGNAL', '#define SEND_FLAGS 0', 'linux'),
-    ('a write to nobody is a signal', 'suite', 'twinkle_net.c', r'\n  turn_on\(fd, SOL_SOCKET, SO_NOSIGPIPE\);', '', 'macos'),
+    ('a write to nobody is a signal', 'suite', 'twinkle_output.c', r'\n  sigaction\(SIGPIPE, &action, 0\);', ''),
     ('sockets block', 'suite', 'twinkle_net.c', r'\n  fcntl\(fd, F_SETFL, O_NONBLOCK\);', ''),
     ('other programs get the sockets', 'names', 'twinkle_net.c', r'\n  fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
     ('other programs get the pipe of a name', 'names that nobody finds', 'twinkle_net.c', r'\n  fcntl\(ends\[1\], F_SETFD, FD_CLOEXEC\);', ''),
     ('a slow name stops all tasks', 'names', 'twinkle_net.c', r'\n  numeric\.ai_flags \|= AI_NUMERICHOST;', ''),
     ('a listener does not rest', 'too many files', 'twinkle_net.c', r'tw_rest\([^;]*;', '', 'linux'),
-    ('a socket takes the place of the output', 'no output', 'twinkle_net.c', r'open\("/dev/null", O_RDWR\);', '{}'),
+    ('a socket takes the place of the output', 'no output', 'twinkle_output.c', r'open\("/dev/null", O_RDWR\) != fd', 'false'),
 ]
 # The same for Wasm: name, pattern and replacement in node_net.mjs.
 MISTAKES_IN_JS = [
@@ -138,6 +137,8 @@ def main():
             'busy': (b'ok\n', None, 0),
             'closed after the time': (b'timeout\n', None, 0),
         }
+        if EMULATED:
+            del want_of_cases['no output']
         want = run('the tests on Wasm', [args.twk, 'run', SUITE])
         expect('the tests on Wasm', want[1:], (None, 0))
         expect('they are more than none', b' passed' in want[0], True)
@@ -203,7 +204,7 @@ def main():
                 command, wanted = run_case(build(CASES, f'cases_{n}', ['-O2', *CHECKS], here), case), want_of_cases[case]
             return name, *with_a_mistake(name, natively(command), wanted)
 
-        chosen = [m for m in MISTAKES if len(m) == 5 or m[5] == SYSTEM]
+        chosen = [m for m in MISTAKES if (len(m) == 5 or m[5] == SYSTEM) and (m[1] in want_of_cases or m[1] in ('suite', 'processes'))]
         for name, found, reason in pool.map(notices, enumerate(chosen)):
             expect(f'noticed: {name}' + (f' ({found})' if found else ''), found or reason, found or 'something')
 

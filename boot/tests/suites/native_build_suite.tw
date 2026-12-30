@@ -8,12 +8,13 @@ use @std.proc
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use lib.module.core_lib
 use lib.native.build
 use lib.native.command
 use lib.native.declarations
 use lib.native.outside
 use lib.native.request
-use lib.native.request.{Request, Traces, Written}
+use lib.native.request.{OwnC, Request, Traces, Written}
 use lib.native.store
 use tests.helpers.own_folder
 
@@ -119,6 +120,18 @@ own := [
 // Functions around those of a C library.
 fn calls(text: String) Written {
   .{ name: "calls_lib.c", text: "// ${text}\n#include \"twinkle_strict.h\"\n" }
+}
+
+// A file that a compiler with the version 1 has in itself. `made` counts how often it is asked for.
+fn own_c(name: String, file: String, text: String, made: Cell<Int>) OwnC {
+  .{
+    name,
+    compiler: "1",
+    files: fn() {
+      made.set(made.get() + 1)
+      [Written.{ name: file, text }]
+    },
+  }
 }
 
 fn ask(p: Place, files: Vector<Written>) Request {
@@ -345,11 +358,7 @@ pub fn suite() runner.Suite {
             made := Cell.new(0)
             traces := Traces.{
               version: "1",
-              compiler: "1",
-              renderer: fn() {
-                made.set(made.get() + 1)
-                [Written.{ name: "program.c", text: "shows errors" }]
-              },
+              renderer: own_c("renderer", "program.c", "shows errors", made),
             }
             req.traces = .Some(traces)
             try assert.equal(
@@ -375,12 +384,12 @@ pub fn suite() runner.Suite {
             traces.version = "2"
             req.traces = .Some(traces)
             try assert.equal(try p.compiled(req), ["a.c"])
-            traces.renderer = fn() {
+            traces.renderer.files = fn() {
               [Written.{ name: "program.c", text: "shows more" }]
             }
             req.traces = .Some(traces)
             try assert.equal(try p.compiled(req), [])
-            traces.compiler = "2"
+            traces.renderer.compiler = "2"
             req.traces = .Some(traces)
             try assert.equal(try p.compiled(req), ["renderer/program.c"])
 
@@ -410,6 +419,50 @@ pub fn suite() runner.Suite {
             try p.write("bin/assembly", "")
             try p.write("bin/version", "one 1.1")
             assert.err_contains(build.build(req), "a.c: the assembly has no lines")
+          })
+        },
+      ),
+      test(
+        "the collector is written once for all programs of a compiler",
+        fn() {
+          in_new_place(fn(p) {
+            made := Cell.new(0)
+            req := p.ask(own)
+            try assert.equal(try p.compiled(req), all)
+            try assert.is_false(p.read("out").contains("frees memory"))
+            own_one := own_c("collector", "collector.c", "frees memory", made)
+            req.collector = .Some(own_one)
+            try assert.equal(try p.compiled(req), ["collector.c"])
+            try assert.str_contains(p.read("out"), "[plain/collector.c]\nfrees memory")
+
+            // Another program takes it from the store, and with other options its C.
+            files := own
+            files[1].text = "another function"
+            other := p.ask(files)
+            other.collector = .Some(own_one)
+            try assert.equal(try p.compiled(other), ["a.c"])
+            other.c_options = ["-DX"]
+            try assert.equal((try p.compiled(other)).len(), all.len() + 1)
+            try assert.equal(made.get(), 1)
+
+            // What shows errors is something else.
+            shown := p.ask(files)
+            shown.collector = .Some(own_one)
+            shown.traces = .Some(
+              .{
+                version: "1",
+                renderer: own_c("renderer", "program.c", "shows errors", Cell.new(0)),
+              },
+            )
+            _ := try p.compiled(shown)
+            try assert.str_contains(p.read("out"), "[plain/collector.c]\nfrees memory")
+            try assert.str_contains(p.read("out"), "[renderer/program.c]\nshows errors")
+
+            // Another compiler writes its own.
+            own_one.compiler = "2"
+            other.collector = .Some(own_one)
+            try assert.equal(try p.compiled(other), [])
+            assert.equal(made.get(), 2)
           })
         },
       ),
@@ -467,10 +520,7 @@ pub fn suite() runner.Suite {
           in_new_place(fn(p) {
             traces := Traces.{
               version: "1",
-              compiler: "1",
-              renderer: fn() {
-                [Written.{ name: "program.c", text: "shows errors" }]
-              },
+              renderer: own_c("renderer", "program.c", "shows errors", Cell.new(0)),
             }
             try p.write("lib/hand.c", "by hand")
             try p.write("lib/lib.h", "1")
@@ -530,9 +580,24 @@ pub fn suite() runner.Suite {
             try assert.is_true(outside.read("") == outside.none)
             try p.write("c/files.txt", "a.c\n")
             try p.write("c/a.c", "")
+            try p.write("c/${command.version_NAME}", core_lib.sources)
             try assert.is_true((try command.read_c(p.at("c"))).outside == outside.none)
             try p.write("c/outside.txt", made.write())
             assert.is_true((try command.read_c(p.at("c"))).outside == made)
+          })
+        },
+      ),
+      test(
+        "C from another compiler is refused",
+        fn() {
+          in_new_place(fn(p) {
+            try p.write("c/files.txt", "a.c\n")
+            try p.write("c/a.c", "")
+            try assert.err_contains(command.read_c(p.at("c")), "another version of twk")
+            try p.write("c/${command.version_NAME}", "0${core_lib.sources}\n")
+            try assert.err_contains(command.read_c(p.at("c")), "another version of twk")
+            try p.write("c/${command.version_NAME}", "${core_lib.sources}\n")
+            assert.is_true(command.read_c(p.at("c")).is_ok())
           })
         },
       ),

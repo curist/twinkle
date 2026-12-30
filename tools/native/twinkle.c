@@ -19,7 +19,7 @@ uint64_t tw_allocated;
 #endif
 
 _Noreturn void tw_exit(int code) {
-  fflush(stdout);
+  tw_flush_output();
 #ifdef TW_COUNT
   fprintf(stderr, "allocations: %" PRIu64 ", bytes: %" PRIu64 "\n", tw_allocations, tw_allocated);
 #endif
@@ -48,7 +48,7 @@ _Noreturn void tw_die_with(const char *message, size_t length) {
 void tw_check_object(tw_ref r, uint32_t first, uint32_t last) {
   if (r && !tw_is_i31(r) && !((uintptr_t)r & 7) && TW_TYPE(r) < tw_type_count && tw_in(r, first, last)
       && !(r->header >> 24 & 255)) return;
-  fflush(stdout);
+  tw_flush_output();
   if (!r || (uintptr_t)r & 7) {
     fprintf(stderr, "bad reference %p in place of a %s\n", (void *)r, tw_type_names[first]);
   } else {
@@ -71,7 +71,12 @@ void tw_random_bytes(void *to, size_t size) {
   tw_need_room();
   if (size > sizeof state->random) tw_die("internal: too many random bytes at once");
   if (state->random_left < size) {
+#ifdef TW_COUNTING
+    // Any numbers that are the same each time. The hashes of dicts use them, and with that their trees.
+    for (size_t i = 0; i < sizeof state->random; i++) state->random[i] = (char)(i * 167 + 13 + i / 7);
+#else
     if (getentropy(state->random, sizeof state->random)) tw_trap("the system has no random numbers");
+#endif
     state->random_left = sizeof state->random;
   }
   state->random_left -= (uint32_t)size;
@@ -114,7 +119,7 @@ _Noreturn void twinkle_raw__stop(int64_t reason) {
   if (reason == 1) tw_out_of_memory();
   if (reason == 2) tw_die("internal: the collector found something that is no object");
   if (reason == 3) tw_die("no place for a large object between the others, although there is memory (TW_HEAP_MB sets another limit)");
-  fflush(stdout);
+  tw_flush_output();
   fprintf(stderr, "error: the collector stopped, reason %" PRId64 "\n", reason);
   tw_exit(1);
 }
@@ -122,9 +127,7 @@ _Noreturn void twinkle_raw__stop(int64_t reason) {
 static uint32_t first_pages, most_pages;
 
 static void prepare(void) {
-  // Not every system makes a buffer of the size that it is asked for.
-  static char output[1 << 16];
-  setvbuf(stdout, output, _IOFBF, sizeof output);
+  tw_start_output();
   tw_start_heap();
   if (most_pages) {
     tw_memory = tw_reserve((size_t)1 << 32);
