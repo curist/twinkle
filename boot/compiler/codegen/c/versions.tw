@@ -53,6 +53,13 @@ pub fn versions_in_c() Vector<InC> {
       // All files have `twinkle.h`.
       header: .None,
     },
+    // Only in programs with tasks, see `runtime/locked_memory.tw`.
+    .{
+      namespace: "rt.buf",
+      functions: ["lock_memory", "unlock_memory"],
+      helpers: [],
+      header: .None,
+    },
   ]
 }
 

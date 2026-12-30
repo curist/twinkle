@@ -131,6 +131,8 @@ pub fn refs(instr: Instr) Refs {
     .ArrayGet(sym) => .Uses(sym),
     .ArrayGetU(sym) => .Uses(sym),
     .ArraySet(sym) => .Uses(sym),
+    .ArrayCompareSwap(sym) => .Uses(sym),
+    .StructCompareSwap(sym, _) => .Uses(sym),
     .ArrayLen => .Nothing,
     .ArrayCopy(to, from) => .Copies(to, from),
     .Call(sym) => .Calls(sym, .Kept),

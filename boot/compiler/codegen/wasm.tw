@@ -1327,6 +1327,8 @@ fn encode_instr_cached(
       result := ctx.cached_type_idx_of(ty, cache)
       .{ buf: buf.emit_u8(0xFB).emit_u32_leb(14).emit_u32_leb(result.idx), cache: result.cache }
     },
+    .ArrayCompareSwap(_) => no_threads(),
+    .StructCompareSwap(_, _) => no_threads(),
     .ArrayLen => .{ buf: buf.emit_u8(0xFB).emit_u32_leb(15), cache },
     .ArrayCopy(dst, src) => {
       dst_result := ctx.cached_type_idx_of(dst, cache)
@@ -1757,4 +1759,8 @@ fn emit_wasm_parts(
   }
 
   buf
+}
+
+fn no_threads() Never {
+  error("this program was compiled for a native build, and Wasm has no threads")
 }

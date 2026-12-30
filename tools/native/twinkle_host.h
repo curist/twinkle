@@ -608,7 +608,7 @@ static tw_ref host_twinkle_runtime_read_dir(tw_ref path) {
 // Files that go straight to and from the linear memory, in two calls for reading: the first
 // gives the size or a negative number, the second one the content.
 static char *tw_memory_range(int64_t at, uint64_t length) {
-  if (at < 0 || (uint64_t)at > tw_memory_size || length > tw_memory_size - (uint64_t)at) {
+  if (at < 0 || (uint64_t)at > TW_SHARED(tw_memory_size) || length > TW_SHARED(tw_memory_size) - (uint64_t)at) {
     tw_trap("memory access out of bounds");
   }
   return tw_memory + at;

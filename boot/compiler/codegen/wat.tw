@@ -515,6 +515,8 @@ fn emit_instr(instr: Instr, indent: Int) Vector<String> {
     .ArrayGet(ty) => ["${pad}array.get ${sym(ty)}"],
     .ArrayGetU(ty) => ["${pad}array.get_u ${sym(ty)}"],
     .ArraySet(ty) => ["${pad}array.set ${sym(ty)}"],
+    .ArrayCompareSwap(_) => no_threads(),
+    .StructCompareSwap(_, _) => no_threads(),
     .ArrayLen => ["${pad}array.len"],
     .ArrayCopy(dst, src) => ["${pad}array.copy ${sym(dst)} ${sym(src)}"],
     // Calls
@@ -754,4 +756,8 @@ fn emit_instr_flat(instr: Instr) String {
   (collect l in lines {
     l.trim()
   }).join(" ")
+}
+
+fn no_threads() Never {
+  error("this program was compiled for a native build, and Wasm has no threads")
 }

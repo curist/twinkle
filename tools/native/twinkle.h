@@ -11,6 +11,7 @@
 //   -DTW_DEBUG         each access checks that the object has the type that the code expects
 //   -DTW_TASK_SEED     a turn never ends because of the time, and TW_TASK_SEED in the environment makes the order of
 //                      tasks random, see twinkle_turns.h
+//   -DTW_TASK_CHECK    looks at each value that another task can get, see twinkle_task_check.h
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
 
@@ -22,6 +23,7 @@
 #undef TW_TRACES
 #undef TW_DEBUG
 #undef TW_COUNT
+#undef TW_TASK_CHECK
 #undef TW_ALLOC_MALLOC
 #undef TW_NEVER_FREE
 #define TW_NEVER_FREE
@@ -274,6 +276,8 @@ struct tw_state {
 } __attribute__((aligned(16)));
 #define TW_STATE ((struct tw_state *)tw_end_of_memory() - 1)
 
+#include "twinkle_shared.h"
+
 // ── Checks ────────────────────────────────────────────────────────────────────────────────
 
 // Code that can run for long passes a check again and again, so that the thread can be asked to stop there: because its
@@ -475,7 +479,7 @@ int32_t tw_memory_grow(int32_t pages);
 
 TW_INLINE char *tw_address(int32_t address, uint32_t offset, uint32_t size) {
   uint64_t at = (uint64_t)(uint32_t)address + offset;
-  if (TW_UNLIKELY(at + size > tw_memory_size)) tw_trap("memory access out of bounds");
+  if (TW_UNLIKELY(at + size > TW_SHARED(tw_memory_size))) tw_trap("memory access out of bounds");
   return tw_memory + at;
 }
 #define TW_LOAD(type, address, offset)                                                         \

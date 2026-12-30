@@ -1,0 +1,137 @@
+//! What a native program with tasks does other than one for Wasm, or one without tasks, with the things that tasks share.
+//! That this is enough is for `tools/native/shared_check.py` and `forms_check.py`, which run programs.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.artifacts.{PipelineArtifacts}
+use compiler.codegen.c.module.{default_options, emit_c}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.refs.{inside}
+use compiler.codegen.wasm_ir.{Instr}
+use tests.helpers.programs
+
+a_task := "fn change(ys: Vector<Int>) Int {\n  ys[0] = 5\n  ys.len()\n}\nfn look() Int {\n  level + change(xs)\n}\nt := Task.spawn(fn() { println(look()) })\n"
+
+no_task := "fn change(ys: Vector<Int>) Int {\n  ys[0] = 5\n  ys.len()\n}\nfn look() Int {\n  level + change(xs)\n}\nprintln(look())\n"
+
+variables := "level := 0\nxs := [1, 2, 3].map(fn(x) { x + 1 })\nat := Cell.new(0)\n"
+
+fn native(source: String) Result<PipelineArtifacts, String> {
+  programs.compile_native(source)
+}
+
+fn c_of(source: String) Result<String, String> {
+  emit_c(programs.link(try native(source)), default_options())
+    .map(fn(files) { files.map(fn(f) { f.text }).join("") })
+    .map_err(fn(problems) { problems.join("\n") })
+}
+
+// When the top level stores `level` and `xs`, and where a loop begins and ends.
+fn top_level(linked: LinkedModule) Result<String, String> {
+  f := try linked.funcs.find(fn(f) { f.name.ends_with("::$init") }).ok_or("no top level")
+  .Ok(steps(f.body).join(" "))
+}
+
+fn steps(body: Vector<Instr>) Vector<String> {
+  found: Vector<String> = []
+  for instr in body {
+    case instr {
+      .GlobalSet(sym) => {
+        name := sym.split("::").last().unwrap()
+        if ["level", "xs"].contains(name) {
+          found = .append("${name}=")
+        }
+      },
+      .Call(sym) => if sym.contains("__retire") {
+        found = .append("retire")
+      },
+      .Loop(_, _, _) => {
+        inner := steps(inside(instr))
+        if inner.len() > 0 {
+          found = .append("(").concat(inner).append(")")
+        }
+      },
+      _ => found = .concat(steps(inside(instr))),
+    }
+  }
+  found
+}
+
+fn native_top_level(source: String) Result<String, String> {
+  top_level(programs.link(try native(source)))
+}
+
+fn test_module_variables_have_no_owner() Result<Void, String> {
+  try assert.equal(try native_top_level("${variables}${a_task}"), "level= retire xs=")
+  try assert.equal(try native_top_level("${variables}${no_task}"), "level= xs=")
+  on_wasm := programs.link(try programs.compile_source("${variables}${a_task}"))
+  assert.equal(try top_level(on_wasm), "level= xs=")
+}
+
+// A loop keeps a variable to itself only if nobody can hear how far it is.
+fn test_loops_at_the_top_level() Result<Void, String> {
+  loop := fn(step: String) {
+    "for i in 0..9 {\n  level = i\n  ${step}\n}\n"
+  }
+  before := "${variables}${a_task}"
+  start := "level= retire xs= "
+
+  try assert.equal(try native_top_level("${before}${loop("")}"), "${start}level=")
+  try assert.equal(try native_top_level("${before}${loop("at.set(i)")}"), "${start}( level= )")
+  try assert.equal(
+    try native_top_level("${before}${loop("_ := at.update(fn(n) { n + i })")}"),
+    "${start}( level= )",
+  )
+  try assert.equal(
+    try native_top_level("${before}${loop("Task.spawn(fn() { println(look()) })")}"),
+    "${start}( level= )",
+  )
+  on_wasm := programs.link(try programs.compile_source("${before}${loop("at.set(i)")}"))
+  try assert.equal(try top_level(on_wasm), "level= xs= level=")
+
+  // Without tasks the loop also takes the value out of the variable.
+  assert.equal(
+    try native_top_level("${variables}${no_task}${loop("at.set(i)")}"),
+    "level= xs= level= level=",
+  )
+}
+
+// `Task.spawn` is a value like any other.
+fn test_a_function_value_that_starts_tasks() Result<Void, String> {
+  artifacts := try native("${variables}start := [Task.spawn]\n_ := start[0](fn() { 1 })\n")
+  assert.is_true(artifacts.opt.switches == .Anywhere)
+}
+
+fn test_only_programs_with_tasks_pay() Result<Void, String> {
+  work := "s := \"some text\"\nfor i in 0..9 {\n  s = s.concat(\"\${i}\")\n}\nnames := [s, s].append(s)\nat.set(names.len())\n_ := at.update(fn(n) { n + 1 })\nxs[0] = 5\nprintln(at.get())\n"
+  with_tasks := try c_of("${variables}${a_task}${work}")
+  without := try c_of("${variables}${no_task}${work}")
+  for macro in [
+    "TW_SWAP_AT(rt_types__ArrayByte",
+    "TW_SWAP_AT(rt_types__Array,",
+    "TW_SWAP_FIELD(",
+    "TW_LOAD_CELL(",
+    "TW_STORE_CELL(",
+    "TW_CHANGE_SHARED_NUMBER(",
+    "TW_PUBLISH(",
+    "TW_OWNERS_OF_PROGRAM(",
+  ] {
+    if !with_tasks.contains(macro) {
+      return .Err("no ${macro} in the program with tasks")
+    }
+    if without.contains(macro) {
+      return .Err("${macro} in the program without tasks")
+    }
+  }
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("what tasks share")
+    .test("module variables have no owner", test_module_variables_have_no_owner)
+    .test("loops at the top level", test_loops_at_the_top_level)
+    .test("a function value that starts tasks", test_a_function_value_that_starts_tasks)
+    .test("only programs with tasks pay", test_only_programs_with_tasks_pay)
+}

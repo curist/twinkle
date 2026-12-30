@@ -15,6 +15,7 @@ use compiler.codegen.c.values.{types_of}
 use compiler.codegen.c.versions.{is_in_c, place_in_state, versions_in_c}
 use compiler.codegen.codegen
 use compiler.codegen.linker.{LinkedModule, link, linked_symbol}
+use compiler.codegen.runtime.core as rt_core
 use compiler.codegen.wasm_ir.{FieldDef, FieldWrites, FuncDef, ImportDef, Instr, TypeDef, ValType}
 use compiler.native_collector.{collector_in_c}
 use lib.source.span
@@ -36,6 +37,7 @@ fn program(types: Vector<TypeDef>, imports: Vector<ImportDef>, funcs: Vector<Fun
     extern_meta: [],
     export_meta: [],
     c_functions: Dict.new(),
+    switches: .AtWaits,
     debug_files: [],
   }
 }
@@ -545,7 +547,7 @@ fn test_host_functions_have_types() Result<Void, String> {
 }
 
 fn test_a_program() Result<Void, String> {
-  artifacts := try programs.compile_source("println(\"hello\")\n")
+  artifacts := try programs.compile_native("println(\"hello\")\n")
   c := try c_of(programs.link(artifacts))
   try assert.is_true(c.contains("\"hello\""))
   try assert.is_true(c.contains("int main("))
@@ -554,7 +556,7 @@ fn test_a_program() Result<Void, String> {
 
 // The scheduler is in C, and runs the function of a task through one of the program.
 fn test_a_program_with_tasks() Result<Void, String> {
-  artifacts := try programs.compile_source("Task.spawn(fn() { println(\"hello\") }).await()\n")
+  artifacts := try programs.compile_native("Task.spawn(fn() { println(\"hello\") }).await()\n")
   c := try c_of(programs.link(artifacts))
   try assert.is_true(c.contains("static tw_ref call(tw_ref function) {"))
   assert.is_true(c.contains("program, call);"))
@@ -580,7 +582,9 @@ fn test_raw_memory() Result<Void, String> {
 // A function with a version in C that the runtime no longer has would be written twice, or in
 // Wasm only, and nobody would notice.
 fn test_versions_in_c_belong_to_the_runtime() Result<Void, String> {
-  modules := codegen.runtime_modules([])
+  // It has all functions of the other one, and those for tasks.
+  rt := codegen.runtime_for(.Anywhere)
+  modules := rt.modules.append(rt_core.module([], true)).append(rt.intrinsics)
   linked := try link(modules, .None).map_err(fn(_) { "the runtime does not link" })
   for v in versions_in_c() {
     m := try modules.find(fn(m) { m.namespace == v.namespace }).ok_or("no module ${v.namespace}")
@@ -610,7 +614,7 @@ fn test_versions_in_c_belong_to_the_runtime() Result<Void, String> {
 // Several threads would share a variable, so what a function for dicts gives besides its result is on the stack.
 fn test_second_results_are_not_variables() Result<Void, String> {
   linked := programs.link(
-    try programs.compile_source(
+    try programs.compile_native(
       "d: Dict<Int, Int> = Dict.new()\nd[1] = 2\nd[3] = 4\nold := d\nd = d.remove(1).set(5, 6)\nprintln(old.len() + d.len())",
     ),
   )
@@ -632,8 +636,8 @@ fn test_second_results_are_not_variables() Result<Void, String> {
 // The runtime changes these fields under readers. A test of its own, since nothing fails at once if one of them says something else.
 fn test_fields_that_change_while_shared() Result<Void, String> {
   linked := programs.link(
-    try programs.compile_source(
-      "xs := [1, 2, 3]\nd: Dict<Int, Int> = Dict.new()\nd[1] = 2\nprintln(xs.set_at(0, 2).len() + d.set(2, 3).len() + xs.len() + d.len())",
+    try programs.compile_native(
+      "xs := [1, 2, 3]\nd: Dict<Int, Int> = Dict.new()\nd[1] = 2\nc := Cell.new(1)\nprintln(xs.set_at(0, 2).len() + d.set(2, 3).len() + xs.len() + d.len() + c.get())",
     ),
   )
   found: Vector<String> = []
@@ -641,31 +645,36 @@ fn test_fields_that_change_while_shared() Result<Void, String> {
     case t {
       .Struct(sym, fields, _, _) => {
         for f in fields {
-          if reading(f) != "TW_FIELD" {
+          if reading(f, .Anywhere) != "TW_FIELD" {
             try assert.is_true(f.is_mutable())
-            found = .append("${sym}.${f.name.unwrap_or("")} ${writing(f)}")
+            found = .append(
+              "${sym}.${f.name.unwrap_or("")} ${writing(f, .AtWaits)} ${writing(f, .Anywhere)}",
+            )
           }
         }
       },
       _ => {},
     }
   }
+  number := "TW_SET_SHARED_NUMBER TW_CHANGE_SHARED_NUMBER"
+  object := "TW_PUBLISH_IN_FIELD TW_PUBLISH_IN_FIELD"
   want: Vector<String> = []
   for family in ["", "I64", "Bool", "F64", "Byte"] {
     if family != "" {
-      want = .append("rt_types__PVec${family}.root TW_PUBLISH_IN_FIELD")
+      want = .append("rt_types__PVec${family}.root ${object}")
     }
-    want = .append("rt_types__PVec${family}.tail TW_PUBLISH_IN_FIELD")
-    want = .append("rt_types__PVec${family}.own TW_SET_SHARED_NUMBER")
+    want = .append("rt_types__PVec${family}.tail ${object}")
+    want = .append("rt_types__PVec${family}.own ${number}")
   }
-  want = .append("rt_types__PDict.root TW_PUBLISH_IN_FIELD")
-  want = .append("rt_types__PDict.own TW_SET_SHARED_NUMBER")
-  want = .append("rt_types__PDict.updates TW_SET_SHARED_NUMBER")
+  want = .append("rt_types__PDict.root ${object}")
+  want = .append("rt_types__PDict.own ${number}")
+  want = .append("rt_types__PDict.updates ${number}")
+  want = .append("user__$Cell_i64.value TW_SET_FIELD TW_STORE_CELL")
   assert.equal(found, want)
 }
 
 fn test_strings_use_the_versions_in_c() Result<Void, String> {
-  artifacts := try programs.compile_source(
+  artifacts := try programs.compile_native(
     "a := [\"b\", \"a\"].sort().join(\"\")\nprintln(a.index_of(\"b\"))\nprintln(a.starts_with(\"a\") or a == \"c\")",
   )
   linked := programs.link(artifacts)
@@ -737,7 +746,7 @@ fn test_the_collector_knows_all_references() Result<Void, String> {
 
 // Only C calls the collector, through these names, so no part of it ends up in the program.
 fn test_the_collector_is_in_native_programs_only() Result<Void, String> {
-  artifacts := try programs.compile_source("println(\"hello\")\n")
+  artifacts := try programs.compile_native("println(\"hello\")\n")
   linked := programs.link(artifacts)
   try assert.is_false(linked.funcs.any(fn(f) { f.name.contains("collector") }))
   try assert.is_false((try c_of(linked)).contains("tw_collector_"))
@@ -755,10 +764,10 @@ fn test_the_collector_is_in_native_programs_only() Result<Void, String> {
 // `eq` does not change with a new type. In C, all types are in one `switch` in the file for the whole program.
 fn test_records_are_compared_by_their_type() Result<Void, String> {
   source := "type A = .{ x: Int }\ntype B = .{ x: Int, y: Int }\nfn same<T>(a: T, b: T) Bool { a == b }\n"
-  one := try programs.compile_source(
+  one := try programs.compile_native(
     "${source}a := A.{ x: 1 }\nprintln(\"\${[a] == [A.{ x: 2 }]}\")\n",
   )
-  two := try programs.compile_source(
+  two := try programs.compile_native(
     "${source}a := A.{ x: 1 }\nprintln(\"\${[a] == [A.{ x: 2 }]} \${[B.{ x: 1, y: 2 }] == []}\")\n",
   )
   first := try c_of(programs.link(one))

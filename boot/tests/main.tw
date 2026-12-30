@@ -197,6 +197,8 @@ use .suites.semantic_control_flow_suite
 use .suites.semantic_suite
 use .suites.semantic_tree_stringify_suite
 use .suites.share_locals_suite
+use .suites.shared_by_tasks_suite
+use .suites.shared_module_variables_suite
 use .suites.short_forms_suite
 use .suites.signature_drift_suite
 use .suites.signature_loader_suite
@@ -273,6 +275,8 @@ suites := [
   api_option_result_suite.suite(),
   api_cell_suite.suite(),
   cell_update_suite.suite(),
+  shared_module_variables_suite.suite(),
+  shared_by_tasks_suite.suite(),
   api_vector_suite.suite(),
   api_string_suite.suite(),
   string_search_suite.suite(),

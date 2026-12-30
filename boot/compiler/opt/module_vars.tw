@@ -12,8 +12,12 @@
 //! What runs in a loop is what it calls, directly or through others. If it calls a function
 //! value, or lets another task go on, that is every function whose value is taken anywhere. The
 //! host gets no function before the top-level code has ended, and none if that code traps.
+//!
+//! In a native program with tasks another one can go on at any time, or run beside this one. If nothing in the
+//! loop can tell it how far the loop is, it cannot notice that the variable still has the value from
+//! before. A cell can tell it, or that it starts, so these count like waiting there.
 
-use compiler.anf.{AnfExpr, AnfModule, AnfOp, Atom}
+use compiler.anf.{AnfExpr, AnfModule, AnfOp, Atom, Switches}
 use compiler.anf_analysis.{op_atoms}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, GlobalId, LocalId}
@@ -22,7 +26,8 @@ use compiler.opt.analysis.{Step, bodies, followed_by, is_loop, map_bodies, next_
 use compiler.opt.defer_elim.{Renames, remap_expr, remap_op}
 
 // What a piece of code mentions itself. `calls_unknown` is set for a call through a function
-// value, and `waits` where another task may go on.
+// value, `waits` where another task may go on, and `publishes` where one that runs beside this may learn how far
+// it is.
 type Facts = .{
   globals: Dict<Int, Bool>,
   stored: Dict<Int, Bool>,
@@ -33,6 +38,7 @@ type Facts = .{
   taken: Dict<Int, Bool>,
   calls_unknown: Bool,
   waits: Bool,
+  publishes: Bool,
   returns: Bool,
 }
 
@@ -46,6 +52,7 @@ type Holder = .{
   // The functions whose value is taken.
   taken: Dict<Int, Bool>,
   has_tasks: Bool,
+  switches: Switches,
   // The variables that loops use and only one function mentions.
   own: Dict<Int, Bool>,
   global_types: Dict<Int, MonoType>,
@@ -55,19 +62,29 @@ type Holder = .{
   types: Cell<Dict<Int, MonoType>>,
 }
 
+/// Whether the program can have another task than the one that runs its top level.
+pub fn starts_tasks(module: AnfModule, builtins: BuiltinRegistry) Bool {
+  module.functions.any(fn(f) { no_facts().gather(f.body, builtins).starts_tasks_itself(builtins) })
+}
+
+fn starts_tasks_itself(f: Facts, builtins: BuiltinRegistry) Bool {
+  spawn := builtins.id("task$spawn")
+  f.calls.has(spawn.id) or f.taken.has(spawn.id)
+}
+
 pub fn hold_module_variables(module: AnfModule, builtins: BuiltinRegistry) AnfModule {
   h := Holder.{
     builtins,
     functions: Dict.new(),
     taken: Dict.new(),
     has_tasks: false,
+    switches: module.switches,
     own: Dict.new(),
     global_types: module.global_monos,
     next: Cell.new(0),
     room: Cell.new(0),
     types: Cell.new(Dict.new()),
   }
-  spawn := builtins.id("task$spawn")
   shared: Dict<Int, Bool> = Dict.new()
   for ex in module.lib_exports {
     case ex.target {
@@ -79,7 +96,7 @@ pub fn hold_module_variables(module: AnfModule, builtins: BuiltinRegistry) AnfMo
     facts := no_facts().gather(f.body, builtins)
     h.functions[f.func_id.id] = facts
     h.taken = .merge(facts.taken)
-    h.has_tasks = h.has_tasks or facts.calls.has(spawn.id)
+    h.has_tasks = h.has_tasks or facts.starts_tasks_itself(builtins)
     for gid in facts.globals.keys() {
       if h.own.has(gid) or !facts.looped.has(gid) {
         shared[gid] = true
@@ -224,6 +241,7 @@ fn no_facts() Facts {
     taken: Dict.new(),
     calls_unknown: false,
     waits: false,
+    publishes: false,
     returns: false,
   }
 }
@@ -291,6 +309,7 @@ fn call(f: Facts, fid: FuncId, builtins: BuiltinRegistry) Facts {
     .Some(entry) => {
       f.calls_unknown = f.calls_unknown or entry.calls_function()
       f.waits = f.waits or entry.may_wait()
+      f.publishes = f.publishes or entry.publishes()
     },
     .None => {},
   }
@@ -307,7 +326,13 @@ fn read_during(h: Holder, code: Facts) Dict<Int, Bool> {
     facts := work[work.len() - 1]
     work = .drop_last()
     runs := facts.calls
-    if !any_taken and (facts.calls_unknown or facts.waits and h.has_tasks) {
+    others_look := h.has_tasks
+      and (facts.waits
+        or case h.switches {
+          .AtWaits => false,
+          .Anywhere => facts.publishes,
+        })
+    if !any_taken and (facts.calls_unknown or others_look) {
       any_taken = true
       runs = .merge(h.taken)
     }

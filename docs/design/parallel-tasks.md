@@ -1,6 +1,6 @@
 # Tasks on several cores
 
-**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects), the state at the end of the stack, [the two forms of a shared value](#changing-the-form-of-a-shared-value), the [checks](#checks) and [`update`](#cells) are built, the rest is not. The steps are in [the plan](../plans/parallel-tasks.md). It continues
+**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects), the state at the end of the stack, [the two forms of a shared value](#changing-the-form-of-a-shared-value), the [checks](#checks), and all that [tasks share](#1-what-the-runtime-changes) are built. The collector and the scheduler still know one thread. The steps are in [the plan](../plans/parallel-tasks.md). It continues
 "Several threads" in [native-backend.md](native-backend.md#several-threads), where the goal was decided: native programs run tasks truly
 at the same time, as Go does. Wasm keeps one core, and the language promises neither.
 
@@ -8,8 +8,8 @@ at the same time, as Go does. Wasm keeps one core, and the language promises nei
 
 - **Share values, do not copy them.** All threads have one heap, and any task can run on any thread.
 - **Freezing needs no walk.** The compiler already takes ownership away from a value at the moment it is stored anywhere but in a local
-  variable. So all that can reach another task is frozen before it gets there. One gap is left, module variables, and closing it is
-  a small change.
+  variable. So all that can reach another task is frozen before it gets there. Module variables were a gap, and in programs with tasks
+  they now do the same.
 - **Ownership that names its task is not needed.** It would not even be enough: it stops two writers, but not a writer and a reader.
 - **The hard part is something else:** the runtime changes *shared* values too, when it gives them another form. A reader on another thread would then
   see half of it. New rule: **a shared object never changes, except that an empty field gets its value once, or a pointer is swapped for
@@ -71,7 +71,7 @@ Found by reading `boot/compiler/codegen/runtime`, `runtime_ownership.tw`, the em
 | `was_replace`, `dict_order_index`, `dict_removed_index`: second results of functions, in global variables | Another thread's answer | Into the state of the thread |
 | Free list and end of the memory of `Buffer`, growing it | Two get the same piece | A lock. `tw_memory_size` atomic |
 | Secrets for hashing | Set before the program starts | Nothing |
-| Module variables | Only the top level stores them, but tasks read them meanwhile | Store with release |
+| Module variables | Only the top level stores them, but tasks read them meanwhile | Store with release. A loop at the top level keeps some in locals (`opt/module_vars.tw`) and stores them before anything that can tell another task how far it is: waiting, a cell, a channel, a task that starts |
 | C: random bytes kept for later, `tw_open_file` between two calls, `tw_input_ended` | Another thread's bytes or file | The state of the thread, or the lock of the scheduler |
 | C: `println` is two writes | Lines get mixed | One lock around both |
 | C: all of `twinkle_tasks.c`, `tw_heap` | Everything | Sections 4 and 5 |
@@ -112,7 +112,7 @@ goes through one of these:
 | Value sent | At the call of the host function. Parts of it when they were stored into it |
 | Result of a task | At the end of the function, which the runtime calls through a closure |
 | Stored in a cell, or returned by the function for `update` | At the call, and at the end of that function |
-| Module variable | **Not at all today**: each update looks at it instead |
+| Module variable | When it is stored, in programs with tasks. In others not at all: each update looks at it instead |
 
 So the cost is bounded by the number of fields that the compiler follows, whatever the size of the value, and sending again costs nothing. A program that
 changes the value afterwards finds it frozen and copies.
@@ -120,7 +120,7 @@ changes the value afterwards finds it frozen and copies.
 **Checked by an experiment.** A copy of the runtime walked through everything that a task got, at every spawn, send and result, and looked for a mark of an owner. In
 the programs for tasks in `tools/native/programs`, and in one written to break the claim (nested records, dicts in vectors, values changed before and after
 sending, results of tasks, cells), there was none. A walk from the module variables found many, as expected. With `retire` made to do nothing, the same walk
-found them everywhere, so it does look. This walk should become a permanent check, like `TW_GC_CHECK`.
+found them everywhere, so it does look. The walk is now a permanent check, `TW_TASK_CHECK` in `twinkle_task_check.h`, see [Tests](#10-tests).
 
 **Ownership that names its task**, worked out as asked:
 
@@ -174,6 +174,14 @@ them out of loops. What must hold everywhere: each value that a field ever has i
 - Two things nobody can notice: a function that waits for another task that changes the same cell is called for ever, and a function that sends or prints does so each time.
 - In a program without tasks nothing has changed: there the inner change is lost in silence. See the question under "Decisions".
 - Many threads that count in one cell get in each other's way. That is so with every method, and faster than a mutex only with few threads.
+
+### How it is built
+
+- A program that starts tasks (it calls `Task.spawn`, or takes it as a value) is compiled with `Switches.Anywhere` (`anf.tw`), any other with `.AtWaits`. All that differs asks for this, with a `case`. Wasm programs are always `.AtWaits`.
+- What is shared says so where it is defined: `writes` of `FieldDef` and `GlobalDef` in `wasm_ir.tw`. The C for it are the macros in `twinkle_shared.h`.
+- Taking room is another version of the function that appends, only for these programs (`runtime/shared_room.tw`). It looks at the tail once, and the new tail is complete before a header has it.
+- The memory for buffers is behind a lock (`runtime/locked_memory.tw`), which waits by trying again, as the one who has it never waits. A task that fails in there gives it back.
+- The benchmarks in a program with a task take 0.1% more instructions in the mean. Of single ones, those that nearly only append single elements take the most: 8% for `towers`, 4% for `to_hex`.
 
 ## 4. Collector
 
@@ -356,9 +364,9 @@ Text for section 13.6, in place of the sentence about `update`:
 | --- | --- |
 | `boot/commands/lsp.tw` | **The only real case, done.** Two loops and tasks that wait shared the state in cells, read it, worked on it for long, and set it, so edits could get lost. Now one task owns the state and all that the server writes. The reader, the timers and the worker that checks send it events over one channel. `tools/native/lsp_check.py` types quickly at a server whose turns end anywhere |
 | `boot/commands/lint.tw`, `lib/source/registry.tw`, `compiler/cursor.tw`, `base_env.tw`, `backend/context.tw`, `runtime_ownership.tw`, `opt/{inline,module_vars,defer_elim,value_at_end}` | Counters and caches in cells, one for each run and with one task. Fine until the compiler itself runs its passes in parallel |
-| `runtime/str.tw`, the comment about room behind a string | Says itself that it relies on one thread |
+| `runtime/str.tw`, room behind a string | Relied on one thread. **Done**, with compare and swap in programs with tasks |
 | Module-level cells in `boot`, cells in the standard library | None found |
-| Tests | `task_suite`, `top_level_capture_suite`, `never_completes_suite` and some fixtures with tasks have `c.set(c.get() …)`. They have to use `update`, since they also run on all processors. They were found by a search for text on one line, so there can be more |
+| Tests | `task_suite`, `top_level_capture_suite`, `never_completes_suite` and some fixtures with tasks have `c.set(c.get() …)`. **Done**, they use `update`, since they also run on all processors |
 
 The linter should report `c.set(… c.get() …)`, with `update` as the fix.
 
@@ -378,7 +386,7 @@ bind a task to it. Do not decide this now, but leave the loop on the main thread
 
 | What | How |
 | --- | --- |
-| Frozen values | The walk of the experiment as `TW_TASK_CHECK=1`: nothing that a task gets has an owner |
+| Frozen values | **Built:** the walk of the experiment, in a build with `-DTW_TASK_CHECK`. Nothing that a task, a cell or a module variable gets has an owner. A variable of the environment was planned, but then every program would carry the walk. `shared_check.py` builds with it |
 | Races | Thread sanitizer with the system's clang, not `zig cc`, which ignores it silently. It has to be told about switches (`__tsan_switch_to_fiber`). The collector stops all threads, which it does not know either, so that part gets annotations |
 | Order | A build for one thread against Wasm, as today. `TW_TASK_SEED` for many seeds, same result expected |
 | Random programs | Those of `tools/program_fuzz/tasks.py` with real values, and written so that the result does not depend on the order: sums, sorted lines |

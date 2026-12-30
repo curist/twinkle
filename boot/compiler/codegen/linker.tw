@@ -13,6 +13,7 @@
 //!   6. Rewrite and keep the functions: all of them (`link`), or those that the exports,
 //!      tables and globals lead to (`link_reachable`)
 
+use compiler.anf.{Switches}
 use compiler.artifacts.{DebugFile}
 use compiler.c_functions.{CFunction}
 use compiler.codegen.linker_dce.{Reached, nothing_reached}
@@ -42,6 +43,8 @@ pub type LinkedModule = .{
   c_functions: Dict<String, CFunction>,
   // File table for the twinkle.debug section, set by link_program.
   debug_files: Vector<DebugFile>,
+  // What the program was compiled for, set by link_program.
+  switches: Switches,
 }
 
 /// Two things of the same kind must not have one name: only one of them would be in the program,
@@ -213,6 +216,8 @@ fn rewrite_instr(
     .ArrayGet(sym) => Instr.ArrayGet(rename(type_renames, sym)),
     .ArrayGetU(sym) => Instr.ArrayGetU(rename(type_renames, sym)),
     .ArraySet(sym) => Instr.ArraySet(rename(type_renames, sym)),
+    .ArrayCompareSwap(sym) => Instr.ArrayCompareSwap(rename(type_renames, sym)),
+    .StructCompareSwap(sym, i) => Instr.StructCompareSwap(rename(type_renames, sym), i),
     .ArrayCopy(dst, src) => Instr.ArrayCopy(rename(type_renames, dst), rename(type_renames, src)),
     // References — type renames for heap types
     .RefNull(ht) => Instr.RefNull(rewrite_heap_type(type_renames, ht)),
@@ -637,6 +642,7 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
       export_meta: [],
       c_functions: Dict.new(),
       debug_files: [],
+      switches: .AtWaits,
     },
   )
 }

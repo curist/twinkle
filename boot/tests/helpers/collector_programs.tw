@@ -53,7 +53,7 @@ pub fn compile(name: String, edits: Vector<Edit>) Result<PipelineArtifacts, Stri
       result.env,
       result.state,
       make_builtin_registry(),
-      false,
+      .Wasm,
       result.diagnostics,
       .{ enabled: false, modules_start: 0.0 },
     )

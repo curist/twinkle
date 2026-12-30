@@ -14,6 +14,7 @@
 //!
 //! In a program without tasks nobody else can come in between, and none of this is there.
 
+use compiler.anf.{Switches}
 use compiler.codegen.runtime.string_layout.{string_of_text}
 use compiler.codegen.runtime.task_abi as task_abi
 use compiler.codegen.type_order.{type_def_name}
@@ -114,7 +115,7 @@ pub fn exports() Vector<ExportDef> {
 }
 
 /// `known` are the types of the program. The linker leaves out those functions that nobody calls.
-pub fn functions(known: Vector<TypeDef>) Vector<FuncDef> {
+pub fn functions(known: Vector<TypeDef>, switches: Switches) Vector<FuncDef> {
   names: Dict<String, Bool> = Dict.new()
   for t in known {
     names[type_def_name(t)] = true
@@ -123,7 +124,7 @@ pub fn functions(known: Vector<TypeDef>) Vector<FuncDef> {
     if !names.has(c.struct_of()) {
       continue
     }
-    c.update_of()
+    c.update_of(switches)
   }
   updates.append(refusal()).append(switch())
 }
@@ -192,7 +193,7 @@ fn switch() FuncDef {
 // ── The update ─────────────────────────────────────────────────────────
 closure := "rt_types__Closure"
 
-fn update_of(c: Content) FuncDef {
+fn update_of(c: Content, switches: Switches) FuncDef {
   (cell, function) := (0, 1)
   (old, new, here) := (2, 3, 4)
   read := [Instr.LocalGet(cell), .StructGet(c.struct_of(), 0)]
@@ -208,23 +209,38 @@ fn update_of(c: Content) FuncDef {
 
   // `here` is read again behind the call. So it stays on the stack of the task until then, where the collector of a native
   // program sees it.
-  store: Vector<Instr> = [
-    .LocalGet(cell),
-    .LocalGet(new),
-    .StructSet(c.struct_of(), 0),
+  leave: Vector<Instr> = [
     .LocalGet(here),
     .StructGet(in_update, 1),
     .GlobalSet(cells_in_update),
     .LocalGet(new),
     .Return,
   ]
+  stored := case switches {
+    .AtWaits => read
+      .concat(c.is_same(old))
+      .append(
+        .If(
+          .None,
+          ins([.LocalGet(cell), .LocalGet(new), .StructSet(c.struct_of(), 0)]).concat(leave),
+          [],
+        ),
+      ),
+    // Another one can come between looking and storing. Of an object of the host it compares the box, so a cell
+    // that got the same one in another box counts as changed, and the function is called once more.
+    .Anywhere => [
+      .LocalGet(cell),
+      .LocalGet(old),
+      .LocalGet(new),
+      .StructCompareSwap(c.struct_of(), 0),
+      .If(.None, leave, []),
+    ],
+  }
   round := read
     .append(.LocalSet(old))
     .concat(called)
     .append(.LocalSet(new))
-    .concat(read)
-    .concat(c.is_same(old))
-    .append(.If(.None, store, []))
+    .concat(stored)
     .append(.Br("again"))
   .{
     name: c.function_of(),
@@ -241,6 +257,10 @@ fn update_of(c: Content) FuncDef {
       .Unreachable,
     ]),
   }
+}
+
+fn ins(body: Vector<Instr>) Vector<Instr> {
+  body
 }
 
 fn to_object(c: Content) Vector<Instr> {

@@ -58,7 +58,7 @@ fn build_from(known: cache.Store, root: String, files: Files) Result<Build, Stri
     found.env,
     found.state,
     make_builtin_registry(),
-    false,
+    .Wasm,
     found.diagnostics,
     .{ enabled: false, modules_start: 0.0 },
   )

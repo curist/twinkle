@@ -160,7 +160,7 @@ fn c_files(linked: LinkedModule) Result<Dict<String, String>, String> {
 }
 
 fn files_of_source(source: String) Result<Dict<String, String>, String> {
-  c_files(programs.link(try programs.compile_source(source)))
+  c_files(programs.link(try programs.compile_native(source)))
 }
 
 fn changed(before: Dict<String, String>, after: Dict<String, String>) Vector<String> {
@@ -198,7 +198,7 @@ fn test_only_files_with_a_change_change() Result<Void, String> {
 }
 
 fn test_the_order_of_the_module_does_not_matter() Result<Void, String> {
-  linked := programs.link(try programs.compile_source(source("", "b", "")))
+  linked := programs.link(try programs.compile_native(source("", "b", "")))
   before := try c_files(linked)
   linked.funcs = .reverse()
   linked.types = .reverse()

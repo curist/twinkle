@@ -47,7 +47,7 @@ MISTAKES = [
     ('the runtime has checks', CHECKS,
      '  sym.starts_with(from_source)\n', '  true\n'),
     ('a program without tasks has checks', MODULE,
-     'if task_functions(linked).len() > 0 {\n    linked', 'if true {\n    linked'),
+     '    } else {\n      linked\n    },', '    } else {\n      with_checks(types, linked)\n    },'),
 ]
 
 if __name__ == '__main__':

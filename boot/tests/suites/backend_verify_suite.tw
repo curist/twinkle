@@ -98,6 +98,7 @@ fn mk_module(funcs: Vector<AnfFunctionDef>) AnfModule {
     global_monos: Dict.new(),
     global_names: Dict.new(),
     lib_exports: [],
+    switches: .AtWaits,
   }
 }
 

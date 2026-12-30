@@ -4,7 +4,7 @@
     tools/native/shared_check.py [--seeds N]
 
 The suites in boot/tests/in_any_order.tw run with -DTW_TASK_SEED: each seed ends turns at other checks, and does so again
-in the same places. Then mistakes, each of which these suites have to notice.
+in the same places. With -DTW_TASK_CHECK nothing that a task can get may have an owner. Then mistakes, each of which these suites have to notice.
 
 Needs about 40 s of processor time.
 """
@@ -24,7 +24,9 @@ UPDATE = r'(\w* user__cell_update_\w+\([^)]*\) \{(?s:.*?)'
 # A name, the file of the runtime or the program, the change, and what has to be noticed.
 PROGRAM = 'program'
 MISTAKES = [
-    ('update does not look at the cell again', PROGRAM, UPDATE + r'if \()\w+ == \w+(\) \{)', r'\g<1>1\2'),
+    ('update does not look at the cell again', PROGRAM, r'TW_SWAP_FIELD\((\w+), (\S+), (\w+), (\w+), (\w+)\)',
+     r'(TW_STORE_CELL(\1, \2, \3, \5), 1)'),
+    ('a value keeps its owner when it is shared', PROGRAM, r'TW_CHANGE_SHARED_NUMBER\(\w+, .*, f_own, 0\);', ';'),
     ('nobody refuses a change of the cell', PROGRAM, r'user__cell_must_not_be_in_update\(\w+\);', ';'),
     ('an update stays in the list', PROGRAM, UPDATE + r'loop0(?s:.*?))TW_STATE->cells_in_update = \w+;', r'\1'),
     ('all tasks have one list', PROGRAM, r'TW_STATE->cells_in_update', '(*(tw_ref *)&tw_memory)'),
@@ -50,7 +52,7 @@ def main():
         texts = read_c(f'{folder}/c')
 
         def build(c, out, runtime=HERE):
-            subprocess.run([f'{runtime}/build.sh', c, '-o', f'{folder}/{out}', '-O1', '-DTW_DEBUG', '-DTW_TASK_SEED'], check=True,
+            subprocess.run([f'{runtime}/build.sh', c, '-o', f'{folder}/{out}', '-O1', '-DTW_DEBUG', '-DTW_TASK_SEED', '-DTW_TASK_CHECK'], check=True,
                            env={**os.environ, 'TWK': args.twk})
 
         def problems(out, seeds):

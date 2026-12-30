@@ -32,6 +32,7 @@ static void start_task(void) {
     tw_ref function = current->value;
     current->value = 0;
     current->value = call_function(function);
+    TW_NOW_SHARED(current->value);
   }
   tw_end_task();
 }

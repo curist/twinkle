@@ -3,6 +3,8 @@
 #include "twinkle_scheduler.h"
 #include "twinkle_turns.h"
 
+struct tw_state *tw_has_memory;
+
 // ── Objects ───────────────────────────────────────────────────────────────────────────────
 
 // Of these types, twinkle.h has the ids. The compiler puts them into the table for the collector.
@@ -85,6 +87,7 @@ static bool is_spawned(void) { return current && current != &tw_tasks.top; }
 // The task that runs has failed. No code of it runs any more, not even `defer`. There may be little left of the stack, too
 // little for a collection, so the loop makes the object for the program.
 static _Noreturn void fail(const char *message, size_t length, const struct tw_trace *trace, bool exits, int code) {
+  if (__atomic_load_n(&tw_has_memory, __ATOMIC_RELAXED) == TW_STATE) rt_buf__unlock_memory();
   size_t size = trace->count * sizeof *trace->at;
   if (length > INT32_MAX - size) length = INT32_MAX - size;
   struct error *e = resized(0, sizeof *e + length + size);
@@ -118,6 +121,7 @@ _Noreturn void tw_exit_here(int code, const char *message) {
 tw_ref tw_task_create(tw_ref function) {
   tw_need_room();
   tw_watch_turns();
+  TW_NOW_SHARED(function);
   struct tw_task *seen_as = NEW(tw_task, TW_TASK);
   struct task *t = resized(0, sizeof *t);
   *t = (struct task){.started = ++tw_tasks.started, .seen_as = seen_as, .value = function};
@@ -215,6 +219,7 @@ static __attribute__((noinline)) bool wait_to_send(struct tw_channel *c, tw_ref 
 // False if the channel is closed.
 bool tw_channel_send(tw_ref r, tw_ref v) {
   tw_need_room();
+  TW_NOW_SHARED(v);
   struct tw_channel *c = (struct tw_channel *)r;
   for (;;) {
     if (c->closed) return false;

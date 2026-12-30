@@ -87,6 +87,14 @@ pub type AnfFunctionDef = .{
   return_ty: MonoType,
 }
 
+/// Where another task of the program can go on, or what it does can be seen, while this one runs.
+pub type Switches = {
+  /// Only at operations that wait. So it is for Wasm, and for a program that starts no tasks.
+  AtWaits,
+  /// Between any two steps, and at the same time. So it is in a native program with tasks.
+  Anywhere,
+}
+
 pub type AnfModule = .{
   functions: Vector<AnfFunctionDef>,
   init_func_id: FuncId?,
@@ -99,6 +107,7 @@ pub type AnfModule = .{
   // Their names, by the same id.
   global_names: Dict<Int, String>,
   lib_exports: Vector<LibExport>,
+  switches: Switches,
 }
 
 // ── Chains of bindings ──────────────────────────────────────────────

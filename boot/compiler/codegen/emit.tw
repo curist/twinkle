@@ -236,7 +236,7 @@ pub fn emit_module(
   update_exports: Vector<ExportDef> = []
 
   if base_ctx.updates_beside_tasks {
-    funcs = .concat(cell_update.functions(type_defs))
+    funcs = .concat(cell_update.functions(type_defs, anf.switches))
     globals = .concat(cell_update.globals())
     type_defs = .concat(cell_update.types())
     update_exports = cell_update.exports()

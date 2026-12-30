@@ -27,7 +27,7 @@ use compiler.codegen.c.c_calls.{call_files, call_name}
 use compiler.codegen.c.call_table.{file_prefix, table_name}
 use compiler.codegen.c.checks.{with_checks}
 use compiler.codegen.c.collector.{
-  collector_functions, collector_names, exported, root_lines, type_list_lines,
+  collector_functions, collector_names, exported, owner_lines, root_lines, type_list_lines,
 }
 use compiler.codegen.c.declarations.{declare, head, host_name, type_lines}
 use compiler.codegen.c.files.{Placed, cut}
@@ -43,6 +43,7 @@ use compiler.codegen.debug_lines.{RawLine, sources}
 use compiler.codegen.emit.closures.{is_trampoline}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.runtime.core.{eq_record_NAME}
+use compiler.codegen.runtime.task_abi.{sym_task_create}
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
 use lib.debug.native_positions
 
@@ -72,8 +73,13 @@ pub fn emit_c(linked: LinkedModule, options: Options) Result<Vector<CFile>, Vect
   }
 
   types := types_of(linked.types)
-  if task_functions(linked).len() > 0 {
-    linked = with_checks(types, linked)
+  linked = case linked.switches {
+    .AtWaits => if starts_tasks(linked) {
+      error("this program with tasks was not compiled for a native build")
+    } else {
+      linked
+    },
+    .Anywhere => with_checks(types, linked),
   }
   ctx := module_context(types, linked, options.prefix)
   traced := options.traced_from.is_some()
@@ -161,6 +167,7 @@ fn unsupported(linked: LinkedModule, missing_hosts_trap: Bool) Vector<String> {
 fn module_context(ts: Types, linked: LinkedModule, prefix: String) Context {
   ctx := Context.{
     types: ts,
+    switches: linked.switches,
     signatures: signatures(ts, linked),
     names: Dict.new(),
     globals: Dict.new(),
@@ -469,7 +476,12 @@ fn program_lines(ctx: Context, linked: LinkedModule, uses: Uses) Vector<String> 
     ctx.name_of(global_symbol(g.name))
   }
   equal := eq_record_lines(ctx, linked)
+  owners := case linked.switches {
+    .AtWaits => [],
+    .Anywhere => owner_lines(ctx.types, linked.types),
+  }
   type_lines(ctx.types, linked.types)
+    .concat(owners)
     .concat(type_list_lines(ctx.types, linked.types))
     .concat(declare(ctx, uses, Dict.new()))
     .concat(data_lines(ctx, linked))
@@ -606,6 +618,10 @@ fn start_functions(linked: LinkedModule) Vector<String> {
     .None => [],
   }
   first.concat(exported_as(linked, "__twinkle_start"))
+}
+
+fn starts_tasks(linked: LinkedModule) Bool {
+  linked.imports.any(fn(imp) { imp.as_sym == sym_task_create })
 }
 
 fn task_functions(linked: LinkedModule) Vector<String> {

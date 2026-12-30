@@ -1,5 +1,6 @@
 //! C for the instructions of a function body.
 
+use compiler.anf.{Switches}
 use compiler.codegen.c.body.{Body, Operand, empty_body, start_label}
 use compiler.codegen.c.expr.{CExpr, call, local_name, number}
 use compiler.codegen.c.literals.{float64, int32, int64}
@@ -18,6 +19,7 @@ use lib.source.span.{Span}
 pub type Context = .{
   types: Types,
   signatures: Signatures,
+  switches: Switches,
   // Functions, and globals and constant data by `global_symbol` and `data_symbol`.
   names: Dict<String, String>,
   globals: Dict<String, GlobalDef>,
@@ -277,33 +279,45 @@ fn struct_new(ctx: Context, b: Body, sym: String) Body {
   b
 }
 
-/// The macro that reads a field, see `tools/native/twinkle.h`.
-pub fn reading(field: FieldDef) String {
+/// The macro that reads a field, see `tools/native/twinkle.h` and `twinkle_shared.h`.
+pub fn reading(field: FieldDef, switches: Switches) String {
   case field.writes {
     .Never => "TW_FIELD",
     .BeforeShared => "TW_FIELD",
     .WhileRead => "TW_SHARED_FIELD",
-    .AsCell => "TW_FIELD",
+    .AsCell => case switches {
+      .AtWaits => "TW_FIELD",
+      .Anywhere => "TW_LOAD_CELL",
+    },
   }
 }
 
 /// The macro that writes it.
-pub fn writing(field: FieldDef) String {
+pub fn writing(field: FieldDef, switches: Switches) String {
   case field.writes {
     .Never => "TW_SET_FIELD",
     .BeforeShared => "TW_SET_FIELD",
     .WhileRead => case field.ty {
       .Ref(_, _) => "TW_PUBLISH_IN_FIELD",
-      _ => "TW_SET_SHARED_NUMBER",
+      _ => case switches {
+        .AtWaits => "TW_SET_SHARED_NUMBER",
+        .Anywhere => "TW_CHANGE_SHARED_NUMBER",
+      },
     },
-    .AsCell => "TW_SET_FIELD",
+    .AsCell => case switches {
+      .AtWaits => "TW_SET_FIELD",
+      .Anywhere => "TW_STORE_CELL",
+    },
   }
 }
 
 fn struct_get(ctx: Context, b: Body, sym: String, field: Int, signed: Bool) Body {
   o := b.peek(0)
   f := ctx.types.fields_of(sym)[field]
-  read := call(reading(f), [ctx.struct_type(sym), ctx.checked(o), .Name(field_name(f, field))])
+  read := call(
+    reading(f, ctx.switches),
+    [ctx.struct_type(sym), ctx.checked(o), .Name(field_name(f, field))],
+  )
   value := if signed {
     CExpr.Cast("int8_t", read)
   } else {
@@ -323,8 +337,38 @@ fn struct_set(ctx: Context, b: Body, sym: String, field: Int) Body {
   object := ctx.checked(b.peek(1))
   b.statement(
     2,
-    call(writing(f), [ctx.struct_type(sym), object, .Name(field_name(f, field)), b.peek(0).expr]),
+    call(
+      writing(f, ctx.switches),
+      [ctx.struct_type(sym), object, .Name(field_name(f, field)), b.peek(0).expr],
+    ),
   )
+}
+
+// How tasks that run at the same time read and write what `writes` says, apart from fields.
+fn is_shared(ctx: Context, element: FieldDef) Bool {
+  case ctx.switches {
+    .AtWaits => false,
+    .Anywhere => case element.writes {
+      .Never => false,
+      .BeforeShared => false,
+      .WhileRead => true,
+      .AsCell => true,
+    },
+  }
+}
+
+fn is_shared_global(ctx: Context, g: GlobalDef) Bool {
+  case ctx.switches {
+    .AtWaits => false,
+    .Anywhere => case g.writes {
+      .Never => false,
+      .BeforeTasks => false,
+      .ByTopLevel => true,
+      .AtFirstUse => true,
+      .UnderLock => false,
+      .ByItsTask => false,
+    },
+  }
 }
 
 fn array_new(ctx: Context, b: Body, sym: String, operands: Int, maker: String) Body {
@@ -354,13 +398,35 @@ fn array_new_data(ctx: Context, b: Body, sym: String, data: String) Body {
 }
 
 fn array_get(ctx: Context, b: Body, sym: String) Body {
-  read := call("TW_AT", [ctx.struct_type(sym), ctx.checked(b.peek(1)), b.peek(0).expr])
-  ctx.stored(b, 2, read, unpacked(ctx.types.element_of(sym).ty))
+  element := ctx.types.element_of(sym)
+  macro := if ctx.is_shared(element) {
+    "TW_SHARED_AT"
+  } else {
+    "TW_AT"
+  }
+  read := call(macro, [ctx.struct_type(sym), ctx.checked(b.peek(1)), b.peek(0).expr])
+  ctx.stored(b, 2, read, unpacked(element.ty))
 }
 
 fn array_set(ctx: Context, b: Body, sym: String) Body {
   array := ctx.checked(b.peek(2))
-  b.statement(3, call("TW_SET_AT", [ctx.struct_type(sym), array, b.peek(1).expr, b.peek(0).expr]))
+  macro := if ctx.is_shared(ctx.types.element_of(sym)) {
+    "TW_PUBLISH_AT"
+  } else {
+    "TW_SET_AT"
+  }
+  b.statement(3, call(macro, [ctx.struct_type(sym), array, b.peek(1).expr, b.peek(0).expr]))
+}
+
+fn array_compare_swap(ctx: Context, b: Body, sym: String) Body {
+  place := [ctx.struct_type(sym), ctx.checked(b.peek(3)), b.peek(2).expr]
+  ctx.stored(b, 4, call("TW_SWAP_AT", place.concat([b.peek(1).expr, b.peek(0).expr])), .I32)
+}
+
+fn struct_compare_swap(ctx: Context, b: Body, sym: String, field: Int) Body {
+  f := ctx.types.fields_of(sym)[field]
+  place := [ctx.struct_type(sym), ctx.checked(b.peek(2)), CExpr.Name(field_name(f, field))]
+  ctx.stored(b, 3, call("TW_SWAP_FIELD", place.concat([b.peek(1).expr, b.peek(0).expr])), .I32)
 }
 
 fn array_copy(ctx: Context, b: Body, to: String, from: String) Body {
@@ -617,16 +683,25 @@ fn instr(ctx: Context, instr: Instr, b: Body) Body {
         .push(.{ expr: .Local(i), ty: ctx.locals[i] })
     },
     .GlobalGet(sym) => case ctx.globals[sym] {
-      .Some(g) => if g.is_variable() {
-        b.push_stored(ts, .Name(ctx.name_of(global_symbol(sym))), g.ty)
-      } else {
-        b.push(.{ expr: .Name(ctx.name_of(global_symbol(sym))), ty: g.ty })
+      .Some(g) => {
+        name := CExpr.Name(ctx.name_of(global_symbol(sym)))
+        cond {
+          !g.is_variable() => b.push(.{ expr: name, ty: g.ty }),
+          ctx.is_shared_global(g) => b.push_stored(ts, call("TW_SHARED", [name]), g.ty),
+          _ => b.push_stored(ts, name, g.ty),
+        }
       },
       .None => error("C backend: unknown global ${sym}"),
     },
-    .GlobalSet(sym) => b
-      .drop_operands(1)
-      .line("${ctx.name_of(global_symbol(sym))} = ${b.peek(0).expr.text()};"),
+    .GlobalSet(sym) => {
+      name := ctx.name_of(global_symbol(sym))
+      value := b.peek(0).expr
+      if ctx.is_shared_global(ctx.globals[sym].unwrap()) {
+        b.statement(1, call("TW_PUBLISH", [.Name(name), value]))
+      } else {
+        b.drop_operands(1).line("${name} = ${value.text()};")
+      }
+    },
     // Constants
     .I32Const(v) => b.push(.{ expr: .Literal(int32(v)), ty: .I32 }),
     .I64Const(v) => b.push(.{ expr: .Literal(int64(v)), ty: .I64 }),
@@ -746,6 +821,8 @@ fn instr(ctx: Context, instr: Instr, b: Body) Body {
     .ArrayGet(sym) => ctx.array_get(b, sym),
     .ArrayGetU(sym) => ctx.array_get(b, sym),
     .ArraySet(sym) => ctx.array_set(b, sym),
+    .ArrayCompareSwap(sym) => ctx.array_compare_swap(b, sym),
+    .StructCompareSwap(sym, i) => ctx.struct_compare_swap(b, sym, i),
     .ArrayLen => {
       // An array never changes its length.
       o := b.peek(0)

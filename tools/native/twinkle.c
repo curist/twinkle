@@ -61,7 +61,7 @@ void tw_check_object(tw_ref r, uint32_t first, uint32_t last) {
 int32_t tw_memory_grow(int32_t pages) {
   uint64_t before = tw_memory_size >> 16;
   if (before + (uint32_t)pages > most_memory) return -1;
-  tw_memory_size += (uint64_t)(uint32_t)pages << 16;
+  TW_PUBLISH(tw_memory_size, tw_memory_size + ((uint64_t)(uint32_t)pages << 16));
   return (int32_t)before;
 }
 

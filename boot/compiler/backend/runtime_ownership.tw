@@ -24,6 +24,7 @@
 //! A missed opportunity costs a copy. A missed retire would corrupt a value, so every
 //! operation that is not known here counts as storing its arguments.
 
+use compiler.anf.{Switches}
 use compiler.backend.node_set
 use compiler.backend.node_set.{NodeSet}
 use compiler.backend.prepare.{PreparedModule}
@@ -258,6 +259,7 @@ type Resizing = .{ owned: FuncId, append: Bool }
 
 type Ctx = .{
   builtins: BuiltinRegistry,
+  switches: Switches,
   shapes: ShapeCtx,
   ids: CallIds,
   funcs: Dict<Int, PreparedFunc>,
@@ -489,8 +491,15 @@ fn op_uses(ctx: Ctx, places: FuncPlaces, sid: SlotId, op: PreparedOp) Vector<Use
       places.copy_to(a, dst)
     },
     .AAssign(target, a) => places.copy_to(a, places.slots.get(target.id)),
-    // From here on other functions may reach it, so this counts as a hand-over.
-    .AGlobalSet(_, a) => places.use_all([a], .Consume),
+    .AGlobalSet(_, a) => places.use_all(
+      [a],
+      case ctx.switches {
+        // From here on other functions may reach it, so this counts as a hand-over.
+        .AtWaits => .Consume,
+        // Other tasks have it from here on, and one of them could take the ownership away while another uses it.
+        .Anywhere => .Escape,
+      },
+    ),
     .AWrapAnyref(a, _) => places.use_all([a], .Escape),
     .AUnwrapAnyref(a, _) => places.use_all([a], .Escape),
     .ABinOp(_, a, b, _) => places.use_all([a, b], .Read),
@@ -1706,6 +1715,7 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
   retire_funcs := Cell.new(RetireFuncs.{ by_name: Dict.new(), funcs: [], next_id })
   ctx := Ctx.{
     builtins,
+    switches: prepared.anf.switches,
     shapes,
     ids,
     funcs,

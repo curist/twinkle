@@ -150,6 +150,10 @@ pub type Instr = {
   ArrayGet(String),
   ArrayGetU(String),
   ArraySet(String),
+  // Only in C, for tasks that run at the same time: puts a new value into an element or a field if it still has the
+  // expected one, and says whether it did. Numbers are compared by their bits.
+  ArrayCompareSwap(String),
+  StructCompareSwap(String, Int),
   ArrayLen,
   ArrayCopy(String, String),
   Call(String),

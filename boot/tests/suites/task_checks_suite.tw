@@ -13,7 +13,7 @@ use compiler.codegen.wasm_ir.{FuncDef, Instr}
 use tests.helpers.programs
 
 fn linked(source: String) Result<LinkedModule, String> {
-  .Ok(programs.link(try programs.compile_source(source)))
+  .Ok(programs.link(try programs.compile_native(source)))
 }
 
 // How a function of the program looks: what loops and calls are in it, and where the checks are.

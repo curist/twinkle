@@ -1,6 +1,6 @@
 # Tasks on several cores: steps
 
-**Status:** step 1 is built, natively and on Wasm, and so are steps 2 to 4. The reasons are in [the design](../design/parallel-tasks.md), and the
+**Status:** step 1 is built, natively and on Wasm, and so are steps 2 to 5. The reasons are in [the design](../design/parallel-tasks.md), and the
 [decisions](../design/parallel-tasks.md#decisions) are made.
 
 **Goal:** native programs run tasks on several cores. A program without tasks costs what it does today.
@@ -36,8 +36,6 @@ Built, see "What code needs all the time" in [native-backend.md](../design/nativ
 
 Built. How it works is in [the design](../design/parallel-tasks.md#changing-the-form-of-a-shared-value), and the tests are `second_forms_suite.tw` and `tools/native/forms_check.py`.
 
-- The sanitizer also finds the free slot behind the tail of a boxed vector, which step 5 is about: two tasks that add new keys to the same dict both take it, in the order of the keys. The test leaves that out until then.
-
 ## Step 4: checks
 
 **Built** on one thread: `codegen/c/checks.tw` decides where they are, `counted_loops.tw` makes the pieces, `call_graph.tw` finds the circles, `twinkle_turns.c` ends turns. How it works is in the
@@ -56,15 +54,14 @@ Not done, each only if a real program needs it:
 
 ## Step 5: what is shared
 
-`tools/native/shared_check.py` runs suites whose tests hold in every order (`boot/tests/in_any_order.tw`) with many seeds, and puts mistakes into the C.
+**Built.** How it works is in [the design](../design/parallel-tasks.md#how-it-is-built), and [cells](../design/parallel-tasks.md#cells) have their own part there.
 
-- `Cell.update`: **built**, see [the design](../design/parallel-tasks.md#cells). It compares and stores without a check in between, which is enough for one thread.
-- The language server: **built**. One task owns its state, see `boot/commands/lsp.tw`.
-- `Cell`: atomic, `update` with compare and swap. Room behind strings and vectors: compare and swap. Then `second_forms.tw` can add new keys and append strings. Lazily made values: release.
-- Module variables: take ownership away when stored, in programs with tasks. A loop at the top level keeps some in locals, where other tasks see an old value. `retire` writes only if needed.
-- `TW_TASK_CHECK`: the walk from the design.
-- `lsp.tw`: one task owns the state. A lint rule for `c.set(… c.get() …)`.
-- The memory of `Buffer` behind a lock.
+- `tools/native/shared_check.py` runs suites whose tests hold in every order (`boot/tests/in_any_order.tw`) with many seeds and with `TW_TASK_CHECK`, and puts mistakes into the C.
+- `tools/native/forms_check.py` runs the functions of the runtime from several threads with the thread sanitizer: room behind strings and vectors, new keys, cells, literals, module variables, buffers.
+- `tools/shared_by_tasks_mistakes.py` puts mistakes into the compiler, and `shared_by_tasks_suite.tw` has to notice them.
+- `tools/native/lsp_check.py` types quickly at the language server, whose turns end anywhere. One task owns the state of `boot/commands/lsp.tw`.
+- The lint rule for `c.set(… c.get() …)` comes next.
+- Programs without tasks have the same C as before, and Wasm programs are the same.
 
 ## Step 6: collector
 

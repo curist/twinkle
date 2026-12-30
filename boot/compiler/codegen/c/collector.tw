@@ -93,6 +93,24 @@ pub fn type_list_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
   ]
 }
 
+/// The types with an owner, for `tools/native/twinkle_task_check.h`. Owners of the nodes of a tree only count if the vector
+/// has one.
+pub fn owner_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
+  owners := collect td in types {
+    sym := type_def_name(td)
+    has_owner := case td {
+      .Struct(_, fields, _, _) => fields.any(fn(f) { f.name == .Some("own")
+        and f.writes == .WhileRead }),
+      _ => false,
+    }
+    if !has_owner or ts.ids.same_of(sym) != sym {
+      continue
+    }
+    "OWNER(${ts.struct_name(sym)})"
+  }
+  ["#define TW_OWNERS_OF_PROGRAM(OWNER) ${owners.join(" ")}"]
+}
+
 /// The globals with a reference, by their C names.
 pub fn root_lines(names: Vector<String>) Vector<String> {
   list := collect name in names {

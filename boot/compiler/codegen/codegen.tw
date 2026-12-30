@@ -13,7 +13,7 @@ use @std.date
 use @std.proc
 
 use compiler.always_copy.{always_copies}
-use compiler.anf.{AnfModule}
+use compiler.anf.{AnfModule, Switches}
 use compiler.artifacts.{DebugFile}
 use compiler.backend.closure_convert.{convert_closures}
 use compiler.backend.context.{BackendContext, backend_context}
@@ -35,9 +35,11 @@ use compiler.codegen.runtime.core as rt_core
 use compiler.codegen.runtime.dict as rt_dict
 use compiler.codegen.runtime.flat_dict
 use compiler.codegen.runtime.flat_vec
+use compiler.codegen.runtime.locked_memory.{with_locked_memory}
 use compiler.codegen.runtime.owned_tail
 use compiler.codegen.runtime.owned_vec
 use compiler.codegen.runtime.raw as raw_memory
+use compiler.codegen.runtime.shared_room.{with_shared_room}
 use compiler.codegen.runtime.str as rt_str
 use compiler.codegen.runtime.text as text_search
 use compiler.codegen.runtime.types as rt_types
@@ -138,7 +140,7 @@ pub fn link_program(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
-  runtime().link_program_with(anf, env, builtins, debug_files)
+  runtime_for(anf.switches).link_program_with(anf, env, builtins, debug_files)
 }
 
 /// Like `link_program`, with a runtime that programs share.
@@ -162,6 +164,10 @@ pub fn link_unverified(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
+  if runtime.switches != anf.switches {
+    error("this runtime is not the one for the program")
+  }
+
   prepared := prepare_codegen(anf, env, builtins)
   backend_ctx := backend_context(env)
   registry := verify_and_plan(prepared, backend_ctx, builtins)
@@ -169,6 +175,7 @@ pub fn link_unverified(
   linked := runtime.link_with_runtime(user_module, registry)
   result := finalize_linked_module(linked, anf)
   result.debug_files = debug_files
+  result.switches = anf.switches
   result
 }
 
@@ -221,23 +228,33 @@ fn emit_user_module(
   user_module
 }
 
-/// The runtime modules that are the same for all programs, ready for the linker.
-pub type Runtime = .{ modules: Vector<WasmModule>, intrinsics: WasmModule }
+/// The runtime modules that are the same for all programs with these `switches`, ready for the linker.
+pub type Runtime = .{ modules: Vector<WasmModule>, intrinsics: WasmModule, switches: Switches }
+
+/// The runtime for Wasm.
+pub fn runtime() Runtime {
+  runtime_for(.AtWaits)
+}
 
 /// Programs can share it. It has all functions of the runtime, the linker picks from them.
-pub fn runtime() Runtime {
+pub fn runtime_for(switches: Switches) Runtime {
   t0 := date.now()
+  modules := complete([
+    rt_types.module(),
+    rt_str.module(),
+    rt_arr.module(),
+    rt_dict.module(),
+    rt_buf.module(),
+    raw_memory.module(),
+    text_search.module(),
+  ])
   made := Runtime.{
-    modules: complete([
-      rt_types.module(),
-      rt_str.module(),
-      rt_arr.module(),
-      rt_dict.module(),
-      rt_buf.module(),
-      raw_memory.module(),
-      text_search.module(),
-    ]),
+    modules: case switches {
+      .AtWaits => modules,
+      .Anywhere => with_locked_memory(with_shared_room(modules)),
+    },
     intrinsics: complete([cg_intrinsics.module()])[0],
+    switches,
   }
 
   if timings_enabled() {
