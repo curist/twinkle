@@ -58,8 +58,7 @@ pub fn world(size: Int, allowance: Int, seed: Int) World {
 
 /// The same with so many `addresses` for `size` bytes of memory.
 pub fn world_in(addresses: Int, size: Int, allowance: Int, seed: Int) World {
-  h := raw.reserve(heap.state_size())
-  heap.create(h, addresses, size, types.write_table(), allowance)
+  h := heap.create(addresses, size, types.write_table(), allowance)
   heap.use_ranges(h, raw.reserve(32))
   .{
     heap: h,
