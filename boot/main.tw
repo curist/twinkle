@@ -70,7 +70,8 @@ run_cmd := command
 build_cmd := command
   .make("build", "Compile to linked WAT or Wasm, or to C")
   .add_positional("file", "Path to a .tw source file (omit for project mode)")
-  .add_short_option("output", "o", "Output path (.wat, .wasm or .c)")
+  .add_short_option("output", "o", "Output path (.wat or .wasm)")
+  .add_option("c-files", "Write C into this folder instead, one file for each part")
   .add_option(
     "target",
     "In project mode, the entry to build; also selects a lib entry with --lib/--node/--web",
@@ -114,7 +115,7 @@ fmt_cmd := command
   .add_flag("check", "Check whether source is formatted")
 
 wat_cmd := file_command("wat", "Print linked WAT, optionally filtered to one function")
-  .add_option("func", "Only print functions whose (mangled) name contains this substring")
+  .add_option("func", "Only print functions whose name contains this substring")
   .add_flag("list", "With --func, print only matching function header lines")
   .add_flag("calls", "With --func, print only the call targets inside matching functions")
 

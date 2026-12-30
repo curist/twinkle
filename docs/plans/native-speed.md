@@ -15,6 +15,38 @@ How to work on one:
 
 "Both" means that the Wasm backend could gain too. Sizes are relative to each other.
 
+## What immutable values still allow
+
+[What immutable values give us](../design/native-backend.md#what-immutable-values-give-us) is used for single values, but hardly for whole functions. The order in which to try
+what is left, by what is known about the gain and by what the later rows need:
+
+| | Idea | Why here | Size | Both |
+| --- | --- | --- | --- | --- |
+| [ ] | 1. Sticky marks, see [Collector](#collector) | The cost is known: 0.8 of 3.5 s of a self-build. Old objects hardly ever refer to newer ones, so few writes need a barrier | M | |
+| [ ] | 2. **Find out which functions are pure**. Count first, see below | Rows 3, 4 and 6 need it | M | Yes |
+| [ ] | 3. Leave out pure calls whose result is not used, and make the same call only once | The smallest use of row 2, and a test of it | S | Yes |
+| [ ] | 4. Calculate pure calls with constant arguments at compile time, and store the result as [static data](#checks-constants-and-bytes) | Tables are ready when the program starts. Needs a limit on steps and size | M | Partly |
+| [ ] | 5. Records side by side in vectors, see [Fewer objects](#fewer-objects) | Perhaps the largest gain, for `nbody` and `bounce`, and the most work. Does not depend on the others | XL | |
+| [ ] | 6. A large `collect` on several cores, without a change to the program. `map` and `filter` are written with it, so they gain too | Needs row 2, the scheduler for several threads, and a way to tell when the work is large enough | L | |
+
+**Pure functions.** Today the optimizer keeps every call whose result is not used (`is_pure` in `opt/use_count.tw`). Effects can only come from `Cell`, `Buffer`,
+tasks and channels, and calls to the host or to C. A function has an effect if it may reach one of these. What needs care:
+
+- An error is visible, and so is a function that never ends. Such a call may be made once instead of twice, but not left out, moved before another effect, or made when the program would not have made it.
+- For a call through a value, the function is often not known. A function like `map` is as pure as the one it gets, so the answer depends on the call.
+- Two results of the same call are one object afterwards. `==` can tell that where a value is not equal to itself, such as a record with a NaN.
+- A function that takes long must not run at compile time without a limit.
+
+**`collect` on several cores.** Each core takes a range of the input and makes a piece of the result, and the pieces are joined in order. The rounds must not depend on each other:
+
+- The body is pure, and does not assign to a variable from outside, as a running sum does.
+- `continue` is fine: a piece only gets shorter. `break`, `return` and `try` end the loop early, so they stay on one core at first.
+- If several rounds fail, the error of the first one in order is the one to show, as on one core.
+- Joining must not cost what the cores gain. Without `continue` the length is known before, and each core can write to its own part.
+
+Count first, in the compiler, `lint`, `fmt` and the benchmarks: how many functions are pure, how many of them can neither fail nor run forever, and how many calls, weighted by how often they run,
+rows 3 and 4 would change. Removing repeated reads sounded as good, and brought nothing.
+
 ## Slower than it should be
 
 Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30.
@@ -55,7 +87,6 @@ Collecting more often is not the way, since that costs time everywhere.
 | --- | --- | --- | --- | --- |
 | [ ] | Second versions that take fields, for functions that do not call themselves, as in `dot(sub(a, b), c)` | Most of what `rays_and_spheres` and `record_through_recursion` still make. A few percent of the objects of a self-build. Only an upper bound | M | Yes |
 | [ ] | Records side by side in vectors | Very large for `nbody` and `bounce` | XL | |
-| [ ] | `map` and `filter` in a row without the vector in between | Not counted | M | Yes |
 | [ ] | Recursion whose result goes straight into a new object, such as `.Cons(x, f(rest))`, as a loop. OCaml does it where asked (`lambda/tmc.mli`), Koka by itself | No deep stack for functions that build a list or tree. Needs objects that are filled in later | M | Yes |
 | [ ] | Closures with typed captures | Medium for closures over numbers | M | Yes |
 | [ ] | Small objects on the stack | Not known. Needs to know what called functions keep | L | |
@@ -122,9 +153,30 @@ The rows are in the order in which to try them.
 | [ ] | The collector marks on several threads | A part of the 0.8 of 3.5 s that a self-build spends in collections | M | Nothing else: the program is stopped meanwhile |
 | [ ] | Threads with a heap each, and channels that copy | Programs with separate pieces of work and little data between them | L | State of the collector in one struct |
 | [ ] | Threads that share frozen values | Work on large shared data, such as the compiler's | XL | Safe ownership, and a collector that knows all threads |
-| [ ] | The compiler optimizes and writes functions on several threads | At best 1.7 times as fast with four cores: about 2.2 of 3.8 s on V8 are in steps that mostly take one function at a time | L | The row above |
+| [ ] | **The compiler and the test runner use several cores**, see below | Perhaps half the time for a first build, and more for `twk test` | L | The row above |
 
 The two ways to have threads are described in [Several threads](../design/native-backend.md#several-threads).
+
+### The compiler and the test runner
+
+Only for the native `twk`, and after the scheduler for several threads (step 7 of [parallel-tasks.md](parallel-tasks.md)). `twk test` compiles all tests as one program and then runs it, so
+it gains from both. One step at a time, each measured:
+
+- [ ] 1. **Read and parse** each file in a task of its own. Files do not depend on each other, but the names of the next ones are only known when a file is parsed. So a
+  task that has parsed a file reports its imports, and one place decides what is still to be read
+- [ ] 2. **Check types**: first collect the types and signatures of a module, then check the bodies of its functions side by side. Find out first what a module needs of others besides
+  signatures, such as the types of its global values, and what the checker counts or collects on the way
+- [ ] 3. **Optimize and write** functions side by side. The largest part: about 2.2 of 3.8 s on V8 are in steps that mostly take one function at a time. At best 1.7 times as fast with four
+  cores for a whole build
+- [ ] 4. **Run the test suites** each in a task. The runner can do that already on one core (`TWK_TEST_IN_TASKS`). Each suite collects what it prints, and the runner prints it in the usual order. Suites
+  that share a file, a variable of the environment or a `Cell` run alone
+
+What stays on one core at first: finding the versions of generic functions that a program needs, and linking.
+
+- **The output must not depend on the number of cores**: the same bytes, and the same messages in the same order. So nothing may be numbered in the order in which
+  tasks finish. The names of compiled things follow that rule already. A test compares one thread with many.
+- **Making objects is the likely limit.** In the experiment, 8 threads that only did that were 2.3 times as fast as one.
+- Reuse of results for each function, see [Compile time](#compile-time), needs the same preparation: steps that take one function and depend on nothing hidden.
 
 **Tried on Wasm in June 2026 and slower than one core:** several compilers in Deno workers, on the branch `parallel-compile-workers`. The output was
 identical, but workers cannot share objects of Wasm GC. Unpacking the 128 MB that they sent back took 3.3 s, when a whole build took 2.8 s. A

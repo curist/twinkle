@@ -32,6 +32,7 @@ use compiler.resolver.{
 }
 use compiler.signature_needs
 use compiler.unused_imports
+use compiler.unused_values
 use lib.json
 use lib.module.core_lib
 use lib.query.keys
@@ -305,18 +306,20 @@ fn note_progress(state: AnalysisState, stage: progress.AnalysisStage, canonical:
 
 /// Shorten an absolute canonical path to a readable module name by stripping the
 /// project / stdlib / prelude root it belongs to. Stdlib modules are marked with
-/// an `@std/` prefix; anything outside the known roots falls back to its filename.
+/// an `@std/` prefix; a file outside of all roots has its path from the project.
 fn display_module_name(state: AnalysisState, canonical: String) String {
   case pathclass.classify(
     canonical,
     path.normalize(state.project_root),
     state.canonical_roots.stdlib_root,
     state.canonical_roots.prelude_root,
+    state.canonical_roots.collector_root,
   ) {
     .Std(rel) => "@std/${rel}",
     .Prelude(rel) => rel,
     .Project(rel) => rel,
-    .Extern(base) => base,
+    .Collector(rel) => rel,
+    .Extern(rel) => rel,
   }
 }
 
@@ -1156,9 +1159,17 @@ fn lint_findings(state: AnalysisState, checked: checker.CheckResult, input: Modu
 
   // Structural lints (L3/L4) from the AST visitor + type-dependent lints
   // (L2, …) collected by the checker.
+  text := input.source.text
+  dropped := unused_values.with_unused_values(
+    checked.lints,
+    checked.unused_values,
+    checked.env,
+    checked.type_map,
+    text,
+  )
   findings := lint
-    .lint_module(input.parsed.module, checked.env, checked.type_map, input.source.text)
-    .concat(checked.lints)
+    .lint_module(input.parsed.module, checked.env, checked.type_map, text)
+    .concat(dropped)
   .{
     rewrites: collect rw in checked.rewrites {
       .{ path, rewrite: rw }

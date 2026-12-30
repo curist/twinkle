@@ -8,14 +8,13 @@ which no program does: that has to end with the error that Wasm has.
 """
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, RUNTIME, jobs, natively, outcome
+from check import BUILDS, HERE, ROOT, RUNTIME, jobs, natively, outcome, read_c, write_c
 
 CPU_SECONDS = 20
 
@@ -69,10 +68,8 @@ def main():
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
         source = f'{HERE}/programs/strings.tw'
-        subprocess.run([args.twk, 'build', source, '-o', f'{folder}/program.c'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([args.twk, 'build', source, '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
         want = outcome([args.twk, 'run', source])
-        with open(f'{folder}/program.c') as f:
-            c = f.read()
 
         def run(number, build, name='', old='', new=''):
             """What the program does after the change, or an error of clang."""
@@ -86,7 +83,7 @@ def main():
                 return f'the text to change is there {text.count(old)} times'
             with open(f'{here}/twinkle_text.h', 'w') as f:
                 f.write(text.replace(old, new))
-            built = subprocess.run([f'{here}/build.sh', f'{folder}/program.c', '-o', f'{here}/program', *BUILDS[build]],
+            built = subprocess.run([f'{here}/build.sh', f'{folder}/c', '-o', f'{here}/program', *BUILDS[build]],
                                    capture_output=True, text=True)
             if built.returncode:
                 return built.stderr[:1000]
@@ -108,11 +105,14 @@ def main():
             print(f'{"ok" if fine else "FAILED":7}{build} {name}{reason}', flush=True)
 
         cases = ''.join(f'    case {i}: printf("%d", (int){call}); exit(0);\n' for i, call in enumerate(NULLS, 1))
-        calls = f'  tw_ref s = tw_new_text("s");\n  switch (tw_argc > 1 ? atoi(tw_argv[1]) : 0) {{\n{cases}  }}\n'
-        assert c.count(START) == 1
-        with open(f'{folder}/nulls.c', 'w') as f:
-            f.write(c.replace(START, START + calls))
-        subprocess.run([f'{HERE}/build.sh', f'{folder}/nulls.c', '-o', f'{folder}/nulls'], check=True)
+        calls = f'void nulls(void) {{\n  tw_ref s = tw_new_text("s");\n  switch (tw_argc > 1 ? atoi(tw_argv[1]) : 0) {{\n{cases}  }}\n}}\n'
+        c = read_c(f'{folder}/c')
+        assert c['program.c'].count(START) == 1
+        c['program.c'] = c['program.c'].replace(START, 'void nulls(void);\n' + START + '  nulls();\n')
+        # In a file that has the declarations of these functions.
+        c[next(f for f, text in c.items() if '#include "twinkle_text.h"' in text)] += calls
+        write_c(f'{folder}/nulls_c', c)
+        subprocess.run([f'{HERE}/build.sh', f'{folder}/nulls_c', '-o', f'{folder}/nulls'], check=True)
         for i, call in enumerate(NULLS, 1):
             got = outcome(natively([f'{folder}/nulls', str(i)]))
             fine = got == (b'', NULL_ERROR, 1)

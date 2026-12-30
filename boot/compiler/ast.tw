@@ -911,6 +911,32 @@ pub type BinOp = {
 
 pub type UnOp = { Neg, Not, BitNot, Try }
 
+/// An operator as it is written.
+pub fn symbol(op: BinOp) String {
+  case op {
+    .Add => "+",
+    .Sub => "-",
+    .Mul => "*",
+    .Div => "/",
+    .Mod => "%",
+    .Eq => "==",
+    .Ne => "!=",
+    .Lt => "<",
+    .Le => "<=",
+    .Gt => ">",
+    .Ge => ">=",
+    .LogicalAnd => "and",
+    .LogicalOr => "or",
+    .BitAnd => "&",
+    .BitOr => "|",
+    .BitXor => "^",
+    .Shl => "<<",
+    .Shr => ">>",
+    .Range => "..",
+    .Assign => "=",
+  }
+}
+
 pub fn name(kind: ExprKind) String {
   case kind {
     .Ident(_) => "Ident",

@@ -339,7 +339,7 @@ fn test_let_chain() Result<Void, String> {
 }
 
 fn test_assign() Result<Void, String> {
-  src := "fn f() Int { x := 1; x = 2; x }"
+  src := "fn f() Int {\n  x := 1\n  x = 2\n  x\n}"
   body := try anf_body(src)
   try assert.is_true(has_assign(body))
   .Ok

@@ -1,0 +1,165 @@
+//! The declarations at the start of a C file: for what its functions mention, in the order of the
+//! names, and for nothing else.
+
+use compiler.codegen.c.expr.{local_name}
+use compiler.codegen.c.host.{has_c_version}
+use compiler.codegen.c.instructions.{Context, data_symbol, global_symbol}
+use compiler.codegen.c.names.{identifier}
+use compiler.codegen.c.signatures.{places}
+use compiler.codegen.c.uses.{Uses}
+use compiler.codegen.c.values.{
+  Types, convention, field_name, parameter_types, result_type, type_of_letter,
+}
+use compiler.codegen.c.versions.{header_of, is_in_c, place_in_state}
+use compiler.codegen.type_order.{type_def_name}
+use compiler.codegen.wasm_ir.{ImportDef, TypeDef}
+
+// Types that `twinkle_host.h` and `twinkle_text.h` need before them.
+types_of_headers := [
+  "rt_types__String",
+  "rt_types__Array",
+  "rt_types__ArrayByte",
+  "rt_types__Variant",
+]
+
+/// The lines for `uses`. The file writes those for the functions in `declared` itself.
+pub fn declare(ctx: Context, uses: Uses, declared: Dict<String, Bool>) Vector<String> {
+  headers: Dict<String, Bool> = Dict.new()
+  functions: Vector<String> = []
+  for name in uses.functions.keys().sort() {
+    case ctx.imports[name] {
+      .Some(imp) => if has_c_version(imp) {
+        headers["twinkle_host.h"] = true
+      } else {
+        functions = .append(stub(ctx.types, imp))
+      },
+      .None => cond {
+        declared.has(name) => {},
+        is_in_c(name) => {
+          functions = .append("${head(ctx, name)};")
+          case header_of(name) {
+            .Some(header) => headers[header] = true,
+            .None => {},
+          }
+        },
+        _ => functions = .append("TW_LOCAL ${head(ctx, name)};"),
+      },
+    }
+  }
+  if headers.len() > 0 {
+    for name in types_of_headers {
+      uses.types[name] = true
+    }
+  }
+
+  types := collect name in uses.types.keys().sort() {
+    ctx.types.def_of(name)
+  }
+  pointers := collect name in uses.pointers.keys().sort() {
+    sig := ctx.signatures.type_signature(uses.pointers.get(name).unwrap())
+    uses.results[sig.results] = true
+    "typedef ${result_type(sig.results)} (${convention(sig.results)}*${name})(${parameter_types(
+      sig.params,
+    )});"
+  }
+  globals := collect name in uses.globals.keys().sort() {
+    if place_in_state(name).is_some() {
+      continue
+    }
+    "TW_LOCAL extern ${ctx.types.c_type(ctx.globals.get(name).unwrap().ty)} ${ctx.name_of(
+      global_symbol(name),
+    )};"
+  }
+  data := collect name in uses.data.keys().sort() {
+    "TW_LOCAL extern const char ${ctx.name_of(data_symbol(name))}[];"
+  }
+
+  type_lines(ctx.types, types)
+    .concat(
+      headers
+        .keys()
+        .sort()
+        .map(fn(name) {
+          "#include \"${name}\""
+        }),
+    )
+    .concat(result_lines(uses.results.keys().sort()))
+    .concat(pointers)
+    .concat(globals)
+    .concat(data)
+    .concat(functions)
+}
+
+// ── Types ──────────────────────────────────────────────────────────────
+
+/// The ids and the structs of `types`. Those of functions have none.
+pub fn type_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
+  ids: Vector<String> = []
+  structs: Vector<String> = []
+
+  for td in types {
+    sym := type_def_name(td)
+    name := ts.struct_name(sym)
+    fields: Vector<String> = case td {
+      .FuncType(_, _, _) => continue,
+      .Array(_, field) => ["${ts.stored_type(field.ty)} at[];"],
+      _ => collect f, i in ts.fields_of(sym) {
+        "${ts.stored_type(f.ty)} ${field_name(f, i)};"
+      },
+    }
+    ids = .append("  ID_${name} = ${ts.ids.first_id(sym)}, LAST_${name} = ${ts.ids.last_id(sym)},")
+    structs = .append("struct ${name} { uint64_t header; ${fields.join(" ")} };")
+  }
+
+  if ids.len() == 0 {
+    []
+  } else {
+    ["enum {"].concat(ids).append("};").concat(structs)
+  }
+}
+
+// The structs of several results, one letter for each result.
+fn result_lines(shapes: Vector<String>) Vector<String> {
+  collect shape in shapes {
+    // The runtime has the last one, since a host function needs it.
+    if shape.len() < 2 or shape == "di" {
+      continue
+    }
+    fields := collect i in 0..shape.len() {
+      "${type_of_letter(shape.slice(i, i + 1))} r${i};"
+    }
+    "typedef struct { ${fields.join(" ")} } ${result_type(shape)};"
+  }
+}
+
+// ── Functions ──────────────────────────────────────────────────────────
+
+/// The head of the function `sym`, without its linkage.
+pub fn head(ctx: Context, sym: String) String {
+  sig := ctx.signatures.func_signature(sym)
+  params := collect i in 0..sig.params.len() {
+    "${type_of_letter(sig.params.slice(i, i + 1))} unused${i}"
+  }
+  for at, i in places(sig, ctx.types.letters(ctx.params_of(sym))) {
+    params[at] = "${type_of_letter(sig.params.slice(at, at + 1))} ${local_name(i)}"
+  }
+  list := if params.len() == 0 {
+    "void"
+  } else {
+    params.join(", ")
+  }
+  "${convention(sig.results)}${result_type(sig.results)} ${ctx.name_of(sym)}(${list})"
+}
+
+pub fn host_name(imp: ImportDef) String {
+  "host_${identifier(imp.module)}_${identifier(imp.name)}"
+}
+
+// In place of a host function that C does not have.
+fn stub(ts: Types, imp: ImportDef) String {
+  results := ts.letters(imp.results)
+  head := "static ${convention(results)}${result_type(results)} ${host_name(imp)}(${parameter_types(
+    ts.letters(imp.params),
+  )})"
+  "${head} { tw_trap(\"no host function ${imp.module}.${imp.name} in C\"); }"
+}

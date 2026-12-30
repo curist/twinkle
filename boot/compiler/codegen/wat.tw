@@ -85,15 +85,13 @@ fn emit_wat_parts(
 
   ft_registry := build_functype_registry(imports, funcs)
 
-  for i in 0..ft_registry.entries.len() {
-    entry := ft_registry.entries[i]
-    lines = .append(emit_functype_def(i, entry.params, entry.results))
+  for name, sig in ft_registry {
+    lines = .append("  (type ${sym(name)} (func${emit_func_sig(sig.params, sig.results)}))")
   }
 
   for imp in imports {
-    idx := ft_registry.lookup_functype(imp.params, imp.results)
     s := sym(imp.as_sym)
-    ft := sym("functype_${idx}")
+    ft := sym(functype_name(imp.params, imp.results))
     lines = .append("  (import \"${imp.module}\" \"${imp.name}\" (func ${s} (type ${ft})))")
   }
 
@@ -133,10 +131,7 @@ fn emit_wat_parts(
   }
 
   for f in funcs {
-    idx := ft_registry.lookup_functype(f.params, f.results)
-    func_lines := emit_func_def(f, idx)
-
-    for fl in func_lines {
+    for fl in emit_func_def(f) {
       lines = .append(fl)
     }
   }
@@ -297,48 +292,33 @@ fn emit_field_def(f: FieldDef) String {
 // ── Functype registry (deduplication) ──────────────────────────────────
 type FuncSigPair = .{ params: Vector<ValType>, results: Vector<ValType> }
 
-type FuncTypeRegistry = .{ entries: Vector<FuncSigPair>, keys: Dict<String, Int> }
+fn build_functype_registry(imports: Vector<ImportDef>, funcs: Vector<FuncDef>) Dict<
+  String,
+  FuncSigPair,
+> {
+  types: Dict<String, FuncSigPair> = Dict.new()
 
-fn build_functype_registry(imports: Vector<ImportDef>, funcs: Vector<FuncDef>) FuncTypeRegistry {
-  init := FuncTypeRegistry.{ entries: [], keys: Dict.new() }
-  reg := imports.fold(init, fn(r, imp) { r.register_functype(imp.params, imp.results) })
-  funcs.fold(reg, fn(r, f) { r.register_functype(f.params, f.results) })
-}
-
-fn register_functype(reg: FuncTypeRegistry, params: Vector<ValType>, results: Vector<ValType>) FuncTypeRegistry {
-  key := sig_key(params, results)
-
-  if reg.keys.has(key) {
-    return reg
+  for imp in imports {
+    types[functype_name(imp.params, imp.results)] = .{ params: imp.params, results: imp.results }
   }
 
-  idx := reg.entries.len()
-  .{ entries: reg.entries.append(.{ params, results }), keys: reg.keys.set(key, idx) }
-}
-
-fn lookup_functype(reg: FuncTypeRegistry, params: Vector<ValType>, results: Vector<ValType>) Int {
-  key := sig_key(params, results)
-
-  case reg.keys[key] {
-    .Some(idx) => idx,
-    .None => error("lookup_functype: unknown sig ${key}"),
+  for f in funcs {
+    types[functype_name(f.params, f.results)] = .{ params: f.params, results: f.results }
   }
+
+  types
 }
 
-fn sig_key(params: Vector<ValType>, results: Vector<ValType>) String {
+// A type of functions is named by its parameters and results, with characters that a name can
+// have.
+fn functype_name(params: Vector<ValType>, results: Vector<ValType>) String {
   p := collect vt in params {
     emit_val_type(vt)
   }
   r := collect vt in results {
     emit_val_type(vt)
   }
-  "P(${p.join(",")})R(${r.join(",")})"
-}
-
-fn emit_functype_def(idx: Int, params: Vector<ValType>, results: Vector<ValType>) String {
-  sig := emit_func_sig(params, results)
-  ft := sym("functype_${idx}")
-  "  (type ${ft} (func${sig}))"
+  "functype:${p.join("&")}->${r.join("&")}".replace("(", "").replace(")", "").replace(" ", "_")
 }
 
 fn emit_func_sig(params: Vector<ValType>, results: Vector<ValType>) String {
@@ -362,9 +342,9 @@ fn emit_func_sig(params: Vector<ValType>, results: Vector<ValType>) String {
 }
 
 // ── Function definition emission ───────────────────────────────────────
-fn emit_func_def(f: FuncDef, type_idx: Int) Vector<String> {
+fn emit_func_def(f: FuncDef) Vector<String> {
   ns := sym(f.name)
-  ft := sym("functype_${type_idx}")
+  ft := sym(functype_name(f.params, f.results))
   lines: Vector<String> = ["  (func ${ns} (type ${ft})"]
 
   // Params

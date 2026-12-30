@@ -1,12 +1,13 @@
 // Real threads share values while some of them change these, with the code that the compiler writes for
-// second_forms.tw: PROGRAM is that code. It is for the thread sanitizer, see forms_check.py. The scheduler
+// second_forms.tw, which forms_check.py puts into the folder `program`. It is for the thread sanitizer, see forms_check.py. The scheduler
 // has no part in it, and objects come from malloc.
 //
 // Each round has a new value that nobody owns, which READERS threads read and WRITERS threads change. All have to
 // get what one thread alone got.
 #define main main_of_program
-#include PROGRAM
+#include "../program/program.c"
 #undef main
+#include "../program/functions.h"
 
 #include <pthread.h>
 #include <sys/mman.h>

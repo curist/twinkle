@@ -94,12 +94,12 @@ fn test_results_and_parameters() Result<Void, String> {
     [
       "(param $p0 i32)",
       "(param $p1 i64)",
-      "(param $p2 (ref null $user__$Option_opt_i64))",
+      "(param $p2 (ref null $user__$Option<Int>))",
       "(param $p3 i64)",
       "(result i32)",
       "(result f64)",
       "(result i64)",
-      "(result (ref null $user__$Result_res_f64_i64))",
+      "(result (ref null $user__$Result<Float|Int>))",
     ],
   )
 }

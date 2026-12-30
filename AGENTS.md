@@ -33,10 +33,11 @@ This is useful for inspecting generated code, tracing Wasm function indices
 from runtime stack traces, and verifying codegen correctness.
 
 To inspect one function without grepping a multi-thousand-line dump, use
-`twk wat` (names in the WAT are mangled, so `--func` matches a substring):
+`twk wat`. A function is called `user__$<module>::<name>` there, with the types of a copy in
+`<...>` (see `boot/compiler/symbol_names.tw`), and `--func` matches any part of that:
 ```bash
 target/twk wat some/file.tw --func sort_by          # full WAT of matching functions
-target/twk wat some/file.tw --func sort_by --list   # just the matching header lines (find the mangled name)
+target/twk wat some/file.tw --func sort_by --list   # just the matching header lines (find the full name)
 target/twk wat some/file.tw --func sort_by --calls  # just the call targets inside them (which ops it uses)
 ```
 Prefix with `TWINKLE_VERIFY_LEVEL=basic` to dump codegen even when the backend

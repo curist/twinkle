@@ -427,10 +427,10 @@ fn test_members_of_new_code() Result<Void, String> {
   // Neither the function nor its parameter was there at the last check.
   c = .change("a.tw", 2, "fn f(s: String) Int { s.\n}")
   try expect("before a brace", c.ask(method, "a.tw", 24).text, "starts_with")
-  c = .change("a.tw", 3, "fn f() Int { for i in 0..3 { v := [i]; v.\n}\n1 }")
-  try expect("in a loop", c.ask(method, "a.tw", 41).text, "append")
-  c = .change("a.tw", 4, "s := \"é\".trim(); y := s.trim().")
-  try expect("at the end", c.ask(method, "a.tw", 31).text, "starts_with")
+  c = .change("a.tw", 3, "fn f() Int { for i in 0..3 { v := [i] v.\n}\n1 }")
+  try expect("in a loop", c.ask(method, "a.tw", 40).text, "append")
+  c = .change("a.tw", 4, "s := \"é\".trim() y := s.trim().")
+  try expect("at the end", c.ask(method, "a.tw", 30).text, "starts_with")
 
   // Nothing of the text that the server made up is left.
   c = .change("a.tw", 5, "fn f() Int { 1 }").pause()

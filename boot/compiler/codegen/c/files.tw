@@ -1,0 +1,93 @@
+//! Which functions are in which C file.
+//!
+//! The functions are in the order of their names, so those of a module are together, and it does not
+//! matter in which order the compiler came to them. A file ends where the hash of the next name
+//! says so. So each end depends on one function only: an edit can move an end next to it, and all
+//! others stay where they are.
+
+use lib.query.keys.{hash_text}
+
+// Lines of functions in a file: at least the first number, and on average both together. More files let
+// an edit change less, but each one costs clang some time for what all have in common.
+least_LINES := 5000
+
+further_LINES := 5000
+
+/// What decides the file of a function: its lines, and the other functions that it mentions.
+pub type Placed = .{ lines: Int, mentions: Vector<String> }
+
+/// The functions of each file. A function that `goes_with_user` allows is beside the only one that
+/// mentions it. Clang can put it in place of the call there, and leave it out. `shared` are those that are
+/// mentioned outside of all functions.
+pub fn cut(
+  functions: Dict<String, Placed>,
+  shared: Dict<String, Bool>,
+  goes_with_user: fn(String) Bool,
+) Vector<Vector<String>> {
+  names := functions.keys().sort()
+
+  // By the name of a function: the only one that mentions it, or nothing if there are more.
+  users: Dict<String, String?> = Dict.new()
+  for name in shared.keys() {
+    users[name] = .None
+  }
+  for user in names {
+    for name in functions.get(user).unwrap().mentions {
+      if name != user {
+        users[name] = if users.has(name) {
+          .None
+        } else {
+          .Some(user)
+        }
+      }
+    }
+  }
+
+  // Functions that only mention each other have no host. Nothing calls them, so they are left out.
+  guests: Dict<String, Vector<String>> = Dict.new()
+  hosts: Vector<String> = []
+  for name in names {
+    user := users.get(name).unwrap_or(.None)
+    if user != .None and goes_with_user(name) {
+      user := user.unwrap()
+      guests[user] = guests.get(user).unwrap_or([]).append(name)
+    } else {
+      hosts = .append(name)
+    }
+  }
+
+  files: Vector<Vector<String>> = []
+  here: Vector<String> = []
+  lines := 0
+  for name in hosts {
+    group := with_guests(name, guests)
+    n := 0
+    for member in group {
+      n = n + functions.get(member).unwrap().lines
+    }
+
+    // Long functions end a file more often, so files of long functions do not get larger.
+    chosen := (hash_text(name) & 0xFFFFFFFF) % further_LINES
+    if lines >= least_LINES and chosen < n {
+      files = .append(here)
+      here = []
+      lines = 0
+    }
+    here = .concat(group)
+    lines = lines + n
+  }
+  if here.len() > 0 {
+    files = .append(here)
+  }
+  files
+}
+
+fn with_guests(name: String, guests: Dict<String, Vector<String>>) Vector<String> {
+  group := [name]
+  next := 0
+  for next < group.len() {
+    group = .concat(guests.get(group[next]).unwrap_or([]))
+    next = .inc()
+  }
+  group
+}

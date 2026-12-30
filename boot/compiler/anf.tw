@@ -96,6 +96,8 @@ pub type AnfModule = .{
   // type), so the backend resolves a global's type by its program-wide identity
   // rather than by a per-module, collision-prone source LocalId.
   global_monos: Dict<Int, MonoType>,
+  // Their names, by the same id.
+  global_names: Dict<Int, String>,
   lib_exports: Vector<LibExport>,
 }
 

@@ -1,17 +1,17 @@
 //! Writes the C of the tests in `boot/tests/collector` to a folder, for
-//! `tools/native/collector_check.py`: `run.c`, and with `mistakes` one more for each mistake in
-//! `helpers/collector_mistakes.tw`. Prints what each of these is, separated by tabs: `run`, the
-//! file, the arguments, and the name of the mistake. For those that the compiler has to notice there
-//! is no file, and it prints `compiled` and what is wrong, if anything.
+//! `tools/native/collector_check.py`: into `run` in it, and with `mistakes` into one more for each
+//! mistake in `helpers/collector_mistakes.tw`. Prints what each of these is, separated by tabs: `run`, its
+//! folder, the arguments, and the name of the mistake. For those that the compiler has to notice there
+//! is no folder, and it prints `compiled` and what is wrong, if anything.
 //!
 //! Only a program with this code can compile them, see `helpers/collector_programs.tw`.
 //!
 //! Run: target/twk run boot/tests/build_collector_programs.tw -- FOLDER [mistakes]
 
-use @std.fs
 use @std.path
 use @std.proc
 
+use commands.c_files.{write_c_files}
 use compiler.pipeline
 use tests.helpers.collector_mistakes
 use tests.helpers.collector_programs
@@ -21,23 +21,19 @@ folder := proc.args()[1]
 
 fn write(name: String, edits: Vector<Edit>) Result<Void, String> {
   artifacts := try collector_programs.compile("run", edits)
-  text := try pipeline.emit_c(artifacts, false).map_err(fn(problems) { problems.join("\n") })
-  fs
-    .write_text(path.join(folder, name), text)
-    .map_err(fn(_) {
-      "cannot write to ${folder}"
-    })
+  files := try pipeline.emit_c(artifacts, false).map_err(fn(problems) { problems.join("\n") })
+  write_c_files(files, path.join(folder, name))
 }
 
 fn write_mistakes() Result<Void, String> {
   for m, i in collector_mistakes.wrong_results.concat(collector_mistakes.forbidden) {
     case m.noticed {
       .ByTest(args) => {
-        file := "mistake_${i}.c"
-        try write(file, m.edits).map_err(fn(message) {
+        name := "mistake_${i}"
+        try write(name, m.edits).map_err(fn(message) {
           "${m.name}: ${message}"
         })
-        println("run\t${file}\t${args.join(" ")}\t${m.name}")
+        println("run\t${name}\t${args.join(" ")}\t${m.name}")
       },
       .ByCompiler(parts) => {
         problem := case m.check_rejected(parts) {
@@ -48,10 +44,10 @@ fn write_mistakes() Result<Void, String> {
       },
     }
   }
-  .Ok({})
+  .Ok
 }
 
-result := write("run.c", [])
+result := write("run", [])
 if proc.args().contains("mistakes") {
   result = .and_then(fn(_) { write_mistakes() })
 }

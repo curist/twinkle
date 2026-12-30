@@ -5,7 +5,7 @@ use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp}
 use compiler.builtins.{make_builtin_registry}
 use compiler.core_ir.{FuncId, LocalId, VariantId}
 use compiler.mono_type.{TypeId}
-use compiler.opt.copy_prop.{copy_propagate, copy_propagate_with_pinned, subst_atom}
+use compiler.opt.copy_prop.{copy_propagate, subst_atom}
 use compiler.opt.dead_let.{dead_let_elim}
 use compiler.opt.use_count.{count_uses, count_uses_excluding_free_vars, is_pure}
 use lib.source.span
@@ -373,7 +373,7 @@ fn test_copy_prop_inlines_literal() Result<Void, String> {
   // Let(1, AInit(ALitInt(42)), Atom(ALocal(1)))
   // local 1 used once with literal init → should inline
   expr: AnfExpr = .Let(lid(1), .AInit(.ALitInt(42)), span.unknown(), .Atom(.ALocal(lid(1))))
-  result := copy_propagate(expr)
+  result := copy_propagate(expr, Dict.new())
   try assert.is_true(result.changed)
 
   case result.expr {
@@ -390,7 +390,7 @@ fn test_copy_prop_inlines_global_func() Result<Void, String> {
     span.unknown(),
     .Atom(.ALocal(lid(1))),
   )
-  result := copy_propagate(expr)
+  result := copy_propagate(expr, Dict.new())
   try assert.is_true(result.changed)
 
   case result.expr {
@@ -407,17 +407,17 @@ fn test_copy_prop_global_read() Result<Void, String> {
     span.unknown(),
     .Atom(.ALocal(lid(1))),
   )
-  try assert.is_true(copy_propagate(expr).changed)
+  try assert.is_true(copy_propagate(expr, Dict.new()).changed)
   written: Dict<Int, Bool> = Dict.new()
   written[7] = true
-  assert.is_false(copy_propagate_with_pinned(expr, Dict.new(), written).changed)
+  assert.is_false(copy_propagate(expr, written).changed)
 }
 
 fn test_copy_prop_forwards_local() Result<Void, String> {
   // Let(1, AInit(ALocal(5)), Atom(ALocal(1))) → Atom(ALocal(5))
   // Local-to-local forwarding when source isn't assigned
   expr: AnfExpr = .Let(lid(1), .AInit(.ALocal(lid(5))), span.unknown(), .Atom(.ALocal(lid(1))))
-  result := copy_propagate(expr)
+  result := copy_propagate(expr, Dict.new())
   try assert.is_true(result.changed)
 
   case result.expr {
@@ -435,7 +435,7 @@ fn test_copy_prop_keeps_local_when_assigned() Result<Void, String> {
     span.unknown(),
     .Let(lid(2), .AAssign(lid(5), .ALitInt(0)), span.unknown(), .Atom(.ALocal(lid(1)))),
   )
-  result := copy_propagate(expr)
+  result := copy_propagate(expr, Dict.new())
 
   // The AInit(ALocal(5)) should not be propagated because local 5 is assigned
   case result.expr {
@@ -459,7 +459,10 @@ fn test_copy_prop_forwards_local_used_at_once() Result<Void, String> {
       ),
     )
   }
-  result := copy_propagate(copied(.ACall(.AGlobalFunc(fid(9)), [.ALocal(lid(1)), .ALitInt(1)])))
+  result := copy_propagate(
+    copied(.ACall(.AGlobalFunc(fid(9)), [.ALocal(lid(1)), .ALitInt(1)])),
+    Dict.new(),
+  )
   case result.expr {
     .Let(_, .ACall(_, args), _, _) => case args[0] {
       .ALocal(id) => try assert.equal(id.id, 5),
@@ -475,7 +478,9 @@ fn test_copy_prop_forwards_local_used_at_once() Result<Void, String> {
     span.unknown(),
     .Atom(.ALocal(lid(1))),
   )
-  assert.is_false(copy_propagate(copied(.AIf(.ALitBool(true), branch, .Atom(.ALitInt(0))))).changed)
+  assert.is_false(
+    copy_propagate(copied(.AIf(.ALitBool(true), branch, .Atom(.ALitInt(0)))), Dict.new()).changed,
+  )
 }
 
 fn test_copy_prop_inlines_multi_use_literal() Result<Void, String> {
@@ -492,7 +497,7 @@ fn test_copy_prop_inlines_multi_use_literal() Result<Void, String> {
       .Atom(.ALocal(lid(0))),
     ),
   )
-  result := copy_propagate(expr)
+  result := copy_propagate(expr, Dict.new())
   try assert.is_true(result.changed)
 
   // After propagation: Let(0, ABinOp(Add, ALitInt(42), ALitInt(42), Int), Atom(ALocal(0)))
@@ -514,7 +519,7 @@ fn test_copy_prop_keeps_closure_only_use() Result<Void, String> {
     span.unknown(),
     .Let(lid(0), .AMakeClosure(fid(99), [lid(1)]), span.unknown(), .Atom(.ALocal(lid(0)))),
   )
-  result := copy_propagate(expr)
+  result := copy_propagate(expr, Dict.new())
   try assert.is_false(result.changed)
   .Ok
 }
@@ -529,7 +534,7 @@ fn test_copy_prop_keeps_local_alias_used_by_closure() Result<Void, String> {
     span.unknown(),
     .Let(lid(0), .AMakeClosure(fid(99), [lid(2)]), span.unknown(), .Atom(.ALocal(lid(0)))),
   )
-  result := copy_propagate(expr)
+  result := copy_propagate(expr, Dict.new())
   try assert.is_false(result.changed)
   .Ok
 }
@@ -550,7 +555,7 @@ fn test_copy_prop_keeps_local_alias_used_by_closure_in_if() Result<Void, String>
       .Atom(.ALocal(lid(9))),
     ),
   )
-  result := copy_propagate(expr)
+  result := copy_propagate(expr, Dict.new())
   try assert.is_false(result.changed)
   .Ok
 }
@@ -564,7 +569,7 @@ fn test_copy_prop_keeps_assigned() Result<Void, String> {
     span.unknown(),
     .Let(lid(0), .AAssign(lid(1), .ALitInt(99)), span.unknown(), .Atom(.ALocal(lid(1)))),
   )
-  result := copy_propagate(expr)
+  result := copy_propagate(expr, Dict.new())
   try assert.is_false(result.changed)
   .Ok
 }

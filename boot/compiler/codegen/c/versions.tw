@@ -10,15 +10,25 @@ use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.runtime.text as text_search
 
 /// `helpers` are functions that only the shared versions of the others call. A program in C has
-/// no use for them.
-pub type InC = .{ namespace: String, functions: Vector<String>, helpers: Vector<String> }
+/// no use for them. A C file includes `header` if it uses one of the functions.
+pub type InC = .{
+  namespace: String,
+  functions: Vector<String>,
+  helpers: Vector<String>,
+  header: String?,
+}
 
 pub fn versions_in_c() Vector<InC> {
   [
     // `memcmp` and similar functions look at many bytes at once, which Wasm cannot do with the bytes of
     // a string.
-    .{ namespace: "rt.str", functions: ["eq", "cmp"], helpers: [] },
-    .{ namespace: text_search.namespace, functions: ["find", "same_at"], helpers: [] },
+    .{ namespace: "rt.str", functions: ["eq", "cmp"], helpers: [], header: .Some("twinkle_text.h") },
+    .{
+      namespace: text_search.namespace,
+      functions: ["find", "same_at"],
+      helpers: [],
+      header: .Some("twinkle_text.h"),
+    },
     // The shared versions are for tests on Wasm and would not find real addresses.
     .{
       namespace: raw_memory.namespace,
@@ -39,18 +49,20 @@ pub fn versions_in_c() Vector<InC> {
         "stop",
       ],
       helpers: ["offset"],
+      // All files have `twinkle.h`.
+      header: .None,
     },
   ]
 }
 
-// By the names that they have in a linked module.
-left_out := symbols()
+// The headers, by the names that the functions have in a linked module.
+headers := symbols()
 
-fn symbols() Dict<String, Bool> {
-  found: Dict<String, Bool> = Dict.new()
+fn symbols() Dict<String, String?> {
+  found: Dict<String, String?> = Dict.new()
   for v in versions_in_c() {
     for name in v.functions.concat(v.helpers) {
-      found[linked_symbol(v.namespace, name)] = true
+      found[linked_symbol(v.namespace, name)] = v.header
     }
   }
   found
@@ -58,7 +70,12 @@ fn symbols() Dict<String, Bool> {
 
 /// Whether the function `sym` of a linked module is not written, because C has its own version.
 pub fn is_in_c(sym: String) Bool {
-  left_out.has(sym)
+  headers.has(sym)
+}
+
+/// The header with the function `sym`, if it is not in the one that all files include.
+pub fn header_of(sym: String) String? {
+  headers.get(sym).unwrap_or(.None)
 }
 
 // Second results of functions of the shared runtime, which has them as globals. Several threads would share a

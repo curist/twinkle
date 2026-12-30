@@ -13,11 +13,12 @@ import argparse
 import collections
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import tempfile
 
-from check import HERE, ROOT
+from check import HERE, ROOT, read_c, write_c
 
 FUNCTIONS = ('create', 'allocate', 'begin', 'add_root', 'trace', 'sweep')
 
@@ -71,12 +72,21 @@ def main():
     with tempfile.TemporaryDirectory() as temporary:
         folder = args.keep or temporary
         subprocess.run([args.twk, 'run', 'boot/tests/build_collector_programs.tw', '--', folder], cwd=ROOT, check=True)
-        c = open(f'{folder}/run.c').read()
-        names = [f'-D{f.upper()}=' + re.search(rf'\b(user___f\d+_collector_{f})\(', c)[1] for f in FUNCTIONS]
+        c = {file: text.replace('int main(', 'int unused_main(') for file, text in read_c(f'{folder}/run').items()}
+        declared = ''
+        for f in FUNCTIONS:
+            # Other files can only call it if it is not `static`.
+            head = re.compile(rf'(?m)^(?:static|TW_LOCAL) (.*\b(user____collector_\w+__{f}(?:_[0-9a-f]+)?)\(.*\)) \{{$')
+            text, name = head.search(''.join(c.values())).groups()
+            c = {file: re.sub(rf'(?m)^static (?=.*\b{name}\()', 'TW_LOCAL ', text) for file, text in c.items()}
+            declared += f'TW_LOCAL {text};\n#define {f.upper()} {name}\n'
 
         def build(name):
-            subprocess.run([f'{HERE}/build.sh', f'{HERE}/{name}.c', '-o', f'{folder}/{name}', *options,
-                            f'-DPROGRAM="{folder}/run.c"', *names], check=True)
+            with open(f'{HERE}/{name}.c') as f:
+                bench = f'#include "twinkle.h"\n{declared}{f.read()}'
+            shutil.rmtree(f'{folder}/{name}_c', ignore_errors=True)
+            write_c(f'{folder}/{name}_c', {**c, f'{name}.c': bench})
+            subprocess.run([f'{HERE}/build.sh', f'{folder}/{name}_c', '-o', f'{folder}/{name}', *options], check=True)
             return f'{folder}/{name}'
         marking(build('collector_bench'), args.runs, args.rounds)
         allocation(build('allocation_bench'), min(args.runs, 3))

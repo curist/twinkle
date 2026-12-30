@@ -17,7 +17,7 @@
 (* ===== Program Structure ===== *)
 
 Program =
-    { TopLevel [ Terminator ] } ;
+    { TopLevel } ;
 
 TopLevel =
       ImportDecl
@@ -506,11 +506,9 @@ VectorElements =
 
 Block =
     "{"
-        { Terminator }                       (* allow leading blank lines *)
-        { Statement Terminator { Terminator } }  (* allow multiple terminators between statements *)
-        [ Expr ]                             (* trailing expression must be last; no terminator after it *)
+        { Statement }
+        [ Expr ]                             (* the value of the block *)
         "}" ;
-(* Note: if a trailing Expr is present, no Terminator follows before "}". *)
 (* Implementation note:
    - If Block ends with Expr and no `return`, that Expr is the block’s value
      (for expression contexts, including function bodies).
@@ -566,7 +564,7 @@ DeferStmt =
    - Triggers on: normal completion, `return`, `break`, `continue`,
      and `try`-propagated `Err`.
    - Does NOT trigger on traps (OOB, div-by-zero, `error()`).
-   - Since `{ ... }` is an expression, `defer { a(); b() }` is valid.
+   - Since `{ ... }` is an expression, `defer { a() b() }` is valid.
    - There is no type constraint on the deferred expression; the result is discarded.
    - Full design: see docs/design/defer.md. *)
 
@@ -836,16 +834,18 @@ UpperLetter =
 Digit =
     "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
 
-Terminator =
-      ";"
-    | Newline ;
-
-Newline =
-    "\n" ;
-(* Notes:
-   - Statements/case arms are separated by Terminator; EOF also ends the last one.
-   - Multiple statements on the same line require an explicit ";"
-   - Newlines inside (), [], {} do not terminate expressions; they act as whitespace. *)
+(* Lines and statements (see docs/spec.md §1):
+   - Nothing stands between two statements or items. A statement goes on as long as it can and ends where it cannot, also in the middle of a
+     line: `a := 1 b := 2` are two statements. `;` is not a token of the language.
+   - Line breaks are whitespace, with these exceptions, which hold inside of (), [] and {} too:
+       - Call, Index and the payload of a variant start on the line of what they belong to.
+         `(f`, a line break and `(3))` is an error.
+       - FieldAccess goes on over a line break only before a LowerIdent. `.UpperIdent` and `.{` at
+         the start of a line begin a new expression.
+       - The Expr of a ReturnStmt or ArmReturnStmt starts on the line of `return`. After `return`, a MultilineStringLiteral may start on the next line.
+       - The return type of an ExternDecl or ExternFnSig starts on the line of its ")".
+   - An infix operator at the start of a line goes on with the expression above it, `-` too:
+     write `(-x)` for a value that stands alone. *)
 
 (* ===== Keywords (reference) ===== *)
 

@@ -180,12 +180,15 @@ fn char_offset_to_byte_offset(source: &str, char_offset: usize) -> usize {
 
 fn format_lexer_error(registry: &FileRegistry, error: lexer::LexError) -> anyhow::Error {
     let file_name = registry.file_name(error.span.file_id).unwrap_or("unknown");
+    let text = match error.kind {
+        lexer::LexErrorKind::Semicolon => {
+            "`;` is not used in Twinkle; leave it out, or start a new line".to_string()
+        }
+        kind => format!("Lexer error: {:?}", kind),
+    };
 
     if let Some((line, col)) = registry.line_col(error.span) {
-        let mut msg = format!(
-            "{}:{}:{}: Lexer error: {:?}",
-            file_name, line, col, error.kind
-        );
+        let mut msg = format!("{}:{}:{}: {}", file_name, line, col, text);
 
         // Add source context
         if let Some(line_text) = registry.line_text(error.span) {
@@ -198,7 +201,7 @@ fn format_lexer_error(registry: &FileRegistry, error: lexer::LexError) -> anyhow
 
         anyhow::anyhow!(msg)
     } else {
-        anyhow::anyhow!("Lexer error at {:?}: {:?}", error.span, error.kind)
+        anyhow::anyhow!("{:?}: {}", error.span, text)
     }
 }
 

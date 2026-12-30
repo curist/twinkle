@@ -50,7 +50,7 @@ pub fn numbers(n: Int, x: Float, b: Bool) String {
 pub fn turned(bytes: Vector<Byte>) Vector<Byte> { host.turned(bytes) }
 pub fn show(name: String) Bool {
   case host.node(name, 1) {
-    .Some(node) => { host.show(node); true },
+    .Some(node) => { host.show(node) true },
     .None => false,
   }
 }

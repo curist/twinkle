@@ -153,7 +153,7 @@ fn test_vectors_need_no_builder() Result<Void, String> {
 }
 
 fn code_at_top_level(src: String) Result<String, String> {
-  codegen_harness.user_func_wat(src, "_init")
+  codegen_harness.user_func_wat(src, "$init")
 }
 
 // Whether every write to `v` in a loop at the top level makes a copy, with `more` in the file.
@@ -185,7 +185,7 @@ fn test_many_module_variables() Result<Void, String> {
   }
   src := lines.join("\n").concat("\nif a0 + a699 != 701 { error(\"wrong\") }\n")
   try assert.equal(try codegen_harness.run_exit_code(src), 0)
-  kept := (try code_at_top_level(src)).split("global.get $user__global").len() - 1
+  kept := (try code_at_top_level(src)).split("global.get $user__$${programs.module}::a").len() - 1
   assert.is_true(kept > 0)
 }
 

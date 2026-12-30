@@ -1,4 +1,4 @@
-// What the C that `twk build x.tw -o x.c` writes is made of: values, objects, allocation,
+// What the C that `twk build x.tw --c-files DIR` writes is made of: values, objects, allocation,
 // checks and the operations of Wasm. Clang only. See docs/design/native-backend.md.
 //
 // The program can be compiled with
@@ -22,6 +22,7 @@
 #pragma clang diagnostic ignored "-Wunused-variable"
 #pragma clang diagnostic ignored "-Wunused-label"
 #pragma clang diagnostic ignored "-Wparentheses-equality"
+#pragma clang diagnostic ignored "-Wstatic-in-inline"
 
 #include "twinkle_processor.h"
 #include "twinkle_system.h"
@@ -36,22 +37,11 @@
 // The call gives up the frame, at every optimization level, or does not compile.
 #define TW_TAIL __attribute__((musttail))
 
-// The functions of a large program come in parts, which can be compiled at the same time:
-// -DTW_ONLY=0, -DTW_ONLY=1 and so on. Without it the file is compiled as a whole, and calls
-// between all functions can be inlined.
-#ifdef TW_ONLY
-#define TW_PART(n) (TW_ONLY == (n))
+// A program comes in several C files. This is for what they share.
 #define TW_LOCAL __attribute__((visibility("hidden")))
-#if TW_ONLY == 0
-#define TW_SHARED TW_LOCAL
-#else
-#define TW_SHARED TW_LOCAL extern
-#endif
-#else
-#define TW_PART(n) 1
-#define TW_LOCAL static
-#define TW_SHARED static
-#endif
+// A copy of a function of another file, which clang can put in place of a call. It never becomes a
+// function of its own: calls that stay go to the other file.
+#define TW_COPY extern inline __attribute__((gnu_inline, visibility("hidden")))
 
 // ── Traps ─────────────────────────────────────────────────────────────────────────────────
 
@@ -456,7 +446,8 @@ extern bool tw_input_ended;
 // Random bytes that are fit for secrets, at most 256 at once.
 void tw_random_bytes(void *to, size_t size);
 
-// Defined by the program. The ids of types are below `tw_type_count`, and none is 0.
+// Defined by the program. The ids of types are below `tw_type_count`, and none is 0. Not all numbers below
+// it are the id of a type: these have no name, and a size of 0.
 extern const char *const tw_type_names[];
 extern const uint32_t tw_type_count;
 #ifdef TW_COLLECTOR

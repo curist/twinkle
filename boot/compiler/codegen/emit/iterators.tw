@@ -18,6 +18,8 @@ use compiler.codegen.wasm_layout.{
   WasmClosureLayout, WasmIteratorLayout, mono_to_key, part_types, travels_in_parts,
 }
 use compiler.mono_type.{MonoType}
+use compiler.resolver.{ResolvedEnv}
+use compiler.symbol_names.{type_name}
 
 t_closure := "rt_types__Closure"
 
@@ -85,12 +87,12 @@ pub fn advance_into(
 }
 
 /// The function that advances the iterators whose step function has the type `step`.
-pub fn advance_sym(step: MonoType) String {
-  "iterator_advance_${mono_to_key(step)}"
+pub fn advance_sym(step: MonoType, env: ResolvedEnv) String {
+  "iterator_advance:${type_name(step, env)}"
 }
 
-pub fn next_sym(result: MonoType) String {
-  "iterator_next_${mono_to_key(result)}"
+pub fn next_sym(result: MonoType, env: ResolvedEnv) String {
+  "iterator_next:${type_name(result, env)}"
 }
 
 /// The functions that the iterators of a program need.
@@ -150,7 +152,7 @@ fn advance_function(step: MonoType, ctx: BackendContext) FuncDef {
   erased := call_erased_step(stepped, ctx).append(.LocalSet(parts.whole))
   erased = store_parts(parts, parts_of_object(sum, [.LocalGet(parts.whole)], erased))
   .{
-    name: advance_sym(step),
+    name: advance_sym(step, ctx.env),
     params: advance_params(),
     results: advance_results(iterator),
     locals: part_types(sum),
@@ -209,7 +211,7 @@ fn next_function(result: MonoType, ctx: BackendContext) FuncDef {
 
   // p0=iterator, L1=whether there is a value, L2=value, L3=next state
   .{
-    name: next_sym(result),
+    name: next_sym(result, ctx.env),
     params: [.Ref(true, .Named(layout.sym))],
     results: part_types(option),
     locals: [.I32, layout.value_type, .Anyref],

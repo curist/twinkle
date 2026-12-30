@@ -35,7 +35,7 @@ pub fn emit_string_pool_getters(reg: WasmTypeRegistry) Vector<FuncDef> {
         // Getter: check global, if null → create from data segment, cache.
         length := Instr.I32Const(entry.byte_len)
         bytes: Vector<Instr> = [
-          .I32Const(entry.byte_offset),
+          .I32Const(0),
           length,
           .ArrayNewData(t_BYTES, entry.data_segment_name),
         ]
@@ -58,19 +58,10 @@ pub fn emit_string_pool_getters(reg: WasmTypeRegistry) Vector<FuncDef> {
   funcs
 }
 
-pub fn emit_string_data_segment(reg: WasmTypeRegistry) DataSegment? {
-  if reg.string_pool_order.len() == 0 {
-    return .None
+/// Each string has a data segment of its own, so that no string depends on those before it.
+pub fn emit_string_data_segments(reg: WasmTypeRegistry) Vector<DataSegment> {
+  collect k in reg.string_pool_order {
+    entry := reg.string_pool[k].unwrap()
+    DataSegment.{ name: entry.data_segment_name, offset: [], bytes: k.utf8_bytes() }
   }
-
-  // Collect all string bytes in insertion order
-  all_bytes: Vector<Byte> = []
-
-  for k in reg.string_pool_order {
-    for b in k {
-      all_bytes = .append(b)
-    }
-  }
-
-  .Some(DataSegment.{ name: "$data_strings", offset: [], bytes: all_bytes })
 }

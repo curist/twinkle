@@ -4,7 +4,7 @@ use @std.testing as runner
 use lib.debug.stack
 
 // A real Deno standalone trap stack for a three-frame `error(...)` fixture
-// (deeper -> middle -> __init). Deno prints wasm-function[0] for every frame
+// (deeper -> middle -> $init). Deno prints wasm-function[0] for every frame
 // (the textual index is unusable) but the 0x offsets are correct — so PC ranges
 // are authoritative. Leading `Error:` header + the JS `error` import frame must
 // be skipped; the trailing JS `runWasmBytes` frame ends the wasm group.
@@ -13,10 +13,10 @@ fn deno_stack() String {
     "Error: host.error: boom from deeper",
     "    at error (file:///repo/tools/js_runtime/runtime.mjs:424:13)",
     "    at rt_core__trap (wasm://wasm/16d1f7aa:wasm-function[0]:0x23c)",
-    "    at user__$f353_error__String (wasm://wasm/16d1f7aa:wasm-function[0]:0x28e)",
-    "    at user__$f350_deeper (wasm://wasm/16d1f7aa:wasm-function[0]:0x246)",
-    "    at user__$f351_middle (wasm://wasm/16d1f7aa:wasm-function[0]:0x259)",
-    "    at user__$f352__init (wasm://wasm/16d1f7aa:wasm-function[0]:0x268)",
+    "    at user__$@prelude/io::error<String> (wasm://wasm/16d1f7aa:wasm-function[0]:0x28e)",
+    "    at user__$main::deeper (wasm://wasm/16d1f7aa:wasm-function[0]:0x246)",
+    "    at user__$main::middle (wasm://wasm/16d1f7aa:wasm-function[0]:0x259)",
+    "    at user__$main::$init (wasm://wasm/16d1f7aa:wasm-function[0]:0x268)",
     "    at runWasmBytes (file:///repo/tools/js_runtime/runtime.mjs:1245:24)",
     "    at file:///repo/scratch/capture_stack.mjs:7:3",
   ]
@@ -29,10 +29,10 @@ fn node_stack() String {
     "Error: host.error: boom from deeper",
     "    at error (file:///repo/tools/js_runtime/runtime.mjs:424:13)",
     "    at rt_core__trap (wasm://wasm/16d1f7aa:wasm-function[3]:0x23c)",
-    "    at user__$f353_error__String (wasm://wasm/16d1f7aa:wasm-function[7]:0x28e)",
-    "    at user__$f350_deeper (wasm://wasm/16d1f7aa:wasm-function[4]:0x246)",
-    "    at user__$f351_middle (wasm://wasm/16d1f7aa:wasm-function[5]:0x259)",
-    "    at user__$f352__init (wasm://wasm/16d1f7aa:wasm-function[6]:0x268)",
+    "    at user__$@prelude/io::error<String> (wasm://wasm/16d1f7aa:wasm-function[7]:0x28e)",
+    "    at user__$main::deeper (wasm://wasm/16d1f7aa:wasm-function[4]:0x246)",
+    "    at user__$main::middle (wasm://wasm/16d1f7aa:wasm-function[5]:0x259)",
+    "    at user__$main::$init (wasm://wasm/16d1f7aa:wasm-function[6]:0x268)",
     "    at runWasmBytes (file:///repo/tools/js_runtime/runtime.mjs:1245:24)",
   ]
   lines.join("\n")
@@ -54,7 +54,7 @@ pub fn suite() runner.Suite {
 
         last := frames[4]
         last_name := try last.name.ok_or("expected a name on the outermost frame")
-        try assert.equal(last_name, "user__$f352__init")
+        try assert.equal(last_name, "user__$main::$init")
         try assert.equal(last.code_offset, 616)
         .Ok
       },

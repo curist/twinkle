@@ -13,6 +13,7 @@
 //!
 //!     size (32) | size of an element (32) | references (32) | offsets (32)
 //!
+//! The size is never 0. An entry with nothing but zeros is for an id that no type has.
 //! An array has a size without its elements, and its references are 1 if the elements are some.
 //! For a record it is the number of fields that hold references, and `offsets` is where in the
 //! table the list starts that says where they are: 32 bits for each, from the start of the object.
@@ -54,6 +55,11 @@ pub fn entry_size() Int {
 
 pub fn entry_of(types: Address, header: Int) Address {
   types + type_id(header) * entry_size()
+}
+
+/// Whether there is a type with this entry.
+pub fn is_type(entry: Address) Bool {
+  raw.load32(entry) != 0
 }
 
 /// `references` and `offsets` as described above.

@@ -273,7 +273,10 @@ as_before: Vector<Case> = [
 // The functions `name` that are there in the end: how many, and how many of them return fields.
 fn functions(src: String, name: String) Result<(Int, Int), String> {
   done := try programs.compile_source(src.replace("SLOW", slow))
-  found := done.opt.functions.filter(fn(f: AnfFunctionDef) { f.name == name })
+  found := done.opt.functions.filter(fn(f: AnfFunctionDef) { f.name
+    .replace(".parts", "")
+    .replace(".fields", "")
+    == "${programs.module}::${name}" })
   .Ok((found.len(), found.filter(fn(f) { is_fields(f.return_ty) }).len()))
 }
 
@@ -364,7 +367,10 @@ fn test_in_place() Result<Void, String> {
   for name in ["g", "f"] {
     wat := try codegen_harness.user_func_wat(src, name)
     try assert.ok(!wat.contains("retire"), "${name} copies")
-    try assert.ok(!wat.contains("struct.new $user__$V"), "${name} makes a record")
+    try assert.ok(
+      !wat.contains("struct.new $user__$${programs.module}::V"),
+      "${name} makes a record",
+    )
   }
   .Ok
 }

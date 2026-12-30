@@ -97,6 +97,8 @@ pub type CorePattern = {
 // ── Function and module ─────────────────────────────────────────────
 pub type Param = .{ local: LocalId, ty: MonoType }
 
+/// The name is that in the source, or one that the compiler made, see `symbol_names`. In a whole
+/// program it starts with the name of the module, and no two functions share one.
 pub type FunctionDef = .{
   func_id: FuncId,
   name: String,
@@ -108,6 +110,7 @@ pub type FunctionDef = .{
 }
 
 pub type ExternImport = .{
+  name: String,
   wasm_module: String,
   wasm_name: String,
   param_tys: Vector<MonoType>,
@@ -151,6 +154,8 @@ pub type CoreModule = .{
   init_func_id: FuncId?,
   func_table: Dict<String, FuncId>,
   extern_imports: Dict<Int, ExternImport>,
+  // The names of the module variables of a whole program, by id.
+  global_names: Dict<Int, String>,
   method_table: Dict<String, FuncId>,
   lib_exports: Vector<LibExport>,
 }
@@ -159,6 +164,8 @@ pub type CoreModule = .{
 /// A single compiled module with its Core IR and linker metadata.
 pub type CompiledModule = .{
   path: String,
+  // What the names of its functions and variables in the output start with.
+  name: String,
   core: CoreModule,
   func_table: Dict<String, FuncId>,
   external_refs: Dict<Int, ExternalRef>,
@@ -166,7 +173,8 @@ pub type CompiledModule = .{
   builtin_count: Int,
   value_exports: Dict<String, Int>,
   value_refs: Dict<Int, ExternalValueRef>,
-  defined_global_count: Int,
+  // The names of the variables that the module defines, in the order of their ids.
+  global_names: Vector<String>,
   lib_exports: Vector<LibExport>,
 }
 

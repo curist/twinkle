@@ -21,6 +21,8 @@ pub enum LexErrorKind {
     UnterminatedChar,
     InvalidCharLiteral(&'static str),
     UnexpectedChar(char),
+    /// `;` is not part of the language.
+    Semicolon,
     InvalidUtf8,
 }
 
@@ -66,7 +68,16 @@ impl Lexer {
         let mut tokens = Vec::new();
 
         loop {
-            let token = lexer.next_token()?;
+            let mut token = lexer.next_token()?;
+            // A `\\` string always has lines of its own, so a line break before it does not end
+            // `return`.
+            if tokens
+                .last()
+                .is_some_and(|t: &Token| t.kind == TokenKind::Return)
+                && source[token.span.start as usize..].starts_with('\\')
+            {
+                token.preceded_by_newline = false;
+            }
             let is_eof = token.kind == TokenKind::Eof;
             tokens.push(token);
             if is_eof {
@@ -175,13 +186,16 @@ impl Lexer {
                 TokenKind::Error,
             ),
             '?' => self.lex_single(TokenKind::Question),
-            ';' => self.lex_single(TokenKind::Semi),
             '@' => self.lex_single(TokenKind::At),
 
             _ => {
                 self.advance();
                 let span = Span::new(self.file_id, start as u32, self.byte_pos as u32);
-                return Err(LexError::new(LexErrorKind::UnexpectedChar(ch), span));
+                let kind = match ch {
+                    ';' => LexErrorKind::Semicolon,
+                    _ => LexErrorKind::UnexpectedChar(ch),
+                };
+                return Err(LexError::new(kind, span));
             }
         };
 

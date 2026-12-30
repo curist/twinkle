@@ -292,18 +292,6 @@ fn item_trailing_trivia(tm: TriviaMap, item_end: Int) Vector<Trivia> {
   result
 }
 
-// Comments on the same line as the end of a statement, also after a `;`.
-fn stmt_trailing_trivia(tm: TriviaMap, stmt_end: Int) Vector<Trivia> {
-  result := tm.get_trailing_trivia(stmt_end)
-  next := tm.token_from(stmt_end)
-
-  if next.kind == .Semi {
-    result = .concat(next.trailing_trivia)
-  }
-
-  result
-}
-
 // Print the comments in front of the bracket `closer`, each on its own line. They go right
 // after the last item, inside the indentation.
 fn closing_comments(tm: TriviaMap, closer: Token, from: Int) Doc {
@@ -635,7 +623,7 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
         // Single extern: emit standalone
         doc.concat([
           format_item(item, tm),
-          emit_trailing_trivia(tm.stmt_trailing_trivia(item_span(item).end)),
+          emit_trailing_trivia(tm.get_trailing_trivia(item_span(item).end)),
         ])
       } else {
         // Multiple externs with same module: emit as block
@@ -666,7 +654,7 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
         .Stmt(stmt) => format_stmt(stmt, item_tm),
         _ => format_item(item, item_tm),
       },
-      emit_trailing_trivia(tm.stmt_trailing_trivia(end)),
+      emit_trailing_trivia(tm.get_trailing_trivia(end)),
     ])
     result = doc.concat([result, item_doc.accepting(start, tm.end_before(start), end)])
     prev_kind = cur_kind
@@ -1094,7 +1082,7 @@ fn format_extern_block(module: String, is_pub: Bool, items: Vector<Item>, tm: Tr
     }
 
     inner_parts = .append(body)
-    inner_parts = .append(emit_trailing_trivia(tm.stmt_trailing_trivia(end)))
+    inner_parts = .append(emit_trailing_trivia(tm.get_trailing_trivia(end)))
     prev_end = end
   }
 
@@ -1202,12 +1190,7 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
     stmt_doc := doc.concat([
       emit_trivia(trivia),
       format_stmt(stmt, line_tm),
-      if is_discarded_result(block, i) {
-        doc.text(";")
-      } else {
-        doc.nil()
-      },
-      emit_trailing_trivia(tm.stmt_trailing_trivia(sp.end)),
+      emit_trailing_trivia(tm.get_trailing_trivia(sp.end)),
     ])
     body_docs = .append(stmt_doc.accepting(sp.start, prev_end, sp.end))
     prev_end = sp.end
@@ -1233,7 +1216,7 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
       tail_doc = doc.concat([
         emit_trivia(trivia),
         tail_doc,
-        emit_trailing_trivia(tm.stmt_trailing_trivia(expr.span.end)),
+        emit_trailing_trivia(tm.get_trailing_trivia(expr.span.end)),
       ])
       body_docs = .append(tail_doc.accepting(expr.span.start, prev_end, expr.span.end))
       prev_end = expr.span.end
@@ -1259,17 +1242,6 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
     doc.hard_line(),
     doc.text("}"),
   ])
-}
-
-// Whether a statement is an expression at the end of a block that is not its value. Only a `;`
-// says that.
-fn is_discarded_result(block: Block, i: Int) Bool {
-  block.tail.is_none()
-    and i + 1 == block.stmts.len()
-    and case block.stmts[i] {
-      .Expr(_) => true,
-      _ => false,
-    }
 }
 
 fn join_block_docs(
@@ -1323,7 +1295,7 @@ fn can_unwrap_arm_stmt(block: Block, tm: TriviaMap) Bool {
 
   stmt_s := stmt_span(block.stmts[0])
   !has_comment_in_trivia(tm.get_trivia(stmt_s.start))
-    and tm.stmt_trailing_trivia(stmt_s.end).len() == 0 and !has_comment_at_braces(block, tm)
+    and tm.get_trailing_trivia(stmt_s.end).len() == 0 and !has_comment_at_braces(block, tm)
 }
 
 // The expression that the text of `expr` starts with.
@@ -1838,7 +1810,7 @@ fn format_binary(op: BinOp, lhs: Expr, rhs: Expr, tm: TriviaMap) Doc {
 }
 
 fn format_binary_inner(op: BinOp, lhs: Expr, rhs: Expr, tm: TriviaMap, indent_continuation: Bool) Doc {
-  op_str := binop_str(op)
+  op_str := op.symbol()
 
   case op {
     .Range => {
@@ -1893,7 +1865,7 @@ fn format_logical_or_binary(
 
   for piece, i in chain.pieces {
     parts = .append(tm.binary_chain_sep(prev_end, piece.expr.span))
-    parts = .append(doc.text("${binop_str(piece.op)} "))
+    parts = .append(doc.text("${piece.op.symbol()} "))
     parts = .append(format_chain_piece(chain.pieces, i, tm))
     prev_end = piece.expr.span.end
   }
@@ -1919,7 +1891,7 @@ fn format_chained_binary(op: BinOp, lhs: Expr, rhs: Expr, tm: TriviaMap, indent_
   for piece, i in chain.pieces {
     fill_children = .append(tm.binary_chain_sep(prev_end, piece.expr.span))
     piece_doc := doc.concat([
-      doc.text("${binop_str(piece.op)} "),
+      doc.text("${piece.op.symbol()} "),
       format_chain_piece(chain.pieces, i, tm),
     ])
     fill_children = .append(piece_doc)
@@ -2062,31 +2034,6 @@ fn binop_prec(op: BinOp) Int {
     .Mul => 22,
     .Div => 22,
     .Mod => 22,
-  }
-}
-
-fn binop_str(op: BinOp) String {
-  case op {
-    .Add => "+",
-    .Sub => "-",
-    .Mul => "*",
-    .Div => "/",
-    .Mod => "%",
-    .Eq => "==",
-    .Ne => "!=",
-    .Lt => "<",
-    .Le => "<=",
-    .Gt => ">",
-    .Ge => ">=",
-    .LogicalAnd => "and",
-    .LogicalOr => "or",
-    .BitAnd => "&",
-    .BitOr => "|",
-    .BitXor => "^",
-    .Shl => "<<",
-    .Shr => ">>",
-    .Range => "..",
-    .Assign => "=",
   }
 }
 
@@ -2445,7 +2392,7 @@ fn only_value(block: Block, tm: TriviaMap) Expr? {
 
   if block.stmts.len() == 0
     and !has_comment_in_trivia(tm.get_trivia(expr.span.start))
-    and tm.stmt_trailing_trivia(expr.span.end).len() == 0 and !has_comment_at_braces(block, tm) {
+    and tm.get_trailing_trivia(expr.span.end).len() == 0 and !has_comment_at_braces(block, tm) {
     .Some(expr)
   } else {
     .None
@@ -2796,25 +2743,13 @@ fn format_inline_closure_body(body: Block, tm: TriviaMap) Doc? {
     } else {
       return .None
     },
-    .None => if body.stmts.len() == 1 {
-      case body.stmts[0] {
-        .Expr(stmt) => stmt.expr,
-        _ => return .None,
-      }
-    } else {
-      return .None
-    },
+    .None => return .None,
   }
 
   if is_simple_expr(expr, tm)
     and !has_comment_in_trivia(tm.get_trivia(expr.span.start))
-    and tm.stmt_trailing_trivia(expr.span.end).len() == 0 and !has_comment_at_braces(body, tm) {
-    close := if body.tail.is_some() {
-      " }"
-    } else {
-      "; }"
-    }
-    inline_doc := doc.concat([doc.text("{ "), format_expr(expr, tm), doc.text(close)])
+    and tm.get_trailing_trivia(expr.span.end).len() == 0 and !has_comment_at_braces(body, tm) {
+    inline_doc := doc.concat([doc.text("{ "), format_expr(expr, tm), doc.text(" }")])
     return .Some(inline_doc.accepting(expr.span.start, body.span.start, body.span.end))
   }
 

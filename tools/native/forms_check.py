@@ -21,8 +21,9 @@ from check import HERE, ROOT, jobs
 FUNCTIONS = ['numbers', 'names', 'entries', 'sum_of_numbers', 'sum_of_names', 'sum_of_entries', 'change_numbers',
              'change_names', 'change_entries']
 
-# What the check has to notice: a name, options, the file, and what is changed in it.
-PROGRAM = 'program.c'
+# What the check has to notice: a name, options, the file, and what is changed in it. PROGRAM stands for all C files of
+# the program: which function is in which of them is not decided here.
+PROGRAM = 'program'
 IN_TREE_OF_DICT = r'(rt_dict__tree_of\([^;{]*\{(?s:.*?))TW_PUBLISH_IN_FIELD\(rt_types__PDict, (.*), f_root, (\w+)\);'
 MISTAKES = [
     # Zig's clang accepts the sanitizer and then checks nothing.
@@ -52,24 +53,45 @@ def main():
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
         source, written = f'{HERE}/system/second_forms.tw', f'{folder}/{PROGRAM}'
-        subprocess.run([args.twk, 'build', source, '-o', written], check=True, stdout=subprocess.DEVNULL)
-        text = open(written).read()
+        subprocess.run([args.twk, 'build', source, '--c-files', written], check=True, stdout=subprocess.DEVNULL)
+        with open(f'{written}/files.txt') as f:
+            files = f.read().split()
+        # Our functions are `static` where no other file calls them, and here one does.
+        heads, names = [], []
+        for file in files:
+            with open(f'{written}/{file}') as f:
+                text = f.read()
+            for function in FUNCTIONS:
+                name = rf'user___(?!any_|typed_)\w*__{function}_[0-9a-f]+'
+                if found := re.search(rf'^(?:static|TW_LOCAL) (.*\b({name})\(.*\)) \{{$', text, re.M):
+                    heads.append(f'TW_LOCAL {found[1]};\n')
+                    names.append(f'-D{function.upper()}={found[2]}')
+                text = re.sub(rf'^static (?=.*\b{name}\(.*\)(;| \{{)$)', 'TW_LOCAL ', text, flags=re.M)
+            with open(f'{written}/{file}', 'w') as f:
+                f.write(text)
+        if len(names) != len(FUNCTIONS):
+            print(f'FAILED not all functions are in the C files: {names}')
+            return 1
+        with open(f'{written}/functions.h', 'w') as f:
+            f.writelines(heads)
 
         def result(number, options=(), file=None, old='', new=''):
             here = f'{folder}/{number}'
             shutil.copytree(HERE, here, ignore=shutil.ignore_patterns('programs', '__pycache__'))
-            shutil.copy(written, here)
-            if file:
-                changed, count = re.subn(old, new, open(f'{here}/{file}').read())
-                if not count:
-                    return f'{file} has no `{old}`'
-                with open(f'{here}/{file}', 'w') as f:
+            shutil.copytree(written, f'{here}/{PROGRAM}')
+            changes = 0
+            for place in [f'{PROGRAM}/{f}' for f in files] if file == PROGRAM else [file] if file else []:
+                with open(f'{here}/{place}') as f:
+                    changed, count = re.subn(old, new, f.read())
+                changes += count
+                with open(f'{here}/{place}', 'w') as f:
                     f.write(changed)
-            names = [f'-D{f.upper()}={re.search(rf"(user___f[0-9]+_{f})[(]", text)[1]}' for f in FUNCTIONS]
+            if file and not changes:
+                return f'{file} has no `{old}`'
             built = subprocess.run(
                 [clang, '-std=gnu23', '-O1', '-g', '-w', '-fsanitize=thread', '-ffp-contract=off', '-fno-strict-aliasing',
-                 '-fsigned-char', '-DTW_ALLOC_MALLOC', f'-DPROGRAM="../{PROGRAM}"', *names, *options, f'-I{here}',
-                 f'{here}/system/second_forms.c', *(f'{here}/{f}.c' for f in ('twinkle', 'twinkle_heap', 'twinkle_tasks')),
+                 '-fsigned-char', '-DTW_ALLOC_MALLOC', *names, *options, f'-I{here}',
+                 f'{here}/system/second_forms.c', *(f'{here}/{PROGRAM}/{f}' for f in files if f != 'program.c'), *(f'{here}/{f}.c' for f in ('twinkle', 'twinkle_heap', 'twinkle_tasks')),
                  '-lm', '-o', f'{here}/forms'], capture_output=True, text=True)
             if built.returncode:
                 return built.stderr

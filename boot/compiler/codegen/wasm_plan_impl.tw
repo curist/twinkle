@@ -25,6 +25,7 @@ use compiler.codegen.wasm_plan_types.{
 use compiler.core_ir.{FuncId}
 use compiler.mono_type.{MonoType, TypeId, is_fields}
 use compiler.resolver.{ResolvedEnv, ResolvedTypeDef, plain_resolved_type_params}
+use compiler.symbol_names.{constant}
 use compiler.type_util.{subst_type_params}
 
 // ── plan_wasm_types ─────────────────────────────────────────────────
@@ -53,7 +54,6 @@ pub fn plan_wasm_types_impl(
     module_globals_order: [],
     string_pool: Dict.new(),
     string_pool_order: [],
-    string_pool_next_offset: 0,
     runtime_imports: [],
     variant_singletons: Dict.new(),
     dense_tables: Dict.new(),
@@ -158,7 +158,10 @@ pub fn plan_wasm_types_impl(
           reg.module_globals_order = .append(k)
         }
 
-        reg.module_globals[k] = ModuleGlobalEntry.{ sym: "global_local_${k}", mono }
+        reg.module_globals[k] = ModuleGlobalEntry.{
+          sym: "$${input.anf.global_names[k].unwrap()}",
+          mono,
+        }
       }
     },
     .None => {},
@@ -451,7 +454,7 @@ fn resolve_variant_singletons(reg: WasmTypeRegistry, scan: ScanResult, ctx: Back
   for key, req in scan.nullary_variants {
     case ctx.layout_of(req.mono) {
       .Sum(sum) => if variant_singleton_eligible(sum) {
-        reg = register_variant_singleton(reg, mono_to_key(req.mono), sum, req.vid)
+        reg = register_variant_singleton(reg, sum, req.vid)
       } else {},
       _ => {},
     }
@@ -460,7 +463,7 @@ fn resolve_variant_singletons(reg: WasmTypeRegistry, scan: ScanResult, ctx: Back
   for key, layout in reg.layout_cache {
     case layout {
       .Sum(sum) => if key.starts_with("opt_") {
-        reg = register_variant_singleton(reg, key, sum, 0)
+        reg = register_variant_singleton(reg, sum, 0)
       },
       _ => {},
     }
@@ -469,9 +472,9 @@ fn resolve_variant_singletons(reg: WasmTypeRegistry, scan: ScanResult, ctx: Back
   reg
 }
 
-fn register_variant_singleton(reg: WasmTypeRegistry, type_key: String, sum: WasmSumLayout, vid: Int) WasmTypeRegistry {
+fn register_variant_singleton(reg: WasmTypeRegistry, sum: WasmSumLayout, vid: Int) WasmTypeRegistry {
   reg.variant_singletons["${sum.sym}#${vid}"] = .{
-    global_sym: "variant_singleton_${type_key}_v${vid}",
+    global_sym: "${sum.sym}#${sum.variants[vid].name}",
     sum,
     vid,
   }
@@ -637,18 +640,15 @@ fn register_string(reg: WasmTypeRegistry, s: String) WasmTypeRegistry {
   case reg.string_pool[s] {
     .Some(_) => reg,
     .None => {
-      idx := reg.string_pool_order.len()
-      byte_len := s.len()
+      name := constant("$str", s)
       entry := StringPoolEntry.{
-        global_sym: "$str_${idx}",
-        getter_sym: "$str_${idx}_get",
-        data_segment_name: "$data_strings",
-        byte_offset: reg.string_pool_next_offset,
-        byte_len,
+        global_sym: name,
+        getter_sym: name,
+        data_segment_name: name,
+        byte_len: s.len(),
       }
       reg.string_pool[s] = entry
       reg.string_pool_order = .append(s)
-      reg.string_pool_next_offset = reg.string_pool_next_offset + byte_len
       reg
     },
   }
@@ -659,12 +659,8 @@ fn register_dense_table(reg: WasmTypeRegistry, key: String, values: Vector<Int>)
   case reg.dense_tables[key] {
     .Some(_) => reg,
     .None => {
-      idx := reg.dense_tables_order.len()
-      reg.dense_tables[key] = DenseTableEntry.{
-        global_sym: "$dense_tbl_${idx}",
-        getter_sym: "$dense_tbl_${idx}_get",
-        values,
-      }
+      name := constant("$table", values.map(Int.to_string).join(" "))
+      reg.dense_tables[key] = DenseTableEntry.{ global_sym: name, getter_sym: name, values }
       reg.dense_tables_order = .append(key)
       reg
     },

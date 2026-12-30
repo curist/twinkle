@@ -74,6 +74,25 @@ def copy_of_runtime(folder, file=None, pattern='', replacement=''):
     return None
 
 
+def read_c(folder):
+    """The text of each file that belongs to a program in C, by its name. `twk build --c-files` wrote them."""
+    with open(f'{folder}/files.txt') as f:
+        names = f.read().split()
+    texts = {}
+    for name in names:
+        with open(f'{folder}/{name}') as f:
+            texts[name] = f.read()
+    return texts
+
+
+def write_c(folder, texts):
+    """Writes them as the compiler does."""
+    os.makedirs(folder)
+    for name, text in {**texts, 'files.txt': ''.join(f'{name}\n' for name in texts)}.items():
+        with open(f'{folder}/{name}', 'w') as f:
+            f.write(text)
+
+
 def often(every):
     """The environment for a program that has to find mistakes with the collector."""
     return {'TW_GC_EVERY': str(every), 'TW_GC_FILL': '1', 'TW_GC_CHECK': '1', 'TW_GC_WORK_MB': '500'}
@@ -132,7 +151,7 @@ def every(path):
 def judge(path, args, folder):
     """The reason why the program cannot run natively, or the differences."""
     base = os.path.join(folder, re.sub(r'\W', '_', os.path.relpath(path, ROOT)))
-    p = subprocess.run([args.twk, 'build', path, '-o', f'{base}.c'], capture_output=True, text=True,
+    p = subprocess.run([args.twk, 'build', path, '--c-files', f'{base}_c'], capture_output=True, text=True,
                        env={**os.environ, 'NO_COLOR': '1'})
     if p.returncode:
         missing = re.findall(r'^error: the C backend has (.*)$', p.stderr, re.M)
@@ -141,7 +160,7 @@ def judge(path, args, folder):
     problems = []
     for build in args.builds:
         exe = f'{base}_{build}'
-        p = subprocess.run([f'{HERE}/build.sh', f'{base}.c', '-o', exe, *BUILDS[build]], capture_output=True, text=True)
+        p = subprocess.run([f'{HERE}/build.sh', f'{base}_c', '-o', exe, *BUILDS[build]], capture_output=True, text=True)
         if p.returncode:
             problems.append(f'{build}: clang fails\n{p.stderr[:3000]}')
             continue

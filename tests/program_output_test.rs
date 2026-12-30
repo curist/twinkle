@@ -1058,6 +1058,18 @@ pub fn shown(s: Second) String { "second ${s.n}" }
     );
 }
 
+/// The generic function is compiled for a closure with its own types, since one is passed to it.
+#[test]
+fn a_builtin_as_a_value_beside_a_closure() {
+    let source = r#"
+fn show_all(xs: Vector<Int>) Vector<String> { xs.map(Int.to_string) }
+fn mark_all(xs: Vector<Int>, s: String) Vector<String> { xs.map(fn(x) { "${s}${x}" }) }
+println(show_all([1, 2]).join(" "))
+println(mark_all([1, 2], "a").join(" "))
+"#;
+    assert_eq!(output_of("builtin-value", source), "1 2\na1 a2");
+}
+
 /// The boot compiler runs the same program in its own tests.
 #[test]
 fn a_void_payload_can_be_left_out() {
@@ -1079,4 +1091,12 @@ fn a_payload_starts_on_the_line_of_its_variant() {
 fn values_are_dropped_after_they_are_computed() {
     let source = include_str!("run/value_discarding.tw");
     assert_eq!(output_of("value-discarding", source), "ok");
+}
+
+/// The boot compiler runs the same program in its own tests.
+#[test]
+fn statements_end_where_they_cannot_go_on() {
+    let source = include_str!("run/lines_and_statements.tw");
+    let expected = include_str!("run/lines_and_statements.expected");
+    assert_eq!(output_of("lines-and-statements", source), expected.trim_end());
 }

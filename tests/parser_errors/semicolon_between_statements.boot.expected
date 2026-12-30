@@ -1,0 +1,12 @@
+3:7: error: `;` is not used in Twinkle
+hint: leave it out, or start a new line
+4:11: error: `;` is not used in Twinkle
+hint: leave it out, or start a new line
+7:9: error: `;` is not used in Twinkle
+hint: leave it out, or start a new line
+7:10: error: `;` is not used in Twinkle
+hint: leave it out, or start a new line
+8:9: error: `;` is not used in Twinkle
+hint: leave it out, or start a new line
+9:15: error: `;` is not used in Twinkle
+hint: leave it out, or start a new line

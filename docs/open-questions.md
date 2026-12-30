@@ -21,7 +21,8 @@ mutation to programmers coming from OO/imperative languages.
 updates rebuild and rebind the local root, and aliases keep seeing the old value.
 `twk lint` now backs this with the `direct-rebinding` and `record-copy-helper`
 rules (rebind the field/index path directly instead of writing `with_*` copy
-helpers), plus `unused-must-use` for ignored `Result`/`Option` values.
+helpers), plus `unused-must-use` for ignored `Result`/`Option` values and `unused-value`
+for values that are computed without any effect and dropped.
 
 **Remaining tooling question:** whether to add value-flow lints that go beyond the
 current syntactic rules. Candidates that are *not* implemented yet:

@@ -1,33 +1,17 @@
 //! Names of the module as C identifiers.
 
-type Names = .{ of: Dict<String, String>, taken: Dict<String, Bool> }
+use lib.query.keys.{hash_text}
 
-/// A C identifier for each of `syms`, all different, that looks as much like it as possible.
-pub fn c_names(syms: Vector<String>) Dict<String, String> {
-  names := Names.{ of: Dict.new(), taken: Dict.new() }
-
-  // A name that is an identifier already is never given to another one.
-  for sym in syms {
-    if identifier(sym) == sym {
-      names.taken[sym] = true
-      names.of[sym] = sym
-    }
+/// The C identifier for `sym`. Others never matter, so a new function cannot change it. If C does not
+/// allow `sym` itself, the identifier ends with a hash, because `a.b` and `a_b` must not become the
+/// same. If two did all the same, clang would refuse the second one.
+pub fn c_name(sym: String) String {
+  name := identifier(sym)
+  if name == sym {
+    sym
+  } else {
+    "${name}_${(hash_text(sym) & 0xFFFFFFFF).to_hex()}"
   }
-
-  for sym in syms {
-    if !names.of.has(sym) {
-      base := identifier(sym)
-      name := base
-      n := 2
-      for names.taken.has(name) {
-        name = "${base}_${n}"
-        n = .inc()
-      }
-      names.taken[name] = true
-      names.of[sym] = name
-    }
-  }
-  names.of
 }
 
 /// `sym` with everything that C does not allow in a name made into `_`.
