@@ -1,0 +1,317 @@
+# Serving the Web
+
+**Status:** design, not implemented.
+
+How a Twinkle program serves HTTP, and how a web app is put together on top of that.
+There are two parts:
+
+1. **`@std.http`**, a small server API that ships with `twk`.
+2. **A proof app** in `examples/web/`, with a router and an HTML library in ordinary
+   Twinkle. If it needs a private hook into the server, the core is wrong.
+
+## Why
+
+A language is expected to have an answer to "how do you serve the web?". The answer should
+feel as light as `fennel-webapp`, an earlier Fennel and redbean starter, with a firmer
+contract underneath. That contract comes from Clojure's Ring: an app is a function from a
+request to a response.
+
+`fennel-webapp` has Ring's middleware shape but not its contract: what a handler returns
+means different things on different routes, middleware writes to the socket directly, and
+all requests share one mutable context. As a result an API handler cannot return a 404 in
+the normal way, CORS preflight gets a 405, and a page title can leak into the next request
+on a connection. The rules below exclude all three.
+
+## Principles
+
+**What a function uses is in its arguments. What it produces, it returns.**
+
+* There is no current request, shared context, container, or implicit scope.
+* Handlers return a `Response`. Only the server touches the socket.
+* The core is plain data and plain functions.
+
+## Goals and non-goals
+
+Goals:
+
+* Hello world in a few lines.
+* A handler can be tested by calling it, without a server or mocks.
+* A forgotten dependency is a compile error.
+* Streaming, including server-sent events (SSE), works from the first version.
+
+Not in the first version: WebSockets, HTTP/2, TLS (a proxy can do it), handler timeouts
+(tasks cannot be cancelled yet, see
+[task-channel-api-maturation.md](../plans/task-channel-api-maturation.md)), streaming
+request bodies, multipart uploads, live reload, routing by file, bundling an app into one
+executable, and running on several cores.
+
+Not wanted at all: a dependency-injection container, middleware registration, HTML builder
+blocks with an implicit receiver, and new syntax for HTML.
+
+## The core: `@std.http`
+
+```tw fragment
+pub type Method = { Get, Head, Post, Put, Patch, Delete, Options, Other(String) }
+pub type Header = .{ name: String, value: String }
+
+pub type Request = .{
+  method: Method,
+  path: String,              // as sent, without the query
+  query: String,             // as sent, without the "?"
+  headers: Vector<Header>,
+  body: Vector<Byte>,
+}
+
+pub type Body = {
+  Empty,
+  Bytes(Vector<Byte>),
+  Stream(fn(Channel<Vector<Byte>>) Void),
+}
+
+pub type Response = .{ status: Int, headers: Vector<Header>, body: Body }
+
+pub type Handler = fn(Request) Response
+```
+
+* **Headers are a list**, because `Set-Cookie` may occur several times. Names are compared
+  without regard to case. `String` has no function for that yet.
+* **Request bodies are read in full** before the handler runs, up to a limit. A larger body
+  gets a 413 and the handler does not run. A body is therefore a value: reading it twice is
+  fine.
+* The types are transparent, so that tests can write requests and inspect responses.
+
+### Helpers
+
+Constructors return an ordinary `Response`, which methods then refine:
+
+```tw fragment
+http.text("not found").with_status(404)
+http.html(page.render())
+http.json(value)
+http.redirect("/users/7")        // 303
+http.stream("text/event-stream", fn(out) { ... })
+```
+
+| On `Response` | |
+|---|---|
+| `.with_status(code)` | Replace the status |
+| `.with_header(name, value)` | Replace every header of that name |
+| `.add_header(name, value)` | Add one, keeping others of that name |
+
+| On `Request` | |
+|---|---|
+| `.header(name) String?` | First value of a header |
+| `.segments() Vector<String>?` | Path split at `/`, then percent-decoded; `.None` if malformed |
+| `.param(name) String?` | First value of a decoded query parameter |
+| `.body_text() String?` | Body as UTF-8 |
+| `.form() Dict<String, String>?` | URL-encoded form; the last value of a name wins |
+| `.body_json() Result<Json, String>` | Body as JSON |
+
+A method may not share the name of a field, hence `with_status` rather than `status`.
+
+`Json` is the type in `boot/lib/json.tw`, which is internal to the compiler today. It has
+to become `@std.json` first.
+
+### Serving
+
+```tw fragment
+pub type Options = .{ host: String, port: Int, max_body: Int }
+pub type ServeError = { AddressInUse, PermissionDenied, Other(String) }
+
+pub fn to_string(e: ServeError) String  // for messages
+pub fn on_port(port: Int) Options       // 127.0.0.1, 1 MiB
+pub fn serve(app: Handler, options: Options) Result<Void, ServeError>
+```
+
+```tw fragment
+use @std.http
+
+case http.serve(fn(req) { http.text("hello ${req.path}") }, http.on_port(8080)) {
+  .Ok(_) => {},
+  .Err(e) => error("cannot serve: ${e}"),
+}
+```
+
+`serve` returns `.Err` if it cannot listen. On SIGINT or SIGTERM it stops accepting, closes
+the channels of open streams, and gives running handlers and producers 10 seconds to finish:
+
+* If all finish, `serve` returns `.Ok`, and the program can close its dependencies.
+* If not, the server says so on stderr and ends the process with exit code 1. Tasks cannot be
+  cancelled, so returning would leave handlers running on closed dependencies.
+
+A second signal ends the process at once.
+
+## How the server works
+
+**Requests are pulled.** Extern functions cannot take callbacks, so the host queues incoming
+requests and the server asks for the next one. The host function returns a Promise, and only
+the asking task waits:
+
+```tw fragment
+for true {
+  case host.accept() {
+    .Some(exchange) => { Task.spawn(fn() { handle(app, exchange) }) },
+    .None => break,           // shut down
+  }
+}
+```
+
+Host functions work with an opaque `Exchange` handle and with strings, numbers and byte
+vectors only. They are internal to `@std.http`. A write must wait while the client reads
+slowly, and must report when the client has gone.
+
+**Each handler runs in a task of its own**, awaited with `try_await`. That is the only
+boundary that catches a trap. A trap becomes a plain 500, and the message goes to stderr,
+never to the client.
+
+The scheduler keeps the result of a task for the life of the program. A handler's task must
+therefore return `Void` and hand its `Response` over in a `Cell`, or every body stays in
+memory. Failed tasks leave a small record too, which the scheduler should drop once awaited.
+
+**The server produces streams.** `Stream` holds a function, not a channel. The server makes
+the channel, runs the function in a task, awaits it with `try_await`, and closes the channel
+afterwards:
+
+* If the producer ends or traps, the channel is closed and the response ends. After a trap
+  the server cuts the connection, so that the client can tell the body is incomplete.
+* If the client leaves, the server closes the channel, and the next `send` returns
+  `.Err(.Closed)`. The producer should then return.
+* A producer that waits for something else notices only when it next sends. An SSE producer
+  should therefore send a comment line regularly.
+
+A `Stream(Channel<...>)` body was tried and rejected: when its producer trapped, nobody
+closed the channel, and the reader waited forever.
+
+**`HEAD`** runs the handler as usual, and the server leaves out the body without starting a
+stream. The server sets `Content-Length` for `Bytes` and `Empty`.
+
+### Limits to know about
+
+* All requests share one thread. A handler that computes for a long time holds up all others.
+* `defer` does not run on a trap, so a handler that traps may leave a resource open.
+* The server needs WebAssembly JSPI. Without it, and in browsers, `serve` fails with a clear
+  message. It must work in the standalone `twk` (Deno) and in the npm package, there with
+  Node.js 26.
+* The standalone `twk` is built without network access. It needs Deno's `--allow-net`, which
+  lets every program that `twk` runs use the network through host functions.
+* `proc.exit` in a handler does not end the server: it is a trap to `try_await`, and so a 500.
+
+## Middleware and dependencies
+
+Middleware is an ordinary function. There are two kinds, and their types tell them apart.
+
+**It changes a request or a response** (logging, CORS): `Handler` to `Handler`.
+
+```tw fragment
+fn with_cors(next: Handler, origin: String) Handler {
+  fn(req) {
+    res := if req.method == .Options { http.empty(204) } else { next(req) }
+    res.with_header("Access-Control-Allow-Origin", origin)
+  }
+}
+```
+
+**It provides something** (a user, a session, a transaction): it takes a handler that wants
+one more argument, and gives back a `Handler`.
+
+```tw fragment
+pub opaque type Admin = .{ who: String }
+pub fn with_admin(next: fn(Admin, Request) Response) Handler { ... }
+```
+
+Things that live as long as the program are passed once, when the app is built:
+
+```tw fragment
+fn dashboard(users: Users) fn(Admin, Request) Response {
+  fn(admin, _req) { http.text("${admin.name()} sees ${users.count()} users") }
+}
+
+app := auth.with_admin(dashboard(users))
+```
+
+`Users` is a capability record (see [traits.md](traits.md)), so a test passes a fake one.
+The compiler checks all of it:
+
+| Mistake | Result |
+|---|---|
+| `with_admin` left out | `expected fn(Request) Response, found fn(Admin, Request) Response` |
+| `users` left out | wrong number of arguments |
+| An `Admin` made outside `auth` | `Admin` is opaque |
+
+Since only `auth` can make an `Admin`, a handler that takes one cannot run unless the check
+ran. This shows that the check ran, not that it is correct.
+
+If several such wrappers nest too deeply, write one for the app that provides a small record
+of what those routes share. Do not pass one record with everything to every handler: its
+signature would no longer say what it uses. The file that starts the server builds
+dependencies, passes them on, and closes them.
+
+## The proof app: `examples/web/`
+
+Five things, each with a test that calls the handler directly:
+
+1. an HTML page that lists users;
+2. a JSON endpoint with an ID in the path, with a 404 for an unknown one;
+3. a form that adds a user and redirects, and shows an error for an empty name;
+4. an SSE stream that sends the seconds since the start, every second (Twinkle has no
+   wall clock);
+5. deleting a user by the ID in the path, for an admin with a bearer token only. This one
+   uses path parameters and a provided `Admin` together.
+
+Users live in a `Cell` behind a capability record. A few tests go through a real socket:
+simultaneous slow and fast requests, a trap that becomes a 500, a body that is too large, a
+client that leaves a stream, and shutdown.
+
+### Router
+
+A list of routes that becomes a `Handler`:
+
+```tw fragment
+app := router.new([
+  router.get("/", fn(_) { home(users) }),
+  router.get("/api/users/:id", fn(params) { show_user(users, params) }),
+  router.delete("/api/users/:id", fn(params) { auth.with_admin(delete_user(users, params)) }),
+])
+```
+
+A route takes a `fn(Params) Handler`, not a `fn(Params, Request) Response`. The parameters
+are then an ordinary value by the time the handler is built, and every middleware fits
+around it. With the other shape, `with_admin(...)` would not fit into a route at all.
+
+`params.get("id")` gives a `String?`, so a misspelled parameter name is not a compile error.
+The first matching route wins. No matching path is a 404. A path that matches with other
+methods is a 405 with an `Allow` header. `HEAD` falls back to `GET`. CORS wraps the router
+from outside, so preflight never reaches the 405.
+
+Matching on path segments with `case`, as Gleam does, would be nicer, but `case` has no
+vector patterns. That is a separate language question.
+
+### HTML
+
+One `Html` type, functions for elements, and methods for attributes:
+
+```tw fragment
+fn user_row(u: User) Html {
+  li([a([text(u.name)]).href("/users/${u.id}")])
+}
+
+fn page(users: Vector<User>) Html {
+  div([
+    h1([text("Users")]),
+    ul(users.map(user_row)).class("list"),
+  ]).class("page")
+}
+```
+
+* `Html` is a value. A component is a function that returns one, and so is a layout.
+* Text and attribute values are escaped. `raw(s)` is the only way around that.
+* `text(...)` is required, since Twinkle has no implicit conversions.
+* `.attr(name, value)` covers attributes without a method of their own, and `.flag(name)`
+  those without a value. On anything but an element they trap, as that is a bug.
+* Void elements such as `br` and `input` take no children.
+* Nesting is not checked, and there is no CSS DSL.
+
+## Left to the builder
+
+Names and signatures of the host functions, the size of queues, the default headers, the
+log format, the order of the work, and which attributes get a method of their own.
