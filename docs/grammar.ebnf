@@ -26,6 +26,7 @@ TopLevel =
     | ExternDecl
     | ExternTypeDecl
     | ExternBlock
+    | ExternCBlock
     | TopLevelStmt ;
 
 (* Implementation note:
@@ -161,6 +162,32 @@ ExternTypeSig =
    - `extern <mod> type <Name>` declares an opaque nominal type backed by
      `externref`. The type lives in the declaring Twinkle module's type namespace,
      not in the host-module namespace. See docs/plans/extern-types.md. *)
+
+(* Functions of C, only for native programs. *)
+ExternCBlock =
+    [ "pub" ] "extern" "\"c\"" Identifier "from" StringLiteral "{"
+    { ExternCFnSig | ExternCTypeSig }
+    "}" ;
+
+ExternCFnSig =
+    "fn" Identifier "(" [ ExternCParam { "," ExternCParam } [ "," ] ] ")" [ Type ] [ CName ] ;
+
+ExternCParam =
+    [ "out" ] Param ;
+
+ExternCTypeSig =
+    "type" UpperIdent [ CName ] ;
+
+CName =
+    "from" StringLiteral ;
+(* Implementation note:
+   - The string after "extern" is always "c". The one after the name of the block is a header, and
+     the others are names in C. None of them can have an interpolation.
+   - "from" and "out" are ordinary identifiers everywhere else, and "out" is one here too if a ":"
+     follows, as in `fn f(out: Int)`.
+   - There is no form without the block, and "pub" can only be in front of the block.
+   - A CName may be on the line after its declaration.
+   - Which types can be in a declaration is in docs/spec.md, "Functions of C". *)
 
 (* ===== Function Expressions (values) ===== *)
 
