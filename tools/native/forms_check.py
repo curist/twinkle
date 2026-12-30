@@ -91,7 +91,7 @@ def main():
             built = subprocess.run(
                 [clang, '-std=gnu23', '-O1', '-g', '-w', '-fsanitize=thread', '-ffp-contract=off', '-fno-strict-aliasing',
                  '-fsigned-char', '-DTW_ALLOC_MALLOC', *names, *options, f'-I{here}',
-                 f'{here}/system/second_forms.c', *(f'{here}/{PROGRAM}/{f}' for f in files if f != 'program.c'), *(f'{here}/{f}.c' for f in ('twinkle', 'twinkle_heap', 'twinkle_tasks')),
+                 f'{here}/system/second_forms.c', *(f'{here}/{PROGRAM}/{f}' for f in files if f != 'program.c'), *(f'{here}/{f}.c' for f in ('twinkle', 'twinkle_heap', 'twinkle_tasks', 'twinkle_process')),
                  '-lm', '-o', f'{here}/forms'], capture_output=True, text=True)
             if built.returncode:
                 return built.stderr
