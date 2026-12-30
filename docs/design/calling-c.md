@@ -57,6 +57,7 @@ It also does not know the types that a function like `printf` wants behind its n
 - **A pointer** of C is in a small object of its own, because the collector could take a bare address for one of its objects.
 - **Errors of clang** come out at the right line because of `#line` in the generated C. The sizes of numbers are compared by passing variables of the declared
   type, where clang refuses each implicit conversion that could lose something.
+- **The trace of an error** starts at the call in the Twinkle file. The generated function has no place in the program, so it is left out like every function of a library.
 - **Text** can be `const char *` or `const unsigned char *`, which libraries use without a difference in meaning. A function that writes to its parameter takes no `String`.
 
 ## Calls that take long
