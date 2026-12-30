@@ -288,14 +288,15 @@ try expr
 ### Traps (unrecoverable)
 
 Unrecoverable errors trap and cannot be caught: out-of-bounds access, `Int` division
-by zero (`/` and `%`), the smallest `Int` divided by `-1` with `/`, and explicit
-`error("msg")`.
+by zero (`/` and `%`), the smallest `Int` divided by `-1` with `/`, a recursion that
+uses up the stack (`stack overflow`), and explicit `error("msg")`.
 
-On `twk run`, an unrecoverable trap prints a source-mapped trace: a severity
+On `twk run`, and in a native program, an unrecoverable trap prints a source-mapped trace: a severity
 headline with the trap message, the `file:line:col` of the failing expression,
 a source snippet with a caret, and a backtrace of readable frame names — colored
 like compile diagnostics (and honoring `NO_COLOR`). Out-of-bounds reports
-`index N out of bounds for length L`. `twk build --strip-debug` omits the debug
+`index N out of bounds for length L`. Of a very deep stack only the innermost calls are
+shown. `twk build --strip-debug` omits the debug
 sections, so a stripped artifact reports only the trap message with no
 source-mapped trace.
 

@@ -604,6 +604,38 @@ test("twk run resolves a project-relative snippet path when launched from the pr
   }
 });
 
+test("a stack that runs out has a message of ours, and a trace that ends somewhere", () => {
+  const dir = mkdtempSync(join(tmpdir(), "twk-overflow-"));
+  const rendererDir = mkdtempSync(join(tmpdir(), "twk-renderer-"));
+  try {
+    const rendererPath = buildRenderer(rendererDir);
+    const file = join(dir, "down.tw");
+    writeFileSync(file, `fn down(n: Int) Int {
+  1 + down(n + 1)
+}
+
+case Task.spawn(fn() { down(0) }).try_await() {
+  .Ok(n) => println(n),
+  .Err(e) => println("task: \${e}"),
+}
+println(down(0))
+`);
+    const run = spawnSync("node", [entry, "run", file], {
+      encoding: "utf8",
+      env: { ...process.env, RENDERER_WASM: rendererPath, NO_COLOR: "1" },
+    });
+    assert.equal(run.status, 1);
+    assert.equal(run.stdout, "task: stack overflow\n");
+    assert.match(run.stderr, /^error: stack overflow\n --> down\.tw:2:7\n/);
+    // V8 alone would give ten calls.
+    assert.equal(run.stderr.match(/^  at down \(down\.tw:2:7\)$/gm).length, 30);
+    assert.match(run.stderr, /\n  \.\.\. and more calls\n$/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(rendererDir, { recursive: true, force: true });
+  }
+});
+
 test("twk run ./foo.tw with no manifest resolves its snippet via the entry-dir fallback", () => {
   // No `twinkle.toml` anywhere: `find_project_root(".")` returns `"."`, the
   // producer absolutizes it to the CWD (which contains the file), and the
