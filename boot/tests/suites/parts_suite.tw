@@ -151,14 +151,21 @@ fn test_first_fault() Result<Void, String> {
   assert.equal(nothing, .None)
 }
 
+/// Those that also hold if turns come in a random order.
 pub fn suite() runner.Suite {
   runner
     .suite("parts")
     .test("the results are in the order of the things", test_results_in_order)
     .test("the runs together are all things", test_runs_are_the_whole)
     .test("one task makes one run", test_one_task_makes_one_run)
-    .test("several tasks work at the same time", test_several_tasks_work)
-    .test("the runs can finish backwards", test_finishes_backwards)
     .test("what the runs found is put together in order", test_gathers_in_order)
     .test("the first fault is the one that is reported", test_first_fault)
+}
+
+/// What the other tests rely on when turns come one after the other.
+pub fn suite_of_turns() runner.Suite {
+  runner
+    .suite("turns of parts")
+    .test("several tasks work at the same time", test_several_tasks_work)
+    .test("the runs can finish backwards", test_finishes_backwards)
 }

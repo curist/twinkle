@@ -314,6 +314,7 @@ suites := [
   render_suite.suite(),
   parser_suite.suite(),
   parts_suite.suite(),
+  parts_suite.suite_of_turns(),
   parts_output_suite.suite(),
   resolver_passes_suite.suite(),
   repeated_calls_suite.suite(),

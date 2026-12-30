@@ -71,40 +71,42 @@ pub fn first<T, R>(things: Vector<T>, find: fn(T) R?) R? {
 
 /// `f` of each run of `things`, in their order. The runs follow each other, and all together are `things`.
 pub fn runs<T, R>(things: Vector<T>, f: fn(Vector<T>) R) Vector<R> {
+  count := things.len().min((setting.get().tasks - 1) * runs_for_each_other_task + 1)
+  results: Cell<Vector<R?>> = Cell.new(Vector.make(count, .None))
+  do_runs(
+    count,
+    fn(run) {
+      from := run * things.len() / count
+      to := (run + 1) * things.len() / count
+      result := f(things.slice(from, to))
+      results.update(fn(all) { all.set(run, .Some(result)).unwrap() })
+    },
+  )
+  collect result in results.get() {
+    result.unwrap()
+  }
+}
+
+// Calls `work` with each number below `count`. This does not depend on types, so a program has it only once.
+fn do_runs(count: Int, work: fn(Int) Void) {
   s := setting.get()
-  count := things.len().min((s.tasks - 1) * runs_for_each_other_task + 1)
   next := Cell.new(0)
-  work := fn() {
-    done: Vector<(Int, R)> = []
+  take_runs := fn() {
     for true {
       run := next.update(fn(n) { n + 1 }) - 1
       if run >= count {
         break
       }
       s.before_run(run)
-      from := run * things.len() / count
-      to := (run + 1) * things.len() / count
-      done = .append((run, f(things.slice(from, to))))
+      work(run)
     }
-    done
   }
-  others := collect _ in 1..s.tasks.min(count) {
-    Task.spawn(work)
+  others: Vector<Task<Void>> = collect _ in 1..s.tasks.min(count) {
+    Task.spawn(take_runs)
   }
-
-  results: Vector<R?> = Vector.make(count, .None)
-  place := fn(results: Vector<R?>, done: Vector<(Int, R)>) {
-    for (run, result) in done {
-      results[run] = .Some(result)
-    }
-    results
-  }
-  results = place(results, work())
+  take_runs()
   for other in others {
-    results = place(results, other.await())
-  }
-  collect result in results {
-    result.unwrap()
+    other.await()
   }
 }
 
