@@ -78,7 +78,33 @@ fn everything() Result<Void, String> {
 
   raw.copy(at, other, 0)
   raw.clear(at, 0)
-  assert.equal(raw.load8(at), 0xFE)
+  try assert.equal(raw.load8(at), 0xFE)
+  give_back()
+}
+
+// Whole pages and parts of them, whatever size they have.
+fn give_back() Result<Void, String> {
+  size := 1 << 18
+  at := raw.reserve(size)
+  for (first, end) in [(0, size), (1 << 16, 3 << 16), (1000, 200000), (65536, 65544), (8, 40000)] {
+    word := 0
+    for word < size {
+      raw.store64(at + word, word + 1)
+      word = word + 8
+    }
+    raw.give_back(at + first, end - first)
+    word = 0
+    for word < size {
+      expected := if word >= first and word < end {
+        0
+      } else {
+        word + 1
+      }
+      try assert.equal(raw.load64(at + word), expected)
+      word = word + 8
+    }
+  }
+  .Ok({})
 }
 
 /// All but `everything` have to end the program.

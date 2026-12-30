@@ -96,8 +96,17 @@ fn test_room() Result<Void, String> {
   passes(["room", "1"])
 }
 
+fn test_little_memory() Result<Void, String> {
+  passes(["little_memory", "1", "3", "300"])
+}
+
 fn test_limit() Result<Void, String> {
-  assert.is_true(try run([], ["limit"]) != 0)
+  for name in ["memory", "large", "addresses"] {
+    if try run([], ["limit", name]) == 0 {
+      return .Err("no error: ${name}")
+    }
+  }
+  .Ok({})
 }
 
 fn test_wrong_results() Result<Void, String> {
@@ -229,6 +238,7 @@ pub fn suite() runner.Suite {
     .test("heaps of special shapes agree with the model", test_shapes)
     .test("random programs agree with the model", test_sequences)
     .test("the memory that a program needs has a limit", test_room)
+    .test("empty blocks give their memory to others", test_little_memory)
     .test("a program that holds too much ends", test_limit)
     .test("mistakes in the collector are noticed", test_wrong_results)
     .test("a change that does not fit is an error", test_edits_that_do_not_fit)

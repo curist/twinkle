@@ -131,12 +131,12 @@ fn dead_word() Int {
   0x5A5A5A5A5A5A5A58
 }
 
-/// Writes over everything that is not alive, so that nobody can go on with a dead object unnoticed.
+/// Writes over all memory that is not alive, so that nobody can go on with a dead object unnoticed.
 pub fn fill_dead(h: Heap) {
   starts := bits.origin(h, heap.starts(h))
   at := heap.start(h)
   for at < heap.end(h) {
-    if blocks.is_large(h, heap.block_of(at)) {
+    if blocks.is_large(h, heap.block_of(at)) or !blocks.has_memory(h, heap.block_of(at)) {
       at = heap.end_of_block(at)
       continue
     }

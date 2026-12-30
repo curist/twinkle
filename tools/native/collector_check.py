@@ -28,7 +28,9 @@ ERRORS = [
     ('raw_memory', 'load an address of 32 bits', FAULT),
     ('raw_memory', 'store at an address of 32 bits', FAULT),
     ('raw_memory', 'stop', 'the collector stopped, reason 7'),
-    ('limit', 'out of memory'),
+    ('limit', 'memory', 'out of memory'),
+    ('limit', 'large', 'out of memory'),
+    ('limit', 'addresses', 'no place for a large object'),
 ]
 SEEDS_IN_ONE_RUN = 10
 
@@ -91,7 +93,8 @@ def main():
 
         end = args.first + args.seeds
         # The longest first.
-        passing = [('high_memory', '1'), *(('room', str(seed)) for seed in range(1, 6)), ('raw_memory', 'everything'), ('shapes',)]
+        passing = [('high_memory', '1'), *(('room', str(seed)) for seed in range(1, 6)), ('raw_memory', 'everything'), ('shapes',),
+                   *(('little_memory', str(first), '10', '2000') for first in range(1, 41, 10))]
         tests = [pool.submit(fixed, name, exe, test) for test in passing for name, exe in zip(builds, exes)]
         tests += [pool.submit(fixed, name, exe, test, message) for name, exe in zip(builds, exes)
                   for *test, message in ERRORS if not (name == 'check' and message == FAULT)]

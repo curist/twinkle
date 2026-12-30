@@ -35,6 +35,7 @@ pub fn versions_in_c() Vector<InC> {
         "zeros_below",
         "fetch",
         "reserve",
+        "give_back",
         "stop",
       ],
       helpers: ["offset"],

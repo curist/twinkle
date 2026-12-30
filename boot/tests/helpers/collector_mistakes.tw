@@ -24,6 +24,11 @@ fn in_sequences(name: String, file: String, from: String, to: String) Mistake {
   .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["sequences", "1", "2", "2500"]) }
 }
 
+// For those that need a program that nearly uses up its memory. All of these mistakes show with this seed.
+fn with_little_memory(name: String, file: String, from: String, to: String) Mistake {
+  .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["little_memory", "6", "1", "100"]) }
+}
+
 /// Mistakes in what the collector does.
 pub wrong_results: Vector<Mistake> = [
   // Addresses
@@ -197,6 +202,123 @@ pub wrong_results: Vector<Mistake> = [
     "room := object.room(heap.types(h), header)",
     "room := object.size(object.entry_of(heap.types(h), header), header)",
   ),
+  // Memory for blocks, and its limit
+  with_little_memory(
+    "give back a block with an object that is alive",
+    "memory.tw",
+    "if !blocks.is_empty(h, block) {",
+    "if !blocks.is_empty(h, block) and !blocks.has_holes(h, block) {",
+  ),
+  with_little_memory(
+    "give back a row with an object that is alive",
+    "memory.tw",
+    "and blocks.is_empty(h, block - heap.block_size())",
+    "and !blocks.is_large(h, block - heap.block_size())",
+  ),
+  with_little_memory(
+    "give back what the new object gets",
+    "memory.tw",
+    "if block >= start and block < end {",
+    "if false {",
+  ),
+  with_little_memory(
+    "give back a row up to the new object and into it",
+    "memory.tw",
+    "block != end",
+    "true",
+  ),
+  with_little_memory(
+    "keep the memory that should be given back",
+    "memory.tw",
+    "raw.give_back(block, end_of_row - block)",
+    "",
+  ),
+  with_little_memory(
+    "give back only a part of a row",
+    "memory.tw",
+    "raw.give_back(block, end_of_row - block)",
+    "raw.give_back(block, heap.block_size())",
+  ),
+  with_little_memory(
+    "give back more than the limit asks for",
+    "memory.tw",
+    "give_back(h, memory - heap.most_memory(h), at, end)",
+    "give_back(h, memory - heap.most_memory(h) + heap.block_size(), at, end)",
+  ),
+  with_little_memory(
+    "do not count what is given back",
+    "memory.tw",
+    "heap.set_memory(h, heap.memory(h) - (end_of_row - block))",
+    "",
+  ),
+  with_little_memory(
+    "count only a block of what is given back",
+    "memory.tw",
+    "heap.set_memory(h, heap.memory(h) - (end_of_row - block))",
+    "heap.set_memory(h, heap.memory(h) - heap.block_size())",
+  ),
+  in_sequences("do not count new blocks", "memory.tw", "heap.set_memory(h, memory)", ""),
+  with_little_memory(
+    "count blocks again that have memory already",
+    "memory.tw",
+    "size - size_with_memory(h, at, end)",
+    "size",
+  ),
+  with_little_memory(
+    "ignore the limit",
+    "memory.tw",
+    "if memory > heap.most_memory(h) {",
+    "if false {",
+  ),
+  with_little_memory(
+    "do not see that others can give back enough",
+    "memory.tw",
+    "too_much > 0 and too_much > size_of_empty(h)",
+    "too_much > 0",
+  ),
+  with_little_memory(
+    "take back memory in every collection",
+    "sweep.tw",
+    "if !blocks.has_memory(h, block) {",
+    "if false {",
+  ),
+  in_shapes(
+    "never use addresses again",
+    "memory.tw",
+    "heap.set_first_without_memory(h, heap.first_without_memory(h).min(block))",
+    "",
+  ),
+  with_little_memory(
+    "write over memory that was given back",
+    "check.tw",
+    " or !blocks.has_memory(h, heap.block_of(at))",
+    "",
+  ),
+  in_shapes(
+    "end the heap before the last block",
+    "memory.tw",
+    "heap.end(h).max(end)",
+    "heap.end(h).max(end - heap.block_size())",
+  ),
+  in_shapes("do not look for long holes", "allocate.tw", "at = next_long_hole(h, size)", "at = 0"),
+  in_shapes(
+    "take a hole that is too short for a medium object",
+    "allocate.tw",
+    "if size <= end_of_hole - at {",
+    "if true {",
+  ),
+  in_shapes(
+    "take the holes of small objects",
+    "allocate.tw",
+    "at := heap.medium_cursor(h)",
+    "at := heap.cursor(h)",
+  ),
+  in_shapes(
+    "never go back to the first long hole",
+    "allocate.tw",
+    "heap.set_medium_cursor(h, heap.start(h))",
+    "",
+  ),
   // When to collect, and what is used again
   in_sequences(
     "collect only without memory",
@@ -359,6 +481,9 @@ pub forbidden: Vector<Mistake> = [
   vector_in("allocate.tw", "small", "at := next_hole(h)"),
   vector_in("allocate.tw", "medium", "take_range(h, at, end)\n  heap.set_medium_range"),
   vector_in("allocate.tw", "large", "blocks.set_large(h, at, count)"),
+  vector_in("allocate.tw", "next_long_hole", "heap.set_medium_cursor(h, end_of_hole)"),
+  vector_in("memory.tw", "new_blocks", "end := at + size"),
+  vector_in("memory.tw", "give_back", "raw.give_back(block"),
   vector_in("find.tw", "note_starts", "lines.forget_range(h, range)"),
   vector_in("sweep.tw", "sweep", "blocks.set_empty(h, block, count)"),
 ]

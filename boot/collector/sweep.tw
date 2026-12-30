@@ -16,7 +16,9 @@ pub fn sweep(h: Heap) Int {
   used := 0
   block := heap.start(h)
   for block < heap.end(h) {
-    if blocks.is_large(h, block) {
+    if !blocks.has_memory(h, block) {
+      block = block + heap.block_size()
+    } else if blocks.is_large(h, block) {
       count := blocks.count_of_large(h, block)
       if bits.has(bits.origin(h, heap.starts(h)), block) {
         used = used + count * heap.block_size()

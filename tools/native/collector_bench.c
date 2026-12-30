@@ -12,7 +12,7 @@
 
 // The state, as boot/collector/heap.tw lays it out.
 typedef struct {
-  uint64_t next, limit, medium_next, medium_limit;
+  uint64_t next, medium_next, limit, medium_limit;
   uint64_t start, end, reserved_end;
   char *types;
   uint64_t *lines;
@@ -21,6 +21,7 @@ typedef struct {
   uint64_t **stack, **top;
   uint64_t more[6];
   uint64_t *ranges;
+  uint64_t memory, most_memory, first_without_memory, medium_cursor;
   uint64_t queue[16];
 } Heap;
 
@@ -137,8 +138,9 @@ static uint64_t next_random(void) {
 // A heap that is in use up to its end, as if everything had been allocated.
 static int64_t new_heap(uint64_t size) {
   Heap *heap = (Heap *)twinkle_raw__reserve(sizeof(Heap));
-  CREATE((int64_t)heap, (int64_t)size, types(), 0);
+  CREATE((int64_t)heap, (int64_t)size, (int64_t)size, types(), 0);
   heap->end = heap->reserved_end;
+  heap->memory = heap->most_memory;
   return (int64_t)heap;
 }
 

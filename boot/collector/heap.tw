@@ -1,8 +1,12 @@
 //! A heap and the state of its collector, all of it in raw memory.
 //!
 //! The heap is a range of addresses that is reserved once. It consists of blocks of 32 KB, and
-//! those of lines of 16 bytes. The blocks from `start` to `end` are in use, and `end` grows. An
-//! object of up to 32 KB lies in one block. A larger one has blocks of its own.
+//! those of lines of 16 bytes. The blocks from `start` to `end` were in use at some time, and `end`
+//! grows. An object of up to 32 KB lies in one block. A larger one has blocks of its own.
+//!
+//! There are far more addresses than memory. An address costs nothing as long as nobody writes there,
+//! so a large object always finds enough of them in a row. What has a limit is the memory of the
+//! blocks, see `memory`.
 //!
 //! Beside the heap there are tables:
 //!
@@ -70,7 +74,7 @@ fn word(heap: Heap, n: Int) Address {
 
 /// The size of the state in bytes.
 pub fn state_size() Int {
-  8 * (21 + queue_length())
+  8 * (25 + queue_length())
 }
 
 /// Where the next small object goes. A program has the code for that in line: it adds the size to
@@ -110,7 +114,7 @@ pub fn start(heap: Heap) Address {
   raw.load64(word(heap, 4))
 }
 
-/// Where the last block that is in use ends.
+/// Where the last block ends that was ever in use.
 pub fn end(heap: Heap) Address {
   raw.load64(word(heap, 5))
 }
@@ -223,9 +227,41 @@ pub fn ranges(heap: Heap) Address {
   raw.load64(word(heap, 20))
 }
 
+/// The bytes of all blocks that have memory, also of those that are empty.
+pub fn memory(heap: Heap) Int {
+  raw.load64(word(heap, 21))
+}
+
+pub fn set_memory(heap: Heap, bytes: Int) {
+  raw.store64(word(heap, 21), bytes)
+}
+
+/// `memory` is never more than this.
+pub fn most_memory(heap: Heap) Int {
+  raw.load64(word(heap, 22))
+}
+
+/// All blocks before this one have memory.
+pub fn first_without_memory(heap: Heap) Address {
+  raw.load64(word(heap, 23))
+}
+
+pub fn set_first_without_memory(heap: Heap, block: Address) {
+  raw.store64(word(heap, 23), block)
+}
+
+/// The same as `cursor` for medium objects.
+pub fn medium_cursor(heap: Heap) Address {
+  raw.load64(word(heap, 24))
+}
+
+pub fn set_medium_cursor(heap: Heap, at: Address) {
+  raw.store64(word(heap, 24), at)
+}
+
 /// Where objects wait in marking while they are fetched.
 pub fn queue(heap: Heap) Address {
-  word(heap, 21)
+  word(heap, 25)
 }
 
 /// A power of 2.
@@ -235,12 +271,14 @@ pub fn queue_length() Int {
 
 // ── Making one ─────────────────────────────────────────────────────────
 
-/// Makes a heap for `size` bytes or a little more, without objects. `heap` is a place for the
-/// state, `state_size()` bytes that are 0. The program may take `least_allowance` bytes before a
-/// collection, which has to be more than 0.
-pub fn create(heap: Heap, size: Int, types: Address, least_allowance: Int) {
-  blocks := blocks_for(size)
-  size = blocks * block_size()
+/// Makes a heap without objects. Its blocks have up to `most_memory` bytes of memory or a little
+/// more, somewhere in `addresses` bytes. `heap` is a place for the state, `state_size()` bytes that
+/// are 0. The program may take `least_allowance` bytes before a collection, which has to be more
+/// than 0.
+pub fn create(heap: Heap, addresses: Int, most_memory: Int, types: Address, least_allowance: Int) {
+  blocks := blocks_for(addresses)
+  size := blocks * block_size()
+  most_memory = blocks_for(most_memory) * block_size()
 
   // One block more, so that the first one can start at a multiple of its size.
   start := block_of(raw.reserve(size + block_size()) + block_size() - 1)
@@ -255,9 +293,10 @@ pub fn create(heap: Heap, size: Int, types: Address, least_allowance: Int) {
   raw.store64(word(heap, 10), raw.reserve(size / 64))
   raw.store64(word(heap, 11), raw.reserve(size / 64))
 
-  // Every object is on the stack at most once, and the smallest has 8 bytes, as an entry has. So
-  // there is always room, and nobody has to look. Marking also writes the place above the top.
-  stack := raw.reserve(size + 8)
+  // Every object is on the stack at most once, and the smallest has 8 bytes, as an entry has. All
+  // objects are in blocks with memory. So there is always room, and nobody has to look. Marking also
+  // writes the place above the top.
+  stack := raw.reserve(most_memory + 8)
   raw.store64(word(heap, 12), stack)
   raw.store64(word(heap, 13), stack)
   raw.store64(word(heap, 20), raw.reserve(size / line_size() / 8))
@@ -265,21 +304,20 @@ pub fn create(heap: Heap, size: Int, types: Address, least_allowance: Int) {
   raw.store64(word(heap, 15), start)
   raw.store64(word(heap, 17), least_allowance)
   raw.store64(word(heap, 18), least_allowance)
+  raw.store64(word(heap, 22), most_memory)
+  raw.store64(word(heap, 23), start)
+  raw.store64(word(heap, 24), start)
 }
 
-/// Puts `count` more blocks in use, and returns where they start. 0 if there is no room.
-pub fn grow(heap: Heap, count: Int) Address {
-  at := end(heap)
-  if count * block_size() > reserved_end(heap) - at {
-    return 0
-  }
-  set_end(heap, at + count * block_size())
-  at
-}
-
-/// Ends the program: it needs more memory than was reserved.
+/// Ends the program: it holds so much that there is no memory left.
 pub fn out_of_memory() Never {
   raw.stop(1)
+}
+
+/// Ends the program: there is memory, but the objects lie so far apart that a large one has no room
+/// between them.
+pub fn out_of_addresses() Never {
+  raw.stop(3)
 }
 
 /// Ends the program: what should be a new object is none. The program has not written its header,
