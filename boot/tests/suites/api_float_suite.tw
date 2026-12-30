@@ -130,4 +130,47 @@ pub fn suite() runner.Suite {
         .Ok({})
       },
     )
+    .test(
+      "a calculated NaN has the same bits on every machine",
+      fn() {
+        plain := 0x7FF8000000000000
+        zero := Cell.new(0.0).get()
+        infinity := 1.0 / zero
+        nans := [
+          zero / zero,
+          -(zero / zero),
+          infinity - infinity,
+          infinity * zero,
+          0.0 / 0.0,
+          Float.sqrt(-1.0 - zero),
+          infinity % 2.0,
+          Float.min(zero / zero, 1.0),
+          Float.max(1.0, zero / zero),
+        ]
+        for x in nans {
+          try assert.equal(x.bits(), plain)
+        }
+        try assert.equal(nans.map(Float.bits), nans.map(fn(_) { plain }))
+        .Ok({})
+      },
+    )
+    .test(
+      "bits keeps the sign of all that is not that NaN",
+      fn() {
+        sign := -0x7FFFFFFFFFFFFFFF - 1
+        try assert.equal(Float.from_bits(-0x0008000000000000).bits(), 0x7FF8000000000000)
+
+        // -0.0, the infinity below zero, and NaNs with other bits.
+        for n in [
+          sign,
+          -0x0010000000000000,
+          -0x0008000000000000 + 1,
+          0x7FF8000000000001,
+          -0x0008000000000000 - 1,
+        ] {
+          try assert.equal(Float.from_bits(n).bits(), n)
+        }
+        .Ok({})
+      },
+    )
 }

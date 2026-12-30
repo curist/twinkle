@@ -236,7 +236,7 @@ traps with a source-mapped trace (headline + snippet + backtrace); see spec §6.
 | `Float.from_string` | `fn(s: String) Option<Float>` | Parse a whole string as a decimal number. Spaces around it and `Infinity` are accepted. `.None` if it is empty or not a number, `NaN` included |
 | `Int.to_float` | `fn(n: Int) Float` | Convert `Int` to `Float` |
 | `Float.to_int` | `fn(f: Float) Int` | Convert to `Int`, dropping the fraction (`2.9` gives `2`, `-2.9` gives `-2`). Traps on NaN and on numbers outside the range of `Int` |
-| `Float.bits` | `fn(f: Float) Int` | Return the IEEE 754 bit pattern of the float as an `Int` |
+| `Float.bits` | `fn(f: Float) Int` | Return the IEEE 754 bit pattern of the float as an `Int`. A NaN that a calculation gives always has the bits `0x7FF8000000000000` |
 | `Float.from_bits` | `fn(n: Int) Float` | Reinterpret an IEEE 754 bit pattern as a `Float` |
 | `Float.sqrt` | `fn(f: Float) Float` | Square root, lowered to native `f64.sqrt` |
 | `Float.abs` | `fn(f: Float) Float` | Absolute value, lowered to native `f64.abs` |
@@ -268,6 +268,8 @@ traps with a source-mapped trace (headline + snippet + backtrace); see spec §6.
 Conversion functions can be used as first-class function references (e.g. `nums.map(Int.to_string)`). The dot-call form `.to_string()` also works on values directly.
 
 `Float.bits` and `Float.from_bits` are low-level operations mainly useful for binary encoding, hashing, and other bit-exact work.
+Processors differ in the sign of a NaN that they calculate, so `Float.bits` never shows it: `0xFFF8000000000000` becomes `0x7FF8000000000000`. A
+NaN with other bits, which only `Float.from_bits` can make, keeps them until something is calculated with it.
 
 ## Byte
 
