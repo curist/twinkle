@@ -1,6 +1,6 @@
 # SQLite
 
-**Status: design, not built.** The interface was tried with a stand-in that writes a log instead of calling SQLite: types, errors, and transactions in several tasks. It is the first
+**Status: design, not built. `@std.net` and the HTTP modules of [web.md](web.md) come first.** The interface was tried with a stand-in that writes a log instead of calling SQLite: types, errors, and transactions in several tasks. It is the first
 real use of [calling C](calling-c.md), and follows the style of [web.md](web.md).
 
 It does not belong in `@std`, which has no bindings to one product (see [stdlib.md](stdlib.md)). It starts as `examples/sqlite`, a module that a project can copy. It works in

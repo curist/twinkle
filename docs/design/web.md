@@ -82,17 +82,37 @@ pub type Body = {
   Stream(fn(Channel<Vector<Byte>>) Void),
 }
 
-pub type Response = .{ status: Int, headers: Vector<Header>, body: Body }
+pub type Response = .{ status: Status, headers: Vector<Header>, body: Body }
 
 pub type Handler = fn(Request) Response
 ```
 
+* **A status is an enum** with a number behind it, see below.
 * **Headers are a list**, because `Set-Cookie` may occur several times. Names are compared
   without regard to case. `String` has no function for that yet.
 * **Request bodies are read in full** before the handler runs, up to a limit. A larger body
   gets a 413 and the handler does not run. A body is therefore a value: reading it twice is
   fine.
 * The types are transparent, so that tests can write requests and inspect responses.
+
+### Status codes
+
+```tw fragment
+pub type Status = { Ok, Created, NoContent, SeeOther, BadRequest, NotFound, ..., Other(Int) }
+
+pub fn to_int(s: Status) Int            // .NotFound is 404
+pub fn from_int(n: Int) Status          // 404 is .NotFound, 799 is .Other(799)
+pub fn to_string(s: Status) String      // "404 Not Found"
+pub fn eq(a: Status, b: Status) Bool    // by the number
+```
+
+* **Every registered code has a name**, so nobody has to know which ones we chose. `Other` is for the rest: servers send codes that no list has, and a client must not
+  fail on them. `Method` works the same way.
+* **`eq` compares numbers**, so `Status.Other(404) == .NotFound`. A `case` looks at the variant instead. What comes from the network is therefore always made with `from_int`,
+  and never has a known code in `Other`.
+* `.Ok` does not get mixed up with that of `Result`: the expected type decides.
+* Groups are methods: `is_success`, `is_redirect`, `is_client_error`, `is_server_error`.
+* An enum of Twinkle has no numbers of its own as in C. Two functions with a `case` do the same, and need nothing new in the language.
 
 ### Modules
 
@@ -103,7 +123,7 @@ passes the types on:
 | Module | Holds |
 |---|---|
 | `@std.http` | `Handler`, the constructors, `serve`, and the types under their own names |
-| `@std.http.request`, `@std.http.response` | The two types with their methods |
+| `@std.http.request`, `@std.http.response`, `@std.http.status` | The types with their methods |
 | `@std.http.client` | Calling other servers |
 | `@std.http.router` | Routes |
 
@@ -114,7 +134,7 @@ Methods work wherever a value is, so a small program imports only `@std.http`.
 Constructors return an ordinary `Response`, which methods then refine:
 
 ```tw fragment
-http.text("not found").with_status(404)
+http.text("not found").with_status(.NotFound)
 http.html(page.render())
 http.json(value)
 http.redirect("/users/7")        // 303
@@ -123,7 +143,7 @@ http.stream("text/event-stream", fn(out) { ... })
 
 | On `Response` | |
 |---|---|
-| `.with_status(code)` | Replace the status |
+| `.with_status(status)` | Replace the status |
 | `.with_header(name, value)` | Replace every header of that name |
 | `.add_header(name, value)` | Add one, keeping others of that name |
 | `.header(name) String?` | First value of a header |
@@ -360,7 +380,7 @@ Middleware is an ordinary function. There are two kinds, and their types tell th
 ```tw fragment
 fn with_cors(next: Handler, origin: String) Handler {
   fn(req) {
-    res := if req.method == .Options { http.empty(204) } else { next(req) }
+    res := if req.method == .Options { http.empty(.NoContent) } else { next(req) }
     res.with_header("Access-Control-Allow-Origin", origin)
   }
 }
