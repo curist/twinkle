@@ -275,6 +275,25 @@ pub fn suite() runner.Suite {
       ]),
     )
     .test(
+      "a Void that was left out does not ask to drop a value",
+      fn() {
+        both := "fn both<T>(a: T?, b: fn() T) Void {}\nfn swapped<T>(b: fn() T, a: T?) Void {}\n"
+        try rejected([
+          ("${both}both(.Some, fn() { 5 })", ["type mismatch"]),
+          ("${both}both(Option.Some, fn() { 5 })", ["type mismatch"]),
+          ("${both}x := Option.Some\nboth(x, fn() { 5 })", ["type mismatch"]),
+          ("${both}swapped(fn() { 5 }, .Some)", ["`.Some` needs a value of type `Int`"]),
+          ("x: fn() Void!Int = fn() { .Ok(5) }", ["type mismatch"]),
+        ])()
+        accepted([
+          "${both}both(.Some, fn() {})\nswapped(fn() {}, .Some)",
+          "${both}both(.Some, fn() Void { 5 })",
+          "fn f() Void { Option.Some }",
+          "fn f(r: Void!Int) Void { case r { .Ok => 1, .Err(_) => \"a\" } }",
+        ])()
+      },
+    )
+    .test(
       "a pattern without the payload takes all values of the variant",
       accepted([
         "fn f(x: Void!Int) Int { case x { .Ok => 1, .Err(n) => n } }",

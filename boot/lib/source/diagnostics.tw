@@ -320,6 +320,11 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
       .ParseError(d) => d.help_lines,
       .NotIterable(d) => d.help_lines,
       .NotIndexable(d) => d.help_lines,
+      .TypeMismatch(d) => if d.expected == .Void {
+        ["`Void` has no value to give; to ignore this one, write `_ := ...`"]
+      } else {
+        []
+      },
       .UnsupportedKey(d) => unsupported_key_help(d.ty),
       .OpaqueType(d) => opaque_type_help(d.module_name, d.functions),
       .MissingImport(d) => missing_import_help(d.name, d.reason),

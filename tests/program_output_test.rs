@@ -1065,3 +1065,10 @@ fn a_void_payload_can_be_left_out() {
     let expected = include_str!("run/void_payload.expected");
     assert_eq!(output_of("void-payload", source), expected.trim_end());
 }
+
+/// Values that are dropped where `Void` is declared. The boot compiler's test suite runs it too.
+#[test]
+fn values_are_dropped_after_they_are_computed() {
+    let source = include_str!("run/value_discarding.tw");
+    assert_eq!(output_of("value-discarding", source), "ok");
+}

@@ -100,7 +100,7 @@ fn test_types_told_by_functions() Result<Void, String> {
   for (functions, uses) in [
     (
       [
-        "fn put(n: Int) Void { _ := c.update(fn(xs) { xs.append(n) }) }",
+        "fn put(n: Int) Void { c.update(fn(xs) { xs.append(n) }) }",
         "fn total() Int { s := 0\n for x in c.get() { s = s + x }\n s }",
       ],
       "put(1)\nput(3)\nproc.exit(total())",

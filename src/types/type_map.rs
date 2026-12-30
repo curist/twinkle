@@ -1,7 +1,7 @@
 use super::ty::{MonoType, zonk_ty};
 use crate::ir::FuncId;
 use crate::syntax::ast::ExprId;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Maps expressions to their inferred types and method call resolutions
 ///
@@ -20,6 +20,10 @@ pub struct TypeMap {
     /// concrete type arguments used at that instantiation. Populated during
     /// type checking; consumed by the monomorphization pass (Stage 9.5).
     generic_instantiations: HashMap<ExprId, Vec<MonoType>>,
+
+    /// Expressions that are evaluated for their effects only, although they are at the end of a
+    /// branch, an arm, a block or a body. A statement needs no such note.
+    dropped: HashSet<ExprId>,
 }
 
 impl TypeMap {
@@ -29,6 +33,7 @@ impl TypeMap {
             expr_types: HashMap::new(),
             method_calls: HashMap::new(),
             generic_instantiations: HashMap::new(),
+            dropped: HashSet::new(),
         }
     }
 
@@ -41,6 +46,20 @@ impl TypeMap {
     /// Returns None if the expression has not been type-checked yet
     pub fn get_expr_type(&self, expr_id: ExprId) -> Option<&MonoType> {
         self.expr_types.get(&expr_id)
+    }
+
+    /// Record that the value of an expression is dropped
+    pub fn set_dropped(&mut self, expr_id: ExprId) {
+        self.dropped.insert(expr_id);
+    }
+
+    /// Whether the expression has a value and it is dropped
+    pub fn drops_value(&self, expr_id: ExprId) -> bool {
+        self.dropped.contains(&expr_id)
+            && !matches!(
+                self.expr_types.get(&expr_id),
+                None | Some(MonoType::Void | MonoType::Never)
+            )
     }
 
     /// Record a method call resolution

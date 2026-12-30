@@ -2609,9 +2609,23 @@ impl Lowerer {
             Some(local) => CoreExprKind::Local(*local),
             None => self.lower_expr_kind(&expr.kind, &ty, expr.span)?,
         };
-        Some(CoreExpr {
+        let lowered = CoreExpr {
             kind,
             ty,
+            span: expr.span,
+        };
+        if !self.type_map.drops_value(expr.id) {
+            return Some(lowered);
+        }
+
+        // As if the expression were a statement with nothing after it.
+        Some(CoreExpr {
+            kind: CoreExprKind::Let {
+                local: self.local_allocator.alloc(),
+                value: Box::new(lowered),
+                body: Box::new(self.lower_stmts(&[], expr.span)?),
+            },
+            ty: MonoType::Void,
             span: expr.span,
         })
     }

@@ -37,6 +37,8 @@ pub type LowerCtx = .{
   iterable_lowering: Dict<Int, IterableLoweringInfo>,
   never_returning: Dict<Int, MonoType>,
   unreached_rebinds: Dict<Int, Bool>,
+  // The values, by id, that are evaluated and then dropped.
+  dropped: Dict<Int, Bool>,
   // The functions, by id, that are declared or inferred to return `Never`.
   stopping: Dict<Int, Bool>,
   imported_func_origins: Dict<Int, FunctionOrigin>,
@@ -81,6 +83,7 @@ pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
     iterable_lowering: check_result.iterable_lowering,
     never_returning: check_result.never_returning,
     unreached_rebinds: check_result.unreached_rebinds,
+    dropped: check_result.dropped,
     stopping: Dict.new(),
     imported_func_origins: Dict.new(),
     origin_cache: Dict.new(),

@@ -529,7 +529,7 @@ TopLevelStmt =
       [ "pub" ] LetBinding   (* value binding, optionally exported *)
     | ForStmt
     | DeferStmt
-    | Expr ;                  (* side-effecting expression; type must be Void *)
+    | Expr ;                  (* side-effecting expression of any type; the value is dropped *)
 
 LetBinding =
       Identifier ":=" Expr

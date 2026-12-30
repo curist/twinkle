@@ -418,7 +418,7 @@ class Case:
             t, d = self.dict()
             return f'cell.set({t})', assign('cell', '', d)[1]
         if f == 'update':
-            return (f'_ := cell.update(fn(x) {{ x.set(key({v}), x.len()) }})',
+            return (f'cell.update(fn(x) {{ x.set(key({v}), x.len()) }})',
                     assign('cell', '', lambda s: put(s['cell'], key(v), len(s['cell'])))[1])
         if f in ('vec', 'vecset'):
             i = r.randrange(3)

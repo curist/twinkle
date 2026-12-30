@@ -14,7 +14,7 @@ compiler-recognized contract reference is [contracts.md](contracts.md).
 | `Float` | f64 | 64-bit floating-point |
 | `Bool` | i32 | Boolean (`true` / `false`) |
 | `Byte` | i32 | Single byte (0–255) |
-| `Void` | — | Effect-only result type; no literal, cannot be stored or bound (spec §2) |
+| `Void` | — | Effect-only result type; no literal, cannot be stored or bound (spec §2). A function declared to return it may end in any value, which is dropped (spec §7.10) |
 | `Never` | — | The type of expressions that never return normally (`error(...)`, `proc.exit(...)`). Has no values; used mostly as a return type |
 
 ## Built-in Types

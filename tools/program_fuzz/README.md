@@ -43,6 +43,7 @@ same, and formatting it once more must not change it. `make fuzz` does that for 
 | `patterns` | `case` with nested patterns over enums, generic and recursive ones, options, results, tuples and literals, with `Void` payloads that are left out, and the same with an arm or a payload missing | the patterns in Python; the ones with something missing must be rejected |
 | `records` | small records made in straight code, branches, loops and recursions, read field by field, updated, compared, kept on some paths only; fields made from variables that change later, or that take each other's place; functions that only use the fields of their records and call themselves with new records, with the same ones, or both, and may use them whole where the recursion ends; functions that return a new record on every way, also from each other, and callers that read, keep or ignore it; NaN and types with an own `eq` | the same statements in Python, where a record is one object as long as nothing makes it anew |
 | `small_helpers` | many small functions with branches, `return`, `try`, `defer` and errors, called in loops, by each other and leading back to their caller; `x = f(x)` with records, vectors and dicts whose old versions are kept; records with NaN | the same functions in Python |
+| `dropped` | values of every type at the end of functions and closures that return `Void`, in arms and branches of statements, loops and `defer`, some of which leave instead | the same statements in Python |
 
 ## A failure
 
@@ -104,7 +105,7 @@ order of a `set`.
 the second text to get the output.
 
 `language.py` generates statements and expressions together with their meaning. `values`,
-`closures`, `order` and `exits` only choose how often each form occurs and add a few. A new form
+`closures`, `order`, `exits` and `dropped` only choose how often each form occurs and add a few. A new form
 is a method that returns the text and a Python function that does the same.
 
 A generator is worth keeping if it finds a bug that is known. Run it with a compiler from
@@ -116,7 +117,7 @@ time, and checks that enough of the programs print something else then. `make fu
 `--show KIND` prints a model with such a mistake. `make records-in-variables-mistakes` puts mistakes
 into the compiler itself, and checks that its suites notice them. `make record-parameters-mistakes` does
 the same for functions that take the fields of a record, and `make record-results-mistakes` for those
-that return them.
+that return them. `make value-discarding-mistakes` does it for values that are dropped.
 
 `object_counts.py` compares two compilers by the number of objects that the programs make when they
 run. A program can print the right thing and still make a record too often, or copy a vector that
