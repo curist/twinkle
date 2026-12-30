@@ -96,8 +96,23 @@ Not divided yet. What is known so far:
 | Linking modules (`core_linker`) | All modules | Ids of globals and functions |
 | Generic functions (`monomorphize`) | | Ids of versions, in the order of the search. The last pass over calls takes one function at a time |
 
-What bodies in a module need of each other besides signatures, to be made complete before that step: types of module variables without a written type, results of functions that nobody wrote,
-and what a generic function asks of its type variables, which follows from its body.
+Files are found in depth-first order: a module, then the first of its imports with all that this one uses. The order of modules, their ids and the messages follow from it. If files are parsed in waves, that order
+has to be made from the finished parts.
+
+**What the checker needs of a module.** It is not only signatures. `checker.check` keeps one set of equations between types for the whole module, and goes through the bodies one after
+the other. So a body can tell a type that another one uses:
+
+- the result of a function without a written result type. Functions that call each other in a circle are solved together, also across the modules of an import cycle
+- the type of a module variable whose first value leaves it open, such as `[]`
+- operators, integer literals and short forms such as `.None` that wait for such a type. All bodies are checked again while there are errors and more is known each time
+
+Most modules have none of these open once their results and top-level statements are settled. Then a body only adds: types of expressions by their id, method calls, messages, and numbers for type variables that no other
+body sees. So there are two ways to divide, and both can be used:
+
+- **By module:** modules that do not import each other, directly or not, can be checked at the same time. They get ids of types in the order of the modules, so these have to be given out before, or changed when the parts are put
+  together
+- **By function,** if nothing is open: each body starts from the same state of the module, and what it adds is put together in order. A module with something open is checked as now, which is not a second
+  path but one run that has all its bodies
 
 ## Steps
 
