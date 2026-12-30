@@ -1,6 +1,6 @@
 # Serving the Web
 
-**Status:** design. Only `@std.net` is implemented.
+**Status:** `@std.net`, `@std.json` and `@std.html` are implemented, and of `@std.http` all but the server and the client. [API.md](../API.md) describes what is there.
 
 How a Twinkle program serves and calls HTTP, and how a web app is put together on top.
 It consists of small modules that ship with `twk`:
@@ -124,8 +124,11 @@ passes the types on:
 |---|---|
 | `@std.http` | `Handler`, the constructors, `serve`, and the types under their own names |
 | `@std.http.request`, `@std.http.response`, `@std.http.status` | The types with their methods |
+| `@std.http.method`, `@std.http.header` | The same for `Method`, and functions for lists of headers |
 | `@std.http.client` | Calling other servers |
 | `@std.http.router` | Routes |
+| `@std.http.params` | `Params`, apart from the router because `router.get` makes a route and `params.get` reads a parameter |
+| `@std.http.parser` | From bytes to requests, for the server |
 
 Methods work wherever a value is, so a small program imports only `@std.http`.
 
@@ -161,8 +164,8 @@ http.stream("text/event-stream", fn(out) { ... })
 
 A method may not share the name of a field, hence `with_status` rather than `status`.
 
-`Json` is the type in `boot/lib/json.tw`, which is internal to the compiler today. It has
-to become `@std.json` first.
+`request.new(.Get, "/users?page=2")` makes a request for a test. `/` has the segments `[]`, and `/a/` has `["a", ""]`, so a `/` at the end makes another path.
+Neither `form` nor `body_json` looks at `Content-Type`.
 
 ### Serving
 
@@ -304,10 +307,14 @@ that reads the same bytes differently:
   It is tested without sockets, with bytes split at every position, and with random input.
 * A request with both `Content-Length` and `Transfer-Encoding`, with several lengths, with
   an unknown encoding, or with a space before the colon of a header gets a 400, and the
-  connection is closed.
-* The request line and the headers have a size limit (431), and so has the body (413). A
+  connection is closed. So does one without exactly one `Host` in HTTP/1.1, with a line that ends
+  without `\r`, with a header that is not UTF-8, or with a target that is a full URL. RFC 9112 asks servers to take
+  such targets, but only proxies get them, and they would be a second name for the host.
+* The request line and the headers have a size limit (431), and so has the body (413). What can be sent beside a body in chunks, extensions
+  and headers after it, is left out and has the limit of the headers. A
   request that arrives too slowly gets a 408.
-* Bodies come with a length or in chunks. `Expect: 100-continue` is answered.
+* Bodies come with a length or in chunks. `Expect: 100-continue` is answered, unless the body is too large or there already. Any other
+  expectation gets a 417.
 * The server refuses to send a header with a line break in it and answers with a 500, so
   that input in a header cannot forge others.
 * Streams go out in chunks. To an HTTP/1.0 client, the end of the connection is their end.
@@ -451,7 +458,7 @@ are then an ordinary value by the time the handler is built, and every middlewar
 around it. With the other shape, `with_admin(...)` would not fit into a route at all.
 
 `params.get("id")` gives a `String?`, so a misspelled parameter name is not a compile error.
-The first matching route wins. No matching path is a 404. A path that matches with other
+The first route that matches path and method wins. No matching path is a 404, and one that cannot be decoded a 400. A path that matches with other
 methods is a 405 with an `Allow` header. `HEAD` falls back to `GET`. CORS wraps the router
 from outside, so preflight never reaches the 405.
 
@@ -477,9 +484,11 @@ fn page(users: Vector<User>) Html {
 
 * `Html` is a value. A component is a function that returns one, and so is a layout.
 * Text and attribute values are escaped. `raw(s)` is the only way around that.
+* `fragment(children)` is several pieces without an element around them, and `fragment([])` nothing. `render_document()` begins with the doctype.
+* An attribute that is set twice has the last value, also `class`.
 * `text(...)` is required, since Twinkle has no implicit conversions.
 * `.attr(name, value)` covers attributes without a method of their own, and `.flag(name)`
-  those without a value. On anything but an element they trap, as that is a bug.
+  those without a value. That is so for `type` and `for`, which are words of the language, and for `title` and others that are an element too. On anything but an element they trap, as that is a bug.
 * Void elements such as `br` and `input` take no children.
 * Nesting is not checked, and there is no CSS DSL.
 
@@ -509,9 +518,9 @@ the default headers, the log format, and which attributes get a method of their 
 
 ## Order of the work
 
-Each step is useful alone. The first three need nothing from either backend.
+Each step is useful alone. The first three need nothing from either backend, and are done.
 
-1. `@std.json`, from the code that the compiler has.
+1. `@std.json`, from the code that the compiler has. The compiler uses it too.
 2. `@std.html`.
 3. The types of `@std.http`, the router, and the HTTP parser.
 4. `@std.http.client` on Wasm.

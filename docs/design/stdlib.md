@@ -131,8 +131,7 @@ These mirror `print`/`println` but target stderr.
 
 | Module       | Purpose |
 |--------------|---------|
-| `@std.http`  | HTTP server, client and router, see [web.md](web.md) |
-| `@std.html`  | HTML as values, see [web.md](web.md) |
+| `@std.http`  | The server and `@std.http.client`, see [web.md](web.md). Requests, responses, router and parser are there |
 | `@std.math`  | `sqrt`, `floor`, `ceil`, `pow`, `abs`, trig |
 | `@std.io`    | Buffered stdout/stderr writes |
 | `@std.test`  | Test runner primitives (`assert`, `assert_eq`, `describe`) |

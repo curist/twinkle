@@ -1,5 +1,5 @@
 //! As little of HTTP/1.1 as a browser and curl need, on `@std.net`. It shows that the module is enough for a server, and is
-//! no replacement for `@std.http`, which is only a design so far (docs/design/web.md): no chunks, no streams, no HEAD.
+//! no replacement for `@std.http`, whose server is only a design so far (docs/design/web.md): no chunks, no streams, no HEAD.
 //!
 //! An app is a function from a request to a response, and `parse` one from bytes to a request. Neither knows of
 //! connections.
