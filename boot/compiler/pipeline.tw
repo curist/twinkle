@@ -169,7 +169,15 @@ pub fn emit_c(artifacts: PipelineArtifacts, missing_hosts_trap: Bool) Result<
   c_backend.emit_c(
     rt.link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, artifacts.debug_files),
     link_collector(rt),
-    missing_hosts_trap,
+    .{
+      missing_hosts_trap,
+      traced_from: if artifacts.strip_debug {
+        .None
+      } else {
+        .Some(artifacts.project_root)
+      },
+      prefix: "",
+    },
   )
 }
 

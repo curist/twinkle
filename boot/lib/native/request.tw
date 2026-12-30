@@ -13,8 +13,18 @@ pub type Program = {
   ByHand(String),
 }
 
+/// What it takes to show where an error happened.
+pub type Traces = .{
+  /// Of the tables of calls, see `compiler.codegen.c.call_table`.
+  version: String,
+  /// The program that shows the error, in C. Only asked for when there is a C compiler.
+  renderer: fn() Vector<Written>,
+}
+
 pub type Request = .{
   program: Program,
+  /// None if an error only shows its message.
+  traces: Traces?,
   /// The path of the finished program.
   out: String,
   /// The system that it is for, by the name that clang has for it. "" is this one.
@@ -30,7 +40,16 @@ pub type Request = .{
 }
 
 pub fn make(program: Program, out: String) Request {
-  .{ program, out, system: "", c_options: [], more_c: [], link_options: [], env: proc.env }
+  .{
+    program,
+    traces: .None,
+    out,
+    system: "",
+    c_options: [],
+    more_c: [],
+    link_options: [],
+    env: proc.env,
+  }
 }
 
 /// The value of a variable, "" if there is none.

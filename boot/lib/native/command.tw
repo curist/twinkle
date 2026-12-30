@@ -3,10 +3,12 @@
 use @std.fs
 use @std.path
 
+use compiler.codegen.c.call_table.{version}
+use compiler.native_renderer.{renderer_in_c}
 use lib.argparse.app.{ParseResult}
 use lib.native.build
 use lib.native.request
-use lib.native.request.{Program, Written}
+use lib.native.request.{Program, Traces, Written}
 use lib.native.toolchain
 
 /// The name of a program without -o: beside the source, without the extension.
@@ -19,10 +21,10 @@ pub fn is_c(file: String) Bool {
   path.extension(file) == ".c" or fs.list_dir(file).is_ok()
 }
 
-/// The C behind such a path.
-pub fn read_c(file: String) Result<Program, String> {
+/// The C behind such a path, and whether it is for a program with traces.
+pub fn read_c(file: String) Result<(Program, Bool), String> {
   if path.extension(file) == ".c" {
-    return .Ok(.ByHand(file))
+    return .Ok((.ByHand(file), false))
   }
 
   list := fs.read_text(path.join(file, "files.txt")).unwrap_or("")
@@ -41,12 +43,30 @@ pub fn read_c(file: String) Result<Program, String> {
       })
     files = .append(.{ name, text })
   }
-  .Ok(.Files(files))
+  tables := fs.read_text(path.join(file, "traces.txt")).unwrap_or("").trim()
+  if tables != "" and tables != version {
+    return .Err(
+      "${file} comes from another version of twk: its tables are ${tables}, and these are ${version}",
+    )
+  }
+  .Ok((.Files(files), tables != ""))
 }
 
-/// Builds and says so. False if it does not work.
-pub fn build_program(program: Program, out: String, parsed: ParseResult) Bool {
+fn traces() Traces {
+  .{
+    version,
+    renderer: fn() {
+      renderer_in_c().map(fn(f) { Written.{ name: f.name, text: f.text } })
+    },
+  }
+}
+
+/// Builds and says so. False if it does not work. `traced` says what the C is made for.
+pub fn build_program(program: Program, traced: Bool, out: String, parsed: ParseResult) Bool {
   req := request.make(program, out)
+  if traced and !parsed.has_flag("strip-debug") {
+    req.traces = .Some(traces())
+  }
   req.system = parsed.get_option("system").unwrap_or("")
   req.c_options = toolchain.words_of(parsed.get_option("c-options").unwrap_or(""))
 

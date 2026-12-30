@@ -1,0 +1,132 @@
+// Errors below functions of the prelude, closures, generic functions, `defer` and tail calls.
+use @std.proc
+
+type Pair<A> = .{ first: A, second: A }
+
+fn invert(n: Int) Int {
+  100 / n
+}
+
+fn swap<A>(p: Pair<A>, use_it: fn(A) Int) Int {
+  a := use_it(p.second)
+  b := use_it(p.first)
+  a + b
+}
+
+fn apply(f: fn(Int) Int, n: Int) Int {
+  r := f(n)
+  r + 1
+}
+
+fn adder(n: Int) fn(Int) Int {
+  fn(m) {
+    r := invert(m - n)
+    r + n
+  }
+}
+
+fn with_defer(n: Int) Int {
+  defer println("deferred ${n}")
+  r := invert(n)
+  r + 1
+}
+
+fn fails_in_defer(n: Int) Int {
+  defer println("deferred ${invert(n)}")
+  n + 1
+}
+
+// Each of these gives up its frame.
+fn even(n: Int) Bool {
+  if n == 0 {
+    return invert(n) == 0
+  }
+  return odd(n - 1)
+}
+
+fn odd(n: Int) Bool {
+  if n == 0 {
+    return false
+  }
+  return even(n - 1)
+}
+
+// And these keep theirs, although nothing comes after the call.
+fn inner(n: Int) Int {
+  invert(n)
+}
+
+fn middle(n: Int) Int {
+  inner(n)
+}
+
+fn other_shape(n: Int, label: String) Int {
+  return middle(n + label.len())
+}
+
+fn count_down(n: Int) Int {
+  if n == 0 {
+    invert(n)
+  } else {
+    count_down(n - 1)
+  }
+}
+
+fn ping(n: Int) Int {
+  if n == 0 {
+    invert(n)
+  } else {
+    pong(n - 1)
+  }
+}
+
+fn pong(n: Int) Int {
+  if n == 0 {
+    invert(n + 1)
+  } else {
+    ping(n - 1)
+  }
+}
+
+fn sum_down(n: Int) Int {
+  if n == 0 {
+    invert(n)
+  } else {
+    n + sum_down(n - 1)
+  }
+}
+
+kind := proc.args()[1]
+result := cond {
+  kind == "map" => [2, 1, 0].map(fn(x) { invert(x) }).len(),
+  kind == "sort" => [3, 1, 2]
+    .sort_by(fn(a, b) {
+      if invert(a - a) > b {
+        .Lt
+      } else {
+        .Gt
+      }
+    })
+    .len(),
+  kind == "fold" => [1, 0].fold(0, fn(sum, x) { sum + invert(x) }),
+  kind == "iterator" => "ab".chars().map(fn(s) { invert(s.len() - 1) }).to_vector().len(),
+  kind == "closure" => apply(adder(4), 4),
+  kind == "generic" => swap(.{ first: "", second: "ab" }, fn(s) { invert(s.len()) }),
+  kind == "generic numbers" => swap(.{ first: 0, second: 1 }, invert),
+  kind == "defer" => with_defer(0),
+  kind == "in defer" => fails_in_defer(0),
+  kind == "tail calls" => if even(6) {
+    1
+  } else {
+    2
+  },
+  kind == "last calls" => middle(0) + 1,
+  kind == "other shape" => other_shape(0, "") + 1,
+  kind == "loop of calls" => count_down(5),
+  kind == "each other" => ping(6),
+  kind == "recursion" => sum_down(5),
+  kind == "deep" => sum_down(200),
+  kind == "deep before" => sum_down(28),
+  _ => error("no such kind"),
+}
+println(result)

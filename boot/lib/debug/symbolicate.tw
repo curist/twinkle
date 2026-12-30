@@ -20,29 +20,32 @@ use lib.source.registry
 use lib.source.registry.{FileRegistry}
 use lib.source.span.{Span}
 
-use .section.{DebugSection}
+use .section
+use .section.{DebugSection, FileEntry, LineEntry}
 use .stack.{Frame}
 
 /// A frame's resolved source position: file name plus 1-based line/column.
 pub type FrameLoc = .{ file: String, line: Int, column: Int }
 
-/// A parsed frame paired with its resolved span and location, if any.
-pub type ResolvedFrame = .{ frame: Frame, span: Span?, location: FrameLoc? }
+/// A frame with its mangled function name and its position, as far as they are known.
+pub type ResolvedFrame = .{ name: String?, span: Span?, location: FrameLoc? }
 
-fn resolve(sec: DebugSection, frame: Frame) ResolvedFrame {
-  entry := sec.lookup(frame.code_offset)
-  location: FrameLoc? = case entry {
-    .Some(e) => case sec.file_path(e.span.file_id) {
-      .Some(path) => .Some(.{ file: path, line: e.start_line, column: e.start_col }),
-      .None => .None,
+/// A frame that is at `entry` of the line program of its function.
+pub fn frame_at(files: Vector<FileEntry>, name: String?, entry: LineEntry?) ResolvedFrame {
+  case entry {
+    .Some(e) => if e.span.is_unknown() {
+      .{ name, span: .None, location: .None }
+    } else {
+      .{
+        name,
+        span: .Some(e.span),
+        location: section
+          .file_path(files, e.span.file_id)
+          .map(fn(file) { FrameLoc.{ file, line: e.start_line, column: e.start_col } }),
+      }
     },
-    .None => .None,
+    .None => .{ name, span: .None, location: .None },
   }
-  span: Span? = case entry {
-    .Some(e) => .Some(e.span),
-    .None => .None,
-  }
-  .{ frame, span, location }
 }
 
 /// Resolve every frame in stack order using only the section's embedded
@@ -51,7 +54,7 @@ pub fn symbolicate(sec: DebugSection, frames: Vector<Frame>) Vector<ResolvedFram
   resolved: Vector<ResolvedFrame> = []
 
   for fr in frames {
-    resolved = .append(resolve(sec, fr))
+    resolved = .append(frame_at(sec.files, fr.name, sec.lookup(fr.code_offset)))
   }
 
   resolved
@@ -90,7 +93,7 @@ pub fn safe_join(source_root: String, rel: String) String? {
   }
 }
 
-/// Build a best-effort `FileRegistry` over the section's files that are
+/// Build a best-effort `FileRegistry` over those of `files` that are
 /// actually readable on disk under `source_root`, for the renderer's
 /// source-snippet block. Files whose path can't be safely joined under the
 /// root (empty root, `@`-logical path, escaping join) or that fail to read
@@ -98,10 +101,10 @@ pub fn safe_join(source_root: String, rel: String) String? {
 /// to location-only output for those. The registry stores each file under its
 /// original (relative/logical) `f.path` for display; only the disk read uses
 /// the joined absolute path.
-pub fn build_disk_registry(sec: DebugSection, source_root: String) FileRegistry {
+pub fn build_disk_registry(files: Vector<FileEntry>, source_root: String) FileRegistry {
   reg := registry.empty()
 
-  for f in sec.files {
+  for f in files {
     case safe_join(source_root, f.path) {
       .Some(abs) => case fs.read_text(abs) {
         .Ok(src) => reg = .add_file_with_id(f.file_id, f.path, src),

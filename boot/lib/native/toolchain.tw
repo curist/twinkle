@@ -166,8 +166,9 @@ pub fn why_not(why: proc.RunError) String {
 }
 
 // Floats: no `a * b + c` in one step, which would round differently. Aliasing: objects are read through
-// different struct types. Whether `char` has a sign depends on the system otherwise. Clang runs in
-// a folder that has another name each time, and the last option keeps that out of what it writes. Zig
+// different struct types. Whether `char` has a sign depends on the system otherwise. Frame pointers: a trace follows
+// them, with the same few lines on each system, and so do debuggers. So nobody needs tables for unwinding.
+// Clang runs in a folder that has another name each time, and the last option keeps that out of what it writes. Zig
 // writes it into each program for Linux, also without -g.
 fn all_options(req: Request) Vector<String> {
   level := if req.c_options.any(fn(o) { o.starts_with("-O") }) {
@@ -182,8 +183,16 @@ fn all_options(req: Request) Vector<String> {
       "-ffp-contract=off",
       "-fno-strict-aliasing",
       "-fsigned-char",
+      "-fno-omit-frame-pointer",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
       "-fdebug-compilation-dir=.",
     ])
+    .concat(if req.traces.is_some() {
+      ["-DTW_TRACES"]
+    } else {
+      []
+    })
 }
 
 pub fn is_for_macos(tools: Toolchain) Bool {

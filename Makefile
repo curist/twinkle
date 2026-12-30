@@ -13,7 +13,8 @@ TWK_CLI     ?= $(DENO_BIN) run --v8-flags=$(DENO_V8_FLAGS) --allow-read --allow-
 # Source file sets — used for dependency tracking.
 RUST_SRCS := $(shell find src -name '*.rs') Cargo.toml Cargo.lock
 BOOT_SRCS := $(shell find boot -name '*.tw' -not -path 'boot/tests/*' -not -path 'boot/tmp/*' -not -path 'boot/repros/*' -not -path 'boot/prelude/*' -not -path 'boot/stdlib/*' -not -path 'boot/collector/*')
-CORE_LIB_SRCS := $(shell find boot/prelude boot/stdlib boot/collector -name '*.tw') $(wildcard tools/native/twinkle*.[ch]) tools/npm/package.json
+CORE_LIB_SRCS := $(shell find boot/prelude boot/stdlib boot/collector -name '*.tw') $(wildcard tools/native/twinkle*.[ch]) tools/npm/package.json \
+	boot/native_trace_renderer.tw $(wildcard boot/lib/debug/*.tw boot/lib/source/*.tw)
 
 help:
 	@printf 'Twinkle development targets:\n'
@@ -202,12 +203,14 @@ $(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw target
 	@rm -f $(QUICK_MARK)
 	@printf '\nSelf-host loop completed successfully.\n'
 
+BUILD_RENDERER = BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build boot/runtime_trace_renderer.tw --lib -o target/renderer.wasm
+
 # Build the runtime trap-trace renderer library beside the boot compiler. It is
 # a --lib artifact loaded on demand by the run_wasm boundary to render a child
 # trap's source-mapped stack (see docs/plans/runtime-stack-traces.md).
 target/renderer.wasm: $(STAGE2_WASM) boot/runtime_trace_renderer.tw $(wildcard boot/lib/debug/*.tw) $(wildcard boot/lib/source/*.tw)
 	@printf '\n==> Build runtime trap-trace renderer -> $@\n'
-	BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build boot/runtime_trace_renderer.tw --lib -o $@
+	$(BUILD_RENDERER)
 
 # Build the Deno standalone CLI from target/boot.wasm.
 target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
@@ -220,7 +223,10 @@ cli: bundle-cli
 
 # Rebuild the standalone CLI from the existing target/boot.wasm without rebuilding
 # the self-hosted payload. This is only correct when target/boot.wasm is already fresh.
+# The renderer has to fit the compiler, so it is built again too. Not through its rule, which would
+# start with stage0 if a source is newer than target/boot.wasm.
 quick-bundle-cli:
+	$(BUILD_RENDERER)
 	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
 
 # ---------------------------------------------------------------------------

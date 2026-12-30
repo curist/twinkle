@@ -10,7 +10,7 @@ use @std.testing as runner
 
 use lib.native.build
 use lib.native.request
-use lib.native.request.{Request, Written}
+use lib.native.request.{Request, Traces, Written}
 use lib.native.store
 
 compiler :=
@@ -23,6 +23,7 @@ compiler :=
   \\while [ $# -gt 0 ]; do
   \\  case "$1" in
   \\    -c) what=compile file=$2; shift ;;
+  \\    -S) what=translate file=$2; shift ;;
   \\    -E) what=read file=$2; shift ;;
   \\    -o) out=$2; shift ;;
   \\    -target) shift ;;
@@ -38,6 +39,8 @@ compiler :=
   \\  if grep -q ODD "$file"; then echo "warning about $(dirname $ZIG_LOCAL_CACHE_DIR)/$file" >&2; fi
   \\  if grep -q SLOW "$file"; then sleep 0.05; fi
   \\  { echo "[$file]"; cat "$file"; } > "$out"
+  \\elif [ "$what" = translate ]; then
+  \\  { cat "$here/assembly"; cat "$file"; } > "$out"
   \\elif [ "$what" = read ]; then
   \\  cat "$file" "$(dirname "$file")"/*.h > "$out"
   \\else
@@ -114,7 +117,18 @@ fn ask(p: Place, files: Vector<Written>) Request {
 fn compiled(p: Place, req: Request) Result<Vector<String>, String> {
   try p.write("bin/log", "")
   report := try build.build(req)
-  asked := p.read("bin/log").split("\n").filter(fn(line) { line != "" }).sort()
+  asked := p
+    .read("bin/log")
+    .split("\n")
+    .filter(fn(line) { line != "" })
+    .map(fn(line) {
+      if line.starts_with("renderer/") {
+        line
+      } else {
+        path.stem(line).concat(".c")
+      }
+    })
+    .sort()
   try assert.equal(asked, report.compiled.sort())
   try assert.is_false(fs.exists("left_behind.o"))
   for entry in fs.list_dir(p.variables["TWINKLE_STORE"].unwrap()).unwrap_or([]) {
@@ -125,7 +139,7 @@ fn compiled(p: Place, req: Request) Result<Vector<String>, String> {
 
 all := ["a.c", "b.c", "program.c", "twinkle.c"]
 
-whole := "[a.c]\nfunction a[b.c]\nfunction b[program.c]\nprogram[twinkle.c]\nruntime"
+whole := "[plain/a.c]\nfunction a[plain/b.c]\nfunction b[plain/program.c]\nprogram[plain/twinkle.c]\nruntime"
 
 // After `change`, everything has to be compiled again, and nothing after that.
 fn makes_all_new(change: fn(Place, Request) Result<(Place, Request), String>) Result<Void, String> {
@@ -270,6 +284,61 @@ pub fn suite() runner.Suite {
         },
       ),
       test(
+        "files with functions get tables for traces, and the program gets one that shows errors",
+        fn() {
+          in_new_place(fn(p) {
+            try p.write(
+              "bin/assembly",
+              "\t.section\t__TEXT,__text\n_f:\nLfunc_begin0:\n\t.loc\t1 3 1 ; twinkle/f:3:1\n\tbl\t_g\nLfunc_end0:\n",
+            )
+            files := own
+            files[1].text = "#include\n#line 1 \"twinkle/f\"\nfunction a\n"
+            req := p.ask(files)
+            try assert.equal(try p.compiled(req), all)
+            try assert.is_false(p.read("out").contains("tw_calls"))
+
+            traces := Traces.{
+              version: "1",
+              renderer: fn() {
+                [Written.{ name: "program.c", text: "shows errors" }]
+              },
+            }
+            req.traces = .Some(traces)
+            try assert.equal(
+              (try p.compiled(req)).sort(),
+              ["a.c", "b.c", "program.c", "renderer/program.c", "twinkle.c"],
+            )
+            program := p.read("out")
+            try assert.str_contains(program, "[plain/program.c]\nprogram")
+            try assert.str_contains(program, "[renderer/program.c]\nshows errors")
+            try assert.str_contains(program, "[traced/a.s]\n")
+            try assert.str_contains(program, "tw_calls_a:")
+            try assert.is_false(program.contains(".loc"))
+            try assert.equal(try p.compiled(req), [])
+
+            // The version of the tables only concerns the files that have some.
+            traces.version = "2"
+            req.traces = .Some(traces)
+            try assert.equal(try p.compiled(req), ["a.c"])
+            traces.renderer = fn() {
+              [Written.{ name: "program.c", text: "shows more" }]
+            }
+            req.traces = .Some(traces)
+            try assert.equal(try p.compiled(req), ["renderer/program.c"])
+
+            // A debugger needs the lines.
+            req.c_options = ["-g"]
+            _ := try build.build(req)
+            try assert.str_contains(p.read("out"), ".loc")
+
+            // Without the lines there is no table, and no program that lacks it.
+            try p.write("bin/assembly", "")
+            try p.write("bin/version", "one 1.1")
+            assert.err_contains(build.build(req), "a.c: the assembly has no lines")
+          })
+        },
+      ),
+      test(
         "a name belongs to the object",
         fn() {
           in_new_place(fn(p) {
@@ -277,7 +346,7 @@ pub fn suite() runner.Suite {
             files := own
             files[1].name = "c.c"
             try assert.equal(try p.compiled(p.ask(files)), ["c.c"])
-            assert.str_contains(p.read("out"), "[c.c]\nfunction a")
+            assert.str_contains(p.read("out"), "[plain/c.c]\nfunction a")
           })
         },
       ),
@@ -310,7 +379,7 @@ pub fn suite() runner.Suite {
             for _ in 0..2 {
               try assert.err_contains(
                 build.build(p.ask(files)),
-                "the C compiler does not accept a.c:\na.c is no C",
+                "the C compiler does not accept a.c:\nplain/a.c is no C",
               )
               try assert.is_false(fs.exists(p.at("out")))
               for entry in fs.list_dir(p.at("store")).unwrap_or([]) {
@@ -330,7 +399,7 @@ pub fn suite() runner.Suite {
             report := try build.build(p.ask(files))
             assert.equal(
               report.messages,
-              "warning about a.c\nwarning about b.c\nwarning about program.c\n",
+              "warning about plain/a.c\nwarning about plain/b.c\nwarning about plain/program.c\n",
             )
           })
         },
@@ -361,7 +430,7 @@ pub fn suite() runner.Suite {
             for program in programs {
               try assert.equal(program, p.read("out"))
             }
-            assert.str_contains(p.read("out"), "[f11.c]\nSLOW 11")
+            assert.str_contains(p.read("out"), "[plain/f11.c]\nSLOW 11")
           })
         },
       ),
@@ -515,7 +584,7 @@ pub fn suite() runner.Suite {
             report := try build.build(p.ask(own))
             try assert.vec_contains(report.compiled, "twinkle_tasks.c")
             try assert.is_true(fs.exists(p.at("home/.cache/twinkle/native")))
-            assert.str_contains(p.read("out"), "[twinkle_heap.c]\n// ")
+            assert.str_contains(p.read("out"), "[plain/twinkle_heap.c]\n// ")
           })
         },
       ),

@@ -90,7 +90,10 @@ build_cmd := command
     "web",
     "Build the library entry and emit a runnable Vite web bundle under target/<name>/web/",
   )
-  .add_flag("strip-debug", "Omit the name and twinkle.debug custom sections from the .wasm output")
+  .add_flag(
+    "strip-debug",
+    "Leave out function names and positions, so that an error shows no trace",
+  )
 
 test_cmd := command
   .make("test", "Run configured project test entries")

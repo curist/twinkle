@@ -29,17 +29,19 @@ _Noreturn void tw_exit(int code) {
   _exit(code & 255);
 }
 
+// ── Errors ────────────────────────────────────────────────────────────────────────────────
+
+_Noreturn void tw_trap_null(void) { tw_trap("dereferencing a null pointer"); }
+_Noreturn void tw_trap_bounds(void) { tw_trap("array element access out of bounds"); }
+_Noreturn void tw_trap_cast(void) { tw_trap("illegal cast"); }
+_Noreturn void tw_trap_data(void) { tw_trap("data segment out of bounds"); }
+
 _Noreturn void tw_die(const char *message) { tw_die_with(message, strlen(message)); }
 
 _Noreturn void tw_die_with(const char *message, size_t length) {
-  fflush(stdout);
-  fputs("error: ", stderr);
-  fwrite(message, 1, length, stderr);
-  putc('\n', stderr);
-#ifdef TW_DEBUG_ABORT
-  abort();
-#endif
-  tw_exit(1);
+  struct tw_trace trace;
+  tw_trace_calls(&trace, __builtin_frame_address(0), TW_STATE);
+  tw_end_with(message, length, &trace);
 }
 
 #ifdef TW_DEBUG
@@ -130,6 +132,7 @@ static void prepare(void) {
     most_memory = most_pages;
     tw_memory_size = (uint64_t)first_pages << 16;
   }
+  tw_program_runs = true;
 }
 
 _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most, void (*program)(void),

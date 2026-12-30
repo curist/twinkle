@@ -8,6 +8,8 @@
 #                                                    the type of each object at each access
 #   tools/native/build.sh DIR     -o prog            from the C that `twk build prog.tw --c-files DIR` wrote
 #   tools/native/build.sh prog.c  -o prog            from C written by hand, in one file
+#   tools/native/build.sh prog.tw -o prog --strip-debug
+#                                                    an error shows its message, but not where it happened
 #   tools/native/build.sh prog.tw -o prog --verbose  says which files clang compiled
 #   tools/native/build.sh prog.tw -o prog --target x86_64-linux-musl
 #                                                    for another system, with zig. So does NATIVE_TARGET.
@@ -31,7 +33,7 @@ while [ $# -gt 0 ]; do
     # The allocator of the system lets the sanitizer see the end of each object. Without the
     # collector, which does not know that memory.
     --check) flags+=(-O1 -g -DTW_DEBUG -DTW_ALLOC_MALLOC -fsanitize=address,undefined -fno-sanitize-recover=all) ;;
-    --verbose) options+=(--verbose) ;;
+    --verbose | --strip-debug) options+=("$1") ;;
     --target) target="$2"; shift ;;
     -*) flags+=("$1") ;;
     *) source="$1" ;;
@@ -39,7 +41,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -z "$source" ] || [ -z "$out" ]; then
-  sed -n '2,23s/^# \{0,1\}//p' "$0" >&2
+  sed -n '2,25s/^# \{0,1\}//p' "$0" >&2
   exit 2
 fi
 if [ -n "$target" ]; then options+=(--system "$target"); fi

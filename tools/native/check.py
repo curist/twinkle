@@ -38,15 +38,15 @@ BUILDS = {
     'O2': ['-O2'],
     # With the collector, and a check of the type of each object at each access.
     'types': ['-O1', '-DTW_DEBUG', '-fsanitize=undefined', '-fno-sanitize-recover=all'],
-    'check': ['--check'],
+    # Without traces, for which the clang of a Linux system can be too old. trace_check.py has them with sanitizers.
+    'check': ['--check', '--strip-debug'],
 }
 if os.environ.get('NATIVE_TARGET'):
     del BUILDS['check']
+# What build.sh needs beside the program. The runtime is all files with this name.
+RUNTIME = ['build.sh', *sorted(f for f in os.listdir(HERE) if re.fullmatch(r'twinkle\w*\.[ch]', f))]
 # Copies of build.sh are not beside the compiler.
 os.environ.setdefault('TWK', f'{ROOT}/target/twk')
-# What build.sh needs beside the program.
-RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle_tasks.c', 'twinkle_process.c', 'twinkle_process.h', 'twinkle.h', 'twinkle_host.h', 'twinkle_processor.h',
-           'twinkle_system.h', 'twinkle_text.h']
 
 
 def jobs(most):
@@ -81,7 +81,8 @@ def read_c(folder):
     with open(f'{folder}/files.txt') as f:
         names = f.read().split()
     texts = {}
-    for name in names:
+    # Says whether the program has traces. It is no C, but belongs to it.
+    for name in ['traces.txt', *names]:
         with open(f'{folder}/{name}') as f:
             texts[name] = f.read()
     return texts
@@ -90,7 +91,7 @@ def read_c(folder):
 def write_c(folder, texts):
     """Writes them as the compiler does."""
     os.makedirs(folder)
-    for name, text in {**texts, 'files.txt': ''.join(f'{name}\n' for name in texts)}.items():
+    for name, text in {**texts, 'files.txt': ''.join(f'{name}\n' for name in texts if name != 'traces.txt')}.items():
         with open(f'{folder}/{name}', 'w') as f:
             f.write(text)
 

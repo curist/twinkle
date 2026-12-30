@@ -1,0 +1,295 @@
+//! Adds to the assembly of a native program what a trace needs: from where each call was made.
+//!
+//! Clang writes for each instruction the line that it comes from, and the calls that it put in place on the way there:
+//!
+//! ```text
+//!   .loc  4 7 3    ; twinkle/pick:7:3 @[ twinkle/outer:12:16 ]
+//!   bl    _rt_arr__get
+//! ```
+//!
+//! Every function of the program is a "file" for clang, since its C starts with `#line 1 "twinkle/NAME"`, and lines
+//! count from there. So this needs nothing but the text, which looks the same on all systems. It puts a
+//! label behind each call and writes the table that `lib.debug.native_calls` reads, with the labels in it. The assembler
+//! then does all calculation with addresses. What clang wrote for debuggers is left out, if nobody wants it.
+//!
+//! No instruction changes, and nothing here depends on where a function is in a source file.
+
+use lib.debug.function_key.{key_of}
+
+/// Stands for all that decides what this module makes of a text: a hash of its code, which `call_table_suite` compares
+/// and prints when it is another. A file goes through here only once as long as this stays the same, see
+/// `lib.native.build`. The version of `twk` would be too much, since each build of it would do
+/// all files again.
+pub version: String = "54c4fda2"
+
+/// The table of the C file `name`.
+pub fn table_name(name: String) String {
+  "tw_calls_${name}"
+}
+
+/// In front of the name of a function with positions, where C has the name of a file.
+pub file_prefix: String = "twinkle/"
+
+// How the two kinds of assembly write the same things.
+type Dialect = .{ local: String, constants: String, hidden: String }
+
+mach_o := Dialect.{ local: "L", constants: "\t.section\t__TEXT,__const", hidden: ".private_extern" }
+elf := Dialect.{ local: ".L", constants: "\t.section\t.rodata,\"a\",@progbits", hidden: ".hidden" }
+
+// A function while its instructions are read. `calls` and `inlined` are the lists of its record.
+type Function = .{
+  symbol: String,
+  // From here on it has a frame.
+  frame: String?,
+  inlined: Vector<String>,
+  // The index in `inlined`, from 1, by the text of the list entry.
+  known: Dict<String, Int>,
+  calls: Vector<String>,
+  // Where the last call returns to.
+  last: String,
+}
+
+type Table = .{
+  dialect: Dialect,
+  out: Vector<String>,
+  functions: Vector<String>,
+  records: Vector<String>,
+  names: Dict<String, Int>,
+  labels: Int,
+}
+
+fn new_label(t: Table) (Table, String) {
+  t.labels = .inc()
+  (t, "${t.dialect.local}tw${t.labels}")
+}
+
+fn write(t: Table, line: String) Table {
+  t.out = .append(line)
+  t
+}
+
+type Place = .{ name: String, line: Int }
+
+// The functions of the program in the comment of a `.loc`, the innermost first.
+fn places(comment: String) Vector<Place> {
+  found: Vector<Place> = []
+  for part in comment.split("@[") {
+    case part.index_of(file_prefix) {
+      .Some(at) => {
+        fields := part.slice(at + file_prefix.len(), part.len()).split(":")
+        line := if fields.len() > 1 {
+          number_at_start(fields[1])
+        } else {
+          0
+        }
+        found = .append(.{ name: fields[0], line })
+      },
+      .None => {},
+    }
+  }
+  found
+}
+
+fn number_at_start(text: String) Int {
+  n := 0
+  for i in 0..text.len() {
+    digit := text.at(i)
+    if digit < '0' or digit > '9' {
+      break
+    }
+    n = 10 * n + (digit - '0')
+  }
+  n
+}
+
+fn index_of_name(t: Table, name: String) (Table, Int) {
+  case t.names[name] {
+    .Some(i) => (t, i),
+    .None => {
+      i := t.names.len()
+      t.names[name] = i
+      (t, i)
+    },
+  }
+}
+
+fn add_call(t: Table, f: Function, comment: String) (Table, Function) {
+  at := places(comment)
+  if at.len() == 0 {
+    return (t, f)
+  }
+  call := 0
+  line := 0
+  for i in 0..at.len() {
+    p := at[at.len() - 1 - i]
+    (with_name, name) := t.index_of_name(p.name)
+    t = with_name
+    entry := "${call},${line},${name}"
+    call = case f.known[entry] {
+      .Some(known) => known,
+      .None => {
+        f.inlined = .append(entry)
+        f.known[entry] = f.inlined.len()
+        f.inlined.len()
+      },
+    }
+    line = p.line
+  }
+  (with_label, label) := t.new_label()
+  f.calls = .append("${label}-${f.last},${call},${line}")
+  f.last = label
+  (with_label.write("${label}:"), f)
+}
+
+fn list(entries: Vector<String>) Vector<String> {
+  ["\t.uleb128 ${entries.len()}"].concat(
+    entries.map(fn(e) {
+      "\t.uleb128 ${e}"
+    }),
+  )
+}
+
+fn end_function(t: Table, f: Function, end: String) Table {
+  (with_label, record) := t.new_label()
+  t = with_label
+  frame := case f.frame {
+    .Some(label) => "${label}-${f.symbol}",
+    .None => "0",
+  }
+  t.functions = .append(record).append(f.symbol)
+  t.records = .append("${record}:").append("\t.uleb128 ${end}-${f.symbol},${frame}").concat(
+    list(f.inlined),
+  ).concat(list(f.calls))
+  t
+}
+
+fn is_call(line: String) Bool {
+  line.starts_with("\tbl\t")
+    or line.starts_with("\tblr\t")
+    or line.starts_with("\tcallq\t")
+    or line.starts_with("\tcall\t")
+}
+
+fn makes_frame(line: String) Bool {
+  line.starts_with("\tmov\tx29, sp")
+    or line.starts_with("\tadd\tx29, sp,")
+    or line.starts_with("\tmovq\t%rsp, %rbp")
+}
+
+fn is_debug_section(line: String) Bool {
+  line.starts_with("\t.section\t__DWARF") or line.starts_with("\t.section\t.debug_")
+}
+
+/// The assembly with a table named `table` at its end, or why that is not possible. `for_debugger` leaves what
+/// clang wrote for one.
+pub fn add_call_table(assembly: String, table: String, for_debugger: Bool) String!String {
+  t := Table.{
+    dialect: if assembly.contains("\t.section\t__TEXT,") {
+      mach_o
+    } else {
+      elf
+    },
+    out: [],
+    functions: [],
+    records: [],
+    names: Dict.new(),
+    labels: 0,
+  }
+  start := "${t.dialect.local}func_begin"
+  end := "${t.dialect.local}func_end"
+  if !assembly.contains(start) {
+    return .Err("the assembly has no lines: clang needs -gline-tables-only")
+  }
+
+  // The comments are the only place in the text that is easy to read, but nothing guarantees them.
+  if assembly.contains("DW_TAG_inlined_subroutine") and !assembly.contains("@[") {
+    return .Err(
+      "this clang does not write which calls it put in place: traces need clang 21 or later, or zig 0.17",
+    )
+  }
+
+  symbol := ""
+  comment := ""
+  reading: Function? = .None
+  debug := false
+  for line in assembly.lines() {
+    if line.len() == 0 {
+      continue
+    }
+    if !line.starts_with("\t") {
+      // The one directive on macOS that stands there, behind all sections.
+      if debug and !line.starts_with(".subsections_via_symbols") {
+        continue
+      }
+      t = .write(line)
+      if line.starts_with(start) {
+        reading = .Some(
+          .{ symbol, frame: .None, inlined: [], known: Dict.new(), calls: [], last: symbol },
+        )
+      } else if line.starts_with(end) {
+        case reading {
+          .Some(f) => t = .end_function(f, line.slice(0, line.index_of(":").unwrap_or(line.len()))),
+          .None => {},
+        }
+        reading = .None
+      } else if !line.starts_with(t.dialect.local) {
+        symbol = line.slice(0, line.index_of(":").unwrap_or(0))
+      }
+      continue
+    }
+    if line.starts_with("\t.section\t") {
+      debug = !for_debugger and is_debug_section(line)
+    }
+
+    if debug {
+      continue
+    }
+    if line.starts_with("\t.loc\t") {
+      comment = line
+    }
+    if !for_debugger and (line.starts_with("\t.loc\t") or line.starts_with("\t.file\t")) {
+      continue
+    }
+    t = .write(line)
+    case reading {
+      .Some(f) => if is_call(line) {
+        (with_call, called) := t.add_call(f, comment)
+        t = with_call
+        reading = .Some(called)
+      } else if f.frame.is_none() and makes_frame(line) {
+        (with_label, label) := t.new_label()
+        t = with_label.write("${label}:")
+        f.frame = .Some(label)
+        reading = .Some(f)
+      },
+      .None => {},
+    }
+  }
+  .Ok("${t.out.concat(t.table_lines(table)).join("\n")}\n")
+}
+
+fn table_lines(t: Table, name: String) Vector<String> {
+  base := "${t.dialect.local}tw_calls"
+  heads := collect i in 0..t.functions.len() / 2 {
+    "\t.long ${t.functions[2 * i + 1]}-${base},${t.functions[2 * i]}-${base}"
+  }
+  names := t.names
+    .keys()
+    .map(fn(symbol) {
+      "\t.quad ${key_of(symbol)}"
+    })
+  [
+    t.dialect.constants,
+    "\t.globl ${name}",
+    "\t${t.dialect.hidden} ${name}",
+    "\t.p2align 2",
+    "${name}:",
+    "${base}:",
+    "\t.long ${base}_end-${base},${heads.len()},${base}_names-${base}",
+  ]
+    .concat(heads)
+    .concat(t.records)
+    .append("${base}_names:")
+    .concat(names)
+    .append("${base}_end:")
+}

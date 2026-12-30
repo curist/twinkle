@@ -41,22 +41,8 @@ fn sample_at(path: String) DebugSection {
       func_idx: 6,
       body_start: 100,
       lines: [
-        .{
-          offset: 0,
-          span: .{ file_id: 0, start: 0, end: 6 },
-          start_line: 1,
-          start_col: 1,
-          end_line: 1,
-          end_col: 7,
-        },
-        .{
-          offset: 8,
-          span: .{ file_id: 0, start: 7, end: 17 },
-          start_line: 2,
-          start_col: 1,
-          end_line: 2,
-          end_col: 11,
-        },
+        .{ offset: 0, span: .{ file_id: 0, start: 0, end: 6 }, start_line: 1, start_col: 1 },
+        .{ offset: 8, span: .{ file_id: 0, start: 7, end: 17 }, start_line: 2, start_col: 1 },
       ],
     },
   ]
@@ -78,37 +64,14 @@ fn sample_mixed() DebugSection {
       func_idx: 6,
       body_start: 100,
       lines: [
-        .{
-          offset: 0,
-          span: .{ file_id: 0, start: 0, end: 6 },
-          start_line: 1,
-          start_col: 1,
-          end_line: 1,
-          end_col: 7,
-        },
-        .{
-          offset: 8,
-          span: .{ file_id: 0, start: 7, end: 17 },
-          start_line: 2,
-          start_col: 1,
-          end_line: 2,
-          end_col: 11,
-        },
+        .{ offset: 0, span: .{ file_id: 0, start: 0, end: 6 }, start_line: 1, start_col: 1 },
+        .{ offset: 8, span: .{ file_id: 0, start: 7, end: 17 }, start_line: 2, start_col: 1 },
       ],
     },
     .{
       func_idx: 7,
       body_start: 200,
-      lines: [
-        .{
-          offset: 0,
-          span: .{ file_id: 1, start: 0, end: 5 },
-          start_line: 19,
-          start_col: 3,
-          end_line: 19,
-          end_col: 8,
-        },
-      ],
+      lines: [.{ offset: 0, span: .{ file_id: 1, start: 0, end: 5 }, start_line: 19, start_col: 3 }],
     },
   ]
   .{ files, funcs }

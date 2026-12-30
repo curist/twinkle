@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Generate boot/lib/module/core_lib.tw from the sources in boot/prelude, boot/stdlib and
-boot/collector, the C runtime of native programs, and the version."""
+boot/collector, the C runtime of native programs, what shows their errors, and the version."""
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from collections import OrderedDict
@@ -41,6 +42,20 @@ def collect_tw_files(directory, prefix, vroot):
         entries.extend(collect_tw_files(full, f"{prefix}/{name}", vroot))
 
     return entries
+
+
+def with_imports(entry, folder, vroot):
+    """The program `entry` and all modules of `folder` that it uses, in the same places below `vroot`."""
+    found, waiting = {}, [entry]
+    while waiting:
+        name = waiting.pop()
+        if name in found:
+            continue
+        source = found[name] = (folder / name).read_text(encoding="utf-8")
+        for relative, module in re.findall(r"^use (\.?)([a-z_][a-z0-9_.]*)", source, re.M):
+            path = module.rstrip(".").replace(".", "/") + ".tw"
+            waiting.append(f"{Path(name).parent}/{path}" if relative else path)
+    return [(f"{vroot}/{name}", source) for name, source in found.items()]
 
 
 def build_dir_index(files, vroot):
@@ -114,7 +129,9 @@ def main():
         (f"{VIRTUAL_ROOT}/native/{file.name}", file.read_text(encoding="utf-8"))
         for file in (project_root / "tools" / "native").glob("twinkle*.[ch]")
     ]
-    all_files = sorted(prelude_files + stdlib_files + collector_files + runtime_files, key=lambda f: f[0])
+    # Each native program with traces has it as a part, see boot/compiler/native_renderer.tw.
+    renderer_files = with_imports("native_trace_renderer.tw", project_root / "boot", f"{VIRTUAL_ROOT}/renderer")
+    all_files = sorted(prelude_files + stdlib_files + collector_files + runtime_files + renderer_files, key=lambda f: f[0])
     dir_index = build_dir_index(all_files, VIRTUAL_ROOT)
 
     buf = []

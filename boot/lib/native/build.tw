@@ -8,12 +8,16 @@ use @std.fs
 use @std.path
 use @std.proc
 
+use compiler.codegen.c.call_table.{add_call_table, file_prefix, table_name}
 use lib.native.request.{Request, Written}
 use lib.native.runtime
 use lib.native.store
 use lib.native.store.{Store}
 use lib.native.toolchain
 use lib.native.toolchain.{Toolchain}
+
+// It runs once, at the end of a program, so only its size matters.
+options_for_RENDERER := ["-Oz", "-DTW_RENDERER"]
 
 /// What a build has done.
 pub type Report = .{
@@ -25,8 +29,20 @@ pub type Report = .{
   messages: String,
 }
 
+// What happens to a file. It is also the folder that the file is in.
+type Kind = {
+  // It becomes an object at once.
+  Plain,
+  // A part of the program that shows errors.
+  Renderer,
+  // Functions of a program with traces: clang writes assembly, which gets a table of its calls.
+  Traced,
+}
+
 // One file that becomes one object.
 type Unit = .{
+  kind: Kind,
+  // With the folder.
   name: String,
   // None for a file that is in the folder already.
   text: String?,
@@ -34,7 +50,17 @@ type Unit = .{
   key: String,
 }
 
-type Build = .{ tools: Toolchain, kept: Store, folder: String, common: String, jobs: Int }
+type Build = .{
+  tools: Toolchain,
+  kept: Store,
+  folder: String,
+  common: String,
+  jobs: Int,
+  // Whether the program is for a debugger.
+  debugger: Bool,
+  // The version of the tables for traces, "" without them.
+  tables: String,
+}
 
 // Compilers read these, so a file can become another object with another value.
 variables_of_COMPILERS := [
@@ -68,6 +94,11 @@ fn build_in_folder(req: Request, files: Vector<Written>, kept: Store, folder: St
   String,
 > {
   tools := try toolchain.find(req, folder)
+  debugger := req.c_options.contains("-g")
+  tables := case req.traces {
+    .Some(traces) => traces.version,
+    .None => "",
+  }
   headers := files.filter(fn(f) { f.name.ends_with(".h") })
   common := store.key(
     [
@@ -84,7 +115,7 @@ fn build_in_folder(req: Request, files: Vector<Written>, kept: Store, folder: St
     ),
   )
 
-  b := Build.{ tools, kept, folder, common, jobs }
+  b := Build.{ tools, kept, folder, common, jobs, debugger, tables }
   b.build_with(req, files, headers)
 }
 
@@ -111,7 +142,10 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
   Report,
   String,
 > {
-  try b.make_folder("objects")
+  for kind in [Kind.Plain, .Renderer, .Traced] {
+    try b.make_folder("objects/${kind.folder_of()}")
+    try b.make_folder(kind.folder_of())
+  }
   for header in headers {
     try b.write(header.name, header.text)
   }
@@ -122,7 +156,11 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
     .Files(own) => sources = own.concat(sources),
     .ByHand(file) => by_hand = [file].concat(by_hand),
   }
-  units := sources.map(fn(f) { b.unit(f) })
+  units := sources.map(fn(f) { b.unit(b.kind_of(f.text), f) })
+  case req.traces {
+    .Some(traces) => units = .concat(traces.renderer().map(fn(f) { b.unit(.Renderer, f) })),
+    .None => {},
+  }
   for file, i in by_hand {
     units = .append(try b.preprocessed(file, i))
   }
@@ -137,7 +175,7 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
   }
   messages = .concat(try b.link(req, units))
 
-  .Ok(.{ files: units.len(), compiled: missing.map(fn(u) { u.name }), messages })
+  .Ok(.{ files: units.len(), compiled: missing.map(fn(u) { u.shown_name() }), messages })
 }
 
 fn in_folder(b: Build, name: String) String {
@@ -164,32 +202,85 @@ fn write(b: Build, name: String, text: String) Result<Void, String> {
     })
 }
 
+fn folder_of(kind: Kind) String {
+  case kind {
+    .Plain => "plain",
+    .Renderer => "renderer",
+    .Traced => "traced",
+  }
+}
+
+// The compiler writes such a line in front of each function with positions.
+fn kind_of(b: Build, text: String) Kind {
+  if b.tables != "" and text.contains("\n#line 1 \"${file_prefix}") {
+    .Traced
+  } else {
+    .Plain
+  }
+}
+
+// The options that only files of this kind get.
+fn options_for(b: Build, kind: Kind) Vector<String> {
+  case kind {
+    .Plain => [],
+    .Renderer => options_for_RENDERER,
+    // Clang says in the assembly which line each call comes from. What debuggers read only gets into the program
+    // for one, and without the checksums of version 5, since there is no file for each function. Zig adds a -c to
+    // -S, and clang warns of that, and of options for C at the second step. Outlining makes functions of
+    // instructions that are the same in several places, and calls in them come from everywhere. Apple's clang does it
+    // below -O2.
+    .Traced => ["-mno-outline", "-Qunused-arguments"].concat(if b.debugger {
+      ["-gdwarf-4"]
+    } else {
+      ["-gline-tables-only", "-gno-column-info"]
+    }),
+  }
+}
+
+// All that happens to files of a kind.
+fn steps(b: Build, kind: Kind) String {
+  tables := case kind {
+    .Traced => b.tables,
+    _ => "",
+  }
+  store.key([kind.folder_of(), store.key(b.options_for(kind)), tables, "${b.debugger}"])
+}
+
 // The name is a part of the key, because it can be in the object.
-fn unit(b: Build, f: Written) Unit {
+fn unit(b: Build, kind: Kind, f: Written) Unit {
   .{
-    name: f.name,
+    kind,
+    name: "${kind.folder_of()}/${f.name}",
     text: .Some(f.text),
     size: f.text.len(),
-    key: store.key([b.common, f.name, f.text]),
+    key: store.key([b.common, b.steps(kind), f.name, f.text]),
+  }
+}
+
+// Others know the files of the program without a folder.
+fn shown_name(u: Unit) String {
+  case u.kind {
+    .Renderer => u.name,
+    _ => path.basename(u.name),
   }
 }
 
 // C by hand can include what nobody here knows of. So the text that counts is what clang makes of it. Not
 // as `.i`, since zig takes no processor for such a file.
 fn preprocessed(b: Build, file: String, number: Int) Result<Unit, String> {
-  name := "by_hand_${number}_${path.basename(file)}"
-  done := try b.run_compiler(["-I", ".", "-E", toolchain.absolute(file), "-o", name])
+  name := "${folder_of(.Plain)}/by_hand_${number}_${path.basename(file)}"
+  done := try b.run_compiler(["-E", toolchain.absolute(file), "-o", name])
   if done.exit_code != 0 {
     return .Err("the C compiler does not accept '${file}':\n${done.stderr}")
   }
   hash := try hash_of_file(b.in_folder(name)).map_err(fn(_) {
     "cannot read what the C compiler made of '${file}'"
   })
-  .Ok(.{ name, text: .None, size: 0, key: store.key([b.common, name, hash]) })
+  .Ok(.{ kind: .Plain, name, text: .None, size: 0, key: store.key([b.common, name, hash]) })
 }
 
 fn run_compiler(b: Build, words: Vector<String>) Result<proc.Finished, String> {
-  b.run(b.tools.words.concat(b.tools.options).concat(words))
+  b.run(b.tools.words.concat(b.tools.options).concat(["-I."]).concat(words))
 }
 
 fn run(b: Build, words: Vector<String>) Result<proc.Finished, String> {
@@ -254,24 +345,53 @@ fn make_object(b: Build, u: Unit) Result<String, String> {
     .None => {},
   }
   object := object_of(u.name)
-  done := try b.run_compiler(["-c", u.name, "-o", object])
-  if done.exit_code != 0 {
-    return .Err("the C compiler does not accept ${u.name}:\n${done.stderr}")
+  options := b.options_for(u.kind)
+  messages := ""
+  source := u.name
+  case u.kind {
+    .Traced => {
+      source = "${u.kind.folder_of()}/${path.stem(u.name)}.s"
+      messages = try b.compile(u, options.concat(["-S", u.name, "-o", source]))
+      try b.add_calls(u, source)
+    },
+    _ => {},
   }
+  messages = .concat(try b.compile(u, options.concat(["-c", source, "-o", object])))
   try b.kept
     .put(u.key, b.in_folder(object), b.folder)
     .map_err(fn(_) {
       "cannot write into '${b.kept.folder}', maybe for lack of space"
     })
-  .Ok(done.stderr)
+  .Ok(messages)
+}
+
+fn compile(b: Build, u: Unit, words: Vector<String>) Result<String, String> {
+  done := try b.run_compiler(words)
+  if done.exit_code == 0 {
+    .Ok(done.stderr)
+  } else {
+    .Err("the C compiler does not accept ${u.shown_name()}:\n${done.stderr}")
+  }
+}
+
+// Puts the table for traces into the assembly in the folder.
+fn add_calls(b: Build, u: Unit, assembly: String) Result<Void, String> {
+  text := try fs
+    .read_text(b.in_folder(assembly))
+    .map_err(fn(_) {
+      "cannot read what the C compiler made of ${u.shown_name()}"
+    })
+  with_table := try add_call_table(text, table_name(path.stem(u.name)), b.debugger).map_err(fn(why) {
+    "${u.shown_name()}: ${why}"
+  })
+  b.write(assembly, with_table)
 }
 
 fn link(b: Build, req: Request, units: Vector<Unit>) Result<String, String> {
   out := toolchain.absolute(req.out)
-  debugger := req.c_options.contains("-g")
 
   // On macOS a program has the names of these files, which are different each time. This leaves them out.
-  names := if b.tools.is_for_macos() and !debugger {
+  names := if b.tools.is_for_macos() and !b.debugger {
     ["-Wl,-S"]
   } else {
     []
@@ -287,7 +407,7 @@ fn link(b: Build, req: Request, units: Vector<Unit>) Result<String, String> {
   }
 
   // On macOS the lines are only in the object files, which go now.
-  if b.tools.is_for_macos() and debugger {
+  if b.tools.is_for_macos() and b.debugger {
     collected := try b.run(["dsymutil", out])
     if collected.exit_code != 0 {
       return .Err("dsymutil fails:\n${collected.stderr}")

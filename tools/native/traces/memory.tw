@@ -1,0 +1,15 @@
+// Needs more memory than it gets.
+fn grow(xs: Vector<Vector<Int>>) Vector<Vector<Int>> {
+  for i in 0..1000000 {
+    xs = .append(
+      collect k in 0..1000 {
+        i + k
+      },
+    )
+  }
+  xs
+}
+
+println("before")
+all := grow([])
+println(all.len())

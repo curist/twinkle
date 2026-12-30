@@ -38,8 +38,16 @@ Steps 6 and 7 meet here, and later blocking calls of C libraries.
 - A stack is walked from a position that is handed over, never from "the current thread". So it works for a task that waits, for an overflow and in a callback.
   After an overflow the handler runs on a stack of its own, where `TW_STATE` is not the one of the task: it starts from the context that was interrupted.
 - Frames of C libraries are skipped and do not end the walk.
+- A trace is a `struct tw_trace` on the stack of whoever makes it, and that of an overflow is at the start of the stack that ran out. So nothing about an error is shared between
+  threads until it ends the program. Two things exist once: `latest` in `twinkle_tasks.c`, the last task that had a turn, for deadlocks, which goes where the queues go;
+  and `tw_report`, the error that ends the program. With several threads, the first one has to take it and the others have to stand still.
 
-The branch for traces delivers the calls. Tasks and C libraries only use them.
+The calls are in `twinkle_trace.c`. Tasks and C libraries only use them:
+
+| Call | Meaning |
+| --- | --- |
+| `tw_trace_calls`, `tw_trace_overflow` | Note the addresses, from a frame on the stack that is handed over, or from where a signal came |
+| `tw_end_with` | Shows a message with such a trace, and ends the program |
 
 ## 4. C functions: compiler and runtime
 
@@ -53,7 +61,7 @@ The syntax is not decided. The author sees a proposal first.
 
 | Part | Its own files | Shared files it may touch |
 | --- | --- | --- |
-| Traces | `boot/lib/debug`, its own file in `tools/native` | `twinkle.c`, `c/module.tw` |
+| Traces | `boot/lib/debug`, its own file in `tools/native`, `positions.c` in the C of a program | `twinkle.c`, `c/module.tw` |
 | Checks (step 4) | its own pass in `codegen/c` | `c/body.tw` |
 | Cells and shared things (step 5) | `boot/commands/lsp.tw`, `codegen/c/shared_fields.tw`, the parts of the runtime for cells and buffers | `c/instructions.tw` |
 | Collector (step 6) | `boot/collector`, `twinkle_heap.c` | `twinkle.h` |
@@ -86,7 +94,7 @@ Each of these does several things that different parts change. Code is moved and
 
 `twk build --native` makes a program with nothing but a C compiler. All of it is in `boot/lib/native`. `tools/native/build.sh` only calls it, with the runtime of this folder.
 
-- **A step between C and object,** such as the tables for traces, goes into `make_object` in `build.tw`. Its options and version belong to the key in the store.
+- **A step between C and object,** goes into `make_object`, as the tables for traces do, in `build.tw`. Its options and version belong to the key in the store.
 - **More files of C and options for the linker,** such as those from `[c]` in `twinkle.toml`, go into `more_c` and `link_options` of the request (`request.tw`). Nothing else has to know about them.
 - **A new file `twinkle*.c` or `.h`** in `tools/native` is taken along without a list.
 - **`TW_RUNTIME_VERSION`** in `twinkle.h`, and the same number in `codegen/c/module.tw`, go up when both sides change together. Clang then refuses to mix versions.

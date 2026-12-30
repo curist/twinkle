@@ -60,16 +60,19 @@ struct task {
   int status;
 };
 
-// An error before it is an object. The memory is not that of the collector.
+// An error before it is an object. The memory is not that of the collector. Behind the message are the `count` addresses
+// of its trace.
 struct error {
   bool exits;
   int code;
-  size_t length;
+  size_t length, count;
   char message[];
 };
 
 static struct tw_queue ready, readers, parents;
 static struct task top;     // the top level of the program
+// The one that had the last turn, null if it has ended. Like the queues, it belongs to the loop.
+static struct task *latest;
 // The task that runs, null for the loop.
 #define current (TW_STATE->task)
 static tw_ref (*call_function)(tw_ref);
@@ -148,8 +151,6 @@ static struct tw_state *kept[KEPT_STACKS];
 static int kept_count;
 static uint64_t new_stacks;
 
-static char *start_of(const struct tw_state *stack) { return (char *)(stack + 1) - TW_STACK_SIZE; }
-
 // Null if the system has no addresses for it.
 static struct tw_state *new_stack(void) {
   // Of so many addresses, some TW_SPAN start at a multiple of it. The others go back.
@@ -165,7 +166,7 @@ static struct tw_state *new_stack(void) {
   if (end > range + TW_SPAN && munmap(range + TW_SPAN, (size_t)(end - range - TW_SPAN))) return 0;
   last = range;
   struct tw_state *stack = (struct tw_state *)(range + TW_SPAN - TW_BEHIND) - 1;
-  return mprotect(start_of(stack), TW_STACK_SIZE, PROT_READ | PROT_WRITE) ? 0 : stack;
+  return mprotect(tw_start_of_stack(stack), TW_STACK_SIZE, PROT_READ | PROT_WRITE) ? 0 : stack;
 }
 
 static struct tw_state *get_stack(void) {
@@ -281,11 +282,12 @@ void tw_forget_failures(bool (*is_alive)(tw_ref)) {
 // Makes `t->failure`.
 static void make_failure(struct task *t) {
   const struct error *e = t->error;
-  size_t size = (sizeof(struct tw_bytes) + e->length + 7) & ~(size_t)7;
-  t->value = tw_allocate(size, TW_HEADER(TW_BYTES, e->length));
-  memcpy(((struct tw_bytes *)t->value)->at, e->message, e->length);
+  size_t bytes = e->length + e->count * sizeof(uint64_t);
+  t->value = tw_allocate((sizeof(struct tw_bytes) + bytes + 7) & ~(size_t)7, TW_HEADER(TW_BYTES, bytes));
+  memcpy(((struct tw_bytes *)t->value)->at, e->message, bytes);
   struct tw_failure *f = NEW(tw_failure, TW_FAILURE);
   f->message = t->value;
+  f->length = (uint32_t)e->length;
   f->started = t->started;
   f->code = e->code;
   f->exits = e->exits;
@@ -324,50 +326,70 @@ static void give_turn(struct task *t) {
   // The thread goes on there, with the room that it has for objects.
   t->stack->ranges = TW_STATE->ranges;
 #ifdef TW_ASAN
-  __sanitizer_start_switch_fiber(&loop_sanitizer, start_of(t->stack), TW_STACK_SIZE);
+  __sanitizer_start_switch_fiber(&loop_sanitizer, tw_start_of_stack(t->stack), TW_STACK_SIZE);
 #endif
   tw_switch(&loop, t->place);
 #ifdef TW_ASAN
   __sanitizer_finish_switch_fiber(loop_sanitizer, 0, 0);
 #endif
   TW_STATE->ranges = t->stack->ranges;
+  latest = t->state == ENDED ? 0 : t;
   if (t->state == ENDED) finish(t);
 }
 
 // ── Errors ────────────────────────────────────────────────────────────────────────────────
 
+// Of an error that was an object. It keeps the place where it happened, whoever waited for the task.
+static struct tw_trace trace_of(const struct tw_failure *f) {
+  size_t size = (size_t)TW_LENGTH(f->message) - f->length;
+  struct tw_trace trace = {.count = size / sizeof *trace.at};
+  memcpy(trace.at, ((const struct tw_bytes *)f->message)->at + f->length, size);
+  return trace;
+}
+
 static _Noreturn void end_program(const struct tw_failure *f) {
   if (f->exits) tw_exit(f->code);
-  const struct tw_bytes *message = (const void *)f->message;
-  tw_die_with(message->at, (size_t)TW_LENGTH(message));
+  struct tw_trace trace = trace_of(f);
+  tw_end_with(((const struct tw_bytes *)f->message)->at, f->length, &trace);
 }
 
 static bool is_spawned(void) { return current && current != &top; }
 
 // The task that runs has failed. No code of it runs any more, not even `defer`. There may be little left of the stack, too
 // little for a collection, so the loop makes the object for the program.
-static _Noreturn void fail(const char *message, size_t length, bool exits, int code) {
-  if (length > INT32_MAX) length = INT32_MAX;
-  struct error *e = resized(0, sizeof *e + length);
-  *e = (struct error){.length = length, .exits = exits, .code = code};
+static _Noreturn void fail(const char *message, size_t length, const struct tw_trace *trace, bool exits, int code) {
+  size_t size = trace->count * sizeof *trace->at;
+  if (length > INT32_MAX - size) length = INT32_MAX - size;
+  struct error *e = resized(0, sizeof *e + length + size);
+  *e = (struct error){.length = length, .count = trace->count, .exits = exits, .code = code};
   memcpy(e->message, message, length);
+  memcpy(e->message + length, trace->at, size);
   current->error = e;
   end_task();
 }
 
 _Noreturn void tw_trap(const char *message) { tw_fail(message, strlen(message)); }
 
+static _Noreturn void fail_with(const char *message, size_t length, const struct tw_trace *trace) {
+  if (is_spawned()) fail(message, length, trace, false, 0);
+  tw_end_with(message, length, trace);
+}
+
 _Noreturn void tw_fail(const char *message, size_t length) {
-  if (is_spawned()) fail(message, length, false, 0);
-  tw_die_with(message, length);
+  struct tw_trace trace;
+  tw_trace_calls(&trace, __builtin_frame_address(0), TW_STATE);
+  fail_with(message, length, &trace);
 }
 
 _Noreturn void tw_exit_here(int code, const char *message) {
-  if (is_spawned()) fail(message, strlen(message), true, code);
+  if (is_spawned()) fail(message, strlen(message), &(struct tw_trace){0}, true, code);
   tw_exit(code);
 }
 
-static _Noreturn void overflowed(void) { tw_trap("stack overflow"); }
+// The handler left the trace at the start of the stack.
+static _Noreturn void overflowed(void) {
+  fail_with("stack overflow", strlen("stack overflow"), (const struct tw_trace *)tw_start_of_stack(TW_STATE));
+}
 
 // The function that a signal interrupted does not go on. When the handler returns, `f` runs with another
 // stack pointer. No call does this, and each system has its own names for these registers.
@@ -395,10 +417,19 @@ static void on_fault(int signal, siginfo_t *info, void *context) {
   uintptr_t range = (uintptr_t)STACK_POINTER((ucontext_t *)context) & -TW_SPAN;
   struct tw_state *stack = (struct tw_state *)(range + TW_SPAN - TW_BEHIND) - 1;
   uintptr_t at = (uintptr_t)info->si_addr;
-  if (at >= range && at < (uintptr_t)start_of(stack) && stack->task) {
+  if (tw_report.message) {
+    // While an error is shown. Without its trace it still says something.
+    continue_with(context, TW_EMPTY_STACK(stack), tw_report_plainly);
+    return;
+  }
+  if (at >= range && at < (uintptr_t)tw_start_of_stack(stack) && stack->task) {
     // An overflow is an error of the task like any other, but this handler can do very little. It has to return:
     // macOS takes whoever leaves in another way to be still in the handler, and ends the program at the
     // next overflow. The stack is empty from now on, since nothing on it runs any more.
+    // The trace goes where it ran out, which nobody reaches again so soon.
+    struct tw_trace trace;
+    tw_trace_overflow(&trace, context, stack);
+    memcpy(tw_start_of_stack(stack), &trace, sizeof trace);
     continue_with(context, TW_EMPTY_STACK(stack), overflowed);
     return;
   }
@@ -406,6 +437,26 @@ static void on_fault(int signal, siginfo_t *info, void *context) {
   if (write(2, other, sizeof other - 1) < 0) {}
   // Runs into the same fault again, now without this handler.
   sigaction(signal, &(struct sigaction){.sa_handler = SIG_DFL}, 0);
+}
+
+static void (*last_function)(void);
+static void start_last_function(void) {
+#ifdef TW_ASAN
+  __sanitizer_finish_switch_fiber(0, 0, 0);
+#endif
+  last_function();
+}
+
+_Noreturn void tw_run_on_new_stack(void (*f)(void)) {
+  last_function = f;
+  struct tw_state *stack = get_stack();
+  *stack = (struct tw_state){0}; // that of a task that used it before
+#ifdef TW_ASAN
+  __sanitizer_start_switch_fiber(0, tw_start_of_stack(stack), TW_STACK_SIZE);
+#endif
+  void *here;
+  tw_switch(&here, tw_new_place((char *)stack, start_last_function));
+  __builtin_unreachable();
 }
 
 // ── Time and input ────────────────────────────────────────────────────────────────────────
@@ -568,6 +619,14 @@ void tw_end_tasks(void) {
 
 // ── The loop ──────────────────────────────────────────────────────────────────────────────
 
+// The error has the trace of whoever was the last to wait, if it was not the end of a task that left the others
+// without help.
+static _Noreturn void deadlock(const char *message) {
+  struct tw_trace trace = {0};
+  if (latest) tw_trace_calls(&trace, TW_FRAME_OF_PLACE(latest->place), latest->stack);
+  tw_end_with(message, strlen(message), &trace);
+}
+
 // Nobody can go on, and nothing from outside will change that.
 static _Noreturn void end(void) {
   bool channel = top.state == IN_CHANNEL, task = top.state == FOR_TASK;
@@ -575,8 +634,8 @@ static _Noreturn void end(void) {
     channel |= t->state == IN_CHANNEL;
     task |= t->state == FOR_TASK;
   }
-  if (channel) tw_die("task deadlock: remaining tasks are all blocked on channels/awaits");
-  if (task) tw_die("task deadlock: remaining tasks are all blocked awaiting each other");
+  if (channel) deadlock("task deadlock: remaining tasks are all blocked on channels/awaits");
+  if (task) deadlock("task deadlock: remaining tasks are all blocked awaiting each other");
   // Of several that failed, the one that was started first.
   const struct tw_failure *first = 0;
   for (size_t i = 0; i < unasked_count; i++) {
@@ -624,7 +683,7 @@ _Noreturn void tw_run(void (*first)(void), void (*run_program)(void), tw_ref (*c
     _exit(1);
   }
 #ifdef TW_ASAN
-  __sanitizer_start_switch_fiber(0, start_of(stack), TW_STACK_SIZE);
+  __sanitizer_start_switch_fiber(0, tw_start_of_stack(stack), TW_STACK_SIZE);
 #endif
   void *never;
   tw_switch(&never, tw_new_place((char *)stack, give_turns));
@@ -674,8 +733,8 @@ tw_ref tw_task_await(tw_ref task) {
   tw_ref r = tw_task_try_await(task);
   if (tw_is_value(r)) return r;
   const struct tw_failure *f = (const void *)r;
-  const struct tw_bytes *message = (const void *)f->message;
-  if (is_spawned()) fail(message->at, (size_t)TW_LENGTH(message), f->exits, f->code);
+  struct tw_trace trace = trace_of(f);
+  if (is_spawned()) fail(((const struct tw_bytes *)f->message)->at, f->length, &trace, f->exits, f->code);
   end_program(f);
 }
 

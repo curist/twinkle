@@ -1,0 +1,48 @@
+//! From the spans that code generation notes to the line programs that a finished program
+//! carries (`lib.debug.section`). Both backends use it, so a trace names the same places.
+
+use compiler.artifacts.{DebugFile}
+use lib.debug.section.{FileEntry, LineEntry}
+use lib.source.registry
+use lib.source.registry.{FileRegistry}
+use lib.source.span
+use lib.source.span.{Span}
+
+/// The code from `offset` on comes from `span`. What an offset counts depends on the backend.
+pub type RawLine = .{ offset: Int, span: Span }
+
+/// The text of the files, which stays in the compiler.
+pub fn sources(files: Vector<DebugFile>) FileRegistry {
+  reg := registry.empty()
+  for f in files {
+    reg = .add_file_with_id(f.file_id, f.path, f.source)
+  }
+  reg
+}
+
+/// Adds line and column, so that nobody needs the text of a file to name a place in it.
+pub fn line_entries(reg: FileRegistry, lines: Vector<RawLine>) Vector<LineEntry> {
+  collect l in lines {
+    at := reg
+      .line_col(span.new(l.span.file_id, l.span.start, l.span.start))
+      .unwrap_or(.{ line: 0, column: 0 })
+    .{ offset: l.offset, span: l.span, start_line: at.line, start_col: at.column }
+  }
+}
+
+/// Those of `files` that one of `programs` refers to, so that a small program does not carry the names of
+/// the whole prelude.
+pub fn used_files(files: Vector<DebugFile>, programs: Vector<Vector<LineEntry>>) Vector<FileEntry> {
+  used: Dict<Int, Bool> = Dict.new()
+  for lines in programs {
+    for l in lines {
+      used[l.span.file_id] = true
+    }
+  }
+  collect f in files {
+    if !used.has(f.file_id) {
+      continue
+    }
+    .{ file_id: f.file_id, path: f.path }
+  }
+}

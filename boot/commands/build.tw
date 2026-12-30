@@ -198,7 +198,8 @@ fn build_from_c(file: String, parsed: ParseResult) Bool {
       eprintln("error: ${message}")
       false
     },
-    (.Some(out), .Ok(program)) => ensure_parent(out) and native.build_program(program, out, parsed),
+    (.Some(out), .Ok((program, traced))) => ensure_parent(out)
+      and native.build_program(program, traced, out, parsed),
   }
 }
 
@@ -605,7 +606,7 @@ fn build_native(artifacts: PipelineArtifacts, out: String, parsed: ParseResult) 
   case c_of(artifacts) {
     .Some(files) => {
       own := files.map(fn(f) { Written.{ name: f.name, text: f.text } })
-      native.build_program(.Files(own), out, parsed)
+      native.build_program(.Files(own), !artifacts.strip_debug, out, parsed)
     },
     .None => false,
   }
@@ -613,7 +614,7 @@ fn build_native(artifacts: PipelineArtifacts, out: String, parsed: ParseResult) 
 
 fn write_c(artifacts: PipelineArtifacts, folder: String) Bool {
   case c_of(artifacts) {
-    .Some(files) => case write_c_files(files, folder) {
+    .Some(files) => case write_c_files(files, folder, !artifacts.strip_debug) {
       .Ok(_) => {
         println("C output: ${folder}")
         true

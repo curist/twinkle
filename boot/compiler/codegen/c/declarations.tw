@@ -22,10 +22,14 @@ types_of_headers := [
   "rt_types__Variant",
 ]
 
-/// The lines for `uses`. The file writes those for the functions in `declared` itself.
+/// The lines for `uses`. The file writes those for the functions in `declared` itself. All that comes behind these
+/// lines is between `TW_KEEP_CALLS_APART` and its end, which the file has to write.
 pub fn declare(ctx: Context, uses: Uses, declared: Dict<String, Bool>) Vector<String> {
   headers: Dict<String, Bool> = Dict.new()
   functions: Vector<String> = []
+
+  // The headers define these already.
+  in_c: Vector<String> = []
   for name in uses.functions.keys().sort() {
     case ctx.imports[name] {
       .Some(imp) => if has_c_version(imp) {
@@ -36,7 +40,7 @@ pub fn declare(ctx: Context, uses: Uses, declared: Dict<String, Bool>) Vector<St
       .None => cond {
         declared.has(name) => {},
         is_in_c(name) => {
-          functions = .append("${head(ctx, name)};")
+          in_c = .append("${head(ctx, name)};")
           case header_of(name) {
             .Some(header) => headers[header] = true,
             .None => {},
@@ -87,6 +91,8 @@ pub fn declare(ctx: Context, uses: Uses, declared: Dict<String, Bool>) Vector<St
     .concat(pointers)
     .concat(globals)
     .concat(data)
+    .concat(in_c)
+    .append("TW_KEEP_CALLS_APART")
     .concat(functions)
 }
 
