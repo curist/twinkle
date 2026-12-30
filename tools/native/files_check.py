@@ -17,10 +17,25 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, copy_of_runtime, read_c
+from check import HERE, ROOT, builder, copy_of_runtime, read_c
 
-ENTRY = 'examples/performance/native/awfy.tw'
+MODULES = 'examples/performance/awfy/twinkle'
+# The program has a few of these modules, and enough functions that take clang no time to get a second file of functions.
+STEPS = 100
+PROGRAM = {
+    'steps.tw': ''.join(f'''pub fn step_{i}(n: Int) {{
+  if n > {i} {{ println("more than {i}") }}
+  if n == {i} {{ println("the same as {i}") }}
+  if n < {i} {{ println("less than {i}") }}
+}}
+
+''' for i in range(STEPS)),
+    'main.tw': 'use steps\n' + ''.join(f'use {MODULES.replace("/", ".")}.{m}\n' for m in ('bounce', 'nbody', 'queens', 'towers')) +
+    'println("${bounce.run(1)} ${nbody.run(1)} ${queens.run(1)} ${towers.run(1)}")\n' +
+    ''.join(f'steps.step_{i}(7)\n' for i in range(STEPS)),
+}
 
 
 def moved(text):
@@ -44,7 +59,7 @@ EDITS = [
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--twk', default=os.path.abspath(os.environ.get('TWK', f'{ROOT}/target/twk')))
+    p.add_argument('--twk', default=os.path.abspath(builder(os.environ.get('TWK', f'{ROOT}/target/twk'))))
     args = p.parse_args()
     failed = 0
 
@@ -54,7 +69,10 @@ def main():
         print(f'{"FAILED" if problem else "ok":7}{name}' + (f': {problem}' if problem else ''), flush=True)
 
     with tempfile.TemporaryDirectory() as folder:
-        shutil.copytree(f'{ROOT}/examples/performance', f'{folder}/examples/performance')
+        shutil.copytree(f'{ROOT}/{MODULES}', f'{folder}/{MODULES}')
+        for file, text in PROGRAM.items():
+            with open(f'{folder}/{file}', 'w') as f:
+                f.write(text)
         shutil.copy(f'{ROOT}/twinkle.toml', folder)
         stores = 0
 
@@ -91,7 +109,7 @@ def main():
 
         def write(*options):
             """Always into the same folder, as somebody would who edits a program."""
-            subprocess.run([args.twk, 'build', f'{folder}/{ENTRY}', '--c-files', f'{folder}/c', *options],
+            subprocess.run([args.twk, 'build', f'{folder}/main.tw', '--c-files', f'{folder}/c', *options],
                            check=True, stdout=subprocess.DEVNULL)
             return read_c(f'{folder}/c')
 
@@ -99,6 +117,8 @@ def main():
         for kind, options in ('without traces', ['--strip-debug']), ('with traces', []):
             store = empty()
             before = write(*options)
+            functions = {file for file in before if file.endswith('.c')} - {'collector.c', 'positions.c', 'program.c'}
+            report(f'{kind}, the functions are in more than one file', '' if len(functions) > 1 else f'only in {functions}')
             names, of, program = build('first', store)
             report(f'{kind}, a first build compiles everything', '' if len(names) == of else f'{len(names)} of {of}')
             if options:
@@ -110,7 +130,7 @@ def main():
             report(f'{kind}, the same program again', f'compiles {names}' if names else '' if again == program else 'other bytes')
 
             for i, (name, file, old, new, most) in enumerate(EDITS):
-                path = f'{folder}/examples/performance/awfy/twinkle/{file}.tw'
+                path = f'{folder}/{MODULES}/{file}.tw'
                 with open(path) as f:
                     text = f.read()
                 if old not in text:
@@ -132,7 +152,7 @@ def main():
                     problem = 'other bytes than with an empty store'
                 report(f'{kind}, {name}', problem)
             if options:
-                shutil.copytree(f'{ROOT}/examples/performance', f'{folder}/examples/performance', dirs_exist_ok=True)
+                shutil.copytree(f'{ROOT}/{MODULES}', f'{folder}/{MODULES}', dirs_exist_ok=True)
 
         # ── The compiler, which the runtime belongs to ──
         with open(f'{folder}/c/version.txt') as f:
@@ -186,22 +206,40 @@ def main():
         report('a changed header', '' if len(names) == of else f'compiles {len(names)} of {of}')
 
         # ── A store that breaks ──
-        shared = empty()
-        both = [command(name, shared) for name in ('one', 'other')]
-        running = [subprocess.Popen(words, env=environment, stderr=subprocess.PIPE, text=True) for words, environment in both]
-        errors = [r.communicate()[1] for r in running]
-        report('two builds at once', '\n'.join(errors) if any(r.returncode for r in running) else
-               '' if read('one') == read('other') == program else 'other bytes')
-
         # Stands for clang and does something else at the first file that it compiles.
         def clang(name, act):
             real = 'zig cc' if shutil.which('zig') else 'clang'
             path = f'{folder}/{name}'
             with open(path, 'w') as f:
-                f.write(f'#!/usr/bin/env bash\nif [[ " $* " == *" -c "* ]] && mkdir "{path}.once" 2>/dev/null; then\n'
+                f.write(f'#!/usr/bin/env bash\nif [[ " $* " == *" -c "* ]] && mkdir "{path}.once$WHO" 2>/dev/null; then\n'
                         f'  output="${{@: -1}}"\n  {act}\nfi\nexec {real} "$@"\n')
             os.chmod(path, 0o755)
             return path
+
+        # Each build says that it is about to compile a first file, and then waits until the other one says it too.
+        meets, shared = clang('meets', f'[ -z "$WHO" ] || (cd "{folder}" && exec 3<>came_$OTHER && echo >came_$WHO && read _ <&3)'), empty()
+        names = 'one', 'other'
+        for name in names:
+            os.mkfifo(f'{folder}/came_{name}')
+            os.makedirs(f'{folder}/{name}')
+
+        def beside(name, other):
+            words, environment = command(name, shared, CC=meets, WHO=name, OTHER=other)
+            built = subprocess.run(words, env=environment, capture_output=True, text=True)
+            # The other one must not wait for a build that is over.
+            os.write(pipes[name], b'\n')
+            return built.returncode, built.stderr, re.findall(r'compiled (\d+) of', built.stderr)
+
+        # Open all the time, so that nobody waits for a pipe to be opened and nothing in it is lost.
+        pipes = {name: os.open(f'{folder}/came_{name}', os.O_RDWR) for name in names}
+        with ThreadPoolExecutor(2) as pool:
+            both = list(pool.map(beside, names, reversed(names)))
+        for pipe in pipes.values():
+            os.close(pipe)
+        good = build('alone', empty(), CC=meets)[2]
+        report('two builds at once', '\n'.join(said for _, said, _ in both) if any(code for code, _, _ in both) else
+               f'one of them had nothing to do: {both}' if any(compiled in ([], ['0']) for _, _, compiled in both) else
+               '' if read('one') == read('other') == good else 'other bytes')
 
         ended = empty()
         half = clang('half', 'echo half > "$output"; exit 1')
