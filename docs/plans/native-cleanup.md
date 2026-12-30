@@ -4,12 +4,17 @@ From a review of the whole C backend on 2026-12-30, at `27843f2a`. The design he
 the core. The weak spot is agreements between two files that nothing checks. Several of them matter as soon as
 there are several threads.
 
+## The rule
+
+What two sides have to agree on is written in one place, and the other side gets it from there. A check that compares two
+numbers is only for what cannot be derived.
+
 ## Before several threads
 
 | | What | Why | Fix | Before step |
 |---|---|---|---|---|
-| [ ] | The size of the collector's state is compared with itself: `rest[37]` and the assert in `twinkle_heap.c`, while the real number is `state_size()` in `boot/collector/heap.tw` | One more word in `heap.tw`, and the collector writes over other data without a message | The compiler writes the number into the program, and clang compares | 6 |
-| [ ] | The type ids of the runtime are counted by hand: `TW_TASK` in `twinkle.h`, `first_of_program` in `type_ids.tw`, `offsets_of_tasks` in `collector.tw` | A type added in one place gets the id of another type | Two asserts in `program.c` | any |
+| [ ] | The size of the collector's state is compared with itself: `rest[37]` and the assert in `twinkle_heap.c`, while the real number is `state_size()` in `boot/collector/heap.tw` | One more word in `heap.tw`, and the collector writes over other data without a message | Only `heap.tw` knows the size. The compiler takes it from there into the program, which has the memory for it. No number in C | 6 |
+| [ ] | The type ids of the runtime are counted by hand: `TW_TASK` in `twinkle.h`, `first_of_program` in `type_ids.tw`, `offsets_of_tasks` in `collector.tw` | A type added in one place gets the id of another type | One list in `twinkle.h` with a line for each type, from which its id, name and layout come. The compiler counts the types of a program from 0, and C puts them behind those of the runtime. Clang finds the places of the references. No number in the compiler | any |
 | [ ] | `TW_RUNTIME_VERSION` goes up by hand, and nobody notices when it does not | C from an older `twk` passes the check and then fails in a strange way, or has wrong type ids | A hash of the code, with a test that says when it is out of date, as `call_table.version` has | any |
 | [ ] | Each pass over instructions is a walk of its own that ends in `_ =>` | A new instruction is skipped in silence: a lost tail call, or a function that is missing | One function that lists all instructions and gives their inner bodies and functions | 4 |
 | [ ] | What threads share is a list of names (`shared_fields.tw`, `versions.tw`) | A new field or global that changes is a race, and no test fails | Say it where the field or global is defined. A test fails for each one without an answer | 5 |
