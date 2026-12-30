@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check native-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes record-parameters-mistakes record-results-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes record-parameters-mistakes record-results-mistakes
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -34,6 +34,7 @@ help:
 	@printf '  make bundle-cli        Rebuild stage2 payload and build Deno target/twk\n'
 	@printf '  make cli               Alias for bundle-cli\n'
 	@printf '  make native-test       Compare native programs, through C, with Wasm\n'
+	@printf '  make native-linux-test The same for Linux, in a container\n'
 	@printf '  make fmt               Format boot compiler .tw source files\n'
 	@printf '  make bench             Run the Vector benchmark suite (examples/performance/compiler/)\n'
 	@printf '  make bench-guard       Check vector scaling/bulk-copy guards\n'
@@ -95,8 +96,13 @@ library-check:
 
 # Programs as native ones, through C, with the target/twk that exists. Some parts only:
 #   tools/native/run_all.py connection limits
-native-test:
+native-test: boot/lib/module/core_lib.tw
 	python3 tools/native/run_all.py
+
+# The same for Linux from another system, in a container. `--arch amd64` in LINUX_FLAGS is for the other
+# processor, if the container system can emulate it.
+native-linux-test: boot/lib/module/core_lib.tw
+	tools/native/linux_check.sh $(LINUX_FLAGS)
 
 # Build the Rust stage0 compiler used to bootstrap the self-hosted compiler.
 # File target so downstream rules rebuild only when Rust sources change.

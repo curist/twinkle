@@ -13,16 +13,39 @@ static const uint8_t *tw_text_bytes(tw_ref s) {
   return (const uint8_t *)TW_OBJECT(rt_types__ArrayByte, TW_FIELD(rt_types__String, s, f_bytes))->at;
 }
 
+typedef uint8_t tw_block __attribute__((vector_size(16)));
+
+// The same as `memcmp`. The one in musl looks at one byte after the other, and strings are compared all the
+// time.
+static int tw_compare_bytes(const uint8_t *a, const uint8_t *b, size_t length) {
+  for (; length >= 16; a += 16, b += 16, length -= 16) {
+    tw_block x, y;
+    memcpy(&x, a, 16);
+    memcpy(&y, b, 16);
+    if (__builtin_reduce_or(x ^ y)) break;
+  }
+  if (length >= 8) {
+    uint64_t x, y;
+    memcpy(&x, a, 8);
+    memcpy(&y, b, 8);
+    if (x == y) a += 8, b += 8, length -= 8;
+  }
+  for (; length; a++, b++, length--) {
+    if (*a != *b) return *a - *b;
+  }
+  return 0;
+}
+
 static int32_t rt_str__eq(tw_ref a, tw_ref b) {
   int32_t length = tw_text_length(a);
   if (length != tw_text_length(b)) return 0;
-  return a == b || memcmp(tw_text_bytes(a), tw_text_bytes(b), (size_t)length) == 0;
+  return a == b || tw_compare_bytes(tw_text_bytes(a), tw_text_bytes(b), (size_t)length) == 0;
 }
 
 static int32_t rt_str__cmp(tw_ref a, tw_ref b) {
   int32_t length_a = tw_text_length(a), length_b = tw_text_length(b);
   int32_t shorter = length_a < length_b ? length_a : length_b;
-  int order = memcmp(tw_text_bytes(a), tw_text_bytes(b), (size_t)shorter);
+  int order = tw_compare_bytes(tw_text_bytes(a), tw_text_bytes(b), (size_t)shorter);
   if (order == 0) order = length_a - length_b;
   return (order > 0) - (order < 0);
 }
@@ -30,10 +53,8 @@ static int32_t rt_str__cmp(tw_ref a, tw_ref b) {
 static int32_t twinkle_text__same_at(tw_ref s, int64_t at, tw_ref part) {
   int32_t last = tw_text_length(s) - tw_text_length(part);
   if (at < 0 || at > last) return 0;
-  return memcmp(tw_text_bytes(s) + at, tw_text_bytes(part), (size_t)tw_text_length(part)) == 0;
+  return tw_compare_bytes(tw_text_bytes(s) + at, tw_text_bytes(part), (size_t)tw_text_length(part)) == 0;
 }
-
-typedef uint8_t tw_block __attribute__((vector_size(16)));
 
 // Compares the first and the last byte of `part` with 16 places at once, and looks closer only where
 // both agree somewhere. A search that jumps to the next first byte with `memchr` is slow in a text
@@ -62,7 +83,7 @@ static int64_t twinkle_text__find(tw_ref s, tw_ref part, int64_t from) {
     }
     for (; at < next; at++) {
       if (text[at] == first && ends[at] == end &&
-          memcmp(text + at + 1, wanted + 1, (size_t)(length - 2)) == 0) return at;
+          tw_compare_bytes(text + at + 1, wanted + 1, (size_t)(length - 2)) == 0) return at;
     }
   }
   return -1;

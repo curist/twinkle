@@ -19,7 +19,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, outcome
+from check import HERE, ROOT, jobs, natively, outcome
 
 FOLDER = f'{HERE}/allocations'
 LIMITS = f'{FOLDER}/limits.txt'
@@ -36,10 +36,10 @@ def count(name, args, folder):
     counts = []
     for rounds in (ROUNDS, 2 * ROUNDS):
         want = outcome([args.twk, 'run', source, '--', str(rounds)])
-        got = outcome([exe, str(rounds)])
+        got = outcome(natively([exe, str(rounds)]))
         if got != want or want[2] != 0:
             return f'natively {got}, with twk run {want}'
-        p = subprocess.run([exe, str(rounds)], capture_output=True, text=True)
+        p = subprocess.run(natively([exe, str(rounds)]), capture_output=True, text=True)
         found = re.search(r'^allocations: (\d+)', p.stderr, re.M)
         if not found:
             return 'prints no number of allocations'
@@ -52,7 +52,7 @@ def main():
     p.add_argument('names', nargs='*', metavar='NAME')
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     p.add_argument('--record', action='store_true')
-    p.add_argument('--jobs', type=int, default=4)
+    p.add_argument('--jobs', type=int, default=jobs(4))
     args = p.parse_args()
     known = sorted(f[:-3] for f in os.listdir(FOLDER) if f.endswith('.tw'))
     if unknown := set(args.names) - set(known):

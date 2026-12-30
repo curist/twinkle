@@ -7,6 +7,7 @@ the same time.
 The output of a part comes when it has ended. Most parts look for mistakes with the collector as well,
 by collecting far more often than usual (tools/native/twinkle_heap.c). Longer versions:
 
+    tools/native/linux_check.sh                    in a container, for Linux from another system
     tools/native/benchmark_check.py --every 1009
     tools/native/self_build.py --every 500000
     tools/native/collector_check.py --seeds 5000
@@ -22,26 +23,28 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from check import HERE, ROOT, often
+from check import HERE, ROOT, jobs, often
 
 # The longest first, so that none of them is left alone at the end. The same random programs each time,
 # and limits of processor time, so that the outcome does not depend on luck or on what else is running.
 # `make fuzz` and the nightly tests are there for new programs.
 TOGETHER = {
     'programs': ([f'{HERE}/check.py'], {}),
-    'library': ([f'{HERE}/library_check.py', *shlex.split(os.environ.get('LIBRARY_CHECK_FLAGS', '--cases 15 --seed 1'))], {}),
+    'library': ([f'{HERE}/library_check.py', *shlex.split(os.environ.get('LIBRARY_CHECK_FLAGS', '--cases 15 --seed 1')),
+                 '--jobs', str(jobs(4))], {}),
     'random': ([f'{ROOT}/tools/program_fuzz/run.py', '--compiler', f'{HERE}/twk', '--count', '6',
-                '--seed', '1000000', '--limit', '100'],
+                '--seed', '1000000', '--limit', '100', '--jobs', str(jobs(4))],
                often(7)),
     'collector': ([f'{HERE}/collector_check.py'], {}),
     'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
     'connection': ([f'{HERE}/connection_check.py'], {}),
     'allocations': ([f'{HERE}/allocation_check.py'], {}),
     'text': ([f'{HERE}/text_check.py'], {}),
+    'system': ([f'{HERE}/system_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
 }
 # On its own: it prints times that should mean something, and needs much memory.
-ALONE = {'self_build': ([f'{HERE}/self_build.py'], {})}
+ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('SELF_BUILD_FLAGS', ''))], {})}
 
 
 def run(command, environment):
@@ -55,7 +58,7 @@ def main():
     parts = {**TOGETHER, **ALONE}
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('parts', nargs='*', metavar='PART', help=f'default: all of {" ".join(parts)}')
-    p.add_argument('--jobs', type=int, default=3, help='parts at a time. Each uses several cores')
+    p.add_argument('--jobs', type=int, default=jobs(3), help='parts at a time. Each uses several cores')
     args = p.parse_args()
     for name in args.parts:
         if name not in parts:

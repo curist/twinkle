@@ -1,0 +1,18 @@
+// The bits of a NaN that a calculation gives, once when the program runs and once when clang could
+// know it before.
+use @std.proc
+
+zero := proc.args().len().to_float() - 1.0
+infinity := 1.0 / zero
+
+println((zero / zero).bits())
+println((infinity - infinity).bits())
+println((infinity * zero).bits())
+println((0.0 / 0.0).bits())
+println(Float.sqrt(-1.0 - zero).bits())
+println((infinity % 2.0).bits())
+println(Float.min(zero / zero, 1.0).bits())
+println(Float.max(1.0, zero / zero).bits())
+
+// By hand, with the sign.
+println(Float.from_bits(-2251799813685248).bits())

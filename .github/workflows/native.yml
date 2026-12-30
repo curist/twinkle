@@ -1,0 +1,103 @@
+name: Native
+
+# Programs through C, on Linux with both processors, compared with the same programs on Wasm. macOS is
+# for `make native-test` on the machine of whoever changes something.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The compiler is the same Wasm on every machine, and takes long to build.
+  compiler:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+
+      - name: Build the compiler
+        run: make bundle-cli
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiler
+          path: |
+            target/boot.wasm
+            target/renderer.wasm
+          retention-days: 1
+
+  native:
+    needs: compiler
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: ubuntu-24.04
+          - system: ubuntu-24.04-arm
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 60
+    env:
+      # What one program may use. Several run at the same time.
+      TW_HEAP_MB: 3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiler
+          path: target
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Set up zig
+        run: |
+          tools/native/install_zig.sh "$RUNNER_TEMP/zig"
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+
+      # Zig has no sanitizer for addresses, so the builds with it use the clang of the system.
+      - name: Set up clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 libclang-rt-18-dev
+          sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
+
+      - name: Build the command line tool
+        run: make quick-bundle-cli
+
+      - name: Run the tests of native programs
+        run: make native-test

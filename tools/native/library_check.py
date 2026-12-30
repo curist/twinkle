@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'library_check'))
 import run
 
-from check import limited, often
+from check import limited, natively, often
 
 GUARDED = '''fn guarded(id: String, f: fn() String) {
   case Task.spawn(f).try_await() {
@@ -61,7 +61,7 @@ def run_natively(compiler, entries, folder):
         return run_natively(compiler, entries[:half], folder) | run_natively(compiler, entries[half:], folder)
     got, started = {}, 0
     while True:
-        p = subprocess.run(limited([path, str(started)], 300), capture_output=True, text=True, errors='replace',
+        p = subprocess.run(limited(natively([path, str(started)]), 300), capture_output=True, text=True, errors='replace',
                            timeout=6000, env=env)
         case = None
         for line in p.stdout.split('\n'):

@@ -56,7 +56,7 @@ def write(program, folder):
 def outcome(compiler, path, limit):
     # Processor time, so that it makes no difference what else is running. The other limit is for programs
     # that wait for something, and far away.
-    limited = ['/bin/sh', '-c', f'ulimit -t {math.ceil(limit)}; exec "$0" "$@"', compiler, 'run', path]
+    limited = ['/bin/sh', '-c', f'ulimit -S -t {math.ceil(limit)}; exec "$0" "$@"', compiler, 'run', path]
     p = subprocess.Popen(limited, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, errors='replace', start_new_session=True)
     try:

@@ -542,7 +542,7 @@ Details that need care:
 | `f64` remainder, `parse_float` | `rt.core` has the first. The second needs JavaScript's rules for what a number looks like |
 | Secrets of dicts | From the system's generator, at start, as in [dict-hash.md](dict-hash.md) |
 | `run_wasm` | Has no native form, and does not need one, see [`twk run`](#twk-run) |
-| Errors of files | The fixed words that `@std.fs` expects |
+| Errors of files | The fixed words that `@std.fs` expects, and for all others the message that Deno has |
 
 `extern` blocks that name JavaScript objects (`console`, `canvas`) are an error at compile time for the native
 target.
@@ -882,9 +882,12 @@ What to know:
   sanitizers use the clang of the system.
 - `-O0` has checks for undefined behaviour of its own, which are switched off.
 - Without `-mcpu=baseline` a program is made for the processor of this machine, and may not run on an older one.
+- **For another system** there is `--target`, or `NATIVE_TARGET` in the environment: `tools/native/build.sh prog.tw -o prog --target x86_64-linux-musl`. On a Linux machine
+  musl is the default as well, see [Systems](#systems). There is no `--check` for another system.
+- `tools/native/install_zig.sh` fetches the version that the tests are made with, and checks its hash. CI uses it.
 - Every object file stays in a cache, `target/zig-cache`. `make native-test` uses a cache that is removed at the end.
 
-**Cosmopolitan** ([jart/cosmopolitan](https://github.com/jart/cosmopolitan), 5.1.0 of December 2026) is something to try for releases once the Linux port is done:
+**Cosmopolitan** ([jart/cosmopolitan](https://github.com/jart/cosmopolitan), 5.1.0 of December 2026) is something to try for releases:
 one file that runs on Linux, macOS, Windows and the BSDs, on x64 and arm64. Windows would then need far less work of its own. Not for everyday builds: its default
 compiler is GCC, and we need clang for functions with several results, which it calls experimental. On Apple's processors a program needs a small loader. C libraries
 have to be compiled with its tools or loaded at run time. To find out: does the compiler build, does it write the same Wasm, and how fast is it?
@@ -919,8 +922,34 @@ the repository. The Rust compiler can stay as a second opinion for as long as it
 
 ### Systems
 
-macOS on arm64 first. Linux on arm64 and x64 needs other code for switching stacks, the event loop and finding the stack. Browsers stay with Wasm.
-Windows is a separate project, mostly because of host functions.
+Programs run on macOS with arm64, and on Linux with arm64 and x86-64. Browsers stay with Wasm. Windows is a separate project, mostly because of host
+functions. Tasks will need code for each system: switching stacks and the event loop.
+
+**There is one way for all systems, and no `#ifdef` for any of them.** What the runtime asks the system is POSIX, or a call that macOS and Linux share. If a system
+refuses something, the program ends with a message and does not try a second way. Only processors differ, in `tools/native/twinkle_processor.h`: which registers a function has to leave as
+they were. Where systems would show a difference, the runtime does the work itself:
+
+| | What differs | What we do |
+| --- | --- | --- |
+| Stack | Each system has another function that says where it is, and other sizes of the guard behind it | The stack is memory of our own, with a guard that is larger than any frame. So the collector and the handler for faults know both ends |
+| Default size of the heap | A container can have far less memory than the machine, and is stopped without a message if it takes more | Half of what the machine has, or half of the limit of the container or service. No POSIX call tells that limit, so it is read from files (cgroup v2 and v1), which are not there on macOS |
+| Errors of files | The texts of macOS, glibc and musl differ, and all of them from those on Wasm | The code, text and full path that programs see on Wasm. Paths are resolved first, as there: `""` is the current folder, and `missing/..` exists |
+| Order of a folder | The system's own, different on each | By name |
+| NaN | x86-64 sets the sign of a NaN that it calculates, arm64 does not, and clang gives one without if it calculates ahead | `Float.bits` gives the one without a sign everywhere, also if somebody made the one with a sign by hand. A NaN with other bits keeps them. Wasm leaves the sign open |
+| `char` | Has no sign on Linux with arm64 | `-fsigned-char` |
+| `memcmp` | One byte after the other in musl | A function of our own for strings |
+| Standard output | musl ignores a wish for a larger buffer | We bring the buffer |
+| `sin`, `pow` and others | Last digit | Accepted, see [Host functions](#host-functions) |
+
+**Address space.** A program reserves more than it uses, for the heap, the stack and buffers. Linux allows that by default. If it is told to promise only the
+memory that it has (`vm.overcommit_memory=2`), or if there is a limit for the address space (`ulimit -v`), the program ends at the start with a message.
+A smaller `TW_HEAP_MB` helps then, as long as there is room for the stack.
+
+**A program for Linux is one file** that needs no library of the system, because musl is linked into it. So it runs on every distribution, and in an empty container. A program with
+glibc would need that version or a newer one on the other machine. What speaks for glibc, a fast `malloc`, does not matter here, since objects have a heap
+of their own. `--target x86_64-linux-gnu` makes such a program all the same, which C libraries that only exist for glibc may need. With arm64 that is tested. With
+x86-64 it is not: under the emulator of a Mac such programs of zig crash before `main` as soon as they have a larger array that starts with zeros, also without any code of ours. A real processor has to show whether
+that is the emulator.
 
 Clang on macOS comes with the command line tools of Xcode. The linker signs programs for use on the same machine; passing them on to
 others needs a signature from Apple's program.
@@ -953,6 +982,11 @@ Two backends for the same module are the best test we can have: **every program 
 **The outcome must not depend on luck or on what else the machine is doing.** Limits count processor time, `make native-test` runs the same random
 programs each time, and forced collections get a bounded amount of work (`TW_GC_WORK_MB`), so that a program with a large heap does not take minutes. New random
 programs are for `make fuzz` and the nightly tests, which print the seed of a failure.
+
+**On Linux** the same tests run. In CI (`.github/workflows/native.yml`) they do so on machines with each of the two processors. From another system, `tools/native/linux_check.sh` compiles there and
+runs the programs in a container, with `--arch amd64` for the other processor if the container system can emulate it. `NATIVE_TARGET` and `NATIVE_RUN` in `check.py` are
+what it is made of. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers and NaN. The
+address sanitizer needs the clang of the system that the program runs on, so its builds are only for macOS and for Linux machines.
 
 [Wastrel](https://codeberg.org/andywingo/wastrel) compiles Wasm with garbage collection to C as well, and uses Whippet. It needs Linux, and GCC for tail calls, so it is nothing to build on, but
 a good comparison: the same `.wasm`, with our host functions added, in a container.
@@ -1115,6 +1149,6 @@ So that nothing gets lost. **Ideas for speed and memory** have a list of their o
 | Interpreter for the `LinkedModule` | `twk run`, checks both backends | M | | Yes |
 | Threads with a heap each | Several cores | L | Collector state in one struct | |
 | Shared values between threads | The same without copies | XL | Safe ownership | |
-| Linux | More users of the binary | M | Stage 4 | |
+| Linux | More users of the binary. Done, without tasks | M | Stage 4 | |
 | Raw memory for user code | Structs of C without copies | S | A decision on safety | |
 | Machine code without C | No clang, stack maps, any tail call | XL | Reuses collector and host functions | |

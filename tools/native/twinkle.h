@@ -10,12 +10,15 @@
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
 
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "twinkle_system.h"
 
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma clang diagnostic ignored "-Wunused-variable"
@@ -53,6 +56,8 @@
 
 // Ends the program with an error. Output that was printed before comes out first.
 _Noreturn __attribute__((cold, noinline)) void tw_trap(const char *message);
+// The same with a message that can contain zeros.
+_Noreturn __attribute__((cold, noinline)) void tw_fail(const char *message, size_t length);
 
 #ifdef TW_NO_CHECKS
 #define TW_CHECK(ok, message) ((void)0)
@@ -327,7 +332,9 @@ TW_INLINE int64_t tw_trunc(double x) {
 TW_INLINE int64_t tw_bits(double x) {
   int64_t n;
   memcpy(&n, &x, 8);
-  return n;
+  // A NaN that a calculation gives has the sign set on x86-64, and not on arm64 or if clang calculates
+  // ahead. Here it never has. A NaN with other bits as well keeps all of them.
+  return n == (int64_t)0xFFF8000000000000 ? 0x7FF8000000000000 : n;
 }
 TW_INLINE double tw_from_bits(int64_t n) {
   double x;
@@ -403,6 +410,9 @@ extern uint64_t tw_start_time;
 extern char *tw_open_file;
 extern size_t tw_open_size;
 extern bool tw_input_ended;
+
+// Random bytes that are fit for secrets, at most 256 at once.
+void tw_random_bytes(void *to, size_t size);
 
 // Defined by the program. The ids of types are below `tw_type_count`, and none is 0.
 extern const char *const tw_type_names[];

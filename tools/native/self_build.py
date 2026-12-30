@@ -5,6 +5,8 @@ Wasm and the same C. The largest program there is, and it needs most of the runt
     tools/native/self_build.py [--keep FOLDER] [CLANG_OPTION ...]
     tools/native/self_build.py --every 3000000       looks for mistakes with the collector: collects at
                                                      every so many allocations, and checks all objects
+    tools/native/self_build.py --entry FILE          the native compiler builds another program, and not itself,
+                                                     where the memory is too small for that
     TW_HEAP_MB=20000 tools/native/self_build.py -DTW_NEVER_FREE
                                                      without the collector, which takes 9 GB
 
@@ -19,12 +21,12 @@ import sys
 import tempfile
 import time
 
-from check import HERE, ROOT, often
+from check import HERE, ROOT, natively, often
 
-ENTRY = 'boot/main.tw'
+COMPILER = 'boot/main.tw'
 
 
-def run(command, executable=None, environment={}):
+def run(command, environment={}):
     """Seconds, the largest memory in MB, and the line of the collector. Ends everything if the command
     fails."""
     # Tasks and `run_wasm` have no version in C, and building does not need them. The program
@@ -32,7 +34,7 @@ def run(command, executable=None, environment={}):
     env = {**os.environ, 'NO_COLOR': '1', 'TWINKLE_C_MISSING_HOSTS_TRAP': '1', 'TW_GC_STATS': '1', **environment}
     start = time.time()
     with tempfile.TemporaryFile('w+') as log:
-        p = subprocess.Popen(command, executable=executable, cwd=ROOT, env=env, stdout=log, stderr=log)
+        p = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=log)
         _, status, usage = os.wait4(p.pid, 0)
         code = p.returncode = os.waitstatus_to_exitcode(status)
         log.seek(0)
@@ -53,6 +55,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     p.add_argument('--keep', help='a folder for all files')
+    p.add_argument('--entry', default=COMPILER, help='what both compilers build')
     p.add_argument('--every', type=int, help='collect at every so many allocations')
     args, options = p.parse_known_args()
     environment = often(args.every) if args.every else {}
@@ -60,19 +63,27 @@ def main():
     with tempfile.TemporaryDirectory() as temporary:
         folder = os.path.abspath(args.keep or temporary)
         os.makedirs(folder, exist_ok=True)
-        native = f'{folder}/twk'
+        # The arguments of a program start with its own file, as with `twk run`, and the compiler knows it by
+        # the end of the name.
+        native = f'{folder}/twk.tw'
         measured = []
         for kind in 'c', 'wasm':
-            measured.append((f'{kind}, on V8', run([args.twk, 'build', ENTRY, '-o', f'{folder}/v8.{kind}'])))
+            measured.append((f'{kind}, on V8', run([args.twk, 'build', args.entry, '-o', f'{folder}/v8.{kind}'])))
             if kind == 'c':
-                run([f'{HERE}/build.sh', f'{folder}/v8.c', '-o', native, *options])
-            # The arguments of a program start with its own file, as with `twk run`.
-            measured.append((f'{kind}, native', run([ENTRY, 'build', ENTRY, '-o', f'{folder}/native.{kind}'], native, environment)))
+                source = f'{folder}/v8.c'
+                if args.entry != COMPILER:
+                    source = f'{folder}/compiler.c'
+                    run([args.twk, 'build', COMPILER, '-o', source])
+                run([f'{HERE}/build.sh', source, '-o', native, *options])
+            measured.append((f'{kind}, native', run(natively([native, 'build', args.entry, '-o', f'{folder}/native.{kind}']), environment)))
             equal = same(f'{folder}/v8.{kind}', f'{folder}/native.{kind}')
             failed |= not equal
-            print(f'{"ok" if equal else "FAILED":7}the {kind} of the compiler is {"" if equal else "not "}the same', flush=True)
+            print(f'{"ok" if equal else "FAILED":7}the {kind} of {args.entry} is {"" if equal else "not "}the same', flush=True)
     for name, (seconds, memory, collections) in measured:
-        print(f'       {name:14}{seconds:6.2f} s{memory:8.0f} MB   {collections}'.rstrip())
+        # In a container the memory would be that of the command that waits for it.
+        known = 'native' not in name or not os.environ.get('NATIVE_RUN')
+        shown = f'{memory:8.0f} MB' if known else ''
+        print(f'       {name:14}{seconds:6.2f} s{shown}   {collections}'.rstrip())
     return 1 if failed else 0
 
 

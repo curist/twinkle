@@ -15,7 +15,8 @@ file="$2"
 shift 2
 [ "${1:-}" = -- ] && shift
 
-folder="$(mktemp -d)"
+# On macOS, `mktemp` alone does not look at TMPDIR.
+folder="$(mktemp -d "${TMPDIR:-/tmp}/twk.XXXXXX")"
 trap 'rm -rf "$folder"' EXIT
 if ! "$twk" build "$file" -o "$folder/program.c" > /dev/null 2> "$folder/log"; then
   reasons="$(sed $'s/\x1b\\[[0-9;]*m//g' "$folder/log" | sed -n 's/^error: the C backend has //p' | paste -sd ';' -)"
@@ -33,4 +34,5 @@ if ! "$here/build.sh" "$folder/program.c" -o "$folder/program" ${NATIVE_BUILD:-}
   exit 1
 fi
 # The program is the first of its own arguments, as with `twk run`.
-(exec -a "$file" "$folder/program" "$@")
+exec_as='exec -a "$0" "$@"'
+${NATIVE_RUN:-} bash -c "$exec_as" "$file" "$folder/program" "$@"

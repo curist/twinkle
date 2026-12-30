@@ -12,12 +12,18 @@ at every allocation, where memory is filled after it was freed and all objects a
 (tools/native/twinkle_heap.c). A program that takes too long that way says how often is enough, with a
 line `// collect every N`.
 
+For another system than the one here, for example with tools/native/linux_check.sh, NATIVE_TARGET has its name for
+zig, and NATIVE_RUN a command that comes before each native program and runs it there. All checks in this
+folder know both, and JOBS, the most programs at a time. There is no `check` then, because zig has no
+sanitizer for addresses.
+
 A program that needs a host function without a version in C is counted, and not compared.
 """
 import argparse
 import collections
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -33,6 +39,21 @@ BUILDS = {
     'types': ['-O1', '-DTW_DEBUG', '-fsanitize=undefined', '-fno-sanitize-recover=all'],
     'check': ['--check'],
 }
+if os.environ.get('NATIVE_TARGET'):
+    del BUILDS['check']
+# What build.sh needs beside the program.
+RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle.h', 'twinkle_host.h', 'twinkle_processor.h',
+           'twinkle_system.h', 'twinkle_text.h']
+
+
+def jobs(most):
+    """How many programs may run at a time, for a check that wants `most`."""
+    return min(most, int(os.environ.get('JOBS', most)))
+
+
+def natively(command):
+    """The command for a native program, which may have to run somewhere else."""
+    return [*shlex.split(os.environ.get('NATIVE_RUN', '')), *command]
 
 
 def often(every):
@@ -41,8 +62,16 @@ def often(every):
 
 
 def limited(command, seconds):
-    """The command with a limit of processor time, so that it makes no difference what else is running."""
-    return ['/bin/sh', '-c', f'ulimit -t {seconds}; exec "$0" "$@"', *command]
+    """The command with a limit of processor time, so that it makes no difference what else is running. Linux
+    ends a program at the hard limit in another way, so there is only the soft one."""
+    return ['/bin/sh', '-c', f'ulimit -S -t {seconds}; exec "$0" "$@"', *command]
+
+
+def not_killed(code):
+    """Ends the check if the system killed the program, which it does if there is not enough memory for all that
+    run. That says nothing about the program, and must not pass for an error that somebody noticed."""
+    if code in (-signal.SIGKILL, 128 + signal.SIGKILL):
+        raise RuntimeError('the system killed a program, probably for lack of memory: try a smaller JOBS or TW_HEAP_MB')
 
 
 def outcome(command, environment={}, limit=300):
@@ -50,14 +79,30 @@ def outcome(command, environment={}, limit=300):
     try:
         # The timeout is for programs that wait for something, and far away.
         p = subprocess.run(limited(command, limit), capture_output=True, stdin=subprocess.DEVNULL, timeout=20 * limit,
-                           env={**os.environ, 'NO_COLOR': '1', 'TW_HEAP_MB': '6000', **environment})
+                           env={'TW_HEAP_MB': '6000', **os.environ, 'NO_COLOR': '1', **environment})
     except subprocess.TimeoutExpired:
         return b'', f'no end after {20 * limit} s', None
-    if p.returncode == -signal.SIGXCPU:
-        return b'', f'no end after {limit} s of processor time', p.returncode
+    not_killed(p.returncode)
+    # A shell in between gives 128 and the signal.
+    if p.returncode in (-signal.SIGXCPU, 128 + signal.SIGXCPU):
+        return b'', f'no end after {limit} s of processor time', -signal.SIGXCPU
     err = re.sub(r'\x1b\[[0-9;]*m', '', p.stderr.decode(errors='replace'))
     error = re.search(r'^error: (.*)$', err, re.M)
     return p.stdout, error[1] if error else None, p.returncode
+
+
+def difference(name, got, want):
+    if name != 'prints':
+        return f'{name}\n    native {got}\n    wanted {want}'
+    got, want = got.split(b'\n'), want.split(b'\n')
+    line = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+    a, b = (str(x[line])[1:600] if line < len(x) else 'the end' for x in (got, want))
+    return f'line {line + 1} that it prints\n    native {a}\n    wanted {b}'
+
+
+# Gives the command that follows an empty folder as its last argument. It is made where the program runs, since
+# a folder from elsewhere, as containers have them, can have errors of its own.
+WITH_FOLDER = ['sh', '-c', 'folder=$(mktemp -d) && "$@" "$folder"; code=$?; rm -rf "$folder"; exit $code', 'sh']
 
 
 def every(path):
@@ -74,7 +119,7 @@ def judge(path, args, folder):
     if p.returncode:
         missing = re.findall(r'^error: the C backend has (.*)$', p.stderr, re.M)
         return (missing or ['does not compile: ' + (p.stderr.strip().split('\n') or [''])[0][:200]]), []
-    want = outcome([args.twk, 'run', path])
+    want = outcome([*WITH_FOLDER, args.twk, 'run', path, '--'])
     problems = []
     for build in args.builds:
         exe = f'{base}_{build}'
@@ -86,10 +131,10 @@ def judge(path, args, folder):
         if build != 'check':
             modes[' with collections'] = often(every(path))
         for mode, environment in modes.items():
-            got = outcome([exe], environment)
+            got = outcome(natively([*WITH_FOLDER, exe]), environment)
             for name, a, b in zip(('prints', 'error', 'exit code'), got, want):
                 if a != b:
-                    problems.append(f'{build}{mode}: {name}\n    native {str(a)[-600:]}\n    wanted {str(b)[-600:]}')
+                    problems.append(f'{build}{mode}: {difference(name, a, b)}')
         os.remove(exe)
     return [], problems
 
@@ -99,7 +144,7 @@ def main():
     p.add_argument('paths', nargs='*', default=[f'{HERE}/programs'])
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     p.add_argument('--builds', default=','.join(BUILDS))
-    p.add_argument('--jobs', type=int, default=os.cpu_count())
+    p.add_argument('--jobs', type=int, default=jobs(os.cpu_count()))
     args = p.parse_args()
     args.builds = args.builds.split(',')
     files = []

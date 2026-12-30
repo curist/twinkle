@@ -15,22 +15,24 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, outcome
+from check import BUILDS, HERE, ROOT, RUNTIME, jobs, natively, outcome
 
-RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle.h', 'twinkle_host.h', 'twinkle_text.h']
 CPU_SECONDS = 20
 
 # A name, a text that is in twinkle_text.h exactly once, what comes in its place, and the build that notices
 # it. A read outside of a string changes nothing that is printed, or only by chance, so that is for the
-# sanitizers of `check`.
+# sanitizers of `check`, where it exists.
 MISTAKES = [
+    ('blocks that differ are the same', 'if (__builtin_reduce_or(x ^ y)) break;', '', 'O2'),
+    ('eight bytes that differ are the same', 'if (x == y) a += 8', 'a += 8', 'O2'),
+    ('the last byte is not compared', 'for (; length; a++, b++, length--)', 'for (; length > 1; a++, b++, length--)', 'O2'),
     ('== does not compare lengths', 'if (length != tw_text_length(b)) return 0;', '', 'check'),
     ('== leaves out the last byte', 'tw_text_bytes(b), (size_t)length) == 0',
      'tw_text_bytes(b), (size_t)(length > 0 ? length - 1 : 0)) == 0', 'O2'),
-    ('bytes above 127 are less than others', 'int order = memcmp(tw_text_bytes(a), tw_text_bytes(b), (size_t)shorter);',
+    ('bytes above 127 are less than others', 'int order = tw_compare_bytes(tw_text_bytes(a), tw_text_bytes(b), (size_t)shorter);',
      'int order = 0; for (int i = 0; i < shorter && !order; i++) order = (int8_t)tw_text_bytes(a)[i] - (int8_t)tw_text_bytes(b)[i];',
      'O2'),
-    ('the order ends at a zero, as for strings of C', 'int order = memcmp(', 'int order = strncmp((char *)', 'O2'),
+    ('the order ends at a zero, as for strings of C', 'int order = tw_compare_bytes(', 'int order = strncmp((char *)', 'O2'),
     ('the order leaves out lengths', 'if (order == 0) order = length_a - length_b;', '', 'O2'),
     ('the order compares too much', '? length_a : length_b;', '? length_b : length_a;', 'check'),
     ('a part may be too long by one', 'if (at < 0 || at > last) return 0;', 'if (at < 0 || at > last + 1) return 0;', 'check'),
@@ -38,7 +40,7 @@ MISTAKES = [
     ('one byte is not looked for at the last place', '(size_t)(last - from + 1)', '(size_t)(last - from)', 'O2'),
     ('one byte is found from the start only', 'found - text', 'found - text - from', 'O2'),
     ('a part is not found at the last place', 'while (at <= last)', 'while (at < last)', 'O2'),
-    ('the middle is not compared', 'memcmp(text + at + 1, wanted + 1, (size_t)(length - 2)) == 0', 'true', 'O2'),
+    ('the middle is not compared', 'tw_compare_bytes(text + at + 1, wanted + 1, (size_t)(length - 2)) == 0', 'true', 'O2'),
     ('the last byte is taken from another place', '*ends = text + length - 1', '*ends = text + length - 2', 'O2'),
     ('a block with a candidate is skipped', '(b == lasts))) at = next', '(b == lasts)) || 1) at = next', 'O2'),
     ('a block goes past the end', 'if (next - at >= 16)', 'if (next - at >= 15)', 'check'),
@@ -62,7 +64,7 @@ START = 'static void program(void) {\n'
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
-    p.add_argument('--jobs', type=int, default=6)
+    p.add_argument('--jobs', type=int, default=jobs(6))
     args = p.parse_args()
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
@@ -88,7 +90,7 @@ def main():
                                    capture_output=True, text=True)
             if built.returncode:
                 return built.stderr[:1000]
-            return outcome([f'{here}/program'], {}, CPU_SECONDS)
+            return outcome(natively([f'{here}/program']), {}, CPU_SECONDS)
 
         failed = 0
         for i, (name, old, new) in enumerate(NOT_BUILT):
@@ -97,7 +99,7 @@ def main():
             failed += not fine
             print(f'{"ok" if fine else "FAILED":7}{name}' + ('' if fine else f': {got}'), flush=True)
 
-        runs = [(*NO_MISTAKE, build) for build in ('O2', 'check')] + MISTAKES
+        runs = [r for r in [(*NO_MISTAKE, build) for build in ('O2', 'check')] + MISTAKES if r[3] in BUILDS]
         results = pool.map(lambda r: run(r[0], r[1][3], *r[1][:3]), enumerate(runs))
         for (name, _, _, build), got in zip(runs, results):
             fine = got == want if name == NO_MISTAKE[0] else not isinstance(got, str) and got != want
@@ -112,7 +114,7 @@ def main():
             f.write(c.replace(START, START + calls))
         subprocess.run([f'{HERE}/build.sh', f'{folder}/nulls.c', '-o', f'{folder}/nulls'], check=True)
         for i, call in enumerate(NULLS, 1):
-            got = outcome([f'{folder}/nulls', str(i)])
+            got = outcome(natively([f'{folder}/nulls', str(i)]))
             fine = got == (b'', NULL_ERROR, 1)
             failed += not fine
             print(f'{"ok" if fine else "FAILED":7}{call}' + ('' if fine else f': {got}'))

@@ -12,7 +12,6 @@
 #include <math.h>
 #include <poll.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 
 typedef struct rt_types__String tw_string;
@@ -93,8 +92,7 @@ static void host_twinkle_runtime_eprintln(tw_ref s) {
   putc('\n', stderr);
 }
 _Noreturn static void host_twinkle_runtime_error(tw_ref s) {
-  char *message = tw_c_string(s);
-  tw_trap(message);
+  tw_fail(s ? tw_string_bytes(s) : "", tw_string_length(s));
 }
 static void tw_write_bytes(FILE *stream, tw_ref bytes) {
   if (bytes) tw_write(stream, (const char *)((tw_byte_array *)bytes)->at, (size_t)TW_LENGTH(bytes));
@@ -140,14 +138,14 @@ static int tw_shortest(double x, char digits[18], int *exponent) {
 
 // The text of a number in JavaScript.
 static int tw_format(double x, char out[40]) {
-  if (x != x) return (int)strlcpy(out, "NaN", 40);
-  if (x == 0) return (int)strlcpy(out, "0", 40);
+  if (x != x) return snprintf(out, 40, "NaN");
+  if (x == 0) return snprintf(out, 40, "0");
   char *p = out;
   if (x < 0) {
     *p++ = '-';
     x = -x;
   }
-  if (x > 0x1.fffffffffffffp1023) return (int)(p - out) + (int)strlcpy(p, "Infinity", 30);
+  if (x > 0x1.fffffffffffffp1023) return (int)(p - out) + snprintf(p, 30, "Infinity");
   if (x < 0x1p53 && x == (double)(int64_t)x) {
     return (int)(p - out) + snprintf(p, 30, "%lld", (long long)x);
   }
@@ -255,25 +253,18 @@ static tw_ref host_twinkle_runtime_args(void) {
 }
 static tw_ref host_twinkle_runtime_env(tw_ref name) {
   char *key = tw_c_string(name);
-  char *value = getenv(key);
+  char *value = strlen(key) == tw_string_length(name) ? getenv(key) : 0;
   free(key);
   if (!value) return tw_new_array(0);
   tw_ref r = tw_new_array(1);
   tw_put(r, 0, tw_new_text(value));
   return r;
 }
-static tw_ref host_twinkle_runtime_cwd(void) {
-  char *path = getcwd(0, 0);
-  if (!path) tw_trap("the current folder does not exist");
-  tw_ref r = tw_new_text(path);
-  free(path);
-  return r;
-}
 _Noreturn static void host_twinkle_runtime_exit(int64_t code) { tw_exit((int)(code & 255)); }
 static int32_t host_twinkle_runtime_is_terminal(int64_t fd) { return isatty((int)fd); }
 
 static double host_twinkle_runtime_now(void) {
-  return (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - tw_start_time) / 1e6;
+  return (double)(tw_nanoseconds() - tw_start_time) / 1e6;
 }
 static void host_twinkle_runtime_sleep(int64_t ms) {
   fflush(stdout);
@@ -283,7 +274,7 @@ static void host_twinkle_runtime_sleep(int64_t ms) {
 }
 static int64_t host_twinkle_runtime_random_i64(void) {
   int64_t n;
-  arc4random_buf(&n, sizeof n);
+  tw_random_bytes(&n, sizeof n);
   return n;
 }
 // Says which host functions the program was compiled for. Never called.
@@ -291,18 +282,102 @@ static void host_twinkle_runtime_abi_2(void) {}
 
 // ── Files ─────────────────────────────────────────────────────────────────────────────────
 
-// The words that @std.fs has a case for, otherwise the message.
-static tw_ref tw_failure(int error) {
+// Freed by the caller.
+static char *tw_current_folder(void) {
+  char *path = getcwd(0, 0);
+  if (!path) tw_trap("the current folder does not exist");
+  return path;
+}
+
+// Paths are made absolute first and lose `.`, `..` and slashes that say nothing, as in the runtime for
+// Wasm. So "" is the current folder, and `a/..` is there even if `a` is not. Freed by the caller. No
+// path has a zero in it, so for a string with one there is null.
+static char *tw_path(tw_ref s) {
+  char *given = tw_c_string(s);
+  size_t length = tw_string_length(s);
+  if (strlen(given) != length) {
+    free(given);
+    return 0;
+  }
+  char *folder = *given == '/' ? 0 : tw_current_folder();
+  size_t have = folder ? strlen(folder) : 0;
+  char *out = tw_buffer(0, have + length + 2);
+  if (folder) memcpy(out, folder, have);
+  free(folder);
+  if (have == 1) have = 0; // the current folder is `/`
+  for (char *part = given; *part;) {
+    size_t n = strcspn(part, "/");
+    if (n == 2 && !memcmp(part, "..", 2)) {
+      while (have && out[--have] != '/') {}
+    } else if (n && !(n == 1 && *part == '.')) {
+      out[have++] = '/';
+      memcpy(out + have, part, n);
+      have += n;
+    }
+    part += n;
+    if (*part) part++;
+  }
+  if (!have) out[have++] = '/';
+  out[have] = 0;
+  free(given);
+  return out;
+}
+
+static tw_ref host_twinkle_runtime_cwd(void) {
+  char *path = tw_current_folder();
+  tw_ref r = tw_new_text(path);
+  free(path);
+  return r;
+}
+
+// The error for a string that is no path.
+#define TW_NO_PATH -1
+
+// What @std.fs gets for a failure: a word if it has a case for it, otherwise a message. The messages of
+// systems differ, so these are the ones that programs see on Wasm.
+static tw_ref tw_failure(int error, const char *call, const char *path) {
+  static const struct {
+    int error;
+    const char *name, *text;
+  } known[] = {
+      {EBUSY, "EBUSY", "resource busy or locked"},
+      {EEXIST, "EEXIST", "file already exists"},
+      {EFBIG, "EFBIG", "file too large"},
+      {EINVAL, "EINVAL", "invalid argument"},
+      {EIO, "EIO", "i/o error"},
+      {EISDIR, "EISDIR", "illegal operation on a directory"},
+      {ELOOP, "ELOOP", "too many symbolic links encountered"},
+      {EMFILE, "EMFILE", "too many open files"},
+      {ENAMETOOLONG, "ENAMETOOLONG", "name too long"},
+      {ENFILE, "ENFILE", "file table overflow"},
+      {ENOSPC, "ENOSPC", "no space left on device"},
+      {ENOTDIR, "ENOTDIR", "not a directory"},
+      {ENXIO, "ENXIO", "no such device or address"},
+      {EROFS, "EROFS", "read-only file system"},
+      {ETXTBSY, "ETXTBSY", "text file is busy"},
+  };
   if (error == ENOENT) return tw_new_text("not-found");
   if (error == EACCES || error == EPERM) return tw_new_text("permission-denied");
-  return tw_new_text(strerror(error));
+  if (error == TW_NO_PATH) return tw_new_text("a path cannot contain a zero byte");
+  char number[40];
+  const char *name = number, *text = "unknown system error";
+  snprintf(number, sizeof number, "error %d", error);
+  for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
+    if (known[i].error == error) name = known[i].name, text = known[i].text;
+  }
+  static const char form[] = "%s: %s, %s '%s'";
+  int length = snprintf(0, 0, form, name, text, call, path);
+  char *message = tw_buffer(0, (size_t)length + 1);
+  snprintf(message, (size_t)length + 1, form, name, text, call, path);
+  tw_ref r = tw_new_string(message, (size_t)length);
+  free(message);
+  return r;
 }
 
 // The whole file, or the error. Freed by the caller.
-static int tw_read_whole(tw_ref path, char **bytes, size_t *length) {
-  char *name = tw_c_string(path);
-  int fd = open(name, O_RDONLY | O_CLOEXEC);
-  free(name);
+static int tw_read_whole(const char *path, char **bytes, size_t *length) {
+  if (!path) return TW_NO_PATH;
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) return errno;
   struct stat info;
   size_t room = fstat(fd, &info) == 0 && info.st_size > 0 ? (size_t)info.st_size + 1 : 4096;
@@ -326,12 +401,11 @@ static int tw_read_whole(tw_ref path, char **bytes, size_t *length) {
   *length = have;
   return 0;
 }
-// "" if it went well.
-static tw_ref tw_write_whole(tw_ref path, const char *bytes, size_t length) {
-  char *name = tw_c_string(path);
-  int fd = open(name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
-  free(name);
-  if (fd < 0) return tw_failure(errno);
+// The error, or 0.
+static int tw_write_file(const char *path, const char *bytes, size_t length) {
+  if (!path) return TW_NO_PATH;
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+  if (fd < 0) return errno;
   while (length) {
     // The system takes no more than 2 GB at once.
     ssize_t n = write(fd, bytes, length < 1 << 30 ? length : 1 << 30);
@@ -339,13 +413,20 @@ static tw_ref tw_write_whole(tw_ref path, const char *bytes, size_t length) {
     if (n < 0) {
       int error = errno;
       close(fd);
-      return tw_failure(error);
+      return error;
     }
     bytes += n;
     length -= (size_t)n;
   }
-  if (close(fd)) return tw_failure(errno);
-  return tw_new_text("");
+  return close(fd) ? errno : 0;
+}
+// "" if it went well.
+static tw_ref tw_write_whole(tw_ref path, const char *bytes, size_t length) {
+  char *name = tw_path(path);
+  int error = tw_write_file(name, bytes, length);
+  tw_ref r = error ? tw_failure(error, "open", name) : tw_new_text("");
+  free(name);
+  return r;
 }
 
 static bool tw_is_utf8(const unsigned char *p, size_t length) {
@@ -368,11 +449,19 @@ static bool tw_is_utf8(const unsigned char *p, size_t length) {
   return true;
 }
 
+// The whole file, or a text that says why not.
+static tw_ref tw_read(tw_ref path, char **bytes, size_t *length) {
+  char *name = tw_path(path);
+  int error = tw_read_whole(name, bytes, length);
+  tw_ref failure = error ? tw_failure(error, "open", name) : 0;
+  free(name);
+  return failure;
+}
 static tw_ref host_twinkle_runtime_read_file(tw_ref path) {
   char *bytes;
   size_t length;
-  int error = tw_read_whole(path, &bytes, &length);
-  if (error) return tw_new_result(1, tw_failure(error));
+  tw_ref failure = tw_read(path, &bytes, &length);
+  if (failure) return tw_new_result(1, failure);
   tw_ref r = tw_new_result(0, tw_new_bytes(bytes, length));
   free(bytes);
   return r;
@@ -380,8 +469,8 @@ static tw_ref host_twinkle_runtime_read_file(tw_ref path) {
 static tw_ref host_twinkle_runtime_read_file_string(tw_ref path) {
   char *bytes;
   size_t length;
-  int error = tw_read_whole(path, &bytes, &length);
-  if (error) return tw_new_result(1, tw_failure(error));
+  tw_ref failure = tw_read(path, &bytes, &length);
+  if (failure) return tw_new_result(1, failure);
   tw_ref r = tw_is_utf8((unsigned char *)bytes, length)
       ? tw_new_result(0, tw_new_string(bytes, length))
       : tw_new_result(1, tw_new_text("invalid-utf8"));
@@ -396,35 +485,47 @@ static tw_ref host_twinkle_runtime_write_bytes(tw_ref path, tw_ref bytes) {
   return tw_write_whole(path, (const char *)((tw_byte_array *)bytes)->at, (size_t)TW_LENGTH(bytes));
 }
 static tw_ref host_twinkle_runtime_mkdirp(tw_ref path) {
-  char *name = tw_c_string(path);
-  int error = 0;
-  for (char *p = name + 1; !error; p++) {
+  char *name = tw_path(path);
+  int error = name ? 0 : TW_NO_PATH;
+  for (char *p = error ? 0 : name + 1; !error; p++) {
     if (*p && *p != '/') continue;
     char end = *p;
     *p = 0;
-    struct stat info;
-    if (mkdir(name, 0777) && !(errno == EEXIST && !stat(name, &info) && S_ISDIR(info.st_mode))) error = errno;
+    if (mkdir(name, 0777)) {
+      error = errno;
+      struct stat info;
+      // Systems name different reasons for a folder that is there and that nobody can make.
+      bool exists = !stat(name, &info), folder = exists && S_ISDIR(info.st_mode);
+      if (folder) error = 0;
+      if (exists && !folder && end) error = ENOTDIR;
+    }
     *p = end;
     if (!end) break;
   }
+  tw_ref r = error ? tw_failure(error, "mkdir", name) : tw_new_text("");
   free(name);
-  return error ? tw_failure(error) : tw_new_text("");
+  return r;
 }
 static int32_t host_twinkle_runtime_exists(tw_ref path) {
-  char *name = tw_c_string(path);
-  int32_t found = access(name, F_OK) == 0;
+  char *name = tw_path(path);
+  int32_t found = name && access(name, F_OK) == 0;
   free(name);
   return found;
 }
-// The status, then each entry as its kind and its name.
+static int tw_compare_entries(const void *a, const void *b) {
+  // Behind the kind, which is one byte.
+  return strcmp(*(char *const *)a + 1, *(char *const *)b + 1);
+}
+// The status, then each entry as its kind and its name, in the order of the names. Systems and even
+// folders on the same one have other orders of their own.
 static tw_ref host_twinkle_runtime_read_dir(tw_ref path) {
-  char *name = tw_c_string(path);
-  DIR *folder = opendir(name);
+  char *name = tw_path(path);
+  DIR *folder = name ? opendir(name) : 0;
   if (!folder) {
-    int error = errno;
-    free(name);
+    int error = name ? errno : TW_NO_PATH;
     tw_ref r = tw_new_array(1);
-    tw_put(r, 0, tw_failure(error));
+    tw_put(r, 0, tw_failure(error, "readdir", name));
+    free(name);
     return r;
   }
   size_t count = 0, room = 16;
@@ -435,10 +536,14 @@ static tw_ref host_twinkle_runtime_read_dir(tw_ref path) {
     struct stat info;
     bool known = !fstatat(dirfd(folder), e->d_name, &info, 0);
     char kind = !known ? 'o' : S_ISREG(info.st_mode) ? 'f' : S_ISDIR(info.st_mode) ? 'd' : 'o';
-    if (asprintf(&entries[count++], "%c%s", kind, e->d_name) < 0) tw_trap("the system has no more memory");
+    size_t length = strlen(e->d_name);
+    char *entry = entries[count++] = tw_buffer(0, length + 2);
+    entry[0] = kind;
+    memcpy(entry + 1, e->d_name, length + 1);
   }
   closedir(folder);
   free(name);
+  qsort(entries, count, sizeof *entries, tw_compare_entries);
   tw_ref r = tw_new_array((int32_t)count + 1);
   tw_put(r, 0, tw_new_text(""));
   for (size_t i = 0; i < count; i++) {
@@ -458,7 +563,9 @@ static char *tw_memory_range(int64_t at, uint64_t length) {
   return tw_memory + at;
 }
 static int64_t host_twinkle_runtime_read_buffer_open(tw_ref path) {
-  int error = tw_read_whole(path, &tw_open_file, &tw_open_size);
+  char *name = tw_path(path);
+  int error = tw_read_whole(name, &tw_open_file, &tw_open_size);
+  free(name);
   if (!error) return (int64_t)tw_open_size;
   return error == ENOENT ? -1 : error == EACCES || error == EPERM ? -2 : -3;
 }

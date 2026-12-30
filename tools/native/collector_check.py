@@ -19,7 +19,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, limited
+from check import BUILDS, HERE, ROOT, jobs, limited, natively, not_killed
 
 # What has to end with an error, and a part of the message. The sanitizer has a message of its own
 # for a bad address.
@@ -36,10 +36,11 @@ SEEDS_IN_ONE_RUN = 10
 def run(command, limit):
     """The exit code and the messages. The tests free no memory of their own, so it has a limit."""
     try:
-        p = subprocess.run(limited(command, limit), capture_output=True, text=True, errors='replace', timeout=20 * limit,
-                           env={**os.environ, 'TW_HEAP_MB': '4000'})
+        p = subprocess.run(limited(natively(command), limit), capture_output=True, text=True, errors='replace', timeout=20 * limit,
+                           env={'TW_HEAP_MB': '4000', **os.environ})
     except subprocess.TimeoutExpired:
         return None, f'no end after {20 * limit} s'
+    not_killed(p.returncode)
     if p.returncode == -signal.SIGXCPU:
         return None, f'no end after {limit} s of processor time'
     return p.returncode, p.stdout + p.stderr
@@ -48,11 +49,11 @@ def run(command, limit):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
-    p.add_argument('--builds', default='O0,O2,check')
+    p.add_argument('--builds', default=','.join(b for b in ('O0', 'O2', 'check') if b in BUILDS))
     p.add_argument('--first', type=int, default=1)
     p.add_argument('--seeds', type=int, default=200)
     p.add_argument('--steps', type=int, default=6000)
-    p.add_argument('--jobs', type=int, default=6)
+    p.add_argument('--jobs', type=int, default=jobs(6))
     p.add_argument('--keep', help='a folder for the C and the programs')
     args = p.parse_args()
     failed = 0

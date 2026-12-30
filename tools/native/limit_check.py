@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, HERE, ROOT, outcome
+from check import BUILDS, HERE, ROOT, natively, outcome
 
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import run as program_fuzz  # noqa: E402
@@ -44,7 +44,7 @@ def main():
 
     def check(name, exe, case, limit, printed, error):
         nonlocal failed
-        got = outcome([exe, case], {'TW_HEAP_MB': limit})
+        got = outcome(natively([exe, case]), {'TW_HEAP_MB': limit})
         want = (f'{printed}\n' if printed else '').encode(), error, 1 if error else 0
         failed += got != want
         print(f'{"ok" if got == want else "FAILED":7}{name} {case}, {limit} MB' + ('' if got == want else f': {got}, wanted {want}'), flush=True)
@@ -59,7 +59,7 @@ def main():
         with open(endless, 'w') as f:
             f.write('#!/bin/sh\nwhile :; do :; done\n')
         os.chmod(endless, 0o755)
-        expect('a native program that never ends is stopped', outcome([endless], limit=1) ==
+        expect('a native program that never ends is stopped', outcome(natively([endless]), limit=1) ==
                (b'', 'no end after 1 s of processor time', -signal.SIGXCPU))
         expect('a random program that never ends is stopped', 'no end after 1 s of processor time' in
                str(program_fuzz.outcome(endless, 'any.tw', 1)))
@@ -74,7 +74,7 @@ def main():
                 check(name, exe, *case)
             counts = []
             for work in ({}, {'TW_GC_WORK_MB': '1'}, {'TW_GC_WORK_MB': '1'}):
-                got = subprocess.run([exe, 'garbage'], capture_output=True, text=True,
+                got = subprocess.run(natively([exe, 'garbage']), capture_output=True, text=True,
                                      env={**os.environ, 'TW_GC_EVERY': '1009', 'TW_GC_STATS': '1', **work})
                 counts.append((got.stdout, int(re.search(r'collections: (\d+)', got.stderr)[1])))
             (all_of_them, bounded, again) = counts

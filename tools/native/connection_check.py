@@ -5,11 +5,12 @@ nobody knows whether check.py would find anything.
 
     tools/native/connection_check.py [--builds O0,O2]
 
-The programs without a mistake have to pass in the same runs. Prints for each mistake the runs that notice it. `often` only collects often, and prints something else
-or crashes. `fill` also writes over memory that was freed, and `check` checks all objects.
+The programs without a mistake have to pass in the same runs. Prints for each mistake
+the runs that notice it. `often` only collects often, and prints something else or crashes. `fill` also writes over memory that was freed, and `check` checks all objects.
 """
 import argparse
 import os
+import platform
 import re
 import shutil
 import signal
@@ -18,9 +19,8 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, every, outcome
+from check import BUILDS, HERE, ROOT, RUNTIME, every, jobs, natively, outcome
 
-RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle.h', 'twinkle_host.h', 'twinkle_text.h']
 # Some mistakes let a program run forever, without any allocation that could be counted. The limit is for
 # the time of the processor, so it does not depend on what else the machine does.
 # Programs without a mistake need at most a third of it.
@@ -34,9 +34,11 @@ MODES = {
 # A name, the program that shows it, the file (`c` for the C of the program), and a pattern with what
 # comes in its place. It has to be there exactly once. Without optimization nothing stays in registers
 # only, and clang leaves copies of references everywhere, so `O2` is for mistakes that cannot show there.
+# On x86-64 the few registers that a function has to leave as they were are all written to the stack by the
+# collector's own functions, because these need them. system_check.py looks at the registers directly.
 MISTAKES = [
     ('registers are not searched', 'registers', 'twinkle_heap.c',
-     r'\n  add_registers_and_stack\(\);', r'\n  add_stack();', 'O2'),
+     r'\n  add_registers_and_stack\(\);', r'\n  add_stack();', 'O2', 'aarch64'),
     ('the stack is not searched', 'registers', 'twinkle_heap.c',
      r'\n  add_registers_and_stack\(\);', ''),
     ('the stack is searched from the wrong end', 'collections', 'twinkle_heap.c',
@@ -76,13 +78,14 @@ MISTAKES = [
 
 
 NO_MISTAKE = 'no mistake'
+PROCESSOR = os.environ.get('NATIVE_TARGET', platform.machine()).split('-')[0].replace('arm64', 'aarch64')
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     p.add_argument('--builds', default='O0,O2')
-    p.add_argument('--jobs', type=int, default=6)
+    p.add_argument('--jobs', type=int, default=jobs(6))
     args = p.parse_args()
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
@@ -118,7 +121,7 @@ def main():
                 # The check ends the program at the first mistake, so it has time for every allocation.
                 # Some mistakes last only until the next one.
                 often = 1 if mode == 'check' and name != NO_MISTAKE else n
-                return outcome([f'{here}/program'], {'TW_GC_EVERY': str(often), **MODES[mode]}, CPU_SECONDS)
+                return outcome(natively([f'{here}/program']), {'TW_GC_EVERY': str(often), **MODES[mode]}, CPU_SECONDS)
 
             with ThreadPoolExecutor(len(MODES)) as modes:
                 outcomes = dict(zip(MODES, modes.map(run, MODES)))
@@ -129,7 +132,7 @@ def main():
 
         failed = 0
         runs = [(m, i, build) for build in args.builds.split(',') for i, m in enumerate(MISTAKES)
-                if len(m) == 5 or m[5] == build]
+                if (len(m) == 5 or m[5] == build) and (len(m) < 7 or m[6] == PROCESSOR)]
         runs += [((NO_MISTAKE, program, 'c', '', ''), program, build) for build in args.builds.split(',') for program in programs]
         for (mistake, _, build), (found, reason) in zip(runs, pool.map(lambda r: noticed(*r), runs)):
             if mistake[0] == NO_MISTAKE:

@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""What depends on the system and its processor (tools/native/twinkle_system.h, twinkle_processor.h), and has no counterpart on Wasm to
+compare with: the size of the heap if nobody sets it, which respects the limit of a container; the end of a
+program that runs out of stack or address space; the registers that the collector sees; and the bits of NaN.
+
+    tools/native/system_check.py [--builds O0,O2]
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+from check import BUILDS, HERE, ROOT, natively, outcome
+
+LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
+UNLIMITED_V1 = '9223372036854771712'
+# A name, the files that the program sees, and the limit that it has to find.
+GROUPS = [
+    ('no groups', {}, 'none'),
+    ('no limit', {'proc/self/cgroup': '0::/\n', 'sys/fs/cgroup/memory.max': 'max\n'}, 'none'),
+    ('a container', {'proc/self/cgroup': '0::/\n', 'sys/fs/cgroup/memory.max': '1572864000\n'}, '1572864000'),
+    ('a service, with a lower limit above it',
+     {'proc/self/cgroup': '0::/system.slice/some.service\n',
+      'sys/fs/cgroup/system.slice/some.service/memory.max': '4000000000\n',
+      'sys/fs/cgroup/system.slice/memory.max': '3000000000\n'}, '3000000000'),
+    ('a service, with the lower limit',
+     {'proc/self/cgroup': '0::/system.slice/some.service\n',
+      'sys/fs/cgroup/system.slice/some.service/memory.max': '2000000000\n',
+      'sys/fs/cgroup/system.slice/memory.max': 'max\n'}, '2000000000'),
+    ('the older form', {'proc/self/cgroup': '3:cpu,cpuacct:/a\n2:memory:/a/b\n1:name=systemd:/a\n',
+                        'sys/fs/cgroup/memory/a/b/memory.limit_in_bytes': '700000000\n',
+                        'sys/fs/cgroup/memory/a/memory.limit_in_bytes': f'{UNLIMITED_V1}\n'}, '700000000'),
+    ('the older form, with a path from outside of the container',
+     {'proc/self/cgroup': '5:hugetlb,memory:/docker/0123\n0::/docker/0123\n',
+      'sys/fs/cgroup/memory/memory.limit_in_bytes': '600000000\n'}, '600000000'),
+    ('the older form without a limit', {'proc/self/cgroup': '2:memory:/\n',
+                                        'sys/fs/cgroup/memory/memory.limit_in_bytes': f'{UNLIMITED_V1}\n'}, UNLIMITED_V1),
+    ('a group for something else', {'proc/self/cgroup': '2:memory_other:/\n',
+                                    'sys/fs/cgroup/memory/memory.limit_in_bytes': '5\n'}, 'none'),
+]
+NAN = 0x7FF8000000000000
+
+
+def output(command):
+    return subprocess.run(natively(command), capture_output=True, text=True, check=True).stdout
+
+
+def usable_memory():
+    """The bytes that a program may use, by other means than its own."""
+    if not LINUX:
+        return int(output(['sysctl', '-n', 'hw.memsize']))
+    memory = int(re.search(r'MemTotal: *(\d+) kB', output(['cat', '/proc/meminfo']))[1]) << 10
+    # The groups of today's Linux. GROUPS has the older ones.
+    group = re.search(r'^0::/(.*)$', output(['cat', '/proc/self/cgroup']), re.M)
+    parts = group[1].split('/') if group else []
+    for n in range(len(parts) + 1):
+        file = '/'.join(['/sys/fs/cgroup', *parts[:n], 'memory.max'])
+        limit = output(['sh', '-c', 'cat "$0" 2>/dev/null || echo max', file]).strip()
+        memory = min(memory, int(limit)) if limit != 'max' else memory
+    return memory
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
+    p.add_argument('--builds', default='O0,O2')
+    args = p.parse_args()
+    failed = 0
+
+    def expect(name, got, want):
+        nonlocal failed
+        failed += got != want
+        print(f'{"ok" if got == want else "FAILED":7}{name}' + ('' if got == want else f': {got}, wanted {want}'), flush=True)
+
+    with tempfile.TemporaryDirectory() as folder:
+        def build(source, name, options):
+            subprocess.run([f'{HERE}/build.sh', f'{HERE}/{source}', '-o', f'{folder}/{name}', *options],
+                           check=True, env={**os.environ, 'TWK': args.twk})
+            return f'{folder}/{name}'
+
+        limit = build('system/group_limit.c', 'group_limit', ['-O2', '-DTW_NEVER_FREE'])
+        for i, (name, files, want) in enumerate(GROUPS):
+            for file, text in files.items():
+                path = f'{folder}/{i}/{file}'
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, 'w') as f:
+                    f.write(text)
+            expect(f'memory with {name}', output([limit, f'{folder}/{i}']).strip(), want)
+
+        registers = build('system/registers.c', 'registers', ['-O2', '-DTW_NEVER_FREE'])
+        expect('registers that the collector does not see', output([registers]).split(), ['end'])
+
+        for build_name in args.builds.split(','):
+            nan = build('system/nan.tw', f'nan_{build_name}', BUILDS[build_name])
+            expect(f'{build_name} each NaN of a calculation has the same bits', set(output([nan]).split()), {str(NAN)})
+
+            endless = build('system/endless_recursion.tw', f'endless_{build_name}', BUILDS[build_name])
+            expect(f'{build_name} endless recursion', outcome(natively([endless])), (b'before\n', 'stack overflow', 1))
+            if LINUX:
+                little = ['sh', '-c', 'ulimit -v 1000000; exec "$0"', nan]
+                expect(f'{build_name} too little address space', outcome(natively(little), {'TW_HEAP_MB': '2000'}),
+                       (b'', 'no address space for the collector', 1))
+
+        environment = {k: v for k, v in os.environ.items() if k != 'TW_HEAP_MB'}
+        run = subprocess.run(natively([nan]), capture_output=True, text=True, env={**environment, 'TW_GC_STATS': '1'})
+        size = re.search(r'MB of (\d+)$', run.stderr, re.M)
+        expect('the heap has half of the memory', int(size[1]) if size else run.stderr, usable_memory() // 2 >> 20)
+    print(f'{failed} failed')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

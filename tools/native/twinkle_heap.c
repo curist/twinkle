@@ -3,7 +3,7 @@
 // references that the program holds, and the way there from an allocation.
 //
 // These variables of the environment are for the program that runs:
-//   TW_HEAP_MB=N         the most memory for objects. Otherwise half of what the machine has
+//   TW_HEAP_MB=N         the most memory for objects. Otherwise half of what the machine or the container has
 //   TW_GC_STATS=1        prints the number of collections and their time at the end
 // and these find mistakes, with the collector:
 //   TW_GC_EVERY=N        collects at every N-th allocation, so also at every one
@@ -17,9 +17,7 @@
 //   TW_TOUCH_MB=N        uses so much memory before the start, to measure without the time that the
 //                        system takes for memory that is used for the first time
 #include "twinkle.h"
-
-#include <sys/sysctl.h>
-#include <time.h>
+#include "twinkle_processor.h"
 
 #ifndef TW_ALLOC_MALLOC
 
@@ -28,9 +26,8 @@ static size_t heap_size;
 
 // More than this is moved to disk and back, or leaves nothing for other programs.
 static size_t default_size(void) {
-  uint64_t memory = 0;
-  size_t length = sizeof memory;
-  if (sysctlbyname("hw.memsize", &memory, &length, 0, 0) || !memory) memory = (uint64_t)8 << 30;
+  uint64_t memory = tw_usable_memory();
+  if (!memory) tw_trap("the system does not say how much memory it has: set TW_HEAP_MB");
 #ifdef TW_COLLECTOR
   return memory / 2;
 #else
@@ -126,22 +123,8 @@ static __attribute__((noinline)) void add_stack(void) {
 // this they are in the frame of this function, which `add_stack` looks at. All other registers were
 // saved by whoever called the allocation.
 static __attribute__((noinline)) void add_registers_and_stack(void) {
-  uint64_t registers[20];
-#if defined(__aarch64__)
-  __asm__ volatile(
-      "stp x19, x20, [%0]\n stp x21, x22, [%0, #16]\n stp x23, x24, [%0, #32]\n"
-      "stp x25, x26, [%0, #48]\n stp x27, x28, [%0, #64]\n stp x29, x30, [%0, #80]\n"
-      "stp d8, d9, [%0, #96]\n stp d10, d11, [%0, #112]\n stp d12, d13, [%0, #128]\n"
-      "stp d14, d15, [%0, #144]\n"
-      : : "r"(registers) : "memory");
-#elif defined(__x86_64__)
-  __asm__ volatile(
-      "movq %%rbx, (%0)\n movq %%rbp, 8(%0)\n movq %%r12, 16(%0)\n movq %%r13, 24(%0)\n"
-      "movq %%r14, 32(%0)\n movq %%r15, 40(%0)\n"
-      : : "r"(registers) : "memory");
-#else
-#error "which registers does a function have to save here?"
-#endif
+  uint64_t registers[TW_SAVED_REGISTERS];
+  __asm__ volatile(TW_SAVE_REGISTERS : : "r"(registers) : "memory");
   add_stack();
   // The array is in use until here.
   __asm__ volatile("" : : "r"(registers) : "memory");
@@ -149,18 +132,16 @@ static __attribute__((noinline)) void add_registers_and_stack(void) {
 
 // ── Collections ───────────────────────────────────────────────────────────────────────────
 
-static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
-
 _Noreturn static void mistake(const char *what, int64_t at) {
   fflush(stdout);
-  fprintf(stderr, "error: collection %llu found a mistake: %s\n", stats.collections + 1, what);
+  fprintf(stderr, "error: collection %" PRIu64 " found a mistake: %s\n", stats.collections + 1, what);
   if (at) {
     uint64_t *words = (uint64_t *)at;
     uint32_t type = words[0] & 0xFFFFFF;
-    fprintf(stderr, "  the object at %p, header %llx, %s\n", (void *)at, words[0],
+    fprintf(stderr, "  the object at %p, header %" PRIx64 ", %s\n", (void *)at, words[0],
             type < tw_type_count ? tw_type_names[type] : "no type of the program");
     for (int i = 1; i <= 8; i++) {
-      fprintf(stderr, "  %3d  %016llx%s\n", 8 * i, words[i],
+      fprintf(stderr, "  %3d  %016" PRIx64 "%s\n", 8 * i, words[i],
               tw_collector_is_sound_reference(HEAP, (int64_t)words[i]) ? "" : "  no reference");
     }
   }
@@ -181,7 +162,7 @@ static void check_before(void) {
 
 // Gives the bytes that are in use.
 static __attribute__((noinline)) uint64_t collect(void) {
-  uint64_t start = now();
+  uint64_t start = tw_nanoseconds();
   tw_collector_begin(HEAP);
   if (options.check) check_before();
   for (uint32_t i = 0; i < tw_global_count; i++) tw_collector_add_root(HEAP, (int64_t)*tw_globals[i]);
@@ -194,7 +175,7 @@ static __attribute__((noinline)) uint64_t collect(void) {
   uint64_t used = (uint64_t)tw_collector_sweep(HEAP);
   if (options.fill) tw_collector_fill_dead(HEAP);
 
-  uint64_t ns = now() - start;
+  uint64_t ns = tw_nanoseconds() - start;
   stats.collections++;
   stats.ns += ns;
   if (ns > stats.longest_ns) stats.longest_ns = ns;
@@ -276,8 +257,8 @@ void tw_start_heap(void) {
 
 void tw_end_heap(void) {
   if (!options.stats) return;
-  fprintf(stderr, "collections: %llu, all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB\n",
+  fprintf(stderr, "collections: %" PRIu64 ", all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB of %zu\n",
           stats.collections, (double)stats.ns / 1e6, (double)stats.longest_ns / 1e6,
-          (double)stats.most_used / 0x1p20);
+          (double)stats.most_used / 0x1p20, heap_size >> 20);
 }
 #endif
