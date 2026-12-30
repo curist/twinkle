@@ -18,25 +18,6 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 
-def decode_user_func(sym: str) -> str:
-    m = re.match(r"user__\$f(\d+)_(\d+)$", sym)
-    if not m:
-        return sym
-    digits = m.group(2)
-    out: list[str] = []
-    i = 0
-    while i < len(digits):
-        if i + 3 <= len(digits) and 100 <= int(digits[i : i + 3]) <= 122:
-            out.append(chr(int(digits[i : i + 3])))
-            i += 3
-        elif i + 2 <= len(digits):
-            out.append(chr(int(digits[i : i + 2])))
-            i += 2
-        else:
-            break
-    return f"{m.group(1)}:{''.join(out)}"
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("wat", type=Path)
@@ -111,7 +92,7 @@ def main() -> None:
             if counts[event] == 0:
                 break
             summary = " ".join(f"{k}={v}" for k, v in counts.most_common() if v)
-            print(f"  {decode_user_func(sym):46} {summary}")
+            print(f"  {sym.removeprefix("user__$"):46} {summary}")
 
 
 if __name__ == "__main__":

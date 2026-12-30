@@ -36,6 +36,7 @@ use .suites.byte_conversions_suite
 use .suites.byte_literal_suite
 use .suites.byte_suite
 use .suites.c_backend_suite
+use .suites.c_files_suite
 use .suites.call_table_suite
 use .suites.case_coverage_suite
 use .suites.channel_suite
@@ -211,6 +212,7 @@ use .suites.string_literal_suite
 use .suites.string_room_suite
 use .suites.string_search_suite
 use .suites.strip_debug_suite
+use .suites.symbol_names_suite
 use .suites.symbolicate_suite
 use .suites.tail_match_result_typing_suite
 use .suites.task_suite
@@ -327,6 +329,7 @@ suites := [
   wasm_ir_suite.suite(),
   wasm_layout_suite.suite(),
   wasm_plan_suite.suite(),
+  symbol_names_suite.suite(),
   insert_boundaries_suite.suite(),
   slot_assign_suite.suite(),
   backend_prepare_suite.suite(),
@@ -340,6 +343,7 @@ suites := [
   codegen_integration_suite.suite(),
   linker_suite.suite(),
   c_backend_suite.suite(),
+  c_files_suite.suite(),
   runtime_suite.suite(),
   module_loader_suite.suite(),
   pathclass_suite.suite(),

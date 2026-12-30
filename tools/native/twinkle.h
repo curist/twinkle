@@ -1,4 +1,4 @@
-// What the C that `twk build x.tw -o x.c` writes is made of: values, objects, allocation,
+// What the C that `twk build x.tw --c-files DIR` writes is made of: values, objects, allocation,
 // checks and the operations of Wasm. Clang only. See docs/design/native-backend.md.
 //
 // The program can be compiled with
@@ -10,6 +10,24 @@
 //   -DTW_DEBUG         each access checks that the object has the type that the code expects
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
+
+// The program that shows errors, boot/native_trace_renderer.tw, is a part of each program with traces, see
+// twinkle_trace.c. The compiler puts a prefix in front of its names. These here are the other ones that both
+// have. It never frees anything, and does without all that is for finding mistakes in a program.
+#ifdef TW_RENDERER
+#undef TW_TRACES
+#undef TW_DEBUG
+#undef TW_COUNT
+#undef TW_NEVER_FREE
+#ifndef TW_ALLOC_MALLOC
+#define TW_NEVER_FREE
+#endif
+#define main tw_start_renderer
+#define tw_main tw_run_renderer
+#define tw_heap tw_renderer_heap
+#define tw_type_names tw_renderer_type_names
+#define tw_type_count tw_renderer_type_count
+#endif
 
 #include <inttypes.h>
 #include <stdbool.h>
@@ -25,6 +43,7 @@
 #pragma clang diagnostic ignored "-Wunused-variable"
 #pragma clang diagnostic ignored "-Wunused-label"
 #pragma clang diagnostic ignored "-Wparentheses-equality"
+#pragma clang diagnostic ignored "-Wstatic-in-inline"
 
 #define TW_INLINE static inline __attribute__((always_inline))
 #define TW_LIKELY(c) __builtin_expect(!!(c), 1)
@@ -39,36 +58,26 @@
 // An error shows where it happened, and so do the calls that led there. So each call has to stay on its own: clang
 // would make one out of two that end in the same way. A call that `KEEP_CALLS_APART` cannot reach, since it
 // goes through a value, is a statement with TW_APART.
-// TW_KEEPS_FRAME(f): `f` is still on the stack while something runs that it calls at its end, except with TW_TAIL.
+// A function with TW_KEEPS_FRAME is still on the stack while something runs that it calls at its end, except with TW_TAIL.
+// It belongs to the declaration, since clang does not look at the definition any more after the first call.
 #ifdef TW_TRACES
 #define TW_KEEP_CALLS_APART \
   _Pragma("clang attribute push(__attribute__((nomerge)), apply_to = function)")
 #define TW_KEEP_CALLS_APART_END _Pragma("clang attribute pop")
 #define TW_APART [[clang::nomerge]]
-#define TW_KEEPS_FRAME(f) TW_LOCAL __typeof__(f) f __attribute__((disable_tail_calls));
+#define TW_KEEPS_FRAME __attribute__((disable_tail_calls))
 #else
 #define TW_KEEP_CALLS_APART
 #define TW_KEEP_CALLS_APART_END
 #define TW_APART
-#define TW_KEEPS_FRAME(f)
+#define TW_KEEPS_FRAME
 #endif
 
-// The functions of a large program come in parts, which can be compiled at the same time:
-// -DTW_ONLY=0, -DTW_ONLY=1 and so on. Without it the file is compiled as a whole, and calls
-// between all functions can be inlined.
-#ifdef TW_ONLY
-#define TW_PART(n) (TW_ONLY == (n))
+// A program comes in several C files. This is for what they share.
 #define TW_LOCAL __attribute__((visibility("hidden")))
-#if TW_ONLY == 0
-#define TW_SHARED TW_LOCAL
-#else
-#define TW_SHARED TW_LOCAL extern
-#endif
-#else
-#define TW_PART(n) 1
-#define TW_LOCAL static
-#define TW_SHARED static
-#endif
+// A copy of a function of another file, which clang can put in place of a call. It never becomes a
+// function of its own: calls that stay go to the other file.
+#define TW_COPY extern inline __attribute__((gnu_inline, visibility("hidden")))
 
 TW_KEEP_CALLS_APART
 
@@ -443,7 +452,8 @@ extern bool tw_input_ended;
 // Random bytes that are fit for secrets, at most 256 at once.
 void tw_random_bytes(void *to, size_t size);
 
-// Defined by the program. The ids of types are below `tw_type_count`, and none is 0.
+// Defined by the program. The ids of types are below `tw_type_count`, and none is 0. Not all numbers below
+// it are the id of a type: these have no name, and a size of 0.
 extern const char *const tw_type_names[];
 extern const uint32_t tw_type_count;
 #ifdef TW_COLLECTOR
@@ -582,6 +592,8 @@ _Noreturn void tw_end_with(const char *message, size_t length, const uint64_t *t
 _Noreturn void tw_report_plainly(void);
 // Prints it with its trace.
 _Noreturn void tw_report_with_trace(void);
+// What the renderer shows: 0 the message, 1 the addresses, 2 the positions, and from 3 on each table of calls.
+const void *tw_trace_part(int64_t part, size_t *size);
 // Runs `f` on a stack of its own instead of the one in use. It must not return.
 _Noreturn void tw_run_on_new_stack(void (*f)(void));
 

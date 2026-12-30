@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes record-parameters-mistakes record-results-mistakes void-payload-mistakes value-discarding-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -26,6 +26,8 @@ help:
 	@printf '  make records-in-variables-mistakes  Check that the tests of that pass notice mistakes in it\n'
 	@printf '  make record-parameters-mistakes  Check that the tests of second versions that take fields notice mistakes\n'
 	@printf '  make record-results-mistakes  Check that the tests of functions that return fields notice mistakes\n'
+	@printf '  make symbol-names-mistakes  Check that the tests of the names in the output notice mistakes\n'
+	@printf '  make c-files-mistakes  Check that the tests of what keeps C files the same notice mistakes\n'
 	@printf '  make boxed-tails-mistakes  Check that the tests of growing and shrinking boxed vectors notice mistakes in it\n'
 	@printf '  make small-helpers-mistakes  Check that the tests of helpers put in place of their calls notice mistakes in it\n'
 	@printf '  make void-payload-mistakes  Check that the tests of variants without their Void payload notice mistakes in it\n'
@@ -80,6 +82,16 @@ record-parameters-mistakes:
 # notice, for the target/twk that exists.
 record-results-mistakes:
 	python3 tools/record_results_mistakes.py
+
+# Mistakes in the names that things get in the output, each of which the tests have to notice, for the
+# target/twk that exists.
+symbol-names-mistakes:
+	python3 tools/symbol_names_mistakes.py
+
+# Mistakes in what keeps the C files of a program the same, each of which the tests have to notice, for the
+# target/twk that exists.
+c-files-mistakes:
+	python3 tools/c_files_mistakes.py
 
 # Mistakes in how boxed vectors grow and shrink in place, each of which the tests have to notice, for
 # the target/twk that exists.
@@ -191,12 +203,12 @@ target/renderer.wasm: $(STAGE2_WASM) boot/runtime_trace_renderer.tw $(wildcard b
 	BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build boot/runtime_trace_renderer.tw --lib -o $@
 
 # The same for native programs: C that `tools/native/build.sh` puts into each of them.
-target/renderer.c: $(STAGE2_WASM) boot/native_trace_renderer.tw $(wildcard boot/lib/debug/*.tw) $(wildcard boot/lib/source/*.tw)
-	@printf '\n==> Build native trace renderer -> $@\n'
-	BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build boot/native_trace_renderer.tw --strip-debug -o $@
+target/renderer/files.txt: $(STAGE2_WASM) boot/native_trace_renderer.tw $(wildcard boot/lib/debug/*.tw) $(wildcard boot/lib/source/*.tw)
+	@printf '\n==> Build native trace renderer -> $(@D)\n'
+	BOOT_WASM=$(STAGE2_WASM) TWINKLE_C_PREFIX=renderer_ $(TWK_CLI) build boot/native_trace_renderer.tw --strip-debug --c-files $(@D)
 
 # Build the Deno standalone CLI from target/boot.wasm.
-target/twk: $(STAGE2_WASM) target/renderer.wasm target/renderer.c tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
+target/twk: $(STAGE2_WASM) target/renderer.wasm target/renderer/files.txt tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
 	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
 
 # Full standalone CLI rebuild: stage2 payload + Deno compile.

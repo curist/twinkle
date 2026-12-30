@@ -5,68 +5,11 @@
 // is not a function of Twinkle has no entry in the tables, and is left out when the trace is shown.
 //
 // The text comes from a Twinkle program, boot/native_trace_renderer.tw, so that it is the same as on Wasm, line by line.
-// Here is the C of it, with types and objects of its own, and what it asks for. It never frees anything and gets
+// `tools/native/build.sh` links the C of it, with types and objects of its own. Here is what it asks for. It never frees anything and gets
 // fresh memory, so it works when the program that failed has none left. If it fails itself, the message
 // comes without a trace.
 #define _GNU_SOURCE // for the names of the registers in the context of a signal
-#ifdef TW_TRACES
-extern const unsigned char *const tw_call_tables[];
-#undef TW_TRACES
-#undef TW_ONLY
-// It would look for the names of types in the program.
-#undef TW_DEBUG
-#ifndef TW_ALLOC_MALLOC
-#define TW_NEVER_FREE
-#endif
-// What each program defines for the runtime. These here are not used.
-#define tw_type_names tw_type_names_of_renderer
-#define tw_type_count tw_type_count_of_renderer
-#define main __attribute__((unused)) main_of_renderer
-#define TW_RENDERER
-#include "renderer.c"
-
-extern const char tw_positions[];
-extern const size_t tw_positions_size;
-
-static size_t count_tables(void) {
-  size_t count = 0;
-  while (tw_call_tables[count]) count++;
-  return count;
-}
-
-static tw_ref host_twinkle_runtime_trace_part(int64_t part) {
-  if (part == 0) return tw_new_bytes(tw_report.message, tw_report.length);
-  if (part == 2) return tw_new_bytes(tw_positions, tw_positions_size);
-  size_t tables = count_tables();
-  if (part == 1) {
-    size_t words = 1 + tables + tw_report.count;
-    uint64_t *all = malloc(words * sizeof *all);
-    if (!all) tw_die("the system has no more memory");
-    all[0] = tables;
-    for (size_t i = 0; i < tables; i++) all[1 + i] = (uint64_t)(uintptr_t)tw_call_tables[i];
-    memcpy(all + 1 + tables, tw_report.trace, tw_report.count * sizeof *all);
-    return tw_new_bytes(all, words * sizeof *all);
-  }
-  // A table starts with its size.
-  uint32_t size;
-  memcpy(&size, tw_call_tables[part - 3], sizeof size);
-  return tw_new_bytes(tw_call_tables[part - 3], size);
-}
-
-_Noreturn void tw_report_with_trace(void) {
-#ifndef TW_ALLOC_MALLOC
-  size_t size = (size_t)1 << 30;
-  tw_heap.next = tw_reserve(size);
-  if (!tw_heap.next) tw_report_plainly();
-  tw_heap.limit = tw_heap.next + size;
-#endif
-  program();
-  tw_exit(1);
-}
-#else
 #include "twinkle.h"
-_Noreturn void tw_report_with_trace(void) { tw_report_plainly(); }
-#endif
 
 #include <sys/ucontext.h>
 
@@ -151,3 +94,57 @@ _Noreturn void tw_report_plainly(void) {
 #endif
   tw_exit(1);
 }
+
+#ifdef TW_TRACES
+struct tw_heap tw_renderer_heap;
+int tw_start_renderer(int argc, char **argv);
+
+const void *tw_trace_part(int64_t part, size_t *size) {
+  if (part == 0) {
+    *size = tw_report.length;
+    return tw_report.message;
+  }
+  if (part == 1) {
+    // As numbers of 64 bits: how many tables there are, their addresses, and the trace.
+    size_t tables = 0;
+    while (tw_call_tables[tables]) tables++;
+    size_t words = 1 + tables + tw_report.count;
+    uint64_t *all = malloc(words * sizeof *all);
+    if (!all) tw_die("the system has no more memory");
+    all[0] = tables;
+    for (size_t i = 0; i < tables; i++) all[1 + i] = (uint64_t)(uintptr_t)tw_call_tables[i];
+    memcpy(all + 1 + tables, tw_report.trace, tw_report.count * sizeof *all);
+    *size = words * sizeof *all;
+    return all;
+  }
+  if (part == 2) {
+    *size = tw_positions_size;
+    return tw_positions;
+  }
+  // A table starts with its size.
+  uint32_t bytes;
+  memcpy(&bytes, tw_call_tables[part - 3], sizeof bytes);
+  *size = bytes;
+  return tw_call_tables[part - 3];
+}
+
+// In place of `tw_main`, which starts a program. The system and the runtime are ready long since.
+_Noreturn void tw_run_renderer(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
+                               tw_ref (*call)(tw_ref)) {
+  program();
+  tw_exit(1);
+}
+
+_Noreturn void tw_report_with_trace(void) {
+#ifndef TW_ALLOC_MALLOC
+  size_t size = (size_t)1 << 30;
+  tw_renderer_heap.next = tw_reserve(size);
+  if (!tw_renderer_heap.next) tw_report_plainly();
+  tw_renderer_heap.limit = tw_renderer_heap.next + size;
+#endif
+  tw_start_renderer(0, 0);
+  __builtin_unreachable();
+}
+#else
+_Noreturn void tw_report_with_trace(void) { tw_report_plainly(); }
+#endif

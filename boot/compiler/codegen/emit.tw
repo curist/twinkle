@@ -39,7 +39,7 @@ use compiler.codegen.emit.dense_table.{emit_dense_table_getters, emit_dense_tabl
 use compiler.codegen.emit.growing_arrays.{emit_builder_step, locals_of}
 use compiler.codegen.emit.helpers.{
   can_match_variant_pattern, combine_and_checks, find_variant_layout, pattern_is_trivial, repr_name,
-  sanitize_name, variant_field_mono,
+  variant_field_mono,
 }
 use compiler.codegen.emit.iterators.{
   advance_into, advance_sym, iterator_functions, iterator_layout, next_sym, s_seed,
@@ -57,7 +57,7 @@ use compiler.codegen.emit.split_values.{
   store_option, store_parts, store_whole,
 }
 use compiler.codegen.emit.string_pool.{
-  emit_string_data_segment, emit_string_pool_getters, emit_string_pool_globals,
+  emit_string_data_segments, emit_string_pool_getters, emit_string_pool_globals,
 }
 use compiler.codegen.emit.variant_locals.{
   binding_reads, condition_reads, payload_source, reads_of, with_variant_locals,
@@ -68,15 +68,12 @@ use compiler.codegen.loop_arrays.{find_loop_arrays, no_loop_arrays}
 use compiler.codegen.runtime.string_layout.{byte_of, get_LENGTH, t_BYTES}
 use compiler.codegen.runtime.task_abi as task_abi
 use compiler.codegen.wasm_ir.{
-  DataSegment, ExportDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr, TypeDef, ValType,
-  WasmModule,
+  ExportDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr, TypeDef, ValType, WasmModule,
 }
 use compiler.codegen.wasm_layout.{lib_record_id, mono_to_key, result_types, val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wasm_type_util.{val_type_eq}
-use compiler.core_ir.{
-  BinOp, ExternImport, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId,
-}
+use compiler.core_ir.{BinOp, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId}
 use compiler.elem_family.{
   ElemFamily, all_families, elem_family_of, family_byte, host_array_type, pvec_family_of,
 }
@@ -106,9 +103,10 @@ fn extern_boundary_val_type(ty: MonoType, env: ResolvedEnv) ValType {
 }
 
 // ── Module emission ────────────────────────────────────────────────────
-/// The symbol of an extern in the module of the program. The linker puts a prefix before it.
-pub fn extern_symbol(fid: Int, ext: ExternImport) String {
-  "$extern_${fid}_${sanitize_name(ext.wasm_module)}_${sanitize_name(ext.wasm_name)}"
+/// The symbol of a function or an extern with the name `name` in the module of the program. The
+/// linker puts a prefix before it.
+pub fn function_symbol(name: String) String {
+  "$${name}"
 }
 
 pub fn emit_module(
@@ -125,12 +123,11 @@ pub fn emit_module(
   prepared_funcs: Dict<Int, PreparedFunc> = Dict.new()
 
   for func in anf.functions {
-    sym := "$f${func.func_id.id}_${sanitize_name(func.name)}"
-    func_sym_map[func.func_id.id] = sym
+    func_sym_map[func.func_id.id] = function_symbol(func.name)
   }
 
   for fid, ext in anf.extern_imports {
-    func_sym_map[fid] = extern_symbol(fid, ext)
+    func_sym_map[fid] = function_symbol(ext.name)
   }
 
   for pf in prepared.funcs {
@@ -195,15 +192,13 @@ pub fn emit_module(
     emit_host_read_file_string_result_helper(backend),
   )
 
-  // String pool: globals, getter functions, data segment
+  // String pool: globals, getter functions
   str_globals := emit_string_pool_globals(reg)
   str_getters := emit_string_pool_getters(reg)
 
   for g in str_getters {
     funcs = .append(g)
   }
-
-  str_data := emit_string_data_segment(reg)
 
   // Dense lookup tables: globals + lazy getter functions (registered during
   // function emission in emit/match.tw).
@@ -231,16 +226,6 @@ pub fn emit_module(
     .concat(str_globals)
     .concat(singleton_globals)
     .concat(dense_table_globals)
-
-  // Data segments
-  data: Vector<DataSegment> = []
-
-  case str_data {
-    .Some(d) => {
-      data = .append(d)
-    },
-    .None => {},
-  }
 
   // Start function
   start: String? = case anf.init_func_id {
@@ -367,7 +352,7 @@ pub fn emit_module(
     exports: user_exports,
     memory_exports: [],
     memories: [],
-    data,
+    data: emit_string_data_segments(reg),
     start,
   }
 }
@@ -718,13 +703,7 @@ fn emit_lib_function_wrapper(
     },
   }
 
-  .{
-    name: "__lib_export_${fid.id}_${sanitize_name(exp.wasm_name)}",
-    params,
-    results,
-    locals: [],
-    body,
-  }
+  .{ name: "__lib_export_${exp.wasm_name}", params, results, locals: [], body }
 }
 
 fn prepared_param_vt(prepared: PreparedFunc, builder_slots: Dict<Int, Bool>, index: Int) ValType {
@@ -3912,7 +3891,10 @@ fn emit_intrinsic_iterator_unfold(
   step_ty := atom_mono(args[1], ctx)
   closure: ValType = .Ref(true, .Named("rt_types__Closure"))
   buf4 := emit_coerce_stack(atom_val_type(args[1], ctx), closure, step_ty, ctx, buf3)
-  buf4.append(.RefFunc(advance_sym(step_ty))).append(.StructNew(sym)).append(.LocalSet(result_idx))
+  buf4
+    .append(.RefFunc(advance_sym(step_ty, ctx.env)))
+    .append(.StructNew(sym))
+    .append(.LocalSet(result_idx))
 }
 
 fn emit_intrinsic_iterator_state(
@@ -3952,7 +3934,7 @@ fn emit_intrinsic_iterator_next(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   buf2 := emit_atom(args[0], ctx, buf)
-  called := buf2.append(.Call(next_sym(result_mono)))
+  called := buf2.append(.Call(next_sym(result_mono, ctx.env)))
   case ctx.split_locals[result_idx] {
     .Some(split) => store_parts(split, called),
     .None => error("iterator_next: the result is not held in parts"),

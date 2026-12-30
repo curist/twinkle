@@ -11,13 +11,14 @@ the runs that notice it. `often` only collects often, and prints something else 
 import argparse
 import os
 import platform
+import re
 import signal
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, copy_of_runtime, every, jobs, natively, outcome
+from check import BUILDS, HERE, ROOT, copy_of_runtime, every, jobs, natively, outcome, read_c, write_c
 
 # Some mistakes let a program run forever, without any allocation that could be counted. The limit is for
 # the time of the processor, so it does not depend on what else the machine does.
@@ -46,7 +47,7 @@ MISTAKES = [
     ('a global is left out', 'collections', 'c',
      r'(tw_globals\[\] = \{\n)  &\w+,', r'\1'),
     ('a global of the program is left out', 'globals', 'c',
-     r'(tw_globals\[\] = \{[^}]*?)  &user__global_local_0,', r'\1'),
+     r'(tw_globals\[\] = \{[^}]*?)  &global_user___tools_native_programs_globals__first_\w+,', r'\1'),
     ('an offset in the table of types is wrong', 'collections', 'c',
      r'offsetof\(struct rt_types__PVec, f_tail\)', 'offsetof(struct rt_types__PVec, f_root)'),
     ('an offset leads to a number', 'collections', 'c',
@@ -144,9 +145,8 @@ def main():
         programs = {}
         for program in sorted({m[1] for m in MISTAKES}):
             path = f'{HERE}/programs/{program}.tw'
-            os.makedirs(os.path.dirname(f'{folder}/{program}'), exist_ok=True)
-            subprocess.run([args.twk, 'build', path, '-o', f'{folder}/{program}.c'], check=True, stdout=subprocess.DEVNULL)
-            programs[program] = (open(f'{folder}/{program}.c').read(), outcome([args.twk, 'run', path]), every(path))
+            subprocess.run([args.twk, 'build', path, '--c-files', f'{folder}/{program}'], check=True, stdout=subprocess.DEVNULL)
+            programs[program] = (read_c(f'{folder}/{program}'), outcome([args.twk, 'run', path]), every(path))
 
         def noticed(mistake, number, build):
             """The runs that notice the mistake with their messages, or a reason why there are none."""
@@ -154,13 +154,16 @@ def main():
             c, want, n = programs[program]
             here = f'{folder}/{number}_{build}'.replace('/tasks/', '/tasks_')
             os.makedirs(here)
-            with open(f'{here}/program.c', 'w') as f:
-                f.write(c)
-            change = () if name == NO_MISTAKE else ('program.c' if file == 'c' else file, pattern, replacement)
-            problem = copy_of_runtime(here, *change)
+            problem = copy_of_runtime(here, *(() if file == 'c' else (file, pattern, replacement)))
+            if file == 'c' and name != NO_MISTAKE:
+                changed = {f: re.subn(pattern, replacement, text) for f, text in c.items()}
+                count = sum(n for _, n in changed.values())
+                c = {f: text for f, (text, _) in changed.items()}
+                problem = None if count == 1 else f'the text to change is there {count} times'
             if problem:
                 return {}, problem
-            built = subprocess.run([f'{here}/build.sh', f'{here}/program.c', '-o', f'{here}/program', *BUILDS[build]],
+            write_c(f'{here}/c', c)
+            built = subprocess.run([f'{here}/build.sh', f'{here}/c', '-o', f'{here}/program', *BUILDS[build]],
                                    capture_output=True, text=True)
             if built.returncode:
                 return {}, built.stderr[:1000]

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { runWasmBytesAsync, loadLibBytes } from "./runtime.mjs";
 import { nodeHost } from "./node_host.mjs";
@@ -738,6 +738,46 @@ test("twk build rejects -o combined with --node", () => {
     const r = twk(root, ["build", "--node", "-o", "out.wasm"]);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /-o\/--output cannot be combined with --node\/--web/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("twk build --c-files writes C into a folder, with a list of what belongs to the program", () => {
+  const root = mkdtempSync(join(tmpdir(), "twk-c-"));
+  try {
+    writeFileSync(join(root, "a.tw"), 'println("a")\n');
+    const list = join(root, "made/c/files.txt");
+    const build = () => twk(root, ["build", "a.tw", "--c-files", "made/c"]);
+    assert.equal(build().status, 0);
+    const names = readFileSync(list, "utf8");
+    assert.deepEqual(names.trimEnd().split("\n").concat("files.txt").sort(), readdirSync(join(root, "made/c")).sort());
+    assert.match(readFileSync(join(root, "made/c/program.c"), "utf8"), /^#include "twinkle\.h"\n/);
+
+    writeFileSync(join(root, "made/c/earlier.c"), "");
+    assert.equal(build().status, 0);
+    assert.equal(readFileSync(list, "utf8"), names, "the list has only this program");
+    assert.ok(existsSync(join(root, "made/c/earlier.c")), "nothing is deleted");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("twk build names --c-files for -o x.c, and rejects it with other outputs", () => {
+  const root = mkdtempSync(join(tmpdir(), "twk-c-"));
+  try {
+    writeFileSync(join(root, "a.tw"), 'println("a")\n');
+    for (const [options, message] of [
+      [["-o", "a.c"], /use --c-files DIR in place of -o a\.c/],
+      [["-o", "a.wasm", "--c-files", "c"], /cannot be combined with --c-files/],
+      [["--lib", "--c-files", "c"], /--c-files cannot be combined with --lib/],
+      [["--node", "--c-files", "c"], /--c-files cannot be combined with --lib/],
+    ]) {
+      const r = twk(root, ["build", "a.tw", ...options]);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, message);
+    }
+    assert.deepEqual(readdirSync(root), ["a.tw"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

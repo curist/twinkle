@@ -47,9 +47,8 @@ pub fn sweep_dead_functions(m: AnfModule) AnfModule {
   }
 
   // After module linking there may be several per-source-module init functions,
-  // while `init_func_id` names only the synthesized entry init (mirrors
-  // opt/pipeline.tw's compute_pinned). Seed every `is_init` function as a root so
-  // module-level side effects and their transitive callees are never dropped.
+  // while `init_func_id` names only the synthesized entry init. Seed every `is_init`
+  // function as a root so module-level side effects and their transitive callees are never dropped.
   for f in m.functions {
     if f.is_init and !reachable.has(f.func_id.id) {
       reachable[f.func_id.id] = true

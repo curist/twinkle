@@ -17,7 +17,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, copy_of_runtime, jobs, limited, natively, not_killed, often
+from check import BUILDS, HERE, ROOT, copy_of_runtime, jobs, limited, natively, not_killed, often, read_c
 
 TWK = os.environ.get('TWK', f'{ROOT}/target/twk')
 TRACES = f'{HERE}/traces'
@@ -37,13 +37,33 @@ CASES = {
     'overflow.tw': [''],
     'files/main.tw': [''],
 }
+# A program of several files in C, and a small function that each of them has a copy of.
+MANY = 400
+SEVERAL_FILES = """use @std.proc
+
+fn invert(n: Int) Int {
+  // The line of the error is not the first one.
+  100 / n
+}
+
+""" + ''.join(f"""fn step_{i}(xs: Vector<Int>, n: Int) Int {{
+  sum := {i}
+  for x, at in xs {{
+    sum = if x % {i + 2} == 0 {{ sum + at * n }} else {{ sum - x }}
+    println("step {i}: ${{sum}}")
+  }}
+  sum + invert(n - 3)
+}}
+
+""" for i in range(MANY)) + 'case proc.args()[1] {\n' + ''.join(
+    f'  "{i}" => println("${{step_{i}([1, 2, 3], 3)}}"),\n' for i in range(MANY)) + '  _ => {},\n}\n'
 OUT_OF_MEMORY = 'error: out of memory'
 STRIPPED = '  (no Twinkle stack trace available)\n'
 # A name, options, the change, and a program with the case that shows it. `calls` is a change of the assembly before
 # `twk call-table` reads it, and `table` one behind it.
 MISTAKES = [
     ('clang makes one call out of two', 'O2', 'twinkle.h', r'__attribute__\(\(nomerge\)\)', '__attribute__((flatten))', 'traps.tw', 'first of two|second of two'),
-    ('clang gives up frames', 'O2', 'twinkle.h', r'(#define TW_KEEPS_FRAME\(f\)) TW_LOCAL.*', r'\1', 'callers.tw', 'each other'),
+    ('clang gives up frames', 'O2', 'twinkle.h', r'(#define TW_KEEPS_FRAME) __attribute__.*', r'\1', 'callers.tw', 'each other'),
     ('a call that was put in place counts as one of its caller', 'O2', 'calls', r' twinkle/[^ ]* @\[( twinkle/.*)$', r'\1', 'callers.tw', 'generic|recursion'),
     ('each call has the line before it', 'O2', 'table', r'^(\t\.uleb128 .*tw\d+-.*,)(\d+)$',
      lambda m: f'{m[1]}{int(m[2]) - 1}', 'callers.tw', 'defer|closure'),
@@ -55,7 +75,7 @@ MISTAKES = [
      'add_returns(trace, 1, **(void *const *const *)frame,', 'traps.tw', 'error|divide'),
     ('an overflow has the calls of its handler', 'O0', 'twinkle_trace.c', r'add_returns\(trace, 2, \(const uint64_t \*\)frame,',
      'add_returns(trace, 2, __builtin_frame_address(0),', 'overflow.tw', ''),
-    ('a program does without its colors', 'O2', 'renderer.c', r'NO_COLOR', 'NO_COLOUR', 'traps.tw', 'divide'),
+    ('a program does without its colors', 'O2', 'renderer', r'NO_COLOR', 'NO_COLOUR', 'traps.tw', 'divide'),
 ]
 
 
@@ -114,6 +134,23 @@ class Check:
         case = CASES[program][0]
         problems += differences(f'{program} {case}, {build}, with colors', shown(natively([exe, case]), True),
                                 self.wanted(program, case, True))
+        return problems
+
+    def several_files(self, build):
+        """A copy of a function shows the same line as the function."""
+        folder = f'{self.folder}/several_{build}'
+        os.makedirs(folder)
+        with open(f'{folder}/several.tw', 'w') as f:
+            f.write(SEVERAL_FILES)
+        shutil.copy(f'{TRACES}/twinkle.toml', folder)
+        subprocess.run([TWK, 'build', f'{folder}/several.tw', '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
+        copies = [f for f, text in read_c(f'{folder}/c').items() if re.search(r'^#line 1 "twinkle/.*\nTW_COPY .*__invert', text, re.M)]
+        exe = self.native(f'{folder}/c', build, OPTIONS[build])
+        problems = [] if len(copies) > 1 else [f'several files, {build}: copies of the function are only in {copies}']
+        for case in range(0, MANY, MANY // 8):
+            want = shown([TWK, 'run', f'{folder}/several.tw', '--', str(case)])
+            assert 'at invert (several.tw:5:3)' in want[1], want
+            problems += differences(f'several files {case}, {build}', shown(natively([exe, str(case)])), want)
         return problems
 
     def without_source(self, build):
@@ -191,11 +228,12 @@ class Check:
         environment = {}
         if file in ('calls', 'table'):
             reason = copy_of_runtime(copy)
-            environment['TWK'] = f'{copy}/twk'
+            # Its tables must not get into the store of everybody.
+            environment = {'TWK': f'{copy}/twk', 'NATIVE_STORE': f'{copy}/store'}
             with open(f'{copy}/change.py', 'w') as f:
                 f.write(CHANGE)
             with open(f'{copy}/twk', 'w') as f:
-                change = f'{sys.executable} "{copy}/change.py" {number} "$2"'
+                change = f'{sys.executable} "{copy}/change.py" {number} "$@"'
                 order = [f'"{TWK}" "$@"', change] if file == 'table' else [change, f'"{TWK}" "$@"']
                 f.write(f'#!/bin/sh\nset -e\nif [ "$1" != call-table ]; then exec "{TWK}" "$@"; fi\n' + '\n'.join(order) + '\n')
             os.chmod(f'{copy}/twk', 0o755)
@@ -215,10 +253,10 @@ CHANGE = f'''import re, sys
 sys.path.insert(0, {HERE!r})
 from trace_check import MISTAKES
 _, _, _, pattern, replacement, _, _ = MISTAKES[int(sys.argv[1])]
-text, count = re.subn(pattern, replacement, open(sys.argv[2]).read(), flags=re.M)
-if not count:
-    sys.exit('there is nothing to change')
-open(sys.argv[2], 'w').write(text)
+for file in sys.argv[2:]:
+    if file.endswith('.s'):
+        text = re.sub(pattern, replacement, open(file).read(), flags=re.M)
+        open(file, 'w').write(text)
 '''
 
 
@@ -240,7 +278,7 @@ def main():
         work = []
         for build in check.builds:
             work += [(check.compared, program, build) for program in CASES]
-            work += [(check.without_source, build), (check.stripped, build)]
+            work += [(check.without_source, build), (check.stripped, build), (check.several_files, build)]
             if build != 'check':
                 work += [(check.without_memory, build), (check.overflow_of_two, build)]
         work += [(check.without_renderer,)]

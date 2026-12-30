@@ -13,7 +13,6 @@ use compiler.query.analyze
 use compiler.query.cache as query_cache
 use compiler.query.diag_render
 use compiler.resolver.{ResolvedEnv}
-use lib.module.loader
 use lib.source.identity
 use lib.source.overlay
 use lib.source.registry
@@ -21,7 +20,9 @@ use lib.source.render
 use lib.source.report
 
 // Where a source string is said to be.
-virtual_path := "/__virtual__/input.tw"
+virtual_root := "/__virtual__"
+
+virtual_path := "${virtual_root}/input.tw"
 
 /// Compile a source string through the full pipeline.
 ///
@@ -61,11 +62,10 @@ fn compile_source_impl(known: query_cache.Store, src: String, lib_build: Bool) R
   ov := overlay
     .empty()
     .put(overlay.OverlayDocument.{ identity: virtual_id, text: src, version: .None })
-  project_root := loader.find_project_root(".")
 
   // Phase 1: Frontend analysis (parse → resolve → typecheck)
   base := analyze.with_base_env(known)
-  a_state := analyze.new_state(base.env, base.store, ov, project_root)
+  a_state := analyze.new_state(base.env, base.store, ov, virtual_root)
   a_result := analyze.analyze_module(virtual_id, base.env, a_state)
 
   if !a_result.ok {
@@ -160,17 +160,24 @@ pub fn emit_wat(artifacts: PipelineArtifacts) String {
   codegen(artifacts.opt, artifacts.env, artifacts.builtins)
 }
 
-/// C for the program, or what it needs that has no version in C. See `emit_c`.
-pub fn emit_c(artifacts: PipelineArtifacts, missing_hosts_trap: Bool) Result<String, Vector<String>> {
+/// C for the program, or what it needs that has no version in C. See `emit_c`. `prefix` is for the names that other files
+/// see.
+pub fn emit_c(artifacts: PipelineArtifacts, missing_hosts_trap: Bool, prefix: String) Result<
+  Vector<c_backend.CFile>,
+  Vector<String>,
+> {
   rt := runtime()
   c_backend.emit_c(
     rt.link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, artifacts.debug_files),
     link_collector(rt),
-    missing_hosts_trap,
-    if artifacts.strip_debug {
-      .None
-    } else {
-      .Some(artifacts.project_root)
+    .{
+      missing_hosts_trap,
+      traced_from: if artifacts.strip_debug {
+        .None
+      } else {
+        .Some(artifacts.project_root)
+      },
+      prefix,
     },
   )
 }

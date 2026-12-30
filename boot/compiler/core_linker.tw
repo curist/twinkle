@@ -9,19 +9,16 @@
 //!
 //! Reference: src/module/mod.rs (link, remap_func_id, remap_expr_func_ids)
 
-use compiler.codegen.collector_check
 use compiler.core_ir.{
-  CompiledModule, CoreExpr, CoreExprKind, CoreModule, CorePattern, ExternImport, FieldInit, FuncId,
-  FunctionDef, GlobalId, LibExport, LibExportTarget, LocalId, MatchArm, Param,
+  CompiledModule, CoreExpr, CoreExprKind, CoreModule, ExternImport, FieldInit, FuncId, FunctionDef,
+  GlobalId, LibExport, LibExportTarget, LocalId, MatchArm,
 }
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.resolver.{ResolvedContractRef, ResolvedEnv, ResolvedTypeParam}
-use lib.module.loader
+use compiler.resolver.{ResolvedEnv}
+use compiler.symbol_names.{declared}
 use lib.source.span.{Span}
 
 use .core_linker.dce.{build_reachability_index, collect_func_refs_indexed, compute_reachable}
-
-type RemapTypeLetFrame = .{ local: LocalId, value: CoreExpr, ty: MonoType, span: Span }
 
 type RemapTypeIfFrame = .{ condition: CoreExpr, then_expr: CoreExpr, ty: MonoType, span: Span }
 
@@ -56,16 +53,17 @@ fn is_builtin_method_type(type_name: String) Bool {
 pub fn link(
   modules: Vector<CompiledModule>,
   entry_path: String,
-  entry_env: ResolvedEnv,
+  env: ResolvedEnv,
   builtin_count: Int,
 ) CoreModule {
   if modules.len() == 0 {
     return .{
       functions: [],
-      type_env: entry_env,
+      type_env: env,
       init_func_id: .None,
       func_table: Dict.new(),
       extern_imports: Dict.new(),
+      global_names: Dict.new(),
       method_table: Dict.new(),
       lib_exports: [],
     }
@@ -115,6 +113,7 @@ pub fn link(
   }
 
   // Step 2b: Assign globally unique GlobalLocal IDs for module-level values.
+  global_names: Dict<Int, String> = Dict.new()
   next_global_local := 0
   global_value_ids: Dict<String, Dict<String, Int>> = Dict.new()
   defined_global_ids: Dict<String, Dict<Int, Int>> = Dict.new()
@@ -122,8 +121,9 @@ pub fn link(
   for m in modules {
     local_to_global: Dict<Int, Int> = Dict.new()
 
-    for i in 0..m.defined_global_count {
+    for name, i in m.global_names {
       local_to_global[i] = next_global_local
+      global_names[next_global_local] = declared(m.name, name)
       next_global_local = .inc()
     }
 
@@ -141,7 +141,6 @@ pub fn link(
   }
 
   // Step 3: Build remap tables, rewrite functions, and preserve linked name table.
-  entry_origin_index := build_type_origin_index(entry_env)
   all_functions: Vector<FunctionDef> = []
   linked_func_table: Dict<String, FuncId> = Dict.new()
   linked_extern_imports: Dict<Int, ExternImport> = Dict.new()
@@ -149,8 +148,6 @@ pub fn link(
   entry_init: FuncId? = .None
   entry_func_ids: Vector<Int> = []
   linked_lib_exports: Vector<LibExport> = []
-
-  collector_root := loader.resolve_collector_root()
 
   // Accumulate method table entries from all modules during linking.
   pre_dce_method_table: Dict<String, FuncId> = Dict.new()
@@ -173,6 +170,7 @@ pub fn link(
         .None => error("link: missing global FuncId for extern import"),
       }
 
+      ext.name = declared(m.name, ext.name)
       linked_extern_imports[global_id] = ext
     }
 
@@ -212,19 +210,14 @@ pub fn link(
       linked_func_table[name] = remap_func_id(fid, remap)
     }
 
-    type_remap := build_type_remap(m.path, m.core.type_env, entry_env, entry_origin_index)
+    check_type_ids(m.path, m.core.type_env, env)
 
     // Collect method table entries from this module.
     // Uses the module's func_table + remap to resolve local method names to
     // global FuncIds, and type_remap to canonicalize receiver TypeIds.
     for tid_id, entries in m.core.type_env.methods_by_type {
-      canonical_tid := case type_remap[tid_id] {
-        .Some(mapped) => mapped.id,
-        .None => tid_id,
-      }
-
       for entry in entries {
-        allow_external_method := case entry_env.find_type_name(TypeId.{ id: canonical_tid }) {
+        allow_external_method := case env.find_type_name(TypeId.{ id: tid_id }) {
           .Some(type_name) => is_builtin_method_type(type_name),
           .None => false,
         }
@@ -234,12 +227,12 @@ pub fn link(
             or remap.has(local_fid.id)
             and (!m.external_refs.has(local_fid.id) or allow_external_method) {
             global_fid := remap_func_id(local_fid, remap)
-            key := "t${canonical_tid}::${entry.method_name}"
+            key := "t${tid_id}::${entry.method_name}"
 
             case pre_dce_method_names[key] {
               .Some(existing_name) => if existing_name != entry.function_name {
                 error(
-                  "linker: ambiguous method metadata for '${key}': '${existing_name}' and '${entry.function_name}' both implement method '${entry.method_name}' on type ${canonical_tid} (module ${m.path})",
+                  "linker: ambiguous method metadata for '${key}': '${existing_name}' and '${entry.function_name}' both implement method '${entry.method_name}' on type ${tid_id} (module ${m.path})",
                 )
               },
               .None => {
@@ -284,27 +277,13 @@ pub fn link(
       }
     }
 
-    // Remap and collect functions. Those of the collector are known by their names from here on,
-    // see `codegen/collector_check.tw`.
-    in_collector := m.path.starts_with(collector_root)
+    // Remap and collect functions.
     for f in m.core.functions {
       remapped_id := remap_func_id(f.func_id, remap)
-      remapped_func := remap_function_types(f, type_remap)
-      all_functions = .append(
-        .{
-          func_id: remapped_id,
-          name: if in_collector and !f.is_init {
-            "${collector_check.name_prefix}${remapped_func.name}"
-          } else {
-            remapped_func.name
-          },
-          is_init: remapped_func.is_init,
-          type_params: remapped_func.type_params,
-          params: remapped_func.params,
-          body: remap_expr(remapped_func.body, remap, global_remap, remapped_func.is_init),
-          return_ty: remapped_func.return_ty,
-        },
-      )
+      f.func_id = remapped_id
+      f.name = declared(m.name, f.name)
+      f.body = remap_expr(f.body, remap, global_remap, f.is_init)
+      all_functions = .append(f)
     }
 
     // Track entry module function IDs for DCE roots.
@@ -379,10 +358,11 @@ pub fn link(
 
   .{
     functions: live_functions,
-    type_env: entry_env,
+    type_env: env,
     init_func_id: combined_init.init_func_id,
     func_table: live_func_table,
     extern_imports: live_extern_imports,
+    global_names,
     method_table,
     lib_exports: collect exp in linked_lib_exports {
       if lib_export_is_reachable(exp, reachable) {
@@ -521,293 +501,36 @@ fn make_call(func_id: FuncId, s: Span) CoreExpr {
   }
 }
 
-// ── TypeId remapping ────────────────────────────────────────────────
-fn build_type_origin_index(env: ResolvedEnv) Dict<String, TypeId> {
-  out: Dict<String, TypeId> = Dict.new()
+// ── Types ───────────────────────────────────────────────────────────
+/// The environment of a whole program: all types of all its modules, each with its name in the
+/// output as origin. `known` is the environment that has collected them, and `module_names` has
+/// the name for each path.
+///
+/// The environment of the entry module is not enough. It only knows the types that existed when
+/// that module was checked, and it is not checked again when another one gets a new type that it
+/// cannot see.
+pub fn program_env(known: ResolvedEnv, module_names: Dict<String, String>) ResolvedEnv {
+  for tid, origin in known.type_origins {
+    parts := origin.split("::")
+    name := parts[parts.len() - 1]
+    path := parts.drop_last().join("::")
 
-  for tid, origin in env.type_origins {
-    out[origin] = TypeId.{ id: tid }
-  }
-
-  out
-}
-
-fn local_type_origin(module_path: String, type_name: String) String? {
-  if module_path == "" {
-    .None
-  } else {
-    .Some("${module_path}::${type_name}")
-  }
-}
-
-fn build_type_remap(
-  module_path: String,
-  module_env: ResolvedEnv,
-  entry_env: ResolvedEnv,
-  entry_origin_index: Dict<String, TypeId>,
-) Dict<Int, TypeId> {
-  out: Dict<Int, TypeId> = Dict.new()
-  i := 0
-
-  for entry in module_env.types {
-    type_name := module_env.type_names[i]
-    origin := case module_env.type_origins[entry.id.id] {
-      .Some(o) => .Some(o),
-      .None => local_type_origin(module_path, type_name),
-    }
-    mapped: TypeId? = case origin {
-      .Some(o) => case entry_origin_index[o] {
-        .Some(tid) => .Some(tid),
-        // Origin not found in entry env — fall back to name lookup.
-        // This handles builtin types (Option, Result, etc.) whose origins
-        // may differ between modules and the entry environment.
-        .None => case entry_env.lookup_registered_type(type_name) {
-          .Some(found) => .Some(found.id),
-          .None => .None,
-        },
-      },
-      .None => case entry_env.lookup_registered_type(type_name) {
-        .Some(found) => .Some(found.id),
-        .None => .None,
-      },
-    }
-
-    case mapped {
-      .Some(tid) => out[entry.id.id] = tid,
-      .None => {
-        origin_str := case origin {
-          .Some(o) => o,
-          .None => "<no origin>",
-        }
-        error(
-          "linker: unmapped nominal TypeId(${entry.id.id}) '${type_name}' (origin: ${origin_str}) in module ${module_path} has no corresponding type in the linked environment",
-        )
-      },
-    }
-
-    i = .inc()
-  }
-
-  out
-}
-
-fn remap_type_id(tid: TypeId, type_remap: Dict<Int, TypeId>) TypeId {
-  case type_remap[tid.id] {
-    .Some(mapped) => mapped,
-    .None => tid,
-  }
-}
-
-fn remap_mono_type(ty: MonoType, type_remap: Dict<Int, TypeId>) MonoType {
-  case ty {
-    .Named(tid, args) => {
-      remapped_args := collect arg in args {
-        remap_mono_type(arg, type_remap)
-      }
-      MonoType.Named(remap_type_id(tid, type_remap), remapped_args)
-    },
-    .ExternRef(tid) => MonoType.ExternRef(remap_type_id(tid, type_remap)),
-    .Vector(inner) => MonoType.Vector(remap_mono_type(inner, type_remap)),
-    .Dict(k, v) => MonoType.Dict(remap_mono_type(k, type_remap), remap_mono_type(v, type_remap)),
-    .Function(params, ret) => {
-      remapped_params := collect param in params {
-        remap_mono_type(param, type_remap)
-      }
-      MonoType.Function(remapped_params, remap_mono_type(ret, type_remap))
-    },
-    .Optional(inner) => MonoType.Optional(remap_mono_type(inner, type_remap)),
-    .Result(ok, err) => MonoType.Result(
-      remap_mono_type(ok, type_remap),
-      remap_mono_type(err, type_remap),
-    ),
-    _ => ty,
-  }
-}
-
-fn remap_pattern_types(pattern: CorePattern, type_remap: Dict<Int, TypeId>) CorePattern {
-  case pattern {
-    .Variant(tid, vid, fields) => {
-      remapped_fields := collect field in fields {
-        remap_pattern_types(field, type_remap)
-      }
-      .Variant(remap_type_id(tid, type_remap), vid, remapped_fields)
-    },
-    _ => pattern,
-  }
-}
-
-fn remap_expr_types(expr: CoreExpr, type_remap: Dict<Int, TypeId>) CoreExpr {
-  new_kind: CoreExprKind = case expr.kind {
-    .Let(_, _, _) => remap_let_expr_types(expr, type_remap).kind,
-    .Assign(local, value) => .Assign(local, remap_expr_types(value, type_remap)),
-    .GlobalSet(gid, value) => .GlobalSet(gid, remap_expr_types(value, type_remap)),
-    .BinOp(op, lhs, rhs) => .BinOp(
-      op,
-      remap_expr_types(lhs, type_remap),
-      remap_expr_types(rhs, type_remap),
-    ),
-    .UnOp(op, operand) => .UnOp(op, remap_expr_types(operand, type_remap)),
-    .Call(callee, args) => .Call(
-      remap_expr_types(callee, type_remap),
-      remap_expr_types_list(args, type_remap),
-    ),
-    .ContractCall(contract, method_name, receiver, args) => .ContractCall(
-      contract,
-      method_name,
-      remap_expr_types(receiver, type_remap),
-      remap_expr_types_list(args, type_remap),
-    ),
-    .If(_, _, _) => remap_if_expr_types(expr, type_remap).kind,
-    .Match(scrutinee, arms) => {
-      new_arms := collect arm in arms {
-        MatchArm.{
-          pattern: remap_pattern_types(arm.pattern, type_remap),
-          body: remap_expr_types(arm.body, type_remap),
-        }
-      }
-      .Match(remap_expr_types(scrutinee, type_remap), new_arms)
-    },
-    .Loop(body) => .Loop(remap_expr_types(body, type_remap)),
-    .Break(val) => case val {
-      .Some(v) => .Break(.Some(remap_expr_types(v, type_remap))),
-      .None => expr.kind,
-    },
-    .Return(val) => case val {
-      .Some(v) => .Return(.Some(remap_expr_types(v, type_remap))),
-      .None => expr.kind,
-    },
-    .Defer(body) => .Defer(remap_expr_types(body, type_remap)),
-    .Record(type_id, fields) => {
-      new_fields := collect fi in fields {
-        FieldInit.{ field: fi.field, value: remap_expr_types(fi.value, type_remap) }
-      }
-      .Record(remap_type_id(type_id, type_remap), new_fields)
-    },
-    .RecordGet(rec, field) => .RecordGet(remap_expr_types(rec, type_remap), field),
-    .RecordUpdate(rec, field, value) => .RecordUpdate(
-      remap_expr_types(rec, type_remap),
-      field,
-      remap_expr_types(value, type_remap),
-    ),
-    .Variant(type_id, variant_id, args) => .Variant(
-      remap_type_id(type_id, type_remap),
-      variant_id,
-      remap_expr_types_list(args, type_remap),
-    ),
-    .ArrayLit(elems) => .ArrayLit(remap_expr_types_list(elems, type_remap)),
-    .Index(arr, idx) => .Index(remap_expr_types(arr, type_remap), remap_expr_types(idx, type_remap)),
-    _ => expr.kind,
-  }
-  .{ kind: new_kind, ty: remap_mono_type(expr.ty, type_remap), span: expr.span }
-}
-
-fn remap_expr_types_list(exprs: Vector<CoreExpr>, type_remap: Dict<Int, TypeId>) Vector<CoreExpr> {
-  collect expr in exprs {
-    remap_expr_types(expr, type_remap)
-  }
-}
-
-fn remap_let_expr_types(expr: CoreExpr, type_remap: Dict<Int, TypeId>) CoreExpr {
-  frames: Vector<RemapTypeLetFrame> = []
-  cur_expr := expr
-  done := false
-
-  for !done {
-    case cur_expr.kind {
-      .Let(local, value, body) => {
-        frames = .append(
-          .{
-            local,
-            value: remap_expr_types(value, type_remap),
-            ty: remap_mono_type(cur_expr.ty, type_remap),
-            span: cur_expr.span,
-          },
-        )
-        cur_expr = body
-      },
-      _ => done = true,
+    case module_names[path] {
+      .Some(module) => known.type_origins[tid] = declared(module, name),
+      .None => {},
     }
   }
 
-  result := remap_expr_types(cur_expr, type_remap)
-  i := frames.len() - 1
-
-  for i >= 0 {
-    frame := frames[i]
-    result = .{ kind: .Let(frame.local, frame.value, result), ty: frame.ty, span: frame.span }
-    i = .dec()
-  }
-
-  result
+  known
 }
 
-fn remap_if_expr_types(expr: CoreExpr, type_remap: Dict<Int, TypeId>) CoreExpr {
-  frames: Vector<RemapTypeIfFrame> = []
-  cur_expr := expr
-  done := false
-
-  for !done {
-    case cur_expr.kind {
-      .If(cond_e, then_br, else_br) => {
-        frames = .append(
-          .{
-            condition: remap_expr_types(cond_e, type_remap),
-            then_expr: remap_expr_types(then_br, type_remap),
-            ty: remap_mono_type(cur_expr.ty, type_remap),
-            span: cur_expr.span,
-          },
-        )
-        cur_expr = else_br
-      },
-      _ => done = true,
+// The id of a type is given out once for its module and name, see `type_registry`, so it means
+// the same in all modules.
+fn check_type_ids(path: String, env: ResolvedEnv, program: ResolvedEnv) {
+  for entry, i in env.types {
+    if program.find_type_name(entry.id).is_none() {
+      error("linker: the program does not know the type '${env.type_names[i]}' of ${path}")
     }
-  }
-
-  result := remap_expr_types(cur_expr, type_remap)
-  i := frames.len() - 1
-
-  for i >= 0 {
-    frame := frames[i]
-    result = .{
-      kind: .If(frame.condition, frame.then_expr, result),
-      ty: frame.ty,
-      span: frame.span,
-    }
-    i = .dec()
-  }
-
-  result
-}
-
-fn remap_type_param_bounds(params: Vector<ResolvedTypeParam>, type_remap: Dict<Int, TypeId>) Vector<
-  ResolvedTypeParam,
-> {
-  collect tp in params {
-    bounds: Vector<ResolvedContractRef> = collect bound in tp.bounds {
-      case bound {
-        .Builtin(contract, args) => .Builtin(
-          contract,
-          collect arg in args {
-            remap_mono_type(arg, type_remap)
-          },
-        ),
-      }
-    }
-    ResolvedTypeParam.{ name: tp.name, bounds }
-  }
-}
-
-fn remap_function_types(func: FunctionDef, type_remap: Dict<Int, TypeId>) FunctionDef {
-  .{
-    func_id: func.func_id,
-    name: func.name,
-    is_init: func.is_init,
-    type_params: remap_type_param_bounds(func.type_params, type_remap),
-    params: collect p in func.params {
-      Param.{ local: p.local, ty: remap_mono_type(p.ty, type_remap) }
-    },
-    body: remap_expr_types(func.body, type_remap),
-    return_ty: remap_mono_type(func.return_ty, type_remap),
   }
 }
 

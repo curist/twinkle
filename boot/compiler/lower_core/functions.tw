@@ -13,7 +13,7 @@ pub fn lower_function(
   func_id: FuncId,
   lower_block_fn: fn(LowerCtx, Block) ExprOut,
 ) FuncOut {
-  ctx = .push_scope()
+  ctx = .enter_function(decl.name).push_scope()
   params: Vector<Param> = []
 
   for p in decl.params {

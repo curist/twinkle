@@ -56,7 +56,7 @@ jobs:
           path: |
             target/boot.wasm
             target/renderer.wasm
-            target/renderer.c
+            target/renderer
           retention-days: 1
 
   native:

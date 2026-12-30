@@ -8,6 +8,7 @@
 //! its name, the size of its line program and the line program itself. An offset there is a line of the
 //! C function, which starts with 1.
 
+use lib.debug.function_key.{key_of}
 use lib.debug.section
 use lib.debug.section.{FileEntry, LineEntry}
 
@@ -24,15 +25,6 @@ pub type Positions = .{
 }
 
 version := 1
-
-/// A number that stands for a function in both tables, instead of its long name (FNV-1a).
-pub fn key_of(symbol: String) Int {
-  key := -3750763034362895579
-  for b in symbol.utf8_bytes() {
-    key = (key ^ b.to_int()) * 0x100000001b3
-  }
-  key
-}
 
 pub fn encode(root: String, files: Vector<FileEntry>, functions: Vector<FunctionLines>) Vector<Byte> {
   out := section.push_uleb([], version)

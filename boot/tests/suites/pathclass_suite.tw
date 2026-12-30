@@ -11,7 +11,7 @@ pub fn suite() runner.Suite {
       "classify project path",
       fn() {
         try assert.equal(
-          pathclass.classify("/p/src/a.tw", "/p", "/std", "/prel"),
+          pathclass.classify("/p/src/a.tw", "/p", "/std", "/prel", "/coll"),
           PathClass.Project("src/a.tw"),
         )
         .Ok
@@ -21,7 +21,7 @@ pub fn suite() runner.Suite {
       "classify stdlib path",
       fn() {
         try assert.equal(
-          pathclass.classify("/std/vector.tw", "/p", "/std", "/prel"),
+          pathclass.classify("/std/vector.tw", "/p", "/std", "/prel", "/coll"),
           PathClass.Std("vector.tw"),
         )
         .Ok
@@ -31,18 +31,33 @@ pub fn suite() runner.Suite {
       "classify prelude path",
       fn() {
         try assert.equal(
-          pathclass.classify("/prel/io.tw", "/p", "/std", "/prel"),
+          pathclass.classify("/prel/io.tw", "/p", "/std", "/prel", "/coll"),
           PathClass.Prelude("io.tw"),
         )
         .Ok
       },
     )
     .test(
+      "classify collector path",
+      fn() { assert.equal(
+        pathclass.classify("/coll/mark.tw", "/p", "/std", "/prel", "/coll"),
+        PathClass.Collector("mark.tw"),
+      ) },
+    )
+    .test(
       "classify extern path",
       fn() {
         try assert.equal(
-          pathclass.classify("/other/x.tw", "/p", "/std", "/prel"),
-          PathClass.Extern("x.tw"),
+          pathclass.classify("/other/x.tw", "/p", "/std", "/prel", "/coll"),
+          PathClass.Extern("../other/x.tw"),
+        )
+        try assert.equal(
+          pathclass.classify("/home/me/lib/x.tw", "/home/me/app/web", "/std", "/prel", "/coll"),
+          PathClass.Extern("../../lib/x.tw"),
+        )
+        try assert.equal(
+          pathclass.classify("/home/me/app-2/x.tw", "/home/me/app", "/std", "/prel", "/coll"),
+          PathClass.Extern("../app-2/x.tw"),
         )
         .Ok
       },

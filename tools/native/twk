@@ -18,7 +18,7 @@ shift 2
 # On macOS, `mktemp` alone does not look at TMPDIR.
 folder="$(mktemp -d "${TMPDIR:-/tmp}/twk.XXXXXX")"
 trap 'rm -rf "$folder"' EXIT
-if ! "$twk" build "$file" -o "$folder/program.c" > /dev/null 2> "$folder/log"; then
+if ! "$twk" build "$file" --c-files "$folder/c" > /dev/null 2> "$folder/log"; then
   reasons="$(sed $'s/\x1b\\[[0-9;]*m//g' "$folder/log" | sed -n 's/^error: the C backend has //p' | paste -sd ';' -)"
   if [ -n "$reasons" ]; then
     [ -n "${NATIVE_SKIPPED:-}" ] && printf '%s: %s\n' "$file" "$reasons" >> "$NATIVE_SKIPPED"
@@ -28,7 +28,7 @@ if ! "$twk" build "$file" -o "$folder/program.c" > /dev/null 2> "$folder/log"; t
   exit 1
 fi
 cat "$folder/log" >&2
-if ! "$here/build.sh" "$folder/program.c" -o "$folder/program" ${NATIVE_BUILD:-} 2> "$folder/log"; then
+if ! "$here/build.sh" "$folder/c" -o "$folder/program" ${NATIVE_BUILD:-} 2> "$folder/log"; then
   echo "internal: clang rejects the C" >&2
   head -c 3000 "$folder/log" >&2
   exit 1

@@ -47,7 +47,7 @@ if os.environ.get('NATIVE_TARGET'):
 RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle_tasks.c', 'twinkle.h', 'twinkle_host.h', 'twinkle_processor.h',
            'twinkle_system.h', 'twinkle_text.h', 'twinkle_trace.c']
 # The compiler's part of the same version, which build.sh looks for beside itself first.
-RENDERER = f'{ROOT}/target/renderer.c'
+RENDERER = f'{ROOT}/target/renderer'
 # So does a copy of it, for `twk`.
 os.environ.setdefault('TWK', f'{ROOT}/target/twk')
 
@@ -68,16 +68,40 @@ def copy_of_runtime(folder, file=None, pattern='', replacement=''):
     os.makedirs(folder, exist_ok=True)
     for f in RUNTIME:
         shutil.copy(f'{HERE}/{f}', folder)
-    shutil.copy(RENDERER, folder)
+    shutil.copytree(RENDERER, f'{folder}/renderer', dirs_exist_ok=True)
     if not file:
         return None
-    with open(f'{folder}/{file}') as f:
-        text, count = re.subn(pattern, replacement, f.read())
-    if count != 1:
-        return f'the text to change is there {count} times'
-    with open(f'{folder}/{file}', 'w') as f:
-        f.write(text)
-    return None
+    # A folder stands for the one file in it that has the text.
+    path = f'{folder}/{file}'
+    counts = 0
+    for path in [e.path for e in os.scandir(path)] if os.path.isdir(path) else [path]:
+        with open(path) as f:
+            text, count = re.subn(pattern, replacement, f.read())
+        counts += count
+        if count:
+            with open(path, 'w') as f:
+                f.write(text)
+    return None if counts == 1 else f'the text to change is there {counts} times'
+
+
+def read_c(folder):
+    """The text of each file that belongs to a program in C, by its name. `twk build --c-files` wrote them."""
+    with open(f'{folder}/files.txt') as f:
+        names = f.read().split()
+    texts = {}
+    # Says whether the program has traces. It is no C, but belongs to it.
+    for name in ['traces.txt', *names]:
+        with open(f'{folder}/{name}') as f:
+            texts[name] = f.read()
+    return texts
+
+
+def write_c(folder, texts):
+    """Writes them as the compiler does."""
+    os.makedirs(folder)
+    for name, text in {**texts, 'files.txt': ''.join(f'{name}\n' for name in texts if name != 'traces.txt')}.items():
+        with open(f'{folder}/{name}', 'w') as f:
+            f.write(text)
 
 
 def often(every):
@@ -138,7 +162,7 @@ def every(path):
 def judge(path, args, folder):
     """The reason why the program cannot run natively, or the differences."""
     base = os.path.join(folder, re.sub(r'\W', '_', os.path.relpath(path, ROOT)))
-    p = subprocess.run([args.twk, 'build', path, '-o', f'{base}.c'], capture_output=True, text=True,
+    p = subprocess.run([args.twk, 'build', path, '--c-files', f'{base}_c'], capture_output=True, text=True,
                        env={**os.environ, 'NO_COLOR': '1'})
     if p.returncode:
         missing = re.findall(r'^error: the C backend has (.*)$', p.stderr, re.M)
@@ -147,7 +171,7 @@ def judge(path, args, folder):
     problems = []
     for build in args.builds:
         exe = f'{base}_{build}'
-        p = subprocess.run([f'{HERE}/build.sh', f'{base}.c', '-o', exe, *BUILDS[build]], capture_output=True, text=True)
+        p = subprocess.run([f'{HERE}/build.sh', f'{base}_c', '-o', exe, *BUILDS[build]], capture_output=True, text=True)
         if p.returncode:
             problems.append(f'{build}: clang fails\n{p.stderr[:3000]}')
             continue

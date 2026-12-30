@@ -67,7 +67,7 @@ fn noted(expr: AnfExpr, note: FuncId, next: Int) (AnfExpr, Int) {
 }
 
 fn with_notes(module: AnfModule) AnfModule {
-  note := module.functions.find(fn(f) { f.name == "note" }).unwrap().func_id
+  note := module.functions.find(fn(f) { f.name == "${programs.module}::note" }).unwrap().func_id
   for f, i in module.functions {
     first := 100000
     (body, next) := noted(f.body, note, first)

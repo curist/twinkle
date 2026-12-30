@@ -3,7 +3,7 @@ use @std.testing as runner
 
 use lib.debug.native_calls.{CallTable}
 use lib.debug.native_positions
-use lib.debug.native_positions.{key_of}
+use lib.debug.function_key.{key_of}
 use lib.debug.native_trace
 use lib.debug.section
 use lib.debug.section.{LineEntry}
@@ -99,9 +99,9 @@ fn positions() Vector<Byte> {
     "/no/such/folder",
     [.{ file_id: 0, path: "main.tw" }],
     [
-      .{ symbol: "outer", name: "user__$f1_outer", lines: [line(2, 10, 2), line(4, 30, 4)] },
-      .{ symbol: "inner", name: "user__$f2_inner", lines: [line(6, 90, 9)] },
-      .{ symbol: "other", name: "user__$f3_other", lines: [line(2, 50, 6)] },
+      .{ symbol: "outer", name: "user__$main::outer", lines: [line(2, 10, 2), line(4, 30, 4)] },
+      .{ symbol: "inner", name: "user__$main::inner", lines: [line(6, 90, 9)] },
+      .{ symbol: "other", name: "user__$main::other", lines: [line(2, 50, 6)] },
     ],
   )
 }
@@ -111,7 +111,7 @@ fn test_positions() Result<Void, String> {
   try assert.equal(p.root, "/no/such/folder")
   try assert.equal(p.files.len(), 1)
   (name, lines) := try p.function_with(key_of("inner")).ok_or("does not find inner")
-  try assert.equal(name, "user__$f2_inner")
+  try assert.equal(name, "user__$main::inner")
   try assert.is_true(lines == [line(6, 90, 9)])
   assert.is_true(p.function_with(key_of("nobody")).is_none())
 }

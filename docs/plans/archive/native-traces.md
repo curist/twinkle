@@ -70,8 +70,8 @@ Clang changes calls in two ways that a trace shows:
 The C of each function starts with `#line 1 "twinkle/NAME"`. So lines count from the start of the function, and its text has nothing that depends on the rest of the
 program. The object file does not either. Only one block of data, apart from all functions, says which line of which function comes from where.
 
-**This fits C files with stable names and contents**: a comment added at the top of a source file changes that block and nothing else. The block has to be in a file that changes
-anyway, such as the one with `main`. The table of each file stays beside its code. The list of tables needs one line for each file.
+**This fits C files with stable names and contents**: a comment added at the top of a source file changes that block and nothing else. The block is
+a file of its own, `positions.c`. The table of each file stays beside its code. The list of tables needs one line for each file.
 
 It uses the same encoding as the section `twinkle.debug` of a Wasm module, which became smaller on the way.
 

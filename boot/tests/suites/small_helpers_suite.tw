@@ -11,6 +11,7 @@ use compiler.mono_type.{MonoType}
 use compiler.opt.inline.{find_helpers, inline_helpers}
 use lib.source.span
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 types :=
   \\type P = .{ x: Int, y: Int }
@@ -26,7 +27,7 @@ fn code_of(helper: String, start: String, line: String, end: String) Result<Stri
 }
 
 fn calls(code: String) Int {
-  code.split("_helper").len() - 1
+  code.split("::helper").len() - 1
 }
 
 type Case = .{ says: String, helper: String }
@@ -147,8 +148,8 @@ fn test_nested() Result<Void, String> {
     "p = helper(p)",
     "p.x + p.y",
   )
-  try assert.is_false(code.contains("_helper") or code.contains("_inner"))
-  assert.is_false(code.contains("struct.new $user__$P"))
+  try assert.is_false(code.contains("::helper") or code.contains("::inner"))
+  assert.is_false(code.contains("struct.new $user__$${programs.module}::P"))
 }
 
 // `try` in a helper leaves the helper, and `case` takes apart what it gives.
@@ -160,7 +161,7 @@ fn test_options_and_results() Result<Void, String> {
     "t",
   )
   try assert.equal(calls(code), 0)
-  assert.is_false(code.contains("struct.new $user__$P"))
+  assert.is_false(code.contains("struct.new $user__$${programs.module}::P"))
 }
 
 // Outside of loops only what is tiny goes in place, and there a call costs little.
@@ -197,7 +198,7 @@ fn test_records() Result<Void, String> {
   for c in updates {
     code := try code_of(c.helper, "p := P.{ x: n, y: 1 }", "p = helper(p)", "p.x + p.y")
     try assert.equal(calls(code), 0)
-    if code.contains("struct.new $user__$P") {
+    if code.contains("struct.new $user__$${programs.module}::P") {
       return .Err("${c.says}: a record is made")
     }
   }
@@ -207,7 +208,7 @@ fn test_records() Result<Void, String> {
   for value in ["helper(i)", "if i > 2 { helper(i) } else { .{ x: 1, y: i } }"] {
     code := try code_of(made, "t := 0", "p := ${value}  t = t + p.y", "t")
     try assert.equal(calls(code), 0)
-    try assert.is_false(code.contains("struct.new $user__$P"))
+    try assert.is_false(code.contains("struct.new $user__$${programs.module}::P"))
   }
 
   // Two records go in and one of them comes back.
@@ -217,7 +218,7 @@ fn test_records() Result<Void, String> {
     "p := helper(.{ x: i % 7, y: 1 }, .{ x: i % 5, y: 2 })\n    t = t + p.y",
     "t",
   )
-  assert.is_false(chosen.contains("struct.new $user__$P"))
+  assert.is_false(chosen.contains("struct.new $user__$${programs.module}::P"))
 }
 
 // A vector in a record is updated in place on every way through a helper.
@@ -234,7 +235,7 @@ fn test_vectors() Result<Void, String> {
     )
     try assert.equal(calls(code), 0)
     try assert.is_false(code.contains("retire"))
-    try assert.is_false(code.contains("struct.new $user__$R"))
+    try assert.is_false(code.contains("struct.new $user__$${programs.module}::R"))
   }
 
   code := try code_of(

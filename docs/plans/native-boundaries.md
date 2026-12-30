@@ -83,6 +83,13 @@ Each of these does several things that different parts change. Code is moved and
 - Whoever builds a part also writes the whole programs that cannot run yet, and lists them as waiting for step 7. Step 7 is done when none waits.
 - Mistakes that need two cores at the same moment, in two parts, only show in step 7: long runs, the thread sanitizer, and Linux on both processors.
 
+## Building without a script
+
+`tools/native/build.sh` needs bash and about ten small tools. That is fine while we develop, but not for users. In the end one `twk` command builds a native program, and a C compiler is all that it needs:
+
+1. `twk` writes the C files itself, into a folder with a list of them. In progress.
+2. `twk` finds out which files changed, keeps the compiled ones, and starts the C compiler. This is a part of "`twk` without Deno".
+
 ## Order
 
 1. In progress: traces, steps 2 and 3, C files that stay the same.

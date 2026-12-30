@@ -1,0 +1,249 @@
+//! What an edit may change in the output, and which names things have there.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.symbol_names
+use tests.helpers.edited_project.{Files, build, build_after, build_in, changed_functions, functions}
+
+main_source :=
+  \\use shapes
+  \\use graph.shapes as graph
+  \\
+  \\println(shapes.report([shapes.square(2), shapes.wide(3)]))
+  \\println(graph.report([graph.square(1.5)]))
+  \\println("done")
+
+shapes_source :=
+  \\pub type Shape = { Circle(Int), Rect(.{ w: Int, h: Int }) }
+  \\
+  \\type Size = .{ count: Int, total: Int }
+  \\
+  \\pub fn square(side: Int) Shape {
+  \\  .Rect(.{ w: side, h: side })
+  \\}
+  \\
+  \\pub fn wide(side: Int) Shape {
+  \\  .Rect(.{ w: side * 2, h: side })
+  \\}
+  \\
+  \\fn area(s: Shape) Int {
+  \\  case s {
+  \\    .Circle(r) => r * r * 3,
+  \\    .Rect(r) => r.w * r.h,
+  \\  }
+  \\}
+  \\
+  \\fn size_of(all: Vector<Shape>) Size {
+  \\  .{ count: all.len(), total: all.map(fn(s) { area(s) + 0 }).fold(0, fn(sum, a) { sum + a }) }
+  \\}
+  \\
+  \\pub fn report(all: Vector<Shape>) String {
+  \\  size := size_of(all)
+  \\  names := all.map(fn(s) {
+  \\    case s {
+  \\      .Circle(_) => "circle",
+  \\      .Rect(_) => "rect",
+  \\    }
+  \\  })
+  \\  "#{size.count} #{size.total} #{names.join(" ")}"
+  \\}
+
+// The last part of its path, its types and its functions are named like those above.
+graph_source :=
+  \\pub type Shape = .{ side: Float }
+  \\
+  \\pub fn square(side: Float) Shape {
+  \\  .{ side }
+  \\}
+  \\
+  \\pub fn report(all: Vector<Shape>) String {
+  \\  all.map(fn(s) { "#{s.side}" }).join(" ")
+  \\}
+
+fn project(shapes: String) Files {
+  [("main.tw", main_source), ("shapes.tw", shapes), ("graph/shapes.tw", graph_source)]
+}
+
+/// The functions that change when `from` becomes `to` in the module `shapes`.
+fn changes(from: String, to: String) Result<Vector<String>, String> {
+  changes_after_all([(from, to)])
+}
+
+/// The same for several edits at once. A build that starts from the one before them has to give
+/// the same output as one that knows nothing.
+fn changes_after_all(edits: Vector<(String, String)>) Result<Vector<String>, String> {
+  edited := shapes_source
+
+  for (from, to) in edits {
+    try assert.str_contains(edited, from)
+    edited = .replace(from, to)
+  }
+
+  before := try build(project(shapes_source))
+  after := try build(project(edited))
+  reused := try build_after(before.store, project(edited))
+  try assert.is_true(reused.wat == after.wat)
+  .Ok(changed_functions(before, after))
+}
+
+fn names_differ() Result<Void, String> {
+  done := try build(project(shapes_source))
+  all := functions(done.wat).keys()
+
+  for name in [
+    "main::$init",
+    "shapes::report",
+    "graph/shapes::report",
+    "shapes::report.fn1",
+    "graph/shapes::report.fn1",
+  ] {
+    try assert.is_true(all.contains(name))
+  }
+
+  // Each of these has a struct of its own: a type, a variant, and the record in the variant.
+  for name in ["shapes::Shape", "shapes::Shape#Rect", "shapes::Shape.Rect", "graph/shapes::Shape"] {
+    try assert.str_contains(done.wat, "(type $user__$${name} ")
+  }
+
+  .Ok
+}
+
+fn names_have_no_numbers_of_the_compiler() Result<Void, String> {
+  before := try build(project(shapes_source))
+
+  // All ids, of types and functions and variables, are others after this.
+  added :=
+    \\pub type First = .{ a: Int, b: String }
+    \\first := First.{ a: 1, b: "first" }
+    \\pub fn firsts() Vector<First> { [first, First.{ a: 2, b: "second" }].map(fn(f) { f }) }
+
+  files := project(shapes_source).append(("early.tw", added))
+  files[0] = ("main.tw", "use early\nprintln(early.firsts().len())\n${main_source}")
+  after := try build(files)
+  lost := changed_functions(before, after).filter(fn(c) { !c.starts_with("+") })
+  assert.equal(lost, ["~main::$init"])
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("symbol names")
+    .test("modules with the same last part of their path share no name", names_differ)
+    .test(
+      "a comment changes nothing",
+      fn() {
+        before := try build(project(shapes_source))
+        after := try build(project(shapes_source.replace("fn area", "// Of the shape.\nfn area")))
+        assert.is_true(before.wat == after.wat)
+      },
+    )
+    .test(
+      "a body changes only its function",
+      fn() {
+        assert.equal(try changes("r * r * 3", "r * r * 4"), ["~shapes::area"])
+      },
+    )
+    .test(
+      "a new function in the middle changes only its caller",
+      fn() {
+        found := try changes(
+          "fn size_of(all: Vector<Shape>) Size {",
+          \\fn twice(n: Int) Int {
+          \\  if n > 100 { twice(n - 100) } else { n * 2 }
+          \\}
+          \\
+          \\fn size_of(all: Vector<Shape>) Size {
+          \\  println("#{twice(all.len())}")
+          ,
+        )
+        assert.equal(
+          found.filter(fn(c) { !c.contains("str~") }),
+          ["+shapes::twice", "~shapes::size_of.fields"],
+        )
+      },
+    )
+    .test(
+      "a new type changes only who uses it",
+      fn() {
+        found := try changes("type Size =", "type New = .{ z: Float }\n\ntype Size =")
+        assert.equal(found, [])
+      },
+    )
+    .test(
+      "a new type that a function uses",
+      fn() {
+        found := try changes(
+          "type Size = .{ count: Int, total: Int }",
+          \\type New = .{ z: Float, next: New? }
+          \\
+          \\type Size = .{ count: Int, total: Int }
+          \\
+          \\fn depth(n: New) Int { case n.next { .Some(m) => depth(m) + 1, .None => 0 } }
+          \\
+          \\println("#{depth(.{ z: 1.5, next: .Some(.{ z: 2.5, next: .None }) })}")
+          ,
+        )
+        try assert.is_false(found.contains("~shapes::report"))
+        try assert.is_false(found.contains("~shapes::size_of"))
+        assert.is_true(found.contains("+shapes::depth"))
+      },
+    )
+    .test(
+      "a new field of a private type changes only who reads or makes the record",
+      fn() {
+        found := try changes_after_all([
+          ("type Size = .{ count: Int,", "type Size = .{ first: String, count: Int,"),
+          (".{ count: all.len(),", ".{ first: \"first\", count: all.len(),"),
+          ("#{size.count} ", "#{size.first} #{size.count} "),
+        ])
+        assert.equal(
+          found.filter(fn(c) { !c.contains("str~") }),
+          ["~shapes::report", "~shapes::size_of.fields"],
+        )
+      },
+    )
+    .test(
+      "numbers that the compiler gives out are not in names",
+      names_have_no_numbers_of_the_compiler,
+    )
+    .test(
+      "a copy of the project in another folder gives the same output",
+      fn() {
+        files: Files = [
+          ("../tools/main.tw", "use .shapes\nprintln(shapes.report([shapes.square(2)]))"),
+          ("../tools/shapes.tw", shapes_source),
+        ]
+        one := try build_in("/home/one/app", files)
+        other := try build_in("/srv/checkouts/other/app", files)
+        try assert.str_contains(one.wat, "@extern/../tools/shapes::report")
+        try assert.is_false(one.wat.contains("/home/one"))
+        try assert.is_true(one.wat == other.wat)
+        assert.equal(
+          one.artifacts.debug_files.map(fn(f) { f.path }),
+          other.artifacts.debug_files.map(fn(f) { f.path }),
+        )
+      },
+    )
+    .test(
+      "the name of a module tells its path",
+      fn() {
+        name := fn(file: String) String { symbol_names.module_name(
+          file,
+          "/home/app",
+          "/lib/std",
+          "/lib/prelude",
+          "/lib/collector",
+        ) }
+        try assert.equal(name("/home/app/net/http.tw"), "net/http")
+        try assert.equal(name("/lib/std/view.tw"), "@std/view")
+        try assert.equal(name("/lib/prelude/vector.tw"), "@prelude/vector")
+        try assert.equal(name("/lib/collector/mark.tw"), "@collector/mark")
+        try assert.equal(name("/elsewhere/a.tw"), "@extern/../../elsewhere/a")
+
+        // No two paths get the same name, and none has a character that the text format lacks.
+        try assert.equal(name("/home/app/my file.tw"), "my%20file")
+        try assert.equal(name("/home/app/my%20file.tw"), "my%2520file")
+        assert.equal(name("/home/app/@std/view.tw"), "%40std/view")
+      },
+    )
+}

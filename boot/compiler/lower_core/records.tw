@@ -134,7 +134,6 @@ pub fn lower_field(
               .Some(.Sum(_, _, variants)) => return make_function_value(
                 ctx,
                 ty,
-                "__from_tag_value",
                 [],
                 s,
                 fn(args, ret) { variant_from_tag(ctx, tid, variants, args[0], ret, s) },
@@ -274,7 +273,6 @@ fn lower_method_value(
   closure := make_function_value(
     receiver_out.ctx,
     ty,
-    "__method_value",
     [receiver_local],
     s,
     fn(args, ret) {

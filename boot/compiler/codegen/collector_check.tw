@@ -5,14 +5,18 @@
 //! an optimization no longer keeps in variables. So the finished program is checked: this
 //! follows the calls from every function of the collector and looks at each instruction.
 
-use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.emit.{function_symbol}
+use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use compiler.symbol_names.{collector, declared}
 use lib.debug.demangle.{demangle_frame_name}
 
-/// What the linker puts before the names of all functions in `boot/collector`. No name in a
-/// program has a dot.
-pub name_prefix := "collector."
+// How the names of the functions of the collector start, and how that of the one ends that gives the
+// variables of a file their values.
+in_collector := linked_symbol("user", function_symbol(collector))
+
+prepares_module := declared("", "$init")
 
 type Program = .{ funcs: Dict<String, FuncDef>, mutable_globals: Dict<String, Bool> }
 
@@ -24,7 +28,7 @@ pub fn check_collector(linked: LinkedModule) Result<Void, String> {
   // How each function was found: the one that calls it, or nothing for the collector itself.
   caller: Dict<String, String?> = Dict.new()
   for f in linked.funcs {
-    if f.name.contains("_${name_prefix}") {
+    if f.name.starts_with(in_collector) and !f.name.ends_with(prepares_module) {
       queue = .append(f.name)
       caller[f.name] = .None
     }

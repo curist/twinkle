@@ -79,12 +79,14 @@ pub fn codegen_linked(src: String) Result<LinkedModule, String> {
   }
 }
 
-// The WAT of the user function called `name` in the program `src`.
+// The WAT of the user function called `name` in the program `src`, or of the first version of it
+// that takes or returns the fields of a record.
 pub fn user_func_wat(src: String, name: String) Result<String, String> {
   wat := try codegen_src(src)
   out := ""
   found := false
   in_func := false
+  start := "  (func $user__$${programs.module}::${name}"
 
   for line in wat.lines() {
     if in_func {
@@ -92,7 +94,9 @@ pub fn user_func_wat(src: String, name: String) Result<String, String> {
         return .Ok(out)
       }
       out = .concat(line).concat("\n")
-    } else if line.contains("(func $user__$") and line.contains("_".concat(name).concat(" ")) {
+    } else if ["", ".parts", ".fields", ".parts.fields"].any(fn(version) {
+      line.starts_with("${start}${version} ")
+    }) {
       found = true
       in_func = true
       out = .concat(line).concat("\n")

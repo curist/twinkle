@@ -152,7 +152,7 @@ _Noreturn static void mistake(const char *what, int64_t at) {
     uint64_t *words = (uint64_t *)at;
     uint32_t type = words[0] & 0xFFFFFF;
     fprintf(stderr, "  the object at %p, header %" PRIx64 ", %s\n", (void *)at, words[0],
-            type < tw_type_count ? tw_type_names[type] : "no type of the program");
+            type < tw_type_count && tw_type_names[type] ? tw_type_names[type] : "no type of the program");
     for (int i = 1; i <= 8; i++) {
       fprintf(stderr, "  %3d  %016" PRIx64 "%s\n", 8 * i, words[i],
               tw_collector_is_sound_reference(HEAP, (int64_t)words[i]) ? "" : "  no reference");

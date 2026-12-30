@@ -1,0 +1,49 @@
+//! Writes the C files of a program into a folder, for `tools/native/build.sh`.
+
+use @std.fs
+use @std.path
+
+use commands.common.{fs_error_message}
+use compiler.codegen.c.call_table.{version}
+use compiler.codegen.c.module.{CFile}
+
+// The names of the files that belong to the program, one in each line.
+list_NAME := "files.txt"
+
+// The version of the tables for traces that the files need. Empty if an error shows no trace.
+traces_NAME := "traces.txt"
+
+/// The folder can have files of an earlier build, which stay. The list is empty until all files are
+/// there, so nobody takes a mixture of two builds for a program.
+pub fn write_c_files(files: Vector<CFile>, folder: String, traced: Bool) Result<Void, String> {
+  try fs
+    .mkdirp(folder)
+    .map_err(fn(err) {
+      "failed to create '${folder}': ${fs_error_message(err)}"
+    })
+
+  names := files
+    .map(fn(f) {
+      "${f.name}\n"
+    })
+    .join("")
+  no_files := CFile.{ name: list_NAME, text: "" }
+  all_files := CFile.{ name: list_NAME, text: names }
+  traces := CFile.{
+    name: traces_NAME,
+    text: if traced {
+      "${version}\n"
+    } else {
+      ""
+    },
+  }
+  for f in [no_files, traces].concat(files).append(all_files) {
+    out := path.join(folder, f.name)
+    try fs
+      .write_text(out, f.text)
+      .map_err(fn(err) {
+        "failed to write '${out}': ${fs_error_message(err)}"
+      })
+  }
+  .Ok
+}

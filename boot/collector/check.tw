@@ -43,8 +43,8 @@ pub fn is_sound_reference(h: Heap, reference: Int) Bool {
   }
 }
 
-/// The first known object that is not sound, or 0: its type is none of the `type_count` that the
-/// table has, it goes on where the next object starts, or a reference in it leads to nothing.
+/// The first known object that is not sound, or 0: the table, with `type_count` entries, does not have
+/// its type, it goes on where the next object starts, or a reference in it leads to nothing.
 pub fn broken_object(h: Heap, type_count: Int) Address {
   starts := bits.origin(h, heap.starts(h))
   block := heap.start(h)
@@ -78,11 +78,11 @@ fn is_sound(h: Heap, at: Address, limit: Address, type_count: Int) Bool {
     return false
   }
   types := heap.types(h)
-  if object.room(types, header) > limit - at {
+  entry := object.entry_of(types, header)
+  if !object.is_type(entry) or object.room(types, header) > limit - at {
     return false
   }
 
-  entry := object.entry_of(types, header)
   if object.is_array(entry) {
     slots := if object.references(entry) == 0 {
       0

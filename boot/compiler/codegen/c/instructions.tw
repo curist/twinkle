@@ -8,7 +8,7 @@ use compiler.codegen.c.values.{
   Types, field_name, function_type, heap_type, is_nullable, non_null, result_type, type_of_letter,
   unpacked,
 }
-use compiler.codegen.wasm_ir.{HeapType, Instr, ValType}
+use compiler.codegen.wasm_ir.{HeapType, ImportDef, Instr, ValType}
 use lib.source.span
 use lib.source.span.{Span}
 
@@ -17,10 +17,11 @@ use lib.source.span.{Span}
 pub type Context = .{
   types: Types,
   signatures: Signatures,
-  // Functions, globals and constant data.
+  // Functions, and globals and constant data by `global_symbol` and `data_symbol`.
   names: Dict<String, String>,
   globals: Dict<String, Global>,
   data_sizes: Dict<String, Int>,
+  imports: Dict<String, ImportDef>,
   func_params: Dict<String, Vector<ValType>>,
   func_results: Dict<String, Vector<ValType>>,
   // The function itself.
@@ -32,6 +33,15 @@ pub type Context = .{
 }
 
 pub type Global = .{ ty: ValType, mutable: Bool }
+
+/// Functions, globals and constant data can have the same name, which C does not allow.
+pub fn global_symbol(name: String) String {
+  "global ${name}"
+}
+
+pub fn data_symbol(name: String) String {
+  "data ${name}"
+}
 
 pub fn name_of(ctx: Context, sym: String) String {
   case ctx.names[sym] {
@@ -316,7 +326,7 @@ fn array_new_data(ctx: Context, b: Body, sym: String, data: String) Body {
     .Some(n) => n,
     .None => error("C backend: unknown data ${data}"),
   }
-  constant := [ctx.struct_type(sym), .Name(ctx.name_of(data)), number(size)]
+  constant := [ctx.struct_type(sym), .Name(ctx.name_of(data_symbol(data))), number(size)]
   made := call("TW_ARRAY_DATA", constant.concat(b.expressions(2)))
   ctx.stored(b, 2, made, .Ref(false, .Named(sym)))
 }
@@ -368,7 +378,7 @@ fn push_results(ctx: Context, b: Body, n: Int, called: CExpr, results: Vector<Va
   }
 }
 
-fn params_of(ctx: Context, sym: String) Vector<ValType> {
+pub fn params_of(ctx: Context, sym: String) Vector<ValType> {
   case ctx.func_params[sym] {
     .Some(params) => params,
     .None => error("C backend: unknown function ${sym}"),
@@ -586,13 +596,15 @@ fn instr(ctx: Context, instr: Instr, b: Body) Body {
     },
     .GlobalGet(sym) => case ctx.globals[sym] {
       .Some(g) => if g.mutable {
-        b.push_stored(ts, .Name(ctx.name_of(sym)), g.ty)
+        b.push_stored(ts, .Name(ctx.name_of(global_symbol(sym))), g.ty)
       } else {
-        b.push(.{ expr: .Name(ctx.name_of(sym)), ty: g.ty })
+        b.push(.{ expr: .Name(ctx.name_of(global_symbol(sym))), ty: g.ty })
       },
       .None => error("C backend: unknown global ${sym}"),
     },
-    .GlobalSet(sym) => b.drop_operands(1).line("${ctx.name_of(sym)} = ${b.peek(0).expr.text()};"),
+    .GlobalSet(sym) => b
+      .drop_operands(1)
+      .line("${ctx.name_of(global_symbol(sym))} = ${b.peek(0).expr.text()};"),
     // Constants
     .I32Const(v) => b.push(.{ expr: .Literal(int32(v)), ty: .I32 }),
     .I64Const(v) => b.push(.{ expr: .Literal(int64(v)), ty: .I64 }),

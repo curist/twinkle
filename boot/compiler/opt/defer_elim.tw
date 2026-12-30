@@ -106,8 +106,14 @@ pub type Renames = .{
 }
 
 // A function to finish: where it goes in the output, which body it starts from,
-// and what its captures are called now.
-type PendingFunction = .{ index: Int, source: AnfFunctionDef, locals: Dict<Int, Int> }
+// and what its captures are called now. The names of the closures that it creates end in
+// `version` and a number, if their captures have other names than in their bodies.
+type PendingFunction = .{
+  index: Int,
+  source: AnfFunctionDef,
+  locals: Dict<Int, Int>,
+  version: String,
+}
 
 // Make every closure body use the names in the capture list that creates it.
 //
@@ -136,7 +142,9 @@ fn settle_captures(functions: Vector<AnfFunctionDef>, names: Dict<Int, Vector<Lo
     }
 
     if !names.has(func.func_id.id) {
-      queue = .append(.{ index: i, source: func, locals: Dict.new() })
+      queue = .append(
+        .{ index: i, source: func, locals: Dict.new(), version: types_of_copy(func.name) },
+      )
     }
   }
 
@@ -152,6 +160,7 @@ fn settle_captures(functions: Vector<AnfFunctionDef>, names: Dict<Int, Vector<Lo
     item := queue[next]
     next = .inc()
     closures: Dict<String, FuncId> = Dict.new()
+    versions_here: Dict<Int, Int> = Dict.new()
 
     for site in closure_sites(item.source.body) {
       fid := site.func_id.id
@@ -182,7 +191,18 @@ fn settle_captures(functions: Vector<AnfFunctionDef>, names: Dict<Int, Vector<Lo
         taken[fid] = true
         versions[key] = source.func_id
         locals := name_changes(names[fid].unwrap_or([]), captured)
-        queue = .append(.{ index, source, locals })
+        version := types_of_copy(source.name)
+
+        // No other function that creates the closure has these captures, as each takes its own
+        // snapshots.
+        if locals.len() > 0 {
+          versions_here[fid] = versions_here[fid].unwrap_or(0) + 1
+          version = "${item.version}.${versions_here[fid].unwrap()}"
+          source.name = "${source.name}${version}"
+        }
+
+        out[index].name = source.name
+        queue = .append(.{ index, source, locals, version })
       }
 
       case versions[key] {
@@ -202,6 +222,14 @@ fn settle_captures(functions: Vector<AnfFunctionDef>, names: Dict<Int, Vector<Lo
   }
 
   out
+}
+
+// All copies of a generic function can create the same closure.
+fn types_of_copy(name: String) String {
+  case name.index_of("<") {
+    .Some(types) => ".in${name.slice(types, name.len())}",
+    .None => "",
+  }
 }
 
 fn version_key(func_id: Int, captured: Vector<Int>) String {

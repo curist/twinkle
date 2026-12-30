@@ -8,8 +8,8 @@ use compiler.codegen.c.collector.{no_collector}
 use compiler.codegen.c.expr.{CExpr, call, number}
 use compiler.codegen.c.host.{has_c_version}
 use compiler.codegen.c.literals.{float64, int32, int64, string_lines}
-use compiler.codegen.c.module.{emit_c}
-use compiler.codegen.c.names.{c_names}
+use compiler.codegen.c.module.{CFile, default_options, emit_c}
+use compiler.codegen.c.names.{c_name}
 use compiler.codegen.c.type_ids.{type_ids}
 use compiler.codegen.c.values.{types_of}
 use compiler.codegen.c.versions.{is_in_c, versions_in_c}
@@ -44,7 +44,17 @@ fn func(name: String, params: Vector<ValType>, results: Vector<ValType>, body: V
 }
 
 fn c_of(linked: LinkedModule) Result<String, String> {
-  emit_c(linked, no_collector(), false, .None).map_err(fn(problems) { problems.join("\n") })
+  c_with(linked, no_collector())
+}
+
+fn c_with(linked: LinkedModule, collector: LinkedModule) Result<String, String> {
+  emit_c(linked, collector, default_options())
+    .map(all_files)
+    .map_err(fn(problems) { problems.join("\n") })
+}
+
+fn all_files(files: Vector<CFile>) String {
+  files.map(fn(f) { f.text }).join("")
 }
 
 // The lines of the function `name`, without those of its declaration.
@@ -94,15 +104,15 @@ fn test_operands_keep_their_value() Result<Void, String> {
     [
       "int64_t t0 = p0;",
       "p0 = 7;",
-      "int64_t t1 = g;",
-      "g = 8;",
+      "int64_t t1 = global_g;",
+      "global_g = 8;",
       "return TW_MUL64(TW_ADD64(t0, p1), t1);",
     ],
   )
 }
 
 // The first call is at `start` in the source, and the second one gives up the frame.
-fn traced(start: Int) Result<String, String> {
+fn traced(start: Int) Result<Vector<CFile>, String> {
   linked := program(
     [],
     [],
@@ -123,31 +133,58 @@ fn traced(start: Int) Result<String, String> {
     ],
   )
   linked.debug_files = [.{ file_id: 0, path: "main.tw", source: "ab\ncd\nef\ngh\nij\n" }]
-  emit_c(linked, no_collector(), false, .Some("/root")).map_err(fn(problems) { problems.join("\n") })
-}
-
-fn before_positions(c: String) String {
-  c.split("const size_t tw_positions_size")[0]
+  options := default_options()
+  options.traced_from = .Some("/root")
+  emit_c(linked, no_collector(), options).map_err(fn(problems) { problems.join("\n") })
 }
 
 fn test_positions_are_apart() Result<Void, String> {
-  c := try traced(0)
+  files := try traced(0)
+  c := all_files(files)
 
   // Clang counts the lines of a function from here.
-  try assert.is_true(c.contains("#line 1 \"twinkle/f\"\nTW_LOCAL int64_t f(int64_t p0) {"))
-  try assert.is_true(c.contains("#line 1 \"g1\"\nTW_LOCAL int64_t g1("))
-  try assert.is_true(c.contains("TW_KEEPS_FRAME(f)"))
-  try assert.is_true(!c.contains("TW_KEEPS_FRAME(g1)"))
+  try assert.is_true(c.contains("#line 1 \"twinkle/f\"\nstatic int64_t f(int64_t p0) {"))
 
-  // Code above moves the function to another line, and nothing changes but the table.
+  // Clang has to know it before a call.
+  try assert.is_true(c.contains("static TW_KEEPS_FRAME int64_t f(int64_t p0);"))
+  try assert.is_true(c.contains("#line 1 \"g1\"\nstatic int64_t g1("))
+
+  // Only the file with functions of the source has a table.
+  tables := files
+    .filter(fn(f) { f.name == "positions.c" })
+    .map(fn(f) { f.text.split("extern const unsigned char").len() - 1 })
+  try assert.equal(tables, [1])
+
+  // Code above moves the function to another line, and nothing changes but one file.
   moved := try traced(6)
-  try assert.equal(before_positions(moved), before_positions(c))
-  try assert.is_true(moved != c)
+  changed := collect f, i in files {
+    if moved[i].text == f.text {
+      continue
+    }
+    f.name
+  }
+  try assert.equal(changed, ["positions.c"])
 
   // Without a root there is no trace of all this.
   linked := program([], [], [func("f", [], [], [.SpanMark(span.new(0, 0, 1)), .Unreachable])])
   plain := try c_of(linked)
   assert.is_true(!plain.contains("#line") and !plain.contains("tw_positions"))
+}
+
+// A program that becomes a part of another one must not have the same names. Those of the runtime stay.
+fn test_prefix() Result<Void, String> {
+  linked := program(
+    [],
+    [],
+    [func("f", [], [], [.I64Const(1), .GlobalSet("g"), .Call("h")]), func("h", [], [], [.Nop])],
+  )
+  options := default_options()
+  options.prefix = "part_"
+  files := try emit_c(linked, no_collector(), options).map_err(fn(problems) { problems.join("\n") })
+  c := all_files(files)
+  try assert.is_true(c.contains("part_global_g = 1;"))
+  try assert.is_true(c.contains("part_h();"))
+  assert.is_true(!c.contains(" f(") and !c.contains(" global_g") and c.contains("tw_main("))
 }
 
 fn test_traps_come_in_order() Result<Void, String> {
@@ -165,7 +202,7 @@ fn test_traps_come_in_order() Result<Void, String> {
       ],
     ),
   )
-  assert.equal(body_of(c, "f"), ["int64_t t0 = tw_div64(p0, p1);", "g = 1;", "return t0;"])
+  assert.equal(body_of(c, "f"), ["int64_t t0 = tw_div64(p0, p1);", "global_g = 1;", "return t0;"])
 }
 
 fn test_jumps() Result<Void, String> {
@@ -280,7 +317,7 @@ fn test_calls_that_give_up_the_frame() Result<Void, String> {
   // The two that go round get the same parameters, and the call from outside fills them.
   try assert.equal(body_of(c, "even"), ["TW_TAIL return odd(p0, 1.0);"])
   try assert.equal(body_of(c, "odd"), ["TW_TAIL return even(p0, 0);"])
-  try assert.is_true(c.contains("TW_LOCAL void even(int64_t p0, double unused1);"))
+  try assert.is_true(c.contains(" void even(int64_t p0, double unused1);"))
   assert.equal(body_of(c, "outside"), ["even(3, 0);", "return;"])
 }
 
@@ -322,8 +359,8 @@ fn test_several_results() Result<Void, String> {
     ),
   )
   try assert.equal(body_of(c, "two"), ["return (tw_results_li){1, 2};"])
-  try assert.equal(body_of(c, "use"), ["tw_results_li t0 = two();", "g = t0.r0;"])
-  assert.is_true(c.contains("TW_LOCAL TW_RESULTS tw_results_li two(void);"))
+  try assert.equal(body_of(c, "use"), ["tw_results_li t0 = two();", "global_g = t0.r0;"])
+  assert.is_true(c.contains("static TW_RESULTS tw_results_li two(void);"))
 }
 
 // Wasm takes types of the same structure for one, but for the bases of enums.
@@ -352,8 +389,7 @@ fn test_type_ids() Result<Void, String> {
   try assert.equal(ids.first_id("Q"), ids.first_id("Q2"))
   try assert.is_false(ids.first_id("P") == ids.first_id("Q"))
 
-  // A test for the base is one for the ids from its own to that of the last subtype.
-  try assert.equal(ids.last_id("E"), ids.first_id("E") + 2)
+  // A test for the base is one for the ids from its own to the last one of its subtypes.
   try assert.equal(ids.last_id("E1"), ids.first_id("E1"))
   for sub in ["E1", "E2"] {
     id := ids.first_id(sub)
@@ -472,11 +508,10 @@ fn test_constants() Result<Void, String> {
 }
 
 fn test_names() Result<Void, String> {
-  names := c_names(["a.b", "a_b", "a$b", "x", "a_b_2"])
-  try assert.equal(names["a_b"], .Some("a_b"))
-  try assert.equal(names["a_b_2"], .Some("a_b_2"))
-  try assert.equal(names["a.b"], .Some("a_b_3"))
-  assert.equal(names["a$b"], .Some("a_b_4"))
+  try assert.equal(c_name("a_b"), "a_b")
+  try assert.is_true(c_name("a.b").starts_with("a_b_"))
+  try assert.is_true(c_name("a$b").starts_with("a_b_"))
+  assert.is_false(c_name("a.b") == c_name("a$b"))
 }
 
 fn test_what_is_missing_is_named() Result<Void, String> {
@@ -486,16 +521,20 @@ fn test_what_is_missing_is_named() Result<Void, String> {
     [imp],
     [func("f", [], [], [.Block("b", .None, [.I32Const(0), .CallIndirect("T", 0)])])],
   )
-  case emit_c(linked, no_collector(), false, .None) {
+  case emit_c(linked, no_collector(), default_options()) {
     .Ok(_) => try assert.fail("accepted"),
     .Err(problems) => try assert.equal(
       problems,
       ["no host function `console.log`", "no instruction `call_indirect`, used in f"],
     ),
   }
-  linked.funcs = []
-  case emit_c(linked, no_collector(), true, .None) {
-    .Ok(c) => assert.is_true(c.contains("tw_trap(\"no host function console.log in C\")")),
+  linked.funcs = [func("f", [], [], [.Call("log")])]
+  options := default_options()
+  options.missing_hosts_trap = true
+  case emit_c(linked, no_collector(), options) {
+    .Ok(files) => assert.is_true(
+      all_files(files).contains("tw_trap(\"no host function console.log in C\")"),
+    ),
     .Err(problems) => .Err(problems.join("\n")),
   }
 }
@@ -582,7 +621,9 @@ fn test_strings_use_the_versions_in_c() Result<Void, String> {
     if !linked.funcs.any(fn(f) { f.name == name }) {
       return .Err("the program does not call ${name}")
     }
-    if c.contains("TW_LOCAL int32_t ${name}(") or body_of(c, name) != [] {
+    if c.contains("TW_LOCAL int32_t ${name}(")
+      or c.contains("static int32_t ${name}(")
+      or body_of(c, name) != [] {
       return .Err("${name} is written")
     }
     try assert.is_true(c.contains(" ${name}(tw_ref p0, "))
@@ -618,12 +659,12 @@ fn test_the_collector_knows_all_references() Result<Void, String> {
     // The types and references of the runtime for tasks come first.
     "TW_TASK_TYPES,",
     "TW_TASK_OFFSETS,",
-    "[6] = {sizeof(struct Pair), 0, 2, TW_OFFSETS(4)},",
+    "] = {sizeof(struct Pair), 0, 2, TW_OFFSETS(4)},",
     "offsetof(struct Pair, f_a),",
     "offsetof(struct Pair, f_b),",
     "= {sizeof(struct Numbers), sizeof(((struct Numbers *)0)->at[0]), 0, 0},",
     "= {sizeof(struct Pairs), sizeof(((struct Pairs *)0)->at[0]), 1, 0},",
-    "&held,",
+    "&global_held,",
     "tw_global_count = 1;",
   ] {
     if !c.contains(expected) {
@@ -633,7 +674,7 @@ fn test_the_collector_knows_all_references() Result<Void, String> {
 
   // No type has the id 0, which stands for no object. Numbers in globals are no references.
   try assert.is_false(c.contains("[0] = {"))
-  try assert.is_false(c.contains("&g,"))
+  try assert.is_false(c.contains("&global_g,"))
   assert.is_false(c.contains("offsetof(struct Pair, f_n)"))
 }
 
@@ -642,9 +683,7 @@ fn test_the_collector_is_in_native_programs_only() Result<Void, String> {
   artifacts := try programs.compile_source("println(\"hello\")\n")
   linked := programs.link(artifacts)
   try assert.is_false(linked.funcs.any(fn(f) { f.name.contains("collector") }))
-  c := try emit_c(linked, link_collector(codegen.runtime()), false, .None).map_err(fn(problems) { problems.join(
-    "\n",
-  ) })
+  c := try c_with(linked, link_collector(codegen.runtime()))
   for name in ["create", "allocate", "begin", "add_root", "add_words", "trace", "sweep"] {
     // A declaration and the function itself.
     uses := c.split("tw_collector_${name}(").len() - 1
@@ -655,11 +694,31 @@ fn test_the_collector_is_in_native_programs_only() Result<Void, String> {
   .Ok
 }
 
+// `eq` does not change with a new type. In C, all types are in one `switch` in the file for the whole program.
+fn test_records_are_compared_by_their_type() Result<Void, String> {
+  source := "type A = .{ x: Int }\ntype B = .{ x: Int, y: Int }\nfn same<T>(a: T, b: T) Bool { a == b }\n"
+  one := try programs.compile_source(
+    "${source}a := A.{ x: 1 }\nprintln(\"\${[a] == [A.{ x: 2 }]}\")\n",
+  )
+  two := try programs.compile_source(
+    "${source}a := A.{ x: 1 }\nprintln(\"\${[a] == [A.{ x: 2 }]} \${[B.{ x: 1, y: 2 }] == []}\")\n",
+  )
+  first := try c_of(programs.link(one))
+  second := try c_of(programs.link(two))
+  try assert.equal(body_of(first, "rt_core__eq"), body_of(second, "rt_core__eq"))
+  cases := fn(c: String) Int { body_of(c, "rt_core__eq_record")
+    .filter(fn(line) { line.starts_with("case ") })
+    .len() }
+  try assert.is_true(cases(first) > 0)
+  assert.equal(cases(second), cases(first) + 1)
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("C backend")
     .test("operands keep their value", test_operands_keep_their_value)
     .test("positions are apart from the functions", test_positions_are_apart)
+    .test("a prefix is in front of the names of the program", test_prefix)
     .test("traps come in order", test_traps_come_in_order)
     .test("jumps", test_jumps)
     .test("checks follow the types", test_checks_follow_the_types)
@@ -680,6 +739,7 @@ pub fn suite() runner.Suite {
     .test("strings use the versions in C", test_strings_use_the_versions_in_c)
     .test("the collector knows all references", test_the_collector_knows_all_references)
     .test("the collector is in native programs only", test_the_collector_is_in_native_programs_only)
+    .test("records are compared by their type", test_records_are_compared_by_their_type)
     .test("a program", test_a_program)
     .test("a program with tasks", test_a_program_with_tasks)
 }

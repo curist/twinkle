@@ -348,11 +348,13 @@ fn test_appends_do_not_copy() Result<Void, String> {
     result := ""
     fast := false
 
-    // Another try if the machine was busy.
-    for _ in 0..3 {
+    // Another try if the machine was busy, or if a collection came during the appends, which can take as
+    // long as the copies. Each try makes more copies than the last one, or a collection could come at
+    // the same place each time. Appends that copy are too slow in all of them.
+    for more in 0..20 {
       copies := milliseconds(fn() {
         s := ""
-        for _ in 0..20 {
+        for _ in 0..20 + more {
           s = "<".concat(long)
         }
         s

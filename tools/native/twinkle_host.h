@@ -613,7 +613,11 @@ static tw_ref host_twinkle_runtime_stdin_read_timeout(int64_t most, int64_t ms) 
 }
 static int32_t host_twinkle_runtime_stdin_eof(void) { return tw_input_ended; }
 #ifdef TW_RENDERER
-static tw_ref host_twinkle_runtime_trace_part(int64_t part); // in twinkle_trace.c
+static tw_ref host_twinkle_runtime_trace_part(int64_t part) {
+  size_t size;
+  const void *at = tw_trace_part(part, &size);
+  return tw_new_bytes(at, size);
+}
 #endif
 
 // ── Tasks and channels ────────────────────────────────────────────────────────────────────

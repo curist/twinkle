@@ -6,6 +6,7 @@ use @std.testing as runner
 
 use compiler.always_copy.{always_copies}
 use tests.helpers.codegen_harness
+use tests.helpers.programs
 
 // How often `part` occurs in the code of the function `f` of `src`.
 fn count_in_f(src: String, part: String) Result<Int, String> {
@@ -40,7 +41,7 @@ fn record_loop(line: String) String {
 }
 
 fn builds_record(line: String) Result<Bool, String> {
-  .Ok(try count_in_f(record_loop(line), "struct.new $user__$P") > 0)
+  .Ok(try count_in_f(record_loop(line), "struct.new $user__$${programs.module}::P") > 0)
 }
 
 pub fn suite() runner.Suite {

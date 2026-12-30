@@ -43,7 +43,7 @@ fn test_loops_make_nothing() Result<Void, String> {
 // The functions of a program and their code, without those for calls that erase types.
 fn typed_functions(wat: String) Vector<String> {
   parts := wat.split("\n  (func ")
-  parts.slice(1, parts.len()).filter(fn(f) { !f.starts_with("$user__$tramp_") })
+  parts.slice(1, parts.len()).filter(fn(f) { !f.starts_with("$user__$any$") })
 }
 
 fn test_steps_of_chains() Result<Void, String> {
@@ -58,8 +58,8 @@ fn test_steps_of_chains() Result<Void, String> {
     [1, 1, 1, 1],
   )
   for f in functions {
-    try assert.equal(count(f, "struct.new $user__$IterItem$"), 0)
-    try assert.equal(count(f, "struct.new $user__$UnfoldStep$"), 0)
+    try assert.equal(count(f, "struct.new $user__$IterItem<"), 0)
+    try assert.equal(count(f, "struct.new $user__$UnfoldStep<"), 0)
   }
   .Ok
 }
