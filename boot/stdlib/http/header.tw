@@ -1,0 +1,24 @@
+//! Headers are a list, because some may occur several times. Names are compared without regard to case.
+
+pub type Header = .{ name: String, value: String }
+
+/// The value of the first header of this name.
+pub fn first(headers: Vector<Header>, name: String) String? {
+  headers.find(named(name)).map(fn(h) { h.value })
+}
+
+/// The values of all headers of this name.
+pub fn all(headers: Vector<Header>, name: String) Vector<String> {
+  headers.filter(named(name)).map(fn(h) { h.value })
+}
+
+/// The headers of all other names.
+pub fn without(headers: Vector<Header>, name: String) Vector<Header> {
+  is_one := named(name)
+  headers.filter(fn(h) { !is_one(h) })
+}
+
+fn named(name: String) fn(Header) Bool {
+  wanted := name.to_ascii_lower()
+  fn(h) { h.name.to_ascii_lower() == wanted }
+}

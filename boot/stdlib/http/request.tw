@@ -1,0 +1,79 @@
+//! What a client asks for. All of it is there, the body too, before a handler sees it.
+
+use @std.json
+use @std.json.{Json}
+
+use .encoding
+use .header as headers
+use .header.{Header}
+use .method.{Method}
+
+/// `path` and `query` are as they were sent, without the `?` between them. `segments` and `param` decode them.
+pub type Request = .{
+  method: Method,
+  path: String,
+  query: String,
+  headers: Vector<Header>,
+  body: Vector<Byte>,
+}
+
+/// A request without headers and body, for tests of handlers: `request.new(.Get, "/users?page=2")`.
+pub fn new(method: Method, target: String) Request {
+  (path, query) := case target.index_of("?") {
+    .Some(i) => (target[0..i], target[i + 1..target.len()]),
+    .None => (target, ""),
+  }
+  .{ method, path, query, headers: [], body: [] }
+}
+
+/// The value of the first header of this name, in any case. For all of them, see `@std.http.header`.
+pub fn header(req: Request, name: String) String? {
+  headers.first(req.headers, name)
+}
+
+/// The path, split at `/` and then decoded: `/a%20b/c` is `["a b", "c"]`, and `/` is `[]`. A `/` at the end gives an empty last one.
+///
+/// `.None` if it cannot be decoded. A segment can be `..` or have a `/` in it, so it is not safe as the name of a file.
+pub fn segments(req: Request) Vector<String>? {
+  if !req.path.starts_with("/") {
+    return .None
+  }
+  if req.path == "/" {
+    return .Some([])
+  }
+  out: Vector<String> = []
+  for segment in req.path[1..req.path.len()].split("/") {
+    out = .append(try encoding.decode(segment))
+  }
+  .Some(out)
+}
+
+/// The first value of this name in the query, decoded: with `?q=a+b`, `param("q")` is "a b". `.None` if there is none, or if it cannot be
+/// decoded.
+pub fn param(req: Request, name: String) String? {
+  (_, value) := try encoding
+    .pairs(req.query)
+    .find(fn(pair) { encoding.decode_plus(pair._0) == .Some(name) })
+  encoding.decode_plus(value)
+}
+
+/// The body as text. `.None` if it is not UTF-8.
+pub fn body_text(req: Request) String? {
+  String.from_utf8(req.body)
+}
+
+/// The body as a form of a page, which is written like a query. If a name occurs several times, the last value wins.
+///
+/// `.None` if it cannot be decoded. This does not look at the header `Content-Type`, and neither does `body_json`.
+pub fn form(req: Request) Dict<String, String>? {
+  out: Dict<String, String> = Dict.new()
+  for (name, value) in encoding.pairs(try req.body_text()) {
+    out[try encoding.decode_plus(name)] = try encoding.decode_plus(value)
+  }
+  .Some(out)
+}
+
+/// The body as JSON, or what is wrong with it.
+pub fn body_json(req: Request) Json!String {
+  json.parse(try req.body_text().ok_or("the body is not UTF-8"))
+}

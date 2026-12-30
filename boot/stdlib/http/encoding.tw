@@ -1,0 +1,49 @@
+//! How paths, queries and forms write characters that have a meaning there: `%20` for a space. For the other modules of `@std.http`.
+
+/// `%C3%A9` is `é`. `.None` if there are no two digits after a `%`, or if the bytes are no UTF-8.
+pub fn decode(s: String) String? {
+  if !s.contains("%") {
+    return .Some(s)
+  }
+  out: Vector<Byte> = []
+  i := 0
+  for i < s.len() {
+    if s[i] == '%' {
+      high := try hex_value(try s.get(i + 1))
+      low := try hex_value(try s.get(i + 2))
+      out = .append(try Byte.from_int(high * 16 + low))
+      i = i + 3
+    } else {
+      out = .append(s[i])
+      i = .inc()
+    }
+  }
+  String.from_utf8(out)
+}
+
+/// The same in a query or a form, where `+` is a space.
+pub fn decode_plus(s: String) String? {
+  decode(s.replace("+", " "))
+}
+
+/// Names and values as they are written in a query or a form, still encoded. A name without `=` has the value "".
+pub fn pairs(s: String) Vector<(String, String)> {
+  s
+    .split("&")
+    .filter(fn(pair) { pair != "" })
+    .map(fn(pair) {
+      case pair.index_of("=") {
+        .Some(i) => (pair[0..i], pair[i + 1..pair.len()]),
+        .None => (pair, ""),
+      }
+    })
+}
+
+fn hex_value(b: Byte) Int? {
+  cond {
+    b >= '0' and b <= '9' => .Some(b - '0'),
+    b >= 'a' and b <= 'f' => .Some(b - 'a' + 10),
+    b >= 'A' and b <= 'F' => .Some(b - 'A' + 10),
+    _ => .None,
+  }
+}

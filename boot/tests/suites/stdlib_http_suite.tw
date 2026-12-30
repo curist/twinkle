@@ -1,0 +1,306 @@
+//! The values of `@std.http`: methods, headers, requests, responses, and what makes them. The statuses, the router and the parser
+//! have suites of their own.
+
+use @std.http.header
+use @std.http.method
+use @std.http.method.{Method}
+use @std.http.request
+use @std.http
+use @std.http.{Handler, Header, Request, Response}
+use @std.json
+use @std.testing.assert as assert
+use @std.testing as runner
+
+fn show(headers: Vector<Header>) String {
+  headers
+    .map(fn(h) {
+      "${h.name}: ${h.value}"
+    })
+    .join(", ")
+}
+
+fn body_kind(res: Response) String {
+  case res.body {
+    .Empty => "empty",
+    .Bytes(bytes) => "${bytes.len()} bytes",
+    .Stream(_) => "stream",
+  }
+}
+
+fn with_query(query: String) Request {
+  .{ method: .Get, path: "/", query, headers: [], body: [] }
+}
+
+fn with_body(body: String) Request {
+  .{ method: .Post, path: "/", query: "", headers: [], body: body.utf8_bytes() }
+}
+
+fn invalid_utf8() Vector<Byte> {
+  ['a', '\xff']
+}
+
+// The middleware of docs/design/web.md.
+fn with_cors(next: Handler, origin: String) Handler {
+  fn(req) {
+    res := if req.method == .Options {
+      http.empty(.NoContent)
+    } else {
+      next(req)
+    }
+    res.with_header("Access-Control-Allow-Origin", origin)
+  }
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("@std.http")
+    .test(
+      "a method comes back from its name",
+      fn() {
+        for name in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "PROPFIND", "get"] {
+          try assert.equal(method.from_string(name).to_string(), name)
+        }
+        case method.from_string("PATCH") {
+          .Patch => {},
+          other => return .Err("PATCH is ${other}"),
+        }
+
+        // Methods differ by case.
+        try assert.equal(method.from_string("get"), .Other("get"))
+        .Ok
+      },
+    )
+    .test(
+      "names decide which methods are equal",
+      fn() {
+        try assert.is_true(Method.Other("GET") == .Get)
+        try assert.is_false(Method.Other("get") == .Get)
+        try assert.is_false(Method.Get == .Head)
+        .Ok
+      },
+    )
+    .test(
+      "names of headers are compared without regard to case",
+      fn() {
+        headers: Vector<Header> = [
+          .{ name: "Set-Cookie", value: "a" },
+          .{ name: "X", value: "x" },
+          .{ name: "set-cookie", value: "b" },
+        ]
+        try assert.equal(header.first(headers, "SET-COOKIE"), .Some("a"))
+        try assert.equal(header.all(headers, "SET-COOKIE"), ["a", "b"])
+        try assert.equal(header.first(headers, "Cookie"), .None)
+        try assert.equal(header.all(headers, "Cookie"), [])
+        try assert.equal(show(header.without(headers, "SET-cookie")), "X: x")
+        .Ok
+      },
+    )
+    // ── Request ──
+    .test(
+      "a request from a method and what stands behind it",
+      fn() {
+        req := request.new(.Get, "/a%20b/c?x=1?&y=2")
+        try assert.is_true(req.method == .Get)
+        try assert.equal(req.path, "/a%20b/c")
+        try assert.equal(req.query, "x=1?&y=2")
+        try assert.equal(request.new(.Get, "/a").query, "")
+        try assert.equal(req.headers.len() + req.body.len(), 0)
+        .Ok
+      },
+    )
+    .test(
+      "the first header of a name",
+      fn() {
+        req := request.new(.Get, "/")
+        req.headers = [.{ name: "accept", value: "a" }, .{ name: "Accept", value: "b" }]
+        try assert.equal(req.header("ACCEPT"), .Some("a"))
+        try assert.equal(req.header("Host"), .None)
+        .Ok
+      },
+    )
+    .test(
+      "segments of a path",
+      fn() {
+        cases: Vector<(String, Vector<String>?)> = [
+          ("/", .Some([])),
+          ("/a", .Some(["a"])),
+          ("/a/b", .Some(["a", "b"])),
+          ("/a/", .Some(["a", ""])),
+          ("//a", .Some(["", "a"])),
+          ("/a%20b/%C3%A9%c3%a9", .Some(["a b", "éé"])),
+          // First split, then decoded.
+          ("/a%2Fb/%2e%2E", .Some(["a/b", ".."])),
+          ("/a+b", .Some(["a+b"])),
+          ("/%", .None),
+          ("/%4", .None),
+          ("/%zz", .None),
+          ("/a/%ff", .None),
+          ("", .None),
+          ("*", .None),
+          ("a", .None),
+        ]
+        for (path, wanted) in cases {
+          try assert.equal(request.new(.Get, path).segments(), wanted)
+        }
+        .Ok
+      },
+    )
+    .test(
+      "parameters of a query",
+      fn() {
+        req := with_query("a=1&b=x+y%2B&a=2&%C3%A9=e&flag&bad=%zz&=n&c=d=e&&")
+        cases: Vector<(String, String?)> = [
+          ("a", .Some("1")),
+          ("b", .Some("x y+")),
+          ("é", .Some("e")),
+          ("flag", .Some("")),
+          ("bad", .None),
+          ("", .Some("n")),
+          ("c", .Some("d=e")),
+          ("d", .None),
+        ]
+        for (name, wanted) in cases {
+          try assert.equal(req.param(name), wanted)
+        }
+        try assert.equal(with_query("").param(""), .None)
+        .Ok
+      },
+    )
+    .test(
+      "a form",
+      fn() {
+        form := with_body("name=Ada+L&name=Bob&note=%C3%A9%0D%0A&empty=").form().unwrap()
+        try assert.equal(form.len(), 3)
+        try assert.equal(form["name"], .Some("Bob"))
+        try assert.equal(form["note"], .Some("é\r\n"))
+        try assert.equal(form["empty"], .Some(""))
+        try assert.equal(with_body("").form().unwrap().len(), 0)
+        for wrong in ["a=%", "%f=1", "a=1&b=%ff"] {
+          try assert.is_none(with_body(wrong).form())
+        }
+        broken := with_body("")
+        broken.body = invalid_utf8()
+        try assert.is_none(broken.form())
+        .Ok
+      },
+    )
+    .test(
+      "the body of a request as text and as JSON",
+      fn() {
+        req := with_body("{\"id\":7}")
+        try assert.equal(req.body_text(), .Some("{\"id\":7}"))
+
+        // A body is a value, and can be read twice.
+        try assert.equal((try req.body_json()).decode(json.field("id", json.int())), .Ok(7))
+        try assert.is_err(with_body("{").body_json())
+        req.body = invalid_utf8()
+        try assert.equal(req.body_text(), .None)
+        try assert.err_eq(req.body_json(), "the body is not UTF-8")
+        .Ok
+      },
+    )
+    // ── Response ──
+    .test(
+      "what makes a response",
+      fn() {
+        for (res, wanted) in [
+          (http.text("hé"), "200 OK | Content-Type: text/plain; charset=utf-8 | 3 bytes"),
+          (http.html("<p>"), "200 OK | Content-Type: text/html; charset=utf-8 | 3 bytes"),
+          (http.json(.Array([.Int(1)])), "200 OK | Content-Type: application/json | 3 bytes"),
+          (http.redirect("/users/7"), "303 See Other | Location: /users/7 | empty"),
+          (http.empty(.NoContent), "204 No Content |  | empty"),
+          (
+            http.stream("text/event-stream", fn(_out) {}),
+            "200 OK | Content-Type: text/event-stream | stream",
+          ),
+        ] {
+          try assert.equal("${res.status} | ${show(res.headers)} | ${body_kind(res)}", wanted)
+        }
+        .Ok
+      },
+    )
+    .test(
+      "a response is refined by its methods",
+      fn() {
+        res := http
+          .text("not found")
+          .with_status(.NotFound)
+          .add_header("Set-Cookie", "a")
+          .add_header("Set-Cookie", "b")
+          .with_header("content-type", "text/x")
+        try assert.is_true(res.status == .NotFound)
+        try assert.equal(show(res.headers), "Set-Cookie: a, Set-Cookie: b, content-type: text/x")
+        try assert.equal(res.header("SET-COOKIE"), .Some("a"))
+        try assert.equal(res.header("X"), .None)
+        try assert.equal(
+          show(res.with_header("Set-Cookie", "c").headers),
+          "content-type: text/x, Set-Cookie: c",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "the body of a response as text and as JSON",
+      fn() {
+        try assert.equal(http.text("hé").body_text(), .Some("hé"))
+        try assert.equal(http.empty(.Ok).body_text(), .Some(""))
+        try assert.equal(http.json(.Object(Dict.new())).body_json(), .Ok(.Object(Dict.new())))
+        try assert.is_err(http.empty(.Ok).body_json())
+        stream := http.stream("text/plain", fn(_out) {})
+        try assert.equal(stream.body_text(), .None)
+        try assert.err_eq(stream.body_json(), "the body is a stream")
+        res: Response = .{ status: .Ok, headers: [], body: .Bytes(invalid_utf8()) }
+        try assert.equal(res.body_text(), .None)
+        try assert.err_eq(res.body_json(), "the body is not UTF-8")
+        .Ok
+      },
+    )
+    .test(
+      "a stream is a function that the reader starts",
+      fn() {
+        res := http.stream(
+          "text/event-stream",
+          fn(out) {
+            for i in 0..3 {
+              _ := out.send("data: ${i}\n\n".utf8_bytes())
+            }
+          },
+        )
+        case res.body {
+          .Stream(produce) => {
+            pieces: Channel<Vector<Byte>> = Channel.new()
+            Task.spawn(fn() {
+              produce(pieces)
+              pieces.close()
+            })
+            all := ""
+            for true {
+              case pieces.recv() {
+                .Some(bytes) => all = .concat(String.from_utf8(bytes).unwrap()),
+                .None => break,
+              }
+            }
+            try assert.equal(all, "data: 0\n\ndata: 1\n\ndata: 2\n\n")
+          },
+          _ => return .Err("no stream"),
+        }
+        .Ok
+      },
+    )
+    .test(
+      "middleware is a function around a handler",
+      fn() {
+        app := with_cors(
+          fn(req) {
+            http.text("hello ${req.path}")
+          },
+          "*",
+        )
+        res := app(request.new(.Get, "/x"))
+        try assert.equal(res.body_text(), .Some("hello /x"))
+        try assert.equal(res.header("Access-Control-Allow-Origin"), .Some("*"))
+        try assert.is_true(app(request.new(.Options, "/x")).status == .NoContent)
+        .Ok
+      },
+    )
+}
