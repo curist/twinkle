@@ -1,0 +1,781 @@
+//! Loops that count up until they reach an end, and how to run them in pieces.
+//!
+//! Such a loop goes on while something like `at < end` holds, maybe together with other conditions. In a piece the end is another
+//! one, not more than `TW_PIECE` further. So clang makes the same of the loop as before. What comes between the
+//! pieces decides with the real end whether there is another one:
+//!
+//! ```text
+//! again:                                        first = at;
+//!   if (at >= end) goto out;                    if (at >= end) goto out;
+//!   BODY; at = at + 1;                          loop:
+//!   goto again;                                   at = tw_at_most(at, end);
+//! out:                                            piece = tw_piece(at, end);
+//!                                               again:
+//!                                                 if (tw_counted(at, first) >= piece) goto stopped;
+//!                                                 BODY; at = at + 1;
+//!                                                 goto again;
+//!                                               stopped:
+//!                                                 if (at >= end) goto out;
+//!                                                 tw_check();
+//!                                                 goto loop;
+//!                                               out:
+//! ```
+//!
+//! The functions of C are in `tools/native/twinkle.h`. What stands before the jump out of the loop, its head, runs more often
+//! than before. So it may only compute something, and has to do the same if it runs again. And each round has to count, so that
+//! a piece ends.
+
+use compiler.codegen.c.versions.{at_most, check, counted, piece}
+use compiler.codegen.refs.{inside}
+use compiler.codegen.wasm_ir.{Instr}
+
+/// What has to be known about the function around the loop.
+pub type Around = .{
+  // The locals that the loop sets.
+  sets: Dict<Int, Bool>,
+  // How many arguments a function has that gives the same whenever it gets the same, and does nothing else.
+  reads_only: Dict<String, Int>,
+}
+
+// A value in the head.
+type Operand = {
+  // Not known.
+  Other,
+  // The same in every round.
+  Fixed,
+  Number(Int),
+  // The number that this local has in the round, plus one that does not change, and whether that is 0.
+  Counting(Int, Bool),
+  // True only if this local still counts. And the opposite: if that is false, it still counts.
+  GoesOn(Int),
+  Ends(Int),
+}
+
+type Head = .{
+  stack: Vector<Operand>,
+  // What the locals have that were set here.
+  set: Dict<Int, Operand>,
+  // Those that were read before, and those that are not set in every case.
+  read: Dict<Int, Bool>,
+  unsure: Dict<Int, Bool>,
+  // The index of the instruction where we are, and of the one that is or has the comparison with the end.
+  at: Int,
+  compared: Int?,
+  // Whether it compares the local itself.
+  is_local: Bool,
+  // The end, if it is a number.
+  end: Int?,
+}
+
+/// The locals that `body` sets, and those of `found`.
+pub fn set_locals(body: Vector<Instr>, found: Dict<Int, Bool>) Dict<Int, Bool> {
+  for instr in body {
+    case instr {
+      .LocalSet(l) => found[l] = true,
+      .LocalTee(l) => found[l] = true,
+      _ => found = set_locals(inside(instr), found),
+    }
+  }
+  found
+}
+
+/// The two locals that the pieces need, of 64 bits. Nothing else uses them, but the loops of a function can share them, since
+/// none that runs in pieces is inside of another.
+pub type Places = .{ first: Int, end: Int }
+
+/// A loop that counts.
+pub type Counted = .{
+  head: Vector<Instr>,
+  exit: Exit,
+  rest: Vector<Instr>,
+  compared: Int,
+  is_local: Bool,
+  // What each round adds.
+  step: Int,
+  // Runs before the first round.
+  before: Vector<Instr>,
+  end: Int?,
+}
+
+/// The loop `label` with this body, if it counts.
+pub fn counted_loop(around: Around, label: String, body: Vector<Instr>) Counted? {
+  before: Vector<Instr> = []
+  case counts_at_start(body, label) {
+    .Some(n) => {
+      before = body.slice(0, n)
+      body = count_at_end(body.slice(n, body.len()), label, before)
+    },
+    .None => {},
+  }
+  h := Head.{
+    stack: [],
+    set: Dict.new(),
+    read: Dict.new(),
+    unsure: Dict.new(),
+    at: 0,
+    compared: .None,
+    is_local: false,
+    end: .None,
+  }
+  for instr, i in body {
+    case exit_of(instr, h) {
+      .Some(exit) => {
+        if exit.label == label {
+          return .None
+        }
+        rest := exit.rest.concat(body.slice(i + 1, body.len()))
+        step := try step_of(rest, label, exit.local)
+        return .Some(
+          .{
+            head: body.slice(0, i),
+            exit,
+            rest,
+            compared: try h.compared,
+            is_local: h.is_local,
+            step,
+            before,
+            end: h.end,
+          },
+        )
+      },
+      .None => {
+        h.at = i
+        h = try around.step(h, instr)
+      },
+    }
+  }
+  .None
+}
+
+/// Whether the loop has only a few rounds, if `known` has the numbers that locals have before it.
+pub fn is_soon_over(c: Counted, known: Dict<Int, Int>) Bool {
+  case c.end {
+    .Some(end) => case known[c.exit.local] {
+      .Some(start) => c.is_local and start > -4096 and end < 4096,
+      .None => false,
+    },
+    .None => false,
+  }
+}
+
+/// Whether its end is all that ends it, apart from jumps in the rest of its body. With other conditions a loop mostly has few
+/// rounds, and clang does not put them together anyway, so pieces would cost more than they save.
+pub fn has_only_end(c: Counted) Bool {
+  !c.head.any(fn(instr) {
+    case instr {
+      .If(_, _, _) => true,
+      _ => false,
+    }
+  })
+}
+
+/// The same in pieces, for one that has only its end.
+pub fn in_pieces(c: Counted, label: String, places: Places) Vector<Instr> {
+  stopped := "${label} stopped"
+  outer := "${label} pieces"
+
+  // Leaves what counts and the end on the stack.
+  operands := c.head.slice(0, c.compared)
+  test := c.head.slice(c.compared, c.head.len())
+  leave_at_end := c.head.append(c.exit.jump(c.exit.label))
+
+  // The number could only be smaller than the first one after it went past the largest one, and only with larger steps.
+  round := if c.step == 1 {
+    [Instr.Drop, .LocalGet(places.first), .Call(counted.name), .LocalGet(places.end)]
+  } else {
+    [Instr.Drop, .LocalGet(places.end)]
+  }
+  inner := operands.concat(round).concat(test).append(c.exit.jump(stopped)).concat(c.rest)
+  begin := if c.is_local {
+    operands.concat([.Call(at_most.name), .LocalSet(c.exit.local)])
+  } else {
+    []
+  }
+  c.before
+    .concat(operands)
+    .concat([.Drop, .LocalSet(places.first)])
+    .concat(leave_at_end)
+    .append(
+      .Loop(
+        outer,
+        .None,
+        begin
+          .concat(operands)
+          .concat([.Call(piece.name), .LocalSet(places.end)])
+          .append(.Block(stopped, .None, [.Loop(label, .None, inner)]))
+          .concat(leave_at_end)
+          .concat([.Call(check.name), .Br(outer)]),
+      ),
+    )
+}
+
+pub type Exit = .{ label: String, local: Int, rest: Vector<Instr>, jump: fn(String) Instr }
+
+// The jump out of the loop that depends on the test, and what comes after it if the loop goes on.
+fn exit_of(instr: Instr, h: Head) Exit? {
+  if h.stack.len() != 1 {
+    return .None
+  }
+  local := case h.stack[0] {
+    .Ends(l) => l,
+    _ => return .None,
+  }
+  case instr {
+    .BrIf(label) => .Some(
+      .{
+        label,
+        local,
+        rest: [],
+        jump: fn(to) {
+          .BrIf(to)
+        },
+      },
+    ),
+    .If(.None, yes, no) => {
+      label := try only_jump(yes)
+      .Some(
+        .{
+          label,
+          local,
+          rest: no,
+          jump: fn(to) {
+            .If(.None, [.Br(to)], [])
+          },
+        },
+      )
+    },
+    _ => .None,
+  }
+}
+
+fn only_jump(body: Vector<Instr>) String? {
+  label: String? = .None
+  for instr in body {
+    case instr {
+      .SpanMark(_) => {},
+      .Br(to) => label = .or_some(.Some(to)),
+      _ => return .None,
+    }
+  }
+  label
+}
+
+// ── The head ───────────────────────────────────────────────────────────
+
+// One of the instructions before the jump. Nothing for those that do more than to compute.
+fn step(around: Around, h: Head, instr: Instr) Head? {
+  case instr {
+    .SpanMark(_) => .Some(h),
+    .Nop => .Some(h),
+    .Unlikely => .Some(h),
+    .LocalGet(l) => case h.set[l] {
+      .Some(v) => .Some(h.push(v)),
+      .None => {
+        if h.unsure.has(l) {
+          return .None
+        }
+        h.read[l] = true
+        .Some(
+          h.push(if around.sets.has(l) {
+            .Counting(l, true)
+          } else {
+            .Fixed
+          }),
+        )
+      },
+    },
+    .LocalSet(l) => if h.read.has(l) {
+      // Would be another one if this ran again.
+      .None
+    } else {
+      h.set[l] = try h.stack.last()
+      h.unsure = .remove(l)
+      h.pop(1)
+    },
+    .Drop => h.pop(1),
+    .I64Const(n) => .Some(h.push(.Number(n))),
+    .I32Const(n) => .Some(h.push(.Number(n))),
+    .I64Add => h.combine(fn(a, b) {
+      cond {
+        b.is_fixed() => a.plus(b),
+        a.is_fixed() => b.plus(a),
+        _ => .Other,
+      }
+    }),
+    .I64Sub => h.combine(fn(a, b) {
+      if b.is_fixed() {
+        a.plus(b)
+      } else {
+        .Other
+      }
+    }),
+    // A range has a step.
+    .I64Mul => h.combine(fn(a, b) {
+      cond {
+        a.is_number(1) => b,
+        b.is_number(1) => a,
+        _ => fixed_if(a.is_fixed() and b.is_fixed()),
+      }
+    }),
+    .I64GeS => h.compare(fn(l) {
+      .Ends(l)
+    }),
+    .I64LtS => h.compare(fn(l) {
+      .GoesOn(l)
+    }),
+    .I32Eqz => {
+      not: Operand = case try h.stack.last() {
+        .GoesOn(l) => .Ends(l),
+        .Ends(l) => .GoesOn(l),
+        _ => .Other,
+      }
+      h = try h.pop(1)
+      .Some(h.push(not))
+    },
+    .If(_, yes, no) => {
+      condition := try h.stack.last()
+      h = try h.pop(1)
+
+      // A test that ends the program is one as well.
+      if ends_program(yes) and no.len() == 0 or ends_program(no) and yes.len() == 0 {
+        .Some(h)
+      } else {
+        around.both_ways(h, condition, yes, no)
+      }
+    },
+    .Call(sym) => h.same(try around.reads_only[sym]),
+    // For a local without a value.
+    .RefI31 => h.same(1),
+    .RefAsNonNull => h.same(1),
+    .I64ExtendI32S => h.same(1),
+    .I64ExtendI32U => h.same(1),
+    .I32WrapI64 => h.same(1),
+    .RefNull(_) => .Some(h.push(.Fixed)),
+    .RefIsNull => h.same(1),
+    .RefCast(_, _) => h.same(1),
+    .RefTest(_, _) => h.same(1),
+    .I32Add => h.same(2),
+    .I32Sub => h.same(2),
+    .I32And => h.same(2),
+    .I32Or => h.same(2),
+    .I32Eq => h.same(2),
+    .I32Ne => h.same(2),
+    .I32LtU => h.same(2),
+    .I32LtS => h.same(2),
+    .I32GeU => h.same(2),
+    .I32GeS => h.same(2),
+    .I32GtU => h.same(2),
+    .I32GtS => h.same(2),
+    .I32LeU => h.same(2),
+    .I32LeS => h.same(2),
+    .I64Eq => h.same(2),
+    .I64Ne => h.same(2),
+    .I64GtS => h.same(2),
+    .I64LeS => h.same(2),
+    .I64LtU => h.same(2),
+    .F64Eq => h.same(2),
+    .F64Ne => h.same(2),
+    .F64Lt => h.same(2),
+    .F64Gt => h.same(2),
+    .F64Le => h.same(2),
+    .F64Ge => h.same(2),
+    // Can be another one in each round, even of the same object.
+    .StructGet(_, _) => h.unknown(1),
+    .StructGetS(_, _) => h.unknown(1),
+    .ArrayLen => h.unknown(1),
+    .ArrayGet(_) => h.unknown(2),
+    .ArrayGetU(_) => h.unknown(2),
+    _ => .None,
+  }
+}
+
+fn ends_program(body: Vector<Instr>) Bool {
+  case body.last() {
+    .Some(.Unreachable) => true,
+    _ => false,
+  }
+}
+
+fn both_ways(around: Around, h: Head, condition: Operand, yes: Vector<Instr>, no: Vector<Instr>) Head? {
+  a := try around.way(h, yes)
+  b := try around.way(a.with_set(h.set), no)
+  if a.stack.len() != b.stack.len() {
+    return .None
+  }
+  stack := h.stack
+  for value, i in a.stack {
+    stack = .append(condition.chooses(value, b.stack[i]))
+  }
+  set := h.set
+  for l in set_locals(no, set_locals(yes, Dict.new())).keys() {
+    set = .remove(l)
+    b.unsure = .remove(l)
+    case (a.set[l], b.set[l]) {
+      (.Some(x), .Some(y)) => set[l] = condition.chooses(x, y),
+      _ => b.unsure[l] = true,
+    }
+  }
+  b.stack = stack
+  .Some(b.with_set(set))
+}
+
+fn with_set(h: Head, set: Dict<Int, Operand>) Head {
+  h.set = set
+  h
+}
+
+fn way(around: Around, h: Head, body: Vector<Instr>) Head? {
+  h.stack = []
+  for instr in body {
+    h = try around.step(h, instr)
+  }
+  .Some(h)
+}
+
+// One of two values. `a and b` is `if a { b } else { false }`, and true only if both are.
+fn chooses(condition: Operand, yes: Operand, no: Operand) Operand {
+  if !no.is_number(0) {
+    return .Other
+  }
+  case condition {
+    .GoesOn(l) => .GoesOn(l),
+    _ => case yes {
+      .GoesOn(l) => .GoesOn(l),
+      _ => .Other,
+    },
+  }
+}
+
+fn push(h: Head, value: Operand) Head {
+  h.stack = .append(value)
+  h
+}
+
+fn pop(h: Head, n: Int) Head? {
+  if h.stack.len() < n {
+    return .None
+  }
+  h.stack = .slice(0, h.stack.len() - n)
+  .Some(h)
+}
+
+fn is_fixed(o: Operand) Bool {
+  case o {
+    .Fixed => true,
+    .Number(_) => true,
+    _ => false,
+  }
+}
+
+fn is_number(o: Operand, n: Int) Bool {
+  case o {
+    .Number(m) => m == n,
+    _ => false,
+  }
+}
+
+// The sum with something that does not change, or the difference.
+fn plus(a: Operand, fixed: Operand) Operand {
+  if fixed.is_number(0) {
+    return a
+  }
+  case a {
+    .Counting(l, _) => .Counting(l, false),
+    _ => fixed_if(a.is_fixed()),
+  }
+}
+
+fn fixed_if(so: Bool) Operand {
+  if so {
+    .Fixed
+  } else {
+    .Other
+  }
+}
+
+// An operation on `n` operands, whose result never changes if they do not.
+fn same(h: Head, n: Int) Head? {
+  if h.stack.len() < n {
+    return .None
+  }
+  start := h.stack.len() - n
+  all := h.stack.slice(start, h.stack.len()).all(is_fixed)
+  h.stack = .slice(0, start)
+  .Some(h.push(fixed_if(all)))
+}
+
+fn unknown(h: Head, n: Int) Head? {
+  h = try h.pop(n)
+  .Some(h.push(.Other))
+}
+
+fn combine(h: Head, f: fn(Operand, Operand) Operand) Head? {
+  n := h.stack.len()
+  if n < 2 {
+    return .None
+  }
+  value := f(h.stack[n - 2], h.stack[n - 1])
+  h.stack = .slice(0, n - 2)
+  .Some(h.push(value))
+}
+
+// The first comparison of what counts with an end that stays is the one that the pieces change.
+fn compare(h: Head, result: fn(Int) Operand) Head? {
+  n := h.stack.len()
+  if n < 2 {
+    return .None
+  }
+  b := h.stack[n - 1]
+  case h.stack[n - 2] {
+    .Counting(l, is_local) => if h.compared.is_none() and b.is_fixed() {
+      h.compared = .Some(h.at)
+      h.is_local = is_local
+      h.end = case b {
+        .Number(k) => .Some(k),
+        _ => .None,
+      }
+      h.stack = .slice(0, n - 2)
+      return .Some(h.push(result(l)))
+    },
+    _ => {},
+  }
+  h.same(2)
+}
+
+// ── Loops that count at the start ──────────────────────────────────────
+
+// How many instructions that takes, if the first ones of a round only add something to a local. All jumps to the next round have
+// to be plain ones, so that the others can take this along.
+fn counts_at_start(body: Vector<Instr>, label: String) Int? {
+  for instr, i in body {
+    case instr {
+      .LocalSet(l) => if adds(body, i, l).is_some() {
+        return if only_plain_jumps(body, label) {
+          .Some(i + 1)
+        } else {
+          .None
+        }
+      } else if i > 4 {
+        return .None
+      },
+      .LocalGet(_) => {},
+      .I64Const(_) => {},
+      .I64Add => {},
+      .SpanMark(_) => {},
+      _ => return .None,
+    }
+  }
+  .None
+}
+
+fn only_plain_jumps(body: Vector<Instr>, label: String) Bool {
+  body.all(fn(instr) {
+    case instr {
+      .BrIf(to) => to != label,
+      .BrTable(labels, default) => default != label and !labels.contains(label),
+      _ => only_plain_jumps(inside(instr), label),
+    }
+  })
+}
+
+fn count_at_end(body: Vector<Instr>, label: String, count: Vector<Instr>) Vector<Instr> {
+  out: Vector<Instr> = []
+  for instr in body {
+    case instr {
+      .Br(to) => {
+        if to == label {
+          out = .concat(count)
+        }
+        out = .append(instr)
+      },
+      .If(ty, yes, no) => out = .append(
+        .If(ty, count_at_end(yes, label, count), count_at_end(no, label, count)),
+      ),
+      .Block(l, ty, inner) => out = .append(.Block(l, ty, count_at_end(inner, label, count))),
+      .Loop(l, ty, inner) => out = .append(.Loop(l, ty, count_at_end(inner, label, count))),
+      _ => out = .append(instr),
+    }
+  }
+  out
+}
+
+// ── In every round ─────────────────────────────────────────────────────
+
+// How often the local was counted up on all ways that lead to a place, 0 or 1. Several ways with different counts are
+// no reason to give up, as long as none of them goes on to the next round.
+type Count = { Never, Times(Int), Differs }
+
+type Ways = .{ here: Count, joins: Dict<String, Count>, wrong: Bool }
+
+type Counting = .{ label: String, local: Int, step: Int }
+
+// The number that each way through `body` that starts the loop `label` again adds to `local` exactly once, if there is one and nothing
+// else changes it. `body` has no loops in it.
+fn step_of(body: Vector<Instr>, label: String, local: Int) Int? {
+  step := try first_step(body, local)
+  if step < 1 or step > 4096 {
+    return .None
+  }
+  w := Counting.{ label, local, step }.ways(
+    body,
+    .{ here: .Times(0), joins: Dict.new(), wrong: false },
+  )
+
+  // The loop would end where its body does.
+  ends_with_jump := case w.here {
+    .Never => true,
+    _ => false,
+  }
+  if ends_with_jump and !w.wrong {
+    .Some(step)
+  } else {
+    .None
+  }
+}
+
+fn first_step(body: Vector<Instr>, local: Int) Int? {
+  for instr, i in body {
+    found := case instr {
+      .LocalSet(l) => if l == local {
+        return adds(body, i, l)
+      } else {
+        .None
+      },
+      _ => first_step(inside(instr), local),
+    }
+    if found.is_some() {
+      return found
+    }
+  }
+  .None
+}
+
+fn ways(c: Counting, body: Vector<Instr>, w: Ways) Ways {
+  for instr, i in body {
+    case instr {
+      .LocalSet(l) => if l == c.local {
+        w = case w.here {
+          .Times(0) => if adds(body, i, l) == .Some(c.step) {
+            w.here = .Times(1)
+            w
+          } else {
+            w.is_wrong()
+          },
+          .Never => w,
+          _ => w.is_wrong(),
+        }
+      },
+      .LocalTee(l) => if l == c.local {
+        w.wrong = true
+      },
+      .If(_, yes, no) => {
+        start := w.here
+        w = c.ways(yes, w)
+        after_yes := w.here
+        w.here = start
+        w = c.ways(no, w)
+        w.here = after_yes.both(w.here)
+      },
+      .Block(label, _, inner) => {
+        w = c.ways(inner, w)
+        w.here = .both(w.joins.get(label).unwrap_or(.Never))
+      },
+      .Loop(_, _, _) => w.wrong = true,
+      .Br(label) => {
+        w = c.jump(label, w)
+        w.here = .Never
+      },
+      .BrIf(label) => w = c.jump(label, w),
+      .BrTable(labels, default) => {
+        for label in labels.append(default) {
+          w = c.jump(label, w)
+        }
+        w.here = .Never
+      },
+      .Return => w.here = .Never,
+      .ReturnCall(_) => w.here = .Never,
+      .ReturnCallRef(_) => w.here = .Never,
+      .Unreachable => w.here = .Never,
+      _ => {},
+    }
+  }
+  w
+}
+
+fn is_wrong(w: Ways) Ways {
+  w.wrong = true
+  w
+}
+
+fn jump(c: Counting, label: String, w: Ways) Ways {
+  if label == c.label {
+    case w.here {
+      .Times(1) => {},
+      .Never => {},
+      _ => w.wrong = true,
+    }
+  } else {
+    w.joins[label] = w.here.both(w.joins.get(label).unwrap_or(.Never))
+  }
+  w
+}
+
+fn both(a: Count, b: Count) Count {
+  case a {
+    .Never => b,
+    .Differs => .Differs,
+    .Times(n) => case b {
+      .Never => a,
+      .Differs => .Differs,
+      .Times(m) => if n == m {
+        a
+      } else {
+        .Differs
+      },
+    },
+  }
+}
+
+// What `body[i]` adds to `local`, if it does that: at once, or through another local that was set just before.
+fn adds(body: Vector<Instr>, i: Int, local: Int) Int? {
+  before := body
+    .slice(0, i)
+    .filter(fn(instr) {
+      case instr {
+        .SpanMark(_) => false,
+        _ => true,
+      }
+    })
+  n := before.len()
+  if n >= 2 {
+    case before[n - 1] {
+      .LocalGet(from) => case before[n - 2] {
+        .LocalSet(to) => if to == from {
+          before = .slice(0, n - 2)
+          n = n - 2
+        },
+        _ => {},
+      },
+      _ => {},
+    }
+  }
+  if n < 3 {
+    return .None
+  }
+  is_local := case before[n - 3] {
+    .LocalGet(l) => l == local,
+    _ => false,
+  }
+  is_sum := case before[n - 1] {
+    .I64Add => true,
+    _ => false,
+  }
+  case before[n - 2] {
+    .I64Const(k) => if is_local and is_sum {
+      .Some(k)
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+}

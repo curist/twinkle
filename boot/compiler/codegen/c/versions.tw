@@ -8,6 +8,7 @@
 use compiler.codegen.linker.{linked_symbol}
 use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.runtime.text as text_search
+use compiler.codegen.wasm_ir.{FuncDef}
 
 /// `helpers` are functions that only the shared versions of the others call. A program in C has
 /// no use for them. A C file includes `header` if it uses one of the functions.
@@ -55,11 +56,41 @@ pub fn versions_in_c() Vector<InC> {
   ]
 }
 
+/// What only C has, for programs with tasks: see `checks`. They are in `twinkle.h`.
+pub check: FuncDef = .{ name: "tw_check", params: [], results: [], locals: [], body: [] }
+
+pub piece: FuncDef = .{
+  name: "tw_piece",
+  params: [.I64, .I64],
+  results: [.I64],
+  locals: [],
+  body: [],
+}
+
+pub counted: FuncDef = .{
+  name: "tw_counted",
+  params: [.I64, .I64],
+  results: [.I64],
+  locals: [],
+  body: [],
+}
+
+pub at_most: FuncDef = .{
+  name: "tw_at_most",
+  params: [.I64, .I64],
+  results: [.I64],
+  locals: [],
+  body: [],
+}
+
 // The headers, by the names that the functions have in a linked module.
 headers := symbols()
 
 fn symbols() Dict<String, String?> {
   found: Dict<String, String?> = Dict.new()
+  for f in [check, piece, counted, at_most] {
+    found[f.name] = .None
+  }
   for v in versions_in_c() {
     for name in v.functions.concat(v.helpers) {
       found[linked_symbol(v.namespace, name)] = v.header

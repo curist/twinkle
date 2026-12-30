@@ -1,6 +1,6 @@
 # Tasks on several cores
 
-**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects) the state at the end of the stack, and [the two forms of a shared value](#changing-the-form-of-a-shared-value) are built, the rest is not. The steps are in [the plan](../plans/parallel-tasks.md). It continues
+**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects), the state at the end of the stack, [the two forms of a shared value](#changing-the-form-of-a-shared-value) and the [checks](#checks) are built, the rest is not. The steps are in [the plan](../plans/parallel-tasks.md). It continues
 "Several threads" in [native-backend.md](native-backend.md#several-threads), where the goal was decided: native programs run tasks truly
 at the same time, as Go does. Wasm keeps one core, and the language promises neither.
 
@@ -253,8 +253,27 @@ has such a stack too, since it makes objects.
 **Tests** can build a program with `-DTW_THREADS=N`. No program that `twk` makes otherwise has this. One thread takes turns in the same order as Wasm, and a turn
 never ends by time then. So tests that compare the order with Wasm stay as they are. All of them also run with all processors, where only what does not depend on the order is compared.
 
-**A seed for tests:** `-DTW_TASK_SEED` lets such a build read `TW_TASK_SEED=N`. It runs one thread, and switches tasks at random checks. It finds code that relies on running undisturbed, and does the same again with the same seed.
-It is useful before there is a second thread.
+### Checks
+
+**Built.** A check looks at one word of the state of the thread, `asked`, and calls `tw_stop_here` if it is not 0. So far only the end of a turn sets it. A stop for the collector will use the same word.
+
+| Where | Check |
+| --- | --- |
+| A loop that only counts up to an end, with a short body | It runs in pieces of 4096 rounds, with the check between two pieces |
+| The same with less than 8192 rounds for sure | None |
+| A loop whose rounds all pass a check of a loop inside | None of its own |
+| Any other loop | In each round |
+| A circle of calls | In at least one of its functions, before the first call that goes on in the circle. With tail calls at the start of the function |
+| The runtime | None. Its loops end after as many rounds as a value is long, and some change what tasks share |
+
+- **A function value** can lead to every function of its type that is used as a value. This is coarse, but needs no analysis of values, and finds every circle.
+- **Which functions of a circle:** those that call themselves, those that a function value leads to, and then the one that most ways go through, until no circle is left.
+- **A loop in pieces** compares with the end of the piece. Clang then makes the same of the inner loop as before, if it is told that the counter stays between where the loop began and its end.
+- **A turn** takes 10 to 20 ms if others wait: a second thread looks every 10 ms whether the same task still has the turn. It runs no code of the program, and sleeps while the program waits for the system.
+- Programs without tasks have none of this, not even in their C.
+
+**A seed for tests:** `-DTW_TASK_SEED` lets such a build read `TW_TASK_SEED=N`. It runs one thread, ends turns after a random number of checks, and gives the next one to any of those that are ready. It finds code that relies on running undisturbed, and does the same again with the same seed.
+Without the variable, such a build takes turns in the order of Wasm, and none ends by time. All tests that compare the order are built that way.
 
 ## Tasks and channels as objects
 
@@ -399,6 +418,17 @@ Checks in the native benchmarks, time against today, best of 5 runs taken in tur
 | `parser`, all steps | 1.0 | 1.0 | 1.0 |
 
 Pieces were written by hand into the C code of those two loops only. The last column has a check in every function, also in those that need none, so it is an upper bound.
+
+**As built**, instructions of the same benchmarks in a program that also starts a task, against the same without checks. Geometric mean 1.049. The largest:
+
+| | Instructions | Why |
+| --- | --- | --- |
+| `float_write_in_order` | 3.70 | Clang no longer does several rounds at once |
+| `same_parameters`, `different_parameters` | 1.56 | Tail calls that do almost nothing. In time 1.00 and 1.04 |
+| `sum_numbers`, `bubble` | 1.40, 1.32 | Short inner loops |
+| `tak`, `fib` | 1.27, 1.21 | Calls that do almost nothing |
+| `function_in_record`, `json`, `append_pieces` | 1.19, 1.16, 1.16 | Many small calls or rounds |
+| The compiler compiles itself | 1.02 | |
 
 **Not measured:** collections with several threads, real programs on several cores, Linux and x86-64.
 

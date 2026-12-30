@@ -1,0 +1,28 @@
+// One task works and never waits. Another one waits for a time, which has to come although always somebody could go on.
+//
+//   outside ROUNDS
+use @std.proc
+use @std.time
+
+fn work(n: Int) Int {
+  i := 0
+  sum := 0
+  for i < n {
+    sum = sum ^ i * i
+    i = i + 1
+  }
+  sum
+}
+
+rounds := Int.from_string(proc.args()[1]).unwrap()
+done := Cell.new(0)
+for _ in 0..2 {
+  _ := Task.spawn(fn() { done.set(done.get() + work(rounds) % 2 + 1) })
+}
+time.sleep(0)
+println(if done.get() == 0 {
+  "in time"
+} else {
+  "too late"
+})
+proc.exit(0)

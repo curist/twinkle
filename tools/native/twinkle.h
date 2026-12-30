@@ -8,6 +8,8 @@
 //   -DTW_ALLOC_MALLOC  each object comes from malloc, and none is ever freed
 //   -DTW_COUNT         prints the number and the size of the allocations at the end
 //   -DTW_DEBUG         each access checks that the object has the type that the code expects
+//   -DTW_TASK_SEED     a turn never ends because of the time, and TW_TASK_SEED in the environment makes the order of
+//                      tasks random, see twinkle_turns.h
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
 
@@ -246,6 +248,10 @@ TW_INLINE tw_ref tw_cast_none(tw_ref r) {
 // There are no variables of a thread (`_Thread_local`): clang may keep the address of one, and a task can go on in another
 // thread. The address of this state never changes for a task.
 struct tw_state {
+#ifdef TW_TASK_SEED
+  // The check at which the turn ends. First, since the code that shows errors is compiled without this and finds all others from the end.
+  _Alignas(16) uint64_t checks_left;
+#endif
   // Random bytes from the system that nobody has got yet.
   char random[256];
   uint32_t random_left;
@@ -255,8 +261,10 @@ struct tw_state {
   char *open_file;
   size_t open_size;
   struct task *task; // that runs here. Null for the loop that gives turns
-  // Everything above belongs to the task. This belongs to the thread, so it goes along at a switch: new
-  // objects lie one after the other from `next` to `limit`. See boot/collector/heap.tw.
+  // Everything above belongs to the task, and the rest to the thread.
+  // Not 0 if the thread shall stop at its next check, see `tw_check`. Others write it.
+  uint32_t asked;
+  // This goes along at a switch: new objects lie one after the other from `next` to `limit`. See boot/collector/heap.tw.
   struct tw_ranges {
     char *next;
     uint64_t medium_next;
@@ -265,6 +273,43 @@ struct tw_state {
   } ranges;
 } __attribute__((aligned(16)));
 #define TW_STATE ((struct tw_state *)tw_end_of_memory() - 1)
+
+// ── Checks ────────────────────────────────────────────────────────────────────────────────
+
+// Code that can run for long passes a check again and again, so that the thread can be asked to stop there: because its
+// turn is over, and later for a collection. The compiler puts them into loops and into functions that lead to themselves
+// (boot/compiler/codegen/c/checks.tw), only in programs with tasks. At a check
+//
+// - every object is complete, and every reference that is needed later is on the stack or in a register, as at an allocation;
+// - other tasks may run, and the task may go on in another thread.
+//
+// All that asks for something sets the same word, so that a check costs one load and one jump. What was asked is
+// found out in `tw_stop_here` (twinkle_turns.c). That one saves the registers that it uses, so the code around a check
+// can keep its values where they are.
+__attribute__((preserve_most, cold, noinline)) void tw_stop_here(void);
+TW_INLINE void tw_check(void) {
+#ifdef TW_TASK_SEED
+  if (TW_UNLIKELY(!--TW_STATE->checks_left)) TW_STATE->asked = 1;
+#endif
+  if (TW_UNLIKELY(__atomic_load_n(&TW_STATE->asked, __ATOMIC_RELAXED))) tw_stop_here();
+}
+
+// A loop that counts from `at` up to `end` runs in pieces with a check in between. This is the end of the next one, where
+// `at` is below `end`.
+#define TW_PIECE 4096
+TW_INLINE int64_t tw_piece(int64_t at, int64_t end) {
+  int64_t next = (uint64_t)end - (uint64_t)at > TW_PIECE ? at + TW_PIECE : end;
+  __builtin_assume(next <= end);
+  return next;
+}
+// These two change nothing. They tell clang what it does not see in the pieces, but does see in the loop as a whole: that
+// `at` stays between where it was `first` and the end. So it leaves out the same tests of an index, and puts the
+// same rounds together. Assumptions alone are not enough for it, at least up to clang 21.
+TW_INLINE int64_t tw_counted(int64_t at, int64_t first) {
+  __builtin_assume(at >= first);
+  return at;
+}
+TW_INLINE int64_t tw_at_most(int64_t at, int64_t end) { return at < end ? at : end; }
 
 // ── Allocation ────────────────────────────────────────────────────────────────────────────
 
@@ -525,6 +570,8 @@ _Noreturn void tw_exit(int code);
 // our own as well.
 _Noreturn void tw_run(void (*prepare)(void), void (*program)(void), tw_ref (*call)(tw_ref));
 void tw_end_tasks(void);
+// Gives the turn to the others, if there are any.
+void tw_let_others_go(void);
 
 // The bytes of each stack that can be used, up to its end and with the state. The rest before it is the guard, which cannot
 // be touched. Only address space, until it is used. Each task can recurse as deep as on V8, which gives it 128 MB, also

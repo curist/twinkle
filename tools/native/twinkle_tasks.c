@@ -17,6 +17,7 @@
 //   TW_TASK_STATS=1      a variable of the environment: prints at the end how many stacks came from the system, and
 //                        what the scheduler still holds
 #define _GNU_SOURCE // for the names of the registers in the context of a signal
+#include "twinkle_turns.h"
 #include "twinkle_wait.h"
 
 #include <signal.h>
@@ -176,7 +177,10 @@ static bool was_deep(const struct tw_state *stack) {
 
 static void give_back_stack(struct tw_state *stack) {
   if (kept_count < KEPT_STACKS && !was_deep(stack)) kept[kept_count++] = stack;
-  else munmap((void *)((uintptr_t)stack & -TW_SPAN), TW_SPAN);
+  else {
+    tw_forget_state();
+    munmap((void *)((uintptr_t)stack & -TW_SPAN), TW_SPAN);
+  }
 }
 
 // ── Turns ─────────────────────────────────────────────────────────────────────────────────
@@ -307,6 +311,7 @@ static void give_turn(struct task *t) {
     t->place = tw_new_place((char *)t->stack, start_task);
   }
   t->state = READY;
+  tw_turn_begins(t->stack);
   // The thread goes on there, with the room that it has for objects.
   t->stack->ranges = TW_STATE->ranges;
 #ifdef TW_ASAN
@@ -316,6 +321,7 @@ static void give_turn(struct task *t) {
 #ifdef TW_ASAN
   __sanitizer_finish_switch_fiber(loop_sanitizer, 0, 0);
 #endif
+  tw_turn_ends();
   TW_STATE->ranges = t->stack->ranges;
   latest = t->state == ENDED ? 0 : t;
   if (t->state == ENDED) finish(t);
@@ -456,12 +462,23 @@ _Noreturn void tw_run_on_new_stack(void (*f)(void)) {
 
 bool tw_outside_first;
 bool (*tw_look_outside)(void);
+bool (*tw_pause)(void);
 struct task *tw_task_that_runs(void) { return current; }
 void tw_park(void) {
   current->state = OUTSIDE;
   end_turn();
 }
 void tw_wake(struct task *t) { wake(t); }
+
+void tw_let_others_go(void) {
+  if (tw_pause && tw_pause()) return;
+  if (ready.first) {
+    wake(current);
+    end_turn();
+  } else {
+    tw_turn_begins(TW_STATE);
+  }
+}
 
 void tw_end_tasks(void) {
   char *on = getenv("TW_TASK_STATS");
@@ -499,11 +516,22 @@ static _Noreturn void end(void) {
   tw_exit(0);
 }
 
+// The one that has been ready for longest, or any of some with a seed. But never the last one of several: that may have ended
+// its turn just now, for the sake of the others.
+static struct task *take_next(void) {
+  struct task *before = 0, *t = ready.first;
+  for (uint32_t i = tw_any_of(8); i && t->next && t->next->next; i--) t = (before = t)->next;
+  if (!before) return take(&ready);
+  before->next = t->next;
+  return t;
+}
+
 static _Noreturn void give_turns(void) {
 #ifdef TW_ASAN
   __sanitizer_finish_switch_fiber(0, 0, 0);
 #endif
   prepare();
+  tw_prepare_turns();
 #ifndef TW_ASAN
   size_t size = (size_t)64 << 10;
   char *stack = tw_reserve(size);
@@ -515,7 +543,7 @@ static _Noreturn void give_turns(void) {
   add(&ready, &top);
   for (;;) {
     if (ready.first && !tw_outside_first) {
-      give_turn(take(&ready));
+      give_turn(take_next());
     } else if (!tw_look_outside || !tw_look_outside()) {
       end();
     }
@@ -545,6 +573,7 @@ _Noreturn void tw_run(void (*first)(void), void (*run_program)(void), tw_ref (*c
 tw_ref tw_task_create(tw_ref function) {
   static uint64_t last;
   tw_need_room();
+  tw_watch_turns();
   struct tw_task *seen_as = NEW(tw_task, TW_TASK);
   struct task *t = resized(0, sizeof *t);
   *t = (struct task){.started = ++last, .seen_as = seen_as, .value = function};

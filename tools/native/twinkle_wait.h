@@ -69,6 +69,10 @@ extern bool tw_outside_first;
 // that a program without anything to wait for does not contain what is for it.
 extern bool (*tw_look_outside)(void);
 
+// For a turn that ends although the task could go on: gives it to whoever waits for the outside. False if nobody does. Null
+// as above.
+extern bool (*tw_pause)(void);
+
 struct task *tw_task_that_runs(void);
 // Ends the turn. Whoever gets the task wakes it.
 void tw_park(void);

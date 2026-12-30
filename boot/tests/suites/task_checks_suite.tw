@@ -1,0 +1,178 @@
+// Where a program with tasks can be stopped. That the others do get a turn then is for `tools/native/turn_check.py`, which
+// runs programs.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.c.checks.{with_checks}
+use compiler.codegen.c.collector.{no_collector}
+use compiler.codegen.c.module.{default_options, emit_c}
+use compiler.codegen.c.values.{types_of}
+use compiler.codegen.c.versions.{check, piece}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.refs.{inside}
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.programs
+
+fn linked(source: String) Result<LinkedModule, String> {
+  .Ok(programs.link(try programs.compile_source(source)))
+}
+
+// How a function of the program looks: what loops and calls are in it, and where the checks are.
+fn shape(source: String, name: String) Result<String, String> {
+  .Ok(shape_of((try function(source, name)).body).join(" "))
+}
+
+fn function(source: String, name: String) Result<FuncDef, String> {
+  program := try linked(source)
+  with_checks(types_of(program.types), program).funcs
+    .find(fn(f) { f.name.ends_with("::${name}")
+      and !f.name.contains("$any$") and !f.name.contains("$typed$") })
+    .ok_or("no function ${name}")
+}
+
+fn shape_of(body: Vector<Instr>) Vector<String> {
+  out: Vector<String> = []
+  for instr in body {
+    case instr {
+      .Call(sym) => cond {
+        sym == check.name => out = .append("check"),
+        sym == piece.name => out = .append("piece"),
+        sym.contains("::") => out = .append(sym.split("::").last().unwrap()),
+        _ => {},
+      },
+      .ReturnCall(sym) => out = .append("last:${sym.split("::").last().unwrap()}"),
+      .CallRef(_) => out = .append("value"),
+      .Loop(_, _, inner) => out = .append("loop(").concat(shape_of(inner)).append(")"),
+      _ => out = .concat(shape_of(inside(instr))),
+    }
+  }
+  out
+}
+
+fn wants(source: String, name: String, want: String) Result<Void, String> {
+  assert.equal(try shape(source, name), want)
+}
+
+fn test_a_counted_loop_runs_in_pieces() Result<Void, String> {
+  source := "fn f(xs: Vector<Int>) Int {\n  sum := 0\n  for x in xs {\n    sum = sum + x\n  }\n  sum\n}\nprintln(f([1, 2]))\n"
+
+  // The second loop is for a vector that is a tree, where each round calls the runtime.
+  try wants(source, "f", "loop( piece loop( ) check ) loop( check )")
+  range := "fn f(n: Int) Int {\n  sum := 0\n  for i in 0..n {\n    sum = sum ^ i\n  }\n  sum\n}\nprintln(f(3))\n"
+  try wants(range, "f", "loop( piece loop( ) check )")
+  counted := "fn f(n: Int) Int {\n  i := 0\n  sum := 0\n  for i < n {\n    sum = sum ^ i\n    i = i + 1\n  }\n  sum\n}\nprintln(f(3))\n"
+  wants(counted, "f", "loop( piece loop( ) check )")
+}
+
+fn test_other_loops_check_in_each_round() Result<Void, String> {
+  halves := "fn f(n: Int) Int {\n  i := n\n  for i > 1 {\n    i = i / 2\n  }\n  i\n}\nprintln(f(3))\n"
+  try wants(halves, "f", "loop( check )")
+
+  // Its end moves, so it may never come.
+  moves := "fn f(n: Int) Int {\n  i := 0\n  for i < n {\n    n = n + 1\n    i = i + 1\n  }\n  i\n}\nprintln(f(0))\n"
+  try wants(moves, "f", "loop( check )")
+
+  // It would go on from the least number if `n` is the largest.
+  up_to := "fn f(n: Int) Int {\n  i := 0\n  sum := 0\n  for i <= n {\n    sum = sum ^ i\n    i = i + 1\n  }\n  sum\n}\nprintln(f(3))\n"
+  try wants(up_to, "f", "loop( check )")
+
+  // It counts only sometimes.
+  stays := "fn f(n: Int) Int {\n  i := 0\n  sum := 0\n  for i < n {\n    sum = sum + 1\n    if sum % 2 == 0 {\n      i = i + 1\n    }\n  }\n  i\n}\nprintln(f(3))\n"
+  try wants(stays, "f", "loop( check )")
+  for_ever := "fn f(n: Int) Int {\n  i := n\n  for true {\n    i = i ^ 1\n  }\n  i\n}\nprintln(f(3))\n"
+  wants(for_ever, "f", "loop( check )")
+}
+
+fn test_a_few_rounds_need_no_check() Result<Void, String> {
+  few := "fn f(n: Int) Int {\n  sum := n\n  for i in 0..50 {\n    sum = sum ^ i * n\n  }\n  sum\n}\nprintln(f(3))\n"
+  try wants(few, "f", "loop( )")
+  many := "fn f(n: Int) Int {\n  sum := n\n  for i in 0..50000 {\n    sum = sum ^ i * n\n  }\n  sum\n}\nprintln(f(3))\n"
+  wants(many, "f", "loop( piece loop( ) check )")
+}
+
+// A round of the outer loop can take as long as it likes, so it is no loop for pieces. But the inner one may have no round
+// at all, so its check is not enough.
+fn test_loops_in_loops() Result<Void, String> {
+  source := "fn f(n: Int) Int {\n  sum := 0\n  for i in 0..n {\n    for j in 0..i {\n      sum = sum ^ i * j\n    }\n  }\n  sum\n}\nprintln(f(3))\n"
+  wants(source, "f", "loop( check loop( piece loop( ) check ) )")
+}
+
+// Many rounds between two checks would take too long.
+fn test_a_loop_that_calls_one_with_a_loop() Result<Void, String> {
+  source := "fn g(n: Int) Int {\n  i := n\n  for i > 1 {\n    i = i / 2 + i % 2\n  }\n  i\n}\nfn f(n: Int) Int {\n  sum := 0\n  for i in 0..n {\n    sum = sum ^ g(i)\n  }\n  sum\n}\nprintln(f(3))\n"
+  wants(source, "f", "loop( check g )")
+}
+
+fn test_circles_of_calls() Result<Void, String> {
+  // Not where it ends.
+  itself := "fn f(n: Int) Int {\n  if n < 2 {\n    n\n  } else {\n    f(n - 1) + f(n - 2)\n  }\n}\nprintln(f(3))\n"
+  try wants(itself, "f", "check f f")
+  body := (try function(itself, "f")).body
+  at_the_start := body.any(fn(instr) {
+    case instr {
+      .Call(sym) => sym == check.name,
+      _ => false,
+    }
+  })
+  try assert.is_false(at_the_start)
+  last := "fn f(n: Int, sum: Int) Int {\n  if n == 0 {\n    return sum\n  }\n  return f(n - 1, sum + n)\n}\nprintln(f(3, 0))\n"
+  shape_of_last := try shape(last, "f")
+  try assert.is_true(shape_of_last.starts_with("check"))
+
+  // One of several is enough.
+  two := "fn a(n: Int) Int {\n  if n < 2 {\n    n\n  } else {\n    b(n - 1) + b(n - 2)\n  }\n}\nfn b(n: Int) Int {\n  if n < 2 {\n    n\n  } else {\n    a(n - 1) + a(n - 2)\n  }\n}\nprintln(a(3))\n"
+  both := [try shape(two, "a"), try shape(two, "b")]
+  try assert.equal(both.filter(fn(s) { s.contains("check") }).len(), 1)
+
+  // Whoever calls into the circle is not a part of it.
+  outside := "${itself}fn g(n: Int) Int {\n  f(n) + f(n + 1)\n}\nprintln(g(2))\n"
+  wants(outside, "g", "f f")
+}
+
+// The functions that a value can be are only known by their type.
+fn test_circles_through_function_values() Result<Void, String> {
+  source := "type Node = .{ go_on: fn(Node, Int) Int }\nfn f(node: Node, n: Int) Int {\n  if n < 2 {\n    n\n  } else {\n    go_on := node.go_on\n    go_on(node, n - 1) + go_on(node, n - 2)\n  }\n}\nprintln(f(.{ go_on: f }, 3))\n"
+  program := try linked(source)
+  checked := with_checks(types_of(program.types), program)
+  with_check := checked.funcs.filter(fn(f) { f.name.ends_with("::f")
+    and shape_of(f.body).contains("check") })
+  assert.is_true(with_check.len() > 0)
+}
+
+fn test_the_runtime_has_no_check() Result<Void, String> {
+  program := try linked("println([1, 2].map(fn(x) { x + 1 }).len())\n")
+  checked := with_checks(types_of(program.types), program)
+  for f in checked.funcs {
+    if !f.name.starts_with("user__") and shape_of(f.body).contains("check") {
+      return .Err("${f.name} has a check")
+    }
+  }
+  .Ok
+}
+
+// Only a program that can start a task pays.
+fn test_a_program_without_tasks_has_no_check() Result<Void, String> {
+  loops := "fn f(n: Int) Int {\n  sum := 0\n  for i in 0..n {\n    sum = sum ^ i\n  }\n  sum\n}\nprintln(f(3))\n"
+  try assert.is_false((try c_of(loops)).contains("tw_check"))
+  assert.is_true((try c_of("${loops}_ := Task.spawn(fn() { f(4) })\n")).contains("tw_check"))
+}
+
+fn c_of(source: String) Result<String, String> {
+  emit_c(try linked(source), no_collector(), default_options())
+    .map(fn(files) { files.map(fn(f) { f.text }).join("") })
+    .map_err(fn(problems) { problems.join("\n") })
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("task_checks")
+    .test("a counted loop runs in pieces", test_a_counted_loop_runs_in_pieces)
+    .test("other loops check in each round", test_other_loops_check_in_each_round)
+    .test("a few rounds need no check", test_a_few_rounds_need_no_check)
+    .test("loops in loops", test_loops_in_loops)
+    .test("a loop that calls one with a loop", test_a_loop_that_calls_one_with_a_loop)
+    .test("circles of calls", test_circles_of_calls)
+    .test("circles through function values", test_circles_through_function_values)
+    .test("the runtime has no check", test_the_runtime_has_no_check)
+    .test("a program without tasks has no check", test_a_program_without_tasks_has_no_check)
+}

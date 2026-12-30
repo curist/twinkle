@@ -1,0 +1,22 @@
+// Prints who has a turn: each task writes its letter again and again, with work in between.
+fn work(n: Int) Int {
+  if n <= 1 {
+    n
+  } else {
+    work(n / 2) + work(n - n / 2 - 1)
+  }
+}
+
+out := Cell.new("")
+tasks := collect name in ["a", "b", "c", "d"] {
+  Task.spawn(fn() {
+    for _ in 0..12 {
+      _ := work(200)
+      out.set("${out.get()}${name}")
+    }
+  })
+}
+for t in tasks {
+  t.await()
+}
+println(out.get())

@@ -22,7 +22,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from check import HERE, ROOT, jobs, often
+from check import HERE, IN_ORDER, ROOT, jobs, often
 
 # The longest first, so that none of them is left alone at the end. The same random programs each time,
 # and limits of processor time, so that the outcome does not depend on luck or on what else is running.
@@ -33,10 +33,11 @@ TOGETHER = {
                  '--jobs', str(jobs(4))], {}),
     'random': ([f'{ROOT}/tools/program_fuzz/run.py', '--compiler', f'{HERE}/twk', '--count', '6',
                 '--seed', '1000000', '--limit', '100', '--jobs', str(jobs(4))],
-               often(7)),
+               {**often(7), 'NATIVE_BUILD': IN_ORDER}),
     'collector': ([f'{HERE}/collector_check.py'], {}),
     'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
     'tasks': ([f'{HERE}/task_check.py'], {}),
+    'turns': ([f'{HERE}/turn_check.py'], {}),
     'forms': ([f'{HERE}/forms_check.py'], {}),
     'connection': ([f'{HERE}/connection_check.py'], {}),
     'allocations': ([f'{HERE}/allocation_check.py'], {}),

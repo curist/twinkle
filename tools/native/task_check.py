@@ -15,7 +15,7 @@ import sys
 import tempfile
 import threading
 
-from check import BUILDS, HERE, ROOT, copy_of_runtime, ended, natively, often, outcome
+from check import BUILDS, HERE, IN_ORDER, ROOT, copy_of_runtime, ended, natively, often, outcome
 
 # So long that only a program that waits for something that never comes reaches it.
 FAR_AWAY = 1200
@@ -41,7 +41,7 @@ MANY = [
 # Large values in those that the program cannot reach any more: they need several times this heap together.
 SMALL_HEAP_MB = 48
 OVERFLOWS = ['plain', 'numbers', 'objects', 'printing', 'files', 'channels', 'turns', 'tasks']
-SMALL_STACKS = ['-DTW_STACK_SIZE=1048576']
+SMALL_STACKS = ['-DTW_STACK_SIZE=1048576', IN_ORDER]
 # A name, the program that shows it, options, the processor that it is for, and the change. connection_check.py has
 # the mistakes that any program with tasks shows.
 MISTAKES = [
@@ -224,7 +224,7 @@ def main():
             if problem:
                 expect(name, problem, 'a change')
                 continue
-            program = build('many_tasks.tw', f'kept_{n}_program', ['-O2'], here)
+            program = build('many_tasks.tw', f'kept_{n}_program', ['-O2', IN_ORDER], here)
             count = next(count for c, count, _ in MANY if c == case)
             _, error, code = outcome(natively([program, case, str(count)]), {'TW_HEAP_MB': str(SMALL_HEAP_MB)})
             expect(f'noticed: {name}', ('out of memory' in str(error), code), (True, 1))
@@ -232,7 +232,7 @@ def main():
         case, steps, want = next(c for c in CONVERSATIONS if c[0] == 'two readers while others work')
         problem = copy_of_runtime(f'{folder}/two_readers', 'twinkle_wait.c', r'side->first && !side->served', 'side->first')
         expect('the text to change is there', problem, None)
-        printed = converse(natively([build('reads.tw', 'two_readers_program', ['-O2', '-DTW_CHECK_WAITS'], f'{folder}/two_readers'), case]), steps, 60)
+        printed = converse(natively([build('reads.tw', 'two_readers_program', ['-O2', IN_ORDER, '-DTW_CHECK_WAITS'], f'{folder}/two_readers'), case]), steps, 60)
         expect('noticed: two readers get the same input', printed not in (want, NO_END) or printed, True)
 
         # The program and the check itself, on the side that everything is compared with.

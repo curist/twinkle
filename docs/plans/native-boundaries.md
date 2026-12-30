@@ -62,7 +62,7 @@ The syntax is in [Calling C](../design/calling-c.md). The calls are in `codegen/
 | Part | Its own files | Shared files it may touch |
 | --- | --- | --- |
 | Traces | `boot/lib/debug`, its own file in `tools/native`, `positions.c` in the C of a program | `twinkle.c`, `c/module.tw` |
-| Checks (step 4) | its own pass in `codegen/c` | `c/body.tw` |
+| Checks (step 4) | `codegen/c/checks.tw`, `counted_loops.tw` and `call_graph.tw`, `twinkle_turns.c` | `c/module.tw`, `c/versions.tw`, `twinkle.h` for the check itself, `twinkle_tasks.c` where turns begin and end |
 | Cells and shared things (step 5) | `boot/commands/lsp.tw`, `codegen/c/shared_fields.tw`, the parts of the runtime for cells and buffers | `c/instructions.tw` |
 | Collector (step 6) | `boot/collector`, `twinkle_heap.c` | `twinkle.h` |
 | Scheduler (step 7) | `twinkle_tasks.c`, and `twinkle_wait.c` where tasks wait for the system | `twinkle.h` |

@@ -20,7 +20,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, WITH_FOLDER, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
+from check import BUILDS, HERE, IN_ORDER, ROOT, WITH_FOLDER, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
 
 SUITE = f'{HERE}/system/net.tw'
 CASES = f'{HERE}/system/net_cases.tw'
@@ -34,7 +34,7 @@ def with_checks():
     down about those that wait is wrong. build.sh does not look into the first file, so its hash says when it is another one."""
     path = f'{HERE}/system/net_checks.h'
     with open(path, 'rb') as f:
-        return [f'-include{path}', f'-DTW_CHECKS_HASH=0x{hashlib.sha256(f.read()).hexdigest()[:8]}', '-DTW_CHECK_WAITS']
+        return [f'-include{path}', f'-DTW_CHECKS_HASH=0x{hashlib.sha256(f.read()).hexdigest()[:8]}', '-DTW_CHECK_WAITS', IN_ORDER]
 
 
 CHECKS = with_checks()
