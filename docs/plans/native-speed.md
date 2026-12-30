@@ -15,6 +15,38 @@ How to work on one:
 
 "Both" means that the Wasm backend could gain too. Sizes are relative to each other.
 
+## What immutable values still allow
+
+[What immutable values give us](../design/native-backend.md#what-immutable-values-give-us) is used for single values, but hardly for whole functions. The order in which to try
+what is left, by what is known about the gain and by what the later rows need:
+
+| | Idea | Why here | Size | Both |
+| --- | --- | --- | --- | --- |
+| [ ] | 1. Sticky marks, see [Collector](#collector) | The cost is known: 0.8 of 3.5 s of a self-build. Old objects hardly ever refer to newer ones, so few writes need a barrier | M | |
+| [ ] | 2. **Find out which functions are pure**. Count first, see below | Rows 3, 4 and 6 need it | M | Yes |
+| [ ] | 3. Leave out pure calls whose result is not used, and make the same call only once | The smallest use of row 2, and a test of it | S | Yes |
+| [ ] | 4. Calculate pure calls with constant arguments at compile time, and store the result as [static data](#checks-constants-and-bytes) | Tables are ready when the program starts. Needs a limit on steps and size | M | Partly |
+| [ ] | 5. Records side by side in vectors, see [Fewer objects](#fewer-objects) | Perhaps the largest gain, for `nbody` and `bounce`, and the most work. Does not depend on the others | XL | |
+| [ ] | 6. A large `collect` on several cores, without a change to the program. `map` and `filter` are written with it, so they gain too | Needs row 2, the scheduler for several threads, and a way to tell when the work is large enough | L | |
+
+**Pure functions.** Today the optimizer keeps every call whose result is not used (`is_pure` in `opt/use_count.tw`). Effects can only come from `Cell`, `Buffer`,
+tasks and channels, and calls to the host or to C. A function has an effect if it may reach one of these. What needs care:
+
+- An error is visible, and so is a function that never ends. Such a call may be made once instead of twice, but not left out, moved before another effect, or made when the program would not have made it.
+- For a call through a value, the function is often not known. A function like `map` is as pure as the one it gets, so the answer depends on the call.
+- Two results of the same call are one object afterwards. `==` can tell that where a value is not equal to itself, such as a record with a NaN.
+- A function that takes long must not run at compile time without a limit.
+
+**`collect` on several cores.** Each core takes a range of the input and makes a piece of the result, and the pieces are joined in order. The rounds must not depend on each other:
+
+- The body is pure, and does not assign to a variable from outside, as a running sum does.
+- `continue` is fine: a piece only gets shorter. `break`, `return` and `try` end the loop early, so they stay on one core at first.
+- If several rounds fail, the error of the first one in order is the one to show, as on one core.
+- Joining must not cost what the cores gain. Without `continue` the length is known before, and each core can write to its own part.
+
+Count first, in the compiler, `lint`, `fmt` and the benchmarks: how many functions are pure, how many of them can neither fail nor run forever, and how many calls, weighted by how often they run,
+rows 3 and 4 would change. Removing repeated reads sounded as good, and brought nothing.
+
 ## Slower than it should be
 
 Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30.
@@ -55,7 +87,6 @@ Collecting more often is not the way, since that costs time everywhere.
 | --- | --- | --- | --- | --- |
 | [ ] | Second versions that take fields, for functions that do not call themselves, as in `dot(sub(a, b), c)` | Most of what `rays_and_spheres` and `record_through_recursion` still make. A few percent of the objects of a self-build. Only an upper bound | M | Yes |
 | [ ] | Records side by side in vectors | Very large for `nbody` and `bounce` | XL | |
-| [ ] | `map` and `filter` in a row without the vector in between | Not counted | M | Yes |
 | [ ] | Recursion whose result goes straight into a new object, such as `.Cons(x, f(rest))`, as a loop. OCaml does it where asked (`lambda/tmc.mli`), Koka by itself | No deep stack for functions that build a list or tree. Needs objects that are filled in later | M | Yes |
 | [ ] | Closures with typed captures | Medium for closures over numbers | M | Yes |
 | [ ] | Small objects on the stack | Not known. Needs to know what called functions keep | L | |
@@ -132,6 +163,8 @@ faster format did not help. So copying between heaps is not enough for the compi
 
 ## Compile time
 
-- [ ] Reuse results for modules that did not change. Only about a third of a build is reading and checking the source, so this is the large step
-  towards builds as fast as OCaml's
-- [ ] C output in parts, so that clang only compiles what changed
+- [ ] Reuse results for each function: steps 3 and later of the [per-module plan](per-module-compilation.md). A typical commit changes about 1% of the functions, but a quarter of
+  the code when counted by module. After steps 1 and 2 (names that stay the same, C files that stay the same), a native build of the compiler after a typical commit takes 7.6 s, and
+  4.7 s of that are `twk` itself, which does everything again. Estimated for a build to Wasm: 1.5 s instead of 3.9 s. Only programs as large as the compiler gain. The danger is a missing
+  dependency: an old result is used and nothing looks wrong. So a check that compares with a full build comes first
+- [x] C output in files that stay the same, so that clang only compiles what changed: 2.9 s instead of 18 s after a typical commit
