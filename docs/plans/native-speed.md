@@ -15,6 +15,32 @@ How to work on one:
 
 "Both" means that the Wasm backend could gain too. Sizes are relative to each other.
 
+## What immutable values still allow
+
+[What immutable values give us](../design/native-backend.md#what-immutable-values-give-us) is used for single values, but hardly for whole functions. The order in which to try
+what is left, by what is known about the gain and by what the later rows need:
+
+| | Idea | Why here | Size | Both |
+| --- | --- | --- | --- | --- |
+| [ ] | 1. Sticky marks, see [Collector](#collector) | The cost is known: 0.8 of 3.5 s of a self-build. Old objects hardly ever refer to newer ones, so few writes need a barrier | M | |
+| [ ] | 2. **Find out which functions are pure**. Count first, see below | Rows 3 to 5 and 7 need it | M | Yes |
+| [ ] | 3. Leave out pure calls whose result is not used, and make the same call only once | The smallest use of row 2, and a test of it | S | Yes |
+| [ ] | 4. Calculate pure calls with constant arguments at compile time, and store the result as [static data](#checks-constants-and-bytes) | Tables are ready when the program starts. Needs a limit on steps and size | M | Partly |
+| [ ] | 5. `map` and `filter` in a row without the vector in between, see [Fewer objects](#fewer-objects) | Changes the order of calls, so the functions must be pure | M | Yes |
+| [ ] | 6. Records side by side in vectors, see [Fewer objects](#fewer-objects) | Perhaps the largest gain, for `nbody` and `bounce`, and the most work. Does not depend on the others | XL | |
+| [ ] | 7. A large `map` over a pure function on several cores, without a change to the program | Needs the scheduler for several threads, and a way to tell when the work is large enough | L | |
+
+**Pure functions.** Today the optimizer keeps every call whose result is not used (`is_pure` in `opt/use_count.tw`). Effects can only come from `Cell`, `Buffer`,
+tasks and channels, and calls to the host or to C. A function has an effect if it may reach one of these. What needs care:
+
+- An error is visible, and so is a function that never ends. Such a call may be made once instead of twice, but not left out, moved before another effect, or made when the program would not have made it.
+- For a call through a value, the function is often not known. A function like `map` is as pure as the one it gets, so the answer depends on the call.
+- Two results of the same call are one object afterwards. `==` can tell that where a value is not equal to itself, such as a record with a NaN.
+- A function that takes long must not run at compile time without a limit.
+
+Count first, in the compiler, `lint`, `fmt` and the benchmarks: how many functions are pure, how many of them can neither fail nor run forever, and how many calls, weighted by how often they run,
+rows 3, 4 and 5 would change. Removing repeated reads sounded as good, and brought nothing.
+
 ## Slower than it should be
 
 Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30.
