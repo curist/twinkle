@@ -102,7 +102,7 @@ use .suites.iterator_loops_suite
 use .suites.known_prelude_suite
 use .suites.last_hover_suite
 use .suites.lib_export_suite
-use .suites.lib_json_suite
+use .suites.stdlib_json_suite
 use .suites.line_index_suite
 use .suites.lines_and_statements_suite
 use .suites.linker_suite
@@ -418,7 +418,7 @@ suites := [
   known_prelude_suite.suite(),
   last_hover_suite.suite(),
   lib_export_suite.suite(),
-  lib_json_suite.suite(),
+  stdlib_json_suite.suite(),
   utf16_suite.suite(),
   line_index_suite.suite(),
   lines_and_statements_suite.suite(),

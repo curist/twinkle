@@ -1,93 +1,85 @@
+use @std.json
+use @std.json.{Json}
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use lib.json
-
 pub fn suite() runner.Suite {
   runner
-    .suite("lib json")
+    .suite("@std.json")
     .test(
-      "to_string equals stringify",
+      "to_string of null",
       fn() {
-        j: json.Json = .Array([.Int(1), .Str("x"), .Null])
-        try assert.equal(j.to_string(), j.stringify())
+        try assert.equal(json.to_string(.Null), "null")
         .Ok
       },
     )
     .test(
-      "stringify null",
+      "to_string of bool true",
       fn() {
-        try assert.equal(json.stringify(.Null), "null")
+        try assert.equal(json.to_string(.Bool(true)), "true")
         .Ok
       },
     )
     .test(
-      "stringify bool true",
+      "to_string of bool false",
       fn() {
-        try assert.equal(json.stringify(.Bool(true)), "true")
+        try assert.equal(json.to_string(.Bool(false)), "false")
         .Ok
       },
     )
     .test(
-      "stringify bool false",
+      "to_string of int",
       fn() {
-        try assert.equal(json.stringify(.Bool(false)), "false")
+        try assert.equal(json.to_string(.Int(42)), "42")
+        try assert.equal(json.to_string(.Int(0)), "0")
+        try assert.equal(json.to_string(.Int(-1)), "-1")
         .Ok
       },
     )
     .test(
-      "stringify int",
+      "to_string of float",
       fn() {
-        try assert.equal(json.stringify(.Int(42)), "42")
-        try assert.equal(json.stringify(.Int(0)), "0")
-        try assert.equal(json.stringify(.Int(-1)), "-1")
+        try assert.equal(json.to_string(.Float(3.14)), "3.14")
         .Ok
       },
     )
     .test(
-      "stringify float",
+      "to_string of plain string",
       fn() {
-        try assert.equal(json.stringify(.Float(3.14)), "3.14")
+        try assert.equal(json.to_string(.Str("hello")), "\"hello\"")
         .Ok
       },
     )
     .test(
-      "stringify plain string",
+      "to_string of string with double quote escape",
       fn() {
-        try assert.equal(json.stringify(.Str("hello")), "\"hello\"")
+        try assert.equal(json.to_string(.Str("a\"b")), "\"a\\\"b\"")
         .Ok
       },
     )
     .test(
-      "stringify string with double quote escape",
+      "to_string of string with backslash escape",
       fn() {
-        try assert.equal(json.stringify(.Str("a\"b")), "\"a\\\"b\"")
+        try assert.equal(json.to_string(.Str("a\\b")), "\"a\\\\b\"")
         .Ok
       },
     )
     .test(
-      "stringify string with backslash escape",
+      "to_string of string with newline escape",
       fn() {
-        try assert.equal(json.stringify(.Str("a\\b")), "\"a\\\\b\"")
+        try assert.equal(json.to_string(.Str("a\nb")), "\"a\\nb\"")
         .Ok
       },
     )
     .test(
-      "stringify string with newline escape",
+      "to_string of string with tab escape",
       fn() {
-        try assert.equal(json.stringify(.Str("a\nb")), "\"a\\nb\"")
+        try assert.equal(json.to_string(.Str("a\tb")), "\"a\\tb\"")
         .Ok
       },
     )
     .test(
-      "stringify string with tab escape",
-      fn() {
-        try assert.equal(json.stringify(.Str("a\tb")), "\"a\\tb\"")
-        .Ok
-      },
-    )
-    .test(
-      "stringify string with json control escapes",
+      "to_string of string with json control escapes",
       fn() {
         bs := case String.from_code_point(8) {
           .Some(s) => s,
@@ -101,51 +93,51 @@ pub fn suite() runner.Suite {
           .Some(s) => s,
           .None => "",
         }
-        try assert.equal(json.stringify(.Str("a${bs}b")), "\"a\\bb\"")
-        try assert.equal(json.stringify(.Str("a${ff}b")), "\"a\\fb\"")
-        try assert.equal(json.stringify(.Str("a${ctrl}b")), "\"a\\u0001b\"")
+        try assert.equal(json.to_string(.Str("a${bs}b")), "\"a\\bb\"")
+        try assert.equal(json.to_string(.Str("a${ff}b")), "\"a\\fb\"")
+        try assert.equal(json.to_string(.Str("a${ctrl}b")), "\"a\\u0001b\"")
         .Ok
       },
     )
     .test(
-      "stringify empty array",
+      "to_string of empty array",
       fn() {
         arr: Vector<json.Json> = []
-        try assert.equal(json.stringify(.Array(arr)), "[]")
+        try assert.equal(json.to_string(.Array(arr)), "[]")
         .Ok
       },
     )
     .test(
-      "stringify array with elements",
+      "to_string of array with elements",
       fn() {
         arr: Vector<json.Json> = [.Int(1), .Int(2), .Int(3)]
-        try assert.equal(json.stringify(.Array(arr)), "[1,2,3]")
+        try assert.equal(json.to_string(.Array(arr)), "[1,2,3]")
         .Ok
       },
     )
     .test(
-      "stringify nested array",
+      "to_string of nested array",
       fn() {
         inner: Vector<json.Json> = [.Bool(true), .Null]
         outer: Vector<json.Json> = [.Array(inner), .Str("x")]
-        try assert.equal(json.stringify(.Array(outer)), "[[true,null],\"x\"]")
+        try assert.equal(json.to_string(.Array(outer)), "[[true,null],\"x\"]")
         .Ok
       },
     )
     .test(
-      "stringify empty object",
+      "to_string of empty object",
       fn() {
         d: Dict<String, json.Json> = Dict.new()
-        try assert.equal(json.stringify(.Object(d)), "{}")
+        try assert.equal(json.to_string(.Object(d)), "{}")
         .Ok
       },
     )
     .test(
-      "stringify object with one field",
+      "to_string of object with one field",
       fn() {
         d: Dict<String, json.Json> = Dict.new()
         d["x"] = .Int(1)
-        try assert.equal(json.stringify(.Object(d)), "{\"x\":1}")
+        try assert.equal(json.to_string(.Object(d)), "{\"x\":1}")
         .Ok
       },
     )
@@ -409,7 +401,7 @@ pub fn suite() runner.Suite {
     .test(
       "map transforms decoded value",
       fn() {
-        d := json.map(fn(n: Int) { n * 2 }, json.int())
+        d := json.int().map(fn(n) { n * 2 })
         r := json.decode(.Int(5), d)
         try assert.is_ok(r)
         n := case r {
@@ -423,7 +415,7 @@ pub fn suite() runner.Suite {
     .test(
       "map propagates error",
       fn() {
-        d := json.map(fn(n: Int) { n * 2 }, json.int())
+        d := json.int().map(fn(n) { n * 2 })
         try assert.is_err(json.decode(.Str("x"), d))
         .Ok
       },
@@ -431,7 +423,7 @@ pub fn suite() runner.Suite {
     .test(
       "map2 combines two decoders on same value",
       fn() {
-        d := json.map2(fn(a: Int, b: Int) { a + b }, json.int(), json.int())
+        d := json.map2(json.int(), json.int(), fn(a, b) { a + b })
         r := json.decode(.Int(3), d)
         try assert.is_ok(r)
         n := case r {
@@ -445,16 +437,15 @@ pub fn suite() runner.Suite {
     .test(
       "and_then chains decoders on success",
       fn() {
-        d := json.and_then(
-          fn(n: Int) {
+        d := json
+          .int()
+          .and_then(fn(n) {
             if n > 0 {
               json.succeed(n)
             } else {
               json.fail("must be positive")
             }
-          },
-          json.int(),
-        )
+          })
         r := json.decode(.Int(5), d)
         try assert.is_ok(r)
         n := case r {
@@ -468,16 +459,15 @@ pub fn suite() runner.Suite {
     .test(
       "and_then fails when inner fails",
       fn() {
-        d := json.and_then(
-          fn(n: Int) {
+        d := json
+          .int()
+          .and_then(fn(n) {
             if n > 0 {
               json.succeed(n)
             } else {
               json.fail("must be positive")
             }
-          },
-          json.int(),
-        )
+          })
         try assert.is_err(json.decode(.Int(-1), d))
         .Ok
       },
@@ -722,10 +712,7 @@ pub fn suite() runner.Suite {
     .test(
       "one_of picks first matching decoder",
       fn() {
-        d: Vector<json.Decoder<String>> = [
-          json.map(fn(n: Int) { n.to_string() }, json.int()),
-          json.string(),
-        ]
+        d: Vector<json.Decoder<String>> = [json.int().map(fn(n) { n.to_string() }), json.string()]
         r1 := json.decode(.Int(5), json.one_of(d))
         try assert.is_ok(r1)
         s1 := case r1 {
@@ -751,4 +738,79 @@ pub fn suite() runner.Suite {
         .Ok
       },
     )
+    .test(
+      "a number that does not fit in Int is a Float",
+      fn() {
+        try assert.equal(json.parse("9223372036854775807"), .Ok(.Int(9223372036854775807)))
+        try assert.equal(json.parse("9223372036854775808"), .Ok(.Float(9223372036854775808.0)))
+        try assert.equal(json.parse("-9223372036854775808"), .Ok(.Int(-9223372036854775807 - 1)))
+        try assert.equal(json.parse("-9223372036854775809"), .Ok(.Float(-9223372036854775808.0)))
+        .Ok
+      },
+    )
+    .test(
+      "numbers that JSON does not have are written as null",
+      fn() {
+        inf := Float.from_string("Infinity").unwrap()
+        values: Json = .Array([.Float(inf), .Float(-inf), .Float(inf - inf), .Float(1.5)])
+        try assert.equal(values.to_string(), "[null,null,null,1.5]")
+        .Ok
+      },
+    )
+    .test(
+      "text that is nested too deeply is an error",
+      fn() {
+        try assert.is_ok(json.parse(nested("[", "]", 512)))
+        try assert.err_eq(
+          json.parse(nested("[", "]", 513)),
+          "nested more than 512 levels deep at 512",
+        )
+        try assert.err_contains(json.parse(nested("{\"a\":", "}", 513)), "nested more than")
+        try assert.err_contains(json.parse("[".repeat(2000000)), "nested more than")
+        siblings := "[".concat("[],".repeat(2000)).concat("[]]")
+        try assert.is_ok(json.parse(siblings))
+        .Ok
+      },
+    )
+    .test(
+      "map3 combines three decoders",
+      fn() {
+        d := json.map3(
+          json.field("a", json.int()),
+          json.field("b", json.string()),
+          json.field("c", json.bool()),
+          fn(a, b, c) {
+            "${a} ${b} ${c}"
+          },
+        )
+        try assert.equal(json.parse_decode("{\"a\":1,\"b\":\"x\",\"c\":true}", d), .Ok("1 x true"))
+        try assert.err_eq(
+          json.parse_decode("{\"a\":1,\"b\":2,\"c\":true}", d),
+          "field 'b': expected string",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "of two equal keys the last one counts",
+      fn() {
+        value := try json.parse("{\"a\":1,\"b\":2,\"a\":3}")
+        try assert.equal(value.to_string(), "{\"a\":3,\"b\":2}")
+        .Ok
+      },
+    )
+    .test(
+      "values are equal by what is in them",
+      fn() {
+        a := try json.parse("{\"a\":[1,null,\"x\"]}")
+        b := try json.parse(" { \"a\" : [ 1 , null , \"\\u0078\" ] } ")
+        try assert.is_true(a == b)
+        try assert.is_false(a == try json.parse("{\"a\":[1,null,\"y\"]}"))
+        .Ok
+      },
+    )
+}
+
+fn nested(open: String, close: String, depth: Int) String {
+  open.repeat(depth - 1).concat("[]").concat(close.repeat(depth - 1))
 }
