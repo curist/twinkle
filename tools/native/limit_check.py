@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Programs that get little memory. One that holds too much has to end with a message, and one that
 does not has to go on, wherever its objects lie. Also the limits of the tests themselves: a program that never ends is stopped
-after the same amount of work however busy the machine is, and TW_GC_WORK_MB bounds collections.
+after the same amount of work however busy the machine is, and a program collects as often as TW_GC_EVERY says.
 
     tools/native/limit_check.py [--builds O0,O2]
 """
@@ -95,14 +95,14 @@ def main():
                 check(name, exe, *case)
             memory = largest_memory(exe)
             expect(f'{name} the limit holds for the memory and not only for the count: {memory:.0f} MB', 24 < memory < MOST_MB)
-            counts = []
-            for work in ({}, {'TW_GC_WORK_MB': '1'}, {'TW_GC_WORK_MB': '1'}):
-                got = subprocess.run(natively([exe, 'garbage']), capture_output=True, text=True,
-                                     env={**os.environ, 'TW_GC_EVERY': '1009', 'TW_GC_STATS': '1', **work})
-                counts.append((got.stdout, int(re.search(r'collections: (\d+)', got.stderr)[1])))
-            (all_of_them, bounded, again) = counts
-            expect(f'{name} bounded collections: {bounded[1]} of {all_of_them[1]}, the same number each time',
-                   all_of_them[0] == bounded[0] and 0 < 4 * bounded[1] < all_of_them[1] and bounded == again)
+            # A test that asks for collections has to get all of them.
+            got = subprocess.run(natively([exe, 'garbage']), capture_output=True, text=True,
+                                 env={**os.environ, 'TW_GC_EVERY': '1009', 'TW_GC_STATS': '1'})
+            twice = subprocess.run(natively([exe, 'garbage']), capture_output=True, text=True,
+                                   env={**os.environ, 'TW_GC_EVERY': '2018', 'TW_GC_STATS': '1'})
+            many, half = (int(re.search(r'collections: (\d+)', p.stderr)[1]) for p in (got, twice))
+            expect(f'{name} no collection is left out: {many} and {half} at half as many allocations',
+                   half > 100 and abs(many - 2 * half) <= 2 and got.stdout == twice.stdout)
         exe = build('never', ['-DTW_NEVER_FREE'])
         check('never freed', exe, 'garbage', '64', None, NEVER_FREED)
         check('never freed', exe, 'garbage', '1000', '4079800', None)

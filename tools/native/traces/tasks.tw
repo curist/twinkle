@@ -16,13 +16,13 @@ fn outer(n: Int) Int {
   t.await() + 1
 }
 
-// More than enough for a collection between the error and its trace.
+// Enough for a collection between the error and its trace, in few objects.
 fn use_memory() Int {
-  kept := 0
-  for i in 0..2000 {
-    kept = kept + "${i}".repeat(100).len()
+  text := "text"
+  for _ in 0..23 {
+    text = "${text}${text}"
   }
-  kept
+  text.len()
 }
 
 fn down(n: Int) Int {

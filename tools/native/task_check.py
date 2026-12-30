@@ -149,7 +149,7 @@ def main():
                 overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS], here)
             want = ''.join(f'{name}: stack overflow\n' for name in OVERFLOWS * 3)
             want += 'together: stack overflow\n' * len(OVERFLOWS) + ','.join(f'held {i}' for i in range(10)) + '\nend\n'
-            for mode, environment in {'': {}, ' with collections': {**often(1009), 'TW_GC_WORK_MB': '100'}}.items():
+            for mode, environment in {'': {}, ' with collections': often(1009)}.items():
                 printed, error, code = outcome(natively([overflows]), environment)
                 printed, dots = re.subn(rb'^\.\n', b'', printed, flags=re.M)
                 expect(f'{which} overflows of small stacks{mode}', (printed.decode(), error, code), (want, 'stack overflow', 1))

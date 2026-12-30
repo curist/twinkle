@@ -98,7 +98,7 @@ def write_c(folder, texts):
 
 def often(every):
     """The environment for a program that has to find mistakes with the collector."""
-    return {'TW_GC_EVERY': str(every), 'TW_GC_FILL': '1', 'TW_GC_CHECK': '1', 'TW_GC_WORK_MB': '500'}
+    return {'TW_GC_EVERY': str(every), 'TW_GC_FILL': '1', 'TW_GC_CHECK': '1'}
 
 
 def limited(command, seconds):

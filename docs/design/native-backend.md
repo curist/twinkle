@@ -1163,7 +1163,7 @@ Two backends for the same module are the best test we can have: **every program 
    targets, because speed must not depend on style. This is a measurement and not a test that can fail by chance.
 
 **The outcome must not depend on luck or on what else the machine is doing.** Limits count processor time, `make native-test` runs the same random
-programs each time, and forced collections get a bounded amount of work (`TW_GC_WORK_MB`), so that a program with a large heap does not take minutes. New random
+programs each time, and forced collections come exactly as often as a test says. A program for which every allocation is too often names its interval in its first lines. New random
 programs are for `make fuzz` and the nightly tests, which print the seed of a failure.
 
 **On Linux** the same tests run. In CI (`.github/workflows/native.yml`) they do so on machines with each of the two processors. From another system, `tools/native/linux_check.sh` compiles there and
