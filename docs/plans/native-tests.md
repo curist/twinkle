@@ -23,8 +23,8 @@ have to pass, all mistakes have to be noticed, and none by a limit.
 | | Finding | From | What to do | State |
 | --- | --- | --- | --- | --- |
 | T1 | The collector is compiled without optimization in programs that are, and then checks the whole heap at every allocation | S | Always compile `collector.c` with `-O2`, with all other options of the program. `twinkle_heap.c` keeps the options of the program, since it looks at stacks and registers | Done |
-| T2 | After T1, the collector's own tests at `-O0` test something that is no longer built | S, C | **Decided by the author, both reviewers agree:** drop these runs. `-O2` and the sanitizers stay, and so do all whole programs at `-O0`. The deliberate mistakes stay at `-O0`, because clang takes less time | Open |
-| T3 | The controls without a mistake are not built like the mistakes (`TW_TASK_SEED` is missing there) | C | Run each of the three programs without a mistake, with the same options and arguments | Open |
+| T2 | After T1, the collector's own tests at `-O0` test something that is no longer built | S, C | **Decided by the author, both reviewers agree:** drop these runs. `-O2` and the sanitizers stay, and so do all whole programs at `-O0`. The deliberate mistakes stay at `-O0`, because clang takes less time | Done |
+| T3 | The controls without a mistake are not built like the mistakes (`TW_TASK_SEED` is missing there) | C | Run each of the three programs without a mistake, with the same options and arguments | Done |
 | T4 | A deep recursion had its whole stack searched again after every few objects | S, C | Stacks count when deciding how soon to collect again. That was a fault of the collector, not of the test, so the test keeps its real stack | Done |
 | T5 | The tests of the compiler with every collection checked are one long process | S, C | The checks look at many words at once: done. One process for each suite (S) would be quicker still, but only hides that one program uses one core. With tasks on several cores the suites run side by side in one process | Part done, rest with the scheduler |
 | T6 | Nobody knows which tests of the compiler are the expensive ones | C | Let the test runner say how much each test did, then look at the most expensive | Open |
@@ -43,9 +43,9 @@ have to pass, all mistakes have to be noticed, and none by a limit.
 
 | | Finding | From | What to do | State |
 | --- | --- | --- | --- | --- |
-| M1 | `connection` leaves out a run that reached the limit if another one noticed the mistake | S, C | The first run that notices ends the others. Reaching a limit fails | Open |
-| M2 | Filling and checking are two switches, and a run with filling only depends on luck | S | One switch for both, everywhere. The check comes first | Open |
-| M3 | `fill_dead` goes on forever at an object of size 0 | S | It stops with a reason if a size is not sound | Open |
+| M1 | `connection` leaves out a run that reached the limit if another one noticed the mistake | S, C | The first run that notices ends the others. Reaching a limit fails | Done |
+| M2 | Filling and checking are two switches, and a run with filling only depends on luck | S | One switch for both, everywhere. The check comes first | Done |
+| M3 | `fill_dead` goes on forever at an object of size 0 | S | It stops with a reason if a size is not sound | Done |
 | M4 | A new array that was not cleared is found after many collections | C | Look at the array directly: start with dirty memory, call the real macro, look at every slot | Open |
 | M5 | A root that is left out is found by its damage, and the check uses the same list of roots as the collector | C | Compare the roots that are visited with a list that was made in another way | Open |
 | M6 | Mistakes in the order of tasks need many whole programs | C | Look at the queue right after waking, awaiting and sending. Also when the queue grows and goes around its end | Open |
@@ -56,6 +56,7 @@ have to pass, all mistakes have to be noticed, and none by a limit.
 | M11 | Searches in the collector's tests could go on forever: `lines.tw` without its end, `make_room` with nothing left to forget, `room.tw` | C | Each has an end that follows from the size of the heap, and an error behind it | Open |
 | M12 | The check of the lists of tasks that wait goes through them without an end of its own | C | Count, and stop with an error | Open |
 | M13 | Switches between stacks, and errors while an error is shown, could go around forever | C | Count switches in `switching.c`, and look that a broken renderer is tried once | Open |
+| M14 | Found with T3: a correct collector failed with the few random programs that the mistakes with several threads use, because these say nothing about how often memory is used again. Two of the mistakes were only noticed by that | T3 | The model looks at what the threads took itself: it never gets less before a collection, and is 0 after one. The comparison needs enough programs | Done |
 
 ## Tests that say nothing when something is missing
 
@@ -113,8 +114,9 @@ the runtime asks for before it answers, and a question that the list does not ex
 
 ## Order
 
-1. T1 to T3, M1 to M3 and M9: the extreme runs, and limits that hide something.
-2. In parallel, since they change different files: the driver and the waits (W), the checks right where a mistake happens (M4 to M7,
+1. T1 to T3, M1 to M3 and M9: the extreme runs, and limits that hide something. At the same time the driver with a clock and answers of
+   `poll`, because most of the waits (W) need it.
+2. In parallel, since they change different files: the waits (W), the checks right where a mistake happens (M4 to M7,
    M10 to M13, H), and the large single parts (T7 to T16).
 3. T5 and W21 with the scheduler.
 

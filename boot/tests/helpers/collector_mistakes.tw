@@ -418,12 +418,7 @@ pub wrong_results: Vector<Mistake> = [
     "object.room(types, header) > limit - at",
     "false",
   ),
-  in_shapes(
-    "write over what is alive",
-    "check.tw",
-    "at = next + object.room(heap.types(h), raw.load64(next))",
-    "at = next + 8",
-  ),
+  in_shapes("write over what is alive", "check.tw", "at = next + size", "at = next + 8"),
 ]
 
 // ── What the compiler rejects ──────────────────────────────────────────

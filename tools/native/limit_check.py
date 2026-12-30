@@ -8,7 +8,6 @@ after the same amount of work however busy the machine is, and a program collect
 import argparse
 import os
 import re
-import signal
 import subprocess
 import sys
 import tempfile
@@ -80,8 +79,12 @@ def main():
         with open(endless, 'w') as f:
             f.write('#!/bin/sh\nwhile :; do :; done\n')
         os.chmod(endless, 0o755)
-        expect('a native program that never ends is stopped', outcome(natively([endless]), limit=1) ==
-               (b'', 'no end after 1 s of processor time', -signal.SIGXCPU))
+        # Never as an outcome, which somebody could take for a mistake that was noticed.
+        try:
+            stopped = str(outcome(natively([endless]), limit=1))
+        except RuntimeError as error:
+            stopped = str(error)
+        expect('a native program that never ends is an error of the check', stopped.startswith('no end within the limit of processor time'))
         expect('a random program that never ends is stopped', 'no end after 1 s of processor time' in
                str(program_fuzz.outcome(endless, 'any.tw', 1)))
 

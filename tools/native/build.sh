@@ -54,7 +54,7 @@ if [ -d "$here/../../target" ]; then
   export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$here/../../target/zig-cache}"
 fi
 # These are for the program, and not for a native compiler that builds it.
-unset TW_GC_EVERY TW_GC_CHECK TW_GC_FILL TW_GC_STATS TW_HEAP_MB
+unset TW_GC_EVERY TW_GC_CHECK TW_GC_STATS TW_HEAP_MB
 export TWINKLE_C_RUNTIME="$here"
 export TWINKLE_STORE="${NATIVE_STORE:-${TMPDIR:-/tmp}/native-store}"
 export TWINKLE_STORE_MB="${NATIVE_STORE_MB:-1000}"

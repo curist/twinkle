@@ -47,7 +47,7 @@ def main():
             return done
 
         # The tests make billions of objects, so there are thousands of collections without asking for more.
-        modes = {'': {}, ', each collection checked': {'TW_GC_FILL': '1', 'TW_GC_CHECK': '1'}}
+        modes = {'': {}, ', each collection checked': {'TW_GC_CHECK': '1'}}
         with ThreadPoolExecutor(len(modes)) as pool:
             runs = list(pool.map(run_with, modes.values()))
         for mode, run in zip(modes, runs):
