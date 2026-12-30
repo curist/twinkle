@@ -21,7 +21,7 @@ folder := proc.args()[1]
 
 fn write(name: String, edits: Vector<Edit>) Result<Void, String> {
   artifacts := try collector_programs.compile("run", edits)
-  files := try pipeline.emit_c(artifacts, false, "").map_err(fn(problems) { problems.join("\n") })
+  files := try pipeline.emit_c(artifacts, false).map_err(fn(problems) { problems.join("\n") })
   write_c_files(files, path.join(folder, name), !artifacts.strip_debug)
 }
 

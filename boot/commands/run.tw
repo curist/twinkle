@@ -6,11 +6,14 @@
 use @std.proc
 
 use commands.common.{format_compile_error, print_warnings}
+use commands.wasm_only.{exit_unless_wasm_runs}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
 use lib.project.context
 
 pub fn run_run_command(parsed: ParseResult) {
+  exit_unless_wasm_runs("run", parsed.positional.get(0))
+
   if parsed.has_flag("interpreter") {
     eprintln("error: boot run does not support --interpreter yet")
     proc.exit(1)

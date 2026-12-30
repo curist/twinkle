@@ -12,6 +12,10 @@ extern twinkle_runtime {
   fn read_buffer_open(path: String) Int
   fn read_buffer_take(ptr: Int) Void
   fn write_buffer_raw(path: String, ptr: Int, len: Int) String
+  fn rename(from: String, to: String) String
+  fn remove(path: String) String
+  fn touch(path: String) String
+  fn file_info(path: String) Vector<String>
 }
 
 /// File system error type.
@@ -22,6 +26,15 @@ pub type EntryKind = { File, Dir, Other }
 
 /// A directory entry with name and kind.
 pub type DirEntry = .{ name: String, kind: EntryKind }
+
+/// What the system knows about a file or directory.
+pub type FileInfo = .{
+  kind: EntryKind,
+  /// In bytes. For a directory it says nothing.
+  size: Int,
+  /// The last change of the content, in seconds since 1970.
+  modified: Int,
+}
 
 // The host describes a failure with a fixed word for each case of `FsError`, or
 // with its own message.
@@ -99,6 +112,14 @@ pub fn mkdirp(path: String) Void!FsError {
   done(twinkle_runtime.mkdirp(path))
 }
 
+fn kind_of(entry: String) EntryKind {
+  cond {
+    entry.starts_with("f") => .File,
+    entry.starts_with("d") => .Dir,
+    _ => .Other,
+  }
+}
+
 /// List entries in a directory.
 pub fn list_dir(path: String) Vector<DirEntry>!FsError {
   found := twinkle_runtime.read_dir(path)
@@ -109,12 +130,7 @@ pub fn list_dir(path: String) Vector<DirEntry>!FsError {
 
   .Ok(
     collect entry in found.drop_first() {
-      kind: EntryKind = cond {
-        entry.starts_with("f") => .File,
-        entry.starts_with("d") => .Dir,
-        _ => .Other,
-      }
-      DirEntry.{ name: entry.slice(1, entry.len()), kind }
+      DirEntry.{ name: entry.slice(1, entry.len()), kind: kind_of(entry) }
     },
   )
 }
@@ -122,4 +138,35 @@ pub fn list_dir(path: String) Vector<DirEntry>!FsError {
 /// Return true if path exists on the filesystem.
 pub fn exists(path: String) Bool {
   twinkle_runtime.exists(path)
+}
+
+/// Give a file or directory another path. A file that is there already is replaced, and nobody ever
+/// sees the path without one of the two. Both have to be on the same file system.
+pub fn rename(from: String, to: String) Void!FsError {
+  done(twinkle_runtime.rename(from, to))
+}
+
+/// Remove a file or an empty directory. Of a link, only the link goes.
+pub fn remove(path: String) Void!FsError {
+  done(twinkle_runtime.remove(path))
+}
+
+/// Set the time of the last change to now. The file has to exist.
+pub fn touch(path: String) Void!FsError {
+  done(twinkle_runtime.touch(path))
+}
+
+/// Kind, size and time of the last change. For a link, those of its target.
+pub fn info(path: String) FileInfo!FsError {
+  found := twinkle_runtime.file_info(path)
+
+  if found[0] != "" {
+    return .Err(error_of(found[0]))
+  }
+
+  .Ok(.{ kind: kind_of(found[1]), size: number(found[2]), modified: number(found[3]) })
+}
+
+fn number(text: String) Int {
+  Int.from_string(text).unwrap()
 }

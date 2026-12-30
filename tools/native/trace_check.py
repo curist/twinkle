@@ -60,7 +60,7 @@ fn invert(n: Int) Int {
 OUT_OF_MEMORY = 'error: out of memory'
 STRIPPED = '  (no Twinkle stack trace available)\n'
 # A name, options, the change, and a program with the case that shows it. `calls` is a change of the assembly before
-# `twk call-table` reads it, and `table` one behind it.
+# `twk` reads it, `table` one behind it, and `renderer` one of the C that shows errors.
 MISTAKES = [
     ('clang makes one call out of two', 'O2', 'twinkle.h', r'__attribute__\(\(nomerge\)\)', '__attribute__((flatten))', 'traps.tw', 'first of two|second of two'),
     ('clang gives up frames', 'O2', 'twinkle.h', r'(#define TW_KEEPS_FRAME) __attribute__.*', r'\1', 'callers.tw', 'each other'),
@@ -226,17 +226,15 @@ class Check:
         name, build, file, pattern, replacement, program, cases = mistake
         copy = f'{self.folder}/mistake_{number}'
         environment = {}
-        if file in ('calls', 'table'):
+        if file in ('calls', 'table', 'renderer'):
+            # Between the steps, only the C compiler sees the files. Its objects must not get into the store of everybody.
             reason = copy_of_runtime(copy)
-            # Its tables must not get into the store of everybody.
-            environment = {'TWK': f'{copy}/twk', 'NATIVE_STORE': f'{copy}/store'}
-            with open(f'{copy}/change.py', 'w') as f:
-                f.write(CHANGE)
-            with open(f'{copy}/twk', 'w') as f:
-                change = f'{sys.executable} "{copy}/change.py" {number} "$@"'
-                order = [f'"{TWK}" "$@"', change] if file == 'table' else [change, f'"{TWK}" "$@"']
-                f.write(f'#!/bin/sh\nset -e\nif [ "$1" != call-table ]; then exec "{TWK}" "$@"; fi\n' + '\n'.join(order) + '\n')
-            os.chmod(f'{copy}/twk', 0o755)
+            environment = {'CC': f'{copy}/cc', 'NATIVE_STORE': f'{copy}/store'}
+            with open(environment['CC'], 'w') as f:
+                f.write(f'#!{sys.executable}\n{CHANGE}')
+            os.chmod(environment['CC'], 0o755)
+            with open(f'{copy}/number', 'w') as f:
+                f.write(str(number))
         else:
             reason = copy_of_runtime(copy, file, pattern, replacement)
         if reason:
@@ -248,15 +246,29 @@ class Check:
         return [f'nobody notices the mistake "{name}"']
 
 
-# Changes a file of assembly as MISTAKES says.
-CHANGE = f'''import re, sys
+# Stands for clang, and changes a file on the way as MISTAKES says.
+CHANGE = f'''import os, re, shutil, subprocess, sys
+sys.dont_write_bytecode = True
 sys.path.insert(0, {HERE!r})
 from trace_check import MISTAKES
-_, _, _, pattern, replacement, _, _ = MISTAKES[int(sys.argv[1])]
-for file in sys.argv[2:]:
-    if file.endswith('.s'):
-        text = re.sub(pattern, replacement, open(file).read(), flags=re.M)
-        open(file, 'w').write(text)
+with open(os.path.dirname(sys.argv[0]) + '/number') as f:
+    _, _, stage, pattern, replacement, _, _ = MISTAKES[int(f.read())]
+
+def change(file):
+    with open(file) as f:
+        text = re.sub(pattern, replacement, f.read(), flags=re.M)
+    with open(file, 'w') as f:
+        f.write(text)
+
+words = sys.argv[1:]
+source = words[words.index('-c') + 1] if '-c' in words else ''
+if stage == 'table' and source.endswith('.s') or stage == 'renderer' and source.startswith('renderer/'):
+    change(source)
+real = ['zig', 'cc', '-fno-sanitize=undefined'] if shutil.which('zig') else ['clang']
+code = subprocess.run([*real, *words]).returncode
+if stage == 'calls' and '-S' in words and code == 0:
+    change(words[words.index('-o') + 1])
+sys.exit(code)
 '''
 
 

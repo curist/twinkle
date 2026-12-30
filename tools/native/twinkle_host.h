@@ -14,6 +14,8 @@
 #undef errno
 #pragma GCC poison errno // tw_errno is the way to it
 
+#include "twinkle_process.h"
+
 TW_KEEP_CALLS_APART
 
 typedef struct rt_types__String tw_string;
@@ -271,6 +273,10 @@ _Noreturn static void host_twinkle_runtime_exit(int64_t code) {
   snprintf(message, sizeof message, "host.exit(%s)", number);
   tw_exit_here((int)(code & 255), message);
 }
+static int32_t host_twinkle_runtime_runs_wasm(void) { return false; }
+static int64_t host_twinkle_runtime_run_wasm(tw_ref bytes, tw_ref arguments, tw_ref root) {
+  tw_trap("a native program does not run Wasm");
+}
 static int32_t host_twinkle_runtime_is_terminal(int64_t fd) { return isatty((int)fd); }
 
 static double host_twinkle_runtime_now(void) {
@@ -357,9 +363,11 @@ static tw_ref tw_failure(int error, const char *call, const char *path) {
       {ENFILE, "ENFILE", "file table overflow"},
       {ENOSPC, "ENOSPC", "no space left on device"},
       {ENOTDIR, "ENOTDIR", "not a directory"},
+      {ENOTEMPTY, "ENOTEMPTY", "directory not empty"},
       {ENXIO, "ENXIO", "no such device or address"},
       {EROFS, "EROFS", "read-only file system"},
       {ETXTBSY, "ETXTBSY", "text file is busy"},
+      {EXDEV, "EXDEV", "cross-device link not permitted"},
   };
   if (error == ENOENT) return tw_new_text("not-found");
   if (error == EACCES || error == EPERM) return tw_new_text("permission-denied");
@@ -511,6 +519,55 @@ static tw_ref host_twinkle_runtime_mkdirp(tw_ref path) {
   free(name);
   return r;
 }
+// "" if `error` is 0. Frees `name`.
+static tw_ref tw_done(int error, const char *call, char *name) {
+  tw_ref r = error ? tw_failure(error, call, name) : tw_new_text("");
+  free(name);
+  return r;
+}
+static tw_ref host_twinkle_runtime_remove(tw_ref path) {
+  char *name = tw_path(path);
+  struct stat info;
+  if (!name) return tw_done(TW_NO_PATH, "", name);
+  if (lstat(name, &info)) return tw_done(tw_errno(), "lstat", name);
+  bool folder = S_ISDIR(info.st_mode);
+  return tw_done((folder ? rmdir(name) : unlink(name)) ? tw_errno() : 0, folder ? "rmdir" : "unlink", name);
+}
+static tw_ref host_twinkle_runtime_touch(tw_ref path) {
+  char *name = tw_path(path);
+  return tw_done(!name ? TW_NO_PATH : utimensat(AT_FDCWD, name, 0, 0) ? tw_errno() : 0, "utime", name);
+}
+static tw_ref host_twinkle_runtime_rename(tw_ref from, tw_ref to) {
+  char *old = tw_path(from), *new = tw_path(to);
+  int error = !old || !new ? TW_NO_PATH : rename(old, new) ? tw_errno() : 0;
+  // The message names both, with an arrow between them.
+  char *names = 0;
+  if (error > 0) {
+    size_t size = strlen(old) + strlen(new) + 7;
+    names = tw_buffer(0, size);
+    snprintf(names, size, "%s' -> '%s", old, new);
+  }
+  free(old);
+  free(new);
+  return tw_done(error, "rename", names);
+}
+// The status, the kind, the size, and the last change in seconds since 1970.
+static tw_ref host_twinkle_runtime_file_info(tw_ref path) {
+  char *name = tw_path(path);
+  struct stat info;
+  int error = !name ? TW_NO_PATH : stat(name, &info) ? tw_errno() : 0;
+  tw_ref status = tw_done(error, "stat", name);
+  tw_ref r = tw_new_array(error ? 1 : 4);
+  tw_put(r, 0, status);
+  if (error) return r;
+  char number[24];
+  tw_put(r, 1, tw_new_text(S_ISREG(info.st_mode) ? "f" : S_ISDIR(info.st_mode) ? "d" : "o"));
+  snprintf(number, sizeof number, "%lld", (long long)info.st_size);
+  tw_put(r, 2, tw_new_text(number));
+  snprintf(number, sizeof number, "%lld", (long long)info.st_mtime);
+  tw_put(r, 3, tw_new_text(number));
+  return r;
+}
 static int32_t host_twinkle_runtime_exists(tw_ref path) {
   char *name = tw_path(path);
   int32_t found = name && access(name, F_OK) == 0;
@@ -623,6 +680,87 @@ static tw_ref host_twinkle_runtime_trace_part(int64_t part) {
   return tw_new_bytes(at, size);
 }
 #endif
+
+// ── Other programs ────────────────────────────────────────────────────────────────────────
+
+// How many of the bytes at `p` are one character, or how many are none, as a negative number: those that
+// could be the start of one, or a single byte. So JavaScript divides them.
+static int tw_character(const unsigned char *p, size_t length) {
+  if (*p < 0x80) return 1;
+  int more = *p >= 0xC2 && *p <= 0xDF ? 1 : *p >= 0xE0 && *p <= 0xEF ? 2 : *p >= 0xF0 && *p <= 0xF4 ? 3 : 0;
+  unsigned char low = *p == 0xE0 ? 0xA0 : *p == 0xF0 ? 0x90 : 0x80;
+  unsigned char high = *p == 0xED ? 0x9F : *p == 0xF4 ? 0x8F : 0xBF;
+  if (!more) return -1;
+  for (int i = 1; i <= more; i++) {
+    if ((size_t)i == length || p[i] < low || p[i] > high) return -i;
+    low = 0x80, high = 0xBF;
+  }
+  return more + 1;
+}
+
+// All that was written to a file, as text. Bytes that are none become U+FFFD.
+static tw_ref tw_text_of(FILE *file) {
+  int fd = fileno(file);
+  off_t end = lseek(fd, 0, SEEK_END);
+  size_t length = end > 0 ? (size_t)end : 0, have = 0, size = 0;
+  char *bytes = tw_buffer(0, length);
+  while (have < length) {
+    ssize_t n = pread(fd, bytes + have, length - have, (off_t)have);
+    if (n < 0 && tw_errno() == EINTR) continue;
+    if (n <= 0) break;
+    have += (size_t)n;
+  }
+  char *text = tw_buffer(0, 3 * have);
+  for (size_t at = 0; at < have;) {
+    int n = tw_character((unsigned char *)bytes + at, have - at);
+    memcpy(text + size, n > 0 ? bytes + at : "\xEF\xBF\xBD", n > 0 ? (size_t)n : 3);
+    size += n > 0 ? (size_t)n : 3;
+    at += (size_t)(n > 0 ? n : -n);
+  }
+  free(bytes);
+  tw_ref r = tw_new_string(text, size);
+  free(text);
+  return r;
+}
+
+// A list that ends with null.
+static char **tw_c_strings(tw_ref strings) {
+  int32_t count = (int32_t)TW_LENGTH(strings);
+  char **out = tw_buffer(0, ((size_t)count + 1) * sizeof *out);
+  for (int32_t i = 0; i < count; i++) out[i] = tw_c_string(((struct rt_types__Array *)strings)->at[i]);
+  out[count] = 0;
+  return out;
+}
+static void tw_free_strings(char **strings) {
+  for (char **s = strings; *s; s++) free(*s);
+  free(strings);
+}
+
+// The failure, or "", the exit code and what the program wrote. Its output goes to files without a name, so
+// nobody has to read it in time.
+static tw_ref host_twinkle_runtime_run_process(tw_ref command, tw_ref in, tw_ref variables) {
+  char **words = tw_c_strings(command), **env = tw_c_strings(variables), *folder = tw_path(in);
+  FILE *out = tmpfile(), *err = out ? tmpfile() : 0;
+  pid_t process;
+  int error = err ? tw_start_process(words, folder, env, out, err, &process) : tw_errno();
+  tw_ref status = !err ? tw_new_text("there is no place for a temporary file with the output")
+      : error ? tw_failure(error, "spawn", words[0]) : tw_new_text("");
+  tw_free_strings(words);
+  tw_free_strings(env);
+  free(folder);
+  tw_ref r = tw_new_array(error ? 1 : 4);
+  tw_put(r, 0, status);
+  if (!error) {
+    char code[12];
+    snprintf(code, sizeof code, "%d", tw_wait_for_process(process));
+    tw_put(r, 1, tw_new_text(code));
+    tw_put(r, 2, tw_text_of(out));
+    tw_put(r, 3, tw_text_of(err));
+  }
+  if (out) fclose(out);
+  if (err) fclose(err);
+  return r;
+}
 
 // ── Tasks and channels ────────────────────────────────────────────────────────────────────
 
