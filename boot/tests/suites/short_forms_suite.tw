@@ -539,7 +539,7 @@ fn test_value_after_return() Result<Void, String> {
   // Without a result there is nothing to write after `return`.
   assert_errors(
     "fn f(n: Int) Void { if n > 1 { return\n .Dot } }",
-    [(".Dot", "nothing here tells the type of `.Dot`")],
+    [(".Dot", "`.Dot` is dropped here, so nothing tells its type")],
   )
 }
 

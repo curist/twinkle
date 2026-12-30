@@ -548,3 +548,47 @@ fn test_nested_patterns_that_are_complete() {
         assert_eq!(check_errors(&src), Vec::<String>::new(), "{arms}");
     }
 }
+
+// ── Value discarding (docs/spec.md, §7.10) ───────────────────────────────────
+
+#[test]
+fn test_values_are_dropped_where_void_is_written() {
+    for src in [
+        "fn f() Void { 5 }",
+        "type Nothing = Void\nfn f() Nothing { 5 }\ng := fn() Nothing { 5 }",
+        "f: fn() Void = fn() { 5 }",
+        "f := fn() Void { 5 }\nf = fn() { \"a\" }",
+        "fn call(f: fn(Int) Void) Void { f(1) }\ncall(fn(n) { n })",
+        "type R = .{ f: fn() Void }\nr := R.{ f: fn() { 5 } }\nr.f = fn() { \"a\" }",
+        "f: Option<fn() Void> = .Some(fn() { 5 })",
+        "if true { 5 } else { \"a\" }",
+        "case 1 { 1 => 5, _ => { \"a\" } }",
+        "cond { true => 5, false => \"a\" }",
+        "fn f(b: Bool) Void { if b { if !b { 5 } else { \"a\" } } else { 1.5 } }",
+        "for i in 0..2 { if i == 0 { 5 } else { \"a\" } }",
+        "defer if true { 5 } else { \"a\" }",
+    ] {
+        assert_eq!(check_errors(src), Vec::<String>::new(), "{src}");
+    }
+}
+
+#[test]
+fn test_values_are_not_dropped_elsewhere() {
+    for src in [
+        "x: Void = 5",
+        "fn f() Void { return 5 }",
+        "fn f(x: Void) Void {}\nf(5)",
+        "type R = .{ v: Void }\nr := R.{ v: 5 }",
+        "fn f() Result<Void, String> { .Ok(5) }",
+        "fn call(f: fn(Int) Void) Void { f(1) }\nfn same(n: Int) Int { n }\ncall(same)",
+        "f: fn() Void = fn() Int { 5 }",
+        "fn f(b: Bool) { if b { 1 } else { \"a\" } }",
+        "x := if true { 1 } else { \"a\" }",
+        // `Void` is not written, but found for a type parameter, before or after the closure.
+        "fn both<T>(a: T, b: fn() T) Void {}\nboth({}, fn() { 5 })",
+        "fn both<T>(a: fn() T, b: T) Void {}\nboth(fn() { 5 }, {})",
+    ] {
+        let joined = check_errors(src).join("\n");
+        assert!(joined.contains("Type mismatch"), "{src}: {joined}");
+    }
+}

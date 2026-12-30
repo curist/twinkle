@@ -187,7 +187,7 @@ fn assert_reads_after(elem: String, c: Between) Result<Void, String> {
 fn assert_deferred_reads(elem: String) Result<Void, String> {
   code :=
     \\seen: Cell<Vector<Int>> = Cell.new([])
-    \\fn see(a: Elem, b: Elem) Void { _ := seen.update(fn(s) { s.append(num(a)).append(num(b)) }) }
+    \\fn see(a: Elem, b: Elem) Void { seen.update(fn(s) { s.append(num(a)).append(num(b)) }) }
     \\fn field(r: R, stop: Bool) Int {
     \\  defer see(r.items[0], r.items[1])
     \\  if stop { return 1 }

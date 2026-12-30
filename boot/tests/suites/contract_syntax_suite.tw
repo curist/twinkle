@@ -9,7 +9,7 @@ use tests.helpers.codegen_harness
 header: String =
   \\use @std.proc
   \\trace: Cell<Vector<String>> = Cell.new([])
-  \\fn note<T: Stringify>(what: T) Void { _ := trace.update(fn(t) { t.append(what.to_string()) }) }
+  \\fn note<T: Stringify>(what: T) Void { trace.update(fn(t) { t.append(what.to_string()) }) }
   \\fn note_pair(x: Int, i: Int) Void { note([x, i].map(fn(n) { n.to_string() }).join(":")) }
   \\fn traced(n: Int) Int {
   \\  note(n)

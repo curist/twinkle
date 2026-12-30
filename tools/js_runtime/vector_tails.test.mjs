@@ -16,7 +16,7 @@ extern host {
 type State = .{ old: Vector<Node>, new: Vector<Node> }
 state := Cell.new(State.{ old: [], new: [] })
 fn add(xs: Vector<Node>, n: Int) Vector<Node> { xs.append(host.node(n)) }
-fn change(f: fn(State) State) Void { _ := state.update(f) }
+fn change(f: fn(State) State) Void { state.update(f) }
 pub fn fill(n: Int) Void {
   change(fn(s) {
     for i in 0..n { s.new = add(s.new, i) }

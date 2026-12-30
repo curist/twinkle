@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt records-in-variables-mistakes bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test boxed-tails-mistakes small-helpers-mistakes record-parameters-mistakes record-results-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt records-in-variables-mistakes bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test boxed-tails-mistakes small-helpers-mistakes record-parameters-mistakes record-results-mistakes value-discarding-mistakes
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -28,6 +28,7 @@ help:
 	@printf '  make record-results-mistakes  Check that the tests of functions that return fields notice mistakes\n'
 	@printf '  make boxed-tails-mistakes  Check that the tests of growing and shrinking boxed vectors notice mistakes in it\n'
 	@printf '  make small-helpers-mistakes  Check that the tests of helpers put in place of their calls notice mistakes in it\n'
+	@printf '  make value-discarding-mistakes  Check that the tests of values that are dropped notice mistakes\n'
 	@printf '  make stage0            Build the Rust stage0 compiler\n'
 	@printf '  make stage2            Rebuild target/boot.wasm via self-host loop\n'
 	@printf '  make quick-stage2      Rebuild target/boot.wasm from its previous version, without stage0\n'
@@ -85,6 +86,11 @@ boxed-tails-mistakes:
 # notice, for the target/twk that exists.
 small-helpers-mistakes:
 	python3 tools/small_helpers_mistakes.py
+
+# Mistakes in how values are dropped where `Void` is declared, each of which the tests have to notice,
+# for the target/twk that exists.
+value-discarding-mistakes:
+	python3 tools/value_discarding_mistakes.py
 
 # Every function of docs/API.md against a model (tools/library_check/README.md), for the
 # target/twk that exists.

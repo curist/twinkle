@@ -1126,6 +1126,23 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "hover on a value that is dropped shows its own type",
+      fn() {
+        check_marked_hovers(
+          "log := Cell.new([1])\nfn note(n: Int) Void { log.§get§() }\nfn one(b: Bool, §f§: fn() Void) Void { if b { §b§ } else { 1.5 } }\n§g§ := fn(§n§: Int) Void { §n§ }\none(true, fn() { §log§ })\n",
+          [
+            .Some("fn get(cell: Cell<Vector<Int>>) Vector<Int>"),
+            .Some("fn() Void"),
+            .Some("Bool"),
+            .Some("fn(Int) Void"),
+            .Some("Int"),
+            .Some("Int"),
+            .Some("Cell<Vector<Int>>"),
+          ],
+        )
+      },
+    )
+    .test(
       "hover on the parts of a record literal shows each part",
       fn() {
         try check_marked_hovers(

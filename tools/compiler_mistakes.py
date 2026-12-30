@@ -39,6 +39,8 @@ def run(compiler, entry_text, seconds=None, change=None):
         shutil.copy(ROOT / 'twinkle.toml', folder)
         boot = Path(folder) / 'boot'
         shutil.copytree(ROOT / 'boot', boot)
+        # Programs that suites run.
+        shutil.copytree(ROOT / 'tests/run', Path(folder) / 'tests/run')
         entry = boot / 'tests/mistakes_only.tw'
         entry.write_text(entry_text)
         if change:
