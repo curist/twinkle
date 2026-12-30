@@ -1,0 +1,76 @@
+//! From one place in a program to the next: how far it is, and by how many lines the position changes.
+//!
+//! Line programs (`section`) and the calls of a native function (`native_calls`) are lists of these. Most places are close to
+//! the one before, on one of the next lines, and need one byte. `compiler.codegen.c.call_table` writes steps in assembly, where
+//! only the assembler knows the distances.
+//!
+//! The first number has the distance, and in its lowest bits what `code_of` gives. If that is `other`, a second number
+//! follows with the lines, and a third one if something else changes than the line, such as the file.
+
+use lib.debug.bytes.{push_uleb, read_uleb}
+
+pub type Step = .{ distance: Int, lines: Int, changed: Int? }
+
+/// A distance counts this much in the first number.
+pub distance_scale: Int = 8
+
+other := 7
+
+/// What the first number has besides the distance.
+pub fn code_of(lines: Int, changed: Int?) Int {
+  if changed.is_none() and lines >= 0 and lines < other {
+    lines
+  } else {
+    other
+  }
+}
+
+/// The numbers after the first one.
+pub fn numbers_after(lines: Int, changed: Int?) Vector<Int> {
+  if code_of(lines, changed) != other {
+    return []
+  }
+
+  // The sign is in one of the lowest bits, so that a small number stays small.
+  size := if lines < 0 {
+    4 * -lines - 2
+  } else {
+    4 * lines
+  }
+  case changed {
+    .Some(to) => [size + 1, to],
+    .None => [size],
+  }
+}
+
+pub fn push_step(out: Vector<Byte>, s: Step) Vector<Byte> {
+  out = push_uleb(out, distance_scale * s.distance + code_of(s.lines, s.changed))
+  for n in numbers_after(s.lines, s.changed) {
+    out = push_uleb(out, n)
+  }
+  out
+}
+
+pub type StepRead = .{ step: Step, pos: Int }
+
+/// As for all numbers here, a `pos` past the end says that there was no whole step.
+pub fn read_step(bytes: Vector<Byte>, at: Int) StepRead {
+  first := read_uleb(bytes, at)
+  distance := first.value / distance_scale
+  code := first.value % distance_scale
+  if code != other {
+    return .{ step: .{ distance, lines: code, changed: .None }, pos: first.pos }
+  }
+  second := read_uleb(bytes, first.pos)
+  size := second.value / 4
+  lines := if (second.value & 2) != 0 {
+    -(size + 1)
+  } else {
+    size
+  }
+  if (second.value & 1) == 0 {
+    return .{ step: .{ distance, lines, changed: .None }, pos: second.pos }
+  }
+  third := read_uleb(bytes, second.pos)
+  .{ step: .{ distance, lines, changed: .Some(third.value) }, pos: third.pos }
+}

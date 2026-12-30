@@ -166,7 +166,8 @@ ifneq ($(wildcard $(QUICK_MARK)),)
 endif
 endif
 
-boot/lib/module/core_lib.tw: $(CORE_LIB_SRCS) tools/generate_core_lib.py
+# It has a hash of the compiler.
+boot/lib/module/core_lib.tw: $(CORE_LIB_SRCS) $(filter-out boot/lib/module/core_lib.tw,$(BOOT_SRCS)) tools/generate_core_lib.py
 	python3 tools/generate_core_lib.py
 	@if [ -x target/twk ]; then \
 		target/twk fmt boot/lib/module/core_lib.tw; \

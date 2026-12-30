@@ -27,15 +27,23 @@ OPTIONS = {**{name: [*BUILDS[name], *SMALL_STACKS] for name in ('O0', 'O2')}, 'c
 # The arguments of each program, which choose an error.
 CASES = {
     'traps.tw': ['divide', 'rest', 'pick', 'negative', 'large vector', 'put', 'byte', 'error', 'missing key', 'not a number',
-                 'first of two', 'second of two', 'capacity'],
+                 'first of two', 'second of two', 'capacity', 'letters'],
     'callers.tw': ['map', 'sort', 'fold', 'iterator', 'closure', 'generic', 'generic numbers', 'defer', 'in defer', 'tail calls',
-                   'last calls', 'other shape', 'loop of calls', 'each other', 'recursion', 'deep', 'deep before'],
+                   'last calls', 'other shape', 'loop of calls', 'each other', 'recursion', 'deep', 'deep in turns',
+                   'put in place', 'put in place by turns',
+                   'library', 'library with its own error', 'without a pattern', 'too deep', 'deep before'],
     'tasks.tw': ['awaited', 'awaited twice', 'awaited late', 'not awaited', 'caught', 'in the program', 'overflow',
                  'caught overflow', 'closed channel', 'nobody left'],
     'deadlocks.tw': ['alone', 'a task waits first', 'the program waits first', 'after a yield', 'a task ends last',
                      'the program has ended', 'for each other', 'after sleeping'],
     'overflow.tw': [''],
     'files/main.tw': [''],
+}
+# The functions of some traces: here the optimizer moves code, and does it for both backends.
+FUNCTIONS = {
+    ('callers.tw', 'put in place'): ['pick', '<script>'],
+    ('callers.tw', 'library'): ['cut', '<script>'],
+    ('callers.tw', 'library with its own error'): ['seen', '<script>'],
 }
 # A program of several files in C, and a small function that each of them has a copy of.
 MANY = 400
@@ -65,8 +73,10 @@ MISTAKES = [
     ('clang makes one call out of two', 'O2', 'twinkle.h', r'__attribute__\(\(nomerge\)\)', '__attribute__((flatten))', 'traps.tw', 'first of two|second of two'),
     ('clang gives up frames', 'O2', 'twinkle.h', r'(#define TW_KEEPS_FRAME) __attribute__.*', r'\1', 'callers.tw', 'each other'),
     ('a call that was put in place counts as one of its caller', 'O2', 'calls', r' twinkle/[^ ]* @\[( twinkle/.*)$', r'\1', 'callers.tw', 'generic|recursion'),
-    ('each call has the line before it', 'O2', 'table', r'^(\t\.uleb128 .*tw\d+-.*,)(\d+)$',
+    ('each call has the line before it', 'O2', 'table', r'^(\t\.uleb128 \(.*tw\d+-.*\)\*\d\+)([1-6])$',
      lambda m: f'{m[1]}{int(m[2]) - 1}', 'callers.tw', 'defer|closure'),
+    ('no call says that it is in another function than the one before', 'O2', 'table', r'^(\t\.uleb128 \(.*tw\d+-.*\)\*\d\+7,\d+),\d+$',
+     lambda m: f'{m[1]},1', 'callers.tw', 'generic|recursion|closure'),
     ('an error loses its trace on the way out of a task', 'O2', 'twinkle_tasks.c', r'  memcpy\(e->message \+ length, trace->at, size\);',
      '  memset(e->message + length, 0, size);', 'tasks.tw', 'awaited'),
     ('waiting for a task gives the trace of who waits', 'O2', 'twinkle_tasks.c', r'(  struct tw_trace trace = trace_of\(f\);\n)(?=  if \(is_spawned)',
@@ -85,6 +95,23 @@ def shown(command, colors=False, environment={}, feed=None):
     p = subprocess.run(limited(command, 120), capture_output=True, stdin=subprocess.DEVNULL, env=environment, timeout=2400)
     not_killed(p.returncode)
     return p.stdout.decode(errors='replace'), p.stderr.decode(errors='replace'), p.returncode
+
+
+def wrong_names(what, text, program, case):
+    """The function in each line of a trace is the one that its place is in, also if the optimizer moved the code."""
+    problems = []
+    names = re.findall(r'^  at (\S+)', text, re.M)
+    if names != FUNCTIONS.get((program, case), names):
+        problems.append(f'{what}: the functions are {names}')
+    for name, file, line in re.findall(r'^  at (\S+) \((\S+\.tw):(\d+):\d+\)$', text, re.M):
+        with open(f'{TRACES}/{file}') as f:
+            before = f.read().split('\n')[:int(line)]
+        # What is in a function is indented, and so are the lines of a long statement outside.
+        outside = [l for l in before if re.match(r'\w', l)]
+        start = re.match(r'(?:pub )?fn (\w+)', outside[-1])
+        if name not in (start[1] if start else '<script>', '<closure>'):
+            problems.append(f'{what}: line {line} of {file} is not in {name}')
+    return problems
 
 
 def differences(what, got, want):
@@ -129,6 +156,7 @@ class Check:
                     continue  # it has no collector
                 got = shown(natively([exe, case]), False, environment)
                 problems += differences(f'{program} {case}, {build}{mode}', got, self.wanted(program, case))
+            problems += wrong_names(f'{program} {case}, {build}', got[1], program, case)
         if build == 'check':
             return problems
         case = CASES[program][0]
@@ -194,6 +222,16 @@ class Check:
             return []
         return [f'without memory, {build}\n{out}{err}(exit code {code})']
 
+    def one_renderer(self):
+        """The program that shows errors is compiled once, whatever the options are, also if objects come from malloc."""
+        self.native(f'{TRACES}/traps.tw', 'renderer', OPTIONS['O0'])
+        exe = f'{self.folder}/other_options'
+        p = subprocess.run([f'{HERE}/build.sh', f'{TRACES}/traps.tw', '-o', exe, '-O1', '-DTW_ALLOC_MALLOC', f'-DRUN_{os.getpid()}', '--verbose'],
+                           capture_output=True, text=True, env={**os.environ, 'TWK': TWK})
+        if p.returncode or 'compiled ' not in p.stderr or 'renderer/' in p.stderr:
+            return [f'other options compile the renderer again, or nothing\n{p.stderr[:3000]}']
+        return differences('objects from malloc', shown(natively([exe, 'divide'])), self.wanted('traps.tw', 'divide'))
+
     def without_renderer(self):
         """If showing the error fails as well, its message is still there, and nothing goes round in circles."""
         problems = []
@@ -216,9 +254,12 @@ class Check:
         problems = []
         for command in natively([exe]), [TWK, 'run', f'{TRACES}/overflow_of_two.tw']:
             out, err, code = shown(command)
-            calls = re.findall(r'^  at (\w+) \(overflow_of_two\.tw:[37]:\d+\)$', err, re.M)
-            if not (code == 1 and err.startswith('error: stack overflow\n') and len(calls) == 30
-                    and all(a != b for a, b in zip(calls, calls[1:]))):
+            calls = re.findall(r'^  (?:at (\w+) \(overflow_of_two\.tw:[37]:\d+\)|\.\.\. (.*))$', err, re.M)
+            names = [name for name, _ in calls[:-1]]
+            # The innermost call stands alone if the stack ended in another place of its function.
+            if not (code == 1 and err.startswith('error: stack overflow\n') and len(names) in (2, 3)
+                    and {*names} == {'large', 'small'} and all(a != b for a, b in zip(names, names[1:]))
+                    and calls[-1][1] == 'the same 2 calls over and over'):
                 problems.append(f'two functions that use up the stack, {build}: {command}\n{out}{err}(exit code {code})')
         return problems
 
@@ -293,7 +334,7 @@ def main():
             work += [(check.without_source, build), (check.stripped, build), (check.several_files, build)]
             if build != 'check':
                 work += [(check.without_memory, build), (check.overflow_of_two, build)]
-        work += [(check.without_renderer,)]
+        work += [(check.one_renderer,), (check.without_renderer,)]
         work += [(check.noticed, *m) for m in enumerate(MISTAKES)]
         problems = [p for found in pool.map(lambda w: attempt(*w), work) for p in found]
     for problem in problems:

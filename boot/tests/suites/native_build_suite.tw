@@ -297,9 +297,12 @@ pub fn suite() runner.Suite {
             try assert.equal(try p.compiled(req), all)
             try assert.is_false(p.read("out").contains("tw_calls"))
 
+            made := Cell.new(0)
             traces := Traces.{
               version: "1",
+              compiler: "1",
               renderer: fn() {
+                made.set(made.get() + 1)
                 [Written.{ name: "program.c", text: "shows errors" }]
               },
             }
@@ -316,6 +319,13 @@ pub fn suite() runner.Suite {
             try assert.is_false(program.contains(".loc"))
             try assert.equal(try p.compiled(req), [])
 
+            // The program that shows errors is the same for all options, and its C comes from the store.
+            req.c_options = ["-DX"]
+            try assert.equal((try p.compiled(req)).sort(), ["a.c", "b.c", "program.c", "twinkle.c"])
+            try assert.str_contains(p.read("out"), "[renderer/program.c]\nshows errors")
+            req.c_options = []
+            try assert.equal(made.get(), 1)
+
             // The version of the tables only concerns the files that have some.
             traces.version = "2"
             req.traces = .Some(traces)
@@ -324,11 +334,31 @@ pub fn suite() runner.Suite {
               [Written.{ name: "program.c", text: "shows more" }]
             }
             req.traces = .Some(traces)
+            try assert.equal(try p.compiled(req), [])
+            traces.compiler = "2"
+            req.traces = .Some(traces)
             try assert.equal(try p.compiled(req), ["renderer/program.c"])
+
+            // What is in the store can be broken, and then nobody gets half of it.
+            for text in [
+              "",
+              "program.c 100\nshort",
+              "program.c",
+              "a b c\n",
+              "program.c x\n",
+              "program.c -12\n",
+            ] {
+              try p.write("broken", text)
+              try p.sh(
+                "for f in store/*.o; do if grep -q '^program.c 10$' $f; then cp broken $f; fi; done",
+              )
+              try assert.equal(try p.compiled(req), [])
+              try assert.str_contains(p.read("out"), "[renderer/program.c]\nshows more")
+            }
 
             // A debugger needs the lines.
             req.c_options = ["-g"]
-            _ := try build.build(req)
+            try assert.equal((try p.compiled(req)).sort(), ["a.c", "b.c", "program.c", "twinkle.c"])
             try assert.str_contains(p.read("out"), ".loc")
 
             // Without the lines there is no table, and no program that lacks it.

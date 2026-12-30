@@ -17,7 +17,10 @@ pub type Program = {
 pub type Traces = .{
   /// Of the tables of calls, see `compiler.codegen.c.call_table`.
   version: String,
-  /// The program that shows the error, in C. Only asked for when there is a C compiler.
+  /// Stands for the code of this `twk`, since that decides what `renderer` gives.
+  compiler: String,
+  /// The program that shows the error, in C. Only asked for when there is a C compiler and the store does not
+  /// have it.
   renderer: fn() Vector<Written>,
 }
 

@@ -63,6 +63,8 @@ _Noreturn void tw_out_of_memory(void) {
 void tw_start_heap(void) {}
 void tw_end_heap(void) {}
 _Noreturn void tw_out_of_memory(void) { tw_die("out of memory (this program never frees any)"); }
+// Only the program that shows errors has a range, and gets no second one.
+void *tw_allocate_slowly(size_t size) { tw_report_plainly(); }
 
 #elif defined(TW_NEVER_FREE)
 

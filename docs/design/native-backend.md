@@ -1103,21 +1103,34 @@ does no more work. The other ways that were looked at are in [the plan](../plans
 
 1. The C of a function starts with `#line 1 "twinkle/NAME"`, so clang counts its lines from there, and the text has nothing that depends on other functions.
    Which line comes from where in Twinkle is in one block of data, `tw_positions` in the file `positions.c`, apart from all functions (`boot/lib/debug/native_positions.tw`).
-   A copy of a small function in the file of a caller counts the same lines under the same name.
+   A copy of a small function in the file of a caller counts the same lines under the same name. Only lines that contain a call have an entry, since nobody can ask for others.
 2. Clang writes assembly, with the line of each instruction and all functions that were put into each other on the way there. `twk` puts a label behind each call and
    adds a table of them (`boot/compiler/codegen/c/call_table.tw`, read by `boot/lib/debug/native_calls.tw`). That works on the text, so there is no reader for object files or
    debug data, and nothing that differs between systems but how a section is called. A clang that does not write these calls is refused. A table is named after its file.
-3. The program that shows the error is linked in, made from `boot/native_trace_renderer.tw`. `twk` has the sources of it in itself, like those of the collector, and writes the C on each build
-   (`boot/compiler/native_renderer.tw`). It uses the modules that write the text for Wasm. It is a whole program of its own: the compiler puts a prefix in front of its names, and `twinkle.h` renames the few that are the same in all programs (`TW_RENDERER`).
+3. The program that shows the error is linked in, made from `boot/native_trace_renderer.tw`. `twk` has the sources of it in itself, like those of the collector, and writes the C once
+   (`boot/compiler/native_renderer.tw`): the store keeps it under a hash of the compiler, which `tools/generate_core_lib.py` takes. It is compiled without the options of the program, so all programs share its objects. It uses the modules that write the text for Wasm. It is a whole program of its own: the compiler puts a prefix in front of its names, and `twinkle.h` renames the few that are the same in all programs (`TW_RENDERER`).
+
+Both blocks are small without having to be unpacked: names share their start with the one before, and positions and calls are steps from the one before
+(`boot/lib/debug/steps.tw`), which mostly need one byte. The section `twinkle.debug` of a Wasm module has the same steps.
 
 **When a program fails**, the addresses that the calls on the stack return to are noted by following the frame pointers. An error of a task keeps those of its own stack,
 whoever waits for it. Then the renderer runs on a new stack with fresh memory, so it does not matter whether the program has any left. If it fails too, the message
 comes alone.
 
+**What the trace shows**, on both backends (`boot/lib/debug/repeated_calls.tw`): calls that repeat are there once, with how often, also if several functions call each other in turns.
+Of a long list the middle is left out, so the innermost calls stay and the outermost ones, which say where it started. V8 gives at most the 1000 innermost calls, and natively
+no more are noted. If there were more, nobody knows how many and where they started, and the trace says so.
+
+**Names after our own inliner**, on both backends: a line of the trace has the name of the function that its place is in, and not of the one that the optimizer put the code into. That name comes
+from the syntax tree (`boot/compiler/codegen/enclosing_function.tw`) and is stored with the file of the place. Code of the library that was put into a function of the program has the place of the
+call (`boot/compiler/opt/inline.tw`), since a trace shows no places in the library. The function that the code was put into has no line of its own. What that would take is in
+[the plan](../plans/archive/native-traces.md#a-line-for-each-call-that-our-inliner-removed).
+
 **When the stack runs out**, the handler of the signal has the registers. The innermost function never counts, since it had not started. Its table says whether it had its frame already, and so
 where the address of its caller is.
 
-What clang may not do in a program with traces: make one call out of two (`TW_KEEP_CALLS_APART`, `TW_APART`), and give up a frame that the specification keeps (`TW_KEEPS_FRAME`).
+What clang may not do in a program with traces: make one call out of two (`TW_KEEP_CALLS_APART`, `TW_APART`), and give up a frame that the specification keeps (`TW_KEEPS_FRAME`). The
+trampolines of closures keep theirs as well: clang puts the closure into them, and then the attribute of the trampoline decides.
 A frame that it has to give up has no position, in case it stays.
 
 `--strip-debug` leaves all of it out, and an error shows its message and a note, as in a build for Wasm.

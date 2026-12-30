@@ -1,0 +1,90 @@
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use lib.debug.repeated_calls.{fold_calls}
+
+// A line for each letter.
+fn calls(letters: String) Vector<String> {
+  letters.chars().to_vector()
+}
+
+fn folded(letters: String) String {
+  fold_calls(calls(letters), false).join("\n")
+}
+
+fn text(lines: Vector<String>) String {
+  lines.join("\n")
+}
+
+fn test_one() Result<Void, String> {
+  try assert.equal(folded("xaaaaas"), text(["x", "a", "  ... the same call 4 more times", "s"]))
+
+  // Fewer are easier to read as they are.
+  try assert.equal(folded("aaas"), text(["a", "a", "a", "s"]))
+  assert.equal(folded(""), "")
+}
+
+fn test_in_turns() Result<Void, String> {
+  try assert.equal(
+    folded("xabababas"),
+    text(["x", "a", "b", "  ... the same 2 calls 2 more times", "a", "s"]),
+  )
+  try assert.equal(
+    folded("abcabcs"),
+    text(["a", "b", "c", "  ... the same 3 calls once more", "s"]),
+  )
+
+  // A call that is there twice in each round, and two repetitions behind each other.
+  try assert.equal(
+    folded("aabaabaab"),
+    text(["a", "a", "b", "  ... the same 3 calls 2 more times"]),
+  )
+  assert.equal(
+    folded("aaaabbbbb"),
+    text(["a", "  ... the same call 3 more times", "b", "  ... the same call 4 more times"]),
+  )
+}
+
+fn test_cut_off() Result<Void, String> {
+  // The rest of a round is not worth a line if nobody knows how it goes on.
+  try assert.equal(
+    fold_calls(calls("xababababa"), true),
+    ["x", "a", "b", "  ... the same 2 calls over and over"],
+  )
+  assert.equal(
+    fold_calls(calls("aaaabc"), true),
+    ["a", "  ... the same call 3 more times", "b", "c", "  ... and more calls"],
+  )
+}
+
+fn different(n: Int) Vector<String> {
+  collect i in 0..n {
+    i.to_string()
+  }
+}
+
+fn test_long() Result<Void, String> {
+  try assert.equal(fold_calls(different(30), false), different(30))
+  long := fold_calls(different(40).concat(calls("aaaaaaaa")).concat(different(5)), false)
+  try assert.equal(long.len(), 30)
+  try assert.equal(long.slice(0, 20), different(20))
+
+  try assert.equal(
+    long.slice(20, 30),
+    ["  ... 18 more calls", "38", "39", "a", "  ... the same call 7 more times"].concat(
+      different(5),
+    ),
+  )
+  cut := fold_calls(different(40), true)
+  try assert.equal(cut.len(), 30)
+  assert.equal(cut[29], "  ... and more calls")
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("repeated_calls")
+    .test("shows a call that repeats once", test_one)
+    .test("finds calls that repeat in turns", test_in_turns)
+    .test("does not count calls that nobody noted", test_cut_off)
+    .test("leaves out the middle of a long list", test_long)
+}

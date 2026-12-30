@@ -16,9 +16,8 @@
 use lib.debug.section
 use lib.debug.stack.{parse_v8_stack}
 use lib.debug.trace
-use lib.source.registry
 use lib.source.render
-use lib.source.report.{RenderConfig, Report, default_config}
+use lib.source.report.{RenderConfig, default_config}
 
 fn render_config() RenderConfig {
   default_config()
@@ -28,9 +27,7 @@ fn render_config() RenderConfig {
 // there is nothing to map frames against. Emit just the trap headline and say
 // so, matching the "all-host stack" note shape in `lib.debug.trace`.
 fn no_debug_fallback(message: String, config: RenderConfig) String {
-  report: Report = .{ severity: .Error, title: message, labels: [], help_lines: [] }
-  head := render.render(report, registry.empty(), config)
-  trace.no_trace_note(head)
+  trace.no_trace_note(render.headline(config, .Error, message))
 }
 
 /// Render a source-mapped trap trace for a child module that just trapped.

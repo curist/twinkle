@@ -36,11 +36,11 @@ With `-S` clang writes assembly in place of an object file. With `-gline-tables-
 bl    _rt_arr__get
 ```
 
-`twk call-table` puts a label behind each call of Twinkle's code, writes a table with these labels at the end, and removes everything for debuggers. The
+`twk` puts a label behind each call of Twinkle's code, writes a table with these labels at the end, and removes everything for debuggers. The
 assembler does the calculation with addresses. There is nothing to link differently, static functions are no problem, and a program in parts gets a table for each part.
 
 The weak point is that this comment is **not a promise of clang**. Clang 21 is the first that writes it, and it is there in 22, in zig 0.17 and
-in Apple's clang 21. An older one is refused by `twk call-table`, and the build ends. There is no second way. `--strip-debug` works with any clang.
+in Apple's clang 21. An older one is refused by `twk`, and the build ends. There is no second way. `--strip-debug` works with any clang.
 
 Go and Zig were looked at. Go's compiler writes tables from addresses to lines and inlined calls by itself, much like this one, which is possible because the
 compiler is its own. Zig reads DWARF when a program fails, and on macOS goes to the `.o` files for it, so a copy on another machine shows no lines.
@@ -75,6 +75,21 @@ a file of its own, `positions.c`. The table of each file stays beside its code. 
 
 It uses the same encoding as the section `twinkle.debug` of a Wasm module, which became smaller on the way.
 
+What is stored, and what is not:
+
+| | |
+| --- | --- |
+| Names | In their order, each without the start that it shares with the one before. A search goes through all of them anyway, once for a trace |
+| Keys of the names | Only in the tables of calls, which must not depend on other files. The renderer calculates them from the names |
+| Lines without a call | Left out. No return address leads there. A line has a call if a name is followed by arguments, which may be a macro without one, but never misses any |
+| Offsets in the source | Left out. Line and column are enough, and the snippet is looked up by its line, also in a file that changed |
+| The end of a position | Its number of characters on the first line, which is what gets underlined |
+| Functions | The name of the function that a place is in, with its file, and only if our inliner put the code into another one |
+| Distance and line | In one number, if the line is the same or one of the next six |
+| Distances between calls | In units of four bytes on arm64 |
+
+Compressing the data (zlib) would save more. But it needs memory when a program fails because it has none.
+
 ## The text
 
 **The renderer in Twinkle is compiled to C and becomes a part of each program with traces**, as the collector is. So both backends run the same code from the frames on.
@@ -96,16 +111,24 @@ Instructions and bytes, which do not depend on what else a machine does. macOS o
 | --- | --- | --- | --- |
 | Benchmarks (`awfy.tw`), instructions | 9.905 G | 9.921 G | +0.2% |
 | The compiler checking itself, instructions | 8.58 G | 8.60 G | +0.2% |
-| `println("hello")`, file | 75 KB | 215 KB | The renderer is about 104 KB of code |
-| Benchmarks, file | 224 KB | 380 KB | |
-| The compiler, file | 8.6 MB | 11.1 MB | 0.5 MB is code with the renderer, 1.0 MB positions, 0.9 MB tables of calls |
+| `println("hello")`, file | 75 KB | 179 KB | The renderer is about 80 KB of code, and its names take 17 KB |
+| The compiler, file | 8.7 MB | 10.2 MB | 0.5 MB is code with the renderer, 0.5 MB positions, 0.5 MB tables of calls |
 
 - Before this, the compiler was 9.7 MB without any traces. 1 MB of that were tables for unwinding, which nobody reads and which are gone now.
 - The code that is added besides the renderer is in cold places: each trap has a call of its own.
-- A first build of the compiler takes more than a quarter more instructions: clang about 17% more, since it writes and reads assembly in between, and `twk call-table` another 10%.
-  `twk` takes long to start on V8, so each of its processes gets several files. One process for each file needed three times as much.
+- A first build of a small program (`tools/native/programs/collections.tw`, instructions of all processes, the `twk` with Deno, Apple's clang). The first build with traces in a store also
+  compiles the program that shows errors, once for each C compiler and system, which takes 9.8 G:
+
+  | | Without | With traces, before | With traces | With traces, first in its store |
+  | --- | --- | --- | --- | --- |
+  | `-O2` | 32.6 G | 55.6 G | 37.5 G | 53.8 G |
+  | `-O0` | 23.0 G | 48.1 G | 29.4 G | |
+  | `--check` | 52.0 G | 118.6 G | 77.1 G | |
+
+- What is left of it is the way through assembly: clang has to write it, `twk` to read it, and clang to read it again. For each operand the assembler for arm64 compares a name with those of all
+  kinds of registers, which makes it slow: 2.9 G at `-O2`, and 16 G with sanitizers, whose text is much longer. The code for traces itself (`nomerge`, frames) takes clang 0.3% more.
 - After a typical commit the share of this work that is done again is the same as without traces: 12% for half of the commits in [the plan for C files](../per-module-compilation.md).
-- The new encoding also made the compiler as Wasm smaller, from 7.1 MB to 5.7.
+- The new encoding also made the compiler as Wasm smaller, from 7.1 MB to 5.4.
 - Storing the position before each call was not measured. It is at least one store for each call, and the other way costs none.
 
 ## What stays different
@@ -121,11 +144,27 @@ And there are limits:
 - Only frames of Twinkle are shown. C libraries and the runtime are left out, as V8's frames are on Wasm. The walk needs their frame pointers. A C library that was
   compiled without them can end it early, and then the callers behind it are missing. This matters for callbacks from C, which do not exist yet. The generated function
   for a C call could note its own frame before the call, and a callback could go on from there.
-- At most 1000 frames are noted, and 30 shown, on both backends. V8 alone would give 10.
+- At most the 1000 innermost frames are noted, and about 30 lines shown, on both backends. V8 alone would give 10. So a full stack does not show where it started.
 - An error before the program starts, such as a wrong `TW_HEAP_MB`, has no trace.
 - With the address sanitizer (`--check`) a full stack is reported by the sanitizer.
 - The file contains the path of the project's folder, since the source is read from there. `--strip-debug` leaves it out.
 - `cc` has to be clang 21 or later. With an older one there is only `--strip-debug`.
+
+## A line for each call that our inliner removed
+
+Not built. Today `f` calling `g` calling `h`, with `g` put into `f`, shows `h` and then `g`, with the place in `g`. The line of `f` is missing. Clang's own inlining does not have this problem, since
+its assembly names every function on the way.
+
+**How it could work.** The inliner copies a body and walks all of it anyway. For each call that it removes, it would make a number for "code of this file, called from there", and
+write it into the copied positions in place of the number of the file. So a position in the compiler stays as large as it is, and nothing else has to know. Calls inside of copied code
+refer to the number that they were copied under, which gives the whole way. Only `debug_lines.tw` resolves the numbers. An origin in the stored data gets the origin and the position of
+its call, and the renderer writes one line for each step. Code of the library would then need no rule of its own: its lines are left out like those of its frames.
+
+**What it costs**, as an estimate from the compiler: our inliner puts named functions into others in about 3,200 places. Each needs an origin of its own, about 8 to 12 bytes with the changes from
+and to it. That is 25 to 40 KB for the Wasm section and the same for the native file, less than half a percent of either. The work while compiling is one table entry for each removed call.
+Functions that only the inliner of closures and the simplifier move are not in that number.
+
+**What needs care:** passes that compare positions, a cache that stores optimized code, which would need the table too, and the limit of 1000 calls, which counts frames and not lines.
 
 ## What building it showed
 

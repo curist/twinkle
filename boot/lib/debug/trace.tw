@@ -21,13 +21,14 @@
 //! inventing a location.
 
 use lib.source.render
-use lib.source.report.{RenderConfig, Report, SpanLabel}
+use lib.source.report.{RenderConfig}
 
 use .demangle.{demangle_frame_name}
-use .section.{DebugSection, FileEntry}
+use .repeated_calls.{fold_calls}
+use .section.{DebugSection}
 use .stack.{Frame}
 use .symbolicate
-use .symbolicate.{ResolvedFrame}
+use .symbolicate.{FrameLoc, ResolvedFrame}
 
 /// A frame counts as a user frame when it resolved to a source location whose
 /// file is a real project-relative path — i.e. not an `@`-logical stdlib,
@@ -51,17 +52,6 @@ fn user_frames(resolved: Vector<ResolvedFrame>) Vector<ResolvedFrame> {
   }
 
   out
-}
-
-fn primary_label(resolved: Vector<ResolvedFrame>) SpanLabel? {
-  for rf in resolved {
-    case rf.span {
-      .Some(sp) => return .Some(.{ span: sp, label: .None, is_primary: true }),
-      .None => {},
-    }
-  }
-
-  .None
 }
 
 /// The headline-only degradation shared by the trap renderers: `head` plus the
@@ -91,9 +81,9 @@ fn backtrace_lines(resolved: Vector<ResolvedFrame>) Vector<String> {
   out
 }
 
-// A deep recursion can have any number of frames, and only the innermost ones are captured. So nobody
-// knows here how many there really are.
-most_frames := 30
+// The runtime in JS asks V8 for 1000 frames (`Error.stackTraceLimit`), and up to ten of them can be its own, around those
+// of the program.
+most_frames := 990
 
 /// Render a full runtime trap trace for `message`, mapping the `frames` of V8 through the
 /// debug `section`. `config` controls ANSI color; `source_root` is the
@@ -108,18 +98,19 @@ pub fn render_trace(
   source_root: String,
 ) String {
   render_frames(
-    section.files,
     symbolicate.symbolicate(section, frames),
+    frames.len() >= most_frames,
     message,
     config,
     source_root,
   )
 }
 
-/// The same for frames whose positions are known, wherever they come from.
+/// The same for frames whose positions are known, wherever they come from. If the stack had more of them, `cut_off` says
+/// that the outermost ones are missing.
 pub fn render_frames(
-  files: Vector<FileEntry>,
   resolved: Vector<ResolvedFrame>,
+  cut_off: Bool,
   message: String,
   config: RenderConfig,
   source_root: String,
@@ -134,36 +125,28 @@ pub fn render_frames(
   } else {
     resolved
   }
-  primary := primary_label(chosen)
-
-  labels := case primary {
-    .Some(l) => [l],
+  head := render.headline(config, .Error, message)
+  source := case chosen.find(fn(rf) { rf.location.is_some() }).and_then(fn(rf) { rf.location }) {
+    .Some(at) => source_lines(at, config, source_root),
     .None => [],
   }
-
-  // Only the file of the snippet is read.
-  shown := files.filter(fn(f) {
-    labels.any(fn(l) { l.span.file_id == f.file_id })
-  })
-  reg := symbolicate.build_disk_registry(shown, source_root)
-  report: Report = .{ severity: .Error, title: message, labels, help_lines: [] }
-  head := render.render(report, reg, config)
-  bt := backtrace_lines(chosen)
-  if bt.len() > most_frames {
-    bt = .slice(0, most_frames).append("  ... and more calls")
-  }
-
-  snippet_ok := case primary {
-    .Some(l) => case reg.line_col(l.span) {
-      .Some(_) => true,
-      .None => false,
-    },
-    .None => false,
-  }
+  bt := fold_calls(backtrace_lines(chosen), cut_off)
 
   cond {
     bt.len() == 0 => no_trace_note(head),
-    snippet_ok => "${head}\n\n${bt.join("\n")}",
+    source.len() > 0 => "${head}\n${source.join("\n")}\n\n${bt.join("\n")}",
     _ => "${head}\n\n${bt.join("\n")}\n\n  source unavailable",
+  }
+}
+
+// Empty if the file cannot be read, or does not have this line any more.
+fn source_lines(at: FrameLoc, config: RenderConfig, source_root: String) Vector<String> {
+  case symbolicate.line_of_file(source_root, at.file, at.line) {
+    .Some(text) => render.excerpt(
+      config,
+      at.file,
+      .{ text, line: at.line, column: at.column, width: at.width },
+    ),
+    .None => [],
   }
 }

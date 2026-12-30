@@ -58,7 +58,11 @@ fn added(lines: Vector<String>) Result<Vector<String>, String> {
 // Objects stay in a store under this version. If the code changes and the version does not, a build takes old ones.
 fn test_version_is_that_of_the_code() Result<Void, String> {
   code := ""
-  for file in ["boot/compiler/codegen/c/call_table.tw", "boot/lib/debug/function_key.tw"] {
+  for file in [
+    "boot/compiler/codegen/c/call_table.tw",
+    "boot/lib/debug/function_key.tw",
+    "boot/lib/debug/steps.tw",
+  ] {
     text := try fs
       .read_text(file)
       .map_err(fn(_) {
@@ -71,6 +75,17 @@ fn test_version_is_that_of_the_code() Result<Void, String> {
     }
   }
   assert.equal(version, (hash_text(code) & 0xFFFFFFFF).to_hex())
+}
+
+// The key of a name has two lines.
+fn keys(names: Vector<String>) Vector<String> {
+  names.fold(
+    [],
+    fn(out, name) {
+      key := key_of(name)
+      out.append("\t.long ${key & 0xffffffff}").append("\t.short ${key >> 32}")
+    },
+  )
 }
 
 fn from(lines: Vector<String>, first: String) Vector<String> {
@@ -107,21 +122,19 @@ fn test_macos() Result<Void, String> {
       "\t.p2align 2",
       "tw_calls_3:",
       "Ltw_calls:",
-      "\t.long Ltw_calls_end-Ltw_calls,1,Ltw_calls_names-Ltw_calls",
-      "\t.long _outer-Ltw_calls,Ltw4-Ltw_calls",
-      "Ltw4:",
+      "\t.long Ltw_calls_end-Ltw_calls,1,Ltw_calls_names-Ltw_calls,4",
+      "\t.long _outer-Ltw_calls",
       "\t.uleb128 Lfunc_end0-_outer,Ltw1-_outer",
       "\t.uleb128 2",
       "\t.uleb128 0,0,0",
       "\t.uleb128 1,4,1",
       "\t.uleb128 2",
-      "\t.uleb128 Ltw2-_outer,1,3",
-      "\t.uleb128 Ltw3-Ltw2,2,7",
+      "\t.uleb128 (Ltw2-_outer)*2+3",
+      "\t.uleb128 (Ltw3-Ltw2)*2+7,17,2",
       "Ltw_calls_names:",
-      "\t.quad ${key_of("outer")}",
-      "\t.quad ${key_of("inner")}",
-      "Ltw_calls_end:",
-    ],
+    ]
+      .concat(keys(["outer", "inner"]))
+      .append("Ltw_calls_end:"),
   )
 }
 
@@ -138,20 +151,18 @@ fn test_linux() Result<Void, String> {
       "\t.p2align 2",
       "tw_calls_3:",
       ".Ltw_calls:",
-      "\t.long .Ltw_calls_end-.Ltw_calls,1,.Ltw_calls_names-.Ltw_calls",
-      "\t.long outer-.Ltw_calls,.Ltw3-.Ltw_calls",
-      ".Ltw3:",
+      "\t.long .Ltw_calls_end-.Ltw_calls,1,.Ltw_calls_names-.Ltw_calls,1",
+      "\t.long outer-.Ltw_calls",
       "\t.uleb128 .Lfunc_end0-outer,.Ltw1-outer",
       "\t.uleb128 2",
       "\t.uleb128 0,0,0",
       "\t.uleb128 1,4,1",
       "\t.uleb128 1",
-      "\t.uleb128 .Ltw2-outer,2,7",
+      "\t.uleb128 (.Ltw2-outer)*8+7,29,2",
       ".Ltw_calls_names:",
-      "\t.quad ${key_of("outer")}",
-      "\t.quad ${key_of("inner")}",
-      ".Ltw_calls_end:",
-    ],
+    ]
+      .concat(keys(["outer", "inner"]))
+      .append(".Ltw_calls_end:"),
   )
 }
 
@@ -161,7 +172,7 @@ fn test_for_debugger() Result<Void, String> {
   for line in elf {
     try assert.is_true(lines.contains(line))
   }
-  assert.is_true(lines.contains("\t.uleb128 .Ltw2-outer,2,7"))
+  assert.is_true(lines.contains("\t.uleb128 (.Ltw2-outer)*8+7,29,2"))
 }
 
 fn test_unfit_assembly() Result<Void, String> {

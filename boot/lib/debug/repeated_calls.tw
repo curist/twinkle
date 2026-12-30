@@ -1,0 +1,124 @@
+//! The calls of a trace as lines to read: what repeats itself, as in a recursion, is there once with how often. The innermost
+//! calls stay, since the error is there, and so do the outermost ones, which say where it started.
+
+// Of calls that lead to each other in turns, up to this many are found.
+most_in_turns := 30
+
+// Fewer lines are easier to read as they are.
+least_folded := 3
+
+most_lines := 30
+
+outermost_lines := 9
+
+// A line of the text, and the number of calls that it stands for.
+type Line = .{ text: String, calls: Int }
+
+// From one place in the list on: the first `period` calls, and how many behind them only repeat these.
+type Repetition = .{ period: Int, folded: Int }
+
+/// `calls` has a line for each call, the innermost first. If they are not all known, `cut_off` says that the
+/// outermost ones are missing.
+pub fn fold_calls(calls: Vector<String>, cut_off: Bool) Vector<String> {
+  lines := folded_lines(calls, numbered(calls), cut_off)
+  n := lines.len()
+  outermost := outermost_lines
+  if n <= most_lines {
+    return lines.map(fn(l) { l.text })
+  }
+  if cut_off {
+    outermost = 0
+  }
+  first := most_lines - outermost - 1
+  hidden := 0
+  shown: Vector<String> = []
+  for l, i in lines {
+    if i < first or i >= n - outermost {
+      if hidden > 0 {
+        shown = .append("  ... ${hidden} more calls")
+        hidden = 0
+      }
+      shown = .append(l.text)
+    } else {
+      hidden = hidden + l.calls
+    }
+  }
+  if cut_off {
+    shown = .append(more_calls)
+  }
+  shown
+}
+
+more_calls := "  ... and more calls"
+
+// The same number for the same text, which is faster to compare.
+fn numbered(calls: Vector<String>) Vector<Int> {
+  known: Vector<String> = []
+  collect call in calls {
+    case known.position(fn(k) { k == call }) {
+      .Some(i) => i,
+      .None => {
+        known = .append(call)
+        known.len() - 1
+      },
+    }
+  }
+}
+
+fn folded_lines(calls: Vector<String>, ids: Vector<Int>, cut_off: Bool) Vector<Line> {
+  n := calls.len()
+  lines: Vector<Line> = []
+  at := 0
+  for at < n {
+    r := repetition_at(ids, at, cut_off)
+    for i in at..at + r.period {
+      lines = .append(.{ text: calls[i], calls: 1 })
+    }
+    at = at + r.period + r.folded
+    if r.folded > 0 {
+      lines = .append(.{ text: r.text(cut_off and at == n), calls: r.folded })
+    }
+  }
+  if cut_off and !lines.last().map(fn(l) { l.calls > 1 }).unwrap_or(false) {
+    lines = .append(.{ text: more_calls, calls: 0 })
+  }
+  lines
+}
+
+fn text(r: Repetition, without_end: Bool) String {
+  what := if r.period == 1 {
+    "call"
+  } else {
+    "${r.period} calls"
+  }
+  times := r.folded / r.period
+  how_often := cond {
+    without_end => "over and over",
+    times == 1 => "once more",
+    _ => "${times} more times",
+  }
+  "  ... the same ${what} ${how_often}"
+}
+
+fn repetition_at(ids: Vector<Int>, at: Int, cut_off: Bool) Repetition {
+  n := ids.len()
+  best := Repetition.{ period: 1, folded: 0 }
+  for period in 1..most_in_turns + 1 {
+    end := at + period
+    for end < n and ids[end] == ids[end - period] {
+      end = .inc()
+    }
+
+    // The last round can be incomplete only if the list ends too early.
+    behind := end - at - period
+    folded := if cut_off and end == n {
+      behind
+    } else {
+      behind - behind % period
+    }
+    if folded >= least_folded and folded > best.folded {
+      best = .{ period, folded }
+    }
+  }
+  best
+}

@@ -21,8 +21,8 @@ SUITES = ['native_build']
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
     # Each part of the key
-    ('the options are not in the key', BUILD, '      store.key(tools.options),\n', ''),
-    ('what a file in an option has in it is not in the key', BUILD, '      store.key(tools.options.map(content_behind)),\n', ''),
+    ('the options are not in the key', BUILD, ' store.key(options),', ''),
+    ('what a file in an option has in it is not in the key', BUILD, ' store.key(options.map(content_behind)),', ''),
     ('the version of the compiler is not in the key', TOOLS, 'identity: [version, file]', 'identity: [file]'),
     ('the file of the compiler is not in the key', TOOLS, 'identity: [version, file]', 'identity: [version]'),
     ('the path of the compiler is not in the key', BUILD, 'store.key(tools.words)', '""'),
@@ -31,13 +31,13 @@ MISTAKES = [
     ('headers are not in the key', BUILD, 'store.key([f.name, f.text])', '""'),
     ('the text is not in the key', BUILD, 'key: store.key([b.common, b.steps(kind), f.name, f.text])', 'key: store.key([b.common, b.steps(kind), f.name])'),
     ('the name is not in the key', BUILD, 'key: store.key([b.common, b.steps(kind), f.name, f.text])', 'key: store.key([b.common, b.steps(kind), f.text])'),
-    ('what C by hand includes is not in the key', BUILD, 'key: store.key([b.common, name, hash])', 'key: store.key([b.common, name])'),
+    ('what C by hand includes is not in the key', BUILD, 'key: store.key([b.common, b.steps(.Plain), name, hash])', 'key: store.key([b.common, b.steps(.Plain), name])'),
     ('the version of the tables is not in the key', BUILD, '    .Traced => b.tables,\n    _ => "",\n', '    _ => "",\n'),
     ('the version of the tables is in every key', BUILD, '    .Traced => b.tables,\n    _ => "",\n', '    _ => b.tables,\n'),
     ('what happens to a file is not in the key', BUILD, 'b.steps(kind), ', ''),
     # Files in the store
-    ('half an object is kept', BUILD, '  messages = .concat(try b.compile(u, options.concat(["-c", source, "-o", object])))\n',
-     '  compiled := b.compile(u, options.concat(["-c", source, "-o", object]))\n  _ := b.kept.put(u.key, b.in_folder(object), b.folder)\n  messages = .concat(try compiled)\n'),
+    ('half an object is kept', BUILD, '  messages = .concat(try b.compile(u, options, ["-c", source, "-o", object]))\n',
+     '  compiled := b.compile(u, options, ["-c", source, "-o", object])\n  _ := b.kept.put(u.key, b.in_folder(object), b.folder)\n  messages = .concat(try compiled)\n'),
     ('nothing is kept', BUILD, '.put(u.key, b.in_folder(object), b.folder)', '.put("${u.key} ", b.in_folder(object), b.folder)'),
     ('using an object does not count', STORE, '      _ := fs.touch(kept)\n', ''),
     ('the newest goes first', STORE, 'b.modified.compare(a.modified)', 'a.modified.compare(b.modified)'),
@@ -48,6 +48,10 @@ MISTAKES = [
     ('functions get no tables', BUILD, '  if b.tables != "" and text', '  if false and text'),
     ('functions get tables without traces', BUILD, '  if b.tables != "" and text', '  if text'),
     ('what shows errors is compiled like the program', BUILD, 'b.unit(.Renderer, f)', 'b.unit(.Plain, f)'),
+    ('what shows errors gets the options of the program', BUILD, 'b.tools.always.concat(options_for_RENDERER)', 'b.tools.options.concat(options_for_RENDERER)'),
+    ('the C of what shows errors is made each time', BUILD, '    _ := b.kept.put(key, file, b.folder)\n', ''),
+    ('the C of what shows errors is that of an older compiler', BUILD, 'store.key(["renderer", traces.compiler])', 'store.key(["renderer"])'),
+    ('a part of the C of what shows errors is enough', BUILD, '    if at < start or at > text.len() {\n', '    if false {\n'),
     ('debuggers get no lines', BUILD, 'table_name(path.stem(u.name)), b.debugger)', 'table_name(path.stem(u.name)), false)'),
     # The program
     ('messages have folders that are gone', BUILD, '  done.stderr = .replace("${b.folder}/", "")\n', ''),
