@@ -332,9 +332,7 @@ TW_INLINE int64_t tw_trunc(double x) {
 TW_INLINE int64_t tw_bits(double x) {
   int64_t n;
   memcpy(&n, &x, 8);
-  // A NaN that a calculation gives has the sign set on x86-64, and not on arm64 or if clang calculates
-  // ahead. Here it never has. A NaN with other bits as well keeps all of them.
-  return n == (int64_t)0xFFF8000000000000 ? 0x7FF8000000000000 : n;
+  return n;
 }
 TW_INLINE double tw_from_bits(int64_t n) {
   double x;

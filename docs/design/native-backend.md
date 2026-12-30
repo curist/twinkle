@@ -935,7 +935,7 @@ they were. Where systems would show a difference, the runtime does the work itse
 | Default size of the heap | A container can have far less memory than the machine, and is stopped without a message if it takes more | Half of what the machine has, or half of the limit of the container or service. No POSIX call tells that limit, so it is read from files (cgroup v2 and v1), which are not there on macOS |
 | Errors of files | The texts of macOS, glibc and musl differ, and all of them from those on Wasm | The code, text and full path that programs see on Wasm. Paths are resolved first, as there: `""` is the current folder, and `missing/..` exists |
 | Order of a folder | The system's own, different on each | By name |
-| NaN | x86-64 sets the sign of a NaN that it calculates, arm64 does not, and clang gives one without if it calculates ahead | `Float.bits` gives the one without a sign everywhere, also if somebody made the one with a sign by hand. A NaN with other bits keeps them. Wasm leaves the sign open |
+| NaN | x86-64 sets the sign of a NaN that it calculates, arm64 does not, and clang gives one without if it calculates ahead | The compiler removes the sign in `Float.bits`, for Wasm too, which leaves it open. A NaN with other bits keeps them |
 | `char` | Has no sign on Linux with arm64 | `-fsigned-char` |
 | `memcmp` | One byte after the other in musl | A function of our own for strings |
 | Standard output | musl ignores a wish for a larger buffer | We bring the buffer |
