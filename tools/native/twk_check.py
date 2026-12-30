@@ -58,7 +58,9 @@ NATIVE = [
                               ['build', 'cmd/main.tw', '--native', '--c-options', '-no-such-option']]),
 ]
 # In the repository itself, which none of them changes.
-LARGE = [['check'], ['lint'], ['fmt', '--check'], ['ir', 'boot/lib/json.tw', '--opt'], ['lint', 'boot/tests/main.tw']]
+LARGE = [['fmt', '--check'], ['ir', 'boot/lib/json.tw', '--opt']]
+# These need more memory than a container has.
+LARGEST = [['check'], ['lint'], ['lint', 'boot/tests/main.tw']]
 ASKED = ['hover', 'definition', 'typeDefinition', 'references', 'prepareRename', 'rename', 'documentHighlight', 'completion', 'signatureHelp']
 ABOUT_FILE = ['documentSymbol', 'formatting', 'foldingRange', 'inlayHint', 'codeAction']
 
@@ -241,7 +243,7 @@ def main():
         wanted = [(name, lines) for name, lines in CASES + NATIVE * there if not args.names or name in args.names]
         done = [pool.submit(case, *c) for c in wanted]
         if not args.names or 'large' in args.names:
-            done += [pool.submit(large, line) for line in LARGE]
+            done += [pool.submit(large, line) for line in LARGE + LARGEST * there]
         for result in done:
             report(*result.result())
         if not args.names or 'lsp' in args.names:
@@ -261,7 +263,7 @@ def main():
             report('builds itself', [x for x in made if isinstance(x, str)] or ([] if made[0] == made[1] else ['another program than with Deno']))
         if not args.names or 'no compiler' in args.names:
             # What the shell finds without a PATH of its own is not looked at.
-            nothing = {} if not there else {'PATH': '/no/such/folder', 'CC': ''}
+            nothing = {'TWINKLE_STORE': 'store', **({'PATH': '/no/such/folder', 'CC': ''} if there else {})}
             place = f'{work}/no_compiler'
             shutil.copytree(f'{HERE}/commands', place)
             found = run([*makers['native'], 'build', 'cmd/main.tw', '--native'], place, nothing)

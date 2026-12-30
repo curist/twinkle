@@ -39,8 +39,9 @@ pub fn find(req: Request, folder: String) Result<Toolchain, String> {
       "CC is '${req.variable("CC")}', but ${why}"
     }),
     _ => case zig(req, folder) {
-      // It accepts the address sanitizer and then checks nothing.
-      .Ok(found) => if checked("") {
+      // It accepts the address sanitizer and then checks nothing. For another system there is only zig, and it has
+      // the checks for undefined behaviour.
+      .Ok(found) => if req.system == "" and checked("") {
         try clang(req, folder)
       } else {
         is_zig = true

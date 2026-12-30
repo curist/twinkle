@@ -46,6 +46,7 @@ MISTAKES = [
     ('files are in the order of the compiler', BUILD, '  units = .sort_by(fn(x, y) { x.name.compare(y.name) })\n', ''),
     ('zig makes programs for one distribution', TOOLS, 'if is_zig and req.system == ""', 'if false'),
     ('zig checks nothing without a word', TOOLS, 'checked("") {', 'false {'),
+    ('the clang of this system compiles for another one', TOOLS, 'req.system == "" and checked("")', 'checked("")'),
 ]
 
 if __name__ == '__main__':

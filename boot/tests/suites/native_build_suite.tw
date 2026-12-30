@@ -450,8 +450,9 @@ pub fn suite() runner.Suite {
             req := p.ask(own)
             req.c_options = ["-fsanitize=undefined"]
             try assert.err_contains(build.build(req), "this is clang")
-            req.c_options = ["-fsanitize=address"]
             req.system = "x86_64-linux-musl"
+            try assert.err_contains(build.build(req), "this is zig")
+            req.c_options = ["-fsanitize=address"]
             try assert.err_contains(build.build(req), "needs the clang of the system")
             p.variables["CC"] = "no-such-compiler -x"
             assert.err_contains(
