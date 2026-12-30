@@ -565,7 +565,10 @@ fn test_the_collector_knows_all_references() Result<Void, String> {
   linked.globals = .append(.{ name: "held", mutable: true, ty: .Anyref, init: [.RefNull(.None_)] })
   c := try c_of(linked)
   for expected in [
-    "= {sizeof(struct Pair), 0, 2, TW_OFFSETS(0)},",
+    // The types and references of the runtime for tasks come first.
+    "TW_TASK_TYPES,",
+    "TW_TASK_OFFSETS,",
+    "[6] = {sizeof(struct Pair), 0, 2, TW_OFFSETS(4)},",
     "offsetof(struct Pair, f_a),",
     "offsetof(struct Pair, f_b),",
     "= {sizeof(struct Numbers), sizeof(((struct Numbers *)0)->at[0]), 0, 0},",

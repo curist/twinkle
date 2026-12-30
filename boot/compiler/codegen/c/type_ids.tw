@@ -16,6 +16,10 @@ pub type TypeIds = .{
   parent: Dict<String, String>,
 }
 
+/// The id of the first type of the program. 0 is not the type of any object, and the others below are for tasks and
+/// channels, see `TW_TASK` in `tools/native/twinkle.h`.
+pub first_of_program: Int = 6
+
 type Numbering = .{ ids: TypeIds, next: Int }
 
 pub fn type_ids(types: Vector<TypeDef>) TypeIds {
@@ -58,8 +62,7 @@ pub fn type_ids(types: Vector<TypeDef>) TypeIds {
     }
   }
 
-  // 0 is not the type of any object.
-  n := Numbering.{ ids, next: 1 }
+  n := Numbering.{ ids, next: first_of_program }
   for td in distinct {
     name := type_def_name(td)
     if is_object(td) and !n.ids.parent.has(name) {

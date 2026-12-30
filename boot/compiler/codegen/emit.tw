@@ -3583,11 +3583,11 @@ fn emit_intrinsic_task_spawn(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   // Spawn hands the task closure to `task_create`, which registers it and
-  // returns an i32 id; wrap that id in the `Task<T>` handle struct. No result
+  // returns its state; wrap that in the `Task<T>` handle struct. No result
   // is boxed here — the body has not run yet, so result boxing lives in
   // `__task_run`.
   buf = emit_atom(args[0], ctx, buf) // closure (anyref)
-  buf = .append(.Call(task_abi.sym_task_create)) // -> i32 task id
+  buf = .append(.Call(task_abi.sym_task_create)) // -> state of the task
   buf = .append(.StructNew("rt_types__Task"))
   buf.append(.LocalSet(result_idx))
 }
@@ -3599,12 +3599,12 @@ fn emit_intrinsic_task_await(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // Unwrap the task id, suspend through `suspend_await`, and unbox the boxed
+  // Unwrap the state of the task, suspend through `suspend_await`, and unbox the boxed
   // result to the statically known type. The scheduler parks the caller until
   // the target settles (or re-traps on a failed target).
   buf = emit_atom(args[0], ctx, buf)
   buf = .append(.RefCast(false, .Named("rt_types__Task")))
-  buf = .append(.StructGet("rt_types__Task", 0)) // task id
+  buf = .append(.StructGet("rt_types__Task", 0)) // state
   buf = .append(.Call(task_abi.sym_suspend_await)) // -> anyref result
   store_whole(ctx, result_idx, emit_unbox_from_anyref(result_mono, ctx.backend, buf))
 }
@@ -3616,7 +3616,7 @@ fn emit_intrinsic_task_try_await(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // Unwrap the task id and suspend through `suspend_try_await`, which never
+  // Unwrap the state of the task and suspend through `suspend_try_await`, which never
   // re-traps: it parks the caller until the target settles, then hands back an
   // opaque discriminant. `try_await_is_ok` selects the arm; the Ok arm unboxes
   // the task value, the Err arm pulls the failure message as a String. We build
@@ -3648,7 +3648,7 @@ fn emit_intrinsic_task_try_await(
 
   buf2 := emit_atom(args[0], ctx, buf)
   buf2 = .append(.RefCast(false, .Named("rt_types__Task")))
-  buf2 = .append(.StructGet("rt_types__Task", 0)) // task id
+  buf2 = .append(.StructGet("rt_types__Task", 0)) // state
   result := buf2
     .append(.Call(task_abi.sym_suspend_try_await))
     .append(.LocalSet(raw_local))
@@ -3664,7 +3664,7 @@ fn emit_intrinsic_task_yield(result_idx: Int, buf: Vector<Instr>) Vector<Instr> 
 }
 
 // ── Channel intrinsics (scheduler-backed) ─────────────────────────────
-fn emit_channel_id(arg: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
+fn emit_channel_state(arg: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
   buf2 := emit_atom(arg, ctx, buf)
   buf2
     .append(.RefCast(false, .Named("rt_types__Channel")))
@@ -3714,7 +3714,7 @@ fn emit_intrinsic_channel_send(
   closed := variant_emit.new_variant(send_error_layout, 0, [])
   err_body := variant_emit.new_variant(result_layout, 1, closed)
 
-  buf2 := emit_channel_id(args[0], ctx, buf)
+  buf2 := emit_channel_state(args[0], ctx, buf)
   buf3 := emit_erased_container_ingress(args[1], ctx, buf2)
   result := buf3
     .append(.Call(task_abi.sym_channel_send))
@@ -3743,7 +3743,7 @@ fn emit_intrinsic_channel_recv(
     [.LocalGet(raw_local), .Call(task_abi.sym_channel_recv_value)],
   )
 
-  buf2 := emit_channel_id(args[0], ctx, buf)
+  buf2 := emit_channel_state(args[0], ctx, buf)
   has_value := buf2
     .append(.Call(task_abi.sym_channel_recv))
     .append(.LocalSet(raw_local))
@@ -3758,7 +3758,7 @@ fn emit_intrinsic_channel_close(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  buf2 := emit_channel_id(args[0], ctx, buf)
+  buf2 := emit_channel_state(args[0], ctx, buf)
   buf2
     .append(.Call(task_abi.sym_channel_close))
     .append(.I32Const(0))

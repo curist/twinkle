@@ -725,8 +725,7 @@ function makeHostImports(b, runtime) {
       // boundary: try_await may recover it, while unrecovered failures still
       // reject the enclosing run. Top-level direct-runtime errors retain the
       // existing write-then-throw behavior.
-      const inSpawnedTask = runtime.scheduler?.current !== undefined
-        && runtime.scheduler.current !== 0;
+      const inSpawnedTask = runtime.scheduler?.isInSpawnedTask();
       if (!runtime.suppressErrorPrint && !inSpawnedTask) write(runtime.stderr, msg + "\n");
       const err = new Error("host.error: " + msg);
       err.twinkleMessage = msg; // raw message for the trap renderer
@@ -1074,10 +1073,44 @@ function makeTaskUnavailableImports() {
 // Cooperative task scheduler (JSPI binding of the abstract suspension intrinsics)
 // ---------------------------------------------------------------------------
 
-// What a task without a result ends with, the i31 of zero.
-const VOID_RESULT = 0;
+/**
+ * What a `Task` or `Channel` of the program holds, in a field that only it refers to. The engine has
+ * one collector for the objects of Wasm and JavaScript, so when the program cannot reach a
+ * task or channel any more, its state is freed with all that is in it.
+ */
+class State {
+  // Older compilers wrote programs that hold a number instead, and the engine asks for it here.
+  [Symbol.toPrimitive]() {
+    throw new Error(
+      "this program was compiled by an older version of Twinkle, whose tasks and channels this " +
+      "runtime does not know. Compile it again",
+    );
+  }
+}
 
-const CLOSED_CHANNEL = { capacity: 0, buffer: [], sendQ: [], recvQ: [], closed: true };
+class TaskState extends State {
+  constructor(number, closure) {
+    super();
+    this.number = number; // in the order in which the tasks were started
+    this.closure = closure; // until it runs
+    this.state = "new"; // then "running", "done" or "failed"
+    this.result = undefined;
+    this.error = null;
+    this.waiters = [];
+    this.awaited = false;
+  }
+}
+
+class ChannelState extends State {
+  constructor(capacity) {
+    super();
+    this.capacity = capacity;
+    this.buffer = [];
+    this.sendQ = [];
+    this.recvQ = [];
+    this.closed = false;
+  }
+}
 
 /**
  * The JS host side of Twinkle's stackful Task<T> model. The compiler lowers
@@ -1088,11 +1121,11 @@ const CLOSED_CHANNEL = { capacity: 0, buffer: [], sendQ: [], recvQ: [], closed: 
  *
  * Each task body runs on its own JSPI stack via promising(__task_run). A body
  * suspends by calling a Suspending import that returns a Promise the scheduler
- * controls; resuming = resolving that Promise. All host imports speak plain
- * i32 task ids — JS never constructs or inspects a Task<T> GC struct.
+ * controls; resuming = resolving that Promise. All host imports take and give
+ * the TaskState or ChannelState — JS never inspects a Task<T> GC struct.
  *
  * Concurrency invariant: at most one task has the turn, and scheduler.current is
- * its id. runOne gives the turn by resolving exactly one parked Promise (or
+ * its state. runOne gives the turn by resolving exactly one parked Promise (or
  * starting one body); the task keeps it until it parks, completes or fails.
  *
  * Wasm code is not always on the stack during a turn: a Suspending import that
@@ -1103,7 +1136,11 @@ const CLOSED_CHANNEL = { capacity: 0, buffer: [], sendQ: [], recvQ: [], closed: 
  * schedule() does nothing while a turn is held.
  */
 function createTaskScheduler(bridge, library = null) {
-  const TOP = 0;
+  // Top-level is a pseudo-task so it can be parked as an await-waiter. It is
+  // "awaited" by definition (its failure is the program's failure).
+  const top = new TaskState(0, null);
+  top.state = "running";
+  top.awaited = true;
   // Upper bound on how long continuous Task.yield()ing may withhold the host
   // event loop. suspend_yield normally re-schedules via a microtask (cheap), but
   // a task that yields in a tight loop would then keep the microtask queue
@@ -1112,18 +1149,13 @@ function createTaskScheduler(bridge, library = null) {
   // least this often lets the event loop service timers and IO between yields.
   const YIELD_MACROTASK_MS = 4;
   const s = {
-    nextId: 1,
-    nextChannelId: 1,
-    current: TOP,
+    started: 0, // how many tasks were
+    current: top,
     turnHeld: true, // a task is executing; top-level has the first turn
-    // The program holds a task or channel as a number, so nothing says when it no longer does.
-    // What can be known without an entry has none: a task in neither of the first two maps has
-    // ended without a result, and a channel that is not in the map is closed and empty.
-    tasks: new Map(), // those that have not ended, or have failed
-    results: new Map(), // of the others, by id
-    failures: new Map(), // the failed tasks that nobody has awaited
-    channels: new Map(),
-    runnable: [], // entries: {kind:'start', id} | {kind:'resume', id, fire}
+    // The failed tasks that nobody has awaited. One that the program cannot reach any more stays
+    // here, since JavaScript does not say so, and its failure may have to be reported.
+    failures: new Set(),
+    runnable: [], // entries: {kind:'start', task} | {kind:'resume', task, fire}
     pendingHost: 0, // in-flight timers / stdin reads
     blockedOnTask: 0, // tasks parked awaiting another task
     blockedOnChannel: 0, // tasks parked sending/receiving on a channel
@@ -1139,13 +1171,6 @@ function createTaskScheduler(bridge, library = null) {
   s.done = new Promise((res, rej) => {
     s.doneResolve = res;
     s.doneReject = rej;
-  });
-
-  // Top-level is a pseudo-task so it can be parked as an await-waiter. It is
-  // "awaited" by definition (its failure is the program's failure).
-  s.tasks.set(TOP, {
-    id: TOP, closure: null, state: "running", result: undefined, error: null,
-    waiters: [], awaited: true,
   });
 
   const asError = (e) => (e instanceof Error ? e : new Error(String(e)));
@@ -1166,7 +1191,7 @@ function createTaskScheduler(bridge, library = null) {
   }
 
   // In the order in which the tasks were started.
-  const unawaitedFailures = () => [...s.failures.values()].sort((a, b) => a.id - b.id);
+  const unawaitedFailures = () => [...s.failures].sort((a, b) => a.number - b.number);
 
   function checkQuiescence() {
     if (s.pumping || s.runnable.length > 0 || s.pendingHost > 0) return;
@@ -1225,23 +1250,19 @@ function createTaskScheduler(bridge, library = null) {
       return;
     }
     s.turnHeld = true;
-    s.current = entry.id;
+    const rec = entry.task;
+    s.current = rec;
     if (entry.kind === "start") {
-      const rec = s.tasks.get(entry.id);
-      if (!rec || rec.state !== "new") {
-        yieldTurn();
-        return;
-      }
       rec.state = "running";
       let p;
       try {
         p = s.promisingTaskRun(rec.closure);
         rec.closure = null;
       } catch (e) {
-        onFail(entry.id, e);
+        onFail(rec, e);
         return;
       }
-      p.then((r) => onComplete(entry.id, r), (e) => onFail(entry.id, e));
+      p.then((r) => onComplete(rec, r), (e) => onFail(rec, e));
     } else {
       // resume: deliver a parked value/rejection with current set to the owner.
       entry.fire();
@@ -1258,74 +1279,57 @@ function createTaskScheduler(bridge, library = null) {
         // Err-shaped discriminant so the awaiter can recover it as a Result.
         if (w.tryMode) {
           const result = tryFailResult(rec.error);
-          s.runnable.push({ kind: "resume", id: w.id, fire: () => w.resolve(result) });
+          s.runnable.push({ kind: "resume", task: w.task, fire: () => w.resolve(result) });
         } else {
           const err = asError(rec.error);
-          s.runnable.push({ kind: "resume", id: w.id, fire: () => w.reject(err) });
+          s.runnable.push({ kind: "resume", task: w.task, fire: () => w.reject(err) });
         }
       } else {
         const result = w.tryMode ? { kind: "ok", value: rec.result } : rec.result;
-        s.runnable.push({ kind: "resume", id: w.id, fire: () => w.resolve(result) });
+        s.runnable.push({ kind: "resume", task: w.task, fire: () => w.resolve(result) });
       }
     }
   }
 
-  function onComplete(id, result) {
-    const rec = s.tasks.get(id);
-    if (!rec) return;
+  function onComplete(rec, result) {
     rec.state = "done";
     rec.result = result;
-    s.tasks.delete(id);
-    if (result !== VOID_RESULT) s.results.set(id, result);
     wakeWaiters(rec);
-    if (id === TOP) {
+    if (rec === top) {
       // Top-level finished; drain spawned-but-unawaited tasks before exit.
       s.topLevelDone = true;
     }
     yieldTurn();
   }
 
-  function onFail(id, err) {
-    const rec = s.tasks.get(id);
-    if (!rec) return;
+  function onFail(rec, err) {
     rec.state = "failed";
     rec.error = err;
-    if (id === TOP) {
+    if (rec === top) {
       // A top-level trap/exit is the program's outcome; do not drain.
       settleDone(() => s.doneReject(asError(err)));
       return;
     }
-    if (!rec.awaited) s.failures.set(id, rec);
+    if (!rec.awaited) s.failures.add(rec);
     wakeWaiters(rec);
     yieldTurn();
   }
 
   // --- abstract suspension intrinsics (host import implementations) ---
 
-  // task_create(closure) -> i32 : eager-enqueue, do NOT run the body now.
+  // task_create(closure) -> state : eager-enqueue, do NOT run the body now.
   function taskCreate(closure) {
-    const id = s.nextId++;
-    s.tasks.set(id, {
-      id, closure, state: "new", result: undefined, error: null,
-      waiters: [], awaited: false,
-    });
-    s.runnable.push({ kind: "start", id });
+    const task = new TaskState(++s.started, closure);
+    s.runnable.push({ kind: "start", task });
     // The task that has the turn keeps it until it parks/completes, at which
     // point yieldTurn() starts this body. No synchronous start here.
-    return id;
+    return task;
   }
 
-  // The state and result or error of the task if it has ended, otherwise null.
-  function endedTask(what, targetId) {
-    const tid = Number(targetId);
-    const target = s.tasks.get(tid);
-    if (!target) {
-      if (!(tid > TOP && tid < s.nextId)) throw new Error(what + ": invalid task id " + tid);
-      return { state: "done", result: s.results.has(tid) ? s.results.get(tid) : VOID_RESULT };
-    }
-    if (target.state !== "failed") return null;
-    s.failures.delete(tid);
-    return target;
+  // Whether the task has ended. Whoever asks gets to know its failure, if there is one.
+  function hasEnded(task) {
+    if (task.state === "failed") s.failures.delete(task);
+    return task.state === "failed" || task.state === "done";
   }
 
   function resultOf(ended) {
@@ -1336,36 +1340,32 @@ function createTaskScheduler(bridge, library = null) {
   const tryResultOf = (ended) =>
     ended.state === "failed" ? tryFailResult(ended.error) : { kind: "ok", value: ended.result };
 
-  // suspend_await(targetId) -> anyref
-  async function suspendAwait(targetId) {
-    const ended = endedTask("Task.await", targetId);
-    if (ended) return resultOf(ended);
-    const target = s.tasks.get(Number(targetId));
+  // suspend_await(target) -> anyref
+  async function suspendAwait(target) {
+    if (hasEnded(target)) return resultOf(target);
     target.awaited = true;
     const caller = s.current;
     s.blockedOnTask++;
     const p = new Promise((resolve, reject) => {
-      target.waiters.push({ id: caller, resolve, reject });
+      target.waiters.push({ task: caller, resolve, reject });
     });
     yieldTurn();
     return p;
   }
 
-  // suspend_try_await(targetId) -> anyref : like suspend_await, but a task
+  // suspend_try_await(target) -> anyref : like suspend_await, but a task
   // failure is returned as an Err-shaped discriminant object instead of
   // re-thrown. The caller parks until the target settles, then inspects the
   // result with try_await_is_ok / try_await_ok_value / try_await_err_message.
   // Marking the target `awaited` suppresses the unawaited-failure drain so a
   // recovered task is not also surfaced as the program's failure.
-  async function suspendTryAwait(targetId) {
-    const ended = endedTask("Task.try_await", targetId);
-    if (ended) return tryResultOf(ended);
-    const target = s.tasks.get(Number(targetId));
+  async function suspendTryAwait(target) {
+    if (hasEnded(target)) return tryResultOf(target);
     target.awaited = true;
     const caller = s.current;
     s.blockedOnTask++;
     const p = new Promise((resolve, reject) => {
-      target.waiters.push({ id: caller, resolve, reject, tryMode: true });
+      target.waiters.push({ task: caller, resolve, reject, tryMode: true });
     });
     yieldTurn();
     return p;
@@ -1399,7 +1399,7 @@ function createTaskScheduler(bridge, library = null) {
     s.turnHeld = false;
     return new Promise((resolve) => {
       const resume = () => {
-        s.runnable.push({ kind: "resume", id: caller, fire: () => resolve() });
+        s.runnable.push({ kind: "resume", task: caller, fire: () => resolve() });
         schedule();
       };
       const now = Date.now();
@@ -1424,12 +1424,12 @@ function createTaskScheduler(bridge, library = null) {
         .then(
           (value) => {
             s.pendingHost--;
-            s.runnable.push({ kind: "resume", id: caller, fire: () => resolve(value) });
+            s.runnable.push({ kind: "resume", task: caller, fire: () => resolve(value) });
             schedule();
           },
           (err) => {
             s.pendingHost--;
-            s.runnable.push({ kind: "resume", id: caller, fire: () => reject(asError(err)) });
+            s.runnable.push({ kind: "resume", task: caller, fire: () => reject(asError(err)) });
             schedule();
           },
         );
@@ -1445,42 +1445,23 @@ function createTaskScheduler(bridge, library = null) {
     };
   }
 
-  function enqueueResume(id, resolve, value) {
-    s.runnable.push({ kind: "resume", id, fire: () => resolve(value) });
+  function enqueueResume(task, resolve, value) {
+    s.runnable.push({ kind: "resume", task, fire: () => resolve(value) });
   }
 
   function wakeChannelWaiter(waiter, value) {
     s.blockedOnChannel--;
-    enqueueResume(waiter.id, waiter.resolve, value);
+    enqueueResume(waiter.task, waiter.resolve, value);
   }
 
-  function requireChannel(id) {
-    const cid = Number(id);
-    const ch = s.channels.get(cid);
-    if (ch) return ch;
-    if (!(cid > 0 && cid < s.nextChannelId)) throw new Error("Channel: invalid channel id " + cid);
-    return CLOSED_CHANNEL;
-  }
-
-  // A closed channel changes only when a value is taken from it.
-  function forgetIfDrained(id, ch) {
-    if (ch.closed && ch.buffer.length === 0) s.channels.delete(Number(id));
-  }
-
-  function channelNew() {
-    const id = s.nextChannelId++;
-    s.channels.set(id, { capacity: 0, buffer: [], sendQ: [], recvQ: [], closed: false });
-    return id;
-  }
+  const channelNew = () => new ChannelState(0);
 
   function channelBounded(capacity) {
     const cap = Number(capacity);
     if (!Number.isInteger(cap) || cap < 1) {
       throw new Error("Channel.bounded: capacity must be >= 1");
     }
-    const id = s.nextChannelId++;
-    s.channels.set(id, { capacity: cap, buffer: [], sendQ: [], recvQ: [], closed: false });
-    return id;
+    return new ChannelState(cap);
   }
 
   // The answer to a send that need not wait, otherwise undefined.
@@ -1500,15 +1481,14 @@ function createTaskScheduler(bridge, library = null) {
     return undefined;
   }
 
-  function channelSend(id, value) {
-    const ch = requireChannel(id);
+  function channelSend(ch, value) {
     const sent = sendAtOnce(ch, value);
     if (sent !== undefined) return sent;
 
     const caller = s.current;
     s.blockedOnChannel++;
     const p = new Promise((resolve) => {
-      ch.sendQ.push({ id: caller, value, resolve });
+      ch.sendQ.push({ task: caller, value, resolve });
     });
     yieldTurn();
     return p;
@@ -1540,26 +1520,22 @@ function createTaskScheduler(bridge, library = null) {
     return undefined;
   }
 
-  function channelRecv(id) {
-    const ch = requireChannel(id);
+  function channelRecv(ch) {
     const received = recvAtOnce(ch);
-    forgetIfDrained(id, ch);
     if (received !== undefined) return received;
 
     const caller = s.current;
     s.blockedOnChannel++;
     const p = new Promise((resolve) => {
-      ch.recvQ.push({ id: caller, resolve });
+      ch.recvQ.push({ task: caller, resolve });
     });
     yieldTurn();
     return p;
   }
 
-  function channelClose(id) {
-    const ch = requireChannel(id);
+  function channelClose(ch) {
     if (ch.closed) return;
     ch.closed = true;
-    forgetIfDrained(id, ch);
 
     for (;;) {
       const receiver = ch.recvQ.shift();
@@ -1584,28 +1560,24 @@ function createTaskScheduler(bridge, library = null) {
 
   // The operations that may suspend, for an export of a library, which cannot.
   s.plainImports = {
-    suspend_await(id) {
-      const ended = endedTask("Task.await", id);
-      if (ended) return resultOf(ended);
+    suspend_await(task) {
+      if (hasEnded(task)) return resultOf(task);
       throw library.cannotWait("Task.await");
     },
-    suspend_try_await(id) {
-      const ended = endedTask("Task.try_await", id);
-      if (ended) return tryResultOf(ended);
+    suspend_try_await(task) {
+      if (hasEnded(task)) return tryResultOf(task);
       throw library.cannotWait("Task.try_await");
     },
     suspend_yield() {
       throw library.cannotWait("Task.yield");
     },
-    channel_send(id, value) {
-      const sent = sendAtOnce(requireChannel(id), value);
+    channel_send(ch, value) {
+      const sent = sendAtOnce(ch, value);
       if (sent !== undefined) return sent;
       throw library.cannotWait("Channel.send");
     },
-    channel_recv(id) {
-      const ch = requireChannel(id);
+    channel_recv(ch) {
       const received = recvAtOnce(ch);
-      forgetIfDrained(id, ch);
       if (received !== undefined) return received;
       throw library.cannotWait("Channel.recv");
     },
@@ -1631,8 +1603,10 @@ function createTaskScheduler(bridge, library = null) {
   s.wrapHostSuspending = (op) => new WebAssembly.Suspending(wrapHostSuspending(op));
 
   s.schedule = schedule;
-  s.onTopLevelComplete = () => onComplete(TOP, undefined);
-  s.onTopLevelFail = (e) => onFail(TOP, e);
+  s.runTopLevel = () => { s.current = top; };
+  s.isInSpawnedTask = () => s.current !== top;
+  s.onTopLevelComplete = () => onComplete(top, undefined);
+  s.onTopLevelFail = (e) => onFail(top, e);
   return s;
 }
 
@@ -2170,7 +2144,7 @@ export async function loadLibBytes(wasmBytes, opts = {}) {
   const start = instance.exports.__twinkle_start;
   if (runsTasks) {
     scheduler.promisingTaskRun = WebAssembly.promising(instance.exports.__task_run);
-    scheduler.current = 0;
+    scheduler.runTopLevel();
     (start ? WebAssembly.promising(start)() : Promise.resolve())
       .then(scheduler.onTopLevelComplete, scheduler.onTopLevelFail);
     await scheduler.done;
@@ -2250,7 +2224,7 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
         // task bodies through the cooperative scheduler.
         scheduler.promisingTaskRun = WebAssembly.promising(instance.exports.__task_run);
         const start = WebAssembly.promising(instance.exports.__twinkle_start);
-        scheduler.current = 0;
+        scheduler.runTopLevel();
         start().then(scheduler.onTopLevelComplete, scheduler.onTopLevelFail);
         await scheduler.done;
       } else if (hasJspi) {

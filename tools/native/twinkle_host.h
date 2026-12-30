@@ -613,27 +613,26 @@ static int32_t host_twinkle_runtime_stdin_eof(void) { return tw_input_ended; }
 
 // ── Tasks and channels ────────────────────────────────────────────────────────────────────
 
-static int32_t host_task_task_create(tw_ref function) { return tw_task_create(function); }
-static tw_ref host_task_suspend_await(int32_t id) { return tw_task_await(id); }
-static tw_ref host_task_suspend_try_await(int32_t id) { return tw_task_try_await(id); }
+static tw_ref host_task_task_create(tw_ref function) { return tw_task_create(function); }
+static tw_ref host_task_suspend_await(tw_ref task) { return tw_task_await(task); }
+static tw_ref host_task_suspend_try_await(tw_ref task) { return tw_task_try_await(task); }
 static int32_t host_task_try_await_is_ok(tw_ref r) { return tw_is_value(r); }
 static tw_ref host_task_try_await_ok_value(tw_ref r) { return r; }
 static tw_ref host_task_try_await_err_message(tw_ref r) {
-  size_t length;
-  const char *message = tw_failure_message(r, &length);
-  return tw_new_string(message, length);
+  const struct tw_bytes *message = (const void *)((const struct tw_failure *)r)->message;
+  return tw_new_string(message->at, (size_t)TW_LENGTH(message));
 }
 static void host_task_suspend_yield(void) { tw_yield(); }
-static int32_t host_task_channel_new(void) { return tw_channel_new(0); }
-static int32_t host_task_channel_bounded(int32_t capacity) {
+static tw_ref host_task_channel_new(void) { return tw_channel_new(0); }
+static tw_ref host_task_channel_bounded(int32_t capacity) {
   if (capacity < 1) tw_trap("Channel.bounded: capacity must be >= 1");
   return tw_channel_new(capacity);
 }
-static int32_t host_task_channel_send(int32_t id, tw_ref v) { return tw_channel_send(id, v); }
-static tw_ref host_task_channel_recv(int32_t id) { return tw_channel_receive(id); }
+static int32_t host_task_channel_send(tw_ref channel, tw_ref v) { return tw_channel_send(channel, v); }
+static tw_ref host_task_channel_recv(tw_ref channel) { return tw_channel_receive(channel); }
 static int32_t host_task_channel_recv_is_value(tw_ref r) { return tw_is_value(r); }
 static tw_ref host_task_channel_recv_value(tw_ref r) { return r; }
-static void host_task_channel_close(int32_t id) { tw_channel_close(id); }
+static void host_task_channel_close(tw_ref channel) { tw_channel_close(channel); }
 
 // ── Math ──────────────────────────────────────────────────────────────────────────────────
 

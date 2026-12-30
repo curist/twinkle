@@ -551,16 +551,16 @@ pub fn make() -> ModuleIR {
         ],
     });
 
-    // Task<T> and Channel<T> are Wasm-owned handles carrying only integer ids.
-    // The scheduler lives in the JS host (JSPI binding) and keys records by ids.
+    // The state of a Task<T> or Channel<T> is an object of the scheduler, which
+    // lives in the JS host (JSPI binding). Only the host knows what it is.
     m.types.push(TypeDef::Struct {
         name: "Task".into(),
         supertype: None,
         non_final: true,
         fields: vec![FieldDef {
-            name: Some("id".into()),
+            name: Some("state".into()),
             mutable: false,
-            ty: ValType::I32,
+            ty: ValType::Anyref,
         }],
     });
     m.types.push(TypeDef::Struct {
@@ -568,9 +568,9 @@ pub fn make() -> ModuleIR {
         supertype: None,
         non_final: true,
         fields: vec![FieldDef {
-            name: Some("id".into()),
+            name: Some("state".into()),
             mutable: false,
-            ty: ValType::I32,
+            ty: ValType::Anyref,
         }],
     });
 

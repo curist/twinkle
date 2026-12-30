@@ -80,21 +80,38 @@ MISTAKES = [
     ('the registers of a waiting task are left out', 'tasks', 'twinkle_tasks.c',
      r'words\(t->place, t->stack', 'words((char *)t->place + TW_PLACE_SIZE, t->stack', 'O2'),
     ('the stack of the top level is not searched while it waits', 'tasks', 'twinkle_tasks.c',
-     r'\n  add_stack_of\(&top, words\);', ''),
+     r'(static void look_at\([^{]*\{\n)  add_stack_of', r'\1  if (t != &top) add_stack_of'),
     ('a function that has not started is no root', 'tasks', 'twinkle_tasks.c',
-     r'\n    reference\(t->value\);', r'\n    if (t->state != NOT_STARTED) reference(t->value);'),
+     r'\n  reference\(t->value\);', r'\n  if (t->state != NOT_STARTED) reference(t->value);'),
     ('a value with a waiting sender is no root', 'channels', 'twinkle_tasks.c',
-     r'\n    reference\(t->value\);', r'\n    if (t->state != IN_CHANNEL) reference(t->value);', 'O2'),
+     r'\n  reference\(t->value\);', r'\n  if (t->state != IN_CHANNEL) reference(t->value);', 'O2'),
     ('a value for a task that was woken is no root', 'channels', 'twinkle_tasks.c',
-     r'\n    reference\(t->value\);', r'\n    if (t->state != READY) reference(t->value);'),
+     r'\n  reference\(t->value\);', r'\n  if (t->state != READY) reference(t->value);'),
     ('a value for the top level is no root', 'channels', 'twinkle_tasks.c',
-     r'\n  reference\(top.value\);', ''),
-    ('a result is no root', 'tasks', 'twinkle_tasks.c',
-     r'\n  for EACH\(e, results\) reference\(e->value\);', ''),
-    ('a value in a channel is no root', 'channels', 'twinkle_tasks.c',
-     r'i < c->count; i\+\+\) reference\(', r'i < 0; i++) reference('),
-    ('a value around the end of the ring is no root', 'channels', 'twinkle_tasks.c',
-     r'reference\(c->values\[\(c->from \+ i\) & \(c->room - 1\)\]\)', 'if (c->from + i < c->room) reference(c->values[c->from + i])'),
+     r'\n  reference\(t->value\);', r'\n  if (t != &top) reference(t->value);'),
+    ('what the program has of a task that runs is no root', 'tasks_as_values', 'twinkle_tasks.c',
+     r'\n  reference\(\(tw_ref\)t->seen_as\);', ''),
+    ('an error that nobody asked for is no root', 'tasks/failures_of_lost_tasks', 'twinkle_tasks.c',
+     r'reference\(\(tw_ref\)unasked\[i\]\.failure\);', '{}', 'O2'),
+    ('a result is no reference', 'tasks_as_values', 'twinkle.h',
+     r'offsetof\(struct tw_task, result\)', 'offsetof(struct tw_task, failure)'),
+    ('an error is no reference', 'tasks_as_values', 'twinkle.h',
+     r'offsetof\(struct tw_task, failure\)', 'offsetof(struct tw_task, result)'),
+    ('the text of an error is no reference', 'tasks_as_values', 'twinkle.h',
+     r'(sizeof\(struct tw_failure\), 0, )1', r'\g<1>0'),
+    ('the values of a channel are no reference', 'channels', 'twinkle.h',
+     r'(sizeof\(struct tw_channel\), 0, )1', r'\g<1>0'),
+    ('values in a channel are no references', 'channels', 'twinkle.h',
+     r'(sizeof\(struct tw_values\), sizeof\(tw_ref\), )1', r'\g<1>0'),
+    ('a new ring is not cleared', 'channels', 'twinkle_tasks.c',
+     r'\n  memset\(values->at, 0, [^;]*;', ''),
+    ('a larger ring forgets where the values start', 'channels', 'twinkle_tasks.c',
+     r'c->values->at\[\(c->from \+ i\) & \(before - 1\)\]', 'c->values->at[i]'),
+    # Which error the program ends with.
+    ('the last one of the lost errors is kept', 'tasks/failures_of_lost_tasks', 'twinkle_tasks.c',
+     r'u->failure->started < first->started', 'u->failure->started > first->started', 'O2'),
+    ('an error counts although somebody asked for it', 'tasks/failures_of_lost_tasks', 'twinkle_tasks.c',
+     r'\n    seen_as->failure->asked = true;', ''),
     # The order of turns, and who has which stack.
     ('a stack is used again while its task waits', 'tasks', 'twinkle_tasks.c',
      r'(\n  if \(t->state == ENDED\) finish\(t\);)', r'\1\n  else if (t != &top) give_back_stack(t->stack);'),
@@ -104,9 +121,9 @@ MISTAKES = [
      r'add\(&c->receivers, current\);',
      'current->next = c->receivers.first;\n  c->receivers.first = current;\n  if (!c->receivers.last) c->receivers.last = current;'),
     ('an await that has its answer gives up the turn', 'tasks', 'twinkle_tasks.c',
-     r'(\n  e = find\(&results, id\);)', r'\n  wake(current);\n  end_turn();\1'),
+     r'(\n  return seen_as->result;)', r'\n  wake(current);\n  end_turn();\1'),
     ('a send into free room gives up the turn', 'channels', 'twinkle_tasks.c',
-     r'(\n    add_value\(c, v\);)', r'\1\n    wake(current);\n    end_turn();'),
+     r'(\n      add_value\(c, v\);)', r'\1\n      wake(current);\n      end_turn();'),
     ('an error is kept for the next wait', 'task_errors', 'twinkle_tasks.c',
      r'\n    current->failure = 0;', ''),
 ]
@@ -127,6 +144,7 @@ def main():
         programs = {}
         for program in sorted({m[1] for m in MISTAKES}):
             path = f'{HERE}/programs/{program}.tw'
+            os.makedirs(os.path.dirname(f'{folder}/{program}'), exist_ok=True)
             subprocess.run([args.twk, 'build', path, '-o', f'{folder}/{program}.c'], check=True, stdout=subprocess.DEVNULL)
             programs[program] = (open(f'{folder}/{program}.c').read(), outcome([args.twk, 'run', path]), every(path))
 
@@ -134,7 +152,7 @@ def main():
             """The runs that notice the mistake with their messages, or a reason why there are none."""
             name, program, file, pattern, replacement, *_ = mistake
             c, want, n = programs[program]
-            here = f'{folder}/{number}_{build}'
+            here = f'{folder}/{number}_{build}'.replace('/tasks/', '/tasks_')
             os.makedirs(here)
             with open(f'{here}/program.c', 'w') as f:
                 f.write(c)

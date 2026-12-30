@@ -460,24 +460,72 @@ TW_INLINE void tw_need_room(void) {
   if (TW_UNLIKELY((uintptr_t)__builtin_frame_address(0) - (uintptr_t)tw_stack_start < TW_ROOM)) tw_trap("stack overflow");
 }
 
-int32_t tw_task_create(tw_ref function);
-tw_ref tw_task_await(int32_t id);
-tw_ref tw_task_try_await(int32_t id);
+// What a `Task` or a `Channel` of the program refers to, and what these need. The compiler does not know these types, but
+// it puts them into the table of types, before its own.
+enum { TW_TASK = 1, TW_FAILURE, TW_BYTES, TW_CHANNEL, TW_VALUES, TW_LAST_OF_TASKS = TW_VALUES };
+#define TW_TASK_TYPE_NAMES "task", "failure", "bytes", "channel", "values"
+#define TW_TASK_TYPES                                                                                       \
+  [TW_TASK] = {sizeof(struct tw_task), 0, 2, TW_OFFSETS(0)},                                                \
+  [TW_FAILURE] = {sizeof(struct tw_failure), 0, 1, TW_OFFSETS(2)},                                          \
+  [TW_BYTES] = {sizeof(struct tw_bytes), 1, 0, 0},                                                          \
+  [TW_CHANNEL] = {sizeof(struct tw_channel), 0, 1, TW_OFFSETS(3)},                                          \
+  [TW_VALUES] = {sizeof(struct tw_values), sizeof(tw_ref), 1, 0}
+#define TW_TASK_OFFSETS                                                                                     \
+  offsetof(struct tw_task, result), offsetof(struct tw_task, failure), offsetof(struct tw_failure, message), \
+      offsetof(struct tw_channel, values)
+
+struct task;
+struct tw_queue {
+  struct task *first, *last;
+};
+struct tw_task {
+  uint64_t header;
+  struct task *runs; // until it has ended
+  tw_ref result;
+  struct tw_failure *failure; // in place of a result
+};
+struct tw_failure {
+  uint64_t header;
+  tw_ref message;   // a `tw_bytes`
+  uint64_t started; // the number of its task
+  int32_t code;
+  bool exits; // `proc.exit`, which in a task ends only the task until nobody else is left
+  bool asked; // whether somebody waited for the task, now or before
+};
+struct tw_bytes {
+  uint64_t header;
+  char at[];
+};
+struct tw_channel {
+  uint64_t header;
+  struct tw_values *values; // a ring, which starts at `from`. Its length is a power of two. Null while it has none
+  uint32_t capacity, count, from;
+  bool closed;
+  struct tw_queue senders, receivers;
+};
+struct tw_values {
+  uint64_t header;
+  tw_ref at[];
+};
+
+tw_ref tw_task_create(tw_ref function);
+tw_ref tw_task_await(tw_ref task);
+tw_ref tw_task_try_await(tw_ref task);
 void tw_yield(void);
 void tw_sleep(int64_t ms);
 bool tw_wait_for_input(int64_t ms);
-int32_t tw_channel_new(int32_t capacity);
-bool tw_channel_send(int32_t id, tw_ref v);
-tw_ref tw_channel_receive(int32_t id);
-void tw_channel_close(int32_t id);
+tw_ref tw_channel_new(int32_t capacity);
+bool tw_channel_send(tw_ref channel, tw_ref v);
+tw_ref tw_channel_receive(tw_ref channel);
+void tw_channel_close(tw_ref channel);
 
-// Waiting for a task or a channel may give no value, but a failure or that the channel is closed. No
-// object has the type 0.
-TW_INLINE bool tw_is_value(tw_ref r) { return !r || tw_is_i31(r) || TW_TYPE(r); }
-const char *tw_failure_message(tw_ref r, size_t *length);
+// Waiting for a task or a channel may give no value, but a failure or that the channel is closed, which has the type 0.
+TW_INLINE bool tw_is_value(tw_ref r) { return !r || tw_is_i31(r) || TW_TYPE(r) > TW_LAST_OF_TASKS; }
 
 // `proc.exit`. As with JavaScript, it is an error with this message in a task.
 _Noreturn void tw_exit_here(int code, const char *message);
 
 // Calls `reference` with all that the scheduler holds, and `words` with each stack but the one in use.
 void tw_each_task_root(void (*reference)(tw_ref), void (*words)(char *from, char *to));
+// After marking.
+void tw_forget_failures(bool (*is_alive)(tw_ref));

@@ -173,7 +173,7 @@ fn module_context(ts: Types, linked: LinkedModule) Context {
 fn type_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
   ids: Vector<String> = []
   structs: Vector<String> = []
-  names: Vector<String> = ["\"nothing\""]
+  names: Vector<String> = ["\"nothing\"", "TW_TASK_TYPE_NAMES"]
 
   for td in types {
     sym := type_def_name(td)
@@ -189,10 +189,7 @@ fn type_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
     ids = .append("  ID_${name} = ${first}, LAST_${name} = ${ts.ids.last_id(sym)},")
     structs = .append("struct ${name} { uint64_t header; ${fields.join(" ")} };")
     if ts.ids.same_of(sym) == sym {
-      for names.len() <= first {
-        names = .append("0")
-      }
-      names[first] = "\"${name}\""
+      names = .append("[${first}] = \"${name}\"")
     }
   }
 
@@ -203,7 +200,7 @@ fn type_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
     .concat(
       in_first_part([
         "const char *const tw_type_names[] = {${names.join(", ")}};",
-        "const uint32_t tw_type_count = ${names.len()};",
+        "const uint32_t tw_type_count = sizeof tw_type_names / sizeof *tw_type_names;",
       ]),
     )
 }

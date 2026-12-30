@@ -1,6 +1,6 @@
 # Tasks on several cores: steps
 
-**Status:** nothing built. The reasons are in [the design](../design/parallel-tasks.md), and its
+**Status:** step 1 is built, natively and on Wasm. Nothing else. The reasons are in [the design](../design/parallel-tasks.md), and its
 [open decisions](../design/parallel-tasks.md#decisions-for-the-author) come first.
 
 **Goal:** native programs run tasks on several cores. A program without tasks costs what it does today.
@@ -21,17 +21,8 @@ Steps 1 to 5 run on one thread. Each is worth having even if there is never a se
 
 ## Step 1: tasks and channels as objects
 
-The first one to build, before traces.
-
-- `types.tw`: `Task` and `Channel` hold an `anyref`. Two struct types for the state in native programs. `task_abi.tw`, `emit.tw`, `c/host.tw`: `anyref` for the number. Stage 0 in `src/` needs the same change,
-  since the compiler that it builds runs with the same `runtime.mjs`.
-- `twinkle_tasks.c`: no tables `results` and `channels`. A list of tasks that have not ended, whose records are roots. A list of failures.
-- Write it so that a lock can be added: all access to a state in a few functions, and no allocation between looking and changing.
-- `runtime.mjs`: objects instead of the maps.
-- Failures whose task is gone: delete all but the one started first, after marking.
-- Tests: more results than the heap has room for; channels that are dropped open and with values; a channel whose value leads to itself; a failure whose `Task` is gone is still reported; the first of several counts; a blocked
-  task keeps its channel. With `TW_GC_EVERY=1`. None counts exactly.
-- Deliberate mistakes: the state is not a root of its running task; the failure is only in the state.
+Built. How it works is in [the design](../design/parallel-tasks.md#tasks-and-channels-as-objects), and the tests are `many_tasks.tw`, `tasks_as_values.tw`, `failures_of_lost_tasks.tw` and the mistakes in
+`task_check.py` and `connection_check.py`.
 
 ## Step 2: state of the thread
 

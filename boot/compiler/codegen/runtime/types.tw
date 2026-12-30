@@ -211,11 +211,11 @@ pub fn module() WasmModule {
       ),
       .Struct("BoxedInt", [.{ name: .Some("v"), mutable: false, ty: .I64 }], .None, true),
       .Struct("BoxedFloat", [.{ name: .Some("v"), mutable: false, ty: .F64 }], .None, true),
-      // Task<T> and Channel<T> are Wasm-owned handles carrying only integer ids.
-      // The scheduler lives in the JS host (JSPI binding); it keys records by
-      // these ids and never constructs or inspects these structs.
-      .Struct("Task", [.{ name: .Some("id"), mutable: false, ty: .I32 }], .None, true),
-      .Struct("Channel", [.{ name: .Some("id"), mutable: false, ty: .I32 }], .None, true),
+      // The scheduler is a part of the host. It keeps the state of a Task<T> or Channel<T> in an
+      // object of its own, which only this struct refers to, so both are freed together. What the
+      // object is, only the host knows.
+      .Struct("Task", [.{ name: .Some("state"), mutable: false, ty: .Anyref }], .None, true),
+      .Struct("Channel", [.{ name: .Some("state"), mutable: false, ty: .Anyref }], .None, true),
     ],
     imports: [],
     funcs: [],

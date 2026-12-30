@@ -5876,7 +5876,7 @@ fn channel_ref_null() -> ValType {
     }
 }
 
-fn emit_channel_id(arg: &Atom, ctx: &mut EmitCtx<'_>) -> Vec<Instr> {
+fn emit_channel_state(arg: &Atom, ctx: &mut EmitCtx<'_>) -> Vec<Instr> {
     let mut instrs = emit_atom(arg, Some(&channel_ref_null()), ctx);
     instrs.push(Instr::RefCast {
         nullable: false,
@@ -5946,7 +5946,7 @@ fn emit_channel_send_intrinsic(
     ));
     err_body.push(Instr::StructNew(result_sym));
 
-    let mut instrs = emit_channel_id(&args[0], ctx);
+    let mut instrs = emit_channel_state(&args[0], ctx);
     instrs.extend(emit_atom(&args[1], Some(&ValType::Anyref), ctx));
     instrs.push(Instr::Call(CHANNEL_SEND.to_string()));
     instrs.push(Instr::If {
@@ -5986,7 +5986,7 @@ fn emit_channel_recv_intrinsic(
     ];
     none_body.extend(emit_coerce_stack(&ref_variant(), bind_ty));
 
-    let mut instrs = emit_channel_id(&args[0], ctx);
+    let mut instrs = emit_channel_state(&args[0], ctx);
     instrs.push(Instr::Call(CHANNEL_RECV.to_string()));
     instrs.push(Instr::LocalSet(raw));
     instrs.push(Instr::LocalGet(raw));
@@ -6005,7 +6005,7 @@ fn emit_channel_close_intrinsic(
     ctx: &mut EmitCtx<'_>,
 ) -> Vec<Instr> {
     ensure_channel_close_import(ctx);
-    let mut instrs = emit_channel_id(&args[0], ctx);
+    let mut instrs = emit_channel_state(&args[0], ctx);
     instrs.push(Instr::Call(CHANNEL_CLOSE.to_string()));
     instrs.extend(emit_void_value(Some(bind_ty)));
     instrs
@@ -8128,7 +8128,7 @@ fn ensure_task_create_import(ctx: &mut EmitCtx<'_>) {
         name: TASK_CREATE.to_string(),
         as_sym: TASK_CREATE.to_string(),
         params: vec![ValType::Anyref],
-        results: vec![ValType::I32],
+        results: vec![ValType::Anyref],
     });
 }
 
@@ -8137,7 +8137,7 @@ fn ensure_suspend_await_import(ctx: &mut EmitCtx<'_>) {
         module: TASK_HOST_MODULE.to_string(),
         name: SUSPEND_AWAIT.to_string(),
         as_sym: SUSPEND_AWAIT.to_string(),
-        params: vec![ValType::I32],
+        params: vec![ValType::Anyref],
         results: vec![ValType::Anyref],
     });
 }
@@ -8158,7 +8158,7 @@ fn ensure_channel_new_import(ctx: &mut EmitCtx<'_>) {
         name: CHANNEL_NEW.to_string(),
         as_sym: CHANNEL_NEW.to_string(),
         params: vec![],
-        results: vec![ValType::I32],
+        results: vec![ValType::Anyref],
     });
 }
 
@@ -8168,7 +8168,7 @@ fn ensure_channel_bounded_import(ctx: &mut EmitCtx<'_>) {
         name: CHANNEL_BOUNDED.to_string(),
         as_sym: CHANNEL_BOUNDED.to_string(),
         params: vec![ValType::I32],
-        results: vec![ValType::I32],
+        results: vec![ValType::Anyref],
     });
 }
 
@@ -8177,7 +8177,7 @@ fn ensure_channel_send_import(ctx: &mut EmitCtx<'_>) {
         module: TASK_HOST_MODULE.to_string(),
         name: CHANNEL_SEND.to_string(),
         as_sym: CHANNEL_SEND.to_string(),
-        params: vec![ValType::I32, ValType::Anyref],
+        params: vec![ValType::Anyref, ValType::Anyref],
         results: vec![ValType::I32],
     });
 }
@@ -8187,7 +8187,7 @@ fn ensure_channel_recv_import(ctx: &mut EmitCtx<'_>) {
         module: TASK_HOST_MODULE.to_string(),
         name: CHANNEL_RECV.to_string(),
         as_sym: CHANNEL_RECV.to_string(),
-        params: vec![ValType::I32],
+        params: vec![ValType::Anyref],
         results: vec![ValType::Anyref],
     });
 }
@@ -8217,7 +8217,7 @@ fn ensure_channel_close_import(ctx: &mut EmitCtx<'_>) {
         module: TASK_HOST_MODULE.to_string(),
         name: CHANNEL_CLOSE.to_string(),
         as_sym: CHANNEL_CLOSE.to_string(),
-        params: vec![ValType::I32],
+        params: vec![ValType::Anyref],
         results: vec![],
     });
 }
