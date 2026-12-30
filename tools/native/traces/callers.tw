@@ -96,6 +96,18 @@ fn sum_down(n: Int) Int {
   }
 }
 
+// A recursion without a pattern, as in a compiler that walks through a tree.
+fn wander(n: Int) Int {
+  if n == 0 {
+    return invert(n) + 1
+  }
+  case n * n * n % 101 % 3 {
+    0 => 1 + wander(n - 1),
+    1 => n + wander(n - 1),
+    _ => wander(n - 1) * 2,
+  }
+}
+
 kind := proc.args()[1]
 result := cond {
   kind == "map" => [2, 1, 0].map(fn(x) { invert(x) }).len(),
@@ -126,6 +138,9 @@ result := cond {
   kind == "each other" => ping(6),
   kind == "recursion" => sum_down(5),
   kind == "deep" => sum_down(200),
+  kind == "deep in turns" => [1].map(fn(x) { 1 + ping(40 * x) }).len(),
+  kind == "without a pattern" => wander(60),
+  kind == "too deep" => wander(1500),
   kind == "deep before" => sum_down(28),
   _ => error("no such kind"),
 }

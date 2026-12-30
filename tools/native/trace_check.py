@@ -29,7 +29,8 @@ CASES = {
     'traps.tw': ['divide', 'rest', 'pick', 'negative', 'large vector', 'put', 'byte', 'error', 'missing key', 'not a number',
                  'first of two', 'second of two', 'capacity', 'letters'],
     'callers.tw': ['map', 'sort', 'fold', 'iterator', 'closure', 'generic', 'generic numbers', 'defer', 'in defer', 'tail calls',
-                   'last calls', 'other shape', 'loop of calls', 'each other', 'recursion', 'deep', 'deep before'],
+                   'last calls', 'other shape', 'loop of calls', 'each other', 'recursion', 'deep', 'deep in turns',
+                   'without a pattern', 'too deep', 'deep before'],
     'tasks.tw': ['awaited', 'awaited twice', 'awaited late', 'not awaited', 'caught', 'in the program', 'overflow',
                  'caught overflow', 'closed channel', 'nobody left'],
     'deadlocks.tw': ['alone', 'a task waits first', 'the program waits first', 'after a yield', 'a task ends last',
@@ -218,9 +219,10 @@ class Check:
         problems = []
         for command in natively([exe]), [TWK, 'run', f'{TRACES}/overflow_of_two.tw']:
             out, err, code = shown(command)
-            calls = re.findall(r'^  at (\w+) \(overflow_of_two\.tw:[37]:\d+\)$', err, re.M)
-            if not (code == 1 and err.startswith('error: stack overflow\n') and len(calls) == 30
-                    and all(a != b for a, b in zip(calls, calls[1:]))):
+            calls = re.findall(r'^  (?:at (\w+) \(overflow_of_two\.tw:[37]:\d+\)|\.\.\. (.*))$', err, re.M)
+            names = [name for name, _ in calls[:-1]]
+            if not (code == 1 and err.startswith('error: stack overflow\n') and sorted(names) == ['large', 'small']
+                    and calls[-1][1] == 'the same 2 calls over and over'):
                 problems.append(f'two functions that use up the stack, {build}: {command}\n{out}{err}(exit code {code})')
         return problems
 

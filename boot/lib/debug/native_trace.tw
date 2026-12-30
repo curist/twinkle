@@ -15,6 +15,9 @@ use lib.source.report.{RenderConfig}
 /// one means nothing, or is the same if the function has called nobody yet.
 pub type Failure = .{ message: String, overflow: Int, returns: Vector<Int> }
 
+// `struct tw_trace` in `twinkle.h` has no room for more.
+most_returns := 1000
+
 // What an address leads to. A deep recursion returns to the same few addresses over and over.
 type Known = .{ address: Int, places: Vector<Place> }
 
@@ -48,7 +51,7 @@ pub fn render(
 ) String {
   p := case native_positions.decode(positions) {
     .Some(p) => p,
-    .None => return trace.render_frames([], [], failure.message, config, ""),
+    .None => return trace.render_frames([], false, failure.message, config, ""),
   }
   first := if failure.overflow != 0 and frame_was_there(tables, failure) {
     1
@@ -90,5 +93,11 @@ pub fn render(
       }
     }
   }
-  trace.render_frames(p.files, frames, failure.message, config, p.root)
+  trace.render_frames(
+    frames,
+    failure.returns.len() >= most_returns,
+    failure.message,
+    config,
+    p.root,
+  )
 }

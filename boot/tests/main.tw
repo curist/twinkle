@@ -177,6 +177,7 @@ use .suites.records_in_variables_suite
 use .suites.render_suite
 use .suites.repr_policy_suite
 use .suites.resolver_passes_suite
+use .suites.repeated_calls_suite
 use .suites.resolver_suite
 use .suites.return_call_suite
 use .suites.return_through_function_value_suite
@@ -298,6 +299,7 @@ suites := [
   render_suite.suite(),
   parser_suite.suite(),
   resolver_passes_suite.suite(),
+  repeated_calls_suite.suite(),
   resolver_suite.suite(),
   never_completes_suite.suite(),
   never_types_suite.suite(),

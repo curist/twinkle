@@ -134,7 +134,7 @@ And there are limits:
 - Only frames of Twinkle are shown. C libraries and the runtime are left out, as V8's frames are on Wasm. The walk needs their frame pointers. A C library that was
   compiled without them can end it early, and then the callers behind it are missing. This matters for callbacks from C, which do not exist yet. The generated function
   for a C call could note its own frame before the call, and a callback could go on from there.
-- At most 1000 frames are noted, and 30 shown, on both backends. V8 alone would give 10.
+- At most the 1000 innermost frames are noted, and about 30 lines shown, on both backends. V8 alone would give 10. So a full stack does not show where it started.
 - An error before the program starts, such as a wrong `TW_HEAP_MB`, has no trace.
 - With the address sanitizer (`--check`) a full stack is reported by the sanitizer.
 - The file contains the path of the project's folder, since the source is read from there. `--strip-debug` leaves it out.

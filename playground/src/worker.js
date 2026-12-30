@@ -21,6 +21,9 @@ import { createMemoryHost, runWasmBytesAsync } from '@twinkle-lang/twinkle/runti
 import { compile, isStackOverflow } from './compile.js'
 import { describeRuntimeError } from './trace.js'
 
+// Chrome keeps ten frames otherwise. The trace would then say that a recursion had no more calls than those.
+Error.stackTraceLimit = 1000
+
 // ---------------------------------------------------------------------------
 // Externs
 // ---------------------------------------------------------------------------

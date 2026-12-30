@@ -1106,6 +1106,10 @@ Both blocks are small without having to be unpacked: names share their start wit
 whoever waits for it. Then the renderer runs on a new stack with fresh memory, so it does not matter whether the program has any left. If it fails too, the message
 comes alone.
 
+**What the trace shows**, on both backends (`boot/lib/debug/repeated_calls.tw`): calls that repeat are there once, with how often, also if several functions call each other in turns.
+Of a long list the middle is left out, so the innermost calls stay and the outermost ones, which say where it started. V8 gives at most the 1000 innermost calls, and natively
+no more are noted. If there were more, nobody knows how many and where they started, and the trace says so.
+
 **When the stack runs out**, the handler of the signal has the registers. The innermost function never counts, since it had not started. Its table says whether it had its frame already, and so
 where the address of its caller is.
 

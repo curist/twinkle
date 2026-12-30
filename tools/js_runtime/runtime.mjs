@@ -1822,7 +1822,8 @@ function renderChildTrace(runtime, childBytes, stack, message, sourceRoot) {
 // re-throws exactly as before (embeddable/web unaffected).
 function makeChildTrapHandler(runtime, sourceRoot) {
   if (!runtime.rendererWasm) return undefined;
-  // V8 keeps ten frames by itself, and most of them can be those of the prelude. The renderer decides how many to show.
+  // V8 keeps ten frames by itself, and most of them can be those of the prelude. The renderer decides how many to show, and
+  // knows this number (boot/lib/debug/trace.tw).
   Error.stackTraceLimit = 1000;
   return (trapInfo, childBytes) => {
     let out;
