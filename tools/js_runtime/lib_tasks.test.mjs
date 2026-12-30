@@ -349,3 +349,69 @@ test("tasks and channels that nobody can reach leave nothing behind", async () =
     assert.ok(each < 4, `${name}: ${each} bytes each`);
   }
 });
+
+const UPDATES = `${LOG}
+extern host fn call_back(n: Int) Void
+c := Cell.new(0)
+go_on: Channel<Bool> = Channel.new()
+pub fn fail_in_update() Int { c.update(fn(_) { error("no") }) }
+pub fn set(n: Int) Int {
+  c.set(n)
+  c.get()
+}
+pub fn update_and_call_back(n: Int) Int {
+  c.update(fn(old) {
+    host.call_back(n)
+    old + 1
+  })
+}
+pub fn update_later() Void {
+  Task.spawn(fn() {
+    r := c.update(fn(n) {
+      go_on.recv()
+      n + 100
+    })
+    host.log("\${r}")
+  })
+}
+pub fn let_go_on() Void { Task.spawn(fn() { _ := go_on.send(true) }) }
+`;
+
+test("exports change a cell while a task is updating it, and after an export that failed", async () => {
+  const log = [];
+  const lib = await load(UPDATES, { log: (s) => { log.push(s); }, call_back: () => {} });
+  assert.throws(() => lib.fail_in_update(), /no/);
+  assert.equal(lib.set(1), 1n);
+  assert.throws(() => lib.fail_in_update(), /no/);
+  assert.equal(lib.set(2), 2n);
+
+  // The task waits in the middle of its update.
+  lib.update_later();
+  await pause();
+  assert.equal(lib.set(5), 5n);
+  assert.throws(() => lib.fail_in_update(), /no/);
+  lib.let_go_on();
+  await pause();
+  lib.let_go_on();
+  await until(() => log.length === 1);
+  assert.deepEqual(log, ["105"]);
+});
+
+test("an export that the host calls inside of an update must not change that cell", async () => {
+  let lib;
+  let caught = "";
+  lib = await load(UPDATES, {
+    log: () => {},
+    call_back(n) {
+      if (n === 1n || n === 1) lib.set(7);
+      else try { lib.fail_in_update(); } catch (e) { caught = String(e.message); }
+    },
+  });
+  assert.throws(() => lib.update_and_call_back(1), /the function changes the cell/);
+  assert.equal(lib.set(3), 3n);
+
+  // The host may keep the error of an inner export to itself. Then the outer update goes on as before.
+  assert.equal(lib.update_and_call_back(2), 4n);
+  assert.match(caught, /the function changes the cell/);
+  assert.equal(lib.set(9), 9n);
+});

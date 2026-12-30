@@ -17,7 +17,10 @@ fn work(n: Int) Int {
 rounds := Int.from_string(proc.args()[1]).unwrap()
 done := Cell.new(0)
 for _ in 0..2 {
-  _ := Task.spawn(fn() { done.set(done.get() + work(rounds) % 2 + 1) })
+  _ := Task.spawn(fn() {
+    found := work(rounds) % 2 + 1
+    _ := done.update(fn(n) { n + found })
+  })
 }
 time.sleep(0)
 println(if done.get() == 0 {

@@ -282,7 +282,8 @@ result := Cell.new(0)
 _ := Task.spawn(fn() {
   if again {
     for true {
-      result.set(result.get() ^ work())
+      found := work()
+      _ := result.update(fn(old) { old ^ found })
     }
   }
 

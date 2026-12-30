@@ -83,4 +83,23 @@ tasks := collect i in 0..20 {
   })
 }
 println(tasks.map(fn(t) { t.await() }))
+
+println("pointers in cells")
+place := Cell.new(c.counter_new(1))
+started: Channel<Bool> = Channel.new()
+go_on: Channel<Bool> = Channel.new()
+calls := Cell.new(0)
+other := Task.spawn(fn() {
+  place.update(fn(one) {
+    if calls.update(fn(n) { n + 1 }) == 1 {
+      _ := started.send(true)
+      _ := go_on.recv()
+    }
+    c.counter_new(one.value() + 1)
+  })
+})
+_ := started.recv()
+place.set(c.counter_new(10))
+_ := go_on.send(true)
+println([other.await().value(), place.get().value(), calls.get()])
 c.leave(7)

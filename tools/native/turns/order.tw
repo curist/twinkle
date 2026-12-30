@@ -12,7 +12,7 @@ tasks := collect name in ["a", "b", "c", "d"] {
   Task.spawn(fn() {
     for _ in 0..12 {
       _ := work(200)
-      out.set("${out.get()}${name}")
+      _ := out.update(fn(s) { s.concat(name) })
     }
   })
 }

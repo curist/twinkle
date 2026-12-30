@@ -31,7 +31,7 @@ fn assert_deferred_log(body: String, want: String) Result<Void, String> {
     \\use @std.proc
     \\type P = .{ x: Int, items: Vector<Int> }
     \\log := Cell.new("")
-    \\fn note(s: String) Void { log.set(log.get().concat(s).concat(" ")) }
+    \\fn note(s: String) Void { _ := log.update(fn(old) { old.concat(s).concat(" ") }) }
     \\fn note_int(n: Int) Void { note(n.to_string()) }
     \\fn run_int(f: fn() Int) Void { note_int(f()) }
     \\
@@ -306,7 +306,7 @@ fn test_cells_stay_shared() Result<Void, String> {
     \\c := Cell.new(1)
     \\cells := [Cell.new(1)]
     \\g := fn() { c.get() * 10 + cells[0].get() }
-    \\bump := fn() { c.set(c.get() + 1) }
+    \\bump := fn() { _ := c.update(fn(n) { n + 1 }) }
     \\c.set(2)
     \\bump()
     \\cells[0].set(4)
