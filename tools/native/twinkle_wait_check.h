@@ -114,6 +114,17 @@ static void check_books(void) {
   }
 }
 
+// Another thread waits for the system, and nobody will tell it to come back. Whenever the lock is given back, what it knows has to do.
+static void check_asker(void) {
+  if (!asker.waits || asker.was_told || asker.asks_too_little) return;
+  if (heap_count && heap[0]->until < asker.until) wrong("nobody comes back in time for the one that is due next");
+  for (uint32_t i = 0; i < source_count; i++) {
+    bool is_known = false;
+    for (uint32_t j = 0; j < asker.count; j++) is_known |= asker.questions[j] == questions[i];
+    if (!is_known) wrong("nobody asks the system what somebody has begun to wait for");
+  }
+}
+
 // Of programs that this one started: which have ended when the pipe is about to be read. One that ends afterwards writes into
 // it again, so nothing depends on when that is.
 static void check_children_before(struct tw_side *side) {

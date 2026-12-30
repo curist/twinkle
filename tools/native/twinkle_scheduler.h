@@ -98,12 +98,14 @@ static void *resized(void *old, size_t size) {
 }
 
 static void add(struct tw_queue *q, struct task *t) {
+  tw_check_tasks();
   t->next = 0;
   if (q->last) q->last->next = t;
   else q->first = t;
   q->last = t;
 }
 static struct task *take(struct tw_queue *q) {
+  tw_check_tasks();
   struct task *t = q->first;
   if (t && !(q->first = t->next)) q->last = 0;
   return t;
@@ -112,12 +114,14 @@ static struct task *take(struct tw_queue *q) {
 // ── Tasks that have not ended ─────────────────────────────────────────────────────────────
 
 static void remember(struct task *t) {
+  tw_check_tasks();
   t->older = tw_tasks.newest;
   if (tw_tasks.newest) tw_tasks.newest->newer = t;
   tw_tasks.newest = t;
   tw_tasks.count++;
 }
 static void forget(struct task *t) {
+  tw_check_tasks();
   if (t->older) t->older->newer = t->newer;
   if (t->newer) t->newer->older = t->older;
   else tw_tasks.newest = t->older;
@@ -130,6 +134,9 @@ static void forget(struct task *t) {
 // ended does not have the lock here, and does not come back.
 static void end_turn(void) {
   struct task *me = current;
+#ifdef TW_CHECK_STOPS
+  if (me->state != ENDED && !TW_STATE->room.thread->has_tasks) tw_wrong("a task gives back the lock of the scheduler before it has stopped");
+#endif
 #ifdef TW_ASAN
   __sanitizer_start_switch_fiber(me->state == ENDED ? 0 : &me->sanitizer, TW_STATE->room.thread->loop_stack, TW_STATE->room.thread->loop_stack_size);
 #endif

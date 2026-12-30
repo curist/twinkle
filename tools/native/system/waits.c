@@ -58,6 +58,7 @@ struct step {
   int addresses;     // of a host
   uint64_t passes;   // before the answer
   bool finds_names;  // the threads that look up names go on in the meantime
+  bool takes_long;   // the thread that looks up this name stops here, until others go on another time
   struct {
     int fd;
     short events;
@@ -112,7 +113,17 @@ static struct file {
 } files[64];
 static int file_count = FIRST_FILE, files_that_stay;
 
+#ifdef TW_CHECK_WAITS
+extern bool tw_new_files_are_locked;
+static void must_be_locked(void) {
+  if (!tw_new_files_are_locked) end_with("another program could start between a new file and its mark", "");
+}
+#else
+static void must_be_locked(void) {}
+#endif
+
 static int new_file(bool is_socket) {
+  must_be_locked();
   if (file_count == 64) end_with("too many files", "");
   files[file_count] = (struct file){.open = true, .is_socket = is_socket};
   return file_count++;
@@ -137,7 +148,7 @@ int test_socket(void) { return new_file(true); }
 int test_fcntl(int fd, int what, int value) {
   if (fd < FIRST_FILE) return fcntl(fd, what, value);
   struct file *f = file(fd);
-  if (what == F_SETFD) f->stays_here = value & FD_CLOEXEC;
+  if (what == F_SETFD) must_be_locked(), f->stays_here = value & FD_CLOEXEC;
   else if (what == F_SETFL) f->never_blocks = value & O_NONBLOCK;
   else if (what == F_GETFL) return f->never_blocks ? O_NONBLOCK : 0;
   else end_with("an unknown call of fcntl", "");
@@ -160,6 +171,7 @@ static int ended_count, started_count, interrupted;
 #define FIRST_PROCESS 100
 
 int test_posix_spawnp(pid_t *process) {
+  must_be_locked();
   *process = FIRST_PROCESS + started_count++;
   return 0;
 }
@@ -185,9 +197,42 @@ int test_waitid(pid_t process, siginfo_t *about) {
   return 0;
 }
 
-// Threads do not run here. What one does happens at a line of the list, while the runtime waits for the system.
+// What a thread does that looks up names happens at a line of the list, while the runtime waits for the system. Either one of the two
+// runs, or the other.
 static void *(*looks_up)(void *);
 static int waiting_threads;
+static pthread_mutex_t hand = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t handed = PTHREAD_COND_INITIALIZER;
+static bool has_thread, thread_runs;
+
+static void hand_over_to(bool thread) {
+  pthread_mutex_lock(&hand);
+  thread_runs = thread;
+  pthread_cond_broadcast(&handed);
+  while (thread_runs == thread) pthread_cond_wait(&handed, &hand);
+  pthread_mutex_unlock(&hand);
+}
+static void *runs_apart(void *nothing) {
+  looks_up(0);
+  pthread_mutex_lock(&hand);
+  has_thread = thread_runs = false;
+  waiting_threads--;
+  pthread_cond_broadcast(&handed);
+  pthread_mutex_unlock(&hand);
+  return nothing;
+}
+// Until all have ended, or one stops in the middle.
+static void let_threads_run(void) {
+  while (waiting_threads) {
+    if (!has_thread) {
+      has_thread = true;
+      pthread_t thread;
+      if (pthread_create(&thread, 0, runs_apart, 0) || pthread_detach(thread)) end_with("the system gives no thread", "");
+    }
+    hand_over_to(true);
+    if (has_thread) return;
+  }
+}
 int test_pthread_create(const char *name, void *(*f)(void *)) {
   // The one that ends turns (twinkle_turns.c) has nothing to say: no turn is long, and only the list lets time pass.
   if (strcmp(name, "look_up_names")) return 0;
@@ -216,7 +261,7 @@ int test_poll(struct pollfd *asked, nfds_t count, int ms) {
   const struct step *step = asked_for(text);
   now += step->passes;
   if (step->finds_names) {
-    for (; waiting_threads; waiting_threads--) looks_up(0);
+    let_threads_run();
   }
   for (int i = 0; i < 3 && step->ends[i].process; i++) {
     ended[ended_count].process = step->ends[i].process;
@@ -277,6 +322,7 @@ int test_getsockopt(int fd, int *error) {
 static int lists_of_addresses;
 int test_getaddrinfo(const char *host, const struct addrinfo *hints, struct addrinfo **found) {
   const struct step *step = expect("%s%s", hints->ai_flags & AI_NUMERICHOST ? "is it an address: " : "look up ", host);
+  if (step->takes_long) hand_over_to(false);
   if (step->error) return step->error;
   // The addresses are 1, 2 and so on.
   struct place {
@@ -740,12 +786,35 @@ static void names(void) {
   start(says, 0, "others go on");
 }
 
+// The name is found while the time runs out. The system can say so or not. Both ways the program gets it, once.
+static const struct step name_in_time_steps[] = {
+    {"is it an address: a", .error = EAI_NONAME}, {"wait 1 ms: 10 in", .passes = MS, .finds_names = true, .ready = {{10, POLLHUP}}},
+    {"look up a", .addresses = 1}, {"close 11"}, {"close 10"}, {"connect 12 to 1"}, {"a: ok"}, {"close 12"},
+    {"is it an address: b", .error = EAI_NONAME}, {"wait 1 ms: 13 in", .passes = MS, .finds_names = true},
+    {"look up b", .addresses = 1}, {"close 14"}, {"close 13"}, {"connect 15 to 1"}, {"b: ok"}, {"close 15"},
+};
+static void name_in_time(void) {
+  connects(1, "a");
+  connects(1, "b");
+}
+
+// The thread is in the middle of it when the task gives up, and frees what it finds afterwards.
+static const struct step name_comes_too_late_steps[] = {
+    {"is it an address: a", .error = EAI_NONAME}, {"wait 1 ms: 10 in", .passes = MS, .finds_names = true},
+    {"look up a", .addresses = 2, .takes_long = true}, {"close 10"}, {"a: timeout"},
+    {"wait 4 ms", .passes = 4 * MS, .finds_names = true}, {"close 11"}, {"later"},
+};
+static void name_comes_too_late(void) {
+  start(sleeps, 5, "later");
+  start(connects, 1, "a");
+}
+
 // ── Other programs ────────────────────────────────────────────────────────────────────────
 
 static void runs(int64_t unused, const char *name) {
   pid_t process;
   char *const words[] = {"program", 0}, *const none[] = {0};
-  int error = tw_start_process(words, "/", none, stdout, stderr, &process);
+  int error = tw_start_process(words, "/", none, 1, 2, &process);
   if (error) say("%s does not start", name);
   int code = tw_wait_for_process(process);
   say("%s ended with %d", name, code);
@@ -777,7 +846,7 @@ static const struct {
     CASE(in_order), CASE(same_time), CASE(one_at_a_time), CASE(whole_time), CASE(very_long), CASE(yielding),
     CASE(busy_program), CASE(answer_first), CASE(two_readers), CASE(late_reader), CASE(stolen_input),
     CASE(closed_after_the_time), CASE(several_connections), CASE(repeated_read), CASE(writers), CASE(both_ways), CASE(late_write), CASE(closing),
-    CASE(resting), CASE(stopping), CASE(addresses), CASE(names), CASE(programs),
+    CASE(resting), CASE(stopping), CASE(addresses), CASE(names), CASE(name_in_time), CASE(name_comes_too_late), CASE(programs),
 };
 static void (*chosen)(void);
 static void program(void) { chosen(); }

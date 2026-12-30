@@ -14,6 +14,7 @@
 // The one thing that blocks is looking up the name of a host. Threads do that, which know only `struct lookup`.
 #define _GNU_SOURCE
 #include "twinkle_net.h"
+#include "twinkle_files.h"
 #include "twinkle_threads.h"
 #include "twinkle_wait.h"
 
@@ -112,6 +113,7 @@ static int64_t add(struct open *o) {
 }
 // Null if it is closed. From here on up to `leave`, all of this is for who has the lock.
 static struct open *find(int64_t id) {
+  tw_check_tasks();
   uint32_t n = (uint32_t)id;
   if (!n || n > slot_count || slots[n - 1].used_before != (uint64_t)id >> 32) return 0;
   return slots[n - 1].open;
@@ -180,15 +182,14 @@ static void before_the_first(void) {
 static void turn_on(int fd, int level, int option) { setsockopt(fd, level, option, &(int){1}, sizeof(int)); }
 
 static void set_up(int fd) {
-  fcntl(fd, F_SETFD, FD_CLOEXEC);
   fcntl(fd, F_SETFL, O_NONBLOCK);
   // Every write is meant to go out, not to wait for a next one.
   turn_on(fd, IPPROTO_TCP, TCP_NODELAY);
 }
 
-static int new_socket(const struct addrinfo *address) {
+static int new_socket(const struct addrinfo *address, int *error) {
   before_the_first();
-  int fd = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
+  int fd = tw_new_socket(address->ai_family, address->ai_socktype, address->ai_protocol, error);
   if (fd >= 0) set_up(fd);
   return fd;
 }
@@ -275,13 +276,11 @@ static struct addrinfo *addresses_of(const char *host, const char *port, uint64_
   tw_need_room();
   if (!getaddrinfo(host, port, &numeric, &found)) return found;
 
-  int ends[2];
-  if (pipe(ends)) {
-    *failure = name_of(tw_errno());
+  int ends[2], error;
+  if (!tw_new_pipe(ends, &error)) {
+    *failure = name_of(error);
     return 0;
   }
-  fcntl(ends[0], F_SETFD, FD_CLOEXEC);
-  fcntl(ends[1], F_SETFD, FD_CLOEXEC);
   size_t room = strlen(host) + 1;
   struct lookup *l = memory(sizeof *l + room + strlen(port) + 1);
   *l = (struct lookup){.wake = ends[1], .port = l->host + room};
@@ -322,21 +321,20 @@ int64_t tw_net_listen(const char *host, const char *port, const char **failure) 
   *failure = 0;
   struct addrinfo *address = addresses_of(host, port, TW_NEVER, &waited, failure);
   if (!address) return 0;
-  int fd = new_socket(address);
-  bool fine = fd >= 0;
-  if (fine) {
+  int error, fd = new_socket(address, &error);
+  if (fd >= 0) {
     // A port is free as soon as nobody listens there, also if connections of before are not forgotten.
     turn_on(fd, SOL_SOCKET, SO_REUSEADDR);
     // "::" means all addresses, also the older ones.
     if (address->ai_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &(int){0}, sizeof(int));
-    fine = !bind(fd, address->ai_addr, address->ai_addrlen) && !listen(fd, 511);
+    if (bind(fd, address->ai_addr, address->ai_addrlen) || listen(fd, 511)) error = tw_errno();
   }
-  if (!fine) {
-    *failure = name_of(tw_errno());
+  if (error) {
+    *failure = name_of(error);
     if (fd >= 0) close(fd);
   }
   freeaddrinfo(address);
-  int64_t id = fine ? add(new_open(fd, true)) : 0;
+  int64_t id = !error ? add(new_open(fd, true)) : 0;
   let_others_go_on(waited);
   return id;
 }
@@ -367,8 +365,8 @@ int64_t tw_net_accept(int64_t id) {
     struct tw_side *in = &o->source.in;
     if (has_turn || (has_turn = tw_try_use(in, waited))) {
       use(o);
-      fd = accept(o->source.fd, 0, 0);
-      int error = fd < 0 ? tw_errno() : 0;
+      int error;
+      fd = tw_new_connection(o->source.fd, &error);
       if (!leave(o)) has_turn = false;
       else if (fd >= 0) tw_end_use(&o->source, in);
       if (fd >= 0) break;
@@ -426,8 +424,9 @@ int64_t tw_net_connect(const char *host, const char *port, int64_t ms, const cha
     // One that does not answer leaves time for the others.
     uint64_t now = tw_nanoseconds();
     uint64_t share = until == TW_NEVER ? TW_NEVER : until > now ? now + (until - now) / (uint64_t)left : now;
-    fd = new_socket(a);
-    *failure = fd < 0 ? name_of(tw_errno()) : connect_to(fd, a, share, &waited);
+    int error;
+    fd = new_socket(a, &error);
+    *failure = fd < 0 ? name_of(error) : connect_to(fd, a, share, &waited);
     if (!*failure) break;
     if (fd >= 0) close(fd);
   }

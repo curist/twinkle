@@ -47,6 +47,7 @@ int tw_threads_that_wait(void) {
   return count;
 }
 void tw_check_outside(void) {
+  if (tw_ends_program(ME)) return;
   if (ME->doing != TW_IS_OUTSIDE) tw_wrong("a thread waits for something, and has not said that it is outside");
 }
 #else
@@ -181,6 +182,8 @@ uint64_t tw_stand_from(uint64_t *registers, char *place) {
 
 uint64_t tw_outside_from(uint64_t *registers, char *place) {
   struct tw_thread *me = ME;
+  // It may have this lock already, and there is no collection any more that it could hold up.
+  if (tw_ends_program(me)) return 0;
   me->place = place;
   lock();
   does(me, TW_IS_OUTSIDE);
@@ -189,7 +192,10 @@ uint64_t tw_outside_from(uint64_t *registers, char *place) {
 }
 
 void tw_outside_end(void) {
+  struct tw_thread *me = ME;
+  if (tw_ends_program(me)) return;
   lock();
-  wait_until_others_go_on(ME);
+  wait_until_others_go_on(me);
+  me->reads = 0; // not before, since the collector may look at it
   unlock();
 }

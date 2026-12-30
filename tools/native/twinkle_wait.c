@@ -15,6 +15,7 @@
 // ask anew: a byte in a pipe, which it always asks about too, tells it. An answer to a question that has changed counts for nothing. That loses
 // nothing, since the system gives the same answer again as long as it is true.
 #include "twinkle_wait.h"
+#include "twinkle_files.h"
 #include "twinkle_process.h"
 #include "twinkle_threads.h"
 #include "twinkle_turns.h"
@@ -45,7 +46,7 @@ static struct {
   bool asks_too_little, was_told; // that it has to come back
   struct pollfd *asked;
   uint64_t *questions;
-  uint32_t room;
+  uint32_t count, room;
 } asker;
 static uint64_t look_count;
 static int alarm_pipe[2] = {-1, -1};
@@ -62,6 +63,7 @@ struct child {
 #define check_begins(w)
 #define check_ends(w)
 #define check_books()
+#define check_asker()
 #define check_children_before(side)
 #define check_has_left(w)
 #define check_is_in_line(w)
@@ -94,6 +96,7 @@ static __attribute__((noinline)) void settle(struct tw_wait *w, uint32_t i) {
   put(w, i);
 }
 static void add_to_heap(struct tw_wait *w) {
+  tw_check_tasks();
   if (heap_count == heap_room) {
     heap_room = heap_room ? 2 * heap_room : 16;
     heap = resized(heap, heap_room * sizeof *heap);
@@ -115,6 +118,7 @@ static bool wants(const struct tw_side *side) { return side->first && !side->ser
 // Asks the system about exactly what somebody wants to know. A source has one entry for both sides, because there
 // may not be more entries than numbers that the program can have.
 static __attribute__((noinline)) void ask_for(struct tw_source *s) {
+  tw_check_tasks();
   short events = (short)((wants(&s->in) ? POLLIN : 0) | (wants(&s->out) ? POLLOUT : 0));
   if (s->place ? events == asked[s->place - 1].events : !events) return;
   asker.asks_too_little = true;
@@ -223,10 +227,12 @@ static void has_waited(struct tw_wait *w) {
 }
 
 bool tw_try_use(struct tw_side *side, bool before_others) {
+  tw_check_tasks();
   if (side->in_use || side->served || (side->first && !before_others)) return false;
   return side->in_use = true;
 }
 void tw_end_use(struct tw_source *source, struct tw_side *side) {
+  tw_check_tasks();
   side->in_use = false;
   ask_for(source);
 }
@@ -372,8 +378,20 @@ int tw_wait_for_process(pid_t process) {
 
 // ── The outside ───────────────────────────────────────────────────────────────────────────
 
+static void make_alarm(void) {
+  // So that nobody else does it meanwhile.
+  asker.waits = true;
+  asker.was_told = true;
+  tw_unlock_tasks();
+  if (!tw_new_pipe(alarm_pipe, &(int){0})) tw_die("the system has no pipe for a thread that waits");
+  for (int i = 0; i < 2; i++) fcntl(alarm_pipe[i], F_SETFL, O_NONBLOCK);
+  tw_lock_tasks();
+  asker.waits = false;
+}
+
 // Waits without the lock, for up to `ms`. The answers are in the copy.
 static __attribute__((noinline)) int wait_for_system(int ms, uint64_t until, int *error) {
+  bool has_alarm = tw_has_other_threads();
   uint32_t count = source_count;
   if (asker.room <= count) {
     asker.room = 2 * count + 1;
@@ -382,17 +400,10 @@ static __attribute__((noinline)) int wait_for_system(int ms, uint64_t until, int
   }
   if (count) memcpy(asker.asked, asked, count * sizeof *asked);
   if (count) memcpy(asker.questions, questions, count * sizeof *questions);
-  bool has_alarm = tw_has_other_threads();
-  if (has_alarm && alarm_pipe[0] < 0) {
-    if (pipe(alarm_pipe)) tw_die("the system has no pipe for a thread that waits");
-    for (int i = 0; i < 2; i++) {
-      fcntl(alarm_pipe[i], F_SETFD, FD_CLOEXEC);
-      fcntl(alarm_pipe[i], F_SETFL, O_NONBLOCK);
-    }
-  }
   if (has_alarm) asker.asked[count] = (struct pollfd){.fd = alarm_pipe[0], .events = POLLIN};
   asker.waits = true;
   asker.until = until;
+  asker.count = count;
   asker.asks_too_little = asker.was_told = false;
   tw_unlock_tasks();
   tw_outside_begin();
@@ -415,6 +426,7 @@ static bool is_due(void) { return ready_count || (heap_count && (heap[0]->pauses
 
 // Until something is due, or a task is ready.
 static void ask_the_system(void) {
+  if (tw_has_other_threads() && alarm_pipe[0] < 0) make_alarm();
   do {
     struct tw_wait *next = heap_count ? heap[0] : 0;
     int ms = tw_somebody_is_ready() ? 0 : -1;
@@ -472,6 +484,7 @@ static void look_outside(void) {
 static bool is_asked(void) { return asker.waits; }
 static uint64_t looks(void) { return look_count; }
 static bool must_be_told(bool all_work) {
+  check_asker();
   if (!asker.waits || asker.was_told || !(all_work || asker.asks_too_little)) return false;
   return asker.was_told = true;
 }

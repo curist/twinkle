@@ -40,7 +40,7 @@ ERRORS = {'very_long': 'the system cannot wait for so many connections at once'}
 # Cases that times.tw has for Wasm.
 ABOUT_TIME = ['in_order', 'same_time', 'one_at_a_time']
 
-WAIT, NET = 'twinkle_wait.c', 'twinkle_net.c'
+WAIT, NET, FILES = 'twinkle_wait.c', 'twinkle_net.c', 'twinkle_files.c'
 # Name, the case that notices it, the file, a pattern that is there once, and what comes in its place. The list of the case notices it, or the
 # program when it looks at itself. The last one is the error of the program where that is the right one.
 MISTAKES = [
@@ -87,9 +87,14 @@ MISTAKES = [
     ('a reader goes behind the others', 'repeated_read', NET, r'in, until, has_turn', 'in, until, (tw_end_use(&o->source, in), false)'),
     ('a repeated read of a connection gets its whole time again', 'repeated_read', NET, r'in, until, has_turn', 'in, tw_in_ms(ms), has_turn'),
     ('sockets block', 'writers', NET, r'\n  fcntl\(fd, F_SETFL, O_NONBLOCK\);', ''),
-    ('other programs get the sockets', 'several_connections', NET, r'\n  fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
-    ('other programs get the pipe of a name', 'names', NET, r'\n  fcntl\(ends\[1\], F_SETFD, FD_CLOEXEC\);', ''),
+    ('other programs get the sockets', 'several_connections', FILES, r'\n  if \(fd >= 0\) fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
+    ('other programs get the pipe of a name', 'names', FILES, r'made && i < 2; i\+\+\) marked', 'made && i < 1; i++) marked'),
+    ('a program can start before a socket is marked', 'several_connections', FILES,
+     r'(int fd = )marked\((socket\(.*?\)), error\);\n  tw_unlock_new_files\(\);', r'\1\2;\n  tw_unlock_new_files();\n  marked(fd, error);'),
+    ('a program starts while somebody makes a file', 'programs', 'twinkle_process.c', r'\n    tw_lock_new_files\(\);', ''),
     ('a slow name stops all tasks', 'names', NET, r'\n  numeric\.ai_flags \|= AI_NUMERICHOST;', ''),
+    ('a name that nobody waits for any more stays in memory', 'name_comes_too_late', NET, r'\n      if \(!l->error\) freeaddrinfo\(l->found\);', ''),
+    ('a name that was found at the last moment is lost', 'name_in_time', NET, r'bool done = l->done;', 'bool done = false;'),
     ('a listener does not rest', 'resting', NET, r'tw_rest\([^;]*;', ''),
     ('a client that is gone makes the listener rest', 'resting', NET, r'case ECONNABORTED: case EPROTO:', 'case EPROTO:'),
     ('one address uses the time of all', 'addresses', NET, r'\(until - now\) / \(uint64_t\)left', '(until - now)'),

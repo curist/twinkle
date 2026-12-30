@@ -106,10 +106,11 @@ void tw_unlock_tasks(void) {
   }
   // Who waits for the system can take a turn as well, or has to ask it something else.
   bool tells = tw_outside && tw_outside->must_be_told(all_work);
+  void (*tell)(void) = tells ? tw_outside->tell : 0;
   give_lock();
   if (idle) call(idle);
   if (starts) start_worker();
-  if (tells) tw_outside->tell();
+  if (tell) tell();
 }
 
 // ── Turns ─────────────────────────────────────────────────────────────────────────────────
@@ -140,6 +141,7 @@ static void finish(struct task *t) {
   struct tw_state *stack = t->stack;
   bool keep = !tw_was_deep(stack);
   t->stack = t->place = 0;
+  stack->task = 0;
 #ifdef TW_TSAN
   __tsan_destroy_fiber(t->fiber);
 #endif
@@ -170,6 +172,15 @@ static void finish(struct task *t) {
   tw_lock_tasks();
 }
 
+static void take_along(struct tw_state *from, struct tw_state *to) {
+  tw_take_along(from, to);
+#ifdef TW_CHECK_STOPS
+  if (to->room.thread != from->room.thread || to->room.next != from->room.next || to->room.limit != from->room.limit) {
+    tw_wrong("a stack is used without what belongs to its thread");
+  }
+#endif
+}
+
 // With the lock, before and after. In between others have it.
 static void give_turn(struct task *t) {
   struct tw_state *kept = 0;
@@ -179,8 +190,15 @@ static void give_turn(struct task *t) {
   if (!starts && (t->state != READY || !t->place)) tw_wrong("a task gets a turn before it has stopped");
 #endif
   if (starts) {
-    if (tw_tasks.kept_count) kept = tw_tasks.kept_stacks[--tw_tasks.kept_count];
-    else tw_tasks.new_stacks++;
+    if (tw_tasks.kept_count) {
+      kept = tw_tasks.kept_stacks[--tw_tasks.kept_count];
+#ifdef TW_CHECK_STOPS
+      if (kept->task) tw_wrong("a task gets the stack of another one that has not ended");
+#endif
+      kept->task = t;
+    } else {
+      tw_tasks.new_stacks++;
+    }
   }
   t->state = HAS_TURN;
   tw_somebody_runs();
@@ -197,7 +215,7 @@ static void give_turn(struct task *t) {
     t->place = tw_new_place((char *)t->stack, start_task);
   }
   tw_turn_begins(t->stack);
-  tw_take_along(TW_STATE, t->stack);
+  take_along(TW_STATE, t->stack);
   void *place = t->place;
   t->place = 0;
 #ifdef TW_ASAN
@@ -211,7 +229,7 @@ static void give_turn(struct task *t) {
   __sanitizer_finish_switch_fiber(ME->loop_sanitizer, 0, 0);
 #endif
   if (t->state == ENDED) {
-    tw_take_along(t->stack, TW_STATE);
+    take_along(t->stack, TW_STATE);
     finish(t);
     return;
   }
@@ -219,7 +237,7 @@ static void give_turn(struct task *t) {
   __tsan_mutex_pre_lock(&tw_tasks.lock, 0);
   __tsan_mutex_post_lock(&tw_tasks.lock, 0, 0);
 #endif
-  tw_take_along(t->stack, TW_STATE);
+  take_along(t->stack, TW_STATE);
   tw_turn_ends();
   tw_tasks.latest = t;
 }

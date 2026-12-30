@@ -139,6 +139,24 @@ static bool is_marked(tw_ref r) { return tw_collector_is_sound_reference(heap, (
 static void add_reference(tw_ref r) { tw_collector_add_root(heap, (int64_t)r); }
 static void add_words(char *from, char *to) { tw_collector_add_words(heap, (int64_t)from, (int64_t)to); }
 
+// The stack of a thread that is outside. A call writes numbers there meanwhile, such as its answers. No reference changes, so any
+// of the values does. Only the thread sanitizer has to be told, by reading them where it does not look.
+#ifdef TW_TSAN
+static __attribute__((noinline, no_sanitize("thread"))) void copy_words(volatile uint64_t *to, const volatile uint64_t *from, size_t count) {
+  for (size_t i = 0; i < count; i++) to[i] = from[i];
+}
+static void add_words_outside(char *from, char *to) {
+  size_t size = (size_t)(to - from);
+  char *copy = malloc(size);
+  if (!copy) tw_die("the system has no more memory");
+  copy_words((uint64_t *)copy, (const uint64_t *)from, size / sizeof(uint64_t));
+  add_words(copy, copy + size);
+  free(copy);
+}
+#else
+#define add_words_outside add_words
+#endif
+
 // ── Collections ───────────────────────────────────────────────────────────────────────────
 
 _Noreturn static void mistake(const char *what, int64_t at) {
@@ -191,7 +209,8 @@ static __attribute__((noinline)) void collect(void) {
   for (uint32_t i = 0; i < tw_global_count; i++) tw_collector_add_root(heap, (int64_t)*tw_globals[i]);
   for (struct tw_thread *t = tw_threads; t; t = t->next) {
     add_words((char *)t->registers, (char *)(t->registers + TW_SAVED_REGISTERS));
-    add_words(t->place, (char *)t->stack);
+    add_words((char *)&t->reads, (char *)(&t->reads + 1));
+    (t->doing == TW_IS_OUTSIDE ? add_words_outside : add_words)(t->place, (char *)t->stack);
   }
   tw_each_task_root(add_reference, add_words);
   tw_collector_trace(heap);

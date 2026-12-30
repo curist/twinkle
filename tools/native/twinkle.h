@@ -603,6 +603,8 @@ _Noreturn void tw_exit(int code);
 void tw_start_output(void);
 void tw_flush_output(void);
 bool tw_output_is_left(void);
+// After each call of a C library, which can print by itself.
+void tw_others_print(void);
 void tw_keep_output(void);
 void tw_write(FILE *stream, const char *bytes, size_t length, bool line);
 

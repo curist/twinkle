@@ -10,6 +10,12 @@
 
 #include "twinkle_host.h"
 
+// Around each call in a program with tasks: the thread is outside, so that a long call does not hold up the others.
+#define TW_BEGIN_C() tw_outside_begin()
+#define TW_END_C() (tw_outside_end(), tw_others_print())
+// Behind each call in any other program.
+#define TW_AFTER_C() tw_others_print()
+
 // ── Errors ────────────────────────────────────────────────────────────────────────────────
 
 // `function` is the name in Twinkle, `value` that of the parameter or "the result", and `type` what is declared.

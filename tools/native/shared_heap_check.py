@@ -24,7 +24,7 @@ from check import HERE, RUNTIME, BUILDS, builder, copy_of_runtime, jobs, limited
 
 # The build with the thread sanitizer, which is not for build.sh.
 THREADS = 'threads'
-CASES = ['runs', 'outside', 'registers', 'back', 'stack', 'turn', 'ends']
+CASES = ['runs', 'outside', 'registers', 'reads', 'back', 'stack', 'turn', 'ends']
 FOREIGN = 'error: the program touched memory that it does not have'
 RANGE = {'TW_GC_EVERY': 'range', 'TW_GC_CHECK': '1', 'TW_HEAP_MB': '64'}
 RANDOM = 'random 1 6 1000'
@@ -57,11 +57,12 @@ MISTAKES = [
     ('a thread ends and leaves its room open', 'O2', 'ends', 'twinkle_threads.c',
      r'\n  tw_close_room\(me\);', '', 'found a mistake|found something that is no object'),
     ('only the stack of the thread that collects is searched', 'O2', 'runs', 'twinkle_heap.c',
-     r'\n    add_words\(t->place, ', '\n    if (t == tw_stopper) add_words(t->place, ', 'is lost'),
+     r'\n    (\(t->doing == TW_IS_OUTSIDE \? add_words_outside : add_words\)\(t->place, )', r'\n    if (t == tw_stopper) \1', 'is lost'),
     ('the stack of one that is outside is not searched', 'O2', 'outside', 'twinkle_heap.c',
-     r'\n    add_words\(t->place, ', '\n    if (t->doing != TW_IS_OUTSIDE) add_words(t->place, ', 'is lost'),
+     r'\n    (\(t->doing == TW_IS_OUTSIDE \? add_words_outside : add_words\)\(t->place, )', r'\n    if (t->doing != TW_IS_OUTSIDE) \1', 'is lost'),
     ('the registers of the others are not searched', 'O2', 'registers', 'twinkle_heap.c',
      r'\n    add_words\(\(char \*\)t->registers,', '\n    if (t == tw_stopper) add_words((char *)t->registers,', 'is lost'),
+    ('what a call reads outside is not looked at', 'O2', 'reads', 'twinkle_heap.c', r'\n    add_words\(\(char \*\)&t->reads[^\n]*', '', 'is lost'),
     ('the handler of faults takes every thread for one of ours', 'O2', 'foreign', 'twinkle_stacks.c',
      r'if \(here - \(uintptr_t\)t->fault_stack >= FAULT_STACK\) continue;', '', 'the handler of faults touched memory'),
     ('blocks are taken without the lock', THREADS, RANDOM, 'twinkle_heap.c',

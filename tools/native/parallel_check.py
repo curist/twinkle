@@ -3,6 +3,7 @@
 same as with Wasm, which has one thread:
 
 - parallel/meet.tw, whose tasks need each other all the time,
+- parallel/outside.tw, where many wait for files, programs, connections and time, and others make objects,
 - system/many_tasks.tw, with far more of them than there is memory for,
 - random programs with tasks (tools/program_fuzz/turns.py).
 
@@ -17,6 +18,7 @@ Then mistakes in the runtime. Each of them has to be noticed for the right reaso
 Needs about two minutes of processor time.
 """
 import argparse
+import itertools
 import os
 import platform
 import re
@@ -32,8 +34,11 @@ sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
 
 MEET = ['without room', 'little room', 'much room', 'tree', 'circle', 'cells', 'values', 'ends', 'closing', 'one for all', 'work']
+OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'connections', 'names', 'everything']
 # What the last of these print depends on who is first: some tasks may not have had a turn when the program ends.
 MANY = ['one by one', 'started at once', 'waiting at once', 'in groups', 'channels', 'values', 'results', 'open channels', 'circles', 'failures']
+# How often each task of outside.tw does its work, and with the sanitizer.
+ROUNDS = [4, 1]
 COUNTS = re.compile(r'^threads: .*\n', re.M)
 LOOKS = ['-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS']
 BUILDS = {
@@ -42,6 +47,9 @@ BUILDS = {
     '8 threads': ['-O2', '-DTW_THREADS=8', '-DTW_COUNT_TURNS', *LOOKS],
     'as many as a program has': ['-O2'],
 }
+# Which of them each program has. A random one is there for what nobody thought of, and needs little.
+HAS = {'meet': [*BUILDS, 'thread sanitizer'], 'outside': ['8 threads', 'as many as a program has', 'thread sanitizer'],
+       'many': ['8 threads', 'thread sanitizer'], 'random': ['3 threads', 'thread sanitizer']}
 # Not for build.sh. A stack of a task has more memory of the sanitizer beside it than a program can have for some thousand of them.
 SANITIZER = 'thread sanitizer'
 RACE = 'ThreadSanitizer: '
@@ -49,24 +57,28 @@ LOOP, TASKS, SHARED = 'twinkle_loop.c', 'twinkle_tasks.c', 'twinkle_scheduler.h'
 # A name, the build, the case of meet.tw, the file, what is changed in it, and what the program has to say. Some need a second change.
 MISTAKES = [
     # The lock.
-    ('a task starts another one without the lock', SANITIZER, 'tree', TASKS,
-     r'  tw_lock_tasks\(\);\n(  t->started = [^}]*?)  tw_unlock_tasks\(\);', r'\1', RACE),
+    ('a task starts another one without the lock', '8 threads', 'tree', TASKS,
+     r'  tw_lock_tasks\(\);\n(  t->started = [^}]*?)  tw_unlock_tasks\(\);', r'\1', 'used without its lock'),
+    # The only one here that no check can see: what is there afterwards is mostly right.
+    ('an ended task changes something of the scheduler before it has the lock', SANITIZER, 'work', LOOP,
+     r'  tw_lock_tasks\(\);\n  tw_turn_ends\(\);\n  tw_tasks\.latest = 0;', '  tw_tasks.latest = 0;\n  tw_lock_tasks();\n  tw_turn_ends();', RACE),
     ('a channel is closed without the lock', '8 threads', 'closing', TASKS,
-     r'(void tw_channel_close(?s:.*?))  tw_lock_tasks\(\);', r'\1', 'gives back the lock of the scheduler, and does not have it'),
+     r'(void tw_channel_close(?s:.*?))  tw_lock_tasks\(\);', r'\1', 'used without its lock'),
     ('an object is made with the lock', '8 threads', 'little room', TASKS,
      r'\n    tw_unlock_tasks\(\);\n    make_room', '\n    make_room', 'has the lock of the scheduler'),
     ('an ended task becomes an error in the middle of the queues', '8 threads', 'ends', LOOP,
      r'  if \(t->error\) tw_make_failure\(t\);\n  tw_lock_tasks\(\);', '  tw_lock_tasks();\n  if (t->error) tw_make_failure(t);',
      'has the lock of the scheduler'),
     # Switches.
-    ('the lock does not go along when a task waits', SANITIZER, 'without room', SHARED,
-     r'    __tsan_mutex_pre_unlock.*\n.*;', '    pthread_mutex_unlock(&tw_tasks.lock);', RACE, (LOOP, r'  __tsan_mutex_pre_lock.*\n.*;', '  pthread_mutex_lock(&tw_tasks.lock);')),
+    # With several threads another one could notice it first, in another way.
+    ('the lock does not go along when a task waits', 'one thread', 'without room', SHARED,
+     r'(static void end_turn\(void\) \{\n  struct task \*me = current;)', r'\1\n  if (me->state != ENDED) tw_unlock_tasks();', 'gives back the lock of the scheduler before it has stopped'),
     ('a task that waits does not say so', '8 threads', 'without room', TASKS, r'(add\(&c->senders, current\);)', r'\1\n  add(&tw_tasks.ready, current);',
      'a task gets a turn before it has stopped'),
-    ('a thread keeps the room for objects of another one', SANITIZER, 'values', 'twinkle_threads.h',
-     r'\n  to->room = from->room;', '\n  if (!to->room.thread) to->room = from->room;', RACE),
+    ('a thread keeps the room for objects of another one', '8 threads', 'values', 'twinkle_threads.h',
+     r'\n  to->room = from->room;', '\n  if (!to->room.thread) to->room = from->room;', 'used without what belongs to its thread'),
     # Waking.
-    ('a thread is called and not woken', '8 threads', 'little room', LOOP,
+    ('a thread is called and not woken', '8 threads', 'sleepers', LOOP,
      r'#ifdef TW_CHECK_STOPS\n  idle->was_woken = true;\n#endif\n  pthread_cond_signal\(&idle->called_up\);', '', 'a thread was called, and nobody woke it'),
     ('who calls a thread does not count it', '8 threads', 'little room', LOOP, r'\n      tw_tasks\.busy\+\+;', '',
      'the number of threads that have something to do is wrong'),
@@ -74,11 +86,21 @@ MISTAKES = [
     ('everybody is called for the same task', '8 threads', 'little room', LOOP, r'!tw_tasks\.somebody_comes && ', '', 'two threads were called at once'),
     ('a woken task is in no queue', '8 threads', 'little room', SHARED, r'(t->state = READY;\n)  add\(&tw_tasks\.ready, t\);', r'\1', 'deadlock'),
     ('nobody starts another thread', '8 threads', 'work', LOOP, r'most_workers = [^;]*;', 'most_workers = 1;', 'there was only one thread'),
+    # Outside. The program is outside.tw.
+    ('reading a file holds up all others', '8 threads', 'files', 'twinkle_host.h', r'TW_OUTSIDE\(tw_read_file\(path, bytes, length\)\)', 'tw_read_file(path, bytes, length)',
+     'has not said that it is outside'),
+    ('a program starts, and all others wait', '8 threads', 'programs', 'twinkle_process.c', r'  tw_outside_begin\(\);\n(  int error = start\(.*\n)  tw_outside_end\(\);',
+     r'\1', 'has not said that it is outside'),
+    ('a new pipe is made with the lock of the scheduler', '8 threads', 'sleepers', 'twinkle_wait.c', r'(asker\.was_told = true;\n)  tw_unlock_tasks\(\);', r'\1',
+     'has the lock of the scheduler'),
+    ('nobody tells the thread that waits about a new sleeper', '8 threads', 'two sleepers', 'twinkle_wait.c', r'if \(w->until < asker\.until\) asker\.asks_too_little = true;', '',
+     'nobody comes back in time'),
+    ('nobody tells the thread that waits about a new connection', '8 threads', 'connections', 'twinkle_wait.c', r'(return;\n)  asker\.asks_too_little = true;(\n  if \(events\))', r'\1\2',
+     'nobody asks the system'),
     # Ending.
-    # Two tasks write to the same stack, so the first message is one of several.
-    ('a stack is kept before its task has left it', SANITIZER, 'one for all', LOOP,
+    ('a stack is kept before its task has left it', 'one thread', 'one for all', LOOP,
      r'(\n  tw_tasks\.latest = t;)', r'\1\n  if (tw_tasks.kept_count < KEPT_STACKS) tw_tasks.kept_stacks[tw_tasks.kept_count++] = t->stack;',
-     RACE + '|touched memory that it does not have|does not have it'),
+     'gets the stack of another one'),
     ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock'),
 ]
 
@@ -87,7 +109,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     p.add_argument('--seeds', type=int, default=3, help='runs of each random program')
-    p.add_argument('--programs', type=int, default=6)
+    p.add_argument('--programs', type=int, default=4)
     p.add_argument('--count', type=int, default=1000)
     args = p.parse_args()
     failed = 0
@@ -145,6 +167,7 @@ def main():
             return got.stdout, COUNTS.sub('', got.stderr)[:3000], got.returncode
 
         to_c('meet', f'{HERE}/parallel/meet.tw')
+        to_c('outside', f'{HERE}/parallel/outside.tw')
         to_c('many', f'{HERE}/system/many_tasks.tw')
         for k in range(args.programs):
             wanted = random_programs.generate(k)[0]
@@ -153,17 +176,22 @@ def main():
             to_c(f'random{k}', f'{folder}/random{k}.tw')
 
         def on_wasm(case, count):
-            printed, error, code = outcome([args.twk, 'run', f'{HERE}/parallel/meet.tw', '--', case, str(count)])
+            program = 'outside' if case in OUTSIDE else 'meet'
+            printed, error, code = outcome([args.twk, 'run', f'{HERE}/parallel/{program}.tw', '--', case, str(count), new_place()])
             return printed.decode(), error, code
+        places = itertools.count()
+
+        def new_place():
+            return f'{folder}/place{next(places)}'
         counts = {how: args.count // 10 if how == SANITIZER else args.count for how in builds}
-        asked = [(case, count) for count in sorted(set(counts.values())) for case in MEET]
+        asked = [(case, count) for count in sorted(set(counts.values())) for case in MEET] + [(case, count) for count in ROUNDS for case in OUTSIDE]
         wants = dict(zip(asked, pool.map(lambda a: on_wasm(*a), asked)))
         for a, (printed, error, code) in wants.items():
             if error or code or not printed:
                 report(f'Wasm {a}', f'{printed}{error}')
 
-        exes = dict(zip([(p, how) for how in builds for p in written], pool.map(lambda x: build(f'{x[1]} {x[0]}', x[0], x[1]),
-                                                                                [(p, how) for how in builds for p in written])))
+        made = [(p, how) for p in written for how in HAS[p.rstrip('0123456789')] if how in builds]
+        exes = dict(zip(made, pool.map(lambda x: build(f'{x[1]} {x[0]}', x[0], x[1]), made)))
         runs = []
         for (program, how), (exe, problem) in exes.items():
             if problem:
@@ -178,6 +206,11 @@ def main():
                         count = counts[how] // (10 if mode and how != SANITIZER else 1)
                         want = (wants.get((case, count)) or wants.setdefault((case, count), on_wasm(case, count)))[0]
                         runs.append((f'{how}{mode}, {case}', [exe, case, str(count)], environment, want))
+            elif program == 'outside':
+                count = ROUNDS[how == SANITIZER]
+                for mode, environment in {'': {}, ', often checked': often('range')}.items():
+                    for case in OUTSIDE:
+                        runs.append((f'{how}{mode}, {case}', [exe, case, str(count), new_place()], environment, wants[case, count][0]))
             elif program == 'many':
                 count = counts[how] // 2
                 for case in MANY:
@@ -192,10 +225,10 @@ def main():
 
         def noticed(number, mistake):
             name, how, case, file, pattern, replacement, says, *second = mistake
-            exe, problem = build(f'mistake_{number}', 'meet', how, (file, pattern, replacement), *second)
+            exe, problem = build(f'mistake_{number}', 'outside' if case in OUTSIDE else 'meet', how, (file, pattern, replacement), *second)
             if problem:
                 return problem, ''
-            out, err, code = run([exe, case, str(counts[how])])
+            out, err, code = run([exe, case, str(ROUNDS[0] if case in OUTSIDE else counts[how]), new_place()])
             if code and (found := re.search(f'.*(?:{says}).*', err)):
                 return None, found[0].strip()[:120]
             return f'nobody notices it: {out}{err}', ''

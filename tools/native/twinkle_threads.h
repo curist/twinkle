@@ -27,6 +27,8 @@ struct tw_thread {
   // Unless it runs: what the collector searches.
   char *place;
   uint64_t registers[TW_SAVED_REGISTERS];
+  // What a call reads while the thread is outside, or null.
+  const void *reads;
 
   // Of the scheduler (twinkle_loop.c).
   struct tw_thread *next_worker; // of all that give turns. Only grows
@@ -101,13 +103,19 @@ TW_INLINE void tw_outside_begin(void) {
   tw_save_and_call(TW_STATE->room.thread->registers, tw_outside_from);
 }
 void tw_outside_end(void);
+// The same for a call that reads the bytes of an object. When they have been handed on, no register and no place on the stack that the collector
+// knows need lead to the object any more.
+TW_INLINE void tw_outside_begin_with(const void *bytes) {
+  TW_STATE->room.thread->reads = bytes;
+  tw_outside_begin();
+}
 
 // ── The lock of the scheduler ─────────────────────────────────────────────────────────────
 
 // For all that threads share to give turns to tasks: queues, channels, results, and who waits for what (twinkle_loop.c). Who waits for
 // this lock counts as running, and holds up whoever wants to collect. So nobody who has it makes an object, passes a check, goes
 // outside or waits for anything. It is for a few steps, and goes along when a task ends its turn. The second one also
-// calls another thread, if there is something for it to do.
+// calls another thread, if there is something for it to do. Each function that needs the lock says so with `tw_check_tasks`.
 void tw_lock_tasks(void);
 void tw_unlock_tasks(void);
 
@@ -124,7 +132,10 @@ void tw_check_outside(void);
 int tw_threads_that_wait(void);
 // Ends the program without a trace, for which it would need locks and stacks while others still run.
 _Noreturn void tw_wrong(const char *what);
+#define tw_check_tasks()                                                                       \
+  ((void)(TW_STATE->room.thread->has_tasks || (tw_wrong("something of the scheduler is used without its lock"), 0)))
 #else
+#define tw_check_tasks() ((void)0)
 #define tw_check_asked() ((void)0)
 #define tw_check_outside() ((void)0)
 #define tw_threads_that_wait() 0

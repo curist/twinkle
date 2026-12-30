@@ -14,6 +14,7 @@
 #include "twinkle_threads.h"
 
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <unistd.h>
 
@@ -54,47 +55,88 @@ void tw_start_output(void) {
   setvbuf(stdout, output, _IOFBF, sizeof output);
 }
 
-bool tw_output_is_left(void) { return __atomic_load_n(&printed, __ATOMIC_RELAXED); }
+// Whether a C library ran since then, which may have printed to `stdout` as well. Nobody can ask how much.
+static bool others_printed;
+void tw_others_print(void) {
+  if (!__atomic_load_n(&others_printed, __ATOMIC_RELAXED)) __atomic_store_n(&others_printed, true, __ATOMIC_RELAXED);
+}
 
-// All that can wait for the reader. Gives the error, or 0. The bytes are in an object that the caller holds.
+bool tw_output_is_left(void) { return __atomic_load_n(&printed, __ATOMIC_RELAXED) || __atomic_load_n(&others_printed, __ATOMIC_RELAXED); }
+
+// The next three are for who has the lock, and give the error, or 0.
+static int empty(void) {
+  __atomic_store_n(&printed, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&others_printed, false, __ATOMIC_RELAXED);
+  if (fflush(stdout)) return tw_errno();
+  // A library can have had the error and said nothing, and what it printed may be gone. Then nobody knows the reason any more, but
+  // whether there is still a reader can be asked.
+  if (!ferror(stdout)) return 0;
+  struct pollfd reader = {.fd = fileno(stdout), .events = POLLOUT};
+  return poll(&reader, 1, 0) > 0 && reader.revents & (POLLERR | POLLHUP) ? EPIPE : EIO;
+}
+static int put(FILE *stream, const char *bytes, size_t length, bool line) {
+  if (length && fwrite(bytes, 1, length, stream) != length) return tw_errno();
+  if (line && putc('\n', stream) == EOF) return tw_errno();
+  return 0;
+}
+static bool fits(size_t size) { return printed + size <= USED_ROOM; }
+static int put_in_room(const char *bytes, size_t length, bool line) {
+  __atomic_store_n(&printed, printed + length + line, __ATOMIC_RELAXED);
+  return put(stdout, bytes, length, line);
+}
+
+// All that can wait for the reader. Gives the error, or 0.
 static __attribute__((noinline)) int write_outside(FILE *stream, const char *bytes, size_t length, bool line) {
   int error = 0;
-  // Whoever ends the program may have the lock for stops, and nobody needs to go on without it.
-  bool goes_outside = !tw_ends_program(TW_STATE->room.thread), is_short = length + line <= USED_ROOM;
-  if (goes_outside) tw_outside_begin();
+  tw_outside_begin_with(bytes);
+  tw_check_outside();
   flockfile(stdout);
   TW_STATE->room.thread->has_output = true;
-  // The two streams can lead to the same place, where the order has to be right.
-  if (fflush(stdout)) error = tw_errno();
-  __atomic_store_n(&printed, stream == stdout && is_short ? length + line : 0, __ATOMIC_RELAXED);
-  if (!error && length && fwrite(bytes, 1, length, stream) != length) error = tw_errno();
-  if (!error && line && putc('\n', stream) == EOF) error = tw_errno();
-  if (!error && stream == stdout && !is_short && fflush(stdout)) error = tw_errno();
+  if (stream == stdout) {
+    if (!fits(length + line) || others_printed) error = empty();
+    if (!error && fits(length + line)) {
+      error = put_in_room(bytes, length, line);
+    } else if (!error) {
+      error = put(stdout, bytes, length, line);
+      if (!error) error = empty();
+    }
+  } else {
+    // The two streams can lead to the same place, where the order has to be right.
+    error = empty();
+    if (!error) error = put(stream, bytes, length, line);
+  }
   TW_STATE->room.thread->has_output = false;
   funlockfile(stdout);
-  if (goes_outside) tw_outside_end();
+  tw_outside_end();
   return error;
 }
 
+static __attribute__((noinline)) int empty_outside(void) {
+  tw_outside_begin();
+  flockfile(stdout);
+  int error = empty();
+  funlockfile(stdout);
+  tw_outside_end();
+  return error;
+}
 void tw_flush_output(void) {
   if (is_over) return;
-  int error = write_outside(stdout, "", 0, false);
+  int error = empty_outside();
   if (error) failed(error);
 }
 
 void tw_write(FILE *stream, const char *bytes, size_t length, bool line) {
   tw_need_room();
-  if (stream == stdout && !ftrylockfile(stdout)) {
+  // What fits goes nowhere yet, and nobody waits for it.
+  if (stream == stdout && !__atomic_load_n(&others_printed, __ATOMIC_RELAXED) && !ftrylockfile(stdout)) {
     TW_STATE->room.thread->has_output = true;
-    bool fits = printed + length + line <= USED_ROOM;
-    if (fits) {
-      __atomic_store_n(&printed, printed + length + line, __ATOMIC_RELAXED);
-      fwrite(bytes, 1, length, stdout);
-      if (line) putc('\n', stdout);
-    }
+    int error = 0;
+    bool is_done = fits(length + line);
+    if (is_done) error = put_in_room(bytes, length, line);
     TW_STATE->room.thread->has_output = false;
     funlockfile(stdout);
-    if (fits) return;
+    if (error) failed(error);
+    if (is_done) return;
   }
   int error = write_outside(stream, bytes, length, line);
   if (error) failed(error);

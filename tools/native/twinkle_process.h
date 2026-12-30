@@ -3,12 +3,11 @@
 #pragma once
 
 #include <stdbool.h>
-#include <stdio.h>
 #include <sys/types.h>
 
-// Starts a program with an empty input, whose output goes to the two files. Both lists end with null, and `env`
+// Starts a program with an empty input, whose output goes to the files with these two numbers. Both lists end with null, and `env`
 // has a name and a value in turn. The error, or 0.
-int tw_start_process(char *const words[], const char *folder, char *const env[], FILE *out, FILE *err, pid_t *process);
+int tw_start_process(char *const words[], const char *folder, char *const env[], int out, int err, pid_t *process);
 
 // Whether it has ended, and then its exit code, or 128 and the signal that ended it. Has to be asked until it
 // has, and not again.
