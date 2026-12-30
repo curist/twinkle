@@ -1,22 +1,19 @@
 // More objects in use at once than fit in registers, and nothing refers to them but the variables of a
 // function. Clang keeps some of them only in registers while other objects are made.
-type Box = .{ n: Int }
-
-fn box(n: Int) Box {
-  Box.{ n }
-}
-
-fn turn(rounds: Int) Int {
-  a := box(1)
-  b := box(2)
-  c := box(3)
-  d := box(4)
-  e := box(5)
-  f := box(6)
-  g := box(7)
-  h := box(8)
-  i := box(9)
-  j := box(10)
+//
+// They are strings that are made while the program runs. The compiler may keep the fields of a small
+// record in variables, and then there is no object.
+fn turn(rounds: Int) String {
+  a := "${rounds}a"
+  b := "${rounds}b"
+  c := "${rounds}c"
+  d := "${rounds}d"
+  e := "${rounds}e"
+  f := "${rounds}f"
+  g := "${rounds}g"
+  h := "${rounds}h"
+  i := "${rounds}i"
+  j := "${rounds}j"
   text := ""
   for k in 0..rounds {
     // Each one gets the object of another, and one a new object.
@@ -30,12 +27,10 @@ fn turn(rounds: Int) Int {
     g = h
     h = i
     i = j
-    j = box(first.n + k)
+    j = "${k}${first.slice(0, first.len().min(9))}"
     text = "${k}${text.slice(0, text.len().min(9))}"
   }
-  a.n
-    + 3 * b.n + 5 * c.n + 7 * d.n + 11 * e.n + 13 * f.n + 17 * g.n + 19 * h.n + 23 * i.n + 29 * j.n
-    + text.len()
+  "${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i} ${j} ${text}"
 }
 
 println(turn(1))

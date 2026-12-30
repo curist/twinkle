@@ -1,7 +1,7 @@
 # Speed: what is still open
 
-**Status:** a list to pick from, not work in progress. Only step 3 of [short-lived-records.md](short-lived-records.md) is still being built. Once that
-is decided, the other work on the C backend comes first, see [the order](../design/native-backend.md#when-it-is-complete).
+**Status:** a list to pick from, not work in progress. The other work on the C backend comes first, see
+[the order](../design/native-backend.md#when-it-is-complete).
 
 What was built and measured, also what was dropped and why, is in
 [Optimizations that were measured](../design/native-backend.md#optimizations-that-were-measured). Look there before starting with one of these.
@@ -32,8 +32,7 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
 
 | | Idea | What it could bring | Size | Both |
 | --- | --- | --- | --- | --- |
-| [ ] | Return the fields of a record instead of the record: **being built** | 5 to 12% of all objects in the compiler's own work, half or more in some benchmarks | L | Yes |
-| [ ] | Second versions that take fields, for functions that do not call themselves, as in `dot(sub(a, b), c)` | With the row above up to 16% of the objects of a self-build. Only an upper bound | M | Yes |
+| [ ] | Second versions that take fields, for functions that do not call themselves, as in `dot(sub(a, b), c)` | Most of what `rays_and_spheres` and `record_through_recursion` still make. A few percent of the objects of a self-build. Only an upper bound | M | Yes |
 | [ ] | Records side by side in vectors | Very large for `nbody` and `bounce` | XL | |
 | [ ] | `map` and `filter` in a row without the vector in between | Not counted | M | Yes |
 | [ ] | Recursion whose result goes straight into a new object, such as `.Cons(x, f(rest))`, as a loop. OCaml does it where asked (`lambda/tmc.mli`), Koka by itself | No deep stack for functions that build a list or tree. Needs objects that are filled in later | M | Yes |

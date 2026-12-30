@@ -748,6 +748,7 @@ less time.
 | Small helpers with a match or an early return in place of their calls | All of them: no gain, as V8 and clang do that themselves. Only where it saves a record: such a loop takes 0.31 natively and 0.22 on V8, all others the same | All of them: 1.04. Only where it saves a record: 1.01 | Stays, where it saves a record |
 | A second version of a function that takes the fields of a record | `permute` 0.62 natively, 0.65 on V8, all others the same | 1.00, after one look rules out most functions. 1.01 and 1.05 before | Stays |
 | The same for a record that is only needed at the end of a recursion | Nothing | One function gained | Taken out |
+| Functions return the fields of a new record instead of the record | `permute` 0.63 natively and 0.70 on V8, `storage` 0.83 and 0.90, `towers` 0.84 and 0.86, `bounce` 0.89 and 0.93, `bounds_recursion` 0.69 on V8. The slowest natively 1.07 | 0.99 natively, in cycles. 1.00 on V8, in processor time. A tenth fewer objects | Stays |
 | **Together, those that stay** | Native programs take 0.67 of the time that V8 took before all of this, and 0.72 of what it takes with the same improvements | 0.99 on V8. Natively 3.54 s, the same as V8 | |
 
 What was learnt:
@@ -882,6 +883,11 @@ What to know:
 - `-O0` has checks for undefined behaviour of its own, which are switched off.
 - Without `-mcpu=baseline` a program is made for the processor of this machine, and may not run on an older one.
 - Every object file stays in a cache, `target/zig-cache`. `make native-test` uses a cache that is removed at the end.
+
+**Cosmopolitan** ([jart/cosmopolitan](https://github.com/jart/cosmopolitan), 5.1.0 of December 2026) is something to try for releases once the Linux port is done:
+one file that runs on Linux, macOS, Windows and the BSDs, on x64 and arm64. Windows would then need far less work of its own. Not for everyday builds: its default
+compiler is GCC, and we need clang for functions with several results, which it calls experimental. On Apple's processors a program needs a small loader. C libraries
+have to be compiled with its tools or loaded at run time. To find out: does the compiler build, does it write the same Wasm, and how fast is it?
 
 `twk` could fetch a pinned zig with a checksum when there is no C compiler, as it is planned for the seed.
 

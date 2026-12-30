@@ -1,6 +1,6 @@
 # Records that are never made
 
-**Status:** steps 1 and 2 and small helpers with branches are built, measured and stay, see [what they bring](../design/native-backend.md#optimizations-that-were-measured). Being built: step 3.
+**Status:** done. All three steps and small helpers with branches are built, measured and stay, see [what they bring](../design/native-backend.md#optimizations-that-were-measured). What is left of these ideas is in [native-speed.md](native-speed.md).
 
 A record that is made, read field by field and dropped should cost nothing. V8 removes many of them, clang removes none,
 and today our own optimizer keeps even one that never leaves its function. That includes the `Range` of `for i in 0..n`.
@@ -73,7 +73,7 @@ What remains is the last row: if that path runs often, the record is made there 
 it was easy to get wrong who else has the record. Of the functions in the compiler that call themselves with a record, most pass one that
 exists already, such as a part of a tree. So the step is for programs like `permute`, and costs next to nothing for others.
 
-## Step 3: results, only if measured
+## Step 3: results
 
 Returning the fields instead of a record is decided by the function alone [R], if each path makes the record or gets it from such a call. In the study
 this gave the most for small functions, about 0.3x, but 1.41x for a walk that also takes a record, if the parameter does not follow. So not before step 2.
@@ -90,7 +90,7 @@ Functions that end in each other's calls have to agree, or `return f(x)` grows t
 
 This is with a rule that the compiler can check: each path makes the record or gets it from such a function, functions that end in each other's calls agree,
 and at most 6 values are returned. Then no record that exists already is ever taken apart. In the compiler little time is behind these objects, as making a small one takes about 1 ns.
-So the step stays only if the benchmarks get clearly faster and the compiler does not get slower.
+So the step stays only if the benchmarks get clearly faster and the compiler does not get slower. Both are so, and the objects that went are as many as counted.
 
 ## More helpers put in place
 
