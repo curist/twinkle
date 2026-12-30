@@ -10,9 +10,10 @@ use compiler.codegen.c.host.{has_c_version}
 use compiler.codegen.c.literals.{float64, int32, int64, string_lines}
 use compiler.codegen.c.module.{CFile, emit_c}
 use compiler.codegen.c.names.{c_name}
+use compiler.codegen.c.shared_fields
 use compiler.codegen.c.type_ids.{type_ids}
 use compiler.codegen.c.values.{types_of}
-use compiler.codegen.c.versions.{is_in_c, versions_in_c}
+use compiler.codegen.c.versions.{is_in_c, place_in_state, versions_in_c}
 use compiler.codegen.codegen
 use compiler.codegen.linker.{LinkedModule, link, linked_symbol}
 use compiler.codegen.wasm_ir.{FieldDef, FuncDef, ImportDef, Instr, TypeDef, ValType}
@@ -529,6 +530,64 @@ fn test_versions_in_c_belong_to_the_runtime() Result<Void, String> {
   assert.is_false(is_in_c("rt_str__concat"))
 }
 
+// Several threads would share a variable, so what a function for dicts gives besides its result is on the stack.
+fn test_second_results_are_not_variables() Result<Void, String> {
+  linked := programs.link(
+    try programs.compile_source(
+      "d: Dict<Int, Int> = Dict.new()\nd[1] = 2\nd[3] = 4\nold := d\nd = d.remove(1).set(5, 6)\nprintln(old.len() + d.len())",
+    ),
+  )
+  c := try c_of(linked)
+  found := 0
+  for g in linked.globals {
+    case place_in_state(g.name) {
+      .Some(place) => {
+        found = found + 1
+        try assert.is_true(c.contains(place))
+        try assert.is_false(c.contains(" ${g.name}"))
+      },
+      .None => {},
+    }
+  }
+  try assert.equal(found, 3)
+  assert.is_true(place_in_state("rt_dict__other") == .None)
+}
+
+// What `shared_fields.tw` names has to be there, or C would read and write it as if nobody shared it.
+fn test_fields_that_change_while_shared() Result<Void, String> {
+  linked := programs.link(
+    try programs.compile_source(
+      "xs := [1, 2, 3]\nd: Dict<Int, Int> = Dict.new()\nd[1] = 2\nprintln(xs.set_at(0, 2).len() + d.set(2, 3).len() + xs.len() + d.len())",
+    ),
+  )
+  found: Vector<String> = []
+  for t in linked.types {
+    case t {
+      .Struct(sym, fields, _, _) => {
+        for f in fields {
+          if shared_fields.reading(sym, f) != "TW_FIELD" {
+            try assert.is_true(f.mutable)
+            found = .append("${sym}.${f.name.unwrap_or("")} ${shared_fields.writing(sym, f)}")
+          }
+        }
+      },
+      _ => {},
+    }
+  }
+  want: Vector<String> = []
+  for family in ["", "I64", "Bool", "F64", "Byte"] {
+    if family != "" {
+      want = .append("rt_types__PVec${family}.root TW_PUBLISH_IN_FIELD")
+    }
+    want = .append("rt_types__PVec${family}.tail TW_PUBLISH_IN_FIELD")
+    want = .append("rt_types__PVec${family}.own TW_SET_SHARED_NUMBER")
+  }
+  want = .append("rt_types__PDict.root TW_PUBLISH_IN_FIELD")
+  want = .append("rt_types__PDict.own TW_SET_SHARED_NUMBER")
+  want = .append("rt_types__PDict.updates TW_SET_SHARED_NUMBER")
+  assert.equal(found, want)
+}
+
 fn test_strings_use_the_versions_in_c() Result<Void, String> {
   artifacts := try programs.compile_source(
     "a := [\"b\", \"a\"].sort().join(\"\")\nprintln(a.index_of(\"b\"))\nprintln(a.starts_with(\"a\") or a == \"c\")",
@@ -653,6 +712,8 @@ pub fn suite() runner.Suite {
     .test("host functions have types", test_host_functions_have_types)
     .test("raw memory", test_raw_memory)
     .test("versions in C belong to the runtime", test_versions_in_c_belong_to_the_runtime)
+    .test("second results are not variables in C", test_second_results_are_not_variables)
+    .test("fields that change while shared", test_fields_that_change_while_shared)
     .test("strings use the versions in C", test_strings_use_the_versions_in_c)
     .test("the collector knows all references", test_the_collector_knows_all_references)
     .test("the collector is in native programs only", test_the_collector_is_in_native_programs_only)

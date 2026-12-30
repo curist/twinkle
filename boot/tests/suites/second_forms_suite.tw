@@ -1,0 +1,301 @@
+// A shared vector or dict gets a second form when somebody changes it, while others go on reading the
+// first one. So here the change comes in the middle of a loop that reads the old version, and
+// afterwards the old version, the changed one and one more made from the same old one have to be right.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+type Kind<T> = .{ name: String, make: fn(Int) T, same: fn(T, T) Bool }
+
+type Change = { Set, Append, JoinAfter, JoinBefore, Slice, DropLast }
+
+changes: Vector<Change> = [.Set, .Append, .JoinAfter, .JoinBefore, .Slice, .DropLast]
+
+// Around one leaf, two leaves, what is short enough to copy, one node of leaves, and two levels.
+lengths := [
+  2,
+  31,
+  32,
+  33,
+  63,
+  64,
+  65,
+  96,
+  127,
+  129,
+  255,
+  256,
+  257,
+  300,
+  1023,
+  1024,
+  1025,
+  1056,
+  1057,
+  2500,
+  33000,
+]
+
+fn filled<T>(k: Kind<T>, n: Int, from: Int) Vector<T> {
+  collect i in 0..n {
+    k.make(from + i)
+  }
+}
+
+// What is in the changed vector, as the numbers that its elements were made from.
+fn expected(change: Change, n: Int, key: Int) Vector<Int> {
+  old := collect i in 0..n {
+    i
+  }
+  case change {
+    .Set => collect i in old {
+      if i == n / 2 {
+        key
+      } else {
+        i
+      }
+    },
+    .Append => collect i in 0..n + 1 {
+      if i == n {
+        key
+      } else {
+        i
+      }
+    },
+    .JoinAfter => collect i in 0..n + 40 {
+      if i >= n {
+        key + i - n
+      } else {
+        i
+      }
+    },
+    .JoinBefore => collect i in 0..n + 40 {
+      if i < 40 {
+        key + i
+      } else {
+        i - 40
+      }
+    },
+    .Slice => collect i in 1..n {
+      i
+    },
+    .DropLast => collect i in 0..n - 1 {
+      i
+    },
+  }
+}
+
+fn changed<T>(k: Kind<T>, xs: Vector<T>, change: Change, key: Int) Vector<T> {
+  case change {
+    .Set => xs.set_at(xs.len() / 2, k.make(key)),
+    .Append => xs.append(k.make(key)),
+    .JoinAfter => xs.concat(filled(k, 40, key)),
+    .JoinBefore => filled(k, 40, key).concat(xs),
+    .Slice => xs.slice(1, xs.len()),
+    .DropLast => xs.drop_last(),
+  }
+}
+
+fn check<T>(k: Kind<T>, xs: Vector<T>, want: Vector<Int>, what: String) Result<Void, String> {
+  if xs.len() != want.len() {
+    return .Err("${what}: ${xs.len()} elements, not ${want.len()}")
+  }
+  for x, i in xs {
+    if !k.same(x, k.make(want[i])) or !k.same(xs[i], x) {
+      return .Err("${what}: wrong at ${i}")
+    }
+  }
+  .Ok
+}
+
+fn check_vectors<T>(k: Kind<T>) Result<Void, String> {
+  for n in lengths {
+    for change in changes {
+      old := filled(k, n, 0)
+      kept := [old]
+      results: Vector<Vector<T>> = []
+      what := "${k.name}, ${n}"
+      for x, i in old {
+        if i == n / 2 {
+          results = .append(changed(k, old, change, 7))
+        }
+        if !k.same(x, k.make(i)) or !k.same(old[i], x) {
+          return .Err("${what}: the loop reads something else at ${i}")
+        }
+      }
+
+      // The same old one again, by its index, while the first change is changed further in place.
+      i := 0
+      for i < n {
+        if i == n / 3 {
+          results = .append(changed(k, old, change, 9))
+          first := results[0]
+          for j in 0..first.len() {
+            first[j] = k.make(1)
+          }
+        }
+        if !k.same(old[i], k.make(i)) {
+          return .Err("${what}: an index reads something else at ${i}")
+        }
+        i = i + 1
+      }
+      numbers := collect j in 0..n {
+        j
+      }
+      try check(k, kept[0], numbers, "${what}, old")
+      try check(k, results[0], expected(change, n, 7), "${what}, changed")
+      try check(k, results[1], expected(change, n, 9), "${what}, changed again")
+      try check(k, old.append(k.make(n)), numbers.append(n), "${what}, after all")
+    }
+  }
+  .Ok
+}
+
+// One change of an old vector after another one: the second finds what the first has left behind.
+fn check_pairs<T>(k: Kind<T>) Result<Void, String> {
+  for n in [2, 32, 33, 64, 65, 300, 1057] {
+    numbers := collect j in 0..n {
+      j
+    }
+    for before in changes {
+      for after in changes {
+        old := filled(k, n, 0)
+        kept := [old]
+        one := changed(k, old, before, 7)
+        two := changed(k, old, after, 9)
+        more := changed(k, two, before, 11)
+        what := "${k.name}, ${n}, one change after another"
+        try check(k, one, expected(before, n, 7), "${what}, first")
+        try check(k, two, expected(after, n, 9), "${what}, second")
+        try check(k, kept[0], numbers, "${what}, old")
+        try assert.equal(more.len() - two.len(), one.len() - n)
+      }
+    }
+  }
+  .Ok
+}
+
+fn check_all<T>(k: Kind<T>) Result<Void, String> {
+  try check_vectors(k)
+  check_pairs(k)
+}
+
+fn ints() Result<Void, String> {
+  check_all(.{ name: "Int", make: fn(i) { i }, same: fn(a, b) { a == b } })
+}
+
+fn floats() Result<Void, String> {
+  check_all(.{ name: "Float", make: fn(i) { i.to_float() }, same: fn(a, b) { a == b } })
+}
+
+fn bools() Result<Void, String> {
+  check_all(.{ name: "Bool", make: fn(i) { i % 3 == 0 }, same: fn(a, b) { a == b } })
+}
+
+fn bytes() Result<Void, String> {
+  check_all(.{ name: "Byte", make: fn(i) { Byte.from_int(i % 251) }, same: fn(a, b) { a == b } })
+}
+
+fn strings() Result<Void, String> {
+  check_all(.{
+    name: "String",
+    make: fn(i) {
+      "${i}"
+    },
+    same: fn(a, b) { a == b },
+  })
+}
+
+fn dict_of<K>(key: fn(Int) K, n: Int) Dict<K, Int> {
+  d: Dict<K, Int> = Dict.new()
+  for i in 0..n {
+    d[key(i)] = i
+  }
+  d
+}
+
+fn check_dict<K>(key: fn(Int) K, d: Dict<K, Int>, want: Vector<Int>, n: Int, what: String) Result<
+  Void,
+  String,
+> {
+  if d.len() != want.len() or d.keys().len() != want.len() {
+    return .Err("${what}: ${d.len()} entries, not ${want.len()}")
+  }
+  at := 0
+  for k, v in d {
+    if v != want[at] or d.get(key(v % (n + 1))) != .Some(v) or !d.has(k) {
+      return .Err("${what}: entry ${at} is ${v}")
+    }
+    at = at + 1
+  }
+  .Ok
+}
+
+// `key` gives the keys. Up to 8 entries are always copied, and later as many as earlier updates paid for,
+// so the loop makes more versions than that.
+fn check_dicts<K>(name: String, key: fn(Int) K) Result<Void, String> {
+  for n in [1, 8, 9, 40, 300, 3000] {
+    old := dict_of(key, n)
+    versions: Vector<Dict<K, Int>> = []
+    what := "${name}, ${n}"
+    at := 0
+    for k, v in old {
+      if at % (n / 4 + 1) == 0 {
+        versions = .append(old.set(key(at), at + n + 1))
+        versions = .append(old.remove(key(at)))
+        versions = .append(old.set(key(n), n))
+      }
+      if v != at or old.get(k) != .Some(at) or old.get(key(at)) != .Some(at) {
+        return .Err("${what}: the loop reads something else at ${at}")
+      }
+      at = at + 1
+    }
+    if at != n {
+      return .Err("${what}: the loop ends at ${at}")
+    }
+    numbers := collect i in 0..n {
+      i
+    }
+    try check_dict(key, old, numbers, n, "${what}, old")
+    for d, i in versions {
+      changed := i / 3 * (n / 4 + 1)
+      want := case i % 3 {
+        0 => collect j in numbers {
+          if j == changed {
+            j + n + 1
+          } else {
+            j
+          }
+        },
+        1 => numbers.filter(fn(j) { j != changed }),
+        _ => numbers.append(n),
+      }
+      try check_dict(key, d, want, n, "${what}, version ${i}")
+    }
+  }
+  .Ok
+}
+
+fn dicts_of_strings() Result<Void, String> {
+  check_dicts(
+    "String",
+    fn(i) {
+      "key ${i}"
+    },
+  )
+}
+
+fn dicts_of_ints() Result<Void, String> {
+  check_dicts("Int", fn(i) { i * 37 })
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("second forms of shared values")
+    .test("vectors of Int", ints)
+    .test("vectors of Float", floats)
+    .test("vectors of Bool", bools)
+    .test("vectors of Byte", bytes)
+    .test("vectors of String", strings)
+    .test("dicts of String", dicts_of_strings)
+    .test("dicts of Int", dicts_of_ints)
+}

@@ -603,8 +603,12 @@ The rules for the order of tasks, for deadlocks and for failures that nobody wai
 generator of `program_fuzz` check them.
 
 - **Switching** is a few instructions of assembly for each processor, in `twinkle_processor.h`. It saves the registers that a call preserves and changes the stack pointer.
-- **The loop** that chooses the next task runs on the stack that the system gave us. The top level of the program is a task with a stack of its own.
-- **Stacks** reserve 1 GB of address space each. That allows deeper recursion than a task on V8, also without optimization. The system gives memory when it is touched. So a
+- **The loop** that chooses the next task and the top level of the program each have such a stack too. The one that the system gave us is only used to start.
+- **What code needs all the time is at the end of the stack in use** (`tw_state` in `twinkle.h`): the free room for objects, second results of functions, what C keeps between two calls, and which task it is. Each
+  stack lies in a range of 1 GB that starts at a multiple of 1 GB, so its address follows from the stack pointer. For a task it never changes. A variable of the thread would not do once tasks
+  move between threads, because clang may compute its address before a switch and use it after. The free room belongs to the thread, and is copied at each switch. `errno` is such a variable, so only one
+  function reads it, which is not inlined.
+- **Stacks** take 1 GB of address space each. That allows deeper recursion than a task on V8, also without optimization. The system gives memory when it is touched. So a
   task that waits costs one page of its stack, usually 4 KB on Linux and 16 KB on macOS, and a few more for what the system itself notes about the address space. One that
   has not started costs nearly nothing. Some stacks are kept for the next tasks, and the others go back to the system.
 - **Waiting** for timers and input goes through `poll`, which every system has.
@@ -1043,8 +1047,8 @@ they were, and how to switch between stacks. One exception could not be avoided:
 
 | | What differs | What we do |
 | --- | --- | --- |
-| Stack | Each system has another function that says where it is, and other sizes of the guard behind it | Each stack is memory of our own, with a guard that is larger than any frame. So the collector and the handler for faults know both ends |
-| Large pages | Linux may give 2 MB at once, for a task that needs a few KB | Stacks end in the middle between two places where so much fits |
+| Stack | Each system has another function that says where it is, and other sizes of the guard behind it | Each stack is memory of our own, also that of the top level, with a guard that is larger than any frame. So the collector and the handler for faults know both ends |
+| Large pages | Linux may give 2 MB at once, for a task that needs a few KB | Stacks end in the middle between two places where so much fits, 1 MB before the end of their range |
 | Leaving the handler of a fault | On macOS a program that jumps out of it ends at the next fault | The handler changes where the program continues, and returns |
 | `poll` | macOS answers for `/dev/null` that it cannot be asked | Every answer except "nothing yet" means: read, which tells what is the matter |
 | Default size of the heap | A container can have far less memory than the machine, and is stopped without a message if it takes more | Half of what the machine has, or half of the limit of the container or service. No POSIX call tells that limit, so it is read from files (cgroup v2 and v1), which are not there on macOS |
@@ -1059,7 +1063,7 @@ they were, and how to switch between stacks. One exception could not be avoided:
 **Address space.** A program reserves far more than it uses, for the heap, the stack and buffers. For the heap it is about seventeen times its limit, see [Memory and its limit](#memory-and-its-limit). Linux allows that by default. If it is told to promise only the
 memory that it has (`vm.overcommit_memory=2`), or if there is a limit for the address space (`ulimit -v`), the program ends at the start with a message.
 A smaller `TW_HEAP_MB` helps then, as long as there is room for the stack, and the message says so. Each task that waits needs a stack as well. If the system gives no more, the program ends with a message that says so. On Linux
-the number of mappings has a limit too (`vm.max_map_count`), and each stack takes two.
+the number of mappings has a limit too (`vm.max_map_count`), and each stack takes two: the part that can be used, and what cannot be touched between it and the next one.
 
 **Large pages of memory.** Only whole pages can go back to the system. Pages are smaller than a block of the collector on all systems but some Linux machines with arm64, which have pages of 64 KB. There a block that goes back alone keeps
 its memory, so the program may take somewhat more than its limit.
