@@ -14,7 +14,7 @@ use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{FieldId, FuncId, LocalId, Param}
-use compiler.mono_type.{MonoType, TypeId}
+use compiler.mono_type.{MonoType, TypeId, is_fields}
 use compiler.resolver
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
@@ -229,12 +229,14 @@ fn call_on_vector(
   verify_err_with_env(replace_func(prepared, rewrite_func(pf, slots)), env, builtins, expected)
 }
 
-// Compile `src`, store the vector slots of its function `f` that `pick` selects as
-// `repr`, and expect the verifier to reject the result. Unchanged, it must pass.
-fn reject_slot_repr(src: String, pick: fn(SlotInfo) Bool, repr: ReprKind, expected: String) Result<
-  Void,
-  String,
-> {
+// Compile `src`, store the vector and record slots of its function `f` that `pick` selects as
+// `as_repr` says for their type, and expect the verifier to reject the result. Unchanged, it must pass.
+fn reject_slots(
+  src: String,
+  pick: fn(SlotInfo) Bool,
+  as_repr: fn(MonoType) ReprKind,
+  expected: String,
+) Result<Void, String> {
   artifacts := try programs.compile_source(src)
   cc := convert_closures(artifacts.opt, artifacts.env)
   prepared := prepare_backend(cc.anf, artifacts.env, artifacts.builtins, cc.captures)
@@ -244,12 +246,14 @@ fn reject_slot_repr(src: String, pick: fn(SlotInfo) Bool, repr: ReprKind, expect
   prepared.funcs = collect pf in prepared.funcs {
     if pf.name == "f" {
       for sid, info in pf.slots {
-        is_vec := case info.mono {
+        may_change := case info.mono {
           .Vector(.Int) => true,
+          .Named(_, _) => true,
           _ => false,
         }
 
-        if is_vec and pick(info) {
+        if may_change and pick(info) {
+          repr := as_repr(info.mono)
           info.repr = repr
           info.wasm_type = wasm_type_of_repr(repr, info.mono, artifacts.env)
           pf.slots[sid] = info
@@ -262,6 +266,13 @@ fn reject_slot_repr(src: String, pick: fn(SlotInfo) Bool, repr: ReprKind, expect
 
   try assert.ok(picked, "no slot picked in `f`")
   verify_err_with_env(prepared, artifacts.env, artifacts.builtins, expected)
+}
+
+fn reject_slot_repr(src: String, pick: fn(SlotInfo) Bool, repr: ReprKind, expected: String) Result<
+  Void,
+  String,
+> {
+  reject_slots(src, pick, fn(_ty) { repr }, expected)
 }
 
 fn is_pattern_slot(info: SlotInfo) Bool {
@@ -815,6 +826,40 @@ pub fn suite() runner.Suite {
           fn(_info) { true },
           .MutVec(.I64),
           "vector repr mismatch at unwrap result",
+        )
+      },
+    )
+    .test(
+      "the fields of a result cannot be held as an object, or a record as fields",
+      fn() {
+        src :=
+          \\type P = .{ x: Int, y: Int }
+          \\fn made(n: Int) P {
+          \\  for n > 90 { n = n / 2 }
+          \\  .{ x: n, y: 1 }
+          \\}
+          \\fn f(ps: Vector<P>, n: Int) Int {
+          \\  p := ps[0]
+          \\  made(n).x + p.x + p.y
+          \\}
+          \\println(f([.{ x: 1, y: 2 }], 3))
+          \\
+
+        try reject_slots(
+          src,
+          fn(info) { is_fields(info.mono) },
+          fn(ty) {
+            .TypedRef(ty)
+          },
+          "is held whole, but there is no such object",
+        )
+        reject_slots(
+          src,
+          fn(info) { !is_fields(info.mono) },
+          fn(ty) {
+            .SplitFields(ty)
+          },
+          "is held by its fields, but it is a record",
         )
       },
     )

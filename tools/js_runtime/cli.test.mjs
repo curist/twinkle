@@ -194,6 +194,49 @@ test("a recursion that passes new records fails at the same place, with the same
   }
 });
 
+test("a function that returns the fields of its record is in a trace once, as before", () => {
+  const root = mkdtempSync(join(tmpdir(), "twk-trace-"));
+  try {
+    const renderer = buildRenderer(root);
+    const slow = "  for n > 1000 { n = n / 2 }\n";
+    const start =
+      "type P = .{ x: Int, y: Int }\nkept: Vector<P> = [.{ x: 1, y: 2 }]\n" +
+      `fn deep(n: Int) P {\n${slow}  .{ x: 100 / n, y: n }\n}\n` +
+      `fn plain(n: Int) P {\n${slow}  deep(n - 1)\n}\n` +
+      `fn left(n: Int) P {\n${slow}  return plain(n - 1)\n}\n` +
+      `fn old(n: Int) P {\n${slow}  if n == 77 { return kept[0] }\n  plain(n - 1)\n}\n` +
+      `fn gone(n: Int) P {\n${slow}  if n == 77 { return kept[0] }\n  return plain(n - 1)\n}\n` +
+      "fn call(f: fn(Int) P, n: Int) Int { if n == 0 { f(2).x } else { call(f, n - 1) + 1 } }\n" +
+      "println(left(9).x + left(8).y)\n";
+    const trace = (end) => {
+      writeFileSync(join(root, "a.tw"), start + end + "\n");
+      const { status, stdout, stderr } = spawnSync("node", [entry, "run", "a.tw"], {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, RENDERER_WASM: renderer, NO_COLOR: "1" },
+      });
+      assert.notEqual(status, 0);
+      assert.equal(stdout, "20\n");
+      assert.match(stderr, /divide by zero/);
+      return [...stderr.matchAll(/^\s*at (.*)/gm)].map((m) => m[1]);
+    };
+    const inside = ["deep (a.tw:5:9)", "plain (a.tw:9:3)"];
+    const cases = [
+      ["println(plain(1).x)", ["<script> (a.tw:27:9)"]],
+      ["println(left(2).x)", ["<script> (a.tw:27:9)"]],
+      ["println(gone(2).x)", ["<script> (a.tw:27:9)"]],
+      ["println(old(2).x)", ["old (a.tw:18:3)", "<script> (a.tw:27:9)"]],
+      ["kept = kept.append(plain(1))", ["<script> (a.tw:27:20)"]],
+      ["println(call(left, 0))", ["call (a.tw:25:49)", "<script> (a.tw:27:9)"]],
+    ];
+    for (const [end, callers] of cases) {
+      assert.deepEqual(trace(end), [...inside, ...callers], end);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("twk run points the caret at the user's error() call site (not the prelude shim)", () => {
   // `error(...)` traps through the prelude `error` frame (an @std/... logical
   // path with no on-disk file), but its caller is user code. Phase 4.1 makes

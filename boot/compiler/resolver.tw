@@ -16,8 +16,8 @@ use .ast.{
 }
 use .contracts.{BuiltinContract, resolve_builtin_contract_name}
 use .mono_type.{
-  MonoType, TypeId, inferred_type_var, is_inferred_type_var, mentions_never, shown_type_var,
-  stored_type,
+  MonoType, TypeId, inferred_type_var, is_inferred_type_var, mentions_never, record_type_number,
+  shown_type_var, stored_type,
 }
 use .needs.{Need}
 use .query.type_registry
@@ -360,7 +360,7 @@ pub fn register_type_methods(
 }
 
 pub fn find_type_entry_index(env: ResolvedEnv, tid: TypeId) Int? {
-  env.type_id_index[tid.id]
+  env.type_id_index[record_type_number(tid)]
 }
 
 fn lookup_type_by_id(env: ResolvedEnv, tid: TypeId) TypeEntry? {
@@ -3697,7 +3697,7 @@ pub fn lookup_type_def(env: ResolvedEnv, tid: TypeId) ResolvedTypeDef? {
 }
 
 pub fn find_type_name(env: ResolvedEnv, tid: TypeId) String? {
-  case env.type_id_index[tid.id] {
+  case env.find_type_entry_index(tid) {
     .Some(i) => .Some(env.type_names[i]),
     .None => .None,
   }

@@ -165,6 +165,7 @@ use .suites.query_stage_runner_suite
 use .suites.rebinding_rules_suite
 use .suites.receiver_shorthand_suite
 use .suites.record_parameters_suite
+use .suites.record_results_suite
 use .suites.records_in_variables_suite
 use .suites.render_suite
 use .suites.repr_policy_suite
@@ -385,6 +386,7 @@ runner.run_all([
   line_index_suite.suite(),
   loop_optimizations_suite.suite(),
   record_parameters_suite.suite(),
+  record_results_suite.suite(),
   records_in_variables_suite.suite(),
   small_helpers_suite.suite(),
   access_runs_suite.suite(),

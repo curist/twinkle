@@ -9,13 +9,32 @@ use compiler.codegen.emit.defaults.{emit_default_value}
 use compiler.codegen.emit.variants.{new_variant, shared_variant}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.codegen.wasm_layout.{
-  WasmSumLayout, WasmVariantLayout, first_part_of, part_types, payload_field,
+  WasmSumLayout, WasmVariantLayout, first_part_of, layout_of, mono_to_key, part_types, passed_types,
+  payload_field,
 }
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
+use compiler.mono_type.{MonoType}
+use compiler.resolver.{ResolvedEnv}
 
 /// The locals of a value whose first part is in `tag`.
 pub fn split_locals(sum: WasmSumLayout, tag: Int) SplitLocals {
-  .{ sum, tag, whole: tag + part_types(sum).len() - 1 }
+  types := part_types(sum)
+  .{ sum, types, tag, whole: tag + types.len() - 1 }
+}
+
+/// The locals of the fields of a record, for a type that `is_fields`.
+pub fn field_locals(ty: MonoType, first: Int, env: ResolvedEnv) SplitLocals {
+  rec := case layout_of(ty, env) {
+    .Record(r) => r,
+    _ => error("field_locals: ${mono_to_key(ty)} is not a record"),
+  }
+  types := passed_types(ty, env)
+  .{
+    sum: .{ type_id: rec.type_id, sym: rec.sym, tag_type: .I32, variants: [] },
+    types,
+    tag: first,
+    whole: first + types.len() - 1,
+  }
 }
 
 /// Puts the parts on the stack.
@@ -28,7 +47,7 @@ pub fn load_parts(split: SplitLocals, buf: Vector<Instr>) Vector<Instr> {
 
 /// Stores the parts that are on the stack.
 pub fn store_parts(split: SplitLocals, buf: Vector<Instr>) Vector<Instr> {
-  for i in 0..part_types(split.sum).len() {
+  for i in 0..split.types.len() {
     buf = .append(.LocalSet(split.whole - i))
   }
   buf
@@ -36,6 +55,9 @@ pub fn store_parts(split: SplitLocals, buf: Vector<Instr>) Vector<Instr> {
 
 /// Puts the object on the stack, which is made if there is none yet.
 pub fn load_whole(split: SplitLocals, reg: WasmTypeRegistry, buf: Vector<Instr>) Vector<Instr> {
+  if split.sum.variants.len() == 0 {
+    error("load_whole: there is no object for the fields of ${split.sum.sym}")
+  }
   make := new_object(split, reg).append(.LocalSet(split.whole))
   buf.concat([.LocalGet(split.whole), .RefIsNull, .If(.None, make, []), .LocalGet(split.whole)])
 }

@@ -1,4 +1,5 @@
-//! How the second version of a function takes its parameters, see `record_parameters.tw`.
+//! How other versions of a function take its parameters, see `record_parameters.tw`, and which
+//! return the fields of its result, see `record_results.tw`.
 
 use compiler.core_ir.{FuncId}
 
@@ -15,6 +16,11 @@ pub type Handed = { New, Given(Int), Existing }
 
 /// `by_fields` says of each argument whether there is no need to make it.
 pub type OwnCall = .{ by_fields: Vector<Bool>, handed: Dict<Int, Handed> }
+
+/// The functions that return the fields of a record. `by_id` has them by the ids of those that
+/// return the record, `read_in` the functions that only read the result of such a call, and `done`
+/// those that need no further change.
+pub type Results = .{ by_id: Dict<Int, FuncId>, read_in: Dict<Int, Bool>, done: Dict<Int, Bool> }
 
 /// The records that `keep` is true of are still taken by fields.
 pub fn narrowed(s: Shape, keep: fn(Int) Bool) Shape {

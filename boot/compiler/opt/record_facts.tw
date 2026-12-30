@@ -7,11 +7,10 @@
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom}
 use compiler.anf_analysis.{op_atoms}
-use compiler.core_ir.{LocalId}
+use compiler.core_ir.{FuncId, LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{bodies}
 use compiler.resolver.{ResolvedEnv}
-use compiler.type_util.{subst_type_params}
 
 pub type LoopFacts = .{
   // The records from outside that get another value in the loop.
@@ -42,26 +41,7 @@ pub type RecordFacts = .{
   loops: Dict<Int, LoopFacts>,
 }
 
-type Scan = .{ facts: RecordFacts, env: ResolvedEnv, place: Int }
-
-/// The type arguments, parameters and field types are those of `ty`, if it is a record.
-pub fn field_types(env: ResolvedEnv, ty: MonoType) Vector<MonoType>? {
-  case ty {
-    .Named(tid, args) => case env.lookup_type_def(tid) {
-      .Some(.Record(_, params, fields)) => .Some(
-        collect f in fields {
-          if params.len() == 0 {
-            f.ty
-          } else {
-            subst_type_params(f.ty, params, args)
-          }
-        },
-      ),
-      _ => .None,
-    },
-    _ => .None,
-  }
-}
+type Scan = .{ facts: RecordFacts, env: ResolvedEnv, results: Dict<Int, FuncId>, place: Int }
 
 pub fn is_record(env: ResolvedEnv, ty: MonoType) Bool {
   case ty {
@@ -73,7 +53,8 @@ pub fn is_record(env: ResolvedEnv, ty: MonoType) Bool {
   }
 }
 
-pub fn record_facts(func: AnfFunctionDef, env: ResolvedEnv) RecordFacts {
+/// `results` has the functions whose result is a record that is not made.
+pub fn record_facts(func: AnfFunctionDef, env: ResolvedEnv, results: Dict<Int, FuncId>) RecordFacts {
   s := Scan.{
     facts: .{
       types: func.op_result_mono,
@@ -89,6 +70,7 @@ pub fn record_facts(func: AnfFunctionDef, env: ResolvedEnv) RecordFacts {
       loops: Dict.new(),
     },
     env,
+    results,
     place: 0,
   }
   for p in func.params {
@@ -197,6 +179,14 @@ fn scan(s: Scan, expr: AnfExpr, loops: Vector<Int>) Scan {
 fn scan_op(s: Scan, local: LocalId, op: AnfOp, loops: Vector<Int>) Scan {
   case op {
     .ARecord(tid, _) => s.makes(tid.id, loops),
+    .ACall(.AGlobalFunc(f), _) => if s.results.has(f.id) {
+      case s.facts.types[local.id] {
+        .Some(.Named(tid, _)) => s.makes(tid.id, loops),
+        _ => s,
+      }
+    } else {
+      s
+    },
     .ARecordUpdate(from, _, _, tid) => {
       case from {
         .ALocal(l) => if s.facts.loops_around.has(l.id) {

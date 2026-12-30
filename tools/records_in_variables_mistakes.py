@@ -12,7 +12,8 @@ Some change a program's output, others only make it create too many records or c
 mistake here needs random programs to be noticed. `tools/program_fuzz/record_mistakes.py` checks
 that random programs notice such mistakes too.
 
-`record_parameters_mistakes.py` does the same for the second versions of functions.
+`record_parameters_mistakes.py` does the same for the second versions of functions, and
+`record_results_mistakes.py` for functions that return the fields of a record.
 
 One change is not here, because it changes no result: versions of different records can become one
 where ways meet. That only reads more fields.
@@ -37,7 +38,8 @@ REGION = 'compiler/codegen/mutvec_region.tw'
 STARTED = 'the suites start'
 SUITES = ['records_in_variables_suite', 'mutvec_region_suite', 'dict_ownership_suite', 'fixture_output_suite']
 
-# Name, file, the text to change, and what it becomes.
+# Name, file, the text to change, and what it becomes. These three may follow again, for a mistake
+# in several places.
 MISTAKES = [
     # One record stays one record
     ('a record like its base is the base', PASS,
@@ -101,8 +103,12 @@ MISTAKES = [
 ]
 
 
-def run(compiler, suites, change=None):
-    """Whether the suites pass in a copy of the compiler with one change, and what they say."""
+def changes(mistake):
+    return [mistake[i:i + 3] for i in range(1, len(mistake), 3)]
+
+
+def run(compiler, suites, mistake=()):
+    """Whether the suites pass in a copy of the compiler with the mistake, and what they say."""
     with tempfile.TemporaryDirectory() as folder:
         shutil.copy(ROOT / 'twinkle.toml', folder)
         boot = Path(folder) / 'boot'
@@ -111,9 +117,8 @@ def run(compiler, suites, change=None):
                  f'println("{STARTED}")', f'testing.run_all([{", ".join(f"{s}.suite()" for s in suites)}])']
         entry = boot / 'tests/mistakes_only.tw'
         entry.write_text('\n'.join(lines) + '\n')
-        if change:
-            file, old, new = change
-            (boot / file).write_text((ROOT / 'boot' / file).read_text().replace(old, new))
+        for file, old, new in changes(mistake):
+            (boot / file).write_text((boot / file).read_text().replace(old, new))
         try:
             done = subprocess.run([compiler, 'run', entry], capture_output=True, text=True, errors='replace',
                                   cwd=folder, timeout=600)
@@ -134,7 +139,7 @@ def noticed(passes, said):
     return 'a test stops the run'
 
 
-def main(doc, mistakes, suites):
+def main(doc, mistakes, suites, harmless=()):
     p = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('names', nargs='*', metavar='NAME')
     p.add_argument('--compiler', default=ROOT / 'target/twk', type=Path)
@@ -143,10 +148,11 @@ def main(doc, mistakes, suites):
     compiler = args.compiler.resolve()
 
     wrong = []
-    for name, file, old, _ in mistakes:
-        count = (ROOT / 'boot' / file).read_text().count(old)
-        if count != 1:
-            wrong.append(f'{count} times in {file}, not once: {name}')
+    for mistake in (*mistakes, *harmless):
+        for file, old, _ in changes(mistake):
+            count = (ROOT / 'boot' / file).read_text().count(old)
+            if count != 1:
+                wrong.append(f'{count} times in {file}, not once: {mistake[0]}')
     if wrong:
         print('\n'.join(wrong))
         return 1
@@ -154,15 +160,16 @@ def main(doc, mistakes, suites):
     if not chosen:
         print('no mistake has such a name')
         return 1
-    passes, said = run(compiler, suites)
-    if not passes:
-        print(f'the suites fail without a mistake:\n{said}')
-        return 1
-    print('ok      without a mistake', flush=True)
+    for control in (('without a mistake',), *harmless):
+        passes, said = run(compiler, suites, control)
+        if not passes:
+            print(f'the suites fail: {control[0]}\n{said}')
+            return 1
+        print(f'ok      {control[0]}', flush=True)
 
     missed = 0
     with ThreadPoolExecutor(args.jobs) as pool:
-        for (name, *_), (passes, said) in zip(chosen, pool.map(lambda m: run(compiler, suites, m[1:]), chosen)):
+        for (name, *_), (passes, said) in zip(chosen, pool.map(lambda m: run(compiler, suites, m), chosen)):
             by = noticed(passes, said)
             if by:
                 print(f'ok      {name}: {by}', flush=True)

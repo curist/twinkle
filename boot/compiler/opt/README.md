@@ -37,6 +37,10 @@ covered too. `record_facts.tw` gathers what it has to know of a function before,
 `unused_variables.tw` leaves out the variables that turned out not to be needed. The loop of step 2
 runs again on the functions that changed.
 
+Two passes before it make further versions of functions, which the walk then calls.
+`record_parameters.tw` makes those that take the fields of a record, and `record_results.tw` those
+that return the fields of a new one in place of the record.
+
 ```
 AnfModule
   -> eliminate_defers            (runs first; see note above)

@@ -34,6 +34,7 @@ pub fn repr_name(repr: ReprKind) String {
     .TypedRef(_) => "TypedRef",
     .TypedSum(_) => "TypedSum",
     .SplitSum(_) => "SplitSum",
+    .SplitFields(_) => "SplitFields",
     .TypedVec(_) => "TypedVec",
     .MutVec(_) => "MutVec",
     .ClosureRef => "ClosureRef",

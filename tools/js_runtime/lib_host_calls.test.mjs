@@ -208,3 +208,25 @@ test("exports call host functions the same way in engines with less", async () =
     'WebAssembly.Module.imports = () => { throw new Error("import introspection unavailable"); };',
   ), usual);
 });
+
+test("an export returns a record, also where the other functions only take its fields", async () => {
+  const lib = await load(`pub type P = .{ x: Int, y: Float }
+pub fn made(n: Int) P {
+  for n > 1000 { n = n / 2 }
+  .{ x: n, y: 0.5 }
+}
+pub fn again(n: Int) P {
+  if n > 1000 { return made(0) }
+  return made(n + 1)
+}
+pub fn total(n: Int) Int {
+  sum := 0
+  for i in 0..n { sum = sum + made(i).x + again(i).x }
+  sum
+}
+pub fn width(p: P) Float { p.x.to_float() + p.y }`);
+  assert.deepEqual({ ...lib.made(3n) }, { x: 3n, y: 0.5 });
+  assert.deepEqual({ ...lib.again(3n) }, { x: 4n, y: 0.5 });
+  assert.equal(lib.total(4n), 16n);
+  assert.equal(lib.width(lib.made(3n)), 3.5);
+});

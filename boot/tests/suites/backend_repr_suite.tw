@@ -102,6 +102,10 @@ fn assert_repr(mono: MonoType, expected: ReprKind) Result<Void, String> {
       .TypedSum(_) => true,
       _ => false,
     },
+    .SplitFields(_) => case got {
+      .SplitFields(_) => true,
+      _ => false,
+    },
     .TypedVec(_) => case got {
       .TypedVec(_) => true,
       _ => false,
@@ -176,6 +180,10 @@ fn assert_slot_repr(pf: PreparedFunc, lid_id: Int, expected: ReprKind) Result<Vo
         },
         .TypedSum(_) => case info.repr {
           .TypedSum(_) => true,
+          _ => false,
+        },
+        .SplitFields(_) => case info.repr {
+          .SplitFields(_) => true,
           _ => false,
         },
         .TypedVec(_) => case info.repr {

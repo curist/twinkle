@@ -53,8 +53,8 @@ use compiler.codegen.emit.module_globals.{emit_module_globals}
 use compiler.codegen.emit.records as record_emit
 use compiler.codegen.emit.scrutinee.{Scrutinee}
 use compiler.codegen.emit.split_values.{
-  load_parts, load_whole, no_object, parts_of_object, parts_of_variant, split_locals, store_option,
-  store_parts, store_whole,
+  field_locals, load_parts, load_whole, no_object, parts_of_object, parts_of_variant, split_locals,
+  store_option, store_parts, store_whole,
 }
 use compiler.codegen.emit.string_pool.{
   emit_string_data_segment, emit_string_pool_getters, emit_string_pool_globals,
@@ -71,9 +71,7 @@ use compiler.codegen.wasm_ir.{
   DataSegment, ExportDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr, TypeDef, ValType,
   WasmModule,
 }
-use compiler.codegen.wasm_layout.{
-  lib_record_id, mono_to_key, part_types, result_types, val_type_of_mono,
-}
+use compiler.codegen.wasm_layout.{lib_record_id, mono_to_key, result_types, val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.core_ir.{
@@ -1105,6 +1103,7 @@ type FuncResult = .{ func_def: FuncDef, trampolines: Vector<FuncDef> }
 fn split_slot(repr: ReprKind, first: Int, ctx: EmitCtx) SplitLocals? {
   case repr {
     .SplitSum(mono) => .Some(split_locals(get_sum_layout_ctx(mono, ctx), first)),
+    .SplitFields(mono) => .Some(field_locals(mono, first, ctx.env)),
     _ => .None,
   }
 }
@@ -1150,7 +1149,7 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     split := split_slot(repr, idx, base_ctx)
     index := case split {
       .Some(locals) => {
-        param_types = .concat(part_types(locals.sum))
+        param_types = .concat(locals.types)
         splits[locals.whole] = locals
         locals.whole
       },
@@ -1181,7 +1180,7 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     split := split_slot(repr, idx, base_ctx)
     index := case split {
       .Some(locals) => {
-        extra_locals = .concat(part_types(locals.sum))
+        extra_locals = .concat(locals.types)
         splits[locals.whole] = locals
         locals.whole
       },
@@ -2212,13 +2211,23 @@ fn emit_op(
       )
       array_emit.emit_are_usable(vecs, ctx, buf).append(.If(.None, direct, checked))
     },
-    .ARecord(tid, fields) => {
-      buf2 := emit_record_literal(tid, fields, result_mono, ctx, buf)
-      buf2.append(.LocalSet(result_idx))
+    .ARecord(tid, fields) => case entry.split {
+      .Some(split) => record_emit.emit_fields(split, fields, result_mono, ctx, buf, record_fns()),
+      .None => emit_record_literal(tid, fields, result_mono, ctx, buf).append(.LocalSet(result_idx)),
     },
-    .ARecordGet(target, fid, tid) => {
-      buf2 := emit_record_get(target, fid, tid, result_mono, ctx, buf)
-      store_whole(ctx, result_idx, buf2)
+    .ARecordGet(target, fid, tid) => case atom_split(target, ctx) {
+      .Some(split) => record_emit.emit_field_of_parts(
+        split,
+        fid,
+        atom_mono(target, ctx),
+        result_idx,
+        ctx,
+        buf,
+      ),
+      .None => {
+        buf2 := emit_record_get(target, fid, tid, result_mono, ctx, buf)
+        store_whole(ctx, result_idx, buf2)
+      },
     },
     .ARecordUpdate(base, fid, value, tid) => {
       buf2 := emit_record_update(base, fid, value, tid, result_mono, ctx, buf)
@@ -3952,14 +3961,7 @@ fn emit_record_literal(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  record_emit.emit_record_literal(
-    tid,
-    fields,
-    result_mono,
-    ctx,
-    buf,
-    record_emit.RecordEmitFns.{ emit_atom, atom_val_type, atom_mono, require_typed_record_atom },
-  )
+  record_emit.emit_record_literal(tid, fields, result_mono, ctx, buf, record_fns())
 }
 
 fn emit_record_get(
@@ -3970,15 +3972,7 @@ fn emit_record_get(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  record_emit.emit_record_get(
-    target,
-    fid,
-    tid,
-    result_mono,
-    ctx,
-    buf,
-    record_emit.RecordEmitFns.{ emit_atom, atom_val_type, atom_mono, require_typed_record_atom },
-  )
+  record_emit.emit_record_get(target, fid, tid, result_mono, ctx, buf, record_fns())
 }
 
 fn emit_record_update(
@@ -3990,16 +3984,11 @@ fn emit_record_update(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  record_emit.emit_record_update(
-    base,
-    fid,
-    value,
-    tid,
-    result_mono,
-    ctx,
-    buf,
-    record_emit.RecordEmitFns.{ emit_atom, atom_val_type, atom_mono, require_typed_record_atom },
-  )
+  record_emit.emit_record_update(base, fid, value, tid, result_mono, ctx, buf, record_fns())
+}
+
+fn record_fns() record_emit.RecordEmitFns {
+  .{ emit_atom, emit_atom_in_parts, atom_val_type, atom_mono, require_typed_record_atom }
 }
 
 // ── Variant operations ─────────────────────────────────────────────────

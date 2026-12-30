@@ -8,11 +8,11 @@ use compiler.builtin_refs.{is_unfold_step}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.core_ir.{FieldId, VariantId}
 use compiler.elem_family.{elem_family_of}
-use compiler.mono_type.{MonoType, TypeId}
+use compiler.mono_type.{MonoType, TypeId, is_fields, record_type_number}
 use compiler.resolver.{
   ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant, plain_resolved_type_params,
 }
-use compiler.type_util.{subst_type_params}
+use compiler.type_util.{field_types, subst_type_params}
 
 // ── Wasm value type (simplified for layout) ─────────────────────────
 pub type WasmValType = { WI32, WI64, WF64, WAnyref, WExternref, WNullableExternref }
@@ -271,14 +271,16 @@ fn layout_of_named(tid: TypeId, args: Vector<MonoType>, env: ResolvedEnv) WasmLa
         )
       }
 
-      sym := nominal_struct_sym(name, .Named(tid, args))
+      sym := nominal_struct_sym(name, .Named(.{ id: record_type_number(tid) }, args))
       field_layouts := collect f, i in fields {
         // Substitute type params with concrete args
         field_ty := subst_type_params(f.ty, type_params, args)
         vt := val_type_of_mono(field_ty, env)
         WasmFieldLayout.{ field_id: .{ id: i }, name: f.name, val_type: vt }
       }
-      .Record(WasmRecordLayout.{ type_id: tid, sym, fields: field_layouts })
+      .Record(
+        WasmRecordLayout.{ type_id: .{ id: record_type_number(tid) }, sym, fields: field_layouts },
+      )
     },
     .Sum(name, type_params, variants) => {
       if args.len() < type_params.len() {
@@ -420,6 +422,9 @@ fn layout_of_function(params: Vector<MonoType>, ret: MonoType, env: ResolvedEnv)
 // The type alone decides this, so whoever calls a function, directly or through a function
 // value, knows its parameters and results.
 //
+// The fields of a record are a type of their own, see `mono_type.fields_type_id`. Such a value is the
+// parts of each field one after the other, and there is no object that belongs to it.
+//
 // Records, tuples and other enums stay whole. Most of them are stored soon, and then a value
 // in parts has to be put together again, perhaps more than once.
 /// Whether a value of the type is several Wasm values where it is not stored.
@@ -435,6 +440,7 @@ pub fn travels_in_parts(ty: MonoType, env: ResolvedEnv) Bool {
         env,
       ),
       .Some(.Sum(_, _, _)) => is_unfold_step(env, tid),
+      .Some(.Record(_, _, _)) => is_fields(ty),
       _ => false,
     },
     _ => false,
@@ -473,6 +479,14 @@ pub fn result_types(ret: MonoType, env: ResolvedEnv) Vector<ValType> {
 pub fn passed_types(ty: MonoType, env: ResolvedEnv) Vector<ValType> {
   if !travels_in_parts(ty, env) {
     return [val_type_of_mono(ty, env)]
+  }
+
+  if is_fields(ty) {
+    parts: Vector<ValType> = []
+    for t in field_types(env, ty).unwrap() {
+      parts = .concat(passed_types(t, env))
+    }
+    return parts
   }
 
   case layout_of(ty, env) {
@@ -622,7 +636,10 @@ pub fn val_type_of_mono(ty: MonoType, env: ResolvedEnv) ValType {
       }
 
       case def {
-        .Record(name, _, _) => .Ref(true, .Named(nominal_struct_sym(name, .Named(tid, args)))),
+        .Record(name, _, _) => .Ref(
+          true,
+          .Named(nominal_struct_sym(name, .Named(.{ id: record_type_number(tid) }, args))),
+        ),
         .Sum(name, _, _) => .Ref(true, .Named(nominal_struct_sym(name, .Named(tid, args)))),
         .Alias(_, type_params, target) => val_type_of_mono(
           subst_type_params(target, type_params, args),

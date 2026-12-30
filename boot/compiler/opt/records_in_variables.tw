@@ -26,6 +26,10 @@
 //! of its records if none of these is made at that place. Making them is what it saves, so a record
 //! that exists is passed as it is.
 //!
+//! **A call of a function that returns the fields of its record**, see `record_results.tw`, gives a
+//! record that is not made. Such a function is walked as well: a record that it returns must not be
+//! made anywhere on the way there, or its caller would make it again.
+//!
 //! **What a field holds** must not change with the variable it came from. A variable that is
 //! assigned somewhere is copied first.
 
@@ -33,14 +37,15 @@ use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom, 
 use compiler.anf_analysis.{collect_pattern_bindings, op_atoms}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId, Param}
-use compiler.mono_type.{MonoType, TypeId}
+use compiler.mono_type.{MonoType, TypeId, fields_type_id}
 use compiler.opt.analysis.{Step, followed_by, map_operands, next_local_id}
 use compiler.opt.record_facts.{
-  RecordFacts, field_types, is_record, is_used_after, is_used_in_or_after, record_facts,
+  RecordFacts, is_record, is_used_after, is_used_in_or_after, record_facts,
 }
-use compiler.opt.record_shapes.{Handed, OwnCall, Shape, Version}
+use compiler.opt.record_shapes.{Handed, OwnCall, Results, Shape, Version}
 use compiler.opt.unused_variables.{Filled, without_unused}
 use compiler.resolver.{ResolvedEnv}
+use compiler.type_util.{field_types}
 use lib.source.span
 use lib.source.span.{Span}
 
@@ -69,8 +74,16 @@ type Rec = .{
 type State = .{ names: Dict<Int, Int>, recs: Dict<Int, Rec> }
 
 // One of the ways that meet at the end of an operation or at the start of a round. `steps` and
-// `moves` are what has to be done at its end, where `mark` is.
-type Way = .{ state: State, value: Value?, mark: Int, steps: Vector<Step>, moves: Vector<Move> }
+// `moves` are what has to be done at its end, where `mark` is. If `fails` is set the end is never
+// reached, because a call before it does not return.
+type Way = .{
+  state: State,
+  value: Value?,
+  mark: Int,
+  steps: Vector<Step>,
+  moves: Vector<Move>,
+  fails: Bool,
+}
 
 // A record that is only made on some ways has a variable that is empty on the others, so that it
 // holds nothing from an earlier round. A move may copy that, but nothing looks into the record
@@ -92,6 +105,10 @@ type Ctx = .{
   versions: Dict<Int, Version>,
   // The function whose second version is made, or -1.
   own: Int,
+  // The functions that return the fields of their record, by the ids of those that return it.
+  results: Dict<Int, FuncId>,
+  // The type of the fields, if this is made of a function that returns them.
+  returns: MonoType?,
 }
 
 type Ranges = .{ range: Int, from: Int, step: Int }
@@ -126,6 +143,10 @@ type Walk = .{
   second: Second,
 }
 
+// How the result of a statement goes on. `Last` is the value at the end of the code, and `Returned`
+// that of a `return`, which gives up the frame of the function if it is a call.
+type Exit = { Used, Last, Returned }
+
 // What is found out for a second version. All of it is empty in the walk of any other function.
 type Second = .{
   // For a record, those given to the function by their fields that it may be, see `given_of`.
@@ -142,7 +163,7 @@ yes: Atom = .ALitBool(true)
 
 max_ROUNDS := 12
 
-fn context(env: ResolvedEnv, builtins: BuiltinRegistry, versions: Dict<Int, Version>, own: Int) Ctx {
+fn context(env: ResolvedEnv, builtins: BuiltinRegistry, versions: Dict<Int, Version>) Ctx {
   .{
     env,
     ranges: .{
@@ -151,7 +172,9 @@ fn context(env: ResolvedEnv, builtins: BuiltinRegistry, versions: Dict<Int, Vers
       step: builtins.id("range_step").id,
     },
     versions,
-    own,
+    own: -1,
+    results: Dict.new(),
+    returns: .None,
   }
 }
 
@@ -161,11 +184,16 @@ pub fn records_in_variables(
   env: ResolvedEnv,
   builtins: BuiltinRegistry,
   versions: Dict<Int, Version>,
+  results: Results,
 ) Dict<Int, AnfFunctionDef> {
-  ctx := context(env, builtins, versions, -1)
+  ctx := context(env, builtins, versions)
+  ctx.results = results.by_id
   changed: Dict<Int, AnfFunctionDef> = Dict.new()
   for f, i in module.functions {
-    if ctx.may_gain(f.body, true) {
+    if results.done.has(f.func_id.id) {
+      continue
+    }
+    if results.read_in.has(f.func_id.id) or ctx.may_gain(f.body, true) {
       case ctx.change(f) {
         .Some(g) => changed[i] = g,
         .None => {},
@@ -220,7 +248,7 @@ fn is_result(local: LocalId, rest: AnfExpr, is_last: Bool) Bool {
 fn new_walk(ctx: Ctx, func: AnfFunctionDef, first: Int) Walk {
   .{
     ctx,
-    facts: record_facts(func, ctx.env),
+    facts: record_facts(func, ctx.env, ctx.results),
     types: func.op_result_mono,
     next: first,
     next_rec: 0,
@@ -271,11 +299,30 @@ pub fn second_version(
 ) SecondVersion? {
   versions: Dict<Int, Version> = Dict.new()
   versions[func.func_id.id] = version
-  ctx := context(env, builtins, versions, func.func_id.id)
+  ctx := context(env, builtins, versions)
+  ctx.own = func.func_id.id
   first := next_local_id(func)
-  w := ctx.new_walk(func, first)
+  (w, params) := ctx.new_walk(func, first).given_by(func.params, version)
+  (done, body, _) := w.walk(func.body)
+  if done.gave_up {
+    return .None
+  }
+  func.func_id = version.func_id
+  func.params = params
+  .Some(
+    .{
+      func: done.finished(func, body, first),
+      calls: done.second.calls.values(),
+      needed: done.second.needed,
+    },
+  )
+}
+
+// What the function knows of its parameters if they are taken as the version does, which are given
+// back.
+fn given_by(w: Walk, all: Vector<Param>, version: Version) (Walk, Vector<Param>) {
   params: Vector<Param> = []
-  for p, i in func.params {
+  for p, i in all {
     case version.shapes[i] {
       .Whole => params = .append(p),
       shape => {
@@ -292,19 +339,45 @@ pub fn second_version(
       },
     }
   }
+  (w, params)
+}
+
+/// The function as `id`, which returns the fields of the record that `func` returns, and takes its
+/// parameters as `version` does, if there is one. There is no such function if that record may be
+/// made or may be one that existed before.
+pub fn returning_fields(
+  func: AnfFunctionDef,
+  id: FuncId,
+  version: Version?,
+  env: ResolvedEnv,
+  builtins: BuiltinRegistry,
+  versions: Dict<Int, Version>,
+  results: Dict<Int, FuncId>,
+) AnfFunctionDef? {
+  ty := case func.return_ty {
+    .Named(tid, args) => MonoType.Named(fields_type_id(tid), args),
+    _ => return .None,
+  }
+  ctx := context(env, builtins, versions)
+  ctx.results = results
+  ctx.returns = .Some(ty)
+  first := next_local_id(func)
+  w := ctx.new_walk(func, first)
+  case version {
+    .Some(v) => {
+      (given, params) := w.given_by(func.params, v)
+      w = given
+      func.params = params
+    },
+    .None => {},
+  }
   (done, body, _) := w.walk(func.body)
   if done.gave_up {
     return .None
   }
-  func.func_id = version.func_id
-  func.params = params
-  .Some(
-    .{
-      func: done.finished(func, body, first),
-      calls: done.second.calls.values(),
-      needed: done.second.needed,
-    },
-  )
+  func.func_id = id
+  func.return_ty = ty
+  .Some(done.finished(func, body, first))
 }
 
 // A value that the function is given in this shape, and the parameters for it.
@@ -568,7 +641,7 @@ fn walk(w: Walk, expr: AnfExpr) (Walk, AnfExpr, Way?) {
   for true {
     case expr {
       .Let(local, op, sp, rest) => {
-        w = .statement(local, op, sp)
+        w = .statement(local, op, sp, exit_of(rest, local, w.depth))
         if w.gave_up {
           return (w, expr, .None)
         }
@@ -580,14 +653,18 @@ fn walk(w: Walk, expr: AnfExpr) (Walk, AnfExpr, Way?) {
   case expr {
     .Atom(a) => {
       if w.depth == 0 or w.dead {
-        (w1, whole) := w.made_whole(w.value_of(a))
+        (w1, whole) := if w.depth == 0 {
+          w.returned(a)
+        } else {
+          w.made_whole(w.value_of(a))
+        }
         return (w1, followed_by(w1.steps, .Atom(whole)), .None)
       }
       (w1, way) := w.end(.Some(a))
       (w1, followed_by(w1.steps, .Atom(way.tail())), .Some(way))
     },
     .Return(.Some(a)) => {
-      (w1, whole) := w.made_whole(w.value_of(a))
+      (w1, whole) := w.returned(a)
       (w1, followed_by(w1.steps, .Return(.Some(whole))), .None)
     },
     .Break(a) => {
@@ -611,12 +688,84 @@ fn walk(w: Walk, expr: AnfExpr) (Walk, AnfExpr, Way?) {
   }
 }
 
+fn exit_of(rest: AnfExpr, local: LocalId, depth: Int) Exit {
+  case rest {
+    .Return(.Some(a)) => if a == .ALocal(local) {
+      .Returned
+    } else {
+      .Used
+    },
+    .Atom(a) => if depth == 0 and a == .ALocal(local) {
+      .Last
+    } else {
+      .Used
+    },
+    _ => .Used,
+  }
+}
+
+// What the function returns for `a`.
+fn returned(w: Walk, a: Atom) (Walk, Atom) {
+  ty := case w.ctx.returns {
+    .Some(t) => t,
+    .None => return w.made_whole(w.value_of(a)),
+  }
+  case w.value_of(a) {
+    .Parts(id) => {
+      r := w.state.rec(id)
+      if r.made == no and w.given_ids(id).len() == 0 {
+        return w.fields_returned(id, ty)
+      }
+      w.gave_up = true
+      (w, a)
+    },
+    .Plain(x) => {
+      found := case x {
+        .ALocal(l) => w.types[l.id],
+        _ => .None,
+      }
+      cond {
+        // What a call of such a function gave.
+        found == .Some(ty) => (w, x),
+        // There is no value, as nothing gets here.
+        found == .Some(.Never) => (w, x),
+        w.dead and w.steps.len() > 0 and x == .ALocal(w.steps[w.steps.len() - 1].local) => {
+          last := w.steps[w.steps.len() - 1].local
+          w.types = .set(last.id, .Never)
+          (w, x)
+        },
+        _ => {
+          w.gave_up = true
+          (w, x)
+        },
+      }
+    },
+  }
+}
+
+// The fields of a record that is not made, as one value of type `ty`.
+fn fields_returned(w: Walk, id: Int, ty: MonoType) (Walk, Atom) {
+  r := w.state.rec(id)
+  atoms: Vector<FieldAtom> = []
+  for _, i in r.fields {
+    (w1, v) := w.read(id, i)
+    (w2, value) := w1.made_whole(v)
+    w = w2
+    atoms = .append(.{ field: .{ id: i }, value })
+  }
+  w.hold(.ARecord(fields_type_id(r.tid), atoms), .Some(ty), r.sp)
+}
+
 // The end of a way, with a mark for what is still to be done there.
 fn end(w: Walk, a: Atom?) (Walk, Way) {
   (w1, mark) := w.fresh(.Some(.Void))
   value := a.map(fn(x) { w.value_of(x) })
+  fails := case value {
+    .Some(.Plain(.ALocal(l))) => w.types[l.id] == .Some(.Never),
+    _ => false,
+  }
   w1 = .push(mark, .AInit(.ALitVoid), span.unknown())
-  (w1, .{ state: w.state, value, mark: mark.id, steps: [], moves: [] })
+  (w1, .{ state: w.state, value, mark: mark.id, steps: [], moves: [], fails })
 }
 
 fn tail(way: Way) Atom {
@@ -661,7 +810,7 @@ fn repeats_of(expr: AnfExpr, repeats: Int) Int {
   repeats
 }
 
-fn statement(w: Walk, local: LocalId, op: AnfOp, sp: Span) Walk {
+fn statement(w: Walk, local: LocalId, op: AnfOp, sp: Span, exit: Exit) Walk {
   case op {
     .ARecord(tid, fields) => w.new_record(local, tid, fields, sp),
     .ARecordUpdate(base, field, value, _) => w.update(local, base, field.id, value, sp),
@@ -702,8 +851,8 @@ fn statement(w: Walk, local: LocalId, op: AnfOp, sp: Span) Walk {
     },
     .ACall(.AGlobalFunc(f), args) => case w.ctx.ranges.fields(f, args) {
       .None => case w.ctx.versions[f.id] {
-        .Some(v) => w.call_version(local, op, args, v, f.id == w.ctx.own, sp),
-        .None => w.other(local, op, sp),
+        .Some(v) => w.call_version(local, op, args, v, f.id == w.ctx.own, sp, exit),
+        .None => w.other(local, op, sp, exit),
       },
       .Some(atoms) => case w.types[local.id] {
         .Some(.Named(tid, _)) => w.new_record(
@@ -714,7 +863,7 @@ fn statement(w: Walk, local: LocalId, op: AnfOp, sp: Span) Walk {
           },
           sp,
         ),
-        _ => w.other(local, op, sp),
+        _ => w.other(local, op, sp, exit),
       },
     },
     .AIf(c, a, b) => {
@@ -722,7 +871,7 @@ fn statement(w: Walk, local: LocalId, op: AnfOp, sp: Span) Walk {
       before := w0.state
       (w1, a1, end_a) := w0.walk_body(a, before)
       (w2, b1, end_b) := w1.walk_body(b, before)
-      (w3, in_parts) := w2.join([end_a, end_b].compact(), local, before)
+      (w3, in_parts) := w2.join([end_a, end_b].compact(), local, before, exit != .Used)
       w3.push_result(local, .AIf(cond_, a1, b1), in_parts, sp)
     },
     .AMatch(s, arms) => {
@@ -740,7 +889,7 @@ fn statement(w: Walk, local: LocalId, op: AnfOp, sp: Span) Walk {
         new_arms = .append(.{ pattern: arm.pattern, body })
         ways = .concat([way].compact())
       }
-      (w1, in_parts) := w.join(ways, local, before)
+      (w1, in_parts) := w.join(ways, local, before, exit != .Used)
       w1.push_result(local, .AMatch(subject, new_arms), in_parts, sp)
     },
     .ALoop(body) => w.walk_loop(local, body, sp),
@@ -748,7 +897,7 @@ fn statement(w: Walk, local: LocalId, op: AnfOp, sp: Span) Walk {
       w.gave_up = true
       w
     },
-    _ => w.other(local, op, sp),
+    _ => w.other(local, op, sp, exit),
   }
 }
 
@@ -795,6 +944,7 @@ fn call_version(
   v: Version,
   is_own: Bool,
   sp: Span,
+  exit: Exit,
 ) Walk {
   by_fields := collect a in args {
     w.state.not_made(w.value_of(a))
@@ -819,7 +969,7 @@ fn call_version(
     }
   }
   if !all {
-    return w.other(local, op, sp)
+    return w.other(local, op, sp, exit)
   }
   w.gained = true
   atoms: Vector<Atom> = []
@@ -828,7 +978,44 @@ fn call_version(
     w = w1
     atoms = .concat(more)
   }
-  w.push(local, .ACall(.AGlobalFunc(v.func_id), atoms), sp)
+  w.push_call(local, v.func_id, atoms, sp, exit)
+}
+
+// A call whose arguments are as they have to be.
+fn push_call(w: Walk, local: LocalId, f: FuncId, args: Vector<Atom>, sp: Span, exit: Exit) Walk {
+  by_fields := case w.ctx.results[f.id] {
+    .Some(g) => AnfOp.ACall(.AGlobalFunc(g), args),
+    .None => return w.push(local, .ACall(.AGlobalFunc(f), args), sp),
+  }
+  case (exit, w.ctx.returns) {
+    // This gives up the frame, so nothing can be done after it.
+    (.Returned, .None) => return w.push(local, .ACall(.AGlobalFunc(f), args), sp),
+    (.Used, _) => {},
+    (_, .Some(ty)) => {
+      w.types[local.id] = ty
+      return w.push(local, by_fields, sp)
+    },
+    _ => {},
+  }
+  w.gained = true
+  case w.types[local.id] {
+    .Some(.Named(tid, args)) => {
+      ty := MonoType.Named(tid, args)
+      (w1, given) := w.hold(by_fields, .Some(.Named(fields_type_id(tid), args)), sp)
+      w = w1
+      fields: Vector<Field> = []
+      for t, i in field_types(w.ctx.env, ty).unwrap() {
+        get := AnfOp.ARecordGet(given, .{ id: i }, fields_type_id(tid))
+        (w2, value) := w.hold(get, .Some(t), sp)
+        w = w2
+        fields = .append(.{ value: .Some(.Plain(value)), in_base: false })
+      }
+      (w3, id) := w.note(.{ ty, tid, sp, fields, base: .None, made: no, whole: .None, body: w.body })
+      w3.state.names[local.id] = id
+      w3
+    },
+    _ => error("records in variables: the type of a returned record is not known"),
+  }
 }
 
 fn handed(w: Walk, shape: Shape, v: Value, out: Dict<Int, Handed>) Dict<Int, Handed> {
@@ -886,7 +1073,7 @@ fn in_shape(w: Walk, shape: Shape, v: Value, ty: MonoType) (Walk, Vector<Atom>) 
 }
 
 // An operation that needs its operands whole.
-fn other(w: Walk, local: LocalId, op: AnfOp, sp: Span) Walk {
+fn other(w: Walk, local: LocalId, op: AnfOp, sp: Span, exit: Exit) Walk {
   atoms := op_atoms(op)
   known: Dict<Int, Atom> = Dict.new()
   for a in atoms {
@@ -912,7 +1099,10 @@ fn other(w: Walk, local: LocalId, op: AnfOp, sp: Span) Walk {
       },
     )
   }
-  w.push(local, op, sp)
+  case op {
+    .ACall(.AGlobalFunc(f), args) => w.push_call(local, f, args, sp, exit),
+    _ => w.push(local, op, sp),
+  }
 }
 
 // `local` gets its first value.
@@ -1035,8 +1225,10 @@ type Meeting = .{
 }
 
 // Sets the state after an operation whose ways are `ways`. The result tells whether the value of
-// the operation, `local`, is a record in parts.
-fn join(w: Walk, ways: Vector<Way>, local: LocalId, before: State) (Walk, Bool) {
+// the operation, `local`, is a record in parts. If `is_end` is set the function returns that next,
+// and nothing else is used any more.
+fn join(w: Walk, all: Vector<Way>, local: LocalId, before: State, is_end: Bool) (Walk, Bool) {
+  ways := all.filter(fn(way) { !way.fails })
   if ways.len() == 0 {
     w.state = before
     w.dead = true
@@ -1045,7 +1237,7 @@ fn join(w: Walk, ways: Vector<Way>, local: LocalId, before: State) (Walk, Bool) 
   names: Dict<Int, Bool> = Dict.new()
   for way in ways {
     for name in way.state.names.keys() {
-      if is_used_after(w.facts, name, local.id) {
+      if !is_end and is_used_after(w.facts, name, local.id) {
         names[name] = true
       }
     }
@@ -1112,6 +1304,13 @@ fn join(w: Walk, ways: Vector<Way>, local: LocalId, before: State) (Walk, Bool) 
       _ => .None,
     }
     w = .fill(way, value, in_parts)
+  }
+  if in_parts {
+    for way in all {
+      if way.fails {
+        w.filled[way.mark] = .{ steps: [], value: .Some(.ALitVoid) }
+      }
+    }
   }
   (w, in_parts)
 }
@@ -1536,7 +1735,7 @@ fn walk_loop(w: Walk, local: LocalId, body: AnfExpr, sp: Span) Walk {
     l := w.loops[level - 1]
     w.loops = .drop_last()
     w.repeats = outer
-    l.next = .concat([way].compact())
+    l.next = .concat([way].compact().filter(fn(x) { !x.fails }))
 
     check := w.check_round(local.id, assigned, before, opened, l.next, level)
     if check.holds and check.first.len() == 0 {
@@ -1550,7 +1749,7 @@ fn walk_loop(w: Walk, local: LocalId, body: AnfExpr, sp: Span) Walk {
       for next in l.next {
         w = .next_round(next, plans, opened)
       }
-      (w2, in_parts) := w.join(l.left, local, before)
+      (w2, in_parts) := w.join(l.left, local, before, false)
       return w2.push_result(local, .ALoop(new_body), in_parts, sp)
     }
     w.plans[local.id] = check.plans
