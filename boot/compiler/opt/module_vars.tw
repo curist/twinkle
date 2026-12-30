@@ -68,8 +68,8 @@ pub fn starts_tasks(module: AnfModule, builtins: BuiltinRegistry) Bool {
 }
 
 fn starts_tasks_itself(f: Facts, builtins: BuiltinRegistry) Bool {
-  spawn := builtins.id("task$spawn")
-  f.calls.has(spawn.id) or f.taken.has(spawn.id)
+  // `Task.spawn` as a value is a closure with this call inside.
+  f.calls.has(builtins.id("task$spawn").id)
 }
 
 pub fn hold_module_variables(module: AnfModule, builtins: BuiltinRegistry) AnfModule {

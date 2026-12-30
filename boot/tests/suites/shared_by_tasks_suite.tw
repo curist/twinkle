@@ -87,6 +87,10 @@ fn test_loops_at_the_top_level() Result<Void, String> {
     try native_top_level("${before}${loop("Task.spawn(fn() { println(look()) })")}"),
     "${start}( level= )",
   )
+  try assert.equal(
+    try native_top_level("${before}done: Channel<Int> = Channel.new()\n${loop("done.close()")}"),
+    "${start}( level= )",
+  )
   on_wasm := programs.link(try programs.compile_source("${before}${loop("at.set(i)")}"))
   try assert.equal(try top_level(on_wasm), "level= xs= level=")
 
@@ -105,8 +109,10 @@ fn test_a_function_value_that_starts_tasks() Result<Void, String> {
 
 fn test_only_programs_with_tasks_pay() Result<Void, String> {
   work := "s := \"some text\"\nfor i in 0..9 {\n  s = s.concat(\"\${i}\")\n}\nnames := [s, s].append(s)\nat.set(names.len())\n_ := at.update(fn(n) { n + 1 })\nxs[0] = 5\nprintln(at.get())\n"
-  with_tasks := try c_of("${variables}${a_task}${work}")
-  without := try c_of("${variables}${no_task}${work}")
+  work = .concat("b := buffer.new(8)\nb.free()\n")
+  use_buffers := "use @std.buffer\n"
+  with_tasks := try c_of("${use_buffers}${variables}${a_task}${work}")
+  without := try c_of("${use_buffers}${variables}${no_task}${work}")
   for macro in [
     "TW_SWAP_AT(rt_types__ArrayByte",
     "TW_SWAP_AT(rt_types__Array,",
@@ -116,6 +122,8 @@ fn test_only_programs_with_tasks_pay() Result<Void, String> {
     "TW_CHANGE_SHARED_NUMBER(",
     "TW_PUBLISH(",
     "TW_OWNERS_OF_PROGRAM(",
+    "rt_buf__lock_memory(",
+    "rt_buf__unlock_memory(",
   ] {
     if !with_tasks.contains(macro) {
       return .Err("no ${macro} in the program with tasks")

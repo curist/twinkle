@@ -61,9 +61,10 @@ pub fn may_wait(entry: BuiltinEntry) Bool {
 }
 
 /// Whether another task can see that the builtin has done its work, or starts with it. Then it also has to see all that was
-/// done before. That concerns tasks that run at the same time: a builtin that waits is not listed.
+/// done before. That concerns tasks that run at the same time. The others where this is so are builtins that wait, and those that
+/// call a function, such as `Task.spawn`.
 pub fn publishes(entry: BuiltinEntry) Bool {
-  ["cell$set", "cell$update", "channel$close", "task$spawn"].contains(entry.name)
+  ["cell$set", "channel$close"].contains(entry.name)
 }
 
 pub type BuiltinRegistry = .{
