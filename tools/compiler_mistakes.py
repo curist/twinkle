@@ -62,8 +62,9 @@ def judge(code, said):
     by = re.findall(r'^ *x (.*::.*)', said, re.M)
     if by:
         return by[0] + (f' and {len(by) - 1} more' if by[1:] else '')
+    # A test that only hangs has not noticed anything: it has to say what is wrong.
     if -code in (signal.SIGXCPU, signal.SIGKILL):
-        return 'a test does not end'
+        return None
     # The changed compiler stops at a program of a test, or makes one that stops the run.
     return 'a test stops the run'
 
