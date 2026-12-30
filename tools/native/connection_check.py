@@ -18,7 +18,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, copy_of_runtime, every, jobs, natively, outcome, read_c, write_c
+from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, every, jobs, natively, outcome, read_c, write_c
 
 # Some mistakes let a program run forever, without any allocation that could be counted. The limit is for
 # the time of the processor, so it does not depend on what else the machine does.
@@ -152,7 +152,7 @@ def main():
         programs = {}
         for program in sorted({m[1] for m in MISTAKES}):
             path = f'{HERE}/programs/{program}.tw'
-            subprocess.run([args.twk, 'build', path, '--c-files', f'{folder}/{program}'], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([builder(args.twk), 'build', path, '--c-files', f'{folder}/{program}'], check=True, stdout=subprocess.DEVNULL)
             programs[program] = (read_c(f'{folder}/{program}'), outcome([args.twk, 'run', path]), every(path))
 
         def noticed(mistake, number, build):

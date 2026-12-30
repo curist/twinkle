@@ -85,6 +85,11 @@ def main():
         expect('a random program that never ends is stopped', 'no end after 1 s of processor time' in
                str(program_fuzz.outcome(endless, 'any.tw', 1)))
 
+        # A native compiler cannot work with so little memory.
+        built = subprocess.run([f'{HERE}/twk', 'run', f'{HERE}/programs/control_flow.tw'], capture_output=True,
+                               env={**os.environ, 'TWK': args.twk, 'TW_HEAP_MB': '8'})
+        expect('what is asked of the collector is not for the compiler', built.returncode == 0)
+
         def build(name, options):
             subprocess.run([f'{HERE}/build.sh', f'{HERE}/limits/holds.tw', '-o', f'{folder}/{name}', *options],
                            check=True, env={**os.environ, 'TWK': args.twk})

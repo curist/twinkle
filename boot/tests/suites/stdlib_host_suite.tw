@@ -136,7 +136,8 @@ pub fn suite() runner.Suite {
         b.free()
         try assert.is_true(is_not_found(written))
 
-        // A file is in the way of the directory.
+        // A file is in the way of the directory. If it were not there, this would make the directory.
+        try assert.is_ok(fs.read_text("boot/main.tw"))
         try assert.is_err(fs.mkdirp("boot/main.tw/dir"))
         try assert.is_err(fs.list_dir("boot/main.tw"))
         .Ok

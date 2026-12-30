@@ -16,7 +16,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, RUNTIME, jobs
+from check import HERE, ROOT, RUNTIME, builder, jobs
 
 FUNCTIONS = ['numbers', 'names', 'entries', 'sum_of_numbers', 'sum_of_names', 'sum_of_entries', 'change_numbers',
              'change_names', 'change_entries']
@@ -53,7 +53,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
         source, written = f'{HERE}/system/second_forms.tw', f'{folder}/{PROGRAM}'
-        subprocess.run([args.twk, 'build', source, '--c-files', written], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([builder(args.twk), 'build', source, '--c-files', written], check=True, stdout=subprocess.DEVNULL)
         with open(f'{written}/files.txt') as f:
             files = f.read().split()
         # Our functions are `static` where no other file calls them, and here one does.

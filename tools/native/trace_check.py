@@ -17,7 +17,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, copy_of_runtime, jobs, limited, natively, not_killed, often, read_c
+from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, jobs, limited, natively, not_killed, often, read_c
 
 TWK = os.environ.get('TWK', f'{ROOT}/target/twk')
 TRACES = f'{HERE}/traces'
@@ -171,7 +171,7 @@ class Check:
         with open(f'{folder}/several.tw', 'w') as f:
             f.write(SEVERAL_FILES)
         shutil.copy(f'{TRACES}/twinkle.toml', folder)
-        subprocess.run([TWK, 'build', f'{folder}/several.tw', '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([builder(TWK), 'build', f'{folder}/several.tw', '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
         copies = [f for f, text in read_c(f'{folder}/c').items() if re.search(r'^#line 1 "twinkle/.*\nTW_COPY .*__invert', text, re.M)]
         exe = self.native(f'{folder}/c', build, OPTIONS[build])
         problems = [] if len(copies) > 1 else [f'several files, {build}: copies of the function are only in {copies}']

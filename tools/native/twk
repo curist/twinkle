@@ -18,7 +18,8 @@ shift 2
 # On macOS, `mktemp` alone does not look at TMPDIR.
 folder="$(mktemp -d "${TMPDIR:-/tmp}/twk.XXXXXX")"
 trap 'rm -rf "$folder"' EXIT
-if ! "$twk" build "$file" --c-files "$folder/c" > /dev/null 2> "$folder/log"; then
+# What is asked of the collector is for the program, and not for a native compiler that builds it.
+if ! env -u TW_GC_EVERY -u TW_GC_CHECK -u TW_GC_FILL -u TW_GC_STATS -u TW_HEAP_MB "${TWK_BUILDS:-$twk}" build "$file" --c-files "$folder/c" > /dev/null 2> "$folder/log"; then
   reasons="$(sed $'s/\x1b\\[[0-9;]*m//g' "$folder/log" | sed -n 's/^error: the C backend has //p' | paste -sd ';' -)"
   if [ -n "$reasons" ]; then
     [ -n "${NATIVE_SKIPPED:-}" ] && printf '%s: %s\n' "$file" "$reasons" >> "$NATIVE_SKIPPED"
