@@ -246,6 +246,19 @@ def main():
             report(*result.result())
         if not args.names or 'lsp' in args.names:
             report('language server', differences(*in_copy('lsp', lambda command, place: talk([*command, 'lsp'], place))))
+        if there and (not args.names or 'itself' in args.names):
+            # Both with the runtime that is inside them.
+            made = []
+            for name, command in makers.items():
+                os.makedirs(f'{work}/itself_{name}')
+                program = f'{work}/itself_{name}/twk'
+                found = run([*command, 'build', 'boot/main.tw', '--native', '-o', program], ROOT, {'TWINKLE_STORE': f'{work}/itself_store'})
+                if found['ends with']:
+                    made.append(str(found))
+                else:
+                    with open(program, 'rb') as f:
+                        made.append(f.read())
+            report('builds itself', [x for x in made if isinstance(x, str)] or ([] if made[0] == made[1] else ['another program than with Deno']))
         if not args.names or 'no compiler' in args.names:
             # What the shell finds without a PATH of its own is not looked at.
             nothing = {} if not there else {'PATH': '/no/such/folder', 'CC': ''}

@@ -223,6 +223,20 @@ pub fn suite() runner.Suite {
         },
       ),
       test(
+        "another option in place of one",
+        fn() {
+          in_new_place(fn(p) {
+            for option in ["-DX=1", "-DX=2", "-O1"] {
+              req := p.ask(own)
+              req.c_options = [option]
+              try assert.equal(try p.compiled(req), all)
+              try assert.equal(try p.compiled(req), [])
+            }
+            .Ok
+          })
+        },
+      ),
+      test(
         "a file that an option names",
         fn() {
           in_new_place(fn(p) {
