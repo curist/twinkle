@@ -19,7 +19,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, builder, jobs
+from check import HERE, ROOT, builder, jobs, natively
 
 # A server that says nothing for so long has failed.
 FAR_AWAY = 600
@@ -58,7 +58,7 @@ def talk(server, folder, seed):
     """What is wrong with a conversation, or nothing."""
     choose = random.Random(seed)
     uri = f'file://{folder}/main.tw'
-    p = subprocess.Popen([server], cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    p = subprocess.Popen(natively([server]), cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          env={**os.environ, 'TW_TASK_SEED': str(seed)})
     limit = threading.Timer(FAR_AWAY, p.kill)
     limit.start()
