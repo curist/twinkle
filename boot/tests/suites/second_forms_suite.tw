@@ -1,6 +1,7 @@
 // A shared vector or dict gets a second form when somebody changes it, while others go on reading the
 // first one. So here the change comes in the middle of a loop that reads the old version, and
 // afterwards the old version, the changed one and one more made from the same old one have to be right.
+use @std.testing.assert as assert
 use @std.testing as runner
 
 type Kind<T> = .{ name: String, make: fn(Int) T, same: fn(T, T) Bool }
@@ -149,24 +150,53 @@ fn check_vectors<T>(k: Kind<T>) Result<Void, String> {
   .Ok
 }
 
+// One change of an old vector after another one: the second finds what the first has left behind.
+fn check_pairs<T>(k: Kind<T>) Result<Void, String> {
+  for n in [2, 32, 33, 64, 65, 300, 1057] {
+    numbers := collect j in 0..n {
+      j
+    }
+    for before in changes {
+      for after in changes {
+        old := filled(k, n, 0)
+        kept := [old]
+        one := changed(k, old, before, 7)
+        two := changed(k, old, after, 9)
+        more := changed(k, two, before, 11)
+        what := "${k.name}, ${n}, one change after another"
+        try check(k, one, expected(before, n, 7), "${what}, first")
+        try check(k, two, expected(after, n, 9), "${what}, second")
+        try check(k, kept[0], numbers, "${what}, old")
+        try assert.equal(more.len() - two.len(), one.len() - n)
+      }
+    }
+  }
+  .Ok
+}
+
+fn check_all<T>(k: Kind<T>) Result<Void, String> {
+  try check_vectors(k)
+  check_pairs(k)
+}
+
 fn ints() Result<Void, String> {
-  check_vectors(.{ name: "Int", make: fn(i) { i }, same: fn(a, b) { a == b } })
+  check_all(.{ name: "Int", make: fn(i) { i }, same: fn(a, b) { a == b } })
 }
 
 fn floats() Result<Void, String> {
-  check_vectors(.{ name: "Float", make: fn(i) { i.to_float() }, same: fn(a, b) { a == b } })
+  check_all(.{ name: "Float", make: fn(i) { i.to_float() }, same: fn(a, b) { a == b } })
 }
 
 fn bools() Result<Void, String> {
-  check_vectors(.{ name: "Bool", make: fn(i) { i % 3 == 0 }, same: fn(a, b) { a == b } })
+  check_all(.{ name: "Bool", make: fn(i) { i % 3 == 0 }, same: fn(a, b) { a == b } })
 }
 
 fn bytes() Result<Void, String> {
-  check_vectors(.{ name: "Byte", make: fn(i) { Byte.from_int(i % 251) }, same: fn(a, b) { a == b } })
+  check_all(.{ name: "Byte", make: fn(i) { Byte.from_int(i % 251) }, same: fn(a, b) { a == b } })
 }
 
 fn strings() Result<Void, String> {
-  check_vectors(.{
+  check_all(.{
     name: "String",
     make: fn(i) {
       "${i}"
