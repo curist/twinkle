@@ -411,9 +411,9 @@ static void someone_ends(struct worker *w) {
   wait_outside_for_step(1);
   tw_ref r = new_bytes(40, 5);
   *of_first = r;
-  // Old bytes behind it, as from a program that has used all of this once.
+  // Old bytes behind it, as from a program that has used all of this once. Each word looks like an object that is far too large for a range.
   struct tw_room *room = &TW_STATE->room;
-  memset(room->next, 0x11, (size_t)(room->limit - room->next));
+  for (uint64_t *at = (uint64_t *)room->next; at < (uint64_t *)room->limit; at++) *at = TW_HEADER(TW_BYTES, 1 << 24);
   if (w->number == 1) now(2);
 }
 
