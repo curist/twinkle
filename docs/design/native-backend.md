@@ -617,7 +617,8 @@ of `Buffer` already take and return `Int`. Until then, no code should rely on sm
 
 ## Tasks
 
-On Wasm the scheduler is JavaScript and suspends with JSPI. Natively it is in C, in `tools/native/twinkle_tasks.c`, and each task has its own stack.
+On Wasm the scheduler is JavaScript and suspends with JSPI. Natively it is in C, and each task has its own stack. `tools/native/twinkle_scheduler.h` says how it works and has all that it changes in one struct, `twinkle_stacks.c`,
+`twinkle_tasks.c` and `twinkle_loop.c` are its parts, and `twinkle_threads.h` has what belongs to a thread.
 The rules for the order of tasks, for deadlocks and for failures that nobody waits for are the same as in `runtime.mjs`; the programs in `tools/native/programs` and the `tasks`
 generator of `program_fuzz` check them.
 

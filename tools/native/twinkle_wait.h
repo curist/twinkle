@@ -61,7 +61,7 @@ static inline bool tw_is_awaited(const struct tw_side *side) { return side->firs
 void tw_stop_waiting(struct tw_source *source);
 uint64_t tw_in_ms(int64_t ms);
 
-// ── Between this and the scheduler (twinkle_tasks.c) ──────────────────────────────────────
+// ── Between this and the scheduler (twinkle_loop.c) ───────────────────────────────────────
 
 // Whether the outside comes before the tasks that are ready.
 extern bool tw_outside_first;

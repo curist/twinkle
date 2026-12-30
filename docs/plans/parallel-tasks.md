@@ -25,7 +25,7 @@ Built. How it works is in [the design](../design/parallel-tasks.md#tasks-and-cha
 
 ## Step 2: state of the thread
 
-Built, see "What code needs all the time" in [native-backend.md](../design/native-backend.md#tasks). `tw_state` in `twinkle.h` is what is there, `new_stack` in `twinkle_tasks.c` makes the stacks, and the tests are
+Built, see "What code needs all the time" in [native-backend.md](../design/native-backend.md#tasks). `tw_state` in `twinkle.h` is what is there, `tw_new_stack` in `twinkle_stacks.c` makes the stacks, and the tests are
 `tools/native/system/stacks.c` and the mistakes in `task_check.py` and `connection_check.py`.
 
 - A stack ends 1 MB before the end of its range, because of large pages. That costs no memory, but one more instruction where the state is looked up.

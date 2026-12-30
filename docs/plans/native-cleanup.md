@@ -28,7 +28,7 @@ C cannot do that. So it gets what it shares with the compiler from one list, and
 | [x] | `TW_RUNTIME_VERSION` goes up by hand, and nobody notices when it does not | C from an older `twk` passes the check and then fails in a strange way, or has wrong type ids | Hashes of the code that are made when the library is embedded, so there is nothing to forget. `--c-files` writes that of the compiler beside the C, and `twk` refuses another one. The version of the tables of calls is made the same way | any |
 | [x] | Each pass over instructions is a walk of its own that ends in `_ =>` | A new instruction is skipped in silence: a lost tail call, or a function that is missing | `refs` in `boot/compiler/codegen/refs.tw` says for every instruction which instructions are inside, and which functions, types, globals and data it names. The passes go through `fold_refs`, and the linker stops at an instruction with names that it does not change | 4 |
 | [ ] | What threads share is a list of names (`shared_fields.tw`, `versions.tw`) | A new field or global that changes is a race, and no test fails | Say it where the field or global is defined. A test fails for each one without an answer | 5 |
-| [ ] | Scheduler, collector and running thread are not separate in C | Nothing says which lock a variable belongs to, or whose stacks a collection has to search | Split `twinkle_tasks.c`, then one struct for what the scheduler's lock protects, and one for what a thread owns | 6, 7 |
+| [x] | Scheduler, collector and running thread are not separate in C | Nothing says which lock a variable belongs to, or whose stacks a collection has to search | `twinkle_tasks.c` is split. `tw_tasks` in `twinkle_scheduler.h` is what the scheduler's lock will protect, `tw_thread` in `twinkle_threads.h` what a thread owns | 6, 7 |
 
 To check with it: `on_fault` reads the state of a stack through any stack pointer. On the stack of a thread that is not
 ours that memory may not exist.
@@ -41,7 +41,7 @@ ours that memory may not exist.
 | [ ] | `boot/lib/native/build.tw` searches the text of a C file to find out whether it has positions | A field in `CFile`, and a word in `files.txt` |
 | [ ] | `eq_record` is worked out from the instructions of its Wasm version | The runtime module gives a list of types and comparisons, and both backends write their form of it |
 | [ ] | Choices that nobody uses: `TW_DEBUG_ABORT`, the `#ifndef` around `TW_LEAST_ALLOWANCE`. Hidden ones: `TWINKLE_C_MISSING_HOSTS_TRAP`, `TW_TOUCH_MB` | Remove the first two, list or remove the others |
-| [ ] | Written twice: decoding of UTF-8 in `twinkle_host.h`, names of registers in `twinkle_tasks.c` and `twinkle_trace.c`, sizes of blocks and type ids as bare numbers, the rule for the emulator in two tests, `copy_of_runtime` in `system_check.py` | One place each |
+| [ ] | Written twice: decoding of UTF-8 in `twinkle_host.h`, names of registers in `twinkle_stacks.c` and `twinkle_trace.c`, sizes of blocks and type ids as bare numbers, the rule for the emulator in two tests, `copy_of_runtime` in `system_check.py` | One place each |
 | [ ] | `docs/design/native-backend.md` begins with "Nothing here is built" | Say what is |
 
 After `std-net` and `calling-c`: host functions are in a header that each C file compiles again, because the runtime does

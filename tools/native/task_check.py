@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tasks where they depend on the system and its processor (tools/native/twinkle_tasks.c, twinkle_processor.h): switching
+"""Tasks where they depend on the system and its processor (tools/native/twinkle_scheduler.h, twinkle_processor.h): switching
 between stacks, the state at the end of each, stacks that run out, far more tasks and channels than fit into memory, and
 waiting for input. What tasks do in any program is in tools/native/programs, and is compared with Wasm there.
 
@@ -52,22 +52,22 @@ MISTAKES = [
      'twinkle_processor.h', r'ldp d8, d9, \[sp, #96\]', 'ldp d9, d8, [sp, #96]'),
     ('C code runs out of stack in the middle', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle.h',
      r'#define TW_ROOM .*', '#define TW_ROOM (size_t)0'),
-    ('the handler of an overflow does not return', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle_tasks.c',
+    ('the handler of an overflow does not return', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle_stacks.c',
      r'continue_with\(context, TW_EMPTY_STACK\(stack\), overflowed\);',
      'static void *here;\n    tw_switch(&here, tw_new_place((char *)stack, overflowed));'),
-    ('the handler of an overflow looks for the state on its own stack', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle_tasks.c',
+    ('the handler of an overflow looks for the state on its own stack', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle_stacks.c',
      r'\(uintptr_t\)STACK_POINTER\(\(ucontext_t \*\)context\)', '(uintptr_t)__builtin_frame_address(0)'),
     # What clang may do with a variable of the thread, if a task goes on in another one.
     ('the address of a state is kept when another task runs', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle.h',
      r'#define TW_STATE \((.*)\)\n', r'static struct tw_state *tw_kept;\n#define TW_STATE (tw_kept ? tw_kept : (tw_kept = \1))\n'),
-    ('a task goes on with the room for objects that it had', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle_tasks.c',
+    ('a task goes on with the room for objects that it had', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle_loop.c',
      r'\n  t->stack->ranges = TW_STATE->ranges;', '\n  if (!t->stack->ranges.next) t->stack->ranges = TW_STATE->ranges;'),
 ]
 # The same for memory that is never freed, with the case of many_tasks.tw that needs too much then.
 KEPT = [
-    ('a task that has ended is kept', 'results', r'\n  forget\(t\);\n  free\(t\);', ''),
-    ('errors of lost tasks are kept', 'failures that nobody wants', r'if \(u->of && !is_alive', 'if (false && !is_alive'),
-    ('values that were taken stay in the channel', 'one after the other', r'\n  c->values->at\[c->from\] = 0;', ''),
+    ('a task that has ended is kept', 'results', 'twinkle_loop.c', r'\n  forget\(t\);\n  free\(t\);', ''),
+    ('errors of lost tasks are kept', 'failures that nobody wants', 'twinkle_tasks.c', r'if \(u->of && !is_alive', 'if (false && !is_alive'),
+    ('values that were taken stay in the channel', 'one after the other', 'twinkle_tasks.c', r'\n  c->values->at\[c->from\] = 0;', ''),
 ]
 # Rosetta, which also runs containers for the other processor on a Mac, ends a program when the guard of a stack is
 # between two pushes at the start of a function. A few lines of C are enough for that, and a real processor
@@ -216,7 +216,7 @@ def main():
 
         for n, (name, case, *change) in enumerate(KEPT):
             here = f'{folder}/kept_{n}'
-            problem = copy_of_runtime(here, 'twinkle_tasks.c', *change)
+            problem = copy_of_runtime(here, *change)
             if problem:
                 expect(name, problem, 'a change')
                 continue

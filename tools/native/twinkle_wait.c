@@ -10,7 +10,7 @@
 // sources, since `poll` gets all of them each time. `kqueue` and `epoll` do not have that cost, and would
 // change nothing outside of this file.
 //
-// Nothing here is for one thread only: with several, all of it is theirs together.
+// Nothing here is for one thread only: with several, all of it is theirs together, and the lock of the scheduler is for it too.
 #include "twinkle_wait.h"
 #include "twinkle_process.h"
 #include "twinkle_turns.h"

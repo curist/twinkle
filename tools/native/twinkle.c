@@ -1,5 +1,5 @@
 // The part of the runtime that is the same for all programs: linear memory, errors, start and end. The
-// memory for objects is in twinkle_heap.c, and stacks and tasks are in twinkle_tasks.c.
+// memory for objects is in twinkle_heap.c, and twinkle_scheduler.h says where stacks and tasks are.
 #include "twinkle.h"
 
 #include <sys/mman.h>

@@ -1,4 +1,4 @@
-// When the turn of a task ends although it could go on. Between twinkle_turns.c and the scheduler (twinkle_tasks.c).
+// When the turn of a task ends although it could go on. Between twinkle_turns.c and the scheduler (twinkle_loop.c).
 //
 // Every 10 ms a second thread, which runs no code of the program, looks whether the task that had the turn then still has it, and
 // asks it to stop. So a turn takes 10 to 20 ms, and longer only if nobody waits for it. The task ends its
