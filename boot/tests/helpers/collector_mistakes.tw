@@ -4,9 +4,10 @@
 use tests.helpers.collector_programs
 use tests.helpers.collector_programs.{Edit}
 
-/// A mistake is noticed when a test ends with an error, or when the compiler rejects the
-/// collector with a message that has these parts.
-pub type Noticed = { ByTest(Vector<String>), ByCompiler(Vector<String>) }
+/// A mistake is noticed when a test, called with these arguments, ends with an error about it, or when the compiler rejects the
+/// collector with a message that has these parts. The text for a test is a part of the message of the native program, which is
+/// about addresses of 64 bits. Another error would mean that this one was noticed by chance, or only later.
+pub type Noticed = { ByTest(Vector<String>, String), ByCompiler(Vector<String>) }
 
 pub type Mistake = .{ name: String, edits: Vector<Edit>, noticed: Noticed }
 
@@ -14,25 +15,66 @@ fn edit(file: String, from: String, to: String) Edit {
   .{ file: "collector/${file}", from, to }
 }
 
-fn in_shapes(name: String, file: String, from: String, to: String) Mistake {
-  .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["shapes"]) }
+fn in_shapes(name: String, file: String, from: String, to: String, message: String) Mistake {
+  .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["shapes"], message) }
 }
 
 // For those that need objects of many kinds in many places. The seeds are chosen so that all of
 // these mistakes show.
-fn in_sequences(name: String, file: String, from: String, to: String) Mistake {
-  .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["sequences", "1", "2", "2500"]) }
+fn in_sequences(name: String, file: String, from: String, to: String, message: String) Mistake {
+  .{
+    name,
+    edits: [edit(file, from, to)],
+    noticed: .ByTest(["sequences", "1", "2", "2500"], message),
+  }
 }
 
 // For those that need several threads. With these seeds, five take turns.
-fn in_threads(name: String, file: String, from: String, to: String) Mistake {
-  .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["sequences", "6", "3", "2500"]) }
+fn in_threads(name: String, file: String, from: String, to: String, message: String) Mistake {
+  .{
+    name,
+    edits: [edit(file, from, to)],
+    noticed: .ByTest(["sequences", "6", "3", "2500"], message),
+  }
 }
 
 // For those that need a program that nearly uses up its memory. All of these mistakes show with this seed.
-fn with_little_memory(name: String, file: String, from: String, to: String) Mistake {
-  .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["little_memory", "6", "1", "100"]) }
+fn with_little_memory(name: String, file: String, from: String, to: String, message: String) Mistake {
+  .{
+    name,
+    edits: [edit(file, from, to)],
+    noticed: .ByTest(["little_memory", "6", "1", "100"], message),
+  }
 }
+
+// What several of them say.
+foreign_memory := "touched memory that it does not have"
+
+// The collector stopped itself.
+no_object := "the collector found something that is no object"
+
+out_of_memory := "out of memory"
+
+// The others are what the model says.
+not_marked := "is alive, but not marked"
+
+two_in_one_place := "where another one ends"
+
+no_place := "no place for an object"
+
+wrong_search := "but found is"
+
+wrong_line := "is used and should not be, or the other way round"
+
+wrong_block := "the entry of block"
+
+wrong_memory := "are counted"
+
+written := "somebody wrote to"
+
+used_without_memory := "are used, but it has no memory"
+
+broken_object := "is not noticed"
 
 /// Mistakes in what the collector does.
 pub wrong_results: Vector<Mistake> = [
@@ -42,24 +84,28 @@ pub wrong_results: Vector<Mistake> = [
     "mark.tw",
     "next := raw.load64(top)",
     "next := raw.load32(top)",
+    foreign_memory,
   ),
   in_shapes(
     "store an address cut to 32 bits",
     "mark.tw",
     "raw.store64(top, reference)",
     "raw.store32(top, reference)",
+    foreign_memory,
   ),
   in_sequences(
     "take numbers for objects",
     "object.tw",
     "is_not_null & (reference & 1 ^ 1)",
     "is_not_null",
+    foreign_memory,
   ),
   in_shapes(
     "take null for an object",
     "object.tw",
     "is_not_null & (reference & 1 ^ 1)",
     "reference & 1 ^ 1",
+    foreign_memory,
   ),
   // References
   in_sequences(
@@ -67,13 +113,21 @@ pub wrong_results: Vector<Mistake> = [
     "mark.tw",
     "for offset < end",
     "for offset < end - 4",
+    not_marked,
   ),
-  in_shapes("miss the last element of an array", "mark.tw", "for slot < end", "for slot < end - 8"),
+  in_shapes(
+    "miss the last element of an array",
+    "mark.tw",
+    "for slot < end",
+    "for slot < end - 8",
+    not_marked,
+  ),
   in_shapes(
     "miss the references in arrays",
     "mark.tw",
     "object.references(entry) != 0",
     "object.references(entry) == 2",
+    not_marked,
   ),
   // The queue
   in_shapes(
@@ -81,96 +135,134 @@ pub wrong_results: Vector<Mistake> = [
     "mark.tw",
     "for top > bottom or left < entered",
     "for top > bottom",
+    not_marked,
   ),
   in_shapes(
     "put more into the queue than it has room for",
     "mark.tw",
     "entered - left <= places",
     "entered - left <= places + 1",
+    not_marked,
   ),
   // Marks
-  in_sequences("keep old marks", "mark.tw", "bits.clear(h, heap.marks(h))", ""),
+  in_sequences("keep old marks", "mark.tw", "bits.clear(h, heap.marks(h))", "", not_marked),
   in_sequences(
     "clear the starts before the search",
     "mark.tw",
     "bits.clear(h, heap.marks(h))",
     "bits.clear(h, heap.starts(h))\n  bits.clear(h, heap.marks(h))",
+    wrong_search,
   ),
   in_sequences(
     "search in the wrong table",
     "find.tw",
     "bits.last(bits.origin(h, heap.starts(h))",
     "bits.last(bits.origin(h, heap.marks(h))",
+    wrong_search,
   ),
-  in_shapes("go on with the old starts", "mark.tw", "heap.swap_starts_and_marks(h)", ""),
+  in_shapes(
+    "go on with the old starts",
+    "mark.tw",
+    "heap.swap_starts_and_marks(h)",
+    "",
+    "are marked, but",
+  ),
   // Lines
-  in_shapes("keep old lines", "mark.tw", "lines.clear(h)", ""),
-  in_shapes("free the last line of an object", "lines.tw", "2 << more", "1 << more"),
+  in_shapes("keep old lines", "mark.tw", "lines.clear(h)", "", wrong_line),
+  in_shapes("free the last line of an object", "lines.tw", "2 << more", "1 << more", wrong_line),
   in_shapes(
     "use a line behind an object",
     "lines.tw",
     "object + size - 1 >> heap.line_bits()",
     "object + size >> heap.line_bits()",
+    wrong_line,
   ),
-  in_sequences("miss the lines in the next word", "lines.tw", "use_each(origin, object, size)", ""),
+  in_sequences(
+    "miss the lines in the next word",
+    "lines.tw",
+    "use_each(origin, object, size)",
+    "",
+    wrong_line,
+  ),
   in_shapes(
     "count half of the lines of a block",
     "lines.tw",
     "for at < block + heap.block_size()",
     "for at < block + heap.block_size() / 2",
+    wrong_block,
   ),
   in_shapes(
     "take a hole that is too short",
     "heap.tw",
     "least_hole() Int {\n  128",
     "least_hole() Int {\n  64",
+    no_object,
   ),
   in_sequences(
     "take lines behind a word for free",
     "lines.tw",
     "bits >> length & (1 << 64 - length) - 1",
     "bits >> length",
+    two_in_one_place,
   ),
-  in_sequences("go on behind the end of a block", "lines.tw", "if at >= end {", "if false {"),
+  in_sequences(
+    "go on behind the end of a block",
+    "lines.tw",
+    "if at >= end {",
+    "if false {",
+    "more is counted than an object can take",
+  ),
   // Ranges for new objects
   in_sequences(
     "do not note a range",
     "allocate.tw",
     "lines.take_range(h, at)\n  heap.set_range",
     "heap.set_range",
+    wrong_search,
   ),
   in_shapes(
     "end a range too late",
     "allocate.tw",
     "heap.set_range(t, at + size, end)",
     "heap.set_range(t, at + size, end + 8)",
+    "full: expected",
   ),
   in_sequences(
     "end a range too early",
     "allocate.tw",
     "heap.set_range(t, at + size, end)",
     "heap.set_range(t, at + size, end - 8)",
+    no_object,
   ),
-  in_sequences("do not note the end of new objects", "allocate.tw", "raw.store64(next, 0)", ""),
+  in_sequences(
+    "do not note the end of new objects",
+    "allocate.tw",
+    "raw.store64(next, 0)",
+    "",
+    no_object,
+  ),
   in_sequences(
     "leave a medium range without an end",
     "allocate.tw",
     "close_range(heap.medium_next(t), heap.medium_limit(t))\n  lines.take_range",
     "lines.take_range",
+    no_object,
   ),
   in_sequences(
     "leave a small range without an end",
     "allocate.tw",
     "close_range(heap.next(t), heap.limit(t))\n  lines.take_range",
     "lines.take_range",
+    no_object,
   ),
-  in_shapes("take a block twice", "allocate.tw", "take_block(h, block)", ""),
-  in_sequences("keep old ranges", "lines.tw", "raw.clear(heap.ranges(h), size)", ""),
+  in_shapes("take a block twice", "allocate.tw", "take_block(h, block)", "", no_place),
+  in_sequences("keep old ranges", "lines.tw", "raw.clear(heap.ranges(h), size)", "", no_object),
   in_sequences(
     "look for a range only in one word",
     "lines.tw",
     "for line >= first and",
     "for line >= (at & -reach_of_word()) and",
+    not_marked,
   ),
   // Large objects
   in_sequences(
@@ -178,34 +270,51 @@ pub wrong_results: Vector<Mistake> = [
     "sweep.tw",
     "bits.origin(h, heap.starts(h))",
     "bits.origin(h, heap.marks(h))",
+    wrong_block,
   ),
-  in_shapes("never free large objects", "sweep.tw", "blocks.set_empty(h, block, count)", ""),
+  in_shapes(
+    "never free large objects",
+    "sweep.tw",
+    "blocks.set_empty(h, block, count)",
+    "",
+    wrong_block,
+  ),
   in_shapes(
     "forget the last block of a large object",
     "allocate.tw",
     "blocks.set_large(h, at, count)",
     "blocks.set_large(h, at, count - 1)",
+    two_in_one_place,
   ),
-  in_sequences("forget where a large object starts", "blocks.tw", "large() + n)", "large())"),
+  in_sequences(
+    "forget where a large object starts",
+    "blocks.tw",
+    "large() + n)",
+    "large())",
+    wrong_search,
+  ),
   // The search for objects
   in_sequences(
     "find an object that ends before the address",
     "find.tw",
     "number < at + object.room",
     "number <= at + object.room",
+    wrong_search,
   ),
-  in_sequences("skip too much in the table", "bits.tw", "(at & -512) - 8", "at - 512"),
+  in_sequences("skip too much in the table", "bits.tw", "(at & -512) - 8", "at - 512", wrong_search),
   in_sequences(
     "forget addresses behind the end",
     "mark.tw",
     "find.object_at(h, number - 1)",
     "find.object_at(h, number)",
+    not_marked,
   ),
   in_sequences(
     "take the size without what is behind it",
     "find.tw",
     "room := object.room(heap.types(h), header)",
     "room := object.size(object.entry_of(heap.types(h), header), header)",
+    no_object,
   ),
   // Memory for blocks, and its limit
   with_little_memory(
@@ -213,116 +322,147 @@ pub wrong_results: Vector<Mistake> = [
     "memory.tw",
     "if !blocks.is_empty(h, block) {",
     "if !blocks.is_empty(h, block) and !blocks.has_holes(h, block) {",
+    used_without_memory,
   ),
   with_little_memory(
     "give back a row with an object that is alive",
     "memory.tw",
     "and blocks.is_empty(h, block - heap.block_size())",
     "and !blocks.is_large(h, block - heap.block_size())",
+    used_without_memory,
   ),
   with_little_memory(
     "give back what the new object gets",
     "memory.tw",
     "if block >= start and block < end {",
     "if false {",
+    wrong_memory,
   ),
   with_little_memory(
     "give back a row up to the new object and into it",
     "memory.tw",
     "block != end",
     "true",
+    wrong_memory,
   ),
   with_little_memory(
     "keep the memory that should be given back",
     "memory.tw",
     "raw.give_back(block, end_of_row - block)",
     "",
+    written,
   ),
   with_little_memory(
     "give back only a part of a row",
     "memory.tw",
     "raw.give_back(block, end_of_row - block)",
     "raw.give_back(block, heap.block_size())",
+    written,
   ),
   with_little_memory(
     "give back more than the limit asks for",
     "memory.tw",
     "give_back(h, memory - heap.most_memory(h), at, end)",
     "give_back(h, memory - heap.most_memory(h) + heap.block_size(), at, end)",
+    "more memory was given back than the limit asks for",
   ),
   with_little_memory(
     "do not count what is given back",
     "memory.tw",
     "heap.set_memory(h, heap.memory(h) - (end_of_row - block))",
     "",
+    wrong_memory,
   ),
   with_little_memory(
     "count only a block of what is given back",
     "memory.tw",
     "heap.set_memory(h, heap.memory(h) - (end_of_row - block))",
     "heap.set_memory(h, heap.memory(h) - heap.block_size())",
+    wrong_memory,
   ),
-  in_sequences("do not count new blocks", "memory.tw", "heap.set_memory(h, memory)", ""),
+  in_sequences(
+    "do not count new blocks",
+    "memory.tw",
+    "heap.set_memory(h, memory)",
+    "",
+    wrong_memory,
+  ),
   with_little_memory(
     "count blocks again that have memory already",
     "memory.tw",
     "size - size_with_memory(h, at, end)",
     "size",
+    wrong_memory,
   ),
   with_little_memory(
     "ignore the limit",
     "memory.tw",
     "if memory > heap.most_memory(h) {",
     "if false {",
+    wrong_memory,
   ),
   with_little_memory(
     "do not see that others can give back enough",
     "memory.tw",
     "too_much > 0 and too_much > size_of_empty(h)",
     "too_much > 0",
+    out_of_memory,
   ),
   with_little_memory(
     "take back memory in every collection",
     "sweep.tw",
     "if !blocks.has_memory(h, block) {",
     "if false {",
+    wrong_block,
   ),
   in_shapes(
     "never use addresses again",
     "memory.tw",
     "heap.set_first_without_memory(h, heap.first_without_memory(h).min(block))",
     "",
+    "scattered objects: expected true,",
   ),
   with_little_memory(
     "write over memory that was given back",
     "check.tw",
     " or !blocks.has_memory(h, heap.block_of(at))",
     "",
+    written,
   ),
   in_shapes(
     "end the heap before the last block",
     "memory.tw",
     "heap.end(h).max(end)",
     "heap.end(h).max(end - heap.block_size())",
+    no_place,
   ),
-  in_shapes("do not look for long holes", "allocate.tw", "at = next_long_hole(h, size)", "at = 0"),
+  in_shapes(
+    "do not look for long holes",
+    "allocate.tw",
+    "at = next_long_hole(h, size)",
+    "at = 0",
+    out_of_memory,
+  ),
   in_shapes(
     "take a hole that is too short for a medium object",
     "allocate.tw",
     "if size <= end_of_hole - at {",
     "if true {",
+    two_in_one_place,
   ),
   in_shapes(
     "take the holes of small objects",
     "allocate.tw",
     "at := heap.medium_cursor(h)",
     "at := heap.cursor(h)",
+    "long holes: expected 1,",
   ),
   in_shapes(
     "never go back to the first long hole",
     "allocate.tw",
     "heap.set_medium_cursor(h, heap.start(h))",
     "",
+    out_of_memory,
   ),
   // When to collect, and what is used again
   in_sequences(
@@ -330,30 +470,35 @@ pub wrong_results: Vector<Mistake> = [
     "allocate.tw",
     "heap.taken(h) >= heap.allowance(h)",
     "false",
+    "the collection does not come when it is due",
   ),
   in_sequences(
     "collect too often",
     "allocate.tw",
     "heap.taken(h) >= heap.allowance(h)",
     "heap.taken(h) > 0",
+    "a collection without a reason",
   ),
   in_shapes(
     "never go back to the first hole",
     "allocate.tw",
     "heap.set_cursor(h, heap.start(h))",
     "",
+    out_of_memory,
   ),
   in_shapes(
     "use only one hole of a block",
     "allocate.tw",
     "heap.set_holes(t, lines.end_of_hole(h, at, end))",
     "heap.set_holes(t, end)",
+    no_place,
   ),
   in_shapes(
     "never go back to the first empty block",
     "allocate.tw",
     "heap.set_first_empty(h, heap.start(h))",
     "",
+    out_of_memory,
   ),
   // Several threads
   in_sequences(
@@ -361,64 +506,115 @@ pub wrong_results: Vector<Mistake> = [
     "allocate.tw",
     "heap.set_cursor(h, block + heap.block_size())\n    if blocks.has_holes(h, block) {\n      take_block(h, block)",
     "if blocks.has_holes(h, block) {",
+    no_place,
   ),
   in_threads(
     "keep a block over a collection",
     "allocate.tw",
     "heap.set_holes(t, 0)\n  add_up(h, t)",
     "add_up(h, t)",
+    no_place,
   ),
   in_threads(
     "forget what a thread took by itself",
     "allocate.tw",
     "add_taken(h, heap.own_taken(t))",
     "",
+    "what a thread took is forgotten",
   ),
   in_threads(
     "add up twice what a thread took by itself",
     "allocate.tw",
     "heap.set_own_taken(t, 0)",
     "",
+    "are still counted after a collection",
   ),
   in_threads(
     "add up only when a thread wants more",
     "allocate.tw",
     "heap.set_holes(t, 0)\n  add_up(h, t)",
     "heap.set_holes(t, 0)",
+    "are still counted after a collection",
   ),
-  in_shapes("let a small program take too much", "allowance.tw", ".min(most_times() * used)", ""),
-  in_shapes("collect too early", "allowance.tw", ".max(heap.least_allowance(h))", ""),
-  in_shapes("forget the stacks", "sweep.tw", " + heap.searched(h)", ""),
-  in_shapes("add up the stacks of all collections", "mark.tw", "  heap.set_searched(h, 0)\n", ""),
-  in_shapes("start below the root", "allowance.tw", "65 - zeros_above(n)", "60 - zeros_above(n)"),
+  in_shapes(
+    "let a small program take too much",
+    "allowance.tw",
+    ".min(most_times() * used)",
+    "",
+    "allowance: expected 33554432,",
+  ),
+  in_shapes("collect too early", "allowance.tw", ".max(heap.least_allowance(h))", "", no_place),
+  in_shapes(
+    "forget the stacks",
+    "sweep.tw",
+    " + heap.searched(h)",
+    "",
+    "allowance with stacks: expected 83886080,",
+  ),
+  in_shapes(
+    "add up the stacks of all collections",
+    "mark.tw",
+    "  heap.set_searched(h, 0)\n",
+    "",
+    "allowance with stacks: expected 33554432,",
+  ),
+  in_shapes(
+    "start below the root",
+    "allowance.tw",
+    "65 - zeros_above(n)",
+    "60 - zeros_above(n)",
+    "allowance: expected 41943040,",
+  ),
   // The search for mistakes
   in_shapes(
     "look only at old objects",
     "check.tw",
     "find.note_starts(h, at)",
     "lines.forget_range(h, at)",
+    broken_object,
   ),
   in_shapes(
     "take the inside of an object for its start",
     "check.tw",
     "_ => bits.has(bits.origin(h, heap.starts(h)), reference)",
     "_ => find.object_at(h, reference) != 0",
+    broken_object,
   ),
-  in_shapes("search before the place to start", "bits.tw", " & -bit_of(at)\n", "\n"),
+  in_shapes(
+    "search before the place to start",
+    "bits.tw",
+    " & -bit_of(at)\n",
+    "\n",
+    "only in one table: expected",
+  ),
   in_shapes(
     "search behind the end",
     "bits.tw",
     "end.min((at & -512) + 8 * raw.zeros_below(bits))",
     "(at & -512) + 8 * raw.zeros_below(bits)",
+    "only in one table: expected",
   ),
-  in_shapes("find what both tables have", "bits.tw", " & ~raw.load64(word_of(second, at))", ""),
+  in_shapes(
+    "find what both tables have",
+    "bits.tw",
+    " & ~raw.load64(word_of(second, at))",
+    "",
+    "shared: expected 0,",
+  ),
   in_shapes(
     "believe the end of an object",
     "check.tw",
     "object.room(types, header) > limit - at",
     "false",
+    broken_object,
   ),
-  in_shapes("write over what is alive", "check.tw", "at = next + size", "at = next + 8"),
+  in_shapes(
+    "write over what is alive",
+    "check.tw",
+    "at = next + size",
+    "at = next + 8",
+    "has changed",
+  ),
 ]
 
 // ── What the compiler rejects ──────────────────────────────────────────

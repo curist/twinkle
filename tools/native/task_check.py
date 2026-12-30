@@ -15,8 +15,8 @@ import sys
 import tempfile
 import threading
 
-from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, copy_of_runtime, natively, often,
-                   outcome)
+from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, ROSETTA_ENDS_IT, change_file, copy_of_runtime,
+                   natively, often, outcome)
 
 # Seconds on the clock, so long that only a program that waits for something that never comes reaches it. As in check.py, that is an
 # error of the check, whatever it is about.
@@ -43,26 +43,31 @@ MANY = [
 SMALL_HEAP_MB = 48
 OVERFLOWS = ['plain', 'numbers', 'objects', 'printing', 'files', 'channels', 'turns', 'tasks']
 SMALL_STACKS = ['-DTW_STACK_SIZE=1048576', IN_ORDER]
-# A name, the program that shows it, options, the processor that it is for, and the change. connection_check.py has
-# the mistakes that any program with tasks shows.
+# What a program says that touches the guard in a place where only code of the program may do that, or where nobody knows whose stack it is.
+TOUCHES = 'the program touched memory that it does not have'
+# A name, the program that shows it, options, the processor that it is for, its error, and the change. connection_check.py has
+# the mistakes that any program with tasks shows, and direct_check.py those that need no program.
+SWITCHING, STACKS, OVERFLOW = [('switching.c', ['-O2', '-DTW_NEVER_FREE']), ('stacks.c', ['-O2', '-DTW_NEVER_FREE']), ('overflows.tw', ['-O2', *SMALL_STACKS])]
 MISTAKES = [
-    ('a switch forgets a register', 'switching.c', ['-O2', '-DTW_NEVER_FREE'], 'aarch64', 'twinkle_processor.h',
+    ('a switch forgets a register', *SWITCHING, 'aarch64', 'a switch does not keep x19 x20', 'twinkle_processor.h',
      r'"ldp x19, x20, \[sp\]\\n ', '"ldp x20, x19, [sp]\\\\n '),
-    ('a switch forgets a register', 'switching.c', ['-O2', '-DTW_NEVER_FREE'], 'x86_64', 'twinkle_processor.h',
+    ('a switch forgets a register', *SWITCHING, 'x86_64', 'a switch does not keep r12 r13', 'twinkle_processor.h',
      r'popq %r13\\n popq %r12', 'popq %r12\\\\n popq %r13'),
-    ('a switch forgets a register for numbers with a point', 'switching.c', ['-O2', '-DTW_NEVER_FREE'], 'aarch64',
-     'twinkle_processor.h', r'ldp d8, d9, \[sp, #96\]', 'ldp d9, d8, [sp, #96]'),
-    ('C code runs out of stack in the middle', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle.h',
-     r'#define TW_ROOM .*', '#define TW_ROOM (size_t)0'),
-    ('the handler of an overflow does not return', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle_stacks.c',
+    ('a switch forgets a register for numbers with a point', *SWITCHING, 'aarch64', 'a switch does not keep d8 d9', 'twinkle_processor.h',
+     r'ldp d8, d9, \[sp, #96\]', 'ldp d9, d8, [sp, #96]'),
+    # In a function of the system, whose locks and buffers nobody can put in order again.
+    ('C code runs out of stack in the middle', *OVERFLOW, None, 'internal: code of the runtime ran out of stack while it had a lock', 'twinkle.h', r'#define TW_ROOM .*', '#define TW_ROOM (size_t)0'),
+    ('the handler of an overflow does not return', *OVERFLOW, None, 'internal: the handler of an overflow has not returned', 'twinkle_stacks.c',
      r'continue_with\(context, TW_EMPTY_STACK\(stack\), overflowed\);',
      'static void *here;\n    tw_switch(&here, tw_new_place((char *)stack, overflowed));'),
-    ('the handler of an overflow looks for the state on its own stack', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle_stacks.c',
+    # So it finds no task there whose overflow it could be.
+    ('the handler of an overflow looks for the state on its own stack', *OVERFLOW, None, TOUCHES, 'twinkle_stacks.c',
      r'\(uintptr_t\)STACK_POINTER\(\(ucontext_t \*\)context\)', '(uintptr_t)__builtin_frame_address(0)'),
-    # What clang may do with a variable of the thread, if a task goes on in another one.
-    ('the address of a state is kept when another task runs', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle.h',
-     r'#define TW_STATE \((.*)\)\n', r'static struct tw_state *tw_kept;\n#define TW_STATE (tw_kept ? tw_kept : (tw_kept = \1))\n'),
-    ('a task goes on with the room for objects that it had', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle_threads.h',
+    # Only in the driver. If the scheduler does so, no task ever starts.
+    ('the address of a state is kept when another task runs', *STACKS, None, 'the state is not at the end of the stack', 'twinkle.h',
+     r'#define TW_STATE \((.*)\)\n',
+     r'static struct tw_state *tw_kept;\n#define TW_STATE (__INCLUDE_LEVEL__ || strstr(__BASE_FILE__, "twinkle_") ? (\1) : tw_kept ? tw_kept : (tw_kept = \1))\n'),
+    ('a task goes on with the room for objects that it had', *STACKS, None, 'two tasks have the same room for objects', 'twinkle_threads.h',
      r'\n  to->room = from->room;', '\n  if (!to->room.next) to->room = from->room;'),
 ]
 # The same for memory that is never freed, with the case of many_tasks.tw that needs too much then.
@@ -143,7 +148,7 @@ def main():
             # Small stacks run out after less work. The room that C code asks for is a part of them.
             overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS])
             # Which start works there follows from the build, so it is the same one each time. Any other outcome is a failure of ours.
-            if ROSETTA and outcome(natively([overflows]))[2] == 128 + signal.SIGSEGV:
+            if ROSETTA and outcome(natively([overflows])) == ROSETTA_ENDS_IT:
                 here = f'{folder}/other_start_{which}'
                 problem = copy_of_runtime(here, 'twinkle_processor.h', *OTHER_START)
                 expect(f'{which} another start of the stack', problem, None)
@@ -192,7 +197,7 @@ def main():
                 printed = outcome(natively(['sh', '-c', f'exec "$0" "$1" {redirect}', reads, case]))
                 expect(f'{which} input from {name}', printed, (f'{want}\n'.encode(), None, 0))
 
-        for n, (name, source, options, processor, *change) in enumerate(MISTAKES):
+        for n, (name, source, options, processor, wanted, *change) in enumerate(MISTAKES):
             if processor not in (None, PROCESSOR):
                 continue
             here = f'{folder}/mistake_{n}'
@@ -205,10 +210,15 @@ def main():
                 os.makedirs(f'{here}/system')
                 shutil.copy(f'{HERE}/system/{source}', f'{here}/system')
                 source = f'system/{source}'
-            printed, error, code = outcome(natively([build(source, f'mistake_{n}_program', options, here)]), limit=20)
-            fine = b' 0 wrong' not in printed if 'switching' in source else printed != b'end\n' if 'stacks' in source else \
-                printed.count(b'stack overflow') < len(OVERFLOWS) * 4 or code != 1
-            expect(f'noticed: {name}', fine or (code, error), True)
+            _, error, code = outcome(natively([build(source, f'mistake_{n}_program', options, here)]), limit=20)
+            # As above: the emulator has ended it, and it says nothing.
+            if ROSETTA and (error, code) == (None, 128 + signal.SIGSEGV):
+                expect(f'another start of the stack: {name}', change_file(here, 'twinkle_processor.h', *OTHER_START), None)
+                _, error, code = outcome(natively([build(source, f'mistake_{n}_other', options, here)]), limit=20)
+                # C code has other frames, and another start does not help there. This is the emulator's way to say the same.
+                if (error, code) == (None, 128 + signal.SIGSEGV):
+                    error = TOUCHES
+            expect(f'noticed: {name}', error or code, wanted)
 
         for n, (name, case, *change) in enumerate(KEPT):
             here = f'{folder}/kept_{n}'

@@ -28,7 +28,8 @@ cargo run --release -- run -i boot/tests/test_opt.tw
 
 The default reporter is compact: passing tests print `.`, failing tests print `x`,
 and failures are listed at the end. Set `TWK_TEST_REPORT=verbose` to restore the
-per-suite, per-test output.
+per-suite, per-test output, or `TWK_TEST_REPORT=costs` to see at the end which tests took longest. The times are
+those of the clock, so compare them only within one run, and with nothing else going on.
 
 ## Filtering
 

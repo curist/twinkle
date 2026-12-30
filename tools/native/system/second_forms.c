@@ -98,6 +98,17 @@ static bool entries_kept(struct rt_types__PDict before, tw_ref d) {
       && !before.f_root && now->f_root;
 }
 
+// One thread alone, so that a wrong form is seen before others go into it.
+static void alone(int n) {
+  tw_ref v = numbers(n), d = entries(n);
+  struct rt_types__PVecI64 vector = *(struct rt_types__PVecI64 *)v;
+  struct rt_types__PDict dict = *(struct rt_types__PDict *)d;
+  CHANGE_NUMBERS(v, TIMES);
+  if (!numbers_kept(vector, v)) tw_die("a vector has changed for its readers, or has no second form");
+  CHANGE_ENTRIES(d, TIMES);
+  if (!entries_kept(dict, d)) tw_die("a dict has changed for its readers, or has no second form");
+}
+
 static tw_ref shared;
 static int64_t (*read_it)(tw_ref), (*change_it)(tw_ref, int64_t);
 static int64_t right_sum, right_changes;
@@ -172,6 +183,8 @@ static void use_buffers(int number) {
 
 static void test(void) {
   START_RUNTIME();
+  alone(20);
+  alone(1000);
   run_threads(READERS, use_first);
   for (int i = 1; i < READERS; i++) {
     if (uses[i] != uses[0]) puts("what is made at its first use is not the same for all"), wrong++;

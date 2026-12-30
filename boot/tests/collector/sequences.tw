@@ -40,7 +40,7 @@ fn run(seed: Int, steps: Int) Result<World, String> {
     }
 
     // On average, less than one of the references leads to an object, or nothing would ever die.
-    slots := types.reference_offsets(type_id, length).len()
+    slots := types.reference_count(type_id, length)
     roots := w.roots
     w = try w.make(
       type_id,

@@ -57,22 +57,10 @@ LOOP, TASKS, SHARED = 'twinkle_loop.c', 'twinkle_tasks.c', 'twinkle_scheduler.h'
 # A name, the build, the case of meet.tw, the file, what is changed in it, and what the program has to say. Some need a second change.
 MISTAKES = [
     # The lock.
-    ('a task starts another one without the lock', '8 threads', 'tree', TASKS,
-     r'  tw_lock_tasks\(\);\n(  t->started = [^}]*?)  tw_unlock_tasks\(\);', r'\1', 'used without its lock'),
     # The only one here that no check can see: what is there afterwards is mostly right.
     ('an ended task changes something of the scheduler before it has the lock', SANITIZER, 'work', LOOP,
      r'  tw_lock_tasks\(\);\n  tw_turn_ends\(\);\n  tw_tasks\.latest = 0;', '  tw_tasks.latest = 0;\n  tw_lock_tasks();\n  tw_turn_ends();', RACE),
-    ('a channel is closed without the lock', '8 threads', 'closing', TASKS,
-     r'(void tw_channel_close(?s:.*?))  tw_lock_tasks\(\);', r'\1', 'used without its lock'),
-    ('an object is made with the lock', '8 threads', 'little room', TASKS,
-     r'\n    tw_unlock_tasks\(\);\n    make_room', '\n    make_room', 'has the lock of the scheduler'),
-    ('an ended task becomes an error in the middle of the queues', '8 threads', 'ends', LOOP,
-     r'  if \(t->error\) tw_make_failure\(t\);\n  tw_lock_tasks\(\);', '  tw_lock_tasks();\n  if (t->error) tw_make_failure(t);',
-     'has the lock of the scheduler'),
     # Switches.
-    # With several threads another one could notice it first, in another way.
-    ('the lock does not go along when a task waits', 'one thread', 'without room', SHARED,
-     r'(static void end_turn\(void\) \{\n  struct task \*me = current;)', r'\1\n  if (me->state != ENDED) tw_unlock_tasks();', 'gives back the lock of the scheduler before it has stopped'),
     ('a task that waits does not say so', '8 threads', 'without room', TASKS, r'(add\(&c->senders, current\);)', r'\1\n  add(&tw_tasks.ready, current);',
      'a task gets a turn before it has stopped'),
     ('a thread keeps the room for objects of another one', '8 threads', 'values', 'twinkle_threads.h',
@@ -98,9 +86,6 @@ MISTAKES = [
     ('nobody tells the thread that waits about a new connection', '8 threads', 'connections', 'twinkle_wait.c', r'(return;\n)  asker\.asks_too_little = true;(\n  if \(events\))', r'\1\2',
      'nobody asks the system'),
     # Ending.
-    ('a stack is kept before its task has left it', 'one thread', 'one for all', LOOP,
-     r'(\n  tw_tasks\.latest = t;)', r'\1\n  if (tw_tasks.kept_count < KEPT_STACKS) tw_tasks.kept_stacks[tw_tasks.kept_count++] = t->stack;',
-     'gets the stack of another one'),
     ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock'),
 ]
 

@@ -9,13 +9,14 @@ small image of a disk on macOS. Neither needs special rights. About 30 s of proc
 """
 import argparse
 import contextlib
+import errno
 import os
 import re
 import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, EMULATED, HERE, ROOT, copy_of_runtime, limited, natively, not_killed
+from check import BUILDS, EMULATED, HERE, ROOT, LIMIT, copy_of_runtime, limited, natively, not_killed
 
 LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
 FULL = 'No space left on device'
@@ -59,22 +60,49 @@ FOR_LIBRARY = [
     *((place, case, QUIET) for place in list(PLACES)[:2] for case in ('ends', 'goes on', 'at once', 'waits', 'in a task')),
     *(('a full disk', case, (1, 'cannot write the output', False)) for case in ('ends', 'goes on', 'at once', 'waits', 'in a task')),
 ]
-# A name, a file, a pattern, its replacement, and the case that has to notice it.
+# A name, a file, a pattern, its replacement, the case that has to notice it, and how that ends then.
 MISTAKES = [
     ('what is left at the end is not looked at', 'twinkle_output.c', r'if \(fflush\(stdout\)\) return tw_errno\(\);(?s:.*?)(EPIPE : EIO;)', 'fflush(stdout);\n  return 0;',
-     ('a full disk', 'little')),
+     ('a full disk', 'little'),
+     (0, None, False)),
     ('nobody notices a message that is not written', 'twinkle_output.c', r'if \(length && fwrite\(bytes, 1, length, stream\) != length\) return tw_errno\(\);',
-     'if (length) fwrite(bytes, 1, length, stream);', ('nobody reads errors', 'message')),
+     'if (length) fwrite(bytes, 1, length, stream);', ('nobody reads errors', 'message'),
+     (0, None, True)),
     ('nobody notices the end of a line that is not written', 'twinkle_output.c', r"if \(line && putc\('\\n', stream\) == EOF\) return tw_errno\(\);",
-     'if (line) putc(10, stream);', ('nobody reads errors', 'empty line')),
-    ('nobody looks at what a library printed', 'twinkle_output.c', r'if \(!ferror\(stdout\)\) return 0;', 'return 0;', ('nobody reads it', 'at once')),
-    ('nobody thinks of what a library printed', 'twinkle_calls.h', r'#define TW_AFTER_C\(\) tw_others_print\(\)', '#define TW_AFTER_C() ((void)0)', ('nobody reads it', 'waits')),
-    ('the signal ends the program', 'twinkle_output.c', r'\n  sigaction\(SIGPIPE, &action, 0\);', '', ('nobody reads it', 'little')),
-    ('a closed pipe is an error', 'twinkle_output.c', r'\n  if \(error == EPIPE\) tw_exit\(0\);', '', ('nobody reads it', 'little')),
-    ('a closed output is an error', 'twinkle_output.c', r'open\("/dev/null", O_RDWR\) != fd', 'false', ('no output', 'little')),
-    ('a program that waits keeps its output', 'twinkle_loop.c', r'tw_output_is_left\(\)', 'false', ('a full disk', 'waits')),
-    ('an error comes before the output', 'twinkle_trace.c', r'\n  if \(!again && tw_program_runs\) tw_flush_output\(\);', '', ('a full disk', 'fails')),
+     'if (line) putc(10, stream);', ('nobody reads errors', 'empty line'),
+     (0, None, True)),
+    ('nobody looks at what a library printed', 'twinkle_output.c', r'if \(!ferror\(stdout\)\) return 0;', 'return 0;', ('nobody reads it', 'at once'),
+     (0, None, True)),
+    ('nobody thinks of what a library printed', 'twinkle_calls.h', r'#define TW_AFTER_C\(\) tw_others_print\(\)', '#define TW_AFTER_C() ((void)0)', ('nobody reads it', 'waits'),
+     (0, None, True)),
+    ('the signal ends the program', 'twinkle_output.c', r'\n  sigaction\(SIGPIPE, &action, 0\);', '', ('nobody reads it', 'little'),
+     (141, None, False)),
+    ('a closed pipe is an error', 'twinkle_output.c', r'\n  if \(error == EPIPE\) tw_exit\(0\);', '', ('nobody reads it', 'little'),
+     (1, 'cannot write the output: Broken pipe', False)),
+    ('a closed output is an error', 'twinkle_output.c', r'open\("/dev/null", O_RDWR\) != fd', 'false', ('no output', 'little'),
+     (1, 'cannot write the output: Bad file descriptor', False)),
+    ('a program that waits keeps its output', 'twinkle_loop.c', r'tw_output_is_left\(\)', 'false', ('a full disk', 'waits'),
+     (1, FULL, True)),
+    # Then the output fails in the middle of the message, which is lost.
+    ('an error comes before the output', 'twinkle_trace.c', r'\n  if \(!again && tw_program_runs\) tw_flush_output\(\);', '', ('a full disk', 'fails'),
+     (1, None, False)),
 ]
+
+
+# The bytes of the disk that gets full.
+DISK = 1 << 20
+
+
+def fill(file, size):
+    """Writes pieces until there is no room for another one. No other error is as good, and the disk has an end."""
+    for _ in range(DISK // size + 1):
+        try:
+            file.write(bytes(size))
+        except OSError as error:
+            if error.errno != errno.ENOSPC:
+                raise
+            return
+    raise RuntimeError(f'{DISK} bytes and more fit on a disk of that size')
 
 
 @contextlib.contextmanager
@@ -85,15 +113,13 @@ def full_disk(folder):
         return
     image, disk = f'{folder}/disk.dmg', f'{folder}/disk'
     quietly = {'check': True, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
-    subprocess.run(['hdiutil', 'create', '-size', '1m', '-fs', 'HFS+', '-volname', 'full', '-o', image], **quietly)
+    subprocess.run(['hdiutil', 'create', '-size', f'{DISK >> 20}m', '-fs', 'HFS+', '-volname', 'full', '-o', image], **quietly)
     subprocess.run(['hdiutil', 'attach', image, '-nobrowse', '-mountpoint', disk], **quietly)
     try:
         open(f'{disk}/out', 'w').close()
         with open(f'{disk}/rest', 'wb', buffering=0) as f:
             for size in (4096, 1):
-                with contextlib.suppress(OSError):
-                    while f.write(bytes(size)):
-                        pass
+                fill(f, size)
         yield f'{disk}/out'
     finally:
         subprocess.run(['hdiutil', 'detach', disk, '-force'], **quietly)
@@ -110,6 +136,13 @@ def main():
         failed += got != want
         print(f'{"ok" if got == want else "FAILED":7}{name}' + ('' if got == want else f': {got}, wanted {want}'), flush=True)
 
+    with open(os.devnull, 'wb', buffering=0) as never_full:
+        try:
+            ends = fill(never_full, 4096)
+        except RuntimeError as error:
+            ends = str(error)
+    expect('a disk that never gets full is an error', ends, f'{DISK} bytes and more fit on a disk of that size')
+
     source = f'{HERE}/system/output.tw'
     with tempfile.TemporaryDirectory() as folder, full_disk(folder) as full:
         def build(name, options, runtime=HERE, source=source):
@@ -121,9 +154,9 @@ def main():
             script = SHELL % PLACES[place].replace('"$@"', '"$@" "$d/effect"')
             here = '/dev/full' if native and LINUX else full
             whole = ['sh', '-c', f'full=$1; shift; {script}', 'sh', here, *command, case]
-            run = subprocess.run(natively(limited(whole, 100)) if native else limited(whole, 100), capture_output=True, text=True,
+            run = subprocess.run(natively(limited(whole, LIMIT)) if native else limited(whole, LIMIT), capture_output=True, text=True,
                                  env={**os.environ, 'NO_COLOR': '1', 'TW_HEAP_MB': '500'}, stdin=subprocess.DEVNULL)
-            not_killed(run.returncode)
+            not_killed(run.returncode, whole)
             code, *rest = run.stdout.split('\n')
             effect = rest[:1] == ['effect']
             error = re.search(r'^error: (.*)$', run.stdout, re.M)
@@ -154,7 +187,7 @@ def main():
             expect(f'on Wasm: {place}, {case}', got[0] if other else got, other[0] if other else want)
 
         wants = {(place, case): want for place, case, want, *_ in [*CASES, *FOR_LIBRARY]}
-        for i, (name, file, pattern, replacement, noticed) in enumerate(MISTAKES):
+        for i, (name, file, pattern, replacement, noticed, shows) in enumerate(MISTAKES):
             if noticed[0] == 'no output' and EMULATED:
                 continue
             problem = copy_of_runtime(f'{folder}/mistake_{i}', file, pattern, replacement)
@@ -163,7 +196,8 @@ def main():
                 continue
             program = build(f'mistake_{i}_program', ['-O0'], f'{folder}/mistake_{i}', PRINTS if noticed in [c[:2] for c in FOR_LIBRARY] else source)
             got = outcome(*noticed, program, True)
-            expect(f'noticed: {name}', fits(got, wants[noticed]) != wants[noticed], True)
+            assert shows != wants[noticed]
+            expect(f'noticed: {name}', fits(got, shows), shows)
     print(f'{failed} failed')
     return 1 if failed else 0
 

@@ -59,10 +59,6 @@ MISTAKES = [
      r'\n  \2\n  \1'),
     ('the last elements of an array are not counted', 'collections', 'twinkle.h',
      r'\(uint32_t\)\(n\) \* sizeof\(\(\(struct T \*\)0\)->at\[0\]\) \+ 7\)', '(uint32_t)(n) * sizeof(((struct T *)0)->at[0]))'),
-    ('a reference is hidden', 'host_objects', 'twinkle_host.h',
-     r'(static tw_ref tw_new_result\(int32_t variant, tw_ref value\) \{\n)(  tw_ref payload = tw_new_array\(1\);\n)',
-     r'\1  uintptr_t hidden = ~(uintptr_t)value;\n  __asm__ volatile("" : "+r"(hidden));\n  value = 0;\n'
-     r'\2  value = (tw_ref)~hidden;\n', 'O2'),
     # What the scheduler holds.
     ('the stack of a waiting task is not searched', 'tasks', 'twinkle_tasks.c',
      r'words\(t->place, \(char \*\)t->stack\);', '{}'),

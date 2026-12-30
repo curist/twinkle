@@ -77,6 +77,9 @@ Today it depends on the place. Objects for 100,000 addresses, on 2026-12-30:
 
 Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30.
 
+- [ ] **Ownership ends at `.Ok(x)`.** What is stored in an enum counts as shared. So after `w = try w.make()`, with a record that holds dicts or vectors, the next change of one of them
+  copies a path, although nobody else has it. Programs that return their state in a `Result` are common, and the model of the collector's tests (`boot/tests/collector/model.tw`) spends much
+  of its time there. Find out what a payload that is taken out at once would need to stay owned, and measure on the compiler, which has the same shape in many places
 - [ ] Adding pieces to a string: 11% slower on V8 since records are kept in variables. **Before the next release**
 - [ ] Comparing short strings: up to 19% slower on V8, since the same change. **Before the next release**
 - [ ] `int_write_in_order`: 2.3 times the time of V8, although the loop has half the instructions

@@ -484,8 +484,12 @@ fn test_tasks_outlive_an_update() Result<Void, String> {
   assert_checks_pass(
     \\y := 1
     \\z := [1]
-    \\ready := Cell.new(false)
-    \\fn wait() Void { for !ready.get() { Task.yield() } }
+    \\arrived: Channel<Int> = Channel.new()
+    \\ready: Channel<Int> = Channel.new()
+    \\fn wait() Void {
+    \\  arrived.send(0)
+    \\  _ := ready.recv()
+    \\}
     \\fn copied() Int {
     \\  before := y
     \\  wait()
@@ -496,10 +500,10 @@ fn test_tasks_outlive_an_update() Result<Void, String> {
     \\  wait()
     \\  y * 10 + z[0]
     \\})
-    \\Task.yield()
+    \\for _ in 0..2 { arrived.recv() }
     \\if true { y = 2 }
     \\z[0] = 5
-    \\ready.set(true)
+    \\ready.close()
     \\expect(a.await() == 12, 1)
     \\expect(b.await() == 11, 2)
     \\
