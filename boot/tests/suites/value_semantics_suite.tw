@@ -33,7 +33,7 @@ pub fn suite() runner.Suite {
         b["y"] = 2
         try assert.equal(a.len(), 1)
         try assert.equal(b.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -47,7 +47,7 @@ pub fn suite() runner.Suite {
         try assert.equal(a.len(), 1)
         try assert.equal(c.len(), 1)
         try assert.equal(b.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -58,7 +58,7 @@ pub fn suite() runner.Suite {
         m["x"] = 1
         try assert.equal(alias.len(), 0)
         try assert.equal(m.len(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -73,7 +73,7 @@ pub fn suite() runner.Suite {
         try assert.equal(shared.len(), 1)
         try assert.equal(original.spans.len(), 1)
         try assert.equal(updated.spans.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -84,7 +84,7 @@ pub fn suite() runner.Suite {
         xs[0] = 99
         try assert.equal(ys[0], 1)
         try assert.equal(xs[0], 99)
-        .Ok({})
+        .Ok
       },
     )
 }

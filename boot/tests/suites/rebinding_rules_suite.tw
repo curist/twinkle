@@ -58,7 +58,7 @@ fn assert_refused(marked: String, at: String, message: String, store: cache.Stor
   expected := ["${message} at ${at} ${start}"]
 
   if found == expected {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}, not ${expected}: ${source}")
   }
@@ -71,7 +71,7 @@ fn assert_all_refused(programs: Vector<(String, String)>, message: String) Resul
     try assert_refused(marked, at, message, store)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn assert_runs(source: String) Result<Void, String> {
@@ -82,7 +82,7 @@ fn assert_runs(source: String) Result<Void, String> {
   )
 
   if code == 0 {
-    .Ok({})
+    .Ok
   } else {
     .Err("exit code ${code}: ${source}")
   }
@@ -245,7 +245,7 @@ fn test_help() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The editor shows the same help as the command line.
@@ -279,7 +279,7 @@ fn test_help_in_the_editor() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // A new binding, a parameter and an own local can be rebound, and no block but the one of a
@@ -368,7 +368,7 @@ fn test_hidden_names() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // An assignment replaces a part of a variable. A value of another kind has no place for it.
@@ -431,7 +431,7 @@ fn test_tuple_targets() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_tuple_rebinding() Result<Void, String> {

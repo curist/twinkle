@@ -556,12 +556,10 @@ fn register_snapshot_types(
     // A local that this pass made has its type among the others from here.
     ty := type_map[s.src.id].or_some(snap_types.get()[s.src.id])
     case ty {
-      .Some(t) => {
-        _ := snap_types.update(fn(types) {
-          types[s.snap.id] = t
-          types
-        })
-      },
+      .Some(t) => snap_types.update(fn(types) {
+        types[s.snap.id] = t
+        types
+      }),
       .None => {},
     }
   }

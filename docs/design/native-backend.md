@@ -611,6 +611,11 @@ generator of `program_fuzz` check them.
 - **An error** in a task ends the task, and goes to those that wait for it. No code of the program runs after that, not even `defer`, so the stack can simply be dropped.
 - **A stack overflow** is such an error too. In generated code it runs into the guard below the stack. The handler for that fault lets the program continue in a function that ends the
   task, and returns. Code in C that must not stop in the middle asks for room first (`tw_need_room`).
+- **Results and values belong to objects.** `Task` and `Channel` have one field, for an object of the scheduler: `tw_task` has the result or the error, `tw_channel` the values. So the collector
+  frees them when the program cannot reach them any more, also if they lead to each other. The types come before those of the program in the table for the collector, and
+  only `twinkle.h` knows them. What stays is every task that has not ended, with its stack, also one that nobody can wake.
+- **An error that nobody asked for** is reported at the end, although its `Task` may be gone by then. A list keeps these errors. At a collection it loses those that somebody asked for, and of the tasks that
+  nobody can reach all but the one that was started first, since only that one can still be reported.
 - **A task that never waits stops all others**, as on Wasm, and so does a C function that blocks.
 
 How this was chosen, what others do and what is still open: [native-tasks.md](../plans/archive/native-tasks.md).
@@ -658,9 +663,9 @@ Read in the sources of Lua 5.5 and Go, December 2026.
 
 | | How | For us |
 | --- | --- | --- |
-| Lua: a coroutine is an object | Its stack is searched only if something reaches it. If nothing does, it is freed | We search the stacks of all tasks that wait. A program holds only the number of a task or channel, so the collector cannot tell who still has it. It would have to be a real object, see [the design](parallel-tasks.md#tasks-and-channels-as-objects) |
+| Lua: a coroutine is an object | Its stack is searched only if something reaches it. If nothing does, it is freed | We search the stacks of all tasks that wait. Tasks and channels are real objects by now, so it could tell which of these nobody can reach. See [the design](parallel-tasks.md#tasks-and-channels-as-objects) |
 | Lua: `coroutine.close` | Ends a coroutine that waits, and reports an error while cleaning up | A model for ending a task from outside |
-| Go: finding goroutines that wait forever (`findGoroutineLeaks` in `mgc.go`) | Marking starts from those that can run. A stack is searched when the channel that it waits for was reached. Who is left can never go on. Only on request, and only reported, nothing is freed | Fits our collector: search the stacks of those that wait last. It needs channels as real objects too |
+| Go: finding goroutines that wait forever (`findGoroutineLeaks` in `mgc.go`) | Marking starts from those that can run. A stack is searched when the channel that it waits for was reached. Who is left can never go on. Only on request, and only reported, nothing is freed | Fits our collector: search the stacks of those that wait last. The record of a task would have to say what it waits for |
 | Go: a system call that blocks | Others go on on another thread | For calls of C libraries that take long |
 | Go: `runnext` | Whoever was just woken runs next | Not while tasks take turns: the order would differ from Wasm |
 | Go: a turn ends after 10 ms | A signal interrupts it | Matters with several cores, for the collector as well |
@@ -1141,16 +1146,12 @@ included, on macOS and Linux. What does not work yet:
 - `run_wasm`, and `extern` blocks for JavaScript. Both stay with Wasm.
 - C libraries.
 - The message of a stack overflow is ours and not that of V8, which a program can see with `try_await`.
-- Results of tasks and open channels stay in memory until the end, on Wasm as well.
 
 After stage 2:
 
 1. **Linux early**, done. The native tests run there and in CI.
 2. Tasks and channels, done, see [Tasks](#tasks).
-3. **Results and channels that nobody can reach are freed.** Today the runtime keeps the result of every task until the program ends, so a server
-   that starts many small tasks grows, for example if each ends with `total.update(...)`. The collector already searches the heap: an entry whose
-   `Task` or `Channel` it does not find can go. A failure that nobody has asked for is still reported at the end. How tasks are stored
-   follows from the design for several cores, so that design comes first.
+3. Results and channels that nobody can reach are freed, done, on Wasm as well.
 4. Traces.
 5. C libraries. They are something that Wasm cannot do.
 6. `twk` without Deno, then releases.

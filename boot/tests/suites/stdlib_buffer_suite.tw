@@ -20,7 +20,7 @@ pub fn suite() runner.Suite {
         b2 := buffer.new(16)
         try assert.equal(b2.address(), address)
         b2.free()
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -32,7 +32,7 @@ pub fn suite() runner.Suite {
         b.set_u8(8, b.get_u8(0))
         try assert.equal(b.get_u8(8).to_int(), b.get_u8(0).to_int())
         b.free()
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -52,7 +52,7 @@ pub fn suite() runner.Suite {
         b.set_u32(8, 0x80000000)
         try assert.equal(b.get_u32(8), 2147483648)
         b.free()
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -76,7 +76,7 @@ pub fn suite() runner.Suite {
         try assert.equal(b.len(), 2)
         try assert.equal(b.to_bytes(), src)
         b.free()
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -97,7 +97,7 @@ pub fn suite() runner.Suite {
         try assert.equal(sub.len(), 3)
         try assert.equal(sub.at(0), 20)
         b.free()
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -117,7 +117,7 @@ pub fn suite() runner.Suite {
 
         try assert.equal(total, 10)
         b.free()
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -133,7 +133,7 @@ pub fn suite() runner.Suite {
         try assert.equal(b.get_i64(0), 7)
         try assert.equal((b.truncate(16).len(), b.truncate(0).len(), b.len()), (16, 0, 16))
         start.free()
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -148,7 +148,7 @@ pub fn suite() runner.Suite {
           try assert.is_true(code != 0)
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -162,7 +162,7 @@ pub fn suite() runner.Suite {
         big := buffer.new(40)
         try assert.is_true(big.address() <= base)
         big.free()
-        .Ok({})
+        .Ok
       },
     )
 }

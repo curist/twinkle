@@ -83,6 +83,23 @@ pub struct TypeChecker {
     /// Bindings without an annotation whose type has open parts. A later use can still tell
     /// what these are, so they are only checked when no more uses can follow.
     open_bindings: Vec<(String, Span, MonoType)>,
+
+    /// The types of dropped values that were not known at that point.
+    dropped_types: Vec<MonoType>,
+}
+
+/// What happens to the value of an expression. A dropped one can have any type, and a dropped
+/// `if`, `case`, `cond` or block passes that on to its parts, which need not agree on a type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ValueUse {
+    Kept,
+    Dropped,
+}
+
+/// Where the expression is that gives `block` its value, if it ends in one.
+fn last_expr_idx(block: &Block) -> Option<usize> {
+    let last = block.stmts.len().checked_sub(1)?;
+    matches!(block.stmts[last], Stmt::Expr(_)).then_some(last)
 }
 
 impl TypeChecker {
@@ -110,6 +127,7 @@ impl TypeChecker {
             current_type_param_bounds: HashMap::new(),
             pub_bindings: HashSet::new(),
             next_meta: 0,
+            dropped_types: Vec::new(),
             meta_subst: HashMap::new(),
             call_expected_ret: None,
             open_bindings: Vec::new(),
@@ -259,6 +277,7 @@ impl TypeChecker {
         }
 
         checker.report_open_bindings(0);
+        checker.settle_dropped_types();
 
         // Final zonk: resolve any MetaVars from top-level stmt checking
         let meta_subst = std::mem::take(&mut checker.meta_subst);
@@ -358,16 +377,17 @@ impl TypeChecker {
         // diverging bodies — and binds the MetaVar to it so every call site sees
         // the same inferred return.
         if decl.return_type.is_some() {
-            if let Some(expected_ret) = &sig.ret {
+            let expected_ret = sig.ret.as_ref().unwrap_or(&MonoType::Void);
+            if *expected_ret == MonoType::Void {
+                let _ = self.synth_block(&decl.body, ValueUse::Dropped);
+            } else {
                 // Explicit return type — use bidirectional check so that the
                 // expected type flows into the last expression (e.g. anonymous
                 // record literals in return position).
                 let _ = self.check_block(&decl.body, expected_ret);
-            } else {
-                let _ = self.check_block(&decl.body, &MonoType::Void);
             }
         } else {
-            match self.synth_block(&decl.body) {
+            match self.synth_block(&decl.body, ValueUse::Kept) {
                 Ok(body_ty) => {
                     let mut body_ty = self.zonk(&body_ty);
                     if let Some(MonoType::MetaVar(id)) = sig.ret {
@@ -396,6 +416,7 @@ impl TypeChecker {
         // Zonk TypeMap entries and propagate resolved metas to value_env so
         // that cross-item metas survive when meta_subst is cleared.
         self.report_open_bindings(outer_open_bindings);
+        self.settle_dropped_types();
         let meta_subst = std::mem::take(&mut self.meta_subst);
         self.type_map.zonk(&meta_subst);
         self.value_env.zonk_values(&meta_subst);
@@ -511,7 +532,7 @@ impl TypeChecker {
     fn check_top_level_stmt(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Expr(e) => {
-                let _ = self.synth_expr(e);
+                let _ = self.synth_statement(e);
             }
             Stmt::For {
                 pattern,
@@ -524,7 +545,7 @@ impl TypeChecker {
             }
             Stmt::ForCond { cond, body, .. } => {
                 let _ = self.check_expr(cond, &MonoType::Bool);
-                let _ = self.synth_block(body);
+                let _ = self.synth_block(body, ValueUse::Dropped);
             }
             Stmt::Break { value, .. } => {
                 if let Some(val) = value {
@@ -541,7 +562,7 @@ impl TypeChecker {
                 let _ = span;
             }
             Stmt::Defer { expr, span } => {
-                let deferred_ty = self.synth_expr(expr).unwrap_or(MonoType::Void);
+                let deferred_ty = self.synth_statement(expr).unwrap_or(MonoType::Void);
                 if deferred_ty == MonoType::Never {
                     self.errors.push(TypeError::UnsupportedFeature {
                         feature: "never-typed expression in defer",
@@ -588,7 +609,7 @@ impl TypeChecker {
 
         let body_ty = match &expected_ret {
             Some(exp) => {
-                self.check_expr(&fe.body, exp)?;
+                self.check_body(&fe.body, exp, *exp == MonoType::Void)?;
                 exp.clone()
             }
             None => self.synth_expr(&fe.body)?,
@@ -786,15 +807,15 @@ impl TypeChecker {
 
             ExprKind::Call { callee, args } => self.synth_call(callee, args, expr.span),
 
-            ExprKind::Block(block) => self.synth_block(block),
+            ExprKind::Block(block) => self.synth_block(block, ValueUse::Kept),
 
             ExprKind::If {
                 cond,
                 then_branch,
                 else_branch,
-            } => self.synth_if(cond, then_branch, else_branch.as_deref(), expr.span),
+            } => self.synth_if(cond, then_branch, else_branch.as_deref(), ValueUse::Kept),
 
-            ExprKind::Cond { arms } => self.synth_cond(arms, expr.span),
+            ExprKind::Cond { arms } => self.synth_cond(arms, ValueUse::Kept),
 
             ExprKind::FieldAccess { base, field } => {
                 if let ExprKind::Ident(alias) = &base.kind
@@ -844,7 +865,9 @@ impl TypeChecker {
                 self.synth_variant_lit(name, fields, expr.span)
             }
 
-            ExprKind::Case { scrutinee, arms } => self.synth_case(scrutinee, arms, expr.span),
+            ExprKind::Case { scrutinee, arms } => {
+                self.synth_case(scrutinee, arms, ValueUse::Kept, expr.span)
+            }
 
             ExprKind::StringInterpolation { parts } => {
                 for part in parts {
@@ -941,6 +964,13 @@ impl TypeChecker {
     //
 
     fn check_expr(&mut self, expr: &Expr, expected: &MonoType) -> Result<(), ()> {
+        // A `Void` that the declared type names asks for the value of a closure to be dropped. One
+        // that a type parameter was solved to does not.
+        let drops_result = matches!(
+            expected,
+            MonoType::Function { ret, .. } if **ret == MonoType::Void
+        );
+
         // Zonk expected type so solved MetaVars are visible to all branches
         // (e.g. check_variant_lit needs a concrete Named type, not a MetaVar).
         let expected_z = self.zonk(expected);
@@ -999,10 +1029,11 @@ impl TypeChecker {
                 else_branch,
             } => {
                 self.check_expr(cond, &MonoType::Bool)?;
-                self.check_expr(then_branch, expected)?;
                 if let Some(else_b) = else_branch {
+                    self.check_expr(then_branch, expected)?;
                     self.check_expr(else_b, expected)?;
                 } else {
+                    self.synth_dropped(then_branch)?;
                     let _ = self.unify(&MonoType::Void, expected, expr.span);
                 }
                 Ok(())
@@ -1054,9 +1085,7 @@ impl TypeChecker {
                 )?;
                 for arm in arms {
                     self.local_env.push_scope();
-                    let mut pc =
-                        PatternChecker::new(&self.type_env, &mut self.local_env, &mut self.errors);
-                    pc.check_pattern(&arm.pattern, &scrut_ty)?;
+                    self.check_arm_pattern(&arm.pattern, &scrut_ty)?;
                     self.check_expr(&arm.body, expected)?;
                     self.local_env.pop_scope();
                 }
@@ -1089,9 +1118,11 @@ impl TypeChecker {
                             None => param_types.push(self.zonk(exp_ty)),
                         }
                     }
+                    let mut drops_value = drops_result;
                     let ret_ty = match &fe.return_type {
                         Some(ann) => {
                             let ann_ret = self.resolve_type(ann)?;
+                            drops_value = ann_ret == MonoType::Void;
                             self.unify(&ann_ret, expected_ret.as_ref(), ann.span())?;
                             self.zonk(expected_ret.as_ref())
                         }
@@ -1105,7 +1136,7 @@ impl TypeChecker {
                     let saved_in_function = self.in_function;
                     self.current_function_ret = Some(ret_ty.clone());
                     self.in_function = true;
-                    let result = self.check_expr(&fe.body, &ret_ty);
+                    let result = self.check_body(&fe.body, &ret_ty, drops_value);
                     self.local_env.pop_scope();
                     self.current_function_ret = saved;
                     self.in_function = saved_in_function;
@@ -1182,7 +1213,12 @@ impl TypeChecker {
                     return self
                         .check_module_func_ref(&alias, &field, expected, expr.id, expr.span);
                 }
-                let actual = self.synth_expr(expr)?;
+                let actual = match self.try_resolve_type_from_expr(base) {
+                    Some(type_id) if self.is_qualified_variant(base, field) => {
+                        self.synth_bare_variant(type_id, base, field, Some(expected), expr.span)?
+                    }
+                    _ => self.synth_expr(expr)?,
+                };
                 self.unify(&actual, expected, expr.span)
             }
 
@@ -1572,6 +1608,19 @@ impl TypeChecker {
                     .get_variant_index(type_id, method_name)
                     .is_some()
             {
+                // `Result.Ok()` is `Result.Ok`
+                if args.is_empty() {
+                    let ty = self.synth_bare_variant(
+                        type_id,
+                        base,
+                        method_name,
+                        call_expected.as_ref(),
+                        span,
+                    )?;
+                    self.type_map.set_expr_type(callee.id, ty.clone());
+                    return Ok(ty);
+                }
+
                 let (field_types, result_ty) =
                     self.qualified_variant_signature(type_id, method_name);
                 self.type_map.set_expr_type(base.id, result_ty.clone());
@@ -1590,17 +1639,9 @@ impl TypeChecker {
                         return Err(());
                     }
                 }
-                // Record callee type (constructor function) and return
-                let ctor_ty = if field_types.is_empty() {
-                    result_ty.clone()
-                } else {
-                    MonoType::Function {
-                        params: field_types,
-                        ret: Box::new(result_ty.clone()),
-                    }
-                };
-                self.type_map.set_expr_type(callee.id, self.zonk(&ctor_ty));
-                return Ok(self.zonk(&result_ty));
+                let result_ty = self.zonk(&result_ty);
+                self.type_map.set_expr_type(callee.id, result_ty.clone());
+                return Ok(result_ty);
             }
 
             // Method call on a value: synthesise base type, then dispatch.
@@ -2443,16 +2484,82 @@ impl TypeChecker {
     }
 
     //
+    // Dropped values
+    //
+
+    fn synth_for(&mut self, expr: &Expr, value_use: ValueUse) -> Result<MonoType, ()> {
+        match value_use {
+            ValueUse::Kept => self.synth_expr(expr),
+            ValueUse::Dropped => self.synth_dropped(expr),
+        }
+    }
+
+    /// Check an expression whose value is not used and which is no statement by itself.
+    fn synth_dropped(&mut self, expr: &Expr) -> Result<MonoType, ()> {
+        self.type_map.set_dropped(expr.id);
+        self.synth_statement(expr)
+    }
+
+    /// The type is `Never` if the expression does not complete, and `Void` otherwise.
+    fn synth_statement(&mut self, expr: &Expr) -> Result<MonoType, ()> {
+        let ty = match &expr.kind {
+            ExprKind::Block(block) => self.synth_block(block, ValueUse::Dropped)?,
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => self.synth_if(cond, then_branch, else_branch.as_deref(), ValueUse::Dropped)?,
+            ExprKind::Cond { arms } => self.synth_cond(arms, ValueUse::Dropped)?,
+            ExprKind::Case { scrutinee, arms } => {
+                self.synth_case(scrutinee, arms, ValueUse::Dropped, expr.span)?
+            }
+            _ => {
+                let ty = self.synth_expr(expr)?;
+                return Ok(match self.zonk(&ty) {
+                    MonoType::Never => MonoType::Never,
+                    unknown @ MonoType::MetaVar(_) => {
+                        self.dropped_types.push(unknown);
+                        MonoType::Void
+                    }
+                    _ => MonoType::Void,
+                });
+            }
+        };
+        self.type_map.set_expr_type(expr.id, ty.clone());
+        Ok(ty)
+    }
+
+    /// Check the body of a closure whose result has type `ret`.
+    fn check_body(&mut self, body: &Expr, ret: &MonoType, drops_value: bool) -> Result<(), ()> {
+        if drops_value {
+            self.synth_dropped(body).map(|_| ())
+        } else {
+            self.check_expr(body, ret)
+        }
+    }
+
+    /// Nobody asked for these values, so nothing has to tell their type.
+    fn settle_dropped_types(&mut self) {
+        for ty in std::mem::take(&mut self.dropped_types) {
+            if let MonoType::MetaVar(id) = self.zonk(&ty) {
+                self.meta_subst.insert(id, MonoType::Void);
+            }
+        }
+    }
+
+    //
     // Blocks
     //
 
-    fn synth_block(&mut self, block: &Block) -> Result<MonoType, ()> {
+    /// The value of the last expression in `block` is the one of the block, or dropped with it.
+    fn synth_block(&mut self, block: &Block, value_use: ValueUse) -> Result<MonoType, ()> {
         self.local_env.push_scope();
+        let last_expr_idx = last_expr_idx(block);
 
         let mut result_ty = MonoType::Void;
         let mut had_error = false;
 
-        for stmt in &block.stmts {
+        for (i, stmt) in block.stmts.iter().enumerate() {
             match stmt {
                 Stmt::Let {
                     pattern,
@@ -2462,8 +2569,13 @@ impl TypeChecker {
                     ..
                 } => {
                     self.check_let_stmt(pattern, ty.as_ref(), value);
+                    result_ty = MonoType::Void;
                 }
-                Stmt::Expr(e) => match self.synth_expr(e) {
+                Stmt::Expr(e) => match if last_expr_idx == Some(i) {
+                    self.synth_for(e, value_use)
+                } else {
+                    self.synth_statement(e)
+                } {
                     Ok(ty) => result_ty = ty,
                     Err(()) => had_error = true,
                 },
@@ -2504,7 +2616,7 @@ impl TypeChecker {
                 }
                 Stmt::ForCond { cond, body, .. } => {
                     let _ = self.check_expr(cond, &MonoType::Bool);
-                    let _ = self.synth_block(body);
+                    let _ = self.synth_block(body, ValueUse::Dropped);
                     result_ty = MonoType::Void;
                 }
                 Stmt::Break { value, .. } => {
@@ -2517,7 +2629,7 @@ impl TypeChecker {
                     result_ty = MonoType::Never;
                 }
                 Stmt::Defer { expr, span } => {
-                    match self.synth_expr(expr) {
+                    match self.synth_statement(expr) {
                         Ok(deferred_ty) => {
                             if deferred_ty == MonoType::Never {
                                 self.errors.push(TypeError::UnsupportedFeature {
@@ -2548,8 +2660,7 @@ impl TypeChecker {
     fn check_block(&mut self, block: &Block, expected_ty: &MonoType) -> Result<(), ()> {
         self.local_env.push_scope();
 
-        // Index of the last Expr statement (if any)
-        let last_expr_idx = block.stmts.iter().rposition(|s| matches!(s, Stmt::Expr(_)));
+        let last_expr_idx = last_expr_idx(block);
 
         // Track whether the block ends with a diverging statement (Return/Break/Continue).
         // Diverging blocks have type Never, which unifies with any expected type.
@@ -2575,7 +2686,7 @@ impl TypeChecker {
                             had_error = true;
                         }
                     } else {
-                        let _ = self.synth_expr(e);
+                        let _ = self.synth_statement(e);
                     }
                     diverges = false;
                 }
@@ -2601,7 +2712,7 @@ impl TypeChecker {
                 }
                 Stmt::ForCond { cond, body, .. } => {
                     let _ = self.check_expr(cond, &MonoType::Bool);
-                    let _ = self.synth_block(body);
+                    let _ = self.synth_block(body, ValueUse::Dropped);
                     diverges = false;
                 }
                 Stmt::Break { value, .. } => {
@@ -2614,7 +2725,7 @@ impl TypeChecker {
                     diverges = true;
                 }
                 Stmt::Defer { expr, span } => {
-                    match self.synth_expr(expr) {
+                    match self.synth_statement(expr) {
                         Ok(deferred_ty) => {
                             if deferred_ty == MonoType::Never {
                                 self.errors.push(TypeError::UnsupportedFeature {
@@ -2875,49 +2986,66 @@ impl TypeChecker {
         cond: &Expr,
         then_branch: &Expr,
         else_branch: Option<&Expr>,
-        _span: Span,
+        value_use: ValueUse,
     ) -> Result<MonoType, ()> {
         // Condition must be Bool
         self.check_expr(cond, &MonoType::Bool)?;
 
+        // Without an `else` there is no value.
+        if value_use == ValueUse::Dropped || else_branch.is_none() {
+            let then_ty = self.synth_dropped(then_branch)?;
+            let else_ty = match else_branch {
+                Some(else_expr) => self.synth_dropped(else_expr)?,
+                None => MonoType::Void,
+            };
+            return Ok(if then_ty == MonoType::Never {
+                else_ty
+            } else {
+                MonoType::Void
+            });
+        }
+
         // Synthesize then branch type
         let then_ty = self.synth_expr(then_branch)?;
 
-        // If there's an else branch, both branches must have the same type
-        if let Some(else_expr) = else_branch {
-            // If then_ty is concrete, use it as context for the else branch so that
-            // variant shorthands like `.Void` can be resolved.
-            let then_zonked = self.zonk(&then_ty);
-            let else_ty = if !contains_meta(&then_zonked) && then_zonked != MonoType::Never {
-                self.check_expr(else_expr, &then_zonked)?;
-                then_zonked.clone()
-            } else {
-                let else_ty = self.synth_expr(else_expr)?;
-                self.unify(&then_ty, &else_ty, else_expr.span)?;
-                else_ty
-            };
-            // If one branch diverges (Never), use the other branch's type
-            if then_zonked == MonoType::Never {
-                Ok(else_ty)
-            } else {
-                Ok(then_zonked)
-            }
+        let Some(else_expr) = else_branch else {
+            return Ok(MonoType::Void);
+        };
+
+        // Both branches must have the same type. If then_ty is concrete, use it as context for
+        // the else branch so that variant shorthands like `.Void` can be resolved.
+        let then_zonked = self.zonk(&then_ty);
+        if !contains_meta(&then_zonked) && then_zonked != MonoType::Never {
+            self.check_expr(else_expr, &then_zonked)?;
+            return Ok(then_zonked);
+        }
+
+        let else_ty = self.synth_expr(else_expr)?;
+        self.unify(&then_ty, &else_ty, else_expr.span)?;
+        // If one branch diverges (Never), use the other branch's type
+        if then_zonked == MonoType::Never {
+            Ok(else_ty)
         } else {
-            // No else branch - result type is Void
-            self.unify(&then_ty, &MonoType::Void, then_branch.span)?;
-            Ok(MonoType::Void)
+            Ok(then_zonked)
         }
     }
 
-    fn synth_cond(&mut self, arms: &[CondArm], _span: Span) -> Result<MonoType, ()> {
+    fn synth_cond(&mut self, arms: &[CondArm], value_use: ValueUse) -> Result<MonoType, ()> {
         let has_default = arms.last().is_some_and(|a| a.condition.is_none());
+
+        // Without a last arm that always runs there is no value.
+        let value_use = if has_default {
+            value_use
+        } else {
+            ValueUse::Dropped
+        };
         let mut result_ty: Option<MonoType> = None;
 
         for arm in arms {
             if let Some(cond) = &arm.condition {
                 self.check_expr(cond, &MonoType::Bool)?;
             }
-            let arm_ty = self.synth_expr(&arm.body)?;
+            let arm_ty = self.synth_for(&arm.body, value_use)?;
             let arm_zonked = self.zonk(&arm_ty);
             if arm_zonked == MonoType::Never {
                 continue;
@@ -3113,24 +3241,67 @@ impl TypeChecker {
         )
     }
 
+    /// A variant with its type name but without payloads, as `Result.Ok`. It is a value and never
+    /// a function.
+    fn synth_bare_variant(
+        &mut self,
+        type_id: TypeId,
+        base: &Expr,
+        name: &str,
+        expected: Option<&MonoType>,
+        span: Span,
+    ) -> Result<MonoType, ()> {
+        let (field_types, ty) = self.qualified_variant_signature(type_id, name);
+        // Record type of the type-name base as Named (so lowerer can identify it)
+        self.type_map.set_expr_type(base.id, ty.clone());
+        if field_types.is_empty() {
+            return Ok(ty);
+        }
+
+        let expected = expected.map(|e| self.zonk(e));
+        if let Some(MonoType::Function { .. }) = &expected {
+            let names: Vec<String> = match field_types.len() {
+                1 => vec!["x".to_string()],
+                n => (1..=n).map(|i| format!("x{i}")).collect(),
+            };
+            let names = names.join(", ");
+            let written = expr_as_dotted_name(base).unwrap_or_default();
+            self.errors.push(TypeError::TypeMismatch {
+                expected: expected.unwrap(),
+                actual: self.zonk(&ty),
+                span,
+                note: Some(format!(
+                    "`{written}.{name}` is not a function: write `fn({names}) {{ {written}.{name}({names}) }}`"
+                )),
+            });
+            return Err(());
+        }
+        if field_types.len() > 1 {
+            self.errors.push(TypeError::WrongArity {
+                expected: field_types.len(),
+                actual: 0,
+                span,
+            });
+            return Err(());
+        }
+
+        // The expected type tells which value is missing. Another enum is an error of the caller.
+        if let Some(expected) = &expected {
+            let errors = self.errors.len();
+            if self.unify(&ty, expected, span).is_err() {
+                self.errors.truncate(errors);
+            }
+        }
+        self.leave_out_payload(name, &field_types[0], span)?;
+        Ok(self.zonk(&ty))
+    }
+
     fn synth_field_access(&mut self, base: &Expr, field: &str, span: Span) -> Result<MonoType, ()> {
         // Check for TypeName.Variant or module.TypeName.Variant syntax
         if let Some(type_id) = self.try_resolve_type_from_expr(base)
             && self.type_env.get_variant_index(type_id, field).is_some()
         {
-            let (variant_fields, named_ty) = self.qualified_variant_signature(type_id, field);
-            // Record type of the type-name base as Named (so lowerer can identify it)
-            self.type_map.set_expr_type(base.id, named_ty.clone());
-            return if variant_fields.is_empty() {
-                // Zero-arg variant — directly a value of the named type
-                Ok(named_ty)
-            } else {
-                // Parameterized variant accessed as a value (not called here)
-                Ok(MonoType::Function {
-                    params: variant_fields,
-                    ret: Box::new(named_ty),
-                })
-            };
+            return self.synth_bare_variant(type_id, base, field, None, span);
         }
 
         let base_ty = self.synth_expr(base)?;
@@ -3355,12 +3526,21 @@ impl TypeChecker {
                 // Synth each field value; unify against instantiated declared type
                 let mut field_synth: Vec<(&str, Result<MonoType, ()>)> = Vec::new();
                 for (provided_name, provided_expr) in fields.iter() {
-                    let result = self.synth_expr(provided_expr);
+                    let inst_decl_ty = def_fields
+                        .iter()
+                        .find(|(n, _)| n == provided_name)
+                        .map(|(_, declared_ty)| apply_subst(declared_ty, &inst_map));
+
+                    // The declared type says what a closure is given and what happens to its value.
+                    let result = match &inst_decl_ty {
+                        Some(ty) if matches!(provided_expr.kind, ExprKind::Function(_)) => {
+                            self.check_expr(provided_expr, ty).map(|()| ty.clone())
+                        }
+                        _ => self.synth_expr(provided_expr),
+                    };
                     if let Ok(actual_ty) = &result
-                        && let Some((_, declared_ty)) =
-                            def_fields.iter().find(|(n, _)| n == provided_name)
+                        && let Some(inst_decl_ty) = inst_decl_ty
                     {
-                        let inst_decl_ty = apply_subst(declared_ty, &inst_map);
                         let _ = self.unify(actual_ty, &inst_decl_ty, provided_expr.span);
                     }
                     field_synth.push((provided_name.as_str(), result));
@@ -3621,6 +3801,36 @@ impl TypeChecker {
         Err(())
     }
 
+    /// A variant written without its only payload, as `.Ok`. The value left out is one of type
+    /// `Void`, whatever is known about `payload` by now.
+    fn leave_out_payload(
+        &mut self,
+        variant: &str,
+        payload: &MonoType,
+        span: Span,
+    ) -> Result<(), ()> {
+        let errors = self.errors.len();
+        self.unify(&MonoType::Void, payload, span).map_err(|()| {
+            self.errors.truncate(errors);
+            self.errors.push(TypeError::MissingPayload {
+                variant: variant.to_string(),
+                ty: self.zonk(payload),
+                span,
+            });
+        })
+    }
+
+    /// Check the pattern of a `case` arm and bind its variables.
+    fn check_arm_pattern(&mut self, pattern: &Pattern, scrut_ty: &MonoType) -> Result<(), ()> {
+        let mut checker =
+            PatternChecker::new(&self.type_env, &mut self.local_env, &mut self.errors);
+        checker.check_pattern(pattern, scrut_ty)?;
+        for (variant, payload, span) in checker.open_payloads {
+            self.leave_out_payload(&variant, &payload, span)?;
+        }
+        Ok(())
+    }
+
     fn check_variant_lit(
         &mut self,
         variant_name: &str,
@@ -3675,6 +3885,11 @@ impl TypeChecker {
                             let subst = build_type_subst(&type_params, args);
                             v.fields.iter().map(|f| apply_subst(f, &subst)).collect()
                         };
+
+                        // `.Ok` stands for `.Ok({})`
+                        if fields.is_empty() && field_types.len() == 1 {
+                            return self.leave_out_payload(variant_name, &field_types[0], span);
+                        }
 
                         // Check arity
                         if field_types.len() != fields.len() {
@@ -3731,6 +3946,7 @@ impl TypeChecker {
         &mut self,
         scrutinee: &Expr,
         arms: &[crate::syntax::ast::CaseArm],
+        value_use: ValueUse,
         span: Span,
     ) -> Result<MonoType, ()> {
         let scrut_ty = self.synth_expr(scrutinee)?;
@@ -3774,12 +3990,12 @@ impl TypeChecker {
         // This keeps case-arm inference order-independent: `.Void` can appear
         // before the arm that reveals the enclosing sum type.
         for arm in arms {
-            if Self::case_arm_needs_expected_type(&arm.body) {
+            if value_use == ValueUse::Kept && Self::case_arm_needs_expected_type(&arm.body) {
                 deferred_arms.push(arm);
                 continue;
             }
 
-            let arm_ty = self.synth_case_arm(arm, &scrut_ty)?;
+            let arm_ty = self.synth_case_arm(arm, &scrut_ty, value_use)?;
             let arm_ty = self.zonk(&arm_ty);
             if arm_ty == MonoType::Never {
                 continue;
@@ -3810,7 +4026,7 @@ impl TypeChecker {
         // mode to surface the existing "needs context" diagnostics.
         let mut had_error = false;
         for arm in deferred_arms {
-            if self.synth_case_arm(arm, &scrut_ty).is_err() {
+            if self.synth_case_arm(arm, &scrut_ty, value_use).is_err() {
                 had_error = true;
             }
         }
@@ -3849,14 +4065,13 @@ impl TypeChecker {
         &mut self,
         arm: &crate::syntax::ast::CaseArm,
         scrut_ty: &MonoType,
+        value_use: ValueUse,
     ) -> Result<MonoType, ()> {
         // Push a new scope for pattern bindings
         self.local_env.push_scope();
 
         // Check the pattern and bind variables
-        let mut pattern_checker =
-            PatternChecker::new(&self.type_env, &mut self.local_env, &mut self.errors);
-        let pat_result = pattern_checker.check_pattern(&arm.pattern, scrut_ty);
+        let pat_result = self.check_arm_pattern(&arm.pattern, scrut_ty);
 
         if pat_result.is_err() {
             self.local_env.pop_scope();
@@ -3864,7 +4079,7 @@ impl TypeChecker {
         }
 
         // Type-check the arm body
-        let body_result = self.synth_expr(&arm.body);
+        let body_result = self.synth_for(&arm.body, value_use);
 
         self.local_env.pop_scope();
         body_result
@@ -3878,9 +4093,7 @@ impl TypeChecker {
     ) -> Result<(), ()> {
         self.local_env.push_scope();
 
-        let mut pattern_checker =
-            PatternChecker::new(&self.type_env, &mut self.local_env, &mut self.errors);
-        let pat_result = pattern_checker.check_pattern(&arm.pattern, scrut_ty);
+        let pat_result = self.check_arm_pattern(&arm.pattern, scrut_ty);
 
         if pat_result.is_err() {
             self.local_env.pop_scope();
@@ -4358,7 +4571,7 @@ impl TypeChecker {
             }
         }
 
-        let _ = self.synth_block(body);
+        let _ = self.synth_block(body, ValueUse::Dropped);
         self.local_env.pop_scope();
     }
 

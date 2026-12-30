@@ -67,7 +67,7 @@ pub fn suite() runner.Suite {
         try assert.equal(error_diag_count(result), 0)
         try assert.vec_contains(result.state.module_order, canon("${dir}/cycle_type_a.tw"))
         try assert.vec_contains(result.state.module_order, canon("${dir}/cycle_type_b.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -79,7 +79,7 @@ pub fn suite() runner.Suite {
         try assert.equal(error_diag_count(result), 0)
         try assert.vec_contains(result.state.module_order, canon("${dir}/cycle_fn_a.tw"))
         try assert.vec_contains(result.state.module_order, canon("${dir}/cycle_fn_b.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -91,7 +91,7 @@ pub fn suite() runner.Suite {
         try assert.equal(error_diag_count(result), 0)
         try assert.vec_contains(result.state.module_order, canon("${dir}/circular_a.tw"))
         try assert.vec_contains(result.state.module_order, canon("${dir}/circular_b.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -103,7 +103,7 @@ pub fn suite() runner.Suite {
         try assert.equal(error_diag_count(result), 0)
         try assert.vec_contains(result.state.module_order, canon("${dir}/cycle_field_a.tw"))
         try assert.vec_contains(result.state.module_order, canon("${dir}/cycle_field_b.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -115,7 +115,7 @@ pub fn suite() runner.Suite {
         try assert.equal(error_diag_count(result), 0)
         try assert.vec_contains(result.state.module_order, canon("${dir}/cycle_xref_a.tw"))
         try assert.vec_contains(result.state.module_order, canon("${dir}/cycle_xref_b.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -125,7 +125,7 @@ pub fn suite() runner.Suite {
         result := run_scc("${dir}/cycle_value_a.tw")
         try assert.is_false(result.ok)
         try assert.str_contains(first_error_message(result), "initialization cycle")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -137,7 +137,7 @@ pub fn suite() runner.Suite {
         try assert.equal(error_diag_count(result), 0)
         try assert.is_true(result.state.module_order.len() > 0)
         try assert.vec_contains(result.state.module_order, canon("${dir}/uses_math.tw"))
-        .Ok({})
+        .Ok
       },
     )
 }

@@ -113,7 +113,7 @@ fn cond_with_arms(count: Int) String {
 // Every arm of a `cond` is one level deeper than the arm before it.
 fn test_nesting_up_to_the_limit() Result<Void, String> {
   case programs.compile_source(cond_with_arms(1000)) {
-    .Ok(_) => .Ok({}),
+    .Ok(_) => .Ok,
     .Err(message) => .Err(message),
   }
 }
@@ -183,7 +183,7 @@ fn test_what_counts_as_a_level() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

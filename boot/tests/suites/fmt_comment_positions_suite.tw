@@ -52,7 +52,7 @@ fn check_position(src: String, at: Int, form: CommentForm) Result<Void, String> 
 
   // Leave out a place where a line break is an error.
   if bare.is_none() {
-    return .Ok({})
+    return .Ok
   }
 
   try assert.ok(
@@ -88,7 +88,7 @@ fn check_program(name: String) fn() Result<Void, String> {
       try check_position(src, tok.span.end, forms[i % forms.len()])
     }
 
-    .Ok({})
+    .Ok
   }
 }
 

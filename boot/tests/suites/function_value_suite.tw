@@ -160,21 +160,46 @@ fn test_builtins_and_externs() Result<Void, String> {
   )
 }
 
-fn test_constructors() Result<Void, String> {
+fn test_from_tag() Result<Void, String> {
+  runs(
+    \\type Color = { Red, Green }
+    \\color := Color.from_tag
+    \\expect(color(1).unwrap_or(Color.Red) == Color.Green, 1)
+    \\expect(color(2).is_none(), 2)
+    ,
+  )
+}
+
+// A variant is a value, never a function.
+fn test_variants() Result<Void, String> {
+  shape := "type Shape = { Dot, Rect(Int, Int), Dots(Vector<Int>) }\n"
+
+  for (body, message, help) in [
+    ("x := [1].map(Option.Some)", "`Option.Some` is not a function", "fn(x) { Option.Some(x) }"),
+    ("x := [1].map(.Some)", "`.Some` is not a function", "fn(x) { Option.Some(x) }"),
+    ("x := [1].map(Option.Some())", "`Option.Some` is not a function", "fn(x) { Option.Some(x) }"),
+    ("f: fn(Int) Int? = .Some", "`.Some` is not a function", "fn(x) { .Some(x) }"),
+    ("f: fn(Int) Int!String = Result.Ok", "`Result.Ok` is not a function", "fn(x) { Result.Ok(x) }"),
+    (
+      "f: fn(Int, Int) Shape = Shape.Rect",
+      "`Shape.Rect` is not a function",
+      "fn(x1, x2) { Shape.Rect(x1, x2) }",
+    ),
+    ("x := [[1]].map(.Dots)", "`.Dots` is not a function", "fn(x) { Shape.Dots(x) }"),
+    ("f := Shape.Rect", "wrong number of arguments: expected 2, found 0", ""),
+    ("f := Option.Some\nx := f(1)", "type mismatch", "found Void?"),
+  ] {
+    try rejects("${shape}${body}", message)
+    try rejects("${shape}${body}", help)
+  }
+
   runs(
     \\type Shape = { Dot, Rect(Int, Int) }
-    \\type Color = { Red, Green }
-    \\expect([1, 2].map(Option.Some)[1].unwrap_or(0) == 2, 1)
-    \\ok: fn(Int) Result<Int, String> = Result.Ok
+    \\expect([1, 2].map(fn(x) { Option.Some(x) })[1].unwrap_or(0) == 2, 1)
+    \\ok: fn(Int) Result<Int, String> = fn(x) { .Ok(x) }
     \\expect(ok(5).unwrap_or(0) == 5, 2)
-    \\rect := Shape.Rect
-    \\case rect(3, 4) {
-    \\  .Rect(w, h) => expect(w * 10 + h == 34, 3),
-    \\  .Dot => expect(false, 4),
-    \\}
-    \\color := Color.from_tag
-    \\expect(color(1).unwrap_or(Color.Red) == Color.Green, 5)
-    \\expect(color(2).is_none(), 6)
+    \\rect := fn(a, b) { Shape.Rect(a, b) }
+    \\expect(rect(3, 4) == Shape.Rect(3, 4), 3)
     ,
   )
 }
@@ -274,7 +299,8 @@ pub fn suite() runner.Suite {
     .test("top-level variables and captures", test_top_level_variables_and_captures)
     .test("generic functions", test_generic_functions)
     .test("builtins and externs", test_builtins_and_externs)
-    .test("constructors", test_constructors)
+    .test("the function from a tag to a variant", test_from_tag)
+    .test("a variant is no function, and the error says what to write", test_variants)
     .test("bound methods", test_bound_methods)
     .test("functions that never return", test_function_that_never_returns)
     .test("arguments stay unchanged", test_arguments_stay_unchanged)

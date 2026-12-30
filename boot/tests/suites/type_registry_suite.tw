@@ -11,7 +11,7 @@ pub fn suite() runner.Suite {
       fn() {
         reg := registry.empty(8)
         try assert.equal(reg.next_id, 8)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -23,7 +23,7 @@ pub fn suite() runner.Suite {
         try assert.equal(out1.id.id, 8)
         try assert.equal(out2.id.id, 9)
         try assert.equal(out2.registry.next_id, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -34,7 +34,7 @@ pub fn suite() runner.Suite {
         out2 := out1.registry.assign("/a.tw", "Point")
         try assert.equal(out1.id.id, out2.id.id)
         try assert.equal(out2.registry.next_id, 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -44,7 +44,7 @@ pub fn suite() runner.Suite {
         out1 := reg.assign("/a.tw", "Point")
         out2 := out1.registry.assign("/b.tw", "Point")
         try assert.is_true(out1.id.id != out2.id.id)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -60,7 +60,7 @@ pub fn suite() runner.Suite {
           .None => {},
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -69,7 +69,7 @@ pub fn suite() runner.Suite {
         reg := registry.empty(8)
         found := reg.lookup("/a.tw", "Missing")
         try assert.is_none(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -87,7 +87,7 @@ pub fn suite() runner.Suite {
         // Same ids regardless of access order
         try assert.equal(out_a1.id.id, out_a2.id.id)
         try assert.equal(out_b1.id.id, out_b2.id.id)
-        .Ok({})
+        .Ok
       },
     )
 }

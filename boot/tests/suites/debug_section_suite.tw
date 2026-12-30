@@ -83,7 +83,7 @@ pub fn suite() runner.Suite {
         try assert.equal(f0.lines[2].span.end, 20)
         try assert.equal(decoded.funcs[0].lines[1].start_line, 2)
         try assert.equal(decoded.funcs[0].lines[1].start_col, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -106,7 +106,7 @@ pub fn suite() runner.Suite {
 
         e2 := try f.entry_at(100).ok_or("no entry at 100")
         try assert.equal(e2.span.start, 19)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -124,7 +124,7 @@ pub fn suite() runner.Suite {
 
         // Before any function body.
         try assert.is_none(sec.lookup(10))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -134,7 +134,7 @@ pub fn suite() runner.Suite {
         try assert.is_none(section.decode([b99]))
         empty: Vector<Byte> = []
         try assert.is_none(section.decode(empty))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -146,7 +146,7 @@ pub fn suite() runner.Suite {
         try assert.is_none(section.decode(full.slice(0, 1))) // version only, counts missing
         try assert.is_none(section.decode(full.slice(0, 3)))
         try assert.is_none(section.decode(full.slice(0, full.len() / 2)))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -168,7 +168,7 @@ pub fn suite() runner.Suite {
 
         try assert.is_false(artifacts.debug_files.any(fn(f) { f.path.starts_with("/") }))
         try assert.is_false(artifacts.debug_files.any(fn(f) { f.path.starts_with("@extern") }))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -187,7 +187,7 @@ pub fn suite() runner.Suite {
 
         try assert.is_false(artifacts.debug_files.any(fn(f) { f.path.starts_with("/") }))
         try assert.is_false(artifacts.debug_files.any(fn(f) { f.path.starts_with("@extern") }))
-        .Ok({})
+        .Ok
       },
     )
 }

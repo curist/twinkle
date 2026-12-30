@@ -374,10 +374,10 @@ fn saves(inl: Inliner, h: Helper, b: Binding) Bool {
 }
 
 // Adds the records of `expr` to the traffic, if that is asked for: if a helper with records is called.
-fn follow(inl: Inliner, expr: AnfExpr, in_loop: Bool) Void {
+fn follow(inl: Inliner, expr: AnfExpr, in_loop: Bool) {
   helpers := inl.helpers.with_records
   if calls_helper(expr, helpers, in_loop) {
-    _ := inl.traffic.update(fn(t) { traffic_in(expr, helpers, t).through_copies() })
+    inl.traffic.update(fn(t) { traffic_in(expr, helpers, t).through_copies() })
   }
 }
 
@@ -455,16 +455,14 @@ fn fresh(inl: Inliner, ty: MonoType?) Int {
   id := inl.next.get()
   inl.next.set(id + 1)
   case ty {
-    .Some(t) => {
-      _ := inl.types.update(fn(types) {
-        types[id] = t
-        types
-      })
-    },
+    .Some(t) => inl.types.update(fn(types) {
+      types[id] = t
+      types
+    }),
     // The type of a variable from a pattern is not known. There can be one of a variable that had this
     // number and was removed.
     .None => if inl.types.get().has(id) {
-      _ := inl.types.update(fn(types) { types.remove(id) })
+      inl.types.update(fn(types) { types.remove(id) })
     },
   }
   id

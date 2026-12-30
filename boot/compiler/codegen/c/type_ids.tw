@@ -24,6 +24,10 @@ pub type TypeIds = .{
   count: Int,
 }
 
+// The ids below are not for types of the program. 0 is not the type of any object, and the others are for
+// tasks and channels, see `TW_TASK` in `tools/native/twinkle.h`.
+first_of_program: Int = 6
+
 pub fn type_ids(types: Vector<TypeDef>) TypeIds {
   defs: Dict<String, TypeDef> = Dict.new()
   for td in types {
@@ -96,8 +100,8 @@ pub fn type_ids(types: Vector<TypeDef>) TypeIds {
   }
   family := Family.{ names, below }
   top := sorted(roots)
-  ids.count = 64.max(family.room(top))
-  ids.placed(family, top, 0, ids.count)
+  ids.count = 64.max(family.room(top, first_of_program))
+  ids.placed(family, top, 0, ids.count, first_of_program)
 }
 
 // What decides the places: the name by which a type is known, and its subtypes in order.
@@ -106,15 +110,15 @@ type Family = .{ names: Dict<String, String>, below: Dict<String, Vector<String>
 // How many ids a type gets, for itself and for its subtypes: a power of two.
 fn size(family: Family, name: String) Int {
   case family.below[name] {
-    .Some(subtypes) => family.room(subtypes),
+    .Some(subtypes) => family.room(subtypes, 1),
     .None => 1,
   }
 }
 
-// The ids for `types` and one more. At least half of them stay free. Then few types want a place that
-// is taken, and most new types fit in without more room.
-fn room(family: Family, types: Vector<String>) Int {
-  needed := 1
+// The ids for `types` and for the `others` before them. At least half of them stay free. Then few types
+// want a place that is taken, and most new types fit in without more room.
+fn room(family: Family, types: Vector<String>, others: Int) Int {
+  needed := others
   for name in types {
     needed = needed + family.size(name)
   }
@@ -126,13 +130,15 @@ fn room(family: Family, types: Vector<String>) Int {
 }
 
 // `ids` with a place for each of `types`, and for their subtypes, in the `room` ids from `start` on.
-// The first of these is not free: it is that of the type above, or 0, which no object has.
+// The first `others` of these are not free: they are that of the type above, or those below the first of
+// the program.
 //
 // All sizes are powers of two, a place is a multiple of the size, and the largest come first. So what is
 // free is never cut into pieces that are too small, and everything fits.
-fn placed(ids: TypeIds, family: Family, types: Vector<String>, start: Int, room: Int) TypeIds {
-  taken := Vector.make(room, false)
-  taken[0] = true
+fn placed(ids: TypeIds, family: Family, types: Vector<String>, start: Int, room: Int, others: Int) TypeIds {
+  taken := collect i in 0..room {
+    i < others
+  }
   for name in types.sort_by(fn(a, b) { family.size(b).compare(family.size(a)) }) {
     size := family.size(name)
     hash := hash_text(family.names.get(name).unwrap())
@@ -150,7 +156,7 @@ fn placed(ids: TypeIds, family: Family, types: Vector<String>, start: Int, room:
     }
     ids.first[name] = start + at
     ids.last[name] = start + at + size - 1
-    ids = .placed(family, family.below.get(name).unwrap_or([]), start + at, size)
+    ids = .placed(family, family.below.get(name).unwrap_or([]), start + at, size, 1)
   }
   ids
 }

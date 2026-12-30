@@ -21,7 +21,7 @@ pub fn suite() runner.Suite {
 
         try assert.is_true(a.file_id != b.file_id)
         try assert.equal(again.file_id, a.file_id)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -44,7 +44,7 @@ pub fn suite() runner.Suite {
 
         name := try reg.file_name(5).ok_or("no name")
         try assert.equal(name, "b.tw")
-        .Ok({})
+        .Ok
       },
     )
 }

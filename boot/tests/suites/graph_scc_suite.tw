@@ -24,7 +24,7 @@ pub fn suite() runner.Suite {
         try assert.equal(comps[1][0], "b")
         try assert.equal(comps[2].len(), 1)
         try assert.equal(comps[2][0], "a")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -38,7 +38,7 @@ pub fn suite() runner.Suite {
         try assert.equal(comps[0].len(), 2)
         try assert.vec_contains(comps[0], "a")
         try assert.vec_contains(comps[0], "b")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -54,7 +54,7 @@ pub fn suite() runner.Suite {
         try assert.vec_contains(comps[0], "a")
         try assert.vec_contains(comps[0], "b")
         try assert.vec_contains(comps[0], "c")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -66,7 +66,7 @@ pub fn suite() runner.Suite {
         try assert.equal(comps.len(), 1)
         try assert.equal(comps[0].len(), 1)
         try assert.vec_contains(comps[0], "a")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -81,7 +81,7 @@ pub fn suite() runner.Suite {
         try assert.equal(comps[1].len(), 1)
         try assert.vec_contains(comps[0], "a")
         try assert.vec_contains(comps[1], "b")
-        .Ok({})
+        .Ok
       },
     )
 }

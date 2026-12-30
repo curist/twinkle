@@ -1,0 +1,165 @@
+// `.Ok` stands for `.Ok({})` where the payload is `Void`, for every variant with one payload.
+// What it prints is in void_payload.expected. Both compilers run it.
+type Step<T> = { Done(T), Next }
+
+type Signal = { Go(Void), Stop, Wait(Int) }
+
+type Pair<T> = { Both(T, Int), Neither }
+
+type Nothing = Void
+
+type Outcome = Result<Nothing, String>
+
+type Report = .{ outcome: Result<Void, String>, steps: Vector<Step<Void>> }
+
+fn check(n: Int) Void!String {
+  if n < 0 {
+    return .Err("negative")
+  }
+
+  .Ok
+}
+
+fn check_all(ns: Vector<Int>) Result<Void, String> {
+  for n in ns {
+    try check(n)
+  }
+
+  .Ok
+}
+
+fn early(n: Int) Outcome {
+  if n == 0 {
+    return .Ok
+  }
+
+  cond {
+    n > 100 => .Err("large"),
+    _ => .Ok,
+  }
+}
+
+fn show(r: Result<Void, String>) String {
+  case r {
+    .Ok => "ok",
+    .Err(e) => e,
+  }
+}
+
+fn show_step(s: Step<Void>) String {
+  case s {
+    Step.Done => "done",
+    .Next => "next",
+  }
+}
+
+fn show_signal(s: Signal) String {
+  case s {
+    .Go => "go",
+    .Stop => "stop",
+    .Wait(n) => "wait ${n}",
+  }
+}
+
+fn show_nested(x: Result<Void, String>?) String {
+  case x {
+    .Some(.Ok) => "some ok",
+    .Some(.Err(e)) => "some ${e}",
+    .None => "none",
+  }
+}
+
+fn show_both(a: Void?, b: Step<Void>) String {
+  case (a, b) {
+    (.Some, .Done) => "both",
+    (.Some, _) => "first",
+    (.None, .Done) => "second",
+    (_, .Next) => "neither",
+  }
+}
+
+fn first_error(tests: Vector<fn() Result<Void, String>>) Result<Void, String> {
+  for t in tests {
+    try t()
+  }
+
+  .Ok
+}
+
+fn keep<T>(x: T?, other: T?) T? {
+  if x.is_some() {
+    x
+  } else {
+    other
+  }
+}
+
+fn nothing_if(b: Bool) Void? {
+  if b {
+    .Some
+  } else {
+    .None
+  }
+}
+
+println(show(check(1)))
+println(show(check(-1)))
+println(show(check_all([1, 2])))
+println(show(check_all([1, -2])))
+println(show(early(0)))
+println(show(early(5)))
+println(show(early(500)))
+println(show_step(.Done))
+println(show_step(.Next))
+println(
+  (collect s in [Signal.Stop, .Go, .Wait(3)] {
+    show_signal(s)
+  }).join(","),
+)
+println(show_nested(.Some(.Ok)))
+println(show_nested(.Some(.Err("bad"))))
+println(show_both(.Some, .Done))
+println(show_both(.Some, .Next))
+println(show_both(.None, .Done))
+println(show_both(.None, .Next))
+report := Report.{ outcome: .Ok, steps: [.Done, .Next, .Done({})] }
+println(show(report.outcome))
+println(report.steps.map(show_step).join(","))
+println(
+  show(
+    first_error([
+      fn() { .Ok },
+      fn() {
+        return .Ok
+      },
+      fn() {
+        .Ok({})
+      },
+    ]),
+  ),
+)
+println(
+  show(
+    first_error([
+      fn() { .Ok },
+      fn() {
+        .Err("second")
+      },
+    ]),
+  ),
+)
+// The payload becomes `Void` through the other argument, before or after it.
+println("${keep(.Some, nothing_if(false)).is_some()}")
+println("${keep(nothing_if(false), .Some).is_some()}")
+println("${nothing_if(true) == .Some}")
+println("${nothing_if(false) == .Some}")
+// With the name of the type it is the same value.
+named := Result.Ok
+println(show(named))
+println("${[Option.Some, Option.None(), Option.Some()].map(fn(x) { x == .Some })}")
+println(show_signal(Signal.Go))
+both: Pair<Void> = .Both({}, 7)
+println(case both {
+  .Both(_, n) => "${n}",
+  .Neither => "0",
+})

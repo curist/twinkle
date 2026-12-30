@@ -26,7 +26,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(result.ok)
         try assert.equal(result.diagnostics.len(), 0)
         try assert.is_true(result.state.exports.has("/tmp/analyze/main.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -43,7 +43,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result.diagnostics.len(), 0)
         try assert.is_true(result.state.exports.has("/tmp/analyze/dep.tw"))
         try assert.is_true(result.state.exports.has("/tmp/analyze/main.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -60,7 +60,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(result.diagnostics.len() > 0)
         msg := result.diagnostics[0].kind.message()
         try assert.str_contains(msg, "initialization cycle")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -73,7 +73,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(result.ok)
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].stage, "parse")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -86,7 +86,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(result.ok)
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].stage, "check")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -108,7 +108,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(result.ok)
         try assert.equal(result.diagnostics.len(), 1)
         try assert.is_true(result.state.failed.has("/tmp/analyze/broken.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -129,7 +129,7 @@ pub fn suite() runner.Suite {
         try assert.equal(after.parse_misses, before.parse_misses)
         try assert.equal(after.resolve_misses, before.resolve_misses)
         try assert.equal(after.typecheck_misses, before.typecheck_misses)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -164,7 +164,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(dep_index >= 0)
         try assert.is_true(main_index >= 0)
         try assert.is_true(dep_index < main_index)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -184,7 +184,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result.diagnostics[0].identity.path, "/tmp/analyze/dep.tw")
         try assert.equal(result.diagnostics[0].stage, "check")
         try assert.is_true(result.diagnostics[0].kind.span().start >= 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -197,7 +197,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(result.ok)
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].stage, "import")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -217,7 +217,7 @@ pub fn suite() runner.Suite {
 
         // Span should be non-zero (points to `use missing`, not the old zero sentinel)
         try assert.is_true(d.kind.span().end > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -242,7 +242,7 @@ pub fn suite() runner.Suite {
 
         // Span should point to `use a` in b.tw, not the zero sentinel
         try assert.is_true(d.kind.span().end > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -259,7 +259,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result.diagnostics[0].stage, "resolve")
         try assert.str_contains(result.diagnostics[0].kind.message(), "reserved")
         try assert.str_contains(result.diagnostics[0].kind.message(), "View")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -279,7 +279,7 @@ pub fn suite() runner.Suite {
           try assert.is_true(result.state.module_runners.has(mod_path))
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -317,7 +317,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(
           cache.changed_at(second.state.cache, "/tmp/analyze/cyc_a.tw", .Typed) != first_a_typed,
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -340,7 +340,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(result.ok)
         try assert.equal(result.diagnostics.len(), 1)
         try assert.equal(result.diagnostics[0].identity.path, "/tmp/analyze/broken.tw")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -363,7 +363,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].stage, "resolve")
         try assert.str_contains(result.diagnostics[0].kind.message(), "reserved")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -387,7 +387,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(result.state.exports.has("/tmp/analyze/partial_group_b.tw"))
         try assert.is_false(result.state.module_order.contains("/tmp/analyze/partial_group_a.tw"))
         try assert.is_false(result.state.module_order.contains("/tmp/analyze/partial_group_b.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -416,7 +416,7 @@ pub fn suite() runner.Suite {
         after := second.state.cache.get_stats()
         try assert.equal(after.resolve_misses, before.resolve_misses + 1)
         try assert.equal(after.typecheck_misses, before.typecheck_misses + 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -442,7 +442,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(
           cache.changed_at(second.state.cache, "/tmp/analyze/main.tw", .Typed) != first_changed,
         )
-        .Ok({})
+        .Ok
       },
     )
 }

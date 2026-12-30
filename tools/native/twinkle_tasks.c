@@ -6,11 +6,16 @@
 // and switches to this loop, which switches to the next task that can go on. So nobody runs on a
 // stack when it is given back.
 //
-// Whatever a task needs to go on with is in its `struct task`, which is in one queue at most. The collector
-// looks at the `value` of each, at all that channels and results hold, and at the stacks.
+// Whatever a task needs to go on with is in its `struct task`, which exists until it ends and is in one queue at
+// most. What others can ask for later is in an object that the program holds: `tw_task`, `tw_channel`. When nobody
+// can reach one of these any more, the collector frees it with the results and values in it. It
+// looks at the tasks that have not ended, with their stacks, and at the errors that nobody has asked for.
+//
+// Nothing here makes an object between looking at one of these states and changing it: a collection could come in between,
+// and with several threads other tasks.
 //
 //   TW_TASK_STATS=1      a variable of the environment: prints at the end how many stacks came from the system, and
-//                        what is still remembered
+//                        what the scheduler still holds
 #define _GNU_SOURCE // for the names of the registers in the context of a signal
 #include "twinkle.h"
 #include "twinkle_processor.h"
@@ -29,23 +34,22 @@
 #endif
 #endif
 
-struct queue {
-  struct task *first, *last;
-};
-
 struct task {
   struct task *next; // in its queue
-  int32_t id;
+  struct task *older, *newer; // of all that have not ended
+  uint64_t started;           // counts
+  struct tw_task *seen_as;    // what the program has, null for the top level
   enum { NOT_STARTED, READY, IN_CHANNEL, FOR_TASK, OUTSIDE, ENDED } state;
   char *stack; // where the usable part starts, or null
   void *place; // where it stopped
   void *sanitizer;
   // The function until the task starts, then what it sends, or what it waited for, and its result in the end.
   tw_ref value;
-  bool closed;                      // the channel that it waited for
-  const struct tw_failure *failure; // like `value`, if there is none because of an error
-  bool asked;                       // whether anybody waited for this one
-  struct queue waiting;
+  bool closed;                // the channel that it waited for
+  struct tw_failure *failure; // like `value`, if there is none because of an error
+  struct error *error;        // that it ended with
+  bool asked;                 // whether anybody waited for this one
+  struct tw_queue waiting;
   // For those that wait for something outside. In nanoseconds, on the clock of tw_nanoseconds.
   uint64_t since, until;
   uint64_t number; // counts, for those with the same time
@@ -53,7 +57,15 @@ struct task {
   bool can_read;
 };
 
-static struct queue ready, readers;
+// An error before it is an object. The memory is not that of the collector.
+struct error {
+  bool exits;
+  int code;
+  size_t length;
+  char message[];
+};
+
+static struct tw_queue ready, readers;
 static struct task top;     // the top level of the program
 static struct task *current; // null while the loop runs
 static tw_ref (*call_function)(tw_ref);
@@ -68,18 +80,18 @@ static void *resized(void *old, size_t size) {
   return p;
 }
 
-static void add(struct queue *q, struct task *t) {
+static void add(struct tw_queue *q, struct task *t) {
   t->next = 0;
   if (q->last) q->last->next = t;
   else q->first = t;
   q->last = t;
 }
-static struct task *take(struct queue *q) {
+static struct task *take(struct tw_queue *q) {
   struct task *t = q->first;
   if (t && !(q->first = t->next)) q->last = 0;
   return t;
 }
-static void take_out(struct queue *q, struct task *t) {
+static void take_out(struct tw_queue *q, struct task *t) {
   struct task *before = 0;
   for (struct task *x = q->first; x != t; x = x->next) before = x;
   if (before) before->next = t->next;
@@ -87,70 +99,35 @@ static void take_out(struct queue *q, struct task *t) {
   if (q->last == t) q->last = before;
 }
 
-// Values by the number of a task or channel. The program has only the number, so nothing tells when it has it no
-// longer. What can be known without an entry has none, or a program that runs for long would grow.
-struct table {
-  struct entry {
-    int32_t id; // 0 if the entry is free
-    void *value;
-  } *at;
-  uint32_t room, used; // `room` is a power of two, or 0
-};
+// ── Objects ───────────────────────────────────────────────────────────────────────────────
 
-static uint32_t home(const struct table *t, int32_t id) {
-  return ((uint32_t)id * 0x9E3779B1u >> 7) & (t->room - 1);
-}
-static struct entry *find(const struct table *t, int32_t id) {
-  if (!t->room) return 0;
-  uint32_t i = home(t, id);
-  while (t->at[i].id && t->at[i].id != id) i = (i + 1) & (t->room - 1);
-  return t->at[i].id ? &t->at[i] : 0;
-}
-static void put(struct table *t, int32_t id, void *value) {
-  uint32_t i = home(t, id);
-  while (t->at[i].id) i = (i + 1) & (t->room - 1);
-  t->at[i] = (struct entry){id, value};
-}
-static void move_to(struct table *t, uint32_t room) {
-  struct table before = *t;
-  t->room = room;
-  t->at = resized(0, room * sizeof *t->at);
-  memset(t->at, 0, room * sizeof *t->at);
-  for (uint32_t i = 0; i < before.room; i++) {
-    if (before.at[i].id) put(t, before.at[i].id, before.at[i].value);
-  }
-  free(before.at);
-}
-static void insert(struct table *t, int32_t id, void *value) {
-  if (t->used >= 1u << 30) tw_die("too many tasks or channels");
-  if (2 * (t->used + 1) > t->room) move_to(t, t->room ? 2 * t->room : 16);
-  t->used++;
-  put(t, id, value);
-}
-static void forget(struct table *t, int32_t id) {
-  struct entry *e = find(t, id);
-  if (!e) return;
-  // Those behind it move up, as nobody would find them behind a gap.
-  uint32_t gap = (uint32_t)(e - t->at), last = t->room - 1;
-  for (uint32_t i = (gap + 1) & last; t->at[i].id; i = (i + 1) & last) {
-    if (((i - home(t, t->at[i].id)) & last) < ((i - gap) & last)) continue;
-    t->at[gap] = t->at[i];
-    gap = i;
-  }
-  t->at[gap] = (struct entry){0, 0};
-  t->used--;
-  if (t->room > 16 && 8 * t->used < t->room) move_to(t, t->room / 2);
-}
-#define EACH(e, t) (struct entry *e = (t).at; e < (t).at + (t).room; e++) if (e->id)
+// Of these types, twinkle.h has the ids. The compiler puts them into the table for the collector.
+#define NEW(T, ID) ((struct T *)tw_allocate(sizeof(struct T), TW_HEADER(ID, 0)))
 
-static struct table tasks;    // that have not ended, without the top level
-static struct table results;  // of those that have, but not if it is what a task without a result ends with
-static struct table failures; // of all that failed
-static struct table channels; // without those that are closed and empty
+static struct tw_values *new_values(uint32_t room) {
+  size_t size = sizeof(struct tw_values) + room * sizeof(tw_ref);
+  if (room > INT32_MAX) tw_trap("requested new array is too large");
+  struct tw_values *values = (struct tw_values *)tw_allocate(size, TW_HEADER(TW_VALUES, room));
+  memset(values->at, 0, room * sizeof(tw_ref));
+  return values;
+}
 
-static int32_t next_id(int32_t *last) {
-  if (*last == INT32_MAX) tw_die("too many tasks or channels");
-  return ++*last;
+// ── Tasks that have not ended ─────────────────────────────────────────────────────────────
+
+static struct task *newest; // without the top level
+static uint32_t task_count;
+
+static void remember(struct task *t) {
+  t->older = newest;
+  if (newest) newest->newer = t;
+  newest = t;
+  task_count++;
+}
+static void forget(struct task *t) {
+  if (t->older) t->older->newer = t->newer;
+  if (t->newer) t->newer->older = t->older;
+  else newest = t->older;
+  task_count--;
 }
 
 // ── Stacks ────────────────────────────────────────────────────────────────────────────────
@@ -187,8 +164,8 @@ static char *get_stack(void) {
         && !mprotect(guard, GUARD_SIZE, PROT_NONE)) return guard + GUARD_SIZE;
   }
   char message[160];
-  snprintf(message, sizeof message, "the system gives no address space for the stack of another task (%u wait)", tasks.used);
-  tw_die(tasks.used ? message : "no address space for the stack");
+  snprintf(message, sizeof message, "the system gives no address space for the stack of another task (%u wait)", task_count);
+  tw_die(task_count ? message : "no address space for the stack");
 }
 
 // A stack that was not used is full of zeros, and no function leaves so many in a row, except for large arrays.
@@ -255,19 +232,75 @@ static void wake(struct task *t) {
   add(&ready, t);
 }
 
+// The errors that nobody has asked for yet, because the first of them is reported in the end. Other entries stay
+// until the next collection. `of` is null when the program cannot reach the task any more.
+static struct unasked {
+  struct tw_failure *failure;
+  struct tw_task *of;
+} *unasked;
+static size_t unasked_count, unasked_room;
+
+static void add_unasked(struct tw_failure *failure, struct tw_task *of) {
+  if (unasked_count == unasked_room) {
+    unasked_room = unasked_room ? 2 * unasked_room : 16;
+    unasked = resized(unasked, unasked_room * sizeof *unasked);
+  }
+  unasked[unasked_count++] = (struct unasked){failure, of};
+}
+
+// After marking. Nobody will ask for the error of a task that is gone, so of these only the one that was started
+// first can still be reported.
+void tw_forget_failures(bool (*is_alive)(tw_ref)) {
+  struct tw_failure *first = 0;
+  for (size_t i = 0; i < unasked_count; i++) {
+    struct unasked *u = &unasked[i];
+    if (u->of && !is_alive((tw_ref)u->of)) u->of = 0;
+    if (!u->of && !u->failure->asked && (!first || u->failure->started < first->started)) first = u->failure;
+  }
+  size_t left = 0;
+  for (size_t i = 0; i < unasked_count; i++) {
+    if (unasked[i].of ? !unasked[i].failure->asked : unasked[i].failure == first) unasked[left++] = unasked[i];
+  }
+  unasked_count = left;
+  if (unasked_room > 16 && 8 * left < unasked_room) {
+    unasked_room = left > 8 ? 2 * left : 16;
+    unasked = resized(unasked, unasked_room * sizeof *unasked);
+  }
+}
+
+// Makes `t->failure`. The collector does not look at the stack of the loop, so what this makes is in `t` at once.
+static void make_failure(struct task *t) {
+  const struct error *e = t->error;
+  size_t size = (sizeof(struct tw_bytes) + e->length + 7) & ~(size_t)7;
+  t->value = tw_allocate(size, TW_HEADER(TW_BYTES, e->length));
+  memcpy(((struct tw_bytes *)t->value)->at, e->message, e->length);
+  struct tw_failure *f = NEW(tw_failure, TW_FAILURE);
+  f->message = t->value;
+  f->started = t->started;
+  f->code = e->code;
+  f->exits = e->exits;
+  f->asked = t->asked;
+  t->failure = f;
+  t->value = 0;
+  free(t->error);
+}
+
 static void finish(struct task *t) {
   give_back_stack(t->stack);
   t->stack = 0;
   if (t == &top) return;
-  // Its result is here until everybody has it.
-  if (t->failure) insert(&failures, t->id, (void *)t->failure);
-  else if (t->value != tw_i31(0)) insert(&results, t->id, t->value);
+  if (t->error) make_failure(t);
+  struct tw_task *seen_as = t->seen_as;
+  seen_as->runs = 0;
+  seen_as->failure = t->failure;
+  seen_as->result = t->value;
+  if (t->failure && !t->failure->asked) add_unasked(t->failure, seen_as);
   for (struct task *w; (w = take(&t->waiting));) {
     w->value = t->value;
     w->failure = t->failure;
     wake(w);
   }
-  forget(&tasks, t->id);
+  forget(t);
   free(t);
 }
 
@@ -294,29 +327,22 @@ static void give_turn(struct task *t) {
 
 // ── Errors ────────────────────────────────────────────────────────────────────────────────
 
-struct tw_failure {
-  uint64_t header; // 0, which no object has
-  bool asked;      // whether somebody waited for the task, now or before
-  bool exits;      // `proc.exit`, which in a task ends only the task until nobody else is left
-  int code;
-  size_t length;
-  char message[];
-};
-
 static _Noreturn void end_program(const struct tw_failure *f) {
   if (f->exits) tw_exit(f->code);
-  tw_die_with(f->message, f->length);
+  const struct tw_bytes *message = (const void *)f->message;
+  tw_die_with(message->at, (size_t)TW_LENGTH(message));
 }
 
 static bool is_spawned(void) { return current && current != &top; }
 
-// The task that runs has failed. No code of it runs any more, not even `defer`.
+// The task that runs has failed. No code of it runs any more, not even `defer`. There may be little left of the stack, too
+// little for a collection, so the loop makes the object for the program.
 static _Noreturn void fail(const char *message, size_t length, bool exits, int code) {
-  struct tw_failure *f = resized(0, sizeof *f + length);
-  *f = (struct tw_failure){.asked = current->asked, .exits = exits, .code = code, .length = length};
-  memcpy(f->message, message, length);
-  current->failure = f;
-  current->value = 0;
+  if (length > INT32_MAX) length = INT32_MAX;
+  struct error *e = resized(0, sizeof *e + length);
+  *e = (struct error){.length = length, .exits = exits, .code = code};
+  memcpy(e->message, message, length);
+  current->error = e;
   end_task();
 }
 
@@ -493,9 +519,8 @@ static void look_outside(void) {
 void tw_end_tasks(void) {
   char *on = getenv("TW_TASK_STATS");
   if (!on || !strcmp(on, "0")) return;
-  fprintf(stderr, "stacks from the system: %" PRIu64 ", kept: %d; tasks: %u, results: %u, failures: %u, channels: %u, room: %u\n",
-          new_stacks, kept_count, tasks.used, results.used, failures.used, channels.used,
-          tasks.room + results.room + failures.room + channels.room);
+  fprintf(stderr, "stacks from the system: %" PRIu64 ", kept: %d; tasks: %u, failures: %zu\n", new_stacks, kept_count,
+          task_count, unasked_count);
 }
 
 // ── The loop ──────────────────────────────────────────────────────────────────────────────
@@ -503,18 +528,19 @@ void tw_end_tasks(void) {
 // Nobody can go on, and nothing from outside will change that.
 static _Noreturn void end(void) {
   bool channel = top.state == IN_CHANNEL, task = top.state == FOR_TASK;
-  for EACH(e, tasks) {
-    channel |= ((struct task *)e->value)->state == IN_CHANNEL;
-    task |= ((struct task *)e->value)->state == FOR_TASK;
+  for (const struct task *t = newest; t; t = t->older) {
+    channel |= t->state == IN_CHANNEL;
+    task |= t->state == FOR_TASK;
   }
   if (channel) tw_die("task deadlock: remaining tasks are all blocked on channels/awaits");
   if (task) tw_die("task deadlock: remaining tasks are all blocked awaiting each other");
   // Of several that failed, the one that was started first.
-  struct entry *first = 0;
-  for EACH(e, failures) {
-    if (!((struct tw_failure *)e->value)->asked && (!first || e->id < first->id)) first = e;
+  const struct tw_failure *first = 0;
+  for (size_t i = 0; i < unasked_count; i++) {
+    const struct tw_failure *f = unasked[i].failure;
+    if (!f->asked && (!first || f->started < first->started)) first = f;
   }
-  if (first) end_program(first->value);
+  if (first) end_program(first);
   tw_exit(0);
 }
 
@@ -544,97 +570,85 @@ _Noreturn void tw_run(void (*run_program)(void), tw_ref (*call)(tw_ref)) {
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────────────────
 
-int32_t tw_task_create(tw_ref function) {
-  static int32_t last;
+tw_ref tw_task_create(tw_ref function) {
+  static uint64_t last;
   tw_need_room();
+  struct tw_task *seen_as = NEW(tw_task, TW_TASK);
   struct task *t = resized(0, sizeof *t);
-  *t = (struct task){.id = next_id(&last), .value = function};
-  insert(&tasks, t->id, t);
+  *t = (struct task){.started = ++last, .seen_as = seen_as, .value = function};
+  seen_as->runs = t;
+  seen_as->failure = 0;
+  seen_as->result = 0;
+  remember(t);
   add(&ready, t);
-  return t->id;
+  return (tw_ref)seen_as;
 }
 
 // The result, or a failure instead of an object.
-tw_ref tw_task_try_await(int32_t id) {
+tw_ref tw_task_try_await(tw_ref r) {
   tw_need_room();
-  struct entry *e = find(&tasks, id);
-  if (e) {
-    struct task *t = e->value;
+  struct tw_task *seen_as = (struct tw_task *)r;
+  if (seen_as->runs) {
+    struct task *t = seen_as->runs;
     t->asked = true;
     current->state = FOR_TASK;
     add(&t->waiting, current);
     end_turn();
     // The task that ends has these for itself.
-    tw_ref r = current->failure ? (tw_ref)current->failure : current->value;
+    tw_ref found = current->failure ? (tw_ref)current->failure : current->value;
     current->failure = 0;
     current->value = 0;
-    return r;
+    return found;
   }
-  if ((e = find(&failures, id))) {
-    struct tw_failure *f = e->value;
-    f->asked = true;
-    return (tw_ref)f;
+  if (seen_as->failure) {
+    seen_as->failure->asked = true;
+    return (tw_ref)seen_as->failure;
   }
-  e = find(&results, id);
-  return e ? e->value : tw_i31(0);
+  return seen_as->result;
 }
 
-tw_ref tw_task_await(int32_t id) {
-  tw_ref r = tw_task_try_await(id);
+tw_ref tw_task_await(tw_ref task) {
+  tw_ref r = tw_task_try_await(task);
   if (tw_is_value(r)) return r;
   const struct tw_failure *f = (const void *)r;
-  if (is_spawned()) fail(f->message, f->length, f->exits, f->code);
+  const struct tw_bytes *message = (const void *)f->message;
+  if (is_spawned()) fail(message->at, (size_t)TW_LENGTH(message), f->exits, f->code);
   end_program(f);
-}
-
-const char *tw_failure_message(tw_ref r, size_t *length) {
-  const struct tw_failure *f = (const void *)r;
-  *length = f->length;
-  return f->message;
 }
 
 // ── Channels ──────────────────────────────────────────────────────────────────────────────
 
-struct channel {
-  uint32_t capacity, count, from, room; // `count` values in a ring, which starts at `from`
-  tw_ref *values;
-  struct queue senders, receivers;
-  bool closed;
-};
-
 // In place of a value.
 static const uint64_t no_value = 0;
 
-int32_t tw_channel_new(int32_t capacity) {
-  static int32_t last;
+tw_ref tw_channel_new(int32_t capacity) {
   tw_need_room();
-  struct channel *c = resized(0, sizeof *c);
-  *c = (struct channel){.capacity = (uint32_t)capacity};
-  int32_t id = next_id(&last);
-  insert(&channels, id, c);
-  return id;
+  struct tw_channel *c = NEW(tw_channel, TW_CHANNEL);
+  uint64_t header = c->header;
+  *c = (struct tw_channel){.header = header, .capacity = (uint32_t)capacity};
+  return (tw_ref)c;
 }
 
-static void add_value(struct channel *c, tw_ref v) {
-  if (c->count == c->room) {
-    uint32_t room = c->room ? 2 * c->room : 4;
-    tw_ref *values = resized(0, room * sizeof *values);
-    for (uint32_t i = 0; i < c->count; i++) values[i] = c->values[(c->from + i) & (c->room - 1)];
-    free(c->values);
-    c->values = values;
-    c->from = 0;
-    c->room = room;
-  }
-  c->values[(c->from + c->count++) & (c->room - 1)] = v;
+static uint32_t room_of(const struct tw_channel *c) { return c->values ? (uint32_t)TW_LENGTH(c->values) : 0; }
+
+// A larger ring. This makes an object, so whoever calls it looks at the channel again afterwards.
+static __attribute__((noinline)) void make_room(struct tw_channel *c) {
+  uint32_t before = room_of(c);
+  struct tw_values *values = new_values(before ? 2 * before : 4);
+  if (room_of(c) != before) return;
+  for (uint32_t i = 0; i < c->count; i++) values->at[i] = c->values->at[(c->from + i) & (before - 1)];
+  c->values = values;
+  c->from = 0;
 }
-static tw_ref take_value(struct channel *c) {
-  tw_ref v = c->values[c->from];
-  c->from = (c->from + 1) & (c->room - 1);
-  if (!--c->count && c->room > 64) {
-    free(c->values);
-    c->values = 0;
-    c->room = 0;
-  }
+// Only if there is room.
+static void add_value(struct tw_channel *c, tw_ref v) {
+  c->values->at[(c->from + c->count++) & (room_of(c) - 1)] = v;
+}
+static tw_ref take_value(struct tw_channel *c) {
+  tw_ref v = c->values->at[c->from];
+  c->values->at[c->from] = 0;
+  c->from = (c->from + 1) & (room_of(c) - 1);
+  c->count--;
   return v;
 }
 
@@ -644,28 +658,8 @@ static void answer(struct task *t, bool closed, tw_ref v) {
   wake(t);
 }
 
-static void forget_if_drained(int32_t id, struct channel *c) {
-  if (!c->closed || c->count) return;
-  forget(&channels, id);
-  free(c->values);
-  free(c);
-}
-
-// False if the channel is closed.
-bool tw_channel_send(int32_t id, tw_ref v) {
-  tw_need_room();
-  struct entry *e = find(&channels, id);
-  struct channel *c = e ? e->value : 0;
-  if (!c || c->closed) return false;
-  struct task *receiver = take(&c->receivers);
-  if (receiver) {
-    answer(receiver, false, v);
-    return true;
-  }
-  if (c->count < c->capacity) {
-    add_value(c, v);
-    return true;
-  }
+// A function of its own, so that a value that waits is on no stack and only in `current`.
+static __attribute__((noinline)) bool wait_to_send(struct tw_channel *c, tw_ref v) {
   current->state = IN_CHANNEL;
   current->value = v;
   add(&c->senders, current);
@@ -673,12 +667,31 @@ bool tw_channel_send(int32_t id, tw_ref v) {
   return !current->closed;
 }
 
-// The next value, or what is none if the channel is closed and empty.
-tw_ref tw_channel_receive(int32_t id) {
+// False if the channel is closed.
+bool tw_channel_send(tw_ref r, tw_ref v) {
   tw_need_room();
-  struct entry *e = find(&channels, id);
-  if (!e) return (tw_ref)&no_value;
-  struct channel *c = e->value;
+  struct tw_channel *c = (struct tw_channel *)r;
+  for (;;) {
+    if (c->closed) return false;
+    struct task *receiver = take(&c->receivers);
+    if (receiver) {
+      answer(receiver, false, v);
+      return true;
+    }
+    if (c->count == c->capacity) break;
+    if (c->count < room_of(c)) {
+      add_value(c, v);
+      return true;
+    }
+    make_room(c);
+  }
+  return wait_to_send(c, v);
+}
+
+// The next value, or what is none if the channel is closed and empty.
+tw_ref tw_channel_receive(tw_ref r) {
+  tw_need_room();
+  struct tw_channel *c = (struct tw_channel *)r;
   struct task *sender;
   if (c->count) {
     tw_ref v = take_value(c);
@@ -687,7 +700,8 @@ tw_ref tw_channel_receive(int32_t id) {
       add_value(c, sender->value);
       answer(sender, false, 0);
     }
-    forget_if_drained(id, c);
+    // One that was long once is not kept for ever.
+    if (!c->count && room_of(c) > 64) c->values = 0;
     return v;
   }
   if ((sender = take(&c->senders))) {
@@ -695,6 +709,7 @@ tw_ref tw_channel_receive(int32_t id) {
     answer(sender, false, 0);
     return v;
   }
+  if (c->closed) return (tw_ref)&no_value;
   current->state = IN_CHANNEL;
   add(&c->receivers, current);
   end_turn();
@@ -703,15 +718,13 @@ tw_ref tw_channel_receive(int32_t id) {
   return current->closed ? (tw_ref)&no_value : v;
 }
 
-void tw_channel_close(int32_t id) {
+void tw_channel_close(tw_ref r) {
   tw_need_room();
-  struct entry *e = find(&channels, id);
-  struct channel *c = e ? e->value : 0;
-  if (!c || c->closed) return;
+  struct tw_channel *c = (struct tw_channel *)r;
+  if (c->closed) return;
   c->closed = true;
   for (struct task *t; (t = take(&c->receivers));) answer(t, true, 0);
   for (struct task *t; (t = take(&c->senders));) answer(t, true, 0);
-  forget_if_drained(id, c);
 }
 
 // ── What the collector has to know ────────────────────────────────────────────────────────
@@ -721,17 +734,15 @@ static void add_stack_of(const struct task *t, void (*words)(char *, char *)) {
   if (t->stack && t != current) words(t->place, t->stack + TW_STACK_SIZE);
 }
 
+static void look_at(const struct task *t, void (*reference)(tw_ref), void (*words)(char *, char *)) {
+  add_stack_of(t, words);
+  reference(t->value);
+  reference((tw_ref)t->failure);
+  reference((tw_ref)t->seen_as);
+}
+
 void tw_each_task_root(void (*reference)(tw_ref), void (*words)(char *from, char *to)) {
-  add_stack_of(&top, words);
-  reference(top.value);
-  for EACH(e, tasks) {
-    const struct task *t = e->value;
-    add_stack_of(t, words);
-    reference(t->value);
-  }
-  for EACH(e, results) reference(e->value);
-  for EACH(e, channels) {
-    const struct channel *c = e->value;
-    for (uint32_t i = 0; i < c->count; i++) reference(c->values[(c->from + i) & (c->room - 1)]);
-  }
+  look_at(&top, reference, words);
+  for (const struct task *t = newest; t; t = t->older) look_at(t, reference, words);
+  for (size_t i = 0; i < unasked_count; i++) reference((tw_ref)unasked[i].failure);
 }

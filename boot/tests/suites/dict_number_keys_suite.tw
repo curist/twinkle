@@ -56,7 +56,7 @@ fn same<K>(p: Pair<K>, keys: Keys<K>, n: Int) Result<Void, String> {
     try assert.ok(p.d.get(k) == wanted, "${at}: get ${keys.text(k)}")
     try assert.ok(p.d.has(k) == wanted.is_some(), "${at}: has ${keys.text(k)}")
   }
-  .Ok({})
+  .Ok
 }
 
 fn int_keys() Vector<Keys<Int>> {
@@ -110,7 +110,7 @@ fn for_all_keys(
     }
     try bytes(byte_keys(), n)
   }
-  .Ok({})
+  .Ok
 }
 
 fn alone<K>(keys: Keys<K>, n: Int) Result<Void, String> {
@@ -244,7 +244,7 @@ fn test_places() Result<Void, String> {
       },
     )
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_function_values() Result<Void, String> {
@@ -277,7 +277,7 @@ fn test_function_values() Result<Void, String> {
     )
     try assert.is_true(holds(e, -900000))
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_sets() Result<Void, String> {
@@ -294,7 +294,7 @@ fn test_sets() Result<Void, String> {
     try assert.equal(b.remove('b').insert('z').to_vector(), ['a', 'c', 'z'])
     try assert.is_true(b.contains('b'))
   }
-  .Ok({})
+  .Ok
 }
 
 // ── What the compiler makes of it ───────────────────────────────────

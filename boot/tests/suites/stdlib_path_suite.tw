@@ -11,7 +11,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(path.is_absolute("/usr/bin"))
         try assert.is_false(path.is_absolute("usr/bin"))
         try assert.is_false(path.is_absolute(""))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -21,7 +21,7 @@ pub fn suite() runner.Suite {
         try assert.equal(path.join("a/", "b"), "a/b")
         try assert.equal(path.join("a", "/b"), "a/b")
         try assert.equal(path.join("a/", "/b"), "a/b")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -29,7 +29,7 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.equal(path.join("", "b"), "b")
         try assert.equal(path.join("a", ""), "a")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -37,7 +37,7 @@ pub fn suite() runner.Suite {
       fn() {
         parts: Vector<String> = ["usr", "local", "bin"]
         try assert.equal(path.join_all(parts), "usr/local/bin")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -45,7 +45,7 @@ pub fn suite() runner.Suite {
       fn() {
         parts: Vector<String> = ["only"]
         try assert.equal(path.join_all(parts), "only")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -53,7 +53,7 @@ pub fn suite() runner.Suite {
       fn() {
         parts: Vector<String> = []
         try assert.equal(path.join_all(parts), "")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -62,7 +62,7 @@ pub fn suite() runner.Suite {
         try assert.equal(path.dirname("/usr/local/bin"), "/usr/local")
         try assert.equal(path.dirname("/usr"), "/")
         try assert.equal(path.dirname("a/b"), "a")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -70,7 +70,7 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.equal(path.dirname("file.txt"), ".")
         try assert.equal(path.dirname(""), ".")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -79,14 +79,14 @@ pub fn suite() runner.Suite {
         try assert.equal(path.basename("/usr/local/bin"), "bin")
         try assert.equal(path.basename("a/b.txt"), "b.txt")
         try assert.equal(path.basename("solo"), "solo")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "basename of empty is empty",
       fn() {
         try assert.equal(path.basename(""), "")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -95,7 +95,7 @@ pub fn suite() runner.Suite {
         try assert.equal(path.stem("file.txt"), "file")
         try assert.equal(path.stem("/a/b.tar.gz"), "b.tar")
         try assert.equal(path.stem("noext"), "noext")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -107,7 +107,7 @@ pub fn suite() runner.Suite {
         try assert.equal(path.extension("a/.."), "")
         try assert.equal(path.stem("a/.."), "..")
         try assert.equal(path.extension(".profile"), "")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -116,7 +116,7 @@ pub fn suite() runner.Suite {
         try assert.equal(path.normalize("a/./b"), "a/b")
         try assert.equal(path.normalize("a/b/../c"), "a/c")
         try assert.equal(path.normalize("./a"), "a")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -127,7 +127,7 @@ pub fn suite() runner.Suite {
         try assert.equal(path.normalize("a/b/.."), "a")
         try assert.equal(path.normalize("a/b/."), "a/b")
         try assert.equal(path.normalize("/.a/..b/c./.../d.e"), "/.a/..b/c./.../d.e")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -136,7 +136,7 @@ pub fn suite() runner.Suite {
         try assert.equal(path.normalize("/a/b/../c"), "/a/c")
         try assert.equal(path.normalize("/.."), "/")
         try assert.equal(path.normalize("/a/../../b"), "/b")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -144,7 +144,7 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.equal(path.normalize("../a"), "../a")
         try assert.equal(path.normalize("../../a"), "../../a")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -153,7 +153,7 @@ pub fn suite() runner.Suite {
         try assert.equal(path.normalize(""), ".")
         try assert.equal(path.normalize("."), ".")
         try assert.equal(path.normalize("/"), "/")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -166,7 +166,7 @@ pub fn suite() runner.Suite {
         try assert.equal(path.join("café", "日本"), "café/日本")
         try assert.equal(path.normalize("日本/../é/./x"), "é/x")
         try assert.is_false(path.is_absolute("é"))
-        .Ok({})
+        .Ok
       },
     )
 }

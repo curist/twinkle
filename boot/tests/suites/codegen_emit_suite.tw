@@ -121,7 +121,7 @@ fn test_param_local_id_can_overlap_module_global_id() Result<Void, String> {
   try assert.str_contains(wat, "global $global_local_0")
   try assert.str_contains(wat, "local.get $p0")
   try assert.is_false(wat.contains("global.get $global_local_0"))
-  .Ok({})
+  .Ok
 }
 
 // Helper: build a one-function PreparedModule with the given body and return type.
@@ -208,7 +208,7 @@ fn test_tail_call_emits_return_call() Result<Void, String> {
   wasm := emit_module_for_test(prepared, reg, make_builtin_registry(), resolver.empty_env())
   wat := emit_wat_unlinked_for_test(wasm)
   try assert.str_contains(wat, "return_call $$recurse")
-  .Ok({})
+  .Ok
 }
 
 fn test_non_tail_call_no_return_call() Result<Void, String> {
@@ -254,7 +254,7 @@ fn test_non_tail_call_no_return_call() Result<Void, String> {
   wasm := emit_module_for_test(prepared, reg, make_builtin_registry(), resolver.empty_env())
   wat := emit_wat_unlinked_for_test(wasm)
   try assert.is_false(wat.contains("return_call"))
-  .Ok({})
+  .Ok
 }
 
 fn test_tail_call_without_result() Result<Void, String> {
@@ -289,7 +289,7 @@ fn test_tail_call_without_result() Result<Void, String> {
   wasm := emit_module_for_test(prepared, reg, make_builtin_registry(), resolver.empty_env())
   wat := emit_wat_unlinked_for_test(wasm)
   try assert.ok(wat.contains("return_call $"), "expected return_call")
-  .Ok({})
+  .Ok
 }
 
 fn make_int_slot(id: Int, role: SlotRole) SlotInfo {
@@ -398,7 +398,7 @@ fn test_tail_call_in_if_branches() Result<Void, String> {
   wat := emit_wat_unlinked_for_test(wasm)
   try assert.str_contains(wat, "return_call $$callee")
   try assert.str_contains(wat, "return_call $$dispatch")
-  .Ok({})
+  .Ok
 }
 
 fn test_tail_call_in_case_arms() Result<Void, String> {
@@ -499,7 +499,7 @@ fn test_tail_call_in_case_arms() Result<Void, String> {
   wat := emit_wat_unlinked_for_test(wasm)
   try assert.str_contains(wat, "return_call $$callee")
   try assert.str_contains(wat, "return_call $$dispatch")
-  .Ok({})
+  .Ok
 }
 
 /// Build a minimal ResolvedEnv containing a single sum type with the given variants.
@@ -677,7 +677,7 @@ fn test_tail_call_in_br_table_match() Result<Void, String> {
 
   // Should also use br_table dispatch (not just if-chain)
   try assert.str_contains(wat, "br_table")
-  .Ok({})
+  .Ok
 }
 
 fn test_tail_closure_call_emits_return_call_ref() Result<Void, String> {
@@ -733,7 +733,7 @@ fn test_tail_closure_call_emits_return_call_ref() Result<Void, String> {
 
   // The ref.test fallback path still uses the universal call_ref
   try assert.str_contains(wat, "ref.test")
-  .Ok({})
+  .Ok
 }
 
 fn test_non_tail_closure_call_no_return_call_ref() Result<Void, String> {
@@ -775,7 +775,7 @@ fn test_non_tail_closure_call_no_return_call_ref() Result<Void, String> {
   wat := emit_wat_unlinked_for_test(wasm)
   try assert.is_false(wat.contains("return_call_ref"))
   try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
-  .Ok({})
+  .Ok
 }
 
 // ── Record updates ──
@@ -830,7 +830,7 @@ fn test_link_program_claims_mutvec_for_nested_loop_owned_bool() Result<Void, Str
   )
   try assert.is_true(wat_has_call(wat, "rt_arr__mutvec_set_bool"))
   try assert.is_false(wat_has_call(wat, "rt_arr__set_in_place"))
-  .Ok({})
+  .Ok
 }
 
 // Whether the function `name` of a fixture gives a vector up for updates in place: `retire`
@@ -847,7 +847,7 @@ fn retires(fixture: String, name: String) Result<Bool, String> {
 fn test_vectors_without_an_alias_are_not_retired() Result<Void, String> {
   try assert.is_false(try retires("phase8a_vector_set_fresh", "set_fresh"))
   try assert.is_false(try retires("phase8a_vector_set_loop", "loop_fresh"))
-  .Ok({})
+  .Ok
 }
 
 fn test_vectors_that_lend_nodes_are_retired() Result<Void, String> {
@@ -855,13 +855,13 @@ fn test_vectors_that_lend_nodes_are_retired() Result<Void, String> {
   for name in ["joined", "joined_in_loop", "cut"] {
     try assert.is_true(try retires("uneven_vector_set", name))
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_vectors_with_a_live_alias_are_retired() Result<Void, String> {
   try assert.is_true(try retires("phase8a_vector_set_alias", "set_alias"))
   try assert.is_true(try retires("phase8b_vector_set_loop_alias", "loop_alias"))
-  .Ok({})
+  .Ok
 }
 
 // Whether a loop with `line` in it gives up a vector of the record `h`, which has a record with
@@ -882,7 +882,7 @@ fn test_vectors_next_to_each_other_in_a_nested_record() Result<Void, String> {
   try assert.is_true(try nested_loop_retires("h.g.b = h.g.a  h.g.a[i] = i"))
   try assert.is_true(try nested_loop_retires("h.d = h.g.a  h.g.a[i] = i"))
   try assert.is_true(try nested_loop_retires("g := h.g  g.a[i] = i  h.d = g.a"))
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

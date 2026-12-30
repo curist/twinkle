@@ -32,7 +32,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(bundle.is_released_version("0.16.0-dev"))
         try assert.is_false(bundle.is_released_version("0.16.0+local"))
         try assert.equal(bundle.runtime_pin("0.16.0-rc.1"), "latest")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -46,7 +46,7 @@ pub fn suite() runner.Suite {
         main := try content_of(files, "main.mjs")
         try assert.str_contains(main, "import { loadLib } from \"@twinkle-lang/twinkle\"")
         try assert.str_contains(main, "./demo.lib.wasm")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -58,7 +58,7 @@ pub fn suite() runner.Suite {
         try assert.str_contains(main, "Object.keys(lib)")
         try assert.is_false(main.contains(".add("))
         try assert.is_false(main.contains("lib.pi"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -82,7 +82,7 @@ pub fn suite() runner.Suite {
         config := try content_of(files, "vite.config.js")
         try assert.str_contains(config, "base: \"./\"")
         try assert.str_contains(config, "assetsInlineLimit: 0")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -96,7 +96,7 @@ pub fn suite() runner.Suite {
           }
         }
 
-        .Ok({})
+        .Ok
       },
     )
 }

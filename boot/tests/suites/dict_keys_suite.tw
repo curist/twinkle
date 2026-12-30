@@ -74,7 +74,7 @@ fn assert_errors(modules: Program, expected: Vector<String>, store: cache.Store)
   found := errors_of(modules, store)
 
   if found == expected {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}, not ${expected}: ${modules}")
   }
@@ -99,7 +99,7 @@ fn assert_all(cases: Vector<(String, Vector<String>)>) Result<Void, String> {
   }
 
   if failures.len() == 0 {
-    .Ok({})
+    .Ok
   } else {
     .Err(failures.join("\n"))
   }
@@ -485,7 +485,7 @@ fn test_rules_of_types_out_of_sight() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The methods of a container that is not generic tell its element type.

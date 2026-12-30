@@ -123,7 +123,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -139,7 +139,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -158,7 +158,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -183,7 +183,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help for inner, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -210,7 +210,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help for method call, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -222,7 +222,7 @@ pub fn suite() runner.Suite {
           state.handle_message(sig_help_request(1, "file:///a.tw", 3, 6)),
         )
         try assert.equal(info.map(fn(h) { h.param_labels }), .Some(["a: Int", "b: String"]))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -237,7 +237,7 @@ pub fn suite() runner.Suite {
           try assert.equal(info.map(fn(h) { h.param_labels }), .Some([expected]))
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -248,7 +248,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(sig_help_request(1, "file:///a.tw", 0, 11))
         info := try extract_sig_help(step)
         try assert.is_none(info)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -266,7 +266,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help for qualified call, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -291,7 +291,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help inside fn body, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -313,7 +313,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected active param 2, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -333,7 +333,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help for zero-arg fn, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -359,7 +359,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help after multibyte text, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -385,7 +385,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help for incomplete call, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -408,7 +408,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help for incomplete call after comma, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -433,7 +433,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help for incomplete call in fn body, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -456,7 +456,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected active param 2 for incomplete call, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -479,7 +479,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help with nested comma, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -504,7 +504,7 @@ pub fn suite() runner.Suite {
           ),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -524,7 +524,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("expected signature help for incomplete qualified call, got null"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -547,7 +547,7 @@ pub fn suite() runner.Suite {
           ),
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -566,7 +566,7 @@ pub fn suite() runner.Suite {
           _ => return .Err("expected triggerCharacters array"),
         }
 
-        .Ok({})
+        .Ok
       },
     )
 }

@@ -39,7 +39,7 @@ fn assert_any_order(params: Vector<String>, source: String) Result<Void, String>
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_chain() Result<Void, String> {

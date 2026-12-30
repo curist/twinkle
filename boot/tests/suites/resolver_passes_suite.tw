@@ -31,7 +31,7 @@ pub fn suite() runner.Suite {
         a := collect_types(type_registry.empty(0), "pub type A = .{ x: Int }", "/a.tw")
         b := collect_types(a.ids, "pub type B = .{ y: Int }", "/b.tw")
         try assert.is_true(id_of(a, "A") != id_of(b, "B"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -43,7 +43,7 @@ pub fn suite() runner.Suite {
         again := collect_types(other.ids, "type New = Int\n${shape}", "/b.tw")
         try assert.equal(id_of(again, "Shape"), id_of(first, "Shape"))
         try assert.equal(id_of(again, "Shape.Rect"), id_of(first, "Shape.Rect"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -53,7 +53,7 @@ pub fn suite() runner.Suite {
         c := collect_types(type_registry.empty(0), source, "/a.tw")
         try assert.equal(id_of(c, "Shape.Rect"), id_of(c, "Shape") + 1)
         try assert.equal(c.ids.next_id, id_of(c, "Shape") + 2)
-        .Ok({})
+        .Ok
       },
     )
 }

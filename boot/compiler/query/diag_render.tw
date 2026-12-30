@@ -65,11 +65,14 @@ pub fn to_report(kind: DiagKind, ctx: RenderCtx) Report {
 
 fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
   case e {
-    .TypeMismatch(d) => simple_error(
-      "type mismatch",
-      d.span,
-      .Some("expected ${fmt_ty(d.expected, ctx)}, found ${fmt_ty(d.found, ctx)}"),
-    ),
+    .TypeMismatch(d) => .{
+      severity: .Error,
+      title: "type mismatch",
+      labels: [
+        primary(d.span, .Some("expected ${fmt_ty(d.expected, ctx)}, found ${fmt_ty(d.found, ctx)}")),
+      ],
+      help_lines: diag.help_lines(.Error(e)),
+    },
     .BareReturn(d) => .{
       severity: .Error,
       title: "type mismatch",
@@ -186,6 +189,11 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       "expected a record type, got `${fmt_ty(d.ty, ctx)}`",
       d.span,
       .Some("not a record type"),
+    ),
+    .MissingPayload(d) => simple_error(
+      "`${d.written}` needs a value of type `${fmt_ty(d.ty, ctx)}`",
+      d.span,
+      .Some("the value is missing"),
     ),
     .VariantTypeMismatch(d) => case d.ty {
       // The expected type was never determined, so printing the internal

@@ -168,13 +168,13 @@ fn plan_with_closures(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistr
 pub fn test_func_sig_entry() Result<Void, String> {
   e := FuncSigEntry.{ param_types: [MonoType.Int, MonoType.Float], return_type: MonoType.Bool }
   try assert.equal(e.param_types.len(), 2)
-  .Ok({})
+  .Ok
 }
 
 pub fn test_capture_entry() Result<Void, String> {
   e := CaptureEntry.{ local_id: mk_local(5), ty: MonoType.Int }
   try assert.equal(e.local_id.id, 5)
-  .Ok({})
+  .Ok
 }
 
 pub fn test_string_pool_entry() Result<Void, String> {
@@ -186,7 +186,7 @@ pub fn test_string_pool_entry() Result<Void, String> {
   }
   try assert.equal(e.global_sym, "$str_0")
   try assert.equal(e.byte_len, 5)
-  .Ok({})
+  .Ok
 }
 
 // ── plan_wasm_types: empty module ───────────────────────────────────
@@ -203,7 +203,7 @@ pub fn test_plan_empty_module() Result<Void, String> {
   builtins := empty_builtins()
   reg := plan(anf, env, builtins)
   try assert.equal(reg.string_pool.len(), 0)
-  .Ok({})
+  .Ok
 }
 
 // ── plan_wasm_types: collects primitive types ───────────────────────
@@ -233,7 +233,7 @@ pub fn test_plan_primitive_func() Result<Void, String> {
   key := mono_to_key(MonoType.Int)
 
   case reg.layout_cache[key] {
-    .Some(.Scalar(.WI64)) => .Ok({}),
+    .Some(.Scalar(.WI64)) => .Ok,
     .Some(_) => assert.fail("expected Scalar(WI64) in cache"),
     .None => assert.fail("Int layout not cached"),
   }
@@ -285,7 +285,7 @@ pub fn test_plan_record_type() Result<Void, String> {
   }
 
   if found {
-    .Ok({})
+    .Ok
   } else {
     assert.fail("expected Point struct in type_defs")
   }
@@ -330,7 +330,7 @@ pub fn test_plan_string_literals() Result<Void, String> {
     .None => return assert.fail("missing 'world' in string pool"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── plan_wasm_types: string pool byte offsets ────────────────────────
@@ -373,7 +373,7 @@ pub fn test_plan_string_offsets() Result<Void, String> {
     .None => return assert.fail("missing 'f'"),
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── plan_wasm_types: collects closure signatures ────────────────────
@@ -415,7 +415,7 @@ pub fn test_plan_closure() Result<Void, String> {
     .Some(caps) => {
       try assert.equal(caps.len(), 1)
       try assert.equal(caps[0].local_id.id, 0)
-      .Ok({})
+      .Ok
     },
     .None => assert.fail("missing capture layout for func 200"),
   }
@@ -463,7 +463,7 @@ pub fn test_plan_closure_registers_func_type() Result<Void, String> {
 
   try assert.is_true(found_func_type)
   try assert.is_true(found_closure_struct)
-  .Ok({})
+  .Ok
 }
 
 // ── plan_wasm_types: capture layouts have real types ─────────────────
@@ -524,7 +524,7 @@ pub fn test_plan_capture_types() Result<Void, String> {
         },
         "expected capture 1 type String, got other",
       )
-      .Ok({})
+      .Ok
     },
     .None => assert.fail("missing capture layout for func 200"),
   }
@@ -578,7 +578,7 @@ pub fn test_plan_closure_func_sigs() Result<Void, String> {
         },
         "expected return type Int",
       )
-      .Ok({})
+      .Ok
     },
     .None => assert.fail("missing concrete_func_sigs entry for func 200"),
   }
@@ -645,7 +645,7 @@ pub fn test_plan_higher_order_global_function_arg_registers_func_sig() Result<Vo
         },
         "expected higher-order bare global arg return type Int",
       )
-      .Ok({})
+      .Ok
     },
     .None => assert.fail("missing concrete_func_sigs entry for bare global function argument"),
   }
@@ -704,7 +704,7 @@ pub fn test_plan_builtin_higher_order_global_function_arg_registers_func_sig() R
         },
         "expected builtin higher-order return type String",
       )
-      .Ok({})
+      .Ok
     },
     .None => assert.fail("missing concrete_func_sigs entry for builtin higher-order global arg"),
   }
@@ -787,7 +787,7 @@ pub fn test_plan_callable_separation_tracks_closure_and_direct_calls() Result<Vo
     },
     "expected println direct builtin call tracking",
   )
-  .Ok({})
+  .Ok
 }
 
 // ── plan_wasm_types: collects runtime imports ───────────────────────
@@ -833,7 +833,7 @@ pub fn test_plan_runtime_imports() Result<Void, String> {
   }
 
   if found {
-    .Ok({})
+    .Ok
   } else {
     assert.fail("expected println in runtime_imports")
   }
@@ -874,7 +874,7 @@ pub fn test_plan_optional_type() Result<Void, String> {
   }
 
   if found {
-    .Ok({})
+    .Ok
   } else {
     assert.fail("expected Option struct in type_defs")
   }
@@ -903,7 +903,7 @@ pub fn test_registry_empty() Result<Void, String> {
   }
   try assert.equal(reg.type_defs.len(), 0)
   try assert.equal(reg.runtime_imports.len(), 0)
-  .Ok({})
+  .Ok
 }
 
 // ── plan_wasm_types: module globals ──────────────────────────────────
@@ -957,7 +957,7 @@ pub fn test_plan_higher_order_global_func_does_not_synthesize_capture_layout() R
     .Some(_) => assert.fail(
       "higher-order global function should not get synthesized empty capture layout",
     ),
-    .None => .Ok({}),
+    .None => .Ok,
   }
 }
 
@@ -1017,7 +1017,7 @@ pub fn test_plan_module_globals() Result<Void, String> {
     .Some(gentry) => {
       try assert.equal(gentry.sym, "$main::count")
       result: Result<Void, String> = case gentry.mono {
-        .Int => .Ok({}),
+        .Int => .Ok,
         _ => assert.fail("expected Int mono for global 0"),
       }
       result
@@ -1028,7 +1028,7 @@ pub fn test_plan_module_globals() Result<Void, String> {
   // local 1 should NOT be a module global (not referenced outside init)
   case reg.module_globals[1] {
     .Some(_) => assert.fail("local 1 should not be a module global"),
-    .None => .Ok({}),
+    .None => .Ok,
   }
 }
 
@@ -1048,7 +1048,7 @@ pub fn test_plan_nested_record_dependencies_are_ordered() Result<Void, String> {
   inner_idx := try reg.type_index["$Inner"].ok_or("missing Inner type index")
   outer_idx := try reg.type_index["$Outer"].ok_or("missing Outer type index")
   try assert.ok(inner_idx < outer_idx, "expected Inner to be registered before Outer")
-  .Ok({})
+  .Ok
 }
 
 pub fn test_plan_recursive_record_terminates() Result<Void, String> {
@@ -1066,7 +1066,7 @@ pub fn test_plan_recursive_record_terminates() Result<Void, String> {
   reg := plan(mk_module([f]), env, empty_builtins())
 
   case reg.type_index["$Node"] {
-    .Some(_) => .Ok({}),
+    .Some(_) => .Ok,
     .None => assert.fail("expected recursive Node type to be registered"),
   }
 }

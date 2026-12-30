@@ -57,7 +57,7 @@ fn test_complete() Void!String {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The added arms make each of them complete.
@@ -126,7 +126,7 @@ fn test_missing() Void!String {
     try assert.equal(try quick_fixes.formatted(done), done)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_titles() Void!String {

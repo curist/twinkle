@@ -197,7 +197,7 @@ fn test_literal_void() Result<Void, String> {
   body := try anf_body("fn f() Void { }")
 
   case body {
-    .Atom(.ALitVoid) => .Ok({}),
+    .Atom(.ALitVoid) => .Ok,
     _ => assert.fail("expected Atom(ALitVoid)"),
   }
 }
@@ -227,7 +227,7 @@ fn test_binop_add() Result<Void, String> {
       }
 
       case kind {
-        .Int => .Ok({}),
+        .Int => .Ok,
         _ => assert.fail("expected Int kind"),
       }
     },
@@ -248,7 +248,7 @@ fn test_unop_neg() Result<Void, String> {
       }
 
       case kind {
-        .Int => .Ok({}),
+        .Int => .Ok,
         _ => assert.fail("expected Int kind"),
       }
     },
@@ -262,7 +262,7 @@ fn test_call() Result<Void, String> {
   // f is the second function (index 1)
   body := module.functions[1].body
   try assert.is_true(has_call(body))
-  .Ok({})
+  .Ok
 }
 
 fn test_array_lit() Result<Void, String> {
@@ -279,14 +279,14 @@ fn test_nested_binop() Result<Void, String> {
   // (1 + 2) * 3 should produce two let-bindings
   body := try anf_body("fn f() Int { (1 + 2) * 3 }")
   try assert.equal(count_lets(body), 2)
-  .Ok({})
+  .Ok
 }
 
 // ── M3: Control Flow ────────────────────────────────────────────────
 fn test_if_expr() Result<Void, String> {
   body := try anf_body("fn f() Int { if true { 1 } else { 2 } }")
   try assert.is_true(has_if(body))
-  .Ok({})
+  .Ok
 }
 
 fn test_return() Result<Void, String> {
@@ -303,14 +303,14 @@ fn test_loop_break() Result<Void, String> {
   src := "fn f() Void { for true { break } }"
   body := try anf_body(src)
   try assert.is_true(has_loop(body))
-  .Ok({})
+  .Ok
 }
 
 fn test_match() Result<Void, String> {
   src := "type Opt = { A, B(Int) }\nfn f(x: Opt) Int { case x { .A => 0, .B(n) => n } }"
   body := try anf_body(src)
   try assert.is_true(has_match(body))
-  .Ok({})
+  .Ok
 }
 
 // ── M4: Let, Assign, Defer ─────────────────────────────────────────
@@ -325,7 +325,7 @@ fn test_let_binding() Result<Void, String> {
   tail := tail_of(body)
 
   case tail {
-    .Atom(.ALocal(_)) => .Ok({}),
+    .Atom(.ALocal(_)) => .Ok,
     _ => assert.fail("expected Atom(ALocal) tail"),
   }
 }
@@ -335,14 +335,14 @@ fn test_let_chain() Result<Void, String> {
 
   // 2 inits + 1 binop = at least 3 let-bindings
   try assert.is_true(count_lets(body) >= 3)
-  .Ok({})
+  .Ok
 }
 
 fn test_assign() Result<Void, String> {
   src := "fn f() Int { x := 1; x = 2; x }"
   body := try anf_body(src)
   try assert.is_true(has_assign(body))
-  .Ok({})
+  .Ok
 }
 
 fn test_let_terminal_value() Result<Void, String> {
@@ -352,7 +352,7 @@ fn test_let_terminal_value() Result<Void, String> {
 
   // Should ultimately produce a Return, not reference x
   case tail_of(body) {
-    .Return(_) => .Ok({}),
+    .Return(_) => .Ok,
     _ => assert.fail("expected terminal Return when let value diverges"),
   }
 }
@@ -363,7 +363,7 @@ fn test_op_result_mono() Result<Void, String> {
 
   // The ABinOp's temp should have an entry in op_result_mono
   try assert.is_true(fdef.op_result_mono.len() > 0)
-  .Ok({})
+  .Ok
 }
 
 // ── Suite ───────────────────────────────────────────────────────────

@@ -114,7 +114,7 @@ pub fn suite() runner.Suite {
         try assert.equal(locs.len(), 2)
         try assert.equal(locs[0].start_line, 2)
         try assert.equal(locs[1].start_line, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -129,7 +129,7 @@ pub fn suite() runner.Suite {
 
         // 2 uses + 1 declaration = 3
         try assert.equal(locs.len(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -147,7 +147,7 @@ pub fn suite() runner.Suite {
 
         // Two call sites on lines 1 and 2
         try assert.equal(locs.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -162,7 +162,7 @@ pub fn suite() runner.Suite {
 
         // 1 call site + 1 declaration = 2
         try assert.equal(locs.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -179,7 +179,7 @@ pub fn suite() runner.Suite {
 
         // At least 1 ref (return type annotation)
         try assert.ok(count >= 1, "expected at least 1 ref for type Msg, got ${count}")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -192,7 +192,7 @@ pub fn suite() runner.Suite {
         step := state.handle_message(ref_request(1, "file:///a.tw", 0, 15, false))
         count := try ref_result_count(step)
         try assert.equal(count, 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -208,7 +208,7 @@ pub fn suite() runner.Suite {
         // One call site on line 1
         try assert.equal(locs.len(), 1)
         try assert.equal(locs[0].start_line, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -230,7 +230,7 @@ pub fn suite() runner.Suite {
         // Only b := a on line 2 should match (the a after rebinding is a different binding)
         try assert.equal(locs.len(), 1)
         try assert.equal(locs[0].start_line, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -253,7 +253,7 @@ pub fn suite() runner.Suite {
         caps := try result.decode(json.field("capabilities", json.raw()))
         refs_cap := try caps.decode(json.field("referencesProvider", json.bool()))
         try assert.equal(refs_cap, true)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -278,7 +278,7 @@ pub fn suite() runner.Suite {
           try assert.equal(loc.uri, main_uri)
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -307,7 +307,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(lib_count, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -333,7 +333,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.ok(main_count >= 1, "expected at least 1 ref in main.tw, got ${main_count}")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -365,7 +365,7 @@ pub fn suite() runner.Suite {
 
         try assert.ok(found_param, "expected qualified parameter type reference on Point")
         try assert.ok(found_return, "expected qualified return type reference on Point")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -381,7 +381,7 @@ pub fn suite() runner.Suite {
         try assert.equal(locs[0].start_line, 1)
         try assert.equal(locs[0].start_char, 28)
         try assert.equal(locs[0].end_char, 29)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -408,7 +408,7 @@ pub fn suite() runner.Suite {
 
         try assert.ok(found_expr, "expected variant expression span without dot")
         try assert.ok(found_pattern, "expected variant pattern span without dot")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -425,7 +425,7 @@ pub fn suite() runner.Suite {
           try assert.equal(places, [(5, 8), (16, 19), (29, 32)])
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -464,7 +464,7 @@ pub fn suite() runner.Suite {
           )
         }
 
-        .Ok({})
+        .Ok
       },
     )
 }

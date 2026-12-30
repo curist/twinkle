@@ -109,7 +109,7 @@ pub fn type_table_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
             }
             "offsetof(${struct}, ${field_name(f, i)})"
           }
-          first := offsets.len()
+          first := offsets_of_tasks + offsets.len()
           offsets = .concat(references)
           "sizeof(${struct}), 0, ${references.len()}, TW_OFFSETS(${first})"
         },
@@ -118,21 +118,26 @@ pub fn type_table_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
     }
   }
 
-  // C has no empty arrays.
   type_count := ts.ids.count
   [
     "#define TW_OFFSETS(n) (${type_count} * sizeof(struct tw_type) + (n) * sizeof(uint32_t))",
-    "static const struct { struct tw_type types[${type_count}]; uint32_t offsets[${offsets.len() + 1}]; } tw_type_table = {",
+    "static const struct { struct tw_type types[${type_count}]; uint32_t offsets[${offsets_of_tasks
+      + offsets.len()}]; } tw_type_table = {",
     "  {",
+    "    TW_TASK_TYPES,",
   ]
     .concat(entries)
     .append("  }, {")
+    .append("    TW_TASK_OFFSETS,")
     .concat(collect o in offsets {
       "    ${o},"
     })
     .append("  }};")
     .append("const struct tw_type *const tw_types = tw_type_table.types;")
 }
+
+// How many `TW_TASK_OFFSETS` are.
+offsets_of_tasks := 4
 
 /// The globals with a reference, by their C names.
 pub fn root_lines(names: Vector<String>) Vector<String> {

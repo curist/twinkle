@@ -56,7 +56,7 @@ pub fn suite() runner.Suite {
         last_name := try last.name.ok_or("expected a name on the outermost frame")
         try assert.equal(last_name, "user__$main::$init")
         try assert.equal(last.code_offset, 616)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -73,7 +73,7 @@ pub fn suite() runner.Suite {
 
         tok := try frames[2].module_token.ok_or("expected a module token")
         try assert.equal(tok, "wasm://wasm/16d1f7aa")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -86,7 +86,7 @@ pub fn suite() runner.Suite {
         try assert.equal(try node[0].func_index.ok_or("expected index"), 3)
         try assert.equal(try node[2].func_index.ok_or("expected index"), 4)
         try assert.equal(try node[4].func_index.ok_or("expected index"), 6)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -103,7 +103,7 @@ pub fn suite() runner.Suite {
         try assert.equal(frames[0].code_offset, 582)
         try assert.is_none(frames[0].name)
         try assert.is_none(frames[0].module_token)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -121,14 +121,14 @@ pub fn suite() runner.Suite {
         try assert.equal(frames.len(), 2)
         try assert.equal(try frames[0].name.ok_or("name"), "child_a")
         try assert.equal(try frames[1].name.ok_or("name"), "child_b")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "an empty stack yields no frames",
       fn() {
         try assert.equal(stack.parse_v8_stack("").len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -140,7 +140,7 @@ pub fn suite() runner.Suite {
           "    at bar (file:///repo/b.mjs:2:2)",
         ]
         try assert.equal(stack.parse_v8_stack(js_lines.join("\n")).len(), 0)
-        .Ok({})
+        .Ok
       },
     )
 }

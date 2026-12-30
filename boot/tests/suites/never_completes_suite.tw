@@ -123,7 +123,7 @@ fn assert_leaves(exits: Vector<String>, times: Int, result: Int) Result<Void, St
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_return_in_every_place() Result<Void, String> {
@@ -158,7 +158,7 @@ fn test_call_that_never_returns_in_every_place() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_constant_conditions() Result<Void, String> {
@@ -318,7 +318,7 @@ fn test_top_level() Result<Void, String> {
     try assert.equal(try codegen_harness.run_exit_code(program.concat(stops)), 5)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // A variable or a part of one can have the type `Never`. Assigning to a part of it reads it

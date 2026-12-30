@@ -72,7 +72,7 @@ pub fn suite() runner.Suite {
         try assert.ok(call.role == .Reference, "call should be a reference")
 
         try assert.equal(idx.occurrences_for_symbol(call.symbol_key).len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -93,7 +93,7 @@ pub fn suite() runner.Suite {
           idx.occurrences_for_symbol(decl.symbol_key).len() >= 3,
           "Point uses should group",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -111,7 +111,7 @@ pub fn suite() runner.Suite {
           has(idx, "T", .TypeParameter, .Reference),
           "T in the field type should be a type-param reference",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -128,7 +128,7 @@ pub fn suite() runner.Suite {
           has(idx, "Red", .Variant, .Reference),
           "the .Red literal should be a variant reference",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -143,7 +143,7 @@ pub fn suite() runner.Suite {
         try assert.ok(decl.kind == .Field, "coord declaration should be a field")
         try assert.ok(access.kind == .Field, "coord access should be a field")
         try assert.equal(idx.occurrences_for_symbol(access.symbol_key).len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -158,7 +158,7 @@ pub fn suite() runner.Suite {
         try assert.ok(decl.kind == .Variant, "Red declaration should be a variant")
         try assert.ok(lit.kind == .Variant, "Red literal should be a variant")
         try assert.equal(idx.occurrences_for_symbol(lit.symbol_key).len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -172,7 +172,7 @@ pub fn suite() runner.Suite {
           "imported value should be a function import",
         )
         try assert.ok(has(idx, "Widget", .Type, .Import), "imported type should be a type import")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -183,7 +183,7 @@ pub fn suite() runner.Suite {
 
         recv := try at_nth(idx, src, "mod", 1).ok_or("expected the mod namespace receiver")
         try assert.ok(recv.kind == .Module, "an unknown qualifier should classify as a namespace")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -215,7 +215,7 @@ pub fn suite() runner.Suite {
           !has(idx, "helper", .Function, .Declaration),
           "updated cache must not keep helper",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -231,7 +231,7 @@ pub fn suite() runner.Suite {
         call := try at_nth(cached, src, "helper", 2).ok_or("expected the cached helper call")
 
         try assert.ok(call.kind == .Function, "cached occurrence should use enriched metadata")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -250,7 +250,7 @@ pub fn suite() runner.Suite {
           "snapshot occurrence should use enriched function metadata",
         )
         try assert.equal(idx.occurrences_for_symbol(call.symbol_key).len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -274,7 +274,7 @@ pub fn suite() runner.Suite {
           loaded.cache.latest_occurrences("/m.tw") != .None,
           "helper should store the rebuilt occurrence index",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -282,7 +282,7 @@ pub fn suite() runner.Suite {
       fn() {
         loaded := semantic.occurrences_for_modules(cache.empty(), ["/missing.tw"])
         try assert.equal(loaded.indexes.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -296,7 +296,7 @@ pub fn suite() runner.Suite {
           !has(idx, "helper", .Function, .Declaration),
           "lexical pass must not emit function declarations",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -330,7 +330,7 @@ pub fn suite() runner.Suite {
           try assert.equal(src.slice(o.span.start, o.span.end), o.name)
         }
 
-        .Ok({})
+        .Ok
       },
     )
 }

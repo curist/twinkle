@@ -414,7 +414,7 @@ fn name_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
     }
     "  [${ts.ids.first_id(sym)}] = \"${ts.struct_name(sym)}\","
   }
-  ["const char *const tw_type_names[${ts.ids.count}] = {"]
+  ["const char *const tw_type_names[${ts.ids.count}] = {", "  \"nothing\", TW_TASK_TYPE_NAMES,"]
     .concat(names)
     .append("};")
     .append("const uint32_t tw_type_count = ${ts.ids.count};")

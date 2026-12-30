@@ -19,7 +19,7 @@ pub fn suite() runner.Suite {
         reg := empty_registry()
         try assert.equal(reg.next_id, 0)
         try assert.equal(reg.entries.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -32,7 +32,7 @@ pub fn suite() runner.Suite {
         try assert.equal(reg.entries.len(), 2)
         try assert.equal(reg.id("print").id, 0)
         try assert.equal(reg.id("println").id, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -45,7 +45,7 @@ pub fn suite() runner.Suite {
           .Runtime(info) => {
             try assert.equal(info.wasm_module, "rt.core")
             try assert.equal(info.wasm_name, "print")
-            .Ok({})
+            .Ok
           },
           .Intrinsic => .Err("expected Runtime, got Intrinsic"),
         }
@@ -62,7 +62,7 @@ pub fn suite() runner.Suite {
           .Ref(nullable, .Named(name)) => {
             try assert.equal(nullable, true)
             try assert.equal(name, "rt_types__String")
-            .Ok({})
+            .Ok
           },
           _ => .Err("expected __println_string ABI param to be ref null $String"),
         }
@@ -79,7 +79,7 @@ pub fn suite() runner.Suite {
           .Ref(nullable, .Named(name)) => {
             try assert.equal(nullable, false)
             try assert.equal(name, "rt_types__PVec")
-            .Ok({})
+            .Ok
           },
           _ => .Err("expected vector$set_owned ABI result to be non-null rt_types__PVec"),
         }
@@ -90,7 +90,7 @@ pub fn suite() runner.Suite {
       fn() {
         reg := empty_registry().runtime("print", "rt.core", "print").intrinsic("string$to_string")
         try assert.equal(reg.id("string$to_string").id, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -100,7 +100,7 @@ pub fn suite() runner.Suite {
         entry := try reg.entry(reg.id("string$get")).ok_or("missing")
 
         case entry.kind {
-          .Intrinsic => .Ok({}),
+          .Intrinsic => .Ok,
           .Runtime(_) => .Err("expected Intrinsic, got Runtime"),
         }
       },
@@ -118,7 +118,7 @@ pub fn suite() runner.Suite {
         try assert.equal(entry.abi.param_types.len(), 1)
 
         case entry.abi.result_types[0] {
-          .I64 => .Ok({}),
+          .I64 => .Ok,
           _ => .Err("expected custom ABI result to be I64"),
         }
       },
@@ -130,7 +130,7 @@ pub fn suite() runner.Suite {
         try assert.equal(reg.id("a").id, 0)
         try assert.equal(reg.id("b").id, 1)
         try assert.equal(reg.id("c").id, 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -141,7 +141,7 @@ pub fn suite() runner.Suite {
         try assert.equal(e0.name, "print")
         e1 := try reg.entry(reg.id("string$get")).ok_or("missing 1")
         try assert.equal(e1.name, "string$get")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -149,7 +149,7 @@ pub fn suite() runner.Suite {
       fn() {
         reg := empty_registry().runtime("print", "rt.core", "print")
         try assert.is_none(reg.entry(FuncId.{ id: 999 }))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -191,7 +191,7 @@ pub fn suite() runner.Suite {
         _ := reg.id("vector$set_owned")
         _ := reg.id("vector$retire")
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -206,7 +206,7 @@ pub fn suite() runner.Suite {
         try assert.equal(reg.method_id("Task", "spawn").id, reg.id("task$spawn").id)
         try assert.equal(reg.method_id("Byte", "to_int").id, reg.id("byte$to_int").id)
         try assert.equal(reg.method_id("Int", "to_string").id, reg.id("int$to_string").id)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -215,7 +215,7 @@ pub fn suite() runner.Suite {
         reg := make_builtin_registry()
         try assert.is_none(reg.try_method_id("String", "nonexistent"))
         try assert.is_none(reg.try_method_id("Nonexistent", "len"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -224,7 +224,7 @@ pub fn suite() runner.Suite {
         reg := make_builtin_registry()
         fid := try reg.try_method_id("Vector", "len").ok_or("expected Some")
         try assert.equal(fid.id, reg.id("vector$len").id)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -282,7 +282,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(reg.next_id, reg.entries.len())
-        .Ok({})
+        .Ok
       },
     )
 }

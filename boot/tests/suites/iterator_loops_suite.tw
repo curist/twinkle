@@ -37,7 +37,7 @@ fn test_loops_make_nothing() Result<Void, String> {
     try assert.equal(count(wat, "struct.new"), 0)
     try assert.equal(count(wat, "call_ref $user__$advance_i64"), 1)
   }
-  .Ok({})
+  .Ok
 }
 
 // The functions of a program and their code, without those for calls that erase types.
@@ -61,7 +61,7 @@ fn test_steps_of_chains() Result<Void, String> {
     try assert.equal(count(f, "struct.new $user__$IterItem<"), 0)
     try assert.equal(count(f, "struct.new $user__$UnfoldStep<"), 0)
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_the_state_of_an_iterator_has_no_name() Result<Void, String> {

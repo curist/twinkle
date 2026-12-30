@@ -1069,3 +1069,26 @@ println(mark_all([1, 2], "a").join(" "))
 "#;
     assert_eq!(output_of("builtin-value", source), "1 2\na1 a2");
 }
+
+/// The boot compiler runs the same program in its own tests.
+#[test]
+fn a_void_payload_can_be_left_out() {
+    let source = include_str!("run/void_payload.tw");
+    let expected = include_str!("run/void_payload.expected");
+    assert_eq!(output_of("void-payload", source), expected.trim_end());
+}
+
+/// The boot compiler runs the same program in its own tests.
+#[test]
+fn a_payload_starts_on_the_line_of_its_variant() {
+    let source = include_str!("run/payload_line.tw");
+    let expected = include_str!("run/payload_line.expected");
+    assert_eq!(output_of("payload-line", source), expected.trim_end());
+}
+
+/// Values that are dropped where `Void` is declared. The boot compiler's test suite runs it too.
+#[test]
+fn values_are_dropped_after_they_are_computed() {
+    let source = include_str!("run/value_discarding.tw");
+    assert_eq!(output_of("value-discarding", source), "ok");
+}

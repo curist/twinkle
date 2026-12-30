@@ -45,7 +45,7 @@ fn test_unused_closures() Result<Void, String> {
     try assert.equal(try codegen_harness.run_exit_code(src), 0)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // With no statement to run, the functions of the file stay with all that they refer to.
@@ -78,7 +78,7 @@ fn test_accepted_programs() Result<Void, String> {
       })
   }
 
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {
@@ -92,7 +92,7 @@ pub fn suite() runner.Suite {
         // over-includes it. The sweep must remove it from a.opt.
         names := try func_names("println(\"hi\")\n")
         try assert.ok(!has_fn(names, "join"), "dead witness `join` should be swept")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -105,7 +105,7 @@ pub fn suite() runner.Suite {
         names := try func_names(src)
         try assert.ok(has_fn(names, "dbl"), "funcref-only `dbl` must survive the sweep")
         try assert.ok(has_fn(names, "apply"), "called `apply` must survive the sweep")
-        .Ok({})
+        .Ok
       },
     )
     .test("drops the body of a closure that nothing creates", test_unused_closures)

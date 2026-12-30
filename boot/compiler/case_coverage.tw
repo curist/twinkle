@@ -170,7 +170,7 @@ fn split(ctx: CoverageCtx, rows: Vector<Row>, columns: Columns, search: Search) 
 
         rest
       } else if c.fits(row[last]) {
-        rest.concat(payloads_of(row[last]).unwrap_or([]).reverse())
+        rest.concat(c.payload_patterns(row[last]).reverse())
       } else {
         continue
       }
@@ -218,6 +218,17 @@ fn payloads_of(pat: Pattern) Vector<Pattern>? {
   }
 }
 
+// The patterns for all payloads of `c` in a pattern that fits it. `.Ok` leaves out the only one.
+fn payload_patterns(c: Constructor, pat: Pattern) Vector<Pattern> {
+  given := payloads_of(pat).unwrap_or([])
+
+  if given.len() == 0 and c.payloads.len() == 1 {
+    [.{ kind: .Wildcard, span: pat.span, name_span: pat.span }]
+  } else {
+    given
+  }
+}
+
 // A pattern with another number of payloads is an error of its own and fits nothing.
 fn fits(c: Constructor, pat: Pattern) Bool {
   is_same := case pat.kind {
@@ -230,10 +241,15 @@ fn fits(c: Constructor, pat: Pattern) Bool {
     },
     _ => false,
   }
-  is_same and payloads_of(pat).unwrap_or([]).len() == c.payloads.len()
+  is_same and c.payload_patterns(pat).len() == c.payloads.len()
 }
 
 fn pattern(c: Constructor, payloads: Vector<MissingPattern>, qualifier: String) MissingPattern {
+  // Nothing has to be written for a payload that is `Void`.
+  if payloads.len() == 1 and c.payloads[0] == .Void {
+    payloads = []
+  }
+
   case c.kind {
     .Variant(name) => .Variant(.{ qualifier, name, payloads }),
     .Bool(value) => .Bool(value),

@@ -101,7 +101,7 @@ fn reject_conflicts(entries: Vector<EntryTarget>) Result<Void, String> {
     seen[e.name] = e.rel_path
   }
 
-  .Ok({})
+  .Ok
 }
 
 /// All configured entries: project entries followed by test entries. This is

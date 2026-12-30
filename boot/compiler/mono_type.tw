@@ -122,12 +122,19 @@ pub fn result_type(ty: MonoType) MonoType {
 fn replace_never(ty: MonoType) MonoType {
   case ty {
     .Never => .Int,
-    .Named(tid, args) => .Named(tid, args.map(replace_never)),
-    .Vector(inner) => .Vector(inner.replace_never()),
-    .Dict(k, v) => .Dict(k.replace_never(), v.replace_never()),
-    .Function(params, ret) => .Function(params.map(replace_never), ret.replace_never()),
-    .Optional(inner) => .Optional(inner.replace_never()),
-    .Result(ok, err) => .Result(ok.replace_never(), err.replace_never()),
+    _ => ty.map_parts(replace_never),
+  }
+}
+
+/// `ty` with `f` applied to each type that it is directly made of.
+pub fn map_parts(ty: MonoType, f: fn(MonoType) MonoType) MonoType {
+  case ty {
+    .Named(tid, args) => .Named(tid, args.map(f)),
+    .Vector(inner) => .Vector(f(inner)),
+    .Dict(k, v) => .Dict(f(k), f(v)),
+    .Function(params, ret) => .Function(params.map(f), f(ret)),
+    .Optional(inner) => .Optional(f(inner)),
+    .Result(ok, err) => .Result(f(ok), f(err)),
     _ => ty,
   }
 }

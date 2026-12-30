@@ -532,8 +532,12 @@ fn use_held(on: Bool) String {
 fn with_builtins(xs: Vector<Int>) String {
   to_byte := Byte.from_int
   get: fn(Vector<Int>, Int) Int? = Vector.get
-  some: fn(Int) Int? = Option.Some
-  bad: fn(String) Result<Int, String> = Result.Err
+  some: fn(Int) Int? = fn(n) {
+    .Some(n)
+  }
+  bad: fn(String) Result<Int, String> = fn(e) {
+    .Err(e)
+  }
   or_else: fn(Int?, Int) Int = Option.unwrap_or
   "${to_byte(65).is_some()} ${to_byte(-1).is_some()} ${int_text(get(xs, 1))} ${int_text(get(xs, 5))} ${int_text(
     some(2),

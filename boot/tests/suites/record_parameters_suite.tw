@@ -432,7 +432,7 @@ fn test_a_record_for_each_call() Result<Void, String> {
     wat := try codegen_harness.user_func_wat("${start}${body}${end}", "g")
     try assert.ok(wat.contains("(param $p1 (ref null $user__$${programs.module}::P"), says)
   }
-  .Ok({})
+  .Ok
 }
 
 // An option is an object only in another object. Each call that stores one makes its own then,
@@ -472,7 +472,7 @@ fn test_options() Result<Void, String> {
       says,
     )
   }
-  .Ok({})
+  .Ok
 }
 
 // The vector in the record has one name in each call, so it is updated in place.

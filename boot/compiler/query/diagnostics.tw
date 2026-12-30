@@ -250,6 +250,7 @@ fn kind_to_message(kind: DiagKind) String {
       .AmbiguousType(_) => "ambiguous type",
       .InvalidMethodSig(d) => "invalid method signature for `${d.name}`",
       .NotARecord(_) => "expected a record type",
+      .MissingPayload(d) => "`${d.written}` needs a value",
       .VariantTypeMismatch(d) => "variant `.${d.name}` type mismatch",
       .ByteOutOfRange(_) => "byte literal out of range",
       .InvalidScrutinee(_) => "invalid case scrutinee",

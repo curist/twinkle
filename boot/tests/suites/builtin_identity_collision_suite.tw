@@ -12,7 +12,7 @@ pub fn suite() runner.Suite {
         try assert.equal(bool_to_string(true), "true!")
         try assert.equal(vector_len([1, 2, 3]), 103)
         try assert.equal(dict_new(), 200)
-        .Ok({})
+        .Ok
       },
     )
 }

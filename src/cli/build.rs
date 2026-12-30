@@ -317,7 +317,7 @@ mod tests {
         );
         assert!(
             wat.contains("$rt_types__Task"),
-            "missing id-based Task handle type"
+            "missing Task handle type"
         );
         wat::parse_str(&wat).expect("task ABI WAT should assemble");
     }

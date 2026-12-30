@@ -106,7 +106,7 @@ fn names_differ() Result<Void, String> {
     try assert.str_contains(done.wat, "(type $user__$${name} ")
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn names_have_no_numbers_of_the_compiler() Result<Void, String> {

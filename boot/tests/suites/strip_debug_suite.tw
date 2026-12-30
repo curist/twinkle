@@ -113,7 +113,7 @@ pub fn suite() runner.Suite {
           .Some(_) => true,
           .None => false,
         })
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -130,7 +130,7 @@ pub fn suite() runner.Suite {
         // A non-debug custom section (twinkle.externs/exports) or a core
         // section still present proves we emitted a real module, not nothing.
         try assert.is_true(bytes.len() > 8)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -140,7 +140,7 @@ pub fn suite() runner.Suite {
         grows := "fn f(n: Int) Int {\n  xs := collect i in 0..n { i }\n  xs[0]\n}\nprintln(f(3))\n"
         try assert.is_true(has_custom_section(emit(grows, false), hints))
         try assert.is_true(has_custom_section(emit(grows, true), hints))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -154,7 +154,7 @@ pub fn suite() runner.Suite {
         for strip in [false, true] {
           try assert.equal(hinted_bytes(emit(src, strip)), Vector.make(41, 0x04))
         }
-        .Ok({})
+        .Ok
       },
     )
 }

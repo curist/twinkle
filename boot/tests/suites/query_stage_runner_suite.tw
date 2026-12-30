@@ -23,7 +23,7 @@ pub fn suite() runner.Suite {
         st := second.store.get_stats()
         try assert.equal(st.parse_hits, 1)
         try assert.equal(st.parse_misses, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -47,7 +47,7 @@ pub fn suite() runner.Suite {
         st := typed2.store.get_stats()
         try assert.equal(st.resolve_hits, 1)
         try assert.equal(st.typecheck_hits, 1)
-        .Ok({})
+        .Ok
       },
     )
 }

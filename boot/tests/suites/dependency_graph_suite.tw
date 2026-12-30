@@ -28,7 +28,7 @@ pub fn suite() runner.Suite {
         try assert.equal(try unwrap_sorted(g.topo_sort(["a"])), ["b", "c", "a"])
         try assert.equal(g.reverse_dependents_closure("b"), ["a", "b"])
         try assert.equal(g.reverse_dependents_closure("c"), ["a", "c"])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -38,7 +38,7 @@ pub fn suite() runner.Suite {
         try assert.equal(try unwrap_sorted(g.topo_sort(["a"])), ["c", "d", "a"])
         try assert.equal(g.reverse_dependents_closure("b"), ["b"])
         try assert.equal(g.reverse_dependents_closure("d"), ["a", "d"])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -47,7 +47,7 @@ pub fn suite() runner.Suite {
         g := graph.empty().set_dependencies("a", ["b"]).set_dependencies("a", [])
         try assert.equal(try unwrap_sorted(g.topo_sort(["a"])), ["a"])
         try assert.equal(g.reverse_dependents_closure("b"), ["b"])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -60,7 +60,7 @@ pub fn suite() runner.Suite {
           try assert.equal(same.set_dependencies("a", []).reverse_dependents_closure("b"), ["b"])
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -78,7 +78,7 @@ pub fn suite() runner.Suite {
         try assert.vec_contains(result, "b")
         try assert.vec_contains(result, "a")
         try assert.equal(result.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -91,7 +91,7 @@ pub fn suite() runner.Suite {
         try assert.vec_contains(result, "b")
         try assert.vec_contains(result, "c")
         try assert.equal(result.len(), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -110,7 +110,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result[1], "m")
         try assert.equal(result[2], "x")
         try assert.equal(result[3], "z")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -120,7 +120,7 @@ pub fn suite() runner.Suite {
         result := g.reverse_dependents_closure("a")
         try assert.equal(result.len(), 1)
         try assert.vec_contains(result, "a")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -131,7 +131,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result.len(), 2)
         try assert.vec_contains(result, "a")
         try assert.vec_contains(result, "b")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -146,7 +146,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result[0], "a")
         try assert.equal(result[1], "b")
         try assert.equal(result[2], "c")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -166,7 +166,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result[1], "b")
         try assert.equal(result[2], "c")
         try assert.equal(result[3], "d")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -176,7 +176,7 @@ pub fn suite() runner.Suite {
         result := try unwrap_sorted(g.topo_sort(["a"]))
         try assert.equal(result.len(), 1)
         try assert.equal(result[0], "a")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -189,7 +189,7 @@ pub fn suite() runner.Suite {
         try assert.equal(result[0], "shared")
         try assert.equal(result[1], "a")
         try assert.equal(result[2], "b")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -203,7 +203,7 @@ pub fn suite() runner.Suite {
           .Err(e) => case e {
             .Cycle(nodes) => {
               try assert.vec_contains(nodes, "a")
-              .Ok({})
+              .Ok
             },
           },
         }
@@ -228,7 +228,7 @@ pub fn suite() runner.Suite {
               try assert.vec_contains(nodes, "b")
               try assert.vec_contains(nodes, "c")
               try assert.equal(nodes.len(), 3)
-              .Ok({})
+              .Ok
             },
           },
         }
@@ -257,7 +257,7 @@ pub fn suite() runner.Suite {
 
               // d is NOT in the cycle — only blocked by it
               try assert.equal(nodes.len(), 3)
-              .Ok({})
+              .Ok
             },
           },
         }

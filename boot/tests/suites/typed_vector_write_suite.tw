@@ -122,14 +122,14 @@ fn assert_call_absent_exact(fn_wat: String, wasm_name: String) Result<Void, Stri
   token := "call $".concat(wasm_name)
   try assert.is_false(fn_wat.contains(token.concat("\n")))
   try assert.is_false(fn_wat.contains(token.concat(")")))
-  .Ok({})
+  .Ok
 }
 
 fn assert_boxed_pvec_absent(fn_wat: String) Result<Void, String> {
   try assert.is_false(fn_wat.contains("$rt_types__PVec)"))
   try assert.is_false(fn_wat.contains("$rt_types__PVec "))
   try assert.is_false(fn_wat.contains("$rt_types__PVec\n"))
-  .Ok({})
+  .Ok
 }
 
 // The compiler itself holds hardly any vectors of floats, so building itself does not tell
@@ -169,28 +169,28 @@ pub fn suite() runner.Suite {
       "indexed set on a collected vector",
       fn() {
         try assert_only_form(collect_set_source, "f", "PVecI64")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "indexed set on a vector from Vector.make",
       fn() {
         try assert_only_form(make_set_source, "f", "PVecI64")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "indexed set on a Vector<Float>",
       fn() {
         try assert_only_form(float_set_source, "f", "PVecF64")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "indexed set on a vector that a dict keeps",
       fn() {
         try assert_only_form(dict_escape_source, "f", "PVecI64")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -210,14 +210,14 @@ pub fn suite() runner.Suite {
 
         // the boxed set path is fully replaced on the claimed handle
         try assert_call_absent_exact(fn_wat, "rt_arr__set_unsafe")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "append-only accumulator",
       fn() {
         try assert_only_form(append_only_source, "append_only_acc", "PVecI64")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -240,7 +240,7 @@ pub fn suite() runner.Suite {
         try assert.is_false(fn_wat.contains("$rt_types__PVec)"))
         try assert_call_absent_exact(fn_wat, "rt_arr__box_i64")
         try assert_call_absent_exact(fn_wat, "rt_arr__unbox_i64")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -258,7 +258,7 @@ pub fn suite() runner.Suite {
 
         // returned frozen PVecI64 is not reboxed
         try assert_call_absent_exact(fn_wat, "rt_arr__box_i64")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -271,7 +271,7 @@ pub fn suite() runner.Suite {
         try assert.equal(xs[2], 99)
         try assert.equal(xs[3], 3)
         try assert.equal(xs[0], 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -284,7 +284,7 @@ pub fn suite() runner.Suite {
         xs[0] = 42
         try assert.equal(ys[0], 0) // alias observes the original
         try assert.equal(xs[0], 42) // rebound name observes the new value
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -299,7 +299,7 @@ pub fn suite() runner.Suite {
         try assert.equal(xs[1500], 777)
         try assert.equal(xs[1499], 1499)
         try assert.equal(ys[1500], 1500) // functional set: alias unchanged
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -313,7 +313,7 @@ pub fn suite() runner.Suite {
         try assert.equal(xs[32], 1234)
         try assert.equal(xs.len(), 33)
         try assert.equal(xs[0], 7)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -327,7 +327,7 @@ pub fn suite() runner.Suite {
         try assert.equal(xs[1056], 4321)
         try assert.equal(xs.len(), 1057)
         try assert.equal(xs[0], 7)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -338,7 +338,7 @@ pub fn suite() runner.Suite {
 
         // typed CAPTURE path: keys[i] = (12-i)*0.25 for i in 0..11 -> min is 0.25
         try assert.equal(family_sorted_first(12), 0.25)
-        .Ok({})
+        .Ok
       },
     )
 }

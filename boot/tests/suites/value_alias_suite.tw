@@ -23,7 +23,7 @@ fn test_end_of_grown_vectors() Result<Void, String> {
       }
     }
   }
-  .Ok({})
+  .Ok
 }
 
 // The code of a function with this body.
@@ -53,7 +53,7 @@ fn test_where_length_changes_in_place() Result<Void, String> {
   ] {
     try assert.is_true((try code_of(body)).contains("call $rt_arr__retire"))
   }
-  .Ok({})
+  .Ok
 }
 
 // The same for vectors of references.
@@ -149,7 +149,7 @@ fn test_vectors_need_no_builder() Result<Void, String> {
       try assert.is_false(code.contains("call $rt_arr__builder"))
     }
   }
-  .Ok({})
+  .Ok
 }
 
 fn code_at_top_level(src: String) Result<String, String> {
@@ -211,7 +211,7 @@ fn test_nothing_uses_a_finished_array() Result<Void, String> {
     try assert.equal(found([push, finish, finish]), 0)
     try assert.equal(found([push, finish, push]), 0)
   }
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

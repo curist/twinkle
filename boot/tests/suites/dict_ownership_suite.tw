@@ -100,7 +100,7 @@ fn keeps(store: fn(Ints) fn() Ints) Result<Void, String> {
       try assert.equal(entries(kept()), wanted)
     }
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_names() Result<Void, String> {
@@ -115,7 +115,7 @@ fn test_names() Result<Void, String> {
     try assert.equal(a.has(-2), false)
     try assert.equal(b.has(-1), false)
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_records() Result<Void, String> {
@@ -145,7 +145,7 @@ fn test_records() Result<Void, String> {
     try assert.equal(m.pair.a.len(), n + 1)
     try assert.equal(entries(q.b), entries(numbers(n)))
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_containers() Result<Void, String> {
@@ -218,7 +218,7 @@ fn test_variables_of_modules() Result<Void, String> {
     d = .remove(0)
     try assert.equal(entries(shared_by_functions), entries(numbers(20)))
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_tasks_and_channels() Result<Void, String> {
@@ -248,7 +248,7 @@ fn test_tasks_and_channels() Result<Void, String> {
     try assert.equal(t.await(), n + 2)
     try assert.equal(d.len(), n + 3)
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_functions() Result<Void, String> {
@@ -272,7 +272,7 @@ fn test_functions() Result<Void, String> {
     try assert.equal(f(d, -7, 1).len() + f(d, -7, 1).len(), 2 * n + 2)
     try assert.equal(entries(d), entries(numbers(n)))
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_loops_over_a_dict_that_changes() Result<Void, String> {
@@ -292,7 +292,7 @@ fn test_loops_over_a_dict_that_changes() Result<Void, String> {
       },
     )
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_keys_are_a_value() Result<Void, String> {
@@ -310,7 +310,7 @@ fn test_keys_are_a_value() Result<Void, String> {
     keys = .append(3)
     try assert.equal(d.has(3), false)
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_order_of_entries() Result<Void, String> {
@@ -350,7 +350,7 @@ fn test_order_of_entries() Result<Void, String> {
       }
     }
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_equality() Result<Void, String> {
@@ -366,7 +366,7 @@ fn test_equality() Result<Void, String> {
     b[-1] = 1
     try assert.is_false(a == b)
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_shared_once() Result<Void, String> {

@@ -3,16 +3,17 @@
 use compiler.ast as ast
 use compiler.ast.{Expr, punned_value}
 use compiler.contracts.{BuiltinContract}
-use compiler.core_ir.{CoreExpr, FieldId, FieldInit, FuncId, GlobalId, MatchArm, VariantId}
+use compiler.core_ir.{CoreExpr, FieldId, FieldInit, FuncId, GlobalId, MatchArm}
 use compiler.lower_core.calls.{builtin_type_name, resolve_user_method_target, variant_from_tag}
 use compiler.lower_core.closures.{make_function_value}
 use compiler.lower_core.context.{ExprOut, LowerCtx, unexpected}
-use compiler.lower_core.helpers.{extract_type_name_expr, return_expr, variant_pattern}
+use compiler.lower_core.helpers.{extract_type_name_expr, return_expr, variant_pattern, void_expr}
 use compiler.lower_core.types.{
   find_field_index, find_field_index_in_type, find_variant_index, resolve_type_id, type_id_from_mono,
+  variant_field_types,
 }
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.resolver.{ResolvedEnv, ResolvedVariant}
+use compiler.resolver.{ResolvedVariant}
 use lib.source.span.{Span}
 
 pub fn lower_named_record(
@@ -111,7 +112,7 @@ pub fn lower_field(
   s: Span,
   lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
 ) ExprOut {
-  // TypeName.Variant (zero-arg variant construction)
+  // TypeName.Variant
   case qualifier(ctx, base_expr) {
     .Some(name) => {
       case resolve_type_id(ctx.env, name) {
@@ -119,22 +120,13 @@ pub fn lower_field(
           vid_idx := find_variant_index(ctx.env, tid, field_name)
 
           if vid_idx >= 0 {
-            vid := VariantId.{ id: vid_idx }
-
-            if variant_payload_len(ctx.env, tid, vid_idx) == 0 {
-              return .{ expr: .{ kind: .Variant(tid, vid, []), ty, span: s }, ctx }
+            // `Result.Ok` stands for `Result.Ok({})`.
+            args: Vector<CoreExpr> = if variant_field_types(ty, field_name, ctx.env).len() == 1 {
+              [void_expr(s)]
+            } else {
+              []
             }
-
-            // Named without arguments, a constructor that takes some is a function.
-            return make_function_value(
-              ctx,
-              ty,
-              [],
-              s,
-              fn(args, ret) {
-                .{ kind: .Variant(tid, vid, args), ty: ret, span: s }
-              },
-            )
+            return .{ expr: .{ kind: .Variant(tid, .{ id: vid_idx }, args), ty, span: s }, ctx }
           }
 
           if field_name == "from_tag" {
@@ -226,13 +218,6 @@ pub fn lower_field(
     .None => .None,
   }
   lower_method_value(br.ctx, br.expr, base_ty, contract, field_name, ty, s)
-}
-
-fn variant_payload_len(env: ResolvedEnv, tid: TypeId, vid: Int) Int {
-  case env.lookup_type_def(tid) {
-    .Some(.Sum(_, _, variants)) => variants[vid].fields.len(),
-    _ => 0,
-  }
 }
 
 // `e.tag` → `match e { .V0 => tag0, .V1 => tag1, … }`. Uniform for default and

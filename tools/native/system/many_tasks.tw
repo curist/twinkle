@@ -1,4 +1,4 @@
-// What stays when tasks and channels have ended, for task_check.py.
+// Far more tasks and channels than there is memory for at once, for task_check.py.
 use @std.proc
 
 fn number(i: Int) Int {
@@ -7,11 +7,32 @@ fn number(i: Int) Int {
 
 count := number(2)
 total := Cell.new(0)
+text := "x".repeat(4000)
 
-// Gives nothing, so that a task that ends with it leaves no result.
 fn add(n: Int) Void {
   _ := total.update(fn(t) { t + n })
 }
+
+// About 8 KB, whose last element is `n`.
+fn large(n: Int) Vector<Int> {
+  collect i in 0..1000 {
+    n - 999 + i
+  }
+}
+
+fn last(xs: Vector<Int>) Int {
+  xs[xs.len() - 1]
+}
+
+fn filled(n: Int) Channel<Vector<Int>> {
+  c: Channel<Vector<Int>> = Channel.bounded(n)
+  for i in 0..n {
+    c.send(large(i))
+  }
+  c
+}
+
+type Link = .{ next: Channel<Link>, value: Vector<Int> }
 
 fn deep(n: Int) Int {
   if n == 0 {
@@ -90,16 +111,70 @@ case proc.args().get(1).unwrap_or("") {
       add(n)
     }
   },
+  // Each of these holds a large value, and nobody has it after its round.
   "results" => {
     for n in 0..count {
-      add(Task.spawn(fn() { n }).await())
+      add(last(Task.spawn(fn() { large(n) }).await()))
+    }
+  },
+  "results that nobody wants" => {
+    for n in 0..count {
+      Task.spawn(fn() {
+        add(n)
+        large(n)
+      })
+      Task.yield()
+    }
+  },
+  "open channels" => {
+    for n in 0..count {
+      c: Channel<Vector<Int>> = Channel.bounded(4)
+      c.send(large(n))
+      c.send(large(n))
+      add(c.recv().map(last).unwrap_or(0))
+    }
+  },
+  // Two channels that are long one after the other. There is not enough memory for both.
+  "one after the other" => {
+    first := filled(count)
+    for _ in 1..count {
+      first.recv()
+    }
+    second := filled(count)
+    for n in 0..count {
+      add(second.recv().map(last).unwrap_or(0))
+    }
+    add(first.recv().map(last).unwrap_or(0) + 1 - count)
+  },
+  "circles" => {
+    for n in 0..count {
+      a: Channel<Link> = Channel.bounded(1)
+      b: Channel<Link> = Channel.bounded(1)
+      a.send(.{ next: b, value: large(n) })
+      b.send(.{ next: a, value: large(n) })
+      add(n)
     }
   },
   "failures" => {
     for n in 0..count {
-      if Task.spawn(fn() Int { error(n) }).try_await().is_err() {
-        add(n)
+      case Task
+        .spawn(fn() Vector<Int> {
+          error("${n} ${text}")
+        })
+        .try_await() {
+        .Ok(_) => {},
+        .Err(message) => add(message.len() - text.len() - "${n} ".len() + n),
       }
+    }
+  },
+  // The first of them is reported in the end.
+  "failures that nobody wants" => {
+    for n in 0..count {
+      Task.spawn(fn() {
+        add(n)
+        error("${n} ${text}")
+      })
+      Task.yield()
     }
   },
   _ => {},

@@ -15,7 +15,7 @@ pub fn suite() runner.Suite {
         try assert.ok(a.compare(c) == .Lt, "lexicographic compare")
         try assert.equal(a.to_string(), "(1, x)")
         try assert.equal("${a}", "(1, x)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -27,7 +27,7 @@ pub fn suite() runner.Suite {
         try assert.equal(t4.to_string(), "(1, 2, 3, 4)")
         try assert.ok(t3 == Tuple3.{ _0: 1, _1: 2, _2: 3 }, "t3 eq")
         try assert.ok(t4.compare(Tuple4.{ _0: 1, _1: 2, _2: 3, _3: 5 }) == .Lt, "t4 compare")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -39,7 +39,7 @@ pub fn suite() runner.Suite {
         try assert.equal((1, 2, 3)._2, 3)
         try assert.equal((1, 2, 3, 4)._3, 4)
         try assert.equal("${(1, 2)}", "(1, 2)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -59,7 +59,7 @@ pub fn suite() runner.Suite {
         // (A, B)!E must parse as Result<Tuple2<A, B>, E>
         res: (Int, String)!String = .Ok((5, "q"))
         try assert.equal(res.unwrap()._0, 5)
-        .Ok({})
+        .Ok
       },
     )
 }

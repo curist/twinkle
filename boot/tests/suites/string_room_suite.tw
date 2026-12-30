@@ -69,7 +69,7 @@ fn all_match(ts: Vector<Text>) Result<Void, String> {
       return .Err("string ${i} of ${t.bytes.len()} bytes has changed")
     }
   }
-  .Ok({})
+  .Ok
 }
 
 // Several strings go on from each string, and from what was made of it.
@@ -86,7 +86,7 @@ fn test_all_that_goes_on_from_a_string() Result<Void, String> {
     }
     try all_match(made)
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_random_appends() Result<Void, String> {
@@ -115,7 +115,7 @@ fn test_random_appends() Result<Void, String> {
     }
     try all_match(made)
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_a_string_and_itself() Result<Void, String> {
@@ -364,7 +364,7 @@ fn test_appends_do_not_copy() Result<Void, String> {
     }
     try assert.ok(fast, "${name} copies the string for each append")
   }
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

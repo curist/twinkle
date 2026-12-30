@@ -9,23 +9,10 @@ pub fn suite() runner.Suite {
     .test(
       "suite builder accumulates tests",
       fn() {
-        s := std_testing
-          .suite("inner")
-          .test(
-            "a",
-            fn() {
-              .Ok({})
-            },
-          )
-          .test(
-            "b",
-            fn() {
-              .Ok({})
-            },
-          )
+        s := std_testing.suite("inner").test("a", fn() { .Ok }).test("b", fn() { .Ok })
         try assert.equal(s.name, "inner")
         try assert.equal(s.tests.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -33,7 +20,7 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.is_ok(std_assert.equal(2, 2))
         try assert.is_err(std_assert.equal(2, 3))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -44,7 +31,7 @@ pub fn suite() runner.Suite {
         try assert.is_ok(std_assert.is_some(.Some(1)))
         absent: Int? = .None
         try assert.is_err(std_assert.is_some(absent))
-        .Ok({})
+        .Ok
       },
     )
 }

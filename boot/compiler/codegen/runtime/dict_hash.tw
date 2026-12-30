@@ -13,7 +13,6 @@ use compiler.codegen.runtime.string_layout.{
 }
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, ImportDef, Instr}
 
-
 t_BOXED_INT := "rt_types__BoxedInt"
 // Those of each hash are independent of the others.
 long_SECRETS := 4

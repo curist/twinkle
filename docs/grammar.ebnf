@@ -303,6 +303,7 @@ VariantExpr =
     "." UpperIdent [ "(" ArgList ")" ] ;
 (* Implementation note:
    - Expression shorthand: `.Ok(42)` or `.None`.
+   - Without its only payload, which has to be `Void`: `.Ok` is `.Ok({})`.
    - The variant name MUST start with an uppercase letter (UpperIdent);
      a lowercase name after `.` is a parse error.
    - Resolved by *expected type* in context.
@@ -528,7 +529,7 @@ TopLevelStmt =
       [ "pub" ] LetBinding   (* value binding, optionally exported *)
     | ForStmt
     | DeferStmt
-    | Expr ;                  (* side-effecting expression; type must be Void *)
+    | Expr ;                  (* side-effecting expression of any type; the value is dropped *)
 
 LetBinding =
       Identifier ":=" Expr
@@ -802,6 +803,7 @@ TypeName =
      - expr.UpperIdent    → PARSE ERROR if UpperIdent is the terminal segment on the
                             same line (ConstructorInPostfix error).
      - \n( / \n[         → NOT postfix; the newline ends the preceding expression.
+                            Nor is \n( the payload of a variant before it.
      - \n.lowerIdent      → still postfix (multiline method/field chain).
      - \n.UpperIdent      → the leading "." on a new line starts a fresh statement
                             (VariantExpr or constructor path). *)

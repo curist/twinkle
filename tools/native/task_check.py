@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tasks where they depend on the system and its processor (tools/native/twinkle_tasks.c, twinkle_processor.h): switching
-between stacks, stacks that run out, many tasks, and waiting for input. What tasks do in any
+between stacks, stacks that run out, far more tasks and channels than fit into memory, and waiting for input. What tasks do in any
 program is in tools/native/programs, and is compared with Wasm there.
 
     tools/native/task_check.py [--builds O0,O2]
@@ -19,20 +19,26 @@ from check import BUILDS, HERE, ROOT, copy_of_runtime, natively, often, outcome
 
 # So long that only a program that waits for something that never comes reaches it.
 FAR_AWAY = 1200
-# A task for each number below 60000, and what the scheduler may hold in the end: stacks that it got, and those still kept,
-# results, failures. Each of the others is 0, and its tables are small again.
+# So many tasks or channels, and how many stacks come from the system for them.
 COUNT = 60000
 MANY = [
-    ('one by one', COUNT, 2, 0, 0),
-    ('deep', 100, 101, 0, 0),
-    ('started at once', COUNT, 2, 0, 0),
-    ('in groups', COUNT, 11, 0, 0),
-    ('waiting at once', 2000, 2001, 0, 0),
-    ('channels', COUNT, 1, 0, 0),
-    ('values', COUNT, 1, 0, 0),
-    ('results', COUNT, 2, COUNT, 0),
-    ('failures', COUNT, 2, 0, COUNT),
+    ('one by one', COUNT, 2),
+    ('deep', 100, 101),
+    ('started at once', COUNT, 2),
+    ('in groups', COUNT, 11),
+    ('waiting at once', 2000, 2001),
+    ('channels', COUNT, 1),
+    ('values', COUNT, 1),
+    ('results', COUNT, 2),
+    ('results that nobody wants', COUNT, 2),
+    ('open channels', COUNT, 1),
+    ('circles', COUNT, 1),
+    ('one after the other', 2800, 1),
+    ('failures', COUNT, 2),
+    ('failures that nobody wants', COUNT, 2),
 ]
+# Large values in those that the program cannot reach any more: they need several times this heap together.
+SMALL_HEAP_MB = 48
 OVERFLOWS = ['plain', 'numbers', 'objects', 'printing', 'files', 'channels', 'turns', 'tasks']
 SMALL_STACKS = ['-DTW_STACK_SIZE=1048576']
 # A name, the program that shows it, options, the processor that it is for, and the change. connection_check.py has
@@ -49,6 +55,12 @@ MISTAKES = [
     ('the handler of an overflow does not return', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle_tasks.c',
      r'continue_with\(context, TW_EMPTY_STACK\(tw_stack_end\), overflowed\);',
      'static void *here;\n    tw_switch(&here, tw_new_place(tw_stack_end, overflowed));'),
+]
+# The same for memory that is never freed, with the case of many_tasks.tw that needs too much then.
+KEPT = [
+    ('a task that has ended is kept', 'results', r'\n  forget\(t\);\n  free\(t\);', ''),
+    ('errors of lost tasks are kept', 'failures that nobody wants', r'if \(u->of && !is_alive', 'if (false && !is_alive'),
+    ('values that were taken stay in the channel', 'one after the other', r'\n  c->values->at\[c->from\] = 0;', ''),
 ]
 PROCESSOR = os.environ.get('NATIVE_TARGET', platform.machine()).split('-')[0].replace('arm64', 'aarch64')
 # An emulator has the file of the program open in place of an input that is not there.
@@ -124,17 +136,18 @@ def main():
                 expect(f'{which} calls on them{mode}', dots > 4 * 1000, True)
 
             many = build('many_tasks.tw', f'many_{which}', options)
-            for case, count, stacks, results, failures in MANY:
+            for case, count, stacks in MANY:
                 got = subprocess.run(natively([many, case, str(count)]), capture_output=True, text=True,
-                                     env={**os.environ, 'TW_TASK_STATS': '1'})
-                found = re.search(r'system: (\d+), kept: (\d+); tasks: (\d+), results: (\d+), failures: (\d+), '
-                                  r'channels: (\d+), room: (\d+)', got.stderr)
-                total = sum(range(count)) if case != 'in groups' else count // 10 * 45
+                                     env={**os.environ, 'TW_TASK_STATS': '1', 'TW_HEAP_MB': str(SMALL_HEAP_MB)})
+                found = re.search(r'system: (\d+), kept: (\d+); tasks: (\d+), failures: (\d+)', got.stderr)
                 held = [int(x) for x in found.groups()] if found else got.stderr
-                expect(f'{which} {count} tasks or channels, {case}', (got.stdout, held[:-1]),
-                       (f'{total}\n', [stacks, 1 if case == 'deep' else min(stacks, 16), 0, results, failures, 0]))
-                if not results and not failures:
-                    expect(f'{which} small tables in the end, {case}', held[-1] <= 64, True)
+                total = sum(range(count)) if case != 'in groups' else count // 10 * 45
+                lost = case == 'failures that nobody wants'
+                expect(f'{which} {count} tasks or channels, {case}', (got.stdout, held[:-1], got.returncode, 'error: 0 xxx' in got.stderr),
+                       (f'{total}\n', [stacks, 1 if case == 'deep' else min(stacks, 16), 0], int(lost), lost))
+                # How many are left depends on the last collection, and on what the stack still has.
+                if found and 'failures' in case:
+                    expect(f'{which} few errors are left, {case}', held[-1] < count // 2, True)
 
             # A system that gives no more stacks ends the program, whoever asked. Linux has this limit for address space.
             if 'linux' in os.environ.get('NATIVE_TARGET', sys.platform):
@@ -173,6 +186,17 @@ def main():
             fine = b' 0 wrong' not in printed if source.endswith('.c') else \
                 printed.count(b'stack overflow') < len(OVERFLOWS) * 4 or code != 1
             expect(f'noticed: {name}', fine or (code, error), True)
+
+        for n, (name, case, *change) in enumerate(KEPT):
+            here = f'{folder}/kept_{n}'
+            problem = copy_of_runtime(here, 'twinkle_tasks.c', *change)
+            if problem:
+                expect(name, problem, 'a change')
+                continue
+            program = build('many_tasks.tw', f'kept_{n}_program', ['-O2'], here)
+            count = next(count for c, count, _ in MANY if c == case)
+            _, error, code = outcome(natively([program, case, str(count)]), {'TW_HEAP_MB': str(SMALL_HEAP_MB)})
+            expect(f'noticed: {name}', ('out of memory' in str(error), code), (True, 1))
 
         # The program and the check itself, on the side that everything is compared with.
         for case, steps, want in CONVERSATIONS:

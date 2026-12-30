@@ -255,7 +255,8 @@ functions as values::chosen by a branch
 functions as values::top-level variables and captures
 functions as values::generic functions
 functions as values::builtins and externs
-functions as values::constructors
+functions as values::the function from a tag to a variant
+functions as values::a variant is no function, and the error says what to write
 functions as values::bound methods
 functions as values::functions that never return
 functions as values::arguments stay unchanged
@@ -559,3 +560,9 @@ collector::the memory that a program needs has a limit
 collector::a program that holds too much ends
 collector::mistakes in the collector are noticed
 collector::empty blocks give their memory to others
+value discarding::values of every layout, once and in order
+value discarding::tasks
+value discarding::tail calls
+void payload::the program that stage0 runs too prints what is expected
+void payload::a payload starts on the line of its variant
+void payload::goes through tasks and channels

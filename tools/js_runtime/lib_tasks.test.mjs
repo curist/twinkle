@@ -303,10 +303,26 @@ const MANY = `extern host fn mark() Void
 pub fn tasks(n: Int) Int { for _ in 0..n { Task.spawn(fn() Void { {} }) }; n }
 pub fn numbers(n: Int) Int { for i in 0..n { Task.spawn(fn() { i }) }; n }
 pub fn channels(n: Int) Int { for _ in 0..n { c: Channel<Int> = Channel.new(); c.close() }; n }
+fn large(i: Int) Vector<Int> { collect k in 0..100 { i + k } }
+type Link = .{ next: Channel<Link>, value: Vector<Int> }
+pub fn results(n: Int) Int { for i in 0..n { Task.spawn(fn() { large(i) }) }; n }
+pub fn open_channels(n: Int) Int {
+  for i in 0..n { c: Channel<Vector<Int>> = Channel.bounded(2); c.send(large(i)) }
+  n
+}
+pub fn circles(n: Int) Int {
+  for i in 0..n {
+    a: Channel<Link> = Channel.bounded(1)
+    b: Channel<Link> = Channel.bounded(1)
+    a.send(.{ next: b, value: large(i) })
+    b.send(.{ next: a, value: large(i) })
+  }
+  n
+}
 pub fn one() Int { Task.spawn(fn() { host.mark() }); 1 }
 `;
 
-test("tasks without a result and closed channels leave nothing behind", async () => {
+test("tasks and channels that nobody can reach leave nothing behind", async () => {
   const { setFlagsFromString } = await import("node:v8");
   const { runInNewContext } = await import("node:vm");
   setFlagsFromString("--expose-gc");
@@ -316,7 +332,8 @@ test("tasks without a result and closed channels leave nothing behind", async ()
     return process.memoryUsage().heapUsed;
   };
   const lib = await load(MANY, { mark: () => {} });
-  for (const name of ["tasks", "channels"]) {
+  // Each of the last three has a value of more than 800 bytes.
+  for (const name of ["tasks", "channels", "numbers", "results", "open_channels", "circles"]) {
     lib[name](1000);
     const before = await heap();
     for (let i = 0; i < 50; i++) { lib[name](1000); await pause(0); }

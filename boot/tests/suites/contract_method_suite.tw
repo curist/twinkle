@@ -394,7 +394,7 @@ fn test_eq_deep_values_of_large_types() Result<Void, String> {
     try assert.equal(try codegen_harness.run_exit_code(own_header.concat(src)), 0)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The compiler recurses into a match with one arm for each variant.
@@ -483,7 +483,7 @@ fn test_eq_own_with_open_bound() Result<Void, String> {
     ,
   )
   try assert.err_contains(codegen_harness.codegen_src(src), "does not satisfy `Eq`")
-  .Ok({})
+  .Ok
 }
 
 // The type of a literal is open until the end of the statement, and `Num` has an `eq` of its own.

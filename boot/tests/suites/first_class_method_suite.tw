@@ -33,7 +33,7 @@ pub fn suite() runner.Suite {
         try assert.equal(foo.hello(), "hello foo")
         f := foo.hello
         try assert.equal(f(), "hello foo")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -42,7 +42,7 @@ pub fn suite() runner.Suite {
         foo := Foo.{ x: 15 }
         g := foo.double_x
         try assert.equal(g(), 30)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -54,7 +54,7 @@ pub fn suite() runner.Suite {
         p2 := Point.{ x: 5, y: 5 }
         g := p2.translate
         try assert.equal(g(2, 3), 15)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -72,7 +72,7 @@ pub fn suite() runner.Suite {
         s := "hello "
         c := s.concat
         try assert.equal(c("world"), "hello world")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -82,7 +82,7 @@ pub fn suite() runner.Suite {
         f := adder.add
         results := [1, 2, 3].map(f)
         try assert.equal(results.map(Int.to_string).join(","), "11,12,13")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -93,7 +93,7 @@ pub fn suite() runner.Suite {
         try assert.equal(count.get(), 1)
         try assert.equal(f(), "hello foo")
         try assert.equal(count.get(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -103,7 +103,7 @@ pub fn suite() runner.Suite {
         f: fn(fn(Int) Int) Vector<Int> = xs.map
         doubled := f(fn(n: Int) Int { n * 2 })
         try assert.equal(doubled.map(Int.to_string).join(","), "2,4,6")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -112,7 +112,7 @@ pub fn suite() runner.Suite {
         strs := [1, 2, 3].map(Int.to_string)
         h := strs.join
         try assert.equal(h(","), "1,2,3")
-        .Ok({})
+        .Ok
       },
     )
 }

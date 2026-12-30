@@ -309,7 +309,7 @@ fn test_type_ids() Result<Void, String> {
     try assert.is_true(id > ids.first_id("E") and id <= ids.last_id("E"))
     try assert.is_true(ids.is_subtype(sub, "E") and !ids.is_subtype(sub, "F"))
   }
-  .Ok({})
+  .Ok
 }
 
 // `e` in each place of each case that has expressions in it.
@@ -356,7 +356,7 @@ fn test_operands_are_stored_in_time() Result<Void, String> {
     try assert.equal(b.save_reads_of(ts, 3).peek(0).expr.text(), "t0")
     try assert.equal(b.save_reads_of(ts, 1).lines, [])
   }
-  .Ok({})
+  .Ok
 }
 
 fn test_parentheses() Result<Void, String> {
@@ -565,7 +565,10 @@ fn test_the_collector_knows_all_references() Result<Void, String> {
   linked.globals = .append(.{ name: "held", mutable: true, ty: .Anyref, init: [.RefNull(.None_)] })
   c := try c_of(linked)
   for expected in [
-    "= {sizeof(struct Pair), 0, 2, TW_OFFSETS(0)},",
+    // The types and references of the runtime for tasks come first.
+    "TW_TASK_TYPES,",
+    "TW_TASK_OFFSETS,",
+    "] = {sizeof(struct Pair), 0, 2, TW_OFFSETS(4)},",
     "offsetof(struct Pair, f_a),",
     "offsetof(struct Pair, f_b),",
     "= {sizeof(struct Numbers), sizeof(((struct Numbers *)0)->at[0]), 0, 0},",
@@ -599,7 +602,7 @@ fn test_the_collector_is_in_native_programs_only() Result<Void, String> {
       return .Err("${uses} uses of ${name}")
     }
   }
-  .Ok({})
+  .Ok
 }
 
 // `eq` does not change with a new type. In C, all types are in one `switch` in the file for the whole program.

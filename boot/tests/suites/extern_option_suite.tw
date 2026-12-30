@@ -10,7 +10,7 @@ fn test_every_place() Result<Void, String> {
 
 fn test_program_for_both_compilers() Result<Void, String> {
   try codegen_harness.codegen_path("tests/run/extern_types_nullable.tw")
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

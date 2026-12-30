@@ -1,6 +1,6 @@
 # Tasks on several cores
 
-**Status:** a design with measurements, not built. The steps are in [the plan](../plans/parallel-tasks.md). It continues
+**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects) are built, the rest is not. The steps are in [the plan](../plans/parallel-tasks.md). It continues
 "Several threads" in [native-backend.md](native-backend.md#several-threads), where the goal was decided: native programs run tasks truly
 at the same time, as Go does. Wasm keeps one core, and the language promises neither.
 
@@ -154,6 +154,9 @@ them out of loops. What must hold everywhere: each value that a field ever has i
   the walk that we just got rid of. This corrects what native-backend.md assumed. The price is about one nanosecond for each operation. In a program
   without tasks they stay ordinary loads and stores.
 - What is stored is frozen, as today.
+- **A cell in a cell** needs nothing more: both are atomic, each for itself. Freezing ends at a cell, as what it holds was frozen when it was stored. There is no step over both, so a reader can
+  see the new inner value with the old outer one.
+- **A buffer in a cell:** the cell protects which buffer it is, not what is in it. A task that got the buffer keeps it when the cell gets another one, and if that one is freed, it uses memory that may belong to somebody else.
 - If the function for `update` changes the same cell, native never ends, as in Clojure. Today, on both backends, the inner change is silently lost. The same holds if that function
   waits: today updates of other tasks are lost (tried: 1 instead of 11), native will then run it again.
 - Many threads that count in one cell get in each other's way. That is so with every method, and faster than a mutex only with few threads.
@@ -242,7 +245,7 @@ It is useful before there is a second thread.
 
 ## Tasks and channels as objects
 
-Asked for later, and to be built first. Today `Task` and `Channel` are objects that hold a number, and the runtime has tables by that number, which hold everything until the program ends.
+**Built.** Before, `Task` and `Channel` were objects that held a number, and the runtime had tables by that number, which held everything until the program ended.
 
 | | Tables that the collector clears | **State in the object** |
 | --- | --- | --- |
@@ -254,26 +257,26 @@ Asked for later, and to be built first. Today `Task` and `Channel` are objects t
 
 **Recommendation: state in the object.** Programs cannot see the number: there is no field, no interpolation, no use as a key, and `==` compares the objects (tried).
 
-What changes:
+How it is:
 
-- `Task` and `Channel` get one field of type `anyref` in place of the number, and the functions in `task_abi.tw` take and give `anyref` instead of `i32`. One change for both backends.
-- **Native:** two struct types for the state. A task: result, failure, whether it ended. A channel: capacity, closed, a ring that is an array of the heap, first and count. Those that wait are records in C
-  memory, as today, and their queue is a plain address that the collector does not follow.
+- `Task` and `Channel` have one field of type `anyref`, and the functions in `task_abi.tw` take and give `anyref`, for both backends.
+- **Native:** types that only `twinkle.h` knows. A task: result, failure, its record in C memory until it ends. A channel: capacity, closed, a ring that is an array of the heap, first and count. Those that wait are records in C
+  memory, and their queue is a plain address that the collector does not follow.
 - **What stays a root:** each task that has not ended, with its stack, the value it sends, and the state object it will write to. A blocked task has the channel on its stack, so the channel lives.
-- **Never allocate with the lock held.** The ring grows by: release, make a larger one, take the lock, look again. With one thread this is only the order of a few lines, but now is the time to write them
-  that way. All access goes through a few functions, whose bodies get the lock later.
+- **Never allocate with the lock held.** The ring grows by: release, make a larger one, take the lock, look again. The code has this order already, without the lock.
 
-**Failures that nobody asked for** are in a list of their own with number, text and whether somebody asked. So they survive their `Task`. A server whose tasks fail for ever would still fill the list. Of those whose
-`Task` is gone nobody can ask any more, so only the one that was started first can ever be reported, and the others can be deleted. That takes one look after marking whether each state is marked, without a second round,
-because a failure holds only text.
+**Failures that nobody asked for** are objects too, and in a list of their own, so they survive their `Task`. Of those whose
+`Task` is gone nobody can ask any more, so only the one that was started first can ever be reported, and the others leave the list. That takes one look after marking whether each state is marked, without a second round,
+because a failure holds only text. Their memory is free after the next collection.
+
+**A task that fails may have little stack left**, too little for a collection. So it leaves only a copy of the message in C memory, and the loop makes the object.
 
 **A task that nobody can wake** stays, with its stack, and counts for the deadlock message. Go's search for leaks becomes possible: mark without the stacks of blocked tasks, then add those whose channel or
-task was reached, until nothing is new. For this the record of a waiting task names what it waits for. What to do with those that are left is not decided here.
+task was reached, until nothing is new. For this the record of a waiting task would have to name what it waits for, which it does not yet. What to do with those that are left is not decided here.
 
-**Wasm** needs no `WeakRef`. JavaScript can put its own object into an `anyref` field, and V8 has one collector for both sides. **Tried** with a small module in Node 26 and Deno 2.9: 100,001 states, each in a
-cycle with its Wasm object. After collections all were gone but the 101 still held. *Not tried:* the change in `runtime.mjs` itself, other browsers, speed. There the state object replaces the maps `tasks` and
-`channels`. Tasks that have not ended need no map either, if queues hold the objects. Failures stay in a list, and to drop those of tasks that are gone would need a
-`FinalizationRegistry`. That can be left out.
+**Wasm** needs no `WeakRef`. JavaScript can put its own object into an `anyref` field, and V8 has one collector for both sides. So the state is an ordinary object in `runtime.mjs`, and there are no maps any more.
+Failures stay in a list there, as [the host ABI](../internals/host-abi.md) says. **Programs that an older compiler wrote** expect a number. When V8 turns the new object into one, the object throws an error that says to compile again. This costs
+nothing, and an older compiler can still build a newer one, because it makes no tasks for that.
 
 **Tests** must not count exactly, since a stack may hold an address longer than the program does. Instead: a program that makes far more results or channels than fit runs in a small `TW_HEAP_MB`.
 
@@ -302,7 +305,7 @@ Text for section 15 of the specification, in place of its first paragraph and of
 Text for section 13.6, in place of the sentence about `update`:
 
 > A cell can be shared between tasks. `get` and `set` read and write the whole value. `update(f)` replaces the value by `f(value)` in one step: if another task changed the cell meanwhile, `f` is called
-> again with the new value. **So `f` can run more than once**, and should only calculate: no output, no waiting, and no change to the same cell, with which it may never end. `update` returns the value
+> again with the new value. **So `f` can run more than once**, and should only calculate: no output, no waiting, no change to another cell or a buffer, which would happen again each time, and no change to the same cell, with which it may never end. `update` returns the value
 > that it stored. A `get` followed by a `set` is two steps, and a change between them is lost. There is no step over two cells. What has to change together goes into one record in one cell.
 
 `Buffer` in API.md: "Two tasks that use the same buffer at the same time have to agree on who writes where. Nothing protects its content. Making and freeing buffers is safe."

@@ -5,8 +5,8 @@ use compiler.builtin_refs
 use compiler.contracts.{BuiltinContract}
 use compiler.core_ir.{CoreExpr, FuncId, MatchArm}
 use compiler.lower_core.context.{ExprOut, LowerCtx}
-use compiler.lower_core.helpers.{extract_type_name_expr, variant_expr}
-use compiler.lower_core.types.{find_variant_index, resolve_type_id}
+use compiler.lower_core.helpers.{extract_type_name_expr, variant_expr, void_expr}
+use compiler.lower_core.types.{find_variant_index, resolve_type_id, variant_field_types}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedEnv, ResolvedVariant}
 use lib.source.span.{Span}
@@ -139,6 +139,11 @@ pub fn lower_call(
               r := lower_expr_fn(cur_ctx, arg)
               lowered_args = .append(r.expr)
               cur_ctx = r.ctx
+            }
+
+            // `Result.Ok()` stands for `Result.Ok({})`.
+            if args.len() == 0 and variant_field_types(ty, field_name, ctx.env).len() == 1 {
+              lowered_args = [void_expr(s)]
             }
 
             return .{

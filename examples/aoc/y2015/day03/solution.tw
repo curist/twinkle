@@ -9,9 +9,10 @@
 //   4. `make pull` + `make solve` to get the real answers, then record them in
 //      the `part_ input` expectations to lock in a regression.
 use @std.testing.assert as assert
+use @std.testing as runner
+
 use lib.aoc
 use lib.grid
-use @std.testing as runner
 
 fn parse(input: String) Vector<Byte> {
   collect dir in input.trim() {
@@ -55,7 +56,8 @@ pub fn suite() {
   dir := aoc.day_dir(2015, 3)
   sample := aoc.read_sample(dir)
 
-  runner.suite("2015 day03")
+  runner
+    .suite("2015 day03")
     .test("part1 sample", fn() { assert.equal(part1(sample), 4) })
     .test("part1 east", fn() { assert.equal(part1(">"), 2) })
     .test("part1 repeated line", fn() { assert.equal(part1("^v^v^v^v^v"), 2) })
@@ -67,7 +69,7 @@ pub fn suite() {
       fn() {
         case aoc.read_input(dir) {
           .Some(inp) => assert.equal(part1(inp), 2565),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )
@@ -76,7 +78,7 @@ pub fn suite() {
       fn() {
         case aoc.read_input(dir) {
           .Some(inp) => assert.equal(part2(inp), 2639),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )

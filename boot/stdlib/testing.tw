@@ -7,7 +7,7 @@
 //!     testing.suite("my feature")
 //!       .test("does the thing", fn() {
 //!         try assert.equal(1 + 1, 2)
-//!         .Ok({})
+//!         .Ok
 //!       })
 //!   }
 //!

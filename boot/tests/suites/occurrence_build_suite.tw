@@ -70,7 +70,7 @@ pub fn suite() runner.Suite {
 
         all := idx.occurrences_for_symbol(ref.symbol_key)
         try assert.equal(all.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -83,7 +83,7 @@ pub fn suite() runner.Suite {
         try assert.ok(recv.kind == .Local, "groups receiver must be a local")
         try assert.ok(recv.role == .Reference, "groups receiver must be a reference")
         try assert.equal(idx.occurrences_for_symbol(recv.symbol_key).len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -101,7 +101,7 @@ pub fn suite() runner.Suite {
           inner_key != outer_key,
           "shadowed x references must resolve to different symbols",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -113,7 +113,7 @@ pub fn suite() runner.Suite {
         a_ref := try at_nth(idx, src, "a", 2).ok_or("expected a reference")
         try assert.ok(a_ref.kind == .Parameter, "a should be a parameter")
         try assert.equal(idx.occurrences_for_symbol(a_ref.symbol_key).len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -130,7 +130,7 @@ pub fn suite() runner.Suite {
           occ.encode_symbol_key(closure_x.symbol_key) != occ.encode_symbol_key(outer_x.symbol_key),
           "closure x must not resolve to the outer local",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -144,7 +144,7 @@ pub fn suite() runner.Suite {
         try assert.equal(idx.occurrences_for_symbol(v_ref.symbol_key).len(), 2)
 
         try assert.ok(has_role(idx, "total", .Write), "rebinding total should emit a write")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -158,7 +158,7 @@ pub fn suite() runner.Suite {
         // The declaration, the write and two reads.
         a_ref := try at_nth(idx, src, "a", 1).ok_or("expected the target a")
         try assert.equal(idx.occurrences_for_symbol(a_ref.symbol_key).len(), 4)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -170,7 +170,7 @@ pub fn suite() runner.Suite {
         v_ref := try at_nth(idx, src, "v", 2).ok_or("expected the v reference in the collect body")
         try assert.ok(v_ref.kind == .Local, "collect binder v should be a local")
         try assert.equal(idx.occurrences_for_symbol(v_ref.symbol_key).len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -182,7 +182,7 @@ pub fn suite() runner.Suite {
         item_ref := try at_nth(idx, src, "item", 2).ok_or("expected the item reference in the arm")
         try assert.ok(item_ref.kind == .Local, "pattern variable item should be a local")
         try assert.equal(idx.occurrences_for_symbol(item_ref.symbol_key).len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -195,7 +195,7 @@ pub fn suite() runner.Suite {
           has_role(idx, "x", .Shorthand),
           "record shorthand x should be a shorthand use",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -207,7 +207,7 @@ pub fn suite() runner.Suite {
         // `helper` is not a binder, so the lexical pass records no occurrence yet.
         case at_nth(idx, src, "helper", 1) {
           .Some(_) => .Err("lexical pass should not classify the unbound call target"),
-          .None => .Ok({}),
+          .None => .Ok,
         }
       },
     )

@@ -226,7 +226,7 @@ pub fn validate(cfg: Config) Result<Void, String> {
   for entry in cfg.lib_entries {
     try validate_entry(entry)
   }
-  .Ok({})
+  .Ok
 }
 
 fn validate_entry(entry: String) Result<Void, String> {
@@ -240,5 +240,5 @@ fn validate_entry(entry: String) Result<Void, String> {
   if entry.starts_with("..") or entry.contains("/../") {
     return .Err("entry must not escape the project root: ${entry}")
   }
-  .Ok({})
+  .Ok
 }

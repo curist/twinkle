@@ -108,6 +108,20 @@ fn lower_module_pattern_set(ctx: LowerCtx, base: CoreExpr, pat: Pattern, span: S
 
 // ── Expression lowering ─────────────────────────────────────────────
 fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
+  // The value is dropped as if the expression were a statement with nothing after it.
+  if ctx.dropped.has(expr.id) {
+    ctx.dropped = .remove(expr.id)
+    return lower_stmts(
+      ctx,
+      [.Expr(.{ expr, span: expr.span })],
+      0,
+      .None,
+      expr.span,
+      lower_expr,
+      lower_block,
+    )
+  }
+
   ty := ctx.expr_type(expr)
   s := expr.span
 

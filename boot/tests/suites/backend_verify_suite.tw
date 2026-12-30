@@ -147,7 +147,7 @@ fn verify_ok_with_env(prepared: PreparedModule, env: ResolvedEnv, builtins: Buil
   String,
 > {
   case verify_prepared_module(prepared, backend_context(env), builtins) {
-    .Ok(_) => .Ok({}),
+    .Ok(_) => .Ok,
     .Err(msg) => .Err("expected verify ok, got: ${msg}"),
   }
 }

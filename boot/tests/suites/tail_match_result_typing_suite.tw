@@ -72,7 +72,7 @@ pub fn suite() runner.Suite {
         xs := mk_ints(4).as_ints()
         try assert.equal(xs.len(), 4)
         try assert.equal(xs[2], 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -82,15 +82,15 @@ pub fn suite() runner.Suite {
         b := mk_ints(5)
         case a {
           .IntCol(av) => case b {
-            .FloatCol(_) => .Ok({}),
+            .FloatCol(_) => .Ok,
             .IntCol(bv) => {
               try assert.equal(pick(0, av, bv)[1], av[1])
               try assert.equal(pick(1, av, bv)[4], bv[4])
-              .Ok({})
+              .Ok
             },
-            .Other => .Ok({}),
+            .Other => .Ok,
           },
-          _ => .Ok({}),
+          _ => .Ok,
         }
       },
     )
@@ -102,9 +102,9 @@ pub fn suite() runner.Suite {
           .IntCol(dv) => {
             try assert.equal(with_default(.Other, dv)[1], dv[1])
             try assert.equal(mk_ints(2).with_default(dv)[0], 0)
-            .Ok({})
+            .Ok
           },
-          _ => .Ok({}),
+          _ => .Ok,
         }
       },
     )
@@ -112,7 +112,7 @@ pub fn suite() runner.Suite {
       "let-spine live arm returns correct values",
       fn() {
         try assert.equal(mk_ints(5).first_or_die()[3], 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -120,7 +120,7 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.equal(mk_ints(3).nested(1)[0], 0)
         try assert.equal(mk_ints(3).nested(0)[2], 2)
-        .Ok({})
+        .Ok
       },
     )
 }

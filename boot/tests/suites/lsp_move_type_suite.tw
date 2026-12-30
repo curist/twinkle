@@ -545,7 +545,7 @@ fn test_opaque_type() Void!String {
     try assert.str_contains(reason, "opaque")
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_private_helpers() Void!String {
@@ -576,7 +576,7 @@ fn test_private_helpers() Void!String {
     "geo.tw",
     "Name",
   )
-  .Ok({})
+  .Ok
 }
 
 // A private type goes along with all of its methods, or not at all.
@@ -861,7 +861,7 @@ fn test_duplicate_method() Void!String {
     (try move_actions(server_with(at_once, same), same, "geo.tw", "f(a: A) {}\n\nfn", [])).len(),
     0,
   )
-  .Ok({})
+  .Ok
 }
 
 fn titles(actions: Vector<json.Json>) Vector<String> {
@@ -969,7 +969,7 @@ fn test_duplicate_method_of_helper() Void!String {
     [move_b, move_a],
   )
   try moved(try in_project("helpers", [("dup.tw", helpers)]), "dup.tw", "C")
-  .Ok({})
+  .Ok
 }
 
 // Without the method, `==` would silently compare the fields.

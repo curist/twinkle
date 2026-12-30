@@ -10,7 +10,7 @@ pub fn suite() runner.Suite {
       "drops the namespace and the module of a function",
       fn() {
         try assert.equal(demangle.demangle_frame_name("user__$app/cells::cell"), "cell")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -21,35 +21,35 @@ pub fn suite() runner.Suite {
           demangle.demangle_frame_name("user__$main::extern:console.log"),
           "extern:console.log",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "maps the top-level statements to <script>",
       fn() {
         try assert.equal(demangle.demangle_frame_name("user__$main::$init"), "<script>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "maps a function without a name to <closure>",
       fn() {
         try assert.equal(demangle.demangle_frame_name("user__$main::run.fn2"), "<closure>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "maps a copy of a function without a name to <closure>",
       fn() {
         try assert.equal(demangle.demangle_frame_name("user__$main::run.fn2<Int>"), "<closure>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "maps a function without a name in the top-level statements to <closure>",
       fn() {
         try assert.equal(demangle.demangle_frame_name("user__$main::$init.fn1"), "<closure>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -60,7 +60,7 @@ pub fn suite() runner.Suite {
           demangle.demangle_frame_name("user__$main::run.fn1.in<Int>.2"),
           "<closure>",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -70,7 +70,7 @@ pub fn suite() runner.Suite {
           demangle.demangle_frame_name("user__$@prelude/vector::sort_by<Int>"),
           "sort_by",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -82,56 +82,56 @@ pub fn suite() runner.Suite {
           ),
           "wrap",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "keeps a double underscore in a name",
       fn() {
         try assert.equal(demangle.demangle_frame_name("user__$main::my__thing"), "my__thing")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "keeps the name of a generated function",
       fn() {
         try assert.equal(demangle.demangle_frame_name("user__$eq<main::Point>"), "eq")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "does not take a function called fn1 for one without a name",
       fn() {
         try assert.equal(demangle.demangle_frame_name("user__$main::fn1"), "fn1")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "does not take a function called init for the top-level statements",
       fn() {
         try assert.equal(demangle.demangle_frame_name("user__$main::init"), "init")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "drops another namespace too",
       fn() {
         try assert.equal(demangle.demangle_frame_name("std_view__$@std/view::from"), "from")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "leaves the name of a function of the runtime unchanged",
       fn() {
         try assert.equal(demangle.demangle_frame_name("rt_arr__get"), "rt_arr__get")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "leaves an empty string unchanged",
       fn() {
         try assert.equal(demangle.demangle_frame_name(""), "")
-        .Ok({})
+        .Ok
       },
     )
 }

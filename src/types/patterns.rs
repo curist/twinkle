@@ -6,7 +6,7 @@ use super::ty::{
     TypeId, Variant,
 };
 use crate::syntax::ast::{CaseArm, Literal, Pattern};
-use crate::syntax::span::Span;
+use crate::syntax::span::{FileId, Span};
 
 /// Resolve the compiler-known TupleN TypeId for a given arity (2..=4).
 ///
@@ -55,6 +55,9 @@ pub struct PatternChecker<'a> {
     type_env: &'a TypeEnv,
     local_env: &'a mut LocalEnv,
     errors: &'a mut Vec<TypeError>,
+    /// The payloads that patterns such as `.Ok` leave out where their type is not known yet, with
+    /// the variant and the place. The caller has to unify them with `Void`.
+    pub open_payloads: Vec<(String, MonoType, Span)>,
 }
 
 impl<'a> PatternChecker<'a> {
@@ -67,6 +70,7 @@ impl<'a> PatternChecker<'a> {
             type_env,
             local_env,
             errors,
+            open_payloads: vec![],
         }
     }
 
@@ -155,6 +159,28 @@ impl<'a> PatternChecker<'a> {
                             Some(v) => {
                                 let actual_field_tys =
                                     variant_field_types(self.type_env, *type_id, args, v);
+
+                                // `.Ok` leaves out a payload that is `Void`
+                                if fields.is_empty()
+                                    && let [payload] = &actual_field_tys[..]
+                                {
+                                    return match payload {
+                                        MonoType::Void => Ok(()),
+                                        MonoType::MetaVar(_) => {
+                                            let open = (name.clone(), payload.clone(), *span);
+                                            self.open_payloads.push(open);
+                                            Ok(())
+                                        }
+                                        _ => {
+                                            self.errors.push(TypeError::MissingPayload {
+                                                variant: name.clone(),
+                                                ty: payload.clone(),
+                                                span: *span,
+                                            });
+                                            Err(())
+                                        }
+                                    };
+                                }
 
                                 // Check arity
                                 if actual_field_tys.len() != fields.len() {
@@ -285,6 +311,13 @@ const MAX_ROWS: usize = 100_000;
 
 struct TooManyRows;
 
+/// Stands for the payload that a pattern such as `.Ok` leaves out.
+static LEFT_OUT: Pattern = Pattern::Wildcard(Span {
+    file_id: FileId(0),
+    start: 0,
+    end: 0,
+});
+
 /// The types of the payloads of a variant.
 fn variant_field_types(
     type_env: &TypeEnv,
@@ -384,6 +417,8 @@ fn missing_row(
                     Some((n, subs)) if n == name && subs.len() == payloads.len() => {
                         subs.iter().collect()
                     }
+                    // `.Ok` leaves out its only payload.
+                    Some((n, [])) if n == name && payloads.len() == 1 => vec![&LEFT_OUT],
                     _ => continue,
                 }
             };

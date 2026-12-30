@@ -19,7 +19,7 @@ pub fn suite() runner.Suite {
         pos := line_index.byte_offset_to_position(doc.index, 4, .Utf16)
         try assert.equal(pos.line, 1)
         try assert.equal(pos.character, 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -32,7 +32,7 @@ pub fn suite() runner.Suite {
         try assert.equal(try doc.version.ok_or("missing version"), 2)
         pos := line_index.byte_offset_to_position(doc.index, 5, .Utf16)
         try assert.equal(pos.character, 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -42,7 +42,7 @@ pub fn suite() runner.Suite {
         opened := original.open("file:///a.tw", "text", .None)
         try assert.is_none(original.get("file:///a.tw"))
         try assert.is_some(opened.get("file:///a.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -52,7 +52,7 @@ pub fn suite() runner.Suite {
         closed := store.close("file:///a.tw")
         try assert.is_none(closed.get("file:///a.tw"))
         try assert.is_some(store.get("file:///a.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -65,7 +65,7 @@ pub fn suite() runner.Suite {
         doc := try changed.get("file:///a.tw").ok_or("missing document")
         try assert.equal(doc.text, "hello beautiful world")
         try assert.equal(try doc.version.ok_or("missing version"), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -77,7 +77,7 @@ pub fn suite() runner.Suite {
         changed := store.change_incremental("file:///a.tw", 2, 4, "", .Some(2))
         doc := try changed.get("file:///a.tw").ok_or("missing document")
         try assert.equal(doc.text, "abef")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -93,7 +93,7 @@ pub fn suite() runner.Suite {
         // Line index should be rebuilt — only 2 lines now
         end := doc.index.byte_offset_to_position(doc.text.len(), .Utf8)
         try assert.equal((end.line, end.character), (1, 3))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -104,7 +104,7 @@ pub fn suite() runner.Suite {
         doc := try changed.get("file:///a.tw").ok_or("missing document")
         try assert.equal(doc.text, "abc")
         try assert.equal(try doc.version.ok_or("missing version"), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -113,7 +113,7 @@ pub fn suite() runner.Suite {
         store := document_store.empty()
         changed := store.change_incremental("file:///a.tw", 0, 0, "X", .Some(1))
         try assert.is_none(changed.get("file:///a.tw"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -125,7 +125,7 @@ pub fn suite() runner.Suite {
         try assert.equal(docs[0].identity.path, "/tmp/a b.tw")
         try assert.equal(docs[0].text, "text")
         try assert.equal(try docs[0].version.ok_or("missing version"), 4)
-        .Ok({})
+        .Ok
       },
     )
 }

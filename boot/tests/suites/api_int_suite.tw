@@ -11,7 +11,7 @@ pub fn suite() runner.Suite {
         try assert.equal(7.min(3), 3)
         try assert.equal(Int.min(-2, 5), -2)
         try assert.equal(4.min(4), 4)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -21,7 +21,7 @@ pub fn suite() runner.Suite {
         try assert.equal(7.max(3), 7)
         try assert.equal(Int.max(-2, 5), 5)
         try assert.equal(4.max(4), 4)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -32,7 +32,7 @@ pub fn suite() runner.Suite {
         try assert.equal(42.clamp(0, 10), 10)
         try assert.equal(0.clamp(0, 10), 0)
         try assert.equal(10.clamp(0, 10), 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -42,7 +42,7 @@ pub fn suite() runner.Suite {
         try assert.equal((-2).inc(), -1)
         increment := Int.inc
         try assert.equal(increment(41), 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -52,7 +52,7 @@ pub fn suite() runner.Suite {
         try assert.equal((-2).dec(), -3)
         decrement := Int.dec
         try assert.equal(decrement(43), 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -63,7 +63,7 @@ pub fn suite() runner.Suite {
         try assert.equal(0.abs(), 0)
         magnitude := Int.abs
         try assert.equal(magnitude(-3), 3)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -75,7 +75,7 @@ pub fn suite() runner.Suite {
         try assert.equal(3.is_odd(), true)
         try assert.equal((-3).is_odd(), true)
         try assert.equal(4.is_odd(), false)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -88,7 +88,7 @@ pub fn suite() runner.Suite {
         try assert.equal((-1).is_positive(), false)
         try assert.equal((-1).is_negative(), true)
         try assert.equal(0.is_negative(), false)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -97,7 +97,7 @@ pub fn suite() runner.Suite {
         try assert.equal((-3).sign(), -1)
         try assert.equal(0.sign(), 0)
         try assert.equal(9.sign(), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -113,7 +113,7 @@ pub fn suite() runner.Suite {
 
         // Twice the largest Int wraps to -2.
         try assert.equal(9223372036854775807.lcm(2), -2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -123,7 +123,7 @@ pub fn suite() runner.Suite {
         try assert.equal(3.pow(0), 1)
         try assert.equal(0.pow(0), 1)
         try assert.equal(5.pow(3), 125)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -134,7 +134,7 @@ pub fn suite() runner.Suite {
         try assert.equal(99.isqrt(), 9)
         try assert.equal(100.isqrt(), 10)
         try assert.equal(101.isqrt(), 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -145,7 +145,7 @@ pub fn suite() runner.Suite {
         try assert.equal(16.to_hex(), "10")
         try assert.equal(4096.to_hex(), "1000")
         try assert.equal((-255).to_hex(), "-ff")
-        .Ok({})
+        .Ok
       },
     )
 }

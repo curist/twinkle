@@ -24,6 +24,22 @@ This is an internal runtime namespace, not a user extern namespace. Browser host
 without JSPI may still provide fail-on-use task stubs so modules that import but
 do not execute task operations can link and run synchronous paths.
 
+A task or channel is an `anyref` in this namespace. The host makes it in `task_create`, `channel_new` or
+`channel_bounded`, the program keeps it in the only field of its `Task` or `Channel` object, and gives it back in every
+other call. In JavaScript it is an ordinary object with the state. The engine has one collector for both sides,
+so results, and channels with the values in them, are freed when the program cannot reach them any more. Three things stay:
+
+- **A task that waits**, with its stack, also if nobody can wake it.
+- **A failure that nobody asked for**, since it is reported when the program ends, and JavaScript does not
+  say when a task is gone without a `FinalizationRegistry`, which the runtime does not use. So a server whose tasks fail for ever grows slowly,
+  by the error object of each. Tasks that are awaited, or that handle their errors, leave nothing. Native programs
+  keep only the first of these failures.
+- The last task that ran, until the next one does.
+
+Until December 2026 the same functions took and gave a number (`i32`). The runtime does not run tasks of modules that were compiled
+that way: `task_create`, `channel_new` and `channel_bounded` throw an error that says to compile the program again. Other code in such a module works, for example an
+older compiler that builds a newer one.
+
 Generated `build --lib` callback shims use the internal `"twinkle.lib"`
 namespace (`cb_*` imports). Like `"twinkle_runtime"` and `"task"`, these imports
 must be installed by the host runtime before any generic user-extern resolution.

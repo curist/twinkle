@@ -40,7 +40,7 @@ fn assert_exits(p: Program, expected: Int) Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn messages(source: String) Vector<String> {
@@ -63,7 +63,7 @@ fn assert_rejected(p: Program, expected: String) Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_two_types_for_one_value() Result<Void, String> {
@@ -100,7 +100,7 @@ fn test_types_told_by_functions() Result<Void, String> {
   for (functions, uses) in [
     (
       [
-        "fn put(n: Int) Void { _ := c.update(fn(xs) { xs.append(n) }) }",
+        "fn put(n: Int) Void { c.update(fn(xs) { xs.append(n) }) }",
         "fn total() Int { s := 0\n for x in c.get() { s = s + x }\n s }",
       ],
       "put(1)\nput(3)\nproc.exit(total())",
@@ -147,7 +147,7 @@ fn test_types_told_by_functions() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Where a statement needs a type that no statement before it tells, that is the only error, and
@@ -243,7 +243,7 @@ fn test_type_not_known_yet() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The type is open inside a pattern. One error is enough here too.
@@ -260,7 +260,7 @@ fn test_pattern_of_unknown_type() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // What is wrong whatever the open part of the type is.
@@ -283,7 +283,7 @@ fn test_error_with_open_part() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The result of a function depends on such a value and on a later one.
@@ -297,7 +297,7 @@ fn test_result_not_known_yet() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The error shows the annotation if the functions tell the type.
@@ -316,7 +316,7 @@ fn test_shown_annotation() Result<Void, String> {
       _ => false,
     }
   }) {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found.map(fn(d) { d.message() })}")
   }
@@ -429,7 +429,7 @@ fn test_later_values() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // A function without a result annotation whose body tells the result, although it uses a type
@@ -450,7 +450,7 @@ fn test_known_result() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // An error in a function is the only one, although the statements miss a type then. If the
@@ -467,7 +467,7 @@ fn test_error_in_function() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // An error in a later value is the only one as well.
@@ -477,7 +477,7 @@ fn test_error_in_later_value() Result<Void, String> {
   )
 
   if found.len() == 1 and found[0].contains("cannot concatenate strings") {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}")
   }
@@ -490,7 +490,7 @@ fn test_repeated_name() Result<Void, String> {
   )
 
   if got == 3 {
-    .Ok({})
+    .Ok
   } else {
     .Err("exit code ${got}")
   }

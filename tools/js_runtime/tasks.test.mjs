@@ -318,3 +318,16 @@ t := Task.spawn(fn() Int { error("handled") })
 t.try_await()
 println("end")
 `, /first/, "end\n");
+
+test("a program of an older compiler ends with a clear error when it makes a task or channel", async () => {
+  // (import "task" "channel_new" (func $new (result i32)))
+  // (import "task" "task_create" (func (param anyref) (result i32)))
+  // (import "task" "channel_send" (func $send (param i32 anyref) (result i32)))
+  // (func (export "__twinkle_start") (drop (call $send (call $new) (ref.null any))))
+  // (func (export "__task_run") (param anyref) (result anyref) (local.get 0))
+  const wasm = Buffer.from(
+    "AGFzbQEAAAABGAVgAAF/YAFuAX9gAn9uAX9gAABgAW4BbgI7AwR0YXNrC2NoYW5uZWxfbmV3AAAEdGFzawt0YXNrX2NyZWF0ZQABBHRhc2sMY2hhbm5lbF9zZW5kAAIDAwIDBAcgAg9fX3R3aW5rbGVfc3RhcnQAAwpfX3Rhc2tfcnVuAAQKEAIJABAA0G4QAhoLBAAgAAs=",
+    "base64",
+  );
+  await assert.rejects(withinTimeLimit(run(wasm)), /compiled by an older version of Twinkle.* Compile it again/);
+});

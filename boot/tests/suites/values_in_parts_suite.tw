@@ -46,7 +46,7 @@ fn assert_objects(source: String, wanted: Int) Result<Void, String> {
   wat := try wat_of(source)
   made := count(wat, "struct.new $user__$Option") + count(wat, "struct.new $user__$Result")
   if made == wanted {
-    .Ok({})
+    .Ok
   } else {
     .Err("the code makes ${made} objects, not ${wanted}:\n${wat}")
   }
@@ -72,7 +72,7 @@ fn test_form_of_types() Result<Void, String> {
   try assert.is_true(travels_in_parts(builtin_refs.advanced_type(builtin, .Int), builtin))
   try assert.is_false(travels_in_parts(builtin_refs.iter_item_type(builtin, .Int), builtin))
   try assert.is_false(travels_in_parts(builtin_refs.order_type(builtin), builtin))
-  .Ok({})
+  .Ok
 }
 
 fn test_results_and_parameters() Result<Void, String> {
@@ -134,7 +134,7 @@ fn test_no_objects() Result<Void, String> {
     "fn subject(xs: Vector<Int>) Int? {\n  best: Int? = .None\n  for x in xs {\n    best = case best {\n      .Some(b) => if x > b { .Some(x) } else { best },\n      .None => .Some(x),\n    }\n  }\n  best\n}\nprintln(subject(seeds).is_some())\n",
     0,
   )
-  .Ok({})
+  .Ok
 }
 
 // The fast path of a call through a function value makes no object. The other one, for
@@ -161,7 +161,7 @@ fn test_one_object_where_it_is_stored() Result<Void, String> {
     "fn subject(n: Int) Vector<Int?> {\n  o := make(n)\n  if n > 7 { return [] }\n  [o]\n}\nfor s in seeds { println(subject(s).len()) }\n",
     1,
   )
-  .Ok({})
+  .Ok
 }
 
 // What comes out of a record goes into the next one as it is. The object is made only if

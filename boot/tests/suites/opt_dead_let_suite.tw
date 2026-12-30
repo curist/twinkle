@@ -31,7 +31,7 @@ fn test_count_uses_simple() Result<Void, String> {
   uses := count_uses(expr)
   try assert.equal(uses_for(uses, 0), 1)
   try assert.equal(uses_for(uses, 1), 1)
-  .Ok({})
+  .Ok
 }
 
 fn test_count_uses_let_binder_not_counted() Result<Void, String> {
@@ -40,7 +40,7 @@ fn test_count_uses_let_binder_not_counted() Result<Void, String> {
   expr: AnfExpr = .Let(lid(5), .AInit(.ALitInt(42)), span.unknown(), .Atom(.ALitVoid))
   uses := count_uses(expr)
   try assert.equal(uses_for(uses, 5), 0)
-  .Ok({})
+  .Ok
 }
 
 fn test_count_uses_assign_target_not_counted() Result<Void, String> {
@@ -49,7 +49,7 @@ fn test_count_uses_assign_target_not_counted() Result<Void, String> {
   expr: AnfExpr = .Let(lid(0), .AAssign(lid(7), .ALitInt(1)), span.unknown(), .Atom(.ALitVoid))
   uses := count_uses(expr)
   try assert.equal(uses_for(uses, 7), 0)
-  .Ok({})
+  .Ok
 }
 
 fn test_count_uses_closure_free_vars() Result<Void, String> {
@@ -65,7 +65,7 @@ fn test_count_uses_closure_free_vars() Result<Void, String> {
   try assert.equal(uses_for(uses, 1), 1)
   try assert.equal(uses_for(uses, 2), 1)
   try assert.equal(uses_for(uses, 0), 1)
-  .Ok({})
+  .Ok
 }
 
 fn test_count_uses_excluding_free_vars() Result<Void, String> {
@@ -80,7 +80,7 @@ fn test_count_uses_excluding_free_vars() Result<Void, String> {
   uses := count_uses_excluding_free_vars(expr)
   try assert.equal(uses_for(uses, 1), 0)
   try assert.equal(uses_for(uses, 0), 1)
-  .Ok({})
+  .Ok
 }
 
 fn test_count_uses_excluding_free_vars_nested_control_flow() Result<Void, String> {
@@ -108,7 +108,7 @@ fn test_count_uses_excluding_free_vars_nested_control_flow() Result<Void, String
   )
   uses := count_uses_excluding_free_vars(expr)
   try assert.equal(uses_for(uses, 1), 0)
-  .Ok({})
+  .Ok
 }
 
 fn test_count_uses_closure_free_var_inside_match_arm() Result<Void, String> {
@@ -135,7 +135,7 @@ fn test_count_uses_closure_free_var_inside_match_arm() Result<Void, String> {
   uses := count_uses(expr)
   try assert.equal(uses_for(uses, 1), 1)
   try assert.equal(uses_for(uses, 2), 1)
-  .Ok({})
+  .Ok
 }
 
 fn test_count_uses_multiple_refs() Result<Void, String> {
@@ -149,7 +149,7 @@ fn test_count_uses_multiple_refs() Result<Void, String> {
   )
   uses := count_uses(expr)
   try assert.equal(uses_for(uses, 1), 2)
-  .Ok({})
+  .Ok
 }
 
 // ── is_pure ─────────────────────────────────────────────────────────
@@ -228,7 +228,7 @@ fn test_dead_let_keeps_used() Result<Void, String> {
   try assert.is_false(result.changed)
 
   case result.expr {
-    .Let(_, _, _, _) => .Ok({}),
+    .Let(_, _, _, _) => .Ok,
     _ => .Err("expected Let to be preserved"),
   }
 }
@@ -241,7 +241,7 @@ fn test_dead_let_keeps_impure() Result<Void, String> {
   try assert.is_false(result.changed)
 
   case result.expr {
-    .Let(_, _, _, _) => .Ok({}),
+    .Let(_, _, _, _) => .Ok,
     _ => .Err("expected Let to be preserved (impure)"),
   }
 }
@@ -259,7 +259,7 @@ fn test_dead_let_keeps_int_div() Result<Void, String> {
   try assert.is_false(result.changed)
 
   case result.expr {
-    .Let(_, _, _, _) => .Ok({}),
+    .Let(_, _, _, _) => .Ok,
     _ => .Err("expected Let to be preserved (int div)"),
   }
 }
@@ -305,7 +305,7 @@ fn test_dead_let_keeps_match_arm_binding_used_by_closure_free_var() Result<Void,
   )
   result := dead_let_elim(expr)
   try assert.is_false(result.changed)
-  .Ok({})
+  .Ok
 }
 
 fn test_dead_let_nested_in_if() Result<Void, String> {
@@ -521,7 +521,7 @@ fn test_copy_prop_keeps_closure_only_use() Result<Void, String> {
   )
   result := copy_propagate(expr, Dict.new())
   try assert.is_false(result.changed)
-  .Ok({})
+  .Ok
 }
 
 fn test_copy_prop_keeps_local_alias_used_by_closure() Result<Void, String> {
@@ -536,7 +536,7 @@ fn test_copy_prop_keeps_local_alias_used_by_closure() Result<Void, String> {
   )
   result := copy_propagate(expr, Dict.new())
   try assert.is_false(result.changed)
-  .Ok({})
+  .Ok
 }
 
 fn test_copy_prop_keeps_local_alias_used_by_closure_in_if() Result<Void, String> {
@@ -557,7 +557,7 @@ fn test_copy_prop_keeps_local_alias_used_by_closure_in_if() Result<Void, String>
   )
   result := copy_propagate(expr, Dict.new())
   try assert.is_false(result.changed)
-  .Ok({})
+  .Ok
 }
 
 fn test_copy_prop_keeps_assigned() Result<Void, String> {
@@ -571,7 +571,7 @@ fn test_copy_prop_keeps_assigned() Result<Void, String> {
   )
   result := copy_propagate(expr, Dict.new())
   try assert.is_false(result.changed)
-  .Ok({})
+  .Ok
 }
 
 // ── is_pure: structural purity ──────────────────────────────────────

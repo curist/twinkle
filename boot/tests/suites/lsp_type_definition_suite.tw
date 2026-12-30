@@ -115,7 +115,7 @@ pub fn suite() runner.Suite {
         result := try out.decode(json.field("result", json.raw()))
         caps := try result.decode(json.field("capabilities", json.raw()))
         try assert.is_true(try caps.decode(json.field("typeDefinitionProvider", json.bool())))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -134,7 +134,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -154,7 +154,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 8)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -173,7 +173,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -189,7 +189,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 11)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -208,7 +208,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -230,7 +230,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -246,7 +246,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 8)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -262,7 +262,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -285,7 +285,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 9)
         try assert.equal(r.end_char, 15)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -300,7 +300,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", src)
         step := state.handle_message(typedef_request(1, "file:///a.tw", 2, 2))
         try assert.is_true(try is_null_result(step))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -310,7 +310,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", src)
         step := state.handle_message(typedef_request(1, "file:///a.tw", 2, 2))
         try assert.is_true(try is_null_result(step))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -320,7 +320,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", src)
         step := state.handle_message(typedef_request(1, "file:///a.tw", 0, 5))
         try assert.is_true(try is_null_result(step))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -329,7 +329,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", "x := 1\n")
         step := state.handle_message(typedef_request(1, "file:///other.tw", 0, 0))
         try assert.is_true(try is_null_result(step))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -350,7 +350,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 12)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -372,7 +372,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 12)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -387,7 +387,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", src)
         step := state.handle_message(typedef_request(1, "file:///a.tw", 2, 2))
         try assert.is_true(try is_null_result(step))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -409,7 +409,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 9)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -431,7 +431,7 @@ pub fn suite() runner.Suite {
           try assert.equal(r.end_char, 10)
         }
 
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -441,7 +441,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", src)
         step := state.handle_message(typedef_request(1, "file:///a.tw", 2, 0))
         try assert.is_true(try is_null_result(step))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -461,7 +461,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 11)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -481,7 +481,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.start_line, 0)
         try assert.equal(r.start_char, 5)
         try assert.equal(r.end_char, 10)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -491,7 +491,7 @@ pub fn suite() runner.Suite {
         state := state_with_doc("file:///a.tw", src)
         step := state.handle_message(typedef_request(1, "file:///a.tw", 2, 2))
         try assert.is_true(try is_null_result(step))
-        .Ok({})
+        .Ok
       },
     )
 }

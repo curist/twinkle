@@ -300,7 +300,7 @@ pub fn suite() runner.Suite {
         src := "fn answer() Int { 42 }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "42"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -309,7 +309,7 @@ pub fn suite() runner.Suite {
         src := "fn greeting() String { \"hello\" }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "\"hello\""), "String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -318,7 +318,7 @@ pub fn suite() runner.Suite {
         src := "fn flag() Bool { true }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "true"), "Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -327,7 +327,7 @@ pub fn suite() runner.Suite {
         src := "fn ratio() Float { 3.14 }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "3.14"), "Float")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -336,7 +336,7 @@ pub fn suite() runner.Suite {
         src := "fn answer() String { 42 }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -345,7 +345,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int { x: Int = 5\n x }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "5"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -354,7 +354,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int { x := 42\n x }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "42"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -363,7 +363,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int { x: Bool = 5\n x }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -372,7 +372,7 @@ pub fn suite() runner.Suite {
         src := "fn f(x: Int) Int { x }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "x }"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -381,7 +381,7 @@ pub fn suite() runner.Suite {
         src := "fn add(a: Int, b: Int) Int { a }\nfn main() Int { add(1, 2) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "add(1"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -398,7 +398,7 @@ pub fn suite() runner.Suite {
         src := "fn main() Int {\n  count := fn(n: Int) Int { n + 1 }\n  count(41)\n}"
         r := try check_ok_with_env(src, env)
         try assert.equal(try type_at(r, src, "count(41"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -407,7 +407,7 @@ pub fn suite() runner.Suite {
         src := "fn add(a: Int, b: Int) Int { a }\nfn main() Int { add(1) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "expected 2 arguments")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -416,7 +416,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int { 1 + 2 }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "1 + 2"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -425,7 +425,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Bool { 1 < 2 }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "1 < 2"), "Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -434,7 +434,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Bool { true and false }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "true and false"), "Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -443,7 +443,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int { -5 }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "-5"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -452,7 +452,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Bool { !true }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "!true"), "Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -461,7 +461,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int { true + 1 }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "operator not supported")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -470,7 +470,7 @@ pub fn suite() runner.Suite {
         src := "fn f() String { \"hello\" + \"world\" }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "cannot concatenate strings with `+`")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -479,7 +479,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Bool { 1 == 2 }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "1 == 2"), "Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -488,7 +488,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int, y: Int }\nfn get_x(p: Point) Int { p.x }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "p.x"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -497,7 +497,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int, y: Int }\nfn get_z(p: Point) Int { p.z }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "no field `z`")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -505,7 +505,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Point = .{ x: Int, y: Int }\nfn make() Point { .{ x: 1, y: 2 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -514,7 +514,7 @@ pub fn suite() runner.Suite {
         src := "type K = { A, B }\nfn f(k: K) Int { k.tag }"
         r := try check_ok(src)
         try assert.str_contains(try type_at(r, src, "k.tag"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -523,7 +523,7 @@ pub fn suite() runner.Suite {
         src := "type Shape = { Circle(Float), Unit }\nfn f(s: Shape) Int { s.tag }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "`.tag` is only available on field-less enums")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -531,7 +531,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type K = { A, B }\nfn f() K? { K.from_tag(0) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -540,7 +540,7 @@ pub fn suite() runner.Suite {
         src := "type K = { A, B }\nfn f() K? { K.from_tag(\"x\") }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -549,7 +549,7 @@ pub fn suite() runner.Suite {
         src := "type Shape = { Circle(Float), Unit }\nfn f() Shape? { Shape.from_tag(0) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "`from_tag` is only available on field-less enums")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -558,7 +558,7 @@ pub fn suite() runner.Suite {
         src := "type K = { A, B }\nfn from_tag(k: K) Int { 0 }\nfn g() K? { K.from_tag(0) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "`from_tag` is reserved on field-less enums")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -567,7 +567,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int, y: Int }\nfn make() Point { .{ x: 1 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "missing field 'y'")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -575,7 +575,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn wrap(x: Int) Int? { .Some(x) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -583,7 +583,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn nothing() Int? { .None }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -591,7 +591,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn ok_val(x: Int) Result<Int, String> { .Ok(x) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -599,7 +599,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn err_val() Result<Int, String> { .Err(\"bad\") }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -607,7 +607,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn nums() Vector<Int> { [1, 2, 3] }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -616,7 +616,7 @@ pub fn suite() runner.Suite {
         src := "fn bad() Vector<Int> { [1, \"two\", 3] }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -625,7 +625,7 @@ pub fn suite() runner.Suite {
         src := "fn identity<A>(x: A) A { x }\nfn main() Int { identity(42) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "identity(42)"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -634,7 +634,7 @@ pub fn suite() runner.Suite {
         src := "fn first<T>(xs: Vector<T>) T { xs[0] }\nfn main() Int { first([1, 2, 3]) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "first([1"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -643,7 +643,7 @@ pub fn suite() runner.Suite {
         src := "fn identity<A>(x: A) A { x }\nfn main() String { identity(42) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -652,7 +652,7 @@ pub fn suite() runner.Suite {
         src := "fn pair<A, B>(a: A, b: B) A { a }\nfn main() Int { pair(1, \"hi\") }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "pair(1"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -660,7 +660,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn keep<A>(d: Dict<String, A>) Dict<String, A> {\n  out: Dict<String, A> = d\n  out\n}\nfn main(d: Dict<String, Int>) Dict<String, Int> { keep(d) }"
         _ := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -669,7 +669,7 @@ pub fn suite() runner.Suite {
         src := "fn show<T: Stringify>(x: T) String { x.to_string() }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "x.to_string()"), "String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -678,7 +678,7 @@ pub fn suite() runner.Suite {
         src := "fn show<T: Stringify>(x: T) String { x.to_string() }\nfn main() String { show(42) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "show(42)"), "String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -687,7 +687,7 @@ pub fn suite() runner.Suite {
         src := "type User = .{ name: String }\nfn to_string(u: User) String { u.name }\nfn show<T: Stringify>(x: T) String { x.to_string() }\nfn main() String { show(User.{ name: \"Ada\" }) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "show(User"), "String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -696,7 +696,7 @@ pub fn suite() runner.Suite {
         src := "type Box<T> = .{ value: T }\nfn to_string<T: Stringify>(b: Box<T>) String { b.value.to_string() }\nfn show<T: Stringify>(x: T) String { x.to_string() }\nfn main() String { show(Box.{ value: 42 }) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "show(Box"), "String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -705,7 +705,7 @@ pub fn suite() runner.Suite {
         src := "type Foo = .{}\nfn show<T: Stringify>(x: T) String { x.to_string() }\nfn main() String { show(Foo.{}) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "does not satisfy Stringify")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -714,7 +714,7 @@ pub fn suite() runner.Suite {
         src := "type Box<T: Stringify> = .{ value: T }\nfn main() Box<Int> { Box.{ value: 1 } }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "Box.{ value: 1 }"), "Named(0)<Int>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -723,7 +723,7 @@ pub fn suite() runner.Suite {
         src := "type Foo = .{}\ntype Box<T: Stringify> = .{ value: T }\nfn main() Box<Foo> { Box.{ value: Foo.{} } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "required by Box<T: Stringify>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -732,7 +732,7 @@ pub fn suite() runner.Suite {
         src := "type Foo = .{}\ntype Box<T: Stringify> = .{ value: T }\nfn main() Void { x: Box<Foo> = error(\"boom\") }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "required by Box<T: Stringify>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -741,7 +741,7 @@ pub fn suite() runner.Suite {
         src := "type Foo = .{}\ntype Wrap<T: Stringify> = { Wrap(T) }\nfn main() Wrap<Foo> { Wrap.Wrap(Foo.{}) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "required by Wrap<T: Stringify>")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -751,7 +751,7 @@ pub fn suite() runner.Suite {
         src := "fn show<T: Stringify>(x: T) String { \"${dollar}{x}\" }\nfn main() String { show(42) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "show(42)"), "String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -760,7 +760,7 @@ pub fn suite() runner.Suite {
         src := "fn main() String { xs: Vector<Int> = [1, 2]\n xs.to_string() }"
         r := try check_ok_with_env(src, programs.base_env)
         try assert.equal(try type_at(r, src, "xs.to_string()"), "String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -769,7 +769,7 @@ pub fn suite() runner.Suite {
         src := "type Foo = .{}\nfn main() String { xs: Vector<Foo> = [Foo.{}]\n xs.to_string() }"
         msgs := try check_errs_with_env(src, programs.base_env)
         try assert.str_contains(msgs[0], "does not satisfy Stringify")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -779,7 +779,7 @@ pub fn suite() runner.Suite {
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "a.to_string()"), "String")
         try assert.equal(try type_at(r, src, "a.eq(b)"), "Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -789,7 +789,7 @@ pub fn suite() runner.Suite {
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "c.at(0)"), "Var(E)")
         try assert.equal(try type_at(r, src, "c.len()"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -798,7 +798,7 @@ pub fn suite() runner.Suite {
         src := "fn first<C: IndexRead<E>, E>(c: C) E { c[0] }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "c[0]"), "Var(E)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -807,7 +807,7 @@ pub fn suite() runner.Suite {
         src := "type Seq = .{ data: Vector<Int> }\nfn len(s: Seq) Int { s.data.len() }\nfn at(s: Seq, i: Int) Int { s.data[i] }\nfn first<C: IndexRead<E>, E>(c: C) E { c.at(0) }\nfn main() Int { first(Seq.{ data: [1, 2, 3] }) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "first(Seq"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -816,7 +816,7 @@ pub fn suite() runner.Suite {
         src := "type Box = .{ v: Int }\nfn first<C: IndexRead<E>, E>(c: C) E { c.at(0) }\nfn main() Int { first(Box.{ v: 1 }) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "does not satisfy IndexRead")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -825,7 +825,7 @@ pub fn suite() runner.Suite {
         src := "fn to_iter<C: IntoIterator<E>, E>(c: C) Iterator<E> { c.iter() }"
         r := try check_ok_builtins(src)
         try assert.str_contains(try type_at(r, src, "c.iter()"), "4")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -834,7 +834,7 @@ pub fn suite() runner.Suite {
         src := "type Seq = .{ data: Vector<Int> }\nfn len(s: Seq) Int { s.data.len() }\nfn at(s: Seq, i: Int) Int { s.data[i] }\nfn first<C: IndexRead<Int>>(c: C) Int { c.at(0) }\nfn main() Int { first(Seq.{ data: [1, 2, 3] }) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "first(Seq"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -856,7 +856,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(n, 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -865,7 +865,7 @@ pub fn suite() runner.Suite {
         src := "fn region_eq<C: IndexRead<E>, E: Eq>(a: C, b: C, n: Int) Bool { a.at(0) == b.at(0) }\nfn starts_with<C: IndexRead<E>, E: Eq>(hay: C, needle: C) Bool { region_eq(hay, needle, needle.len()) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "region_eq(hay, needle, needle.len())"), "Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -874,7 +874,7 @@ pub fn suite() runner.Suite {
         src := "fn same<T: Eq>(a: T, b: T) Bool { a.eq(b) }\nfn main() Bool { same(1, 2) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "same(1, 2)"), "Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -883,7 +883,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int, y: Int }\nfn same<T: Eq>(a: T, b: T) Bool { a.eq(b) }\nfn main() Bool { same(Point.{ x: 1, y: 2 }, Point.{ x: 3, y: 4 }) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "same(Point"), "Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -892,7 +892,7 @@ pub fn suite() runner.Suite {
         src := "type Wrapper = .{ f: fn(Int) Int }\nfn same<T: Eq>(a: T, b: T) Bool { a.eq(b) }\nfn main() Bool { same(Wrapper.{ f: fn(x) { x } }, Wrapper.{ f: fn(x) { x } }) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "does not satisfy Eq")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -901,7 +901,7 @@ pub fn suite() runner.Suite {
         src := "type Shape = { Circle(Int), Square(Int, Int) }\nfn same<T: Eq>(a: T, b: T) Bool { a.eq(b) }\nfn main() Bool { same(Shape.Circle(1), Shape.Square(2, 3)) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "same(Shape"), "Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -910,7 +910,7 @@ pub fn suite() runner.Suite {
         src := "type Action = { Run(fn() Void) }\nfn same<T: Eq>(a: T, b: T) Bool { a.eq(b) }\nfn main() Bool { same(Action.Run(fn() {}), Action.Run(fn() {})) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "does not satisfy Eq")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -919,7 +919,7 @@ pub fn suite() runner.Suite {
         src := "type List = { Nil, Cons(Int, List) }\nfn same<T: Eq>(a: T, b: T) Bool { a.eq(b) }\nfn main() Bool { same(List.Nil, List.Cons(1, List.Nil)) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "same(List"), "Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -928,7 +928,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int, y: Int }\nfn eq(a: Point, b: Point) Bool { a.x == b.x }\nfn same<T: Eq>(a: T, b: T) Bool { a.eq(b) }\nfn main() Bool { same(Point.{ x: 1, y: 2 }, Point.{ x: 1, y: 3 }) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "same(Point"), "Bool")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -937,7 +937,7 @@ pub fn suite() runner.Suite {
         src := "type Bad = .{ f: fn(Int) Int }\nfn test(a: Bad, b: Bad) Bool { a == b }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "does not satisfy Eq")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -946,7 +946,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int, y: Int }\nfn test(a: Point, b: Point) Bool { a == b }"
         r := try check_ok(src)
         try assert.equal(r.diagnostics.len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -955,7 +955,7 @@ pub fn suite() runner.Suite {
         src := "type Bad = .{ f: fn(Int) Int }\nfn test(a: Bad, b: Bad) Bool { a != b }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "does not satisfy Eq")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -963,7 +963,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn min<T: Ord>(a: T, b: T) T { if a.compare(b) == .Lt { a } else { b } }\nfn main() Int { min(1, 2) }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -971,7 +971,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn min<T: Ord>(a: T, b: T) T { if a.compare(b) == .Lt { a } else { b } }\nfn main() String { min(\"a\", \"b\") }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -980,7 +980,7 @@ pub fn suite() runner.Suite {
         src := "fn min<T: Ord>(a: T, b: T) T { if a.compare(b) == .Lt { a } else { b } }\nfn main() Bool { min(true, false) }"
         msgs := try check_errs_builtins(src)
         try assert.str_contains(msgs[0], "does not satisfy Ord")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -989,7 +989,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int, y: Int }\nfn min<T: Ord>(a: T, b: T) T { if a.compare(b) == .Lt { a } else { b } }\nfn main() Point { min(Point.{ x: 1, y: 2 }, Point.{ x: 3, y: 4 }) }"
         msgs := try check_errs_builtins(src)
         try assert.str_contains(msgs[0], "does not satisfy Ord")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -997,7 +997,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Point = .{ x: Int, y: Int }\nfn compare(a: Point, b: Point) Order { Int.compare(a.x, b.x) }\nfn min<T: Ord>(a: T, b: T) T { if a.compare(b) == .Lt { a } else { b } }\nfn main() Point { min(Point.{ x: 1, y: 2 }, Point.{ x: 3, y: 4 }) }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1006,7 +1006,7 @@ pub fn suite() runner.Suite {
         src := "type Pair = .{ a: Int, b: Int }\nfn sorted<T: Ord>(a: T, b: T) T { a }\nfn main() Pair { sorted(Pair.{ a: 1, b: 2 }, Pair.{ a: 3, b: 4 }) }"
         msgs := try check_errs_builtins(src)
         try assert.str_contains(msgs[0], "does not satisfy Ord")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1014,7 +1014,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn test() Bool { 1 < 2 }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1023,7 +1023,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int, y: Int }\nfn test(a: Point, b: Point) Bool { a < b }"
         msgs := try check_errs_builtins(src)
         try assert.str_contains(msgs[0], "does not satisfy Ord")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1031,7 +1031,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Weight = .{ value: Int }\nfn compare(a: Weight, b: Weight) Order { Int.compare(a.value, b.value) }\nfn test(a: Weight, b: Weight) Bool { a < b }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1039,7 +1039,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn show_min<T: Stringify + Ord>(a: T, b: T) String { if a.compare(b) == .Lt { a.to_string() } else { b.to_string() } }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1047,7 +1047,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn abs(x: Int) Int { if x < 0 { -x } else { x } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1055,7 +1055,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Cmp = { Lt, Eq, Gt }\nfn cmp(a: Int, b: Int) Cmp { if a < b { .Lt } else if a > b { .Gt } else { .Eq } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1063,7 +1063,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(xs: Vector<Int>) Vector<Int> { collect x in xs { if x > 0 { x } else { continue } } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1071,7 +1071,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(x: Int) Void { if x > 0 { x } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1080,7 +1080,7 @@ pub fn suite() runner.Suite {
         src := "fn f(x: Int) Int { if x > 0 { 1 } else { \"no\" } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1089,7 +1089,7 @@ pub fn suite() runner.Suite {
         src := "fn unwrap(o: Int?) Int { case o { .Some(x) => x, _ => 0 } }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "case o"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1097,7 +1097,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn unwrap(o: Int?) Int { case o { .Some(x) => x, _ => 0 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1106,7 +1106,7 @@ pub fn suite() runner.Suite {
         src := "type Color = { Red, Green, Blue }\nfn f(c: Color) Int { case c { .Red => 1 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "non-exhaustive")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1114,7 +1114,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Color = { Red, Green, Blue }\nfn f(c: Color) Int { case c { .Red => 1, _ => 0 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1122,7 +1122,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Void { x := 0\n for x < 10 { x = x + 1 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1130,7 +1130,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn sum(xs: Vector<Int>) Int { s := 0\n for x in xs { s = s + x }\n s }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1138,7 +1138,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(xs: Vector<Int>) Int { s := 0\n for x, i in xs { s = s + i }\n s }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1146,7 +1146,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn apply(f: fn(Int) Int, x: Int) Int { f(x) }\nfn main() Int { apply(fn(x: Int) Int { x + 1 }, 5) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1154,7 +1154,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn apply(f: fn(Int) Int, x: Int) Int { f(x) }\nfn main() Int { apply(fn(x) { x + 1 }, 5) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1162,7 +1162,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn get(o: Int?) Int? {\n  x := try o\n  r: Int? = .Some(x + 1)\n  r\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1170,7 +1170,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn inc(r: Result<Int, String>) Result<Int, String> {\n  x := try r\n  out: Result<Int, String> = .Ok(x + 1)\n  out\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1178,7 +1178,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn inner() Result<Void, String> { .Ok({}) }\nfn run(f: fn() Result<Void, String>) Result<Void, String> { f() }\nrun(fn() Result<Void, String> { x := try inner()\n .Ok(x) })"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1187,7 +1187,7 @@ pub fn suite() runner.Suite {
         src := "fn inner() Result<Void, String> { .Ok({}) }\nfn run(f: fn() Void) Void { f() }\nrun(fn() { x := try inner()\n x })"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "try on Result requires function to return Result")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1196,7 +1196,7 @@ pub fn suite() runner.Suite {
         src := "fn f(x: Int) Int { try x }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "try requires Option or Result")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1204,7 +1204,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn squares(xs: Vector<Int>) Vector<Int> { collect x in xs { x * x } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1212,7 +1212,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn empty() Vector<Int> { [] }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1221,7 +1221,7 @@ pub fn suite() runner.Suite {
         src := "fn unwrap_or(o: Int?, d: Int) Int { case o { .Some(x) => x, .None => d } }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "case o"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1229,7 +1229,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn handle(r: Result<Int, String>) Int { case r { .Ok(x) => x, .Err(e) => 0 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1238,7 +1238,7 @@ pub fn suite() runner.Suite {
         src := "fn unwrap(o: Int?) Int { case o { .None => error(\"missing\"), .Some(x) => x } }"
         r := try check_ok_builtins(src)
         try assert.equal(try type_at(r, src, "case o"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1246,7 +1246,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn boom(o: Int?) Int { case o { .None => error(\"a\"), .Some(x) => error(\"b\") } }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1254,7 +1254,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn squares(n: Int) Vector<Int> { collect i in 0..n { i * i } }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1262,7 +1262,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn fail() Int { error(\"boom\") }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1270,7 +1270,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn greet() Void { println(\"hi\") }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1278,7 +1278,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn demo() Void {\n  print(1)\n  println(true)\n  eprint(2.5)\n  eprintln(0x2a)\n}"
         _ := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1286,7 +1286,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Point = .{ x: Int, y: Int }\nfn to_string(p: Point) String { \"\${p.x},\${p.y}\" }\nfn demo() Void { println(Point.{ x: 1, y: 2 }) }"
         _ := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1294,7 +1294,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn log<T: Stringify>(x: T) Void { println(x) }\nfn demo() Void { log(42) }"
         _ := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1303,7 +1303,7 @@ pub fn suite() runner.Suite {
         msgs := try check_errs_builtins("type Hidden = .{}\nfn demo() Void { println(Hidden.{}) }")
         try assert.ok(msgs.len() > 0, "expected diagnostics")
         try assert.ok(msgs[0].contains("Stringify"), "diagnostic should mention Stringify")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1311,7 +1311,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn fail() Int { error(42) }"
         _ := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1320,7 +1320,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int, y: Int }\nfn dist(p: Point) Int { p.x + p.y }\nfn main() Int { dist(.{ x: 1, y: 2 }) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "dist(.{"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1335,7 +1335,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(try type_at(r, src, "42"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1344,7 +1344,7 @@ pub fn suite() runner.Suite {
         dollar := "$"
         src := "fn f(n: Int) String { \"hello ${dollar}{n}\" }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1362,7 +1362,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1371,7 +1371,7 @@ pub fn suite() runner.Suite {
         dollar := "$"
         src := "type Point = .{ x: Int, y: Int }\nfn to_string(p: Point) String { \"\" }\nfn f(p: Point) String { \"at ${dollar}{p}\" }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1381,7 +1381,7 @@ pub fn suite() runner.Suite {
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "double(21)"), "Int")
         try assert.equal(try type_at(r, src, "add(x"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1389,7 +1389,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(b: Bool) Int { case b { true => 1, false => 0 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1398,7 +1398,7 @@ pub fn suite() runner.Suite {
         src := "fn f(b: Bool) Int { case b { true => 1 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "non-exhaustive")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1406,7 +1406,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(b: Bool) Int { case b { true => 1, _ => 0 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1414,7 +1414,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn find(x: Int?) Int? { v := try x\nresult: Int? = .Some(v)\n result }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1431,7 +1431,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1448,7 +1448,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1457,7 +1457,7 @@ pub fn suite() runner.Suite {
         src := "fn double(x: Int) { x * 2 }\nfn use_it() Int { double(3) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "double(3)"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1465,7 +1465,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn noop() { }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1473,7 +1473,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn run<T>(f: fn() T) T { f() }\nfn use_it() { run(fn() { side() }) }\nfn side() { }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1482,7 +1482,7 @@ pub fn suite() runner.Suite {
         src := "fn inferred_int() { 1 }\nx: String = inferred_int()"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1490,7 +1490,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Color = { Red, Green, Blue }\nfn f(c: Color) Int { case c { Color.Red => 1, Color.Green => 2, Color.Blue => 3 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1498,7 +1498,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Inner = { Wrap(Int) }\ntype Outer = { Make(Inner) }\nfn f(x: Int) Outer { Outer.Make(.Wrap(x)) }"
         _ := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1506,7 +1506,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Atom = { Int(Int) }\nfn f(x: Int) Vector<Atom> { [.Int(x)] }"
         _ := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1515,7 +1515,7 @@ pub fn suite() runner.Suite {
         src := "fn first() Int { 1 }\nfn second() String { \"hello\" }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "\"hello\""), "String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1523,7 +1523,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Int { return 42 }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1531,7 +1531,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(x: Bool) Int {\nif x { return 1 } else { return 2 }\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1539,7 +1539,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(x: Bool) Int {\nif x { return 1 } else { error(\"fail\") }\n}"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1548,7 +1548,7 @@ pub fn suite() runner.Suite {
         src := "fn abort() { error(\"fail\") }\nfn f(x: Bool) Int { case x { true => 1, false => { abort() } } }"
         r := try check_ok_builtins(src)
         try assert.equal(try type_at(r, src, "case x"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1557,7 +1557,7 @@ pub fn suite() runner.Suite {
         // Verify that try on Result properly threads u.ctx so MetaVar substitutions are preserved
         src := "type E = { Bad }\nfn inner() Result<Int, E> { .Ok(1) }\nfn outer() Result<Int, E> { x := try inner(); .Ok(x) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1566,7 +1566,7 @@ pub fn suite() runner.Suite {
         src := "type E = { Bad }\nfn inner() Result<Int, E> { .Ok(1) }\nfn outer() Int {\ntry inner()\n}"
         msgs := try check_errs(src)
         try assert.is_true(msgs[0].contains("try on Result requires"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1574,7 +1574,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Color = { Red, Green, Blue }\nfn f(c: Color) Int {\ncase c {\nColor.Red => 1,\nColor.Green => 2,\nColor.Blue => 3,\n}\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1583,7 +1583,7 @@ pub fn suite() runner.Suite {
         src := "type Color = { Red, Green, Blue }\ntype Shape = { Red, Circle }\nfn f(c: Color) Int {\ncase c {\nShape.Red => 1,\n_ => 0,\n}\n}"
         msgs := try check_errs(src)
         try assert.is_true(msgs[0].contains("does not match"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1613,7 +1613,7 @@ pub fn suite() runner.Suite {
           .bind_type("Color", color_tid)
         src := "fn f(c: Color) Int {\ncase c {\nColor.Red => 1,\nColor.Blue => 2,\n}\n}"
         _ := try check_ok_with_env(src, env)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1622,7 +1622,7 @@ pub fn suite() runner.Suite {
         src := "type Pt = .{ x: Int, y: Int }\ntype MyPt = Pt\nfn get_x(p: MyPt) Int { p.x }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "p.x"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1630,7 +1630,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type MaybeInt = Int?\nfn unwrap(m: MaybeInt) Int {\ncase m { .Some(x) => x, .None => 0 }\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1638,7 +1638,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Int {\nx := 0\nfor i in 0..10 { x = i }\nx\n}"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1647,7 +1647,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Void { for x in 42 { x } }"
         msgs := try check_errs(src)
         try assert.is_true(msgs[0].contains("cannot iterate"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1680,7 +1680,7 @@ pub fn suite() runner.Suite {
           .bind_type("Iterator", iter_tid)
         src := "fn f(it: Iterator<Int>) Void { for x in it { x } }"
         _ := try check_ok_with_env(src, env)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1688,7 +1688,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Void {\nfor i in 0..10 { if i > 5 { break } }\n}"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1696,7 +1696,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(x: Bool) Int { case x { true => return 1, false => 2 } }\nfn g() Void { for true { case true { true => continue, _ => break } } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1706,7 +1706,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(break_msgs[0].contains("break is only valid inside a loop"))
         continue_msgs := try check_errs("fn f() Void { case true { true => continue, _ => {} } }")
         try assert.is_true(continue_msgs[0].contains("continue is only valid inside a loop"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1716,7 +1716,7 @@ pub fn suite() runner.Suite {
           "fn f() Void { for true { case true { true => break 1, _ => {} } } }",
         )
         try assert.is_true(msgs[0].contains("break with a value is not supported"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1725,7 +1725,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Void { defer 42 + true }"
         msgs := try check_errs(src)
         try assert.is_true(msgs.len() > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1734,7 +1734,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Void {\nx := 42\nx = \"hi\"\n}"
         msgs := try check_errs(src)
         try assert.is_true(msgs[0].contains("type mismatch"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1742,7 +1742,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Void {\nx := 42\nx = 99\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1751,7 +1751,7 @@ pub fn suite() runner.Suite {
         src := "x := 42"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "42"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1760,7 +1760,7 @@ pub fn suite() runner.Suite {
         src := "x: Bool = 42"
         msgs := try check_errs(src)
         try assert.is_true(msgs[0].contains("type mismatch"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1769,7 +1769,7 @@ pub fn suite() runner.Suite {
         src := "type Shape = { Circle, Rect, UnitSquare }\nfn f(s: Shape) Int {\ncase s { .Circle => 1 }\n}"
         msgs := try check_errs(src)
         try assert.is_true(msgs[0].contains("Rect"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1778,7 +1778,7 @@ pub fn suite() runner.Suite {
         // Regression guard: basic generic call should not produce Var errors
         src := "fn identity<T>(x: T) T { x }\nfn f() Int { identity(42) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1787,7 +1787,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int { g := fn(x: Int) Int { x + 1 }\n g(5) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "g(5)"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1795,7 +1795,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Pt = .{ x: Int, y: Int }\nfn f() Int { g := fn(p: Pt) Int { p.x }\n g(.{ x: 1, y: 2 }) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1803,7 +1803,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Int { g := fn(o: Int?) Int { case o { .Some(x) => x, .None => 0 } }\n g(.Some(42)) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1811,7 +1811,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Point = .{ x: Int, y: Int }\nfn f() Point { p := Point.{ x: 1, y: 2 }\n p }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1820,7 +1820,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int, y: Int }\nfn f() Point { Point.{ x: 1 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "missing field 'y'")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1829,7 +1829,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Void { Nonexistent.{ x: 1 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "undefined type")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1837,7 +1837,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn identity<T>(x: T) T { x }\nfn f() Int { identity(42) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1854,7 +1854,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1863,7 +1863,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int? { .Some(1, 2) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "expected 1 arguments, got 2")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1872,16 +1872,16 @@ pub fn suite() runner.Suite {
         src := "fn f() Int? { .None(1) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "expected 0 arguments, got 1")
-        .Ok({})
+        .Ok
       },
     )
     .test(
-      "T2 wrong variant arg count: Ok()",
+      "T2 missing value: Ok()",
       fn() {
         src := "fn f() Result<Int, String> { .Ok() }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "expected 1 arguments, got 0")
-        .Ok({})
+        try assert.str_contains(msgs[0], "`.Ok` needs a value of type `Int`")
+        .Ok
       },
     )
     .test(
@@ -1890,7 +1890,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Result<Int, String> { .Err(1, 2) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "expected 1 arguments, got 2")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1907,7 +1907,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1915,7 +1915,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Shape = { Circle(Float), Rect(Float, Float) }\nfn f() Shape { .Circle(1.0) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1923,7 +1923,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Shape = { Circle(Float), Rect(Float, Float) }\nfn f(s: Shape) Float {\ncase s { .Circle(r) => r, .Rect(w, h) => w }\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1940,7 +1940,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1949,7 +1949,7 @@ pub fn suite() runner.Suite {
         src := "type Shape = { Circle(Float) }\nfn f(s: Shape) Float { s.foo }"
         msgs := try check_errs(src)
         try assert.is_true(msgs.len() > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1966,7 +1966,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1975,7 +1975,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int, y: Int }\nfn make() Point { .{ x: 1, y: 2, z: 3 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "no field `z`")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1984,7 +1984,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int { .{ x: 1 } }"
         msgs := try check_errs(src)
         try assert.is_true(msgs.len() > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -1992,7 +1992,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(d: Dict<String, Int>) Int? { d[\"key\"] }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2000,7 +2000,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(s: String) Byte { s[0] }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2009,7 +2009,7 @@ pub fn suite() runner.Suite {
         src := "fn f(x: Int) Int { x[0] }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "cannot index")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2018,7 +2018,7 @@ pub fn suite() runner.Suite {
         src := "fn f() { x := 1..10\nx }"
         r := try check_ok_builtins(src)
         try assert.equal(try type_at(r, src, "1..10"), "Named(3)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2026,7 +2026,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Int, b: Int) Int { a & b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2034,7 +2034,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Int, b: Int) Int { a | b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2042,7 +2042,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Int, b: Int) Int { a ^ b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2051,7 +2051,7 @@ pub fn suite() runner.Suite {
         src := "fn f(a: Int) Int { ~a }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "~a"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2060,7 +2060,7 @@ pub fn suite() runner.Suite {
         src := "fn f<T>(x: T) T { f(f) }"
         msgs := try check_errs(src)
         try assert.is_true(msgs.len() > 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2069,7 +2069,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int {\nx := 42\nif true {\nx := \"hello\"\nx\n}\nx\n}"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "42"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2077,7 +2077,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(x: Int) String {\ncase x {\n1 => \"one\",\n_ => \"other\",\n}\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2086,7 +2086,7 @@ pub fn suite() runner.Suite {
         src := "type Box<T> = .{ value: T }\nfn get_val(b: Box<Int>) Int { b.value }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "b.value"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2103,7 +2103,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2111,7 +2111,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "x := 1\nx = 2"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2119,7 +2119,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "sum := 0\nfor i in 0..10 {\n  sum = sum + i\n}"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2136,7 +2136,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2144,7 +2144,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "pub x := 1\nfn f() Int {\n  x := 2\n  x = x + 1\n  x\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2152,7 +2152,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Point = .{ x: Int }\nfn f(p: Point) Void { p.x = 1 }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2160,7 +2160,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(xs: Vector<Int>) Void { xs[0] = 1 }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2168,7 +2168,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(m: Dict<String, Int>) Void { m[\"k\"] = 1 }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2177,7 +2177,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int }\nfn len(p: Point) Int { p.x }\nfn f(p: Point) Int { p.len() }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "p.len()"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2221,7 +2221,7 @@ pub fn suite() runner.Suite {
         src := "fn f(p: Point) Int { p.len() }"
         r := try check_ok_with_env(src, env)
         try assert.equal(try type_at(r, src, "p.len()"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2230,7 +2230,7 @@ pub fn suite() runner.Suite {
         src := "fn f() String { Int.to_string(1) }"
         r := try check_ok_builtins(src)
         try assert.equal(try type_at(r, src, "Int.to_string(1)"), "String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2247,7 +2247,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2271,7 +2271,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2279,7 +2279,7 @@ pub fn suite() runner.Suite {
       fn() {
         _ := try check_ok_builtins("fn f() String { Bool.to_string(true) }")
         _ := try check_ok_builtins("fn f(b: Bool) String { b.to_string() }")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2288,7 +2288,7 @@ pub fn suite() runner.Suite {
         src := "type Point = .{ x: Int }\nfn len(p: Point) Int { p.x }\nfn apply(g: fn() Int) Int { g() }\nfn f(p: Point) Int { apply(p.len) }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "p.len"), "fn() Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2297,7 +2297,7 @@ pub fn suite() runner.Suite {
         src := "fn f(a: Byte, b: Byte) Int { a & b }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "a & b"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2305,7 +2305,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Byte, b: Int) Int { a & b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2314,7 +2314,7 @@ pub fn suite() runner.Suite {
         src := "fn f(a: Byte) Int { ~a }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "~a"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2331,7 +2331,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2339,7 +2339,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(d: Dict<String, Bool>) Bool {\nacc := false\nfor k, v in d { acc = acc or v }\nacc\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2347,7 +2347,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(d: Dict<String, Bool>) Vector<Bool> { collect k, v in d { v } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2355,7 +2355,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(it: Iterator<Int>) Void { for x, i in it { x } }"
         _ := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2363,7 +2363,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(it: Iterator<Int>) Vector<Int> { collect x, i in it { x } }"
         _ := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2372,7 +2372,7 @@ pub fn suite() runner.Suite {
         src := "fn use_x() Int { x }\nx := 42\nfn main() Int { use_x() }"
         r := try check_ok(src)
         try assert.equal(try type_at_nth(r, src, "use_x()", 1), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2394,7 +2394,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2412,7 +2412,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2429,7 +2429,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2437,7 +2437,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Point = .{ x: Int, y: Int }\nfn f(xs: Vector<Int>) Vector<Point> { collect x in xs { .{ x: x, y: x } } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2446,7 +2446,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Byte { b: Byte = 255\nb }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "255"), "Byte")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2455,7 +2455,7 @@ pub fn suite() runner.Suite {
         src := "fn f() { x := 1..10\nx }"
         r := try check_ok_builtins(src)
         try assert.equal(try type_at(r, src, "1..10"), "Named(3)")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2464,7 +2464,7 @@ pub fn suite() runner.Suite {
         src := "fn f(b: Byte) Int { b + 1 }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "b + 1"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2473,7 +2473,7 @@ pub fn suite() runner.Suite {
         src := "fn f(n: Int, b: Byte) Int { n - b }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "n - b"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2482,7 +2482,7 @@ pub fn suite() runner.Suite {
         src := "fn f(a: Byte, b: Byte) Int { a * b }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "a * b"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2490,7 +2490,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(b: Byte) Bool { b < 128 }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2507,7 +2507,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.is_true(found)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2515,7 +2515,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() { defer println(\"done\")\n1 }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2524,7 +2524,7 @@ pub fn suite() runner.Suite {
         src := "fn f(x: Int) Int { x << 2 }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "x << 2"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2533,7 +2533,7 @@ pub fn suite() runner.Suite {
         src := "fn f(b: Byte) Int { b >> 1 }"
         r := try check_ok(src)
         try assert.equal(try type_at(r, src, "b >> 1"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2542,7 +2542,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int { 1.0 << 2 }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "bitwise")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2550,7 +2550,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Vector<Int> { x := 0\ncollect x < 10 { x } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2558,7 +2558,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Kind = { A, B }\nfn f(k: Kind) Bool { k == .A }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2566,7 +2566,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Kind = { A, B }\nfn f(k: Kind) Bool { .A == k }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2574,7 +2574,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Point = .{ x: Int, y: Int }\ntype Pt = Point\nfn f() Pt { Pt.{ x: 1, y: 2 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2584,7 +2584,7 @@ pub fn suite() runner.Suite {
         // expected return type should solve T before checking arg
         src := "fn identity<T>(x: T) T { x }\nfn f() { v: Int = identity(42)\nv }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2593,7 +2593,7 @@ pub fn suite() runner.Suite {
         // make<T>(x: T) Vector<T> — when T is only solvable from return context
         src := "type Pair = .{ a: Int, b: Int }\nfn wrap<T>(x: T) Vector<T> { [x] }\nfn f() Vector<Pair> { wrap(.{ a: 1, b: 2 }) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2603,7 +2603,7 @@ pub fn suite() runner.Suite {
         // When called as thing.wrap_thing(.{ a: 1 }), T needs return-type context
         src := "type Pair = .{ a: Int, b: Int }\ntype Thing = .{ id: Int }\nfn wrap_thing<T>(self: Thing, x: T) Vector<T> { [x] }\nfn f(t: Thing) Vector<Pair> { t.wrap_thing(.{ a: 1, b: 2 }) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2611,7 +2611,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Int { { 1 + 2 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2619,7 +2619,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Void { { x := 1 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2627,7 +2627,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(x: Int) Int { if x < 0 { return 0 } else { x + 1 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2635,7 +2635,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(x: Int?) Int {\ncase x { .Some(v) => v, .None => error(\"none\") }\n}"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2643,7 +2643,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() { x := .Some(1) }"
         msgs := try check_errs(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2651,7 +2651,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Int, b: Int) Int { a % b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2659,7 +2659,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Float, b: Float) Float { a + b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2667,7 +2667,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Float, b: Float) Float { a * b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2675,7 +2675,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Float, b: Float) Float { a - b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2683,7 +2683,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Float, b: Float) Float { a / b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2691,7 +2691,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Int, b: Int) Bool { a != b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2699,7 +2699,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Int, b: Int) Bool { a <= b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2707,7 +2707,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Int, b: Int) Bool { a > b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2715,7 +2715,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Int, b: Int) Bool { a >= b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2723,7 +2723,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: Float, b: Float) Bool { a < b }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2731,7 +2731,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(a: String, b: String) Bool { a < b }"
         _ := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2739,7 +2739,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Int { return 42 }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2748,7 +2748,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int { return \"hello\" }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2757,7 +2757,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Void { return 42 }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2765,7 +2765,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(xs: Vector<Int>) Void {\nfor x in xs { if x > 10 { break } }\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2773,7 +2773,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(xs: Vector<Int>) Int {\nsum := 0\nfor x in xs { if x < 0 { continue }\nsum = sum + x }\nsum\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2781,7 +2781,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn apply(f: fn(Int) Int, x: Int) Int { f(x) }\nfn g() Int { apply(fn(x) { x + 1 }, 10) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2790,7 +2790,7 @@ pub fn suite() runner.Suite {
         src := "fn f() { g: fn(Int) Int = fn(x: Int) String { \"bad\" } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2798,7 +2798,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "pub type E = { Err(String), Ok(Int) }\nfn ignore(f: fn(Int) Bool, x: Int) Int? { .Some(1) }\nfn f() E {\n  c := case ignore(fn(n: Int) Bool { n == 1 }, 1) {\n    .Some(v) => v,\n    .None => { return .Err(\"x\") },\n  }\n  .Ok(c)\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2807,7 +2807,7 @@ pub fn suite() runner.Suite {
         src := "fn f() { g: fn(Int) Int = fn(x: String) Int { 1 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2816,7 +2816,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Vector<Int> { collect 42 { 1 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2824,7 +2824,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(s: String) Vector<Int> { collect b in s { b + 0 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2832,7 +2832,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(d: Dict<String, Int>) Vector<String> { collect k in d { k } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2840,7 +2840,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(d: Dict<String, Int>) Vector<Int> { collect k, v in d { v } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2848,7 +2848,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(s: String) Int {\ncase s { \"hello\" => 1, \"world\" => 2, _ => 0 }\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2856,7 +2856,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(b: Bool) Int {\ncase b { true => 1, false => 0 }\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2864,7 +2864,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn identity<T>(x: T) T { x }\nfn f() Int { identity(1) + 2 }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2872,7 +2872,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(x: Float) Float { -x }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2881,7 +2881,7 @@ pub fn suite() runner.Suite {
         src := "fn f(x: Bool) Bool { -x }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "negation")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2890,7 +2890,7 @@ pub fn suite() runner.Suite {
         src := "fn f(x: Int) Bool { !x }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2898,7 +2898,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Builder = .{ count: Int }\nfn inc(b: Builder) Builder { Builder.{ count: b.count + 1 } }\nfn value(b: Builder) Int { b.count }\nfn f() Int {\nb := Builder.{ count: 0 }\nb.inc().inc().value()\n}"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2906,7 +2906,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Mono = { Void, Int }\nfn f(flag: Bool, args: Vector<Mono>) { if flag { args[0] } else { .Void } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2914,7 +2914,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type MaybeInt = { Some(Int), None }\nfn f(flag: Bool, xs: Vector<Int>) { if flag { MaybeInt.Some(xs[0]) } else { .None } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2922,7 +2922,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Mono = { Void, Int }\nfn f(flag: Bool, xs: Vector<Mono>) Mono { case flag { true => .Void, _ => xs[0] } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2930,7 +2930,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Mono = { Void, Int }\nfn f(flag: Bool, xs: Vector<Mono>) Mono { case flag { true => { .Void }, _ => xs[0] } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2939,7 +2939,7 @@ pub fn suite() runner.Suite {
         src := "fn f(x: Int) Int { if x > 0 { 1 } else { \"no\" } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2947,7 +2947,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Msg = { Hello(.{ name: String }), Bye } fn greet(m: Msg) String { case m { .Hello(h) => h.name, .Bye => \"bye\" } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2955,7 +2955,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Msg = { Data(.{ x: Int, y: Int }) } fn f() Msg { .Data(.{ x: 1, y: 2 }) }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2963,7 +2963,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Shape = { Circle(.{ r: Float }), Square(Float), Unit } fn f(s: Shape) Float { case s { .Circle(c) => c.r, .Square(side) => side, .Unit => 0.0 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2971,7 +2971,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(b: Byte) String { case b { 0x41 => \"A\", 0x00 => \"null\", 255 => \"max\", _ => \"other\" } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2980,7 +2980,7 @@ pub fn suite() runner.Suite {
         src := "fn f(b: Byte) String { case b { 999 => \"big\", _ => \"ok\" } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "out of range")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2989,7 +2989,7 @@ pub fn suite() runner.Suite {
         src := "fn f(s: String) Int { case s { _ => 1, \"foo\" => 2 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "unreachable case arm")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -2998,7 +2998,7 @@ pub fn suite() runner.Suite {
         src := "fn f(x: Int) Int { case x { n => n, 1 => 99 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "unreachable case arm")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3007,7 +3007,7 @@ pub fn suite() runner.Suite {
         src := "fn f(s: String) Int { case s { \"a\" => 1, \"b\" => 2, \"a\" => 3, _ => 0 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "unreachable case arm")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3016,7 +3016,7 @@ pub fn suite() runner.Suite {
         src := "fn f(x: Int) Int { case x { 1 => 10, 2 => 20, 1 => 30, _ => 0 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "unreachable case arm")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3025,7 +3025,7 @@ pub fn suite() runner.Suite {
         src := "fn f(b: Bool) Int { case b { true => 1, false => 0, true => 99 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "unreachable case arm")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3034,7 +3034,7 @@ pub fn suite() runner.Suite {
         src := "type Color = { Red, Green, Blue }\nfn f(c: Color) Int { case c { .Red => 1, .Green => 2, .Red => 3, .Blue => 4 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "unreachable case arm")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3043,7 +3043,7 @@ pub fn suite() runner.Suite {
         src := "fn f(o: Int?) Int { case o { .Some(x) => x, .Some(_) => 0, .None => -1 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "unreachable case arm")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3051,7 +3051,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(o: Int?) Int { case o { .Some(1) => 10, .Some(_) => 0, .None => -1 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3059,7 +3059,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Color = { Red, Green, Blue }\nfn f(c: Color) Int { case c { .Red => 1, .Green => 2, _ => 0 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3067,7 +3067,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Color = { Red, Green, Blue }\nfn f(c: Color) Int { case c { .Red => 1, .Green => 2, .Blue => 3 } }"
         r := try check_ok(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3076,7 +3076,7 @@ pub fn suite() runner.Suite {
         src := "fn f(o: Int?) Int { case o { _ => 0, .Some(x) => x, .None => -1 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "unreachable case arm")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3085,7 +3085,7 @@ pub fn suite() runner.Suite {
         src := "type Color = { Red, Green, Blue }\nfn f(c: Color) Int { case c { Color.Red => 1, Color.Green => 2, Color.Red => 3, Color.Blue => 4 } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "unreachable case arm")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3096,7 +3096,7 @@ pub fn suite() runner.Suite {
 
         // Both arms after _ should be reported
         try assert.ok(msgs.len() >= 2, "expected at least 2 unreachable diagnostics")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3125,7 +3125,7 @@ pub fn suite() runner.Suite {
           resolver.ty_to_string_env(env, mono_type.MonoType.Optional(ty2)),
           "(Int, String)?",
         )
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3133,7 +3133,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Int { case (1, 2) { (a, b) => a + b } }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3142,7 +3142,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int { case (1, 2) { (a, b, c) => 0, _ => 0 } }"
         msgs := try check_errs_builtins(src)
         try assert.str_contains(msgs[0], "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3151,7 +3151,7 @@ pub fn suite() runner.Suite {
         src := "fn f() String { case (1, \"s\") { (a, b) => b } }"
         r := try check_ok_builtins(src)
         try assert.equal(try type_at_nth(r, src, "b", 1), "String")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3159,7 +3159,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(pair: ((Int, Int), Int)) Int { case pair { ((a, b), c) => a + b + c } }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3169,7 +3169,7 @@ pub fn suite() runner.Suite {
         // rather than being checked against an unresolved metavar.
         src := "fn f() Int { t := ((1, 2), 3)\n case t { ((a, b), c) => a + b + c } }"
         r := try check_ok_builtins(src)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3178,7 +3178,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int {\n  (a, b, c) := (1, 2)\n  a\n}"
         msgs := try check_errs_builtins(src)
         try assert.str_contains(msgs.join("\n"), "type mismatch")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3187,7 +3187,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int {\n  (a, .Some(x)) := (1, .Some(2))\n  a\n}"
         msgs := try check_errs_builtins(src)
         try assert.str_contains(msgs.join("\n"), "refutable")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3196,7 +3196,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int {\n  (a, _): (Int, Int) = (10, 20)\n  a\n}"
         r := try check_ok_builtins(src)
         try assert.equal(try type_at(r, src, "a\n}"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3205,7 +3205,7 @@ pub fn suite() runner.Suite {
         src := "fn f() Int {\n  (a, b) := (3, 4)\n  a * 10 + b\n}"
         r := try check_ok_builtins(src)
         try assert.equal(try type_at(r, src, "a * 10 + b"), "Int")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -3214,7 +3214,7 @@ pub fn suite() runner.Suite {
         src := "fn main() Void {\n  xs := [(1, 2)]\n  for (a, .Some(x)) in xs { }\n}"
         msgs := try check_errs_builtins(src)
         try assert.str_contains(msgs.join("\n"), "refutable")
-        .Ok({})
+        .Ok
       },
     )
 }

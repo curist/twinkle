@@ -35,7 +35,7 @@ pub fn suite() runner.Suite {
         try assert.equal(h.len(), 0)
         try assert.is_true(h.is_empty())
         try assert.is_none(h.peek())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -45,7 +45,7 @@ pub fn suite() runner.Suite {
         try assert.equal(h.len(), 1)
         try assert.is_false(h.is_empty())
         try assert.equal(some_int(h.peek(), -1), 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -55,7 +55,7 @@ pub fn suite() runner.Suite {
         h = .push(5).push(3).push(8).push(1).push(4)
         try assert.equal(h.len(), 5)
         try assert.equal(some_int(h.peek(), -1), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -82,7 +82,7 @@ pub fn suite() runner.Suite {
         try assert.equal(out[3], 4)
         try assert.equal(out[4], 5)
         try assert.equal(out[5], 8)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -94,7 +94,7 @@ pub fn suite() runner.Suite {
         try assert.equal(first, 1)
         try assert.equal(h.len(), 3)
         try assert.equal(some_int(h.peek(), -1), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -110,7 +110,7 @@ pub fn suite() runner.Suite {
         try assert.equal(some_int(m.peek(), -1), 1)
         try assert.equal(a.len(), 2)
         try assert.equal(b.len(), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -125,7 +125,7 @@ pub fn suite() runner.Suite {
         try assert.equal(sorted[3], 5)
         try assert.equal(sorted[4], 8)
         try assert.equal(h.len(), 5)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -133,7 +133,7 @@ pub fn suite() runner.Suite {
       fn() {
         h: Heap<Int> = heap.new(min_int)
         try assert.equal(h.to_vector().len(), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -142,7 +142,7 @@ pub fn suite() runner.Suite {
         h: Heap<Int> = heap.new_ord()
         h = .push(5).push(1).push(3)
         try assert.equal(some_int(h.peek(), -1), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -151,7 +151,7 @@ pub fn suite() runner.Suite {
         h := heap.from_vector([5, 3, 8, 1, 4], max_int)
         try assert.equal(some_int(h.peek(), -1), 8)
         try assert.equal(h.to_vector()[0], 8)
-        .Ok({})
+        .Ok
       },
     )
 }

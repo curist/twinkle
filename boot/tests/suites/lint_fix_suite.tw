@@ -54,7 +54,7 @@ fn assert_silent(program: Program, rule: String, store: cache.Store) Result<Void
   findings := try found(program, rule, store)
 
   if findings.len() == 0 {
-    .Ok({})
+    .Ok
   } else {
     .Err("${findings[0].message} at ${findings[0].start}, not nothing: ${program}")
   }
@@ -135,7 +135,7 @@ fn test_prefix_needed() Result<Void, String> {
     try assert_silent([main, e], "redundant-record-prefix", store)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_prefix_redundant() Result<Void, String> {
@@ -215,7 +215,7 @@ fn test_error_that_returns() Result<Void, String> {
     try assert_silent([("main", g)], "unreachable-code", store)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_error_that_never_returns() Result<Void, String> {
@@ -241,7 +241,7 @@ fn test_error_that_never_returns() Result<Void, String> {
     try assert.is_true(starts == [try main.index_of(statement).ok_or("no statement")])
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── unused-imports ──────────────────────────────────────────────────
@@ -310,7 +310,7 @@ fn test_import_unused() Result<Void, String> {
     try assert_fixed([("main", main), e, f, g], "unused-imports", expected, store)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Another module that does something when it is loaded, and the ways to import it for that.
@@ -345,7 +345,7 @@ fn test_import_for_effect() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The import is reported, but no edit is suggested, and the warning does not advise the fix.
@@ -356,7 +356,7 @@ fn assert_only_reported(program: Program, store: cache.Store) Result<Void, Strin
   if findings.len() == 1
     and findings[0].edits.len() == 0 and warnings.contains("when it is loaded")
     and !warnings.contains("--fix") {
-    .Ok({})
+    .Ok
   } else {
     .Err(
       "${findings.map(fn(f) {
@@ -388,7 +388,7 @@ fn test_import_without_effect() Result<Void, String> {
     try assert_fixed(program, "unused-imports", expected, store)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // ── redundant-print-stringify ───────────────────────────────────────
@@ -434,7 +434,7 @@ fn test_own_print_takes_strings() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The start of a line is looked for in text that is not ASCII.
@@ -476,7 +476,7 @@ fn test_call_in_parentheses() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_copied_record_in_parentheses() Result<Void, String> {
@@ -497,7 +497,7 @@ fn test_copied_record_in_parentheses() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

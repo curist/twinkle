@@ -548,3 +548,107 @@ fn test_nested_patterns_that_are_complete() {
         assert_eq!(check_errors(&src), Vec::<String>::new(), "{arms}");
     }
 }
+
+/// `.Ok` stands for `.Ok({})`, so its payload has to be `Void`, whether that is known by then or not.
+#[test]
+fn a_payload_that_is_not_void_cannot_be_left_out() {
+    for src in [
+        "x: Option<Void> = .Some",
+        "x: Option<Void> = .Some()",
+        "fn f(r: Result<Void, Int>) Int { case r { .Ok => 1, .Err(n) => n } }",
+        "fn f(r: Option<Option<Void>>) Int { case r { .Some(.Some) => 1, .Some(.None) => 2, .None => 3 } }",
+        "fn same<T>(a: T, b: T) T { a }\nx: Option<Void> = same(.Some, .None)",
+        "fn f() Result<Void, String> { Result.Ok }",
+        "fn f() Result<Void, String> { Result.Ok() }",
+        "x := Option.Some\ny: Option<Void> = x",
+    ] {
+        assert_eq!(check_errors(src), Vec::<String>::new(), "{src}");
+    }
+
+    for (src, missing) in [
+        (
+            "x: Option<Int> = .Some",
+            "`.Some` needs a value of type `Int`",
+        ),
+        (
+            "fn f<T>() Result<T, String> { .Ok }",
+            "`.Ok` needs a value of type `T`",
+        ),
+        (
+            "fn f(x: Option<Int>) Int { case x { .Some => 1, .None => 2 } }",
+            "`.Some` needs a value of type `Int`",
+        ),
+        (
+            "fn f(x: Option<Void>) Int { case x { .Some => 1 } }",
+            "Missing patterns: .None",
+        ),
+        (
+            "fn f(x: Option<Option<Void>>) Int { case x { .Some(.Some) => 1, .None => 2 } }",
+            "Missing patterns: .Some(.None)",
+        ),
+        (
+            "type P = { Both(Void, Void) }\nx: P = .Both",
+            "Expected 2 argument(s), found 0",
+        ),
+        (
+            "type P = { Both(Void, Void) }\nx := P.Both",
+            "Expected 2 argument(s), found 0",
+        ),
+        (
+            "x: Option<Int> = Option.Some",
+            "`.Some` needs a value of type `Int`",
+        ),
+        (
+            "f: fn(Int) Option<Int> = Option.Some",
+            "`Option.Some` is not a function: write `fn(x) { Option.Some(x) }`",
+        ),
+        ("x := Option.Some\nx = Option.Some(1)", "Expected: Void"),
+    ] {
+        let errors = check_errors(src).join("\n");
+        assert!(errors.contains(missing), "{src}\n{errors}");
+    }
+}
+
+// ── Value discarding (docs/spec.md, §7.10) ───────────────────────────────────
+
+#[test]
+fn test_values_are_dropped_where_void_is_written() {
+    for src in [
+        "fn f() Void { 5 }",
+        "type Nothing = Void\nfn f() Nothing { 5 }\ng := fn() Nothing { 5 }",
+        "f: fn() Void = fn() { 5 }",
+        "f := fn() Void { 5 }\nf = fn() { \"a\" }",
+        "fn call(f: fn(Int) Void) Void { f(1) }\ncall(fn(n) { n })",
+        "type R = .{ f: fn() Void }\nr := R.{ f: fn() { 5 } }\nr.f = fn() { \"a\" }",
+        "f: Option<fn() Void> = .Some(fn() { 5 })",
+        "if true { 5 } else { \"a\" }",
+        "case 1 { 1 => 5, _ => { \"a\" } }",
+        "cond { true => 5, false => \"a\" }",
+        "fn f(b: Bool) Void { if b { if !b { 5 } else { \"a\" } } else { 1.5 } }",
+        "for i in 0..2 { if i == 0 { 5 } else { \"a\" } }",
+        "defer if true { 5 } else { \"a\" }",
+    ] {
+        assert_eq!(check_errors(src), Vec::<String>::new(), "{src}");
+    }
+}
+
+#[test]
+fn test_values_are_not_dropped_elsewhere() {
+    for src in [
+        "x: Void = 5",
+        "fn f() Void { return 5 }",
+        "fn f(x: Void) Void {}\nf(5)",
+        "type R = .{ v: Void }\nr := R.{ v: 5 }",
+        "fn f() Result<Void, String> { .Ok(5) }",
+        "fn call(f: fn(Int) Void) Void { f(1) }\nfn same(n: Int) Int { n }\ncall(same)",
+        "f: fn() Void = fn() Int { 5 }",
+        "fn f(b: Bool) { if b { 1 } else { \"a\" } }",
+        "x := if true { 1 } else { \"a\" }",
+        // `Void` is not written, but found for a type parameter, before or after the closure.
+        "fn both<T>(a: T, b: fn() T) Void {}\nboth({}, fn() { 5 })",
+        "fn both<T>(a: fn() T, b: T) Void {}\nboth(fn() { 5 }, {})",
+    ] {
+        let joined = check_errors(src).join("\n");
+        assert!(joined.contains("Type mismatch"), "{src}: {joined}");
+    }
+}

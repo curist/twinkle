@@ -101,7 +101,7 @@ fn matches<T: Eq>(xs: Vector<T>, m: Model, make: fn(Int) T, context: String) Res
   if xs.get(m.size) != .None {
     return .Err("${context}: get past the end returned a value")
   }
-  .Ok({})
+  .Ok
 }
 
 fn next_seed(seed: Int) Int {
@@ -219,7 +219,7 @@ fn random_edits<T: Eq>(seed: Int, steps: Int, keep_old: Bool, make: fn(Int) T) R
       try matches(old, old_model, make, "${context}, earlier version")
     }
   }
-  .Ok({})
+  .Ok
 }
 
 fn check_family<T: Eq>(make: fn(Int) T) Result<Void, String> {
@@ -233,7 +233,7 @@ fn check_family<T: Eq>(make: fn(Int) T) Result<Void, String> {
   for seed in 1..4 {
     try grow_and_cut(seed, 10, make)
   }
-  .Ok({})
+  .Ok
 }
 
 type Version<T> = .{ xs: Vector<T>, model: Model }
@@ -311,7 +311,7 @@ fn grow_and_cut<T: Eq>(seed: Int, rounds: Int, make: fn(Int) T) Result<Void, Str
   for version, i in kept {
     try matches(version.xs, version.model, make, "version ${i} after ${rounds} rounds")
   }
-  .Ok({})
+  .Ok
 }
 
 // The sequence that first showed the defect, without generic helpers. The model is

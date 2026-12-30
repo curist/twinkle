@@ -66,7 +66,7 @@ fn assert_shown(source: String, names: String, shown: Vector<(String, String)>) 
     return if help.contains("for example") {
       .Err("${help}: ${source}")
     } else {
-      .Ok({})
+      .Ok
     }
   }
 
@@ -75,7 +75,7 @@ fn assert_shown(source: String, names: String, shown: Vector<(String, String)>) 
   if left.len() > 0 {
     .Err("${left.map(fn(d) { d.message() })}: ${right}")
   } else {
-    .Ok({})
+    .Ok
   }
 }
 
@@ -107,7 +107,7 @@ fn test_shown_type() Result<Void, String> {
     try assert_shown(source, "`c`", [("c", "Cell<Vector<${ty}>>")])
   }
 
-  .Ok({})
+  .Ok
 }
 
 // No annotation is better than a wrong one.
@@ -133,7 +133,7 @@ fn test_no_type_shown() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The function uses two values whose types are not known.

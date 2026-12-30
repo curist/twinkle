@@ -257,7 +257,7 @@ pub fn suite() runner.Suite {
             }
           }
         }
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -279,7 +279,7 @@ pub fn suite() runner.Suite {
             0,
           )
         }
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -302,7 +302,7 @@ pub fn suite() runner.Suite {
           try assert.equal(cands.filter(fn(c) { c.structural_ok }).len(), regions)
           try assert.equal(cands.filter(fn(c) { !c.structural_ok }).len(), rejected)
         }
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -339,7 +339,7 @@ pub fn suite() runner.Suite {
             try assert.equal(reasons(fold), [""])
           }
         }
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -358,7 +358,7 @@ pub fn suite() runner.Suite {
             1,
           )
         }
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -412,7 +412,7 @@ pub fn suite() runner.Suite {
         src := "fn build(base: Vector<Int>) Vector<Int> {\n  acc := base\n  for x in [1, 2] { acc = acc.append(x) }\n  acc\n}\nprintln(build([9]).len().to_string())\n"
         try assert.equal(clean_count(src), 1)
         try assert.equal(certified_count(src), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -460,7 +460,7 @@ pub fn suite() runner.Suite {
         try assert.equal(vs.len(), 1)
         try assert.is_false(vs[0].linearly_folded)
         try assert.str_contains(vs[0].reason, "structural")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -494,7 +494,7 @@ pub fn suite() runner.Suite {
         try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_from")), 1)
         try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_push")), 1)
         try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_freeze")), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -510,7 +510,7 @@ pub fn suite() runner.Suite {
         try assert.equal(count_calls_to(fn_b.body, a.builtins.id("vector$builder_push")), 1)
         try assert.equal(count_calls_to(fn_b.body, a.builtins.id("vector$builder_freeze")), 1)
         try assert.equal(count_calls_to(fn_b.body, a.builtins.id("vector$builder_new")), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -558,7 +558,7 @@ pub fn suite() runner.Suite {
         try assert.equal(base[0], 0)
         try assert.equal(base[31], 31)
         try assert.equal(base[63], 63)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -573,7 +573,7 @@ pub fn suite() runner.Suite {
         try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_push")), 2)
         try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_from")), 2)
         try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_freeze")), 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -586,7 +586,7 @@ pub fn suite() runner.Suite {
         fn_m := find_func(anf2, "m")
         try assert.is_true(count_calls_to(fn_m.body, a.builtins.method_id("Vector", "append")) >= 1)
         try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_push")), 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -632,7 +632,7 @@ pub fn suite() runner.Suite {
 
         // Dead: the fold-result temp's only use is the consume-reassign -> accept.
         try assert.is_true(builder_region_produce.fold_results_dead(fu1_function(false), cand))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -644,7 +644,7 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(v.len(), 3)
         try assert.equal(v[0] + v[1] + v[2], 6)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -671,7 +671,7 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(before, 1)
         try assert.equal(after, 0)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -685,7 +685,7 @@ pub fn suite() runner.Suite {
         fn_m := find_func(anf2, "m")
         try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_from")), 1)
         try assert.equal(count_calls_to(fn_m.body, a.builtins.id("vector$builder_push")), 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -710,7 +710,7 @@ pub fn suite() runner.Suite {
         }
         try assert.equal(a, ["x", "y"])
         try assert.equal(b, ["x", "y"])
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -763,7 +763,7 @@ pub fn suite() runner.Suite {
             try assert.equal(certified(builder_region.rewrite_module(a.opt, a.builtins)), 0)
           }
         }
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -807,7 +807,7 @@ pub fn suite() runner.Suite {
         // Unchanged: append remains, no builder_push spliced.
         try assert.equal(count_calls_to(out.body, a.builtins.id("vector$builder_push")), 0)
         try assert.is_true(count_calls_to(out.body, a.builtins.method_id("Vector", "append")) >= 1)
-        .Ok({})
+        .Ok
       },
     )
     .test(

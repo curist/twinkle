@@ -57,7 +57,7 @@ pub fn suite() runner.Suite {
         try assert.equal(edit.start, 21)
         try assert.equal(edit.end, 22)
         try assert.equal(edit.replacement, ",\n  .Circle(value0) => {},\n  .UnitSquare => {},\n")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -75,7 +75,7 @@ pub fn suite() runner.Suite {
         edits := try json.decode(fixes[0], json.field("edits", json.list(json.raw())))
         start := try json.decode(edits[0], json.field("start", json.int()))
         try assert.equal(start, 21)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -93,7 +93,7 @@ pub fn suite() runner.Suite {
         try assert.equal(fixes.len(), 1)
         title := try json.decode(fixes[0], json.field("title", json.string()))
         try assert.equal(title, "remove unused import `foo`")
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -111,7 +111,7 @@ pub fn suite() runner.Suite {
         try assert.equal(title, "add missing arms: .Circle, .UnitSquare")
         kind := try json.decode(actions[0], json.field("kind", json.string()))
         try assert.equal(kind, "quickfix")
-        .Ok({})
+        .Ok
       },
     )
 }

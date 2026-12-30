@@ -33,7 +33,7 @@ pub fn suite() runner.Suite {
         // direct sum equality (not nested in a record) too
         try assert.is_true(make_typed_col(3) == make_typed_col(3))
         try assert.is_false(make_typed_col(3) == make_typed_col(4))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -44,7 +44,7 @@ pub fn suite() runner.Suite {
         c: Vector<Int> = [1, 2, 4]
         try assert.is_true(a == b)
         try assert.is_false(a == c)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -61,7 +61,7 @@ pub fn suite() runner.Suite {
         c["right"] = 3
         try assert.is_true(a == b)
         try assert.is_false(a == c)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -72,7 +72,7 @@ pub fn suite() runner.Suite {
         c: Vector<Option<Vector<Int>>> = [.Some([1, 2]), .None, .Some([4])]
         try assert.is_true(a == b)
         try assert.is_false(a == c)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -87,7 +87,7 @@ pub fn suite() runner.Suite {
         try assert.is_true([same] == [other])
         try assert.is_true(same_opt_a == same_opt_b)
         try assert.is_true(same_opt_a == other_opt)
-        .Ok({})
+        .Ok
       },
     )
 }

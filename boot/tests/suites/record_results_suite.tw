@@ -372,7 +372,7 @@ fn test_in_place() Result<Void, String> {
       "${name} makes a record",
     )
   }
-  .Ok({})
+  .Ok
 }
 
 fn exits_with(src: String, want: Int) Result<Void, String> {
@@ -419,7 +419,7 @@ fn test_depth() Result<Void, String> {
     got := try codegen_harness.run_exit_code("use @std.proc\n${start}${src}\n")
     try assert.ok(got == want, "${says}: ${got}")
   }
-  .Ok({})
+  .Ok
 }
 
 // `return` gives up the frame, also where the result is the fields of a record and the function

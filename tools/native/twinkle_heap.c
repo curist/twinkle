@@ -135,6 +135,8 @@ static __attribute__((noinline)) void add_registers_and_stack(void) {
   __asm__ volatile("" : : "r"(registers) : "memory");
 }
 
+// After `trace`, only what is alive is known.
+static bool is_marked(tw_ref r) { return tw_collector_is_sound_reference(HEAP, (int64_t)r); }
 static void add_reference(tw_ref r) { tw_collector_add_root(HEAP, (int64_t)r); }
 static void add_words(char *from, char *to) { tw_collector_add_words(HEAP, (int64_t)from, (int64_t)to); }
 
@@ -183,6 +185,7 @@ static __attribute__((noinline)) uint64_t collect(void) {
   add_registers_and_stack();
   tw_each_task_root(add_reference, add_words);
   tw_collector_trace(HEAP);
+  tw_forget_failures(is_marked);
   if (options.check) {
     int64_t unknown = tw_collector_unknown_object(HEAP);
     if (unknown) mistake("something was marked that is no object", unknown);

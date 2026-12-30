@@ -12,7 +12,7 @@ fn assert_exits(source: String, expected: Int) Result<Void, String> {
   got := try codegen_harness.run_exit_code("use @std.proc\n".concat(source))
 
   if got == expected {
-    .Ok({})
+    .Ok
   } else {
     .Err("exit code ${got}, not ${expected}: ${source}")
   }
@@ -33,7 +33,7 @@ fn assert_message(source: String, expected: String) Result<Void, String> {
   found := messages(source)
 
   if found.any(fn(m) { m.contains(expected) }) and !found.any(fn(m) { m.contains("compiler bug") }) {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}, not ${expected}: ${source}")
   }
@@ -59,7 +59,7 @@ fn assert_everywhere(functions: Vector<String>, uses: String, expected: Int) Res
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Helpers that give an empty vector: `make`, called as `call`.
@@ -103,7 +103,7 @@ fn test_two_types() Result<Void, String> {
     try assert_exits("one := [1]\n${values}\n${helpers}\n${end}", 9)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_other_results() Result<Void, String> {
@@ -139,7 +139,7 @@ fn test_other_results() Result<Void, String> {
     try assert_everywhere(functions, uses, 9)
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_function_values() Result<Void, String> {
@@ -151,7 +151,7 @@ fn test_function_values() Result<Void, String> {
     try assert_everywhere(["fn make() { [] }"], uses, 9)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // A part that nothing depends on can have any type.
@@ -187,7 +187,7 @@ fn test_never_returning() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 fn test_errors() Result<Void, String> {
@@ -217,7 +217,7 @@ fn test_errors() Result<Void, String> {
     try assert_message(source, message)
   }
 
-  .Ok({})
+  .Ok
 }
 
 // A top-level value that such a function uses does not make its result depend on it.
@@ -245,7 +245,7 @@ fn test_signature() Result<Void, String> {
   names := sig.type_params.map(fn(p) { p.name })
 
   if names.len() == 3 and names[0] == "A" {
-    .Ok({})
+    .Ok
   } else {
     .Err("type parameters ${names}")
   }
@@ -285,7 +285,7 @@ fn test_endless_types() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // `times` pairs around `first`, each with the one before in both places.
@@ -334,7 +334,7 @@ fn test_large_types() Result<Void, String> {
   found := messages("${last}${chain(40)}\nf0(1)\n")
 
   if found.len() == 1 and found[0].contains("too large to infer") {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}")
   }
@@ -378,7 +378,7 @@ fn test_slow_growth() Result<Void, String> {
   )
 
   if found.len() == 2 and found.any(fn(m) { m.contains("infinite type") }) {
-    .Ok({})
+    .Ok
   } else {
     .Err("${found}")
   }
@@ -405,7 +405,7 @@ fn test_endless_type_of_a_value() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Each place gets its type from the next one, and the last one is used at two types. So the
@@ -434,7 +434,7 @@ fn test_many_rounds_without_shared_type() Result<Void, String> {
     }
   }
 
-  .Ok({})
+  .Ok
 }
 
 // Each call moves the types on by one place. It takes as many rounds to know them all, but
@@ -477,7 +477,7 @@ fn test_many_rounds() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 // The names of the parameters that the checker adds are not those of the program.
@@ -489,7 +489,7 @@ fn test_names_like_inferred_ones() Result<Void, String> {
     )
   }
 
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {

@@ -76,7 +76,7 @@ fn overwrite<T>(k: Kind<T>, v: Version<T>, key: Int) Version<T> {
 fn write_between<T>(k: Kind<T>, v: Version<T>) Result<Void, String> {
   n := v.keys.len()
   if n == 0 {
-    return .Ok({})
+    return .Ok
   }
   xs := v.xs
   xs[n - 1] = k.make(100)
@@ -176,14 +176,14 @@ fn check<T>(k: Kind<T>, v: Version<T>, what: String) Result<Void, String> {
   if v.xs.get(n).is_some() {
     return .Err("${what}: an element after the last of ${n}")
   }
-  .Ok({})
+  .Ok
 }
 
 fn check_all<T>(k: Kind<T>, versions: Vector<Version<T>>, what: String) Result<Void, String> {
   for v, i in versions {
     try k.check(v, "${what}, version ${i}")
   }
-  .Ok({})
+  .Ok
 }
 
 // Every length has versions made by appending one element after the other, which share arrays,
@@ -372,7 +372,7 @@ fn check_kind<T>(k: Kind<T>) Result<Void, String> {
   for seed in 1..13 {
     try k.at_random(seed * 7919, 60)
   }
-  .Ok({})
+  .Ok
 }
 
 type Item = .{ id: Int }
@@ -675,7 +675,7 @@ pub fn suite() runner.Suite {
         for n in 0..70 {
           try in_every_place(n)
         }
-        .Ok({})
+        .Ok
       },
     )
 }

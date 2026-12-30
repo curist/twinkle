@@ -16,49 +16,49 @@ pub fn suite() runner.Suite {
       "str_eq",
       fn() {
         try assert.equal("hello", "hello")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "str_contains",
       fn() {
         try assert.str_contains("hello world", "world")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "str_starts_with",
       fn() {
         try assert.str_starts_with("twinkle", "twin")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "str_ends_with",
       fn() {
         try assert.str_ends_with("twinkle", "kle")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "int_eq",
       fn() {
         try assert.equal(42, 42)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "is_true",
       fn() {
         try assert.is_true(1 + 1 == 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "is_false",
       fn() {
         try assert.is_false(1 > 2)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -66,7 +66,7 @@ pub fn suite() runner.Suite {
       fn() {
         opt: Int? = .Some(5)
         try assert.is_some(opt)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -74,42 +74,42 @@ pub fn suite() runner.Suite {
       fn() {
         opt: Int? = .None
         try assert.is_none(opt)
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "ok",
       fn() {
         try assert.ok(true, "should not fail")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "is_ok",
       fn() {
         try assert.is_ok(parse_port("8080"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "is_err",
       fn() {
         try assert.is_err(parse_port("abc"))
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "err_eq",
       fn() {
         try assert.err_eq(parse_port("oops"), "invalid port: oops")
-        .Ok({})
+        .Ok
       },
     )
     .test(
       "err_contains",
       fn() {
         try assert.err_contains(parse_port("bad"), "invalid port")
-        .Ok({})
+        .Ok
       },
     )
 }

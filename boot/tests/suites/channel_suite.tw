@@ -1,6 +1,8 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+type Link = .{ next: Channel<Link>, name: String }
+
 fn recv_int(ch: Channel<Int>) Int? {
   value := try ch.recv()
   .Some(value)
@@ -9,13 +11,13 @@ fn recv_int(ch: Channel<Int>) Int? {
 fn expect_closed(result: Result<Void, SendError>) Result<Void, String> {
   case result {
     .Ok(_) => .Err("expected send to fail because the channel was closed"),
-    .Err(.Closed) => .Ok({}),
+    .Err(.Closed) => .Ok,
   }
 }
 
 fn send_with_try(ch: Channel<Int>, value: Int) Result<Void, SendError> {
   try ch.send(value)
-  .Ok({})
+  .Ok
 }
 
 pub fn suite() runner.Suite {
@@ -28,7 +30,7 @@ pub fn suite() runner.Suite {
         producer := Task.spawn(fn() { ch.send(42) })
         try assert.equal(ch.recv(), .Some(42))
         try assert.is_ok(producer.await())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -41,7 +43,7 @@ pub fn suite() runner.Suite {
         try assert.equal(task.await(), 3)
         try assert.equal(task.await(), 3)
         try assert.equal(other.await(), 4)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -54,7 +56,7 @@ pub fn suite() runner.Suite {
         try assert.equal(ch.recv(), .Some(1))
         try assert.equal(ch.recv(), .Some(2))
         try assert.equal(ch.recv(), .None)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -74,7 +76,7 @@ pub fn suite() runner.Suite {
         try assert.is_ok(producer.await())
         try assert.is_true(sent.get())
         try assert.equal(ch.recv(), .Some(2))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -92,7 +94,7 @@ pub fn suite() runner.Suite {
         }
 
         try assert.equal(sum, 12)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -112,7 +114,7 @@ pub fn suite() runner.Suite {
         consumer.await()
         try assert.equal(got.get(), -1)
         try expect_closed(ch.send(1))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -123,7 +125,7 @@ pub fn suite() runner.Suite {
         Task.yield()
         ch.close()
         try expect_closed(producer.await())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -132,7 +134,7 @@ pub fn suite() runner.Suite {
         ch: Channel<Int> = Channel.new()
         ch.close()
         try expect_closed(send_with_try(ch, 1))
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -141,7 +143,7 @@ pub fn suite() runner.Suite {
         ch: Channel<Int> = Channel.new()
         ch.close()
         try assert.equal(recv_int(ch), .None)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -152,7 +154,7 @@ pub fn suite() runner.Suite {
         ch.close()
         try assert.equal(ch.recv(), .Some(.None))
         try assert.equal(ch.recv(), .None)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -163,7 +165,7 @@ pub fn suite() runner.Suite {
         ch.close()
         try assert.is_some(ch.recv())
         try assert.is_none(ch.recv())
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -178,7 +180,7 @@ pub fn suite() runner.Suite {
             for i in range(10) {
               try ch.send(p * 10 + i)
             }
-            .Ok({})
+            .Ok
           })
         }
 
@@ -207,7 +209,7 @@ pub fn suite() runner.Suite {
 
         // Sum of 0..30 — proves no value was duplicated or dropped.
         try assert.equal(sum.get(), 435)
-        .Ok({})
+        .Ok
       },
     )
     .test(
@@ -225,7 +227,47 @@ pub fn suite() runner.Suite {
         try assert.is_true(ch.recv() == .Some(.Ok(.None)))
         try assert.is_true(ch.recv() == .Some(.Err("x")))
         try assert.is_true(ch.recv() == .None)
-        .Ok({})
+        .Ok
+      },
+    )
+    .test(
+      "channels can lead to themselves and to each other",
+      fn() {
+        a: Channel<Link> = Channel.bounded(2)
+        b: Channel<Link> = Channel.bounded(1)
+        a.send(.{ next: a, name: "to a" })
+        a.send(.{ next: b, name: "to b" })
+        b.send(.{ next: a, name: "back" })
+        names := collect _ in 0..2 {
+          case a.recv() {
+            .Some(l) => {
+              try assert.is_true(l.next == a or l.next == b)
+              l.name
+            },
+            .None => "none",
+          }
+        }
+        try assert.is_true(names == ["to a", "to b"])
+        try assert.is_false(a == b)
+        case b.recv() {
+          .Some(l) => assert.is_true(l.next == a),
+          .None => .Err("the channel is empty"),
+        }
+      },
+    )
+    .test(
+      "a value is still there after the ring of its channel grew and was empty again",
+      fn() {
+        ch: Channel<Int> = Channel.bounded(1000)
+        for round in 1..4 {
+          for i in 0..100 * round {
+            ch.send(i)
+          }
+          for i in 0..100 * round {
+            try assert.is_true(ch.recv() == .Some(i))
+          }
+        }
+        .Ok
       },
     )
 }
