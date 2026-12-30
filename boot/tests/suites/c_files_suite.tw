@@ -1,5 +1,5 @@
 // The C of a program is in files that stay the same when their part of it does. What
-// `tools/native/build.sh` makes of that is for `tools/native/files_check.py`.
+// `twk build --native` makes of that is for `tools/native/files_check.py`.
 use @std.testing.assert as assert
 use @std.testing as runner
 

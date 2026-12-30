@@ -1,0 +1,287 @@
+//! Makes a native program: writes C into a folder of its own, compiles what the store does not have, and links.
+//!
+//! Clang runs in that folder and gets only relative paths, so nothing that it writes depends on where
+//! somebody builds. Nobody else knows the folder, so what was hashed is what clang reads.
+
+use @std.crypto
+use @std.fs
+use @std.path
+use @std.proc
+
+use lib.native.request.{Request, Written}
+use lib.native.runtime
+use lib.native.store
+use lib.native.store.{Store}
+use lib.native.toolchain
+use lib.native.toolchain.{Toolchain}
+
+/// What a build has done.
+pub type Report = .{
+  /// How many files belong to the program.
+  files: Int,
+  /// The names of those that were compiled.
+  compiled: Vector<String>,
+  /// Warnings of the C compiler.
+  messages: String,
+}
+
+// One file that becomes one object.
+type Unit = .{
+  name: String,
+  // None for a file that is in the folder already.
+  text: String?,
+  size: Int,
+  key: String,
+}
+
+type Build = .{ tools: Toolchain, kept: Store, folder: String, common: String, jobs: Int }
+
+// Compilers read these, so a file can become another object with another value.
+variables_of_COMPILERS := [
+  "SDKROOT",
+  "DEVELOPER_DIR",
+  "MACOSX_DEPLOYMENT_TARGET",
+  "CPATH",
+  "C_INCLUDE_PATH",
+  "COMPILER_PATH",
+  "CCC_OVERRIDE_OPTIONS",
+  "ZIG_LIB_DIR",
+]
+
+default_JOBS := 8
+
+pub fn build(req: Request) Result<Report, String> {
+  if fs.list_dir(req.out).is_ok() {
+    return .Err("'${req.out}' is a folder, so the program needs another name (-o)")
+  }
+  jobs := try store.number_in(req, "TWINKLE_JOBS", default_JOBS)
+  tools := try toolchain.find(req)
+  files := try runtime.files(req)
+  kept := try store.open(req)
+  folder := try kept.building_folder()
+
+  headers := files.filter(fn(f) { f.name.ends_with(".h") })
+  common := store.key(
+    [
+      store.key(tools.words),
+      store.key(tools.options),
+      store.key(tools.options.map(content_behind)),
+      store.key(tools.identity),
+      tools.system,
+      store.key(variables_of_COMPILERS.map(fn(name) { req.variable(name) })),
+    ].concat(
+      headers.map(fn(f) {
+        store.key([f.name, f.text])
+      }),
+    ),
+  )
+
+  b := Build.{ tools, kept, folder, common, jobs: Int.max(jobs, 1) }
+  result := b.build_in_folder(req, files, headers)
+  store.remove_all(folder)
+  result
+}
+
+// An option can name a file, as `-fprofile-use=FILE` does. Then its content counts.
+fn content_behind(option: String) String {
+  file := case option.index_of("=") {
+    .Some(at) => option.slice(at + 1, option.len()),
+    .None => option,
+  }
+  if !path.is_absolute(file) {
+    return ""
+  }
+  hash_of_file(file).unwrap_or("")
+}
+
+fn hash_of_file(file: String) Result<String, fs.FsError> {
+  content := try fs.read_buffer(file)
+  hash := crypto.sha256_buf(content).hex()
+  content.free()
+  .Ok(hash)
+}
+
+fn build_in_folder(b: Build, req: Request, files: Vector<Written>, headers: Vector<Written>) Result<
+  Report,
+  String,
+> {
+  try b.make_folder("objects")
+  for header in headers {
+    try b.write(header.name, header.text)
+  }
+
+  sources := files.filter(fn(f) { f.name.ends_with(".c") })
+  by_hand := req.more_c
+  case req.program {
+    .Files(own) => sources = own.concat(sources),
+    .ByHand(file) => by_hand = [file].concat(by_hand),
+  }
+  units := sources.map(fn(f) { b.unit(f) })
+  for file, i in by_hand {
+    units = .append(try b.preprocessed(file, i))
+  }
+
+  // By name, so that a change moves nothing else in the program.
+  units = .sort_by(fn(x, y) { String.compare(x.name, y.name) })
+
+  missing := units.filter(fn(u) { !b.kept.take(u.key, b.in_folder(object_of(u.name))) })
+  messages := try b.compile_all(missing.sort_by(fn(x, y) { Int.compare(y.size, x.size) }))
+  if missing.len() > 0 {
+    b.kept.clean(b.folder)
+  }
+  messages = .concat(try b.link(req, units))
+
+  .Ok(.{ files: units.len(), compiled: missing.map(fn(u) { u.name }), messages })
+}
+
+fn in_folder(b: Build, name: String) String {
+  path.join(b.folder, name)
+}
+
+fn object_of(name: String) String {
+  "objects/${name}.o"
+}
+
+fn make_folder(b: Build, name: String) Result<Void, String> {
+  fs
+    .mkdirp(b.in_folder(name))
+    .map_err(fn(_) {
+      "cannot make a folder in '${b.folder}'"
+    })
+}
+
+fn write(b: Build, name: String, text: String) Result<Void, String> {
+  fs
+    .write_text(b.in_folder(name), text)
+    .map_err(fn(_) {
+      "cannot write '${b.in_folder(name)}', maybe for lack of space"
+    })
+}
+
+// The name is a part of the key, because it can be in the object.
+fn unit(b: Build, f: Written) Unit {
+  .{
+    name: f.name,
+    text: .Some(f.text),
+    size: f.text.len(),
+    key: store.key([b.common, f.name, f.text]),
+  }
+}
+
+// C by hand can include what nobody here knows of. So the text that counts is what clang makes of it. Not
+// as `.i`, since zig takes no processor for such a file.
+fn preprocessed(b: Build, file: String, number: Int) Result<Unit, String> {
+  name := "by_hand_${number}_${path.basename(file)}"
+  done := try b.run_compiler(["-I", ".", "-E", toolchain.absolute(file), "-o", name])
+  if done.exit_code != 0 {
+    return .Err("the C compiler does not accept '${file}':\n${done.stderr}")
+  }
+  hash := try hash_of_file(b.in_folder(name)).map_err(fn(_) {
+    "cannot read what the C compiler made of '${file}'"
+  })
+  .Ok(.{ name, text: .None, size: 0, key: store.key([b.common, name, hash]) })
+}
+
+fn run_compiler(b: Build, words: Vector<String>) Result<proc.Finished, String> {
+  b.run(b.tools.words.concat(b.tools.options).concat(words))
+}
+
+fn run(b: Build, words: Vector<String>) Result<proc.Finished, String> {
+  cmd := proc.command(words)
+  cmd.folder = b.folder
+  cmd.env["LC_ALL"] = "C"
+
+  // Zig keeps each object as well, but without a limit. So only until the end of this build. What it has for
+  // all programs is in its global cache.
+  cmd.env["ZIG_LOCAL_CACHE_DIR"] = b.in_folder("zig")
+  cmd
+    .run()
+    .map_err(fn(why) {
+      "'${words[0]}' cannot be started: ${toolchain.why_not(why)}"
+    })
+}
+
+// What came of the file at a place in the list: warnings, or the error.
+type Compiled = .{ at: Int, result: Result<String, String> }
+
+// Several at a time: each task takes the next file until there is none, or until one fails. Gives the
+// warnings.
+fn compile_all(b: Build, units: Vector<Unit>) Result<String, String> {
+  next := Cell.new(0)
+  failed := Cell.new(false)
+  tasks := collect _ in 0..Int.min(b.jobs, units.len()) {
+    Task.spawn(fn() {
+      done: Vector<Compiled> = []
+      for next.get() < units.len() and !failed.get() {
+        i := next.get()
+        next.set(i + 1)
+        result := b.make_object(units[i])
+        if result.is_err() {
+          failed.set(true)
+        }
+        done = .append(.{ at: i, result })
+      }
+      done
+    })
+  }
+
+  all: Vector<Compiled> = []
+  for task in tasks {
+    all = .concat(task.await())
+  }
+  warnings := ""
+  for entry in all.sort_by(fn(x, y) { Int.compare(x.at, y.at) }) {
+    warnings = .concat(try entry.result)
+  }
+  .Ok(warnings)
+}
+
+// From the text to an object in the folder, which the store keeps. Whatever happens in between has to be in
+// the key.
+fn make_object(b: Build, u: Unit) Result<String, String> {
+  case u.text {
+    .Some(text) => try b.write(u.name, text),
+    .None => {},
+  }
+  object := object_of(u.name)
+  done := try b.run_compiler(["-c", u.name, "-o", object])
+  if done.exit_code != 0 {
+    return .Err("the C compiler does not accept ${u.name}:\n${done.stderr}")
+  }
+  try b.kept
+    .put(u.key, b.in_folder(object), b.folder)
+    .map_err(fn(_) {
+      "cannot write into '${b.kept.folder}', maybe for lack of space"
+    })
+  .Ok(done.stderr)
+}
+
+fn link(b: Build, req: Request, units: Vector<Unit>) Result<String, String> {
+  out := toolchain.absolute(req.out)
+  debugger := req.c_options.contains("-g")
+
+  // On macOS a program has the names of these files, which are different each time. This leaves them out.
+  names := if b.tools.is_for_macos() and !debugger {
+    ["-Wl,-S"]
+  } else {
+    []
+  }
+  words := units
+    .map(fn(u) { object_of(u.name) })
+    .concat(["-o", out, "-lm"])
+    .concat(req.link_options)
+    .concat(names)
+  done := try b.run_compiler(words)
+  if done.exit_code != 0 {
+    return .Err("the program cannot be linked:\n${done.stderr}")
+  }
+
+  // On macOS the lines are only in the object files, which go now.
+  if b.tools.is_for_macos() and debugger {
+    collected := try b.run(["dsymutil", out])
+    if collected.exit_code != 0 {
+      return .Err("dsymutil fails:\n${collected.stderr}")
+    }
+  }
+  .Ok(done.stderr)
+}

@@ -68,10 +68,14 @@ run_cmd := command
   .add_option("target", "In project mode, the project entry to run")
 
 build_cmd := command
-  .make("build", "Compile to linked WAT or Wasm, or to C")
+  .make("build", "Compile to linked WAT or Wasm, to C, or to a native program")
   .add_positional("file", "Path to a .tw source file (omit for project mode)")
-  .add_short_option("output", "o", "Output path (.wat or .wasm)")
+  .add_short_option("output", "o", "Output path (.wat or .wasm, or the program with --native)")
   .add_option("c-files", "Write C into this folder instead, one file for each part")
+  .add_flag("native", "Build a native program, with the C compiler in CC, zig or clang")
+  .add_option("system", "With --native, another system, such as x86_64-linux-musl")
+  .add_option("c-options", "With --native, more options for the C compiler, such as \"-O0 -g\"")
+  .add_flag("verbose", "With --native, say which files were compiled")
   .add_option(
     "target",
     "In project mode, the entry to build; also selects a lib entry with --lib/--node/--web",

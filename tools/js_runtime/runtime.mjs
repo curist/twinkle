@@ -826,7 +826,7 @@ function makeHostImports(b, runtime) {
       throw new Error("twinkle_runtime.sleep requires the async JSPI runtime");
     },
     run_process: () => {
-      throw new Error("twinkle_runtime.run_process requires the async JSPI runtime");
+      throw new Error("proc.run needs a runtime where a program can wait (JSPI), and does not work in a library");
     },
     runs_wasm: () => 1,
     run_wasm: (bytesRef, argvRef, srcRootRef) => {

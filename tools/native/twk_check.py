@@ -47,6 +47,16 @@ CASES = [
     ('new', [['new', 'fresh'], ['new', 'fresh'], ['new', 'Not good'], ['new']]),
     ('init', [['init', 'fresh'], ['init', 'shapes'], ['init']]),
 ]
+# Programs, with the C compiler of the machine. The store is among the files that are compared.
+NATIVE = [
+    ('build native', [['build', 'cmd/main.tw', '--native', '-o', 'new/folder/app'], ['build', 'cmd/main.tw', '--native', '--verbose'],
+                      ['build', 'cmd/other.tw', '--native', '--c-options', '-O0 -DTW_COUNT', '--verbose'], ['build', '--native', '--target', 'other']]),
+    ('build from C', [['build', 'cmd/main.tw', '--c-files', 'c'], ['build', 'c', '--native', '-o', 'app', '--verbose'],
+                      ['build', 'c/program.c', '--native', '-o', 'half'], ['build', 'c', '--native'], ['build', 'cmd', '--native', '-o', 'app']]),
+    ('build native, errors', [['build', 'wrong.tw', '--native'], ['build', 'cmd/main.tw', '--native', '-o', 'cmd'], ['build', '--native', '--lib'],
+                              ['build', 'cmd/main.tw', '--native', '--c-files', 'c'], ['build', 'cmd/main.tw', '--system', 'x'],
+                              ['build', 'cmd/main.tw', '--native', '--c-options', '-no-such-option']]),
+]
 # In the repository itself, which none of them changes.
 LARGE = [['check'], ['lint'], ['fmt', '--check'], ['ir', 'boot/lib/json.tw', '--opt'], ['lint', 'boot/tests/main.tw']]
 ASKED = ['hover', 'definition', 'typeDefinition', 'references', 'prepareRename', 'rename', 'documentHighlight', 'completion', 'signatureHelp']
@@ -217,7 +227,7 @@ def main():
             def act(command, place):
                 done = {}
                 for i, line in enumerate(lines):
-                    found = run([*command, *line], place)
+                    found = run([*command, *line], place, {'TWINKLE_STORE': 'store'})
                     done |= {f'{i + 1}. twk {" ".join(line)} {k}': v for k, v in found.items()}
                     done[f'{i + 1}. twk {" ".join(line)} writes'] = files_of(place)
                 return done
@@ -226,7 +236,9 @@ def main():
         def large(line):
             return f'the compiler: {" ".join(line)}', differences(*(run([*command, *line], ROOT) for command in makers.values()))
 
-        wanted = [(name, lines) for name, lines in CASES if not args.names or name in args.names]
+        # A container has no compiler.
+        there = not natively([])
+        wanted = [(name, lines) for name, lines in CASES + NATIVE * there if not args.names or name in args.names]
         done = [pool.submit(case, *c) for c in wanted]
         if not args.names or 'large' in args.names:
             done += [pool.submit(large, line) for line in LARGE]
@@ -234,6 +246,14 @@ def main():
             report(*result.result())
         if not args.names or 'lsp' in args.names:
             report('language server', differences(*in_copy('lsp', lambda command, place: talk([*command, 'lsp'], place))))
+        if not args.names or 'no compiler' in args.names:
+            # What the shell finds without a PATH of its own is not looked at.
+            nothing = {} if not there else {'PATH': '/no/such/folder', 'CC': ''}
+            place = f'{work}/no_compiler'
+            shutil.copytree(f'{HERE}/commands', place)
+            found = run([*makers['native'], 'build', 'cmd/main.tw', '--native'], place, nothing)
+            good = found['ends with'] == 1 and b'there is no C compiler: install zig' in found['writes to stderr'] and not os.path.exists(f'{place}/cmd/main')
+            report('native: no C compiler', [] if good else [str(found)])
         if not args.names or 'wasm' in args.names:
             for line in ['run', 'cmd/main.tw'], ['run'], ['test']:
                 found = run([*makers['native'], *line], f'{HERE}/commands')

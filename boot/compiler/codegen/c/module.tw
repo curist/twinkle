@@ -1,6 +1,6 @@
 //! C for a linked module, in files that stay the same when their part of the program does.
 //!
-//! Clang takes most of the time of a native build, so `tools/native/build.sh` compiles only files
+//! Clang takes most of the time of a native build, so `twk build --native` compiles only files
 //! whose text is new. This is what keeps the text the same:
 //! - No number that is given out in order gets into it. Names come from `names`, and the ids of
 //!   types from their names, see `type_ids`.

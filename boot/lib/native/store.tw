@@ -1,0 +1,165 @@
+//! Compiled files, kept from one build to the next, for all programs of a user.
+//!
+//! A file is there under a hash of all that it was made from, so nobody ever has to decide whether it is still
+//! right. It gets its name only when it is complete. Several builds can use the store at the same time
+//! without waiting for each other: what one needs it copies into a folder of its own, and what is gone by then it
+//! makes again.
+
+use @std.crypto
+use @std.fs
+use @std.math
+use @std.path
+
+use lib.native.request.{Request}
+use lib.native.toolchain.{absolute}
+
+pub type Store = .{ folder: String, most_mb: Int }
+
+default_MB := 1000
+seconds_in_DAY := 86400
+
+pub fn open(req: Request) Result<Store, String> {
+  folder := case (
+    req.variable("TWINKLE_STORE"),
+    req.variable("XDG_CACHE_HOME"),
+    req.variable("HOME"),
+  ) {
+    ("", "", "") => return .Err("there is no place for compiled files: set HOME or TWINKLE_STORE"),
+    ("", "", home) => path.join(home, ".cache/twinkle/native"),
+    ("", cache, _) => path.join(cache, "twinkle/native"),
+    (chosen, _, _) => chosen,
+  }
+  folder = absolute(folder)
+  most_mb := try number_in(req, "TWINKLE_STORE_MB", default_MB)
+
+  case fs.mkdirp(folder) {
+    .Ok(_) => .Ok(.{ folder, most_mb }),
+    .Err(_) => .Err(
+      "cannot make the folder '${folder}' for compiled files (TWINKLE_STORE chooses another)",
+    ),
+  }
+}
+
+/// A variable that has to be a number, if there is one.
+pub fn number_in(req: Request, name: String, default: Int) Result<Int, String> {
+  case req.variable(name) {
+    "" => .Ok(default),
+    text => case Int.from_string(text) {
+      .Some(n) => if n >= 0 {
+        .Ok(n)
+      } else {
+        .Err("${name} is '${text}', which is less than nothing")
+      },
+      .None => .Err("${name} is '${text}', which is no number"),
+    },
+  }
+}
+
+/// The name for what is made from all these texts. Each comes with its length, so that no two lists look the same.
+pub fn key(parts: Vector<String>) String {
+  crypto
+    .sha256(
+      parts
+        .map(fn(part) {
+          "${part.len()}:${part}"
+        })
+        .join(""),
+    )
+    .hex()
+}
+
+/// A new folder that only this build uses. It is in the store, so that files can move from one to the
+/// other.
+pub fn building_folder(store: Store) Result<String, String> {
+  number := (math.random() * 1000000000000000.0).to_int()
+  folder := path.join(store.folder, "building.${number.to_hex()}")
+  case fs.mkdirp(folder) {
+    .Ok(_) => .Ok(folder),
+    .Err(_) => .Err("cannot write into '${store.folder}'"),
+  }
+}
+
+/// Copies what is kept under `key` to `to`. False if there is nothing.
+pub fn take(store: Store, key: String, to: String) Bool {
+  kept := store.path_of(key)
+  case copy(kept, to) {
+    .Ok(_) => {
+      // Another build may have removed it by now, and the copy is all that counts.
+      _ := fs.touch(kept)
+      true
+    },
+    .Err(_) => false,
+  }
+}
+
+/// Keeps the file at `from`. `folder` is the one of this build.
+pub fn put(store: Store, key: String, from: String, folder: String) Result<Void, fs.FsError> {
+  unfinished := path.join(folder, "${key}.new")
+  try copy(from, unfinished)
+  fs.rename(unfinished, store.path_of(key))
+}
+
+fn path_of(store: Store, key: String) String {
+  path.join(store.folder, "${key}.o")
+}
+
+fn copy(from: String, to: String) Result<Void, fs.FsError> {
+  content := try fs.read_buffer(from)
+  written := fs.write_buffer(to, content)
+  content.free()
+  written
+}
+
+type Kept = .{ file: String, size: Int, modified: Int }
+
+fn newest_first(a: Kept, b: Kept) Order {
+  case Int.compare(b.modified, a.modified) {
+    .Eq => String.compare(a.file, b.file),
+    order => order,
+  }
+}
+
+/// Removes what was not used for the longest time, until the rest is below the limit. Also folders of builds
+/// that somebody ended a day ago or earlier. Other builds do the same at the same time, so what is listed can be
+/// gone already. `folder` is the one of this build.
+pub fn clean(store: Store, folder: String) {
+  now := case fs.info(folder) {
+    .Ok(info) => info.modified,
+    .Err(_) => return,
+  }
+  kept: Vector<Kept> = []
+  for entry in fs.list_dir(store.folder).unwrap_or([]) {
+    file := path.join(store.folder, entry.name)
+    case fs.info(file) {
+      .Ok(info) => cond {
+        entry.name.ends_with(".o") => kept = .append(
+          .{ file, size: info.size, modified: info.modified },
+        ),
+        entry.name.starts_with("building.") and now - info.modified > seconds_in_DAY => remove_all(
+          file,
+        ),
+        _ => {},
+      },
+      .Err(_) => {},
+    }
+  }
+
+  all := 0
+  for k in kept.sort_by(fn(a, b) { newest_first(a, b) }) {
+    all = all + k.size
+    if all > store.most_mb << 20 {
+      _ := fs.remove(k.file)
+    }
+  }
+}
+
+/// Removes a folder with everything in it. Of a link only the link goes, whatever is behind it.
+pub fn remove_all(file: String) {
+  if fs.remove(file).is_ok() {
+    return
+  }
+  for entry in fs.list_dir(file).unwrap_or([]) {
+    remove_all(path.join(file, entry.name))
+  }
+  _ := fs.remove(file)
+}

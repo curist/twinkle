@@ -42,6 +42,8 @@ BUILDS = {
 }
 if os.environ.get('NATIVE_TARGET'):
     del BUILDS['check']
+# Copies of build.sh are not beside the compiler.
+os.environ.setdefault('TWK', f'{ROOT}/target/twk')
 # What build.sh needs beside the program.
 RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle_tasks.c', 'twinkle_process.c', 'twinkle_process.h', 'twinkle.h', 'twinkle_host.h', 'twinkle_processor.h',
            'twinkle_system.h', 'twinkle_text.h']
