@@ -548,3 +548,44 @@ fn test_nested_patterns_that_are_complete() {
         assert_eq!(check_errors(&src), Vec::<String>::new(), "{arms}");
     }
 }
+
+/// `.Ok` stands for `.Ok({})`, so its payload has to be `Void`, whether that is known by then or not.
+#[test]
+fn a_payload_that_is_not_void_cannot_be_left_out() {
+    for src in [
+        "x: Option<Void> = .Some",
+        "x: Option<Void> = .Some()",
+        "fn f(r: Result<Void, Int>) Int { case r { .Ok => 1, .Err(n) => n } }",
+        "fn f(r: Option<Option<Void>>) Int { case r { .Some(.Some) => 1, .Some(.None) => 2, .None => 3 } }",
+        "fn same<T>(a: T, b: T) T { a }\nx: Option<Void> = same(.Some, .None)",
+    ] {
+        assert_eq!(check_errors(src), Vec::<String>::new(), "{src}");
+    }
+
+    for (src, missing) in [
+        ("x: Option<Int> = .Some", "`.Some` needs a value of type `Int`"),
+        (
+            "fn f<T>() Result<T, String> { .Ok }",
+            "`.Ok` needs a value of type `T`",
+        ),
+        (
+            "fn f(x: Option<Int>) Int { case x { .Some => 1, .None => 2 } }",
+            "`.Some` needs a value of type `Int`",
+        ),
+        (
+            "fn f(x: Option<Void>) Int { case x { .Some => 1 } }",
+            "Missing patterns: .None",
+        ),
+        (
+            "fn f(x: Option<Option<Void>>) Int { case x { .Some(.Some) => 1, .None => 2 } }",
+            "Missing patterns: .Some(.None)",
+        ),
+        (
+            "type P = { Both(Void, Void) }\nx: P = .Both",
+            "Expected 2 argument(s), found 0",
+        ),
+    ] {
+        let errors = check_errors(src).join("\n");
+        assert!(errors.contains(missing), "{src}\n{errors}");
+    }
+}

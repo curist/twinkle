@@ -32,6 +32,13 @@ pub enum TypeError {
         span: Span,
     },
 
+    /// A variant without its payload, which is not `Void`
+    MissingPayload {
+        variant: String,
+        ty: MonoType,
+        span: Span,
+    },
+
     /// Field doesn't exist on record type
     NoSuchField {
         record_type: String,
@@ -190,6 +197,12 @@ impl TypeError {
                     "Expected {} argument(s), found {}",
                     expected, actual
                 )),
+            ),
+            TypeError::MissingPayload { variant, ty, span } => self.format_error(
+                registry,
+                *span,
+                &format!("`.{variant}` needs a value of type `{}`", fmt_type(ty)),
+                None,
             ),
             TypeError::NoSuchField {
                 record_type,

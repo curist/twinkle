@@ -567,6 +567,13 @@ impl Lowerer {
         }
     }
 
+    fn payload_count(&self, type_id: TypeId, variant_idx: usize) -> usize {
+        self.type_env
+            .get_variants(type_id)
+            .and_then(|variants| variants.get(variant_idx))
+            .map_or(0, |variant| variant.fields.len())
+    }
+
     fn is_qualified_variant(&self, base: &Expr, name: &str) -> bool {
         self.try_resolve_type_from_expr(base)
             .map(|tid| self.type_env.get_variant_index(tid, name).is_some())
@@ -3018,6 +3025,15 @@ impl Lowerer {
                     lowered_args.push(self.lower_expr(f)?);
                 }
 
+                // `.Ok` stands for `.Ok({})`
+                if fields.is_empty() && self.payload_count(type_id, variant_idx) == 1 {
+                    lowered_args.push(CoreExpr {
+                        kind: CoreExprKind::LitVoid,
+                        ty: MonoType::Void,
+                        span,
+                    });
+                }
+
                 Some(CoreExprKind::Variant {
                     type_id,
                     variant: VariantId(variant_idx),
@@ -3773,6 +3789,10 @@ impl Lowerer {
                 // Safety net for fields beyond declared count (caught by type-checker)
                 for f in fields.iter().skip(field_types.len()) {
                     lowered_fields.push(self.lower_pattern(f, None)?);
+                }
+                // `.Ok` stands for `.Ok(_)` where the payload is `Void`
+                if fields.is_empty() && self.payload_count(type_id, variant_idx) == 1 {
+                    lowered_fields.push(CorePattern::Wildcard);
                 }
 
                 Some(CorePattern::Variant {

@@ -4183,6 +4183,25 @@ fn check_record_lit(
   }
 }
 
+// A variant written without its only payload, as `.Ok`, in an expression or a pattern. The value
+// left out is one of type `Void`, whatever is known about `payload` by now.
+fn leave_out_payload(
+  ctx: InferCtx,
+  name: String,
+  payload: MonoType,
+  s: Span,
+  diags: Vector<DiagKind>,
+) CheckOut {
+  u := ctx.unify(.Void, payload, s, [])
+
+  if u.diags.len() == 0 {
+    return .{ ctx: u.ctx, diags }
+  }
+
+  ty := ctx.type_as_written(zonk(payload, ctx.subst))
+  .{ ctx, diags: diags.append(.Error(.MissingPayload(.{ span: s, name, ty }))) }
+}
+
 fn check_variant_lit(
   name: String,
   args: Vector<Expr>,
@@ -4195,6 +4214,10 @@ fn check_variant_lit(
 
   case ctx.find_variant(name, zonked, s) {
     .Found(payloads) => {
+      if args.len() == 0 and payloads.len() == 1 {
+        return ctx.leave_out_payload(name, payloads[0], s, diags)
+      }
+
       if args.len() != payloads.len() {
         return .{
           ctx,
@@ -5122,6 +5145,10 @@ fn check_variant_pattern(
 
   case ctx.find_variant(name, zonked, s) {
     .Found(payloads) => {
+      if sub_pats.len() == 0 and payloads.len() == 1 {
+        return ctx.leave_out_payload(name, payloads[0], s, diags)
+      }
+
       if sub_pats.len() != payloads.len() {
         return .{
           ctx,

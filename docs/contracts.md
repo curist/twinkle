@@ -32,7 +32,7 @@ Multiple bounds use `+`:
 
 ```tw
 fn assert_equal<T: Eq + Stringify>(actual: T, expected: T) Result<Void, String> {
-  if actual == expected { .Ok({}) } else { .Err(actual.to_string()) }
+  if actual == expected { .Ok } else { .Err(actual.to_string()) }
 }
 ```
 

@@ -303,6 +303,7 @@ VariantExpr =
     "." UpperIdent [ "(" ArgList ")" ] ;
 (* Implementation note:
    - Expression shorthand: `.Ok(42)` or `.None`.
+   - Without its only payload, which has to be `Void`: `.Ok` is `.Ok({})`.
    - The variant name MUST start with an uppercase letter (UpperIdent);
      a lowercase name after `.` is a parse error.
    - Resolved by *expected type* in context.

@@ -1,0 +1,290 @@
+//! A variant with one payload can be written without it. The payload is then `Void`.
+
+use @std.fs
+use @std.testing.assert
+use @std.testing as runner
+
+use lib.module.loader
+use tests.helpers.codegen_harness
+use tests.helpers.programs
+use tests.helpers.quick_fixes
+
+types :=
+  \\type Step<T> = { Done(T), Next, Two(T, Int) }
+  \\
+  \\type Signal = { Go(Void), Stop, Wait(Int) }
+  \\
+  \\type Nothing = Void
+  \\
+  \\fn same<T>(a: T, b: T) T { a }
+  \\
+
+fn plain(text: String) String {
+  text.replace("\e[31;1m", "").replace("\e[36m", "").replace("\e[1m", "").replace("\e[0m", "")
+}
+
+// The titles of the errors in `src`, as `twk` prints them.
+fn titles(src: String) Vector<String> {
+  case programs.compile_source("${types}${src}") {
+    .Ok(_) => [],
+    .Err(e) => collect line in plain(e).lines() {
+      if line.starts_with("error: ") {
+        line.slice(7, line.len())
+      } else {
+        continue
+      }
+    },
+  }
+}
+
+fn rejected(cases: Vector<(String, Vector<String>)>) fn() Void!String {
+  fn() {
+    for (src, wanted) in cases {
+      try assert.equal((src, titles(src)), (src, wanted))
+    }
+
+    .Ok
+  }
+}
+
+fn accepted(sources: Vector<String>) fn() Void!String {
+  rejected(
+    sources.map(fn(src) {
+      (src, [])
+    }),
+  )
+}
+
+// The code of a program is the same with the short form and the long one.
+fn same_code(short: String, long: String) Void!String {
+  a := try codegen_harness.codegen_src("${types}${short}")
+  b := try codegen_harness.codegen_src("${types}${long}")
+  assert.ok(a == b, "different code for\n${short}\nand\n${long}")
+}
+
+fn test_program() Void!String {
+  folder := "${loader.find_project_root("boot")}/../tests/run"
+  source := try fs.read_text("${folder}/void_payload.tw").map_err(fn(_) { "no program" })
+  expected := try fs.read_text("${folder}/void_payload.expected").map_err(fn(_) { "no output" })
+
+  // It gathers what it would print, and exits with 1 if that is not its argument.
+  gathering :=
+    \\use @std.proc
+    \\said := Cell.new("")
+    \\fn say(x: String) Void { said.set(said.get().concat(x).concat("\n")) }
+    \\
+
+  check := "\nif proc.args()[0] != said.get() { println(said.get()) proc.exit(1) }\n"
+  code := try codegen_harness.run_with_args(
+    "${gathering}${source.replace("println(", "say(")}${check}",
+    [expected],
+  )
+  assert.equal(code, 0)
+}
+
+// What the server shows for the same mistakes, and the text after formatting.
+fn test_server() Void!String {
+  found := quick_fixes.messages([
+    ("main.tw", "x: Int? = .Some\ny: Void? = .Some\ncase x { .Some => {}, .None => {} }\n"),
+  ])
+  try assert.equal(found, ["`.Some` needs a value", "`.Some` needs a value"])
+  formatted := try quick_fixes.formatted("fn f() Void!String {\n  .Ok({})\n}\n")
+  assert.equal(formatted, "fn f() Void!String {\n  .Ok\n}\n")
+}
+
+fn test_missing_arms() Void!String {
+  src := "fn f(r: Void!String) Int {\n  case r {\n    .Err(_) => 1,\n  }\n}\n"
+  state := quick_fixes.server_with([("main.tw", src)])
+  offered := try quick_fixes.offered(state, "main.tw", src, "case")
+  texts := offered.map(fn(o) { o.text })
+  assert.ok(texts.any(fn(t) { t.contains("\n    .Ok => ") }), "${texts}")
+}
+
+fn test_tasks() Void!String {
+  program :=
+    \\use @std.proc
+    \\ch: Channel<Void!String> = Channel.bounded(2)
+    \\t := Task.spawn(fn() Void!String {
+    \\  ch.send(.Ok)
+    \\  ch.send(.Err("bad"))
+    \\  .Ok
+    \\})
+    \\a := case ch.recv() { .Some(.Ok) => 1, _ => 0 }
+    \\b := case ch.recv() { .Some(.Err(_)) => 2, _ => 0 }
+    \\c := case t.await() { .Ok => 4, .Err(_) => 0 }
+    \\proc.exit(a + b + c)
+    \\
+
+  assert.equal(try codegen_harness.run_exit_code(program), 7)
+}
+
+fn test_same_code() Void!String {
+  for (short, long) in [
+    (
+      "fn f() Void!String { .Ok }\nprintln(f().is_ok())",
+      "fn f() Void!String { .Ok({}) }\nprintln(f().is_ok())",
+    ),
+    (
+      "fn f(s: Step<Void>) Int { case s { .Done => 1, .Next => 2, .Two(_, n) => n } }\nprintln(f(.Done))",
+      "fn f(s: Step<Void>) Int { case s { .Done(_) => 1, .Next => 2, .Two(_, n) => n } }\nprintln(f(.Done({})))",
+    ),
+    (
+      "xs: Vector<Signal> = [.Go, .Stop]\nprintln(xs.len())",
+      "xs: Vector<Signal> = [.Go({}), .Stop]\nprintln(xs.len())",
+    ),
+  ] {
+    try same_code(short, long)
+  }
+
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("void payload")
+    .test("the program that stage0 runs too prints what is expected", test_program)
+    .test("goes through tasks and channels", test_tasks)
+    .test("the short form makes the same code as the long one", test_same_code)
+    .test(
+      "can be left out wherever the payload is Void",
+      accepted([
+        "x: Void? = .Some",
+        "x: Signal = .Go",
+        "x: Step<Void> = .Done",
+        "x: Step<Nothing> = .Done",
+        "x: Step<Step<Void>> = .Done(.Done)",
+        "type R = Void!String\nx: R = .Ok\ny := case x { .Ok => 1, .Err(_) => 2 }",
+        "type Later = Step<Void>\nx: Later = .Done\ny := case x { .Done => 1, _ => 2 }",
+        "fn f() Int!Void { .Err }",
+        "fn f() Void!Void { try f()\n .Ok }",
+        "fn f(b: Bool) Void? { if b { return .Some }\n .None }",
+        "f: fn() Void? = fn() { .Some }",
+        "x: Vector<Void!Int> = [.Ok, .Err(1), .Ok({})]",
+        "x: (Void?, Void!Int) = (.Some, .Ok)",
+        "x: Channel<Void!Int> = Channel.bounded(1)\nx.send(.Ok)\ny: Void!Int = case x.recv() { .Some(v) => v, .None => .Ok }",
+        "t := Task.spawn(fn() Void!String { .Ok })\nx := case t.await() { .Ok => 1, .Err(_) => 2 }",
+        "t: Task<Void!String> = Task.spawn(fn() { .Ok })",
+        "fn f<T>(x: T) T? { .Some(x) }\nx := f({}) == .Some",
+      ]),
+    )
+    .test(
+      "empty parentheses and the braces mean the same",
+      accepted([
+        "x: Void? = .Some()",
+        "x: Void? = .Some({})",
+        "x: Void? = .None\ny := case x { .Some() => 1, .None() => 2 }",
+        "x: Void? = .None\ny := case x { Option.Some() => 1, Option.None => 2 }",
+        "x: Void? = .None\ny := case x { .Some(v) => { v; 1 }, .None => 2 }",
+      ]),
+    )
+    .test(
+      "a payload whose type is open becomes Void, before and after it is known",
+      accepted([
+        "x: Void? = same(.Some, .None)",
+        "f: Void? = .None\nx := same(.Some, f)\ny := same(f, .Some)",
+        "x := same(Option.None, .Some)\ny: Void? = x",
+        "f := fn(b: Bool) { if b { return Result.Err(1) }\n .Ok }\nx: Void!Int = f(true)",
+      ]),
+    )
+    .test(
+      "another payload has to be there in an expression",
+      rejected([
+        ("x: Int? = .Some", ["`.Some` needs a value of type `Int`"]),
+        ("x: Int? = .Some()", ["`.Some` needs a value of type `Int`"]),
+        ("fn f() Int!String { .Ok }", ["`.Ok` needs a value of type `Int`"]),
+        ("fn f<T>() T!String { .Ok }", ["`.Ok` needs a value of type `T`"]),
+        ("fn f() Void!String { .Err }", ["`.Err` needs a value of type `String`"]),
+        ("x: Signal = .Wait", ["`.Wait` needs a value of type `Int`"]),
+        ("x: Step<Vector<Int>> = .Done", ["`.Done` needs a value of type `Vector<Int>`"]),
+        ("x: Option<Void?> = .Some", ["`.Some` needs a value of type `Void?`"]),
+        ("x := same(Option.Some(1), .Some)", ["`.Some` needs a value of type `Int`"]),
+      ]),
+    )
+    .test(
+      "another payload has to be there in a pattern",
+      rejected([
+        (
+          "fn f(x: Int?) Int { case x { .Some => 1, .None => 2 } }",
+          ["`.Some` needs a value of type `Int`"],
+        ),
+        (
+          "fn f(x: Int?) Int { case x { Option.Some => 1, .None => 2 } }",
+          ["`.Some` needs a value of type `Int`"],
+        ),
+        (
+          "fn f<T>(x: T!String) Int { case x { .Ok => 1, .Err(_) => 2 } }",
+          ["`.Ok` needs a value of type `T`"],
+        ),
+        (
+          "fn f(x: Option<Void?>) Int { case x { .Some => 1, .None => 2 } }",
+          ["`.Some` needs a value of type `Void?`"],
+        ),
+      ]),
+    )
+    .test(
+      "a variant with several payloads needs all of them",
+      rejected([
+        ("x: Step<Void> = .Two", ["wrong number of arguments: expected 2, found 0"]),
+        ("x: Step<Void> = .Two(1)", ["wrong number of arguments: expected 2, found 1"]),
+        (
+          "fn f(x: Step<Void>) Int { case x { .Two => 1, _ => 2 } }",
+          ["wrong number of arguments: expected 2, found 0"],
+        ),
+        ("x: Step<Void> = .Next({})", ["wrong number of arguments: expected 0, found 1"]),
+      ]),
+    )
+    .test(
+      "with a type name the variant stays a function",
+      fn() {
+        try accepted([
+          "f := fn(xs: Vector<Int>) Vector<Int?> { xs.map(Option.Some) }",
+          "f: fn(Void) Void? = Option.Some\nx := f({})",
+          "x: Void? = Option.Some({})",
+        ])()
+        found := titles("fn f() Void!String { Result.Ok }")
+        try assert.equal(found[0], "type mismatch")
+
+        for src in ["x: Void? = Option.Some()", "f: fn(Void) Void? = Option.Some()"] {
+          try assert.equal(titles(src)[0], "wrong number of arguments: expected 1, found 0")
+        }
+
+        .Ok
+      },
+    )
+    .test(
+      "a pattern without the payload takes all values of the variant",
+      accepted([
+        "fn f(x: Void!Int) Int { case x { .Ok => 1, .Err(n) => n } }",
+        "fn f(x: Result<Void, Int?>) Int { case x { .Ok => 1, .Err(.Some(n)) => n, .Err(.None) => 0 } }",
+        "fn f(x: (Void?, Void?)) Int { case x { (.Some, .Some) => 1, (.None, _) => 2, (_, .None) => 3 } }",
+        "fn f(x: Step<Void>?) Int { case x { .Some(.Done) => 1, .Some(.Next) => 2, .Some(.Two(_, _)) => 3, .None => 4 } }",
+      ]),
+    )
+    .test(
+      "an arm is missing or never reached as with the long form",
+      rejected([
+        (
+          "fn f(x: Void!Int) Int { case x { .Ok => 1 } }",
+          ["non-exhaustive match on `Result<Void, Int>`"],
+        ),
+        (
+          "fn f(x: Result<Void, Int>?) Int { case x { .Some(.Ok) => 1, .None => 2 } }",
+          ["non-exhaustive match on `Result<Void, Int>?`"],
+        ),
+        (
+          "fn f(x: Void?) Int { case x { .Some => 1, .Some(_) => 2, .None => 3 } }",
+          ["unreachable case arm"],
+        ),
+        (
+          "fn f(x: Void?) Int { case x { .Some(_) => 1, .Some => 2, .None => 3 } }",
+          ["unreachable case arm"],
+        ),
+        (
+          "fn f(x: Void?) Int { case x { .Some => 1, Option.Some => 2, .None => 3 } }",
+          ["unreachable case arm"],
+        ),
+      ]),
+    )
+    .test("an arm that is added has no name for the payload", test_missing_arms)
+    .test("the language server shows the errors and formats the short form", test_server)
+}

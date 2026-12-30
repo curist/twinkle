@@ -227,6 +227,7 @@ use .suites.values_in_parts_suite
 use .suites.vector_model_suite
 use .suites.vector_repr_agreement_suite
 use .suites.vector_versions_suite
+use .suites.void_payload_suite
 use .suites.wasm_ir_suite
 use .suites.wasm_layout_suite
 use .suites.wasm_plan_suite
@@ -464,4 +465,5 @@ runner.run_all([
   extern_option_suite.suite(),
   stale_results_suite.suite(),
   opaque_types_suite.suite(),
+  void_payload_suite.suite(),
 ])

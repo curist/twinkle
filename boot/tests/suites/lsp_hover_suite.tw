@@ -995,6 +995,21 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "hover on a variant without its payload shows the type of the payload",
+      fn() {
+        check_marked_hovers(
+          "r: Void!String = .§Ok§\ncase r { .§Ok§ => {}, .§Err§(§e§) => {} }\ncase r { Result.§Ok§ => {}, _ => {} }\n",
+          [
+            .Some("Result.Ok(Void)"),
+            .Some("Result.Ok(Void)"),
+            .Some("Result.Err(String)"),
+            .Some("String"),
+            .Some("Result.Ok(Void)"),
+          ],
+        )
+      },
+    )
+    .test(
       "hover where a block has nothing with a type gives nothing",
       fn() {
         try check_marked_hovers(

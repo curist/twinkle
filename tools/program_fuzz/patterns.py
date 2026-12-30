@@ -3,7 +3,10 @@
 The arms of a `case` start as one that takes everything. Its parts are split again and again by
 the variants of their types, so the arms always take all values. The program tells which arm a
 value takes and what it binds, as the same patterns in Python do. In the second program an arm is
-gone that is the only one for some value, so the compiler has to reject it."""
+gone that is the only one for some value, so the compiler has to reject it.
+
+A payload that is `Void`, also through a type parameter, is often left out, in values and in patterns.
+Leaving out one of another type has to be rejected as well."""
 import random
 
 from case import Program, Ran, Rejected
@@ -43,7 +46,7 @@ class Gen:
         r = self.r
         way = r.random()
         if depth == 0 or way < .35:
-            return r.choice(['Bool', 'Bool', 'Int', 'String', 'Byte', 'Float'] + ['T'] * 3 * generic)
+            return r.choice(['Bool', 'Bool', 'Int', 'String', 'Byte', 'Float', 'Void'] + ['T'] * 3 * generic)
         if way < .5: return ('Option', self.type(depth - 1, inside, generic))
         if way < .6: return ('Result', self.type(depth - 1, inside, generic), self.type(depth - 1, inside, generic))
         if way < .75: return ('Tuple', *(self.type(depth - 1, inside, generic) for _ in range(r.randint(2, 3))))
@@ -60,6 +63,7 @@ class Gen:
     # The names of the ways to make a value, with the types of the payloads.
     def ways(self, t):
         if t == 'Bool': return [('true',), ('false',)]
+        if t == 'Void': return [('{}',)]
         if isinstance(t, str): return None
         if t[0] == 'Option': return [('Some', t[1]), ('None',)]
         if t[0] == 'Result': return [('Ok', t[1]), ('Err', t[2])]
@@ -103,12 +107,17 @@ class Gen:
     def show(self, v, t):
         if t == 'Byte': return f'Byte.from_int({v}).unwrap_or(0)'
         if t == 'String': return f'"{v}"'
-        if t == 'Bool': return v[0]
+        if t in ('Bool', 'Void'): return v[0]
         if isinstance(t, str): return f'{v}'
         types = next(w for w in self.ways(t) if w[0] == v[0])[1:]
         parts = ', '.join(map(self.show, v[1:], types))
         if t[0] == 'Tuple': return f'({parts})'
+        if self.leaves_out(types): return f'.{v[0]}'
         return f'.{v[0]}({parts})' if parts else f'.{v[0]}'
+
+    # Whether to leave out the payloads.
+    def leaves_out(self, types):
+        return types == ('Void',) and self.r.random() < .6
 
     # The text, and what reads the bound integers out of a value.
     def pattern(self, p, t, names):
@@ -125,6 +134,8 @@ class Gen:
         def bound(v): return [b for (_, f), w in zip(parts, v[1:]) for b in f(w)]
         if t[0] == 'Tuple': return f'({text})', bound
         if t == 'Bool': return p[0], bound
+        if t == 'Void': return '_', bound
+        if text == '_' and self.leaves_out(types): parts = []
         qualifier = t[1] if t[0] == 'Enum' and r.random() < .3 else ''
         return f'{qualifier}.{p[0]}' + (f'({text})' if parts else ''), bound
 
@@ -191,4 +202,11 @@ def generate(seed):
     for n in range(4):
         if (wrong := g.case(9, True)):
             programs.append(Program({'main': g.header() + wrong[0]}, Rejected()))
+    # A payload that is not `Void` has to be there.
+    t = g.type(1)
+    while t == 'Void': t = g.type(1)
+    for kind, tag in (f'Option<{name(t)}>', 'Some'), (f'Result<{name(t)}, Void>', 'Ok'):
+        value = f'fn f() {kind} {{ .{tag} }}\n'
+        pattern = f'fn f(x: {kind}) Int {{ case x {{ .{tag} => 1, _ => 2 }} }}\n'
+        programs.append(Program({'main': g.header() + g.r.choice([value, pattern])}, Rejected()))
     return programs

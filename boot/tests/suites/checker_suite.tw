@@ -1876,11 +1876,11 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "T2 wrong variant arg count: Ok()",
+      "T2 missing value: Ok()",
       fn() {
         src := "fn f() Result<Int, String> { .Ok() }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "expected 1 arguments, got 0")
+        try assert.str_contains(msgs[0], "`.Ok` needs a value of type `Int`")
         .Ok({})
       },
     )

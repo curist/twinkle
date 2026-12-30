@@ -1057,3 +1057,11 @@ pub fn shown(s: Second) String { "second ${s.n}" }
         "first 1 second 20 first 3"
     );
 }
+
+/// The boot compiler runs the same program in its own tests.
+#[test]
+fn a_void_payload_can_be_left_out() {
+    let source = include_str!("run/void_payload.tw");
+    let expected = include_str!("run/void_payload.expected");
+    assert_eq!(output_of("void-payload", source), expected.trim_end());
+}

@@ -1054,9 +1054,7 @@ impl TypeChecker {
                 )?;
                 for arm in arms {
                     self.local_env.push_scope();
-                    let mut pc =
-                        PatternChecker::new(&self.type_env, &mut self.local_env, &mut self.errors);
-                    pc.check_pattern(&arm.pattern, &scrut_ty)?;
+                    self.check_arm_pattern(&arm.pattern, &scrut_ty)?;
                     self.check_expr(&arm.body, expected)?;
                     self.local_env.pop_scope();
                 }
@@ -3621,6 +3619,36 @@ impl TypeChecker {
         Err(())
     }
 
+    /// A variant written without its only payload, as `.Ok`. The value left out is one of type
+    /// `Void`, whatever is known about `payload` by now.
+    fn leave_out_payload(
+        &mut self,
+        variant: &str,
+        payload: &MonoType,
+        span: Span,
+    ) -> Result<(), ()> {
+        let errors = self.errors.len();
+        self.unify(&MonoType::Void, payload, span).map_err(|()| {
+            self.errors.truncate(errors);
+            self.errors.push(TypeError::MissingPayload {
+                variant: variant.to_string(),
+                ty: self.zonk(payload),
+                span,
+            });
+        })
+    }
+
+    /// Check the pattern of a `case` arm and bind its variables.
+    fn check_arm_pattern(&mut self, pattern: &Pattern, scrut_ty: &MonoType) -> Result<(), ()> {
+        let mut checker =
+            PatternChecker::new(&self.type_env, &mut self.local_env, &mut self.errors);
+        checker.check_pattern(pattern, scrut_ty)?;
+        for (variant, payload, span) in checker.open_payloads {
+            self.leave_out_payload(&variant, &payload, span)?;
+        }
+        Ok(())
+    }
+
     fn check_variant_lit(
         &mut self,
         variant_name: &str,
@@ -3675,6 +3703,11 @@ impl TypeChecker {
                             let subst = build_type_subst(&type_params, args);
                             v.fields.iter().map(|f| apply_subst(f, &subst)).collect()
                         };
+
+                        // `.Ok` stands for `.Ok({})`
+                        if fields.is_empty() && field_types.len() == 1 {
+                            return self.leave_out_payload(variant_name, &field_types[0], span);
+                        }
 
                         // Check arity
                         if field_types.len() != fields.len() {
@@ -3854,9 +3887,7 @@ impl TypeChecker {
         self.local_env.push_scope();
 
         // Check the pattern and bind variables
-        let mut pattern_checker =
-            PatternChecker::new(&self.type_env, &mut self.local_env, &mut self.errors);
-        let pat_result = pattern_checker.check_pattern(&arm.pattern, scrut_ty);
+        let pat_result = self.check_arm_pattern(&arm.pattern, scrut_ty);
 
         if pat_result.is_err() {
             self.local_env.pop_scope();
@@ -3878,9 +3909,7 @@ impl TypeChecker {
     ) -> Result<(), ()> {
         self.local_env.push_scope();
 
-        let mut pattern_checker =
-            PatternChecker::new(&self.type_env, &mut self.local_env, &mut self.errors);
-        let pat_result = pattern_checker.check_pattern(&arm.pattern, scrut_ty);
+        let pat_result = self.check_arm_pattern(&arm.pattern, scrut_ty);
 
         if pat_result.is_err() {
             self.local_env.pop_scope();

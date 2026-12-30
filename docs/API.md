@@ -114,7 +114,7 @@ Typed channel for passing values between tasks. Send and receive are task points
 
 `SendError` has one variant, `.Closed`. Because values are immutable, the
 caller retains the attempted value after a failed send. `.Err(.Closed)`
-guarantees that value was not delivered; `.Ok({})` records a completed send but
+guarantees that value was not delivered; `.Ok` records a completed send but
 does not guarantee that a receiver remains alive afterward.
 
 ### `Range`

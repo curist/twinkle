@@ -150,6 +150,44 @@ Where the context gives the type, `.Circle(3.0)` is short for `Shape.Circle(3.0)
 Variant names are `PascalCase`. A `case` on an enum must be exhaustive, also
 in its nested patterns (§12), unless it uses a `_ => ...` catch-all.
 
+### Leaving out a `Void` payload
+
+A variant with exactly one payload can be written without it, and `.Ok` then means `.Ok({})`. `{}` is
+the only value of `Void`, so writing it says nothing. This holds for every enum:
+
+```tw
+type Step<T> = { Done(T), Next }
+
+fn save(path: String) Void!String {
+  if path == "" {
+    return .Err("no path")
+  }
+
+  .Ok
+}
+
+steps: Vector<Step<Void>> = [.Next, .Done]
+
+case save("notes") {
+  .Ok => println("saved"),
+  .Err(e) => println(e),
+}
+```
+
+* A payload of any other type has to be there. `.Ok` for a `Result<Int, String>` is an error:
+  "`.Ok` needs a value of type `Int`". A payload whose type is a type parameter has to be there too.
+* In a pattern, `.Ok` takes all values of the variant and binds nothing, like `.Ok(_)`.
+* `.Ok()` means the same as `.Ok`, as `.None()` means `.None`.
+* A variant with several payloads needs all of them, also the ones of type `Void`.
+* `.Ok` *is* `.Ok({})`, so it can also decide a type that is open. In `f(.Some)`, for a function
+  `fn f<T>(x: T?)`, the type `T` is `Void`. If the value was only forgotten, the error comes where the
+  `Void` does not fit.
+
+`twk fmt` writes `.Ok({})` as `.Ok`. It keeps the braces if there is a comment in them, or if something
+follows that would be read differently, as in `.Ok({}).is_ok()`. A line that starts with `(` after a
+variant without a payload is still read as its payload, so there the braces stay too. A compiler from
+before this rule cannot read `.Ok` for `.Ok({})`.
+
 ### Integer tags (field-less enums)
 
 A **field-less** enum (every variant nullary) may carry explicit integer tags,
@@ -239,7 +277,7 @@ try expr
 
 * **On `Result<T,E>`:** returns early with `Err(e)` on error, extracts `Ok(v)` on
   success. For `Result<Void,E>` the `Ok` branch carries no value; present a `Void`
-  success as `.Ok({})` (since `{}` evaluates to `Void`).
+  success as `.Ok` (§5).
 * **On `Option<T>`:** returns early with `None` on absence, extracts `Some(v)` on
   success. Only valid in functions returning `Option<U>`. To use `try` on an
   `Option` inside a `Result`-returning function, bridge first:

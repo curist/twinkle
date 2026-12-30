@@ -100,6 +100,40 @@ pub fn slots(d: Doc) Vector<CommentSlot> {
   found
 }
 
+/// The first text that a doc prints on one line, or the last one with `at_end`. There is none if
+/// it prints nothing.
+pub fn outer_text(d: Doc, at_end: Bool) String? {
+  stack: Vector<Doc> = [d]
+
+  for stack.len() > 0 {
+    cur := stack[stack.len() - 1]
+    stack = .drop_last()
+    parts: Vector<Doc> = case cur {
+      .Text(s) => if s.len() > 0 {
+        return .Some(s)
+      } else {
+        []
+      },
+      .Indent(_, inner) => [inner],
+      .Concat(a, b) => [a, b],
+      .Seq(docs) => docs,
+      .Group(inner, _) => [inner],
+      .IfBreak(_, flat) => [flat],
+      .Fill(children) => children,
+      _ => [],
+    }
+    stack = .concat(
+      if at_end {
+        parts
+      } else {
+        parts.reverse()
+      },
+    )
+  }
+
+  .None
+}
+
 /// Return the number of columns needed to render a doc flat, or -1 if it
 /// contains a hard line and therefore can never fit flat. Group nodes cache
 /// this value so the layout engine does not repeatedly walk the same subtree

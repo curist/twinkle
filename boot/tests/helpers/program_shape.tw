@@ -180,6 +180,19 @@ fn operands(expr: Expr, op: ast.BinOp) Vector<String> {
 }
 
 fn expr_shape(expr: Expr) String {
+  // The formatter writes `.Ok({})` as `.Ok`.
+  case expr.kind {
+    .Variant(n, args) => if args.len() == 1 {
+      case args[0].kind {
+        .BlockExpr(block) => if block.stmts.len() == 0 and block.tail.is_none() {
+          return list(".${n}", [])
+        },
+        _ => {},
+      }
+    },
+    _ => {},
+  }
+
   name := case expr.kind {
     .Ident(n) => return n,
     .IntLit(n) => return n.to_string(),

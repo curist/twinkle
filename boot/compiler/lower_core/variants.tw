@@ -4,8 +4,9 @@ use compiler.ast as ast
 use compiler.ast.{Expr}
 use compiler.core_ir.{CoreExpr, MatchArm}
 use compiler.lower_core.context.{ExprOut, LowerCtx, unexpected}
+use compiler.lower_core.helpers.{void_expr}
 use compiler.lower_core.patterns.{lower_pattern}
-use compiler.lower_core.types.{type_id_from_mono, variant_index}
+use compiler.lower_core.types.{type_id_from_mono, variant_field_types, variant_index}
 use compiler.mono_type.{MonoType}
 use lib.source.span.{Span}
 
@@ -29,6 +30,11 @@ pub fn lower_variant(
     r := lower_expr_fn(cur_ctx, arg)
     lowered_args = .append(r.expr)
     cur_ctx = r.ctx
+  }
+
+  // `.Ok` stands for `.Ok({})`.
+  if args.len() == 0 and variant_field_types(ty, name, ctx.env).len() == 1 {
+    lowered_args = [void_expr(s)]
   }
 
   .{ expr: .{ kind: .Variant(tid, .{ id: vid_idx }, lowered_args), ty, span: s }, ctx: cur_ctx }
