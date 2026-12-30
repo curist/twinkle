@@ -90,7 +90,7 @@ fn count_all(c: Conn) (Int, String) {
 // Starts a task that says when it begins, for `until_they_wait`.
 fn start<T>(begun: Channel<Bool>, work: fn() T) Task<T> {
   Task.spawn(fn() {
-    begun.send(true)
+    _ := begun.send(true)
     work()
   })
 }
@@ -98,7 +98,7 @@ fn start<T>(begun: Channel<Bool>, work: fn() T) Task<T> {
 // Until `count` tasks have begun, and each has come to where it waits.
 fn until_they_wait(begun: Channel<Bool>, count: Int) Void {
   for _ in 0..count {
-    begun.recv()
+    begun.recv().unwrap()
   }
   Task.yield()
 }

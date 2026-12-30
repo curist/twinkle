@@ -57,7 +57,7 @@ MISTAKES = [
 # The same for Wasm: name, pattern and replacement in node_net.mjs.
 MISTAKES_IN_JS = [
     ('the last reader is first', r'this\.waiting\.push\(call\);', 'this.waiting[more?.max ? "unshift" : "push"](call);'),
-    ('closing gives a writer the error of Node', r'\n    this\.writers\.settleAll\("closed"\);', ''),
+    ('closing gives a writer the error of Node', r' && e\.code !== "ECANCELED"', ''),
     ('stopping wakes nobody', r'\n    this\.acceptors\.settleAll\(undefined\);', ''),
     ('numbers are given out twice', r'\+\+this\.last', '(this.last = this.open.size + 1)'),
     ('a write that is too late leaves the connection open', r'\n      close\(\);', ''),
