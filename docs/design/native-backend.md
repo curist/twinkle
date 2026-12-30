@@ -1125,6 +1125,24 @@ a good comparison: the same `.wasm`, with our host functions added, in a contain
 | Tied to clang | Conventions behind macros; other compilers may be slower, not wrong |
 | Work never ends | Each stage below is useful by itself, or tells us to stop |
 
+## Worth the shift
+
+The author's goal: the native `twk` has to feel truly worth the change. The same speed and abilities on another backend are not enough. So the main track does not end
+when everything works natively, but when this holds, measured against the version with Deno on the same machine:
+
+| What | With Deno | Native today | Goal (proposed) |
+| --- | --- | --- | --- |
+| The compiler builds itself | 4.1 s | 4.0 s | under 2 s, on several cores |
+| The same after a small change | 4.1 s | 4.0 s | under 1 s, by reusing results |
+| Start of an empty program | 23 ms | 2.5 ms | reached, keep it |
+| Size of `twk` | 78 MB | 9 MB | keep it near 10 MB, with traces and the C runtime |
+| `twk test` on the compiler's own suites | one core | does not run | several cores, for compiling and for running |
+| Memory while the compiler builds itself | to measure | to measure | clearly less |
+| Abilities | | | programs that stand alone, C libraries, tasks on all cores |
+
+The first two rows are where nothing is gained yet. V8 is as fast as clang's code on long runs, so better code alone will not get there: several cores and reuse will.
+They follow step 7 directly (see [native-speed.md](../plans/native-speed.md)) and are part of the goal, not something for later.
+
 ## Stages
 
 Sizes are relative to each other.

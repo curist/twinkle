@@ -174,6 +174,7 @@ it gains from both. One step at a time, each measured:
 
 What stays on one core at first: finding the versions of generic functions that a program needs, and linking.
 
+- **Part of the main goal.** This and the reuse of results for each function come right after step 7, before the other ideas in this list: see "Worth the shift" in [native-backend.md](../design/native-backend.md)
 - **One compiler with one path.** Nothing asks whether it runs natively or on V8. The work is divided into about as many parts as there are cores, and a function of the library says how many
   tasks can run at the same time, like `GOMAXPROCS` in Go. On V8 that is one, so there is one part. A task for each function would cost much there, since a switch goes through JavaScript.
   If a build on V8 gets measurably slower, the way out is to make `Task` cheaper there, which all programs gain from, and not a second path. Find out first what costs: starting a task, waiting for
