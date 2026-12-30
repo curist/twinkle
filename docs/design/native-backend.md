@@ -636,7 +636,8 @@ the `own` word, vectors updated in place, and room in tails that versions share.
    room need an atomic operation or an exact copy, dicts must not change their form,
    and the collector has to stop all threads and search their stacks.
 
-The second fits the goal. What has to be found out first: what freezing costs for a large value, and how it knows that a part is frozen already.
+The second fits the goal. **The design is in [parallel-tasks.md](parallel-tasks.md)**, and the steps in [the plan](../plans/parallel-tasks.md). Freezing turned out to need no walk through the
+value: the compiler takes ownership away whenever something is stored outside of a local variable.
 
 **What it means for the language.** The specification promises that a task runs without interruption between two points where it waits. This is what makes a
 `Cell` that two tasks share safe today, and it cannot stay with several cores. Agreed with the author on December 30:
@@ -646,7 +647,8 @@ The second fits the goal. What has to be found out first: what freezing costs fo
   must not do anything but calculate. The specification has to say so. On Wasm it never has to run twice.
 - `c.set(c.get() + 1)` can lose an update, since it is two steps. That is something for the linter.
 - **No transactions over several cells** (STM). What belongs together goes into one record in one `Cell`, or to a task that owns it and gets requests through a channel.
-- A `Cell` that only one task has costs what it does today. It becomes a shared one when another task gets it, and from then on what is stored in it is frozen.
+- What is stored in a `Cell` is frozen. In a program without tasks a `Cell` costs what it does today. Whether only the cells that are shared can be atomic was open. The design
+  proposes [all of them](parallel-tasks.md#cells), since finding those that another task gets would need a walk.
 - **A `Buffer` stays as it is**: memory without protection. Its documentation has to warn about tasks that use one at the same time. Getting and giving back its
   memory has to be safe, though.
 
@@ -656,7 +658,7 @@ Read in the sources of Lua 5.5 and Go, December 2026.
 
 | | How | For us |
 | --- | --- | --- |
-| Lua: a coroutine is an object | Its stack is searched only if something reaches it. If nothing does, it is freed | We search the stacks of all tasks that wait. A program holds only the number of a task or channel, so the collector cannot tell who still has it. It would have to be a real object |
+| Lua: a coroutine is an object | Its stack is searched only if something reaches it. If nothing does, it is freed | We search the stacks of all tasks that wait. A program holds only the number of a task or channel, so the collector cannot tell who still has it. It would have to be a real object, see [the design](parallel-tasks.md#tasks-and-channels-as-objects) |
 | Lua: `coroutine.close` | Ends a coroutine that waits, and reports an error while cleaning up | A model for ending a task from outside |
 | Go: finding goroutines that wait forever (`findGoroutineLeaks` in `mgc.go`) | Marking starts from those that can run. A stack is searched when the channel that it waits for was reached. Who is left can never go on. Only on request, and only reported, nothing is freed | Fits our collector: search the stacks of those that wait last. It needs channels as real objects too |
 | Go: a system call that blocks | Others go on on another thread | For calls of C libraries that take long |
