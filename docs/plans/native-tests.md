@@ -51,7 +51,7 @@ have to pass, all mistakes have to be noticed, and none by a limit.
 | M6 | Mistakes in the order of tasks need many whole programs | C | Look at the queue right after waking, awaiting and sending. Also when the queue grows and goes around its end | Open |
 | M7 | "A reference is hidden" is noticed by one path in one program only | S | A test of its own | Open |
 | M8 | `text` took the limit for a different answer | C | It asks for the answers of some searches first, and a limit is a failure | Done |
-| M9 | Each script has to remember that a limit is no success. `net` can take a run on Node that timed out for a good one, and lost runs on Wasm | S, C | In one place: `check.outcome` ends the test with an error. Before and after, a program that never ends has to make each part fail | Open |
+| M9 | Each script has to remember that a limit is no success. `net` can take a run on Node that timed out for a good one, and lost runs on Wasm | S, C | In one place: `check.outcome` ends the test with an error. Before and after, a program that never ends has to make each part fail | Part done: `check.outcome` and `check.not_killed`. Scripts with their own limits: W19 |
 | M10 | Some parts take any other exit code or output for a noticed mistake: `collector`, `calls`, `output`, `turns`, `tasks`, `forms` | C | Say for each mistake which failure it must give | Open |
 | M11 | Searches in the collector's tests could go on forever: `lines.tw` without its end, `make_room` with nothing left to forget, `room.tw` | C | Each has an end that follows from the size of the heap, and an error behind it | Open |
 | M12 | The check of the lists of tasks that wait goes through them without an end of its own | C | Count, and stop with an error | Open |
