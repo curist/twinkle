@@ -55,7 +55,7 @@ pub type ErrorDiag = {
   InvalidMethodSig(.{ span: Span, name: String }),
   NotARecord(.{ span: Span, ty: MonoType }),
   // A variant without its payload, which is not `Void`.
-  MissingPayload(.{ span: Span, name: String, ty: MonoType }),
+  MissingPayload(.{ span: Span, written: String, ty: MonoType }),
   VariantTypeMismatch(.{ span: Span, name: String, ty: MonoType }),
   ByteOutOfRange(.{ span: Span, value: Int }),
   InvalidScrutinee(.{ span: Span, ty: MonoType }),
@@ -256,7 +256,7 @@ pub fn message(kind: DiagKind) String {
       .AmbiguousType(_) => "cannot infer type for this expression",
       .InvalidMethodSig(d) => "invalid method signature for '${d.name}'",
       .NotARecord(d) => "expected a record type, got ${ty_to_string(d.ty)}",
-      .MissingPayload(d) => "`.${d.name}` needs a value of type `${ty_to_string(d.ty)}`",
+      .MissingPayload(d) => "`${d.written}` needs a value of type `${ty_to_string(d.ty)}`",
       .VariantTypeMismatch(d) => "variant .${d.name} used where ${ty_to_string(d.ty)} expected",
       .ByteOutOfRange(d) => "integer literal ${d.value.to_string()} is out of range for Byte (0..255)",
       .InvalidScrutinee(d) => "cannot match on ${ty_to_string(d.ty)}: case scrutinee must be a sum type or primitive (Int, Bool, String)",

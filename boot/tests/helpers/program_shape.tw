@@ -180,15 +180,16 @@ fn operands(expr: Expr, op: ast.BinOp) Vector<String> {
 }
 
 fn expr_shape(expr: Expr) String {
-  // The formatter writes `.Ok({})` as `.Ok`.
+  // The formatter writes `.Ok({})` as `.Ok`, and `Result.Ok({})` as `Result.Ok`.
   case expr.kind {
-    .Variant(n, args) => if args.len() == 1 {
-      case args[0].kind {
-        .BlockExpr(block) => if block.stmts.len() == 0 and block.tail.is_none() {
-          return list(".${n}", [])
-        },
-        _ => {},
-      }
+    .Variant(n, args) => if args.len() == 1 and is_empty_block(args[0]) {
+      return list(".${n}", [])
+    },
+    .Call(callee, args) => case callee.kind {
+      .Field(_, n) => if n[0] >= 'A' and n[0] <= 'Z' and args.all(is_empty_block) and args.len() < 2 {
+        return expr_shape(callee)
+      },
+      _ => {},
     },
     _ => {},
   }
@@ -299,5 +300,12 @@ fn binary_name(op: ast.BinOp) String {
     .Shr => ">>",
     .Range => "..",
     .Assign => "=",
+  }
+}
+
+fn is_empty_block(expr: Expr) Bool {
+  case expr.kind {
+    .BlockExpr(block) => block.stmts.len() == 0 and block.tail.is_none(),
+    _ => false,
   }
 }

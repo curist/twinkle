@@ -22,4 +22,7 @@ true
 true
 true
 false
+ok
+[true, false, true]
+go
 7

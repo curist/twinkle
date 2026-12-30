@@ -574,6 +574,28 @@ impl Lowerer {
             .map_or(0, |variant| variant.fields.len())
     }
 
+    /// A value of a variant. Without its only payload, `.Ok` stands for `.Ok({})`.
+    fn variant(
+        &self,
+        type_id: TypeId,
+        variant_idx: usize,
+        mut args: Vec<CoreExpr>,
+        span: Span,
+    ) -> CoreExprKind {
+        if args.is_empty() && self.payload_count(type_id, variant_idx) == 1 {
+            args.push(CoreExpr {
+                kind: CoreExprKind::LitVoid,
+                ty: MonoType::Void,
+                span,
+            });
+        }
+        CoreExprKind::Variant {
+            type_id,
+            variant: VariantId(variant_idx),
+            args,
+        }
+    }
+
     fn is_qualified_variant(&self, base: &Expr, name: &str) -> bool {
         self.try_resolve_type_from_expr(base)
             .map(|tid| self.type_env.get_variant_index(tid, name).is_some())
@@ -2760,15 +2782,11 @@ impl Lowerer {
                     return None;
                 }
 
-                // TypeName.Variant or module.TypeName.Variant (zero-arg variant construction)
+                // TypeName.Variant or module.TypeName.Variant
                 if let Some(type_id) = self.try_resolve_type_from_expr(base)
                     && let Some(variant_idx) = self.type_env.get_variant_index(type_id, field)
                 {
-                    return Some(CoreExprKind::Variant {
-                        type_id,
-                        variant: VariantId(variant_idx),
-                        args: vec![],
-                    });
+                    return Some(self.variant(type_id, variant_idx, vec![], span));
                 }
 
                 let base_expr = self.lower_expr(base)?;
@@ -3025,20 +3043,7 @@ impl Lowerer {
                     lowered_args.push(self.lower_expr(f)?);
                 }
 
-                // `.Ok` stands for `.Ok({})`
-                if fields.is_empty() && self.payload_count(type_id, variant_idx) == 1 {
-                    lowered_args.push(CoreExpr {
-                        kind: CoreExprKind::LitVoid,
-                        ty: MonoType::Void,
-                        span,
-                    });
-                }
-
-                Some(CoreExprKind::Variant {
-                    type_id,
-                    variant: VariantId(variant_idx),
-                    args: lowered_args,
-                })
+                Some(self.variant(type_id, variant_idx, lowered_args, span))
             }
 
             // --- Case expression → Match ---
@@ -3368,11 +3373,7 @@ impl Lowerer {
                 for a in args {
                     lowered_args.push(self.lower_expr(a)?);
                 }
-                return Some(CoreExprKind::Variant {
-                    type_id,
-                    variant: VariantId(variant_idx),
-                    args: lowered_args,
-                });
+                return Some(self.variant(type_id, variant_idx, lowered_args, span));
             }
 
             // Method call via FieldAccess: receiver.method(args)

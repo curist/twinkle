@@ -1,7 +1,7 @@
 """Functions as values.
 
-Each sample names a function (declared, imported, built-in, extern, generic, a constructor, a
-bound method or a closure), sends it through a few places that a value can take, calls it, and
+Each sample names a function (declared, imported, built-in, extern, generic, a bound method or
+a closure), sends it through a few places that a value can take, calls it, and
 prints the result and the arguments, which must be unchanged."""
 import copy
 import random
@@ -97,10 +97,10 @@ FUNCS = {
         ('first', lambda v: v[0])],
     (('R',), 'R'): [('bump_r', lambda r: ([r[0][0], 77] + r[0][2:], r[1] + 1)), ('same', lambda r: r)],
     (('Int',), 'Int?'): [('half', lambda n: n // 2 if n % 2 == 0 else None),
-        ('Option.Some', lambda n: n)],
-    (('Int',), 'Result<Int, String>'): [('check', lambda n: ('O', n) if n > 3 else ('E', 'small')),
-        ('Result.Ok', lambda n: ('O', n))],
-    (('Int', 'Int'), 'Shape'): [('area', lambda a, b: (b, a)), ('Shape.Rect', lambda a, b: (a, b))],
+        ('fn(n: Int) { Option.Some(n) }', lambda n: n)],
+    (('Int',), 'Result<Int, String>'): [('check', lambda n: ('O', n) if n > 3 else ('E', 'small'))],
+    (('Int', 'Int'), 'Shape'): [('area', lambda a, b: (b, a)),
+        ('fn(a: Int, b: Int) { Shape.Rect(a, b) }', lambda a, b: (a, b))],
     (('Int',), 'Color?'): [('color', lambda n: 'b' if n == 0 else 'n'),
         ('Color.from_tag', lambda n: 'rgb'[n] if 0 <= n < 3 else 'n')],
     (('Float', 'Float'), 'Float'): [('plus', lambda a, b: a + b),
@@ -205,7 +205,7 @@ class Gen:
         for p, n, (_, v) in zip(params, names, args):
             fn, model = SHOW[p]; out.append(f'println({fn}({n}))'); exp.append(model(v))
         return out, exp
-    def poly(self, x): return x in ('same', 'lib.keep', 'show', 'first', 'Option.Some', 'Result.Ok', 'Vector.append', 'Vector.len')
+    def poly(self, x): return x in ('same', 'lib.keep', 'show', 'first', 'Vector.append', 'Vector.len')
     def program(self, count=5):
         body, exp = [], []
         for i in range(count):

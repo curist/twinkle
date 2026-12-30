@@ -342,6 +342,13 @@ pub fn suite() runner.Suite {
       ),
     )
     .test(
+      "leaves out a payload of only braces after the name of the type too",
+      prints(
+        "a := Result.Ok({})\nb := m.Result.Ok( { } )\nc := .Some(Option.Some({}))\nd := Option.None()\ne := f(Result.Ok({}), 1)\nf := Result.Ok({}, 1)\ng := Result.Ok(.{})\nh := Dict.new()\ni := Result.Ok({}).f()\nj := Result.Ok({})(x)\nk := Result.Ok({})\n(x, y) := z\ncase x { Result.Ok() => Result.Ok({}) }\n",
+        "a := Result.Ok\nb := m.Result.Ok\nc := .Some(Option.Some)\nd := Option.None\ne := f(Result.Ok, 1)\nf := Result.Ok({}, 1)\ng := Result.Ok(.{})\nh := Dict.new()\ni := Result.Ok({}).f()\nj := Result.Ok({})(x)\nk := Result.Ok\n(x, y) := z\ncase x {\n  Result.Ok => Result.Ok,\n}\n",
+      ),
+    )
+    .test(
       "keeps a payload of braces with something in it, or with others",
       prints(
         "a := .Ok(.{})\nb := .Ok({}, 1)\nc := .Ok({ f(); })\nd := .Ok({}) // c\n",
@@ -358,6 +365,9 @@ pub fn suite() runner.Suite {
           "a := .Ok({} // c\n)\n",
           "a := .Ok({}, // c\n)\n",
           "a := .Ok({}\n  // c\n)\n",
+          "a := Result.Ok({\n  // c\n})\n",
+          "a := Result.Ok( // c\n  {})\n",
+          "a := Result.Ok({} // c\n)\n",
         ] {
           try keeps_program(src)
           text := (try format_source(src)).text
@@ -436,7 +446,7 @@ pub fn suite() runner.Suite {
 
         for place in places {
           for start in starts {
-            for payload in [".Ok({})", ".None"] {
+            for payload in [".Ok({})", ".None", "Result.Ok({})", "Option.None"] {
               src := "${place}\nfn g() { ${place} }\n".replace("$", start).replace("@", payload)
               try keeps_program(src)
             }

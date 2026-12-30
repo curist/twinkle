@@ -179,13 +179,14 @@ case save("notes") {
 * In a pattern, `.Ok` takes all values of the variant and binds nothing, like `.Ok(_)`.
 * `.Ok()` means the same as `.Ok`, as `.None()` means `.None`.
 * A variant with several payloads needs all of them, also the ones of type `Void`.
-* `.Ok` *is* `.Ok({})`, so it can also decide a type that is open. In `f(.Some)`, for a function
-  `fn f<T>(x: T?)`, the type `T` is `Void`. If the value was only forgotten, the error comes where the
-  `Void` does not fit.
+* The name of the type changes nothing: `Result.Ok` means `.Ok`. It is a value, not a function (§7.8).
+* `.Ok` *is* `.Ok({})`, so it can also decide a type that is open. After `x := Option.Some`, the type of
+  `x` is `Void?`. If the value was only forgotten there, the error comes later, where the `Void` does not
+  fit, for example at `x = Option.Some(1)`.
 
-`twk fmt` writes `.Ok({})` as `.Ok`. It keeps the braces if there is a comment in them, or if something
-follows that would be read differently, as in `.Ok({}).is_ok()`. A line that starts with `(` after a
-variant without a payload is still read as its payload, so there the braces stay too. A compiler from
+`twk fmt` writes `.Ok({})` as `.Ok`, and `Result.Ok({})` as `Result.Ok`. It keeps the braces if there is a comment in them, or if something
+follows that would be read differently, as in `.Ok({}).is_ok()`. A line that starts with `(` after
+`.Ok` is still read as its payload, so there the braces stay too. A compiler from
 before this rule cannot read `.Ok` for `.Ok({})`.
 
 ### Integer tags (field-less enums)
@@ -625,12 +626,11 @@ an expression of that type may, and means the same as a function expression that
 | Declared, imported, or extern | `inc`, `geometry.area`, `console.log` |
 | Method of a built-in type, with the receiver as first parameter | `String.len`, `Cell.update` |
 | Method of one receiver, evaluated once at that point | `"abc".concat`, `counter.set` |
-| Variant constructor with a payload | `Option.Some`, `Shape.Rect` |
 | `from_tag` of a field-less enum | `Color.from_tag` |
 
 ```tw
 lengths := ["a", "bcd"].map(String.len)      // [1, 3]
-options := [1, 2].map(Option.Some)           // [.Some(1), .Some(2)]
+options := [1, 2].map(fn(x) { Option.Some(x) })
 ```
 
 * A function value has one concrete type. The type arguments of a generic function come
@@ -638,8 +638,8 @@ options := [1, 2].map(Option.Some)           // [.Some(1), .Some(2)]
   after `f := id`, the call `f(1)` makes `f` a `fn(Int) Int`, and `f("a")` is then an error.
   If no use tells the type, `f := id` is an error.
 * The bounds of a generic function must hold for those type arguments, as in a call.
-* A constructor needs its type name: `Option.Some`, not `.Some`.
-* A variant without a payload is a value of its enum and not a function.
+* A variant is always a value and never a function, with the name of its type too. `Option.Some` means
+  `Option.Some({})` (§5), so `[1, 2].map(Option.Some)` is an error. Write the function, as above.
 
 ### 7.9 Calls That Give Up the Frame
 

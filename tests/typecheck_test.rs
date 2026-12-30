@@ -558,12 +558,18 @@ fn a_payload_that_is_not_void_cannot_be_left_out() {
         "fn f(r: Result<Void, Int>) Int { case r { .Ok => 1, .Err(n) => n } }",
         "fn f(r: Option<Option<Void>>) Int { case r { .Some(.Some) => 1, .Some(.None) => 2, .None => 3 } }",
         "fn same<T>(a: T, b: T) T { a }\nx: Option<Void> = same(.Some, .None)",
+        "fn f() Result<Void, String> { Result.Ok }",
+        "fn f() Result<Void, String> { Result.Ok() }",
+        "x := Option.Some\ny: Option<Void> = x",
     ] {
         assert_eq!(check_errors(src), Vec::<String>::new(), "{src}");
     }
 
     for (src, missing) in [
-        ("x: Option<Int> = .Some", "`.Some` needs a value of type `Int`"),
+        (
+            "x: Option<Int> = .Some",
+            "`.Some` needs a value of type `Int`",
+        ),
         (
             "fn f<T>() Result<T, String> { .Ok }",
             "`.Ok` needs a value of type `T`",
@@ -584,6 +590,19 @@ fn a_payload_that_is_not_void_cannot_be_left_out() {
             "type P = { Both(Void, Void) }\nx: P = .Both",
             "Expected 2 argument(s), found 0",
         ),
+        (
+            "type P = { Both(Void, Void) }\nx := P.Both",
+            "Expected 2 argument(s), found 0",
+        ),
+        (
+            "x: Option<Int> = Option.Some",
+            "`.Some` needs a value of type `Int`",
+        ),
+        (
+            "f: fn(Int) Option<Int> = Option.Some",
+            "`Option.Some` is not a function: write `fn(x) { Option.Some(x) }`",
+        ),
+        ("x := Option.Some\nx = Option.Some(1)", "Expected: Void"),
     ] {
         let errors = check_errors(src).join("\n");
         assert!(errors.contains(missing), "{src}\n{errors}");

@@ -992,21 +992,26 @@ fn report_short_forms(ctx: InferCtx, outer: Int, awaited: Vector<Int>, diags: Ve
   .{ ctx, diags }
 }
 
+// The enum to suggest for the variant `name` where its type is unknown.
+fn enum_with(ctx: InferCtx, name: String) String {
+  case name {
+    "Some" => "Option",
+    "None" => "Option",
+    "Ok" => "Result",
+    "Err" => "Result",
+    _ => ctx.only_type(fn(def) {
+      case def {
+        .Sum(_, _, variants) => variants.any(fn(v) { v.name == name }),
+        _ => false,
+      }
+    }),
+  }
+}
+
 fn unknown_short_form(ctx: InferCtx, expr: Expr) DiagKind {
   case expr.kind {
     .Variant(name, _) => {
-      owner := case name {
-        "Some" => "Option",
-        "None" => "Option",
-        "Ok" => "Result",
-        "Err" => "Result",
-        _ => ctx.only_type(fn(def) {
-          case def {
-            .Sum(_, _, variants) => variants.any(fn(v) { v.name == name }),
-            _ => false,
-          }
-        }),
-      }
+      owner := ctx.enum_with(name)
       .Error(.CannotSynthesize(.{ span: expr.span, form: ".${name}", named: "${owner}.${name}" }))
     },
     .Record(entries) => {
@@ -2899,6 +2904,17 @@ fn synth_call(
 
           case resolved.ctx.find_variant(method_name, named_ty, s) {
             .Found(payloads) => {
+              if args.len() == 0 and payloads.len() > 0 {
+                return resolved.synth_bare_variant(
+                  base,
+                  method_name,
+                  payloads,
+                  call_expected,
+                  s,
+                  diags,
+                )
+              }
+
               if args.len() != payloads.len() {
                 return .{
                   ty: named_ty,
@@ -3835,6 +3851,58 @@ fn type_by_name(ctx: InferCtx, name: String) ResolvedTypeExpr? {
   }
 }
 
+// A variant with its type name but without its payloads, as `Result.Ok`.
+fn synth_bare_variant(
+  resolved: ResolvedTypeExpr,
+  type_expr: Expr,
+  name: String,
+  payloads: Vector<MonoType>,
+  expected: MonoType?,
+  s: Span,
+  diags: Vector<DiagKind>,
+) SynthOut {
+  ty := resolved.ty
+  ctx := resolved.ctx.set_type_map(type_expr.id, ty)
+  written := "${extract_type_name_expr(type_expr).unwrap_or("")}.${name}"
+
+  case expected.map(fn(e) { expand_alias(zonk(e, ctx.subst), ctx.env, 0) }) {
+    .Some(.Function(_, _)) => return ctx
+      .note_failed(ty, s)
+      .failed(s, not_a_function(written, written, payloads.len(), s), diags),
+    _ => {},
+  }
+
+  if payloads.len() > 1 {
+    return .{
+      ty,
+      ctx: ctx.note_failed(ty, s),
+      diags: diags.append(.Error(.WrongArity(.{ span: s, expected: payloads.len(), found: 0 }))),
+    }
+  }
+
+  pu := ctx.pre_unify_return(ty, expected, s, diags)
+  r := pu.ctx.leave_out_payload(written, payloads[0], s, pu.diags)
+  bounds_r := check_type_instantiation_bounds(ty, s, r.ctx, r.diags)
+  .{ ty, ctx: bounds_r.ctx, diags: bounds_r.diags }
+}
+
+// The error for a variant, as it is written, where a function is expected. `constructor` is how
+// to write it in a function.
+fn not_a_function(written: String, constructor: String, payload_count: Int, s: Span) DiagKind {
+  names := if payload_count == 1 {
+    "x"
+  } else {
+    (collect i in 0..payload_count {
+      "x${i + 1}"
+    }).join(", ")
+  }
+  error_with_help(
+    s,
+    "`${written}` is not a function",
+    ["write `fn(${names}) { ${constructor}(${names}) }`"],
+  )
+}
+
 // Builtin Option/Result are represented by dedicated MonoType kinds, not Named,
 // so a qualified constructor (Option.Some, Result.Ok) must produce the canonical
 // kind — otherwise the result type is `Named(0/1, …)` and won't unify with `T?`
@@ -3947,21 +4015,19 @@ fn synth_field(
   ctx: InferCtx,
   diags: Vector<DiagKind>,
 ) SynthOut {
+  expected := ctx.call_expected_ret
+  ctx.call_expected_ret = .None
+
   // Check if base is a type name with a variant (TypeName.VariantName)
   case try_resolve_type_from_expr(base, ctx) {
     .Some(resolved) => {
       named_ty := resolved.ty
 
       case resolved.ctx.find_variant(field_name, named_ty, s) {
-        .Found(payloads) => {
-          // Zero-arg variant: value of the named type; otherwise: constructor function
-          new_ctx := resolved.ctx.set_type_map(base.id, named_ty)
-
-          if payloads.len() == 0 {
-            return .{ ty: named_ty, ctx: new_ctx, diags }
-          } else {
-            return .{ ty: .Function(payloads, named_ty), ctx: new_ctx, diags }
-          }
+        .Found(payloads) => return if payloads.len() == 0 {
+          .{ ty: named_ty, ctx: resolved.ctx.set_type_map(base.id, named_ty), diags }
+        } else {
+          resolved.synth_bare_variant(base, field_name, payloads, expected, s, diags)
         },
         .Hidden(err) => return resolved.ctx.failed(s, err, diags),
         _ => {},
@@ -4184,10 +4250,11 @@ fn check_record_lit(
 }
 
 // A variant written without its only payload, as `.Ok`, in an expression or a pattern. The value
-// left out is one of type `Void`, whatever is known about `payload` by now.
+// left out is one of type `Void`, whatever is known about `payload` by now. `written` is the
+// variant as the source has it.
 fn leave_out_payload(
   ctx: InferCtx,
-  name: String,
+  written: String,
   payload: MonoType,
   s: Span,
   diags: Vector<DiagKind>,
@@ -4199,7 +4266,7 @@ fn leave_out_payload(
   }
 
   ty := ctx.type_as_written(zonk(payload, ctx.subst))
-  .{ ctx, diags: diags.append(.Error(.MissingPayload(.{ span: s, name, ty }))) }
+  .{ ctx, diags: diags.append(.Error(.MissingPayload(.{ span: s, written, ty }))) }
 }
 
 fn check_variant_lit(
@@ -4215,7 +4282,7 @@ fn check_variant_lit(
   case ctx.find_variant(name, zonked, s) {
     .Found(payloads) => {
       if args.len() == 0 and payloads.len() == 1 {
-        return ctx.leave_out_payload(name, payloads[0], s, diags)
+        return ctx.leave_out_payload(".${name}", payloads[0], s, diags)
       }
 
       if args.len() != payloads.len() {
@@ -4243,9 +4310,29 @@ fn check_variant_lit(
       diags: diags.append(.Error(.ParseError(.{ span: s, message: msg, help_lines: [] }))),
     },
     .Hidden(err) => .{ ctx: ctx.note_failed(zonked, s), diags: diags.append(err) },
-    .NotAnEnum => .{
-      ctx,
-      diags: diags.append(.Error(.VariantTypeMismatch(.{ span: s, name, ty: zonked }))),
+    .NotAnEnum => {
+      case zonked {
+        .Function(params, ret) => {
+          (payload_count, constructor) := case expand_alias(ret, ctx.env, 0) {
+            // It is still open which enum the function would return.
+            .MetaVar(_) => (params.len(), "${ctx.enum_with(name)}.${name}"),
+            enum_ty => case ctx.find_variant(name, enum_ty, s) {
+              .Found(payloads) => (payloads.len(), ".${name}"),
+              _ => (0, ""),
+            },
+          }
+
+          if payload_count > 0 {
+            return .{
+              ctx: ctx.note_failed(expected, s),
+              diags: diags.append(not_a_function(".${name}", constructor, payload_count, s)),
+            }
+          }
+        },
+        _ => {},
+      }
+
+      .{ ctx, diags: diags.append(.Error(.VariantTypeMismatch(.{ span: s, name, ty: zonked }))) }
     },
   }
 }
@@ -4418,6 +4505,11 @@ fn check_part(ctx: InferCtx, expr: Expr, expected: MonoType, diags: Vector<DiagK
       call_ctx.call_expected_ret = .Some(expected)
       r := call_ctx.synth_part(expr, diags)
       return r.fit_expected(expr, expected)
+    },
+    .Field(_, _) => {
+      // It can be a variant without its payload, as `Result.Ok`. synth_field clears it too.
+      ctx.call_expected_ret = .Some(expected)
+      return ctx.synth_part(expr, diags).fit_expected(expr, expected)
     },
     _ => {},
   }
@@ -5146,7 +5238,7 @@ fn check_variant_pattern(
   case ctx.find_variant(name, zonked, s) {
     .Found(payloads) => {
       if sub_pats.len() == 0 and payloads.len() == 1 {
-        return ctx.leave_out_payload(name, payloads[0], s, diags)
+        return ctx.leave_out_payload(".${name}", payloads[0], s, diags)
       }
 
       if sub_pats.len() != payloads.len() {

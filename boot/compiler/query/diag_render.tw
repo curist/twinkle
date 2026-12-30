@@ -188,7 +188,7 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       .Some("not a record type"),
     ),
     .MissingPayload(d) => simple_error(
-      "`.${d.name}` needs a value of type `${fmt_ty(d.ty, ctx)}`",
+      "`${d.written}` needs a value of type `${fmt_ty(d.ty, ctx)}`",
       d.span,
       .Some("the value is missing"),
     ),

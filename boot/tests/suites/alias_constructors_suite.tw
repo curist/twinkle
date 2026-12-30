@@ -41,7 +41,7 @@ uses: Vector<(String, String)> = [
   ("H", "proc.exit(a.first(%H.{ v: 4, w: [1] }))"),
   ("HI", "proc.exit(a.first(%HI.{ v: 4, w: [] }))"),
   ("F", "proc.exit(a.num(%F.Num(3)) + a.num(%F.Dot))"),
-  ("F", "f := %F.Num\nproc.exit(a.num(f(4)))"),
+  ("F", "f := fn(n) { %F.Num(n) }\nproc.exit(a.num(f(4)))"),
   ("F", "x: a.E = .Num(4)\ncase x { %F.Num(n) => proc.exit(n), %F.Dot => {} }"),
   ("N", "x: a.M<Int> = %N.Not\nproc.exit(a.has(%N.Has(2)) + a.has(x))"),
   ("NI", "case %NI.Has(4) { %NI.Has(n) => proc.exit(n), %NI.Not => {} }"),

@@ -1180,7 +1180,12 @@ impl TypeChecker {
                     return self
                         .check_module_func_ref(&alias, &field, expected, expr.id, expr.span);
                 }
-                let actual = self.synth_expr(expr)?;
+                let actual = match self.try_resolve_type_from_expr(base) {
+                    Some(type_id) if self.is_qualified_variant(base, field) => {
+                        self.synth_bare_variant(type_id, base, field, Some(expected), expr.span)?
+                    }
+                    _ => self.synth_expr(expr)?,
+                };
                 self.unify(&actual, expected, expr.span)
             }
 
@@ -1570,6 +1575,19 @@ impl TypeChecker {
                     .get_variant_index(type_id, method_name)
                     .is_some()
             {
+                // `Result.Ok()` is `Result.Ok`
+                if args.is_empty() {
+                    let ty = self.synth_bare_variant(
+                        type_id,
+                        base,
+                        method_name,
+                        call_expected.as_ref(),
+                        span,
+                    )?;
+                    self.type_map.set_expr_type(callee.id, ty.clone());
+                    return Ok(ty);
+                }
+
                 let (field_types, result_ty) =
                     self.qualified_variant_signature(type_id, method_name);
                 self.type_map.set_expr_type(base.id, result_ty.clone());
@@ -1588,17 +1606,9 @@ impl TypeChecker {
                         return Err(());
                     }
                 }
-                // Record callee type (constructor function) and return
-                let ctor_ty = if field_types.is_empty() {
-                    result_ty.clone()
-                } else {
-                    MonoType::Function {
-                        params: field_types,
-                        ret: Box::new(result_ty.clone()),
-                    }
-                };
-                self.type_map.set_expr_type(callee.id, self.zonk(&ctor_ty));
-                return Ok(self.zonk(&result_ty));
+                let result_ty = self.zonk(&result_ty);
+                self.type_map.set_expr_type(callee.id, result_ty.clone());
+                return Ok(result_ty);
             }
 
             // Method call on a value: synthesise base type, then dispatch.
@@ -3111,24 +3121,67 @@ impl TypeChecker {
         )
     }
 
+    /// A variant with its type name but without payloads, as `Result.Ok`. It is a value and never
+    /// a function.
+    fn synth_bare_variant(
+        &mut self,
+        type_id: TypeId,
+        base: &Expr,
+        name: &str,
+        expected: Option<&MonoType>,
+        span: Span,
+    ) -> Result<MonoType, ()> {
+        let (field_types, ty) = self.qualified_variant_signature(type_id, name);
+        // Record type of the type-name base as Named (so lowerer can identify it)
+        self.type_map.set_expr_type(base.id, ty.clone());
+        if field_types.is_empty() {
+            return Ok(ty);
+        }
+
+        let expected = expected.map(|e| self.zonk(e));
+        if let Some(MonoType::Function { .. }) = &expected {
+            let names: Vec<String> = match field_types.len() {
+                1 => vec!["x".to_string()],
+                n => (1..=n).map(|i| format!("x{i}")).collect(),
+            };
+            let names = names.join(", ");
+            let written = expr_as_dotted_name(base).unwrap_or_default();
+            self.errors.push(TypeError::TypeMismatch {
+                expected: expected.unwrap(),
+                actual: self.zonk(&ty),
+                span,
+                note: Some(format!(
+                    "`{written}.{name}` is not a function: write `fn({names}) {{ {written}.{name}({names}) }}`"
+                )),
+            });
+            return Err(());
+        }
+        if field_types.len() > 1 {
+            self.errors.push(TypeError::WrongArity {
+                expected: field_types.len(),
+                actual: 0,
+                span,
+            });
+            return Err(());
+        }
+
+        // The expected type tells which value is missing. Another enum is an error of the caller.
+        if let Some(expected) = &expected {
+            let errors = self.errors.len();
+            if self.unify(&ty, expected, span).is_err() {
+                self.errors.truncate(errors);
+            }
+        }
+        self.leave_out_payload(name, &field_types[0], span)?;
+        Ok(self.zonk(&ty))
+    }
+
     fn synth_field_access(&mut self, base: &Expr, field: &str, span: Span) -> Result<MonoType, ()> {
         // Check for TypeName.Variant or module.TypeName.Variant syntax
         if let Some(type_id) = self.try_resolve_type_from_expr(base)
             && self.type_env.get_variant_index(type_id, field).is_some()
         {
-            let (variant_fields, named_ty) = self.qualified_variant_signature(type_id, field);
-            // Record type of the type-name base as Named (so lowerer can identify it)
-            self.type_map.set_expr_type(base.id, named_ty.clone());
-            return if variant_fields.is_empty() {
-                // Zero-arg variant — directly a value of the named type
-                Ok(named_ty)
-            } else {
-                // Parameterized variant accessed as a value (not called here)
-                Ok(MonoType::Function {
-                    params: variant_fields,
-                    ret: Box::new(named_ty),
-                })
-            };
+            return self.synth_bare_variant(type_id, base, field, None, span);
         }
 
         let base_ty = self.synth_expr(base)?;

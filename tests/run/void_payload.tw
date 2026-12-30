@@ -111,9 +111,11 @@ println(show(early(5)))
 println(show(early(500)))
 println(show_step(.Done))
 println(show_step(.Next))
-println(collect s in [Signal.Stop, .Go, .Wait(3)] {
-  show_signal(s)
-}.join(","))
+println(
+  (collect s in [Signal.Stop, .Go, .Wait(3)] {
+    show_signal(s)
+  }).join(","),
+)
 println(show_nested(.Some(.Ok)))
 println(show_nested(.Some(.Err("bad"))))
 println(show_both(.Some, .Done))
@@ -123,17 +125,41 @@ println(show_both(.None, .Next))
 report := Report.{ outcome: .Ok, steps: [.Done, .Next, .Done({})] }
 println(show(report.outcome))
 println(report.steps.map(show_step).join(","))
-println(show(first_error([fn() { .Ok }, fn() { return .Ok }, fn() { .Ok({}) }])))
-println(show(first_error([fn() { .Ok }, fn() { .Err("second") }])))
+println(
+  show(
+    first_error([
+      fn() { .Ok },
+      fn() {
+        return .Ok
+      },
+      fn() {
+        .Ok({})
+      },
+    ]),
+  ),
+)
+println(
+  show(
+    first_error([
+      fn() { .Ok },
+      fn() {
+        .Err("second")
+      },
+    ]),
+  ),
+)
 // The payload becomes `Void` through the other argument, before or after it.
 println("${keep(.Some, nothing_if(false)).is_some()}")
 println("${keep(nothing_if(false), .Some).is_some()}")
 println("${nothing_if(true) == .Some}")
 println("${nothing_if(false) == .Some}")
+// With the name of the type it is the same value.
+named := Result.Ok
+println(show(named))
+println("${[Option.Some, Option.None(), Option.Some()].map(fn(x) { x == .Some })}")
+println(show_signal(Signal.Go))
 both: Pair<Void> = .Both({}, 7)
-println(
-  case both {
-    .Both(_, n) => "${n}",
-    .Neither => "0",
-  },
-)
+println(case both {
+  .Both(_, n) => "${n}",
+  .Neither => "0",
+})
