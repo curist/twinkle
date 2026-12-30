@@ -47,6 +47,7 @@ TOGETHER = {
     'net': ([f'{HERE}/net_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
     'calls': ([f'{HERE}/calls_check.py'], {}),
+    'costs': ([f'{HERE}/cost_check.py'], {}),
 }
 # On their own: they need much memory, and the first one prints times that should mean something.
 ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('SELF_BUILD_FLAGS', ''))], {}),

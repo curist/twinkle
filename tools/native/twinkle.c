@@ -71,7 +71,12 @@ void tw_random_bytes(void *to, size_t size) {
   tw_need_room();
   if (size > sizeof state->random) tw_die("internal: too many random bytes at once");
   if (state->random_left < size) {
+#ifdef TW_COUNTING
+    // Any numbers that are the same each time. The hashes of dicts use them, and with that their trees.
+    for (size_t i = 0; i < sizeof state->random; i++) state->random[i] = (char)(i * 167 + 13 + i / 7);
+#else
     if (getentropy(state->random, sizeof state->random)) tw_trap("the system has no random numbers");
+#endif
     state->random_left = sizeof state->random;
   }
   state->random_left -= (uint32_t)size;

@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""That programs, and building them, do not get more expensive without anybody noticing.
+
+    tools/native/cost_check.py              compares with the limits in costs.txt
+    tools/native/cost_check.py --write      writes what it finds as the new limits
+
+It counts and never looks at the clock: instructions, bytes, and files that clang compiles. A change that makes
+something more expensive has to change costs.txt too, so that it is seen, and its commit says why it is worth it.
+Something that got cheaper is reported, and `--write` keeps the gain.
+
+Instructions are counted by macOS (`/usr/bin/time -l`). The limits are for arm64 there.
+"""
+import argparse
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+from check import HERE, ROOT, jobs
+
+sys.path.insert(0, f'{ROOT}/examples/performance/native')
+import run as benchmarks
+
+LIMITS = f'{HERE}/costs.txt'
+# How much more is still the same, in percent.
+SAME = {'instructions': 3, 'bytes': 1, 'files': 0}
+# Starting a process takes about this many more or fewer each time, however little it does.
+NOISE = {'instructions': 1_500_000, 'bytes': 0, 'files': 0}
+# Fewer rounds than to measure time, but enough that the noise is small beside the work.
+ROUNDS = {'warmup_rounds := 30': 'warmup_rounds := 0', 'measured_rounds := 20': 'measured_rounds := 14'}
+
+
+def instructions(command, environment=None, runs=3):
+    """The least of a few runs, for the process itself without those it starts."""
+    found = []
+    for _ in range(runs):
+        p = subprocess.run(['/usr/bin/time', '-l', *command], capture_output=True, text=True, errors='replace',
+                           env={**os.environ, **(environment or {})})
+        count = re.search(r'(\d+)\s+instructions retired', p.stderr)
+        if p.returncode or not count:
+            raise RuntimeError(f'{" ".join(command)}: exit code {p.returncode}\n{p.stderr[:2000]}')
+        found.append(int(count[1]))
+    return min(found), p
+
+
+def measure(folder):
+    """Gives a name, a unit and a number for each thing that has a limit."""
+    twk = os.environ['TWK_BUILDS']
+    shutil.copytree(f'{ROOT}/examples/performance', f'{folder}/examples/performance')
+    shutil.copy(f'{ROOT}/twinkle.toml', folder)
+    harness = f'{folder}/examples/performance/native/harness.tw'
+    with open(harness) as f:
+        text = f.read()
+    for old, new in ROUNDS.items():
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    with open(harness, 'w') as f:
+        f.write(text)
+    with open(f'{folder}/hello.tw', 'w') as f:
+        f.write('println("hello")\n')
+    with open(f'{folder}/other.tw', 'w') as f:
+        f.write('println([3, 1, 2].sort())\n')
+
+    # ── What a build costs, with a store of its own ──
+    store = {'TWINKLE_STORE': f'{folder}/store', 'TWINKLE_C_RUNTIME': HERE}
+
+    def build(name, source):
+        count, p = instructions([twk, 'build', source, '--native', '-o', f'{folder}/{name}', '--verbose'], store, runs=1)
+        compiled = re.search(r'compiled (\d+) of', p.stderr)
+        return count, int(compiled[1])
+
+    first, files = build('hello', f'{folder}/hello.tw')
+    yield 'first build of hello, files that clang compiles', 'files', files
+    objects = sum(os.path.getsize(f'{folder}/store/{x}') for x in os.listdir(f'{folder}/store') if x.endswith('.o'))
+    yield 'first build of hello, objects', 'bytes', objects
+    yield 'first build of hello, twk alone', 'instructions', first
+    yield 'then another program, files that clang compiles', 'files', build('other', f'{folder}/other.tw')[1]
+    count, files = build('again', f'{folder}/hello.tw')
+    yield 'the same program again, files that clang compiles', 'files', files
+    yield 'the same program again, twk alone', 'instructions', count
+
+    # ── Small programs, and the compiler ──
+    yield 'hello', 'bytes', os.path.getsize(f'{folder}/hello')
+    yield 'hello', 'instructions', instructions([f'{folder}/hello'])[0]
+    yield 'the compiler', 'bytes', os.path.getsize(twk)
+    main = f'{ROOT}/boot/main.tw'
+    yield 'the compiler checks itself', 'instructions', instructions([twk, 'check', main], runs=1)[0]
+    yield 'the compiler builds itself for Wasm', 'instructions', instructions(
+        [twk, 'build', main, '-o', f'{folder}/boot.wasm'], runs=1)[0]
+    yield 'the compiler for Wasm', 'bytes', os.path.getsize(f'{folder}/boot.wasm')
+
+    # ── Benchmarks, each case alone ──
+    def cases(program):
+        source, exe = f'{folder}/examples/performance/native/{program}.tw', f'{folder}/{program}'
+        subprocess.run([twk, 'build', source, '--native', '-o', exe, '--c-options', '-DTW_COUNTING'], check=True, capture_output=True,
+                       env={**os.environ, **store})
+        rest = instructions([exe, 'no such case'])[0]
+        names = benchmarks.parse_cases(subprocess.run([exe], check=True, capture_output=True, text=True).stdout)
+        return [(f'{program} {name}', instructions([exe, name])[0] - rest) for name in names]
+
+    with ThreadPoolExecutor(jobs(4)) as pool:
+        for found in pool.map(cases, benchmarks.PROGRAMS):
+            for name, count in found:
+                if count >= 5 * NOISE['instructions']:
+                    yield name, 'instructions', count
+                else:
+                    print(f'left out, too little work: {name}, {count:,} instructions')
+
+
+def read_limits():
+    with open(LIMITS) as f:
+        lines = [x.rstrip('\n').split('\t') for x in f if x.strip() and not x.startswith('#')]
+    return {(name, unit): int(number.replace(',', '')) for number, unit, name in lines}
+
+
+def compare(found, limits):
+    """What is wrong, and what got cheaper."""
+    wrong, cheaper = [], []
+    for key, number in found.items():
+        name = f'{key[0]}, {key[1]}'
+        if key not in limits:
+            wrong.append(f'{name}: {number:,}, and costs.txt has no limit for it')
+            continue
+        limit = limits[key]
+        same = limit * SAME[key[1]] // 100 + NOISE[key[1]]
+        more = f'{name}: {number:,}, was {limit:,}' + (f' ({number / limit - 1:+.1%})' if limit else '')
+        if number > limit + same:
+            wrong.append(more)
+        elif number < limit - same:
+            cheaper.append(more)
+    wrong += [f'{name}, {unit}: has a limit, but was not measured' for name, unit in limits.keys() - found.keys()]
+    return wrong, cheaper
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--write', action='store_true', help='write what is found as the new limits')
+    args = p.parse_args()
+    if (platform.system(), platform.machine()) != ('Darwin', 'arm64') or os.environ.get('NATIVE_TARGET'):
+        print('The limits are for macOS on arm64. Nothing was checked here.')
+        return 0
+    if 'TWK_BUILDS' not in os.environ:
+        p.error('TWK_BUILDS has to be the compiler as a native program, see run_all.py')
+    # The check itself: each of these has to be seen.
+    a, b, m = ('a', 'instructions'), ('b', 'files'), 1_000_000
+    assert compare({a: 105 * m, b: 2}, {a: 100 * m, b: 2})[0] and compare({a: 100 * m, b: 3}, {a: 100 * m, b: 2})[0]
+    assert compare({a: 100 * m}, {a: 100 * m, b: 2})[0] and compare({a: 100 * m, b: 2}, {a: 100 * m})[0]
+    assert compare({a: 102 * m, b: 2}, {a: 100 * m, b: 2}) == ([], []) and compare({a: 90 * m}, {a: 100 * m})[1]
+
+    with tempfile.TemporaryDirectory() as folder:
+        found = {(name, unit): number for name, unit, number in measure(folder)}
+    if args.write:
+        with open(LIMITS, 'w') as f:
+            f.write('# What things may cost, see cost_check.py. A commit that raises a number says why.\n')
+            f.writelines(f'{number:,}\t{unit}\t{name}\n' for (name, unit), number in found.items())
+        print(f'wrote {LIMITS}')
+        return 0
+    wrong, cheaper = compare(found, read_limits())
+    for x in wrong:
+        print(f'FAILED {x}')
+    for x in cheaper:
+        print(f'cheaper {x}')
+    print(f'{len(found)} costs, {len(wrong)} failed' + (', --write keeps what is cheaper' if cheaper else ''))
+    return 1 if wrong else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

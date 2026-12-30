@@ -1212,7 +1212,8 @@ when everything works natively, but when this holds, measured against the versio
 | Abilities | | | programs that stand alone, C libraries, tasks on all cores |
 
 **Speed is a feature,** so it is tested like one. A change that makes a program slower needs a reason, just like one that breaks it. Time depends on what else runs, so the regular
-tests count instructions and objects, against numbers that are kept in the repository. Time is measured before each merge, on a quiet machine. Averages hide things: each case is
+tests count instructions and objects, against numbers that are kept in the repository. The numbers are in
+`tools/native/costs.txt`. Time is measured before each merge, on a quiet machine. Averages hide things: each case is
 looked at by itself, in all its runs.
 
 An optimization is judged by two numbers that are kept apart: how much faster programs get, and what it costs the compiler, which has to run it on every build and is itself

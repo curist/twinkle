@@ -4,6 +4,7 @@
 // The program can be compiled with
 //   -DTW_NO_CHECKS     null, bounds and casts are not checked. Only to measure what checks cost
 //   -DTW_TRACES        with the tables that `twk` makes for traces (its build does both)
+//   -DTW_COUNTING      nothing is random, so that a program does the same work each time. Only to count it
 //   -DTW_NEVER_FREE    without the collector: no memory is ever used again
 //   -DTW_ALLOC_MALLOC  each object comes from malloc, and none is ever freed
 //   -DTW_COUNT         prints the number and the size of the allocations at the end
