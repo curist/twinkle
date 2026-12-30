@@ -213,24 +213,30 @@ pub fn suite() runner.Suite {
       "each of several writes stays in one piece",
       fn() {
         with_pair(fn(a, b) {
-          writers := collect n in 0..5 {
-            Task.spawn(fn() { a.write(Vector.make(1000000, Byte.from_int(n).unwrap()), far) })
+          // So much that no system takes one of them at once: each writer has to wait in the middle.
+          size := 16000000
+          writers := collect n in 0..3 {
+            Task.spawn(fn() { a.write(Vector.make(size, Byte.from_int(n).unwrap()), far) })
           }
-          reader := Task.spawn(fn() { read_all(b) })
-          for w in writers {
-            try assert.equal(outcome(w.await()), "ok")
-          }
-          a.close()
-          got := reader.await()
-          try assert.equal(got.len(), 5000000)
+          closer := Task.spawn(fn() {
+            results := writers.map(fn(w) { outcome(w.await()) })
+            a.close()
+            results
+          })
 
           // Each byte is the number of its writer, and they came in their order.
-          for n in 0..5 {
-            try assert.is_true(
-              got[n * 1000000..(n + 1) * 1000000].all(fn(byte) { byte.to_int() == n }),
-            )
+          total := 0
+          for true {
+            more := b.read(65536, far).unwrap()
+            if more.is_empty() {
+              break
+            }
+            try assert.equal(more[0].to_int(), total / size)
+            total = total + more.len()
+            try assert.equal(more[more.len() - 1].to_int(), (total - 1) / size)
           }
-          .Ok
+          try assert.equal(total, 3 * size)
+          assert.equal(closer.await(), ["ok", "ok", "ok"])
         })
       },
     )
