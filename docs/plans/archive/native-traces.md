@@ -94,14 +94,17 @@ Instructions and bytes, which do not depend on what else a machine does. macOS o
 
 | | Without (`--strip-debug`) | With traces | |
 | --- | --- | --- | --- |
-| Benchmarks (`awfy.tw`), instructions | 9.870 G | 9.870 G | No difference |
-| The compiler checking itself, instructions | 8.28 G | 8.31 G | +0.4% |
-| `println("hello")`, file | 82 KB | 209 KB | The renderer is about 104 KB of code |
-| Benchmarks, file | 231 KB | 357 KB | |
-| The compiler, file | 8.7 MB | 11.2 MB | 0.5 MB is code with the renderer, 1.0 MB positions, 0.9 MB tables of calls |
+| Benchmarks (`awfy.tw`), instructions | 9.905 G | 9.921 G | +0.2% |
+| The compiler checking itself, instructions | 8.58 G | 8.60 G | +0.2% |
+| `println("hello")`, file | 75 KB | 215 KB | The renderer is about 104 KB of code |
+| Benchmarks, file | 224 KB | 380 KB | |
+| The compiler, file | 8.6 MB | 11.1 MB | 0.5 MB is code with the renderer, 1.0 MB positions, 0.9 MB tables of calls |
 
 - Before this, the compiler was 9.7 MB without any traces. 1 MB of that were tables for unwinding, which nobody reads and which are gone now.
 - The code that is added besides the renderer is in cold places: each trap has a call of its own.
+- A first build of the compiler takes more than a quarter more instructions: clang about 17% more, since it writes and reads assembly in between, and `twk call-table` another 10%.
+  `twk` takes long to start on V8, so each of its processes gets several files. One process for each file needed three times as much.
+- After a typical commit the share of this work that is done again is the same as without traces: 12% for half of the commits in [the plan for C files](../per-module-compilation.md).
 - The new encoding also made the compiler as Wasm smaller, from 7.1 MB to 5.7.
 - Storing the position before each call was not measured. It is at least one store for each call, and the other way costs none.
 

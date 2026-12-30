@@ -58,7 +58,7 @@ The syntax is not decided. The author sees a proposal first.
 
 | Part | Its own files | Shared files it may touch |
 | --- | --- | --- |
-| Traces | `boot/lib/debug`, its own file in `tools/native` | `twinkle.c`, `c/module.tw` |
+| Traces | `boot/lib/debug`, its own file in `tools/native`, `positions.c` in the C of a program | `twinkle.c`, `c/module.tw` |
 | Checks (step 4) | its own pass in `codegen/c` | `c/body.tw` |
 | Cells and shared things (step 5) | `boot/commands/lsp.tw`, `codegen/c/shared_fields.tw`, the parts of the runtime for cells and buffers | `c/instructions.tw` |
 | Collector (step 6) | `boot/collector`, `twinkle_heap.c` | `twinkle.h` |
