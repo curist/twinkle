@@ -44,6 +44,7 @@ use compiler.opt.record_facts.{
 }
 use compiler.opt.record_shapes.{Handed, OwnCall, Results, Shape, Version}
 use compiler.opt.unused_variables.{Filled, without_unused}
+use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 use compiler.type_util.{field_types}
 use lib.source.span
@@ -189,15 +190,21 @@ pub fn records_in_variables(
   ctx := context(env, builtins, versions)
   ctx.results = results.by_id
   changed: Dict<Int, AnfFunctionDef> = Dict.new()
-  for f, i in module.functions {
-    if results.done.has(f.func_id.id) {
-      continue
-    }
-    if results.read_in.has(f.func_id.id) or ctx.may_gain(f.body, true) {
-      case ctx.change(f) {
-        .Some(g) => changed[i] = g,
-        .None => {},
+  found := parts.map(
+    module.functions,
+    fn(f) {
+      id := f.func_id.id
+      if !results.done.has(id) and (results.read_in.has(id) or ctx.may_gain(f.body, true)) {
+        ctx.change(f)
+      } else {
+        .None
       }
+    },
+  )
+  for g, i in found {
+    case g {
+      .Some(g) => changed[i] = g,
+      .None => {},
     }
   }
   changed

@@ -1,0 +1,176 @@
+//! What the compiler writes does not depend on how many tasks write it, or on the order in which they finish.
+//!
+//! The program has at least two functions for everything that is found, counted or named once for the whole program, so that these
+//! can be in different runs.
+
+use @std.fs
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.anf.{AnfModule}
+use compiler.lower_anf.{lower_module}
+use compiler.nesting
+use compiler.opt.dce_funcs.{sweep_dead_functions}
+use compiler.opt.defer_elim.{eliminate_defers}
+use compiler.opt.inline.{find_helpers}
+use compiler.opt.module_vars.{hold_module_variables}
+use compiler.opt.pipeline.{optimize_module}
+use compiler.opt.record_parameters.{Added, add_second_versions}
+use compiler.opt.record_results.{return_fields}
+use compiler.opt.record_shapes.{Results}
+use compiler.opt.records_in_variables.{records_in_variables}
+use compiler.pipeline
+use tests.helpers.in_parts.{backwards, in_parts, runs_of}
+use tests.helpers.programs
+
+// As source, so that the prelude is compiled only once for all tests.
+fn program() Result<String, String> {
+  fs.read_text("boot/tests/fixtures/parts/program.tw").map_err(fn(_) { "no fixture" })
+}
+
+// `Task.spawn` makes it another program in C: tasks can be stopped, and strings and vectors are shared.
+fn with_tasks() Result<String, String> {
+  .Ok("${try program()}\nprintln(Task.spawn(fn() { walk(.{ x: 1, y: 1 }, 100000) }).await())\n")
+}
+
+fn wasm(src: String) Result<String, String> {
+  a := try programs.compile_source(src)
+  .Ok("${pipeline.emit_wat(a)}\n${pipeline.emit_wasm(a)}")
+}
+
+fn c(src: String) Result<String, String> {
+  a := try programs.compile_native(src)
+  case pipeline.emit_c(a, false) {
+    .Ok(files) => .Ok(
+      files
+        .map(fn(f) {
+          "${f.name}\n${f.text}"
+        })
+        .join("\n"),
+    ),
+    .Err(problems) => .Err(problems.join("\n")),
+  }
+}
+
+// The first line that differs says more than two programs.
+fn same(got: String, want: String) Result<Void, String> {
+  if got == want {
+    return .Ok
+  }
+  want_lines := want.lines()
+  for line, i in got.lines() {
+    if want_lines.get(i) != .Some(line) {
+      return .Err(
+        "line ${i + 1} is\n  ${line}\nand not\n  ${want_lines.get(i).unwrap_or("(nothing)")}",
+      )
+    }
+  }
+  .Err("the end is missing")
+}
+
+fn same_in_parts(make: fn() Result<String, String>) Result<Void, String> {
+  want := try in_parts(1, make)
+  for tasks in [2, 7] {
+    try same(try in_parts(tasks, make), want)
+    try same(try backwards(tasks, make), want)
+  }
+  .Ok
+}
+
+fn test_wasm() Result<Void, String> {
+  src := try program()
+  same_in_parts(fn() { wasm(src) })
+}
+
+fn test_c() Result<Void, String> {
+  src := try program()
+  try same_in_parts(fn() { c(src) })
+  with_tasks := try with_tasks()
+  same_in_parts(fn() { c(with_tasks) })
+}
+
+// ── What is divided ────────────────────────────────────────────────────
+
+// Each step with the program as it is before it. A step that one task does alone would not make the output wrong, so
+// only this notices it.
+type Step = .{ name: String, run: fn() Void }
+
+fn steps_in_one_part(steps: Vector<Step>) Result<Void, String> {
+  alone := steps.filter(fn(s) { runs_of(4, s.run) <= 1 }).map(fn(s) { s.name })
+  assert.equal(alone, [])
+}
+
+fn test_optimizing() Result<Void, String> {
+  a := try programs.compile_source(try program())
+  steps_in_one_part([
+    .{
+      name: "lower to ANF",
+      run: fn() {
+        _ := lower_module(a.mono)
+      },
+    },
+    .{ name: "nesting", run: fn() { nesting.verify(a.anf) } },
+    .{
+      name: "module variables",
+      run: fn() {
+        _ := hold_module_variables(a.anf, a.builtins)
+      },
+    },
+    .{
+      name: "defers",
+      run: fn() {
+        _ := eliminate_defers(a.anf.functions)
+      },
+    },
+    .{
+      name: "simplify",
+      run: fn() {
+        _ := optimize_module(a.anf)
+      },
+    },
+    .{
+      name: "helpers",
+      run: fn() {
+        _ := find_helpers(a.anf.functions)
+      },
+    },
+    .{
+      name: "second versions",
+      run: fn() {
+        _ := add_second_versions(a.anf, a.env, a.builtins)
+      },
+    },
+    .{
+      name: "returned fields",
+      run: fn() {
+        _ := return_fields(unchanged(a.anf), a.env, a.builtins)
+      },
+    },
+    .{
+      name: "records in variables",
+      run: fn() {
+        _ := records_in_variables(a.anf, a.env, a.builtins, Dict.new(), no_results)
+      },
+    },
+    .{
+      name: "dead functions",
+      run: fn() {
+        _ := sweep_dead_functions(a.anf)
+      },
+    },
+  ])
+}
+
+fn unchanged(module: AnfModule) Added {
+  .{ module, versions: Dict.new(), others: Dict.new(), tried: 0, walks: 0 }
+}
+
+no_results := Results.{ by_id: Dict.new(), read_in: Dict.new(), done: Dict.new() }
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("output in parts")
+    .test("Wasm", test_wasm)
+    .test("C", test_c)
+    .test("optimizing is divided", test_optimizing)
+}

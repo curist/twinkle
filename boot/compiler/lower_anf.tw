@@ -6,6 +6,7 @@
 //! Uses an explicit let-accumulator pattern: bindings are collected into
 //! a Vector<LetBinding>, then wrapped around a tail expression via build_lets.
 
+use compiler.parts
 use lib.source.span
 use lib.source.span.{Span}
 
@@ -368,42 +369,51 @@ fn collect_global_monos_expr(expr: CoreExpr, out: Dict<Int, MonoType>) Dict<Int,
 }
 
 pub fn lower_module(module: CoreModule) AnfModule {
-  functions: Vector<AnfFunctionDef> = []
-
-  global_monos: Dict<Int, MonoType> = Dict.new()
-
-  for func in module.functions {
-    global_monos = collect_global_monos_expr(func.body, global_monos)
+  found_monos := parts.runs(
+    module.functions,
+    fn(functions) {
+      found: Dict<Int, MonoType> = Dict.new()
+      for func in functions {
+        found = collect_global_monos_expr(func.body, found)
+      }
+      found
+    },
+  )
+  global_monos: Dict<Int, MonoType> = found_monos.first().unwrap_or(Dict.new())
+  for i in 1..found_monos.len() {
+    global_monos = .merge(found_monos[i])
   }
 
   rebound := rebound_globals(module)
 
-  for func in module.functions {
-    next_temp := max_local_id_in_func(func) + 1
-    state := LowerState.{
-      next_temp,
-      op_result_mono: Dict.new(),
-      assigned: [],
-      calls: 0,
-      // Only top-level code assigns globals, so none changes while it waits itself.
-      unstable: if func.is_init {
-        Dict.new()
-      } else {
-        rebound
-      },
-    }
-    result := lower_expr_top(func.body, state)
-    fdef := AnfFunctionDef.{
-      func_id: func.func_id,
-      name: func.name,
-      is_init: func.is_init,
-      params: func.params,
-      op_result_mono: result.state.op_result_mono,
-      body: result.expr,
-      return_ty: func.return_ty,
-    }
-    functions = .append(fdef)
-  }
+  functions := parts.map(
+    module.functions,
+    fn(func) {
+      next_temp := max_local_id_in_func(func) + 1
+      state := LowerState.{
+        next_temp,
+        op_result_mono: Dict.new(),
+        assigned: [],
+        calls: 0,
+        // Only top-level code assigns globals, so none changes while it waits itself.
+        unstable: if func.is_init {
+          Dict.new()
+        } else {
+          rebound
+        },
+      }
+      result := lower_expr_top(func.body, state)
+      AnfFunctionDef.{
+        func_id: func.func_id,
+        name: func.name,
+        is_init: func.is_init,
+        params: func.params,
+        op_result_mono: result.state.op_result_mono,
+        body: result.expr,
+        return_ty: func.return_ty,
+      }
+    },
+  )
 
   .{
     functions,

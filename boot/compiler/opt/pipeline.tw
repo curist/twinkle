@@ -17,6 +17,7 @@ use compiler.opt.inline.{find_helpers, inline_helpers}
 use compiler.opt.record_parameters.{add_second_versions}
 use compiler.opt.record_results.{return_fields}
 use compiler.opt.records_in_variables.{records_in_variables}
+use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 
 // Module globals that more than one statement stores to. Only init functions store to
@@ -158,8 +159,8 @@ pub fn optimize_module(module: AnfModule) AnfModule {
   timing.defer_elim = tb - ta
   total_rounds: Int = 0
   funcs_at_cap: Int = 0
-  new_funcs: Vector<AnfFunctionDef> = collect f in module.functions {
-    result := optimize_function_with_context(f, ctx)
+  results := parts.map(module.functions, fn(f) { optimize_function_with_context(f, ctx) })
+  new_funcs: Vector<AnfFunctionDef> = collect result in results {
     timing = .add_pass_timing(result.timing)
     total_rounds = total_rounds + result.rounds
 
@@ -183,12 +184,15 @@ pub fn optimize_module(module: AnfModule) AnfModule {
   }
 
   helpers := find_helpers(new_funcs)
-  module.functions = collect f in new_funcs {
-    case inline_helpers(f, helpers) {
-      .Some(g) => optimize_function_with_context(g, ctx).func,
-      .None => f,
-    }
-  }
+  module.functions = parts.map(
+    new_funcs,
+    fn(f) {
+      case inline_helpers(f, helpers) {
+        .Some(g) => optimize_function_with_context(g, ctx).func,
+        .None => f,
+      }
+    },
+  )
   module
 }
 
@@ -217,8 +221,12 @@ pub fn optimize_with_records(module: AnfModule, env: ResolvedEnv, builtins: Buil
     return module
   }
   ctx := optimizer_context(module)
-  for i, f in changed {
-    module.functions[i] = optimize_function_with_context(added.without_frames(f), ctx).func
+  simplified := parts.map(
+    changed.values(),
+    fn(f) { optimize_function_with_context(added.without_frames(f), ctx).func },
+  )
+  for i, at in changed.keys() {
+    module.functions[i] = simplified[at]
   }
   module
 }

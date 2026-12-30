@@ -3,6 +3,7 @@
 
 use @std.testing as runner
 
+use .suites.parts_output_suite
 use .suites.parts_suite
 
-runner.run_all([parts_suite.suite()])
+runner.run_all([parts_suite.suite(), parts_output_suite.suite()])

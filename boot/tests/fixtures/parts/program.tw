@@ -1,0 +1,203 @@
+// Compiled by parts_output_suite.
+use @std.fs
+
+type Point = .{ x: Int, y: Int }
+
+type Shape = { Circle(Point, Int), Rect(Point, Point), Nothing }
+
+type Lists = .{
+  a: Vector<Int>,
+  b: Vector<String>,
+  c: Dict<String, Int>,
+  d: Vector<Float>,
+  e: Dict<Int, String>,
+  n: Int,
+}
+
+type Pair = .{ first: Lists, second: Lists }
+
+fn add_a(l: Lists, n: Int) Lists {
+  kept := [l]
+  l.a = .append(n)
+  l.b = .append("a${n}")
+  l.c["a"] = kept.len()
+  l
+}
+
+fn add_b(l: Lists, n: Int) Lists {
+  kept := [l]
+  l.d = .append(0.5)
+  l.e[n] = "b"
+  l.n = kept[0].a.len()
+  l
+}
+
+fn both(p: Pair) (Pair, Vector<Pair>) {
+  old := [p]
+  p.first = .add_a(1)
+  p.second = .add_b(2)
+  (p, old)
+}
+
+fn empty() Lists {
+  .{ a: [], b: [], c: Dict.new(), d: [], e: Dict.new(), n: 0 }
+}
+
+fn area(s: Shape) Int {
+  case s {
+    .Circle(_, r) => 3 * r * r,
+    .Rect(a, b) => (b.x - a.x) * (b.y - a.y),
+    .Nothing => 0,
+  }
+}
+
+fn later(names: Vector<String>, log: Cell<String>) Int {
+  n := names.len()
+  defer {
+    log.update(fn(l) {
+      "${l} later ${n}"
+    })
+  }
+  for name in names {
+    m := name.len()
+    defer {
+      log.update(fn(l) {
+        "${l} ${name} ${m}"
+      })
+    }
+    n = n + m
+  }
+  n = n * 2
+  n
+}
+
+fn much_later(k: Int, log: Cell<String>) fn() Int {
+  k = k + 1
+  defer {
+    log.update(fn(l) {
+      "${l} much later ${k}"
+    })
+  }
+  fn() {
+    k2 := k * 2
+    defer {
+      log.update(fn(l) {
+        "${l} inside ${k2} ${k}"
+      })
+    }
+    k2 = k2 + 1
+    k2
+  }
+}
+
+fn walk(p: Point, n: Int) Int {
+  if n == 0 {
+    return p.x * p.y
+  }
+  walk(.{ x: p.x + n, y: p.y - n }, n - 1)
+}
+
+fn far(p: Point, n: Int) Int {
+  if n == 0 {
+    return p.x - p.y
+  }
+  far(.{ x: p.y + n, y: p.x }, n - 1)
+}
+
+fn halves(n: Int) Point {
+  .{ x: n / 2, y: n - n / 2 }
+}
+
+fn thirds(n: Int) Point {
+  .{ x: n / 3, y: n - n / 3 }
+}
+
+fn word(n: Int) String {
+  case n {
+    0 => "zero",
+    1 => "one",
+    2 => "two",
+    3 => "three",
+    4 => "four",
+    5 => "five",
+    6 => "six",
+    7 => "seven",
+    8 => "eight",
+    _ => "many",
+  }
+}
+
+fn weight(n: Int) Int {
+  case n {
+    0 => 10,
+    1 => 7,
+    2 => 5,
+    3 => 9,
+    4 => 1,
+    5 => 12,
+    6 => 4,
+    7 => 8,
+    8 => 2,
+    _ => 0,
+  }
+}
+
+fn sieve(n: Int) Vector<Bool> {
+  marked := Vector.make(n, true)
+  for i in 2..n {
+    for j in 2..n {
+      if i * j < n {
+        marked[i * j] = false
+      }
+    }
+  }
+  marked
+}
+
+fn sums(xs: Vector<Int>) Vector<Int> {
+  total := 0
+  collect x in xs {
+    total = total + x
+    total
+  }
+}
+
+fn twice<T>(x: T, f: fn(T) T) T {
+  f(f(x))
+}
+
+log := Cell.new("")
+(changed, old) := both(.{ first: empty(), second: empty() })
+println("${changed.first.a.len()} ${changed.second.e.len()} ${old.len()}")
+println(
+  area(.Circle(.{ x: 1, y: 2 }, 3)) + area(.Rect(.{ x: 0, y: 0 }, .{ x: 2, y: 3 })) + area(.Nothing),
+)
+println(later(["ab", "cde"], log) + much_later(4, log)())
+println(log.get())
+println(walk(.{ x: 1, y: 2 }, 10) + far(.{ x: 3, y: 4 }, 11) + halves(9).x + thirds(10).y)
+println(
+  (collect i in 0..10 {
+    word(i)
+  }).join(" "),
+)
+println(
+  (collect i in 0..10 {
+    weight(i)
+  }).fold(0, fn(a, b) { a + b }),
+)
+println(sieve(30).filter(fn(b) { b }).len())
+println(sums([1, 2, 3])[2])
+println(
+  twice(3, fn(n) { n * n })
+    .to_string()
+    .concat(
+      twice(
+        "a",
+        fn(s) {
+          "${s}b"
+        },
+      ),
+    ),
+)
+println(halves(3) == thirds(4))
+println(fs.exists("/nowhere"))
