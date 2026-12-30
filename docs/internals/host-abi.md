@@ -222,6 +222,11 @@ Declared via `extern twinkle_runtime` in the stdlib.
 | `twinkle_runtime.read_dir` | `(ref null $String) → (ref $Array)` | `""` or what failed, then each entry as its kind (`f`, `d` or `o`) and its name |
 | `twinkle_runtime.exists` | `(ref null $String) → (i32)` | Check if path exists (1=yes, 0=no) |
 
+| `twinkle_runtime.rename` | `(ref null $String, ref null $String) → (ref null $String)` | Give a file or folder another path, in one step; returns `""`, or what failed |
+| `twinkle_runtime.remove` | `(ref null $String) → (ref null $String)` | Remove a file, a link or an empty folder; returns the same |
+| `twinkle_runtime.touch` | `(ref null $String) → (ref null $String)` | Set the time of the last change to now; returns the same |
+| `twinkle_runtime.file_info` | `(ref null $String) → (ref $Array)` | `""` or what failed, then kind, size in bytes, and time of the last change in seconds, as text |
+
 ### Buffer (linear-memory) file I/O
 
 Used by `@std.fs`'s `read_buffer`/`write_buffer` to move bytes directly through
@@ -248,6 +253,8 @@ have to call back into it.
 | `twinkle_runtime.exit` | `(i64) → ()` | Exit process with given code (declared `Never`; must not return) |
 | `twinkle_runtime.now` | `() → (f64)` | Milliseconds since the runtime time origin |
 | `twinkle_runtime.run_wasm` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | Run a child Wasm module (bytes, argv, source_root); returns its exit code |
+| `twinkle_runtime.runs_wasm` | `() → (i32)` | True (1) if `run_wasm` works. In a native program it does not |
+| `twinkle_runtime.run_process` | `(ref null $Array, ref null $String, ref null $Array) → (ref $Array)` | Start a program and wait for its end. Gets its words, the folder, and names and values of further variables, one after the other. Returns `""` or why it does not start, then the exit code, and its output and errors as text |
 
 The third arg, `source_root`, is the absolute directory that the child's
 project-relative `twinkle.debug` paths are safe-joined against when the
@@ -265,11 +272,11 @@ renderer reads a source snippet (empty string disables snippet reads).
 | `twinkle_runtime.is_terminal` | `(i64) → (i32)` | True (1) when standard fd `0`, `1`, or `2` is attached to a terminal |
 
 **Async (JSPI):** `sleep`, `stdin_read_chunk`, `stdin_read_timeout`, the
-functions of connections below that wait, and
-`run_wasm` are Promise-suspending under the JSPI runtime. The JS runtime installs
+functions of connections below that wait, `run_process` and `run_wasm` are Promise-suspending under the JSPI runtime. The JS runtime installs
 their suspending implementations on `twinkle_runtime` after the extern imports are
 bridged (see the `hasJspi` block in `runtime.mjs`). Under a synchronous runtime,
-`sleep` traps (sleeping requires the async runtime).
+`sleep` and `run_process` trap, since they require the async runtime. `run_process` does so
+in a library too.
 
 | Import | Signature | Description |
 |---|---|---|

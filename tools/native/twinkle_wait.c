@@ -1,4 +1,4 @@
-// Waiting for time, input and sockets, with `poll`, which every system has. The scheduler comes here when no task can go
+// Waiting for time, input, sockets and other programs, with `poll`, which every system has. The scheduler comes here when no task can go
 // on, and from time to time when some always can. See twinkle_wait.h.
 //
 // All that wait for a time are in one heap, whose first one is due next. Whoever waits for the system is
@@ -12,6 +12,7 @@
 //
 // Nothing here is for one thread only: with several, all of it is theirs together.
 #include "twinkle_wait.h"
+#include "twinkle_process.h"
 
 #include <poll.h>
 #undef errno
@@ -105,16 +106,26 @@ static void leave_line(struct tw_wait *w) {
   if (w->side->last == w) w->side->last = before;
 }
 
-// The system has something for the first one of this side.
-static void serve(struct tw_side *side) {
-  struct tw_wait *w = side->first;
+static void go_on(struct tw_wait *w) {
   leave_line(w);
-  side->served = w;
   w->outcome = TW_READY;
   w->until = w->since;
   if (w->place) settle(w, w->place - 1);
   else add_to_heap(w);
   ready_count++;
+}
+// The system has something for this side.
+static void serve(struct tw_side *side) {
+  if (!side->answers) {
+    side->served = side->first;
+    go_on(side->first);
+    return;
+  }
+  side->take();
+  for (struct tw_wait *w = side->first, *next; w; w = next) {
+    next = w->next;
+    if (side->answers(w->what)) go_on(w);
+  }
 }
 
 static void stop_side(struct tw_side *side) {
@@ -126,7 +137,7 @@ static void stop_side(struct tw_side *side) {
     w->outcome = TW_STOPPED;
     tw_wake(w->who);
   }
-  *side = (struct tw_side){0};
+  side->last = side->served = 0;
 }
 
 void tw_stop_waiting(struct tw_source *source) {
@@ -152,12 +163,13 @@ static struct tw_wait new_wait(uint64_t until) {
       .who = tw_task_that_runs(), .since = tw_nanoseconds(), .until = until, .number = ++last_number, .outcome = TW_TOO_LATE};
 }
 
-static enum tw_outcome wait_in_line(struct tw_source *source, struct tw_side *side, uint64_t until, bool before_others, bool rests) {
+static enum tw_outcome wait_in_line(struct tw_source *source, struct tw_side *side, uint64_t until, bool before_others, bool rests, void *what) {
   tw_need_room();
   struct tw_wait w = new_wait(until);
   w.source = source;
   w.side = side;
   w.rests = rests;
+  w.what = what;
   if (before_others) {
     w.next = side->first;
     side->first = &w;
@@ -178,10 +190,10 @@ static enum tw_outcome wait_in_line(struct tw_source *source, struct tw_side *si
 }
 
 enum tw_outcome tw_wait_for(struct tw_source *source, struct tw_side *side, uint64_t until, bool before_others) {
-  return wait_in_line(source, side, until, before_others, false);
+  return wait_in_line(source, side, until, before_others, false, 0);
 }
 enum tw_outcome tw_rest(struct tw_source *source, struct tw_side *side, uint64_t until) {
-  return wait_in_line(source, side, until, true, true);
+  return wait_in_line(source, side, until, true, true, 0);
 }
 
 void tw_sleep(int64_t ms) {
@@ -214,6 +226,26 @@ void tw_yield(void) {
 bool tw_wait_for_input(int64_t ms) {
   static struct tw_source input;
   return tw_wait_for(&input, &input.in, ms < 0 ? TW_NEVER : tw_in_ms(ms), false) == TW_READY;
+}
+
+struct child {
+  pid_t process;
+  int status;
+};
+static bool child_has_ended(void *what) {
+  struct child *c = what;
+  return tw_process_has_ended(c->process, &c->status);
+}
+// Only for one that runs, or has ended without anybody asking. All wait for the same pipe, where one byte can stand for
+// several that have ended.
+int tw_wait_for_process(pid_t process) {
+  static struct tw_source ended = {.in = {.take = tw_forget_ended_processes, .answers = child_has_ended}};
+  tw_need_room();
+  struct child c = {.process = process};
+  if (child_has_ended(&c)) return c.status;
+  ended.fd = tw_ended_processes();
+  wait_in_line(&ended, &ended.in, TW_NEVER, false, false, &c);
+  return c.status;
 }
 
 // ── The outside ───────────────────────────────────────────────────────────────────────────

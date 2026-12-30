@@ -1,0 +1,58 @@
+//! What `twk build --native` is asked to make.
+
+use @std.proc
+
+/// A file of C that `twk` has written.
+pub type Written = .{ name: String, text: String }
+
+/// Where the C comes from.
+pub type Program = {
+  /// The files of a program in Twinkle.
+  Files(Vector<Written>),
+  /// One written by hand, by its path.
+  ByHand(String),
+}
+
+/// What it takes to show where an error happened.
+pub type Traces = .{
+  /// Of the tables of calls, see `compiler.codegen.c.call_table`.
+  version: String,
+  /// The program that shows the error, in C. Only asked for when there is a C compiler.
+  renderer: fn() Vector<Written>,
+}
+
+pub type Request = .{
+  program: Program,
+  /// None if an error only shows its message.
+  traces: Traces?,
+  /// The path of the finished program.
+  out: String,
+  /// The system that it is for, by the name that clang has for it. "" is this one.
+  system: String,
+  /// For each run of the C compiler.
+  c_options: Vector<String>,
+  /// More files of C, by their paths, for libraries that are linked in.
+  more_c: Vector<String>,
+  /// For the linker, such as `-lsqlite3`.
+  link_options: Vector<String>,
+  /// The value of a variable of the environment, if there is one.
+  env: fn(String) String?,
+}
+
+pub fn make(program: Program, out: String) Request {
+  .{
+    program,
+    traces: .None,
+    out,
+    system: "",
+    c_options: [],
+    more_c: [],
+    link_options: [],
+    env: proc.env,
+  }
+}
+
+/// The value of a variable, "" if there is none.
+pub fn variable(req: Request, name: String) String {
+  req.env(name).unwrap_or("")
+}

@@ -1,0 +1,6 @@
+use @std.testing
+use @std.testing.assert
+
+testing.run_all([
+  testing.suite("shapes", [testing.test("one", fn() { assert.equal(1, 1) })]),
+])

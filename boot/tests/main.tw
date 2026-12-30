@@ -138,6 +138,7 @@ use .suites.module_names_suite
 use .suites.multi_module_suite
 use .suites.mutvec_boxed_runtime_suite
 use .suites.mutvec_region_suite
+use .suites.native_build_suite
 use .suites.native_trace_suite
 use .suites.nested_closure_capture_suite
 use .suites.nested_update_suite
@@ -492,6 +493,7 @@ suites := [
   opaque_types_suite.suite(),
   void_payload_suite.suite(),
   collector_suite.suite(),
+  native_build_suite.suite(),
 ]
 
 runner.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {

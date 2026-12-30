@@ -21,6 +21,8 @@ from check import BUILDS, HERE, ROOT, WITH_FOLDER, copy_of_runtime, jobs, limite
 SUITE = f'{HERE}/system/net.tw'
 CASES = f'{HERE}/system/net_cases.tw'
 EXAMPLE = f'{ROOT}/examples/web/tests/main.tw'
+# Waits for other programs, for mistakes in the same file. check.py runs it in all builds.
+PROCESSES = f'{HERE}/programs/processes.tw'
 
 
 def with_checks():
@@ -46,6 +48,9 @@ MISTAKES = [
      'if (!ready_count && (!heap_count || heap[0]->until > tw_nanoseconds())) ask_the_system'),
     ('one that has its answer is still in the line', 'suite', 'twinkle_wait.c', r'(TW_STOPPED;\n)    tw_wake\(w->who\);', r'\1'),
     ('a timeout stays in the line', 'suite', 'twinkle_wait.c', r'(else if \(w->source\) \{\n)    leave_line\(w\);', r'\1'),
+    ('of several programs that have ended only one is seen', 'processes', 'twinkle_wait.c', r'(if \(side->answers\(w->what\)\)) go_on\(w\);',
+     r'\1 { go_on(w); return; }'),
+    ('who waits for a program goes on when another one ends', 'processes', 'twinkle_wait.c', r'if \(!side->answers\) \{', '{'),
     ('nobody asks when writing is possible', 'suite', 'twinkle_wait.c', r'wants\(&s->out\) \? POLLOUT : 0', '0'),
     ('a source does not know its new place', 'suite', 'twinkle_wait.c', r'\n    sources\[i\]->place = i \+ 1;', ''),
     ('closing wakes nobody', 'suite', 'twinkle_net.c', r'\n  tw_stop_waiting\(&o->source\);', ''),
@@ -88,7 +93,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
         in_c = {}
-        for n, path in enumerate([SUITE, CASES, EXAMPLE]):
+        for n, path in enumerate([SUITE, CASES, EXAMPLE, PROCESSES]):
             to = f'{folder}/c_{n}'
             subprocess.run([args.twk, 'build', path, '--c-files', to], check=True, stdout=subprocess.DEVNULL)
             in_c[path] = to
@@ -139,6 +144,8 @@ def main():
             for result in results:
                 expect(*result)
 
+        want_of_processes = outcome([*WITH_FOLDER, args.twk, 'run', PROCESSES, '--'])
+
         def with_a_mistake(command, wanted):
             try:
                 p = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=SECONDS_WITH_A_MISTAKE,
@@ -157,6 +164,8 @@ def main():
                 return name, None, problem
             if case == 'suite':
                 command, wanted = [build(SUITE, f'suite_{n}', ['-O2'], here)], want
+            elif case == 'processes':
+                command, wanted = [*WITH_FOLDER, build(PROCESSES, f'processes_{n}', ['-O2'], here)], want_of_processes
             else:
                 command, wanted = run_case(build(CASES, f'cases_{n}', ['-O2', *CHECKS], here), case), want_of_cases[case]
             return name, with_a_mistake(limited(natively(command), 20), wanted), 'nobody notices it'

@@ -14,6 +14,11 @@
 //   listDir(path)       -> string[]     (throws on missing)
 //   entryKind(path)     -> "f" | "d" | "o"   (file, directory, anything else)
 //   mkdirp(path)
+//   rename(from, to), remove(path), touch(path)   (optional)
+//   info(path)          -> { kind: "f" | "d" | "o", size, modified }   (optional; modified in seconds since 1970)
+//   runProcess(command, args, { cwd, env })
+//                       -> Promise<{ code, stdout: Uint8Array, stderr: Uint8Array }>
+//                          (optional; rejects if it cannot be started)
 //   readStdin(maxBytes, timeoutMs, runtime)      -> Uint8Array   (sync)
 //   readStdinAsync(maxBytes, timeoutMs, runtime) -> Promise<Uint8Array>
 //   isTerminal(fd, runtime) -> boolean            (fd 0/1/2)
@@ -25,7 +30,11 @@
 // The stdin helpers set runtime.stdinEof when the stream reaches EOF.
 
 import { setFlagsFromString } from "node:v8";
-import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, readSync, statSync } from "node:fs";
+import {
+  readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, readSync, statSync, lstatSync, renameSync, rmdirSync,
+  unlinkSync, utimesSync,
+} from "node:fs";
+import { constants } from "node:os";
 import { resolve } from "node:path";
 
 // ---------------------------------------------------------------------------
@@ -144,6 +153,29 @@ function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
 }
 
 // ---------------------------------------------------------------------------
+// Files and processes
+// ---------------------------------------------------------------------------
+
+const kindOf = (stat) => stat?.isFile() ? "f" : stat?.isDirectory() ? "d" : "o";
+
+async function runProcess(command, args, options) {
+  // Only now, since hardly any program needs it, and loading it takes a while.
+  const { spawn } = await import("node:child_process");
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+    const stdout = [], stderr = [];
+    child.stdout?.on("data", (chunk) => stdout.push(chunk));
+    child.stderr?.on("data", (chunk) => stderr.push(chunk));
+    child.on("error", reject);
+    child.on("close", (code, signal) => resolve({
+      code: signal ? 128 + constants.signals[signal] : code,
+      stdout: Buffer.concat(stdout),
+      stderr: Buffer.concat(stderr),
+    }));
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Adapter
 // ---------------------------------------------------------------------------
 
@@ -154,11 +186,19 @@ export const nodeHost = {
   writeBytes(path, bytes) { writeFileSync(path, bytes); },
   exists(path) { return existsSync(path); },
   listDir(path) { return readdirSync(path); },
-  entryKind(path) {
-    const stat = statSync(path, { throwIfNoEntry: false });
-    return stat?.isFile() ? "f" : stat?.isDirectory() ? "d" : "o";
-  },
+  entryKind(path) { return kindOf(statSync(path, { throwIfNoEntry: false })); },
   mkdirp(path) { mkdirSync(path, { recursive: true }); },
+  rename(from, to) { renameSync(from, to); },
+  remove(path) { (lstatSync(path).isDirectory() ? rmdirSync : unlinkSync)(path); },
+  touch(path) {
+    const now = new Date();
+    utimesSync(path, now, now);
+  },
+  info(path) {
+    const stat = statSync(path);
+    return { kind: kindOf(stat), size: stat.size, modified: Math.floor(stat.mtimeMs / 1000) };
+  },
+  runProcess,
   readStdin: readStdinTimeout,
   readStdinAsync: readStdinTimeoutAsync,
   isTerminal,

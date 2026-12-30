@@ -8,12 +8,13 @@ DENO_BIN    ?= deno
 # The compiler and the programs it runs get a stack of 128 MB. V8 gives a stack for
 # suspendable Wasm the smaller of the two sizes in this file, so both must be raised.
 DENO_V8_FLAGS := $(shell cat tools/deno_v8_flags)
-TWK_CLI     ?= $(DENO_BIN) run --v8-flags=$(DENO_V8_FLAGS) --allow-read --allow-write --allow-env tools/js_runtime/deno_main.mjs
+TWK_CLI     ?= $(DENO_BIN) run --v8-flags=$(DENO_V8_FLAGS) --allow-read --allow-write --allow-env --allow-run tools/js_runtime/deno_main.mjs
 
 # Source file sets — used for dependency tracking.
 RUST_SRCS := $(shell find src -name '*.rs') Cargo.toml Cargo.lock
 BOOT_SRCS := $(shell find boot -name '*.tw' -not -path 'boot/tests/*' -not -path 'boot/tmp/*' -not -path 'boot/repros/*' -not -path 'boot/prelude/*' -not -path 'boot/stdlib/*' -not -path 'boot/collector/*')
-CORE_LIB_SRCS := $(shell find boot/prelude boot/stdlib boot/collector -name '*.tw')
+CORE_LIB_SRCS := $(shell find boot/prelude boot/stdlib boot/collector -name '*.tw') $(wildcard tools/native/twinkle*.[ch]) tools/npm/package.json \
+	boot/native_trace_renderer.tw $(wildcard boot/lib/debug/*.tw boot/lib/source/*.tw)
 
 help:
 	@printf 'Twinkle development targets:\n'
@@ -89,10 +90,11 @@ record-results-mistakes:
 symbol-names-mistakes:
 	python3 tools/symbol_names_mistakes.py
 
-# Mistakes in what keeps the C files of a program the same, each of which the tests have to notice, for the
+# Mistakes in what keeps the C files of a program the same, and in the store for what was compiled from them, each of which the tests have to notice, for the
 # target/twk that exists.
 c-files-mistakes:
 	python3 tools/c_files_mistakes.py
+	python3 tools/native_store_mistakes.py
 
 # Mistakes in how boxed vectors grow and shrink in place, each of which the tests have to notice, for
 # the target/twk that exists.
@@ -202,7 +204,6 @@ $(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw target
 	@printf '\nSelf-host loop completed successfully.\n'
 
 BUILD_RENDERER = BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build boot/runtime_trace_renderer.tw --lib -o target/renderer.wasm
-BUILD_NATIVE_RENDERER = BOOT_WASM=$(STAGE2_WASM) TWINKLE_C_PREFIX=renderer_ $(TWK_CLI) build boot/native_trace_renderer.tw --strip-debug --c-files target/renderer
 
 # Build the runtime trap-trace renderer library beside the boot compiler. It is
 # a --lib artifact loaded on demand by the run_wasm boundary to render a child
@@ -211,13 +212,8 @@ target/renderer.wasm: $(STAGE2_WASM) boot/runtime_trace_renderer.tw $(wildcard b
 	@printf '\n==> Build runtime trap-trace renderer -> $@\n'
 	$(BUILD_RENDERER)
 
-# The same for native programs: C that `tools/native/build.sh` puts into each of them.
-target/renderer/files.txt: $(STAGE2_WASM) boot/native_trace_renderer.tw $(wildcard boot/lib/debug/*.tw) $(wildcard boot/lib/source/*.tw)
-	@printf '\n==> Build native trace renderer -> $(@D)\n'
-	$(BUILD_NATIVE_RENDERER)
-
 # Build the Deno standalone CLI from target/boot.wasm.
-target/twk: $(STAGE2_WASM) target/renderer.wasm target/renderer/files.txt tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
+target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
 	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
 
 # Full standalone CLI rebuild: stage2 payload + Deno compile.
@@ -227,11 +223,10 @@ cli: bundle-cli
 
 # Rebuild the standalone CLI from the existing target/boot.wasm without rebuilding
 # the self-hosted payload. This is only correct when target/boot.wasm is already fresh.
-# The renderers have to fit the compiler, so they are built again too. Not through their rules, which would
+# The renderer has to fit the compiler, so it is built again too. Not through its rule, which would
 # start with stage0 if a source is newer than target/boot.wasm.
 quick-bundle-cli:
 	$(BUILD_RENDERER)
-	$(BUILD_NATIVE_RENDERER)
 	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
 
 # ---------------------------------------------------------------------------

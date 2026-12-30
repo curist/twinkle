@@ -786,6 +786,7 @@ without a case of its own is `.Other` with the message of the system.
 type FsError = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
 type EntryKind = { File, Dir, Other }
 type DirEntry = .{ name: String, kind: EntryKind }
+type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
 ```
 
 | Function | Signature | Description |
@@ -798,6 +799,10 @@ type DirEntry = .{ name: String, kind: EntryKind }
 | `write_buffer` | `fn(path: String, buf: Buffer) !FsError` | Write bytes directly from a linear-memory buffer |
 | `mkdirp` | `fn(path: String) !FsError` | Create directory (and parents) |
 | `list_dir` | `fn(path: String) Vector<DirEntry>!FsError` | List directory entries, in no particular order. The kind is that of a link's target |
+| `info` | `fn(path: String) FileInfo!FsError` | Kind, size in bytes, and the last change in seconds since 1970. For a link, those of its target |
+| `rename` | `fn(from: String, to: String) !FsError` | Give a file or directory another path on the same file system. A file that is there is replaced in one step |
+| `remove` | `fn(path: String) !FsError` | Remove a file or an empty directory. Of a link, only the link goes |
+| `touch` | `fn(path: String) !FsError` | Set the time of the last change to now |
 | `exists` | `fn(path: String) Bool` | Check if path exists |
 
 ### `@std.io`, `@std.io.stdin`, `@std.io.stdout`, `@std.io.stderr`
@@ -851,6 +856,36 @@ Process and environment.
 | `env` | `fn(name: String) Option<String>` | Environment variable lookup |
 | `cwd` | `fn() String` | Current working directory |
 | `exit` | `fn(code: Int) Never` | Exit process (never returns) |
+| `command` | `fn(words: Vector<String>) Command` | A program and its arguments, with the environment and working directory of this process |
+| `.run()` | `fn(cmd: Command) Finished!RunError` | Start the program with an empty input, and wait for its end |
+
+```tw
+type Command = .{ words: Vector<String>, folder: String, env: Dict<String, String> }
+type Finished = .{ exit_code: Int, stdout: String, stderr: String }
+type RunError = { NotFound, PermissionDenied, Other(String) }
+```
+
+No shell looks at the words. A name without `/` is looked up in `PATH`. `env` has variables beside those of this process or in place
+of them, and `folder` is another working directory. `NotFound` means that there is no such program or no such folder. If a signal ended the
+program, the exit code is 128 and its number. Bytes of the output that are not UTF-8 become U+FFFD.
+
+While one task waits, others go on. So several programs run at once if each has a task:
+
+```tw
+use @std.proc
+
+running := collect file in ["a.c", "b.c"] {
+  Task.spawn(fn() { proc.command(["clang", "-c", file]).run() })
+}
+for task in running {
+  case task.await() {
+    .Ok(done) => println("exit code ${done.exit_code}"),
+    .Err(_) => println("clang did not start"),
+  }
+}
+```
+
+On Wasm this needs a host that can start programs and has JSPI, as Deno and Node do. In a browser, `run` gives an error.
 
 ### `@std.date`
 

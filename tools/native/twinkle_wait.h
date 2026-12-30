@@ -21,6 +21,7 @@ struct tw_wait {
   uint64_t since, until;    // on the clock of tw_nanoseconds
   uint64_t number;          // counts, for those with the same time
   uint32_t place;           // in the heap, from 1
+  void *what;               // for `answers` of the side
   bool pauses;              // only lets the outside have a turn, and goes on without waiting for the time
   bool rests;               // wants to know nothing of the system before the time is over
   enum tw_outcome outcome;
@@ -30,6 +31,10 @@ struct tw_wait {
 struct tw_side {
   struct tw_wait *first, *last;
   struct tw_wait *served; // was told to go on and has not done so yet. Until then nobody else is
+  // Null where the first one gets whatever there is. Otherwise an answer of the system can be for any of them, and for several: `take`
+  // takes it, and then all go on for which `answers` is true.
+  void (*take)(void);
+  bool (*answers)(void *what);
 };
 
 // A number of the system for something open. It must stay where it is while somebody waits.

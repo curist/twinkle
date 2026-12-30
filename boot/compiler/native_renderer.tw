@@ -1,0 +1,29 @@
+//! What shows the errors of native programs with their traces: C for each of them, made from
+//! `boot/native_trace_renderer.tw`. The compiler has the sources of it in itself, like those of the collector.
+
+use compiler.codegen.c.module as c_backend
+use compiler.codegen.c.module.{CFile}
+use compiler.codegen.codegen.{runtime}
+use compiler.module_compiler
+use compiler.native_collector.{link_collector}
+use lib.module.loader
+
+/// It is a program of its own beside the one that it belongs to, so its names have a prefix. It shows no
+/// traces of itself.
+pub fn renderer_in_c() Vector<CFile> {
+  entry := loader.resolve_module_path(loader.resolve_renderer_root(), ["native_trace_renderer"])
+  a := case module_compiler.compile_entry(entry) {
+    .Ok(a) => a,
+    .Err(_) => error("boot/native_trace_renderer.tw does not compile"),
+  }
+  rt := runtime()
+  written := c_backend.emit_c(
+    rt.link_program_with(a.opt, a.env, a.builtins, a.debug_files),
+    link_collector(rt),
+    .{ missing_hosts_trap: false, traced_from: .None, prefix: "renderer_" },
+  )
+  case written {
+    .Ok(files) => files,
+    .Err(problems) => error("boot/native_trace_renderer.tw needs ${problems.join(", ")}"),
+  }
+}
