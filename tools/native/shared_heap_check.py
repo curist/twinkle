@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""The collector while several threads make objects (twinkle_threads.c, twinkle_heap.c), without the scheduler. The threads
+are in system/shared_heap.c, with random work and with cases that have a certain order. Then each mistake below is made,
+and has to be noticed at once, with its message: the program looks who waits for what, and nobody waits for a limit of time.
+
+Clang's thread sanitizer also looks for reads and writes that nothing puts in order, where the system has it. It finds these whatever
+the threads happen to do at the same time.
+
+    tools/native/shared_heap_check.py [--seeds N] [--first SEED] [--builds O0,O2,threads]
+
+Takes about a minute of processor time.
+"""
+import argparse
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+from check import HERE, RUNTIME, BUILDS, builder, copy_of_runtime, ended, jobs, limited, natively, not_killed, read_c, write_c
+
+# The build with the thread sanitizer, which is not for build.sh.
+THREADS = 'threads'
+CASES = ['runs', 'outside', 'registers', 'back', 'stack', 'turn', 'ends']
+FOREIGN = 'error: the program touched memory that it does not have'
+RANGE = {'TW_GC_EVERY': 'range', 'TW_GC_FILL': '1', 'TW_GC_CHECK': '1', 'TW_HEAP_MB': '64'}
+RANDOM = 'random 1 6 1000'
+RACE = 'ThreadSanitizer: '
+
+# A name, the build, what the program does, the file, what is changed in it, and what it has to say. The first message of several
+# that are possible depends on who is first, and each of them is right.
+MISTAKES = [
+    ('nobody is asked to stop', 'O2', 'runs', 'twinkle_threads.c',
+     r'if \(t != me\) __atomic_fetch_or', 'if (false) __atomic_fetch_or', 'nobody asked it to stand still'),
+    ('one thread is not asked', 'O2', RANDOM, 'twinkle_threads.c',
+     r'if \(t != me\) __atomic_fetch_or', 'if (t != me && t->next) __atomic_fetch_or', 'nobody asked it to stand still'),
+    ('nobody waits until the others stand', 'O2', 'runs', 'twinkle_threads.c',
+     r'while \(somebody_runs\(\)\) wait_for\(&all_stand\);', '', 'a thread runs while another one has stopped all'),
+    ('the last one that stands does not say so', 'O2', 'runs', 'twinkle_threads.c',
+     r'tell\(&all_stand\);', '{}', 'nobody told it that they do'),
+    ('nobody says that the others go on', 'O2', 'runs', 'twinkle_threads.c',
+     r'\n  tell\(&others_go_on\);', '', 'nobody told it that the others go on'),
+    ('a thread that waits does not say that it is outside', 'O2', 'outside', 'twinkle_threads.c',
+     r'does\(me, TW_IS_OUTSIDE\);\n  unlock\(\);\n  return', 'unlock();\n  return', 'has not said that it is outside'),
+    ('a thread comes back from outside during a stop', 'O2', 'back', 'twinkle_threads.c',
+     r'while \(tw_stopper\) wait_for\(&others_go_on\);', '', 'nobody asked it to stand still'),
+    ('a stop is forgotten when a thread changes its stack', 'O2', 'stack', 'twinkle_threads.h',
+     r'if \(TW_UNLIKELY\(__atomic_load_n\(&tw_stopper, __ATOMIC_SEQ_CST\) != 0\)\)', 'if (false)', 'nobody asked it to stand still'),
+    ('a turn begins and forgets the stop', 'O2', 'turn', 'twinkle_turns.c',
+     r'__atomic_fetch_and\(&stack->asked, ~TW_END_TURN, __ATOMIC_RELAXED\)', '__atomic_store_n(&stack->asked, 0, __ATOMIC_RELAXED)',
+     'nobody asked it to stand still'),
+    ('only the room of the thread that collects is closed', 'O2', 'runs', 'twinkle_heap.c',
+     r'(t = t->next\)) tw_close_room\(t\);', r'\1 if (t == tw_stopper) tw_close_room(t);', 'could go on in the room that it had before'),
+    ('a thread ends and leaves its room open', 'O2', 'ends', 'twinkle_threads.c',
+     r'\n  tw_close_room\(me\);', '', 'found a mistake|found something that is no object'),
+    ('only the stack of the thread that collects is searched', 'O2', 'runs', 'twinkle_heap.c',
+     r'\n    add_words\(t->place, ', '\n    if (t == tw_stopper) add_words(t->place, ', 'is lost'),
+    ('the stack of one that is outside is not searched', 'O2', 'outside', 'twinkle_heap.c',
+     r'\n    add_words\(t->place, ', '\n    if (t->doing != TW_IS_OUTSIDE) add_words(t->place, ', 'is lost'),
+    ('the registers of the others are not searched', 'O2', 'registers', 'twinkle_heap.c',
+     r'\n    add_words\(\(char \*\)t->registers,', '\n    if (t == tw_stopper) add_words((char *)t->registers,', 'is lost'),
+    ('the handler of faults takes every thread for one of ours', 'O2', 'foreign', 'twinkle_stacks.c',
+     r'if \(here - \(uintptr_t\)t->fault_stack >= FAULT_STACK\) continue;', '', 'the handler of faults touched memory'),
+    ('blocks are taken without the lock', THREADS, RANDOM, 'twinkle_heap.c',
+     r'pthread_mutex_lock\(&tw_heap_lock\);\n  tw_check_asked\(\);(\n  void \*at = allocate_locked\(size\);\n)  pthread_mutex_unlock\(&tw_heap_lock\);', r'\1', RACE),
+    ('a thread finds its next block by itself', THREADS, RANDOM, 'twinkle_heap.c',
+     r'allocate_own\(heap,', 'allocate(heap,', RACE),
+]
+
+
+def program_for(twk, folder):
+    """Gives a function that builds system/shared_heap.c with the runtime, for these options or THREADS, and with a change in the runtime.
+    That one gives the program, or a reason why there is none."""
+    # The runtime wants the tables of some program.
+    with open(f'{folder}/empty.tw', 'w') as f:
+        f.write('println("never")\n')
+    subprocess.run([builder(twk), 'build', f'{folder}/empty.tw', '--c-files', f'{folder}/written', '--strip-debug'], check=True,
+                   stdout=subprocess.DEVNULL)
+    written = {name: text.replace('int main(', 'int main_of_program(') for name, text in read_c(f'{folder}/written').items()}
+    with open(f'{HERE}/system/shared_heap.c') as f:
+        written['shared_heap.c'] = f.read()
+
+    def made(name, options, change=()):
+        here = f'{folder}/{name}'
+        if problem := copy_of_runtime(here, *change):
+            return None, problem
+        write_c(f'{here}/c', written)
+        exe = f'{here}/program'
+        if options == THREADS:
+            command = ['clang', '-std=gnu23', '-O1', '-g', '-w', '-fsanitize=thread', '-ffp-contract=off', '-fno-strict-aliasing', '-fsigned-char',
+                       '-DTW_CHECK_STOPS', '-DTW_STACK_SIZE=67108864', f'-I{here}',
+                       *(f'{here}/c/{f}' for f in written if f.endswith('.c')), *(f'{here}/{f}' for f in RUNTIME if f.endswith('.c')),
+                       '-lm', '-o', exe]
+        else:
+            command = [f'{here}/build.sh', f'{here}/c', '-o', exe, *options]
+        built = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'TWK': twk})
+        return (None, built.stderr[:2000]) if built.returncode else (exe, None)
+
+    return made
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--twk', default=os.path.abspath(os.environ.get('TWK', f'{HERE}/../../target/twk')))
+    p.add_argument('--builds', default='O0,O2,threads')
+    p.add_argument('--first', type=int, default=1)
+    p.add_argument('--seeds', type=int, default=4)
+    p.add_argument('--jobs', type=int, default=jobs(3))
+    args = p.parse_args()
+
+    # Only the clang of macOS is sure to have a thread sanitizer that works. The one of zig accepts it, and checks nothing.
+    has_clang = shutil.which('clang') if platform.system() == 'Darwin' and not os.environ.get('NATIVE_TARGET') else None
+    builds = [b for b in args.builds.split(',') if b != THREADS or has_clang]
+    if len(builds) < len(args.builds.split(',')):
+        print('left out: the thread sanitizer, for which there is no clang')
+
+    with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
+        program = program_for(args.twk, folder)
+
+        def made(name, build, change=()):
+            return program(name, THREADS if build == THREADS else [*BUILDS[build], '-DTW_CHECK_STOPS'], change)
+
+        def run(exe, case, environment={}):
+            """What it printed, its message, and whether it ended by itself."""
+            try:
+                got = subprocess.run(limited(natively([exe, *case.split()]), 300), capture_output=True, text=True, errors='replace', timeout=1200,
+                                     env={**os.environ, **RANGE, 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66', **environment})
+            except subprocess.TimeoutExpired:
+                return '', 'it waits for ever', False
+            not_killed(got.returncode)
+            return got.stdout, got.stderr, ended(got.returncode)
+
+        failed = 0
+
+        def report(name, problem):
+            nonlocal failed
+            failed += bool(problem)
+            print(f'{"FAILED" if problem else "ok":7}{name}' + (f'\n{problem}' if problem else ''), flush=True)
+
+        runs = []
+        for build in builds:
+            exe, problem = made(build, build)
+            report(f'{build} is built', problem)
+            if problem:
+                continue
+            for case in CASES:
+                runs.append((f'{build} {case}', pool.submit(run, exe, case)))
+            for seed in range(args.first, args.first + args.seeds):
+                threads, steps = (2, 3, 6, 12)[seed % 4], 400 if build == THREADS else 1500
+                # Seldom enough that a thread fills several blocks between two collections, or at every range.
+                for every in ('range', '997'):
+                    runs.append((f'{build} seed {seed}, {threads} threads, collections: {every}',
+                                 pool.submit(run, exe, f'random {seed} {threads} {steps}', {'TW_GC_EVERY': every})))
+            if build != THREADS:
+                runs.append((f'{build} foreign', pool.submit(run, exe, 'foreign')))
+        for name, got in runs:
+            out, err, _ = got.result()
+            fine = err.strip() == FOREIGN if name.endswith('foreign') else (out, err) == ('right\n', '')
+            report(name, None if fine else f'{out}{err[:3000]}')
+
+        def noticed(number, mistake):
+            name, build, case, *change, message = mistake
+            exe, problem = made(f'mistake_{number}', build, change)
+            if problem:
+                return problem
+            out, err, has_ended = run(exe, case)
+            if not has_ended:
+                return f'it does not end: {err[:1000]}'
+            return None if re.search(message, err) else f'nobody notices it: {out}{err[:1000]}'
+
+        mistakes = [(i, m) for i, m in enumerate(MISTAKES) if m[1] in builds]
+        for (_, m), problem in zip(mistakes, pool.map(lambda x: noticed(*x), mistakes)):
+            report(f'mistake noticed: {m[0]}', problem)
+    print(f'{failed} failed')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

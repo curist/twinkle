@@ -263,16 +263,15 @@ struct tw_state {
   size_t open_size;
   struct task *task; // that runs here. Null for the loop that gives turns
   // Everything above belongs to the task, and the rest to the thread.
-  struct tw_thread *thread; // that runs here now, see twinkle_threads.h
-  // Not 0 if the thread shall stop at its next check, see `tw_check`. Others write it.
+  // What the thread is asked for at its next check, see `tw_check`. Others write it.
   uint32_t asked;
-  // This goes along at a switch: new objects lie one after the other from `next` to `limit`. See boot/collector/heap.tw.
-  struct tw_ranges {
+  // This goes along at a switch. New objects lie one after the other from `next` to `limit`. The two are not next to each other:
+  // clang would load both with one instruction, and the processor has to wait if half of what it loads was stored just before.
+  struct tw_room {
     char *next;
-    uint64_t medium_next;
+    struct tw_thread *thread; // whose it is, see twinkle_threads.h
     char *limit;
-    uint64_t medium_limit;
-  } ranges;
+  } room;
 } __attribute__((aligned(16)));
 #define TW_STATE ((struct tw_state *)tw_end_of_memory() - 1)
 
@@ -281,19 +280,20 @@ struct tw_state {
 // ── Checks ────────────────────────────────────────────────────────────────────────────────
 
 // Code that can run for long passes a check again and again, so that the thread can be asked to stop there: because its
-// turn is over, and later for a collection. The compiler puts them into loops and into functions that lead to themselves
+// turn is over, or because another thread collects. The compiler puts them into loops and into functions that lead to themselves
 // (boot/compiler/codegen/c/checks.tw), only in programs with tasks. At a check
 //
 // - every object is complete, and every reference that is needed later is on the stack or in a register, as at an allocation;
 // - other tasks may run, and the task may go on in another thread.
 //
-// All that asks for something sets the same word, so that a check costs one load and one jump. What was asked is
-// found out in `tw_stop_here` (twinkle_turns.c). That one saves the registers that it uses, so the code around a check
+// All that asks for something sets a bit in the same word, so that a check costs one load and one jump. `tw_stop_here`
+// (twinkle_turns.c) does what was asked. That one saves the registers that it uses, so the code around a check
 // can keep its values where they are.
+enum { TW_END_TURN = 1, TW_STAND_STILL = 2 };
 __attribute__((preserve_most, cold, noinline)) void tw_stop_here(void);
 TW_INLINE void tw_check(void) {
 #ifdef TW_TASK_SEED
-  if (TW_UNLIKELY(!--TW_STATE->checks_left)) TW_STATE->asked = 1;
+  if (TW_UNLIKELY(!--TW_STATE->checks_left)) __atomic_fetch_or(&TW_STATE->asked, TW_END_TURN, __ATOMIC_RELAXED);
 #endif
   if (TW_UNLIKELY(__atomic_load_n(&TW_STATE->asked, __ATOMIC_RELAXED))) tw_stop_here();
 }
@@ -350,10 +350,10 @@ TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
   char *p = malloc(size);
   if (TW_UNLIKELY(!p)) tw_out_of_memory();
 #else
-  struct tw_ranges *ranges = &TW_STATE->ranges;
-  char *p = ranges->next;
-  if (TW_LIKELY(size <= (size_t)(ranges->limit - p))) {
-    ranges->next = p + size;
+  struct tw_room *room = &TW_STATE->room;
+  char *p = room->next;
+  if (TW_LIKELY(size <= (size_t)(room->limit - p))) {
+    room->next = p + size;
   } else {
     p = tw_allocate_slowly(size);
   }
@@ -558,7 +558,10 @@ extern const uint32_t tw_global_count;
 // The functions of boot/collector/program.tw, for twinkle_heap.c. An address is an `Int` there. The file with the collector
 // sees this as well, so clang refuses it if a function has other parameters.
 int64_t tw_collector_create(int64_t addresses, int64_t most_memory, int64_t types, int64_t least_allowance);
-int64_t tw_collector_allocate(int64_t heap, int64_t size);
+int64_t tw_collector_new_thread(void);
+int64_t tw_collector_allocate_own(int64_t heap, int64_t thread, int64_t next, int64_t limit, int64_t size);
+int64_t tw_collector_allocate(int64_t heap, int64_t thread, int64_t next, int64_t limit, int64_t size);
+void tw_collector_close_ranges(int64_t heap, int64_t thread, int64_t next, int64_t limit);
 void tw_collector_begin(int64_t heap);
 void tw_collector_add_root(int64_t heap, int64_t reference);
 void tw_collector_add_words(int64_t heap, int64_t from, int64_t to);
@@ -694,7 +697,7 @@ TW_INLINE bool tw_is_value(tw_ref r) { return !r || tw_is_i31(r) || (TW_TYPE(r) 
 // `proc.exit`. As with JavaScript, it is an error with this message in a task.
 _Noreturn void tw_exit_here(int code, const char *message);
 
-// Calls `reference` with all that the scheduler holds, and `words` with each stack but the one in use.
+// Calls `reference` with all that the scheduler holds, and `words` with the stack of each task that does not run.
 void tw_each_task_root(void (*reference)(tw_ref), void (*words)(char *from, char *to));
 // After marking.
 void tw_forget_failures(bool (*is_alive)(tw_ref));

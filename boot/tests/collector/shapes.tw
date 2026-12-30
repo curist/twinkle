@@ -2,6 +2,7 @@
 
 use @std.testing.assert as assert
 
+use collector.allocate
 use collector.allowance
 use collector.blocks
 use collector.check
@@ -52,7 +53,7 @@ fn test_full() Result<World, String> {
   w.old_words = false
   for _ in 0..3 {
     w = try w.make_many(types.pair, 0, size / 32)
-    try assert.equal(heap.next(w.heap), heap.limit(w.heap))
+    try assert.equal(heap.next(w.threads[0]), heap.limit(w.threads[0]))
     try assert.equal(heap.end(w.heap), heap.reserved_end(w.heap))
     w = try w.collect_with([w.roots[1]])
     w = try w.collect_with([])
@@ -270,6 +271,7 @@ fn test_broken_objects() Result<World, String> {
   // One that is new. It is too large for a hole, so it does not go where the dead one was.
   w = try w.make(types.array_of_references, 20, no_references)
   new := w.latest
+  allocate.close_ranges(w.heap, w.threads[0])
   mark.begin(h)
   try check_soundness(h)
 

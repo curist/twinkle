@@ -13,6 +13,7 @@
 // Nothing here is for one thread only: with several, all of it is theirs together, and the lock of the scheduler is for it too.
 #include "twinkle_wait.h"
 #include "twinkle_process.h"
+#include "twinkle_threads.h"
 #include "twinkle_turns.h"
 
 #include <poll.h>
@@ -293,15 +294,19 @@ static void ask_the_system(void) {
       ms = left > INT32_MAX ? INT32_MAX : (int)left;
     }
     check_books();
-    int found = 0;
+    int found = 0, error = 0;
     if (ms) {
       tw_nobody_runs(true);
+      tw_outside_begin();
       found = poll(asked, source_count, ms);
+      error = tw_errno();
+      tw_outside_end();
       tw_nobody_runs(false);
     } else if (source_count) {
       found = poll(asked, source_count, 0);
+      error = tw_errno();
     }
-    if (found < 0 && tw_errno() != EINTR && tw_errno() != EAGAIN) tw_die("the system cannot wait for so many connections at once");
+    if (found < 0 && error != EINTR && error != EAGAIN) tw_die("the system cannot wait for so many connections at once");
     // From the end, because a source that nobody wants to know more about leaves its place to the last one. Any
     // answer means that reading or writing will tell more, also an error.
     for (uint32_t i = source_count; found > 0 && i--;) {

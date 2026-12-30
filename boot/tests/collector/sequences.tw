@@ -17,7 +17,7 @@ fn random_length(seed: Int, step: Int) Int {
 }
 
 fn run(seed: Int, steps: Int) Result<World, String> {
-  w := world(1 << 22, 1 << 16 + seed % 3, seed)
+  w := world(1 << 22, 1 << 16 + seed % 3, seed).with_threads([1, 2, 5][seed / 3 % 3])
   most := 0
   for step in 0..steps {
     at_random := fn(k: Int, n: Int) Int { random(seed, step, k, n) }

@@ -31,7 +31,7 @@ struct task {
   struct tw_task *seen_as;    // what the program has, null for the top level
   enum { NOT_STARTED, READY, IN_CHANNEL, FOR_TASK, OUTSIDE, ENDED } state;
   struct tw_state *stack; // the state at its end, or null
-  void *place; // where it stopped
+  void *place; // where it stopped, null while it runs
   void *sanitizer;
   // The function until the task starts, then what it sends, or what it waited for, and its result in the end.
   tw_ref value;
@@ -118,9 +118,9 @@ static void forget(struct task *t) {
 static void end_turn(void) {
   struct task *me = current;
 #ifdef TW_ASAN
-  __sanitizer_start_switch_fiber(me->state == ENDED ? 0 : &me->sanitizer, TW_STATE->thread->loop_stack, TW_STATE->thread->loop_stack_size);
+  __sanitizer_start_switch_fiber(me->state == ENDED ? 0 : &me->sanitizer, TW_STATE->room.thread->loop_stack, TW_STATE->room.thread->loop_stack_size);
 #endif
-  tw_switch(&me->place, TW_STATE->thread->loop);
+  tw_switch(&me->place, TW_STATE->room.thread->loop);
 #ifdef TW_ASAN
   __sanitizer_finish_switch_fiber(me->sanitizer, 0, 0);
 #endif

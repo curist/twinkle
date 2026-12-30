@@ -60,17 +60,19 @@ void tw_give_back_stack(struct tw_state *stack) {
   if (tw_tasks.kept_count < KEPT_STACKS && !was_deep(stack)) tw_tasks.kept_stacks[tw_tasks.kept_count++] = stack;
   else {
     tw_forget_state();
+    tw_forget_stack();
     munmap((void *)((uintptr_t)stack & -TW_SPAN), TW_SPAN);
   }
 }
 
 // ── Overflows ─────────────────────────────────────────────────────────────────────────────
 
+#define FAULT_STACK ((size_t)64 << 10)
+
 // The handler left the trace at the start of the stack.
-static volatile sig_atomic_t handles_fault;
 static _Noreturn void overflowed(void) {
   // The system would not report the next fault, and the program would hang there.
-  if (handles_fault) tw_die("internal: the handler of an overflow has not returned");
+  if (TW_STATE->room.thread->handles_fault) tw_die("internal: the handler of an overflow has not returned");
   tw_fail_with("stack overflow", strlen("stack overflow"), (const struct tw_trace *)tw_start_of_stack(TW_STATE));
 }
 
@@ -92,6 +94,17 @@ static _Noreturn void overflowed(void) {
 static void continue_with(ucontext_t *context, uintptr_t stack_pointer, void (*f)(void)) {
   STACK_POINTER(context) = stack_pointer;
   NEXT_INSTRUCTION(context) = (uintptr_t)f;
+}
+
+static void end_by(int signal, const char *message, size_t length) {
+  if (write(2, message, length) < 0) {}
+  // Runs into the same fault again, now without this handler.
+  sigaction(signal, &(struct sigaction){.sa_handler = SIG_DFL}, 0);
+}
+
+static void on_other_fault(int signal) {
+  static const char message[] = "error: the program touched memory that it does not have\n";
+  end_by(signal, message, sizeof message - 1);
 }
 
 static void on_fault_in_program(int signal, siginfo_t *info, void *context) {
@@ -116,24 +129,35 @@ static void on_fault_in_program(int signal, siginfo_t *info, void *context) {
     continue_with(context, TW_EMPTY_STACK(stack), overflowed);
     return;
   }
-  static const char other[] = "error: the program touched memory that it does not have\n";
-  if (write(2, other, sizeof other - 1) < 0) {}
-  // Runs into the same fault again, now without this handler.
-  sigaction(signal, &(struct sigaction){.sa_handler = SIG_DFL}, 0);
+  on_other_fault(signal);
 }
 
+// Each thread of the program has its handler on another stack. So this one shows which thread it is. Others, which a C library has
+// started, do not run on stacks of ours, and nothing leads from them to a state.
 static void on_fault(int signal, siginfo_t *info, void *context) {
-  handles_fault = 1;
-  on_fault_in_program(signal, info, context);
-  handles_fault = 0;
+  uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+  for (struct tw_thread *t = __atomic_load_n(&tw_threads, __ATOMIC_ACQUIRE); t; t = __atomic_load_n(&t->next, __ATOMIC_ACQUIRE)) {
+    if (here - (uintptr_t)t->fault_stack >= FAULT_STACK) continue;
+    if (t->handles_fault) {
+      // Without this, macOS would run into it again and again.
+      static const char message[] = "error: internal: the handler of faults touched memory that it does not have\n";
+      end_by(signal, message, sizeof message - 1);
+      return;
+    }
+    t->handles_fault = 1;
+    on_fault_in_program(signal, info, context);
+    t->handles_fault = 0;
+    return;
+  }
+  on_other_fault(signal);
 }
 
 void tw_handle_faults(void) {
 #ifndef TW_ASAN
-  size_t size = (size_t)64 << 10;
-  char *stack = tw_reserve(size);
-  if (!stack || sigaltstack(&(stack_t){.ss_sp = stack, .ss_size = size}, 0)) tw_die("no stack for the handler of faults");
-  struct sigaction action = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO | SA_ONSTACK};
+  struct tw_thread *me = TW_STATE->room.thread;
+  if (!me->fault_stack) me->fault_stack = tw_reserve(FAULT_STACK);
+  if (!me->fault_stack || sigaltstack(&(stack_t){.ss_sp = me->fault_stack, .ss_size = FAULT_STACK}, 0)) tw_die("no stack for the handler of faults");
+  struct sigaction action = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER};
   sigaction(SIGSEGV, &action, 0);
   sigaction(SIGBUS, &action, 0);
 #endif
@@ -145,13 +169,14 @@ static void start_last_function(void) {
 #ifdef TW_ASAN
   __sanitizer_finish_switch_fiber(0, 0, 0);
 #endif
-  TW_STATE->thread->last_function();
+  TW_STATE->room.thread->last_function();
 }
 
 _Noreturn void tw_run_on_new_stack(void (*f)(void)) {
-  TW_STATE->thread->last_function = f;
+  TW_STATE->room.thread->last_function = f;
   struct tw_state *stack = tw_get_stack();
-  *stack = (struct tw_state){.thread = TW_STATE->thread}; // that of a task that used it before
+  *stack = (struct tw_state){0}; // not that of a task that used it before
+  tw_take_along(TW_STATE, stack);
 #ifdef TW_ASAN
   __sanitizer_start_switch_fiber(0, tw_start_of_stack(stack), TW_STACK_SIZE);
 #endif

@@ -1,17 +1,22 @@
 // See twinkle_turns.h.
+#include "twinkle_threads.h"
 #include "twinkle_turns.h"
 
-#include <pthread.h>
 #include <signal.h>
 #include <time.h>
 #undef errno
 #pragma GCC poison errno // tw_errno is the way to it
 
+static void forget_end(struct tw_state *stack) { __atomic_fetch_and(&stack->asked, ~TW_END_TURN, __ATOMIC_RELAXED); }
+
 void tw_stop_here(void) {
   tw_need_room();
-  __atomic_store_n(&TW_STATE->asked, 0, __ATOMIC_RELAXED);
-  // So far the end of a turn is all that anybody asks for.
-  tw_let_others_go();
+  uint32_t asked = __atomic_load_n(&TW_STATE->asked, __ATOMIC_RELAXED);
+  if (asked & TW_STAND_STILL) tw_stand_still();
+  if (asked & TW_END_TURN) {
+    forget_end(TW_STATE);
+    tw_let_others_go();
+  }
 }
 
 #ifdef TW_TASK_SEED
@@ -43,7 +48,7 @@ void tw_turn_begins(struct tw_state *stack) {
   // Without a seed the number never becomes 0.
   stack->checks_left = 0;
   if (random_turns) stack->checks_left = 1 + next_random() % ((uint64_t)TW_LONGEST_TURN >> next_random() % __builtin_ffsll(TW_LONGEST_TURN));
-  stack->asked = 0;
+  forget_end(stack);
 }
 
 void tw_turn_ends(void) {}
@@ -75,7 +80,7 @@ static void *watch(void *unused) {
     struct tw_state *stack = __atomic_load_n(&running, __ATOMIC_RELAXED);
     // If another turn has begun in between, that one is asked in vain and ends a little early, or the word is written
     // where nobody looks before the next turn clears it.
-    if (stack && now == seen) __atomic_store_n(&stack->asked, 1, __ATOMIC_RELAXED);
+    if (stack && now == seen) __atomic_fetch_or(&stack->asked, TW_END_TURN, __ATOMIC_RELAXED);
     seen = now;
   }
   return 0;
@@ -85,7 +90,7 @@ void tw_prepare_turns(void) {}
 uint32_t tw_any_of(uint32_t n) { return 0; }
 
 void tw_turn_begins(struct tw_state *stack) {
-  __atomic_store_n(&stack->asked, 0, __ATOMIC_RELAXED);
+  forget_end(stack);
   __atomic_store_n(&running, stack, __ATOMIC_RELAXED);
   __atomic_store_n(&turns, turns + 1, __ATOMIC_RELAXED);
 }

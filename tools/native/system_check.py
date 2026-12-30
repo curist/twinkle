@@ -14,13 +14,9 @@ import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, EMULATED, HERE, ROOT, RUNTIME, copy_of_runtime, natively, outcome
+from check import BUILDS, HERE, OTHER_START, ROOT, ROSETTA, RUNTIME, copy_of_runtime, natively, outcome
 
 LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
-# Rosetta runs programs for x86-64 on a Mac, also in a container. It makes one step of `push; mov; push` at the start of a
-# function, and if the second `push` is the one that touches the guard, it ends the program without calling its handler.
-# Which one that is depends on where the stack begins. An endless recursion always meets it with the same `push`, so for
-# this one program the stack begins 16 bytes lower there. A real processor has no such trouble.
 UNLIMITED_V1 = '9223372036854771712'
 # A name, the files that the program sees, and the limit that it has to find.
 GROUPS = [
@@ -125,16 +121,15 @@ def main():
                            check=True, env={**os.environ, 'TWK': args.twk})
             expect(f'mistake: {name}', message in output([f'{copy}/exe']), True)
 
-        runtime = HERE
-        if EMULATED:
-            runtime = f'{folder}/lower_stacks'
-            expect('a runtime for Rosetta', copy_of_runtime(runtime, 'twinkle_processor.h', r'\(uintptr_t\)\(end\) - 24',
-                                                            '(uintptr_t)(end) - 40'), None)
         for build_name in args.builds.split(','):
             nan = build('system/nan.tw', f'nan_{build_name}', BUILDS[build_name])
             expect(f'{build_name} each NaN of a calculation has the same bits', set(output([nan]).split()), {str(NAN)})
 
-            endless = build('system/endless_recursion.tw', f'endless_{build_name}', BUILDS[build_name], runtime)
+            endless = build('system/endless_recursion.tw', f'endless_{build_name}', BUILDS[build_name])
+            if ROSETTA and outcome(natively([endless]))[2] != 1:
+                other = f'{folder}/other_start_{build_name}'
+                expect(f'{build_name} another start of the stack', copy_of_runtime(other, 'twinkle_processor.h', *OTHER_START), None)
+                endless = build('system/endless_recursion.tw', f'endless_{build_name}', BUILDS[build_name], other)
             expect(f'{build_name} endless recursion', outcome(natively([endless])), (b'before\n', 'stack overflow', 1))
             if LINUX:
                 # The first stack comes before the heap.

@@ -1,6 +1,6 @@
 # Tasks on several cores: steps
 
-**Status:** step 1 is built, natively and on Wasm, and so are steps 2 to 5. The reasons are in [the design](../design/parallel-tasks.md), and the
+**Status:** step 1 is built, natively and on Wasm, and so are steps 2 to 6. The reasons are in [the design](../design/parallel-tasks.md), and the
 [decisions](../design/parallel-tasks.md#decisions) are made.
 
 **Goal:** native programs run tasks on several cores. A program without tasks costs what it does today.
@@ -65,15 +65,24 @@ Not done, each only if a real program needs it:
 
 ## Step 6: collector
 
-- A stop uses the word of the check (`asked` in `tw_state`). `tw_stop_here` then has to tell a stop from the end of a turn. The slow way of an allocation has to look at the word too.
+**Built**, and tested from C without the scheduler: `twinkle_threads.c` stops the threads, `twinkle_heap.c` collects, `boot/collector/allocate.tw` gives each thread its blocks. How
+it works is in the [design](../design/parallel-tasks.md#4-collector).
+
+- `tools/native/shared_heap_check.py` runs threads that make, change, swap and drop objects, also with the thread sanitizer, and makes the mistakes. The model of the collector has several
+  threads too, which take turns, so its mistakes are found on Wasm.
+- One thread is as fast as before: every benchmark needs less than 1% more instructions, and most of that is the start of the program. The holes of an own block need no lock.
+- **Still open:** whether making objects gets faster with more threads. `tools/native/shared_heap_bench.py` measures it, alone on the machine.
 - The runtime has no checks. So a hash or a copy of a huge value makes everybody wait for it.
-- A thread takes blocks, `close_ranges` for all threads, `taken` added up. Stop, outside, go on.
-- A test in C like `collector_bench.c` that uses it from several threads.
+- A thread that is asked while the system runs another program holds up all others. Nothing here can help that.
 
 ## Step 7: scheduler
 
 - One lock, a loop for each thread, the watcher, idle threads. The lock goes over the switch with the task.
+- **Nobody makes an object or passes a check while they have this lock.** Who waits for the lock counts as running. So if its owner stopped all others, both would wait for ever. Today `finish` makes
+  the failure of a task in the middle of its work on the queues (`tw_make_failure`), and tasks and channels make objects too. That has to come before the lock. With `-DTW_CHECK_STOPS` one more line can test it.
+- Each thread calls `tw_thread_begins` and `tw_handle_faults`. An idle one is outside. So is one that waits for the end of another one.
 - Signals for a stack that is full, on each thread. The state is found from the stack pointer that was interrupted.
+- An error that ends the program while others run: see the last point of boundary 3 in [native-boundaries.md](native-boundaries.md).
 - Thread sanitizer with the calls that tell it about switches.
 - Count switches and time spent waiting for the lock, for step 8.
 

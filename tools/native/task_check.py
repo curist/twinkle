@@ -14,7 +14,8 @@ import sys
 import tempfile
 import threading
 
-from check import BUILDS, EMULATED, HERE, IN_ORDER, PROCESSOR, ROOT, copy_of_runtime, ended, natively, often, outcome
+from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, copy_of_runtime, ended, natively, often,
+                   outcome)
 
 # So long that only a program that waits for something that never comes reaches it.
 FAR_AWAY = 1200
@@ -60,8 +61,8 @@ MISTAKES = [
     # What clang may do with a variable of the thread, if a task goes on in another one.
     ('the address of a state is kept when another task runs', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle.h',
      r'#define TW_STATE \((.*)\)\n', r'static struct tw_state *tw_kept;\n#define TW_STATE (tw_kept ? tw_kept : (tw_kept = \1))\n'),
-    ('a task goes on with the room for objects that it had', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle_loop.c',
-     r'\n  t->stack->ranges = TW_STATE->ranges;', '\n  if (!t->stack->ranges.next) t->stack->ranges = TW_STATE->ranges;'),
+    ('a task goes on with the room for objects that it had', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle_threads.h',
+     r'\n  to->room = from->room;', '\n  if (!to->room.next) to->room = from->room;'),
 ]
 # The same for memory that is never freed, with the case of many_tasks.tw that needs too much then.
 KEPT = [
@@ -69,11 +70,6 @@ KEPT = [
     ('errors of lost tasks are kept', 'failures that nobody wants', 'twinkle_tasks.c', r'if \(u->of && !is_alive', 'if (false && !is_alive'),
     ('values that were taken stay in the channel', 'one after the other', 'twinkle_tasks.c', r'\n  c->values->at\[c->from\] = 0;', ''),
 ]
-# Rosetta, which also runs containers for the other processor on a Mac, ends a program when the guard of a stack is
-# between two pushes at the start of a function. A few lines of C are enough for that, and a real processor
-# goes on. So another start of the stack is tried there. A mistake of ours would show with both.
-ROSETTA = EMULATED and PROCESSOR == 'x86_64'
-OTHER_START = (r'\(uintptr_t\)\(end\) - 24\)', '(uintptr_t)(end) - 40)')
 # What the program gets: what it has to print first, and the line that it is sent then. None ends its input.
 CONVERSATIONS = [
     ('others go on', [('tick 2\n', 'one\n'), ('got one\n', 'two\n'), ('got two\n', None)],
