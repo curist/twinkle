@@ -85,60 +85,34 @@ pub fn exported(collector: LinkedModule) Dict<String, String> {
   found
 }
 
-/// The table that `boot/collector/object.tw` describes. Clang fills in the sizes and the places of
-/// the fields, so they cannot differ from what the program does.
-pub fn type_table_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
-  entries: Vector<String> = []
-  offsets: Vector<String> = []
-  for td in types {
+/// All types of objects, for `tools/native/twinkle_types.h`: for each its id, its struct, and where a record
+/// refers to other objects.
+pub fn type_list_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
+  entries := collect td in types {
     sym := type_def_name(td)
-    if is_object(td) and ts.ids.same_of(sym) == sym {
-      struct := "struct ${ts.struct_name(sym)}"
-      entry := case td {
-        .Array(_, field) => {
-          references := if ts.letter(field.ty) == "r" {
-            1
-          } else {
-            0
+    if !is_object(td) or ts.ids.same_of(sym) != sym {
+      continue
+    }
+    struct := ts.struct_name(sym)
+    case td {
+      .Array(_, _) => "  ARRAY(ID_${struct}, ${struct})",
+      _ => {
+        references := collect f, i in ts.fields_of(sym) {
+          if ts.letter(f.ty) != "r" {
+            continue
           }
-          "sizeof(${struct}), sizeof(((${struct} *)0)->at[0]), ${references}, 0"
-        },
-        _ => {
-          references := collect f, i in ts.fields_of(sym) {
-            if ts.letter(f.ty) != "r" {
-              continue
-            }
-            "offsetof(${struct}, ${field_name(f, i)})"
-          }
-          first := offsets_of_tasks + offsets.len()
-          offsets = .concat(references)
-          "sizeof(${struct}), 0, ${references.len()}, TW_OFFSETS(${first})"
-        },
-      }
-      entries = .append("    [${ts.ids.first_id(sym)}] = {${entry}},")
+          "TW_REFERENCE(${struct}, ${field_name(f, i)})"
+        }
+        "  RECORD(ID_${struct}, ${struct}, ${references.join(" ")})"
+      },
     }
   }
-
-  type_count := ts.ids.count
   [
-    "#define TW_OFFSETS(n) (${type_count} * sizeof(struct tw_type) + (n) * sizeof(uint32_t))",
-    "static const struct { struct tw_type types[${type_count}]; uint32_t offsets[${offsets_of_tasks
-      + offsets.len()}]; } tw_type_table = {",
-    "  {",
-    "    TW_TASK_TYPES,",
+    "#define TW_IDS_OF_PROGRAM ${ts.ids.count}",
+    ["#define TW_TYPES_OF_PROGRAM(RECORD, ARRAY)"].concat(entries).join(" \\\n"),
+    "#include \"twinkle_types.h\"",
   ]
-    .concat(entries)
-    .append("  }, {")
-    .append("    TW_TASK_OFFSETS,")
-    .concat(collect o in offsets {
-      "    ${o},"
-    })
-    .append("  }};")
-    .append("const struct tw_type *const tw_types = tw_type_table.types;")
 }
-
-// How many `TW_TASK_OFFSETS` are.
-offsets_of_tasks := 4
 
 /// The globals with a reference, by their C names.
 pub fn root_lines(names: Vector<String>) Vector<String> {

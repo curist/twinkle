@@ -24,7 +24,7 @@ MISTAKES = [
     ('a type goes to the place beside the one that is taken', IDS, '(hash >> 32 & room - 1 | 1) * size', 'size'),
     ('a family has exactly the ids that it needs', IDS,
      '.Some(subtypes) => family.room(subtypes, 1),', '.Some(subtypes) => 1 + subtypes.len(),'),
-    ('types get the ids of tasks', IDS, 'ids.count, first_of_program)', 'ids.count, 1)'),
+    ('a subtype gets the id of the type above', IDS, 'start + at, size, 1)', 'start + at, size, 0)'),
     # Which functions are in a file
     ('files are cut by their size alone', FILES, 'lines >= least_LINES and chosen < n', 'lines >= least_LINES'),
     ('functions are in the order in which they come', FILES, 'names := functions.keys().sort()', 'names := functions.keys()'),

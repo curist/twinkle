@@ -718,14 +718,10 @@ fn test_the_collector_knows_all_references() Result<Void, String> {
   linked.globals = .append(.{ name: "held", mutable: true, ty: .Anyref, init: [.RefNull(.None_)] })
   c := try c_of(linked)
   for expected in [
-    // The types and references of the runtime for tasks come first.
-    "TW_TASK_TYPES,",
-    "TW_TASK_OFFSETS,",
-    "] = {sizeof(struct Pair), 0, 2, TW_OFFSETS(4)},",
-    "offsetof(struct Pair, f_a),",
-    "offsetof(struct Pair, f_b),",
-    "= {sizeof(struct Numbers), sizeof(((struct Numbers *)0)->at[0]), 0, 0},",
-    "= {sizeof(struct Pairs), sizeof(((struct Pairs *)0)->at[0]), 1, 0},",
+    "RECORD(ID_Pair, Pair, TW_REFERENCE(Pair, f_a) TW_REFERENCE(Pair, f_b))",
+    "ARRAY(ID_Numbers, Numbers)",
+    "ARRAY(ID_Pairs, Pairs)",
+    "#include \"twinkle_types.h\"",
     "&global_held,",
     "tw_global_count = 1;",
   ] {
@@ -734,10 +730,15 @@ fn test_the_collector_knows_all_references() Result<Void, String> {
     }
   }
 
-  // No type has the id 0, which stands for no object. Numbers in globals are no references.
-  try assert.is_false(c.contains("[0] = {"))
+  // Numbers are no references. Only C knows which ids are for types of the runtime.
   try assert.is_false(c.contains("&global_g,"))
-  assert.is_false(c.contains("offsetof(struct Pair, f_n)"))
+  try assert.is_false(c.contains("TW_REFERENCE(Pair, f_n)"))
+  for line in c.lines() {
+    if line.starts_with("  ID_") {
+      try assert.equal(line.split("= TW_ID(").len(), 3)
+    }
+  }
+  .Ok
 }
 
 // Only C calls the collector, through these names, so no part of it ends up in the program.

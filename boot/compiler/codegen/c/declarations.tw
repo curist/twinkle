@@ -101,7 +101,8 @@ pub fn declare(ctx: Context, uses: Uses, declared: Dict<String, Bool>) Vector<St
 
 // ── Types ──────────────────────────────────────────────────────────────
 
-/// The ids and the structs of `types`. Those of functions have none.
+/// The ids and the structs of `types`. Those of functions have none. The first ids are for types of the runtime, and
+/// only C knows how many.
 pub fn type_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
   ids: Vector<String> = []
   structs: Vector<String> = []
@@ -116,7 +117,9 @@ pub fn type_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
         "${ts.stored_type(f.ty)} ${field_name(f, i)};"
       },
     }
-    ids = .append("  ID_${name} = ${ts.ids.first_id(sym)}, LAST_${name} = ${ts.ids.last_id(sym)},")
+    ids = .append(
+      "  ID_${name} = TW_ID(${ts.ids.first_id(sym)}), LAST_${name} = TW_ID(${ts.ids.last_id(sym)}),",
+    )
     structs = .append("struct ${name} { uint64_t header; ${fields.join(" ")} };")
   }
 

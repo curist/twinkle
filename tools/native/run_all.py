@@ -42,6 +42,7 @@ TOGETHER = {
     'allocations': ([f'{HERE}/allocation_check.py'], {}),
     'traces': ([f'{HERE}/trace_check.py'], {}),
     'text': ([f'{HERE}/text_check.py'], {}),
+    'agree': ([f'{HERE}/agree_check.py'], {}),
     'files': ([f'{HERE}/files_check.py'], {}),
     'system': ([f'{HERE}/system_check.py'], {}),
     'net': ([f'{HERE}/net_check.py'], {}),

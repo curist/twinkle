@@ -493,8 +493,8 @@ extern bool tw_input_ended;
 // Random bytes that are fit for secrets, at most 256 at once.
 void tw_random_bytes(void *to, size_t size);
 
-// Defined by the program. The ids of types are below `tw_type_count`, and none is 0. Not all numbers below
-// it are the id of a type: these have no name, and a size of 0.
+// Defined by the program, with twinkle_types.h. The ids of types are below `tw_type_count`, and none is 0. Not all
+// numbers below it are the id of a type: these have no name, and a size of 0.
 extern const char *const tw_type_names[];
 extern const uint32_t tw_type_count;
 #ifdef TW_COLLECTOR
@@ -545,21 +545,7 @@ TW_INLINE void tw_need_room(void) {
   if (TW_UNLIKELY((uintptr_t)__builtin_frame_address(0) + TW_STACK_SIZE < (uintptr_t)tw_end_of_memory() + TW_ROOM)) tw_trap("stack overflow");
 }
 
-// What a `Task` or a `Channel` of the program refers to, and what these need. The compiler does not know these types, but
-// it puts them into the table of types, before its own.
-enum { TW_TASK = 1, TW_FAILURE, TW_BYTES, TW_CHANNEL, TW_VALUES, TW_LAST_OF_TASKS = TW_VALUES, TW_POINTER };
-#define TW_TASK_TYPE_NAMES "task", "failure", "bytes", "channel", "values", "pointer"
-#define TW_TASK_TYPES                                                                                       \
-  [TW_TASK] = {sizeof(struct tw_task), 0, 2, TW_OFFSETS(0)},                                                \
-  [TW_FAILURE] = {sizeof(struct tw_failure), 0, 1, TW_OFFSETS(2)},                                          \
-  [TW_BYTES] = {sizeof(struct tw_bytes), 1, 0, 0},                                                          \
-  [TW_CHANNEL] = {sizeof(struct tw_channel), 0, 1, TW_OFFSETS(3)},                                          \
-  [TW_VALUES] = {sizeof(struct tw_values), sizeof(tw_ref), 1, 0},                                           \
-  [TW_POINTER] = {sizeof(struct tw_pointer), 0, 0, 0}
-#define TW_TASK_OFFSETS                                                                                     \
-  offsetof(struct tw_task, result), offsetof(struct tw_task, failure), offsetof(struct tw_failure, message), \
-      offsetof(struct tw_channel, values)
-
+// What a `Task` or a `Channel` of the program refers to, and what these need. TW_TYPES_OF_RUNTIME lists them.
 struct task;
 struct tw_queue {
   struct task *first, *last;
@@ -600,6 +586,25 @@ struct tw_pointer {
   void *at;
 };
 
+// **All types of objects that the runtime has.** This is the only place that lists them. Their ids, their names, and what
+// the collector knows come from here, so a new type is one more line. A record says which of its fields hold references. For an
+// array, clang sees that. The compiler does not know these types. It counts those of the program from 0, writes a list like
+// this one, and C puts them behind.
+#define TW_TYPES_OF_RUNTIME(RECORD, ARRAY)                                                       \
+  RECORD(TW_FAILURE, tw_failure, TW_REFERENCE(tw_failure, message))                              \
+  RECORD(TW_TASK, tw_task, TW_REFERENCE(tw_task, result) TW_REFERENCE(tw_task, failure))         \
+  RECORD(TW_CHANNEL, tw_channel, TW_REFERENCE(tw_channel, values))                               \
+  RECORD(TW_POINTER, tw_pointer, )                                                               \
+  ARRAY(TW_BYTES, tw_bytes)                                                                      \
+  ARRAY(TW_VALUES, tw_values)
+#define TW_REFERENCE(T, field) offsetof(struct T, field),
+
+// 0 is not the type of any object.
+#define TW_ID_OF_TYPE(id, ...) id,
+enum { TW_NO_TYPE, TW_TYPES_OF_RUNTIME(TW_ID_OF_TYPE, TW_ID_OF_TYPE) TW_FIRST_OF_PROGRAM };
+// The id of a type of the program, by the number that the compiler gave it.
+#define TW_ID(n) (TW_FIRST_OF_PROGRAM + (n))
+
 tw_ref tw_task_create(tw_ref function);
 tw_ref tw_task_await(tw_ref task);
 tw_ref tw_task_try_await(tw_ref task);
@@ -611,8 +616,8 @@ bool tw_channel_send(tw_ref channel, tw_ref v);
 tw_ref tw_channel_receive(tw_ref channel);
 void tw_channel_close(tw_ref channel);
 
-// Waiting for a task or a channel may give no value, but a failure or that the channel is closed, which has the type 0.
-TW_INLINE bool tw_is_value(tw_ref r) { return !r || tw_is_i31(r) || TW_TYPE(r) > TW_LAST_OF_TASKS; }
+// Waiting for a task or a channel may give no value, but a failure or that the channel is closed, which has no type.
+TW_INLINE bool tw_is_value(tw_ref r) { return !r || tw_is_i31(r) || (TW_TYPE(r) != TW_FAILURE && TW_TYPE(r) != TW_NO_TYPE); }
 
 // `proc.exit`. As with JavaScript, it is an error with this message in a task.
 _Noreturn void tw_exit_here(int code, const char *message);
