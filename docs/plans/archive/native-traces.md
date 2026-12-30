@@ -36,11 +36,11 @@ With `-S` clang writes assembly in place of an object file. With `-gline-tables-
 bl    _rt_arr__get
 ```
 
-`twk call-table` puts a label behind each call of Twinkle's code, writes a table with these labels at the end, and removes everything for debuggers. The
+`twk` puts a label behind each call of Twinkle's code, writes a table with these labels at the end, and removes everything for debuggers. The
 assembler does the calculation with addresses. There is nothing to link differently, static functions are no problem, and a program in parts gets a table for each part.
 
 The weak point is that this comment is **not a promise of clang**. Clang 21 is the first that writes it, and it is there in 22, in zig 0.17 and
-in Apple's clang 21. An older one is refused by `twk call-table`, and the build ends. There is no second way. `--strip-debug` works with any clang.
+in Apple's clang 21. An older one is refused by `twk`, and the build ends. There is no second way. `--strip-debug` works with any clang.
 
 Go and Zig were looked at. Go's compiler writes tables from addresses to lines and inlined calls by itself, much like this one, which is possible because the
 compiler is its own. Zig reads DWARF when a program fails, and on macOS goes to the `.o` files for it, so a copy on another machine shows no lines.
@@ -116,8 +116,17 @@ Instructions and bytes, which do not depend on what else a machine does. macOS o
 
 - Before this, the compiler was 9.7 MB without any traces. 1 MB of that were tables for unwinding, which nobody reads and which are gone now.
 - The code that is added besides the renderer is in cold places: each trap has a call of its own.
-- A first build of the compiler takes more than a quarter more instructions: clang about 17% more, since it writes and reads assembly in between, and `twk call-table` another 10%.
-  `twk` takes long to start on V8, so each of its processes gets several files. One process for each file needed three times as much.
+- A first build of a small program (`tools/native/programs/collections.tw`, instructions of all processes, the `twk` with Deno, Apple's clang). The first build with traces in a store also
+  compiles the program that shows errors, once for each C compiler and system, which takes 9.8 G:
+
+  | | Without | With traces, before | With traces | With traces, first in its store |
+  | --- | --- | --- | --- | --- |
+  | `-O2` | 32.6 G | 55.6 G | 37.5 G | 53.8 G |
+  | `-O0` | 23.0 G | 48.1 G | 29.4 G | |
+  | `--check` | 52.0 G | 118.6 G | 77.1 G | |
+
+- What is left of it is the way through assembly: clang has to write it, `twk` to read it, and clang to read it again. For each operand the assembler for arm64 compares a name with those of all
+  kinds of registers, which makes it slow: 2.9 G at `-O2`, and 16 G with sanitizers, whose text is much longer. The code for traces itself (`nomerge`, frames) takes clang 0.3% more.
 - After a typical commit the share of this work that is done again is the same as without traces: 12% for half of the commits in [the plan for C files](../per-module-compilation.md).
 - The new encoding also made the compiler as Wasm smaller, from 7.1 MB to 5.4.
 - Storing the position before each call was not measured. It is at least one store for each call, and the other way costs none.

@@ -222,6 +222,16 @@ class Check:
             return []
         return [f'without memory, {build}\n{out}{err}(exit code {code})']
 
+    def one_renderer(self):
+        """The program that shows errors is compiled once, whatever the options are, also if objects come from malloc."""
+        self.native(f'{TRACES}/traps.tw', 'renderer', OPTIONS['O0'])
+        exe = f'{self.folder}/other_options'
+        p = subprocess.run([f'{HERE}/build.sh', f'{TRACES}/traps.tw', '-o', exe, '-O1', '-DTW_ALLOC_MALLOC', f'-DRUN_{os.getpid()}', '--verbose'],
+                           capture_output=True, text=True, env={**os.environ, 'TWK': TWK})
+        if p.returncode or 'compiled ' not in p.stderr or 'renderer/' in p.stderr:
+            return [f'other options compile the renderer again, or nothing\n{p.stderr[:3000]}']
+        return differences('objects from malloc', shown(natively([exe, 'divide'])), self.wanted('traps.tw', 'divide'))
+
     def without_renderer(self):
         """If showing the error fails as well, its message is still there, and nothing goes round in circles."""
         problems = []
@@ -246,7 +256,9 @@ class Check:
             out, err, code = shown(command)
             calls = re.findall(r'^  (?:at (\w+) \(overflow_of_two\.tw:[37]:\d+\)|\.\.\. (.*))$', err, re.M)
             names = [name for name, _ in calls[:-1]]
-            if not (code == 1 and err.startswith('error: stack overflow\n') and sorted(names) == ['large', 'small']
+            # The innermost call stands alone if the stack ended in another place of its function.
+            if not (code == 1 and err.startswith('error: stack overflow\n') and len(names) in (2, 3)
+                    and {*names} == {'large', 'small'} and all(a != b for a, b in zip(names, names[1:]))
                     and calls[-1][1] == 'the same 2 calls over and over'):
                 problems.append(f'two functions that use up the stack, {build}: {command}\n{out}{err}(exit code {code})')
         return problems
@@ -322,7 +334,7 @@ def main():
             work += [(check.without_source, build), (check.stripped, build), (check.several_files, build)]
             if build != 'check':
                 work += [(check.without_memory, build), (check.overflow_of_two, build)]
-        work += [(check.without_renderer,)]
+        work += [(check.one_renderer,), (check.without_renderer,)]
         work += [(check.noticed, *m) for m in enumerate(MISTAKES)]
         problems = [p for found in pool.map(lambda w: attempt(*w), work) for p in found]
     for problem in problems:

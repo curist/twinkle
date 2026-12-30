@@ -21,7 +21,7 @@ use lib.debug.steps.{code_of, distance_scale, numbers_after}
 /// and prints when it is another. A file goes through here only once as long as this stays the same, see
 /// `lib.native.build`. The version of `twk` would be too much, since each build of it would do
 /// all files again.
-pub version: String = "6bcfc8c1"
+pub version: String = "a9065a40"
 
 /// The table of the C file `name`.
 pub fn table_name(name: String) String {
@@ -56,7 +56,7 @@ type Table = .{
   dialect: Dialect,
   // All distances between instructions are a multiple of this.
   unit: Int,
-  out: Vector<String>,
+  out: String,
   functions: Vector<String>,
   records: Vector<String>,
   names: Dict<String, Int>,
@@ -68,8 +68,8 @@ fn new_label(t: Table) (Table, String) {
   (t, "${t.dialect.local}tw${t.labels}")
 }
 
-fn write(t: Table, line: String) Table {
-  t.out = .append(line)
+fn write(t: Table, text: String) Table {
+  t.out = .concat(text)
   t
 }
 
@@ -159,7 +159,7 @@ fn add_call(t: Table, f: Function, comment: String) (Table, Function) {
   f.last = label
   f.last_inlined = call
   f.last_line = line
-  (with_label.write("${label}:"), f)
+  (with_label.write("${label}:\n"), f)
 }
 
 fn list(entries: Vector<String>) Vector<String> {
@@ -182,21 +182,57 @@ fn end_function(t: Table, f: Function, end: String) Table {
   t
 }
 
-fn is_call(line: String) Bool {
-  line.starts_with("\tbl\t")
-    or line.starts_with("\tblr\t")
-    or line.starts_with("\tcallq\t")
-    or line.starts_with("\tcall\t")
+// With sanitizers and data for a debugger, the assembly of a small program has more than a million lines. So these look at
+// the text where it is, and only those that matter become strings of their own.
+fn has(text: String, at: Int, part: String) Bool {
+  if at + part.len() > text.len() {
+    return false
+  }
+  for i in 0..part.len() {
+    if text.at(at + i) != part.at(i) {
+      return false
+    }
+  }
+  true
 }
 
-fn makes_frame(line: String) Bool {
-  line.starts_with("\tmov\tx29, sp")
-    or line.starts_with("\tadd\tx29, sp,")
-    or line.starts_with("\tmovq\t%rsp, %rbp")
+// Where the line after `at` starts.
+fn next_line(text: String, at: Int) Int {
+  for at < text.len() and text.at(at) != '\n' {
+    at = .inc()
+  }
+  if at < text.len() {
+    at + 1
+  } else {
+    at
+  }
 }
 
-fn is_debug_section(line: String) Bool {
-  line.starts_with("\t.section\t__DWARF") or line.starts_with("\t.section\t.debug_")
+fn is_call(text: String, at: Int) Bool {
+  has(text, at, "\tbl\t")
+    or has(text, at, "\tblr\t")
+    or has(text, at, "\tcallq\t")
+    or has(text, at, "\tcall\t")
+}
+
+fn makes_frame(text: String, at: Int) Bool {
+  has(text, at, "\tmov\tx29, sp")
+    or has(text, at, "\tadd\tx29, sp,")
+    or has(text, at, "\tmovq\t%rsp, %rbp")
+}
+
+fn is_debug_section(text: String, at: Int) Bool {
+  has(text, at, "\t.section\t__DWARF") or has(text, at, "\t.section\t.debug_")
+}
+
+// Where what follows a debug section starts. On macOS one directive stands behind all sections.
+fn after_section(text: String, at: Int) Int {
+  at = next_line(text, at)
+  for at < text.len()
+    and !has(text, at, "\t.section\t") and !has(text, at, ".subsections_via_symbols") {
+    at = next_line(text, at)
+  }
+  at
 }
 
 /// The assembly with a table named `table` at its end, or why that is not possible. `for_debugger` leaves what
@@ -214,7 +250,7 @@ pub fn add_call_table(assembly: String, table: String, for_debugger: Bool) Strin
     } else {
       1
     },
-    out: [],
+    out: "",
     functions: [],
     records: [],
     names: Dict.new(),
@@ -234,72 +270,84 @@ pub fn add_call_table(assembly: String, table: String, for_debugger: Bool) Strin
   }
 
   symbol := ""
-  comment := ""
+
+  // The last `.loc` starts here.
+  place := 0
   reading: Function? = .None
-  debug := false
-  for line in assembly.lines() {
-    if line.len() == 0 {
-      continue
-    }
-    if !line.starts_with("\t") {
-      // The one directive on macOS that stands there, behind all sections.
-      if debug and !line.starts_with(".subsections_via_symbols") {
-        continue
-      }
-      t = .write(line)
-      if line.starts_with(start) {
-        reading = .Some(
-          .{
-            symbol,
-            frame: .None,
-            inlined: [],
-            known: Dict.new(),
-            calls: [],
-            last: symbol,
-            last_inlined: 1,
-            last_line: 0,
-          },
-        )
-      } else if line.starts_with(end) {
-        case reading {
-          .Some(f) => t = .end_function(f, line.slice(0, line.index_of(":").unwrap_or(line.len()))),
-          .None => {},
-        }
-        reading = .None
-      } else if !line.starts_with(t.dialect.local) {
-        symbol = line.slice(0, line.index_of(":").unwrap_or(0))
-      }
-      continue
-    }
-    if line.starts_with("\t.section\t") {
-      debug = !for_debugger and is_debug_section(line)
+
+  // All before this is in `out`, or left out.
+  done := 0
+  next := 0
+  for next < assembly.len() {
+    at := next
+    next = if is_debug_section(assembly, at) {
+      after_section(assembly, at)
+    } else {
+      next_line(assembly, at)
     }
 
-    if debug {
+    if has(assembly, at, "\t.") {
+      is_place := has(assembly, at, "\t.loc\t")
+      if is_place {
+        place = at
+      }
+      if !for_debugger
+        and (is_place or has(assembly, at, "\t.file\t") or is_debug_section(assembly, at)) {
+        t = .write(assembly.slice(done, at))
+        done = next
+      }
       continue
     }
-    if line.starts_with("\t.loc\t") {
-      comment = line
-    }
-    if !for_debugger and (line.starts_with("\t.loc\t") or line.starts_with("\t.file\t")) {
-      continue
-    }
-    t = .write(line)
-    case reading {
-      .Some(f) => if is_call(line) {
-        (with_call, called) := t.add_call(f, comment)
-        t = with_call
-        reading = .Some(called)
-      } else if f.frame.is_none() and makes_frame(line) {
-        (with_label, label) := t.new_label()
-        t = with_label.write("${label}:")
-        f.frame = .Some(label)
-        reading = .Some(f)
-      },
-      .None => {},
+
+    if assembly.at(at) == '\t' {
+      case reading {
+        .Some(f) => if is_call(assembly, at) {
+          t = .write(assembly.slice(done, next))
+          done = next
+          (with_call, called) := t.add_call(f, assembly.slice(place, next_line(assembly, place)))
+          t = with_call
+          reading = .Some(called)
+        } else if f.frame.is_none() and makes_frame(assembly, at) {
+          t = .write(assembly.slice(done, next))
+          done = next
+          (with_label, label) := t.new_label()
+          t = with_label.write("${label}:\n")
+          f.frame = .Some(label)
+          reading = .Some(f)
+        },
+        .None => {},
+      }
+    } else if has(assembly, at, start) {
+      reading = .Some(
+        .{
+          symbol,
+          frame: .None,
+          inlined: [],
+          known: Dict.new(),
+          calls: [],
+          last: symbol,
+          last_inlined: 1,
+          last_line: 0,
+        },
+      )
+    } else if has(assembly, at, end) {
+      case reading {
+        .Some(f) => t = .end_function(f, label_at(assembly, at, next)),
+        .None => {},
+      }
+      reading = .None
+    } else if !has(assembly, at, t.dialect.local) {
+      symbol = label_at(assembly, at, next)
     }
   }
-  .Ok("${t.out.concat(t.table_lines(table)).join("\n")}\n")
+  t = .write(assembly.slice(done, assembly.len()))
+  .Ok("${t.out}${t.table_lines(table).join("\n")}\n")
+}
+
+// The name in front of the colon, or nothing.
+fn label_at(text: String, at: Int, end: Int) String {
+  line := text.slice(at, end)
+  line.slice(0, line.index_of(":").unwrap_or(0))
 }
 
 fn table_lines(t: Table, name: String) Vector<String> {
