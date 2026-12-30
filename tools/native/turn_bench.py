@@ -25,14 +25,10 @@ from check import ROOT, jobs
 sys.path.insert(0, f'{ROOT}/examples/performance/native')
 import run as benchmarks
 
-# A program that starts a task, and runs only the case that is its argument.
+# A program that starts a task, and measures each case at once.
 CHANGES = {
-    'use @std.date\n': 'use @std.date\nuse @std.proc\n',
     'warmup_rounds := 30': 'warmup_rounds := 0',
-    'pub fn run_all(benches: Vector<Benchmark>) {\n':
-        'pub fn run_all(benches: Vector<Benchmark>) {\n  Task.spawn(fn() { {} }).await()\n  only := proc.args().last().unwrap()\n',
-    '    b.run_one()': '    if only == "--names" {\n      println("NAME ${b.name}")\n    }\n    if b.name != only {\n      continue\n    }\n'
-                       '    b.run_one()',
+    'pub fn run_all(benches: Vector<Benchmark>) {\n': 'pub fn run_all(benches: Vector<Benchmark>) {\n  Task.spawn(fn() { {} }).await()\n',
 }
 
 
@@ -71,8 +67,10 @@ def main():
             list(pool.map(lambda x: build(*x), [(side, program) for side in sides for program in args.programs]))
         logs = {'instructions': [], 'time': []}
         for program in args.programs:
-            names = subprocess.run([f'{folder}/new_{program}', '--names'], capture_output=True, text=True, check=True).stdout
-            for case in re.findall(r'^NAME (.*)$', names, re.M):
+            cases = benchmarks.parse_cases(subprocess.run([f'{folder}/new_{program}'], capture_output=True, text=True, check=True).stdout)
+            if not cases:
+                sys.exit(f'{program} has no cases')
+            for case in cases:
                 got = {side: [] for side in sides}
                 for _ in range(args.runs):
                     for side in sides:
