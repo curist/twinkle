@@ -45,6 +45,30 @@ differences between systems. If no task can run the program sleeps there.
 **Where the scheduler is written.** In C, beside the rest of `tools/native`. It is mostly stacks, registers and system calls, and small. The queues
 could move to Twinkle later, like the collector.
 
+## What others have found
+
+| Ways to give a task a stack | Who | For us |
+| --- | --- | --- |
+| Reserve much address space, and let the system give memory when it is touched | libmprompt, threads of the system | **Yes.** Nothing moves, C code can run on it, and frames need no check |
+| Pieces that are added when one is full | Go until 2013, Rust at first, Capriccio | No. A loop that calls across the end of a piece adds and removes one in each round, and every function needs a check |
+| Copy to a larger stack | Go today, OCaml 5 | No. All pointers into the stack have to be found exactly, and clang does not tell us where they are |
+| No stack: turn functions into state machines | C++, Rust | No. It would have to be done to each function that may wait, also through function values |
+
+- **A stack takes at least one page** as soon as it is used: 4 KB on most Linux systems, 16 KB on macOS with arm64. That, and not switching, limits how many tasks fit in memory.
+- **Reserving can be refused on Linux** where overcommit is off. libmprompt then gives memory page by page in a signal handler.
+- **Stacks that are free are kept for the next task**, sorted by size, as OCaml does in `runtime/fiber.c`.
+- Fibers have a bad name in C++, see "Fibers under the magnifying glass". Its reasons are blocking calls, thread-local data, moving between threads, and collectors that do not know the stacks.
+  We have one thread and our own collector, so the first is left: **a C function that blocks stops all tasks**. That matters for C libraries.
+
+Reading:
+
+- [Retrofitting effect handlers onto OCaml](https://doi.org/10.1145/3453483.3454039) (2021), stacks for tasks in a language that had none, and a collector that searches them.
+- [Fast conservative garbage collection](https://doi.org/10.1145/2660193.2660198) (2014), stacks searched by guessing, with a collector of the kind we have.
+- [Fibers under the magnifying glass](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p1364r0.pdf) (2018), and [libmprompt](https://github.com/koka-lang/libmprompt), stacks in C by the authors of Koka.
+- [Capriccio](https://doi.org/10.1145/945445.945471) (2003), very many tasks, and how large their stacks have to be.
+- [Representing control in the presence of one-shot continuations](https://doi.org/10.1145/231379.231395) (1996), why it is cheap if a stopped task goes on only once, as ours do.
+- [Continuing WebAssembly with effect handlers](https://doi.org/10.1145/3622814) (2023), switching stacks inside Wasm. It may one day replace JSPI there.
+
 ## Steps
 
 1. Stacks and switching, tested alone in C: many switches, deep calls on both sides, and registers for whole numbers and for floating point.
