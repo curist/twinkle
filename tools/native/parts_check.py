@@ -8,6 +8,8 @@ same places. With -DTW_TASK_CHECK nothing that a task can get may have an owner.
 well, which takes some minutes of processor time.
 
 tools/parts_mistakes.py checks that these suites notice mistakes.
+
+Needs about 100 s of processor time, more if the C is not compiled yet, and two minutes more with `--large`.
 """
 import argparse
 import os
@@ -26,7 +28,7 @@ FAR_AWAY = 1200
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
-    p.add_argument('--seeds', type=int, default=8)
+    p.add_argument('--seeds', type=int, default=30)
     p.add_argument('--large', action='store_true')
     args = p.parse_args()
     failed = 0

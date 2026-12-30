@@ -219,7 +219,7 @@ pub fn sub_bodies(op: PreparedOp) Vector<PreparedExpr> {
 /// `expr` with other functions in its calls, by their ids.
 pub fn with_callees(expr: PreparedExpr, others: Dict<Int, FuncId>) PreparedExpr {
   case expr {
-    .Let(sid, op, at, rest) => .Let(sid, callees_changed(op, others), at, rest.with_callees(others)),
+    .Let(sid, op, at, rest) => .Let(sid, op.callees_changed(others), at, rest.with_callees(others)),
     _ => expr,
   }
 }
