@@ -188,7 +188,7 @@ fn emit_flat_read(
     .append(.Call("rt_arr__read_tree${fam.suffix}"))
   out := fns
     .emit_atom(base, ctx, buf)
-    .concat([.RefAsNonNull, .StructGet(fam.pvec_type, 2), .RefIsNull])
+    .concat([.RefAsNonNull, .StructGet(fam.pvec_type, 1), .I32Eqz])
   emit_in_range(fam, base, index, ctx, out, fns)
     .append(.I32And)
     .append(.If(.Some(fam.elem_wasm), element, otherwise))
@@ -209,7 +209,7 @@ pub fn emit_are_usable(vecs: Vector<LoopVec>, ctx: EmitCtx, buf: Vector<Instr>) 
     buf = if vec.written {
       vec_field(vec, 4, ctx, buf).concat([.I32Const(own_FLAT), .I32Eq])
     } else {
-      vec_field(vec, 2, ctx, buf).append(.RefIsNull)
+      vec_field(vec, 1, ctx, buf).append(.I32Eqz)
     }
     if i > 0 {
       buf = .append(.I32And)

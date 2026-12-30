@@ -77,3 +77,17 @@ pub fn is_in_c(sym: String) Bool {
 pub fn header_of(sym: String) String? {
   headers.get(sym).unwrap_or(.None)
 }
+
+// Second results of functions of the shared runtime, which has them as globals. Several threads would share a
+// variable, so in C these are fields with the same names in `tw_state` (`tools/native/twinkle.h`).
+second_results := ["was_replace", "dict_order_index", "dict_removed_index"]
+
+/// What C has in place of the global `sym` of a linked module, if it does not have a variable.
+pub fn place_in_state(sym: String) String? {
+  for name in second_results {
+    if sym == linked_symbol("rt.dict", name) {
+      return .Some("TW_STATE->${name}")
+    }
+  }
+  .None
+}

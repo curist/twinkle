@@ -7,6 +7,24 @@
 #include <stdint.h>
 #include <string.h>
 
+// Each stack is in a range of TW_SPAN addresses that starts at a multiple of this size. So the stack pointer tells
+// where the range is, and where in it the stack ends: TW_BEHIND bytes before its end.
+#define TW_SPAN ((uintptr_t)1 << 30)
+#define TW_BEHIND ((uintptr_t)1 << 20)
+// Where the memory of the stack in use ends. This is the same as long as a function runs, and the instructions touch
+// no memory, so clang does them once and keeps the result. They are written out because
+// clang would load these large numbers one by one for each field at such an address.
+__attribute__((always_inline)) static inline char *tw_end_of_memory(void) {
+  char *last;
+#if defined(__aarch64__)
+  __asm__("mov %0, sp\n orr %0, %0, %1\n sub %0, %0, %2" : "=r"(last) : "i"(TW_SPAN - 1), "i"(TW_BEHIND));
+  return last + 1;
+#elif defined(__x86_64__)
+  __asm__("movq %%rsp, %0\n orq %1, %0" : "=r"(last) : "i"(TW_SPAN - 1));
+  return last + 1 - TW_BEHIND;
+#endif
+}
+
 // Writes the registers that a function has to leave as they were to the address %0, with room for
 // TW_SAVED_REGISTERS words. They are the same on all systems, also for a function with TW_RESULTS.
 #define TW_SAVED_REGISTERS 20

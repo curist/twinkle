@@ -43,9 +43,8 @@ BUILDS = {
 }
 if os.environ.get('NATIVE_TARGET'):
     del BUILDS['check']
-# What build.sh needs beside the program.
-RUNTIME = ['build.sh', 'twinkle.c', 'twinkle_heap.c', 'twinkle_tasks.c', 'twinkle.h', 'twinkle_host.h', 'twinkle_processor.h',
-           'twinkle_system.h', 'twinkle_text.h', 'twinkle_trace.c']
+# What build.sh needs beside the program. The runtime is all files with this name.
+RUNTIME = ['build.sh', *sorted(f for f in os.listdir(HERE) if re.fullmatch(r'twinkle\w*\.[ch]', f))]
 # The compiler's part of the same version, which build.sh looks for beside itself first.
 RENDERER = f'{ROOT}/target/renderer'
 # So does a copy of it, for `twk`.

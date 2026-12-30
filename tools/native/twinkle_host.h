@@ -7,11 +7,12 @@
 #pragma once
 
 #include <dirent.h>
-#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#undef errno
+#pragma GCC poison errno // tw_errno is the way to it
 
 TW_KEEP_CALLS_APART
 
@@ -382,7 +383,7 @@ static tw_ref tw_failure(int error, const char *call, const char *path) {
 static int tw_read_whole(const char *path, char **bytes, size_t *length) {
   if (!path) return TW_NO_PATH;
   int fd = open(path, O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return errno;
+  if (fd < 0) return tw_errno();
   struct stat info;
   size_t room = fstat(fd, &info) == 0 && info.st_size > 0 ? (size_t)info.st_size + 1 : 4096;
   char *out = tw_buffer(0, room);
@@ -390,9 +391,9 @@ static int tw_read_whole(const char *path, char **bytes, size_t *length) {
   for (;;) {
     if (have == room) out = tw_buffer(out, room *= 2);
     ssize_t n = read(fd, out + have, room - have);
-    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && tw_errno() == EINTR) continue;
     if (n < 0) {
-      int error = errno;
+      int error = tw_errno();
       close(fd);
       free(out);
       return error;
@@ -409,20 +410,20 @@ static int tw_read_whole(const char *path, char **bytes, size_t *length) {
 static int tw_write_file(const char *path, const char *bytes, size_t length) {
   if (!path) return TW_NO_PATH;
   int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
-  if (fd < 0) return errno;
+  if (fd < 0) return tw_errno();
   while (length) {
     // The system takes no more than 2 GB at once.
     ssize_t n = write(fd, bytes, length < 1 << 30 ? length : 1 << 30);
-    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && tw_errno() == EINTR) continue;
     if (n < 0) {
-      int error = errno;
+      int error = tw_errno();
       close(fd);
       return error;
     }
     bytes += n;
     length -= (size_t)n;
   }
-  return close(fd) ? errno : 0;
+  return close(fd) ? tw_errno() : 0;
 }
 // "" if it went well.
 static tw_ref tw_write_whole(tw_ref path, const char *bytes, size_t length) {
@@ -496,7 +497,7 @@ static tw_ref host_twinkle_runtime_mkdirp(tw_ref path) {
     char end = *p;
     *p = 0;
     if (mkdir(name, 0777)) {
-      error = errno;
+      error = tw_errno();
       struct stat info;
       // Systems name different reasons for a folder that is there and that nobody can make.
       bool exists = !stat(name, &info), folder = exists && S_ISDIR(info.st_mode);
@@ -526,7 +527,7 @@ static tw_ref host_twinkle_runtime_read_dir(tw_ref path) {
   char *name = tw_path(path);
   DIR *folder = name ? opendir(name) : 0;
   if (!folder) {
-    int error = name ? errno : TW_NO_PATH;
+    int error = name ? tw_errno() : TW_NO_PATH;
     tw_ref r = tw_new_array(1);
     tw_put(r, 0, tw_failure(error, "readdir", name));
     free(name);
@@ -568,15 +569,16 @@ static char *tw_memory_range(int64_t at, uint64_t length) {
 }
 static int64_t host_twinkle_runtime_read_buffer_open(tw_ref path) {
   char *name = tw_path(path);
-  int error = tw_read_whole(name, &tw_open_file, &tw_open_size);
+  int error = tw_read_whole(name, &TW_STATE->open_file, &TW_STATE->open_size);
   free(name);
-  if (!error) return (int64_t)tw_open_size;
+  if (!error) return (int64_t)TW_STATE->open_size;
   return error == ENOENT ? -1 : error == EACCES || error == EPERM ? -2 : -3;
 }
 static void host_twinkle_runtime_read_buffer_take(int64_t at) {
-  memcpy(tw_memory_range(at, tw_open_size), tw_open_file, tw_open_size);
-  free(tw_open_file);
-  tw_open_file = 0;
+  struct tw_state *state = TW_STATE;
+  memcpy(tw_memory_range(at, state->open_size), state->open_file, state->open_size);
+  free(state->open_file);
+  state->open_file = 0;
 }
 static tw_ref host_twinkle_runtime_write_buffer_raw(tw_ref path, int64_t at, int64_t length) {
   return tw_write_whole(path, tw_memory_range(at, (uint64_t)length), (size_t)length);
@@ -595,14 +597,16 @@ static tw_ref tw_read_input(int64_t most, int64_t ms) {
   if (!tw_wait_for_input(ms)) return tw_new_bytes("", 0);
   char *bytes = tw_buffer(0, (size_t)most);
   ssize_t n;
+  int error = 0;
   while ((n = read(0, bytes, (size_t)most)) < 0) {
-    if (errno == EINTR) continue;
-    if (errno != EAGAIN && errno != EWOULDBLOCK) break;
+    error = tw_errno(); // before others run and have errors of their own
+    if (error == EINTR) continue;
+    if (error != EAGAIN && error != EWOULDBLOCK) break;
     // Another process with the same input was faster.
     if (!tw_wait_for_input(ms)) break;
   }
   // An error is the end as well, or a program that reads until the end would never stop.
-  if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) tw_input_ended = true;
+  if (n == 0 || (n < 0 && error != EAGAIN && error != EWOULDBLOCK)) tw_input_ended = true;
   tw_ref r = tw_new_bytes(bytes, n > 0 ? (size_t)n : 0);
   free(bytes);
   return r;

@@ -38,6 +38,9 @@ Steps 6 and 7 meet here, and later blocking calls of C libraries.
 - A stack is walked from a position that is handed over, never from "the current thread". So it works for a task that waits, for an overflow and in a callback.
   After an overflow the handler runs on a stack of its own, where `TW_STATE` is not the one of the task: it starts from the context that was interrupted.
 - Frames of C libraries are skipped and do not end the walk.
+- A trace is a `struct tw_trace` on the stack of whoever makes it, and that of an overflow is at the start of the stack that ran out. So nothing about an error is shared between
+  threads until it ends the program. Two things exist once: `latest` in `twinkle_tasks.c`, the last task that had a turn, for deadlocks, which goes where the queues go;
+  and `tw_report`, the error that ends the program. With several threads, the first one has to take it and the others have to stand still.
 
 The calls are in `twinkle_trace.c`. Tasks and C libraries only use them:
 

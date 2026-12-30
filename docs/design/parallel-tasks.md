@@ -1,6 +1,6 @@
 # Tasks on several cores
 
-**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects) are built, the rest is not. The steps are in [the plan](../plans/parallel-tasks.md). It continues
+**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects) the state at the end of the stack, and [the two forms of a shared value](#changing-the-form-of-a-shared-value) are built, the rest is not. The steps are in [the plan](../plans/parallel-tasks.md). It continues
 "Several threads" in [native-backend.md](native-backend.md#several-threads), where the goal was decided: native programs run tasks truly
 at the same time, as Go does. Wasm keeps one core, and the language promises neither.
 
@@ -89,7 +89,15 @@ This change exists so that a program that updates a shared value many times pays
 The fast way to read stays byte for byte the same. Dicts work the same way: `root` is set once, after everything it needs, and `slots` and `entries` stay for readers.
 Only one version of a value keeps both forms, and only while somebody holds that version.
 
-A model of this in C, four readers and two threads that convert: as today, thousands of wrong reads in some ten million. Set once, none, and
+**Built**, with one difference: the vector stays flat for its readers also when `root` is set. `root` leads to a node with one child, and that is a complete vector of its own, as a tree. Only who
+writes looks there. Whether a vector is flat is told by `shift`, which is 0 then and never changes, and in a dict by `entries`. So an old version that somebody still reads stays as fast as before the change, where until now
+it became slower, and no reader has to look at the length of a tail. Nothing is compared and swapped either: if two threads make the tree at the same time, both are right, and one is kept. A store with release is enough.
+A field of its own for the tree was tried. It made each vector 8 bytes larger, and the compiler, which has millions of short ones, needed 6% more memory and 2.7% more instructions. In `root` it needs no more of
+either, since few values ever get a second form.
+
+The fields that may change while others read are listed in `shared_fields.tw`, and C has macros for them. `tools/native/forms_check.py` runs the code that the compiler writes in real threads under the thread sanitizer.
+
+A model of this in C, made before, with four readers and two threads that convert: as today, thousands of wrong reads in some ten million. Set once, none, and
 the thread sanitizer reports nothing.
 
 ## 2. Freezing
@@ -223,6 +231,9 @@ before and after waiting. Answer:
 - `errno` is only read in small functions that do not wait and are not inlined.
 
 What is in it: free room for objects, the word for the check, the number of the thread, second results of dict functions. The handler of faults finds it from the stack pointer that was interrupted.
+
+**Built** for one thread, as `tw_state` in `twinkle.h`. Only the free room is copied at a switch. Second results, random bytes and the open file belong to the task, so they stay where they are. The loop
+has such a stack too, since it makes objects.
 
 | Question | Answer |
 | --- | --- |

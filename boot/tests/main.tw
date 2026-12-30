@@ -184,6 +184,7 @@ use .suites.runtime_suite
 use .suites.runtime_trace_renderer_suite
 use .suites.scripting_string_suite
 use .suites.scripting_vector_suite
+use .suites.second_forms_suite
 use .suites.self_tail_call_suite
 use .suites.semantic_closure_rebinding_suite
 use .suites.semantic_control_flow_suite
@@ -369,6 +370,7 @@ suites := [
   value_alias_suite.suite(),
   vector_model_suite.suite(),
   vector_versions_suite.suite(),
+  second_forms_suite.suite(),
   vector_repr_agreement_suite.suite(),
   builtin_vector_storage_suite.suite(),
   builtin_vectors_suite.suite(),

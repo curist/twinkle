@@ -15,52 +15,52 @@
 
 // ── Noting calls ──────────────────────────────────────────────────────────────────────────
 
-uint64_t tw_trace[TW_TRACE_SIZE];
+#define MOST (sizeof((struct tw_trace *)0)->at / sizeof(uint64_t))
 
-// Behind the `count` entries that are there, adds what the frames from `frame` on return to. What is no frame on this
-// stack ends the list, as the 0 does that a stack starts with. Without any frame there are none.
-static size_t add_returns(uint64_t *trace, size_t count, const uint64_t *frame, const char *stack_start,
-                          const char *stack_end) {
-  const char *least = stack_start;
-  while (count < TW_TRACE_SIZE && frame && (const char *)frame >= least && (const char *)(frame + 2) <= stack_end
+// Adds what the frames from `frame` on return to. What is no frame on this stack ends the list, as the 0 does that a stack
+// starts with. Without any frame there are none.
+static void add_returns(struct tw_trace *trace, const uint64_t *frame, const struct tw_state *stack) {
+  const char *least = tw_start_of_stack(stack);
+  while (trace->count < MOST && frame && (const char *)frame >= least && (const char *)(frame + 2) <= (const char *)stack
          && !((uintptr_t)frame & 7)) {
-    if (frame[1]) trace[count++] = frame[1];
+    if (frame[1]) trace->at[trace->count++] = frame[1];
     least = (const char *)(frame + 2);
     frame = (const uint64_t *)frame[0];
   }
-  return count;
 }
 
-size_t tw_trace_calls(uint64_t *trace, const void *frame, const char *stack_start, const char *stack_end) {
-  trace[0] = 0;
-  return add_returns(trace, 1, frame, stack_start, stack_end);
+void tw_trace_calls(struct tw_trace *trace, const void *frame, const struct tw_state *stack) {
+  trace->count = 1;
+  trace->at[0] = 0;
+  add_returns(trace, frame, stack);
 }
 
 // The function there may have been about to make its frame. Whether it has one is for the
 // renderer to find out, which has the tables for it. So the address that a function without a frame returns to comes
 // first, whether it is one or not.
-size_t tw_trace_overflow(uint64_t *trace, const void *signal_context, const char *stack_start, const char *stack_end) {
+void tw_trace_overflow(struct tw_trace *trace, const void *signal_context, const struct tw_state *stack) {
   const ucontext_t *context = signal_context;
 #if defined(__APPLE__) && defined(__aarch64__)
   uint64_t at = context->uc_mcontext->__ss.__pc, frame = context->uc_mcontext->__ss.__fp;
   uint64_t caller = context->uc_mcontext->__ss.__lr;
 #elif defined(__APPLE__)
   uint64_t at = context->uc_mcontext->__ss.__rip, frame = context->uc_mcontext->__ss.__rbp;
-  uint64_t stack = context->uc_mcontext->__ss.__rsp;
+  uint64_t pointer = context->uc_mcontext->__ss.__rsp;
 #elif defined(__aarch64__)
   uint64_t at = context->uc_mcontext.pc, frame = context->uc_mcontext.regs[29];
   uint64_t caller = context->uc_mcontext.regs[30];
 #else
   uint64_t at = (uint64_t)context->uc_mcontext.gregs[REG_RIP], frame = (uint64_t)context->uc_mcontext.gregs[REG_RBP];
-  uint64_t stack = (uint64_t)context->uc_mcontext.gregs[REG_RSP];
+  uint64_t pointer = (uint64_t)context->uc_mcontext.gregs[REG_RSP];
 #endif
 #ifndef __aarch64__
-  bool is_there = (const char *)stack >= stack_start && (const char *)stack < stack_end;
-  uint64_t caller = is_there ? *(const uint64_t *)stack : 0;
+  bool is_there = (const char *)pointer >= tw_start_of_stack(stack) && pointer < (uint64_t)stack;
+  uint64_t caller = is_there ? *(const uint64_t *)pointer : 0;
 #endif
-  trace[0] = at;
-  trace[1] = caller;
-  return add_returns(trace, 2, (const uint64_t *)frame, stack_start, stack_end);
+  trace->at[0] = at;
+  trace->at[1] = caller;
+  trace->count = 2;
+  add_returns(trace, (const uint64_t *)frame, stack);
 }
 
 // ── The end ───────────────────────────────────────────────────────────────────────────────
@@ -68,10 +68,10 @@ size_t tw_trace_overflow(uint64_t *trace, const void *signal_context, const char
 struct tw_report tw_report;
 bool tw_program_runs;
 
-_Noreturn void tw_end_with(const char *message, size_t length, const uint64_t *trace, size_t count) {
+_Noreturn void tw_end_with(const char *message, size_t length, const struct tw_trace *trace) {
   // Something is wrong with the trace itself. The first error is the one that matters.
   bool again = tw_report.message;
-  if (!again) tw_report = (struct tw_report){message, length, trace, count};
+  if (!again) tw_report = (struct tw_report){message, length, trace};
   if (again || !tw_program_runs) tw_report_plainly();
   fflush(stdout);
 #ifdef TW_DEBUG_ABORT
@@ -96,7 +96,6 @@ _Noreturn void tw_report_plainly(void) {
 }
 
 #ifdef TW_TRACES
-struct tw_heap tw_renderer_heap;
 int tw_start_renderer(int argc, char **argv);
 
 const void *tw_trace_part(int64_t part, size_t *size) {
@@ -108,12 +107,12 @@ const void *tw_trace_part(int64_t part, size_t *size) {
     // As numbers of 64 bits: how many tables there are, their addresses, and the trace.
     size_t tables = 0;
     while (tw_call_tables[tables]) tables++;
-    size_t words = 1 + tables + tw_report.count;
+    size_t words = 1 + tables + tw_report.trace->count;
     uint64_t *all = malloc(words * sizeof *all);
     if (!all) tw_die("the system has no more memory");
     all[0] = tables;
     for (size_t i = 0; i < tables; i++) all[1 + i] = (uint64_t)(uintptr_t)tw_call_tables[i];
-    memcpy(all + 1 + tables, tw_report.trace, tw_report.count * sizeof *all);
+    memcpy(all + 1 + tables, tw_report.trace->at, tw_report.trace->count * sizeof *all);
     *size = words * sizeof *all;
     return all;
   }
@@ -138,9 +137,10 @@ _Noreturn void tw_run_renderer(int argc, char **argv, uint32_t memory_pages, uin
 _Noreturn void tw_report_with_trace(void) {
 #ifndef TW_ALLOC_MALLOC
   size_t size = (size_t)1 << 30;
-  tw_renderer_heap.next = tw_reserve(size);
-  if (!tw_renderer_heap.next) tw_report_plainly();
-  tw_renderer_heap.limit = tw_renderer_heap.next + size;
+  struct tw_ranges *ranges = &TW_STATE->ranges;
+  ranges->next = tw_reserve(size);
+  if (!ranges->next) tw_report_plainly();
+  ranges->limit = ranges->next + size;
 #endif
   tw_start_renderer(0, 0);
   __builtin_unreachable();

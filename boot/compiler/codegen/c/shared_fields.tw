@@ -1,0 +1,47 @@
+//! Fields that the runtime changes although others may read the object at the same time.
+//!
+//! A shared value never changes for its readers, but the runtime gives it a second form for writers, or an
+//! array without room (`flat_vec.tw`, `flat_dict.tw`, `exact_tail` in `arr.tw`), and takes marks of
+//! ownership away. C has macros of its own for these fields, see `TW_SHARED_FIELD` in
+//! `tools/native/twinkle.h`. No other field may change once a second task can have the object.
+
+use compiler.codegen.wasm_ir.{FieldDef}
+
+fn fields_of(sym: String) Vector<String> {
+  case sym {
+    "rt_types__PVec" => ["tail", "own"],
+    "rt_types__PVecI64" => ["tail", "own", "root"],
+    "rt_types__PVecBool" => ["tail", "own", "root"],
+    "rt_types__PVecF64" => ["tail", "own", "root"],
+    "rt_types__PVecByte" => ["tail", "own", "root"],
+    "rt_types__PDict" => ["own", "updates", "root"],
+    _ => [],
+  }
+}
+
+fn is_shared(sym: String, field: FieldDef) Bool {
+  case field.name {
+    .Some(name) => fields_of(sym).contains(name),
+    .None => false,
+  }
+}
+
+/// The macro that reads `field` of the struct `sym`.
+pub fn reading(sym: String, field: FieldDef) String {
+  if is_shared(sym, field) {
+    "TW_SHARED_FIELD"
+  } else {
+    "TW_FIELD"
+  }
+}
+
+/// The macro that writes it.
+pub fn writing(sym: String, field: FieldDef) String {
+  if !is_shared(sym, field) {
+    return "TW_SET_FIELD"
+  }
+  case field.ty {
+    .Ref(_, _) => "TW_PUBLISH_IN_FIELD",
+    _ => "TW_SET_SHARED_NUMBER",
+  }
+}

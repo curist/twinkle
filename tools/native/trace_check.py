@@ -67,14 +67,14 @@ MISTAKES = [
     ('a call that was put in place counts as one of its caller', 'O2', 'calls', r' twinkle/[^ ]* @\[( twinkle/.*)$', r'\1', 'callers.tw', 'generic|recursion'),
     ('each call has the line before it', 'O2', 'table', r'^(\t\.uleb128 .*tw\d+-.*,)(\d+)$',
      lambda m: f'{m[1]}{int(m[2]) - 1}', 'callers.tw', 'defer|closure'),
-    ('an error loses its trace on the way out of a task', 'O2', 'twinkle_tasks.c', r'  memcpy\(e->message \+ length, tw_trace, trace\);',
-     '  memset(e->message + length, 0, trace);', 'tasks.tw', 'awaited'),
-    ('waiting for a task gives the trace of who waits', 'O2', 'twinkle_tasks.c', r'f->length, take_trace\(f\), f->exits',
-     'f->length, tw_trace_calls(tw_trace, __builtin_frame_address(0), tw_stack_start, tw_stack_end), f->exits', 'tasks.tw', 'awaited twice'),
-    ('the innermost frame is lost', 'O2', 'twinkle_trace.c', r'add_returns\(trace, 1, frame,',
-     'add_returns(trace, 1, **(void *const *const *)frame,', 'traps.tw', 'error|divide'),
-    ('an overflow has the calls of its handler', 'O0', 'twinkle_trace.c', r'add_returns\(trace, 2, \(const uint64_t \*\)frame,',
-     'add_returns(trace, 2, __builtin_frame_address(0),', 'overflow.tw', ''),
+    ('an error loses its trace on the way out of a task', 'O2', 'twinkle_tasks.c', r'  memcpy\(e->message \+ length, trace->at, size\);',
+     '  memset(e->message + length, 0, size);', 'tasks.tw', 'awaited'),
+    ('waiting for a task gives the trace of who waits', 'O2', 'twinkle_tasks.c', r'(  struct tw_trace trace = trace_of\(f\);\n)(?=  if \(is_spawned)',
+     r'\1  tw_trace_calls(&trace, __builtin_frame_address(0), TW_STATE);\n', 'tasks.tw', 'awaited twice'),
+    ('the innermost frame is lost', 'O2', 'twinkle_trace.c', r'add_returns\(trace, frame,',
+     'add_returns(trace, **(void *const *const *)frame,', 'traps.tw', 'error|divide'),
+    ('an overflow has the calls of its handler', 'O0', 'twinkle_trace.c', r'add_returns\(trace, \(const uint64_t \*\)frame,',
+     'add_returns(trace, __builtin_frame_address(0),', 'overflow.tw', ''),
     ('a program does without its colors', 'O2', 'renderer', r'NO_COLOR', 'NO_COLOUR', 'traps.tw', 'divide'),
 ]
 
@@ -200,7 +200,7 @@ class Check:
         for number, (pattern, replacement) in enumerate([
                 (r'\(size_t\)1 << 30', '(size_t)1 << 12'),  # its memory is full
                 (r'  program\(\);', '  tw_trap("again");'),
-                (r'  program\(\);', '  *(volatile char *)(tw_stack_start - 1) = 0;')]):  # its stack is full
+                (r'  program\(\);', '  *(volatile char *)(tw_start_of_stack(TW_STATE) - 1) = 0;')]):  # its stack is full
             copy = f'{self.folder}/no_renderer_{number}'
             reason = copy_of_runtime(copy, 'twinkle_trace.c', pattern, replacement)
             if reason:

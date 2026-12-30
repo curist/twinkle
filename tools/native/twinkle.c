@@ -11,8 +11,6 @@ uint64_t tw_memory_size;
 int tw_argc;
 char **tw_argv;
 uint64_t tw_start_time;
-char *tw_open_file;
-size_t tw_open_size;
 bool tw_input_ended;
 static uint64_t most_memory;
 #ifdef TW_COUNT
@@ -41,7 +39,9 @@ _Noreturn void tw_trap_data(void) { tw_trap("data segment out of bounds"); }
 _Noreturn void tw_die(const char *message) { tw_die_with(message, strlen(message)); }
 
 _Noreturn void tw_die_with(const char *message, size_t length) {
-  tw_end_with(message, length, tw_trace, tw_trace_calls(tw_trace, __builtin_frame_address(0), tw_stack_start, tw_stack_end));
+  struct tw_trace trace;
+  tw_trace_calls(&trace, __builtin_frame_address(0), TW_STATE);
+  tw_end_with(message, length, &trace);
 }
 
 #ifdef TW_DEBUG
@@ -67,17 +67,17 @@ int32_t tw_memory_grow(int32_t pages) {
 
 void tw_random_bytes(void *to, size_t size) {
   // From the system in larger pieces, because each call of it takes long.
-  static char ready[256];
-  static size_t left;
+  struct tw_state *state = TW_STATE;
   tw_need_room();
-  if (size > sizeof ready) tw_die("internal: too many random bytes at once");
-  if (left < size) {
-    if (getentropy(ready, sizeof ready)) tw_trap("the system has no random numbers");
-    left = sizeof ready;
+  if (size > sizeof state->random) tw_die("internal: too many random bytes at once");
+  if (state->random_left < size) {
+    if (getentropy(state->random, sizeof state->random)) tw_trap("the system has no random numbers");
+    state->random_left = sizeof state->random;
   }
-  left -= size;
-  memcpy(to, ready + left, size);
-  memset(ready + left, 0, size);
+  state->random_left -= (uint32_t)size;
+  char *at = state->random + state->random_left;
+  memcpy(to, at, size);
+  memset(at, 0, size);
 }
 
 char *tw_reserve(size_t size) {
@@ -119,11 +119,9 @@ _Noreturn void twinkle_raw__stop(int64_t reason) {
   tw_exit(1);
 }
 
-_Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
-                       tw_ref (*call)(tw_ref)) {
-  tw_argc = argc;
-  tw_argv = argv;
-  tw_start_time = tw_nanoseconds();
+static uint32_t first_pages, most_pages;
+
+static void prepare(void) {
   // Not every system makes a buffer of the size that it is asked for.
   static char output[1 << 16];
   setvbuf(stdout, output, _IOFBF, sizeof output);
@@ -132,8 +130,17 @@ _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t mo
     tw_memory = tw_reserve((size_t)1 << 32);
     if (!tw_memory) tw_die("no address space for the linear memory");
     most_memory = most_pages;
-    tw_memory_size = (uint64_t)memory_pages << 16;
+    tw_memory_size = (uint64_t)first_pages << 16;
   }
   tw_program_runs = true;
-  tw_run(program, call);
+}
+
+_Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most, void (*program)(void),
+                       tw_ref (*call)(tw_ref)) {
+  tw_argc = argc;
+  tw_argv = argv;
+  tw_start_time = tw_nanoseconds();
+  first_pages = memory_pages;
+  most_pages = most;
+  tw_run(prepare, program, call);
 }

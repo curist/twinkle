@@ -133,7 +133,7 @@ if [ -n "$tables" ]; then
   if [ ! -d "$renderer" ]; then renderer="$here/../../target/renderer"; fi
   copy_c "$renderer" "$files/renderer"
 fi
-cp "$here/twinkle.c" "$here/twinkle_heap.c" "$here/twinkle_tasks.c" "$here/twinkle_trace.c" "$files/plain"
+cp "$here"/twinkle*.c "$files/plain"
 
 # Clang says in the assembly which line each call comes from. The data for debuggers itself only gets into the program
 # with -g, and without the checksums of version 5, since there is no file for each function. Zig adds a -c to -S, and

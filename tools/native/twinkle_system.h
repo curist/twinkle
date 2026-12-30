@@ -3,6 +3,7 @@
 // ends the program with a message.
 #pragma once
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -17,6 +18,11 @@ static inline uint64_t tw_nanoseconds(void) {
   clock_gettime(CLOCK_MONOTONIC, &now);
   return (uint64_t)now.tv_sec * 1000000000 + (uint64_t)now.tv_nsec;
 }
+
+// The error of the last call. Everyone else asks this function, which cannot be inlined: `errno` belongs to the thread, and a
+// function that waits for something can go on in another one. Clang may keep the address from before,
+// because it takes a function to stay in its thread.
+__attribute__((noinline)) static int tw_errno(void) { return errno; }
 
 // ── Memory ────────────────────────────────────────────────────────────────────────────────
 

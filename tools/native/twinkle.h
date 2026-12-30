@@ -24,7 +24,6 @@
 #endif
 #define main tw_start_renderer
 #define tw_main tw_run_renderer
-#define tw_heap tw_renderer_heap
 #define tw_type_names tw_renderer_type_names
 #define tw_type_count tw_renderer_type_count
 #endif
@@ -37,13 +36,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "twinkle_system.h"
-
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma clang diagnostic ignored "-Wunused-variable"
 #pragma clang diagnostic ignored "-Wunused-label"
 #pragma clang diagnostic ignored "-Wparentheses-equality"
 #pragma clang diagnostic ignored "-Wstatic-in-inline"
+
+#include "twinkle_processor.h"
+#include "twinkle_system.h"
 
 #define TW_INLINE static inline __attribute__((always_inline))
 #define TW_LIKELY(c) __builtin_expect(!!(c), 1)
@@ -141,6 +141,24 @@ TW_INLINE tw_ref tw_checked(tw_ref r, uint32_t first, uint32_t last) {
 #define TW_FIELD(T, r, field) (TW_OBJECT(T, r)->field)
 #define TW_SET_FIELD(T, r, field, v) ((void)(TW_OBJECT(T, r)->field = (v)))
 
+// Fields that can change while other threads read the object (boot/compiler/codegen/c/shared_fields.tw). Each value that
+// such a field ever has is right for a reader. Who gives it a new object stores that with release, so that nobody sees the
+// address before the content. A reader only follows the address, and every processor keeps that order, so an
+// ordinary load does, which clang can take out of loops. The thread sanitizer wants to be told.
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define TW_TSAN
+#endif
+#endif
+#ifdef TW_TSAN
+#define TW_SHARED_FIELD(T, r, field) __atomic_load_n(&TW_OBJECT(T, r)->field, __ATOMIC_CONSUME)
+#define TW_SET_SHARED_NUMBER(T, r, field, v) __atomic_store_n(&TW_OBJECT(T, r)->field, v, __ATOMIC_RELAXED)
+#else
+#define TW_SHARED_FIELD TW_FIELD
+#define TW_SET_SHARED_NUMBER TW_SET_FIELD
+#endif
+#define TW_PUBLISH_IN_FIELD(T, r, field, v) __atomic_store_n(&TW_OBJECT(T, r)->field, v, __ATOMIC_RELEASE)
+
 #define TW_AT(T, r, i)                                                                         \
   ({                                                                                           \
     tw_ref r_ = (r);                                                                           \
@@ -215,6 +233,35 @@ TW_INLINE tw_ref tw_cast_none(tw_ref r) {
   return r;
 }
 
+// ── The state at the end of the stack ─────────────────────────────────────────────────────
+
+// What the code that runs needs all the time or keeps between two calls, and what must not be in variables, as soon as
+// several threads run tasks. All code of the program and nearly all of the runtime runs on stacks
+// of our own (twinkle_tasks.c), and each has this at its end, found from the stack pointer.
+//
+// There are no variables of a thread (`_Thread_local`): clang may keep the address of one, and a task can go on in another
+// thread. The address of this state never changes for a task.
+struct tw_state {
+  // Random bytes from the system that nobody has got yet.
+  char random[256];
+  uint32_t random_left;
+  // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw.
+  int32_t was_replace, dict_order_index, dict_removed_index;
+  // Between the two calls that read a file into the linear memory.
+  char *open_file;
+  size_t open_size;
+  struct task *task; // that runs here. Null for the loop that gives turns
+  // Everything above belongs to the task. This belongs to the thread, so it goes along at a switch: new
+  // objects lie one after the other from `next` to `limit`. See boot/collector/heap.tw.
+  struct tw_ranges {
+    char *next;
+    uint64_t medium_next;
+    char *limit;
+    uint64_t medium_limit;
+  } ranges;
+} __attribute__((aligned(16)));
+#define TW_STATE ((struct tw_state *)tw_end_of_memory() - 1)
+
 // ── Allocation ────────────────────────────────────────────────────────────────────────────
 
 // **What the collector needs from all code here, in twinkle_host.h and in the C of the program.** Any
@@ -230,15 +277,6 @@ TW_INLINE tw_ref tw_cast_none(tw_ref r) {
 #define TW_COLLECTOR
 #endif
 
-// New objects lie one after the other between these addresses. This is the start of the state of the
-// collector, see boot/collector/heap.tw.
-struct tw_heap {
-  char *next;
-  uint64_t between; // so that clang does not load `next` and `limit` as a pair, which is slow
-  char *limit;
-  uint64_t rest[38];
-};
-extern struct tw_heap tw_heap;
 // More memory, if the range is full. Not inline: clang must not know that it leaves an object alone
 // that is not complete.
 __attribute__((cold, noinline)) void *tw_allocate_slowly(size_t size);
@@ -259,9 +297,10 @@ TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
   char *p = malloc(size);
   if (TW_UNLIKELY(!p)) tw_out_of_memory();
 #else
-  char *p = tw_heap.next;
-  if (TW_LIKELY(size <= (size_t)(tw_heap.limit - p))) {
-    tw_heap.next = p + size;
+  struct tw_ranges *ranges = &TW_STATE->ranges;
+  char *p = ranges->next;
+  if (TW_LIKELY(size <= (size_t)(ranges->limit - p))) {
+    ranges->next = p + size;
   } else {
     p = tw_allocate_slowly(size);
   }
@@ -443,10 +482,8 @@ typedef struct {
   int32_t r1;
 } tw_results_di;
 
-// What the host functions remember between calls.
+// What the host functions remember about the program.
 extern uint64_t tw_start_time;
-extern char *tw_open_file;
-extern size_t tw_open_size;
 extern bool tw_input_ended;
 
 // Random bytes that are fit for secrets, at most 256 at once.
@@ -471,7 +508,7 @@ void tw_start_heap(void);
 void tw_end_heap(void);
 char *tw_reserve(size_t size);
 
-// Prepares the memory and runs `program`. `call` calls a function of a task, and is null if there are no tasks.
+// Runs `program`. `call` calls a function of a task, and is null if there are no tasks.
 _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
                        tw_ref (*call)(tw_ref));
 extern int tw_argc;
@@ -480,19 +517,28 @@ _Noreturn void tw_exit(int code);
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────────────────
 
-// See twinkle_tasks.c. A program without tasks is one as well.
-_Noreturn void tw_run(void (*program)(void), tw_ref (*call)(tw_ref));
+// See twinkle_tasks.c. A program without tasks is one as well. Before `program` it calls `prepare`, on a stack of
+// our own as well.
+_Noreturn void tw_run(void (*prepare)(void), void (*program)(void), tw_ref (*call)(tw_ref));
 void tw_end_tasks(void);
 
-// The stack in use.
-extern char *tw_stack_start, *tw_stack_end;
+// The bytes of each stack that can be used, up to its end and with the state. The rest before it is the guard, which cannot
+// be touched. Only address space, until it is used. Each task can recurse as deep as on V8, which gives it 128 MB, also
+// without optimization, where frames are larger.
+#ifndef TW_STACK_SIZE
+#define TW_STACK_SIZE (TW_SPAN - TW_BEHIND - TW_LEAST_GUARD)
+#endif
+// The guard is larger than any frame, so that no function steps over it, and a multiple of the page size of every system.
+#define TW_LEAST_GUARD ((uintptr_t)16 << 20)
+_Static_assert(TW_STACK_SIZE <= TW_SPAN - TW_BEHIND - TW_LEAST_GUARD, "the guard is too small");
+TW_INLINE char *tw_start_of_stack(const struct tw_state *stack) { return (char *)(stack + 1) - TW_STACK_SIZE; }
 
 // An overflow of the stack ends a task wherever it happens. Other tasks go on, so it must not happen in C code that
 // has a lock, or changes something that others use, as the C library, the collector and the scheduler
 // do. Such code calls this first, and then has more than enough.
 #define TW_ROOM ((size_t)256 << 10)
 TW_INLINE void tw_need_room(void) {
-  if (TW_UNLIKELY((uintptr_t)__builtin_frame_address(0) - (uintptr_t)tw_stack_start < TW_ROOM)) tw_trap("stack overflow");
+  if (TW_UNLIKELY((uintptr_t)__builtin_frame_address(0) + TW_STACK_SIZE < (uintptr_t)tw_end_of_memory() + TW_ROOM)) tw_trap("stack overflow");
 }
 
 // What a `Task` or a `Channel` of the program refers to, and what these need. The compiler does not know these types, but
@@ -570,24 +616,25 @@ void tw_forget_failures(bool (*is_alive)(tw_ref));
 
 // See twinkle_trace.c. A trace has first where the stack ran out, or 0, and then what the calls on the stack return to, the
 // innermost first.
-#define TW_TRACE_SIZE 1001
-// For the error that happens now. One is enough while there is one thread.
-extern uint64_t tw_trace[TW_TRACE_SIZE];
-// Write a trace and give its length: of the calls that led to `frame`, or to where a signal came because the stack was
-// full. The stack is that of the frame, and not always the one in use.
-size_t tw_trace_calls(uint64_t *trace, const void *frame, const char *stack_start, const char *stack_end);
-size_t tw_trace_overflow(uint64_t *trace, const void *signal_context, const char *stack_start, const char *stack_end);
+// It is on the stack of whoever makes it, so that errors in several threads do not disturb each other.
+struct tw_trace {
+  size_t count;
+  uint64_t at[1001];
+};
+// Write a trace of the calls that led to `frame`, or to where a signal came because the stack was full. The stack is that
+// of the frame, and not always the one in use.
+void tw_trace_calls(struct tw_trace *trace, const void *frame, const struct tw_state *stack);
+void tw_trace_overflow(struct tw_trace *trace, const void *signal_context, const struct tw_state *stack);
 
-// The error that ends the program.
+// The error that ends the program. There is one, for as long as one thread runs all tasks.
 extern struct tw_report {
   const char *message;
   size_t length;
-  const uint64_t *trace;
-  size_t count;
+  const struct tw_trace *trace;
 } tw_report;
 extern bool tw_program_runs; // or is only about to start
 // Shows the error and ends the program, which is not needed any more. Everything here stays as it is until then.
-_Noreturn void tw_end_with(const char *message, size_t length, const uint64_t *trace, size_t count);
+_Noreturn void tw_end_with(const char *message, size_t length, const struct tw_trace *trace);
 // Prints the message without its trace, and ends the program.
 _Noreturn void tw_report_plainly(void);
 // Prints it with its trace.
