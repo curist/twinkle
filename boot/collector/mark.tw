@@ -16,6 +16,7 @@ use .raw.{Address}
 /// says where the objects are.
 pub fn begin(h: Heap) {
   bits.clear(h, heap.marks(h))
+  heap.set_searched(h, 0)
 }
 
 /// The program holds this reference.
@@ -28,6 +29,7 @@ pub fn add_root(h: Heap, reference: Int) {
 /// address in an object keeps it alive, and also the one just behind its end, where a loop
 /// may have stopped.
 pub fn add_words(h: Heap, from: Address, to: Address) {
+  heap.set_searched(h, heap.searched(h) + to - from)
   for from < to {
     number := raw.load64(from)
     add_root(h, find.object_at(h, number))

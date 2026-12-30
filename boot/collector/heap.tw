@@ -74,7 +74,7 @@ fn word(state: Address, n: Int) Address {
 
 // So many words are here, each with its own number below this. Behind them is the queue.
 fn words() Int {
-  21
+  22
 }
 
 /// Where the first block starts.
@@ -217,6 +217,15 @@ pub fn first_without_memory(heap: Heap) Address {
 
 pub fn set_first_without_memory(heap: Heap, block: Address) {
   raw.store64(word(heap, 20), block)
+}
+
+/// The bytes of stacks and registers that this collection has searched.
+pub fn searched(heap: Heap) Int {
+  raw.load64(word(heap, 21))
+}
+
+pub fn set_searched(heap: Heap, bytes: Int) {
+  raw.store64(word(heap, 21), bytes)
 }
 
 /// Where the search for long holes goes on, for medium objects: behind the last one, or at the start of a block.
