@@ -175,7 +175,8 @@ What stays on one core at first: finding the versions of generic functions that 
 
 - **One compiler with one path.** Nothing asks whether it runs natively or on V8. The work is divided into about as many parts as there are cores, and a function of the library says how many
   tasks can run at the same time, like `GOMAXPROCS` in Go. On V8 that is one, so there is one part. A task for each function would cost much there, since a switch goes through JavaScript.
-  A build on V8 must not get measurably slower, or the change does not go in
+  If a build on V8 gets measurably slower, the way out is to make `Task` cheaper there, which all programs gain from, and not a second path. Find out first what costs: starting a task, waiting for
+  its result, or the switch through JavaScript
 - **The output must not depend on the number of cores**: the same bytes, and the same messages in the same order. So nothing may be numbered in the order in which
   tasks finish. The names of compiled things follow that rule already. A test compares one thread with many.
 - **Making objects is the likely limit.** In the experiment, 8 threads that only did that were 2.3 times as fast as one.
