@@ -4,7 +4,7 @@
 //! be called again for ever. So the cells that are being updated are in a list, and `set` and `update` of one of them is
 //! an error. The list is empty nearly always, so `set` mostly looks at one variable. Only programs that call `update` have it.
 //!
-//! The list is the innermost cell, if there is only one, and an update inside of another one adds an object in front.
+//! The list is the cell itself, if there is only one. An update inside of another one adds an object in front.
 //!
 //! **With tasks** the list belongs to the task: in C it is in the state of its stack, and on Wasm the scheduler of the
 //! host changes it at each switch, with `__cells_in_update`. The host also uses that when a call of a library fails. The error
