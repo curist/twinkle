@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 
-from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, copy_of_runtime, natively, often,
+from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, ROSETTA_ENDS_IT, copy_of_runtime, natively, often,
                    outcome)
 
 # So long that only a program that waits for something that never comes reaches it.
@@ -142,7 +142,7 @@ def main():
 
             # Small stacks run out after less work. The room that C code asks for is a part of them.
             overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS])
-            if ROSETTA and outcome(natively([overflows]))[2] != 1:
+            if ROSETTA and outcome(natively([overflows])) == ROSETTA_ENDS_IT:
                 here = f'{folder}/other_start_{which}'
                 problem = copy_of_runtime(here, 'twinkle_processor.h', *OTHER_START)
                 expect(f'{which} another start of the stack', problem, None)
