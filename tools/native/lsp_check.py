@@ -63,7 +63,8 @@ def talk(server, folder, seed):
     limit = threading.Timer(FAR_AWAY, p.kill)
     limit.start()
     wrong, answers, progress, published = [], {}, [], []
-    last_said, begun, ended = threading.Event(), threading.Semaphore(0), threading.Semaphore(0)
+    # Released at each answer, and when there will be no more.
+    said, has_ended = threading.Semaphore(0), threading.Event()
     # By the number of a question: the function that the answer has to name, and the codes of errors that are right.
     asked = {}
 
@@ -82,16 +83,11 @@ def talk(server, folder, seed):
             answers[message['id']] = message
             if message['id'] in asked:
                 judge(message['id'], message)
+            said.release()
         elif method == '$/progress':
             progress.append((message['params']['token'], message['params']['value']['kind']))
-            if message['params']['value']['kind'] == 'begin':
-                begun.release()
-            elif message['params']['value']['kind'] == 'end':
-                ended.release()
         elif method == 'textDocument/publishDiagnostics' and message['params']['uri'] == uri:
             published.append((message['params'].get('version'), message['params']['diagnostics']))
-            if message['params'].get('version') == ROUNDS and is_final(message['params']['diagnostics']):
-                last_said.set()
 
     def is_final(diagnostics):
         return len(diagnostics) == 1 and 'type mismatch' in diagnostics[0]['message']
@@ -101,9 +97,8 @@ def talk(server, folder, seed):
             messages_of(p, take)
         except (AssertionError, ValueError) as e:
             wrong.append(f'a message in pieces: {e}')
-        last_said.set()
-        begun.release(ROUNDS)
-        ended.release(ROUNDS)
+        has_ended.set()
+        said.release()
 
     reader = threading.Thread(target=read)
     reader.start()
@@ -122,7 +117,12 @@ def talk(server, folder, seed):
     def formatting(id, n, *allowed):
         return question(id, 'formatting', n, *allowed, options={'tabSize': 2, 'insertSpaces': True})
 
-    is_checking = False
+    # The client only waits for answers to questions that the server can always answer at once. So what the server
+    # forgets shows as a wrong answer, and not as silence.
+    def wait_for(id):
+        while id not in answers and not has_ended.is_set():
+            said.acquire()
+
     send({'id': 'start', 'method': 'initialize', 'params': {'rootUri': f'file://{folder}', 'capabilities': {'window': {'workDoneProgress': True}}}},
          {'method': 'initialized', 'params': {}},
          *({'method': 'textDocument/didOpen', 'params': {'textDocument': {'uri': name, 'languageId': 'twinkle', 'version': 0, 'text': text}}}
@@ -130,7 +130,7 @@ def talk(server, folder, seed):
     for n in range(1, ROUNDS + 1):
         batch = [{'method': 'textDocument/didChange', 'params': {'textDocument': {'uri': uri, 'version': n},
                                                                'contentChanges': [{'text': text_of(n, n == ROUNDS or choose.random() < 0.5)}]}}]
-        is_saved = choose.random() < 0.4
+        is_saved = n == ROUNDS or choose.random() < 0.4
         if is_saved:
             batch.append({'method': 'textDocument/didSave', 'params': {'textDocument': {'uri': uri}}})
         is_cancelled = choose.random() < 0.3
@@ -144,26 +144,21 @@ def talk(server, folder, seed):
         else:
             for message in batch:
                 send(message)
-        # The check of an earlier change is over now, and must not have brought back its text.
-        if is_checking and (is_saved or n == ROUNDS or choose.random() < 0.4):
-            ended.acquire()
-            is_checking = False
-            send(formatting(f'again {n}', n))
-        # Saving starts a check. So the next messages arrive while that is under way.
-        if is_saved:
-            begun.acquire()
-            is_checking = True
-    last_said.wait()
-    send(question('last', 'documentSymbol', ROUNDS),
-         {'id': 'end', 'method': 'shutdown'}, {'method': 'exit'})
-    reader.join()
-    errors = p.stderr.read().decode(errors='replace')
-    code = p.wait()
-    limit.cancel()
+        # Checks begin, are outdated, and end meanwhile, and none may bring back an older text.
+        for k in range(choose.randrange(12)):
+            send(formatting(f'again {n}, {k}', n))
+            wait_for(f'again {n}, {k}')
+    # The last change is saved, so its check is due, and the server does that before it ends.
     try:
         p.stdin.close()
     except BrokenPipeError:
         pass
+    reader.join()
+    errors = p.stderr.read().decode(errors='replace')
+    code = p.wait()
+    limit.cancel()
+    if wrong:
+        return wrong
 
     if code or errors:
         wrong.append(f'ends with {code}: {errors[-600:]}')
@@ -181,7 +176,7 @@ def talk(server, folder, seed):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
-    p.add_argument('--seeds', type=int, default=60)
+    p.add_argument('--seeds', type=int, default=120)
     p.add_argument('--server', help='a language server that is built already')
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:
