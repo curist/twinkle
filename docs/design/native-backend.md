@@ -293,7 +293,7 @@ The collector must know which locals hold references. C does not tell.
 
 | | Speed | Work | Remarks |
 | --- | --- | --- | --- |
-| **Read the whole stack and guess** (conservative) | No cost while running | Small | Objects found this way cannot be moved. A number that looks like a pointer keeps garbage alive |
+| **Read the whole stack and guess** (conservative) | No cost while running | Small | Objects found this way cannot be moved, all others can. A number that looks like a pointer keeps garbage alive |
 | Keep a list of roots in memory (shadow stack) | Each reference that lives across a call is stored | Medium | Exact, works with every C compiler |
 | Stack maps | No cost while running | Not possible from C | Would come with a machine code backend |
 
@@ -335,7 +335,7 @@ We write the code that has to follow this, but clang may rearrange it. What foll
 Twinkle programs make many small objects that die at once. V8 copies the few that survive, so garbage is
 almost free. A collector that does not move has to come close to that in another way. **Immix** does: the heap is
 in blocks of lines, allocation runs through free lines by adding to a pointer, and a line is free when
-nothing in it is marked. Since it does not have to move anything, it fits conservative roots.
+nothing in it is marked. It fits conservative roots, since it can work without moving anything. That has [a price](#memory-and-its-limit) in memory.
 
 Recommended order: never free, then mark in blocks with lines, then sticky marks. The second step should be
 designed so that the third fits, which mainly means where mark bits are.
@@ -432,7 +432,10 @@ memory only up to the last block that was ever used, about a twentieth of what t
 
 **What remains.** A block with one small object that is alive stays in use, and only holes in it can be used. Near its limit the compiler has something alive in nearly every block, while all of that together is about a quarter of the memory. If
 a large object comes then, the program ends with `out of memory`, although much is free between the objects. Only objects that move would change that. [moving-objects.md](../plans/moving-objects.md) has the
-numbers and a design.
+numbers and a design, which is agreed but not built.
+
+**Immix does move objects**, out of nearly empty blocks. Without that part it needs 45% more memory on average in the paper, and up to 361%. We left it out and did not say so here. Conservative roots
+are no reason for that: only the few objects that a stack leads to have to stay where they are. C functions are none either, since what they use is on their stack.
 
 **Libraries.** [Whippet](https://github.com/wingo/whippet) is a collector in C with the same design. It does not build on macOS without porting, so there is no comparison, and it
 is not a quick way out either.
