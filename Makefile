@@ -188,14 +188,13 @@ ifneq ($(wildcard $(QUICK_MARK)),)
 endif
 endif
 
-# It has a hash of the compiler.
-boot/lib/module/core_lib.tw: $(CORE_LIB_SRCS) $(filter-out boot/lib/module/core_lib.tw,$(BOOT_SRCS)) tools/generate_core_lib.py
-	python3 tools/generate_core_lib.py
-	@if [ -x target/twk ]; then \
-		target/twk fmt boot/lib/module/core_lib.tw; \
-	else \
-		printf 'target/twk not available; skipping core_lib formatting\n'; \
-	fi
+# It has a hash of the compiler. The script always runs, since Make does not notice a file that is gone,
+# and writes only what is new.
+boot/lib/module/core_lib.tw: FORCE
+	@python3 tools/generate_core_lib.py
+
+.PHONY: FORCE
+FORCE:
 
 $(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw target/release/twk tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
 	@printf '\n==> Build stage1 compiler with stage0 -> $(STAGE1_WASM)\n'
