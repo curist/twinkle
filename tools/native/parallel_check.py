@@ -117,6 +117,11 @@ MISTAKES = [
      'nobody waits for anything'),
     # Ending.
     ('others print while one ends the program', '8 threads', 'error', 'twinkle_output.c', r'(void tw_keep_output\(void\) \{\n)  flockfile\(stdout\);', r'\1', 'prints while another one ends the program'),
+    # A fault in a thread that runs nothing of the program. It must not wait there, or run into it for ever.
+    ('the thread that looks at turns touches what it does not have', '8 threads', 'two sleepers', 'twinkle_turns.c', r'\n  static uint64_t looks_seen;', r'\g<0>\n  *(volatile int *)8 = 1;',
+     'touched memory that it does not have'),
+    ('a thread that looks up names touches what it does not have', '8 threads', 'names', 'twinkle_net.c', r'\nstatic void \*look_up_names\(void \*nothing\) \{', r'\g<0>\n  *(volatile int *)8 = 1;',
+     'touched memory that it does not have'),
     # Numbers of files.
     ('a connection is closed while another thread uses it', 'owners of numbers', 'closed while used', 'twinkle_net.c', r'(o->is_closed = true;\n)  if \(!o->users\) end\(o\);', r'\1  end(o);', 'is closed while another thread uses it|is closed, but nobody has it|is used after it was closed'),
     ('a pipe is closed twice', 'owners of numbers', 'names', 'twinkle_net.c', r'\n  close\(ends\[0\]\);\n\n', '\n  close(ends[0]);\n  close(ends[0]);\n\n', 'is closed, but nobody has it|is closed while another thread uses it'),

@@ -95,10 +95,18 @@ static void wait_until_others_go_on(struct tw_thread *me) {
 
 // ── Threads ───────────────────────────────────────────────────────────────────────────────
 
+sigset_t tw_hold_back_signals(void) {
+  static const int faults[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGABRT, SIGSYS};
+  sigset_t held_back, before;
+  sigfillset(&held_back);
+  for (size_t i = 0; i < sizeof faults / sizeof *faults; i++) sigdelset(&held_back, faults[i]);
+  pthread_sigmask(SIG_SETMASK, &held_back, &before);
+  return before;
+}
+
 bool tw_start_thread(void *(*f)(void *), void *data, bool signals) {
-  sigset_t all, before;
-  sigfillset(&all);
-  if (!signals) pthread_sigmask(SIG_SETMASK, &all, &before);
+  sigset_t before;
+  if (!signals) before = tw_hold_back_signals();
   pthread_attr_t small;
   pthread_attr_init(&small);
   pthread_attr_setstacksize(&small, (size_t)256 << 10);

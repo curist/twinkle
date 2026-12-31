@@ -67,6 +67,10 @@ extern struct tw_thread *tw_stopper;
 // in between, and can be for another one afterwards. Whoever faults may read it at any time, so it is never given back.
 void tw_thread_begins(struct tw_thread *thread);
 void tw_thread_ends(void);
+// For a thread that is about to start another one, which gets this from it: no signal of the program comes to it. Gives back what to set
+// afterwards. A fault in the thread itself still ends the program. What happens to one that is held back is not defined, and macOS runs into it
+// for ever.
+sigset_t tw_hold_back_signals(void);
 // A thread that nobody waits for, on a small stack of the system. False if the system gives none. Without signals, none of the program comes
 // to it.
 bool tw_start_thread(void *(*f)(void *), void *data, bool signals);
