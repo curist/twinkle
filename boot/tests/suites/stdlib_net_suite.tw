@@ -28,6 +28,17 @@ fn listener() Listener {
   net.listen("127.0.0.1", 0).unwrap()
 }
 
+// All programs of the machine get their ports from one row, and it comes round when somebody uses many. Then macOS gives one that is in use here
+// also to a program that listens on "::", and the clients of that one can come to us. Our own connection ends with the listener.
+fn belong_together(a: Conn, b: Conn) Result<Void, String> {
+  sent := a.write("both ends".utf8_bytes(), far)
+  came := b.read(9, far).map(text)
+  if sent.is_err() or came != .Ok("both ends") {
+    return .Err("another program has connected to the port of this test: ${outcome(sent)}, ${came}")
+  }
+  .Ok
+}
+
 // Runs `work` with both sides of a new connection.
 fn with_pair(work: fn(Conn, Conn) Result<Void, String>) Result<Void, String> {
   l := listener()
@@ -35,6 +46,7 @@ fn with_pair(work: fn(Conn, Conn) Result<Void, String>) Result<Void, String> {
   a := net.connect("127.0.0.1", l.port(), far).unwrap()
   b := accepted.await()
   l.stop()
+  try belong_together(a, b)
   result := work(a, b)
   a.close()
   b.close()
