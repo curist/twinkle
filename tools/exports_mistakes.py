@@ -48,7 +48,7 @@ MISTAKES = [
     ('an editor lists types that nothing here leads to', RESOLVER,
      'if !found.has(entry.id.id) and env.known.has(origin(entry.id)) {', 'if false {'),
     ('an editor lists types as they came', RESOLVER,
-     'types.sort_by(fn(a, b) { (a._0, a._1).compare((b._0, b._1)) }).map(', 'types.map('),
+     '\n      (a._0, a._1).compare((b._0, b._1))', '\n      Order.Eq'),
     ('types of one name are listed as they came', RESOLVER,
      '(a._0, a._1).compare((b._0, b._1))', 'a._0.compare(b._0)'),
     # When an importer is checked again
