@@ -90,6 +90,7 @@ test "another new folder" {
 }
 
 test "a signal" {
+  println("before the signal")
   c.end_by_signal()
 }
 

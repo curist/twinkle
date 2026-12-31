@@ -109,6 +109,7 @@ MISTAKES = [
     ('a result has the number of another test', T, r'\.test = r->test,\n', '.test = blocks - 1 - r->test,\n', 'the last one: '),
     ('nobody waits for the last tests', T, r'next < count \|\| running_count;', 'next < count;', 'the last one: '),
     ('two tests have the same random numbers', T, r'  TW_STATE->room\.thread->random_left = 0;\n', '', 'the same random numbers'),
+    ('what is printed stays in the program', T, r'  if \(blocks\) setvbuf\(stdout, 0, _IOLBF, 0\);\n', '', 'a signal: prints'),
     ('an end in C is right', T, r'!\(t->at_end && !code\)', 'code', 'an end in C: '),
     ('a thread before it splits', T, r'(\nvoid tw_tests_begin\(void\) \{\n)', r'\nstatic void *nothing(void *data) { return data; }\1  tw_start_thread(nothing, 0, false);\n',
      'has started a thread before it splits'),
@@ -191,7 +192,7 @@ def main():
                 yield f'the tests are {[name for _, name, _ in tests]}: {out[-2000:]}{err[-2000:]}'
                 return
             said = {name: printed(text) for _, name, text in tests}
-            want = {**{name: '' for name in names}, 'the last one': 'still here\n', 'an abort in C': 'before\n', 'leaves a process': 'started 0\n',
+            want = {**{name: '' for name in names}, 'the last one': 'still here\n', 'a signal': 'before the signal\n', 'an abort in C': 'before\n', 'leaves a process': 'started 0\n',
                     **{f'prints {word}': ''.join(f'{which} {i}\n' for i in range(20000)) for word, which in (('much', 'much'), ('as well', 'well'))}}
             pairs = {'random numbers': [name for name in names if 'random' in name], 'folders': [name for name in names if 'folder' in name]}
             for mark, name, text in tests:
@@ -244,12 +245,11 @@ def main():
             is_open, all_have = os.pipe()
             p = project.start('waits.tw', pass_fds=[all_have], start_new_session=True)
             os.close(all_have)
-            said = b''
-            with open(f'{project.folder}/there', 'rb', buffering=0) as f:
-                said = f.read(1)
-            while len(said) < 2:
-                with open(f'{project.folder}/there', 'rb', buffering=0) as f:
-                    said += f.read()
+            # Each of them writes one byte. For writing as well, so that it has no end between the two.
+            there = os.open(f'{project.folder}/there', os.O_RDWR)
+            for _ in range(2):
+                os.read(there, 1)
+            os.close(there)
             end(p)
             _, err = p.communicate()
             while os.read(is_open, 100):

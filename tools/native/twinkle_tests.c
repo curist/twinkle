@@ -168,6 +168,8 @@ static void begin_test(struct running *r) {
   int empty = open("/dev/null", O_RDONLY);
   if (empty < 0 || dup2(empty, 0) < 0 || (blocks && (dup2(r->output, 1) < 0 || dup2(r->output, 2) < 0))) _exit(1);
   close(empty);
+  // What it printed is there however it ends, also if the system or a library in C ends it.
+  if (blocks) setvbuf(stdout, 0, _IOLBF, 0);
   close(news[0]);
   close(news[1]);
   for (uint32_t i = 0; i < tw_tests_at_once; i++) {

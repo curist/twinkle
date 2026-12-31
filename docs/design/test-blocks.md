@@ -158,7 +158,7 @@ used are thrown away. Shared by all tests are the secrets for the hashes of dict
 
 **Output.** Each test gets a new file without a name for all that it prints, and so do the programs that it starts. Nobody has to read it in time, and nobody waits for its end.
 When an error ends the test, the place in the file is noted from which on it is the report. That note, and one that the test has reached its right end, are in a page of memory that it
-shares with the process that waits. A test has only passed with that note: a library of C that calls `exit(0)` makes it fail. If the system kills a test, what was in the buffer of the program is lost.
+shares with the process that waits. A test has only passed with that note: a library of C that calls `exit(0)` makes it fail. Each line goes to the file at once, so it is there also when the system or a library ends the test.
 
 **Processes that a test leaves behind** go on, on macOS and on Linux, as they do on Wasm. The report does not wait for them, and does not show what they print later. If somebody interrupts the
 tests, they are ended with them: a test and all that it starts are one group of processes.
