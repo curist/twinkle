@@ -27,6 +27,27 @@ file sees, also what is not `pub`.
 with `return`. A `try` that meets an error ends it, and it has failed with that error. The value of the last expression
 is dropped, as in a function that is declared `Void`.
 
+**A crash ends only its own test.** Each test runs as a task. A trap, such as an index out of bounds, fails this test with
+its message and stack trace, and the others go on. `proc.exit` still ends everything, and `twk test` reports that.
+
+**Tests run at the same time,** also those of one file. Natively that is on all processors. On Wasm there is one, and another test
+gets its turn when one waits. There is no switch to run some one after the other: a test that needs that is a test to
+improve, see below. The report has the order of the source, whichever test ends first.
+
+**`test` stays a name.** Only `test` with a string and a block behind it, at the top level, starts a test. Functions and variables
+can still be called that.
+
+## How to write a good test
+
+This belongs into the guide for users as well. A test can run beside any other, in any order, and alone:
+
+* **It makes what it needs.** No test relies on what another one did before.
+* **It shares nothing that changes.** A `Cell` of the module is the same one for all tests. Make one in the test. Immutable values can be
+  shared freely, which is most of what a test uses.
+* **It has its own files,** in a new temporary folder, and never a fixed path.
+* **It lets the system choose a port,** and asks which one it got.
+* **It does not wait for time to pass,** and has no opinion on how fast the machine is. It waits for what has to happen.
+
 ## Proposal
 
 **Which tests run.** The words after `twk test` choose files, and `--filter` chooses tests by name:
@@ -58,12 +79,12 @@ made while the program runs, for example one for each file in a folder.
 
 ## Open
 
-* Is `test` a word that can still be a name elsewhere, like `opaque`?
 * The error of a `try` in a test: only a `String`, as in `@std.testing`, or all that can become one?
 * An import can bring in a module that does something when it is loaded. Is it a surprise that this does not happen without
   tests?
-* Does a trap end only its test, so that the others still run? With tasks it could.
-* Can tests run at the same time? They may share a `Cell` of the module, files or ports.
+* What a test prints would be mixed with that of others. Is it kept, and shown only if the test fails?
+* Can the linter notice a test that changes a `Cell` of the module?
+* Is there a function for a temporary folder that is gone after the test?
 * May two tests in a file have the same name?
 * Can a test be an example in the documentation of a function, as in Zig, D and MoonBit?
 * How do blocks and suites appear together in one report?
