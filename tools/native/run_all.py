@@ -2,7 +2,7 @@
 """All tests of native programs, for `make native-test`. Parts that do not depend on each other run at
 the same time.
 
-    tools/native/run_all.py [--jobs N] [--share K/N] [PART ...]
+    tools/native/run_all.py [--jobs N] [PART ...]
 
 The output of a part comes when it has ended. Most parts look for mistakes with the collector as well,
 by collecting far more often than usual (tools/native/twinkle_heap.c). Longer versions:
