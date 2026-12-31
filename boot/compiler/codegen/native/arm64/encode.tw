@@ -1,12 +1,13 @@
 //! The bytes of a function for arm64. Each instruction is one word.
 //!
-//! The frame, from the stack pointer upwards: the places on the stack that the allocator gave away, the registers that a caller wants to keep,
+//! The frame, from the stack pointer upwards: arguments for the functions that are called, the places on the stack that the allocator gave away, the registers that a caller wants to keep,
 //! and the frame pointer and return address, which every frame has at the same place, for stack traces. A function that neither
-//! calls nor saves anything has no frame.
+//! calls nor saves anything has no frame. Behind the frame are the arguments that the function got on the stack. **Who gets them takes them away**, so that
+//! a function can go on with one that needs more room for arguments than itself.
 
 use compiler.codegen.native.arm64.instructions.{
   Access, Condition, Instruction, Size, ThreeFloats, ThreeRegisters, TwoRegisters, WithNumber,
-  kept_by_calls,
+  general, kept_by_calls,
 }
 use compiler.codegen.native.objects.{place_in_state}
 use compiler.codegen.native.processor.{
@@ -19,11 +20,14 @@ use lib.source.span.{Span}
 /// The bytes while they are written. A jump to a block that comes later is filled in at the end.
 type Writing = .{ words: Vector<Int>, fixups: Vector<Fixup>, lines: Vector<(Int, Span)> }
 
-type Frame = .{ slots: Int, saved: Vector<Real>, exists: Bool }
+/// `outgoing` is how many bytes the arguments for others need. The places of the allocator are behind them.
+type Frame = .{ outgoing: Int, slots: Int, saved: Vector<Real>, exists: Bool }
 
 pub fn encode(f: Allocated<Instruction>) Piece {
   frame := frame_of(f)
-  if frame.size() > longest_frame {
+
+  // The arguments that a function got are read and moved from here as well.
+  if frame.size() + 16 + arguments_of(f) > longest_frame {
     error(
       "internal: ${f.name} needs a frame of ${frame.size()} bytes, and the code generator can only make ${longest_frame}",
     )
@@ -38,8 +42,8 @@ pub fn encode(f: Allocated<Instruction>) Piece {
       w = case step {
         .Runs(instruction) => w.instruction(instruction, frame, starts),
         .Copy(from, to) => w.add([copy(from, to)]),
-        .Save(from, slot) => w.add([store(from, slot)]),
-        .Load(slot, to) => w.add([load(slot, to)]),
+        .Save(from, slot) => w.add([store(from, frame.place(slot))]),
+        .Load(slot, to) => w.add([load(frame.place(slot), to)]),
       }
     }
     case order.goes_on(f, i) {
@@ -171,9 +175,10 @@ fn block_starts(o: BlockOrder, f: Allocated<Instruction>, frame: Frame) Vector<I
 
 fn words_in(i: Instruction, frame: Frame) Int {
   case i {
-    .TailCall(_, _) => leave(frame).len() + 1,
-    .Return(_) => leave(frame).len() + 1,
+    .TailCall(_, _, handed, got) => leave_for(frame, handed, got).len() + 1,
+    .Return(_, got) => leave(frame, got).len() + 1,
     .CallForGood(_) => frame_to_be_seen(frame).len() + 1,
+    .Call(_, _, _, handed) => 1 + change_stack_pointer(0, handed).len(),
     .Address(_, _) => 2,
     .LastOfStack(_) => last_of_stack(0).len(),
     .Check(_) => check(0).len(),
@@ -186,13 +191,19 @@ fn words_in(i: Instruction, frame: Frame) Int {
 // tools/native/twinkle_stacks.c, so no function steps over it, and nobody has to look for the end of the stack.
 longest_frame := 32752
 
+/// Where a place of the allocator is, in steps of 8 bytes from the stack pointer.
+fn place(frame: Frame, slot: Int) Int {
+  frame.outgoing / 8 + slot
+}
+
 fn size(frame: Frame) Int {
-  8 * (frame.slots + frame.saved.len() + 1) / 16 * 16
+  frame.outgoing + 8 * (frame.slots + frame.saved.len() + 1) / 16 * 16
 }
 
 fn frame_of(f: Allocated<Instruction>) Frame {
   used := Vector.make(real_registers, false)
   calls := false
+  outgoing := 0
   for b in f.blocks {
     for item in b.code {
       (step, _) := item
@@ -203,7 +214,13 @@ fn frame_of(f: Allocated<Instruction>) Frame {
             used[real(r).index()] = true
           }
           case i {
-            .Call(_, _, _) => calls = true,
+            .Call(_, _, _, bytes) => {
+              calls = true
+              outgoing = .max(bytes)
+            },
+            .TailCall(_, _, bytes, _) => outgoing = .max(bytes),
+            // Found from the frame pointer.
+            .LoadParameter(_, _) => calls = true,
             .Check(_) => calls = true,
             _ => {},
           }
@@ -215,7 +232,12 @@ fn frame_of(f: Allocated<Instruction>) Frame {
     }
   }
   saved := kept_by_calls.filter(fn(r) { used[r.index()] })
-  .{ slots: f.slots, saved, exists: calls or f.slots > 0 or saved.len() > 0 }
+  .{
+    outgoing,
+    slots: f.slots,
+    saved,
+    exists: calls or outgoing > 0 or f.slots > 0 or saved.len() > 0,
+  }
 }
 
 /// `change` is `sub sp, sp, #0` or `add sp, sp, #0`. One instruction takes 12 bits, or 12 bits with as many zeros behind them.
@@ -241,21 +263,44 @@ fn enter(frame: Frame) Vector<Int> {
   out := [0xA9BF7BFD, 0x910003FD]
   out = .concat(change_stack_pointer(0xD10003FF, frame.size()))
   out.concat(collect r, i in frame.saved {
-    store(r, frame.slots + i)
+    store(r, frame.place(frame.slots + i))
   })
 }
 
-fn leave(frame: Frame) Vector<Int> {
-  if !frame.exists {
-    return []
-  }
-  out := collect r, i in frame.saved {
-    load(frame.slots + i, r)
-  }
-  out = .concat(change_stack_pointer(0x910003FF, frame.size()))
+add_to_stack_pointer := 0x910003FF
 
-  // ldp x29, x30, [sp], #16
-  out.append(0xA8C17BFD)
+fn load_saved(frame: Frame) Vector<Int> {
+  collect r, i in frame.saved {
+    load(frame.place(frame.slots + i), r)
+  }
+}
+
+/// Also takes the arguments off the stack that the function got there.
+fn leave(frame: Frame, got: Int) Vector<Int> {
+  if !frame.exists {
+    return change_stack_pointer(add_to_stack_pointer, got)
+  }
+  load_saved(frame)
+    .concat(change_stack_pointer(add_to_stack_pointer, frame.size()))
+    // ldp x29, x30, [sp], #16
+    .append(0xA8C17BFD)
+    .concat(change_stack_pointer(add_to_stack_pointer, got))
+}
+
+/// Leaves for a function that finds its arguments where a call would have put them, and comes back to the same place as this one. They end where those
+/// of this function end, so they are moved up over the frame, the last one first.
+fn leave_for(frame: Frame, handed: Int, got: Int) Vector<Int> {
+  if handed == 0 {
+    return leave(frame, got)
+  }
+  pair := frame.size() / 8
+  up := frame.size() + 16 + got - handed
+  out := load_saved(frame).concat([load(pair, general(29)), load(pair + 1, general(30))])
+  for back in 0..handed / 8 {
+    i := handed / 8 - 1 - back
+    out = .concat([load(i, general(16)), store(general(16), up / 8 + i)])
+  }
+  out.concat(change_stack_pointer(add_to_stack_pointer, up))
 }
 
 /// A function without a frame makes one for a call that never comes back, so that a trace has the function and its callers.
@@ -277,6 +322,29 @@ fn last_of_stack(d: Int) Vector<Int> {
 fn check(place: Int) Vector<Int> {
   // ldur w16, [x16, #place] ; cbz w16, #8 ; bl #0
   last_of_stack(16).concat([0xB8400210 | (place & 0x1FF) << 12, 0x34000050, 0x94000000])
+}
+
+/// How many bytes with arguments the function gets on the stack. Everything that ends it knows that.
+fn arguments_of(f: Allocated<Instruction>) Int {
+  most := 0
+  for b in f.blocks {
+    for item in b.code {
+      (step, _) := item
+      case step {
+        .Runs(i) => case i {
+          .Return(_, got) => most = .max(got),
+          .TailCall(_, _, _, got) => most = .max(got),
+          _ => {},
+        },
+        _ => {},
+      }
+    }
+  }
+  most
+}
+
+fn load_from(base: Int, slot: Int, r: Real) Int {
+  load(slot, r) & ~(31 << 5) | base << 5
 }
 
 pub fn store(r: Real, slot: Int) Int {
@@ -323,16 +391,24 @@ fn wide(size: Size) Int {
 fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Writing {
   here := w.words.len()
   case i {
-    .Call(to, _, _) => case to {
-      .Named(sym) => {
-        w.fixups = .append(.{ at: 4 * here, kind: .CallTo, symbol: sym, plus: 0 })
-        w.add([0x94000000])
-      },
-      // blr
-      .In(r) => w.add([0xD63F0000 | r.number << 5]),
+    .Call(to, _, _, handed) => {
+      w = case to {
+        .Named(sym) => {
+          w.fixups = .append(.{ at: 4 * here, kind: .CallTo, symbol: sym, plus: 0 })
+          w.add([0x94000000])
+        },
+        // blr
+        .In(r) => w.add([0xD63F0000 | r.number << 5]),
+      }
+
+      // The room for the arguments was given back.
+      w.add(change_stack_pointer(0xD10003FF, handed))
     },
-    .TailCall(to, _) => {
-      w = .add(leave(frame))
+    .StoreArgument(a, bytes) => w.add([store(real(a), bytes / 8)]),
+    // From the frame pointer, behind it and the return address.
+    .LoadParameter(d, bytes) => w.add([load_from(29, bytes / 8 + 2, real(d))]),
+    .TailCall(to, _, handed, got) => {
+      w = .add(leave_for(frame, handed, got))
       case to {
         .Named(sym) => {
           w.fixups = .append(.{ at: 4 * w.words.len(), kind: .CallTo, symbol: sym, plus: 0 })
@@ -342,7 +418,7 @@ fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Wr
         .In(r) => w.add([0xD61F0000 | r.number << 5]),
       }
     },
-    .Return(_) => w.add(leave(frame)).add([0xD65F03C0]),
+    .Return(_, got) => w.add(leave(frame, got)).add([0xD65F03C0]),
     .CallForGood(sym) => {
       w = .add(frame_to_be_seen(frame))
       w.fixups = .append(.{ at: 4 * w.words.len(), kind: .CallTo, symbol: sym, plus: 0 })
@@ -403,9 +479,11 @@ pub fn word(i: Instruction, distance: fn(BlockId) Int) Int {
     .Swap(access, old, new, base) => in_order(access)
       | 0x00E0FC00 | no(old) << 16 | no(base) << 5 | no(new),
     .Brk(n) => 0xD4200000 | n << 5,
-    .Call(_, _, _) => error("internal: a call is no single word"),
-    .TailCall(_, _) => error("internal: a call is no single word"),
-    .Return(_) => error("internal: a return is no single word"),
+    .Call(_, _, _, _) => error("internal: a call is no single word"),
+    .TailCall(_, _, _, _) => error("internal: a call is no single word"),
+    .StoreArgument(_, _) => error("internal: a place on the stack depends on the frame"),
+    .LoadParameter(_, _) => error("internal: a place on the stack depends on the frame"),
+    .Return(_, _) => error("internal: a return is no single word"),
     .CallForGood(_) => error("internal: a call is no single word"),
     .Address(_, _) => error("internal: an address is no single word"),
     .LastOfStack(_) => error("internal: the end of the stack is no single word"),

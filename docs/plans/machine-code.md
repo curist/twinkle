@@ -325,6 +325,12 @@ move or leave out an ordinary read or write can take one of them for that by mis
 An access that is too weak may never go wrong on the machine that runs the tests. So `native_shared_suite` does not run anything: it goes through each time at which a field, element or global can change, each type, and programs with and without tasks,
 takes the name of the macro out of the C for the same function, and compares the instructions with this table.
 
+### More arguments than registers
+
+The first eight of each class are in registers like in C, and all others have 8 bytes each on the stack. **The callee takes them away.** So a function can go on at its end with any other one, also if that one needs more room for arguments than it has
+itself: the new arguments are moved up over the frame, to end where its own ended. `Return` and `TailCall` say how many bytes the function got, and `Call` how many it hands over, since the room at the bottom of the frame is gone behind a call and has to be taken
+again. A function in C with more arguments than registers is refused: C packs them on macOS, and none of the runtime needs that.
+
 ### The end of the stack
 
 Our code does not look for it, like C from the C backend. In front of each stack is a guard of 16 MB, and whoever touches it ends its task with "stack overflow" (`tools/native/twinkle_stacks.c`). That works for our frames without a change: the handler finds the stack from the stack
@@ -339,7 +345,7 @@ Found on the way. After the present round is merged:
 
 ### Still missing
 
-How a value stays alive across a call where a task can be stopped, calls of C libraries, more arguments than registers, buffers (linear memory), what `twk test` needs before a call that others can notice (`TW_OUTSIDE_CALL`), and tables for stack traces from `lines`. What is missing is an error that names it.
+How a value stays alive across a call where a task can be stopped, calls of C libraries, buffers (linear memory), what `twk test` needs before a call that others can notice (`TW_OUTSIDE_CALL`), and tables for stack traces from `lines`. What is missing is an error that names it.
 
 ## Later: code that is added to a running program
 

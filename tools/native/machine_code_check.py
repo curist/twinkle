@@ -7,8 +7,8 @@ boot/tests/make_machine_code.tw writes the files. For each choice of registers t
 
 - `NAME.code` and `NAME.plan`, which tools/native/machine_code/program.c puts into memory and calls, with the runtime and the collector of every
   program. The choices with few registers are there so that much goes to the stack.
-- `expected.txt` has what a slow evaluator of SSA gives for the same calls: the programs of boot/tests/helpers/numbers.tw, records.tw and
-  collections.tw, and random functions.
+- `expected.txt` has what a slow evaluator of SSA gives for the same calls: the programs of boot/tests/helpers/numbers.tw, records.tw,
+  collections.tw and many_arguments.tw, and random functions.
 - `program.tw` makes the calls of the programs. Wasm and C have to give the same, with the same reasons for traps.
 
 Our code runs once as usual, and again with a collection at each allocation, or at some, after which objects move. The collector then checks each
@@ -145,17 +145,17 @@ def mistakes(run, folder, expected):
 
 
 NATIVE = 'compiler/codegen/native'
-ENCODE, OBJECTS = f'{NATIVE}/arm64/encode.tw', f'{NATIVE}/objects.tw'
+ENCODE, SELECT, OBJECTS = f'{NATIVE}/arm64/encode.tw', f'{NATIVE}/arm64/select.tw', f'{NATIVE}/objects.tw'
 # What the code generator could do wrong for the collector: name, the choice of registers that shows it, and the changes: a file, the text to change,
 # and what it becomes. Without a collection the programs have to give the right results even so, which shows that only the collections notice it.
 HIDDEN = [
     # `mvn` turns all bits around, before the register is saved and again behind it.
     ('references are on the stack with other bits', 'few', [
-        (ENCODE, '.Save(from, slot) => w.add([store(from, slot)]),',
-         '.Save(from, slot) => w.add(if from.class == .General { [0xAA2003E0 | from.number << 16 | from.number, store(from, slot), '
-         '0xAA2003E0 | from.number << 16 | from.number] } else { [store(from, slot)] }),'),
-        (ENCODE, '.Load(slot, to) => w.add([load(slot, to)]),',
-         '.Load(slot, to) => w.add(if to.class == .General { [load(slot, to), 0xAA2003E0 | to.number << 16 | to.number] } else { [load(slot, to)] }),'),
+        (ENCODE, '.Save(from, slot) => w.add([store(from, frame.place(slot))]),',
+         '.Save(from, slot) => w.add(if from.class == .General { [0xAA2003E0 | from.number << 16 | from.number, store(from, frame.place(slot)), '
+         '0xAA2003E0 | from.number << 16 | from.number] } else { [store(from, frame.place(slot))] }),'),
+        (ENCODE, '.Load(slot, to) => w.add([load(frame.place(slot), to)]),',
+         '.Load(slot, to) => w.add(if to.class == .General { [load(frame.place(slot), to), 0xAA2003E0 | to.number << 16 | to.number] } else { [load(frame.place(slot), to)] }),'),
         (ENCODE, '.Save(_, _) => 1,', '.Save(r, _) => if r.class == .General { 3 } else { 1 },'),
         (ENCODE, '.Load(_, _) => 1,', '.Load(_, r) => if r.class == .General { 2 } else { 1 },'),
     ]),
@@ -166,6 +166,17 @@ HIDDEN = [
     ('types are smaller than their objects', 'all', [(OBJECTS, '      size: shape.size,', '      size: shape.size - 8,')]),
     ('the collector does not know the globals', 'all', [
         ('tests/helpers/native_programs.tw', 'c.objects.is_followed(g.ty)', 'g.name.len() < 0')]),
+]
+
+
+# What only a run shows, since the suites know no more than which registers have what: name, and the changes as above.
+WRONG = [
+    ('a parameter is taken from the place of another', [(SELECT, '.LoadParameter(of(v), bytes)', '.LoadParameter(of(v), bytes ^ 8)')]),
+    ('a function that goes on with another does not say how many arguments it got', [
+        (SELECT, '.TailCall(target(callee), real_ones(to), on_stack, ctx.on_stack())', '.TailCall(target(callee), real_ones(to), on_stack, on_stack)')]),
+    ('a function leaves its arguments on the stack', [(SELECT, '.Return(to, ctx.on_stack())', '.Return(to, 0)')]),
+    ('a call does not say how many arguments are on the stack', [
+        (SELECT, '.write([.Call(target(callee), real_ones(from), to, on_stack)])', '.write([.Call(target(callee), real_ones(from), to, 0)])')]),
 ]
 
 
@@ -206,6 +217,20 @@ def refused(twk, run):
                 said = p.stderr
         noticed = message in said
         print(f'{"ok    " if noticed else "MISSED"} {name}{"" if noticed else ": " + said[:500]}')
+        missed += not noticed
+    return missed
+
+
+def wrong_results(twk, run, right):
+    missed = 0
+    for name, changes in WRONG:
+        with tempfile.TemporaryDirectory() as folder:
+            changed_compiler(folder, changes)
+            generate(twk, f'{folder}/boot', folder, 1, 1)
+            p = subprocess.run(['/bin/sh', '-c', 'ulimit -t 20; exec "$0" "$@"', run, f'{folder}/all.code', f'{folder}/all.plan', 'all'],
+                               capture_output=True, text=True, errors='replace')
+        noticed = p.returncode not in (-signal.SIGXCPU, -signal.SIGKILL) and p.stdout.splitlines()[:len(right)] != right
+        print(f'{"ok    " if noticed else "MISSED"} {name}')
         missed += not noticed
     return missed
 
@@ -254,7 +279,8 @@ def main():
         expected = answers(args.twk, folder)
         if args.mistakes:
             right = [e for e in expected[:program_calls(folder)] if not e.startswith('trap ')]
-            return min(1, mistakes(loader, folder, expected) + refused(args.twk, loader) + hidden_from_the_collector(args.twk, loader, right))
+            return min(1, mistakes(loader, folder, expected) + refused(args.twk, loader) + wrong_results(args.twk, loader, right)
+                       + hidden_from_the_collector(args.twk, loader, right))
         failed = 0
         traps = [i for i, e in enumerate(expected) if e.startswith('trap ')]
         for name in REGISTERS:

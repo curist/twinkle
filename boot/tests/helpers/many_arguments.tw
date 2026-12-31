@@ -1,0 +1,81 @@
+//! Functions with more arguments than there are registers for them, in Twinkle. The callee takes them off the stack, so that a function can go on with
+//! any other at its end. The calls from outside have few.
+
+use tests.helpers.native_programs.{Case}
+
+pub source: String =
+  \\type Duo = .{ a: Int, b: Int }
+  \\fn weighted(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int, j: Int, k: Int) Int {
+  \\  a + 3 * (b + 3 * (c + 3 * (d + 3 * (e + 3 * (f + 3 * (g + 3 * (h + 3 * (i + 3 * (j + 3 * k)))))))))
+  \\}
+  \\fn turning(n: Int, a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int, j: Int) Int {
+  \\  if n == 0 { weighted(a, b, c, d, e, f, g, h, i, j, 7) } else { turning(n - 1, b, c, d, e, f, g, h, i, j, a + n) - n * a }
+  \\}
+  \\fn turned(n: Int) Int { turning(n, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10) }
+  \\fn of_both(n: Int, a: Float, b: Float, c: Float, d: Float, e: Float, f: Float, g: Float, h: Float, i: Float, j: Float, k: Int, l: Int, m: Int, o: Int, p: Int, q: Int, r: Int, s: Int) Int {
+  \\  if n == 0 {
+  \\    (a + 2.0 * b + 4.0 * c + 8.0 * d + 16.0 * e + 32.0 * f + 64.0 * g + 128.0 * h + 256.0 * i + 512.0 * j).to_int() + weighted(k, l, m, o, p, q, r, s, 1, 2, 3)
+  \\  } else {
+  \\    of_both(n - 1, j, a, b, c, d, e, f, g, h, i + 0.5, s, k, l, m, o, p, q, r + n) + k * l
+  \\  }
+  \\}
+  \\fn two(n: Int, a: Int) Int { if n <= 0 { a } else { return twelve(n - 1, a, n, 3, 4, 5, 6, 7, 8, 9, 10, a) } }
+  \\fn nine(n: Int, a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int) Int {
+  \\  if n <= 0 { a + b } else { return two(n - 1, a + b * 3 + h - (c + d + e + f + g)) }
+  \\}
+  \\fn twelve(n: Int, a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int, j: Int, k: Int) Int {
+  \\  cond {
+  \\    n <= 0 => a - k + j,
+  \\    n % 3 == 0 => return nine(n - 1, a, c, d, e, f, g, h, i),
+  \\    n % 3 == 1 => return twelve(n - 1, a + i, k & 1023, b, c, d, e, f, g, h, i & 63, j),
+  \\    _ => return fifteen(n - 1, a, b, c, d, e, f, g, h, i, j, k, 1, 2, 3),
+  \\  }
+  \\}
+  \\fn fifteen(n: Int, a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int, j: Int, k: Int, l: Int, m: Int, o: Int) Int {
+  \\  if n <= 0 { a + l * m * o } else { return twelve(n - 1, a + o, l, m, b, c, d, e, f, g, h & 31, i) }
+  \\}
+  \\fn eleven(n: Int) fn(Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int) Int {
+  \\  if n % 2 == 0 { weighted } else { fn(a, b, c, d, e, f, g, h, i, j, k) { a - b * n + c - d + e - f + g - h + i * 5 - j + k * 11 } }
+  \\}
+  \\fn by_value(n: Int) Int {
+  \\  s := 0
+  \\  for i in 0..n { s = s * 3 + eleven(i)(i, 1, s & 255, 3, 4, 5, 6, i, 8, 9 + i, s & 7) }
+  \\  s
+  \\}
+  \\fn duo(n: Int) Duo { .{ a: n, b: n * 2 } }
+  \\fn of_duos(n: Int, a: Duo, b: Duo, c: Duo, d: Duo, e: Duo, f: Duo, g: Duo, h: Duo, i: Duo, j: Duo) Int {
+  \\  if n == 0 {
+  \\    weighted(a.a, b.b, c.a, d.b, e.a, f.b, g.a, h.b, i.a, j.b, 1)
+  \\  } else {
+  \\    return of_duos(n - 1, b, c, d, e, f, g, h, i, j, duo(a.a + n))
+  \\  }
+  \\}
+  \\fn duos(n: Int) Int {
+  \\  of_duos(n, duo(1), duo(2), duo(3), duo(4), duo(5), duo(6), duo(7), duo(8), duo(9), duo(10))
+  \\    + of_duos(n + 1, duo(n), duo(2), duo(3), duo(4), duo(5), duo(6), duo(7), duo(8), duo(9), duo(n))
+  \\}
+  \\fn of_floats(n: Int, x: Float, y: Float) Int { of_both(n, x, y, 1.5, 2.5, -3.0, x * y, 7.0, 8.0, 9.25, 10.0, 1, 2, 3, 4, 5, 6, 7, 8) }
+  \\
+
+fn ints(function: String, args: Vector<Int>) Case {
+  .{
+    function,
+    args: args.map(fn(n) {
+      .I(n)
+    }),
+  }
+}
+
+pub cases: Vector<Case> = [
+  ints("turned", [0]),
+  ints("turned", [23]),
+  ints("two", [0, 5]),
+  ints("two", [1, 5]),
+  ints("two", [2, 5]),
+  ints("two", [50, -3]),
+  ints("two", [1000, 1]),
+  ints("by_value", [40]),
+  ints("duos", [0]),
+  ints("duos", [57]),
+  .{ function: "of_floats", args: [.I(3), .F(0.5), .F(-2.5)] },
+]

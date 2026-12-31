@@ -84,9 +84,16 @@ pub type Instruction = {
   JumpIfZero(Size, Register, BlockId),
   JumpIfNotZero(Size, Register, BlockId),
   // With the registers that have the arguments, and those that get the results.
-  Call(Target, Vector<Real>, Vector<Real>),
-  TailCall(Target, Vector<Real>),
-  Return(Vector<Real>),
+  // The last number is that of the bytes with arguments on the stack, which the callee takes away.
+  Call(Target, Vector<Real>, Vector<Real>, Int),
+  // With the bytes that it hands over on the stack, and those that the function got there itself.
+  TailCall(Target, Vector<Real>, Int, Int),
+  // Takes that many bytes with arguments off the stack.
+  Return(Vector<Real>, Int),
+  // Puts an argument for the next call on the stack, so many bytes behind the first one.
+  StoreArgument(Register, Int),
+  // One that the function got.
+  LoadParameter(Register, Int),
   // A call that never comes back.
   CallForGood(String),
   // Where the code never gets.
@@ -170,14 +177,16 @@ pub fn operands(i: Instruction) Operands {
     .JumpIf(_, _) => read([]),
     .JumpIfZero(_, a, _) => read([a]),
     .JumpIfNotZero(_, a, _) => read([a]),
-    .Call(to, args, results) => .{
+    .Call(to, args, results, _) => .{
       reads: fixed(to.in_registers().concat(args)),
       changes: [],
       writes: fixed(results),
       destroys: destroyed_by_calls,
     },
-    .TailCall(to, args) => read(fixed(to.in_registers().concat(args))),
-    .Return(results) => read(fixed(results)),
+    .TailCall(to, args, _, _) => read(fixed(to.in_registers().concat(args))),
+    .Return(results, _) => read(fixed(results)),
+    .StoreArgument(a, _) => read([a]),
+    .LoadParameter(d, _) => made(d, []),
     .CallForGood(_) => read([]),
     .Brk(_) => read([]),
   }
@@ -230,9 +239,11 @@ pub fn with_registers(i: Instruction, real: fn(Int) Real) Instruction {
     .JumpIfZero(size, a, to) => .JumpIfZero(size, r(a), to),
     .JumpIfNotZero(size, a, to) => .JumpIfNotZero(size, r(a), to),
     .JumpIf(_, _) => i,
-    .Call(_, _, _) => i,
-    .TailCall(_, _) => i,
-    .Return(_) => i,
+    .Call(_, _, _, _) => i,
+    .TailCall(_, _, _, _) => i,
+    .Return(_, _) => i,
+    .StoreArgument(a, at) => .StoreArgument(r(a), at),
+    .LoadParameter(d, at) => .LoadParameter(r(d), at),
     .CallForGood(_) => i,
     .Brk(_) => i,
   }
@@ -255,25 +266,43 @@ pub fn opposite(c: Condition) Condition {
   }
 }
 
-/// The registers of arguments or results, as C has them for up to eight of each class. More are not supported yet.
-pub fn convention(classes: Vector<Class>) Vector<Real>? {
+/// Where a caller puts an argument: in a register, or on the stack, so many bytes behind the first one there.
+pub type Handed = { InRegister(Real), OnStack(Int) }
+
+/// Where arguments or results are. Up to eight of each class are in registers like in C. All others have 8 bytes each on the stack, which only our own
+/// functions do like that.
+pub fn convention(classes: Vector<Class>) Vector<Handed> {
   generals := 0
   floats := 0
-  out := collect class in classes {
-    case class {
+  on_stack := 0
+  collect class in classes {
+    n := case class {
       .General => {
         generals = .inc()
-        general(generals - 1)
+        generals
       },
       .Floating => {
         floats = .inc()
-        floating(floats - 1)
+        floats
       },
     }
+    if n <= 8 {
+      .InRegister(.{ class, number: n - 1 })
+    } else {
+      on_stack = .inc()
+      .OnStack(8 * (on_stack - 1))
+    }
   }
-  if generals > 8 or floats > 8 {
-    .None
-  } else {
-    .Some(out)
+}
+
+pub fn in_register(at: Handed) Real? {
+  case at {
+    .InRegister(r) => .Some(r),
+    .OnStack(_) => .None,
   }
+}
+
+/// The stack pointer is always a multiple of 16.
+pub fn bytes_on_stack(all: Vector<Handed>) Int {
+  all.filter(fn(at) { at.in_register().is_none() }).len().inc() / 2 * 16
 }

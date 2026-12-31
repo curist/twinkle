@@ -145,3 +145,22 @@ b2407610 orr x16, x16, #0x3fffffff
 d1440210 sub x16, x16, #256, lsl #12
 b85d9210 ldur w16, [x16, #-39]
 34000050 cbz w16, #8
+d100c3ff sub sp, sp, #48
+f90017f3 str x19, [sp, #40]
+f9401fa3 ldr x3, [x29, #56]
+fd400fa3 ldr d3, [x29, #24]
+f90013e3 str x3, [sp, #32]
+f90003e3 str x3, [sp]
+fd000be3 str d3, [sp, #16]
+f94013f3 ldr x19, [sp, #32]
+b4000173 cbz x19, #44
+f90003f3 str x19, [sp]
+f94017f3 ldr x19, [sp, #40]
+f9401bfd ldr x29, [sp, #48]
+f9401ffe ldr x30, [sp, #56]
+f94007f0 ldr x16, [sp, #8]
+f90037f0 str x16, [sp, #104]
+f94003f0 ldr x16, [sp]
+f90033f0 str x16, [sp, #96]
+910183ff add sp, sp, #96
+9100c3ff add sp, sp, #48

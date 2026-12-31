@@ -14,6 +14,7 @@ use compiler.codegen.wasm_ir.{FuncDef, Instr}
 use tests.helpers.collections
 use tests.helpers.long_functions
 use tests.helpers.machine_code
+use tests.helpers.many_arguments
 use tests.helpers.native_programs
 use tests.helpers.numbers
 use tests.helpers.random_numbers.{random_functions}
@@ -41,6 +42,7 @@ fn test_programs() Result<Void, String> {
     (numbers.source, numbers.cases),
     (records.source, records.cases),
     (collections.source, collections.cases),
+    (many_arguments.source, many_arguments.cases),
   ] {
     (source, cases) := program
     compiled := try native_programs.compiled(source, cases)

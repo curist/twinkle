@@ -4,8 +4,8 @@
 //! of all instructions that use it, or a comparison that is one with its branch, is never written on its own.
 
 use compiler.codegen.native.arm64.instructions.{
-  Access, Condition, Instruction, Size, Target, ThreeFloats, ThreeRegisters, TwoRegisters,
-  WithNumber, address_of_call, convention, zero,
+  Access, Condition, Handed, Instruction, Size, Target, ThreeFloats, ThreeRegisters, TwoRegisters,
+  WithNumber, address_of_call, bytes_on_stack, convention, in_register, zero,
 }
 use compiler.codegen.native.processor.{
   Class, Move, Real, Register, Selected, SelectedBlock, SelectedEnd, SelectedStep,
@@ -103,15 +103,18 @@ fn block(ctx: Context, c: Choosing, b: Block, entry: Bool) Result<
   params := b.params.map(fn(v) { v.id })
   if entry {
     c.span = b.span
-    from := try ctx.places(b.params, "parameters")
-    c = .together(
-      from.zip_with(
-        b.params,
-        fn(real, v) {
-          Move.{ from: .Fixed(real), to: .Wanted(v.id) }
+    moves: Vector<Move> = []
+    for at, i in ctx.places(b.params) {
+      v := b.params[i]
+      case at {
+        .InRegister(real) => moves = .append(.{ from: .Fixed(real), to: of(v) }),
+        // Behind the moves, which read registers that this could write to.
+        .OnStack(bytes) => if c.needed[v.id] {
+          c = .write([.LoadParameter(of(v), bytes)])
         },
-      ),
-    )
+      }
+    }
+    c = .together(moves)
     params = []
   }
   code: Vector<(SelectedStep<Instruction>, Span)> = c.code
@@ -301,8 +304,8 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
       )
     },
     .Call(callee, args) => {
-      from := try ctx.places(args, "arguments")
-      to := try ctx.places(s.results, "results")
+      (from, on_stack) := try ctx.arguments(callee, args)
+      to := try ctx.results(s.results)
       back := to.zip_with(
         s.results,
         fn(real, v) {
@@ -310,7 +313,10 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
         },
       )
       .Ok(
-        c.together(back).write([.Call(target(callee), from, to)]).hand_over_to(callee, args, from),
+        c
+          .together(back)
+          .write([.Call(target(callee), real_ones(from), to, on_stack)])
+          .hand_over_to(callee, args, from),
       )
     },
     .AddressOf(sym) => .Ok(c.write([.Address(d, sym)])),
@@ -412,10 +418,10 @@ fn target(callee: Callee) Target {
 }
 
 /// The arguments, and the function if it is a value.
-fn hand_over_to(c: Choosing, callee: Callee, args: Vector<Value>, to: Vector<Real>) Choosing {
+fn hand_over_to(c: Choosing, callee: Callee, args: Vector<Value>, to: Vector<Handed>) Choosing {
   case callee {
     .Known(_) => c.hand_over(args, to),
-    .Closure(f) => c.hand_over(args.append(f), to.append(address_of_call)),
+    .Closure(f) => c.hand_over(args.append(f), to.append(.InRegister(address_of_call))),
     .OfC(_) => c.hand_over(args, to),
   }
 }
@@ -439,24 +445,59 @@ fn offset_of(at: Address, access: Access) Result<Int, String> {
   .Ok(at.offset)
 }
 
-/// Where the values are for a call or a return.
-fn places(ctx: Context, values: Vector<Value>, what: String) Result<Vector<Real>, String> {
-  convention(values.map(fn(v) { class_of(ctx.f.kind_of(v)) })).ok_or(
-    "more ${what} than there are registers for them",
-  )
+/// Where a caller puts the values.
+fn places(ctx: Context, values: Vector<Value>) Vector<Handed> {
+  convention(values.map(fn(v) { class_of(ctx.f.kind_of(v)) }))
 }
 
-fn hand_over(c: Choosing, values: Vector<Value>, to: Vector<Real>) Choosing {
+fn real_ones(all: Vector<Handed>) Vector<Real> {
+  all.map(in_register).compact()
+}
+
+/// Where the arguments of a call go, and how many bytes of them are on the stack.
+fn arguments(ctx: Context, callee: Callee, args: Vector<Value>) Result<
+  (Vector<Handed>, Int),
+  String,
+> {
+  to := ctx.places(args)
+  bytes := bytes_on_stack(to)
+  case callee {
+    .OfC(sym) => if bytes > 0 {
+      return .Err("${sym} is in C and has more arguments than there are registers for them")
+    },
+    .Known(_) => {},
+    .Closure(_) => {},
+  }
+  .Ok((to, bytes))
+}
+
+fn results(ctx: Context, values: Vector<Value>) Result<Vector<Real>, String> {
+  to := ctx.places(values)
+  if bytes_on_stack(to) > 0 {
+    return .Err("more results than there are registers for them")
+  }
+  .Ok(real_ones(to))
+}
+
+/// How many bytes with arguments the function itself gets.
+fn on_stack(ctx: Context) Int {
+  bytes_on_stack(ctx.places(ctx.f.blocks[0].params))
+}
+
+fn hand_over(c: Choosing, values: Vector<Value>, to: Vector<Handed>) Choosing {
+  moves: Vector<Move> = []
+  stores: Vector<Instruction> = []
+  for v, i in values {
+    case to[i] {
+      .InRegister(real) => moves = .append(.{ from: of(v), to: .Fixed(real) }),
+      .OnStack(bytes) => stores = .append(.StoreArgument(of(v), bytes)),
+    }
+  }
+  c = .need(values).together(moves)
+  if stores.len() > 0 {
+    c = .write(stores)
+  }
   c
-    .need(values)
-    .together(
-      values.zip_with(
-        to,
-        fn(v, real) {
-          Move.{ from: of(v), to: .Fixed(real) }
-        },
-      ),
-    )
 }
 
 fn calculate(ctx: Context, c: Choosing, op: Arithmetic, size: Size, d: Register, a: Value, b: Value) Choosing {
@@ -634,12 +675,25 @@ fn end(ctx: Context, c: Choosing, end: End) Result<(Choosing, SelectedEnd), Stri
       .Ok((c.need([v]).write(code), .Splits(blocks, other)))
     },
     .Return(values) => {
-      to := try ctx.places(values, "results")
-      .Ok((c.write([.Return(to)]).hand_over(values, to), .Leaves))
+      to := try ctx.results(values)
+      .Ok(
+        (
+          c
+            .write([.Return(to, ctx.on_stack())])
+            .hand_over(
+              values,
+              to.map(fn(r) {
+                .InRegister(r)
+              }),
+            ),
+          .Leaves,
+        ),
+      )
     },
     .TailCall(callee, args) => {
-      to := try ctx.places(args, "arguments")
-      .Ok((c.write([.TailCall(target(callee), to)]).hand_over_to(callee, args, to), .Leaves))
+      (to, on_stack) := try ctx.arguments(callee, args)
+      call: Instruction = .TailCall(target(callee), real_ones(to), on_stack, ctx.on_stack())
+      .Ok((c.write([call]).hand_over_to(callee, args, to), .Leaves))
     },
     .Trap(reason) => .Ok((c.write([.CallForGood(of_c(trap_function(reason)))]), .Leaves)),
     .Never => .Ok((c.write([.Brk(0)]), .Leaves)),

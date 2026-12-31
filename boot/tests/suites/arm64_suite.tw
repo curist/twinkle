@@ -178,15 +178,15 @@ function: Allocated<Instruction> = {
       at(
         [
           .Save(general(0), 1),
-          .Runs(.Call(.Named("g"), [general(0)], [general(0)])),
-          .Runs(.Return([general(0)])),
+          .Runs(.Call(.Named("g"), [general(0)], [general(0)], 0)),
+          .Runs(.Return([general(0)], 0)),
         ],
         .None,
       ),
       at([.Copy(floating(0), floating(8))], .Some(to(5))),
       at([], .Some(to(6))),
       at([.Runs(.JumpIf(.Eq, to(4)))], .Some(to(7))),
-      at([.Runs(.TailCall(.Named("h"), []))], .None),
+      at([.Runs(.TailCall(.Named("h"), [], 0, 0))], .None),
     ],
   }
 }
@@ -230,7 +230,7 @@ no_frame: Allocated<Instruction> = .{
       next: .Some(to(1)),
     },
     .{ code: [(.Runs(.CallForGood("c g")), span.unknown())], next: .None },
-    .{ code: [(.Runs(.Return([])), span.unknown())], next: .None },
+    .{ code: [(.Runs(.Return([], 0)), span.unknown())], next: .None },
   ],
 }
 
@@ -254,8 +254,8 @@ by_value: Allocated<Instruction> = .{
   blocks: [
     .{
       code: [
-        (.Runs(.Call(.In(general(8)), [], [])), span.unknown()),
-        (.Runs(.TailCall(.In(general(8)), [])), span.unknown()),
+        (.Runs(.Call(.In(general(8)), [], [], 0)), span.unknown()),
+        (.Runs(.TailCall(.In(general(8)), [], 0, 0)), span.unknown()),
       ],
       next: .None,
     },
@@ -276,7 +276,10 @@ checked: Allocated<Instruction> = .{
   slots: 0,
   blocks: [
     .{
-      code: [(.Runs(.Check("c stop_here")), span.unknown()), (.Runs(.Return([])), span.unknown())],
+      code: [
+        (.Runs(.Check("c stop_here")), span.unknown()),
+        (.Runs(.Return([], 0)), span.unknown()),
+      ],
       next: .None,
     },
   ],
@@ -295,12 +298,67 @@ checked_text: Vector<String> = [
   "ret",
 ]
 
+// Three arguments on the stack for a call, and one for the function at the end, which has to be where the 48 bytes end that this one got.
+on_the_stack: Allocated<Instruction> = .{
+  name: "f",
+  slots: 1,
+  blocks: [
+    .{
+      code: [
+        (.Runs(.LoadParameter(.Fixed(general(3)), 40)), span.unknown()),
+        (.Runs(.LoadParameter(.Fixed(floating(3)), 8)), span.unknown()),
+        (.Save(general(3), 0), span.unknown()),
+        (.Runs(.StoreArgument(.Fixed(general(3)), 0)), span.unknown()),
+        (.Runs(.StoreArgument(.Fixed(floating(3)), 16)), span.unknown()),
+        (.Runs(.Call(.Named("g"), [], [], 32)), span.unknown()),
+        (.Load(0, general(19)), span.unknown()),
+        (.Runs(.JumpIfZero(.X, .Fixed(general(19)), to(1))), span.unknown()),
+        (.Runs(.StoreArgument(.Fixed(general(19)), 0)), span.unknown()),
+        (.Runs(.TailCall(.Named("g"), [], 16, 48)), span.unknown()),
+      ],
+      next: .None,
+    },
+    .{ code: [(.Runs(.Return([], 48)), span.unknown())], next: .None },
+  ],
+}
+
+on_the_stack_text: Vector<String> = [
+  "stp x29, x30, [sp, #-16]!",
+  "mov x29, sp",
+  "sub sp, sp, #48",
+  "str x19, [sp, #40]",
+  "ldr x3, [x29, #56]",
+  "ldr d3, [x29, #24]",
+  "str x3, [sp, #32]",
+  "str x3, [sp]",
+  "str d3, [sp, #16]",
+  "bl #0",
+  "sub sp, sp, #32",
+  "ldr x19, [sp, #32]",
+  "cbz x19, #44",
+  "str x19, [sp]",
+  "ldr x19, [sp, #40]",
+  "ldr x29, [sp, #48]",
+  "ldr x30, [sp, #56]",
+  "ldr x16, [sp, #8]",
+  "str x16, [sp, #104]",
+  "ldr x16, [sp]",
+  "str x16, [sp, #96]",
+  "add sp, sp, #96",
+  "b #0",
+  "ldr x19, [sp, #40]",
+  "add sp, sp, #48",
+  "ldp x29, x30, [sp], #16",
+  "add sp, sp, #48",
+  "ret",
+]
+
 large_frame: Allocated<Instruction> = .{
   name: "f",
   slots: 4001,
   blocks: [
     .{
-      code: [(.Save(general(0), 4000), span.unknown()), (.Runs(.Return([])), span.unknown())],
+      code: [(.Save(general(0), 4000), span.unknown()), (.Runs(.Return([], 0)), span.unknown())],
       next: .None,
     },
   ],
@@ -383,6 +441,7 @@ fn test_functions() Result<Void, String> {
     (large_frame, large_frame_text, ""),
     (by_value, by_value_text, ""),
     (checked, checked_text, "c stop_here 28"),
+    (on_the_stack, on_the_stack_text, "g 36, g 88"),
   ] {
     (f, texts, fixups) := expected
     piece := encode(f)
@@ -475,7 +534,7 @@ fn test_a_loop_that_does_nothing() Result<Void, String> {
       },
       empty(2),
       empty(1),
-      .{ code: [(.Runs(.Return([])), span.unknown())], next: .None },
+      .{ code: [(.Runs(.Return([], 0)), span.unknown())], next: .None },
     ],
   }
 
@@ -485,7 +544,7 @@ fn test_a_loop_that_does_nothing() Result<Void, String> {
 
 // A call can change every register but those that it gives back, and the ones that nobody uses for values.
 fn test_registers_and_calls() Result<Void, String> {
-  destroyed := operands(.Call(.Named("f"), [], [])).destroys
+  destroyed := operands(.Call(.Named("f"), [], [], 0)).destroys
   reserved := [16, 17, 18, 28, 29, 30].map(general).concat([floating(30), floating(31)])
   all := destroyed.concat(kept_by_calls).concat(reserved)
   try assert.equal(all.len(), 63)

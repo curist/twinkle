@@ -65,6 +65,11 @@ MISTAKES = [
     ('a swap compares what is above a byte', REFERENCES, '.push_op(.Int32, .ConstInt(255))', '.push_op(.Int32, .ConstInt(-1))'),
     ('a check looks at something else', OBJECTS, '.Asked => -39,', '.Asked => -43,'),
     ('a check is no call', ENCODE, '.Check(_) => calls = true', '.Check(_) => {}'),
+    # Arguments on the stack
+    ('the room for arguments is not taken again behind a call', ENCODE, 'w.add(change_stack_pointer(0xD10003FF, handed))', 'w'),
+    ('arguments for another function are moved from the first to the last', ENCODE, 'i := handed / 8 - 1 - back', 'i := back'),
+    ('a value is where the arguments go', ENCODE, 'frame.outgoing / 8 + slot', 'slot'),
+    ('arguments on the stack are not at a multiple of 16', INSTRUCTIONS, '.len().inc() / 2 * 16', '.len() * 8'),
     # Arrays and functions as values
     ('an index below 0 counts as small', ARRAYS, '.compare(.GreaterEqualUnsigned)', '.compare(.GreaterEqual)'),
     ('the place behind the last element counts as one', ARRAYS, '.compare(.GreaterEqualUnsigned)', '.compare(.GreaterUnsigned)'),
