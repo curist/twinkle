@@ -1104,22 +1104,17 @@ How it works:
 
 `tools/native/run_check.py` checks this.
 
-The price is the time after a change, which is mostly clang. Machine code of our own could take its place later, behind the same command. That is a survey for some later time, see its
-[outline](../plans/machine-code.md). What is known so far:
+The price is the time after a change, which is mostly clang. A native code generator of our own is meant to take its place later, behind the same command, see its
+[roadmap](../plans/machine-code.md). It keeps the runtime of native programs: collector, tasks on all cores, C libraries.
+
+**Not taken** (author, December 31, 2026), with what was known of them then:
 
 | | Fits | Speaks against it |
 | --- | --- | --- |
-| [Cranelift](https://github.com/bytecodealliance/wasmtime/blob/main/cranelift) | Guaranteed tail calls, arm64 and x86-64, macOS and Linux | A library in Rust |
-| [MIR](https://github.com/vnmakarov/mir) | Small, in C, runs on Macs with arm64 | Its tail calls (`MIR_JCALL`) have no arguments and results, so we would need a way around that |
-| [QBE](https://c9x.me/compile/) | Small, in C | Writes assembly, so it needs an assembler and a linker. Its documentation does not mention tail calls |
-| [TPDE](https://github.com/tpde2/tpde) | Compiles very fast | Only ELF, so not for macOS |
+| [Cranelift](https://github.com/bytecodealliance/wasmtime/blob/main/cranelift), [MIR](https://github.com/vnmakarov/mir), [QBE](https://c9x.me/compile/), [TPDE](https://github.com/tpde2/tpde) | Exist, and compile fast | Their own rules for calls and stacks, and no way to tell them all that we know of our values. Cranelift is a library in Rust, MIR has only tail calls without arguments, QBE writes assembly, TPDE no files for macOS |
 | TinyCC | Compiles C at once | No `musttail` and no `swiftcall`. arm64 on macOS was not tried |
-| An encoder of our own | Nothing foreign, all of it in Twinkle | The most work: registers, two processors, the format of traces |
 | A Wasm engine inside `twk` ([Wasmtime](https://docs.wasmtime.dev/stability-tiers.html) 52) | Runs our Wasm today, a small program starts in 0.02 s | Another runtime than that of native programs: no C libraries, tasks on one core, all host functions once more. Rust, and the program `wasmtime` has 46 MB |
 | An interpreter for the `LinkedModule` | Also useful to check both backends | Slow programs |
-
-Machine code of our own keeps the runtime of native programs: collector, tasks on all cores, C libraries. The collector finds references on stacks without help, so a code generator needs no maps of
-them. The inline functions of `twinkle.h`, for example for allocating, have to be calls or be written by the generator.
 
 To compare with, measured on a busy machine: `twk run` of a small program on V8 takes 0.3 s. Building it with zig and starting it takes 1.1 s after a change and 0.2 s when nothing changed. Three
 small programs needed this much processor time:
@@ -1440,7 +1435,7 @@ Open, and yours to decide:
 1. Is the [result of stage 1](#what-the-first-stage-showed) good enough to go on? The mark was: level with V8 over all of AWFY, and no program more than 1.5x slower, **as a mark and not as a verdict**.
    What misses it is looked into, and the cause decides: objects that need not be made, and repeated reads and checks, have known remedies.
    Slow calls, casts or allocation do not, and would be a reason to stop. Even without a gain in speed there remain a `twk` that stands on its own and the use of C.
-2. Should machine code of our own replace the C compiler for [`twk run`](#twk-run) and `twk test`? Open until it is surveyed.
+2. Should a native code generator replace the C compiler for [`twk run`](#twk-run) and `twk test`? Open until stage 3 of its [roadmap](../plans/machine-code.md).
 
 ## All ideas in one table
 

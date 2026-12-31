@@ -65,7 +65,7 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
 | | Stage | Size | Gives or tells us | Stop if |
 | --- | --- | --- | --- | --- |
 | 1 | **SSA in our optimizer.** `assign` becomes parameters of loops and branches, for all backends | M | A simpler optimizer that merges equal reads, for Wasm and C too | Wasm or C get slower, or the optimizer does not get simpler |
-| 2 | **Trial: numbers.** arm64 on macOS, straight into memory. Numbers, comparisons, calls, loops, tail calls. Greedy patterns and linear scan | M | Our own numbers in place of the guess, against clang `-O0` and `-O2`, and V8 | It is not clearly faster to compile than clang `-O0`, or its code is not clearly faster |
+| 2 | **Trial: numbers.** arm64 on macOS, straight into memory. Numbers, comparisons, calls, loops, tail calls. Greedy patterns and linear scan | M | Our own numbers in place of the guess, against the C backend with `-O2` and `-O0` | It is not clearly faster to compile than clang `-O0`, or its code is not clearly faster |
 | 3 | **Trial: objects.** Fields, allocation, calls of the runtime, collections with references in our registers. | M | What it costs that clang no longer inlines the functions of `twinkle.h`, and whether to write our own at all | Programs with objects are slower than on V8, and no known remedy helps |
 | | **The author decides:** go on, or stay with clang | | | |
 | 4 | **The whole language,** arm64 on macOS. All native tests and random programs, compared with C and Wasm. Tasks, traps, stack overflow | L | The same results as the C backend | |
@@ -78,14 +78,17 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
 - **Stage 1 does not begin at zero.** Until December 2026 there was a control-flow graph beside ANF, for the ownership analysis. It already gave parameters to the blocks where branches and loops meet, for the values that need it. See `boot/compiler/cfg.tw` before
   commit `cecd6327`, and [its design](sound-uniqueness/analysis/cfg-ownership-ir.md). No code was generated from it.
 - **SSA can stay in the tree of ANF** (proposal). Wasm wants nested blocks, and without `goto` the nesting says where values meet. A flat list of blocks with jumps is only made for machine code, at the end.
-- **The C backend is the reference.** For every program there is a second result to compare with, down to the message of a trap. The C backend had only Wasm for that.
-- **One way for `run`, `test` and `build`** (proposal): all make a program file, as they do through clang. Then a program that crashes does not take `twk` with it, the store works as today, and nothing has to be written twice. Code in memory is only for the trials, which need no file
-  format. To be measured in stage 5: what writing, signing and starting a file costs.
+- **The C backend is what we compare with,** in results and in numbers (the author, 2026-12-31). For every program there is a second result to compare with, down to the message of a trap. The C backend had only Wasm for that.
+- **One way for `run`, `test` and `build`** (proposal). All make a program file, put it into the store and start it, as they do through clang.
+  - **Why not in the memory of `twk`:** the collector and the scheduler of the compiler are already at work in that process, and the program needs its own. A crash, `proc.exit` and signals would hit both.
+  - **What it buys:** a program that did not change starts from the store without generating anything, traces and debuggers see a usual program, and `run` tests the same code that `build` gives.
+  - **What it costs** is writing, signing and starting a file. macOS may look at each new program the first time it starts. To be measured in stage 2 already, with a file made by hand. If it is too much, `run` can start the code in a fresh process without a file.
+  - Code in memory is for the trials, which need no file format.
 - **The bigger half is not the machine code** but stages 5 and 6: files, signatures, traces and a second processor.
 
 ## Settled so far
 
-- **No comparison with Cranelift or MIR** (the author, 2026-12-31). Clang with `-O0` and `-O2`, and V8, tell enough. A library would need an adapter only to be measured, brings its own rules for calls and stacks, and cannot be told all that we know: to it, a field that never changes is
+- **No comparison with Cranelift or MIR** (the author, 2026-12-31). Our C backend, with clang's `-O2` and `-O0`, tells enough. A library would need an adapter only to be measured, brings its own rules for calls and stacks, and cannot be told all that we know: to it, a field that never changes is
   memory that anybody may have written. If the trial is slow, the numbers in the papers have to show whether the way or our version of it is the reason.
 - **libc stays.** On macOS, only its functions are guaranteed to go on working, not direct system calls.
 - **The runtime in C can stay.** `twk` would carry it compiled. Parts can move to Twinkle later, as the collector did.
