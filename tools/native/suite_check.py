@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The tests of the compiler (boot/tests/main.tw) as a native program.
+"""The tests of the compiler as native programs: the suites of boot/tests/main.tw, and the test blocks of boot with the native `twk test`.
 
     tools/native/suite_check.py [--write]
 
@@ -18,12 +18,65 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, IN_ORDER, ROOT, builder, limited, natively, not_killed
+from check import HERE, IN_ORDER, ROOT, builder, limited, native_twk, natively, not_killed
 
 LIST = f'{HERE}/tests_that_run_wasm.txt'
 HEAD = '# Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.\n'
 BUILDS = {'one thread': [IN_ORDER], 'all processors': []}
-RUNS_WASM = 'trap: a native program does not run Wasm'
+DOES_NOT = 'a native program does not run Wasm'
+
+
+def files_with_blocks(folder):
+    """Those that `twk test` finds there. It would also run boot/tests/main.tw if it were asked for the folder."""
+    for at, folders, files in os.walk(folder):
+        folders[:] = sorted(f for f in folders if not os.path.exists(f'{at}/{f}/twinkle.toml'))
+        for file in sorted(f for f in files if f.endswith('.tw')):
+            with open(f'{at}/{file}', encoding='utf-8') as f:
+                if re.search(r'^test "', f.read(), re.M):
+                    yield os.path.relpath(f'{at}/{file}', ROOT)
+
+
+def blocks_that_failed(twk, environment):
+    """The name of each test block that failed, `FILE: NAME`, with the first line of its report."""
+    done = subprocess.run(limited([twk, 'test', '--verbose', *files_with_blocks(f'{ROOT}/boot')], 1200), capture_output=True, text=True, errors='replace', cwd=ROOT,
+                          stdin=subprocess.DEVNULL, env={**environment, 'NO_COLOR': '1'})
+    not_killed(done.returncode)
+    total = re.search(r'^Ran (\d+) tests?: \d+ passed(?:, (\d+) failed)?$', done.stdout, re.M)
+    if not total:
+        raise RuntimeError(f'the test blocks do not come to their end: {done.stdout[-2000:]}{done.stderr[-2000:]}')
+    failed, file = [], ''
+    for heading, name, message in re.findall(r'^── (.*) ──$|^  ✗ (.*)\n    (?:error: )?(.*)', done.stdout, re.M):
+        if heading:
+            file = heading
+        else:
+            failed.append((f'{file}: {name}', message))
+    if len(failed) != int(total[2] or 0):
+        raise RuntimeError(f'not all failures are found in what the test blocks print: {done.stdout[-2000:]}')
+    return int(total[1]), failed
+
+
+def listed():
+    with open(LIST, encoding='utf-8') as f:
+        return [line for line in f.read().split('\n') if line and not line.startswith('#')]
+
+
+def is_block(name):
+    return re.match(r'\S+\.tw: ', name)
+
+
+def judge(what, total, failures, listed):
+    """Prints what is wrong with these failures, and gives how many that are."""
+    list_name = os.path.relpath(LIST, ROOT)
+    wasm = [name for name, message in failures if message.removeprefix('trap: ') == DOES_NOT]
+    problems = [f'{name}\n    {message}' for name, message in failures if name not in wasm]
+    problems += [f'{name}\n    runs Wasm, but is not in {list_name}' for name in wasm if name not in listed]
+    problems += [f'{name}\n    is in {list_name}, but does not run Wasm' for name in listed if name not in wasm]
+    if len(set(wasm)) != len(wasm):
+        problems.append('two tests have the same name')
+    for problem in problems:
+        print(f'FAILED {problem}')
+    print(f'{total} tests{what}: {total - len(failures)} passed, {len(wasm)} need Wasm, {len(problems)} problems', flush=True)
+    return len(problems)
 
 
 def main():
@@ -36,6 +89,8 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as folder:
         environment = {**clean, 'TWK': args.twk}
+        # `twk test` needs a C compiler, and there is none in the containers for another system.
+        blocks = None if os.environ.get('NATIVE_TARGET') else blocks_that_failed(native_twk(os.environ.get('TWK_BUILDS'), folder), clean)
         subprocess.run([builder(args.twk), 'build', f'{ROOT}/boot/tests/main.tw', '--c-files', f'{folder}/c'], check=True, cwd=ROOT,
                        stdout=subprocess.DEVNULL, env=environment)
         for name, options in BUILDS.items():
@@ -61,22 +116,17 @@ def main():
                 print(f'FAILED the tests do not come to their end{mode}: exit code {run.returncode}\n{run.stdout[-2000:]}\n{run.stderr[-2000:]}')
                 return 1
             failures = re.findall(r'^  x (.+)\n    -> (.*)', run.stdout, re.M)
-            wasm = [name for name, message in failures if message == RUNS_WASM]
+            if len(failures) != int(total[3] or 0):
+                print(f'FAILED not all failures are found in what the tests print{mode}')
+                failed += 1
             if args.write:
+                names = [name for name, message in [*failures, *blocks[1]] if message.removeprefix('trap: ') == DOES_NOT]
                 with open(LIST, 'w', encoding='utf-8') as f:
-                    f.write(HEAD + ''.join(f'{name}\n' for name in wasm))
+                    f.write(HEAD + ''.join(f'{name}\n' for name in names))
                 args.write = False
-            with open(LIST, encoding='utf-8') as f:
-                listed = [line for line in f.read().split('\n') if line and not line.startswith('#')]
-            problems = [f'{name}\n    {message}' for name, message in failures if message != RUNS_WASM]
-            problems += [f'{name}\n    runs Wasm, but is not in {os.path.relpath(LIST, ROOT)}' for name in wasm if name not in listed]
-            problems += [f'{name}\n    is in {os.path.relpath(LIST, ROOT)}, but does not run Wasm' for name in listed if name not in wasm]
-            if len(failures) != int(total[3] or 0) or len(set(wasm)) != len(wasm):
-                problems.append('not all failures are found in what the tests print, or two have the same name')
-            for problem in problems:
-                print(f'FAILED {problem}')
-            print(f'{total[1]} tests{mode}: {total[2]} passed, {len(wasm)} need Wasm, {len(problems)} problems', flush=True)
-            failed += len(problems)
+            failed += judge(mode, int(total[1]), failures, [name for name in listed() if not is_block(name)])
+        if blocks:
+            failed += judge(' in blocks', *blocks, [name for name in listed() if is_block(name)])
     return 1 if failed else 0
 
 

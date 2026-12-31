@@ -72,6 +72,15 @@ def builder(twk):
     return os.environ.get('TWK_BUILDS', twk)
 
 
+def native_twk(given, folder):
+    """The path of a compiler that is a native program: `given`, for example from TWK_BUILDS, or a new one in the folder. The usual one runs Wasm."""
+    twk = given and os.path.abspath(given)
+    if twk and b'Deno' not in subprocess.run([twk, 'nonsense'], capture_output=True, stdin=subprocess.DEVNULL).stderr and twk != f'{ROOT}/target/twk':
+        return twk
+    subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/main.tw', '-o', f'{folder}/twk'], check=True)
+    return f'{folder}/twk'
+
+
 def jobs(most):
     """How many programs may run at a time, for a check that wants `most`."""
     return min(most, int(os.environ.get('JOBS', most)))

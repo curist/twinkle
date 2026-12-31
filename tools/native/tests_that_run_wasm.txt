@@ -578,3 +578,9 @@ fixture output::one_field/own_rules.tw
 fixture output::one_field/self_containing.tw
 fixture output::one_field/values.tw
 records with one field::two modules have types and methods with the same names
+tests/compiler/access_runs.tw: reads after code that reads another field
+tests/compiler/access_runs.tw: deferred reads
+tests/language/number_rules.tw: overflow, division and remainders
+tests/language/number_rules.tw: divisions that trap
+tests/language/number_rules.tw: gather traps on an index out of range
+tests/language/number_rules.tw: slice traps on bounds out of range

@@ -179,7 +179,8 @@ in the same way, so a test starts fewer threads. Marks are in tables beside the 
 
 **Test programs,** such as those in `[test].entries`, are one test each, and work in the same way. They print directly to the output of `twk`.
 
-**Tests that run Wasm** themselves, with `proc.run_wasm`, fail natively with the message that every native program gives there.
+**Tests that run Wasm** themselves, with `proc.run_wasm`, fail natively with the message that every native program gives there. Nothing leaves them out by itself. For our own tests `tools/native/tests_that_run_wasm.txt` names them, and
+`suite_check.py` fails if one of these does not need Wasm, or another one does.
 
 `tools/native/tests_check.py` checks all this, with mistakes that have to be noticed.
 
