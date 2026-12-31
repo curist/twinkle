@@ -90,14 +90,16 @@ that the compiler needs, but objects waiting for the next collection, and gaps. 
 
 | | Question or idea | Source | First step |
 | --- | --- | --- | --- |
-| [x] | 1. **Where is the rest?** Without a limit it is mostly the allowance, a choice of time against memory. Near a limit it is free memory in blocks that are not empty: with 1400 MB, 406 MB of lines are spread over 1394 MB of blocks | [Immix](https://doi.org/10.1145/1375581.1375586), 2008, moves objects out of such blocks | Next: [moving-objects.md](moving-objects.md), agreed, after marking with several threads |
+| [ ] | **First: collect while a program waits, and give the memory back.** Branch `idle-memory` | A language server and other servers mostly wait. Today nothing goes back below the limit | No setting. Work that arrives must not wait for it |
+| [ ] | **Less room between collections** | Measured on December 31, 2026, checking the own compiler: memory peaks at 5.6 times of what is in use, in Go at 1.7 times. Go collected 30 times and we 7 times. With `GOGC=400` Go needs a quarter fewer instructions | Measure instructions and peak with 4, 3 and 2 times of what is in use (`most_times` in `allowance.tw`). The author decides with the numbers |
+| [x] | 1. **Where is the rest?** Without a limit it is mostly the allowance, a choice of time against memory. Near a limit it is free memory in blocks that are not empty: with 1400 MB, 406 MB of lines are spread over 1394 MB of blocks | [Immix](https://doi.org/10.1145/1375581.1375586), 2008, moves objects out of such blocks | Done: they move [before a program would end](../design/moving-objects.md). Open: whether to do it earlier |
 | [x] | 2. **What is kept too long?** Mostly the environment of each module, and all forms of the program. See [below](#less-memory-in-the-compiler) | [Safe-for-space closure conversion](https://doi.org/10.1145/345099.345125), 2000: a closure must not keep what it does not use | Done |
 | [ ] | 3. References of 32 bits, see [above](#put-aside-without-a-measurement) | [Object-relative addressing](https://doi.org/10.1007/978-3-540-73589-2_5), 2007, and V8, 2020 | Which part of the heap is references |
 | [ ] | 4. Leaner dicts | [Optimizing hash-array mapped tries](https://doi.org/10.1145/2858965.2814312) (CHAMP), 2015: less memory than Scala and Clojure, and iteration 1.3 to 6.7 times as fast | Which part of the heap is dicts, and how full their nodes are |
 | [ ] | 5. Equal types and names only once in memory | [Type-safe modular hash-consing](https://doi.org/10.1145/1159876.1159880), 2006. Values never change, so sharing cannot be seen | How many equal types there are at the end of the checks |
 | [ ] | 6. Smaller forms of enums | [Bit-stealing made legal](https://doi.org/10.1145/3607858), 2023 | See [Smaller objects](#smaller-objects) |
 | [ ] | 7. Trees as one row of bytes, without references | [Compiling tree transforms to operate on packed representations](https://doi.org/10.4230/LIPIcs.ECOOP.2017.26), 2017 | A large change. Only if the others are not enough |
-| [ ] | 8. **An array of 4096 references needs 8 bytes more than a block, and takes two.** The next sizes also take one more than they fill | Counted: 1230 objects of more than a block in a self-build, 748 of them just this large. Nearly all are the two arrays of a dict (`rebuild` in `flat_dict.tw`). What is unused behind them is 40 MB in all, for the whole build, so it is no question of memory. But near a limit two blocks in a row are hard to find, which started 9 of 22 collections with 1400 MB | A smaller array does not help: the index of a dict needs a power of two, and it is as large as the entries. So the collector would have to give the rest of the last block to small objects. Look at it again after [moving-objects.md](moving-objects.md), which makes blocks in a row |
+| [ ] | 8. **An array of 4096 references needs 8 bytes more than a block, and takes two.** The next sizes also take one more than they fill | Counted: 1230 objects of more than a block in a self-build, 748 of them just this large. Nearly all are the two arrays of a dict (`rebuild` in `flat_dict.tw`). What is unused behind them is 40 MB in all, for the whole build, so it is no question of memory. But near a limit two blocks in a row are hard to find, which started 9 of 22 collections with 1400 MB | A smaller array does not help: the index of a dict needs a power of two, and it is as large as the entries. So the collector would have to give the rest of the last block to small objects. Look at it again after [moving-objects.md](../design/moving-objects.md), which makes blocks in a row |
 
 Of these papers only the abstracts were read so far. In use already is the rule for the time of the next collection, from [Optimal heap limits](https://doi.org/10.1145/3563323), 2022.
 Its constant is a choice between time and memory (`balance` in `boot/collector/allowance.tw`). Collecting only new objects, [first in the list above](#put-aside-without-a-measurement),
@@ -252,7 +254,7 @@ second preparation, or a list of needs that has to agree with it. **Looked at, a
 | [ ] | Sticky marks: most collections look only at new objects | Large with a large heap. A self-build spends 0.8 of 3.5 s in collections | M |
 | [x] | Marking on several threads, see [parallel-marking.md](../design/parallel-marking.md) | Large with a large heap and several tasks | M |
 | [ ] | Marking in small steps | Short pauses. Needs sticky marks | L |
-| [ ] | Exact roots with a shadow stack | Not needed to [move objects](moving-objects.md): only a few dozen blocks have one that a stack leads to | M |
+| [ ] | Exact roots with a shadow stack | Not needed to [move objects](../design/moving-objects.md): only a few dozen blocks have one that a stack leads to | M |
 
 ## Language server
 
@@ -352,6 +354,20 @@ identical, but workers cannot share objects of Wasm GC. Unpacking the 128 MB tha
 faster format did not help. So copying between heaps is not enough for the compiler, unless much less has to be sent.
 
 ## Compile time
+
+**Fresh builds come first**, decided by the author on December 31, 2026. They have no special cases, and what they win counts for every build. Skipping what did not
+change since the last run of `twk` (a store of what each module offers) waits.
+
+Measured on that day, on a busy machine with 10 cores, the compiler building itself with nothing stored:
+
+| | Elapsed | Processor time |
+| --- | --- | --- |
+| Check | 0.36 s | 1.7 s |
+| Build to Wasm | 1.4 to 1.6 s | 7.5 s |
+| Build to C | 2.5 s | 10.7 s |
+| Complete native build with zig, `-O2` | 41 s | 197 s |
+
+So clang is nine tenths of a native build. In the build to Wasm no step is long alone: 340 ms for the modules, 210 for optimizing, 170 for ownership, 130 for the bytes.
 
 - [ ] Reuse results for each function: steps 3 and later of the [per-module plan](per-module-compilation.md). A typical commit changes about 1% of the functions, but a quarter of
   the code when counted by module. After steps 1 and 2 (names that stay the same, C files that stay the same), a native build of the compiler after a typical commit takes 7.6 s, and

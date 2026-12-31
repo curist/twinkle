@@ -32,6 +32,7 @@ ERRORS = [
     ('limit', 'memory', 'out of memory'),
     ('limit', 'large', 'out of memory'),
     ('limit', 'addresses', 'no place for a large object'),
+    ('limit', 'pins', 'out of memory'),
     ('limit', 'no size', 'the collector found something that is no object'),
     ('limit', 'no type', 'the collector found something that is no object'),
     ('limit', 'no type in a new object', 'the collector found something that is no object'),
@@ -95,7 +96,7 @@ def main():
 
         end = args.first + args.seeds
         # The longest first.
-        passing = [('high_memory', '1'), *(('room', str(seed)) for seed in range(1, 6)), ('raw_memory', 'everything'), ('shapes',),
+        passing = [('high_memory', '1'), *(('room', str(seed)) for seed in range(1, 6)), ('raw_memory', 'everything'), ('shapes',), ('moves',),
                    *(('little_memory', str(first), '10', '2000') for first in range(1, 41, 10))]
         tests = [pool.submit(fixed, name, exe, test) for test in passing for name, exe in zip(builds, exes)]
         tests += [pool.submit(fixed, name, exe, test, message) for name, exe in zip(builds, exes)

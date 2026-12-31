@@ -34,7 +34,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, RUNTIME, SHARE_SOON, builder, copy_of_runtime, jobs, limited, natively, not_killed, often, outcome, read_c, write_c
+from check import HERE, ROOT, RUNTIME, SHARE_SOON, builder, copy_of_runtime, included, jobs, limited, natively, moving, not_killed, often, outcome, read_c, write_c
 
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
@@ -74,7 +74,7 @@ BUILDS = {
     # Each call of the system or of C takes long, so another thread runs tasks in the meantime (docs/design/long-calls.md).
     'long calls': ['-O2', '-DTW_THREADS=8', '-DTW_LONG_CALLS', SMALL_STACKS, *LOOKS],
     'as many as a program has': ['-O2'],
-    'owners of numbers': ['-O2', '-DTW_THREADS=8', *LOOKS, f'-include{HERE}/system/numbers.h'],
+    'owners of numbers': ['-O2', '-DTW_THREADS=8', *LOOKS, *included('numbers.h')],
 }
 # Which of them each program has. A random one is there for what nobody thought of, and needs little.
 HAS = {'meet': ['one thread', '3 threads', '8 threads', 'shared stacks', 'as many as a program has', 'thread sanitizer'],
@@ -298,7 +298,7 @@ def main():
                 continue
             if program == 'meet':
                 # A checked collection at every range, or at some allocations of a thread.
-                for mode, environment in {'': {}, ', often checked': often('range')}.items():
+                for mode, environment in {'': {}, ', often checked': moving('range')}.items():
                     if mode and how == 'as many as a program has':
                         continue
                     for case in MEET:
@@ -307,7 +307,7 @@ def main():
                         runs.append((f'{how}{mode}, {case}', [exe, case, str(count)], environment, want))
             elif program == 'outside':
                 count = ROUNDS[how == SANITIZER]
-                for mode, environment in {'': {}, ', often checked': often('range')}.items():
+                for mode, environment in {'': {}, ', often checked': moving('range')}.items():
                     if mode and how == 'as many as a program has':
                         continue
                     for case in OUTSIDE:
@@ -317,7 +317,7 @@ def main():
                     little = n == 1
                     runs.append((f'{how}, {program}, {n}', [exe, *(['little'] if little else [])], often(101) if little else {}, web_wants[program, little]))
             elif program == 'ends':
-                for mode, environment in {'': {}, **({', often checked': often('range')} if how != SANITIZER else {})}.items():
+                for mode, environment in {'': {}, **({', often checked': moving('range')} if how != SANITIZER else {})}.items():
                     for case in ENDS:
                         # They fill a stack or the memory, which collections make long. And the sanitizer notes all calls in a small stack.
                         if (mode or how == SANITIZER) and case in ('overflow', 'overflows', 'memory'):
@@ -337,7 +337,7 @@ def main():
             else:
                 want = random_programs.generate(int(program[6:]))[0].want.printed
                 for seed in range(args.seeds):
-                    runs.append((f'{how}, random program {program[6:]}, {seed}', [exe], often('range') if seed % 3 == 1 else {}, want))
+                    runs.append((f'{how}, random program {program[6:]}, {seed}', [exe], moving('range') if seed % 3 == 1 else {}, want))
         for (name, _, _, want), got in zip(runs, pool.map(lambda r: run(r[1], r[2]), runs)):
             if callable(want):
                 wrong = want(*got)

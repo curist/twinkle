@@ -51,6 +51,9 @@ static void check_others_stand(void) {
 void tw_check_asked(void) {
   if (tw_stopper && !(__atomic_load_n(&TW_STATE->asked, __ATOMIC_RELAXED) & TW_STAND_STILL)) tw_wrong("a thread goes on, because nobody asked it to stand still");
 }
+void tw_check_stopped(void) {
+  if (tw_stopper != ME) tw_wrong("objects move while other threads can run");
+}
 void tw_check_not_on_stack(const void *at) {
   if ((uintptr_t)at - ((uintptr_t)TW_STATE & -TW_SPAN) < TW_SPAN) tw_wrong("a task waits, and others need something that is on its stack");
 }

@@ -13,6 +13,7 @@ pub fn test(name: String) Result<String, String> {
     "memory" => test_memory(),
     "large" => test_large(),
     "addresses" => test_addresses(),
+    "pins" => test_pins(),
     "no size" => test_overwritten(0),
     "no type" => test_overwritten(object.header(types.count(), 0)),
     "no type in a new object" => test_new_without_type(),
@@ -44,6 +45,17 @@ fn test_addresses() Result<String, String> {
   w = try w.collect_with(keep)
   w = try w.make_many(types.array_of_bytes, heap.block_size(), 1)
   .Ok("there was a place for a large object")
+}
+
+// Hardly anything is alive, but the stack knows an object in each block. So nothing can move, and that must not go on for ever.
+fn test_pins() Result<String, String> {
+  size := 4 * heap.block_size()
+  w := try world_in(16 * size, size, 2 * size, 1).make_many(types.pair, 0, size / 32)
+  w.old_words = false
+  w.on_stack = .Some(4)
+  w = try w.collect_with(w.roots.filter(fn(at) { at % heap.block_size() == 320 }))
+  w = try w.make_many(types.array_of_bytes, heap.block_size(), 1)
+  .Ok("there was room for a large object")
 }
 
 // Something wrote over the start of an object, so nobody can say where the next one begins. Without an error, looking

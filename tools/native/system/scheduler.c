@@ -127,8 +127,8 @@ static struct {
   struct { char *from, *to; } words[100];
   int count, word_count;
 } seen;
-static void see_reference(tw_ref r) {
-  if (r && seen.count < 100) seen.references[seen.count++] = r;
+static void see_place(tw_ref *at) {
+  if (*at && seen.count < 100) seen.references[seen.count++] = *at;
 }
 static void see_words(char *from, char *to) {
   if (seen.word_count < 100) seen.words[seen.word_count].from = from, seen.words[seen.word_count++].to = to;
@@ -156,7 +156,7 @@ static void expect_stack(int line, const char *whose, const struct task *t, cons
 }
 static void look_for_roots(void) {
   seen.count = seen.word_count = 0;
-  tw_each_task_root(see_reference, see_words);
+  tw_each_task_place(see_place, see_place, see_words);
 }
 #define ROOT(what, whose, r) expect_root(__LINE__, what, whose, r)
 #define STACK(a) expect_stack(__LINE__, (a)->name, ((struct tw_task *)(a)->handle)->runs, (a)->on_stack, (a)->end)
@@ -187,6 +187,7 @@ static void roots(void) {
   ROOT("what has come for the task", woken->name, given);
   ROOT("the function", new->name, new->function);
   ROOT("the error that nobody asked for", failed->name, failure);
+  ROOT("whose error it is", failed->name, failed->handle);
   STACK(sender);
   STACK(receiver);
   STACK(woken);

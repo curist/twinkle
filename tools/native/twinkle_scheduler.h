@@ -220,8 +220,8 @@ extern void (*tw_while_copying)(bool aside);
 // For tests: at once, although nobody needs the range.
 void tw_put_aside(struct task *t);
 #endif
-// Shows the collector the stack of a task that waits or is in a call, wherever it is.
-void tw_look_at_stack(const struct task *t, void (*words)(char *from, char *to));
+// Shows the collector the stack of a task that waits or is in a call, wherever it is, and the place of a reference in the state at its end.
+void tw_look_at_stack(const struct task *t, void (*place)(tw_ref *), void (*words)(char *from, char *to));
 
 // twinkle_on_thread.c. The task of the call that the thread is in waits from now on, and what belongs to the thread is with its loop.
 void tw_leave_call(struct tw_thread *t);

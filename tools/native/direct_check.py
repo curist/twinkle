@@ -47,11 +47,11 @@ TASKS, LOOP, RANGES, SCHEDULE = 'twinkle_tasks.c', 'twinkle_loop.c', 'twinkle_ra
 # Name, the driver and its case, the file, a pattern that is there once, what comes in its place, and what the error has to say.
 MISTAKES = [
     # What the collector gets to know about tasks.
-    ('the value of a waiting task is no root', 'scheduler.c', 'roots', TASKS, r'reference\(t->value\);', '{}',
+    ('the value of a waiting task is no root', 'scheduler.c', 'roots', TASKS, r'place\(&t->value\);', '{}',
      'what is sent by the task of sender is no root'),
-    ('a task does not keep what the program sees of it', 'scheduler.c', 'roots', TASKS, r'reference\(\(tw_ref\)t->seen_as\);', '{}',
+    ('a task does not keep what the program sees of it', 'scheduler.c', 'roots', TASKS, r'place\(\(tw_ref \*\)&t->seen_as\);', '{}',
      'what the program has of sender is no root'),
-    ('an error that nobody asked for is no root', 'scheduler.c', 'roots', TASKS, r'reference\(\(tw_ref\)tw_tasks\.unasked\[i\]\.failure\);', '{}',
+    ('an error that nobody asked for is no root', 'scheduler.c', 'roots', TASKS, r'place\(\(tw_ref \*\)&tw_tasks\.unasked\[i\]\.failure\);', '{}',
      'the error that nobody asked for of failed is no root'),
     ('the stack of a waiting task is not searched', 'scheduler.c', 'roots', RANGES, r'\n  words\(from, [^;]*;', '',
      'the stack of sender is not searched'),

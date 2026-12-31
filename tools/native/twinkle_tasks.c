@@ -282,15 +282,18 @@ void tw_channel_close(tw_ref r) {
 
 // ── What the collector has to know ────────────────────────────────────────────────────────
 
-static void look_at(const struct task *t, void (*reference)(tw_ref), void (*words)(char *, char *)) {
-  tw_look_at_stack(t, words);
-  reference(t->value);
-  reference((tw_ref)t->failure);
-  reference((tw_ref)t->seen_as);
+static void look_at(struct task *t, void (*place)(tw_ref *), void (*words)(char *, char *)) {
+  tw_look_at_stack(t, place, words);
+  place(&t->value);
+  place((tw_ref *)&t->failure);
+  place((tw_ref *)&t->seen_as);
 }
 
-void tw_each_task_root(void (*reference)(tw_ref), void (*words)(char *from, char *to)) {
-  look_at(&tw_tasks.top, reference, words);
-  for (const struct task *t = tw_tasks.newest; t; t = t->older) look_at(t, reference, words);
-  for (size_t i = 0; i < tw_tasks.unasked_count; i++) reference((tw_ref)tw_tasks.unasked[i].failure);
+void tw_each_task_place(void (*place)(tw_ref *), void (*weak)(tw_ref *), void (*words)(char *from, char *to)) {
+  look_at(&tw_tasks.top, place, words);
+  for (struct task *t = tw_tasks.newest; t; t = t->older) look_at(t, place, words);
+  for (size_t i = 0; i < tw_tasks.unasked_count; i++) {
+    place((tw_ref *)&tw_tasks.unasked[i].failure);
+    weak((tw_ref *)&tw_tasks.unasked[i].of);
+  }
 }

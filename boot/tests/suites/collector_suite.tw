@@ -106,6 +106,10 @@ fn test_sequences() Result<Void, String> {
   passes(["sequences", "1", "6", "2500"])
 }
 
+fn test_moves() Result<Void, String> {
+  passes(["moves"])
+}
+
 fn test_room() Result<Void, String> {
   passes(["room", "1"])
 }
@@ -119,6 +123,7 @@ fn test_limit() Result<Void, String> {
     "memory",
     "large",
     "addresses",
+    "pins",
     "no size",
     "no type",
     "no type in a new object",
@@ -268,6 +273,7 @@ pub fn suite() runner.Suite {
       test_not_for_programs_with_import_cycles,
     )
     .test("heaps of special shapes agree with the model", test_shapes)
+    .test("objects move when that is the only way to get memory", test_moves)
     .test("random programs agree with the model", test_sequences)
     .test("the memory that a program needs has a limit", test_room)
     .test("empty blocks give their memory to others", test_little_memory)

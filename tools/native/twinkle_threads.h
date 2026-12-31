@@ -193,6 +193,8 @@ void tw_unlock_without_state(void);
 #ifdef TW_CHECK_STOPS
 // A thread runs, so if somebody stops the others, it was asked too. With the lock.
 void tw_check_asked(void);
+// That this thread has stopped all others.
+void tw_check_stopped(void);
 // The thread waits for something that is not in here.
 void tw_check_outside(void);
 // Others use this while the task waits, so it cannot be on a stack.
@@ -208,6 +210,7 @@ bool tw_is_watcher(void);
 #else
 #define tw_check_tasks() ((void)0)
 #define tw_check_asked() ((void)0)
+#define tw_check_stopped() ((void)0)
 #define tw_check_outside() ((void)0)
 #define tw_check_not_on_stack(at) ((void)0)
 #define tw_threads_that_wait() 0

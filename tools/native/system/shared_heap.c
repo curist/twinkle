@@ -112,6 +112,12 @@ static void now(int step) {
   pthread_cond_broadcast(&step_done);
   pthread_mutex_unlock(&steps_lock);
 }
+static void one_more_step(void) {
+  pthread_mutex_lock(&steps_lock);
+  steps++;
+  pthread_cond_broadcast(&step_done);
+  pthread_mutex_unlock(&steps_lock);
+}
 static bool is_done(int step) {
   pthread_mutex_lock(&steps_lock);
   bool so = steps >= step;
@@ -296,6 +302,23 @@ static void someone_runs(struct worker *w) {
   }
 }
 
+// Each thread collects once, while all others are certain to run. So wherever one is in the list of threads, there is a collection that has to ask it.
+static void each_collects(struct worker *w) {
+  for (int round = 0; round < worker_count; round++) {
+    if (w->number == round) {
+      wait_outside_for_step((round + 1) * (worker_count - 1));
+      collect();
+      continue;
+    }
+    one_more_step();
+    go_round_until_somebody_stops_all();
+    tw_check();
+    // Whoever was not asked comes here during the stop, which waits for it.
+    tw_outside_begin();
+    tw_outside_end();
+  }
+}
+
 // The same while the second one is outside, and waits there for the first one.
 static void someone_is_outside(struct worker *w) {
   if (!w->number) {
@@ -386,7 +409,7 @@ static void someone_comes_back(struct worker *w) {
 }
 
 // The first one waits until the second one stands still, and that one begins a call.
-static void someone_leaves(struct worker *w) {
+static void leave_during_a_stop(struct worker *w, bool looks_again) {
   if (!w->number) {
     wait_outside_for_step(1);
     collect();
@@ -398,13 +421,18 @@ static void someone_leaves(struct worker *w) {
   now(1);
   go_round_until_somebody_stops_all();
   tw_outside_begin();
-  // Whoever gives back the lock looks whether somebody waits for ever.
-  pthread_mutex_lock(&tw_heap_lock);
-  tw_unlock_heap();
+  if (looks_again) {
+    // Whoever gives back the lock looks whether somebody waits for ever.
+    pthread_mutex_lock(&tw_heap_lock);
+    tw_unlock_heap();
+  }
   wait_for_step(2);
   tw_outside_end();
   look_at_it(mine);
 }
+static void someone_leaves(struct worker *w) { leave_during_a_stop(w, true); }
+// The call itself has to notice that nobody told the one that waits. After it nobody comes any more who could.
+static void someone_leaves_alone(struct worker *w) { leave_during_a_stop(w, false); }
 
 // Somebody has asked, and then the thread goes on with another stack, which nobody has asked.
 static void on_other_stack(void) {
@@ -529,6 +557,32 @@ static void short_calls(struct worker *w) {
   }
 }
 
+// Goes on when all are here. The sanitizer takes a lock between two threads for an order, and then what they do is no race for it. This has none, so
+// what they do between two meetings has no order, even if one processor runs one thread after the other.
+static void meet(void) {
+  static int came;
+  int before = __atomic_fetch_add(&came, 1, __ATOMIC_RELAXED);
+  while (__atomic_load_n(&came, __ATOMIC_RELAXED) < (before / worker_count + 1) * worker_count) {}
+}
+
+// Each needs its first block at the same time. Without collections, since nobody stands still here.
+static void both_take_a_block(struct worker *w) {
+  meet();
+  tw_ref volatile mine = 0;
+  make_into(&mine);
+  meet();
+  look_at_it(mine);
+}
+
+// Two objects that two threads mark can have their bits in the same word.
+static void both_set_bits(struct worker *w) {
+  static int64_t word;
+  meet();
+  for (int i = w->number; i < 64; i += 2) twinkle_raw__set_bits((int64_t)&word, (int64_t)((uint64_t)1 << i));
+  meet();
+  if (__atomic_load_n(&word, __ATOMIC_RELAXED) != -1) wrong("a bit is lost");
+}
+
 // A thread that a C library has started, whose stack is not like ours: where ours have a state there is no memory. It looks like an
 // overflow of one of ours to whoever only knows the two addresses.
 static void *touch_nothing(void *at) {
@@ -567,18 +621,23 @@ static const struct {
   const char *name;
   int threads;
   void (*work)(struct worker *);
+  bool never_collects;
 } cases[] = {
     {"runs", 2, someone_runs},
+    {"each", 3, each_collects},
     {"outside", 2, someone_is_outside},
     {"registers", 2, someone_has_it_in_a_register},
     {"reads", 2, someone_reads_outside},
     {"back", 3, someone_comes_back},
     {"leaves", 2, someone_leaves},
+    {"leaves_alone", 2, someone_leaves_alone},
     {"stack", 2, someone_changes_the_stack},
     {"turn", 2, a_turn_begins},
     {"ends", 2, someone_ends},
     {"marks", 5, all_mark},
     {"short", 4, short_calls},
+    {"blocks", 2, both_take_a_block, .never_collects = true},
+    {"bits", 2, both_set_bits},
     {"foreign", 1, a_foreign_thread_faults},
     {"two_errors", 2, two_end_the_program},
 };
@@ -597,6 +656,9 @@ static void make_many(struct worker *w) {
 }
 
 int main(int argc, char **argv) {
+  for (size_t i = 0; argc == 2 && i < sizeof cases / sizeof *cases; i++) {
+    if (cases[i].never_collects && !strcmp(argv[1], cases[i].name)) unsetenv("TW_GC_EVERY");
+  }
   tw_start_heap();
   if (argc == 5 && !strcmp(argv[1], "random")) {
     first_seed = strtoull(argv[2], 0, 10), thread_count = atoi(argv[3]), random_steps = atoi(argv[4]);

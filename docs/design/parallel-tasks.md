@@ -246,7 +246,7 @@ The word lies in the state of the thread, so one load and one jump that is never
 
 **A thread that waits in a system call** says before that it is *outside*, with its stack pointer and registers saved. The collector searches its stack and does not wait for it. When it comes
 back during a collection it waits until that is over. So that neither misses the other, each writes its own word first and then reads the other one. Nobody needs a lock for that, see [Long calls](long-calls.md#the-collector). It must not touch any object while outside: bytes for `write` are
-copied before, or belong to an object that its stack holds, which does not move.
+copied before, or belong to an object that its stack holds, which therefore [does not move](moving-objects.md).
 
 **Who marks:** the thread that ran out of its allowance. It takes the lock, asks for the stop, waits, and begins alone. In a large heap those that stand still help, see [parallel-marking.md](parallel-marking.md).
 If two threads want to collect, the second one stands still and then tries again.

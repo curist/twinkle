@@ -53,18 +53,19 @@ pub fn last(origin: Address, first: Address, at: Address) Address {
   0
 }
 
+// Where the lowest of the `bits` leads to that are in the word for `at`, but not behind `end`.
+fn address_of_first(bits: Int, at: Address, end: Address) Address {
+  end.min((at & -512) + 8 * raw.zeros_below(bits))
+}
+
 /// The first address with a bit from `at` on, or `end`. Both are multiples of 8.
 pub fn next(origin: Address, at: Address, end: Address) Address {
   for at < end {
-    bits := raw.load64(word_of(origin, at))
-    if (bits & bit_of(at)) != 0 {
-      return at
+    bits := raw.load64(word_of(origin, at)) & -bit_of(at)
+    if bits != 0 {
+      return address_of_first(bits, at, end)
     }
-    at = if bits == 0 {
-      (at & -512) + 512
-    } else {
-      at + 8
-    }
+    at = (at & -512) + 512
   }
   end
 }
@@ -75,7 +76,7 @@ pub fn next_only_in(first: Address, second: Address, at: Address, end: Address) 
   for at < end {
     bits := raw.load64(word_of(first, at)) & ~raw.load64(word_of(second, at)) & -bit_of(at)
     if bits != 0 {
-      return end.min((at & -512) + 8 * raw.zeros_below(bits))
+      return address_of_first(bits, at, end)
     }
     at = (at & -512) + 512
   }
@@ -85,4 +86,9 @@ pub fn next_only_in(first: Address, second: Address, at: Address, end: Address) 
 /// Takes all bits away.
 pub fn clear(h: Heap, table: Address) {
   raw.clear(table, (heap.end(h) - heap.start(h)) / 64)
+}
+
+/// Takes the bits of one block away.
+pub fn clear_block(origin: Address, block: Address) {
+  raw.clear(word_of(origin, block), heap.block_size() / 64)
 }

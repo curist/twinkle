@@ -6,7 +6,7 @@
 //! ones somewhere else give theirs back, as many as it takes and no more.
 //!
 //! So what is empty is never in the way of a large object, wherever it lies. What is in the way are
-//! blocks with at least one line that is alive, since objects never move.
+//! blocks with at least one line that is alive. Their objects only move when that is the last way to get memory, see `move`.
 //!
 //! The tables beside the heap are not counted. They have memory for the blocks up to the end of the
 //! heap, about a twentieth of them.
@@ -33,8 +33,8 @@ pub fn new_blocks(h: Heap, count: Int) Address {
   heap.set_first_without_memory(h, first)
   at := blocks.free_row(h, first.min(heap.first_empty(h)), count)
   if at == 0 {
-    // After a collection there may be room.
-    if heap.taken(h) == 0 {
+    // After a collection there may be room, or when objects have moved.
+    if heap.taken(h) == 0 and heap.has_moved(h) {
       heap.out_of_addresses()
     }
     return 0
