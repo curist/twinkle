@@ -9,7 +9,8 @@ and the exit code.
     tools/native/machine_code_programs.py --tools FOLDER          only builds what tools/native/machine_code/twk needs
 
 boot/tests/make_whole_program.tw makes the code, as a native program itself, and tools/native/machine_code/program.c runs it with the runtime of
-every program. Each one also runs with a collection at each allocation, and with objects that move then, see check.py. Traces are for
+every program. Each one also runs with a collection at each allocation, and with objects that move then, see check.py, and once more with everything that
+is left out because it is known, which has to give the same values. Traces are for
 machine_code_traces.py. A program that the code generator refuses is counted on its own. Only on macOS with arm64.
 """
 import argparse
@@ -43,6 +44,16 @@ def build_tools(twk, folder):
         os.replace(build_loader(twk, f'{folder}/{name}_files', *options), f'{folder}/{name}')
 
 
+def differences(mode, got, want):
+    return [f'{mode}: {difference(name, a, b)}' for name, a, b in zip(('prints', 'error', 'exit code'), got, want) if a != b]
+
+
+def known(tools, source, base):
+    """The code that also does what was left out because it is known, and stops if it was not."""
+    subprocess.run([f'{tools}/make', source, base, 'known'], check=True)
+    return ['run', f'{base}.code', f'{base}.plan']
+
+
 def judge(path, twk, tools, folder):
     """What is wrong with the program, and why the code generator refuses it, or nothing."""
     base = f'{folder}/{abs(hash(path))}'
@@ -55,7 +66,9 @@ def judge(path, twk, tools, folder):
     problems = []
     for mode, environment in {'as usual': {}, 'with collections': often(every(path)), 'with objects that move': moving(every(path))}.items():
         got = outcome([*WITH_FOLDER, f'{tools}/loader', 'run', f'{base}.code', f'{base}.plan'], environment)
-        problems += [f'{mode}: {difference(name, a, b)}' for name, a, b in zip(('prints', 'error', 'exit code'), got, want) if a != b]
+        problems += differences(mode, got, want)
+    got = outcome([*WITH_FOLDER, f'{tools}/loader', *known(tools, path, f'{base}_known')])
+    problems += differences('with what is known', got, want)
     return problems, []
 
 
@@ -84,10 +97,13 @@ def compiler_problems(twk, tools, folder):
             failed += 1
             print(f'FAILED the compiler checks itself, {name}')
     subprocess.run([twk, 'build', main, '-o', f'{folder}/wanted.wasm'], check=True, stdout=subprocess.DEVNULL)
-    outcome([*ours, 'build', main, '-o', f'{folder}/got.wasm'])
-    if not os.path.exists(f'{folder}/got.wasm') or not filecmp.cmp(f'{folder}/got.wasm', f'{folder}/wanted.wasm', shallow=False):
-        failed += 1
-        print('FAILED the compiler compiles itself: other bytes')
+    checked = [f'{tools}/parallel', *known(tools, main, f'{folder}/known')]
+    for name, command in {'': ours, ', with what is known': checked}.items():
+        got = f'{folder}/got{len(name)}.wasm'
+        said = outcome([*command, 'build', main, '-o', got], {}, 600)
+        if not os.path.exists(got) or not filecmp.cmp(got, f'{folder}/wanted.wasm', shallow=False):
+            failed += 1
+            print(f'FAILED the compiler compiles itself{name}: other bytes. {said}')
     print(f'the compiler: {failed} failed', flush=True)
     return failed
 

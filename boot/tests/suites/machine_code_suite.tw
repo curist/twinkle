@@ -9,7 +9,7 @@ use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.arm64.instructions.{Handed, bytes_on_stack}
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.compile.{compile_all}
-use compiler.codegen.native.make_ssa.{Signatures}
+use compiler.codegen.native.make_ssa.{Signatures, make_ssa}
 use compiler.codegen.native.place.{Data, no_data, place}
 use compiler.codegen.native.processor.{Fixup, Piece}
 use compiler.codegen.native.program.{whole_program}
@@ -118,13 +118,7 @@ fn test_random_functions_give_the_same_as_wasm() Result<Void, String> {
 
 fn problems_of(change: fn(LinkedModule) LinkedModule, starts: Starts) Vector<String> {
   program := change(machine_code.linked([long_functions.one()]))
-  case whole_program(
-    program,
-    starts,
-    fn(f) {
-      .Ok(f)
-    },
-  ) {
+  case whole_program(program, starts, make_ssa) {
     .Ok(_) => [],
     .Err(problems) => problems,
   }

@@ -5,6 +5,7 @@ use @std.testing as runner
 
 use compiler.codegen.c.names.{c_name}
 use compiler.codegen.native.compile.{compile, place_for}
+use compiler.codegen.native.make_ssa.{make_ssa}
 use compiler.codegen.native.place.{Placed}
 use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
@@ -55,9 +56,11 @@ fn made() Result<Made, String> {
   // With the functions of a longer program behind it.
   more := try fs.read_text("boot/tests/fixtures/parts/program.tw").map_err(fn(_) { "no fixture" })
   linked := pipeline.link(try programs.compile_native("${source}\n${more}"))
-  program := try whole_program(linked.code, linked.starts, fn(f) { compile(f, target) }).map_err(fn(
-    problems,
-  ) { problems.join("\n") })
+  program := try whole_program(
+    linked.code,
+    linked.starts,
+    fn(f, p) { compile(try make_ssa(f, p), target) },
+  ).map_err(fn(problems) { problems.join("\n") })
   data := program.data()
   data.positions = traces.positions("/root", linked.code.debug_files, program.functions)
   placed := try place_for(program.functions, data, target)
@@ -157,9 +160,11 @@ fn test_calls_lead_to_the_source() Result<Void, String> {
 // Without positions there are no tables either.
 fn test_no_traces() Result<Void, String> {
   linked := pipeline.link(try programs.compile_native("println(\"hi\")"))
-  program := try whole_program(linked.code, linked.starts, fn(f) { compile(f, target) }).map_err(fn(
-    problems,
-  ) { problems.join("\n") })
+  program := try whole_program(
+    linked.code,
+    linked.starts,
+    fn(f, p) { compile(try make_ssa(f, p), target) },
+  ).map_err(fn(problems) { problems.join("\n") })
   placed := try place_for(program.functions, program.data(), target)
   assert.equal((placed.tables.len(), placed.positions_size), (0, 0))
 }

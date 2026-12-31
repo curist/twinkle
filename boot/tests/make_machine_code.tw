@@ -101,6 +101,14 @@ fn main(folder: String, seed: Int, groups: Int) Void {
   others := unwrap(machine_code.in_ssa([wide, far, endless, long_functions.one()]))
   compiled.functions = .concat(random).concat(others)
   program := native_programs.program(compiled.functions)
+
+  // What is left out is done here, and compared with what our code uses in its place.
+  again := unwrap(native_programs.compiled_with_left_out(source, cases))
+  evaluated := native_programs.program(
+    again.functions
+      .concat(unwrap(machine_code.in_ssa_with_left_out(random_functions(seed, groups))))
+      .concat(unwrap(machine_code.in_ssa_with_left_out([wide, far, endless, long_functions.one()]))),
+  )
   calls := cases.map(fn(c) {
     (native_programs.symbol(c.function), c.args)
   })
@@ -119,10 +127,10 @@ fn main(folder: String, seed: Int, groups: Int) Void {
     }),
   )
   calls = .append((wide.name, [.I(3)])).append((far.name, [.I(2)])).append((far.name, [.I(5)]))
-  memory := native_programs.started(compiled, program)
+  memory := native_programs.started(again, evaluated)
   outcomes := collect call in calls {
     (name, args) := call
-    (_, outcome) := memory.run_in(program, name, args)
+    (_, outcome) := memory.run_in(evaluated, name, args)
     outcome
   }
 

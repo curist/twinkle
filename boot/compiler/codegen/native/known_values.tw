@@ -1,0 +1,559 @@
+//! Leaves out what is known already: the same calculation of the same values, and a question whose answer an earlier one has given.
+//!
+//! ```text
+//!   b1: c = i < n; branch c, b2, b3        b1: c = i < n; branch c, b2, b3
+//!   b2: x = i * 8 + a; d = i < n           b2: x = i * 8 + a; go b4
+//!       branch d, b4, b5
+//!   b4: y = i * 8 + a; ..                  b4: ..                              whoever needs y takes x
+//! ```
+//!
+//! A block begins with what was known at the end of the block that every way to it comes through. Nothing is done earlier than before, only left out.
+//! So nothing traps that did not, and no address is used before its check.
+
+use compiler.codegen.native.ssa.{
+  Arithmetic, Comparison, End, FloatArithmetic, Function, Kind, OneOperand, Op, Step, Value,
+}
+
+/// What a step gives that is not done.
+pub type Is = { Same(Value), Number(Int) }
+
+/// A step that was left out in front of the step with the number `before`. Tests do it again, to compare.
+pub type LeftOut = .{ before: Int, op: Op, kind: Kind, is: Is }
+
+/// `left_out` has those of each block.
+pub type WithoutKnown = .{ f: Function, left_out: Vector<Vector<LeftOut>> }
+
+/// What a comparison asks, or the opposite of it, as one of few forms. The operands are names, see `Walk`.
+type Form = {
+  // Of numbers and references
+  IsZero(Int),
+  AreEqual(Int, Int),
+  IsLess(Int, Int),
+  IsLessUnsigned(Int, Int),
+  // Only of floats. Of others it is the opposite of `IsLess`.
+  IsLessOrEqual(Int, Int),
+}
+
+type Asked = .{ form: Form, opposite: Bool }
+
+/// What is known at one point. Later points get a copy, so that it stays right for the other ways from here.
+type Known = .{
+  // By what is calculated, see `key`.
+  values: Dict<Int, Earlier>,
+  // By a comparison whether it is so.
+  answers: Dict<Int, Bool>,
+  // By the name of a value the number that it is.
+  numbers: Dict<Int, Int>,
+  // Another number behind each call.
+  since: Int,
+}
+
+/// A value, and since when there was no call when it was made.
+type Earlier = .{ value: Value, since: Int }
+
+type Walk = .{
+  kinds: Vector<Kind>,
+  // For each value the one that is used in its place.
+  new: Vector<Value>,
+  // For each value the first one that is the same constant, or itself. Whoever calculates with equal constants gets equal results,
+  // but the constants themselves are made again, since that is as cheap as keeping them.
+  names: Vector<Int>,
+  constants: Vector<Int?>,
+  // The first value with each constant. A sum of 1 and 2 can have 32 or 64 bits, so equal numbers of different kinds have different names.
+  // Floats are here by their bits.
+  first32: Dict<Int, Int>,
+  first64: Dict<Int, Int>,
+  first_float: Dict<Int, Int>,
+  // By their symbols
+  first_address: Dict<String, Int>,
+  // What each value is the answer to.
+  asked: Vector<Asked?>,
+  // Whether it is made from the address of an object, so that it is wrong after the object has moved.
+  is_inside: Vector<Bool>,
+  // How many times `since` has changed.
+  last: Int,
+}
+
+pub fn without_known_values(f: Function) WithoutKnown {
+  count := f.blocks.len()
+  calls := calls_until_the_end_of_loops(f)
+  w := Walk.{
+    kinds: f.kinds,
+    new: collect id in 0..f.kinds.len() {
+      Value.{ id }
+    },
+    names: collect id in 0..f.kinds.len() {
+      id
+    },
+    constants: Vector.make(f.kinds.len(), .None),
+    first32: Dict.new(),
+    first64: Dict.new(),
+    first_float: Dict.new(),
+    first_address: Dict.new(),
+    asked: Vector.make(f.kinds.len(), .None),
+    is_inside: Vector.make(f.kinds.len(), false),
+    last: 0,
+  }
+
+  // The blocks that lead to a block, of those that are reached at all and come before it.
+  from: Vector<Vector<Int>> = f.blocks.map(fn(_) {
+    []
+  })
+  before := Vector.make(count, 0)
+  nothing := Known.{ values: Dict.new(), answers: Dict.new(), numbers: Dict.new(), since: 0 }
+  at_end := Vector.make(count, nothing)
+  is_gone := Vector.make(count, false)
+  left_out: Vector<Vector<LeftOut>> = []
+
+  for at in 0..count {
+    known := nothing
+    if at > 0 {
+      ways := from[at]
+      if ways.len() == 0 {
+        is_gone[at] = true
+        continue
+      }
+      before[at] = ways.drop(1).fold(ways[0], fn(a, b) { common(before, a, b) })
+      known = at_end[before[at]]
+      if calls[at] or ways.any(fn(p) { at_end[p].since != at_end[ways[0]].since }) {
+        w.last = .inc()
+        known.since = w.last
+      } else {
+        known.since = at_end[ways[0]].since
+      }
+      if ways.len() == 1 {
+        known = case f.blocks[ways[0]].end {
+          .Branch(c, yes, no) => if yes == no {
+            known
+          } else {
+            known.learn(w, c, yes.id == at)
+          },
+          _ => known,
+        }
+      }
+    }
+    b := f.blocks[at]
+    steps: Vector<Step> = []
+    out: Vector<LeftOut> = []
+    for s in b.steps {
+      s.op = .with_values(w.new)
+      if s.results.len() != 1 {
+        steps = .append(s)
+        if can_move(s.op) {
+          w.last = .inc()
+          known.since = w.last
+        }
+        continue
+      }
+      v := s.results[0]
+      kind := f.kinds[v.id]
+      w = .with_step(kind, v, s.op)
+      case known.answer(w, v, s.op) {
+        .Some(.Same(earlier)) => {
+          out = .append(.{ before: steps.len(), op: s.op, kind, is: .Same(earlier) })
+          w.new[v.id] = earlier
+          w.names[v.id] = w.names[earlier.id]
+          continue
+        },
+        .Some(.Number(n)) => {
+          out = .append(.{ before: steps.len(), op: s.op, kind, is: .Number(n) })
+          s.op = .ConstInt(n)
+          w.asked[v.id] = .None
+          w = .with_step(kind, v, s.op)
+        },
+        .None => case w.key(s.op) {
+          .Some(key) => known.values[key] = .{ value: v, since: known.since },
+          .None => {},
+        },
+      }
+      steps = .append(s)
+      if can_move(s.op) {
+        w.last = .inc()
+        known.since = w.last
+      }
+    }
+    b.steps = steps
+    b.end = known.decided(w, b.end.end_with_values(w.new))
+    for to in b.end.targets() {
+      if to.id > at {
+        from[to.id] = .append(at)
+      }
+    }
+    f.blocks[at] = b
+    at_end[at] = known
+    left_out = .append(out)
+  }
+  .{ f: f.without_blocks(is_gone), left_out }
+}
+
+fn common(before: Vector<Int>, a: Int, b: Int) Int {
+  for a != b {
+    if a > b {
+      a = before[a]
+    } else {
+      b = before[b]
+    }
+  }
+  a
+}
+
+/// Whether objects can move meanwhile, so that no address inside of them is right behind it.
+fn can_move(op: Op) Bool {
+  case op {
+    .Call(_, _) => true,
+    .Check => true,
+    _ => false,
+  }
+}
+
+/// For each block whether a loop starts there that has a call.
+fn calls_until_the_end_of_loops(f: Function) Vector<Bool> {
+  until := Vector.make(f.blocks.len() + 1, 0)
+  out := Vector.make(f.blocks.len(), false)
+  for b, at in f.blocks {
+    until[at + 1] = until[at]
+    + if b.steps.any(fn(s) { can_move(s.op) }) {
+      1
+    } else {
+      0
+    }
+    for to in b.end.targets() {
+      if to.id <= at and until[at + 1] > until[to.id] {
+        out[to.id] = true
+      }
+    }
+  }
+  out
+}
+
+// ── What a value is ────────────────────────────────────────────────────
+
+/// Notes what a value is, as far as that follows from its step alone.
+fn with_step(w: Walk, kind: Kind, v: Value, op: Op) Walk {
+  case op {
+    .ConstInt(n) => {
+      w.constants[v.id] = .Some(n)
+      case kind {
+        .Int32 => case w.first32[n] {
+          .Some(first) => w.names[v.id] = first,
+          .None => w.first32[n] = v.id,
+        },
+        _ => case w.first64[n] {
+          .Some(first) => w.names[v.id] = first,
+          .None => w.first64[n] = v.id,
+        },
+      }
+    },
+    .ConstFloat(x) => case w.first_float[x.bits()] {
+      .Some(first) => w.names[v.id] = first,
+      .None => w.first_float[x.bits()] = v.id,
+    },
+    .AddressOf(sym) => case w.first_address[sym] {
+      .Some(first) => w.names[v.id] = first,
+      .None => w.first_address[sym] = v.id,
+    },
+    .Convert(.AsAddress, _) => w.is_inside[v.id] = true,
+    .Convert(.LowerHalf, a) => w.is_inside[v.id] = w.is_inside[a.id],
+    .Calculate(_, a, b) => w.is_inside[v.id] = kind == .Int64
+    and (w.is_inside[a.id] or w.is_inside[b.id]),
+    .Compare(how, a, b) => w.asked[v.id] = .Some(w.question(how, a, b)),
+    _ => {},
+  }
+  w
+}
+
+fn number(known: Known, w: Walk, name: Int) Int? {
+  case w.constants[name] {
+    .Some(n) => .Some(n),
+    .None => known.numbers[name],
+  }
+}
+
+fn question(w: Walk, how: Comparison, a: Value, b: Value) Asked {
+  (x, y) := (w.names[a.id], w.names[b.id])
+  is_float := w.kinds[a.id] == .Float64
+  equal := cond {
+    is_float => Form.AreEqual(x.min(y), x.max(y)),
+    w.constants[y] == .Some(0) => .IsZero(x),
+    w.constants[x] == .Some(0) => .IsZero(y),
+    _ => .AreEqual(x.min(y), x.max(y)),
+  }
+  case how {
+    .Equal => .{ form: equal, opposite: false },
+    .NotEqual => .{ form: equal, opposite: true },
+    .Less => .{ form: .IsLess(x, y), opposite: false },
+    .Greater => .{ form: .IsLess(y, x), opposite: false },
+    .LessEqual => if is_float {
+      .{ form: .IsLessOrEqual(x, y), opposite: false }
+    } else {
+      .{ form: .IsLess(y, x), opposite: true }
+    },
+    .GreaterEqual => if is_float {
+      .{ form: .IsLessOrEqual(y, x), opposite: false }
+    } else {
+      .{ form: .IsLess(x, y), opposite: true }
+    },
+    .LessUnsigned => .{ form: .IsLessUnsigned(x, y), opposite: false },
+    .GreaterUnsigned => .{ form: .IsLessUnsigned(y, x), opposite: false },
+    .LessEqualUnsigned => .{ form: .IsLessUnsigned(y, x), opposite: true },
+    .GreaterEqualUnsigned => .{ form: .IsLessUnsigned(x, y), opposite: true },
+  }
+}
+
+// ── What is known ──────────────────────────────────────────────────────
+
+/// The condition of a jump was not 0, or it was.
+fn learn(known: Known, w: Walk, condition: Value, yes: Bool) Known {
+  name := w.names[condition.id]
+  for true {
+    known = .note(.IsZero(name), !yes)
+    if !yes {
+      known.numbers[name] = 0
+    }
+    asked := case w.asked[name] {
+      .Some(asked) => asked,
+      .None => break,
+    }
+    if yes {
+      known.numbers[name] = 1
+    }
+    is_so := yes != asked.opposite
+    known = .note(asked.form, is_so)
+    case asked.form {
+      // The answer to another question, which was turned around.
+      .IsZero(x) => {
+        name = x
+        yes = !is_so
+      },
+      .AreEqual(x, y) => {
+        if is_so {
+          case known.number(w, y) {
+            .Some(n) => known.numbers[x] = n,
+            .None => case known.number(w, x) {
+              .Some(n) => known.numbers[y] = n,
+              .None => {},
+            },
+          }
+        }
+        break
+      },
+      _ => break,
+    }
+  }
+  known
+}
+
+fn note(known: Known, form: Form, is_so: Bool) Known {
+  case key_of(form) {
+    .Some(key) => known.answers[key] = is_so,
+    .None => {},
+  }
+  known
+}
+
+fn holds(known: Known, w: Walk, form: Form) Bool? {
+  same_number := fn(a: Int, b: Int) Bool? {
+    x := try known.number(w, a)
+    y := try known.number(w, b)
+    .Some(x == y)
+  }
+  case key_of(form) {
+    .Some(key) => case known.answers[key] {
+      .Some(is_so) => return .Some(is_so),
+      .None => {},
+    },
+    .None => {},
+  }
+  case form {
+    .IsZero(x) => .Some(try known.number(w, x) == 0),
+    .AreEqual(x, y) => same_number(x, y),
+    _ => .None,
+  }
+}
+
+/// What the step gives, if it need not be done.
+fn answer(known: Known, w: Walk, v: Value, op: Op) Is? {
+  case op {
+    .Compare(_, _, _) => {
+      asked := try w.asked[v.id]
+      is_so := try known.holds(w, asked.form)
+      .Some(
+        .Number(
+          if is_so == asked.opposite {
+            0
+          } else {
+            1
+          },
+        ),
+      )
+    },
+    .Either(c, a, b) => {
+      is_zero := try known.holds(w, .IsZero(w.names[c.id]))
+      .Some(
+        .Same(
+          if is_zero {
+            b
+          } else {
+            a
+          },
+        ),
+      )
+    },
+    _ => {
+      earlier := try known.values[try w.key(op)]
+      if earlier.since == known.since or is_worth_keeping(op) and !w.is_inside[v.id] {
+        .Some(.Same(earlier.value))
+      } else {
+        .None
+      }
+    },
+  }
+}
+
+/// Whether the result is kept for later behind a call. Something that takes one cheap instruction is made again, since it would need a register that
+/// calls leave as it is, or a place on the stack.
+fn is_worth_keeping(op: Op) Bool {
+  case op {
+    .Calculate(how, _, _) => case how {
+      .Mul => true,
+      .DivSigned => true,
+      .RemSigned => true,
+      _ => false,
+    },
+    .CalculateFloat(_, _, _) => true,
+    .Convert(how, _) => case how {
+      .SquareRoot => true,
+      .CountOnes => true,
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// The end of a block. It goes on without a question if the answer is known.
+fn decided(known: Known, w: Walk, end: End) End {
+  case end {
+    .Branch(c, yes, no) => case known.holds(w, .IsZero(w.names[c.id])) {
+      .Some(is_zero) => .Go(
+        .{
+          to: if is_zero {
+            no
+          } else {
+            yes
+          },
+          args: [],
+        },
+      ),
+      .None => end,
+    },
+    _ => end,
+  }
+}
+
+// ── Keys of what is known ──────────────────────────────────────────────
+
+// Two names of values, and above them what is done with them.
+names_in_key := 1 << 27
+
+/// None for a function with so many values that a name does not fit.
+fn pack(about: Int, a: Int, b: Int) Int? {
+  if a >= names_in_key or b >= names_in_key {
+    .None
+  } else {
+    .Some((about * names_in_key + a) * names_in_key + b)
+  }
+}
+
+/// The same for all steps that give the same. None for those that are always done.
+fn key(w: Walk, op: Op) Int? {
+  case op {
+    .Calculate(how, a, b) => {
+      (x, y) := (w.names[a.id], w.names[b.id])
+      if can_be_exchanged(how) {
+        pack(kind_of_arithmetic(how), x.min(y), x.max(y))
+      } else {
+        pack(kind_of_arithmetic(how), x, y)
+      }
+    },
+    .CalculateFloat(how, a, b) => pack(kind_of_floats(how), w.names[a.id], w.names[b.id]),
+    .Convert(how, a) => pack(kind_of_conversion(how), w.names[a.id], 0),
+    _ => .None,
+  }
+}
+
+/// `answers` has its own keys.
+fn key_of(form: Form) Int? {
+  case form {
+    .IsZero(x) => pack(0, x, 0),
+    .AreEqual(x, y) => pack(1, x, y),
+    .IsLess(x, y) => pack(2, x, y),
+    .IsLessUnsigned(x, y) => pack(3, x, y),
+    .IsLessOrEqual(x, y) => pack(4, x, y),
+  }
+}
+
+fn can_be_exchanged(op: Arithmetic) Bool {
+  case op {
+    .Add => true,
+    .Mul => true,
+    .And => true,
+    .Or => true,
+    .Xor => true,
+    .Sub => false,
+    .DivSigned => false,
+    .RemSigned => false,
+    .ShiftLeft => false,
+    .ShiftRight => false,
+    .ShiftRightUnsigned => false,
+  }
+}
+
+// Each of them another number.
+fn kind_of_arithmetic(op: Arithmetic) Int {
+  case op {
+    .Add => 0,
+    .Sub => 1,
+    .Mul => 2,
+    .DivSigned => 3,
+    .RemSigned => 4,
+    .And => 5,
+    .Or => 6,
+    .Xor => 7,
+    .ShiftLeft => 8,
+    .ShiftRight => 9,
+    .ShiftRightUnsigned => 10,
+  }
+}
+
+fn kind_of_floats(op: FloatArithmetic) Int {
+  case op {
+    .AddFloat => 11,
+    .SubFloat => 12,
+    .MulFloat => 13,
+    .DivFloat => 14,
+    .MinFloat => 15,
+    .MaxFloat => 16,
+  }
+}
+
+fn kind_of_conversion(op: OneOperand) Int {
+  case op {
+    .Negate => 17,
+    .Absolute => 18,
+    .RoundUp => 19,
+    .RoundDown => 20,
+    .RoundToZero => 21,
+    .SquareRoot => 22,
+    .CountOnes => 23,
+    .LowerHalf => 24,
+    .WithSign => 25,
+    .WithZeros => 26,
+    .InReference => 27,
+    .AsAddress => 28,
+    .AsReference => 29,
+    .ToFloat => 30,
+    .ToInt => 31,
+    .Bits => 32,
+    .FromBits => 33,
+  }
+}

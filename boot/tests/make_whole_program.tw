@@ -1,6 +1,6 @@
 // Writes machine code for a program, and the plan with which tools/native/machine_code/program.c runs it:
 //
-//   make_whole_program ENTRY OUT [counted | none]
+//   make_whole_program ENTRY OUT [counted | none | known]
 //
 // writes OUT.code and OUT.plan, and OUT.symbols for tools/native/machine_code_profile.py: where each function starts. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
 // yet, which it names.
@@ -9,12 +9,16 @@ use @std.proc
 use @std.time
 
 use compiler.codegen.native.compile.{compile, place_for}
+use compiler.codegen.native.make_ssa.{make_ssa}
 use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
+use compiler.codegen.native.references.{Program}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.target.{Target}
 use compiler.codegen.native.traces
+use compiler.codegen.wasm_ir.{FuncDef}
 use compiler.pipeline
+use tests.helpers.left_out.{make_with_left_out}
 use tests.helpers.native_programs
 
 fn unwrap<T>(result: Result<T, String>) T {
@@ -50,6 +54,18 @@ fn with_checks(f: Function, how: String) Function {
   f
 }
 
+/// `known`: does all that is left out because it is known, and compares.
+fn ssa_of(f: FuncDef, p: Program) Result<Function, String> {
+  if args.len() <= 3 {
+    return make_ssa(f, p)
+  }
+  if args[3] == "known" {
+    make_with_left_out(f, p)
+  } else {
+    .Ok(with_checks(try make_ssa(f, p), args[3]))
+  }
+}
+
 /// Says how long a step has taken since `from`, in milliseconds, if TWINKLE_TIMINGS is set. Gives the time now.
 fn took(step: String, from: Float) Float {
   now := time.now()
@@ -76,18 +92,11 @@ at = took("front", at)
 
 target := Target.{ cpu: .Arm64, system: .MacOs }
 
-fn finish(f: Function) Result<Piece, String> {
-  compile(
-    if args.len() > 3 {
-      with_checks(f, args[3])
-    } else {
-      f
-    },
-    target,
-  )
+fn make(f: FuncDef, p: Program) Result<Piece, String> {
+  compile(try ssa_of(f, p), target)
 }
 
-program := case whole_program(linked.code, linked.starts, finish) {
+program := case whole_program(linked.code, linked.starts, make) {
   .Ok(program) => program,
   .Err(problems) => {
     eprintln(problems.join("\n"))

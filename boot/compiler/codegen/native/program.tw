@@ -6,10 +6,10 @@ use compiler.codegen.c.module.{Starts}
 use compiler.codegen.c.versions.{is_in_c, place_in_state}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.calls
-use compiler.codegen.native.make_ssa.{Signatures, make_ssa, program_of}
+use compiler.codegen.native.make_ssa.{Signatures, program_of}
 use compiler.codegen.native.objects.{Objects}
 use compiler.codegen.native.place.{Data}
-use compiler.codegen.native.ssa.{Function}
+use compiler.codegen.native.references.{Program}
 use compiler.codegen.native.symbols.{of_data, of_global}
 use compiler.codegen.runtime.task_abi.{sym_task_create}
 use compiler.codegen.wasm_ir.{DataSegment, FuncDef, GlobalDef, Instr}
@@ -39,12 +39,12 @@ start_of_program := "start of the program"
 // Making one function takes longer than several with as much code, since more values live at the same time.
 globals_in_function := 50
 
-/// The program, or all that it has and the code generator does not know yet. `finish` makes a function from its SSA form, which
-/// is garbage at once. So that of one function for each task is in use, and not that of all.
+/// The program, or all that it has and the code generator does not know yet. `make` goes on to what is needed of a function, so that its SSA form is
+/// garbage at once. So that of one function for each task is in use, and not that of all.
 pub fn whole_program<F>(
   linked: LinkedModule,
   starts: Starts,
-  finish: fn(Function) Result<F, String>,
+  make: fn(FuncDef, Program) Result<F, String>,
 ) Result<WholeProgram<F>, Vector<String>> {
   problems := unsupported(linked, starts)
   if problems.len() > 0 {
@@ -55,7 +55,7 @@ pub fn whole_program<F>(
   signatures := calls.signatures(linked)
   known := program_of(linked)
   functions: Vector<F> = []
-  for made in parts.map(prepared.ours, fn(f) { finish(try make_ssa(f, known)) }) {
+  for made in parts.map(prepared.ours, fn(f) { make(f, known) }) {
     case made {
       .Ok(f) => functions = .append(f),
       .Err(problem) => problems = .append(problem),

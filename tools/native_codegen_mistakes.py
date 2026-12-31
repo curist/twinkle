@@ -19,6 +19,7 @@ MEMORY, PROGRAM = f'{NATIVE}/memory.tw', f'{NATIVE}/program.tw'
 CHOICES = f'{NATIVE}/choices.tw'
 COPIES = f'{NATIVE}/copies.tw'
 KNOWN = f'{NATIVE}/known_branches.tw'
+VALUES = f'{NATIVE}/known_values.tw'
 PLACE, TRACES = f'{NATIVE}/place.tw', f'{NATIVE}/traces.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
@@ -26,7 +27,7 @@ INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instru
 UPPER_HALF = f'{NATIVE}/arm64/upper_half.tw'
 MASKS = f'{NATIVE}/arm64/masks.tw'
 
-SUITES = ['native_ssa', 'native_shared', 'arm64', 'native_registers', 'machine_code', 'machine_code_traces']
+SUITES = ['native_ssa', 'native_known_values', 'native_shared', 'arm64', 'native_registers', 'machine_code', 'machine_code_traces']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
@@ -84,6 +85,21 @@ MISTAKES = [
     ('a piece of a loop is as long as the whole', CALLS, '.Either(is_long, next, end)', '.Either(is_long, end, end)'),
     ('the counter is above the end behind a loop', CALLS, 'compare(.Less).taken()', 'compare(.Greater).taken()'),
     ('elements further away are written to the first places', ARRAYS, 'size_of_header + i * bytes_of(width)', 'size_of_header'),
+    # What is known already
+    ('what one way has made is there behind both', VALUES, 'common(before, a, b)', 'a.max(b)'),
+    ('a call on one of two ways is not seen behind them', VALUES, 'at_end[p].since != at_end[ways[0]].since', 'p < 0'),
+    ('a call in a loop is not seen at its start', VALUES, 'if calls[at] or ways', 'if ways'),
+    ('nothing is forgotten at a call', VALUES, '    .Call(_, _) => true,', '    .Call(_, _) => false,'),
+    ('addresses inside of objects stay at a call', VALUES, 'earlier.since == known.since or is_worth_keeping(op) and !w.is_inside[v.id]', 'true'),
+    ('a difference can be exchanged', VALUES, '    .Sub => false,', '    .Sub => true,'),
+    ('a question has the answer of the other way', VALUES, 'yes.id == at', 'yes.id != at'),
+    ('a question goes the wrong way', VALUES, 'to: if is_zero {', 'to: if !is_zero {'),
+    ('floats that are not less are larger', VALUES, '  is_float := w.kinds[a.id] == .Float64', '  is_float := false'),
+    ('a number without a sign is less if it is with one', VALUES, '.IsLessUnsigned(x, y) => pack(3, x, y)', '.IsLessUnsigned(x, y) => pack(2, x, y)'),
+    ('an answer is not the opposite of another one', VALUES, 'yes != asked.opposite', 'yes'),
+    ('a value that is no number is one', VALUES, '        if is_so {\n          case known.number(w, y)', '        if true {\n          case known.number(w, y)'),
+    ('constants of 32 and of 64 bits are the same', VALUES, '.None => w.first32[n] = v.id,', '.None => {\n            w.first32[n] = v.id\n            w.first64[n] = v.id\n          },'),
+    ('the other one of two values is known', VALUES, '          if is_zero {\n            b', '          if !is_zero {\n            b'),
     # Whole programs
     ('tests begin like programs', PROGRAM, 'starts != .Once', 'false'),
     ('a program with tasks that others cannot stop is taken', PROGRAM, 'linked.switches == .AtWaits and has_tasks', 'false'),

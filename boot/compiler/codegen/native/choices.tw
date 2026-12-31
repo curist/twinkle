@@ -69,7 +69,7 @@ pub fn with_choices(f: Function) Function {
     }
   }
   if found {
-    without_blocks(f, is_gone)
+    f.without_blocks(is_gone)
   } else {
     f
   }
@@ -191,23 +191,4 @@ fn choice(f: Function, at: Int, r: Row) Function? {
   b.end = .Choose(x, places, r.other)
   f.blocks[at] = b
   .Some(f)
-}
-
-fn without_blocks(f: Function, is_gone: Vector<Bool>) Function {
-  new := Vector.make(f.blocks.len(), 0)
-  next := 0
-  for gone, at in is_gone {
-    new[at] = next
-    if !gone {
-      next = .inc()
-    }
-  }
-  f.blocks = collect b, at in f.blocks {
-    if is_gone[at] {
-      continue
-    }
-    b.end = .renumbered(new)
-    b
-  }
-  f
 }

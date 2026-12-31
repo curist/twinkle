@@ -212,6 +212,55 @@ fn used_by_callee(callee: Callee) Vector<Value> {
   }
 }
 
+/// The same step with other values in place of those that it uses. `new` has one for each value.
+pub fn with_values(op: Op, new: Vector<Value>) Op {
+  case op {
+    .ConstInt(_) => op,
+    .ConstFloat(_) => op,
+    .AddressOf(_) => op,
+    .LastOfStack => op,
+    .Calculate(how, a, b) => .Calculate(how, new[a.id], new[b.id]),
+    .CalculateFloat(how, a, b) => .CalculateFloat(how, new[a.id], new[b.id]),
+    .Convert(how, a) => .Convert(how, new[a.id]),
+    .Compare(how, a, b) => .Compare(how, new[a.id], new[b.id]),
+    .Either(c, a, b) => .Either(new[c.id], new[a.id], new[b.id]),
+    .Read(at, width, changes) => .Read(address_with(at, new), width, changes),
+    .Write(at, width, v) => .Write(address_with(at, new), width, new[v.id]),
+    .Publish(at, width, v) => .Publish(address_with(at, new), width, new[v.id]),
+    .ReadCell(at, width) => .ReadCell(address_with(at, new), width),
+    .WriteCell(at, width, v) => .WriteCell(address_with(at, new), width, new[v.id]),
+    .Swap(at, width, a, b) => .Swap(address_with(at, new), width, new[a.id], new[b.id]),
+    .Check => op,
+    .Call(callee, args) => .Call(callee_with(callee, new), args.map(fn(v) { new[v.id] })),
+  }
+}
+
+fn address_with(at: Address, new: Vector<Value>) Address {
+  at.base = new[at.base.id]
+  at.index = .map(fn(i) { new[i.id] })
+  at
+}
+
+fn callee_with(callee: Callee, new: Vector<Value>) Callee {
+  case callee {
+    .Known(_) => callee,
+    .Closure(v) => .Closure(new[v.id]),
+    .OfC(_) => callee,
+  }
+}
+
+pub fn end_with_values(end: End, new: Vector<Value>) End {
+  case end {
+    .Go(jump) => .Go(.{ to: jump.to, args: jump.args.map(fn(v) { new[v.id] }) }),
+    .Branch(c, yes, no) => .Branch(new[c.id], yes, no),
+    .Choose(v, blocks, other) => .Choose(new[v.id], blocks, other),
+    .Return(vs) => .Return(vs.map(fn(v) { new[v.id] })),
+    .TailCall(callee, args) => .TailCall(callee_with(callee, new), args.map(fn(v) { new[v.id] })),
+    .Trap(_) => end,
+    .Never => end,
+  }
+}
+
 /// Whether nothing changes if a step is left out whose results nobody uses.
 pub fn can_be_left_out(op: Op) Bool {
   case op {
@@ -273,4 +322,24 @@ pub fn renumbered(end: End, new: Vector<Int>) End {
     .Choose(v, blocks, other) => .Choose(v, blocks.map(to), to(other)),
     _ => end,
   }
+}
+
+/// Nothing may lead to the blocks that are gone.
+pub fn without_blocks(f: Function, is_gone: Vector<Bool>) Function {
+  new := Vector.make(f.blocks.len(), 0)
+  next := 0
+  for gone, at in is_gone {
+    new[at] = next
+    if !gone {
+      next = .inc()
+    }
+  }
+  f.blocks = collect b, at in f.blocks {
+    if is_gone[at] {
+      continue
+    }
+    b.end = .renumbered(new)
+    b
+  }
+  f
 }

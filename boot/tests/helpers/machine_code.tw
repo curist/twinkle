@@ -6,9 +6,11 @@ use compiler.codegen.native.check_registers.{check_registers}
 use compiler.codegen.native.check_ssa.{check_ssa}
 use compiler.codegen.native.make_ssa.{Signatures, make_ssa, program_of}
 use compiler.codegen.native.processor.{Processor}
+use compiler.codegen.native.references.{Program}
 use compiler.codegen.native.registers.{allocate}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.wasm_ir.{FuncDef}
+use tests.helpers.left_out.{make_with_left_out}
 
 /// Functions that only call each other, without types and globals.
 pub fn linked(funcs: Vector<FuncDef>) LinkedModule {
@@ -33,10 +35,22 @@ pub fn linked(funcs: Vector<FuncDef>) LinkedModule {
 }
 
 pub fn in_ssa(funcs: Vector<FuncDef>) Result<Vector<Function>, String> {
+  in_ssa_by(make_ssa, funcs)
+}
+
+/// With everything that `make_ssa` leaves out, and comparisons.
+pub fn in_ssa_with_left_out(funcs: Vector<FuncDef>) Result<Vector<Function>, String> {
+  in_ssa_by(make_with_left_out, funcs)
+}
+
+fn in_ssa_by(make: fn(FuncDef, Program) Result<Function, String>, funcs: Vector<FuncDef>) Result<
+  Vector<Function>,
+  String,
+> {
   known := program_of(linked(funcs))
   .Ok(
     collect f in funcs {
-      try make_ssa(f, known)
+      try make(f, known)
     },
   )
 }

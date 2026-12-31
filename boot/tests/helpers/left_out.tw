@@ -1,0 +1,66 @@
+//! Puts back what `without_known_values` has left out, and behind each step a comparison with the value that is used in its place.
+//!
+//! `check_known` is a function of the runtime for tests, with a version for each kind. `run_ssa` has it too, and asks more: whether somebody could have
+//! changed the value.
+
+use compiler.codegen.native.known_values.{WithoutKnown}
+use compiler.codegen.native.make_ssa.{Signatures, finished, make_without_known}
+use compiler.codegen.native.references.{Program}
+use compiler.codegen.native.ssa.{Function, Kind, Op, Signature, Step, Value}
+use compiler.codegen.native.symbols.{of_c}
+use compiler.codegen.wasm_ir.{FuncDef}
+
+pub fn check_of(kind: Kind) String {
+  case kind {
+    .Int32 => "check_known_int32",
+    .Int64 => "check_known_int64",
+    .Float64 => "check_known_float64",
+    .Reference => "check_known_reference",
+  }
+}
+
+pub fn with_signatures(known: Signatures) Signatures {
+  for kind in [Kind.Int32, .Int64, .Float64, .Reference] {
+    known[of_c(check_of(kind))] = Signature.{ params: [kind, kind], results: [] }
+  }
+  known
+}
+
+/// Like `make_ssa`, and with everything that it leaves out.
+pub fn make_with_left_out(f: FuncDef, program: Program) Result<Function, String> {
+  .Ok(finished(with_left_out(try make_without_known(f, program))))
+}
+
+fn with_left_out(w: WithoutKnown) Function {
+  f := w.f
+  for b, at in f.blocks {
+    out := w.left_out[at]
+    next := 0
+    steps: Vector<Step> = []
+    for i in 0..b.steps.len() + 1 {
+      for next < out.len() and out[next].before == i {
+        left := out[next]
+        next = .inc()
+        again := Value.{ id: f.kinds.len() }
+        f.kinds = .append(left.kind)
+        add := fn(results: Vector<Value>, op: Op) { Step.{ results, op, span: b.span } }
+        steps = .append(add([again], left.op))
+        known := case left.is {
+          .Same(v) => v,
+          .Number(n) => {
+            v := Value.{ id: f.kinds.len() }
+            f.kinds = .append(left.kind)
+            steps = .append(add([v], .ConstInt(n)))
+            v
+          },
+        }
+        steps = .append(add([], .Call(.OfC(check_of(left.kind)), [again, known])))
+      }
+      if i < b.steps.len() {
+        steps = .append(b.steps[i])
+      }
+    }
+    f.blocks[at].steps = steps
+  }
+  f
+}

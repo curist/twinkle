@@ -1,0 +1,371 @@
+// What is left out of a function because it is known already, and what has to be done again.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.native.check_ssa.{check_ssa}
+use compiler.codegen.native.make_ssa.{make_ssa, make_without_known, program_of}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+use tests.helpers.by_hand
+use tests.helpers.collections
+use tests.helpers.left_out.{make_with_left_out}
+use tests.helpers.machine_code
+use tests.helpers.many_arguments
+use tests.helpers.native_programs
+use tests.helpers.native_programs.{Case}
+use tests.helpers.numbers
+use tests.helpers.random_numbers.{random_functions}
+use tests.helpers.records
+use tests.helpers.run_ssa
+use tests.helpers.run_ssa.{Number, Outcome}
+
+nothing := program_of(machine_code.linked([]))
+
+// ── Programs ───────────────────────────────────────────────────────────
+
+// The evaluator stops if something that was left out gives another value than the one that is used.
+fn check_programs(source: String, cases: Vector<Case>) Result<Void, String> {
+  compiled := try native_programs.compiled(source, cases)
+  again := try native_programs.compiled_with_left_out(source, cases)
+  program := native_programs.program(compiled.functions)
+  program_again := native_programs.program(again.functions)
+  for f in again.functions {
+    again.signatures[f.name] = f.signature()
+  }
+  for f in again.functions {
+    try check_ssa(f, again.signatures)
+  }
+  got := collect c in cases {
+    native_programs.run(compiled, program, c)
+  }
+  expected := collect c in cases {
+    native_programs.run(again, program_again, c)
+  }
+  for outcome, i in expected {
+    try assert.ok(same(outcome, got[i]), cases[i].call_source())
+  }
+  .Ok
+}
+
+fn test_programs() Result<Void, String> {
+  try check_programs(numbers.source, numbers.cases)
+  try check_programs(records.source, records.cases)
+  try check_programs(collections.source, collections.cases.concat(collections.cases_at_indices()))
+  check_programs(many_arguments.source, many_arguments.cases)
+}
+
+fn test_instructions_by_hand() Result<Void, String> {
+  compiled := try native_programs.compiled_with_left_out("", [])
+  program := native_programs.program(compiled.functions)
+  for c in by_hand.calls {
+    (_, outcome) := native_programs
+      .started(compiled, program)
+      .run_in(program, c.function, [.I(c.value)])
+    right := case outcome {
+      .Gives(results) => c.gives == .Some(int(results[0])),
+      _ => c.gives == .None,
+    }
+    try assert.ok(right, "${c.function} with value ${c.value}")
+  }
+  .Ok
+}
+
+fn same(a: Outcome, b: Outcome) Bool {
+  case (a, b) {
+    (.Gives(xs), .Gives(ys)) => {
+      for x, i in xs {
+        if !x.same(ys[i]) {
+          return false
+        }
+      }
+      xs.len() == ys.len()
+    },
+    _ => a == b,
+  }
+}
+
+fn int(n: Number) Int {
+  case n {
+    .I(n) => n,
+    .F(_) => error("a float"),
+  }
+}
+
+fn test_random_functions() Result<Void, String> {
+  funcs := random_functions(5, 60)
+  program := native_programs.program(try machine_code.in_ssa(funcs))
+  again := native_programs.program(try machine_code.in_ssa_with_left_out(funcs))
+  for f, i in funcs {
+    if i % 3 == 2 {
+      args: Vector<Number> = [.I(5), .I(-3), .F(2.5), .I(1)]
+      try assert.ok(
+        same(run_ssa.run(program, f.name, args), run_ssa.run(again, f.name, args)),
+        f.name,
+      )
+    }
+  }
+  .Ok
+}
+
+// ── Single functions ───────────────────────────────────────────────────
+
+/// A function of two numbers with one more variable, how much of it is known, how many blocks are left, and some results.
+type Sample = .{
+  name: String,
+  body: Vector<Instr>,
+  left_out: Int,
+  blocks: Int,
+  gives: Vector<(Int, Int, Int)>,
+}
+
+a: Instr = .LocalGet(0)
+
+b: Instr = .LocalGet(1)
+
+fn n(x: Int) Instr {
+  .I64Const(x)
+}
+
+/// A decimal digit for the way that was taken.
+fn digit(condition: Vector<Instr>, digit: Int) Vector<Instr> {
+  condition.concat([.If(.None, [.LocalGet(2), n(digit), .I64Add, .LocalSet(2)], [])])
+}
+
+fn ask(condition: Vector<Instr>, yes: Vector<Instr>, no: Vector<Instr>) Vector<Instr> {
+  condition.concat([.If(.None, yes, no)])
+}
+
+call: Vector<Instr> = [a, .Call("other"), .Drop]
+
+samples: Vector<Sample> = [
+  .{
+    name: "the same sum twice",
+    body: [a, b, .I64Add, a, b, .I64Add, .I64Mul],
+    left_out: 1,
+    blocks: 1,
+    gives: [(2, 3, 25)],
+  },
+  .{
+    name: "a sum with exchanged operands",
+    body: [a, b, .I64Add, b, a, .I64Add, .I64Mul],
+    left_out: 1,
+    blocks: 1,
+    gives: [(2, 3, 25)],
+  },
+  .{
+    name: "a difference with exchanged operands",
+    body: [a, b, .I64Sub, b, a, .I64Sub, .I64Mul],
+    left_out: 0,
+    blocks: 1,
+    gives: [(2, 3, -1)],
+  },
+  .{
+    name: "equal constants",
+    body: [a, n(7), .I64Add, a, n(7), .I64Add, .I64Mul],
+    left_out: 1,
+    blocks: 1,
+    gives: [(3, 0, 100)],
+  },
+  .{
+    name: "different constants",
+    body: [a, n(7), .I64Add, a, n(8), .I64Add, .I64Mul],
+    left_out: 0,
+    blocks: 1,
+    gives: [(3, 0, 110)],
+  },
+  .{
+    name: "equal constants of two kinds",
+    body: [.I32Const(1), .I32Const(2), .I32Add, .I64ExtendI32S, n(1), n(2), .I64Add, .I64Mul],
+    left_out: 0,
+    blocks: 1,
+    gives: [(0, 0, 9)],
+  },
+  .{
+    name: "a cheap sum behind a call",
+    body: [a, b, .I64Add, .LocalSet(2)].concat(call).concat([a, b, .I64Add, .LocalGet(2), .I64Mul]),
+    left_out: 0,
+    blocks: 1,
+    gives: [(2, 3, 25)],
+  },
+  .{
+    name: "a product behind a call",
+    body: [a, b, .I64Mul, .LocalSet(2)].concat(call).concat([a, b, .I64Mul, .LocalGet(2), .I64Add]),
+    left_out: 1,
+    blocks: 1,
+    gives: [(2, 3, 12)],
+  },
+  .{
+    name: "a sum that was only made on one of two ways",
+    body: ask([a, .I64Eqz, .I32Eqz], [a, b, .I64Add, .LocalSet(2)], []).concat([
+      a,
+      b,
+      .I64Add,
+      .LocalGet(2),
+      .I64Mul,
+    ]),
+    left_out: 0,
+    blocks: 4,
+    gives: [(2, 3, 25), (0, 3, 0)],
+  },
+  .{
+    name: "a sum from before two ways",
+    body: [a, b, .I64Add, .LocalSet(2)]
+      .concat(ask([a, .I64Eqz, .I32Eqz], [b, .LocalSet(0)], []))
+      .concat([a, .LocalGet(2), .I64Mul, .LocalGet(2), b, .I64Add, .I64Add]),
+    left_out: 0,
+    blocks: 4,
+    gives: [(2, 3, 23), (0, 3, 6)],
+  },
+  .{
+    name: "the same question inside of its answers",
+    body: ask([a, b, .I64LtS], digit([a, b, .I64LtS], 1), digit([a, b, .I64LtS], 10)).concat([
+      .LocalGet(2),
+    ]),
+    left_out: 2,
+    blocks: 0,
+    gives: [(2, 3, 1), (3, 3, 0)],
+  },
+  .{
+    name: "questions with the same answer in other words",
+    body: ask(
+      [a, b, .I64LtS],
+      digit([b, a, .I64GtS], 1)
+        .concat(digit([a, b, .I64GeS], 10))
+        .concat(digit([b, a, .I64LeS], 100)),
+      digit([a, b, .I64GeS], 1000),
+    ).concat([.LocalGet(2)]),
+    left_out: 4,
+    blocks: 0,
+    gives: [(2, 3, 1), (3, 3, 1000)],
+  },
+  .{
+    name: "a question with other operands or without a sign",
+    body: ask([a, b, .I64LtS], digit([b, a, .I64LtS], 1).concat(digit([a, b, .I64LtU], 10)), []).concat([
+      .LocalGet(2),
+    ]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 10), (-1, 3, 0), (3, 2, 0)],
+  },
+  .{
+    name: "a question that was turned around",
+    body: ask([a, b, .I64Eq, .I32Eqz], digit([a, b, .I64Eq], 1), digit([a, b, .I64Eq], 10)).concat([
+      .LocalGet(2),
+    ]),
+    left_out: 2,
+    blocks: 0,
+    gives: [(2, 3, 0), (3, 3, 10)],
+  },
+  .{
+    name: "one number is not another one",
+    body: ask(
+      [a, n(4), .I64Eq],
+      digit([a, n(5), .I64Eq], 1)
+        .concat(digit([a, .I64Eqz], 10))
+        .concat(digit([a, n(4), .I64Eq], 100)),
+      digit([a, n(5), .I64Eq], 1000),
+    ).concat([.LocalGet(2)]),
+    left_out: 3,
+    blocks: 0,
+    gives: [(4, 0, 100), (5, 0, 1000), (0, 0, 0)],
+  },
+  .{
+    name: "a question behind its answers",
+    body: ask([a, b, .I64LtS], digit([a, .I64Eqz], 1), [])
+      .concat(digit([a, b, .I64LtS], 10))
+      .concat([.LocalGet(2)]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 10), (0, 3, 11), (3, 3, 0)],
+  },
+  .{
+    name: "floats that are not less need not be larger",
+    body: ask(
+      [a, .F64ConvertI64S, b, .F64ReinterpretI64, .F64Lt],
+      [],
+      digit([a, .F64ConvertI64S, b, .F64ReinterpretI64, .F64Ge], 1),
+    ).concat([.LocalGet(2)]),
+    left_out: 2,
+    blocks: 0,
+    // The bits of 1, of 9, and of something that is no number.
+    gives: [(4, 4607182418800017408, 1), (4, 4621256167635550208, 0), (4, 9221120237041090560, 0)],
+  },
+  .{
+    name: "a sum at the start of a loop that has a call",
+    body: [a, b, .I64Add, .LocalSet(2)].concat([
+      .Loop(
+        "again",
+        .None,
+        [a, b, .I64Add, .LocalSet(2)].concat(call).concat([a, .I64Eqz, .BrIf("again")]),
+      ),
+      .LocalGet(2),
+    ]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 5)],
+  },
+  .{
+    name: "a sum at the start of a loop without a call",
+    body: [a, b, .I64Add, .LocalSet(2)].concat([
+      .Loop(
+        "again",
+        .None,
+        [
+          a,
+          b,
+          .I64Add,
+          .LocalGet(2),
+          .I64Add,
+          .LocalSet(2),
+          .LocalGet(2),
+          n(30),
+          .I64LtS,
+          .BrIf("again"),
+        ],
+      ),
+      .LocalGet(2),
+    ]),
+    left_out: 1,
+    blocks: 0,
+    gives: [(2, 3, 30)],
+  },
+]
+
+fn test_samples() Result<Void, String> {
+  params: Vector<ValType> = [.I64, .I64]
+  other := FuncDef.{ name: "other", params: [.I64], results: [.I64], locals: [], body: [n(1)] }
+  problems: Vector<String> = []
+  for s in samples {
+    f := FuncDef.{ name: "f", params, results: [.I64], locals: [.I64], body: s.body }
+    known := program_of(machine_code.linked([f, other]))
+    w := try make_without_known(f, known)
+    left_out := w.left_out.fold(0, fn(sum, some) { sum + some.len() })
+    if left_out != s.left_out {
+      problems = .append("${s.name}: ${left_out} left out")
+    }
+    if s.blocks > 0 and w.f.blocks.len() != s.blocks {
+      problems = .append("${s.name}: ${w.f.blocks.len()} blocks")
+    }
+    for make in [make_ssa, make_with_left_out] {
+      program := native_programs.program([try make(f, known), try make(other, known)])
+      for expected in s.gives {
+        (x, y, result) := expected
+        case run_ssa.run(program, "f", [.I(x), .I(y)]) {
+          .Gives(results) => if int(results[0]) != result {
+            problems = .append("${s.name}: ${int(results[0])} and not ${result}")
+          },
+          _ => problems = .append("${s.name}: a trap"),
+        }
+      }
+    }
+  }
+  assert.equal(problems, [])
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("native known values")
+    .test("samples", test_samples)
+    .test("programs", test_programs)
+    .test("instructions by hand", test_instructions_by_hand)
+    .test("random functions", test_random_functions)
+}

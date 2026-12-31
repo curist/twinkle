@@ -67,6 +67,20 @@ __asm__(".globl _stop_here\n.p2align 2\n_stop_here:\n"
 // Each check of a program for tests, see boot/tests/make_whole_program.tw.
 static void check_counted(void) { tw_check(); }
 
+// What was left out of a function because it is known has to give the value that is used in its place, see boot/tests/helpers/left_out.tw.
+static void wrong_value(uint64_t now, uint64_t known) {
+  fprintf(stderr, "a value is %" PRIx64 ", and %" PRIx64 " was remembered\n", now, known);
+  abort();
+}
+static void check_known_int64(int64_t now, int64_t known) { if (now != known) wrong_value((uint64_t)now, (uint64_t)known); }
+static void check_known_int32(int32_t now, int32_t known) { if (now != known) wrong_value((uint32_t)now, (uint32_t)known); }
+static void check_known_reference(tw_ref now, tw_ref known) { if (now != known) wrong_value((uintptr_t)now, (uintptr_t)known); }
+static void check_known_float64(double now, double known) {
+  uint64_t a, b;
+  memcpy(&a, &now, 8), memcpy(&b, &known, 8);
+  if (a != b) wrong_value(a, b);
+}
+
 // ── By name ───────────────────────────────────────────────────────────────────────────────
 
 #define FUNCTION(name) {#name, (void *)name},
@@ -75,6 +89,7 @@ static const struct {
   void *at;
 } functions[] = {
     FUNCTION(new_array_filled) FUNCTION(new_array_from_data) FUNCTION(copy_array) FUNCTION(stop_here) FUNCTION(check_counted)
+    FUNCTION(check_known_int32) FUNCTION(check_known_int64) FUNCTION(check_known_float64) FUNCTION(check_known_reference)
 #include "functions.inc"
 };
 

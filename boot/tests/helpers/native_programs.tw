@@ -9,11 +9,13 @@ use compiler.codegen.native.make_ssa.{make_ssa, program_of}
 use compiler.codegen.native.objects
 use compiler.codegen.native.place.{Placed}
 use compiler.codegen.native.program.{WholeProgram, checked, values_of}
+use compiler.codegen.native.references
 use compiler.codegen.native.ssa.{Function, Kind}
 use compiler.codegen.native.symbols.{of_data, of_global}
 use compiler.codegen.refs.{fold_refs}
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
 use tests.helpers.by_hand
+use tests.helpers.left_out.{make_with_left_out, with_signatures}
 use tests.helpers.programs
 use tests.helpers.run_ssa
 use tests.helpers.run_ssa.{Memory, Number, Outcome, Program}
@@ -49,6 +51,23 @@ pub fn call_source(c: Case) String {
 
 /// The functions of the program that the cases call, and all that these call, and those of `by_hand`.
 pub fn compiled(source: String, cases: Vector<Case>) Result<WholeProgram<Function>, String> {
+  compiled_by(make_ssa, source, cases)
+}
+
+/// The same, and what `make_ssa` leaves out is done as well, and compared.
+pub fn compiled_with_left_out(source: String, cases: Vector<Case>) Result<
+  WholeProgram<Function>,
+  String,
+> {
+  compiled_by(make_with_left_out, source, cases)
+}
+
+type Make = fn(FuncDef, references.Program) Result<Function, String>
+
+fn compiled_by(make: Make, source: String, cases: Vector<Case>) Result<
+  WholeProgram<Function>,
+  String,
+> {
   lines := cases.map(fn(c) {
     "println(\"\${${call_source(c)}}\")"
   })
@@ -62,7 +81,7 @@ pub fn compiled(source: String, cases: Vector<Case>) Result<WholeProgram<Functio
   linked = checked(linked)
   linked.funcs = .concat(by_hand.with_checks)
   hand := by_hand.functions.concat(by_hand.with_checks)
-  from(linked, cases.map(fn(c) { symbol(c.function) }).concat(hand.map(fn(f) { f.name })))
+  from(make, linked, cases.map(fn(c) { symbol(c.function) }).concat(hand.map(fn(f) { f.name })))
 }
 
 type Found = .{ functions: Vector<String>, globals: Vector<String>, constants: Vector<String> }
@@ -89,7 +108,10 @@ fn made_in_place(f: FuncDef) Bool {
   f.body.len() == 0 and f.results.len() > 0
 }
 
-pub fn from(linked: LinkedModule, names: Vector<String>) Result<WholeProgram<Function>, String> {
+fn from(make: Make, linked: LinkedModule, names: Vector<String>) Result<
+  WholeProgram<Function>,
+  String,
+> {
   all: Dict<String, FuncDef> = Dict.new()
   for f in linked.funcs {
     all[f.name] = f
@@ -142,7 +164,7 @@ pub fn from(linked: LinkedModule, names: Vector<String>) Result<WholeProgram<Fun
   starts := FuncDef.{ name: start, params: [], results: [], locals: [], body: values_of(used) }
   program := program_of(linked)
   functions := collect f in needed.append(starts) {
-    try make_ssa(f, program)
+    try make(f, program)
   }
   constants := linked.data.filter(fn(d) { seen.has(of_data(d.name)) })
   .Ok(
@@ -151,7 +173,7 @@ pub fn from(linked: LinkedModule, names: Vector<String>) Result<WholeProgram<Fun
       globals: used,
       constants,
       objects: program.objects,
-      signatures: calls.signatures(linked),
+      signatures: with_signatures(calls.signatures(linked)),
       start,
       runs_task: .None,
       memory: .{ first: 1, most: 1000 },
