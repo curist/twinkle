@@ -69,6 +69,7 @@ pub fn leaves_zeros(i: Instruction) Bool {
     // These write nothing, or only fixed registers.
     .Cmp(_, _, _) => false,
     .CmpNumber(_, _, _) => false,
+    .TstNumber(_, _, _) => false,
     .Fcmp(_, _) => false,
     .Ccmp(_, _, _, _, _) => false,
     .CcmpNumber(_, _, _, _, _) => false,
@@ -79,6 +80,7 @@ pub fn leaves_zeros(i: Instruction) Bool {
     .JumpIf(_, _) => false,
     .JumpIfZero(_, _, _) => false,
     .JumpIfNotZero(_, _, _) => false,
+    .JumpIfBit(_, _, _, _) => false,
     .Call(_, _, _, _) => false,
     .TailCall(_, _, _, _) => false,
     .Return(_, _) => false,

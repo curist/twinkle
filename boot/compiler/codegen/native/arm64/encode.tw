@@ -12,7 +12,7 @@ use compiler.codegen.native.arm64.instructions.{
 use compiler.codegen.native.arm64.masks.{code_of_mask}
 use compiler.codegen.native.objects.{place_in_state}
 use compiler.codegen.native.processor.{
-  Allocated, AllocatedBlock, Fixup, FixupKind, Piece, Real, Register, real_registers,
+  Allocated, AllocatedBlock, AllocatedStep, Fixup, FixupKind, Piece, Real, Register, real_registers,
 }
 use compiler.codegen.native.ssa.{BlockId}
 use lib.source.span
@@ -40,6 +40,9 @@ pub fn encode(f: Allocated<Instruction>) Piece {
   }
   order := order_of(f)
   f = order.without_detours(f)
+  if words_at_most(f, frame) >= reach_of_bits {
+    f = without_short_jumps(f)
+  }
   starts := order.block_starts(f, frame)
   w := Writing.{ words: enter(frame), fixups: [], calls: [], span: span.unknown() }
   for b, i in f.blocks {
@@ -190,11 +193,57 @@ fn turned_around(b: AllocatedBlock<Instruction>) AllocatedBlock<Instruction>? {
       .JumpIf(c, to) => (Instruction.JumpIf(c.opposite(), next), to),
       .JumpIfZero(size, a, to) => (.JumpIfNotZero(size, a, next), to),
       .JumpIfNotZero(size, a, to) => (.JumpIfZero(size, a, next), to),
+      .JumpIfBit(a, bit, is_one, to) => (.JumpIfBit(a, bit, !is_one, next), to),
       _ => return .None,
     },
     _ => return .None,
   }
   .Some(.{ code: b.code.drop_last().append((.Runs(jump), at)), next: .Some(to) })
+}
+
+/// How many words a jump by one bit can go in each direction.
+reach_of_bits := 1 << 13
+
+/// With a jump at the end of each block.
+fn words_at_most(f: Allocated<Instruction>, frame: Frame) Int {
+  words := enter(frame).len()
+  for b in f.blocks {
+    for item in b.code {
+      (step, _) := item
+      words = words + words_of(step, frame)
+    }
+    words = .inc()
+  }
+  words
+}
+
+/// For a long function: two instructions for each jump by one bit, of which the second one reaches further.
+fn without_short_jumps(f: Allocated<Instruction>) Allocated<Instruction> {
+  f.blocks = .map(
+    fn(b) {
+      b.code = .flat_map(
+        fn(item) {
+          (step, at) := item
+          case step {
+            .Runs(i) => case i {
+              .JumpIfBit(a, bit, is_one, to) => {
+                condition := if is_one {
+                  Condition.Ne
+                } else {
+                  .Eq
+                }
+                [(.Runs(.TstNumber(.X, a, 1 << bit)), at), (.Runs(.JumpIf(condition, to)), at)]
+              },
+              _ => [item],
+            },
+            _ => [item],
+          }
+        },
+      )
+      b
+    },
+  )
+  f
 }
 
 fn block_starts(o: BlockOrder, f: Allocated<Instruction>, frame: Frame) Vector<Int> {
@@ -203,13 +252,7 @@ fn block_starts(o: BlockOrder, f: Allocated<Instruction>, frame: Frame) Vector<I
     start := at
     for item in b.code {
       (step, _) := item
-      at = at
-        + case step {
-          .Runs(instruction) => words_in(instruction, frame),
-          .Copy(_, _) => 1,
-          .Save(_, _) => 1,
-          .Load(_, _) => 1,
-        }
+      at = at + words_of(step, frame)
     }
     if o.goes_on(f, i).is_some() {
       at = .inc()
@@ -217,6 +260,15 @@ fn block_starts(o: BlockOrder, f: Allocated<Instruction>, frame: Frame) Vector<I
     start
   }
   o.leads_to.map(fn(i) { starts[i] })
+}
+
+fn words_of(step: AllocatedStep<Instruction>, frame: Frame) Int {
+  case step {
+    .Runs(instruction) => words_in(instruction, frame),
+    .Copy(_, _) => 1,
+    .Save(_, _) => 1,
+    .Load(_, _) => 1,
+  }
 }
 
 fn words_in(i: Instruction, frame: Frame) Int {
@@ -511,6 +563,7 @@ pub fn word(i: Instruction, distance: fn(BlockId) Int) Int {
     .Two(op, d, a) => two(op, no(a)) | no(d),
     .Cmp(size, a, b) => wide(size) | 0x6B00001F | no(b) << 16 | no(a) << 5,
     .CmpNumber(size, a, n) => wide(size) | 0x7100001F | n << 10 | no(a) << 5,
+    .TstNumber(size, a, n) => wide(size) | 0x7200001F | mask(size, n) | no(a) << 5,
     .Fcmp(a, b) => 0x1E602000 | no(b) << 16 | no(a) << 5,
     .Ccmp(size, a, b, c, or_else) => wide(size)
       | 0x7A400000 | no(b) << 16 | code(c) << 12 | no(a) << 5 | flags_for(or_else),
@@ -526,6 +579,20 @@ pub fn word(i: Instruction, distance: fn(BlockId) Int) Int {
     .JumpIf(c, to) => 0x54000000 | jump(to) | code(c),
     .JumpIfZero(size, a, to) => wide(size) | 0x34000000 | jump(to) | no(a),
     .JumpIfNotZero(size, a, to) => wide(size) | 0x35000000 | jump(to) | no(a),
+    // The highest bit of the number is where others have the size.
+    .JumpIfBit(a, bit, is_one, to) => {
+      words := distance(to)
+      if words < -reach_of_bits or words >= reach_of_bits {
+        error("internal: a function is too long for a jump by one bit")
+      }
+      bit >> 5 << 31
+        | if is_one {
+          0x37000000
+        } else {
+          0x36000000
+        }
+        | (bit & 31) << 19 | (words & 0x3FFF) << 5 | no(a)
+    },
     .Load(access, d, base, offset) => memory(access, true, offset) | no(base) << 5 | no(d),
     .Store(access, a, base, offset) => memory(access, false, offset) | no(base) << 5 | no(a),
     .LoadInOrder(access, d, base) => in_order(access) | 0x00DFFC00 | no(base) << 5 | no(d),

@@ -460,7 +460,46 @@ fn jump(name: String, condition: Vector<Instr>, holds: fn(Int) Bool) Vector<Samp
   ]
 }
 
+fn bit(n: Int) Vector<Sample> {
+  holds := fn(m: Int) { (m >> n & 1) == 1 }
+  whole := jump("bit ${n}", [.LocalGet(0), .I64Const(1 << n), .I64And, .I64Const(0), .I64Ne], holds)
+  if n < 32 {
+    whole.concat(
+      jump("bit ${n} of the half", half.concat([.I32Const(signed(1 << n)), .I32And]), holds),
+    )
+  } else {
+    whole
+  }
+}
+
 jumps: Vector<Sample> = jump("half", half, fn(n) { low(n) != 0 })
+  .concat([0, 3, 31, 32, 63].flat_map(bit))
+  .concat(
+    jump(
+      "two bits",
+      [.LocalGet(0), .I64Const(0x80000001), .I64And, .I64Const(0), .I64Ne],
+      fn(n) { (n & 0x80000001) != 0 },
+    ),
+  )
+  // The value is needed as well.
+  .append(.{
+    name: "a bit that is needed",
+    body: [
+      .LocalGet(0),
+      .I64Const(4),
+      .I64And,
+      .LocalTee(2),
+      .I64Eqz,
+      .If(.Some(.I64), [.I64Const(1)], [.LocalGet(2)]),
+    ],
+    gives: fn(n) {
+      if (n & 4) == 0 {
+        1
+      } else {
+        4
+      }
+    },
+  })
 
 all := samples.concat(inside).concat(bits).concat(jumps)
 

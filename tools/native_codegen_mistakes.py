@@ -129,6 +129,10 @@ MISTAKES = [
     ('a number for 32 bits is looked at as if it had 64', MASKS, '.W => n & 0xFFFFFFFF | n << 32,', '.W => n,'),
     ('a number is turned the wrong way', MASKS, 'is_64 << 22 | turns << 16', 'is_64 << 22 | (length - turns) % length << 16'),
     ('a part that comes back is taken for one of 64 bits', MASKS, 'length > 2 and', 'length > 4 and'),
+    # Jumps by one bit
+    ('a long function has short jumps', ENCODE, 'words_at_most(f, frame) >= reach_of_bits', 'words_at_most(f, frame) > 2 * reach_of_bits'),
+    ('a jump by one bit keeps its condition when its ways are exchanged', ENCODE, '(.JumpIfBit(a, bit, !is_one, next), to)', '(.JumpIfBit(a, bit, is_one, next), to)'),
+    ('the opposite bit in a long function', ENCODE, 'condition := if is_one {', 'condition := if !is_one {'),
     # Copies
     ('a copy of what changes is left out', COPIES, 'if !changes[from] and', 'if'),
     ('a copy that changes is left out', COPIES, 'and !changes[to] and', 'and'),

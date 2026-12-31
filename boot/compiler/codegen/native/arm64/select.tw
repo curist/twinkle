@@ -8,7 +8,7 @@ use compiler.codegen.native.arm64.instructions.{
   TwoRegisters, WithNumber, address_of_call, bytes_on_stack, convention, in_register, operands,
   renamed, zero,
 }
-use compiler.codegen.native.arm64.masks.{code_of_mask}
+use compiler.codegen.native.arm64.masks.{code_of_mask, only_bit}
 use compiler.codegen.native.arm64.upper_half.{without_needless_cuts}
 use compiler.codegen.native.copies.{without_copies}
 use compiler.codegen.native.processor.{
@@ -347,6 +347,29 @@ fn compared_with_zero(ctx: Context, v: Value) (Value, Bool)? {
       _ => .None,
     },
     .None => .None,
+  }
+}
+
+/// If `v` is one bit of another value, that value and the number of the bit. Not if something else needs `v`, which has a register then.
+fn one_bit(ctx: Context, c: Choosing, v: Value) (Value, Int)? {
+  if c.needed[v.id] {
+    return .None
+  }
+  case try ctx.made_by[v.id] {
+    .Calculate(op, a, b) => {
+      if op != .And {
+        return .None
+      }
+      for order in [(a, b), (b, a)] {
+        (x, mask) := order
+        case ctx.constant(mask).and_then(fn(n) { only_bit(size_of(ctx.f.kind_of(v)), n) }) {
+          .Some(bit) => return .Some((x, bit)),
+          .None => {},
+        }
+      }
+      .None
+    },
+    _ => .None,
   }
 }
 
@@ -811,6 +834,13 @@ fn end(ctx: Context, c: Choosing, end: End) Result<(Choosing, SelectedEnd), Stri
       ends := SelectedEnd.Splits([no], yes)
       case ctx.compared_with_zero(v) {
         .Some((a, is_zero)) => {
+          case ctx.one_bit(c, a) {
+            .Some(found) => {
+              (x, bit) := found
+              return .Ok((c.need([x]).write([.JumpIfBit(of(x), bit, is_zero, no)]), ends))
+            },
+            .None => {},
+          }
           size := size_of(ctx.f.kind_of(a))
           jump: Instruction = if is_zero {
             .JumpIfNotZero(size, of(a), no)

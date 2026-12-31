@@ -114,6 +114,8 @@ fn samples(register: fn(Int) Register) Vector<(Instruction, String)> {
     (.Cmp(.W, x(3), x(4)), "cmp w3, w4"),
     (.CmpNumber(.X, x(5), 4095), "cmp x5, #4095"),
     (.CmpNumber(.W, x(6), 0), "cmp w6, #0"),
+    (.TstNumber(.X, x(19), 1 << 40), "tst x19, #0x10000000000"),
+    (.TstNumber(.W, x(20), 6), "tst w20, #6"),
     (.Fcmp(d(1), d(2)), "fcmp d1, d2"),
     // The number has the flags N, Z, C and V.
     (.Ccmp(.X, x(1), x(2), .Lt, .Eq), "ccmp x1, x2, #4, lt"),
@@ -149,6 +151,9 @@ fn samples(register: fn(Int) Register) Vector<(Instruction, String)> {
     (.JumpIfZero(.W, x(2), to(101)), "cbz w2, #-4"),
     (.JumpIfNotZero(.X, x(3), to(4)), "cbnz x3, #16"),
     (.JumpIfNotZero(.W, x(4), to(1)), "cbnz w4, #4"),
+    (.JumpIfBit(x(1), 63, false, to(3)), "tbz x1, #63, #12"),
+    (.JumpIfBit(x(2), 5, true, to(102)), "tbnz w2, #5, #-8"),
+    (.JumpIfBit(x(3), 32, true, to(1)), "tbnz x3, #32, #4"),
     (.Load(.Double, x(1), x(2), 0), "ldr x1, [x2]"),
     (.Load(.Double, x(3), x(4), 32760), "ldr x3, [x4, #32760]"),
     (.Load(.Double, x(5), x(6), -31), "ldur x5, [x6, #-31]"),
@@ -597,6 +602,7 @@ fn test_no_jump_over_a_jump() Result<Void, String> {
     (Instruction.JumpIf(.Lt, to(1)), Instruction.JumpIf(.Ge, to(2))),
     (.JumpIfZero(.X, x, to(1)), .JumpIfNotZero(.X, x, to(2))),
     (.JumpIfNotZero(.W, x, to(1)), .JumpIfZero(.W, x, to(2))),
+    (.JumpIfBit(x, 40, true, to(1)), .JumpIfBit(x, 40, false, to(2))),
   ] {
     (long, short) := ways
     try assert.equal(f(long, 2), f(short, 1))
@@ -750,6 +756,79 @@ fn test_the_upper_half() Result<Void, String> {
   .Ok
 }
 
+// A jump by one bit over so many instructions goes to the right place, with a second instruction where it has to.
+fn test_jumps_by_one_bit() Result<Void, String> {
+  x := Register.Fixed(general(3))
+  reach := 1 << 13
+  for n in [1, reach - 10, reach - 5, reach - 4, reach - 3, reach - 2, reach - 1, reach, reach + 1] {
+    block := fn(steps: Vector<Instruction>, next: BlockId?) AllocatedBlock<Instruction> {
+      .{
+        code: steps.map(fn(i) {
+          (.Runs(i), span.unknown())
+        }),
+        next,
+      }
+    }
+    for is_back in [false, true] {
+      far := Vector.make(n, Instruction.Cmp(.X, x, x))
+      jump := fn(b: Int) { Instruction.JumpIfBit(x, 5, true, to(b)) }
+      blocks := if is_back {
+        [block([], .Some(to(1))), block(far.append(jump(1)), .Some(to(2)))]
+      } else {
+        [block([jump(2)], .Some(to(1))), block(far, .Some(to(2)))]
+      }
+      bytes := encode(.{ name: "f", slots: 0, blocks: blocks.append(block([.Brk(1)], .None)) }).bytes
+      words := collect i in 0..bytes.len() / 4 {
+        (collect k in 0..4 {
+          bytes[4 * i + k].to_int() << 8 * k
+        }).sum()
+      }
+      at := if is_back {
+        n
+      } else {
+        0
+      }
+      if words[at] >> 24 == 0x37 {
+        // tbnz
+        way := words[at] >> 5 & 0x3FFF
+        way = if way < reach {
+          way
+        } else {
+          way - 2 * reach
+        }
+        try assert.equal(
+          way,
+          if is_back {
+            -n
+          } else {
+            n + 1
+          },
+        )
+      } else {
+        // tst x3, #32 ; b.ne
+        try assert.ok(n >= reach - 5, "a second instruction for ${n}")
+        try assert.equal(words[at], 0xF27B007F)
+        way := words[at + 1] >> 5 & 0x7FFFF
+        way = if way < 1 << 18 {
+          way
+        } else {
+          way - (1 << 19)
+        }
+        try assert.equal(words[at + 1] & 0xFF00001F, 0x54000001)
+        try assert.equal(
+          way,
+          if is_back {
+            -n - 1
+          } else {
+            n + 1
+          },
+        )
+      }
+    }
+  }
+  .Ok
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("arm64")
@@ -761,6 +840,7 @@ pub fn suite() runner.Suite {
     .test("calls are filled in", test_calls_are_filled_in)
     .test("a loop that does nothing", test_a_loop_that_does_nothing)
     .test("no jump over a jump", test_no_jump_over_a_jump)
+    .test("jumps by one bit", test_jumps_by_one_bit)
     .test("two conditions need one jump", test_two_conditions_need_one_jump)
     .test("registers and calls", test_registers_and_calls)
     .test(

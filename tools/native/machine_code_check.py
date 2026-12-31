@@ -146,7 +146,7 @@ def mistakes(run, folder, expected):
 
 NATIVE = 'compiler/codegen/native'
 ENCODE, SELECT, OBJECTS = f'{NATIVE}/arm64/encode.tw', f'{NATIVE}/arm64/select.tw', f'{NATIVE}/objects.tw'
-UPPER_HALF = f'{NATIVE}/arm64/upper_half.tw'
+UPPER_HALF, MASKS = f'{NATIVE}/arm64/upper_half.tw', f'{NATIVE}/arm64/masks.tw'
 # What the code generator could do wrong for the collector: name, the choice of registers that shows it, and the changes: a file, the text to change,
 # and what it becomes. Without a collection the programs have to give the right results even so, which shows that only the collections notice it.
 HIDDEN = [
@@ -195,6 +195,8 @@ WRONG = [
     # Jumps
     ('a number is 0 when it is not', [(SELECT, 'return .Some((v, false))', 'return .Some((v, true))')]),
     ('a jump looks at the upper half', [(SELECT, '.JumpIfZero(size, of(a), no)', '.JumpIfZero(.X, of(a), no)')]),
+    ('a jump by one bit goes the other way', [(SELECT, '.JumpIfBit(of(x), bit, is_zero, no)', '.JumpIfBit(of(x), bit, !is_zero, no)')]),
+    ('a jump by one of two bits', [(MASKS, 'if (n & ones(bits)) == 1 << bit {', 'if (n & ones(bits) & ~0x80000000) == 1 << bit {')]),
     # Shifts and cuts inside other instructions
     ('a half is cut where the instruction cannot do it', [(SELECT, 'op == .WithZeros and can_be_half', 'op == .WithZeros')]),
     ('a number with its sign is cut', [(SELECT, 'op == .WithZeros and can_be_half', '(op == .WithZeros or op == .WithSign) and can_be_half')]),

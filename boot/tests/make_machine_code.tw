@@ -96,8 +96,9 @@ fn main(folder: String, seed: Int, groups: Int) Void {
   compiled := unwrap(native_programs.compiled(source, cases))
   random := unwrap(machine_code.in_ssa(random_functions(seed, groups)))
   wide := long_functions.wide(700)
+  far := long_functions.far_bits(3000)
   endless := long_functions.endless()
-  others := unwrap(machine_code.in_ssa([wide, endless, long_functions.one()]))
+  others := unwrap(machine_code.in_ssa([wide, far, endless, long_functions.one()]))
   compiled.functions = .concat(random).concat(others)
   program := native_programs.program(compiled.functions)
   calls := cases.map(fn(c) {
@@ -117,7 +118,7 @@ fn main(folder: String, seed: Int, groups: Int) Void {
       (c.function, [Number.I(c.value)])
     }),
   )
-  calls = .append((wide.name, [.I(3)]))
+  calls = .append((wide.name, [.I(3)])).append((far.name, [.I(2)])).append((far.name, [.I(5)]))
   memory := native_programs.started(compiled, program)
   outcomes := collect call in calls {
     (name, args) := call

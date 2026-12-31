@@ -68,6 +68,26 @@ pub fn wide(n: Int) FuncDef {
   function("wide ${n}", n, start.concat(middle).concat(sum_of(n)))
 }
 
+/// Jumps by one bit over all of its code, forward and back: the code runs only if the second bit is 1, and a second time after the first one.
+pub fn far_bits(n: Int) FuncDef {
+  // Not more than the constant of each step needs a register.
+  body := repeated(
+    n,
+    fn(i) {
+      [.LocalGet(1), .I64Const(i * 7919), .I64Xor, .I64Const(i), .I64Add, .LocalSet(1)]
+    },
+  )
+  again := body
+    .concat(add(2, 1))
+    .concat([.LocalGet(2), .I64Const(1), .I64And, .I32WrapI64, .BrIf("again")])
+  bit: Vector<Instr> = [.LocalGet(0), .I64Const(2), .I64And, .I64Const(0), .I64Ne]
+  function(
+    "far bits",
+    2,
+    bit.append(.If(.None, [.Loop("again", .None, again)], [])).append(.LocalGet(1)),
+  )
+}
+
 /// Calls itself until the stack is full.
 pub fn endless() FuncDef {
   function(

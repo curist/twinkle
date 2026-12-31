@@ -55,3 +55,17 @@ fn turned_left(part: Int, by: Int, length: Int) Int {
     (part << by | part >> length - by & ones(by)) & ones(length)
   }
 }
+
+/// The number of the bit, if only one is 1.
+pub fn only_bit(size: Size, n: Int) Int? {
+  bits := case size {
+    .W => 32,
+    .X => 64,
+  }
+  for bit in 0..bits {
+    if (n & ones(bits)) == 1 << bit {
+      return .Some(bit)
+    }
+  }
+  .None
+}

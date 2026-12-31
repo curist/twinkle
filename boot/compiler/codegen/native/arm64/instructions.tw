@@ -75,6 +75,8 @@ pub type Instruction = {
   // These set the flags. What reads the flags comes next, except for moves.
   Cmp(Size, Register, Register),
   CmpNumber(Size, Register, Int),
+  // Whether any of these bits is 1, which `Eq` and `Ne` say behind it. The number is one that `masks` has a code for.
+  TstNumber(Size, Register, Int),
   Fcmp(Register, Register),
   // Compares if the condition holds, and otherwise sets the flags so that the last condition holds.
   Ccmp(Size, Register, Register, Condition, Condition),
@@ -102,6 +104,8 @@ pub type Instruction = {
   JumpIf(Condition, BlockId),
   JumpIfZero(Size, Register, BlockId),
   JumpIfNotZero(Size, Register, BlockId),
+  // If the bit with this number is 1, or if it is 0.
+  JumpIfBit(Register, Int, Bool, BlockId),
   // With the registers that have the arguments, and those that get the results.
   // The last number is that of the bytes with arguments on the stack, which the callee takes away.
   Call(Target, Vector<Real>, Vector<Real>, Int),
@@ -182,6 +186,7 @@ pub fn operands(i: Instruction) Operands {
     .Two(_, d, a) => made(d, [a]),
     .Cmp(_, a, b) => read([a, b]),
     .CmpNumber(_, a, _) => read([a]),
+    .TstNumber(_, a, _) => read([a]),
     .Fcmp(a, b) => read([a, b]),
     .Ccmp(_, a, b, _, _) => read([a, b]),
     .CcmpNumber(_, a, _, _, _) => read([a]),
@@ -200,6 +205,7 @@ pub fn operands(i: Instruction) Operands {
     .JumpIf(_, _) => read([]),
     .JumpIfZero(_, a, _) => read([a]),
     .JumpIfNotZero(_, a, _) => read([a]),
+    .JumpIfBit(a, _, _, _) => read([a]),
     .Call(to, args, results, _) => .{
       reads: fixed(to.in_registers().concat(args)),
       changes: [],
@@ -252,6 +258,7 @@ pub fn renamed(i: Instruction, r: fn(Register) Register) Instruction {
     .Two(op, d, a) => .Two(op, r(d), r(a)),
     .Cmp(size, a, b) => .Cmp(size, r(a), r(b)),
     .CmpNumber(size, a, n) => .CmpNumber(size, r(a), n),
+    .TstNumber(size, a, n) => .TstNumber(size, r(a), n),
     .Fcmp(a, b) => .Fcmp(r(a), r(b)),
     .Ccmp(size, a, b, c, or_else) => .Ccmp(size, r(a), r(b), c, or_else),
     .CcmpNumber(size, a, n, c, or_else) => .CcmpNumber(size, r(a), n, c, or_else),
@@ -269,6 +276,7 @@ pub fn renamed(i: Instruction, r: fn(Register) Register) Instruction {
     .LastOfStack(d) => .LastOfStack(r(d)),
     .JumpIfZero(size, a, to) => .JumpIfZero(size, r(a), to),
     .JumpIfNotZero(size, a, to) => .JumpIfNotZero(size, r(a), to),
+    .JumpIfBit(a, bit, is_one, to) => .JumpIfBit(r(a), bit, is_one, to),
     .JumpIf(_, _) => i,
     .Call(_, _, _, _) => i,
     .TailCall(_, _, _, _) => i,
