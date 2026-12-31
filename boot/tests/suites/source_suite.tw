@@ -273,21 +273,21 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "line_col returns None for negative offset",
+      "line_col returns None for a place that is not known",
       fn() {
         reg := registry.empty()
         registry.add_file(reg, "test.tw", "hello")
-        s := span.new(0, -1, 5)
+        s := span.unknown()
         try assert.is_none(registry.line_col(reg, s))
         .Ok
       },
     )
     .test(
-      "line_text returns None for negative offset",
+      "line_text returns None for a place that is not known",
       fn() {
         reg := registry.empty()
         registry.add_file(reg, "test.tw", "hello")
-        s := span.new(0, -1, 5)
+        s := span.unknown()
         try assert.is_none(registry.line_text(reg, s))
         .Ok
       },
