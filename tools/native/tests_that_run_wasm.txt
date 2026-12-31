@@ -560,6 +560,7 @@ opaque types::a set is opaque
 opaque types::`opaque` stays a name
 collector::raw memory loads, stores, copies and clears
 collector::heaps of special shapes agree with the model
+collector::objects move when that is the only way to get memory
 collector::random programs agree with the model
 collector::the memory that a program needs has a limit
 collector::a program that holds too much ends

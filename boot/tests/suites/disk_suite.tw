@@ -5,10 +5,12 @@ use @std.json
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use compiler.query.diagnostics
 use lib.source.disk
 use lib.source.disk.{Disk}
 use tests.helpers.editor
 use tests.helpers.editor.{Client}
+use tests.helpers.programs
 
 fn in_new_folder(test: fn(String) Void!String) Void!String {
   folder := fs.make_temp_dir().ok().unwrap()
@@ -95,8 +97,27 @@ fn test_forgets(folder: String) Void!String {
   write(one, "x := 1\n")
   write(two, "x := 1\n")
   (files, _) := try asked(disk.empty(), one)
+  before := files.round
   (files, _) = try asked(files, two)
-  try assert.equal(files.keep_asked().files.keys(), [two])
+  try assert.equal(files.keep_asked_after(before).files.keys(), [two])
+  .Ok
+}
+
+// Whoever keeps a store and analyzes again must not need to know of rounds.
+fn test_each_analysis(folder: String) Void!String {
+  path := "${folder}/main.tw"
+  store := programs.prelude
+
+  for (text, errors) in [("x: Int = 1\n", 0), ("x: Int = \"a\"\n", 1), ("x: Int = 2\n", 0)] {
+    write(path, text)
+    result := diagnostics.analyze_workspace(
+      store,
+      .{ entry_uri: "file://${path}", project_root: folder, open_documents: [] },
+    )
+    store = result.cache
+    try assert.equal(result.diagnostics.len(), errors)
+  }
+
   .Ok
 }
 
@@ -152,6 +173,10 @@ pub fn suite() runner.Suite {
     )
     .test("a change of the same size is seen", fn() { in_new_folder(test_same_size) })
     .test("all who ask in a round get the same", fn() { in_new_folder(test_one_round) })
+    .test(
+      "each analysis sees what has changed since the last one",
+      fn() { in_new_folder(test_each_analysis) },
+    )
     .test("what nobody asked for is forgotten", fn() { in_new_folder(test_forgets) })
     .test(
       "the server sees new, changed and removed test files",

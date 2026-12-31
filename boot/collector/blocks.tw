@@ -130,7 +130,7 @@ fn clear(h: Heap, table: Address) {
   raw.clear(table, (heap.end(h) - heap.start(h) + (1 << 21) - 1 >> 21) * 8)
 }
 
-/// Something on a stack may be an address in this block. Nobody can change that, so all its objects have to stay.
+/// All its objects have to stay: something on a stack may be an address in this block, which nobody can change, or one of them has found no other place.
 pub fn pin(h: Heap, block: Address) {
   word := word_of(h, heap.pins(h), block)
   raw.store64(word, raw.load64(word) | bit_of(h, block))
@@ -144,26 +144,26 @@ pub fn clear_pins(h: Heap) {
   clear(h, heap.pins(h))
 }
 
-/// All objects of this block move away.
-pub fn set_leaving(h: Heap, block: Address, leaving: Bool) {
-  word := word_of(h, heap.leaving(h), block)
-  others := raw.load64(word) & ~bit_of(h, block)
-  raw.store64(
-    word,
-    if leaving {
-      others | bit_of(h, block)
-    } else {
-      others
-    },
-  )
+fn part_at(h: Heap, block: Address) Address {
+  heap.parts(h) + (block - heap.start(h) >> 15) * 4
 }
 
-pub fn is_leaving(h: Heap, block: Address) Bool {
-  has(h, heap.leaving(h), block)
+/// The part of a move in which all objects of this block go to other ones, from 1 on. 0 if they stay, and `has_left` when they are gone.
+pub fn part(h: Heap, block: Address) Int {
+  raw.load32(part_at(h, block))
 }
 
-pub fn clear_leaving(h: Heap) {
-  clear(h, heap.leaving(h))
+pub fn set_part(h: Heap, block: Address, part: Int) {
+  raw.store32(part_at(h, block), part)
+}
+
+/// Nothing goes to a block that was left in the same move: what was written down about its objects still has their old addresses.
+pub fn has_left() Int {
+  (1 << 32) - 1
+}
+
+pub fn clear_parts(h: Heap) {
+  raw.clear(heap.parts(h), (heap.end(h) - heap.start(h) >> 15) * 4)
 }
 
 // ── Large objects ──────────────────────────────────────────────────────

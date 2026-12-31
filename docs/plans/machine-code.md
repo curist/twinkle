@@ -83,7 +83,29 @@ Then the author decides: go on, go on for `twk run` and tests only, or stop.
 - Is it one backend for development, or the only native one some day?
 - How do we test it: all programs of the native tests and the random programs, compared with C and Wasm?
 
-## What to read first
+## The first version
 
-To be looked up and checked before it is relied on: ANF and SSA as the same thing, building SSA without dominance frontiers, register allocation on SSA form, linear scan on SSA form, copying prepared
-pieces of machine code, and how Go, OCaml, Cranelift and MIR do it.
+Agreed with the author as good enough for an early version. Each part is a known method, and the simple one of its kind:
+
+1. **SSA in our optimizer,** with inlining and the simple cleanup measured above.
+2. **Greedy instruction selection.** Take the largest pattern that fits, with a handful of patterns: a comparison with its branch, an address with its load or store, constants inside of instructions.
+3. **Linear scan for registers, directly on SSA.** Most of the care goes here.
+
+The guess is 50 to 70% of the speed of clang's `-O2`. No paper below measures this combination against LLVM, so step 2 of the survey has to.
+
+## What the papers say
+
+- **[TPDE](https://arxiv.org/abs/2505.22610)** (Schwarz, Kamm, Engelke, 2025) selects instructions, assigns registers and writes the bytes in one pass over SSA. For code that was already optimized, on ARM, it compiles 80 times
+  faster than the backend of LLVM `-O1`, and the programs take 1.77 times as long. The authors blame mainly LLVM's better registers and instruction selection. So one pass alone is not enough for our goal.
+- **[Near-optimal instruction selection on DAGs](https://doi.org/10.1145/1356058.1356065)** (Koes, Goldstein, 2008) finds the best choice in 99.7% of the cases where it is known. Against the greedy selector that LLVM had then, the
+  final code is only 1.2% smaller on average. That is size on x86, not speed, but it is why we begin with the greedy way.
+- **[Survey on instruction selection](https://arxiv.org/abs/1306.4898)** (Hjort Blindell, 2013), read in parts. The way of Davidson and Fraser, which GCC uses in a variant, is simple too: translate each operation naively, then combine
+  neighbouring instructions. An alternative if patterns become too many.
+- **[Linear scan register allocation on SSA form](https://doi.org/10.1145/1772954.1772979)** (Wimmer, Franz, 2010): on SSA, finding out how long values live needs no data flow analysis, and SSA is resolved together with the moves that linear scan
+  inserts anyway. In the client compiler of HotSpot, the backend became 13 to 19% faster, with equally good code. It wants all blocks of a loop next to each other. Loops with several entrances need special care there; Twinkle has no
+  `goto`, so they do not occur.
+- **[Copy-and-patch](https://doi.org/10.1145/3485513)** (Xu, Kjolstad, 2021) glues prepared pieces of machine code together. Not for us: the pieces have to be made with clang, and the speed depends on the programs. It was 14% faster than
+  LLVM `-O0` for database queries in that paper, and 2.4 times slower in the measurements of TPDE.
+- **[QBE](https://c9x.me/compile/)**, a small backend, has the goal of 70% of the performance in 10% of the code. That is its goal, not a measurement of ours.
+
+Still to look up before it is relied on: ANF and SSA as the same thing, building SSA without dominance frontiers, and how Go, OCaml, Cranelift and MIR do it.

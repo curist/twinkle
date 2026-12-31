@@ -24,6 +24,7 @@ pub type Found = .{ disk: Disk, files: Vector<String> }
 
 /// The absolute paths of these entries of a project. A folder stands for each file in it that has test blocks.
 pub fn of_entries(entries: Vector<String>, root: String, disk: Disk) Found!String {
+  disk = .next_round()
   files: Vector<String> = []
 
   for entry in entries {

@@ -1,7 +1,8 @@
 //! The files as they are on disk. A file is only read again if it can have changed.
 //!
 //! The store of a program that goes on, such as the language server, keeps this from one round to the next. In a round each file
-//! is looked at once, so all who ask in it get the same text, and the next round finds what changed meanwhile.
+//! is looked at once, so all who ask in it get the same text, and the next round finds what changed meanwhile. Whoever reads the files of a
+//! program begins a round, not the one who asks for that: with an old round, edits would be made to texts that are gone.
 //!
 //! Whether a file has changed is told by its size and the time of its last change. That time is only known in seconds, so a
 //! file can change without a trace in the second in which it was read. A text is trusted only if the file already looked the same
@@ -85,10 +86,10 @@ pub fn forget(disk: Disk, path: String) Disk {
   disk
 }
 
-/// Forgets the files that nobody asked for in this round.
-pub fn keep_asked(disk: Disk) Disk {
+/// Forgets the files that nobody asked for after the round `before`.
+pub fn keep_asked_after(disk: Disk, before: Int) Disk {
   for path, file in disk.files {
-    if file.round != disk.round {
+    if file.round <= before {
       disk.files = .remove(path)
     }
   }

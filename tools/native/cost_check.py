@@ -90,9 +90,9 @@ def measure_server(folder, limits):
     subprocess.run([os.environ['TWK_BUILDS'], 'build', f'{folder}/boot/server_costs.tw', '--native', '-o', exe], check=True,
                    capture_output=True, env={**os.environ, 'TWINKLE_STORE': f'{folder}/store', 'TWINKLE_C_RUNTIME': f'{folder}/runtime'})
     least = {}
-    # With one task the same is done in the same order each time. Collections still fall into other steps.
+    # The program does the same in the same order each time. Collections still fall into other steps.
     for run in range(MORE_RUNS):
-        p = subprocess.run([exe, f'{folder}/boot'], check=True, capture_output=True, text=True, env={**os.environ, 'TW_CORES': '1'})
+        p = subprocess.run([exe, f'{folder}/boot'], check=True, capture_output=True, text=True)
         for line in p.stdout.splitlines():
             unit, number, name = line.split('\t')
             least[name, unit] = min(int(number), least.get((name, unit), 1 << 62))

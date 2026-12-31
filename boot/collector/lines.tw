@@ -56,11 +56,9 @@ fn next(origin: Address, at: Address, end: Address) Address {
   at + raw.zeros_below(bits) * heap.line_size()
 }
 
-/// Makes all lines free.
-pub fn clear(h: Heap) {
-  size := (heap.end(h) - heap.start(h)) / reach_of_word() * 8
-  raw.clear(heap.lines(h), size)
-  raw.clear(heap.ranges(h), size)
+/// Takes all bits away from one of the tables.
+pub fn clear(h: Heap, table: Address) {
+  raw.clear(table, (heap.end(h) - heap.start(h)) / reach_of_word() * 8)
 }
 
 /// All lines of a block are free.

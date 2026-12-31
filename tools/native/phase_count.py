@@ -45,8 +45,8 @@ static uint64_t tw_retired(void) {
 CHANGES = [
     ('tools/native/twinkle_host.h', 'static double host_twinkle_runtime_now(void) {\n  return (double)(tw_nanoseconds() - tw_start_time) / 1e6;',
      COUNTER + 'extern uint64_t tw_collecting;\nstatic double host_twinkle_runtime_now(void) {\n  return (double)(tw_retired() - tw_collecting) / 1e6;'),
-    ('tools/native/twinkle_heap.c', 'static __attribute__((noinline)) void collect(void) {\n',
-     COUNTER + 'uint64_t tw_collecting;\nstatic __attribute__((noinline)) void collect(void) {\n  uint64_t retired = tw_retired();\n'),
+    ('tools/native/twinkle_heap.c', 'static __attribute__((noinline)) bool collect(bool (*goes_on)(void)) {\n',
+     COUNTER + 'uint64_t tw_collecting;\nstatic __attribute__((noinline)) bool collect(bool (*goes_on)(void)) {\n  uint64_t retired = tw_retired();\n'),
     ('tools/native/twinkle_heap.c', '  if (used > stats.most_used) stats.most_used = used;\n',
      '  if (used > stats.most_used) stats.most_used = used;\n  tw_collecting += tw_retired() - retired;\n'
      '  fprintf(stderr, "[collecting] %f\\n", (double)tw_collecting / 1e6);\n'),
