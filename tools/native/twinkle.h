@@ -707,6 +707,8 @@ tw_ref tw_task_create(tw_ref function);
 tw_ref tw_task_await(tw_ref task);
 tw_ref tw_task_try_await(tw_ref task);
 void tw_yield(void);
+// How many of them can run at once. A program without tasks can ask, and stays one.
+int64_t rt_task__parallelism(void);
 void tw_sleep(int64_t ms);
 // What there is to read, at most `most` bytes, as soon as there is something. No bytes are the end, and null means that
 // nothing came in time. A negative time is no limit. Freed by the caller.

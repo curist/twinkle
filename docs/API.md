@@ -99,6 +99,32 @@ A computation that can run beside others. Tasks may run at the same time on seve
 | `Task.await` | `fn<T>(task: Task<T>) T` | Suspend until `task` completes, then return its result; propagates a task failure as a trap |
 | `Task.try_await` | `fn<T>(task: Task<T>) Result<T, String>` | Suspend until `task` completes; return `.Ok(value)` on success or `.Err(message)` for any failure raised by the task, including runtime traps |
 | `Task.yield` | `fn() Void` | Give other tasks a turn, if any can go on. It does not mean that all of them have run: to wait for a task, use `await` or a channel |
+| `Task.parallelism` | `fn() Int` | How many tasks can really run at once, at least 1. In a native program it is the number of threads that run its tasks, which is that of the processors it may use, also in a container. On Wasm it is always 1. It does not change while the program runs, and to ask starts no thread |
+
+Tasks that wait, for a connection, a file or each other, cost little, and there can be many more of them than `Task.parallelism()`: a server starts one for each connection and needs none of this. The number is for work that only calculates. That goes faster in as many parts as can run at once, and not in more:
+
+```tw
+fn square_sum(from: Int, to: Int) Int {
+  sum := 0
+  for i in from..to {
+    sum = sum + i * i
+  }
+  sum
+}
+
+n := 1000000
+parts := Task.parallelism()
+tasks := collect part in 0..parts {
+  Task.spawn(fn() { square_sum(n * part / parts, n * (part + 1) / parts) })
+}
+total := 0
+for task in tasks {
+  total = total + task.await()
+}
+println(total)
+```
+
+The sum is the same with any number of parts. If some parts take much longer than others, make more parts than tasks, and let each task take the next one when it is done.
 
 ### `Channel<T>`
 

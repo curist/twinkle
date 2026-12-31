@@ -27,6 +27,7 @@ MISTAKES = [
     ('update does not look at the cell again', PROGRAM, r'TW_SWAP_FIELD\((\w+), (\S+), (\w+), (\w+), (\w+)\)',
      r'(TW_STORE_CELL(\1, \2, \3, \5), 1)'),
     ('a value keeps its owner when it is shared', PROGRAM, r'TW_CHANGE_SHARED_NUMBER\(\w+, .*, f_own, 0\);', ';'),
+    ('a dict keeps its owner when it is shared', PROGRAM, r'TW_CHANGE_SHARED_NUMBER\(rt_types__PDict, .*, f_own, 0\);', ';'),
     ('nobody refuses a change of the cell', PROGRAM, r'user__cell_must_not_be_in_update\(\w+\);', ';'),
     ('an update stays in the list', PROGRAM, UPDATE + r'loop0(?s:.*?))TW_STATE->cells_in_update = \w+;', r'\1'),
     ('all tasks have one list', PROGRAM, r'TW_STATE->cells_in_update', '(*(tw_ref *)&tw_memory)'),

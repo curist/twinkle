@@ -424,3 +424,21 @@ test("an export that the host calls inside of an update must not change that cel
   assert.match(caught, /the function changes the cell/);
   assert.equal(lib.set(9), 9n);
 });
+
+test("how many tasks can run at once is 1, and asking needs no JSPI", async () => {
+  const program = `
+for (const name of ["Suspending", "promising"]) Object.defineProperty(WebAssembly, name, { value: undefined, configurable: true });
+const { compile, loadLib, run } = await import("./tools/js_runtime/index.mjs");
+const asks = "pub fn most() Int { Task.parallelism() }\\nprintln(most())\\n";
+const wasm = await compile({ source: asks });
+console.log(WebAssembly.Module.imports(new WebAssembly.Module(wasm)).filter((i) => i.module === "task").length);
+await run(wasm);
+const lib = await loadLib(await compile({ source: asks }, { lib: true }));
+console.log(lib.most());
+`;
+  const { stdout } = await new Promise((resolve) => {
+    execFile(process.execPath, ["--input-type=module", "-e", program], { cwd: join(here, "../..") },
+      (error, out, err) => resolve({ stdout: out + err }));
+  });
+  assert.equal(stdout, "0\n1\n1\n1n\n");
+});
