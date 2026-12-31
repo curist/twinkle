@@ -1,0 +1,81 @@
+//! Checks a module once more that nobody was interested in before.
+//!
+//! The store keeps only what such a module published, see `cache.Published`. That has everything the check depended on, so the
+//! check finds the same as the first time, whatever has become of the text and of the imports since. This is the
+//! only place that does it. Who needs the results of a module that may not be open asks here.
+
+use compiler.check_result.{CheckResult}
+use compiler.query.cache.{Published, Store}
+use compiler.query.files.{ModuleInput}
+use compiler.query.unit.{Unit}
+use compiler.query.unit_check.{check_unit}
+use lib.source.identity
+
+/// The result of the check of the syntax tree that the store has, as `Store.typed_of_parsed`.
+pub fn typed_of_parsed(store: Store, module: String) CheckResult? {
+  with_results(store, module).typed_of_parsed(module)
+}
+
+/// The store with the results of the module, if its last check found no errors and is not outdated.
+pub fn with_results(store: Store, module: String) Store {
+  if store.is_right(module) and store.latest_typed(module).is_none() {
+    check_again(store, module)
+  } else {
+    store
+  }
+}
+
+/// The store with the last check of the module, which can be of another text, or from before an import had errors.
+pub fn with_last_check(store: Store, module: String) Store {
+  if store.last_checked(module).is_none() {
+    check_again(store, module)
+  } else {
+    store
+  }
+}
+
+fn check_again(store: Store, module: String) Store {
+  case store.last_published(module).and_then(fn(last) { unit_of(store, last) }) {
+    .Some(unit) => store.take_again(
+      module,
+      check_unit(unit).changes.fold(store, fn(all, change) { change.apply(all) }),
+    ),
+    .None => store,
+  }
+}
+
+// The unit as it was at that check.
+fn unit_of(store: Store, last: Published) Unit? {
+  inputs: Dict<String, ModuleInput> = Dict.new()
+
+  for m in last.origin.members {
+    // Those of a cycle are published together.
+    origin := (try store.get_published(m, last.key)).origin
+    inputs[m] = .{
+      source: .{
+        identity: identity.from_path(m),
+        text: origin.parsed.source,
+        version: .None,
+        from_overlay: false,
+      },
+      source_hash: origin.source_hash,
+      parsed: origin.parsed,
+      dep_plan: origin.dep_plan,
+    }
+  }
+
+  .Some(
+    .{
+      members: last.origin.members,
+      is_cycle: last.origin.is_cycle,
+      base_env: try store.base_env,
+      inputs,
+      interfaces: last.origin.imports,
+      store,
+      is_wanted: true,
+      lint_mode: false,
+      timed: false,
+      note: fn(_, _) {},
+    },
+  )
+}

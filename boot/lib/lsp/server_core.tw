@@ -14,6 +14,7 @@ use compiler.lexer
 use compiler.parser
 use compiler.query.analysis_diag.{fixes_to_json}
 use compiler.query.cache as query_cache
+use compiler.query.check_again
 use compiler.query.completion as query_completion
 use compiler.query.definition as query_definition
 use compiler.query.diagnostics as query_diagnostics
@@ -441,6 +442,7 @@ fn handle_hover(state: State, req: protocol.Request) Step {
     .None => return state.null_response_step(req),
   }
   snap := state.workspace_snapshot_lite(doc)
+  snap.cache = check_again.with_last_check(snap.cache, snap.canonical_path)
   state.query_cache = snap.cache
 
   case query_hover.hover(snap, offset, doc.text) {

@@ -7,6 +7,7 @@ use compiler.check_result.{CheckResult}
 use compiler.imports
 use compiler.query.analyze
 use compiler.query.cache
+use compiler.query.check_again
 use compiler.query.diagnostics
 use compiler.query.occurrence_build
 use compiler.query.occurrences.{OccurrenceIndex}
@@ -35,14 +36,14 @@ type OccBuildResult = .{ cache: cache.Store, occurrences: OccurrenceIndex? }
 
 pub type WorkspaceOccurrences = .{ cache: cache.Store, indexes: Vector<OccurrenceIndex> }
 
-/// `key` stands for everything that the index depends on. A module without one, such as a module
+/// `typed` is only asked if there is no index yet. `key` stands for everything that the index depends on. A module without one, such as a module
 /// with errors, has its index built each time.
 fn build_occurrences_cached(
   store: cache.Store,
   canonical_path: String,
   uri: String,
   parsed: cache.ParsedModule?,
-  typed: CheckResult?,
+  typed: fn() CheckResult?,
   key: Int?,
 ) OccBuildResult {
   p := case parsed {
@@ -62,7 +63,7 @@ fn build_occurrences_cached(
     .None => {},
   }
 
-  index := case typed {
+  index := case typed() {
     .Some(t) => occurrence_build.build(canonical_path, uri, p.module, t.env, t),
     .None => occurrence_build.build_lexical(canonical_path, uri, p.module),
   }
@@ -88,7 +89,7 @@ pub fn occurrences_for_modules(store: cache.Store, modules: Vector<String>) Work
       canonical,
       id.uri,
       store.latest_parsed(canonical),
-      store.typed_of_parsed(canonical),
+      fn() { check_again.typed_of_parsed(store, canonical) },
       store.module_hash(canonical),
     )
     store = res.cache
@@ -150,6 +151,7 @@ pub fn snapshot_workspace_from_cache_opt(
     id.path,
     imports.make_canonical_roots(input.project_root),
   )
+  store = check_again.with_results(store, canonical)
   parsed := case store.latest_parsed(canonical) {
     .Some(value) => value,
     .None => return .None,
@@ -181,7 +183,9 @@ pub fn snapshot_workspace_from_cache_opt(
       canonical,
       id.uri,
       .Some(parsed),
-      .Some(typed),
+      fn() {
+        .Some(typed)
+      },
       store.module_hash(canonical),
     )
   } else {
@@ -229,6 +233,7 @@ pub fn snapshot_workspace_for_editor(store: cache.Store, input: diagnostics.Work
     imports.make_canonical_roots(input.project_root),
   )
 
+  snap.cache = check_again.with_results(snap.cache, canonical)
   snap.typed = snap.cache.latest_typed(canonical)
 
   if snap.resolved == .None {
@@ -298,7 +303,7 @@ pub fn snapshot_workspace_opt(
       canonical,
       id.uri,
       parsed,
-      typed,
+      fn() { typed },
       cur_cache.module_hash(canonical),
     )
   } else {
@@ -339,7 +344,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       id.path,
       id.uri,
       .Some(parsed),
-      .None,
+      fn() { .None },
       .Some(keys.module_hash(source_hash, 0)),
     )
 
@@ -370,7 +375,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       id.path,
       id.uri,
       .Some(parsed),
-      .None,
+      fn() { .None },
       .Some(keys.module_hash(source_hash, 0)),
     )
 
@@ -399,7 +404,9 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       id.path,
       id.uri,
       .Some(parsed),
-      .Some(checked),
+      fn() {
+        .Some(checked)
+      },
       .Some(keys.module_hash(source_hash, 0)),
     )
 
@@ -424,7 +431,9 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
     id.path,
     id.uri,
     .Some(parsed),
-    .Some(checked),
+    fn() {
+      .Some(checked)
+    },
     .Some(keys.module_hash(source_hash, 0)),
   )
 

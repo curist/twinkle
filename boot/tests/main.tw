@@ -117,6 +117,7 @@ use .suites.long_programs_suite
 use .suites.loop_exit_suite
 use .suites.loop_optimizations_suite
 use .suites.lost_updates_suite
+use .suites.lsp_closed_files_suite
 use .suites.lsp_completion_suite
 use .suites.lsp_definition_suite
 use .suites.lsp_diagnostics_suite
@@ -488,6 +489,7 @@ suites := [
   lsp_diagnostics_suite.suite(),
   lsp_server_core_suite.suite(),
   lsp_hover_suite.suite(),
+  lsp_closed_files_suite.suite(),
   lsp_completion_suite.suite(),
   lsp_definition_suite.suite(),
   lsp_test_blocks_suite.suite(),

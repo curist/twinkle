@@ -138,6 +138,15 @@ pub fn typed_before(runner: Runner, store: cache.Store) CheckResult? {
   store.get_typed(runner.path, runner.typecheck_key()).value
 }
 
+/// Whether the store has all that the check of the module found, maybe hidden.
+pub fn has_results(runner: Runner, store: cache.Store) Bool {
+  store.has_results(runner.path, runner.typecheck_key())
+}
+
+pub fn still_published(runner: Runner, store: cache.Store) cache.Store {
+  store.still_published(runner.path, runner.typecheck_key())
+}
+
 pub fn new_typed(module: cache.ParsedModule, resolved: resolver.ResolveResult, lint_mode: Bool) CheckResult {
   body_needs.with_bodies(module.module, checker.check(module.module, resolved.env, lint_mode))
 }

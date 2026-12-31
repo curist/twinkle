@@ -161,6 +161,9 @@ pub fn analyze_workspace_with_progress(
   state_base := analyze
     .new_state(base.env, base.store, ov, input.project_root)
     .with_end(is_outdated)
+  state_base = .with_wanted(
+    docs.map(fn(d) { imports.canonical_module_path(d.identity.path, state_base.canonical_roots) }),
+  )
   state := case progress {
     .Some(sink) => state_base.with_progress(sink),
     .None => state_base,
