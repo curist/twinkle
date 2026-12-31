@@ -1,0 +1,50 @@
+//! How a test went.
+
+use lib.argparse.style
+
+/// How one run went. `report` tells a failure, with the message and the trace. A test program says how many of its tests passed,
+/// failed and were left out, unless it does not use `@std.testing` or did not reach its end. `printed` is what a test block printed;
+/// that of a test program is shown while it runs.
+pub type Outcome = .{ code: Int, report: String, counts: Vector<Int>, printed: String }
+
+/// From how a host tells it.
+pub fn outcome(code: String, report: String, counts: String, printed: String) Outcome {
+  .{
+    code: Int.from_string(code).unwrap_or(1),
+    report,
+    counts: collect n in counts.split(" ") {
+      case Int.from_string(n) {
+        .Some(count) => count,
+        .None => continue,
+      }
+    },
+    printed,
+  }
+}
+
+/// What a run says, below the name of the test.
+pub fn details(outcome: Outcome) String {
+  printed := outcome.printed.trim_end()
+  parts := [
+    outcome.report,
+    if printed == "" {
+      ""
+    } else {
+      "${style.dim("printed:")}\n${printed}"
+    },
+  ].filter(fn(part) { part != "" })
+  "${indented(parts.join("\n"))}\n"
+}
+
+fn indented(text: String) String {
+  text
+    .split("\n")
+    .map(fn(line) {
+      if line == "" {
+        ""
+      } else {
+        "    ${line}"
+      }
+    })
+    .join("\n")
+}

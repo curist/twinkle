@@ -25,7 +25,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, limited, not_killed
+from check import HERE, ROOT, limited, native_twk, not_killed
 
 LIMIT = 100
 # Programs that read their input have this.
@@ -112,11 +112,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as work:
         work = os.path.realpath(work)
-        native = args.native and os.path.abspath(args.native)
-        # The usual one runs Wasm, and this is only about the other one.
-        if not native or b'Deno' in subprocess.run([native, 'nonsense'], capture_output=True, stdin=subprocess.DEVNULL).stderr or native == f'{ROOT}/target/twk':
-            native = f'{work}/twk'
-            subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/main.tw', '-o', native], check=True)
+        native = native_twk(args.native, work)
         deno = os.environ.get('TWK', f'{ROOT}/target/twk')
         compiler = f'{work}/compiler'
         with open(compiler, 'w') as f:

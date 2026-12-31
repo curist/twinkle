@@ -622,8 +622,21 @@ void tw_leave_out_of_dumps(void *at, size_t size);
 // Runs `program`. `call` calls a function of a task, and is null if there are no tasks.
 _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
                        tw_ref (*call)(tw_ref));
+// In place of `tw_main`, for a program with so many test blocks. With 0 it has none and is one test as a whole. See twinkle_tests.h.
+_Noreturn void tw_main_of_tests(int64_t blocks, int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
+                                tw_ref (*call)(tw_ref));
+// Before the first module. What the runtime itself has asked for until then, such as the secrets of dicts, is the same in all tests.
+void tw_tests_begin(void);
 extern int tw_argc;
 extern char **tw_argv;
+// Generated code calls each function of the host through this, but for those that boot/compiler/codegen/c/host.tw names as harmless. In a program
+// with tests, `what` may be the first thing outside of its memory. Then it splits here, see twinkle_tests.h.
+extern bool tw_prepares_tests;
+void tw_split_for_tests(const char *what);
+TW_INLINE void tw_reaches_outside(const char *what) {
+  if (TW_UNLIKELY(tw_prepares_tests)) tw_split_for_tests(what);
+}
+#define TW_OUTSIDE_CALL(f) (*(tw_reaches_outside(#f), f))
 // Ends the program, whichever task calls it, after writing what was printed. If threads call it at the same time, the first one counts.
 _Noreturn void tw_exit(int code);
 

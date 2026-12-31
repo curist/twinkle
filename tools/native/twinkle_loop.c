@@ -10,6 +10,7 @@
 //
 // With one thread, tasks have their turns in the order of `createTaskScheduler` in tools/js_runtime/runtime.mjs.
 #include "twinkle_scheduler.h"
+#include "twinkle_tests.h"
 #include "twinkle_turns.h"
 #include "twinkle_wait.h"
 
@@ -309,6 +310,8 @@ static _Noreturn void end(void) {
     if (!f->asked && (!first || f->started < first->started)) first = f;
   }
   if (first) tw_end_program(first);
+  tw_reaches_outside("the end");
+  tw_test_reaches_end();
   tw_exit(0);
 }
 

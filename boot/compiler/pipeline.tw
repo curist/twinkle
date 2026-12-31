@@ -154,7 +154,15 @@ pub fn compile_entry_path_from(known: query_cache.Store, path: String) Result<
 
 /// The program for `twk test`, see `test_program`.
 pub fn compile_tests(project_root: String, chosen: Chosen) Result<PipelineArtifacts, CompileError> {
-  module_compiler.compile_tests(project_root, chosen)
+  module_compiler.compile_tests(project_root, chosen, .Wasm)
+}
+
+/// The same for `emit_c`.
+pub fn compile_tests_native(project_root: String, chosen: Chosen) Result<
+  PipelineArtifacts,
+  CompileError,
+> {
+  module_compiler.compile_tests(project_root, chosen, .Native)
 }
 
 /// Like `compile_entry_path`, with all forms of the program.
@@ -181,8 +189,14 @@ pub fn compile_path(path: String) Result<PipelineArtifacts, CompileError> {
 }
 
 /// A program in the instructions that both backends write. Besides, it has what they are told: where the project is, and whether
-/// the output says nothing about places in the source. It has none of the forms before it.
-pub type LinkedProgram = .{ code: LinkedModule, project_root: String, strip_debug: Bool }
+/// the output says nothing about places in the source. C also has to say what the program does when it starts. It has none of the
+/// forms before it.
+pub type LinkedProgram = .{
+  code: LinkedModule,
+  project_root: String,
+  strip_debug: Bool,
+  starts: c_backend.Starts,
+}
 
 /// The program that `compiled` gives, with whatever else it gives. No form of the program outlives the step that reads it, because
 /// each is made in a function that ends with that step, see `program_steps`. Whoever has a program already uses `link`, and keeps it.
@@ -252,6 +266,7 @@ fn linked<T>(p: InBackend<Linkable, T>, runtime: Runtime) LinkedProgram {
     code: runtime.link(p.code, p.debug_files),
     project_root: p.project_root,
     strip_debug: p.strip_debug,
+    starts: .Once,
   }
 }
 
@@ -270,6 +285,7 @@ pub fn link_with(runtime: Runtime, artifacts: PipelineArtifacts) LinkedProgram {
     ),
     project_root: artifacts.project_root,
     strip_debug: artifacts.strip_debug,
+    starts: .Once,
   }
 }
 
@@ -292,6 +308,7 @@ pub fn emit_c(program: LinkedProgram, missing_hosts_trap: Bool) Result<
         .Some(program.project_root)
       },
       prefix: "",
+      starts: program.starts,
     },
   )
 }
