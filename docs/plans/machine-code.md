@@ -69,7 +69,7 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
 | 3 | **Trial: objects.** Fields, allocation, calls of the runtime, collections with references in our registers. | M | What it costs that clang no longer inlines the functions of `twinkle.h`, and whether to write our own at all | Programs with objects are slower than on V8, and no known remedy helps |
 | | **The author decides:** go on, or stay with clang | | | |
 | 4 | **The whole language,** arm64 on macOS. All native tests and random programs, compared with C and Wasm. Tasks, traps, stack overflow | L | The same results as the C backend | |
-| 5 | **Program files for macOS.** Mach-O with its signature, the compiled runtime inside of `twk`, stack traces, installed C libraries. The compiler builds itself, with identical output | M | **`twk run`, `twk test` and `twk build` without a C compiler** | |
+| 5 | **`twk run` from memory, then program files for macOS.** The compiled runtime inside of `twk`, stack traces, installed C libraries. Then Mach-O with its signature for `twk build`. The compiler builds itself, with identical output | M | **`twk run`, `twk test` and `twk build` without a C compiler** | |
 | 6 | **Linux, then x86-64.** ELF for arm64 first, so that only one thing is new at a time | L | One `twk` for each system that needs nothing else. Programs for Linux from a Mac | |
 | 7 | **Speed.** Better registers, more patterns, functions of the runtime in Twinkle | L | Each part measured alone, and dropped if it does not pay | |
 | 8 | **Does clang stay?** For the fastest programs, for C libraries in source form, or not at all | S | One native backend or two | |
@@ -79,11 +79,14 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
   commit `cecd6327`, and [its design](sound-uniqueness/analysis/cfg-ownership-ir.md). No code was generated from it.
 - **SSA can stay in the tree of ANF** (proposal). Wasm wants nested blocks, and without `goto` the nesting says where values meet. A flat list of blocks with jumps is only made for machine code, at the end.
 - **The C backend is what we compare with,** in results and in numbers (the author, 2026-12-31). For every program there is a second result to compare with, down to the message of a trap. The C backend had only Wasm for that.
-- **One way for `run`, `test` and `build`** (proposal). All make a program file, put it into the store and start it, as they do through clang.
-  - **Why not in the memory of `twk`:** the collector and the scheduler of the compiler are already at work in that process, and the program needs its own. A crash, `proc.exit` and signals would hit both.
-  - **What it buys:** a program that did not change starts from the store without generating anything, traces and debuggers see a usual program, and `run` tests the same code that `build` gives.
-  - **What it costs** is writing, signing and starting a file. macOS may look at each new program the first time it starts. To be measured in stage 2 already, with a file made by hand. If it is too much, `run` can start the code in a fresh process without a file.
-  - Code in memory is for the trials, which need no file format.
+- **`twk run` runs from memory and compiles each time** (the author, 2026-12-31). No file, no signature, no store that has to notice what changed. `twk build` writes the same code into a program file.
+  - **Compiling each time is what happens today:** Twinkle and C of an unchanged program are made again, and only clang's part comes from the store. On a busy machine an unchanged small program took 0.14 s that way.
+  - **One code generator.** Only the last step differs: put the pieces and addresses into memory, or into a file. The native tests run both ways, so that they cannot drift apart.
+  - **The program needs a process of its own** (proposal), since the collector and the scheduler of the compiler are already at work in theirs. `twk` splits at the start, before it has threads. One half compiles and hands over the code, then it ends and its memory is free. The other
+    half waits, and becomes the program. It is the process that was started, so terminal, signals and exit code are right without anybody in between.
+  - **To find out in stage 2:** what macOS asks for before memory can be executed (`MAP_JIT`), also in a signed release, and what the start costs.
+  - **To find out in stage 3:** the runtime inside of `twk` is compiled for the types of the compiler. It has to take the tables of another program.
+  - **To find out in stage 5:** installed C libraries through `dlopen`, and stack traces and debuggers without a file. `twk test` can go the same way.
 - **The bigger half is not the machine code** but stages 5 and 6: files, signatures, traces and a second processor.
 
 ## Settled so far
@@ -96,7 +99,6 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
 
 ## Open
 
-- What does it cost to write, sign and start a program file? With that, `run`, `test` and `build` can go the same way, see the roadmap.
 - Is it one backend for development, or the only native one some day?
 - How do we test it: all programs of the native tests and the random programs, compared with C and Wasm?
 
