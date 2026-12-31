@@ -11,7 +11,7 @@ pub fn new() Wakes {
 
 /// Do `work`, and call `wake` if the end comes in that time, or has come before. `wake` should make `work` end soon, and do no harm if
 /// `work` has ended just before.
-pub fn during<T>(w: Wakes, wake: fn() Void, work: fn() T) T {
+pub fn wake_during<T>(w: Wakes, wake: fn() Void, work: fn() T) T {
   state := w.state.update(fn(s) {
     s.next = .inc()
     s.waiting = .set(s.next, wake)

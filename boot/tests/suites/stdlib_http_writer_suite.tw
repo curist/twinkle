@@ -1,5 +1,6 @@
 //! `@std.http.writer`: what goes out for a response, and which responses cannot go out.
 
+use @std.http.headers
 use @std.http.parser.{Incoming}
 use @std.http.request
 use @std.http.writer
@@ -38,7 +39,7 @@ fn got(res: Response) String {
 }
 
 fn plain(status: http.Status) Response {
-  status.empty()
+  .{ status, headers: headers.from([]), body: .Empty }
 }
 
 fn stream() Response {

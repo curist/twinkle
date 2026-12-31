@@ -87,7 +87,7 @@ pub fn start_on(app: fn(Request) Response, host: Host, limits: Limits) Server {
     over: wakes.new(),
     running: Cell.new(0),
   }
-  .{ host, serving, bound: 0, left: Task.spawn(fn() { host.take_clients(serving) }) }
+  .{ host, serving, bound: 0, left: Task.spawn(fn() { serve_clients(serving, host) }) }
 }
 
 /// The port that the server has.
@@ -134,7 +134,7 @@ fn connection_of(c: Conn) Connection {
 // ── The server ───────────────────────────────────────────────────────────────────────────
 
 // Returns when the server has ended, with the number of handlers and streams that still run.
-fn take_clients(host: Host, serving: Serving) Int {
+fn serve_clients(serving: Serving, host: Host) Int {
   // Each client has a place in here. A `send` waits until there is one.
   places: Channel<Bool> = Channel.bounded(serving.limits.connections)
   for true {
@@ -153,13 +153,13 @@ fn take_clients(host: Host, serving: Serving) Int {
     }
   }
   serving.stopping.fire()
-  host.wait_for_clients(serving, places)
+  left_after_stop(serving, host, places)
 }
 
 // What comes first when a server stops.
 type Ending = { AllGone, TimeOver }
 
-fn wait_for_clients(host: Host, serving: Serving, places: Channel<Bool>) Int {
+fn left_after_stop(serving: Serving, host: Host, places: Channel<Bool>) Int {
   // There is room for both, so no task waits here when nobody wants to know any more.
   endings: Channel<Ending> = Channel.bounded(2)
   all_gone := Cell.new(false)

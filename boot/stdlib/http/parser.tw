@@ -112,11 +112,11 @@ fn advance(p: Parser) Move {
   case p.state {
     .FirstLine(used) => p.with_line(
       p.limits.head - used,
-      fn(line, rest) { rest.first_line(line, used) },
+      fn(line, rest) { rest.take_first_line(line, used) },
     ),
     .Headers(so_far, used) => p.with_line(
       p.limits.head - used,
-      fn(line, rest) { rest.header_line(line, so_far, used) },
+      fn(line, rest) { rest.take_header_line(line, so_far, used) },
     ),
     .Body(so_far, length) => p.with_bytes(
       length,
@@ -124,7 +124,7 @@ fn advance(p: Parser) Move {
     ),
     .ChunkSize(so_far, extra) => p.with_line(
       p.limits.head - extra + most_DIGITS + 2,
-      fn(line, rest) { rest.chunk_size(line, so_far, extra) },
+      fn(line, rest) { rest.take_chunk_size(line, so_far, extra) },
     ),
     .Chunk(so_far, extra, size) => p.with_bytes(
       size + 2,
@@ -132,7 +132,7 @@ fn advance(p: Parser) Move {
         if bytes[size] != '\r' or bytes[size + 1] != '\n' {
           return refused(.BadRequest)
         }
-        rest.on(.ChunkSize(so_far.with_more(bytes[0..size]), extra))
+        rest.go_on_with(.ChunkSize(so_far.with_more(bytes[0..size]), extra))
       },
     ),
     .AfterBody(so_far, extra) => p.with_line(
@@ -141,7 +141,7 @@ fn advance(p: Parser) Move {
         cond {
           line == "" => rest.complete(so_far),
           header_of(line).is_none() => refused(.BadRequest),
-          _ => rest.on(.AfterBody(so_far, extra + line.len() + 2)),
+          _ => rest.go_on_with(.AfterBody(so_far, extra + line.len() + 2)),
         }
       },
     ),
@@ -153,7 +153,7 @@ fn with_more(so_far: Incoming, bytes: Vector<Byte>) Incoming {
   so_far
 }
 
-fn on(p: Parser, state: State) Move {
+fn go_on_with(p: Parser, state: State) Move {
   p.state = state
   .On(p)
 }
@@ -170,7 +170,7 @@ fn complete(p: Parser, incoming: Incoming) Move {
 // ── Lines and pieces ───────────────────────────────────────────────────
 
 fn with_line(p: Parser, most: Int, work: fn(String, Parser) Move) Move {
-  case p.line(most) {
+  case p.next_line(most) {
     .Whole(line, rest) => work(line, rest),
     .Part(rest) => .Stop(.NeedsMore(rest)),
     .Wrong(status) => refused(status),
@@ -188,7 +188,7 @@ fn with_bytes(p: Parser, n: Int, work: fn(Vector<Byte>, Parser) Move) Move {
 
 // The next line without its end, if there is one with at most so many bytes. It looks at each byte once, however they come, and finds
 // a mistake at the byte that makes it one.
-fn line(p: Parser, most: Int) Line {
+fn next_line(p: Parser, most: Int) Line {
   for i in p.looked..p.bytes.len() {
     if i >= most {
       return .Wrong(.RequestHeaderFieldsTooLarge)
@@ -214,11 +214,11 @@ fn line(p: Parser, most: Int) Line {
 
 // ── The head ───────────────────────────────────────────────────────────
 
-fn first_line(p: Parser, line: String, used: Int) Move {
+fn take_first_line(p: Parser, line: String, used: Int) Move {
   // Some clients send an empty line after a body.
   used = used + line.len() + 2
   if line == "" {
-    return p.on(.FirstLine(used))
+    return p.go_on_with(.FirstLine(used))
   }
 
   parts := line.split(" ")
@@ -238,7 +238,7 @@ fn first_line(p: Parser, line: String, used: Int) Move {
     return refused(.BadRequest)
   }
   request := request_mod.new(method.from_string(parts[0]), parts[1])
-  p.on(.Headers(.{ request, stays_open: takes_chunks, takes_chunks }, used))
+  p.go_on_with(.Headers(.{ request, stays_open: takes_chunks, takes_chunks }, used))
 }
 
 fn is_version(s: String) Bool {
@@ -252,14 +252,14 @@ fn is_target(target: String, method: String) Bool {
   target.starts_with("/") and target.utf8_bytes().all(fn(b) { b > 0x20 and b < 0x7f and b != '#' })
 }
 
-fn header_line(p: Parser, line: String, so_far: Incoming, used: Int) Move {
+fn take_header_line(p: Parser, line: String, so_far: Incoming, used: Int) Move {
   if line == "" {
-    return p.end_of_head(so_far)
+    return p.finish_head(so_far)
   }
   case header_of(line) {
     .Some(h) => {
       so_far.request.headers = .add(h._0, h._1)
-      p.on(.Headers(so_far, used + line.len() + 2))
+      p.go_on_with(.Headers(so_far, used + line.len() + 2))
     },
     .None => refused(.BadRequest),
   }
@@ -273,7 +273,7 @@ fn header_of(line: String) (String, String)? {
   .Some((line[0..colon], line[colon + 1..line.len()].trim()))
 }
 
-fn end_of_head(p: Parser, so_far: Incoming) Move {
+fn finish_head(p: Parser, so_far: Incoming) Move {
   given := so_far.request.headers
   hosts := given.all("Host").len()
   if hosts > 1 or hosts == 0 and so_far.takes_chunks {
@@ -284,7 +284,7 @@ fn end_of_head(p: Parser, so_far: Incoming) Move {
   so_far.stays_open = !wishes.contains("close")
   and (so_far.takes_chunks or wishes.contains("keep-alive"))
 
-  body := case p.body_of(so_far) {
+  body := case p.expect_body(so_far) {
     .On(body) => body,
     other => return other,
   }
@@ -306,18 +306,18 @@ fn end_of_head(p: Parser, so_far: Incoming) Move {
 }
 
 // Where the body ends, if that is clear.
-fn body_of(p: Parser, so_far: Incoming) Move {
+fn expect_body(p: Parser, so_far: Incoming) Move {
   lengths := so_far.request.headers.all("Content-Length")
   codings := so_far.request.headers.all("Transfer-Encoding")
   cond {
-    lengths.is_empty() and codings.is_empty() => p.on(.Body(so_far, 0)),
+    lengths.is_empty() and codings.is_empty() => p.go_on_with(.Body(so_far, 0)),
     codings.is_empty() and lengths.len() == 1 => case number(lengths[0], 10, p.limits.body) {
-      .Fits(length) => p.on(.Body(so_far, length)),
+      .Fits(length) => p.go_on_with(.Body(so_far, length)),
       .TooLarge => refused(.ContentTooLarge),
       .NoNumber => refused(.BadRequest),
     },
     lengths.is_empty()
-      and codings.len() == 1 and codings[0].to_ascii_lower() == "chunked" and so_far.takes_chunks => p.on(
+      and codings.len() == 1 and codings[0].to_ascii_lower() == "chunked" and so_far.takes_chunks => p.go_on_with(
       .ChunkSize(so_far, 0),
     ),
     _ => refused(.BadRequest),
@@ -338,7 +338,7 @@ fn words(values: Vector<String>) Vector<String> {
 
 // ── Chunks ─────────────────────────────────────────────────────────────
 
-fn chunk_size(p: Parser, line: String, so_far: Incoming, extra: Int) Move {
+fn take_chunk_size(p: Parser, line: String, so_far: Incoming, extra: Int) Move {
   digits := case line.index_of(";") {
     .Some(i) => line[0..i],
     .None => line,
@@ -351,8 +351,8 @@ fn chunk_size(p: Parser, line: String, so_far: Incoming, extra: Int) Move {
     return refused(.RequestHeaderFieldsTooLarge)
   }
   case number(digits, 16, p.limits.body - so_far.request.body.len()) {
-    .Fits(0) => p.on(.AfterBody(so_far, extra)),
-    .Fits(size) => p.on(.Chunk(so_far, extra, size)),
+    .Fits(0) => p.go_on_with(.AfterBody(so_far, extra)),
+    .Fits(size) => p.go_on_with(.Chunk(so_far, extra, size)),
     .TooLarge => refused(.ContentTooLarge),
     .NoNumber => refused(.BadRequest),
   }

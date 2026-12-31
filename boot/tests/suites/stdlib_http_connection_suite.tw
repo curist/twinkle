@@ -59,7 +59,7 @@ fn note(c: Client, what: String) Void {
   _ := c.seen.update(fn(all) { all.append(what) })
 }
 
-fn pass(c: Client, ms: Int) Void {
+fn let_pass(c: Client, ms: Int) Void {
   _ := c.now.update(fn(t) { t + ms.to_float() })
 }
 
@@ -86,7 +86,7 @@ fn read(c: Client, max: Int, ms: Int) Vector<Byte>!NetError {
         return .Ok(bytes.take(max))
       },
       .Waits(n) => {
-        c.pass(n.min(ms))
+        c.let_pass(n.min(ms))
         if ms < n {
           c.events.set([Event.Waits(n - ms)].concat(rest))
           return .Err(.Timeout)
@@ -123,12 +123,12 @@ fn write(c: Client, bytes: Vector<Byte>, ms: Int) Void!NetError {
       }),
     )
   }
-  c.pass(c.write_takes)
+  c.let_pass(c.write_takes)
   c.note(String.from_utf8(bytes).unwrap())
   .Ok
 }
 
-fn connection_of(c: Client) Connection {
+fn connection(c: Client) Connection {
   .{
     read: fn(max, ms) { c.read(max, ms) },
     write: fn(bytes, ms) { c.write(bytes, ms) },
@@ -139,7 +139,7 @@ fn connection_of(c: Client) Connection {
   }
 }
 
-fn serving(c: Client, app: Handler) Serving {
+fn server_for(c: Client, app: Handler) Serving {
   .{
     app,
     limits,
@@ -156,7 +156,7 @@ fn serving(c: Client, app: Handler) Serving {
 
 // Everything that goes out until the server is done with the client, with `|` for each line end. Closing twice is one closing.
 fn talk(c: Client, app: Handler) String {
-  c.serving(app).serve(c.connection_of())
+  c.server_for(app).serve(c.connection())
   c.all_seen()
 }
 
@@ -408,11 +408,11 @@ pub fn suite() runner.Suite {
       fn() {
         dated := fn(app: Handler, request: String) {
           c := client([.Sends(request), .Ends])
-          s := c.serving(app)
+          s := c.server_for(app)
           s.date = fn() {
             .Some("today")
           }
-          s.serve(c.connection_of())
+          s.serve(c.connection())
           c.all_seen()
         }
         try assert.equal(
@@ -517,8 +517,8 @@ pub fn suite() runner.Suite {
           [.Sends("GET / HTTP/3.0\r\n\r\n"), .Stays],
         ] {
           c := client(events)
-          s := c.serving(app)
-          server := Task.spawn(fn() { s.serve(c.connection_of()) })
+          s := c.server_for(app)
+          server := Task.spawn(fn() { s.serve(c.connection()) })
           _ := c.waits.recv()
           s.stopping.fire()
           server.await()
@@ -527,9 +527,9 @@ pub fn suite() runner.Suite {
 
         // One that comes when it is too late already.
         c := client([.Stays])
-        s := c.serving(app)
+        s := c.server_for(app)
         s.stopping.fire()
-        s.serve(c.connection_of())
+        s.serve(c.connection())
         try assert.equal(c.all_seen(), " [close]")
         .Ok
       },
@@ -540,12 +540,12 @@ pub fn suite() runner.Suite {
         begun: Channel<Bool> = Channel.new()
         go_on: Channel<Bool> = Channel.new()
         c := client([.Sends("${get("/")}${get("/more")}")])
-        s := c.serving(fn(_) {
+        s := c.server_for(fn(_) {
           _ := begun.send(true)
           _ := go_on.recv()
           http.empty(.Ok)
         })
-        server := Task.spawn(fn() { s.serve(c.connection_of()) })
+        server := Task.spawn(fn() { s.serve(c.connection()) })
         _ := begun.recv()
         try assert.equal(s.running.get(), 1)
         s.stopping.fire()
@@ -565,7 +565,7 @@ pub fn suite() runner.Suite {
         begun: Channel<Bool> = Channel.new()
         go_on: Channel<Bool> = Channel.new()
         c := client([.Sends(get("/"))])
-        s := c.serving(fn(_) {
+        s := c.server_for(fn(_) {
           http.stream(
             "t/x",
             fn(out) {
@@ -578,7 +578,7 @@ pub fn suite() runner.Suite {
             },
           )
         })
-        server := Task.spawn(fn() { s.serve(c.connection_of()) })
+        server := Task.spawn(fn() { s.serve(c.connection()) })
         _ := begun.recv()
         s.stopping.fire()
         try assert.equal(s.running.get(), 1)
@@ -595,7 +595,7 @@ pub fn suite() runner.Suite {
         c := client([.Sends(get("/"))])
         c.why_not = .None
         c.takes.set(1)
-        s := c.serving(fn(_) {
+        s := c.server_for(fn(_) {
           http.stream(
             "t/x",
             fn(out) {
@@ -603,7 +603,7 @@ pub fn suite() runner.Suite {
             },
           )
         })
-        server := Task.spawn(fn() { s.serve(c.connection_of()) })
+        server := Task.spawn(fn() { s.serve(c.connection()) })
         _ := c.waits.recv()
         s.stopping.fire()
         server.await()
@@ -622,17 +622,17 @@ pub fn suite() runner.Suite {
             _ := woken.update(fn(all) { all.append(name) })
           }
         }
-        try assert.equal(w.during(wake("before"), fn() { 7 }), 7)
-        _ := w.during(
+        try assert.equal(w.wake_during(wake("before"), fn() { 7 }), 7)
+        _ := w.wake_during(
           wake("outer"),
           fn() {
-            _ := w.during(wake("inner"), fn() { w.fire() })
+            _ := w.wake_during(wake("inner"), fn() { w.fire() })
             w.fire()
           },
         )
         try assert.equal(woken.get(), ["outer", "inner"])
         try assert.is_true(w.has_fired())
-        _ := w.during(wake("late"), fn() { true })
+        _ := w.wake_during(wake("late"), fn() { true })
         try assert.equal(woken.get(), ["outer", "inner", "late"])
         try assert.is_false(wakes.new().has_fired())
         .Ok
