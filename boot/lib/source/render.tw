@@ -73,7 +73,7 @@ fn strip_newline(s: String) String {
   line := s.split("\n")[0]
 
   if line.ends_with("\r") {
-    line.substring(0, line.char_len() - 1)
+    line.slice(0, line.len() - 1)
   } else {
     line
   }

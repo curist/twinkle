@@ -1,0 +1,45 @@
+//! The users of the app. Handlers get a `Users` and do not know where they are kept, so a database can take the place of the memory.
+
+pub type User = .{ id: Int, name: String }
+
+pub type Users = .{
+  all: fn() Vector<User>,
+  find: fn(Int) User?,
+  add: fn(String) User,
+  /// Whether there was one.
+  remove: fn(Int) Bool,
+}
+
+// The last ID that was given out, and the users by theirs.
+type State = .{ last: Int, by_id: Dict<Int, User> }
+
+/// Users that are forgotten when the program ends.
+pub fn in_memory(names: Vector<String>) Users {
+  state := Cell.new(State.{ last: 0, by_id: Dict.new() })
+
+  // Requests run at the same time, so each change is one `update`, and what it gives back is the state that it made.
+  add := fn(name: String) User {
+    now := state.update(fn(s) {
+      s.last = .inc()
+      s.by_id[s.last] = .{ id: s.last, name }
+      s
+    })
+    .{ id: now.last, name }
+  }
+  for name in names {
+    _ := add(name)
+  }
+  .{
+    all: fn() { state.get().by_id.values() },
+    find: fn(id) { state.get().by_id.get(id) },
+    add,
+    remove: fn(id) {
+      was_there := state.get().by_id.has(id)
+      _ := state.update(fn(s) {
+        s.by_id = .remove(id)
+        s
+      })
+      was_there
+    },
+  }
+}

@@ -363,6 +363,8 @@ lint fixes::a record prefix is redundant where the type is known
 lint fixes::an import that the program does not need is unused
 lint fixes::a fix drops an import whose module only declares things
 lint fixes::an own `println` may need a string
+lint fixes::a function of another module reads better as a method
+lint fixes::a fix of a call can leave an import that is not needed
 lint fixes::a fix after characters that are not ASCII
 lint fixes::a call in parentheses keeps them
 lint fixes::a copied record can have values in parentheses

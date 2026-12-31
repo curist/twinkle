@@ -15,7 +15,7 @@ import module:
   implements those in Wasm instead.
 - **OS / process / filesystem / stdin capabilities** are declared in stdlib
   source with `extern twinkle_runtime { … }` (see `@std.fs`, `@std.io`,
-  `@std.proc`, `@std.time`) and auto-bridged by the JS runtime.
+  `@std.proc`, `@std.time`, `@std.timestamp`) and auto-bridged by the JS runtime.
 
 A separate `"task"` namespace carries the cooperative-concurrency intrinsics
 (`task_create`, `suspend_await`, `channel_*`, …) and appears only when a program
@@ -275,7 +275,8 @@ have to call back into it.
 | `twinkle_runtime.env` | `(ref null $String) → (ref $Array)` | Get environment variable; returns 1-element array or empty |
 | `twinkle_runtime.cwd` | `() → (ref $String)` | Current working directory |
 | `twinkle_runtime.exit` | `(i64) → ()` | Exit process with given code (declared `Never`; must not return) |
-| `twinkle_runtime.now` | `() → (f64)` | Milliseconds since the runtime time origin |
+| `twinkle_runtime.now` | `() → (f64)` | Milliseconds since about the start of the program, from a clock that nobody sets |
+| `twinkle_runtime.unix_ms` | `() → (i64)` | Milliseconds since the start of 1970 in UTC, from the clock of the machine. Rounded down, also before 1970 |
 | `twinkle_runtime.run_wasm` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | Run a child Wasm module (bytes, argv, source_root); returns its exit code |
 | `twinkle_runtime.runs_wasm` | `() → (i32)` | True (1) if `run_wasm` works. In a native program it does not |
 | `twinkle_runtime.run_process` | `(ref null $Array, ref null $String, ref null $Array) → (ref $Array)` | Start a program and wait for its end. Gets its words, the folder, and names and values of further variables, one after the other. Returns `""` or why it does not start, then the exit code, and its output and errors as text |

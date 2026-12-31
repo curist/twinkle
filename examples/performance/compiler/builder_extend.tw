@@ -8,20 +8,20 @@
 // pre/post-Phase-6 difference shows here as a ~branching-factor constant gap.
 // (The existing concat_append.tw appends 1-element chunks, where bulk == element,
 // so it can't show this.)
-use @std.date
+use @std.time
 
 fn run(n: Int) {
   chunk: Vector<Int> = collect i in range(256) {
     i
   }
-  t0 := date.now()
+  t0 := time.now()
   acc: Vector<Int> = []
 
   for r in range(n / 256) {
     acc = .concat(chunk)
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${acc.len()}")
 }
 

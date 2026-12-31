@@ -4,13 +4,13 @@
 // This is the queue/deque half that RRB slice (Phase 4) is meant to fix.
 //
 //   target/twk run examples/performance/compiler/slice_dropfirst.tw
-use @std.date
+use @std.time
 
 fn bench(n: Int) {
   acc: Vector<Int> = collect i in range(n) {
     i
   }
-  t0 := date.now()
+  t0 := time.now()
   sum := 0
 
   for acc.len() > 1 {
@@ -18,7 +18,7 @@ fn bench(n: Int) {
     acc = .slice(1, acc.len())
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${sum}")
 }
 

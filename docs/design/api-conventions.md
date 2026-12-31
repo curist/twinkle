@@ -20,7 +20,7 @@ why. The caller's only question is presence.
 
 * Primitive parsers and constructors: `Int.from_string`, `Float.from_string`,
   `Byte.from_int`, `String.from_utf8`, `String.from_code_point`,
-  `String.from_char_code`, `String.from_byte`.
+  `String.from_byte`.
 * Safe accessors: `Vector.get`, `String.get`, `Dict.get`, `Vector.first`/`last`.
 
 ### `Result<T, E>` — failure carries actionable detail

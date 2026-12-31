@@ -308,7 +308,9 @@ pub fn close() Void { c.close() }
 });
 
 // What is left after many tasks and channels.
-const MANY = `pub fn tasks(n: Int) Int { for _ in 0..n { Task.spawn(fn() Void { {} }) } n }
+const MANY = `extern host fn all_ran() Void
+pub fn tell() Void { Task.spawn(fn() { host.all_ran() }) }
+pub fn tasks(n: Int) Int { for _ in 0..n { Task.spawn(fn() Void { {} }) } n }
 pub fn numbers(n: Int) Int { for i in 0..n { Task.spawn(fn() { i }) } n }
 pub fn channels(n: Int) Int { for _ in 0..n { c: Channel<Int> = Channel.new() c.close() } n }
 fn large(i: Int) Vector<Int> { collect k in 0..100 { i + k } }
@@ -338,13 +340,20 @@ test("tasks and channels that nobody can reach leave nothing behind", async () =
     for (let i = 0; i < 4; i++) { await pause(1); collect(); }
     return process.memoryUsage().heapUsed;
   };
-  const lib = await load(MANY);
+  let all_ran;
+  const lib = await load(MANY, { all_ran: () => all_ran() });
+  // Tasks run in the order in which they are started, but the event loop can have turns in between.
+  const run = async (name) => {
+    lib[name](1000);
+    lib.tell();
+    await new Promise((resolve) => { all_ran = resolve; });
+  };
   // Each of the last three has a value of more than 800 bytes.
   // One entry in a list takes 8 bytes. So nothing is kept that later tasks would have to go through.
   for (const name of ["tasks", "channels", "numbers", "results", "open_channels", "circles"]) {
-    lib[name](1000);
+    await run(name);
     const before = await heap();
-    for (let i = 0; i < 50; i++) { lib[name](1000); await pause(0); }
+    for (let i = 0; i < 50; i++) await run(name);
     const each = (await heap() - before) / 50_000;
     assert.ok(each < 4, `${name}: ${each} bytes each`);
   }

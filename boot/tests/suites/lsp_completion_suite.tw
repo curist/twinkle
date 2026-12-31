@@ -1,6 +1,6 @@
+use @std.json
 use @std.testing as runner
 
-use lib.json
 use lib.lsp.protocol
 use lib.lsp.server_core
 
@@ -17,13 +17,13 @@ fn open_then_complete(valid_src: String, completion_src: String, line: Int, char
 
   // didOpen with valid source to populate cache
   open_params := json.object([
-    json.kv(
+    (
       "textDocument",
       json.object([
-        json.kv("uri", .Str(uri)),
-        json.kv("languageId", .Str("twinkle")),
-        json.kv("version", .Int(1)),
-        json.kv("text", .Str(valid_src)),
+        ("uri", .Str(uri)),
+        ("languageId", .Str("twinkle")),
+        ("version", .Int(1)),
+        ("text", .Str(valid_src)),
       ]),
     ),
   ])
@@ -35,8 +35,8 @@ fn open_then_complete(valid_src: String, completion_src: String, line: Int, char
 
   // didChange with incomplete source
   change_params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", .Str(uri)), json.kv("version", .Int(2))])),
-    json.kv("contentChanges", json.array([json.object([json.kv("text", .Str(completion_src))])])),
+    ("textDocument", json.object([("uri", .Str(uri)), ("version", .Int(2))])),
+    ("contentChanges", .Array([json.object([("text", .Str(completion_src))])])),
   ])
   change_msg := protocol.Message.Notification(.{
     method: "textDocument/didChange",
@@ -46,11 +46,8 @@ fn open_then_complete(valid_src: String, completion_src: String, line: Int, char
 
   // completion request
   comp_params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
-    json.kv(
-      "position",
-      json.object([json.kv("line", .Int(line)), json.kv("character", .Int(character))]),
-    ),
+    ("textDocument", json.object([("uri", .Str(uri))])),
+    ("position", json.object([("line", .Int(line)), ("character", .Int(character))])),
   ])
   comp_msg := protocol.Message.Request(.{
     id: .IntId(1),
@@ -69,13 +66,13 @@ fn open_change_publish_then_complete(
   uri := "file:///a.tw"
 
   open_params := json.object([
-    json.kv(
+    (
       "textDocument",
       json.object([
-        json.kv("uri", .Str(uri)),
-        json.kv("languageId", .Str("twinkle")),
-        json.kv("version", .Int(1)),
-        json.kv("text", .Str(valid_src)),
+        ("uri", .Str(uri)),
+        ("languageId", .Str("twinkle")),
+        ("version", .Int(1)),
+        ("text", .Str(valid_src)),
       ]),
     ),
   ])
@@ -86,8 +83,8 @@ fn open_change_publish_then_complete(
   step1 := publish_due_now(server_core.initial_state().handle_message(open_msg))
 
   change_params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", .Str(uri)), json.kv("version", .Int(2))])),
-    json.kv("contentChanges", json.array([json.object([json.kv("text", .Str(completion_src))])])),
+    ("textDocument", json.object([("uri", .Str(uri)), ("version", .Int(2))])),
+    ("contentChanges", .Array([json.object([("text", .Str(completion_src))])])),
   ])
   change_msg := protocol.Message.Notification(.{
     method: "textDocument/didChange",
@@ -103,11 +100,8 @@ fn open_change_publish_then_complete(
   published := state.publish_due_diagnostics()
 
   comp_params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
-    json.kv(
-      "position",
-      json.object([json.kv("line", .Int(line)), json.kv("character", .Int(character))]),
-    ),
+    ("textDocument", json.object([("uri", .Str(uri))])),
+    ("position", json.object([("line", .Int(line)), ("character", .Int(character))])),
   ])
   comp_msg := protocol.Message.Request(.{
     id: .IntId(1),
@@ -123,7 +117,7 @@ fn completion_labels(step: server_core.Step) Vector<String>!String {
   }
 
   out := step.outgoing[0]
-  result := try out.decode(json.field("result", json.raw()))
+  result := try json.field("result", json.raw()).decode(out)
   items := case result {
     .Array(arr) => arr,
     _ => return .Err("expected array result"),
@@ -131,7 +125,7 @@ fn completion_labels(step: server_core.Step) Vector<String>!String {
   labels: Vector<String> = []
 
   for item in items {
-    label := try item.decode(json.field("label", json.string()))
+    label := try json.field("label", json.string()).decode(item)
     labels = .append(label)
   }
 

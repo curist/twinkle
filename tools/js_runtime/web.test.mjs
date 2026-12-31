@@ -165,3 +165,16 @@ test("web run compiles a function of many statements on the engine's own stack",
   assert.equal(result.exitCode, 0, result.stderr);
   assert.equal(result.stdout.trim(), String(expected));
 });
+
+test("web run reads the clock of the machine", async () => {
+  const before = Date.now();
+  const result = await command(["run", "/input/main.tw"], {
+    source: "use @std.timestamp\nprintln(timestamp.now().to_unix_ms())\n",
+    env: { NO_COLOR: "1" },
+  });
+  const after = Date.now();
+
+  assert.equal(result.exitCode, 0, result.stderr);
+  const now = Number(result.stdout);
+  assert.ok(before <= now && now <= after, `${before} <= ${now} <= ${after}`);
+});

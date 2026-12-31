@@ -1,4 +1,4 @@
-use @std.date
+use @std.time
 
 use frame.gen
 use frame.group
@@ -7,9 +7,9 @@ use frame.join.{How}
 use frame.table.{Dir}
 
 fn time_ms(label: String, work: fn() Int) Void {
-  start := date.now()
+  start := time.now()
   guard := work()
-  elapsed := date.now() - start
+  elapsed := time.now() - start
   println("${label}: ${elapsed}ms (checksum ${guard})")
 }
 
@@ -33,7 +33,8 @@ fn bench_n(n: Int) Void {
   time_ms(
     "group_by/agg",
     fn() {
-      case group.group_by(base, ["key"])
+      case group
+        .group_by(base, ["key"])
         .agg([group.sum("amount"), group.mean("score"), group.count()]) {
         .Ok(t) => t.nrows,
         .Err(_) => -1,

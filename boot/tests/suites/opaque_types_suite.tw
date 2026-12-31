@@ -1,9 +1,9 @@
 //! `pub opaque type`: only the module that declares the type can use its fields or variants.
 
+use @std.json
 use @std.testing.assert
 use @std.testing as runner
 
-use lib.json
 use lib.lsp.server_core
 use tests.helpers.codegen_harness
 use tests.helpers.disk_project
@@ -308,13 +308,7 @@ fn answer(method: String, file: String, marked: String, others: Vector<(String, 
 }
 
 fn renamed_to(name: String, file: String, marked: String, others: Vector<(String, String)>) Int!String {
-  text := try answer_about(
-    "textDocument/rename",
-    file,
-    marked,
-    others,
-    [json.kv("newName", .Str(name))],
-  )
+  text := try answer_about("textDocument/rename", file, marked, others, [("newName", .Str(name))])
   .Ok(text.split("\"${name}\"").len() - 1)
 }
 
@@ -323,7 +317,7 @@ fn answer_about(
   file: String,
   marked: String,
   others: Vector<(String, String)>,
-  more: Vector<json.Field>,
+  more: Vector<(String, json.Json)>,
 ) String!String {
   state := quick_fixes.server_with([(file, marked.replace("^", ""))].concat(others))
   ask(state, method, file, marked, more)
@@ -342,15 +336,15 @@ fn ask(
   method: String,
   file: String,
   marked: String,
-  more: Vector<json.Field>,
+  more: Vector<(String, json.Json)>,
 ) String!String {
   offset := try marked.index_of("^").ok_or("no place is marked")
   before := marked.slice(0, offset)
   lines := before.split("\n")
   params := json.object(
     [
-      json.kv("textDocument", json.object([json.kv("uri", .Str(quick_fixes.uri_of(file)))])),
-      json.kv("position", quick_fixes.position(lines.len() - 1, lines[lines.len() - 1].len())),
+      ("textDocument", json.object([("uri", .Str(quick_fixes.uri_of(file)))])),
+      ("position", quick_fixes.position(lines.len() - 1, lines[lines.len() - 1].len())),
     ].concat(more),
   )
   step := state.handle_message(.Request(.{ id: .IntId(1), method, params: .Some(params) }))

@@ -1,0 +1,48 @@
+//! What a handler answers. The functions of `@std.http` make one, and the methods here change it.
+
+use @std.json
+use @std.json.{Json}
+
+use .headers.{Headers}
+use .status.{Status}
+
+/// `Stream` has a function that sends the pieces of a body, one after the other. Whoever writes the response makes the channel, starts the
+/// function, and closes the channel afterwards.
+pub type Body = { Empty, Bytes(Vector<Byte>), Stream(fn(Channel<Vector<Byte>>) Void) }
+
+pub type Response = .{ status: Status, headers: Headers, body: Body }
+
+/// Replace the status.
+pub fn with_status(res: Response, status: Status) Response {
+  res.status = status
+  res
+}
+
+/// Set a header. It replaces all of that name.
+pub fn with_header(res: Response, name: String, value: String) Response {
+  res.headers = .set(name, value)
+  res
+}
+
+/// Add a header, and keep others of that name, as `Set-Cookie` needs it.
+pub fn add_header(res: Response, name: String, value: String) Response {
+  res.headers = .add(name, value)
+  res
+}
+
+/// The body as text. `.None` if it is a stream or not UTF-8.
+pub fn body_text(res: Response) String? {
+  case res.body {
+    .Empty => .Some(""),
+    .Bytes(bytes) => String.from_utf8(bytes),
+    .Stream(_) => .None,
+  }
+}
+
+/// The body as JSON, or what is wrong with it.
+pub fn body_json(res: Response) Json!String {
+  case res.body {
+    .Stream(_) => .Err("the body is a stream"),
+    _ => json.parse(try res.body_text().ok_or("the body is not UTF-8")),
+  }
+}

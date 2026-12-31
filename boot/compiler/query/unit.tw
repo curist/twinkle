@@ -4,7 +4,7 @@
 //! be checked in any order, and it changes nothing: what is new comes back in the `UnitResult`. `analyze` puts the results together, in
 //! the order of the units.
 
-use @std.date
+use @std.time
 
 use compiler.base_env.{reserved_stdlib_type_origin}
 use compiler.checker
@@ -232,15 +232,15 @@ pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, im
   env := unit.base_env
 
   for dep in dep_plan.dependencies {
-    t_import0 := date.now()
-    t_lookup0 := date.now()
+    t_import0 := time.now()
+    t_lookup0 := time.now()
     interface := case unit.interfaces[dep.canonical_path] {
       .Some(i) => i,
       .None => error("internal: no interface for '${dep.canonical_path}'"),
     }
 
     if unit.timed {
-      done.spent.timings.import_lookup = done.spent.timings.import_lookup + (date.now() - t_lookup0)
+      done.spent.timings.import_lookup = done.spent.timings.import_lookup + (time.now() - t_lookup0)
     }
 
     export_entries := interface.exports.visible_types.len()
@@ -253,11 +253,11 @@ pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, im
       + export_entries
     }
 
-    t_merge_kind0 := date.now()
+    t_merge_kind0 := time.now()
     env = merge_import_interface(env, dep, interface)
 
     if unit.timed {
-      dt := date.now() - t_merge_kind0
+      dt := time.now() - t_merge_kind0
       kind_name := ""
 
       case dep.kind {
@@ -282,7 +282,7 @@ pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, im
       done.spent.imports = .append(
         .{ ms: dt, kind: kind_name, importer, dependency: dep.canonical_path, export_entries },
       )
-      done.spent.timings.import_merge = done.spent.timings.import_merge + (date.now() - t_import0)
+      done.spent.timings.import_merge = done.spent.timings.import_merge + (time.now() - t_import0)
     }
   }
 
@@ -507,7 +507,7 @@ pub fn publish_members(
   names: Vector<MemberNames>,
   checked: Vector<checker.CheckResult>,
 ) UnitResult {
-  t0 := date.now()
+  t0 := time.now()
   acts_on_load := unit.may_act_on_load()
   settled := signature_needs.settle(collect c, i in checked {
     signature_needs.member(unit.members[i], c)
@@ -530,7 +530,7 @@ pub fn publish_members(
   }
 
   if unit.timed {
-    done.spent.timings.publish = date.now() - t0
+    done.spent.timings.publish = time.now() - t0
   }
 
   .{ outcome: .Correct(published), names, changes: done.changes, lints, spent: done.spent }

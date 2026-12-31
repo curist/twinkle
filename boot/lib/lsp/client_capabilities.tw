@@ -1,6 +1,6 @@
 //! What the client can do, as far as an answer of the server depends on it.
 
-use lib.json
+use @std.json
 
 pub type ClientCapabilities = .{
   // It shows the progress of long work.
@@ -55,19 +55,19 @@ pub fn code_action_provider(client: ClientCapabilities) json.Json {
   }
 
   json.object([
-    json.kv("codeActionKinds", json.array([.Str("quickfix"), .Str("refactor.move")])),
-    json.kv("resolveProvider", .Bool(true)),
+    ("codeActionKinds", .Array([.Str("quickfix"), .Str("refactor.move")])),
+    ("resolveProvider", .Bool(true)),
   ])
 }
 
 fn at(value: json.Json, keys: Vector<String>) json.Json {
-  keys.fold(value, fn(found, key) { found.decode(json.field(key, json.raw())).unwrap_or(.Null) })
+  keys.fold(value, fn(found, key) { json.field(key, json.raw()).decode(found).unwrap_or(.Null) })
 }
 
 fn has(value: json.Json, keys: Vector<String>) Bool {
-  at(value, keys).decode(json.bool()).unwrap_or(false)
+  json.bool().decode(at(value, keys)).unwrap_or(false)
 }
 
 fn lists(value: json.Json, keys: Vector<String>, wanted: String) Bool {
-  at(value, keys).decode(json.string().list()).unwrap_or([]).contains(wanted)
+  json.string().list().decode(at(value, keys)).unwrap_or([]).contains(wanted)
 }

@@ -5,7 +5,7 @@
 //! here, but from the finished files, see `analyze.discover_closure`. Ids of files are given out between the parts that
 //! are divided, in the order of the waves.
 
-use @std.date
+use @std.time
 use @std.fs
 
 use compiler.imports
@@ -73,9 +73,9 @@ pub fn read_from(reader: Reader, entry: String, store: cache.Store) Files {
   wave := [entry]
 
   for wave.len() > 0 {
-    t0 := date.now()
+    t0 := time.now()
     loaded := parts.map(wave, fn(path) { reader.load(path) })
-    files.times.load = files.times.load + (date.now() - t0)
+    files.times.load = files.times.load + (time.now() - t0)
     numbered: Vector<Numbered> = []
 
     for found, i in loaded {
@@ -93,9 +93,9 @@ pub fn read_from(reader: Reader, entry: String, store: cache.Store) Files {
       }
     }
 
-    t1 := date.now()
+    t1 := time.now()
     parsed := parts.map(numbered, fn(one) { reader.parse(one) })
-    files.times.parse = files.times.parse + (date.now() - t1)
+    files.times.parse = files.times.parse + (time.now() - t1)
     wave = []
     asked: Dict<String, Bool> = Dict.new()
 

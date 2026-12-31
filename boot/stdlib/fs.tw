@@ -25,6 +25,16 @@ extern twinkle_runtime {
 /// File system error type.
 pub type FsError = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
 
+/// A text for messages.
+pub fn to_string(e: FsError) String {
+  case e {
+    .NotFound => "file not found",
+    .PermissionDenied => "permission denied",
+    .InvalidUtf8 => "input is not valid UTF-8",
+    .Other(message) => message,
+  }
+}
+
 /// Kind of directory entry.
 pub type EntryKind = { File, Dir, Other }
 

@@ -10,6 +10,8 @@
 //! check the file.
 
 use @std.fs
+use @std.json
+use @std.json.{Json}
 use @std.proc
 
 use compiler.imports
@@ -18,8 +20,6 @@ use compiler.query.cache.{Checked, Store}
 use compiler.query.hover as query_hover
 use compiler.query.semantic
 use compiler.tokens.{Token}
-use lib.json
-use lib.json.{Json}
 use lib.lsp.server_core
 use lib.lsp.server_core.{State}
 use lib.source.diagnostics.{has_errors}
@@ -35,7 +35,10 @@ type Client = .{ server: State, shown: Dict<String, String> }
 
 args := proc.args()
 root := args[1]
-steps := json.parse_decode(fs.read_text(args[2]).ok().unwrap(), step_decoder().list()).ok().unwrap()
+steps := step_decoder()
+  .list()
+  .decode(json.parse(fs.read_text(args[2]).ok().unwrap()).unwrap())
+  .unwrap()
 random := Cell.new(number(args[3]))
 per_file := number(args[4])
 compared := Cell.new(0)
@@ -47,17 +50,27 @@ fn number(text: String) Int {
 }
 
 fn step_decoder() json.Decoder<ReplayStep> {
-  op := json.map3(
-    fn(kind: String, file: String, text: String) { Op.{ kind, file, text } },
-    json.field("kind", json.string()),
-    json.field("file", json.string()),
-    json.field("text", json.string()),
-  )
-  json.map2(
-    fn(name: String, ops: Vector<Op>) { ReplayStep.{ name, ops } },
-    json.field("name", json.string()),
-    json.field("ops", op.list()),
-  )
+  op: json.Decoder<Op> = .{
+    decode: fn(value) {
+      .Ok(
+        .{
+          kind: try json.field("kind", json.string()).decode(value),
+          file: try json.field("file", json.string()).decode(value),
+          text: try json.field("text", json.string()).decode(value),
+        },
+      )
+    },
+  }
+  .{
+    decode: fn(value) {
+      .Ok(
+        .{
+          name: try json.field("name", json.string()).decode(value),
+          ops: try json.field("ops", op.list()).decode(value),
+        },
+      )
+    },
+  }
 }
 
 fn next_random(random: Cell<Int>, below: Int) Int {
@@ -70,8 +83,8 @@ fn uri_of(root: String, file: String) String {
   "file://${root}/${file}"
 }
 
-fn document(fields: Vector<json.Field>) Json {
-  json.object([json.kv("textDocument", json.object(fields))])
+fn document(fields: Vector<(String, json.Json)>) Json {
+  json.object([("textDocument", json.object(fields))])
 }
 
 fn notify(client: Client, method: String, params: Json) Client {
@@ -82,9 +95,9 @@ fn notify(client: Client, method: String, params: Json) Client {
 
 fn see(client: Client, outgoing: Vector<Json>) Client {
   for message in outgoing {
-    params := message.decode(json.field("params", json.raw())).ok().unwrap()
-    uri := params.decode(json.field("uri", json.string())).ok().unwrap()
-    client.shown[uri] = in_order(params.decode(json.field("diagnostics", json.raw())).ok().unwrap())
+    params := json.field("params", json.raw()).decode(message).ok().unwrap()
+    uri := json.field("uri", json.string()).decode(params).ok().unwrap()
+    client.shown[uri] = in_order(json.field("diagnostics", json.raw()).decode(params).ok().unwrap())
   }
 
   client
@@ -94,16 +107,16 @@ fn open(client: Client, uri: String, text: String) Client {
   client.notify(
     "textDocument/didOpen",
     document([
-      json.kv("uri", .Str(uri)),
-      json.kv("languageId", .Str("twinkle")),
-      json.kv("version", .Int(1)),
-      json.kv("text", .Str(text)),
+      ("uri", .Str(uri)),
+      ("languageId", .Str("twinkle")),
+      ("version", .Int(1)),
+      ("text", .Str(text)),
     ]),
   )
 }
 
 fn close(client: Client, uri: String) Client {
-  client = .notify("textDocument/didClose", document([json.kv("uri", .Str(uri))]))
+  client = .notify("textDocument/didClose", document([("uri", .Str(uri))]))
   client.shown = .remove(uri)
   client
 }
@@ -112,11 +125,8 @@ fn change(client: Client, uri: String, text: String, version: Int) Client {
   client.notify(
     "textDocument/didChange",
     json.object([
-      json.kv(
-        "textDocument",
-        json.object([json.kv("uri", .Str(uri)), json.kv("version", .Int(version))]),
-      ),
-      json.kv("contentChanges", json.array([json.object([json.kv("text", .Str(text))])])),
+      ("textDocument", json.object([("uri", .Str(uri)), ("version", .Int(version))])),
+      ("contentChanges", .Array([json.object([("text", .Str(text))])])),
     ]),
   )
 }
@@ -129,7 +139,7 @@ fn save(client: Client) Client {
     return client
   }
 
-  client = .notify("textDocument/didSave", document([json.kv("uri", .Str(open_files[0]))]))
+  client = .notify("textDocument/didSave", document([("uri", .Str(open_files[0]))]))
   step := client.server.publish_due_diagnostics()
   client.server = step.state
   client.see(step.outgoing)
@@ -138,17 +148,17 @@ fn save(client: Client) Client {
 type Answer = .{ client: Client, text: String }
 
 fn ask(client: Client, method: String, uri: String, line: Int, character: Int) Answer {
-  at := json.object([json.kv("line", .Int(line)), json.kv("character", .Int(character))])
+  at := json.object([("line", .Int(line)), ("character", .Int(character))])
   params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
-    json.kv("position", at),
-    json.kv("context", json.object([json.kv("includeDeclaration", .Bool(true))])),
-    json.kv("newName", .Str("renamed")),
-    json.kv(
+    ("textDocument", json.object([("uri", .Str(uri))])),
+    ("position", at),
+    ("context", json.object([("includeDeclaration", .Bool(true))])),
+    ("newName", .Str("renamed")),
+    (
       "range",
       json.object([
-        json.kv("start", json.object([json.kv("line", .Int(0)), json.kv("character", .Int(0))])),
-        json.kv("end", json.object([json.kv("line", .Int(100000)), json.kv("character", .Int(0))])),
+        ("start", json.object([("line", .Int(0)), ("character", .Int(0))])),
+        ("end", json.object([("line", .Int(100000)), ("character", .Int(0))])),
       ]),
     ),
   ])
@@ -282,32 +292,34 @@ fn hover_now(client: Client, uri: String, offset: Int) HoverNow {
   index := client.server.documents.get(uri).unwrap().index
   at := index.byte_offset_to_position(offset, .Utf16)
   params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
-    json.kv(
-      "position",
-      json.object([json.kv("line", .Int(at.line)), json.kv("character", .Int(at.character))]),
-    ),
+    ("textDocument", json.object([("uri", .Str(uri))])),
+    ("position", json.object([("line", .Int(at.line)), ("character", .Int(at.character))])),
   ])
   step := client.server.handle_message(
     .Request(.{ id: .IntId(1), method: "textDocument/hover", params: .Some(params) }),
   )
   client.server = step.state
-  result := step.outgoing[0].decode(json.field("result", json.raw())).ok().unwrap()
+  result := json.field("result", json.raw()).decode(step.outgoing[0]).ok().unwrap()
 
   if result == .Null {
     return .{ client, hover: .None }
   }
 
   offset_of := fn(end: String) {
-    position := json.map2(
-      fn(line: Int, character: Int) { line_index.Position.{ line, character } },
-      json.field("line", json.int()),
-      json.field("character", json.int()),
-    )
-    found := result.decode(json.field("range", json.field(end, position))).ok().unwrap()
+    position: json.Decoder<line_index.Position> = .{
+      decode: fn(value) {
+        .Ok(
+          .{
+            line: try json.field("line", json.int()).decode(value),
+            character: try json.field("character", json.int()).decode(value),
+          },
+        )
+      },
+    }
+    found := json.field("range", json.field(end, position)).decode(result).ok().unwrap()
     index.position_to_byte_offset(found, .Utf16).unwrap()
   }
-  text := result.decode(json.field("contents", json.field("value", json.string()))).ok().unwrap()
+  text := json.field("contents", json.field("value", json.string())).decode(result).ok().unwrap()
   code_end := text.index_of("\n```").unwrap() + "\n```".len()
   hover := Hover.{
     code: text.slice(0, code_end),

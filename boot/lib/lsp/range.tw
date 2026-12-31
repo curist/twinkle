@@ -2,18 +2,16 @@
 //!
 //! Used by diagnostics, hover, definition, and code action adapters.
 
-use lib.json
+use @std.json
+
 use lib.text.line_index
 
 pub fn range_to_json(range: line_index.TextRange) json.Json {
-  json.object([
-    json.kv("start", position_to_json(range.start)),
-    json.kv("end", position_to_json(range.end)),
-  ])
+  json.object([("start", position_to_json(range.start)), ("end", position_to_json(range.end))])
 }
 
 pub fn position_to_json(pos: line_index.Position) json.Json {
-  json.object([json.kv("line", .Int(pos.line)), json.kv("character", .Int(pos.character))])
+  json.object([("line", .Int(pos.line)), ("character", .Int(pos.character))])
 }
 
 /// Build a range JSON object from byte offsets using line index.

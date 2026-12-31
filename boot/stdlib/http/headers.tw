@@ -1,0 +1,56 @@
+//! The headers of a request or a response: names with values, in their order. Some names may occur several times, as `Set-Cookie`.
+//! Names are compared without regard to case, and stay as they were written.
+
+pub opaque type Headers = .{ pairs: Vector<(String, String)> }
+
+/// `headers.from([("Accept", "text/html")])`, and `headers.from([])` for none.
+pub fn from(pairs: Vector<(String, String)>) Headers {
+  .{ pairs }
+}
+
+/// The value of the first header of this name.
+pub fn get(h: Headers, name: String) String? {
+  h.all(name).first()
+}
+
+/// The values of all headers of this name.
+pub fn all(h: Headers, name: String) Vector<String> {
+  h.pairs.filter(named(name)).map(fn(pair) { pair._1 })
+}
+
+/// Give this name one value. It replaces all that are there.
+pub fn set(h: Headers, name: String, value: String) Headers {
+  h.remove(name).add(name, value)
+}
+
+/// Add a header, and keep others of that name.
+pub fn add(h: Headers, name: String, value: String) Headers {
+  h.pairs = .append((name, value))
+  h
+}
+
+/// Without any header of this name.
+pub fn remove(h: Headers, name: String) Headers {
+  is_one := named(name)
+  h.pairs = .filter(fn(pair) { !is_one(pair) })
+  h
+}
+
+/// Names and values as they were given.
+pub fn to_vector(h: Headers) Vector<(String, String)> {
+  h.pairs
+}
+
+/// For messages and logs. What goes over a connection is made by the server.
+pub fn to_string(h: Headers) String {
+  h.pairs
+    .map(fn(pair) {
+      "${pair._0}: ${pair._1}"
+    })
+    .join(", ")
+}
+
+fn named(name: String) fn((String, String)) Bool {
+  wanted := name.to_ascii_lower()
+  fn(pair) { pair._0.to_ascii_lower() == wanted }
+}

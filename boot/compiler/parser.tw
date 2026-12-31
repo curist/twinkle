@@ -3631,7 +3631,7 @@ fn finish_doc_lines(lines: Vector<String>) String? {
 pub fn extract_doc_comment(source: String, decl_start: Int) String? {
   pos := decl_start - 1
 
-  for pos > 0 and source.char_code_at(pos) != 10 {
+  for pos > 0 and source[pos] != '\n' {
     pos = .dec()
   }
 
@@ -3644,7 +3644,7 @@ pub fn extract_doc_comment(source: String, decl_start: Int) String? {
   for pos >= 0 {
     line_start := pos
 
-    for line_start > 0 and source.char_code_at(line_start - 1) != 10 {
+    for line_start > 0 and source[line_start - 1] != '\n' {
       line_start = .dec()
     }
 
@@ -3675,7 +3675,7 @@ fn extract_module_doc(source: String) String? {
   for pos < len {
     line_end := pos
 
-    for line_end < len and source.char_code_at(line_end) != 10 {
+    for line_end < len and source[line_end] != '\n' {
       line_end = .inc()
     }
 

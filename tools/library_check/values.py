@@ -62,10 +62,6 @@ class Type:
 
 
 def text_literal(s):
-    return '"' + ''.join(c if c.isascii() and c.isalnum() or c in ' .-/' else '\\u{%x}' % ord(c) for c in s) + '"'
-
-
-def text_literal(s):
     """A text as it is written in a program."""
     return '"' + ''.join(c if c.isascii() and c.isalnum() or c in ' .-/' else '\\u{%x}' % ord(c) for c in s) + '"'
 

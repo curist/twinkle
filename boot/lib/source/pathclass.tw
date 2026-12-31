@@ -33,7 +33,7 @@ pub fn strip_root(canonical: String, root: String) String? {
   }
 
   if canonical.starts_with(prefix) {
-    .Some(canonical.substring(prefix.len(), canonical.len()))
+    .Some(canonical.slice(prefix.len(), canonical.len()))
   } else {
     .None
   }

@@ -7,9 +7,7 @@
 use @std.fs
 use @std.proc
 
-use commands.common.{
-  display_path, format_analysis_diags, fs_error_message, print_warnings, unique_analysis_diags,
-}
+use commands.common.{display_path, format_analysis_diags, print_warnings, unique_analysis_diags}
 use commands.progress
 use compiler.fmt.formatter
 use compiler.lexer
@@ -93,7 +91,7 @@ fn format_files(files: Vector<String>, check: Bool) FmtOutcome {
       .Ok(text) => text,
       .Err(err) => {
         meter = .clear()
-        eprintln("error: failed to read '${shown}': ${fs_error_message(err)}")
+        eprintln("error: failed to read '${shown}': ${err}")
         has_errors = true
         continue
       },
@@ -136,7 +134,7 @@ fn format_files(files: Vector<String>, check: Bool) FmtOutcome {
           },
           .Err(err) => {
             meter = .clear()
-            eprintln("error: failed to write '${shown}': ${fs_error_message(err)}")
+            eprintln("error: failed to write '${shown}': ${err}")
             has_errors = true
           },
         }

@@ -1,6 +1,6 @@
 # Serving the Web
 
-**Status:** design. Only `@std.net` is implemented.
+**Status:** all modules are implemented but `@std.http.client`. Signals do not stop the server yet. [API.md](../API.md) describes what is there.
 
 How a Twinkle program serves and calls HTTP, and how a web app is put together on top.
 It consists of small modules that ship with `twk`:
@@ -66,13 +66,13 @@ blocks with an implicit receiver, and new syntax for HTML.
 
 ```tw fragment
 pub type Method = { Get, Head, Post, Put, Patch, Delete, Options, Other(String) }
-pub type Header = .{ name: String, value: String }
+pub opaque type Headers
 
 pub type Request = .{
   method: Method,
   path: String,              // as sent, without the query
   query: String,             // as sent, without the "?"
-  headers: Vector<Header>,
+  headers: Headers,
   body: Vector<Byte>,
 }
 
@@ -82,18 +82,18 @@ pub type Body = {
   Stream(fn(Channel<Vector<Byte>>) Void),
 }
 
-pub type Response = .{ status: Status, headers: Vector<Header>, body: Body }
+pub type Response = .{ status: Status, headers: Headers, body: Body }
 
 pub type Handler = fn(Request) Response
 ```
 
 * **A status is an enum** with a number behind it, see below.
-* **Headers are a list**, because `Set-Cookie` may occur several times. Names are compared
-  without regard to case. `String` has no function for that yet.
+* **Headers are a list with a type of its own**, because `Set-Cookie` may occur several times, and because a `Vector` could not have methods for
+  this: `req.headers.get("Host")`, `.all(name)`, `.set(name, value)`, `.add(name, value)`, `.remove(name)`. Names are compared without regard to case.
 * **Request bodies are read in full** before the handler runs, up to a limit. A larger body
   gets a 413 and the handler does not run. A body is therefore a value: reading it twice is
   fine.
-* The types are transparent, so that tests can write requests and inspect responses.
+* `Request` and `Response` are transparent, so that tests can inspect them, and have methods that change them in a chain.
 
 ### Status codes
 
@@ -116,7 +116,7 @@ pub fn eq(a: Status, b: Status) Bool    // by the number
 
 ### Modules
 
-`Request` and `Response` both want methods such as `.header(name)`, and a module can have
+`Request` and `Response` both want methods such as `.with_header(name, value)`, and a module can have
 only one function of a name. Each type therefore has a module of its own, and `@std.http`
 passes the types on:
 
@@ -124,8 +124,11 @@ passes the types on:
 |---|---|
 | `@std.http` | `Handler`, the constructors, `serve`, and the types under their own names |
 | `@std.http.request`, `@std.http.response`, `@std.http.status` | The types with their methods |
+| `@std.http.method`, `@std.http.headers` | The same for `Method` and `Headers` |
 | `@std.http.client` | Calling other servers |
 | `@std.http.router` | Routes |
+| `@std.http.params` | `Params`: names with their values, from a route, a query or a form |
+| `@std.http.parser` | From bytes to requests, for the server |
 
 Methods work wherever a value is, so a small program imports only `@std.http`.
 
@@ -146,23 +149,26 @@ http.stream("text/event-stream", fn(out) { ... })
 | `.with_status(status)` | Replace the status |
 | `.with_header(name, value)` | Replace every header of that name |
 | `.add_header(name, value)` | Add one, keeping others of that name |
-| `.header(name) String?` | First value of a header |
 | `.body_text() String?` | Body as UTF-8; `.None` for a stream |
 | `.body_json() Result<Json, String>` | Body as JSON; `.Err` for a stream |
 
 | On `Request` | |
 |---|---|
-| `.header(name) String?` | First value of a header |
+| `.with_header(name, value)`, `.add_header(name, value)` | As on `Response` |
+| `.with_body(bytes)`, `.with_json(value)`, `.with_form(pairs)` | For tests: the body, with the `Content-Type` that belongs to it |
 | `.segments() Vector<String>?` | Path split at `/`, then percent-decoded; `.None` if malformed |
 | `.param(name) String?` | First value of a decoded query parameter |
+| `.params() Params?` | The whole query; `.None` if a part of it cannot be decoded |
 | `.body_text() String?` | Body as UTF-8 |
-| `.form() Dict<String, String>?` | URL-encoded form; the last value of a name wins |
+| `.form() Params?` | URL-encoded form |
 | `.body_json() Result<Json, String>` | Body as JSON |
 
 A method may not share the name of a field, hence `with_status` rather than `status`.
 
-`Json` is the type in `boot/lib/json.tw`, which is internal to the compiler today. It has
-to become `@std.json` first.
+`Params` has `.get(name)` for the first value of a name, `.all(name)` for all, as the checkboxes of a form need it, and `.to_vector()`.
+
+`request.new(.Get, "/users?page=2")` makes a request for a test, and `request.new(.Post, "/users").with_form([("name", "Ada")])` one with a form. `/` has the segments `[]`, and `/a/` has `["a", ""]`, so a `/` at the end makes another path.
+Neither `form` nor `body_json` looks at `Content-Type`.
 
 ### Serving
 
@@ -184,14 +190,28 @@ case http.serve(fn(req) { http.text("hello ${req.path}") }, http.on_port(8080)) 
 }
 ```
 
-`serve` returns `.Err` if it cannot listen. On SIGINT or SIGTERM it stops accepting, closes
-the channels of open streams, and gives running handlers and producers 10 seconds to finish:
+`serve` returns `.Err` if it cannot listen. `start(app, options)` does not wait, and gives a `Server` with `port`, `stop` and `wait`: for tests, which want
+any free port and an end, and for programs that do more than serve.
+
+A server that stops accepts nobody, wakes all connections that wait for a client, cuts open streams, and gives running handlers and producers 10 seconds to finish:
 
 * If all finish, `serve` returns `.Ok`, and the program can close its dependencies.
 * If not, the server says so on stderr and ends the process with exit code 1. Tasks cannot be
-  cancelled, so returning would leave handlers running on closed dependencies.
+  cancelled, so returning would leave handlers running on closed dependencies. `wait` returns `.StillRunning` with their number instead and leaves the rest to the program.
 
-A second signal ends the process at once.
+**Nothing stops `serve` yet.** SIGINT and SIGTERM end the process at once, as they do for any program. The plan is that the first one calls `stop`, and a second one ends the process, see
+[Signals](#signals).
+
+### Signals
+
+Not built. A program needs to hear of a signal in a task, and that is all: `proc.on_stop() Channel<Void>`, say, which gets a value at the first SIGINT or SIGTERM. From the
+first call on, one signal no longer ends the program, and the second does. `serve` has a task that waits for it and calls `stop`.
+
+| | Needs |
+|---|---|
+| Wasm | `process.on("SIGINT")` and `"SIGTERM"` in Node and `Deno.addSignalListener` or the same through `node:process`, which wake a task that waits in the host. Such a wait must not keep the program alive: one that is otherwise done has to end |
+| Native | A handler that writes a byte into a pipe, and a task that waits for the pipe in `twinkle_wait.c` as for a connection. The same rule for the end of the program, and the default action again after the first signal |
+| Both | The search for a deadlock must know such a task: it can still be woken, but only from outside |
 
 ## The client: `@std.http.client`
 
@@ -199,7 +219,7 @@ A second signal ends the process at once.
 pub type Call = .{
   method: Method,
   url: String,
-  headers: Vector<Header>,
+  headers: Headers,
   body: Vector<Byte>,
   timeout_ms: Int,           // 30 seconds by default
   max_body: Int,             // 10 MiB by default
@@ -268,7 +288,7 @@ pub fn close(c: Conn) Void
 * A `Conn` that nobody holds any more stays open until the program ends. When a collector notices that is luck, and JavaScript
   tells programs of it only with a `FinalizationRegistry`, so a program that forgets `close` would work on some days.
 * Every limit is a number. One without an end is a large number, and 0 takes only what is there already.
-* **The module exists**, in `boot/stdlib/net.tw`. `examples/web` has a small server on top of it. What that one showed:
+* **The module exists**, in `boot/stdlib/net.tw`. What a first small server on it showed:
   * To close while the client still sends takes away the answer: the system throws away what the client has not received
     yet. A server that refuses a large body has to read on for a while before it closes, or be able to end only its own direction. This
     interface has no call for the second.
@@ -294,6 +314,8 @@ for true {
 }
 ```
 
+What a server needs of the host is a record of functions: connections, the clock, the log. So the tests of the server say in lists what clients do and how much time passes.
+
 It reads a request, runs the handler, writes the response, and starts again if the client
 keeps the connection open. Beyond `max_connections`, new clients wait.
 
@@ -304,12 +326,18 @@ that reads the same bytes differently:
   It is tested without sockets, with bytes split at every position, and with random input.
 * A request with both `Content-Length` and `Transfer-Encoding`, with several lengths, with
   an unknown encoding, or with a space before the colon of a header gets a 400, and the
-  connection is closed.
-* The request line and the headers have a size limit (431), and so has the body (413). A
+  connection is closed. So does one without exactly one `Host` in HTTP/1.1, with a line that ends
+  without `\r`, with a header that is not UTF-8, or with a target that is a full URL. RFC 9112 asks servers to take
+  such targets, but only proxies get them, and they would be a second name for the host.
+* The request line and the headers have a size limit (431), and so has the body (413). What can be sent beside a body in chunks, extensions
+  and headers after it, is left out and has the limit of the headers. A
   request that arrives too slowly gets a 408.
-* Bodies come with a length or in chunks. `Expect: 100-continue` is answered.
+* Bodies come with a length or in chunks. `Expect: 100-continue` is answered, unless the body is too large or there already. Any other
+  expectation gets a 417.
 * The server refuses to send a header with a line break in it and answers with a 500, so
   that input in a header cannot forge others.
+* A request has 20 seconds, and one more for each 1000 bytes that have come. Each read alone would not do: a client could send a byte now and then. Between two requests a client may
+  be silent for 30 seconds, and it has as long for each 64 KB of an answer.
 * Streams go out in chunks. To an HTTP/1.0 client, the end of the connection is their end.
 
 **Each handler runs in a task of its own**, awaited with `try_await`. That is the only
@@ -335,13 +363,15 @@ A `Stream(Channel<...>)` body was tried and rejected: when its producer trapped,
 closed the channel, and the reader waited forever.
 
 **`HEAD`** runs the handler as usual, and the server leaves out the body without starting a
-stream. The server sets `Content-Length` for `Bytes` and `Empty`.
+stream. The server sets `Content-Length` for `Bytes` and `Empty`, but for `HEAD` only of `Bytes`: a handler may have left out what it would have sent for `GET`.
 
 ### Limits to know about
 
 * All requests share one thread. A handler that computes for a long time holds up all others.
 * `defer` does not run on a trap, so a handler that traps may leave a resource open.
 * A client that leaves is only noticed at the next read or write.
+* After a refusal the server reads on for up to 5 seconds and 16 MiB, so that the client gets the answer. It cannot end only its own direction, so a client that waits for the end of the
+  connection waits that long.
 * `proc.exit` in a handler does not end the server on Wasm: it is a trap to `try_await`, and
   so a 500. The backends must agree on this.
 
@@ -393,7 +423,7 @@ Middleware is an ordinary function. There are two kinds, and their types tell th
 ```tw fragment
 fn with_cors(next: Handler, origin: String) Handler {
   fn(req) {
-    res := if req.method == .Options { http.empty(.NoContent) } else { next(req) }
+    res := if req.method == .Options { http.from_status(.NoContent) } else { next(req) }
     res.with_header("Access-Control-Allow-Origin", origin)
   }
 }
@@ -439,11 +469,12 @@ dependencies, passes them on, and closes them.
 A list of routes that becomes a `Handler`:
 
 ```tw fragment
-app := router.new([
-  router.get("/", fn(_) { home(users) }),
-  router.get("/api/users/:id", fn(params) { show_user(users, params) }),
-  router.delete("/api/users/:id", fn(params) { auth.with_admin(delete_user(users, params)) }),
-])
+app := router
+  .new()
+  .get("/", fn(_) { home(users) })
+  .get("/api/users/:id", fn(params) { show_user(users, params) })
+  .delete("/api/users/:id", fn(params) { auth.with_admin(delete_user(users, params)) })
+  .handler()
 ```
 
 A route takes a `fn(Params) Handler`, not a `fn(Params, Request) Response`. The parameters
@@ -451,7 +482,7 @@ are then an ordinary value by the time the handler is built, and every middlewar
 around it. With the other shape, `with_admin(...)` would not fit into a route at all.
 
 `params.get("id")` gives a `String?`, so a misspelled parameter name is not a compile error.
-The first matching route wins. No matching path is a 404. A path that matches with other
+The first route that matches path and method wins. No matching path is a 404, and one that cannot be decoded a 400. A path that matches with other
 methods is a 405 with an `Allow` header. `HEAD` falls back to `GET`. CORS wraps the router
 from outside, so preflight never reaches the 405.
 
@@ -477,9 +508,11 @@ fn page(users: Vector<User>) Html {
 
 * `Html` is a value. A component is a function that returns one, and so is a layout.
 * Text and attribute values are escaped. `raw(s)` is the only way around that.
+* `fragment(children)` is several pieces without an element around them, and `fragment([])` nothing. `render_document()` begins with the doctype.
+* An attribute that is set twice has the last value, also `class`.
 * `text(...)` is required, since Twinkle has no implicit conversions.
 * `.attr(name, value)` covers attributes without a method of their own, and `.flag(name)`
-  those without a value. On anything but an element they trap, as that is a bug.
+  those without a value. That is so for `type` and `for`, which are words of the language, and for `title` and others that are an element too. On anything but an element they trap, as that is a bug.
 * Void elements such as `br` and `input` take no children.
 * Nesting is not checked, and there is no CSS DSL.
 
@@ -504,17 +537,16 @@ client that leaves a stream, and shutdown.
 
 ## Left to the builder
 
-Names and signatures of the host functions, the limits and timeouts that have no number here,
-the default headers, the log format, and which attributes get a method of their own.
+Names and signatures of the host functions for the client, and its limits.
 
 ## Order of the work
 
-Each step is useful alone. The first three need nothing from either backend.
+Each step is useful alone. The first three are done.
 
-1. `@std.json`, from the code that the compiler has.
+1. `@std.json`, from the code that the compiler has. The compiler uses it too.
 2. `@std.html`.
 3. The types of `@std.http`, the router, and the HTTP parser.
 4. `@std.http.client` on Wasm.
-5. The server. `@std.net` is there, on both backends.
-6. The proof app.
+5. The server. Done, but for signals.
+6. The proof app. Done, but for the page that needs the client.
 7. The client in native programs.
