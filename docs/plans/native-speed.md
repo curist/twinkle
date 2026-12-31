@@ -160,7 +160,7 @@ thread takes about 0.25 and 0.2.
 | | What | Why | Size |
 | --- | --- | --- | --- |
 | [ ] | **Get stacks from the system in groups** | 50,000 tasks that all wait at the same time take 1.1 s, nearly all of it in the system, and 0.1 s in Go. Find out first which call costs that: reserving, the guard, or the first use of a page | S |
-| [ ] | **Less memory for a waiting task** | At least one page, 16 KB on macOS. Go needs 2.7 KB, since its stacks can move, and ours cannot | Unknown |
+| [ ] | **Less memory for a waiting task** | At least one page, 16 KB on macOS. Go needs 2.7 KB, since its stacks can move, and ours cannot. Read first: [Evaluate the stack management in effect handlers](https://arxiv.org/abs/2512.03083) (2025), which compares fixed, linked and on-demand stacks for a C library, and [Capriccio](https://doi.org/10.1145/945445.945471) (2003) | Unknown |
 | [ ] | **On V8: do not suspend when nobody has to wait** | Waiting for a task that has ended, sending to a channel with room, or receiving from one with a value goes through a suspending import each time. That gives up the stack for a few microtasks, although the answer is there (`createTaskScheduler` in `tools/js_runtime/runtime.mjs`). An ordinary import could answer first, and only a real wait would suspend. Measure first what each case costs: so far this is only read from the code. The order in which tasks run must stay the same | S |
 
 ## Several cores
