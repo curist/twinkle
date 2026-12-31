@@ -15,7 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from check import HERE, ROOT, builder, copy_of_runtime, jobs
 
-SYSTEMS = ['aarch64-linux-gnu', 'aarch64-linux-musl', 'x86_64-linux-gnu', 'x86_64-linux-musl']
+# The one with a number is for systems with that version of GNU's library, or a later one.
+SYSTEMS = ['aarch64-linux-gnu', 'aarch64-linux-gnu.2.36', 'aarch64-linux-musl', 'x86_64-linux-gnu', 'x86_64-linux-musl']
 
 
 def main():
