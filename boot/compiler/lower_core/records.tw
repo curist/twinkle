@@ -3,10 +3,10 @@
 use compiler.ast as ast
 use compiler.ast.{Expr, punned_value}
 use compiler.contracts.{BuiltinContract}
-use compiler.core_ir.{CoreExpr, FieldId, FieldInit, FuncId, GlobalId, MatchArm}
+use compiler.core_ir.{CoreExpr, FieldId, FieldInit, GlobalId, MatchArm}
 use compiler.lower_core.calls.{builtin_type_name, resolve_user_method_target, variant_from_tag}
 use compiler.lower_core.closures.{make_function_value}
-use compiler.lower_core.context.{ExprOut, LowerCtx, unexpected}
+use compiler.lower_core.context.{ExprOut, FoundFunc, LowerCtx, unexpected}
 use compiler.lower_core.helpers.{extract_type_name_expr, return_expr, variant_pattern, void_expr}
 use compiler.lower_core.types.{
   find_field_index, find_field_index_in_type, find_variant_index, resolve_type_id, type_id_from_mono,
@@ -167,9 +167,12 @@ pub fn lower_field(
       }
 
       case fn_name {
-        .Some(fn_name) => case ctx.func_table[fn_name] {
-          .Some(fid) => return .{ expr: .{ kind: .GlobalFunc(fid), ty, span: s }, ctx },
-          .None => {},
+        .Some(fn_name) => {
+          found := ctx.find_func(fn_name)
+          case found.func_id {
+            .Some(fid) => return .{ expr: .{ kind: .GlobalFunc(fid), ty, span: s }, ctx: found.ctx },
+            .None => {},
+          }
         },
         .None => {
           // Check for an imported module-level value binding.
@@ -237,17 +240,17 @@ fn lower_enum_tag(
   .{ expr: .{ kind: .Match(scrutinee, arms), ty, span: s }, ctx }
 }
 
-fn lookup_method_value_target(ctx: LowerCtx, receiver_ty: MonoType, method_name: String) FuncId? {
+fn lookup_method_value_target(ctx: LowerCtx, receiver_ty: MonoType, method_name: String) FoundFunc {
   case builtin_type_name(receiver_ty) {
     .Some(type_name) => case ctx.builtins.try_method_id(type_name, method_name) {
-      .Some(fid) => return .Some(fid),
+      .Some(fid) => return .{ func_id: .Some(fid), ctx },
       .None => {},
     },
     .None => {},
   }
 
   target_name := resolve_user_method_target(ctx.env, receiver_ty, method_name, method_name)
-  ctx.func_table[target_name]
+  ctx.find_func(target_name)
 }
 
 // `contract` is set if the receiver is a type parameter and one of its bounds declares the
@@ -261,7 +264,9 @@ fn lower_method_value(
   ty: MonoType,
   s: Span,
 ) ExprOut {
-  target_fid := lookup_method_value_target(ctx, receiver_ty, method_name)
+  target := lookup_method_value_target(ctx, receiver_ty, method_name)
+  target_fid := target.func_id
+  ctx = target.ctx
 
   if contract.is_none() and target_fid.is_none() {
     unexpected(s, "cannot resolve method value: ${method_name}")

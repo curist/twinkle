@@ -11,7 +11,7 @@
 
 use compiler.core_ir.{
   CompiledModule, CoreExpr, CoreExprKind, CoreModule, ExternImport, FieldInit, FuncId, FunctionDef,
-  GlobalId, LibExport, LibExportTarget, LocalId, MatchArm, MethodOwner, ModuleMethod,
+  GlobalId, LibExport, LibExportTarget, LocalId, MatchArm, ModuleMethod,
 }
 use compiler.mono_type.{MonoType}
 use compiler.parts
@@ -26,25 +26,6 @@ type RemapTypeIfFrame = .{ condition: CoreExpr, then_expr: CoreExpr, ty: MonoTyp
 type RemapLetFrame = .{ local: LocalId, value: CoreExpr, ty: MonoType, span: Span }
 
 type RemapIfFrame = .{ condition: CoreExpr, then_expr: CoreExpr, ty: MonoType, span: Span }
-
-fn is_builtin_method_type(type_name: String) Bool {
-  type_name == "Int"
-    or type_name == "Float"
-    or type_name == "Bool"
-    or type_name == "Byte"
-    or type_name == "String"
-    or type_name == "Vector"
-    or type_name == "Dict"
-    or type_name == "Option"
-    or type_name == "Set"
-    or type_name == "Channel"
-    or type_name == "SendError"
-    or type_name == "Result"
-    or type_name == "Order"
-    or type_name == "Tuple2"
-    or type_name == "Tuple3"
-    or type_name == "Tuple4"
-}
 
 // ── Public API ──────────────────────────────────────────────────────
 /// Link all compiled modules into a single CoreModule.
@@ -207,10 +188,6 @@ pub fn link(
     check_types(m, env)
 
     for method in m.methods {
-      if !has_method(m, method, env, remap) {
-        continue
-      }
-
       key := table_key(method)
 
       case pre_dce_method_names[key] {
@@ -476,26 +453,6 @@ fn check_types(m: CompiledModule, program: ResolvedEnv) {
     if program.find_type_name(t.id).is_none() {
       error("linker: the program does not know the type '${t.name}' of ${m.path}")
     }
-  }
-}
-
-// ── Methods ─────────────────────────────────────────────────────────
-// Whether the method table has this method because of `m`. A method that is imported comes from the module that has it, unless
-// its type is one of the compiler.
-fn has_method(m: CompiledModule, method: ModuleMethod, program: ResolvedEnv, remap: Dict<Int, Int>) Bool {
-  id := method.func.id
-  id < m.builtin_count
-    or remap.has(id) and (!m.external_refs.has(id) or is_builtin(method.owner, program))
-}
-
-fn is_builtin(owner: MethodOwner, program: ResolvedEnv) Bool {
-  name := case owner {
-    .Declared(id) => program.find_type_name(id),
-    .Builtin(name) => .Some(name),
-  }
-  case name {
-    .Some(name) => is_builtin_method_type(name),
-    .None => false,
   }
 }
 

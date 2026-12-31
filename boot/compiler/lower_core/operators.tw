@@ -2,9 +2,9 @@
 
 use compiler.ast.{BinOp as AstBinOp, Expr, UnOp as AstUnOp, logical_chain}
 use compiler.builtin_refs
-use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, FuncId, MatchArm, UnOp}
+use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, MatchArm, UnOp}
 use compiler.equality.{has_primitive_eq}
-use compiler.lower_core.context.{ExprOut, LowerCtx, lookup_func, unexpected}
+use compiler.lower_core.context.{ExprOut, FoundFunc, LowerCtx, unexpected}
 use compiler.lower_core.control_flow.{lower_try}
 use compiler.lower_core.helpers.{global_func_expr, variant_pattern}
 use compiler.lower_core.lvalues.{lower_update}
@@ -278,28 +278,26 @@ fn build_cmp_match(env: ResolvedEnv, ast_op: AstBinOp, compare_expr: CoreExpr, s
   }
 }
 
-fn explicit_compare_func_id(ctx: LowerCtx, ty: MonoType) FuncId? {
+fn explicit_compare_func(ctx: LowerCtx, ty: MonoType) FoundFunc {
   fn_name := case ty {
-    .Named(tid, _) => case ctx.env.lookup_type_method(tid, "compare") {
-      .Some(name) => name,
-      .None => return .None,
-    },
-    .Vector(_) => case ctx.env.lookup_method("Vector", "compare") {
-      .Some(name) => name,
-      .None => return .None,
-    },
-    _ => return .None,
+    .Named(tid, _) => ctx.env.lookup_type_method(tid, "compare"),
+    .Vector(_) => ctx.env.lookup_method("Vector", "compare"),
+    _ => .None,
   }
-  lookup_func(ctx, fn_name)
+  case fn_name {
+    .Some(name) => ctx.find_func(name),
+    .None => .{ func_id: .None, ctx },
+  }
 }
 
-fn lower_ord_cmp(ctx: LowerCtx, ast_op: AstBinOp, left: CoreExpr, right: CoreExpr, s: Span) CoreExprKind? {
+fn lower_ord_cmp(ctx: LowerCtx, ast_op: AstBinOp, left: CoreExpr, right: CoreExpr, s: Span) ExprOut? {
   if !is_cmp_op(ast_op) or is_primitive_cmp(left.ty) {
     return .None
   }
 
   // For concrete types: direct call to compare
-  case explicit_compare_func_id(ctx, left.ty) {
+  found := explicit_compare_func(ctx, left.ty)
+  case found.func_id {
     .Some(fid) => {
       callee_ty := MonoType.Function([left.ty, right.ty], builtin_refs.order_type(ctx.env))
       compare_expr := CoreExpr.{
@@ -308,7 +306,7 @@ fn lower_ord_cmp(ctx: LowerCtx, ast_op: AstBinOp, left: CoreExpr, right: CoreExp
         span: s,
       }
 
-      return .Some(build_cmp_match(ctx.env, ast_op, compare_expr, s).kind)
+      return .Some(.{ expr: build_cmp_match(ctx.env, ast_op, compare_expr, s), ctx: found.ctx })
     },
     .None => {},
   }
@@ -323,7 +321,7 @@ fn lower_ord_cmp(ctx: LowerCtx, ast_op: AstBinOp, left: CoreExpr, right: CoreExp
         span: s,
       }
 
-      return .Some(build_cmp_match(ctx.env, ast_op, compare_expr, s).kind)
+      return .Some(.{ expr: build_cmp_match(ctx.env, ast_op, compare_expr, s), ctx })
     },
     _ => {},
   }
@@ -443,7 +441,10 @@ pub fn lower_binary(
           }
 
           case lower_ord_cmp(rr.ctx, ast_op, lr.expr, rr.expr, s) {
-            .Some(kind) => return .{ expr: .{ kind, ty, span: s }, ctx: rr.ctx },
+            .Some(out) => {
+              out.expr.ty = ty
+              return out
+            },
             .None => {},
           }
 
