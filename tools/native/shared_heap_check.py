@@ -28,7 +28,7 @@ CASES = ['runs', 'each', 'outside', 'registers', 'reads', 'back', 'stack', 'turn
 # Those that end with an error of the program.
 LAST = {'foreign': 'error: the program touched memory that it does not have', 'two_errors': 'error: the first error'}
 # What is done at once while a program waits (twinkle_idle.h). The heaps here are small, so there are few steps otherwise.
-SMALL_STEPS = ['-DTW_IN_ONE_STEP=1000', '-DTW_LOOKED_AT_AT_ONCE=20', '-DTW_MOVED_AT_ONCE=((int64_t)100<<10)', '-DTW_GIVEN_BACK_AT_ONCE=((int64_t)1<<20)']
+SMALL_STEPS = ['-DTW_IN_ONE_STEP=1000', '-DTW_LOOKED_AT_AT_ONCE=20', '-DTW_MOVED_AT_ONCE=((int64_t)40<<10)', '-DTW_GIVEN_BACK_AT_ONCE=((int64_t)1<<20)']
 RANGE = {'TW_GC_EVERY': 'range', 'TW_GC_CHECK': '1', 'TW_HEAP_MB': '64'}
 RACE = 'ThreadSanitizer: '
 

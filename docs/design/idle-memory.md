@@ -141,7 +141,8 @@ that has come. Then all objects are looked at, and the next collection checks th
 | It keeps memory, or does not move | `once`: how much more than what is in use is left |
 | A step does too much | `once` counts the looks for work, for each kind of step |
 | It goes on although work or a time has come | `stopping`, `time_comes`: no step may follow |
-| A mark that ended early leaves something behind, or a place is forgotten | `stopping`, with `TW_GC_CHECK` |
+| A place is forgotten | As with every move, `moving_check.py` and `places_check.py` |
+| A mark that ended early leaves something behind | The tests of the collector, `sequences` |
 | It does not wait again afterwards, or not until the right time | `sleeping`, with the books of `twinkle_wait_check.h` |
 | A thread that comes back has to wait for the end | `idle` of `shared_heap_check.py` |
 | A part forgets what a copy has of a later one, writes to old places, or is too large | The tests of the collector, `moves` and `sequences`: they end after some objects or some parts, and look at everything after each part |

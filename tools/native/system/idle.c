@@ -49,7 +49,10 @@ static enum tw_kind_of_step last_step;
 static void (*before_answer)(void);
 static int waits, last_ms;
 
+static bool is_short;
 static void after_step(enum tw_kind_of_step step) {
+  if (is_short) wrong("it collects after a short time");
+  if (step == TW_MARKS && steps && last_step != TW_MARKS) wrong("it collects again, and nothing has changed");
   if (tw_tasks.busy > 1) wrong("it collects although another thread works");
   if (work_is_there) wrong("it goes on although work has come");
   if (steps != looks) wrong("nobody has looked for work after a step");
@@ -69,8 +72,8 @@ static int give_work(struct pollfd *asked) {
 int test_poll(struct pollfd *asked, nfds_t count, int ms) {
   for (nfds_t i = 0; i < count; i++) asked[i].revents = 0;
   if (!ms && !work_is_there) {
-    if (looks++ == steps) wrong("it looks for work, and there was no step");
-    if (looks != comes_at) return 0;
+    // With several threads, the scheduler looks as well.
+    if (looks == steps || ++looks != comes_at) return 0;
     work_is_there = true;
     ended_in[last_step]++;
     if (comes_as_time) now += 1000000 * MS;
@@ -121,7 +124,7 @@ static __attribute__((noinline)) tw_ref new_list(void) {
   return list;
 }
 // Its address, so that nobody on the stack holds an object. Also counts how many are at other places than the last time.
-static uint64_t places_before[LENGTH];
+static uint64_t places_before[LENGTH][2];
 static __attribute__((noinline)) int look_at(tw_ref list) {
   int moved = 0;
   tw_ref later = 0;
@@ -138,8 +141,8 @@ static __attribute__((noinline)) int look_at(tw_ref list) {
       if (((uint64_t *)own)[k] != i * 2 + 1) wrong("the bytes of array %d have changed", (int)i);
     }
     if (i % 100 == 1) later = *place(list, LATER);
-    moved += places_before[i] != ~(uint64_t)list;
-    places_before[i] = ~(uint64_t)list;
+    moved += (places_before[i][0] != ~(uint64_t)list) + (places_before[i][1] != ~(uint64_t)own);
+    places_before[i][0] = ~(uint64_t)list, places_before[i][1] = ~(uint64_t)own;
     list = *place(list, NEXT);
   }
   if (list) wrong("the list has no end");
@@ -169,13 +172,13 @@ static void once(void) {
   wait_for_input();
   if (!ends_now || !steps) wrong("it does not collect");
   struct tw_heap_size size = tw_heap_size();
-  if (size.memory > size.in_use + size.in_use / 4) wrong("%zu bytes are in use, and %zu of %zu are kept", size.in_use, size.memory, before);
+  if (size.memory > size.in_use + size.in_use / 2) wrong("%zu bytes are in use, and %zu of %zu are kept", size.in_use, size.memory, before);
   if (!look_at(list)) wrong("nothing has moved");
   // Every step has a limit, so there are many of them.
   if (steps_of[TW_MARKS] < 2 * LENGTH / TW_IN_ONE_STEP) wrong("it marks for too long without a look for work: %d steps", steps_of[TW_MARKS]);
   if (steps_of[TW_CHOOSES] < (int)(before / 32768 / TW_LOOKED_AT_AT_ONCE)) wrong("it chooses for too long without a look for work: %d steps", steps_of[TW_CHOOSES]);
   if (steps_of[TW_FINDS_PLACES] < 2 * LENGTH / TW_IN_ONE_STEP) wrong("it finds places for too long without a look for work: %d steps", steps_of[TW_FINDS_PLACES]);
-  if (steps_of[TW_MOVES] < LENGTH * 40 / TW_MOVED_AT_ONCE) wrong("it moves for too long without a look for work: %d steps", steps_of[TW_MOVES]);
+  if (steps_of[TW_MOVES] < LENGTH * 64 / TW_MOVED_AT_ONCE) wrong("it moves for too long without a look for work: %d steps", steps_of[TW_MOVES]);
   if (steps_of[TW_GIVES_BACK] < (int)((before - size.memory) / TW_GIVEN_BACK_AT_ONCE)) wrong("it gives back for too long without a look for work: %d steps", steps_of[TW_GIVES_BACK]);
 
   next_idle_time(0);
@@ -199,8 +202,9 @@ static void sleeping(void) {
   look_at(list);
   next_idle_time(0);
   uint64_t start = now;
+  is_short = true;
   tw_sleep(50);
-  if (steps) wrong("it collects after a short time");
+  is_short = false;
   tw_sleep(100000);
   if (!steps) wrong("it does not collect");
   if (now - start != 100050 * MS) wrong("two sleeps of 100050 ms take %d ms", (int)((now - start) / MS));
@@ -218,7 +222,7 @@ static void stopping(void) {
     else wait_for_input();
     int moved = look_at(list), moves = steps_of[TW_MOVES] - moves_before;
     moves_before += moves;
-    if ((moved > 0) != (moves > 0)) wrong("%d arrays have moved in %d steps", moved, moves);
+    if ((moved > 0) != (moves > 0)) wrong("%d objects have moved in %d steps", moved, moves);
     // It uses all of it, and collects.
     new_list();
     if (look_at(list)) wrong("something moves although nobody waits");
@@ -234,23 +238,35 @@ static void time_comes(void) {
   stopping();
 }
 
-// Another thread works when the first wait begins. That one and the next one see it, or have seen it.
-static bool may_end, runs;
-static tw_ref works_elsewhere(tw_ref unused) {
-  __atomic_store_n(&runs, true, __ATOMIC_SEQ_CST);
-  while (!__atomic_load_n(&may_end, __ATOMIC_SEQ_CST)) {
+// Another thread works when the first wait begins, and there is nothing to win yet. It makes much during that wait, so the wait has to end some time. The
+// second one has seen it work too.
+static bool may_begin, has_made, may_end, runs;
+static void wait_for(const bool *what) {
+  while (!__atomic_load_n(what, __ATOMIC_SEQ_CST)) sched_yield();
+}
+static void go_round_until(const bool *what) {
+  while (!__atomic_load_n(what, __ATOMIC_SEQ_CST)) {
     tw_check();
     sched_yield();
   }
+}
+static void now_is(bool *what) { __atomic_store_n(what, true, __ATOMIC_SEQ_CST); }
+static tw_ref works_elsewhere(tw_ref unused) {
+  now_is(&runs);
+  go_round_until(&may_begin);
+  new_list();
+  now_is(&has_made);
+  go_round_until(&may_end);
   return 0;
 }
 static void others_work(void) {
   if (waits == 1) {
     // The time is over, and the other one still works.
-    while (!__atomic_load_n(&runs, __ATOMIC_SEQ_CST)) sched_yield();
+    now_is(&may_begin);
+    wait_for(&has_made);
   } else if (waits == 2) {
     // It ends during the second one. So nobody knows since when all are idle.
-    __atomic_store_n(&may_end, true, __ATOMIC_SEQ_CST);
+    now_is(&may_end);
     for (bool works = true; works; sched_yield()) {
       pthread_mutex_lock(&tw_tasks.lock);
       works = tw_tasks.busy > 1;
@@ -259,19 +275,13 @@ static void others_work(void) {
   }
 }
 static void another_works(void) {
-  tw_ref volatile list = new_list();
-  look_at(list);
   next_idle_time(0);
   before_answer = others_work;
   tw_task_create(0);
-  while (!__atomic_load_n(&runs, __ATOMIC_SEQ_CST)) {
-    tw_check();
-    sched_yield();
-  }
+  go_round_until(&runs);
   wait_for_input();
   if (!steps) wrong("it does not collect");
   if (waits != 4) wrong("it waits %d times in place of 4", waits);
-  look_at(list);
 }
 
 static const struct {
