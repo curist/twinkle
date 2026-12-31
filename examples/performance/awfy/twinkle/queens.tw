@@ -24,7 +24,7 @@ fn place(free_rows: Vector<Bool>, free_maxs: Vector<Bool>, free_mins: Vector<Boo
           solved = true
         }
       }
-      r = r + 1
+      r = .inc()
     }
     solved
   }
@@ -49,9 +49,9 @@ pub fn run(size: Int) Int {
       true
     }
     if place(free_rows, free_maxs, free_mins, 0) {
-      count = count + 1
+      count = .inc()
     }
-    n = n + 1
+    n = .inc()
   }
   count
 }

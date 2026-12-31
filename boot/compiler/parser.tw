@@ -16,6 +16,8 @@ use .lexer
 use .parser.extern_c.{is_from, is_function_name, is_header, is_out, is_type_name, parse_from}
 use .parser.literals.{int_literal_fits, parse_float_literal, parse_int_literal}
 use .parser.semicolons
+use .parser.test_name
+use .symbol_names
 use .tokens.{Token, TokenKind}
 
 type Parse<T> = .{ value: T, cursor: Cursor, diagnostics: Vector<DiagKind> }
@@ -155,7 +157,8 @@ fn recover_to_next_item(c: Cursor) Cursor {
     }
 
     if paren_depth == 0 and bracket_depth == 0 and brace_depth == 0 {
-      if cur.preceded_by_newline() and (is_item_start(k) or starts_opaque_item(cur)) {
+      if cur.preceded_by_newline()
+        and (is_item_start(k) or starts_opaque_item(cur) or cur.is_test()) {
         return cur
       }
     }
@@ -1351,6 +1354,7 @@ fn parse_function(c: Cursor) ItemParse {
   fn_full_span := start_span.merge(body.span)
   decl := FunctionDecl.{
     is_pub,
+    test: .None,
     name,
     name_span,
     type_params,
@@ -1361,6 +1365,51 @@ fn parse_function(c: Cursor) ItemParse {
     doc: .None,
   }
   .{ value: .Function(decl), cursor: c, diagnostics: diagnostics_out }
+}
+
+// `test "name" { … }`
+fn parse_test(c: Cursor) ItemParse {
+  start_pos := c.pos
+  start_span := c.span()
+  parsed_name := test_name.parse(c.advance())
+  (name, name_span) := parsed_name.value
+  c = parsed_name.cursor
+
+  if c.kind() != .LBrace {
+    return .{
+      value: .ErrorItem(c.span_from(start_pos)),
+      cursor: c,
+      diagnostics: parsed_name.diagnostics.append(
+        test_name.without_block(start_span.merge(name_span)),
+      ),
+    }
+  }
+
+  parsed_body := parse_block(c)
+  body := parsed_body.value
+  decl := FunctionDecl.{
+    is_pub: false,
+    test: .Some(name),
+    name: symbol_names.test_function(name),
+    name_span,
+    type_params: [],
+    params: [],
+    return_type: .Some(void_type(name_span)),
+    body,
+    span: start_span.merge(body.span),
+    doc: .None,
+  }
+  .{
+    value: .Function(decl),
+    cursor: parsed_body.cursor,
+    diagnostics: parsed_name.diagnostics.concat(parsed_body.diagnostics),
+  }
+}
+
+// `Void` right behind `span`, where nobody wrote it.
+fn void_type(span: Span) TypeExpr {
+  place := no_name(span)
+  .{ kind: .Path(.{ segments: ["Void"], type_args: [], span: place }), span: place }
 }
 
 fn parse_extern(c: Cursor) ItemsParse {
@@ -3461,6 +3510,16 @@ fn parse_item_at(c: Cursor) ItemParse {
 
   if after_pub.is_opaque_before(.Type) {
     return parse_type(c)
+  }
+
+  if after_pub.is_test() {
+    parsed := parse_test(after_pub)
+
+    if k == .Pub {
+      parsed.diagnostics = [test_name.exported(c.span())].concat(parsed.diagnostics)
+    }
+
+    return parsed
   }
 
   case k {

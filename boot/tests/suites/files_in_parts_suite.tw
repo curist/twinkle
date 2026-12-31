@@ -100,7 +100,7 @@ fn test_program() Result<Void, String> {
     case pipeline.compile_entry_path(several) {
       .Ok(a) => {
         program := pipeline.link(a)
-        "${pipeline.emit_wat(program)}\n${pipeline.emit_wasm(program)}"
+        "${program.emit_wat()}\n${program.emit_wasm()}"
       },
       .Err(_) => "does not compile",
     }

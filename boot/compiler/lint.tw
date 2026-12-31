@@ -9,10 +9,10 @@
 
 use compiler.ast.{
   Block, CondArm, Expr, ForStmt, FunctionDecl, LetStmt, Module, Param, Pattern, RecordEntry, Stmt,
-  TypeExpr, pattern_leaf_idents, stmt_span,
+  TypeExpr,
 }
 use compiler.lint_finding.{LintFinding}
-use compiler.mono_type.{MonoType, contains_meta, mono_eq}
+use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.report.{FixEdit}
 use lib.source.span.{Span}
@@ -388,7 +388,7 @@ fn constant_fn_edits(decl: FunctionDecl, module: Module, def_replacement: String
 /// is a call after the definition; otherwise report-only, since a public
 /// function may have callers this single-module pass cannot see.
 fn lint_constant_fn(decl: FunctionDecl, module: Module, source: String) Vector<LintFinding> {
-  if decl.params.len() > 0 or decl.type_params.len() > 0 {
+  if decl.params.len() > 0 or decl.type_params.len() > 0 or decl.test.is_some() {
     return []
   }
 
@@ -467,7 +467,7 @@ fn lint_block(block: Block, ctx: LintCtx) Vector<LintFinding> {
       // Flag the first statement after a diverging one; the rest of the block
       // is equally unreachable, so one finding per block is enough.
       if !reported {
-        out = .append(report_finding(stmt_span(stmt), "unreachable code", "unreachable-code"))
+        out = .append(report_finding(stmt.stmt_span(), "unreachable code", "unreachable-code"))
         reported = true
       }
     } else {
@@ -1682,7 +1682,7 @@ fn stmt_ident_spans(stmt: Stmt, name: String) IdentSpans {
     },
     // A destructuring leaf named `name` reintroduces the spelling in a new
     // role (bail like `.Let`); otherwise only the RHS can mention it.
-    .LetPattern(lp) => if pattern_leaf_idents(lp.pattern).contains(name) {
+    .LetPattern(lp) => if lp.pattern.pattern_leaf_idents().contains(name) {
       .Uncertain
     } else {
       expr_ident_spans(lp.value, name)
@@ -1911,7 +1911,7 @@ fn redundant_rebinding_edits(
       .Some(t) => t,
       .None => return [],
     }
-    if !comparable_mono(temp_ty) or !comparable_mono(base_ty) or !mono_eq(temp_ty, base_ty) {
+    if !comparable_mono(temp_ty) or !comparable_mono(base_ty) or !temp_ty.mono_eq(base_ty) {
       return []
     }
 
@@ -1955,7 +1955,7 @@ fn redundant_rebinding_edits(
 fn comparable_mono(ty: MonoType) Bool {
   case ty {
     .ErrorType => false,
-    _ => !contains_meta(ty),
+    _ => !ty.contains_meta(),
   }
 }
 
@@ -2272,7 +2272,7 @@ fn stmt_mentions_name(stmt: Stmt, name: String) Bool {
     // A rebinding of `name` counts as a mention (conservative).
     .Let(s) => s.name == name or expr_uses_name(s.value, name),
     // A leaf named `name` (a rebinding) or a mention in the RHS both count.
-    .LetPattern(lp) => pattern_leaf_idents(lp.pattern).contains(name)
+    .LetPattern(lp) => lp.pattern.pattern_leaf_idents().contains(name)
       or expr_uses_name(lp.value, name),
     .For(s) => {
       iter_u := case s.iter {
@@ -3016,15 +3016,13 @@ fn lint_record_copy(decl: FunctionDecl, env: ResolvedEnv, source: String) Vector
     .None => return [],
   }
 
-  // Flag if some parameter of the same nominal type is copied field-by-field.
+  written := fn(ty: TypeExpr?) {
+    ty.map(fn(t) { source.slice(t.span.start, t.span.end) })
+  }
+
+  // Flag if some parameter of the same type is copied field-by-field. One with other type arguments cannot be rebound.
   for param in decl.params {
-    same_type := case param.ty {
-      .Some(t) => case type_name(t) {
-        .Some(n) => n == found.rec_type,
-        .None => false,
-      },
-      .None => false,
-    }
+    same_type := param.ty.is_some() and written(param.ty) == written(decl.return_type)
 
     if same_type and is_copy_rebuild(param.name, found.entries) {
       edits := updated_copy_edits(param.name, found.entries, result, source)

@@ -27,6 +27,7 @@ TopLevel =
     | ExternTypeDecl
     | ExternBlock
     | ExternCBlock
+    | TestDecl
     | TopLevelStmt ;
 
 (* Implementation note:
@@ -55,6 +56,14 @@ ModulePath =
    - Parent traversal (`..foo`) is not supported in MVP.
    - Project root: nearest ancestor directory containing twinkle.toml.
    - No wildcard or destructuring in MVP (see docs/design/module.md "No Destructuring Imports"). *)
+
+(* ===== Tests ===== *)
+
+TestDecl =
+    "test" String Block ;
+(* `test` is a keyword only in front of a string on the same line, at the start of a top-level item.
+   The string is on one line, not empty and without interpolation. A module with a TestDecl has no
+   TopLevelStmt that binds no new name. *)
 
 (* ===== Type Declarations ===== *)
 

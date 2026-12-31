@@ -14,16 +14,14 @@ for folder in ["boot/collector", "boot/prelude/signatures", "no/such/folder"] {
         .sort()
       println("${folder}: ${names.join(" ")}")
     },
-    .Err(.NotFound) => println("${folder}: not found"),
-    .Err(_) => println("${folder}: another error"),
+    .Err(e) => println(e),
   }
 }
 
 for file in ["twinkle.toml", "boot/prelude/int.tw", "no/such/file", "boot"] {
   text := case fs.read_text(file) {
     .Ok(text) => "${text.len()} ${text.lines().len()}",
-    .Err(.NotFound) => "not found",
-    .Err(_) => "another error",
+    .Err(e) => "${e}",
   }
   bytes := case fs.read_bytes(file) {
     .Ok(bytes) => "${bytes.len()} ${bytes.fold(0, fn(sum, b) { sum + b.to_int() })}",
@@ -35,8 +33,7 @@ for file in ["twinkle.toml", "boot/prelude/int.tw", "no/such/file", "boot"] {
 
 case fs.write_text("no/such/folder/file", "text") {
   .Ok(_) => println("written"),
-  .Err(.NotFound) => println("cannot be written"),
-  .Err(_) => println("another error"),
+  .Err(e) => println("cannot write ${e}"),
 }
 println(proc.args().len())
 println(proc.cwd().ends_with(proc.cwd().split("/").last().unwrap_or("")))

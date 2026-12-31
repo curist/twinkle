@@ -72,7 +72,7 @@ pub fn run(size: Int) Int {
       bs := rng.new_ball()
       balls = .append(bs.ball)
       rng = bs.rng
-      k = k + 1
+      k = .inc()
     }
     step := 0
     bounces := 0
@@ -82,11 +82,11 @@ pub fn run(size: Int) Int {
         res := balls[j].bounce_step()
         balls = .set_at(j, res.ball)
         if res.bounced {
-          bounces = bounces + 1
+          bounces = .inc()
         }
-        j = j + 1
+        j = .inc()
       }
-      step = step + 1
+      step = .inc()
     }
 
     // Fold final positions into the checksum so it validates the whole
@@ -96,7 +96,7 @@ pub fn run(size: Int) Int {
       checksum = checksum + b.x + b.y
     }
     total = checksum
-    rep = rep + 1
+    rep = .inc()
   }
   total
 }

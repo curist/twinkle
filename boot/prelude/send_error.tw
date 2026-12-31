@@ -1,0 +1,8 @@
+//! Methods for the builtin `SendError` type, which says why a channel did not take a value.
+
+/// A text for messages.
+pub fn to_string(e: SendError) String {
+  case e {
+    .Closed => "the channel is closed",
+  }
+}

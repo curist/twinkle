@@ -43,20 +43,22 @@ target/twk wat some/file.tw --func sort_by --calls  # just the call targets insi
 Prefix with `TWINKLE_VERIFY_LEVEL=basic` to dump codegen even when the backend
 verifier rejects the module.
 
-### Bootstrap the boot compiler
-```bash
-cargo run --release -- build boot/main.tw -o target/boot-main.wasm
-```
-
 ### Build the standalone CLI
-`make bundle-cli` rebuilds the self-hosted compiler payload (`target/boot.wasm`) via the
-self-host loop and then builds `target/twk` as a Deno standalone executable:
+`make bundle-cli` rebuilds the self-hosted compiler payload (`target/boot.wasm`) and then builds
+`target/twk` as a Deno standalone executable:
 ```bash
 make bundle-cli        # rebuild target/boot.wasm, then build ./target/twk
 make quick-bundle-cli  # rebuild ./target/twk from an already-fresh target/boot.wasm
 make stage2            # rebuild target/boot.wasm only (no CLI bundle)
-make quick-stage2      # rebuild target/boot.wasm from its previous version, skipping stage0
+make check-stage0      # build through the Rust stage0 too, and compare; before merging
+make pin-seed          # let builds start from the compiler of the current commit
 ```
+Builds start from the **seed**, a compiler built once through stage0 from the commit in `tools/seed.pin`, and
+kept in `~/.cache/twinkle/seeds` for all worktrees. If it is missing, it is made, which needs Rust. When the
+source in `boot/` starts to use a language feature or an `@std` module that the seed does not know, the build
+says so. Commit, run `make pin-seed`, and commit `tools/seed.pin`. Better: pin a commit whose compiler knows the
+feature, and use the feature in `boot/` after that. See
+[docs/design/compiler-architecture.md](docs/design/compiler-architecture.md#where-a-build-starts).
 
 ### Update the tree-sitter grammar
 After editing `tree-sitter-twinkle/grammar.js`, regenerate and rebuild:
@@ -77,12 +79,14 @@ target/twk run boot/tests/main.tw   # boot compiler test suite
 make test                           # both of the above
 make boot-test                      # boot tests only
 make rust-test                      # Rust tests only
+make seed-test                      # how builds start: tools/seed.py and tools/self_host.sh
 ```
 
 ### Implementation focus
 - Treat the boot compiler in `boot/` as the primary implementation.
 - Put new compiler features, optimizations, and CLI behavior in the boot compiler.
 - Update Rust stage0 in `src/` when required to bootstrap `boot/main.tw` or to keep it as a correctness reference.
+  Normal builds do not use it, so run `make check-stage0` when `boot/` uses something new.
 - Prefer the boot compiler path over the Rust interpreter for day-to-day compiler work.
 
 ### Format Twinkle source

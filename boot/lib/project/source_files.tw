@@ -1,0 +1,32 @@
+//! The source files in a folder, whether another file imports them or not.
+
+use @std.fs
+use @std.path
+
+/// All `.tw` files in `folder` and in the folders in it, sorted by path. Left out are hidden folders, `node_modules`,
+/// `target`, where `twk build` writes, and folders with a `twinkle.toml`, which are projects of their own.
+pub fn files_in(folder: String) Vector<String>!fs.FsError {
+  found: Vector<String> = []
+
+  for entry in try fs.list_dir(folder) {
+    place := path.join(folder, entry.name)
+
+    case entry.kind {
+      .File => if entry.name.ends_with(".tw") {
+        found = .append(place)
+      },
+      .Dir => if belongs_to_project(place, entry.name) {
+        found = .concat(try files_in(place))
+      },
+      .Other => {},
+    }
+  }
+
+  .Ok(found.sort())
+}
+
+fn belongs_to_project(folder: String, name: String) Bool {
+  !name.starts_with(".")
+    and name != "node_modules" and name != "target"
+    and !fs.exists(path.join(folder, "twinkle.toml"))
+}

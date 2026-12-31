@@ -26,8 +26,10 @@ use compiler.query.progress
 use compiler.query.spent
 use compiler.query.spent.{Spent}
 use compiler.query.stage_runner.{Runner}
+use compiler.query.test_imports
 use compiler.resolver.{OwnMethod, ResolveResult, ResolvedEnv, extract_exports_for_module}
 use compiler.signature_needs
+use compiler.test_blocks
 use compiler.unused_imports
 use compiler.unused_values
 use lib.query.keys
@@ -604,6 +606,14 @@ fn imported_extern_functions(unit: Unit, dep_plan: DependencyPlan) Dict<Int, Vec
   found
 }
 
+// The extern blocks that a whole import brings in, by the same way.
+fn extern_blocks_of(unit: Unit, dep_plan: DependencyPlan) test_blocks.Namespaces {
+  functions := unit.imported_extern_functions(dep_plan)
+  fn(decl) {
+    functions[decl.span.start].unwrap_or([]).map(fn(name) { name.split(".")[0] })
+  }
+}
+
 fn unused_imports_of(unit: Unit, input: ModuleInput) unused_imports.UnusedImportResult {
   dep_plan := input.dep_plan
 
@@ -641,6 +651,7 @@ fn lint_findings(unit: Unit, checked: CheckResult, input: ModuleInput) LintResul
     .concat(dropped)
     .concat(lost_updates(input.parsed.module, checked, text))
     .concat(own_cell_changes(input.parsed.module, checked))
+    .concat(test_imports.findings(input, unit.inputs, unit.extern_blocks_of(input.dep_plan)))
   .{
     rewrites: collect rw in checked.rewrites {
       .{ path, rewrite: rw }

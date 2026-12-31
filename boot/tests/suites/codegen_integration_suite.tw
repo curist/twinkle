@@ -210,7 +210,7 @@ fn test_runtime_modules_namespaces() Result<Void, String> {
       "codegen.intrinsics",
       "twinkle_raw",
       "twinkle_text",
-      "twinkle_parallelism",
+      "rt.task",
     ],
   )
   .Ok

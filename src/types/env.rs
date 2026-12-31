@@ -455,6 +455,7 @@ impl TypeEnv {
             (BUILTIN_FLOAT_TYPE_ID, "compare", "Float.compare"),
             (BUILTIN_FLOAT_TYPE_ID, "bits", "Float.bits"),
             (BUILTIN_FLOAT_TYPE_ID, "to_int", "Float.to_int"),
+            (BUILTIN_FLOAT_TYPE_ID, "max", "Float.max"),
             (BUILTIN_BOOL_TYPE_ID, "to_string", "Bool.to_string"),
             (BUILTIN_STRING_TYPE_ID, "compare", "String.compare"),
             // Byte

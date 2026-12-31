@@ -49,7 +49,7 @@ fn bool_field_read() Int {
 
   for i in range(c.bs.len()) {
     if c.bs[i] {
-      s = s + 1
+      s = .inc()
     }
   }
 
@@ -119,7 +119,7 @@ fn bool_payload_read() Int {
 
   for i in range(v.len()) {
     if v[i] {
-      s = s + 1
+      s = .inc()
     }
   }
 

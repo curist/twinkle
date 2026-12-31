@@ -29,7 +29,7 @@ fn can_finish(num_courses: Int, prerequisites: Vector<Vector<Int>>) Bool {
   for !queue.is_empty() {
     node := queue.first().unwrap()
     queue = .drop_first()
-    taken = taken + 1
+    taken = .inc()
 
     for next in adj[node] {
       indeg[next] = indeg[next] - 1

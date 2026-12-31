@@ -32,7 +32,7 @@ b1 := Task.spawn(fn() Int {
 
   for i in range(yields) {
     Task.yield()
-    acc = acc + 1
+    acc = .inc()
   }
 
   acc

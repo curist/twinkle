@@ -235,9 +235,21 @@ pub fn suite() runner.Suite {
       fn() {
         a: Channel<Link> = Channel.bounded(2)
         b: Channel<Link> = Channel.bounded(1)
-        a.send(.{ next: a, name: "to a" })
-        a.send(.{ next: b, name: "to b" })
-        b.send(.{ next: a, name: "back" })
+        try a
+          .send(.{ next: a, name: "to a" })
+          .map_err(fn(e) {
+            "${e}"
+          })
+        try a
+          .send(.{ next: b, name: "to b" })
+          .map_err(fn(e) {
+            "${e}"
+          })
+        try b
+          .send(.{ next: a, name: "back" })
+          .map_err(fn(e) {
+            "${e}"
+          })
         names := collect _ in 0..2 {
           case a.recv() {
             .Some(l) => {
@@ -261,7 +273,11 @@ pub fn suite() runner.Suite {
         ch: Channel<Int> = Channel.bounded(1000)
         for round in 1..4 {
           for i in 0..100 * round {
-            ch.send(i)
+            try ch
+              .send(i)
+              .map_err(fn(e) {
+                "${e}"
+              })
           }
           for i in 0..100 * round {
             try assert.is_true(ch.recv() == .Some(i))

@@ -27,7 +27,7 @@ fn build(depth: Int, rng: Rng, count: Int, leaf_elems: Int) Built {
       r = b.rng
       cc = b.count
       le = b.leaf_elems
-      i = i + 1
+      i = .inc()
     }
     .{ node: .Branch(kids), rng: r, count: cc, leaf_elems: le }
   }
@@ -45,7 +45,7 @@ pub fn run(size: Int) Int {
     rng := Rng.{ seed: 74755 }
     b := build(7, rng, 0, 0)
     result = b.count + b.leaf_elems
-    rep = rep + 1
+    rep = .inc()
   }
   result
 }

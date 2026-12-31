@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Generate boot/lib/module/core_lib.tw from the sources in boot/prelude, boot/stdlib and
 boot/collector, the C runtime of native programs, what shows their errors, the version, and hashes
-of the compiler, of a part of it, and of each file of that C."""
+of the compiler, of a part of it, and of each file of that C.
+
+The file is written as `twk fmt` leaves it. The compiler has the lines of its own source in its debug
+info, so its bytes would otherwise depend on whether somebody has formatted this file."""
 
 import hashlib
 import json
@@ -13,6 +16,7 @@ from collections import OrderedDict
 
 VIRTUAL_ROOT = "/__twinkle_core"
 CHUNK_LIMIT = 4000
+LINE_LIMIT = 100
 
 project_root = Path(__file__).resolve().parent.parent
 out_path = project_root / "boot" / "lib" / "module" / "core_lib.tw"
@@ -135,6 +139,19 @@ def quote(s):
     return f'"{s}"'
 
 
+def arm(path, value):
+    """An arm of a `case` with `.Some` and this value: a list of texts, or a text."""
+    items = value if isinstance(value, list) else None
+    if items:
+        value = f'[{", ".join(items)}]'
+    line = f"    {quote(path)} => .Some({value}),"
+    if len(line) <= LINE_LIMIT:
+        return f"{line}\n"
+    if items and len(f"      {value},") > LINE_LIMIT:
+        value = "[\n" + "".join(f"        {item},\n" for item in items) + "      ]"
+    return f"    {quote(path)} => .Some(\n      {value},\n    ),\n"
+
+
 def main():
     prelude_files = collect_tw_files(
         str(project_root / "boot" / "prelude"), "prelude", VIRTUAL_ROOT
@@ -164,7 +181,7 @@ def main():
         buf.append(f'pub version := {quote(json.load(package)["version"])}\n\n')
     buf.append(f'pub sources := {quote(hash_of_compiler(project_root / "boot"))}\n\n')
     buf.append(f'pub call_tables := {quote(hash_of_call_tables(project_root / "boot"))}\n\n')
-    buf.append(f'fn join_chunks(chunks: Vector<String>) String {{ chunks.join({quote("")}) }}\n\n')
+    buf.append(f'fn join_chunks(chunks: Vector<String>) String {{\n  chunks.join({quote("")})\n}}\n\n')
 
     # read_text function
     buf.append("pub fn read_text(path_str: String) String? {\n")
@@ -185,8 +202,8 @@ def main():
                     end -= 1
                 chunks.append(quote(escaped[j:end]))
                 j = end
-            expr = f'join_chunks([{", ".join(chunks)}])'
-        buf.append(f"    {quote(virtual_path)} => .Some({expr}),\n")
+            expr = "join_chunks([\n" + "".join(f"        {chunk},\n" for chunk in chunks) + "      ])"
+        buf.append(arm(virtual_path, expr))
     buf.append("    _ => .None,\n")
     buf.append("  }\n}\n\n")
 
@@ -194,7 +211,7 @@ def main():
     buf.append("pub fn hash(path_str: String) String? {\n")
     buf.append("  case path.normalize(path_str) {\n")
     for virtual_path, source in sorted(runtime_files):
-        buf.append(f"    {quote(virtual_path)} => .Some({quote(hashlib.sha256(source.encode()).hexdigest())}),\n")
+        buf.append(arm(virtual_path, quote(hashlib.sha256(source.encode()).hexdigest())))
     buf.append("    _ => .None,\n")
     buf.append("  }\n}\n\n")
 
@@ -202,8 +219,7 @@ def main():
     buf.append("pub fn list_dir(path_str: String) Vector<String>? {\n")
     buf.append("  case path.normalize(path_str) {\n")
     for dir_path, names in dir_index:
-        names_literal = ", ".join(quote(escape(n)) for n in names)
-        buf.append(f"    {quote(dir_path)} => .Some([{names_literal}]),\n")
+        buf.append(arm(dir_path, [quote(escape(n)) for n in names]))
     buf.append("    _ => .None,\n")
     buf.append("  }\n}\n\n")
 
@@ -216,8 +232,10 @@ def main():
     buf.append("  }\n}\n")
 
     output = "".join(buf)
-    out_path.write_text(output, encoding="utf-8")
-    print(f"wrote {out_path}")
+    # Make rebuilds the compiler only if this file is new.
+    if not out_path.exists() or out_path.read_text(encoding="utf-8") != output:
+        out_path.write_text(output, encoding="utf-8")
+        print(f"wrote {out_path}")
 
 
 if __name__ == "__main__":

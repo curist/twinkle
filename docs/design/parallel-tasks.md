@@ -283,7 +283,7 @@ bytes in reserve belong to the thread (`tw_thread`). The loop has such a stack t
 | Long calls | A call into C or the system keeps its thread, and the stack of its task. [Long calls](long-calls.md) is the design for another thread to take over |
 | Time and connections while somebody is always ready | A thread asks the system when nobody is ready. If that did not happen for a whole round of the watcher, everything goes on that is due by then, at once and behind the tasks that are ready. So sleepers do not wait until tasks with short turns are done with each other, and those do not wait longer than for one such look. A yield lets only one go on, as on Wasm |
 | Deadlock | With the lock: nobody runs, is ready, sleeps, reads or is outside. The same two messages. The trace is the one of the task that stopped last among those that still wait |
-| Error at the top level, `proc.exit` | Ends the program at once, also in the middle of other tasks. The first thread that wants to end the program does, and nobody else prints from then on. The others are not stopped |
+| Error at the top level, `proc.exit` in any task | Ends the program at once, also in the middle of other tasks. The first thread that wants to end the program does, and nobody else prints from then on. The others are not stopped |
 | Error in a task | If nobody asked, it is reported at the end, and the first *started* counts |
 | End | When the top level has ended, the others run to their end |
 | Stacks | Who has which range is behind the lock. Copies are made without it, by the thread that uses the range (`twinkle_ranges.c`) |

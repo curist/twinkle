@@ -1189,6 +1189,37 @@ println("${f([.Some(3), .Some(12)])} ${f([.Some(3), .Some(4)])} ${f([.Some(3), .
     );
 }
 
+/// Stage0 makes no program with tests. What only they import is not even read, so it may be
+/// something that only the boot compiler knows.
+#[test]
+fn tests_are_left_out_with_their_imports() {
+    let main = r#"
+use shapes
+println("${shapes.area(2)}")
+"#;
+    let shapes = r#"
+use native
+use sizes.{scale, unit}
+
+pub fn area(test: Int) Int { test * scale }
+
+test "the area" {
+  defer println("never")
+  n := try [area(1)].first()
+  try native.check(n, unit)
+}
+"#;
+    let native = "extern \"c\" m from \"math.h\" { fn floor(x: Float) Float }";
+    let sizes = "pub scale := 3\npub unit := 1";
+    let modules = [
+        ("main", main),
+        ("shapes", shapes),
+        ("native", native),
+        ("sizes", sizes),
+    ];
+    assert_eq!(output_of_modules("test-blocks", &modules), "6");
+}
+
 /// Each version of a generic function has its own closures, also if their types name no type parameter.
 #[test]
 fn closures_in_generic_functions() {

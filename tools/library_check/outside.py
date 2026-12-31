@@ -28,9 +28,11 @@ fn check(key: String, ok: Bool) { println("${key} ${ok}") }
 fn failed<T>(r: Result<T, fs.FsError>) String {
   case r {
     .Ok(_) => "ok",
-    .Err(.NotFound) => "not found",
-    .Err(.InvalidUtf8) => "utf8",
-    .Err(_) => "other",
+    .Err(e) => case e.kind {
+      .NotFound => "not found",
+      .InvalidUtf8 => "utf8",
+      _ => "other",
+    },
   }
 }
 text := "\u{e9} \u{65e5}\u{672c}\n\u{1f44d} \u{0}end"

@@ -5,7 +5,7 @@
 //! and buffers have a layout that only the program knows. So each C function gets an adapter, which
 //! has the signature of an ordinary function, and is all that calls see.
 
-use compiler.c_functions.{CFunction, CValue, results}
+use compiler.c_functions.{CFunction, CValue}
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{EmitCtx}
 use compiler.codegen.emit.layout_helpers.{get_sum_layout_ctx, record_layout_of_ctx}
@@ -31,7 +31,7 @@ pub fn import_symbol(adapter: String) String {
 pub fn adapter(ext: ExternImport, c: CFunction, name: String, ctx: EmitCtx) Adapter {
   import_sym := import_symbol(name)
   given := c.params.filter(fn(p) { !p.is_out })
-  come_back := results(c)
+  come_back := c.results()
   result_types := collect r in come_back {
     boundary_type(r.value)
   }

@@ -42,7 +42,6 @@ use .suites.calling_c_suite
 use .suites.case_coverage_suite
 use .suites.cell_numbers_suite
 use .suites.cell_update_suite
-use .suites.never_updated_suite
 use .suites.channel_suite
 use .suites.char_literal_suite
 use .suites.check_command_suite
@@ -63,6 +62,7 @@ use .suites.debug_section_suite
 use .suites.debug_steps_suite
 use .suites.defer_block_suite
 use .suites.defer_closure_suite
+use .suites.defer_exits_suite
 use .suites.defer_suite
 use .suites.demangle_suite
 use .suites.dependency_graph_suite
@@ -82,6 +82,7 @@ use .suites.equality_matrix_suite
 use .suites.equality_repro_suite
 use .suites.extern_option_suite
 use .suites.failed_expression_suite
+use .suites.file_errors_suite
 use .suites.file_identity_suite
 use .suites.files_in_parts_suite
 use .suites.fingerprint_suite
@@ -137,6 +138,7 @@ use .suites.lsp_rename_suite
 use .suites.lsp_semantic_tokens_suite
 use .suites.lsp_server_core_suite
 use .suites.lsp_signature_help_suite
+use .suites.lsp_test_blocks_suite
 use .suites.lsp_type_definition_suite
 use .suites.lsp_workspace_symbol_suite
 use .suites.missing_annotations_suite
@@ -153,6 +155,7 @@ use .suites.nested_closure_capture_suite
 use .suites.nested_update_suite
 use .suites.never_completes_suite
 use .suites.never_types_suite
+use .suites.never_updated_suite
 use .suites.node_set_suite
 use .suites.number_rules_suite
 use .suites.occurrence_build_suite
@@ -223,6 +226,7 @@ use .suites.stale_results_suite
 use .suites.stdlib_buffer_suite
 use .suites.stdlib_crypto_suite
 use .suites.stdlib_date_suite
+use .suites.stdlib_errors_suite
 use .suites.stdlib_heap_suite
 use .suites.stdlib_host_suite
 use .suites.stdlib_html_suite
@@ -253,10 +257,12 @@ use .suites.symbolicate_suite
 use .suites.tail_match_result_typing_suite
 use .suites.task_checks_suite
 use .suites.task_suite
+use .suites.test_blocks_suite
 use .suites.text_diff_suite
 use .suites.top_level_capture_suite
 use .suites.top_level_function_reads_suite
 use .suites.top_level_statements_suite
+use .suites.top_level_try_suite
 use .suites.trace_render_suite
 use .suites.tuple_suite
 use .suites.type_growth_suite
@@ -325,6 +331,7 @@ suites := [
   growing_types_suite.suite(),
   dict_builder_shapes_suite.suite(),
   api_range_iterator_suite.suite(),
+  stdlib_errors_suite.suite(),
   stdlib_heap_suite.suite(),
   stdlib_path_suite.suite(),
   stdlib_queue_suite.suite(),
@@ -340,6 +347,7 @@ suites := [
   diag_suite.suite(),
   render_suite.suite(),
   parser_suite.suite(),
+  file_errors_suite.suite(),
   resolver_passes_suite.suite(),
   repeated_calls_suite.suite(),
   resolver_suite.suite(),
@@ -429,6 +437,8 @@ suites := [
   stack_parse_suite.suite(),
   symbolicate_suite.suite(),
   native_trace_suite.suite(),
+  test_blocks_suite.suite(),
+  top_level_try_suite.suite(),
   text_diff_suite.suite(),
   trace_render_suite.suite(),
   runtime_trace_renderer_suite.suite(),
@@ -478,6 +488,7 @@ suites := [
   lsp_hover_suite.suite(),
   lsp_completion_suite.suite(),
   lsp_definition_suite.suite(),
+  lsp_test_blocks_suite.suite(),
   lsp_type_definition_suite.suite(),
   lsp_document_symbol_suite.suite(),
   lsp_signature_help_suite.suite(),
@@ -507,6 +518,7 @@ suites := [
   typed_record_fields_suite.suite(),
   rebinding_rules_suite.suite(),
   receiver_shorthand_suite.suite(),
+  defer_exits_suite.suite(),
   defer_suite.suite(),
   defer_block_suite.suite(),
   defer_closure_suite.suite(),

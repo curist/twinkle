@@ -2,23 +2,13 @@
 //! earlier one is there. Within a run tests may run at the same time.
 
 use @std.fs
-use @std.fs.{FsError}
 use @std.path
 use @std.proc
 use @std.testing as runner
 
-fn text_of(e: FsError) String {
-  case e {
-    .NotFound => "there is no such folder",
-    .PermissionDenied => "permission denied",
-    .InvalidUtf8 => "a name is not UTF-8",
-    .Other(message) => message,
-  }
-}
-
 folder: String = case fs.make_temp_dir() {
   .Ok(path) => path,
-  .Err(e) => error("no folder for the tests: ${text_of(e)}"),
+  .Err(e) => error("no folder for the tests: ${e}"),
 }
 
 /// A path for `name` in the folder of this run. All tests share it, so each needs its own name.
@@ -41,7 +31,7 @@ pub fn run_all(suites: Vector<runner.Suite>) {
   case fs.remove_all(folder) {
     .Ok(_) => {},
     .Err(e) => {
-      eprintln("cannot remove the folder of the tests: ${text_of(e)}")
+      eprintln("cannot remove the folder of the tests: ${e}")
       failed = true
     },
   }

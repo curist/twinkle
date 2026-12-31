@@ -7,8 +7,7 @@ use @std.proc
 fn must<T>(result: Result<T, fs.FsError>) T {
   case result {
     .Ok(value) => value,
-    .Err(.Other(message)) => error(message),
-    .Err(_) => error("a file operation failed"),
+    .Err(e) => error("${e}"),
   }
 }
 
@@ -16,12 +15,7 @@ fn must<T>(result: Result<T, fs.FsError>) T {
 folder := must(fs.make_temp_dir())
 
 fn text_of(e: fs.FsError) String {
-  case e {
-    .NotFound => "not found",
-    .PermissionDenied => "denied",
-    .InvalidUtf8 => "no text",
-    .Other(message) => message.replace(folder, "FOLDER"),
-  }
+  "${e}".replace(folder, "FOLDER")
 }
 
 fn show<T>(name: String, result: Result<T, fs.FsError>) {
@@ -97,7 +91,11 @@ println("the file exists: ${fs.exists(file)}")
 
 used := must(work(false))
 println("after its use: ${fs.exists(used)}")
-show("work that fails", work(true))
+case work(true) {
+  .Ok(_) => println("work that fails: ok"),
+  // The folder has another name each time.
+  .Err(e) => println("work that fails: ${"${e}".split("/").last().unwrap_or("")}"),
+}
 
 // ── Many at the same time ──
 running := collect n in 0..8 {
@@ -208,7 +206,7 @@ remove("outside/.y")
 println("left: ${sh("find outside | sort | tr '\\n' ' '")}")
 
 zero := at("outside\u{0}more")
-println("a zero is an error: ${fs.remove_all(zero).is_err()}")
+show("remove a path with a zero", fs.remove_all(zero))
 read("outside/kept")
 
 // Deeper than there may be open files, and than a path may be long, by parts.

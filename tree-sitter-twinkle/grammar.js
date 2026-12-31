@@ -26,6 +26,8 @@ module.exports = grammar({
     // Never found. It is expected where no operator can follow, which tells the scanner that
     // every line break ends the statement there, also one before `-`.
     $._no_operator,
+    // The word `test` with a string behind it on its line. Everywhere else it is an identifier.
+    $._test_word,
     // Never found. It is expected only while the parser recovers from a syntax error.
     $._error_sentinel,
   ],
@@ -46,6 +48,7 @@ module.exports = grammar({
       $.use_declaration,
       $.type_declaration,
       seq($.function_declaration, optional($._no_operator)),
+      seq($.test_declaration, optional($._no_operator)),
       seq($.for_statement, optional($._no_operator)),
       $.extern_declaration,
       $.extern_type_declaration,
@@ -158,6 +161,12 @@ module.exports = grammar({
       optional(field('type_parameters', $.type_parameters)),
       field('parameters', $.parameter_list),
       optional(field('return_type', $.type)),
+      field('body', $.block),
+    ),
+
+    test_declaration: $ => seq(
+      alias($._test_word, 'test'),
+      field('name', choice($.string_literal, $.raw_string_literal, $.multiline_string)),
       field('body', $.block),
     ),
 

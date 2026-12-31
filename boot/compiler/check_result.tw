@@ -48,7 +48,8 @@ pub type CheckResult = .{
   follow_ups: Vector<DiagKind>,
   method_calls: Dict<Int, MethodCallInfo>,
   // How to turn an interpolated expression into a `String`, by its id. The expression can be
-  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
+  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`. For the operand of
+  // a `try` in a test, it is how to turn its error into one.
   interpolations: Dict<Int, MethodCallInfo>,
   uses: Dict<Int, FunctionUse>,
   // Added by `body_needs`.

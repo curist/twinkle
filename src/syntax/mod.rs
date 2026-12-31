@@ -5,6 +5,7 @@ pub mod lexer;
 pub mod parser;
 pub mod pretty;
 pub mod span;
+mod test_blocks;
 pub mod tokens;
 
 use anyhow::Result;

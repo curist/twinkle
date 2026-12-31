@@ -51,7 +51,7 @@ pub fn link(artifacts: PipelineArtifacts) LinkedModule {
 }
 
 pub fn emit_wasm(artifacts: PipelineArtifacts) Vector<Byte> {
-  pipeline.emit_wasm(pipeline.link_with(runtime, artifacts))
+  pipeline.link_with(runtime, artifacts).emit_wasm()
 }
 
 pub fn emit_wat(artifacts: PipelineArtifacts) String {

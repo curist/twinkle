@@ -488,7 +488,7 @@ fn ensure_parent(out: String) Bool {
     case fs.mkdirp(parent) {
       .Ok(_) => {},
       .Err(err) => {
-        eprintln("error: failed to create '${parent}': ${err}")
+        eprintln("error: failed to create ${err}")
         return false
       },
     }
@@ -507,26 +507,26 @@ fn write_wasm_copies(program: LinkedProgram, targets: Vector<String>) Bool {
 
   case proc.env("TWINKLE_WRITE_BYTES_FALLBACK") {
     .Some(_) => {
-      bytes := pipeline.emit_wasm(program)
+      bytes := program.emit_wasm()
 
       for t in targets {
         case fs.write_bytes(t, bytes) {
           .Ok(_) => {},
           .Err(err) => {
-            eprintln("error: failed to write '${t}': ${err}")
+            eprintln("error: failed to write ${err}")
             return false
           },
         }
       }
     },
     .None => {
-      buf := pipeline.emit_wasm_buffer(program)
+      buf := program.emit_wasm_buffer()
 
       for t in targets {
         case fs.write_buffer(t, buf) {
           .Ok(_) => {},
           .Err(err) => {
-            eprintln("error: failed to write '${t}': ${err}")
+            eprintln("error: failed to write ${err}")
             buf.free()
             return false
           },
@@ -546,7 +546,7 @@ fn write_bundle_files(dir: String, files: Vector<bundle.BundleFile>) Bool {
   case fs.mkdirp(dir) {
     .Ok(_) => {},
     .Err(err) => {
-      eprintln("error: failed to create '${dir}': ${err}")
+      eprintln("error: failed to create ${err}")
       return false
     },
   }
@@ -557,7 +557,7 @@ fn write_bundle_files(dir: String, files: Vector<bundle.BundleFile>) Bool {
     case fs.write_text(p, f.content) {
       .Ok(_) => {},
       .Err(err) => {
-        eprintln("error: failed to write '${p}': ${err}")
+        eprintln("error: failed to write ${err}")
         return false
       },
     }
@@ -587,7 +587,7 @@ fn print_compile_error(err: CompileError, seen_diags: Dict<String, Bool>) Dict<S
 fn write_wasm(program: LinkedProgram, out: String) Bool {
   case proc.env("TWINKLE_WRITE_BYTES_FALLBACK") {
     .Some(_) => {
-      bytes := pipeline.emit_wasm(program)
+      bytes := program.emit_wasm()
 
       case fs.write_bytes(out, bytes) {
         .Ok(_) => {
@@ -595,13 +595,13 @@ fn write_wasm(program: LinkedProgram, out: String) Bool {
           true
         },
         .Err(err) => {
-          eprintln("error: failed to write '${out}': ${err}")
+          eprintln("error: failed to write ${err}")
           false
         },
       }
     },
     .None => {
-      bytes := pipeline.emit_wasm_buffer(program)
+      bytes := program.emit_wasm_buffer()
 
       written := fs.write_buffer(out, bytes)
       bytes.free()
@@ -612,7 +612,7 @@ fn write_wasm(program: LinkedProgram, out: String) Bool {
           true
         },
         .Err(err) => {
-          eprintln("error: failed to write '${out}': ${err}")
+          eprintln("error: failed to write ${err}")
           false
         },
       }
@@ -621,7 +621,7 @@ fn write_wasm(program: LinkedProgram, out: String) Bool {
 }
 
 fn write_wat(program: LinkedProgram, out: String) Bool {
-  wat := pipeline.emit_wat(program)
+  wat := program.emit_wat()
 
   case fs.write_text(out, wat) {
     .Ok(_) => {
@@ -629,7 +629,7 @@ fn write_wat(program: LinkedProgram, out: String) Bool {
       true
     },
     .Err(err) => {
-      eprintln("error: failed to write '${out}': ${err}")
+      eprintln("error: failed to write ${err}")
       false
     },
   }
@@ -639,7 +639,7 @@ fn write_wat(program: LinkedProgram, out: String) Bool {
 // TWINKLE_C_MISSING_HOSTS_TRAP builds others too, and calls of host functions that do not exist in C end the
 // program.
 fn c_of(program: LinkedProgram) Vector<CFile>? {
-  case pipeline.emit_c(program, proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some()) {
+  case program.emit_c(proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some()) {
     .Ok(files) => .Some(files),
     .Err(problems) => {
       for problem in problems {

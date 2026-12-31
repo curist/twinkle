@@ -28,6 +28,7 @@
 //                            runtime takes them from globalThis.crypto)
 //   openNet() -> Promise<Net>  (optional: TCP connections, see node_net.mjs; without it
 //                            @std.net fails with an error that says so)
+//   openTests() -> Promise<{ TestProgram }>   (optional, only for `twk test`: see test_process.mjs)
 //
 // The stdin helpers set runtime.stdinEof when the stream reaches EOF.
 
@@ -97,7 +98,17 @@ function isTerminal(fd) {
   return false;
 }
 
+// After a read the system is still asked for more input, which would keep this process from ending after the program.
+function stopStdin() {
+  // Node notices only a little later that a listener is gone.
+  setImmediate(() => {
+    const readers = process.stdin.listenerCount("readable") + process.stdin.listenerCount("data");
+    if (readers === 0) process.stdin.pause();
+  });
+}
+
 function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
+  runtime.stopsStdin ??= runtime.end.onEnd(stopStdin);
   const n = Number(maxBytes);
   const timeout = Number(timeoutMs);
   if (n <= 0) return Promise.resolve(Buffer.alloc(0));
@@ -109,11 +120,17 @@ function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
     const finish = (chunk) => {
       if (settled) return;
       settled = true;
+      stopWaiting();
+      isOver();
+      resolve(chunk);
+    };
+
+    const stopWaiting = () => {
       if (timer !== null) { clearTimeout(timer); timer = null; }
       process.stdin.removeListener("readable", onReadable);
       process.stdin.removeListener("end", onEnd);
-      resolve(chunk);
     };
+    let isOver = () => {};
 
     const tryRead = () => {
       // read() with no argument returns whatever is buffered (1..any bytes),
@@ -151,6 +168,7 @@ function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
     // More than once: another task that reads at the same time may have been faster.
     process.stdin.on("readable", onReadable);
     process.stdin.once("end", onEnd);
+    isOver = runtime.end.onEnd(stopWaiting);
   });
 }
 
@@ -160,20 +178,10 @@ function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
 
 const kindOf = (stat) => stat?.isFile() ? "f" : stat?.isDirectory() ? "d" : "o";
 
-// The error with the same words on all systems.
-function failure(e, call, path) {
-  const reason = /^[A-Z0-9]+: [^,]*/.exec(e.message)?.[0] ?? e.message;
-  return Object.assign(new Error(`${reason}, ${call} '${path}'`), { code: e.code });
-}
-
 const temporaryName = (above) => resolve(above, "twinkle_");
 
 function makeTempDir(above) {
-  try {
-    return mkdtempSync(temporaryName(above));
-  } catch (e) {
-    throw failure(e, "mkdtemp", `${temporaryName(above)}XXXXXX`);
-  }
+  return mkdtempSync(temporaryName(above));
 }
 
 function makeTempFile(above) {
@@ -184,26 +192,25 @@ function makeTempFile(above) {
       closeSync(openSync(path, "wx", 0o600));
       return path;
     } catch (e) {
-      if (e.code !== "EEXIST") throw failure(e, "mkstemp", `${temporaryName(above)}XXXXXX`);
+      if (e.code !== "EEXIST") throw e;
     }
   }
 }
 
-// Removes what it can, and throws the first error. The folders that are not empty yet are in a list and not on the stack.
+// Removes what it can, and throws the first error. Its `entry` is what it is about, as a path from `path` on, if that is not `path`
+// itself. The folders that are not empty yet are in a list and not on the stack.
 //
 // JavaScript has no calls that start from an open folder. So somebody who can write in there, and puts a link in place of a folder
 // at the right moment, could lead this elsewhere. Native programs do not have this weakness (tools/native/twinkle_host_temporary.h).
 function removeAll(path) {
   let first;
   // What is gone in the meantime is no error, except for `path` itself before anything happened.
-  const attempt = (at, act) => {
+  const attempt = (entry, act) => {
     try {
-      return act();
+      return act(entry ? `${path}/${entry}` : path);
     } catch (e) {
       if (e.code === "ENOENT" || first) return;
-      first = failure(e, "remove", at);
-      // The runtime has a word for some codes. But the caller does not know what this is about, so only the message helps.
-      if (at !== path) delete first.code;
+      first = Object.assign(e, { entry });
     }
   };
   // True for a folder that has to be emptied first.
@@ -221,41 +228,47 @@ function removeAll(path) {
     }
   };
   const folders = [];
-  const enter = (at) => folders.push({ at, names: attempt(at, () => readdirSync(at)) ?? [] });
+  const enter = (entry) => folders.push({ entry, names: attempt(entry, (at) => readdirSync(at)) ?? [] });
 
-  try {
-    lstatSync(path);
-  } catch (e) {
-    throw failure(e, "remove", path);
-  }
-  if (attempt(path, () => isFull(path))) enter(path);
+  lstatSync(path);
+  if (attempt("", isFull)) enter("");
   while (folders.length) {
-    const { at, names } = folders.at(-1);
+    const { entry, names } = folders.at(-1);
     if (names.length) {
-      const next = `${at}/${names.pop()}`;
-      if (attempt(next, () => isFull(next))) enter(next);
+      const next = entry ? `${entry}/${names.pop()}` : names.pop();
+      if (attempt(next, isFull)) enter(next);
     } else {
-      attempt(at, () => rmdirSync(at));
+      attempt(entry, (at) => rmdirSync(at));
       folders.pop();
     }
   }
   if (first) throw first;
 }
 
-async function runProcess(command, args, options) {
+async function runProcess(command, args, options, end) {
   // Only now, since hardly any program needs it, and loading it takes a while.
   const { spawn } = await import("node:child_process");
   return new Promise((resolve, reject) => {
+    if (end.reached) return;
     const child = spawn(command, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
     const stdout = [], stderr = [];
     child.stdout?.on("data", (chunk) => stdout.push(chunk));
     child.stderr?.on("data", (chunk) => stderr.push(chunk));
     child.on("error", reject);
-    child.on("close", (code, signal) => resolve({
-      code: signal ? 128 + constants.signals[signal] : code,
-      stdout: Buffer.concat(stdout),
-      stderr: Buffer.concat(stderr),
-    }));
+    // The other program goes on without this one, as after any other program that started it and ended.
+    const isOver = end.onEnd(() => {
+      child.unref();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    });
+    child.on("close", (code, signal) => {
+      isOver();
+      resolve({
+        code: signal ? 128 + constants.signals[signal] : code,
+        stdout: Buffer.concat(stdout),
+        stderr: Buffer.concat(stderr),
+      });
+    });
   });
 }
 
@@ -291,7 +304,12 @@ export const nodeHost = {
   isTerminal,
   // Loaded only for programs that use it, since each start of twk would take longer otherwise.
   async openNet() { return (await import("./node_net.mjs")).openNet(); },
+  // The same, for `twk test`.
+  async openTests() { return await import("./test_process.mjs"); },
 };
+
+/** Tells a `twk` that `twk test` started that it is there to run tests, see test_process.mjs. */
+export const TEST_PROCESS_VARIABLE = "TWK_TEST_PROCESS";
 
 // 128 MB, the size tools/deno_v8_flags gives the Deno builds.
 const WASM_STACK_KB = 131072;

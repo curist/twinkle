@@ -1,0 +1,165 @@
+//! What `twk test` runs. Everything is chosen before anything is compiled: files that are not chosen are not even checked.
+
+use @std.fs
+use @std.path
+
+use compiler.test_blocks
+use compiler.test_blocks.{Chosen}
+use lib.module.loader
+use lib.project.config
+use lib.project.source_files
+use lib.project.test_files
+
+/// Paths, and parts of a path or a name. All that is given has to match.
+pub type Wanted = .{ paths: Vector<String>, file: String?, name: String? }
+
+/// `left_out` counts the tests in the chosen files that `Wanted.name` leaves out.
+pub type Choice = .{
+  // The chosen test blocks, by the root of their project.
+  blocks: Dict<String, Chosen>,
+  // The files that are test programs.
+  programs: Vector<Program>,
+  left_out: Int,
+}
+
+pub type Program = .{ root: String, file: String }
+
+/// All that is wanted of the project at `root`. Without paths that is the whole project. Paths are relative to `cwd`.
+pub fn choose(wanted: Wanted, root: String, cwd: String) Choice!String {
+  choice := Choice.{ blocks: Dict.new(), programs: [], left_out: 0 }
+  seen: Dict<String, Bool> = Dict.new()
+
+  for one in try wanted.files_for(root, cwd) {
+    if seen.has(one.file) {
+      continue
+    }
+
+    file_root := loader.find_project_root(path.dirname(one.file))
+
+    case wanted.file {
+      .Some(text) => if !shown(one.file, file_root).contains(text) {
+        continue
+      },
+      .None => {},
+    }
+
+    source := try one.read(cwd)
+
+    // Most files need no more than this look.
+    if one.is_found and !test_blocks.may_have_tests(source) {
+      continue
+    }
+
+    kind := test_files.kind_of(source)
+
+    // An entry of the project is found in its folder as well.
+    if one.is_found and !kind.is_with_tests() {
+      continue
+    }
+
+    seen[one.file] = true
+
+    case kind {
+      .WithTests(names, is_broken) => {
+        chosen := case wanted.name {
+          .Some(text) => names.filter(fn(name) { name.contains(text) }),
+          .None => names,
+        }
+        choice.left_out = choice.left_out + names.len() - chosen.len()
+
+        if !chosen.is_empty() or is_broken {
+          here := choice.blocks[file_root].unwrap_or(.{ by_path: Dict.new() })
+          here.by_path[one.file] = chosen
+          choice.blocks[file_root] = here
+        }
+      },
+      .Program => choice.programs = .append(.{ root: file_root, file: one.file }),
+      .Nothing => return .Err(
+        "${shown(one.file, cwd)} has no tests, and no statements that could test something",
+      ),
+    }
+  }
+
+  .Ok(choice)
+}
+
+/// The path of a file as its project knows it.
+pub fn shown(file: String, root: String) String {
+  file.strip_prefix("${root}/").unwrap_or(file)
+}
+
+// A file, and whether it was only found in a folder. There, only files with test blocks count.
+type Candidate = .{ file: String, is_found: Bool }
+
+fn files_for(wanted: Wanted, root: String, cwd: String) Vector<Candidate>!String {
+  entries := try test_entries(root)
+
+  if wanted.paths.is_empty() {
+    return .Ok((try found_in(root)).concat(try files_of_entries(entries, root)))
+  }
+
+  files: Vector<Candidate> = []
+
+  for given in wanted.paths {
+    place := if path.is_absolute(given) {
+      path.normalize(given)
+    } else {
+      path.normalize(path.join(cwd, given))
+    }
+
+    case fs.info(shown(place, cwd)) {
+      .Ok(info) => if info.kind == .Dir {
+        inside := entries.filter(fn(entry) {
+          path.normalize(path.join(root, entry)).starts_with("${place}/")
+        })
+        files = .concat(try found_in(place)).concat(try files_of_entries(inside, root))
+      } else {
+        files = .append(.{ file: place, is_found: false })
+      },
+      .Err(err) => return .Err("${err}"),
+    }
+  }
+
+  .Ok(files)
+}
+
+fn found_in(folder: String) Vector<Candidate>!String {
+  source_files.files_in(folder).map(as_found).map_err(fs.to_string)
+}
+
+fn as_found(files: Vector<String>) Vector<Candidate> {
+  files.map(fn(file) { Candidate.{ file, is_found: true } })
+}
+
+// Those in `[test].entries` of twinkle.toml, and `tests/main.tw` if it lists none.
+fn test_entries(root: String) Vector<String>!String {
+  cfg := try config.load(root)
+  usual := "tests/main.tw"
+  .Ok(
+    cond {
+      !cfg.test_entries.is_empty() => cfg.test_entries,
+      fs.exists(path.join(root, usual)) => [usual],
+      _ => [],
+    },
+  )
+}
+
+// Files, and all files in the folders, also if a folder is a project of its own.
+fn files_of_entries(entries: Vector<String>, root: String) Vector<Candidate>!String {
+  files: Vector<Candidate> = []
+
+  for entry in entries {
+    place := path.normalize(path.join(root, entry))
+    files = if config.is_folder(entry) {
+      files.concat(as_found(try test_files.files_in_entry(place, entry)))
+    } else {
+      files.append(.{ file: place, is_found: false })
+    }
+  }
+
+  .Ok(files)
+}
+
+fn read(one: Candidate, cwd: String) String!String {
+  fs.read_text(shown(one.file, cwd)).map_err(fs.to_string)
+}

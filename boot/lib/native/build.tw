@@ -278,16 +278,16 @@ fn object_of(name: String) String {
 fn make_folder(b: Build, name: String) Result<Void, String> {
   fs
     .mkdirp(b.in_folder(name))
-    .map_err(fn(_) {
-      "cannot make a folder in '${b.folder}'"
+    .map_err(fn(err) {
+      "cannot make ${err}"
     })
 }
 
 fn write(b: Build, name: String, text: String) Result<Void, String> {
   fs
     .write_text(b.in_folder(name), text)
-    .map_err(fn(_) {
-      "cannot write '${b.in_folder(name)}', maybe for lack of space"
+    .map_err(fn(err) {
+      "cannot write ${err}"
     })
 }
 

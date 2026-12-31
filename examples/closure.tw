@@ -3,5 +3,5 @@ closures : Vector<fn() Int> = collect i in 0..10 {
 }
 
 for f in closures {
-  println("${f()}")
+  println(f())
 }

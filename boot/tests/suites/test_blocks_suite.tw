@@ -1,0 +1,376 @@
+//! `test "name" { … }`: what is one, what may stand in it, and that programs do not contain it.
+
+use @std.testing.assert
+use @std.testing as runner
+
+use commands.common.{format_compile_error}
+use compiler.artifacts.{CompileError, PipelineArtifacts}
+use compiler.parser
+use compiler.pipeline
+use compiler.test_blocks
+use tests.helpers.disk_project
+use tests.helpers.lint_findings
+use tests.helpers.programs
+use tests.helpers.quick_fixes
+
+// ── What is a test ──────────────────────────────────────────────────
+fn test_names_only() Void!String {
+  // On one line with a string, `test` starts a block. Everywhere else it is a name.
+  for source in [
+    "test := 1",
+    "test: Int = 1",
+    "pub test := 1",
+    "fn test(test: Int) Int { test }\nx := test(1)",
+    "fn test(s: String) Int { s.len() }\nx := test(\"a\")",
+    "test := 1\ntest\n\"a\"",
+    "fn f(test: Int) {\n  test\n  \"a\"\n}",
+    "use test\nx := test.y",
+    "type T = .{ test: Int }\nt: T = .{ test: 1 }\nx := t.test",
+  ] {
+    parsed := parser.parse(source, 0)
+    try assert.equal((source, parsed.diagnostics.len()), (source, 0))
+    try assert.equal((source, test_blocks.test_names(parsed.value)), (source, []))
+  }
+
+  .Ok
+}
+
+fn test_reads_blocks() Void!String {
+  for (source, names) in [
+    ("test \"a\" { }", ["a"]),
+    ("test\"a\"{}", ["a"]),
+    ("x := 1 test \"a\" { x } test \"b\" { }", ["a", "b"]),
+    ("test \"a\"\n{ }", ["a"]),
+    ("test \"say \\\"a\\\" \\u{e9}\" { }", ["say \"a\" é"]),
+    ("test r\"\\d\" { }", ["\\d"]),
+    ("fn test() { }\ntest \"a\" { test() }", ["a"]),
+  ] {
+    parsed := parser.parse(source, 0)
+    try assert.equal((source, parsed.diagnostics.len()), (source, 0))
+    try assert.equal((source, test_blocks.test_names(parsed.value)), (source, names))
+    try assert.equal((source, test_blocks.may_have_tests(source)), (source, true))
+  }
+
+  .Ok
+}
+
+fn test_mistakes() Void!String {
+  for (source, expected) in [
+    ("test \"\" { }", ["a test needs a name"]),
+    ("test \" \" { }", ["a test needs a name"]),
+    ("test \"a\\nb\" { }", ["the name of a test is one line"]),
+    (
+      "x := 1\ntest \"a \${x} b \${x}\" { x }",
+      [
+        "the name of a test cannot contain `\${..}`\nhelp: a name is known before anything runs; for many cases, write a loop in one test",
+      ],
+    ),
+    ("test \"a\"\nx := 1", ["expected '{' after the name of the test"]),
+    (
+      "pub test \"a\" { }",
+      [
+        "a test cannot be `pub`\nhelp: leave out `pub`: nothing can use a test, and `twk test` finds all of them",
+      ],
+    ),
+    ("test \"a\" { }\ntest \"b\" { }\ntest \"a\" { }", ["duplicate test: a"]),
+    ("fn f( { }\ntest \"a\" { }", ["expected ')' after function parameters"]),
+  ] {
+    found := quick_fixes.messages([("main.tw", source)])
+    try assert.equal((source, found), (source, expected))
+  }
+
+  .Ok
+}
+
+fn test_own_statements() Void!String {
+  own := "a file with tests cannot run statements of its own\nhelp: each test starts the program anew and would run them too\nhelp: move what is worth a test into another file, together with its tests"
+
+  for (statement, is_error) in [
+    ("limit := 10", false),
+    ("limit: Int = 10", false),
+    ("limit := [1, 2].map(fn(x) { x + 1 }).len()", false),
+    ("(a, _) := (1, 2)", false),
+    ("count := Cell.new(0)", false),
+    ("println(\"a\")", true),
+    ("_ := println(\"a\")", true),
+    ("x := 1\nx = 2", true),
+    ("x := [1]\nx[0] = 2", true),
+    ("for x in [1] { println(\"\${x}\") }", true),
+    ("defer println(\"a\")", true),
+    ("5", true),
+  ] {
+    found := quick_fixes.messages([("main.tw", "test \"a\" { }\n${statement}\n")])
+    expected := if is_error {
+      [own]
+    } else {
+      []
+    }
+    try assert.equal((statement, found), (statement, expected))
+  }
+
+  .Ok
+}
+
+// ── What may stand in it ────────────────────────────────────────────
+types :=
+  \\use @std.testing.assert
+  \\type Bad = { Low, High }
+  \\fn to_string(b: Bad) String { "bad ${"$"}{b.tag}" }
+  \\type Mute = { Quiet(fn() Int) }
+  \\type Pair<T> = .{ a: T }
+  \\fn number(s: String) Int!Bad { Int.from_string(s).ok_or(.Low) }
+  \\fn text() String!String { .Ok("a") }
+  \\fn mute() Int!Mute { .Ok(1) }
+  \\fn some() Int? { .Some(1) }
+  \\fn sure() Int!Never { .Ok(1) }
+  \\
+
+fn checks(body: String, expected: Vector<String>) Void!String {
+  found := quick_fixes.messages([("main.tw", "${types}test \"a\" {\n${body}\n}\n")])
+  assert.equal((body, found.filter(fn(m) { !m.contains("unused import") })), (body, expected))
+}
+
+fn test_bodies() Void!String {
+  for body in [
+    "",
+    "return",
+    "if some().is_some() { return }\nassert.equal(1, 1)",
+    "5",
+    "defer println(\"bye\")\ntry text()",
+    // Each `try` has its own error, or none.
+    "try assert.equal(try number(\"1\"), 1)\nx := try some()\ny := try text()\nprintln(\"\${x}\${y}\")",
+    "try sure()",
+    "for x in [1] { try assert.equal(x, 1) }",
+    "x: Int!Bad = .Ok(try some())\nprintln(\"\${try x}\")",
+    "case try some() { 1 => try text(), _ => return }",
+    // A function in it returns its errors as anywhere else.
+    "f := fn(s: String) Int!Bad { .Ok(try number(s)) }\ntry f(\"1\")",
+    "g := fn(s: String) { x := try number(s) r: Int!Bad = .Ok(x) r }\ntry g(\"1\")",
+  ] {
+    try checks(body, [])
+  }
+
+  .Ok
+}
+
+fn test_wrong_bodies() Void!String {
+  for (body, expected) in [
+    ("return 5", ["`Void` has no value to give"]),
+    ("try 5", ["try requires Option or Result"]),
+    (
+      "try mute()",
+      ["the error of this `try` has no text: to_string type Mute does not satisfy Stringify"],
+    ),
+    ("f := fn() Int { try some() }\nprintln(\"\${f()}\")", ["function must return Option"]),
+    ("f := fn() Int!String { .Ok(try number(\"1\")) }\ntry f()", ["type mismatch"]),
+  ] {
+    found := quick_fixes.messages([("main.tw", "${types}test \"a\" {\n${body}\n}\n")])
+    kept := found.filter(fn(m) { !m.contains("unused import") })
+    try assert.equal((body, kept.len()), (body, expected.len()))
+
+    for message, i in expected {
+      try assert.str_contains(kept[i], message)
+    }
+  }
+
+  .Ok
+}
+
+// ── Programs without them ───────────────────────────────────────────
+// A project whose lines that start with `~` are only for tests, and the same without them.
+fn both(name: String, files: Vector<(String, String)>) (String, String)!String {
+  with_tests := collect (file, text) in files {
+    (file, text.lines().map(fn(line) { line.strip_prefix("~").unwrap_or(line) }).join("\n"))
+  }
+  without := collect (file, text) in files {
+    (file, text.lines().filter(fn(line) { !line.starts_with("~") }).join("\n"))
+  }
+  .Ok(
+    (
+      try disk_project.write_files("${name}/with", with_tests),
+      try disk_project.write_files("${name}/without", without),
+    ),
+  )
+}
+
+fn output(program: Result<PipelineArtifacts, CompileError>) (Vector<Byte>, String, String)!String {
+  artifacts := try program.map_err(format_compile_error)
+  artifacts.strip_debug = true
+  c := case pipeline.link(artifacts).emit_c(true) {
+    .Ok(files) => files
+      .map(fn(f) {
+        "${f.name}\n${f.text}"
+      })
+      .join("\n"),
+    .Err(missing) => "${missing}",
+  }
+  .Ok((programs.emit_wasm(artifacts), programs.emit_wat(artifacts), c))
+}
+
+project := [
+  ("twinkle.toml", "name = \"left_out\"\n"),
+  (
+    "main.tw",
+    \\use digits
+    \\use digits.{Digit}
+    \\use shapes.{area}
+    \\d: Digit = digits.new(4)
+    \\println("${"$"}{d.value} ${"$"}{digits.limit} ${"$"}{area(2)}")
+    \\
+    ,
+  ),
+  (
+    "digits.tw",
+    \\~use @std.testing.assert
+    \\~use only_tests
+    \\~use names.{Kind, kind as kind_of}
+    \\~use bindings
+    \\use words.{
+    \\  plural,
+    \\~  singular,
+    \\}
+    \\use maths
+    \\pub type Digit = .{ value: Int }
+    \\~test "a" { try assert.equal(new(1).value, only_tests.one()) }
+    \\pub limit := plural(9).len()
+    \\pub fn new(n: Int) Digit {
+    \\  // A local variable is no use of the import.
+    \\  kind_of := Math.abs(n.to_float())
+    \\  .{ value: kind_of.to_int() }
+    \\}
+    \\~test "b" {
+    \\~  k: Kind = kind_of(new(1).value)
+    \\~  case k { .Odd => return, .Even => {} }
+    \\~  println(singular(2))
+    \\~}
+    \\~test "c" { println("${"$"}{Host.now()} ${"$"}{maths.two()}") }
+    \\
+    ,
+  ),
+  ("shapes.tw", "~test \"a\" { println(\"\${area(1)}\") }\npub fn area(n: Int) Int { n * n }\n"),
+  (
+    "words.tw",
+    "pub fn plural(n: Int) String { \"\${n}s\" }\npub fn singular(n: Int) String { \"\${n}\" }\n",
+  ),
+  ("maths.tw", "pub extern Math { fn abs(x: Float) Float }\npub fn two() Int { 2 }\n"),
+  ("only_tests.tw", "use deeper\npub fn one() Int { deeper.one() }\nprintln(\"loaded\")\n"),
+  ("deeper.tw", "pub fn one() Int { 1 }\nprintln(\"loaded too\")\n"),
+  (
+    "names.tw",
+    "pub type Kind = { Odd, Even }\npub fn kind(n: Int) Kind { if n % 2 == 1 { .Odd } else { .Even } }\nprintln(\"loaded\")\n",
+  ),
+  ("bindings.tw", "pub extern Host { fn now() Float }\npub x := 1\n"),
+]
+
+fn test_left_out() Void!String {
+  (tests, plain) := try both("test_blocks_left_out", project)
+
+  for (what, build) in [
+    ("program", programs.compile_entry_path),
+    ("library", pipeline.compile_entry_path_lib),
+    ("native", pipeline.compile_entry_path_native),
+  ] {
+    for file in ["main.tw", "digits.tw"] {
+      (wasm, wat, c) := try output(build("${tests}/${file}"))
+      (plain_wasm, plain_wat, plain_c) := try output(build("${plain}/${file}"))
+      try assert.equal((what, file, wat), (what, file, plain_wat))
+      try assert.equal((what, file, c), (what, file, plain_c))
+      try assert.equal((what, file, wasm == plain_wasm), (what, file, true))
+    }
+  }
+
+  .Ok
+}
+
+fn test_checked_all_the_same() Void!String {
+  (root, _) := try both("test_blocks_left_out", project)
+  warnings := try pipeline.check_entry_path("${root}/main.tw").map_err(format_compile_error)
+  try assert.equal(warnings.map(fn(w) { w.kind.message() }), [])
+
+  // A mistake in a test is found, also in a file that another one imports.
+  broken := try disk_project.write_files(
+    "test_blocks_broken",
+    [
+      ("twinkle.toml", "name = \"broken\"\n"),
+      ("main.tw", "use part\nprintln(\"\${part.one()}\")\n"),
+      ("part.tw", "pub fn one() Int { 1 }\ntest \"a\" { x: String = one() }\n"),
+    ],
+  )
+
+  case pipeline.check_entry_path("${broken}/main.tw") {
+    .Ok(_) => return .Err("the mistake is not found"),
+    .Err(err) => try assert.str_contains(format_compile_error(err), "part.tw:2:"),
+  }
+
+  // A program does not contain it.
+  _ := try programs.compile_entry_path("${broken}/main.tw").map_err(format_compile_error)
+  .Ok
+}
+
+/// An error that counts only where the function is used counts for a test, which `twk test` runs.
+fn test_errors_of_generic_functions() Void!String {
+  part := "fn first<T>(x: T) Int { d: Dict<T, Int> = Dict.new() d.len() }\ntest \"a\" { println(\"\${first(fn() { 1 })}\") }\n"
+  found := quick_fixes.messages([("main.tw", part)])
+  try assert.equal(found.len(), 1)
+  root := try disk_project.write_files(
+    "test_blocks_generic",
+    [
+      ("twinkle.toml", "name = \"generic\"\n"),
+      ("main.tw", "use part.{one}\nprintln(\"\${one()}\")\n"),
+      ("part.tw", "pub fn one() Int { 1 }\n${part}"),
+    ],
+  )
+
+  // Also in a module that the program imports.
+  case pipeline.check_entry_path("${root}/main.tw") {
+    .Ok(_) => .Err("`twk check` does not find it"),
+    .Err(err) => assert.str_contains(format_compile_error(err), "part.tw:3:"),
+  }
+}
+
+fn test_lint() Void!String {
+  rule := "import-only-for-tests"
+  root := try disk_project.write_files(
+    "test_blocks_lint",
+    [
+      ("twinkle.toml", "name = \"lint\"\n"),
+      ("setup.tw", "use quiet\nprintln(\"set up\")\npub fn one() Int { quiet.one() }\n"),
+      ("quiet.tw", "pub fn one() Int { 1 }\npub limit := one()\n"),
+      ("around.tw", "use setup\npub fn two() Int { setup.one() + 1 }\n"),
+    ],
+  )
+
+  for (source, count) in [
+    ("use setup\ntest \"a\" { println(\"\${setup.one()}\") }\n", 1),
+    ("use setup.{one}\ntest \"a\" { println(\"\${one()}\") }\n", 1),
+    // The module that it imports has the statement.
+    ("use around\ntest \"a\" { println(\"\${around.two()}\") }\n", 1),
+    ("use quiet\ntest \"a\" { println(\"\${quiet.one()}\") }\n", 0),
+    ("use setup\npub fn f() Int { setup.one() }\ntest \"a\" { println(\"\${setup.one()}\") }\n", 0),
+    // It is loaded anyway.
+    (
+      "use setup\nuse around\npub fn f() Int { around.two() }\ntest \"a\" { println(\"\${setup.one()}\") }\n",
+      0,
+    ),
+  ] {
+    found := try lint_findings.findings_in(rule, root, source)
+    try assert.equal((source, found.len()), (source, count))
+  }
+
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("test blocks")
+    .test("`test` is a name unless a string follows on its line", test_names_only)
+    .test("blocks are read with their names", test_reads_blocks)
+    .test("mistakes in a block", test_mistakes)
+    .test("a file with tests has no statements of its own", test_own_statements)
+    .test("what a test can contain", test_bodies)
+    .test("what it cannot contain", test_wrong_bodies)
+    .test("a program is the same with and without them", test_left_out)
+    .test("the check looks at them", test_checked_all_the_same)
+    .test("a test uses its functions", test_errors_of_generic_functions)
+    .test("an import of statements that only tests use", test_lint)
+}

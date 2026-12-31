@@ -6,7 +6,7 @@
 use @std.fs
 use @std.path
 
-use compiler.ast.{ImportItem, Module, TypeDecl, UseDecl, pattern_leaf_idents}
+use compiler.ast.{ImportItem, Module, TypeDecl, UseDecl}
 use compiler.imports
 use compiler.lexer
 use compiler.parser
@@ -398,7 +398,7 @@ fn bound_names(module: Module) Dict<String, Bool> {
       .ExternType(decl) => [decl.name],
       .ExternFunction(decl) => [decl.module],
       .Stmt(.Let(ls)) => [ls.name],
-      .Stmt(.LetPattern(ls)) => pattern_leaf_idents(ls.pattern),
+      .Stmt(.LetPattern(ls)) => ls.pattern.pattern_leaf_idents(),
       .Use(decl) => case decl.items {
         .Some(items) => items.map(bound_name),
         .None => [imports.module_alias(decl)],

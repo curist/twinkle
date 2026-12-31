@@ -4,7 +4,7 @@ use compiler.anf.{Switches}
 use compiler.codegen.c.body.{Body, Operand, empty_body, start_label}
 use compiler.codegen.c.expr.{CExpr, call, local_name, number}
 use compiler.codegen.c.literals.{float64, int32, int64}
-use compiler.codegen.c.signatures.{Signature, Signatures, places}
+use compiler.codegen.c.signatures.{Signature, Signatures}
 use compiler.codegen.c.values.{
   Types, field_name, function_type, heap_type, is_nullable, non_null, result_type, type_of_letter,
   unpacked,
@@ -441,7 +441,7 @@ fn array_copy(ctx: Context, b: Body, to: String, from: String) Body {
 fn arguments(ctx: Context, sig: Signature, params: Vector<ValType>, values: Vector<CExpr>) Vector<
   CExpr,
 > {
-  at := places(sig, ctx.types.letters(params))
+  at := sig.places(ctx.types.letters(params))
   out := collect _ in 0..sig.params.len() {
     number(0)
   }

@@ -22,6 +22,38 @@ fn stringify_target_id(ctx: LowerCtx, part_ty: MonoType, func_name: String, meth
   }
 }
 
+/// The value as text, as the checker found it for the expression `id`.
+pub fn text_of(ctx: LowerCtx, id: Int, value: CoreExpr, value_ty: MonoType, s: Span) CoreExpr {
+  case value_ty {
+    .String => value,
+    _ => case ctx.interpolations[id] {
+      .Some(info) => case info.contract {
+        .Some(contract) => .{
+          kind: .ContractCall(contract, info.method_name, value, []),
+          ty: .String,
+          span: s,
+        },
+        .None => {
+          fid := stringify_target_id(ctx, value_ty, info.func_name, info.method_name)
+          .{
+            kind: .Call(.{ kind: .GlobalFunc(fid), ty: .Void, span: s }, [value]),
+            ty: .String,
+            span: s,
+          }
+        },
+      },
+      .None => .{
+        kind: .Call(
+          .{ kind: .GlobalFunc(ctx.builtins.method_id("String", "to_string")), ty: .Void, span: s },
+          [value],
+        ),
+        ty: .String,
+        span: s,
+      },
+    },
+  }
+}
+
 pub fn lower_string_interp(
   ctx: LowerCtx,
   parts: Vector<StringPart>,
@@ -43,39 +75,7 @@ pub fn lower_string_interp(
         r := lower_expr_fn(cur_ctx, expr)
         cur_ctx = r.ctx
         part_ty := cur_ctx.expr_type(expr)
-        str_expr: CoreExpr = case part_ty {
-          .String => r.expr,
-          _ => case cur_ctx.interpolations[expr.id] {
-            .Some(info) => case info.contract {
-              .Some(contract) => .{
-                kind: .ContractCall(contract, info.method_name, r.expr, []),
-                ty: str_ty,
-                span: s,
-              },
-              .None => {
-                fid := stringify_target_id(cur_ctx, part_ty, info.func_name, info.method_name)
-                .{
-                  kind: .Call(.{ kind: .GlobalFunc(fid), ty: .Void, span: s }, [r.expr]),
-                  ty: str_ty,
-                  span: s,
-                }
-              },
-            },
-            .None => .{
-              kind: .Call(
-                .{
-                  kind: .GlobalFunc(cur_ctx.builtins.method_id("String", "to_string")),
-                  ty: .Void,
-                  span: s,
-                },
-                [r.expr],
-              ),
-              ty: str_ty,
-              span: s,
-            },
-          },
-        }
-        str_parts = .append(str_expr)
+        str_parts = .append(text_of(cur_ctx, expr.id, r.expr, part_ty, s))
       },
     }
   }

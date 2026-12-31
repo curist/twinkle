@@ -47,3 +47,8 @@ pub type Ast = {
 pub type Parsed = .{ ast: Ast, group_count: Int, group_names: Vector<NamedGroup> }
 
 pub type RegexError = .{ pos: Int, message: String }
+
+/// A text for messages, which `must` traps with as well.
+pub fn to_string(e: RegexError) String {
+  "regexp:${e.pos}: ${e.message}"
+}
