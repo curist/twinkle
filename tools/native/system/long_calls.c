@@ -144,6 +144,26 @@ static void collects(int me) {
   SET(went_on, 1);
 }
 
+// How soon the watcher looks again. It needs the lock for all it does, so nothing changes here meanwhile. For one place, and calls that are not long at once.
+static void pauses(int me) {
+  if (me) return;
+  pthread_mutex_lock(&tw_tasks.lock);
+  if (!tw_tasks.ready.first) wrong("no other task is ready");
+  if (tw_next_pause(TW_TURN, false) != TW_TURN) wrong("somebody looks often at calls, and there is none");
+  tw_outside_begin();
+  uint64_t pause = tw_next_pause(TW_TURN, false);
+  if (pause != TW_SHORTEST_PAUSE) wrong("a task waits for a call, and nobody looks at it soon");
+  for (int i = 0; i < 20 && pause != TW_TURN; i++) {
+    uint64_t next = tw_next_pause(pause, false);
+    if (next <= pause) wrong("somebody looks at short calls all the time");
+    pause = next;
+  }
+  if (pause != TW_TURN) wrong("somebody looks at short calls all the time");
+  if (tw_next_pause(TW_TURN, true) != TW_SHORTEST_PAUSE) wrong("a call was long, and nobody looks soon for the next one");
+  pthread_mutex_unlock(&tw_tasks.lock);
+  tw_outside_end();
+}
+
 // One task holds many objects and collects, those with the other places stand still and help to mark, and calls end while the others mark. Whoever comes back then
 // has to wait, may not help, and loses nothing.
 #define WIDE 12
@@ -233,7 +253,7 @@ static const struct {
   const char *name;
   void (*work)(int);
   int tasks;
-} cases[] = {{"pipe", pipe_ends, 2}, {"as_many", as_many, PLACES + 1}, {"calculate", calculate, 4}, {"many", many, 40}, {"collects", collects, 2}, {"marks", marks, PLACES + 5}, {"alone", alone, 2},
+} cases[] = {{"pipe", pipe_ends, 2}, {"as_many", as_many, PLACES + 1}, {"calculate", calculate, 4}, {"many", many, 40}, {"collects", collects, 2}, {"marks", marks, PLACES + 5}, {"pauses", pauses, 2}, {"alone", alone, 2},
              {"limit", limit, 8}};
 static int chosen = -1;
 

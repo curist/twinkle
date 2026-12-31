@@ -60,8 +60,6 @@ void tw_somebody_runs(void) {}
 
 #else
 
-#define TURN 10000000 // nanoseconds
-
 // For `rests`, which is behind the lock of the scheduler, as is all that the thread here reads.
 static pthread_cond_t somebody_runs = PTHREAD_COND_INITIALIZER;
 static bool rests;
@@ -95,7 +93,35 @@ static void say_held_up(const char *function, uint32_t ranges) {
           function, ranges);
 }
 
-void tw_look_at_turns(void) {
+static bool somebody_is_ready(void) { return tw_tasks.ready.first || forgets_outside(); }
+
+// Whether it is worth looking at calls again soon: a task could run, and has no place because of calls.
+static bool calls_hold_places(void) {
+  if (tw_tasks.busy < tw_most_threads() || !somebody_is_ready()) return false;
+  for (const struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
+    if (__atomic_load_n(&t->has_turn, __ATOMIC_RELAXED) && tw_is_outside(t)) return true;
+  }
+  return false;
+}
+
+// Takes the place of each thread that is in the same call as at the last look, if a task is ready. Whether there was one.
+static bool look_at_calls(void) {
+  bool ready = somebody_is_ready(), takes = false;
+  for (struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
+    // Each call writes this. So if nothing is there, it is the one that was seen the last time.
+    const char *call = __atomic_exchange_n(&t->calls_from, (const char *)0, __ATOMIC_RELAXED);
+    if (call) {
+      t->long_call = call;
+    } else if (ready && __atomic_load_n(&t->has_turn, __ATOMIC_ACQUIRE) && tw_take_place(t)) {
+      tw_tasks.busy--;
+      tw_tasks.away++;
+      takes = true;
+    }
+  }
+  return takes;
+}
+
+static void end_long_turns(void) {
   static uint64_t looks_seen;
   bool forgets = forgets_outside(), others_wait = tw_tasks.ready.first || tw_tasks.in_lines || forgets;
   for (struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
@@ -105,13 +131,6 @@ void tw_look_at_turns(void) {
     // where nobody looks before the next turn clears it.
     bool same_turn = stack && now == t->turns_seen;
     if (same_turn && others_wait) __atomic_fetch_or(&stack->asked, TW_END_TURN, __ATOMIC_RELAXED);
-    // Each call writes this. So if nothing is there, it is the one that was seen the last time.
-    const char *call = __atomic_exchange_n(&t->calls_from, (const char *)0, __ATOMIC_RELAXED);
-    if (call) t->long_call = call;
-    if (same_turn && !call && (tw_tasks.ready.first || forgets) && tw_take_place(t)) {
-      tw_tasks.busy--;
-      tw_tasks.away++;
-    }
     if (tw_holds_up(t, same_turn)) held_up_in = t->long_call;
     t->turns_seen = now;
   }
@@ -120,18 +139,38 @@ void tw_look_at_turns(void) {
   if (tw_outside) looks_seen = tw_outside->looks();
 }
 
+void tw_look_at_turns(void) {
+  end_long_turns();
+  look_at_calls();
+}
+
+// How long until the next look. After a call that took long there are often more of the same kind. After looks that find none it takes longer each time, so a
+// program with many short calls costs little.
+uint64_t tw_next_pause(uint64_t pause, bool took_place) {
+  if (took_place) return TW_SHORTEST_PAUSE;
+  if (pause == TW_TURN) return calls_hold_places() ? TW_SHORTEST_PAUSE : TW_TURN;
+  return pause * 2 < TW_TURN ? pause * 2 : TW_TURN;
+}
+
 static void *watch(void *unused) {
+  uint64_t pause = TW_TURN, looked = 0;
   pthread_mutex_lock(&tw_tasks.lock);
   for (;;) {
     // All threads are idle, in calls that somebody has seen already, or wait for the system.
     if (!tw_tasks.in_lines && !tw_tasks.too_many && (!tw_tasks.busy || (tw_tasks.busy == 1 && tw_outside && tw_outside->is_asked()))) {
       rests = true;
+      pause = TW_TURN;
       while (rests) pthread_cond_wait(&somebody_runs, &tw_tasks.lock);
     }
     pthread_mutex_unlock(&tw_tasks.lock);
-    nanosleep(&(struct timespec){.tv_nsec = TURN}, 0);
+    nanosleep(&(struct timespec){.tv_nsec = pause}, 0);
+    uint64_t now = tw_nanoseconds();
     pthread_mutex_lock(&tw_tasks.lock);
-    tw_look_at_turns();
+    if (pause == TW_TURN || now - looked >= TW_TURN) {
+      end_long_turns();
+      looked = now;
+    }
+    pause = tw_next_pause(pause, look_at_calls());
     uint32_t ranges = tw_tasks.range_count, threads = tw_tasks.worker_count;
     tw_unlock_without_state();
     // Not with the lock, since this can wait for the reader. Only this thread changes the first one.

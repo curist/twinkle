@@ -32,6 +32,12 @@ MISTAKES = [
      'a task is ready, and all threads are in calls'),
     ('the watcher does not give the place on', '1 place, seen twice', 'as_many', TURNS, r'\n      tw_tasks\.busy--;\n      tw_tasks\.away\+\+;', '\n      tw_tasks.away++;',
      'a task is ready, and all threads are in calls'),
+    ('calls are looked at as seldom as turns', '1 place, seen twice', 'pauses', TURNS, r'return calls_hold_places\(\) \? TW_SHORTEST_PAUSE : TW_TURN;', 'return TW_TURN;',
+     'a task waits for a call, and nobody looks at it soon'),
+    ('it looks often although no call holds a place', '1 place, seen twice', 'pauses', TURNS, r'_ATOMIC_RELAXED\) && tw_is_outside\(t\)', '_ATOMIC_RELAXED)',
+     'somebody looks often at calls, and there is none'),
+    ('it goes on to look often at short calls', '1 place, seen twice', 'pauses', TURNS, r'pause \* 2 < TW_TURN \? pause \* 2 : TW_TURN', 'pause',
+     'somebody looks at short calls all the time'),
     ('nobody takes the place away', '3 places, seen twice', 'as_many', TURNS, r'&& tw_take_place\(t\)', '&& false', 'a task is ready, and all threads are in calls'),
     ('a thread comes back and takes a place that is not free', '1 place, long at once', 'many', LOOP, r'if \(tw_tasks\.busy < most_places\) (tw_tasks\.busy\+\+;)\n  else rest\(\);', r'\1',
      'more threads run tasks than there are places'),
@@ -73,8 +79,8 @@ def main():
             if problem:
                 return [(name, problem)]
             results = []
-            # Nobody takes a place away while no one else could use it.
-            for case in ['limit'] if name in LIMITED else [*CASES, 'alone'] if AT_ONCE in builds[name] else CASES:
+            # Nobody takes a place away while no one else could use it. And `pauses` is about one place and calls that become long.
+            for case in ['limit'] if name in LIMITED else [*CASES, 'alone'] if AT_ONCE in builds[name] else [*CASES, *(['pauses'] if '1 place' in name else [])]:
                 out, err, code = run(exe, case)
                 good = (out, code) == ('ok\n', 0) and (err.count(NOTE) == 1 == err.count('note: ') if name in LIMITED else not err)
                 results.append((f'{name}, {case}', None if good else f'{code} {out}{err.strip()[:300]}'))

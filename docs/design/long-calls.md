@@ -40,7 +40,7 @@ that fails, the thread goes the way with the lock that step 1 has built. For who
 
 **Who takes a task out of its call,** always both its place and its range:
 
-- **The watcher,** when it sees the same call in two rounds, so after 10 to 20 ms, and something is ready or nobody asks the system for those who wait for it. It gives the place to a thread that rests, or starts one.
+- **The watcher,** when it sees the same call in two rounds, so after 50 µs to 20 ms ([more](#how-soon-a-call-is-long)), and something is ready or nobody asks the system for those who wait for it. It gives the place to a thread that rests, or starts one.
 - **A task that needs the range,** at once. This is new compared with Go, where stacks are not shared. It copies the stack aside like that of any task that waits.
 
 **After the call,** a thread whose task was taken puts the task at the end of the queue of those that are ready. If a place is free, it takes that and gives turns. Otherwise it rests. The task goes on in whatever thread takes it, and finds its results in memory of its own.
@@ -173,21 +173,33 @@ watcher has taken the place. After both it looks whether somebody stops all. Onl
 - **Whoever comes back during a collection** and still has its place stands still like the others, and helps to mark. Without a place it only sleeps. So never more threads mark than there are places.
 - **Nobody hears of a call that begins during a stop** unless the thread says so. It looks for that after it has written the word, and only then takes the lock.
 
+### How soon a call is long
 
-### Is 10 to 20 ms soon enough?
+The watcher looks at turns every 10 ms. That is too seldom for calls: with 400 tasks that make two calls each, ten of them kept ten processors idle for 10 to 20 ms before the next ten could begin. So **it looks at calls more often while they are in the way**, as Go does:
 
-Measured with 400 tasks, each of which makes two calls of C that only sleep. 10 processors, on a busy Mac, the shortest of three runs, in seconds:
+- A task is ready, all places are taken, and at least one of them by a call: it looks again after 50 µs.
+- It has found a call that was there at the last look too: that one loses its place, and the next look is again after 50 µs.
+- It has found none: the pause doubles, up to 10 ms.
 
-| One call takes | Before | Step 1 | Go 1.27 |
-| --- | --- | --- | --- |
-| 1 ms | 0.15 | 0.18 | 0.02 |
-| 5 ms | 0.49 | 0.49 | 0.03 |
-| 50 ms | 4.28 | 1.95 | 0.12 |
+Turns keep their 10 ms. When no task is ready it does not begin to look more often, and in a program without tasks there is no watcher.
 
-So hangs are gone, but **many calls of a few ms still leave processors idle**, and with longer ones it takes 10 to 20 ms until the next 10 may begin. Go looks again after 20 µs as long as it finds something to do, and seldom otherwise.
+10 processors, on a busy Mac, the shortest of several runs, in seconds:
 
-**Proposal:** the watcher looks for long calls more often while tasks are ready and all places are taken by calls, beginning with 50 µs and up to 10 ms if it finds nothing. Turns keep their 10 ms, so both need a time of their own. Before that, measure what more threads cost when calls read
-files, which mostly take some µs. Not built.
+| One call takes | Before long calls | Every 10 ms | From 50 µs on | Go 1.27 |
+| --- | --- | --- | --- | --- |
+| 1 ms | 0.15 | 0.10 | 0.04 | 0.02 |
+| 5 ms | 0.49 | 0.47 | 0.05 | 0.03 |
+| 50 ms | 4.28 | 1.89 | 0.16 | 0.12 |
+
+**What it costs programs that read files.** Reads of small files mostly take some µs, but on a busy machine some take longer, and then another thread comes:
+
+| Program | Instructions, every 10 ms | From 50 µs on | Threads before | After |
+| --- | --- | --- | --- | --- |
+| 8 tasks that only read, 20,000 files each | 30,600 M | 30,900 M | 8 | 8 |
+| 100 tasks that only read, 2,000 each | 38,160 M | 38,240 M | 11 | 31 |
+| 100 tasks that read and calculate, 1,000 each | 21,450 M | 21,310 M | 16 to 20 | 21 to 25 |
+
+So the instructions stay the same within what differs from run to run, and there are some more threads, which rest afterwards. The time did not differ more than from run to run either.
 
 ## Decided against
 
@@ -199,5 +211,5 @@ files, which mostly take some µs. Not built.
 ## Decided
 
 1. **At the limit of 1000 threads the program goes on,** with one message. Go ends the program, but here the calls may still end by themselves.
-2. **A call is long after one full round of the watcher,** 10 to 20 ms. Go looks every 20 µs to 10 ms, and takes away sooner if tasks wait. Many calls of a few ms each, such as a slow disk, leave processors idle with ours. So this is measured with step 1, and only then the watcher is made faster, if that shows a gain.
+2. **A call is long when the watcher sees it twice.** After 50 to 100 µs if calls have kept tasks waiting just before, and after 10 to 20 ms at the latest, see [there](#how-soon-a-call-is-long).
 3. **No tasks tied to a thread** until a library needs one.
