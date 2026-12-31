@@ -3,7 +3,8 @@
 //! The limit of a heap counts the memory of its blocks, and not the addresses. A block gets memory when
 //! it is used for the first time, and keeps it when it is empty, because the next object can have it
 //! and new memory costs the system time. Only when new blocks need more than the limit leaves do empty
-//! ones somewhere else give theirs back, as many as it takes and no more.
+//! ones somewhere else give theirs back, as many as it takes and no more. Or all of them, when the program has waited for a while, see
+//! `give_back_some`.
 //!
 //! So what is empty is never in the way of a large object, wherever it lies. What is in the way are
 //! blocks with at least one line that is alive. Their objects only move when that is the last way to get memory, see `move`.
@@ -49,6 +50,13 @@ pub fn new_blocks(h: Heap, count: Int) Address {
   blocks.set_empty(h, at, count)
   heap.set_end(h, heap.end(h).max(end))
   at
+}
+
+/// Empty blocks give back up to `most` bytes, though nobody needs them. Returns how many. With 0 there is nothing left.
+pub fn give_back_some(h: Heap, most: Int) Int {
+  size := size_of_empty(h).min(most)
+  give_back(h, size, 0, 0)
+  size
 }
 
 fn size_of_empty(h: Heap) Int {

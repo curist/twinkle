@@ -8,6 +8,7 @@ use .check
 use .heap
 use .mark
 use .marker
+use .memory
 use .move as moving
 use .raw.{Address}
 use .sweep as sweeping
@@ -79,6 +80,18 @@ pub fn end_trace(h: Address) {
   mark.end_trace(h)
 }
 
+pub fn give_up(h: Address) {
+  mark.give_up(h)
+}
+
+pub fn choose(h: Address, most_moved: Int) Int {
+  moving.choose(h, most_moved)
+}
+
+pub fn find_places(h: Address, count: Int) Bool {
+  moving.find_places(h, count)
+}
+
 pub fn move(h: Address) Int {
   moving.move(h)
 }
@@ -89,6 +102,10 @@ pub fn new_place(h: Address, reference: Int) Int {
 
 pub fn end_move(h: Address) Int {
   moving.end(h)
+}
+
+pub fn give_back_some(h: Address, most: Int) Int {
+  memory.give_back_some(h, most)
 }
 
 pub fn avoid_holes(h: Address) {

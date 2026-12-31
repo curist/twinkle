@@ -38,7 +38,7 @@ fn in_threads(name: String, file: String, from: String, to: String, message: Str
   }
 }
 
-// For those that need a program that nearly uses up its memory. All of these mistakes show with this seed.
+// For those that need a program that nearly uses up its memory. Nearly all of these mistakes show with this seed.
 fn with_little_memory(name: String, file: String, from: String, to: String, message: String) Mistake {
   .{
     name,
@@ -57,7 +57,7 @@ fn in_random_moves(name: String, file: String, from: String, to: String, message
   .{
     name,
     edits: [edit(file, from, to)],
-    noticed: .ByTest(["sequences", "5", "2", "2500"], message),
+    noticed: .ByTest(["sequences", "5", "4", "2500"], message),
   }
 }
 
@@ -228,15 +228,9 @@ pub wrong_results: Vector<Mistake> = [
     "bits.last(bits.origin(h, heap.marks(h))",
     wrong_search,
   ),
-  in_shapes(
-    "go on with the old starts",
-    "mark.tw",
-    "heap.swap_starts_and_marks(h)",
-    "",
-    "are marked, but",
-  ),
+  in_shapes("go on with the old starts", "mark.tw", "heap.swap_tables(h)", "", wrong_line),
   // Lines
-  in_shapes("keep old lines", "mark.tw", "lines.clear(h)", "", wrong_line),
+  in_shapes("keep old lines", "mark.tw", "lines.clear(h, heap.new_lines(h))", "", wrong_line),
   in_shapes("free the last line of an object", "lines.tw", "2 << more", "1 << more", wrong_line),
   in_shapes(
     "use a line behind an object",
@@ -266,7 +260,7 @@ pub wrong_results: Vector<Mistake> = [
     "least_hole() Int {\n  64",
     no_object,
   ),
-  in_sequences(
+  in_random_moves(
     "take lines behind a word for free",
     "lines.tw",
     "bits >> length & (1 << 64 - length) - 1",
@@ -338,7 +332,13 @@ pub wrong_results: Vector<Mistake> = [
     no_object,
   ),
   in_shapes("take a block twice", "allocate.tw", "take_block(h, block)", "", no_place),
-  in_sequences("keep old ranges", "lines.tw", "raw.clear(heap.ranges(h), size)", "", no_object),
+  in_sequences(
+    "keep old ranges",
+    "mark.tw",
+    "lines.clear(h, heap.ranges(h))",
+    "",
+    "${no_object}|${wrong_search}",
+  ),
   in_sequences(
     "look for a range only in one word",
     "lines.tw",
@@ -420,13 +420,11 @@ pub wrong_results: Vector<Mistake> = [
     "if false {",
     wrong_memory,
   ),
-  with_little_memory(
-    "give back a row up to the new object and into it",
-    "memory.tw",
-    "block != end",
-    "true",
-    wrong_memory,
-  ),
+  .{
+    name: "give back a row up to the new object and into it",
+    edits: [edit("memory.tw", "block != end", "true")],
+    noticed: .ByTest(["little_memory", "2", "1", "100"], wrong_memory),
+  },
   with_little_memory(
     "keep the memory that should be given back",
     "memory.tw",
@@ -488,7 +486,7 @@ pub wrong_results: Vector<Mistake> = [
     "memory.tw",
     "too_much > 0 and too_much > size_of_empty(h)",
     "too_much > 0",
-    out_of_memory,
+    "a collection without a reason",
   ),
   with_little_memory(
     "take back memory in every collection",
@@ -560,30 +558,101 @@ pub wrong_results: Vector<Mistake> = [
   in_moves(
     "do not say that all has moved",
     "move.tw",
-    "heap.set_moved(h, true)",
+    "heap.set_moved(h, most_moved >= heap.most_memory(h))",
     "",
     "nobody is told that all has moved",
   ),
   in_random_moves(
     "miss the last reference of a record that has moved",
     "move.tw",
-    "for offset < end",
-    "for offset < end - 4",
+    "for offset < end {\n      change(",
+    "for offset < end - 4 {\n      change(",
+    changed,
+  ),
+  in_random_moves(
+    "miss the last element of an array that has moved",
+    "move.tw",
+    "for slot < end {\n        change(",
+    "for slot < end - 8 {\n        change(",
+    changed,
+  ),
+  in_random_moves(
+    "miss the references in the copies",
+    "move.tw",
+    "change_references(h, raw.load64(at))",
+    "",
+    changed,
+  ),
+  in_random_moves(
+    "miss the last reference of a record to what has moved",
+    "move.tw",
+    "for offset < end {\n      slot :=",
+    "for offset < end - 4 {\n      slot :=",
     changed,
   ),
   in_random_moves(
     "miss the last element of an array to what has moved",
     "move.tw",
-    "for slot < end",
-    "for slot < end - 8",
+    "for slot < end {\n        if",
+    "for slot < end - 8 {\n        if",
     changed,
   ),
   in_random_moves(
-    "miss the references in arrays to what has moved",
+    "miss the references in a block that stays after all",
     "move.tw",
-    "object.references(entry) != 0",
-    "false",
+    "find_in_block(h, block)",
+    "",
     changed,
+  ),
+  in_moves(
+    "go on with the places of the last move",
+    "move.tw",
+    "raw.store64(next_object(h), heap.start(h))",
+    "",
+    "${changed}|${no_object_or_memory}",
+  ),
+  in_moves(
+    "move more than is allowed",
+    "move.tw",
+    "moved + more > most_moved or ",
+    "",
+    "were allowed to",
+  ),
+  // What is given up
+  in_random_moves(
+    "forget the new ranges before all is marked",
+    "mark.tw",
+    "lines.clear(h, heap.new_lines(h))",
+    "lines.clear(h, heap.new_lines(h))\n  lines.clear(h, heap.ranges(h))",
+    "${not_marked}|${wrong_search}",
+  ),
+  in_random_moves(
+    "use the lines that were found before all are",
+    "mark.tw",
+    "lines.clear(h, heap.new_lines(h))",
+    "heap.swap_tables(h)\n  heap.swap_tables(h)\n  lines.clear(h, heap.lines(h))",
+    no_place,
+  ),
+  in_random_moves(
+    "keep the objects of a marker that gives up",
+    "mark.tw",
+    "marker.empty(marker.of(h, n))",
+    "",
+    wrong_line,
+  ),
+  in_random_moves(
+    "keep the queue of a marker that gives up",
+    "marker.tw",
+    "  set_queue(m, 0, 0)\n",
+    "",
+    wrong_line,
+  ),
+  in_moves(
+    "give back more than was asked for",
+    "memory.tw",
+    "size_of_empty(h).min(most)",
+    "size_of_empty(h)",
+    "parts: expected",
   ),
   in_moves(
     "move half a block",
@@ -604,7 +673,7 @@ pub wrong_results: Vector<Mistake> = [
     "move.tw",
     "has_small(h, block) and !blocks.is_leaving(h, block)",
     "has_small(h, block)",
-    not_marked,
+    "${not_marked}|${foreign_memory}",
   ),
   in_random_moves("do not note a new place", "move.tw", "bits.add(starts, new)", "", not_marked),
   in_random_moves(
@@ -895,7 +964,8 @@ pub forbidden: Vector<Mistake> = [
   vector_in("allocate.tw", "large", "blocks.set_large(h, at, count)"),
   vector_in("allocate.tw", "next_long_hole", "heap.set_medium_cursor(h, end_of_hole)"),
   vector_in("move.tw", "move_block", "new := find_room(h, size)"),
-  vector_in("move.tw", "change_references", "offset := object.offsets(types, entry)"),
+  vector_in("move.tw", "change_references", "change(h, at + raw.load32(offset))"),
+  vector_in("move.tw", "find_in", "slot := at + raw.load32(offset)"),
   vector_in("memory.tw", "new_blocks", "end := at + size"),
   vector_in("memory.tw", "give_back", "raw.give_back(block"),
   vector_in("find.tw", "note_starts", "lines.forget_range(h, range)"),

@@ -35,7 +35,7 @@ pub type Object = .{
 /// `old_words` that keep something alive by chance. Each object is made by any of the `threads`, which take
 /// turns here. `given_back` counts the blocks that lost their
 /// memory. In a collection, the last `on_stack` of the `roots` are words, or a random number of them if it does not say how many, and `known_to_words` are the objects that the stack knew in the last collection. With `moves_often`, objects move after some collections without need. `new_places` says where they went since the last object was
-/// made, `moved` counts them, and `left` the blocks that became empty.
+/// made, `moved` counts them, and `left` the blocks that became empty. `given_up` counts the collections that were not finished.
 pub type World = .{
   heap: Heap,
   threads: Vector<Thread>,
@@ -57,6 +57,7 @@ pub type World = .{
   new_places: Dict<Address, Address>,
   moved: Int,
   left: Int,
+  given_up: Int,
 }
 
 /// A number from 0 to `n - 1` that depends on nothing but the arguments.
@@ -99,6 +100,7 @@ pub fn world_in(addresses: Int, size: Int, allowance: Int, seed: Int) World {
     new_places: Dict.new(),
     moved: 0,
     left: 0,
+    given_up: 0,
   }
 }
 
@@ -559,19 +561,77 @@ pub fn collect_and_check(w: World) Result<World, String> {
   try assert.equal(w.given_back, given_back)
   w = .without_dead(p, alive)
   if will_move {
-    w = try w.move_and_check()
+    w = if at_random(6, 2) == 0 {
+      try w.move_and_check()
+    } else {
+      // In parts, each of them after a look for places that is given up.
+      try w
+        .move_some_and_check(at_random(7, 3 * heap.block_size()), .Some(at_random(8, 60)))
+        .and_then(fn(w) {
+          w.move_some_and_check(at_random(9, 3 * heap.block_size()), .Some(at_random(10, 1000)))
+        })
+    }
   }
   .Ok(w)
 }
 
+/// Begins a collection and gives it up, after any of its steps. The program goes on as if there had been none, but for the ranges that its threads had.
+pub fn collect_and_give_up(w: World, step: Int) World {
+  h := w.heap
+  at_random := fn(k: Int, n: Int) Int { random(w.seed, step, 3000 + k, n) }
+  for t in w.threads {
+    allocate.close_ranges(h, t)
+  }
+  mark.begin(h)
+  for root, i in w.roots {
+    if i % 2 == 0 {
+      mark.add_root(h, root)
+    } else if i < most_words {
+      raw.store64(w.words, root + 8)
+      mark.add_words(h, w.words, w.words + 8)
+    }
+  }
+  if at_random(0, 4) > 0 {
+    mark.begin_trace(h)
+    first := marker.of(h, 0)
+    second := marker.of(h, 1)
+    mark.trace_some(h, first, at_random(1, 200))
+    if at_random(2, 2) == 0 {
+      marker.hand_over(first, second)
+      mark.trace_some(h, second, at_random(3, 20))
+    }
+  }
+  mark.give_up(h)
+  w.given_up = .inc()
+  w
+}
+
 /// Objects move after a collection. Those that the stack knows stay, and all others have the same contents and references, wherever they are.
 pub fn move_and_check(w: World) Result<World, String> {
+  w.move_some_and_check(heap.most_memory(w.heap), .None)
+}
+
+/// The same with up to `most` bytes of them. With `give_up_after`, it gives up at first when it has looked for places in so many objects.
+pub fn move_some_and_check(w: World, most: Int, give_up_after: Int?) Result<World, String> {
   h := w.heap
   before := w.with_memory()
   old := try w.places()
   given_back := w.given_back
+  case give_up_after {
+    .Some(count) => {
+      move.choose(h, most)
+      move.find_places(h, count)
+      mark.give_up(h)
+    },
+    .None => {},
+  }
+  if move.choose(h, most) < 0 {
+    return .Err("a move would need more memory than it wins")
+  }
+  for move.find_places(h, 1 + random(w.seed, w.collections, 5, 100)) {}
   left := move.move(h)
   places: Dict<Address, Address> = Dict.new()
+  moved := 0
   for at in old.starts {
     new := move.new_place(h, at)
     places[at] = new
@@ -579,6 +639,10 @@ pub fn move_and_check(w: World) Result<World, String> {
       continue
     }
     w.moved = .inc()
+    moved = moved + w.objects[at].unwrap().room()
+  }
+  if moved > most {
+    return .Err("${moved} bytes have moved, and only ${most} were allowed to")
   }
   for at in w.known_to_words {
     if at != 0 and places[at].unwrap_or(at) != at {
@@ -586,8 +650,8 @@ pub fn move_and_check(w: World) Result<World, String> {
     }
   }
   used := move.end(h)
-  if !heap.has_moved(h) {
-    return .Err("nobody is told that all has moved")
+  if heap.has_moved(h) != (most == heap.most_memory(h)) {
+    return .Err("nobody is told that all has moved, or that not all has")
   }
 
   new_place := fn(at: Address) Address { places[at].unwrap_or(at) }
@@ -603,6 +667,11 @@ pub fn move_and_check(w: World) Result<World, String> {
   w.objects = objects
   w.roots = .map(new_place)
   w.latest = new_place(w.latest)
+
+  // They can have moved before, since the last object was made.
+  for at, before in w.new_places {
+    places[at] = new_place(before)
+  }
   w.new_places = places
   w.left = w.left + left
   if w.is_checked() {

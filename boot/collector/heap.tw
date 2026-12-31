@@ -16,7 +16,8 @@
 //! - `pins` and `leaving`: a bit for each block, whether its objects have to stay where they are, and whether they move away, see
 //!   `move`
 //! - `starts` and `marks`: a bit for each 8 bytes, where the objects are that were alive in the
-//!   last collection, and those that the running one has found
+//!   last collection, and those that the running one has found. `new_lines` belongs to `lines` in the same way. So a collection can be
+//!   given up as long as it marks, see `mark.give_up`
 //!
 //! The collector cannot use variables of a file or records, so the state is a list of words, and
 //! a `Heap` is where that starts. Each word has a function here.
@@ -77,7 +78,7 @@ fn word(state: Address, n: Int) Address {
 
 // So many words are here, each with its own number below this. Behind them are the places of the markers.
 fn words() Int {
-  24
+  25
 }
 
 /// Where the first block starts.
@@ -138,11 +139,19 @@ pub fn marks(heap: Heap) Address {
   raw.load64(word(heap, 8))
 }
 
-/// What was found is now what was alive. The other table is free for the next collection.
-pub fn swap_starts_and_marks(heap: Heap) {
+/// The lines that the running collection has found, as `lines` has those of the last one.
+pub fn new_lines(heap: Heap) Address {
+  raw.load64(word(heap, 24))
+}
+
+/// What was found is now what was alive. The other tables are free for the next collection.
+pub fn swap_tables(heap: Heap) {
   marks := marks(heap)
   raw.store64(word(heap, 8), starts(heap))
   raw.store64(word(heap, 7), marks)
+  new_lines := new_lines(heap)
+  raw.store64(word(heap, 24), lines(heap))
+  raw.store64(word(heap, 5), new_lines)
 }
 
 /// The first block that nobody has taken or passed since the last collection, in the search for holes. These are free lines in a
@@ -373,6 +382,7 @@ pub fn create(
   raw.store64(word(heap, 4), types)
   raw.store64(word(heap, 10), type_count)
   raw.store64(word(heap, 5), raw.reserve(size / line_size() / 8))
+  raw.store64(word(heap, 24), raw.reserve(size / line_size() / 8))
   raw.store64(word(heap, 6), raw.reserve(blocks * 4))
   raw.store64(word(heap, 7), raw.reserve(size / 64))
   raw.store64(word(heap, 8), raw.reserve(size / 64))

@@ -3,9 +3,14 @@
 //! Every block with something in it that is alive keeps all of its memory. Often that are a few objects in each, and then a program holds
 //! little and still has no memory left. Before it ends for that reason, the objects of the emptiest blocks go to holes in others.
 //!
-//! 1. `move` chooses the blocks and copies their objects. What was the header of an object is then its new address
-//! 2. the program puts `new_place` into each place of its own that holds a reference
-//! 3. `end` does the same with all references in objects. Then the old places are free
+//! 1. `choose` says which blocks are to be left
+//! 2. `find_places` goes through all objects, and writes down where a reference leads into one of these blocks
+//! 3. `move` copies the objects. What was the header of an object is then its new address
+//! 4. the program puts `new_place` into each place of its own that holds a reference
+//! 5. `end` does the same with the places that were written down, and with those in the copies. Then the old places are free
+//!
+//! Nothing has changed before the third step, so up to there `mark.give_up` ends it, and the steps after it only take as long as what moves. So a
+//! program that has little time chooses a little at once, and does all of this several times.
 //!
 //! Words on a stack can be addresses, or numbers that look like one, so nobody can change them. All blocks to which they lead have a pin
 //! (`mark.add_words`), and stay as they are. **So whoever holds an address has to be known, either as a word or as a place.**
@@ -17,15 +22,37 @@ use .blocks
 use .heap
 use .heap.{Heap}
 use .lines
+use .marker
 use .object
 use .raw
 use .raw.{Address}
 use .sweep
 
+/// Goes on with the next `count` objects. Returns whether there are more. The places go where the first marker has its stack, which is empty after marking.
+/// It has room for an address for each 8 bytes of memory, so there is always enough.
+pub fn find_places(h: Heap, count: Int) Bool {
+  starts := bits.origin(h, heap.starts(h))
+  m := marker.of(h, 0)
+  top := marker.top(m)
+  at := bits.next(starts, raw.load64(next_object(h)), heap.end(h))
+  for at < heap.end(h) and count > 0 {
+    if blocks.is_leaving(h, heap.block_of(at)) {
+      // All of these get new places, and are looked at there.
+      at = heap.end_of_block(at)
+    } else {
+      top = find_in(h, at, top)
+      at = at + 8
+      count = count - 1
+    }
+    at = bits.next(starts, at, heap.end(h))
+  }
+  marker.set_top(m, top)
+  raw.store64(next_object(h), at)
+  at < heap.end(h)
+}
+
 /// Returns how many blocks are left by their objects. They are free after `end`, which is needed even if there is none.
 pub fn move(h: Heap) Int {
-  heap.set_moved(h, true)
-  choose(h)
   start_search(h)
   count := 0
   block := heap.start(h)
@@ -35,6 +62,7 @@ pub fn move(h: Heap) Int {
         count = count + 1
       } else {
         blocks.set_leaving(h, block, false)
+        find_in_block(h, block)
       }
     }
     block = block + heap.block_size()
@@ -44,24 +72,92 @@ pub fn move(h: Heap) Int {
 
 /// What has to be in a place that held `reference` before.
 pub fn new_place(h: Heap, reference: Int) Int {
-  if object.is_object(reference)
-    and reference >= heap.start(h) and reference < heap.end(h)
-    and blocks.is_leaving(h, heap.block_of(reference)) {
+  if leads_away(h, reference) {
     raw.load64(reference)
   } else {
     reference
   }
 }
 
+// Whether it leads to an object that moves.
+fn leads_away(h: Heap, reference: Int) Bool {
+  object.is_object(reference)
+    and reference >= heap.start(h) and reference < heap.end(h)
+    and blocks.is_leaving(h, heap.block_of(reference))
+}
+
 /// Changes the references in all objects. Returns the same as `sweep`.
 pub fn end(h: Heap) Int {
+  m := marker.of(h, 0)
+  place := marker.first(m)
+  for place < marker.top(m) {
+    change(h, raw.load64(place))
+    place = place + 8
+  }
+  marker.empty(m)
+
   starts := bits.origin(h, heap.starts(h))
-  at := bits.next(starts, heap.start(h), heap.end(h))
-  for at < heap.end(h) {
-    change_references(h, at)
-    at = bits.next(starts, at + 8, heap.end(h))
+  block := heap.start(h)
+  for block < heap.end(h) {
+    if blocks.is_leaving(h, block) {
+      end := block + heap.block_size()
+      at := bits.next(starts, block, end)
+      for at < end {
+        change_references(h, raw.load64(at))
+        at = bits.next(starts, at + 8, end)
+      }
+      bits.clear_block(starts, block)
+      lines.clear_block(h, block)
+    }
+    block = block + heap.block_size()
   }
   sweep.sweep(h)
+}
+
+// ── References in an object ────────────────────────────────────────────
+
+// Puts the places in the object that lead to what moves at `top`. Returns the new top.
+fn find_in(h: Heap, at: Address, top: Address) Address {
+  types := heap.types(h)
+  header := raw.load64(at)
+  entry := object.entry_of(types, header)
+  if object.is_array(entry) {
+    if object.references(entry) != 0 {
+      slot := at + object.header_size()
+      end := slot + 8 * object.length(header)
+      for slot < end {
+        if leads_away(h, raw.load64(slot)) {
+          raw.store64(top, slot)
+          top = top + 8
+        }
+        slot = slot + 8
+      }
+    }
+  } else {
+    offset := object.offsets(types, entry)
+    end := offset + 4 * object.references(entry)
+    for offset < end {
+      slot := at + raw.load32(offset)
+      if leads_away(h, raw.load64(slot)) {
+        raw.store64(top, slot)
+        top = top + 8
+      }
+      offset = offset + 4
+    }
+  }
+  top
+}
+
+// The same for a block that was to be left and stays.
+fn find_in_block(h: Heap, block: Address) {
+  starts := bits.origin(h, heap.starts(h))
+  m := marker.of(h, 0)
+  end := block + heap.block_size()
+  at := bits.next(starts, block, end)
+  for at < end {
+    marker.set_top(m, find_in(h, at, marker.top(m)))
+    at = bits.next(starts, at + 8, end)
+  }
 }
 
 fn change_references(h: Heap, at: Address) {
@@ -120,8 +216,11 @@ fn lines_in_block() Int {
   heap.block_size() / heap.line_size()
 }
 
-// The emptiest blocks, as many as the holes of all others have room for.
-fn choose(h: Heap) {
+/// The emptiest blocks, as many as the holes of all others have room for, but not more than there are `most_moved` bytes to move. Returns how many bytes
+/// this wins, or less if some of the blocks have to stay.
+pub fn choose(h: Heap, most_moved: Int) Int {
+  heap.set_moved(h, most_moved >= heap.most_memory(h))
+  raw.store64(next_object(h), heap.start(h))
   blocks.clear_leaving(h)
   raw.clear(heap.choice(h), 16 * lines_in_block())
   holes := 0
@@ -145,13 +244,14 @@ fn choose(h: Heap) {
   for most + 1 < lines_in_block() {
     more := raw.load64(used_with(h, most + 1))
     fewer := raw.load64(holes_with(h, most + 1))
-    if !is_room(moved + more, holes - fewer) {
+    if moved + more > most_moved or !is_room(moved + more, holes - fewer) {
       break
     }
     moved = moved + more
     holes = holes - fewer
     most = most + 1
   }
+  left := 0
   block = heap.start(h)
   for block < heap.end(h) {
     if has_small(h, block) {
@@ -160,18 +260,21 @@ fn choose(h: Heap) {
         if count == most + 1 {
           more := count * heap.line_size()
           fewer := holes_in_block(h, block)
-          if is_room(moved + more, holes - fewer) {
+          if moved + more <= most_moved and is_room(moved + more, holes - fewer) {
             moved = moved + more
             holes = holes - fewer
+            left = left + heap.block_size()
             blocks.set_leaving(h, block, true)
           }
         } else {
+          left = left + heap.block_size()
           blocks.set_leaving(h, block, true)
         }
       }
     }
     block = block + heap.block_size()
   }
+  left - moved
 }
 
 fn is_room(moved: Int, holes: Int) Bool {
@@ -233,6 +336,11 @@ fn medium_end(h: Heap) Address {
 
 fn medium_block(h: Heap) Address {
   word(h, 4)
+}
+
+// Where `find_places` goes on.
+fn next_object(h: Heap) Address {
+  word(h, 5)
 }
 
 fn start_search(h: Heap) {
@@ -350,7 +458,7 @@ fn move_block(h: Heap, block: Address) Bool {
     at = bits.next(starts, at + 8, end)
   }
 
-  // Now the tables say where they are.
+  // Now the tables say where they are. The old places are in them until `end`, which has to find the new ones from there.
   lines_origin := lines.origin(h, heap.lines(h))
   at = bits.next(starts, block, end)
   for at < end {
@@ -360,8 +468,6 @@ fn move_block(h: Heap, block: Address) Bool {
     lines.use_for(lines_origin, new, object.size(object.entry_of(types, header), header))
     at = bits.next(starts, at + 8, end)
   }
-  bits.clear_block(starts, block)
-  lines.clear_block(h, block)
   true
 }
 
