@@ -54,9 +54,9 @@ MISTAKES = [
     ('a listener does not rest', 'too many files', 'twinkle_net.c', r'tw_rest\([^;]*;', '', 'linux'),
     ('a socket takes the place of the output', 'no output', 'twinkle_output.c', r'open\("/dev/null", O_RDWR\) != fd', 'false'),
 ]
-# The same for Wasm: name, pattern and replacement in node_net.mjs.
+# The same for Wasm: name, pattern and replacement in node_net.mjs, and the case that notices it if it is not the suite.
 MISTAKES_IN_JS = [
-    ('the last reader is first', r'this\.waiting\.push\(call\);', 'this.waiting[more?.max ? "unshift" : "push"](call);'),
+    ('the last reader is first', r'this\.waiting\.push\(call\);', 'this.waiting[more?.max ? "unshift" : "push"](call);', 'readers in order'),
     ('closing gives a writer the error of Node', r' && e\.code !== "ECANCELED"', ''),
     ('stopping wakes nobody', r'\n    this\.acceptors\.settleAll\(undefined\);', ''),
     ('numbers are given out twice', r'\+\+this\.last', '(this.last = this.open.size + 1)'),
@@ -112,6 +112,7 @@ def main():
 
         want_of_cases = {
             'names': (NAMES, None, 0),
+            'readers in order': (b'0a 1b 2c 3d 4e 5f 6g 7h 8i 9j\n', None, 0),
             'names that nobody finds': (b'timeout\n', None, 0),
             'too many files': (b'too many open files\ntrue\ngoes on\n', None, 0),
             'no output': (b'', None, 7),
@@ -185,7 +186,7 @@ def main():
 
         # Node, since `twk` has these files inside.
         def notices_in_js(numbered):
-            n, (name, pattern, replacement) = numbered
+            n, (name, pattern, replacement, *case) = numbered
             here = f'{folder}/js_{n}'
             os.makedirs(here)
             for f in glob.glob(f'{ROOT}/tools/js_runtime/*.mjs'):
@@ -196,11 +197,15 @@ def main():
                 return name, None, f'the text to change is there {count} times'
             with open(f'{here}/node_net.mjs', 'w') as f:
                 f.write(text)
-            return name, *with_a_mistake(f'{name} on Wasm', ['node', f'{here}/node_main.mjs', 'run', SUITE], want)
+            command, wanted = ([CASES, '--', case[0]], want_of_cases[case[0]]) if case else ([SUITE], want)
+            return name, *with_a_mistake(f'{name} on Wasm', ['node', f'{here}/node_main.mjs', 'run', *command], wanted)
 
         if shutil.which('node'):
             expect('the tests on Node', run('the tests on Node', ['node', f'{ROOT}/tools/js_runtime/node_main.mjs', 'run', SUITE],
                                             {'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')}, limit=LIMIT), want)
+            for case in {m[3] for m in MISTAKES_IN_JS if len(m) > 3}:
+                expect(f'{case} on Node', run(f'{case} on Node', ['node', f'{ROOT}/tools/js_runtime/node_main.mjs', 'run', CASES, '--', case],
+                                               {'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')}, limit=LIMIT), want_of_cases[case])
             for name, found, reason in pool.map(notices_in_js, enumerate(MISTAKES_IN_JS)):
                 expect(f'noticed on Wasm: {name}' + (f' ({found})' if found else ''), found or reason, found or 'something')
         else:

@@ -213,6 +213,10 @@ static void hand_over_to(bool thread) {
   pthread_mutex_unlock(&hand);
 }
 static void *runs_apart(void *nothing) {
+  // It may be there before the one that makes it has handed over.
+  pthread_mutex_lock(&hand);
+  while (!thread_runs) pthread_cond_wait(&handed, &hand);
+  pthread_mutex_unlock(&hand);
   looks_up(0);
   pthread_mutex_lock(&hand);
   has_thread = thread_runs = false;
