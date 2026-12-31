@@ -4,7 +4,7 @@ use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.codegen.native.arm64.encode.{copy, encode, fill, load, store, word}
+use compiler.codegen.native.arm64.encode.{bytes_of, copy, encode, fill, load, store, word}
 use compiler.codegen.native.arm64.instructions.{
   Instruction, floating, general, kept_by_calls, operands, zero,
 }
@@ -295,6 +295,29 @@ fn test_registers_are_replaced_where_they_are_listed() Result<Void, String> {
   .Ok
 }
 
+// Blocks that do nothing and lead to each other are a loop without end, and not left out.
+fn test_a_loop_that_does_nothing() Result<Void, String> {
+  empty := fn(next: Int) AllocatedBlock<Instruction> {
+    .{ code: [], next: .Some(to(next)) }
+  }
+  f: Allocated<Instruction> = .{
+    name: "f",
+    slots: 0,
+    blocks: [
+      .{
+        code: [(.Runs(.JumpIfZero(.X, .Fixed(general(0)), to(1))), span.unknown())],
+        next: .Some(to(3)),
+      },
+      empty(2),
+      empty(1),
+      .{ code: [(.Runs(.Return([])), span.unknown())], next: .None },
+    ],
+  }
+
+  // cbz x0, #8 ; b #8 ; b #0 ; ret
+  assert.equal(encode(f).bytes, bytes_of([0xB4000040, 0x14000002, 0x14000000, 0xD65F03C0]))
+}
+
 // A call can change every register but those that it gives back, and the ones that nobody uses for values.
 fn test_registers_and_calls() Result<Void, String> {
   destroyed := operands(.Call("f", [], [])).destroys
@@ -314,6 +337,7 @@ pub fn suite() runner.Suite {
     .test("words", test_words)
     .test("a function", test_a_function)
     .test("calls are filled in", test_calls_are_filled_in)
+    .test("a loop that does nothing", test_a_loop_that_does_nothing)
     .test("registers and calls", test_registers_and_calls)
     .test(
       "registers are replaced where they are listed",

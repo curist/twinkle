@@ -11,7 +11,7 @@
 use @std.heap
 use @std.heap.{Heap}
 
-use compiler.codegen.native.lifetimes.{Lifetime, Lifetimes, first_common, lifetimes}
+use compiler.codegen.native.lifetimes.{Lifetime, Lifetimes, first_common, first_where, lifetimes}
 use compiler.codegen.native.moves.{Place, Transfer, in_order}
 use compiler.codegen.native.processor.{
   Allocated, AllocatedBlock, AllocatedStep, Move, Processor, Real, Register, Selected,
@@ -44,13 +44,18 @@ type Context<I> = .{
   p: Processor<I>,
   f: Selected<I>,
   lives: Lifetimes,
-  wishes: Vector<Vector<Register>>,
+  // By value, in order.
+  wishes: Vector<Vector<Wish>>,
 }
+
+/// To be where a value is moved to or comes from, at a position.
+type Wish = .{ at: Int, register: Register }
 
 never := 1 << 62
 
 pub fn allocate<I>(p: Processor<I>, f: Selected<I>) Allocated<I> {
-  ctx := Context.{ p, f, lives: lifetimes(f, p.operands), wishes: wishes(f) }
+  lives := lifetimes(f, p.operands)
+  ctx := Context.{ p, f, lives, wishes: wishes(f, lives) }
   scan := Scan.{
     waiting: heap.new(fn(a, b) {
       case a.life.start().compare(b.life.start()) {
@@ -92,24 +97,26 @@ pub fn allocate<I>(p: Processor<I>, f: Selected<I>) Allocated<I> {
 // ── The scan ───────────────────────────────────────────────────────────
 
 /// Values that would like to be where each other is, since one is moved to the other.
-fn wishes<I>(f: Selected<I>) Vector<Vector<Register>> {
-  out: Vector<Vector<Register>> = f.classes.map(fn(_) {
+fn wishes<I>(f: Selected<I>, lives: Lifetimes) Vector<Vector<Wish>> {
+  out: Vector<Vector<Wish>> = f.classes.map(fn(_) {
     []
   })
-  wish := fn(out: Vector<Vector<Register>>, a: Register, b: Register) {
+  wish := fn(out: Vector<Vector<Wish>>, at: Int, a: Register, b: Register) {
     case a {
-      .Wanted(n) => out[n] = .append(b),
+      .Wanted(n) => out[n] = .append(.{ at, register: b }),
       .Fixed(_) => {},
     }
     out
   }
-  for b in f.blocks {
-    for item in b.code {
+  for b, number in f.blocks {
+    range := lives.blocks[number]
+    for item, i in b.code {
+      at := range.from + 2 * (i + 1)
       (step, _) := item
       case step {
         .Together(moves) => {
           for m in moves {
-            out = wish(wish(out, m.from, m.to), m.to, m.from)
+            out = wish(wish(out, at, m.from, m.to), at, m.to, m.from)
           }
         },
         .Run(_) => {},
@@ -118,7 +125,9 @@ fn wishes<I>(f: Selected<I>) Vector<Vector<Register>> {
     case b.end {
       .Goes(to, args) => {
         for param, i in f.blocks[to.id].params {
-          out = wish(wish(out, .Wanted(args[i]), .Wanted(param)), .Wanted(param), .Wanted(args[i]))
+          at := range.to - 1
+          from := Register.Wanted(args[i])
+          out = wish(wish(out, at, from, .Wanted(param)), at, .Wanted(param), from)
         }
       },
       .Splits(_, _) => {},
@@ -145,7 +154,7 @@ fn give_place<I>(ctx: Context<I>, scan: Scan, part: Part) Scan {
     }
     until
   })
-  wished := ctx.wished(scan, part.value)
+  wished := ctx.wished(scan, part)
   whole := fn(i: Int) { free[i] >= part.life.end() }
   for w in wished {
     case real_ones.position(fn(r) { r == w }) {
@@ -170,7 +179,7 @@ fn give_place<I>(ctx: Context<I>, scan: Scan, part: Part) Scan {
     until := ctx.taken_from(r, part)
     for other in scan.holders[r.index()] {
       if first_common(other.life.ranges, part.life.ranges).is_some() {
-        until = .min(other.life.needs.find(fn(p) { p >= now }).unwrap_or(never))
+        until = .min(other.life.next_need(now).unwrap_or(never))
       }
     }
     until
@@ -218,9 +227,15 @@ fn latest(positions: Vector<Int>) Int {
   best
 }
 
-fn wished<I>(ctx: Context<I>, scan: Scan, value: Int) Vector<Real> {
-  collect w in ctx.wishes[value] {
-    case w {
+/// Where the value would like to be. When it comes back to a register, only what it is needed for next is of interest.
+fn wished<I>(ctx: Context<I>, scan: Scan, part: Part) Vector<Real> {
+  wishes := ctx.wishes[part.value]
+  if scan.stays[part.value].len() > 0 {
+    now := part.life.start()
+    wishes = .drop(first_where(wishes.len(), fn(i) { wishes[i].at >= now })).take(4)
+  }
+  collect w in wishes {
+    case w.register {
       .Fixed(r) => r,
       .Wanted(n) => case scan.stays[n].last() {
         .Some(stay) => case stay.place {
@@ -274,10 +289,11 @@ fn without_register(scan: Scan, value: Int, at: Int, life: Lifetime) Scan {
 
 fn stay(scan: Scan, value: Int, from: Int, place: Place) Scan {
   stays := scan.stays[value]
+  at := first_where(stays.len(), fn(i) { stays[i].from >= from })
   scan.stays[value] = stays
-    .filter(fn(s) { s.from < from })
+    .take(at)
     .append(.{ from, place })
-    .concat(stays.filter(fn(s) { s.from > from }))
+    .concat(stays.drop(at).filter(fn(s) { s.from > from }))
   scan
 }
 
@@ -289,18 +305,30 @@ type Decided<I> = .{
   scan: Scan,
   // The values that come back into a register at a position.
   back_at: Dict<Int, Vector<Int>>,
-  // The values that are not always at the same place.
-  wandering: Vector<Int>,
+  // By block: the values that live there from before, and are not always at the same place.
+  wandering: Vector<Vector<Int>>,
   // For a block behind a branch, the one that ends with it.
   branched_from: Vector<Int?>,
 }
 
 fn decided<I>(ctx: Context<I>, scan: Scan) Decided<I> {
   back_at: Dict<Int, Vector<Int>> = Dict.new()
-  wandering: Vector<Int> = []
+  blocks := ctx.lives.blocks
+  wandering: Vector<Vector<Int>> = blocks.map(fn(_) {
+    []
+  })
   for stays, value in scan.stays {
     if stays.len() > 1 {
-      wandering = .append(value)
+      life := ctx.lives.of[value]
+      for r in life.ranges {
+        b := first_where(blocks.len(), fn(i) { blocks[i].from >= r.from })
+        for b < blocks.len() and blocks[b].from < r.to {
+          if life.start() < blocks[b].from {
+            wandering[b] = .append(value)
+          }
+          b = .inc()
+        }
+      }
       for s in stays.drop(1) {
         if s.place.is_register() {
           back_at[s.from] = .unwrap_or([]).append(value)
@@ -324,17 +352,12 @@ fn decided<I>(ctx: Context<I>, scan: Scan) Decided<I> {
 }
 
 fn place_at(scan: Scan, value: Int, position: Int) Place {
-  found: Place? = .None
-  for s in scan.stays[value] {
-    if s.from > position {
-      break
-    }
-    found = .Some(s.place)
+  stays := scan.stays[value]
+  behind := first_where(stays.len(), fn(i) { stays[i].from > position })
+  if behind == 0 {
+    error("internal: value ${value} has no place at ${position}")
   }
-  case found {
-    .Some(place) => place,
-    .None => error("internal: value ${value} has no place at ${position}"),
-  }
+  stays[behind - 1].place
 }
 
 fn block<I>(d: Decided<I>, number: Int) AllocatedBlock<I> {
@@ -468,11 +491,7 @@ fn moved<I>(d: Decided<I>, transfers: Vector<Transfer>) Vector<AllocatedStep<I>>
 fn on_the_way<I>(d: Decided<I>, from: Int, to: Int) Vector<Transfer> {
   end := d.ctx.lives.blocks[from].to - 1
   start := d.ctx.lives.blocks[to].from
-  collect n in d.wandering {
-    life := d.ctx.lives.of[n]
-    if life.start() >= start or !life.covers(start) {
-      continue
-    }
+  collect n in d.wandering[to] {
     place := d.scan.place_at(n, start)
     before := d.scan.place_at(n, end)
     if place == before or !place.is_register() {

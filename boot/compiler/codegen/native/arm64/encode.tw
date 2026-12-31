@@ -7,7 +7,9 @@
 use compiler.codegen.native.arm64.instructions.{
   Condition, Instruction, Size, ThreeFloats, ThreeRegisters, TwoRegisters, WithNumber, kept_by_calls,
 }
-use compiler.codegen.native.processor.{Allocated, Fixup, FixupKind, Piece, Real, Register}
+use compiler.codegen.native.processor.{
+  Allocated, Fixup, FixupKind, Piece, Real, Register, real_registers,
+}
 use compiler.codegen.native.ssa.{BlockId}
 use lib.source.span
 use lib.source.span.{Span}
@@ -24,7 +26,8 @@ pub fn encode(f: Allocated<Instruction>) Piece {
       "internal: ${f.name} needs a frame of ${frame.size()} bytes, and the code generator can only make ${longest_frame}",
     )
   }
-  starts := block_starts(f, frame)
+  order := order_of(f)
+  starts := order.block_starts(f, frame)
   w := Writing.{ words: enter(frame), fixups: [], lines: [] }
   for b, i in f.blocks {
     for item in b.code {
@@ -37,8 +40,8 @@ pub fn encode(f: Allocated<Instruction>) Piece {
         .Load(slot, to) => w.add([load(slot, to)]),
       }
     }
-    case goes_on(f, i) {
-      .Some(to) => w = .add([0x14000000 | starts[to.id] - w.words.len() & 0x3FFFFFF]),
+    case order.goes_on(f, i) {
+      .Some(to) => w = .add([0x14000000 | starts[to] - w.words.len() & 0x3FFFFFF]),
       .None => {},
     }
   }
@@ -69,44 +72,80 @@ pub fn bytes_of(words: Vector<Int>) Vector<Byte> {
 
 // ── Blocks ─────────────────────────────────────────────────────────────
 
+/// Where jumps to a block end up, and the first block behind it that is written. Both by its number.
+type BlockOrder = .{ leads_to: Vector<Int>, behind: Vector<Int> }
+
+unknown := -1
+on_the_way := -2
+
+/// Where nothing happens, except that the code goes on somewhere else.
+fn passes_on(f: Allocated<Instruction>, i: Int) BlockId? {
+  if f.blocks[i].code.len() > 0 {
+    .None
+  } else {
+    f.blocks[i].next
+  }
+}
+
+/// Nothing is written for a block that does nothing. Whoever wants to go there goes to the one behind it. A loop that does nothing stays one.
+fn order_of(f: Allocated<Instruction>) BlockOrder {
+  leads_to := Vector.make(f.blocks.len(), unknown)
+  for _, first in f.blocks {
+    at := first
+    way: Vector<Int> = []
+    for leads_to[at] == unknown {
+      next := case passes_on(f, at) {
+        .Some(to) => to.id,
+        .None => {
+          leads_to[at] = at
+          break
+        },
+      }
+      leads_to[at] = on_the_way
+      way = .append(at)
+      at = next
+    }
+    is_circle := leads_to[at] == on_the_way or leads_to[at] == at and passes_on(f, at).is_some()
+    end := leads_to[at]
+    for i in way {
+      leads_to[i] = if is_circle {
+        i
+      } else {
+        end
+      }
+    }
+  }
+  o := BlockOrder.{ leads_to, behind: Vector.make(f.blocks.len(), f.blocks.len()) }
+  for back in 1..f.blocks.len() {
+    i := f.blocks.len() - 1 - back
+    o.behind[i] = if o.is_written(i + 1) {
+      i + 1
+    } else {
+      o.behind[i + 1]
+    }
+  }
+  o
+}
+
+fn is_written(o: BlockOrder, i: Int) Bool {
+  i == 0 or o.leads_to[i] == i
+}
+
 /// The jump at the end of a block, if it does not lead to the next one.
-fn goes_on(f: Allocated<Instruction>, i: Int) BlockId? {
-  if is_left_out(f, i) {
+fn goes_on(o: BlockOrder, f: Allocated<Instruction>, i: Int) Int? {
+  if !o.is_written(i) {
     return .None
   }
-  to := behind_empty(f, try f.blocks[i].next)
-  next := i + 1
-  for next < f.blocks.len() and is_left_out(f, next) {
-    next = .inc()
-  }
-  if to.id == next {
+  next := try f.blocks[i].next
+  to := o.leads_to[next.id]
+  if to == o.behind[i] {
     .None
   } else {
     .Some(to)
   }
 }
 
-/// Whether nothing is written for a block, since whoever wants to go there goes on to the one behind it.
-fn is_left_out(f: Allocated<Instruction>, i: Int) Bool {
-  i > 0 and behind_empty(f, .{ id: i }).id != i
-}
-
-/// Where a jump to a block ends up, if the block does nothing but go on. A loop that does nothing stays one.
-fn behind_empty(f: Allocated<Instruction>, start: BlockId) BlockId {
-  to := start
-  for _ in f.blocks {
-    if f.blocks[to.id].code.len() > 0 {
-      return to
-    }
-    case f.blocks[to.id].next {
-      .Some(next) => to = next,
-      .None => return to,
-    }
-  }
-  start
-}
-
-fn block_starts(f: Allocated<Instruction>, frame: Frame) Vector<Int> {
+fn block_starts(o: BlockOrder, f: Allocated<Instruction>, frame: Frame) Vector<Int> {
   at := enter(frame).len()
   starts := collect b, i in f.blocks {
     start := at
@@ -120,14 +159,12 @@ fn block_starts(f: Allocated<Instruction>, frame: Frame) Vector<Int> {
           .Load(_, _) => 1,
         }
     }
-    if goes_on(f, i).is_some() {
+    if o.goes_on(f, i).is_some() {
       at = .inc()
     }
     start
   }
-  collect _, i in f.blocks {
-    starts[behind_empty(f, .{ id: i }).id]
-  }
+  o.leads_to.map(fn(i) { starts[i] })
 }
 
 fn words_in(i: Instruction, frame: Frame) Int {
@@ -147,7 +184,7 @@ fn size(frame: Frame) Int {
 }
 
 fn frame_of(f: Allocated<Instruction>) Frame {
-  used: Vector<Real> = []
+  used := Vector.make(real_registers, false)
   calls := false
   for b in f.blocks {
     for item in b.code {
@@ -155,19 +192,21 @@ fn frame_of(f: Allocated<Instruction>) Frame {
       case step {
         .Runs(i) => {
           o := i.operands()
-          used = .concat(o.changes.concat(o.writes).map(real))
+          for r in o.changes.concat(o.writes) {
+            used[real(r).index()] = true
+          }
           case i {
             .Call(_, _, _) => calls = true,
             _ => {},
           }
         },
-        .Copy(_, to) => used = .append(to),
-        .Load(_, to) => used = .append(to),
+        .Copy(_, to) => used[to.index()] = true,
+        .Load(_, to) => used[to.index()] = true,
         .Save(_, _) => {},
       }
     }
   }
-  saved := kept_by_calls.filter(fn(r) { used.contains(r) })
+  saved := kept_by_calls.filter(fn(r) { used[r.index()] })
   .{ slots: f.slots, saved, exists: calls or f.slots > 0 or saved.len() > 0 }
 }
 

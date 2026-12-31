@@ -1,0 +1,154 @@
+//! Functions of numbers as long as wanted, each with much of one thing. Making machine code for one that is four times as long may take about four
+//! times the work, see tools/native/machine_code_cost.py.
+
+use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+
+pub type Shape = .{ name: String, make: fn(Int) FuncDef }
+
+fn function(name: String, locals: Int, body: Vector<Instr>) FuncDef {
+  .{ name, params: [.I64], results: [.I64], locals: Vector.make(locals, ValType.I64), body }
+}
+
+fn repeated(n: Int, f: fn(Int) Vector<Instr>) Vector<Instr> {
+  out: Vector<Instr> = []
+  for i in 0..n {
+    out = .concat(f(i))
+  }
+  out
+}
+
+/// `local = local + n`
+fn add(local: Int, n: Int) Vector<Instr> {
+  [.LocalGet(local), .I64Const(n), .I64Add, .LocalSet(local)]
+}
+
+fn sum_of(locals: Int) Vector<Instr> {
+  [Instr.LocalGet(0)].concat(
+    repeated(
+      locals,
+      fn(i) {
+        [.LocalGet(i + 1), .I64Add]
+      },
+    ),
+  )
+}
+
+/// Values that live across all of many calls.
+fn calls(n: Int) FuncDef {
+  start := repeated(
+    30,
+    fn(i) {
+      [.LocalGet(0), .I64Const(i), .I64Mul, .LocalSet(i + 1)]
+    },
+  )
+  middle := repeated(
+    n,
+    fn(i) {
+      [
+        .LocalGet(1 + i % 30),
+        .Call("one"),
+        .LocalGet(1 + i * 7 % 30),
+        .I64Add,
+        .LocalSet(1 + i % 30),
+      ]
+    },
+  )
+  function("calls", 30, start.concat(middle).concat(sum_of(30)))
+}
+
+/// Many variables that live long, and where ways meet. Each `if` sets one of them.
+fn branches(n: Int) FuncDef {
+  body := repeated(
+    n,
+    fn(i) {
+      [.LocalGet(0), .I64Const(i), .I64GtS, .If(.None, add(1 + i % 40, i), add(1 + i % 40, 1))]
+    },
+  )
+  function("branches", 40, body.concat(sum_of(40)))
+}
+
+/// As many variables as there is code, each only of use for a short time.
+fn variables(n: Int) FuncDef {
+  body := repeated(
+    n,
+    fn(i) {
+      [
+        .LocalGet(i),
+        .I64Const(i),
+        .I64Xor,
+        .LocalSet(i + 1),
+        .LocalGet(i + 1),
+        .I64Const(3),
+        .I64LtS,
+        .If(.None, add(i + 1, 5), []),
+      ]
+    },
+  )
+  function("variables", n, body.append(.LocalGet(n)))
+}
+
+/// `if`, `else if`, and so on.
+fn else_ifs(n: Int) FuncDef {
+  body: Vector<Instr> = add(1, 1)
+  for i in 0..n {
+    body = [.LocalGet(0), .I64Const(i), .I64Eq, .If(.None, add(1 + i % 10, i), body)]
+  }
+  function("else ifs", 10, body.concat(sum_of(10)))
+}
+
+/// A `case` with many branches.
+fn choice(n: Int) FuncDef {
+  labels := collect i in 0..n {
+    "l${i}"
+  }
+  body: Vector<Instr> = [
+    .Block(labels[0], .None, [.LocalGet(0), .I32WrapI64, .BrTable(labels, "end")]),
+  ]
+  for i in 0..n {
+    arm: Vector<Instr> = add(1 + i % 10, i).append(.Br("end"))
+    body = .concat(arm)
+    label := if i + 1 < n {
+      labels[i + 1]
+    } else {
+      "end"
+    }
+    body = [.Block(label, .None, body)]
+  }
+  function("choice", 10, body.concat(sum_of(10)))
+}
+
+/// One loop after the other, with one inside of each.
+fn loops(n: Int) FuncDef {
+  again := fn(label: String, counter: Int) Vector<Instr> {
+    add(counter, 1).concat([
+      .LocalGet(counter),
+      .I64Const(3),
+      .I64RemS,
+      .I64Eqz,
+      .I32Eqz,
+      .BrIf(label),
+    ])
+  }
+  body := repeated(
+    n,
+    fn(i) {
+      inner: Vector<Instr> = [.Loop("in", .None, add(3 + i % 20, i).concat(again("in", 2)))]
+      [.Loop("out", .None, inner.concat(again("out", 1)))]
+    },
+  )
+  function("loops", 25, body.concat(sum_of(25)))
+}
+
+/// What `calls` calls.
+pub fn one() FuncDef {
+  function("one", 0, [.LocalGet(0)])
+}
+
+pub shapes: Vector<Shape> = [
+  .{ name: "calls", make: calls },
+  .{ name: "branches", make: branches },
+  .{ name: "variables", make: variables },
+  .{ name: "else ifs", make: else_ifs },
+  .{ name: "choice", make: choice },
+  .{ name: "loops", make: loops },
+]

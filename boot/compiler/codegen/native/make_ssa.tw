@@ -57,6 +57,8 @@ type Making = .{
   kinds: Vector<Kind>,
   blocks: Vector<Block>,
   locals: Vector<Value>,
+  // The locals that were set, in this order. What was set since a point is all that can be different from there.
+  set: Vector<Int>,
   // The operand stack of the innermost body.
   stack: Vector<Value>,
   // The blocks and loops around the instruction, the innermost one last.
@@ -85,6 +87,7 @@ fn function(ctx: Context, f: FuncDef) Result<Function, String> {
     kinds: [],
     blocks: [],
     locals: [],
+    set: [],
     stack: [],
     targets: [],
     live: true,
@@ -217,8 +220,15 @@ fn arrival(b: Making, has_result: Bool) Arrival {
   .{ from: b.here(), locals: b.locals, result }
 }
 
-/// Goes on where all of `arrivals` meet. What the operand stack has there is only the result.
-fn join(b: Making, arrivals: Vector<Arrival>, ty: ValType?) Making {
+fn set_local(b: Making, i: Int, v: Value) Making {
+  b.locals[i] = v
+  b.set = .append(i)
+  b
+}
+
+/// Goes on where all of `arrivals` meet. What the operand stack has there is only the result. They come from the same point, where `set_before`
+/// locals had been set.
+fn join(b: Making, arrivals: Vector<Arrival>, ty: ValType?, set_before: Int) Making {
   b.stack = []
   if arrivals.len() == 0 {
     b.live = false
@@ -239,7 +249,15 @@ fn join(b: Making, arrivals: Vector<Arrival>, ty: ValType?) Making {
   args: Vector<Vector<Value>> = arrivals.map(fn(_) {
     []
   })
-  for v, i in first.locals {
+  set := if arrivals.len() > 1 {
+    since := b.set.drop(set_before).sort().dedup()
+    b.set = .take(set_before).concat(since)
+    since
+  } else {
+    []
+  }
+  for i in set {
+    v := first.locals[i]
     if arrivals.any(fn(a) { a.locals[i] != v }) {
       (after, param) := b.new_value(b.kinds[v.id])
       b = after
@@ -356,6 +374,7 @@ fn if_else(ctx: Context, b: Making, ty: ValType?, yes: Vector<Instr>, no: Vector
 > {
   condition := b.peek(0)
   b = .drop_operands(1)
+  set_before := b.set.len()
   outer := b.stack
   locals := b.locals
   from := b.here()
@@ -367,7 +386,7 @@ fn if_else(ctx: Context, b: Making, ty: ValType?, yes: Vector<Instr>, no: Vector
   b = .begin([])
   b.locals = locals
   (after_no, both) := try ctx.nested(b, no, ty, arrivals)
-  .Ok(after_no.join(both, ty).on_top_of(outer))
+  .Ok(after_no.join(both, ty, set_before).on_top_of(outer))
 }
 
 fn block(ctx: Context, b: Making, label: String, ty: ValType?, body: Vector<Instr>) Result<
@@ -375,6 +394,7 @@ fn block(ctx: Context, b: Making, label: String, ty: ValType?, body: Vector<Inst
   String,
 > {
   outer := b.stack
+  set_before := b.set.len()
   b.targets = .append(.{ label, place: .Behind([], ty) })
   (after, last) := try ctx.nested(b, body, ty, [])
   b = after
@@ -383,7 +403,7 @@ fn block(ctx: Context, b: Making, label: String, ty: ValType?, body: Vector<Inst
     .Again(_, _) => error("internal: a block became a loop"),
   }
   b.targets = .slice(0, b.targets.len() - 1)
-  .Ok(b.join(arrivals, ty).on_top_of(outer))
+  .Ok(b.join(arrivals, ty, set_before).on_top_of(outer))
 }
 
 fn loop(ctx: Context, b: Making, label: String, ty: ValType?, body: Vector<Instr>) Result<
@@ -398,7 +418,7 @@ fn loop(ctx: Context, b: Making, label: String, ty: ValType?, body: Vector<Instr
   for i in set {
     (after, param) := b.new_value(b.kinds[b.locals[i].id])
     b = after
-    b.locals[i] = param
+    b = .set_local(i, param)
     params = .append(param)
   }
   b = .begin(params)
@@ -491,14 +511,8 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
   case instr {
     // Locals
     .LocalGet(i) => .Ok(b.push(b.locals[i])),
-    .LocalSet(i) => {
-      b.locals[i] = b.peek(0)
-      .Ok(b.drop_operands(1))
-    },
-    .LocalTee(i) => {
-      b.locals[i] = b.peek(0)
-      .Ok(b)
-    },
+    .LocalSet(i) => .Ok(b.set_local(i, b.peek(0)).drop_operands(1)),
+    .LocalTee(i) => .Ok(b.set_local(i, b.peek(0))),
     // Constants
     .I32Const(n) => .Ok(b.push_op(.Int32, .ConstInt(n))),
     .I64Const(n) => .Ok(b.push_op(.Int64, .ConstInt(n))),

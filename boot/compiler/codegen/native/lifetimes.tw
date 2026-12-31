@@ -207,14 +207,33 @@ pub fn end(l: Lifetime) Int {
   l.ranges[l.ranges.len() - 1].to
 }
 
-pub fn covers(l: Lifetime, position: Int) Bool {
-  l.ranges.any(fn(r) { r.from <= position and position < r.to })
+/// The first number below `n` for which `f` holds, or `n`. `f` has to hold for all numbers behind the first one.
+pub fn first_where(n: Int, f: fn(Int) Bool) Int {
+  from := 0
+  to := n
+  for from < to {
+    middle := (from + to) / 2
+    if f(middle) {
+      to = middle
+    } else {
+      from = middle + 1
+    }
+  }
+  from
 }
 
-/// The first position that is in both, if there is one.
+/// The first range that ends behind `at`.
+fn first_behind(ranges: Vector<Stretch>, at: Int) Int {
+  first_where(ranges.len(), fn(i) { ranges[i].to > at })
+}
+
+/// The first position that is in both, if there is one. Either can be long, so what one has before the other begins is skipped.
 pub fn first_common(a: Vector<Stretch>, b: Vector<Stretch>) Int? {
-  i := 0
-  j := 0
+  if a.len() == 0 or b.len() == 0 {
+    return .None
+  }
+  i := first_behind(a, b[0].from)
+  j := first_behind(b, a[0].from)
   for i < a.len() and j < b.len() {
     from := a[i].from.max(b[j].from)
     if from < a[i].to.min(b[j].to) {
@@ -229,17 +248,20 @@ pub fn first_common(a: Vector<Stretch>, b: Vector<Stretch>) Int? {
   .None
 }
 
+/// The first position from `at` on where the value has to be in a register.
+pub fn next_need(l: Lifetime, at: Int) Int? {
+  l.needs.get(first_where(l.needs.len(), fn(i) { l.needs[i] >= at }))
+}
+
 /// What is before `at`, and what comes from there on. Each can be without ranges.
 pub fn split(l: Lifetime, at: Int) (Lifetime, Lifetime) {
-  before := Lifetime.{ ranges: [], needs: l.needs.filter(fn(p) { p < at }) }
-  after := Lifetime.{ ranges: [], needs: l.needs.filter(fn(p) { p >= at }) }
-  for r in l.ranges {
-    if r.from < at {
-      before.ranges = .append(.{ from: r.from, to: r.to.min(at) })
-    }
-    if r.to > at {
-      after.ranges = .append(.{ from: r.from.max(at), to: r.to })
-    }
+  need := first_where(l.needs.len(), fn(i) { l.needs[i] >= at })
+  cut := first_behind(l.ranges, at)
+  before := Lifetime.{ ranges: l.ranges.take(cut), needs: l.needs.take(need) }
+  after := Lifetime.{ ranges: l.ranges.drop(cut), needs: l.needs.drop(need) }
+  if after.ranges.len() > 0 and after.ranges[0].from < at {
+    before.ranges = .append(.{ from: after.ranges[0].from, to: at })
+    after.ranges[0].from = at
   }
   (before, after)
 }

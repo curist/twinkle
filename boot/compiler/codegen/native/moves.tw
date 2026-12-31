@@ -1,6 +1,6 @@
 //! Moves that happen at the same time, as a row of steps.
 
-use compiler.codegen.native.processor.{Class, Real}
+use compiler.codegen.native.processor.{Class, Real, real_registers}
 
 /// Where the allocator has put a value.
 pub type Place = { In(Real), Slot(Int) }
@@ -16,30 +16,59 @@ pub type Transfer = .{ from: Place, to: Place, class: Class }
 
 pub type Scratch = fn(Class) (Real, Real)
 
-/// No two transfers go to the same place. A value that is somewhere else than the others need comes first. If all that are left go in circles,
-/// one value steps aside.
+/// A number for each place.
+fn number(p: Place) Int {
+  case p {
+    .In(r) => r.index(),
+    .Slot(n) => real_registers + n,
+  }
+}
+
+/// No two transfers go to the same place. One can be done as soon as nobody waits for the value that is where it goes. If all that are left go in
+/// circles, one value steps aside.
 pub fn in_order(transfers: Vector<Transfer>, scratch: Scratch) Vector<Transfer> {
-  out: Vector<Transfer> = []
   waiting := transfers.filter(fn(t) { t.from != t.to })
-  for waiting.len() > 0 {
-    case waiting.position(fn(t) { !waiting.any(fn(other) { other.from == t.to }) }) {
-      .Some(i) => {
-        out = .concat(waiting[i].direct(scratch))
-        waiting = .slice(0, i).concat(waiting.slice(i + 1, waiting.len()))
-      },
-      .None => {
-        t := waiting[0]
-        (aside, _) := scratch(t.class)
-        out = .append(.{ from: t.from, to: .In(aside), class: t.class })
-        waiting = .map(
-          fn(other) {
-            if other.from == t.from {
-              other.from = .In(aside)
-            }
-            other
-          },
-        )
-      },
+
+  // How many wait for what is in a place, and which one goes there.
+  readers: Dict<Int, Int> = Dict.new()
+  into: Dict<Int, Int> = Dict.new()
+  for t, i in waiting {
+    from := t.from.number()
+    readers[from] = readers[from].unwrap_or(0) + 1
+    into[t.to.number()] = i
+  }
+  out: Vector<Transfer> = []
+  ready := collect t, i in waiting {
+    if readers.has(t.to.number()) {
+      continue
+    }
+    i
+  }
+  done := Vector.make(waiting.len(), false)
+  next := 0
+  for _, first in waiting {
+    if ready.len() == next and !done[first] {
+      // Only circles are left, so it is the only one that waits for what it takes.
+      t := waiting[first]
+      (aside, _) := scratch(t.class)
+      out = .append(.{ from: t.from, to: .In(aside), class: t.class })
+      waiting[first].from = .In(aside)
+      ready = .append(into[t.from.number()].unwrap())
+    }
+    for next < ready.len() {
+      t := waiting[ready[next]]
+      done[ready[next]] = true
+      next = .inc()
+      out = .concat(t.direct(scratch))
+      from := t.from.number()
+      left := readers[from].unwrap_or(0) - 1
+      readers[from] = left
+      if left == 0 {
+        case into[from] {
+          .Some(i) => ready = .append(i),
+          .None => {},
+        }
+      }
     }
   }
   out

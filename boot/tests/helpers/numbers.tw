@@ -37,6 +37,9 @@ pub source: String =
   \\fn even(n: Int, a: Int, b: Int) Int { if n == 0 { a - b } else { odd(n - 1, b, a + 1) } }
   \\fn odd(n: Int, a: Int, b: Int) Int { if n == 0 { a * b } else { even(n - 1, b * 3, a) } }
   \\
+  \\fn is_even(n: Int) Int { return if n == 0 { 1 } else { is_odd(n - 1, 1.5, n) } }
+  \\fn is_odd(n: Int, x: Float, y: Int) Int { return if n == 0 { if x == 1.5 and y > 0 { 2 } else { 3 } } else { is_even(n - 1) } }
+  \\
   \\fn many(n: Int) Int {
   \\  a := n + 1
   \\  b := a * n + 2
@@ -206,6 +209,9 @@ pub cases: Vector<Case> = [
   ints("alternating", [3000000, 3, 5]),
   ints("even", [1000, 3, 5]),
   ints("even", [7, 3, 5]),
+  // With other parameters each time, in one frame.
+  ints("is_even", [3000000]),
+  ints("is_even", [3000001]),
   ints("many", [0]),
   ints("many", [9]),
   ints("many_across_calls", [9]),

@@ -9,6 +9,7 @@ use compiler.codegen.native.compile.{compile}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.wasm.{emit_linked_wasm}
 use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.long_functions
 use tests.helpers.machine_code
 use tests.helpers.numbers
 use tests.helpers.random_numbers.{random_functions}
@@ -36,6 +37,12 @@ fn test_programs() Result<Void, String> {
 
 fn test_random_functions() Result<Void, String> {
   all_steps(try machine_code.in_ssa(random_functions(2, 8)))
+}
+
+// More values than registers that live across calls, branches and loops.
+fn test_long_functions() Result<Void, String> {
+  shapes := long_functions.shapes.map(fn(s) { s.make(45) })
+  all_steps(try machine_code.in_ssa(shapes.append(long_functions.one())))
 }
 
 inputs: Vector<Vector<Number>> = [
@@ -94,4 +101,5 @@ pub fn suite() runner.Suite {
     .test("programs", test_programs)
     .test("random functions give the same as Wasm", test_random_functions_give_the_same_as_wasm)
     .test("random functions", test_random_functions)
+    .test("long functions", test_long_functions)
 }
