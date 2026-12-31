@@ -7,6 +7,14 @@
 14,582,226	instructions	hello
 10,282,717,589	instructions	the compiler checks itself
 46,306,462,564	instructions	the compiler builds itself for Wasm
+19,856,565,882	instructions	the server, first check
+176,842,928	bytes	the server, in use after the first check
+1,071,748,930	instructions	the server, check after an edit
+448,889,778	instructions	the server, completion after a key
+188,165,968	bytes	the server, in use after edits
+68,272,620	instructions	the server, references
+412,216,563	instructions	the server, rename
+194,904,992	bytes	the server, in use after searches
 44,277,195	instructions	vector_updates set_owned
 295,928,463	instructions	vector_updates set_shared_once
 274,077,689	instructions	vector_updates set_keep_100

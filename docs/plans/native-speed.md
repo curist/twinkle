@@ -258,20 +258,32 @@ second preparation, or a list of needs that has to agree with it. **Looked at, a
 
 ## Language server
 
-First numbers, native against V8, with the source of the compiler open and one line changed at the end of a file. Taken once on a busy machine, so
-only the sizes count. The errors after a change include two pauses of 150 ms that wait for the next key, one before the syntax is checked and one before the types are.
+With the source of the compiler open and one line changed at the end of `checker.tw`. Instructions in millions, the middle of several edits.
 
-| | Native | V8 |
-| --- | --- | --- |
-| First errors after opening `checker.tw` | 1.6 s | 6.4 s |
-| Errors after a change in `checker.tw` | 0.57 s | 1.2 s |
-| Errors after a change in `parts.tw` | 0.49 s | 0.70 s |
-| Completion right after a key, in `checker.tw` | 59 ms | 199 ms |
-| Memory from the system | 2.1 to 2.4 GB | 1.1 to 1.4 GB |
+| | Native, before | Native | V8, before | V8 |
+| --- | --- | --- | --- | --- |
+| First errors after opening the file | 20,825 | 20,290 | | 44,792 |
+| Errors after an edit | 2,550 | 1,310 | 4,350 | 2,320 |
+| Completion right after a key | 565 | 532 | 989 | 994 |
+| First search for a function | 3,464 | 317 | 7,524 | 1,068 |
+| First rename | 20,657 | 1,331 | 33,159 | 2,865 |
+| In use after the first check | 543 MB | 165 MB | | |
+| In use after a search | 567 MB | 172 MB | | |
+| Memory from the system at the end | 3,197 MB | 1,393 MB | 1,627 MB | 816 MB |
 
-- [ ] A permanent check that counts instructions for these, as `cost_check.py` does for builds
+"Before" is the server that kept every check of every module.
+
+**What it keeps now.** Of a module that nobody has open there is only what others see of it: its text, syntax tree and exports, and in two packed numbers each place where it uses
+something that other modules can use too. That is enough for searches and renames. An open module keeps all of its check.
+What is missing is found by checking the module again, in one place (`check_again.tw`), with the interfaces that belong to its text.
+
+**What it reads.** A file is read again only if its size or the time of its last change is different, or if it is so new that a change could leave no
+trace (`disk.tw`). All entries of a project share the texts, and so does the search for files with tests.
+
+- [x] The memory: what the server keeps for each module
+- [x] A permanent check: `cost_check.py` counts instructions and the bytes in use after a collection
 - [ ] Find out what a change of one line in a private function still does. No other module sees it, so only its own module needs a check
-- [ ] The memory: what the server keeps for each module, and why the native one takes so much more from the system
+- [ ] Give the memory back that the system still counts for the program, see [Less memory](#less-memory)
 - [ ] A shorter pause, once a check is quick enough
 
 ## Updates in place
