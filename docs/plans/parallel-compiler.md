@@ -115,7 +115,8 @@ All others belong to one function, one file or one run, and are made there: `nex
 
 `Buffer` is not a cell, but tasks also share the memory that buffers come from, when they write the bytes of functions. This is up to the runtime.
 
-`tools/native/parts_check.py` ends turns at random places inside of all this. A lost entry in one of the caches cannot be seen there, which is the point.
+`tools/native/parts_check.py` ends turns at random places inside of all this. With `--mistakes` it takes a run, or keeps a result, in two steps instead of one `update`, and a seed has to notice it. A lost entry in
+one of the caches cannot be seen there, which is the point.
 
 ## Proposal: checking types
 
