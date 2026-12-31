@@ -52,7 +52,7 @@ can still be called that.
 This belongs into the guide for users as well. No test can see the values of another one. What is outside of the program is still the
 same for all: files, ports, other programs.
 
-* **It has its own files,** in a new temporary folder, and never a fixed path.
+* **It has its own files,** in a folder from `fs.make_temp_dir()`, and never a fixed path.
 * **It lets the system choose a port,** and asks which one it got.
 * **It does not wait for time to pass,** and has no opinion on how fast the machine is. It waits for what has to happen.
 
@@ -74,6 +74,9 @@ line always says how many tests ran and how many were left out. No test at all i
 natively, and a program with one line starts in 4 ms. So the test program makes them once, and then splits (`fork`) for each
 test. The new process sees all that is there without making or copying it, and what it changes is only its own. This has to happen before the program has
 other threads. To be measured: what a split costs, and how much memory is copied when a collection marks objects.
+
+**Temporary files.** `twk test` makes a folder for its run, tells the tests with `TMPDIR` that temporary files go there, and
+removes it at the end. So nothing stays behind, also if a test crashes and its `defer` does not run.
 
 **Imports for tests.** No syntax of its own. An import that only test blocks use is not loaded in a
 build without tests, and does not count as unused.
@@ -98,7 +101,6 @@ made while the program runs, for example one for each file in a folder.
 * Is what a test prints shown only if it fails?
 * What does a new instance cost on Wasm when the values of the modules are expensive? Only the instance itself is cheap, as the code is compiled
   once. Do instances run on several cores there, in workers?
-* Is there a function for a temporary folder that is gone after the test?
 * May two tests in a file have the same name?
 * Can a test be an example in the documentation of a function, as in Zig, D and MoonBit?
 * How do blocks and suites appear together in one report?
