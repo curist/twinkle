@@ -255,11 +255,11 @@ def main():
         os.makedirs(f'{removing}.once')
         build('gone', gone, CC=removing)
         os.rmdir(f'{removing}.once')
-        # The store has objects, and the C text of what the compiler itself is made of: a name and a size, then the text.
+        # The store has objects, and the C that `twk` itself writes: lists of files, and each text.
         texts, compiled = [], []
         for name in sorted(os.listdir(gone)):
             with open(f'{gone}/{name}', 'rb') as f:
-                (texts if re.match(rb'[\w.]+ \d+\n', f.read(200)) else compiled).append(f'{gone}/{name}')
+                (compiled if f.read(4) in (b'\x7fELF', b'\xcf\xfa\xed\xfe') else texts).append(f'{gone}/{name}')
         report('the store has objects and texts', '' if texts and compiled else f'{len(compiled)} and {len(texts)}')
         for text in texts:
             os.remove(text)

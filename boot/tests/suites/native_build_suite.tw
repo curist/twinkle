@@ -285,7 +285,7 @@ fn test_texts_in_the_store() Result<Void, String> {
     ] {
       try p.with_texts("if grep -q ' more.c$' $f; then ${change}; fi")
       try assert.equal(try p.compiled(req), [])
-      times = times + 1
+      times = .inc()
       try build_all(times, change)
     }
     .Ok
