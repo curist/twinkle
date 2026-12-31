@@ -280,6 +280,21 @@ fn test_searches(folder: String) Void!String {
   .Ok
 }
 
+// What a search finds out about other files stays, so that the next one is cheap.
+fn test_searches_keep_indexes(folder: String) Void!String {
+  write(folder, files)
+  c := editor.in_folder(folder).open("shape.tw", shape).pause()
+  at := shape.index_of("size").unwrap()
+
+  for method in ["textDocument/references", "textDocument/rename"] {
+    found := c.ask(method, "shape.tw", at).client
+    index := found.server.query_cache.latest_occurrences(canonical(found, "user.tw"))
+    try assert.ok(index.is_some(), method)
+  }
+
+  .Ok
+}
+
 fn test_two_projects(folder: String) Void!String {
   one := collect (name, marked) in files {
     ("one/${name}", marked)
@@ -317,5 +332,6 @@ pub fn suite() runner.Suite {
     .test("a file that is closed for a while", fn() { in_new_folder(test_closed_for_a_while) })
     .test("a closed file that changes on disk", fn() { in_new_folder(test_changed_on_disk) })
     .test("searches in closed files", fn() { in_new_folder(test_searches) })
+    .test("a search keeps its indexes", fn() { in_new_folder(test_searches_keep_indexes) })
     .test("two projects", fn() { in_new_folder(test_two_projects) })
 }
