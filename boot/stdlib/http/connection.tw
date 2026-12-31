@@ -1,0 +1,295 @@
+//! The conversation with one client, from the first request to the end of the connection. It gets the connection, the clock and the log as
+//! functions, so tests need no sockets and no time. For the server of `@std.http`.
+
+use @std.net.{NetError}
+
+use .headers
+use .parser
+use .parser.{Incoming, Parser}
+use .request
+use .request.{Request}
+use .response.{Response}
+use .status.{Status}
+use .wakes.{Wakes}
+use .writer
+use .writer.{Message, Stream}
+
+/// What the server needs of a connection. `read` and `write` do what they do in `@std.net`, and `close` ends both in other tasks.
+pub type Connection = .{
+  read: fn(Int, Int) Vector<Byte>!NetError,
+  write: fn(Vector<Byte>, Int) Void!NetError,
+  close: fn() Void,
+}
+
+/// What clients may use of the server. Times are in milliseconds.
+pub type Limits = .{
+  /// The longest head and body of a request.
+  head: Int,
+  body: Int,
+  /// How many connections are open at the same time.
+  connections: Int,
+  /// The silence before a request.
+  idle_ms: Int,
+  /// How long a request may take to arrive. It gets another second for each 1000 bytes that have come.
+  request_ms: Int,
+  /// How long the client may take for each piece of an answer.
+  write_ms: Int,
+  /// How long, and how much, the server still reads after it has refused a request.
+  refused_ms: Int,
+  refused_bytes: Int,
+  /// How long a server that stops waits for requests that it works on.
+  stop_ms: Int,
+}
+
+/// What all connections of a server share.
+pub type Serving = .{
+  app: fn(Request) Response,
+  limits: Limits,
+  /// Milliseconds since some point.
+  now: fn() Float,
+  /// The time as the header `Date` has it. A server that does not know it leaves the header out.
+  date: fn() String?,
+  /// Gets one message for each mistake of the app.
+  log: fn(String) Void,
+  /// The server stops: no new requests, and streams end.
+  stopping: Wakes,
+  /// The time for that is over: connections end, whatever goes on there.
+  over: Wakes,
+  /// How many handlers and streams the app works on.
+  running: Cell<Int>,
+}
+
+// What came next from a client. After `Late` and `Gone` nothing more comes.
+type Arrival = { Asks(Incoming, Parser), Refuses(Status), Late, Gone }
+
+// How a stream has ended. Only the first reason counts.
+type StreamEnd = { Open, Whole, Cut }
+
+// More does not go out at once, so that a client that takes a long body slowly has time for each piece.
+fn piece_size() Int {
+  65536
+}
+
+/// Answer the requests of a client until one of both is done, and close the connection. This returns when the app is done too.
+pub fn serve(s: Serving, c: Connection) Void {
+  s.over.during(c.close, fn() { s.converse(c) })
+  c.close()
+}
+
+fn converse(s: Serving, c: Connection) Void {
+  p := parser.new(.{ head: s.limits.head, body: s.limits.body })
+  for true {
+    case s.next_request(c, p) {
+      .Asks(incoming, rest) => {
+        if !s.answer(c, incoming) {
+          return
+        }
+        p = rest
+      },
+      .Refuses(status) => {
+        s.refuse(c, status)
+        return
+      },
+      .Late => {
+        s.refuse(c, .RequestTimeout)
+        return
+      },
+      .Gone => return,
+    }
+  }
+}
+
+// ── Reading ──────────────────────────────────────────────────────────────────────────────
+
+fn next_request(s: Serving, c: Connection, p: Parser) Arrival {
+  // When the request began, and how much came since. The start of it can have come with the one before.
+  since: Float? = if p.is_idle() {
+    .None
+  } else {
+    .Some(s.now())
+  }
+  count := 0
+  for true {
+    case p.next() {
+      .Complete(incoming, rest) => return .Asks(incoming, rest),
+      .Refused(status) => return .Refuses(status),
+      .SendContinue(rest) => {
+        if !s.send(c, "HTTP/1.1 100 Continue\r\n\r\n".utf8_bytes()) {
+          return .Gone
+        }
+        p = rest
+      },
+      .NeedsMore(rest) => {
+        ms := case since {
+          .Some(start) => (start + (s.limits.request_ms + count).to_float() - s.now()).to_int(),
+          .None => s.limits.idle_ms,
+        }
+        if ms <= 0 {
+          return .Late
+        }
+        case s.receive(c, piece_size(), ms) {
+          .Ok(bytes) => {
+            if bytes.is_empty() {
+              return .Gone
+            }
+            if since.is_none() {
+              since = .Some(s.now())
+            }
+            count = count + bytes.len()
+            p = rest.feed(bytes)
+          },
+          .Err(why) => return if why == .Timeout and since.is_some() {
+            .Late
+          } else {
+            .Gone
+          },
+        }
+      },
+    }
+  }
+  .Gone
+}
+
+// Every wait for a client ends when the server stops.
+fn receive(s: Serving, c: Connection, max: Int, ms: Int) Vector<Byte>!NetError {
+  s.stopping.during(c.close, fn() { c.read(max, ms) })
+}
+
+// ── Answering ────────────────────────────────────────────────────────────────────────────
+
+// Whether the connection can take another request.
+fn answer(s: Serving, c: Connection, incoming: Incoming) Bool {
+  req := incoming.request
+  what := "${req.method} ${req.path}"
+  res := s.work(what, fn() { s.app(req) }).unwrap_or(plain(.InternalServerError))
+
+  // The app may have taken long, so this is asked only now.
+  incoming.stays_open = incoming.stays_open and !s.stopping.has_fired()
+  message := case s.message(res, incoming) {
+    .Ok(m) => m,
+    .Err(why) => {
+      s.log("${what}: ${why}")
+      s.message(plain(.InternalServerError), incoming).unwrap()
+    },
+  }
+  if !s.send(c, message.bytes) {
+    return false
+  }
+  case message.stream {
+    .Some(stream) => s.send_stream(c, what, stream) and message.stays_open,
+    .None => message.stays_open,
+  }
+}
+
+fn message(s: Serving, res: Response, to: Incoming) Message!String {
+  if res.headers.get("Date").is_none() {
+    case s.date() {
+      .Some(date) => res = .with_header("Date", date),
+      .None => {},
+    }
+  }
+  writer.message(res, to)
+}
+
+// Whether all of the stream went out.
+fn send_stream(s: Serving, c: Connection, what: String, stream: Stream) Bool {
+  pieces: Channel<Vector<Byte>> = Channel.new()
+  end := Cell.new(StreamEnd.Open)
+  finish := fn(how: StreamEnd) {
+    _ := end.update(fn(e) {
+      if e == .Open {
+        how
+      } else {
+        e
+      }
+    })
+    pieces.close()
+  }
+
+  s.stopping.during(
+    fn() { finish(.Cut) },
+    fn() {
+      producer := Task.spawn(fn() {
+        done := s.work(what, fn() { stream.produce(pieces) })
+        finish(if done.is_some() {
+          .Whole
+        } else {
+          .Cut
+        })
+      })
+      for piece in pieces {
+        bytes := if stream.in_chunks {
+          writer.chunk(piece)
+        } else {
+          piece
+        }
+        if !s.send(c, bytes) {
+          finish(.Cut)
+          break
+        }
+      }
+      producer.await()
+    },
+  )
+
+  // A client that gets no last chunk knows that something is missing.
+  if end.get() != .Whole {
+    return false
+  }
+  !stream.in_chunks or s.send(c, writer.last_chunk())
+}
+
+// Runs a part of the app. A mistake there ends only this part.
+fn work<T>(s: Serving, what: String, part: fn() T) T? {
+  _ := s.running.update(fn(n) { n + 1 })
+  result := Task.spawn(part).try_await()
+  _ := s.running.update(fn(n) { n - 1 })
+  case result {
+    .Ok(value) => .Some(value),
+    .Err(why) => {
+      s.log("${what}: ${why}")
+      .None
+    },
+  }
+}
+
+// Whether the client took all of it.
+fn send(s: Serving, c: Connection, bytes: Vector<Byte>) Bool {
+  for !bytes.is_empty() {
+    if c.write(bytes.take(piece_size()), s.limits.write_ms).is_err() {
+      return false
+    }
+    bytes = .drop(piece_size())
+  }
+  true
+}
+
+// Many clients read an answer only after they have sent everything, and a system that gets bytes for a closed connection throws the
+// answer away. So the server takes what comes for a while.
+fn refuse(s: Serving, c: Connection, status: Status) Void {
+  last := Incoming.{ request: request.new(.Get, "/"), stays_open: false, takes_chunks: true }
+  if !s.send(c, s.message(plain(status), last).unwrap().bytes) {
+    return
+  }
+  until := s.now() + s.limits.refused_ms.to_float()
+  room := s.limits.refused_bytes
+  for room > 0 {
+    ms := (until - s.now()).to_int()
+    if ms <= 0 {
+      return
+    }
+    bytes := s.receive(c, room.min(piece_size()), ms).unwrap_or([])
+    if bytes.is_empty() {
+      return
+    }
+    room = room - bytes.len()
+  }
+}
+
+fn plain(status: Status) Response {
+  .{
+    status,
+    headers: headers.from([("Content-Type", "text/plain; charset=utf-8")]),
+    body: .Bytes(status.to_string().utf8_bytes()),
+  }
+}

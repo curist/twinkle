@@ -213,6 +213,7 @@ use .suites.stdlib_crypto_suite
 use .suites.stdlib_heap_suite
 use .suites.stdlib_host_suite
 use .suites.stdlib_html_suite
+use .suites.stdlib_http_connection_suite
 use .suites.stdlib_http_parser_suite
 use .suites.stdlib_http_router_suite
 use .suites.stdlib_http_status_suite
@@ -429,6 +430,7 @@ suites := [
   stdlib_http_suite.suite(),
   stdlib_http_status_suite.suite(),
   stdlib_http_router_suite.suite(),
+  stdlib_http_connection_suite.suite(),
   stdlib_http_parser_suite.suite(),
   stdlib_http_writer_suite.suite(),
   utf16_suite.suite(),

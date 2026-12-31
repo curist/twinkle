@@ -1,0 +1,607 @@
+//! `@std.http.connection` and `@std.http.wakes`: a conversation with one client. A list says what the client does and when, in place of a
+//! socket and a clock, so nothing here takes time or depends on it. Tasks and channels are real.
+
+use @std.http.connection.{Connection, Limits, Serving}
+use @std.http.wakes
+use @std.http
+use @std.http.{Handler, Request, Response}
+use @std.net.{NetError}
+use @std.testing.assert as assert
+use @std.testing as runner
+
+// What a client does next. `Sends` arrives in one piece if it fits. `Waits` is silence in milliseconds. `Stays` is silence until
+// somebody closes the connection.
+type Event = { Sends(String), Waits(Int), Ends, Breaks, Stays }
+
+limits: Limits = .{
+  head: 500,
+  body: 3000,
+  connections: 10,
+  idle_ms: 5000,
+  request_ms: 1000,
+  write_ms: 700,
+  refused_ms: 300,
+  refused_bytes: 200000,
+  stop_ms: 9000,
+}
+
+type Client = .{
+  events: Cell<Vector<Event>>,
+  now: Cell<Float>,
+  // Everything that the server did, in order.
+  seen: Cell<Vector<String>>,
+  logged: Cell<Vector<String>>,
+  // How many writes succeed, and how long each takes.
+  takes: Cell<Int>,
+  write_takes: Int,
+  why_not: NetError,
+  // Gets a value when the server waits at `Stays`.
+  waits: Channel<Bool>,
+  closed: Channel<Bool>,
+}
+
+fn client(events: Vector<Event>) Client {
+  .{
+    events: Cell.new(events),
+    now: Cell.new(0.0),
+    seen: Cell.new([]),
+    logged: Cell.new([]),
+    takes: Cell.new(1000000),
+    write_takes: 0,
+    why_not: .Closed,
+    waits: Channel.bounded(10),
+    closed: Channel.new(),
+  }
+}
+
+fn note(c: Client, what: String) Void {
+  _ := c.seen.update(fn(all) { all.append(what) })
+}
+
+fn pass(c: Client, ms: Int) Void {
+  _ := c.now.update(fn(t) { t + ms.to_float() })
+}
+
+fn read(c: Client, max: Int, ms: Int) Vector<Byte>!NetError {
+  if ms <= 0 {
+    c.note(" [a read without time]")
+  }
+  for true {
+    event := case c.events.get().first() {
+      .Some(e) => e,
+      .None => {
+        c.note(" [reads on, which the test does not expect]")
+        return .Err(.Closed)
+      },
+    }
+    rest := c.events.get().drop_first()
+    case event {
+      .Sends(text) => {
+        bytes := text.utf8_bytes()
+        if bytes.len() > max {
+          rest = [Event.Sends(String.from_utf8(bytes.drop(max)).unwrap())].concat(rest)
+        }
+        c.events.set(rest)
+        return .Ok(bytes.take(max))
+      },
+      .Waits(n) => {
+        c.pass(n.min(ms))
+        if ms < n {
+          c.events.set([Event.Waits(n - ms)].concat(rest))
+          return .Err(.Timeout)
+        }
+        c.events.set(rest)
+      },
+      .Ends => return .Ok([]),
+      .Breaks => return .Err(.Closed),
+      .Stays => {
+        _ := c.waits.send(true)
+        _ := c.closed.recv()
+        return .Err(.Closed)
+      },
+    }
+  }
+  error("unreachable")
+}
+
+fn write(c: Client, bytes: Vector<Byte>, ms: Int) Void!NetError {
+  if ms != limits.write_ms {
+    c.note(" [a write with ${ms} ms]")
+  }
+  if c.takes.update(fn(n) { n - 1 }) < 0 {
+    c.note(" [no write]")
+    return .Err(c.why_not)
+  }
+  c.pass(c.write_takes)
+  c.note(String.from_utf8(bytes).unwrap())
+  .Ok
+}
+
+fn connection_of(c: Client) Connection {
+  .{
+    read: fn(max, ms) { c.read(max, ms) },
+    write: fn(bytes, ms) { c.write(bytes, ms) },
+    close: fn() {
+      c.note(" [close]")
+      c.closed.close()
+    },
+  }
+}
+
+fn serving(c: Client, app: Handler) Serving {
+  .{
+    app,
+    limits,
+    now: fn() { c.now.get() },
+    date: fn() { .None },
+    log: fn(line) {
+      _ := c.logged.update(fn(all) { all.append(line) })
+    },
+    stopping: wakes.new(),
+    over: wakes.new(),
+    running: Cell.new(0),
+  }
+}
+
+// Everything that goes out until the server is done with the client, with `|` for each line end. Closing twice is one closing.
+fn talk(c: Client, app: Handler) String {
+  c.serving(app).serve(c.connection_of())
+  c.all_seen()
+}
+
+fn all_seen(c: Client) String {
+  text := c.seen.get().join("").replace("\r\n", "|")
+  text.replace(" [close] [close]", " [close]")
+}
+
+fn answers(events: Vector<Event>) String {
+  client(events).talk(app)
+}
+
+fn get(path: String) String {
+  "GET ${path} HTTP/1.1\r\nHost: h\r\n\r\n"
+}
+
+fn last(path: String) String {
+  get(path).replace("Host", "Connection: close\r\nHost")
+}
+
+fn app(req: Request) Response {
+  case req.path {
+    "/mistake" => error("a mistake"),
+    "/forged" => http.redirect("/\r\nX: y"),
+    "/stream" => http.stream(
+      "t/x",
+      fn(out) {
+        send_all(out, ["ab", "", "c"])
+      },
+    ),
+    "/broken" => http.stream(
+      "t/x",
+      fn(out) {
+        send_all(out, ["ab"])
+        error("no more")
+      },
+    ),
+    _ => {
+      res := http.empty(.Ok)
+      res.body = .Bytes("${req.method} ${req.path} ${req.body.len()}".utf8_bytes())
+      res
+    },
+  }
+}
+
+fn send_all(out: Channel<Vector<Byte>>, pieces: Vector<String>) Void {
+  for piece in pieces {
+    _ := out.send(piece.utf8_bytes())
+  }
+}
+
+fn ok(body: String) String {
+  "HTTP/1.1 200 OK|Content-Length: ${body.len()}||${body}"
+}
+
+fn refusal(status: String) String {
+  "HTTP/1.1 ${status}|Content-Type: text/plain; charset=utf-8|Content-Length: ${status.len()}|Connection: close||${status}"
+}
+
+a_head := "HTTP/1.1 200 OK|Content-Type: t/x|Transfer-Encoding: chunked||"
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("@std.http.connection")
+    .test(
+      "requests follow each other on one connection",
+      fn() {
+        try assert.equal(
+          answers([.Sends(get("/a")), .Waits(4999), .Sends(get("/b")), .Ends]),
+          "${ok("GET /a 0")}${ok("GET /b 0")} [close]",
+        )
+        try assert.equal(
+          answers([.Sends("${get("/a")}${get("/b")}"), .Breaks]),
+          "${ok("GET /a 0")}${ok("GET /b 0")} [close]",
+        )
+        try assert.equal(answers([.Ends]), " [close]")
+        .Ok
+      },
+    )
+    .test(
+      "the last request of a client is the last one that is read",
+      fn() {
+        closing := "HTTP/1.1 200 OK|Content-Length: 8|Connection: close||GET /a 0 [close]"
+        try assert.equal(answers([.Sends(last("/a"))]), closing)
+        try assert.equal(answers([.Sends("${last("/a")}${get("/b")}")]), closing)
+        try assert.equal(answers([.Sends("GET /a HTTP/1.0\r\n\r\n")]), closing)
+        .Ok
+      },
+    )
+    .test(
+      "a client that is silent between requests gets no answer",
+      fn() {
+        try assert.equal(answers([.Waits(5001)]), " [close]")
+        try assert.equal(answers([.Sends(get("/a")), .Waits(5001)]), "${ok("GET /a 0")} [close]")
+        .Ok
+      },
+    )
+    .test(
+      "a request that stops in the middle gets a 408",
+      fn() {
+        late := refusal("408 Request Timeout")
+        try assert.equal(answers([.Sends("GET /"), .Waits(9000)]), "${late} [close]")
+        post := "POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nab"
+        try assert.equal(answers([.Sends(post), .Waits(9000)]), "${late} [close]")
+
+        // The client goes away in the middle, so nobody would read an answer.
+        try assert.equal(answers([.Sends(post), .Ends]), " [close]")
+        try assert.equal(answers([.Sends(post), .Breaks]), " [close]")
+        .Ok
+      },
+    )
+    .test(
+      "a request has a second, and one more for each thousand bytes",
+      fn() {
+        // Byte by byte, each within any limit for one of them.
+        slow: Vector<Event> = "GET /abcdefghijkl"
+          .utf8_bytes()
+          .flat_map(fn(b) {
+            [Event.Sends(String.from_byte(b).unwrap()), .Waits(100)]
+          })
+        c := client(slow.append(.Waits(9000)))
+        try assert.equal(c.talk(app), "${refusal("408 Request Timeout")} [close]")
+
+        // 11 bytes came in the first second, and gave a little more time. Then the rest of what it can take after the answer.
+        try assert.equal(c.now.get(), 1011.0 + 300.0)
+
+        body := collect _ in 0..3 {
+          [Event.Sends("x".repeat(1000)), .Waits(900)]
+        }
+        events: Vector<Event> = [
+          .Sends("POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 3000\r\n\r\n"),
+        ]
+        try assert.equal(
+          answers(events.concat(body.flat_map(fn(e) { e })).append(.Ends)),
+          "${ok("POST /a 3000")} [close]",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "the time of a request starts with its first byte",
+      fn() {
+        // Three quarters of a second for each of them, and a long silence between two.
+        two := [
+          Event.Waits(4000),
+          .Sends("GET /a HTTP/1.1\r\n"),
+          .Waits(750),
+          .Sends("Host: h\r\n\r\n"),
+        ]
+        try assert.equal(
+          answers(two.concat(two).append(.Ends)),
+          "${ok("GET /a 0")}${ok("GET /a 0")} [close]",
+        )
+
+        // The start of the second one came with the first one.
+        joined := client([.Sends("${get("/a")}GET /"), .Waits(750), .Sends("b"), .Waits(9000)])
+        try assert.equal(
+          joined.talk(app),
+          "${ok("GET /a 0")}${refusal("408 Request Timeout")} [close]",
+        )
+        try assert.equal(joined.now.get(), 1001.0 + 300.0)
+
+        // Nothing is left of it when the client gets the word to go on.
+        head := "POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n"
+        slow := client([.Sends(head), .Ends])
+        slow.write_takes = 1200
+        try assert.equal(
+          slow.talk(app),
+          "HTTP/1.1 100 Continue||${refusal("408 Request Timeout")} [close]",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "a client that asks first is told to go on",
+      fn() {
+        head := "POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n"
+        try assert.equal(
+          answers([.Sends(head), .Sends("hello"), .Ends]),
+          "HTTP/1.1 100 Continue||${ok("POST /a 5")} [close]",
+        )
+        gone := client([.Sends(head)])
+        gone.takes.set(0)
+        try assert.equal(gone.talk(app), " [no write] [close]")
+        .Ok
+      },
+    )
+    .test(
+      "a request that is refused is the last one",
+      fn() {
+        try assert.equal(
+          answers([.Sends("GET / HTTP/3.0\r\n${get("/a")}"), .Ends]),
+          "${refusal("505 HTTP Version Not Supported")} [close]",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "after a refusal the server takes what still comes, up to a limit",
+      fn() {
+        head := "POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 9000000\r\n\r\n"
+        too_large := "${refusal("413 Content Too Large")} [close]"
+        events: Vector<Event> = [
+          .Sends(head),
+          .Sends("x".repeat(50000)),
+          .Waits(200),
+          .Sends("x"),
+          .Ends,
+        ]
+        try assert.equal(answers(events), too_large)
+
+        // As many bytes, or as long, as the limits say. What is left in the list was not read.
+        many := client([.Sends(head), .Sends("x".repeat(900000)), .Breaks])
+        try assert.equal(many.talk(app), too_large)
+        case many.events.get()[0] {
+          .Sends(rest) => try assert.equal(rest.len(), 700000),
+          _ => return .Err("everything was read"),
+        }
+        long := client([.Sends(head), .Waits(200), .Sends("x"), .Waits(200), .Sends("y")])
+        try assert.equal(long.talk(app), too_large)
+        try assert.equal(long.now.get(), 300.0)
+
+        // Who has gone does not have to be waited for.
+        gone := client([.Sends(head)])
+        gone.takes.set(0)
+        try assert.equal(gone.talk(app), " [no write] [close]")
+        .Ok
+      },
+    )
+    .test(
+      "a mistake in the app is a 500, and the connection goes on",
+      fn() {
+        c := client([.Sends("${get("/mistake")}${get("/forged")}${get("/a")}"), .Ends])
+        internal := refusal("500 Internal Server Error").replace("Connection: close|", "")
+        try assert.equal(c.talk(app), "${internal}${internal}${ok("GET /a 0")} [close]")
+        logged := c.logged.get()
+        try assert.equal(logged.len(), 2)
+        try assert.str_starts_with(logged[0], "GET /mistake: ")
+        try assert.str_contains(logged[0], "a mistake")
+        try assert.equal(
+          logged[1],
+          "GET /forged: the value of the header `Location` has a control character",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "an answer has the date, if the server knows it",
+      fn() {
+        dated := fn(app: Handler, request: String) {
+          c := client([.Sends(request), .Ends])
+          s := c.serving(app)
+          s.date = fn() {
+            .Some("today")
+          }
+          s.serve(c.connection_of())
+          c.all_seen()
+        }
+        try assert.equal(
+          dated(app, get("/a")),
+          "HTTP/1.1 200 OK|Date: today|Content-Length: 8||GET /a 0 [close]",
+        )
+        for request in [get("/mistake"), get("/forged"), get("/stream"), "GET / HTTP/3.0\r\n\r\n"] {
+          try assert.str_contains(dated(app, request), "|Date: today|")
+        }
+
+        // One from the app stays, and is the only one.
+        own := fn(_: Request) { http.empty(.Ok).with_header("date", "x") }
+        try assert.equal(
+          dated(own, get("/")),
+          "HTTP/1.1 200 OK|date: x|Content-Length: 0|| [close]",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "a stream goes out piece by piece",
+      fn() {
+        c := client([.Sends("${get("/stream")}${get("/a")}"), .Ends])
+        try assert.equal(c.talk(app), "${a_head}2|ab|1|c|0||${ok("GET /a 0")} [close]")
+
+        // Each piece leaves as soon as it is there.
+        try assert.is_true(c.seen.get().contains("2\r\nab\r\n"))
+        try assert.equal(
+          answers([.Sends("GET /stream HTTP/1.0\r\nConnection: keep-alive\r\n\r\n")]),
+          "HTTP/1.1 200 OK|Content-Type: t/x|Connection: close||abc [close]",
+        )
+        try assert.equal(
+          answers([.Sends(get("/broken").replace("GET", "HEAD")), .Ends]),
+          "${a_head} [close]",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "a stream that breaks off does not look complete",
+      fn() {
+        c := client([.Sends("${get("/broken")}${get("/a")}")])
+        try assert.equal(c.talk(app), "${a_head}2|ab| [close]")
+        try assert.equal(c.logged.get().len(), 1)
+        try assert.str_contains(c.logged.get()[0], "no more")
+        .Ok
+      },
+    )
+    .test(
+      "a stream learns that its client has left, and the server waits for its end",
+      fn() {
+        for why in [NetError.Closed, .Timeout] {
+          sent: Cell<Vector<String>> = Cell.new([])
+          app := fn(_: Request) {
+            http.stream(
+              "t/x",
+              fn(out) {
+                for true {
+                  result := out.send("a".utf8_bytes())
+                  if result.is_err() {
+                    break
+                  }
+                }
+                sent.set(["the producer ends"])
+              },
+            )
+          }
+          c := client([.Sends(get("/"))])
+          c.why_not = why
+          c.takes.set(3)
+          try assert.equal(c.talk(app), "${a_head}1|a|1|a| [no write] [close]")
+          try assert.equal(sent.get(), ["the producer ends"])
+          try assert.equal(c.logged.get(), [])
+        }
+        .Ok
+      },
+    )
+    .test(
+      "a long answer goes out in pieces, each with its own time",
+      fn() {
+        long := "x".repeat(150000)
+        c := client([.Sends(last("/"))])
+        try assert.is_true(c.talk(fn(_) { http.text(long) }).ends_with("||${long} [close]"))
+        try assert.equal(c.seen.get().len(), 4)
+
+        // A client that takes nothing more.
+        slow := client([.Sends(get("/"))])
+        slow.why_not = .Timeout
+        slow.takes.set(1)
+        seen := slow.talk(fn(_) { http.text(long) })
+        try assert.is_true(seen.ends_with("x [no write] [close]"))
+        .Ok
+      },
+    )
+    .test(
+      "a server that stops closes connections on which nothing goes on",
+      fn() {
+        for events in [
+          [Event.Stays],
+          [.Sends(get("/a")), .Stays],
+          [.Sends("GET /"), .Stays],
+          [.Sends("GET / HTTP/3.0\r\n\r\n"), .Stays],
+        ] {
+          c := client(events)
+          s := c.serving(app)
+          server := Task.spawn(fn() { s.serve(c.connection_of()) })
+          _ := c.waits.recv()
+          s.stopping.fire()
+          server.await()
+          try assert.is_true(c.all_seen().ends_with(" [close]"))
+        }
+
+        // One that comes when it is too late already.
+        c := client([.Stays])
+        s := c.serving(app)
+        s.stopping.fire()
+        s.serve(c.connection_of())
+        try assert.equal(c.all_seen(), " [close]")
+        .Ok
+      },
+    )
+    .test(
+      "a request that is worked on gets its answer when the server stops",
+      fn() {
+        begun: Channel<Bool> = Channel.new()
+        go_on: Channel<Bool> = Channel.new()
+        c := client([.Sends("${get("/")}${get("/more")}")])
+        s := c.serving(fn(_) {
+          _ := begun.send(true)
+          _ := go_on.recv()
+          http.empty(.Ok)
+        })
+        server := Task.spawn(fn() { s.serve(c.connection_of()) })
+        _ := begun.recv()
+        try assert.equal(s.running.get(), 1)
+        s.stopping.fire()
+        go_on.close()
+        server.await()
+        try assert.equal(s.running.get(), 0)
+        try assert.equal(
+          c.all_seen(),
+          "HTTP/1.1 200 OK|Content-Length: 0|Connection: close|| [close]",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "streams end when the server stops, and do not look complete",
+      fn() {
+        begun: Channel<Bool> = Channel.new()
+        go_on: Channel<Bool> = Channel.new()
+        c := client([.Sends(get("/"))])
+        s := c.serving(fn(_) {
+          http.stream(
+            "t/x",
+            fn(out) {
+              send_all(out, ["a"])
+              _ := begun.send(true)
+
+              // As one that waits for something else, and sends only then.
+              _ := go_on.recv()
+              send_all(out, ["b"])
+            },
+          )
+        })
+        server := Task.spawn(fn() { s.serve(c.connection_of()) })
+        _ := begun.recv()
+        s.stopping.fire()
+        try assert.equal(s.running.get(), 1)
+        go_on.close()
+        server.await()
+        try assert.equal(s.running.get(), 0)
+        try assert.equal(c.all_seen(), "${a_head}1|a| [close]")
+        .Ok
+      },
+    )
+    .test(
+      "who waits is woken once, also if it is too late",
+      fn() {
+        w := wakes.new()
+        woken: Cell<Vector<String>> = Cell.new([])
+        wake := fn(name: String) {
+          fn() {
+            _ := woken.update(fn(all) { all.append(name) })
+          }
+        }
+        try assert.equal(w.during(wake("before"), fn() { 7 }), 7)
+        _ := w.during(
+          wake("outer"),
+          fn() {
+            _ := w.during(wake("inner"), fn() { w.fire() })
+            w.fire()
+          },
+        )
+        try assert.equal(woken.get(), ["outer", "inner"])
+        try assert.is_true(w.has_fired())
+        _ := w.during(wake("late"), fn() { true })
+        try assert.equal(woken.get(), ["outer", "inner", "late"])
+        try assert.is_false(wakes.new().has_fired())
+        .Ok
+      },
+    )
+}
