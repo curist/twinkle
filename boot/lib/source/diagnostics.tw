@@ -72,6 +72,8 @@ pub type ErrorDiag = {
   StringConcatOperator(.{ span: Span }),
   TryOperandError(.{ span: Span, ty: MonoType }),
   TryReturnMismatch(.{ span: Span, expected_kind: String }),
+  // On an `Option` in a top-level statement, where nobody receives `.None`.
+  TryWithoutError(.{ span: Span }),
   CannotInterpolate(TextProblem),
   // The same for the error of a `try` in a test, which is only shown.
   ErrorWithoutText(TextProblem),
@@ -193,6 +195,7 @@ pub fn span(kind: DiagKind) Span {
       .StringConcatOperator(d) => d.span,
       .TryOperandError(d) => d.span,
       .TryReturnMismatch(d) => d.span,
+      .TryWithoutError(d) => d.span,
       .CannotInterpolate(d) => d.span,
       .ErrorWithoutText(d) => d.span,
       .DeferDiverge(d) => d.span,
@@ -275,6 +278,7 @@ pub fn message(kind: DiagKind) String {
       .StringConcatOperator(_) => "cannot concatenate strings with `+`",
       .TryOperandError(d) => "try requires Option or Result, got ${ty_to_string(d.ty)}",
       .TryReturnMismatch(d) => "try on ${d.expected_kind} requires function to return ${d.expected_kind}",
+      .TryWithoutError(_) => "try on Option at the top level needs an error to show",
       .CannotInterpolate(d) => "cannot interpolate ${ty_to_string(d.ty)}: ${d.reason}",
       .ErrorWithoutText(d) => "the error of this `try` has no text, its type is ${ty_to_string(d.ty)}: ${d.reason}",
       .DeferDiverge(_) => "defer body cannot diverge (return, break, continue, or error(...))",

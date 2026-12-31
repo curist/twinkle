@@ -265,7 +265,7 @@ fn in_expr(r: Reader, found: Found, expr: Expr, depth: Int) Found {
     .Unary(.Try, operand) => {
       found = r.in_expr(found, operand, depth)
 
-      // A test shows the error.
+      // Outside of functions the error is shown.
       case (r.checked.interpolations.has(operand.id), r.type_of(operand)) {
         (true, .Result(_, err_ty)) => found.uses_method(err_ty, "to_string", expr.span),
         _ => found,

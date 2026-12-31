@@ -191,3 +191,13 @@ test("twk test: who interrupts it gets to know which test was running", async ()
   watcher.close();
   assert.deepEqual([code, stderr], [130, `\ninterrupted while this was running: ends.tw: test "without an end"\n`]);
 });
+
+test("twk test: a failed `try` in the values that the tests share", () => {
+  const cwd = write("values", {
+    "a.tw": `fn get() Int!String { .Err("no limit") }\nlimit := try get()\ntest "one" { println("never: \${limit}") }\n`,
+  });
+  const { code, stdout } = twkTest(cwd, []);
+  assert.equal(code, 1);
+  assert.match(stdout, /x one\n +error: no limit\n +--> a\.tw:2:10\n/);
+  assert.doesNotMatch(stdout, /never/);
+});

@@ -263,6 +263,7 @@ fn kind_to_message(kind: DiagKind) String {
       .StringConcatOperator(_) => "cannot concatenate strings with `+`",
       .TryOperandError(_) => "try requires Option or Result",
       .TryReturnMismatch(d) => "try on ${d.expected_kind}: function must return ${d.expected_kind}",
+      .TryWithoutError(_) => "try on Option at the top level: use `.ok_or(\"...\")` to say what is wrong",
       .CannotInterpolate(d) => "cannot interpolate: ${d.reason}",
       .ErrorWithoutText(d) => "the error of this `try` has no text: ${d.reason}",
       .DeferDiverge(_) => "defer body cannot diverge",

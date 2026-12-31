@@ -366,7 +366,29 @@ try expr
   `Option` inside a `Result`-returning function, bridge first:
   `x := try opt.ok_or("missing")`.
 * **Not valid on any other type** (compile-time error).
-* **In a test block** the result is only shown, so none of the types has to match (§8.3).
+* **Outside of functions**, in the statements of a module or in a test block, nobody receives the error, so it is shown.
+  Each `try` there can have another type of error, as long as it provides `Stringify` (§10.1).
+
+**In the statements of a module**, also inside of `if`, `for`, `case` and blocks there, an error ends the program:
+
+```tw
+fn limit() Int!String { .Ok(10) }
+
+n := try limit()
+println("at most ${n}")
+```
+
+The `defer`s that were reached run. Then `error: ` with the text goes to standard error, with the place of the `try`,
+and the exit code is 1. This ends all tasks, as `proc.exit` does. Whatever a `defer` does meanwhile, also a trap or
+`proc.exit(0)`, the program ends with the error of the `try`. In an imported module the `try` ends the program that
+imports it, so the statements of the modules after it do not run.
+
+`try` on an `Option` is a compile error there: say what is wrong with `try opt.ok_or("no limit")`. A test block allows it and fails at `.None`
+(§8.3). A failed test is read by somebody who has the source, where the line shows what was missing. A program is run by
+somebody who only sees the message.
+
+A `defer` outside of functions cannot contain `try`, since the error would leave it in the middle while others still have to run.
+A function or closure that is called there has its own result.
 
 ### Traps (unrecoverable)
 
@@ -1036,6 +1058,8 @@ it `pub` in the library entry of the project and build with `twk build --lib`:
 pub fn run() { println("running") }
 run()   // also runs at startup
 ```
+
+Nothing calls these statements, so `return` is a compile error in them. `try` ends the program if it meets an error (§6).
 
 A module with no top-level expression statements is a library module; its value
 and function exports are available to importers.
@@ -1751,12 +1775,12 @@ fn write_file(path: String, data: String) !IoError {
 * **Scope:** tied to the nearest enclosing `{ ... }`, not the function. A `defer`
   in a loop body runs at the end of each iteration (and on `break`). At module
   scope, the top-level initialization sequence acts as an implicit enclosing
-  block, so its defers run when that sequence completes.
+  block, so its defers run when that sequence completes, before the next module starts.
 * **Ordering:** multiple defers in a block run LIFO.
 * **Capture:** variables are captured by value at declaration time (like closures). So a
   deferred expression cannot rebind a variable that is bound outside of it (§7.7).
 * **Triggers:** normal completion, `return` (unwinds all enclosing blocks),
-  `break`, `continue`, and `try`-propagated `Err`.
+  `break`, `continue`, and a `try` that meets an error, also one that ends the program (§6).
 * **Does not trigger on traps** (`error()`, OOB, division by zero) — no cleanup is
   possible — and not when `proc.exit` ends the program, in whatever function or task.
 

@@ -273,6 +273,14 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       d.span,
       .Some("function return type mismatch"),
     ),
+    .TryWithoutError(d) => .{
+      severity: .Error,
+      title: "`try` on Option has no error to show here",
+      labels: [primary(d.span, .Some("`.None` does not say what is wrong"))],
+      help_lines: [
+        "the program ends here, and who runs it only sees the error: say what is wrong with `try value.ok_or(\"...\")`",
+      ],
+    },
     .CannotInterpolate(d) => .{
       severity: .Error,
       title: "cannot interpolate `${fmt_ty(d.ty, ctx)}`",
@@ -284,7 +292,7 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       title: "the error of this `try` has no text, its type is `${fmt_ty(d.ty, ctx)}`",
       labels: [primary(d.span, .Some(d.reason))],
       help_lines: [
-        "a test shows the error: implement an inherent to_string() -> String method, or use `map_err` before `try`",
+        "no function returns it to a caller here, so it is shown: implement an inherent to_string() -> String method, or use `map_err` before `try`",
       ],
     },
     .DeferDiverge(d) => simple_error(

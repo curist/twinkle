@@ -4,6 +4,7 @@
 use compiler.core_ir.{
   CompiledModule, CoreExpr, CoreExprKind, ExternImport, ExternalRef, FuncId, FunctionDef, LocalId,
 }
+use compiler.lower_core.try_end
 use compiler.mono_type.{MonoType}
 use compiler.symbol_names
 use compiler.test_blocks.{Chosen}
@@ -22,7 +23,7 @@ pub fn running_tests(entry: CompiledModule, chosen: Chosen) CompiledModule {
     .fold(entry.builtin_count, fn(next, id) { next.max(id + 1) })
 
   tests := collect (path, name), i in chosen.in_order() {
-    id := next + 2 + i
+    id := next + 3 + i
     entry.external_refs[id] = ExternalRef.{
       module_path: path,
       func_name: symbol_names.test_function(name),
@@ -38,14 +39,18 @@ pub fn running_tests(entry: CompiledModule, chosen: Chosen) CompiledModule {
     return_ty: .Some(.Int),
     c: .None,
   }
+  end := FuncId.{ id: next + 2 }
+  entry.extern_imports[end.id] = try_end.end_import()
   number := LocalId.{ id: 0 }
+  tested := LocalId.{ id: 1 }
+  test := run_one(tests, number, 0, tests.len())
   run := FunctionDef.{
     func_id: .{ id: next },
     name: "$run_test",
     is_init: true,
     type_params: [],
     params: [],
-    body: void(.Let(number, call(ask, .Int), run_one(tests, number, 0, tests.len()))),
+    body: void(.Let(number, call(ask, .Int), void(.Let(tested, test, call(end, .Void))))),
     return_ty: .Void,
   }
   entry.core.functions = [run]

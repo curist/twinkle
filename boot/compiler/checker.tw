@@ -128,9 +128,10 @@ pub type Boundary = .{ first: Int, kind: BoundaryKind, errors: TryErrors }
 
 pub type BoundaryKind = { Function, Defer }
 
-/// What a `try` does with an error. A function returns it to its caller. A test has none, so it
-/// ends there and the error is shown.
-pub type TryErrors = { Returned, Shown }
+/// What a `try` does with an error. A function returns it to its caller. A test and the top-level statements
+/// have none, so they end there and the error is shown. A test also fails at `.None`: who reads the report has the
+/// source, and the line shows what was missing. Who runs a program does not, so there `.None` is an error of the compiler.
+pub type TryErrors = { Returned, FailsTest, EndsProgram }
 
 // A value that becomes text, and where: in a string, or in the report about a test.
 type ShownValue = .{ span: Span, ty: MonoType, place: ShownIn }
@@ -292,7 +293,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     env,
     module_aliases,
     locals: [Dict.new()],
-    boundary: .{ first: 0, kind: .Function, errors: .Returned },
+    boundary: .{ first: 0, kind: .Function, errors: .EndsProgram },
     subst,
     unreached: [],
     unreached_proofs: [],
@@ -7265,8 +7266,8 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
       r.ctx.synth_operator(.BitNot, r.ty, operand.span, r.ty, operand.span, s, r.diags)
     },
     .Try => {
-      if ctx.boundary.errors == .Shown {
-        return ctx.synth_try_in_test(operand, s, diags)
+      if ctx.boundary.errors != .Returned {
+        return ctx.synth_try_outside(operand, s, diags)
       }
 
       // Control-flow operands (if/case/cond/block) can't resolve bare
@@ -7367,13 +7368,30 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
   }
 }
 
-// A test returns nothing, so its result says nothing about the operand, and each `try` can have
-// another error. All that the error has to do is become text.
-fn synth_try_in_test(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
+// A `try` in a test or a top-level statement. Nothing is returned there, so the operand has any type of error, and each
+// `try` can have another one. All that the error has to do is become text.
+fn synth_try_outside(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
   r := ctx.synth(operand, diags)
 
+  // It would leave the `defer` in the middle, and with it those that are still to run.
+  if ctx.boundary.kind == .Defer {
+    r.diags = .append(
+      invalid_control_flow(
+        s,
+        "`try` in a `defer` has nowhere to go with an error here",
+        ["use `case`, or a function that handles the error"],
+      ),
+    )
+  }
+
   case zonk(r.ty, r.ctx.subst) {
-    .Optional(inner) => .{ ty: inner, ctx: r.ctx, diags: r.diags },
+    .Optional(inner) => {
+      if ctx.boundary.errors == .EndsProgram {
+        r.diags = .append(.Error(.TryWithoutError(.{ span: s })))
+      }
+
+      .{ ty: inner, ctx: r.ctx, diags: r.diags }
+    },
     .Result(ok_ty, err_ty) => {
       out := check_shown(
         operand.id,
@@ -7995,13 +8013,7 @@ fn check_top_level_stmt(stmt: Stmt, ctx: InferCtx, diags: Vector<DiagKind>) Chec
     .For(fs) => check_for(fs, ctx, diags),
     .Break(bs) => check_break_stmt(bs, ctx, diags),
     .Continue(cs) => check_continue_stmt(cs, ctx, diags),
-    .Return(rs) => case rs.value {
-      .Some(val) => {
-        r := ctx.synth(val, diags)
-        .{ ctx: r.ctx, diags: r.diags }
-      },
-      .None => .{ ctx, diags },
-    },
+    .Return(rs) => check_return(rs, ctx, diags),
     .Defer(ds) => check_defer(ds, ctx, diags),
     .Let(ls) => check_let(ls, ctx, diags),
     .LetPattern(lp) => check_let_pattern(lp, ctx, diags),
@@ -8106,7 +8118,21 @@ fn check_return(rs: ReturnStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut
         .{ ctx: u.ctx, diags: u.diags }
       },
     },
-    .None => .{ ctx, diags },
+    .None => {
+      value := rs.value.map(fn(val) { ctx.synth(val, diags) }).unwrap_or(.{ ty: .Void, ctx, diags })
+      .{
+        ctx: value.ctx,
+        diags: value.diags.append(
+          invalid_control_flow(
+            rs.span,
+            "`return` outside of a function",
+            [
+              "the statements of a module have no caller: put them into a function, or end the program with `proc.exit(code)`",
+            ],
+          ),
+        ),
+      }
+    },
   }
   result
 }
@@ -8145,7 +8171,7 @@ fn check_as_return_value(ctx: InferCtx, stmts: Vector<Stmt>, expr: Expr, diags: 
 /// What a `try` in the body does, outside of closures.
 pub fn try_errors(decl: FunctionDecl) TryErrors {
   if decl.test.is_some() {
-    .Shown
+    .FailsTest
   } else {
     .Returned
   }

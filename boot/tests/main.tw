@@ -243,6 +243,7 @@ use .suites.text_diff_suite
 use .suites.top_level_capture_suite
 use .suites.top_level_function_reads_suite
 use .suites.top_level_statements_suite
+use .suites.top_level_try_suite
 use .suites.trace_render_suite
 use .suites.tuple_suite
 use .suites.type_growth_suite
@@ -419,6 +420,7 @@ suites := [
   symbolicate_suite.suite(),
   native_trace_suite.suite(),
   test_blocks_suite.suite(),
+  top_level_try_suite.suite(),
   text_diff_suite.suite(),
   trace_render_suite.suite(),
   runtime_trace_renderer_suite.suite(),

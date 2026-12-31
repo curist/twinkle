@@ -65,6 +65,8 @@ class EndOfTest extends Error {
 class ProgramEnd {
   reached = false;
   exit = null; // what `proc.exit` threw, if the program ended with it: a HostExit, or an EndOfTest
+  // What a `try` outside of functions met. The program goes on only for its `defer`s, and whatever they do, this is why it ends.
+  failedTry = null;
   #waits = new Set();
 
   /** Calls `giveUp` at the end, unless the function that this returns is called before. */
@@ -77,9 +79,14 @@ class ProgramEnd {
   reach(exit = null) {
     if (this.reached) return;
     this.reached = true;
-    this.exit = exit;
+    this.exit = this.failedTry ?? exit;
     for (const giveUp of this.#waits) giveUp();
     this.#waits.clear();
+  }
+
+  /** Why the program ended, if `thrown` came out of it. */
+  reason(thrown) {
+    return this.failedTry ?? this.exit ?? thrown;
   }
 
   /** For code that can still be called from outside, or goes on after a call of the host. */
@@ -768,6 +775,15 @@ function write(stream, text) {
   stream.write(text);
 }
 
+/** Ends the program if a `try` outside of functions has failed. */
+function endAfterTry(runtime) {
+  const failure = runtime.end.failedTry;
+  if (!failure) return;
+  if (!runtime.suppressErrorPrint) write(runtime.stderr, `${failure.message}\n`);
+  runtime.end.reach(failure);
+  throw failure;
+}
+
 function makeHostImports(b, runtime) {
   const ensureHostBuffer = (needed = 0) => {
     const state = runtime.hostBuffer ??= { bytes: new Uint8Array(1024 * 1024), next: 8 };
@@ -883,9 +899,17 @@ function makeHostImports(b, runtime) {
       const test = runtime.testRun?.test;
       const isFailure = test !== undefined && (test !== WHOLE_PROGRAM || isSuccess);
       const exit = isFailure ? new EndOfTest(code, test) : new HostExit(Number(code));
+      endAfterTry(runtime);
       runtime.end.reach(exit);
       throw exit;
     },
+    // --- `try` outside of functions, where nobody receives the error ---
+    // The place of the `try` is only known now. The program ends when its `defer`s have run.
+    try_failed: (messageRef) => {
+      const message = decodeString(b, messageRef);
+      runtime.end.failedTry = Object.assign(new Error(message), { twinkleMessage: message });
+    },
+    end_after_try: () => endAfterTry(runtime),
     now: () => performance.now(),
 
     // --- Random numbers ---
@@ -922,11 +946,8 @@ function makeHostImports(b, runtime) {
     run_test: () => {
       throw new Error("tests run in a process of their own, which cannot be started here");
     },
-    // For a program that runs as a test: which of its tests it should run, and why that has ended.
+    // For a program that runs as a test: which of its tests it should run.
     chosen_test: () => BigInt(runtime.testRun?.test ?? WHOLE_PROGRAM),
-    test_failed: (messageRef) => {
-      runtime.testRun.failures.push({ message: decodeString(b, messageRef), stack: new Error().stack });
-    },
     // For the end of all suites. Whether somebody else tells the user.
     tests_ran: (passed, failed, leftOut) => {
       if (runtime.testRun?.test !== WHOLE_PROGRAM) return 0;
@@ -2116,7 +2137,7 @@ export function runWasmBytes(wasmBytes, opts = {}) {
     }
     return 0;
   } catch (e) {
-    return codeAfterFailure(end.exit ?? e, wasmBytes, opts);
+    return codeAfterFailure(end.reason(e), wasmBytes, opts);
   }
 }
 
@@ -2461,7 +2482,7 @@ export async function loadLibBytes(wasmBytes, opts = {}) {
     else if (start) await (hasJspi ? WebAssembly.promising(start)() : start());
   } catch (e) {
     end.reach();
-    throw e;
+    throw end.reason(e);
   }
   if (runsTasks) scheduler.loaded = true;
 
@@ -2567,7 +2588,7 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
     }
     return 0;
   } catch (e) {
-    return codeAfterFailure(end.exit ?? e, wasmBytes, opts);
+    return codeAfterFailure(end.reason(e), wasmBytes, opts);
   } finally {
     end.reach();
     isOver?.();
@@ -2581,18 +2602,15 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
  */
 export async function runTest(wasmBytes, { test, sourceRoot, ...opts }) {
   keepWholeStacks();
-  const testRun = { test, failures: [], counts: "" };
+  const testRun = { test, counts: "" };
+  let report = "";
   const code = await runWasmBytesAsync(wasmBytes, {
     ...opts,
     testRun,
-    childTrapHandler: (trapInfo) => {
-      testRun.failures.push(trapInfo);
+    childTrapHandler: ({ message, stack }) => {
+      report = opts.rendererWasm ? renderChildTrace(opts, wasmBytes, stack, message, sourceRoot) : `error: ${message}`;
       return 1;
     },
   });
-  const report = testRun.failures.map(({ message, stack }) => {
-    if (!opts.rendererWasm) return `error: ${message}`;
-    return renderChildTrace(opts, wasmBytes, stack, message, sourceRoot);
-  });
-  return { code: report.length > 0 ? 1 : code, report: report.join("\n\n"), counts: testRun.counts };
+  return { code, report, counts: testRun.counts };
 }

@@ -109,6 +109,8 @@ the editor, take the files with test blocks in place of the folder. `build` and 
 **Errors of `try`.** Any error that can be written in a string as `"${e}"`, and each `try` in a test can have another type. Nobody handles this error, it is
 only shown, so its type does not matter. An error that has no text is reported by the compiler, with the advice to give it a
 `to_string`. A `try` that meets `.None` fails as well. The report shows the place of the `try`.
+In the top-level statements of a program `try` works in the same way, except that `.None` is a compile error there: who reads the report of a test has
+the source and sees at the line what was missing, and who runs a program does not.
 
 **Output.** What a test prints is shown if it fails, below its name. `--verbose` shows it for all.
 

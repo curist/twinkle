@@ -9,6 +9,7 @@ And what a program shows whose source is not there any more, one without positio
 memory. Then mistakes in the runtime and in the tables, which one of the programs has to show.
 """
 import argparse
+import json
 import os
 import re
 import shutil
@@ -39,6 +40,7 @@ CASES = {
                      'the program has ended', 'for each other', 'after sleeping'],
     'overflow.tw': [''],
     'files/main.tw': [''],
+    'top_level/main.tw': [*json.load(open(f'{TRACES}/top_level/cases.json'))],
 }
 # The functions of some traces: here the optimizer moves code, and does it for both backends.
 FUNCTIONS = {
@@ -86,6 +88,9 @@ MISTAKES = [
      'add_returns(trace, **(void *const *const *)frame,', 'traps.tw', 'error|divide'),
     ('an overflow has the calls of its handler', 'O0', 'twinkle_trace.c', r'add_returns\(trace, \(const uint64_t \*\)frame,',
      'add_returns(trace, __builtin_frame_address(0),', 'overflow.tw', ''),
+    ('a program goes on after a failed `try`', 'O2', 'twinkle_trace.c', r'if \(__atomic_load_n\(&failed_try, __ATOMIC_ACQUIRE\)\) .*', '', 'top_level/main.tw', 'a value'),
+    ('an exit in a `defer` hides a failed `try`', 'O2', 'twinkle_host.h', r'\n  tw_end_after_try\(\);', '', 'top_level/main.tw', 'an exit in a defer'),
+    ('an error in a `defer` hides a failed `try`', 'O2', 'twinkle_trace.c', r'if \(f\) message = .*', '', 'top_level/main.tw', 'an error in a defer'),
     ('a program does without its colors', 'O2', 'renderer', r'NO_COLOR', 'NO_COLOUR', 'traps.tw', 'divide'),
 ]
 
@@ -105,6 +110,8 @@ def wrong_names(what, text, program, case):
     if names != FUNCTIONS.get((program, case), names):
         problems.append(f'{what}: the functions are {names}')
     for name, file, line in re.findall(r'^  at (\S+) \((\S+\.tw):(\d+):\d+\)$', text, re.M):
+        if name == '$combined_init':
+            continue  # it calls the statements of one module after the other, and has no place of its own
         with open(f'{TRACES}/{file}') as f:
             before = f.read().split('\n')[:int(line)]
         # What is in a function is indented, and so are the lines of a long statement outside.

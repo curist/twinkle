@@ -68,10 +68,33 @@ void tw_trace_overflow(struct tw_trace *trace, const void *signal_context, const
 struct tw_report tw_report;
 bool tw_program_runs;
 
+// Only the top level of the program has such a `try`, and only the first counts, since the `defer`s of a module run before the
+// next one starts. Another thread can see it when it ends the program meanwhile.
+static struct failed_try {
+  struct tw_trace trace;
+  size_t length;
+  char message[];
+} *failed_try;
+
+void tw_try_failed(const char *message, size_t length) {
+  struct failed_try *f = malloc(sizeof *f + length);
+  if (!f) tw_die("out of memory");
+  tw_trace_calls(&f->trace, __builtin_frame_address(0), TW_STATE);
+  f->length = length;
+  memcpy(f->message, message, length);
+  __atomic_store_n(&failed_try, f, __ATOMIC_RELEASE);
+}
+
+void tw_end_after_try(void) {
+  if (__atomic_load_n(&failed_try, __ATOMIC_ACQUIRE)) tw_end_with("", 0, 0);
+}
+
 _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_trace *trace) {
   tw_only_one_ends();
   // Something is wrong with the trace itself. The first error is the one that matters.
   bool again = tw_report.message;
+  const struct failed_try *f = __atomic_load_n(&failed_try, __ATOMIC_ACQUIRE);
+  if (f) message = f->message, length = f->length, trace = &f->trace;
   // First, because a program that cannot write its output ends with that error.
   if (!again && tw_program_runs) tw_flush_output();
   if (!again) tw_report = (struct tw_report){message, length, trace};

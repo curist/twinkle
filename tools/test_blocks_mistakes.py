@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Checks that the test suites notice mistakes in how the compiler reads and leaves out test blocks (docs/spec.md, "Test Blocks").
+"""Checks that the test suites notice mistakes in how the compiler reads and leaves out test blocks (docs/spec.md, "Test Blocks"),
+and in what a `try` does outside of functions.
 
     python3 tools/test_blocks_mistakes.py [NAME ...]
 """
@@ -7,7 +8,7 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['test_blocks', 'lsp_test_blocks', 'demangle', 'lint_command']
+SUITES = ['test_blocks', 'top_level_try', 'lsp_test_blocks', 'demangle', 'lint_command']
 BLOCKS = 'compiler/test_blocks.tw'
 
 MISTAKES = [
@@ -31,6 +32,16 @@ MISTAKES = [
      '.Report => ErrorDiag.ErrorWithoutText(what)', '.Report => ErrorDiag.CannotInterpolate(what)'),
     ('a function in a test shows its errors', 'compiler/checker.tw',
      '.Function => TryErrors.Returned', '.Function => ctx.boundary.errors'),
+    ('a closure ends the program at a `try`', 'compiler/checker.tw',
+     '.Function => TryErrors.Returned', '.Function => TryErrors.EndsProgram'),
+    ('`.None` can end a program', 'compiler/checker.tw',
+     'if ctx.boundary.errors == .EndsProgram {', 'if false {'),
+    ('`.None` cannot end a test', 'compiler/checker.tw',
+     'if ctx.boundary.errors == .EndsProgram {', 'if true {'),
+    ('a `defer` can be left in the middle', 'compiler/checker.tw',
+     'if ctx.boundary.kind == .Defer {', 'if false {'),
+    ('a closure does not return the error', 'compiler/lower_core/closures.tw',
+     'ctx.is_outside = false', 'ctx.is_outside = saved_is_outside'),
     ('a function that only a test uses is not checked for its types', 'compiler/body_needs.tw',
      'nothing_found(decl.name, decl.test.is_some())', 'nothing_found(decl.name, false)'),
     ('a statement in a module behind the import is not found', 'compiler/query/test_imports.tw',

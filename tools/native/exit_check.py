@@ -3,6 +3,7 @@
 
 - system/exit.tw is the same on both backends. What each case of it prints is in system/exit.json. tools/js_runtime/exit.test.mjs is
   about Wasm, and twk_test.test.mjs and twk_blocks.test.mjs there about `twk test`, for which `proc.exit(0)` is a failure.
+- A `try` at the top level ends a program in the same way: top_level_try.test.mjs there, and trace_check.py for the native programs.
 - parallel/leave.tw, natively and on several threads: tasks that never end by themselves, and several calls at the same time. For
   these the build has -DTW_CHECK_ENDS, so that no call goes on before all are there.
 
@@ -61,13 +62,17 @@ MISTAKES_IN_JS = [
     ('only 0 is a success', 'twk test: exit 256', 'runtime.mjs', r'BigInt\.asUintN\(8, code\)', 'code', "did not match .*Input:\\s+''"),
     ('every exit of a test is wrong', 'twk test: any other code', 'runtime.mjs', r'\(test !== WHOLE_PROGRAM \|\| isSuccess\)', 'true', r'proc\.exit\(3\) ended the test program'),
     ('an exit is an error of the test that calls it', 'twk test: in a task', 'runtime.mjs', r'\n      runtime\.end\.reach\(exit\);', '', 'goes on with'),
-    ('every program is a test', 'twk run: exit 0', 'runtime.mjs', r'testRun = null', 'testRun = { test: -1, failures: [] }', r'proc\.exit\(0\) ended the test program'),
+    ('every program is a test', 'twk run: exit 0', 'runtime.mjs', r'testRun = null', 'testRun = { test: -1 }', r'proc\.exit\(0\) ended the test program'),
     ('what a test starts is a test', 'twk test: a program that a test runs', 'runtime.mjs', r'(rendererWasm: runtime\.rendererWasm,)', r'\1 testRun: runtime.testRun,',
      r'proc\.exit\(0\) ended the test program'),
     ('the host is older', 'twk test: all tests right', 'runtime.mjs', r'\n    test_program: ', '\n    older_program: ', 'twinkle_runtime\\.test_program'),
     ('the programs report their numbers themselves', 'twk test: all tests right', 'runtime.mjs', r'(counts = `.*;)\n      return 1;', r'\1\n      return 0;', 'Ran 3 tests'),
     ('an exit from a test block can go unnoticed', 'twk test: each way to fail', 'runtime.mjs', r'test !== WHOLE_PROGRAM \|\| isSuccess', 'isSuccess', r'proc\.exit\(3\)'),
-    ('a failed `try` does not count', 'twk test: each way to fail', 'runtime.mjs', r'report\.length > 0 \? 1 : code', 'code', r'\.\.\.xxxxxxxx\.\.'),
+    ('a failed `try` does not count', 'twk test: each way to fail', 'runtime.mjs', r'if \(!failure\) return;', 'return;', r'\.\.\.xxxxxxxx\.\.'),
+    ('a program goes on after a failed `try`', 'top-level try: a value', 'runtime.mjs', r'if \(!failure\) return;', 'return;', r"actual: ''"),
+    ('an exit in a `defer` hides a failed `try`', 'top-level try: in a host that runs the program, an exit', 'runtime.mjs', r'\n      endAfterTry\(runtime\);', '', r"actual: ''"),
+    ('an error in a `defer` hides a failed `try`', 'top-level try: an error in a defer', 'runtime.mjs', r'return this\.failedTry \?\? ', 'return ', 'an error in a defer'),
+    ('a library is loaded after a failed `try`', 'top-level try: a library', 'runtime.mjs', r'if \(!failure\) return;', 'return;', 'Missing expected rejection'),
     ('what a test printed is lost', 'twk test: each way to fail', 'runtime.mjs', r'else printed\.push\(bytes\);', '', 'cleaned up'),
     ('a full memory is no reason', 'twk test: each way to fail', 'test_process.mjs', r'/out of memory/i\.test\(said\)', 'false', 'the process of the test ended with'),
     ('nobody says which test was interrupted', 'twk test: who interrupts', 'test_process.mjs', r'process\.stderr\.write\(`.*\);', '', 'interrupted while this was running'),
@@ -154,7 +159,7 @@ def main():
             if problem := change_file(f'{here}/js_runtime', file, pattern, replacement):
                 return problem
             done = subprocess.run(limited(['node', '--test', '--test-name-pattern', test, f'{here}/js_runtime/exit.test.mjs', f'{here}/js_runtime/twk_test.test.mjs',
-                                          f'{here}/js_runtime/twk_blocks.test.mjs'], LIMIT), capture_output=True,
+                                          f'{here}/js_runtime/twk_blocks.test.mjs', f'{here}/js_runtime/top_level_try.test.mjs'], LIMIT), capture_output=True,
                                   text=True, env={**os.environ, **{name: os.path.realpath(f'{ROOT}/target/{file}') for name, file in (('BOOT_WASM', 'boot.wasm'), ('RENDERER_WASM', 'renderer.wasm'))}},
                                   timeout=10 * LIMIT)
             not_killed(done.returncode, ['node', test])

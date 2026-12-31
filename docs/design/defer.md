@@ -44,7 +44,9 @@ the `defer` statement. Multiple defers in the same block execute in LIFO order:
 
 The top-level initialization sequence of a module acts as an implicit block. A
 top-level `defer` therefore runs after the module's final top-level statement,
-when its initialization completes.
+when its initialization completes. A `try` that ends the program counts as such an end: the
+`defer`s that were reached run first. `lower_core/try_end.tw` puts the call that ends the program into a `defer` of its own, before
+all others, so that it runs last on every way out.
 
 ### Exit paths
 

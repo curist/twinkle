@@ -562,9 +562,11 @@ impl TypeChecker {
                 if let Some(val) = value {
                     let _ = self.synth_expr(val);
                 }
-                // Return at top-level is technically invalid but we'll let the
-                // lowerer handle it (it becomes part of __init__)
-                let _ = span;
+                self.errors.push(TypeError::UnsupportedFeature {
+                    feature: "return outside function",
+                    span: *span,
+                    note: "Return statements are only allowed inside functions".to_string(),
+                });
             }
             Stmt::Defer { expr, span } => {
                 let deferred_ty = self.synth_statement(expr).unwrap_or(MonoType::Void);
@@ -897,6 +899,16 @@ impl TypeChecker {
             }
 
             ExprKind::Try { expr: inner } => {
+                if self.current_function_ret.is_none() && !self.in_function {
+                    self.errors.push(TypeError::UnsupportedFeature {
+                        feature: "try outside function",
+                        span: expr.span,
+                        note: "Only the compiler written in Twinkle can end a program at a \
+                               `try`; stage0 needs it inside a function"
+                            .to_string(),
+                    });
+                    return Err(());
+                }
                 // Derive expected inner type from the enclosing function's return type
                 // so that generic MetaVars in the inner call get solved earlier.
                 // e.g. function returns Result<X, ParseError> → inner expected is

@@ -279,7 +279,12 @@ static tw_ref host_twinkle_runtime_env(tw_ref name) {
   tw_put(r, 0, tw_new_text(value));
   return r;
 }
+static void host_twinkle_runtime_try_failed(tw_ref text) {
+  tw_try_failed(text ? tw_string_bytes(text) : "", tw_string_length(text));
+}
+static void host_twinkle_runtime_end_after_try(void) { tw_end_after_try(); }
 _Noreturn static void host_twinkle_runtime_exit(int64_t code) {
+  tw_end_after_try();
   tw_exit((int)(code & 255));
 }
 static int32_t host_twinkle_runtime_runs_wasm(void) { return false; }

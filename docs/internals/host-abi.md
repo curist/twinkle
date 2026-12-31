@@ -265,6 +265,16 @@ The third arg of `run_wasm`, `source_root`, is the absolute directory that the c
 project-relative `twinkle.debug` paths are safe-joined against when the
 renderer reads a source snippet (empty string disables snippet reads).
 
+### `try` outside of functions
+
+| Import | Signature | Description |
+|---|---|---|
+| `twinkle_runtime.try_failed` | `(ref null $String) → ()` | A `try` in the statements of a module or in a test block met an error with this text. The host remembers it with the place of the call, and returns |
+| `twinkle_runtime.end_after_try` | `() → ()` | Ends the program with that error, and returns if there is none. Called when the `defer`s have run |
+
+From `try_failed` on, the program only goes on for its `defer`s. However it ends then, the host shows this error and gives exit code 1. A program without
+such a `try` does not import them.
+
 ### Tests
 
 | Import | Signature | Description |
@@ -272,7 +282,6 @@ renderer reads a source snippet (empty string disables snippet reads).
 | `twinkle_runtime.test_program` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | For `twk test`: make a program ready to run (bytes, argv, source_root). Returns its number |
 | `twinkle_runtime.run_test` | `(i64, i64, ref null $String) → (ref $Array)` | Run the program with this number for the test with that number, or -1 for the whole program. The text names the test if somebody interrupts it. Returns the exit code, the report of a failure, the numbers of `tests_ran` or `""`, and what a single test printed |
 | `twinkle_runtime.chosen_test` | `() → (i64)` | In a program made of test blocks: the number of the test to run |
-| `twinkle_runtime.test_failed` | `(ref null $String) → ()` | A `try` of a test block met this error. The test has failed, and ends after it |
 | `twinkle_runtime.tests_ran` | `(i64, i64, i64) → (i32)` | How many tests of the suites passed, failed and were left out. True (1) if the host tells the user, so that the program does not |
 
 `twk test` compiles all chosen test blocks of a project into one program. Its entry makes the values of the modules, asks for

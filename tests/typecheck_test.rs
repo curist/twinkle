@@ -652,3 +652,30 @@ fn test_values_are_not_dropped_elsewhere() {
         assert!(joined.contains("Type mismatch"), "{src}: {joined}");
     }
 }
+
+/// Only the compiler written in Twinkle can end a program at a `try`.
+#[test]
+fn test_try_and_return_outside_functions() {
+    let get = "fn get() Int!String { .Ok(1) }\n";
+    for (source, feature) in [
+        ("x := try get()", "try outside function"),
+        (
+            "if true { println(\"${try get()}\") }",
+            "try outside function",
+        ),
+        ("return", "return outside function"),
+        ("for x in [1] { return }", "return outside function"),
+    ] {
+        let errors = check_errors(&format!("{get}{source}\n"));
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        assert!(errors[0].contains(feature), "{source}: {errors:?}");
+    }
+    for source in [
+        "f := fn() Int!String { .Ok(try get()) }",
+        "f := fn(n: Int) { if n > 1 { return } }",
+        "f := fn(x: Int) { y := try get() r: Int!String = .Ok(x + y) r }",
+    ] {
+        let errors = check_errors(&format!("{get}{source}\n"));
+        assert!(errors.is_empty(), "{source}: {errors:?}");
+    }
+}

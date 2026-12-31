@@ -8,6 +8,7 @@ fn known(module: String) Vector<String> {
       "abi_2",
       "args",
       "cwd",
+      "end_after_try",
       "env",
       "eprint",
       "eprintln",
@@ -53,6 +54,7 @@ fn known(module: String) Vector<String> {
       "touch",
       // Only for `boot/native_trace_renderer.tw`, and clang finds it nowhere else.
       "trace_part",
+      "try_failed",
       "write_buffer_raw",
       "write_bytes",
       "write_file",

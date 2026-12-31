@@ -746,6 +746,10 @@ extern struct tw_report {
 extern bool tw_program_runs; // or is only about to start
 // Shows the error and ends the program, which is not needed any more. Everything here stays as it is until then.
 _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_trace *trace);
+// A `try` outside of functions met an error with this text, which nobody receives. The program goes on only for its
+// `defer`s, and then ends with this error, whatever they do. `tw_end_after_try` returns if there is none.
+void tw_try_failed(const char *message, size_t length);
+void tw_end_after_try(void);
 // Prints the message without its trace, and ends the program.
 _Noreturn void tw_report_plainly(void);
 // Prints it with its trace.
