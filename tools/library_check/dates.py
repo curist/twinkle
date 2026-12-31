@@ -79,7 +79,7 @@ def time_text(r, least=1):
 
 def moment_text(r):
     zone = r.choice(['Z', 'Z', 'z', f'{r.choice("+-")}{two(r, 23)}:{two(r, 59)}', f'{r.choice("+-")}{two(r, 23)}:{two(r, 59)}'])
-    return date_text(r) + r.choice('TTTTt') + time_text(r, 2) + zone
+    return date_text(r) + r.choice('TTTTt') + (time_text(r, 2) if r.random() < .85 else time_text(r)[:5]) + zone
 
 
 def http_text(r):
@@ -89,11 +89,22 @@ def http_text(r):
 
 
 def bent(r, text):
-    """The same text with something else in one place, as often between the numbers as in them, or without its end."""
-    if r.random() < .15:
-        return text[:r.randint(0, len(text))]
-    places = r.choice([[i for i, c in enumerate(text) if c.isdigit() == digit] for digit in (True, False)])
-    at = r.choice(places)
+    """The same text with one mistake, as people and programs make them."""
+    signs = [i for i, c in enumerate(text) if not c.isdigit()]
+    k = r.random()
+    if k < .15:                                                # it ends before or after a sign
+        return text[:r.choice(signs) + r.randint(0, 1)]
+    if k < .25:                                                # it goes on
+        return text + r.choice(PIECES_OF_TEXT)
+    if k < .4:                                                 # a part is missing, with its sign or without
+        at = r.choice(signs)
+        end = next((i for i in range(at + 1, len(text)) if not text[i].isdigit()), len(text))
+        return text[:at + r.randint(0, 1)] + text[end:]
+    if k < .6:                                                 # as many bytes, and another letter
+        piece = r.choice(['é', '日', '👍'])
+        at = r.randint(0, max(len(text) - len(piece.encode()), 0))
+        return text[:at] + piece + text[at + len(piece.encode()):]
+    at = r.choice(r.choice([signs, [i for i, c in enumerate(text) if c.isdigit()]]))
     return text[:at] + r.choice([p for p in PIECES_OF_TEXT if len(p) == 1]) + text[at + 1:]
 
 
