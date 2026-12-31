@@ -1124,21 +1124,40 @@ type ImportTypeRegistration = .{ env: ResolvedEnv, type_ids: Dict<Int, TypeId> }
 // show that name, whatever the importer calls the type.
 fn with_imported_types(env: ResolvedEnv, exports: ModuleExports) ResolvedEnv {
   for exported in exports.all_exported_types() {
-    origin := case exported.origin {
-      .Some(origin) => origin,
-      .None => continue,
-    }
-    known := env.lookup_type_by_id(exported.entry.id)
-
-    if known.is_none() or known.and_then(fn(entry) { entry.def }).is_none() {
-      env = .add_foreign_type(exported.entry, exported.name).set_type_origin(
-        exported.entry.id,
-        origin,
-      )
+    case exported.origin {
+      .Some(origin) => env = .with_unknown_type(exported.entry, exported.name, origin),
+      .None => {},
     }
   }
 
   env
+}
+
+fn with_unknown_type(env: ResolvedEnv, entry: TypeEntry, name: String, origin: String) ResolvedEnv {
+  known := env.lookup_type_by_id(entry.id)
+
+  if known.is_some() and known.and_then(fn(entry) { entry.def }).is_some() {
+    return env
+  }
+
+  env.add_foreign_type(entry, name).set_type_origin(entry.id, origin)
+}
+
+/// The environments of modules that import each other, each with the types that any of them knows. Such a type can come with the result
+/// of a function that has none written down, and that is only found while they are checked.
+pub fn with_types_of_cycle(envs: Vector<ResolvedEnv>) Vector<ResolvedEnv> {
+  collect env in envs {
+    for other in envs {
+      for entry, i in other.types {
+        case other.type_origins[entry.id.id] {
+          .Some(origin) => env = .with_unknown_type(entry, other.type_names[i], origin),
+          .None => {},
+        }
+      }
+    }
+
+    env
+  }
 }
 
 fn register_imported_interface_types(

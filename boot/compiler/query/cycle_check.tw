@@ -18,7 +18,7 @@ use compiler.query.unit.{
 }
 use compiler.resolver.{
   ExportedType, ModuleExports, OwnMethod, ResolvedEnv, TypeEntry, duplicate_method, duplicate_type,
-  extract_exports_for_module, has_top_level_statements, with_methods_of_cycle,
+  extract_exports_for_module, has_top_level_statements, with_methods_of_cycle, with_types_of_cycle,
 }
 use lib.source.diagnostics as diag
 use lib.source.identity
@@ -580,6 +580,7 @@ pub fn check_cycle(unit: Unit, key: Int?) UnitResult {
 
     tc_env
   }
+  check_envs = with_types_of_cycle(check_envs)
   check_envs = with_methods_of_cycle(collect mc, i in step_c {
     .{ path: mc.canonical, env: check_envs[i] }
   })
