@@ -1,20 +1,94 @@
-//! The app of `hello_net.tw`: it knows of requests and responses only, so a test can call it.
+//! The app: which handler answers what. It gets everything that it needs, so the tests call it without a server.
 
-use tiny_http.{Request, Response, text}
+use @std.http.router
+use @std.http
+use @std.http.{Handler, Response}
+use @std.json
 
-pub fn hello(req: Request) Response {
-  case req.path {
-    "/" => text(.Ok, "Hello from Twinkle!\n"),
-    "/echo" => if req.method == "POST" {
-      .{ status: .Ok, headers: [], body: req.body }
-    } else {
-      text(.MethodNotAllowed, "Send something with POST.\n")
-    },
-    "/error" => error("this handler has a mistake"),
-    _ => if req.path.starts_with("/hello/") {
-      text(.Ok, "Hello ${req.path[7..req.path.len()]}!\n")
-    } else {
-      text(.NotFound, "There is nothing at ${req.path}.\n")
-    },
+use auth
+use pages
+use users.{Users}
+
+pub type Services = .{
+  users: Users,
+  /// Who sends it may delete users.
+  admin_token: String,
+  /// Waits for so many milliseconds.
+  pause: fn(Int) Void,
+}
+
+pub fn new(s: Services) Handler {
+  router
+    .new()
+    .get("/", fn(_) { list(s.users) })
+    .post("/users", fn(_) { add(s.users) })
+    .get("/api/users/:id", fn(params) { show(s.users, id_of(params.get("id"))) })
+    .delete(
+      "/api/users/:id",
+      fn(params) {
+        auth.with_admin(s.admin_token, fn(_, _) { remove(s.users, id_of(params.get("id"))) })
+      },
+    )
+    .get("/seconds", fn(_) { seconds(s.pause) })
+    .handler()
+}
+
+fn id_of(param: String?) Int? {
+  param.and_then(Int.from_string)
+}
+
+fn list(users: Users) Handler {
+  fn(_) { http.html(pages.list(users.all(), .None)) }
+}
+
+fn add(users: Users) Handler {
+  fn(req) {
+    name := req.form().and_then(fn(form) { form.get("name") }).unwrap_or("").trim()
+    if name == "" {
+      return http
+        .html(pages.list(users.all(), .Some("A user needs a name.")))
+        .with_status(.UnprocessableContent)
+    }
+    _ := users.add(name)
+
+    // Then reloading the page does not add the user again.
+    http.redirect("/")
+  }
+}
+
+fn show(users: Users, id: Int?) Handler {
+  fn(_) {
+    case id.and_then(users.find) {
+      .Some(user) => http.json(json.object([("id", .Int(user.id)), ("name", .Str(user.name))])),
+      .None => no_such_user(),
+    }
+  }
+}
+
+fn remove(users: Users, id: Int?) Response {
+  if id.map(users.remove).unwrap_or(false) {
+    http.empty(.NoContent)
+  } else {
+    no_such_user()
+  }
+}
+
+fn no_such_user() Response {
+  http.json(json.object([("error", .Str("no such user"))])).with_status(.NotFound)
+}
+
+// The seconds since the client came, as events that `new EventSource("/seconds")` in a page gets.
+fn seconds(pause: fn(Int) Void) Handler {
+  fn(_) {
+    http.stream(
+      "text/event-stream",
+      fn(out) {
+        n := 0
+        for out.send("data: ${n}\n\n".utf8_bytes()).is_ok() {
+          pause(1000)
+          n = .inc()
+        }
+      },
+    )
   }
 }
