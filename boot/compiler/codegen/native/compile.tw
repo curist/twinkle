@@ -1,32 +1,40 @@
-//! From functions in SSA form to machine code that only has to be put into memory or a file.
+//! From a function in SSA form to machine code that only has to be put into memory or a file.
 
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.place.{Data, Placed, place}
-use compiler.codegen.native.processor.{Processor}
+use compiler.codegen.native.processor.{Piece, Processor}
 use compiler.codegen.native.registers.{allocate}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.target.{Target}
 use compiler.parts
 
-pub fn compile(functions: Vector<Function>, data: Data, target: Target) Result<Placed, String> {
+/// The code of one function. Nothing here looks at another function.
+pub fn compile(f: Function, target: Target) Result<Piece, String> {
   case target.cpu {
-    .Arm64 => compile_for(arm64, functions, data),
-    .X64 => .Err("no support for x86-64 yet"),
+    .Arm64 => compile_for(arm64, f),
+    .X64 => .Err(no_x64),
   }
 }
 
+pub fn place_for(pieces: Vector<Piece>, data: Data, target: Target) Result<Placed, String> {
+  case target.cpu {
+    .Arm64 => place(arm64, pieces, data),
+    .X64 => .Err(no_x64),
+  }
+}
+
+no_x64 := "no support for x86-64 yet"
+
 /// Only here is `I` known. All that comes behind is about bytes.
-pub fn compile_for<I>(p: Processor<I>, functions: Vector<Function>, data: Data) Result<
+pub fn compile_for<I>(p: Processor<I>, f: Function) Result<Piece, String> {
+  p.select(f).map(fn(selected) { p.encode(allocate(p, selected)) })
+}
+
+pub fn compile_all<I>(p: Processor<I>, functions: Vector<Function>, data: Data) Result<
   Placed,
   String,
 > {
-  made := parts.map(
-    functions,
-    fn(f) {
-      p.select(f).map(fn(selected) { p.encode(allocate(p, selected)) })
-    },
-  )
-  pieces := collect piece in made {
+  pieces := collect piece in parts.map(functions, fn(f) { compile_for(p, f) }) {
     try piece
   }
   place(p, pieces, data)

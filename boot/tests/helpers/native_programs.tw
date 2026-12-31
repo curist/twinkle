@@ -48,7 +48,7 @@ pub fn call_source(c: Case) String {
 }
 
 /// The functions of the program that the cases call, and all that these call, and those of `by_hand`.
-pub fn compiled(source: String, cases: Vector<Case>) Result<WholeProgram, String> {
+pub fn compiled(source: String, cases: Vector<Case>) Result<WholeProgram<Function>, String> {
   lines := cases.map(fn(c) {
     "println(\"\${${call_source(c)}}\")"
   })
@@ -89,7 +89,7 @@ fn made_in_place(f: FuncDef) Bool {
   f.body.len() == 0 and f.results.len() > 0
 }
 
-pub fn from(linked: LinkedModule, names: Vector<String>) Result<WholeProgram, String> {
+pub fn from(linked: LinkedModule, names: Vector<String>) Result<WholeProgram<Function>, String> {
   all: Dict<String, FuncDef> = Dict.new()
   for f in linked.funcs {
     all[f.name] = f
@@ -168,7 +168,7 @@ pub fn program(functions: Vector<Function>) Program {
 }
 
 /// Memory with the constants and globals.
-pub fn started(c: WholeProgram, program: Program) Memory {
+pub fn started(c: WholeProgram<Function>, program: Program) Memory {
   memory := run_ssa.new_memory()
   for d in c.constants {
     memory = .with_constant(of_data(d.name), d.bytes)
@@ -177,15 +177,15 @@ pub fn started(c: WholeProgram, program: Program) Memory {
   after
 }
 
-pub fn run(compiled: WholeProgram, program: Program, c: Case) Outcome {
+pub fn run(compiled: WholeProgram<Function>, program: Program, c: Case) Outcome {
   (_, outcome) := started(compiled, program).run_in(program, symbol(c.function), c.args)
   outcome
 }
 
 // ── For tools/native/machine_code/program.c ────────────────────────────
 
-/// A call of a function by its symbol, and whether it traps.
-pub type Call = .{ symbol: String, args: Vector<Number>, traps: Bool }
+/// A call of a function by its symbol, what kind of number it gives, and whether it traps.
+pub type Call = .{ symbol: String, gives: Kind, args: Vector<Number>, traps: Bool }
 
 fn argument(n: Number) String {
   case n {
@@ -204,8 +204,7 @@ fn kind_text(kind: Kind) String {
 }
 
 /// What the runtime has to know of the code, and which calls it makes.
-pub fn plan(c: WholeProgram, placed: Placed, calls: Vector<Call>) Vector<String> {
-  all := program(c.functions)
+pub fn plan<F>(c: WholeProgram<F>, placed: Placed, calls: Vector<Call>) Vector<String> {
   start_of := fn(symbol: String) { placed.starts[symbol].unwrap() }
   [
     "first_type ${objects.first_type_of_program}",
@@ -254,8 +253,9 @@ pub fn plan(c: WholeProgram, placed: Placed, calls: Vector<Call>) Vector<String>
         } else {
           "call"
         }
-        kind := kind_text(all[call.symbol].unwrap().results[0])
-        "${what} ${start_of(call.symbol)} ${kind} ${call.args.map(argument).join(" ")}"
+        "${what} ${start_of(call.symbol)} ${kind_text(call.gives)} ${call.args
+          .map(argument)
+          .join(" ")}"
       }),
     )
 }

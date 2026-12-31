@@ -8,7 +8,7 @@ use compiler.codegen.c.module.{Starts}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.arm64.instructions.{Handed, bytes_on_stack}
 use compiler.codegen.native.arm64.processor.{arm64}
-use compiler.codegen.native.compile.{compile}
+use compiler.codegen.native.compile.{compile_all}
 use compiler.codegen.native.make_ssa.{Signatures}
 use compiler.codegen.native.place.{Data, no_data, place}
 use compiler.codegen.native.processor.{Fixup, Piece}
@@ -38,7 +38,7 @@ fn all_steps(functions: Vector<Function>, signatures: Signatures, data: Data) Re
 
   // Only those: each value has to be saved for the caller.
   try machine_code.check(machine_code.only_kept(arm64), functions, signatures)
-  _ := try compile(functions, data, .{ cpu: .Arm64, system: .MacOs })
+  _ := try compile_all(arm64, functions, data)
   .Ok
 }
 
@@ -118,7 +118,13 @@ fn test_random_functions_give_the_same_as_wasm() Result<Void, String> {
 
 fn problems_of(change: fn(LinkedModule) LinkedModule, starts: Starts) Vector<String> {
   program := change(machine_code.linked([long_functions.one()]))
-  case whole_program(program, starts) {
+  case whole_program(
+    program,
+    starts,
+    fn(f) {
+      .Ok(f)
+    },
+  ) {
     .Ok(_) => [],
     .Err(problems) => problems,
   }

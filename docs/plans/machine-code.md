@@ -200,8 +200,8 @@ V8 runs the tasks of the program on one thread, but compiles and collects on oth
 - **For the compiler, more than half of the gap is that clang puts small functions of the program into their callers.** Our optimizer does that too, but stops earlier. In `strings`, `is_alnum` calls `in_range` twice for each byte.
 - **Vectors matter little,** at most a tenth of the instructions of the gap in `number_loops`.
 - **What is left is in the code of one function.** From a profile (`tools/native/machine_code_profile.py`) and the code at its hot places. None of these was measured alone:
-  - The same index is checked three times for one byte of a string: against the length of the string, against the range of 32 bits, and against the length of the array.
-  - A comparison that is put together with `and` becomes a number first, and then a jump. Clang jumps twice, or uses `ccmp`.
+  - The same index was checked three times for one byte of a string: against the length of the string, against the range of 32 bits, and against the length of the array. Now it is twice, see below.
+  - A comparison that is put together with `and` became a number first, and then a jump. Now it is one jump.
   - In `tail_calls`, 23% of the ticks are at reads and writes of the stack. Each function in a circle of tail calls saves its registers and loads them again for the next one, one by one. In `strings` it is 4% and in the compiler too, so registers are not where most programs lose.
 - **What this says about the next step:** registers in loops can win something in `number_loops` and `tail_calls`. For programs like the compiler, merging small functions is worth more, and it would help Wasm and C too.
 
@@ -209,12 +209,12 @@ V8 runs the tasks of the program on one thread, but compiles and collects on oth
 
 | | Ours | Write C | clang `-O0` | clang `-O2` |
 | --- | --- | --- | --- | --- |
-| The whole compiler | 73,369 M | 22,431 M | 330,895 M | 650,061 M |
-| Its longest functions | 8,310 M | 2,154 M | 6,403 M | 7,712 M |
-| Long random functions, with many variables and very short blocks | 8,956 M | 1,092 M | 5,364 M | 5,431 M |
+| The whole compiler | 71,597 M | 22,767 M | 328,461 M | 646,342 M |
+| Its longest functions | 8,249 M | 2,149 M | 5,644 M | 7,324 M |
+| Long random functions, with many variables and very short blocks | 8,704 M | 1,463 M | 5,366 M | 5,434 M |
 
-- **The whole compiler: 4.8 times less than C and `-O0` together,** and 9.2 times less than C and `-O2`.
-- **The longest: about as much as C and `-O0` together,** and 1.2 times less than C and `-O2`. More than half of ours is the register allocator. With the random functions, which are even harder, it is more than three quarters, and ours needs 1.4 times as much as C and `-O0`.
+- **The whole compiler: 4.9 times less than C and `-O0` together,** and 9.3 times less than C and `-O2`.
+- **The longest: about as much as C and `-O0` together,** and 1.1 times less than C and `-O2`. More than half of ours is the register allocator. With the random functions, which are even harder, it is more than three quarters, and ours needs 1.3 times as much as C and `-O0`.
 - **Where a task can be stopped is decided in the first step now,** and that needs the graph of all calls. This step costs more than it did with the functions alone. That the graph is the reason was not measured.
 - **No step gets out of hand with the length any more.** Functions that are four times as long need at most about five times the work, and the script checks that.
 - **A function value with a whole state in it is expensive.** `c.steps.any(fn(v) { c.needed[v.id] })` makes a second owner of `c`, so that the next write to each vector in it has to copy. That and other needless copies cost 11% to 13% of the instructions in this table. A profile with callers
@@ -223,7 +223,7 @@ V8 runs the tasks of the program on one thread, but compiles and collects on oth
 
 **So making the code is cheap for a whole program, and for long functions no better than clang without optimizing.**
 
-The code of `fib` shows where simple steps are left for later: a jump over a jump, and a result that is copied to another register and back before the function ends.
+The code of `fib` shows a simple step that is left for later: a result is copied to another register and back before the function ends.
 
 ## Settled so far
 
@@ -454,6 +454,16 @@ Agreed with the author as good enough for an early version. Each part is a known
 
 The guess is 50 to 70% of the speed of clang's `-O2`. No paper below measures this combination against LLVM, so stage 2 has to.
 
+**Two things that were better in clang's code, now in ours too** (January 1, 2027). Counted one after the other:
+
+- **An index is compared once with the length, without a sign.** A negative number is a very large one then, so `0 <= i and i < len` is one comparison, and nobody has to ask after it whether the number fits into 32 bits. This is in the shared emitter (`codegen/emit/arrays.tw`), so Wasm and C have it
+  as well. Instructions of our machine code: `strings` 15.0% less, `tail_calls` 7.8%, the compiler 3.6%, `string_search` 3.4%, `parser` 3.1%, all others 0.4 to 1.8%. On V8 `strings` has 15% less, `tail_calls` 8% and `parser` 2.5%.
+- **A comparison that decides about a jump does not become a number first.** `known_branches.tw` finds blocks that only ask for a condition which is already decided on the way there, and leads each way on. What is left of `and` and `or` becomes `ccmp`: the second comparison only counts if the first one was true.
+  And where the next block does nothing, the opposite condition saves a second jump. All together: `strings` and `awfy` 5.9% less, `number_loops` 4.6%, `calls` 3.6%, `parser` 3.0%, the compiler 2.8%, all others 1.0 to 2.7%. The code is 2% shorter. Making that of the compiler takes 1.6% more
+  instructions.
+
+In a small loop that counts words, both together save 23% of the instructions. Clang's code still has far fewer there. Most of the rest are the two calls of `in_range` for each byte, and the length that is read again each time.
+
 ## Better registers in loops
 
 **Tried on January 1, 2027, and not kept.** A test confirmed what reading had suggested: the allocator does not know about loops when it decides who gives up a register. A value that is read at the start of a loop looks unused until behind the loop. So it went to the stack in each round,
@@ -511,28 +521,30 @@ error, should stay.
 
 ## The memory it takes to make code
 
-Making the code of the compiler takes 2.7 GB with one thread at its highest point. **Most of that is garbage that nobody has collected yet.** The same run also ends well if the heap may only have 1.5 GB, and not with 1 GB. What the collector still found in use, at most, up to the end of each step
-(a collection was forced there, one thread):
+**Functions are finished one by one.** `whole_program` gets a function that makes something from the SSA form of each of them, and calls it right behind `make_ssa`. For machine code that is `compile`, which chooses instructions, gives out registers and writes bytes. So only the SSA form of one
+function for each task is in use. Tests give `whole_program` a function that changes nothing and get the SSA form of all. An error in one function does not keep the others from being tried, so all problems are still said at once.
 
-| Up to the end of | In use |
-| --- | --- |
-| `LinkedModule` | 269 MB |
-| SSA for all functions | 560 MB |
-| The code of all functions | 642 MB |
+For the code of the compiler, on January 1, 2027. The bytes are the same as before, with one thread and with several:
 
-So there are two separate causes:
+| | Before | Now, one thread | Now, ten threads |
+| --- | --- | --- | --- |
+| Highest point of the process, with the usual limit for the heap | 2.73 GB | 2.19 GB | 2.25 GB |
+| In use, at most after a collection | 658 MB | 306 MB | 423 MB |
+| Smallest limit for the heap that is enough | between 800 and 1000 MB | between 500 and 600 MB | between 500 and 600 MB |
+| Instructions | 117,700 M | 109,400 M | 113,200 M |
 
-- **Much is made and soon thrown away.** New arrays alone were 11.2 GB before the copies were removed. Fewer small vectors help here, and also with time.
-- **All functions wait for each other.** `whole_program` makes the SSA form of all of them, and only then does `compile` choose instructions, give out registers and write bytes. The SSA form is the largest part of what is in use, about 290 MB.
+**What is left at the highest point is garbage** that no collection has looked for yet. The collector lets a program make much before it starts again, a choice of time against memory for all programs. A limit changes that choice (one thread):
 
-**Functions could be finished one by one.** `select`, `allocate` and `encode` look at one function only. `make_ssa` needs one function and what `program_of` knows about the whole program. Placing needs the finished bytes, the names that they use and the constants. So one `parts.map` could go
-from `FuncDef` to `Piece`, and the SSA form of a function would be garbage right after it. Three things would change:
+| `TW_HEAP_MB` | Highest point | Instructions |
+| --- | --- | --- |
+| The usual one, 12 GB | 2.19 GB | 109,400 M |
+| 1500 | 1.71 GB | 111,800 M |
+| 1000 | 1.16 GB | 143,000 M |
+| 600 | 0.71 GB | 180,100 M |
 
-- `WholeProgram` would have pieces in place of functions. Tests that look at the SSA form or change it, as those of the turns of tasks do, need a way in between.
-- An error in one function would come after others have been finished. All problems still have to be collected, as now.
-- `LinkedModule` stays until the last function is done, since the tasks share it. Dropping its functions one by one as well would need another way to hand them out.
+For comparison, the compiler that C makes needs 1.28 GB at its highest point to write Wasm of its own source. So less is only to be had with less garbage: new arrays alone were 11.2 GB before the copies were removed. Fewer small vectors help here, and also with time. The other way is another choice in the collector.
 
-By these numbers what is in use would go down to between 350 and 400 MB. That is an estimate. The highest point also depends on when the collector runs, so it has to be measured. **Not built.**
+`LinkedModule` stays until the last function is done, since the tasks share it. It is the largest part of what is in use now, 269 MB.
 
 ## What the papers say
 

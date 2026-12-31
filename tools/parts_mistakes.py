@@ -17,6 +17,7 @@ BYTES = 'compiler/codegen/wasm.tw'
 GENERIC = 'compiler/monomorphize.tw'
 FILES = 'compiler/query/files.tw'
 C_MODULE = 'compiler/codegen/c/module.tw'
+MACHINE_CODE = 'compiler/codegen/native/program.tw'
 ANALYSIS = 'compiler/query/analyze.tw'
 
 MISTAKES = [
@@ -98,6 +99,11 @@ MISTAKES = [
     ('a check keeps what it finds of a module', ANALYSIS,
      '      keep: fn(_, _) {\n        {}\n      },\n      changes: fn(_) {\n        []\n      },',
      '      keep: fn(_, found) { found.changes },\n      changes: fn(changes) { changes },'),
+    ('one task makes machine code', MACHINE_CODE, 'parts.map(prepared.ours,', 'prepared.ours.map('),
+    ('functions of machine code are in the order in which they are finished', MACHINE_CODE,
+     'for made in parts.map(prepared.ours, fn(f) { finish(try make_ssa(f, known)) }) {',
+     'finished := Cell.new([])\n  _ := parts.map(prepared.ours, fn(f) {\n    made := finish(try make_ssa(f, known))\n'
+     '    finished.update(fn(all) { all.append(made) })\n    made\n  })\n  for made in finished.get() {'),
     ('errors for the methods of a cycle get lost', ANALYSIS, 'concat(names.taken)', 'concat([])'),
 ]
 

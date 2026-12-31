@@ -1,4 +1,4 @@
-//! A whole program in SSA form, and what whoever starts it has to know. The C backend has the same in `boot/compiler/codegen/c/module.tw`.
+//! A whole program for the code generator, and what whoever starts it has to know. The C backend has the same in `boot/compiler/codegen/c/module.tw`.
 
 use compiler.codegen.c.call_graph.{call_graph}
 use compiler.codegen.c.checks.{with_checks}
@@ -18,8 +18,9 @@ use compiler.parts
 /// How many pages the linear memory has at the start, and at most. 0 for a program without one.
 pub type Pages = .{ first: Int, most: Int }
 
-pub type WholeProgram = .{
-  functions: Vector<Function>,
+/// `F` is what each function has become: an `ssa.Function`, or a `Piece` of machine code.
+pub type WholeProgram<F> = .{
+  functions: Vector<F>,
   // Those with a place of their own.
   globals: Vector<GlobalDef>,
   constants: Vector<DataSegment>,
@@ -38,8 +39,13 @@ start_of_program := "start of the program"
 // Making one function takes longer than several with as much code, since more values live at the same time.
 globals_in_function := 50
 
-/// The program, or all that it has and the code generator does not know yet.
-pub fn whole_program(linked: LinkedModule, starts: Starts) Result<WholeProgram, Vector<String>> {
+/// The program, or all that it has and the code generator does not know yet. `finish` makes a function from its SSA form, which
+/// is garbage at once. So that of one function for each task is in use, and not that of all.
+pub fn whole_program<F>(
+  linked: LinkedModule,
+  starts: Starts,
+  finish: fn(Function) Result<F, String>,
+) Result<WholeProgram<F>, Vector<String>> {
   problems := unsupported(linked, starts)
   if problems.len() > 0 {
     return .Err(problems)
@@ -48,8 +54,8 @@ pub fn whole_program(linked: LinkedModule, starts: Starts) Result<WholeProgram, 
   linked = prepared.linked
   signatures := calls.signatures(linked)
   known := program_of(linked)
-  functions: Vector<Function> = []
-  for made in parts.map(prepared.ours, fn(f) { make_ssa(f, known) }) {
+  functions: Vector<F> = []
+  for made in parts.map(prepared.ours, fn(f) { finish(try make_ssa(f, known)) }) {
     case made {
       .Ok(f) => functions = .append(f),
       .Err(problem) => problems = .append(problem),
@@ -154,7 +160,7 @@ pub fn values_of(globals: Vector<GlobalDef>) Vector<Instr> {
   })
 }
 
-pub fn data(p: WholeProgram) Data {
+pub fn data<F>(p: WholeProgram<F>) Data {
   data_of(p.constants, p.globals)
 }
 

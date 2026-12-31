@@ -7,7 +7,7 @@ use @std.fs
 use @std.proc
 
 use compiler.codegen.native.arm64.processor.{arm64}
-use compiler.codegen.native.compile.{compile_for}
+use compiler.codegen.native.compile.{compile_all}
 use tests.helpers.native_programs
 use tests.helpers.native_programs.{Case}
 
@@ -31,11 +31,10 @@ folder := args[1]
 source := unwrap_file(fs.read_text(args[2]))
 c := Case.{ function: args[3], args: [.I(Int.from_string(args[4]).unwrap())] }
 compiled := unwrap(native_programs.compiled(source, [c]))
-placed := unwrap(compile_for(arm64, compiled.functions, compiled.data()))
-plan := compiled.plan(
-  placed,
-  [.{ symbol: native_programs.symbol(c.function), args: c.args, traps: false }],
-)
+placed := unwrap(compile_all(arm64, compiled.functions, compiled.data()))
+symbol := native_programs.symbol(c.function)
+gives := native_programs.program(compiled.functions)[symbol].unwrap().results[0]
+plan := native_programs.plan(compiled, placed, [.{ symbol, gives, args: c.args, traps: false }])
 path := "${folder}/${c.function}"
 unwrap_file(fs.write_bytes("${path}.code", placed.bytes))
 unwrap_file(fs.write_text("${path}.plan", "${plan.join("\n")}\n"))

@@ -3,7 +3,7 @@ use @std.fs
 use @std.proc
 
 use compiler.codegen.native.arm64.processor.{arm64}
-use compiler.codegen.native.compile.{compile_for}
+use compiler.codegen.native.compile.{compile_all}
 use tests.helpers.by_hand
 use tests.helpers.collections
 use tests.helpers.long_functions
@@ -142,7 +142,7 @@ fn main(folder: String, seed: Int, groups: Int) Void {
   write("${folder}/program.tw", [program_source(program, cases, traps)])
   planned := collect call, i in calls {
     (symbol, args) := call
-    Call.{ symbol, args, traps: traps[i] }
+    Call.{ symbol, gives: program[symbol].unwrap().results[0], args, traps: traps[i] }
   }
 
   for registers in [
@@ -152,7 +152,7 @@ fn main(folder: String, seed: Int, groups: Int) Void {
     ("kept_in_calls", machine_code.only_kept(arm64)),
   ] {
     (name, processor) := registers
-    placed := unwrap(compile_for(processor, compiled.functions, compiled.data()))
+    placed := unwrap(compile_all(processor, compiled.functions, compiled.data()))
     unwrap(
       fs
         .write_bytes("${folder}/${name}.code", placed.bytes)

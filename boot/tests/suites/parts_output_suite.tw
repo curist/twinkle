@@ -29,8 +29,14 @@ use compiler.codegen.debug_lines.{Code, locate}
 use compiler.codegen.emit.iterators.{iterator_functions}
 use compiler.codegen.emit.{emit_module}
 use compiler.codegen.insert_boundaries.{insert_boundaries}
-use compiler.codegen.linker.{link_reachable}
+use compiler.codegen.linker.{LinkedModule, link_reachable}
 use compiler.codegen.mutvec_region
+use compiler.codegen.native.calls
+use compiler.codegen.native.compile.{compile, place_for}
+use compiler.codegen.native.make_ssa.{program_of}
+use compiler.codegen.native.processor.{Piece}
+use compiler.codegen.native.program.{WholeProgram, prepare, whole_program}
+use compiler.codegen.native.target.{Target}
 use compiler.codegen.refs.{declared}
 use compiler.codegen.runtime.owned_vec.{with_ownership}
 use compiler.codegen.share_locals.{share_locals}
@@ -121,6 +127,27 @@ fn test_c() Result<Void, String> {
   try same_in_parts(fn() { c(src) })
   with_tasks := try with_tasks()
   same_in_parts(fn() { c(with_tasks) })
+}
+
+processor := Target.{ cpu: .Arm64, system: .MacOs }
+
+fn pieces(linked: LinkedModule) Result<WholeProgram<Piece>, String> {
+  whole_program(linked, .Once, fn(f) { compile(f, processor) }).map_err(fn(problems) { problems.join(
+    "\n",
+  ) })
+}
+
+fn machine_code(src: String) Result<String, String> {
+  made := try pieces(programs.link(try programs.compile_native(src)))
+  placed := try place_for(made.functions, made.data(), processor)
+  .Ok("${placed.starts}\n${placed.bytes}")
+}
+
+fn test_machine_code() Result<Void, String> {
+  src := try program()
+  try same_in_parts(fn() { machine_code(src) })
+  with_tasks := try with_tasks()
+  same_in_parts(fn() { machine_code(with_tasks) })
 }
 
 // Many functions have a fault, and the first one is reported.
@@ -392,6 +419,23 @@ fn test_writing() Result<Void, String> {
   )
   try assert.ok(with_names >= stripped + 2 * positions, "one task writes the names")
   native := programs.link(try programs.compile_native(try with_tasks()))
+
+  // Machine code comes after what the whole program is asked for.
+  asked := runs_of(
+    4,
+    fn() {
+      known := prepare(native).linked
+      _ := calls.signatures(known)
+      _ := program_of(known)
+    },
+  )
+  with_code := runs_of(
+    4,
+    fn() {
+      _ := pieces(native)
+    },
+  )
+  try assert.ok(with_code >= asked + positions, "one task makes machine code")
   types := types_of(native.types)
   calls := call_graph(types.ids, native)
   spans := collect f in linked.funcs {
@@ -528,6 +572,7 @@ pub fn suite() runner.Suite {
     .suite("output in parts")
     .test("Wasm", test_wasm)
     .test("C", test_c)
+    .test("machine code", test_machine_code)
     .test("messages", test_message)
     .test("records that contain each other", test_records_that_contain_each_other)
     .test("making Core is divided", test_making_core)

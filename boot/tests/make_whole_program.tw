@@ -8,9 +8,11 @@ use @std.fs
 use @std.proc
 use @std.time
 
-use compiler.codegen.native.compile.{compile}
+use compiler.codegen.native.compile.{compile, place_for}
+use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.native.ssa.{Function}
+use compiler.codegen.native.target.{Target}
 use compiler.pipeline
 use tests.helpers.native_programs
 
@@ -71,20 +73,27 @@ linked := case pipeline.compile_entry_path_native(entry) {
 
 at = took("front", at)
 
-program := case whole_program(linked.code, linked.starts) {
+target := Target.{ cpu: .Arm64, system: .MacOs }
+
+fn finish(f: Function) Result<Piece, String> {
+  compile(
+    if args.len() > 3 {
+      with_checks(f, args[3])
+    } else {
+      f
+    },
+    target,
+  )
+}
+
+program := case whole_program(linked.code, linked.starts, finish) {
   .Ok(program) => program,
   .Err(problems) => {
     eprintln(problems.join("\n"))
     proc.exit(4)
   },
 }
-if args.len() > 3 {
-  program.functions = .map(fn(f) { with_checks(f, args[3]) })
-}
-
-at = took("ssa", at)
-
-placed := unwrap(compile(program.functions, program.data(), .{ cpu: .Arm64, system: .MacOs }))
+placed := unwrap(place_for(program.functions, program.data(), target))
 
 at = took("code", at)
 

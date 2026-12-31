@@ -155,9 +155,9 @@ def measure_compiler(folder, twk, runs):
             counted([f'{folder}/make_{threads}', MAIN, f'{folder}/again'], counts)
             said = run([f'{folder}/make_{threads}', MAIN, f'{folder}/again'], env={**os.environ, 'TWINKLE_TIMINGS': '1'}).stderr
             steps.add(**{name: float(ms) for name, ms in re.findall(r'\[step (\w+)\] ([\d.]+)', said)})
-        rows.append([threads, *(f'{steps.of[s]:,.0f}' for s in ('front', 'ssa', 'code', 'files')),
+        rows.append([threads, *(f'{steps.of[s]:,.0f}' for s in ('front', 'code', 'files')),
                      *(f'{counts.of[what]:,.0f}' for what in ('ms', 'cycles', 'instructions', 'memory'))])
-    table(['making the compiler', 'ms, source to LinkedModule', 'SSA', 'code', 'files', 'ms, all', 'M cycles', 'M instructions', 'MB'], rows)
+    table(['making the compiler', 'ms, source to LinkedModule', 'code', 'files', 'ms, all', 'M cycles', 'M instructions', 'MB'], rows)
 
 
 def first_line(command, environment):
