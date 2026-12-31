@@ -111,6 +111,8 @@ pub fn suite() runner.Suite {
           "2026-12-31T07:52:10+2:00",
           "2026-12-31T07:52:10+02:00Z",
           "2026-12-31T07:52:10Z+02:00",
+          "2026-12-31T07:52:10Z02:00",
+          "2026-12-31T07:52:10z02:00",
           "2026-12-31T07:52:10+02:00:00",
           "2026-12-31T07:52:10 02:00",
           "2026-12-31T07:52+02:00",
@@ -235,6 +237,8 @@ pub fn suite() runner.Suite {
           "Sun Nov  6 08:49:37 1994",
           "\u{1f44d}, 31 Dec 2026 07:52:1 GMT",
           "Thu, 31 Dec 2026 07:52:1\u{e9} GMT",
+          // As long as the right form, with a letter where the text is cut.
+          "Thu, 31 \u{1f44d}2026 07:52:10 GMT",
         ] {
           case timestamp.parse_http(text) {
             .Ok(t) => return .Err("${text} is ${t}"),

@@ -31,6 +31,7 @@ first_MS := -62135596800000
 last_MS := 253402300799999
 ms_of_DAY := 86400000
 
+not_a_MOMENT := "this is not a moment such as 2026-12-31T07:52:10Z or 2026-12-31T07:52:10.123+02:00"
 months_of_HTTP := "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
 
 /// This moment, as the clock of the machine has it. Everything else in this module only computes.
@@ -77,33 +78,30 @@ pub fn utc_time(t: Timestamp) TimeOfDay {
 ///
 /// An error for anything else, also for the leap second `:60`.
 pub fn parse(text: String) Result<Timestamp, String> {
-  wrong := Result.Err(
-    "this is not a moment such as 2026-12-31T07:52:10Z or 2026-12-31T07:52:10.123+02:00",
-  )
-
   // The text is cut below, which only works between characters.
   if text.len() < 20 or !is_ascii(text) or !"Tt".contains(text[10..11]) {
-    return wrong
+    return .Err(not_a_MOMENT)
   }
-  zone_length := if text.ends_with("Z") or text.ends_with("z") {
-    1
+  (zone, ahead) := if text.ends_with("Z") or text.ends_with("z") {
+    (text.len() - 1, 0)
   } else {
-    6
+    (text.len() - 6, try offset(text[text.len() - 6..text.len()]))
   }
-  zone := text.len() - zone_length
   clock := text[11..zone]
   if clock.len() < 8 {
-    return wrong
-  }
-  ahead := case text[zone] {
-    'Z' => 0,
-    'z' => 0,
-    '+' => (try time_of_day.parse(text[zone + 1..text.len()])).to_ms(),
-    '-' => -(try time_of_day.parse(text[zone + 1..text.len()])).to_ms(),
-    _ => return wrong,
+    return .Err(not_a_MOMENT)
   }
   there := from_utc(try date.parse(text[0..10]), try time_of_day.parse(clock))
   from_unix_ms(there.ms - ahead)
+}
+
+// How many milliseconds a clock with `+02:00` is ahead of UTC.
+fn offset(text: String) Result<Int, String> {
+  case text[0] {
+    '+' => .Ok((try time_of_day.parse(text[1..6])).to_ms()),
+    '-' => .Ok(-(try time_of_day.parse(text[1..6])).to_ms()),
+    _ => .Err(not_a_MOMENT),
+  }
 }
 
 fn is_ascii(text: String) Bool {

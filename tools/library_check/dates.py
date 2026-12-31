@@ -21,7 +21,7 @@ NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Su
 def in_range(first, last, *special):
     """Mostly numbers in the range, often near its ends, and some that are far outside."""
     ends = [first, first + 1, first - 1, last, last - 1, last + 1, 0, -1, 1, *special]
-    return variant(Int, lambda r, e: r.choice([lambda: r.randint(first, last), lambda: r.randint(first, last), lambda: r.choice(ends), lambda: some_int(r)])())
+    return variant(Int, lambda r, e: r.choice([lambda: r.randint(first, last), lambda: r.choice(ends), lambda: r.choice(ends), lambda: some_int(r)])())
 
 
 def inside(first, last, *special):
@@ -42,6 +42,19 @@ Month = few(*range(0, 14))
 DayOfMonth = few(0, 1, 2, 15, 27, 28, 29, 30, 31, 32)
 Step = variant(Int, lambda r, e: r.choice([lambda: r.randint(-40, 40), lambda: r.randint(-20000, 20000), lambda: r.randint(-4 * 10**6, 4 * 10**6), lambda: some_int(r),
                                           lambda: r.choice([2**62, 2**60, -2**62, MAX, MIN])])())
+
+
+def just_over(r, n, unit):
+    """A step from day `n` that ends about where the calendar does."""
+    d, near = day_of(n), r.randint(-2, 2)
+    first, last = {'days': (FIRST - n, LAST - n), 'months': (13 - d.year * 12 - d.month, 9999 * 12 + 12 - d.year * 12 - d.month), 'years': (1 - d.year, 9999 - d.year)}[unit]
+    return r.choice([first, last]) + near
+
+
+def step_of(unit):
+    return variant(Int, lambda r, e: just_over(r, e[0], unit) if r.random() < .3 else Step.make(r, e))
+
+
 StepMs = variant(Int, lambda r, e: r.choice([lambda: r.randint(-10**4, 10**4), lambda: r.randint(-4 * 10**14, 4 * 10**14), lambda: some_int(r)])())
 MsOfDay = in_range(0, DAY - 1, DAY, 3600000, 3599999, 59999)
 
@@ -53,6 +66,8 @@ def two(r, most):
 
 
 def date_text(r):
+    if r.random() < .15:
+        return r.choice(['0001-01-01', '9999-12-31'])
     return f'{r.choice([r.randint(1, 9999), r.randint(1, 9999), 0, 1, 9999, 2000, 2024]):04}-{r.randint(1, 12):02}-{r.choice([r.randint(1, 28), r.randint(1, 28), 0, 29, 30, 31, 32]):02}'
 
 
@@ -73,8 +88,17 @@ def http_text(r):
     return f'{name}, {day.day:02} {calendar.month_abbr[day.month]} {day.year:04} {two(r, 23)}:{two(r, 59)}:{two(r, 59)} GMT'
 
 
+def bent(r, text):
+    """The same text with something else in one place, as often between the numbers as in them, or without its end."""
+    if r.random() < .15:
+        return text[:r.randint(0, len(text))]
+    places = r.choice([[i for i, c in enumerate(text) if c.isdigit() == digit] for digit in (True, False)])
+    at = r.choice(places)
+    return text[:at] + r.choice([p for p in PIECES_OF_TEXT if len(p) == 1]) + text[at + 1:]
+
+
 def often_changed(make):
-    return texts(lambda r: changed(r, make(r), PIECES_OF_TEXT))
+    return texts(lambda r: bent(r, make(r)) if r.random() < .6 else changed(r, make(r), PIECES_OF_TEXT))
 
 
 # ── What Python says ────────────────────────────────────────────────────────
@@ -198,15 +222,15 @@ def rules(F):
     F(D + 'date.parse', f'date.parse(a){text_of}', [often_changed(date_text)], result(Text), or_error(lambda s: str(read_date(s))), uses=uses)
     F(D + 'date.parse', f'date.parse(a){text_of}', [Text], result(Text), or_error(lambda s: str(read_date(s))), uses=uses)
     F(D + 'date.from_unix_days', f'date.from_unix_days(a){text_of}', [AnyDay], result(Text), or_error(lambda n: str(day_of(n))), uses=uses)
-    F(D + 'to_string', every_nth('a', 997), [variant(Int, lambda r, e: r.randrange(997))], Vec(Text), lambda first: facts_of_every_nth(first, 997), uses=uses)
+    F(D + 'to_string', every_nth('a', 9973), [variant(Int, lambda r, e: r.randrange(9973))], Vec(Text), lambda first: facts_of_every_nth(first, 9973), uses=uses)
     for name in OF_A_DAY:
         F(D + name, f'{{ n := a\n out: Vector<String> = []\n {FACTS}\n out }}', [Day], Vec(Text), lambda n: [facts(day_of(n))], uses=uses)
     F(D + 'first_of_month', f'{a_day}.first_of_month().to_string()', [Day], Text, lambda n: str(day_of(n).replace(day=1)), uses=uses)
     F(D + 'last_of_month', f'{a_day}.last_of_month().to_string()', [Day], Text,
       lambda n: str(day_of(n).replace(day=calendar.monthrange(day_of(n).year, day_of(n).month)[1])), uses=uses)
-    F(D + 'add_days', f'{a_day}.add_days(b).to_string()', [Day, Step], Text, or_trap(lambda n, k: str(day_of(n) + timedelta(k))), uses=uses)
-    F(D + 'add_months', f'{a_day}.add_months(b).to_string()', [Day, Step], Text, add_months, uses=uses)
-    F(D + 'add_years', f'{a_day}.add_years(b).to_string()', [Day, Step], Text, lambda n, k: add_months(n, 12 * k), uses=uses)
+    F(D + 'add_days', f'{a_day}.add_days(b).to_string()', [Day, step_of('days')], Text, or_trap(lambda n, k: str(day_of(n) + timedelta(k))), uses=uses)
+    F(D + 'add_months', f'{a_day}.add_months(b).to_string()', [Day, step_of('months')], Text, add_months, uses=uses)
+    F(D + 'add_years', f'{a_day}.add_years(b).to_string()', [Day, step_of('years')], Text, lambda n, k: add_months(n, 12 * k), uses=uses)
     F(D + 'days_until', f'{a_day}.days_until({b_day})', [Day, Day], Int, lambda a, b: b - a, uses=uses)
     F('Operators.compare dates', f'{a_day}.compare({b_day})', [Day, Day], Order, lambda a, b: a - b, uses=uses)
 
@@ -225,6 +249,7 @@ def rules(F):
     Time = variant(Int, lambda r, e: r.randrange(DAY))
     F(C + 'to_string', f'{a_time}.to_string()', [Time], Text, lambda n: moment(n).time().isoformat('milliseconds'), uses=uses)
     F(C + 'to_ms', f'{a_time}.to_ms()', [Time], Int, lambda n: n, uses=uses)
+    F('Operators.compare times', f'{a_time} < time_of_day.from_ms(b).unwrap()', [Time, Time], Bool, lambda a, b: a < b, uses=uses)
     for name, get in [('hour', lambda t: t.hour), ('minute', lambda t: t.minute), ('second', lambda t: t.second), ('millisecond', lambda t: t.microsecond // 1000)]:
         F(C + name, f'{a_time}.{name}()', [Time], Int, lambda n, get=get: get(moment(n)), uses=uses)
 
