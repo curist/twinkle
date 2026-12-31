@@ -1,0 +1,46 @@
+//! A program for notes:
+//!
+//!   twk build main.tw --native -o notes
+//!   ./notes add "buy bread" home shop
+//!   ./notes done 1
+//!   ./notes list
+//!   ./notes list home
+//!
+//! They are in the file notes.db of the current folder, or in the one that NOTES names.
+
+use @std.proc
+
+use notes
+use sqlite.{Database, SqlError}
+
+fn work(db: Database, words: Vector<String>) String!SqlError {
+  command := words.first().unwrap_or("list")
+  more := words.drop_first()
+  cond {
+    command == "add" and !more.is_empty() => {
+      id := try notes.add(db, more[0], more.drop_first())
+      .Ok("added ${id}")
+    },
+    command == "done" and more.len() == 1 => {
+      id := Int.from_string(more[0]).unwrap_or(0)
+      if try notes.finish(db, id) {
+        .Ok("done")
+      } else {
+        .Ok("there is no note ${more[0]}")
+      }
+    },
+    command == "list" and more.len() < 2 => {
+      found := try case more.first() {
+        .Some(tag) => notes.tagged(db, tag),
+        .None => notes.all(db),
+      }
+      .Ok(found.map(notes.to_string).join("\n"))
+    },
+    _ => .Ok("usage: notes add TITLE TAG... | done NUMBER | list [TAG]"),
+  }
+}
+
+// A `try` that meets an error ends the program with its text.
+db := try notes.open(proc.env("NOTES").unwrap_or("notes.db"))
+defer db.close()
+println(try work(db, proc.args().drop_first()))

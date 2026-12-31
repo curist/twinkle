@@ -1,0 +1,625 @@
+//! What `sqlite` promises, with SQLite itself. `twk test` runs these. tools/native/sqlite_check.py runs them again with mistakes in the module, each of which they
+//! have to notice.
+
+use @std.buffer
+use @std.fs
+use @std.path
+use @std.testing.assert
+
+use sqlite
+use sqlite.{Database, SqlError, Value}
+
+extern "c" c from "sqlite3.h" {
+  fn memory_used() Int from "sqlite3_memory_used"
+  fn configure(option: CInt, value: CInt) Int from "sqlite3_config"
+}
+
+// SQLITE_CONFIG_MEMSTATUS: macOS does not count the memory by itself. Only possible before the first use of SQLite.
+counts_memory := c.configure(9, 1) == 0
+
+// ── Helpers ────────────────────────────────────────────────────────────
+
+fn in_memory() Database!SqlError {
+  sqlite.open(":memory:")
+}
+
+// For the end of a test: after `close`, SQLite has nothing left of the database.
+fn close_all(dbs: Vector<Database>) {
+  if !counts_memory or c.memory_used() == 0 {
+    error("this SQLite does not count its memory")
+  }
+  for db in dbs {
+    db.close()
+  }
+  if c.memory_used() != 0 {
+    error("SQLite still has ${c.memory_used()} bytes after `close`")
+  }
+}
+
+// The error that ends `work`, which is a mistake of the program.
+fn stopped<T>(work: fn() T) String {
+  case Task.spawn(work).try_await() {
+    .Ok(_) => "no error",
+    .Err(why) => why,
+  }
+}
+
+// The column `x` of the first row.
+fn one(db: Database, sql: String, args: Vector<Value>) Value!SqlError {
+  rows := try db.query(sql, args, fn(row) { row.get("x") })
+  .Ok(rows[0])
+}
+
+fn show(value: Value) String {
+  case value {
+    .Null => "null",
+    .Integer(n) => "integer ${n}",
+    .Real(x) => "real ${x}",
+    .Text(s) => "text ${s.utf8_bytes()} ${s}",
+    .Blob(bytes) => "blob ${bytes}",
+  }
+}
+
+fn same(actual: Value, expected: Value) Void!String {
+  assert.equal(show(actual), show(expected))
+}
+
+fn with_people(db: Database) Database!SqlError {
+  try db.script("create table people (id integer primary key, name text not null unique)")
+  .Ok(db)
+}
+
+fn add(db: Database, name: String) Void!SqlError {
+  _ := try db.run("insert into people (name) values (?)", [.Text(name)])
+  .Ok
+}
+
+fn names(db: Database) Vector<String>!SqlError {
+  db.query("select name from people order by id", [], fn(row) { row.text("name") })
+}
+
+// ── Values ─────────────────────────────────────────────────────────────
+
+test "values there and back" {
+  db := try in_memory()
+  defer close_all([db])
+  values: Vector<Value> = [
+    .Null,
+    .Integer(0),
+    .Integer(9223372036854775807),
+    .Integer(-9223372036854775807 - 1),
+    .Real(0.1),
+    .Real(-179769313486231570.0),
+    .Text(""),
+    .Text("grüße, 世界 🌟"),
+    .Text("a\0b\0"),
+    .Text("\0"),
+    .Text("'; drop table people; --"),
+    .Blob([]),
+    .Blob([0, 1, 255, 0]),
+  ]
+  for value in values {
+    try same(try one(db, "select ? as x", [value]), value)
+  }
+}
+
+test "several values at once, whose bytes SQLite needs until the end" {
+  db := try in_memory()
+  defer close_all([db])
+  texts: Vector<Value> = [.Text("first"), .Text("other"), .Text("third")]
+  try same(try one(db, "select ? || ? || ? as x", texts), .Text("firstotherthird"))
+  blobs: Vector<Value> = [.Blob([1, 2]), .Blob([3, 4])]
+  try same(try one(db, "select hex(?) || hex(?) as x", blobs), .Text("01020304"))
+}
+
+test "what SQLite sees of a text with zero bytes" {
+  db := try in_memory()
+  defer close_all([db])
+  text: Vector<Value> = [.Text("a\0ü\0")]
+  try same(try one(db, "select typeof(?) as x", text), .Text("text"))
+  try same(try one(db, "select hex(?) as x", text), .Text("6100C3BC00"))
+}
+
+test "a file in UTF-16 gives the same texts" {
+  db := try in_memory()
+  defer close_all([db])
+  try db.script("pragma encoding = 'UTF-16le'; create table t (x text)")
+  _ := try db.run("insert into t values (?)", [.Text("grüße 🌟")])
+  try same(try one(db, "select encoding as x from pragma_encoding", []), .Text("UTF-16le"))
+  try same(try one(db, "select x from t", []), .Text("grüße 🌟"))
+}
+
+test "a text that is not UTF-8 is an error of the data" {
+  db := try in_memory()
+  defer close_all([db])
+  try assert.equal(
+    one(db, "select cast(x'61ff' as text) as x", []).err(),
+    .Some(.Other("a text in the column 'x' is not UTF-8")),
+  )
+  try same(try one(db, "select x'61ff' as x", []), .Blob([0x61, 0xff]))
+}
+
+test "SQLite has no NaN" {
+  db := try in_memory()
+  defer close_all([db])
+  try same(try one(db, "select ? as x", [.Real(0.0 / 0.0)]), .Null)
+}
+
+test "large values, and their memory is given back" {
+  db := try in_memory()
+  defer close_all([db])
+  text := "0123456789abcdef".repeat(65536)
+  for _ in 0..60 {
+    try assert.is_true(try one(db, "select ? as x", [.Text(text)]) == .Text(text))
+  }
+
+  // Each round needs two buffers of 1 MB. If they stayed, a new one would be far behind them.
+  b := buffer.new(1)
+  defer b.free()
+  try assert.ok(
+    b.address() < 20000000,
+    "the buffers were not freed, a new one is at ${b.address()}",
+  )
+}
+
+// ── Rows ───────────────────────────────────────────────────────────────
+
+test "the values of a row" {
+  db := try in_memory()
+  defer close_all([db])
+  sql := "select 1 as i, 1.5 as f, 'one' as t, x'01' as b, null as n"
+  rows := try db.query(
+    sql,
+    [],
+    fn(row) {
+      try assert.equal(row.int("i"), 1)
+      try assert.equal(row.float("f"), 1.5)
+      try assert.equal(row.float("i"), 1.0)
+      try assert.equal(row.text("t"), "one")
+      try assert.equal(row.bytes("b"), [1])
+      same(row.get("n"), .Null)
+    },
+  )
+  try rows[0]
+}
+
+test "a wrong name or kind of a column is an error, and the database goes on" {
+  db := try in_memory()
+  defer close_all([db])
+  cases: Vector<(String, fn(sqlite.Row) Void)> = [
+    (
+      "the result has no column 'name', only: i, t, n, two, two",
+      fn(row) {
+        _ := row.int("name")
+      },
+    ),
+    (
+      "the result has several columns 'two': give them other names with `as`",
+      fn(row) {
+        _ := row.get("two")
+      },
+    ),
+    (
+      "the column 't' has a text, not a whole number",
+      fn(row) {
+        _ := row.int("t")
+      },
+    ),
+    (
+      "the column 'n' has null, not a whole number",
+      fn(row) {
+        _ := row.int("n")
+      },
+    ),
+    (
+      "the column 't' has a text, not a number",
+      fn(row) {
+        _ := row.float("t")
+      },
+    ),
+    (
+      "the column 'i' has a whole number, not a text",
+      fn(row) {
+        _ := row.text("i")
+      },
+    ),
+    (
+      "the column 'n' has null, not a blob",
+      fn(row) {
+        _ := row.bytes("n")
+      },
+    ),
+  ]
+  for (why, make) in cases {
+    try assert.equal(
+      stopped(fn() {
+        db.query("select 1 as i, 'a' as t, null as n, 1 as two, 2 as two", [], make)
+      }),
+      why,
+    )
+  }
+  try same(try one(db, "select 1 as x", []), .Integer(1))
+}
+
+test "a statement that is kept sees a new column" {
+  db := try in_memory()
+  defer close_all([db])
+  try db.script("create table t (a integer); insert into t values (1)")
+  try assert.equal(try db.query("select * from t", [], fn(row) { row.int("a") }), [1])
+  try db.script("alter table t add column b integer not null default 2")
+  try assert.equal(try db.query("select * from t", [], fn(row) { row.int("b") }), [2])
+}
+
+test "the number of rows and the last id" {
+  db := try with_people(try in_memory())
+  defer close_all([db])
+  both := "insert into people (name) values (?), (?)"
+  added := try db.run(both, [.Text("Ada"), .Text("Bob")])
+  try assert.equal((added.rows, added.last_id), (2, 2))
+  counts: Vector<(String, Int)> = [
+    ("update people set name = name || '!'", 2),
+    ("update people set name = 'none' where id = 7", 0),
+    ("delete from people where id = 1", 1),
+    ("create table other (x)", 0),
+    ("select * from people", 0),
+  ]
+  try assert.cases(counts, fn(sql) { db.run(sql, []).unwrap().rows })
+}
+
+// ── Errors ─────────────────────────────────────────────────────────────
+
+test "wrong SQL, with the message of SQLite" {
+  db := try with_people(try in_memory())
+  defer close_all([db])
+  rows: Vector<(String, SqlError)> = [
+    ("selct 1", .Other("near \"selct\": syntax error")),
+    ("select * from nobody", .Other("no such table: nobody")),
+    ("select wrong from people", .Other("no such column: wrong")),
+    ("select 'ü", .Other("unrecognized token: \"'ü\"")),
+    ("", .Other("the SQL has no statement")),
+    ("-- nothing", .Other("the SQL has no statement")),
+    ("select 1\0", .Other("the SQL has a zero byte")),
+    ("select 1; select 2", .Other("the SQL has more than one statement, which only `script` runs")),
+    (
+      "create table t (x); insert into t values (1)",
+      .Other("the SQL has more than one statement, which only `script` runs"),
+    ),
+  ]
+  try assert.cases(rows, fn(sql) { db.run(sql, []).err().unwrap() })
+
+  // A semicolon and a comment are not another one.
+  try assert.is_ok(db.run("select 1; -- one", []))
+  try assert.equal(
+    db.script("select 1; selct").err(),
+    .Some(.Other("near \"selct\": syntax error")),
+  )
+  try assert.equal(db.script("select 1\0").err(), .Some(.Other("the SQL has a zero byte")))
+}
+
+test "what the tables do not allow" {
+  db := try with_people(try in_memory())
+  defer close_all([db])
+  try add(db, "Ada")
+  try assert.equal(
+    add(db, "Ada").err(),
+    .Some(.Constraint("UNIQUE constraint failed: people.name")),
+  )
+  try assert.equal(
+    db.run("insert into people (name) values (?)", [.Null]).err(),
+    .Some(.Constraint("NOT NULL constraint failed: people.name")),
+  )
+  try assert.equal(try names(db), ["Ada"])
+}
+
+test "an error in the middle of the rows" {
+  db := try in_memory()
+  defer close_all([db])
+  sql := "select abs(column1) as x from (values (1), (?))"
+  smallest: Vector<Value> = [.Integer(-9223372036854775807 - 1)]
+  try assert.equal(
+    db.query(sql, smallest, fn(row) { row.int("x") }),
+    .Err(.Other("integer overflow")),
+  )
+  try assert.equal(try db.query(sql, [.Integer(-2)], fn(row) { row.int("x") }), [1, 2])
+}
+
+test "the wrong number of values is an error" {
+  db := try in_memory()
+  defer close_all([db])
+  rows := [
+    (0, "the SQL has places for 1 values, not for 0"),
+    (2, "the SQL has places for 1 values, not for 2"),
+  ]
+  try assert.cases(
+    rows,
+    fn(count) {
+      stopped(fn() { one(db, "select ? as x", Vector.make(count, .Null)) })
+    },
+  )
+  try same(try one(db, "select ? as x", [.Integer(1)]), .Integer(1))
+}
+
+test "files that cannot be opened" {
+  folder := try fs.make_temp_dir()
+  defer fs.remove_all(folder)
+  missing := path.join_all([folder, "no", "such.db"])
+  try assert.equal(sqlite.open(missing).err(), .Some(.Other("unable to open database file")))
+  try assert.equal(sqlite.open("a\0b").err(), .Some(.Other("the path has a zero byte")))
+  try assert.equal(c.memory_used(), 0)
+
+  // SQLite looks into a file only when it needs something from it.
+  text := path.join(folder, "text")
+  try fs.write_text(text, "This is a text and no database. ".repeat(100))
+  db := try sqlite.open(text)
+  defer close_all([db])
+  try assert.equal(db.script("create table t (x)").err(), .Some(.Other("file is not a database")))
+}
+
+test "after `close` nothing goes on, and a second one does no harm" {
+  db := try in_memory()
+  close_all([db])
+  db.close()
+  try assert.equal(
+    stopped(fn() {
+      db.run("select 1", [])
+    }),
+    "the database is closed",
+  )
+  try assert.equal(
+    stopped(fn() {
+      db.transaction(fn(_) { .Ok })
+    }),
+    "the database is closed",
+  )
+}
+
+test "far more statements than are kept" {
+  db := try in_memory()
+  defer close_all([db])
+  for i in 0..1000 {
+    try same(try one(db, "select ${i} as x", []), .Integer(i))
+  }
+}
+
+// ── Transactions ───────────────────────────────────────────────────────
+
+test "a transaction keeps everything or nothing" {
+  db := try with_people(try in_memory())
+  defer close_all([db])
+  try assert.equal(
+    try db.transaction(fn(tx) {
+      try add(tx, "Ada")
+      try add(tx, "Bob")
+      names(tx)
+    }),
+    ["Ada", "Bob"],
+  )
+  failed := db.transaction(fn(tx) {
+    try add(tx, "Cleo")
+    add(tx, "Ada")
+  })
+  try assert.equal(failed.err(), .Some(.Constraint("UNIQUE constraint failed: people.name")))
+  given_up: Void!SqlError = db.transaction(fn(tx) {
+    try add(tx, "Dora")
+    .Err(.Cancelled("enough"))
+  })
+  try assert.equal(given_up.err(), .Some(.Cancelled("enough")))
+  try assert.equal(try names(db), ["Ada", "Bob"])
+}
+
+test "an error in a transaction undoes it and goes on" {
+  db := try with_people(try in_memory())
+  defer close_all([db])
+  why := stopped(fn() {
+    db.transaction(fn(tx) {
+      add(tx, "Ada").unwrap()
+      empty: Vector<Int> = []
+      .Ok(empty[3])
+    })
+  })
+  try assert.equal(why, "index 3 out of bounds for length 0")
+
+  // The same for a mistake that the module finds while the transaction has the database.
+  other := stopped(fn() {
+    db.transaction(fn(tx) {
+      add(tx, "Bob").unwrap()
+      tx.run("select ?", [])
+    })
+  })
+  try assert.equal(other, "the SQL has places for 1 values, not for 0")
+  try assert.equal(try names(db), [])
+}
+
+test "a transaction in a transaction undoes only its own changes" {
+  db := try with_people(try in_memory())
+  defer close_all([db])
+  try db.transaction(fn(tx) {
+    try add(tx, "Ada")
+    inner: Void!SqlError = tx.transaction(fn(deep) {
+      try add(deep, "Bob")
+      try deep.transaction(fn(deeper) { add(deeper, "Cleo") })
+      .Err(.Cancelled(""))
+    })
+    why := stopped(fn() {
+      tx.transaction(fn(deep) {
+        add(deep, "Dora").unwrap()
+        if true {
+          error("a mistake")
+        }
+        .Ok
+      })
+    })
+    if inner.is_ok() or why != "a mistake" {
+      return .Err(.Other("the inner ones: ${inner.is_ok()} ${why}"))
+    }
+    tx.transaction(fn(deep) { add(deep, "Emil") })
+  })
+  try assert.equal(try names(db), ["Ada", "Emil"])
+}
+
+test "a transaction ends with its function" {
+  db := try with_people(try in_memory())
+  defer close_all([db])
+  tx := try db.transaction(fn(tx) {
+    .Ok(tx)
+  })
+  try assert.equal(stopped(fn() { add(tx, "late") }), "the transaction has ended")
+  try assert.equal(
+    stopped(fn() { tx.close() }),
+    "a transaction cannot be closed, only the database",
+  )
+  try assert.equal(try names(db), [])
+}
+
+test "a transaction that SQLite itself has undone" {
+  db := try with_people(try in_memory())
+  defer close_all([db])
+  try add(db, "Ada")
+  undone: SqlError = .Other("SQLite has rolled back the transaction")
+  later: Cell<Void!SqlError> = Cell.new(.Ok)
+  result := db.transaction(fn(tx) {
+    try add(tx, "Bob")
+    _ := tx.run("insert or rollback into people (name) values ('Ada')", [])
+    later.set(add(tx, "Cleo"))
+    .Ok
+  })
+  try assert.equal(later.get().err(), .Some(undone))
+  try assert.equal(result.err(), .Some(undone))
+  try assert.equal(try names(db), ["Ada"])
+}
+
+test "SQL that begins a transaction has to end it" {
+  db := try with_people(try in_memory())
+  defer close_all([db])
+  why := "the SQL begins a transaction and does not end it. It was rolled back: use `transaction`"
+  try assert.equal(
+    stopped(fn() {
+      db.run("begin", [])
+    }),
+    why,
+  )
+  try assert.equal(
+    db.script("begin; insert into people (name) values ('Ada'); selct; commit").err(),
+    .Some(.Other("near \"selct\": syntax error")),
+  )
+  try assert.equal(try names(db), [])
+  try db.script("begin; insert into people (name) values ('Bob'); commit")
+  try assert.equal(try names(db), ["Bob"])
+}
+
+test "a commit that fails undoes everything" {
+  db := try in_memory()
+  defer close_all([db])
+  try db.script(
+    \\pragma foreign_keys = on;
+    \\create table a (id integer primary key);
+    \\create table b (a integer references a (id) deferrable initially deferred);
+    ,
+  )
+  failed := db.transaction(fn(tx) {
+    tx.run("insert into b values (1)", [])
+  })
+  try assert.equal(failed.err(), .Some(.Constraint("FOREIGN KEY constraint failed")))
+  try same(try one(db, "select count(*) as x from b", []), .Integer(0))
+}
+
+// ── Tasks and files ────────────────────────────────────────────────────
+
+test "tasks take turns, also when a transaction waits in the middle" {
+  db := try in_memory()
+  defer close_all([db])
+  try db.script("create table counter (n integer); insert into counter values (0)")
+  begun: Channel<Bool> = Channel.new()
+  first := Task.spawn(fn() {
+    result: Void!SqlError = db.transaction(fn(tx) {
+      _ := try tx.run("update counter set n = n + 1000", [])
+      _ := begun.send(true)
+      for _ in 0..100 {
+        Task.yield()
+      }
+      .Err(.Cancelled(""))
+    })
+    result
+  })
+  _ := begun.recv()
+  others := collect _ in 0..8 {
+    Task.spawn(fn() {
+      for _ in 0..20 {
+        db
+          .transaction(fn(tx) {
+            n := try one(tx, "select n as x from counter", [])
+            Task.yield()
+            tx.run("update counter set n = ? + 1", [n])
+          })
+          .unwrap()
+        _ := db.run("update counter set n = n + 1", []).unwrap()
+      }
+    })
+  }
+  try assert.equal(first.await().err(), .Some(.Cancelled("")))
+  for task in others {
+    task.await()
+  }
+  try same(try one(db, "select n as x from counter", []), .Integer(320))
+}
+
+test "the tasks of one transaction take turns as well" {
+  db := try with_people(try in_memory())
+  defer close_all([db])
+  try db.transaction(fn(tx) {
+    tasks := collect i in 0..8 {
+      Task.spawn(fn() {
+        tx.transaction(fn(deep) {
+          add(deep, "person ${i}")
+        })
+      })
+    }
+    for task in tasks {
+      try task.await()
+    }
+    .Ok
+  })
+  try assert.equal((try names(db)).len(), 8)
+}
+
+test "a file, and another connection to it" {
+  folder := try fs.make_temp_dir()
+  defer fs.remove_all(folder)
+  file := path.join(folder, "people ü.db")
+  db := try with_people(try sqlite.open(file))
+  other := try sqlite.open(file)
+  defer close_all([db, other])
+
+  // No waiting for the 5 seconds.
+  _ := try other.run("pragma busy_timeout = 0", [])
+  busy := try db.transaction(fn(tx) {
+    try add(tx, "Ada")
+    .Ok(add(other, "Bob"))
+  })
+  try assert.equal(busy.err(), .Some(.Busy))
+  try add(other, "Bob")
+  try assert.equal(try names(db), ["Ada", "Bob"])
+}
+
+test "after an error the file has what was finished, and is free" {
+  folder := try fs.make_temp_dir()
+  defer fs.remove_all(folder)
+  file := path.join(folder, "people.db")
+  db := try with_people(try sqlite.open(file))
+  try add(db, "Ada")
+  _ := stopped(fn() {
+    db.transaction(fn(tx) {
+      add(tx, "Bob").unwrap()
+      if true {
+        error("a mistake")
+      }
+      .Ok
+    })
+  })
+  close_all([db])
+
+  again := try sqlite.open(file)
+  defer close_all([again])
+  try add(again, "Cleo")
+  try assert.equal(try names(again), ["Ada", "Cleo"])
+}
