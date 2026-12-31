@@ -998,7 +998,7 @@ Compared on 2026-12-30, zig 0.17.1 (clang 22) with Apple's clang 21, both `-O2`:
 What to know:
 
 - **The address sanitizer does nothing.** Zig accepts the option, and a program that uses freed memory then runs without a message. So builds with
-  sanitizers use the clang of the system.
+  it, or with the one for threads, use the clang of the system. The checks for undefined behaviour work with zig, and use it.
 - `-O0` has checks for undefined behaviour of its own, which are switched off.
 - Without `-mcpu=baseline` a program is made for the processor of this machine, and may not run on an older one.
 - **For another system** there is `--target` of `build.sh`, `NATIVE_TARGET` in the environment, or `--system` of `twk build --native`. On a Linux machine
