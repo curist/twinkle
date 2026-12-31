@@ -102,6 +102,27 @@ test is noticed at once.
 **Many cases.** A loop in a test. The message of `assert` has to say which case it was. `@std.testing` stays for tests that are
 made while the program runs, for example one for each file in a folder.
 
+**Proposed, not decided: all cases of a table in one run.** An `assert` that fails ends the test, so a loop over a table shows the first wrong
+case and hides the others. In Go, `t.Errorf` notes a mistake and goes on, and `t.Run` makes a named test of each case while the tests run.
+In Rust and MoonBit a wrong assertion ends the test, like here. For Rust, the library `rstest` makes a numbered test of each case when
+the code is compiled. Noting mistakes and going on needs a state that every `assert` writes to, and named tests that appear while the tests run break our rule that
+all names are known before anything is compiled. So the small way is one more function in `@std.testing.assert`, and nothing new in the language:
+
+```tw fragment
+test "accesses in straight code" {
+  try assert.each(cases, fn(c) { c.name }, fn(c) { assert.equal(accesses(c.source), c.expected) })
+}
+```
+
+`each<T>(cases: Vector<T>, name: fn(T) String, check: fn(T) Result<Void, String>) Result<Void, String>` checks all cases. If some fail, its
+error names each of them with what was wrong, for example `2 of 14 cases failed`, and then `swap: expected 4, got 3`. What it does not do: `--filter`
+chooses the whole test and not a case, a crash ends the test with all its cases, and the report has the line of `each` and not that of the case. Cases that need
+one of these are tests of their own.
+
+**Proposed, not decided: `assert.fail` where a value is expected.** A test has no result, so `return .Err("...")` is not possible in it, and
+`assert.fail` gives a `Result<Void, String>`. In `buf := case r { .Ok(b) => b, .Err(e) => try assert.fail(e) }` that is a type mismatch, and only `error(...)` is
+left, which ends the test with a crash. With `pub fn fail<T>(msg: String) Result<T, String>` it fits everywhere, and what is written today stays right.
+
 **What there is now.** Suites go on working, and `[test].entries` too. They can be moved bit by bit.
 
 **Projects inside of a project.** A folder with a `twinkle.toml` of its own is another project, and `twk test` of the outer one does not look
@@ -131,6 +152,78 @@ reports that case, because a program could rely on such a statement.
 **Stage0** reads over the blocks, and drops imports that only they use. Then every file of the compiler can have some.
 
 **Not now:** tests as examples in the documentation of a function, and tests on several cores on Wasm.
+
+## Tests as a unit of their own
+
+**Status: a design, nothing of it is built.**
+
+The tests of `parser.tw` may import a helper that imports `parser.tw`. A build does not see this, but `twk test`, `twk check` and the
+editor find an import cycle, and a cycle in which a module has values like `limit := 10` is an error. So the tests would change what the code next to them may do.
+Therefore the front end checks a file with tests in two parts:
+
+* **The code** is what a build sees of the file, just as `with_tests` leaves it.
+* **The tests** are the blocks, and the declarations and imports that only they use.
+
+Each part is a unit. That of the tests comes after the code of its file and after what it imports. Nothing can import it, so it is never in a cycle, and its
+values are made after those of the code. A cycle in the code is found and reported as today. One that goes through the tests is none.
+
+**What the tests see.** All that the code of the file sees, under the same names: its declarations, private ones too, and its imports. Then their own
+imports and declarations. They have the rights of the module: they can look into its opaque types, and a helper with
+such a type in front can be called with a dot. What the file must not have twice, neither can the two parts together: a name, or a method of a type.
+The code cannot use anything of the tests, since what it uses belongs to the code by definition.
+For that the check of the code hands out a second list beside its interface: all types, functions and values of the file, also those that nothing public leads
+to, and the names that its imports have in it. Only the unit of its tests may ask for it, and it takes this list before the interfaces of its imports. Otherwise a helper that
+imports `parser.tw` would bring the public list of the same module, and hide the private names.
+
+What the tests add to a type of the code, such as a `to_string`, is not known to helpers in other modules. Nobody imports the unit, and it hands out nothing.
+
+**Its name.** In the compiler it is the path of the file with `#tests` behind it, which no import can write. No message shows that. Both parts have the same file, so
+places, stack traces and the report of `twk test` say `parser.tw`, and a type `Case` is called `Case`. Today the path of a module says two things: whose
+a function is, and what may be used there. For the tests these are two paths, `parser.tw#tests` and `parser.tw`.
+
+**What is kept between two checks.** The result of each part on its own.
+
+| What changed | Code | Tests | Modules that import the file |
+|---|---|---|---|
+| a block or a helper for tests | see below | again | kept |
+| the body of a function | again | kept if signatures and needs are the same | kept |
+| the signature of a private function | again | again | kept |
+| the signature of a `pub` function | again | again | again |
+| what the tests import | kept | again | kept |
+
+The key of the tests is made of their own text with its places, the fingerprint of the second list, and those of the interfaces that they import. The key of the code is made of
+its own text with its places. So it stays the same while one types in a block that stands below the code, but not if code stands behind the block and moves. A
+kept result belongs to the syntax tree that it was made with, since types are looked up by the ids in that tree. So the tree of the code has to be kept with it, instead of the one that the new text gives. As a first step the code
+can be checked again with every edit of the file, as now. What imports the file is kept either way.
+
+**The editor.** A question about a place goes to the part that has it. For the whole file (symbols, colors, references, renaming) both answers are put
+together. While one types in a block, the code stays checked and only the block has errors. While the code has an error, its tests are not checked, like any other module that
+imports it. Then their errors are not shown until the code is right, and hover and completion in a block use the last check, as in other files today. **This is a change:**
+today the errors of both appear at once. The other way would be to check the tests as soon as all names and signatures of the code are
+right. It shows more, but such a check could not know the needs of functions with errors in them, and no other importer works that way. I propose the first.
+
+**Order of errors.** That of the units, as today: first the code, then what its tests import, then the tests. So an error in a helper module stands before those in the tests that use it.
+What is unused is decided in each part, and what only tests use is not unused.
+
+**Commands.** `twk check`, the linter and the editor have both parts. Builds never make the second one. `twk test` makes it for the files with chosen tests, and its entry imports these
+parts instead of the files. The compiler links it like any other module.
+
+**What changes:**
+
+| | |
+|---|---|
+| `test_blocks.tw` | `with_tests` gives two parts instead of one module |
+| `query/files.tw` | A file is read once and gives one or two `ModuleInput`, with a plan of imports and a hash for each |
+| `query/analyze.tw` | Units for the tests, after the code. Their diagnostics belong to the file. The search for a second owner of a method (`other_method_owner`) takes both parts as one module |
+| `query/unit.tw`, `query/unit_check.tw` | The unit of the tests starts from the second list. The key as above. Nothing twice in both parts |
+| `query/interface.tw`, `query/fingerprint.tw` | The second list with a fingerprint of its own |
+| `resolver.tw` | The path that rights come from, beside that of the module: opaque types, private declarations, and which functions are methods of a type (`detect_inherent_methods`) |
+| `query/cache.tw`, `query/check_again.tw` | Both results under one file. `last_checked`, `docs` and `uses` put them together |
+| `query/occurrence_build.tw` and what asks for a place | Both parts of a file |
+| `module_compiler.tw`, `test_program.tw` | The entry of `twk test` imports the parts with tests. Private functions of the code can be linked from there |
+
+Stage0 needs nothing, as it drops the tests before anything else. A seed does (`tools/seed.pin`): one from before the rule for helpers sees the cycle through
+them, so a new one comes before the first such file.
 
 ## Steps
 
