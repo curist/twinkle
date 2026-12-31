@@ -187,7 +187,9 @@ pub fn transaction<T>(db: Database, work: fn(Database) T!SqlError) T!SqlError {
     } else {
       .Ok
     }
-    if (!keep or committed.is_err()) and !db.connection.is_outside_transaction() {
+
+    // After a commit that failed, `in_turn` does this.
+    if !keep and !db.connection.is_outside_transaction() {
       _ := db.execute(rollback)
     }
     committed.map(fn(_) { task })
@@ -276,7 +278,7 @@ fn in_turn<T>(db: Database, work: fn() T!Failure) T!SqlError {
   _ := db.turn.recv()
   result := db.still_there().and_then(fn(_) { work() })
 
-  // Whatever began a transaction by itself would have the next tasks in it.
+  // A commit can fail, and SQL can begin a transaction by itself. The next task would be in it.
   if db.depth == 0 and !db.is_over.get() and !db.connection.is_outside_transaction() {
     _ := db.execute("rollback")
     if result.is_ok() {
@@ -465,7 +467,7 @@ fn value(statement: Statement, i: Int) Value? {
   cond {
     kind == sqlite_integer => .Some(.Integer(statement.column_int(i))),
     kind == sqlite_float => .Some(.Real(statement.column_float(i))),
-    // The length has to come after the text: it is that of the form in which the text was asked for.
+    // First the address and then the length, as the documentation of SQLite wants it.
     kind == sqlite_text => {
       from := statement.column_text(i)
       String.from_utf8(bytes_at(from, statement.column_length(i))).map(fn(s) { Value.Text(s) })

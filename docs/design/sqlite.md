@@ -1,9 +1,9 @@
 # SQLite
 
-**Status: design, not built. `@std.net` and the HTTP modules of [web.md](web.md) come first.** The interface was tried with a stand-in that writes a log instead of calling SQLite: types, errors, and transactions in several tasks. It is the first
-real use of [calling C](calling-c.md), and follows the style of [web.md](web.md).
+**Status: built, as [examples/sqlite](../../examples/sqlite).** It is the first real use of [calling C](calling-c.md), and follows the style of [web.md](web.md). The guide for modules like this one is
+[Using a C library](../calling-c.md).
 
-It does not belong in `@std`, which has no bindings to one product (see [stdlib.md](stdlib.md)). It starts as `examples/sqlite`, a module that a project can copy. It works in
+It does not belong in `@std`, which has no bindings to one product (see [stdlib.md](stdlib.md)). It is an example, a module that a project can copy. It works in
 native programs only.
 
 ## What it looks like
@@ -59,7 +59,10 @@ pub fn get(r: Row, name: String) Value             // for what may be null
   is read in parts, with `limit`.
 - **Values are always apart from the SQL text,** so nobody builds SQL out of input by accident. Every call has the list, also when it is empty.
 - **`last_id` comes with the change that made it.** Asked for later, it could be the one of another task.
-- **Statements stay inside.** They are prepared once and kept for the next use of the same text, and `close` ends them.
+- **Statements stay inside.** They are prepared once and kept for the next use of the same text, and `close` ends them. A program that puts values into its SQL would get more and more of
+  them, so all are ended when there are a hundred.
+- **`float` also takes a whole number,** because SQLite stores 3.0 as 3 in a column declared `numeric` or `decimal`. Otherwise the value would decide whether a program works.
+- **`run` and `query` take one statement.** SQLite would leave out the others without a word, so more than one is an `Err`.
 - **`Err` is what the data or the world can cause,** an error is a mistake in the program: a wrong name of a column, `int` for a column with text or null, or a closed database.
   SQL that is wrong is an `Err` with the message of SQLite, since it may come from outside.
 
@@ -68,6 +71,10 @@ pub fn get(r: Row, name: String) Value             // for what may be null
 - `work` gets a `Database`, so functions like `add` work inside a transaction and outside.
 - `.Ok` commits, `.Err` rolls back. To give up without an error of SQLite, return `.Err(.Cancelled("why"))`.
 - An error in `work` rolls back, and goes on as an error afterwards. For that `work` runs in a task of its own, because `defer` does not run after an error.
+- It begins with `begin immediate`. With a plain `begin`, a transaction that reads first and then writes can get `Busy` at once if another program writes, without the 5 seconds. The price is that
+  a database that may only be read has no transactions.
+- `begin` in the SQL of a program is an error, unless the same script ends the transaction. The changes of other tasks would become part of it.
+- SQLite can roll back everything by itself, for instance when the disk is full. After that, everything in `work` is an `Err`, and so is the whole transaction.
 - A transaction inside another one is a savepoint: if it fails, the outer one can go on.
 
 **Tasks take turns.** All of them share one connection, and `work` may wait in the middle, for instance for a call to another server. Without turns, the changes of other tasks would become
@@ -80,12 +87,13 @@ an error, but a server would wait forever. If this turns out to happen, a limit 
 
 ## What it needs from C
 
-Pointers, `out`, strings, and `Buffer` or a small C file for text with a length, for blobs, and for `SQLITE_TRANSIENT`, a cast that has no counterpart in Twinkle. A call that waits for the disk or
+Pointers, `out`, strings, `Buffer` for blobs and for text with a length, and a small C file for `SQLITE_TRANSIENT`, a cast that has no counterpart in Twinkle. A call that waits for the disk or
 for another program (`Busy` after 5 seconds) holds up only its own thread, as long as others are left.
 
-`[c]` names `sqlite3` of the system, or the one C file that SQLite is published as, for programs that shall run anywhere. That file is not kept in our repository.
+`[c]` names `sqlite3` of the system, or the one C file that SQLite is published as, for programs that shall run anywhere. That file is not kept in our repository, and
+the example was not tried with it yet. On Linux, the SQLite of the system needs `CC=clang`: with zig, a program has a C library of its own.
 
 ## Tests
 
-With `:memory:` and with a file: all kinds of values there and back, null, text with a zero byte, constraint errors, a rollback after `.Err` and after an error, nested transactions, and
+`tools/native/sqlite_check.py` runs them, and puts mistakes into the module, which they have to notice. With `:memory:` and with a file: all kinds of values there and back, null, text with a zero byte, constraint errors, a rollback after `.Err` and after an error, nested transactions, and
 two tasks whose transactions wait in the middle. For the part of an app that uses it, a record of functions like `Users` in [web.md](web.md) can be replaced in tests.

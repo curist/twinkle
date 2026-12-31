@@ -41,6 +41,8 @@ IN_ORDER = '-DTW_TASK_SEED'
 # Seconds of processor time after which a program is ended, for a check that does not need less. No program that works comes
 # near it, however busy the machine is, and reaching it is always an error.
 LIMIT = 300
+# The exit code of a check that needs something which this machine does not have.
+NOT_RUN = 77
 BUILDS = {
     'O0': ['-O0', IN_ORDER],
     'O2': ['-O2', IN_ORDER],

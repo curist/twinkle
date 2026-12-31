@@ -23,7 +23,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from check import HERE, IN_ORDER, ROOT, jobs, often
+from check import HERE, IN_ORDER, NOT_RUN, ROOT, jobs, often
 
 # The longest first, so that none of them is left alone at the end. The same random programs each time,
 # and limits of processor time, so that the outcome does not depend on luck or on what else is running.
@@ -71,6 +71,7 @@ TOGETHER = {
     'direct': ([f'{HERE}/direct_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
     'calls': ([f'{HERE}/calls_check.py'], {}),
+    'sqlite': ([f'{HERE}/sqlite_check.py'], {}),
     'costs': ([f'{HERE}/cost_check.py'], {}),
 }
 # On their own: they need much memory, and the first one prints times that should mean something.
@@ -128,7 +129,7 @@ def show_on_github(times, total):
     with open(page, 'a', encoding='utf-8') as f:
         print('| Part | Seconds | |\n| --- | ---: | --- |', file=f)
         for seconds, name, code in sorted(times, reverse=True):
-            print(f'| {name} | {seconds:.0f} | {"**failed**" if code else "ok"} |', file=f)
+            print(f'| {name} | {seconds:.0f} | {"not run" if code == NOT_RUN else "**failed**" if code else "ok"} |', file=f)
         print(f'| all, some at the same time | {total:.0f} | |\n', file=f)
 
 
@@ -143,16 +144,16 @@ def main():
         if name not in parts:
             p.error(f'no part {name}')
     chosen = args.parts or list(parts)
-    failed, times, start = [], [], time.time()
+    failed, not_run, times, start = [], [], [], time.time()
     memory = Memory()
     memory.start()
 
     def report(name, result):
         code, output, seconds = result
-        print(f'── {name}: {"ok" if code == 0 else "FAILED"}, {seconds:.0f} s{memory.text()}\n{output.rstrip()}\n', flush=True)
+        print(f'── {name}: {"ok" if code == 0 else "NOT RUN" if code == NOT_RUN else "FAILED"}, {seconds:.0f} s{memory.text()}\n{output.rstrip()}\n', flush=True)
         times.append((seconds, name, code))
         if code:
-            failed.append(name)
+            (not_run if code == NOT_RUN else failed).append(name)
 
     # Also for the copies of build.sh that some parts make elsewhere.
     os.environ.setdefault('ZIG_GLOBAL_CACHE_DIR', f'{ROOT}/target/zig-cache')
@@ -174,7 +175,8 @@ def main():
         if name in chosen:
             report(name, run(*ALONE[name]))
     show_on_github(times, time.time() - start)
-    print(f'{time.time() - start:.0f} s, ' + (f'FAILED: {" ".join(failed)}' if failed else 'all parts ok'))
+    print(f'{time.time() - start:.0f} s, ' + (f'FAILED: {" ".join(failed)}' if failed else 'no part failed' if not_run else 'all parts ok')
+          + (f', NOT RUN: {" ".join(not_run)}' if not_run else ''))
     return 1 if failed else 0
 
 
