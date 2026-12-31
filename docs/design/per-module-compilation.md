@@ -251,7 +251,7 @@ No. They follow from checking each body against finished descriptions. Three thi
   body. So modules go in the order of their imports.
 - **Modules that import each other are one unit**: one key over all their sources, all described at once. Results without a written type are
   settled for the group. Such modules cannot have statements at the top level, so their values raise no question of order.
-- **A few rules are about the program**: two modules may not add the same method to a type of a third, and some errors count only if the program uses the
+- **A few rules are about the program**: two modules may not have the same method for one type, and some errors count only if the program uses the
   function. These are read from the descriptions at the end, as today. No body is needed for them.
 
 ### Who makes a copy?

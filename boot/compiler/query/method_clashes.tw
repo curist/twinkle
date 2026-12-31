@@ -1,27 +1,102 @@
 //! Methods of the same name on the same type in two modules, which no program may have.
 //!
-//! Of programs that are analyzed together, one can have both modules and another only one of them. So a clash counts for the
-//! programs that have both, and there for the module that comes later.
+//! Both modules are wrong, unless one of them imports the other, directly or not: what was there first is right. So it only
+//! depends on the graph who gets an error, and not on the order of imports.
+//!
+//! Of programs that are analyzed together, one can have both modules and another only one of them. A clash counts for the
+//! programs that have both.
 
 use compiler.mono_type.{TypeId}
 use compiler.query.interface.{ModuleInterface}
 use compiler.query.programs.{Programs}
-use compiler.resolver.{OwnMethod, duplicate_method}
+use compiler.resolver.{OwnMethod}
 use lib.source.diagnostics.{DiagKind}
 
 /// Entries of programs.
 type Entries = Dict<String, Bool>
 
-/// The programs in which a module does not count, because of a clash in it or in what it imports. Only modules are there that have
-/// such programs.
-pub type Clashes = .{ lost: Dict<String, Entries> }
+/// `errors` has one for each method of a module that others have too. `lost` has the programs in which a module does not count,
+/// because of a clash in it or in what it imports. Only modules are there that have such errors or programs.
+pub type Clashes = .{ errors: Dict<String, Vector<DiagKind>>, lost: Dict<String, Entries> }
 
-/// The errors for the methods of a module, and the programs that it is lost for now.
-pub type Taken = .{ errors: Vector<DiagKind>, lost: Entries }
+/// The clashes of all modules. `methods` has those that a module may share with others, and `interfaces` what the modules without
+/// an error of their own offer, such as the methods of a type next to it.
+pub fn clashes(
+  programs: Programs,
+  methods: Dict<String, Vector<OwnMethod>>,
+  interfaces: Dict<String, ModuleInterface>,
+) Clashes {
+  c := Clashes.{ errors: Dict.new(), lost: Dict.new() }
 
-pub none := Clashes.{ lost: Dict.new() }
+  for module, own in methods {
+    for method in own {
+      others := with_method(methods, interfaces, method.tid, method.name)
+        .filter(fn(other) { other != module and !programs.is_only_later(other, module) })
+        .filter(fn(other) { programs.entries_with([module, other]).len() > 0 })
 
-fn lost_for(c: Clashes, module: String) Entries {
+      if others.len() == 0 {
+        continue
+      }
+
+      c.errors[module] = .unwrap_or([]).append(method.duplicate_method(others.sort()))
+      c.lost[module] = others.fold(
+        c.lost_for(module),
+        fn(all, other) {
+          joined(all, programs.entries_with([module, other]))
+        },
+      )
+    }
+  }
+
+  c.with_importers(programs)
+}
+
+fn with_method(
+  methods: Dict<String, Vector<OwnMethod>>,
+  interfaces: Dict<String, ModuleInterface>,
+  tid: TypeId,
+  name: String,
+) Vector<String> {
+  found: Dict<String, Bool> = Dict.new()
+
+  for module, own in methods {
+    if own.any(fn(m) { m.tid == tid and m.name == name }) {
+      found[module] = true
+    }
+  }
+
+  for module, interface in interfaces {
+    if interface.exports.methods[tid.id].unwrap_or([]).any(fn(m) { m.method_name == name }) {
+      found[module] = true
+    }
+  }
+
+  found.keys()
+}
+
+fn with_importers(c: Clashes, programs: Programs) Clashes {
+  if c.lost.len() == 0 {
+    return c
+  }
+
+  for members in programs.units {
+    lost := members.fold(
+      c.of_imports(members),
+      fn(all, m) { joined(all, c.of_imports(programs.edges[m].unwrap_or([])).keys()) },
+    )
+
+    if lost.len() > 0 {
+      for m in members {
+        c.lost[m] = lost
+      }
+    }
+  }
+
+  c
+}
+
+/// The programs that a module is lost for.
+pub fn lost_for(c: Clashes, module: String) Entries {
   c.lost[module].unwrap_or(Dict.new())
 }
 
@@ -43,70 +118,11 @@ pub fn is_left(_: Clashes, programs: Programs, module: String, lost: Entries) Bo
   lost.len() == 0 or programs.entries_with([module]).any(fn(entry) { !lost.has(entry) })
 }
 
-/// The imports for which `module` cannot be checked: all with a clash, if no program is left.
+/// The imports for which `module` cannot be checked: all with a clash, if no program is left. `lost` are those for its imports.
 pub fn stopping(c: Clashes, programs: Programs, module: String, lost: Entries) Vector<String> {
   if c.is_left(programs, module, lost) {
     []
   } else {
     c.lost.keys()
   }
-}
-
-/// `interfaces` are the modules before this one, and `methods` those that it has on types of others. `lost` has the programs in which
-/// it does not count anyway.
-pub fn with_methods(
-  c: Clashes,
-  programs: Programs,
-  interfaces: Dict<String, ModuleInterface>,
-  module: String,
-  methods: Vector<OwnMethod>,
-  lost: Entries,
-) Taken {
-  errors: Vector<DiagKind> = []
-  before := lost
-
-  for method in methods {
-    // Each program tells of the first module that has the method.
-    told := before
-
-    for owner in others_with(interfaces, module, method.tid, method.name) {
-      not_there := c.lost_for(owner)
-      entries := programs
-        .entries_with([module, owner])
-        .filter(fn(entry) { !told.has(entry) and !not_there.has(entry) })
-
-      if entries.len() > 0 {
-        errors = .append(duplicate_method(method, owner))
-        told = joined(told, entries)
-        lost = joined(lost, entries)
-      }
-    }
-  }
-
-  .{ errors, lost }
-}
-
-// The modules other than `module` with a method called `name` on the type.
-fn others_with(interfaces: Dict<String, ModuleInterface>, module: String, tid: TypeId, name: String) Vector<
-  String,
-> {
-  collect path, interface in interfaces {
-    methods := interface.exports.methods[tid.id].unwrap_or([])
-
-    if path == module or !methods.any(fn(m) { m.method_name == name }) {
-      continue
-    }
-
-    path
-  }
-}
-
-pub fn add(c: Clashes, members: Vector<String>, lost: Entries) Clashes {
-  if lost.len() > 0 {
-    for module in members {
-      c.lost[module] = lost
-    }
-  }
-
-  c
 }

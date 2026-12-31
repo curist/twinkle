@@ -106,7 +106,13 @@ fn test_methods_on_types_of_others() Result<Void, String> {
     },
   )
   try assert.ok(!checked.get().contains("a.tw"), "`a` is checked again")
-  assert.equal(messages(after), ["duplicate method: `one on C`: module `a` defines it too"])
+  assert.equal(
+    messages(after),
+    [
+      "duplicate method: `one on C`: module `b` defines it too",
+      "duplicate method: `one on C`: module `a` defines it too",
+    ],
+  )
 }
 
 // While an import has errors, nothing is known of a module. Once it is as before, all is there again.

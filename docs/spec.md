@@ -1333,8 +1333,10 @@ needs an import.
 * Check record fields first, then the defining module's inherent methods.
 * A field-vs-inherent name collision makes the dot illegal.
 * A module that re-exports a type under its own name (`pub type Point = point.Point`) can add
-  methods to it. A method that another module has for that type already is a compile-time
-  error.
+  methods to it. Two modules of a program cannot give a type a method of the same name. That is
+  a compile-time error in both, unless one of them imports the other, directly or through others:
+  then only the module that imports is wrong. The order of the imports does not matter. Modules that
+  import each other are all wrong.
 * From another module, only a `pub` function can be called as a method (§8.2).
 * No trait/typeclass involvement; contract hooks (§10) are separate compiler rules.
 

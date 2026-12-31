@@ -16,7 +16,7 @@ use tests.helpers.editor
 use tests.helpers.in_parts.{backwards, in_parts}
 use tests.helpers.modules.{analyzed_from, folder, messages}
 use tests.helpers.programs
-use tests.helpers.small_programs.{Program, examples, touched}
+use tests.helpers.small_programs.{Program, examples, touched, with_uses_backwards}
 
 counting :=
   \\pub type R = .{ x: Int }
@@ -113,7 +113,10 @@ several: Vector<Program> = [
       ("lib_y", "use lib_x\n${same_area("lib_x.f()")}pub fn g() Int { 1 }\n"),
       shape,
     ],
-    found: ["duplicate method: `area on Shape`: module `lib_x` defines it too"],
+    found: [
+      "duplicate method: `area on Shape`: module `lib_y` defines it too",
+      "duplicate method: `area on Shape`: module `lib_x` defines it too",
+    ],
   },
   .{
     name: "a method that two programs have, each for itself",
@@ -137,6 +140,7 @@ several: Vector<Program> = [
       shape,
     ],
     found: [
+      "duplicate method: `area on Shape`: module `lib_two` defines it too",
       "duplicate method: `area on Shape`: module `lib_one` defines it too",
       "type mismatch: expected String, found Int",
     ],
@@ -151,7 +155,82 @@ several: Vector<Program> = [
       ("lib_count", counting),
       shape,
     ],
-    found: ["duplicate method: `area on Shape`: module `lib_one` defines it too"],
+    found: [
+      "duplicate method: `area on Shape`: module `lib_two` defines it too",
+      "duplicate method: `area on Shape`: module `lib_one` defines it too",
+    ],
+  },
+  .{
+    name: "a method that is there already in a module below",
+    files: [
+      ("one", "use lib_far\nuse lib_first\n"),
+      ("lib_far", "use lib_middle\n${same_area("lib_middle.m()")}"),
+      ("lib_middle", "use lib_first\npub fn m() Int { lib_first.area(.{ n: 1 }) }\n"),
+      area("lib_first"),
+      shape,
+    ],
+    found: ["duplicate method: `area on Shape`: module `lib_first` defines it too"],
+  },
+  .{
+    name: "a method that the module of the type has",
+    files: [
+      ("one", "use lib_one\nuse lib_owner\n"),
+      ("lib_one", "use lib_owner\npub type T = lib_owner.T\npub fn size(t: T) Int { t.n }\n"),
+      ("lib_owner", "pub type T = .{ n: Int }\npub fn size(t: T) Int { t.n }\n"),
+    ],
+    found: ["duplicate method: `size on T`: module `lib_owner` defines it too"],
+  },
+  .{
+    name: "a method that the module of the type has, in a circle",
+    files: [
+      ("one", "use lib_one\nuse lib_owner\n"),
+      ("lib_one", "use lib_owner\npub type T = lib_owner.T\npub fn size(t: T) Int { t.n }\n"),
+      (
+        "lib_owner",
+        "use lib_one\npub type T = .{ n: Int }\npub fn size(t: T) Int { t.n }\npub fn f(t: lib_one.T) Int { 1 }\n",
+      ),
+    ],
+    found: [
+      "duplicate method: `size on T`: module `lib_owner` defines it too",
+      "duplicate method: `size on T`: module `lib_one` defines it too",
+    ],
+  },
+  .{
+    name: "two clashes, each with a module that imports one of the other",
+    files: [
+      ("one", "use lib_c\nuse lib_e\n"),
+      area("lib_b"),
+      ("lib_c", "use lib_d\n${same_area("lib_d.d()")}"),
+      (
+        "lib_d",
+        "use sort\npub type Sort = sort.Sort\npub fn kind(s: Sort) Int { 1 }\npub fn d() Int { 1 }\n",
+      ),
+      (
+        "lib_e",
+        "use lib_b\nuse sort\npub type Sort = sort.Sort\npub fn kind(s: Sort) Int { lib_b.area(.{ n: 1 }) }\n",
+      ),
+      ("sort", "pub type Sort = .{ n: Int }\n"),
+      shape,
+    ],
+    found: [
+      "duplicate method: `kind on Sort`: module `lib_e` defines it too",
+      "duplicate method: `area on Shape`: module `lib_b` defines it too",
+      "duplicate method: `area on Shape`: module `lib_c` defines it too",
+      "duplicate method: `kind on Sort`: module `lib_d` defines it too",
+    ],
+  },
+  .{
+    name: "a method that a module with another error has too",
+    files: [
+      ("one", "use lib_one\nuse lib_wrong\n"),
+      area("lib_one"),
+      ("lib_wrong", same_area("\"one\"")),
+      shape,
+    ],
+    found: [
+      "duplicate method: `area on Shape`: module `lib_wrong` defines it too",
+      "duplicate method: `area on Shape`: module `lib_one` defines it too",
+    ],
   },
 ]
 
@@ -185,8 +264,6 @@ fn one_by_one(store: Store, entries: Vector<String>, files: Vector<(String, Stri
   )
 }
 
-// Which of two modules with the same method gets the error depends on the one that a program imports first. These examples import
-// them in the same order everywhere.
 fn test_same_errors() Result<Void, String> {
   for p in examples.concat(several) {
     entries := entries_of(p)
@@ -244,6 +321,118 @@ fn test_unreadable_file() Result<Void, String> {
     found(["a", "c", "nothing", "d"]),
     ["b source 0", "lib source 0", "nothing source 0", "d check 9"],
   )
+}
+
+// Who has a clash, in which file and at which place, does not depend on the order of anything.
+fn test_order_of_clashes() Result<Void, String> {
+  clashes := fn(entries: Vector<String>, files: Vector<(String, String)>) {
+    found := found_from(programs.prelude, entries, files)
+    found.filter(fn(text) { text.contains("duplicate method") })
+  }
+  seen := 0
+
+  for p in examples.concat(several) {
+    entries := entries_of(p)
+    want := in_order(clashes(entries, p.files))
+    seen = seen + want.len()
+
+    for files in [p.files, with_uses_backwards(p.files)] {
+      for tasks in [1, 2, 10] {
+        for order in [entries, entries.reverse()] {
+          work := fn() { clashes(order, files) }
+          try assert.equal(in_order(in_parts(tasks, work)), want)
+          try assert.equal(in_order(backwards(tasks, work)), want)
+        }
+      }
+    }
+  }
+
+  assert.is_true(seen > 10)
+}
+
+// Each program alone knows one other module. Together, a module has one error with both.
+fn test_clashes_of_two_programs() Result<Void, String> {
+  uses := fn(names: Vector<String>) { names
+    .map(fn(name) {
+      "use ${name}\n"
+    })
+    .join("") }
+  files := fn(first: Vector<String>, second: Vector<String>) {
+    [("p", uses(first)), ("q", uses(second)), area("a"), area("b"), area("c"), shape]
+  }
+  error_in := fn(module: String, others: String) {
+    "${module} resolve 46: duplicate method: `area on Shape`: ${others} too"
+  }
+  want := [
+    error_in("a", "module `b` defines it"),
+    error_in("b", "modules `a` and `c` define it"),
+    error_in("c", "module `b` defines it"),
+  ]
+
+  for first in [["a", "b"], ["b", "a"]] {
+    for second in [["b", "c"], ["c", "b"]] {
+      for entries in [["p", "q"], ["q", "p"]] {
+        found := found_from(programs.prelude, entries, files(first, second))
+        try assert.equal(in_order(found), want)
+      }
+    }
+  }
+
+  .Ok
+}
+
+// A module that is right stays checked when another one gets its method. Once the clash is gone, it is checked anew.
+fn test_clash_after_edits() Result<Void, String> {
+  files := fn(a: Bool, b: Bool) {
+    module := fn(name: String, has_area: Bool) {
+      other := "pub fn other() Int { 1 }\n"
+      if has_area {
+        (name, area(name)._1.concat(other))
+      } else {
+        (name, other)
+      }
+    }
+    [
+      ("main", "use a\nuse b\nprintln(a.other() + b.other())\n"),
+      module("a", a),
+      module("b", b),
+      shape,
+    ]
+  }
+  store := programs.prelude
+
+  for ((a, b), edited) in [
+    ((true, true), ["a.tw", "b.tw", "main.tw", "shape.tw"]),
+    ((true, false), ["a.tw", "b.tw", "main.tw"]),
+    ((true, true), ["b.tw", "main.tw"]),
+    ((false, true), ["a.tw", "b.tw", "main.tw"]),
+    ((true, true), ["a.tw", "main.tw"]),
+  ] {
+    checked: Cell<Vector<String>> = Cell.new([])
+    r := analyzed_from(
+      store,
+      ["main"],
+      files(a, b),
+      fn(ev) {
+        if ev.stage == .Resolving {
+          checked.update(fn(all) { all.append(ev.module) })
+        }
+      },
+    )
+    store = r.state.cache
+    want: Vector<String> = if a and b {
+      [
+        "duplicate method: `area on Shape`: module `b` defines it too",
+        "duplicate method: `area on Shape`: module `a` defines it too",
+      ]
+    } else {
+      []
+    }
+    try assert.equal(messages(r), want)
+    try assert.equal(checked.get().unique().sort(), edited)
+  }
+
+  .Ok
 }
 
 fn test_messages() Result<Void, String> {
@@ -400,6 +589,53 @@ fn test_server_walks_once() Result<Void, String> {
   .Ok
 }
 
+// The other file has its error or loses it without an edit, also if it is opened later.
+fn test_server_clash() Result<Void, String> {
+  root := try disk_project.write_files(
+    "one_workspace_clash",
+    [
+      ("twinkle.toml", "[project]\nentries = [\"main.tw\"]\n"),
+      ("main.tw", "use a\nuse b\n"),
+      ("shape.tw", shape._1),
+      ("a.tw", area("a")._1),
+      ("b.tw", area("b")._1),
+    ],
+  )
+  with_area := area("b")._1
+  without := with_area.replace("area", "size")
+  errors := fn(c: editor.Client, name: String) {
+    c.server.last_published["file://${root}/${name}"].map(fn(p) {
+      p.diagnostics.map(fn(d) { d.message })
+    })
+  }
+  clash_with := fn(other: String) {
+    Option.Some(["duplicate method: area on Shape: module `${other}` defines it too"])
+  }
+
+  // `a` is not open.
+  c := editor.in_folder(root).open("b.tw", with_area).pause()
+  try assert.equal(errors(c, "b.tw"), clash_with("a"))
+  c = .change("b.tw", without).pause()
+  try assert.equal(errors(c, "b.tw"), .Some([]))
+  c = .open("a.tw", area("a")._1).pause()
+  try assert.equal(errors(c, "a.tw"), .Some([]))
+
+  for text in [with_area, without, with_area] {
+    (in_a, in_b) := if text == with_area {
+      (clash_with("b"), clash_with("a"))
+    } else {
+      (.Some([]), .Some([]))
+    }
+    c = .change("b.tw", text).pause()
+    try assert.equal(errors(c, "a.tw"), in_a)
+    try assert.equal(errors(c, "b.tw"), in_b)
+  }
+
+  // What is on the disk counts for a closed file.
+  c = .change("b.tw", without).pause().close("b.tw").pause()
+  assert.equal(errors(c, "a.tw"), clash_with("b"))
+}
+
 // What the outdated check has found is of use for the next one.
 fn test_server_outdated() Result<Void, String> {
   root := try project(5)
@@ -455,6 +691,10 @@ pub fn suite() runner.Suite {
     .suite("one workspace")
     .test("the same errors as one by one", test_same_errors)
     .test("the messages", test_messages)
+    .test("the order of nothing matters for a clash of methods", test_order_of_clashes)
+    .test("clashes of two programs with one module", test_clashes_of_two_programs)
+    .test("a clash after edits", test_clash_after_edits)
+    .test("a clash in the server", test_server_clash)
     .test("a file that cannot be read", test_unreadable_file)
     .test("each module is looked at once", test_modules_looked_at_once)
     .test("the server looks at each module once", test_server_walks_once)
