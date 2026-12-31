@@ -30,7 +30,7 @@ BUILDS = {**{b: BUILDS[b] for b in ('O0', 'O2')},
           **({SANITIZERS: ['-O1', '-g', IN_ORDER, '-fsanitize=address,undefined', '-fno-sanitize-recover=all']} if 'check' in BUILDS else {})}
 # Nothing takes a part of this. A program that gets there has failed, with a mistake in it as well.
 LIMIT = 10
-SCHEDULER = ['roots', 'roots_of_top', 'waking', 'waiting_to_send', 'awaiting', 'failures', 'lost_failures', 'ring']
+SCHEDULER = ['roots', 'roots_of_top', 'waking', 'waiting_to_send', 'awaiting', 'failures', 'lost_failures', 'ring', 'only_one_prints']
 MEMORY = {'new_arrays': {}, 'results': often(1), 'strings': often(1)}
 RENDERER = ['error', 'end', 'stack', 'memory']
 OPTIONS = {
@@ -89,6 +89,8 @@ MISTAKES = [
      r'(static void end_turn\(void\) \{\n  struct task \*me = current;)', r'\1\n  if (me->state != ENDED) tw_unlock_tasks();', 'gives back the lock of the scheduler before it has stopped'),
     ('a stack is kept before its task has left it', 'scheduler.c', 'awaiting', LOOP,
      r'(\n  t->stopped = \+\+tw_tasks\.stops;)', r'\1\n  if (tw_tasks.kept_count < KEPT_STACKS) tw_tasks.kept_stacks[tw_tasks.kept_count++] = t->stack;', 'gets the stack of another one'),
+    ('others print while one ends the program', 'scheduler.c', 'only_one_prints', 'twinkle_output.c', r'(void tw_keep_output\(void\) \{\n)  flockfile\(stdout\);', r'\1',
+     'others can print while one ends the program'),
     # The values in a channel.
     ('a new ring is not cleared', 'scheduler.c', 'ring', TASKS, r'\n  memset\(values->at, 0, [^;]*;', '', 'a place of the ring is not empty'),
     ('a larger ring forgets where the values start', 'scheduler.c', 'ring', TASKS, r'c->values->at\[\(c->from \+ i\) & \(before - 1\)\]', 'c->values->at[i]',

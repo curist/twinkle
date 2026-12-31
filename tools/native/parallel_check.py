@@ -113,10 +113,6 @@ MISTAKES = [
      'nobody comes back in time'),
     ('nobody tells the thread that waits about a new connection', '8 threads', 'closed by others', 'twinkle_wait.c', r'(return;\n)  asker\.asks_too_little = true;(\n  if \(events\))', r'\1\2',
      'nobody asks the system'),
-    ('a thread asks the system although nobody waits any more', '8 threads', 'closed by others', 'twinkle_wait.c', r' && somebody_waits\(\)\);', ');',
-     'nobody waits for anything'),
-    # Ending.
-    ('others print while one ends the program', '8 threads', 'error', 'twinkle_output.c', r'(void tw_keep_output\(void\) \{\n)  flockfile\(stdout\);', r'\1', 'prints while another one ends the program'),
     # A fault in a thread that runs nothing of the program. It must not wait there, or run into it for ever.
     ('the thread that looks at turns touches what it does not have', '8 threads', 'two sleepers', 'twinkle_turns.c', r'\n  static uint64_t looks_seen;', r'\g<0>\n  *(volatile int *)8 = 1;',
      'touched memory that it does not have'),

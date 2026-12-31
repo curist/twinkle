@@ -385,13 +385,28 @@ static void ring(void) {
   READY("ready");
 }
 
+// ── The end ───────────────────────────────────────────────────────────────────────────────
+
+// Another thread, which does nothing but this.
+static void *tries_to_print(void *can_print) {
+  *(bool *)can_print = !ftrylockfile(stdout);
+  return 0;
+}
+static void only_one_prints(void) {
+  bool can_print = true;
+  pthread_t other;
+  tw_keep_output();
+  if (pthread_create(&other, 0, tries_to_print, &can_print) || pthread_join(other, 0)) wrong(__LINE__, "the system gives no thread");
+  IS("others can print while one ends the program", can_print, false);
+}
+
 // ── All of them ───────────────────────────────────────────────────────────────────────────
 
 #define CASE(name) {#name, name}
 static const struct {
   const char *name;
   void (*run)(void);
-} cases[] = {CASE(roots), CASE(roots_of_top), CASE(waking), CASE(waiting_to_send), CASE(awaiting), CASE(failures), CASE(lost_failures), CASE(ring)};
+} cases[] = {CASE(roots), CASE(roots_of_top), CASE(waking), CASE(waiting_to_send), CASE(awaiting), CASE(failures), CASE(lost_failures), CASE(ring), CASE(only_one_prints)};
 static void (*chosen)(void);
 static void program(void) {
   use_dirty_memory();

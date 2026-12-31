@@ -39,7 +39,7 @@ FINE = (b'ok\n', None, 0)
 ERRORS = {'very_long': 'the system cannot wait for so many connections at once'}
 
 # Cases in the build with several threads.
-SEVERAL = ['first_wait', 'closed_in_poll']
+SEVERAL = ['first_wait', 'last_wait', 'closed_in_poll']
 
 # Cases that times.tw has for Wasm.
 ABOUT_TIME = ['in_order', 'same_time', 'one_at_a_time']
@@ -56,6 +56,7 @@ MISTAKES = [
     ('only one that is due goes on while others have short turns', 'short_turns', WAIT, r'while \(all && is_due\(\)\);', 'while (false);'),
     ('one that went on hides that others are late', 'short_turns', WAIT, r'if \(!others_are_ready\) look_count', 'look_count'),
     ('nobody looks for those who are late', 'short_turns', 'twinkle_turns.c', r'if \(forgets && tw_outside->looks[^\n]*', ''),
+    ('the system is asked although nobody waits any more', 'last_wait', WAIT, r' && somebody_waits\(\)\);', ');'),
     ('a number is closed while another thread asks about it', 'closed_in_poll', WAIT, r'is_asked = asker\.asked\[i\]\.fd == fd;', 'is_asked = false;'),
     ('a thread waits although the only wait has ended', 'first_wait', WAIT, r'\n    if \(!somebody_waits\(\)\) return;', ''),
     ('a wait is a little shorter', 'whole_time', WAIT, r'\+ MS - 1\) / MS', ') / MS'),

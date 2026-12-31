@@ -61,6 +61,7 @@ struct step {
   int addresses;     // of a host
   uint64_t passes;   // before the answer
   bool finds_names;  // the threads that look up names go on in the meantime
+  bool others_run;   // what `in_poll` does
   bool until_told;   // the answer comes when another thread has written into a pipe
   bool takes_long;   // the thread that looks up this name stops here, until others go on another time
   struct {
@@ -145,7 +146,7 @@ static void must_not_block(int fd) {
 }
 
 // What another thread does while the runtime makes a pipe, or is in a call with a connection. Once.
-static void (*meanwhile)(void);
+static void (*meanwhile)(void), (*in_poll)(void);
 static void let_others_run(void) {
   void (*others)(void) = meanwhile;
   meanwhile = 0;
@@ -303,6 +304,7 @@ int test_poll(struct pollfd *asked, nfds_t count, int ms) {
   }
   const struct step *step = asked_for(text);
   now += step->passes;
+  if (step->others_run) in_poll();
   if (step->until_told) {
     set(&is_in_poll);
     wait_until(&is_told);
@@ -960,6 +962,14 @@ static void first_wait(void) {
   start(waits_for_it, 0, "somebody");
 }
 
+// The same while the system is asked. That comes back, and must not be asked again when nobody waits any more.
+static const struct step last_wait_steps[] = {{"wait forever: 9 in, 10 in", .others_run = true}, {"the only wait ends"}};
+static void last_wait(void) {
+  files_that_stay = 2;
+  in_poll = close_it;
+  start(waits_for_it, 0, "somebody");
+}
+
 // A connection is closed while another thread asks the system about it. That one is told, and closes the number when it has come back, and only then the
 // one that closes goes on.
 static const struct step closed_in_poll_steps[] = {
@@ -994,7 +1004,7 @@ static const struct {
   size_t count;
 } cases[] = {
 #if TW_THREADS > 1
-    CASE(first_wait), CASE(closed_in_poll),
+    CASE(first_wait), CASE(last_wait), CASE(closed_in_poll),
 #else
 #ifndef TW_TASK_SEED
     {"short_turns", many_short_turns, short_turns_steps, sizeof short_turns_steps / sizeof *short_turns_steps},
