@@ -363,6 +363,7 @@ fn test_writing() Result<Void, String> {
   )
   native := programs.link(try programs.compile_native(try with_tasks()))
   types := types_of(native.types)
+  calls := call_graph(types.ids, native)
   spans := collect f in linked.funcs {
     Code.{ name: f.name, lines: [] }
   }
@@ -424,7 +425,7 @@ fn test_writing() Result<Void, String> {
     .{
       name: "signatures in C",
       run: fn() {
-        _ := signatures(types, native)
+        _ := signatures(types, native, calls)
       },
     },
     .{
@@ -436,13 +437,13 @@ fn test_writing() Result<Void, String> {
     .{
       name: "checks in C",
       run: fn() {
-        _ := with_checks(types, native)
+        _ := with_checks(native, calls)
       },
     },
     .{
       name: "functions in C",
       run: fn() {
-        _ := functions(module_context(types, native, ""), native.funcs)
+        _ := functions(module_context(types, native, calls, ""), native.funcs)
       },
     },
   ])

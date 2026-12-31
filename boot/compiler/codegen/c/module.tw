@@ -24,6 +24,7 @@
 
 use compiler.codegen.c.body.{empty_body, start_label}
 use compiler.codegen.c.c_calls.{call_files, call_name}
+use compiler.codegen.c.call_graph.{CallGraph, call_graph}
 use compiler.codegen.c.call_table.{file_prefix, table_name}
 use compiler.codegen.c.checks.{with_checks}
 use compiler.codegen.c.collector.{
@@ -75,15 +76,16 @@ pub fn emit_c(linked: LinkedModule, options: Options) Result<Vector<CFile>, Vect
   }
 
   types := types_of(linked.types)
+  calls := call_graph(types.ids, linked)
   linked = case linked.switches {
     .AtWaits => if starts_tasks(linked) {
       error("this program with tasks was not compiled for a native build")
     } else {
       linked
     },
-    .Anywhere => with_checks(types, linked),
+    .Anywhere => with_checks(linked, calls),
   }
-  ctx := module_context(types, linked, options.prefix)
+  ctx := module_context(types, linked, calls, options.prefix)
   traced := options.traced_from.is_some()
   written := functions(ctx, linked.funcs)
   of_program := program_uses(ctx, linked)
@@ -173,11 +175,12 @@ fn unsupported(linked: LinkedModule, missing_hosts_trap: Bool) Vector<String> {
   problems
 }
 
-pub fn module_context(ts: Types, linked: LinkedModule, prefix: String) Context {
+/// `calls` is the graph of `linked`, or of what it was before it got its checks.
+pub fn module_context(ts: Types, linked: LinkedModule, calls: CallGraph, prefix: String) Context {
   ctx := Context.{
     types: ts,
     switches: linked.switches,
-    signatures: signatures(ts, linked),
+    signatures: signatures(ts, linked, calls),
     names: Dict.new(),
     globals: Dict.new(),
     data_sizes: Dict.new(),
@@ -436,7 +439,8 @@ pub fn emit_collector(collector: LinkedModule) CFile {
 }
 
 fn collector_lines(collector: LinkedModule) Vector<String> {
-  ctx := module_context(types_of(collector.types), collector, "")
+  types := types_of(collector.types)
+  ctx := module_context(types, collector, call_graph(types.ids, collector), "")
   for name, c_name in collector_names(collector) {
     if !is_in_c(name) {
       ctx.names[name] = c_name
