@@ -42,5 +42,23 @@ jobs:
           # WebAssembly JSPI, which 26 has.
           node-version: 26
 
-      - name: Run tests
-        run: make test
+      # The parts of `make test`, one by one: each shows its time, and all of them run even if one fails.
+      - name: Build the compiler
+        id: build
+        run: make bundle-cli
+
+      - name: Test the compiler
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make boot-test
+
+      - name: Test the npm package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make npm-test
+
+      - name: Compile the examples of the docs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make doc-examples
+
+      - name: Test stage0
+        if: ${{ !cancelled() }}
+        run: make rust-test
