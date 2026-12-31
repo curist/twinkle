@@ -69,7 +69,8 @@ def main():
         subprocess.run([f'{HERE}/build.sh', source, '-o', exe, *options], check=True)
         return exe
 
-    with tempfile.TemporaryDirectory() as temporary, ThreadPoolExecutor(args.jobs) as pool:
+    # `room` needs 5 GB with the sanitizers, where nothing is ever freed. Five of them at a time brought down a machine with 16 GB.
+    with tempfile.TemporaryDirectory() as temporary, ThreadPoolExecutor(args.jobs) as pool, ThreadPoolExecutor(1) as one_by_one:
         folder = args.keep or temporary
         os.makedirs(folder, exist_ok=True)
         write = [args.twk, 'run', 'boot/tests/build_collector_programs.tw', '--', folder]
@@ -97,7 +98,8 @@ def main():
         # The longest first.
         passing = [('high_memory', '1'), *(('room', str(seed)) for seed in range(1, 6)), ('raw_memory', 'everything'), ('shapes',),
                    *(('little_memory', str(first), '10', '2000') for first in range(1, 41, 10))]
-        tests = [pool.submit(fixed, name, exe, test) for test in passing for name, exe in zip(builds, exes)]
+        tests = [(one_by_one if (name, test[0]) == ('check', 'room') else pool).submit(fixed, name, exe, test)
+                 for test in passing for name, exe in zip(builds, exes)]
         tests += [pool.submit(fixed, name, exe, test, message) for name, exe in zip(builds, exes)
                   for *test, message in ERRORS if not (name == 'check' and message == FAULT)]
         sequences = {name: [pool.submit(seeds, name, exe, first) for first in range(args.first, end, SEEDS_IN_ONE_RUN)]

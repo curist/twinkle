@@ -88,8 +88,8 @@ def run(command, environment):
 
 
 class Memory(threading.Thread):
-    """The least memory that was free, where Linux says it. When a machine ends for lack of it, the last line of a part still shows how
-    close it was."""
+    """The least memory that was free, where Linux says it. It says at once when there is little left: a machine that ends for lack of it
+    tells nobody why."""
 
     def __init__(self):
         super().__init__(daemon=True)
@@ -103,8 +103,12 @@ class Memory(threading.Thread):
             return None
 
     def run(self):
+        said = 4096
         while self.least is not None:
             self.least = min(self.least, self.free() or self.least)
+            if self.least < said:
+                said = self.least // 2
+                print(f'only {self.least} MB of memory are free', flush=True)
             time.sleep(1)
 
     def text(self):
@@ -127,8 +131,8 @@ def main():
     parts = {**TOGETHER, **ALONE}
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('parts', nargs='*', metavar='PART', help=f'default: all of {" ".join(parts)}')
-    p.add_argument('--jobs', type=int, default=jobs(max(1, min(3, (os.cpu_count() or 1) // 3))),
-                   help='parts at a time. Each uses several cores and starts several compilers, so a machine with 4 cores gets one')
+    p.add_argument('--jobs', type=int, default=jobs(max(1, min(3, (os.cpu_count() or 1) // 2))),
+                   help='parts at a time. Each uses several cores and starts several compilers, so a machine with 4 cores gets two')
     args = p.parse_args()
     for name in args.parts:
         if name not in parts:

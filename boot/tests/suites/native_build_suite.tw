@@ -768,7 +768,7 @@ pub fn suite() runner.Suite {
         },
       ),
       test(
-        "zig is taken before clang, except for sanitizers",
+        "zig is taken before clang, except for the sanitizers of addresses and threads",
         fn() {
           in_new_place(fn(p) {
             p.variables = .remove("CC")
@@ -787,7 +787,12 @@ pub fn suite() runner.Suite {
             try assert.err_contains(build.build(p.ask(own)), "this is zig cc -mcpu=baseline")
             req := p.ask(own)
             req.c_options = ["-fsanitize=undefined"]
-            try assert.err_contains(build.build(req), "this is clang")
+            try assert.err_contains(build.build(req), "this is zig cc")
+            for name in ["address", "address,undefined", "thread"] {
+              req.c_options = ["-fsanitize=${name}"]
+              try assert.err_contains(build.build(req), "this is clang")
+            }
+            req.c_options = ["-fsanitize=undefined"]
             req.system = "x86_64-linux-musl"
             try assert.err_contains(build.build(req), "this is zig")
             req.c_options = ["-fsanitize=address"]
