@@ -175,3 +175,12 @@ f94003f0 ldr x16, [sp]
 f90033f0 str x16, [sp, #96]
 910183ff add sp, sp, #96
 9100c3ff add sp, sp, #48
+8b03fc41 add x1, x2, x3, lsl #63
+cb0604a4 sub x4, x5, x6, lsl #1
+0b097d07 add w7, w8, w9, lsl #31
+ca4c856a eor x10, x11, x12, lsr #33
+0a4f1dcd and w13, w14, w15, lsr #7
+aa95a293 orr x19, x20, x21, asr #40
+8b3842f6 add x22, x23, w24, uxtw
+8b3b5359 add x25, x26, w27, uxtw #4
+cb234c41 sub x1, x2, w3, uxtw #3

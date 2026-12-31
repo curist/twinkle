@@ -14,6 +14,10 @@ pub type Condition = { Eq, Ne, Lt, Ge, Gt, Le, Lo, Hs, Hi, Ls, Mi, Pl }
 
 pub type ThreeRegisters = { Add, Sub, And, Orr, Eor, Mul, Sdiv, Lsl, Lsr, Asr }
 
+/// What an instruction does with its last operand before it uses it. The number is less than the size. `Half` takes the lower half with zeros above
+/// it, and shifts at most by 4.
+pub type Bent = { Left(Int), Right(Int), RightWithSign(Int), Half(Int) }
+
 /// With a number in the instruction: up to 4095, or for shifts less than the size.
 pub type WithNumber = { AddNumber, SubNumber, LslNumber, LsrNumber, AsrNumber }
 
@@ -52,6 +56,8 @@ pub type Instruction = {
   // Puts 16 bits into a register, and leaves the others.
   Movk(Size, Register, Int, Int),
   Three(ThreeRegisters, Size, Register, Register, Register),
+  // Only for `Add`, `Sub`, `And`, `Orr` and `Eor`, and `Half` only for the first two.
+  ThreeBent(ThreeRegisters, Size, Register, Register, Register, Bent),
   Number(WithNumber, Size, Register, Register, Int),
   // The last register minus the product of the two before.
   Msub(Size, Register, Register, Register, Register),
@@ -160,6 +166,7 @@ pub fn operands(i: Instruction) Operands {
     .Movn(_, d, _, _) => made(d, []),
     .Movk(_, d, _, _) => .{ reads: [], changes: [d], writes: [], destroys: [] },
     .Three(_, _, d, a, b) => made(d, [a, b]),
+    .ThreeBent(_, _, d, a, b, _) => made(d, [a, b]),
     .Number(_, _, d, a, _) => made(d, [a]),
     .Msub(_, d, a, b, c) => made(d, [a, b, c]),
     .Floats(_, d, a, b) => made(d, [a, b]),
@@ -229,6 +236,7 @@ pub fn renamed(i: Instruction, r: fn(Register) Register) Instruction {
     .Movn(size, d, n, shift) => .Movn(size, r(d), n, shift),
     .Movk(size, d, n, shift) => .Movk(size, r(d), n, shift),
     .Three(op, size, d, a, b) => .Three(op, size, r(d), r(a), r(b)),
+    .ThreeBent(op, size, d, a, b, bent) => .ThreeBent(op, size, r(d), r(a), r(b), bent),
     .Number(op, size, d, a, n) => .Number(op, size, r(d), r(a), n),
     .Msub(size, d, a, b, c) => .Msub(size, r(d), r(a), r(b), r(c)),
     .Floats(op, d, a, b) => .Floats(op, r(d), r(a), r(b)),

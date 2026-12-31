@@ -189,6 +189,13 @@ WRONG = [
     ('a number with its sign has zeros above it', [(UPPER_HALF, '.Sxtw => false,', '.Sxtw => true,')]),
     ('only the first way into a block counts', [(UPPER_HALF, 'copies = .append((from, s.blocks[to.id].params[i]))', 'if to.id > 1000000 { copies = .append((from, s.blocks[to.id].params[i])) }')]),
     ('what is unknown stays with the first copy', [(UPPER_HALF, '        changed = true\n', '')]),
+    # Shifts and cuts inside other instructions
+    ('a half is cut where the instruction cannot do it', [(SELECT, 'op == .WithZeros and can_be_half', 'op == .WithZeros')]),
+    ('a number with its sign is cut', [(SELECT, 'op == .WithZeros and can_be_half', '(op == .WithZeros or op == .WithSign) and can_be_half')]),
+    ('a half is shifted by 5 in an addition', [(SELECT, 'can_be_half and n <= 4', 'can_be_half and n <= 5')]),
+    ('a shift by more than all is not known', [(SELECT, '& last_bit(size_of(ctx.f.kind_of(v)))', '& 127')]),
+    ('the other operand of a subtraction is shifted', [(SELECT, '  if op == .Sub {\n    return .None\n  }\n', '')]),
+    ('the sign is not kept', [(SELECT, '.ShiftRight => .Some((a, .RightWithSign(n)))', '.ShiftRight => .Some((a, .Right(n)))')]),
 ]
 
 

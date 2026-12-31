@@ -28,6 +28,7 @@ pub fn leaves_zeros(i: Instruction) Bool {
     .Movn(size, _, _, _) => by_size(size),
     .Movk(size, _, _, shift) => by_size(size) or shift < 32,
     .Three(_, size, _, _, _) => by_size(size),
+    .ThreeBent(_, size, _, _, _, _) => by_size(size),
     .Number(how, size, _, _, n) => case how {
       .LsrNumber => by_size(size) or n >= 32,
       .AddNumber => by_size(size),

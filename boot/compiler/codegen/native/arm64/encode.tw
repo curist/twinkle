@@ -6,7 +6,7 @@
 //! a function can go on with one that needs more room for arguments than itself.
 
 use compiler.codegen.native.arm64.instructions.{
-  Access, Condition, Instruction, Size, ThreeFloats, ThreeRegisters, TwoRegisters, WithNumber,
+  Access, Bent, Condition, Instruction, Size, ThreeFloats, ThreeRegisters, TwoRegisters, WithNumber,
   general, kept_by_calls,
 }
 use compiler.codegen.native.objects.{place_in_state}
@@ -501,6 +501,8 @@ pub fn word(i: Instruction, distance: fn(BlockId) Int) Int {
     .Movn(size, d, n, shift) => wide(size) | 0x12800000 | shift / 16 << 21 | n << 5 | no(d),
     .Movk(size, d, n, shift) => wide(size) | 0x72800000 | shift / 16 << 21 | n << 5 | no(d),
     .Three(op, size, d, a, b) => wide(size) | three(op) | no(b) << 16 | no(a) << 5 | no(d),
+    .ThreeBent(op, size, d, a, b, how) => wide(size)
+      | bent(three(op), how) | no(b) << 16 | no(a) << 5 | no(d),
     .Number(op, size, d, a, n) => wide(size) | with_number(op, size, n) | no(a) << 5 | no(d),
     .Msub(size, d, a, b, c) => wide(size)
       | 0x1B008000 | no(b) << 16 | no(c) << 10 | no(a) << 5 | no(d),
@@ -623,6 +625,18 @@ fn three(op: ThreeRegisters) Int {
     .Lsr => 0x1AC02400,
     .Asr => 0x1AC02800,
   }
+}
+
+/// An instruction with three registers that does something with the last one first.
+fn bent(code: Int, how: Bent) Int {
+  code
+    | case how {
+      .Left(n) => n << 10,
+      .Right(n) => 1 << 22 | n << 10,
+      .RightWithSign(n) => 2 << 22 | n << 10,
+      // `uxtw`
+      .Half(n) => 1 << 21 | 2 << 13 | n << 10,
+    }
 }
 
 fn with_number(op: WithNumber, size: Size, n: Int) Int {

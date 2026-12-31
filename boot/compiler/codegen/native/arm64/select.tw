@@ -4,8 +4,9 @@
 //! of all instructions that use it, or a comparison that is one with its branch, is never written on its own.
 
 use compiler.codegen.native.arm64.instructions.{
-  Access, Condition, Handed, Instruction, Size, Target, ThreeFloats, ThreeRegisters, TwoRegisters,
-  WithNumber, address_of_call, bytes_on_stack, convention, in_register, operands, renamed, zero,
+  Access, Bent, Condition, Handed, Instruction, Size, Target, ThreeFloats, ThreeRegisters,
+  TwoRegisters, WithNumber, address_of_call, bytes_on_stack, convention, in_register, operands,
+  renamed, zero,
 }
 use compiler.codegen.native.arm64.upper_half.{without_needless_cuts}
 use compiler.codegen.native.copies.{without_copies}
@@ -583,34 +584,100 @@ fn hand_over(c: Choosing, values: Vector<Value>, to: Vector<Handed>) Choosing {
   c
 }
 
+/// The operands of an instruction that shifts or cuts the last one itself.
+fn with_bent(ctx: Context, c: Choosing, op: ThreeRegisters, a: Value, b: Value) (Value, Value, Bent)? {
+  can_be_half := op == .Add or op == .Sub
+  case ctx.bent(c, b, can_be_half) {
+    .Some(found) => {
+      (from, how) := found
+      return .Some((a, from, how))
+    },
+    .None => {},
+  }
+  if op == .Sub {
+    return .None
+  }
+  (from, how) := try ctx.bent(c, a, can_be_half)
+  .Some((b, from, how))
+}
+
+/// How an instruction can make `v` itself out of another value. Not if something else needs `v`, which has a register then.
+fn bent(ctx: Context, c: Choosing, v: Value, can_be_half: Bool) (Value, Bent)? {
+  if c.needed[v.id] {
+    return .None
+  }
+  case try ctx.made_by[v.id] {
+    .Calculate(op, a, b) => {
+      n := try ctx.constant(b) & last_bit(size_of(ctx.f.kind_of(v)))
+      case op {
+        .ShiftLeft => {
+          if can_be_half and n <= 4 {
+            case ctx.bent(c, a, true) {
+              .Some(found) => {
+                (from, how) := found
+                if how == .Half(0) {
+                  return .Some((from, .Half(n)))
+                }
+              },
+              .None => {},
+            }
+          }
+          .Some((a, .Left(n)))
+        },
+        .ShiftRight => .Some((a, .RightWithSign(n))),
+        .ShiftRightUnsigned => .Some((a, .Right(n))),
+        _ => .None,
+      }
+    },
+    .Convert(op, a) => if op == .WithZeros and can_be_half {
+      .Some((a, .Half(0)))
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+}
+
+fn last_bit(size: Size) Int {
+  case size {
+    .W => 31,
+    .X => 63,
+  }
+}
+
 fn calculate(ctx: Context, c: Choosing, op: Arithmetic, size: Size, d: Register, a: Value, b: Value) Choosing {
   with_number := fn(how: WithNumber, a: Value, n: Int) {
     c.need([a]).write([.Number(how, size, d, of(a), n)])
   }
   shift := fn(how: WithNumber, or_else: ThreeRegisters) {
-    bits := case size {
-      .W => 31,
-      .X => 63,
-    }
     case ctx.constant(b) {
-      .Some(n) => with_number(how, a, n & bits),
+      .Some(n) => with_number(how, a, n & last_bit(size)),
       .None => c.need([a, b]).write([.Three(or_else, size, d, of(a), of(b))]),
     }
   }
   three := fn(op: ThreeRegisters) {
     c.need([a, b]).write([.Three(op, size, d, of(a), of(b))])
   }
+  maybe_bent := fn(op: ThreeRegisters) {
+    case ctx.with_bent(c, op, a, b) {
+      .Some(found) => {
+        (a, b, how) := found
+        c.need([a, b]).write([.ThreeBent(op, size, d, of(a), of(b), how)])
+      },
+      .None => three(op),
+    }
+  }
   case op {
     .Add => case ctx.small(b) {
       .Some(n) => with_number(.AddNumber, a, n),
       .None => case ctx.small(a) {
         .Some(n) => with_number(.AddNumber, b, n),
-        .None => three(.Add),
+        .None => maybe_bent(.Add),
       },
     },
     .Sub => case ctx.small(b) {
       .Some(n) => with_number(.SubNumber, a, n),
-      .None => three(.Sub),
+      .None => maybe_bent(.Sub),
     },
     .Mul => three(.Mul),
     .DivSigned => three(.Sdiv),
@@ -621,9 +688,9 @@ fn calculate(ctx: Context, c: Choosing, op: Arithmetic, size: Size, d: Register,
         .Msub(size, d, quotient, of(b), of(a)),
       ])
     },
-    .And => three(.And),
-    .Or => three(.Orr),
-    .Xor => three(.Eor),
+    .And => maybe_bent(.And),
+    .Or => maybe_bent(.Orr),
+    .Xor => maybe_bent(.Eor),
     .ShiftLeft => shift(.LslNumber, .Lsl),
     .ShiftRight => shift(.AsrNumber, .Asr),
     .ShiftRightUnsigned => shift(.LsrNumber, .Lsr),
