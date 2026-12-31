@@ -89,7 +89,7 @@ that the compiler needs, but objects waiting for the next collection, and gaps. 
 
 | | Question or idea | Source | First step |
 | --- | --- | --- | --- |
-| [ ] | 1. **Where is the rest?** With `TW_HEAP_MB=1400` the build ends with "out of memory", although no collection left more than 565 MB in use. Perhaps blocks with a few objects left in them, since objects never move | [Immix](https://doi.org/10.1145/1375581.1375586), 2008, moves objects out of such blocks | Count after each collection: bytes of objects, of lines and of blocks in use |
+| [x] | 1. **Where is the rest?** Without a limit it is mostly the allowance, a choice of time against memory. Near a limit it is free memory in blocks that are not empty: with 1400 MB, 406 MB of lines are spread over 1394 MB of blocks | [Immix](https://doi.org/10.1145/1375581.1375586), 2008, moves objects out of such blocks | Next: build [moving-objects.md](moving-objects.md) |
 | [ ] | 2. **What is kept too long?** A form of the program that no later step reads should not be alive | [Safe-for-space closure conversion](https://doi.org/10.1145/345099.345125), 2000: a closure must not keep what it does not use | Count what is alive by type after each step of the compiler |
 | [ ] | 3. References of 32 bits, see [above](#put-aside-without-a-measurement) | [Object-relative addressing](https://doi.org/10.1007/978-3-540-73589-2_5), 2007, and V8, 2020 | Which part of the heap is references |
 | [ ] | 4. Leaner dicts | [Optimizing hash-array mapped tries](https://doi.org/10.1145/2858965.2814312) (CHAMP), 2015: less memory than Scala and Clojure, and iteration 1.3 to 6.7 times as fast | Which part of the heap is dicts, and how full their nodes are |
