@@ -62,12 +62,15 @@ fn from_bool(b: Bool) Number {
   )
 }
 
+/// More blocks than any function here needs. A mistake can make a loop endless, and has to be said.
+most_blocks := 20000000
+
 pub fn run(program: Program, name: String, args: Vector<Number>) Outcome {
   f := program[name].unwrap()
   values := Vector.make(f.kinds.len(), Number.I(0))
   at := BlockId.{ id: 0 }
   incoming := args
-  for true {
+  for _ in 0..most_blocks {
     block := f.blocks[at.id]
     for p, i in block.params {
       values[p.id] = incoming[i]
@@ -125,7 +128,7 @@ pub fn run(program: Program, name: String, args: Vector<Number>) Outcome {
       .Never => error("the end of ${name} was reached"),
     }
   }
-  error("unreachable")
+  error("${name} does not come to an end")
 }
 
 fn called(callee: Callee) String {
