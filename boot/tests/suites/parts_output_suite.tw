@@ -37,8 +37,11 @@ use compiler.codegen.stack_check.{check_stack}
 use compiler.codegen.wasm.{emit_linked_wasm}
 use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.codegen.wat
+use compiler.core_linker.dce
 use compiler.lower_anf.{lower_module}
+use compiler.monomorphize.{monomorphize}
 use compiler.nesting
+use compiler.one_field.{one_field_records}
 use compiler.opt.dce_funcs.{sweep_dead_functions}
 use compiler.opt.defer_elim.{eliminate_defers}
 use compiler.opt.inline.{find_helpers}
@@ -167,6 +170,30 @@ type Step = .{ name: String, run: fn() Void }
 fn steps_in_one_part(steps: Vector<Step>) Result<Void, String> {
   alone := steps.filter(fn(s) { runs_of(4, s.run) <= 1 }).map(fn(s) { s.name })
   assert.equal(alone, [])
+}
+
+fn test_making_core() Result<Void, String> {
+  a := try programs.compile_source(try program())
+  try steps_in_one_part([
+    .{
+      name: "references",
+      run: fn() {
+        _ := dce.compute_reachable(a.core.functions, a.core.init_func_id, [], Dict.new())
+      },
+    },
+  ])
+
+  // The first uses of generic functions, the versions for them, which can need others, and the calls of these versions.
+  versions := runs_of(
+    4,
+    fn() {
+      _ := monomorphize(a.core, a.builtins, one_field_records(a.core.type_env))
+    },
+  )
+  assert.ok(
+    versions > 2 * runs_of(4, fn() { nesting.verify(a.anf) }),
+    "one task does a step of generic functions",
+  )
 }
 
 fn test_optimizing() Result<Void, String> {
@@ -434,6 +461,7 @@ pub fn suite() runner.Suite {
     .test("C", test_c)
     .test("messages", test_message)
     .test("records that contain each other", test_records_that_contain_each_other)
+    .test("making Core is divided", test_making_core)
     .test("optimizing is divided", test_optimizing)
     .test("preparing is divided", test_preparing)
     .test("writing is divided", test_writing)

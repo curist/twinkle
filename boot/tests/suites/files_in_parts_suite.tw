@@ -5,6 +5,11 @@ use @std.testing.assert
 use @std.testing as runner
 
 use compiler.base_env.{builtin_env}
+use compiler.builtins.{make_builtin_registry}
+use compiler.core_linker.dce
+use compiler.core_linker
+use compiler.lowered_modules.{lower_modules}
+use compiler.pipeline
 use compiler.query.analyze
 use compiler.query.analyze.{AnalysisState, Discovery}
 use compiler.query.cache
@@ -95,6 +100,68 @@ fn test_divided() Result<Void, String> {
   assert.ok(runs > 1, "one task reads all files")
 }
 
+// ── The program made of them ───────────────────────────────────────────
+
+several := "boot/tests/fixtures/multi/top_level_capture_main.tw"
+
+fn analyzed(path: String) AnalysisState {
+  s := state()
+  analyze.analyze_module(identity.from_path(path), s.shared_env, s).state
+}
+
+fn test_program() Result<Void, String> {
+  make := fn() {
+    case pipeline.compile_entry_path(several) {
+      .Ok(a) => "${pipeline.emit_wat(a)}\n${pipeline.emit_wasm(a)}",
+      .Err(_) => "does not compile",
+    }
+  }
+  want := in_parts(1, make)
+  try assert.str_contains(want, "top_level_capture")
+  for tasks in [2, 7] {
+    try assert.ok(in_parts(tasks, make) == want, "another program with ${tasks} tasks")
+    try assert.ok(backwards(tasks, make) == want, "another program with ${tasks} tasks, backwards")
+  }
+  .Ok
+}
+
+fn test_program_divided() Result<Void, String> {
+  s := analyzed(several)
+  builtins := make_builtin_registry()
+  lower := fn() { lower_modules(s, builtins).unwrap() }
+  lowering := runs_of(
+    4,
+    fn() {
+      _ := lower()
+    },
+  )
+  try assert.ok(lowering > 1, "one task lowers all modules")
+  modules := lower().modules
+  names: Dict<String, String> = Dict.new()
+  for m in modules {
+    names[m.path] = path.stem(m.path)
+  }
+  env := core_linker.program_env(s.shared_env, names).with_stored_types()
+  parts_of_program := modules.map(fn(m) { m.to_link(names[m.path].unwrap(), builtins) })
+
+  // Without an entry, only the statements at the top level lead to functions, before and after.
+  link := fn() { core_linker.link(parts_of_program, "", env, builtins.next_id) }
+  core := link()
+  following := runs_of(
+    4,
+    fn() {
+      _ := dce.compute_reachable(core.functions, core.init_func_id, [], core.method_table)
+    },
+  )
+  all := runs_of(
+    4,
+    fn() {
+      _ := link()
+    },
+  )
+  assert.ok(all > following, "one task renumbers all functions")
+}
+
 // A server does not wait for the end when somebody has typed on.
 fn test_outdated() Result<Void, String> {
   read := Cell.new(0)
@@ -117,5 +184,7 @@ pub fn suite() runner.Suite {
     .test("order", test_order)
     .test("the same with several tasks", test_same)
     .test("reading is divided", test_divided)
+    .test("the program", test_program)
+    .test("making the program is divided", test_program_divided)
     .test("an outdated search ends", test_outdated)
 }

@@ -5,7 +5,6 @@
 //! miss. Diagnostics remain in each stage artifact instead of being formatted.
 
 use compiler.body_needs
-use compiler.builtins.{BuiltinRegistry}
 use compiler.checker
 use compiler.lower_core
 use compiler.parser
@@ -110,23 +109,18 @@ pub fn typecheck(
   }
 }
 
-pub fn lower(
-  runner: Runner,
-  store: cache.Store,
-  module: cache.ParsedModule,
-  typed: checker.CheckResult,
-  builtins: BuiltinRegistry,
-) StageOut<lower_core.LowerResult> {
-  base_key := keys.lower_key(runner.path, runner.source_hash, runner.deps_hash, 0)
-  key := keys.with_context(base_key, runner.context_hash)
-  lookup := store.get_lowered(runner.path, key)
+/// The module as Core IR from before, if neither it nor what it imports has changed.
+pub fn lowered_before(runner: Runner, store: cache.Store) cache.Lookup<lower_core.LowerResult> {
+  store.get_lowered(runner.path, runner.lowered_key())
+}
 
-  case lookup.value {
-    .Some(lowered) => .{ store: lookup.store, value: lowered, cache_hit: true },
-    .None => {
-      lowered := lower_core.lower_module(module.module, typed, builtins)
-      next := lookup.store.put_lowered(runner.path, key, lowered)
-      .{ store: next, value: lowered, cache_hit: false }
-    },
-  }
+pub fn keep_lowered(runner: Runner, store: cache.Store, lowered: lower_core.LowerResult) cache.Store {
+  store.put_lowered(runner.path, runner.lowered_key(), lowered)
+}
+
+fn lowered_key(runner: Runner) Int {
+  keys.with_context(
+    keys.lower_key(runner.path, runner.source_hash, runner.deps_hash, 0),
+    runner.context_hash,
+  )
 }

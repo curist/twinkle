@@ -17,13 +17,12 @@ use compiler.ast.{Module}
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.checker.{CheckResult}
 use compiler.codegen.wasm_layout.{nominal_struct_sym}
-use compiler.core_ir.{
-  CompiledModule, ExternalRef, ExternalValueRef, GlobalId, LibExport, LibField, LibType,
-}
+use compiler.core_ir.{CompiledModule, GlobalId, LibExport, LibField, LibType}
 use compiler.core_linker
 use compiler.imports
 use compiler.lower_anf
 use compiler.lower_core.{LowerResult}
+use compiler.lowered_modules.{lower_modules}
 use compiler.mono_type.{MonoType, TypeId, result_type, stored_type, ty_to_string}
 use compiler.monomorphize
 use compiler.nesting
@@ -33,7 +32,6 @@ use compiler.opt.module_vars.{hold_module_variables, starts_tasks}
 use compiler.opt.pipeline.{optimize_module, optimize_with_records}
 use compiler.query.analyze
 use compiler.query.cache as query_cache
-use compiler.query.stage_runner
 use compiler.resolver.{ResolvedEnv, record_info}
 use compiler.symbol_names
 use lib.module.loader
@@ -196,85 +194,29 @@ pub fn compile_analyzed_graph(
   program := core_linker.program_env(state.shared_env, module_names).with_stored_types()
   one_field := one_field_records(program)
   compiled_modules: Vector<CompiledModule> = []
-  cur_cache := state.cache
-  lower_total_ms := 0.0
+  t_lower0 := date.now()
+  lowered := try lower_modules(state, builtins)
+  lower_total_ms := date.now() - t_lower0
+  cur_cache := lowered.store
 
-  for module_path in state.module_order {
-    // Retrieve cached artifacts.
-    parsed := try query_cache
-      .latest_parsed(cur_cache, module_path)
-      .ok_or("internal: missing parsed cache for '${module_path}'")
-    typed := try query_cache
-      .latest_typed(cur_cache, module_path)
-      .ok_or("internal: missing typed cache for '${module_path}'")
-    runner := try state.module_runners[module_path].ok_or(
-      "internal: missing runner for '${module_path}'",
-    )
-    t_lower0 := date.now()
-    lowered_out := stage_runner.lower(runner, cur_cache, parsed, typed, builtins)
-    cur_cache = lowered_out.store
+  for m in lowered.modules {
+    linked := m.to_link(module_names[m.path].unwrap(), builtins)
 
-    if timing.enabled {
-      lower_total_ms = lower_total_ms + (date.now() - t_lower0)
-    }
-
-    lowered := lowered_out.value
-
-    // Build external_refs from lowering's canonical imported origins.
-    external_refs: Dict<Int, ExternalRef> = Dict.new()
-
-    for fid, origin in lowered.imported_func_origins {
-      external_refs[fid] = ExternalRef.{
-        module_path: origin.module_path,
-        func_name: origin.func_name,
-      }
-    }
-
-    // Build value_exports from pub_value_globals.
-    value_exports: Dict<String, Int> = Dict.new()
-
-    for name, lid in lowered.pub_value_globals {
-      value_exports[name] = lid.id
-    }
-
-    // Build value_refs from imported_value_origins.
-    value_refs: Dict<Int, ExternalValueRef> = Dict.new()
-
-    for lid, origin in lowered.imported_value_origins {
-      value_refs[lid] = origin
-    }
-
-    lib_exports: Vector<LibExport> = []
-
-    if target == .WasmLibrary and module_path == canonical_entry {
+    if target == .WasmLibrary and m.path == canonical_entry {
       selected := select_lib_exports(
-        parsed.module,
-        typed,
-        lowered,
-        module_path,
+        m.parsed.module,
+        m.typed,
+        m.lowered,
+        m.path,
         env,
         program,
         one_field,
       )
-      lib_exports = selected.exports
+      linked.lib_exports = selected.exports
       compile_warnings = .concat(selected.warnings)
     }
 
-    compiled_modules = .append(
-      .{
-        path: module_path,
-        name: module_names[module_path].unwrap(),
-        core: lowered.module,
-        func_table: lowered.func_table,
-        external_refs,
-        extern_imports: lowered.module.extern_imports,
-        builtin_count: builtins.next_id,
-        value_exports,
-        value_refs,
-        global_names: lowered.global_names,
-        lib_exports,
-      },
-    )
+    compiled_modules = .append(linked)
   }
 
   t_modules_end := date.now()
