@@ -93,7 +93,9 @@ pub fn with_check(spent: Spent, ct: CheckTiming) Spent {
   c := spent.counts
   c.check_subst_size = c.check_subst_size + ct.subst_size
   c.check_type_map_entries = c.check_type_map_entries + ct.type_map_entries
-  .{ timings: t, counts: c, imports: spent.imports }
+  spent.timings = t
+  spent.counts = c
+  spent
 }
 
 pub fn plus(a: Spent, b: Spent) Spent {

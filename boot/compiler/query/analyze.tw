@@ -13,6 +13,7 @@ use compiler.graph_scc
 use compiler.imports
 use compiler.mono_type.{TypeId}
 use compiler.needs.{Failure}
+use compiler.parts
 use compiler.query.analysis_diag
 use compiler.query.analysis_diag.{
   empty_type_names, fixes_to_json, synthetic_diag, type_name_snapshot, wrap_diags,
@@ -374,29 +375,91 @@ fn self_edge(edges: Dict<String, Vector<String>>, node: String) Bool {
 }
 
 // ── Checking the units ──────────────────────────────────────────────
-/// The unit of `members`, with the interfaces of what they import that are among `interfaces`.
-fn unit_of(
+
+/// A unit, and what its check found.
+type CheckedUnit = .{ unit: Unit, found: UnitResult }
+
+/// Checks the units, each once those that it imports are finished. A unit that nobody has started when the analysis is outdated has no
+/// result.
+fn check_units(
   state: AnalysisState,
+  units: Vector<Vector<String>>,
   edges: Dict<String, Vector<String>>,
-  members: Vector<String>,
-  interfaces: Dict<String, ModuleInterface>,
-) Unit {
-  .{
-    members,
-    is_cycle: members.len() > 1 or self_edge(edges, members[0]),
-    base_env: state.base_env,
-    inputs: state.inputs,
-    interfaces,
-    store: state.cache,
-    lint_mode: state.lint_mode,
-    timed: state.timed,
-    note: fn(stage, canonical) { state.note_progress(stage, canonical) },
+) Vector<CheckedUnit?> {
+  unit_of_member: Dict<String, Int> = Dict.new()
+
+  for members, i in units {
+    for canonical in members {
+      unit_of_member[canonical] = i
+    }
   }
+
+  needs := collect members, i in units {
+    needed: Dict<Int, Bool> = Dict.new()
+
+    for canonical in members {
+      for other in edges[canonical].unwrap_or([]) {
+        needed[unit_of_member[other].unwrap()] = true
+      }
+    }
+
+    needed.remove(i).keys()
+  }
+  parts.after(
+    needs,
+    fn(i, imported) {
+      if state.is_outdated() {
+        return .None
+      }
+
+      members := units[i]
+      interfaces: Dict<String, ModuleInterface> = Dict.new()
+
+      for checked in imported {
+        case (try checked).found.outcome {
+          .Correct(published) => {
+            for p in published {
+              interfaces[p.interface.path] = p.interface
+            }
+          },
+          .Rejected(_) => {},
+          .Unresolved => {},
+          .IllTyped(_) => {},
+        }
+      }
+
+      unit := Unit.{
+        members,
+        is_cycle: members.len() > 1 or self_edge(edges, members[0]),
+        base_env: state.base_env,
+        inputs: state.inputs,
+        interfaces,
+        store: state.cache,
+        lint_mode: state.lint_mode,
+        timed: state.timed,
+        note: fn(stage, canonical) { state.note_progress(stage, canonical) },
+      }
+      .Some(.{ unit, found: check_unit(unit) })
+    },
+  )
 }
 
 /// Adds what the check of a unit found to the program. All units before it are there.
-fn add_unit(result: ModuleResult, entry: String, unit: Unit, found: UnitResult) ModuleResult {
+fn add_unit(result: ModuleResult, entry: String, checked: CheckedUnit) ModuleResult {
   state := result.state
+  unit := checked.unit
+  found := checked.found
+
+  // The errors of a method are only found here. Whoever imports such a module is not checked, as with any other error.
+  known := unit.interfaces.len()
+
+  for canonical in state.failed.keys() {
+    unit.interfaces = .remove(canonical)
+  }
+
+  if unit.interfaces.len() < known {
+    found = check_unit(unit)
+  }
 
   if state.timed {
     state.spent = .plus(found.spent)
@@ -535,14 +598,11 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
   result.state.is_discovered = true
   result.state.cache.type_registry = result.state.with_type_ids(units, base)
 
-  for members in units {
-    if result.state.is_outdated() {
-      result.ok = false
-      break
+  for checked in result.state.check_units(units, disc.edges) {
+    case checked {
+      .Some(checked) => result = .add_unit(canonical, checked),
+      .None => result.ok = false,
     }
-
-    unit := result.state.unit_of(disc.edges, members, result.state.interfaces)
-    result = .add_unit(canonical, unit, check_unit(unit))
   }
 
   if result.ok {

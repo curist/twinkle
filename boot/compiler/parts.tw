@@ -154,7 +154,7 @@ fn take(p: Progress) Progress {
 
 // `users` need the finished thing.
 fn finish(p: Progress, users: Vector<Int>) Progress {
-  p.unfinished = p.unfinished - 1
+  p.unfinished = .dec()
   ready := p.ready.len()
   for user in users {
     p.missing[user] = p.missing[user] - 1
@@ -219,7 +219,7 @@ fn do_all(needs: Vector<Vector<Int>>, work: fn(Int) Void) {
           if now.unfinished == 0 {
             break
           }
-          wake.recv()
+          _ := wake.recv()
         },
       }
     }

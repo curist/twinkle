@@ -6,6 +6,8 @@ use @std.testing as runner
 
 use compiler.parts
 use tests.helpers.in_parts.{backwards, in_parts}
+use tests.helpers.modules.{analyzed_after}
+use tests.helpers.programs
 
 use .files_in_parts_suite.{discover, state}
 
@@ -125,6 +127,32 @@ fn test_files_are_divided() Result<Void, String> {
   .Ok
 }
 
+// `early` and `late` do not need each other, but `main` needs both.
+fn test_modules_are_divided() Result<Void, String> {
+  now := Cell.new(0)
+  most := Cell.new(0)
+  in_parts(
+    4,
+    fn() {
+      analyzed_after(
+        programs.prelude,
+        [
+          ("main", "use early\nuse late\nprintln(early.x + late.x)\n"),
+          ("early", "pub x := 1\n"),
+          ("late", "pub x := 2\n"),
+        ],
+        fn(_) {
+          count := now.update(fn(n) { n + 1 })
+          most.update(fn(m) { m.max(count) })
+          Task.yield()
+          now.update(fn(n) { n - 1 })
+        },
+      )
+    },
+  )
+  assert.ok(most.get() > 1, "modules are checked by one task")
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("turns of parts")
@@ -132,5 +160,6 @@ pub fn suite() runner.Suite {
     .test("a thing starts once those that it needs are finished", test_after_is_no_wave)
     .test("tasks that wait get the work that comes later", test_waiting_tasks_go_on)
     .test("reading and parsing files is divided", test_files_are_divided)
+    .test("checking modules is divided", test_modules_are_divided)
     .test("the runs can finish backwards", test_finishes_backwards)
 }
