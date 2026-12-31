@@ -169,9 +169,10 @@ EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
 # the options of the build: no start is right for all. So there a program that dies exactly like this, without a word, is built
 # again with OTHER_START in twinkle_processor.h. A mistake of ours shows with both.
 #
-# It also loses a signal now and then, so that a program is not told that one it has started has ended, and waits forever. A few lines
-# of plain C do the same there (posix_spawn, and a handler for SIGCHLD that writes to a pipe). There is nothing to change here for that:
-# a check that ends with a timeout in a program that starts others has to run again, and the machines on GitHub are real ones.
+# It also seems to lose a signal, very rarely: a program is not told that one it has started has ended, and waits forever, with all
+# signals blocked, which we never do. A few lines of plain C (posix_spawn, and a handler for SIGCHLD that writes to a pipe) got stuck like
+# that as well, once in some hundred rounds. QEMU, in a container for ARM, did not in thousands. So a check that ends with a timeout in a
+# program that starts others has to run again, there or on a real processor, as on GitHub.
 ROSETTA = EMULATED and PROCESSOR == 'x86_64'
 ROSETTA_ENDS_IT = b'', None, 128 + signal.SIGSEGV
 OTHER_START = (r'\(uintptr_t\)\(end\) - 24\)', '(uintptr_t)(end) - 40)')
