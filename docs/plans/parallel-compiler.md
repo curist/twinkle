@@ -170,14 +170,14 @@ which is close to the work of the checker:
 
 | | Longest chain | 4 tasks | 8 tasks | any number |
 | --- | --- | --- | --- | --- |
-| Now | 56,300 of 275,000 | 4.0 | 4.9 | 4.9 |
+| Now | 54,700 of 275,000 | 4.0 | 5.0 | 5.0 |
 | 1. Types apart from the code | 46,100 | 4.0 | 6.0 | 6.0 |
 | 2. `checker.tw` in layers | 42,900 | 4.0 | 6.4 | 6.4 |
 | 3. Its core divided too | 37,600 | 4.0 | 7.3 | 7.3 |
 
-**1. Types apart from the code.** Most modules after the checker need no function of it, only the type `CheckResult`. The checker needs only the type `LintFinding` of `lint.tw`. The linker and the writer of Wasm need `DebugFile`, and wait for
-the whole analysis because of that. So: `check_result.tw` with `CheckResult` and the types in it, a file for `LintFinding`, and one for `DebugFile`. Then only `query/stage_runner.tw` and `query/cycle_check.tw` wait for the checker.
-Lowering, the whole backend, and `lint.tw` do not. This is a small change that moves types and no code, and it gives more than dividing the checker.
+**1. Types apart from the code.** Most modules after the checker need no function of it, only the type `CheckResult`. The checker itself needs only the type `LintFinding` of `lint.tw`. So: `check_result.tw` with `CheckResult` and the types in
+it, and a file for `LintFinding`. Then only `query/stage_runner.tw` and `query/cycle_check.tw` wait for the checker. Lowering and `lint.tw` do not. This is a small change that moves types and no code, and it gives more than
+dividing the checker.
 
 **2. `checker.tw` in layers.** Its functions form these groups. A layer needs those above it, and the modules in one layer do not need each other:
 
