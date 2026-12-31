@@ -506,7 +506,7 @@ static void whole_time(void) {
 
 static const struct step very_long_steps[] = {
     {"wait 2147483647 ms", .passes = 2147483647 * MS}, {"wait 852516353 ms", .passes = 852516353 * MS}, {"over"},
-    {"wait 2147483647 ms", .error = EINVAL}, // the end: see `wait_check.py`
+    {"wait forever", .error = EINVAL}, // the end: see `wait_check.py`
 };
 static void very_long(void) {
   start(sleeps, 3000000000, "over");

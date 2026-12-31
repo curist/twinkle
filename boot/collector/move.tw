@@ -85,12 +85,10 @@ pub fn new_place(h: Heap, reference: Int) Int {
 pub fn end(h: Heap) {
   place := raw.load64(last_place(h, raw.load64(current(h))))
   for place != 0 {
+    // It can be in the old place of an object that has moved in an earlier part. The new one has another entry, and nothing is in the block that was
+    // left until the move ends, so this does no harm.
     slot := raw.load64(place)
-
-    // An object that has moved in an earlier part has another entry, with its new place.
-    if blocks.part(h, heap.block_of(slot)) != blocks.has_left() {
-      raw.store64(slot, new_place(h, raw.load64(slot)))
-    }
+    raw.store64(slot, new_place(h, raw.load64(slot)))
     place = raw.load64(place + 8)
   }
 

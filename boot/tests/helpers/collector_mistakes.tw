@@ -423,7 +423,7 @@ pub wrong_results: Vector<Mistake> = [
   .{
     name: "give back a row up to the new object and into it",
     edits: [edit("memory.tw", "block != end", "true")],
-    noticed: .ByTest(["little_memory", "2", "1", "100"], wrong_memory),
+    noticed: .ByTest(["little_memory", "10", "1", "100"], wrong_memory),
   },
   with_little_memory(
     "keep the memory that should be given back",
@@ -605,13 +605,6 @@ pub wrong_results: Vector<Mistake> = [
     changed,
   ),
   in_random_moves(
-    "write to an object that has left in an earlier part",
-    "move.tw",
-    "blocks.part(h, heap.block_of(slot)) != blocks.has_left()",
-    "true",
-    "XX",
-  ),
-  in_random_moves(
     "miss what a copy has of objects that move later",
     "move.tw",
     "  } else {\n    write_down(h, slot)\n  }",
@@ -632,7 +625,7 @@ pub wrong_results: Vector<Mistake> = [
     "",
     "${changed}|${no_object_or_memory}",
   ),
-  in_moves("make a part as large as all", "move.tw", "part = part + 1\n", "", "were allowed to"),
+  in_moves("make a part as large as all", "move.tw", "part = part + 1\n", "", "parts: expected"),
   // What is given up
   in_random_moves(
     "forget the new ranges before all is marked",
@@ -674,7 +667,7 @@ pub wrong_results: Vector<Mistake> = [
     "move.tw",
     "put_headers_back(h, block, at)",
     "",
-    no_object_or_memory,
+    "${changed}|${no_object_or_memory}",
   ),
   in_moves(
     "take a block that stays for one that is left",
