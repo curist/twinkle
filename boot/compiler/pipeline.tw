@@ -4,7 +4,7 @@ use compiler.artifacts.{CompileError, DebugFile, Forms, PipelineArtifacts, Targe
 use compiler.codegen.c.module as c_backend
 use compiler.codegen.codegen
 use compiler.codegen.codegen.{
-  Instructions, Prepared, Runtime, codegen_wasm, codegen_wasm_buffer, runtime_for,
+  Instructions, Linkable, Prepared, Runtime, codegen_wasm, codegen_wasm_buffer, runtime_for,
 }
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.wat
@@ -184,7 +184,7 @@ pub fn link_compiled<T, E>(compiled: fn() Result<(PipelineArtifacts, T), E>) Res
   (LinkedProgram, T),
   E,
 > {
-  made := try in_instructions(compiled)
+  made := try ready_to_link(compiled)
   .Ok((made.linked(runtime_for(made.code.outline.switches)), made.besides))
 }
 
@@ -195,6 +195,14 @@ type InBackend<F, T> = .{
   project_root: String,
   strip_debug: Bool,
   besides: T,
+}
+
+fn ready_to_link<T, E>(compiled: fn() Result<(PipelineArtifacts, T), E>) Result<
+  InBackend<Linkable, T>,
+  E,
+> {
+  p := try in_instructions(compiled)
+  .Ok(with_code(p, p.code.linkable()))
 }
 
 fn in_instructions<T, E>(compiled: fn() Result<(PipelineArtifacts, T), E>) Result<
@@ -233,7 +241,7 @@ fn with_code<F, G, T>(p: InBackend<F, T>, code: G) InBackend<G, T> {
   }
 }
 
-fn linked<T>(p: InBackend<Instructions, T>, runtime: Runtime) LinkedProgram {
+fn linked<T>(p: InBackend<Linkable, T>, runtime: Runtime) LinkedProgram {
   .{
     code: runtime.link(p.code, p.debug_files),
     project_root: p.project_root,

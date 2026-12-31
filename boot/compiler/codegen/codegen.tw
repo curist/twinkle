@@ -151,7 +151,7 @@ pub fn link_program_with(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
-  runtime.link(prepare(anf, env, builtins).instructions(), debug_files)
+  runtime.link(prepare(anf, env, builtins).instructions().linkable(), debug_files)
 }
 
 /// Like `link_program_with`, for tests of what the last checks find.
@@ -162,7 +162,7 @@ pub fn link_unverified(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
-  runtime.linked(prepare(anf, env, builtins).instructions(), debug_files)
+  runtime.linked(prepare(anf, env, builtins).instructions().linkable(), debug_files)
 }
 
 // ── The forms ───────────────────────────────────────────────────────
@@ -173,6 +173,15 @@ pub type Prepared = .{ module: PreparedModule, env: ResolvedEnv, builtins: Built
 
 /// The code of the program before the linker, and the records that the runtime compares and hashes.
 pub type Instructions = .{ module: WasmModule, records: Vector<WasmRecordLayout>, outline: Outline }
+
+/// What the linker puts together with the runtime.
+pub type Linkable = .{
+  program: WasmModule,
+  // The functions that compare and hash the records of the program.
+  core: WasmModule,
+  has_dicts: Bool,
+  outline: Outline,
+}
 
 pub fn prepare(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) Prepared {
   .{ module: prepare_codegen(anf, env, builtins), env, builtins }
@@ -188,13 +197,26 @@ pub fn instructions(p: Prepared) Instructions {
   }
 }
 
-pub fn link(runtime: Runtime, program: Instructions, debug_files: Vector<DebugFile>) LinkedModule {
+pub fn linkable(made: Instructions) Linkable {
+  has_dicts := made.module.imports.any(fn(imp) { imp.module == "rt.dict" })
+  own := complete([rt_core.module(made.records, has_dicts), made.module])
+  t0 := time.now()
+  program := share_locals(own[1])
+
+  if timings_enabled() {
+    log_time("share_locals", time.now() - t0)
+  }
+
+  .{ program, core: own[0], has_dicts, outline: made.outline }
+}
+
+pub fn link(runtime: Runtime, program: Linkable, debug_files: Vector<DebugFile>) LinkedModule {
   linked := runtime.linked(program, debug_files)
   verify_linked(linked)
   linked
 }
 
-fn linked(runtime: Runtime, program: Instructions, debug_files: Vector<DebugFile>) LinkedModule {
+fn linked(runtime: Runtime, program: Linkable, debug_files: Vector<DebugFile>) LinkedModule {
   if runtime.switches != program.outline.switches {
     error("this runtime is not the one for the program")
   }
@@ -291,24 +313,13 @@ pub fn runtime_for(switches: Switches) Runtime {
 }
 
 // All modules in the order in which `runtime_modules` has them, then the program.
-fn with_program(runtime: Runtime, program: WasmModule, records: Vector<WasmRecordLayout>) Vector<
-  WasmModule,
-> {
-  dicts := program.imports.any(fn(imp) { imp.module == "rt.dict" })
-  own := complete([rt_core.module(records, dicts), program])
-  t0 := time.now()
-  shared := share_locals(own[1])
-
-  if timings_enabled() {
-    log_time("share_locals", time.now() - t0)
-  }
-
-  modules := if dicts {
+fn with_program(runtime: Runtime, linkable: Linkable) Vector<WasmModule> {
+  modules := if linkable.has_dicts {
     runtime.modules
   } else {
     runtime.modules.map(without_dicts)
   }
-  modules.append(own[0]).append(runtime.intrinsics).append(shared)
+  modules.append(linkable.core).append(runtime.intrinsics).append(linkable.program)
 }
 
 // A program that has no dicts asks its host for no secrets.
@@ -329,12 +340,12 @@ fn complete(modules: Vector<WasmModule>) Vector<WasmModule> {
   flat_dict.with_flat_dicts(vectors, copies)
 }
 
-fn link_with_runtime(runtime: Runtime, program: Instructions) LinkedModule {
+fn link_with_runtime(runtime: Runtime, program: Linkable) LinkedModule {
   timed := timings_enabled()
   t5 := time.now()
 
   log_phase("begin link")
-  linked := case link_reachable(runtime.with_program(program.module, program.records), .None) {
+  linked := case link_reachable(runtime.with_program(program), .None) {
     .Ok(l) => l,
     .Err(errors) => {
       msg := "Link errors:"
