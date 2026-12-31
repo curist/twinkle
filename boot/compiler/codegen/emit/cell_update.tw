@@ -16,61 +16,68 @@
 //! An old value cannot come back as another object, because the one that waits still holds it. A cell that got the
 //! same value again counts as unchanged, which is right: the result is then the one for that value.
 
+use compiler.backend.context.{BackendContext}
+use compiler.backend.prepared_ir.{PreparedFunc, PreparedOp, SlotId}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.codegen.emit.anyref.{emit_box_to_anyref, emit_unbox_from_anyref}
+use compiler.codegen.emit.helper_collectors.{args_of_call, collect_op_types}
+use compiler.codegen.emit.layout_helpers.{cell_inner_mono, cell_struct_sym}
 use compiler.codegen.runtime.string_layout.{string_of_text}
 use compiler.codegen.runtime.task_abi as task_abi
-use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{ExportDef, FuncDef, GlobalDef, Instr, TypeDef, ValType}
+use compiler.codegen.wasm_layout.{WasmClosureLayout, val_type_of_mono}
 use compiler.mono_type.{MonoType}
+use compiler.resolver.{ResolvedEnv}
+use compiler.symbol_names.{type_name}
 
 /// When another task can change a cell whose function runs.
 pub type Others = { Never, AtWaits, Anywhere }
 
-/// What a cell holds, as far as `update` has to know. Wasm cannot compare the objects of the host.
-type Content = { Int64, Float64, Int32, Object, HostObject }
+/// What a cell holds, as far as `update` has to know. A number is in the cell as it is, and each type of number has a
+/// function of its own. Wasm cannot compare the objects of the host.
+type Content = { Number(MonoType), Object, HostObject }
 
-contents: Vector<Content> = [.Int64, .Float64, .Int32, .Object, .HostObject]
-
-fn struct_of(c: Content) String {
-  case c {
-    .Int64 => "$Cell_i64",
-    .Float64 => "$Cell_f64",
-    .Int32 => "$Cell_i32",
-    .Object => "$Cell_anyref",
-    .HostObject => "$Cell_anyref",
+fn content_of(inner: MonoType, env: ResolvedEnv) Content {
+  case inner {
+    .ExternRef(_) => .HostObject,
+    _ => if cell_struct_sym(inner, env) == cell_of_object {
+      .Object
+    } else {
+      .Number(inner)
+    },
   }
 }
 
-fn function_of(c: Content) String {
+cell_of_object := "$Cell_anyref"
+
+fn struct_of(c: Content, env: ResolvedEnv) String {
   case c {
-    .Int64 => "cell_update_i64",
-    .Float64 => "cell_update_f64",
-    .Int32 => "cell_update_i32",
+    .Number(ty) => cell_struct_sym(ty, env),
+    .Object => cell_of_object,
+    .HostObject => cell_of_object,
+  }
+}
+
+fn function_of(c: Content, env: ResolvedEnv) String {
+  case c {
+    .Number(ty) => "cell_update_${type_name(ty, env)}",
     .Object => "cell_update_object",
     .HostObject => "cell_update_host_object",
   }
 }
 
-fn type_of(c: Content) ValType {
+fn type_of(c: Content, env: ResolvedEnv) ValType {
   case c {
-    .Int64 => .I64,
-    .Float64 => .F64,
-    .Int32 => .I32,
+    .Number(ty) => val_type_of_mono(ty, env),
     .Object => .Anyref,
     .HostObject => .Anyref,
   }
 }
 
-/// The function for a cell with the struct `sym` that holds an `inner`. It takes the cell and the closure, and gives
-/// the value that it stored, in the form that it has in the cell.
-pub fn update_function(sym: String, inner: MonoType) String {
-  content: Content = case inner {
-    .ExternRef(_) => .HostObject,
-    _ => case contents.find(fn(c) { c.struct_of() == sym }) {
-      .Some(c) => c,
-      .None => error("no function to update a ${sym}"),
-    },
-  }
-  content.function_of()
+/// The function for a cell that holds an `inner`. It takes the cell and the closure, and gives the value that it
+/// stored, in the form that it has in the cell.
+pub fn update_function(inner: MonoType, env: ResolvedEnv) String {
+  content_of(inner, env).function_of(env)
 }
 
 // ── The cells that are being updated ───────────────────────────────────
@@ -111,17 +118,33 @@ pub fn exports() Vector<ExportDef> {
   [.{ wasm_name: swap_lists, func_sym: swap_lists }]
 }
 
-/// `known` are the types of the program. The linker leaves out those functions that nobody calls.
-pub fn functions(known: Vector<TypeDef>, others: Others) Vector<FuncDef> {
-  names: Dict<String, Bool> = Dict.new()
-  for t in known {
-    names[type_def_name(t)] = true
+/// The linker leaves out those functions that nobody calls.
+pub fn functions(
+  funcs: Vector<PreparedFunc>,
+  builtins: BuiltinRegistry,
+  global_types: Dict<Int, MonoType>,
+  others: Others,
+  ctx: BackendContext,
+) Vector<FuncDef> {
+  update := builtins.method_id("Cell", "update")
+  cells := collect_op_types(
+    funcs,
+    fn(func: PreparedFunc, _: SlotId, op: PreparedOp) {
+      args := try args_of_call(op, update)
+      case args[0] {
+        .ASlot(sid) => func.slots[sid.id].map(fn(info) { info.mono }),
+        .AGlobalLocal(gid) => global_types[gid.id],
+        _ => .None,
+      }
+    },
+  )
+  contents: Dict<String, Content> = Dict.new()
+  for cell in cells {
+    content := content_of(cell_inner_mono(cell), ctx.env)
+    contents[content.function_of(ctx.env)] = content
   }
-  updates := collect c in contents {
-    if !names.has(c.struct_of()) {
-      continue
-    }
-    c.update_of(others)
+  updates := collect _, content in contents {
+    content.update_of(others, ctx)
   }
   updates.append(refusal()).append(swap())
 }
@@ -198,10 +221,12 @@ fn swap() FuncDef {
 // ── The update ─────────────────────────────────────────────────────────
 closure := "rt_types__Closure"
 
-fn update_of(c: Content, others: Others) FuncDef {
+fn update_of(c: Content, others: Others, ctx: BackendContext) FuncDef {
+  struct := c.struct_of(ctx.env)
+  value := c.type_of(ctx.env)
   (cell, function) := (0, 1)
   (old, new, outer, here) := (2, 3, 4, 5)
-  read := [Instr.LocalGet(cell), .StructGet(c.struct_of(), 0)]
+  read := [Instr.LocalGet(cell), .StructGet(struct, 0)]
 
   enter: Vector<Instr> = [
     .GlobalGet(cells_in_update),
@@ -225,17 +250,9 @@ fn update_of(c: Content, others: Others) FuncDef {
   ]
   called := read
     .append(.LocalSet(old))
-    .concat([.LocalGet(function), .StructGet(closure, 1), .LocalGet(old)])
-    .concat(c.to_object())
-    .concat([
-      .ArrayNewFixed("rt_types__Array", 1),
-      .LocalGet(function),
-      .StructGet(closure, 0),
-      .CallRef("rt_types__ClosureFunc"),
-    ])
-    .concat(c.from_object())
+    .concat(c.call_function(function, old, ctx))
     .append(.LocalSet(new))
-  store: Vector<Instr> = [.LocalGet(cell), .LocalGet(new), .StructSet(c.struct_of(), 0)]
+  store: Vector<Instr> = [.LocalGet(cell), .LocalGet(new), .StructSet(struct, 0)]
 
   // `here` has the rest of the list again behind the call, although it is in `outer` too. So it stays on the stack of the
   // task until then, where the collector of a native program sees it. It does not look at the variable with the list.
@@ -255,7 +272,9 @@ fn update_of(c: Content, others: Others) FuncDef {
   rounds: Vector<Instr> = case others {
     .Never => called.concat(store).concat(leave),
     .AtWaits => again(
-      read.concat(c.is_same(old)).append(.If(.None, store.concat(leave).append(.Return), [])),
+      read
+        .concat(c.is_same(old, ctx.env))
+        .append(.If(.None, store.concat(leave).append(.Return), [])),
     ),
     // Another one can come between looking and storing. Of an object of the host it compares the box, so a cell
     // that got the same one in another box counts as changed, and the function is called once more.
@@ -263,48 +282,73 @@ fn update_of(c: Content, others: Others) FuncDef {
       .LocalGet(cell),
       .LocalGet(old),
       .LocalGet(new),
-      .StructCompareSwap(c.struct_of(), 0),
+      .StructCompareSwap(struct, 0),
       .If(.None, leave.append(.Return), []),
     ]),
   }
   .{
-    name: c.function_of(),
-    params: [.Ref(true, .Named(c.struct_of())), .Ref(true, .Named(closure))],
-    results: [c.type_of()],
-    locals: [c.type_of(), c.type_of(), object, .Ref(true, .Named(in_update))],
+    name: c.function_of(ctx.env),
+    params: [.Ref(true, .Named(struct)), .Ref(true, .Named(closure))],
+    results: [value],
+    locals: [value, value, object, .Ref(true, .Named(in_update))],
     body: enter.concat(rounds),
   }
 }
 
-fn to_object(c: Content) Vector<Instr> {
+// Calls the closure in the local `function` with the value in the local `old`.
+fn call_function(c: Content, function: Int, old: Int, ctx: BackendContext) Vector<Instr> {
   case c {
-    .Int64 => [.StructNew("rt_types__BoxedInt")],
-    .Float64 => [.StructNew("rt_types__BoxedFloat")],
-    .Int32 => [.RefI31],
-    .Object => [],
-    .HostObject => [],
+    .Number(ty) => case ctx.layout_of(.Function([ty], ty)) {
+      .Closure(layout) => [
+        .LocalGet(function),
+        .RefTest(false, .Named(layout.closure_sym)),
+        .If(
+          .Some(c.type_of(ctx.env)),
+          call_typed(layout, function, old),
+          // For one that was made without its typed form, such as a function of the host.
+          emit_unbox_from_anyref(
+            ty,
+            ctx,
+            call_erased(function, emit_box_to_anyref(ty, ctx, [.LocalGet(old)])),
+          ),
+        ),
+      ],
+      _ => error("Cell.update: a function has no closure"),
+    },
+    .Object => call_erased(function, [.LocalGet(old)]),
+    .HostObject => call_erased(function, [.LocalGet(old)]),
   }
 }
 
-fn from_object(c: Content) Vector<Instr> {
-  case c {
-    .Int64 => [.RefCast(false, .Named("rt_types__BoxedInt")), .StructGet("rt_types__BoxedInt", 0)],
-    .Float64 => [
-      .RefCast(false, .Named("rt_types__BoxedFloat")),
-      .StructGet("rt_types__BoxedFloat", 0),
-    ],
-    .Int32 => [.RefCast(false, .I31), .I31GetS],
-    .Object => [],
-    .HostObject => [],
-  }
+fn call_typed(layout: WasmClosureLayout, function: Int, old: Int) Vector<Instr> {
+  typed := [Instr.LocalGet(function), .RefCast(false, .Named(layout.closure_sym))]
+  typed
+    .append(.StructGet(layout.closure_sym, 1))
+    .append(.LocalGet(old))
+    .concat(typed)
+    .append(.StructGet(layout.closure_sym, 2))
+    .append(.CallRef(layout.typed_func_type_sym))
+}
+
+fn call_erased(function: Int, argument: Vector<Instr>) Vector<Instr> {
+  [Instr.LocalGet(function), .StructGet(closure, 1)]
+    .concat(argument)
+    .concat([
+      .ArrayNewFixed("rt_types__Array", 1),
+      .LocalGet(function),
+      .StructGet(closure, 0),
+      .CallRef("rt_types__ClosureFunc"),
+    ])
 }
 
 // Whether the value on the stack is that of the local `other`, for a number by its bits.
-fn is_same(c: Content, other: Int) Vector<Instr> {
+fn is_same(c: Content, other: Int, env: ResolvedEnv) Vector<Instr> {
   case c {
-    .Int64 => [.LocalGet(other), .I64Eq],
-    .Float64 => [.I64ReinterpretF64, .LocalGet(other), .I64ReinterpretF64, .I64Eq],
-    .Int32 => [.LocalGet(other), .I32Eq],
+    .Number(_) => case c.type_of(env) {
+      .I64 => [.LocalGet(other), .I64Eq],
+      .F64 => [.I64ReinterpretF64, .LocalGet(other), .I64ReinterpretF64, .I64Eq],
+      _ => [.LocalGet(other), .I32Eq],
+    },
     .Object => [.RefCast(true, .Eq), .LocalGet(other), .RefCast(true, .Eq), .RefEq],
     .HostObject => [.LocalGet(other), .Call(task_abi.sym_is_same_host_object)],
   }

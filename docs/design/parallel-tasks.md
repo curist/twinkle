@@ -381,7 +381,7 @@ Text for section 13.6, in place of the sentence about `update`:
 | Module-level cells in `boot`, cells in the standard library | None found |
 | Tests | `task_suite`, `top_level_capture_suite`, `never_completes_suite` and some fixtures with tasks have `c.set(c.get() …)`. **Done**, they use `update`, since they also run on all processors |
 
-The linter reports `c.set(… c.get() …)` as `lost-update` (`lost_updates.tw`), with `update` as the fix. It offers the fix only if the value shows that it can be computed twice and does not change the cell. It does not see a value that goes through a variable first.
+The linter reports `c.set(… c.get() …)` as `lost-update` (`lost_updates.tw`), with `update` as the fix. It offers the fix only if the value shows that it can be computed twice and does not change the cell. For a value that goes through a variable (`i := c.get()`, later `c.set(i + 1)`) it only reports the first change of the cell after the `get`, in the same block.
 
 ## 8. A program with one task
 

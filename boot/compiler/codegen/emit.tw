@@ -244,7 +244,9 @@ pub fn emit_module(
     } else {
       .Never
     }
-    funcs = .concat(cell_update.functions(type_defs, others))
+    funcs = .concat(
+      cell_update.functions(prepared.funcs, builtins, anf.global_monos, others, backend),
+    )
     globals = .concat(cell_update.globals())
     type_defs = .concat(cell_update.types())
     if uses_tasks or !anf.lib_exports.is_empty() {
@@ -3582,7 +3584,7 @@ fn emit_intrinsic_cell_update(
   sym := cell_struct_sym(inner_mono, ctx.env)
 
   stored := emit_atom(args[1], ctx, emit_atom(args[0], ctx, buf)).append(
-    .Call(cell_update.update_function(sym, inner_mono)),
+    .Call(cell_update.update_function(inner_mono, ctx.env)),
   )
   result := if sym == "$Cell_anyref" {
     emit_unbox_from_anyref(inner_mono, ctx.backend, stored)
