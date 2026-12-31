@@ -1,9 +1,6 @@
-.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes task-checks-mistakes dates-mistakes parts-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes task-checks-mistakes dates-mistakes parts-mistakes
 
-STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
-STAGE3_WASM ?= target/selfhost/stage3.wasm
-STAGE4_WASM ?= target/selfhost/stage4.wasm
 DENO_BIN    ?= deno
 # The compiler and the programs it runs get a stack of 128 MB. V8 gives a stack for
 # suspendable Wasm the smaller of the two sizes in this file, so both must be raised.
@@ -37,11 +34,10 @@ help:
 	@printf '  make value-discarding-mistakes  Check that the tests of values that are dropped notice mistakes\n'
 	@printf '  make semicolon-mistakes task-checks-mistakes  Check that the tests of `;`, which is an error, notice mistakes\n'
 	@printf '  make dates-mistakes    Check that the tests of dates and times notice mistakes in the library\n'
-	@printf '  make stage0            Build the Rust stage0 compiler\n'
-	@printf '  make stage2            Rebuild target/boot.wasm via self-host loop\n'
-	@printf '  make quick-stage2      Rebuild target/boot.wasm from its previous version, without stage0\n'
-	@printf '  make bundle-cli        Rebuild stage2 payload and build Deno target/twk\n'
+	@printf '  make stage2            Rebuild target/boot.wasm\n'
+	@printf '  make bundle-cli        Rebuild target/boot.wasm and build Deno target/twk\n'
 	@printf '  make cli               Alias for bundle-cli\n'
+	@printf '  make stage0            Build the Rust stage0 compiler\n'
 	@printf '  make native-test       Compare native programs, through C, with Wasm\n'
 	@printf '  make native-linux-test The same for Linux, in a container\n'
 	@printf '  make fmt               Format boot compiler .tw source files\n'
@@ -166,27 +162,20 @@ stage0: target/release/twk
 target/release/twk: $(RUST_SRCS)
 	cargo build --release
 
-# Refresh target/boot.wasm from current boot sources and verify the fixed point.
-# Stage0 (Rust) → stage1, stage1 → stage2, stage2 → stage3, stage3 → stage4.
-# Compare stage3 == stage4 (both built by boot compilers, avoiding Rust/boot
-# encoder divergence in the stage2 vs stage3 comparison). If stage2 == stage3
-# already, stage4 would be built by the same compiler again, so it is skipped.
+# target/boot.wasm from the current boot sources.
 stage2: $(STAGE2_WASM)
 
-# Rebuild target/boot.wasm from its previous version, without stage0. Faster, but
-# does not show that stage0 can still build the compiler; `make stage2` does.
-.PHONY: quick-stage2
-quick-stage2: boot/lib/module/core_lib.tw
-	STAGE2_WASM="$(STAGE2_WASM)" TWK_CLI="$(TWK_CLI)" tools/quick_stage2.sh
+$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw target/release/twk tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
+	$(MAKE) boot-from-stage0
+	cp $(FROM_STAGE0)/boot.wasm $@
 
-# After a quick rebuild target/boot.wasm is newer than the sources. An explicit
-# request for the full loop must run it all the same.
-QUICK_MARK := $(STAGE2_WASM).quick
-ifneq ($(filter stage2 bundle-cli cli,$(MAKECMDGOALS)),)
-ifneq ($(wildcard $(QUICK_MARK)),)
-.PHONY: $(STAGE2_WASM)
-endif
-endif
+# The compiler from the current sources through stage0.
+FROM_STAGE0 := target/from-stage0
+boot-from-stage0: target/release/twk boot/lib/module/core_lib.tw
+	@mkdir -p $(FROM_STAGE0)
+	@printf '\n==> Build the first compiler with stage0\n'
+	./target/release/twk build boot/main.tw -o $(FROM_STAGE0)/first.wasm
+	TWK_CLI="$(TWK_CLI)" tools/self_host.sh $(FROM_STAGE0)/first.wasm $(FROM_STAGE0)/boot.wasm
 
 # It has a hash of the compiler. The script always runs, since Make does not notice a file that is gone,
 # and writes only what is new.
@@ -195,35 +184,6 @@ boot/lib/module/core_lib.tw: FORCE
 
 .PHONY: FORCE
 FORCE:
-
-$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw target/release/twk tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
-	@printf '\n==> Build stage1 compiler with stage0 -> $(STAGE1_WASM)\n'
-	./target/release/twk build boot/main.tw -o $(STAGE1_WASM)
-	@printf '\n==> Build bridge module via stage1\n'
-	BOOT_WASM=$(STAGE1_WASM) $(TWK_CLI) run boot/tests/gen_bridge_wasm.tw
-	@printf '\n==> Embed bridge bytes into the JS runtime\n'
-	node tools/generate_bridge_bytes.mjs
-	@printf '\n==> Self-hosted project check via stage1\n'
-	BOOT_WASM=$(STAGE1_WASM) $(TWK_CLI) check
-	@printf '\n==> Build stage2 compiler with stage1 -> $(STAGE2_WASM)\n'
-	BOOT_WASM=$(STAGE1_WASM) $(TWK_CLI) build -o $(STAGE2_WASM)
-	@printf '\n==> Build stage3 compiler with stage2 -> $(STAGE3_WASM)\n'
-	@mkdir -p $(dir $(STAGE3_WASM))
-	BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build -o $(STAGE3_WASM)
-	@if cmp -s $(STAGE2_WASM) $(STAGE3_WASM); then \
-		printf '\nFixed point reached: stage2 == stage3\n'; \
-	else \
-		printf '\n==> Adopt stage3 as stage2 (converge to boot-compiled baseline)\n'; \
-		cp $(STAGE3_WASM) $(STAGE2_WASM) || exit 1; \
-		printf '\n==> Build stage4 compiler with stage3 -> $(STAGE4_WASM)\n'; \
-		BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build -o $(STAGE4_WASM) || exit 1; \
-		printf '\n==> Compare stage3 and stage4 WASM\n'; \
-		cmp -s $(STAGE2_WASM) $(STAGE4_WASM) \
-			&& printf 'Fixed point reached: stage3 == stage4\n' \
-			|| { printf 'error: fixed point mismatch; compare files: $(STAGE2_WASM) $(STAGE4_WASM)\n' >&2; exit 1; }; \
-	fi
-	@rm -f $(QUICK_MARK)
-	@printf '\nSelf-host loop completed successfully.\n'
 
 BUILD_RENDERER = BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build boot/runtime_trace_renderer.tw --lib -o target/renderer.wasm
 
@@ -238,7 +198,7 @@ target/renderer.wasm: $(STAGE2_WASM) boot/runtime_trace_renderer.tw $(wildcard b
 target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
 	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
 
-# Full standalone CLI rebuild: stage2 payload + Deno compile.
+# target/boot.wasm and the standalone CLI.
 bundle-cli: stage2 target/twk
 
 cli: bundle-cli
@@ -246,7 +206,7 @@ cli: bundle-cli
 # Rebuild the standalone CLI from the existing target/boot.wasm without rebuilding
 # the self-hosted payload. This is only correct when target/boot.wasm is already fresh.
 # The renderer has to fit the compiler, so it is built again too. Not through its rule, which would
-# start with stage0 if a source is newer than target/boot.wasm.
+# build that again if a source is newer than target/boot.wasm.
 quick-bundle-cli:
 	$(BUILD_RENDERER)
 	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
@@ -325,7 +285,7 @@ fmt: target/twk
 
 clean:
 	cargo clean
-	rm -rf target/boot.wasm target/boot-stage1.wasm target/twk target/deno-assets
+	rm -rf target/boot.wasm target/from-stage0 target/twk target/deno-assets
 
 # ---------------------------------------------------------------------------
 # npm package (@twinkle-lang/twinkle)
