@@ -355,6 +355,20 @@ faster format did not help. So copying between heaps is not enough for the compi
 
 ## Compile time
 
+**Fresh builds come first**, decided by the author on December 31, 2026. They have no special cases, and what they win counts for every build. Skipping what did not
+change since the last run of `twk` (a store of what each module offers) waits.
+
+Measured on that day, on a busy machine with 10 cores, the compiler building itself with nothing stored:
+
+| | Elapsed | Processor time |
+| --- | --- | --- |
+| Check | 0.36 s | 1.7 s |
+| Build to Wasm | 1.4 to 1.6 s | 7.5 s |
+| Build to C | 2.5 s | 10.7 s |
+| Complete native build with zig, `-O2` | 41 s | 197 s |
+
+So clang is nine tenths of a native build. In the build to Wasm no step is long alone: 340 ms for the modules, 210 for optimizing, 170 for ownership, 130 for the bytes.
+
 - [ ] Reuse results for each function: steps 3 and later of the [per-module plan](per-module-compilation.md). A typical commit changes about 1% of the functions, but a quarter of
   the code when counted by module. After steps 1 and 2 (names that stay the same, C files that stay the same), a native build of the compiler after a typical commit takes 7.6 s, and
   4.7 s of that are `twk` itself, which does everything again. Estimated for a build to Wasm: 1.5 s instead of 3.9 s. Only programs as large as the compiler gain. The danger is a missing
