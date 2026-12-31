@@ -83,10 +83,20 @@ A signature is found in two steps: a name leads to an identity, and that to the 
 
 Each is useful alone and gives the same bytes.
 
-1. **Lowering numbers a function when it is first called**, not each one that could be. Small, and only in `lower_core`. It saves most of the 1,300 million above.
+1. **Lowering numbers a function when it is first called**, not each one that could be. **Done**, see `find_func` in `lower_core/context.tw`. On V8 17 MB less are alive after lowering. How much of the
+   1,300 million above it saves is still to be counted natively.
 2. **A signature has the name of its own module.** The environment gets `names`, and the registered functions are found by identity. Importers share the signatures. The code that changes ids goes away.
 3. **The prelude is one table for all**, looked at last. 5,600 of the 7,822 merges go away.
 4. **An interface has only what its module declares.** The checker finds the rest through `rests_on`. Support functions and types go away, with them most of publishing and fingerprints.
+
+Agreed for the steps that are left:
+
+- They start when no other branch changes the checker, the resolver or `module_compiler.tw`.
+- Before step 2, tests for the errors that name a type which is not imported. Where the text depends on the order of imports today, it becomes the one that helps the reader most.
+- An identity is a type of its own. A written name is a `String`, so the compiler finds each place where the two are mixed up. If the loops over all functions do not become clearer, the work stops and is
+  shown to the author.
+- One place says who may look into `known` and who into `rests_on`: the checker can reach a type that is not imported, a name in the code never can.
+- After each step the count is repeated, and only what brings what was expected stays.
 
 Step 2 is the large one: about 170 places look up a function or a type by name or id, nearly all through functions of the resolver, which keep their names. About 25 loops go over all functions or types of an
 environment. For each of them it has to be decided whether it means those of the module itself.

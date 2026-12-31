@@ -143,23 +143,25 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
 
 What was alive when the compiler built itself, in MB after a collection at the end of each step:
 
-| After | Native before | Native now | V8 before | V8 now |
-| --- | --- | --- | --- | --- |
-| checking and lowering | 391 | 173 | 432 | 208 |
-| linking the modules | 422 | 122 | 470 | 147 |
-| monomorphizing | 452 | 90 | 506 | 111 |
-| ANF | 514 | 126 | 574 | 147 |
-| optimizing | 551 | 118 | 616 | 137 |
-| making instructions | 457 | 266 | 524 | 301 |
-| linking the instructions | 465 | 245 | 654 | 253 |
-| writing Wasm | 356 | 107 | 417 | 129 |
+| After | Native at first | Native, short lives | V8 at first | V8, short lives | V8 now |
+| --- | --- | --- | --- | --- | --- |
+| checking and lowering | 391 | 173 | 432 | 208 | 168 |
+| linking the modules | 422 | 122 | 470 | 147 | 115 |
+| monomorphizing | 452 | 90 | 506 | 111 | 100 |
+| ANF | 514 | 126 | 574 | 147 | 137 |
+| optimizing | 551 | 118 | 616 | 137 | 131 |
+| making instructions | 457 | 266 | 524 | 301 | 215 |
+| linking the instructions | 465 | 245 | 654 | 253 | 187 |
+| writing Wasm | 356 | 107 | 417 | 129 | 125 |
+
+*Short lives* is with a type for each step, *now* with all that is ticked below. The native numbers for it are still to be measured.
 
 Two things were the reason. The environment of a module has all functions and types that it imports, so those of all modules together were larger than everything else known of them. And each
 form of the program stayed until the end. Now a module is lowered as soon as it is checked, and each step has a type for what it gives (`boot/compiler/program_steps.tw`).
 
 **A variable keeps its value until its function ends**, on both backends. So types alone are not enough: a form has to be made in a function that ends with the step that reads it.
 
-At the two largest points this is alive, natively, for a build of the compiler. *Check* is near the end of checking all modules, 96 MB. *Build* is after making instructions, 239 MB.
+At the two largest points this was alive, natively, for a build of the compiler, before what is ticked below. *Check* is near the end of checking all modules, 96 MB. *Build* is after making instructions, 239 MB.
 
 | Check | Objects | MB | Build | Objects | MB |
 | --- | --- | --- | --- | --- | --- |
@@ -175,23 +177,25 @@ Agreed, in this order. The condition for all of them: the code stays easy to rea
 
 | | Idea | Why |
 | --- | --- | --- |
-| [ ] | 1. Exports registered once, not copied into each importer | A third of a check builds environments, with 366,000 functions of which 4,354 are called. This saves work more than memory. See [the design](exports-registered-once.md) |
-| [ ] | 2. A `Span` in one number, and not an object with three | 18 of the 96 MB of a check, 4 of the 239 of a build. An opaque type of one field is its field on both backends. 15 bits for the file, 24 for the start and 24 for the length: 32,767 files of up to 16 MB, and `-1` for no place. A length can be that of a whole file, so there are only two limits. Both are checked where a file gets its number, with an error that names the file |
+| [ ] | 1. Exports registered once, not copied into each importer | A third of a check builds environments, with 366,000 functions of which 4,354 are called. This saves work more than memory. See [the design](exports-registered-once.md). Its first step is done |
+| [x] | 2. A `Span` in one number, and not an object with three | It was 18 of the 96 MB of a check. An opaque type of one field is its field on both backends. A file can have nearly 16 MB, and there can be 32,768 of them |
+| [ ] | Equal names of a file once in memory. **Not yet decided by the author** | The sources of the compiler have about 355,000 words, 55,000 if each counts once in its file. So up to about 20 of the 96 MB of a check, more than all `Span`s |
 | [ ] | 3. One function at a time through the last stages, down to its code | See [below](#one-function-at-a-time). Only after the branch `parallel-writing` |
 
 Found while counting, and not decided:
 
 | | Idea | Why |
 | --- | --- | --- |
-| [ ] | The prepared program without the ANF that it was made from | `PreparedModule.anf` keeps the bodies of all functions while instructions are made: 65 of the 239 MB. Emitting only reads the number of a function from them, which the prepared function has too. Then linking is the largest point, with 248 MB |
-| [ ] | Equal names of a file once in memory | The sources of the compiler have about 355,000 words, 55,000 if each counts once in its file. So up to about 20 of the 96 MB of a check, more than all `Span`s |
+| [x] | The prepared program without the ANF that it was made from | It kept the bodies of all functions while instructions were made, 65 of the 239 MB, for the number of one function |
+| [x] | Linking without the instructions as they were before | They were held by the caller until the program was linked. Now a step in between gives the linker only what it reads |
 | [ ] | Nodes in tables with numbers of 32 bits and not references, as in Zig | Large change of the whole compiler, and it makes the code harder to read. Only if the rest is not enough |
 
 ### One function at a time
 
-The prepared program and all its instructions exist at the same time, and linking has the instructions before and after. OCaml only ever has one function as machine instructions (`asmcomp/asmgen.ml`).
-If each function went from ANF to its bytes at once, the ANF would stay, about 94 MB with all else that is alive before preparing, with the bytes and the tables beside it. With several cores there is one
-function per core. So the limit is well below half of today's 266 MB, but the ANF is not freed before the end.
+The prepared program and all its instructions exist at the same time. OCaml only ever has one function as machine instructions (`asmcomp/asmgen.ml`).
+On V8, 115 MB are alive before instructions are made and 215 MB after, so the instructions are 100 MB. If each function went to its bytes at once, those would be a few MB of bytes, and what linking
+needs beside them would go too. Then preparing would be the largest point, with 190 MB: it has the ANF and the prepared functions at the same time. So the gain is about 25 MB of 215, unless
+each function also goes from its ANF to the prepared form alone, which is what makes the second row of this table hard. With several cores there is one function per core.
 
 What needs all functions at once:
 
@@ -204,7 +208,7 @@ What needs all functions at once:
 | Bytes (`wasm`) | Indices of functions and types, which are only known after the linker | Bytes with places to fill in. The length of a number depends on the number, so the same bytes need a second pass over the places |
 
 So it needs two walks with a small step for the whole program between them, as in [ThinLTO](../design/separate-compilation-notes.md#thinlto-scalable-and-incremental-lto). The walks divide well between tasks. The price is a
-second preparation, or a list of needs that has to agree with it. The two rows above, the ANF and what linking holds twice, are simpler and should come first.
+second preparation, or a list of needs that has to agree with it. Nobody should start on this for the 25 MB alone.
 
 ## Fewer objects
 
