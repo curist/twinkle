@@ -1,4 +1,4 @@
-use @std.date
+use @std.time
 
 // Typed variant-payload ceiling probe (representation-boundary policy brainstorm).
 //
@@ -29,7 +29,7 @@ fn make_col(n: Int) Col {
 
 fn variant_read(c: Col, n: Int, m: Int) Int {
   xs := case c {
-    .IntCol(v) => v
+    .IntCol(v) => v,
   }
   acc := 0
   for k in range(m) {
@@ -56,10 +56,10 @@ m := 10000000
 col := make_col(n)
 println("match=${variant_read(col, n, m) == typed_read(n, m)}")
 for r in range(3) {
-  t0 := date.now()
+  t0 := time.now()
   b := variant_read(col, n, m)
-  println("run${r} variant(boxed) ${date.now() - t0}ms (${b})")
-  t1 := date.now()
+  println("run${r} variant(boxed) ${time.now() - t0}ms (${b})")
+  t1 := time.now()
   t := typed_read(n, m)
-  println("run${r} typed         ${date.now() - t1}ms (${t})")
+  println("run${r} typed         ${time.now() - t1}ms (${t})")
 }

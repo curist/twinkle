@@ -129,9 +129,8 @@ Notes:
   extern-safe enum/result ABI for this shape. A future FFI can replace this with
   `Result<ModuleHandle, LoadError>`.
 * Byte payloads use a stable framework encoding. JSON text is acceptable for an
-  early implementation, but the design should not assume an unstandardized
-  `lib.json` module is public stdlib API. If JSON becomes the public encoding,
-  standardize and document it first.
+  early implementation, with `@std.json`. If it becomes the public encoding,
+  document what the texts look like first.
 * Host-side compilation/loading is asynchronous in JavaScript. The attempt handle
   supports a polling wrapper. An implementation with JSPI/task-aware suspension
   may make `load` complete the attempt before returning, but diagnostics remain

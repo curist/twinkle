@@ -1,11 +1,14 @@
 //! What the other tests of parts rely on: work is really divided, and the runs can finish in another order.
 
+use @std.path
 use @std.testing.assert
 use @std.testing as runner
 
 use compiler.parts
 use tests.helpers.in_parts.{in_parts}
 use tests.helpers.meeting
+use tests.helpers.modules.{analyzed_after}
+use tests.helpers.programs
 
 use .files_in_parts_suite.{discover, state}
 
@@ -57,6 +60,53 @@ fn test_finishes_backwards() Result<Void, String> {
   assert.equal(got, [0, 1, 2])
 }
 
+// The third thing needs the first one, and starts although the second one is not finished, which waits for that.
+fn test_after_is_no_wave() Result<Void, String> {
+  third_started: Channel<Void> = Channel.bounded(1)
+  results := in_parts(
+    2,
+    fn() {
+      parts.after(
+        [[], [], [0]],
+        fn(i, _) {
+          if i == 1 {
+            _ := third_started.recv()
+          }
+          if i == 2 {
+            _ := third_started.send({})
+          }
+          i
+        },
+      )
+    },
+  )
+  assert.equal(results, [0, 1, 2])
+}
+
+// A task without anything to do waits until there is something, and all that can have work get it.
+fn test_waiting_tasks_go_on() Result<Void, String> {
+  first := meeting.of(4)
+  second := meeting.of(4)
+  results := in_parts(
+    4,
+    fn() {
+      parts.after(
+        [[], [0], [0], [0], [0], [1, 2, 3, 4], [5], [5], [5], [5]],
+        fn(i, _) {
+          if i > 0 and i < 5 {
+            first()
+          }
+          if i > 5 {
+            second()
+          }
+          i
+        },
+      )
+    },
+  )
+  assert.equal(results, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+}
+
 // Both steps, reading a text and parsing it.
 fn test_files_are_divided() Result<Void, String> {
   for step in ["reading", "parsing"] {
@@ -82,10 +132,39 @@ fn test_files_are_divided() Result<Void, String> {
   .Ok
 }
 
+// `early` and `late` do not need each other, but `main` needs both.
+fn test_modules_are_divided() Result<Void, String> {
+  meet := meeting.of(2)
+  seen: Cell<Vector<String>> = Cell.new([])
+  _ := in_parts(
+    4,
+    fn() {
+      analyzed_after(
+        programs.prelude,
+        [
+          ("main", "use early\nuse late\nprintln(early.x + late.x)\n"),
+          ("early", "pub x := 1\n"),
+          ("late", "pub x := 2\n"),
+        ],
+        fn(name) {
+          seen.update(fn(all) { all.append(path.stem(name)) })
+          if path.stem(name) != "main" {
+            meet()
+          }
+        },
+      )
+    },
+  )
+  assert.equal(seen.get().sort(), ["early", "late", "main"])
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("turns of parts")
     .test("several tasks work at the same time", test_several_tasks_work)
+    .test("a thing starts once those that it needs are finished", test_after_is_no_wave)
+    .test("tasks that wait get the work that comes later", test_waiting_tasks_go_on)
     .test("reading and parsing files is divided", test_files_are_divided)
+    .test("checking modules is divided", test_modules_are_divided)
     .test("the runs can finish backwards", test_finishes_backwards)
 }

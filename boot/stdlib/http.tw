@@ -1,0 +1,113 @@
+//! Requests and responses of HTTP. An app is a function from one to the other, a `Handler`, and so is every part of it.
+//!
+//! ```tw
+//! use @std.http
+//! use @std.http.request
+//!
+//! app := fn(req: http.Request) { http.text("hello ${req.path}") }
+//! println(app(request.new(.Get, "/there")).body_text().unwrap())
+//! ```
+//!
+//! `http.serve(app, http.on_port(8080))` serves it.
+//!
+//! Each type has a module of its own with its methods: `@std.http.request`, `response`, `status`, `method` and `headers`. A program that
+//! only uses values needs none of them.
+
+use @std.io.stderr
+use @std.json.{Json}
+use @std.proc
+
+use .http.headers as headers_mod
+use .http.method as method_mod
+use .http.request as request_mod
+use .http.response as response_mod
+use .http.server as server_mod
+use .http.shutdown as shutdown_mod
+use .http.status as status_mod
+
+pub type Method = method_mod.Method
+
+pub type Headers = headers_mod.Headers
+
+pub type Request = request_mod.Request
+
+pub type Body = response_mod.Body
+
+pub type Status = status_mod.Status
+
+pub type Response = response_mod.Response
+
+/// An app, a page, or anything else that answers requests.
+pub type Handler = fn(Request) Response
+
+/// Where a server listens, and what it allows.
+pub type Options = server_mod.Options
+
+/// Why a server cannot listen.
+pub type ServeError = server_mod.ServeError
+
+/// A server that runs beside the rest of the program, with `port`, `stop` and `wait`.
+pub type Server = server_mod.Server
+
+/// How a server ended.
+pub type Shutdown = shutdown_mod.Shutdown
+
+/// Serve clients until the program ends. This only returns if it cannot listen.
+///
+/// Every request gets a task of its own. A mistake in the app is a 500 for the client, and its message goes to stderr.
+pub fn serve(app: Handler, options: Options) Void!ServeError {
+  server := try start(app, options)
+  case server.wait() {
+    .AllDone => .Ok,
+    left => {
+      // They may still use what the program would close now.
+      stderr.write_text("the server has stopped, but ${left}\n")
+      proc.exit(1)
+    },
+  }
+}
+
+/// Serve clients beside the rest of the program, for a server that is to stop, and for tests.
+pub fn start(app: Handler, options: Options) Server!ServeError {
+  server_mod.start(app, options)
+}
+
+/// A server for programs on this machine only, with at most 1000 connections and 1 MiB for the body of a request. Port 0 is any free one.
+pub fn on_port(port: Int) Options {
+  .{ host: "127.0.0.1", port, max_body: 1048576, max_connections: 1000 }
+}
+
+/// 200 with a plain text.
+pub fn text(body: String) Response {
+  with_type("text/plain; charset=utf-8", .Bytes(body.utf8_bytes()))
+}
+
+/// 200 with a page. `@std.html` makes them.
+pub fn html(page: String) Response {
+  with_type("text/html; charset=utf-8", .Bytes(page.utf8_bytes()))
+}
+
+/// 200 with a value as JSON.
+pub fn json(value: Json) Response {
+  with_type("application/json", .Bytes(value.to_string().utf8_bytes()))
+}
+
+/// Send the client to another address with 303, so that it asks for that one with `GET`. This is the answer to a form.
+pub fn redirect(location: String) Response {
+  from_status(.SeeOther).with_header("Location", location)
+}
+
+/// A response with a status and no body, such as 204.
+pub fn from_status(status: Status) Response {
+  .{ status, headers: headers_mod.from([]), body: .Empty }
+}
+
+/// 200 with a body that `produce` sends in pieces, while the client already reads. It is done when it returns. If a `send` gives
+/// `.Err(.Closed)`, the client has left, and `produce` should return.
+pub fn stream(content_type: String, produce: fn(Channel<Vector<Byte>>) Void) Response {
+  with_type(content_type, .Stream(produce))
+}
+
+fn with_type(content_type: String, body: Body) Response {
+  .{ status: .Ok, headers: headers_mod.from([("Content-Type", content_type)]), body }
+}

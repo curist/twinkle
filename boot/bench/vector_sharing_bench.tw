@@ -3,7 +3,7 @@
 //! Each row is `form<TAB>ms<TAB>checksum`, one row per repetition. These forms cannot be
 //! updated in place, so they show what sharing costs, and where that depends on the length.
 
-use @std.date
+use @std.time
 
 fn mk(n: Int) Vector<Int> {
   collect i in 0..n {
@@ -71,9 +71,9 @@ fn read_after_sharing(n: Int, writes: Int) Int {
 
 fn time(label: String, f: fn() Int) {
   for _ in 0..5 {
-    start := date.now()
+    start := time.now()
     x := f()
-    println("${label}\t${date.now() - start}\t${x}")
+    println("${label}\t${time.now() - start}\t${x}")
   }
 }
 

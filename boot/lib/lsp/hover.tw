@@ -2,8 +2,9 @@
 //!
 //! Converts internal HoverResult into LSP Hover JSON responses.
 
+use @std.json
+
 use compiler.query.hover as query_hover
-use lib.json
 use lib.text.line_index
 
 use .range.{range_to_json}
@@ -12,11 +13,8 @@ pub fn hover_response(index: line_index.LineIndex, result: query_hover.HoverResu
   range := index.byte_range_to_range(result.span.start, result.span.end, .Utf16)
   markdown := format_hover_markdown(result)
   json.object([
-    json.kv(
-      "contents",
-      json.object([json.kv("kind", .Str("markdown")), json.kv("value", .Str(markdown))]),
-    ),
-    json.kv("range", range_to_json(range)),
+    ("contents", json.object([("kind", .Str("markdown")), ("value", .Str(markdown))])),
+    ("range", range_to_json(range)),
   ])
 }
 

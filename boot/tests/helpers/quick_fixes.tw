@@ -1,7 +1,8 @@
 //! Quick fixes as an editor gets them: the files are opened in a server, and the edits of the
 //! answer applied to the text.
 
-use lib.json
+use @std.json
+
 use lib.lsp.server_core
 use lib.text.line_index
 use tests.helpers.programs
@@ -20,7 +21,7 @@ pub fn uri_of(file: String) String {
 }
 
 pub fn position(line: Int, character: Int) json.Json {
-  json.object([json.kv("line", .Int(line)), json.kv("character", .Int(character))])
+  json.object([("line", .Int(line)), ("character", .Int(character))])
 }
 
 pub fn notify(state: server_core.State, method: String, params: json.Json) server_core.Step {
@@ -32,13 +33,13 @@ pub fn open(state: server_core.State, file: String, text: String) server_core.St
     state,
     "textDocument/didOpen",
     json.object([
-      json.kv(
+      (
         "textDocument",
         json.object([
-          json.kv("uri", .Str(uri_of(file))),
-          json.kv("languageId", .Str("twinkle")),
-          json.kv("version", .Int(1)),
-          json.kv("text", .Str(text)),
+          ("uri", .Str(uri_of(file))),
+          ("languageId", .Str("twinkle")),
+          ("version", .Int(1)),
+          ("text", .Str(text)),
         ]),
       ),
     ]),
@@ -51,11 +52,8 @@ pub fn change(state: server_core.State, file: String, text: String) server_core.
     state,
     "textDocument/didChange",
     json.object([
-      json.kv(
-        "textDocument",
-        json.object([json.kv("uri", .Str(uri_of(file))), json.kv("version", .Int(2))]),
-      ),
-      json.kv("contentChanges", json.array([json.object([json.kv("text", .Str(text))])])),
+      ("textDocument", json.object([("uri", .Str(uri_of(file))), ("version", .Int(2))])),
+      ("contentChanges", .Array([json.object([("text", .Str(text))])])),
     ]),
   ).state
 }
@@ -87,7 +85,7 @@ pub fn result_of(step: server_core.Step) json.Json!String {
     return .Err("expected one answer")
   }
 
-  step.outgoing[0].decode(json.field("result", json.raw()))
+  json.field("result", json.raw()).decode(step.outgoing[0])
 }
 
 /// The answer to a request for actions at a range, with more fields for its context.
@@ -96,17 +94,17 @@ pub fn request(
   file: String,
   start: json.Json,
   end: json.Json,
-  context: Vector<json.Field>,
+  context: Vector<(String, json.Json)>,
 ) Vector<json.Json>!String {
   params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", .Str(uri_of(file)))])),
-    json.kv("range", json.object([json.kv("start", start), json.kv("end", end)])),
-    json.kv("context", json.object([json.kv("diagnostics", json.array([]))].concat(context))),
+    ("textDocument", json.object([("uri", .Str(uri_of(file)))])),
+    ("range", json.object([("start", start), ("end", end)])),
+    ("context", json.object([("diagnostics", json.Json.Array([]))].concat(context))),
   ])
   step := state.handle_message(
     .Request(.{ id: .IntId(1), method: "textDocument/codeAction", params: .Some(params) }),
   )
-  (try result_of(step)).decode(json.raw().list())
+  json.raw().list().decode(try result_of(step))
 }
 
 /// What is offered with the cursor at the start of `at` in the file, whose text is `text`.
@@ -120,8 +118,8 @@ pub fn offered(state: server_core.State, file: String, text: String, at: String)
   for action in actions {
     found = .append(
       .{
-        title: try action.decode(json.field("title", json.string())),
-        is_preferred: try action.decode(json.optional_field("isPreferred", json.bool()))
+        title: try json.field("title", json.string()).decode(action),
+        is_preferred: try json.optional_field("isPreferred", json.bool()).decode(action)
           == .Some(true),
         text: try edited(action, file, text),
       },
@@ -135,18 +133,18 @@ type Edit = .{ start: Int, end: Int, new_text: String }
 
 // The text after the edits of an action, which must be for this file and must not overlap.
 fn edited(action: json.Json, file: String, text: String) String!String {
-  edit := try action.decode(json.field("edit", json.raw()))
-  changes := try edit.decode(json.field("changes", json.raw()))
-  listed := try changes.decode(json.field(uri_of(file), json.raw().list()))
+  edit := try json.field("edit", json.raw()).decode(action)
+  changes := try json.field("changes", json.raw()).decode(edit)
+  listed := try json.field(uri_of(file), json.raw().list()).decode(changes)
   edits: Vector<Edit> = []
 
   for item in listed {
-    range := try item.decode(json.field("range", json.raw()))
+    range := try json.field("range", json.raw()).decode(item)
     edits = .append(
       .{
         start: try offset_of(range, "start", text),
         end: try offset_of(range, "end", text),
-        new_text: try item.decode(json.field("newText", json.string())),
+        new_text: try json.field("newText", json.string()).decode(item),
       },
     )
   }
@@ -167,9 +165,9 @@ fn edited(action: json.Json, file: String, text: String) String!String {
 }
 
 fn offset_of(range: json.Json, side: String, text: String) Int!String {
-  p := try range.decode(json.field(side, json.raw()))
-  line := try p.decode(json.field("line", json.int()))
-  character := try p.decode(json.field("character", json.int()))
+  p := try json.field(side, json.raw()).decode(range)
+  line := try json.field("line", json.int()).decode(p)
+  character := try json.field("character", json.int()).decode(p)
   line_index
     .new(text)
     .position_to_byte_offset(.{ line, character }, .Utf16)
@@ -196,18 +194,16 @@ pub fn formatted(text: String) String!String {
         id: .IntId(1),
         method: "textDocument/formatting",
         params: .Some(
-          json.object([
-            json.kv("textDocument", json.object([json.kv("uri", .Str(uri_of("formatted.tw")))])),
-          ]),
+          json.object([("textDocument", json.object([("uri", .Str(uri_of("formatted.tw")))]))]),
         ),
       },
     ),
   )
-  edits := try (try result_of(step)).decode(json.raw().list())
+  edits := try json.raw().list().decode(try result_of(step))
 
   if edits.len() == 0 {
     .Ok(text)
   } else {
-    edits[0].decode(json.field("newText", json.string()))
+    json.field("newText", json.string()).decode(edits[0])
   }
 }

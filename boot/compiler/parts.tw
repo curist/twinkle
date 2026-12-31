@@ -5,7 +5,8 @@
 //! - gives out no numbers. Whoever puts the results together does that, in the order of the things
 //! - may keep something from one thing to the next, in a run or in a cell, only if it would get the same without that
 //!
-//! With one task there is one run, and no other task is started.
+//! With one task there is one run, and no other task is started. `after` is for things of which some need others: a task takes the first one
+//! that can start, and waits if there is none.
 
 type Setting = .{
   // How many tasks can run at the same time.
@@ -85,30 +86,155 @@ pub fn runs<T, R>(things: Vector<T>, f: fn(Vector<T>) R) Vector<R> {
 // Calls `work` for runs of `count` things, each from one place up to another. What it returns is called when all are
 // done, in their order. This does not depend on types, so a program has it only once, and what does is small.
 fn do_runs(count: Int, work: fn(Int, Int) fn() Void) {
-  s := setting.get()
-  runs := count.min((s.tasks - 1) * runs_for_each_other_task + 1).max(1)
-  next := Cell.new(0)
+  runs := count.min((setting.get().tasks - 1) * runs_for_each_other_task + 1).max(1)
   done: Cell<Vector<fn() Void>> = Cell.new(Vector.make(runs, fn() {}))
-  take_runs := fn() {
-    for true {
-      run := next.update(fn(n) { n + 1 }) - 1
-      if run >= runs {
-        break
-      }
-      s.before_run(run)
+  do_all(
+    Vector.make(runs, []),
+    fn(run) {
       finish := work(run * count / runs, (run + 1) * count / runs)
       done.update(fn(all) { all.set(run, finish).unwrap() })
-    }
-  }
-  others: Vector<Task<Void>> = collect _ in 1..s.tasks.min(runs) {
-    Task.spawn(take_runs)
-  }
-  take_runs()
-  for other in others {
-    other.await()
-  }
+    },
+  )
   for finish in done.get() {
     finish()
+  }
+}
+
+/// `f` of as many things as `needs` has entries. It gets the number of the thing, and the results of those that it needs, as `needs`
+/// has them. These have to be before it. A thing can start once they are finished, and with one task all are done in their order.
+pub fn after<R>(needs: Vector<Vector<Int>>, f: fn(Int, Vector<R>) R) Vector<R> {
+  results: Cell<Vector<R?>> = Cell.new(Vector.make(needs.len(), .None))
+  do_all(
+    needs,
+    fn(thing) {
+      found := results.get()
+      result := f(thing, needs[thing].map(fn(other) { found[other].unwrap() }))
+      results.update(fn(all) { all.set(thing, .Some(result)).unwrap() })
+    },
+  )
+  results.get().map(fn(result) { result.unwrap() })
+}
+
+/// What is wrong if a thing needs one that is not before it.
+pub fn misplaced(needs: Vector<Vector<Int>>) String? {
+  for some, thing in needs {
+    for other in some {
+      if other < 0 or other >= thing {
+        return .Some("thing ${thing} needs ${other}, which is not before it")
+      }
+    }
+  }
+  .None
+}
+
+// How far the work on some things is.
+type Progress = .{
+  // The things that can start, in order.
+  ready: Vector<Int>,
+  // How many of those that it needs are not finished yet, for each thing.
+  missing: Vector<Int>,
+  unfinished: Int,
+  // How many tasks wait for something to do.
+  waiting: Int,
+  // What the last change was about: the thing that a task took, or how many tasks to wake.
+  taken: Int?,
+  to_wake: Int,
+}
+
+// A task takes the first thing that is ready. Without one it waits, unless all is done.
+fn take(p: Progress) Progress {
+  p.taken = p.ready.first()
+  if p.taken.is_some() {
+    p.ready = .drop_first()
+  } else if p.unfinished > 0 {
+    p.waiting = .inc()
+  }
+  p
+}
+
+// `users` need the finished thing.
+fn finish(p: Progress, users: Vector<Int>) Progress {
+  p.unfinished = .dec()
+  ready := p.ready.len()
+  for user in users {
+    p.missing[user] = p.missing[user] - 1
+    if p.missing[user] == 0 {
+      p.ready = .append(user)
+    }
+  }
+  if ready > 0 and p.ready.len() > ready {
+    p.ready = .sort_by(fn(a, b) { a.compare(b) })
+  }
+
+  // The task that has finished it takes something as well.
+  p.to_wake = if p.unfinished == 0 {
+    p.waiting
+  } else {
+    p.waiting.min(p.ready.len() - 1).max(0)
+  }
+  p.waiting = p.waiting - p.to_wake
+  p
+}
+
+// Calls `work` for each thing, after those that it needs. This does not depend on types either.
+fn do_all(needs: Vector<Vector<Int>>, work: fn(Int) Void) {
+  case misplaced(needs) {
+    .Some(fault) => error("internal: ${fault}"),
+    .None => {},
+  }
+  s := setting.get()
+  users: Vector<Vector<Int>> = Vector.make(needs.len(), [])
+  ready: Vector<Int> = []
+  for some, thing in needs {
+    for other in some {
+      users[other] = .append(thing)
+    }
+    if some.len() == 0 {
+      ready = .append(thing)
+    }
+  }
+  progress := Cell.new(Progress.{
+    ready,
+    missing: needs.map(fn(some) { some.len() }),
+    unfinished: needs.len(),
+    waiting: 0,
+    taken: .None,
+    to_wake: 0,
+  })
+
+  // For tasks that wait. It has room for all, so whoever wakes another does not wait. One task alone never waits, and has to
+  // work without a channel, since some browsers have none (JSPI).
+  wake: Channel<Void>? = if s.tasks > 1 {
+    .Some(Channel.bounded(s.tasks))
+  } else {
+    .None
+  }
+  do_some := fn() {
+    for true {
+      now := progress.update(take)
+      case now.taken {
+        .Some(thing) => {
+          s.before_run(thing)
+          work(thing)
+          for _ in 0..progress.update(fn(p) { p.finish(users[thing]) }).to_wake {
+            _ := wake.unwrap().send({})
+          }
+        },
+        .None => {
+          if now.unfinished == 0 {
+            break
+          }
+          _ := wake.unwrap().recv()
+        },
+      }
+    }
+  }
+  others: Vector<Task<Void>> = collect _ in 1..s.tasks.min(needs.len()) {
+    Task.spawn(do_some)
+  }
+  do_some()
+  for other in others {
+    other.await()
   }
 }
 

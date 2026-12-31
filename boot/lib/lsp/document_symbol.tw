@@ -1,32 +1,35 @@
 //! LSP documentSymbol response adapter.
 
+use @std.json
+
 use compiler.query.document_symbols.{DocumentSymbol}
-use lib.json
 use lib.text.line_index
 
 use .range.{range_to_json}
 
 pub fn document_symbol_response(index: line_index.LineIndex, symbols: Vector<DocumentSymbol>) json.Json {
-  json.array(collect sym in symbols {
-    symbol_to_json(index, sym)
-  })
+  .Array(
+    collect sym in symbols {
+      symbol_to_json(index, sym)
+    },
+  )
 }
 
 fn symbol_to_json(index: line_index.LineIndex, sym: DocumentSymbol) json.Json {
   range := index.byte_range_to_range(sym.range.start, sym.range.end, .Utf16)
   sel_range := index.byte_range_to_range(sym.selection_range.start, sym.selection_range.end, .Utf16)
-  fields: Vector<json.Field> = [
-    json.kv("name", .Str(sym.name)),
-    json.kv("kind", .Int(sym.kind.tag)),
-    json.kv("range", range_to_json(range)),
-    json.kv("selectionRange", range_to_json(sel_range)),
+  fields: Vector<(String, json.Json)> = [
+    ("name", .Str(sym.name)),
+    ("kind", .Int(sym.kind.tag)),
+    ("range", range_to_json(range)),
+    ("selectionRange", range_to_json(sel_range)),
   ]
 
   if sym.children.len() > 0 {
-    children := json.array(collect child in sym.children {
+    children := json.Json.Array(collect child in sym.children {
       symbol_to_json(index, child)
     })
-    fields = .append(json.kv("children", children))
+    fields = .append(("children", children))
   }
 
   json.object(fields)

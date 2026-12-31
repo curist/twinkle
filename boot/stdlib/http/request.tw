@@ -1,0 +1,107 @@
+//! What a client asks for. All of it is there, the body too, before a handler sees it.
+
+use @std.json
+use @std.json.{Json}
+
+use .encoding
+use .headers as headers_mod
+use .headers.{Headers}
+use .method.{Method}
+use .params as params_mod
+use .params.{Params}
+
+/// `path` and `query` are as they were sent, without the `?` between them. `segments` and `param` decode them.
+pub type Request = .{
+  method: Method,
+  path: String,
+  query: String,
+  headers: Headers,
+  body: Vector<Byte>,
+}
+
+/// A request without headers and body, for tests of handlers: `request.new(.Get, "/users?page=2")`. The methods `with_...` add the rest.
+pub fn new(method: Method, target: String) Request {
+  (path, query) := case target.index_of("?") {
+    .Some(i) => (target[0..i], target[i + 1..target.len()]),
+    .None => (target, ""),
+  }
+  .{ method, path, query, headers: headers_mod.from([]), body: [] }
+}
+
+/// Set a header. It replaces all of that name.
+pub fn with_header(req: Request, name: String, value: String) Request {
+  req.headers = .set(name, value)
+  req
+}
+
+/// Add a header, and keep others of that name.
+pub fn add_header(req: Request, name: String, value: String) Request {
+  req.headers = .add(name, value)
+  req
+}
+
+/// Replace the body. The headers stay as they are.
+pub fn with_body(req: Request, body: Vector<Byte>) Request {
+  req.body = body
+  req
+}
+
+/// The body and the type of a program that sends JSON.
+pub fn with_json(req: Request, value: Json) Request {
+  req.with_header("Content-Type", "application/json").with_body(value.to_string().utf8_bytes())
+}
+
+/// The body and the type of a page that sends a form with these names and values.
+pub fn with_form(req: Request, pairs: Vector<(String, String)>) Request {
+  req
+    .with_header("Content-Type", "application/x-www-form-urlencoded")
+    .with_body(encoding.encode_pairs(pairs).utf8_bytes())
+}
+
+/// The path, split at `/` and then decoded: `/a%20b/c` is `["a b", "c"]`, and `/` is `[]`. A `/` at the end gives an empty last one.
+///
+/// `.None` if it cannot be decoded. A segment can be `..` or have a `/` in it, so it is not safe as the name of a file.
+pub fn segments(req: Request) Vector<String>? {
+  if !req.path.starts_with("/") {
+    return .None
+  }
+  if req.path == "/" {
+    return .Some([])
+  }
+  out: Vector<String> = []
+  for segment in req.path[1..req.path.len()].split("/") {
+    out = .append(try encoding.decode(segment))
+  }
+  .Some(out)
+}
+
+/// The first value of this name in the query, decoded: with `?q=a+b`, `param("q")` is "a b". `.None` if there is none, or if it cannot be
+/// decoded.
+pub fn param(req: Request, name: String) String? {
+  (_, value) := try encoding
+    .pairs(req.query)
+    .find(fn(pair) { encoding.decode_plus(pair._0) == .Some(name) })
+  encoding.decode_plus(value)
+}
+
+/// All names of the query with their values. `.None` if one of them cannot be decoded.
+pub fn params(req: Request) Params? {
+  encoding.decode_pairs(req.query).map(params_mod.from)
+}
+
+/// The body as text. `.None` if it is not UTF-8.
+pub fn body_text(req: Request) String? {
+  String.from_utf8(req.body)
+}
+
+/// The body as a form of a page, which is written like a query. `.None` if it cannot be decoded.
+///
+/// This does not look at the header `Content-Type`, and neither does `body_json`.
+pub fn form(req: Request) Params? {
+  encoding.decode_pairs(try req.body_text()).map(params_mod.from)
+}
+
+/// The body as JSON, or what is wrong with it.
+pub fn body_json(req: Request) Json!String {
+  json.parse(try req.body_text().ok_or("the body is not UTF-8"))
+}

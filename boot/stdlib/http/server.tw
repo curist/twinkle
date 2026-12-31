@@ -1,0 +1,198 @@
+//! Taking clients, a limited number at the same time, and stopping. For `serve` and `start` of `@std.http`.
+
+use @std.io.stderr
+use @std.net
+use @std.net.{Conn, NetError}
+use @std.time
+use @std.timestamp
+
+use .connection.{Connection, Limits, Serving}
+use .request.{Request}
+use .response.{Response}
+use .shutdown.{Shutdown}
+use .wakes
+
+/// What a server needs from outside. The tests have one without sockets and without time.
+pub type Host = .{
+  /// The next client, or `.None` after `stop`.
+  accept: fn() Connection?,
+  stop: fn() Void,
+  /// See `Serving`.
+  now: fn() Float,
+  date: fn() String,
+  sleep: fn(Int) Void,
+  log: fn(String) Void,
+}
+
+/// A server that runs beside the rest of the program.
+pub opaque type Server = .{ host: Host, serving: Serving, bound: Int, left: Task<Shutdown> }
+
+/// Where a server listens, and what it allows. For more than this, there is a proxy.
+pub type Options = .{
+  /// "127.0.0.1" for programs on this machine only, "0.0.0.0" or "::" for all.
+  host: String,
+  /// 0 is any free one, which `port` of the server tells.
+  port: Int,
+  /// The longest body of a request in bytes.
+  max_body: Int,
+  /// How many clients are connected at the same time. More have to wait.
+  max_connections: Int,
+}
+
+/// Why a server cannot listen.
+pub type ServeError = { AddressInUse, PermissionDenied, Other(String) }
+
+pub fn to_string(e: ServeError) String {
+  case e {
+    .AddressInUse => NetError.AddressInUse.to_string(),
+    .PermissionDenied => NetError.PermissionDenied.to_string(),
+    .Other(text) => text,
+  }
+}
+
+/// Listen, and serve clients in tasks.
+pub fn start(app: fn(Request) Response, options: Options) Server!ServeError {
+  listener := try net
+    .listen(options.host, options.port)
+    .map_err(fn(e) {
+      case e {
+        .AddressInUse => ServeError.AddressInUse,
+        .PermissionDenied => .PermissionDenied,
+        other => .Other(other.to_string()),
+      }
+    })
+  host: Host = .{
+    accept: fn() { listener.accept().map(connection_of) },
+    stop: fn() { listener.stop() },
+    now: time.now,
+    date: fn() { timestamp.now().to_http() },
+    sleep: time.sleep,
+    log: fn(line) {
+      stderr.write_text("${line}\n")
+    },
+  }
+  server := start_on(app, host, options.limits())
+  server.bound = listener.port()
+  .Ok(server)
+}
+
+/// The same with another host.
+pub fn start_on(app: fn(Request) Response, host: Host, limits: Limits) Server {
+  serving: Serving = .{
+    app,
+    limits,
+    now: host.now,
+    date: host.date,
+    log: host.log,
+    stopping: wakes.new(),
+    over: wakes.new(),
+    running: Cell.new(0),
+  }
+  .{ host, serving, bound: 0, left: Task.spawn(fn() { serve_clients(serving, host) }) }
+}
+
+/// The port that the server has.
+pub fn port(s: Server) Int {
+  s.bound
+}
+
+/// Take no more clients, and end what is open: connections on which nothing goes on at once, and those with a request after
+/// the answer. Streams end as if the client had left. This does not wait for it, `wait` does.
+pub fn stop(s: Server) Void {
+  s.serving.stopping.fire()
+  s.host.stop()
+}
+
+/// Wait until the server is stopped and has ended. 10 seconds after `stop` it cuts the connections that are left.
+///
+/// The result says whether handlers or streams still run, since nothing can end them from outside.
+pub fn wait(s: Server) Shutdown {
+  s.left.await()
+}
+
+fn limits(options: Options) Limits {
+  .{
+    head: 16384,
+    body: options.max_body,
+    connections: options.max_connections.max(1),
+    idle_ms: 30000,
+    request_ms: 20000,
+    write_ms: 30000,
+    refused_ms: 5000,
+    refused_bytes: 16777216,
+    stop_ms: 10000,
+  }
+}
+
+fn connection_of(c: Conn) Connection {
+  .{
+    read: fn(max, ms) { c.read(max, ms) },
+    write: fn(bytes, ms) { c.write(bytes, ms) },
+    close: fn() { c.close() },
+  }
+}
+
+// ── The server ───────────────────────────────────────────────────────────────────────────
+
+// Returns when the server has ended, with the number of handlers and streams that still run.
+fn serve_clients(serving: Serving, host: Host) Shutdown {
+  // Each client has a place in here. A `send` waits until there is one.
+  places: Channel<Bool> = Channel.bounded(serving.limits.connections)
+  for true {
+    _ := places.send(true)
+    case host.accept() {
+      .Some(c) => {
+        _ := Task.spawn(fn() {
+          serving.serve(c)
+          _ := places.recv()
+        })
+      },
+      .None => {
+        _ := places.recv()
+        break
+      },
+    }
+  }
+  serving.stopping.fire()
+  left_after_stop(serving, host, places)
+}
+
+// What comes first when a server stops.
+type Ending = { AllGone, TimeOver }
+
+fn left_after_stop(serving: Serving, host: Host, places: Channel<Bool>) Shutdown {
+  // There is room for both, so no task waits here when nobody wants to know any more.
+  endings: Channel<Ending> = Channel.bounded(2)
+  all_gone := Cell.new(false)
+  _ := Task.spawn(fn() {
+    // Who has all places is alone.
+    for _ in 0..serving.limits.connections {
+      _ := places.send(true)
+    }
+    all_gone.set(true)
+    _ := endings.send(.AllGone)
+  })
+  _ := Task.spawn(fn() {
+    host.sleep_until(all_gone, serving.limits.stop_ms)
+    _ := endings.send(.TimeOver)
+  })
+
+  case endings.recv().unwrap() {
+    .AllGone => .AllDone,
+    .TimeOver => {
+      serving.over.fire()
+      case serving.running.get() {
+        0 => .AllDone,
+        n => .StillRunning(n),
+      }
+    },
+  }
+}
+
+// A program ends only when no task sleeps any more, so this looks now and then whether it still has to.
+fn sleep_until(host: Host, done: Cell<Bool>, ms: Int) Void {
+  for ms > 0 and !done.get() {
+    host.sleep(ms.min(50))
+    ms = ms - 50
+  }
+}

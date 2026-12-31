@@ -1350,7 +1350,7 @@ What is slower has causes that are known:
 - **Short-lived small records**, up to 2.2 times slower. V8 removes them. With `malloc` clang does too, and the worst case goes from 2.2 to
   0.6, but all other allocations get slower. So this needs the pass of our own, see [Objects that are never made](#objects-that-are-never-made).
 - **Branches that clang turns into a calculation.** That is better where a branch cannot be predicted and worse where it can, because each step
-  then waits for the one before. `substring` stepped over characters like that, although they are nearly always ASCII. With a loop of its own for ASCII, `json` takes
+  then waits for the one before. Strings stepped over characters like that, although they are nearly always ASCII. With a loop of its own for ASCII, `json` takes
   less than half the time natively, and V8 gained as well. From 1.4 that leads to about 0.8, worked out and not measured side by side. Clang options against such calculations in general lose in sorting random numbers and in counting words, and nothing is left on average.
 - **Checks** cost about a tenth. That is the most that removing repeated ones can gain.
 

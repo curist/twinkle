@@ -1,7 +1,7 @@
 use @std.proc
-use @std.testing as runner
 
 use .helpers.in_tasks.{in_tasks}
+use .helpers.own_folder
 use .suites.access_runs_suite
 use .suites.alias_constructors_suite
 use .suites.alias_reexport_suite
@@ -104,7 +104,6 @@ use .suites.iterator_loops_suite
 use .suites.known_prelude_suite
 use .suites.last_hover_suite
 use .suites.lib_export_suite
-use .suites.lib_json_suite
 use .suites.line_index_suite
 use .suites.lines_and_statements_suite
 use .suites.linker_suite
@@ -140,8 +139,10 @@ use .suites.lsp_signature_help_suite
 use .suites.lsp_type_definition_suite
 use .suites.lsp_workspace_symbol_suite
 use .suites.missing_annotations_suite
+use .suites.module_environment_suite
 use .suites.module_loader_suite
 use .suites.module_names_suite
+use .suites.modules_in_parts_suite
 use .suites.multi_module_suite
 use .suites.mutvec_boxed_runtime_suite
 use .suites.mutvec_region_suite
@@ -219,14 +220,26 @@ use .suites.stack_parse_suite
 use .suites.stale_results_suite
 use .suites.stdlib_buffer_suite
 use .suites.stdlib_crypto_suite
+use .suites.stdlib_date_suite
 use .suites.stdlib_heap_suite
 use .suites.stdlib_host_suite
+use .suites.stdlib_html_suite
+use .suites.stdlib_http_connection_suite
+use .suites.stdlib_http_parser_suite
+use .suites.stdlib_http_router_suite
+use .suites.stdlib_http_server_suite
+use .suites.stdlib_http_status_suite
+use .suites.stdlib_http_suite
+use .suites.stdlib_http_writer_suite
+use .suites.stdlib_json_suite
 use .suites.stdlib_math_suite
 use .suites.stdlib_net_suite
 use .suites.stdlib_path_suite
 use .suites.stdlib_queue_suite
 use .suites.stdlib_regexp_suite
 use .suites.stdlib_testing_suite
+use .suites.stdlib_time_of_day_suite
+use .suites.stdlib_timestamp_suite
 use .suites.string_edge_cases_suite
 use .suites.string_literal_suite
 use .suites.string_room_suite
@@ -429,7 +442,18 @@ suites := [
   known_prelude_suite.suite(),
   last_hover_suite.suite(),
   lib_export_suite.suite(),
-  lib_json_suite.suite(),
+  stdlib_json_suite.suite(),
+  stdlib_date_suite.suite(),
+  stdlib_time_of_day_suite.suite(),
+  stdlib_timestamp_suite.suite(),
+  stdlib_html_suite.suite(),
+  stdlib_http_suite.suite(),
+  stdlib_http_status_suite.suite(),
+  stdlib_http_router_suite.suite(),
+  stdlib_http_connection_suite.suite(),
+  stdlib_http_parser_suite.suite(),
+  stdlib_http_server_suite.suite(),
+  stdlib_http_writer_suite.suite(),
   utf16_suite.suite(),
   line_index_suite.suite(),
   lines_and_statements_suite.suite(),
@@ -489,6 +513,7 @@ suites := [
   alias_constructors_suite.suite(),
   cyclic_alias_suite.suite(),
   cyclic_results_suite.suite(),
+  module_environment_suite.suite(),
   module_names_suite.suite(),
   top_level_statements_suite.suite(),
   long_programs_suite.suite(),
@@ -531,10 +556,11 @@ alone := [
   parts_turns_suite.suite(),
   parts_output_suite.suite(),
   files_in_parts_suite.suite(),
+  modules_in_parts_suite.suite(),
   debug_lines_suite.suite(),
 ]
 
-runner.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
+own_folder.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
   in_tasks(suites, alone)
 } else {
   suites.concat(alone)

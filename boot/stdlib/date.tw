@@ -1,7 +1,235 @@
-extern twinkle_runtime fn now() Float
+//! Days of the calendar, without a time and without a time zone: birthdays, holidays, the day a bill is due.
+//!
+//! ```tw
+//! use @std.date
+//!
+//! start := date.new(2026, 1, 31).unwrap()
+//! println("${start}, a ${start.weekday()}")    // 2026-01-31, a Saturday
+//! println(start.add_months(1))                 // 2026-02-28
+//! println(start.days_until(date.parse("2026-12-24").unwrap()))
+//! ```
+//!
+//! The calendar is the Gregorian one, also for the days before it was introduced. It has the years from 1 to 9999. Today is
+//! `timestamp.now().utc_date()`, with `@std.timestamp`.
 
-/// Return the number of milliseconds elapsed since the time origin
-/// (performance.now() in the browser/Node, or ms since Unix epoch in the interpreter).
-pub fn now() Float {
-  twinkle_runtime.now()
+use .date.digits
+use .date.weekday as weekday_mod
+
+/// A day. Days are equal, and compared, as they come in the calendar.
+pub opaque type Date = .{
+  // Since 1970-01-01, and always in the range below.
+  days: Int,
+}
+
+pub type Weekday = weekday_mod.Weekday
+
+/// A week of ISO 8601. Its year is not always that of the day: 2027-01-03 is in week 53 of 2026.
+pub type IsoWeek = .{ year: Int, week: Int }
+
+// 0001-01-01 and 9999-12-31.
+first_DAY := -719162
+last_DAY := 2932896
+
+// From 0000-03-01 to 1970-01-01. If a year begins in March, the day that some years do not have is the last one.
+days_to_1970 := 719468
+
+// 400 years. Then the calendar repeats.
+days_of_ERA := 146097
+
+/// Months count from 1: `date.new(2026, 1, 31)` is the last day of January.
+pub fn new(year: Int, month: Int, day: Int) Result<Date, String> {
+  if year < 1 or year > 9999 {
+    return .Err("the year ${year} is not between 1 and 9999")
+  }
+  if month < 1 or month > 12 {
+    return .Err("${month} is not a month, they go from 1 to 12")
+  }
+  length := month_length(year, month)
+  if day < 1 or day > length {
+    return .Err("${year_and_month(year, month)} has ${length} days, so there is no day ${day}")
+  }
+  .Ok(on(year, month, day))
+}
+
+/// Takes `2026-01-31`, and no other form.
+pub fn parse(text: String) Result<Date, String> {
+  case parts(text) {
+    .Some((year, month, day)) => new(year, month, day),
+    .None => .Err("this is not a date such as 2026-01-31"),
+  }
+}
+
+fn parts(text: String) (Int, Int, Int)? {
+  if text.len() != 10 or text[4] != '-' or text[7] != '-' {
+    return .None
+  }
+  .Some((try digits.read(text, 0, 4), try digits.read(text, 5, 2), try digits.read(text, 8, 2)))
+}
+
+/// `2026-01-31`. Texts of this form sort as their days do.
+pub fn to_string(d: Date) String {
+  (year, month, day) := d.civil()
+  "${year_and_month(year, month)}-${digits.write(day, 2)}"
+}
+
+fn year_and_month(year: Int, month: Int) String {
+  "${digits.write(year, 4)}-${digits.write(month, 2)}"
+}
+
+/// The day that is so many days after 1970-01-01. This is a short form to store days in, together with `to_unix_days`.
+pub fn from_unix_days(days: Int) Result<Date, String> {
+  if days < first_DAY or days > last_DAY {
+    return .Err("${days} days since 1970 are not in the years from 1 to 9999")
+  }
+  .Ok(.{ days })
+}
+
+/// Days since 1970-01-01, negative before.
+pub fn to_unix_days(d: Date) Int {
+  d.days
+}
+
+// With numbers that were checked. This and `civil` are `days_from_civil` and `civil_from_days` of Howard Hinnant,
+// https://howardhinnant.github.io/date_algorithms.html. As there are no years before 1, nothing here is negative.
+fn on(year: Int, month: Int, day: Int) Date {
+  (y, m) := if month > 2 {
+    (year, month - 3)
+  } else {
+    (year - 1, month + 9)
+  }
+  day_of_year := (153 * m + 2) / 5 + day - 1
+  .{ days: y * 365 + y / 4 - y / 100 + y / 400 + day_of_year - days_to_1970 }
+}
+
+// Year, month and day.
+fn civil(d: Date) (Int, Int, Int) {
+  n := d.days + days_to_1970
+  era := n / days_of_ERA
+  day_of_era := n % days_of_ERA
+  year_of_era := (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365
+  day_of_year := day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
+  m := (5 * day_of_year + 2) / 153
+  day := day_of_year - (153 * m + 2) / 5 + 1
+  y := era * 400 + year_of_era
+  if m < 10 {
+    (y, m + 3, day)
+  } else {
+    (y + 1, m - 9, day)
+  }
+}
+
+/// From 1 to 9999.
+pub fn year(d: Date) Int {
+  d.civil()._0
+}
+
+/// 1 is January.
+pub fn month(d: Date) Int {
+  d.civil()._1
+}
+
+/// The day of the month, from 1.
+pub fn day(d: Date) Int {
+  d.civil()._2
+}
+
+/// 1 is the first of January.
+pub fn day_of_year(d: Date) Int {
+  d.days - on(d.year(), 1, 1).days + 1
+}
+
+/// The day of the week.
+pub fn weekday(d: Date) Weekday {
+  // The first day of the range is a Monday.
+  weekday_mod.from_int((d.days - first_DAY) % 7 + 1).unwrap()
+}
+
+/// The week of ISO 8601. Weeks begin on Monday, and belong to the year that has their Thursday.
+pub fn iso_week(d: Date) IsoWeek {
+  thursday: Date = .{ days: d.days + 4 - d.weekday().to_int() }
+  .{ year: thursday.year(), week: (thursday.day_of_year() - 1) / 7 + 1 }
+}
+
+/// Whether the year of this day has a 29 February.
+pub fn is_leap_year(d: Date) Bool {
+  is_leap(d.year())
+}
+
+fn is_leap(year: Int) Bool {
+  year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+}
+
+/// How many days the month of this day has.
+pub fn days_in_month(d: Date) Int {
+  (year, month, _) := d.civil()
+  month_length(year, month)
+}
+
+fn month_length(year: Int, month: Int) Int {
+  cond {
+    month != 2 => 30 + (month + month / 8) % 2,
+    is_leap(year) => 29,
+    _ => 28,
+  }
+}
+
+/// The first day of its month.
+pub fn first_of_month(d: Date) Date {
+  d.days = d.days - d.day() + 1
+  d
+}
+
+/// The last day of its month.
+pub fn last_of_month(d: Date) Date {
+  d.days = d.days - d.day() + d.days_in_month()
+  d
+}
+
+/// So many days later, or earlier if `n` is negative. Traps outside of the years from 1 to 9999. For a number from outside there is
+/// `date.from_unix_days(d.to_unix_days() + n)`, which gives a `Result`.
+pub fn add_days(d: Date, n: Int) Date {
+  // Even a sum that wraps is far outside of the range.
+  case from_unix_days(d.days + n) {
+    .Ok(day) => day,
+    .Err(_) => d.left_range(n, "days"),
+  }
+}
+
+/// The same day so many months later, or earlier if `n` is negative. If that month has no such day, it is its last one: 31 January and one month is 28
+/// or 29 February. For a series, add to the first day each time. Traps outside of the years from 1 to 9999.
+pub fn add_months(d: Date, n: Int) Date {
+  (year, month, day) := d.civil()
+
+  // Months since the first one of the range. Here too, a sum that wraps is far outside.
+  months := (year - 1) * 12 + month - 1 + n
+  if months < 0 or months >= 9999 * 12 {
+    return d.left_range(n, "months")
+  }
+  y := months / 12 + 1
+  m := months % 12 + 1
+  on(y, m, day.min(month_length(y, m)))
+}
+
+/// The same day so many years later, or earlier if `n` is negative, and 28 February for 29 February if there is none. Traps outside of the years
+/// from 1 to 9999.
+pub fn add_years(d: Date, n: Int) Date {
+  if n < -9999 or n > 9999 {
+    // Twelve times as much could wrap, and be in the range again.
+    return d.left_range(n, "years")
+  }
+  d.add_months(n * 12)
+}
+
+fn left_range(d: Date, n: Int, unit: String) Never {
+  error("${d} and ${n} ${unit} is not in the years from 1 to 9999")
+}
+
+/// How many days it is from this day to the other, negative if that one is earlier.
+pub fn days_until(d: Date, other: Date) Int {
+  other.days - d.days
+}
+
+/// Earlier days are less.
+pub fn compare(a: Date, b: Date) Order {
+  a.days.compare(b.days)
 }

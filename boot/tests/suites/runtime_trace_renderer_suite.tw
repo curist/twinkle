@@ -61,17 +61,14 @@ fn wrap_module(dbg_bytes: Vector<Byte>) Vector<Byte> {
   out
 }
 
-// A stable `/tmp` root (not the session scratchpad) so the fixture works on
-// any machine/session, matching lsp_definition_suite.tw's precedent. The
-// debug section stores the project-relative path `rel_path`; the renderer
+// The debug section stores the project-relative path `rel_path`; the renderer
 // safe-joins it under `root` to read the on-disk fixture.
 rel_path: String = "src/main.tw"
 
 // The tests only read it.
 root: String = written()
 
-// A relative path never written under `root`, for the source-unavailable case
-// (no filesystem delete API exists in `@std.fs` to remove a written fixture).
+// A relative path never written under `root`, for the source-unavailable case.
 missing_rel_path: String = "src/no_such_file.tw"
 
 // Write the source that `rel_path` names into a folder, and return the folder.
@@ -146,7 +143,7 @@ fn strip_ansi(s: String) String {
     } else if c == 27 {
       in_escape = true
     } else {
-      case String.from_char_code(c) {
+      case String.from_byte(ch) {
         .Some(x) => out = .concat(x),
         .None => {},
       }

@@ -135,9 +135,9 @@ pub fn clean(store: Store, folder: String) {
         entry.name.ends_with(".o") => kept = .append(
           .{ file, size: info.size, modified: info.modified },
         ),
-        entry.name.starts_with("building.") and now - info.modified > seconds_in_DAY => remove_all(
-          file,
-        ),
+        entry.name.starts_with("building.") and now - info.modified > seconds_in_DAY => {
+          _ := fs.remove_all(file)
+        },
         _ => {},
       },
       .Err(_) => {},
@@ -151,15 +151,4 @@ pub fn clean(store: Store, folder: String) {
       _ := fs.remove(k.file)
     }
   }
-}
-
-/// Removes a folder with everything in it. Of a link only the link goes, whatever is behind it.
-pub fn remove_all(file: String) {
-  if fs.remove(file).is_ok() {
-    return
-  }
-  for entry in fs.list_dir(file).unwrap_or([]) {
-    remove_all(path.join(file, entry.name))
-  }
-  _ := fs.remove(file)
 }

@@ -4,17 +4,17 @@
 // Expect ~4x wall-clock per doubling of N (quadratic).
 //
 //   target/twk run examples/performance/compiler/concat_prepend.tw
-use @std.date
+use @std.time
 
 fn bench(n: Int) {
-  t0 := date.now()
+  t0 := time.now()
   acc: Vector<Int> = []
 
   for i in range(n) {
     acc = [i].concat(acc)
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
 
   // acc[0] is the most-recently prepended element (n-1): a cheap sink that
   // forces the loop to actually run (defeats dead-code elimination).

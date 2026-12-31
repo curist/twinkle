@@ -422,11 +422,6 @@ impl TypeEnv {
             (BUILTIN_STRING_TYPE_ID, "get", "String.get"),
             (BUILTIN_STRING_TYPE_ID, "to_string", "String.to_string"),
             (BUILTIN_STRING_TYPE_ID, "is_empty", "String.is_empty"),
-            (
-                BUILTIN_STRING_TYPE_ID,
-                "char_code_at",
-                "String.char_code_at",
-            ),
             (BUILTIN_STRING_TYPE_ID, "utf8_bytes", "String.utf8_bytes"),
             // Dict
             (BUILTIN_DICT_TYPE_ID, "len", "Dict.len"),

@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes task-checks-mistakes parts-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes task-checks-mistakes dates-mistakes parts-mistakes
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -36,6 +36,7 @@ help:
 	@printf '  make void-payload-mistakes  Check that the tests of variants without their Void payload notice mistakes in it\n'
 	@printf '  make value-discarding-mistakes  Check that the tests of values that are dropped notice mistakes\n'
 	@printf '  make semicolon-mistakes task-checks-mistakes  Check that the tests of `;`, which is an error, notice mistakes\n'
+	@printf '  make dates-mistakes    Check that the tests of dates and times notice mistakes in the library\n'
 	@printf '  make stage0            Build the Rust stage0 compiler\n'
 	@printf '  make stage2            Rebuild target/boot.wasm via self-host loop\n'
 	@printf '  make quick-stage2      Rebuild target/boot.wasm from its previous version, without stage0\n'
@@ -136,6 +137,11 @@ semicolon-mistakes:
 # the target/twk that exists.
 task-checks-mistakes:
 	python3 tools/task_checks_mistakes.py
+
+# Mistakes in the library of dates and times, each of which its suites and the models in Python have to
+# notice, for the target/twk that exists.
+dates-mistakes:
+	python3 tools/dates_mistakes.py
 
 # Every function of docs/API.md against a model (tools/library_check/README.md), for the
 # target/twk that exists.

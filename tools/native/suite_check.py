@@ -22,7 +22,6 @@ from check import HERE, IN_ORDER, ROOT, builder, limited, natively, not_killed
 
 LIST = f'{HERE}/tests_that_run_wasm.txt'
 HEAD = '# Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.\n'
-IN_OWN_FOLDER = ['sh', '-c', 'export TWK_TEST_FOLDER=$(mktemp -d) && "$@"; code=$?; rm -rf "$TWK_TEST_FOLDER"; exit $code', 'sh']
 BUILDS = {'one thread': [IN_ORDER], 'all processors': []}
 RUNS_WASM = 'trap: a native program does not run Wasm'
 
@@ -44,7 +43,7 @@ def main():
 
         def run_with(name, environment):
             # Not a variable of the environment, because a container gets only some of them.
-            command = ['env', 'TWK_TEST_IN_TASKS=1', 'NO_COLOR=1', *IN_OWN_FOLDER, f'{folder}/{name}', '--verbose']
+            command = ['env', 'TWK_TEST_IN_TASKS=1', 'NO_COLOR=1', f'{folder}/{name}', '--verbose']
             done = subprocess.run(limited(natively(command), 1200), capture_output=True, text=True, errors='replace', cwd=ROOT,
                                   stdin=subprocess.DEVNULL, env={**clean, **environment})
             not_killed(done.returncode)

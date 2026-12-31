@@ -1,0 +1,129 @@
+//! What a clock on the wall shows, without a day and without a time zone: when a shop opens, or the time in a form.
+//!
+//! ```tw
+//! use @std.time_of_day
+//!
+//! opens := time_of_day.parse("07:30").unwrap()
+//! println(opens < time_of_day.new(12, 0, 0, 0).unwrap())
+//! ```
+
+use .date.digits
+
+/// A time from 00:00:00.000 to 23:59:59.999.
+pub opaque type TimeOfDay = .{
+  // Since midnight.
+  ms: Int,
+}
+
+ms_of_DAY := 86400000
+
+/// `time_of_day.new(7, 52, 10, 0)`. There are no leap seconds, so no second 60.
+pub fn new(hour: Int, minute: Int, second: Int, millisecond: Int) Result<TimeOfDay, String> {
+  try within(hour, 23, "an hour")
+  try within(minute, 59, "a minute")
+  if second == 60 {
+    return .Err("there are no leap seconds here, so no second 60")
+  }
+  try within(second, 59, "a second")
+  try within(millisecond, 999, "a millisecond")
+  .Ok(.{ ms: ((hour * 60 + minute) * 60 + second) * 1000 + millisecond })
+}
+
+fn within(n: Int, last: Int, what: String) Result<Void, String> {
+  if n < 0 or n > last {
+    .Err("${n} is not ${what}, they go from 0 to ${last}")
+  } else {
+    .Ok
+  }
+}
+
+/// The start of a day, 00:00:00.000.
+pub fn midnight() TimeOfDay {
+  .{ ms: 0 }
+}
+
+/// Takes `07:52`, `07:52:10` and `07:52:10.123`, and no other form. What is below a millisecond is left out.
+pub fn parse(text: String) Result<TimeOfDay, String> {
+  case parts(text) {
+    .Some((hour, minute, second, millisecond)) => new(hour, minute, second, millisecond),
+    .None => .Err("this is not a time such as 07:52 or 07:52:10.123"),
+  }
+}
+
+fn parts(text: String) (Int, Int, Int, Int)? {
+  if text.get(2) != .Some(':') {
+    return .None
+  }
+  hour := try digits.read(text, 0, 2)
+  minute := try digits.read(text, 3, 2)
+  if text.len() == 5 {
+    return .Some((hour, minute, 0, 0))
+  }
+  if text[5] != ':' {
+    return .None
+  }
+  second := try digits.read(text, 6, 2)
+  if text.len() == 8 {
+    return .Some((hour, minute, second, 0))
+  }
+  .Some((hour, minute, second, try fraction(text)))
+}
+
+// The milliseconds in `.5` or `.123456`, which goes from the ninth place to the end.
+fn fraction(text: String) Int? {
+  if text[8] != '.' or text.len() == 9 {
+    return .None
+  }
+  for i in 9..text.len() {
+    if !text[i].is_digit() {
+      return .None
+    }
+  }
+  digits.read(text[9..12].pad_end(3, "0"), 0, 3)
+}
+
+/// `07:52:10.123`, always with three digits at the end. Texts of this form sort as their times do.
+pub fn to_string(t: TimeOfDay) String {
+  "${digits.write(t.hour(), 2)}:${digits.write(t.minute(), 2)}:${digits.write(t.second(), 2)}.${digits.write(
+    t.millisecond(),
+    3,
+  )}"
+}
+
+/// So many milliseconds after midnight.
+pub fn from_ms(ms: Int) Result<TimeOfDay, String> {
+  if ms < 0 or ms >= ms_of_DAY {
+    return .Err("${ms} milliseconds after midnight are not on the same day")
+  }
+  .Ok(.{ ms })
+}
+
+/// Milliseconds since midnight.
+pub fn to_ms(t: TimeOfDay) Int {
+  t.ms
+}
+
+/// From 0 to 23.
+pub fn hour(t: TimeOfDay) Int {
+  t.ms / 3600000
+}
+
+/// From 0 to 59.
+pub fn minute(t: TimeOfDay) Int {
+  t.ms / 60000 % 60
+}
+
+/// From 0 to 59.
+pub fn second(t: TimeOfDay) Int {
+  t.ms / 1000 % 60
+}
+
+/// From 0 to 999.
+pub fn millisecond(t: TimeOfDay) Int {
+  t.ms % 1000
+}
+
+/// Earlier times are less.
+pub fn compare(a: TimeOfDay, b: TimeOfDay) Order {
+  a.ms.compare(b.ms)
+}

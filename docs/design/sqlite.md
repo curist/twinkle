@@ -54,6 +54,7 @@ pub fn int(r: Row, name: String) Int               // also `float`, `text`, `byt
 pub fn get(r: Row, name: String) Value             // for what may be null
 ```
 
+- **Everything but `open` is a method,** as [stdlib.md](stdlib.md) wants it: `db.query(...)`, `row.int("id")`. `Database` and `Row` share no name of a function, so one module is enough.
 - **Rows are values.** A query is read completely before `make` sees the first row. Nothing stays open, and nothing changes while the caller looks at it. A result that is too large for that
   is read in parts, with `limit`.
 - **Values are always apart from the SQL text,** so nobody builds SQL out of input by accident. Every call has the list, also when it is empty.

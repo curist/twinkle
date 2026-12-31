@@ -7,6 +7,7 @@ same as with Wasm, which has one thread:
   each line is whole, those of one task are in order, and there is one error,
 - parallel/outside.tw, where many wait for files, programs, connections and time, and others make objects,
 - system/many_tasks.tw, with far more of them than there is memory for,
+- parallel/web.tw and examples/web, which are tests of the web server, several times,
 - random programs with tasks (tools/program_fuzz/turns.py).
 
 The builds are for tests: with -DTW_THREADS=N, also more than there are processors, and with -DTW_CHECK_STOPS. Such a program looks at
@@ -70,7 +71,10 @@ BUILDS = {
 # Which of them each program has. A random one is there for what nobody thought of, and needs little.
 HAS = {'meet': [*BUILDS, 'thread sanitizer'], 'outside': ['8 threads', 'as many as a program has', 'thread sanitizer'],
        'many': ['8 threads', 'thread sanitizer'],
+       'web': ['8 threads', 'as many as a program has', 'thread sanitizer'], 'example': ['8 threads', 'thread sanitizer'],
        'ends': ['8 threads', 'thread sanitizer'], 'random': ['3 threads', 'thread sanitizer']}
+# How often the tests of the web server run.
+WEB_RUNS = 5
 # Not for build.sh. A stack of a task has more memory of the sanitizer beside it than a program can have for some thousand of them.
 SANITIZER = 'thread sanitizer'
 RACE = 'ThreadSanitizer: '
@@ -211,6 +215,9 @@ def main():
         to_c('outside', f'{HERE}/parallel/outside.tw')
         to_c('ends', f'{HERE}/parallel/ends.tw')
         to_c('many', f'{HERE}/system/many_tasks.tw')
+        web = {'web': f'{HERE}/parallel/web.tw', 'example': f'{ROOT}/examples/web/tests/main.tw'}
+        for name, source in web.items():
+            to_c(name, source)
         for k in range(args.programs):
             wanted = random_programs.generate(k)[0]
             with open(f'{folder}/random{k}.tw', 'w') as f:
@@ -231,6 +238,13 @@ def main():
         for a, (printed, error, code) in wants.items():
             if error or code or not printed:
                 report(f'Wasm {a}', f'{printed}{error}')
+
+        web_wants = {}
+        for name, source in web.items():
+            printed, error, code = outcome([args.twk, 'run', source])
+            web_wants[name] = printed.decode()
+            if error or code or ' passed' not in web_wants[name]:
+                report(f'Wasm {name}', f'{web_wants[name]}{error}')
 
         made = [(p, how) for p in written for how in HAS[p.rstrip('0123456789')] if how in builds]
         exes = dict(zip(made, pool.map(lambda x: build(f'{x[1]} {x[0]}', x[0], x[1]), made)))
@@ -255,6 +269,9 @@ def main():
                         continue
                     for case in OUTSIDE:
                         runs.append((f'{how}{mode}, {case}', [exe, case, str(count), new_place()], environment, wants[case, count][0]))
+            elif program in web:
+                for n in range(WEB_RUNS):
+                    runs.append((f'{how}, {program}, {n}', [exe], often('range') if n == 1 else {}, web_wants[program]))
             elif program == 'ends':
                 for mode, environment in {'': {}, **({', often checked': often('range')} if how != SANITIZER else {})}.items():
                     for case in ENDS:

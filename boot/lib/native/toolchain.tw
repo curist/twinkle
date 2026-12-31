@@ -157,15 +157,7 @@ fn output_of(words: Vector<String>, folder: String) Result<String, String> {
     } else {
       .Err("'${words.join(" ")}' ends with exit code ${done.exit_code}\n${done.stderr.trim()}")
     },
-    .Err(why) => .Err("'${words[0]}' cannot be started: ${why_not(why)}"),
-  }
-}
-
-pub fn why_not(why: proc.RunError) String {
-  case why {
-    .NotFound => "there is no such program",
-    .PermissionDenied => "permission denied",
-    .Other(message) => message,
+    .Err(why) => .Err("'${words[0]}' cannot be started: ${why}"),
   }
 }
 

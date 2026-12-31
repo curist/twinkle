@@ -3,17 +3,17 @@
 // linear on BOTH the current vector and the post-RRB vector (~2x per doubling).
 //
 //   target/twk run examples/performance/compiler/concat_append.tw
-use @std.date
+use @std.time
 
 fn bench(n: Int) {
-  t0 := date.now()
+  t0 := time.now()
   acc: Vector<Int> = []
 
   for i in range(n) {
     acc = .concat([i])
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${acc[acc.len() - 1]}")
 }
 

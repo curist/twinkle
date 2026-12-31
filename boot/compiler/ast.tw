@@ -986,3 +986,20 @@ pub fn name(kind: ExprKind) String {
     .ErrorExpr => "ErrorExpr",
   }
 }
+
+/// The variants with a record of their own, as in `Rect(.{ w: Int })`.
+pub fn record_variants(decl: TypeDecl) Vector<VariantDecl> {
+  case decl.def {
+    .Sum(variants) => variants.filter(fn(v) { v.fields.len() == 1
+      and case v.fields[0].kind {
+        .Record(_) => true,
+        _ => false,
+      } }),
+    _ => [],
+  }
+}
+
+/// The name of the type that such a record gets.
+pub fn record_name(decl: TypeDecl, variant: VariantDecl) String {
+  "${decl.name}.${variant.name}"
+}

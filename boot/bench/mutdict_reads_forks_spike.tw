@@ -21,7 +21,7 @@
 
 use @std.buffer
 use @std.buffer.{I64View}
-use @std.date
+use @std.time
 
 kmult: Int = 0x9e3779b97f4a7c15
 
@@ -140,7 +140,7 @@ fn bench_reads(n: Int, r: Int) Void {
   }
 
   // persistent reads
-  t0 := date.now()
+  t0 := time.now()
   sp := 0
   s := 1
   j := 0
@@ -149,7 +149,7 @@ fn bench_reads(n: Int, r: Int) Void {
     sp = sp + dget(m, key_of(s % n))
     j = j + 1
   }
-  t1 := date.now()
+  t1 := time.now()
 
   // flat reads (identical probe stream)
   sf := 0
@@ -160,7 +160,7 @@ fn bench_reads(n: Int, r: Int) Void {
     sf = sf + ht_get(keys, vals, cap, key_of(s % n))
     j = j + 1
   }
-  t2 := date.now()
+  t2 := time.now()
 
   kbuf.free()
   vbuf.free()
@@ -207,7 +207,7 @@ fn bench_forks(n: Int, f: Int, d: Int) Void {
   }
 
   // persistent: each fork copies-on-write from the still-live base.
-  tp0 := date.now()
+  tp0 := time.now()
   sp := 0
   s := 1
   fi := 0
@@ -222,7 +222,7 @@ fn bench_forks(n: Int, f: Int, d: Int) Void {
     sp = sp + dget(v, key_of(0)) + dget(base, key_of(fi % n))
     fi = fi + 1
   }
-  tp1 := date.now()
+  tp1 := time.now()
 
   // flat: each fork clones the backing (bulk copy proxy) then does d O(1) writes.
   sf := 0
@@ -260,7 +260,7 @@ fn bench_forks(n: Int, f: Int, d: Int) Void {
     fi = fi + 1
   }
   tf1 := tp1
-  tf2 := date.now()
+  tf2 := time.now()
 
   bk.free()
   bv.free()

@@ -1,0 +1,7 @@
+//! Only the suite about dividing work, which is quick to build as a native program. tools/native/parts_check.py builds mistakes into it.
+
+use @std.testing as runner
+
+use .suites.parts_suite
+
+runner.run_all([parts_suite.suite()])

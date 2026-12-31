@@ -1,0 +1,12 @@
+// The tests of the web server and of connections. They print the same whatever runs at the same time.
+use @std.testing as runner
+
+use boot.tests.suites.stdlib_http_connection_suite
+use boot.tests.suites.stdlib_http_server_suite
+use boot.tests.suites.stdlib_net_suite
+
+runner.run_all([
+  stdlib_http_connection_suite.suite(),
+  stdlib_http_server_suite.suite(),
+  stdlib_net_suite.with_little_data(),
+])

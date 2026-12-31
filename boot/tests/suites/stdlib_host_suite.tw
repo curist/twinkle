@@ -161,6 +161,23 @@ pub fn suite() runner.Suite {
         assert.equal(kind_of("stdlib"), "dir")
       },
     )
+    .test(
+      "errors are words in a message",
+      fn() {
+        try assert.equal("${fs.read_text("no such file")}", "Err(file not found)")
+        texts := [fs.FsError.PermissionDenied, .InvalidUtf8, .Other("the disk is full")]
+        try assert.equal(
+          texts.map(fs.to_string),
+          ["permission denied", "input is not valid UTF-8", "the disk is full"],
+        )
+        reasons := [proc.RunError.NotFound, .PermissionDenied, .Other("too many")]
+        try assert.equal(
+          reasons.map(proc.to_string),
+          ["there is no such program", "permission denied", "too many"],
+        )
+        .Ok
+      },
+    )
 }
 
 fn is_not_found<T>(result: Result<T, fs.FsError>) Bool {

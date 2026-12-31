@@ -7,7 +7,7 @@ use compiler.anf.{AnfModule}
 use compiler.ast.{Module}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{CoreModule}
-use compiler.query.analyze.{AnalysisDiag}
+use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.resolver.{ResolvedEnv}
 
 /// Diagnostics payload bundled with the env needed to resolve type names.
