@@ -19,6 +19,7 @@ import os
 import shlex
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -88,6 +89,30 @@ def run(command, environment):
     return p.returncode, '\n'.join(lines), time.time() - start
 
 
+class Memory(threading.Thread):
+    """The least memory that was free, where Linux says it. When a machine ends for lack of it, the last line of a part still shows how
+    close it was."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.least = self.free()
+
+    def free(self):
+        try:
+            with open('/proc/meminfo', encoding='utf-8') as f:
+                return next(int(line.split()[1]) >> 10 for line in f if line.startswith('MemAvailable'))
+        except (OSError, StopIteration):
+            return None
+
+    def run(self):
+        while self.least is not None:
+            self.least = min(self.least, self.free() or self.least)
+            time.sleep(1)
+
+    def text(self):
+        return '' if self.least is None else f', at least {self.least} MB free so far'
+
+
 def show_on_github(times, total):
     """A table on the page of the run, if this is one."""
     page = os.environ.get('GITHUB_STEP_SUMMARY')
@@ -104,17 +129,20 @@ def main():
     parts = {**TOGETHER, **ALONE}
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('parts', nargs='*', metavar='PART', help=f'default: all of {" ".join(parts)}')
-    p.add_argument('--jobs', type=int, default=jobs(3), help='parts at a time. Each uses several cores')
+    p.add_argument('--jobs', type=int, default=jobs(max(1, min(3, (os.cpu_count() or 1) // 3))),
+                   help='parts at a time. Each uses several cores and starts several compilers, so a machine with 4 cores gets one')
     args = p.parse_args()
     for name in args.parts:
         if name not in parts:
             p.error(f'no part {name}')
     chosen = args.parts or list(parts)
     failed, times, start = [], [], time.time()
+    memory = Memory()
+    memory.start()
 
     def report(name, result):
         code, output, seconds = result
-        print(f'── {name}: {"ok" if code == 0 else "FAILED"}, {seconds:.0f} s\n{output.rstrip()}\n', flush=True)
+        print(f'── {name}: {"ok" if code == 0 else "FAILED"}, {seconds:.0f} s{memory.text()}\n{output.rstrip()}\n', flush=True)
         times.append((seconds, name, code))
         if code:
             failed.append(name)
