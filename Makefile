@@ -64,13 +64,17 @@ lint: target/twk
 rust-test:
 	cargo test --release
 
-test: lint rust-test boot-test npm-test doc-examples seed-test
+test: lint rust-test boot-test npm-test doc-examples seed-test mistakes-test
 
 # How the seed is made, kept and used, with small stand-ins for the compilers, and mistakes in that,
 # each of which the tests have to notice.
 seed-test:
 	python3 tools/seed_test.py
 	python3 tools/seed_test.py --mistakes
+
+# That the scripts tools/*_mistakes.py see whether a mistake is noticed, with the target/twk that exists.
+mistakes-test: target/twk
+	python3 tools/compiler_mistakes_test.py
 
 # The examples of the documentation compile, with the target/twk that exists.
 doc-examples:
