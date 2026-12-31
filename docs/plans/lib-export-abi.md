@@ -165,7 +165,10 @@ JS makes one top-level call per direction, then walks the **recursive
 * `{"kind":"vec","elem":D}` → JS array;
 * `{"kind":"dict","key":D,"val":D}` → JS object (String keys) / Map (otherwise);
 * `{"kind":"rec","name":N,"id":I,"fields":[[name,D],…]}` → JS object. `I` names the
-  helpers, because records of two modules can share the name `N`.
+  helpers, because records of two modules can share the name `N`;
+* `{"kind":"field","name":F,"of":D}` → JS object with the one field `F`. In the program such a record is its
+  field, so there are no helpers for it: what crosses is described by `D`, and the runtime adds and
+  removes the record.
 
 Records: the classifier runs post-typecheck, where field names and declaration
 order are in the `ResolvedEnv`; make/read use `StructNew`/`StructGet` in

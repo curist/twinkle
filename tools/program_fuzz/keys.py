@@ -79,7 +79,9 @@ class Case:
         inside = passes and i is not None and self.generic[i] and self.r.random() < .8
         t = 'T' if inside else self.known()
         x = 'x' if inside else value(t)
-        while grows and self.r.random() < .25:
+        for _ in range(6 if grows else 0):
+            if self.r.random() >= .25:
+                break
             shape = self.r.choice(['Vector', 'Box', 'Tree', 'Many'])
             t, x = (shape, t), made(shape, x)
         return x, t

@@ -51,10 +51,10 @@ shapes_source :=
 
 // The last part of its path, its types and its functions are named like those above.
 graph_source :=
-  \\pub type Shape = .{ side: Float }
+  \\pub type Shape = .{ side: Float, corners: Int }
   \\
   \\pub fn square(side: Float) Shape {
-  \\  .{ side }
+  \\  .{ side, corners: 4 }
   \\}
   \\
   \\pub fn report(all: Vector<Shape>) String {

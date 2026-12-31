@@ -1,0 +1,34 @@
+// In an enum with other values.
+type Address = .{ at: Int }
+
+fn address(n: Int) Address {
+  .{ at: n }
+}
+
+fn number(a: Address) Int {
+  a.at
+}
+
+fn plus(a: Address, size: Int) Address {
+  address(number(a) + size)
+}
+
+type Place = { Known(Address), Between(Address, Int), Nowhere }
+
+fn place(n: Int) Place {
+  case n % 3 {
+    0 => .Known(address(n)),
+    1 => .Between(address(n), 2),
+    _ => .Nowhere,
+  }
+}
+
+sum := 0
+for i in 0..10000 {
+  case place(i) {
+    .Known(a) => sum = sum + number(a),
+    .Between(a, more) => sum = sum + number(plus(a, more)),
+    .Nowhere => {},
+  }
+}
+println(sum)

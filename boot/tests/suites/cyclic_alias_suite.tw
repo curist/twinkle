@@ -5,7 +5,6 @@ use @std.testing as runner
 
 use compiler.imports
 use compiler.query.analyze
-use compiler.query.cache
 use lib.source.identity
 use lib.source.overlay
 use tests.helpers.codegen_harness
@@ -46,7 +45,7 @@ fn error_messages(modules: Program, entry: String) Vector<String> {
     }
   }
   env := programs.base_env
-  state := analyze.new_state(env, cache.empty(), overlay.from_documents(docs), root)
+  state := analyze.new_state(env, programs.prelude, overlay.from_documents(docs), root)
   path := imports.canonical_module_path("${root}/${entry}.tw", imports.make_canonical_roots(root))
 
   collect d in analyze.analyze_module(identity.from_path(path), env, state).diagnostics {

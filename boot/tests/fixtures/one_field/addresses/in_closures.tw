@@ -1,0 +1,25 @@
+// Through function values, and held by them.
+type Address = .{ at: Int }
+
+fn address(n: Int) Address {
+  .{ at: n }
+}
+
+fn number(a: Address) Int {
+  a.at
+}
+
+fn plus(a: Address, size: Int) Address {
+  address(number(a) + size)
+}
+
+fn twice(f: fn(Address) Address, a: Address) Address {
+  f(f(a))
+}
+
+a := address(0)
+for i in 0..10000 {
+  start := address(i)
+  a = twice(fn(x) { plus(x, number(start)) }, a)
+}
+println(number(a))

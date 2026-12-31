@@ -55,28 +55,23 @@ rows 3 and 4 would change. Removing repeated reads sounded as good, and brought 
 
 ## A record with one field is its field
 
-`type Address = .{ at: Int }` keeps an address and a size apart, and nobody can tell at run time whether there is an
-object, since records cannot change and have no identity. So the compiler can always use the field itself: in variables,
-parameters, results, other records, vectors, `Option`s and closures. For Wasm as well. The language does not change.
-
-Today it depends on the place. Objects for 100,000 addresses, on 2026-12-30:
-
-| | `Int` | Record |
-|---|---|---|
-| Changed in a loop, or as a field of another record | 17 | 19 |
-| Through recursive calls | 17 | 100,018 |
-| In a vector | 34 | 151,898 |
-| In an `Option` as a result, for every second one | 17 | 50,018 |
-| Through a function value | 300,017 | 500,018 |
-
-- [ ] Do it for the type, once, before the passes that keep records in variables, and not as one more of them. Only then can
-  one rely on it: `boot/collector` may not make objects, and could have a type of its own for addresses.
-- Gate: the right column is the left one, for all of these. `==`, `compare`, text and traces stay the same.
+- [x] `type Address = .{ at: Int }` keeps an address and a size apart, and costs nothing: `boot/compiler/one_field.tw` puts the field in place of
+  the record in the whole program, for Wasm too. It happens once, for the type, before the passes that keep records in variables, so none of them has
+  a rule for it. [spec.md](../spec.md) §4 says so, because one can rely on it. Only a record that would never end without an object stays one, such as
+  `type Tree = .{ children: Vector<Tree> }`.
+- [x] `tools/native/one_field_check.py` compares the objects of programs with such a record and with a plain number, and
+  `boot/tests/suites/one_field_suite.tw` the Wasm, which has to be the same. Objects for 100,000 addresses in a record before: 100,018 through recursive calls, 151,898 in a vector,
+  50,018 in an `Option` for every second one, 500,018 through a function value. Now they are what an `Int` needs: 17, 34, 17 and 300,017.
+- [x] The compiler has such types for its ids. Building the same source takes it 2% fewer instructions.
+- [ ] `boot/collector` may not make objects, and could now have a type of its own for addresses.
 
 ## Slower than it should be
 
 Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30.
 
+- [ ] **Ownership ends at `.Ok(x)`.** What is stored in an enum counts as shared. So after `w = try w.make()`, with a record that holds dicts or vectors, the next change of one of them
+  copies a path, although nobody else has it. Programs that return their state in a `Result` are common, and the model of the collector's tests (`boot/tests/collector/model.tw`) spends much
+  of its time there. Find out what a payload that is taken out at once would need to stay owned, and measure on the compiler, which has the same shape in many places
 - [ ] Adding pieces to a string: 11% slower on V8 since records are kept in variables. **Before the next release**
 - [ ] Comparing short strings: up to 19% slower on V8, since the same change. **Before the next release**
 - [ ] `int_write_in_order`: 2.3 times the time of V8, although the loop has half the instructions

@@ -142,7 +142,7 @@ fn test_phase4_record_field_access() Result<Void, String> {
 
 fn test_cell_record_field_uses_declared_typed_cell_symbol() Result<Void, String> {
   wat := try assert_codegen_src_compiles(
-    "type Inner = .{ value: Int }\ntype Outer = .{ slot: Cell<Inner> }\no := Outer.{ slot: Cell.new(Inner.{ value: 1 }) }\nprintln(Int.to_string(Cell.get(o.slot).value))\n",
+    "type Inner = .{ value: Int, more: Int }\ntype Outer = .{ slot: Cell<Inner>, n: Int }\no := Outer.{ slot: Cell.new(Inner.{ value: 1, more: 2 }), n: 1 }\nprintln(Int.to_string(Cell.get(o.slot).value))\n",
     "cell record field typed symbol",
   )
   try assert.str_contains(
@@ -541,7 +541,7 @@ fn test_builtin_stored_in_record_field_then_called() Result<Void, String> {
   // A builtin function value stored in a record field, then extracted and called.
   // Tests closure boundaries at record construction sites.
   wat := try assert_codegen_src_compiles(
-    "type Wrapper = .{ f: fn(Int) String }\nw := Wrapper.{ f: Int.to_string }\nprintln(w.f(42))\n",
+    "type Wrapper = .{ f: fn(Int) String, n: Int }\nw := Wrapper.{ f: Int.to_string, n: 1 }\nprintln(w.f(42))\n",
     "builtin stored in record field then called",
   )
   try assert.str_contains(wat, "$user__$any$")
@@ -551,7 +551,7 @@ fn test_builtin_stored_in_record_field_then_called() Result<Void, String> {
 
 fn test_user_function_stored_in_record_field_then_called() Result<Void, String> {
   wat := try assert_codegen_src_compiles(
-    "fn double(n: Int) Int { n * 2 }\ntype Wrapper = .{ f: fn(Int) Int }\nw := Wrapper.{ f: double }\nprintln(Int.to_string(w.f(21)))\n",
+    "fn double(n: Int) Int { n * 2 }\ntype Wrapper = .{ f: fn(Int) Int, n: Int }\nw := Wrapper.{ f: double, n: 1 }\nprintln(Int.to_string(w.f(21)))\n",
     "user function stored in record field then called",
   )
   try assert.str_contains(wat, "struct.new $user__$closure:Fn<")

@@ -3,7 +3,8 @@
 and with the sanitizers of clang. `twk test` runs short versions of them on Wasm, except for the heap above 4 GB,
 which needs addresses that Wasm does not have.
 
-Then every mistake in boot/tests/helpers/collector_mistakes.tw is made, and has to be noticed. These programs are built
+Then every mistake in boot/tests/helpers/collector_mistakes.tw that a test can notice is made, and has to be noticed with its
+message. Those that the compiler rejects are tried by `twk test`, in the suite `collector`. These programs are built
 without optimization, since clang takes longer than the tests, and so is one without a mistake, which has to pass.
 
     tools/native/collector_check.py [--builds O2,check] [--seeds N] [--first SEED] [--steps N]
@@ -99,20 +100,18 @@ def main():
                   for *test, message in ERRORS if not (name == 'check' and message == FAULT)]
         sequences = {name: [pool.submit(seeds, name, exe, first) for first in range(args.first, end, SEEDS_IN_ONE_RUN)]
                      for name, exe in zip(builds, exes)}
-        def mistake(name, c, arguments):
+
+        def mistake(name, c, arguments, message):
             code, out = run([build(f'{folder}/{c}', f'{folder}/{c}_O0', BUILDS['O0']), *arguments.split()], 60)
-            said = [line for line in out.strip().split('\n') if line.startswith('error: ')] or out.strip().split('\n')
-            return name, '' if code else 'nobody notices it', said[0]
+            said = [line for line in out.strip().split('\n') if line.startswith('error: ')] or ['no error']
+            return name, '' if code and message in said[0] else f'it has to say: {message}\n{out}', said[0]
 
         # Built and called in the same way, but without a mistake.
         right = pool.submit(build, f'{folder}/run', f'{folder}/right', BUILDS['O0'])
         tried, called = [], []
         for line in mistakes.stdout:
-            kind, c, arguments, name = line.rstrip('\n').split('\t')
-            if kind == 'compiled':
-                report(f'mistake: {name}' + ('' if c else ' (by the compiler)'), c)
-                continue
-            tried.append(pool.submit(mistake, name, c, arguments))
+            c, arguments, message, name = line.rstrip('\n').split('\t')
+            tried.append(pool.submit(mistake, name, c, arguments, message))
             if arguments not in called:
                 called.append(arguments)
                 tests.append(pool.submit(fixed, 'no mistake', right.result(), arguments.split()))

@@ -146,7 +146,7 @@ pub fn emit_module(
     builtins,
     env,
     backend,
-    updates_beside_tasks: uses_tasks and program_updates_cells(prepared_funcs, builtins),
+    updates_cells: program_updates_cells(prepared_funcs, builtins),
     local_map: Dict.new(),
     split_locals: Dict.new(),
     next_local: 0,
@@ -240,11 +240,21 @@ pub fn emit_module(
   type_defs: Vector<TypeDef> = reg.type_defs
   update_exports: Vector<ExportDef> = []
 
-  if base_ctx.updates_beside_tasks {
-    funcs = .concat(cell_update.functions(type_defs, anf.switches))
+  if base_ctx.updates_cells {
+    others: cell_update.Others = if uses_tasks {
+      case anf.switches {
+        .AtWaits => .AtWaits,
+        .Anywhere => .Anywhere,
+      }
+    } else {
+      .Never
+    }
+    funcs = .concat(cell_update.functions(type_defs, others))
     globals = .concat(cell_update.globals())
     type_defs = .concat(cell_update.types())
-    update_exports = cell_update.exports()
+    if uses_tasks or !anf.lib_exports.is_empty() {
+      update_exports = cell_update.exports()
+    }
   }
 
   // Start function
@@ -412,6 +422,37 @@ fn lib_dict_imports() Vector<ImportDef> {
   ]
 }
 
+// The host makes and reads a record with one field by itself. Everything here is about what the program
+// has, and that is the field.
+fn as_held(exp: LibExport) LibExport {
+  exp.params = .map(held_type)
+  exp.ret = held_type(exp.ret)
+  exp
+}
+
+fn held_type(t: LibType) LibType {
+  case t {
+    .OneField(f) => held_type(f.ty),
+    .Vec(e) => .Vec(held_type(e)),
+    .Dct(k, v) => .Dct(held_type(k), held_type(v)),
+    .Fn(params, ret) => .Fn(params.map(held_type), held_type(ret)),
+    .Rec(name, sym, fields) => .Rec(
+      name,
+      sym,
+      collect f in fields {
+        f.ty = held_type(f.ty)
+        f
+      },
+    ),
+    .Int => t,
+    .Float => t,
+    .Bool => t,
+    .Byte => t,
+    .Void => t,
+    .Str => t,
+  }
+}
+
 fn emit_lib_exports(
   anf: AnfModule,
   reg: WasmTypeRegistry,
@@ -421,7 +462,9 @@ fn emit_lib_exports(
   funcs: Vector<FuncDef> = []
   exports: Vector<ExportDef> = []
 
-  for exp in anf.lib_exports {
+  lib_exports := anf.lib_exports.map(as_held)
+
+  for exp in lib_exports {
     case exp.target {
       .Function(fid) => {
         sym := lookup_func_sym(func_sym_map, fid)
@@ -478,7 +521,7 @@ fn emit_lib_exports(
   // closure (ref.func is legal guest-side).
   cb_sigs: Dict<String, LibType> = Dict.new()
 
-  for exp in anf.lib_exports {
+  for exp in lib_exports {
     for p in exp.params {
       case p {
         .Fn(_, _) => cb_sigs[cb_sig_key(p)] = p,
@@ -507,7 +550,7 @@ fn emit_lib_exports(
   // element-agnostically, so the host marshals the (boxed) elements per the
   // descriptor. Bytes cross packed, through functions of their own. Emitted once
   // when any export references a Vector anywhere.
-  if any_export_uses_vec(anf.lib_exports) {
+  if any_export_uses_vec(lib_exports) {
     funcs = .append(
       FuncDef.{
         name: "__lib_vec_to_array",
@@ -569,7 +612,7 @@ fn emit_lib_exports(
   // Generic straight-line Dict primitives (keys/get/new/set); the host drives the
   // insertion-order iteration and per-entry marshalling, so no wasm loop is
   // emitted. Keys/values are anyref (boxed), so one set serves every dict.
-  if any_export_uses_dict(anf.lib_exports) {
+  if any_export_uses_dict(lib_exports) {
     imports = .concat(lib_dict_imports())
     funcs = .append(
       FuncDef.{
@@ -632,7 +675,7 @@ fn emit_lib_exports(
   // one-level: read flattens the struct's fields into an array, make rebuilds.
   records: Dict<String, LibType> = Dict.new()
 
-  for exp in anf.lib_exports {
+  for exp in lib_exports {
     records = collect_records(exp.ret, records)
 
     for p in exp.params {
@@ -658,7 +701,7 @@ fn emit_lib_exports(
   // A returned closure is invoked by the host through its universal funcref
   // (field 0), so one generic apply helper (a copy of the universal-call path)
   // serves them all. Emitted when any export returns a fn (recursively).
-  if any_export_ret_uses_fn(anf.lib_exports) {
+  if any_export_ret_uses_fn(lib_exports) {
     funcs = .append(
       FuncDef.{
         name: "__lib_apply",
@@ -792,6 +835,7 @@ fn lib_boundary_val_type(t: LibType) ValType {
     ),
     .Dct(_, _) => .Ref(true, .Named("rt_types__PDict")),
     .Rec(_, sym, _) => .Ref(true, .Named(sym)),
+    .OneField(f) => lib_boundary_val_type(f.ty),
   }
 }
 
@@ -931,6 +975,9 @@ fn emit_unbox_lib_field(ty: LibType, backend: BackendContext, buf: Vector<Instr>
     .Vec(_) => emit_unbox_from_anyref(lib_type_to_mono(ty), backend, buf),
     .Dct(_, _) => buf.append(.RefCast(false, .Named("rt_types__PDict"))),
     .Rec(_, csym, _) => buf.append(.RefCast(false, .Named(csym))),
+
+    // Any reference will do.
+    .Void => buf,
     _ => error("emit_unbox_lib_field: unexpected field type"),
   }
 }
@@ -1109,6 +1156,7 @@ fn lib_type_to_mono(t: LibType) MonoType {
     .Vec(e) => .Vector(lib_type_to_mono(e)),
     .Dct(k, v) => .Dict(lib_type_to_mono(k), lib_type_to_mono(v)),
     .Rec(_, _, _) => .Anyref_,
+    .OneField(f) => lib_type_to_mono(f.ty),
   }
 }
 
@@ -1272,7 +1320,7 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     builtins: base_ctx.builtins,
     env: base_ctx.env,
     backend: base_ctx.backend,
-    updates_beside_tasks: base_ctx.updates_beside_tasks,
+    updates_cells: base_ctx.updates_cells,
     local_map,
     split_locals: splits,
     next_local: idx,
@@ -2949,32 +2997,6 @@ fn emit_intrinsic_vector_get(
     _ => .Anyref_,
   }
 
-  // Option<ExternRef> → nullable externref, no struct wrapper
-  if variant_emit.is_nullable_extern_option(result_mono) {
-    result_vt := ValType.Ref(true, .Extern)
-    then_instrs: Vector<Instr> = emit_atom(args[0], ctx, [])
-      .concat(emit_checked_i32_narrow(args[1], ctx, []))
-      .concat([.Call("rt_arr__get")])
-      .concat(emit_erased_container_egress(elem_mono, ctx.backend, []))
-    else_instrs: Vector<Instr> = [Instr.RefNull(.Extern)]
-    buf2 := emit_atom(args[1], ctx, buf)
-    buf3 := buf2.append(.I64Const(0)).append(.I64GeS)
-    buf4 := emit_atom(args[1], ctx, buf3)
-    buf5 := emit_atom(args[0], ctx, buf4)
-
-    return buf5
-      .append(.RefAsNonNull)
-      .append(.StructGet("rt_types__PVec", 0))
-      .append(.I64ExtendI32U)
-      .append(.I64LtS)
-      .append(.I32And)
-      .append(.If(.Some(result_vt), then_instrs, else_instrs))
-      .append(.LocalSet(result_idx))
-  }
-
-  // Result is Option<T> → typed sum struct
-  sum_layout := get_sum_layout_ctx(result_mono, ctx)
-
   // A typed vector yields the bare element, which is also how the payload is stored.
   typed_family := pvec_family_of(atom_val_type(args[0], ctx))
   vec_type := case typed_family {
@@ -2996,10 +3018,10 @@ fn emit_intrinsic_vector_get(
   buf3 := buf2.append(.I64Const(0)).append(.I64GeS) // index >= 0
   buf4 := emit_atom(args[1], ctx, buf3)
   buf5 := emit_atom(args[0], ctx, buf4)
-  store_option(
+  store_option_if(
     ctx,
     result_idx,
-    sum_layout,
+    result_mono,
     element,
     buf5
       .append(.RefAsNonNull)
@@ -3125,6 +3147,24 @@ fn store_number_option(ctx: EmitCtx, result_idx: Int, option: MonoType, buf: Vec
   }
 }
 
+// Stores the option of `value`. There is one if the condition on the stack holds, and only then
+// it is evaluated. For a value of the host that option is a reference that can be null.
+fn store_option_if(
+  ctx: EmitCtx,
+  result_idx: Int,
+  option: MonoType,
+  value: Vector<Instr>,
+  condition: Vector<Instr>,
+) Vector<Instr> {
+  if variant_emit.is_nullable_extern_option(option) {
+    return condition
+      .append(.If(.Some(.Ref(true, .Extern)), value, [.RefNull(.Extern)]))
+      .append(.LocalSet(result_idx))
+  }
+
+  store_option(ctx, result_idx, get_sum_layout_ctx(option, ctx), value, condition)
+}
+
 // Stores the option of the value on the stack, which the runtime gives erased, or as null for
 // `.None`.
 fn store_option_of_value(ctx: EmitCtx, result_idx: Int, option: MonoType, buf: Vector<Instr>) Vector<
@@ -3135,14 +3175,11 @@ fn store_option_of_value(ctx: EmitCtx, result_idx: Int, option: MonoType, buf: V
     _ => error("store_option_of_value: ${mono_to_key(option)} is not an option"),
   }
 
-  if variant_emit.is_nullable_extern_option(option) {
-    return emit_erased_container_egress(option, ctx.backend, buf).append(.LocalSet(result_idx))
-  }
   raw := ctx.scratch_anyref_local
-  store_option(
+  store_option_if(
     ctx,
     result_idx,
-    get_sum_layout_ctx(option, ctx),
+    option,
     emit_erased_container_egress(value, ctx.backend, [.LocalGet(raw)]),
     buf.concat([.LocalSet(raw), .LocalGet(raw), .RefIsNull, .I32Eqz]),
   )
@@ -3528,7 +3565,7 @@ fn emit_intrinsic_cell_set(
   inner_mono := cell_inner_mono(cell_mono)
   sym := cell_struct_sym(inner_mono, ctx.env)
 
-  if ctx.updates_beside_tasks {
+  if ctx.updates_cells {
     buf = .concat(cell_update.refuse_if_in_update(emit_atom(args[0], ctx, [])))
   }
 
@@ -3549,38 +3586,15 @@ fn emit_intrinsic_cell_update(
   inner_mono := cell_inner_mono(cell_mono)
   sym := cell_struct_sym(inner_mono, ctx.env)
 
-  if ctx.updates_beside_tasks {
-    stored := emit_atom(args[1], ctx, emit_atom(args[0], ctx, buf)).append(
-      .Call(cell_update.update_function(sym, inner_mono)),
-    )
-    result := if sym == "$Cell_anyref" {
-      emit_unbox_from_anyref(inner_mono, ctx.backend, stored)
-    } else {
-      stored
-    }
-    return store_whole(ctx, result_idx, result)
-  }
-
-  // For simplicity, use the universal closure path
-  buf2 := emit_atom(args[0], ctx, buf) // cell ref for struct.set target
-  buf3 := emit_atom(args[1], ctx, buf2)
-  buf4 := buf3.append(.StructGet("rt_types__Closure", 1)) // env (field 1)
-  buf5 := emit_atom(args[0], ctx, buf4)
-  buf6 := buf5.append(.StructGet(sym, 0)) // current cell value
-  buf7 := if sym != "$Cell_anyref" {
-    emit_box_to_anyref(inner_mono, ctx.backend, buf6)
+  stored := emit_atom(args[1], ctx, emit_atom(args[0], ctx, buf)).append(
+    .Call(cell_update.update_function(sym, inner_mono)),
+  )
+  result := if sym == "$Cell_anyref" {
+    emit_unbox_from_anyref(inner_mono, ctx.backend, stored)
   } else {
-    buf6
+    stored
   }
-  buf8 := buf7.append(.ArrayNewFixed("rt_types__Array", 1)) // args array
-  buf9 := emit_atom(args[1], ctx, buf8)
-  buf10 := buf9.append(.StructGet("rt_types__Closure", 0)).append(.CallRef("rt_types__ClosureFunc"))
-  buf11 := if sym != "$Cell_anyref" {
-    emit_unbox_from_anyref(inner_mono, ctx.backend, buf10)
-  } else {
-    buf10
-  }
-  emit_intrinsic_cell_get([args[0]], result_idx, result_mono, ctx, buf11.append(.StructSet(sym, 0)))
+  store_whole(ctx, result_idx, result)
 }
 
 // ── Task intrinsics (stackful, JSPI backend) ─────────────────────────
@@ -3747,8 +3761,6 @@ fn emit_intrinsic_channel_recv(
     .Optional(inner) => inner,
     _ => error("Channel.recv: expected Option<T> result"),
   }
-  sum_layout := get_sum_layout_ctx(result_mono, ctx)
-  result_ref := ValType.Ref(false, .Named(sum_layout.sym))
   raw_local := ctx.scratch_anyref_local
 
   received := emit_erased_container_egress(
@@ -3763,7 +3775,7 @@ fn emit_intrinsic_channel_recv(
     .append(.LocalSet(raw_local))
     .append(.LocalGet(raw_local))
     .append(.Call(task_abi.sym_channel_recv_is_value))
-  store_option(ctx, result_idx, sum_layout, received, has_value.append(.I32Eqz).append(.I32Eqz))
+  store_option_if(ctx, result_idx, result_mono, received, has_value.append(.I32Eqz).append(.I32Eqz))
 }
 
 fn emit_intrinsic_channel_close(

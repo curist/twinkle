@@ -18,10 +18,18 @@ fn random_size(seed: Int, step: Int) Int {
   }
 }
 
-// Forgets objects until there is room for `size` bytes, since a program that holds too much ends.
+// Forgets objects until there is room for `size` bytes, since a program that holds too much ends. Each round forgets about a third.
+// So of all objects that fit into the memory, which are fewer than 2^17, hardly one is left after `most_rounds`.
+most_rounds := 100
+
 fn make_room(w: World, size: Int, step: Int) Result<World, String> {
   round := 0
   for w.available() < heap.blocks_for(size) * heap.block_size() {
+    if w.roots.is_empty() and !w.old_words or round == most_rounds {
+      return .Err(
+        "no room for ${size} bytes: ${w.available()} are available while the program holds ${w.roots.len()} objects",
+      )
+    }
     if round > 0 {
       roots := w.roots
       w.roots = collect at, i in roots {

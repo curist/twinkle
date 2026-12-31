@@ -45,7 +45,7 @@ compiler :=
   \\  if grep -q WRONG "$file"; then echo "$(dirname $ZIG_LOCAL_CACHE_DIR)/$file is no C" >&2; exit 1; fi
   \\  if grep -q UNFITTING "$file"; then echo "main.tw:2:3: error: too few arguments" >&2; exit 1; fi
   \\  if grep -q ODD "$file"; then echo "warning about $(dirname $ZIG_LOCAL_CACHE_DIR)/$file" >&2; fi
-  \\  if grep -q SLOW "$file"; then sleep 0.05; fi
+  \\  if grep -q TOGETHER "$file"; then (cd "$here/.." && exec 3<>arrived 4<>go && echo >&3 && read _ <&4); fi
   \\  { echo "[$file]"; cat "$file"; } > "$out"
   \\elif [ "$what" = translate ]; then
   \\  { cat "$here/assembly"; cat "$file"; } > "$out"
@@ -116,6 +116,20 @@ own := [
   Written.{ name: "a.c", text: "function a" },
   Written.{ name: "b.c", text: "function b" },
 ]
+
+// Holds each build at a file that says TOGETHER, where half an object is there, until all `builds` have come. One that
+// ends says so with `left`, so that the others never wait for it.
+fn meet(p: Place, builds: Int) Result<Void, String> {
+  p.sh(
+    \\mkfifo arrived go && exec 3<>arrived 4<>go
+    \\{ for i in $(seq ${builds}); do read _ <&3; done; for i in $(seq ${builds}); do echo >&4; done; } >/dev/null 2>&1 &
+    ,
+  )
+}
+
+fn left(p: Place) Result<Void, String> {
+  p.sh("exec 3<>arrived && echo >&3")
+}
 
 // Functions around those of a C library.
 fn calls(text: String) Written {
@@ -663,28 +677,33 @@ pub fn suite() runner.Suite {
         fn() {
           in_new_place(fn(p) {
             files := collect i in 0..12 {
-              Written.{ name: "f${i}.c", text: "SLOW ${i}" }
+              Written.{ name: "f${i}.c", text: "text ${i}" }
             }
+            files[0].text = "TOGETHER"
+            try p.meet(4)
             builds := collect i in 0..4 {
               Task.spawn(fn() {
                 req := p.ask(files)
                 req.out = p.at("out${i}")
-                build
-                  .build(req)
-                  .map(fn(_) {
-                    p.read("out${i}")
-                  })
+                built := build.build(req)
+                try p.left()
+                built.map(fn(_) {
+                  p.read("out${i}")
+                })
               })
             }
             programs: Vector<String> = []
             for b in builds {
               programs = .append(try b.await())
             }
+
+            // All were there at once: each has compiled the first file.
+            try assert.equal(p.read("bin/log").split("plain/f0.c").len(), 5)
             try assert.equal(try p.compiled(p.ask(files)), [])
             for program in programs {
               try assert.equal(program, p.read("out"))
             }
-            assert.str_contains(p.read("out"), "[plain/f11.c]\nSLOW 11")
+            assert.str_contains(p.read("out"), "[plain/f11.c]\ntext 11")
           })
         },
       ),

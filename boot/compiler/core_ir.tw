@@ -139,6 +139,8 @@ pub type LibType = {
   // Rec carries the source name (for the host descriptor) and the wasm struct
   // symbol (for StructGet/StructNew in codegen and the names of the host helpers).
   Rec(String, String, Vector<LibField>),
+  // A record that is its field, see `one_field.tw`. The host still sees a record.
+  OneField(LibField),
 }
 
 pub type LibExportTarget = { Function(FuncId), Value(GlobalId) }

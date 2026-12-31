@@ -154,6 +154,7 @@ use .suites.number_rules_suite
 use .suites.occurrence_build_suite
 use .suites.occurrence_enrich_suite
 use .suites.occurrences_suite
+use .suites.one_field_suite
 use .suites.opaque_types_suite
 use .suites.open_operators_suite
 use .suites.open_results_suite
@@ -162,6 +163,7 @@ use .suites.opt_const_fold_suite
 use .suites.opt_dead_let_suite
 use .suites.opt_defer_elim_suite
 use .suites.opt_pipeline_suite
+use .suites.own_cell_suite
 use .suites.param_thaw_runtime_suite
 use .suites.parser_suite
 use .suites.parts_output_suite
@@ -279,6 +281,7 @@ suites := [
   api_option_result_suite.suite(),
   api_cell_suite.suite(),
   cell_update_suite.suite(),
+  own_cell_suite.suite(),
   shared_module_variables_suite.suite(),
   shared_by_tasks_suite.suite(),
   api_vector_suite.suite(),
@@ -329,6 +332,7 @@ suites := [
   contract_syntax_suite.suite(),
   index_write_suite.suite(),
   fixture_output_suite.suite(),
+  one_field_suite.suite(),
   function_value_suite.suite(),
   return_call_suite.suite(),
   return_through_function_value_suite.suite(),

@@ -135,6 +135,11 @@ misread each other do not start:
   externs or exports vectors, but does not have the import: an older version of
   the compiler made it, and it has to be built again.
 
+A library that exports a function or value with a record with one field also has the import
+`twinkle_runtime.one_field_records: () → ()`, which is never called either. Such a record is its field
+in the program, so the runtime has to make and read it (`{"kind":"field",…}` in the section
+`twinkle.exports`). All other modules stay as they are, so the number did not change.
+
 A new host function does not change the number, since a module that needs it names
 it anyway. A library without vectors, strings or externs stays without imports.
 To change the form, change `host_ABI` in `boot/compiler/codegen/codegen.tw`,

@@ -1,0 +1,108 @@
+// Records with one field that lead back to themselves, straight or through other types.
+type Tree = .{ children: Vector<Tree> }
+
+fn size(t: Tree) Int {
+  t.children.fold(1, fn(sum, c) { sum + size(c) })
+}
+
+fn grown(depth: Int) Tree {
+  .{
+    children: collect i in 0..depth {
+      grown(i)
+    },
+  }
+}
+
+t := grown(5)
+println(size(t))
+t.children[4].children[0] = grown(2)
+println("${size(t)} ${t == grown(5)} ${t == t} ${grown(3) == grown(3)}")
+
+// Two types in a circle.
+type Up = .{ down: Down? }
+
+type Down = .{ ups: Vector<Up> }
+
+fn height(u: Up) Int {
+  case u.down {
+    .Some(d) => 1 + d.ups.fold(0, fn(most, x) { Int.max(most, height(x)) }),
+    .None => 0,
+  }
+}
+
+u := Up.{ down: .None }
+for i in 0..3 {
+  u = .{ down: .Some(.{ ups: [u, .{ down: .None }] }) }
+}
+println("${height(u)} ${u == u} ${u == Up.{ down: .None }}")
+
+// A way to it that does not lead back: this one is its field.
+type Forest = .{ trees: Vector<Tree> }
+
+forest := Forest.{ trees: [t, grown(1)] }
+forest.trees[1].children = .append(grown(0))
+println(forest.trees.map(size))
+
+// Through an enum, and through a record with more fields.
+type Expr = .{ kind: Kind }
+
+type Kind = { Number(Int), Negative(Expr), Sum(Vector<Expr>) }
+
+type Link = .{ next: Node? }
+
+type Node = .{ value: Int, link: Link }
+
+fn value(e: Expr) Int {
+  case e.kind {
+    .Number(n) => n,
+    .Negative(inner) => -value(inner),
+    .Sum(parts) => parts.fold(0, fn(sum, p) { sum + value(p) }),
+  }
+}
+
+fn number(n: Int) Expr {
+  .{ kind: .Number(n) }
+}
+
+fn total(l: Link) Int {
+  case l.next {
+    .Some(n) => n.value + total(n.link),
+    .None => 0,
+  }
+}
+
+e := Expr.{ kind: .Sum([number(3), .{ kind: .Negative(number(5)) }, number(9)]) }
+println("${value(e)} ${e == e} ${e == number(7)} ${number(7) == number(7)}")
+l := Link.{ next: .None }
+for i in 0..4 {
+  l = .{ next: .Some(.{ value: i, link: l }) }
+}
+println("${total(l)} ${l == l}")
+
+// A generic one, whose argument is another.
+type Rose<T> = .{ parts: Vector<(T, Rose<T>)> }
+
+type Label = .{ text: String }
+
+fn words(r: Rose<Label>) String {
+  r.parts.map(fn(p) { p._0.text.concat(words(p._1)) }).join("+")
+}
+
+leaf: Rose<Label> = .{ parts: [] }
+println(
+  words(.{ parts: [(.{ text: "a" }, .{ parts: [(.{ text: "b" }, leaf)] }), (.{ text: "c" }, leaf)] }),
+)
+
+// Itself as a function that takes one.
+type Again = .{ step: fn(Again, Int) Int }
+
+again := Again.{
+  step: fn(self, n) {
+    if n == 0 {
+      0
+    } else {
+      n + self.step(self, n - 1)
+    }
+  },
+}
+println(again.step(again, 4))
