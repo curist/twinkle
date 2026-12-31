@@ -82,46 +82,119 @@ Which vectors a record leads to was kept while it was worked out, with nothing i
 
 Not divided: the sections of names and positions as bytes, indices, types, strings, and the file for the whole C program.
 
-### Reading, checking, linking modules
+### Reading files, and modules to Core
 
-Not divided yet. What is known so far:
+| Step | Reads besides its file, module or function | Counts, collects, caches | |
+| --- | --- | --- | --- |
+| Files (`query/files`) | | Ids of files. The store of what is known from before | Done, in waves: all that one wave imports is the next one. Ids are given out between the divided steps |
+| Parser | The id of its file | Ids of expressions, by file | Done |
+| Order of the modules (`analyze.discover_closure`) | All files | A module, then the first of its imports with all that this one uses. Messages follow it, and a file that cannot be read is an error at its first import in this order | Not divided. Made from the finished files |
+| Resolver, checker | See [the proposal](#proposal-checking-types) | | Not divided |
+| Checked module to Core (`lowered_modules`) | Interfaces of its imports | Ids of variables, **from one function to the next** in a module, and of functions | Done, by module. By function it would need ids for each function |
+| Linking modules (`core_linker`) | All modules | Ids of globals and functions, given out first | New ids in bodies and following references are divided. The tables of names are not |
+| Generic functions (`monomorphize`) | All functions | Ids of versions, in the order in which they are needed | Done, in waves: ids are given out between them, in the same order as before |
 
-| Step | Reads besides its file or function | Counts, collects, caches |
+## Cells that several tasks can reach
+
+With several cores, a `get` and a `set` later can lose what another task did in between. So each cell that tasks share is either changed with `update`, which loses nothing, or only remembers what follows from its key alone.
+Then a lost entry is just computed again. (`update` is used for these too.)
+
+| Cell | Who reaches it | Why it is right |
 | --- | --- | --- |
-| Parser | | Ids of expressions, by file |
-| Files | | Ids of files, in the order in which imports are found |
-| Resolver | Exports of the modules that are used | Ids of types, in the order of the modules |
-| Checker | Exports of other modules. Within a module: signatures, **and types that nobody wrote**, see below | Type variables, numbered through the module. Types of expressions. Messages |
-| Checked module to Core | Exports | Ids of variables and functions, by module |
-| Linking modules (`core_linker`) | All modules | Ids of globals and functions |
-| Generic functions (`monomorphize`) | | Ids of versions, in the order of the search. The last pass over calls takes one function at a time |
+| `setting` in `parts` | All runs read it | Only tests set it, while no run is going on |
+| `next` and `done` in `parts` | The tasks of one division | `update`. Each run has its own place in `done`, and the results are used after all tasks have ended |
+| `layouts` in `backend/context` | All functions, while they are prepared and written | `update`. A layout depends on the type alone |
+| `cache` of `ShapeCtx` in `backend/runtime_ownership` | All functions | `update`. A shape depends on the type alone, since a record that contains itself holds nothing |
+| `parts` of `Sources` in `codegen/debug_lines` | All functions | `update`. It has the functions of a file, which depend on the file alone |
+| The registry of files in `codegen/debug_lines` | All functions read it | Complete before the first run |
+| What the language server knows of its progress (`progress_sink`) | All files that are read | It only decides whether a message is shown again. A lost entry is one message more |
+| `wanted_round` of the language server | All files that are read | Runs only read it. If one sees the old number, it reads one file more |
 
-Files are found in depth-first order: a module, then the first of its imports with all that this one uses. The order of modules, their ids and the messages follow from it. If files are parsed in waves, that order
-has to be made from the finished parts.
+All others belong to one function, one file or one run, and are made there: `next_expr_id` of the parser, `next`, `room` and `types` in `opt/inline`, `opt/module_vars` and `opt/value_at_end`, `retire_funcs` in
+`backend/runtime_ownership`. Those in `base_env`, `opt/defer_elim` and `unused_imports` are used by steps that are not divided.
 
-**What the checker needs of a module.** It is not only signatures. `checker.check` keeps one set of equations between types for the whole module, and goes through the bodies one after
-the other. So a body can tell a type that another one uses:
+`Buffer` is not a cell, but tasks also share the memory that buffers come from, when they write the bytes of functions. This is up to the runtime.
 
-- the result of a function without a written result type. Functions that call each other in a circle are solved together, also across the modules of an import cycle
+`tools/native/parts_check.py` ends turns at random places inside of all this. A lost entry in one of the caches cannot be seen there, which is the point.
+
+## Proposal: checking types
+
+Only a proposal, there is no code for it.
+
+### What the checker needs
+
+**Of other modules:** the finished interfaces of all that a module imports. Besides signatures these have result types and types of values that nobody wrote, and what a function needs of its type parameters, all of which
+come from bodies. So a module can only start when its imports are checked. Modules that import each other are one unit, as now.
+
+**Within a module:** `checker.check` keeps one set of equations between types for the whole module, and goes through the bodies one after the other. A body can tell a type that another one uses:
+
+- the result of a function without a written result type
 - the type of a module variable whose first value leaves it open, such as `[]`
 - operators, integer literals and short forms such as `.None` that wait for such a type. All bodies are checked again while there are errors and more is known each time
 
-Most modules have none of these open once their results and top-level statements are settled. Then a body only adds: types of expressions by their id, method calls, messages, and numbers for type variables that no other
-body sees. So there are two ways to divide, and both can be used:
+### By module
 
-- **By module:** modules that do not import each other, directly or not, can be checked at the same time. They get ids of types in the order of the modules, so these have to be given out before, or changed when the parts are put
-  together
-- **By function,** if nothing is open: each body starts from the same state of the module, and what it adds is put together in order. A module with something open is checked as now, which is not a second
-  path but one run that has all its bodies
+A unit starts as soon as all its imports are finished, and the checker stays as it is.
+
+**Not in waves.** The longest chain of imports in `boot/` has more than thirty units, and most waves have few modules or one that is much larger than the others. By the number of expressions with a type, which is close to
+the work of the checker, and with the units that have the longest way to the end first:
+
+| Tasks | 2 | 4 | 8 | any number |
+| --- | --- | --- | --- | --- |
+| Each unit as soon as it can start | 2.0 | 4.0 | 4.9 | 4.9 |
+| In waves | 1.8 | 2.4 | 2.5 | 2.5 |
+
+By the size of the source the first row is 2.0, 4.0, 5.4 and 5.5. The limit is the longest chain: `checker.tw` alone is more than a third of it, and `resolver.tw` and `lint.tw` come before it. A smaller `checker.tw` would help
+the build of the compiler more than anything here. Programs with modules of even size gain more.
+
+So `parts` needs a second form, for things of which some need others: `parts.after(needs, f)`, where `f` of a thing gets the results of those it needs, and the results come back in order. A task that finishes a unit
+takes one that has become ready. With one task the units are done in their order, as now.
+
+### What is hidden today, and what to do
+
+| What | Why it depends on order | Answer |
+| --- | --- | --- |
+| Ids of types (`type_registry`) | The resolver gives them out while it goes through the modules | **Before checking**, one walk over the syntax trees in the order of the units, with the types of a module as they are written, gives out all ids. That is the order of today, so they are the same numbers. The resolver then only looks them up. It also makes types for `extern` declarations, which the walk has to do in the same way |
+| `shared_env`, where every module starts | It has the types of all modules before, not only of those that are imported | Each unit starts with the types of all that it leads to, in the order of the units. What else is there today must not be seen by any message. A test: the same with types that nobody imports |
+| Two modules with a method of the same name on a type of a third one (`duplicate_methods`) | Asks all modules before | The check moves to the place where the units are put together, in their order. All modules are finished there. Whoever imports the one with the error must not add messages of its own, as now |
+| `state.cache` and its counts | One store that is handed on | A unit gets the entries for its modules and gives back new ones. They are stored in the order of the units |
+| Order of modules (`module_order`), messages, lints, timings | Added as each module is finished | Put together in the order of the units |
+| Whether an analysis is outdated | Asked before each unit | The same, by each task. What was finished is kept |
+
+**What fixes the order:** the units of `graph_scc.strongly_connected`, which follows from the order of the imports alone. Nothing may ask which one is finished first. An interface is found by the path of its
+module, so it does not matter when it came. A unit whose imports have errors is not checked, and the others are, exactly as now.
+
+### Reusing results for each module
+
+A unit already has a key: its sources and the fingerprints of the interfaces it imports (`component_key`), and `published_before` finds what is known for it. "Early cutoff" from the
+[notes](../design/separate-compilation-notes.md) works like that in the language server today: if an interface comes out the same, those who import it are not checked again. This proposal keeps the key, and
+makes the rest of a unit's input explicit, which is what is missing for storing results on disk:
+
+- `shared_env` is an input that the key does not have. With the types of the imports only, the key is complete
+- ids of types mean something in one run only. The walk before checking puts them in one place, where a stored result can get the numbers of this run by the path and name of a type
+- a check that asks all modules cannot be stored with one. Today modules with such methods are not kept at all, for that reason. With the check outside of the unit they can be
+
+### By function, later
+
+Only for a module that has nothing open once its results and top-level statements are settled. Then a body only adds: types of expressions by id, method calls, messages, and numbers for type variables that no other body
+sees. Each body starts from the same state, and what it adds is put together in order. A module with something open has one run with all its bodies, so there is no second path. This is what would make the chain
+above shorter: without `checker.tw` the limit is about 8 instead of 4.9. It changes much of the checker, so it should wait until the first part has been measured.
+
+### Steps
+
+1. Ids of types before checking. The compiler stays the same byte for byte
+2. Types that a unit starts with, and the check of methods, with tests that a module beside it changes nothing
+3. A unit as a function of its inputs, with one task
+4. `parts.after`, and the units in it. Tests: a program with a cycle, a module that everybody uses, two modules with errors, one that depends on one with errors, and two with the same method. The same with 1, 2 and 7 tasks,
+   backwards, and with random turns
 
 ## Steps
 
 - [x] 1. The map, and one place that divides work
 - [x] 2. Optimize, prepare and write functions, for Wasm, WAT and C
-- [ ] 3. Read and parse files side by side. The parser depends on the file and its id alone. Ids of files are given out in the order in which imports are found, which one place does: a wave of files is
-  parsed, then their imports in order are the next wave
-- [ ] 4. Check types: first complete the map of what a body needs of its module. If that is much, a proposal instead of code
-- [ ] 5. Checked modules to Core, and the last pass over generic functions. Both already take one module or function at a time
+- [x] 3. Read and parse files, in waves
+- [x] 4. Checked modules to Core, linking them, and versions of generic functions
+- [ ] 5. Check types, see the proposal
 - [ ] 6. The number of tasks from the library, once the scheduler offers it
 
 ## Tests
@@ -129,6 +202,8 @@ body sees. So there are two ways to divide, and both can be used:
 - `parts_suite`: dividing itself. `parts_turns_suite`: that several tasks really share the work, and that runs can finish in another order.
 - `parts_output_suite`: a program with at least two functions for whatever is named or numbered once for the whole program gives the same WAT, Wasm and C with 1, 2 and 7 tasks, and with runs
   that finish backwards. If many functions have a fault, the first one is reported. Another test says which steps are divided, since a step that one task does alone gives the right output too.
+- `files_in_parts_suite`: a program with files that several others use, files that use each other and files with errors, some of them used from nearby and from far away. The modules, their order and ids and the messages are the
+  same, reading and parsing are divided, and an outdated search ends. It also makes a program of several modules.
 - `tools/native/parts_check.py`: the same natively, with turns that end in random places, for many seeds. With `--large` also the next one.
 - `boot/tests/large_in_parts.tw`: the compiler itself, compiled in several tasks. It takes minutes, so it is not in the suite.
 - `make parts-mistakes` builds deliberate mistakes into the compiler. The suites have to notice each.

@@ -37,9 +37,6 @@ pub fn map<T, R>(things: Vector<T>, f: fn(T) R) Vector<R> {
 /// was found in things and in those after them, has to be what `find` gives for all these.
 pub fn gather<T, R>(things: Vector<T>, find: fn(Vector<T>) R, join: fn(R, R) R) R {
   found := runs(things, find)
-  if found.len() == 0 {
-    return find([])
-  }
   all := found[0]
   for i in 1..found.len() {
     all = join(all, found[i])
@@ -69,44 +66,49 @@ pub fn first<T, R>(things: Vector<T>, find: fn(T) R?) R? {
   .None
 }
 
-/// `f` of each run of `things`, in their order. The runs follow each other, and all together are `things`.
+/// `f` of each run of `things`, in their order. The runs follow each other, and all together are `things`. There is at least
+/// one, which is empty if there is nothing.
 pub fn runs<T, R>(things: Vector<T>, f: fn(Vector<T>) R) Vector<R> {
-  count := things.len().min((setting.get().tasks - 1) * runs_for_each_other_task + 1)
-  results: Cell<Vector<R?>> = Cell.new(Vector.make(count, .None))
+  results: Cell<Vector<R>> = Cell.new([])
   do_runs(
-    count,
-    fn(run) {
-      from := run * things.len() / count
-      to := (run + 1) * things.len() / count
+    things.len(),
+    fn(from, to) {
       result := f(things.slice(from, to))
-      results.update(fn(all) { all.set(run, .Some(result)).unwrap() })
+      fn() {
+        results.update(fn(all) { all.append(result) })
+      }
     },
   )
-  collect result in results.get() {
-    result.unwrap()
-  }
+  results.get()
 }
 
-// Calls `work` with each number below `count`. This does not depend on types, so a program has it only once.
-fn do_runs(count: Int, work: fn(Int) Void) {
+// Calls `work` for runs of `count` things, each from one place up to another. What it returns is called when all are
+// done, in their order. This does not depend on types, so a program has it only once, and what does is small.
+fn do_runs(count: Int, work: fn(Int, Int) fn() Void) {
   s := setting.get()
+  runs := count.min((s.tasks - 1) * runs_for_each_other_task + 1).max(1)
   next := Cell.new(0)
+  done: Cell<Vector<fn() Void>> = Cell.new(Vector.make(runs, fn() {}))
   take_runs := fn() {
     for true {
       run := next.update(fn(n) { n + 1 }) - 1
-      if run >= count {
+      if run >= runs {
         break
       }
       s.before_run(run)
-      work(run)
+      finish := work(run * count / runs, (run + 1) * count / runs)
+      done.update(fn(all) { all.set(run, finish).unwrap() })
     }
   }
-  others: Vector<Task<Void>> = collect _ in 1..s.tasks.min(count) {
+  others: Vector<Task<Void>> = collect _ in 1..s.tasks.min(runs) {
     Task.spawn(take_runs)
   }
   take_runs()
   for other in others {
     other.await()
+  }
+  for finish in done.get() {
+    finish()
   }
 }
 
