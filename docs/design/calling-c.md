@@ -67,10 +67,36 @@ It also does not know the types that a function like `printf` wants behind its n
 
 Agreed with the author, to be built after the C backend is in `main`:
 
-- **Constants of a header,** such as `row: Int from "SQLITE_ROW"` in an `extern "c"` block. Now a program copies the number, and nobody compares it. Clang gives the value, in the same step
-  that compares the declarations, see below.
+- **Constants of a header.** Now a program copies the number, and nobody compares it. The form is open, see [Constants](#constants-a-first-draft).
 - **A function in `@std.buffer` that copies bytes from an address of C,** also up to the zero at the end. Now each library declares `memcpy` for itself.
 - **`Void` has a text,** so that `assert.equal` takes a `Result<Void, E>`. This one has nothing to do with C.
+
+### Constants: a first draft
+
+**Not settled.** The author leans to this for now, and wants to think about it more before it is built.
+
+**Codes are an enum.** The `*` stands for the name of the variant as C writes it, so `Row` is `SQLITE_ROW`. A variant can name its constant itself.
+
+```
+type Code from "SQLITE_*" = { Ok, Busy, Row, Done, CantOpen from "SQLITE_CANTOPEN", Other(Int) }
+
+fn step(s: Statement) Code from "sqlite3_step"
+```
+
+- Clang gives the numbers, in the step that compares the declarations. A name that the header does not have is an error, and so are two variants with one number.
+- `Other(Int)` is required, since C can return any number, and a newer library has more of them. An enum of Rust has undefined behavior there.
+- It works for results and for parameters.
+
+**Flags and single values are constants with a type,** such as `create: Int from "SQLITE_OPEN_CREATE"` or `version: String from "SQLITE_VERSION"`. Flags are combined with `|`. Only fixed values, no
+macros with arguments. `#define`, `enum` and `const` look the same.
+
+**Open:**
+
+- Flags as a list of variants, `[.ReadWrite, .Create]`, as in Swift. It reads better, but a `Vector` would mean one number here and an array of C elsewhere, and a number that C returns cannot always be split into names.
+- The version in a header is that of the machine where the declarations were checked, not of the library that is loaded.
+
+**Others:** ctypes for OCaml lists variants with their constants, takes a function for unexpected numbers, and asks a small C program for the values. c2hs for Haskell makes a type from `#define`s, and can
+strip a prefix and convert names. Swift strips prefixes too. MoonBit passes an enum without payloads as a number, which is written by hand.
 
 ### Without generated C
 
