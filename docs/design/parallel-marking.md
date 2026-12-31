@@ -57,6 +57,17 @@ The bits in the tables `marks` and `lines` are set with an atomic instruction (`
 
 - **It has to be atomic.** A word has the bits of 64 places. If two threads read it, add a bit and write it back, one bit is lost. In `marks` an object would then be marked twice, which does no harm, or it
   would lose the mark although it was followed, and its memory would be given away. A byte for each object in place of a bit has no such race, but the table is eight times as large.
+- **Look first, and write only what is new.** Most references lead to an object that is marked already, and many to the same few. A write takes the word away from all other processors, even if it
+  changes nothing. Marking used to write each time, which saved a jump. With several threads that is what limits it, on the largest heap of the build, in milliseconds (an Apple M4 with 4 fast and 6 slower cores, best of six, on a
+  busy machine):
+
+  | Threads | 1 | 2 | 4 | 8 | 10 |
+  | --- | --- | --- | --- | --- | --- |
+  | Write each time | 271 | 160 | 95 | 110 | 113 |
+  | **Look first** | 275 | 151 | 81 | 45 | 40 |
+  | Look first, and write to a word of its own if nothing is new, without a jump | 294 | 163 | 83 | 47 | 42 |
+
+  Without atomic instructions one thread took 257.
 - **No order is needed.** Threads only read objects, which nobody writes while all stand still. What moves from one marker to another goes through the lock.
 
 ## Alternatives
@@ -77,7 +88,7 @@ The bits in the tables `marks` and `lines` are set with an atomic instruction (`
 - **Nobody waits for ever.** Whenever a thread sleeps or gives back the lock, a build for tests looks whether one of those that sleep was forgotten, and ends with a message.
 - **Deliberate mistakes:** objects are lost when they are handed over, a thread sleeps although it has some, marking ends too early, nobody is told that it has ended, bits are set without the atomic instruction.
 
-## Read
+## What to read
 
 - Ossia, Ben-Yitzhak, Goft, Kolodner, Leikehman, Owshanko: *A parallel, incremental and concurrent GC for servers* (2002), work in packets.
 - Flood, Detlefs, Shavit, Zhang: *Parallel garbage collection for shared memory multiprocessors* (2001), stealing, and how to find the end.
