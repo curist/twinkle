@@ -101,7 +101,12 @@ uint32_t tw_most_threads(void) {
 #ifdef TW_THREADS
   return TW_THREADS;
 #else
-  return tw_usable_processors("");
+  // Any thread can ask first. The limit of a group can change while the program runs, and this does not.
+  static uint32_t most;
+  uint32_t found = __atomic_load_n(&most, __ATOMIC_RELAXED);
+  if (found) return found;
+  uint32_t usable = tw_usable_processors("");
+  return __atomic_compare_exchange_n(&most, &found, usable, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED) ? usable : found;
 #endif
 }
 
@@ -129,3 +134,5 @@ void tw_watch_turns(void) {
 }
 
 #endif
+
+int64_t rt_task__parallelism(void) { return tw_most_threads(); }

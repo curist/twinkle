@@ -688,6 +688,12 @@ job.await()
 }
 
 #[test]
+fn one_task_runs_at_once() {
+    let source = "n := Task.parallelism()\nprintln(\"${n} ${Task.parallelism() + 1}\")";
+    assert_eq!(output_of("parallelism", source), "1 2");
+}
+
+#[test]
 fn a_function_without_a_result_type_can_call_only_itself() {
     let source = r#"
 fn stop(n: Int) {

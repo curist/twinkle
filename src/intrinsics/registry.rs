@@ -126,6 +126,8 @@ pub enum LoweringKind {
     TaskSpawn,
     /// Task.await: suspends until a task id settles and unboxes its result.
     TaskAwait,
+    /// Task.parallelism: always 1.
+    TaskParallelism,
     /// Task.yield: cooperative suspension point.
     TaskYield,
     /// Channel.new: creates an unbuffered channel handle.
@@ -486,6 +488,14 @@ const INTRINSIC_SPECS: &[IntrinsicSpec] = &[
     ),
     spec!(TASK_SPAWN, "Task.spawn", Intrinsic, true, true, TaskSpawn),
     spec!(TASK_AWAIT, "Task.await", Intrinsic, true, true, TaskAwait),
+    spec!(
+        TASK_PARALLELISM,
+        "Task.parallelism",
+        Intrinsic,
+        true,
+        true,
+        TaskParallelism
+    ),
     spec!(TASK_YIELD, "Task.yield", Intrinsic, true, true, TaskYield),
     spec!(
         CHANNEL_NEW,
