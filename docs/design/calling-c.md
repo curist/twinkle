@@ -68,6 +68,7 @@ No keyword. Each call of C in a program with tasks says that its thread is outsi
 
 - **Proposal, not built:** no lock. The thread writes where its stack ends and that it is outside, and then looks whether somebody wants to collect. Whoever collects does it the other way round. Only if both happen at once, they need the lock. That is
   about 30 instructions, as in Go, but the order of memory has to be shown right again.
+- **Next:** [Long calls](long-calls.md) is the design for both points here.
 - **Still open:** a thread that is in C for long counts as one of the threads that run tasks. If all of them are in long calls, the other tasks wait, **and for ever if one of these calls waits for them**. Go lets another thread take over then. With more than 1024 tasks a
   single such call can hold up a task for ever too, see [Calls that wait for another task](../plans/lighter-tasks.md#calls-that-wait-for-another-task).
 

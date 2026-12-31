@@ -268,6 +268,7 @@ bytes in reserve belong to the thread (`tw_thread`). The loop has such a stack t
 | Threads | The first spawn starts one, further ones when something is ready and nobody idle, up to the limit. They are never ended. Each has its own small stack for signals |
 | Idle threads | Wait on a condition variable. One of them asks the system about time, input, connections and programs for all, and a pipe wakes it |
 | End of a turn | A **watcher** thread looks every 10 ms whether something has waited so long while all are busy, and sets the word of whoever runs longest. Like `sysmon` in Go. It sleeps when nothing waits |
+| Long calls | A call into C or the system keeps its thread, and the stack of its task. [Long calls](long-calls.md) is the design for another thread to take over |
 | Deadlock | With the lock: nobody runs, is ready, sleeps, reads or is outside. The same two messages. The trace is the one of the task that stopped last among those that still wait |
 | Error at the top level, `proc.exit` | Ends the program at once, also in the middle of other tasks. The first thread that wants to end the program does, and nobody else prints from then on. The others are not stopped |
 | Error in a task | If nobody asked, it is reported at the end, and the first *started* counts |

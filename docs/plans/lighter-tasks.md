@@ -104,11 +104,10 @@ Nothing that exists today needs its stack kept.
 **It is not excluded.** The call has its data on the stack of A, and B can only be at the same addresses. Which range a task gets does not help either: a new one never gets a range that is in use, but both may have shared it for long when one of them makes the call.
 A hang of this kind exists without shared ranges too, and more easily: when as many tasks are in such calls as there are threads, with one processor a single one. So a program must not rely on it in any case.
 
-**It is not silent.** When a task has been ready for about 10 s and its range is in use by one that is in a single call all the time, the program says so on the error output, once. It cannot tell a call that takes long from one that never ends, so it goes on.
+**It is not silent.** When a task has been ready for about 10 s and its range is in use by one that is in a single call all the time, the program says so on the error output, once, with the name of the function around the call. It cannot tell a call that takes long from one that never
+ends, so it goes on.
 
-**What would exclude it:** the thread makes the call on its own stack, and A gives up its range before and waits for it afterwards, like after any other wait. Then nothing that such a call uses may be on the stack of A: results, buffers, arguments. That
-changes each function around a call of C and of the system, also the generated ones. It belongs together with letting another thread take over when all are in long calls ([Calling C](../design/calling-c.md#calls-that-take-long)), which has the same hang and
-needs the same places in the code.
+[Long calls](../design/long-calls.md) is the design that excludes it: such a call gives up the range, and its place among the threads that run tasks. The second part matters more, since the same hang exists without shared ranges, when all threads are in long calls.
 
 ## Instead of this
 
@@ -117,6 +116,6 @@ needs the same places in the code.
 ## Open
 
 - Whether 1024 is right: measure the times above on a quiet machine, also with 4096.
-- The way to exclude the hang above, with threads that take over.
+- [Long calls](../design/long-calls.md): the design is there, nothing of it is built.
 - One lock is around all queues. With all processors, 50,000 tasks that are woken at once need more processor time than in Go (about 10 µs against 4 each, on the busy machine).
 - With thousands of connections `poll` takes nearly all of the time, before and now ([speed](native-speed.md)).
