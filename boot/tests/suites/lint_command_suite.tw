@@ -97,7 +97,12 @@ pub fn suite() runner.Suite {
           .map_err(fn(e) {
             "${e}"
           })
-        try assert.equal(lint.apply_to_files(edits, texts).len(), 0)
+        left := lint.apply_to_files(edits, texts)
+        try assert.equal(left.files.len(), 0)
+        try assert.equal(
+          left.problems,
+          ["'${file}' is not as it was when it was checked, skipping"],
+        )
         try assert.equal(fs.read_text(file).ok(), .Some("// new\nprintln(1)\n"))
 
         try fs
@@ -105,7 +110,7 @@ pub fn suite() runner.Suite {
           .map_err(fn(e) {
             "${e}"
           })
-        try assert.equal(lint.apply_to_files(edits, texts).len(), 1)
+        try assert.equal(lint.apply_to_files(edits, texts).files.len(), 1)
         assert.equal(fs.read_text(file).ok(), .Some("println(2)\n"))
       },
     )

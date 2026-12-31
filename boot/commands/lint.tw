@@ -39,6 +39,9 @@ pub type Finding = .{
 
 type FileResult = .{ path: String, count: Int }
 
+/// What writing the edits did. The files in `problems` are as they were.
+pub type Written = .{ files: Vector<FileResult>, problems: Vector<String> }
+
 pub type LintResult = .{
   findings: Vector<Finding>,
   // The errors.
@@ -480,10 +483,9 @@ fn print_summary(findings: Vector<Finding>, explain: Bool) {
 }
 
 /// The places of the edits belong to `texts`, those that were checked. A file with another text is left alone.
-pub fn apply_to_files(edits_by_file: Dict<String, Vector<FixEdit>>, texts: Dict<String, String>) Vector<
-  FileResult,
-> {
-  results: Vector<FileResult> = []
+pub fn apply_to_files(edits_by_file: Dict<String, Vector<FixEdit>>, texts: Dict<String, String>) Written {
+  files: Vector<FileResult> = []
+  problems: Vector<String> = []
 
   for file_path in edits_by_file.keys() {
     edits := case edits_by_file[file_path] {
@@ -493,25 +495,25 @@ pub fn apply_to_files(edits_by_file: Dict<String, Vector<FixEdit>>, texts: Dict<
     source := case fs.read_text(file_path) {
       .Ok(text) => text,
       .Err(_) => {
-        eprintln("warning: could not read '${file_path}', skipping")
+        problems = .append("could not read '${file_path}', skipping")
         continue
       },
     }
     if texts[file_path] != .Some(source) {
-      eprintln("warning: '${file_path}' is not as it was when it was checked, skipping")
+      problems = .append("'${file_path}' is not as it was when it was checked, skipping")
       continue
     }
     updated := apply_edits(source, edits)
 
     case fs.write_text(file_path, updated) {
       .Ok(_) => {
-        results = .append(.{ path: file_path, count: edits.len() })
+        files = .append(.{ path: file_path, count: edits.len() })
       },
-      .Err(_) => eprintln("error: could not write '${file_path}'"),
+      .Err(_) => problems = .append("could not write '${file_path}'"),
     }
   }
 
-  results
+  .{ files, problems }
 }
 
 fn report_lint_result(result: LintResult, explain: Bool, color: Bool) {
@@ -676,6 +678,8 @@ pub type Fixed = .{
   applied: Dict<String, Int>,
   // The findings of the pass that met an error, if one did.
   failed: LintResult?,
+  // The files of the last pass that could not be fixed.
+  problems: Vector<String>,
   store: query_cache.Store,
 }
 
@@ -691,13 +695,14 @@ pub fn fix_files(targets: Vector<String>, flags: FixFlags) Fixed {
   max_passes := 20
   store := query_cache.empty()
   applied: Dict<String, Int> = Dict.new()
+  problems: Vector<String> = []
 
   for _ in 0..max_passes {
     current := gather_lint_multi_cached(targets, store)
     store = current.store
 
     if current.result.diagnostics.len() > 0 {
-      return .{ applied, failed: .Some(current.result), store }
+      return .{ applied, failed: .Some(current.result), problems, store }
     }
 
     edits := select_edits(current.result.findings, flags)
@@ -706,12 +711,19 @@ pub fn fix_files(targets: Vector<String>, flags: FixFlags) Fixed {
       break
     }
 
-    for r in apply_to_files(edits, current.texts) {
+    written := apply_to_files(edits, current.texts)
+    problems = written.problems
+
+    for r in written.files {
       applied[r.path] = applied[r.path].unwrap_or(0) + r.count
+    }
+
+    if written.files.len() == 0 {
+      break
     }
   }
 
-  .{ applied, failed: .None, store }
+  .{ applied, failed: .None, problems, store }
 }
 
 pub fn select_edits_for_test(findings: Vector<Finding>, flags: FixFlags) Dict<
@@ -748,6 +760,10 @@ pub fn run_lint_command(parsed: ParseResult) {
 
   fixed := fix_files(targets, flags)
   applied := fixed.applied
+
+  for problem in fixed.problems {
+    eprintln("warning: ${problem}")
+  }
 
   case fixed.failed {
     .Some(failed) => {
