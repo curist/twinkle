@@ -1060,9 +1060,12 @@ is something for releases, not for everyday builds. Tried with version 5.1.0 on 
   tracing.
 - A hello world is 1.0 MB and not 0.2 MB, and the compiler 23 MB, with the code for both processors. On Apple's processors a small loader starts the program,
   which took a few ms.
-- The same hello world runs in a container for Linux on ARM.
+- The same files run in a container for Linux on ARM: hello world, the benchmarks, and a program with tasks on two threads. Computing takes the same time there as on
+  macOS. Tasks that wait for each other a lot took less processor time on Linux, but the container has fewer processors, so this is only a hint.
+- Their code for x64 runs in QEMU, with the same results. Under Rosetta even plain C built with Cosmopolitan crashes, so that says nothing about our code.
+- `waitid`, which one of our checks for test builds uses, is not declared there.
 
-Not known yet: x64, since there even plain C built with it crashes under Rosetta; Windows and the BSDs; the native tests, above all those for tasks, faults, stack
+Not known yet: a real x64 processor; Windows and the BSDs; the native tests, above all those for tasks, faults, stack
 overflow, connections and started programs; how the loader gets to a user; and C libraries, which have to be compiled with its tools or loaded at run time.
 
 `twk` could fetch a pinned zig with a checksum when there is no C compiler, as it is planned for the seed.
