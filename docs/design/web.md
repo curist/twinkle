@@ -1,6 +1,6 @@
 # Serving the Web
 
-**Status:** `@std.net`, `@std.json` and `@std.html` are implemented, and of `@std.http` all but the server and the client. [API.md](../API.md) describes what is there.
+**Status:** all modules are implemented but `@std.http.client`. Signals do not stop the server yet. [API.md](../API.md) describes what is there.
 
 How a Twinkle program serves and calls HTTP, and how a web app is put together on top.
 It consists of small modules that ship with `twk`:
@@ -190,14 +190,28 @@ case http.serve(fn(req) { http.text("hello ${req.path}") }, http.on_port(8080)) 
 }
 ```
 
-`serve` returns `.Err` if it cannot listen. On SIGINT or SIGTERM it stops accepting, closes
-the channels of open streams, and gives running handlers and producers 10 seconds to finish:
+`serve` returns `.Err` if it cannot listen. `start(app, options)` does not wait, and gives a `Server` with `port`, `stop` and `wait`: for tests, which want
+any free port and an end, and for programs that do more than serve.
+
+A server that stops accepts nobody, wakes all connections that wait for a client, cuts open streams, and gives running handlers and producers 10 seconds to finish:
 
 * If all finish, `serve` returns `.Ok`, and the program can close its dependencies.
 * If not, the server says so on stderr and ends the process with exit code 1. Tasks cannot be
-  cancelled, so returning would leave handlers running on closed dependencies.
+  cancelled, so returning would leave handlers running on closed dependencies. `wait` returns their number instead and leaves the rest to the program.
 
-A second signal ends the process at once.
+**Nothing stops `serve` yet.** SIGINT and SIGTERM end the process at once, as they do for any program. The plan is that the first one calls `stop`, and a second one ends the process, see
+[Signals](#signals).
+
+### Signals
+
+Not built. A program needs to hear of a signal in a task, and that is all: `proc.on_stop() Channel<Void>`, say, which gets a value at the first SIGINT or SIGTERM. From the
+first call on, one signal no longer ends the program, and the second does. `serve` has a task that waits for it and calls `stop`.
+
+| | Needs |
+|---|---|
+| Wasm | `process.on("SIGINT")` and `"SIGTERM"` in Node and `Deno.addSignalListener` or the same through `node:process`, which wake a task that waits in the host. Such a wait must not keep the program alive: one that is otherwise done has to end |
+| Native | A handler that writes a byte into a pipe, and a task that waits for the pipe in `twinkle_wait.c` as for a connection. The same rule for the end of the program, and the default action again after the first signal |
+| Both | The search for a deadlock must know such a task: it can still be woken, but only from outside |
 
 ## The client: `@std.http.client`
 
@@ -274,7 +288,7 @@ pub fn close(c: Conn) Void
 * A `Conn` that nobody holds any more stays open until the program ends. When a collector notices that is luck, and JavaScript
   tells programs of it only with a `FinalizationRegistry`, so a program that forgets `close` would work on some days.
 * Every limit is a number. One without an end is a large number, and 0 takes only what is there already.
-* **The module exists**, in `boot/stdlib/net.tw`. `examples/web` has a small server on top of it. What that one showed:
+* **The module exists**, in `boot/stdlib/net.tw`. What a first small server on it showed:
   * To close while the client still sends takes away the answer: the system throws away what the client has not received
     yet. A server that refuses a large body has to read on for a while before it closes, or be able to end only its own direction. This
     interface has no call for the second.
@@ -300,6 +314,8 @@ for true {
 }
 ```
 
+What a server needs of the host is a record of functions: connections, the clock, the log. So the tests of the server say in lists what clients do and how much time passes.
+
 It reads a request, runs the handler, writes the response, and starts again if the client
 keeps the connection open. Beyond `max_connections`, new clients wait.
 
@@ -320,6 +336,8 @@ that reads the same bytes differently:
   expectation gets a 417.
 * The server refuses to send a header with a line break in it and answers with a 500, so
   that input in a header cannot forge others.
+* A request has 20 seconds, and one more for each 1000 bytes that have come. Each read alone would not do: a client could send a byte now and then. Between two requests a client may
+  be silent for 30 seconds, and it has as long for each 64 KB of an answer.
 * Streams go out in chunks. To an HTTP/1.0 client, the end of the connection is their end.
 
 **Each handler runs in a task of its own**, awaited with `try_await`. That is the only
@@ -345,13 +363,16 @@ A `Stream(Channel<...>)` body was tried and rejected: when its producer trapped,
 closed the channel, and the reader waited forever.
 
 **`HEAD`** runs the handler as usual, and the server leaves out the body without starting a
-stream. The server sets `Content-Length` for `Bytes` and `Empty`.
+stream. The server sets `Content-Length` for `Bytes` and `Empty`, but for `HEAD` only of `Bytes`: a handler may have left out what it would have sent for `GET`.
 
 ### Limits to know about
 
 * All requests share one thread. A handler that computes for a long time holds up all others.
 * `defer` does not run on a trap, so a handler that traps may leave a resource open.
 * A client that leaves is only noticed at the next read or write.
+* After a refusal the server reads on for up to 5 seconds and 16 MiB, so that the client gets the answer. It cannot end only its own direction, so a client that waits for the end of the
+  connection waits that long.
+* There is no header `Date` until the library has a clock for it. The server gets it as a function.
 * `proc.exit` in a handler does not end the server on Wasm: it is a trap to `try_await`, and
   so a 500. The backends must agree on this.
 
@@ -517,17 +538,16 @@ client that leaves a stream, and shutdown.
 
 ## Left to the builder
 
-Names and signatures of the host functions, the limits and timeouts that have no number here,
-the default headers, the log format, and which attributes get a method of their own.
+Names and signatures of the host functions for the client, and its limits.
 
 ## Order of the work
 
-Each step is useful alone. The first three need nothing from either backend, and are done.
+Each step is useful alone. The first three are done.
 
 1. `@std.json`, from the code that the compiler has. The compiler uses it too.
 2. `@std.html`.
 3. The types of `@std.http`, the router, and the HTTP parser.
 4. `@std.http.client` on Wasm.
-5. The server. `@std.net` is there, on both backends.
-6. The proof app.
+5. The server. Done, but for signals.
+6. The proof app. Done, but for the page that needs the client.
 7. The client in native programs.

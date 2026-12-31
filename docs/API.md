@@ -894,7 +894,7 @@ Runtime timing utilities.
 ### `@std.net`
 
 TCP connections, in programs that Node or Deno runs and in native ones. A call that has to wait lets other
-tasks go on, so a server has one task for each connection. [examples/web](../examples/web) has a small one.
+tasks go on, so a server has one task for each connection. For HTTP there is [`@std.http`](#stdhttp).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -1020,8 +1020,7 @@ println(links(["ada", "<bob>"]).render())
 
 ### `@std.http`
 
-Requests and responses of HTTP. An app is a function from one to the other. The server that calls it does not exist yet, see
-[web.md](design/web.md), but everything else works, and handlers are tested like this in any case:
+Requests and responses of HTTP, and a server. An app is a function from a request to a response, so a test calls it like this:
 
 ```tw
 use @std.http
@@ -1061,6 +1060,43 @@ pub type Handler = fn(Request) Response
 | `http.redirect(location)` | `fn(location: String) Response` | 303, after which the client asks for that address with `GET` |
 | `http.empty(status)` | `fn(status: Status) Response` | A response without a body |
 | `http.stream(content_type, produce)` | `fn(content_type: String, produce: fn(Channel<Vector<Byte>>) Void) Response` | 200 with a body that `produce` sends in pieces. It is done when it returns |
+
+**Serving.** `serve` is for a program that does nothing else, and `start` for all others and for tests.
+
+```tw fragment
+case http.serve(app, http.on_port(8080)) {
+  .Ok(_) => {},
+  .Err(e) => error("cannot serve: ${e}"),
+}
+```
+
+```tw fragment
+pub type Options = .{ host: String, port: Int, max_body: Int, max_connections: Int }
+pub type ServeError = { AddressInUse, PermissionDenied, Other(String) }
+pub opaque type Server
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `http.on_port(port)` | `fn(port: Int) Options` | For programs on this machine only (127.0.0.1), a body of 1 MiB at most, and 1000 connections at the same time. 0 is any free port |
+| `http.serve(app, options)` | `fn(app: Handler, options: Options) Result<Void, ServeError>` | Serve clients until the program ends. It only returns if it cannot listen |
+| `http.start(app, options)` | `fn(app: Handler, options: Options) Result<Server, ServeError>` | Serve clients beside the rest of the program |
+| `.port()` | `fn(s: Server) Int` | The port that the server has |
+| `.stop()` | `fn(s: Server) Void` | Take no more clients. Silent connections and streams end at once, and a request that is worked on still gets its answer |
+| `.wait()` | `fn(s: Server) Int` | Wait for the end after `stop`, at most about 10 seconds. The result is how many handlers and streams still run, because nothing can end them from outside |
+| `.to_string()` | `fn(e: ServeError) String` | A text for messages |
+
+- Every request gets a task of its own. If a handler traps, the client gets a plain 500, and the message goes to stderr.
+- The server decides about `Content-Length`, `Transfer-Encoding` and `Connection`, and leaves out what a handler says about them, except for `Connection: close`. A header that has a line break in it
+  is a 500 as well, because it could forge another one.
+- `HEAD`, 204 and 304 get no body, and a stream is not even started for them.
+- A stream goes out piece by piece. When the client leaves, `send` gives `.Err(.Closed)`, but only at the next piece or the one after it. One that waits for something else should therefore send
+  something now and then.
+- A client that is silent for 30 seconds between two requests is disconnected. A request has 20 seconds to arrive, and one more for each 1000 bytes that have come, or it gets a 408.
+  An answer may take 30 seconds for each 64 KB.
+- There is no TLS and no HTTP/2. A proxy can do both.
+
+[examples/web](../examples/web) is a whole app with a page, a form, JSON and events.
 
 The types and their methods are in modules of their own. `@std.http` passes the types on, and methods work wherever a value is, so most programs do not
 import these.

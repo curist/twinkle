@@ -17,6 +17,7 @@ use @std.fs
 use @std.io.stdin
 use @std.io.stdout
 use @std.io.stderr
+use @std.http
 use @std.net
 use @std.proc
 use @std.time
@@ -97,6 +98,25 @@ check("@std.net.read", came == data)
 l.stop()
 check("@std.net.accept", l.accept().is_none())
 check("@std.net.stop", net.connect("127.0.0.1", l.port(), 600000).is_err())
+options := http.on_port(0)
+check("@std.http.on_port", options == http.Options.{ host: "127.0.0.1", port: 0, max_body: 1048576, max_connections: 1000 })
+server := http.start(fn(req) { http.text("at ${req.path}") }, options).unwrap()
+client := net.connect("127.0.0.1", server.port(), 600000).unwrap()
+check("@std.http.port", client.write("GET /a HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n".utf8_bytes(), 600000).is_ok())
+answer: Vector<Byte> = []
+for true {
+  more := client.read(100, 600000).unwrap()
+  if more.len() == 0 { break }
+  answer = .concat(more)
+}
+client.close()
+check("@std.http.start", String.from_utf8(answer).unwrap().ends_with("at /a"))
+in_use := http.serve(fn(_) { http.text("") }, http.on_port(server.port()))
+check("@std.http.serve", in_use == .Err(http.ServeError.AddressInUse))
+check("@std.http.to_string", "${http.ServeError.AddressInUse}" == "the address is in use")
+server.stop()
+check("@std.http.wait", server.wait() == 0)
+check("@std.http.stop", net.connect("127.0.0.1", server.port(), 600000).is_err())
 got: Vector<Byte> = stdin.read_timeout(5, 600000)
 check("@std.io.stdin.read_timeout", got.len() > 0 and got.len() <= 5)
 small := true

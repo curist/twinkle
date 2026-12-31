@@ -14,7 +14,7 @@ def need(condition):
 
 def texts(make):
     """A type of `String` with a generator of its own, which gets the random numbers."""
-    return Type('String', lambda r, e: make(r), text_literal, Text.show, Text.printed)
+    return Type('String', lambda r, e: make(r), Text.data, Text.read, Text.show, Text.printed)
 
 
 def changed(r, text, pieces):
@@ -26,7 +26,7 @@ def changed(r, text, pieces):
     return ''.join(letters)
 
 
-Err = Type('String', None, None, lambda x: f'show_error({x})', lambda _: 'error')
+Err = Type('String', None, None, None, lambda x: f'show_error({x})', lambda _: 'error')
 
 
 def result(ok):
@@ -324,7 +324,7 @@ def http_rules(F, js_number):
          lambda s: ('err', '') if (v := json_read(s)) == BROKEN else ('ok', write(v)))
 
     q = '.status'
-    Code = Type('Int', lambda r, e: r.choice([r.randint(100, 599), r.choice([200, 303, 404, 500, 0, -1, 700]), some_int(r)]), int_literal, Int.show, str)
+    Code = Type('Int', lambda r, e: r.choice([r.randint(100, 599), r.choice([200, 303, 404, 500, 0, -1, 700]), some_int(r)]), Int.data, Int.read, Int.show, str)
     rule(q + '.status.from_int', '(status.from_int(a).to_int(), status.from_int(a) == .Other(a))', [Code], Tup(Int, Bool), lambda n: (n, True))
     rule(q + '.to_int', '(http.Status.Other(a).to_int(), http.Status.NotFound.to_int())', [Code], Tup(Int, Int), lambda n: (n, 404))
     rule(q + '.to_string', 'status.from_int(a).to_string().starts_with(a.to_string())', [Code], Bool, lambda n: True)
@@ -554,7 +554,7 @@ def parser_rules(F):
     # Whether it is idle says nothing after an error, so that is left out there.
     code = SHOW_STEPS.replace(' out.append("${p.is_idle()}")', ' if out.last().unwrap_or("").contains("|") or out.is_empty() { out.append("${p.is_idle()}") } else { out }')
     Requests = texts(some_requests)
-    Piece = Type('Int', lambda r, e: r.choice([1, 2, 7, 50, 10000]), int_literal, Int.show, str)
+    Piece = Type('Int', lambda r, e: r.choice([1, 2, 7, 50, 10000]), Int.data, Int.read, Int.show, str)
     for name in 'parser.new', 'feed', 'next', 'is_idle':
         F('@std.http.parser.' + name, code, [Requests, Piece], Vec(Text), parsed, uses=uses)
 

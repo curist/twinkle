@@ -158,6 +158,6 @@ These mirror `print`/`println` but target stderr.
 
 | Module       | Purpose |
 |--------------|---------|
-| `@std.http`  | The server and `@std.http.client`, see [web.md](web.md). Requests, responses, router and parser are there |
+| `@std.http`  | `@std.http.client`, see [web.md](web.md). The rest is there |
 | `@std.math`  | `sqrt`, `floor`, `ceil`, `pow`, `abs`, trig |
 | `@std.test`  | Test runner primitives (`assert`, `assert_eq`, `describe`) |
