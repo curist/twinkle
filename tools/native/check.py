@@ -169,10 +169,10 @@ EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
 # the options of the build: no start is right for all. So there a program that dies exactly like this, without a word, is built
 # again with OTHER_START in twinkle_processor.h. A mistake of ours shows with both.
 #
-# It also seems to lose a signal, very rarely: a program is not told that one it has started has ended, and waits forever, with all
-# signals blocked, which we never do. A few lines of plain C (posix_spawn, and a handler for SIGCHLD that writes to a pipe) got stuck like
-# that as well, once in some hundred rounds. So a check that ends with a timeout in a program that starts others has to run again, or on
-# a real processor, as on GitHub.
+# It also leaves all signals blocked now and then after `posix_spawn`, for which musl blocks them for a moment. Then a program never hears
+# that one it has started has ended, and waits forever. `SigBlk` in /proc/PID/status is fffffffffffbfeff in that case, while our runtime
+# never blocks the signals for faults. A few lines of plain C got stuck like that too, and on ARM nothing did. It happens mostly in
+# processes.tw, so when that ends with a timeout here, run it again, or on a real processor, as on GitHub.
 ROSETTA = EMULATED and PROCESSOR == 'x86_64'
 ROSETTA_ENDS_IT = b'', None, 128 + signal.SIGSEGV
 OTHER_START = (r'\(uintptr_t\)\(end\) - 24\)', '(uintptr_t)(end) - 40)')
