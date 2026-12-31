@@ -1,6 +1,6 @@
 # Long calls
 
-**Status:** a design, nothing of it is built. It belongs to [Tasks on several threads](parallel-tasks.md) and [Calling C](calling-c.md), and comes after shared stacks ([lighter-tasks.md](../plans/lighter-tasks.md)).
+**Status:** agreed, nothing of it is built yet. It belongs to [Tasks on several threads](parallel-tasks.md) and [Calling C](calling-c.md), and comes after shared stacks ([lighter-tasks.md](../plans/lighter-tasks.md)).
 
 **A call** here is one into the system or a C library that may wait: files, output, starting a program, functions of C. Waiting for channels, tasks, time, input and connections is none: there the task leaves its thread already.
 
@@ -101,7 +101,7 @@ So short calls should get cheaper, not dearer, because the lock goes. This is an
 ## Threads
 
 - **How many.** Threads that run tasks: as many as places. Those in calls come on top. **At most 1000 in all**, with a clear rule: beyond that nobody starts another one, and tasks wait until a call ends, as they do today. The program says so once on the error output. Go ends the program at 10,000.
-  I propose to go on, because the calls may still end by themselves.
+  We go on, because the calls may still end by themselves.
 - **What one costs:** a range for its loop (32 KB on macOS, 12 on Linux, once touched), a small stack of the system, a block for new objects.
 - **When one ends.** Threads that rest are used again first. When a thread comes back from a call, has no place, and as many as there are places rest already, it ends. Its range goes to the unused ones, and its `tw_thread` is kept for the next, since the handler of faults may read it. No clock is needed for this.
 - **When the program ends,** nobody waits for calls of tasks after an error at the top level or `proc.exit`, as today. A program whose top level has ended waits for them, since these tasks have not ended.
@@ -163,8 +163,8 @@ Step 1 costs nothing for short calls: a word is read when the lock is taken anyw
 - **Start more threads from the beginning.** It makes the hang rarer, and more tasks at once than processors cost time.
 - **Copy the stack aside while a call runs on it.** C has its data there.
 
-## To decide
+## Decided
 
-1. **At the limit: go on with a note, or end the program as Go does?** Proposal: go on. The limit is 1000.
-2. **When is a call long?** Proposal: after one full round of the watcher, 10 to 20 ms. Go looks every 20 µs to 10 ms, and takes away sooner if tasks wait. Many calls of a few ms each, such as a slow disk, would leave processors idle. Measure with step 1, and only then make the watcher faster.
-3. **Tied tasks:** not now. Is there a library in sight that needs one, such as SDL on macOS?
+1. **At the limit of 1000 threads the program goes on,** with one message. Go ends the program, but here the calls may still end by themselves.
+2. **A call is long after one full round of the watcher,** 10 to 20 ms. Go looks every 20 µs to 10 ms, and takes away sooner if tasks wait. Many calls of a few ms each, such as a slow disk, leave processors idle with ours. So this is measured with step 1, and only then the watcher is made faster, if that shows a gain.
+3. **No tasks tied to a thread** until a library needs one.
