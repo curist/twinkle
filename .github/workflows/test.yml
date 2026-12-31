@@ -59,9 +59,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: make seed-test
 
+      - name: Look for mistakes with the linter
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make lint
+
       - name: Test the compiler
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: make boot-test
+
+      - name: Test how mistakes are put into the compiler
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make mistakes-test
 
       - name: Test the npm package
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

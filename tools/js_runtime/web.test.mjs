@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { command } from "./web.mjs";
+import { createMemoryHost } from "./runtime.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -177,4 +178,17 @@ test("web run reads the clock of the machine", async () => {
   assert.equal(result.exitCode, 0, result.stderr);
   const now = Number(result.stdout);
   assert.ok(before <= now && now <= after, `${before} <= ${now} <= ${after}`);
+});
+
+test("the files in memory tell what kind they are, their size, and when they changed", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 5_000_900 });
+  const host = createMemoryHost([["/a/b.tw", new Uint8Array(3)]]);
+  assert.deepEqual(host.info("/a/b.tw"), { kind: "f", size: 3, modified: 5000 });
+  assert.equal(host.info("/a").kind, "d");
+  assert.throws(() => host.info("/a/c.tw"), { code: "ENOENT" });
+
+  t.mock.timers.setTime(9_000_000);
+  assert.equal(host.info("/a/b.tw").modified, 5000);
+  host.files.set("/a/b.tw", new Uint8Array(3));
+  assert.equal(host.info("/a/b.tw").modified, 9000);
 });

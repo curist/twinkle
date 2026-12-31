@@ -56,7 +56,7 @@ fn files(n: Int) Int {
 }
 
 fn channels(n: Int) Int {
-  channel.send("${n}")
+  _ := channel.send("${n}")
   got := channel.recv().unwrap_or("")
   back(got.len(), channels(n + 1))
 }

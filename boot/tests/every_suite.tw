@@ -1,0 +1,21 @@
+// `main.tw` lists the suites by hand. This file goes when the last of them is ported to test blocks.
+use @std.fs
+
+test "main.tw runs each suite once" {
+  main := try fs.read_text("boot/tests/main.tw")
+  wrong := collect entry in try fs.list_dir("boot/tests/suites") {
+    if !entry.name.ends_with("_suite.tw") {
+      continue
+    }
+    call := "  ${entry.name.strip_suffix(".tw").unwrap()}.suite(),"
+    n := main.split("\n").filter(fn(line) { line == call }).len()
+    if n == 1 {
+      continue
+    }
+    "${entry.name}: ${n} times"
+  }
+
+  if !wrong.is_empty() {
+    error(wrong.join("\n"))
+  }
+}

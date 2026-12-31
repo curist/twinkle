@@ -49,7 +49,7 @@ for _ in 0..3 {
 
 // Without a switch, as nobody has to wait.
 Task.spawn(fn() { println("the next turn") })
-room.send(item("quick", 1))
+_ := room.send(item("quick", 1))
 println("${got(room.recv())}, the same turn")
 Task.yield()
 
@@ -58,7 +58,7 @@ ring: Channel<Item> = Channel.bounded(20)
 next := 0
 for round in 0..6 {
   for _ in 0..round + 2 {
-    ring.send(item("r", next))
+    _ := ring.send(item("r", next))
     next = .inc()
   }
   for _ in 0..round {
@@ -95,7 +95,7 @@ println(got(direct.recv()))
 
 // A full channel moves up when a value is taken.
 full: Channel<Item> = Channel.bounded(1)
-full.send(item("full", 0))
+_ := full.send(item("full", 0))
 more := collect n in 1..4 {
   Task.spawn(fn() {
     println("${n} ${sent(full.send(item("full", n)))}")
@@ -134,21 +134,21 @@ for r in receivers {
 numbers: Channel<Int?> = Channel.bounded(4)
 options: Vector<Int?> = [.Some(0), .None, .Some(9000000000000), .Some(-1)]
 for v in options {
-  numbers.send(v)
+  _ := numbers.send(v)
 }
 numbers.close()
 for v in numbers {
   println(v)
 }
 empty: Channel<Void> = Channel.bounded(1)
-empty.send({})
+_ := empty.send({})
 println(empty.recv().is_some())
 
 // ── Tasks in channels, and channels in channels ──
 work: Channel<Task<Item>> = Channel.bounded(2)
 maker := Task.spawn(fn() {
   for n in 0..5 {
-    work.send(
+    _ := work.send(
       Task.spawn(fn() {
         churn(3)
         item("made", n)
@@ -167,12 +167,12 @@ server := Task.spawn(fn() {
   for reply in replies {
     n = .inc()
     churn(3)
-    reply.send(item("reply", n))
+    _ := reply.send(item("reply", n))
   }
 })
 for _ in 0..3 {
   reply: Channel<Item> = Channel.new()
-  replies.send(reply)
+  _ := replies.send(reply)
   println(got(reply.recv()))
 }
 replies.close()
@@ -183,7 +183,7 @@ fn stage(input: Channel<Int>, f: fn(Int) Int) Channel<Int> {
   out: Channel<Int> = Channel.new()
   Task.spawn(fn() {
     for v in input {
-      out.send(f(v))
+      _ := out.send(f(v))
     }
     out.close()
   })
@@ -194,7 +194,7 @@ source: Channel<Int> = Channel.new()
 last := stage(stage(stage(source, fn(v) { v + 1 }), fn(v) { v * 3 }), fn(v) { v - 2 })
 Task.spawn(fn() {
   for v in 0..30 {
-    source.send(v)
+    _ := source.send(v)
   }
   source.close()
 })

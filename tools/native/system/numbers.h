@@ -2,12 +2,12 @@
 // that is closed to the next one who asks, so a thread that closes a number twice, or while another one uses it, does harm to somebody
 // else, once in a thousand times. Here the program ends as soon as that could have happened. Before each use of a socket others get a
 // turn of the processor, which makes such moments frequent.
-// build.sh gives the option also to the C around assembly, where all of this is a part of the assembly, and to what shows traces.
+// build.sh gives the option also to what it assembles, and to what shows traces.
 #pragma once
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-#if !defined(TW_ASSEMBLY) && !defined(TW_RENDERER)
+#if !defined(__ASSEMBLER__) && !defined(TW_RENDERER)
 #include <fcntl.h>
 #include <errno.h>
 #include <sched.h>

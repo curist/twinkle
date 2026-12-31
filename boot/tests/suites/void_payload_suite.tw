@@ -88,8 +88,8 @@ fn test_tasks() Void!String {
     \\use @std.proc
     \\ch: Channel<Void!String> = Channel.bounded(2)
     \\t := Task.spawn(fn() Void!String {
-    \\  ch.send(.Ok)
-    \\  ch.send(.Err("bad"))
+    \\  _ := ch.send(.Ok)
+    \\  _ := ch.send(.Err("bad"))
     \\  .Ok
     \\})
     \\a := case ch.recv() { .Some(.Ok) => 1, _ => 0 }
@@ -155,7 +155,7 @@ pub fn suite() runner.Suite {
         "f: fn() Void? = fn() { .Some }",
         "x: Vector<Void!Int> = [.Ok, .Err(1), .Ok({})]",
         "x: (Void?, Void!Int) = (.Some, .Ok)",
-        "x: Channel<Void!Int> = Channel.bounded(1)\nx.send(.Ok)\ny: Void!Int = case x.recv() { .Some(v) => v, .None => .Ok }",
+        "x: Channel<Void!Int> = Channel.bounded(1)\n_ := x.send(.Ok)\ny: Void!Int = case x.recv() { .Some(v) => v, .None => .Ok }",
         "t := Task.spawn(fn() Void!String { .Ok })\nx := case t.await() { .Ok => 1, .Err(_) => 2 }",
         "t: Task<Void!String> = Task.spawn(fn() { .Ok })",
         "fn f<T>(x: T) T? { .Some(x) }\nx := f({}) == .Some",
