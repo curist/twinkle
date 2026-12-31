@@ -59,6 +59,19 @@ pub fn parse(runner: Runner, store: cache.Store, source: String, file_id: Int) S
   }
 }
 
+/// Gives ids to the types of a module that is resolved without others, in `base`.
+pub fn give_ids(
+  runner: Runner,
+  store: cache.Store,
+  module: cache.ParsedModule,
+  base: resolver.ResolvedEnv,
+) cache.Store {
+  ids := base.with_ids_after(store.type_registry)
+  store.type_registry = base.with_ids_of(module.module, ids, runner.path)
+  store
+}
+
+/// The store has ids for the types of the module.
 pub fn resolve(
   runner: Runner,
   store: cache.Store,
@@ -72,10 +85,8 @@ pub fn resolve(
   case lookup.value {
     .Some(resolved) => .{ store: lookup.store, value: resolved, cache_hit: true },
     .None => {
-      out := env.resolve_with_ids(module.module, lookup.store.type_registry, runner.path)
-      next := lookup.store.put_resolved(runner.path, key, out.result)
-      next.type_registry = out.ids
-      .{ store: next, value: out.result, cache_hit: false }
+      out := env.resolve_with_ids(module.module, store.type_registry, runner.path)
+      .{ store: lookup.store.put_resolved(runner.path, key, out), value: out, cache_hit: false }
     },
   }
 }

@@ -67,7 +67,8 @@ pub fn analyze_document(store: cache.Store, input: DocumentInput) AnalysisResult
     return .{ cache: cur_cache, diagnostics: parse_diags }
   }
 
-  resolved_out := stage_runner.resolve(runner, cur_cache, parsed, base.env)
+  numbered := runner.give_ids(cur_cache, parsed, base.env)
+  resolved_out := stage_runner.resolve(runner, numbered, parsed, base.env)
   cur_cache = resolved_out.store
   resolved := resolved_out.value
 

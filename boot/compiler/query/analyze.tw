@@ -28,6 +28,7 @@ use compiler.query.interface.{ModuleInterface, Published}
 use compiler.query.progress
 use compiler.query.progress.{ProgressSink}
 use compiler.query.stage_runner
+use compiler.query.type_registry.{TypeRegistry}
 use compiler.resolver.{
   ExportedType, ModuleExports, OwnMethod, ResolveResult, ResolvedEnv, TypeEntry, duplicate_method,
   duplicate_type, extract_exports_for_module, has_top_level_statements, with_methods_of_cycle,
@@ -1754,14 +1755,13 @@ fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String
     }
 
     c := ext_env.collect_declarations_from(lm.parsed.module, cur.cache.type_registry, lm.canonical)
-    cur.cache.type_registry = c.ids
     decl_exports := opaque_type_exports(
-      extract_exports_for_module(c.result.env, lm.parsed.module, lm.canonical, Dict.new()),
+      extract_exports_for_module(c.env, lm.parsed.module, lm.canonical, Dict.new()),
     )
     cur.interfaces[lm.canonical] = declared_interface(lm.canonical, decl_exports, acts_on_load)
     member := lm
-    member.decl_env = c.result.env
-    member.decl_diags = c.result.diagnostics
+    member.decl_env = c.env
+    member.decl_diags = c.diagnostics
     step_a = .append(member)
   }
 
@@ -1964,6 +1964,7 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
   comps := graph_scc.strongly_connected(disc.order, disc.edges)
   cur := disc.state
   cur.is_discovered = true
+  cur.cache.type_registry = cur.with_type_ids(comps, base)
   entry_env := base
   all_diags := disc.diagnostics
   all_rewrites: Vector<RewriteHit> = []
@@ -2012,6 +2013,19 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
     rewrites: all_rewrites,
     lints: all_lints,
   }
+}
+
+// An id for each type of the program: in the order of the components, and in each module as they are declared.
+fn with_type_ids(state: AnalysisState, components: Vector<Vector<String>>, base: ResolvedEnv) TypeRegistry {
+  ids := base.with_ids_after(state.cache.type_registry)
+
+  for members in components {
+    for canonical in members {
+      ids = base.with_ids_of(state.discovered(canonical).parsed.module, ids, canonical)
+    }
+  }
+
+  ids
 }
 
 // Every module runs its top-level statements, and the functions of the entry module count as
