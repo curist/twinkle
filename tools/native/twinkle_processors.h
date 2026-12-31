@@ -5,9 +5,6 @@
 // processor would never be used.
 #pragma once
 
-#ifndef _GNU_SOURCE
-#define _GNU_SOURCE // for sched_getaffinity
-#endif
 #include "twinkle_system.h"
 
 #ifdef __linux__

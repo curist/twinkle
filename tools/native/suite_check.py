@@ -7,8 +7,8 @@ Some tests run Wasm themselves, which a native program cannot do. Each of them i
 has to stop at exactly that. So no other test can be left out without anybody noticing, and none stays in the
 list that does not have to. --write writes the list anew, for a look at what changed.
 
-The tests run a second time where each collection fills the memory that it freed and checks all objects
-(tools/native/twinkle_heap.c).
+Once on one thread and once on all processors, where many tests run at the same time. And both again where each collection
+fills the memory that it freed and checks all objects (tools/native/twinkle_heap.c).
 """
 import argparse
 import os
@@ -18,11 +18,12 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, IN_ORDER, ROOT, limited, natively, not_killed
+from check import HERE, IN_ORDER, ROOT, builder, limited, natively, not_killed
 
 LIST = f'{HERE}/tests_that_run_wasm.txt'
 HEAD = '# Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.\n'
 IN_OWN_FOLDER = ['sh', '-c', 'export TWK_TEST_FOLDER=$(mktemp -d) && "$@"; code=$?; rm -rf "$TWK_TEST_FOLDER"; exit $code', 'sh']
+BUILDS = {'one thread': [IN_ORDER], 'all processors': []}
 RUNS_WASM = 'trap: a native program does not run Wasm'
 
 
@@ -35,21 +36,26 @@ def main():
     clean = {k: v for k, v in os.environ.items() if not k.startswith('TWK_TEST')}
     failed = 0
     with tempfile.TemporaryDirectory() as folder:
-        suite = f'{folder}/suite'
-        subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/tests/main.tw', '-o', suite, IN_ORDER], check=True, cwd=ROOT,
-                       env={**clean, 'TWK': args.twk})
-        def run_with(environment):
+        environment = {**clean, 'TWK': args.twk}
+        subprocess.run([builder(args.twk), 'build', f'{ROOT}/boot/tests/main.tw', '--c-files', f'{folder}/c'], check=True, cwd=ROOT,
+                       stdout=subprocess.DEVNULL, env=environment)
+        for name, options in BUILDS.items():
+            subprocess.run([f'{HERE}/build.sh', f'{folder}/c', '-o', f'{folder}/{name}', *options], check=True, cwd=ROOT, env=environment)
+
+        def run_with(name, environment):
             # Not a variable of the environment, because a container gets only some of them.
-            command = ['env', 'TWK_TEST_IN_TASKS=1', 'NO_COLOR=1', *IN_OWN_FOLDER, suite, '--verbose']
+            command = ['env', 'TWK_TEST_IN_TASKS=1', 'NO_COLOR=1', *IN_OWN_FOLDER, f'{folder}/{name}', '--verbose']
             done = subprocess.run(limited(natively(command), 1200), capture_output=True, text=True, errors='replace', cwd=ROOT,
                                   stdin=subprocess.DEVNULL, env={**clean, **environment})
             not_killed(done.returncode)
             return done
 
         # The tests make billions of objects, so there are thousands of collections without asking for more.
-        modes = {'': {}, ', each collection checked': {'TW_GC_CHECK': '1'}}
-        with ThreadPoolExecutor(len(modes)) as pool:
-            runs = list(pool.map(run_with, modes.values()))
+        modes = {f' on {name}{checked}': (name, environment) for checked, environment in (('', {}), (', each collection checked', {'TW_GC_CHECK': '1'}))
+                 for name in BUILDS}
+        # Two at a time, one of which has a single thread.
+        with ThreadPoolExecutor(2) as pool:
+            runs = list(pool.map(lambda x: run_with(*x), modes.values()))
         for mode, run in zip(modes, runs):
             total = re.search(r'^Ran (\d+) tests: (\d+) passed(?:, (\d+) failed)?$', run.stdout, re.M)
             if not total or run.returncode != 1 or run.stderr:

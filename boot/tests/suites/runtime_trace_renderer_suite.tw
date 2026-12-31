@@ -65,7 +65,8 @@ fn wrap_module(dbg_bytes: Vector<Byte>) Vector<Byte> {
 // any machine/session, matching lsp_definition_suite.tw's precedent. The
 // debug section stores the project-relative path `rel_path`; the renderer
 // safe-joins it under `root` to read the on-disk fixture.
-root: String = own_folder.of("runtime_trace_renderer")
+// The tests only read it.
+root: String = written()
 
 rel_path: String = "src/main.tw"
 
@@ -73,16 +74,12 @@ rel_path: String = "src/main.tw"
 // (no filesystem delete API exists in `@std.fs` to remove a written fixture).
 missing_rel_path: String = "src/no_such_file.tw"
 
-// Write the fixture source `root/rel_path` points at and return the relative
-// path stored in the debug section.
-fn write_main_tw() String {
-  case fs.mkdirp("${root}/src") {
-    .Ok(_) => {},
-    .Err(_) => error("runtime_trace_renderer_suite: failed to create fixture root"),
-  }
-
-  case fs.write_text("${root}/${rel_path}", "a := 1\nb := a + 2\n") {
-    .Ok(_) => rel_path,
+// Write the source that `rel_path` names into a folder, and return the folder.
+fn written() String {
+  folder := own_folder.new("runtime_trace_renderer")
+  _ := fs.mkdirp("${folder}/src")
+  case fs.write_text("${folder}/${rel_path}", "a := 1\nb := a + 2\n") {
+    .Ok(_) => folder,
     .Err(_) => error("runtime_trace_renderer_suite: failed to write fixture"),
   }
 }
@@ -106,7 +103,7 @@ fn sample_at(path: String) DebugSection {
 }
 
 fn sample() DebugSection {
-  sample_at(write_main_tw())
+  sample_at(rel_path)
 }
 
 fn module_bytes() Vector<Byte> {

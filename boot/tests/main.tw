@@ -517,7 +517,7 @@ suites := [
 ]
 
 runner.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
-  suites.map(fn(s) { in_tasks(s) })
+  in_tasks(suites)
 } else {
   suites
 })

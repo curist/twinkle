@@ -339,7 +339,8 @@ stream. The server sets `Content-Length` for `Bytes` and `Empty`.
 
 ### Limits to know about
 
-* All requests share one thread. A handler that computes for a long time holds up all others.
+* On Wasm all requests share one thread, so a handler that computes for a long time holds up all others. Native programs answer on all cores, so
+  what handlers share is in a `Cell` that they change with `update`, or belongs to one task.
 * `defer` does not run on a trap, so a handler that traps may leave a resource open.
 * A client that leaves is only noticed at the next read or write.
 * `proc.exit` in a handler does not end the server on Wasm: it is a trap to `try_await`, and

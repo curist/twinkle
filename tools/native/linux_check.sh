@@ -30,8 +30,9 @@ finish() {
   rm -rf "$TMPDIR"
 }
 trap finish EXIT
+export NATIVE_PROCESSORS=2 # system_check.py asks a program how many it finds
 docker run -d --rm --init --name "$NATIVE_CONTAINER" --platform "linux/$arch" --user "$(id -u):$(id -g)" \
-  --network none --ulimit core=0 --memory "${NATIVE_MEMORY:-1500m}" --cpus 2 -v "$root:$root" -w "$root" "$image" \
+  --network none --ulimit core=0 --memory "${NATIVE_MEMORY:-1500m}" --cpus "$NATIVE_PROCESSORS" -v "$root:$root" -w "$root" "$image" \
   sleep infinity >/dev/null
 
 export TMPDIR NATIVE_CONTAINER

@@ -87,22 +87,22 @@ Mutable reference cell for imperative state.
 | `Cell.new` | `fn<T>(v: T) Cell<T>` | Create a cell containing `v` |
 | `.get()` | `fn<T>(c: Cell<T>) T` | Read current value |
 | `.set(v)` | `fn<T>(c: Cell<T>, v: T) Void` | Overwrite value |
-| `.update(f)` | `fn<T>(c: Cell<T>, f: fn(T) T) T` | Apply `f` to the current value, store the result and return it: `id := next.update(fn(n) { n + 1 })` |
+| `.update(f)` | `fn<T>(c: Cell<T>, f: fn(T) T) T` | Replace the value by `f(value)` in one step, and return the new one: `id := next.update(fn(n) { n + 1 })`. If another task changes the cell meanwhile, `f` runs again, so it should only calculate |
 
 ### `Task<T>`
 
-Cooperative task handle. Tasks run on the same program thread and switch only at explicit task points (`await`, `yield`) or task-aware host operations such as `time.sleep`, stdin reads and connections; they are not CPU-parallel. An `await` of a task that has ended does not have to wait and does not switch. A loop that polls must call `Task.yield()`, or no other task runs.
+A computation that can run beside others. Tasks may run at the same time on several cores, as in native programs, or take turns on one, as in Wasm. A program must not rely on either: another task may run between any two operations. Values cannot change, so all tasks can use them. What tasks share in a `Cell` they change with `.update(f)`. The rules are in [section 15 of the specification](spec.md#15-concurrency).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `Task.spawn` | `fn<T>(f: fn() T) Task<T>` | Start `f` as a task and return a handle for its eventual result |
 | `Task.await` | `fn<T>(task: Task<T>) T` | Suspend until `task` completes, then return its result; propagates a task failure as a trap |
 | `Task.try_await` | `fn<T>(task: Task<T>) Result<T, String>` | Suspend until `task` completes; return `.Ok(value)` on success or `.Err(message)` for any failure raised by the task, including runtime traps |
-| `Task.yield` | `fn() Void` | Yield control to the scheduler so another runnable task can make progress |
+| `Task.yield` | `fn() Void` | Give other tasks a turn, if any can go on. It does not mean that all of them have run: to wait for a task, use `await` or a channel |
 
 ### `Channel<T>`
 
-Typed channel for passing values between tasks. Send and receive are task points: when they have to wait, they suspend the current task and let the scheduler run others. Otherwise the task goes on without a switch, so a loop that polls a channel must call `Task.yield()`. A channel is iterable with `for value in ch { ... }`, which receives until the channel is closed and drained.
+Typed channel for passing values between tasks. A send or a receive that has to wait lets others run. Otherwise the task may go on without a switch, so a loop that polls a channel must call `Task.yield()`. What one task sends arrives in this order. A channel is iterable with `for value in ch { ... }`, which receives until the channel is closed and drained.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -807,7 +807,7 @@ type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
 
 ### `@std.io`, `@std.io.stdin`, `@std.io.stdout`, `@std.io.stderr`
 
-Shared and stream-specific terminal I/O helpers. Stdin reads may suspend cooperatively under a task-capable async runtime, but they remain I/O APIs rather than `Task` APIs.
+Shared and stream-specific terminal I/O helpers. A task that reads stdin lets others go on. These functions remain I/O APIs rather than `Task` APIs.
 
 `@std.io`:
 
@@ -1032,7 +1032,9 @@ Sandboxed, low-level, manually-managed linear-memory buffers — Twinkle's secon
 mutate-in-place reference type alongside `Cell`. `Buffer` is an opt-in escape
 hatch for workloads where GC-managed `Vector<Byte>` is too slow (e.g. byte codecs,
 dense numeric arrays). Correctness — calling `free`, not using after free — is the
-**programmer's responsibility, like C**. The only safety floor Wasm provides for
+**programmer's responsibility, like C**. Two tasks that use the same
+buffer at the same time have to agree on who writes where. Nothing protects its
+content. Making and freeing buffers is safe. The only safety floor Wasm provides for
 free is that all access stays within linear memory, so the worst case is corrupting
 another buffer's bytes or trapping, never an escape from the sandbox. See
 [docs/design/buffer.md](design/buffer.md) for the design rationale.

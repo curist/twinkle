@@ -125,6 +125,8 @@ def main():
                 with open(path, 'w') as f:
                     f.write(text)
             expect(name, output([limit, f'{folder}/{i}', what]).strip(), want)
+        if share := os.environ.get('NATIVE_PROCESSORS'):
+            expect('processors that the container has', output([limit, '/', 'processors']).strip(), share)
         if LINUX:
             expect('processors that the process is kept on', output(['taskset', '-c', '0', limit, f'{folder}/none', 'processors']).strip(), '1')
 

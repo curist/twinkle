@@ -292,7 +292,7 @@ fn test_tasks() Result<Void, String> {
     \\b := Task.spawn(fn() Void { add(2) })
     \\c := Task.spawn(fn() { later(4) })
     \\d := Task.spawn(fn() Void {
-    \\  Task.yield()
+    \\  b.await()
     \\  if n.get() > 0 { add(8) } else { "no" }
     \\})
     \\got := a.await()

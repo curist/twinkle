@@ -1,6 +1,6 @@
 # Tasks on several cores
 
-**Status:** a design with measurements. [Tasks and channels as objects](#tasks-and-channels-as-objects), the state at the end of the stack, [the two forms of a shared value](#changing-the-form-of-a-shared-value), the [checks](#checks), and all that [tasks share](#1-what-the-runtime-changes) are built. The collector and the scheduler still know one thread. The steps are in [the plan](../plans/parallel-tasks.md). It continues
+**Status:** built, except for what [the plan](../plans/parallel-tasks.md) has in step 8. [Tasks and channels as objects](#tasks-and-channels-as-objects), the state at the end of the stack, [the two forms of a shared value](#changing-the-form-of-a-shared-value), the [checks](#checks), and all that [tasks share](#1-what-the-runtime-changes) came first, then the collector and the scheduler for several threads. It continues
 "Several threads" in [native-backend.md](native-backend.md#several-threads), where the goal was decided: native programs run tasks truly
 at the same time, as Go does. Wasm keeps one core, and the language promises neither.
 
@@ -257,26 +257,29 @@ before and after waiting. Answer:
 
 What is in it: free room for objects, the word for the check, the number of the thread, second results of dict functions. The handler of faults finds it from the stack pointer that was interrupted.
 
-**Built** for one thread, as `tw_state` in `twinkle.h`. Only the free room is copied at a switch. Second results, random bytes and the open file belong to the task, so they stay where they are. The loop
+**Built** as `tw_state` in `twinkle.h`. Only the free room is copied at a switch. Second results, random bytes and the open file belong to the task, so they stay where they are. The loop
 has such a stack too, since it makes objects.
 
 | Question | Answer |
 | --- | --- |
 | A task is woken before it has left its stack | It goes to the loop *with* the lock. The loop releases it when all registers are saved |
 | Threads | The first spawn starts one, further ones when something is ready and nobody idle, up to the limit. They are never ended. Each has its own small stack for signals |
-| Idle threads | Wait on a condition variable. One of them does what `look_outside` does today, and a pipe wakes it |
+| Idle threads | Wait on a condition variable. One of them asks the system about time, input, connections and programs for all, and a pipe wakes it |
 | End of a turn | A **watcher** thread looks every 10 ms whether something has waited so long while all are busy, and sets the word of whoever runs longest. Like `sysmon` in Go. It sleeps when nothing waits |
-| Deadlock | With the lock: nobody runs, is ready, sleeps, reads or is outside. The same two messages |
-| Error at the top level, `proc.exit` | Ends the program at once, also in the middle of other tasks |
-| Error in a task | As today. If nobody asked, it is reported at the end, and the first *started* counts |
-| End | When the top level has ended, the others run to their end, as today |
-| Stacks | As today. Kept ones are behind the lock |
+| Deadlock | With the lock: nobody runs, is ready, sleeps, reads or is outside. The same two messages. The trace is the one of the task that stopped last among those that still wait |
+| Error at the top level, `proc.exit` | Ends the program at once, also in the middle of other tasks. The first thread that wants to end the program does, and nobody else prints from then on. The others are not stopped |
+| Error in a task | If nobody asked, it is reported at the end, and the first *started* counts |
+| End | When the top level has ended, the others run to their end |
+| Stacks | Kept ones are behind the lock |
 | Order | Woken tasks go to the end of the queue. No `runnext`, until measured |
+| Objects | Whoever has the lock makes none, and passes no check: who waits for the lock counts as running, so a stop would never come. The failure of a task is made before the lock is taken |
+| Files, programs, C libraries | The thread is "outside" during the call, so it does not hold up a collection. It still counts as one of the threads that run tasks: if all of them are in long calls, other tasks wait, and Go would start one more |
+| Files that a program inherits | New files are closed at `exec`. Where the system cannot do that in one step, making such a file and starting a program have a lock of their own |
 
 **Number of threads:** always the number of processors that the process may use, and the limit of the container, as with memory. There is no flag and no variable for it, so there is one way in which programs run.
 
-**Tests** can build a program with `-DTW_THREADS=N`. No program that `twk` makes otherwise has this. One thread takes turns in the same order as Wasm, and a turn
-never ends by time then. So tests that compare the order with Wasm stay as they are. All of them also run with all processors, where only what does not depend on the order is compared.
+**Tests** can build a program with `-DTW_THREADS=N`. No program that `twk` makes otherwise has this. One thread takes turns in the same order as Wasm, and a build with
+`-DTW_TASK_SEED` never ends a turn by time. So tests that compare the order with Wasm stay as they are. All of them also run with all processors, where only what does not depend on the order is compared.
 
 ### Checks
 
@@ -339,7 +342,7 @@ nothing, and an older compiler can still build a newer one, because it makes no 
 
 ## 6. What the language promises
 
-Text for section 15 of the specification, in place of its first paragraph and of "Control switches between tasks …":
+These texts are in the specification and in API.md now. They came with the scheduler. Section 15:
 
 > Twinkle provides concurrency through two compiler-recognized prelude types, `Task<T>` and `Channel<T>`. Tasks may run at the same time on several cores, or take turns on one. **A program must not rely on
 > either.** Native programs use several cores, Wasm programs use one.
@@ -357,9 +360,10 @@ Text for section 15 of the specification, in place of its first paragraph and of
 > - Another task may run between any two operations, also where nothing waits. `if c.get() == 0 { c.set(1) }` can happen in two tasks at once. Use `c.update(..)`, or let one task own the data and
 >   send it requests.
 > - A loop that waits for another task by looking at a cell may never end: where tasks take turns, the others never get one. Wait with a channel or `await`. If it has to be a loop, call `Task.yield()` in it.
+> - `Task.yield()` does not mean that all others have run when it returns, or that any of them has come to a certain place.
 > - Which tasks run first, and how long, is not defined, and can differ each time.
 
-Text for section 13.6, in place of the sentence about `update`:
+Section 13.6:
 
 > A cell can be shared between tasks. `get` and `set` read and write the whole value. `update(f)` replaces the value by `f(value)` in one step: if another task changed the cell meanwhile, `f` is called
 > again with the new value. **So `f` can run more than once**, and should only calculate: no output, no waiting, no change to another cell or a buffer, which would happen again each time. It is an error if `f` changes the same cell. `update` returns the value
@@ -378,6 +382,7 @@ Text for section 13.6, in place of the sentence about `update`:
 | `runtime/str.tw`, room behind a string | Relied on one thread. **Done**, with compare and swap in programs with tasks |
 | Module-level cells in `boot`, cells in the standard library | None found |
 | Tests | `task_suite`, `top_level_capture_suite`, `never_completes_suite` and some fixtures with tasks have `c.set(c.get() …)`. **Done**, they use `update`, since they also run on all processors |
+| Tests that took a yield, or the order in which tasks were started, for a promise | `task_suite`, `stdlib_net_suite`, `value_discarding_suite`, `many_tasks.tw`. **Done**: they wait with a channel or `await`, or compare what does not depend on the order |
 
 The linter reports `c.set(… c.get() …)` as `lost-update` (`lost_updates.tw`), with `update` as the fix. It offers the fix only if the value shows that it can be computed twice and does not change the cell. It does not see a value that goes through a variable first.
 
@@ -454,7 +459,7 @@ Pieces were written by hand into the C code of those two loops only. The last co
 | `function_in_record`, `json`, `append_pieces` | 1.19, 1.16, 1.16 | Many small calls or rounds |
 | The compiler compiles itself | 1.02 | |
 
-**Not measured:** collections with several threads, real programs on several cores, Linux and x86-64.
+**Not measured:** real programs on several cores, Linux and x86-64.
 
 ## Decisions
 

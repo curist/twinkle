@@ -21,13 +21,13 @@ type Program = Vector<(String, String)>
 root: String = own_folder.of("cyclic_results")
 
 fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
-  try fs.mkdirp(root).map_err(fn(_) { "no directory for the test" })
+  folder := own_folder.new("cyclic_results")
 
   for (name, source) in modules {
-    try fs.write_text("${root}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
+    try fs.write_text("${folder}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
   }
 
-  got := try codegen_harness.run_path_exit_code("${root}/main.tw")
+  got := try codegen_harness.run_path_exit_code("${folder}/main.tw")
 
   if got == expected {
     .Ok

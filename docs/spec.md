@@ -1784,9 +1784,17 @@ of the two mutable reference types, alongside `@std.buffer`'s `Buffer`; see §2)
 If multiple names refer to the same cell, an update through one is visible through
 all of them. `==` compares cells by identity, not by content. A `Cell` does **not**
 change update-sugar semantics — `x.y = v`, `arr[i] = v`, and `m[k] = v` still
-rebuild-and-rebind. `update` returns the value that it stored. The operations
-(`Cell.new`/`get`/`set`/`update`) are in
+rebuild-and-rebind. The operations (`Cell.new`/`get`/`set`/`update`) are in
 [docs/API.md](API.md).
+
+A cell can be shared between tasks (§15). `get` and `set` read and write the whole
+value. `update(f)` replaces the value by `f(value)` in one step: if another task
+changed the cell meanwhile, `f` is called again with the new value. **So `f` can run
+more than once**, and should only calculate: no output, no waiting, no change to
+another cell or a buffer, which would happen again each time. It is an error if `f`
+changes the same cell. `update` returns the value that it stored. A `get` followed by
+a `set` is two steps, and a change between them is lost. There is no step over two
+cells. What has to change together goes into one record in one cell.
 
 ### 13.7 Tuples
 
@@ -2079,14 +2087,43 @@ as `x & (mask == 0)`; write bit tests with explicit parentheses: `(x & mask) == 
 
 ## 15. Concurrency
 
-Twinkle provides **cooperative** concurrency through two compiler-recognized
-prelude types, `Task<T>` and `Channel<T>`. Tasks run on a single program thread
-and are **not** CPU-parallel; they interleave only at explicit task points. Full
-signatures are in [docs/API.md](API.md).
+Twinkle provides concurrency through two compiler-recognized prelude types,
+`Task<T>` and `Channel<T>`. Tasks may run at the same time on several cores, or
+take turns on one. **A program must not rely on either.** Native programs use
+several cores, Wasm programs use one. Full signatures are in [docs/API.md](API.md).
+
+What holds everywhere:
+
+* Values cannot change, so every task can use any value without a lock and never
+  sees one half-made.
+* What a task did before it sent a value, stored it in a cell or ended is visible
+  to the task that received the value, read it from the cell or awaited the result.
+* Values that one task sends into a channel are received in the order in which they
+  were sent. Between tasks there is no order, except the one they make by waiting
+  for each other.
+* One call of `println` prints its text and the line break in one piece. Lines of
+  different tasks may come in any order.
+* An `await`, a send or a receive that does not have to wait may go on without
+  giving others a turn.
+
+What does not hold:
+
+* Another task may run between any two operations, also where nothing waits.
+  `if c.get() == 0 { c.set(1) }` can happen in two tasks at once. Use
+  `c.update(..)` (§13.6), or let one task own the data and send it requests.
+* A loop that waits for another task by looking at a cell may never end: where tasks
+  take turns, the others never get one. Wait with a channel or `await`. If it has to
+  be a loop, call `Task.yield()` in it.
+* `Task.yield()` does not mean that all others have run when it returns, or that any
+  of them has come to a certain place.
+* Which tasks run first, and how long, is not defined, and can differ each time.
+
+An error at the top level, or `proc.exit` there, ends the program at once, also in
+the middle of what other tasks do.
 
 ### Tasks
 
-`Task<T>` is a handle to a computation that runs cooperatively:
+`Task<T>` is a handle to a computation:
 
 * `Task.spawn(f: fn() T) Task<T>` — start `f` as a task and return a handle.
 * `Task.await(t: Task<T>) T` — suspend the current task until `t` completes, then
@@ -2098,17 +2135,8 @@ signatures are in [docs/API.md](API.md).
   plain trap message rather than a rendered source-mapped trace. This recovery
   boundary is specific to spawned tasks; traps remain uncatchable within the
   task's own control flow.
-* `Task.yield() Void` — yield control to the scheduler so another runnable task
-  can make progress.
-
-Control switches between tasks only at these **task points** (`await`, `yield`), at
-channel operations (below) or at task-aware host operations (e.g. `time.sleep`, connections, stdin
-reads). Between task points a task runs without interruption, so ordinary immutable
-values are never observed mid-update by another task.
-
-An `await`, a send or a receive that does not have to wait does not switch: the task goes
-on. A loop that polls, for example a channel or a cell that another task fills, must
-therefore call `Task.yield()`, or the other tasks never run.
+* `Task.yield() Void` — give other tasks a turn, if any of them can go on. Input,
+  connections and time are looked after as well.
 
 ### Channels
 

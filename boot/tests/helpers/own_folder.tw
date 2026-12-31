@@ -1,13 +1,23 @@
-//! Where tests write. Several runs at the same time need a folder for each, which TWK_TEST_FOLDER names.
+//! Where tests write. Several runs at the same time need a folder for each, which TWK_TEST_FOLDER names. Within a run
+//! tests may run at the same time too.
 
 use @std.fs
 use @std.path
 use @std.proc
 
 /// A path for `name` in the folder of this run, which is there. Files of an earlier run may be there too, so each test
-/// needs its own name.
+/// needs its own name. See `new` for functions that several tests call.
 pub fn of(name: String) String {
   folder := proc.env("TWK_TEST_FOLDER").unwrap_or("/tmp/twk_tests")
   fs.mkdirp(folder)
   path.join(folder, name)
+}
+
+used := Cell.new(0)
+
+/// A folder below that of `name` which no other test of this run has.
+pub fn new(name: String) String {
+  folder := path.join(of(name), "${used.update(fn(n) { n + 1 })}")
+  _ := fs.mkdirp(folder)
+  folder
 }
