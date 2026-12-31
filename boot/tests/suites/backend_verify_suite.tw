@@ -14,7 +14,7 @@ use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{FieldId, FuncId, LocalId, Param}
-use compiler.mono_type.{MonoType, TypeId, is_fields}
+use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
@@ -848,7 +848,7 @@ pub fn suite() runner.Suite {
 
         try reject_slots(
           src,
-          fn(info) { is_fields(info.mono) },
+          fn(info) { info.mono.is_fields() },
           fn(ty) {
             .TypedRef(ty)
           },
@@ -856,7 +856,7 @@ pub fn suite() runner.Suite {
         )
         reject_slots(
           src,
-          fn(info) { !is_fields(info.mono) },
+          fn(info) { !info.mono.is_fields() },
           fn(ty) {
             .SplitFields(ty)
           },

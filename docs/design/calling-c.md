@@ -1,6 +1,6 @@
 # Calling C
 
-**Status:** steps 1 and 2 of the [order](#order) are built, see [the plan](../plans/archive/calling-c.md). The rules for programs are in [the spec](../spec.md#functions-of-c). The reasons behind the wider design are in
+**Status:** steps 1 and 2 of the [order](#order) are built, see [the plan](../plans/archive/calling-c.md). [Using a C library](../calling-c.md) is the guide for users. The rules for programs are in [the spec](../spec.md#functions-of-c). The reasons behind the wider design are in
 [A native backend through C](native-backend.md#calling-c).
 
 ## What it looks like
@@ -38,7 +38,10 @@ files = ["native/helper.c"]
 - **Methods work:** `db.close()`, as for extern functions today. A library around C best has a type of its own, `pub opaque type Database = .{ db: Db }`, so that its users never
   hold the pointer.
 - **C never gets the address of an object.** Larger data goes through `Buffer`.
-- **Everything else** (macros with odd arguments, structs by value, callbacks) goes through a small C file of the project, until a later step.
+- **Everything else** (macros with odd arguments, structs by value) goes through a small C file of the project, until a later step.
+- **C must not call back into Twinkle for now, nor call a function of the runtime** (`tw_...`), such as one that makes an object. In a program with tasks a call runs on the stack of the thread, and
+  the collector does not search that one. C may call functions of its own as callbacks. **An ordinary build does not notice the mistake:** the program can crash, or lose an object. Only a build with `-DTW_CHECK_STOPS`, which is for tests of the
+  runtime, notices when a call begins inside of another one.
 
 ## Clang checks the declarations
 
@@ -60,17 +63,61 @@ It also does not know the types that a function like `printf` wants behind its n
 - **The trace of an error** starts at the call in the Twinkle file. The generated function has no place in the program, so it is left out like every function of a library.
 - **Text** can be `const char *` or `const unsigned char *`, which libraries use without a difference in meaning. A function that writes to its parameter takes no `String`.
 
+### What the SQLite example missed
+
+Agreed with the author, to be built after the C backend is in `main`:
+
+- **Constants of a header.** Now a program copies the number, and nobody compares it. The form is open, see [Constants](#constants-a-first-draft).
+- **A function in `@std.buffer` that copies bytes from an address of C,** also up to the zero at the end. Now each library declares `memcpy` for itself.
+- **`Void` has a text,** so that `assert.equal` takes a `Result<Void, E>`. This one has nothing to do with C.
+
+### Constants: a first draft
+
+**Not settled.** The author leans to this for now, and wants to think about it more before it is built.
+
+**Codes are an enum.** The `*` stands for the name of the variant as C writes it, so `Row` is `SQLITE_ROW`. A variant can name its constant itself.
+
+```
+type Code from "SQLITE_*" = { Ok, Busy, Row, Done, CantOpen from "SQLITE_CANTOPEN", Other(Int) }
+
+fn step(s: Statement) Code from "sqlite3_step"
+```
+
+- Clang gives the numbers, in the step that compares the declarations. A name that the header does not have is an error, and so are two variants with one number.
+- `Other(Int)` is required, since C can return any number, and a newer library has more of them. An enum of Rust has undefined behavior there.
+- It works for results and for parameters.
+
+**Flags and single values are constants with a type,** such as `create: Int from "SQLITE_OPEN_CREATE"` or `version: String from "SQLITE_VERSION"`. Flags are combined with `|`. Only fixed values, no
+macros with arguments. `#define`, `enum` and `const` look the same.
+
+**Open:**
+
+- Flags as a list of variants, `[.ReadWrite, .Create]`, as in Swift. It reads better, but a `Vector` would mean one number here and an array of C elsewhere, and a number that C returns cannot always be split into names.
+- The version in a header is that of the machine where the declarations were checked, not of the library that is loaded.
+
+**Others:** ctypes for OCaml lists variants with their constants, takes a function for unexpected numbers, and asks a small C program for the values. c2hs for Haskell makes a type from `#define`s, and can
+strip a prefix and convert names. Swift strips prefixes too. MoonBit passes an enum without payloads as a number, which is written by hand.
+
+### Without generated C
+
+The native code generator has no C for clang to look at, but declarations are to be compared with the header there too. LuaJIT does not do this: the author copies the
+declarations into the program, and a mistake can crash it.
+
+**Decided, not built:** `twk` writes a small C file with only the declarations, and clang compares it with the header, as today. The same step can ask for the layout of structs and
+the values of constants, which the generator needs anyway. The answers go into **one file of the project**, next to `twinkle.toml`, with a part for each system. It is
+text in a fixed order, so a change is easy to read in a diff, and it is committed. A library for Twinkle brings its own, so whoever uses it needs neither clang nor to know about the file. So a program runs without a C compiler as long as its declarations are the
+ones in that file, and otherwise there is an error that says how to check them. To read headers ourselves would need a preprocessor and most of the declarations of C, with the
+extensions that system headers use.
+
 ## Calls that take long
 
 No keyword. Each call of C in a program with tasks says that its thread is outside, so it does not hold up a collection, and other threads go on with the other tasks. A program without tasks does not do this.
 
-**Built**, but not cheap: a call takes about 245 more instructions in a program with tasks, for saving the registers and taking a lock twice. A program without tasks has 8 more, to remember that C may have printed something.
+**Built:** a call takes about 70 more instructions in a program with tasks than in one without. It runs on the stack of the thread, not on that of the task, and there is no lock. The generated C puts arguments and results in one struct for it.
 
-- **Proposal, not built:** no lock. The thread writes where its stack ends and that it is outside, and then looks whether somebody wants to collect. Whoever collects does it the other way round. Only if both happen at once, they need the lock. That is
-  about 30 instructions, as in Go, but the order of memory has to be shown right again.
-- **Next:** [Long calls](long-calls.md) is the design for both points here.
-- **Still open:** a thread that is in C for long counts as one of the threads that run tasks. If all of them are in long calls, the other tasks wait, **and for ever if one of these calls waits for them**. Go lets another thread take over then. With more than 1024 tasks a
-  single such call can hold up a task for ever too, see [Calls that wait for another task](../plans/lighter-tasks.md#calls-that-wait-for-another-task).
+- **While one is in C for long, another thread runs the other tasks.** So there can be more threads than processors, but never more tasks that run at once. After the call the task waits for its next turn. Nothing has to be marked, and a short call costs no more for it.
+- **A call may wait for any other task,** also for one that shares its range of addresses. [Long calls](long-calls.md) says how.
+- **C has a whole stack for itself,** however deep the task is. If that is not enough, the task fails with `stack overflow`.
 
 ## Errors
 
@@ -80,9 +127,10 @@ No keyword. Each call of C in a program with tasks says that its thread is outsi
 
 1. Numbers, pointers, strings, `from`, linking, errors from clang at the right place. **Built.**
 2. `out`, `Buffer`, C files of the project. **Built.**
-3. Long calls, together with several threads. **Built**, but for a thread that takes over when all are in C.
-4. Callbacks, structs, and bindings made from headers, when a program needs them. **A rule for callbacks:** a task that waits inside of one has frames of C on its stack, and the library may
-   have kept their addresses, or give them to another thread. So its range has to be kept for it alone until the callback has returned: it is not shared, and not copied aside (`twinkle_ranges.c`).
+3. Long calls, together with several threads. **Built.** More in [Long calls](long-calls.md).
+4. Callbacks, structs, and bindings made from headers. **They are built in the [native code generator](../plans/machine-code.md), not in the C backend,** which only gets
+   fixes once it is in `main`. **A rule for callbacks:** the frames of C are on the stack of the thread, and the library may
+   have kept their addresses. So a task that waits inside of a callback can be copied aside like any other, but its thread is kept until the callback has returned, and runs no other task meanwhile.
 
 ## Other languages
 

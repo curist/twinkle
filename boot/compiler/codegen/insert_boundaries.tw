@@ -139,7 +139,7 @@ fn needs_unwrap(semantic_mono: MonoType, abi_type: ValType, env: ResolvedEnv) Bo
 fn abi_of(ctx: BCtx, callee: Atom) AbiContract? {
   case callee {
     .AGlobalFunc(fid) => {
-      entry := try bi.entry(ctx.builtins, fid)
+      entry := try ctx.builtins.entry(fid)
       case entry.kind {
         .Runtime(_) => if has_abi(entry.abi) {
           .Some(entry.abi)
@@ -791,4 +791,948 @@ fn find_max_local_atom(atom: Atom, m: Int) Int {
     .ALocal(lid) => max_local_id(lid, m),
     _ => m,
   }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.builtins.{make_builtin_registry}
+use compiler.codegen.wasm_layout.{layout_of, mono_to_key}
+use compiler.core_ir.{FieldId, FuncId, Param, VariantId}
+use compiler.mono_type.{TypeId}
+use compiler.resolver
+use compiler.resolver.{ResolvedField, ResolvedTypeDef, ResolvedVariant, TypeEntry}
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn lid(n: Int) LocalId {
+  .{ id: n }
+}
+
+fn fid(n: Int) FuncId {
+  .{ id: n }
+}
+
+fn empty_env() ResolvedEnv {
+  resolver.empty_env()
+}
+
+fn empty_registry() WasmTypeRegistry {
+  .{
+    type_defs: [],
+    layout_cache: Dict.new(),
+    in_progress: Dict.new(),
+    type_index: Dict.new(),
+    concrete_func_sigs: Dict.new(),
+    closure_materialized_funcs: Dict.new(),
+    typed_closure_funcs: Dict.new(),
+    direct_builtin_calls: Dict.new(),
+    capture_layouts: Dict.new(),
+    module_globals: Dict.new(),
+    module_globals_order: [],
+    string_pool: Dict.new(),
+    string_pool_order: [],
+    runtime_imports: [],
+    variant_singletons: Dict.new(),
+    dense_tables: Dict.new(),
+    dense_tables_order: [],
+  }
+}
+
+fn registry_with_layouts(types: Vector<MonoType>) WasmTypeRegistry {
+  reg := empty_registry()
+  env := empty_env()
+
+  for ty in types {
+    key := mono_to_key(ty)
+    reg.layout_cache[key] = layout_of(ty, env)
+  }
+
+  reg
+}
+
+fn empty_builtins() BuiltinRegistry {
+  make_builtin_registry()
+}
+
+fn mk_param(id: Int, ty: MonoType) Param {
+  .{ local: lid(id), ty }
+}
+
+fn mk_mono_map(entries: Vector<Int>, types: Vector<MonoType>) Dict<Int, MonoType> {
+  d: Dict<Int, MonoType> = Dict.new()
+
+  for k, i in entries {
+    d[k] = types[i]
+  }
+
+  d
+}
+
+fn mk_func_def(
+  id: Int,
+  name: String,
+  params: Vector<Param>,
+  ret: MonoType,
+  body: AnfExpr,
+  mono_map: Dict<Int, MonoType>,
+) AnfFunctionDef {
+  .{
+    func_id: fid(id),
+    name,
+    params,
+    op_result_mono: mono_map,
+    body,
+    return_ty: ret,
+    is_init: false,
+  }
+}
+
+fn mk_module(funcs: Vector<AnfFunctionDef>) AnfModule {
+  .{
+    functions: funcs,
+    init_func_id: .None,
+    extern_imports: Dict.new(),
+    global_monos: Dict.new(),
+    global_names: Dict.new(),
+    lib_exports: [],
+    switches: .AtWaits,
+  }
+}
+
+fn mk_abi(params: Vector<ValType>, results: Vector<ValType>) AbiContract {
+  .{ param_types: params, result_types: results }
+}
+
+fn env_with_record_and_sum() ResolvedEnv {
+  rec := TypeEntry.{
+    id: .{ id: 10 },
+    arity: 0,
+    def: .Some(
+      ResolvedTypeDef.Record(
+        "Holder",
+        [],
+        [ResolvedField.{ name: "f", ty: MonoType.Function([.Int], .Int) }],
+      ),
+    ),
+    span: span.new(0, 0, 0),
+    is_extern: false,
+    c_pointer: .None,
+    opaque_in: .None,
+  }
+  sum := TypeEntry.{
+    id: .{ id: 11 },
+    arity: 0,
+    def: .Some(
+      ResolvedTypeDef.Sum(
+        "Box",
+        [],
+        [ResolvedVariant.{ name: "Wrap", fields: [MonoType.Function([.Int], .Int)], tag: 0 }],
+      ),
+    ),
+    span: span.new(0, 0, 0),
+    is_extern: false,
+    c_pointer: .None,
+    opaque_in: .None,
+  }
+  resolver.empty_env().add_type(rec, "Holder").add_type(sum, "Box")
+}
+
+// ── ANF traversal helpers ───────────────────────────────────────────
+fn count_wraps_expr(expr: AnfExpr) Int {
+  case expr {
+    .Let(_, op, _, body) => count_wraps_op(op) + count_wraps_expr(body),
+    _ => 0,
+  }
+}
+
+fn count_wraps_op(op: AnfOp) Int {
+  case op {
+    .AWrapAnyref(_, _) => 1,
+    .AIf(_, then_e, else_e) => count_wraps_expr(then_e) + count_wraps_expr(else_e),
+    .AMatch(_, arms) => {
+      s := 0
+
+      for arm in arms {
+        s = s + count_wraps_expr(arm.body)
+      }
+
+      s
+    },
+    .ALoop(inner) => count_wraps_expr(inner),
+    .ADefer(inner) => count_wraps_expr(inner),
+    _ => 0,
+  }
+}
+
+fn count_make_closures_expr(expr: AnfExpr) Int {
+  case expr {
+    .Let(_, op, _, body) => count_make_closures_op(op) + count_make_closures_expr(body),
+    _ => 0,
+  }
+}
+
+fn count_make_closures_op(op: AnfOp) Int {
+  case op {
+    .AMakeClosure(_, _) => 1,
+    .AIf(_, then_e, else_e) => count_make_closures_expr(then_e) + count_make_closures_expr(else_e),
+    .AMatch(_, arms) => {
+      s := 0
+
+      for arm in arms {
+        s = s + count_make_closures_expr(arm.body)
+      }
+
+      s
+    },
+    .ALoop(inner) => count_make_closures_expr(inner),
+    .ADefer(inner) => count_make_closures_expr(inner),
+    _ => 0,
+  }
+}
+
+fn count_unwraps_expr(expr: AnfExpr) Int {
+  case expr {
+    .Let(_, op, _, body) => count_unwraps_op(op) + count_unwraps_expr(body),
+    _ => 0,
+  }
+}
+
+fn count_unwraps_op(op: AnfOp) Int {
+  case op {
+    .AUnwrapAnyref(_, _) => 1,
+    .AIf(_, then_e, else_e) => count_unwraps_expr(then_e) + count_unwraps_expr(else_e),
+    .AMatch(_, arms) => {
+      s := 0
+
+      for arm in arms {
+        s = s + count_unwraps_expr(arm.body)
+      }
+
+      s
+    },
+    .ALoop(inner) => count_unwraps_expr(inner),
+    .ADefer(inner) => count_unwraps_expr(inner),
+    _ => 0,
+  }
+}
+
+// Collect all let-bound local IDs (to check for duplicates)
+fn collect_let_locals(expr: AnfExpr) Vector<Int> {
+  case expr {
+    .Let(local, _, _, body) => [local.id].concat(collect_let_locals(body)),
+    _ => [],
+  }
+}
+
+// Find the MonoType of the first AWrapAnyref in the expression
+fn first_wrap_mono(expr: AnfExpr) MonoType? {
+  case expr {
+    .Let(_, op, _, body) => {
+      found: MonoType? = case op {
+        .AWrapAnyref(_, mono) => .Some(mono),
+        _ => .None,
+      }
+
+      case found {
+        .Some(_) => found,
+        .None => first_wrap_mono(body),
+      }
+    },
+    _ => .None,
+  }
+}
+
+// Find the MonoType of the first AUnwrapAnyref in the expression
+fn first_unwrap_mono(expr: AnfExpr) MonoType? {
+  case expr {
+    .Let(_, op, _, body) => {
+      found: MonoType? = case op {
+        .AUnwrapAnyref(_, mono) => .Some(mono),
+        _ => .None,
+      }
+
+      case found {
+        .Some(_) => found,
+        .None => first_unwrap_mono(body),
+      }
+    },
+    _ => .None,
+  }
+}
+
+test "empty module passthrough" {
+  anf := mk_module([])
+  result := insert_boundaries(anf, empty_registry(), empty_builtins(), empty_env())
+  try assert.equal(result.functions.len(), 0)
+}
+
+test "user call produces no boundaries" {
+  // fn f(x: Int) Int { let t0 = call(user_fn#9999, [x]); t0 }
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(fid(9999)), [.ALocal(lid(0))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Int])
+  func := mk_func_def(1, "f", [mk_param(0, .Int)], .Int, body, mono)
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.Int])
+  result := insert_boundaries(anf, reg, empty_builtins(), empty_env())
+  result_body := result.functions[0].body
+  try assert.equal(count_wraps_expr(result_body), 0)
+  try assert.equal(count_unwraps_expr(result_body), 0)
+}
+
+test "wraps Int arg at anyref ABI position" {
+  // Simulates: builtin#50(str_arg, int_arg)
+  // ABI: (anyref, anyref) → (anyref)
+  // str_arg is String (already anyref) → no wrap
+  // int_arg is Int (i64) → AWrapAnyref
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(fid(50)), [.ALocal(lid(0)), .ALocal(lid(1))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.String])
+  func := mk_func_def(1, "f", [mk_param(0, .String), mk_param(1, .Int)], .String, body, mono)
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.Int, MonoType.String])
+  builtins := empty_builtins().runtime_with_abi(
+    "test_builtin",
+    "rt.test",
+    "test",
+    mk_abi([.Anyref, .Anyref], [.Anyref]),
+  )
+
+  // Reconstruct with correct fid in the body
+  body2: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(builtins.id("test_builtin")), [.ALocal(lid(0)), .ALocal(lid(1))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono2 := mk_mono_map([10], [MonoType.String])
+  func2 := mk_func_def(1, "f", [mk_param(0, .String), mk_param(1, .Int)], .String, body2, mono2)
+  anf2 := mk_module([func2])
+  result := insert_boundaries(anf2, reg, builtins, empty_env())
+  result_body := result.functions[0].body
+
+  // Int arg should be wrapped (String arg should not)
+  try assert.equal(count_wraps_expr(result_body), 1)
+
+  // Check the wrap is for Int
+  wrap_ty := try first_wrap_mono(result_body).ok_or("no AWrapAnyref found")
+
+  case wrap_ty {
+    .Int => {},
+    _ => try assert.fail("expected wrap type Int"),
+  }
+}
+
+test "unwraps anyref result to concrete type" {
+  // Simulates: let t0 = builtin#50(str_arg) where result is anyref but expected Int
+  builtins := empty_builtins().runtime_with_abi(
+    "get_val",
+    "rt.test",
+    "get",
+    mk_abi([.Anyref], [.Anyref]),
+  )
+  get_fid := builtins.id("get_val")
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(get_fid), [.ALocal(lid(0))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Int])
+  func := mk_func_def(1, "f", [mk_param(0, .String)], .Int, body, mono)
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.Int, MonoType.String])
+  result := insert_boundaries(anf, reg, builtins, empty_env())
+  result_body := result.functions[0].body
+
+  // Result should be unwrapped from anyref to Int
+  try assert.equal(count_unwraps_expr(result_body), 1)
+  unwrap_ty := try first_unwrap_mono(result_body).ok_or("no AUnwrapAnyref found")
+
+  case unwrap_ty {
+    .Int => {},
+    _ => try assert.fail("expected unwrap type Int"),
+  }
+}
+
+test "no wrap for String at anyref position" {
+  // String is a typed GC ref (ref null $rt_types__String), a subtype of anyref.
+  // Passing String → anyref needs no wrap (subtype).
+  // Receiving anyref → String needs unwrap (ref.cast).
+  builtins := empty_builtins().runtime_with_abi(
+    "str_fn",
+    "rt.test",
+    "str_fn",
+    mk_abi([.Anyref], [.Anyref]),
+  )
+  str_fid := builtins.id("str_fn")
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(str_fid), [.ALocal(lid(0))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.String])
+  func := mk_func_def(1, "f", [mk_param(0, .String)], .String, body, mono)
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.String])
+  result := insert_boundaries(anf, reg, builtins, empty_env())
+  result_body := result.functions[0].body
+
+  // String → anyref needs no wrap (subtype), anyref → String needs unwrap (ref.cast)
+  try assert.equal(count_wraps_expr(result_body), 0)
+  try assert.equal(count_unwraps_expr(result_body), 1)
+}
+
+test "no wrap for Vector at anyref position" {
+  // Vector is a typed GC ref (ref null $rt_types__Array), a subtype of anyref.
+  // Passing Vector → anyref needs no wrap (subtype).
+  // Receiving anyref → Vector needs unwrap (ref.cast).
+  builtins := empty_builtins().runtime_with_abi(
+    "vec_fn",
+    "rt.test",
+    "vec_fn",
+    mk_abi([.Anyref], [.Anyref]),
+  )
+  vec_fid := builtins.id("vec_fn")
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(vec_fid), [.ALocal(lid(0))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Vector(.Int)])
+  func := mk_func_def(1, "f", [mk_param(0, .Vector(.Int))], .Vector(.Int), body, mono)
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.Int, MonoType.Vector(.Int)])
+  result := insert_boundaries(anf, reg, builtins, empty_env())
+  result_body := result.functions[0].body
+
+  // Vector → anyref needs no wrap (subtype), anyref → Vector needs unwrap (ref.cast)
+  try assert.equal(count_wraps_expr(result_body), 0)
+  try assert.equal(count_unwraps_expr(result_body), 1)
+}
+
+test "array index of an unboxed element needs no unwrap" {
+  // let t0 = AIndex(vec, idx, Array, Float)
+  // The array holds the f64 itself.
+  body: AnfExpr = .Let(
+    lid(10),
+    .AIndex(.ALocal(lid(0)), .ALocal(lid(1)), .Array, MonoType.Float),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Float])
+  func := mk_func_def(1, "f", [mk_param(0, .Vector(.Float)), mk_param(1, .Int)], .Float, body, mono)
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.Float, MonoType.Vector(.Float)])
+  result := insert_boundaries(anf, reg, empty_builtins(), empty_env())
+  result_body := result.functions[0].body
+  try assert.equal(count_unwraps_expr(result_body), 0)
+}
+
+test "array index unwraps String element" {
+  // AIndex(vec, idx, Array, String) — array.get returns anyref,
+  // String is (ref null $rt_types__String) which needs ref.cast
+  body: AnfExpr = .Let(
+    lid(10),
+    .AIndex(.ALocal(lid(0)), .ALocal(lid(1)), .Array, MonoType.String),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.String])
+  func := mk_func_def(
+    1,
+    "f",
+    [mk_param(0, .Vector(.String)), mk_param(1, .Int)],
+    .String,
+    body,
+    mono,
+  )
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.String, MonoType.Vector(.String)])
+  result := insert_boundaries(anf, reg, empty_builtins(), empty_env())
+  result_body := result.functions[0].body
+  try assert.equal(count_unwraps_expr(result_body), 1)
+}
+
+test "string index produces no boundaries" {
+  // AIndex(str, idx, Str, Byte) — Byte is i32, no anyref crossing
+  body: AnfExpr = .Let(
+    lid(10),
+    .AIndex(.ALocal(lid(0)), .ALocal(lid(1)), .Str, MonoType.Byte),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Byte])
+  func := mk_func_def(1, "f", [mk_param(0, .String), mk_param(1, .Int)], .Byte, body, mono)
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.String, MonoType.Byte, MonoType.Int])
+  result := insert_boundaries(anf, reg, empty_builtins(), empty_env())
+  result_body := result.functions[0].body
+  try assert.equal(count_wraps_expr(result_body), 0)
+  try assert.equal(count_unwraps_expr(result_body), 0)
+}
+
+test "wrap arg and unwrap result in same call" {
+  // builtin(int_arg) → anyref result expected as Int
+  // ABI: (anyref) → (anyref)
+  // int_arg: Int → needs wrap
+  // result: anyref → Int needs unwrap
+  builtins := empty_builtins().runtime_with_abi(
+    "roundtrip",
+    "rt.test",
+    "roundtrip",
+    mk_abi([.Anyref], [.Anyref]),
+  )
+  rt_fid := builtins.id("roundtrip")
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(rt_fid), [.ALocal(lid(0))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Int])
+  func := mk_func_def(1, "f", [mk_param(0, .Int)], .Int, body, mono)
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.Int])
+  result := insert_boundaries(anf, reg, builtins, empty_env())
+  result_body := result.functions[0].body
+  try assert.equal(count_wraps_expr(result_body), 1)
+  try assert.equal(count_unwraps_expr(result_body), 1)
+}
+
+test "no wrap when ABI param is not anyref" {
+  // builtin(vec, idx) where ABI is (ref $Array, i32) → no anyref positions
+  builtins := empty_builtins().runtime_with_abi(
+    "vec_len",
+    "rt.arr",
+    "len",
+    mk_abi([.Ref(true, .Named("$Array"))], [.I32]),
+  )
+  len_fid := builtins.id("vec_len")
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(len_fid), [.ALocal(lid(0))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Int])
+  func := mk_func_def(1, "f", [mk_param(0, .Vector(.Int))], .Int, body, mono)
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.Int, MonoType.Vector(.Int)])
+  result := insert_boundaries(anf, reg, builtins, empty_env())
+  result_body := result.functions[0].body
+  try assert.equal(count_wraps_expr(result_body), 0)
+
+  // i32 result to Int (i64) is a conversion, not an anyref boundary
+  try assert.equal(count_unwraps_expr(result_body), 0)
+}
+
+test "an intrinsic gets its arguments and gives its result as they are" {
+  // The code for an intrinsic is written in place, and converts what has to be.
+  builtins := empty_builtins().intrinsic_with_abi("make", mk_abi([.Anyref], [.Anyref]))
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(builtins.id("make")), [.ALocal(lid(0))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  func := mk_func_def(1, "f", [mk_param(0, .Int)], .Int, body, mk_mono_map([10], [MonoType.Int]))
+  reg := registry_with_layouts([MonoType.Int])
+  result := insert_boundaries(mk_module([func]), reg, builtins, empty_env())
+  result_body := result.functions[0].body
+  try assert.equal((count_wraps_expr(result_body), count_unwraps_expr(result_body)), (0, 0))
+}
+
+test "wraps only args at anyref positions in multi-arg call" {
+  // builtin(ref $Array, i32, anyref) → (ref $Array)
+  // vec: Vector<Int> → ref $Array (no wrap, non-anyref ABI)
+  // idx: Int → i32 (no wrap, non-anyref ABI)
+  // elem: Int → anyref (WRAP needed)
+  builtins := empty_builtins().runtime_with_abi(
+    "arr_set",
+    "rt.arr",
+    "set",
+    mk_abi([.Ref(true, .Named("$Array")), .I32, .Anyref], [.Ref(false, .Named("$Array"))]),
+  )
+  set_fid := builtins.id("arr_set")
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(set_fid), [.ALocal(lid(0)), .ALocal(lid(1)), .ALocal(lid(2))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Vector(.Int)])
+  func := mk_func_def(
+    1,
+    "f",
+    [mk_param(0, .Vector(.Int)), mk_param(1, .Int), mk_param(2, .Int)],
+    .Vector(.Int),
+    body,
+    mono,
+  )
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.Int, MonoType.Vector(.Int)])
+  result := insert_boundaries(anf, reg, builtins, empty_env())
+  result_body := result.functions[0].body
+
+  // Only elem (3rd arg, Int at anyref position) should be wrapped
+  try assert.equal(count_wraps_expr(result_body), 1)
+
+  // Result is ref $Array, not anyref → no unwrap
+  try assert.equal(count_unwraps_expr(result_body), 0)
+}
+
+test "multi-arg wrap + result unwrap: no local ID collision" {
+  // builtin(anyref, anyref) → anyref
+  // Two Int args need wrapping, result needs unwrapping
+  builtins := empty_builtins().runtime_with_abi(
+    "combine",
+    "rt.test",
+    "combine",
+    mk_abi([.Anyref, .Anyref], [.Anyref]),
+  )
+  combine_fid := builtins.id("combine")
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(combine_fid), [.ALocal(lid(0)), .ALocal(lid(1))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Int])
+  func := mk_func_def(1, "f", [mk_param(0, .Int), mk_param(1, .Int)], .Int, body, mono)
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.Int])
+  result := insert_boundaries(anf, reg, builtins, empty_env())
+  result_body := result.functions[0].body
+
+  // Should have 2 wraps + 1 unwrap
+  try assert.equal(count_wraps_expr(result_body), 2)
+  try assert.equal(count_unwraps_expr(result_body), 1)
+
+  // All let-bound locals should be unique (no ID collision)
+  locals := collect_let_locals(result_body)
+  seen: Dict<Int, Bool> = Dict.new()
+
+  for id in locals {
+    case seen[id] {
+      .Some(_) => try assert.fail("duplicate local ID: ${id}"),
+      .None => seen[id] = true,
+    }
+  }
+}
+
+test "inserted boundary temps are recorded as Anyref" {
+  builtins := empty_builtins().runtime_with_abi(
+    "roundtrip",
+    "rt.test",
+    "roundtrip",
+    mk_abi([.Anyref], [.Anyref]),
+  )
+  rt_fid := builtins.id("roundtrip")
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(rt_fid), [.ALocal(lid(0))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Int])
+  func := mk_func_def(1, "f", [mk_param(0, .Int)], .Int, body, mono)
+  reg := registry_with_layouts([MonoType.Int])
+  result := insert_boundaries(mk_module([func]), reg, builtins, empty_env())
+
+  case result.functions[0].op_result_mono[11] {
+    .Some(.Anyref_) => {},
+    .Some(_) => try assert.fail("expected wrap temp local 11 to be typed as Anyref_"),
+    .None => try assert.fail("missing wrap temp local 11"),
+  }
+
+  case result.functions[0].op_result_mono[12] {
+    .Some(.Anyref_) => {},
+    .Some(_) => try assert.fail("expected raw result temp local 12 to be typed as Anyref_"),
+    .None => try assert.fail("missing raw result temp local 12"),
+  }
+}
+
+test "builtin registry ABI covers all runtime builtins" {
+  builtins := bi.make_builtin_registry()
+
+  // Spot-check a few key entries via builtins.by_id
+  // __println_string: (ref null $String) → void
+  println_fid := builtins.id("__println_string")
+
+  case builtins.by_id[println_fid.id] {
+    .Some(entry) => {
+      try assert.equal(entry.abi.param_types.len(), 1)
+      try assert.equal(entry.abi.result_types.len(), 0)
+    },
+    .None => try assert.fail("missing entry for __println_string"),
+  }
+
+  // dict$set: (ref null $Dict, anyref, anyref) → (ref $Dict)
+  dict_set_fid := builtins.id("dict$set")
+
+  case builtins.by_id[dict_set_fid.id] {
+    .Some(entry) => {
+      try assert.equal(entry.abi.param_types.len(), 3)
+      try assert.equal(entry.abi.result_types.len(), 1)
+
+      // Second param should be anyref (key)
+      case entry.abi.param_types[1] {
+        .Anyref => {},
+        _ => try assert.fail("dict$set param 1 should be anyref"),
+      }
+    },
+    .None => try assert.fail("missing entry for dict$set"),
+  }
+
+  // int$to_string: (i64) → (ref $String)
+  its_fid := builtins.id("int$to_string")
+
+  case builtins.by_id[its_fid.id] {
+    .Some(entry) => {
+      try assert.equal(entry.abi.param_types.len(), 1)
+
+      case entry.abi.param_types[0] {
+        .I64 => {},
+        _ => try assert.fail("int$to_string param should be I64"),
+      }
+    },
+    .None => try assert.fail("missing entry for int$to_string"),
+  }
+
+  // vector$set_unsafe: (ref null $Array, i32, anyref) → (ref $Array)
+  vs_fid := builtins.id("vector$set_unsafe")
+
+  case builtins.by_id[vs_fid.id] {
+    .Some(entry) => {
+      try assert.equal(entry.abi.param_types.len(), 3)
+
+      case entry.abi.param_types[2] {
+        .Anyref => {},
+        _ => try assert.fail("vector$set_unsafe param 2 should be anyref"),
+      }
+    },
+    .None => try assert.fail("missing entry for vector$set_unsafe"),
+  }
+}
+
+test "wraps Bool arg at anyref position" {
+  builtins := empty_builtins().runtime_with_abi(
+    "store_bool",
+    "rt.test",
+    "store",
+    mk_abi([.Anyref], [.Anyref]),
+  )
+  store_fid := builtins.id("store_bool")
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(store_fid), [.ALocal(lid(0))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.String])
+  func := mk_func_def(1, "f", [mk_param(0, .Bool)], .String, body, mono)
+  anf := mk_module([func])
+  reg := registry_with_layouts([MonoType.Bool, MonoType.String])
+  result := insert_boundaries(anf, reg, builtins, empty_env())
+  result_body := result.functions[0].body
+  try assert.equal(count_wraps_expr(result_body), 1)
+  wrap_ty := try first_wrap_mono(result_body).ok_or("no AWrapAnyref found")
+
+  case wrap_ty {
+    .Bool => {},
+    _ => try assert.fail("expected wrap type Bool"),
+  }
+}
+
+test "materializes global func arg at user function-typed param" {
+  body: AnfExpr = .Let(
+    lid(10),
+    .ACall(.AGlobalFunc(fid(2)), [.AGlobalFunc(fid(3)), .ALocal(lid(0))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Int])
+  caller := mk_func_def(1, "caller", [mk_param(0, .Int)], .Int, body, mono)
+  apply := mk_func_def(
+    2,
+    "apply",
+    [mk_param(1, .Function([.Int], .Int)), mk_param(2, .Int)],
+    .Int,
+    .Atom(.ALocal(lid(2))),
+    Dict.new(),
+  )
+  adder := mk_func_def(3, "adder", [mk_param(3, .Int)], .Int, .Atom(.ALocal(lid(3))), Dict.new())
+  result := insert_boundaries(
+    mk_module([caller, apply, adder]),
+    registry_with_layouts([MonoType.Int, MonoType.Function([.Int], .Int)]),
+    empty_builtins(),
+    empty_env(),
+  )
+  try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
+}
+
+test "materializes global func at return function boundary" {
+  body: AnfExpr = .Return(.Some(.AGlobalFunc(fid(2))))
+  mono: Dict<Int, MonoType> = Dict.new()
+  ret_fn := mk_func_def(1, "make", [], .Function([.Int], .Int), body, mono)
+  target := mk_func_def(2, "target", [mk_param(0, .Int)], .Int, .Atom(.ALocal(lid(0))), Dict.new())
+  result := insert_boundaries(
+    mk_module([ret_fn, target]),
+    registry_with_layouts([MonoType.Int, MonoType.Function([.Int], .Int)]),
+    empty_builtins(),
+    empty_env(),
+  )
+  try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
+}
+
+test "materializes global func at function-typed init boundary" {
+  body: AnfExpr = .Let(
+    lid(10),
+    .AInit(.AGlobalFunc(fid(2))),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Function([.Int], .Int)])
+  holder := mk_func_def(1, "holder", [], .Function([.Int], .Int), body, mono)
+  target := mk_func_def(2, "target", [mk_param(0, .Int)], .Int, .Atom(.ALocal(lid(0))), Dict.new())
+  result := insert_boundaries(
+    mk_module([holder, target]),
+    registry_with_layouts([MonoType.Int, MonoType.Function([.Int], .Int)]),
+    empty_builtins(),
+    empty_env(),
+  )
+  try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
+}
+
+test "materializes global func at function-typed assign boundary" {
+  body: AnfExpr = .Let(
+    lid(11),
+    .AAssign(lid(0), .AGlobalFunc(fid(2))),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  mono := mk_mono_map([11], [MonoType.Void])
+  holder := mk_func_def(
+    1,
+    "holder",
+    [mk_param(0, .Function([.Int], .Int))],
+    .Function([.Int], .Int),
+    body,
+    mono,
+  )
+  target := mk_func_def(2, "target", [mk_param(1, .Int)], .Int, .Atom(.ALocal(lid(1))), Dict.new())
+  result := insert_boundaries(
+    mk_module([holder, target]),
+    registry_with_layouts([MonoType.Int, MonoType.Function([.Int], .Int)]),
+    empty_builtins(),
+    empty_env(),
+  )
+  try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
+}
+
+test "materializes global func in function-valued array literal" {
+  body: AnfExpr = .Let(
+    lid(10),
+    .AArrayLit([.AGlobalFunc(fid(2))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Vector(MonoType.Function([.Int], .Int))])
+  holder := mk_func_def(1, "holder", [], .Vector(MonoType.Function([.Int], .Int)), body, mono)
+  target := mk_func_def(2, "target", [mk_param(0, .Int)], .Int, .Atom(.ALocal(lid(0))), Dict.new())
+  result := insert_boundaries(
+    mk_module([holder, target]),
+    registry_with_layouts([
+      MonoType.Int,
+      MonoType.Function([.Int], .Int),
+      MonoType.Vector(MonoType.Function([.Int], .Int)),
+    ]),
+    empty_builtins(),
+    empty_env(),
+  )
+  try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
+}
+
+test "materializes global func in function-valued record field" {
+  env := env_with_record_and_sum()
+  body: AnfExpr = .Let(
+    lid(10),
+    .ARecord(TypeId.{ id: 10 }, [FieldAtom.{ field: .{ id: 0 }, value: .AGlobalFunc(fid(2)) }]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Named(TypeId.{ id: 10 }, [])])
+  holder := mk_func_def(1, "holder", [], MonoType.Named(TypeId.{ id: 10 }, []), body, mono)
+  target := mk_func_def(2, "target", [mk_param(0, .Int)], .Int, .Atom(.ALocal(lid(0))), Dict.new())
+  result := insert_boundaries(mk_module([holder, target]), empty_registry(), empty_builtins(), env)
+  try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
+}
+
+test "materializes global func in function-valued record update" {
+  env := env_with_record_and_sum()
+  body: AnfExpr = .Let(
+    lid(10),
+    .ARecordUpdate(.ALocal(lid(0)), FieldId.{ id: 0 }, .AGlobalFunc(fid(2)), TypeId.{ id: 10 }),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Named(TypeId.{ id: 10 }, [])])
+  holder := mk_func_def(
+    1,
+    "holder",
+    [mk_param(0, MonoType.Named(TypeId.{ id: 10 }, []))],
+    MonoType.Named(TypeId.{ id: 10 }, []),
+    body,
+    mono,
+  )
+  target := mk_func_def(2, "target", [mk_param(1, .Int)], .Int, .Atom(.ALocal(lid(1))), Dict.new())
+  result := insert_boundaries(mk_module([holder, target]), empty_registry(), empty_builtins(), env)
+  try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
+}
+
+test "materializes global func in function-valued variant payload" {
+  env := env_with_record_and_sum()
+  body: AnfExpr = .Let(
+    lid(10),
+    .AVariant(TypeId.{ id: 11 }, VariantId.{ id: 0 }, [.AGlobalFunc(fid(2))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Named(TypeId.{ id: 11 }, [])])
+  holder := mk_func_def(1, "holder", [], MonoType.Named(TypeId.{ id: 11 }, []), body, mono)
+  target := mk_func_def(2, "target", [mk_param(0, .Int)], .Int, .Atom(.ALocal(lid(0))), Dict.new())
+  result := insert_boundaries(mk_module([holder, target]), empty_registry(), empty_builtins(), env)
+  try assert.equal(count_make_closures_expr(result.functions[0].body), 1)
+}
+
+test "option variant payload keeps optional mono instead of falling back to named tid" {
+  body: AnfExpr = .Let(
+    lid(10),
+    .AVariant(TypeId.{ id: 1 }, VariantId.{ id: 1 }, [.ALocal(lid(0))]),
+    span.unknown(),
+    .Atom(.ALocal(lid(10))),
+  )
+  mono := mk_mono_map([10], [MonoType.Optional(MonoType.String)])
+  func := mk_func_def(
+    1,
+    "wrap_some",
+    [mk_param(0, .String)],
+    MonoType.Optional(MonoType.String),
+    body,
+    mono,
+  )
+  result := insert_boundaries(mk_module([func]), empty_registry(), empty_builtins(), empty_env())
+  try assert.equal(count_make_closures_expr(result.functions[0].body), 0)
+  try assert.equal(count_wraps_expr(result.functions[0].body), 0)
 }

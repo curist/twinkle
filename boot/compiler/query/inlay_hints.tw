@@ -6,7 +6,6 @@ use compiler.check_result.{CheckResult}
 use compiler.mono_type.{MonoType}
 use compiler.query.call_resolve
 use compiler.query.semantic.{SemanticSnapshot}
-use compiler.resolver.{ty_to_string_env}
 
 pub type InlayHintKind = { TypeHint, ParameterHint }
 
@@ -104,7 +103,7 @@ fn hints_from_let(ctx: HintCtx, ls: LetStmt) Vector<InlayHint> {
 
   case ctx.typed.type_map[ls.value.id] {
     .Some(ty) => {
-      label := ty_to_string_env(ctx.typed.env, ty)
+      label := ctx.typed.env.ty_to_string_env(ty)
       [InlayHint.{ position: ls.name_span.end(), label: ": ${label}", kind: .TypeHint }]
     },
     .None => [],
@@ -248,7 +247,7 @@ fn hints_from_for_pattern(ctx: HintCtx, fs: ForStmt) Vector<InlayHint> {
   }
 
   elem_ty := iter_element_type(iter_ty)
-  label := ty_to_string_env(ctx.typed.env, elem_ty)
+  label := ctx.typed.env.ty_to_string_env(elem_ty)
   [InlayHint.{ position: ps.end(), label: ": ${label}", kind: .TypeHint }]
 }
 
@@ -273,7 +272,7 @@ fn hints_from_collect_pattern(ctx: HintCtx, ce: CollectExpr) Vector<InlayHint> {
   }
 
   elem_ty := iter_element_type(iter_ty)
-  label := ty_to_string_env(ctx.typed.env, elem_ty)
+  label := ctx.typed.env.ty_to_string_env(elem_ty)
   [InlayHint.{ position: ps.end(), label: ": ${label}", kind: .TypeHint }]
 }
 
@@ -304,7 +303,7 @@ fn hints_from_closure_params(ctx: HintCtx, closure_expr: Expr, params: Vector<Pa
       continue
     }
 
-    label := ty_to_string_env(ctx.typed.env, param_types[i])
+    label := ctx.typed.env.ty_to_string_env(param_types[i])
     out = .append(InlayHint.{ position: p.name_span.end(), label: ": ${label}", kind: .TypeHint })
   }
 

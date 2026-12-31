@@ -15,7 +15,7 @@ use compiler.codegen.emit.helpers.{get_sum_layout_backend}
 use compiler.codegen.emit.split_values.{no_object, parts_of_object, split_locals, store_parts}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, TypeDef, ValType}
 use compiler.codegen.wasm_layout.{
-  WasmClosureLayout, WasmIteratorLayout, mono_to_key, part_types, travels_in_parts,
+  WasmClosureLayout, WasmIteratorLayout, mono_to_key, travels_in_parts,
 }
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
@@ -155,7 +155,7 @@ fn advance_function(step: MonoType, ctx: BackendContext) FuncDef {
     name: advance_sym(step, ctx.env),
     params: advance_params(),
     results: advance_results(iterator),
-    locals: part_types(sum),
+    locals: sum.part_types(),
     body: [
       .LocalGet(1),
       .RefTest(false, .Named(closure.closure_sym)),
@@ -213,7 +213,7 @@ fn next_function(result: MonoType, ctx: BackendContext) FuncDef {
   .{
     name: next_sym(result, ctx.env),
     params: [.Ref(true, .Named(layout.sym))],
-    results: part_types(option),
+    results: option.part_types(),
     locals: [.I32, layout.value_type, .Anyref],
     body: advance_into(1, layout, [.LocalGet(0)], [.LocalGet(0), .StructGet(layout.sym, s_seed)]).concat([
       .LocalGet(1),

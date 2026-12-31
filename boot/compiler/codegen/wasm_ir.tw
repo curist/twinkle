@@ -289,3 +289,330 @@ pub type ExportMeta = .{
 
 // ── ABI contract ─────────────────────────────────────────────────────
 pub type AbiContract = .{ param_types: Vector<ValType>, result_types: Vector<ValType> }
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+test "HeapType Named" {
+  h: HeapType = .Named("$Point")
+
+  case h {
+    .Named(s) => try assert.equal(s, "$Point"),
+    _ => try assert.fail("expected Named"),
+  }
+}
+
+test "HeapType all variants" {
+  // just verify all variants construct without error
+  _a: HeapType = .Any
+  _e: HeapType = .Eq
+  _i: HeapType = .I31
+  _f: HeapType = .Func
+  _n: HeapType = .None_
+  _x: HeapType = .Extern
+}
+
+test "ValType scalars" {
+  _a: ValType = .I8
+  _b: ValType = .I32
+  _c: ValType = .I64
+  _d: ValType = .F64
+  _e: ValType = .Anyref
+  _f: ValType = .I31ref
+  _g: ValType = .Funcref
+}
+
+test "ValType Ref" {
+  r: ValType = .Ref(false, .Named("$Array"))
+
+  case r {
+    .Ref(nullable, ht) => {
+      try assert.equal(nullable, false)
+
+      case ht {
+        .Named(s) => try assert.equal(s, "$Array"),
+        _ => try assert.fail("expected Named heap type"),
+      }
+    },
+    _ => try assert.fail("expected Ref"),
+  }
+}
+
+test "FieldDef construction" {
+  f := FieldDef.{ name: .Some("x"), writes: .BeforeShared, ty: .I64 }
+  name := case f.name {
+    .Some(s) => s,
+    .None => "",
+  }
+  try assert.equal(name, "x")
+  try assert.is_true(f.is_mutable())
+
+  case f.ty {
+    .I64 => {},
+    _ => try assert.fail("expected I64"),
+  }
+}
+
+test "TypeDef Struct" {
+  fields := [
+    FieldDef.{ name: .Some("tag"), writes: .Never, ty: .I32 },
+    FieldDef.{ name: .Some("val"), writes: .Never, ty: .I64 },
+  ]
+  td: TypeDef = .Struct("$MyStruct", fields, .None, false)
+
+  case td {
+    .Struct(name, fs, sup, nf) => {
+      try assert.equal(name, "$MyStruct")
+      try assert.equal(fs.len(), 2)
+      try assert.equal(nf, false)
+
+      case sup {
+        .None => {},
+        _ => try assert.fail("expected no supertype"),
+      }
+    },
+    _ => try assert.fail("expected Struct"),
+  }
+}
+
+test "TypeDef Array" {
+  elem := FieldDef.{ name: .None, writes: .BeforeShared, ty: .Anyref }
+  td: TypeDef = .Array("$ClosureEnv", elem)
+
+  case td {
+    .Array(name, f) => {
+      try assert.equal(name, "$ClosureEnv")
+      try assert.is_true(f.is_mutable())
+    },
+    _ => try assert.fail("expected Array"),
+  }
+}
+
+test "TypeDef FuncType" {
+  td: TypeDef = .FuncType("$ft_i64_i64", [.I64], [.I64])
+
+  case td {
+    .FuncType(name, ps, rs) => {
+      try assert.equal(name, "$ft_i64_i64")
+      try assert.equal(ps.len(), 1)
+      try assert.equal(rs.len(), 1)
+    },
+    _ => try assert.fail("expected FuncType"),
+  }
+}
+
+test "Instr constants" {
+  a: Instr = .I32Const(42)
+  b: Instr = .I64Const(100)
+  c: Instr = .F64Const(3.14)
+
+  case a {
+    .I32Const(n) => try assert.equal(n, 42),
+    _ => try assert.fail("expected I32Const"),
+  }
+
+  case b {
+    .I64Const(n) => try assert.equal(n, 100),
+    _ => try assert.fail("expected I64Const"),
+  }
+}
+
+test "Instr local ops" {
+  a: Instr = .LocalGet(0)
+  b: Instr = .LocalSet(1)
+  c: Instr = .LocalTee(2)
+
+  case a {
+    .LocalGet(i) => try assert.equal(i, 0),
+    _ => try assert.fail("expected LocalGet"),
+  }
+
+  case b {
+    .LocalSet(i) => try assert.equal(i, 1),
+    _ => try assert.fail("expected LocalSet"),
+  }
+
+  case c {
+    .LocalTee(i) => try assert.equal(i, 2),
+    _ => try assert.fail("expected LocalTee"),
+  }
+}
+
+test "Instr struct ops" {
+  a: Instr = .StructNew("$Point")
+  b: Instr = .StructGet("$Point", 0)
+  c: Instr = .StructSet("$Point", 1)
+
+  case a {
+    .StructNew(s) => try assert.equal(s, "$Point"),
+    _ => try assert.fail("expected StructNew"),
+  }
+
+  case b {
+    .StructGet(s, i) => {
+      try assert.equal(s, "$Point")
+      try assert.equal(i, 0)
+    },
+    _ => try assert.fail("expected StructGet"),
+  }
+}
+
+test "Instr call" {
+  a: Instr = .Call("$my_func")
+  b: Instr = .CallRef("$ft_closure")
+
+  case a {
+    .Call(s) => try assert.equal(s, "$my_func"),
+    _ => try assert.fail("expected Call"),
+  }
+
+  case b {
+    .CallRef(s) => try assert.equal(s, "$ft_closure"),
+    _ => try assert.fail("expected CallRef"),
+  }
+}
+
+test "Instr control flow Block" {
+  blk: Instr = .Block("$exit", .Some(.I64), [.I64Const(1)])
+
+  case blk {
+    .Block(label, result, body) => {
+      try assert.equal(label, "$exit")
+      try assert.equal(body.len(), 1)
+    },
+    _ => try assert.fail("expected Block"),
+  }
+}
+
+test "Instr If" {
+  inst: Instr = .If(.Some(.I32), [.I32Const(1)], [.I32Const(0)])
+
+  case inst {
+    .If(result, then_body, else_body) => {
+      try assert.equal(then_body.len(), 1)
+      try assert.equal(else_body.len(), 1)
+    },
+    _ => try assert.fail("expected If"),
+  }
+}
+
+test "FuncDef construction" {
+  f := FuncDef.{
+    name: "$add",
+    params: [.I64, .I64],
+    results: [.I64],
+    locals: [],
+    body: [.LocalGet(0), .LocalGet(1), .I64Add, .Return],
+  }
+  try assert.equal(f.name, "$add")
+  try assert.equal(f.params.len(), 2)
+  try assert.equal(f.results.len(), 1)
+  try assert.equal(f.body.len(), 4)
+}
+
+test "ImportDef construction" {
+  imp := ImportDef.{
+    module: "rt.core",
+    name: "print",
+    as_sym: "$rt_core__print",
+    params: [.Anyref],
+    results: [],
+  }
+  try assert.equal(imp.module, "rt.core")
+  try assert.equal(imp.name, "print")
+  try assert.equal(imp.as_sym, "$rt_core__print")
+  try assert.equal(imp.params.len(), 1)
+  try assert.equal(imp.results.len(), 0)
+}
+
+test "GlobalDef construction" {
+  g := GlobalDef.{
+    name: "$str_0",
+    writes: .ByTopLevel,
+    ty: .Ref(true, .Named("$String")),
+    init: [.RefNull(.Named("$String"))],
+  }
+  try assert.equal(g.name, "$str_0")
+  try assert.is_true(g.is_variable())
+  try assert.equal(g.init.len(), 1)
+}
+
+test "ExportDef construction" {
+  e := ExportDef.{ wasm_name: "main", func_sym: "$user__main" }
+  try assert.equal(e.wasm_name, "main")
+  try assert.equal(e.func_sym, "$user__main")
+}
+
+test "TableDef construction" {
+  t := TableDef.{ name: "$func_table", elem_type: .Funcref, min: 10, max: .Some(100) }
+  try assert.equal(t.name, "$func_table")
+  try assert.equal(t.min, 10)
+
+  case t.max {
+    .Some(n) => try assert.equal(n, 100),
+    .None => try assert.fail("expected Some"),
+  }
+}
+
+test "ElemDef construction" {
+  e := ElemDef.{ table: "$func_table", offset: [.I32Const(0)], func_syms: ["$f1", "$f2"] }
+  try assert.equal(e.table, "$func_table")
+  try assert.equal(e.func_syms.len(), 2)
+}
+
+test "DataSegment construction" {
+  d := DataSegment.{ name: "$data_0", offset: [.I32Const(0)], bytes: [104, 105] }
+  try assert.equal(d.name, "$data_0")
+  try assert.equal(d.bytes.len(), 2)
+}
+
+test "WasmModule empty" {
+  m := WasmModule.{
+    namespace: "user",
+    types: [],
+    imports: [],
+    funcs: [],
+    globals: [],
+    tables: [],
+    elems: [],
+    exports: [],
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .None,
+  }
+  try assert.equal(m.namespace, "user")
+  try assert.equal(m.types.len(), 0)
+  try assert.equal(m.funcs.len(), 0)
+}
+
+test "WasmModule with func" {
+  f := FuncDef.{
+    name: "$main",
+    params: [],
+    results: [],
+    locals: [.I64],
+    body: [.I64Const(0), .LocalSet(0)],
+  }
+  m := WasmModule.{
+    namespace: "user",
+    types: [],
+    imports: [],
+    funcs: [f],
+    globals: [],
+    tables: [],
+    elems: [],
+    exports: [ExportDef.{ wasm_name: "_start", func_sym: "$main" }],
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .Some("$main"),
+  }
+  try assert.equal(m.funcs.len(), 1)
+  try assert.equal(m.funcs[0].name, "$main")
+
+  case m.start {
+    .Some(s) => try assert.equal(s, "$main"),
+    .None => try assert.fail("expected start"),
+  }
+}

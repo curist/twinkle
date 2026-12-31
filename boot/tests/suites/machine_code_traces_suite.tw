@@ -69,7 +69,7 @@ fn made() Result<Made, String> {
   }
   files := registry.empty()
   for f in linked.code.debug_files {
-    files = registry.add_file_with_id(files, f.file_id, f.path, f.source)
+    files = .add_file_with_id(f.file_id, f.path, f.source)
   }
   .Ok(.{ pieces: program.functions, placed, tables, files })
 }

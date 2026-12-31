@@ -25,9 +25,7 @@ use compiler.query.declaration_text.{
 }
 use compiler.query.semantic.{SemanticSnapshot}
 use compiler.query.util.{find_map, find_map_indexed}
-use compiler.resolver.{
-  FunctionSig, ResolvedEnv, ResolvedTypeParam, ResolvedVariant, TypeEntry, ty_to_string_env,
-}
+use compiler.resolver.{FunctionSig, ResolvedEnv, ResolvedTypeParam, ResolvedVariant, TypeEntry}
 use compiler.tokens.{Token}
 use compiler.type_util
 use lib.source.span.{Span}
@@ -132,7 +130,7 @@ fn shown_type(ctx: HoverContext, ty: MonoType) HoverResult? {
     return .None
   }
 
-  ctx.shown(ty_to_string_env(ctx.typed.env, ty), .None)
+  ctx.shown(ctx.typed.env.ty_to_string_env(ty), .None)
 }
 
 // The type of a part of the code with an error in it.

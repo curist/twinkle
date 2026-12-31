@@ -18,7 +18,7 @@ use .equality.{
   types_with_generated_eq,
 }
 use .internal_error.{unexpected_program_message}
-use .mono_type.{MonoType, TypeId, stored_type, type_key}
+use .mono_type.{MonoType, TypeId, stored_type}
 use .one_field.{OneFieldRecords}
 use .parts
 use .resolver.{FunctionSig, ResolvedEnv}
@@ -208,7 +208,7 @@ fn spec_key(func_id: FuncId, type_args: Vector<MonoType>) String {
   parts: Vector<String> = []
 
   for ta in type_args {
-    parts = .append(type_key(ta))
+    parts = .append(ta.type_key())
   }
 
   "${func_id.id}|${parts.join("_")}"
@@ -216,7 +216,7 @@ fn spec_key(func_id: FuncId, type_args: Vector<MonoType>) String {
 
 // The spec_map key of a function without a body used as a value of type `ty`.
 fn value_key(func_id: FuncId, ty: MonoType) String {
-  "${func_id.id}|value|${type_key(ty)}"
+  "${func_id.id}|value|${ty.type_key()}"
 }
 
 // A closure needs a compiled function to call. Builtins and extern functions have none,
@@ -879,7 +879,7 @@ fn eq_method_id(ctx: MonoCtx, ty: MonoType) FuncId? {
 
 // `method_name` is that of an `EqualityFunction`.
 fn parts_eq_key(ty: MonoType, method_name: String) String {
-  "${method_name}|${type_key(ty)}"
+  "${method_name}|${ty.type_key()}"
 }
 
 fn equality_ops(ctx: MonoCtx) EqualityOps {

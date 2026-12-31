@@ -12,7 +12,7 @@ use compiler.lower_core.control_flow.{rewrite_index_loop_continue}
 use compiler.lower_core.helpers.{local_expr, record_get_expr, variant_pattern, void_expr}
 use compiler.lower_core.pattern_bindings.{lower_pattern_bindings, wrap_lowered}
 use compiler.lower_core.types.{find_field_index, iter_elem_type, type_id_from_mono}
-use compiler.mono_type.{MonoType, stored_type}
+use compiler.mono_type.{MonoType}
 use lib.source.span.{Span}
 
 // ── Shared indexed-iteration helpers ────────────────────────────────
@@ -50,7 +50,7 @@ fn setup_indexed_iter(
   // only if the record is somehow absent.
   lowering_info := ctx.iterable_lowering[iter_expr.id]
   elem_ty := case lowering_info {
-    .Some(i) => stored_type(i.elem_ty),
+    .Some(i) => i.elem_ty.stored_type(),
     .None => iter_elem_type(ar.expr.ty, ctx.env),
   }
   kind: IterableLoweringKind = case lowering_info {

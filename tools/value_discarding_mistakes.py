@@ -7,7 +7,7 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['value_discarding', 'unused_values', 'lint_command']
+SUITES = ['tests/programs/value_discarding.tw', 'tests/programs/unused_values.tw', 'tests/programs/lint_command.tw']
 CHECKER = 'compiler/checker.tw'
 LOWER = 'compiler/lower_core.tw'
 UNUSED = 'compiler/unused_values.tw'

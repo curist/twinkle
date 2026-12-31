@@ -26,9 +26,7 @@ uint64_t tw_allocated;
 #define tw_check_first(is_first) ((void)0)
 #endif
 
-static struct tw_thread *ends;
-
-bool tw_ends_program(const struct tw_thread *thread) { return thread && __atomic_load_n(&ends, __ATOMIC_ACQUIRE) == thread; }
+struct tw_thread *tw_ends;
 
 #ifdef TW_CHECK_STOPS
 void tw_check_ends(void) {
@@ -40,8 +38,10 @@ void tw_only_one_ends(void) {
   struct tw_thread *me = TW_STATE->room.thread, *nobody = 0;
   if (tw_ends_program(me)) return;
   tw_meet_at_end();
-  if (__atomic_compare_exchange_n(&ends, &nobody, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+  if (__atomic_compare_exchange_n(&tw_ends, &nobody, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
     tw_check_first(true);
+    // It may have any lock, and there are no collections and no turns any more. So its calls are ordinary ones from now on (twinkle_on_thread.h).
+    me->loop = 0;
     tw_keep_output();
     return;
   }
@@ -92,6 +92,7 @@ _Noreturn void tw_die(const char *message) { tw_die_with(message, strlen(message
 _Noreturn void tw_die_with(const char *message, size_t length) {
   struct tw_trace trace;
   tw_trace_calls(&trace, __builtin_frame_address(0), TW_STATE);
+  tw_trace_task_of_call(&trace);
   tw_end_with(message, length, &trace);
 }
 

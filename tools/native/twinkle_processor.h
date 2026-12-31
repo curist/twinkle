@@ -68,7 +68,7 @@ __attribute__((naked, noinline)) static void tw_switch(void **from, void *to) {
       "ldp x25, x26, [sp, #48]\n ldp x27, x28, [sp, #64]\n ldp x29, x30, [sp, #80]\n"
       "ldp d8, d9, [sp, #96]\n ldp d10, d11, [sp, #112]\n ldp d12, d13, [sp, #128]\n"
       "ldp d14, d15, [sp, #144]\n"
-      "add sp, sp, #160\n ret\n");
+      "add sp, sp, #160\n mov x0, #0\n ret\n");
 }
 static void *tw_new_place(char *end, void (*start)(void)) {
   uint64_t *registers = (uint64_t *)(TW_EMPTY_STACK(end) - TW_PLACE_SIZE);
@@ -91,7 +91,7 @@ __attribute__((naked, noinline)) static void tw_switch(void **from, void *to) {
   __asm__(
       "pushq %rbx\n pushq %rbp\n pushq %r12\n pushq %r13\n pushq %r14\n pushq %r15\n"
       "movq %rsp, (%rdi)\n movq %rsi, %rsp\n"
-      "popq %r15\n popq %r14\n popq %r13\n popq %r12\n popq %rbp\n popq %rbx\n ret\n");
+      "popq %r15\n popq %r14\n popq %r13\n popq %r12\n popq %rbp\n popq %rbx\n xorl %eax, %eax\n ret\n");
 }
 static void *tw_new_place(char *end, void (*start)(void)) {
   uint64_t *registers = (uint64_t *)(TW_EMPTY_STACK(end) - TW_PLACE_SIZE);

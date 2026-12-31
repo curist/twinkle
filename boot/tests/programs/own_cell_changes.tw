@@ -1,0 +1,68 @@
+//! The lint rule `changes-own-cell`.
+
+use @std.testing.assert
+
+use tests.helpers.lint_findings.{findings_of}
+
+declarations :=
+  \\type P = .{ count: Cell<Int>, name: String }
+  \\fn run(f: fn() Void) { f() }
+  \\fn make(f: fn(Int) Int) fn(Int) Int { f }
+  \\c := Cell.new(1)
+  \\d := Cell.new(1)
+  \\p := P.{ count: c, name: "" }
+  \\q := P.{ count: d, name: "" }
+  \\cells := [c, d]
+  \\
+
+/// The places in `line` that the rule reports.
+fn reported(line: String) Vector<String>!String {
+  source := "${declarations}${line}\n"
+  found := collect f in try findings_of("changes-own-cell", source) {
+    try assert.equal(f.edits.len(), 0)
+    source.slice(f.span.start(), f.span.end())
+  }
+  .Ok(found)
+}
+
+test "reported" {
+  for (line, places) in [
+    ("c.update(fn(old) { c.set(1)\n old })", ["c.set(1)"]),
+    ("x := c.update(fn(old) { c.update(fn(n) { n + 1 }) + old })", ["c.update(fn(n) { n + 1 })"]),
+    ("p.count.update(fn(old) { p.count.set(1)\n old })", ["p.count.set(1)"]),
+    ("cells[0].update(fn(old) { cells[1].set(1)\n old })", []),
+    ("fn f() Int { c.update(fn(old) { if old > 1 { c.set(1) }\n old }) }", ["c.set(1)"]),
+    ("c.update(fn(old) { for i in 0..3 { c.set(i) }\n old })", ["c.set(i)"]),
+    ("c.update(fn(old) { defer c.set(1)\n old })", ["c.set(1)"]),
+    ("run(fn() { c.update(fn(old) { c.set(1)\n old }) })", ["c.set(1)"]),
+    // The name means another cell only from there on.
+    ("c.update(fn(old) { c.set(1)\n c := d\n c.set(2)\n old })", ["c.set(1)"]),
+    (
+      "c.update(fn(old) { d.update(fn(o) { d.set(1)\n o })\n c.set(old)\n old })",
+      ["c.set(old)", "d.set(1)"],
+    ),
+  ] {
+    try assert.equal((line, try reported(line)), (line, places))
+  }
+}
+
+test "not reported" {
+  for line in [
+    "c.update(fn(old) { d.set(1)\n old })",
+    "p.count.update(fn(old) { q.count.set(1)\n old })",
+    "c.update(fn(old) { old + c.get() })",
+    "c.set(1)\nc.update(fn(old) { old })\nc.set(2)",
+    // Another cell with the same name.
+    "c.update(fn(c) { c + 1 })",
+    "c.update(fn(old) { c := Cell.new(0)\n c.set(1)\n old })",
+    "c.update(fn(old) { for c in cells { c.set(1) }\n old })",
+    "c.update(fn(old) { (c, _) := (d, 1)\n c.set(1)\n old })",
+    "c.update(fn(old) { case Option.Some(d) { .Some(c) => c.set(1), .None => {} }\n old })",
+    "fn f(p: P) { p.count.update(fn(old) { p := q\n p.count.set(1)\n old }) }",
+    // That can run later, or before.
+    "c.update(fn(old) { later := fn() { c.set(1) }\n if old > 100 { later() }\n old })",
+    "c.update(make(fn(old) { old }))",
+  ] {
+    try assert.equal((line, try reported(line)), (line, []))
+  }
+}

@@ -1,10 +1,11 @@
-// What `server_costs.tw` asks about itself. cost_check.py adds the first function to its copy of the runtime.
+// What `server_costs.tw` asks about itself. cost_check.py adds the first two functions to its copy of the runtime.
 #include <libproc.h>
 #include <stdint.h>
 #include <unistd.h>
 
-// Collects, and gives the bytes of the objects that are left.
-int64_t tw_measure_in_use(void);
+void tw_ask_to_collect(void);
+// The bytes of the objects that this collection left, and 0 before it.
+int64_t tw_in_use(void);
 
 static inline int64_t instructions(void) {
   struct rusage_info_v4 used;

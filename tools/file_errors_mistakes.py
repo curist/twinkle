@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Checks that boot/tests/suites/file_errors_suite.tw notices an operation of `@std.fs` that gives an error with a wrong path.
+"""Checks that boot/tests/library/file_errors.tw notices an operation of `@std.fs` that gives an error with a wrong path.
 
     python3 tools/file_errors_mistakes.py [--compiler TWK] [--jobs N]
 
-The suite runs with a copy of the module. In each run one place that puts a path into an error has another one. The places are found in the source, so
+The tests run with a copy of the module. In each run one place that puts a path into an error has another one. The places are found in the source, so
 that a new operation without a test shows up here.
 """
 import argparse
@@ -15,8 +15,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SUITE = 'file_errors_suite'
-# The last argument of what makes an error of a path in a function that programs call, and what `rename` puts in. TMPDIR is not for the suite.
+# The last argument of what makes an error of a path in a function that programs call, and what `rename` puts in. TMPDIR is not for the tests.
 PLACES = re.compile(r'(?<=, )path(?=\)+$)|(?<=error_at\()path(?=, \.Other)|(?<=\n    found\[0\],\n    cond \{\n      found\[1\] == "" => )path'
                     r'|(?<=e\.path = )from|(?<=e\.new_path = \.Some\()to|(?<=\$\{from\})\$\{to\}|(?<=")\$\{from\}(?=\$\{to\})', re.M)
 NAME = re.compile(r'^(?:pub )?fn (\w+)', re.M)
@@ -29,16 +28,15 @@ def main():
     args = p.parse_args()
     with open(f'{ROOT}/boot/stdlib/fs.tw', encoding='utf-8') as f:
         module = f.read()
-    with open(f'{ROOT}/boot/tests/suites/{SUITE}.tw', encoding='utf-8') as f:
-        suite = f.read().replace('use @std.fs\n', 'use fs\n')
+    with open(f'{ROOT}/boot/tests/library/file_errors.tw', encoding='utf-8') as f:
+        tests = f.read().replace('use @std.fs\n', 'use fs\n')
 
     def outcome(source):
         with tempfile.TemporaryDirectory() as folder:
-            for name, text in [('twinkle.toml', ''), ('fs.tw', source), (f'{SUITE}.tw', suite),
-                               ('main.tw', f'use @std.testing as runner\nuse {SUITE}\nrunner.run_all([{SUITE}.suite()])\n')]:
+            for name, text in [('twinkle.toml', ''), ('fs.tw', source), ('file_errors.tw', tests)]:
                 with open(f'{folder}/{name}', 'w', encoding='utf-8') as f:
                     f.write(text)
-            done = subprocess.run([args.compiler, 'run', f'{folder}/main.tw'], cwd=ROOT, capture_output=True, text=True, errors='replace',
+            done = subprocess.run([args.compiler, 'test', f'{folder}/file_errors.tw'], cwd=ROOT, capture_output=True, text=True, errors='replace',
                                   env={**os.environ, 'NO_COLOR': '1'})
         total = re.search(r'^Ran \d+ tests: \d+ passed(, \d+ failed)?', done.stdout, re.M)
         return 'does not run: ' + (done.stderr or done.stdout)[-600:] if not total else 'notices' if total[1] else 'passes'

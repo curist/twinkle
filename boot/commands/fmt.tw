@@ -104,7 +104,7 @@ fn format_files(files: Vector<String>, check: Bool) FmtOutcome {
       },
     }
     reg := registry.empty()
-    added := registry.add_file(reg, file, source)
+    added := reg.add_file(file, source)
     file_id := added.file_id
     lexed := lexer.lex(source, file_id)
     parsed_mod := parser.parse_tokens(source, file_id, lexed.value, lexed.diagnostics)

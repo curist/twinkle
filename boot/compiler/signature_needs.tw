@@ -15,7 +15,7 @@ use .dict_keys.{HashedType, is_key_type, unsupported_key_error}
 use .equality.{has_primitive_eq, is_eq_signature}
 use .function_id.{FunctionId}
 use .growing_types.{Flow, flows_into, growing_call_error}
-use .mono_type.{MonoType, type_key}
+use .mono_type.{MonoType}
 use .needs.{Body, BodyUse, Failure, FunctionUse, Need, add_need}
 use .resolver.{FunctionSig, ResolvedEnv}
 use .type_util.{
@@ -396,7 +396,7 @@ fn method(at: UseSite, ty: MonoType, name: String) UseSite {
     return at
   }
 
-  seen_as := "${name} ${type_key(ty)}"
+  seen_as := "${name} ${ty.type_key()}"
 
   if at.seen.has(seen_as) {
     return at

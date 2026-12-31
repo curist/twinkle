@@ -482,3 +482,91 @@ pub fn format_diagnostics(reg: registry.FileRegistry, diags: Vector<DiagKind>) S
 
   lines.join("\n")
 }
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use lib.source.span
+
+fn s(start: Int, end: Int) Span {
+  span.new(0, start, end)
+}
+
+test "has_errors is false for empty list" {
+  try assert.is_false(has_errors([]))
+}
+
+test "has_errors is false for warnings only" {
+  w := DiagKind.Warning(.UnusedImport(.{ span: s(0, 5), binding: "foo", acts_on_load: false }))
+  try assert.is_false(has_errors([w]))
+}
+
+test "has_errors is true when any error present" {
+  e := DiagKind.Error(.ParseError(GenericDiag.{ span: s(0, 5), message: "oops", help_lines: [] }))
+  try assert.is_true(has_errors([e]))
+}
+
+test "has_errors is true when errors mixed with warnings" {
+  e := DiagKind.Error(.UndefinedVar(.{ span: s(0, 3), name: "x" }))
+  w := DiagKind.Warning(.UnusedImport(.{ span: s(4, 9), binding: "unused", acts_on_load: false }))
+  try assert.is_true(has_errors([w, e]))
+}
+
+test "span from Error.ParseError" {
+  k := DiagKind.Error(.ParseError(GenericDiag.{ span: s(10, 20), message: "msg", help_lines: [] }))
+  try assert.equal(k.span().start(), 10)
+  try assert.equal(k.span().end(), 20)
+}
+
+test "span from Error.UndefinedVar" {
+  k := DiagKind.Error(.UndefinedVar(.{ span: s(5, 8), name: "foo" }))
+  try assert.equal(k.span().start(), 5)
+  try assert.equal(k.span().end(), 8)
+}
+
+test "span from Error.WrongArity" {
+  k := DiagKind.Error(.WrongArity(.{ span: s(1, 4), expected: 2, found: 3 }))
+  try assert.equal(k.span().start(), 1)
+}
+
+test "span from Error.TypeMismatch" {
+  k := DiagKind.Error(
+    .TypeMismatch(.{ span: s(3, 7), expected: MonoType.Int, found: MonoType.Bool }),
+  )
+  try assert.equal(k.span().start(), 3)
+  try assert.equal(k.span().end(), 7)
+}
+
+test "span from Error.MissingVariants" {
+  k := DiagKind.Error(
+    .MissingVariants(
+      .{
+        span: s(2, 9),
+        scrutinee_ty: MonoType.Bool,
+        missing: .{
+          patterns: [.Bool(true), .Bool(false)],
+          has_more: false,
+          gives_value: false,
+          has_error: true,
+          start: 2,
+          open: 7,
+          close: 8,
+          arm_starts: [],
+          comma_at: .None,
+        },
+      },
+    ),
+  )
+  try assert.equal(k.span().start(), 2)
+}
+
+test "span from Error.DuplicateField" {
+  k := DiagKind.Error(.DuplicateField(.{ span: s(10, 15), name: "x", first: s(0, 5) }))
+  try assert.equal(k.span().start(), 10)
+}
+
+test "span from Warning.UnusedImport" {
+  k := DiagKind.Warning(.UnusedImport(.{ span: s(0, 10), binding: "bar", acts_on_load: false }))
+  try assert.equal(k.span().start(), 0)
+  try assert.equal(k.span().end(), 10)
+}

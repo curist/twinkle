@@ -10,7 +10,6 @@ use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{
   PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, PreparedPattern, SlotId, SlotInfo,
 }
-use compiler.builtins as bi
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.dense_table_plan.{dense_table_plan}
 use compiler.codegen.wasm_layout.{mono_to_key}
@@ -115,7 +114,7 @@ fn scan_op(op: PreparedOp, builtins: BuiltinRegistry, is_init: Bool, out: ScanRe
       }
 
       case callee {
-        .AGlobalFunc(fid) => case bi.entry(builtins, fid) {
+        .AGlobalFunc(fid) => case builtins.entry(fid) {
           .Some(_) => {
             cur.direct_builtin_calls[fid.id] = true
             cur

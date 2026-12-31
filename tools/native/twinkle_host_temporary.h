@@ -4,12 +4,17 @@
 // ── New ones ──────────────────────────────────────────────────────────────────────────────
 
 // `path` ends with six X, which become a name that nobody had. The error, or 0.
-static int tw_make_temporary(char *path, bool is_folder) {
+struct tw_new_name {
+  char *path;
+  bool is_folder;
+  int error;
+};
+static void tw_make_temporary(void *c) {
+  struct tw_new_name *n = c;
   tw_check_outside();
-  int fd = -1, error = 0;
-  if (is_folder ? !mkdtemp(path) : (fd = mkostemp(path, O_CLOEXEC)) < 0) error = tw_errno();
+  int fd = -1;
+  if (n->is_folder ? !mkdtemp(n->path) : (fd = mkostemp(n->path, O_CLOEXEC)) < 0) n->error = tw_errno();
   if (fd >= 0) close(fd);
-  return error;
 }
 // The path of a new file or folder in the folder `above`, or why there is none.
 static tw_ref tw_new_temporary(tw_ref above, bool is_folder) {
@@ -19,10 +24,11 @@ static tw_ref tw_new_temporary(tw_ref above, bool is_folder) {
   size_t length = strcmp(folder, "/") ? strlen(folder) : 0;
   char *path = tw_buffer(folder, length + sizeof name);
   memcpy(path + length, name, sizeof name);
-  int error = TW_OUTSIDE(tw_make_temporary(path, is_folder));
-  tw_ref r = error ? tw_failure(error) : tw_new_text(path);
+  struct tw_new_name n = {.path = path, .is_folder = is_folder};
+  tw_call(tw_make_temporary, &n);
+  tw_ref r = n.error ? tw_failure(n.error) : tw_new_text(path);
   free(path);
-  return tw_new_result(error != 0, r);
+  return tw_new_result(n.error != 0, r);
 }
 static tw_ref host_twinkle_runtime_make_temp_dir(tw_ref above) { return tw_new_temporary(above, true); }
 static tw_ref host_twinkle_runtime_make_temp_file(tw_ref above) { return tw_new_temporary(above, false); }
@@ -166,10 +172,14 @@ static void tw_remove_folder(struct tw_removal *r) {
 }
 
 // The first error, or 0.
-static int tw_remove_whole(struct tw_removal *r) {
+static void tw_remove_whole(void *c) {
+  struct tw_removal *r = c;
   tw_check_outside();
   struct stat info;
-  if (lstat(r->path, &info)) return r->error = tw_errno();
+  if (lstat(r->path, &info)) {
+    r->error = tw_errno();
+    return;
+  }
   bool folder = S_ISDIR(info.st_mode);
   if (folder ? rmdir(r->path) : unlink(r->path)) {
     int error = tw_errno();
@@ -179,13 +189,13 @@ static int tw_remove_whole(struct tw_removal *r) {
       tw_note_error(r, error, false);
     }
   }
-  return r->error;
 }
 // The status, and the entry that it is about.
 static tw_ref host_twinkle_runtime_remove_all(tw_ref path) {
   char *name = tw_path(path);
   struct tw_removal r = {.path = name};
-  int error = name ? TW_OUTSIDE(tw_remove_whole(&r)) : TW_NO_PATH;
+  if (name) tw_call(tw_remove_whole, &r);
+  int error = name ? r.error : TW_NO_PATH;
   tw_ref found = tw_new_array(2);
   tw_put(found, 0, tw_done(error, name));
   tw_put(found, 1, tw_new_text(r.where ? r.where : ""));

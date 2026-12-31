@@ -35,6 +35,8 @@ BUILDS = {
     'one range': ['-O2', '-DTW_THREADS=1', ONE, SMALL, *LOOKS],
     'one range, -O0': ['-O0', '-DTW_THREADS=1', ONE, SMALL, *LOOKS],
     'two ranges, 8 threads': ['-O2', '-DTW_THREADS=8', '-DTW_RANGES=2', SMALL, *LOOKS],
+    # Each call of the system takes long, and another thread runs tasks in the meantime.
+    'two ranges, 3 threads, long calls': ['-O2', '-DTW_THREADS=3', '-DTW_RANGES=2', '-DTW_LONG_CALLS', SMALL, *LOOKS],
 }
 if 'check' in check.BUILDS:
     BUILDS['sanitizers'] = ['--check', '--strip-debug', '-DTW_THREADS=1', ONE]
@@ -47,7 +49,7 @@ CASES = [
     ('overflows', 50, 5, OVERFLOWS), ('deadlock', 10, 4, None),
 ]
 WITH_TASKS = [f'{HERE}/programs/{name}.tw' for name in ('channels', 'tasks', 'tasks_as_values', 'task_errors')] + sorted(glob.glob(f'{HERE}/programs/tasks/*.tw'))
-RANGES, LOOP = 'twinkle_ranges.c', 'twinkle_loop.c'
+RANGES, LOOP, TURNS = 'twinkle_ranges.c', 'twinkle_loop.c', 'twinkle_turns.c'
 # A name, the file, a pattern that is there once, what comes in its place, and the case and its count. Whatever else than what it should print shows
 # that somebody noticed it, unless there is a text that it has to say.
 MISTAKES = [
@@ -65,21 +67,17 @@ WITH_THE_COLLECTOR = [
 ]
 
 # The same for system/ranges.c. These say what is wrong.
-DRIVER = ['-O2', '-DTW_NEVER_FREE', '-DTW_THREADS=4', '-DTW_RANGES=2', '-DTW_LONG_CALL=5', *LOOKS]
-# In this one a call holds up a task that is ready, and the program has to say so.
-HELD_UP = """note: a task is ready, but it has waited for about 10 s for another one, which has been in the same call since then, in `call_waits`.
-  Two tasks can be tied like this when more than 2 have started and not ended. The call may only be slow. But if it waits for
-  something that the other task does, neither will ever go on. Then let fewer tasks run at once, or use a call with a time limit.
-"""
-MOMENTS = ['out', 'in', 'fair', 'asks', 'both_wait', 'call', 'long_turn']
+DRIVER = ['-O2', '-DTW_NEVER_FREE', '-DTW_THREADS=4', '-DTW_RANGES=2', *LOOKS]
+MOMENTS = ['out', 'in', 'fair', 'asks', 'both_wait', 'call', 'line', 'long_turn']
 MISTAKES_AT_MOMENTS = [
-    ('two tasks run in the same range', r'\} else if \(r->in_use\) \{', '} else if (false) {', 'asks', 'a stack is copied aside while its task runs'),
-    ('who is in the line of a range is forgotten', r'struct task \*next = take\(&r->line\);', 'struct task *next = 0;', 'asks', 'a turn does not end although'),
-    ('nobody is asked to end a turn', r'if \(!t->was_stopped\) __atomic_fetch_or[^;]*;', '{}', 'asks', 'a turn does not end although'),
-    ('nobody says that a call holds up a task', r'waits \? t->holds_up \+ 1 : 0', '0', 'call', 'says nothing'),
-    ('a range is free while a stack is copied aside', r'r->in_use = r->has_memory = true;', 'r->has_memory = true;', 'out', 'a task runs while its range is used for a copy'),
-    ('a range is free while a stack is copied back', r'r->in_use = r->has_memory = true;', 'r->has_memory = true;', 'in', 'a task runs while its range is used for a copy'),
-    ('who comes last to the line of a range is first', r'    add\(&r->line, t\);', '    t->next = r->line.first;\n    r->line.first = t;\n    if (!t->next) r->line.last = t;',
+    ('two tasks run in the same range', RANGES, r'\} else if \(r->user && [^{]*\{', '} else if (false) {', 'asks', 'a stack is copied aside while its task runs'),
+    ('who is in the line of a range is forgotten', RANGES, r'struct task \*next = take\(&r->line\);', 'struct task *next = 0;', 'asks', 'a turn does not end although'),
+    ('nobody is asked to end a turn', RANGES, r'if \(!t->was_stopped\) __atomic_fetch_or[^;]*;', '{}', 'asks', 'a turn does not end although'),
+    ('a call keeps the range of its task', RANGES, r'!tw_take_out_of_call\(r->user\)', 'true', 'call', 'a task waits in the line of a range that only a call uses'),
+    ('nobody looks who is in the line of a call', TURNS, r'return ready \|\| [^;]*;', 'return ready;', 'line', 'a task stays in the line of a range that only a call uses'),
+    ('a range is free while a stack is copied aside', RANGES, r'\n  r->user = me;', '', 'out', 'a task runs while its range is used for a copy'),
+    ('a range is free while a stack is copied back', RANGES, r'\n  r->user = me;', '', 'in', 'a task runs while its range is used for a copy'),
+    ('who comes last to the line of a range is first', RANGES, r'    add\(&r->line, t\);', '    t->next = r->line.first;\n    r->line.first = t;\n    if (!t->next) r->line.last = t;',
      'fair', 'a task had to wait although others got several turns'),
 ]
 
@@ -138,13 +136,13 @@ def main():
         def at_moment(exe, case):
             got = subprocess.run(limited(natively([exe, case]), 60), capture_output=True, text=True, errors='replace', timeout=600)
             not_killed(got.returncode, [exe, case])
-            return None if (got.stdout, got.stderr, got.returncode) == ('ok\n', HELD_UP if case == 'call' else '', 0) else f'{got.returncode} {got.stdout}{got.stderr[:200] or 'says nothing'}'
+            return None if (got.stdout, got.stderr, got.returncode) == ('ok\n', '', 0) else f'{got.returncode} {got.stdout}{got.stderr[:200] or 'says nothing'}'
         driver = build_driver('ranges')
         for case in MOMENTS:
             report(f'two ranges, 4 threads, {case}', at_moment(driver, case))
-        for n, (name, pattern, replacement, case, says) in enumerate(MISTAKES_AT_MOMENTS):
+        for n, (name, file, pattern, replacement, case, says) in enumerate(MISTAKES_AT_MOMENTS):
             here = f'{folder}/moment_{n}'
-            problem = copy_of_runtime(here, RANGES, pattern, replacement)
+            problem = copy_of_runtime(here, file, pattern, replacement)
             if not problem:
                 os.makedirs(f'{here}/system')
                 shutil.copy(f'{HERE}/system/ranges.c', f'{here}/system')
@@ -166,7 +164,8 @@ def main():
             if problem := copy_of_runtime(here, file, pattern, replacement):
                 return problem, ''
             exe = build(f'program {n}', BUILDS['one range'], here)
-            found = problem_of(exe, case, count, environment)
+            # On a busy machine turns can end at other moments. Then it happens that the deep task is never copied while it is deep.
+            found = next(filter(None, (problem_of(exe, case, count, environment) for _ in range(5))), None)
             return (None if found and all(s in found for s in says) else f'nobody notices it: {found}'), found
         mistakes = [({}, m) for m in MISTAKES] + [(often(1), m) for m in WITH_THE_COLLECTOR]
         for (_, m), (problem, found) in zip(mistakes, pool.map(noticed, enumerate(mistakes))):

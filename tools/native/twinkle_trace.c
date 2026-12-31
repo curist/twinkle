@@ -19,22 +19,24 @@
 #define MOST (sizeof((struct tw_trace *)0)->at / sizeof(uint64_t))
 
 // Adds what the frames from `frame` on return to. What is no frame on this stack ends the list, as the 0 does that a stack
-// starts with. Without any frame there are none.
-static void add_returns(struct tw_trace *trace, const uint64_t *frame, const struct tw_state *stack) {
+// starts with. Without any frame there are none. The bytes of the stack can be somewhere else, `moved` from where they belong.
+static void add_returns(struct tw_trace *trace, const uint64_t *frame, const struct tw_state *stack, ptrdiff_t moved) {
   const char *least = tw_start_of_stack(stack);
   while (trace->count < MOST && frame && (const char *)frame >= least && (const char *)(frame + 2) <= (const char *)stack
          && !((uintptr_t)frame & 7)) {
-    if (frame[1]) trace->at[trace->count++] = frame[1];
+    const uint64_t *now = (const uint64_t *)((const char *)frame + moved);
+    if (now[1]) trace->at[trace->count++] = now[1];
     least = (const char *)(frame + 2);
-    frame = (const uint64_t *)frame[0];
+    frame = (const uint64_t *)now[0];
   }
 }
 
 void tw_trace_calls(struct tw_trace *trace, const void *frame, const struct tw_state *stack) {
   trace->count = 1;
   trace->at[0] = 0;
-  add_returns(trace, frame, stack);
+  add_returns(trace, frame, stack, 0);
 }
+void tw_trace_more_calls(struct tw_trace *trace, const void *frame, const struct tw_state *stack, ptrdiff_t moved) { add_returns(trace, frame, stack, moved); }
 
 // The function there may have been about to make its frame. Whether it has one is for the
 // renderer to find out, which has the tables for it. So the address that a function without a frame returns to comes
@@ -61,7 +63,7 @@ void tw_trace_overflow(struct tw_trace *trace, const void *signal_context, const
   trace->at[0] = at;
   trace->at[1] = caller;
   trace->count = 2;
-  add_returns(trace, (const uint64_t *)frame, stack);
+  add_returns(trace, (const uint64_t *)frame, stack, 0);
 }
 
 // ── The end ───────────────────────────────────────────────────────────────────────────────

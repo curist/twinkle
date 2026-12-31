@@ -14,7 +14,7 @@ from compiler_mistakes import main
 NAMES = 'compiler/symbol_names.tw'
 LINKER = 'compiler/codegen/linker.tw'
 
-SUITES = ['symbol_names', 'linker']
+SUITES = ['symbol_names', 'compiler/codegen/linker.tw']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
@@ -32,7 +32,7 @@ MISTAKES = [
     ('the folder of the project is in a name', NAMES, '.Extern(rel) => ("@extern/", rel)', '.Extern(_) => ("@extern/", file)'),
     # Where the types come from
     ('the types are those that the first module knows', 'compiler/module_compiler.tw',
-     'program_env(state.shared_env, ', 'program_env(env, '),
+     'program_env(state.shared_env, ', 'program_env(result.env, '),
 ]
 
 if __name__ == '__main__':

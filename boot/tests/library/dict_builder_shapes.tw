@@ -1,0 +1,73 @@
+use @std.testing.assert
+
+// Temporary suite: drives node_build_bottom_up via the engineered-hash seam
+// (Dict.build_dense_test / d.get_by_hash). Removed with the seam once real
+// MutDict tests exist. What a key really hashes to depends on the secrets of the
+// running program, so engineered hashes are the way to choose the shape of a tree:
+// its collision / deep-prefix builder paths.
+
+test "seam builds and looks up distinct entries in order" {
+  d := Dict.build_dense_test([10, 20, 30], [1, 2, 3], [100, 200, 300])
+  try assert.equal(d.len(), 3)
+  try assert.equal(d.get_by_hash(10, 1), .Some(100))
+  try assert.equal(d.get_by_hash(20, 2), .Some(200))
+  try assert.equal(d.get_by_hash(30, 3), .Some(300))
+  ks := d.keys()
+  try assert.equal(ks.len(), 3)
+  try assert.equal(ks[0], 1)
+  try assert.equal(ks[1], 2)
+  try assert.equal(ks[2], 3)
+}
+
+test "empty dense input yields empty dict" {
+  empty: Vector<Int> = []
+  d := Dict.build_dense_test(empty, empty, empty)
+  try assert.equal(d.len(), 0)
+  try assert.equal(d.keys().len(), 0)
+  try assert.equal(d.get_by_hash(0, 0), .None)
+}
+
+test "singleton dense input yields a one-entry dict" {
+  d := Dict.build_dense_test([42], [7], [700])
+  try assert.equal(d.len(), 1)
+  try assert.equal(d.get_by_hash(42, 7), .Some(700))
+  try assert.equal(d.get_by_hash(42, 8), .None)
+  ks := d.keys()
+  try assert.equal(ks.len(), 1)
+  try assert.equal(ks[0], 7)
+}
+
+test "keys with one hash that differ in the high half only" {
+  other := 7 + (1 << 32)
+  d := Dict.build_dense_test([42, 42], [7, other], [1, 2])
+  try assert.equal(d.get_by_hash(42, 7), .Some(1))
+  try assert.equal(d.get_by_hash(42, other), .Some(2))
+  try assert.equal(d.get_by_hash(42, 7 - (1 << 32)), .None)
+}
+
+test "deep shared hash prefix builds a nested node chain" {
+  // low 50 bits equal (fragments 0..9 shared); differ at bit 50 (fragment 10)
+  shared_lo := 5
+  h_a := shared_lo
+  h_b := shared_lo + (1 << 50)
+  d := Dict.build_dense_test([h_a, h_b], [111, 222], [1, 2])
+  try assert.equal(d.len(), 2)
+  try assert.equal(d.get_by_hash(h_a, 111), .Some(1))
+  try assert.equal(d.get_by_hash(h_b, 222), .Some(2))
+
+  // wrong hash must miss even with a real key
+  try assert.equal(d.get_by_hash(h_a, 222), .None)
+}
+
+test "equal full hash with distinct keys forms a retrievable collision" {
+  h := 1 << 40 // any shared 64-bit hash
+  d := Dict.build_dense_test([h, h], [11, 22], [1, 2])
+  try assert.equal(d.len(), 2)
+  try assert.equal(d.get_by_hash(h, 11), .Some(1))
+  try assert.equal(d.get_by_hash(h, 22), .Some(2))
+  try assert.equal(d.get_by_hash(h, 33), .None)
+  ks := d.keys()
+  try assert.equal(ks.len(), 2)
+  try assert.equal(ks[0], 11) // bulk order construction preserves dense insertion order
+  try assert.equal(ks[1], 22)
+}

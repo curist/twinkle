@@ -1,0 +1,337 @@
+//! Tests for the `--lib` export-surface selection in module_compiler.
+//!
+//! Each test compiles a tiny .tw source through `compile_source_lib`, the
+//! in-memory equivalent of a `twk build --lib`, then inspects the resulting
+//! `anf.lib_exports` (the eligible surface) and `warnings` (members skipped as
+//! ineligible). v1 exports only primitive `pub` members; generics and
+//! non-primitive types are skipped with a warning rather than exported.
+
+use @std.testing.assert
+
+use compiler.codegen.codegen
+use compiler.core_ir.{LibExport, LibField, LibType}
+use compiler.pipeline
+use compiler.query.analysis_diag.{AnalysisDiag}
+
+fn find_export(exports: Vector<LibExport>, name: String) LibExport? {
+  for e in exports {
+    if e.name == name {
+      return .Some(e)
+    }
+  }
+  .None
+}
+
+fn is_function_target(e: LibExport) Bool {
+  case e.target {
+    .Function(_) => true,
+    .Value(_) => false,
+  }
+}
+
+fn lib_type_eq(p: LibType, want: LibType) Bool {
+  case p {
+    .Int => case want {
+      .Int => true,
+      _ => false,
+    },
+    .Float => case want {
+      .Float => true,
+      _ => false,
+    },
+    .Bool => case want {
+      .Bool => true,
+      _ => false,
+    },
+    .Byte => case want {
+      .Byte => true,
+      _ => false,
+    },
+    .Void => case want {
+      .Void => true,
+      _ => false,
+    },
+    .Str => case want {
+      .Str => true,
+      _ => false,
+    },
+    .Fn(ps, r) => case want {
+      .Fn(wps, wr) => if ps.len() != wps.len() {
+        false
+      } else {
+        ok := lib_type_eq(r, wr)
+        for i in 0..ps.len() {
+          if !lib_type_eq(ps[i], wps[i]) {
+            ok = false
+          }
+        }
+        ok
+      },
+      _ => false,
+    },
+    .Vec(e) => case want {
+      .Vec(we) => lib_type_eq(e, we),
+      _ => false,
+    },
+    .Dct(k, v) => case want {
+      .Dct(wk, wv) => lib_type_eq(k, wk) and lib_type_eq(v, wv),
+      _ => false,
+    },
+    .Rec(n, _, fs) => case want {
+      .Rec(wn, _, wfs) => if n != wn or fs.len() != wfs.len() {
+        false
+      } else {
+        ok := true
+        for i in 0..fs.len() {
+          if fs[i].name != wfs[i].name or !lib_type_eq(fs[i].ty, wfs[i].ty) {
+            ok = false
+          }
+        }
+        ok
+      },
+      _ => false,
+    },
+    .OneField(f) => case want {
+      .OneField(wf) => f.name == wf.name and lib_type_eq(f.ty, wf.ty),
+      _ => false,
+    },
+  }
+}
+
+// Join every warning message so a test can assert a member was skipped without
+// depending on warning ordering.
+fn warning_text(warnings: Vector<AnalysisDiag>) String {
+  parts := collect w in warnings {
+    w.kind.message()
+  }
+  parts.join("\n")
+}
+
+eligible_src: String = "pub fn add(a: Int, b: Int) Int {\n  a + b\n}\n\npub fn is_positive(n: Int) Bool {\n  n > 0\n}\n\npub pi: Float = 3.14159\n"
+
+test "selects primitive pub fn with its param/return kinds" {
+  artifacts := try pipeline.compile_source_lib(eligible_src)
+  add := try find_export(artifacts.opt.lib_exports, "add").ok_or("add not exported")
+  try assert.equal(is_function_target(add), true)
+  try assert.equal(add.wasm_name, "add")
+  try assert.equal(add.params.len(), 2)
+  try assert.equal(lib_type_eq(add.params[0], .Int), true)
+  try assert.equal(lib_type_eq(add.params[1], .Int), true)
+  try assert.equal(lib_type_eq(add.ret, .Int), true)
+}
+
+test "Bool return is carried through" {
+  artifacts := try pipeline.compile_source_lib(eligible_src)
+  f := try find_export(artifacts.opt.lib_exports, "is_positive").ok_or("missing")
+  try assert.equal(lib_type_eq(f.ret, .Bool), true)
+}
+
+test "primitive pub value global is exported as a getter" {
+  artifacts := try pipeline.compile_source_lib(eligible_src)
+  pi := try find_export(artifacts.opt.lib_exports, "pi").ok_or("pi not exported")
+  try assert.equal(is_function_target(pi), false)
+  try assert.equal(pi.wasm_name, "__get_pi")
+  try assert.equal(pi.params.len(), 0)
+  try assert.equal(lib_type_eq(pi.ret, .Float), true)
+}
+
+test "String param and return are exported as Str, not skipped" {
+  src := "${eligible_src}\npub fn greet(name: String) String {\n  name\n}\n"
+  artifacts := try pipeline.compile_source_lib(src)
+  greet := try find_export(artifacts.opt.lib_exports, "greet").ok_or("greet not exported")
+  try assert.equal(is_function_target(greet), true)
+  try assert.equal(greet.params.len(), 1)
+  try assert.equal(lib_type_eq(greet.params[0], .Str), true)
+  try assert.equal(lib_type_eq(greet.ret, .Str), true)
+  try assert.equal(warning_text(artifacts.warnings).contains("greet"), false)
+}
+
+test "String pub value global is exported as a Str getter" {
+  src := "${eligible_src}\npub greeting: String = \"hi\"\n"
+  artifacts := try pipeline.compile_source_lib(src)
+  g := try find_export(artifacts.opt.lib_exports, "greeting").ok_or("greeting not exported")
+  try assert.equal(is_function_target(g), false)
+  try assert.equal(g.wasm_name, "__get_greeting")
+  try assert.equal(g.params.len(), 0)
+  try assert.equal(lib_type_eq(g.ret, .Str), true)
+}
+
+test "fn-typed param is selected with a recursive Fn descriptor" {
+  src := "${eligible_src}\npub fn each(name: String, f: fn(String) Void) Void {\n  f(name)\n}\n"
+  artifacts := try pipeline.compile_source_lib(src)
+  e := try find_export(artifacts.opt.lib_exports, "each").ok_or("each not exported")
+  try assert.equal(e.params.len(), 2)
+  try assert.equal(lib_type_eq(e.params[0], .Str), true)
+  try assert.equal(lib_type_eq(e.params[1], .Fn([.Str], .Void)), true)
+}
+
+test "value-returning fn-typed param is eligible" {
+  src := "${eligible_src}\npub fn pick(n: Int, p: fn(Int) Bool) Bool {\n  p(n)\n}\n"
+  artifacts := try pipeline.compile_source_lib(src)
+  e := try find_export(artifacts.opt.lib_exports, "pick").ok_or("pick not exported")
+  try assert.equal(lib_type_eq(e.params[1], .Fn([.Int], .Bool)), true)
+}
+
+test "Vector/Dict/record params are selected as recursive descriptors" {
+  src := "pub type Pt = .{ x: Int, y: Int }\n\npub fn f(xs: Vector<Int>, m: Dict<String, Int>, p: Pt) Pt {\n  p\n}\n"
+  artifacts := try pipeline.compile_source_lib(src)
+  e := try find_export(artifacts.opt.lib_exports, "f").ok_or("f missing")
+  try assert.equal(lib_type_eq(e.params[0], .Vec(.Int)), true)
+  try assert.equal(lib_type_eq(e.params[1], .Dct(.Str, .Int)), true)
+  want_pt := LibType.Rec(
+    "Pt",
+    "",
+    [LibField.{ name: "x", ty: .Int }, LibField.{ name: "y", ty: .Int }],
+  )
+  try assert.equal(lib_type_eq(e.params[2], want_pt), true)
+  try assert.equal(lib_type_eq(e.ret, want_pt), true)
+}
+
+test "Vector<Byte> param is eligible as a byte-element vector, not skipped" {
+  src := "pub fn size(bytes: Vector<Byte>) Int {\n  bytes.len()\n}\n"
+  artifacts := try pipeline.compile_source_lib(src)
+  e := try find_export(artifacts.opt.lib_exports, "size").ok_or("size missing")
+  try assert.equal(lib_type_eq(e.params[0], .Vec(.Byte)), true)
+  try assert.equal(warning_text(artifacts.warnings).contains("size"), false)
+}
+
+test "fn with compound arg is skipped with a warning" {
+  src := "${eligible_src}\npub fn go(f: fn(Vector<Int>) Void) Void {\n  {}\n}\n"
+  artifacts := try pipeline.compile_source_lib(src)
+  try assert.equal(find_export(artifacts.opt.lib_exports, "go").is_some(), false)
+  try assert.str_contains(warning_text(artifacts.warnings), "`go`")
+}
+
+test "generic pub fn is skipped with a warning" {
+  src := "${eligible_src}\npub fn identity<T>(x: T) T {\n  x\n}\n"
+  artifacts := try pipeline.compile_source_lib(src)
+  try assert.equal(find_export(artifacts.opt.lib_exports, "identity").is_some(), false)
+  try assert.str_contains(warning_text(artifacts.warnings), "`identity`")
+}
+
+test "fn with an opaque type is skipped with a warning, since the host would get the fields" {
+  src :=
+    \\pub opaque type Box = .{ x: Int }
+    \\pub fn made() Box { .{ x: 1 } }
+    \\pub fn width(b: Box) Int { b.x }
+    \\
+
+  artifacts := try pipeline.compile_source_lib(src)
+  try assert.equal(artifacts.opt.lib_exports.len(), 0)
+  try assert.str_contains(warning_text(artifacts.warnings), "`made`")
+  try assert.str_contains(warning_text(artifacts.warnings), "`width`")
+}
+
+test "non-pub functions are neither exported nor warned about" {
+  src := "${eligible_src}\nfn secret() Int {\n  42\n}\n"
+  artifacts := try pipeline.compile_source_lib(src)
+  try assert.equal(find_export(artifacts.opt.lib_exports, "secret").is_some(), false)
+  try assert.equal(warning_text(artifacts.warnings).contains("secret"), false)
+}
+
+test "callback lib export emits constructor + host import" {
+  src := "pub fn each(name: String, f: fn(String) Void) Void {\n  f(name)\n}\n"
+  artifacts := try pipeline.compile_source_lib(src)
+  wat := codegen.codegen(artifacts.opt, artifacts.env, artifacts.builtins)
+  try assert.str_contains(wat, "__lib_make_cb_str__void")
+  try assert.str_contains(wat, "cb_str__void")
+}
+
+test "callback lib export with a Byte leaf codegens (Byte is a valid cb tag)" {
+  // Byte is an eligible callback leaf; the native cb-signature tag must
+  // handle it (i32) rather than trap on a supposed non-leaf.
+  src := "pub fn feed(b: Byte, f: fn(Byte) Void) Void {\n  f(b)\n}\n"
+  artifacts := try pipeline.compile_source_lib(src)
+  wat := codegen.codegen(artifacts.opt, artifacts.env, artifacts.builtins)
+  try assert.str_contains(wat, "__lib_make_cb_i32__void")
+  try assert.str_contains(wat, "cb_i32__void")
+}
+
+test "export_type_json nests fn descriptors, leaves stay bare strings" {
+  try assert.equal(codegen.export_type_json(.Str), "\"str\"")
+  try assert.equal(codegen.export_type_json(.Int), "\"int\"")
+  try assert.equal(
+    codegen.export_type_json(.Fn([.Str], .Void)),
+    "{\"kind\":\"fn\",\"args\":[\"str\"],\"ret\":\"void\"}",
+  )
+  try assert.equal(
+    codegen.export_type_json(.Fn([.Int], .Bool)),
+    "{\"kind\":\"fn\",\"args\":[\"int\"],\"ret\":\"bool\"}",
+  )
+  try assert.equal(codegen.export_type_json(.Byte), "\"byte\"")
+  try assert.equal(codegen.export_type_json(.Vec(.Int)), "{\"kind\":\"vec\",\"elem\":\"int\"}")
+  try assert.equal(codegen.export_type_json(.Vec(.Byte)), "{\"kind\":\"vec\",\"elem\":\"byte\"}")
+  try assert.equal(
+    codegen.export_type_json(.Dct(.Str, .Int)),
+    "{\"kind\":\"dict\",\"key\":\"str\",\"val\":\"int\"}",
+  )
+  try assert.equal(
+    codegen.export_type_json(.Rec("Pt", "$Pt$t30", [.{ name: "x", ty: .Int }])),
+    "{\"kind\":\"rec\",\"name\":\"Pt\",\"id\":\"Pt$t30\",\"fields\":[[\"x\",\"int\"]]}",
+  )
+}
+
+test "a record with one field keeps its shape for the host" {
+  src :=
+    \\pub type Address = .{ at: Int }
+    \\pub type Block = .{ start: Address, size: Int }
+    \\pub type Many = .{ all: Vector<Address> }
+    \\pub fn first(m: Many) Address { m.all[0] }
+    \\pub fn block(a: Address) Block { .{ start: a, size: 1 } }
+    \\
+
+  artifacts := try pipeline.compile_source_lib(src)
+  address := LibType.OneField(.{ name: "at", ty: .Int })
+  first := try find_export(artifacts.opt.lib_exports, "first").ok_or("missing")
+  try assert.is_true(lib_type_eq(first.params[0], .OneField(.{ name: "all", ty: .Vec(address) })))
+  try assert.is_true(lib_type_eq(first.ret, address))
+  try assert.equal(
+    codegen.export_type_json(first.params[0]),
+    "{\"kind\":\"field\",\"name\":\"all\",\"of\":{\"kind\":\"vec\",\"elem\":{\"kind\":\"field\",\"name\":\"at\",\"of\":\"int\"}}}",
+  )
+  wat := codegen.codegen(artifacts.opt, artifacts.env, artifacts.builtins)
+  try assert.is_false(wat.contains("Address"))
+
+  // The runtime of the host has to know such records.
+  try assert.str_contains(wat, "\"one_field_records\"")
+  block := try find_export(artifacts.opt.lib_exports, "block").ok_or("missing")
+  try assert.is_true(
+    lib_type_eq(
+      block.ret,
+      .Rec("Block", "", [.{ name: "start", ty: address }, .{ name: "size", ty: .Int }]),
+    ),
+  )
+}
+
+test "a fn with a record that contains itself is skipped with a warning" {
+  src :=
+    \\pub type Tree = .{ children: Vector<Tree> }
+    \\pub type Node = .{ value: Int, all: Vector<Node> }
+    \\pub fn tree() Tree { .{ children: [] } }
+    \\pub fn node() Node { .{ value: 1, all: [] } }
+    \\pub fn one() Int { 1 }
+    \\
+
+  artifacts := try pipeline.compile_source_lib(src)
+  try assert.equal(artifacts.opt.lib_exports.len(), 1)
+  try assert.str_contains(warning_text(artifacts.warnings), "`tree`")
+  try assert.str_contains(warning_text(artifacts.warnings), "`node`")
+}
+
+test "a fn with a function in a record of more fields is skipped with a warning" {
+  src :=
+    \\pub type Step = .{ go: fn(Int) Int }
+    \\pub type Beside = .{ step: Step, n: Int }
+    \\pub fn step() Step { .{ go: fn(x: Int) { x } } }
+    \\pub fn beside() Beside { .{ step: step(), n: 1 } }
+    \\
+
+  artifacts := try pipeline.compile_source_lib(src)
+  try assert.equal(artifacts.opt.lib_exports.len(), 1)
+  try assert.str_contains(warning_text(artifacts.warnings), "`beside`")
+}
+
+test "a non-lib compile selects no exports even with pub members" {
+  artifacts := try pipeline.compile_source(eligible_src)
+  try assert.equal(artifacts.opt.lib_exports.len(), 0)
+}

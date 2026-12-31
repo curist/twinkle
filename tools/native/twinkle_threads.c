@@ -4,13 +4,17 @@
 #include <unistd.h>
 
 struct tw_thread *tw_threads, *tw_stopper, *tw_asleep;
+uint32_t tw_can_help;
+#ifdef TW_CHECK_STOPS
+uint64_t tw_slept_after_calls;
+#endif
 pthread_mutex_t tw_heap_lock = PTHREAD_MUTEX_INITIALIZER;
 
 #define ME (TW_STATE->room.thread)
 
 static bool somebody_runs(void) {
   for (const struct tw_thread *t = tw_threads; t; t = t->next) {
-    if (t->doing == TW_RUNS) return true;
+    if (__atomic_load_n(&t->doing, __ATOMIC_SEQ_CST) == TW_RUNS) return true;
   }
   return false;
 }
@@ -23,10 +27,17 @@ _Noreturn void tw_wrong(const char *what) {
   _exit(70);
 }
 static void now_stops_all(bool so) { stops_all = so; }
+// With the lock. Who sleeps has done all that follows, and nobody comes after it.
+static bool somebody_looks(void) {
+  for (const struct tw_thread *t = tw_threads; t; t = t->next) {
+    if (!t->sleeps && __atomic_load_n(&t->looks, __ATOMIC_SEQ_CST)) return true;
+  }
+  return false;
+}
 static void check_waits(void) {
   for (const struct tw_thread *t = tw_asleep; t; t = t->next_asleep) {
     if (!tw_stopper) tw_wrong("a thread stands still, and nobody told it that the others go on");
-    if (t == tw_stopper && stops_all && !somebody_runs()) tw_wrong("a thread waits until all stand still, and nobody told it that they do");
+    if (t == tw_stopper && stops_all && !somebody_runs() && !somebody_looks()) tw_wrong("a thread waits until all stand still, and nobody told it that they do");
 #ifdef TW_COLLECTOR
     const char *why = tw_forgotten_in_marking(t);
     if (why) tw_wrong(why);
@@ -35,11 +46,12 @@ static void check_waits(void) {
 }
 static void check_others_stand(void) {
   for (const struct tw_thread *t = tw_threads; t; t = t->next) {
-    if (t != tw_stopper && t->doing == TW_RUNS) tw_wrong("a thread runs while another one has stopped all");
+    if (t != tw_stopper && !(__atomic_load_n(&t->stack->asked, __ATOMIC_RELAXED) & TW_STAND_STILL)) tw_wrong("a stop is over all threads, and nobody asked the stack that one of them uses");
+    if (t != tw_stopper && __atomic_load_n(&t->doing, __ATOMIC_SEQ_CST) == TW_RUNS && !__atomic_load_n(&t->looks, __ATOMIC_SEQ_CST)) tw_wrong("a thread runs while another one has stopped all");
   }
 }
 void tw_check_asked(void) {
-  if (tw_stopper && !(__atomic_load_n(&TW_STATE->asked, __ATOMIC_RELAXED) & TW_STAND_STILL)) tw_wrong("a thread goes on, because nobody asked it to stand still");
+  if (tw_stopper && !(__atomic_load_n(&ME->stack->asked, __ATOMIC_RELAXED) & TW_STAND_STILL)) tw_wrong("a thread goes on, because nobody asked it to stand still");
 }
 void tw_check_stopped(void) {
   if (tw_stopper != ME) tw_wrong("objects move while other threads can run");
@@ -56,7 +68,7 @@ int tw_threads_that_wait(void) {
 }
 void tw_check_outside(void) {
   if (tw_ends_program(ME)) return;
-  if (ME->doing != TW_IS_OUTSIDE) tw_wrong("a thread waits for something, and has not said that it is outside");
+  if (!tw_is_outside(ME)) tw_wrong("a thread waits for something, and has not said that it is outside");
 }
 #else
 #define check_waits()
@@ -74,8 +86,12 @@ void tw_unlock_heap(void) { unlock(); }
 void tw_fall_asleep(struct tw_thread *me) {
   me->sleeps = true;
   me->next_asleep = tw_asleep;
+  tw_asleep = me;
   // Who marks looks at this without the lock.
-  __atomic_store_n(&tw_asleep, me, __ATOMIC_RELAXED);
+  if (tw_stands(me)) __atomic_store_n(&tw_can_help, tw_can_help + 1, __ATOMIC_RELAXED);
+#ifdef TW_CHECK_STOPS
+  tw_slept_after_calls += me->looks;
+#endif
   check_waits();
   while (me->sleeps) pthread_cond_wait(&me->wakes_up, &tw_heap_lock);
 }
@@ -85,7 +101,8 @@ void tw_wake_up(struct tw_thread *t) {
   t->sleeps = false;
   struct tw_thread **at = &tw_asleep;
   while (*at != t) at = &(*at)->next_asleep;
-  __atomic_store_n(at, t->next_asleep, __ATOMIC_RELAXED);
+  *at = t->next_asleep;
+  if (tw_stands(t)) __atomic_store_n(&tw_can_help, tw_can_help - 1, __ATOMIC_RELAXED);
   pthread_cond_signal(&t->wakes_up);
 }
 
@@ -97,15 +114,18 @@ void tw_check_free(void) {
 }
 #endif
 
-// With the lock. The watcher looks without it, and what it sees can be over a moment later.
-static void now_does(struct tw_thread *t, int what) { __atomic_store_n(&t->doing, what, __ATOMIC_RELAXED); }
+// With the lock, for a thread that is not in a call. Others look without it, and what they see can be over a moment later.
+static void now_does(struct tw_thread *t, int what) { __atomic_store_n(&t->doing, what, __ATOMIC_SEQ_CST); }
+
+static void tell_if_nobody_runs(void) {
+  if (tw_stopper && !somebody_runs()) tw_wake_up(tw_stopper);
+}
 
 // This thread does not run any more.
 static void does(struct tw_thread *me, int what) {
-  tw_check_asked();
   tw_check_free();
   now_does(me, what);
-  if (tw_stopper && !somebody_runs()) tw_wake_up(tw_stopper);
+  tell_if_nobody_runs();
 }
 
 static void wait_until_others_go_on(struct tw_thread *me) {
@@ -183,6 +203,7 @@ uint64_t tw_stop_from(uint64_t *registers, char *place) {
   me->place = place;
   tw_check_free();
   lock();
+  tw_check_asked();
   if (tw_stopper) {
     does(me, TW_STANDS);
     wait_until_others_go_on(me);
@@ -209,32 +230,69 @@ void tw_go_on(void) {
   unlock();
 }
 
+// With the lock, before and after.
+static void stand_until_others_go_on(struct tw_thread *me) {
+  if (tw_stopper) does(me, TW_STANDS);
+  wait_until_others_go_on(me);
+}
+
 uint64_t tw_stand_from(uint64_t *registers, char *place) {
   struct tw_thread *me = ME;
   me->place = place;
   lock();
-  if (tw_stopper) does(me, TW_STANDS);
-  wait_until_others_go_on(me);
+  tw_check_asked();
+  stand_until_others_go_on(me);
   unlock();
   return 0;
 }
 
+// Whoever stops the others may have asked it on the stack that it used before the call. It sees for itself.
+void tw_stand_after_call(struct tw_thread *me) {
+  lock();
+  stand_until_others_go_on(me);
+  unlock();
+}
+
+void tw_tell_stopper(void) {
+  lock();
+  tw_check_asked();
+  tell_if_nobody_runs();
+  // That was all, so `unlock` can see whether somebody is forgotten. This thread may be the last one that looks.
+  tw_now_looks(ME, false);
+  unlock();
+}
+
 uint64_t tw_outside_from(uint64_t *registers, char *place) {
   struct tw_thread *me = ME;
-  // It may have this lock already, and there is no collection any more that it could hold up.
+  // It may have the lock already, and there is no collection any more that it could hold up.
   if (tw_ends_program(me)) return 0;
+  tw_check_free();
   me->place = place;
-  lock();
-  does(me, TW_IS_OUTSIDE);
-  unlock();
+  tw_goes_outside(me);
   return 0;
 }
 
 void tw_outside_end(void) {
   struct tw_thread *me = ME;
   if (tw_ends_program(me)) return;
+  // It has no task that somebody could want to go on, so nobody takes its place.
+  tw_is_back(me);
+}
+
+void tw_is_back_without_place(struct tw_thread *me) {
+  // Whoever took the place has the lock of the scheduler until all that belongs to the call is with its new owners. Before that, this thread
+  // must not go on: it would change `call`, and a stop would ask a stack that is not the one in use a moment later.
+  tw_now_awaits_taker(me);
+  tw_lock_tasks(), tw_unlock_tasks();
   lock();
   wait_until_others_go_on(me);
-  me->reads = 0; // not before, since the collector may look at it
   unlock();
+  tw_now_looks(me, false);
+  me->reads = 0;
+  me->lost_place = true;
+}
+
+bool tw_take_place(struct tw_thread *t) {
+  enum tw_doing outside = TW_IS_OUTSIDE;
+  return __atomic_compare_exchange_n(&t->doing, &outside, TW_HAS_LOST_PLACE, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
 }

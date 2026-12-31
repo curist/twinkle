@@ -86,10 +86,9 @@ pub type MemberNames = .{
   source: overlay.SourceText,
   env: ResolvedEnv,
   errors: Vector<diag.DiagKind>,
-  // Methods on types of other modules. No other module of the program may have them too.
+  // Methods on types of other modules, and in a circle also those that another member has. Which modules of the program have them
+  // too is found later, see `method_clashes`.
   methods: Vector<OwnMethod>,
-  // Errors for those that another member has.
-  taken: Vector<diag.DiagKind>,
 }
 
 pub type Outcome = {
@@ -660,7 +659,6 @@ pub fn published_before(unit: Unit, key: Int) UnitResult? {
           env: unit.base_env,
           errors: [],
           methods: published[i].methods,
-          taken: [],
         }
       },
       changes: collect canonical, i in unit.members {

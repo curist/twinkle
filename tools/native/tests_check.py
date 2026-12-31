@@ -289,6 +289,8 @@ def main():
         problem = copy_of_runtime(small, *SMALL)
         project = Project('full', small)
         project.write('full.tw', FULL)
+        # The limit of whoever runs this would replace the share.
+        project.environment.pop('TW_HEAP_MB', None)
         tests, out, err, code = project.test('full.tw')
         said = 'out of memory: the program holds too much for 200 MB, its share while 2 tests run at a time (TW_HEAP_MB sets another limit)'
         report('a full memory says whose share it was', problem or ('' if said in out and [mark for mark, _, _ in tests] == ['✗', '✓'] else f'{out}{err}'))

@@ -122,7 +122,7 @@ fn snap_update_mode() Bool {
 fn assert_snapshot(fixture_path: String) Result<Void, String> {
   src := try read_fixture(fixture_path)
   reg := registry.empty()
-  result := registry.add_file(reg, fixture_path, src)
+  result := reg.add_file(fixture_path, src)
   parsed := parser.parse(src, result.file_id)
   actual := diag.format_diagnostics(reg, parsed.diagnostics)
   base := fixture_path.slice(0, fixture_path.len() - 3)

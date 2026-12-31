@@ -10,7 +10,7 @@ use compiler.codegen.growing_arrays.{BuilderStep, GrowingArray}
 use compiler.codegen.runtime.arr.{first_ROOM, pv_TAIL_LEN}
 use compiler.codegen.runtime.owned_vec.{own_FLAT, pv_LEN, pv_OWN, pv_TAIL}
 use compiler.codegen.wasm_ir.{Instr, ValType}
-use compiler.elem_family.{ElemFamily, elem_mono, family_boxed}
+use compiler.elem_family.{ElemFamily, family_boxed}
 
 /// The variables that hold the array, besides the slot of the builder.
 pub fn locals_of(array: GrowingArray) Vector<ValType> {
@@ -130,7 +130,7 @@ fn push_element(v: Vars, fam: ElemFamily, elem: PreparedAtom, ctx: EmitCtx, fns:
   mono := if boxed {
     fns.atom_mono(elem, ctx)
   } else {
-    elem_mono(fam)
+    fam.elem_mono()
   }
   with_elem := fn(at: Vector<Instr>) Vector<Instr> { emit_coerce_stack(
     fns.atom_val_type(elem, ctx),

@@ -18,7 +18,7 @@ use compiler.query.unit.{
   MemberNames, StoreChange, Unit, UnitResult, merge_import_interface, reserved_name_diags, started,
 }
 use compiler.resolver.{
-  ExportedType, ModuleExports, OwnMethod, ResolvedEnv, TypeEntry, duplicate_method, duplicate_type,
+  ExportedType, ModuleExports, OwnMethod, ResolvedEnv, TypeEntry, duplicate_type,
   has_top_level_statements, with_modules_of_cycle,
 }
 use lib.source.diagnostics as diag
@@ -330,31 +330,21 @@ fn resolve_group_references(
   .{ unit, members: resolved }
 }
 
-/// For each member, the errors for methods that another member has too. `own` has the methods of each.
-fn duplicate_methods_of_group(members: Vector<GroupMember>, own: Vector<Vector<OwnMethod>>) Vector<
-  Vector<diag.DiagKind>,
-> {
-  collect m, i in members {
-    diags: Vector<diag.DiagKind> = []
+fn is_same_method(a: OwnMethod, b: OwnMethod) Bool {
+  a.tid == b.tid and a.name == b.name
+}
 
-    for method in own[i] {
-      if !method.imported {
-        continue
-      }
-
-      for other, j in members {
-        // Of two modules that re-export the type, only one gets the error.
-        same := own[j].any(fn(o) { o.tid == method.tid
-          and o.name == method.name and (!o.imported or other.canonical.compare(m.canonical) == .Lt) })
-
-        if i != j and same {
-          diags = .append(duplicate_method(method, other.canonical))
-          break
-        }
-      }
-    }
-
-    diags
+/// For each member, those of its methods that another member has too. `own` has the methods of each.
+fn shared_methods(own: Vector<Vector<OwnMethod>>) Vector<Vector<OwnMethod>> {
+  collect methods, i in own {
+    methods.filter(fn(method) {
+      own
+        .take(i)
+        .concat(own.drop(i + 1))
+        .any(fn(others) {
+          others.any(fn(other) { is_same_method(method, other) })
+        })
+    })
   }
 }
 
@@ -509,17 +499,17 @@ pub fn check_cycle(unit: Unit, key: Int?) UnitResult {
   }
 
   methods: Vector<Vector<OwnMethod>> = Vector.make(members.len(), [])
-  taken: Vector<Vector<diag.DiagKind>> = Vector.make(members.len(), [])
+  shared := methods
 
   // This needs types without another error, such as circular aliases.
   if step_c.all(fn(mc) { mc.resolved_diags.len() == 0 }) {
     own := collect mc in step_c {
       mc.resolved_env.own_methods(mc.parsed.module)
     }
-    taken = duplicate_methods_of_group(step_c, own)
-    methods = own.map(fn(all) {
-      all.filter(fn(m) { m.imported })
-    })
+    shared = shared_methods(own)
+    methods = collect all, i in own {
+      all.filter(fn(m) { m.imported or shared[i].any(fn(other) { is_same_method(m, other) }) })
+    }
     step_c = collect mc in step_c {
       env := inject_group_member_types(mc.resolved_env, resolved_bundle, true)
       mc.resolved_diags = unit.duplicate_imports(mc.dep_plan, env)
@@ -534,12 +524,11 @@ pub fn check_cycle(unit: Unit, key: Int?) UnitResult {
       env: mc.resolved_env,
       errors: missing[i].diags.concat(mc.resolved_diags),
       methods: methods[i],
-      taken: taken[i],
     }
   }
 
   // As without a cycle, a module is only checked if all names that it imports are clear.
-  if names.any(fn(n) { n.errors.len() + n.taken.len() > 0 }) {
+  if names.any(fn(n) { n.errors.len() > 0 }) or shared.any(fn(all) { all.len() > 0 }) {
     done.changes = forget
     return done.ends_with(.Unresolved, names)
   }

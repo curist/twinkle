@@ -17,7 +17,7 @@
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Binding, bind_all}
 use compiler.core_ir.{Param}
-use compiler.mono_type.{MonoType, TypeId, map_parts, type_key}
+use compiler.mono_type.{MonoType, TypeId}
 use compiler.opt.analysis.{map_bodies}
 use compiler.resolver.{ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam}
 use compiler.type_util.{subst_type_params, type_parts}
@@ -70,7 +70,7 @@ fn leads_back(declared: OneFieldRecords, id: Int) Bool {
   for pending.len() > 0 {
     ty := pending[pending.len() - 1]
     pending = .drop_last()
-    key := type_key(ty)
+    key := ty.type_key()
 
     if seen.has(key) {
       continue
@@ -101,9 +101,9 @@ fn in_full(r: OneFieldRecords, ty: MonoType) MonoType {
   case ty {
     .Named(tid, args) => case r.fields[tid.id] {
       .Some(field) => r.in_full(subst_type_params(field.ty, field.params, args)),
-      .None => map_parts(ty, fn(part) { r.in_full(part) }),
+      .None => ty.map_parts(fn(part) { r.in_full(part) }),
     },
-    _ => map_parts(ty, fn(part) { r.in_full(part) }),
+    _ => ty.map_parts(fn(part) { r.in_full(part) }),
   }
 }
 
@@ -139,7 +139,7 @@ pub fn of(r: OneFieldRecords, ty: MonoType) MonoType {
   }
 
   // The arguments go first, so the result has no such record in it either.
-  inner := map_parts(ty, fn(part) { r.of(part) })
+  inner := ty.map_parts(fn(part) { r.of(part) })
   r.field_of(inner).unwrap_or(inner)
 }
 

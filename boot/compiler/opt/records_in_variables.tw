@@ -37,7 +37,7 @@ use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom, 
 use compiler.anf_analysis.{collect_pattern_bindings, op_atoms}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId, Param}
-use compiler.mono_type.{MonoType, TypeId, fields_type_id}
+use compiler.mono_type.{MonoType, TypeId}
 use compiler.opt.analysis.{Step, followed_by, map_operands, next_local_id}
 use compiler.opt.record_facts.{RecordFacts, is_record, record_facts}
 use compiler.opt.record_shapes.{Handed, OwnCall, Results, Shape, Version}
@@ -365,7 +365,7 @@ pub fn returning_fields(
   results: Dict<Int, FuncId>,
 ) AnfFunctionDef? {
   ty := case func.return_ty {
-    .Named(tid, args) => MonoType.Named(fields_type_id(tid), args),
+    .Named(tid, args) => MonoType.Named(tid.fields_type_id(), args),
     _ => return .None,
   }
   ctx := context(env, builtins, versions)
@@ -765,7 +765,7 @@ fn fields_returned(w: Walk, id: Int, ty: MonoType) (Walk, Atom) {
     w = w2
     atoms = .append(.{ field: .{ id: i }, value })
   }
-  w.hold(.ARecord(fields_type_id(r.tid), atoms), .Some(ty), r.sp)
+  w.hold(.ARecord(r.tid.fields_type_id(), atoms), .Some(ty), r.sp)
 }
 
 // The end of a way, with a mark for what is still to be done there.
@@ -1013,11 +1013,11 @@ fn push_call(w: Walk, local: LocalId, f: FuncId, args: Vector<Atom>, sp: Span, e
   case w.types[local.id] {
     .Some(.Named(tid, args)) => {
       ty := MonoType.Named(tid, args)
-      (w1, given) := w.hold(by_fields, .Some(.Named(fields_type_id(tid), args)), sp)
+      (w1, given) := w.hold(by_fields, .Some(.Named(tid.fields_type_id(), args)), sp)
       w = w1
       fields: Vector<Field> = []
       for t, i in field_types(w.ctx.env, ty).unwrap() {
-        get := AnfOp.ARecordGet(given, .{ id: i }, fields_type_id(tid))
+        get := AnfOp.ARecordGet(given, .{ id: i }, tid.fields_type_id())
         (w2, value) := w.hold(get, .Some(t), sp)
         w = w2
         fields = .append(.{ value: .Some(.Plain(value)), in_base: false })

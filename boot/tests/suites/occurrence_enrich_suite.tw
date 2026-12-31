@@ -39,7 +39,7 @@ fn nth_offset(src: String, needle: String, n: Int) Int {
 }
 
 fn at_nth(idx: occ.OccurrenceIndex, src: String, needle: String, n: Int) occ.Occurrence? {
-  occ.occurrence_at_offset(idx, nth_offset(src, needle, n))
+  idx.occurrence_at_offset(nth_offset(src, needle, n))
 }
 
 fn has(idx: occ.OccurrenceIndex, name: String, kind: occ.SymbolKind, role: occ.OccurrenceRole) Bool {

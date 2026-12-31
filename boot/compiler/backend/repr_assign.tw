@@ -23,7 +23,7 @@ use compiler.codegen.wasm_layout.{
   val_type_of_mono,
 }
 use compiler.elem_family.{ElemFamily, elem_family_of, family_by_pvec_name}
-use compiler.mono_type.{MonoType, is_fields}
+use compiler.mono_type.{MonoType}
 use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 
@@ -105,7 +105,7 @@ fn in_parts(repr: ReprKind, env: ResolvedEnv) ReprKind {
     } else {
       repr
     },
-    .TypedRef(mono) => if is_fields(mono) {
+    .TypedRef(mono) => if mono.is_fields() {
       .SplitFields(mono)
     } else {
       repr

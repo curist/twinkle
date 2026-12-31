@@ -36,7 +36,7 @@ use compiler.anf_analysis.{op_atoms}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.wasm_layout.{passed_types}
 use compiler.core_ir.{LocalId}
-use compiler.mono_type.{MonoType, fields_type_id}
+use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{Step, followed_by}
 use compiler.opt.record_parameters.{Added, next_func_id, returning}
 use compiler.opt.record_shapes.{Results, Version}
@@ -227,7 +227,7 @@ fn making_the_record(f: AnfFunctionDef, g: AnfFunctionDef, env: ResolvedEnv) Anf
     steps = .append(
       .{
         local,
-        op: .ARecordGet(.ALocal(given), .{ id: i }, fields_type_id(tid)),
+        op: .ARecordGet(.ALocal(given), .{ id: i }, tid.fields_type_id()),
         span: span.unknown(),
       },
     )

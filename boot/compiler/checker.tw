@@ -14,8 +14,7 @@ use lib.source.span.{Span}
 use .ast.{
   BinOp, Block, BreakStmt, CaseArm, CaseEnd, CollectExpr, CondArm, ContinueStmt, DeferStmt, Expr,
   ForStmt, FunctionDecl, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt,
-  Stmt, StringPart, TypeExpr, UnOp, logical_chain, pattern_leaf_idents, pattern_variables,
-  punned_value, rebinds_of, returns_early,
+  Stmt, StringPart, TypeExpr, UnOp, rebinds_of,
 }
 use .builtin_refs
 use .case_coverage.{CoverageCtx}
@@ -26,7 +25,7 @@ use .equality.{is_eq_signature}
 use .function_id.{FunctionId, builtin_function, builtin_module}
 use .graph_scc.{strongly_connected}
 use .lint_finding.{LintFinding}
-use .mono_type.{MonoType, TypeId, type_key}
+use .mono_type.{MonoType, TypeId}
 use .needs.{FunctionUse}
 use .resolver.{
   FunctionSig, ResolvedEnv, ResolvedField, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant,
@@ -2017,7 +2016,7 @@ fn prove_contract(
   }
 
   // Types of two modules can have the same name, so the key uses their ids.
-  base_key := "${type_key(zonked)}::${contract.name()}"
+  base_key := "${zonked.type_key()}::${contract.name()}"
 
   // Parameterized contracts (IndexRead<E> / IndexWrite<E> / IntoIterator<E>)
   // must cache per element type: a bare `ty::contract` key cannot tell
@@ -2041,7 +2040,7 @@ fn prove_contract(
     .None => !contains_type_var(zonked),
   }
   cache_key := case elem_zonked {
-    .Some(zh) => "${base_key}::${type_key(zh)}",
+    .Some(zh) => "${base_key}::${zh.type_key()}",
     .None => base_key,
   }
 
@@ -2603,7 +2602,7 @@ fn instantiate_declared(sig: FunctionSig, ctx: InferCtx) InstOut {
     var_map[tp.name] = m.ty
     inst_type_args = .append(m.ty)
 
-    if is_inferred_type_param(tp) {
+    if tp.is_inferred_type_param() {
       cur_ctx.inferred_args = .append(m.ty)
     }
   }
@@ -2791,7 +2790,7 @@ fn open_rebound(ctx: InferCtx, stmt: Stmt, rest: fn() Vector<Stmt>, tail: Expr?)
 fn is_stopping_function(ctx: InferCtx, value: Expr) Bool {
   case value.kind {
     .Closure(_, .Some(ret), _) => resolve_annotation(ret, ctx, []).ty == .Never,
-    .Closure(_, .None, body) => block_diverges(body, ctx) and !returns_early(body),
+    .Closure(_, .None, body) => block_diverges(body, ctx) and !body.returns_early(),
     _ => case ctx.named_type(value) {
       .Some(.Function(_, .Never)) => true,
       _ => false,
@@ -4280,7 +4279,7 @@ fn check_record_lit(
                 },
                 .None => {
                   // Punning: .{ name } means .{ name: name }
-                  vr := cur_ctx.check_part(punned_value(entry), field_ty, cur_diags)
+                  vr := cur_ctx.check_part(entry.punned_value(), field_ty, cur_diags)
                   cur_ctx = vr.ctx
                   cur_diags = vr.diags
                 },
@@ -5371,7 +5370,7 @@ fn check_case(
 fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   // Nothing is ever matched or bound here, so the pattern may have any shape.
   if expected == .Never {
-    for name in pattern_variables(pat) {
+    for name in pat.pattern_variables() {
       ctx = .bind_local(name, .Never)
     }
 
@@ -5545,7 +5544,7 @@ fn check_variant_pattern(
     },
     .Hidden(err) => {
       for sub in sub_pats {
-        for variable in pattern_variables(sub) {
+        for variable in sub.pattern_variables() {
           m := ctx.fresh_meta()
           ctx = m.ctx.note_failed(m.ty, s).bind_local(variable, m.ty)
         }
@@ -5558,7 +5557,7 @@ fn check_variant_pattern(
       case zonked {
         .MetaVar(_) => {
           for sub in sub_pats {
-            for variable in pattern_variables(sub) {
+            for variable in sub.pattern_variables() {
               m := ctx.fresh_meta()
               ctx = m.ctx.bind_local(variable, m.ty)
             }
@@ -7015,7 +7014,7 @@ fn synth_arith_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags
 // A long condition is one chain, and checking it in a loop keeps the stack flat. Browsers have
 // little of it.
 fn synth_bool_op(op: BinOp, lhs: Expr, rhs: Expr, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
-  chain := logical_chain(op, lhs, rhs)
+  chain := op.logical_chain(lhs, rhs)
 
   for operand in chain.operands {
     r := ctx.synth(operand, diags)
@@ -8639,7 +8638,7 @@ fn open_top_level_values(module: Module, start: Int) Dict<String, TopLevelValue>
           .{
             stmt,
             value: lp.value,
-            names: pattern_leaf_idents(lp.pattern),
+            names: lp.pattern.pattern_leaf_idents(),
             rest: fn() { statements_after(module, i) },
           },
         ),
@@ -9495,7 +9494,7 @@ fn infer_body(top: UnknownTopLevel, decl: FunctionDecl, ret: MonoType) CheckOut 
         fn_ctx = .bind_local(sig.param_names[i], ty)
       }
 
-      fn_ctx.type_var_scope = sig.type_params.filter(fn(tp) { !is_inferred_type_param(tp) })
+      fn_ctx.type_var_scope = sig.type_params.filter(fn(tp) { !tp.is_inferred_type_param() })
     },
     .None => {},
   }
@@ -9582,7 +9581,7 @@ fn is_guessed(top: UnknownTopLevel, ctx: InferCtx) Bool {
 fn with_result_type(env: ResolvedEnv, id: FunctionId, result: ResultType) ResolvedEnv {
   sig := env.signature_of(id).unwrap()
   sig.ret = .Some(result.ret)
-  sig.type_params = .filter(fn(tp) { !is_inferred_type_param(tp) }).concat(result.type_params)
+  sig.type_params = .filter(fn(tp) { !tp.is_inferred_type_param() }).concat(result.type_params)
   env.with_signature(sig)
 }
 
@@ -10184,7 +10183,7 @@ fn check_top_level_vars(ctx: InferCtx, module: Module) Vector<DiagKind> {
       } else {
         [ls.name]
       },
-      .Stmt(.LetPattern(lp)) => pattern_leaf_idents(lp.pattern),
+      .Stmt(.LetPattern(lp)) => lp.pattern.pattern_leaf_idents(),
       _ => [],
     }
     value := case item {

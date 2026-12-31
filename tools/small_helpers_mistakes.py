@@ -25,7 +25,7 @@ INLINE = 'compiler/opt/inline.tw'
 VALUE = 'compiler/opt/value_at_end.tw'
 BRANCHES = 'compiler/opt/branch_simp.tw'
 
-SUITES = ['small_helpers', 'fixture_output', 'loop_optimizations']
+SUITES = ['tests/programs/small_helpers.tw', 'fixture_output', 'tests/programs/loop_optimizations.tw']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [

@@ -9,7 +9,7 @@ use compiler.codegen.emit.split_values.{
   load_parts, load_whole, parts_of_object, split_locals, store_parts, store_whole,
 }
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
-use compiler.codegen.wasm_layout.{part_types, passed_types, result_types, travels_in_parts}
+use compiler.codegen.wasm_layout.{passed_types, result_types, travels_in_parts}
 use compiler.codegen.wasm_plan_types.{FuncSigEntry}
 use compiler.core_ir.{FuncId}
 use compiler.elem_family.{family_by_pvec_name}
@@ -457,7 +457,7 @@ fn emit_universal_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx
     ret => if travels_in_parts(ret, ctx.env) {
       sum := get_sum_layout_ctx(ret, ctx)
       split := split_locals(sum, 2 + locals.len())
-      locals = .concat(part_types(sum))
+      locals = .concat(sum.part_types())
       body = load_whole(split, ctx.registry, store_parts(split, body))
     } else {
       body = emit_box_to_anyref(ret, ctx.backend, body)

@@ -7,7 +7,6 @@ use compiler.lint_finding.{LintFinding}
 use compiler.lint_rules
 use compiler.mono_type.{MonoType}
 use compiler.parser
-use compiler.resolver
 use lib.source.report
 use lib.source.report.{FixEdit}
 use tests.helpers.programs
@@ -57,7 +56,7 @@ fn rc_findings(src: String) Vector<LintFinding> {
 // The fixtures use these types without declaring them.
 fn rp_findings(src: String) Vector<LintFinding> {
   types := "type Config = .{ a: Int }\ntype Inner = .{ a: Int }\ntype Wrap = .{ inner: Inner }\n"
-  env := resolver.resolve(programs.base_env, parser.parse(types, 0).value).env
+  env := programs.base_env.resolve(parser.parse(types, 0).value).env
 
   collect f in lint.lint_module(parser.parse(src, 0).value, env, Dict.new(), src) {
     if f.rule == "redundant-record-prefix" {
@@ -111,7 +110,7 @@ fn rr_findings_typed(src: String) Result<Vector<LintFinding>, String> {
     }
   }
 
-  resolved := resolver.resolve(programs.base_env, parsed.value)
+  resolved := programs.base_env.resolve(parsed.value)
   for d in resolved.diagnostics {
     case d {
       .Error(_) => return .Err("resolve error: ${d.message()}"),

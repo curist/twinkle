@@ -16,31 +16,13 @@
 
 #include "twinkle_files.h"
 #include "twinkle_process.h"
+#include "twinkle_on_thread.h"
 #include "twinkle_tests.h"
-#include "twinkle_threads.h"
 
 TW_KEEP_CALLS_APART
 
 typedef struct rt_types__String tw_string;
 typedef struct rt_types__ArrayByte tw_byte_array;
-
-// What a call gives that can wait for a disk, or for whoever writes into a pipe with a name. Others can collect meanwhile, so it touches no object,
-// and `errno` belongs into it.
-#define TW_OUTSIDE(call)                                                                       \
-  ({                                                                                           \
-    tw_outside_begin();                                                                        \
-    __auto_type r_ = (call);                                                                   \
-    tw_outside_end();                                                                          \
-    r_;                                                                                        \
-  })
-// The same for the bytes of an object, which it only reads.
-#define TW_OUTSIDE_WITH(bytes, call)                                                           \
-  ({                                                                                           \
-    tw_outside_begin_with(bytes);                                                              \
-    __auto_type r_ = (call);                                                                   \
-    tw_outside_end();                                                                          \
-    r_;                                                                                        \
-  })
 
 // ── Strings and arrays ────────────────────────────────────────────────────────────────────
 
@@ -447,9 +429,15 @@ static tw_ref tw_spawn_failure(int error, const char *program) {
 // The next functions, up to the first one of the program, run outside.
 
 // The whole file, or the error. Freed by the caller.
-static int tw_read_file(const char *path, char **bytes, size_t *length) {
+struct tw_on_bytes {
+  const char *path;
+  char *bytes;
+  size_t length;
+  int error;
+};
+static int tw_read_file(struct tw_on_bytes *f) {
   tw_check_outside();
-  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  int fd = open(f->path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) return tw_errno();
   struct stat info;
   size_t room = fstat(fd, &info) == 0 && info.st_size > 0 ? (size_t)info.st_size + 1 : 4096;
@@ -469,9 +457,13 @@ static int tw_read_file(const char *path, char **bytes, size_t *length) {
     have += (size_t)n;
   }
   close(fd);
-  *bytes = out;
-  *length = have;
+  f->bytes = out;
+  f->length = have;
   return 0;
+}
+static void tw_read_outside(void *c) {
+  struct tw_on_bytes *f = c;
+  f->error = tw_read_file(f);
 }
 // The error, or 0.
 static int tw_write_file(const char *path, const char *bytes, size_t length) {
@@ -491,6 +483,10 @@ static int tw_write_file(const char *path, const char *bytes, size_t length) {
     length -= (size_t)n;
   }
   return close(fd) ? tw_errno() : 0;
+}
+static void tw_write_outside(void *c) {
+  struct tw_on_bytes *f = c;
+  f->error = tw_write_file(f->path, f->bytes, f->length);
 }
 static int tw_make_folders(char *name) {
   int error = 0;
@@ -516,13 +512,60 @@ static int tw_remove_file(const char *name) {
   if (lstat(name, &info)) return tw_errno();
   return (S_ISDIR(info.st_mode) ? rmdir(name) : unlink(name)) ? tw_errno() : 0;
 }
+// The calls that need no more than one or two paths. All give an error, or 0.
+struct tw_on_paths {
+  char *path, *to;
+  int error;
+};
+static void tw_make_folders_outside(void *c) {
+  struct tw_on_paths *p = c;
+  p->error = tw_make_folders(p->path);
+}
+static void tw_remove_outside(void *c) {
+  struct tw_on_paths *p = c;
+  p->error = tw_remove_file(p->path);
+}
+static void tw_touch_outside(void *c) {
+  struct tw_on_paths *p = c;
+  p->error = utimensat(AT_FDCWD, p->path, 0, 0) ? tw_errno() : 0;
+}
+static void tw_rename_outside(void *c) {
+  struct tw_on_paths *p = c;
+  p->error = rename(p->path, p->to) ? tw_errno() : 0;
+}
+static void tw_look_outside(void *c) {
+  struct tw_on_paths *p = c;
+  p->error = access(p->path, F_OK) ? tw_errno() : 0;
+}
+static int tw_with_paths(void (*f)(void *), char *path, char *to) {
+  struct tw_on_paths p = {.path = path, .to = to};
+  tw_call(f, &p);
+  return p.error;
+}
+
+struct tw_on_info {
+  const char *path;
+  struct stat info;
+  int error;
+};
+static void tw_info_outside(void *c) {
+  struct tw_on_info *i = c;
+  i->error = stat(i->path, &i->info) ? tw_errno() : 0;
+}
+
 static int tw_compare_entries(const void *a, const void *b) {
   // Behind the kind, which is one byte.
   return strcmp(*(char *const *)a + 1, *(char *const *)b + 1);
 }
 // Each entry as its kind and its name, in the order of the names. Systems and even folders on the same one have other orders of their own.
-static int tw_list_folder(const char *name, char ***found, size_t *found_count) {
-  DIR *folder = opendir(name);
+struct tw_on_folder {
+  const char *path;
+  char **entries;
+  size_t count;
+  int error;
+};
+static int tw_list_folder(struct tw_on_folder *f) {
+  DIR *folder = opendir(f->path);
   if (!folder) return tw_errno();
   size_t count = 0, room = 16;
   char **entries = tw_resized(0, room * sizeof *entries);
@@ -539,12 +582,23 @@ static int tw_list_folder(const char *name, char ***found, size_t *found_count) 
   }
   closedir(folder);
   qsort(entries, count, sizeof *entries, tw_compare_entries);
-  *found = entries;
-  *found_count = count;
+  f->entries = entries;
+  f->count = count;
   return 0;
 }
+static void tw_list_outside(void *c) {
+  struct tw_on_folder *f = c;
+  f->error = tw_list_folder(f);
+}
 // All that was written to a file, which it closes. Freed by the caller.
-static char *tw_take_all(int fd, size_t *length) {
+struct tw_on_rest {
+  int fd;
+  char *bytes;
+  size_t length;
+};
+static void tw_take_all_outside(void *c) {
+  struct tw_on_rest *r = c;
+  int fd = r->fd;
   tw_check_outside();
   off_t end = lseek(fd, 0, SEEK_END);
   size_t size = end > 0 ? (size_t)end : 0, have = 0;
@@ -556,8 +610,8 @@ static char *tw_take_all(int fd, size_t *length) {
     have += (size_t)n;
   }
   close(fd);
-  *length = have;
-  return bytes;
+  r->bytes = bytes;
+  r->length = have;
 }
 
 // A program with tests reads usual files before it splits (host.tw names these functions as harmless). Anything else can say something different to each
@@ -568,14 +622,20 @@ static void tw_before_reading(const char *path) {
 }
 
 static int tw_read_whole(const char *path, char **bytes, size_t *length) {
-  if (path) tw_before_reading(path);
-  tw_need_room();
-  return path ? TW_OUTSIDE(tw_read_file(path, bytes, length)) : TW_NO_PATH;
+  if (!path) return TW_NO_PATH;
+  tw_before_reading(path);
+  struct tw_on_bytes f = {.path = path};
+  tw_call(tw_read_outside, &f);
+  *bytes = f.bytes;
+  *length = f.length;
+  return f.error;
 }
 // "" if it went well.
 static tw_ref tw_write_whole(tw_ref path, const char *bytes, size_t length) {
   char *name = tw_path(path);
-  int error = name ? TW_OUTSIDE_WITH(bytes, tw_write_file(name, bytes, length)) : TW_NO_PATH;
+  struct tw_on_bytes f = {.path = name, .bytes = (char *)bytes, .length = length, .error = TW_NO_PATH};
+  if (name) tw_call_with(bytes, tw_write_outside, &f);
+  int error = f.error;
   tw_ref r = error ? tw_failure(error) : tw_new_text("");
   free(name);
   return r;
@@ -638,7 +698,7 @@ static tw_ref host_twinkle_runtime_write_bytes(tw_ref path, tw_ref bytes) {
 }
 static tw_ref host_twinkle_runtime_mkdirp(tw_ref path) {
   char *name = tw_path(path);
-  int error = name ? TW_OUTSIDE(tw_make_folders(name)) : TW_NO_PATH;
+  int error = name ? tw_with_paths(tw_make_folders_outside, name, 0) : TW_NO_PATH;
   tw_ref r = error ? tw_failure(error) : tw_new_text("");
   free(name);
   return r;
@@ -651,25 +711,27 @@ static tw_ref tw_done(int error, char *name) {
 }
 static tw_ref host_twinkle_runtime_remove(tw_ref path) {
   char *name = tw_path(path);
-  int error = name ? TW_OUTSIDE(tw_remove_file(name)) : TW_NO_PATH;
+  int error = name ? tw_with_paths(tw_remove_outside, name, 0) : TW_NO_PATH;
   return tw_done(error, name);
 }
 static tw_ref host_twinkle_runtime_touch(tw_ref path) {
   char *name = tw_path(path);
-  int error = name ? TW_OUTSIDE(utimensat(AT_FDCWD, name, 0, 0) ? tw_errno() : 0) : TW_NO_PATH;
+  int error = name ? tw_with_paths(tw_touch_outside, name, 0) : TW_NO_PATH;
   return tw_done(error, name);
 }
 static tw_ref host_twinkle_runtime_rename(tw_ref from, tw_ref to) {
   char *old = tw_path(from), *new = tw_path(to);
-  int error = old && new ? TW_OUTSIDE(rename(old, new) ? tw_errno() : 0) : TW_NO_PATH;
+  int error = old && new ? tw_with_paths(tw_rename_outside, old, new) : TW_NO_PATH;
   free(old);
   return tw_done(error, new);
 }
 // The status, the kind, the size, and the last change in seconds since 1970.
 static tw_ref host_twinkle_runtime_file_info(tw_ref path) {
   char *name = tw_path(path);
-  struct stat info;
-  int error = name ? TW_OUTSIDE(stat(name, &info) ? tw_errno() : 0) : TW_NO_PATH;
+  struct tw_on_info i = {.path = name, .error = TW_NO_PATH};
+  if (name) tw_call(tw_info_outside, &i);
+  int error = i.error;
+  struct stat info = i.info;
   tw_ref status = tw_done(error, name);
   tw_ref r = tw_new_array(error ? 1 : 4);
   tw_put(r, 0, status);
@@ -684,16 +746,18 @@ static tw_ref host_twinkle_runtime_file_info(tw_ref path) {
 }
 static int32_t host_twinkle_runtime_exists(tw_ref path) {
   char *name = tw_path(path);
-  int32_t found = name && TW_OUTSIDE(access(name, F_OK) == 0);
+  int32_t found = name && !tw_with_paths(tw_look_outside, name, 0);
   free(name);
   return found;
 }
 // The status, then each entry.
 static tw_ref host_twinkle_runtime_read_dir(tw_ref path) {
   char *name = tw_path(path);
-  char **entries;
-  size_t count;
-  int error = name ? TW_OUTSIDE(tw_list_folder(name, &entries, &count)) : TW_NO_PATH;
+  struct tw_on_folder f = {.path = name, .error = TW_NO_PATH};
+  if (name) tw_call(tw_list_outside, &f);
+  char **entries = f.entries;
+  size_t count = f.count;
+  int error = f.error;
   if (error) {
     tw_ref r = tw_new_array(1);
     tw_put(r, 0, tw_failure(error));
@@ -803,11 +867,11 @@ static tw_ref tw_text_of_bytes(const char *bytes, size_t have) {
 }
 // All that is in the file, which is closed.
 static tw_ref tw_text_of(int fd) {
-  size_t have = 0;
   tw_need_room();
-  char *bytes = TW_OUTSIDE(tw_take_all(fd, &have));
-  tw_ref r = tw_text_of_bytes(bytes, have);
-  free(bytes);
+  struct tw_on_rest rest = {.fd = fd};
+  tw_call(tw_take_all_outside, &rest);
+  tw_ref r = tw_text_of_bytes(rest.bytes, rest.length);
+  free(rest.bytes);
   return r;
 }
 

@@ -1,0 +1,226 @@
+//! `@std.timestamp`. What `now` gives is compared with the clock of the system in tools/library_check/outside.py and in
+//! tools/js_runtime/web.test.mjs, since a test in here has no other clock.
+
+use @std.date
+use @std.testing.assert
+use @std.time_of_day
+use @std.timestamp
+use @std.timestamp.{Timestamp}
+
+fn at(text: String) Timestamp {
+  timestamp.parse(text).unwrap()
+}
+
+// What stops the program when this is done.
+fn failure(f: fn() Timestamp) String {
+  case Task.spawn(f).try_await() {
+    .Ok(t) => "no failure, but ${t}",
+    .Err(e) => "${e}",
+  }
+}
+
+not_a_moment := "this is not a moment such as 2026-12-31T07:52:10Z or 2026-12-31T07:52:10.123+02:00"
+not_of_http := "this is not a moment such as Thu, 31 Dec 2026 07:52:10 GMT"
+
+test "milliseconds since 1970, also before" {
+  for (ms, text) in [
+    (0, "1970-01-01T00:00:00.000Z"),
+    (1, "1970-01-01T00:00:00.001Z"),
+    (-1, "1969-12-31T23:59:59.999Z"),
+    (-86400000, "1969-12-31T00:00:00.000Z"),
+    (-86400001, "1969-12-30T23:59:59.999Z"),
+    (1798703530123, "2026-12-31T07:52:10.123Z"),
+    (951782400000, "2000-02-29T00:00:00.000Z"),
+    (-62135596800000, "0001-01-01T00:00:00.000Z"),
+    (253402300799999, "9999-12-31T23:59:59.999Z"),
+  ] {
+    t := try timestamp.from_unix_ms(ms)
+    try assert.equal("${t}", text)
+    try assert.equal(t.to_unix_ms(), ms)
+    try assert.equal(at(text), t)
+  }
+  for ms in [-62135596800001, 253402300800000, 9223372036854775807, -9223372036854775807 - 1] {
+    try assert.equal(
+      timestamp.from_unix_ms(ms),
+      .Err("${ms} milliseconds since 1970 are not in the years from 1 to 9999"),
+    )
+  }
+}
+
+test "an offset is taken away" {
+  for (text, want) in [
+    ("2026-12-31T07:52:10Z", "2026-12-31T07:52:10.000Z"),
+    ("2026-12-31T07:52:10+00:00", "2026-12-31T07:52:10.000Z"),
+    ("2026-12-31T07:52:10-00:00", "2026-12-31T07:52:10.000Z"),
+    ("2026-12-31T07:52:10.5+02:00", "2026-12-31T05:52:10.500Z"),
+    ("2026-01-01T01:30:00+02:00", "2025-12-31T23:30:00.000Z"),
+    ("2025-12-31T23:30:00-05:45", "2026-01-01T05:15:00.000Z"),
+    ("2024-02-29T00:00:00+23:59", "2024-02-28T00:01:00.000Z"),
+    ("2026-12-31t07:52:10z", "2026-12-31T07:52:10.000Z"),
+    ("2026-12-31T07:52:10.123456789Z", "2026-12-31T07:52:10.123Z"),
+    ("0001-01-01T00:00:00-00:01", "0001-01-01T00:01:00.000Z"),
+    ("0001-01-01T01:00:00+01:00", "0001-01-01T00:00:00.000Z"),
+  ] {
+    try assert.equal(at(text).to_string(), want)
+  }
+}
+
+test "an offset may not lead out of the range" {
+  for (text, ms) in [
+    ("0001-01-01T00:00:00+00:01", -62135596860000),
+    ("9999-12-31T23:59:59-00:01", 253402300859000),
+  ] {
+    try assert.equal(timestamp.parse(text), timestamp.from_unix_ms(ms))
+    try assert.is_err(timestamp.parse(text))
+  }
+}
+
+test "parse takes nothing else" {
+  for text in [
+    "",
+    "Z",
+    "T",
+    "2026-12-31",
+    "2026-12-31T",
+    "2026-12-31TZ",
+    "2026-12-31T07:52:10",
+    "2026-12-31T07:52Z",
+    "2026-12-31T07Z",
+    "2026-12-31 07:52:10Z",
+    "2026-12-31T07:52:10 Z",
+    "2026-12-31T07:52:10ZZ",
+    "2026-12-31T07:52:10Z ",
+    " 2026-12-31T07:52:10Z",
+    "2026-12-31T07:52:10+02",
+    "2026-12-31T07:52:10+0200",
+    "2026-12-31T07:52:10+2:00",
+    "2026-12-31T07:52:10+02:00Z",
+    "2026-12-31T07:52:10Z+02:00",
+    "2026-12-31T07:52:10Z02:00",
+    "2026-12-31T07:52:10z02:00",
+    "2026-12-31T07:52:10+02:00:00",
+    "2026-12-31T07:52:10 02:00",
+    "2026-12-31T07:52+02:00",
+    "2026-12-31T07:52:10.Z",
+    "2026-12-31T07:52:10,5Z",
+    "20261231T075210Z",
+    "+2026-12-31T07:52:10Z",
+    "2026-12-31T07:52:10\u{e9}02:00",
+    "2026-12-31\u{e9}07:52:10Z",
+    "2026-12-3\u{e9}T07:52:10Z",
+    "\u{1f44d}\u{1f44d}31T07:52:10Z",
+    "2026-12-31T\u{1f44d}Z",
+    "2026-12-31T07:52:10+02:0\u{e9}",
+    "Thu, 31 Dec 2026 07:52:10 GMT",
+  ] {
+    case timestamp.parse(text) {
+      .Ok(t) => try assert.fail("${text} is ${t}"),
+      // Or what is said of the part that is wrong.
+      .Err(e) => try assert.str_starts_with(e, "this is not a "),
+    }
+  }
+  try assert.equal(timestamp.parse("2026-12-31"), .Err(not_a_moment))
+  for (text, reason) in [
+    ("2026-02-29T00:00:00Z", "2026-02 has 28 days, so there is no day 29"),
+    ("2026-12-31T24:00:00Z", "24 is not an hour, they go from 0 to 23"),
+    ("2016-12-31T23:59:60Z", "there are no leap seconds here, so no second 60"),
+    ("2026-12-31T07:52:10+24:00", "24 is not an hour, they go from 0 to 23"),
+    ("2026-12-31T07:52:10+02:60", "60 is not a minute, they go from 0 to 59"),
+  ] {
+    try assert.equal(timestamp.parse(text), .Err(reason))
+  }
+}
+
+test "from UTC and back" {
+  t := at("2026-12-31T23:30:00.250Z")
+  try assert.equal(t.utc_date().to_string(), "2026-12-31")
+  try assert.equal(t.utc_time().to_string(), "23:30:00.250")
+  try assert.equal(timestamp.from_utc(t.utc_date(), t.utc_time()), t)
+  early := at("1969-12-31T23:59:59.999Z")
+  try assert.equal(early.utc_date(), date.parse("1969-12-31").unwrap())
+  try assert.equal(early.utc_time(), time_of_day.parse("23:59:59.999").unwrap())
+  start := timestamp.from_utc(date.parse("0001-01-01").unwrap(), time_of_day.midnight())
+  try assert.equal(start.to_unix_ms(), -62135596800000)
+}
+
+test "milliseconds are added and counted" {
+  a := at("2026-12-31T23:59:59.999Z")
+  b := a.add_ms(1)
+  try assert.equal(b.to_string(), "2027-01-01T00:00:00.000Z")
+  try assert.equal(b.add_ms(-1), a)
+  try assert.equal(a.ms_until(b), 1)
+  try assert.equal(b.ms_until(a), -1)
+  try assert.is_true(a < b and b >= b and a != b)
+  try assert.equal([b, a].sort(), [a, b])
+}
+
+test "adding milliseconds never wraps" {
+  first := at("0001-01-01T00:00:00Z")
+  last := at("9999-12-31T23:59:59.999Z")
+  most := 9223372036854775807
+  for f in [
+    fn() { last.add_ms(1) },
+    fn() { first.add_ms(-1) },
+    fn() { last.add_ms(most) },
+    fn() { first.add_ms(-most - 1) },
+  ] {
+    try assert.str_contains(failure(f), "not in the years from 1 to 9999")
+  }
+}
+
+test "the form for HTTP" {
+  for (text, http) in [
+    ("2026-12-31T07:52:10.000Z", "Thu, 31 Dec 2026 07:52:10 GMT"),
+    ("1994-11-06T08:49:37.000Z", "Sun, 06 Nov 1994 08:49:37 GMT"),
+    ("0001-01-01T00:00:00.000Z", "Mon, 01 Jan 0001 00:00:00 GMT"),
+    ("9999-12-31T23:59:59.000Z", "Fri, 31 Dec 9999 23:59:59 GMT"),
+  ] {
+    try assert.equal(at(text).to_http(), http)
+    try assert.equal(timestamp.parse_http(http), .Ok(at(text)))
+  }
+  try assert.equal(at("2026-12-31T07:52:10.999Z").to_http(), "Thu, 31 Dec 2026 07:52:10 GMT")
+  months := collect m in 1..13 {
+    t := timestamp.from_utc(try date.new(2026, m, 1), time_of_day.midnight())
+    try assert.equal(timestamp.parse_http(t.to_http()), .Ok(t))
+    t.to_http()[8..11]
+  }
+  try assert.equal(months.join(" "), "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec")
+}
+
+test "parse_http takes only that form" {
+  for text in [
+    "",
+    "2026-12-31T07:52:10Z",
+    "Thu, 31 Dec 2026 07:52:10 UTC",
+    "Thu, 31 Dec 2026 07:52:10 gmt",
+    "Thu, 31 Dec 2026 07:52:10 GMT ",
+    "Thu, 31 dec 2026 07:52:10 GMT",
+    "Thu, 31 anF 2026 07:52:10 GMT",
+    "Thu, 31 Dez 2026 07:52:10 GMT",
+    "thu, 31 Dec 2026 07:52:10 GMT",
+    "Thu  31 Dec 2026 07:52:10 GMT",
+    "Thu, 31-Dec-2026 07:52:10 GMT",
+    "Thu, 1 Dec 2026 07:52:10 GMT",
+    "Thu, 31 Dec 2026 07:52:1  GMT",
+    "Thu, 31 Dec 2026 07:52:10+00:0",
+    "Sunday, 06-Nov-94 08:49:37 GMT",
+    "Sun Nov  6 08:49:37 1994",
+    "\u{1f44d}, 31 Dec 2026 07:52:1 GMT",
+    "Thu, 31 Dec 2026 07:52:1\u{e9} GMT",
+    // As long as the right form, with a letter where the text is cut.
+    "Thu, 31 \u{1f44d}2026 07:52:10 GMT",
+  ] {
+    case timestamp.parse_http(text) {
+      .Ok(t) => try assert.fail("${text} is ${t}"),
+      .Err(e) => try assert.equal((text, e), (text, not_of_http)),
+    }
+  }
+  for (text, reason) in [
+    ("Wed, 31 Dec 2026 07:52:10 GMT", "2026-12-31 is a Thursday"),
+    ("Mon, 30 Feb 2026 07:52:10 GMT", "2026-02 has 28 days, so there is no day 30"),
+    ("Thu, 31 Dec 2026 24:00:00 GMT", "24 is not an hour, they go from 0 to 23"),
+    ("Sat, 31 Dec 2016 23:59:60 GMT", "there are no leap seconds here, so no second 60"),
+  ] {
+    try assert.equal(timestamp.parse_http(text), .Err(reason))
+  }
+}

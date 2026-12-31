@@ -22,14 +22,14 @@ use compiler.core_linker
 use compiler.imports
 use compiler.lower_core.{LowerResult}
 use compiler.lowered_modules.{LoweredModule, Lowering}
-use compiler.mono_type.{MonoType, TypeId, result_type, stored_type, ty_to_string}
+use compiler.mono_type.{MonoType, TypeId}
 use compiler.one_field.{OneFieldRecords, one_field_records}
 use compiler.program_steps
 use compiler.program_steps.{About, Separate}
 use compiler.query.analysis_diag.{AnalysisDiag, type_name_snapshot}
 use compiler.query.analyze
 use compiler.query.cache as query_cache
-use compiler.resolver.{ResolvedEnv, record_info}
+use compiler.resolver.{ResolvedEnv}
 use compiler.symbol_names
 use compiler.test_blocks
 use compiler.test_blocks.{Chosen, Tests}
@@ -390,10 +390,10 @@ pub fn select_lib_exports(
         unsupported := ""
 
         for ty in sig.params {
-          case host.lib_type(stored_type(ty)) {
+          case host.lib_type(ty.stored_type()) {
             .Some(p) => params = .append(p),
             .None => if unsupported == "" {
-              unsupported = "${ty_to_string(ty)} parameters are not yet supported in lib exports"
+              unsupported = "${ty.ty_to_string()} parameters are not yet supported in lib exports"
             },
           }
         }
@@ -402,11 +402,11 @@ pub fn select_lib_exports(
           .Some(t) => t,
           .None => MonoType.Void,
         }
-        ret := case host.lib_type(result_type(ret_ty)) {
+        ret := case host.lib_type(ret_ty.result_type()) {
           .Some(p) => p,
           .None => {
             if unsupported == "" {
-              unsupported = "${ty_to_string(ret_ty)} returns are not yet supported in lib exports"
+              unsupported = "${ret_ty.ty_to_string()} returns are not yet supported in lib exports"
             }
             LibType.Void
           },
@@ -464,7 +464,7 @@ pub fn select_lib_exports(
                   module_path,
                   ls.name_span,
                   ls.name,
-                  "${ty_to_string(ty)} values are not yet supported in lib exports",
+                  "${ty.ty_to_string()} values are not yet supported in lib exports",
                   type_names,
                 ),
               )
@@ -593,7 +593,7 @@ fn classify_record(host: HostTypes, ty: MonoType) LibType? {
 
   host.inside = .append(tid)
 
-  case record_info(host.env, tid) {
+  case host.env.record_info(tid) {
     .Some(info) => {
       lib_fields: Vector<LibField> = []
       for f in info.fields {

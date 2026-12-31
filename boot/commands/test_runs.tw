@@ -6,7 +6,6 @@ use @std.proc
 use commands.linked.{linked_for_wasm, linked_tests}
 use commands.native_tests
 use commands.test_outcome.{Outcome, outcome}
-use compiler.pipeline
 use compiler.pipeline.{LinkedProgram}
 use compiler.test_blocks.{Chosen}
 use lib.argparse.app.{ParseResult}
@@ -72,5 +71,5 @@ fn ready(linked: fn() LinkedProgram?, argv: Vector<String>) Int? {
 
 fn written(linked: fn() LinkedProgram?) (Vector<Byte>, String)? {
   program := try linked()
-  .Some((pipeline.emit_wasm(program), program.project_root))
+  .Some((program.emit_wasm(), program.project_root))
 }

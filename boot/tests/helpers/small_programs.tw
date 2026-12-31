@@ -91,8 +91,9 @@ pub examples: Vector<Program> = [
       shape,
     ],
     found: [
-      "duplicate method: `area on Shape`: module `first` defines it too",
-      "duplicate method: `area on Shape`: module `first` defines it too",
+      "duplicate method: `area on Shape`: modules `second` and `third` define it too",
+      "duplicate method: `area on Shape`: modules `first` and `third` define it too",
+      "duplicate method: `area on Shape`: modules `first` and `second` define it too",
     ],
   },
   .{
@@ -107,7 +108,10 @@ pub examples: Vector<Program> = [
       ("y", "use x\npub fn g() Int { x.f() }\n"),
       shape,
     ],
-    found: ["duplicate method: `area on Shape`: module `one` defines it too"],
+    found: [
+      "duplicate method: `area on Shape`: module `x` defines it too",
+      "duplicate method: `area on Shape`: module `one` defines it too",
+    ],
   },
   .{
     name: "a method that two modules of a cycle have",
@@ -123,9 +127,21 @@ pub examples: Vector<Program> = [
       ),
       shape,
     ],
-    found: ["duplicate method: `area on Shape`: module `x` defines it too"],
+    found: [
+      "duplicate method: `area on Shape`: module `y` defines it too",
+      "duplicate method: `area on Shape`: module `x` defines it too",
+    ],
   },
 ]
+
+/// The same with the `use` lines of each module the other way round.
+pub fn with_uses_backwards(files: Vector<(String, String)>) Vector<(String, String)> {
+  collect (name, text) in files {
+    lines := text.split("\n")
+    uses := lines.filter(fn(line) { line.starts_with("use ") })
+    (name, uses.reverse().concat(lines.filter(fn(line) { !line.starts_with("use ") })).join("\n"))
+  }
+}
 
 /// With a space after each module, so that it is another one with the same meaning.
 pub fn touched(files: Vector<(String, String)>, name: String) Vector<(String, String)> {

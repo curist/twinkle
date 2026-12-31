@@ -1,0 +1,856 @@
+use @std.testing.assert
+
+use commands.common.{format_compile_error}
+use compiler.core_ir.{CoreExpr, FunctionDef}
+use compiler.module_compiler
+use compiler.pipeline
+use compiler.resolver.{ResolvedEnv}
+use lib.module.loader
+use tests.helpers.codegen_harness
+
+fn fixtures_dir() String {
+  root := loader.find_project_root("boot")
+  "${root}/tests/fixtures/multi"
+}
+
+fn project_root() String {
+  loader.find_project_root("boot")
+}
+
+fn has_box_to_string_param(env: ResolvedEnv, func: FunctionDef) Bool {
+  if !func.name.ends_with("::to_string") {
+    return false
+  }
+
+  if func.params.len() == 0 {
+    return false
+  }
+
+  env.ty_to_string_env(func.params[0].ty).starts_with("Box")
+}
+
+// Recursively check whether any ContractCall node remains in an expression tree.
+fn has_contract_call(expr: CoreExpr) Bool {
+  case expr.kind {
+    .ContractCall(_, _, _, _) => true,
+    .Let(_, value, body) => has_contract_call(value) or has_contract_call(body),
+    .Assign(_, value) => has_contract_call(value),
+    .BinOp(_, lhs, rhs) => has_contract_call(lhs) or has_contract_call(rhs),
+    .UnOp(_, inner) => has_contract_call(inner),
+    .Call(callee, args) => {
+      if has_contract_call(callee) {
+        return true
+      }
+
+      for a in args {
+        if has_contract_call(a) {
+          return true
+        }
+      }
+
+      false
+    },
+    .If(cond_e, then_e, else_e) => has_contract_call(cond_e)
+      or has_contract_call(then_e)
+      or has_contract_call(else_e),
+    .Match(scrut, arms) => {
+      if has_contract_call(scrut) {
+        return true
+      }
+
+      for arm in arms {
+        if has_contract_call(arm.body) {
+          return true
+        }
+      }
+
+      false
+    },
+    .Loop(body) => has_contract_call(body),
+    .Break(val) => case val {
+      .Some(v) => has_contract_call(v),
+      .None => false,
+    },
+    .Return(val) => case val {
+      .Some(v) => has_contract_call(v),
+      .None => false,
+    },
+    .Defer(inner) => has_contract_call(inner),
+    .Record(_, fields) => {
+      for fi in fields {
+        if has_contract_call(fi.value) {
+          return true
+        }
+      }
+
+      false
+    },
+    .RecordGet(target, _) => has_contract_call(target),
+    .RecordUpdate(base, _, value) => has_contract_call(base) or has_contract_call(value),
+    .Variant(_, _, args) => {
+      for a in args {
+        if has_contract_call(a) {
+          return true
+        }
+      }
+
+      false
+    },
+    .ArrayLit(elems) => {
+      for e in elems {
+        if has_contract_call(e) {
+          return true
+        }
+      }
+
+      false
+    },
+    .Index(base, idx) => has_contract_call(base) or has_contract_call(idx),
+    _ => false,
+  }
+}
+
+// Check whether the expression tree contains a Call targeting the given FuncId.
+fn has_call_to(expr: CoreExpr, target_id: Int) Bool {
+  case expr.kind {
+    .Call(callee, args) => {
+      case callee.kind {
+        .GlobalFunc(fid) => if fid.id == target_id {
+          return true
+        },
+        _ => {},
+      }
+
+      if has_call_to(callee, target_id) {
+        return true
+      }
+
+      for a in args {
+        if has_call_to(a, target_id) {
+          return true
+        }
+      }
+
+      false
+    },
+    .Let(_, value, body) => has_call_to(value, target_id) or has_call_to(body, target_id),
+    .Assign(_, value) => has_call_to(value, target_id),
+    .If(_, then_e, else_e) => has_call_to(then_e, target_id) or has_call_to(else_e, target_id),
+    .Match(_, arms) => {
+      for arm in arms {
+        if has_call_to(arm.body, target_id) {
+          return true
+        }
+      }
+
+      false
+    },
+    .Loop(body) => has_call_to(body, target_id),
+    _ => false,
+  }
+}
+
+fn assert_exits_42(path: String) Result<Void, String> {
+  assert.equal(try codegen_harness.run_path_exit_code(path), 42)
+}
+
+test "compile single file with no imports" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/math_lib.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "types of the same name are told apart when a contract is proved" {
+  dir := fixtures_dir()
+  case module_compiler.compile_entry("${dir}/same_type_name_main.tw") {
+    .Ok(_) => try assert.fail("a record that holds a function was accepted by `==`"),
+    .Err(err) => try assert.str_contains(format_compile_error(err), "does not satisfy `Eq`"),
+  }
+}
+
+test "compile direct terminal case arms" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/direct_terminal_arms.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "compile file importing relative module (functions)" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/uses_math.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "compile file importing relative module (types)" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/uses_types.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "mixed full and selective import reuses exported type ids" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/duplicate_type_imports_main.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "vector get supports optional return annotations" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/vector_get_optional_return.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "selective-only imported sum types resolve shorthand variants" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/selective_only_variants_main.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "type from full import flows correctly through exported function signature" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/type_flow_consumer.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "function from source module accepts value obtained via full-import bridge" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/type_flow_method_consumer.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "type from full import flows through record type in lex/parse topology" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/lex_sim_parser.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "same source module imported selectively and under an alias reuses type identity" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/alias_type_bridge.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected alias import topology to preserve type identity, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "same source module imported under a full alias before selective import reuses type identity" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/alias_type_bridge_full_first.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected reversed alias import topology to preserve type identity, got: ${format_compile_error(
+        err,
+      )}",
+    ),
+  }
+}
+
+test "aliased imported support type remains valid through exported signatures downstream" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/alias_type_main.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected downstream alias topology to preserve exported support types, got: ${format_compile_error(
+        err,
+      )}",
+    ),
+  }
+}
+
+test "independent alias bridges preserve support type identity downstream" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/alias_type_transitive_main.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected transitive alias bridges to preserve exported support types, got: ${format_compile_error(
+        err,
+      )}",
+    ),
+  }
+}
+
+test "support type methods remain callable downstream through exported signatures" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/support_method_main.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected support type method surface to survive downstream import, got: ${format_compile_error(
+        err,
+      )}",
+    ),
+  }
+}
+
+test "downstream sees inferred Never returns from imported modules" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/never_main.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected imported inferred Never return to survive downstream import, got: ${format_compile_error(
+        err,
+      )}",
+    ),
+  }
+}
+
+test "real boot lexer module typechecks through compiler import topology" {
+  root := project_root()
+  result := module_compiler.compile_entry("${root}/compiler/lexer.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected boot compiler lexer module to compile, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "method call works: bridge full-import then source full-import" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/method_call_consumer_full.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "method call works: bridge full-import then source selective-import" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/method_call_consumer.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "method call works: source selective-import then bridge full-import" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/method_call_consumer_rev.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "compile transitive dependency chain (a -> b -> c)" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/transitive_a.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "selective import does not bring parent module into scope" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/selective_no_parent_scope.tw")
+
+  case result {
+    .Ok(_) => try assert.fail("expected selective import to reject parent module access"),
+    .Err(err) => {
+      msg := format_compile_error(err)
+      try assert.is_true(msg.contains("math_lib.add") or msg.contains("math_lib"))
+    },
+  }
+}
+
+test "import cycle without cross-module dependency compiles" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/circular_a.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected import cycle to compile, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "mutually recursive functions across modules compile" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/cycle_fn_a.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected mutually recursive functions to compile, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "mutually recursive types across modules compile" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/cycle_type_a.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected mutually recursive types to compile, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "three-module cycle a->b->c->a compiles" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/cycle3_a.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected 3-module cycle to compile, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "mutually-recursive modules may reuse a local type name" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/cycle_shared_name_a.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected shared local name across cycle to compile, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "top-level value-init cycle across modules is rejected" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/cycle_value_a.tw")
+
+  case result {
+    .Ok(_) => try assert.fail("expected value-initialization cycle to be rejected"),
+    .Err(err) => {
+      msg := format_compile_error(err)
+      try assert.is_true(msg.contains("initialization cycle"))
+    },
+  }
+}
+
+test "value-init cycle diagnostic names all participating modules" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/cycle_value_a.tw")
+
+  case result {
+    .Ok(_) => try assert.fail("expected value-init cycle rejection"),
+    .Err(err) => {
+      msg := format_compile_error(err)
+      try assert.is_true(msg.contains("initialization cycle"))
+      try assert.is_true(msg.contains("cycle_value_a"))
+      try assert.is_true(msg.contains("cycle_value_b"))
+    },
+  }
+}
+
+test "linked output contains functions from all modules" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry_forms("${dir}/uses_math.tw")
+
+  case result {
+    .Ok(forms) => {
+      // After linking, Core IR should have functions from both modules.
+      // math_lib defines: add, multiply, internal_helper
+      // uses_math defines: main (plus $init)
+      names := collect f in forms.core.functions {
+        f.name
+      }
+      try assert.vec_contains(names, "tests/fixtures/multi/math_lib::add")
+      try assert.vec_contains(names, "tests/fixtures/multi/math_lib::multiply")
+      try assert.vec_contains(names, "tests/fixtures/multi/uses_math::main")
+    },
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "compile_entry handles program with init code calling cross-module functions" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry_forms("${dir}/entry_calls_lib.tw")
+
+  case result {
+    .Ok(forms) => {
+      names := collect f in forms.core.functions {
+        f.name
+      }
+      try assert.vec_contains(names, "tests/fixtures/multi/math_lib::add")
+      try assert.vec_contains(names, "tests/fixtures/multi/entry_calls_lib::$init")
+    },
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "pipeline.compile_entry_path handles multi-module entry file" {
+  dir := fixtures_dir()
+  result := pipeline.compile_entry_path_forms("${dir}/entry_calls_lib.tw")
+
+  case result {
+    .Ok(forms) => {
+      names := collect f in forms.core.functions {
+        f.name
+      }
+      try assert.vec_contains(names, "tests/fixtures/multi/math_lib::add")
+      try assert.vec_contains(names, "tests/fixtures/multi/entry_calls_lib::$init")
+    },
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "compile_entry reports every diagnostic with source locations" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/two_type_errors.tw")
+
+  case result {
+    .Ok(_) => try assert.fail("expected checker diagnostics"),
+    .Err(err) => {
+      msg := format_compile_error(err)
+      try assert.str_contains(msg, "check:\n")
+      try assert.str_contains(msg, "${dir}/two_type_errors.tw:2:")
+      try assert.str_contains(msg, "${dir}/two_type_errors.tw:3:")
+      try assert.is_false(msg.contains("(and "))
+    },
+  }
+}
+
+test "prelude function aliases converge through canonical origins" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/func_identity_prelude_alias.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected prelude alias convergence, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "selective and qualified imports of same function converge" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/func_identity_selective_qualified.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected selective+qualified convergence, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "qualified access to cross-module pub value compiles" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/uses_pub_value.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected pub value access to compile, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "selective import of cross-module pub value compiles" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/uses_pub_value_selective.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected selective pub value import to compile, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "pub value accessed in top-level init code compiles" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/uses_pub_value_toplevel.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected top-level pub value access to compile, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "pub value and function from same module both accessible" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/uses_pub_value_with_fn.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected mixed pub value+function access to compile, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "cross-module anonymous record variant construction and use" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/anon_record_variant_consumer.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail(
+      "expected anon record variant cross-module to compile, got: ${format_compile_error(err)}",
+    ),
+  }
+}
+
+test "linked core remaps cross-module TypeIds for contract receiver methods" {
+  dir := fixtures_dir()
+  forms := case module_compiler.compile_entry_forms("${dir}/contract_fallback_main.tw") {
+    .Ok(value) => value,
+    .Err(err) => try assert.fail(
+      "expected contract fallback fixture to compile, got: ${format_compile_error(err)}",
+    ),
+  }
+  found := forms.core.functions.any(fn(func) { has_box_to_string_param(forms.core.type_env, func) })
+
+  if !found {
+    try assert.fail("expected linked Box.to_string param to use canonical Box TypeId")
+  }
+}
+
+test "contract fallback ignores unrelated methods loaded earlier" {
+  dir := fixtures_dir()
+  wat := try codegen_harness.codegen_path("${dir}/contract_fallback_main.tw")
+  try assert.str_contains(wat, "show_box")
+  try assert.ok(!wat.contains("json"), "unused json import should be eliminated by DCE")
+}
+
+test "contract fallback ignores unrelated generic methods loaded earlier" {
+  dir := fixtures_dir()
+  wat := try codegen_harness.codegen_path("${dir}/contract_generic_fallback_main.tw")
+  try assert.str_contains(wat, "::to_string<Int>")
+}
+
+test "method table maps Box.to_string by receiver TypeId after linking" {
+  dir := fixtures_dir()
+  forms := case module_compiler.compile_entry_forms("${dir}/contract_generic_fallback_main.tw") {
+    .Ok(value) => value,
+    .Err(err) => try assert.fail("expected fixture to compile, got: ${format_compile_error(err)}"),
+  }
+
+  // Find the Box type's TypeId in the linked environment.
+  box_tid := case forms.core.type_env.lookup_registered_type("Box") {
+    .Some(entry) => entry.id,
+    .None => try assert.fail("Box type not found in linked env"),
+  }
+  key := "t${box_tid.id}::to_string"
+
+  case forms.core.method_table[key] {
+    .Some(fid) => {
+      // Verify the FuncId points at a function with Box receiver.
+      found := forms.core.functions.any(fn(func) { func.func_id.id == fid.id
+        and has_box_to_string_param(forms.core.type_env, func) })
+
+      if !found {
+        try assert.fail(
+          "method_table[${key}] = FuncId(${fid.id}) but no matching Box.to_string function found",
+        )
+      }
+    },
+    .None => try assert.fail("method_table missing key '${key}' for Box.to_string"),
+  }
+}
+
+test "cross-module pub value emits global.set in per-module $init" {
+  dir := fixtures_dir()
+  wat := try codegen_harness.codegen_path("${dir}/module_global_init_main.tw")
+  try assert.str_contains(
+    wat,
+    "global.set $user__$tests/fixtures/multi/module_global_init_lib::hint",
+  )
+}
+
+test "record shorthand with module function across modules" {
+  dir := fixtures_dir()
+  result := module_compiler.compile_entry("${dir}/record_shorthand_main.tw")
+
+  case result {
+    .Ok(_) => {},
+    .Err(err) => try assert.fail("expected success, got: ${format_compile_error(err)}"),
+  }
+}
+
+test "import order does not affect contract method target choice" {
+  dir := fixtures_dir()
+
+  // Compile with original order (box first, provider second)
+  wat_original := try codegen_harness.codegen_path("${dir}/contract_generic_fallback_main.tw")
+
+  // Compile with reversed order (provider first, box second)
+  wat_reversed := try codegen_harness.codegen_path("${dir}/contract_order_reversed_main.tw")
+
+  // Both must produce the correct Box.to_string specialization
+  try assert.str_contains(wat_original, "::to_string<Int>")
+  try assert.str_contains(wat_reversed, "::to_string<Int>")
+}
+
+test "no ContractCall survives monomorphization" {
+  dir := fixtures_dir()
+  forms := case pipeline.compile_entry_path_forms("${dir}/contract_generic_fallback_main.tw") {
+    .Ok(a) => a,
+    .Err(err) => try assert.fail("compile failed: ${format_compile_error(err)}"),
+  }
+
+  // After monomorphization, no ContractCall should remain in any function body.
+  for func in forms.mono.functions {
+    if has_contract_call(func.body) {
+      try assert.fail(
+        "ContractCall survived monomorphization in function '${func.name}' (FuncId ${func.func_id.id})",
+      )
+    }
+  }
+}
+
+test "monomorphized show(Box<Int>) calls exact Box.to_string FuncId" {
+  dir := fixtures_dir()
+  forms := case pipeline.compile_entry_path_forms("${dir}/contract_generic_fallback_main.tw") {
+    .Ok(a) => a,
+    .Err(err) => try assert.fail("compile failed: ${format_compile_error(err)}"),
+  }
+
+  // Find the Box.to_string FuncId from the method table.
+  box_tid := case forms.mono.type_env.lookup_registered_type("Box") {
+    .Some(entry) => entry.id,
+    .None => try assert.fail("Box type not found in linked env"),
+  }
+  key := "t${box_tid.id}::to_string"
+
+  if !forms.mono.method_table.has(key) {
+    try assert.fail("method_table missing key '${key}'")
+  }
+
+  // Find the specialized show<T> function in the mono IR.
+  show_func: FunctionDef? = .None
+
+  for func in forms.mono.functions {
+    if func.name.contains("::show<") {
+      show_func = .Some(func)
+    }
+  }
+
+  func := case show_func {
+    .Some(f) => f,
+    .None => try assert.fail("no specialized show<..> function found in mono IR"),
+  }
+
+  // The specialized show function should call the Box.to_string specialization.
+  // After monomorphization, the specialized to_string gets a new FuncId, but
+  // it should be a specialization of the original Box.to_string generic function.
+  // Verify the specialized show calls a to_string<..> specialization (not the
+  // provider's unrelated to_string).
+  found_to_string := false
+
+  for mono_func in forms.mono.functions {
+    if mono_func.name.contains("::to_string<") and mono_func.params.len() > 0 {
+      // Check this to_string specialization has a Box receiver param.
+      param_ty_str := forms.mono.type_env.ty_to_string_env(mono_func.params[0].ty)
+
+      if param_ty_str.starts_with("Box") {
+        // Verify show<..> calls this exact FuncId.
+        if has_call_to(func.body, mono_func.func_id.id) {
+          found_to_string = true
+        }
+      }
+    }
+  }
+
+  if !found_to_string {
+    try assert.fail("specialized show function does not call the Box.to_string specialization")
+  }
+}
+
+test "cross-module pub record value + perturbing constants type-resolve through codegen" {
+  dir := fixtures_dir()
+
+  // Exercises the full backend (codegen + verifier), where module-global
+  // type mis-resolution surfaced. module_global_main reads an exported
+  // record value at its own top level, a function backed by a private
+  // module-global record, and a module of pub constants that perturbs the
+  // program-wide global-id layout — the shape that the source-LocalId
+  // collision broke.
+  artifacts := case pipeline.compile_entry_path("${dir}/module_global_main.tw") {
+    .Ok(a) => a,
+    .Err(err) => try assert.fail("compile failed: ${format_compile_error(err)}"),
+  }
+  wat := pipeline.link(artifacts).emit_wat()
+
+  if wat.len() > 0 {} else {
+    try assert.fail("expected non-empty WAT from codegen")
+  }
+}
+
+test "a builtin type is the same type in every module" {
+  dir := fixtures_dir()
+  try assert_exits_42("${dir}/builtin_types_main.tw")
+}
+
+test "modules that use each other share the builtin types" {
+  dir := fixtures_dir()
+  try assert_exits_42("${dir}/builtin_types_cycle_main.tw")
+}
+
+test "only an imported module uses tasks" {
+  dir := fixtures_dir()
+  try assert_exits_42("${dir}/task_only_in_import_main.tw")
+}
+
+test "a bound names an element type that the body does not use" {
+  dir := fixtures_dir()
+  try assert_exits_42("${dir}/unused_element_main.tw")
+}

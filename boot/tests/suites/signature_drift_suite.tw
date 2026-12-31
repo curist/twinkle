@@ -23,7 +23,6 @@ use compiler.builtins.{make_builtin_registry}
 use compiler.checker
 use compiler.function_id.{builtin_function}
 use compiler.parser
-use compiler.resolver.{lookup_function}
 use compiler.signatures.{load_signatures, to_internal_name}
 use lib.module.loader
 
@@ -83,7 +82,7 @@ pub fn suite() runner.Suite {
             name := sig.id.name
             internal := to_internal_name(group.receiver, name)
             found := case group.receiver {
-              .None => lookup_function(env, name).is_some(),
+              .None => env.lookup_function(name).is_some(),
               .Some(recv) => case env.lookup_method(recv, name) {
                 // The prelude can have the method in Twinkle.
                 .Some(id) => env.signature_of(id).is_some()

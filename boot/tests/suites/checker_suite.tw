@@ -3109,7 +3109,7 @@ pub fn suite() runner.Suite {
           .None => return .Err("missing Tuple2 builtin"),
         }
         ty2 := mono_type.MonoType.Named(t2.id, [mono_type.MonoType.Int, mono_type.MonoType.String])
-        try assert.equal(resolver.ty_to_string_env(env, ty2), "(Int, String)")
+        try assert.equal(env.ty_to_string_env(ty2), "(Int, String)")
 
         t3 := case env.lookup_type("Tuple3") {
           .Some(e) => e,
@@ -3119,13 +3119,10 @@ pub fn suite() runner.Suite {
           t3.id,
           [mono_type.MonoType.Int, mono_type.MonoType.Int, mono_type.MonoType.Bool],
         )
-        try assert.equal(resolver.ty_to_string_env(env, ty3), "(Int, Int, Bool)")
+        try assert.equal(env.ty_to_string_env(ty3), "(Int, Int, Bool)")
 
         // Nesting composes: the ? sugar wraps the parenthesized tuple.
-        try assert.equal(
-          resolver.ty_to_string_env(env, mono_type.MonoType.Optional(ty2)),
-          "(Int, String)?",
-        )
+        try assert.equal(env.ty_to_string_env(mono_type.MonoType.Optional(ty2)), "(Int, String)?")
         .Ok
       },
     )

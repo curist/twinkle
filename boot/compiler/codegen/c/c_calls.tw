@@ -9,7 +9,7 @@
 
 use compiler.anf.{Switches}
 use compiler.ast.{CName}
-use compiler.c_functions.{CFunction, CParam, CPointer, CValue, key, results}
+use compiler.c_functions.{CFunction, CParam, CPointer, CValue}
 use compiler.codegen.c.declarations.{declare, head}
 use compiler.codegen.c.instructions.{Context}
 use compiler.codegen.c.names.{identifier}
@@ -35,7 +35,7 @@ pub fn is_file_of_calls(name: String, text: String) Bool {
 
 /// The name of the function around `c`. Several modules can call the same one, which is there once.
 pub fn call_name(c: CFunction) String {
-  "call_${identifier(c.name)}_${(hash_text(key(c)) & 0xFFFFFFFF).to_hex()}"
+  "call_${identifier(c.name)}_${(hash_text(c.key()) & 0xFFFFFFFF).to_hex()}"
 }
 
 /// The lines of the C files with the calls, by the names of the files.
@@ -110,7 +110,7 @@ fn file_lines(ctx: Context, linked: LinkedModule, syms: Vector<String>, places: 
   headers: Dict<String, CName> = Dict.new()
   headers[functions[0].header.text] = functions[0].header
   for f in functions {
-    for p in results(f).concat(f.params) {
+    for p in f.results().concat(f.params) {
       case p.value {
         .Pointer(to, _) => {
           pointers["${to.header.text} ${to.name}"] = to
@@ -137,32 +137,77 @@ fn file_lines(ctx: Context, linked: LinkedModule, syms: Vector<String>, places: 
     lines = .append("").concat(
       places.at(
         f.span,
-        ["TW_LOCAL ${head(ctx, sym)} {"].concat(
-          body(f, ctx.signatures.func_signature(sym).results, linked.switches),
-        ),
+        in_c(f)
+          .append("TW_LOCAL ${head(ctx, sym)} {")
+          .concat(body(f, ctx.signatures.func_signature(sym).results, linked.switches)),
       ),
     ).append("}")
   }
   lines
 }
 
-// ── A function ─────────────────────────────────────────────────────────
+// ── The call itself ────────────────────────────────────────────────────
+
+// It can run on another stack than what is around it, and sees only a struct with all that goes to C and
+// comes back (`tools/native/twinkle_on_thread.h`). What the function gives has the type that the header says.
+fn in_c(f: CFunction) Vector<String> {
+  name := call_name(f)
+  fields := collect p, i in f.params {
+    "${c_type(p.value)}c${i};"
+  }
+
+  // In C, from the address of what is given. `text` is what a text becomes, see `sign_check`.
+  called := fn(from: String, text: fn(String) String) {
+    arguments := collect p, i in f.params {
+      field := "((struct ${name}_given *)${from})->c${i}"
+      case p.value {
+        .Text(_) => if p.is_out {
+          "&${field}"
+        } else {
+          text(field)
+        },
+        _ => if p.is_out {
+          "&${field}"
+        } else {
+          field
+        },
+      }
+    }
+    "${f.c_name}(${arguments.join(", ")})"
+  }
+  whole := fn(from: String) {
+    called(from, fn(field) { field })
+  }
+  result := if f.result.is_some() {
+    "__typeof__(${whole("0")}) result;"
+  } else {
+    ""
+  }
+  stored := if f.result.is_some() {
+    "((struct ${name} *)at)->result = "
+  } else {
+    ""
+  }
+  ["struct ${name}_given { ${fields.join(" ")} };"]
+    .concat(any_sign(f, "struct ${name} { struct ${name}_given given; ${result} };"))
+    .append("static void in_${name}(void *at) {")
+    .concat(sign_check(f, called("at", fn(_) { "0" })))
+    .concat(any_sign(f, "${stored}${whole("at")};"))
+    .append("}")
+}
+
+// ── What is around it ──────────────────────────────────────────────────
 
 fn body(f: CFunction, result_letters: String, switches: Switches) Vector<String> {
-  before: Vector<String> = ["tw_need_room();"]
+  before: Vector<String> = []
   copies: Vector<String> = []
   frees: Vector<String> = []
   arguments: Vector<String> = []
-
-  // The same call as clang has to check it for signs, see `sign_check`.
-  strict: Vector<String> = []
   given := 0
   for p, i in f.params {
     name := "c${i}"
     if p.is_out {
-      before = .append("${c_type(p.value)}${name} = 0;")
-      arguments = .append("&${name}")
-      strict = .append("&${name}")
+      arguments = .append("0")
       continue
     }
 
@@ -185,29 +230,19 @@ fn body(f: CFunction, result_letters: String, switches: Switches) Vector<String>
         before = .append("tw_check_text(${from}, ${who});")
         copies = .append("const char *${name} = tw_text_for_c(${from});")
         frees = .append("free((void *)${name});")
-        strict = .append("0")
-        continue
       },
     }
-    strict = .append(name)
-  }
-
-  called := "${f.c_name}(${arguments.join(", ")});"
-  call := if f.result.is_some() {
-    "__auto_type tw_result = ${called}"
-  } else {
-    called
   }
 
   // Texts first: they can lie in a copy, or in memory that the next call changes.
   texts: Vector<String> = []
   others: Vector<String> = []
   values: Vector<String> = []
-  for r, i in results(f) {
+  for r, i in f.results() {
     from := if f.result.is_some() and i == 0 {
-      "tw_result"
+      "all.result"
     } else {
-      "c${place_of(f, r)}"
+      "all.given.c${place_of(f, r)}"
     }
     to := "r${i}"
     values = .append(to)
@@ -234,14 +269,23 @@ fn body(f: CFunction, result_letters: String, switches: Switches) Vector<String>
     _ => ["return (${result_type(result_letters)}){${values.join(", ")}};"],
   }
 
-  before
+  // In a program with tasks C has a stack of its own, and only the copies need some of this one.
+  room := if switches == .AtWaits or copies.len() > 0 {
+    ["tw_need_room();"]
+  } else {
+    []
+  }
+  name := call_name(f)
+  call := case switches {
+    .Anywhere => "TW_CALL_C",
+    .AtWaits => "TW_CALL_C_HERE",
+  }
+
+  room
+    .concat(before)
     .concat(copies)
-    .concat(sign_check(f, strict))
-    // The only place where the thread is in C.
-    .concat(case switches {
-      .Anywhere => ["TW_BEGIN_C();"].concat(any_sign(f, call)).append("TW_END_C();"),
-      .AtWaits => any_sign(f, call).append("TW_AFTER_C();"),
-    })
+    .append("struct ${name} all = {.given = {${arguments.join(", ")}}};")
+    .append("${call}(in_${name}, &all);")
     .concat(any_sign_of_all(texts))
     .concat(frees)
     .concat(others)
@@ -281,9 +325,9 @@ fn has_text(f: CFunction) Bool {
 // Text is `const char *` in one library and `const unsigned char *` in another, which is all the
 // same. But a pointer to an `int` must not lead to an `unsigned`. Clang has one option for both. So the
 // call allows it if there is a text, and then the other parameters are checked by themselves.
-fn sign_check(f: CFunction, arguments: Vector<String>) Vector<String> {
+fn sign_check(f: CFunction, call: String) Vector<String> {
   if has_text(f) and f.params.any(fn(p) { p.is_out }) {
-    ["if (0) (void)${f.c_name}(${arguments.join(", ")});"]
+    ["if (0) (void)${call};"]
   } else {
     []
   }

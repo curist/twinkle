@@ -77,7 +77,7 @@ pub fn wrap_diags(
       version: source.version,
       kind: d,
       stage,
-      data: fixes_to_json(diag.fixes(d, source.text)),
+      data: fixes_to_json(d.fixes(source.text)),
       type_names,
     }
   }

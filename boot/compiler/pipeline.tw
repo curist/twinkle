@@ -132,11 +132,11 @@ fn format_analysis_diag_inline(env: ResolvedEnv, src: String, d: AnalysisDiag) S
     type_names: .Some(d.type_names),
   }
   rep := diag_render.to_report(d.kind, ctx)
-  fid := case report.primary_file_id(rep) {
+  fid := case rep.primary_file_id() {
     .Some(id) => id,
     .None => 0,
   }
-  registry.add_file_with_id(reg, fid, "<input>", src)
+  reg.add_file_with_id(fid, "<input>", src)
   render.render(rep, reg, config)
 }
 

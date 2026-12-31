@@ -9,7 +9,7 @@ use lib.source.span.{Span}
 
 use .ast.{Block, Expr, Item, Module, Param, RecordEntry, Stmt, TypeExpr, type_param_names}
 use .function_id.{FunctionId}
-use .mono_type.{MonoType, TypeId, type_key}
+use .mono_type.{MonoType, TypeId}
 use .needs.{KeyUse}
 use .resolver.{ResolvedEnv}
 use .type_util.{type_parts}
@@ -398,8 +398,8 @@ pub fn key_errors(typed: TypedModule, in_expressions: Bool) KeyErrors {
 }
 
 fn has_key_of(errors: Vector<KeyError>, other: KeyError) Bool {
-  key := type_key(other.key.ty)
-  errors.any(fn(e) { type_key(e.key.ty) == key })
+  key := other.key.ty.type_key()
+  errors.any(fn(e) { e.key.ty.type_key() == key })
 }
 
 fn keys_of(typed: TypedModule, found: Vector<HashedType>, expr: Expr) Vector<HashedType> {
@@ -460,7 +460,7 @@ fn keys_in_expr(typed: TypedModule, found: Inferred, expr: Expr) Inferred {
   }
 
   for key in typed.keys_of([], expr) {
-    if parts.any(fn(part) { type_key(part.ty) == type_key(key.ty) }) {
+    if parts.any(fn(part) { part.ty.type_key() == key.ty.type_key() }) {
       continue
     }
 

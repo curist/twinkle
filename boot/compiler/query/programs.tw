@@ -57,6 +57,12 @@ fn leading_to(p: Programs, targets: Dict<String, Bool>) Dict<String, Bool> {
   found
 }
 
+/// Whether `module` imports `earlier`, directly or not, and is not imported by it.
+pub fn is_only_later(p: Programs, module: String, earlier: String) Bool {
+  p.leading_to(Dict.new().set(earlier, true)).has(module)
+    and !p.units.any(fn(members) { members.contains(module) and members.contains(earlier) })
+}
+
 /// The programs that have none of `modules`, with only the units of these.
 pub fn without(p: Programs, modules: Dict<String, Bool>) Programs {
   if modules.len() == 0 {

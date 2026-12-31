@@ -30,7 +30,7 @@ use compiler.backend.node_set.{NodeSet}
 use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{
   PreparedAtom, PreparedExpr, PreparedFunc, PreparedMatchArm, PreparedOp, ReprKind, SlotId, SlotInfo,
-  atoms, pattern_slots, sub_bodies,
+  atoms,
 }
 use compiler.backend.repr_assign.{repr_of_mono}
 use compiler.backend.repr_policy.{ElemRepr, elem_repr_of_mono_key}
@@ -517,7 +517,7 @@ fn op_uses(ctx: Ctx, places: FuncPlaces, sid: SlotId, op: PreparedOp) Vector<Use
   dst := places.slots.get(sid.id)
   case op {
     .ACall(callee, args) => ctx.call_uses(places, callee, args),
-    .AMakeClosure(_, captured) => places.use_all(atoms(op), .Escape),
+    .AMakeClosure(_, captured) => places.use_all(op.atoms(), .Escape),
     .ARecord(_, fields) => {
       out: Vector<Use> = []
       for f in fields {
@@ -684,7 +684,7 @@ fn all_lets(body: PreparedExpr) Vector<LetOp> {
       case cur {
         .Let(sid, op, _, rest) => {
           out = .append(.{ sid, op })
-          stack = .concat(sub_bodies(op))
+          stack = .concat(op.sub_bodies())
           cur = rest
         },
         _ => done = true,
@@ -783,14 +783,14 @@ fn globals_used(body: PreparedExpr) Vector<Int> {
     for !done {
       case cur {
         .Let(_, op, _, rest) => {
-          for a in atoms(op) {
+          for a in op.atoms() {
             out = add_global(a, out)
           }
           case op {
             .AGlobalSet(gid, _) => out = .append(gid.id),
             _ => {},
           }
-          stack = .concat(sub_bodies(op))
+          stack = .concat(op.sub_bodies())
           cur = rest
         },
         .Atom(a) => {
@@ -940,7 +940,7 @@ fn edges_expr(
           .ALoop(_) => Exit.{ returns: false, dst: .None, live: node_set.empty() },
           _ => inner,
         }
-        for b in sub_bodies(op) {
+        for b in op.sub_bodies() {
           edges = ctx.edges_expr(places, fid, base, b, inner_tail, inner_break, edges)
         }
         cur = rest
@@ -1131,7 +1131,7 @@ fn walk_let(
       for arm, i in arms {
         wa := fc.walk_expr(key_of_branch(l.sid, i), arm.body, inner, record, acc.events)
         arm_live := wa.live
-        for s in pattern_slots(arm.pattern) {
+        for s in arm.pattern.pattern_slots() {
           arm_live = without(arm_live, places.slots.get(s.id))
         }
         acc = .{ live: acc.live.union(arm_live), events: wa.events }

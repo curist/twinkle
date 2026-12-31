@@ -2,7 +2,7 @@
 
 use compiler.backend.facts as facts
 use compiler.backend.prepared_ir.{
-  CaptureParam, PreparedExpr, PreparedFunc, SlotId, SlotInfo, SlotRole, pattern_slots, sub_bodies,
+  CaptureParam, PreparedExpr, PreparedFunc, SlotId, SlotInfo, SlotRole,
 }
 use compiler.backend.verify_common.{
   expected_wasm_type, fail_func, fail_slot, mono_name, repr_name, slot_role_eq, slot_role_name,
@@ -10,7 +10,7 @@ use compiler.backend.verify_common.{
 }
 use compiler.codegen.wasm_layout.{travels_in_parts}
 use compiler.codegen.wasm_type_util.{val_type_eq}
-use compiler.mono_type.{is_fields, mono_eq}
+use compiler.mono_type.{mono_eq}
 use compiler.resolver.{ResolvedEnv}
 
 pub fn verify_prepared_func_slots(
@@ -76,14 +76,14 @@ fn bound_twice(expr: PreparedExpr, bound: Dict<Int, Bool>) Result<Dict<Int, Bool
         case op {
           .AMatch(_, arms) => {
             for arm in arms {
-              for p in pattern_slots(arm.pattern) {
+              for p in arm.pattern.pattern_slots() {
                 bound = try with_bound(bound, p)
               }
             }
           },
           _ => {},
         }
-        for body in sub_bodies(op) {
+        for body in op.sub_bodies() {
           bound = try bound_twice(body, bound)
         }
         expr = rest
@@ -202,7 +202,7 @@ fn verify_split(pf: PreparedFunc, info: SlotInfo, env: ResolvedEnv) Void!String 
       _ => {},
     },
     .SplitFields(mono) => cond {
-      !is_fields(mono) => return fail_slot(
+      !mono.is_fields() => return fail_slot(
         pf,
         info,
         "${mono_name(mono)} is held by its fields, but it is a record",
@@ -214,7 +214,7 @@ fn verify_split(pf: PreparedFunc, info: SlotInfo, env: ResolvedEnv) Void!String 
       ),
       _ => {},
     },
-    .TypedRef(mono) => if is_fields(mono) {
+    .TypedRef(mono) => if mono.is_fields() {
       return fail_slot(pf, info, "${mono_name(mono)} is held whole, but there is no such object")
     },
     .TypedSum(mono) => case info.role {

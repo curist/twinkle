@@ -1,0 +1,94 @@
+//! Notes with tags, kept in a database.
+
+use @std.testing.assert
+
+use sqlite
+use sqlite.{Database, SqlError}
+
+pub type Note = .{ id: Int, title: String, done: Bool }
+
+pub fn to_string(n: Note) String {
+  mark := if n.done {
+    "x"
+  } else {
+    " "
+  }
+  "[${mark}] ${n.id} ${n.title}"
+}
+
+/// Opens the file with the notes, and makes its tables if they are not there.
+pub fn open(path: String) Database!SqlError {
+  db := try sqlite.open(path)
+  case db.script(tables) {
+    .Ok => .Ok(db),
+    .Err(e) => {
+      db.close()
+      .Err(e)
+    },
+  }
+}
+
+tables :=
+  \\create table if not exists notes (
+  \\  id integer primary key,
+  \\  title text not null,
+  \\  done integer not null default 0
+  \\);
+  \\create table if not exists tags (
+  \\  note integer not null references notes (id),
+  \\  name text not null check (name <> ''),
+  \\  unique (note, name)
+  \\);
+
+/// Adds a note with its tags, or nothing at all: a tag must not be empty, or there twice.
+pub fn add(db: Database, title: String, tags: Vector<String>) Int!SqlError {
+  db.transaction(fn(tx) {
+    note := try tx.run("insert into notes (title) values (?)", [.Text(title)])
+    for tag in tags {
+      _ := try tx.run(
+        "insert into tags (note, name) values (?, ?)",
+        [.Integer(note.last_id), .Text(tag)],
+      )
+    }
+    .Ok(note.last_id)
+  })
+}
+
+/// Whether there is such a note.
+pub fn finish(db: Database, id: Int) Bool!SqlError {
+  changes := try db.run("update notes set done = 1 where id = ?", [.Integer(id)])
+  .Ok(changes.rows == 1)
+}
+
+pub fn all(db: Database) Vector<Note>!SqlError {
+  db.query("select id, title, done from notes order by id", [], note)
+}
+
+pub fn tagged(db: Database, tag: String) Vector<Note>!SqlError {
+  sql := "select id, title, done from notes join tags on note = id where name = ? order by id"
+  db.query(sql, [.Text(tag)], note)
+}
+
+fn note(row: sqlite.Row) Note {
+  .{ id: row.int("id"), title: row.text("title"), done: row.int("done") != 0 }
+}
+
+test "notes and their tags" {
+  db := try open(":memory:")
+  defer db.close()
+  bread := try add(db, "buy bread", ["home", "shop"])
+  _ := try add(db, "call Zoë", ["home"])
+  try assert.is_true(try finish(db, bread))
+  try assert.is_false(try finish(db, 100))
+  try assert.equal("${try all(db)}", "[[x] 1 buy bread, [ ] 2 call Zoë]")
+  try assert.equal("${try tagged(db, "shop")}", "[[x] 1 buy bread]")
+}
+
+test "a tag that is wrong leaves no note behind" {
+  db := try open(":memory:")
+  defer db.close()
+  try assert.is_err(add(db, "twice", ["home", "home"]))
+  try assert.is_err(add(db, "no name", ["home", ""]))
+  try assert.is_true((try all(db)).is_empty())
+  try assert.is_true((try tagged(db, "home")).is_empty())
+}

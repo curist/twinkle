@@ -1,0 +1,1325 @@
+use @std.testing.assert
+
+use compiler.codegen.codegen.{codegen, runtime_modules}
+use compiler.codegen.linker.{LinkedModule, link}
+use compiler.codegen.runtime.arr as rt_arr
+use compiler.codegen.runtime.buf as rt_buf
+use compiler.codegen.runtime.types as rt_types
+use compiler.codegen.wasm_ir.{Instr}
+use compiler.codegen.wat.{emit_wat}
+use tests.helpers.codegen_harness
+use tests.helpers.programs
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn codegen_src(src: String) Result<String, String> {
+  inputs := try codegen_harness.codegen_inputs(src)
+  .Ok(codegen(inputs.anf, inputs.env, inputs.builtins))
+}
+
+fn assert_module_wat(wat: String, label: String) Result<Void, String> {
+  try assert.str_contains(wat, "(module")
+  .Ok
+}
+
+fn assert_codegen_src_compiles(src: String, label: String) Result<String, String> {
+  wat := try codegen_src(src)
+  try assert_module_wat(wat, label)
+  .Ok(wat)
+}
+
+fn assert_codegen_path_compiles(path: String, label: String) Result<String, String> {
+  wat := try codegen_harness.codegen_path(path)
+  try assert_module_wat(wat, label)
+  .Ok(wat)
+}
+
+// Every runtime function that `name` can call, directly or through others.
+fn reachable_funcs(wat: String, name: String) Set<String> {
+  callees: Dict<String, Vector<String>> = Dict.new()
+  current := ""
+  for line in wat.lines() {
+    words := line.trim().split(" ")
+    if words.len() < 2 {
+      continue
+    }
+    if words[0] == "(func" {
+      current = words[1]
+    } else if words[0] == "call" {
+      callees[current] = callees.get(current).unwrap_or([]).append(words[1])
+    }
+  }
+  seen := Set.new().insert("$${name}")
+  pending := ["$${name}"]
+  for pending.len() > 0 {
+    next := pending[pending.len() - 1]
+    pending = .drop_last()
+    for callee in callees.get(next).unwrap_or([]) {
+      if !seen.contains(callee) {
+        seen = .insert(callee)
+        pending = .append(callee)
+      }
+    }
+  }
+  seen
+}
+
+// ── Tuple case-arm patterns (end-to-end execution) ───────────────────
+// These compile *and run* the generated Wasm (via
+// codegen_harness.run_exit_code, which mirrors `twk run`'s
+// compile→emit_wasm→proc.run_wasm path) rather than just inspecting WAT
+// text: tuple patterns lower to the record-layout branch added to
+// emit_pattern_condition/emit_pattern_bindings, and the only way to be
+// sure field projection and binding line up with the right slots is to
+// actually execute the arm and check the value it produces.
+fn assert_runs_to(src: String, expected: Int, label: String) Result<Void, String> {
+  code := try codegen_harness.run_exit_code(src)
+  assert.equal(code, expected)
+}
+
+// An integer literal checked in a `Byte` position is a Byte value from then on.
+// These programs send one across an erased (anyref) or typed boundary where the
+// only record of its type is the literal itself, then read it back as a Byte.
+fn assert_byte_literal_runs(body: String, expected: Int, label: String) Result<Void, String> {
+  prelude := "use @std.proc\ntype Box<T> = .{ v: T }\nfn id<T>(x: T) T { x }\nfn wrap<T>(x: T) Vector<T> { [x] }\nfn fill<T>(n: Int, x: T) Vector<T> { Vector.make(n, x) }\none: Byte = 1\n"
+  assert_runs_to(prelude.concat(body), expected, label)
+}
+
+// ── Structural validation (inspects LinkedModule, not WAT text) ─────
+fn has_func_named(linked: LinkedModule, name: String) Bool {
+  for f in linked.funcs {
+    if f.name == name {
+      return true
+    }
+  }
+
+  false
+}
+
+fn has_export_named(linked: LinkedModule, name: String) Bool {
+  for e in linked.exports {
+    if e.wasm_name == name {
+      return true
+    }
+  }
+
+  false
+}
+
+fn has_type_named(linked: LinkedModule, name: String) Bool {
+  for t in linked.types {
+    case t {
+      .Struct(n, _, _, _) => if n == name {
+        return true
+      },
+      .Array(n, _) => if n == name {
+        return true
+      },
+      .FuncType(n, _, _) => if n == name {
+        return true
+      },
+      .EnumBase(n, _) => if n == name {
+        return true
+      },
+    }
+  }
+
+  false
+}
+
+fn instr_has_call(instrs: Vector<Instr>, target: String) Bool {
+  for instr in instrs {
+    case instr {
+      .Call(sym) => if sym == target {
+        return true
+      },
+      .Block(_, _, body) => if instr_has_call(body, target) {
+        return true
+      },
+      .Loop(_, _, body) => if instr_has_call(body, target) {
+        return true
+      },
+      .If(_, then_body, else_body) => {
+        if instr_has_call(then_body, target) {
+          return true
+        }
+
+        if instr_has_call(else_body, target) {
+          return true
+        }
+      },
+      _ => {},
+    }
+  }
+
+  false
+}
+
+fn instr_has_struct_new(instrs: Vector<Instr>, target: String) Bool {
+  for instr in instrs {
+    case instr {
+      .StructNew(sym) => if sym == target {
+        return true
+      },
+      .Block(_, _, body) => if instr_has_struct_new(body, target) {
+        return true
+      },
+      .Loop(_, _, body) => if instr_has_struct_new(body, target) {
+        return true
+      },
+      .If(_, then_body, else_body) => {
+        if instr_has_struct_new(then_body, target) {
+          return true
+        }
+
+        if instr_has_struct_new(else_body, target) {
+          return true
+        }
+      },
+      _ => {},
+    }
+  }
+
+  false
+}
+
+// A user indexed read `xs[i]` emits the rich out-of-bounds guard at the call
+// site (emit_index_op), which calls the hidden `rt_arr____panic_oob` helper
+// instead of a bare `unreachable`.
+test "index read emits rich panic_oob call" {
+  wat := try assert_codegen_src_compiles(
+    "xs := [10, 20, 30]\nprintln(xs[5])\n",
+    "index read emits panic_oob",
+  )
+  try assert.str_contains(wat, "rt_arr____panic_oob")
+}
+
+// Every user-reachable write/mutation entry in rt.arr — the functional `set`,
+// the checked `set_owned`, and the `mutvec_set`/`mutvec_get` cold arms
+// (across all element families) — guards its bounds by calling `__panic_oob`.
+// Inspect the arr runtime module structurally so the guard can't silently drop
+// out of a single family builder.
+test "index write and mutvec arms emit panic_oob" {
+  arr_mod := rt_arr.module()
+  guarded := 0
+
+  for f in arr_mod.funcs {
+    is_write := f.name.starts_with("set")
+      or f.name.starts_with("mutvec_set")
+      or f.name.starts_with("mutvec_get")
+
+    if is_write {
+      if !instr_has_call(f.body, "__panic_oob") {
+        try assert.fail("rt.arr ${f.name} is missing its __panic_oob bounds guard")
+      }
+
+      guarded = .inc()
+    }
+  }
+
+  // Guard against the scan matching nothing (e.g. a rename) reporting a false pass.
+  if guarded == 0 {
+    try assert.fail("expected at least one guarded write/mutvec function")
+  }
+}
+
+// ── Linked WAT emission tests ───────────────────────────────────────
+test "emit_wat produces valid linked WAT" {
+  // Link a single trivial module and emit WAT
+  m := rt_types.module()
+
+  case link([m], .None) {
+    .Ok(linked) => {
+      wat := emit_wat(linked)
+      try assert.str_contains(wat, "(module")
+      try assert.str_contains(wat, "$rt_types__Array")
+      try assert.str_contains(wat, "$rt_types__String")
+    },
+    .Err(_) => try assert.fail("link should succeed for single module"),
+  }
+}
+
+test "codegen compiles a simple source program end to end" {
+  wat := try assert_codegen_src_compiles("fn main() Int { 42 }\nmain()", "simple program")
+  try assert.str_contains(wat, "user__")
+  try assert.str_contains(wat, "i64.const 42")
+  try assert.str_contains(wat, "rt_types__String")
+}
+
+test "phase 1 option boundary fixture compiles through boot codegen" {
+  wat := try assert_codegen_path_compiles(
+    "tests/run/option_boundary_call.tw",
+    "phase 1 option boundary fixture",
+  )
+  try assert.str_contains(wat, "rt_types__Variant")
+}
+
+test "bound-only IndexRead element local over builtin backings" {
+  src := "fn has_empty_slot<C: IndexRead<E>, E>(c: C) Bool { best: E? = .None case best { .Some(_) => true, .None => false } }\nprintln(has_empty_slot([1, 2, 3]).to_string())\nprintln(has_empty_slot(\"abc\").to_string())\n"
+  try assert_codegen_src_compiles(src, "bound-only IndexRead element over builtin backings")
+}
+
+test "bound-only IndexRead element local over View backing" {
+  src := "use @std.view\nfn slot<C: IndexRead<E>, E>(c: C) Bool { best: E? = .None case best { .Some(_) => true, .None => false } }\nprintln(slot(view.from([1, 2, 3])).to_string())\n"
+  try assert_codegen_src_compiles(src, "bound-only IndexRead element over View backing")
+}
+
+test "phase 2 return inside if compiles through boot codegen" {
+  wat := try assert_codegen_src_compiles(
+    "fn choose(b: Bool) String {\n  if b { return \"yes\" }\n  \"no\"\n}\nprintln(choose(true))\nprintln(choose(false))\n",
+    "phase 2 return inside if",
+  )
+  try assert.str_contains(wat, "return")
+}
+
+test "phase 2 return inside for compiles through boot codegen" {
+  wat := try assert_codegen_src_compiles(
+    "fn first_gt(xs: Vector<Int>, limit: Int) String {\n  for x in xs {\n    if x > limit { return \"found\" }\n  }\n  \"none\"\n}\nprintln(first_gt([1, 3, 7], 6))\nprintln(first_gt([1, 3], 6))\n",
+    "phase 2 return inside for",
+  )
+  try assert.str_contains(wat, "loop")
+}
+
+test "generic print family stringifies before runtime sink" {
+  // Generic print family accepts non-String Stringify values; codegen lowers
+  // them through `.to_string()` before reaching the string-only runtime sink.
+  wat := try assert_codegen_src_compiles(
+    "println(42)\nprintln(true)\n",
+    "generic io stringifies before sink",
+  )
+  try assert.str_contains(wat, "println")
+}
+
+test "phase 3 string.get fixture compiles through boot codegen" {
+  wat := try assert_codegen_path_compiles("tests/run/string_get.tw", "phase 3 string.get fixture")
+  try assert.str_contains(wat, "$Option<Byte>")
+}
+
+test "phase 3 bool case compiles through boot codegen" {
+  wat := try assert_codegen_src_compiles(
+    "b := true\ncase b {\n  true => println(\"t\"),\n  false => println(\"f\"),\n}\n",
+    "phase 3 bool case",
+  )
+  try assert.str_contains(wat, "i32.eq")
+}
+
+test "phase 3 large string index fixture compiles through boot codegen" {
+  wat := try assert_codegen_path_compiles(
+    "tests/run/string_large_index_semantics.tw",
+    "phase 3 large string index fixture",
+  )
+  try assert.str_contains(wat, "$Option<Byte>")
+}
+
+test "phase 4 record field access compiles through boot codegen" {
+  dollar: String = case String.from_code_point(36) {
+    .Some(d) => d,
+    .None => try assert.fail("failed to create dollar sign"),
+  }
+  src: String = "type Pair = .{ x: Int, y: Int }\nfn main() Void { pairs := [Pair.{ x: 41, y: 1 }]\np := pairs[0]\nprintln(\""
+    .concat(dollar)
+    .concat("{p.x}\")\nprintln(\"")
+    .concat(dollar)
+    .concat("{p.y}\") }\nmain()\n")
+  wat := try assert_codegen_src_compiles(src, "phase 4 record field access")
+  try assert.str_contains(wat, "struct.get")
+}
+
+test "cell record field uses declared typed cell symbol" {
+  wat := try assert_codegen_src_compiles(
+    "type Inner = .{ value: Int, more: Int }\ntype Outer = .{ slot: Cell<Inner>, n: Int }\no := Outer.{ slot: Cell.new(Inner.{ value: 1, more: 2 }), n: 1 }\nprintln(Int.to_string(Cell.get(o.slot).value))\n",
+    "cell record field typed symbol",
+  )
+  try assert.str_contains(
+    wat,
+    "(type $user__$Cell_anyref (sub (struct (field $value (mut anyref)))))",
+  )
+  try assert.str_contains(wat, "(field $slot (mut (ref null $user__$Cell_anyref)))")
+  try assert.str_contains(wat, "struct.new $user__$Cell_anyref")
+  try assert.str_contains(wat, "struct.get $user__$Cell_anyref 0")
+  try assert.ok(
+    !wat.contains("$$Cell_anyref"),
+    "cell codegen should not reference unqualified $$Cell_anyref",
+  )
+}
+
+// ── rt.buf module shape ─────────────────────────────────────────────
+test "rt.buf module has correct shape" {
+  m := rt_buf.module()
+  try assert.equal(m.namespace, "rt.buf")
+  try assert.equal(m.memories.len(), 1)
+  try assert.equal(m.globals.len(), 2)
+  names := collect e in m.exports {
+    e.wasm_name
+  }
+  try assert.ok(names.contains("buf_alloc"), "exports buf_alloc")
+  try assert.ok(names.contains("buf_free"), "exports buf_free")
+  try assert.ok(names.contains("buf_load_u8"), "exports buf_load_u8")
+  try assert.ok(names.contains("buf_store_u8"), "exports buf_store_u8")
+  try assert.ok(names.contains("buf_load_u32"), "exports buf_load_u32")
+  try assert.ok(names.contains("buf_store_u32"), "exports buf_store_u32")
+  try assert.ok(names.contains("buf_load_i64"), "exports buf_load_i64")
+  try assert.ok(names.contains("buf_store_i64"), "exports buf_store_i64")
+  try assert.ok(names.contains("buf_load_f64"), "exports buf_load_f64")
+  try assert.ok(names.contains("buf_store_f64"), "exports buf_store_f64")
+  try assert.ok(names.contains("buf_load_bytes"), "exports buf_load_bytes")
+  try assert.ok(names.contains("buf_store_bytes"), "exports buf_store_bytes")
+}
+
+// ── runtime_modules tests ───────────────────────────────────────────
+test "runtime_modules has each module of the runtime, in its order" {
+  mods := runtime_modules([])
+  names := collect m in mods {
+    m.namespace
+  }
+  try assert.equal(
+    names,
+    [
+      "rt.types",
+      "rt.str",
+      "rt.arr",
+      "rt.dict",
+      "rt.buf",
+      "rt.core",
+      "codegen.intrinsics",
+      "twinkle_raw",
+      "twinkle_text",
+      "rt.task",
+    ],
+  )
+}
+
+// ── Link runtime modules together ───────────────────────────────────
+test "linking runtime resolves all inter-module imports" {
+  // rt.core imports rt.str.eq — linking all runtime modules should resolve it
+  mods := runtime_modules([])
+
+  case link(mods, .None) {
+    .Ok(linked) => {
+      // rt.core's import of rt.str.eq should be resolved (not in linked imports)
+      for imp in linked.imports {
+        // Only twinkle_runtime imports should survive
+        try assert.ok(
+          imp.module == "twinkle_runtime",
+          "non-host import survived linking: ${imp.module}.${imp.name}",
+        )
+      }
+    },
+    .Err(errors) => case errors[0] {
+      .MissingExport(m, n) => try assert.fail("link failed: missing ${m}.${n}"),
+      .DuplicateSymbol(n) => try assert.fail("link failed: two things are called ${n}"),
+    },
+  }
+}
+
+test "linked runtime emits valid WAT with qualified names" {
+  mods := runtime_modules([])
+
+  case link(mods, .None) {
+    .Ok(linked) => {
+      wat := emit_wat(linked)
+      try assert.str_contains(wat, "(module")
+
+      // Should contain qualified runtime function names
+      try assert.str_contains(wat, "rt_core__print")
+      try assert.str_contains(wat, "rt_str__len")
+      try assert.str_contains(wat, "rt_arr__make")
+      try assert.str_contains(wat, "rt_dict__get")
+
+      // Should contain qualified type names
+      try assert.str_contains(wat, "rt_types__Array")
+      try assert.str_contains(wat, "rt_types__String")
+    },
+    .Err(_) => try assert.fail("link should succeed"),
+  }
+}
+
+// A slice must cost what its window costs. These two helpers copy every element of
+// the vector they are given, so `slice` may not reach them for any window size.
+test "slice never copies the whole source" {
+  linked := try link(runtime_modules([]), .None).map_err(fn(_) { "link should succeed" })
+  reached := reachable_funcs(emit_wat(linked), "rt_arr__slice")
+  try assert.is_true(reached.contains("$rt_arr__slice_trim_left"))
+  try assert.ok(!reached.contains("$rt_arr__to_array"), "slice copies the source into an array")
+  try assert.ok(!reached.contains("$rt_arr__copy_leaves"), "slice copies every leaf of the source")
+}
+
+// The height rules keep every shift at 35 or below. Descending from a higher one traps,
+// so losing them fails a test instead of only making reads slower.
+test "vector descent rejects an impossible height" {
+  linked := try link(runtime_modules([]), .None).map_err(fn(_) { "link should succeed" })
+  after := emit_wat(linked).split("(func $rt_arr__vi_nav ")
+  try assert.equal(after.len(), 2)
+  words := after[1].split("(func ")[0].split("\n").map(fn(line) { line.trim() }).join(" ")
+  try assert.str_contains(words, "i32.const 35 i32.gt_s (if (then unreachable")
+}
+
+test "linked runtime preserves host imports" {
+  mods := runtime_modules([])
+
+  case link(mods, .None) {
+    .Ok(linked) => {
+      // Should have host imports for print, println, error, eprint, eprintln, f64_to_string
+      host_names: Vector<String> = []
+
+      for imp in linked.imports {
+        host_names = .append(imp.name)
+      }
+
+      found_print := false
+      found_println := false
+      found_f64 := false
+
+      for n in host_names {
+        if n == "print" {
+          found_print = true
+        }
+
+        if n == "println" {
+          found_println = true
+        }
+
+        if n == "f64_to_string" {
+          found_f64 = true
+        }
+      }
+
+      try assert.ok(found_print, "should preserve host.print import")
+      try assert.ok(found_println, "should preserve host.println import")
+      try assert.ok(found_f64, "should preserve host.f64_to_string import")
+    },
+    .Err(_) => try assert.fail("link should succeed"),
+  }
+}
+
+test "the runtime alone has only a start section" {
+  linked := try link(runtime_modules([]), .None).map_err(fn(_) { "link should succeed" })
+  try assert.is_true(linked.start == .Some("rt_dict__choose_secrets"))
+  try assert.is_false(linked.exports.any(fn(e) { e.wasm_name == "__twinkle_start" }))
+}
+
+// ── Checked narrowing tests ─────────────────────────────────────────
+test "a vector index is compared once, without a sign" {
+  // The index is compared with all of its 64 bits, and only then cut to 32.
+  // tests/language/number_rules.tw has what comes out.
+  wat := try codegen_harness.user_func_wat(
+    "fn at(xs: Vector<String>, i: Int) String { xs[i] }\nprintln(at([\"a\", \"b\"], 1))\n",
+    "at",
+  )
+  try assert.str_contains(wat, "i64.lt_u")
+}
+
+test "runtime call emits checked i64→i32 narrowing" {
+  // What the runtime takes as 32 bits is compared with the first number that does not fit.
+  wat := try assert_codegen_src_compiles(
+    "xs := Vector.make([4].len(), \"a\")\nprintln(xs[0])\n",
+    "checked narrowing runtime call",
+  )
+  try assert.str_contains(wat, "i64.const 2147483648")
+}
+
+test "a string index is compared once, without a sign" {
+  wat := try codegen_harness.user_func_wat(
+    "fn at(s: String, i: Int) Int { s[i].to_int() }\nprintln(at(\"hello\", 1))\n",
+    "at",
+  )
+  try assert.str_contains(wat, "i64.lt_u")
+
+  // Out-of-bounds string indexing routes through the rich __panic_oob helper
+  // (like Vector), not a bare `unreachable`.
+  try assert.str_contains(wat, "rt_arr____panic_oob")
+}
+
+test "large vector literals build through rt.arr.push" {
+  items := collect i in 0..33 {
+    "\"s${i}\""
+  }
+  wat := try assert_codegen_src_compiles(
+    "xs := [${items.join(", ")}]\nprintln(xs[0])\nprintln(xs[31])\nprintln(xs[32])\n",
+    "large vector literal uses runtime push",
+  )
+  try assert.str_contains(wat, "call $rt_arr__push")
+}
+
+test "a Vector<Bool> argument is passed unboxed" {
+  wat := try assert_codegen_src_compiles(
+    "fn any_true(flags: Vector<Bool>) Bool {\n  for f in flags { if f { return true } }\n  false\n}\nfn go(elems: Vector<Int>) Bool {\n  ml := collect e in elems { e > 0 }\n  any_true(ml)\n}\nprintln(go([1, 2, 3]).to_string())\n",
+    "Bool typed vector direct-call arg",
+  )
+  try assert.str_contains(wat, "(param $p0 (ref null $rt_types__PVecBool))")
+}
+
+// ── Closure representation tests ────────────────────────────────────
+test "first-class function arg wraps as closure" {
+  // Passing a named function as an argument should wrap it as a closure.
+  // User functions create the concrete closure struct (3 fields with typed funcref).
+  wat := try assert_codegen_src_compiles(
+    "fn double(n: Int) Int { n * 2 }\nfn apply(f: fn(Int) Int, x: Int) Int { f(x) }\nprintln(Int.to_string(apply(double, 5)))\n",
+    "first-class function arg",
+  )
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
+  try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
+}
+
+test "closure type is subtype of base" {
+  // The universal closure type stays a subtype of the base closure ABI.
+  wat := try assert_codegen_src_compiles(
+    "fn inc(n: Int) Int { n + 1 }\nfn apply(f: fn(Int) Int, x: Int) Int { f(x) }\nprintln(Int.to_string(apply(inc, 5)))\n",
+    "closure subtype",
+  )
+  try assert.str_contains(wat, "sub final $rt_types__Closure")
+}
+
+test "closure call uses universal funcref via call_ref" {
+  // Closure call should use the universal funcref path.
+  wat := try assert_codegen_src_compiles(
+    "fn neg(n: Int) Int { 0 - n }\nfn apply(f: fn(Int) Int, x: Int) Int { f(x) }\nprintln(Int.to_string(apply(neg, 5)))\n",
+    "closure universal call",
+  )
+  try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
+}
+
+test "iterator unfold wraps named step as closure" {
+  wat := try assert_codegen_src_compiles(
+    "fn step(i: Int) UnfoldStep<Int, Int> { if i >= 3 { UnfoldStep.Done } else { UnfoldStep.Yield(i, i + 1) } }\nit := Iterator.unfold(0, step)\nprintln(Int.to_string(it.take(2).to_vector().len()))\n",
+    "iterator unfold named step",
+  )
+  try assert.str_contains(wat, "$user__$any$")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
+}
+
+test "cell update wraps named function as closure" {
+  wat := try assert_codegen_src_compiles(
+    "fn inc(x: Int) Int { x + 1 }\nc := Cell.new(1)\nc.update(inc)\nprintln(Int.to_string(c.get()))\n",
+    "cell update named function",
+  )
+  try assert.str_contains(wat, "$user__$any$")
+  try assert.str_contains(wat, "struct.get $rt_types__Closure 0")
+}
+
+test "builtin first-class function arg" {
+  wat := try assert_codegen_src_compiles(
+    "fn apply(f: fn(Int) String, x: Int) String { f(x) }\nprintln(apply(Int.to_string, 5))\n",
+    "builtin first-class function arg",
+  )
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
+  try assert.str_contains(wat, "call $rt_str__from_i64")
+}
+
+test "Byte.to_string builtin first-class function arg" {
+  wat := try assert_codegen_src_compiles(
+    "fn apply(f: fn(Byte) String, x: Byte) String { f(x) }\ncase Byte.from_int(42) {\n  .Some(b) => println(apply(Byte.to_string, b)),\n  .None => println(\"none\"),\n}\n",
+    "Byte.to_string builtin first-class function arg",
+  )
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
+  try assert.str_contains(wat, "i64.extend_i32_u")
+  try assert.str_contains(wat, "call $rt_str__from_i64")
+}
+
+test "cell update builtin first-class function arg" {
+  wat := try assert_codegen_src_compiles(
+    "fn inc(x: Int) Int { x + 1 }\nfn apply_update(f: fn(Cell<Int>, fn(Int) Int) Int, c: Cell<Int>, g: fn(Int) Int) Int { f(c, g) }\nc := Cell.new(1)\napply_update(Cell.update, c, inc)\nprintln(Int.to_string(c.get()))\n",
+    "cell update builtin first-class function arg",
+  )
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
+  try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
+  try assert.str_contains(wat, "struct.set $user__$Cell_i64 0")
+}
+
+test "iterator unfold builtin first-class function arg" {
+  wat := try assert_codegen_src_compiles(
+    "fn step(i: Int) UnfoldStep<Int, Int> { if i >= 3 { UnfoldStep.Done } else { UnfoldStep.Yield(i, i + 1) } }\nfn apply_unfold(f: fn(Int, fn(Int) UnfoldStep<Int, Int>) Iterator<Int>, seed: Int, g: fn(Int) UnfoldStep<Int, Int>) Iterator<Int> { f(seed, g) }\nit := apply_unfold(Iterator.unfold, 0, step)\nprintln(Int.to_string(it.take(2).to_vector().len()))\n",
+    "iterator unfold builtin first-class function arg",
+  )
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
+  try assert.str_contains(wat, "struct.new $user__$Iterator_i64")
+}
+
+test "builtin function stored in variable then called indirectly" {
+  // A builtin function value stored in a variable and called through it by a function.
+  // The builtin has no compiled function, so the closure holds one that calls it.
+  wat := try assert_codegen_src_compiles(
+    "f: fn(Int) String = Int.to_string\nfn show(n: Int) String { f(n) }\nprintln(show(42))\n",
+    "builtin stored in variable then called",
+  )
+  try assert.str_contains(wat, "$user__$any$")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
+}
+
+test "builtin function returned from function then called indirectly" {
+  // A builtin function value returned from a function and called through the result.
+  // Tests that insert_boundaries inserts AMakeClosure at the return boundary.
+  wat := try assert_codegen_src_compiles(
+    "fn get_converter() fn(Int) String { Int.to_string }\nf := get_converter()\nprintln(f(42))\n",
+    "builtin returned from function then called",
+  )
+  try assert.str_contains(wat, "$user__$any$")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
+}
+
+test "builtin function stored in record field then called indirectly" {
+  // A builtin function value stored in a record field, then extracted and called.
+  // Tests closure boundaries at record construction sites.
+  wat := try assert_codegen_src_compiles(
+    "type Wrapper = .{ f: fn(Int) String, n: Int }\nw := Wrapper.{ f: Int.to_string, n: 1 }\nprintln(w.f(42))\n",
+    "builtin stored in record field then called",
+  )
+  try assert.str_contains(wat, "$user__$any$")
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
+}
+
+test "user function stored in record field then called indirectly" {
+  wat := try assert_codegen_src_compiles(
+    "fn double(n: Int) Int { n * 2 }\ntype Wrapper = .{ f: fn(Int) Int, n: Int }\nw := Wrapper.{ f: double, n: 1 }\nprintln(Int.to_string(w.f(21)))\n",
+    "user function stored in record field then called",
+  )
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
+  try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
+}
+
+test "user function returned from function then called indirectly" {
+  wat := try assert_codegen_src_compiles(
+    "fn double(n: Int) Int { n * 2 }\nfn get_double() fn(Int) Int { double }\nf := get_double()\nprintln(Int.to_string(f(21)))\n",
+    "user function returned from function then called",
+  )
+  try assert.str_contains(wat, "struct.new $user__$closure:Fn<")
+  try assert.str_contains(wat, "call_ref $rt_types__ClosureFunc")
+}
+
+// ── Match emission coverage ──────────────────────────────────────────
+// Ports focused match-emission cases from the former emit_pattern_suite,
+// now exercising the consolidated emit.tw path end-to-end.
+test "match: wildcard and var binding" {
+  // Wildcard and var-binding patterns in a case expression
+  wat := try assert_codegen_src_compiles(
+    "fn id(x: Int) Int { case x { y => y } }\nprintln(Int.to_string(id(42)))\n",
+    "match wildcard/var",
+  )
+
+  // Var binding emits local.set for the bound variable
+  try assert.str_contains(wat, "local.set")
+}
+
+test "match: string literal emits rt_str__eq" {
+  // String literal pattern emits rt_str__eq comparison
+  wat := try assert_codegen_src_compiles(
+    "fn greet(s: String) String {\n  case s {\n    \"hello\" => \"hi\",\n    _ => \"huh\",\n  }\n}\nprintln(greet(\"hello\"))\n",
+    "match literal string",
+  )
+  try assert.str_contains(wat, "rt_str__eq")
+}
+
+test "match: string trie dispatch" {
+  wat := try assert_codegen_src_compiles(
+    "fn classify(s: String) String {\n  case s {\n    \"alpha\" => \"a\",\n    \"bravo\" => \"b\",\n    \"gamma\" => \"g\",\n    \"delta\" => \"d\",\n    \"eagle\" => \"e\",\n    other => other,\n  }\n}\nprintln(classify(\"omega\"))\n",
+    "match string trie dispatch",
+  )
+  try assert.str_contains(wat, "string_case")
+  try assert.str_contains(wat, "struct.get $rt_types__String 0")
+  try assert.str_contains(wat, "rt_str__eq")
+}
+
+test "match: int literal emits i64.eq" {
+  // Int literal pattern emits i64 comparison
+  wat := try assert_codegen_src_compiles(
+    "fn describe(n: Int) String {\n  case n {\n    0 => \"zero\",\n    1 => \"one\",\n    _ => \"other\",\n  }\n}\nprintln(describe(1))\n",
+    "match literal int",
+  )
+  try assert.str_contains(wat, "i64.eq")
+}
+
+test "match: dense int data-table dispatch" {
+  // Dense integer case with constant Int results lowers to a flat ArrayI64
+  // lookup table (array.get) rather than a chain of i64.eq comparisons.
+  wat := try assert_codegen_src_compiles(
+    "fn classify(n: Int) Int {\n  case n {\n    0 => 10,\n    1 => 20,\n    2 => 30,\n    3 => 40,\n    4 => 50,\n    _ => 0,\n  }\n}\nprintln(Int.to_string(classify(2)))\n",
+    "match dense int data table",
+  )
+  try assert.str_contains(wat, "array.get $rt_types__ArrayI64")
+}
+
+test "match: dense byte data-table dispatch" {
+  // Dense Byte case with constant Int results lowers to a data table.
+  wat := try assert_codegen_src_compiles(
+    "fn rank(b: Byte) Int {\n  case b {\n    0x41 => 1,\n    0x42 => 2,\n    0x43 => 3,\n    0x44 => 4,\n    _ => 0,\n  }\n}\nprintln(Int.to_string(rank(0x42)))\n",
+    "match dense byte data table",
+  )
+  try assert.str_contains(wat, "array.get $rt_types__ArrayI64")
+}
+
+test "match: sparse int stays comparison chain" {
+  // Sparse integer case (literals far apart) is not dense enough for a lookup
+  // table; it stays a comparison chain.
+  wat := try assert_codegen_src_compiles(
+    "fn classify(n: Int) Int {\n  case n {\n    0 => 1,\n    1000 => 2,\n    50000 => 3,\n    999999 => 4,\n    _ => 0,\n  }\n}\nprintln(Int.to_string(classify(0)))\n",
+    "match sparse int chain",
+  )
+  try assert.str_contains(wat, "i64.eq")
+}
+
+test "match: Result Ok/Err dispatch" {
+  // Result<Int, String> dispatch: Ok/Err variant matching
+  wat := try assert_codegen_src_compiles(
+    "fn unwrap_or(r: Result<Int, String>, d: Int) Int {\n  case r {\n    .Ok(v) => v,\n    .Err(_) => d,\n  }\n}\nres: Result<Int, String> = .Ok(42)\nprintln(Int.to_string(unwrap_or(res, 0)))\n",
+    "match result ok/err",
+  )
+
+  // Variant dispatch reads the tag field
+  try assert.str_contains(wat, "struct.get")
+}
+
+test "match: wildcard catch-all arm" {
+  // Wildcard as catch-all arm after specific variant
+  wat := try assert_codegen_src_compiles(
+    "fn is_some(opt: Int?) Bool {\n  case opt {\n    .Some(_) => true,\n    _ => false,\n  }\n}\nprintln(Bool.to_string(is_some(.Some(1))))\n",
+    "match wildcard catch-all",
+  )
+  try assert.str_contains(wat, "is_some")
+}
+
+test "match: all-diverging arms" {
+  // Every arm calls error() — both arms diverge, so emit_arm_chain must
+  // produce an if with no result type and append an outer unreachable.
+  wat := try assert_codegen_src_compiles(
+    "fn crash(opt: Int?) Int {\n  case opt {\n    .Some(_) => error(\"some\"),\n    .None => error(\"none\"),\n  }\n}\nprintln(Int.to_string(crash(.Some(1))))\n",
+    "match all-diverging arms",
+  )
+
+  // Both arms trap; the if block should have no result type
+  try assert.str_contains(wat, "unreachable")
+}
+
+test "match: named sum with multiple variants" {
+  // Named sum type with variants of different arities
+  wat := try assert_codegen_src_compiles(
+    "type Shape = { Circle(Float), Rect(Float, Float) }\nfn area(s: Shape) Float {\n  case s {\n    .Circle(r) => 3.14 * r * r,\n    .Rect(w, h) => w * h,\n  }\n}\nprintln(Float.to_string(area(.Circle(1.0))))\n",
+    "match named sum multi-variant",
+  )
+
+  // Tag check and payload extraction
+  try assert.str_contains(wat, "struct.get")
+  try assert.str_contains(wat, "f64.mul")
+}
+
+test "tuple pattern: flat irrefutable bind" {
+  // (a, b) => a * 10 + b — every element position is a plain identifier
+  // (irrefutable), so this is a single unconditional binding, no tag/eq
+  // checks at all.
+  try assert_runs_to(
+    "use @std.proc\ncase (3, 4) {\n  (a, b) => proc.exit(a * 10 + b),\n}\n",
+    34,
+    "tuple flat irrefutable bind",
+  )
+}
+
+test "tuple pattern: nested variant-holding-tuple" {
+  // .Some((key, val)) — a tuple pattern nested inside a sum pattern, here via a
+  // function-parameter scrutinee. (Module-global scrutinees also work now that
+  // `atom_mono` resolves a global's real mono from the global-mono oracle; see
+  // the module-global scrutinee tests below.)
+  try assert_runs_to(
+    "use @std.proc\nfn f(opt: (Int, Int)?) Int {\n  case opt {\n    .Some((key, val)) => key + val,\n    .None => -1,\n  }\n}\nproc.exit(f(.Some((1, 2))))\n",
+    3,
+    "tuple nested variant-holding-tuple",
+  )
+}
+
+test "tuple pattern: refutable positions with fallthrough" {
+  // (0, y) / (x, _) — a literal in the first position makes the first arm
+  // refutable; a non-matching first element falls through to the second
+  // arm's wildcard-tail.
+  src_07 := "use @std.proc\nfn f(t: (Int, Int)) Int {\n  case t {\n    (0, y) => y,\n    (x, _) => x,\n  }\n}\nproc.exit(f((0, 7)))\n"
+  src_57 := "use @std.proc\nfn f(t: (Int, Int)) Int {\n  case t {\n    (0, y) => y,\n    (x, _) => x,\n  }\n}\nproc.exit(f((5, 7)))\n"
+  try assert_runs_to(src_07, 7, "tuple refutable fallthrough (0, 7)")
+  try assert_runs_to(src_57, 5, "tuple refutable fallthrough (5, 7)")
+}
+
+test "tuple pattern: nested sub-tuple" {
+  // ((a, b), c) — a tuple pattern nested inside another tuple pattern.
+  // NOTE: a bare nested tuple *literal* scrutinee (`case ((1, 2), 3) { ... }`)
+  // does not type-check today — a pre-existing, unrelated bug in the tuple
+  // literal check-mode path (found during Task 2, out of scope here). Build
+  // the nested value via an annotated binding instead so this test exercises
+  // the nested *pattern* without tripping that literal-synthesis gap.
+  try assert_runs_to(
+    "use @std.proc\nfn g(pair: ((Int, Int), Int)) Int {\n  case pair {\n    ((a, b), c) => a + b + c,\n  }\n}\ninner: (Int, Int) = (1, 2)\nouter: ((Int, Int), Int) = (inner, 3)\nproc.exit(g(outer))\n",
+    6,
+    "tuple nested sub-tuple",
+  )
+}
+
+test "tuple pattern: module-global scrutinee" {
+  // Matching directly over a module-level *global* tuple value. Previously
+  // trapped at Wasm validation: `atom_mono` resolved module globals to a bare
+  // `Anyref_`, so the record scrutinee's field-binding slots were typed anyref
+  // while emission projected them with `struct.get` of the real (i64) field
+  // type. The global's mono type now flows through the global-mono oracle so
+  // the field slots are typed correctly.
+  try assert_runs_to(
+    "use @std.proc\nt := (4, 5)\ncase t {\n  (a, b) => proc.exit(a + b),\n}\n",
+    9,
+    "tuple module-global scrutinee",
+  )
+}
+
+test "tuple pattern: module-global nested scrutinee" {
+  // Same, but a nested tuple global — exercises the recursive field-mono
+  // resolution off a global-sourced scrutinee.
+  try assert_runs_to(
+    "use @std.proc\nt := ((1, 2), 3)\ncase t {\n  ((a, b), c) => proc.exit(a + b + c),\n}\n",
+    6,
+    "tuple module-global nested scrutinee",
+  )
+}
+
+test "tuple pattern: byte field rebound re-match" {
+  // A Byte-typed tuple field, bound then rebound and re-matched against a Byte
+  // literal pattern. The scrutinee reaches the literal arm as a metavar unified
+  // with Byte (not bare `.Byte`), so the checker must zonk before deciding to
+  // coerce the integer literal pattern to Byte; otherwise the arm is rejected
+  // (boot) or silently miscompiled (stage0). Expected: the `65 =>` arm fires.
+  try assert_runs_to(
+    "use @std.proc\nfn f(t: (Byte, Int)) Int {\n  case t {\n    (b, n) => {\n      b2 := b\n      case b2 {\n        65 => 100,\n        _ => n,\n      }\n    }\n  }\n}\nfirst: Byte = 65\nt: (Byte, Int) = (first, 7)\nproc.exit(f(t))\n",
+    100,
+    "byte tuple-field rebound re-match",
+  )
+}
+
+// ── `LetPattern` statements (`(a, b) := e`), end-to-end execution ────
+// These desugar to a temp binding plus positional `._N` field reads in
+// lower_stmts; run the generated Wasm to confirm binding order, nesting,
+// and single-evaluation of the RHS (not just that it type-checks).
+// ── Vectors taken out of a record that is still used ─────────────────
+// `st.values.set_at(...)` must copy when `st` is read later, also when that read is in
+// another branch. These run the generated Wasm, because the mistake shows in the result
+// and not in the shape of the code.
+test "projection move: sibling read in successor" {
+  // `st.values.set_at(...)` is projected inside the reconstruction; the `if`
+  // arm then reads `st.values[0]` from the next block. Correct: 9. Unsound
+  // move: 99 (the arm reads the mutated element).
+  try assert_runs_to(
+    "use @std.proc\ntype State = .{ values: Vector<Int>, count: Int }\nfn go(flag: Bool) Int {\n  values: Vector<Int> = collect _ in range(1) { 0 }\n  st := State.{ values, count: 0 }\n  next := State.{\n    values: st.values.set_at(0, 9),\n    count: st.count,\n  }\n  if flag {\n    st.values[0] * 10 + next.values[0]\n  } else {\n    next.values[0]\n  }\n}\nproc.exit(go(true))\n",
+    9,
+    "projection move: sibling read in successor",
+  )
+}
+
+test "projection move: bound intermediate rebinds a fresh record" {
+  // The projected slice is bound to `v` first, then `set_at`, then the
+  // reconstruction of a *fresh* record `t`. `s` is read only in the successor
+  // block, so the projection must not be licensed to move: correct 99001,
+  // unsound 99099.
+  try assert_runs_to(
+    "type State = .{ values: Vector<Int>, count: Int }\nfn make(n: Int) State {\n  values: Vector<Int> = collect i in range(n) { i + 1 }\n  State.{ values, count: n }\n}\nfn run(n: Int) Int {\n  s := make(n)\n  v := s.values\n  v2 := v.set_at(0, 99)\n  t := State.{ values: v2, count: s.count + 1 }\n  if t.count > 0 {\n    s.values[0] + t.values[0] * 1000\n  } else { 0 }\n}\ncode := run(3)\nif code != 99001 { error(\"bad\") }\n",
+    0,
+    "projection move: bound intermediate rebinds a fresh record",
+  )
+}
+
+test "projection move: rebound shell reads the fresh record" {
+  // The rebind path: `st` is rebound to the record the reconstruction built, so
+  // the successor's `st.values` reads the NEW record even though `st` is
+  // live-out. A fix that consulted successor liveness on this path too would
+  // only lose the move (same value); one that got the liveness wrong would
+  // return the old element. Pins 9 either way.
+  try assert_runs_to(
+    "type State = .{ values: Vector<Int>, count: Int }\nfn run() Int {\n  values: Vector<Int> = collect i in range(3) { i + 1 }\n  st := State.{ values, count: 0 }\n  next := State.{ values: st.values.set_at(0, 9), count: st.count }\n  st = next\n  if st.count == 0 {\n    st.values[0]\n  } else { 0 }\n}\ncode := run()\nif code != 9 { error(\"bad\") }\n",
+    0,
+    "projection move: rebound shell reads the fresh record",
+  )
+}
+
+test "match: module-global sum scrutinee" {
+  // The same global-mono fix also feeds sum-layout dispatch: a `case` over a
+  // module-global Result value must recover the variant field's real mono
+  // (i64 here) rather than erasing the global to anyref.
+  try assert_runs_to(
+    "use @std.proc\nr: Result<Int, String> = .Ok(42)\ncase r {\n  .Ok(n) => proc.exit(n),\n  .Err(_) => proc.exit(1),\n}\n",
+    42,
+    "sum module-global scrutinee",
+  )
+}
+
+test "let-pattern: flat destructure" {
+  // (q, r) := dm(17, 5) — flat tuple destructure binds each element by
+  // position from an ordinary function return value.
+  try assert_runs_to(
+    "fn dm(a: Int, b: Int) (Int, Int) { (a / b, a % b) }\nfn main() Int {\n  (q, r) := dm(17, 5)\n  q * 100 + r\n}\ncode := main()\nif code != 302 { error(\"bad\") }\n",
+    0,
+    "let-pattern flat destructure",
+  )
+}
+
+test "let-pattern: nested with wildcard" {
+  // ((a, b), _) := ((1, 2), 3) — nested tuple pattern plus a wildcard leaf
+  // that binds nothing.
+  try assert_runs_to(
+    "fn main() Int {\n  ((a, b), _) := ((1, 2), 3)\n  a * 10 + b\n}\nc := main()\nif c != 12 { error(\"bad\") }\n",
+    0,
+    "let-pattern nested with wildcard",
+  )
+}
+
+test "let-pattern: single evaluation" {
+  // The RHS must be evaluated exactly once even though it's destructured
+  // into two bindings — a side-effecting counter catches double-evaluation.
+  // Both leaves (a, b) must be real bindings sourced from field reads (no
+  // wildcard): a regression that skips the outer temp hoist and re-embeds
+  // `bump()` into each field read independently would still produce a
+  // single call under a wildcard-containing pattern like `(a, _)` (the
+  // wildcard leaf never re-evaluates the RHS), so that shape can't actually
+  // detect double-evaluation. With two real leaves, a missing hoist calls
+  // `bump()` twice, driving the counter to 2 and tripping the `cnt.get() !=
+  // 1` sentinel below (which pins the RHS ran exactly once), forcing
+  // `main()` to return the 999 sentinel and `error("bad")` to fire.
+  try assert_runs_to(
+    "cnt := Cell.new(0)\nfn bump() (Int, Int) {\n  cnt.update(fn(n) { n + 1 })\n  (cnt.get(), cnt.get())\n}\nfn main() Int {\n  (a, b) := bump()\n  if cnt.get() != 1 { return 999 }\n  a + b\n}\nc := main()\nif c != 2 { error(\"bad\") }\n",
+    0,
+    "let-pattern single evaluation",
+  )
+}
+
+test "let-pattern: module global" {
+  // (q, r) := dm(17, 5) at *module* level: each leaf becomes a module
+  // global, allocated in the same pre-pass that assigns `.Let` globals and
+  // written by $init via positional `._N` reads. A later top-level function
+  // (`main`) must see `q`/`r` as ordinary globals.
+  try assert_runs_to(
+    "fn dm(a: Int, b: Int) (Int, Int) { (a / b, a % b) }\n(q, r) := dm(17, 5)\nfn main() Int { q * 100 + r }\nc := main()\nif c != 302 { error(\"bad\") }\n",
+    0,
+    "let-pattern module global",
+  )
+}
+
+test "let-pattern: all-wildcard binder" {
+  // (_, _) := expr — an all-wildcard binder. Legal: it evaluates the RHS
+  // (for its side effect) but binds no names. A regression that treats an
+  // all-wildcard pattern as a dead no-op and skips evaluating the RHS
+  // entirely would leave the side-effecting counter at 0 instead of 1.
+  // The counter is a *local* Cell passed by parameter (not a module-global
+  // Cell captured by a closure) to keep this test isolated to the
+  // all-wildcard binder question.
+  try assert_runs_to(
+    "fn bump(cnt: Cell<Int>) (Int, Int) {\n  cnt.update(fn(n) { n + 1 })\n  (cnt.get(), cnt.get())\n}\nfn main() Int {\n  cnt := Cell.new(0)\n  (_, _) := bump(cnt)\n  cnt.get()\n}\nc := main()\nif c != 1 { error(\"bad\") }\n",
+    0,
+    "let-pattern all-wildcard binder",
+  )
+}
+
+// ── `for`/`collect` element-pattern destructuring, end-to-end execution ──
+// `for (a, b) in xs { .. }` and `collect (a, b) in xs { .. }` route through
+// the same `bind_iterable_vars` (checker) / `setup_indexed_iter` (lowering)
+// change points as the plain-name form; run the generated Wasm to confirm
+// the per-element destructure actually binds the right values.
+test "for: element-pattern destructure" {
+  // (1*10+2) + (3*10+4) = 12 + 34 = 46.
+  try assert_runs_to(
+    "fn main() Int {\n  xs := [(1, 2), (3, 4)]\n  sum := 0\n  for (a, b) in xs { sum = sum + a * 10 + b }\n  sum\n}\nc := main()\nif c != 46 { error(\"bad\") }\n",
+    0,
+    "for element-pattern destructure",
+  )
+}
+
+test "for: element-pattern destructure with index" {
+  try assert_runs_to(
+    "fn main() Int {\n  xs := [(1, 2), (3, 4)]\n  acc := 0\n  for (a, b), i in xs { acc = acc + (a + b) * i }\n  acc\n}\nc := main()\nif c != 7 { error(\"bad\") }\n",
+    0,
+    "for element-pattern destructure with index",
+  )
+}
+
+test "collect: element-pattern destructure" {
+  try assert_runs_to(
+    "fn main() Int {\n  xs := [(1, 2), (3, 4)]\n  ys := collect (a, b) in xs { a + b }\n  ys[0] * 10 + ys[1]\n}\nc := main()\nif c != 37 { error(\"bad\") }\n",
+    0,
+    "collect element-pattern destructure",
+  )
+}
+
+test "byte literal: Vector.make fill" {
+  try assert_byte_literal_runs(
+    "xs: Vector<Byte> = Vector.make(4, 7)\nproc.exit(xs[0].to_int())\n",
+    7,
+    "annotated Vector.make fill",
+  )
+  try assert_byte_literal_runs(
+    "fn f() Vector<Byte> { Vector.make(4, 'a') }\nproc.exit(f()[3].to_int())\n",
+    97,
+    "character literal fill through a return type",
+  )
+}
+
+test "byte literal: nested Vector.make" {
+  try assert_byte_literal_runs(
+    "xs: Vector<Vector<Byte>> = [Vector.make(2, 5)]\nproc.exit(xs[0][1].to_int())\n",
+    5,
+    "Vector.make nested in a collection literal",
+  )
+}
+
+test "byte literal: append and index write" {
+  try assert_byte_literal_runs(
+    "ys: Vector<Byte> = []\nxs := ys.append(3)\nxs[0] = 4\nzs := xs.append(5)\nproc.exit(zs[0].to_int() * 10 + zs[1].to_int())\n",
+    45,
+    "append and index write",
+  )
+}
+
+test "byte literal: collect body" {
+  try assert_byte_literal_runs(
+    "xs: Vector<Byte> = collect _ in 0..3 { 5 }\nproc.exit(xs[2].to_int())\n",
+    5,
+    "collect body",
+  )
+}
+
+test "byte literal: Cell contents" {
+  try assert_byte_literal_runs(
+    "c: Cell<Byte> = Cell.new(2)\na := c.get().to_int()\nc.set(3)\nproc.exit(a * 10 + c.get().to_int())\n",
+    23,
+    "Cell.new and Cell.set",
+  )
+}
+
+test "byte literal: dict key and value" {
+  try assert_byte_literal_runs(
+    "d: Dict<String, Byte> = Dict.new()\nd[\"a\"] = 6\nproc.exit(d.get(\"a\").unwrap_or(9).to_int())\n",
+    6,
+    "dict value",
+  )
+
+  // A mis-boxed key does not trap; it silently misses.
+  try assert_byte_literal_runs(
+    "d: Dict<Byte, Int> = Dict.new()\nd[one] = 8\nproc.exit(d.get(1).unwrap_or(99))\n",
+    8,
+    "dict key",
+  )
+}
+
+test "byte literal: closure argument" {
+  try assert_byte_literal_runs(
+    "f: fn(Byte) Int = fn(b) { b.to_int() }\nproc.exit(f(4))\n",
+    4,
+    "closure argument",
+  )
+}
+
+test "byte literal: user-defined generics" {
+  try assert_byte_literal_runs(
+    "xs: Vector<Byte> = fill(2, id(6))\nys: Vector<Byte> = wrap(2)\nproc.exit(xs[1].to_int() * 10 + ys[0].to_int())\n",
+    62,
+    "nested user-defined generic calls",
+  )
+  try assert_byte_literal_runs(
+    "b: Box<Byte> = .{ v: 3 }\nb.v = 4\no: Byte? = .Some(5)\nproc.exit(b.v.to_int() * 10 + o.unwrap_or(9).to_int())\n",
+    45,
+    "generic record and variant payloads",
+  )
+}
+
+test "byte literal: function and case results" {
+  try assert_byte_literal_runs(
+    "fn f(c: Bool) Byte {\n  if c { return 7 }\n  9\n}\nproc.exit(f(true).to_int() * 10 + f(false).to_int())\n",
+    79,
+    "early return and tail value",
+  )
+
+  // Enough constant arms to be a candidate for the Int lookup-table lowering.
+  try assert_byte_literal_runs(
+    "fn f(x: Int) Byte {\n  case x { 0 => 1, 1 => 2, 2 => 3, 3 => 4, _ => 0 }\n}\nproc.exit(f(2).to_int())\n",
+    3,
+    "dense case with Byte results",
+  )
+}
+
+test "byte literal: out of range through a generic" {
+  // The direct annotation and the solved type variable report the same error.
+  for src in ["x: Byte = 300\n", "xs: Vector<Byte> = Vector.make(4, 300)\n"] {
+    case codegen_harness.codegen_src(src) {
+      .Ok(_) => try assert.fail("expected an out-of-range Byte literal error for: ${src}"),
+      .Err(msg) => try assert.is_true(msg.contains("300")),
+    }
+  }
+}
+
+test "linked program exports host-callable entry" {
+  // A program with top-level statements exports an explicit entry function for the host.
+  // It is not in the start section, so that JSPI hosts can wrap it.
+  linked := programs.link(try programs.compile_source("println(\"hello\")"))
+  try assert.ok(has_export_named(linked, "__twinkle_start"), "missing __twinkle_start export")
+  try assert.ok(
+    case linked.start {
+      .None => true,
+      _ => false,
+    },
+    "linked program should not use a Wasm start section",
+  )
+}
+
+test "linked program includes runtime type definitions" {
+  // Any linked program must include core runtime type definitions.
+  linked := try codegen_harness.codegen_linked("x := 1")
+  try assert.ok(has_type_named(linked, "rt_types__String"), "missing rt_types__String type")
+  try assert.ok(has_type_named(linked, "rt_types__Array"), "missing rt_types__Array type")
+  try assert.ok(has_type_named(linked, "rt_types__Closure"), "missing rt_types__Closure type")
+}
+
+test "user function appears in linked module" {
+  // A program with top-level code should produce at least one user-namespace function.
+  linked := try codegen_harness.codegen_linked("println(Int.to_string(42))")
+  found := false
+
+  for f in linked.funcs {
+    if f.name.starts_with("user__") {
+      found = true
+    }
+  }
+
+  try assert.ok(found, "expected at least one user function in linked module")
+}
+
+test "all imports are host-only after linking" {
+  // After linking, all remaining imports must come from "twinkle_runtime" module.
+  linked := try codegen_harness.codegen_linked("println(\"hi\")")
+
+  for imp in linked.imports {
+    try assert.ok(
+      imp.module == "twinkle_runtime",
+      "non-host import survived linking: ${imp.module}.${imp.name}",
+    )
+  }
+}
+
+test "Option usage produces typed sum struct" {
+  // A program using Option<Int> should produce a typed sum struct type.
+  linked := try codegen_harness.codegen_linked(
+    "x: Int? = .Some(42)\ncase x { .Some(n) => println(Int.to_string(n)), .None => println(\"none\") }",
+  )
+  found_option := false
+
+  for t in linked.types {
+    case t {
+      .Struct(name, _, _, _) => if name.starts_with("user__$Option<") {
+        found_option = true
+      },
+      _ => {},
+    }
+  }
+
+  try assert.ok(found_option, "expected a typed Option struct in linked module types")
+}
+
+test "a match on a dict lookup makes no Option" {
+  linked := try codegen_harness.codegen_linked(
+    "d: Dict<String, Int> = Dict.new()\nd[\"x\"] = 10\nprintln(Int.to_string(d[\"x\"].unwrap_or(0)))",
+  )
+  found_get := false
+  found_get_option := false
+  found_option_struct := false
+
+  for f in linked.funcs {
+    if f.name.starts_with("user__") {
+      if instr_has_call(f.body, "rt_dict__get") {
+        found_get = true
+      }
+
+      if instr_has_call(f.body, "rt_dict__get_option") {
+        found_get_option = true
+      }
+
+      if instr_has_struct_new(f.body, "user__$Option<Int>") {
+        found_option_struct = true
+      }
+    }
+  }
+
+  try assert.ok(found_get, "expected dict indexing to call rt_dict__get")
+  try assert.ok(!found_get_option, "dict indexing should not call rt_dict__get_option")
+  try assert.ok(!found_option_struct, "the lookup should not make an Option<Int>")
+}
+
+// ── Suite ───────────────────────────────────────────────────────────
+// ── Extern Vector<Byte> marshaling tests ───────────────────────────
+// The host gives an object without a type, which has to be converted after the call.
+test "results of externs that are converted are no tail calls" {
+  for ty in ["Vector<Byte>", "Vector<String>", "Vector<Byte>!String", "String!String"] {
+    wat := try codegen_harness.user_func_wat(
+      "extern host { fn read(p: String) ${ty} }\nfn load(p: String) ${ty} {\n  if p.len() > 9 { return load(\"\") }\n  return host.read(p)\n}\n_ := load(\"a\")\n",
+      "load",
+    )
+    try assert.ok(
+      wat.contains("return_call $user__$${programs.module}::load"),
+      "a call of `load` should be a tail call",
+    )
+    try assert.ok(
+      !wat.contains("return_call $user__$${programs.module}::extern:"),
+      "the result of type ${ty} is lost",
+    )
+  }
+}
+
+// The type ids are not known here, so there is a type for every id near them.
+test "types named like struct symbols" {
+  src :=
+    \\use @std.proc
+    \\type Rec<T> = .{ v: T, n: Int }
+    \\type Sum<T> = { No, Yes(T, Int) }
+    \\type Option_opt = .{ s: String, n: Int }
+    \\x: Option_opt? = .Some(.{ s: "q", n: 3 })
+    \\if x.unwrap().n != 3 { proc.exit(1) }
+    \\
+  suffixes := 10..60
+
+  for n in suffixes {
+    src = .concat("type Rec_t${n} = .{ s: String }\ntype Sum_t${n} = { None_, Some_(String) }\n")
+  }
+
+  for n in suffixes {
+    src = .concat("r${n} := Rec.{ v: Rec_t${n}.{ s: \"r\" }, n: 1 }\n").concat(
+      "if r${n}.v.s != \"r\" { proc.exit(2) }\n",
+    ).concat("s${n}: Sum<Sum_t${n}> = .Yes(.Some_(\"s\"), 1)\n").concat(
+      "case s${n} { .Yes(.Some_(\"s\"), 1) => {}, _ => proc.exit(3) }\n",
+    )
+  }
+
+  try assert.equal(try codegen_harness.run_exit_code(src), 0)
+}
+
+test "anon record variant compiles to WAT" {
+  src := "type Msg = { Hello(.{ name: String }), Bye } fn greet(m: Msg) String { case m { .Hello(h) => h.name, .Bye => \"bye\" } } greet(Msg.Hello(.{ name: \"world\" }))"
+  try assert_codegen_src_compiles(src, "anon record variant")
+}
+
+test "extern Vector<Byte> import takes the packed bytes and the call site converts" {
+  // extern twinkle_runtime { fn echo_bytes(xs: Vector<Byte>) Vector<Byte> }
+  // The host boundary must declare the import as $ArrayByte (not $PVec) for both
+  // param and result. The call site must wrap the arg with rt_arr__to_array_byte and
+  // unwrap the result with rt_arr__owned_from_array_byte.
+  src := "extern twinkle_runtime {\n  fn echo_bytes(xs: Vector<Byte>) Vector<Byte>\n}\nfn go(xs: Vector<Byte>) Vector<Byte> { twinkle_runtime.echo_bytes(xs) }\ngo([1, 2, 3])\n"
+  wat := try assert_codegen_src_compiles(src, "extern Vector<Byte> marshaling")
+
+  // The import functype that takes/returns $ArrayByte must exist. This confirms the
+  // extern import signature uses packed bytes, not $PVec.
+  try assert.str_contains(
+    wat,
+    "(func (param (ref null $rt_types__ArrayByte)) (result (ref null $rt_types__ArrayByte)))",
+  )
+
+  // Call site must convert the PVec arg before the call
+  try assert.str_contains(wat, "call $rt_arr__to_array_byte")
+
+  // Call site must convert the result to a PVec after the call
+  try assert.str_contains(wat, "call $rt_arr__owned_from_array_byte")
+}
+
+test "extern fn with omitted return type compiles as Void" {
+  // An extern fn declared without a return type means Void. The call must
+  // typecheck and compile as a void-producing call (no leftover stack value,
+  // no ambiguous-type error from an unbound inference meta).
+  src := "extern host {\n  fn log(msg: String)\n}\nhost.log(\"hi\")\n"
+  wat := try assert_codegen_src_compiles(src, "extern omitted return type is Void")
+
+  // The import is declared, and its functype has a param but no result —
+  // i.e. the omitted return type lowered to Void rather than a stray value.
+  try assert.str_contains(wat, "(import \"host\" \"log\"")
+  try assert.str_contains(wat, "(func (param (ref null $rt_types__String)))")
+}
