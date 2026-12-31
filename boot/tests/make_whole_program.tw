@@ -2,7 +2,7 @@
 //
 //   make_whole_program ENTRY OUT [counted | none]
 //
-// writes OUT.code and OUT.plan. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
+// writes OUT.code and OUT.plan, and OUT.symbols for tools/native/machine_code_profile.py: where each function starts. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
 // yet, which it names.
 use @std.fs
 use @std.proc
@@ -105,3 +105,16 @@ unwrap(
 )
 
 _ := took("files", at)
+
+unwrap(
+  fs
+    .write_text(
+      "${out}.symbols",
+      (collect symbol, start in placed.starts {
+        "${start} ${symbol}\n"
+      }).join(""),
+    )
+    .map_err(fn(e) {
+      "${e}"
+    }),
+)

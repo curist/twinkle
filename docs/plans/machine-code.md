@@ -142,6 +142,69 @@ So ours needs 1.0 to 1.8 times the cycles of `-O2`, and `-O0` needs 3 to 7 times
 - A check for null jumps over a call. Clang puts the call behind the function.
 - For each allocation, the place of the thread's state is calculated again from the stack pointer.
 
+**Whole programs** (`tools/native/machine_code_times.py`), from January 1, 2027, on a quiet machine with 10 processors, before any work on registers in loops. Times are the least of a round:
+
+| | Time, ours / `-O2` | ours / `-O0` | ours / V8 | M instructions, ours | `-O2` | V8 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `vector_updates` | 1.73 | 0.19 | 1.26 | 10,231 | 6,767 | 11,166 |
+| `dict_updates_int` | 1.65 | 0.22 | 1.17 | 6,447 | 4,243 | 6,908 |
+| `dict_updates_string` | 1.66 | 0.21 | 1.30 | 9,631 | 5,866 | 8,933 |
+| `records` | 1.76 | 0.16 | 1.72 | 7,432 | 3,036 | 5,088 |
+| `number_loops` | 2.15 | 0.18 | 1.65 | 51,830 | 22,830 | 37,236 |
+| `sorting` | 1.58 | 0.27 | 1.53 | 10,920 | 6,737 | 10,076 |
+| `dicts` | 1.89 | 0.17 | 1.76 | 9,859 | 5,621 | 7,149 |
+| `parser` | 2.20 | 0.20 | 1.96 | 8,547 | 5,061 | 7,572 |
+| `tail_calls` | 2.31 | 0.20 | 1.72 | 18,911 | 6,890 | 12,364 |
+| `calls` | 2.14 | 0.23 | 1.64 | 15,496 | 8,302 | 12,177 |
+| `strings` | 2.71 | 0.28 | 1.45 | 18,907 | 5,434 | 14,169 |
+| `string_search` | 1.49 | 0.29 | 0.50 | 11,119 | 7,717 | 41,219 |
+| `awfy` | 1.98 | 0.19 | 1.86 | 20,614 | 9,382 | 12,673 |
+| **all cases** | 1.86 | 0.21 | 1.33 |  |  |  |
+
+So ours needs 1.9 times the time of `-O2` and 1.3 times that of V8, and `-O0` nearly 5 times ours.
+
+**The compiler,** in milliseconds:
+
+| | Ours | `-O2` | `-O0` | V8 |
+| --- | --- | --- | --- | --- |
+| Checks its source, one thread | 587 | 416 | 2,302 | |
+| All processors | 199 | 166 | 662 | 560 |
+| Makes Wasm of its source, one thread | 4,643 | 3,386 | 16,266 | |
+| All processors | 1,272 | 1,034 | 4,312 | 3,739 |
+
+V8 runs the tasks of the program on one thread, but compiles and collects on others. The memory is the same as with `-O2`, up to 1.2 GB for the build, and V8 needs 0.9 GB.
+
+**To the first line of output,** in milliseconds:
+
+| | Ours | C, empty store | C, filled store | V8 |
+| --- | --- | --- | --- | --- |
+| `println("hi")` | 28 | 1,216 | 159 | 133 |
+| `awfy`, without running a case | 63 | 2,447 | 186 | 209 |
+| The compiler, with `--help` | 3,372 | 20,986 | 2,102 | 3,769 |
+
+- **For the compiler, C with a filled store is faster:** nothing has changed there, so clang does nothing. Ours makes everything again.
+- **Of the 3.2 s for the compiler,** 1.0 s goes from the source to `LinkedModule`, 0.55 s to SSA and 1.9 s to the code behind that. With one thread it is 3.2, 2.1 and 6.3 s. All three use several tasks. The code needs about 3 GB of memory while it is made, which is much.
+- **Starting code that is ready takes 2 to 8 ms.**
+- **Output of a native program comes late,** with C as well: the runtime keeps it until there is much of it, or the program waits or ends. A program that calculates for a second and prints a line first shows it after that second, and on V8 at once. For `twk run` on a terminal somebody has to decide that.
+
+**Where the rest against `-O2` is.** For this, clang lost some of its abilities, one after the other, for the same programs:
+
+| M cycles | `-O2` | without merging functions of the program | and without vectors | Ours | Part of the gap that is merging |
+| --- | --- | --- | --- | --- | --- |
+| `strings` | 968 | 2,113 | 2,000 | 4,126 | 36% |
+| `tail_calls` | 1,860 | 2,742 | 2,540 | 4,479 | 34% |
+| `parser` | 993 | 1,217 | 1,214 | 2,142 | 20% |
+| `number_loops` | 4,447 | 4,856 | 5,053 | 8,718 | 10% |
+| The compiler makes Wasm, one thread | 13,762 | 16,731 | 16,714 | 18,986 | 57% |
+
+- **For the compiler, more than half of the gap is that clang puts small functions of the program into their callers.** Our optimizer does that too, but stops earlier. In `strings`, `is_alnum` calls `in_range` twice for each byte.
+- **Vectors matter little,** at most a tenth of the instructions of the gap in `number_loops`.
+- **What is left is in the code of one function.** From a profile (`tools/native/machine_code_profile.py`) and the code at its hot places. None of these was measured alone:
+  - The same index is checked three times for one byte of a string: against the length of the string, against the range of 32 bits, and against the length of the array.
+  - A comparison that is put together with `and` becomes a number first, and then a jump. Clang jumps twice, or uses `ccmp`.
+  - In `tail_calls`, 23% of the ticks are at reads and writes of the stack. Each function in a circle of tail calls saves its registers and loads them again for the next one, one by one. In `strings` it is 4% and in the compiler too, so registers are not where most programs lose.
+- **What this says about the next step:** registers in loops can win something in `number_loops` and `tail_calls`. For programs like the compiler, merging small functions is worth more, and it would help Wasm and C too.
+
 **How long the code takes to make**, in instructions (`tools/native/machine_code_cost.py`). Ours is a native program that was built from the code generator with `-O2`. All begin where `LinkedModule` is ready. Clang also needs the C, which the C backend writes first:
 
 | | Ours | Write C | clang `-O0` | clang `-O2` |

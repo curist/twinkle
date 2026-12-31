@@ -260,6 +260,52 @@ static size_t number(void) {
   return strtoull(text, 0, 10);
 }
 
+#ifdef TW_PROFILE
+// Notes where the program is at each tick of its processor time, and writes that to the file TW_PROFILE at the end: a place in the code on a line, or
+// a function of the runtime. For tools/native/machine_code_profile.py.
+#include <dlfcn.h>
+#include <signal.h>
+#include <sys/time.h>
+#include <sys/ucontext.h>
+static uintptr_t ticks[1 << 20];
+static _Atomic size_t tick_count;
+static char *profiled;
+static size_t profiled_size;
+
+static void on_tick(int signal, siginfo_t *info, void *context) {
+  (void)signal, (void)info;
+  size_t n = tick_count++;
+  if (n < sizeof ticks / sizeof *ticks) ticks[n] = (uintptr_t)((ucontext_t *)context)->uc_mcontext->__ss.__pc;
+}
+
+static void write_profile(void) {
+  setitimer(ITIMER_PROF, &(struct itimerval){0}, 0);
+  FILE *f = fopen(getenv("TW_PROFILE"), "w");
+  for (size_t i = 0; i < tick_count && i < sizeof ticks / sizeof *ticks; i++) {
+    uintptr_t at = ticks[i] - (uintptr_t)profiled;
+    Dl_info found;
+    if (at < profiled_size) fprintf(f, "%zu\n", (size_t)at);
+    else fprintf(f, "%s\n", dladdr((void *)ticks[i], &found) && found.dli_sname ? found.dli_sname : "somewhere");
+  }
+  fclose(f);
+}
+
+// The runtime ends a program with this, and nothing that waits for the end in the usual way runs.
+_Noreturn void _exit(int code) {
+  if (profiled) write_profile();
+  _Exit(code);
+}
+
+static void start_profile(char *code, size_t size) {
+  if (!getenv("TW_PROFILE")) return;
+  profiled = code, profiled_size = size;
+  sigaction(SIGPROF, &(struct sigaction){.sa_sigaction = on_tick, .sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK}, 0);
+  setitimer(ITIMER_PROF, &(struct itimerval){{0, 1000}, {0, 1000}}, 0);
+}
+#else
+static void start_profile(char *code, size_t size) { (void)code, (void)size; }
+#endif
+
 int main(int count, char **args) {
   bool whole = count > 3 && !strcmp(args[1], "run");
   if (whole) count--, args++;
@@ -315,6 +361,7 @@ int main(int count, char **args) {
   if (!code || !types) refuse("the plan has no code or no types", "");
   pthread_jit_write_protect_np(1);
   sys_icache_invalidate(code, size);
+  start_profile(code, size);
   if (whole) count -= 2, args += 2;
   tw_main(count, args, first_pages, most_pages, run, runs_task);
 }

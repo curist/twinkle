@@ -8,6 +8,7 @@
   cases of a program. Cycles and instructions are those of the whole process, so for V8 they have its own compilers and the warm-up in them.
 - `compiler`: checks its own source, and makes Wasm of it.
 - `start`: from the source to the first line of output. With C the store is empty once, and filled after that. zig's own cache is always filled.
+  Of `awfy` it runs no case, since the runtime keeps output back until there is much of it, or the program waits or ends.
 
 The least of several runs counts. Only on macOS with arm64.
 """
@@ -32,7 +33,7 @@ MAIN = f'{ROOT}/boot/main.tw'
 SOURCES = f'{ROOT}/examples/performance/native'
 SIDES = ['ours', '-O2', '-O0', 'V8']
 ONE = '-DTW_THREADS=1'
-STARTED = {'hi': [], 'awfy': [], 'compiler': ['--help']}
+STARTED = {'hi': [], 'awfy': ['none'], 'compiler': ['--help']}
 
 
 def run(command, **more):
