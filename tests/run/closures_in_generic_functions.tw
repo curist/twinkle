@@ -1,0 +1,73 @@
+// Closures in a generic function that use its type parameters, while their own types do not name them.
+
+type Pair<A, B> = .{ first: A, second: B }
+
+fn call(f: fn() Void) {
+  f()
+}
+
+fn call_both(f: fn() fn() Void) {
+  f()()
+}
+
+fn updated<T>(x: T, f: fn(T) T) T {
+  cell := Cell.new(x)
+  call(fn() { cell.update(f) })
+  cell.get()
+}
+
+fn collected<T>(xs: Vector<T>) Vector<T> {
+  all: Cell<Vector<T>> = Cell.new([])
+
+  for x in xs {
+    call(fn() {
+      all.update(fn(before) { before.append(x) })
+    })
+  }
+
+  all.get()
+}
+
+// The inner one is made when the outer one runs.
+fn collected_later<T>(x: T) Vector<T> {
+  all: Cell<Vector<T>> = Cell.new([])
+  call_both(fn() {
+    fn() {
+      all.update(fn(before) { before.append(x) })
+    }
+  })
+  all.get()
+}
+
+// `B` is only in what the closure uses, and one function is needed for two pairs of types.
+fn swapped<A, B>(a: A, b: B) Pair<B, A> {
+  first := Cell.new(b)
+  second := Cell.new(a)
+  call(fn() {
+    first.update(fn(x) { x })
+    second.update(fn(x) { x })
+  })
+  .{ first: first.get(), second: second.get() }
+}
+
+// A generic function that is called in a closure of another one.
+fn twice<T>(x: T) Vector<T> {
+  result: Cell<Vector<T>> = Cell.new([])
+  call(fn() {
+    result.set(collected([x, x]))
+  })
+  result.get()
+}
+
+println(
+  "${updated(3, fn(n) { n + 1 })} ${updated(1.5, fn(n) { n * 2.0 })} ${updated(
+    "a",
+    fn(s) { s.concat("b") },
+  )}",
+)
+println("${collected([1, 2])} ${collected([true, false])} ${collected(["x", "y"])}")
+println("${collected_later(7)} ${collected_later("z")}")
+p := swapped(1, "one")
+q := swapped(2.5, 4)
+println("${p.first} ${p.second} ${q.first} ${q.second}")
+println("${twice(5)} ${twice("t")}")

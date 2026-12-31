@@ -315,10 +315,7 @@ mod tests {
             wat.contains("(export \"__task_run\""),
             "missing __task_run export"
         );
-        assert!(
-            wat.contains("$rt_types__Task"),
-            "missing Task handle type"
-        );
+        assert!(wat.contains("$rt_types__Task"), "missing Task handle type");
         wat::parse_str(&wat).expect("task ABI WAT should assemble");
     }
 
