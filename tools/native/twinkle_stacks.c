@@ -3,6 +3,7 @@
 #include "twinkle_turns.h"
 
 #include <signal.h>
+#include <sys/syscall.h>
 #include <sys/mman.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
@@ -113,24 +114,39 @@ static void continue_with(ucontext_t *context, uintptr_t stack_pointer, void (*f
   NEXT_INSTRUCTION(context) = (uintptr_t)f;
 }
 
-static void end_by(int signal, const char *message, size_t length) {
+// A fault can be inside of the thread sanitizer. Then nothing on the way to the end of the program may need it, or that runs into the same fault, which no signal
+// can end: they are held back in a handler. The sanitizer puts nothing into functions with this, and `write` and `sigaction` are its own.
+#ifdef TW_TSAN
+#define WITHOUT_SANITIZER __attribute__((disable_sanitizer_instrumentation))
+#else
+#define WITHOUT_SANITIZER
+#endif
+
+WITHOUT_SANITIZER static void end_by(int signal, const char *message, size_t length) {
+#ifdef TW_TSAN
+  syscall(SYS_write, 2, message, length);
+  syscall(SYS_exit, 70);
+#endif
   if (write(2, message, length) < 0) {}
   // Runs into the same fault again, now without this handler.
   sigaction(signal, &(struct sigaction){.sa_handler = SIG_DFL}, 0);
 }
 
-static void on_other_fault(int signal) {
+WITHOUT_SANITIZER static void on_other_fault(int signal) {
   static const char message[] = "error: the program touched memory that it does not have\n";
   end_by(signal, message, sizeof message - 1);
 }
 
-static void on_fault_in_program(const struct tw_thread *thread, int signal, siginfo_t *info, void *context) {
+WITHOUT_SANITIZER static void on_fault_in_program(const struct tw_thread *thread, int signal, siginfo_t *info, void *context) {
   // The handler has a stack of its own, without a state. Whom it interrupted is found from that one's stack pointer, which can be
   // in the guard already. That is in the same range.
   uintptr_t range = (uintptr_t)STACK_POINTER((ucontext_t *)context) & -TW_SPAN;
   struct tw_state *stack = (struct tw_state *)(range + TW_SPAN - TW_BEHIND) - 1;
   uintptr_t at = (uintptr_t)info->si_addr;
-  if (tw_ends_program(thread)) {
+  // Only one thread ever does that. If it faults even then, that is all there is to say.
+  static bool reports_plainly;
+  if (tw_ends_program(thread) && !reports_plainly) {
+    reports_plainly = true;
     // While an error is shown. Without its trace it still says something.
     continue_with(context, TW_EMPTY_STACK(stack), tw_report_plainly);
     return;
@@ -151,7 +167,7 @@ static void on_fault_in_program(const struct tw_thread *thread, int signal, sigi
 
 // Each thread of the program has its handler on another stack. So this one shows which thread it is. Others, which a C library has
 // started, do not run on stacks of ours, and nothing leads from them to a state.
-static void on_fault(int signal, siginfo_t *info, void *context) {
+WITHOUT_SANITIZER static void on_fault(int signal, siginfo_t *info, void *context) {
   uintptr_t here = (uintptr_t)__builtin_frame_address(0);
   for (struct tw_thread *t = __atomic_load_n(&tw_threads, __ATOMIC_ACQUIRE); t; t = __atomic_load_n(&t->next, __ATOMIC_ACQUIRE)) {
     if (here - (uintptr_t)t->fault_stack >= FAULT_STACK) continue;

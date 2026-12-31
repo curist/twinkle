@@ -99,6 +99,8 @@ MISTAKES = [
     # The only one here that no check can see: what is there afterwards is mostly right.
     ('a signal can come while the sanitizer changes a fiber', SANITIZER, 'work', SHARED, r'sigset_t before_ = tw_hold_back_signals\(\);',
      'sigset_t before_; pthread_sigmask(SIG_SETMASK, 0, &before_);', 'a signal can come while the sanitizer changes a fiber'),
+    ('a fault is inside of the sanitizer', SANITIZER, 'work', LOOP, r'(?<=\n)( *)(WITHOUT_SIGNALS\(t->fiber = .*)',
+     r'\1\2\n  extern void __tsan_func_exit(void);\n  for (long i = 0; i < 1L << 28; i++) __tsan_func_exit();', 'error: the program touched memory that it does not have'),
     ('an ended task changes something of the scheduler before it has the lock', SANITIZER, 'work', LOOP,
      r'(  tw_lock_tasks\(\);\n  tw_turn_ends\(\);\n)', r'  tw_tasks.stops++;\n\1', RACE),
     # Switches.
