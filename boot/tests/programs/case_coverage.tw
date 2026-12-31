@@ -1,0 +1,174 @@
+use @std.testing.assert
+
+use tests.helpers.quick_fixes
+
+types :=
+  \\type Shape = { Circle(Float), Rect(Float, Float), Unit }
+  \\
+  \\type Tree<T> = { Leaf, Node(Tree<T>, T, Tree<T>) }
+  \\
+  \\type Nothing = {}
+  \\
+  \\type Name = Shape?
+  \\
+  \\type Box<T> = { Full(T), Empty }
+  \\
+
+fn source(ty: String, arms: String) String {
+  "${types}\nfn f(x: ${ty}) Int {\n  case x { ${arms} }\n}\n"
+}
+
+fn errors_of(text: String) Vector<String> {
+  quick_fixes.messages([("main.tw", text)])
+}
+
+test "complete" {
+  for (ty, arms) in [
+    ("Shape?", ".None => 1, .Some(.Unit) => 2, .Some(.Circle(_)) => 3, .Some(.Rect(_, _)) => 4"),
+    ("Shape?", ".Some(Shape.Unit) => 1, .Some(other) => 2, Option.None => 3"),
+    ("Name", ".Some(.Unit) => 1, .Some(_) => 2, .None => 3"),
+    ("Bool", "true => 1, false => 2"),
+    ("Bool?", ".Some(true) => 1, .Some(false) => 2, .None => 3"),
+    ("(Bool, Bool)", "(true, _) => 1, (false, true) => 2, (_, false) => 3"),
+    ("(Bool, Bool)", "(true, a) => 1, (false, b) => 2"),
+    ("(Int, Bool)", "(1, true) => 1, (_, false) => 2, (_, true) => 3"),
+    ("(Shape, Int)", "(.Unit, n) => n, (.Circle(_), n) => n, (.Rect(_, _), n) => n"),
+    ("((Bool, Int), Bool?)", "((true, _), _) => 1, (_, .None) => 2, ((false, n), .Some(_)) => n"),
+    ("(Bool, Bool, Bool, Bool)", "(true, _, _, _) => 1, (_, false, _, _) => 2, (_, _, a, b) => 3"),
+    ("Result<Bool, String>", ".Ok(true) => 1, .Ok(false) => 2, .Err(\"a\") => 3, .Err(_) => 4"),
+    ("Float?", ".Some(_) => 2, .None => 3"),
+    ("Byte?", ".Some('a') => 1, .Some(_) => 2, .None => 3"),
+    (
+      "Tree<Bool>",
+      ".Leaf => 1, .Node(.Leaf, true, _) => 2, .Node(_, false, _) => 3, .Node(.Node(_, _, _), true, _) => 4",
+    ),
+    ("Box<Box<Int>>", ".Empty => 1, .Full(.Empty) => 2, .Full(.Full(n)) => n"),
+    // No value can be made for the others.
+    ("Result<Int, Never>", ".Ok(n) => n"),
+    ("Result<Int, Never>", ".Ok(n) => n, .Err(_) => 2"),
+    ("Box<Nothing>", ".Empty => 1"),
+    ("Nothing", ""),
+  ] {
+    found := errors_of(source(ty, arms))
+
+    if found.len() > 0 {
+      try assert.fail("${arms} for ${ty}: ${found}")
+    }
+  }
+}
+
+// The added arms make each of them complete.
+test "missing" {
+  for (ty, arms, added) in [
+    (
+      "Shape?",
+      ".None => 1, .Some(.Unit) => 2",
+      [".Some(.Circle(value0))", ".Some(.Rect(value0, value1))"],
+    ),
+    (
+      "Name",
+      ".Some(.Unit) => 2",
+      [".Some(.Circle(value0))", ".Some(.Rect(value0, value1))", ".None"],
+    ),
+    (
+      "Shape?",
+      ".None => 1, .Some(Shape.Unit) => 2, .Some(Shape.Circle(_)) => 3",
+      [".Some(Shape.Rect(value0, value1))"],
+    ),
+    ("Bool?", ".Some(true) => 1", [".Some(false)", ".None"]),
+    ("(Bool, Bool)", "(true, _) => 1, (_, true) => 2", ["(false, false)"]),
+    ("(Bool, Bool)", "(true, true) => 1", ["(true, false)", "(false, _)"]),
+    ("(Int, Bool)", "(1, true) => 1, (_, false) => 2", ["(_, true)"]),
+    (
+      "(Shape?, Bool)",
+      "(.None, _) => 1, (.Some(.Unit), true) => 2",
+      ["(.Some(.Circle(value0)), _)", "(.Some(.Rect(value0, value1)), _)", "(.Some(.Unit), false)"],
+    ),
+    ("Int", "1 => 1, 2 => 2", ["_"]),
+    ("String", "\"a\" => 1", ["_"]),
+    ("Byte", "'a' => 1", ["_"]),
+    ("Int", "", ["_"]),
+    ("Int?", ".None => 1, .Some(1) => 2", [".Some(value0)"]),
+    ("Result<Bool, String>", ".Ok(true) => 1, .Err(\"a\") => 3", [".Ok(false)", ".Err(value0)"]),
+    (
+      "Tree<Bool>",
+      ".Leaf => 1, .Node(.Leaf, true, _) => 2",
+      [".Node(.Leaf, false, value0)", ".Node(.Node(value0, value1, value2), value3, value4)"],
+    ),
+    ("Tree<Int>", ".Leaf => 1, .Node(_, 1, .Leaf) => 2", [".Node(value0, value1, value2)"]),
+    ("Box<Box<Int>>", ".Empty => 1, .Full(.Full(_)) => 2", [".Full(.Empty)"]),
+    (
+      "Result<Shape, Never>",
+      ".Ok(.Unit) => 1",
+      [".Ok(.Circle(value0))", ".Ok(.Rect(value0, value1))"],
+    ),
+  ] {
+    text := source(ty, arms)
+    try assert.equal(errors_of(text), ["non-exhaustive match"])
+    found := try quick_fixes.offered(
+      quick_fixes.server_with([("main.tw", text)]),
+      "main.tw",
+      text,
+      "case x",
+    )
+    try assert.equal(found.len(), 1)
+    done := found[0].text
+    try assert.equal(done.split(" => error(").len() - 1, added.len())
+
+    for pattern in added {
+      try assert.str_contains(done, "\n    ${pattern} => error(")
+    }
+
+    try assert.equal(errors_of(done), [])
+    try assert.equal(try quick_fixes.formatted(done), done)
+  }
+}
+
+test "titles" {
+  text := source("(Shape?, Int)", "(.Some(.Unit), _) => 1, (.Some(.Rect(_, _)), 2) => 2")
+  found := try quick_fixes.offered(
+    quick_fixes.server_with([("main.tw", text)]),
+    "main.tw",
+    text,
+    "case x",
+  )
+  try assert.equal(
+    found.map(fn(a) { a.title }),
+    ["add missing arms: (.Some(.Circle(_)), _), (.Some(.Rect(_, _)), _), (.None, _)"],
+  )
+}
+
+// What a case with too many combinations is told. It is never accepted without a word.
+test "limits" {
+  size := 24
+  arm := fn(at: Int, value: String) {
+    payloads := collect i in 0..size {
+      if i == at {
+        value
+      } else {
+        "_"
+      }
+    }
+    "    .All(${payloads.join(", ")}) => ${at},\n"
+  }
+  whole := fn(arms: Vector<String>) {
+    payloads := collect _ in 0..size {
+      "Bool?"
+    }
+    "type Many = { All(${payloads.join(", ")}) }\n\nfn f(m: Many) Int {\n  case m {\n${arms.join("")}  }\n}\n"
+  }
+
+  // Each arm looks at another payload, so nearly all combinations are missing.
+  arms := collect i in 0..size {
+    arm(i, ".Some(true)")
+  }
+  text := whole(arms)
+  try assert.equal(errors_of(text), ["non-exhaustive match"])
+  state := quick_fixes.server_with([("main.tw", text)])
+  try assert.equal((try quick_fixes.offered(state, "main.tw", text, "case m")).len(), 0)
+
+  // Complete because of the last payload, which only shows after all the others.
+  arms = .append(arm(size - 1, ".Some(false)")).append(arm(size - 1, ".None"))
+  try assert.str_contains(errors_of(whole(arms))[0], "too many combinations")
+  try assert.equal(errors_of(whole(arms.append("    _ => 0,\n"))), [])
+}

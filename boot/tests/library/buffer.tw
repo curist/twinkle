@@ -1,0 +1,132 @@
+use @std.buffer
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+
+test "raw i64 round-trip and free reuse" {
+  b := buffer.new(16)
+  b.set_i64(0, 42)
+  b.set_i64(8, -99)
+  try assert.equal(b.get_i64(0), 42)
+  try assert.equal(b.get_i64(8), -99)
+  address := b.address()
+  b.free()
+  b2 := buffer.new(16)
+  try assert.equal(b2.address(), address)
+  b2.free()
+}
+
+test "f64 and u8 raw access" {
+  b := buffer.new(16)
+  b.set_f64(0, 2.5)
+  try assert.equal(b.get_f64(0), 2.5)
+  b.set_u8(8, b.get_u8(0))
+  try assert.equal(b.get_u8(8).to_int(), b.get_u8(0).to_int())
+  b.free()
+}
+
+test "u32 word load/store, little-endian, unsigned" {
+  b := buffer.new(16)
+  b.set_u32(0, 0x04030201)
+  try assert.equal(b.get_u32(0), 0x04030201)
+
+  // little-endian byte layout
+  try assert.equal(b.get_u8(0).to_int(), 1)
+  try assert.equal(b.get_u8(1).to_int(), 2)
+  try assert.equal(b.get_u8(2).to_int(), 3)
+  try assert.equal(b.get_u8(3).to_int(), 4)
+
+  // high-bit word round-trips as a positive Int (unsigned, zero-extended)
+  b.set_u32(8, 0x80000000)
+  try assert.equal(b.get_u32(8), 2147483648)
+  b.free()
+}
+
+test "set_byte writes the low 8 bits of any Int" {
+  b := buffer.new(4)
+  b.set_byte(0, 0x1FF)
+  b.set_byte(1, -2)
+  b.set_byte(2, 0x7FFFFFFFFFFFFF41)
+  b.set_byte(3, 7)
+  got := b.to_bytes().map(fn(x) { x.to_int() })
+  b.free()
+  try assert.equal(got, [255, 254, 65, 7])
+}
+
+test "from_bytes / to_bytes round-trip" {
+  src: Vector<Byte> = "hi".utf8_bytes()
+  b := buffer.from_bytes(src)
+  try assert.equal(b.len(), 2)
+  try assert.equal(b.to_bytes(), src)
+  b.free()
+}
+
+test "i64 view get/set/len and slice" {
+  b := buffer.new(64)
+  v := b.view_i64(0, 8)
+  i := 0
+
+  for i < 8 {
+    v.set(i, i * 10)
+    i = .inc()
+  }
+
+  try assert.equal(v.len(), 8)
+  try assert.equal(v.at(3), 30)
+  sub := v.slice(2, 5)
+  try assert.equal(sub.len(), 3)
+  try assert.equal(sub.at(0), 20)
+  b.free()
+}
+
+test "view iteration sums elements" {
+  b := buffer.new(32)
+  v := b.view_i64(0, 4)
+  v.set(0, 1)
+  v.set(1, 2)
+  v.set(2, 3)
+  v.set(3, 4)
+  total := 0
+
+  for x in v.iter() {
+    total = total + x
+  }
+
+  try assert.equal(total, 10)
+  b.free()
+}
+
+test "truncate gives the start of the same region" {
+  b := buffer.new(16)
+  b.set_i64(0, 1)
+  b.set_i64(8, 2)
+  start := b.truncate(8)
+  try assert.equal((start.len(), start.address()), (8, b.address()))
+  try assert.equal(start.to_bytes().len(), 8)
+  start.set_i64(0, 7)
+  try assert.equal(b.get_i64(0), 7)
+  try assert.equal((b.truncate(16).len(), b.truncate(0).len(), b.len()), (16, 0, 16))
+  start.free()
+}
+
+test "truncate does not make a region longer" {
+  for n in [17, -1] {
+    code := try codegen_harness.run_exit_code(
+      \\use @std.buffer
+      \\b := buffer.new(16).truncate(${n})
+      ,
+    )
+    try assert.is_true(code != 0)
+  }
+}
+
+test "coalescing: two adjacent frees reused by one larger alloc" {
+  a := buffer.new(16)
+  base := a.address()
+  c := buffer.new(16)
+  a.free()
+  c.free()
+  big := buffer.new(40)
+  try assert.is_true(big.address() <= base)
+  big.free()
+}

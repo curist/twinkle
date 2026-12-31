@@ -1,0 +1,476 @@
+use @std.testing.assert
+
+// Top-level statements are checked like those of a function body. A program is accepted or
+// rejected alike whether its functions stand before or after the statements, and whether some
+// other value has a type annotation. The body of a function is checked after all statements, so
+// it tells them no type. A closure is itself bound by a statement and does.
+
+use compiler.checker
+use compiler.parser
+use tests.helpers.codegen_harness
+use tests.helpers.programs
+
+// `values` come before the functions where the order can matter, that is for closures.
+type Program = .{ values: String, functions: Vector<String>, uses: String }
+
+fn forms(p: Program) Vector<String> {
+  helpers := p.functions.join("\n")
+  reversed := p.functions.reverse().join("\n")
+  closures := p.functions
+    .map(fn(f) {
+      open := f.index_of("(").unwrap_or(0)
+      "${f.slice(3, open)} := fn${f.slice(open, f.len())}"
+    })
+    .join("\n")
+
+  [
+    [helpers, p.values, p.uses].join("\n"),
+    [p.values, p.uses, helpers].join("\n"),
+    [p.values, p.uses, reversed].join("\n"),
+    [p.values, helpers, p.uses].join("\n"),
+    ["fn all() Void {", p.values, closures, p.uses, "}", "all()"].join("\n"),
+  ]
+}
+
+fn assert_exits(p: Program, expected: Int) Result<Void, String> {
+  for source in p.forms() {
+    got := try codegen_harness.run_exit_code("use @std.proc\n".concat(source))
+
+    if got != expected {
+      return .Err("exit code ${got}, not ${expected}: ${source}")
+    }
+  }
+
+  .Ok
+}
+
+fn messages(source: String) Vector<String> {
+  parsed := parser.parse(source, 0)
+  resolved := programs.base_env.resolve(parsed.value)
+
+  collect d in resolved.diagnostics.concat(
+    checker.check(parsed.value, resolved.env, false).diagnostics,
+  ) {
+    d.message()
+  }
+}
+
+fn assert_rejected(p: Program, expected: String) Result<Void, String> {
+  for source in p.forms() {
+    found := messages(source)
+
+    if !found.any(fn(m) { m.contains(expected) }) {
+      return .Err("${found}, not ${expected}: ${source}")
+    }
+  }
+
+  .Ok
+}
+
+test "a value has one type for all statements" {
+  read := ["fn f() { a }"]
+
+  for uses in [
+    "y: Vector<Int> = f()\nz: Vector<String> = a",
+    "y := f()\np: Vector<Int> = y\nq: Vector<String> = a",
+    "y := f()\na = .append(\"s\")\nfor e in y { n: Int = e }",
+  ] {
+    try assert_rejected(.{ values: "a := []", functions: read, uses }, "type mismatch")
+  }
+
+  try assert_rejected(
+    .{
+      values: "c := Cell.new([])",
+      functions: ["fn put(n: Int) { c.set([n]) }", "fn get() { c.get() }"],
+      uses: "put(3)\ns: Vector<String> = get()",
+    },
+    "type mismatch",
+  )
+  try assert_rejected(
+    .{
+      values: "d := Dict.new()",
+      functions: ["fn get(k: String) { d[k] }"],
+      uses: "case get(\"a\") { .Some(v) => { n: Int = v }, .None => {} }\nd[\"a\"] = \"x\"",
+    },
+    "type mismatch",
+  )
+}
+
+// A type that only the bodies of functions tell. No statement needs it.
+test "a function can tell a type" {
+  for (functions, uses) in [
+    (
+      [
+        "fn put(n: Int) Void { c.update(fn(xs) { xs.append(n) }) }",
+        "fn total() Int { s := 0\n for x in c.get() { s = s + x }\n s }",
+      ],
+      "put(1)\nput(3)\nproc.exit(total())",
+    ),
+    (
+      ["fn put(n: Int) { c.set([n]) }", "fn get() Vector<Int> { c.get() }"],
+      "put(3)\nproc.exit(get()[0] + 1)",
+    ),
+    (
+      ["fn size() Int { c.get()[0].len() }", "fn put(s: String) { c.set([s]) }"],
+      "put(\"four\")\nproc.exit(size())",
+    ),
+    (
+      [
+        "fn put(n: Int) { c.set([n]) }",
+        "fn end() Void { proc.exit(get()[0] + 1) }",
+        "fn get() { c.get() }",
+      ],
+      "put(3)\nend()",
+    ),
+    // The body needs a value that is only bound later.
+    (
+      ["fn put(n: Int) { c.set([n + step]) }", "fn end() Void { proc.exit(c.get()[0]) }"],
+      "step := 1\nput(3)\nend()",
+    ),
+  ] {
+    for order in [functions, functions.reverse()] {
+      helpers := order.join("\n")
+
+      for source in [
+        "c := Cell.new([])\n${uses}\n${helpers}",
+        "${helpers}\nc := Cell.new([])\n${uses}",
+      ] {
+        got := try codegen_harness
+          .run_exit_code("use @std.proc\n${source}")
+          .map_err(fn(e) {
+            "${e}: ${source}"
+          })
+
+        if got != 4 {
+          try assert.fail("exit code ${got}: ${source}")
+        }
+      }
+    }
+  }
+}
+
+// Where a statement needs a type that no statement before it tells, that is the only error, and
+// it says which value to annotate. It makes no difference what else is annotated.
+test "a statement needs a type that is not known yet" {
+  log := "fn log(s: String) Void { c.set([s]) }"
+  size := "size := fn() { c.get()[0].len() }"
+
+  for (functions, statements, others) in [
+    ([log], ["log(\"ab\")", "println(\"\${c.get()[0].len()}\")"], []),
+    ([log], ["log(\"ab\")", "println(\"\${c.get()}\")"], []),
+    ([log], ["log(\"ab\")", "n: Int = c.get()[0].len()", "k: Int = c.get()[0].len()"], []),
+    ([log], [size, "log(\"ab\")", "println(\"\${size()}\")", "m := size() + 1"], []),
+    ([log, "fn get() { c.get() }"], ["log(\"ab\")", "println(\"\${get()[0].len()}\")"], []),
+    // The function uses another value that is open, or bound later.
+    (
+      ["fn log(s: String) Void { c.set([s])\n println(\"\${seen}\") }"],
+      [size, "seen := []", "seen = .append(1)", "log(\"ab\")"],
+      [("seen :=", "seen: Vector<Int> =")],
+    ),
+    (
+      ["fn log() Void { c.set([a[0]]) }"],
+      ["a := []", size, "a = .append(\"ab\")", "log()"],
+      [("a :=", "a: Vector<String> =")],
+    ),
+    (
+      ["fn log() Void { c.set([a[0]]) }"],
+      ["a := []", "a = .append(\"ab\")", size, "log()"],
+      [("a :=", "a: Vector<String> =")],
+    ),
+    (
+      ["fn log() Void { c.set([sep]) }"],
+      [size, "sep := \"q\"", "log()"],
+      [("sep :=", "sep: String =")],
+    ),
+    // It uses values whose types an operator or a loop could decide too early.
+    (
+      [log, "fn show() Void { println(c.get()[0])\n for x in rows[0] { last.set([x]) } }"],
+      [
+        "rows := []",
+        "last := Cell.new([])",
+        size,
+        "rows = .append([\"s\"])",
+        "log(\"ab\")",
+        "show()",
+        "last.set([\"t\"])",
+      ],
+      [("rows :=", "rows: Vector<Vector<String>> ="), ("last :=", "last: Cell<Vector<String>> =")],
+    ),
+    (
+      [log, "fn show() Void { println(c.get()[0])\n println(\"\${a.get()[0] + b.get()[0]}\") }"],
+      [
+        "a := Cell.new([])",
+        "b := Cell.new([])",
+        size,
+        "a.set([1])",
+        "b.set(\"abc\".utf8_bytes())",
+        "log(\"ab\")",
+        "show()",
+      ],
+      [("a :=", "a: Cell<Vector<Int>> ="), ("b :=", "b: Cell<Vector<Byte>> =")],
+    ),
+  ] {
+    others: Vector<(String, String)> = others
+    text := ["c := Cell.new([])"].concat(statements).join("\n")
+    variants := [text]
+
+    for (plain, annotated) in others {
+      variants = .concat(variants.map(fn(v) { v.replace(plain, annotated) }))
+    }
+
+    for variant in variants {
+      for helpers in [functions.join("\n"), functions.reverse().join("\n")] {
+        for source in ["${helpers}\n${variant}", "${variant}\n${helpers}"] {
+          found := messages(source)
+
+          if found != ["the type of `c` is not known here"] {
+            try assert.fail("${found}: ${source}")
+          }
+        }
+      }
+
+      // With the annotation the program is right.
+      right := "${functions.join("\n")}\n${variant}".replace(
+        "c := Cell.new",
+        "c: Cell<Vector<String>> = Cell.new",
+      )
+      found := messages(right)
+
+      if found.len() > 0 {
+        try assert.fail("${found}: ${right}")
+      }
+    }
+  }
+}
+
+// The result of a function depends on such a value and on a later one.
+test "a statement needs a result that is not known yet" {
+  for ty in [":=", ": String ="] {
+    source := "c := Cell.new([])\non := false\nfn f() { if on { c.get() } else { [sep.len()] } }\nx := fn() { f()[0].to_string() }\nsep ${ty} \"q\"\nc.set([1])\nprintln(x())"
+    found := messages(source)
+
+    if found != ["the type of `c` is not known here"] {
+      try assert.fail("${found}: ${source}")
+    }
+  }
+}
+
+// The type is open inside a pattern. One error is enough here too.
+test "a pattern needs a type that is not known yet" {
+  for patterns in [
+    ".Some(.Dot) => 1, .Some(.Line(n)) => n, .None => 0",
+    ".Some(.Line(_)) => 1, _ => 0",
+  ] {
+    source := "type S = { Dot, Line(Int) }\nc := Cell.new(Option.None)\nfn put() Void { c.set(Option.Some(S.Dot)) }\nput()\nn := case c.get() { ${patterns} }\nprintln(\"\${n + 1}\")"
+    found := messages(source)
+
+    if found != ["the type of `c` is not known here"] {
+      try assert.fail("${found}: ${source}")
+    }
+  }
+}
+
+// What is wrong whatever the open part of the type is.
+test "an error that is none of an open type" {
+  for (statement, expected) in [
+    ("println(a.foo())", "foo"),
+    ("a.x = 1", "x"),
+    ("case a { .Some(_) => {}, _ => {} }", "match"),
+  ] {
+    for source in [
+      "a := []\n${statement}\na = .append(1)",
+      "a := []\nfn f() Void { ${statement} }\nf()\na = .append(1)",
+    ] {
+      found := messages(source)
+
+      if !found.any(fn(m) { m.contains(expected) })
+        or found.any(fn(m) { m.contains("not known here") }) {
+        try assert.fail("${found}: ${source}")
+      }
+    }
+  }
+}
+
+// The error shows the annotation if the functions tell the type.
+test "the annotation that is missing" {
+  source := "c := Cell.new([])\nfn log(s: String) Void { c.set([s]) }\nlog(\"ab\")\nprintln(\"\${c.get()[0].len()}\")"
+  parsed := parser.parse(source, 0)
+  resolved := programs.base_env.resolve(parsed.value)
+
+  found := checker.check(parsed.value, resolved.env, false).diagnostics
+
+  if found.any(fn(d) {
+    case d {
+      .Error(.ParseError(e)) => e.help_lines.any(fn(line) { line.contains(
+        "`c: Cell<Vector<String>> = ..`",
+      ) }),
+      _ => false,
+    }
+  }) {} else {
+    try assert.fail("${found.map(fn(d) { d.message() })}")
+  }
+}
+
+// A type that a statement tells, read through functions.
+test "a statement can tell a type" {
+  bytes := "a := \"abc\".utf8_bytes()"
+  first := ["fn f() { a[0] }"]
+  try assert_exits(
+    .{
+      values: bytes,
+      functions: first,
+      uses: "x := f()\nif x < 98 { c := Cell.new(x)\n proc.exit(c.get().to_int()) }",
+    },
+    97,
+  )
+  try assert_exits(
+    .{
+      values: "a := []\na = .append(\"xy\")",
+      functions: ["fn f() { a[0].len() }"],
+      uses: "y: Int = f()\nproc.exit(y)",
+    },
+    2,
+  )
+  try assert_rejected(
+    .{ values: bytes, functions: first, uses: "x := f()\ny: Int = x" },
+    "type mismatch",
+  )
+  try assert_rejected(
+    .{ values: "a := []\na = .append(\"xy\")", functions: first, uses: "x: Int = f()" },
+    "type mismatch",
+  )
+  try assert_rejected(
+    .{ values: bytes, functions: first, uses: "c: Cell<Int> = Cell.new(f())" },
+    "type mismatch",
+  )
+}
+
+// What a statement needs has to be known where it stands, as in a function.
+test "a statement only knows those before it" {
+  for uses in ["x := a[0].len()", "x: Int = a[0].len()", "println(\"\${a[0].len()}\")"] {
+    statements := "a := []\n${uses}\na = [\"s\"]"
+    found := messages(statements)
+
+    if found != ["the type of `a` is not known here"] {
+      try assert.fail("${found}: ${uses}")
+    }
+
+    if messages("fn f() Void {\n${statements}\n}").len() == 0 {
+      try assert.fail("no error in a function: ${uses}")
+    }
+  }
+
+  for uses in [
+    "x := later\nlater := 3",
+    "x: Int = later\nlater := 3",
+    "g := fn() { later }\nlater := 3",
+  ] {
+    try assert_rejected(.{ values: "", functions: [], uses }, "undefined variable: later")
+  }
+
+  try assert_rejected(
+    .{ values: "", functions: [], uses: "g := fn(n: Int) { if n == 0 { 0 } else { g(n - 1) } }" },
+    "undefined variable: g",
+  )
+}
+
+// The result of a function can come from a value that is bound after the statement which needs
+// it. It makes no difference whether the type of that value is written.
+test "a function uses a later value" {
+  for (functions, uses, (name, ty, value), last) in [
+    (
+      "fn f() { if on { [1] } else { [sep.len()] } }",
+      "x := fn() { f()[0] + 1 }",
+      ("(sep, on)", "(String, Bool)", "(\"ab\", false)"),
+      "c.set([1])\nproc.exit(x())",
+    ),
+    (
+      "fn f() { sep }",
+      "x := fn() { f().len() }",
+      ("sep", "String", "\"abc\""),
+      "c.set([1])\nproc.exit(x())",
+    ),
+    (
+      "fn f() { all }\nfn mk() { [\"abc\"] }",
+      "x := fn() { f()[0].len() }",
+      ("all", "Vector<String>", "mk()"),
+      "c.set([1])\nproc.exit(x())",
+    ),
+  ] {
+    for binding in ["${name} := ${value}", "${name}: ${ty} = ${value}"] {
+      before := "use @std.proc\nc := Cell.new([])"
+
+      for source in [
+        [before, functions, uses, binding, last].join("\n"),
+        [before, uses, binding, last, functions].join("\n"),
+        [before, uses, functions, binding, last].join("\n"),
+      ] {
+        got := try codegen_harness
+          .run_exit_code(source)
+          .map_err(fn(e) {
+            "${e}: ${source}"
+          })
+
+        if got != 3 {
+          try assert.fail("exit code ${got}, not 3: ${source}")
+        }
+      }
+    }
+  }
+}
+
+// A function without a result annotation whose body tells the result, although it uses a type
+// that is not known yet.
+test "a function whose result is known" {
+  for body in ["\"\${a}\"", "for e in a { println(e.to_string()) }\n \"[]\""] {
+    for result in ["", "String "] {
+      f := "fn f() ${result}{ ${body} }"
+      uses := "a := []\nn := f().len()\na = .append(1)\nproc.exit(n)"
+
+      for source in ["${f}\n${uses}", "${uses}\n${f}"] {
+        got := try codegen_harness.run_exit_code("use @std.proc\n${source}")
+
+        if got != 2 {
+          try assert.fail("exit code ${got}: ${source}")
+        }
+      }
+    }
+  }
+}
+
+// An error in a function is the only one, although the statements miss a type then. If the
+// type would be missing without that error too, both are told.
+test "an error in a function" {
+  for source in [
+    "c := Cell.new([])\nfn log(s: String) Void { c.set([s])\n x: Int = \"a\" }\nfn size() Int { c.get()[0].len() }\nlog(\"ab\")\nprintln(\"\${size()}\")",
+    "fn f() { x: Int = \"a\"\n \"s\" }\ns := f()\nprintln(\"\${s.len()}\")",
+  ] {
+    found := messages(source)
+
+    if found.len() != 1 or !found[0].contains("type mismatch") {
+      try assert.fail("${found}: ${source}")
+    }
+  }
+}
+
+// An error in a later value is the only one as well.
+test "an error in a later value" {
+  found := messages(
+    "c := Cell.new([])\nfn f() Void { c.set([k]) }\nfn g() Int { c.get()[0].len() }\nk := \"a\" + 1\nf()\nprintln(\"\${g()}\")",
+  )
+
+  if found.len() == 1 and found[0].contains("cannot concatenate strings") {} else {
+    try assert.fail("${found}")
+  }
+}
+
+// Functions see the last of several values with one name.
+test "a name that is bound twice" {
+  got := try codegen_harness.run_exit_code(
+    "use @std.proc\nfn f() { b }\nb := 1\nb := \"sss\"\nn := f().len()\nproc.exit(n)",
+  )
+
+  if got == 3 {} else {
+    try assert.fail("exit code ${got}")
+  }
+}

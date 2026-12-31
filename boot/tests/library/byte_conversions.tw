@@ -1,0 +1,376 @@
+//! Bytes on their way between `Vector<Byte>`, `String`, `Buffer` and files. They are copied in
+//! groups where possible, and a vector and a string may share an array, so the tests take
+//! lengths around the size of a group and change both sides afterwards.
+
+use @std.buffer
+use @std.fs
+use @std.testing.assert
+
+use tests.helpers.own_folder
+
+lengths := [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 200, 1057, 70003]
+
+fn byte(n: Int) Byte {
+  Byte.from_int(n % 256).unwrap()
+}
+
+// Any byte value, also where a group of eight could mix up its neighbours or a sign.
+fn value(i: Int) Int {
+  (i * 37 + i / 256) % 256
+}
+
+fn letter(i: Int) Int {
+  97 + (i * 7 + i / 26) % 26
+}
+
+// The same bytes as vectors that the runtime keeps in different ways: just filled, with room
+// for more, changed while another one has them, and cut or joined.
+fn forms(n: Int, at: fn(Int) Int) Vector<Vector<Byte>> {
+  filled := collect i in 0..n {
+    byte(at(i))
+  }
+  with_room: Vector<Byte> = []
+  for i in 0..n {
+    with_room = .append(byte(at(i)))
+  }
+  shortened := with_room.append(byte(255)).append(byte(255)).drop_last().drop_last()
+  if n == 0 {
+    return [filled, with_room, shortened]
+  }
+
+  // The write finds a second holder, so a long vector becomes a tree.
+  changed := filled.append(byte(1)).drop_last()
+  kept := changed
+  changed[n / 2] = byte(at(n / 2) + 1)
+  changed[n / 2] = kept[n / 2]
+  cut := [byte(9), byte(255)].concat(changed).concat([byte(255)]).slice(2, n + 2)
+  joined := changed.slice(0, n / 3).concat(changed.slice(n / 3, n))
+  [filled, with_room, shortened, changed, cut, joined]
+}
+
+fn has(v: Vector<Byte>, n: Int, at: fn(Int) Int) Bool {
+  if v.len() != n {
+    return false
+  }
+  for b, i in v {
+    if b.to_int() != at(i) {
+      return false
+    }
+  }
+  true
+}
+
+fn says(s: String, n: Int, at: fn(Int) Int) Bool {
+  if s.len() != n {
+    return false
+  }
+  for i in 0..n {
+    if s[i].to_int() != at(i) {
+      return false
+    }
+  }
+  true
+}
+
+fn text(v: Vector<Byte>) String {
+  String.from_utf8(v).unwrap()
+}
+
+// Texts and whether they are UTF-8.
+fn sequences() Vector<(Vector<Int>, Bool)> {
+  [
+    ([0], true),
+    ([0x7F], true),
+    ([0x80], false),
+    ([0xBF], false),
+    ([0xC2, 0x80], true),
+    ([0xC1, 0xBF], false),
+    ([0xDF, 0xBF], true),
+    ([0xC2], false),
+    ([0xC2, 0x41], false),
+    ([0xE0, 0xA0, 0x80], true),
+    ([0xE0, 0x9F, 0xBF], false),
+    ([0xED, 0x9F, 0xBF], true),
+    ([0xED, 0xA0, 0x80], false),
+    ([0xEF, 0xBF, 0xBF], true),
+    ([0xE2, 0x82], false),
+    ([0xF0, 0x90, 0x80, 0x80], true),
+    ([0xF0, 0x8F, 0xBF, 0xBF], false),
+    ([0xF4, 0x8F, 0xBF, 0xBF], true),
+    ([0xF4, 0x90, 0x80, 0x80], false),
+    ([0xF5, 0x80, 0x80, 0x80], false),
+    ([0xF0, 0x9F, 0x98], false),
+    ([0xFF], false),
+  ]
+}
+
+type Held = .{ bytes: Vector<Byte>, text: String }
+
+test "a vector and a buffer, for every form of a vector" {
+  for n in lengths {
+    for v, form in forms(n, value) {
+      label := "${n} bytes, form ${form}"
+      b := buffer.from_bytes(v)
+      try assert.equal(b.len(), n)
+      for i in 0..n {
+        if b.get_u8(i).to_int() != value(i) {
+          try assert.fail("${label}: byte ${i} of the buffer")
+        }
+      }
+      out := b.to_bytes()
+      again := b.to_bytes()
+      b.free()
+      try assert.ok(has(out, n, value), "${label}: to_bytes")
+      try assert.ok(has(v, n, value), "${label}: the vector after from_bytes")
+
+      // The new vector has an array of its own.
+      out = .append(byte(3))
+      out[0] = byte(77)
+      try assert.ok(has(again, n, value), "${label}: a second to_bytes")
+    }
+  }
+}
+
+test "a string from any place of a buffer" {
+  b := buffer.new(70100)
+  for i in 0..b.len() {
+    b.set_byte(i, value(i))
+  }
+  for off in 0..10 {
+    for n in lengths {
+      s := b.to_string(off, n)
+      if !says(s, n, fn(i) { value(i + off) }) {
+        try assert.fail("${n} bytes from ${off}")
+      }
+      if !has(s.utf8_bytes(), n, fn(i) { value(i + off) }) {
+        try assert.fail("${n} bytes from ${off}, as a vector")
+      }
+    }
+  }
+  b.free()
+}
+
+test "a vector and a string, for every form of a vector" {
+  for n in lengths {
+    for v, form in forms(n, letter) {
+      label := "${n} bytes, form ${form}"
+      s := text(v)
+      try assert.ok(says(s, n, letter), "${label}: from_utf8")
+      try assert.ok(has(v, n, letter), "${label}: the vector after from_utf8")
+      try assert.ok(has(s.utf8_bytes(), n, letter), "${label}: utf8_bytes")
+    }
+  }
+}
+
+test "from_utf8 tells valid from invalid bytes at any place" {
+  for (codes, valid), k in sequences() {
+    for before in 0..20 {
+      for after in [0, 1, 7, 8, 9, 30] {
+        for repeat in 1..3 {
+          part := collect code in codes {
+            byte(code)
+          }
+          v := collect i in 0..before {
+            byte(letter(i))
+          }
+          for _ in 0..repeat {
+            v = .concat(part)
+          }
+          v = .concat(
+            collect i in 0..after {
+              byte(letter(i))
+            },
+          )
+          case String.from_utf8(v) {
+            .Some(s) => if !valid or s.utf8_bytes() != v {
+              try assert.fail("sequence ${k} after ${before} letters was taken")
+            },
+            .None => if valid {
+              try assert.fail("sequence ${k} after ${before} letters was refused")
+            },
+          }
+        }
+      }
+    }
+  }
+}
+
+// A string that starts as the bytes of `v` keeps them, whatever is done with either.
+test "changes of a vector after from_utf8" {
+  for n in lengths {
+    for v, form in forms(n, letter) {
+      label := "${n} bytes, form ${form}"
+      s := text(v)
+      longer := s.concat("xyz")
+      other := s.concat("ABC")
+      v = .append(byte(1))
+      if n > 0 {
+        v[0] = byte(2)
+        v[n - 1] = byte(3)
+      }
+      v = .append(byte(4))
+      again := s.concat("123")
+      try assert.ok(says(s, n, letter), "${label}: the string")
+      try assert.ok(longer.starts_with(s) and longer.ends_with("xyz"), "${label}: longer")
+      try assert.ok(other.starts_with(s) and other.ends_with("ABC"), "${label}: other")
+      try assert.ok(again.starts_with(s) and again.ends_with("123"), "${label}: again")
+      try assert.equal(v.len(), n + 2)
+      try assert.equal(v[n + 1].to_int(), 4)
+      try assert.equal(v[n].to_int(), 1)
+      if n > 1 {
+        try assert.equal(v[0].to_int(), 2)
+        try assert.equal(v[n - 1].to_int(), 3)
+        try assert.equal(
+          v[n / 2].to_int(),
+          if n < 4 and n / 2 == n - 1 {
+            3
+          } else {
+            letter(n / 2)
+          },
+        )
+      }
+    }
+  }
+}
+
+// The mark behind a string and what a vector leaves behind its end look the same.
+test "a string from a vector with leftovers behind it" {
+  for n in [1, 5, 31, 32, 40, 100, 3000] {
+    long := forms(n, letter)[1]
+    for _ in 0..20 {
+      long = .append(byte(255))
+    }
+    v := long
+    for _ in 0..20 {
+      v = .drop_last()
+    }
+    s := text(v)
+    joined := s.concat("tail")
+    v = .append(byte(7))
+    try assert.equal(joined, s.concat("tail"))
+    try assert.ok(says(s, n, letter), "the string of ${n} bytes")
+    try assert.equal(v[n].to_int(), 7)
+    for i in n..n + 20 {
+      try assert.equal(long[i].to_int(), 255)
+    }
+
+    // Here nobody else has the array with the leftovers.
+    w := forms(n, letter)[1]
+    for _ in 0..20 {
+      w = .append(byte(255))
+    }
+    for _ in 0..20 {
+      w = .drop_last()
+    }
+    t := text(w)
+    joined = t.concat("tail")
+    w = .append(byte(8))
+    w = .append(byte(9))
+    try assert.equal(joined, s.concat("tail"))
+    try assert.equal(w[n].to_int(), 8)
+    try assert.equal(w.len(), n + 2)
+  }
+}
+
+// A vector from a string keeps its bytes, and so do the string and all others with its array.
+test "changes of a vector from utf8_bytes" {
+  for n in lengths {
+    whole := text(forms(n, letter)[0])
+
+    // The second string has room behind it, the third one is followed by a longer one.
+    roomy := whole.concat("").concat("q").concat("r")
+    ends := roomy.concat("end")
+    for s, form in [whole, roomy, ends, ends.slice(0, n)] {
+      label := "${n} bytes, form ${form}"
+      model := collect i in 0..s.len() {
+        s[i]
+      }
+      v := s.utf8_bytes()
+      w := s.utf8_bytes()
+      v = .append(byte(200))
+      v = .append(byte(201))
+      s2 := s.concat("after")
+      if w.len() > 0 {
+        w[0] = byte(202)
+        w = .drop_last().append(byte(203))
+        w[w.len() / 2] = byte(204)
+      }
+      s3 := s.concat("other")
+      try assert.equal(v, model.append(byte(200)).append(byte(201)))
+      try assert.equal(s.utf8_bytes(), model)
+      try assert.ok(s2 == s.concat("after") and s2.len() == s.len() + 5, "${label}: after")
+      try assert.ok(s3 == s.concat("other") and s3 != s2, "${label}: other")
+      if w.len() > 1 {
+        expected := model.drop_last().append(byte(203))
+        expected[0] = byte(202)
+        expected[expected.len() / 2] = byte(204)
+        try assert.equal(w, expected)
+      }
+    }
+  }
+}
+
+// Both directions in turn, with a change on each side, against a model that is built anew.
+test "there and back with changes on each side" {
+  for n in [3, 40, 300, 5000] {
+    v := forms(n, letter)[0]
+    model := forms(n, letter)[3]
+    kept: Vector<Held> = []
+    models: Vector<Vector<Byte>> = []
+    for round in 0..30 {
+      s := text(v)
+      if round % 5 == 0 {
+        kept = .append(.{ bytes: v, text: s })
+        models = .append(model)
+      }
+      at := round * 13 % model.len()
+      v = s
+        .concat(if round % 3 == 0 {
+          "+"
+        } else {
+          ""
+        })
+        .utf8_bytes()
+      if round % 3 == 0 {
+        model = .append("+"[0])
+      }
+      v[at] = byte(65 + round % 26)
+      model[at] = byte(65 + round % 26)
+      if round % 4 == 0 {
+        v = .drop_last()
+        model = .drop_last()
+      }
+      if v != model {
+        try assert.fail("round ${round} with ${n} bytes")
+      }
+    }
+    for held, i in kept {
+      try assert.equal(held.bytes, models[i])
+      try assert.equal(held.text.utf8_bytes(), models[i])
+    }
+  }
+}
+
+test "files" {
+  path := own_folder.of("byte_conversions.bin")
+  failed := fn(e: fs.FsError) { "file error" }
+  for n in lengths {
+    for v, form in forms(n, value) {
+      label := "${n} bytes, form ${form}"
+      try fs.write_bytes(path, v).map_err(failed)
+      read := try fs.read_bytes(path).map_err(failed)
+      try assert.ok(has(read, n, value), "${label}: read_bytes")
+      read = .append(byte(1))
+      read[0] = byte(2)
+      try assert.ok(has(v, n, value), "${label}: the vector that was written")
+      b := try fs.read_buffer(path).map_err(failed)
+      try assert.ok(has(b.to_bytes(), n, value), "${label}: read_buffer")
+      try fs.write_buffer(path, b).map_err(failed)
+      b.free()
+      try assert.ok(has(try fs.read_bytes(path).map_err(failed), n, value), "${label}: buffers")
+    }
+    s := text(forms(n, letter)[0])
+    try fs.write_text(path, s).map_err(failed)
+    try assert.equal(try fs.read_text(path).map_err(failed), s)
+  }
+}

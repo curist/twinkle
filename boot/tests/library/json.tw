@@ -1,0 +1,610 @@
+use @std.json
+use @std.json.{Json}
+use @std.testing.assert
+
+type User = .{ name: String, age: Int? }
+
+fn to_string(u: User) String {
+  "${u.name} ${u.age}"
+}
+
+fn nested(open: String, close: String, depth: Int) String {
+  open.repeat(depth - 1).concat("[]").concat(close.repeat(depth - 1))
+}
+
+test "to_string of null" {
+  try assert.equal(json.to_string(.Null), "null")
+}
+
+test "to_string of bool true" {
+  try assert.equal(json.to_string(.Bool(true)), "true")
+}
+
+test "to_string of bool false" {
+  try assert.equal(json.to_string(.Bool(false)), "false")
+}
+
+test "to_string of int" {
+  try assert.equal(json.to_string(.Int(42)), "42")
+  try assert.equal(json.to_string(.Int(0)), "0")
+  try assert.equal(json.to_string(.Int(-1)), "-1")
+}
+
+test "to_string of float" {
+  try assert.equal(json.to_string(.Float(3.14)), "3.14")
+}
+
+test "to_string of plain string" {
+  try assert.equal(json.to_string(.Str("hello")), "\"hello\"")
+}
+
+test "to_string of string with double quote escape" {
+  try assert.equal(json.to_string(.Str("a\"b")), "\"a\\\"b\"")
+}
+
+test "to_string of string with backslash escape" {
+  try assert.equal(json.to_string(.Str("a\\b")), "\"a\\\\b\"")
+}
+
+test "to_string of string with newline escape" {
+  try assert.equal(json.to_string(.Str("a\nb")), "\"a\\nb\"")
+}
+
+test "to_string of string with tab escape" {
+  try assert.equal(json.to_string(.Str("a\tb")), "\"a\\tb\"")
+}
+
+test "to_string of string with json control escapes" {
+  bs := case String.from_code_point(8) {
+    .Some(s) => s,
+    .None => "",
+  }
+  ff := case String.from_code_point(12) {
+    .Some(s) => s,
+    .None => "",
+  }
+  ctrl := case String.from_code_point(1) {
+    .Some(s) => s,
+    .None => "",
+  }
+  try assert.equal(json.to_string(.Str("a${bs}b")), "\"a\\bb\"")
+  try assert.equal(json.to_string(.Str("a${ff}b")), "\"a\\fb\"")
+  try assert.equal(json.to_string(.Str("a${ctrl}b")), "\"a\\u0001b\"")
+}
+
+test "to_string of empty array" {
+  arr: Vector<json.Json> = []
+  try assert.equal(json.to_string(.Array(arr)), "[]")
+}
+
+test "to_string of array with elements" {
+  arr: Vector<json.Json> = [.Int(1), .Int(2), .Int(3)]
+  try assert.equal(json.to_string(.Array(arr)), "[1,2,3]")
+}
+
+test "to_string of nested array" {
+  inner: Vector<json.Json> = [.Bool(true), .Null]
+  outer: Vector<json.Json> = [.Array(inner), .Str("x")]
+  try assert.equal(json.to_string(.Array(outer)), "[[true,null],\"x\"]")
+}
+
+test "to_string of empty object" {
+  d: Dict<String, json.Json> = Dict.new()
+  try assert.equal(json.to_string(.Object(d)), "{}")
+}
+
+test "to_string of object with one field" {
+  d: Dict<String, json.Json> = Dict.new()
+  d["x"] = .Int(1)
+  try assert.equal(json.to_string(.Object(d)), "{\"x\":1}")
+}
+
+test "parse primitives" {
+  case try json.parse("null") {
+    .Null => {},
+    _ => try assert.fail("expected null"),
+  }
+
+  case try json.parse(" true ") {
+    .Bool(b) => try assert.is_true(b),
+    _ => try assert.fail("expected bool"),
+  }
+
+  case try json.parse("42") {
+    .Int(n) => try assert.equal(n, 42),
+    _ => try assert.fail("expected int"),
+  }
+
+  case try json.parse("-1.5") {
+    .Float(f) => try assert.is_true(f < 0.0),
+    _ => try assert.fail("expected float"),
+  }
+
+  case try json.parse("\"hi\\nthere\"") {
+    .Str(s) => try assert.equal(s, "hi\nthere"),
+    _ => try assert.fail("expected string"),
+  }
+}
+
+test "parse arrays and objects" {
+  parsed := try json.parse("{\"name\":\"Ada\",\"nums\":[1,2,null]}")
+  name := try json.field("name", json.string()).decode(parsed)
+  try assert.equal(name, "Ada")
+  nums := try json.field("nums", json.raw().list()).decode(parsed)
+  try assert.equal(nums.len(), 3)
+
+  case nums[0] {
+    .Int(n) => try assert.equal(n, 1),
+    _ => try assert.fail("expected first array item to be int"),
+  }
+
+  case nums[2] {
+    .Null => {},
+    _ => try assert.fail("expected third array item to be null"),
+  }
+}
+
+test "parse unicode escapes" {
+  case try json.parse("\"\\u0041\\u00df\"") {
+    .Str(s) => try assert.equal(s, "Aß"),
+    _ => try assert.fail("expected string"),
+  }
+
+  case try json.parse("\"\\ud834\\udd1e\"") {
+    .Str(s) => try assert.equal(s, "𝄞"),
+    _ => try assert.fail("expected string"),
+  }
+}
+
+test "parse rejects malformed input" {
+  try assert.is_err(json.parse("[1,]"))
+  try assert.is_err(json.parse("{\"x\" 1}"))
+  try assert.is_err(json.parse("01"))
+  try assert.is_err(json.parse("true false"))
+  try assert.is_err(json.parse("\"\\ud834\""))
+  try assert.is_err(json.parse("\"\\udd1e\""))
+  try assert.is_err(json.parse("\"\\ud834\\u0041\""))
+  try assert.is_err(json.parse("\"\\ud834\\ud834\""))
+}
+
+test "object and kv construct object values" {
+  obj := json.object([("jsonrpc", .Str("2.0")), ("id", .Int(1))])
+  version := try json.field("jsonrpc", json.string()).decode(obj)
+  try assert.equal(version, "2.0")
+  id := try json.field("id", json.int()).decode(obj)
+  try assert.equal(id, 1)
+}
+
+test "array constructs array values" {
+  arr_json := json.Json.Array([.Str("a"), .Str("b")])
+  values := try json.string().list().decode(arr_json)
+  try assert.equal(values.len(), 2)
+  try assert.equal(values[0], "a")
+  try assert.equal(values[1], "b")
+}
+
+test "decode raw returns json as-is" {
+  j: json.Json = .Int(99)
+  r := json.raw().decode(j)
+  try assert.is_ok(r)
+  got := case r {
+    .Ok(v) => v,
+    .Err(_) => .Null,
+  }
+
+  case got {
+    .Int(n) => try assert.equal(n, 99),
+    _ => try assert.fail("expected Int variant"),
+  }
+}
+
+test "decode string success" {
+  r := json.string().decode(.Str("hi"))
+  try assert.is_ok(r)
+  s := case r {
+    .Ok(v) => v,
+    .Err(_) => "",
+  }
+  try assert.equal(s, "hi")
+}
+
+test "decode string failure on non-string" {
+  try assert.is_err(json.string().decode(.Int(1)))
+}
+
+test "decode int success" {
+  r := json.int().decode(.Int(7))
+  try assert.is_ok(r)
+  n := case r {
+    .Ok(v) => v,
+    .Err(_) => -999,
+  }
+  try assert.equal(n, 7)
+}
+
+test "decode int failure on non-int" {
+  try assert.is_err(json.int().decode(.Str("x")))
+}
+
+test "decode bool true" {
+  r := json.bool().decode(.Bool(true))
+  try assert.is_ok(r)
+  b := case r {
+    .Ok(v) => v,
+    .Err(_) => false,
+  }
+  try assert.is_true(b)
+}
+
+test "decode bool false" {
+  r := json.bool().decode(.Bool(false))
+  try assert.is_ok(r)
+  b := case r {
+    .Ok(v) => v,
+    .Err(_) => true,
+  }
+  try assert.is_false(b)
+}
+
+test "decode bool failure on non-bool" {
+  try assert.is_err(json.bool().decode(.Null))
+}
+
+test "decode float from Float" {
+  r := json.float().decode(.Float(1.5))
+  try assert.is_ok(r)
+  f := case r {
+    .Ok(v) => v,
+    .Err(_) => 0.0,
+  }
+  try assert.is_true(f > 1.0)
+}
+
+test "decode float from Int (coercion)" {
+  r := json.float().decode(.Int(3))
+  try assert.is_ok(r)
+  f := case r {
+    .Ok(v) => v,
+    .Err(_) => 0.0,
+  }
+  try assert.is_true(f == 3.0)
+}
+
+test "decode float failure on string" {
+  try assert.is_err(json.float().decode(.Str("3.0")))
+}
+
+test "decode succeed always gives constant" {
+  r := json.succeed(42).decode(.Null)
+  try assert.is_ok(r)
+  n := case r {
+    .Ok(v) => v,
+    .Err(_) => -1,
+  }
+  try assert.equal(n, 42)
+}
+
+test "decode fail always errors" {
+  r: Result<Int, String> = json.fail("oops").decode(.Null)
+  try assert.err_eq(r, "oops")
+}
+
+test "map transforms decoded value" {
+  d := json.int().map(fn(n) { n * 2 })
+  r := d.decode(.Int(5))
+  try assert.is_ok(r)
+  n := case r {
+    .Ok(v) => v,
+    .Err(_) => -1,
+  }
+  try assert.equal(n, 10)
+}
+
+test "map propagates error" {
+  d := json.int().map(fn(n) { n * 2 })
+  try assert.is_err(d.decode(.Str("x")))
+}
+
+test "and_then chains decoders on success" {
+  d := json
+    .int()
+    .and_then(fn(n) {
+      if n > 0 {
+        json.succeed(n)
+      } else {
+        json.fail("must be positive")
+      }
+    })
+  r := d.decode(.Int(5))
+  try assert.is_ok(r)
+  n := case r {
+    .Ok(v) => v,
+    .Err(_) => -1,
+  }
+  try assert.equal(n, 5)
+}
+
+test "and_then fails when inner fails" {
+  d := json
+    .int()
+    .and_then(fn(n) {
+      if n > 0 {
+        json.succeed(n)
+      } else {
+        json.fail("must be positive")
+      }
+    })
+  try assert.is_err(d.decode(.Int(-1)))
+}
+
+test "field decodes required key" {
+  d: Dict<String, json.Json> = Dict.new()
+  d["age"] = .Int(30)
+  r := json.field("age", json.int()).decode(.Object(d))
+  try assert.is_ok(r)
+  n := case r {
+    .Ok(v) => v,
+    .Err(_) => -1,
+  }
+  try assert.equal(n, 30)
+}
+
+test "field fails on missing key" {
+  d: Dict<String, json.Json> = Dict.new()
+  try assert.is_err(json.field("x", json.int()).decode(.Object(d)))
+}
+
+test "field fails on non-object" {
+  try assert.is_err(json.field("x", json.int()).decode(.Null))
+}
+
+test "field error message mentions key" {
+  d: Dict<String, json.Json> = Dict.new()
+  r := json.field("mykey", json.int()).decode(.Object(d))
+  try assert.err_contains(r, "mykey")
+}
+
+test "optional_field returns some when present" {
+  d: Dict<String, json.Json> = Dict.new()
+  d["k"] = .Str("v")
+  r := json.optional_field("k", json.string()).decode(.Object(d))
+  try assert.is_ok(r)
+  opt := case r {
+    .Ok(v) => v,
+    .Err(_) => .None,
+  }
+  try assert.is_some(opt)
+  s := case opt {
+    .Some(v) => v,
+    .None => "",
+  }
+  try assert.equal(s, "v")
+}
+
+test "optional_field returns none when missing" {
+  d: Dict<String, json.Json> = Dict.new()
+  r := json.optional_field("k", json.string()).decode(.Object(d))
+  try assert.is_ok(r)
+  opt := case r {
+    .Ok(v) => v,
+    .Err(_) => .Some("x"),
+  }
+  try assert.is_none(opt)
+}
+
+test "optional_field returns none for null value" {
+  d: Dict<String, json.Json> = Dict.new()
+  d["k"] = .Null
+  r := json.optional_field("k", json.string()).decode(.Object(d))
+  try assert.is_ok(r)
+  opt := case r {
+    .Ok(v) => v,
+    .Err(_) => .Some("x"),
+  }
+  try assert.is_none(opt)
+}
+
+test "index decodes by position" {
+  arr: Vector<json.Json> = [.Int(10), .Int(20), .Int(30)]
+  r := json.index(1, json.int()).decode(.Array(arr))
+  try assert.is_ok(r)
+  n := case r {
+    .Ok(v) => v,
+    .Err(_) => -1,
+  }
+  try assert.equal(n, 20)
+}
+
+test "index fails out of bounds" {
+  arr: Vector<json.Json> = [.Int(1)]
+  try assert.is_err(json.index(5, json.int()).decode(.Array(arr)))
+}
+
+test "index fails on non-array" {
+  try assert.is_err(json.index(0, json.int()).decode(.Null))
+}
+
+test "nullable returns none for null" {
+  r := json.int().nullable().decode(.Null)
+  try assert.is_ok(r)
+  opt := case r {
+    .Ok(v) => v,
+    .Err(_) => .Some(-1),
+  }
+  try assert.is_none(opt)
+}
+
+test "nullable returns some for non-null" {
+  r := json.int().nullable().decode(.Int(7))
+  try assert.is_ok(r)
+  opt := case r {
+    .Ok(v) => v,
+    .Err(_) => .None,
+  }
+  try assert.is_some(opt)
+  n := case opt {
+    .Some(v) => v,
+    .None => -1,
+  }
+  try assert.equal(n, 7)
+}
+
+test "list decodes array elements" {
+  arr: Vector<json.Json> = [.Int(1), .Int(2), .Int(3)]
+  r := json.int().list().decode(.Array(arr))
+  try assert.is_ok(r)
+  v := case r {
+    .Ok(v) => v,
+    .Err(_) => [],
+  }
+  try assert.equal(v.len(), 3)
+  try assert.equal(v[0], 1)
+  try assert.equal(v[2], 3)
+}
+
+test "list on empty array returns empty vector" {
+  arr: Vector<json.Json> = []
+  r := json.int().list().decode(.Array(arr))
+  try assert.is_ok(r)
+  v := case r {
+    .Ok(v) => v,
+    .Err(_) => [],
+  }
+  try assert.equal(v.len(), 0)
+}
+
+test "list fails on bad element" {
+  arr: Vector<json.Json> = [.Int(1), .Str("oops"), .Int(3)]
+  try assert.is_err(json.int().list().decode(.Array(arr)))
+}
+
+test "list fails on non-array" {
+  try assert.is_err(json.int().list().decode(.Null))
+}
+
+test "dict decodes object values" {
+  d: Dict<String, json.Json> = Dict.new()
+  d["a"] = .Int(1)
+  d["b"] = .Int(2)
+  r := json.int().dict().decode(.Object(d))
+  try assert.is_ok(r)
+  decoded := case r {
+    .Ok(v) => v,
+    .Err(_) => Dict.new(),
+  }
+  va := case decoded["a"] {
+    .Some(v) => v,
+    .None => -1,
+  }
+  vb := case decoded["b"] {
+    .Some(v) => v,
+    .None => -1,
+  }
+  try assert.equal(va, 1)
+  try assert.equal(vb, 2)
+}
+
+test "dict reports key decode failure" {
+  d: Dict<String, json.Json> = Dict.new()
+  d["ok"] = .Int(1)
+  d["bad"] = .Str("oops")
+  r := json.int().dict().decode(.Object(d))
+  try assert.is_err(r)
+  try assert.err_contains(r, "bad")
+}
+
+test "dict fails on non-object" {
+  try assert.is_err(json.int().dict().decode(.Null))
+}
+
+test "one_of picks first matching decoder" {
+  d: Vector<json.Decoder<String>> = [json.int().map(fn(n) { n.to_string() }), json.string()]
+  r1 := json.one_of(d).decode(.Int(5))
+  try assert.is_ok(r1)
+  s1 := case r1 {
+    .Ok(v) => v,
+    .Err(_) => "",
+  }
+  try assert.equal(s1, "5")
+  r2 := json.one_of(d).decode(.Str("hi"))
+  try assert.is_ok(r2)
+  s2 := case r2 {
+    .Ok(v) => v,
+    .Err(_) => "",
+  }
+  try assert.equal(s2, "hi")
+}
+
+test "one_of fails when no decoder matches" {
+  d: Vector<json.Decoder<Int>> = [json.int()]
+  try assert.is_err(json.one_of(d).decode(.Str("x")))
+}
+
+test "a number that does not fit in Int is a Float" {
+  try assert.equal(json.parse("9223372036854775807"), .Ok(.Int(9223372036854775807)))
+  try assert.equal(json.parse("9223372036854775808"), .Ok(.Float(9223372036854775808.0)))
+  try assert.equal(json.parse("-9223372036854775808"), .Ok(.Int(-9223372036854775807 - 1)))
+  try assert.equal(json.parse("-9223372036854775809"), .Ok(.Float(-9223372036854775808.0)))
+}
+
+test "numbers that JSON does not have are written as null" {
+  inf := Float.from_string("Infinity").unwrap()
+  values: Json = .Array([.Float(inf), .Float(-inf), .Float(inf - inf), .Float(1.5)])
+  try assert.equal(values.to_string(), "[null,null,null,1.5]")
+}
+
+test "text that is nested too deeply is an error" {
+  try assert.is_ok(json.parse(nested("[", "]", 512)))
+  try assert.err_eq(json.parse(nested("[", "]", 513)), "nested too deeply at 512")
+  try assert.err_contains(json.parse(nested("{\"a\":", "}", 513)), "nested too deeply")
+  try assert.err_contains(json.parse("[".repeat(2000000)), "nested too deeply")
+  siblings := "[".concat("[],".repeat(2000)).concat("[]]")
+  try assert.is_ok(json.parse(siblings))
+}
+
+test "a word that breaks off is an error, also in a letter of several bytes" {
+  for text in ["n", "nul", "[tru", "é", "né", "nulé", "tr👍", "fals👍", "[1,tru日]"] {
+    try assert.is_err(json.parse(text))
+  }
+}
+
+test "a decoder for a record is a function" {
+  user: json.Decoder<User> = .{
+    decode: fn(value) {
+      .Ok(
+        .{
+          name: try json.field("name", json.string()).decode(value),
+          age: try json.optional_field("age", json.int()).decode(value),
+        },
+      )
+    },
+  }
+  try assert.equal(
+    user.list().decode(try json.parse("[{\"name\":\"Ada\",\"age\":36},{\"name\":\"Bob\"}]")),
+    .Ok([.{ name: "Ada", age: .Some(36) }, .{ name: "Bob", age: .None }]),
+  )
+  try assert.err_eq(
+    user.decode(json.object([("name", .Str("Ada")), ("age", .Str("x"))])),
+    "field 'age': expected int",
+  )
+}
+
+test "the value of a key without a decoder" {
+  value := try json.parse("{\"a\":1,\"b\":null}")
+  try assert.equal(value.get("a"), .Some(.Int(1)))
+  try assert.equal(value.get("b"), .Some(.Null))
+  try assert.equal(value.get("c"), .None)
+  try assert.equal(json.Json.Array([value]).get("a"), .None)
+}
+
+test "of two equal keys the last one counts" {
+  value := try json.parse("{\"a\":1,\"b\":2,\"a\":3}")
+  try assert.equal(value.to_string(), "{\"a\":3,\"b\":2}")
+}
+
+test "values are equal by what is in them" {
+  a := try json.parse("{\"a\":[1,null,\"x\"]}")
+  b := try json.parse(" { \"a\" : [ 1 , null , \"\\u0078\" ] } ")
+  try assert.is_true(a == b)
+  try assert.is_false(a == try json.parse("{\"a\":[1,null,\"y\"]}"))
+}

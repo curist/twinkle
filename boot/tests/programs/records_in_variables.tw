@@ -1,0 +1,437 @@
+//! How many records a program makes when it runs. What programs with such records print is tested
+//! by `fixtures/records` and by the random programs of `tools/program_fuzz`.
+
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+use tests.helpers.programs
+use tests.helpers.record_counts.{Case, c, check}
+
+straight: Vector<Case> = [
+  c("no field, no object", "fn f(n: Int) Int {\n  p := P.{ x: n, y: 2 }\n  p.x + p.y\n}", 3, 0),
+  c(
+    "an update",
+    "fn f(n: Int) Int {\n  p := P.{ x: n, y: 2 }\n  p.x = p.y\n  p.y = n\n  p.x + p.y\n}",
+    3,
+    0,
+  ),
+  c(
+    "a record in a record",
+    "fn f(n: Int) Int {\n  q := Q.{ p: .{ x: n, y: 2 }, n }\n  q.p.x = 4\n  q.p.x + q.p.y + q.n\n}",
+    3,
+    0,
+  ),
+  c(
+    "handed on once whole",
+    "fn f(n: Int) Vector<P> {\n  p := P.{ x: n, y: 2 }\n  p.x = 5\n  keep(keep([], p, 1), p, 1)\n}",
+    3,
+    1,
+  ),
+  c(
+    "a helper",
+    "fn step(p: P) P { .{ x: p.y, y: p.x + 1 } }\nfn f(n: Int) Int {\n  p := P.{ x: n, y: 1 }\n  for _ in 0..n { p = step(step(p)) }\n  p.x\n}",
+    3,
+    0,
+  ),
+]
+
+ways: Vector<Case> = [
+  c(
+    "different fields on two ways",
+    "fn f(n: Int) Int {\n  p := if n > 2 { P.{ x: n, y: 2 } } else { P.{ x: 1, y: n } }\n  p.x + p.y\n}",
+    3,
+    0,
+  ),
+  c(
+    "needed after two ways",
+    "fn f(n: Int) Vector<P> {\n  p := if n > 2 { P.{ x: n, y: 2 } } else { P.{ x: 1, y: n } }\n  keep([], p, 1)\n}",
+    3,
+    1,
+  ),
+  c(
+    "needed on the way that is not taken",
+    "fn f(n: Int) Int {\n  p := P.{ x: n, y: 2 }\n  kept: Vector<P> = []\n  if n > 5 { kept = keep(kept, p, 1) }\n  p.x + kept.len()\n}",
+    3,
+    0,
+  ),
+  c(
+    "needed on one way and then again",
+    "fn f(n: Int) Int {\n  p := P.{ x: n, y: 2 }\n  kept: Vector<P> = []\n  if n > 2 { kept = keep(kept, p, 1) }\n  keep(kept, p, 1).len()\n}",
+    3,
+    1,
+  ),
+  c(
+    "needed after the way that did not need it",
+    "fn f(n: Int) Int {\n  p := P.{ x: n, y: 2 }\n  kept: Vector<P> = []\n  if n > 2 { kept = keep(kept, p, 1) }\n  keep(kept, p, 1).len()\n}",
+    1,
+    1,
+  ),
+  c(
+    "returned early",
+    "fn f(n: Int) P? {\n  p := P.{ x: n, y: 2 }\n  if p.x > 2 { return .None }\n  .Some(p)\n}",
+    3,
+    0,
+  ),
+  c(
+    "a match",
+    "fn f(n: Int) Int {\n  p := case n % 3 {\n    0 => P.{ x: n, y: 2 },\n    1 => P.{ x: 1, y: n },\n    _ => P.{ x: 1, y: 1 },\n  }\n  p.x + p.y\n}",
+    3,
+    0,
+  ),
+  // The variables of a pattern end with their arm.
+  c(
+    "a record of what the only arm of a match finds",
+    "type E = { One(P, Int) }\nfn g(e: E, n: Int) Int {\n  (p, k) := case e { .One(p, k) => (p, k) }\n  if n < 0 { g(e, 1) } else { p.x + k }\n}\nfn f(n: Int) Int { g(.One(.{ x: n, y: 1 }, 2), n) }",
+    3,
+    1,
+  ),
+]
+
+loops: Vector<Case> = [
+  c(
+    "carried from round to round",
+    "fn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  for i in 0..n { p = .{ x: p.y, y: p.x + i } }\n  p.x + p.y\n}",
+    9,
+    0,
+  ),
+  c(
+    "a record inside is another one after a round, and some of its fields are not read",
+    "type H = .{ p: P, n: Int }\nfn g(n: Int) P { if n > 9 { g(n - 1) } else { .{ x: n, y: 7 } } }\nfn f(n: Int) Int {\n  h := H.{ p: g(1), n: 1 }\n  h.p.x = 5\n  q := P.{ x: n, y: 2 }\n  for i in 0..n {\n    h = .{ p: q, n: h.n + i }\n  }\n  h.n + h.p.y\n}",
+    40,
+    3,
+  ),
+  c(
+    "carried and then needed",
+    "fn f(n: Int) Vector<P> {\n  p := P.{ x: 0, y: 1 }\n  for i in 0..n { p.x = p.x + i }\n  keep([], p, 1)\n}",
+    9,
+    1,
+  ),
+  c(
+    "taking each other's place",
+    "fn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  q := P.{ x: 5, y: 6 }\n  for i in 0..n {\n    was := p\n    p = q\n    q = .{ x: was.y, y: was.x + i }\n  }\n  p.x * 10 + q.y\n}",
+    9,
+    0,
+  ),
+  c(
+    "needed in one round of nine",
+    "fn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  kept: Vector<P> = []\n  for i in 0..n {\n    p.x = p.x + i\n    if i == 4 { kept = keep(kept, p, 1) }\n  }\n  p.x + kept.len()\n}",
+    9,
+    1,
+  ),
+  c(
+    "needed in every round",
+    "fn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  kept: Vector<P> = []\n  for i in 0..n {\n    p.x = p.x + i\n    kept = keep(kept, p, 1)\n  }\n  p.x + kept.len()\n}",
+    9,
+    10,
+  ),
+  c(
+    "the same one in every round",
+    "fn f(n: Int) Int {\n  p := P.{ x: n, y: 1 }\n  kept: Vector<P> = []\n  for i in 0..n { kept = keep(kept, p, 1) }\n  p.x + kept.len()\n}",
+    9,
+    1,
+  ),
+  c(
+    "needed at the start of every round, changed in one",
+    "fn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  kept: Vector<P> = []\n  for i in 0..n {\n    kept = keep(kept, p, 1)\n    if i == 4 { p.x = p.x + i }\n  }\n  p.x + kept.len()\n}",
+    9,
+    2,
+  ),
+  c(
+    "a record in a record, carried",
+    "fn f(n: Int) Int {\n  q := Q.{ p: .{ x: 0, y: 1 }, n: 0 }\n  for i in 0..n {\n    q.p.x = q.p.x + i\n    q.n = q.n + q.p.y\n  }\n  q.p.x + q.n\n}",
+    9,
+    0,
+  ),
+  c(
+    "loops in loops",
+    "fn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  for i in 0..n {\n    q := P.{ x: i, y: 0 }\n    for j in 0..3 {\n      q.y = q.y + j\n      p.x = p.x + q.y\n    }\n  }\n  p.x\n}",
+    4,
+    0,
+  ),
+  c(
+    "left in the middle",
+    "fn f(n: Int) Int {\n  p := P.{ x: 0, y: 1 }\n  for i in 0..n {\n    p.x = p.x + i\n    if p.x > 4 { break }\n    if i == 1 { continue }\n    p.y = p.y * 2\n  }\n  p.x + p.y\n}",
+    9,
+    0,
+  ),
+  c(
+    "from outside, changed and handed on after the loop",
+    "fn g(p: P, n: Int) P {\n  for i in 0..n { p.x = p.x + i }\n  if n < 0 { g(p, 1) } else { p }\n}\nfn f(n: Int) Int { g(.{ x: 1, y: 2 }, n).x }",
+    9,
+    2,
+  ),
+  c(
+    "from outside, changed in some rounds",
+    "fn g(p: P, n: Int) P {\n  for i in 0..n {\n    if i % 2 == 0 { p.x = p.x + i }\n  }\n  if n < 0 { g(p, 1) } else { p }\n}\nfn f(n: Int) Int { g(.{ x: 1, y: 2 }, n).x }",
+    9,
+    2,
+  ),
+  c(
+    "from outside, changed in a loop in a loop",
+    "fn g(p: P, n: Int) P {\n  for i in 0..n {\n    for j in 0..i { p.x = p.x + j }\n  }\n  if n < 0 { g(p, 1) } else { p }\n}\nfn f(n: Int) Int { g(.{ x: 1, y: 2 }, n).x }",
+    9,
+    2,
+  ),
+  c(
+    "from outside, changed in a loop in some rounds",
+    "fn g(p: P, n: Int) P {\n  for i in 0..n {\n    case i % 3 {\n      0 => {},\n      1 => p.y = i,\n      _ => { for j in 0..i { p.x = p.x + j } },\n    }\n  }\n  if n < 0 { g(p, 1) } else { p }\n}\nfn f(n: Int) Int { g(.{ x: 1, y: 2 }, n).x }",
+    9,
+    2,
+  ),
+  c(
+    "a vector of a record from outside, changed in a loop in some rounds",
+    "fn g(v: V, n: Int) V {\n  for i in 0..n {\n    case i % 3 {\n      0 => {},\n      1 => v.n = i,\n      _ => { for j in 0..i { v.items = .append(j) } },\n    }\n  }\n  if n < 0 { g(v, 1) } else { v }\n}\nfn f(n: Int) Int { g(.{ items: [], n: 1 }, n).n }",
+    9,
+    2,
+  ),
+  c(
+    "a vector in a field",
+    "fn f(n: Int) Int {\n  v := V.{ items: [], n: 0 }\n  for i in 0..n {\n    v.items = .append(i)\n    v.n = v.n + v.items.len()\n  }\n  v.n\n}",
+    9,
+    0,
+  ),
+]
+
+whole: Vector<Case> = [
+  c(
+    "captured and not changed",
+    "fn f(n: Int) Int {\n  p := P.{ x: n, y: 2 }\n  fs: Vector<fn() Int> = []\n  for i in 0..n { fs = .append(fn() { p.x + i }) }\n  p.y + fs.len()\n}",
+    3,
+    1,
+  ),
+  c(
+    "compared with itself",
+    "fn f(n: Int) Bool {\n  p := F.{ x: 0.0 / 0.0, n }\n  q := p\n  p == q\n}",
+    3,
+    1,
+  ),
+  // A loop that changes nothing leaves the record that was there.
+  c(
+    "one from before, given to a variable that is needed whole",
+    "fn f(n: Int) Int {\n  r := P.{ x: 1, y: 2 }\n  s := P.{ x: 5, y: 6 }\n  for i in 0..n { r.y = i }\n  for i in 0..n { s = r }\n  g := fn() { s.y }\n  g() + s.x\n}",
+    9,
+    2,
+  ),
+  c(
+    "one from before, given to a field of one that is needed whole",
+    "type Holder = .{ p: P, n: Int }\nfn f(n: Int) Int {\n  r := P.{ x: 1, y: 2 }\n  s := Holder.{ p: P.{ x: 5, y: 6 }, n: 1 }\n  for i in 0..n { r.y = i }\n  for i in 0..n { s = .{ p: r, n: i } }\n  g := fn() { s.p.y }\n  g() + s.n\n}",
+    9,
+    3,
+  ),
+  c(
+    "a vector of a record from outside, in no round",
+    "fn g(v: V, n: Int) V {\n  for i in 0..n {\n    v.items = .append(i)\n    v.n = i\n  }\n  if n < 0 { g(v, 1) } else { v }\n}\nfn f(n: Int) Int { g(.{ items: [], n: 1 }, n).n }",
+    0,
+    1,
+  ),
+  c(
+    "the same with a field unlike itself",
+    "fn g(v: G, n: Int) G {\n  for i in 0..n { v.items = .append(i) }\n  if n < 0 { g(v, 1) } else { v }\n}\nfn f(n: Int) Int { g(.{ items: [], x: 0.5 }, n).items.len() }",
+    0,
+    1,
+  ),
+]
+
+// How many calls in the loop of `f` say before an update that the vector has a second name. Then
+// every round copies it.
+fn shares_in_loop(line: String) Result<Int, String> {
+  src :=
+    \\type V = .{ items: Vector<Int>, n: Int, z: Float }
+    \\fn f(v: V, n: Int) Int {
+    \\  kept: Vector<V> = []
+    \\  first := v
+    \\  for i in 0..n {
+    \\    v.items = .append(i)
+    \\    v.n = v.items.len()
+    \\    LINE
+    \\  }
+    \\  v.items.len() + first.items.len() + kept.len()
+    \\}
+    \\println(f(.{ items: [], n: 0, z: 0.5 }, 9))
+    \\
+  retired_in(src.replace("LINE", line))
+}
+
+// The round that hands the vector on says so once, there.
+// `f` gets its record from outside and changes it with `BODY` in a loop.
+fn shares_from_outside(body: String) Result<Int, String> {
+  src :=
+    \\type V = .{ items: Vector<Int>, n: Int }
+    \\fn f(v: V, n: Int) V {
+    \\  for i in 0..n {
+    \\    BODY
+    \\  }
+    \\  if n < 0 { f(v, 1) } else { v }
+    \\}
+    \\println(f(.{ items: [], n: 0 }, 9).items.len())
+    \\
+  retired_in(src.replace("BODY", body))
+}
+
+fn retired_in(src: String) Result<Int, String> {
+  wat := try codegen_harness.user_func_wat(src, "f")
+  .Ok(wat.split("call $rt_arr__retire_appended").len() - 1)
+}
+
+test "a record that nothing needs whole is not made" {
+  try check(straight)
+}
+
+test "only the ways that need a record make it" {
+  try check(ways)
+}
+
+test "a loop makes no record for its next round" {
+  try check(loops)
+}
+
+test "a record that is needed whole is made once" {
+  try check(whole)
+}
+
+// Both loops only count, there is nothing left of the range.
+test "the range of a loop is not made" {
+  wat := try codegen_harness.user_func_wat(
+    "fn f(n: Int) Int {\n  s := 0\n  r := 2..n\n  for i in r { s = s + i }\n  for i in 0..n { s = s + i }\n  s\n}\nprintln(f(5))\n",
+    "f",
+  )
+  try assert.is_false(wat.contains("call "))
+  try assert.is_false(wat.contains("struct."))
+}
+
+test "a vector in a record that is made in one round is updated in place" {
+  for line in [
+    "",
+    "if i == 2 { first = v }",
+    "if i == 2 { kept = .append(v) }",
+    "if i == 2 { kept = .append(v) }  if i % 3 == 1 { v.n = v.n + kept.len() }",
+    "if i == 2 { kept = .append(v) } else { v.n = i }  v.n = v.n + 1",
+  ] {
+    count := try shares_in_loop(line)
+    try assert.ok(count == 0, "shared ${count} times: ${line}")
+  }
+  for body in [
+    "v.items = .append(i)",
+    "v.items = .append(i)  v.n = i",
+    "if i % 2 == 0 { v.items = .append(i) }",
+    "if i % 2 == 0 { v.items = .append(i)  v.n = v.n + 1 }",
+    "case i % 3 { 0 => {}, 1 => v.n = i, _ => { for j in 0..i { v.items = .append(j) } } }",
+  ] {
+    count := try shares_from_outside(body)
+    try assert.ok(count == 0, "shared ${count} times: ${body}")
+  }
+}
+
+// The other arm uses `v` too, but not after this one: `add` gets the only name of the vector.
+test "a use in another arm does not keep a record" {
+  src :=
+    \\type V = .{ items: Vector<Int>, n: Int }
+    \\fn add(v: V, i: Int) V {
+    \\  if i < 0 { return add(v, 1) }
+    \\  v.items = .append(i)
+    \\  v
+    \\}
+    \\fn f(v: V, k: Int) V {
+    \\  case k {
+    \\    0 => {
+    \\      if v.n == 0 {
+    \\        v.n = 5
+    \\        v.items = .append(1)
+    \\        add(v, 1)
+    \\      } else {
+    \\        add(v, 2)
+    \\      }
+    \\    },
+    \\    1 => add(v, 3),
+    \\    _ => if k < -9 { f(v, 1) } else { v },
+    \\  }
+    \\}
+    \\println(f(.{ items: [], n: 0 }, 0).items.len())
+    \\
+  wat := try codegen_harness.user_func_wat(src, "f")
+  try assert.ok(!wat.contains("retire"), "the vector is given up before the call")
+}
+
+// The record that one of the ways gives away is stored in `c` once more where the ways meet, but `c`
+// gets another value before it is read. So `put` still owns the vector in it.
+test "a variable that is replaced unread" {
+  source :=
+    \\type C = .{ xs: Vector<Int>, n: Int }
+    \\type Out = .{ c: C, d: Int }
+    \\fn put(c: C, i: Int) Out {
+    \\  for k in 0..2 { c.xs[k] = i + k }
+    \\  c.n = c.n + c.xs[0] % 3
+    \\  .{ c, d: 1 }
+    \\}
+    \\fn f(c: C, n: Int) Int {
+    \\  t := 0
+    \\  for i in 0..n {
+    \\    r := if i % 3 == 0 {
+    \\      c.xs[1] = i
+    \\      Out.{ c, d: 2 }
+    \\    } else {
+    \\      m := c.n
+    \\      s := put(c, i)
+    \\      if s.c.n == m { s } else { Out.{ c: s.c, d: s.d + m } }
+    \\    }
+    \\    u := put(r.c, r.d)
+    \\    c = u.c
+    \\    t = t + u.d
+    \\  }
+    \\  c.n + c.xs[0] + t
+    \\}
+    \\println(f(.{ xs: [1, 2, 3], n: 0 }, 9))
+    \\
+
+  code := try codegen_harness.user_func_wat(source, "f")
+  try assert.is_false(code.contains("retire"))
+}
+
+// A record from outside is taken apart at the first use of a field, so that no way has to make one
+// where only some of them change it.
+test "updated on some ways" {
+  src :=
+    \\type V = .{ a: Int, b: Int }
+    \\fn f(v: V, n: Int) Int {
+    \\  if v.a > n { v.a = v.a + v.b }
+    \\  v.a * 3 + v.b
+    \\}
+    \\println(f(.{ a: 2, b: 1 }, 1))
+    \\
+
+  wat := try codegen_harness.user_func_wat(src, "f")
+  try assert.is_false(wat.contains("struct.new"))
+}
+
+// Neither way of the `if` needs `v` afterwards. That the other arms of the match read it is no reason
+// to make the new record of the second way. `add` needs a record, so that the first way makes one.
+test "not made for other arms" {
+  src :=
+    \\type V = .{ a: Int, b: Int }
+    \\fn add(v: V, i: Int) Int {
+    \\  for v.a < 9 { v.a = v.a + i }
+    \\  if i < 0 { add(v, 1) } else { [v].len() * v.a }
+    \\}
+    \\fn f(v: V, k: Int, n: Int) Int {
+    \\  case k {
+    \\    0 => {
+    \\      t := if n > 3 {
+    \\        v.a = v.b
+    \\        add(v, 2)
+    \\      } else {
+    \\        v = V.{ a: n, b: 7 }
+    \\        v.a * v.b
+    \\      }
+    \\      t + 1
+    \\    },
+    \\    1 => add(v, 1),
+    \\    _ => add(v, 3),
+    \\  }
+    \\}
+    \\v := V.{ a: 1, b: 2 }
+    \\println(f(v, 0, 4) + f(v, 1, 4) + f(v, 2, 4))
+    \\
+
+  wat := try codegen_harness.user_func_wat(src, "f")
+  try assert.equal(wat.split("struct.new $user__$${programs.module}::V").len() - 1, 1)
+}

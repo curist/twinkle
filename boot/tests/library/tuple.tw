@@ -1,0 +1,47 @@
+use @std.testing.assert
+
+test "Tuple2 equality, ordering, and stringify" {
+  a := Tuple2.{ _0: 1, _1: "x" }
+  b := Tuple2.{ _0: 1, _1: "x" }
+  c := Tuple2.{ _0: 2, _1: "x" }
+  try assert.ok(a == b, "equal tuples")
+  try assert.ok(a != c, "unequal tuples")
+  try assert.ok(a.compare(c) == .Lt, "lexicographic compare")
+  try assert.equal(a.to_string(), "(1, x)")
+  try assert.equal("${a}", "(1, x)")
+}
+
+test "Tuple3 and Tuple4 witnesses" {
+  t3 := Tuple3.{ _0: 1, _1: 2, _2: 3 }
+  t4 := Tuple4.{ _0: 1, _1: 2, _2: 3, _3: 4 }
+  try assert.equal(t3.to_string(), "(1, 2, 3)")
+  try assert.equal(t4.to_string(), "(1, 2, 3, 4)")
+  try assert.ok(t3 == Tuple3.{ _0: 1, _1: 2, _2: 3 }, "t3 eq")
+  try assert.ok(t4.compare(Tuple4.{ _0: 1, _1: 2, _2: 3, _3: 5 }) == .Lt, "t4 compare")
+}
+
+test "tuple literal constructs and accesses via ._n" {
+  t := (1, "x")
+  try assert.equal(t._0, 1)
+  try assert.equal(t._1, "x")
+  try assert.equal((1, 2, 3)._2, 3)
+  try assert.equal((1, 2, 3, 4)._3, 4)
+  try assert.equal("${(1, 2)}", "(1, 2)")
+}
+
+test "tuple type annotation resolves, including optional and result" {
+  p: (Int, String) = (7, "z")
+  try assert.equal(p._0, 7)
+  make := fn(a: Int, b: Int) (Int, Int) {
+    (a, b)
+  }
+  try assert.equal(make(3, 4)._1, 4)
+
+  // (A, B)? must parse as Option<Tuple2<A, B>> — load-bearing for Vector.pop
+  maybe: (Int, Int)? = .Some((1, 2))
+  try assert.equal(maybe.unwrap()._1, 2)
+
+  // (A, B)!E must parse as Result<Tuple2<A, B>, E>
+  res: (Int, String)!String = .Ok((5, "q"))
+  try assert.equal(res.unwrap()._0, 5)
+}

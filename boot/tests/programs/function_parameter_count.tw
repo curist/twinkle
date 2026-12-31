@@ -1,0 +1,98 @@
+// A function needs as many parameters as its place expects, in every place, whether it is a
+// closure or a named function and whether its parameters have types.
+
+use compiler.checker
+use compiler.parser
+use tests.helpers.programs
+
+fn messages(source: String) Vector<String> {
+  parsed := parser.parse(source, 0)
+  resolved := programs.base_env.resolve(parsed.value)
+
+  collect d in resolved.diagnostics.concat(
+    checker.check(parsed.value, resolved.env, false).diagnostics,
+  ) {
+    d.message()
+  }
+}
+
+header: String =
+  \\type Held = .{ f: fn(Int) Int }
+  \\type Kind = { Of(fn(Int) Int) }
+  \\type Step = fn(Int) Int
+  \\type Box<T> = .{ v: T }
+  \\fn call(f: fn(Int) Int) Int { f(1) }
+  \\fn apply<A, B>(x: A, f: fn(A) B) B { f(x) }
+  \\
+
+// Places that expect a function from `Int` to `Int`, given as `@`.
+places: Vector<String> = [
+  "x: fn(Int) Int = @",
+  "x: Step = @",
+  "x := call(@)",
+  "x: Int = apply(1, @)",
+  "x := [1].map(@)",
+  "x: Held = .{ f: @ }",
+  "x := Held.{ f: @ }",
+  "x := Kind.Of(@)",
+  "x: Kind = .Of(@)",
+  "x: Vector<fn(Int) Int> = [@]",
+  "x: Box<fn(Int) Int> = .{ v: @ }",
+  "x: Dict<Int, fn(Int) Int> = Dict.new()\nx[1] = @",
+  "x: Step? = .Some(@)",
+  "x := Cell.new(fn(n: Int) { n })\nx.set(@)",
+  "x := fn(n: Int) { n }\nx = @",
+  "x: Step = if 1 == 1 { @ } else { fn(n) { n } }",
+  "x: Step = case 1 { 1 => fn(n) { n }, _ => { @ } }",
+  "fn x() fn(Int) Int { @ }",
+  "fn x() fn(Int) Int { return @ }",
+  "x := fn() fn(Int) Int { @ }",
+]
+
+fn assert_everywhere(function: String, expected: String?) Result<Void, String> {
+  for place in places {
+    statements := place.replace("@", function)
+    variants := if place.starts_with("fn ") {
+      [statements]
+    } else {
+      [statements, "fn go() Void {\n${statements}\n}"]
+    }
+
+    for variant in variants {
+      source := header.concat(variant)
+      found := messages(source)
+      ok := case expected {
+        .Some(text) => found.len() > 0 and found[0].contains(text),
+        .None => found.len() == 0,
+      }
+
+      if !ok {
+        return .Err("${found}: ${variant}")
+      }
+    }
+  }
+
+  .Ok
+}
+
+test "closures" {
+  try assert_everywhere("fn(n: Int) { n }", .None)
+  try assert_everywhere("fn(n) { n }", .None)
+
+  for (params, parameters) in [
+    ("", "0 parameters"),
+    ("a, b", "2 parameters"),
+    ("a: Int, b: Int", "2 parameters"),
+    ("a, b, c", "3 parameters"),
+  ] {
+    expected := "expected a function with 1 parameter, found one with ${parameters}"
+    try assert_everywhere("fn(${params}) { 1 }", .Some(expected))
+    try assert_everywhere("fn(${params}) { error(\"stop\") }", .Some(expected))
+  }
+}
+
+test "named functions" {
+  for name in ["Int.max", "Vector.make"] {
+    try assert_everywhere(name, .Some("type mismatch"))
+  }
+}

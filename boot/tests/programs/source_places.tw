@@ -1,0 +1,83 @@
+//! Places in the source: what fits into one, and what is said about files that do not.
+
+use @std.testing.assert
+
+use compiler.lexer
+use compiler.parser
+use compiler.query.cache.{Store}
+use lib.source.span
+use lib.source.span.{Span}
+use tests.helpers.modules.{analyzed_after, messages}
+use tests.helpers.programs
+
+fn parts_of(s: Span) (Int, Int, Int) {
+  (s.file_id(), s.start(), s.end())
+}
+
+test "the last file and the last byte fit" {
+  files := [0, 1, span.max_files - 1]
+  offsets := [0, 1, 4095, span.max_file_length - 1, span.max_file_length]
+
+  for file in files {
+    for start in offsets {
+      for end in offsets {
+        if start <= end {
+          s := span.new(file, start, end)
+          try assert.equal(parts_of(s), (file, start, end))
+          try assert.equal(s.len(), end - start)
+          try assert.ok(!s.is_unknown(), "a place in a file is known")
+        }
+      }
+    }
+  }
+}
+
+test "other places in the same file" {
+  s := span.new(3, 10, 20)
+  try assert.equal(parts_of(s.first(4)), (3, 10, 14))
+  try assert.equal(parts_of(s.last(4)), (3, 16, 20))
+  try assert.equal(parts_of(s.merge(span.new(3, 30, 35))), (3, 10, 35))
+  try assert.equal(parts_of(s.merge(span.new(3, 5, 12))), (3, 5, 20))
+  try assert.equal([9, 10, 19, 20].filter(fn(at) { s.contains(at) }), [10, 19])
+  try assert.ok(s.last(0).is_empty() and !s.is_empty(), "only a place without bytes is empty")
+}
+
+test "a place that is not known" {
+  u := span.unknown()
+  try assert.ok(u.is_unknown() and u.is_empty(), "nothing is known of it")
+  try assert.ok(u.file_id() < 0, "it is in no file")
+  try assert.equal((u.start(), u.end()), (0, 0))
+  try assert.ok(u.first(4).is_unknown(), "nor of a part of it")
+  try assert.ok(u.merge(span.new(1, 2, 3)).is_unknown(), "nor with another place")
+  try assert.equal(parts_of(span.new(1, 20, 30).merge(u)), (1, 20, 30))
+}
+
+test "a file that is too long is an error" {
+  text := "x := 1\n"
+  longest := text.concat(" ".repeat(span.max_file_length - text.len()))
+  try assert.equal(parser.parse(longest, 0).diagnostics.len(), 0)
+  longer := parser.parse(longest.concat("\n"), 0)
+  try assert.equal(
+    longer.diagnostics.map(fn(d) { d.message() }),
+    ["this file has 16777216 bytes, and a file can have at most 16777215"],
+  )
+  try assert.equal(longer.value.items.len(), 0)
+
+  // The language server asks at a place in it.
+  try assert.equal(
+    lexer.lex_with_cursor(longest.concat("\n"), 0, longest.len() + 1).diagnostics.len(),
+    1,
+  )
+}
+
+test "one file too many is an error" {
+  files := [("main", "use other\nprintln(other.n)\n"), ("other", "pub n := 1\n")]
+  almost_full: Store = programs.prelude
+  almost_full.next_file_id = span.max_files - 2
+  try assert.equal(messages(analyzed_after(almost_full, files, fn(_) {})), [])
+  almost_full.next_file_id = span.max_files - 1
+  try assert.equal(
+    messages(analyzed_after(almost_full, files, fn(_) {})),
+    ["this is one file too many, there can be 32768: "],
+  )
+}

@@ -1,0 +1,67 @@
+use @std.testing.assert
+
+fn parse_port(s: String) Result<Int, String> {
+  if s == "8080" {
+    .Ok(8080)
+  } else {
+    .Err("invalid port: ${s}")
+  }
+}
+
+test "str_eq" {
+  try assert.equal("hello", "hello")
+}
+
+test "str_contains" {
+  try assert.str_contains("hello world", "world")
+}
+
+test "str_starts_with" {
+  try assert.str_starts_with("twinkle", "twin")
+}
+
+test "str_ends_with" {
+  try assert.str_ends_with("twinkle", "kle")
+}
+
+test "int_eq" {
+  try assert.equal(42, 42)
+}
+
+test "is_true" {
+  try assert.is_true(1 + 1 == 2)
+}
+
+test "is_false" {
+  try assert.is_false(1 > 2)
+}
+
+test "is_some" {
+  opt: Int? = .Some(5)
+  try assert.is_some(opt)
+}
+
+test "is_none" {
+  opt: Int? = .None
+  try assert.is_none(opt)
+}
+
+test "ok" {
+  try assert.ok(true, "should not fail")
+}
+
+test "is_ok" {
+  try assert.is_ok(parse_port("8080"))
+}
+
+test "is_err" {
+  try assert.is_err(parse_port("abc"))
+}
+
+test "err_eq" {
+  try assert.err_eq(parse_port("oops"), "invalid port: oops")
+}
+
+test "err_contains" {
+  try assert.err_contains(parse_port("bad"), "invalid port")
+}

@@ -3,101 +3,31 @@ use @std.proc
 use .helpers.in_tasks.{in_tasks}
 use .helpers.own_folder
 use .suites.access_runs_suite
-use .suites.alias_constructors_suite
-use .suites.alias_reexport_suite
-use .suites.api_cell_suite
-use .suites.api_dict_suite
-use .suites.api_float_suite
-use .suites.api_int_suite
-use .suites.api_option_result_suite
-use .suites.api_range_iterator_suite
-use .suites.api_set_suite
-use .suites.api_string_suite
-use .suites.api_vector_suite
-use .suites.api_view_suite
 use .suites.argparse_suite
-use .suites.assert_helpers_suite
 use .suites.backend_repr_suite
 use .suites.backend_verify_suite
 use .suites.builder_region_suite
-use .suites.builtin_identity_collision_suite
-use .suites.builtin_vector_storage_suite
-use .suites.builtin_vectors_suite
-use .suites.byte_conversions_suite
-use .suites.byte_literal_suite
-use .suites.byte_suite
 use .suites.c_backend_suite
 use .suites.c_files_suite
 use .suites.call_table_suite
 use .suites.calling_c_suite
-use .suites.case_coverage_suite
-use .suites.cell_numbers_suite
-use .suites.cell_update_suite
 use .suites.channel_suite
-use .suites.check_command_suite
-use .suites.checker_coverage_suite
 use .suites.checker_suite
-use .suites.codegen_emit_suite
-use .suites.codegen_integration_suite
 use .suites.collector_suite
-use .suites.contract_method_suite
-use .suites.contract_syntax_suite
 use .suites.core_ir_suite
-use .suites.cyclic_alias_suite
-use .suites.cyclic_results_suite
-use .suites.dce_funcs_suite
 use .suites.debug_lines_suite
 use .suites.debug_section_suite
 use .suites.debug_steps_suite
-use .suites.defer_block_suite
-use .suites.defer_closure_suite
-use .suites.defer_exits_suite
 use .suites.defer_suite
-use .suites.dict_builder_shapes_suite
-use .suites.dict_hash_suite
-use .suites.dict_keys_suite
-use .suites.dict_loops_suite
-use .suites.dict_number_keys_suite
-use .suites.dict_ownership_suite
-use .suites.dict_secrets_suite
-use .suites.discovery_suite
 use .suites.disk_suite
-use .suites.enum_containers_suite
-use .suites.enum_layout_suite
-use .suites.equality_matrix_suite
-use .suites.equality_repro_suite
-use .suites.extern_option_suite
-use .suites.failed_expression_suite
-use .suites.file_errors_suite
-use .suites.file_identity_suite
 use .suites.files_in_parts_suite
-use .suites.first_class_method_suite
 use .suites.fix_suite
 use .suites.fixture_output_suite
-use .suites.fmt_comment_positions_suite
-use .suites.fmt_same_program_suite
 use .suites.fmt_suite
-use .suites.function_parameter_count_suite
-use .suites.function_value_suite
 use .suites.graph_scc_suite
-use .suites.group_resolution_suite
-use .suites.growing_types_suite
-use .suites.helper_alias_suite
-use .suites.host_vectors_suite
-use .suites.index_write_suite
-use .suites.iterator_loops_suite
 use .suites.known_prelude_suite
 use .suites.last_hover_suite
-use .suites.lib_export_suite
-use .suites.lines_and_statements_suite
-use .suites.lint_command_suite
-use .suites.lint_fix_suite
 use .suites.lint_pass_suite
-use .suites.logical_chain_suite
-use .suites.long_programs_suite
-use .suites.loop_exit_suite
-use .suites.loop_optimizations_suite
-use .suites.lost_updates_suite
 use .suites.lsp_closed_files_suite
 use .suites.lsp_completion_suite
 use .suites.lsp_definition_suite
@@ -123,253 +53,87 @@ use .suites.lsp_signature_help_suite
 use .suites.lsp_test_blocks_suite
 use .suites.lsp_type_definition_suite
 use .suites.lsp_workspace_symbol_suite
-use .suites.missing_annotations_suite
-use .suites.module_environment_suite
-use .suites.module_loader_suite
-use .suites.module_names_suite
 use .suites.modules_in_parts_suite
-use .suites.multi_module_suite
-use .suites.mutvec_boxed_runtime_suite
 use .suites.mutvec_region_suite
 use .suites.native_build_suite
 use .suites.native_trace_suite
-use .suites.nested_closure_capture_suite
-use .suites.nested_update_suite
-use .suites.never_completes_suite
-use .suites.never_types_suite
-use .suites.never_updated_suite
-use .suites.number_rules_suite
 use .suites.occurrence_build_suite
 use .suites.occurrence_enrich_suite
 use .suites.occurrences_suite
 use .suites.one_field_suite
 use .suites.opaque_types_suite
-use .suites.open_operators_suite
-use .suites.open_results_suite
-use .suites.operand_order_suite
-use .suites.own_cell_changes_suite
-use .suites.own_cell_suite
 use .suites.parallelism_suite
-use .suites.param_thaw_runtime_suite
 use .suites.parser_suite
 use .suites.parts_output_suite
 use .suites.parts_suite
 use .suites.parts_turns_suite
-use .suites.project_config_suite
-use .suites.project_context_suite
 use .suites.query_analyze_suite
 use .suites.query_cache_suite
 use .suites.query_diagnostics_suite
 use .suites.query_keys_suite
 use .suites.query_revision_suite
 use .suites.query_stage_runner_suite
-use .suites.rebinding_rules_suite
-use .suites.receiver_shorthand_suite
 use .suites.record_parameters_suite
-use .suites.record_results_suite
-use .suites.records_in_variables_suite
 use .suites.repeated_calls_suite
 use .suites.replay_edits_suite
 use .suites.resolver_passes_suite
 use .suites.resolver_suite
-use .suites.return_call_suite
-use .suites.return_through_function_value_suite
-use .suites.runtime_suite
 use .suites.runtime_trace_renderer_suite
-use .suites.scripting_string_suite
-use .suites.scripting_vector_suite
 use .suites.second_forms_suite
-use .suites.self_tail_call_suite
-use .suites.semantic_closure_rebinding_suite
-use .suites.semantic_control_flow_suite
-use .suites.semantic_suite
-use .suites.semantic_tree_stringify_suite
 use .suites.shared_by_tasks_suite
 use .suites.shared_module_variables_suite
-use .suites.short_forms_suite
 use .suites.signature_drift_suite
 use .suites.signature_loader_suite
-use .suites.small_helpers_suite
-use .suites.source_places_suite
-use .suites.source_suite
 use .suites.stack_parse_suite
 use .suites.stale_results_suite
-use .suites.stdlib_buffer_suite
-use .suites.stdlib_crypto_suite
-use .suites.stdlib_date_suite
-use .suites.stdlib_errors_suite
-use .suites.stdlib_heap_suite
-use .suites.stdlib_host_suite
-use .suites.stdlib_html_suite
 use .suites.stdlib_http_client_suite
 use .suites.stdlib_http_connection_suite
-use .suites.stdlib_http_parser_suite
-use .suites.stdlib_http_router_suite
 use .suites.stdlib_http_server_suite
-use .suites.stdlib_http_status_suite
-use .suites.stdlib_http_suite
-use .suites.stdlib_http_writer_suite
-use .suites.stdlib_json_suite
-use .suites.stdlib_math_suite
 use .suites.stdlib_net_suite
-use .suites.stdlib_path_suite
-use .suites.stdlib_queue_suite
-use .suites.stdlib_regexp_suite
-use .suites.stdlib_testing_suite
-use .suites.stdlib_time_of_day_suite
-use .suites.stdlib_timestamp_suite
-use .suites.string_edge_cases_suite
-use .suites.string_literal_suite
-use .suites.string_room_suite
-use .suites.string_search_suite
 use .suites.strip_debug_suite
 use .suites.symbol_names_suite
 use .suites.symbolicate_suite
-use .suites.tail_match_result_typing_suite
 use .suites.task_checks_suite
 use .suites.task_suite
 use .suites.test_blocks_suite
-use .suites.top_level_capture_suite
-use .suites.top_level_function_reads_suite
-use .suites.top_level_statements_suite
-use .suites.top_level_try_suite
 use .suites.trace_render_suite
-use .suites.tuple_suite
-use .suites.type_param_order_suite
-use .suites.typed_record_fields_suite
-use .suites.typed_vector_write_suite
-use .suites.uniqueness_guard_suite
-use .suites.unused_values_suite
 use .suites.uses_suite
-use .suites.value_alias_suite
-use .suites.value_discarding_suite
-use .suites.value_semantics_suite
 use .suites.values_in_parts_suite
-use .suites.vector_model_suite
-use .suites.vector_repr_agreement_suite
-use .suites.vector_versions_suite
-use .suites.void_payload_suite
 use .suites.wasm_plan_suite
 
 suites := [
-  assert_helpers_suite.suite(),
   argparse_suite.suite(),
-  alias_reexport_suite.suite(),
-  self_tail_call_suite.suite(),
-  semantic_suite.suite(),
-  semantic_tree_stringify_suite.suite(),
-  equality_repro_suite.suite(),
-  enum_containers_suite.suite(),
-  enum_layout_suite.suite(),
-  equality_matrix_suite.suite(),
-  semantic_closure_rebinding_suite.suite(),
-  nested_closure_capture_suite.suite(),
-  semantic_control_flow_suite.suite(),
-  value_semantics_suite.suite(),
   values_in_parts_suite.suite(),
-  api_option_result_suite.suite(),
-  api_cell_suite.suite(),
-  cell_update_suite.suite(),
-  never_updated_suite.suite(),
-  own_cell_suite.suite(),
-  own_cell_changes_suite.suite(),
   parallelism_suite.suite(),
-  cell_numbers_suite.suite(),
   shared_module_variables_suite.suite(),
   shared_by_tasks_suite.suite(),
-  api_vector_suite.suite(),
-  api_string_suite.suite(),
-  string_search_suite.suite(),
-  api_dict_suite.suite(),
-  api_set_suite.suite(),
-  api_float_suite.suite(),
-  api_int_suite.suite(),
-  api_view_suite.suite(),
-  dict_hash_suite.suite(),
-  check_command_suite.suite(),
-  dict_keys_suite.suite(),
   disk_suite.suite(),
-  dict_number_keys_suite.suite(),
-  dict_secrets_suite.suite(),
-  dict_loops_suite.suite(),
-  dict_ownership_suite.suite(),
-  growing_types_suite.suite(),
-  dict_builder_shapes_suite.suite(),
-  api_range_iterator_suite.suite(),
-  stdlib_errors_suite.suite(),
-  stdlib_heap_suite.suite(),
-  stdlib_path_suite.suite(),
-  stdlib_queue_suite.suite(),
-  stdlib_regexp_suite.suite(),
-  tuple_suite.suite(),
-  stdlib_crypto_suite.suite(),
-  stdlib_buffer_suite.suite(),
-  stdlib_math_suite.suite(),
-  stdlib_host_suite.suite(),
   stdlib_net_suite.suite(),
-  stdlib_testing_suite.suite(),
-  source_places_suite.suite(),
-  source_suite.suite(),
   parser_suite.suite(),
-  file_errors_suite.suite(),
   resolver_passes_suite.suite(),
   repeated_calls_suite.suite(),
   resolver_suite.suite(),
-  never_completes_suite.suite(),
-  never_types_suite.suite(),
-  iterator_loops_suite.suite(),
-  short_forms_suite.suite(),
-  contract_method_suite.suite(),
-  contract_syntax_suite.suite(),
-  index_write_suite.suite(),
   fixture_output_suite.suite(),
   one_field_suite.suite(),
-  function_value_suite.suite(),
-  return_call_suite.suite(),
-  return_through_function_value_suite.suite(),
   checker_suite.suite(),
   call_table_suite.suite(),
-  case_coverage_suite.suite(),
-  checker_coverage_suite.suite(),
   core_ir_suite.suite(),
-  dce_funcs_suite.suite(),
-  byte_conversions_suite.suite(),
-  builtin_identity_collision_suite.suite(),
   wasm_plan_suite.suite(),
   symbol_names_suite.suite(),
   backend_repr_suite.suite(),
   backend_verify_suite.suite(),
   replay_edits_suite.suite(),
-  typed_vector_write_suite.suite(),
-  tail_match_result_typing_suite.suite(),
-  codegen_emit_suite.suite(),
-  codegen_integration_suite.suite(),
   c_backend_suite.suite(),
   task_checks_suite.suite(),
   calling_c_suite.suite(),
   c_files_suite.suite(),
-  runtime_suite.suite(),
-  module_loader_suite.suite(),
-  project_config_suite.suite(),
-  project_context_suite.suite(),
-  discovery_suite.suite(),
   query_keys_suite.suite(),
   query_cache_suite.suite(),
   query_revision_suite.suite(),
   query_stage_runner_suite.suite(),
   fmt_suite.suite(),
-  fmt_same_program_suite.suite(),
-  fmt_comment_positions_suite.suite(),
   graph_scc_suite.suite(),
-  group_resolution_suite.suite(),
-  helper_alias_suite.suite(),
-  value_alias_suite.suite(),
-  vector_model_suite.suite(),
-  vector_versions_suite.suite(),
   second_forms_suite.suite(),
-  vector_repr_agreement_suite.suite(),
-  builtin_vector_storage_suite.suite(),
-  builtin_vectors_suite.suite(),
   query_analyze_suite.suite(),
   debug_section_suite.suite(),
   debug_steps_suite.suite(),
@@ -377,40 +141,18 @@ suites := [
   symbolicate_suite.suite(),
   native_trace_suite.suite(),
   test_blocks_suite.suite(),
-  top_level_try_suite.suite(),
   trace_render_suite.suite(),
   runtime_trace_renderer_suite.suite(),
   strip_debug_suite.suite(),
-  file_identity_suite.suite(),
   fix_suite.suite(),
-  lint_command_suite.suite(),
-  lint_fix_suite.suite(),
   lint_pass_suite.suite(),
-  lost_updates_suite.suite(),
   query_diagnostics_suite.suite(),
-  host_vectors_suite.suite(),
   known_prelude_suite.suite(),
   last_hover_suite.suite(),
-  lib_export_suite.suite(),
-  stdlib_json_suite.suite(),
-  stdlib_date_suite.suite(),
-  stdlib_time_of_day_suite.suite(),
-  stdlib_timestamp_suite.suite(),
-  stdlib_html_suite.suite(),
-  stdlib_http_suite.suite(),
-  stdlib_http_status_suite.suite(),
-  stdlib_http_router_suite.suite(),
   stdlib_http_client_suite.suite(),
   stdlib_http_connection_suite.suite(),
-  stdlib_http_parser_suite.suite(),
   stdlib_http_server_suite.suite(),
-  stdlib_http_writer_suite.suite(),
-  lines_and_statements_suite.suite(),
-  loop_optimizations_suite.suite(),
   record_parameters_suite.suite(),
-  record_results_suite.suite(),
-  records_in_variables_suite.suite(),
-  small_helpers_suite.suite(),
   access_runs_suite.suite(),
   lsp_protocol_suite.suite(),
   lsp_framing_suite.suite(),
@@ -441,57 +183,15 @@ suites := [
   occurrence_build_suite.suite(),
   occurrence_enrich_suite.suite(),
   uses_suite.suite(),
-  multi_module_suite.suite(),
   signature_loader_suite.suite(),
   signature_drift_suite.suite(),
-  unused_values_suite.suite(),
   task_suite.suite(),
   channel_suite.suite(),
-  typed_record_fields_suite.suite(),
-  rebinding_rules_suite.suite(),
-  receiver_shorthand_suite.suite(),
-  defer_exits_suite.suite(),
   defer_suite.suite(),
-  defer_block_suite.suite(),
-  defer_closure_suite.suite(),
-  top_level_capture_suite.suite(),
-  top_level_function_reads_suite.suite(),
-  open_results_suite.suite(),
-  logical_chain_suite.suite(),
-  open_operators_suite.suite(),
-  missing_annotations_suite.suite(),
-  alias_constructors_suite.suite(),
-  cyclic_alias_suite.suite(),
-  cyclic_results_suite.suite(),
-  module_environment_suite.suite(),
-  module_names_suite.suite(),
-  top_level_statements_suite.suite(),
-  long_programs_suite.suite(),
-  type_param_order_suite.suite(),
-  function_parameter_count_suite.suite(),
-  operand_order_suite.suite(),
-  nested_update_suite.suite(),
-  first_class_method_suite.suite(),
-  byte_suite.suite(),
-  byte_literal_suite.suite(),
-  failed_expression_suite.suite(),
-  number_rules_suite.suite(),
-  value_discarding_suite.suite(),
-  string_literal_suite.suite(),
-  string_edge_cases_suite.suite(),
-  string_room_suite.suite(),
-  scripting_string_suite.suite(),
-  scripting_vector_suite.suite(),
-  uniqueness_guard_suite.suite(),
   builder_region_suite.suite(),
-  loop_exit_suite.suite(),
   mutvec_region_suite.suite(),
-  param_thaw_runtime_suite.suite(),
-  mutvec_boxed_runtime_suite.suite(),
-  extern_option_suite.suite(),
   stale_results_suite.suite(),
   opaque_types_suite.suite(),
-  void_payload_suite.suite(),
   collector_suite.suite(),
   native_build_suite.suite(),
 ]

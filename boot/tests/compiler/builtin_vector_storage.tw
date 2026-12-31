@@ -1,0 +1,188 @@
+// The type of a vector decides how it is stored (`elem_family.elem_family_of`). A builtin tells
+// it three times: in its signature, in its ABI and in its runtime function. These have to agree
+// for every builtin and every type of element, or the program that calls it is rejected.
+use @std.testing.assert
+
+use compiler.backend.typed_vector_ops.{Forms, typed_forms}
+use compiler.backend.verify_common.{val_type_name}
+use compiler.base_env.{add_internal_builtins, builtin_env}
+use compiler.builtins.{BuiltinEntry, BuiltinRegistry, make_builtin_registry}
+use compiler.codegen.codegen
+use compiler.codegen.runtime.core as rt_core
+use compiler.codegen.wasm_ir.{FuncDef, ValType}
+use compiler.codegen.wasm_layout.{val_type_of_mono}
+use compiler.mono_type.{MonoType}
+use compiler.resolver.{FunctionSig, ResolvedEnv}
+use compiler.type_util.{subst_type_params, type_parts}
+
+// One for each way to store elements, and vectors of vectors.
+elems: Vector<MonoType> = [.Int, .Float, .Bool, .Byte, .String, .Vector(.Float)]
+// Intrinsics that take or make a vector in the form that its variable has.
+any_form := ["vector$get", "vector$set", "vector$make"]
+
+fn heap_name(vt: ValType?) String {
+  case vt {
+    .Some(.Ref(_, .Named(name))) => name,
+    .Some(other) => val_type_name(other),
+    .None => "nothing",
+  }
+}
+
+// The signature that a call is checked against. The library reaches some as `__name`.
+fn signature_of(env: ResolvedEnv, entry: BuiltinEntry) FunctionSig? {
+  case env.lookup_registered_function(entry.name) {
+    .Some(sig) => .Some(sig),
+    .None => env.lookup_registered_function("__${entry.name}"),
+  }
+}
+
+// The source has no type for a builder. It says vector, and the runtime has an array for it.
+fn is_builder(entry: BuiltinEntry, held: String) Bool {
+  entry.name.starts_with("vector$builder_") and held == "rt_types__Array"
+}
+
+// Compares one use of a builtin, with `elem` for all its type parameters. A value whose type is
+// a parameter is no vector to the builtin, which takes it as an object.
+fn mismatches(
+  forms: Forms,
+  env: ResolvedEnv,
+  reg: BuiltinRegistry,
+  entry: BuiltinEntry,
+  sig: FunctionSig,
+  elem: MonoType,
+) Vector<String> {
+  args := collect _ in sig.type_params {
+    elem
+  }
+  with_elem := fn(ty: MonoType) { subst_type_params(ty, sig.type_params, args) }
+  ret := sig.ret.unwrap_or(.Void)
+  called := case forms.form_for(
+    entry.func_id,
+    fn() { sig.params.first().map(with_elem) },
+    fn() {
+      .Some(with_elem(ret))
+    },
+  ) {
+    .Some(fid) => reg.entry(fid).unwrap(),
+    .None => entry,
+  }
+  if any_form.contains(called.name) {
+    return []
+  }
+  out: Vector<String> = []
+  compare := fn(place: String, ty: MonoType, vt: ValType?) String? {
+    case ty {
+      .Vector(_) => {},
+      _ => return .None,
+    }
+    held := heap_name(vt)
+    declared := heap_name(.Some(val_type_of_mono(with_elem(ty), env)))
+    if held == declared or is_builder(called, held) {
+      return .None
+    }
+    .Some("${called.name} ${place}: declared ${declared}, ABI ${held}")
+  }
+  for ty, i in sig.params {
+    case compare("argument ${i}", ty, called.abi.param_types.get(i)) {
+      .Some(found) => out = .append(found),
+      .None => {},
+    }
+  }
+  case compare("result", ret, called.abi.result_types.first()) {
+    .Some(found) => out = .append(found),
+    .None => {},
+  }
+  out
+}
+
+fn holds_vector(ty: MonoType) Bool {
+  case ty {
+    .Vector(_) => true,
+    _ => type_parts(ty).any(holds_vector),
+  }
+}
+
+fn names(types: Vector<ValType>) String {
+  types
+    .map(fn(vt) {
+      heap_name(.Some(vt))
+    })
+    .join(", ")
+}
+
+test "the ABI stores each vector as its declared type tells" {
+  env := add_internal_builtins(builtin_env())
+  reg := make_builtin_registry()
+  forms := typed_forms(reg)
+  found: Vector<String> = []
+  for entry in reg.entries {
+    case signature_of(env, entry) {
+      .Some(sig) => {
+        types := if sig.type_params.is_empty() {
+          elems.slice(0, 1)
+        } else {
+          elems
+        }
+        for elem in types {
+          found = .concat(mismatches(forms, env, reg, entry, sig, elem))
+        }
+      },
+      .None => {},
+    }
+  }
+  try assert.equal(found, [])
+}
+
+// An ABI does not show what is inside a value, so nothing here compares a vector that a builtin
+// puts there or takes from there. `builtin_vectors_suite` has to run each such builtin.
+test "only known builtins have vectors inside other values" {
+  env := add_internal_builtins(builtin_env())
+  found: Vector<String> = []
+  for entry in make_builtin_registry().entries {
+    case signature_of(env, entry) {
+      .Some(sig) => if sig.params
+        .append(sig.ret.unwrap_or(.Void))
+        .any(fn(ty) { type_parts(ty).any(holds_vector) }) {
+        found = .append(entry.name)
+      },
+      .None => {},
+    }
+  }
+  try assert.equal(found, ["vector$set"])
+}
+
+test "each runtime function has the types of its ABI" {
+  modules := codegen.runtime().modules.append(rt_core.module([], true))
+  funcs: Dict<String, FuncDef> = Dict.new()
+  for m in modules {
+    by_name: Dict<String, FuncDef> = Dict.new()
+    for f in m.funcs {
+      by_name[f.name] = f
+    }
+    for e in m.exports {
+      case by_name[e.func_sym] {
+        .Some(f) => funcs["${m.namespace}.${e.wasm_name}"] = f,
+        .None => {},
+      }
+    }
+  }
+  found: Vector<String> = []
+  for entry in make_builtin_registry().entries {
+    case entry.kind {
+      .Runtime(info) => if info.wasm_module.starts_with("rt.") {
+        case funcs["${info.wasm_module}.${info.wasm_name}"] {
+          .Some(f) => {
+            abi := "(${names(entry.abi.param_types)}) ${names(entry.abi.result_types)}"
+            body := "(${names(f.params)}) ${names(f.results)}"
+            if abi != body {
+              found = .append("${entry.name}: ABI ${abi}, function ${body}")
+            }
+          },
+          .None => found = .append("${entry.name}: no such function"),
+        }
+      },
+      .Intrinsic => {},
+    }
+  }
+  try assert.equal(found, [])
+}
