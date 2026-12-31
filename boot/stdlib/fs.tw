@@ -162,9 +162,7 @@ pub fn remove(path: String) Void!FsError {
 ///
 /// ```tw
 /// dir := try fs.make_temp_dir()
-/// defer {
-///   _ := fs.remove_all(dir)
-/// }
+/// defer fs.remove_all(dir)
 /// ```
 pub fn make_temp_dir() String!FsError {
   twinkle_runtime.make_temp_dir(temporary()).map_err(error_of)

@@ -1,4 +1,5 @@
-//! Programs that stage0 compiled wrongly once, with what they print.
+//! Programs that stage0 compiled wrongly once, or that use what the compiler itself relies on, with
+//! what they print.
 //!
 //! The programs run in the JavaScript runtime of the project (`run_wasm_file.mjs` under `deno`),
 //! since the faults only showed there: the module was valid, and trapped or gave a wrong value.
@@ -1176,5 +1177,46 @@ println("${f([.Some(3), .Some(12)])} ${f([.Some(3), .Some(4)])} ${f([.Some(3), .
     assert_eq!(
         output_of("arm-leaves-or-variant", source),
         "None Some(4) Some(3)\nSome(2) None\nSome(12) None Some(1)"
+    );
+}
+
+/// The compiler defers calls that give a `Result`, as `defer fs.remove_all(folder)`.
+#[test]
+fn a_defer_drops_a_result_or_option() {
+    let source = r#"
+fn res(name: String) Result<Void, String> {
+  println("deferred ${name}")
+  .Err("lost")
+}
+
+fn opt(name: String) Int? {
+  println("deferred ${name}")
+  .Some(1)
+}
+
+fn work(early: Bool) Result<Int, String> {
+  defer res("a")
+  defer opt("b")
+  defer if early { res("early") } else { res("late") }
+  if early {
+    return .Err("early")
+  }
+  println("body")
+  .Ok(1)
+}
+
+case work(false) {
+  .Ok(n) => println("ok ${n}"),
+  .Err(e) => println("err ${e}"),
+}
+case work(true) {
+  .Ok(n) => println("ok ${n}"),
+  .Err(e) => println("err ${e}"),
+}
+"#;
+    assert_eq!(
+        output_of("deferred-results", source),
+        "body\ndeferred late\ndeferred b\ndeferred a\nok 1\n\
+         deferred early\ndeferred b\ndeferred a\nerr early"
     );
 }

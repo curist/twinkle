@@ -75,9 +75,7 @@ fn rights(path: String) String {
 /// Uses a folder in the way that the documentation shows. Gives its path.
 fn work(fails: Bool) String!fs.FsError {
   dir := try fs.make_temp_dir()
-  defer {
-    _ := fs.remove_all(dir)
-  }
+  defer fs.remove_all(dir)
   try fs.mkdirp("${dir}/below")
   try fs.write_text("${dir}/below/file", "text")
   println("in use: ${fs.exists("${dir}/below/file")}")

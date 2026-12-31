@@ -818,16 +818,14 @@ use @std.fs
 
 fn count_words(text: String) Int!fs.FsError {
   dir := try fs.make_temp_dir()
-  defer {
-    _ := fs.remove_all(dir)
-  }
+  defer fs.remove_all(dir)
   try fs.write_text("${dir}/words", text)
   written := try fs.read_text("${dir}/words")
   .Ok(written.split(" ").len())
 }
 ```
 
-`_ :=` says that a failure to remove does not matter. A `defer` does not run after a trap or `proc.exit`.
+Nobody hears of a failure to remove it. A `defer` does not run after a trap or `proc.exit`.
 
 **`remove_all`** never follows a link, neither `path` itself nor one inside. A path that does not exist is `.NotFound`, as for `remove`.
 What cannot be removed stays, all else goes, and the error is about the first thing that stayed. If that is `path`

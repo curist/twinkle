@@ -94,9 +94,7 @@ pub fn build(req: Request) Result<Report, String> {
   files := try runtime.files(req)
   kept := try store.open(req)
   folder := try kept.building_folder()
-  defer {
-    _ := fs.remove_all(folder)
-  }
+  defer fs.remove_all(folder)
   build_in_folder(req, files, kept, folder, jobs.max(1))
 }
 
