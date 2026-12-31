@@ -535,6 +535,7 @@ fn handle_references(state: State, req: protocol.Request) Step {
   }
 
   snap := state.workspace_snapshot(doc)
+  snap.cache = query_references.with_indexes(snap, offset)
   state.query_cache = snap.cache
   results := query_references.find_references(snap, offset, ref_params.context.include_declaration)
   response := lsp_references.references_response(

@@ -6,6 +6,7 @@
 //! document-highlight, and semantic-token classification without a private
 //! symbol-identity model or local lexical walker.
 
+use compiler.query.cache
 use compiler.query.occurrences as occ
 use compiler.query.semantic
 use compiler.query.semantic.{SemanticSnapshot}
@@ -13,6 +14,17 @@ use lib.source.span.{Span}
 
 /// `name` is the one written there: with `use m.{f as g}`, `g` refers to `f`.
 pub type ReferenceLocation = .{ uri: String, span: Span, name: String, role: occ.OccurrenceRole }
+
+/// The store of `snap` with the indexes that a search for the symbol at the position reads. The next
+/// one then finds them there.
+pub fn with_indexes(snap: SemanticSnapshot, byte_offset: Int) cache.Store {
+  target := snap.occurrences.and_then(fn(index) { index.occurrence_at_offset(byte_offset) })
+
+  case target {
+    .Some(found) => candidates(snap, found.symbol_key).cache,
+    .None => snap.cache,
+  }
+}
 
 pub fn find_references(snap: SemanticSnapshot, byte_offset: Int, include_declaration: Bool) Vector<
   ReferenceLocation,
@@ -76,16 +88,28 @@ pub fn declaration_location(snap: SemanticSnapshot, target: occ.Occurrence) Refe
 }
 
 fn candidate_indexes(snap: SemanticSnapshot, key: occ.SymbolKey) Vector<occ.OccurrenceIndex> {
-  current := case snap.occurrences {
-    .Some(i) => i,
-    .None => return [],
+  candidates(snap, key).indexes
+}
+
+fn candidates(snap: SemanticSnapshot, key: occ.SymbolKey) semantic.WorkspaceOccurrences {
+  current := semantic.WorkspaceOccurrences.{
+    cache: snap.cache,
+    indexes: snap.occurrences
+      .map(fn(index) {
+        [index]
+      })
+      .unwrap_or([]),
   }
 
   case key {
-    .Local(_, _) => [current],
-    .TypeParam(_, _) => [current],
-    .ModuleAlias(_, _) => [current],
-    _ => semantic.occurrences_for_cached_modules(snap.cache).indexes,
+    .Local(_, _) => current,
+    .TypeParam(_, _) => current,
+    .ModuleAlias(_, _) => current,
+    _ => if current.indexes.is_empty() {
+      current
+    } else {
+      semantic.occurrences_for_cached_modules(snap.cache)
+    },
   }
 }
 
