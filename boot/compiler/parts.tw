@@ -5,8 +5,10 @@
 //! - gives out no numbers. Whoever puts the results together does that, in the order of the things
 //! - may keep something from one thing to the next, in a run or in a cell, only if it would get the same without that
 //!
-//! With one task there is one run, and no other task is started. `after` is for things of which some need others: a task takes the first one
-//! that can start, and waits if there is none.
+//! With one task there is one run, and nothing of `Task` or `Channel` is called. The compiler has to run in browsers that have neither, since
+//! they lack JSPI. `make npm-test` checks that.
+//!
+//! `after` is for things of which some need others: a task takes the first one that can start, and waits if there is none.
 
 type Setting = .{
   // How many tasks can run at the same time.
@@ -202,8 +204,13 @@ fn do_all(needs: Vector<Vector<Int>>, work: fn(Int) Void) {
     to_wake: 0,
   })
 
-  // Only for tasks that wait, so one task alone never uses it. It has room for all, so whoever wakes another does not wait.
-  wake: Channel<Void> = Channel.bounded(s.tasks)
+  // For tasks that wait. It has room for all, so whoever wakes another does not wait. One task alone never waits, and has to
+  // work without a channel, since some browsers have none (JSPI).
+  wake: Channel<Void>? = if s.tasks > 1 {
+    .Some(Channel.bounded(s.tasks))
+  } else {
+    .None
+  }
   do_some := fn() {
     for true {
       now := progress.update(take)
@@ -212,14 +219,14 @@ fn do_all(needs: Vector<Vector<Int>>, work: fn(Int) Void) {
           s.before_run(thing)
           work(thing)
           for _ in 0..progress.update(fn(p) { p.finish(users[thing]) }).to_wake {
-            _ := wake.send({})
+            _ := wake.unwrap().send({})
           }
         },
         .None => {
           if now.unfinished == 0 {
             break
           }
-          _ := wake.recv()
+          _ := wake.unwrap().recv()
         },
       }
     }
