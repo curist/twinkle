@@ -1,0 +1,19 @@
+//! Numbers with a fixed count of digits, as dates and times have them. For the modules of dates and times, not for programs.
+
+/// The number that is written at `at` with just so many digits. `.None` if there is anything else, such as a sign or the end of the text.
+pub fn read(text: String, at: Int, count: Int) Int? {
+  n := 0
+  for i in at..at + count {
+    b := try text.get(i)
+    if !b.is_digit() {
+      return .None
+    }
+    n = n * 10 + b.to_int() - '0'
+  }
+  .Some(n)
+}
+
+/// 7 with two digits is "07".
+pub fn write(n: Int, count: Int) String {
+  "${n}".pad_start(count, "0")
+}

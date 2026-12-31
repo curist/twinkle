@@ -7,9 +7,9 @@
 //!
 //! Reference: src/module/mod.rs (compile_module, compile_planned_dependencies)
 
-use @std.date
 use @std.path
 use @std.proc
+use @std.time
 
 use compiler.anf.{AnfModule, Switches}
 use compiler.artifacts.{CompileError, DebugFile, PipelineArtifacts}
@@ -125,7 +125,7 @@ fn analyze_entry(known: query_cache.Store, entry_path: String) Result<AnalyzedEn
   canonical_entry := imports.canonical_module_path(entry_path, canonical_roots)
   timing := CompileGraphTiming.{
     enabled: proc.env("TWINKLE_TIMINGS").is_some(),
-    modules_start: date.now(),
+    modules_start: time.now(),
   }
   entry_id := identity.from_path(canonical_entry)
   base := analyze.with_base_env(known)
@@ -210,12 +210,12 @@ pub fn compile_analyzed_graph(
     runner := try state.module_runners[module_path].ok_or(
       "internal: missing runner for '${module_path}'",
     )
-    t_lower0 := date.now()
+    t_lower0 := time.now()
     lowered_out := stage_runner.lower(runner, cur_cache, parsed, typed, builtins)
     cur_cache = lowered_out.store
 
     if timing.enabled {
-      lower_total_ms = lower_total_ms + (date.now() - t_lower0)
+      lower_total_ms = lower_total_ms + (time.now() - t_lower0)
     }
 
     lowered := lowered_out.value
@@ -277,7 +277,7 @@ pub fn compile_analyzed_graph(
     )
   }
 
-  t_modules_end := date.now()
+  t_modules_end := time.now()
 
   if timing.enabled {
     n := compiled_modules.len()
@@ -323,16 +323,16 @@ pub fn compile_analyzed_graph(
   }
 
   // Phase 3: Link, monomorphize, ANF lower, optimize, and sweep dead ANF funcs.
-  t0 := date.now()
+  t0 := time.now()
   core := core_linker.link(compiled_modules, canonical_entry, program, builtins.next_id)
-  t1 := date.now()
+  t1 := time.now()
 
   if timing.enabled {
     eprintln("[time] core_link: ${t1 - t0}ms")
   }
 
   mono := monomorphize.monomorphize(core, builtins, one_field)
-  t2 := date.now()
+  t2 := time.now()
 
   if timing.enabled {
     eprintln("[time] monomorphize: ${t2 - t1}ms")
@@ -342,7 +342,7 @@ pub fn compile_analyzed_graph(
 
   // From here on, no type has a record with one field in it.
   program = one_field.without_records(program)
-  t3 := date.now()
+  t3 := time.now()
 
   if timing.enabled {
     eprintln("[time] lower_anf: ${t3 - t2}ms")
@@ -358,7 +358,7 @@ pub fn compile_analyzed_graph(
 
   // The code that starts tasks can be gone now.
   opt.switches = switches_for(opt, target, builtins)
-  t4 := date.now()
+  t4 := time.now()
 
   if timing.enabled {
     eprintln("[time] optimize: ${t4 - t3}ms")

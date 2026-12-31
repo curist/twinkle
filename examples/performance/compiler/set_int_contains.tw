@@ -4,7 +4,7 @@
 // alloc/order-append cost the same way the dict probes do.
 //
 //   target/twk run examples/performance/compiler/set_int_contains.tw
-use @std.date
+use @std.time
 
 fn bench(n: Int) {
   s: Set<Int> = Set.new()
@@ -13,7 +13,7 @@ fn bench(n: Int) {
     s = .insert(i)
   }
 
-  t0 := date.now()
+  t0 := time.now()
   idx := 0
   hits := 0
 
@@ -25,7 +25,7 @@ fn bench(n: Int) {
     }
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${hits}")
 }
 

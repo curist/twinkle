@@ -599,7 +599,7 @@ fn single_number(nums: Vector<Int>) Int {
 
 Everything above (primitives, built-in types, I/O, type conversions, String/Vector/Dict methods, operators) is available as **prelude** — no import needed.
 
-Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.date`, `use @std.time`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
+Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.time`, `use @std.timestamp`, `use @std.date`, `use @std.time_of_day`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
 
 ### `@std.crypto`
 
@@ -874,22 +874,128 @@ for task in running {
 
 On Wasm this needs a host that can start programs and has JSPI, as Deno and Node do. In a browser, `run` gives an error.
 
-### `@std.date`
-
-Compatibility timing utilities. Prefer `@std.time.now()` for elapsed/runtime timing; `date` is reserved for calendar/date APIs over time.
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `now` | `fn() Float` | Current time as milliseconds since the time origin (`performance.now()` in Node/browser; ms since Unix epoch in the interpreter) |
-
 ### `@std.time`
 
-Runtime timing utilities.
+A stopwatch, and waiting. `now` is no date: two programs that ask at the same moment get different numbers. For the date there is `@std.timestamp`.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `now` | `fn() Float` | Monotonic-ish milliseconds since the runtime time origin |
-| `sleep` | `fn(ms: Int) Void` | Suspend for at least `ms` milliseconds under the async/JSPI runtime |
+| `now` | `fn() Float` | Milliseconds since about the start of the program. It never goes back, so the difference of two is how long something took |
+| `sleep` | `fn(ms: Int) Void` | Wait for at least `ms` milliseconds, while other tasks go on. Needs a runtime where a program can wait (JSPI), or a native program |
+
+### `@std.timestamp`
+
+`opaque Timestamp` is a moment, to the millisecond. It is the same everywhere on earth. Moments have `==`, `<` and the others, and `sort`.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `timestamp.now()` | `fn() Timestamp` | This moment, as the clock of the machine has it |
+| `timestamp.parse(text)` | `fn(text: String) Result<Timestamp, String>` | Takes RFC 3339: `2026-12-31T07:52:10Z`, with or without a fraction, and with an offset such as `+02:00` in place of the `Z` |
+| `.to_string()` | `fn(t: Timestamp) String` | `2026-12-31T07:52:10.123Z`, always in UTC and with three digits at the end |
+| `timestamp.from_unix_ms(ms)` | `fn(ms: Int) Result<Timestamp, String>` | So many milliseconds after the start of 1970 in UTC |
+| `.to_unix_ms()` | `fn(t: Timestamp) Int` | The same number, negative before 1970 |
+| `timestamp.from_utc(day, time)` | `fn(day: Date, time: TimeOfDay) Timestamp` | When a clock that shows UTC has this day and time |
+| `.utc_date()` | `fn(t: Timestamp) Date` | The day that it is in UTC |
+| `.utc_time()` | `fn(t: Timestamp) TimeOfDay` | What a clock that shows UTC has |
+| `.add_ms(n)` | `fn(t: Timestamp, n: Int) Timestamp` | So many milliseconds later, or earlier if `n` is negative |
+| `.ms_until(other)` | `fn(t: Timestamp, other: Timestamp) Int` | Milliseconds from this moment to the other, negative if that is earlier |
+| `timestamp.parse_http(text)` | `fn(text: String) Result<Timestamp, String>` | Takes the form of HTTP headers in RFC 9110, `Thu, 31 Dec 2026 07:52:10 GMT`, if the day of the week is right |
+| `.to_http()` | `fn(t: Timestamp) String` | Writes that form, without the fraction of the second |
+
+```tw
+use @std.timestamp
+
+created := timestamp.parse("2027-01-01T01:30:00+02:00").unwrap()
+println(created)                          // 2026-12-31T23:30:00.000Z
+println(created.utc_date())               // 2026-12-31
+println(created.to_http())                // Thu, 31 Dec 2026 23:30:00 GMT
+ends := created.add_ms(30 * 60 * 1000)
+println(timestamp.now() < ends)
+```
+
+These rules are for `@std.date` and `@std.time_of_day` too:
+
+- **The years go from 1 to 9999**, in the Gregorian calendar, also for the days before it was introduced. What makes a value gives an `Err` for anything outside. Arithmetic
+  that leaves these years traps, as division by zero does, and never wraps.
+- **There is no time zone.** What goes from a moment to a day or back has UTC in its name.
+- **There are no leap seconds.** The second `:60` is an `Err`.
+- **`parse` is strict**, and gives an `Err` for any text that it does not take. It never traps. What is below a millisecond is left out.
+- `to_string` writes texts that sort as the values do, and that `parse` takes.
+
+### `@std.date`
+
+`opaque Date` is a day of the calendar, without a time and without a zone. Days have `==`, `<` and the others, and `sort`. Today is
+`timestamp.now().utc_date()`.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `date.new(year, month, day)` | `fn(year: Int, month: Int, day: Int) Result<Date, String>` | `date.new(2026, 1, 31)` is the last day of January |
+| `date.parse(text)` | `fn(text: String) Result<Date, String>` | Takes `2026-01-31` |
+| `.to_string()` | `fn(d: Date) String` | `2026-01-31` |
+| `date.from_unix_days(days)` | `fn(days: Int) Result<Date, String>` | So many days after 1970-01-01, a short form to store days in |
+| `.to_unix_days()` | `fn(d: Date) Int` | The same number, negative before 1970 |
+| `.year()` / `.month()` / `.day()` | `fn(d: Date) Int` | The parts. Months go from 1 to 12 |
+| `.weekday()` | `fn(d: Date) Weekday` | The day of the week, see below |
+| `.day_of_year()` | `fn(d: Date) Int` | 1 is the first of January |
+| `.iso_week()` | `fn(d: Date) IsoWeek` | The week of ISO 8601, `.{ year: Int, week: Int }`. Its year is not always that of the day |
+| `.is_leap_year()` | `fn(d: Date) Bool` | Whether its year has a 29 February |
+| `.days_in_month()` | `fn(d: Date) Int` | From 28 to 31 |
+| `.first_of_month()` / `.last_of_month()` | `fn(d: Date) Date` | The ends of its month |
+| `.add_days(n)` | `fn(d: Date, n: Int) Date` | So many days later, or earlier if `n` is negative |
+| `.add_months(n)` | `fn(d: Date, n: Int) Date` | The same day of another month, or the last one if that month has no such day |
+| `.add_years(n)` | `fn(d: Date, n: Int) Date` | The same as twelve months for each year |
+| `.days_until(other)` | `fn(d: Date, other: Date) Int` | Days from this one to the other, negative if that is earlier |
+
+```tw
+use @std.date
+
+start := date.new(2026, 1, 31).unwrap()
+println("${start}, a ${start.weekday()}")        // 2026-01-31, a Saturday
+for n in 1..4 {
+  println(start.add_months(n))                   // 2026-02-28, 2026-03-31, 2026-04-30
+}
+case date.parse("2026-02-29") {
+  .Ok(day) => println(day),
+  .Err(reason) => println(reason),               // 2026-02 has 28 days, so there is no day 29
+}
+week := date.parse("2027-01-03").unwrap().iso_week()
+println("week ${week.week} of ${week.year}")     // week 53 of 2026
+```
+
+### `@std.date.weekday`
+
+`Weekday` is `{ Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }`. A program that only asks for one needs no import: `day.weekday() == .Sunday`.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `weekday.from_int(n)` | `fn(n: Int) Weekday?` | 1 is `.Monday`, and 7 is `.Sunday` |
+| `.to_int()` | `fn(w: Weekday) Int` | The number of ISO 8601, from 1 to 7 |
+| `.to_string()` | `fn(w: Weekday) String` | The English name, such as `Monday` |
+
+### `@std.time_of_day`
+
+`opaque TimeOfDay` is what a clock on the wall shows, from `00:00:00.000` to `23:59:59.999`. It has no day and no zone. Times have `==`, `<` and the others, and `sort`.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `time_of_day.new(hour, minute, second, millisecond)` | `fn(hour: Int, minute: Int, second: Int, millisecond: Int) Result<TimeOfDay, String>` | `time_of_day.new(7, 52, 0, 0)` |
+| `time_of_day.midnight()` | `fn() TimeOfDay` | The start of a day |
+| `time_of_day.parse(text)` | `fn(text: String) Result<TimeOfDay, String>` | Takes `07:52`, `07:52:10` and `07:52:10.123` |
+| `.to_string()` | `fn(t: TimeOfDay) String` | `07:52:10.123`, always with three digits at the end |
+| `time_of_day.from_ms(ms)` | `fn(ms: Int) Result<TimeOfDay, String>` | So many milliseconds after midnight |
+| `.to_ms()` | `fn(t: TimeOfDay) Int` | The same number |
+| `.hour()` / `.minute()` / `.second()` / `.millisecond()` | `fn(t: TimeOfDay) Int` | The parts |
+
+```tw
+use @std.date
+use @std.time_of_day
+use @std.timestamp
+
+day := date.new(2026, 12, 31).unwrap()
+opens := time_of_day.parse("07:30").unwrap()
+println(timestamp.from_utc(day, opens))           // 2026-12-31T07:30:00.000Z
+println(opens < timestamp.now().utc_time())
+```
 
 ### `@std.net`
 

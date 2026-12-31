@@ -827,6 +827,7 @@ function makeHostImports(b, runtime) {
       throw new HostExit(c);
     },
     now: () => performance.now(),
+    unix_ms: () => BigInt(Date.now()),
 
     // --- Random numbers ---
     // The secrets of the hash of dict keys. Without a source of good random numbers there is

@@ -4,11 +4,11 @@
 //! module_compiler (build) and diagnostics (LSP). The build path adds
 //! lowering on top; the LSP path wraps with structured diagnostics.
 
-use @std.date
 use @std.fs
 use @std.json
 use @std.path
 use @std.proc
+use @std.time
 
 use compiler.base_env.{add_internal_builtins, builtin_env, reserved_stdlib_type_origin}
 use compiler.checker
@@ -528,12 +528,12 @@ fn resolve_and_check_local(
     return .Err(.{ state, diagnostics: prior_diagnostics.concat(diags) })
   }
 
-  t_resolve0 := date.now()
+  t_resolve0 := time.now()
   resolved_out := runner.resolve(state.cache, parsed, env)
   state.cache = resolved_out.store
 
   if state.timed {
-    state.timings.resolve = state.timings.resolve + (date.now() - t_resolve0)
+    state.timings.resolve = state.timings.resolve + (time.now() - t_resolve0)
   }
 
   resolved := resolved_out.value
@@ -557,12 +557,12 @@ fn resolve_and_check_local(
     return .Err(.{ state, diagnostics: prior_diagnostics.concat(diags) })
   }
 
-  t_check0 := date.now()
+  t_check0 := time.now()
   checked_out := runner.typecheck(state.cache, parsed, resolved, state.lint_mode)
   state.cache = checked_out.store
 
   if state.timed {
-    state.timings.typecheck = state.timings.typecheck + (date.now() - t_check0)
+    state.timings.typecheck = state.timings.typecheck + (time.now() - t_check0)
     state = .accumulate_check_timing(checked_out.value, checked_out.cache_hit)
   }
 
@@ -948,15 +948,15 @@ fn build_import_env(state: AnalysisState, dep_plan: imports.DependencyPlan, impo
   env := cur.shared_env
 
   for dep in dep_plan.dependencies {
-    t_import0 := date.now()
-    t_lookup0 := date.now()
+    t_import0 := time.now()
+    t_lookup0 := time.now()
     interface := case cur.interfaces[dep.canonical_path] {
       .Some(i) => i,
       .None => error("internal: no interface for '${dep.canonical_path}'"),
     }
 
     if cur.timed {
-      cur.timings.import_lookup = cur.timings.import_lookup + (date.now() - t_lookup0)
+      cur.timings.import_lookup = cur.timings.import_lookup + (time.now() - t_lookup0)
     }
 
     export_entries := interface.exports.visible_types.len()
@@ -968,11 +968,11 @@ fn build_import_env(state: AnalysisState, dep_plan: imports.DependencyPlan, impo
       cur.counts.import_export_entries = cur.counts.import_export_entries + export_entries
     }
 
-    t_merge_kind0 := date.now()
+    t_merge_kind0 := time.now()
     env = merge_import_interface(env, dep, interface)
 
     if cur.timed {
-      dt := date.now() - t_merge_kind0
+      dt := time.now() - t_merge_kind0
       kind_name := ""
 
       case dep.kind {
@@ -997,7 +997,7 @@ fn build_import_env(state: AnalysisState, dep_plan: imports.DependencyPlan, impo
       cur.import_timings = .append(
         .{ ms: dt, kind: kind_name, importer, dependency: dep.canonical_path, export_entries },
       )
-      cur.timings.import_merge = cur.timings.import_merge + (date.now() - t_import0)
+      cur.timings.import_merge = cur.timings.import_merge + (time.now() - t_import0)
     }
   }
 
@@ -1245,7 +1245,7 @@ fn discover_module(
   module_id := identity.from_path(canonical)
 
   acc.state.note_progress(.Loading, canonical)
-  t_load0 := date.now()
+  t_load0 := time.now()
   loaded := case acc.state.load_source(canonical, module_id, caller_id, use_span) {
     .Ok(v) => v,
     .Err(err) => return acc.record_failure(canonical, err),
@@ -1253,11 +1253,11 @@ fn discover_module(
   acc.state = loaded.state
 
   if acc.state.timed {
-    acc.state.timings.load_source = acc.state.timings.load_source + (date.now() - t_load0)
+    acc.state.timings.load_source = acc.state.timings.load_source + (time.now() - t_load0)
   }
 
   acc.state.note_progress(.Parsing, canonical)
-  t_parse0 := date.now()
+  t_parse0 := time.now()
   parsed_load := case acc.state.parse_cached(canonical, loaded.source, loaded.source_hash) {
     .Ok(v) => v,
     .Err(err) => return acc.record_failure(canonical, err),
@@ -1270,18 +1270,18 @@ fn discover_module(
   )
 
   if acc.state.timed {
-    acc.state.timings.parse = acc.state.timings.parse + (date.now() - t_parse0)
+    acc.state.timings.parse = acc.state.timings.parse + (time.now() - t_parse0)
   }
 
   acc.state.note_progress(.PlanningImports, canonical)
-  t_plan0 := date.now()
+  t_plan0 := time.now()
   dep_plan := case acc.state.plan_dependencies(canonical, parsed_load.parsed, loaded.source) {
     .Ok(plan) => plan,
     .Err(err) => return acc.record_failure(canonical, err),
   }
 
   if acc.state.timed {
-    acc.state.timings.plan_deps = acc.state.timings.plan_deps + (date.now() - t_plan0)
+    acc.state.timings.plan_deps = acc.state.timings.plan_deps + (time.now() - t_plan0)
   }
 
   acc.state.inputs[canonical] = .{
@@ -1492,7 +1492,7 @@ fn publish_members(
   checked: Vector<checker.CheckResult>,
   settled: Vector<signature_needs.Member>,
 ) ComponentResult {
-  t0 := date.now()
+  t0 := time.now()
   acts_on_load := state.acts_on_load(members)
   out := state.nothing_published()
 
@@ -1519,7 +1519,7 @@ fn publish_members(
   }
 
   if out.state.timed {
-    out.state.timings.publish = out.state.timings.publish + (date.now() - t0)
+    out.state.timings.publish = out.state.timings.publish + (time.now() - t0)
   }
 
   out
@@ -2091,11 +2091,11 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
       break
     }
 
-    t_hash0 := date.now()
+    t_hash0 := time.now()
     key := cur.component_key(comp)
 
     if cur.timed {
-      cur.timings.dep_hashes = cur.timings.dep_hashes + (date.now() - t_hash0)
+      cur.timings.dep_hashes = cur.timings.dep_hashes + (time.now() - t_hash0)
     }
 
     result := case key.and_then(fn(k) { cur.published_before(comp, k) }) {

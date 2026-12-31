@@ -4,7 +4,7 @@
 // the cleanest read-cost probe for the key-specialization hypothesis.
 //
 //   target/twk run examples/performance/compiler/dict_int_has.tw
-use @std.date
+use @std.time
 
 fn bench(n: Int) {
   d: Dict<Int, Int> = Dict.new()
@@ -13,7 +13,7 @@ fn bench(n: Int) {
     d = .set(i, i)
   }
 
-  t0 := date.now()
+  t0 := time.now()
   idx := 0
   hits := 0
 
@@ -25,7 +25,7 @@ fn bench(n: Int) {
     }
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${hits}")
 }
 

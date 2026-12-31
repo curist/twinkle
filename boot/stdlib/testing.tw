@@ -15,8 +15,8 @@
 //! which exits non-zero when any test fails. Reporting honors `TWK_TEST_FILTER`,
 //! `TWK_TEST_REPORT=verbose` or `costs`, and `NO_COLOR`.
 
-use @std.date
 use @std.proc
+use @std.time
 
 /// A single named test. `run` returns `.Ok` on success or `.Err(message)` on
 /// failure.
@@ -240,7 +240,7 @@ fn finish_compact_run(opts: RunOptions, failures: Vector<FailedTest>, executed: 
 // 0 where nobody asked for times.
 fn clock(opts: RunOptions) Float {
   case opts.report {
-    .Costs => date.now(),
+    .Costs => time.now(),
     .Compact => 0.0,
     .Verbose => 0.0,
   }

@@ -920,3 +920,8 @@ for name, code, args, result, model in [
 import web  # noqa: E402
 
 web.rules(F, js_number)
+
+# ── @std.date, @std.time_of_day, @std.timestamp ─────────────────────────────
+import dates  # noqa: E402
+
+dates.rules(F)

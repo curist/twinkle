@@ -4,13 +4,13 @@
 // Build is outside the timed region; only the gets are timed.
 //
 //   target/twk run examples/performance/compiler/get_regular.tw
-use @std.date
+use @std.time
 
 fn bench(n: Int) {
   v: Vector<Int> = collect i in range(n) {
     i
   }
-  t0 := date.now()
+  t0 := time.now()
   idx := 0
   sum := 0
 
@@ -19,7 +19,7 @@ fn bench(n: Int) {
     sum = sum + v[idx]
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${sum}")
 }
 

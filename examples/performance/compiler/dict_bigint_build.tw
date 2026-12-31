@@ -6,20 +6,20 @@
 // small, gotcha #1 holds and Int-key specialization is a weak first target.
 //
 //   target/twk run examples/performance/compiler/dict_bigint_build.tw
-use @std.date
+use @std.time
 
 fn bench(n: Int) {
   keys: Vector<Int> = collect i in range(n) {
     i + 4000000000
   }
-  t0 := date.now()
+  t0 := time.now()
   d: Dict<Int, Int> = Dict.new()
 
   for k in keys {
     d = .set(k, k)
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${d.len()}")
 }
 

@@ -6,8 +6,8 @@
 
 use @std.buffer as linear_buffer
 use @std.buffer.{Buffer}
-use @std.date
 use @std.proc
+use @std.time
 
 use compiler.artifacts.{DebugFile}
 use compiler.codegen.debug_lines.{RawLine, sources}
@@ -1605,16 +1605,16 @@ fn emit_wasm_parts(
     .Some(_) => true,
     .None => false,
   }
-  t0 := date.now()
+  t0 := time.now()
   ordered_sccs := compute_type_order(types)
-  t_scc := date.now()
+  t_scc := time.now()
 
   if timed {
     eprintln("[time:wasm] type_order=${Float.to_string(t_scc - t0)}ms")
   }
 
   ctx := build_ctx(ordered_sccs, imports, funcs, globals, tables, data)
-  t1 := date.now()
+  t1 := time.now()
 
   if timed {
     eprintln("[time:wasm] build_ctx=${Float.to_string(t1 - t_scc)}ms")
@@ -1638,7 +1638,7 @@ fn emit_wasm_parts(
     buf = .emit_section_into(1, encode_type_section_payload(ordered_sccs, types, ctx.anon_ft, ctx))
   }
 
-  t2 := date.now()
+  t2 := time.now()
 
   if timed {
     eprintln("[time:wasm] type_section=${Float.to_string(t2 - t1)}ms")
@@ -1689,7 +1689,7 @@ fn emit_wasm_parts(
     buf = .emit_section_into(9, encode_elem_section_payload_with_refs(elems, ref_syms, ctx))
   }
 
-  t3 := date.now()
+  t3 := time.now()
 
   if timed {
     eprintln("[time:wasm] small_sections=${Float.to_string(t3 - t2)}ms")
@@ -1727,7 +1727,7 @@ fn emit_wasm_parts(
     }
   }
 
-  t4 := date.now()
+  t4 := time.now()
 
   if timed {
     eprintln("[time:wasm] code_section=${Float.to_string(t4 - t3)}ms")

@@ -1,8 +1,10 @@
 """Functions that reach outside the program: files, standard streams, arguments, time. Python prepares the
 surroundings, and afterwards looks at what the program left there."""
 import os
+import re
 import subprocess
 import tempfile
+import time
 
 from check import LIMIT, limited, not_killed
 
@@ -12,7 +14,6 @@ TEXT = 'é 日本\n👍 \0end'
 
 PROGRAM = r'''
 use @std.buffer
-use @std.date
 use @std.fs
 use @std.io.stdin
 use @std.io.stdout
@@ -21,6 +22,7 @@ use @std.http
 use @std.net
 use @std.proc
 use @std.time
+use @std.timestamp
 
 fn check(key: String, ok: Bool) { println("${key} ${ok}") }
 fn failed<T>(r: Result<T, fs.FsError>) String {
@@ -69,13 +71,12 @@ check("@std.proc.args", proc.args().drop_first() == ["one", "", "--two", "\u{e9}
 check("@std.proc.env", proc.env("LIBRARY_CHECK") == Option.Some("a=\u{e9}") and proc.env("LIBRARY_CHECK_NOT").is_none())
 check("@std.proc.cwd", proc.cwd().ends_with("work"))
 t0 := time.now()
-d0 := date.now()
 time.sleep(30)
 passed := time.now() - t0
 // A busy machine may take longer, but it must not be too short.
 check("@std.time.sleep", passed >= 29.0)
 check("@std.time.now", time.now() >= t0)
-check("@std.date.now", date.now() - d0 >= 29.0)
+println("now ${timestamp.now().to_unix_ms()}")
 check("@std.io.stdin.is_terminal", !stdin.is_terminal())
 check("@std.io.stdout.is_terminal", !stdout.is_terminal())
 check("@std.io.stderr.is_terminal", !stderr.is_terminal())
@@ -161,12 +162,16 @@ def check(compiler):
             not_killed(p.returncode, command)
             return p
 
+        before = time.time_ns() // 10**6
         p = run('p.tw', '--', 'one', '', '--two', 'é 3', input=DATA)
+        after = time.time_ns() // 10**6
         out = p.stdout.decode(errors='replace')
         seen = [line.rsplit(' ', 1) for line in out.split('\n') if line.startswith('@std')]
         yield from ((key, value == 'true') for key, value in seen)
         if '@std.io.stdin.eof' not in [key for key, _ in seen]:
             raise SystemExit('the program for files and streams stopped early:\n' + out + p.stderr.decode(errors='replace'))
+        now = re.search(r'^now (\d+)$', out, re.M)
+        yield '@std.timestamp.timestamp.now', before <= int(now[1]) <= after
         yield 'I/O.print', 'Io.print 1\n' in out
         yield 'I/O.println', 'Io.print 1\n' in out
         rest = out.split('Io.print 1\n')[-1]

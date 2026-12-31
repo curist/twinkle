@@ -1,0 +1,313 @@
+//! `@std.date` and `@std.date.weekday`. tools/library_check compares them with Python for many more days.
+
+use @std.date.weekday
+use @std.date
+use @std.date.{Date}
+use @std.testing.assert as assert
+use @std.testing as runner
+
+fn day(text: String) Date {
+  date.parse(text).unwrap()
+}
+
+// What stops the program when this is done.
+fn failure(f: fn() Date) String {
+  case Task.spawn(f).try_await() {
+    .Ok(d) => "no failure, but ${d}",
+    .Err(e) => "${e}",
+  }
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("@std.date")
+    .test(
+      "a day has a year, a month and a day",
+      fn() {
+        d := try date.new(2026, 1, 31)
+        try assert.equal((d.year(), d.month(), d.day()), (2026, 1, 31))
+        try assert.equal("${d}", "2026-01-31")
+        try assert.equal(date.new(1, 1, 1).unwrap().to_string(), "0001-01-01")
+        try assert.equal(date.new(9999, 12, 31).unwrap().to_string(), "9999-12-31")
+        .Ok
+      },
+    )
+    .test(
+      "a day that does not exist is an error with the reason",
+      fn() {
+        rows := [
+          (2026, 2, 29, "2026-02 has 28 days, so there is no day 29"),
+          (2024, 2, 30, "2024-02 has 29 days, so there is no day 30"),
+          (1900, 2, 29, "1900-02 has 28 days, so there is no day 29"),
+          (2026, 4, 31, "2026-04 has 30 days, so there is no day 31"),
+          (2026, 1, 0, "2026-01 has 31 days, so there is no day 0"),
+          (2026, 1, -1, "2026-01 has 31 days, so there is no day -1"),
+          (2026, 0, 1, "0 is not a month, they go from 1 to 12"),
+          (2026, 13, 1, "13 is not a month, they go from 1 to 12"),
+          (0, 1, 1, "the year 0 is not between 1 and 9999"),
+          (-1, 1, 1, "the year -1 is not between 1 and 9999"),
+          (10000, 1, 1, "the year 10000 is not between 1 and 9999"),
+          (9223372036854775807, 1, 1, "the year 9223372036854775807 is not between 1 and 9999"),
+        ]
+        for (y, m, d, reason) in rows {
+          try assert.equal(date.new(y, m, d), .Err(reason))
+        }
+        .Ok
+      },
+    )
+    .test(
+      "every day of the range comes once, in its order",
+      fn() {
+        // From the calendar as people know it, one day after the other.
+        lengths := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        first := day("0001-01-01").to_unix_days()
+        n := 0
+
+        // Two times 400 years at each end would be slow, and the calendar repeats after 400.
+        for y in 1..402 {
+          leap := y % 4 == 0 and y % 100 != 0 or y % 400 == 0
+          of_year := 0
+          for length, i in lengths {
+            days := if leap and i == 1 {
+              29
+            } else {
+              length
+            }
+            for k in 1..days + 1 {
+              d := try date.from_unix_days(first + n)
+              of_year = .inc()
+              if (d.year(), d.month(), d.day(), d.day_of_year()) != (y, i + 1, k, of_year)
+                or d.weekday().to_int() != n % 7 + 1 {
+                return .Err("day ${n} is ${d}, a ${d.weekday()}, and not ${y} ${i + 1} ${k}")
+              }
+              n = .inc()
+            }
+          }
+        }
+        .Ok
+      },
+    )
+    .test(
+      "the days since 1970",
+      fn() {
+        for (text, days) in [
+          ("1970-01-01", 0),
+          ("1969-12-31", -1),
+          ("2000-03-01", 11017),
+          ("0001-01-01", -719162),
+          ("9999-12-31", 2932896),
+        ] {
+          try assert.equal(day(text).to_unix_days(), days)
+          try assert.equal(date.from_unix_days(days), .Ok(day(text)))
+        }
+        for days in [-719163, 2932897, 9223372036854775807, -9223372036854775807 - 1] {
+          try assert.equal(
+            date.from_unix_days(days),
+            .Err("${days} days since 1970 are not in the years from 1 to 9999"),
+          )
+        }
+        .Ok
+      },
+    )
+    .test(
+      "parse takes one form",
+      fn() {
+        try assert.equal(date.parse("2024-02-29").unwrap(), date.new(2024, 2, 29).unwrap())
+        for text in [
+          "",
+          "2026",
+          "2026-01",
+          "2026-1-31",
+          "26-01-31",
+          "2026-01-3",
+          "2026-01-311",
+          "2026-01-31 ",
+          " 2026-01-31",
+          "2026-01-31T00:00:00Z",
+          "2026/01/31",
+          "20260131",
+          "2026-01_31",
+          "+026-01-31",
+          "-026-01-31",
+          "2026-+1-31",
+          "2026-01-1.",
+          "2026-01-3\u{e9}",
+          "\u{ff12}026-01-31",
+          "2026-W05-6",
+          "2026-01-3\0",
+          "\u{1f44d}\u{1f44d}31",
+        ] {
+          try assert.equal(date.parse(text), .Err("this is not a date such as 2026-01-31"))
+        }
+        try assert.equal(date.parse("2026-02-29"), date.new(2026, 2, 29))
+        try assert.equal(date.parse("2026-13-01"), date.new(2026, 13, 1))
+        try assert.equal(date.parse("0000-01-01"), date.new(0, 1, 1))
+        .Ok
+      },
+    )
+    .test(
+      "days of the week",
+      fn() {
+        names := ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+        monday := day("2026-12-28")
+        for name, i in names {
+          w := monday.add_days(i).weekday()
+          try assert.equal(w.to_string(), name)
+          try assert.equal(w.to_int(), i + 1)
+          try assert.is_true(weekday.from_int(i + 1) == .Some(w))
+        }
+        for n in [0, 8, -1] {
+          try assert.is_none(weekday.from_int(n))
+        }
+        try assert.is_true(day("1970-01-01").weekday() == .Thursday)
+        .Ok
+      },
+    )
+    .test(
+      "leap years and the length of months",
+      fn() {
+        for (y, leap) in [
+          (1900, false),
+          (2000, true),
+          (2024, true),
+          (2026, false),
+          (4, true),
+          (1, false),
+          (9996, true),
+          (9999, false),
+        ] {
+          d := try date.new(y, 2, 1)
+          try assert.equal(d.is_leap_year(), leap)
+          try assert.equal(
+            d.days_in_month(),
+            if leap {
+              29
+            } else {
+              28
+            },
+          )
+          try assert.equal(
+            date.new(y, 12, 31).unwrap().day_of_year(),
+            if leap {
+              366
+            } else {
+              365
+            },
+          )
+        }
+        lengths := collect m in 1..13 {
+          date.new(2026, m, 1).unwrap().days_in_month()
+        }
+        try assert.equal(lengths, [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31])
+        .Ok
+      },
+    )
+    .test(
+      "days are added and counted",
+      fn() {
+        d := day("2024-02-28")
+        try assert.equal(d.add_days(1), day("2024-02-29"))
+        try assert.equal(d.add_days(2), day("2024-03-01"))
+        try assert.equal(d.add_days(-59), day("2023-12-31"))
+        try assert.equal(d.days_until(day("2025-02-28")), 366)
+        try assert.equal(day("2025-02-28").days_until(d), -366)
+        try assert.equal(day("0001-01-01").days_until(day("9999-12-31")), 3652058)
+        .Ok
+      },
+    )
+    .test(
+      "a month without that day has its last day",
+      fn() {
+        for (text, n, want) in [
+          ("2026-01-31", 1, "2026-02-28"),
+          ("2024-01-31", 1, "2024-02-29"),
+          ("2026-01-31", 3, "2026-04-30"),
+          ("2026-03-31", -1, "2026-02-28"),
+          ("2026-01-15", -1, "2025-12-15"),
+          ("2026-12-31", 2, "2027-02-28"),
+          ("2026-01-31", 0, "2026-01-31"),
+          ("2026-06-30", 24000, "4026-06-30"),
+          ("0001-12-31", -11, "0001-01-31"),
+          ("9998-12-31", 12, "9999-12-31"),
+        ] {
+          try assert.equal(day(text).add_months(n), day(want))
+        }
+        try assert.equal(day("2024-02-29").add_years(1), day("2025-02-28"))
+        try assert.equal(day("2024-02-29").add_years(4), day("2028-02-29"))
+        try assert.equal(day("2024-02-29").add_years(-124), day("1900-02-28"))
+        .Ok
+      },
+    )
+    .test(
+      "arithmetic that leaves the years 1 to 9999 stops, and never wraps",
+      fn() {
+        first := day("0001-01-01")
+        last := day("9999-12-31")
+        most := 9223372036854775807
+        for f in [
+          fn() { last.add_days(1) },
+          fn() { first.add_days(-1) },
+          fn() { first.add_days(most) },
+          fn() { last.add_days(most) },
+          fn() { first.add_days(-most - 1) },
+          fn() { last.add_months(1) },
+          fn() { first.add_months(-1) },
+          fn() { last.add_months(most) },
+          fn() { first.add_months(-most - 1) },
+          fn() { last.add_years(1) },
+          fn() { first.add_years(-1) },
+          // Twelve times this wraps to 0.
+          fn() { last.add_years(1 << 62) },
+          fn() { first.add_years(-most - 1) },
+        ] {
+          try assert.str_contains(failure(f), "not in the years from 1 to 9999")
+        }
+        .Ok
+      },
+    )
+    .test(
+      "the ends of a month",
+      fn() {
+        for (text, first, last) in [
+          ("2024-02-10", "2024-02-01", "2024-02-29"),
+          ("2026-12-31", "2026-12-01", "2026-12-31"),
+          ("0001-01-01", "0001-01-01", "0001-01-31"),
+          ("9999-12-31", "9999-12-01", "9999-12-31"),
+        ] {
+          try assert.equal(day(text).first_of_month(), day(first))
+          try assert.equal(day(text).last_of_month(), day(last))
+        }
+        .Ok
+      },
+    )
+    .test(
+      "weeks of ISO 8601 belong to the year of their Thursday",
+      fn() {
+        for (text, year, week) in [
+          ("2026-01-01", 2026, 1),
+          ("2025-12-29", 2026, 1),
+          ("2025-12-28", 2025, 52),
+          ("2027-01-03", 2026, 53),
+          ("2027-01-04", 2027, 1),
+          ("2021-01-01", 2020, 53),
+          ("2024-12-30", 2025, 1),
+          ("0001-01-01", 1, 1),
+          ("9999-12-31", 9999, 52),
+        ] {
+          w := day(text).iso_week()
+          try assert.equal((w.year, w.week), (year, week))
+        }
+        .Ok
+      },
+    )
+    .test(
+      "days are compared",
+      fn() {
+        a := day("2025-12-31")
+        b := day("2026-01-01")
+        try assert.is_true(a < b and b > a and a <= a and a != b and a == day("2025-12-31"))
+        try assert.equal([b, a, b, a].sort(), [a, a, b, b])
+        .Ok
+      },
+    )
+}
