@@ -126,18 +126,27 @@ pub fn suite() runner.Suite {
             results
           })
 
-          // Each byte is the number of its writer, and they came in their order.
+          // Each byte is the number of its writer. Nobody knows which of them came first.
+          order: Vector<Int> = []
           total := 0
           for true {
             more := b.read(65536, far).unwrap()
             if more.is_empty() {
               break
             }
-            try assert.equal(more[0].to_int(), total / size)
+
+            // What is read at once is from one writer, or from two where one ends and the next one begins.
+            for at in [0, more.len() - 1] {
+              piece := (total + at) / size
+              if piece == order.len() {
+                order = .append(more[at].to_int())
+              }
+              try assert.equal(more[at].to_int(), order[piece])
+            }
             total = total + more.len()
-            try assert.equal(more[more.len() - 1].to_int(), (total - 1) / size)
           }
           try assert.equal(total, 3 * size)
+          try assert.equal(order.sort(), [0, 1, 2])
           assert.equal(closer.await(), ["ok", "ok", "ok"])
         })
       },

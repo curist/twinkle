@@ -9,7 +9,7 @@ use @std.proc
 /// needs its own name. See `new` for functions that several tests call.
 pub fn of(name: String) String {
   folder := proc.env("TWK_TEST_FOLDER").unwrap_or("/tmp/twk_tests")
-  fs.mkdirp(folder)
+  _ := fs.mkdirp(folder)
   path.join(folder, name)
 }
 

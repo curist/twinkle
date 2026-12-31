@@ -270,7 +270,10 @@ pub fn suite() runner.Suite {
         above := ("twinkle.toml", "nonsense")
         case load_at("malformed", "inner", [above, ("inner/twinkle.toml", "")]) {
           .Ok(_) => return .Err("expected an error"),
-          .Err(msg) => try assert.is_true(msg.contains("malformed/twinkle.toml: malformed line")),
+          .Err(msg) => {
+            try assert.is_true(msg.contains("/twinkle.toml: malformed line"))
+            try assert.is_false(msg.contains("inner/twinkle.toml"))
+          },
         }
 
         own := ("inner/twinkle.toml", "[project]\nentries = [\"main.tw\"]\n")

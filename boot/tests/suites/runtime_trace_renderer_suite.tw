@@ -65,10 +65,10 @@ fn wrap_module(dbg_bytes: Vector<Byte>) Vector<Byte> {
 // any machine/session, matching lsp_definition_suite.tw's precedent. The
 // debug section stores the project-relative path `rel_path`; the renderer
 // safe-joins it under `root` to read the on-disk fixture.
+rel_path: String = "src/main.tw"
+
 // The tests only read it.
 root: String = written()
-
-rel_path: String = "src/main.tw"
 
 // A relative path never written under `root`, for the source-unavailable case
 // (no filesystem delete API exists in `@std.fs` to remove a written fixture).
