@@ -1,0 +1,296 @@
+//! Functions of numbers for the native code generator, and what to call them with.
+//!
+//! `suites/machine_code_suite.tw` follows them through all steps without running machine code, and
+//! `tools/native/machine_code_check.py` runs them, and compares with Wasm and C.
+
+use compiler.codegen.linker.{LinkedModule, linked_symbol}
+use compiler.codegen.native.make_ssa.{make_ssa, signatures}
+use compiler.codegen.native.ssa.{Function}
+use compiler.codegen.refs.{inside, refs}
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.programs
+use tests.helpers.run_ssa.{Number, Program}
+
+/// A call of `function`, which is a name of the program or, for the ones made of instructions, a symbol.
+pub type Case = .{ function: String, args: Vector<Number> }
+
+/// Each of them takes and gives numbers, and calls only others of these.
+pub source: String =
+  \\fn sum_of_squares(n: Int) Int {
+  \\  s := 0
+  \\  for i in 0..n { s = s + i * i }
+  \\  s
+  \\}
+  \\
+  \\fn fib(n: Int) Int {
+  \\  if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+  \\}
+  \\
+  \\fn greatest_divisor(a: Int, b: Int) Int {
+  \\  if b == 0 { a } else { greatest_divisor(b, a % b) }
+  \\}
+  \\
+  \\fn even(n: Int, a: Int, b: Int) Int { if n == 0 { a - b } else { odd(n - 1, b, a + 1) } }
+  \\fn odd(n: Int, a: Int, b: Int) Int { if n == 0 { a * b } else { even(n - 1, b * 3, a) } }
+  \\
+  \\fn many(n: Int) Int {
+  \\  a := n + 1
+  \\  b := a * n + 2
+  \\  c := b * a + 3
+  \\  d := c * b + 4
+  \\  e := d * c + 5
+  \\  f := e * d + 6
+  \\  g := f * e + 7
+  \\  h := g * f + 8
+  \\  i := h * g + 9
+  \\  j := i * h + 10
+  \\  k := j * i + 11
+  \\  l := k * j + 12
+  \\  m := l * k + 13
+  \\  o := m * l + 14
+  \\  p := o * m + 15
+  \\  q := p * o + 16
+  \\  r := q * p + 17
+  \\  s := r * q + 18
+  \\  t := s * r + 19
+  \\  u := t * s + 20
+  \\  v := u * t + 21
+  \\  w := v * u + 22
+  \\  x := w * v + 23
+  \\  y := x * w + 24
+  \\  z := y * x + 25
+  \\  for r2 in 0..n {
+  \\    a = a + b * r2
+  \\    b = b - z
+  \\    z = z ^ a
+  \\  }
+  \\  part := (a - z) * (b - y) + (c - x) * (d - w) + (e - v) * (f - u) + (g - t) * (h - s)
+  \\  part + (i - r) * (j - q) + (k - p) * (l - o) + m + n
+  \\}
+  \\
+  \\fn many_across_calls(n: Int) Int {
+  \\  if n < 1 { return 1 }
+  \\  a := many_across_calls(n - 1)
+  \\  b := many_across_calls(n - 2) + a
+  \\  c := many_across_calls(n - 3) * 3 + b
+  \\  d := many_across_calls(n / 2) - c
+  \\  e := a * b + d
+  \\  f := c ^ e
+  \\  g := e * 5 - a
+  \\  h := f + g
+  \\  i := many_across_calls(n - 4)
+  \\  j := h * 7 + d
+  \\  k := j - g * 2
+  \\  l := many_across_calls(n - 5) * k
+  \\  a + b * c - d * e + f * g - h * i + j * k - l * n
+  \\}
+  \\
+  \\fn float_loop(n: Int, x: Float) Float {
+  \\  s := 0.0
+  \\  for i in 0..n {
+  \\    if s > 100.0 { s = s / 3.0 } else { s = s + x * s + 1.0 }
+  \\  }
+  \\  s
+  \\}
+  \\
+  \\fn root(x: Float) Float {
+  \\  y := x
+  \\  for _ in 0..50 { y = (y + x / y) / 2.0 }
+  \\  y - x.sqrt()
+  \\}
+  \\
+  \\fn swapping(n: Int) Int {
+  \\  a := 1
+  \\  b := 1000
+  \\  for _ in 0..n {
+  \\    t := a
+  \\    a = b
+  \\    b = t
+  \\  }
+  \\  a * 7 - b
+  \\}
+  \\
+  \\fn swapping_floats(n: Int, a: Float, b: Float, c: Float) Float {
+  \\  for _ in 0..n {
+  \\    t := a
+  \\    a = b
+  \\    b = c
+  \\    c = t
+  \\  }
+  \\  a * 100.0 + b * 10.0 + c
+  \\}
+  \\
+  \\fn quotient(a: Int, b: Int) Int {
+  \\  s := 0
+  \\  for i in 0..1 { s = s + a / (b + i) }
+  \\  s
+  \\}
+  \\
+  \\fn rest(a: Int, b: Int) Int {
+  \\  s := 0
+  \\  for i in 0..1 { s = s + a % (b + i) }
+  \\  s
+  \\}
+  \\
+  \\fn to_int(x: Float, n: Int) Int {
+  \\  s := 0
+  \\  for i in 0..n { s = s + (x + i.to_float()).to_int() }
+  \\  s
+  \\}
+  \\
+  \\fn primes(n: Int) Int {
+  \\  count := 0
+  \\  for i in 2..n {
+  \\    prime := true
+  \\    for d in 2..i {
+  \\      if d * d > i { break }
+  \\      if i % d == 0 {
+  \\        prime = false
+  \\        break
+  \\      }
+  \\    }
+  \\    if !prime { continue }
+  \\    count = count + 1
+  \\  }
+  \\  count
+  \\}
+  \\
+  \\fn bits(n: Int) Int {
+  \\  count := 0
+  \\  for n != 0 {
+  \\    n = n & (n - 1)
+  \\    count = count + 1
+  \\  }
+  \\  count << 3 | count >> 1
+  \\}
+  \\
+  \\fn choice(n: Int) Int {
+  \\  s := 0
+  \\  for i in 0..n {
+  \\    s = s * 3 + case i % 6 {
+  \\      0 => s + 7,
+  \\      1 => i,
+  \\      2 => s >> 3,
+  \\      3 => 1234567890123,
+  \\      4 => -1,
+  \\      _ => i * s,
+  \\    }
+  \\  }
+  \\  s
+  \\}
+  \\
+
+smallest := -9223372036854775807 - 1
+
+fn ints(function: String, args: Vector<Int>) Case {
+  .{
+    function,
+    args: args.map(fn(n) {
+      .I(n)
+    }),
+  }
+}
+
+/// The last ones trap.
+pub cases: Vector<Case> = [
+  ints("sum_of_squares", [0]),
+  ints("sum_of_squares", [1000]),
+  ints("fib", [15]),
+  ints("greatest_divisor", [1071, 462]),
+  ints("greatest_divisor", [-48, 18]),
+  // Deep enough to end the stack if the frames stayed.
+  ints("even", [3000000, 3, 5]),
+  ints("even", [7, 3, 5]),
+  ints("many", [0]),
+  ints("many", [9]),
+  ints("many_across_calls", [9]),
+  .{ function: "float_loop", args: [.I(40), .F(0.5)] },
+  .{ function: "root", args: [.F(2.0)] },
+  .{ function: "root", args: [.F(-1.0)] },
+  ints("swapping", [6]),
+  ints("swapping", [7]),
+  .{ function: "swapping_floats", args: [.I(4), .F(1.0), .F(2.5), .F(-3.0)] },
+  ints("quotient", [-7, 2]),
+  ints("rest", [-7, 2]),
+  ints("rest", [smallest, -1]),
+  .{ function: "to_int", args: [.F(-2.75), .I(5)] },
+  ints("primes", [300]),
+  ints("bits", [123456789]),
+  ints("bits", [-1]),
+  ints("choice", [40]),
+  ints("quotient", [7, 0]),
+  ints("quotient", [smallest, -1]),
+  ints("rest", [7, 0]),
+  .{ function: "to_int", args: [.F(9300000000000000000.0), .I(1)] },
+  .{ function: "to_int", args: [.F(0.0 / 0.0), .I(1)] },
+]
+
+pub fn symbol(function: String) String {
+  linked_symbol("user", "$${programs.module}::${function}")
+}
+
+fn literal(n: Number) String {
+  case n {
+    .I(n) => if n == smallest {
+      "(-9223372036854775807 - 1)"
+    } else {
+      "(${n})"
+    },
+    // The text of a float can have other digits.
+    .F(x) => "Float.from_bits(${literal(.I(x.bits()))})",
+  }
+}
+
+/// The program that makes this call and prints its result.
+pub fn call_source(c: Case) String {
+  "${c.function}(${c.args.map(literal).join(", ")})"
+}
+
+/// The functions of the program that the cases call, and all that these call.
+pub fn functions(calls: Vector<Case>) Result<Vector<Function>, String> {
+  lines := calls.map(fn(c) {
+    "println(\"\${${call_source(c)}}\")"
+  })
+  linked := programs.link(try programs.compile_source("${source}${lines.join("\n")}\n"))
+  in_ssa(linked, calls.map(fn(c) { symbol(c.function) }))
+}
+
+pub fn in_ssa(linked: LinkedModule, names: Vector<String>) Result<Vector<Function>, String> {
+  all: Dict<String, FuncDef> = Dict.new()
+  for f in linked.funcs {
+    all[f.name] = f
+  }
+  known := signatures(linked)
+  made: Vector<Function> = []
+  seen: Dict<String, Bool> = Dict.new()
+  waiting := names.unique()
+  for waiting.len() > 0 {
+    name := waiting[0]
+    waiting = .drop(1)
+    if seen.has(name) {
+      continue
+    }
+    seen[name] = true
+    f := try all[name].ok_or("the program has no function ${name}")
+    made = .append(try make_ssa(f, known))
+    waiting = .concat(called(f.body))
+  }
+  .Ok(made)
+}
+
+fn called(body: Vector<Instr>) Vector<String> {
+  body.flat_map(fn(instr) {
+    case refs(instr) {
+      .Calls(sym, _) => [sym],
+      _ => called(inside(instr)),
+    }
+  })
+}
+
+pub fn program(functions: Vector<Function>) Program {
+  out: Program = Dict.new()
+  for f in functions {
+    out[f.name] = f
+  }
+  out
+}

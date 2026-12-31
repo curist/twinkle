@@ -1,0 +1,5 @@
+use @std.testing as runner
+
+use .suites.native_ssa_suite
+
+runner.run_all([native_ssa_suite.suite()])

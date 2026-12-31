@@ -2,7 +2,14 @@
 //!
 //! Each value is made once, by a step or as a parameter of a block. Where control flow meets, a jump hands
 //! the values over, so nothing else has to say which one arrives. The entry is the first block, and its
-//! parameters are those of the function.
+//! parameters are those of the function. Nothing jumps to it.
+//!
+//! Only `Go` hands values over. A block that a `Branch` or `Choose` leads to has no parameters and no other way into it.
+//! So whatever has to happen on the way from one block to another has a place: the end of the first one if it ends with
+//! `Go`, or else the start of the second one.
+//!
+//! The blocks are in an order in which each comes after one that leads to it, and those of a loop are next to each other,
+//! from its first block to the last one that jumps back. Nested code has that order by itself.
 
 use lib.source.span.{Span}
 
@@ -11,9 +18,12 @@ pub type Value = .{ id: Int }
 pub type BlockId = .{ id: Int }
 
 // What a register has to hold. The collector finds references without a map, so that `Reference` only says that the
-// value is an address of an object.
+// value is an address of an object. Of a register with an `Int32`, the upper half means nothing.
 pub type Kind = { Int32, Int64, Float64, Reference }
 
+// With 32 or 64 bits, as the operands have. Shifts use as many bits of the second operand as the first one needs.
+// None of these traps: whoever makes a division has made sure that the divisor is not 0, and that the quotient fits.
+// The rest of a division by -1 is 0 for each number.
 pub type Arithmetic = {
   Add,
   Sub,
@@ -28,8 +38,32 @@ pub type Arithmetic = {
   ShiftRightUnsigned,
 }
 
+// NaN if one of the operands is, also for the smaller and the larger one. For these, -0 is less than 0.
 pub type FloatArithmetic = { AddFloat, SubFloat, MulFloat, DivFloat, MinFloat, MaxFloat }
 
+pub type OneOperand = {
+  // Float to float
+  Negate,
+  Absolute,
+  RoundUp,
+  RoundDown,
+  RoundToZero,
+  SquareRoot,
+  // `Int64` to `Int32`, and back with the sign or with zeros
+  LowerHalf,
+  WithSign,
+  WithZeros,
+  // `Int32` to `Reference`, with zeros: a small number in place of the address of an object.
+  InReference,
+  // Between `Int64` and `Float64`. `ToInt` is only for floats that fit.
+  ToFloat,
+  ToInt,
+  Bits,
+  FromBits,
+}
+
+// Of numbers or references of the same kind, with an `Int32` as the result. Floats are never `Unsigned`. All but `NotEqual` are false if one of
+// the floats is NaN, so the opposite of `Less` is not `GreaterEqual`.
 pub type Comparison = {
   Equal,
   NotEqual,
@@ -38,6 +72,8 @@ pub type Comparison = {
   Greater,
   GreaterEqual,
   LessUnsigned,
+  LessEqualUnsigned,
+  GreaterUnsigned,
   GreaterEqualUnsigned,
 }
 
@@ -52,12 +88,16 @@ pub type Address = .{ base: Value, index: Value?, scale: Int, offset: Int }
 pub type Callee = { Known(String), Closure(Value), OfC(String) }
 
 pub type Op = {
+  // Of the kind that the result has. For an `Int32` it is the number with its sign.
   ConstInt(Int),
   ConstFloat(Float),
   AddressOf(String),
   Calculate(Arithmetic, Value, Value),
   CalculateFloat(FloatArithmetic, Value, Value),
+  Convert(OneOperand, Value),
   Compare(Comparison, Value, Value),
+  // The second value if the first one is not 0, else the third one. Both are calculated.
+  Either(Value, Value, Value),
   Read(Address, Width, Changes),
   Write(Address, Width, Value),
   Call(Callee, Vector<Value>),
@@ -67,22 +107,105 @@ pub type Step = .{ results: Vector<Value>, op: Op, span: Span }
 
 pub type Jump = .{ to: BlockId, args: Vector<Value> }
 
+pub type TrapReason = { DivisionByZero, QuotientTooLarge, FloatNotAnInt, Unreachable }
+
 pub type End = {
   Go(Jump),
-  Branch(Value, Jump, Jump),
-  Choose(Value, Vector<Jump>, Jump),
+  // To the first block if the value is not 0.
+  Branch(Value, BlockId, BlockId),
+  // To the block at that place, or to the last one if there is none. The value is unsigned.
+  Choose(Value, Vector<BlockId>, BlockId),
   Return(Vector<Value>),
   TailCall(Callee, Vector<Value>),
+  Trap(TrapReason),
   // Behind a call that never comes back.
   Never,
 }
 
-pub type Block = .{ params: Vector<Value>, steps: Vector<Step>, end: End }
+// `span` is where the end comes from: a trap and a call at the end have a place in stack traces as well.
+pub type Block = .{ params: Vector<Value>, steps: Vector<Step>, end: End, span: Span }
 
-// `kinds` has an entry for each value, by its id.
+// `kinds` has an entry for each value, by its id. An id may be left out, but is never used twice.
 pub type Function = .{
   name: String,
   kinds: Vector<Kind>,
   results: Vector<Kind>,
   blocks: Vector<Block>,
+}
+
+pub type Signature = .{ params: Vector<Kind>, results: Vector<Kind> }
+
+pub fn kind_of(f: Function, v: Value) Kind {
+  f.kinds[v.id]
+}
+
+pub fn signature(f: Function) Signature {
+  .{ params: f.blocks[0].params.map(fn(v) { f.kind_of(v) }), results: f.results }
+}
+
+/// The values that a step uses.
+pub fn used(op: Op) Vector<Value> {
+  case op {
+    .ConstInt(_) => [],
+    .ConstFloat(_) => [],
+    .AddressOf(_) => [],
+    .Calculate(_, a, b) => [a, b],
+    .CalculateFloat(_, a, b) => [a, b],
+    .Convert(_, a) => [a],
+    .Compare(_, a, b) => [a, b],
+    .Either(c, a, b) => [c, a, b],
+    .Read(at, _, _) => used_by_address(at),
+    .Write(at, _, v) => used_by_address(at).append(v),
+    .Call(callee, args) => used_by_callee(callee).concat(args),
+  }
+}
+
+fn used_by_address(at: Address) Vector<Value> {
+  case at.index {
+    .Some(i) => [at.base, i],
+    .None => [at.base],
+  }
+}
+
+fn used_by_callee(callee: Callee) Vector<Value> {
+  case callee {
+    .Known(_) => [],
+    .Closure(v) => [v],
+    .OfC(_) => [],
+  }
+}
+
+/// Whether nothing changes if a step is left out whose results nobody uses.
+pub fn can_be_left_out(op: Op) Bool {
+  case op {
+    .Write(_, _, _) => false,
+    .Call(_, _) => false,
+    _ => true,
+  }
+}
+
+/// The values that an end uses, with those that it hands over.
+pub fn used_at_end(end: End) Vector<Value> {
+  case end {
+    .Go(jump) => jump.args,
+    .Branch(c, _, _) => [c],
+    .Choose(v, _, _) => [v],
+    .Return(vs) => vs,
+    .TailCall(callee, args) => used_by_callee(callee).concat(args),
+    .Trap(_) => [],
+    .Never => [],
+  }
+}
+
+/// The blocks that an end leads to.
+pub fn targets(end: End) Vector<BlockId> {
+  case end {
+    .Go(jump) => [jump.to],
+    .Branch(_, yes, no) => [yes, no],
+    .Choose(_, blocks, other) => blocks.append(other),
+    .Return(_) => [],
+    .TailCall(_, _) => [],
+    .Trap(_) => [],
+    .Never => [],
+  }
 }

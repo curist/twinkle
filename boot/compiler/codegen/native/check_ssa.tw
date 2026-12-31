@@ -1,0 +1,319 @@
+//! Whether a function keeps to what `ssa` says. For tests, and for finding out which step of the compiler has made a mistake.
+
+use compiler.codegen.native.make_ssa.{Signatures}
+use compiler.codegen.native.ssa.{
+  Address, Block, BlockId, Callee, End, Function, Kind, OneOperand, Op, Signature, Step, Value,
+  Width, targets, used, used_at_end,
+}
+
+/// The places where a value is made: a block, and the number of the step in it. Parameters are before all steps.
+type Made = .{ block: Int, step: Int }
+
+type Checking = .{
+  f: Function,
+  signatures: Signatures,
+  made: Dict<Int, Made>,
+  // The last block that each way to a block passes. The entry has itself.
+  before: Vector<Int>,
+}
+
+/// The first mistake, if there is one.
+pub fn check_ssa(f: Function, signatures: Signatures) Result<Void, String> {
+  if f.blocks.len() == 0 {
+    return .Err("${f.name}: no blocks")
+  }
+  problem := fn(text) {
+    "${f.name}: ${text}"
+  }
+  try check_ends(f).map_err(problem)
+  made := try places(f).map_err(problem)
+  before := try blocks_before(f).map_err(problem)
+  c := Checking.{ f, signatures, made, before }
+  for b, at in f.blocks {
+    try c
+      .block(b, at)
+      .map_err(fn(text) {
+        problem("block ${at}: ${text}")
+      })
+  }
+  .Ok
+}
+
+fn need(right: Bool, text: String) Result<Void, String> {
+  if right {
+    .Ok
+  } else {
+    .Err(text)
+  }
+}
+
+// ── The ways between blocks ────────────────────────────────────────────
+fn check_ends(f: Function) Result<Void, String> {
+  // How many ways lead to a block, and whether one of them hands nothing over.
+  ways := Vector.make(f.blocks.len(), 0)
+  bare := Vector.make(f.blocks.len(), false)
+  for b, at in f.blocks {
+    for to in targets(b.end) {
+      try need(
+        to.id >= 0 and to.id < f.blocks.len(),
+        "block ${at} leads to ${to.id}, which there is not",
+      )
+      try need(to.id != 0, "block ${at} leads to the entry")
+      ways[to.id] = .inc()
+      case b.end {
+        .Go(jump) => {
+          params := f.blocks[to.id].params
+          try need(
+            jump.args.len() == params.len(),
+            "block ${at} hands ${jump.args.len()} values over, and block ${to.id} takes ${params.len()}",
+          )
+        },
+        _ => bare[to.id] = true,
+      }
+    }
+  }
+  for b, at in f.blocks {
+    try need(at == 0 or ways[at] > 0, "nothing leads to block ${at}")
+    if bare[at] {
+      try need(b.params.len() == 0, "a branch leads to block ${at}, which has parameters")
+      try need(ways[at] == 1, "a branch leads to block ${at}, and something else as well")
+    }
+  }
+  .Ok
+}
+
+fn blocks_before(f: Function) Result<Vector<Int>, String> {
+  // The ones that lead to a block and come first in the order.
+  from: Vector<Vector<Int>> = f.blocks.map(fn(_) {
+    []
+  })
+  for b, at in f.blocks {
+    for to in targets(b.end) {
+      if at < to.id {
+        from[to.id] = .append(at)
+      }
+    }
+  }
+  before := [0]
+  for ways, at in from {
+    if at > 0 {
+      try need(ways.len() > 0, "block ${at} comes before all that lead to it")
+      before = .append(ways.drop(1).fold(ways[0], fn(a, b) { common(before, a, b) }))
+    }
+  }
+  for b, at in f.blocks {
+    for to in targets(b.end) {
+      try need(
+        to.id > at or passes(before, to.id, at),
+        "block ${at} jumps back to block ${to.id}, and can be reached without it",
+      )
+    }
+  }
+  .Ok(before)
+}
+
+fn common(before: Vector<Int>, a: Int, b: Int) Int {
+  for a != b {
+    if a > b {
+      a = before[a]
+    } else {
+      b = before[b]
+    }
+  }
+  a
+}
+
+/// Whether each way to the block `at` passes the block `on_the_way`.
+fn passes(before: Vector<Int>, on_the_way: Int, at: Int) Bool {
+  for at > on_the_way {
+    at = before[at]
+  }
+  at == on_the_way
+}
+
+// ── Values ─────────────────────────────────────────────────────────────
+fn places(f: Function) Result<Dict<Int, Made>, String> {
+  made: Dict<Int, Made> = Dict.new()
+  for b, block in f.blocks {
+    for v in b.params {
+      made = try add_place(f, made, v, .{ block, step: -1 })
+    }
+    for s, step in b.steps {
+      for v in s.results {
+        made = try add_place(f, made, v, .{ block, step })
+      }
+    }
+  }
+  .Ok(made)
+}
+
+fn add_place(f: Function, made: Dict<Int, Made>, v: Value, at: Made) Result<Dict<Int, Made>, String> {
+  try need(v.id >= 0 and v.id < f.kinds.len(), "value ${v.id} has no kind")
+  try need(!made.has(v.id), "value ${v.id} is made twice")
+  .Ok(made.set(v.id, at))
+}
+
+fn block(c: Checking, b: Block, at: Int) Result<Void, String> {
+  for s, i in b.steps {
+    for v in used(s.op) {
+      try c.is_there(v, at, i)
+    }
+    try c
+      .step(s)
+      .map_err(fn(text) {
+        "step ${i}: ${text}"
+      })
+  }
+  for v in used_at_end(b.end) {
+    try c.is_there(v, at, b.steps.len())
+  }
+  c.end(b.end)
+}
+
+fn is_there(c: Checking, v: Value, block: Int, step: Int) Result<Void, String> {
+  made := try c.made[v.id].ok_or("value ${v.id} is used, and never made")
+  right := if made.block == block {
+    made.step < step
+  } else {
+    passes(c.before, made.block, block)
+  }
+  need(right, "value ${v.id} is used where it need not have been made yet")
+}
+
+// ── Kinds ──────────────────────────────────────────────────────────────
+fn is_int(kind: Kind) Bool {
+  case kind {
+    .Int32 => true,
+    .Int64 => true,
+    .Float64 => false,
+    .Reference => false,
+  }
+}
+
+fn kinds(c: Checking, vs: Vector<Value>) Vector<Kind> {
+  vs.map(fn(v) { c.f.kind_of(v) })
+}
+
+fn has(c: Checking, v: Value, kind: Kind) Bool {
+  c.f.kind_of(v) == kind
+}
+
+/// What a value becomes.
+fn conversion(op: OneOperand) (Kind, Kind) {
+  case op {
+    .Negate => (.Float64, .Float64),
+    .Absolute => (.Float64, .Float64),
+    .RoundUp => (.Float64, .Float64),
+    .RoundDown => (.Float64, .Float64),
+    .RoundToZero => (.Float64, .Float64),
+    .SquareRoot => (.Float64, .Float64),
+    .LowerHalf => (.Int64, .Int32),
+    .WithSign => (.Int32, .Int64),
+    .WithZeros => (.Int32, .Int64),
+    .InReference => (.Int32, .Reference),
+    .ToFloat => (.Int64, .Float64),
+    .ToInt => (.Float64, .Int64),
+    .Bits => (.Float64, .Int64),
+    .FromBits => (.Int64, .Float64),
+  }
+}
+
+fn step(c: Checking, s: Step) Result<Void, String> {
+  case s.op {
+    .Call(callee, args) => case try c.callee(callee) {
+      .Some(sig) => {
+        try need(c.kinds(args) == sig.params, "the arguments are not those that the function takes")
+        return need(c.kinds(s.results) == sig.results, "the function has other results")
+      },
+      .None => return .Ok,
+    },
+    .Write(at, width, v) => {
+      try need(s.results.len() == 0, "a write has no result")
+      try c.address(at)
+      return need(c.fits(width, c.f.kind_of(v)), "a value of another width is written")
+    },
+    _ => {},
+  }
+  try need(s.results.len() == 1, "one result is needed")
+  kind := c.f.kind_of(s.results[0])
+  need(try c.gives(s.op, kind), "the kinds do not fit")
+}
+
+fn fits(_c: Checking, width: Width, kind: Kind) Bool {
+  case width {
+    .Byte1 => kind == .Int32,
+    .Bytes4 => kind == .Int32,
+    .Bytes8 => kind == .Int64 or kind == .Reference,
+    .Float8 => kind == .Float64,
+  }
+}
+
+fn address(c: Checking, at: Address) Result<Void, String> {
+  try need(
+    c.has(at.base, .Reference) or c.has(at.base, .Int64),
+    "the address is no number of 64 bits",
+  )
+  case at.index {
+    .Some(i) => need(c.has(i, .Int64), "the index is no number of 64 bits"),
+    .None => .Ok,
+  }
+}
+
+fn gives(c: Checking, op: Op, kind: Kind) Result<Bool, String> {
+  case op {
+    .ConstInt(n) => .Ok(kind != .Float64 and (kind != .Int32 or n == n << 32 >> 32)),
+    .ConstFloat(_) => .Ok(kind == .Float64),
+    .AddressOf(_) => .Ok(kind == .Reference),
+    .Calculate(_, a, b) => .Ok(is_int(kind) and c.has(a, kind) and c.has(b, kind)),
+    .CalculateFloat(_, a, b) => .Ok(kind == .Float64 and c.has(a, .Float64) and c.has(b, .Float64)),
+    .Convert(op, a) => {
+      (from, to) := conversion(op)
+      .Ok(kind == to and c.has(a, from))
+    },
+    .Compare(_, a, b) => .Ok(kind == .Int32 and c.has(b, c.f.kind_of(a))),
+    .Either(v, a, b) => .Ok(c.has(v, .Int32) and c.has(a, kind) and c.has(b, kind)),
+    .Read(at, width, _) => {
+      try c.address(at)
+      .Ok(c.fits(width, kind))
+    },
+    .Write(_, _, _) => .Ok(false),
+    .Call(_, _) => .Ok(false),
+  }
+}
+
+/// The signature, if it is known here.
+fn callee(c: Checking, callee: Callee) Result<Signature?, String> {
+  case callee {
+    .Known(sym) => .Ok(.Some(try c.signatures[sym].ok_or("there is no function ${sym}"))),
+    .Closure(_) => .Ok(.None),
+    .OfC(_) => .Ok(.None),
+  }
+}
+
+fn end(c: Checking, end: End) Result<Void, String> {
+  case end {
+    .Go(jump) => c.handed_over(jump.args, jump.to),
+    .Branch(v, _, _) => need(c.has(v, .Int32), "the condition is no Int32"),
+    .Choose(v, _, _) => need(c.has(v, .Int32), "the choice is no Int32"),
+    .Return(vs) => need(
+      c.kinds(vs) == c.f.results,
+      "the results have other kinds than the function",
+    ),
+    .TailCall(callee, args) => case try c.callee(callee) {
+      .Some(sig) => {
+        try need(c.kinds(args) == sig.params, "the arguments are not those that the function takes")
+        need(sig.results == c.f.results, "the last call has other results than the function")
+      },
+      .None => .Ok,
+    },
+    .Trap(_) => .Ok,
+    .Never => .Ok,
+  }
+}
+
+fn handed_over(c: Checking, args: Vector<Value>, to: BlockId) Result<Void, String> {
+  need(
+    c.kinds(args) == c.kinds(c.f.blocks[to.id].params),
+    "values of other kinds are handed over than block ${to.id} takes",
+  )
+}

@@ -1,0 +1,648 @@
+//! SSA from a function of `LinkedModule`.
+//!
+//! Its code is nested and has no `goto`, so one pass is enough. While it goes through the instructions, it knows which value each
+//! local has. Where several ways meet, behind an `If` or a `Block`, a local becomes a parameter if the ways bring different values.
+//! At the start of a loop only one way is known, so there each local that the loop sets becomes a parameter. `without_unused`
+//! removes those that nobody needs.
+
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.ssa.{
+  Arithmetic, Block, BlockId, Comparison, End, FloatArithmetic, Function, Kind, OneOperand, Op,
+  Signature, TrapReason, Value,
+}
+use compiler.codegen.native.unused.{without_unused}
+use compiler.codegen.refs.{inside}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+use lib.source.span
+use lib.source.span.{Span}
+
+pub type Signatures = Dict<String, Signature>
+
+pub fn signatures(linked: LinkedModule) Signatures {
+  out: Signatures = Dict.new()
+  for f in linked.funcs {
+    out[f.name] = .{ params: f.params.map(kind_of), results: f.results.map(kind_of) }
+  }
+  out
+}
+
+fn kind_of(ty: ValType) Kind {
+  case ty {
+    .I8 => .Int32,
+    .I32 => .Int32,
+    .I64 => .Int64,
+    .F64 => .Float64,
+    .Anyref => .Reference,
+    .I31ref => .Reference,
+    .Funcref => .Reference,
+    .Ref(_, _) => .Reference,
+  }
+}
+
+/// A way to a point that is not written yet: from the end of a block, with the values of the locals there.
+type Arrival = .{ from: BlockId, locals: Vector<Value>, result: Value? }
+
+/// Where a jump to a label leads.
+type Place = {
+  // A loop, which hands over the values of these locals.
+  Again(BlockId, Vector<Int>),
+  // Behind a block, with a result if it has one.
+  Behind(Vector<Arrival>, ValType?),
+}
+
+type Target = .{ label: String, place: Place }
+
+/// The function while it is written. The last block is the one that steps are added to.
+type Making = .{
+  kinds: Vector<Kind>,
+  blocks: Vector<Block>,
+  locals: Vector<Value>,
+  // The operand stack of the innermost body.
+  stack: Vector<Value>,
+  // The blocks and loops around the instruction, the innermost one last.
+  targets: Vector<Target>,
+  // Whether control reaches this point. What follows a jump is never run, and not written.
+  live: Bool,
+  span: Span,
+  // The values that are known to be this number.
+  constants: Dict<Int, Int>,
+}
+
+type Context = .{ signatures: Signatures, results: Int }
+
+pub fn make_ssa(f: FuncDef, signatures: Signatures) Result<Function, String> {
+  ctx := Context.{ signatures, results: f.results.len() }
+  made := ctx
+    .function(f)
+    .map_err(fn(problem) {
+      "${f.name}: ${problem}"
+    })
+  .Ok(without_unused(try made))
+}
+
+fn function(ctx: Context, f: FuncDef) Result<Function, String> {
+  b := Making.{
+    kinds: [],
+    blocks: [],
+    locals: [],
+    stack: [],
+    targets: [],
+    live: true,
+    span: span.unknown(),
+    constants: Dict.new(),
+  }
+  for ty in f.params {
+    (after, v) := b.new_value(kind_of(ty))
+    b = after
+    b.locals = .append(v)
+  }
+  b = .begin(b.locals)
+  for ty in f.locals {
+    kind := kind_of(ty)
+    b = .push_op(
+      kind,
+      case kind {
+        .Float64 => .ConstFloat(0.0),
+        _ => .ConstInt(0),
+      },
+    )
+    b.locals = .append(b.peek(0))
+    b.stack = []
+  }
+  b = try ctx.instrs(f.body, b)
+  if b.live {
+    b = .leave(.Return(b.top(ctx.results)))
+  }
+  .Ok(.{ name: f.name, kinds: b.kinds, results: f.results.map(kind_of), blocks: b.blocks })
+}
+
+// ── Values and steps ───────────────────────────────────────────────────
+fn new_value(b: Making, kind: Kind) (Making, Value) {
+  v := Value.{ id: b.kinds.len() }
+  b.kinds = .append(kind)
+  (b, v)
+}
+
+fn peek(b: Making, depth: Int) Value {
+  b.stack[b.stack.len() - 1 - depth]
+}
+
+/// The last `n` operands, the deepest one first.
+fn top(b: Making, n: Int) Vector<Value> {
+  b.stack.slice(b.stack.len() - n, b.stack.len())
+}
+
+fn drop_operands(b: Making, n: Int) Making {
+  b.stack = .slice(0, b.stack.len() - n)
+  b
+}
+
+fn push(b: Making, v: Value) Making {
+  b.stack = .append(v)
+  b
+}
+
+fn add_step(b: Making, results: Vector<Value>, op: Op) Making {
+  at := b.blocks.len() - 1
+  b.blocks[at].steps = .append(.{ results, op, span: b.span })
+  b
+}
+
+fn push_op(b: Making, kind: Kind, op: Op) Making {
+  (after, v) := b.new_value(kind)
+  b = after
+  case op {
+    .ConstInt(n) => b.constants[v.id] = n,
+    _ => {},
+  }
+  b.add_step([v], op).push(v)
+}
+
+/// The step instead of its `n` operands.
+fn replace(b: Making, n: Int, kind: Kind, op: Op) Making {
+  b.drop_operands(n).push_op(kind, op)
+}
+
+fn calculate(b: Making, kind: Kind, op: Arithmetic) Making {
+  b.replace(2, kind, .Calculate(op, b.peek(1), b.peek(0)))
+}
+
+fn calculate_float(b: Making, op: FloatArithmetic) Making {
+  b.replace(2, .Float64, .CalculateFloat(op, b.peek(1), b.peek(0)))
+}
+
+fn convert(b: Making, kind: Kind, op: OneOperand) Making {
+  b.replace(1, kind, .Convert(op, b.peek(0)))
+}
+
+fn compare(b: Making, op: Comparison) Making {
+  b.replace(2, .Int32, .Compare(op, b.peek(1), b.peek(0)))
+}
+
+// ── Blocks ─────────────────────────────────────────────────────────────
+fn begin(b: Making, params: Vector<Value>) Making {
+  b.blocks = .append(.{ params, steps: [], end: .Never, span: b.span })
+  b.live = true
+  b
+}
+
+fn here(b: Making) BlockId {
+  .{ id: b.blocks.len() - 1 }
+}
+
+/// The block that `begin` makes next.
+fn next(b: Making) BlockId {
+  .{ id: b.blocks.len() }
+}
+
+fn end_with(b: Making, end: End) Making {
+  at := b.here().id
+  b.blocks[at].end = end
+  b.blocks[at].span = b.span
+  b
+}
+
+fn leave(b: Making, end: End) Making {
+  b = .end_with(end)
+  b.live = false
+  b
+}
+
+fn arrival(b: Making, has_result: Bool) Arrival {
+  result := if has_result {
+    Option.Some(b.peek(0))
+  } else {
+    .None
+  }
+  .{ from: b.here(), locals: b.locals, result }
+}
+
+/// Goes on where all of `arrivals` meet. What the operand stack has there is only the result.
+fn join(b: Making, arrivals: Vector<Arrival>, ty: ValType?) Making {
+  b.stack = []
+  if arrivals.len() == 0 {
+    b.live = false
+    return b
+  }
+  first := arrivals[0]
+  b.locals = first.locals
+  if arrivals.len() == 1 and first.from == b.here() {
+    // The only way is the one from the code before.
+    b.live = true
+    return case first.result {
+      .Some(v) => b.push(v),
+      .None => b,
+    }
+  }
+
+  params: Vector<Value> = []
+  args: Vector<Vector<Value>> = arrivals.map(fn(_) {
+    []
+  })
+  for v, i in first.locals {
+    if arrivals.any(fn(a) { a.locals[i] != v }) {
+      (after, param) := b.new_value(b.kinds[v.id])
+      b = after
+      b.locals[i] = param
+      params = .append(param)
+      for a, k in arrivals {
+        args[k] = .append(a.locals[i])
+      }
+    }
+  }
+  case ty {
+    .Some(vt) => {
+      (after, param) := b.new_value(kind_of(vt))
+      b = after.push(param)
+      params = .append(param)
+      for a, k in arrivals {
+        args[k] = .append(a.result.unwrap())
+      }
+    },
+    .None => {},
+  }
+  for a, k in arrivals {
+    b.blocks[a.from.id].end = .Go(.{ to: b.next(), args: args[k] })
+  }
+  b.begin(params)
+}
+
+/// Goes to one of two blocks. The first one traps, and what follows is written into the second one.
+fn trap_if(b: Making, wrong: Value, reason: TrapReason) Making {
+  trap := b.next()
+  after := BlockId.{ id: trap.id + 1 }
+  b.end_with(.Branch(wrong, trap, after)).begin([]).end_with(.Trap(reason)).begin([])
+}
+
+// ── Division and conversion ────────────────────────────────────────────
+
+// Both operands stay on the stack.
+fn check_division(b: Making, kind: Kind, smallest: Int, quotient: Bool) Making {
+  a := b.peek(1)
+  d := b.peek(0)
+  known := b.constants[d.id]
+  if known.is_some() and known != .Some(0) and known != .Some(-1) {
+    return b
+  }
+  b = .push_op(kind, .ConstInt(0)).push(d).compare(.Equal)
+  b = .trap_if(b.peek(0), .DivisionByZero).drop_operands(1)
+  if quotient {
+    b = .push_op(kind, .ConstInt(-1)).push(d).compare(.Equal)
+    b = .push_op(kind, .ConstInt(smallest)).push(a).compare(.Equal)
+    b = .calculate(.Int32, .And)
+    b = .trap_if(b.peek(0), .QuotientTooLarge).drop_operands(1)
+  }
+  b
+}
+
+fn divide(b: Making, kind: Kind, op: Arithmetic) Making {
+  smallest := case kind {
+    .Int32 => -2147483648,
+    _ => -9223372036854775807 - 1,
+  }
+  b.check_division(kind, smallest, op == .DivSigned).calculate(kind, op)
+}
+
+fn float_to_int(b: Making) Making {
+  x := b.peek(0)
+  limit := 9223372036854775808.0
+  b = .push_op(.Float64, .ConstFloat(-limit)).push(x).compare(.LessEqual)
+  b = .push(x).push_op(.Float64, .ConstFloat(limit)).compare(.Less)
+  b = .calculate(.Int32, .And).push_op(.Int32, .ConstInt(0)).compare(.Equal)
+  b.trap_if(b.peek(0), .FloatNotAnInt).drop_operands(1).convert(.Int64, .ToInt)
+}
+
+// ── Control flow ───────────────────────────────────────────────────────
+fn instrs(ctx: Context, body: Vector<Instr>, b: Making) Result<Making, String> {
+  for instr in body {
+    if !b.live {
+      break
+    }
+    b = try ctx.instr(instr, b)
+  }
+  .Ok(b)
+}
+
+/// Runs a body that starts with an empty stack, and adds its end to the ways that lead behind it.
+fn nested(ctx: Context, b: Making, body: Vector<Instr>, ty: ValType?, arrivals: Vector<Arrival>) Result<
+  (Making, Vector<Arrival>),
+  String,
+> {
+  b.stack = []
+  b = try ctx.instrs(body, b)
+  .Ok(
+    if b.live {
+      (b, arrivals.append(b.arrival(ty.is_some())))
+    } else {
+      (b, arrivals)
+    },
+  )
+}
+
+/// What was on the stack before a body, below what came out of it.
+fn on_top_of(b: Making, outer: Vector<Value>) Making {
+  b.stack = outer.concat(b.stack)
+  b
+}
+
+fn if_else(ctx: Context, b: Making, ty: ValType?, yes: Vector<Instr>, no: Vector<Instr>) Result<
+  Making,
+  String,
+> {
+  condition := b.peek(0)
+  b = .drop_operands(1)
+  outer := b.stack
+  locals := b.locals
+  from := b.here()
+  first := b.next()
+  b = .end_with(.Never).begin([])
+  (after_yes, arrivals) := try ctx.nested(b, yes, ty, [])
+  b = after_yes
+  b.blocks[from.id].end = .Branch(condition, first, b.next())
+  b = .begin([])
+  b.locals = locals
+  (after_no, both) := try ctx.nested(b, no, ty, arrivals)
+  .Ok(after_no.join(both, ty).on_top_of(outer))
+}
+
+fn block(ctx: Context, b: Making, label: String, ty: ValType?, body: Vector<Instr>) Result<
+  Making,
+  String,
+> {
+  outer := b.stack
+  b.targets = .append(.{ label, place: .Behind([], ty) })
+  (after, last) := try ctx.nested(b, body, ty, [])
+  b = after
+  arrivals := case b.targets[b.targets.len() - 1].place {
+    .Behind(jumps, _) => jumps.concat(last),
+    .Again(_, _) => error("internal: a block became a loop"),
+  }
+  b.targets = .slice(0, b.targets.len() - 1)
+  .Ok(b.join(arrivals, ty).on_top_of(outer))
+}
+
+fn loop(ctx: Context, b: Making, label: String, ty: ValType?, body: Vector<Instr>) Result<
+  Making,
+  String,
+> {
+  outer := b.stack
+  set := set_locals(body, Dict.new()).keys()
+  start := b.next()
+  b = .end_with(.Go(.{ to: start, args: set.map(fn(i) { b.locals[i] }) }))
+  params: Vector<Value> = []
+  for i in set {
+    (after, param) := b.new_value(b.kinds[b.locals[i].id])
+    b = after
+    b.locals[i] = param
+    params = .append(param)
+  }
+  b = .begin(params)
+  b.targets = .append(.{ label, place: .Again(start, set) })
+  (after, _) := try ctx.nested(b, body, ty, [])
+  b = after
+  b.targets = .slice(0, b.targets.len() - 1)
+
+  // Only the end of the body leads behind a loop.
+  .Ok(b.on_top_of(outer))
+}
+
+fn set_locals(body: Vector<Instr>, found: Dict<Int, Bool>) Dict<Int, Bool> {
+  for instr in body {
+    found = case instr {
+      .LocalSet(i) => found.set(i, true),
+      .LocalTee(i) => found.set(i, true),
+      _ => set_locals(inside(instr), found),
+    }
+  }
+  found
+}
+
+fn jump(b: Making, label: String) Result<Making, String> {
+  for back in 0..b.targets.len() {
+    i := b.targets.len() - 1 - back
+    if b.targets[i].label == label {
+      return .Ok(
+        case b.targets[i].place {
+          .Again(start, set) => b.leave(.Go(.{ to: start, args: set.map(fn(l) { b.locals[l] }) })),
+          .Behind(arrivals, ty) => {
+            b.targets[i].place = .Behind(arrivals.append(b.arrival(ty.is_some())), ty)
+            b.leave(.Never)
+          },
+        },
+      )
+    }
+  }
+  .Err("no label ${label} around a jump")
+}
+
+fn jump_if(b: Making, label: String) Result<Making, String> {
+  condition := b.peek(0)
+  yes := b.next()
+  no := BlockId.{ id: yes.id + 1 }
+  b = .drop_operands(1).end_with(.Branch(condition, yes, no)).begin([])
+  .Ok((try b.jump(label)).begin([]))
+}
+
+fn jump_table(b: Making, labels: Vector<String>, default: String) Result<Making, String> {
+  value := b.peek(0)
+  first := b.next().id
+  blocks := collect i in 0..labels.len() {
+    BlockId.{ id: first + i }
+  }
+  b = .drop_operands(1).end_with(.Choose(value, blocks, .{ id: first + labels.len() }))
+  for label in labels.append(default) {
+    b = try b.begin([]).jump(label)
+  }
+  .Ok(b)
+}
+
+fn signature_of(ctx: Context, sym: String) Result<Signature, String> {
+  ctx.signatures[sym].ok_or(
+    "no support for calls of ${sym}, which is not a function of the program",
+  )
+}
+
+fn direct_call(ctx: Context, b: Making, sym: String) Result<Making, String> {
+  sig := try ctx.signature_of(sym)
+  args := b.top(sig.params.len())
+  b = .drop_operands(args.len())
+  results: Vector<Value> = []
+  for kind in sig.results {
+    (after, v) := b.new_value(kind)
+    b = after
+    results = .append(v)
+  }
+  b = .add_step(results, .Call(.Known(sym), args))
+  b.stack = .concat(results)
+  .Ok(b)
+}
+
+// ── All instructions ───────────────────────────────────────────────────
+fn unsupported(name: String) Result<Making, String> {
+  .Err("no support for ${name}")
+}
+
+fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
+  case instr {
+    // Locals
+    .LocalGet(i) => .Ok(b.push(b.locals[i])),
+    .LocalSet(i) => {
+      b.locals[i] = b.peek(0)
+      .Ok(b.drop_operands(1))
+    },
+    .LocalTee(i) => {
+      b.locals[i] = b.peek(0)
+      .Ok(b)
+    },
+    // Constants
+    .I32Const(n) => .Ok(b.push_op(.Int32, .ConstInt(n))),
+    .I64Const(n) => .Ok(b.push_op(.Int64, .ConstInt(n))),
+    .F64Const(x) => .Ok(b.push_op(.Float64, .ConstFloat(x))),
+    // Integers of 32 bits
+    .I32Add => .Ok(b.calculate(.Int32, .Add)),
+    .I32Sub => .Ok(b.calculate(.Int32, .Sub)),
+    .I32Mul => .Ok(b.calculate(.Int32, .Mul)),
+    .I32DivS => .Ok(b.divide(.Int32, .DivSigned)),
+    .I32RemS => .Ok(b.divide(.Int32, .RemSigned)),
+    .I32And => .Ok(b.calculate(.Int32, .And)),
+    .I32Or => .Ok(b.calculate(.Int32, .Or)),
+    .I32Xor => .Ok(b.calculate(.Int32, .Xor)),
+    .I32Shl => .Ok(b.calculate(.Int32, .ShiftLeft)),
+    .I32ShrU => .Ok(b.calculate(.Int32, .ShiftRightUnsigned)),
+    .I32Eqz => .Ok(b.push_op(.Int32, .ConstInt(0)).compare(.Equal)),
+    .I32Eq => .Ok(b.compare(.Equal)),
+    .I32Ne => .Ok(b.compare(.NotEqual)),
+    .I32LtS => .Ok(b.compare(.Less)),
+    .I32GtS => .Ok(b.compare(.Greater)),
+    .I32LeS => .Ok(b.compare(.LessEqual)),
+    .I32GeS => .Ok(b.compare(.GreaterEqual)),
+    .I32LtU => .Ok(b.compare(.LessUnsigned)),
+    .I32GtU => .Ok(b.compare(.GreaterUnsigned)),
+    .I32LeU => .Ok(b.compare(.LessEqualUnsigned)),
+    .I32GeU => .Ok(b.compare(.GreaterEqualUnsigned)),
+    // Integers of 64 bits
+    .I64Add => .Ok(b.calculate(.Int64, .Add)),
+    .I64Sub => .Ok(b.calculate(.Int64, .Sub)),
+    .I64Mul => .Ok(b.calculate(.Int64, .Mul)),
+    .I64DivS => .Ok(b.divide(.Int64, .DivSigned)),
+    .I64RemS => .Ok(b.divide(.Int64, .RemSigned)),
+    .I64And => .Ok(b.calculate(.Int64, .And)),
+    .I64Or => .Ok(b.calculate(.Int64, .Or)),
+    .I64Xor => .Ok(b.calculate(.Int64, .Xor)),
+    .I64Shl => .Ok(b.calculate(.Int64, .ShiftLeft)),
+    .I64ShrS => .Ok(b.calculate(.Int64, .ShiftRight)),
+    .I64ShrU => .Ok(b.calculate(.Int64, .ShiftRightUnsigned)),
+    .I64Eqz => .Ok(b.push_op(.Int64, .ConstInt(0)).compare(.Equal)),
+    .I64Eq => .Ok(b.compare(.Equal)),
+    .I64Ne => .Ok(b.compare(.NotEqual)),
+    .I64LtS => .Ok(b.compare(.Less)),
+    .I64GtS => .Ok(b.compare(.Greater)),
+    .I64LeS => .Ok(b.compare(.LessEqual)),
+    .I64GeS => .Ok(b.compare(.GreaterEqual)),
+    .I64LtU => .Ok(b.compare(.LessUnsigned)),
+    // Floats
+    .F64Add => .Ok(b.calculate_float(.AddFloat)),
+    .F64Sub => .Ok(b.calculate_float(.SubFloat)),
+    .F64Mul => .Ok(b.calculate_float(.MulFloat)),
+    .F64Div => .Ok(b.calculate_float(.DivFloat)),
+    .F64Min => .Ok(b.calculate_float(.MinFloat)),
+    .F64Max => .Ok(b.calculate_float(.MaxFloat)),
+    .F64Eq => .Ok(b.compare(.Equal)),
+    .F64Ne => .Ok(b.compare(.NotEqual)),
+    .F64Lt => .Ok(b.compare(.Less)),
+    .F64Gt => .Ok(b.compare(.Greater)),
+    .F64Le => .Ok(b.compare(.LessEqual)),
+    .F64Ge => .Ok(b.compare(.GreaterEqual)),
+    .F64Neg => .Ok(b.convert(.Float64, .Negate)),
+    .F64Abs => .Ok(b.convert(.Float64, .Absolute)),
+    .F64Ceil => .Ok(b.convert(.Float64, .RoundUp)),
+    .F64Floor => .Ok(b.convert(.Float64, .RoundDown)),
+    .F64Trunc => .Ok(b.convert(.Float64, .RoundToZero)),
+    .F64Sqrt => .Ok(b.convert(.Float64, .SquareRoot)),
+    // Conversions
+    .I32WrapI64 => .Ok(b.convert(.Int32, .LowerHalf)),
+    .I64ExtendI32S => .Ok(b.convert(.Int64, .WithSign)),
+    .I64ExtendI32U => .Ok(b.convert(.Int64, .WithZeros)),
+    .F64ConvertI64S => .Ok(b.convert(.Float64, .ToFloat)),
+    .I64TruncF64S => .Ok(b.float_to_int()),
+    .I64ReinterpretF64 => .Ok(b.convert(.Int64, .Bits)),
+    .F64ReinterpretI64 => .Ok(b.convert(.Float64, .FromBits)),
+    // Like `tw_i31`. `Void` is one of these, where it needs a value.
+    .RefI31 => .Ok(
+      b
+        .push_op(.Int32, .ConstInt(1))
+        .calculate(.Int32, .ShiftLeft)
+        .push_op(.Int32, .ConstInt(1))
+        .calculate(.Int32, .Or)
+        .convert(.Reference, .InReference),
+    ),
+    .Select => .Ok(b.replace(3, b.kinds[b.peek(2).id], .Either(b.peek(0), b.peek(2), b.peek(1)))),
+    // Calls
+    .Call(sym) => ctx.direct_call(b, sym),
+    .ReturnCall(sym) => {
+      sig := try ctx.signature_of(sym)
+      .Ok(b.leave(.TailCall(.Known(sym), b.top(sig.params.len()))))
+    },
+    // Control flow
+    .Drop => .Ok(b.drop_operands(1)),
+    .Return => .Ok(b.leave(.Return(b.top(ctx.results)))),
+    .Unreachable => .Ok(b.leave(.Trap(.Unreachable))),
+    .Nop => .Ok(b),
+    .If(ty, yes, no) => ctx.if_else(b, ty, yes, no),
+    .Block(label, ty, body) => ctx.block(b, label, ty, body),
+    .Loop(label, ty, body) => ctx.loop(b, label, ty, body),
+    .Br(label) => b.jump(label),
+    .BrIf(label) => b.jump_if(label),
+    .BrTable(labels, default) => b.jump_table(labels, default),
+    // Without effect on the program. Where the code goes that is hardly ever run is for later.
+    .SpanMark(at) => {
+      b.span = at
+      .Ok(b)
+    },
+    .Unlikely => .Ok(b),
+    // Not yet
+    .I32Popcnt => unsupported("i32.popcnt"),
+    .F64ReinterpretI32 => unsupported("f64.reinterpret_i32"),
+    .GlobalGet(sym) => unsupported("global.get ${sym}"),
+    .GlobalSet(sym) => unsupported("global.set ${sym}"),
+    .RefNull(_) => unsupported("ref.null"),
+    .RefIsNull => unsupported("ref.is_null"),
+    .RefAsNonNull => unsupported("ref.as_non_null"),
+    .RefEq => unsupported("ref.eq"),
+    .I31GetS => unsupported("i31.get_s"),
+    .I31GetU => unsupported("i31.get_u"),
+    .RefCast(_, _) => unsupported("ref.cast"),
+    .RefTest(_, _) => unsupported("ref.test"),
+    .RefFunc(sym) => unsupported("ref.func ${sym}"),
+    .AnyConvertExtern => unsupported("any.convert_extern"),
+    .ExternConvertAny => unsupported("extern.convert_any"),
+    .StructNew(sym) => unsupported("struct.new ${sym}"),
+    .StructGet(sym, i) => unsupported("struct.get ${sym} ${i}"),
+    .StructGetS(sym, i) => unsupported("struct.get_s ${sym} ${i}"),
+    .StructSet(sym, i) => unsupported("struct.set ${sym} ${i}"),
+    .ArrayNew(sym) => unsupported("array.new ${sym}"),
+    .ArrayNewDefault(sym) => unsupported("array.new_default ${sym}"),
+    .ArrayNewFixed(sym, n) => unsupported("array.new_fixed ${sym} ${n}"),
+    .ArrayNewData(sym, data) => unsupported("array.new_data ${sym} ${data}"),
+    .ArrayGet(sym) => unsupported("array.get ${sym}"),
+    .ArrayGetU(sym) => unsupported("array.get_u ${sym}"),
+    .ArraySet(sym) => unsupported("array.set ${sym}"),
+    .ArrayCompareSwap(sym) => unsupported("a compare and swap in ${sym}"),
+    .StructCompareSwap(sym, i) => unsupported("a compare and swap in ${sym} ${i}"),
+    .ArrayLen => unsupported("array.len"),
+    .ArrayCopy(to, from) => unsupported("array.copy ${to} ${from}"),
+    .CallRef(ty) => unsupported("call_ref ${ty}"),
+    .CallIndirect(ty, _) => unsupported("call_indirect ${ty}"),
+    .ReturnCallRef(ty) => unsupported("return_call_ref ${ty}"),
+    .I32Load8U(_, _) => unsupported("i32.load8_u"),
+    .I32Store8(_, _) => unsupported("i32.store8"),
+    .I32Load(_, _) => unsupported("i32.load"),
+    .I32Store(_, _) => unsupported("i32.store"),
+    .I64Load(_, _) => unsupported("i64.load"),
+    .I64Store(_, _) => unsupported("i64.store"),
+    .F64Load(_, _) => unsupported("f64.load"),
+    .F64Store(_, _) => unsupported("f64.store"),
+    .MemoryGrow => unsupported("memory.grow"),
+    .MemorySize => unsupported("memory.size"),
+  }
+}

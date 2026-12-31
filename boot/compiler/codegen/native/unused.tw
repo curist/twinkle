@@ -1,0 +1,96 @@
+//! Leaves out what nobody uses: steps without effect, and parameters of blocks with what is handed over for them.
+//!
+//! Without this, each variable that a loop sets would go around with it, also those that only hold a value for a moment.
+
+use compiler.codegen.native.ssa.{Function, Jump, Value, can_be_left_out, used, used_at_end}
+
+/// Where a value comes from.
+type Origin = {
+  Param(Int, Int),
+  // By its number in the block.
+  Made(Int, Int),
+}
+
+pub fn without_unused(f: Function) Function {
+  is_used := used_values(f)
+  f.blocks = .map(
+    fn(b) {
+      b.steps = .filter(fn(s) { !can_be_left_out(s.op) or s.results.any(fn(v) { is_used[v.id] }) })
+      b.end = case b.end {
+        .Go(jump) => .Go(only_used(f, jump, is_used)),
+        _ => b.end,
+      }
+      b
+    },
+  )
+  for i in 1..f.blocks.len() {
+    f.blocks[i].params = .filter(fn(p) { is_used[p.id] })
+  }
+  f
+}
+
+fn only_used(f: Function, jump: Jump, is_used: Vector<Bool>) Jump {
+  params := f.blocks[jump.to.id].params
+  jump.args = collect arg, i in jump.args {
+    if !is_used[params[i].id] {
+      continue
+    }
+    arg
+  }
+  jump
+}
+
+fn used_values(f: Function) Vector<Bool> {
+  origins := origins_of(f)
+
+  // The ways into each block that hand values over.
+  jumps: Vector<Vector<Jump>> = f.blocks.map(fn(_) {
+    []
+  })
+  waiting: Vector<Value> = []
+  for b in f.blocks {
+    case b.end {
+      .Go(jump) => jumps[jump.to.id] = .append(jump),
+      _ => waiting = .concat(used_at_end(b.end)),
+    }
+    for s in b.steps {
+      if !can_be_left_out(s.op) {
+        waiting = .concat(used(s.op))
+      }
+    }
+  }
+
+  is_used := Vector.make(f.kinds.len(), false)
+  for waiting.len() > 0 {
+    v := waiting[waiting.len() - 1]
+    waiting = .slice(0, waiting.len() - 1)
+    if is_used[v.id] {
+      continue
+    }
+    is_used[v.id] = true
+    case origins[v.id] {
+      .Param(block, i) => {
+        for jump in jumps[block] {
+          waiting = .append(jump.args[i])
+        }
+      },
+      .Made(block, i) => waiting = .concat(used(f.blocks[block].steps[i].op)),
+    }
+  }
+  is_used
+}
+
+fn origins_of(f: Function) Vector<Origin> {
+  out := Vector.make(f.kinds.len(), Origin.Param(0, 0))
+  for b, at in f.blocks {
+    for p, i in b.params {
+      out[p.id] = .Param(at, i)
+    }
+    for s, i in b.steps {
+      for v in s.results {
+        out[v.id] = .Made(at, i)
+      }
+    }
+  }
+  out
+}

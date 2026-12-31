@@ -1,0 +1,303 @@
+// SSA for the native code generator: what is made of functions, and that the check of it finds mistakes.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.native.check_ssa.{check_ssa}
+use compiler.codegen.native.make_ssa.{Signatures, make_ssa}
+use compiler.codegen.native.ssa.{Block, End, Function, Kind, Op, Signature, Step, TrapReason, Value}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+use lib.source.span
+use tests.helpers.numbers
+use tests.helpers.run_ssa
+use tests.helpers.run_ssa.{Number}
+
+no_functions: Signatures = Dict.new()
+
+fn func(params: Vector<ValType>, locals: Vector<ValType>, body: Vector<Instr>) FuncDef {
+  .{ name: "f", params, results: [.I64], locals, body }
+}
+
+fn made(f: FuncDef) Result<Function, String> {
+  made := try make_ssa(f, no_functions)
+  try check_ssa(made, no_functions)
+  .Ok(made)
+}
+
+fn test_programs_give_the_same_as_wasm() Result<Void, String> {
+  functions := try numbers.functions(numbers.cases)
+  signatures: Signatures = Dict.new()
+  for f in functions {
+    signatures[f.name] = f.signature()
+  }
+  for f in functions {
+    try check_ssa(f, signatures)
+  }
+  program := numbers.program(functions)
+
+  // What `twk run` prints. The outcome of all cases is compared by tools/native/machine_code_check.py.
+  for expected in [
+    ("sum_of_squares", [1000], 332833500),
+    ("fib", [15], 610),
+    ("greatest_divisor", [1071, 462], 21),
+    ("primes", [300], 62),
+    ("swapping", [7], 6999),
+  ] {
+    (name, args, result) := expected
+    outcome := run_ssa.run(
+      program,
+      numbers.symbol(name),
+      args.map(fn(n) {
+        .I(n)
+      }),
+    )
+    case outcome {
+      .Gives(results) => try assert.ok(results[0].same(.I(result)), name),
+      .Trapped(_) => return .Err("${name} trapped"),
+    }
+  }
+  .Ok
+}
+
+fn test_traps() Result<Void, String> {
+  program := numbers.program(try numbers.functions(numbers.cases))
+  trap := fn(name: String, args: Vector<Number>, expected: TrapReason) Result<Void, String> {
+    case run_ssa.run(program, numbers.symbol(name), args) {
+      .Gives(_) => .Err("${name} gave a result"),
+      .Trapped(reason) => assert.ok(reason == expected, name),
+    }
+  }
+  smallest := -9223372036854775807 - 1
+  try trap("quotient", [.I(1), .I(0)], .DivisionByZero)
+  try trap("quotient", [.I(smallest), .I(-1)], .QuotientTooLarge)
+  try trap("rest", [.I(1), .I(0)], .DivisionByZero)
+  try trap("to_int", [.F(9223372036854775808.0), .I(1)], .FloatNotAnInt)
+  trap("to_int", [.F(0.0 / 0.0), .I(1)], .FloatNotAnInt)
+}
+
+// Two variables that swap go around the loop, and nothing else does: not the one that holds a value for a moment.
+fn test_only_what_is_needed_goes_around() Result<Void, String> {
+  f := try made(
+    func(
+      [.I64],
+      [.I64, .I64, .I64],
+      [
+        .Loop(
+          "again",
+          .None,
+          [
+            .LocalGet(1),
+            .LocalSet(3),
+            .LocalGet(2),
+            .LocalSet(1),
+            .LocalGet(3),
+            .LocalSet(2),
+            .LocalGet(0),
+            .I64Const(1),
+            .I64Sub,
+            .LocalTee(0),
+            .I64Const(0),
+            .I64Ne,
+            .BrIf("again"),
+          ],
+        ),
+        .LocalGet(1),
+      ],
+    ),
+  )
+  try assert.equal(f.blocks[1].params.len(), 3)
+  .Ok
+}
+
+fn test_a_value_that_does_not_change_is_no_parameter() Result<Void, String> {
+  f := try made(
+    func(
+      [.I64, .I32],
+      [.I64],
+      [
+        .LocalGet(1),
+        .If(.None, [.LocalGet(0), .LocalSet(2)], [.LocalGet(0), .LocalSet(2)]),
+        .LocalGet(2),
+      ],
+    ),
+  )
+  assert.equal(f.blocks[3].params.len(), 0)
+}
+
+// The operands below a block stay where they are, and its result comes on top.
+fn test_operands_around_a_block() Result<Void, String> {
+  f := try made(
+    func(
+      [.I64, .I32],
+      [],
+      [
+        .I64Const(100),
+        .Block(
+          "out",
+          .Some(.I64),
+          [
+            .I64Const(7),
+            .LocalGet(1),
+            .BrIf("out"),
+            .Drop,
+            .LocalGet(1),
+            .If(.None, [.I64Const(8), .Br("out")], []),
+            .I64Const(9),
+          ],
+        ),
+        .I64Sub,
+      ],
+    ),
+  )
+  program := numbers.program([f])
+  for expected in [(1, 93), (0, 91)] {
+    (condition, result) := expected
+    case run_ssa.run(program, "f", [.I(5), .I(condition)]) {
+      .Gives(results) => try assert.ok(results[0].same(.I(result)), "${condition}"),
+      .Trapped(_) => return .Err("a trap"),
+    }
+  }
+  .Ok
+}
+
+fn test_unsupported_instructions_are_named() Result<Void, String> {
+  for expected in [
+    ([Instr.GlobalGet("counter")], "f: no support for global.get counter"),
+    (
+      [Instr.LocalGet(0), .I32WrapI64, .If(.None, [.StructNew("point"), .Drop], [])],
+      "f: no support for struct.new point",
+    ),
+    (
+      [Instr.Call("print")],
+      "f: no support for calls of print, which is not a function of the program",
+    ),
+  ] {
+    (body, message) := expected
+    case make_ssa(func([.I64], [], body), no_functions) {
+      .Ok(_) => return .Err("nothing was said instead of: ${message}"),
+      .Err(said) => try assert.equal(said, message),
+    }
+  }
+  .Ok
+}
+
+// ── Mistakes that the check has to find ────────────────────────────────
+fn v(id: Int) Value {
+  .{ id }
+}
+
+fn step(result: Int, op: Op) Step {
+  .{ results: [v(result)], op, span: span.unknown() }
+}
+
+fn block(params: Vector<Int>, steps: Vector<Step>, end: End) Block {
+  .{ params: params.map(v), steps, end, span: span.unknown() }
+}
+
+fn test_mistakes_are_found() Result<Void, String> {
+  both := fn(yes: Block, no: Block, after: Block) {
+    [block([0, 1], [], .Branch(v(1), .{ id: 1 }, .{ id: 2 })), yes, no, after]
+  }
+  to_3 := fn(args: Vector<Int>) { End.Go(.{ to: .{ id: 3 }, args: args.map(v) }) }
+  plain := block([], [], to_3([]))
+  mistakes := [
+    (
+      [block([0], [step(2, .ConstInt(1)), step(2, .ConstInt(2))], .Return([v(2)]))],
+      "value 2 is made twice",
+    ),
+    (
+      [block([0], [step(2, .Calculate(.Add, v(0), v(3))), step(3, .ConstInt(1))], .Return([v(2)]))],
+      "block 0: value 3 is used where it need not have been made yet",
+    ),
+    ([block([0], [], .Return([v(5)]))], "block 0: value 5 is used, and never made"),
+    // Made on one of two ways only.
+    (
+      both(block([], [step(2, .ConstInt(1))], to_3([])), plain, block([], [], .Return([v(2)]))),
+      "block 3: value 2 is used where it need not have been made yet",
+    ),
+    (
+      both(block([], [], to_3([0])), plain, block([], [], .Return([v(0)]))),
+      "block 1 hands 1 values over, and block 3 takes 0",
+    ),
+    (
+      both(block([], [], to_3([0])), block([], [], to_3([1])), block([2], [], .Return([v(2)]))),
+      "block 2: values of other kinds are handed over than block 3 takes",
+    ),
+    // A way from a branch has no place for moves here.
+    (
+      [
+        block([0, 1], [], .Branch(v(1), .{ id: 1 }, .{ id: 2 })),
+        block([], [], .Go(.{ to: .{ id: 2 }, args: [] })),
+        block([], [], .Return([v(0)])),
+      ],
+      "a branch leads to block 2, and something else as well",
+    ),
+    ([block([0], [], .Go(.{ to: .{ id: 0 }, args: [v(0)] }))], "block 0 leads to the entry"),
+    (
+      [
+        block([0, 1], [], .Branch(v(1), .{ id: 1 }, .{ id: 2 })),
+        block([], [], .Go(.{ to: .{ id: 3 }, args: [] })),
+        block([], [], .Go(.{ to: .{ id: 4 }, args: [] })),
+        block([], [], .Go(.{ to: .{ id: 4 }, args: [] })),
+        block([], [], .Branch(v(1), .{ id: 5 }, .{ id: 6 })),
+        block([], [], .Go(.{ to: .{ id: 3 }, args: [] })),
+        block([], [], .Return([v(0)])),
+      ],
+      "block 5 jumps back to block 3, and can be reached without it",
+    ),
+    ([block([0], [], .Return([v(0)])), block([], [], .Return([]))], "nothing leads to block 1"),
+    (
+      [
+        block([], [], .Go(.{ to: .{ id: 2 }, args: [] })),
+        block([], [], .Go(.{ to: .{ id: 2 }, args: [] })),
+        block([], [], .Go(.{ to: .{ id: 1 }, args: [] })),
+      ],
+      "block 1 comes before all that lead to it",
+    ),
+    (
+      [block([0], [step(3, .ConstInt(1))], .Return([v(1)]))],
+      "block 0: value 1 is used, and never made",
+    ),
+    (
+      [block([0, 1], [], .Return([v(1)]))],
+      "block 0: the results have other kinds than the function",
+    ),
+    (
+      [block([0, 1], [step(2, .Calculate(.Add, v(0), v(1)))], .Return([v(2)]))],
+      "block 0: step 0: the kinds do not fit",
+    ),
+    (
+      [block([0, 1], [step(2, .Call(.Known("g"), [v(0)]))], .Return([v(2)]))],
+      "block 0: step 0: there is no function g",
+    ),
+    (
+      [block([0, 1], [step(2, .Call(.Known("h"), [v(1)]))], .Return([v(2)]))],
+      "block 0: step 0: the arguments are not those that the function takes",
+    ),
+  ]
+  signatures: Signatures = Dict.new()
+  signatures["h"] = Signature.{ params: [.Int64], results: [.Int64] }
+  kinds: Vector<Kind> = [.Int64, .Int32, .Int64, .Int64]
+  for mistake in mistakes {
+    (blocks, message) := mistake
+    case check_ssa(.{ name: "f", kinds, results: [.Int64], blocks }, signatures) {
+      .Ok(_) => return .Err("not found: ${message}"),
+      .Err(said) => try assert.equal(said, "f: ${message}"),
+    }
+  }
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("native SSA")
+    .test("programs give the same as Wasm", test_programs_give_the_same_as_wasm)
+    .test("traps", test_traps)
+    .test("only what is needed goes around a loop", test_only_what_is_needed_goes_around)
+    .test(
+      "a value that does not change is no parameter",
+      test_a_value_that_does_not_change_is_no_parameter,
+    )
+    .test("operands around a block", test_operands_around_a_block)
+    .test("unsupported instructions are named", test_unsupported_instructions_are_named)
+    .test("the check finds mistakes", test_mistakes_are_found)
+}
