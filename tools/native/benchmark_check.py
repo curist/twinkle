@@ -29,6 +29,22 @@ def checksums(result):
     return error or (cases if cases and code == 0 else f'exit code {code}')
 
 
+def with_few_rounds(folder):
+    """Copies the benchmarks to a folder, and gives the path of a program there by its name."""
+    # As in the repository, since `awfy` uses programs of the folder beside it by their full path.
+    shutil.copytree(f'{ROOT}/examples/performance', f'{folder}/examples/performance')
+    shutil.copy(f'{ROOT}/twinkle.toml', folder)
+    harness = f'{folder}/examples/performance/native/harness.tw'
+    text = open(harness).read()
+    for old, new in ROUNDS.items():
+        if text.count(old) != 1:
+            sys.exit(f'{harness} has no `{old}`')
+        text = text.replace(old, new)
+    with open(harness, 'w') as f:
+        f.write(text)
+    return lambda program: f'{folder}/examples/performance/native/{program}.tw'
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('programs', nargs='*', default=benchmarks.PROGRAMS)
@@ -39,20 +55,10 @@ def main():
     args = p.parse_args()
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
-        # As in the repository, since `awfy` uses programs of the folder beside it by their full path.
-        shutil.copytree(f'{ROOT}/examples/performance', f'{folder}/examples/performance')
-        shutil.copy(f'{ROOT}/twinkle.toml', folder)
-        harness = f'{folder}/examples/performance/native/harness.tw'
-        text = open(harness).read()
-        for old, new in ROUNDS.items():
-            if text.count(old) != 1:
-                sys.exit(f'{harness} has no `{old}`')
-            text = text.replace(old, new)
-        with open(harness, 'w') as f:
-            f.write(text)
+        source_of = with_few_rounds(folder)
 
         def judge(program):
-            source = f'{folder}/examples/performance/native/{program}.tw'
+            source = source_of(program)
             want = checksums(outcome([args.twk, 'run', source]))
             problems = [] if isinstance(want, dict) else [f'on V8: {want}']
             for build in args.builds.split(','):

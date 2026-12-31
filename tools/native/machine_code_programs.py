@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Runs whole programs as our own machine code from memory, and compares them with `twk run`: what they print, the error that ends them,
+and the exit code.
+
+    tools/native/machine_code_programs.py                         the programs of check.py, and all of the following
+    tools/native/machine_code_programs.py FILE_OR_FOLDER ...      others
+    tools/native/machine_code_programs.py --benchmarks            examples/performance/native with few rounds, whose checksums have to be right
+    tools/native/machine_code_programs.py --compiler              the compiler, which checks and compiles itself: with the same output as `twk`
+    tools/native/machine_code_programs.py --tools FOLDER          only builds what tools/native/machine_code/twk needs
+
+boot/tests/make_whole_program.tw makes the code, as a native program itself, and tools/native/machine_code/program.c runs it with the runtime of
+every program. Each one also runs with a collection at each allocation, and with objects that move then, see check.py. Traces are not compared, since
+the code has no tables for them yet. A program that the code generator refuses is counted on its own. Only on macOS with arm64.
+"""
+import argparse
+import collections
+import filecmp
+import os
+import platform
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+from benchmark_check import benchmarks, checksums, with_few_rounds
+from check import HERE, IN_ORDER, PROGRAMS, ROOT, WITH_FOLDER, difference, every, jobs, moving, often, outcome
+
+sys.path.insert(0, f'{HERE}/machine_code')
+from loader import build_loader  # noqa: E402
+
+# The exit codes of make_whole_program.tw.
+REFUSED = 4
+
+
+def build_make(twk, folder):
+    subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/tests/make_whole_program.tw', '-o', f'{folder}/make'], check=True, env={**os.environ, 'TWK': twk})
+
+
+def build_tools(twk, folder):
+    """Two that run code: in one of them tasks take turns in the order of Wasm, see IN_ORDER, and in the other one they run on several threads."""
+    build_make(twk, folder)
+    for name, options in {'loader': [IN_ORDER], 'parallel': []}.items():
+        os.makedirs(f'{folder}/{name}_files', exist_ok=True)
+        os.replace(build_loader(twk, f'{folder}/{name}_files', *options), f'{folder}/{name}')
+
+
+def judge(path, twk, tools, folder):
+    """What is wrong with the program, and why the code generator refuses it, or nothing."""
+    base = f'{folder}/{abs(hash(path))}'
+    p = subprocess.run([f'{tools}/make', path, base], capture_output=True, text=True, env={**os.environ, 'NO_COLOR': '1'})
+    if p.returncode == REFUSED:
+        return [], p.stderr.strip().splitlines()
+    if p.returncode:
+        return [f'there is no code: {p.stderr.strip()[:3000]}'], []
+    want = outcome([*WITH_FOLDER, twk, 'run', path, '--'])
+    problems = []
+    for mode, environment in {'as usual': {}, 'with collections': often(every(path)), 'with objects that move': moving(every(path))}.items():
+        got = outcome([*WITH_FOLDER, f'{tools}/loader', 'run', f'{base}.code', f'{base}.plan'], environment)
+        problems += [f'{mode}: {difference(name, a, b)}' for name, a, b in zip(('prints', 'error', 'exit code'), got, want) if a != b]
+    return problems, []
+
+
+def benchmark_problems(twk, tools, folder):
+    """The benchmarks whose checksums are not those on V8, also with many collections."""
+    source_of = with_few_rounds(folder)
+    failed = 0
+    for program in benchmarks.PROGRAMS:
+        want = checksums(outcome([twk, 'run', source_of(program)]))
+        subprocess.run([f'{tools}/make', source_of(program), f'{folder}/{program}'], check=True)
+        run = [f'{tools}/loader', 'run', f'{folder}/{program}.code', f'{folder}/{program}.plan']
+        wrong = [got for got in (checksums(outcome(run, environment, 600)) for environment in ({}, moving(20011))) if got != want or not isinstance(want, dict)]
+        failed += bool(wrong)
+        print(f'{"FAILED" if wrong else "ok":7}{program}' + ''.join(f'\n  {got}, wanted {want}' for got in wrong), flush=True)
+    return failed
+
+
+def compiler_problems(twk, tools, folder):
+    """The compiler on several threads, which has to write the same bytes as the usual one."""
+    main = f'{ROOT}/boot/main.tw'
+    subprocess.run([f'{tools}/make', main, f'{folder}/twk'], check=True)
+    ours = [f'{tools}/parallel', 'run', f'{folder}/twk.code', f'{folder}/twk.plan']
+    failed = 0
+    for name, environment in {'as usual': {}, 'with collections': moving(1000003)}.items():
+        if outcome([*ours, 'check', main], environment, 600) != outcome([twk, 'check', main]):
+            failed += 1
+            print(f'FAILED the compiler checks itself, {name}')
+    subprocess.run([twk, 'build', main, '-o', f'{folder}/wanted.wasm'], check=True, stdout=subprocess.DEVNULL)
+    outcome([*ours, 'build', main, '-o', f'{folder}/got.wasm'])
+    if not os.path.exists(f'{folder}/got.wasm') or not filecmp.cmp(f'{folder}/got.wasm', f'{folder}/wanted.wasm', shallow=False):
+        failed += 1
+        print('FAILED the compiler compiles itself: other bytes')
+    print(f'the compiler: {failed} failed', flush=True)
+    return failed
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('paths', nargs='*')
+    p.add_argument('--benchmarks', action='store_true')
+    p.add_argument('--compiler', action='store_true')
+    p.add_argument('--twk', default=os.path.abspath(os.environ.get('TWK', f'{ROOT}/target/twk')))
+    p.add_argument('--tools', help='a folder for what runs programs, which is kept')
+    p.add_argument('--jobs', type=int, default=jobs(os.cpu_count()))
+    args = p.parse_args()
+    if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
+        print('nothing to do: machine code is only made for macOS on arm64 so far')
+        return 0
+    if args.tools:
+        os.makedirs(args.tools, exist_ok=True)
+        build_tools(args.twk, args.tools)
+        return 0
+    everything = not (args.paths or args.benchmarks or args.compiler)
+    files = []
+    for path in PROGRAMS if everything else args.paths:
+        if os.path.isdir(path):
+            files += sorted(os.path.join(d, f) for d, _, fs in os.walk(path) for f in fs if f.endswith('.tw'))
+        else:
+            files.append(os.path.abspath(path))
+    failed, refused = 0, collections.Counter()
+    with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
+        tools = os.environ.get('MACHINE_CODE') or folder
+        if tools == folder:
+            build_tools(args.twk, folder)
+        if args.benchmarks or everything:
+            failed += benchmark_problems(args.twk, tools, folder)
+        if args.compiler or everything:
+            failed += compiler_problems(args.twk, tools, folder)
+        for path, (problems, reasons) in zip(files, pool.map(lambda f: judge(f, args.twk, tools, folder), files)):
+            name = os.path.relpath(path, ROOT)
+            if problems:
+                failed += 1
+                print(f'FAILED   {name}\n  ' + '\n  '.join(problems), flush=True)
+            if reasons:
+                refused[name] = len(reasons)
+                print(f'refused  {name}\n  ' + '\n  '.join(reasons[:5]), flush=True)
+    print(f'\n{len(files)} programs, {failed} failed, {len(refused)} refused')
+    return 1 if failed or refused else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

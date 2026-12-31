@@ -1,0 +1,21 @@
+#!/bin/sh
+# Stands for `twk` in tests that call `twk run`: runs machine code from memory. MACHINE_CODE is a folder that
+# `tools/native/machine_code_programs.py --tools FOLDER` has filled. What the compiler refuses goes to the usual one, which says why.
+set -u
+[ "${1:-}" = run ] || exit 2
+shift
+entry="$1"
+shift
+folder=$(mktemp -d)
+# What is asked of the collector is meant for the program, and `make` is a native program itself.
+env -u TW_GC_CHECK -u TW_GC_EVERY -u TW_GC_MOVE -u TW_GC_STATS "$MACHINE_CODE/make" "$entry" "$folder/program"
+code=$?
+if [ $code -eq 0 ]; then
+  "$MACHINE_CODE/loader" run "$folder/program.code" "$folder/program.plan" "$@"
+  code=$?
+elif [ $code -eq 3 ]; then
+  "${TWK:-$(dirname "$0")/../../../target/twk}" run "$entry" "$@"
+  code=$?
+fi
+rm -rf "$folder"
+exit $code
