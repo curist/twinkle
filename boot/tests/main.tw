@@ -217,6 +217,7 @@ use .suites.stdlib_http_parser_suite
 use .suites.stdlib_http_router_suite
 use .suites.stdlib_http_status_suite
 use .suites.stdlib_http_suite
+use .suites.stdlib_http_writer_suite
 use .suites.stdlib_json_suite
 use .suites.stdlib_math_suite
 use .suites.stdlib_net_suite
@@ -429,6 +430,7 @@ suites := [
   stdlib_http_status_suite.suite(),
   stdlib_http_router_suite.suite(),
   stdlib_http_parser_suite.suite(),
+  stdlib_http_writer_suite.suite(),
   utf16_suite.suite(),
   line_index_suite.suite(),
   lines_and_statements_suite.suite(),

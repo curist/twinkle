@@ -1,0 +1,129 @@
+//! From responses to the bytes of a connection. It knows of no connection, as the parser. For the server of `@std.http`.
+
+use .headers.{Headers}
+use .parser.{Incoming}
+use .response.{Body, Response}
+use .status.{Status}
+use .tokens.{is_control, is_token}
+
+/// What goes out for a response: these bytes, and then the pieces of a stream, if there is one. The connection can take the next request
+/// afterwards if `stays_open`.
+pub type Message = .{ bytes: Vector<Byte>, stream: Stream?, stays_open: Bool }
+
+/// A body that is made while it goes out: each piece as a `chunk` and a `last_chunk` at the end, or, for a client that does not know
+/// chunks, just the pieces, and the end of the connection is their end.
+pub type Stream = .{ produce: fn(Channel<Vector<Byte>>) Void, in_chunks: Bool }
+
+/// What answers this request, or why this response cannot be sent. Then nothing of it should be.
+///
+/// The server decides about everything that belongs to the connection, so headers for that are left out, but a handler can ask for its
+/// end with `Connection: close`. A client gets no body where it does not expect one.
+pub fn message(res: Response, to: Incoming) Message!String {
+  if res.status.to_int() < 200 or res.status.to_int() > 999 {
+    return .Err("${res.status.to_int()} is no status for an answer")
+  }
+  for (name, value) in res.headers.to_vector() {
+    try check_header(name, value)
+  }
+
+  head_only := to.request.method == .Head
+  no_body := res.status == .NoContent or res.status == .NotModified
+  stream := stream_of(res.body, to.takes_chunks)
+  in_chunks := stream.is_some() and to.takes_chunks
+  length: Int? = case res.body {
+    .Bytes(bytes) => .Some(bytes.len()),
+    // For `HEAD`, a handler may have left out what it would have sent for `GET`.
+    .Empty => if head_only {
+      .None
+    } else {
+      .Some(0)
+    },
+    .Stream(_) => .None,
+  }
+
+  // The end of the connection is the end of such a body.
+  until_end := stream.is_some() and !in_chunks and !no_body and !head_only
+  stays_open := to.stays_open and !until_end and !asks_for_close(res.headers)
+
+  headers := res.headers
+    .remove("Content-Length")
+    .remove("Transfer-Encoding")
+    .remove("Connection")
+    .remove("Keep-Alive")
+  if !no_body {
+    case length {
+      .Some(n) => headers = .add("Content-Length", n.to_string()),
+      .None => if in_chunks {
+        headers = .add("Transfer-Encoding", "chunked")
+      },
+    }
+  }
+
+  // Without this header, a connection stays open in 1.1 and ends in 1.0.
+  if !stays_open {
+    headers = .add("Connection", "close")
+  } else if !to.takes_chunks {
+    headers = .add("Connection", "keep-alive")
+  }
+
+  head := head_bytes(res.status, headers)
+  if no_body or head_only {
+    return .Ok(.{ bytes: head, stream: .None, stays_open })
+  }
+  bytes := case res.body {
+    .Bytes(body) => head.concat(body),
+    _ => head,
+  }
+  .Ok(.{ bytes, stream, stays_open })
+}
+
+/// One piece of a stream. Without bytes it is nothing, because a chunk of none ends the body.
+pub fn chunk(bytes: Vector<Byte>) Vector<Byte> {
+  if bytes.is_empty() {
+    return []
+  }
+  "${bytes.len().to_hex()}\r\n".utf8_bytes().concat(bytes).append('\r').append('\n')
+}
+
+/// The end of a stream in chunks. Without it, the client knows that something is missing.
+pub fn last_chunk() Vector<Byte> {
+  "0\r\n\r\n".utf8_bytes()
+}
+
+fn stream_of(body: Body, in_chunks: Bool) Stream? {
+  case body {
+    .Stream(produce) => .Some(.{ produce, in_chunks }),
+    _ => .None,
+  }
+}
+
+// A line end in a value would begin another header, or another response, and input often ends up in a value.
+fn check_header(name: String, value: String) Void!String {
+  if !is_token(name) {
+    return .Err("a header cannot have the name '${name}'")
+  }
+  if value.utf8_bytes().any(is_control) {
+    return .Err("the value of the header `${name}` has a control character")
+  }
+  .Ok
+}
+
+fn asks_for_close(headers: Headers) Bool {
+  headers
+    .all("Connection")
+    .flat_map(fn(value) { value.split(",") })
+    .any(fn(word) { word.trim().to_ascii_lower() == "close" })
+}
+
+fn head_bytes(status: Status, headers: Headers) Vector<Byte> {
+  lines := headers
+    .to_vector()
+    .map(fn(h) {
+      "${h._0}: ${h._1}\r\n"
+    })
+    .join("")
+
+  // A number without a name has a space after it too.
+  words := "${status}".pad_end(4, " ")
+  "HTTP/1.1 ${words}\r\n${lines}\r\n".utf8_bytes()
+}
