@@ -79,32 +79,26 @@ __attribute__((unused)) static void *search_mmap(const char *function, void *at,
 #include <unistd.h>
 #endif
 
-// Ranges with the same meaning, and what that is.
+// Ranges with the same meaning, and what that is. The tables do not grow: `realloc` would leave an old one somewhere, and the search would find its own
+// addresses in it.
+#define MOST 65536
 enum kind { ANY_WORD, LEFT_OVER, COLLECTOR, OURS };
 static struct known {
   char *from, *to;
   enum kind kind;
   const char *name;
-} *known;
-static size_t known_count, known_room;
-static tw_ref **exact;
-static size_t exact_count, exact_room;
+} known[MOST];
+static size_t known_count;
+static tw_ref *exact[MOST];
+static size_t exact_count;
 static uint64_t searches, looked_at;
 
 static void know(const void *from, const void *to, enum kind kind, const char *name) {
-  if (known_count == known_room) {
-    known_room = known_room ? 2 * known_room : 256;
-    known = realloc(known, known_room * sizeof *known);
-    if (!known) abort();
-  }
+  if (known_count == MOST) mistake("the search has no room for so many ranges", 0);
   known[known_count++] = (struct known){(char *)from, (char *)to, kind, name};
 }
 static void know_place(tw_ref *at) {
-  if (exact_count == exact_room) {
-    exact_room = exact_room ? 2 * exact_room : 1024;
-    exact = realloc(exact, exact_room * sizeof *exact);
-    if (!exact) abort();
-  }
+  if (exact_count == MOST) mistake("the search has no room for so many places", 0);
   exact[exact_count++] = at;
 }
 // Of one page, as it was a moment ago.
@@ -162,7 +156,7 @@ static void know_all(void) {
   for (int i = 0; i < search_reserved_count; i++) {
     if (search_reserved[i].from != tw_memory) know(search_reserved[i].from, search_reserved[i].to, COLLECTOR, 0);
   }
-  know(known, known + known_room, COLLECTOR, 0);
+  know(known, known + MOST, COLLECTOR, 0);
   know(search_reserved, search_reserved + 64, COLLECTOR, 0);
   know(copied, copied + (sizeof copied / sizeof *copied), COLLECTOR, 0);
   know(&heap, &heap + 1, COLLECTOR, 0);
