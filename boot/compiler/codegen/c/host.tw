@@ -50,6 +50,7 @@ fn known(module: String) Vector<String> {
       "touch",
       // Only for `boot/native_trace_renderer.tw`, and clang finds it nowhere else.
       "trace_part",
+      "unix_ms",
       "write_buffer_raw",
       "write_bytes",
       "write_file",

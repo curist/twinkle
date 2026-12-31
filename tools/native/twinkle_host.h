@@ -271,6 +271,12 @@ static int32_t host_twinkle_runtime_is_terminal(int64_t fd) { return isatty((int
 static double host_twinkle_runtime_now(void) {
   return (double)(tw_nanoseconds() - tw_start_time) / 1e6;
 }
+// The clock on the wall, which somebody can set.
+static int64_t host_twinkle_runtime_unix_ms(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_REALTIME, &now);
+  return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
 static void host_twinkle_runtime_sleep(int64_t ms) { tw_sleep(ms); }
 static int64_t host_twinkle_runtime_random_i64(void) {
   int64_t n;
