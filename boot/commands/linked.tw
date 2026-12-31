@@ -1,0 +1,24 @@
+//! From a file to a program that can be written as Wasm, as `run`, `test` and `wat` need it.
+
+use commands.c_libraries.{can_be_wasm}
+use commands.common.{format_compile_error, print_warnings}
+use compiler.pipeline
+use compiler.pipeline.{LinkedProgram}
+
+/// The program in `file`, after its warnings were printed. None if this has printed why there is none.
+pub fn linked_for_wasm(file: String) LinkedProgram? {
+  case pipeline.compile_entry_path(file) {
+    .Ok(artifacts) => {
+      print_warnings(artifacts.warnings)
+      if can_be_wasm(artifacts) {
+        .Some(pipeline.link(artifacts))
+      } else {
+        .None
+      }
+    },
+    .Err(err) => {
+      eprintln(format_compile_error(err))
+      .None
+    },
+  }
+}

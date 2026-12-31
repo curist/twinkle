@@ -3,7 +3,7 @@
 //! Orchestrates the compilation of a module and all its transitive dependencies.
 //! Frontend analysis (parse → resolve → typecheck → exports) is delegated to the
 //! shared analyze module, which is also used by the LSP diagnostics path.
-//! This module adds lowering to Core IR on top, then links all modules.
+//! This module adds lowering to Core IR on top, and `program_steps` makes one program of all modules.
 //!
 //! Reference: src/module/mod.rs (compile_module, compile_planned_dependencies)
 
@@ -11,25 +11,21 @@ use @std.path
 use @std.proc
 use @std.time
 
-use compiler.anf.{AnfModule, Switches}
-use compiler.artifacts.{CompileError, DebugFile, PipelineArtifacts}
+use compiler.artifacts.{CompileError, DebugFile, Forms, PipelineArtifacts, Target}
 use compiler.ast.{Module}
-use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
+use compiler.builtins.{make_builtin_registry}
 use compiler.check_result.{CheckResult}
+use compiler.codegen.enclosing_function
 use compiler.codegen.wasm_layout.{nominal_struct_sym}
 use compiler.core_ir.{CompiledModule, GlobalId, LibExport, LibField, LibType}
 use compiler.core_linker
 use compiler.imports
-use compiler.lower_anf
 use compiler.lower_core.{LowerResult}
 use compiler.lowered_modules.{lower_modules}
 use compiler.mono_type.{MonoType, TypeId, result_type, stored_type, ty_to_string}
-use compiler.monomorphize
-use compiler.nesting
 use compiler.one_field.{OneFieldRecords, one_field_records}
-use compiler.opt.dce_funcs
-use compiler.opt.module_vars.{hold_module_variables, starts_tasks}
-use compiler.opt.pipeline.{optimize_module, optimize_with_records}
+use compiler.program_steps
+use compiler.program_steps.{About, Separate}
 use compiler.query.analysis_diag.{AnalysisDiag, type_name_snapshot}
 use compiler.query.analyze
 use compiler.query.cache as query_cache
@@ -42,18 +38,7 @@ use lib.source.pathclass
 use lib.source.span.{Span}
 
 // ── Public API ──────────────────────────────────────────────────────
-/// What a program is compiled for.
-pub type Target = {
-  Wasm,
-  /// The exports of the entry file are for a host.
-  WasmLibrary,
-  Native,
-}
-
-/// Compile an entry file and all its transitive dependencies.
-///
-/// Returns PipelineArtifacts for the fully linked, monomorphized,
-/// and optimized program.
+/// Compile an entry file and all its transitive dependencies to one optimized program.
 pub fn compile_entry(entry_path: String) Result<PipelineArtifacts, CompileError> {
   compile_entry_from(query_cache.empty(), entry_path)
 }
@@ -74,19 +59,21 @@ pub fn compile_entry_for(known: query_cache.Store, entry_path: String, target: T
   PipelineArtifacts,
   CompileError,
 > {
-  a := try analyze_entry(known, entry_path)
-  graph := compile_analyzed_graph(
-    a.canonical_entry,
-    a.env,
-    a.state,
-    make_builtin_registry(),
-    target,
-    a.diagnostics,
-    a.timing,
-  )
+  program_steps.compile(fn() { lower_entry(known, entry_path, target) })
+}
 
-  case graph {
-    .Ok(result) => .Ok(result.artifacts),
+/// Like `compile_entry`, with all forms of the program.
+pub fn compile_entry_forms(entry_path: String) Result<Forms, CompileError> {
+  .Ok(program_steps.compile_forms(try lower_entry(query_cache.empty(), entry_path, .Wasm)))
+}
+
+// Nothing of the analysis is in the result, so it is gone when this returns.
+fn lower_entry(known: query_cache.Store, entry_path: String, target: Target) Result<
+  Separate,
+  CompileError,
+> {
+  case lower_program(try analyze_entry(known, entry_path), target) {
+    .Ok(lowered) => .Ok(lowered.modules),
     .Err(msg) => .Err(.Internal(msg)),
   }
 }
@@ -108,7 +95,8 @@ fn warnings_in(diagnostics: Vector<AnalysisDiag>) Vector<AnalysisDiag> {
   })
 }
 
-type AnalyzedEntry = .{
+/// A program without errors. `env` is the environment of its entry file.
+pub type AnalyzedProgram = .{
   canonical_entry: String,
   env: ResolvedEnv,
   state: analyze.AnalysisState,
@@ -118,7 +106,7 @@ type AnalyzedEntry = .{
 
 // Phase 1: Frontend analysis (parse → resolve → typecheck → exports).
 // Uses the shared analyze module (same path as LSP diagnostics).
-fn analyze_entry(known: query_cache.Store, entry_path: String) Result<AnalyzedEntry, CompileError> {
+fn analyze_entry(known: query_cache.Store, entry_path: String) Result<AnalyzedProgram, CompileError> {
   project_root := loader.find_project_root(path.dirname(entry_path))
   canonical_roots := imports.make_canonical_roots(project_root)
   canonical_entry := imports.canonical_module_path(entry_path, canonical_roots)
@@ -158,22 +146,17 @@ fn analyze_entry(known: query_cache.Store, entry_path: String) Result<AnalyzedEn
 pub type CompileGraphTiming = .{ enabled: Bool, modules_start: Float }
 
 /// `store` has what is known of the modules now, for a later compilation.
-pub type CompileGraphSuccess = .{ artifacts: PipelineArtifacts, store: query_cache.Store }
+pub type LoweredProgram = .{ modules: Separate, store: query_cache.Store }
 
-/// Compile an already-analyzed dependency graph through the shared post-analysis
-/// tail: lower every module, assemble link inputs, link, monomorphize, lower to
-/// ANF, optimize, and sweep dead ANF functions. Callers remain responsible for
-/// constructing analysis state and formatting any diagnostics for their public API.
-pub fn compile_analyzed_graph(
-  canonical_entry: String,
-  env: ResolvedEnv,
-  state: analyze.AnalysisState,
-  builtins: BuiltinRegistry,
-  target: Target,
-  analysis_diagnostics: Vector<AnalysisDiag>,
-  timing: CompileGraphTiming,
-) Result<CompileGraphSuccess, String> {
-  compile_warnings := warnings_in(analysis_diagnostics)
+/// Lower every module of an analyzed program, and gather what `program_steps` needs besides. Callers
+/// remain responsible for the analysis, and for formatting any diagnostics for their public API.
+pub fn lower_program(analyzed: AnalyzedProgram, target: Target) Result<LoweredProgram, String> {
+  canonical_entry := analyzed.canonical_entry
+  env := analyzed.env
+  state := analyzed.state
+  timing := analyzed.timing
+  builtins := make_builtin_registry()
+  compile_warnings := warnings_in(analyzed.diagnostics)
 
   // Phase 2: Lower each analyzed module to Core IR.
   abs_root := abspath(state.project_root)
@@ -265,48 +248,6 @@ pub fn compile_analyzed_graph(
     return .Err("no modules compiled")
   }
 
-  // Phase 3: Link, monomorphize, ANF lower, optimize, and sweep dead ANF funcs.
-  t0 := time.now()
-  core := core_linker.link(compiled_modules, canonical_entry, program, builtins.next_id)
-  t1 := time.now()
-
-  if timing.enabled {
-    eprintln("[time] core_link: ${t1 - t0}ms")
-  }
-
-  mono := monomorphize.monomorphize(core, builtins, one_field)
-  t2 := time.now()
-
-  if timing.enabled {
-    eprintln("[time] monomorphize: ${t2 - t1}ms")
-  }
-
-  anf := one_field.replace(lower_anf.lower_module(mono))
-
-  // From here on, no type has a record with one field in it.
-  program = one_field.without_records(program)
-  t3 := time.now()
-
-  if timing.enabled {
-    eprintln("[time] lower_anf: ${t3 - t2}ms")
-  }
-
-  nesting.verify(anf)
-
-  anf.switches = switches_for(anf, target, builtins)
-  held := hold_module_variables(anf, builtins)
-  opt := dce_funcs.sweep_dead_functions(
-    optimize_with_records(optimize_module(held), program, builtins),
-  )
-
-  // The code that starts tasks can be gone now.
-  opt.switches = switches_for(opt, target, builtins)
-  t4 := time.now()
-
-  if timing.enabled {
-    eprintln("[time] optimize: ${t4 - t3}ms")
-  }
-
   debug_files: Vector<DebugFile> = collect r in cur_cache.file_records_list() {
     // The store can know modules of other programs.
     if !state.module_runners.has(r.path) {
@@ -320,39 +261,22 @@ pub fn compile_analyzed_graph(
       .Collector(p) => "@collector/${p}",
       .Extern(p) => "@extern/${p}",
     }
-    tree := query_cache.latest_parsed(cur_cache, r.path).map(fn(p) { p.module })
-    .{ file_id: r.file_id, path: rel, source: r.source, tree }
+    functions := query_cache
+      .latest_parsed(cur_cache, r.path)
+      .map(fn(p) { enclosing_function.parts(p.module) })
+      .unwrap_or([])
+    .{ file_id: r.file_id, path: rel, source: r.source, functions }
   }
-  .Ok(
-    .{
-      artifacts: .{
-        env: program,
-        builtins,
-        core,
-        mono,
-        anf,
-        opt,
-        warnings: compile_warnings,
-        project_root: abs_root,
-        debug_files,
-        strip_debug: false,
-      },
-      store: cur_cache,
-    },
-  )
-}
-
-fn switches_for(anf: AnfModule, target: Target, builtins: BuiltinRegistry) Switches {
-  case target {
-    .Wasm => .AtWaits,
-    .WasmLibrary => .AtWaits,
-    // Without a task there is only the one that runs the top level.
-    .Native => if starts_tasks(anf, builtins) {
-      .Anywhere
-    } else {
-      .AtWaits
-    },
+  about := About.{
+    env: program,
+    one_field,
+    builtins,
+    target,
+    warnings: compile_warnings,
+    project_root: abs_root,
+    debug_files,
   }
+  .Ok(.{ modules: .{ modules: compiled_modules, entry: canonical_entry, about }, store: cur_cache })
 }
 
 // Resolve `p` to an absolute, normalized path. Relative paths are joined

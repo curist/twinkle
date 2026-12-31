@@ -103,7 +103,10 @@ fn analyzed(path: String) AnalysisState {
 fn test_program() Result<Void, String> {
   make := fn() {
     case pipeline.compile_entry_path(several) {
-      .Ok(a) => "${pipeline.emit_wat(a)}\n${pipeline.emit_wasm(a)}",
+      .Ok(a) => {
+        program := pipeline.link(a)
+        "${pipeline.emit_wat(program)}\n${pipeline.emit_wasm(program)}"
+      },
       .Err(_) => "does not compile",
     }
   }

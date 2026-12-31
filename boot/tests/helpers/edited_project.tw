@@ -3,8 +3,8 @@
 use @std.path
 
 use compiler.artifacts.{PipelineArtifacts}
-use compiler.builtins.{make_builtin_registry}
 use compiler.module_compiler
+use compiler.program_steps
 use compiler.query.analyze
 use compiler.query.cache
 use lib.source.identity
@@ -53,16 +53,20 @@ fn build_from(known: cache.Store, root: String, files: Files) Result<Build, Stri
     return .Err("the files have errors")
   }
 
-  done := try module_compiler.compile_analyzed_graph(
-    entry,
-    found.env,
-    found.state,
-    make_builtin_registry(),
+  lowered := try module_compiler.lower_program(
+    .{
+      canonical_entry: entry,
+      env: found.env,
+      state: found.state,
+      diagnostics: found.diagnostics,
+      timing: .{ enabled: false, modules_start: 0.0 },
+    },
     .Wasm,
-    found.diagnostics,
-    .{ enabled: false, modules_start: 0.0 },
   )
-  .Ok(.{ store: done.store, artifacts: done.artifacts, wat: programs.emit_wat(done.artifacts) })
+  artifacts := try program_steps.compile(fn() {
+    .Ok(lowered.modules)
+  })
+  .Ok(.{ store: lowered.store, artifacts, wat: programs.emit_wat(artifacts) })
 }
 
 fn at(root: String, name: String) String {

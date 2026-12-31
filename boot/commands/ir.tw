@@ -210,13 +210,14 @@ pub fn run_ir_command(parsed: ParseResult) {
     .Ok(path) => path,
     .Err(msg) => exit_usage_error(msg),
   }
-  artifacts := case pipeline.compile_entry_path(file) {
+  forms := case pipeline.compile_entry_path_forms(file) {
     .Ok(result) => result,
     .Err(err) => {
       eprintln(format_compile_error(err))
       proc.exit(1)
     },
   }
+  artifacts := forms.artifacts
   print_warnings(artifacts.warnings)
 
   if parsed.has_flag("regions") {
@@ -227,23 +228,15 @@ pub fn run_ir_command(parsed: ParseResult) {
   first := true
 
   if should_show_ir(parsed, "core") {
-    first = print_ir_stage("Core IR", ir_print.render_core_module(artifacts.core), first)
+    first = print_ir_stage("Core IR", ir_print.render_core_module(forms.core), first)
   }
 
   if should_show_ir(parsed, "mono") {
-    first = print_ir_stage(
-      "Monomorphized Core IR",
-      ir_print.render_core_module(artifacts.mono),
-      first,
-    )
+    first = print_ir_stage("Monomorphized Core IR", ir_print.render_core_module(forms.mono), first)
   }
 
   if should_show_ir(parsed, "anf") {
-    first = print_ir_stage(
-      "ANF IR",
-      ir_print.render_anf_module(artifacts.env, artifacts.anf),
-      first,
-    )
+    first = print_ir_stage("ANF IR", ir_print.render_anf_module(artifacts.env, forms.anf), first)
   }
 
   if should_show_ir(parsed, "opt") {
@@ -255,6 +248,6 @@ pub fn run_ir_command(parsed: ParseResult) {
   }
 
   if should_show_ir(parsed, "wat") {
-    first = print_ir_stage("Linked WAT", pipeline.emit_wat(artifacts), first)
+    first = print_ir_stage("Linked WAT", pipeline.emit_wat(pipeline.link(artifacts)), first)
   }
 }

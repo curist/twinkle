@@ -168,15 +168,25 @@ pub fn link_unverified(
     error("this runtime is not the one for the program")
   }
 
-  prepared := prepare_codegen(anf, env, builtins)
-  backend_ctx := backend_context(env)
-  registry := verify_and_plan(prepared, backend_ctx, builtins)
-  user_module := emit_user_module(prepared, registry, builtins, backend_ctx)
-  linked := runtime.link_with_runtime(user_module, registry)
+  linked := link_with_runtime(runtime, instructions(anf, env, builtins))
   result := finalize_linked_module(linked, anf)
   result.debug_files = debug_files
   result.switches = anf.switches
   result
+}
+
+// The code of the program before the linker, and the records that the runtime compares and hashes.
+type Instructions = .{ module: WasmModule, records: Vector<WasmRecordLayout> }
+
+// The prepared form, which is the largest of all, ends with this function.
+fn instructions(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) Instructions {
+  prepared := prepare_codegen(anf, env, builtins)
+  backend_ctx := backend_context(env)
+  registry := verify_and_plan(prepared, backend_ctx, builtins)
+  .{
+    module: emit_user_module(prepared, registry, builtins, backend_ctx),
+    records: record_layouts(registry.layout_cache),
+  }
 }
 
 fn verify_and_plan(prepared: PreparedModule, backend_ctx: BackendContext, builtins: BuiltinRegistry) WasmTypeRegistry {
@@ -303,13 +313,12 @@ fn complete(modules: Vector<WasmModule>) Vector<WasmModule> {
   flat_dict.with_flat_dicts(vectors, copies)
 }
 
-fn link_with_runtime(runtime: Runtime, user_module: WasmModule, registry: WasmTypeRegistry) LinkedModule {
+fn link_with_runtime(runtime: Runtime, program: Instructions) LinkedModule {
   timed := timings_enabled()
   t5 := time.now()
 
   log_phase("begin link")
-  records := record_layouts(registry.layout_cache)
-  linked := case link_reachable(runtime.with_program(user_module, records), .None) {
+  linked := case link_reachable(runtime.with_program(program.module, program.records), .None) {
     .Ok(l) => l,
     .Err(errors) => {
       msg := "Link errors:"
@@ -563,53 +572,23 @@ pub fn codegen_with(runtime: Runtime, anf: AnfModule, env: ResolvedEnv, builtins
   emit_wat(runtime.link_program_with(anf, env, builtins, []))
 }
 
-pub fn codegen_wasm(
-  anf: AnfModule,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-  debug_files: Vector<DebugFile>,
-  strip_debug: Bool,
-) Vector<Byte> {
-  runtime().codegen_wasm_with(anf, env, builtins, debug_files, strip_debug)
-}
-
-/// Like `codegen_wasm`, with a runtime that programs share.
-pub fn codegen_wasm_with(
-  runtime: Runtime,
-  anf: AnfModule,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-  debug_files: Vector<DebugFile>,
-  strip_debug: Bool,
-) Vector<Byte> {
-  linked := runtime.link_program_with(anf, env, builtins, debug_files)
-  timed := timings_enabled()
+pub fn codegen_wasm(linked: LinkedModule, strip_debug: Bool) Vector<Byte> {
   t0 := time.now()
   bytes := emit_linked_wasm(linked, strip_debug)
-  t1 := time.now()
 
-  if timed {
-    log_time("emit_wasm_binary", t1 - t0)
+  if timings_enabled() {
+    log_time("emit_wasm_binary", time.now() - t0)
   }
 
   bytes
 }
 
-pub fn codegen_wasm_buffer(
-  anf: AnfModule,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-  debug_files: Vector<DebugFile>,
-  strip_debug: Bool,
-) Buffer {
-  linked := link_program(anf, env, builtins, debug_files)
-  timed := timings_enabled()
+pub fn codegen_wasm_buffer(linked: LinkedModule, strip_debug: Bool) Buffer {
   t0 := time.now()
   bytes := emit_linked_wasm_buffer(linked, strip_debug)
-  t1 := time.now()
 
-  if timed {
-    log_time("emit_wasm_binary", t1 - t0)
+  if timings_enabled() {
+    log_time("emit_wasm_binary", time.now() - t0)
   }
 
   bytes

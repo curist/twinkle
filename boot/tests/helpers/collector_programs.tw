@@ -9,11 +9,11 @@ use @std.path
 
 use commands.common.{format_compile_error}
 use compiler.artifacts.{PipelineArtifacts}
-use compiler.builtins.{make_builtin_registry}
 use compiler.codegen.codegen
 use compiler.codegen.collector_check.{check_collector}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.module_compiler
+use compiler.program_steps
 use compiler.query.analyze
 use lib.module.core_lib
 use lib.source.identity
@@ -47,17 +47,19 @@ pub fn compile(name: String, edits: Vector<Edit>) Result<PipelineArtifacts, Stri
     )
   }
 
-  module_compiler
-    .compile_analyzed_graph(
-      id.path,
-      result.env,
-      result.state,
-      make_builtin_registry(),
+  program_steps.compile(fn() {
+    lowered := try module_compiler.lower_program(
+      .{
+        canonical_entry: id.path,
+        env: result.env,
+        state: result.state,
+        diagnostics: result.diagnostics,
+        timing: .{ enabled: false, modules_start: 0.0 },
+      },
       .Wasm,
-      result.diagnostics,
-      .{ enabled: false, modules_start: 0.0 },
     )
-    .map(fn(done) { done.artifacts })
+    .Ok(lowered.modules)
+  })
 }
 
 /// The program of `compile` before the check, which `check` does.
