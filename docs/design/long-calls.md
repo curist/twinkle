@@ -154,6 +154,8 @@ Each one is useful alone, and has its tests first.
 | 4 | **Threads end** when many rest | A thousand long calls at once, then none: threads and memory go back | One ends while it is called |
 | 5 | A task tied to a thread, callbacks | When a library needs them | |
 
+The tests of step 1 are there: `tools/native/long_call_check.py`. With one place they fail today, and say that a task is ready while all threads are in calls. The deliberate mistakes come with the code that they change.
+
 Step 1 costs nothing for short calls: a word is read when the lock is taken anyway. Steps 2 and 3 have to be measured together, since 2 alone makes a short call dearer by the switch.
 
 ## Decided against

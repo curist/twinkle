@@ -75,8 +75,8 @@ MISTAKES = [
 ]
 
 
-def program_for(twk, folder):
-    """Gives a function that builds system/shared_heap.c with the runtime, for these options or THREADS, and with a change in the runtime.
+def program_for(twk, folder, source='shared_heap.c'):
+    """Gives a function that builds `source`, of the folder `system`, with the runtime, for these options or THREADS, and with a change in the runtime.
     That one gives the program, or a reason why there is none."""
     # The runtime wants the tables of some program.
     with open(f'{folder}/empty.tw', 'w') as f:
@@ -84,8 +84,8 @@ def program_for(twk, folder):
     subprocess.run([builder(twk), 'build', f'{folder}/empty.tw', '--c-files', f'{folder}/written', '--strip-debug'], check=True,
                    stdout=subprocess.DEVNULL)
     written = {name: text.replace('int main(', 'int main_of_program(') for name, text in read_c(f'{folder}/written').items()}
-    with open(f'{HERE}/system/shared_heap.c') as f:
-        written['shared_heap.c'] = f.read()
+    with open(f'{HERE}/system/{source}') as f:
+        written[source] = f.read()
 
     def made(name, options, change=()):
         here = f'{folder}/{name}'
