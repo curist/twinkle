@@ -185,14 +185,15 @@ fn test_making_core() Result<Void, String> {
   ])
 
   // The first uses of generic functions, the versions for them, which can need others, and the calls of these versions.
+  // With two tasks, since the program has more functions than runs then.
   versions := runs_of(
-    4,
+    2,
     fn() {
       _ := monomorphize(a.core, a.builtins, one_field_records(a.core.type_env))
     },
   )
   assert.ok(
-    versions > 2 * runs_of(4, fn() { nesting.verify(a.anf) }),
+    versions > 2 * runs_of(2, fn() { nesting.verify(a.anf) }),
     "one task does a step of generic functions",
   )
 }
