@@ -1105,7 +1105,7 @@ How it works:
 `tools/native/run_check.py` checks this.
 
 The price is the time after a change, which is mostly clang. A native code generator of our own is meant to take its place later, behind the same command, see its
-[roadmap](../plans/machine-code.md). It keeps the runtime of native programs: collector, tasks on all cores, C libraries.
+[roadmap](../plans/machine-code.md), and [Running from memory](running-from-memory.md) for how `twk run` and `twk test` get there. It keeps the runtime of native programs: collector, tasks on all cores, C libraries.
 
 **Not taken** (author, December 31, 2026), with what was known of them then:
 
@@ -1436,7 +1436,7 @@ Open, and yours to decide:
 1. Is the [result of stage 1](#what-the-first-stage-showed) good enough to go on? The mark was: level with V8 over all of AWFY, and no program more than 1.5x slower, **as a mark and not as a verdict**.
    What misses it is looked into, and the cause decides: objects that need not be made, and repeated reads and checks, have known remedies.
    Slow calls, casts or allocation do not, and would be a reason to stop. Even without a gain in speed there remain a `twk` that stands on its own and the use of C.
-2. Should a native code generator replace the C compiler for [`twk run`](#twk-run) and `twk test`? Open until stage 3 of its [roadmap](../plans/machine-code.md).
+2. **Settled (author, 2026-12-31):** a native code generator replaces the C compiler for [`twk run`](#twk-run) and `twk test`, once it can do all that they need, see [Running from memory](running-from-memory.md). `twk build --native` keeps the C compiler.
 
 ## All ideas in one table
 
