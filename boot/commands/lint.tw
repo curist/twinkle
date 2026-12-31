@@ -39,6 +39,9 @@ pub type Finding = .{
 
 type FileResult = .{ path: String, count: Int }
 
+/// What writing the edits did. The files in `problems` are as they were.
+pub type Written = .{ files: Vector<FileResult>, problems: Vector<String> }
+
 pub type LintResult = .{
   findings: Vector<Finding>,
   // The errors.
@@ -52,6 +55,9 @@ pub type LintResult = .{
 /// (and shared dependencies) are cache hits; only files an applied edit touched
 /// — and their reverse-dependency closure — are re-analyzed.
 type GatherOut = .{ result: LintResult, store: query_cache.Store }
+
+/// What a pass over several entries found. `texts` are those of the files with findings, by path: the places in the findings belong to them.
+type PassOut = .{ result: LintResult, texts: Dict<String, String>, store: query_cache.Store }
 
 /// The edits of the last fix in the `data.fixes[]` JSON of a diagnostic. An unused import that is
 /// one of several in its `use` has a fix for itself, and then one for all of them.
@@ -180,10 +186,11 @@ pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
 // sources (which are analyzed as dependencies but never rewritten). `store`
 // carries the analysis cache across entries (shared dependencies are analyzed
 // once) and is returned warmed so the `--fix` loop can reuse it across passes.
-fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) GatherOut {
+fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) PassOut {
   seen_findings: Dict<String, Bool> = Dict.new()
   seen_diags: Dict<String, Bool> = Dict.new()
   findings: Vector<Finding> = []
+  texts: Dict<String, String> = Dict.new()
   diagnostics: Vector<AnalysisDiag> = []
   warnings: Vector<AnalysisDiag> = []
   meter := progress.make_count("Linting")
@@ -215,6 +222,14 @@ fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) Gat
         continue
       }
 
+      // Somebody can save the file between two entries. Then the places in the new text are for the next pass.
+      text := store.disk.files[f.path].map(fn(file) { file.text }).unwrap_or("")
+
+      if texts[f.path].unwrap_or(text) != text {
+        continue
+      }
+
+      texts[f.path] = text
       key := "${f.path}|${f.start}|${f.rule}|${f.message}"
 
       if !seen_findings.has(key) {
@@ -225,7 +240,7 @@ fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) Gat
   }
 
   meter.finish()
-  .{ result: .{ findings, diagnostics, warnings }, store }
+  .{ result: .{ findings, diagnostics, warnings }, texts, store }
 }
 
 // Single-shot gather with a fresh cache (report-only path and external callers).
@@ -467,8 +482,10 @@ fn print_summary(findings: Vector<Finding>, explain: Bool) {
   }
 }
 
-fn apply_to_files(edits_by_file: Dict<String, Vector<FixEdit>>) Vector<FileResult> {
-  results: Vector<FileResult> = []
+/// The places of the edits belong to `texts`, those that were checked. A file with another text is left alone.
+pub fn apply_to_files(edits_by_file: Dict<String, Vector<FixEdit>>, texts: Dict<String, String>) Written {
+  files: Vector<FileResult> = []
+  problems: Vector<String> = []
 
   for file_path in edits_by_file.keys() {
     edits := case edits_by_file[file_path] {
@@ -478,21 +495,25 @@ fn apply_to_files(edits_by_file: Dict<String, Vector<FixEdit>>) Vector<FileResul
     source := case fs.read_text(file_path) {
       .Ok(text) => text,
       .Err(_) => {
-        eprintln("warning: could not read '${file_path}', skipping")
+        problems = .append("could not read '${file_path}', skipping")
         continue
       },
+    }
+    if texts[file_path] != .Some(source) {
+      problems = .append("'${file_path}' is not as it was when it was checked, skipping")
+      continue
     }
     updated := apply_edits(source, edits)
 
     case fs.write_text(file_path, updated) {
       .Ok(_) => {
-        results = .append(.{ path: file_path, count: edits.len() })
+        files = .append(.{ path: file_path, count: edits.len() })
       },
-      .Err(_) => eprintln("error: could not write '${file_path}'"),
+      .Err(_) => problems = .append("could not write '${file_path}'"),
     }
   }
 
-  results
+  .{ files, problems }
 }
 
 fn report_lint_result(result: LintResult, explain: Bool, color: Bool) {
@@ -651,6 +672,60 @@ fn select_edits(findings: Vector<Finding>, flags: FixFlags) Dict<String, Vector<
   edits_by_file
 }
 
+/// What `fix_files` did.
+pub type Fixed = .{
+  // The number of edits in each file.
+  applied: Dict<String, Int>,
+  // The findings of the pass that met an error, if one did.
+  failed: LintResult?,
+  // The files of the last pass that could not be fixed.
+  problems: Vector<String>,
+  store: query_cache.Store,
+}
+
+/// Applies the selected rules to a fixpoint: one rewrite can enable another
+/// (e.g. an inherent-call rewrite orphans an import), so re-analyze and apply
+/// again until nothing changes. Each rewrite is meaning-preserving and only
+/// removes findings, so this converges in a couple of passes; the cap is a
+/// guard against two rules ever oscillating, not an expected iteration count.
+/// The cache is threaded across passes: applying an edit re-reads that file,
+/// invalidating it and its dependents, so each pass only re-analyzes what a
+/// fix actually changed rather than re-scanning every target.
+pub fn fix_files(targets: Vector<String>, flags: FixFlags) Fixed {
+  max_passes := 20
+  store := query_cache.empty()
+  applied: Dict<String, Int> = Dict.new()
+  problems: Vector<String> = []
+
+  for _ in 0..max_passes {
+    current := gather_lint_multi_cached(targets, store)
+    store = current.store
+
+    if current.result.diagnostics.len() > 0 {
+      return .{ applied, failed: .Some(current.result), problems, store }
+    }
+
+    edits := select_edits(current.result.findings, flags)
+
+    if edits.len() == 0 {
+      break
+    }
+
+    written := apply_to_files(edits, current.texts)
+    problems = written.problems
+
+    for r in written.files {
+      applied[r.path] = applied[r.path].unwrap_or(0) + r.count
+    }
+
+    if written.files.len() == 0 {
+      break
+    }
+  }
+
+  .{ applied, failed: .None, problems, store }
+}
+
 pub fn select_edits_for_test(findings: Vector<Finding>, flags: FixFlags) Dict<
   String,
   Vector<FixEdit>,
@@ -683,42 +758,19 @@ pub fn run_lint_command(parsed: ParseResult) {
     proc.exit(1)
   }
 
-  // Apply the selected rules to a fixpoint: one rewrite can enable another
-  // (e.g. an inherent-call rewrite orphans an import), so re-analyze and apply
-  // again until nothing changes. Each rewrite is meaning-preserving and only
-  // removes findings, so this converges in a couple of passes; the cap is a
-  // guard against two rules ever oscillating, not an expected iteration count.
-  // The cache is threaded across passes: applying an edit re-reads that file,
-  // invalidating it and its dependents, so each pass only re-analyzes what a
-  // fix actually changed rather than re-scanning every target.
-  max_fix_passes := 20
-  store := query_cache.empty()
-  applied: Dict<String, Int> = Dict.new()
-  iterations := 0
+  fixed := fix_files(targets, flags)
+  applied := fixed.applied
 
-  for iterations < max_fix_passes {
-    current := gather_lint_multi_cached(targets, store)
-    store = current.store
+  for problem in fixed.problems {
+    eprintln("warning: ${problem}")
+  }
 
-    if current.result.diagnostics.len() > 0 {
-      current.result.report_lint_result(explain, color)
+  case fixed.failed {
+    .Some(failed) => {
+      failed.report_lint_result(explain, color)
       proc.exit(1)
-    }
-
-    edits := select_edits(current.result.findings, flags)
-
-    if edits.len() == 0 {
-      break
-    }
-
-    for r in apply_to_files(edits) {
-      prior := case applied[r.path] {
-        .Some(n) => n,
-        .None => 0,
-      }
-      applied[r.path] = prior + r.count
-    }
-    iterations = .inc()
+    },
+    .None => {},
   }
 
   if applied.len() == 0 {
@@ -734,7 +786,7 @@ pub fn run_lint_command(parsed: ParseResult) {
   }
 
   // Whatever is left: report-only lints, plus rewrites for rules not requested.
-  remaining := gather_lint_multi_cached(targets, store).result
+  remaining := gather_lint_multi_cached(targets, fixed.store).result
   remaining.report_lint_result(explain, color)
 
   if remaining.diagnostics.len() > 0 {

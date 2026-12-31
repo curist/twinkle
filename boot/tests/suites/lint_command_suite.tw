@@ -1,3 +1,5 @@
+use @std.fs
+use @std.path
 use @std.testing.assert as assert
 use @std.testing as runner
 
@@ -36,9 +38,82 @@ fn analyze_src(text: String, lint_mode: Bool) analyze.ModuleResult {
   analyze.analyze_module(id, programs.base_env, state)
 }
 
+fn folder() String {
+  fs.make_temp_dir().ok().unwrap()
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("lint_command")
+    .test(
+      "fixes: each pass works on the text that the one before has written",
+      fn() {
+        dir := folder()
+        defer fs.remove_all(dir)
+        file := path.join(dir, "main.tw")
+        try fs
+          .write_text(path.join(dir, "twinkle.toml"), "")
+          .map_err(fn(e) {
+            "${e}"
+          })
+        try fs
+          .write_text(file, "fn limit() Int { 10 }\nn := limit()\nn = n + 1\nprintln(\"\${n}\")\n")
+          .map_err(fn(e) {
+            "${e}"
+          })
+
+        flags := lint.no_fixes()
+        flags.constant_fn = true
+        flags.prefer_inc_dec = true
+        flags.redundant_print_stringify = true
+        fixed := lint.fix_files([file], flags)
+        try assert.is_none(fixed.failed)
+        try assert.equal(fixed.applied.keys(), [file])
+        text := try fs
+          .read_text(file)
+          .map_err(fn(e) {
+            "${e}"
+          })
+        try assert.equal(text, "limit: Int = 10\nn := limit\nn = .inc()\nprintln(n)\n")
+        assert.equal(lint.fix_files([file], flags).applied.len(), 0)
+      },
+    )
+    .test(
+      "fixes: a file that has another text than the checked one is left alone",
+      fn() {
+        dir := folder()
+        defer fs.remove_all(dir)
+        file := path.join(dir, "main.tw")
+        try fs
+          .write_text(file, "println(1)\n")
+          .map_err(fn(e) {
+            "${e}"
+          })
+        texts := Dict.new().set(file, "println(1)\n")
+        edits := Dict.new().set(file, [FixEdit.{ start: 8, end: 9, replacement: "2" }])
+
+        try fs
+          .write_text(file, "// new\nprintln(1)\n")
+          .map_err(fn(e) {
+            "${e}"
+          })
+        left := lint.apply_to_files(edits, texts)
+        try assert.equal(left.files.len(), 0)
+        try assert.equal(
+          left.problems,
+          ["'${file}' is not as it was when it was checked, skipping"],
+        )
+        try assert.equal(fs.read_text(file).ok(), .Some("// new\nprintln(1)\n"))
+
+        try fs
+          .write_text(file, "println(1)\n")
+          .map_err(fn(e) {
+            "${e}"
+          })
+        try assert.equal(lint.apply_to_files(edits, texts).files.len(), 1)
+        assert.equal(fs.read_text(file).ok(), .Some("println(2)\n"))
+      },
+    )
     .test(
       "apply_edits: single range replacement",
       fn() {

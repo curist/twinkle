@@ -134,7 +134,7 @@ pub type Store = .{
   // Source records keyed by file_id, retained so the debug backend can build the
   // twinkle.debug file table (path + inline source) without re-reading disk.
   file_records: Dict<Int, DebugFileRecord>,
-  // The files as they were read. The server begins a round of it for each message and each check.
+  // The files as they were read. Each analysis looks at them again.
   disk: disk.Disk,
   // The environment that every module starts from, see `analyze.with_base_env`. It depends on
   // the compiler alone.
