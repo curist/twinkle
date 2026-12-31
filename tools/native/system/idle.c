@@ -212,9 +212,16 @@ static void sleeping(void) {
   look_at(list);
 }
 
-// Work comes at each look, one after the other, until the last one. Each time the heap is whole, and what has moved stays where it is.
+// Work comes at each look, one after the other, until the last one. Each time the heap is whole, and what has moved stays where it is. An idle time can have
+// fewer looks than the one before, since that one has moved something already. Then work comes at its last ones again, until it has come during every kind of step.
+static bool ended_in_all(void) {
+  for (int i = 0; i < TW_EMPTIES_STACKS; i++) {
+    if (!ended_in[i]) return false;
+  }
+  return true;
+}
 static void stopping(void) {
-  int moves_before = 0;
+  int moves_before = 0, too_late = 0;
   for (int at = 1;; at++) {
     tw_ref volatile list = new_list();
     look_at(list);
@@ -228,7 +235,8 @@ static void stopping(void) {
     new_list();
     if (look_at(list)) wrong("something moves although nobody waits");
     if (!ends_now && (work_is_there || !comes_as_time)) continue;
-    break;
+    if (!steps || ended_in_all() || ++too_late == 20) break;
+    at = looks > 3 ? looks - 3 : 0;
   }
   for (int i = 0; i < TW_EMPTIES_STACKS; i++) {
     if (!ended_in[i]) wrong("work never comes during step %d", i);

@@ -164,7 +164,8 @@ def main():
             if problem := copy_of_runtime(here, file, pattern, replacement):
                 return problem, ''
             exe = build(f'program {n}', BUILDS['one range'], here)
-            found = problem_of(exe, case, count, environment)
+            # On a busy machine turns can end at other moments. Then it happens that the deep task is never copied while it is deep.
+            found = next(filter(None, (problem_of(exe, case, count, environment) for _ in range(5))), None)
             return (None if found and all(s in found for s in says) else f'nobody notices it: {found}'), found
         mistakes = [({}, m) for m in MISTAKES] + [(often(1), m) for m in WITH_THE_COLLECTOR]
         for (_, m), (problem, found) in zip(mistakes, pool.map(noticed, enumerate(mistakes))):

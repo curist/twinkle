@@ -182,7 +182,7 @@ static void registers(int me) {
   }
   uint64_t hidden = new_and_hidden();
   struct tw_thread *thread = TW_STATE->room.thread;
-  struct call *c = (struct call *)((char *)thread->loop - 64);
+  struct call *c = (struct call *)((char *)thread->loop - TW_PLACE_SIZE % 16 - 64); // where a stack pointer may be, as in tw_call_sized
   *c = (struct call){until_one_went_on_beside, 0, 0};
   run_ends();
   hidden = call_with(hidden, TW_STATE->task, c, in_call, sizeof *c, thread);
