@@ -63,6 +63,7 @@ MISTAKES = [
     ('an interrupted wait is over', 'whole_time', WAIT, r'if \(found < 0 && error != EINTR && error != EAGAIN\)', 'if (found < 0)', ERRORS['very_long']),
     ('a long time is another one', 'very_long', WAIT, r'left > INT32_MAX \? INT32_MAX : \(int\)left', '(int)left'),
     ('others never get past those that yield', 'yielding', WAIT, r'>= 4 \* MS', '>= 4000 * MS'),
+    ('one that yields waits until nobody reads any more', 'yield_beside_input', WAIT, r'new_wait\(now \+ MS\)', 'new_wait(now + 4000 * MS)'),
     ('the end of a time that nobody can reach', 'very_long', WAIT, r'\(uint64_t\)ms > \(TW_NEVER - now\) / MS \? TW_NEVER : ', ''),
     # What is written down about them. A walk through a line that has no end has to end all the same.
     ('a line leads into itself', 'late_reader', WAIT, r'if \(side->last\) side->last->next = w;', 'w->next = side->first;\n    if (side->last) side->last->next = w;'),

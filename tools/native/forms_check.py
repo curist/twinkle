@@ -53,8 +53,9 @@ MISTAKES = [
      r'(rt_arr__push\([^;{]*\{(?s:.*?)TW_SWAP_AT(?s:.*?)more_tail_room.*\n(?:.*\n){2})(.*TW_SET_AT.*\n)((?s:.*?)\n      \}\n)', r'\1\3\2'),
     ('an update of a cell is stored by an ordinary write', Race('user__cell_update_'), [], PROGRAM, r'TW_SWAP_FIELD\((\w+), (\S+), (\w+), (\w+), (\w+)\)',
      r'(TW_FIELD(\1, \2, \3) == \4 ? (TW_SET_FIELD(\1, \2, \3, \5), 1) : 0)'),
-    ('a module variable or a literal is stored like a number', Race('user___str_'), [], 'twinkle_shared.h', r'(#define TW_PUBLISH\(place, v\)) .*',
-     r'\1 ((place) = (v))'),
+    ('a module variable or a literal is stored like a number', Race('user___str_'), [], 'twinkle_shared.h',
+     # Strings of one byte are in a table, and have the next mistake.
+     r'(#define TW_PUBLISH\(place, v\)) .*((?s:.*?)#define TW_PUBLISH_AT.* )TW_PUBLISH\(', r'\1 ((place) = (v))\2TW_PUBLISH_('),
     ('a string of one byte is stored like a number', Race('rt_str__one_byte'), [], PROGRAM, 'TW_PUBLISH_AT', 'TW_SET_AT'),
     ('the memory for buffers has no lock', Race('rt_buf__buf_'), [], 'twinkle_shared.h', r'while \(!__atomic_compare_exchange_n\(&tw_has_memory.*\) \{', 'while (0) {'),
     # Any variable of the runtime will do.
