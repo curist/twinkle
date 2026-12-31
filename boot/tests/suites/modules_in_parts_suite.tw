@@ -203,6 +203,33 @@ fn test_same() Result<Void, String> {
   .Ok
 }
 
+// Also not to find out more about an error.
+fn test_checked_once() Result<Void, String> {
+  for p in examples {
+    for tasks in [1, 7] {
+      checked: Cell<Vector<String>> = Cell.new([])
+      in_parts(
+        tasks,
+        fn() {
+          analyzed_after(
+            programs.prelude,
+            p.files,
+            fn(name) {
+              checked.update(fn(all) { all.append(name) })
+            },
+          )
+        },
+      )
+      names := checked.get().sort_by(fn(a, b) { a.compare(b) })
+      for i in 1..names.len() {
+        try assert.ok(names[i] != names[i - 1], "${p.name}: ${names[i]} is checked twice")
+      }
+    }
+  }
+
+  .Ok
+}
+
 // What was finished is there for the next check, which then finds the same as without it.
 fn test_outdated() Result<Void, String> {
   for p in examples {
@@ -319,6 +346,7 @@ pub fn suite() runner.Suite {
   runner
     .suite("modules in parts")
     .test("the same with several tasks", test_same)
+    .test("no module is checked twice", test_checked_once)
     .test("an outdated check ends", test_outdated)
     .test("the messages", test_messages)
     .test("a check keeps nothing of a module", test_check_keeps_nothing)
