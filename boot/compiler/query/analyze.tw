@@ -6,6 +6,7 @@
 
 use @std.path
 use @std.proc
+use @std.time
 
 use compiler.base_env.{builtin_env}
 use compiler.dict_keys.{in_source_order}
@@ -20,16 +21,16 @@ use compiler.query.analysis_diag.{
 use compiler.query.cache
 use compiler.query.files.{FileRead, ModuleInput, Reader}
 use compiler.query.import_edit
-use compiler.query.interface.{ModuleInterface, Published}
+use compiler.query.interface.{ModuleInterface}
 use compiler.query.progress
 use compiler.query.progress.{ProgressSink}
 use compiler.query.spent
 use compiler.query.spent.{Spent}
 use compiler.query.stage_runner
 use compiler.query.type_registry.{TypeRegistry}
-use compiler.query.unit.{LintHit, MemberNames, RewriteHit, Unit, UnitResult}
+use compiler.query.unit.{LintHit, LintResult, RewriteHit, StoreChange, Unit, UnitResult}
 use compiler.query.unit_check.{check_unit}
-use compiler.resolver.{ModuleExports, ResolvedEnv, duplicate_method}
+use compiler.resolver.{ModuleExports, OwnMethod, ResolvedEnv, TypeEntry, duplicate_method}
 use compiler.signature_needs
 use compiler.unused_imports
 use lib.query.keys
@@ -84,6 +85,11 @@ pub type ModuleResult = .{
   ok: Bool,
   rewrites: Vector<RewriteHit>,
   lints: Vector<LintHit>,
+}
+
+/// Whether the program has no errors.
+pub fn is_correct(r: ModuleResult) Bool {
+  r.ok and r.program_errors.len() == 0
 }
 
 pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, project_root: String) AnalysisState {
@@ -173,8 +179,42 @@ fn display_module_name(state: AnalysisState, canonical: String) String {
 ///
 /// Uses the overlay for source reading (falls back to disk).
 /// Accumulates diagnostics rather than short-circuiting.
+/// The store of the result has all that was found, for whoever asks about it or checks the program again.
 pub fn analyze_module(id: identity.SourceIdentity, base: ResolvedEnv, state: AnalysisState) ModuleResult {
   analyze_module_scc(id, base, state)
+}
+
+/// What becomes of all that the check of a unit found. The environment of a module has all that it imports, so those of a
+/// whole program are larger than anything else about it. The analysis itself forgets them, and keeps only what other modules see.
+pub type Keeping<T> = .{
+  // Called as soon as the unit is checked, while others already check those that import it. The unit may have errors.
+  keep: fn(Unit, UnitResult) T,
+  // What to put into the store of it.
+  changes: fn(T) Vector<StoreChange>,
+}
+
+fn keep_in_store() Keeping<Vector<StoreChange>> {
+  .{ keep: fn(_, found) { found.changes }, changes: fn(changes) { changes } }
+}
+
+/// What was kept of each unit, in the order of the units. There is none unless the result is `ok`.
+pub type Analysis<T> = .{ result: ModuleResult, kept: Vector<T> }
+
+/// Whether the program has errors, and its warnings. The store of the result only has the syntax trees.
+pub fn check_module(id: identity.SourceIdentity, base: ResolvedEnv, state: AnalysisState) ModuleResult {
+  analyze_and_keep(
+    id,
+    base,
+    state,
+    .{
+      keep: fn(_, _) {
+        {}
+      },
+      changes: fn(_) {
+        []
+      },
+    },
+  ).result
 }
 
 /// The module other than `canonical` with a method called `name` on the type `tid`.
@@ -216,7 +256,7 @@ fn other_method_owner(
 
 /// The errors for the methods of a module on types of other modules that another one before it has too. An alias in the interface of
 /// that one can lead to any type of the program.
-fn duplicate_methods(state: AnalysisState, names: MemberNames) Vector<diag.DiagKind> {
+fn duplicate_methods(state: AnalysisState, names: FoundNames) Vector<diag.DiagKind> {
   collect method in names.methods {
     case other_method_owner(state.shared_env, state.interfaces, names.path, method.tid, method.name) {
       .Some(owner) => duplicate_method(method, owner),
@@ -226,22 +266,32 @@ fn duplicate_methods(state: AnalysisState, names: MemberNames) Vector<diag.DiagK
 }
 
 // ── Type accumulation ────────────────────────────────────────────────
-/// Add the types that the module of `env` declares to those of the program.
-fn capture_own_types(state: AnalysisState, env: ResolvedEnv, canonical: String) AnalysisState {
-  for i in env.own_types {
-    entry := env.types[i]
-    name := env.type_names[i]
 
-    case env.type_origins[entry.id.id] {
-      .Some(origin) => if !state.shared_type_origins.has(entry.id.id) {
-        state.shared_type_origins[entry.id.id] = origin
+// A type that a module declares, with its name in there. `origin` is where it comes from, if that is another module.
+type OwnType = .{ entry: TypeEntry, name: String, origin: String? }
+
+fn own_types(env: ResolvedEnv) Vector<OwnType> {
+  collect i in env.own_types {
+    entry := env.types[i]
+    .{ entry, name: env.type_names[i], origin: env.type_origins[entry.id.id] }
+  }
+}
+
+/// Add the types that a module declares to those of the program.
+fn capture_own_types(state: AnalysisState, own: Vector<OwnType>, canonical: String) AnalysisState {
+  for t in own {
+    id := t.entry.id
+
+    case t.origin {
+      .Some(origin) => if !state.shared_type_origins.has(id.id) {
+        state.shared_type_origins[id.id] = origin
       },
-      .None => state.shared_type_origins[entry.id.id] = "${canonical}::${name}",
+      .None => state.shared_type_origins[id.id] = "${canonical}::${t.name}",
     }
 
-    state.shared_env = .register_type_entry(entry, name).set_type_origin(
-      entry.id,
-      state.shared_type_origins[entry.id.id].unwrap_or(""),
+    state.shared_env = .register_type_entry(t.entry, t.name).set_type_origin(
+      id,
+      state.shared_type_origins[id.id].unwrap_or(""),
     )
   }
 
@@ -372,16 +422,119 @@ fn self_edge(edges: Dict<String, Vector<String>>, node: String) Bool {
 
 // ── Checking the units ──────────────────────────────────────────────
 
-/// A unit, and what its check found.
-type CheckedUnit = .{ unit: Unit, found: UnitResult }
+/// A unit, what the rest of the program needs of its check, and what whoever asked for the analysis keeps of it.
+type CheckedUnit<T> = .{ unit: Unit, found: Found, kept: T }
+
+/// What others need of the check of a unit.
+type SeenUnit = .{ unit: Unit, found: Found }
+
+type Kept<T> = .{ value: T, ms: Float }
+
+// A `UnitResult` without what only the unit itself needs.
+type Found = .{
+  outcome: FoundOutcome,
+  names: Vector<FoundNames>,
+  lints: Vector<LintResult>,
+  spent: Spent,
+}
+
+type FoundOutcome = { Wrong(Vector<AnalysisDiag>), Unresolved, Correct(Vector<FinishedModule>) }
+
+// `env` is only there for the messages of errors in names.
+type FoundNames = .{
+  path: String,
+  source: overlay.SourceText,
+  errors: Vector<diag.DiagKind>,
+  methods: Vector<OwnMethod>,
+  taken: Vector<diag.DiagKind>,
+  env: ResolvedEnv?,
+}
+
+// `env` is only there for the entry module.
+type FinishedModule = .{
+  key: Int,
+  interface: ModuleInterface,
+  own_types: Vector<OwnType>,
+  unused_imports: unused_imports.UnusedImportResult,
+  env: ResolvedEnv?,
+}
+
+/// The check of a unit, and what is to be done for whoever asked for the analysis, which no other unit needs.
+fn check_first<T>(keeping: Keeping<T>, unit: Unit, entry: String) (SeenUnit, fn() Kept<T>) {
+  result := check_unit(unit)
+  (.{ unit, found: found_in(result, entry) }, fn() { keeping.kept_of(unit, result) })
+}
+
+fn kept_of<T>(keeping: Keeping<T>, unit: Unit, result: UnitResult) Kept<T> {
+  t0 := time.now()
+  keep := keeping.keep
+  value := keep(unit, result)
+  .{ value, ms: time.now() - t0 }
+}
+
+fn with_kept<T>(seen: SeenUnit, kept: Kept<T>) CheckedUnit<T> {
+  found := seen.found
+  if seen.unit.timed {
+    found.spent.timings.lower = kept.ms
+  }
+  .{ unit: seen.unit, found, kept: kept.value }
+}
+
+fn check_and_keep<T>(keeping: Keeping<T>, unit: Unit, entry: String) CheckedUnit<T> {
+  (seen, rest) := keeping.check_first(unit, entry)
+  seen.with_kept(rest())
+}
+
+fn found_in(result: UnitResult, entry: String) Found {
+  .{
+    outcome: case result.outcome {
+      .Rejected(diags) => .Wrong(diags),
+      .IllTyped(diags) => .Wrong(diags),
+      .Unresolved => .Unresolved,
+      .Correct(published) => .Correct(
+        collect p in published {
+          .{
+            key: p.key,
+            interface: p.interface,
+            own_types: own_types(p.env),
+            unused_imports: p.unused_imports,
+            env: only_if(p.interface.path == entry, p.env),
+          }
+        },
+      ),
+    },
+    names: collect n in result.names {
+      .{
+        path: n.path,
+        source: n.source,
+        errors: n.errors,
+        methods: n.methods,
+        taken: n.taken,
+        env: only_if(n.errors.len() + n.taken.len() > 0, n.env),
+      }
+    },
+    lints: result.lints,
+    spent: result.spent,
+  }
+}
+
+fn only_if(needed: Bool, env: ResolvedEnv) ResolvedEnv? {
+  if needed {
+    .Some(env)
+  } else {
+    .None
+  }
+}
 
 /// Checks the units, each once those that it imports are finished. A unit that nobody has started when the analysis is outdated has no
 /// result.
-fn check_units(
+fn check_units<T>(
   state: AnalysisState,
   units: Vector<Vector<String>>,
   edges: Dict<String, Vector<String>>,
-) Vector<CheckedUnit?> {
+  entry: String,
+  keeping: Keeping<T>,
+) Vector<CheckedUnit<T>?> {
   unit_of_member: Dict<String, Int> = Dict.new()
 
   for members, i in units {
@@ -401,26 +554,32 @@ fn check_units(
 
     needed.remove(i).keys()
   }
-  parts.after(
+  checked := parts.after_with_rest(
     needs,
-    fn(i, imported) {
+    fn(i: Int, imported: Vector<SeenUnit?>) (SeenUnit?, fn() Kept<T>?) {
+      nothing := fn() Kept<T>? { .None }
+
       if state.is_outdated() {
-        return .None
+        return (.None, nothing)
       }
 
       members := units[i]
       interfaces: Dict<String, ModuleInterface> = Dict.new()
 
-      for checked in imported {
-        case (try checked).found.outcome {
-          .Correct(published) => {
-            for p in published {
-              interfaces[p.interface.path] = p.interface
+      for found in imported {
+        seen := case found {
+          .Some(seen) => seen,
+          .None => return (.None, nothing),
+        }
+
+        case seen.found.outcome {
+          .Correct(finished) => {
+            for m in finished {
+              interfaces[m.interface.path] = m.interface
             }
           },
-          .Rejected(_) => {},
+          .Wrong(_) => {},
           .Unresolved => {},
-          .IllTyped(_) => {},
         }
       }
 
@@ -435,16 +594,30 @@ fn check_units(
         timed: state.timed,
         note: fn(stage, canonical) { state.note_progress(stage, canonical) },
       }
-      .Some(.{ unit, found: check_unit(unit) })
+      (seen, rest) := keeping.check_first(unit, entry)
+      (
+        .Some(seen),
+        fn() Kept<T>? {
+          .Some(rest())
+        },
+      )
     },
   )
+  collect (seen, kept) in checked {
+    case (seen, kept) {
+      (.Some(seen), .Some(kept)) => .Some(seen.with_kept(kept)),
+      _ => .None,
+    }
+  }
 }
 
 /// Adds what the check of a unit found to the program. All units before it are there.
-fn add_unit(result: ModuleResult, entry: String, checked: CheckedUnit) ModuleResult {
+fn add_unit<T>(so_far: Analysis<T>, entry: String, checked: CheckedUnit<T>, keeping: Keeping<T>) Analysis<
+  T,
+> {
+  result := so_far.result
   state := result.state
   unit := checked.unit
-  found := checked.found
 
   // The errors of a method are only found here. Whoever imports such a module is not checked, as with any other error.
   known := unit.interfaces.len()
@@ -454,8 +627,10 @@ fn add_unit(result: ModuleResult, entry: String, checked: CheckedUnit) ModuleRes
   }
 
   if unit.interfaces.len() < known {
-    found = check_unit(unit)
+    checked = keeping.check_and_keep(unit, entry)
   }
+
+  found := checked.found
 
   if state.timed {
     state.spent = .plus(found.spent)
@@ -464,38 +639,37 @@ fn add_unit(result: ModuleResult, entry: String, checked: CheckedUnit) ModuleRes
   // Which modules have a method on a type is only known here.
   unresolved: Vector<AnalysisDiag> = []
 
-  for names in found.names {
+  for names, i in found.names {
     errors := names.errors.concat(state.duplicate_methods(names)).concat(names.taken)
 
     if errors.len() > 0 {
-      unresolved = .concat(
-        wrap_diags(names.source, "resolve", errors, type_name_snapshot(names.env)),
-      )
+      env := names.env.unwrap_or_else(fn() { check_unit(unit).names[i].env })
+      unresolved = .concat(wrap_diags(names.source, "resolve", errors, type_name_snapshot(env)))
     }
   }
 
-  changes := if unresolved.len() > 0 {
-    unit.changes_if_unresolved(found)
-  } else {
-    found.changes
+  changes_of := keeping.changes
+  changes := changes_of(checked.kept)
+  if unresolved.len() > 0 {
+    changes = unit.changes_if_unresolved(changes)
   }
   state.cache = changes.fold(state.cache, fn(store, change) { change.apply(store) })
   result.state = state
 
   if unresolved.len() > 0 {
-    return result.with_failed_unit(unit, unresolved)
+    return .{ result: result.with_failed_unit(unit, unresolved), kept: so_far.kept }
   }
 
   case found.outcome {
-    .Rejected(diags) => result.with_failed_unit(unit, diags),
+    .Wrong(diags) => result = .with_failed_unit(unit, diags),
     .Unresolved => error("internal: a unit has no errors after all"),
-    .IllTyped(diags) => result.with_failed_unit(unit, diags),
-    .Correct(published) => {
+    .Correct(finished) => {
       for canonical, i in unit.members {
-        result = .add_module(canonical, published[i])
+        result = .add_module(canonical, finished[i])
 
-        if canonical == entry {
-          result.env = published[i].env
+        case finished[i].env {
+          .Some(env) => result.env = env,
+          .None => {},
         }
       }
 
@@ -503,10 +677,10 @@ fn add_unit(result: ModuleResult, entry: String, checked: CheckedUnit) ModuleRes
         result.rewrites = .concat(lints.rewrites)
         result.lints = .concat(lints.lints)
       }
-
-      result
     },
   }
+
+  .{ result, kept: so_far.kept.append(checked.kept) }
 }
 
 fn with_failed_unit(result: ModuleResult, unit: Unit, diagnostics: Vector<AnalysisDiag>) ModuleResult {
@@ -520,16 +694,16 @@ fn with_failed_unit(result: ModuleResult, unit: Unit, diagnostics: Vector<Analys
 }
 
 /// Make a module available to later ones, and add its types to those of the program.
-fn add_module(result: ModuleResult, canonical: String, published: Published) ModuleResult {
-  state := result.state.capture_own_types(published.env, canonical)
+fn add_module(result: ModuleResult, canonical: String, finished: FinishedModule) ModuleResult {
+  state := result.state.capture_own_types(finished.own_types, canonical)
   input := state.inputs[canonical].unwrap()
-  state.exports[canonical] = published.interface.exports
-  state.interfaces[canonical] = published.interface
-  state.cache = .set_module_hash(canonical, keys.module_hash(input.source_hash, published.key))
-  state.module_runners[canonical] = input.runner(canonical, published.key)
+  state.exports[canonical] = finished.interface.exports
+  state.interfaces[canonical] = finished.interface
+  state.cache = .set_module_hash(canonical, keys.module_hash(input.source_hash, finished.key))
+  state.module_runners[canonical] = input.runner(canonical, finished.key)
   state.module_order = .append(canonical)
   result.state = state
-  result.diagnostics = .concat(convert_unused_import_diags(input.source, published.unused_imports))
+  result.diagnostics = .concat(convert_unused_import_diags(input.source, finished.unused_imports))
   result
 }
 
@@ -572,6 +746,16 @@ fn convert_unused_import_diags(
 /// This is THE production frontend driver (`analyze_module` delegates here).
 /// A unit that is still as it was at an earlier check is not looked at again.
 pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state: AnalysisState) ModuleResult {
+  analyze_and_keep(id, base, state, keep_in_store()).result
+}
+
+/// Like `analyze_module`, but `keeping` says what stays of the units.
+pub fn analyze_and_keep<T>(
+  id: identity.SourceIdentity,
+  base: ResolvedEnv,
+  state: AnalysisState,
+  keeping: Keeping<T>,
+) Analysis<T> {
   canonical := imports.canonical_module_path(id.path, state.canonical_roots)
   disc := discover_closure(id, state)
   result := ModuleResult.{
@@ -586,26 +770,27 @@ pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state:
 
   // An outdated discovery can lack modules.
   if disc.failed.len() > 0 or disc.state.is_outdated() {
-    return result
+    return .{ result, kept: [] }
   }
 
   units := graph_scc.strongly_connected(disc.order, disc.edges)
   result.ok = true
   result.state.is_discovered = true
   result.state.cache.type_registry = result.state.with_type_ids(units, base)
+  found := Analysis.{ result, kept: [] }
 
-  for checked in result.state.check_units(units, disc.edges) {
+  for checked in result.state.check_units(units, disc.edges, canonical, keeping) {
     case checked {
-      .Some(checked) => result = .add_unit(canonical, checked),
-      .None => result.ok = false,
+      .Some(checked) => found = .add_unit(canonical, checked, keeping),
+      .None => found.result.ok = false,
     }
   }
 
-  if result.ok {
-    result.program_errors = result.state.program_errors(result.env)
+  if found.result.ok {
+    found.result.program_errors = found.result.state.program_errors(found.result.env)
   }
 
-  result
+  found
 }
 
 // An id for each type of the program: in the order of the components, and in each module as they are declared.

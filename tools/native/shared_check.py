@@ -27,6 +27,7 @@ MISTAKES = [
     ('update does not look at the cell again', PROGRAM, r'TW_SWAP_FIELD\((\w+), (\S+), (\w+), (\w+), (\w+)\)',
      r'(TW_STORE_CELL(\1, \2, \3, \5), 1)'),
     ('a value keeps its owner when it is shared', PROGRAM, r'TW_CHANGE_SHARED_NUMBER\(\w+, .*, f_own, 0\);', ';'),
+    ('a dict keeps its owner when it is shared', PROGRAM, r'TW_CHANGE_SHARED_NUMBER\(rt_types__PDict, .*, f_own, 0\);', ';'),
     ('nobody refuses a change of the cell', PROGRAM, r'user__cell_must_not_be_in_update\(\w+\);', ';'),
     ('an update stays in the list', PROGRAM, UPDATE + r'loop0(?s:.*?))TW_STATE->cells_in_update = \w+;', r'\1'),
     ('all tasks have one list', PROGRAM, r'TW_STATE->cells_in_update', '(*(tw_ref *)&tw_memory)'),
@@ -47,8 +48,11 @@ def main():
         print(f'{"FAILED" if problem else "ok":7}{name}' + (f'\n  {problem}' if problem else ''), flush=True)
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:
-        subprocess.run([builder(args.twk), 'build', f'{ROOT}/boot/tests/in_any_order.tw', '--c-files', f'{folder}/c'],
-                       check=True, capture_output=True)
+        def write(out, **env):
+            subprocess.run([builder(args.twk), 'build', f'{ROOT}/boot/tests/in_any_order.tw', '--c-files', f'{folder}/{out}'],
+                           check=True, capture_output=True, env={**os.environ, **env})
+
+        write('c', TWINKLE_TASK_CHECK='1')
         texts = read_c(f'{folder}/c')
 
         def build(c, out, runtime=HERE):
@@ -68,6 +72,11 @@ def main():
             return found
 
         build(f'{folder}/c', 'right')
+        write('not_followed')
+        refused = subprocess.run([f'{HERE}/build.sh', f'{folder}/not_followed', '-o', f'{folder}/none', '-O1', '-DTW_TASK_CHECK'],
+                                 capture_output=True, text=True, env={**os.environ, 'TWK': args.twk})
+        report('C with owners that nobody follows is refused',
+               '' if refused.returncode and 'needs C that was written with' in refused.stderr else refused.stderr or 'it was built')
         parts = [range(k, args.seeds, 4) for k in range(4)]
         found = [x for part in pool.map(lambda seeds: problems('right', seeds), parts) for x in part]
         report(f'the suites with {args.seeds} seeds', found[:3])

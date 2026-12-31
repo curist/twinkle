@@ -13,7 +13,12 @@ void tw_check_shared(tw_ref value);
 // A variable or element that gets another value while others read it. Each value that it ever has is right for a reader.
 // An object is complete before others see its address, since that is stored with release.
 #ifdef TW_TSAN
-#define TW_SHARED(place) __atomic_load_n(&(place), __ATOMIC_CONSUME)
+#define TW_SHARED(place)                                                                       \
+  ({                                                                                           \
+    __typeof__(place) v_;                                                                      \
+    __atomic_load(&(place), &v_, __ATOMIC_CONSUME);                                            \
+    v_;                                                                                        \
+  })
 #else
 #define TW_SHARED(place) (place)
 #endif

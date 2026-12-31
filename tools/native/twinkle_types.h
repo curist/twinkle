@@ -44,6 +44,8 @@ const struct tw_type *const tw_types = tw_type_table.types;
 #ifdef TW_TASK_CHECK
 #ifdef TW_OWNERS_OF_PROGRAM
 #include "twinkle_task_check.h"
+#elif defined TW_OWNERS_NOT_FOLLOWED
+#error "-DTW_TASK_CHECK needs C that was written with TWINKLE_TASK_CHECK=1 in the environment"
 #else
 // The program never starts a task.
 void tw_check_shared(tw_ref value) {}

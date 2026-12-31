@@ -8,13 +8,13 @@ use @std.testing as runner
 use compiler.checker
 use compiler.fmt.formatter
 use compiler.lexer
-use compiler.lint
+use compiler.lint_finding.{LintFinding}
 use compiler.parser
 use lib.source.diagnostics
 use tests.helpers.codegen_harness
 use tests.helpers.programs
 
-fn checked(source: String) (Vector<String>, Vector<lint.LintFinding>) {
+fn checked(source: String) (Vector<String>, Vector<LintFinding>) {
   parsed := parser.parse(source, 0)
   resolved := programs.base_env.resolve(parsed.value)
   result := checker.check(parsed.value, resolved.env, true)

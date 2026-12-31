@@ -168,6 +168,7 @@ pub mod prelude {
     pub const BUF_STORE_F64: FuncId = FuncId(1121); // (base: Int, i: Int, v: Float) -> Void
     pub const BUF_LOAD_BYTES: FuncId = FuncId(1122); // (ptr: Int, len: Int) -> Vector<Byte>
     pub const BUF_STORE_BYTES: FuncId = FuncId(1123); // (bytes: Vector<Byte>, ptr: Int) -> Void
+    pub const TASK_PARALLELISM: FuncId = FuncId(1124); // Task.parallelism() -> Int
 
     // User functions start here
     pub const USER_FUNC_START: u32 = 41;

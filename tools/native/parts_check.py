@@ -67,10 +67,10 @@ def main():
         print(f'{"FAILED" if problem else "ok":7}{name}' + (f'\n  {problem}' if problem else ''), flush=True)
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:
-        def c_of(source, root=ROOT, name=None):
+        def c_of(source, root=ROOT, name=None, **env):
             out = f'{folder}/{name or source}-c'
             subprocess.run([builder(args.twk), 'build', 'boot/tests/' + source + '.tw', '--c-files', out],
-                           check=True, capture_output=True, cwd=root)
+                           check=True, capture_output=True, cwd=root, env={**os.environ, **env})
             return out
 
         def compiled(c, *options):
@@ -90,7 +90,8 @@ def main():
         os.chdir(ROOT)
         checked = [*IN_TURNS, '-DTW_DEBUG', '-DTW_TASK_CHECK']
         suites = c_of('in_parts')
-        with_checks = pool.submit(lambda: problem(compiled(suites, *checked), 0))
+        with_checks = pool.submit(
+            lambda: problem(compiled(c_of('in_parts', name='followed', TWINKLE_TASK_CHECK='1'), *checked), 0))
         on_threads = pool.submit(lambda: problem(compiled(suites, *THREADS), 1))
         program = compiled(suites, *IN_TURNS)
 

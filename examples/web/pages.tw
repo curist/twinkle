@@ -36,3 +36,16 @@ pub fn list(users: Vector<User>, problem: String?) String {
     ],
   )
 }
+
+/// What there is to say about the weather, and the form for another city.
+pub fn weather(text: String) String {
+  layout(
+    "Weather",
+    [
+      p([html.text(text)]),
+      form([label([html.text("City "), input().name("city")]), button([html.text("Show")])]).action(
+        "/weather",
+      ),
+    ],
+  )
+}

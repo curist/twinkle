@@ -1,0 +1,5 @@
+type I64View = I64View
+
+fn f(x: I64View) Int {
+  1
+}

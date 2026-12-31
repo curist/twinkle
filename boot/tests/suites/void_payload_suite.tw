@@ -56,10 +56,13 @@ fn accepted(sources: Vector<String>) fn() Void!String {
 
 // The short form and the long one are the same from the first step after the checker on.
 fn same_code(short: String, long: String) Void!String {
-  a := try programs.compile_source("${types}${short}")
-  b := try programs.compile_source("${types}${long}")
+  a := try programs.compile_source_forms("${types}${short}")
+  b := try programs.compile_source_forms("${types}${long}")
   try assert.equal(render_core_module(a.core), render_core_module(b.core))
-  assert.ok(programs.emit_wat(a) == programs.emit_wat(b), "different code for\n${short}")
+  assert.ok(
+    programs.emit_wat(a.artifacts) == programs.emit_wat(b.artifacts),
+    "different code for\n${short}",
+  )
 }
 
 // What the server shows for the same mistakes, and the text after formatting.

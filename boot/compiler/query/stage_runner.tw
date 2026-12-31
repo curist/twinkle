@@ -5,6 +5,7 @@
 //! miss. Diagnostics remain in each stage artifact instead of being formatted.
 
 use compiler.body_needs
+use compiler.check_result.{CheckResult}
 use compiler.checker
 use compiler.lower_core
 use compiler.parser
@@ -121,18 +122,18 @@ pub fn typecheck(
   module: cache.ParsedModule,
   resolved: resolver.ResolveResult,
   lint_mode: Bool,
-) StageOut<checker.CheckResult> {
+) StageOut<CheckResult> {
   known := runner.typed_before(store)
   value := known.unwrap_or_else(fn() { new_typed(module, resolved, lint_mode) })
   .{ store: runner.keep_typed(store, module, value), value, cache_hit: known.is_some() }
 }
 
 /// What the check of the module found before, if neither it nor what it imports has changed.
-pub fn typed_before(runner: Runner, store: cache.Store) checker.CheckResult? {
+pub fn typed_before(runner: Runner, store: cache.Store) CheckResult? {
   store.get_typed(runner.path, runner.typecheck_key()).value
 }
 
-pub fn new_typed(module: cache.ParsedModule, resolved: resolver.ResolveResult, lint_mode: Bool) checker.CheckResult {
+pub fn new_typed(module: cache.ParsedModule, resolved: resolver.ResolveResult, lint_mode: Bool) CheckResult {
   body_needs.with_bodies(module.module, checker.check(module.module, resolved.env, lint_mode))
 }
 
@@ -141,7 +142,7 @@ pub fn keep_typed(
   runner: Runner,
   store: cache.Store,
   module: cache.ParsedModule,
-  found: checker.CheckResult,
+  found: CheckResult,
 ) cache.Store {
   lookup := store.get_typed(runner.path, runner.typecheck_key())
 
@@ -164,8 +165,15 @@ pub fn lowered_before(runner: Runner, store: cache.Store) cache.Lookup<lower_cor
   store.get_lowered(runner.path, runner.lowered_key())
 }
 
-pub fn keep_lowered(runner: Runner, store: cache.Store, lowered: lower_core.LowerResult) cache.Store {
-  store.put_lowered(runner.path, runner.lowered_key(), lowered)
+/// Keeps `found`, and counts whether the store had it.
+pub fn keep_lowered(runner: Runner, store: cache.Store, found: lower_core.LowerResult) cache.Store {
+  lookup := runner.lowered_before(store)
+
+  if lookup.value.is_some() {
+    lookup.store
+  } else {
+    lookup.store.put_lowered(runner.path, runner.lowered_key(), found)
+  }
 }
 
 fn lowered_key(runner: Runner) Int {

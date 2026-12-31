@@ -28,7 +28,7 @@ def run_natively(compiler, entries, folder):
 
 def check_outside(compiler, check=run.outside.check):
     os.environ['TWK'] = compiler
-    return check(f'{HERE}/twk')
+    return check(f'{HERE}/twk', has_client=False)
 
 
 run.run = run_natively

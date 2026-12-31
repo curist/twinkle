@@ -38,6 +38,7 @@ use compiler.codegen.runtime.flat_vec
 use compiler.codegen.runtime.locked_memory.{with_locked_memory}
 use compiler.codegen.runtime.owned_tail
 use compiler.codegen.runtime.owned_vec
+use compiler.codegen.runtime.parallelism
 use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.runtime.shared_room.{with_shared_room}
 use compiler.codegen.runtime.str as rt_str
@@ -51,7 +52,7 @@ use compiler.codegen.wasm_layout.{WasmRecordLayout, lib_record_id, record_layout
 use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wat.{emit_wat}
-use compiler.core_ir.{LibExport, LibType}
+use compiler.core_ir.{ExternImport, LibExport, LibType}
 use compiler.internal_error.{internal_error_message}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
@@ -91,6 +92,7 @@ pub fn runtime_modules(records: Vector<WasmRecordLayout>) Vector<WasmModule> {
     cg_intrinsics.module(),
     raw_memory.module(),
     text_search.module(),
+    parallelism.module(),
   ]
 }
 
@@ -151,9 +153,7 @@ pub fn link_program_with(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
-  linked := runtime.link_unverified(anf, env, builtins, debug_files)
-  verify_linked(linked)
-  linked
+  runtime.link(prepare(anf, env, builtins).instructions(), debug_files)
 }
 
 /// Like `link_program_with`, for tests of what the last checks find.
@@ -164,18 +164,67 @@ pub fn link_unverified(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
-  if runtime.switches != anf.switches {
+  runtime.linked(prepare(anf, env, builtins).instructions(), debug_files)
+}
+
+// ── The forms ───────────────────────────────────────────────────────
+// Each is as large as the program, so a step gives all that later ones read of the form before it, and nothing else can keep that.
+
+/// What the optimized program says beside its functions.
+pub type Outline = .{
+  extern_imports: Dict<Int, ExternImport>,
+  lib_exports: Vector<LibExport>,
+  switches: Switches,
+}
+
+/// The form that instructions are made from, the largest of all.
+pub type Prepared = .{
+  module: PreparedModule,
+  env: ResolvedEnv,
+  builtins: BuiltinRegistry,
+  outline: Outline,
+}
+
+/// The code of the program before the linker, and the records that the runtime compares and hashes.
+pub type Instructions = .{ module: WasmModule, records: Vector<WasmRecordLayout>, outline: Outline }
+
+pub fn prepare(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) Prepared {
+  .{
+    module: prepare_codegen(anf, env, builtins),
+    env,
+    builtins,
+    outline: .{
+      extern_imports: anf.extern_imports,
+      lib_exports: anf.lib_exports,
+      switches: anf.switches,
+    },
+  }
+}
+
+pub fn instructions(p: Prepared) Instructions {
+  backend_ctx := backend_context(p.env)
+  registry := verify_and_plan(p.module, backend_ctx, p.builtins)
+  .{
+    module: emit_user_module(p.module, registry, p.builtins, backend_ctx),
+    records: record_layouts(registry.layout_cache),
+    outline: p.outline,
+  }
+}
+
+pub fn link(runtime: Runtime, program: Instructions, debug_files: Vector<DebugFile>) LinkedModule {
+  linked := runtime.linked(program, debug_files)
+  verify_linked(linked)
+  linked
+}
+
+fn linked(runtime: Runtime, program: Instructions, debug_files: Vector<DebugFile>) LinkedModule {
+  if runtime.switches != program.outline.switches {
     error("this runtime is not the one for the program")
   }
 
-  prepared := prepare_codegen(anf, env, builtins)
-  backend_ctx := backend_context(env)
-  registry := verify_and_plan(prepared, backend_ctx, builtins)
-  user_module := emit_user_module(prepared, registry, builtins, backend_ctx)
-  linked := runtime.link_with_runtime(user_module, registry)
-  result := finalize_linked_module(linked, anf)
+  result := finalize_linked_module(runtime.link_with_runtime(program), program.outline)
   result.debug_files = debug_files
-  result.switches = anf.switches
+  result.switches = program.outline.switches
   result
 }
 
@@ -247,6 +296,7 @@ pub fn runtime_for(switches: Switches) Runtime {
     rt_buf.module(),
     raw_memory.module(),
     text_search.module(),
+    parallelism.module(),
   ])
   made := Runtime.{
     modules: case switches {
@@ -303,13 +353,12 @@ fn complete(modules: Vector<WasmModule>) Vector<WasmModule> {
   flat_dict.with_flat_dicts(vectors, copies)
 }
 
-fn link_with_runtime(runtime: Runtime, user_module: WasmModule, registry: WasmTypeRegistry) LinkedModule {
+fn link_with_runtime(runtime: Runtime, program: Instructions) LinkedModule {
   timed := timings_enabled()
   t5 := time.now()
 
   log_phase("begin link")
-  records := record_layouts(registry.layout_cache)
-  linked := case link_reachable(runtime.with_program(user_module, records), .None) {
+  linked := case link_reachable(runtime.with_program(program.module, program.records), .None) {
     .Ok(l) => l,
     .Err(errors) => {
       msg := "Link errors:"
@@ -337,14 +386,14 @@ fn link_with_runtime(runtime: Runtime, user_module: WasmModule, registry: WasmTy
   linked
 }
 
-fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
+fn finalize_linked_module(linked: LinkedModule, outline: Outline) LinkedModule {
   result := linked
 
   // Attach extern FFI metadata for the twinkle.externs custom section,
   // derived from the source extern_imports (MonoTypes), for the live imports.
-  result.extern_meta = collect_extern_meta(anf, result.imports)
-  result.export_meta = collect_export_meta(anf)
-  result.c_functions = collect_c_functions(anf, result.imports)
+  result.extern_meta = collect_extern_meta(outline, result.imports)
+  result.export_meta = collect_export_meta(outline)
+  result.c_functions = collect_c_functions(outline, result.imports)
 
   // Conditional linear-memory emission: rt.buf's memory + globals survive the
   // linker (which only leaves out funcs), so drop them when no buffer op is live.
@@ -361,7 +410,7 @@ fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
     result.memory_exports = [MemoryExportDef.{ wasm_name: "memory", memory_idx: 0 }]
   }
 
-  result.imports = with_host_forms(result, anf.lib_exports)
+  result.imports = with_host_forms(result, outline.lib_exports)
   result
 }
 
@@ -455,10 +504,10 @@ fn mono_type_kind(ty: MonoType) String {
   }
 }
 
-fn collect_c_functions(anf: AnfModule, imports: Vector<ImportDef>) Dict<String, CFunction> {
+fn collect_c_functions(outline: Outline, imports: Vector<ImportDef>) Dict<String, CFunction> {
   by_symbol: Dict<String, CFunction> = Dict.new()
 
-  for _, ext in anf.extern_imports {
+  for _, ext in outline.extern_imports {
     case ext.c {
       .Some(c) => by_symbol[linked_symbol("user", import_symbol(function_symbol(ext.name)))] = c,
       .None => {},
@@ -478,10 +527,10 @@ fn collect_c_functions(anf: AnfModule, imports: Vector<ImportDef>) Dict<String, 
 /// Build the FFI metadata of the externs that are among `imports`, from the source MonoTypes.
 /// Modules may declare a host function with different types. Each declaration is an import of its
 /// own, and the runtime tells them apart by the order, which is the one of the imports.
-fn collect_extern_meta(anf: AnfModule, imports: Vector<ImportDef>) Vector<ExternMeta> {
+fn collect_extern_meta(outline: Outline, imports: Vector<ImportDef>) Vector<ExternMeta> {
   result: Vector<ExternMeta> = []
 
-  for fid, ext in anf.extern_imports {
+  for fid, ext in outline.extern_imports {
     sym := function_symbol(ext.name)
 
     if !imports.any(fn(imp) { imp.as_sym.ends_with(sym) }) {
@@ -536,8 +585,8 @@ pub fn export_type_json(t: LibType) String {
   }
 }
 
-fn collect_export_meta(anf: AnfModule) Vector<ExportMeta> {
-  collect exp in anf.lib_exports {
+fn collect_export_meta(outline: Outline) Vector<ExportMeta> {
+  collect exp in outline.lib_exports {
     kind := case exp.target {
       .Function(_) => "fn",
       .Value(_) => "value",
@@ -563,53 +612,23 @@ pub fn codegen_with(runtime: Runtime, anf: AnfModule, env: ResolvedEnv, builtins
   emit_wat(runtime.link_program_with(anf, env, builtins, []))
 }
 
-pub fn codegen_wasm(
-  anf: AnfModule,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-  debug_files: Vector<DebugFile>,
-  strip_debug: Bool,
-) Vector<Byte> {
-  runtime().codegen_wasm_with(anf, env, builtins, debug_files, strip_debug)
-}
-
-/// Like `codegen_wasm`, with a runtime that programs share.
-pub fn codegen_wasm_with(
-  runtime: Runtime,
-  anf: AnfModule,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-  debug_files: Vector<DebugFile>,
-  strip_debug: Bool,
-) Vector<Byte> {
-  linked := runtime.link_program_with(anf, env, builtins, debug_files)
-  timed := timings_enabled()
+pub fn codegen_wasm(linked: LinkedModule, strip_debug: Bool) Vector<Byte> {
   t0 := time.now()
   bytes := emit_linked_wasm(linked, strip_debug)
-  t1 := time.now()
 
-  if timed {
-    log_time("emit_wasm_binary", t1 - t0)
+  if timings_enabled() {
+    log_time("emit_wasm_binary", time.now() - t0)
   }
 
   bytes
 }
 
-pub fn codegen_wasm_buffer(
-  anf: AnfModule,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-  debug_files: Vector<DebugFile>,
-  strip_debug: Bool,
-) Buffer {
-  linked := link_program(anf, env, builtins, debug_files)
-  timed := timings_enabled()
+pub fn codegen_wasm_buffer(linked: LinkedModule, strip_debug: Bool) Buffer {
   t0 := time.now()
   bytes := emit_linked_wasm_buffer(linked, strip_debug)
-  t1 := time.now()
 
-  if timed {
-    log_time("emit_wasm_binary", t1 - t0)
+  if timings_enabled() {
+    log_time("emit_wasm_binary", time.now() - t0)
   }
 
   bytes

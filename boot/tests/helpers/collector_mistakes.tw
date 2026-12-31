@@ -210,6 +210,20 @@ pub wrong_results: Vector<Mistake> = [
     "bits >> length",
     two_in_one_place,
   ),
+  in_shapes(
+    "miss a hole that begins at the end of a word",
+    "lines.tw",
+    "starts_of_runs(free, behind)",
+    "starts_of_runs(free, 0)",
+    out_of_memory,
+  ),
+  in_shapes(
+    "let a hole go on in the next block",
+    "lines.tw",
+    "if at + reach_of_word() < end {",
+    "if true {",
+    no_place,
+  ),
   in_sequences(
     "go on behind the end of a block",
     "lines.tw",

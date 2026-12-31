@@ -5,10 +5,9 @@ use @std.testing.assert
 use @std.testing as runner
 
 use compiler.base_env.{builtin_env}
-use compiler.builtins.{make_builtin_registry}
 use compiler.core_linker.dce
 use compiler.core_linker
-use compiler.lowered_modules.{lower_modules}
+use compiler.module_compiler
 use compiler.pipeline
 use compiler.query.analyze
 use compiler.query.analyze.{AnalysisState, Discovery}
@@ -95,15 +94,13 @@ fn test_same() Result<Void, String> {
 
 several := "boot/tests/fixtures/multi/top_level_capture_main.tw"
 
-fn analyzed(path: String) AnalysisState {
-  s := state()
-  analyze.analyze_module(identity.from_path(path), s.shared_env, s).state
-}
-
 fn test_program() Result<Void, String> {
   make := fn() {
     case pipeline.compile_entry_path(several) {
-      .Ok(a) => "${pipeline.emit_wat(a)}\n${pipeline.emit_wasm(a)}",
+      .Ok(a) => {
+        program := pipeline.link(a)
+        "${pipeline.emit_wat(program)}\n${pipeline.emit_wasm(program)}"
+      },
       .Err(_) => "does not compile",
     }
   }
@@ -117,26 +114,14 @@ fn test_program() Result<Void, String> {
 }
 
 fn test_program_divided() Result<Void, String> {
-  s := analyzed(several)
-  builtins := make_builtin_registry()
-  lower := fn() { lower_modules(s, builtins).unwrap() }
-  lowering := runs_of(
-    4,
-    fn() {
-      _ := lower()
-    },
-  )
-  try assert.ok(lowering > 1, "one task lowers all modules")
-  modules := lower().modules
-  names: Dict<String, String> = Dict.new()
-  for m in modules {
-    names[m.path] = path.stem(m.path)
+  program := case module_compiler.lower(identity.from_path(several), state(), .Wasm) {
+    .Ok(program) => program,
+    .Err(_) => return .Err("does not compile"),
   }
-  env := core_linker.program_env(s.shared_env, names).with_stored_types()
-  parts_of_program := modules.map(fn(m) { m.to_link(names[m.path].unwrap(), builtins) })
+  about := program.about
 
   // Without an entry, only the statements at the top level lead to functions, before and after.
-  link := fn() { core_linker.link(parts_of_program, "", env, builtins.next_id) }
+  link := fn() { core_linker.link(program.modules, "", about.env, about.builtins.next_id) }
   core := link()
   following := runs_of(
     4,

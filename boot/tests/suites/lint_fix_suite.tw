@@ -477,7 +477,7 @@ fn test_call_in_parentheses() Result<Void, String> {
 }
 
 // ── inherent-calls ──────────────────────────────────────────────────
-points := "pub type Point = .{ x: Int }\npub fn new(x: Int) Point { .{ x } }\npub fn from(p: Point) Point { p }\npub fn from_point(p: Point) Point { p }\npub fn newest(p: Point) Point { p }\npub fn left(p: Point) Int { p.x }\npub fn distance(a: Point, b: Point) Int { b.x - a.x + 2 }\n"
+points := "pub type Point = .{ x: Int }\npub fn new(x: Int) Point { .{ x } }\npub fn from(p: Point) Point { p }\npub fn from_point(p: Point) Point { p }\npub fn newest(p: Point) Point { p }\npub fn left(p: Point) Int { p.x }\npub fn distance(a: Point, b: Point) Int { b.x - a.x + 2 }\npub fn plus(p: Point, n: Int) Int { p.x + n }\n"
 
 fn test_functions_of_other_modules() Result<Void, String> {
   store := programs.prelude
@@ -488,27 +488,27 @@ fn test_functions_of_other_modules() Result<Void, String> {
       "xs := [3]\nproc.exit(xs.map(fn(x) { x })[0])\n",
     ),
     (
-      "s := \"ab\"\nproc.exit(String.replace(s, \"b\", \"cd\").len())\n",
-      "s := \"ab\"\nproc.exit(s.replace(\"b\", \"cd\").len())\n",
+      "s := \"abc\"\nproc.exit(String.slice(s, 0, 2).len())\n",
+      "s := \"abc\"\nproc.exit(s.slice(0, 2).len())\n",
     ),
     ("s := \"ab\"\nproc.exit(String.len(s))\n", "s := \"ab\"\nproc.exit(s.len())\n"),
     ("c := Cell.new(3)\nproc.exit(Cell.get(c))\n", "c := Cell.new(3)\nproc.exit(c.get())\n"),
     (
-      "use point\np := point.new(3)\nproc.exit(point.distance(p, p) + point.left(p))\n",
-      "use point\np := point.new(3)\nproc.exit(p.distance(p) + p.left())\n",
+      "use point\np := point.new(3)\nproc.exit(point.plus(p, 2) + point.left(p))\n",
+      "use point\np := point.new(3)\nproc.exit(p.plus(2) + p.left())\n",
     ),
     (
       "use point as at\np := at.new(3)\nproc.exit(at.left(p))\n",
       "use point as at\np := at.new(3)\nproc.exit(p.left())\n",
     ),
     (
-      "use point.{distance, new}\np := new(3)\nproc.exit(distance(p, p))\n",
-      "use point.{distance, new}\np := new(3)\nproc.exit(p.distance(p))\n",
+      "use point.{plus, new}\np := new(3)\nproc.exit(plus(p, 2))\n",
+      "use point.{plus, new}\np := new(3)\nproc.exit(p.plus(2))\n",
     ),
     // A method has the name that its module gives it.
     (
-      "use point.{distance as between, new}\np := new(3)\nproc.exit(between(p, p))\n",
-      "use point.{distance as between, new}\np := new(3)\nproc.exit(p.distance(p))\n",
+      "use point.{plus as more, new}\np := new(3)\nproc.exit(more(p, 2))\n",
+      "use point.{plus as more, new}\np := new(3)\nproc.exit(p.plus(2))\n",
     ),
     (
       "use point\np := point.new(3)\nproc.exit(point.newest(p).x)\n",
@@ -532,6 +532,10 @@ fn test_calls_that_stay() Result<Void, String> {
     // It makes a value, and has no receiver.
     "use point\np := point.new(3)\nprintln(point.from(p).x + point.from_point(p).x)\n",
     "use point.{from_point as same, new}\nprintln(same(new(3)).x)\n",
+    // No argument is more of a receiver than the others.
+    "println(Int.max(0, 3) + Int.min(4, 5))\nprintln(Float.max(0.5, 1.5))\n",
+    "xs := [3]\nprintln(Vector.concat(xs, [4]).len())\nprintln(String.replace(\"ab\", \"b\", \"cd\"))\n",
+    "use point\np := point.new(3)\nprintln(point.distance(p, p))\n",
     // Of an extern block in the file, which is always called with a name before it.
     "extern canvas {\n  type Ctx\n  fn width(c: Ctx) Int\n}\npub fn f(c: Ctx) Int { canvas.width(c) }\n",
     // Also if there is a cycle.

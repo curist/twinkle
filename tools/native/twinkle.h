@@ -11,7 +11,8 @@
 //   -DTW_DEBUG         each access checks that the object has the type that the code expects
 //   -DTW_TASK_SEED     a turn never ends because of the time, and TW_TASK_SEED in the environment makes the order of
 //                      tasks random, see twinkle_turns.h
-//   -DTW_TASK_CHECK    looks at each value that another task can get, see twinkle_task_check.h
+//   -DTW_TASK_CHECK    looks at each value that another task can get, see twinkle_task_check.h. The C has to be written
+//                      with TWINKLE_TASK_CHECK=1 in the environment
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
 
@@ -706,6 +707,8 @@ tw_ref tw_task_create(tw_ref function);
 tw_ref tw_task_await(tw_ref task);
 tw_ref tw_task_try_await(tw_ref task);
 void tw_yield(void);
+// How many of them can run at once. A program without tasks can ask, and stays one.
+int64_t rt_task__parallelism(void);
 void tw_sleep(int64_t ms);
 // What there is to read, at most `most` bytes, as soon as there is something. No bytes are the end, and null means that
 // nothing came in time. A negative time is no limit. Freed by the caller.

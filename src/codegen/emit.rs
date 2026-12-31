@@ -4981,6 +4981,7 @@ fn emit_prelude_call(
         LoweringKind::ByteCompare => emit_byte_compare_intrinsic(args, bind_ty, ctx),
         LoweringKind::TaskSpawn => emit_task_spawn_intrinsic(args, bind_ty, ctx),
         LoweringKind::TaskAwait => emit_task_await_intrinsic(args, bind_ty, ctx),
+        LoweringKind::TaskParallelism => vec![Instr::I64Const(1)],
         LoweringKind::TaskYield => emit_task_yield_intrinsic(bind_ty, ctx),
         LoweringKind::ChannelNew => emit_channel_new_intrinsic(bind_ty, ctx),
         LoweringKind::ChannelBounded => emit_channel_bounded_intrinsic(args, bind_ty, ctx),

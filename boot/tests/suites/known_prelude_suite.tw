@@ -37,7 +37,7 @@ fn test_same_code() Result<Void, String> {
     cold.strip_debug = true
     warm.strip_debug = true
     try assert.ok(
-      pipeline.emit_wasm(cold) == programs.emit_wasm(warm),
+      pipeline.emit_wasm(pipeline.link(cold)) == programs.emit_wasm(warm),
       "another program for:\n${source}",
     )
   }

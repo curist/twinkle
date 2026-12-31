@@ -1986,6 +1986,7 @@ impl<'a> EmitCtx<'a> {
                     id if id == ids::FLOAT_BITS => Some(MonoType::Int),
                     id if id == ids::INT_TO_FLOAT => Some(MonoType::Float),
                     id if id == ids::FLOAT_TO_INT => Some(MonoType::Int),
+                    id if id == ids::TASK_PARALLELISM => Some(MonoType::Int),
                     id if id == ids::BYTE_FROM_INT => Some(MonoType::Named {
                         type_id: OPTION_TYPE_ID,
                         args: vec![MonoType::Byte],

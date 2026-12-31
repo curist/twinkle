@@ -19,7 +19,7 @@
 #define TW_LONGEST_TURN 1024
 #endif
 
-// How many threads may give turns.
+// How many threads may give turns. Always the same number, also for `Task.parallelism`.
 uint32_t tw_most_threads(void);
 // Before the first task.
 void tw_prepare_turns(void);

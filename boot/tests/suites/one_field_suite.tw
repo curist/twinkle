@@ -35,7 +35,7 @@ fn is_like_a_number(name: String) Result<Void, String> {
 
 // The type that values of the type called `name` have in the compiled program.
 fn compiled_as(name: String, types: String) Result<String, String> {
-  done := try programs.compile_source("${types}\nprintln(1)\n")
+  done := try programs.compile_source_forms("${types}\nprintln(1)\n")
   env := done.mono.type_env
 
   for entry in env.types {

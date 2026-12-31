@@ -4,7 +4,9 @@
 // turn of the processor, which makes such moments frequent.
 // build.sh gives the option also to what it assembles, and to what shows traces.
 #pragma once
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #if !defined(__ASSEMBLER__) && !defined(TW_RENDERER)
 #include <fcntl.h>
 #include <errno.h>

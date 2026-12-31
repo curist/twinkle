@@ -5,6 +5,7 @@ use compiler.ast
 use compiler.base_env.{builtin_env}
 use compiler.builtin_refs
 use compiler.builtins.{make_builtin_registry}
+use compiler.check_result.{CheckResult}
 use compiler.checker
 use compiler.contracts.{BuiltinContract}
 use compiler.core_fold.{fold_children}
@@ -33,7 +34,7 @@ fn parse_ok(src: String) Result<ast.Module, String> {
   .Ok(parsed.value)
 }
 
-fn check_src(src: String) checker.CheckResult {
+fn check_src(src: String) CheckResult {
   parsed := parser.parse(src, 0)
   resolved := resolver.empty_env().resolve(parsed.value)
   checker.check(parsed.value, resolved.env, false)
@@ -538,7 +539,6 @@ pub fn suite() runner.Suite {
           functions: [],
           type_env: resolver.empty_env(),
           init_func_id: .None,
-          func_table: Dict.new(),
           extern_imports: Dict.new(),
           global_names: Dict.new(),
           method_table: Dict.new(),
@@ -1640,17 +1640,10 @@ pub fn suite() runner.Suite {
         module := core_ir.CompiledModule.{
           path: "test/main.tw",
           name: "test/main",
-          core: core_ir.CoreModule.{
-            functions: [func],
-            type_env: resolver.empty_env(),
-            init_func_id: .None,
-            func_table: Dict.new(),
-            extern_imports: Dict.new(),
-            global_names: Dict.new(),
-            method_table: Dict.new(),
-            lib_exports: [],
-          },
-          func_table: Dict.new(),
+          functions: [func],
+          init_func_id: .None,
+          methods: [],
+          types: [],
           external_refs: Dict.new(),
           extern_imports: Dict.new(),
           builtin_count: 0,
@@ -1704,17 +1697,10 @@ pub fn suite() runner.Suite {
         module := core_ir.CompiledModule.{
           path: "test/main.tw",
           name: "test/main",
-          core: core_ir.CoreModule.{
-            functions: [func],
-            type_env: resolver.empty_env(),
-            init_func_id: .None,
-            func_table: Dict.new(),
-            extern_imports: Dict.new(),
-            global_names: Dict.new(),
-            method_table: Dict.new(),
-            lib_exports: [],
-          },
-          func_table: Dict.new(),
+          functions: [func],
+          init_func_id: .None,
+          methods: [],
+          types: [],
           external_refs: ext_refs,
           extern_imports: Dict.new(),
           builtin_count: 0,
