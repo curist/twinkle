@@ -476,8 +476,7 @@ fn updated_by(inl: Inliner, args: Vector<Atom>, result: LocalId, rest: AnfExpr) 
 }
 
 fn fresh(inl: Inliner, ty: MonoType?) Int {
-  id := inl.next.get()
-  inl.next.set(id + 1)
+  id := inl.next.update(fn(n) { n + 1 }) - 1
   case ty {
     .Some(t) => inl.types.update(fn(types) {
       types[id] = t

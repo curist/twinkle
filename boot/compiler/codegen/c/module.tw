@@ -27,7 +27,8 @@ use compiler.codegen.c.c_calls.{call_files, call_name}
 use compiler.codegen.c.call_table.{file_prefix, table_name}
 use compiler.codegen.c.checks.{with_checks}
 use compiler.codegen.c.collector.{
-  collector_functions, collector_names, exported, owner_lines, root_lines, type_list_lines,
+  collector_functions, collector_names, exported, name_of_FILE, owner_lines, root_lines,
+  type_list_lines,
 }
 use compiler.codegen.c.declarations.{declare, head, host_name, type_lines}
 use compiler.codegen.c.files.{Placed, cut}
@@ -418,7 +419,7 @@ fn position_lines(
 
 // ── The collector ──────────────────────────────────────────────────────
 pub fn emit_collector(collector: LinkedModule) CFile {
-  c_file("collector", collector_lines(collector))
+  c_file(name_of_FILE, collector_lines(collector))
 }
 
 fn collector_lines(collector: LinkedModule) Vector<String> {

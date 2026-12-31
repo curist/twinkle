@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Connections (tools/native/twinkle_net.c, twinkle_wait.c, and tools/js_runtime/node_net.mjs for Wasm): the tests of
-`@std.net` and of examples/web in all builds and with collections, what only shows with few or many files or with slow names, and mistakes in all
-three files, which the tests have to notice. Everything connects only to itself.
+`@std.net` and of examples/web in all builds and with collections, what only shows with few or many files or with slow names, and mistakes that only the real
+system shows. Everything connects only to itself. In which order tasks go on is in wait_check.py, where the system is made up.
 
     tools/native/net_check.py [--builds O0,O2,types,check]
 """
@@ -13,7 +13,6 @@ import os
 import re
 import resource
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -25,7 +24,7 @@ from check import BUILDS, EMULATED, HERE, IN_ORDER, ROOT, WITH_FOLDER, copy_of_r
 SUITE = f'{HERE}/system/net.tw'
 CASES = f'{HERE}/system/net_cases.tw'
 EXAMPLE = f'{ROOT}/examples/web/tests/main.tw'
-# Waits for other programs, for mistakes in the same file. check.py runs it in all builds.
+# Waits for other programs. check.py runs it in all builds, and here it looks at itself.
 PROCESSES = f'{HERE}/programs/processes.tw'
 
 
@@ -46,27 +45,9 @@ LIMIT = 30
 NAMES = b'timeout\nothers go on 0\nothers go on 1\nothers go on 2\n40\n'
 
 # Name, what notices it (`suite` or a case), the file, a pattern that is there once, what comes in its place, and the
-# only system where it is one.
+# only system where it is one. wait_check.py has all others.
 MISTAKES = [
-    ('whoever is due last is first', 'suite', 'twinkle_wait.c', r'a->until < b->until', 'a->until > b->until'),
-    ('one that has its answer waits as long as before', 'suite', 'twinkle_wait.c', r'\n  w->until = w->since;', ''),
-    ('a time that is over counts more than what came', 'busy', 'twinkle_wait.c', r'if \(!ready_count\) ask_the_system',
-     'if (!ready_count && (!heap_count || heap[0]->until > tw_nanoseconds())) ask_the_system'),
-    ('one that has its answer is still in the line', 'suite', 'twinkle_wait.c', r'(TW_STOPPED;\n)    tw_wake\(w->who\);', r'\1'),
-    ('a timeout stays in the line', 'suite', 'twinkle_wait.c', r'(else if \(w->source\) \{\n)    leave_line\(w\);', r'\1'),
-    ('one whose time is over uses a connection that is closed', 'closed after the time', 'twinkle_wait.c', r'\n    w->source = 0; // Another[^\n]*', ''),
-    ('of several programs that have ended only one is seen', 'processes', 'twinkle_wait.c', r'(if \(side->answers\(w->what\)\)) go_on\(w\);',
-     r'\1 { go_on(w); return; }'),
-    ('who waits for a program goes on when another one ends', 'processes', 'twinkle_wait.c', r'if \(!side->answers\) \{', '{'),
-    ('nobody asks when writing is possible', 'suite', 'twinkle_wait.c', r'wants\(&s->out\) \? POLLOUT : 0', '0'),
-    ('a source does not know its new place', 'suite', 'twinkle_wait.c', r'\n    sources\[i\]->place = i \+ 1;', ''),
-    ('closing wakes nobody', 'suite', 'twinkle_net.c', r'\n  tw_stop_waiting\(&o->source\);', ''),
-    ('numbers are given out twice', 'suite', 'twinkle_net.c', r'slots\[n - 1\]\.used_before \+ 1', 'slots[n - 1].used_before'),
-    ('a write that is too late leaves the connection open', 'suite', 'twinkle_net.c', r'\n      tw_net_close\(id\);', ''),
-    ('writers do not wait for their turn', 'suite', 'twinkle_net.c', r'in_turn \|\| !tw_is_awaited\(&o->source\.out\)', '1'),
-    ('a writer goes behind the others', 'suite', 'twinkle_net.c', r'&o->source\.out, until, in_turn', '&o->source.out, until, false'),
     ('a write to nobody is a signal', 'suite', 'twinkle_output.c', r'\n  sigaction\(SIGPIPE, &action, 0\);', ''),
-    ('sockets block', 'suite', 'twinkle_net.c', r'\n  fcntl\(fd, F_SETFL, O_NONBLOCK\);', ''),
     ('other programs get the sockets', 'names', 'twinkle_net.c', r'\n  fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
     ('other programs get the pipe of a name', 'names that nobody finds', 'twinkle_net.c', r'\n  fcntl\(ends\[1\], F_SETFD, FD_CLOEXEC\);', ''),
     ('a slow name stops all tasks', 'names', 'twinkle_net.c', r'\n  numeric\.ai_flags \|= AI_NUMERICHOST;', ''),
@@ -76,7 +57,7 @@ MISTAKES = [
 # The same for Wasm: name, pattern and replacement in node_net.mjs.
 MISTAKES_IN_JS = [
     ('the last reader is first', r'this\.waiting\.push\(call\);', 'this.waiting[more?.max ? "unshift" : "push"](call);'),
-    ('closing gives a writer the error of Node', r'\n    this\.writers\.settleAll\("closed"\);', ''),
+    ('closing gives a writer the error of Node', r' && e\.code !== "ECANCELED"', ''),
     ('stopping wakes nobody', r'\n    this\.acceptors\.settleAll\(undefined\);', ''),
     ('numbers are given out twice', r'\+\+this\.last', '(this.last = this.open.size + 1)'),
     ('a write that is too late leaves the connection open', r'\n      close\(\);', ''),
@@ -124,7 +105,7 @@ def main():
         def run_case(program, case):
             """The outcome of a case, on the system where the program runs."""
             script = 'ulimit -n 60; ' if case == 'too many files' else ''
-            script += 'TW_SHOW_OPEN=1 TW_NAMES_FROM="$2/names" "$0" "$1" "$2/names"' if case.startswith('names') else '"$0" "$1"'
+            script += 'mkfifo "$2/names"; TW_SHOW_OPEN=1 TW_NAMES_FROM="$2/names" "$0" "$1" "$2/names"' if case.startswith('names') else '"$0" "$1"'
             if case == 'no output':
                 script += ' <&- >&- 2>&-'
             return [*WITH_FOLDER, 'sh', '-c', script, program, case]
@@ -134,8 +115,6 @@ def main():
             'names that nobody finds': (b'timeout\n', None, 0),
             'too many files': (b'too many open files\ntrue\ngoes on\n', None, 0),
             'no output': (b'', None, 7),
-            'busy': (b'ok\n', None, 0),
-            'closed after the time': (b'timeout\n', None, 0),
         }
         if EMULATED:
             del want_of_cases['no output']
@@ -175,7 +154,7 @@ def main():
 
         want_of_processes = outcome([*WITH_FOLDER, args.twk, 'run', PROCESSES, '--'])
 
-        # The same programs as with the mistakes: without one, nothing complains.
+        # The lists of those that wait are right all the time.
         for path, wanted in (SUITE, want), (PROCESSES, want_of_processes):
             name = f'{os.path.basename(path)} looks at itself'
             command = natively([*(WITH_FOLDER if path == PROCESSES else []), build(path, 'looks_at_itself', ['-O2', *CHECKS])])
@@ -183,9 +162,7 @@ def main():
 
         def with_a_mistake(name, command, wanted):
             """What shows that there is a mistake, or None, and why that is wrong."""
-            printed, error, code = run(name, command, {'TW_GC_FILL': '1', 'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')}, limit=LIMIT)
-            if code in (None, -signal.SIGXCPU):
-                return None, f'{error}, and nothing noticed the mistake before'
+            printed, error, code = run(name, command, {'TW_GC_CHECK': '1', 'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')}, limit=LIMIT)
             if (code, error) != (wanted[2], wanted[1]):
                 return error or f'exit code {code}', None
             return ('other output', None) if printed != wanted[0] else (None, 'nobody notices it')
@@ -198,13 +175,11 @@ def main():
                 return name, None, problem
             if case == 'suite':
                 command, wanted = [build(SUITE, f'suite_{n}', ['-O2', *CHECKS], here)], want
-            elif case == 'processes':
-                command, wanted = [*WITH_FOLDER, build(PROCESSES, f'processes_{n}', ['-O2', *CHECKS], here)], want_of_processes
             else:
                 command, wanted = run_case(build(CASES, f'cases_{n}', ['-O2', *CHECKS], here), case), want_of_cases[case]
             return name, *with_a_mistake(name, natively(command), wanted)
 
-        chosen = [m for m in MISTAKES if (len(m) == 5 or m[5] == SYSTEM) and (m[1] in want_of_cases or m[1] in ('suite', 'processes'))]
+        chosen = [m for m in MISTAKES if (len(m) == 5 or m[5] == SYSTEM) and (m[1] in want_of_cases or m[1] == 'suite')]
         for name, found, reason in pool.map(notices, enumerate(chosen)):
             expect(f'noticed: {name}' + (f' ({found})' if found else ''), found or reason, found or 'something')
 
@@ -224,7 +199,8 @@ def main():
             return name, *with_a_mistake(f'{name} on Wasm', ['node', f'{here}/node_main.mjs', 'run', SUITE], want)
 
         if shutil.which('node'):
-            expect('the tests on Node', with_a_mistake('the tests on Node', ['node', f'{ROOT}/tools/js_runtime/node_main.mjs', 'run', SUITE], want)[0], None)
+            expect('the tests on Node', run('the tests on Node', ['node', f'{ROOT}/tools/js_runtime/node_main.mjs', 'run', SUITE],
+                                            {'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')}, limit=LIMIT), want)
             for name, found, reason in pool.map(notices_in_js, enumerate(MISTAKES_IN_JS)):
                 expect(f'noticed on Wasm: {name}' + (f' ({found})' if found else ''), found or reason, found or 'something')
         else:

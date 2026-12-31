@@ -27,11 +27,6 @@ fn analyzed(modules: Program, store: cache.Store) analyze.ModuleResult {
   analyze.analyze_module(identity.from_path("${root}/${modules[0]._0}.tw"), env, state)
 }
 
-// Analyze the prelude once for all programs that start from this.
-fn prelude_cache() cache.Store {
-  analyzed([("a", "x := 1\n")], cache.empty()).state.cache
-}
-
 // Each error as "module: `code`: message".
 fn errors_of(modules: Program, store: cache.Store) Vector<String> {
   found := analyzed(modules, store)
@@ -55,7 +50,7 @@ fn type_error(name: String) String {
 }
 
 fn test_functions() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   f := "fn f<T>(x: T) Int { f([x]) }\n"
   try assert.equal(errors_of([("a", "${f}n := f(1)\n")], store), [call_error("a", "f([x])", "f")])
 
@@ -80,7 +75,7 @@ fn test_methods() Result<Void, String> {
     \\s := wrapped(1).to_string()
     \\
   assert.equal(
-    errors_of([("a", box)], prelude_cache()),
+    errors_of([("a", box)], programs.prelude),
     [call_error("a", "wrapped(b).to_string()", "to_string")],
   )
 }
@@ -91,11 +86,11 @@ fn test_other_modules() Result<Void, String> {
     ("a", "use b\npub fn f<T>(x: T) Int { b.g(x) }\n"),
     ("b", "use a\npub fn g<T>(x: T) Int { a.f([x]) }\n"),
   ]
-  assert.equal(errors_of(modules, prelude_cache()), [call_error("b", "a.f([x])", "g")])
+  assert.equal(errors_of(modules, programs.prelude), [call_error("b", "a.f([x])", "g")])
 }
 
 fn test_types() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   try assert.equal(
     errors_of([("a", "type N<T> = { Nil, Cons(T, N<Vector<T>>) }\n")], store),
     [type_error("N")],
@@ -128,7 +123,7 @@ fn test_recursion_that_ends() Result<Void, String> {
     \\n := size(Tree.Node([.Leaf(1)])) + count(Two.More(1, .More("a", .End))) + fixed("a", 3)
     \\v := twice(n)
     \\
-  assert.equal(errors_of([("a", program)], prelude_cache()), [])
+  assert.equal(errors_of([("a", program)], programs.prelude), [])
 }
 
 // Each `==` on an open type once doubled the time to check the file.
@@ -136,7 +131,7 @@ fn test_many_open_operators() Result<Void, String> {
   lines := collect i in 0..60 {
     "fn t${i}() Bool { (fn(o) { o })([]) == [] }"
   }
-  found := analyzed([("a", lines.join("\n"))], prelude_cache())
+  found := analyzed([("a", lines.join("\n"))], programs.prelude)
   assert.is_true(found.diagnostics.len() >= 60)
 }
 

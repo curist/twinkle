@@ -2,7 +2,6 @@
 use @std.fs
 use @std.proc
 use @std.proc.{Command, Finished}
-use @std.time
 
 // check.py gives each run an empty folder.
 folder := proc.args()[1]
@@ -92,16 +91,25 @@ long := sh(
 println("long: ${long.exit_code}, ${long.stdout.len()}, ${long.stderr.len()}")
 
 // ── Several at once ──
-// Each waits for what the next one makes, so they end only if all of them run.
+// Each waits until the next one opens a pipe that has a name, so they end only if all of them run.
 count := 8
+pipes := (collect i in 1..count {
+  "'${folder}/pipe${i}'"
+}).join(" ")
+show("pipes", sh("mkfifo ${pipes}").run())
 all := collect i in 0..count {
   Task.spawn(fn() {
     waits := if i + 1 < count {
-      "while [ ! -e '${folder}/made${i + 1}' ]; do sleep 0.01; done; "
+      "read -r _ < '${folder}/pipe${i + 1}'; "
     } else {
       ""
     }
-    sh("${waits}touch '${folder}/made${i}'; echo ${i}; exit ${i}").run()
+    tells := if i > 0 {
+      "echo > '${folder}/pipe${i}'; "
+    } else {
+      ""
+    }
+    sh("${waits}${tells}echo ${i}; exit ${i}").run()
   })
 }
 for t, i in all {
@@ -109,40 +117,22 @@ for t, i in all {
 }
 
 // Other tasks go on while one waits for a program that needs them.
-helper := Task.spawn(fn() {
-  time.sleep(5)
-  write("helped", "")
-})
-show(
-  "waits for a task",
-  sh("while [ ! -e '${folder}/helped' ]; do sleep 0.01; done; echo done").run(),
-)
-helper.await()
+show("a pipe", sh("mkfifo '${folder}/help'").run())
+helper := Task.spawn(fn() { sh("echo help > '${folder}/help'").run() })
+show("waits for a task", sh("cat '${folder}/help'").run())
+show("helper", helper.await())
 
-// Several end before anybody looks: nothing else has a turn until the last one is about to end,
-// and that one waits for the others.
-ended := collect i in 0..5 {
-  script := if i < 4 {
-    "touch '${folder}/ends${i}'; exit ${i}"
-  } else {
-    "for i in 0 1 2 3; do while [ ! -e '${folder}/ends'$i ]; do sleep 0.01; done; done; sleep 0.1; touch '${folder}/ended'"
-  }
-  Task.spawn(fn() { sh(script).run() })
-}
-Task.yield()
-for !fs.exists("${folder}/ended") {}
-for t, i in ended {
-  show("ended ${i}", t.await())
-}
-
-// Many, one after the other and several at a time. Each has to be asked for its end exactly once.
+// Many, one after the other and several at a time. Each has to be asked for its end exactly once. That one answer of the system
+// can be about several is in tools/native/system/waits.c.
 next := Cell.new(0)
 sums := collect _ in 0..5 {
   Task.spawn(fn() {
     sum := 0
-    for next.get() < 60 {
-      i := next.get()
-      next.set(i + 1)
+    for true {
+      i := next.update(fn(n) { n + 1 }) - 1
+      if i >= 60 {
+        break
+      }
       sum = sum
         + sh("exit ${i}").run().unwrap_or(.{ exit_code: 1000, stdout: "", stderr: "" }).exit_code
     }

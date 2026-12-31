@@ -11,20 +11,34 @@ use tests.helpers.collector_programs
 use tests.helpers.collector_programs.{Edit}
 use tests.helpers.programs
 
-fn run(edits: Vector<Edit>, args: Vector<String>) Result<Int, String> {
-  run_program("run_silently", edits, args)
+// A program that says nothing, with these changes. So it needs no positions for traces either.
+fn compiled(edits: Vector<Edit>) Result<Vector<Byte>, String> {
+  artifacts := try collector_programs.compile("run_silently", edits)
+  artifacts.strip_debug = true
+  .Ok(programs.emit_wasm(artifacts))
 }
 
-fn run_program(name: String, edits: Vector<Edit>, args: Vector<String>) Result<Int, String> {
-  artifacts := try collector_programs.compile(name, edits)
-  .Ok(proc.run_wasm(programs.emit_wasm(artifacts), [name].concat(args), ""))
+// The one without changes. Most tests run it, so the first of them compiles it for all.
+unchanged: Cell<Vector<Byte>?> = Cell.new(.None)
+
+fn run(args: Vector<String>) Result<Int, String> {
+  program := case unchanged.get() {
+    .Some(p) => p,
+    .None => {
+      p := try compiled([])
+      unchanged.set(.Some(p))
+      p
+    },
+  }
+  .Ok(proc.run_wasm(program, ["run_silently"].concat(args), ""))
 }
 
 // The collector as it is.
 fn passes(args: Vector<String>) Result<Void, String> {
-  if try run([], args) != 0 {
+  if try run(args) != 0 {
     // Once more, now with the message, which has the seed.
-    try run_program("run", [], args)
+    talking := programs.emit_wasm(try collector_programs.compile("run", []))
+    proc.run_wasm(talking, ["run"].concat(args), "")
     return .Err("this fails: ${args.join(" ")}")
   }
   .Ok
@@ -39,7 +53,7 @@ fn test_raw_memory() Result<Void, String> {
     "copy to itself",
     "stop",
   ] {
-    if try run([], ["raw_memory", name]) == 0 {
+    if try run(["raw_memory", name]) == 0 {
       return .Err("no error: ${name}")
     }
   }
@@ -101,8 +115,16 @@ fn test_little_memory() Result<Void, String> {
 }
 
 fn test_limit() Result<Void, String> {
-  for name in ["memory", "large", "addresses"] {
-    if try run([], ["limit", name]) == 0 {
+  for name in [
+    "memory",
+    "large",
+    "addresses",
+    "no size",
+    "no type",
+    "no type in a new object",
+    "no end",
+  ] {
+    if try run(["limit", name]) == 0 {
       return .Err("no error: ${name}")
     }
   }
@@ -112,7 +134,8 @@ fn test_limit() Result<Void, String> {
 fn test_wrong_results() Result<Void, String> {
   for m in collector_mistakes.wrong_results {
     case m.noticed {
-      .ByTest(args) => if try run(m.edits, args) == 0 {
+      .ByTest(args, _) => if proc.run_wasm(try compiled(m.edits), ["run_silently"].concat(args), "")
+        == 0 {
         return .Err("nobody notices: ${m.name}")
       },
       .ByCompiler(_) => return .Err("${m.name} is not for a test"),
@@ -127,7 +150,7 @@ fn test_forbidden() Result<Void, String> {
   for m in collector_mistakes.forbidden {
     case m.noticed {
       .ByCompiler(parts) => try m.check_rejected(parts),
-      .ByTest(_) => return .Err("${m.name} is not for the compiler"),
+      .ByTest(_, _) => return .Err("${m.name} is not for the compiler"),
     }
   }
   .Ok

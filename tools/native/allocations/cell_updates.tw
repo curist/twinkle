@@ -1,0 +1,13 @@
+// What makes sure that a function does not change the cell that it is called for needs no object, if no update is in
+// another one. Numbers go into a cell, to the function and back as they are. The objects of a round are the closure,
+// what it captures, and the captured number in a box.
+use @std.proc
+
+rounds := Int.from_string(proc.args()[1]).unwrap()
+sum := Cell.new(0)
+last := Cell.new(0)
+for i in 0..rounds {
+  sum.update(fn(n) { n + i })
+  last.set(i)
+}
+println(sum.get() + last.get())

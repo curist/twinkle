@@ -314,12 +314,26 @@ function makeLibraryCalls(wasmBytes) {
     inExport: false,
     callsHost: false, // whether the library has externs, or other imports that may suspend
     scheduler: null, // of its tasks, if it has any
+    // Gives the cells that are being updated, and puts others in their place. Only libraries with `Cell.update` have it.
+    swapUpdates: null,
 
     // The same function for calls from outside.
     asExport(fn) {
-      const { scheduler } = this;
-      if (!this.callsHost && !scheduler) return fn;
-      const runExport = scheduler ? scheduler.runExport : (f, args) => f(...args);
+      const { scheduler, swapUpdates } = this;
+      if (!this.callsHost && !scheduler && !swapUpdates) return fn;
+      // An error leaves the cells that the export was updating, and the host may go on after it.
+      const runExport = swapUpdates
+        ? (f, args) => {
+          const before = swapUpdates(null);
+          swapUpdates(before);
+          try {
+            return f(...args);
+          } catch (e) {
+            swapUpdates(before);
+            throw e;
+          }
+        }
+        : (f, args) => f(...args);
       return (...args) => {
         // The host calls an export while another one waits for it.
         if (this.inExport) return runExport(fn, args);
@@ -1700,19 +1714,6 @@ function createTaskScheduler(bridge, library = null) {
 
   s.wrapHostSuspending = (op) => new WebAssembly.Suspending(wrapHostSuspending(op));
 
-  // An error leaves the cells that the export was updating, and the host may go on after it.
-  s.runExport = (fn, args) => {
-    if (!s.swapUpdates) return fn(...args);
-    const before = s.swapUpdates(null);
-    s.swapUpdates(before);
-    try {
-      return fn(...args);
-    } catch (e) {
-      s.swapUpdates(before);
-      throw e;
-    }
-  };
-
   s.schedule = schedule;
   s.runTopLevel = () => { s.current = top; };
   s.isInSpawnedTask = () => s.current !== top;
@@ -2274,6 +2275,7 @@ function provideCallbackImports(hostImports, exportMeta, b, registry) {
 
 // The exports of a loaded library as JS values and functions.
 function libraryExports(instance, exportMeta, b, registry, library) {
+  library.swapUpdates = instance.exports.__cells_in_update ?? null;
   // A closure that the library returned runs its code through __lib_apply.
   const guest = { exports: { ...instance.exports } };
   if (guest.exports.__lib_apply) guest.exports.__lib_apply = library.asExport(guest.exports.__lib_apply);
@@ -2309,7 +2311,7 @@ export async function loadLibBytes(wasmBytes, opts = {}) {
   const start = instance.exports.__twinkle_start;
   if (runsTasks) {
     scheduler.promisingTaskRun = WebAssembly.promising(instance.exports.__task_run);
-    scheduler.swapUpdates = instance.exports.__task_updates ?? null;
+    scheduler.swapUpdates = instance.exports.__cells_in_update ?? null;
     scheduler.runTopLevel();
     (start ? WebAssembly.promising(start)() : Promise.resolve())
       .then(scheduler.onTopLevelComplete, scheduler.onTopLevelFail);
@@ -2406,7 +2408,7 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
         // Stackful task path: drive top-level (pseudo-task 0) and the spawned
         // task bodies through the cooperative scheduler.
         scheduler.promisingTaskRun = WebAssembly.promising(instance.exports.__task_run);
-        scheduler.swapUpdates = instance.exports.__task_updates ?? null;
+        scheduler.swapUpdates = instance.exports.__cells_in_update ?? null;
         const start = WebAssembly.promising(instance.exports.__twinkle_start);
         scheduler.runTopLevel();
         start().then(scheduler.onTopLevelComplete, scheduler.onTopLevelFail);

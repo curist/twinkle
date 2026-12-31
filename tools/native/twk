@@ -3,9 +3,8 @@
 #
 #   tools/program_fuzz/run.py --compiler tools/native/twk
 #
-# A program that needs a host function without a version in C runs as Wasm. NATIVE_SKIPPED
-# names a file that gets a line with the reasons for each of them. NATIVE_BUILD has options
-# for build.sh, such as -O0 or --check.
+# It never runs a program as Wasm: one that needs a host function without a version in C ends with an error.
+# NATIVE_BUILD has options for build.sh, such as -O0 or --check.
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -19,12 +18,7 @@ shift 2
 folder="$(mktemp -d "${TMPDIR:-/tmp}/twk.XXXXXX")"
 trap 'rm -rf "$folder"' EXIT
 # What is asked of the collector is for the program, and not for a native compiler that builds it.
-if ! env -u TW_GC_EVERY -u TW_GC_CHECK -u TW_GC_FILL -u TW_GC_STATS -u TW_HEAP_MB "${TWK_BUILDS:-$twk}" build "$file" --c-files "$folder/c" > /dev/null 2> "$folder/log"; then
-  reasons="$(sed $'s/\x1b\\[[0-9;]*m//g' "$folder/log" | sed -n 's/^error: the C backend has //p' | paste -sd ';' -)"
-  if [ -n "$reasons" ]; then
-    [ -n "${NATIVE_SKIPPED:-}" ] && printf '%s: %s\n' "$file" "$reasons" >> "$NATIVE_SKIPPED"
-    exec "$twk" run "$file" -- "$@"
-  fi
+if ! env -u TW_GC_EVERY -u TW_GC_CHECK -u TW_GC_STATS -u TW_HEAP_MB "${TWK_BUILDS:-$twk}" build "$file" --c-files "$folder/c" > /dev/null 2> "$folder/log"; then
   cat "$folder/log" >&2
   exit 1
 fi

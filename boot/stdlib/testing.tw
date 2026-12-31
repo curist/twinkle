@@ -13,8 +13,9 @@
 //!
 //! A test entry program aggregates suites and calls `testing.run_all([...])`,
 //! which exits non-zero when any test fails. Reporting honors `TWK_TEST_FILTER`,
-//! `TWK_TEST_REPORT=verbose`, and `NO_COLOR`.
+//! `TWK_TEST_REPORT=verbose` or `costs`, and `NO_COLOR`.
 
+use @std.date
 use @std.proc
 
 /// A single named test. `run` returns `.Ok` on success or `.Err(message)` on
@@ -24,9 +25,14 @@ pub type Test = .{ name: String, run: fn() Result<Void, String> }
 /// A named group of tests, built fluently with `suite(name).test(...)`.
 pub type Suite = .{ name: String, tests: Vector<Test> }
 
-/// Reporting options: an optional substring `filter`, ANSI `color`, and
-/// `verbose` (per-test) vs compact (dots) output.
-pub type RunOptions = .{ filter: String?, color: Bool, verbose: Bool }
+/// How much a run says: a dot for each test (`Compact`), a line for each test
+/// (`Verbose`), or dots and then the tests that took longest (`Costs`). Only the
+/// last one looks at the clock, and no test passes or fails by it.
+pub type Report = { Compact, Verbose, Costs }
+
+/// Reporting options: an optional substring `filter`, ANSI `color`, and how much
+/// the `report` says.
+pub type RunOptions = .{ filter: String?, color: Bool, report: Report }
 
 /// Aggregate counts for a run: `total` tests, plus how many `passed`, `failed`,
 /// and were `filtered` out.
@@ -34,7 +40,10 @@ pub type RunStats = .{ total: Int, passed: Int, failed: Int, filtered: Int }
 
 type FailedTest = .{ suite_name: String, test_name: String, message: String }
 
-type SuiteRun = .{ stats: RunStats, failures: Vector<FailedTest> }
+type Cost = .{ suite_name: String, test_name: String, ms: Float }
+
+// `costs` stays empty unless the report is about them.
+type SuiteRun = .{ stats: RunStats, failures: Vector<FailedTest>, costs: Vector<Cost> }
 
 // ANSI helpers (inlined to avoid cross-lib dependency)
 fn paint(enabled: Bool, code: String, s: String) String {
@@ -111,23 +120,24 @@ fn env_color_enabled() Bool {
   }
 }
 
-fn env_verbose_enabled() Bool {
+fn env_report() Report {
   // `twk test --verbose` passes a `--verbose` argument; otherwise honor the
   // environment variable.
   if proc.args().contains("--verbose") {
-    return true
+    return .Verbose
   }
 
-  case proc.env("TWK_TEST_REPORT") {
-    .Some(v) => v.trim() == "verbose",
-    .None => false,
+  case proc.env("TWK_TEST_REPORT").unwrap_or("").trim() {
+    "verbose" => .Verbose,
+    "costs" => .Costs,
+    _ => .Compact,
   }
 }
 
 /// Reporting options derived from the environment: `TWK_TEST_FILTER` (substring
-/// filter), `TWK_TEST_REPORT=verbose` (per-test output), and `NO_COLOR`.
+/// filter), `TWK_TEST_REPORT` (`verbose` or `costs`), and `NO_COLOR`.
 pub fn default_options() RunOptions {
-  .{ filter: env_filter(), color: env_color_enabled(), verbose: env_verbose_enabled() }
+  .{ filter: env_filter(), color: env_color_enabled(), report: env_report() }
 }
 
 fn matches_filter(filter: String?, suite_name: String, test_name: String) Bool {
@@ -168,14 +178,15 @@ pub fn suite_stats(s: Suite) RunStats {
 
 /// Run `s` with explicit `opts`, print its report, and return its `RunStats`.
 pub fn suite_stats_with(s: Suite, opts: RunOptions) RunStats {
-  if !opts.verbose {
+  if opts.report != .Verbose {
     opts.print_compact_filter()
   }
 
   result := opts.run_suite(s)
 
-  if !opts.verbose {
+  if opts.report != .Verbose {
     opts.finish_compact_run(result.failures, result.stats.passed + result.stats.failed)
+    opts.print_costs(result.costs)
     opts.print_totals(
       result.stats.total,
       result.stats.passed,
@@ -254,8 +265,64 @@ fn finish_compact_run(opts: RunOptions, failures: Vector<FailedTest>, executed: 
   opts.print_failures(failures)
 }
 
+// 0 where nobody asked for times.
+fn clock(opts: RunOptions) Float {
+  case opts.report {
+    .Costs => date.now(),
+    .Compact => 0.0,
+    .Verbose => 0.0,
+  }
+}
+
+// How many lines each of the two lists has.
+most_costs := 30
+
+// Many tests of a suite can have a cause in common, and then none of them stands out.
+fn print_costs(opts: RunOptions, costs: Vector<Cost>) Void {
+  if costs.is_empty() {
+    return
+  }
+
+  suites: Dict<String, Float> = Dict.new()
+  for c in costs {
+    suites[c.suite_name] = suites.get(c.suite_name).unwrap_or(0.0) + c.ms
+  }
+
+  sum := costs.fold(0.0, fn(sum, c) { sum + c.ms })
+  opts.print_longest(
+    "Suites",
+    collect name, ms in suites {
+      (name, ms)
+    },
+    sum,
+  )
+  opts.print_longest(
+    "Tests",
+    collect c in costs {
+      ("${c.suite_name}::${c.test_name}", c.ms)
+    },
+    sum,
+  )
+}
+
+// With the part that each has of the whole time.
+fn print_longest(opts: RunOptions, what: String, costs: Vector<(String, Float)>, sum: Float) Void {
+  sorted := costs.sort_by(fn(a, b) { b._1.compare(a._1) })
+  println(bold(opts.color, "${what} that took longest, of ${sum.to_fixed(0)} ms:"))
+  for (name, ms), i in sorted {
+    if i == most_costs {
+      break
+    }
+
+    part := 100.0 * ms / Float.max(sum, 0.001)
+    println("  ${ms.to_fixed(0)} ms  ${dim(opts.color, "${part.to_fixed(1)} %")}  ${name}")
+  }
+
+  println("")
+}
+
 fn run_suite(opts: RunOptions, s: Suite) SuiteRun {
-  if opts.verbose {
+  if opts.report == .Verbose {
     opts.print_suite_header(s)
   }
 
@@ -264,12 +331,19 @@ fn run_suite(opts: RunOptions, s: Suite) SuiteRun {
   failed := 0
   filtered := 0
   failures: Vector<FailedTest> = []
+  costs: Vector<Cost> = []
 
   for t in s.tests {
     if matches_filter(opts.filter, s.name, t.name) {
-      case t.run() {
+      before := opts.clock()
+      outcome := t.run()
+      if opts.report == .Costs {
+        costs = .append(.{ suite_name: s.name, test_name: t.name, ms: opts.clock() - before })
+      }
+
+      case outcome {
         .Ok(_) => {
-          if opts.verbose {
+          if opts.report == .Verbose {
             println("  ${green(opts.color, "✓")} ${t.name}")
           } else {
             opts.print_compact_marker(true)
@@ -278,7 +352,7 @@ fn run_suite(opts: RunOptions, s: Suite) SuiteRun {
           passed = passed + 1
         },
         .Err(msg) => {
-          if opts.verbose {
+          if opts.report == .Verbose {
             println("  ${red(opts.color, "✗")} ${t.name} ${dim(opts.color, "→ ${msg}")}")
           } else {
             opts.print_compact_marker(false)
@@ -293,11 +367,11 @@ fn run_suite(opts: RunOptions, s: Suite) SuiteRun {
     }
   }
 
-  if opts.verbose {
+  if opts.report == .Verbose {
     opts.print_suite_summary(passed, failed, filtered)
   }
 
-  SuiteRun.{ stats: RunStats.{ total, passed, failed, filtered }, failures }
+  SuiteRun.{ stats: RunStats.{ total, passed, failed, filtered }, failures, costs }
 }
 
 /// Run every suite with default options, printing a combined report, and exit
@@ -335,8 +409,9 @@ pub fn run_all_stats_with(suites: Vector<Suite>, opts: RunOptions) RunStats {
   failed := 0
   filtered := 0
   failures: Vector<FailedTest> = []
+  costs: Vector<Cost> = []
 
-  if !opts.verbose {
+  if opts.report != .Verbose {
     opts.print_compact_filter()
   }
 
@@ -347,10 +422,12 @@ pub fn run_all_stats_with(suites: Vector<Suite>, opts: RunOptions) RunStats {
     failed = failed + result.stats.failed
     filtered = filtered + result.stats.filtered
     failures = .concat(result.failures)
+    costs = .concat(result.costs)
   }
 
-  if !opts.verbose {
+  if opts.report != .Verbose {
     opts.finish_compact_run(failures, passed + failed)
+    opts.print_costs(costs)
   } else {
     opts.print_failures(failures)
   }

@@ -40,7 +40,7 @@ fn run(seed: Int, steps: Int) Result<World, String> {
     }
 
     // On average, less than one of the references leads to an object, or nothing would ever die.
-    slots := types.reference_offsets(type_id, length).len()
+    slots := types.reference_count(type_id, length)
     roots := w.roots
     w = try w.make(
       type_id,
@@ -90,8 +90,8 @@ pub fn test(first: Int, count: Int, steps: Int) Result<String, String> {
   }
 
   // Memory of dead objects was used again. Not often, since a program with little alive may take a
-  // lot before a collection.
-  if 10 * allocated < 11 * used {
+  // lot before a collection. So fewer programs than these say nothing about it.
+  if count >= 10 and 10 * allocated < 11 * used {
     return .Err("seeds from ${first}: ${allocated} bytes for objects took ${used} bytes of memory")
   }
   .Ok(out)

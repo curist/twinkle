@@ -99,14 +99,12 @@ fn started(c: Case) Task<Int> {
   Task.spawn(fn() { c.run(0) })
 }
 
-over := Cell.new(false)
+over: Channel<Int> = Channel.new()
 holder := Task.spawn(fn() {
   held := collect i in 0..10 {
     "held ${i}"
   }
-  for !over.get() {
-    Task.yield()
-  }
+  over.recv()
   held.join(",")
 })
 for _ in 0..3 {
@@ -121,7 +119,7 @@ for t in collect c in cases {
 } {
   report("together", t.try_await())
 }
-over.set(true)
+over.close()
 println(holder.await())
 
 // Nobody waits for this one, but the program goes on until nothing is left to do.

@@ -40,6 +40,7 @@ use .suites.c_files_suite
 use .suites.call_table_suite
 use .suites.calling_c_suite
 use .suites.case_coverage_suite
+use .suites.cell_numbers_suite
 use .suites.cell_update_suite
 use .suites.channel_suite
 use .suites.char_literal_suite
@@ -163,6 +164,8 @@ use .suites.opt_const_fold_suite
 use .suites.opt_dead_let_suite
 use .suites.opt_defer_elim_suite
 use .suites.opt_pipeline_suite
+use .suites.own_cell_changes_suite
+use .suites.own_cell_suite
 use .suites.param_thaw_runtime_suite
 use .suites.parser_suite
 use .suites.pathclass_suite
@@ -277,6 +280,9 @@ suites := [
   api_option_result_suite.suite(),
   api_cell_suite.suite(),
   cell_update_suite.suite(),
+  own_cell_suite.suite(),
+  own_cell_changes_suite.suite(),
+  cell_numbers_suite.suite(),
   shared_module_variables_suite.suite(),
   shared_by_tasks_suite.suite(),
   api_vector_suite.suite(),

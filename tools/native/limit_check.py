@@ -8,12 +8,11 @@ after the same amount of work however busy the machine is, and a program collect
 import argparse
 import os
 import re
-import signal
 import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, HERE, ROOT, natively, outcome
+from check import BUILDS, HERE, ROOT, judge, natively, outcome
 
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import run as program_fuzz  # noqa: E402
@@ -56,6 +55,13 @@ def largest_memory(exe):
     return int(found[1]) / 1024 if found else 0
 
 
+def script(path, command):
+    with open(path, 'w') as f:
+        f.write(f'#!/bin/sh\n{command}\n')
+    os.chmod(path, 0o755)
+    return path
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
@@ -76,14 +82,34 @@ def main():
         print(f'{"ok" if right else "FAILED":7}{name}', flush=True)
 
     with tempfile.TemporaryDirectory() as folder:
-        endless = f'{folder}/endless'
-        with open(endless, 'w') as f:
-            f.write('#!/bin/sh\nwhile :; do :; done\n')
-        os.chmod(endless, 0o755)
-        expect('a native program that never ends is stopped', outcome(natively([endless]), limit=1) ==
-               (b'', 'no end after 1 s of processor time', -signal.SIGXCPU))
-        expect('a random program that never ends is stopped', 'no end after 1 s of processor time' in
-               str(program_fuzz.outcome(endless, 'any.tw', 1)))
+        # That a system counts processor time is not looked at here: one program says which limit it has, and the other sends itself
+        # the signal of a system that has counted enough.
+        limit, reaches_it = script(f'{folder}/limit', 'ulimit -S -t'), script(f'{folder}/reaches_it', 'kill -XCPU $$')
+        expect('a native program has the limit that a check asks for', outcome(natively([limit]), limit=7) == (b'7\n', None, 0))
+        # Never as an outcome, which somebody could take for a mistake that was noticed.
+        try:
+            stopped = str(outcome(natively([reaches_it])))
+        except RuntimeError as error:
+            stopped = str(error)
+        expect('a native program that reaches it is an error of the check', stopped.startswith('no end within the limit of processor time'))
+        expect('a random program has the limit', program_fuzz.outcome(limit, 'any.tw', 7) == program_fuzz.Ran('7\n'))
+        expect('a random program that reaches it is stopped', 'no end after 7 s of processor time' in
+               str(program_fuzz.outcome(reaches_it, 'any.tw', 7)))
+
+        # One that cannot be built has to fail, and not to run on Wasm or to be left out.
+        args.builds, builds = ['O0'], args.builds
+        for name, source, said in [
+                ('needs a host function that is only elsewhere', 'extern twinkle_runtime {\n  fn elsewhere() Int\n}\nprintln(twinkle_runtime.elsewhere())\n',
+                 'error: the C backend has no host function `twinkle_runtime.elsewhere`'),
+                ('does not compile', 'println(elsewhere)\n', 'error: ')]:
+            path = f'{folder}/cannot.tw'
+            with open(path, 'w') as f:
+                f.write(source)
+            problems = judge(path, args, folder)
+            expect(f'a program that {name} fails in check.py', len(problems) == 1 and problems[0].startswith('does not compile\n') and said in problems[0])
+            p = subprocess.run([f'{HERE}/twk', 'run', path], capture_output=True, text=True, env={**os.environ, 'NO_COLOR': '1', 'TWK': args.twk})
+            expect(f'a program that {name} fails in twk', p.returncode == 1 and said in p.stderr)
+        args.builds = builds
 
         # A native compiler cannot work with so little memory.
         built = subprocess.run([f'{HERE}/twk', 'run', f'{HERE}/programs/control_flow.tw'], capture_output=True,

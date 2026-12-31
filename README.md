@@ -154,7 +154,7 @@ twk run --target server      # run one entry
 Passing explicit file paths always overrides project mode and operates only on
 those files, exactly as before. `twk test` also accepts `--filter <substr>` and
 `--verbose` (equivalent to the `TWK_TEST_FILTER` / `TWK_TEST_REPORT=verbose`
-environment variables).
+environment variables). `TWK_TEST_REPORT=costs` lists the tests that took longest.
 
 To run a one-off without installing, invoke it through `npx` by naming the
 **package** (the bare bin name `twk` won't resolve to the scoped package):

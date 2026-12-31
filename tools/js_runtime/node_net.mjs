@@ -12,8 +12,9 @@ const LONGEST_TIMEOUT = 2 ** 31 - 1;
 
 const nothing = new Uint8Array(0);
 
-// Of a socket that is open or was.
-const wordFor = (e) => (typeof e?.code === "string" && !e.code.startsWith("ERR_") ? e.code : "closed");
+// Of a socket that is open or was. ECANCELED is no answer of the system: it is what a write gets that still waited when the
+// connection was closed or broke, and only this write may know of it so far.
+const wordFor = (e) => (typeof e?.code === "string" && !e.code.startsWith("ERR_") && e.code !== "ECANCELED" ? e.code : "closed");
 // Of one that never was.
 const reasonFor = (e) => (typeof e?.code === "string" && !e.code.startsWith("ERR_") ? e.code : e?.message || String(e));
 
@@ -120,8 +121,7 @@ class Connection {
   }
 
   close() {
-    // First these, or they would get the error with which Node gives a write up. Readers go on with the event "close".
-    this.writers.settleAll("closed");
+    // Whoever waits goes on: Node gives up each write (see `wordFor`), and readers get the event "close".
     this.socket.destroy();
   }
 

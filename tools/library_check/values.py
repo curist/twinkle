@@ -1,5 +1,5 @@
-"""Values of the types that the library takes and returns: how to make some, how to write one in
-Twinkle, and how both sides print one so that the texts can be compared."""
+"""Values of the types that the library takes and returns: how to make some, how a program reads one, and
+how both sides print one so that the texts can be compared."""
 import math
 import struct
 
@@ -51,39 +51,52 @@ def some_text(r):
 
 
 class Type:
-    """`make(random, earlier)` gets the arguments before this one, so that an index can fit them."""
+    """`make(random, earlier)` gets the arguments before this one, so that an index can fit them.
 
-    def __init__(self, name, make, literal, show, printed):
-        self.name, self.make, self.literal, self.show, self.printed = name, make, literal, show, printed
+    A program has its arguments as data, since a compiler takes long for many values that are written as code.
+    `data(value)` is the text for one, and `read` the expression that reads it from the `Inputs` in `d`. Both are
+    None for what is only a result."""
+
+    def __init__(self, name, make, data, read, show, printed):
+        self.name, self.make, self.data, self.read, self.show, self.printed = name, make, data, read, show, printed
 
 
 def text_literal(s):
     return '"' + ''.join(c if c.isascii() and c.isalnum() or c in ' .-/' else '\\u{%x}' % ord(c) for c in s) + '"'
 
 
-def int_literal(n):
-    return str(n) if n >= 0 else f'({n})'
+def text_literal(s):
+    """A text as it is written in a program."""
+    return '"' + ''.join(c if c.isascii() and c.isalnum() or c in ' .-/' else '\\u{%x}' % ord(c) for c in s) + '"'
+
+
+def int_data(n):
+    return f'{n} '
+
+
+def text_data(s):
+    return f'{len(s.encode())} {s}'
 
 
 def float_printed(x):
     return 'nan' if math.isnan(x) else str(bits(x))
 
 
-Int = Type('Int', lambda r, e: some_int(r), int_literal, lambda x: f'{x}.to_string()', str)
-Float = Type('Float', lambda r, e: some_float(r), lambda x: f'Float.from_bits({int_literal(bits(x))})',
+Int = Type('Int', lambda r, e: some_int(r), int_data, 'd.int()', lambda x: f'{x}.to_string()', str)
+Float = Type('Float', lambda r, e: some_float(r), lambda x: int_data(bits(x)), 'Float.from_bits(d.int())',
              lambda x: f'show_float({x})', float_printed)
-Text = Type('String', lambda r, e: some_text(r), text_literal, lambda x: f'show_text({x})',
+Text = Type('String', lambda r, e: some_text(r), text_data, 'd.text()', lambda x: f'show_text({x})',
             lambda s: 'x' + s.encode().hex())
-Bool = Type('Bool', lambda r, e: r.random() < .5, lambda b: str(b).lower(), lambda x: f'{x}.to_string()',
+Bool = Type('Bool', lambda r, e: r.random() < .5, lambda b: int_data(int(b)), 'd.int() == 1', lambda x: f'{x}.to_string()',
             lambda b: str(bool(b)).lower())
 Byte = Type('Byte', lambda r, e: r.choice([r.randrange(256), r.randrange(128), 0, 127, 128, 255]),
-            lambda n: f'byte({n})', lambda x: f'{x}.to_int().to_string()', str)
-Order = Type('Order', None, None, lambda x: f'{x}.to_string()', lambda n: 'Lt' if n < 0 else 'Gt' if n > 0 else 'Eq')
-Void = Type('Void', None, None, lambda x: f'show_void({x})', lambda _: '()')
+            int_data, 'byte(d.int())', lambda x: f'{x}.to_int().to_string()', str)
+Order = Type('Order', None, None, None, lambda x: f'{x}.to_string()', lambda n: 'Lt' if n < 0 else 'Gt' if n > 0 else 'Eq')
+Void = Type('Void', None, None, None, lambda x: f'show_void({x})', lambda _: '()')
 
 
 def variant(base, make):
-    return Type(base.name, make, base.literal, base.show, base.printed)
+    return Type(base.name, make, base.data, base.read, base.show, base.printed)
 
 
 def near(r, size):
@@ -120,14 +133,14 @@ def Vec(t, lengths=LENGTHS, long=True):
     def make(r, e):
         n = r.choice(LONG) if long and r.random() < .06 else r.choice(lengths)
         return [t.make(r, e) for _ in range(n)]
-    return Type(f'Vector<{t.name}>', make, lambda xs: '[' + ', '.join(map(t.literal, xs)) + ']' if t.literal else None,
+    return Type(f'Vector<{t.name}>', make, lambda xs: int_data(len(xs)) + ''.join(map(t.data, xs)), f'd.vector(fn(d) {{ {t.read} }})',
                 lambda x: f'show_vector({x}, fn(e) {{ {t.show("e")} }})', lambda xs: '[' + ' '.join(map(t.printed, xs)) + ']')
 
 
 def Opt(t):
     """None, or a tuple of one value."""
     return Type(f'Option<{t.name}>', lambda r, e: None if r.random() < .3 else (t.make(r, e),),
-                lambda o: '.None' if o is None else f'.Some({t.literal(o[0])})',
+                lambda o: '0 ' if o is None else '1 ' + t.data(o[0]), f'if d.int() == 0 {{ .None }} else {{ .Some({t.read}) }}',
                 lambda x: f'show_option({x}, fn(e) {{ {t.show("e")} }})',
                 lambda o: 'None' if o is None else f'Some({t.printed(o[0])})')
 
@@ -135,20 +148,21 @@ def Opt(t):
 def Res(t, u):
     """('ok', value) or ('err', value)."""
     return Type(f'Result<{t.name}, {u.name}>', lambda r, e: ('ok', t.make(r, e)) if r.random() < .6 else ('err', u.make(r, e)),
-                lambda v: f'.Ok({t.literal(v[1])})' if v[0] == 'ok' else f'.Err({u.literal(v[1])})',
+                lambda v: '0 ' + t.data(v[1]) if v[0] == 'ok' else '1 ' + u.data(v[1]),
+                f'if d.int() == 0 {{ .Ok({t.read}) }} else {{ .Err({u.read}) }}',
                 lambda x: f'show_result({x}, fn(e) {{ {t.show("e")} }}, fn(e) {{ {u.show("e")} }})',
                 lambda v: f'Ok({t.printed(v[1])})' if v[0] == 'ok' else f'Err({u.printed(v[1])})')
 
 
 def Tup(*ts):
     return Type('(' + ', '.join(t.name for t in ts) + ')', lambda r, e: tuple(t.make(r, e) for t in ts),
-                lambda v: '(' + ', '.join(t.literal(x) for t, x in zip(ts, v)) + ')',
+                lambda v: ''.join(t.data(x) for t, x in zip(ts, v)), '(' + ', '.join(str(t.read) for t in ts) + ')',
                 lambda x: '"(${' + '} ${'.join(t.show(f'{x}._{i}') for i, t in enumerate(ts)) + '})"',
                 lambda v: '(' + ' '.join(t.printed(x) for t, x in zip(ts, v)) + ')')
 
 
 # An error whose text is not compared, only that there is one.
-AnyError = Type('String', None, None, lambda x: f'show_error({x})', lambda _: 'error')
+AnyError = Type('String', None, None, None, lambda x: f'show_error({x})', lambda _: 'error')
 Ints = Vec(Int)
 Smalls = Vec(Small)
 Floats = Vec(Float, long=False)
@@ -156,6 +170,48 @@ Texts = Vec(Text, [0, 1, 2, 3, 5, 33], long=False)
 Bytes = Vec(Byte, [0, 1, 2, 3, 54, 55, 56, 57, 63, 64, 65, 100, 119, 120, 128], long=False)
 
 HELPERS = r'''
+// The cases of a function: how many, and then the arguments of each. Numbers end with a space, and texts and vectors
+// begin with their length.
+type Inputs = .{ all: String, at: Cell<Int> }
+fn inputs(all: String) Inputs { .{ all: all, at: Cell.new(0) } }
+fn int(d: Inputs) Int {
+  i := d.at.get()
+  below := d.all[i].to_int() == '-'
+  if below { i = i + 1 }
+  n := 0
+  // Below zero there is room for one more number.
+  for d.all[i].to_int() != ' ' {
+    n = n * 10 - (d.all[i].to_int() - 48)
+    i = i + 1
+  }
+  d.at.set(i + 1)
+  if below { n } else { -n }
+}
+fn text(d: Inputs) String {
+  size := d.int()
+  start := d.at.get()
+  d.at.set(start + size)
+  d.all.slice(start, start + size)
+}
+fn vector<T>(d: Inputs, one: fn(Inputs) T) Vector<T> {
+  size := d.int()
+  collect _ in 0..size { one(d) }
+}
+
+// The folder with the inputs of each function, and the function to begin with, to go on after one that ended the program.
+folder := proc.args()[1]
+first := inputs("${proc.args()[2]} ").int()
+fn from_first(n: Int, run: fn(Inputs) Void) {
+  if n >= first {
+    d := case fs.read_text("${folder}/${n}") {
+      .Ok(all) => inputs(all),
+      .Err(_) => error("no inputs in ${folder}/${n}"),
+    }
+    run(d)
+    if d.at.get() != d.all.len() { error("the program did not read all of its inputs") }
+  }
+}
+
 fn byte(n: Int) Byte { Byte.from_int(n).unwrap() }
 fn show_float(x: Float) String { if x != x { "nan" } else { x.bits().to_string() } }
 fn show_void(x: Void) String { "()" }
@@ -181,6 +237,8 @@ fn show_result<T, E>(r: Result<T, E>, f: fn(T) String, g: fn(E) String) String {
   case r { .Ok(x) => "Ok(${f(x)})", .Err(e) => "Err(${g(e)})" }
 }
 fn guarded(id: String, f: fn() String) {
+  // Also gets out what was printed before, so that a program that ends here has said how far it came.
+  eprintln("case ${id}")
   case Task.spawn(f).try_await() {
     .Ok(s) => println("${id} ${s}"),
     .Err(_) => println("${id} TRAP"),

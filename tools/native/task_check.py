@@ -9,17 +9,18 @@ import argparse
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 
-from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, copy_of_runtime, ended, natively, often,
-                   outcome)
+from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, ROSETTA_ENDS_IT, change_file, copy_of_runtime,
+                   natively, often, outcome)
 
-# So long that only a program that waits for something that never comes reaches it.
+# Seconds on the clock, so long that only a program that waits for something that never comes reaches it. As in check.py, that is an
+# error of the check, whatever it is about.
 FAR_AWAY = 1200
-NO_END = 'no end'
 # So many tasks or channels, and how many stacks come from the system for them.
 COUNT = 60000
 MANY = [
@@ -42,26 +43,31 @@ MANY = [
 SMALL_HEAP_MB = 48
 OVERFLOWS = ['plain', 'numbers', 'objects', 'printing', 'files', 'channels', 'turns', 'tasks']
 SMALL_STACKS = ['-DTW_STACK_SIZE=1048576', IN_ORDER]
-# A name, the program that shows it, options, the processor that it is for, and the change. connection_check.py has
-# the mistakes that any program with tasks shows.
+# What a program says that touches the guard in a place where only code of the program may do that, or where nobody knows whose stack it is.
+TOUCHES = 'the program touched memory that it does not have'
+# A name, the program that shows it, options, the processor that it is for, its error, and the change. connection_check.py has
+# the mistakes that any program with tasks shows, and direct_check.py those that need no program.
+SWITCHING, STACKS, OVERFLOW = [('switching.c', ['-O2', '-DTW_NEVER_FREE']), ('stacks.c', ['-O2', '-DTW_NEVER_FREE']), ('overflows.tw', ['-O2', *SMALL_STACKS])]
 MISTAKES = [
-    ('a switch forgets a register', 'switching.c', ['-O2', '-DTW_NEVER_FREE'], 'aarch64', 'twinkle_processor.h',
+    ('a switch forgets a register', *SWITCHING, 'aarch64', 'a switch does not keep x19 x20', 'twinkle_processor.h',
      r'"ldp x19, x20, \[sp\]\\n ', '"ldp x20, x19, [sp]\\\\n '),
-    ('a switch forgets a register', 'switching.c', ['-O2', '-DTW_NEVER_FREE'], 'x86_64', 'twinkle_processor.h',
+    ('a switch forgets a register', *SWITCHING, 'x86_64', 'a switch does not keep r12 r13', 'twinkle_processor.h',
      r'popq %r13\\n popq %r12', 'popq %r12\\\\n popq %r13'),
-    ('a switch forgets a register for numbers with a point', 'switching.c', ['-O2', '-DTW_NEVER_FREE'], 'aarch64',
-     'twinkle_processor.h', r'ldp d8, d9, \[sp, #96\]', 'ldp d9, d8, [sp, #96]'),
-    ('C code runs out of stack in the middle', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle.h',
-     r'#define TW_ROOM .*', '#define TW_ROOM (size_t)0'),
-    ('the handler of an overflow does not return', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle_stacks.c',
+    ('a switch forgets a register for numbers with a point', *SWITCHING, 'aarch64', 'a switch does not keep d8 d9', 'twinkle_processor.h',
+     r'ldp d8, d9, \[sp, #96\]', 'ldp d9, d8, [sp, #96]'),
+    # In a function of the system, whose locks and buffers nobody can put in order again.
+    ('C code runs out of stack in the middle', *OVERFLOW, None, TOUCHES, 'twinkle.h', r'#define TW_ROOM .*', '#define TW_ROOM (size_t)0'),
+    ('the handler of an overflow does not return', *OVERFLOW, None, 'internal: the handler of an overflow has not returned', 'twinkle_stacks.c',
      r'continue_with\(context, TW_EMPTY_STACK\(stack\), overflowed\);',
      'static void *here;\n    tw_switch(&here, tw_new_place((char *)stack, overflowed));'),
-    ('the handler of an overflow looks for the state on its own stack', 'overflows.tw', ['-O2', *SMALL_STACKS], None, 'twinkle_stacks.c',
+    # So it finds no task there whose overflow it could be.
+    ('the handler of an overflow looks for the state on its own stack', *OVERFLOW, None, TOUCHES, 'twinkle_stacks.c',
      r'\(uintptr_t\)STACK_POINTER\(\(ucontext_t \*\)context\)', '(uintptr_t)__builtin_frame_address(0)'),
-    # What clang may do with a variable of the thread, if a task goes on in another one.
-    ('the address of a state is kept when another task runs', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle.h',
-     r'#define TW_STATE \((.*)\)\n', r'static struct tw_state *tw_kept;\n#define TW_STATE (tw_kept ? tw_kept : (tw_kept = \1))\n'),
-    ('a task goes on with the room for objects that it had', 'stacks.c', ['-O2', '-DTW_NEVER_FREE'], None, 'twinkle_threads.h',
+    # Only in the driver. If the scheduler does so, no task ever starts.
+    ('the address of a state is kept when another task runs', *STACKS, None, 'the state is not at the end of the stack', 'twinkle.h',
+     r'#define TW_STATE \((.*)\)\n',
+     r'static struct tw_state *tw_kept;\n#define TW_STATE (__INCLUDE_LEVEL__ || strstr(__BASE_FILE__, "twinkle_") ? (\1) : tw_kept ? tw_kept : (tw_kept = \1))\n'),
+    ('a task goes on with the room for objects that it had', *STACKS, None, 'two tasks have the same room for objects', 'twinkle_threads.h',
      r'\n  to->room = from->room;', '\n  if (!to->room.next) to->room = from->room;'),
 ]
 # The same for memory that is never freed, with the case of many_tasks.tw that needs too much then.
@@ -70,22 +76,21 @@ KEPT = [
     ('errors of lost tasks are kept', 'failures that nobody wants', 'twinkle_tasks.c', r'if \(u->of && !is_alive', 'if (false && !is_alive'),
     ('values that were taken stay in the channel', 'one after the other', 'twinkle_tasks.c', r'\n  c->values->at\[c->from\] = 0;', ''),
 ]
+# One conversation of each kind over a real pipe. All else about input, and the mistakes there, is in wait_check.py.
 # What the program gets: what it has to print first, and the line that it is sent then. None ends its input.
 CONVERSATIONS = [
     ('others go on', [('tick 2\n', 'one\n'), ('got one\n', 'two\n'), ('got two\n', None)],
      'start tick 0 tick 1 tick 2 got one got two ended'),
     ('two readers', [('both wait\n', 'one\n'), ('first got one\n', 'two\n')], 'both wait first got one second got two'),
-    ('two readers while others work', [('both wait\n', 'one\n'), ('still going on\n', 'two\n')],
-     'both wait first got one still going on second got two'),
     ('times', [('both waited\n', 'one\n')], '0 0 false 0 false both waited late reader got one'),
 ]
 
 
-def converse(command, steps, limit=FAR_AWAY):
+def converse(command, steps):
     """What the program prints, on one line, if it is sent each line when it has printed the text before it."""
     p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     at_the_limit = []
-    timer = threading.Timer(limit, lambda: (at_the_limit.append(True), p.kill()))
+    timer = threading.Timer(FAR_AWAY, lambda: (at_the_limit.append(True), p.kill()))
     timer.start()
     printed = b''
     try:
@@ -93,7 +98,7 @@ def converse(command, steps, limit=FAR_AWAY):
             while not printed.endswith(awaited.encode()):
                 byte = p.stdout.read(1)
                 if not byte and at_the_limit:
-                    return NO_END
+                    raise RuntimeError(f'no end after {FAR_AWAY} s: {command}')
                 if not byte:
                     return f'ended early: {printed}'
                 printed += byte
@@ -108,7 +113,7 @@ def converse(command, steps, limit=FAR_AWAY):
         timer.cancel()
         p.kill()
     if at_the_limit:
-        return NO_END
+        raise RuntimeError(f'no end after {FAR_AWAY} s: {command}')
     return printed.decode().replace('\n', ' ').strip() + (f' (exit code {p.returncode})' if p.returncode else '')
 
 
@@ -142,7 +147,8 @@ def main():
 
             # Small stacks run out after less work. The room that C code asks for is a part of them.
             overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS])
-            if ROSETTA and outcome(natively([overflows]))[2] != 1:
+            # Which start works there follows from the build, so it is the same one each time. Any other outcome is a failure of ours.
+            if ROSETTA and outcome(natively([overflows])) == ROSETTA_ENDS_IT:
                 here = f'{folder}/other_start_{which}'
                 problem = copy_of_runtime(here, 'twinkle_processor.h', *OTHER_START)
                 expect(f'{which} another start of the stack', problem, None)
@@ -192,7 +198,7 @@ def main():
                 printed = outcome(natively(['sh', '-c', f'exec "$0" "$1" {redirect}', reads, case]))
                 expect(f'{which} input from {name}', printed, (f'{want}\n'.encode(), None, 0))
 
-        for n, (name, source, options, processor, *change) in enumerate(MISTAKES):
+        for n, (name, source, options, processor, wanted, *change) in enumerate(MISTAKES):
             if processor not in (None, PROCESSOR):
                 continue
             here = f'{folder}/mistake_{n}'
@@ -205,10 +211,15 @@ def main():
                 os.makedirs(f'{here}/system')
                 shutil.copy(f'{HERE}/system/{source}', f'{here}/system')
                 source = f'system/{source}'
-            printed, error, code = outcome(natively([build(source, f'mistake_{n}_program', options, here)]), limit=20)
-            fine = b' 0 wrong' not in printed if 'switching' in source else printed != b'end\n' if 'stacks' in source else \
-                printed.count(b'stack overflow') < len(OVERFLOWS) * 4 or code != 1
-            expect(f'noticed: {name}', fine and ended(code) or (code, error), True)
+            _, error, code = outcome(natively([build(source, f'mistake_{n}_program', options, here)]), limit=20)
+            # As above: the emulator has ended it, and it says nothing.
+            if ROSETTA and (error, code) == (None, 128 + signal.SIGSEGV):
+                expect(f'another start of the stack: {name}', change_file(here, 'twinkle_processor.h', *OTHER_START), None)
+                _, error, code = outcome(natively([build(source, f'mistake_{n}_other', options, here)]), limit=20)
+                # C code has other frames, and another start does not help there. This is the emulator's way to say the same.
+                if (error, code) == (None, 128 + signal.SIGSEGV):
+                    error = TOUCHES
+            expect(f'noticed: {name}', error or code, wanted)
 
         for n, (name, case, *change) in enumerate(KEPT):
             here = f'{folder}/kept_{n}'
@@ -220,12 +231,6 @@ def main():
             count = next(count for c, count, _ in MANY if c == case)
             _, error, code = outcome(natively([program, case, str(count)]), {'TW_HEAP_MB': str(SMALL_HEAP_MB)})
             expect(f'noticed: {name}', ('out of memory' in str(error), code), (True, 1))
-
-        case, steps, want = next(c for c in CONVERSATIONS if c[0] == 'two readers while others work')
-        problem = copy_of_runtime(f'{folder}/two_readers', 'twinkle_wait.c', r'side->first && !side->served', 'side->first')
-        expect('the text to change is there', problem, None)
-        printed = converse(natively([build('reads.tw', 'two_readers_program', ['-O2', IN_ORDER, '-DTW_CHECK_WAITS'], f'{folder}/two_readers'), case]), steps, 60)
-        expect('noticed: two readers get the same input', printed not in (want, NO_END) or printed, True)
 
         # The program and the check itself, on the side that everything is compared with.
         for case, steps, want in CONVERSATIONS:

@@ -1,5 +1,6 @@
 appends_to_strings 12011
 carried 0
+cell_updates 3000
 change_beside_append 14872
 closure 3000
 either_branch 0

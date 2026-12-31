@@ -5,7 +5,6 @@ use commands.common
 use commands.lint
 use compiler.lint_rules
 use compiler.query.analyze
-use compiler.query.cache
 use lib.source.diagnostics
 use lib.source.identity
 use lib.source.overlay
@@ -30,7 +29,7 @@ fn analyze_src(text: String, lint_mode: Bool) analyze.ModuleResult {
   ov := overlay.from_documents([
     .{ identity: identity.from_path("/tmp/lintan/main.tw"), text, version: .Some(1) },
   ])
-  state := analyze.new_state(programs.base_env, cache.empty(), ov, "/tmp/lintan")
+  state := analyze.new_state(programs.base_env, programs.prelude, ov, "/tmp/lintan")
   state.lint_mode = lint_mode
   id := identity.from_path("/tmp/lintan/main.tw")
   analyze.analyze_module(id, programs.base_env, state)
@@ -466,6 +465,7 @@ pub fn suite() runner.Suite {
           "prefer-case-dispatch",
           "prefer-inc-dec",
           "lost-update",
+          "changes-own-cell",
         ]
 
         for id in ids {

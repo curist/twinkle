@@ -222,6 +222,10 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> { assert_fixture_runs("alias_rebind") },
     )
     .test(
+      "a value that is read some rounds of a loop later is not updated in place",
+      fn() Result<Void, String> { assert_fixture_runs("alias_over_rounds") },
+    )
+    .test(
       "a branch result that still has another name is not updated in place",
       fn() Result<Void, String> { assert_fixture_runs("alias_branch_result") },
     )

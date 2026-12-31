@@ -14,6 +14,15 @@ use compiler.codegen.linker_dce.{nothing_reached}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FuncDef, TypeDef}
 
+/// The file that it is in, without the ending.
+pub name_of_FILE := "collector"
+
+/// Whether a file of a program is the collector. Other files are named after functions of the program, which are
+/// never called so.
+pub fn is_file_of_collector(name: String) Bool {
+  name == "${name_of_FILE}.c"
+}
+
 /// The functions of the collector that its exports lead to. Not the one that prepares its
 /// files: there is nothing to prepare, see `collector_check`. Raw memory has its versions in C.
 pub fn collector_functions(collector: LinkedModule) Vector<FuncDef> {

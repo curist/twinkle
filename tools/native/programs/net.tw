@@ -57,7 +57,11 @@ for byte in "hello, wörld" {
 }
 back: Vector<Byte> = []
 for back.len() < 13 {
-  back = .concat(a.read(100, far).unwrap())
+  more := a.read(100, far).unwrap()
+  if more.is_empty() {
+    error("the end came after ${back.len()} bytes")
+  }
+  back = .concat(more)
 }
 println(text(back))
 println(show(a.write([], far)))
