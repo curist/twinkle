@@ -101,6 +101,8 @@ type InferCtx = .{
   dropped: Dict<Int, Bool>,
   // The types of values that are not used, if they were not known at that point.
   dropped_types: Vector<MonoType>,
+  // The places of values, by id, that are not used and are a `Result`, or can turn out to be one.
+  dropped_results: Dict<Int, Span>,
   // Review (twk lint): only populated when lint_mode is on (off for build/check).
   lint_mode: Bool,
   rewrites: Vector<Rewrite>,
@@ -249,6 +251,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     unreached_rebinds: Dict.new(),
     dropped: Dict.new(),
     dropped_types: [],
+    dropped_results: Dict.new(),
     lint_mode,
     rewrites: [],
     lints: [],
@@ -3248,10 +3251,10 @@ fn has_equal_arguments(params: Vector<MonoType>) Bool {
   params.len() > 1 and params.all(fn(p) { p.mono_eq(params[0]) })
 }
 
-/// Lint L2: flag a statement-position expression whose value is a `Result` or
-/// `Option` that is silently dropped (in `lint_mode`). `try`/`case`/binding all
-/// change the type away from Result/Option, so they never reach here. Neither does the value of
-/// a `defer`.
+/// Lint L2: flag a statement-position expression whose value is an `Option`
+/// that is silently dropped (in `lint_mode`). `try`/`case`/binding all
+/// change the type away from Option, so they never reach here. Neither does the value of
+/// a `defer`. A dropped `Result` is an error: see `errors_of_dropped_results`.
 ///
 /// Other values are only reported if computing them shows no effect: see `unused_values`.
 /// A call can have one, as `registry.add_file(...)` does.
@@ -3261,7 +3264,6 @@ fn maybe_unused_value(ctx: InferCtx, span: Span, ty: MonoType) InferCtx {
   }
 
   message := case zonk(ty, ctx.subst) {
-    .Result(_, _) => "ignored `Result`: a possible error is discarded — handle it (`try`, `case`, `.ok_or`) or bind it",
     .Optional(_) => "ignored `Option`: a possible `None` is discarded — handle it (`try`, `case`) or bind it",
     _ => return ctx,
   }
@@ -4804,8 +4806,8 @@ fn check_closure(
 // one. So a dropped `if`, `case`, `cond` or block passes that on to its parts. A statement is
 // dropped, and so is the end of a body whose result is `Void`: they follow the same rule.
 //
-// `Deferred` is the dropped value of a `defer`. It is the same, except that nobody could do anything about
-// an error in it, so `unused-must-use` does not ask for that.
+// `Deferred` is the dropped value of a `defer`. It is the same, except that a `defer` cannot hand an error on to
+// anybody. So it may be a `Result`, and `unused-must-use` does not ask for an `Option`.
 type ValueUse = { Kept, Dropped, Deferred }
 
 fn synth_for(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
@@ -4884,6 +4886,10 @@ fn synth_unused(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<Di
     _ => {},
   }
 
+  if value_use != .Deferred and can_be_result(ty) {
+    r.ctx.dropped_results[expr.id] = expr.span
+  }
+
   if value_use != .Deferred and !r.ctx.is_cell_update(expr) {
     r.ctx = .maybe_unused_value(expr.span, ty)
   }
@@ -4895,7 +4901,32 @@ fn synth_unused(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<Di
   .{ ty: .Void, ctx: r.ctx, diags: r.diags }
 }
 
-// `Cell.update` gives back what the program has just computed itself, so an `Option` or `Result`
+fn can_be_result(ty: MonoType) Bool {
+  case ty {
+    .Result(_, _) => true,
+    .MetaVar(_) => true,
+    _ => false,
+  }
+}
+
+// An error in a value that nobody looks at is lost. `types` has the type of each expression.
+fn errors_of_dropped_results(ctx: InferCtx, types: Dict<Int, MonoType>) Vector<DiagKind> {
+  collect id, span in ctx.dropped_results {
+    case types[id].unwrap_or(.Void) {
+      .Result(_, _) => error_with_help(
+        span,
+        "this `Result` is dropped, and with it the error that it can have",
+        [
+          "`try` hands the error on, and `case` handles it",
+          "to drop it on purpose, write `_ := ...`",
+        ],
+      ),
+      _ => continue,
+    }
+  }
+}
+
+// `Cell.update` gives back what the program has just computed itself, so an `Option`
 // from it tells nothing that could be missed.
 fn is_cell_update(ctx: InferCtx, expr: Expr) Bool {
   case expr.kind {
@@ -10571,6 +10602,8 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     cur_diags = .concat(found.errors)
     follow_ups = .concat(found.follow_ups)
   }
+
+  cur_diags = .concat(ctx.errors_of_dropped_results(final_map))
 
   // Collect pub value types from module-level scope.
   pub_values: Dict<String, MonoType> = Dict.new()
