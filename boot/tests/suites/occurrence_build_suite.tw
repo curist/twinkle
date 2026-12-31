@@ -21,7 +21,7 @@ fn nth_offset(src: String, needle: String, n: Int) Int {
   seen := 0
 
   for i + needle_len <= src.len() {
-    if src.substring(i, i + needle_len) == needle {
+    if src.slice(i, i + needle_len) == needle {
       seen = .inc()
 
       if seen == n {

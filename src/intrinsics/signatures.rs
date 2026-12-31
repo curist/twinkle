@@ -940,7 +940,6 @@ fn builtin_doc(name: &str) -> Option<&'static str> {
         "String.to_string" => "Return the string unchanged (identity).",
         "String.get" => "Return the byte at the given index, or `None` if out of bounds.",
         "String.slice" => "Return a substring by byte offsets. Traps on invalid UTF-8 boundary.",
-        "String.substring" => "Return a substring by byte offsets (no boundary check).",
         "String.utf8_bytes" => "Copy the string's UTF-8 bytes into a `Vector<Byte>`.",
         "String.from_utf8" => "Validate UTF-8 bytes and create a string. Returns `String?`.",
         "String.from_mem" => {

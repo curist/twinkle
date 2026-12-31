@@ -328,7 +328,7 @@ fn source_scan_signature_help(env: ResolvedEnv, byte_offset: Int, source: String
       last_dot := find_last_dot(name)
 
       if last_dot >= 0 {
-        try env.lookup_function(name.substring(last_dot + 1, name.len()))
+        try env.lookup_function(name.slice(last_dot + 1, name.len()))
       } else {
         return .None
       }

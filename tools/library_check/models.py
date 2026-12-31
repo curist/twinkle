@@ -449,11 +449,6 @@ def lines(s):
     return out
 
 
-def code_points(s, a, b):
-    a, b = (min(max(n, 0), len(s)) for n in (a, b))
-    return s[a:b]
-
-
 def find(s, part):
     n = s.encode().find(part.encode())
     return None if n < 0 else (n,)
@@ -508,7 +503,6 @@ for name, code, args, result, model in [
     ('to_ascii_upper', 'a.to_ascii_upper()', [Text], Text, lambda s: s.encode().upper().decode()),
     ('to_ascii_lower', 'a.to_ascii_lower()', [Ascii], Text, str.lower),
     ('to_ascii_lower', 'a.to_ascii_lower()', [Text], Text, lambda s: s.encode().lower().decode()),
-    ('substring', 'a.substring(b, c)', [Text, Index, Index], Text, code_points),
     ('chars', 'a.chars().to_vector()', [Text], Texts, list),
     ('char_len', 'a.char_len()', [Text], Int, len),
     ('code_point_at', 'a.code_point_at(b)', [Text, Index], OI, lambda s, i: (ord(s[i]),) if 0 <= i < len(s) else None),
