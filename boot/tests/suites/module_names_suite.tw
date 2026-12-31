@@ -1083,6 +1083,30 @@ fn test_names_of_functions_in_signature_help() Result<Void, String> {
   .Ok
 }
 
+// Each edit of `far` is seen by `near`, which imports it, and by `main`, which imports only `near`.
+fn test_edit_of_an_export_reaches_all_importers() Result<Void, String> {
+  near := "use far\npub fn both() { far.point() }\npub n := both().§x§\n"
+  main := "use near\nm := near.§both§().§x§\n"
+  c := editor
+    .in_folder(root)
+    .open("far.tw", far)
+    .open("near.tw", near.replace("§", ""))
+    .open("main.tw", main.replace("§", ""))
+  text_point := far
+    .replace(".{ x: Int }", ".{ x: String }")
+    .replace("x: 1", "x: \"\"")
+    .replace("p.x + by", "p.x")
+    .replace("Int { p.x }", "String { p.x }")
+
+  for (text, ty) in [(far, "Int"), (text_point, "String"), (far, "Int")] {
+    c = .change("far.tw", text).pause()
+    c = try c.see("near.tw", near, [ty])
+    c = try c.see("main.tw", main, ["fn both() Point", ty])
+  }
+
+  .Ok
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("module_names")
@@ -1139,4 +1163,8 @@ pub fn suite() runner.Suite {
     .test("names of functions in messages", test_names_of_functions_in_messages)
     .test("types that are not imported in messages", test_types_that_are_not_imported_in_messages)
     .test("names of functions in signature help", test_names_of_functions_in_signature_help)
+    .test(
+      "an edit of an export reaches all importers",
+      test_edit_of_an_export_reaches_all_importers,
+    )
 }
