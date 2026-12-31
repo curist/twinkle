@@ -251,6 +251,10 @@ traps with a source-mapped trace (headline + snippet + backtrace); see spec §6.
 
 ## Type Conversions
 
+Trigonometric and hyperbolic functions, `exp`, logarithms, `pow`, `cbrt` and `hypot` can differ in the last digit between WebAssembly and
+native programs, and between systems, because each brings its own library for them. Compare their results with a tolerance. Everything
+else gives the same result everywhere: arithmetic, `sqrt`, rounding, and how a `Float` is printed.
+
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `Int.to_string` | `fn(n: Int) String` | Convert `Int` to `String` |
