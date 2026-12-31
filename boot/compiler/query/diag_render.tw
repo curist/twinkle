@@ -296,9 +296,9 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       ],
     },
     .DeferDiverge(d) => simple_error(
-      "defer body cannot diverge",
+      "a `defer` has to end, and this one never does",
       d.span,
-      .Some("return, break, continue, or error() not allowed in defer"),
+      .Some("the other `defer`s could not run"),
     ),
     .InvalidControlFlow(d) => .{
       severity: .Error,

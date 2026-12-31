@@ -2506,7 +2506,7 @@ pub fn suite() runner.Suite {
         found := false
 
         for m in msgs {
-          if m.contains("defer") and m.contains("diverge") {
+          if m.contains("a `defer` has to end") {
             found = true
           }
         }

@@ -62,6 +62,12 @@ all others, so that it runs last on every way out.
 Traps do not trigger defer — this maps directly to Wasm's trap semantics, which
 cannot be intercepted by any cleanup mechanism.
 
+### Nothing leaves a `defer`
+
+`try`, `return`, and `break` or `continue` for a loop around it are compile errors directly in a `defer`. They would
+skip the defers that still have to run, and a `return` would replace the result of the function. A loop, function or closure inside the
+`defer` works as anywhere else.
+
 ### Capture-by-value
 
 Variables are captured at declaration time, consistent with Twinkle's closure

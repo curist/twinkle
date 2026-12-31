@@ -387,7 +387,6 @@ imports it, so the statements of the modules after it do not run.
 (§8.3). A failed test is read by somebody who has the source, where the line shows what was missing. A program is run by
 somebody who only sees the message.
 
-A `defer` outside of functions cannot contain `try`, since the error would leave it in the middle while others still have to run.
 A function or closure that is called there has its own result.
 
 ### Traps (unrecoverable)
@@ -1783,6 +1782,9 @@ fn write_file(path: String, data: String) !IoError {
 * **Ordering:** multiple defers in a block run LIFO.
 * **Capture:** variables are captured by value at declaration time (like closures). So a
   deferred expression cannot rebind a variable that is bound outside of it (§7.7).
+* **No way out:** the other defers still have to run, so nothing in a deferred expression can leave it. `try`, `return`, and a
+  `break` or `continue` for a loop around it are compile errors there. A loop in it is left as usual, and a
+  function or closure in it has its own result. To handle an error, use `case` or call a function.
 * **Triggers:** normal completion, `return` (unwinds all enclosing blocks),
   `break`, `continue`, and a `try` that meets an error, also one that ends the program (§6).
 * **Does not trigger on traps** (`error()`, OOB, division by zero) — no cleanup is

@@ -281,7 +281,7 @@ pub fn message(kind: DiagKind) String {
       .TryWithoutError(_) => "try on Option at the top level needs an error to show",
       .CannotInterpolate(d) => "cannot interpolate ${ty_to_string(d.ty)}: ${d.reason}",
       .ErrorWithoutText(d) => "the error of this `try` has no text, its type is ${ty_to_string(d.ty)}: ${d.reason}",
-      .DeferDiverge(_) => "defer body cannot diverge (return, break, continue, or error(...))",
+      .DeferDiverge(_) => "a `defer` has to end, and this one never does",
       .InvalidControlFlow(d) => d.message,
       .CompilerBug(d) => d.message,
       .ReservedTypeName(d) => "type name '${d.name}' is reserved",

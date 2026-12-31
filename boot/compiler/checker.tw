@@ -7272,6 +7272,10 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
       r.ctx.synth_operator(.BitNot, r.ty, operand.span, r.ty, operand.span, s, r.diags)
     },
     .Try => {
+      if ctx.boundary.kind == .Defer {
+        return ctx.synth_try_in_defer(operand, s, diags)
+      }
+
       if ctx.boundary.errors != .Returned {
         return ctx.synth_try_outside(operand, s, diags)
       }
@@ -7379,17 +7383,6 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
 fn synth_try_outside(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
   r := ctx.synth(operand, diags)
 
-  // It would leave the `defer` in the middle, and with it those that are still to run.
-  if ctx.boundary.kind == .Defer {
-    r.diags = .append(
-      invalid_control_flow(
-        s,
-        "`try` in a `defer` has nowhere to go with an error here",
-        ["use `case`, or a function that handles the error"],
-      ),
-    )
-  }
-
   case zonk(r.ty, r.ctx.subst) {
     .Optional(inner) => {
       if ctx.boundary.errors == .EndsProgram {
@@ -7407,6 +7400,20 @@ fn synth_try_outside(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKi
       )
       .{ ty: ok_ty, ctx: out.ctx, diags: out.diags }
     },
+    .Never => .{ ty: .Never, ctx: r.ctx, diags: r.diags },
+    ty => r.ctx.failed(s, .Error(.TryOperandError(.{ span: s, ty })), r.diags),
+  }
+}
+
+fn synth_try_in_defer(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
+  r := ctx.synth(operand, diags)
+  r.diags = .append(
+    cannot_leave_defer("try", s, "use `case`, or call a function that handles the error"),
+  )
+
+  case zonk(r.ty, r.ctx.subst) {
+    .Optional(inner) => .{ ty: inner, ctx: r.ctx, diags: r.diags },
+    .Result(ok_ty, _) => .{ ty: ok_ty, ctx: r.ctx, diags: r.diags },
     .Never => .{ ty: .Never, ctx: r.ctx, diags: r.diags },
     ty => r.ctx.failed(s, .Error(.TryOperandError(.{ span: s, ty })), r.diags),
   }
@@ -7932,17 +7939,35 @@ fn invalid_control_flow(span_in: Span, message: String, help_lines: Vector<Strin
   .Error(.InvalidControlFlow(.{ span: span_in, message, help_lines }))
 }
 
+// The error for `what`, which would leave a `defer` in the middle, and with it those that are still to run.
+fn cannot_leave_defer(what: String, span: Span, help: String) DiagKind {
+  invalid_control_flow(
+    span,
+    "`${what}` cannot leave a `defer`",
+    ["the other `defer`s still have to run", help],
+  )
+}
+
+// The same for a statement.
+fn cannot_jump_out(what: String, span: Span) DiagKind {
+  cannot_leave_defer(what, span, "use `if` for what comes after it, or call a function")
+}
+
 fn check_break_stmt(bs: BreakStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   cur_ctx := ctx
   cur_diags := diags
 
   if ctx.loop_depth <= 0 {
     cur_diags = .append(
-      invalid_control_flow(
-        bs.span,
-        "break is only valid inside a loop",
-        ["remove this break or wrap it in a loop"],
-      ),
+      if ctx.boundary.kind == .Defer {
+        cannot_jump_out("break", bs.span)
+      } else {
+        invalid_control_flow(
+          bs.span,
+          "break is only valid inside a loop",
+          ["remove this break or wrap it in a loop"],
+        )
+      },
     )
   }
 
@@ -7968,13 +7993,15 @@ fn check_continue_stmt(cs: ContinueStmt, ctx: InferCtx, diags: Vector<DiagKind>)
   if ctx.loop_depth <= 0 {
     return .{
       ctx,
-      diags: diags.append(
+      diags: diags.append(if ctx.boundary.kind == .Defer {
+        cannot_jump_out("continue", cs.span)
+      } else {
         invalid_control_flow(
           cs.span,
           "continue is only valid inside a loop",
           ["remove this continue or wrap it in a loop"],
-        ),
-      ),
+        )
+      }),
     }
   }
 
@@ -7982,11 +8009,19 @@ fn check_continue_stmt(cs: ContinueStmt, ctx: InferCtx, diags: Vector<DiagKind>)
 }
 
 fn check_defer(ds: DeferStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
-  r := ctx.enter(.Defer).synth_statement(ds.expr, .Deferred, diags)
+  inside := ctx.enter(.Defer)
+
+  // The loop around it is out of reach.
+  inside.loop_depth = 0
+  r := inside.synth_statement(ds.expr, .Deferred, diags)
   r.ctx.boundary = ctx.boundary
+  r.ctx.loop_depth = ctx.loop_depth
 
   case r.ty {
-    .Never => r.diags = .append(.Error(.DeferDiverge(.{ span: ds.expr.span }))),
+    // Not a second error for one that says already why it does not end.
+    .Never => if r.diags.len() == diags.len() {
+      r.diags = .append(.Error(.DeferDiverge(.{ span: ds.expr.span })))
+    },
     _ => {},
   }
 
@@ -8105,6 +8140,19 @@ fn check_let_pattern(lp: LetPatternStmt, ctx: InferCtx, diags: Vector<DiagKind>)
 }
 
 fn check_return(rs: ReturnStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  if ctx.boundary.kind == .Defer {
+    diags = .append(cannot_jump_out("return", rs.span))
+
+    return case (rs.value, ctx.current_ret) {
+      (.Some(val), .Some(ret_ty)) => ctx.check_part(val, ret_ty, diags),
+      (.Some(val), .None) => {
+        r := ctx.synth(val, diags)
+        .{ ctx: r.ctx, diags: r.diags }
+      },
+      (.None, _) => .{ ctx, diags },
+    }
+  }
+
   result: CheckOut = case ctx.current_ret {
     .Some(ret_ty) => case rs.value {
       .Some(val) => {

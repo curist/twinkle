@@ -60,7 +60,7 @@ fn test_mistakes() Void!String {
   no_text := "the error of this `try` has no text: to_string type Mute does not satisfy Stringify"
   no_error := "try on Option at the top level: use `.ok_or(\"...\")` to say what is wrong"
   no_return := "`return` outside of a function"
-  no_way := "`try` in a `defer` has nowhere to go with an error here"
+  no_way := "`try` cannot leave a `defer`"
 
   for (statements, expected) in [
     ("x := try mute()", [no_text]),
@@ -89,7 +89,7 @@ fn test_mistakes() Void!String {
 /// A test says what it was by the line, a program has to say it itself.
 fn test_differs_from_a_test() Void!String {
   try checks("test \"a\" { println(\"\${try some()}\") }", [])
-  checks("test \"a\" { defer println(try text()) }", ["`try` in a `defer` has nowhere to go"])
+  checks("test \"a\" { defer println(try text()) }", ["`try` cannot leave a `defer`"])
 }
 
 /// What only a program with such a `try` needs is in no other.

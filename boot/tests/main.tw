@@ -62,6 +62,7 @@ use .suites.debug_section_suite
 use .suites.debug_steps_suite
 use .suites.defer_block_suite
 use .suites.defer_closure_suite
+use .suites.defer_exits_suite
 use .suites.defer_suite
 use .suites.demangle_suite
 use .suites.dependency_graph_suite
@@ -492,6 +493,7 @@ suites := [
   typed_record_fields_suite.suite(),
   rebinding_rules_suite.suite(),
   receiver_shorthand_suite.suite(),
+  defer_exits_suite.suite(),
   defer_suite.suite(),
   defer_block_suite.suite(),
   defer_closure_suite.suite(),

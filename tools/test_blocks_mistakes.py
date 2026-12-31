@@ -8,7 +8,7 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['test_blocks', 'top_level_try', 'stdlib_errors', 'lsp_test_blocks', 'demangle', 'lint_command']
+SUITES = ['test_blocks', 'top_level_try', 'defer_exits', 'stdlib_errors', 'lsp_test_blocks', 'demangle', 'lint_command']
 BLOCKS = 'compiler/test_blocks.tw'
 
 MISTAKES = [
@@ -39,7 +39,13 @@ MISTAKES = [
     ('`.None` cannot end a test', 'compiler/checker.tw',
      'if ctx.boundary.errors == .EndsProgram {', 'if true {'),
     ('a `defer` can be left in the middle', 'compiler/checker.tw',
-     'if ctx.boundary.kind == .Defer {', 'if false {'),
+     'if ctx.boundary.kind == .Defer {\n        return ctx.synth_try_in_defer', 'if false {\n        return ctx.synth_try_in_defer'),
+    ('`return` leaves a `defer`', 'compiler/checker.tw',
+     'if ctx.boundary.kind == .Defer {\n    diags = .append(cannot_jump_out("return"', 'if false {\n    diags = .append(cannot_jump_out("return"'),
+    ('`break` leaves a `defer`', 'compiler/checker.tw',
+     '  inside.loop_depth = 0\n', ''),
+    ('a loop in a `defer` ends the one around it', 'compiler/checker.tw',
+     '  r.ctx.loop_depth = ctx.loop_depth\n', ''),
     ('a closure does not return the error', 'compiler/lower_core/closures.tw',
      'ctx.is_outside = false', 'ctx.is_outside = saved_is_outside'),
     ('an error of the library has no text', 'compiler/signatures.tw',
