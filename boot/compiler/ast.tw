@@ -61,8 +61,12 @@ pub fn type_param_names(params: Vector<TypeParam>) Vector<String> {
   }
 }
 
+/// A function, or a test block: that is one without parameters and result, which nothing can call.
 pub type FunctionDecl = .{
   is_pub: Bool,
+  // The text behind `test`, if this is a test block. `name` is then `test "…"`, which is no
+  // identifier, and `name_span` is the place of the string.
+  test: String?,
   name: String,
   name_span: Span,
   type_params: Vector<TypeParam>,

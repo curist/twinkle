@@ -365,8 +365,13 @@ fn hover_function_decl(ctx: HoverContext, decl: FunctionDecl) HoverResult? {
 
   case sig {
     .Some(s) => {
+      // The name of a test says all that there is to know about it.
       if ctx.on(decl.name_span) {
-        return ctx.shown_function(s)
+        return if decl.test.is_some() {
+          .None
+        } else {
+          ctx.shown_function(s)
+        }
       }
 
       ctx.type_params = s.type_params

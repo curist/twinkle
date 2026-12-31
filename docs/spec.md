@@ -366,6 +366,7 @@ try expr
   `Option` inside a `Result`-returning function, bridge first:
   `x := try opt.ok_or("missing")`.
 * **Not valid on any other type** (compile-time error).
+* **In a test block** the result is only shown, so none of the types has to match (§8.3).
 
 ### Traps (unrecoverable)
 
@@ -943,6 +944,7 @@ level, in any order:
 * **Value bindings** (`:=` or `: T =`) — module-level names bound to values.
 * **Expression statements** — side-effecting expressions, of any type; the value is dropped
   (§7.10).
+* **Test blocks** (`test "name" { … }`) — checks that no program contains (§8.3).
 
 ```tw
 pi: Float = 3.14159
@@ -1176,6 +1178,55 @@ Wildcard imports (`use foo.*`) will never be supported.
   module where the binding is in scope (§7.3): in `fn f(point: point.Point) Int { point.x }`,
   `point.x` is the field. The types of the module can still be named, as in `point.Point`.
 * Destructuring binds no module name, so `use p.foo.{x}` and `use q.foo.{y}` do not clash.
+
+### 8.3 Test Blocks
+
+```tw
+use @std.testing.assert
+
+fn digits(n: Int) Int { "${n}".len() }
+
+test "zero has one digit" {
+  try assert.equal(digits(0), 1)
+}
+```
+
+A test block stands at the top level of a module, and uses whatever the module can, also what is not
+`pub`. `twk test` runs it. It is a declaration: it introduces no name, and nothing in a program can refer to it.
+
+**`test`** is a word of the language only at the start of a top-level item and in front of a string on
+the same line. Everywhere else it is a name like any other. `test("x")` is a call, and on two lines
+`test` and `"x"` are two statements, by the rule for [lines and statements](#lines-and-statements).
+
+**The name** is a string on one line, not empty and without `${…}`. It has to differ from the names
+of the other tests in the file. The block follows it, also on a new line.
+
+**The body** is like that of a function declared `Void`: the last value is dropped, `return` takes no
+value, and `defer` runs at the end. The test passes when its body ends. It fails if a `try` in it meets `.Err` or
+`.None`, which ends the body there. Nobody receives that error, it is only shown. So each `try` can
+have another type of error, as long as it provides `Stringify` (§10.1). A function in the block, also one without
+a name, has its own result, and `try` follows the usual rules there (§6).
+
+```tw
+test "reads a size" {
+  n := try Int.from_string("12")       // fails on `.None`
+  text: Result<String, Bool> = .Ok("12")
+  if try text != "12" {                // fails on `.Err`, with the text of a Bool
+    return
+  }
+  println("${n}")
+}
+```
+
+**No statements of its own.** A module with tests cannot have a top-level statement that gives no
+new name to a value: an expression statement, a loop, `defer`, `return`, a rebinding, or a binding to `_`. Each test
+starts the program anew, and would run such a statement too. Bindings such as `limit := 10` are allowed,
+whatever computes the value.
+
+**Programs have no tests.** `twk build`, `twk run` and all else that makes a program leave test blocks out, and with
+them each import that only tests use, and what it brings in. So an import with a statement that the program relies on has to be
+used outside of tests too (`twk lint` reports it as `import-only-for-tests`). `twk check`, the linter and the editor look at
+tests as at the other code.
 
 ---
 

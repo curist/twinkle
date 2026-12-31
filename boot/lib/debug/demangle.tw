@@ -7,6 +7,8 @@
 //! line has the file anyway, so its label is only the name: without module and types,
 //! `<script>` for the top-level statements and `<closure>` for a function without a name.
 
+//! A test is called `test "<name>"`, and only there can anything stand in a name.
+
 /// The label for a Wasm function name. That of a host function has its module too. One that is not from the program (`rt_*` helpers, raw
 /// exports) is returned unchanged.
 pub fn demangle_frame_name(raw: String) String {
@@ -15,7 +17,14 @@ pub fn demangle_frame_name(raw: String) String {
     .Some(at) => at + marker.len(),
     .None => return raw,
   }
-  untyped := raw.slice(start, raw.len()).split("<")[0]
+  whole := raw.slice(start, raw.len())
+
+  case test_label(whole) {
+    .Some(label) => return label,
+    .None => {},
+  }
+
+  untyped := whole.split("<")[0]
   in_module := untyped.split("::")
 
   name := in_module[in_module.len() - 1]
@@ -31,6 +40,22 @@ pub fn demangle_frame_name(raw: String) String {
     parts.len() > 1 and is_unnamed(parts[1]) => "<closure>",
     parts[0] == "$init" => "<script>",
     _ => parts[0],
+  }
+}
+
+// The label for a function in a test, or for the test itself.
+fn test_label(name: String) String? {
+  opening := "::test \""
+  at := try name.index_of(opening)
+
+  // The last quote ends the name. What the compiler puts behind it has none.
+  parts := name.slice(at + 2, name.len()).split("\"")
+  behind := parts[parts.len() - 1].split(".")
+
+  if behind.len() > 1 and is_unnamed(behind[1]) {
+    .Some("<closure>")
+  } else {
+    .Some("${parts.drop_last().join("\"")}\"")
   }
 }
 

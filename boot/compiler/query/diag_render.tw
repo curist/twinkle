@@ -279,6 +279,14 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       labels: [primary(d.span, .Some(d.reason))],
       help_lines: ["implement an inherent to_string() -> String method"],
     },
+    .ErrorWithoutText(d) => .{
+      severity: .Error,
+      title: "the error of this `try` has no text, its type is `${fmt_ty(d.ty, ctx)}`",
+      labels: [primary(d.span, .Some(d.reason))],
+      help_lines: [
+        "a test shows the error: implement an inherent to_string() -> String method, or use `map_err` before `try`",
+      ],
+    },
     .DeferDiverge(d) => simple_error(
       "defer body cannot diverge",
       d.span,

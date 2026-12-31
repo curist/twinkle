@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Checks that the test suites notice mistakes in how the compiler reads and leaves out test blocks (docs/spec.md, "Test Blocks").
+
+    python3 tools/test_blocks_mistakes.py [NAME ...]
+"""
+import sys
+
+import compiler_mistakes
+
+SUITES = ['test_blocks', 'lsp_test_blocks', 'demangle', 'lint_command']
+BLOCKS = 'compiler/test_blocks.tw'
+
+MISTAKES = [
+    ('a string on the next line starts a test', 'compiler/cursor.tw',
+     'begins(next.kind()) and !next.preceded_by_newline()', 'begins(next.kind())'),
+    ('an empty name is accepted', 'compiler/parser/test_name.tw',
+     'name.trim() == "" =>', 'false =>'),
+    ('two tests can have one name', BLOCKS,
+     'if seen.has(name) {', 'if false {'),
+    ('a value without a name is no statement of its own', BLOCKS,
+     '.all(fn(name) { name == "_" })', '.is_empty()'),
+    ('imports for tests stay in a program', BLOCKS,
+     'used.some.has(name) }) and', 'false }) and'),
+    ('an import goes though the rest uses it', BLOCKS,
+     ' and !names.any(fn(name) { used.rest.has(name) })', ''),
+    ('an import goes though the rest uses an extern block of it', BLOCKS,
+     '[imports.module_alias(decl)].concat(used.namespaces(decl))', '[imports.module_alias(decl)]'),
+    ('the alias of an imported name is not looked at', BLOCKS,
+     'alias.unwrap_or(name)', 'name'),
+    ('an error without a text is accepted', 'compiler/checker.tw',
+     '.Report => ErrorDiag.ErrorWithoutText(what)', '.Report => ErrorDiag.CannotInterpolate(what)'),
+    ('a function in a test shows its errors', 'compiler/checker.tw',
+     '.Function => TryErrors.Returned', '.Function => ctx.boundary.errors'),
+    ('a function that only a test uses is not checked for its types', 'compiler/body_needs.tw',
+     'nothing_found(decl.name, decl.test.is_some())', 'nothing_found(decl.name, false)'),
+    ('a statement in a module behind the import is not found', 'compiler/query/test_imports.tw',
+     'next = .concat(input.dep_plan.dependencies.map(fn(d) { d.canonical_path }))', '{}'),
+    ('a module that is loaded anyway is reported', 'compiler/query/test_imports.tw',
+     '!loaded.has(other)', 'true'),
+    ('a test is offered as a function', 'compiler/query/completion.tw',
+     'if name.contains("\\"") {', 'if false {'),
+    ('a type ends the name of a test', 'lib/debug/demangle.tw',
+     'opening := "::test \\""', 'opening := "::none \\""'),
+]
+
+if __name__ == '__main__':
+    sys.exit(compiler_mistakes.main(__doc__, SUITES, MISTAKES))

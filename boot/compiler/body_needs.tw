@@ -36,7 +36,7 @@ pub fn with_bodies(module: Module, checked: CheckResult) CheckResult {
     return checked
   }
 
-  top := nothing_found("")
+  top := nothing_found("", true)
   errors := growing_type_errors(module, checked.env)
 
   for item in module.items {
@@ -47,7 +47,7 @@ pub fn with_bodies(module: Module, checked: CheckResult) CheckResult {
           .None => continue,
         }
         r := Reader.{ checked, is_generic: sig.type_params.len() > 0 }
-        found := nothing_found(decl.name)
+        found := nothing_found(decl.name, decl.test.is_some())
 
         for ty in sig.params.append(sig.ret.unwrap_or(.Void)) {
           found = r.hashed_in(found, ty)
@@ -67,9 +67,9 @@ pub fn with_bodies(module: Module, checked: CheckResult) CheckResult {
   checked
 }
 
-fn nothing_found(name: String) Found {
+fn nothing_found(name: String, always_runs: Bool) Found {
   .{
-    body: .{ name, uses: [], needs: [], failure: .None },
+    body: .{ name, always_runs, uses: [], needs: [], failure: .None },
     errors: [],
     too_deep: false,
     is_generic: false,
@@ -262,6 +262,15 @@ fn in_expr(r: Reader, found: Found, expr: Expr, depth: Int) Found {
         found
       }
     },
+    .Unary(.Try, operand) => {
+      found = r.in_expr(found, operand, depth)
+
+      // A test shows the error.
+      case (r.checked.interpolations.has(operand.id), r.type_of(operand)) {
+        (true, .Result(_, err_ty)) => found.uses_method(err_ty, "to_string", expr.span),
+        _ => found,
+      }
+    },
     .StringInterp(parts) => parts.fold(
       found,
       fn(acc, p) {
@@ -328,7 +337,7 @@ fn in_closure(r: Reader, found: Found, closure: Expr, body: Block) Found {
   }
 
   own := found
-  own.body = .{ name: found.body.name, uses: [], needs: [], failure: .None }
+  own.body = .{ name: found.body.name, always_runs: false, uses: [], needs: [], failure: .None }
   own.is_generic = false
   own = r.in_block(r.hashed_in_type_of(own, closure), body, 0)
 

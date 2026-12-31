@@ -466,6 +466,7 @@ pub fn suite() runner.Suite {
           "prefer-inc-dec",
           "lost-update",
           "changes-own-cell",
+          "import-only-for-tests",
         ]
 
         for id in ids {

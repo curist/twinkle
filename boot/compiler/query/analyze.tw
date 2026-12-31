@@ -28,11 +28,14 @@ use compiler.query.interface.{ModuleInterface, Published}
 use compiler.query.progress
 use compiler.query.progress.{ProgressSink}
 use compiler.query.stage_runner
+use compiler.query.test_imports
 use compiler.resolver.{
   ExportedType, ModuleExports, OwnMethod, ResolveResult, ResolvedEnv, TypeEntry, duplicate_method,
   duplicate_type, extract_exports_for_module, has_top_level_statements, with_methods_of_cycle,
 }
 use compiler.signature_needs
+use compiler.test_blocks
+use compiler.test_blocks.{Tests}
 use compiler.unused_imports
 use compiler.unused_values
 use lib.json
@@ -114,6 +117,8 @@ pub type AnalysisState = .{
   overlay: overlay.Overlay,
   project_root: String,
   canonical_roots: imports.CanonicalRoots,
+  // The tests that the program contains.
+  tests: Tests,
   exports: Dict<String, ModuleExports>,
   interfaces: Dict<String, ModuleInterface>,
   failed: Dict<String, Bool>,
@@ -232,6 +237,7 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     overlay: ov,
     project_root,
     canonical_roots: imports.make_canonical_roots(project_root),
+    tests: .All,
     exports: Dict.new(),
     interfaces: Dict.new(),
     failed: Dict.new(),
@@ -267,6 +273,12 @@ pub fn with_base_env(store: cache.Store) BaseEnv {
       .{ store, env }
     },
   }
+}
+
+/// Analyze the program with these tests only.
+pub fn with_tests(state: AnalysisState, tests: Tests) AnalysisState {
+  state.tests = tests
+  state
 }
 
 /// Attach a progress sink so each analyzed module emits coarse stage events.
@@ -1036,6 +1048,14 @@ fn imported_extern_functions(state: AnalysisState, dep_plan: DependencyPlan) Dic
   found
 }
 
+// The extern blocks that a whole import brings in, by the same way.
+fn extern_blocks_of(state: AnalysisState, dep_plan: DependencyPlan) test_blocks.Namespaces {
+  functions := state.imported_extern_functions(dep_plan)
+  fn(decl) {
+    functions[decl.span.start].unwrap_or([]).map(fn(name) { name.split(".")[0] })
+  }
+}
+
 fn unused_imports_of(state: AnalysisState, input: ModuleInput) unused_imports.UnusedImportResult {
   dep_plan := input.dep_plan
 
@@ -1073,6 +1093,7 @@ fn lint_findings(state: AnalysisState, checked: checker.CheckResult, input: Modu
     .concat(dropped)
     .concat(lost_updates(input.parsed.module, checked, text))
     .concat(own_cell_changes(input.parsed.module, checked))
+    .concat(test_imports.findings(input, state.inputs, state.extern_blocks_of(input.dep_plan)))
   .{
     rewrites: collect rw in checked.rewrites {
       .{ path, rewrite: rw }
@@ -1188,6 +1209,7 @@ pub fn discover_closure(id: identity.SourceIdentity, state: AnalysisState) Disco
     overlay: state.overlay,
     project_root: state.project_root,
     roots: state.canonical_roots,
+    tests: state.tests,
     note: fn(stage, path) { state.note_progress(stage, path) },
     is_outdated: state.is_outdated,
   }

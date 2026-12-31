@@ -391,7 +391,7 @@ fn constant_fn_edits(decl: FunctionDecl, module: Module, def_replacement: String
 /// is a call after the definition; otherwise report-only, since a public
 /// function may have callers this single-module pass cannot see.
 fn lint_constant_fn(decl: FunctionDecl, module: Module, source: String) Vector<LintFinding> {
-  if decl.params.len() > 0 or decl.type_params.len() > 0 {
+  if decl.params.len() > 0 or decl.type_params.len() > 0 or decl.test.is_some() {
     return []
   }
 

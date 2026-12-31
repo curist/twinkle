@@ -264,6 +264,7 @@ fn kind_to_message(kind: DiagKind) String {
       .TryOperandError(_) => "try requires Option or Result",
       .TryReturnMismatch(d) => "try on ${d.expected_kind}: function must return ${d.expected_kind}",
       .CannotInterpolate(d) => "cannot interpolate: ${d.reason}",
+      .ErrorWithoutText(d) => "the error of this `try` has no text: ${d.reason}",
       .DeferDiverge(_) => "defer body cannot diverge",
       .InvalidControlFlow(d) => d.message,
       .CompilerBug(d) => "compiler bug: ${d.message}",

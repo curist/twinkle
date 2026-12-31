@@ -1,0 +1,19 @@
+use @std.testing.assert
+
+limit := 2
+
+test "a" {
+  x := 1
+
+  try assert.equal(x + 1, limit)
+}
+
+test r"b \d" {}
+
+fn test() Int {
+  1
+}
+
+test "c" {
+  return
+}

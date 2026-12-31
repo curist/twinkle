@@ -137,6 +137,7 @@ use .suites.lsp_rename_suite
 use .suites.lsp_semantic_tokens_suite
 use .suites.lsp_server_core_suite
 use .suites.lsp_signature_help_suite
+use .suites.lsp_test_blocks_suite
 use .suites.lsp_type_definition_suite
 use .suites.lsp_workspace_symbol_suite
 use .suites.missing_annotations_suite
@@ -237,6 +238,7 @@ use .suites.symbolicate_suite
 use .suites.tail_match_result_typing_suite
 use .suites.task_checks_suite
 use .suites.task_suite
+use .suites.test_blocks_suite
 use .suites.text_diff_suite
 use .suites.top_level_capture_suite
 use .suites.top_level_function_reads_suite
@@ -416,6 +418,7 @@ suites := [
   stack_parse_suite.suite(),
   symbolicate_suite.suite(),
   native_trace_suite.suite(),
+  test_blocks_suite.suite(),
   text_diff_suite.suite(),
   trace_render_suite.suite(),
   runtime_trace_renderer_suite.suite(),
@@ -453,6 +456,7 @@ suites := [
   lsp_hover_suite.suite(),
   lsp_completion_suite.suite(),
   lsp_definition_suite.suite(),
+  lsp_test_blocks_suite.suite(),
   lsp_type_definition_suite.suite(),
   lsp_document_symbol_suite.suite(),
   lsp_signature_help_suite.suite(),

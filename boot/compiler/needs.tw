@@ -43,6 +43,8 @@ pub type BodyUse = {
 /// `failure` is an error in it that counts like `Need.Fails`.
 pub type Body = .{
   name: String,
+  // Whether each program with the module runs it, as the top-level statements and tests.
+  always_runs: Bool,
   uses: Vector<BodyUse>,
   needs: Vector<Need>,
   failure: diag.DiagKind?,

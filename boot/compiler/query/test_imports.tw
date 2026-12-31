@@ -1,0 +1,80 @@
+//! The lint rule for an import that only tests use, of a module that runs statements. A program
+//! without the tests does not load it, and can rely on such a statement.
+
+use compiler.imports
+use compiler.lint.{LintFinding}
+use compiler.query.files.{ModuleInput}
+use compiler.test_blocks
+use compiler.test_blocks.{Namespaces}
+
+/// The findings in the module `input`. `known` has all modules of the program by path.
+pub fn findings(input: ModuleInput, known: Dict<String, ModuleInput>, namespaces: Namespaces) Vector<
+  LintFinding,
+> {
+  module := input.parsed.module
+  decls := test_blocks.imports_for_tests(module, namespaces)
+
+  if decls.is_empty() {
+    return []
+  }
+
+  always: Vector<String> = []
+
+  for dep in input.dep_plan.dependencies {
+    if !decls.any(fn(decl) { decl.span.start == dep.span.start and dep.kind == .Import }) {
+      always = .append(dep.canonical_path)
+    }
+  }
+
+  loaded := loaded_by(known, always)
+
+  collect decl in decls {
+    dep := input.dep_plan.dependencies.find(fn(dep) { dep.kind == .Import
+      and dep.span.start == decl.span.start })
+    path := case dep {
+      .Some(found) => found.canonical_path,
+      .None => continue,
+    }
+    runs := loaded_by(known, [path])
+      .keys()
+      .find(fn(other) { !loaded.has(other)
+        and known[other]
+          .map(fn(m) { test_blocks.first_statement(m.parsed.module).is_some() })
+          .unwrap_or(false) })
+
+    if runs.is_none() {
+      continue
+    }
+
+    .{
+      span: decl.span,
+      message: "only tests use `${imports.format_import_path(decl)}`, so a program does not load it, but loading it runs statements",
+      rule: "import-only-for-tests",
+      edits: [],
+    }
+  }
+}
+
+// `paths`, and all modules that these import.
+fn loaded_by(known: Dict<String, ModuleInput>, paths: Vector<String>) Dict<String, Bool> {
+  seen: Dict<String, Bool> = Dict.new()
+  next := paths
+
+  for !next.is_empty() {
+    path := next[0]
+    next = .drop_first()
+
+    if seen.has(path) {
+      continue
+    }
+
+    seen[path] = true
+
+    case known[path] {
+      .Some(input) => next = .concat(input.dep_plan.dependencies.map(fn(d) { d.canonical_path })),
+      .None => {},
+    }
+  }
+
+  seen
+}

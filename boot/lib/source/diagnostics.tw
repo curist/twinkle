@@ -28,6 +28,9 @@ pub type MissingImportReason = {
 }
 
 // ── Diagnostic enums ─────────────────────────────────────────────────
+/// A value that has to become text, and why its type does not allow that.
+pub type TextProblem = .{ span: Span, ty: MonoType, reason: String }
+
 pub type ErrorDiag = {
   TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType }),
   // A `return` without a value, where the function gives an `expected`.
@@ -69,7 +72,9 @@ pub type ErrorDiag = {
   StringConcatOperator(.{ span: Span }),
   TryOperandError(.{ span: Span, ty: MonoType }),
   TryReturnMismatch(.{ span: Span, expected_kind: String }),
-  CannotInterpolate(.{ span: Span, ty: MonoType, reason: String }),
+  CannotInterpolate(TextProblem),
+  // The same for the error of a `try` in a test, which is only shown.
+  ErrorWithoutText(TextProblem),
   DeferDiverge(.{ span: Span }),
   InvalidControlFlow(GenericDiag),
   CompilerBug(.{ span: Span, message: String }),
@@ -189,6 +194,7 @@ pub fn span(kind: DiagKind) Span {
       .TryOperandError(d) => d.span,
       .TryReturnMismatch(d) => d.span,
       .CannotInterpolate(d) => d.span,
+      .ErrorWithoutText(d) => d.span,
       .DeferDiverge(d) => d.span,
       .InvalidControlFlow(d) => d.span,
       .CompilerBug(d) => d.span,
@@ -270,6 +276,7 @@ pub fn message(kind: DiagKind) String {
       .TryOperandError(d) => "try requires Option or Result, got ${ty_to_string(d.ty)}",
       .TryReturnMismatch(d) => "try on ${d.expected_kind} requires function to return ${d.expected_kind}",
       .CannotInterpolate(d) => "cannot interpolate ${ty_to_string(d.ty)}: ${d.reason}",
+      .ErrorWithoutText(d) => "the error of this `try` has no text, its type is ${ty_to_string(d.ty)}: ${d.reason}",
       .DeferDiverge(_) => "defer body cannot diverge (return, break, continue, or error(...))",
       .InvalidControlFlow(d) => d.message,
       .CompilerBug(d) => d.message,

@@ -182,6 +182,7 @@ pub fn suite() runner.Suite {
     .test("preserves right-nested non-associative binary parens", assert_fmt_case("binary_parens"))
     .test("breaks logical or chains by alternative", assert_fmt_case("logical_or_chain"))
     .test("formats declarations and top-level spacing", assert_fmt_case("declarations"))
+    .test("formats test blocks", assert_fmt_case("test_blocks"))
     .test("keeps unicode escapes as written", test_unicode_escape_formatting)
     .test(
       "keeps comments in an import list that is not in order",

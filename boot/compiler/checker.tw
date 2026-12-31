@@ -5,7 +5,7 @@
 
 use @std.date
 
-use lib.source.diagnostics.{DiagKind, error_with_help, has_errors}
+use lib.source.diagnostics.{DiagKind, ErrorDiag, TextProblem, error_with_help, has_errors}
 use lib.source.rewrite
 use lib.source.rewrite.{Rewrite}
 use lib.source.span.{Span}
@@ -47,8 +47,8 @@ type InferCtx = .{
   unreached_proofs: Vector<UnreachedProof>,
   // Such types that are the result of a function.
   unreached_results: Vector<MonoType>,
-  // Interpolated expressions whose type was not known yet.
-  open_interpolations: Dict<Int, Expr>,
+  // Values that become text and whose type was not known yet, by expression. See `check_shown`.
+  open_interpolations: Dict<Int, ShownValue>,
   // Operators whose operand types are not known yet. See `synth_operator`.
   open_operators: Vector<OpenOperator>,
   // How many types were known when all of them were last checked.
@@ -82,7 +82,8 @@ type InferCtx = .{
   pub_names: Dict<String, Bool>,
   method_calls: Dict<Int, MethodCallInfo>,
   // How to turn an interpolated expression into a `String`, by its id. The expression can be
-  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
+  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`. For the operand of
+  // a `try` in a test, it is how to turn its error into one.
   interpolations: Dict<Int, MethodCallInfo>,
   // The functions that expressions name, by the id of the expression.
   uses: Dict<Int, FunctionUse>,
@@ -123,9 +124,18 @@ pub type ShortForm = .{
 // The innermost function or `defer` around the expression that is checked. The variables in
 // `locals` before the scope `first` are bound outside of it. It captures their values, so an
 // assignment cannot rebind them.
-pub type Boundary = .{ first: Int, kind: BoundaryKind }
+pub type Boundary = .{ first: Int, kind: BoundaryKind, errors: TryErrors }
 
 pub type BoundaryKind = { Function, Defer }
+
+/// What a `try` does with an error. A function returns it to its caller. A test has none, so it
+/// ends there and the error is shown.
+pub type TryErrors = { Returned, Shown }
+
+// A value that becomes text, and where: in a string, or in the report about a test.
+type ShownValue = .{ span: Span, ty: MonoType, place: ShownIn }
+
+type ShownIn = { String, Report }
 
 // An operator that is checked, or checked again, once more is known of its operands. One with a
 // single operand has it on both sides.
@@ -232,7 +242,8 @@ pub type CheckResult = .{
   follow_ups: Vector<DiagKind>,
   method_calls: Dict<Int, MethodCallInfo>,
   // How to turn an interpolated expression into a `String`, by its id. The expression can be
-  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
+  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`. For the operand of
+  // a `try` in a test, it is how to turn its error into one.
   interpolations: Dict<Int, MethodCallInfo>,
   uses: Dict<Int, FunctionUse>,
   // Added by `body_needs`.
@@ -281,7 +292,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     env,
     module_aliases,
     locals: [Dict.new()],
-    boundary: .{ first: 0, kind: .Function },
+    boundary: .{ first: 0, kind: .Function, errors: .Returned },
     subst,
     unreached: [],
     unreached_proofs: [],
@@ -333,7 +344,11 @@ fn pop_scope(ctx: InferCtx) InferCtx {
 
 // What is bound from here on is bound inside a function or `defer`, all else outside of it.
 fn enter(ctx: InferCtx, kind: BoundaryKind) InferCtx {
-  ctx.boundary = .{ first: ctx.locals.len(), kind }
+  errors := case kind {
+    .Function => TryErrors.Returned,
+    .Defer => ctx.boundary.errors,
+  }
+  ctx.boundary = .{ first: ctx.locals.len(), kind, errors }
   ctx
 }
 
@@ -528,8 +543,8 @@ fn settle_unreached(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
     fn(ids: Vector<Int>, need) { metas_of(zonk(need.ty, ctx.subst), ids) },
   )
 
-  for id in ctx.open_interpolations.keys() {
-    proved = metas_of(zonk(ctx.type_map[id].unwrap_or(.Never), ctx.subst), proved)
+  for value in ctx.open_interpolations.values() {
+    proved = metas_of(zonk(value.ty, ctx.subst), proved)
   }
 
   for ty in ctx.unreached_results {
@@ -7250,6 +7265,10 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
       r.ctx.synth_operator(.BitNot, r.ty, operand.span, r.ty, operand.span, s, r.diags)
     },
     .Try => {
+      if ctx.boundary.errors == .Shown {
+        return ctx.synth_try_in_test(operand, s, diags)
+      }
+
       // Control-flow operands (if/case/cond/block) can't resolve bare
       // variant/.Ok/.Err literals in their branches under synth — the expected
       // type never reaches them. Check them against the enclosing Result/Option
@@ -7345,6 +7364,27 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
         },
       }
     },
+  }
+}
+
+// A test returns nothing, so its result says nothing about the operand, and each `try` can have
+// another error. All that the error has to do is become text.
+fn synth_try_in_test(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
+  r := ctx.synth(operand, diags)
+
+  case zonk(r.ty, r.ctx.subst) {
+    .Optional(inner) => .{ ty: inner, ctx: r.ctx, diags: r.diags },
+    .Result(ok_ty, err_ty) => {
+      out := check_shown(
+        operand.id,
+        .{ span: operand.span, ty: err_ty, place: .Report },
+        r.ctx,
+        r.diags,
+      )
+      .{ ty: ok_ty, ctx: out.ctx, diags: out.diags }
+    },
+    .Never => .{ ty: .Never, ctx: r.ctx, diags: r.diags },
+    ty => r.ctx.failed(s, .Error(.TryOperandError(.{ span: s, ty })), r.diags),
   }
 }
 
@@ -7558,36 +7598,39 @@ fn synth_slice(
   }
 }
 
-fn check_interpolation_expr(expr: Expr, expr_ty: MonoType, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
-  zonked := expand_alias(zonk(expr_ty, ctx.subst), ctx.env, 0)
+// Check that a value can become text, and note how for the expression `id`.
+fn check_shown(id: Int, value: ShownValue, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  zonked := expand_alias(zonk(value.ty, ctx.subst), ctx.env, 0)
 
   case zonked {
     .String => return .{ ctx, diags },
     .Never => return .{ ctx, diags },
     // The type is only settled later, so the check waits until then.
     .MetaVar(_) => {
-      ctx.open_interpolations[expr.id] = expr
+      ctx.open_interpolations[id] = value
       return .{ ctx, diags }
     },
     _ => {},
   }
 
   if ctx.open_interpolations.len() > 0 {
-    ctx.open_interpolations = .remove(expr.id)
+    ctx.open_interpolations = .remove(id)
   }
 
   proof := satisfies_contract(zonked, .Stringify, ctx)
 
   case proof {
-    .Err(reason) => .{
-      ctx,
-      diags: diags.append(
-        .Error(
-          .CannotInterpolate(
-            .{ span: expr.span, ty: ctx.type_as_written(zonked), reason: "to_string ${reason}" },
-          ),
-        ),
-      ),
+    .Err(reason) => {
+      what := TextProblem.{
+        span: value.span,
+        ty: ctx.type_as_written(zonked),
+        reason: "to_string ${reason}",
+      }
+      problem := case value.place {
+        .String => ErrorDiag.CannotInterpolate(what),
+        .Report => ErrorDiag.ErrorWithoutText(what),
+      }
+      .{ ctx, diags: diags.append(.Error(problem)) }
     },
     .Ok(proof_ctx) => {
       info := case zonked {
@@ -7617,7 +7660,7 @@ fn check_interpolation_expr(expr: Expr, expr_ty: MonoType, ctx: InferCtx, diags:
           }
         },
       }
-      proof_ctx.interpolations[expr.id] = info
+      proof_ctx.interpolations[id] = info
       .{ ctx: proof_ctx, diags }
     },
   }
@@ -7634,7 +7677,8 @@ fn synth_string_interp(parts: Vector<StringPart>, ctx: InferCtx, diags: Vector<D
         r := cur_ctx.synth(expr, cur_diags)
         cur_ctx = r.ctx
         cur_diags = r.diags
-        vr := check_interpolation_expr(expr, r.ty, cur_ctx, cur_diags)
+        shown := ShownValue.{ span: expr.span, ty: r.ty, place: .String }
+        vr := check_shown(expr.id, shown, cur_ctx, cur_diags)
         cur_ctx = vr.ctx
         cur_diags = vr.diags
       },
@@ -8098,6 +8142,15 @@ fn check_as_return_value(ctx: InferCtx, stmts: Vector<Stmt>, expr: Expr, diags: 
 }
 
 // ── Function checking ───────────────────────────────────────────────
+/// What a `try` in the body does, outside of closures.
+pub fn try_errors(decl: FunctionDecl) TryErrors {
+  if decl.test.is_some() {
+    .Shown
+  } else {
+    .Returned
+  }
+}
+
 fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   case ctx.env.lookup_function(decl.name) {
     .Some(sig) => {
@@ -8110,6 +8163,7 @@ fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) Ch
 
       // Set current_ret and type_var_scope
       fn_ctx.current_ret = sig.ret
+      fn_ctx.boundary.errors = try_errors(decl)
       fn_ctx.type_var_scope = sig.type_params
 
       // Check or synth the body. An explicit annotation checks the body
@@ -10174,8 +10228,8 @@ fn check_postponed(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   unreached := operators.ctx.settle_unreached(operators.diags)
   out := unreached.ctx.check_known_operators(unreached.diags)
 
-  for id, expr in out.ctx.open_interpolations {
-    out = check_interpolation_expr(expr, out.ctx.type_map[id].unwrap_or(.Never), out.ctx, out.diags)
+  for id, value in out.ctx.open_interpolations {
+    out = check_shown(id, value, out.ctx, out.diags)
   }
 
   out.ctx.check_value_bounds(out.diags)
@@ -10207,6 +10261,7 @@ fn open_type_in(d: DiagKind) (Span, MonoType)? {
     .Error(.TryOperandError(e)) => (e.span, e.ty, false),
     .Error(.InvalidOperand(e)) => (e.span, e.ty, true),
     .Error(.CannotInterpolate(e)) => (e.span, e.ty, true),
+    .Error(.ErrorWithoutText(e)) => (e.span, e.ty, true),
     .Error(.ContractViolation(e)) => (e.span, e.ty, true),
     _ => return .None,
   }

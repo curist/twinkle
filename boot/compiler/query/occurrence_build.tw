@@ -198,7 +198,12 @@ fn meta(ctx: Ctx) Bool {
 }
 
 fn walk_function_item(ctx: Ctx, b: Builder, env: Env, fd: FunctionDecl) Builder {
-  b = ctx.emit_decl(b, fd.name, fd.name_span, .Function, ctx.fn_decl_key(fd.name))
+  // Nothing refers to a test, and nobody wrote its result.
+  if fd.test.is_some() {
+    fd.return_type = .None
+  } else {
+    b = ctx.emit_decl(b, fd.name, fd.name_span, .Function, ctx.fn_decl_key(fd.name))
+  }
 
   alloc := ctx.alloc_tparams(b, fd.type_params)
   inner := ctx.with_tparams(alloc.map)

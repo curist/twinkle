@@ -34,6 +34,7 @@ use compiler.query.analyze
 use compiler.query.cache as query_cache
 use compiler.resolver.{ResolvedEnv, record_info}
 use compiler.symbol_names
+use compiler.test_blocks.{Tests}
 use lib.module.loader
 use lib.source.identity
 use lib.source.overlay
@@ -73,7 +74,7 @@ pub fn compile_entry_for(known: query_cache.Store, entry_path: String, target: T
   PipelineArtifacts,
   CompileError,
 > {
-  a := try analyze_entry(known, entry_path)
+  a := try analyze_entry(known, entry_path, .LeftOut)
   graph := compile_analyzed_graph(
     a.canonical_entry,
     a.env,
@@ -93,7 +94,7 @@ pub fn compile_entry_for(known: query_cache.Store, entry_path: String, target: T
 /// Check an entry file and all its dependencies, and return the warnings. Analysis finds every
 /// error that a program can have, so nothing is compiled.
 pub fn check_entry(entry_path: String) Result<Vector<analyze.AnalysisDiag>, CompileError> {
-  a := try analyze_entry(query_cache.empty(), entry_path)
+  a := try analyze_entry(query_cache.empty(), entry_path, .All)
 
   .Ok(warnings_in(a.diagnostics))
 }
@@ -117,7 +118,10 @@ type AnalyzedEntry = .{
 
 // Phase 1: Frontend analysis (parse → resolve → typecheck → exports).
 // Uses the shared analyze module (same path as LSP diagnostics).
-fn analyze_entry(known: query_cache.Store, entry_path: String) Result<AnalyzedEntry, CompileError> {
+fn analyze_entry(known: query_cache.Store, entry_path: String, tests: Tests) Result<
+  AnalyzedEntry,
+  CompileError,
+> {
   project_root := loader.find_project_root(path.dirname(entry_path))
   canonical_roots := imports.make_canonical_roots(project_root)
   canonical_entry := imports.canonical_module_path(entry_path, canonical_roots)
@@ -127,7 +131,7 @@ fn analyze_entry(known: query_cache.Store, entry_path: String) Result<AnalyzedEn
   }
   entry_id := identity.from_path(canonical_entry)
   base := analyze.with_base_env(known)
-  state := analyze.new_state(base.env, base.store, overlay.empty(), project_root)
+  state := analyze.new_state(base.env, base.store, overlay.empty(), project_root).with_tests(tests)
   result := analyze.analyze_module(entry_id, base.env, state)
 
   if !result.ok {

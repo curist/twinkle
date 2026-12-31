@@ -29,7 +29,7 @@ pub type Member = .{
   bodies: Vector<Body>,
   // The errors in it that count only if the program uses the function they are in.
   failures: Vector<diag.DiagKind>,
-  // Those of the top-level statements, which every program with this module runs.
+  // Those of the top-level statements and tests, which every program with this module runs.
   top_level: Vector<Failure>,
 }
 
@@ -83,7 +83,17 @@ pub fn settle(members: Vector<Member>) Vector<Member> {
 
   collect m in members {
     m.failures = st.failures[m.path].unwrap_or([])
-    m.top_level = failures_in(st.found[m.path].and_then(fn(all) { all[""] }).unwrap_or([]))
+    found := st.found[m.path].unwrap_or(Dict.new())
+    m.top_level = m.bodies.fold(
+      [],
+      fn(all: Vector<Failure>, body) {
+        if body.always_runs {
+          all.concat(failures_in(found[body.name].unwrap_or([])))
+        } else {
+          all
+        }
+      },
+    )
 
     if st.found.values().any(fn(all) { all.len() > 0 }) {
       m.env = .with_changed_signatures(

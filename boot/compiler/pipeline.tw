@@ -72,7 +72,7 @@ fn compile_source_impl(known: query_cache.Store, src: String, target: module_com
 
   // Phase 1: Frontend analysis (parse → resolve → typecheck)
   base := analyze.with_base_env(known)
-  a_state := analyze.new_state(base.env, base.store, ov, virtual_root)
+  a_state := analyze.new_state(base.env, base.store, ov, virtual_root).with_tests(.LeftOut)
   a_result := analyze.analyze_module(virtual_id, base.env, a_state)
 
   if !a_result.ok {

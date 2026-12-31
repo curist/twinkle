@@ -35,12 +35,13 @@ pub fn lower_modules(state: AnalysisState, builtins: BuiltinRegistry) Result<Low
   checked: Vector<Checked> = []
 
   for path in state.module_order {
-    parsed := try store.latest_parsed(path).ok_or("internal: missing parsed cache for '${path}'")
+    // The tree in the store has all tests of the file.
+    input := try state.inputs[path].ok_or("internal: missing input for '${path}'")
     typed := try store.latest_typed(path).ok_or("internal: missing typed cache for '${path}'")
     runner := try state.module_runners[path].ok_or("internal: missing runner for '${path}'")
     known := runner.lowered_before(store)
     store = known.store
-    checked = .append(.{ path, parsed, typed, runner, known: known.value })
+    checked = .append(.{ path, parsed: input.parsed, typed, runner, known: known.value })
   }
 
   modules := parts.map(

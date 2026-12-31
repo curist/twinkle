@@ -953,7 +953,21 @@ fn format_type_expr(ty: TypeExpr) Doc {
 }
 
 // --- Functions ---
+fn format_test(decl: FunctionDecl, name: String, tm: TriviaMap) Doc {
+  doc.concat([
+    doc.text("test "),
+    format_string_lit(name, decl.name_span.start, tm),
+    doc.text(" "),
+    format_block(decl.body, tm),
+  ])
+}
+
 fn format_function(decl: FunctionDecl, tm: TriviaMap) Doc {
+  case decl.test {
+    .Some(name) => return format_test(decl, name, tm),
+    .None => {},
+  }
+
   parts: Vector<Doc> = []
 
   if decl.is_pub {

@@ -113,6 +113,8 @@ pub fn lower_closure(
 
   // 2. Save/restore current_fn_return_type
   saved_return_type := ctx.current_fn_return_type
+  saved_test_failed := ctx.test_failed
+  ctx.test_failed = .None
 
   // Expand type aliases so Named alias types are treated as Function types
   expanded_ty := expand_alias_for_iter(ty, ctx.env, 0)
@@ -165,6 +167,7 @@ pub fn lower_closure(
 
   // 5. Restore return type
   ctx.current_fn_return_type = saved_return_type
+  ctx.test_failed = saved_test_failed
 
   // 6. Collect free variables from the lowered body
   param_set: Dict<Int, Bool> = Dict.new()

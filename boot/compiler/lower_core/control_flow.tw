@@ -3,9 +3,12 @@
 use compiler.ast.{Block, Expr}
 use compiler.builtin_refs
 use compiler.core_fold.{map_children}
-use compiler.core_ir.{CoreExpr, CorePattern, MatchArm}
+use compiler.core_ir.{CoreExpr, CorePattern, FuncId, MatchArm}
 use compiler.lower_core.context.{ExprOut, LowerCtx, trap, unexpected}
-use compiler.lower_core.helpers.{local_expr, return_expr, variant_expr, variant_pattern, void_expr}
+use compiler.lower_core.helpers.{
+  global_func_expr, local_expr, return_expr, variant_expr, variant_pattern, void_expr,
+}
+use compiler.lower_core.strings
 use compiler.mono_type.{MonoType}
 use lib.source.span.{Span}
 
@@ -57,6 +60,16 @@ pub fn rewrite_index_loop_continue(expr: CoreExpr, before_continue: CoreExpr, ct
   }
 }
 
+// Tell the host why the test ends here, and leave it like any function, so its `defer`s run.
+fn end_test(ctx: LowerCtx, host: FuncId, text: CoreExpr, s: Span) ExprOut {
+  call := CoreExpr.{ kind: .Call(global_func_expr(host, s), [text]), ty: .Void, span: s }
+  told := ctx.alloc_anon_local()
+  .{
+    expr: .{ kind: .Let(told.local, call, return_expr(.None, s)), ty: .Void, span: s },
+    ctx: told.ctx,
+  }
+}
+
 pub fn lower_try(
   ctx: LowerCtx,
   operand: Expr,
@@ -102,7 +115,15 @@ pub fn lower_try(
       // An error that cannot exist needs no place in the result of this function.
       err_body := case r.ctx.type_map[operand.id] {
         .Some(.Result(_, .Never)) => trap("unreachable", ctx, s),
-        _ => return_expr(.Some(err_value), s),
+        _ => case ctx.test_failed {
+          .Some(host) => {
+            error := local_expr(err_local_out.local, err_ty, s)
+            shown := end_test(ctx, host, strings.text_of(ctx, operand.id, error, err_ty, s), s)
+            ctx = shown.ctx
+            shown.expr
+          },
+          .None => return_expr(.Some(err_value), s),
+        },
       }
       err_arm := MatchArm.{ pattern: err_pattern, body: err_body }
       .{ expr: .{ kind: .Match(r.expr, [ok_arm, err_arm]), ty: ok_ty, span: s }, ctx }
@@ -127,7 +148,16 @@ pub fn lower_try(
       some_arm := MatchArm.{ pattern: some_pattern, body: some_body }
       none_pattern := variant_pattern(none_ref.tid, none_ref.vid, [])
       none_value := variant_expr(none_ref.tid, none_ref.vid, [], ret_ty, s)
-      none_arm := MatchArm.{ pattern: none_pattern, body: return_expr(.Some(none_value), s) }
+      none_body := case ctx.test_failed {
+        .Some(host) => {
+          text := CoreExpr.{ kind: .LitStr("`try` met `.None`"), ty: .String, span: s }
+          shown := end_test(ctx, host, text, s)
+          ctx = shown.ctx
+          shown.expr
+        },
+        .None => return_expr(.Some(none_value), s),
+      }
+      none_arm := MatchArm.{ pattern: none_pattern, body: none_body }
       .{ expr: .{ kind: .Match(r.expr, [some_arm, none_arm]), ty: inner_ty, span: s }, ctx }
     },
     _ => unexpected(s, "try requires Result or Option type"),
