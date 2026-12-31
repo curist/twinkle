@@ -29,7 +29,7 @@ pub fn suite() {
       fn() {
         t := sample()
         c := try t.column("id")
-        assert.equal(column.as_ints(c), [1, 2, 3])
+        assert.equal(c.as_ints(), [1, 2, 3])
       },
     )
     .test(

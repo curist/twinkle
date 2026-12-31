@@ -9,7 +9,7 @@
 
 use compiler.ast.{
   Block, Expr, ExprKind, FunctionDecl, ImportItem, Item, LetStmt, Param, Pattern, RecordEntry,
-  RecordField, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl, punned_value,
+  RecordField, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl,
 }
 use compiler.check_result.{CheckResult}
 use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name}
@@ -365,8 +365,13 @@ fn hover_function_decl(ctx: HoverContext, decl: FunctionDecl) HoverResult? {
 
   case sig {
     .Some(s) => {
+      // The name of a test says all that there is to know about it.
       if ctx.on(decl.name_span) {
-        return ctx.shown_function(s)
+        return if decl.test.is_some() {
+          .None
+        } else {
+          ctx.shown_function(s)
+        }
       }
 
       ctx.type_params = s.type_params
@@ -698,7 +703,7 @@ fn hover_entry_name(ctx: HoverContext, expr: Expr, entries: Vector<RecordEntry>)
   entry := try entries.find(fn(e) { e.span.start == ctx.offset })
 
   if entry.value.is_none() {
-    return ctx.hover_ident(punned_value(entry), entry.name)
+    return ctx.hover_ident(entry.punned_value(), entry.name)
   }
 
   record := try ctx.typed.type_map[expr.id]

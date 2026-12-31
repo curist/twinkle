@@ -14,6 +14,7 @@ use compiler.query.analyze
 use compiler.query.cache as query_cache
 use lib.module.loader
 use lib.project.config
+use lib.project.test_files
 use lib.source.identity
 use lib.source.overlay
 
@@ -105,10 +106,12 @@ fn reject_conflicts(entries: Vector<EntryTarget>) Result<Void, String> {
   .Ok
 }
 
-/// All configured entries: project entries followed by test entries. This is
-/// the maintenance-command set (`fmt`, `lint`) per the project model.
-pub fn all_entries(ctx: ProjectContext) Vector<EntryTarget> {
-  ctx.project_entries.concat(ctx.test_entries).concat(ctx.lib_entries)
+/// The files of all configured entries: project entries, test entries, and those for libraries. This is
+/// the maintenance-command set (`fmt`, `lint`) per the project model. A folder in `[test]` gives the files with tests in it.
+pub fn all_entries(ctx: ProjectContext) Vector<EntryTarget>!String {
+  tests := try test_files.of_entries(ctx.config.test_entries, ctx.root)
+  shown := tests.map(fn(file) { file.strip_prefix("${ctx.root}/").unwrap_or(file) })
+  .Ok(ctx.project_entries.concat(build_entries(ctx.root, shown)).concat(ctx.lib_entries))
 }
 
 /// Select one project entry to act on (`run`, `build --target`): the entry whose

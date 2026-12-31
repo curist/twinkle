@@ -40,8 +40,8 @@ fn files_in(folder: String) Result<Vector<Written>, String> {
   for name in names {
     text := try fs
       .read_text(path.join(folder, name))
-      .map_err(fn(_) {
-        "cannot read '${path.join(folder, name)}'"
+      .map_err(fn(err) {
+        "cannot read ${err}"
       })
     found = .append(.{ name, text })
   }

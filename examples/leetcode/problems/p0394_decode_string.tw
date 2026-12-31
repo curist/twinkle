@@ -12,7 +12,7 @@ fn repeat(s: String, k: Int) String {
 
   for i < k {
     out = .concat(s)
-    i = i + 1
+    i = .inc()
   }
 
   out

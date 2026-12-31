@@ -33,7 +33,7 @@ fn boxed_sum(n: Int, m: Int) Int {
 
   if n < 0 {
     ys := xs.append(0)
-    println(ys.len().to_string())
+    println(ys.len())
   }
 
   acc := 0

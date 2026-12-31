@@ -45,6 +45,33 @@ console.log("code", code);
   assert.equal(stdout, "done\ncode 0\n");
 });
 
+test("what is not open yet when a program ends does not stay open", async () => {
+  // In a process of its own, which is over also if something stays open.
+  const program = `
+import { createServer } from "node:net";
+import { openNet } from "./tools/js_runtime/node_net.mjs";
+const other = createServer((socket) => socket.destroy());
+await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve));
+const net = openNet();
+net.listen("127.0.0.1", 0);
+net.listen("localhost", 0);
+net.connect("127.0.0.1", other.address().port, 600_000);
+net.end();
+// When this name is found, so is the same one above.
+await new Promise((resolve) => createServer().listen(0, "localhost", function () { this.close(resolve); }));
+other.close();
+for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+console.log("still open:", process.getActiveResourcesInfo().filter((what) => /^TCP|Timeout/.test(what)).join());
+process.exit();
+`;
+  const { stdout, error } = await new Promise((resolve) => {
+    execFile(process.execPath, ["--input-type=module", "-e", program],
+      { cwd: join(here, "../.."), timeout: 60_000 }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+  });
+  assert.equal(error, null);
+  assert.equal(stdout, "still open: \n");
+});
+
 test("what came while this process was busy is no timeout", async () => {
   // Node sends at once what it can, so the byte is there before the time is over. Only nobody has looked.
   const net = openNet();

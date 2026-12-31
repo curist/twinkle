@@ -42,7 +42,14 @@ pub fn run_fmt_command(parsed: ParseResult) {
       proc.exit(1)
     },
   }
-  reach := ctx.reachable_modules(ctx.all_entries())
+  entries := case ctx.all_entries() {
+    .Ok(found) => found,
+    .Err(err) => {
+      eprintln("error: ${err}")
+      proc.exit(1)
+    },
+  }
+  reach := ctx.reachable_modules(entries)
 
   // Several entries can reach a module.
   found := unique_analysis_diags(reach.diagnostics, Dict.new()).diagnostics
@@ -87,11 +94,11 @@ fn format_files(files: Vector<String>, check: Bool) FmtOutcome {
     index = .inc()
     shown := display_path(file)
     meter = .update(index, shown)
-    source := case fs.read_text(file) {
+    source := case fs.read_text(shown) {
       .Ok(text) => text,
       .Err(err) => {
         meter = .clear()
-        eprintln("error: failed to read '${shown}': ${err}")
+        eprintln("error: failed to read ${err}")
         has_errors = true
         continue
       },
@@ -127,14 +134,14 @@ fn format_files(files: Vector<String>, check: Bool) FmtOutcome {
       }
     } else {
       if source != formatted {
-        case fs.write_text(file, formatted) {
+        case fs.write_text(shown, formatted) {
           .Ok(_) => {
             meter = .clear()
             println("Formatted: ${shown}")
           },
           .Err(err) => {
             meter = .clear()
-            eprintln("error: failed to write '${shown}': ${err}")
+            eprintln("error: failed to write ${err}")
             has_errors = true
           },
         }

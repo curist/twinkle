@@ -3,6 +3,7 @@
 //   -7
 //   12
 //   12
+//   2
 //   3
 //   6
 //   3
@@ -13,6 +14,7 @@ println("${42.to_float().to_int()}")
 println("${(-7).to_float().to_int()}")
 println("${Int.to_float(12).to_int()}")
 println("${Float.to_int(12.0)}")
+println("${Float.max(1.5, 2.5).to_int()}")
 
 fn make_dict() Dict<String, Int> {
   m: Dict<String, Int> = Dict.new()

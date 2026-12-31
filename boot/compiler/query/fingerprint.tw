@@ -8,7 +8,6 @@
 //! positions, and the comment at the top of the module.
 
 use compiler.c_functions
-use compiler.contracts.{spec}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{
   ExportedFunction, ExportedType, FunctionSig, ModuleExports, ResolvedTypeDef, ResolvedTypeParam,
@@ -156,7 +155,7 @@ fn mix_type_params(h: Int, params: Vector<ResolvedTypeParam>) Int {
     for bound in p.bounds {
       case bound {
         .Builtin(contract, args) => {
-          h = mix_word(h, keys.hash_text(spec(contract).name))
+          h = mix_word(h, keys.hash_text(contract.spec().name))
 
           for arg in args {
             h = mix_mono_type(h, arg)

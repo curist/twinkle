@@ -9,4 +9,4 @@ fn read_int_make() Int {
   xs[0] + xs[7]
 }
 
-println(read_int_make().to_string())
+println(read_int_make())

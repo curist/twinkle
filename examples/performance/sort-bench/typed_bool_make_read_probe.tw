@@ -14,5 +14,5 @@ fn last_of_make(fill: Bool) Bool {
   xs[7]
 }
 
-println(first_of_make(false).to_string())
-println(last_of_make(true).to_string())
+println(first_of_make(false))
+println(last_of_make(true))

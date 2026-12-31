@@ -1,0 +1,55 @@
+// Three suites, for twk_test.test.mjs. A test of the second one does what the variable CASE says.
+use @std.fs
+use @std.proc
+use @std.testing
+
+fn save_and_leave(code: Int) Int {
+  println("saved")
+  proc.exit(code)
+}
+
+fn finish(code: Int) Result<Void, String> {
+  n := save_and_leave(code)
+  .Err("goes on with ${n}")
+}
+
+fn second() Result<Void, String> {
+  case proc.env("CASE").unwrap_or("") {
+    "exit 0" => proc.exit(0),
+    "exit 256" => proc.exit(256),
+    "exit 3" => proc.exit(3),
+    "in functions" => finish(0),
+    "in a task" => {
+      r := Task.spawn(fn() Int { proc.exit(0) }).try_await()
+      .Err("goes on with ${r}")
+    },
+    // The variable PROGRAM says which one. It ends with `proc.exit(0)`, which is its own affair.
+    "another program" => {
+      bytes := fs.read_bytes(proc.env("PROGRAM").unwrap_or("")).unwrap_or([])
+      case proc.run_wasm(bytes, ["other"], "") {
+        0 => .Ok,
+        code => .Err("the other program ended with ${code}"),
+      }
+    },
+    // The same, started by the system. WORDS says how, one word on each line.
+    "another process" => {
+      words := proc.env("WORDS").unwrap_or("").split("\n")
+      case proc.command(words).run() {
+        .Ok(done) => if done.exit_code == 0 and done.stdout == "other\n" {
+          .Ok
+        } else {
+          .Err("the other program ended with ${done.exit_code}: ${done.stdout}${done.stderr}")
+        },
+        .Err(_) => .Err("the other program did not start"),
+      }
+    },
+    "fails" => .Err("on purpose"),
+    _ => .Ok,
+  }
+}
+
+testing.run_all([
+  testing.suite("one").test("first", fn() { .Ok }),
+  testing.suite("two").test("second", second),
+  testing.suite("three").test("third", fn() { .Ok }),
+])

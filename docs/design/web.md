@@ -184,10 +184,7 @@ pub fn serve(app: Handler, options: Options) Result<Void, ServeError>
 ```tw fragment
 use @std.http
 
-case http.serve(fn(req) { http.text("hello ${req.path}") }, http.on_port(8080)) {
-  .Ok(_) => {},
-  .Err(e) => error("cannot serve: ${e}"),
-}
+try http.serve(fn(req) { http.text("hello ${req.path}") }, http.on_port(8080))
 ```
 
 `serve` returns `.Err` if it cannot listen. `start(app, options)` does not wait, and gives a `Server` with `port`, `stop` and `wait`: for tests, which want
@@ -501,8 +498,7 @@ The server needs nothing else for that:
 * A client that leaves is only noticed at the next read or write.
 * After a refusal the server reads on for up to 5 seconds and 16 MiB, so that the client gets the answer. It cannot end only its own direction, so a client that waits for the end of the
   connection waits that long.
-* `proc.exit` in a handler does not end the server on Wasm: it is a trap to `try_await`, and
-  so a 500. The backends must agree on this.
+* `proc.exit` in a handler ends the server, as it ends every program. It is no trap that becomes a 500.
 
 ## Two backends
 

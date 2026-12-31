@@ -54,6 +54,7 @@ use lib.lsp.signature_help as lsp_signature_help
 use lib.lsp.workspace_symbol as lsp_workspace_symbol
 use lib.module.loader
 use lib.project.config
+use lib.project.test_files
 use lib.query.keys
 use lib.source.diagnostics as source_diagnostics
 use lib.source.identity
@@ -1139,12 +1140,11 @@ fn empty_array_response_step(state: State, req: protocol.Request) Step {
 // `[project]`/`[test]` entries, those become the roots so the whole configured
 // project is analyzed; otherwise we fall back to the open documents.
 fn analysis_entry_uris(root: String, docs: Vector<document_store.Document>) Vector<String> {
-  cfg := case config.load(root) {
-    .Ok(c) => c,
-    .Err(_) => config.empty(),
+  paths := case config.load(root).and_then(fn(cfg) { test_files.of_entries(cfg.entries(), root) }) {
+    .Ok(found) => found,
+    .Err(_) => [],
   }
 
-  paths := cfg.entry_paths(root)
   if paths.len() == 0 {
     return collect doc in docs {
       doc.uri

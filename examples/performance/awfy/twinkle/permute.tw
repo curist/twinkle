@@ -17,7 +17,7 @@ fn permute(s: PState, n: Int) PState {
       st = PState.{ v: swap(st.v, n - 1, i), count: st.count }
       st = .permute(n - 1)
       st = PState.{ v: swap(st.v, n - 1, i), count: st.count }
-      i = i - 1
+      i = .dec()
     }
     st
   }
@@ -37,7 +37,7 @@ pub fn run(size: Int) Int {
     }
     result := permute(PState.{ v, count: 0 }, 6)
     count = result.count
-    rep = rep + 1
+    rep = .inc()
   }
   count
 }

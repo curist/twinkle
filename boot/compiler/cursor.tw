@@ -114,7 +114,15 @@ pub fn span_through(c: Cursor, from_pos: Int) Span {
 /// Whether this is the word `opaque` right before one of `kind`. Elsewhere, and at the end of a line,
 /// it is a name.
 pub fn is_opaque_before(c: Cursor, kind: TokenKind) Bool {
+  c.is_word_before("opaque", fn(next) { next == kind })
+}
+
+/// The same for `test`, which is a word right before a string.
+pub fn is_test(c: Cursor) Bool {
+  c.is_word_before("test", fn(next) { next == .StringLit or next == .StringStart })
+}
+
+fn is_word_before(c: Cursor, word: String, begins: fn(TokenKind) Bool) Bool {
   next := c.at(1)
-  c.kind() == .Ident
-    and c.text() == "opaque" and next.kind() == kind and !next.preceded_by_newline()
+  c.kind() == .Ident and c.text() == word and begins(next.kind()) and !next.preceded_by_newline()
 }

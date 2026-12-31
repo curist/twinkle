@@ -1,6 +1,7 @@
 use super::ast::ExprId;
 use crate::syntax::ast::*;
 use crate::syntax::span::{FileId, Span};
+use crate::syntax::test_blocks;
 use crate::syntax::tokens::{Token, TokenKind};
 
 pub type ParseResult<T> = Result<T, ParseError>;
@@ -193,9 +194,26 @@ impl Parser {
             .unwrap_or_else(|| self.eof_span());
         let mut items = Vec::new();
 
+        let mut tests = Vec::new();
+        let mut imports = Vec::new();
+
         while !self.is_eof() || !self.pending_items.is_empty() {
-            items.push(self.parse_item()?);
+            let start = self.pos;
+            if self.pending_items.is_empty()
+                && test_blocks::starts_test(&self.tokens[self.pos..])
+            {
+                self.read_over_test()?;
+                tests.push(start..self.pos);
+                continue;
+            }
+            let item = self.parse_item()?;
+            if matches!(item, Item::Import(_)) {
+                imports.push(start..self.pos);
+            }
+            items.push(item);
         }
+
+        let items = test_blocks::drop_imports_for_tests(items, &self.tokens, &tests, &imports);
 
         let end_span = items
             .last()
@@ -221,6 +239,17 @@ impl Parser {
         let span = start_span.merge(&end_span);
 
         Ok(SourceFile { items, span })
+    }
+
+    fn read_over_test(&mut self) -> ParseResult<()> {
+        self.advance();
+        if self.peek_is(TokenKind::StringLit) {
+            self.parse_string_literal()?;
+        } else {
+            self.parse_string_interpolation()?;
+        }
+        self.parse_block()?;
+        Ok(())
     }
 
     fn parse_item(&mut self) -> ParseResult<Item> {

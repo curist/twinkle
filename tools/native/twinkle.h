@@ -615,6 +615,7 @@ _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t mo
                        tw_ref (*call)(tw_ref));
 extern int tw_argc;
 extern char **tw_argv;
+// Ends the program, whichever task calls it, after writing what was printed. If threads call it at the same time, the first one counts.
 _Noreturn void tw_exit(int code);
 
 // See twinkle_output.c. Everything that prints for the program uses the last one, and `line` adds the end of a line. All of
@@ -673,8 +674,6 @@ struct tw_failure {
   tw_ref message;   // a `tw_bytes`, with the addresses of the trace behind the message
   uint64_t started; // the number of its task
   uint32_t length; // of the message alone
-  int32_t code;
-  bool exits; // `proc.exit`, which in a task ends only the task until nobody else is left
   bool asked; // whether somebody waited for the task, now or before
 };
 struct tw_bytes {
@@ -735,9 +734,6 @@ void tw_channel_close(tw_ref channel);
 // Waiting for a task or a channel may give no value, but a failure or that the channel is closed, which has no type.
 TW_INLINE bool tw_is_value(tw_ref r) { return !r || tw_is_i31(r) || (TW_TYPE(r) != TW_FAILURE && TW_TYPE(r) != TW_NO_TYPE); }
 
-// `proc.exit`. As with JavaScript, it is an error with this message in a task.
-_Noreturn void tw_exit_here(int code, const char *message);
-
 // All that the scheduler has of objects: calls `place` with each place that holds a reference, `weak` with those that keep nothing alive,
 // and `words` with the stack of each task that does not run. A place that nobody shows here is forgotten when an object moves, see
 // docs/design/moving-objects.md.
@@ -780,6 +776,10 @@ extern struct tw_report {
 extern bool tw_program_runs; // or is only about to start
 // Shows the error and ends the program, which is not needed any more. Everything here stays as it is until then.
 _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_trace *trace);
+// A `try` outside of functions met an error with this text, which nobody receives. The program goes on only for its
+// `defer`s, and then ends with this error, whatever they do. `tw_end_after_try` returns if there is none.
+void tw_try_failed(const char *message, size_t length);
+void tw_end_after_try(void);
 // Prints the message without its trace, and ends the program.
 _Noreturn void tw_report_plainly(void);
 // Prints it with its trace.

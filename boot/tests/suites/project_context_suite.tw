@@ -4,6 +4,7 @@ use @std.testing as runner
 use lib.module.loader
 use lib.project.config
 use lib.project.context
+use tests.helpers.disk_project
 
 fn cfg_with(name: String?, project: Vector<String>, test: Vector<String>) config.Config {
   config.Config.{ name, project_entries: project, test_entries: test, lib_entries: [], c: .None }
@@ -269,13 +270,40 @@ pub fn suite() runner.Suite {
       fn() {
         cfg := cfg_with_lib(.None, ["cmd/app.tw", "cmd/server.tw"], ["tests/main.tw"], ["demo.tw"])
         ctx := try context.from_root("/proj", cfg)
-        all := ctx.all_entries()
+        all := try ctx.all_entries()
         try assert.equal(all.len(), 4)
         try assert.equal(all[0].rel_path, "cmd/app.tw")
         try assert.equal(all[1].rel_path, "cmd/server.tw")
         try assert.equal(all[2].rel_path, "tests/main.tw")
         try assert.equal(all[3].rel_path, "demo.tw")
         .Ok
+      },
+    )
+    .test(
+      "a folder in [test] stands for the files with tests in it",
+      fn() {
+        root := try disk_project.write_files(
+          "project_context/folder",
+          [
+            ("twinkle.toml", "[test]\nentries = [\"src/a.tw\", \"src\", \"inner\"]\n"),
+            ("src/a.tw", "test \"a\" { }\n"),
+            ("src/plain.tw", "// test \"no\" { }\npub x := 1\n"),
+            ("src/deep/b.tw", "test \"b\" { }\n"),
+            ("src/other/twinkle.toml", ""),
+            ("src/other/c.tw", "test \"c\" { }\n"),
+            ("inner/twinkle.toml", ""),
+            ("inner/d.tw", "test \"d\" { }\n"),
+          ],
+        )
+        ctx := try context.discover_in(root)
+        files := (try ctx.all_entries()).map(fn(entry) { entry.rel_path })
+        try assert.equal(files, ["src/a.tw", "src/deep/b.tw", "inner/d.tw"])
+
+        gone := try context.from_root(root, cfg_with(.None, [], ["gone"]))
+        case gone.all_entries() {
+          .Ok(_) => .Err("a missing folder is not noticed"),
+          .Err(problem) => assert.is_true(problem.contains("gone")),
+        }
       },
     )
     .test(

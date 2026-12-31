@@ -158,6 +158,7 @@ pub enum Instr {
     F64Add,
     F64Sub,
     F64Mul,
+    F64Max,
     F64Div,
     F64Neg,
     F64Eq,

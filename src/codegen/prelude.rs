@@ -494,6 +494,7 @@ mod tests {
             prelude_ids::FLOAT_BITS.0,
             prelude_ids::INT_TO_FLOAT.0,
             prelude_ids::FLOAT_TO_INT.0,
+            prelude_ids::FLOAT_MAX.0,
             prelude_ids::INT_FROM_STRING.0,
             prelude_ids::FLOAT_FROM_STRING.0,
         ] {

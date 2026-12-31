@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes task-checks-mistakes dates-mistakes parts-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -33,7 +33,9 @@ help:
 	@printf '  make void-payload-mistakes  Check that the tests of variants without their Void payload notice mistakes in it\n'
 	@printf '  make value-discarding-mistakes  Check that the tests of values that are dropped notice mistakes\n'
 	@printf '  make semicolon-mistakes task-checks-mistakes  Check that the tests of `;`, which is an error, notice mistakes\n'
+	@printf '  make test-blocks-mistakes  Check that the tests of test blocks notice mistakes\n'
 	@printf '  make dates-mistakes    Check that the tests of dates and times notice mistakes in the library\n'
+	@printf '  make file-errors-mistakes  Check that the tests of file errors notice a wrong path\n'
 	@printf '  make stage2            Rebuild target/boot.wasm, starting with the seed\n'
 	@printf '  make bundle-cli        Rebuild target/boot.wasm and build Deno target/twk\n'
 	@printf '  make cli               Alias for bundle-cli\n'
@@ -138,6 +140,10 @@ value-discarding-mistakes:
 semicolon-mistakes:
 	python3 tools/semicolon_mistakes.py
 
+# Mistakes in how test blocks are read and left out, for the target/twk that exists.
+test-blocks-mistakes:
+	python3 tools/test_blocks_mistakes.py
+
 # Mistakes in where a program with tasks can be stopped, each of which the tests have to notice, for
 # the target/twk that exists.
 task-checks-mistakes:
@@ -147,6 +153,10 @@ task-checks-mistakes:
 # notice, for the target/twk that exists.
 dates-mistakes:
 	python3 tools/dates_mistakes.py
+
+# Each operation of `@std.fs` with a wrong path in its error, which the tests have to notice.
+file-errors-mistakes:
+	python3 tools/file_errors_mistakes.py
 
 # Every function of docs/API.md against a model (tools/library_check/README.md), for the
 # target/twk that exists.

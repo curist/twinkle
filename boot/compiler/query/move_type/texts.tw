@@ -2,7 +2,7 @@
 
 use @std.path
 
-use compiler.ast.{ImportItem, Item, Module, UseDecl, item_span, type_param_names}
+use compiler.ast.{ImportItem, Item, Module, UseDecl, type_param_names}
 use compiler.fmt.formatter
 use compiler.lexer
 use compiler.parser
@@ -60,7 +60,7 @@ fn formatted(text: String) String!String {
 type Piece = .{ start: Int, at: Int, end: Int }
 
 fn piece_of(source: Parsed, item: Item) Piece {
-  span := item_span(item)
+  span := item.item_span()
   start := span.start
   end := span.end
 
@@ -157,7 +157,7 @@ fn becomes_public(plan: Plan, item: Item, public: Vector<String>) Bool {
 fn old_file(plan: Plan, pieces: Vector<Piece>) String!String {
   text := plan.source.text
   opened := plan.opened.map(fn(i) {
-    at := item_span(plan.source.module.items[i]).start
+    at := plan.source.module.items[i].item_span().start
     FixEdit.{ start: at, end: at, replacement: "pub " }
   })
   rest := apply_edits(text, pieces.map(fn(piece) { removal(text, piece) }).concat(opened))

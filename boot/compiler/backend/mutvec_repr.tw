@@ -37,13 +37,13 @@ fn resolve_ids(b: BuiltinRegistry) MutVecIds {
   arg0: Dict<Int, Bool> = Dict.new()
   for f in mutvec_families() {
     s := f.suffix
-    new_id := builtins.id(b, "vector$__mutvec_new${s}").id
-    make_id := builtins.id(b, "vector$__mutvec_make${s}").id
-    push_id := builtins.id(b, "vector$__mutvec_push${s}").id
-    set_id := builtins.id(b, "vector$__mutvec_set${s}").id
-    get_id := builtins.id(b, "vector$__mutvec_get${s}").id
-    len_id := builtins.id(b, "vector$__mutvec_len${s}").id
-    freeze_id := builtins.id(b, "vector$__mutvec_freeze${s}").id
+    new_id := b.id("vector$__mutvec_new${s}").id
+    make_id := b.id("vector$__mutvec_make${s}").id
+    push_id := b.id("vector$__mutvec_push${s}").id
+    set_id := b.id("vector$__mutvec_set${s}").id
+    get_id := b.id("vector$__mutvec_get${s}").id
+    len_id := b.id("vector$__mutvec_len${s}").id
+    freeze_id := b.id("vector$__mutvec_freeze${s}").id
     handle[new_id] = true
     handle[make_id] = true
     handle[push_id] = true

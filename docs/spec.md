@@ -366,6 +366,28 @@ try expr
   `Option` inside a `Result`-returning function, bridge first:
   `x := try opt.ok_or("missing")`.
 * **Not valid on any other type** (compile-time error).
+* **Outside of functions**, in the statements of a module or in a test block, nobody receives the error, so it is shown.
+  Each `try` there can have another type of error, as long as it provides `Stringify` (§10.1).
+
+**In the statements of a module**, also inside of `if`, `for`, `case` and blocks there, an error ends the program:
+
+```tw
+fn limit() Int!String { .Ok(10) }
+
+n := try limit()
+println("at most ${n}")
+```
+
+The `defer`s that were reached run. Then `error: ` with the text goes to standard error, with the place of the `try`,
+and the exit code is 1. This ends all tasks, as `proc.exit` does. Whatever a `defer` does meanwhile, also a trap or
+`proc.exit(0)`, the program ends with the error of the `try`. In an imported module the `try` ends the program that
+imports it, so the statements of the modules after it do not run.
+
+`try` on an `Option` is a compile error there: say what is wrong with `try opt.ok_or("no limit")`. A test block allows it and fails at `.None`
+(§8.3). A failed test is read by somebody who has the source, where the line shows what was missing. A program is run by
+somebody who only sees the message.
+
+A function or closure that is called there has its own result.
 
 ### Traps (unrecoverable)
 
@@ -946,6 +968,7 @@ level, in any order:
 * **Value bindings** (`:=` or `: T =`) — module-level names bound to values.
 * **Expression statements** — side-effecting expressions, of any type; the value is dropped
   (§7.10).
+* **Test blocks** (`test "name" { … }`) — checks that no program contains (§8.3).
 
 ```tw
 pi: Float = 3.14159
@@ -1037,6 +1060,8 @@ it `pub` in the library entry of the project and build with `twk build --lib`:
 pub fn run() { println("running") }
 run()   // also runs at startup
 ```
+
+Nothing calls these statements, so `return` is a compile error in them. `try` ends the program if it meets an error (§6).
 
 A module with no top-level expression statements is a library module; its value
 and function exports are available to importers.
@@ -1179,6 +1204,55 @@ Wildcard imports (`use foo.*`) will never be supported.
   module where the binding is in scope (§7.3): in `fn f(point: point.Point) Int { point.x }`,
   `point.x` is the field. The types of the module can still be named, as in `point.Point`.
 * Destructuring binds no module name, so `use p.foo.{x}` and `use q.foo.{y}` do not clash.
+
+### 8.3 Test Blocks
+
+```tw
+use @std.testing.assert
+
+fn digits(n: Int) Int { "${n}".len() }
+
+test "zero has one digit" {
+  try assert.equal(digits(0), 1)
+}
+```
+
+A test block stands at the top level of a module, and uses whatever the module can, also what is not
+`pub`. `twk test` runs it. It is a declaration: it introduces no name, and nothing in a program can refer to it.
+
+**`test`** is a word of the language only at the start of a top-level item and in front of a string on
+the same line. Everywhere else it is a name like any other. `test("x")` is a call, and on two lines
+`test` and `"x"` are two statements, by the rule for [lines and statements](#lines-and-statements).
+
+**The name** is a string on one line, not empty and without `${…}`. It has to differ from the names
+of the other tests in the file. The block follows it, also on a new line.
+
+**The body** is like that of a function declared `Void`: the last value is dropped, `return` takes no
+value, and `defer` runs at the end. The test passes when its body ends. It fails if a `try` in it meets `.Err` or
+`.None`, which ends the body there. Nobody receives that error, it is only shown. So each `try` can
+have another type of error, as long as it provides `Stringify` (§10.1). A function in the block, also one without
+a name, has its own result, and `try` follows the usual rules there (§6).
+
+```tw
+test "reads a size" {
+  n := try Int.from_string("12")       // fails on `.None`
+  text: Result<String, Bool> = .Ok("12")
+  if try text != "12" {                // fails on `.Err`, with the text of a Bool
+    return
+  }
+  println("${n}")
+}
+```
+
+**No statements of its own.** A module with tests cannot have a top-level statement that gives no
+new name to a value: an expression statement, a loop, `defer`, `return`, a rebinding, or a binding to `_`. Each test
+starts the program anew, and would run such a statement too. Bindings such as `limit := 10` are allowed,
+whatever computes the value.
+
+**Programs have no tests.** `twk build`, `twk run` and all else that makes a program leave test blocks out, and with
+them each import that only tests use, and what it brings in. So an import with a statement that the program relies on has to be
+used outside of tests too (`twk lint` reports it as `import-only-for-tests`). `twk check`, the linter and the editor look at
+tests as at the other code.
 
 ---
 
@@ -1705,14 +1779,17 @@ fn write_file(path: String, data: String) !IoError {
 * **Scope:** tied to the nearest enclosing `{ ... }`, not the function. A `defer`
   in a loop body runs at the end of each iteration (and on `break`). At module
   scope, the top-level initialization sequence acts as an implicit enclosing
-  block, so its defers run when that sequence completes.
+  block, so its defers run when that sequence completes, before the next module starts.
 * **Ordering:** multiple defers in a block run LIFO.
 * **Capture:** variables are captured by value at declaration time (like closures). So a
   deferred expression cannot rebind a variable that is bound outside of it (§7.7).
+* **No way out:** the other defers still have to run, so nothing in a deferred expression can leave it. `try`, `return`, and a
+  `break` or `continue` for a loop around it are compile errors there. A loop in it is left as usual, and a
+  function or closure in it has its own result. To handle an error, use `case` or call a function.
 * **Triggers:** normal completion, `return` (unwinds all enclosing blocks),
-  `break`, `continue`, and `try`-propagated `Err`.
+  `break`, `continue`, and a `try` that meets an error, also one that ends the program (§6).
 * **Does not trigger on traps** (`error()`, OOB, division by zero) — no cleanup is
-  possible.
+  possible — and not when `proc.exit` ends the program, in whatever function or task.
 
 > **Implementation note:** `defer` desugars at the CFG level via edge insertion —
 > zero runtime overhead. See [docs/design/defer.md](design/defer.md).
@@ -2168,6 +2245,12 @@ the middle of what other tasks do.
   work.
 * `Task.yield() Void` — give other tasks a turn, if any of them can go on. Input,
   connections and time are looked after as well.
+
+`proc.exit(code)` is not a failure of a task. It ends the whole program with this exit code,
+whichever task calls it, and whether others wait for that task with `await`, with `try_await` or not
+at all. What was printed before the call is written. Other tasks do not get to finish, and no
+`defer` runs. If tasks on several threads call it at the same time, the first call counts. A task that
+only wants to end itself returns.
 
 ### Channels
 

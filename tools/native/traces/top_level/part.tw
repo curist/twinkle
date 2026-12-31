@@ -1,0 +1,16 @@
+// The value of a module can need a `try` as well.
+use @std.proc
+
+defer println("the defer of part")
+
+fn read(name: String) Int!String {
+  if name == "in an imported module" {
+    .Err("no size")
+  } else {
+    .Ok(4)
+  }
+}
+
+pub size := try read(proc.args()[1])
+
+println("part is there")

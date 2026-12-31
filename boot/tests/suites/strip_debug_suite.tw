@@ -95,7 +95,7 @@ fn emit(src: String, strip: Bool) Vector<Byte> {
     .Err(_) => error("strip_debug_suite: compile failed"),
   }
   artifacts.strip_debug = strip
-  pipeline.emit_wasm(pipeline.link(artifacts))
+  pipeline.link(artifacts).emit_wasm()
 }
 
 pub fn suite() runner.Suite {

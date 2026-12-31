@@ -25,10 +25,10 @@ pub fn part1(input: String) Int {
   for c in line {
     case c {
       '(' => {
-        floor = floor + 1
+        floor = .inc()
       },
       ')' => {
-        floor = floor - 1
+        floor = .dec()
       },
       _ => {},
     }
@@ -45,10 +45,10 @@ pub fn part2(input: String) Int {
   for c, i in line {
     case c {
       '(' => {
-        floor = floor + 1
+        floor = .inc()
       },
       ')' => {
-        floor = floor - 1
+        floor = .dec()
       },
       _ => {},
     }

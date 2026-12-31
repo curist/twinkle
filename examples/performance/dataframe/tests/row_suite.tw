@@ -27,7 +27,7 @@ pub fn suite() {
     .test(
       "is_null reports the mask",
       fn() {
-        c := column.with_nulls(column.ColData.IntCol([1, 2]), [true, false])
+        c := column.ColData.IntCol([1, 2]).with_nulls([true, false])
         t := case table.from_columns(["v"], [c]) {
           .Ok(tt) => tt,
           .Err(e) => error(e),

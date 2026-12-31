@@ -5,7 +5,7 @@ fn build(n: Int) List {
   i := 0
   for i < n {
     acc = .Cons(i, acc)
-    i = i + 1
+    i = .inc()
   }
   acc
 }

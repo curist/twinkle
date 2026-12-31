@@ -169,7 +169,7 @@ def main():
 
         environment = {k: v for k, v in os.environ.items() if k != 'TW_HEAP_MB'}
         run = subprocess.run(natively([nan]), capture_output=True, text=True, env={**environment, 'TW_GC_STATS': '1'})
-        size = re.search(r'MB of (\d+)$', run.stderr, re.M)
+        size = re.search(r'MB of (\d+)\b', run.stderr)
         expect('the heap has half of the memory', int(size[1]) if size else run.stderr, usable_memory() // 2 >> 20)
     print(f'{failed} failed')
     return 1 if failed else 0

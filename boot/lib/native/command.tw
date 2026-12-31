@@ -62,8 +62,8 @@ pub fn read_c(file: String) Result<Source, String> {
   for name in names {
     text := try fs
       .read_text(path.join(file, name))
-      .map_err(fn(_) {
-        "cannot read '${path.join(file, name)}'"
+      .map_err(fn(err) {
+        "cannot read ${err}"
       })
     files = .append(.{ name, text })
   }

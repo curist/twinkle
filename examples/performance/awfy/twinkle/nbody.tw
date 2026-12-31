@@ -100,10 +100,10 @@ fn advance(bodies: Vector<Body>, dt: Float) Vector<Body> {
           mass: bj.mass,
         },
       )
-      j = j + 1
+      j = .inc()
     }
     bs = .set_at(i, Body.{ x: bi.x, y: bi.y, z: bi.z, vx, vy, vz, mass: bi.mass })
-    i = i + 1
+    i = .inc()
   }
   k := 0
   for k < n {
@@ -120,7 +120,7 @@ fn advance(bodies: Vector<Body>, dt: Float) Vector<Body> {
         mass: b.mass,
       },
     )
-    k = k + 1
+    k = .inc()
   }
   bs
 }
@@ -140,9 +140,9 @@ fn energy(bodies: Vector<Body>) Float {
       dz := bi.z - bj.z
       dist := (dx * dx + dy * dy + dz * dz).sqrt()
       e = e - bi.mass * bj.mass / dist
-      j = j + 1
+      j = .inc()
     }
-    i = i + 1
+    i = .inc()
   }
   e
 }
@@ -157,7 +157,7 @@ pub fn run(size: Int) Int {
   i := 0
   for i < size {
     bodies = advance(bodies, 0.01)
-    i = i + 1
+    i = .inc()
   }
   (energy(bodies) * 100000000.0).round().to_int()
 }

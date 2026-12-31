@@ -61,7 +61,7 @@ pub fn suite() {
     .test(
       "order_by preserves null ordering behavior",
       fn() {
-        c := column.with_nulls(ColData.IntCol([3, 1, 2]), [false, true, false])
+        c := ColData.IntCol([3, 1, 2]).with_nulls([false, true, false])
         t := case table.from_columns(["x"], [c]) {
           .Ok(v) => v,
           .Err(e) => error(e),

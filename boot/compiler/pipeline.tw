@@ -15,6 +15,7 @@ use compiler.query.analyze
 use compiler.query.cache as query_cache
 use compiler.query.diag_render
 use compiler.resolver.{ResolvedEnv}
+use compiler.test_blocks.{Chosen}
 use lib.source.identity
 use lib.source.overlay
 use lib.source.registry
@@ -93,7 +94,7 @@ fn source_state(known: query_cache.Store, src: String) analyze.AnalysisState {
     .empty()
     .put(overlay.OverlayDocument.{ identity: virtual_id(), text: src, version: .None })
   base := analyze.with_base_env(known)
-  analyze.new_state(base.env, base.store, ov, virtual_root)
+  analyze.new_state(base.env, base.store, ov, virtual_root).with_tests(.LeftOut)
 }
 
 fn messages_of(result: analyze.ModuleResult, src: String) String {
@@ -149,6 +150,11 @@ pub fn compile_entry_path_from(known: query_cache.Store, path: String) Result<
   CompileError,
 > {
   module_compiler.compile_entry_from(known, path)
+}
+
+/// The program for `twk test`, see `test_program`.
+pub fn compile_tests(project_root: String, chosen: Chosen) Result<PipelineArtifacts, CompileError> {
+  module_compiler.compile_tests(project_root, chosen)
 }
 
 /// Like `compile_entry_path`, with all forms of the program.

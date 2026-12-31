@@ -903,7 +903,7 @@ pub fn suite() runner.Suite {
           .Ok(a) => a,
           .Err(err) => return .Err("compile failed: ${format_compile_error(err)}"),
         }
-        wat := pipeline.emit_wat(pipeline.link(artifacts))
+        wat := pipeline.link(artifacts).emit_wat()
 
         if wat.len() > 0 {
           .Ok

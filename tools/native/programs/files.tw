@@ -10,13 +10,7 @@ folder := "${above}/inside"
 fn show<T>(name: String, result: Result<T, fs.FsError>) {
   text := case result {
     .Ok(_) => "ok",
-    .Err(.NotFound) => "not found",
-    .Err(.PermissionDenied) => "denied",
-    .Err(.InvalidUtf8) => "no text",
-    .Err(.Other(message)) => message
-      .replace(folder, "FOLDER")
-      .replace(above, "ABOVE")
-      .replace(proc.cwd(), "HERE"),
+    .Err(e) => "${e}".replace(folder, "FOLDER").replace(above, "ABOVE").replace(proc.cwd(), "HERE"),
   }
   println("${name}: ${text}")
 }
@@ -27,17 +21,7 @@ fn show_all(path: String) {
   show("write ${path}", fs.write_text(full, "text"))
   show("read ${path}", fs.read_text(full))
   show("read bytes of ${path}", fs.read_bytes(full))
-  show(
-    "read buffer of ${path}",
-    fs
-      .read_buffer(full)
-      .map_err(fn(e) {
-        case e {
-          .Other(_) => fs.FsError.Other("another error"),
-          _ => e,
-        }
-      }),
-  )
+  show("read buffer of ${path}", fs.read_buffer(full))
   show("list ${path}", fs.list_dir(full))
   println("${path} exists: ${fs.exists(full)}")
 }
@@ -72,10 +56,10 @@ for path in ["", ".", "/", "/usr", "/usr/bin"] {
 
 // Not another file whose name ends there.
 zero := "${folder}/file\u{0}more"
-println(fs.read_text(zero).is_err())
-println(fs.write_text(zero, "other").is_err())
-println(fs.mkdirp("${folder}/z\u{0}more").is_err())
-println(fs.list_dir("${folder}/a\u{0}more").is_err())
+show("read a path with a zero", fs.read_text(zero))
+show("write there", fs.write_text(zero, "other"))
+show("make it", fs.mkdirp("${folder}/z\u{0}more"))
+show("list it", fs.list_dir("${folder}/a\u{0}more"))
 println(
   "${fs.exists(zero)} ${fs.exists("${folder}/z")} ${fs.read_text("${folder}/file").unwrap_or("")}",
 )

@@ -24,7 +24,7 @@ fn bench(n: Int) {
     idx = (idx + 40503) % n
 
     if d.has(keys[idx]) {
-      hits = hits + 1
+      hits = .inc()
     }
   }
 

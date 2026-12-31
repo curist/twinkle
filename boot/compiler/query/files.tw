@@ -8,19 +8,25 @@
 use @std.time
 use @std.fs
 
+use compiler.ast.{UseDecl}
 use compiler.imports
-use compiler.imports.{CanonicalRoots, DependencyPlan, ImportError}
+use compiler.imports.{CanonicalRoots, DependencyPlan, ImportError, PlannedDep}
+use compiler.parser
 use compiler.parts
 use compiler.query.cache
 use compiler.query.progress
 use compiler.query.stage_runner
+use compiler.test_blocks
+use compiler.test_blocks.{Tests}
 use lib.module.core_lib
 use lib.query.keys
 use lib.source.diagnostics as diag
 use lib.source.identity
 use lib.source.overlay
+use lib.source.span
 
-/// A module as it was found: its text, its syntax tree and what it imports.
+/// A module as it was found: its text, its syntax tree and what it imports. The tests that the program
+/// does not contain are not in the tree, and `source_hash` tells that apart.
 pub type ModuleInput = .{
   source: overlay.SourceText,
   source_hash: Int,
@@ -48,6 +54,7 @@ pub type Reader = .{
   overlay: overlay.Overlay,
   project_root: String,
   roots: CanonicalRoots,
+  tests: Tests,
   // Tells what is done to a file, by its path.
   note: fn(progress.AnalysisStage, String) Void,
   // Whether nobody waits for the result any more. Once true, it stays true.
@@ -169,15 +176,82 @@ fn parse(reader: Reader, one: Numbered) Parsed? {
   } else {
     reader.note(.PlanningImports, one.file.path)
 
-    case reader.plan(one.file.path, parsed) {
-      .Ok(dep_plan) => .Read(.{ source, source_hash: one.file.source_hash, parsed, dep_plan }),
+    (chosen, source_hash) := reader.choose_tests(one.file, parsed)
+
+    case reader.plan(one.file.path, chosen) {
+      .Ok(dep_plan) => .Read(.{ source, source_hash, parsed: chosen, dep_plan }),
       .Err(err) => .Unplanned(source, parsed, err),
     }
   }
   .Some(.{ file: one.file, parsed, is_new: one.known.is_none(), read })
 }
 
+// The module without the tests that the program does not contain.
+fn choose_tests(reader: Reader, file: Loaded, parsed: cache.ParsedModule) (cache.ParsedModule, Int) {
+  namespaces := fn(decl: UseDecl) { reader.extern_blocks(decl, file.path) }
+
+  case test_blocks.with_tests(parsed.module, file.path, reader.tests, namespaces) {
+    .Some(module) => {
+      parsed.module = module
+      (parsed, keys.mix_word(file.source_hash, test_blocks.key(module)))
+    },
+    .None => (parsed, file.source_hash),
+  }
+}
+
+// The names of the public extern blocks in the module that `decl` in `file` imports.
+fn extern_blocks(reader: Reader, decl: UseDecl, file: String) Vector<String> {
+  path := imports.module_of_use(decl, file, reader.project_root)
+
+  // Nearly no module has one, so most need not be parsed here.
+  text := case reader.overlay.lookup(identity.from_path(path)) {
+    .Ok(source) => source.text,
+    .Err(_) => return [],
+  }
+
+  if !text.contains("extern") {
+    return []
+  }
+
+  collect item in parser.parse(text, 0).value.items {
+    case item {
+      .ExternFunction(found) => if found.is_pub {
+        found.module
+      } else {
+        continue
+      },
+      _ => continue,
+    }
+  }
+}
+
 fn plan(reader: Reader, path: String, parsed: cache.ParsedModule) DependencyPlan!ImportError {
+  plan := try reader.plan_of(path, parsed)
+
+  case reader.tests {
+    .Chosen(chosen) => if path == test_blocks.entry_path {
+      plan.dependencies = chosen.by_path.keys().map(only_loaded).concat(plan.dependencies)
+    },
+    .All => {},
+    .LeftOut => {},
+  }
+
+  .Ok(plan)
+}
+
+// A module that is a part of the program, though no name of it is used.
+fn only_loaded(path: String) PlannedDep {
+  .{
+    canonical_path: path,
+    alias: path,
+    label: path,
+    kind: .Import,
+    items: .Some([]),
+    span: span.new(0, 0, 0),
+  }
+}
+
+fn plan_of(reader: Reader, path: String, parsed: cache.ParsedModule) DependencyPlan!ImportError {
   imports.plan_dependencies_with_exists(
     parsed.module,
     path,

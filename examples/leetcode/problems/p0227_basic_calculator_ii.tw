@@ -62,7 +62,7 @@ fn calculate(s: String) Result<Int, String> {
       _ => return .Err("unexpected character"),
     }
 
-    i = i + 1
+    i = .inc()
   }
 
   sum := 0

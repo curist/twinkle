@@ -88,7 +88,8 @@ Thin wrapper over host file I/O imports. All operations return `Result`.
 #### Types
 
 ```tw
-pub type FsError = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
+pub type FsErrorKind = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
+pub type FsError = .{ kind: FsErrorKind, path: String, new_path: String? }
 pub type EntryKind = { File, Dir, Other }
 pub type DirEntry = .{ name: String, kind: EntryKind }
 ```

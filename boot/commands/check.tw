@@ -55,7 +55,7 @@ fn check_targets(parsed: ParseResult) Result<Vector<String>, String> {
 
   ctx := try context.discover()
   entries := if parsed.has_flag("all") {
-    ctx.all_entries()
+    try ctx.all_entries()
   } else {
     ctx.project_entries
   }

@@ -38,6 +38,23 @@ test("twk works in folders and on files with names that are not ASCII", () => {
   }
 });
 
+test("an error of a file names it once, as it was given", () => {
+  const root = mkdtempSync(join(tmpdir(), "twk-errors-"));
+  try {
+    writeFileSync(join(root, "main.tw"), "println(1)\n");
+    for (const [args, message] of [
+      [["parse", "none.tw"], "error: failed to read none.tw: no such file or directory\n"],
+      [["build", "main.tw", "-o", "main.tw/out.wasm"], "error: failed to create main.tw: file already exists\n"],
+      [["test", "./src/none.tw"], "error: src/none.tw: no such file or directory\n"],
+    ]) {
+      const { status, stderr } = spawnSync("node", [entry, ...args], { cwd: root, encoding: "utf8" });
+      assert.deepEqual([args[0], status, stderr], [args[0], 1, message]);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // Build the renderer lib into `dir` so tests do not depend on a stray
 // target/renderer.wasm being present, and return its path for RENDERER_WASM.
 function buildRenderer(dir) {
