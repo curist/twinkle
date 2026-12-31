@@ -1,8 +1,8 @@
 //! Wasm type registry and plan_wasm_types: pre-computes the complete set
 //! of Wasm type definitions needed by the module before emission starts.
 
-use @std.date
 use @std.proc
+use @std.time
 
 use compiler.backend.callable_targets as callable_targets
 use compiler.backend.context.{BackendContext}
@@ -59,9 +59,9 @@ pub fn plan_wasm_types_impl(
     dense_tables: Dict.new(),
     dense_tables_order: [],
   }
-  t0 := date.now()
+  t0 := time.now()
   scan := scan_module_bodies(input, builtins)
-  t1 := date.now()
+  t1 := time.now()
   total_slot_reg: Int = 0
 
   for func in input.funcs {
@@ -103,7 +103,7 @@ pub fn plan_wasm_types_impl(
     total_slot_reg = .inc()
   }
 
-  t2 := date.now()
+  t2 := time.now()
   funcs_by_id: Dict<Int, PreparedFunc> = Dict.new()
 
   for func in input.funcs {
@@ -138,7 +138,7 @@ pub fn plan_wasm_types_impl(
     }
   }
 
-  t3 := date.now()
+  t3 := time.now()
 
   // Register each referenced module global, resolving its type from the
   // authoritative linked-GlobalId oracle (input.anf.global_monos) built from the
@@ -181,7 +181,7 @@ pub fn plan_wasm_types_impl(
   // resolved so each constructed nullary variant's sum layout is available.
   reg = resolve_variant_singletons(reg, scan, ctx)
   result := topo_sort_type_defs(reg)
-  t4 := date.now()
+  t4 := time.now()
 
   if timed {
     eprintln(

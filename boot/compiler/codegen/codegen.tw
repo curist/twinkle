@@ -9,8 +9,8 @@
 //! migration contract and per-phase plan.
 
 use @std.buffer.{Buffer}
-use @std.date
 use @std.proc
+use @std.time
 
 use compiler.always_copy.{always_copies}
 use compiler.anf.{AnfModule, Switches}
@@ -101,9 +101,9 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
   // Both rewrites replace whole regions within one function by growable storage. Vector
   // regions come first, so that the builder pass does not see what they claimed.
   log_phase("begin regions")
-  tbr := date.now()
+  tbr := time.now()
   anf = builder_region.rewrite_module(mutvec_region.rewrite_module(anf, builtins), builtins)
-  t0 := date.now()
+  t0 := time.now()
 
   if timed {
     log_time("regions", t0 - tbr)
@@ -111,7 +111,7 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
 
   log_phase("begin closure_convert")
   closure_conversion := convert_closures(anf, env)
-  t1 := date.now()
+  t1 := time.now()
 
   if timed {
     log_time("closure_convert", t1 - t0)
@@ -119,7 +119,7 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
 
   log_phase("begin prepare_backend")
   prepared := prepare_backend(closure_conversion.anf, env, builtins, closure_conversion.captures)
-  t2 := date.now()
+  t2 := time.now()
 
   if timed {
     log_time("prepare_backend", t2 - t1)
@@ -128,7 +128,7 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
   prepared = runtime_ownership.insert_ownership(prepared, env, builtins)
 
   if timed {
-    log_time("insert_ownership", date.now() - t2)
+    log_time("insert_ownership", time.now() - t2)
   }
 
   prepared
@@ -181,7 +181,7 @@ pub fn link_unverified(
 
 fn verify_and_plan(prepared: PreparedModule, backend_ctx: BackendContext, builtins: BuiltinRegistry) WasmTypeRegistry {
   timed := timings_enabled()
-  t2 := date.now()
+  t2 := time.now()
 
   // Verify prepared backend IR.
   log_phase("begin verify")
@@ -190,7 +190,7 @@ fn verify_and_plan(prepared: PreparedModule, backend_ctx: BackendContext, builti
     .Err(msg) => error(internal_error_message("backend verifier", msg)),
   }
 
-  t3 := date.now()
+  t3 := time.now()
 
   if timed {
     log_time("verify", t3 - t2)
@@ -199,7 +199,7 @@ fn verify_and_plan(prepared: PreparedModule, backend_ctx: BackendContext, builti
   // Plan Wasm types from prepared backend IR.
   log_phase("begin plan_wasm_types")
   registry := plan_wasm_types(prepared, backend_ctx, builtins)
-  t4 := date.now()
+  t4 := time.now()
 
   if timed {
     log_time("plan_wasm_types", t4 - t3)
@@ -215,11 +215,11 @@ fn emit_user_module(
   backend_ctx: BackendContext,
 ) WasmModule {
   timed := timings_enabled()
-  t4 := date.now()
+  t4 := time.now()
 
   log_phase("begin emit_module")
   user_module := emit_module(prepared, registry, builtins, backend_ctx)
-  t5 := date.now()
+  t5 := time.now()
 
   if timed {
     log_time("emit_module", t5 - t4)
@@ -238,7 +238,7 @@ pub fn runtime() Runtime {
 
 /// Programs can share it. It has all functions of the runtime, the linker picks from them.
 pub fn runtime_for(switches: Switches) Runtime {
-  t0 := date.now()
+  t0 := time.now()
   modules := complete([
     rt_types.module(),
     rt_str.module(),
@@ -258,7 +258,7 @@ pub fn runtime_for(switches: Switches) Runtime {
   }
 
   if timings_enabled() {
-    log_time("runtime", date.now() - t0)
+    log_time("runtime", time.now() - t0)
   }
 
   made
@@ -270,11 +270,11 @@ fn with_program(runtime: Runtime, program: WasmModule, records: Vector<WasmRecor
 > {
   dicts := program.imports.any(fn(imp) { imp.module == "rt.dict" })
   own := complete([rt_core.module(records, dicts), program])
-  t0 := date.now()
+  t0 := time.now()
   shared := share_locals(own[1])
 
   if timings_enabled() {
-    log_time("share_locals", date.now() - t0)
+    log_time("share_locals", time.now() - t0)
   }
 
   modules := if dicts {
@@ -305,7 +305,7 @@ fn complete(modules: Vector<WasmModule>) Vector<WasmModule> {
 
 fn link_with_runtime(runtime: Runtime, user_module: WasmModule, registry: WasmTypeRegistry) LinkedModule {
   timed := timings_enabled()
-  t5 := date.now()
+  t5 := time.now()
 
   log_phase("begin link")
   records := record_layouts(registry.layout_cache)
@@ -328,7 +328,7 @@ fn link_with_runtime(runtime: Runtime, user_module: WasmModule, registry: WasmTy
       error(msg)
     },
   }
-  t6 := date.now()
+  t6 := time.now()
 
   if timed {
     log_time("link", t6 - t5)
@@ -394,7 +394,7 @@ fn verify_linked(linked: LinkedModule) Void {
     .Full => {},
   }
 
-  t0 := date.now()
+  t0 := time.now()
 
   case check_stack(linked.types, linked.imports, linked.funcs) {
     .Ok(_) => {},
@@ -402,7 +402,7 @@ fn verify_linked(linked: LinkedModule) Void {
   }
 
   if timings_enabled() {
-    log_time("stack_check", date.now() - t0)
+    log_time("stack_check", time.now() - t0)
   }
 
   case check_collector(linked) {
@@ -559,9 +559,9 @@ pub fn codegen_wasm_with(
 ) Vector<Byte> {
   linked := runtime.link_program_with(anf, env, builtins, debug_files)
   timed := timings_enabled()
-  t0 := date.now()
+  t0 := time.now()
   bytes := emit_linked_wasm(linked, strip_debug)
-  t1 := date.now()
+  t1 := time.now()
 
   if timed {
     log_time("emit_wasm_binary", t1 - t0)
@@ -579,9 +579,9 @@ pub fn codegen_wasm_buffer(
 ) Buffer {
   linked := link_program(anf, env, builtins, debug_files)
   timed := timings_enabled()
-  t0 := date.now()
+  t0 := time.now()
   bytes := emit_linked_wasm_buffer(linked, strip_debug)
-  t1 := date.now()
+  t1 := time.now()
 
   if timed {
     log_time("emit_wasm_binary", t1 - t0)

@@ -3,7 +3,7 @@
 //! Consumes ResolvedEnv + Module AST, produces TypeMap + diagnostics.
 //! InferCtx is threaded functionally through every call; updates use COW field mutation.
 
-use @std.date
+use @std.time
 
 use lib.source.diagnostics.{DiagKind, error_with_help, has_errors}
 use lib.source.rewrite
@@ -10230,10 +10230,10 @@ fn open_type_in(d: DiagKind) (Span, MonoType)? {
 /// A statement needs the types that it uses by then, from the statements before it. The bodies
 /// decide what is still open after the last one.
 pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
-  // Pass-boundary timestamps. Always sampled — six date.now() calls per module is
+  // Pass-boundary timestamps. Always sampled — six time.now() calls per module is
   // negligible — and folded into CheckTiming below; the frontend driver only reads
   // it on cache misses when TWINKLE_TIMINGS is set.
-  t0 := date.now()
+  t0 := time.now()
   ctx := empty_ctx(env, collect_module_aliases(module), lint_mode)
 
   // Give every unannotated function a fresh meta-var return type. Its
@@ -10286,11 +10286,11 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     )
   }
 
-  t_setup := date.now()
+  t_setup := time.now()
 
   top_level := check_top_level(module, ctx)
   ctx = top_level.ctx
-  t_toplevel := date.now()
+  t_toplevel := time.now()
 
   // The statements are checked with every constraint that is in `ctx`, so their errors stand.
   // A body can need a type that only a later body tells. The bodies are then checked again,
@@ -10327,7 +10327,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   }
 
   ctx = bodies.ctx
-  t_bodies := date.now()
+  t_bodies := time.now()
 
   // An operator in a function can be what tells the type.
   told := if top_level.unknown.len() > 0 {
@@ -10498,7 +10498,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     }
   }
 
-  t_end := date.now()
+  t_end := time.now()
 
   // Without open types at top level, each of these errors has its own reason.
   if settled.diags.len() > 0 or unknown.len() > 0 {

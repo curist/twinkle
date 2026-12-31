@@ -7,7 +7,7 @@ They (1) prove the O(n²) curves that RRB exists to fix on the *current*
 regress. Keep this suite as a **permanent regression guard** regardless of the
 RRB outcome.
 
-Each benchmark times only the hot loop with `@std.date` (`date.now()`), so
+Each benchmark times only the hot loop with `@std.time` (`time.now()`), so
 startup/compile time is excluded. Every loop ends in a printed `sink` value so
 the optimizer cannot dead-code-eliminate the work.
 
@@ -117,7 +117,7 @@ Microbenchmarks for `Dict<K,V>` / `Set<K>`, written for the
 **Phase 0**. They establish current-runtime baselines and, by ablation, split
 where `set`/`get` time actually goes — the go/no-go signal for whether typed key
 families (`i64` / `String`) are worth building. Same harness conventions as the
-vector suite (`@std.date` hot-loop timing, printed `sink` to defeat DCE, keys
+vector suite (`@std.time` hot-loop timing, printed `sink` to defeat DCE, keys
 pre-materialized outside the timed region so only the dict op is measured).
 
 ## What each one measures

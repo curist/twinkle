@@ -10,7 +10,6 @@ TEXT = 'é 日本\n👍 \0end'
 
 PROGRAM = r'''
 use @std.buffer
-use @std.date
 use @std.fs
 use @std.io.stdin
 use @std.io.stdout
@@ -66,12 +65,10 @@ check("@std.proc.args", proc.args().drop_first() == ["one", "", "--two", "\u{e9}
 check("@std.proc.env", proc.env("LIBRARY_CHECK") == Option.Some("a=\u{e9}") and proc.env("LIBRARY_CHECK_NOT").is_none())
 check("@std.proc.cwd", proc.cwd().ends_with("work"))
 t0 := time.now()
-d0 := date.now()
 time.sleep(30)
 passed := time.now() - t0
 check("@std.time.sleep", passed >= 29.0 and passed < 5000.0)
 check("@std.time.now", time.now() >= t0)
-check("@std.date.now", date.now() - d0 >= 29.0)
 check("@std.io.stdin.is_terminal", !stdin.is_terminal())
 check("@std.io.stdout.is_terminal", !stdout.is_terminal())
 check("@std.io.stderr.is_terminal", !stderr.is_terminal())

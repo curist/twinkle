@@ -604,7 +604,7 @@ fn single_number(nums: Vector<Int>) Int {
 
 Everything above (primitives, built-in types, I/O, type conversions, String/Vector/Dict methods, operators) is available as **prelude** — no import needed.
 
-Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.date`, `use @std.time`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
+Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.time`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
 
 ### `@std.crypto`
 
@@ -879,22 +879,14 @@ for task in running {
 
 On Wasm this needs a host that can start programs and has JSPI, as Deno and Node do. In a browser, `run` gives an error.
 
-### `@std.date`
-
-Compatibility timing utilities. Prefer `@std.time.now()` for elapsed/runtime timing; `date` is reserved for calendar/date APIs over time.
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `now` | `fn() Float` | Current time as milliseconds since the time origin (`performance.now()` in Node/browser; ms since Unix epoch in the interpreter) |
-
 ### `@std.time`
 
-Runtime timing utilities.
+A stopwatch, and waiting. `now` is no date: two programs that ask at the same moment get different numbers.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `now` | `fn() Float` | Monotonic-ish milliseconds since the runtime time origin |
-| `sleep` | `fn(ms: Int) Void` | Suspend for at least `ms` milliseconds under the async/JSPI runtime |
+| `now` | `fn() Float` | Milliseconds since about the start of the program. It never goes back, so the difference of two is how long something took |
+| `sleep` | `fn(ms: Int) Void` | Wait for at least `ms` milliseconds, while other tasks go on. Needs a runtime where a program can wait (JSPI), or a native program |
 
 ### `@std.net`
 

@@ -4,15 +4,15 @@
 // push / O(log n) pop claims are meant to cover.
 //
 //   target/twk run examples/performance/compiler/heap_push_pop.tw
-use @std.date
 use @std.heap
+use @std.time
 
 fn min_int(a: Int, b: Int) Order {
   a.compare(b)
 }
 
 fn bench(n: Int) {
-  t0 := date.now()
+  t0 := time.now()
   h: heap.Heap<Int> = heap.new(min_int)
   state := 88675123
   popped := 0
@@ -34,7 +34,7 @@ fn bench(n: Int) {
     }
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${popped}\t${h.len()}")
 }
 

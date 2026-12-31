@@ -24,7 +24,7 @@ from values import HELPERS, TRAP, Trap, same
 regexps.rules(models.F)
 NOT_FUNCTIONS = {'RegexError', 'CompileOptions', 'Match'}
 STRING_PARTS = {'Core (builtin)', 'Prelude (auto-imported, no import needed)', 'Unicode helpers (prelude)'}
-OUTSIDE = ('I/O.', '@std.fs.', '@std.io', '@std.net.', '@std.proc.', '@std.date.', '@std.time.')     # sections of outside.py
+OUTSIDE = ('I/O.', '@std.fs.', '@std.io', '@std.net.', '@std.proc.', '@std.time.')     # sections of outside.py
 TYPES = {'queue': 'Queue', 'heap': 'Heap', 'buffer': 'Buffer'}
 
 

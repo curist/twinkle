@@ -3,10 +3,10 @@
 //! Transport code owns framing and I/O. This module owns protocol state and
 //! responses so server behavior can be tested without stdio.
 
-use @std.date
 use @std.fs
 use @std.json
 use @std.path
+use @std.time
 
 use compiler.fmt.formatter
 use compiler.imports
@@ -1168,7 +1168,7 @@ fn project_root_for_document(file_path: String) String {
 }
 
 pub fn diagnostics_due(state: State) Bool {
-  state.diagnostics_pending and date.now() >= state.diagnostics_deadline_ms
+  state.diagnostics_pending and time.now() >= state.diagnostics_deadline_ms
 }
 
 pub fn publish_due_diagnostics(state: State) Step {
@@ -1185,7 +1185,7 @@ pub fn publish_due_diagnostics_with_progress(
   progress: ProgressSink?,
   is_outdated: fn() Bool,
 ) Step {
-  if !(state.diagnostics_pending and date.now() >= state.diagnostics_deadline_ms) {
+  if !(state.diagnostics_pending and time.now() >= state.diagnostics_deadline_ms) {
     return .{ state, outgoing: [] }
   }
 
@@ -1251,14 +1251,14 @@ fn mark_diagnostics_pending(state: State, tier: DiagTier, uri: String?) Step {
 
   case tier {
     .Parse => {
-      state.diagnostics_deadline_ms = date.now() + syntax_pause_ms
+      state.diagnostics_deadline_ms = time.now() + syntax_pause_ms
       case uri {
         .Some(u) => state.parse_dirty_uris[u] = true,
         .None => {},
       }
     },
-    .Edited => state.diagnostics_deadline_ms = date.now() + types_pause_ms,
-    .Full => state.diagnostics_deadline_ms = date.now(),
+    .Edited => state.diagnostics_deadline_ms = time.now() + types_pause_ms,
+    .Full => state.diagnostics_deadline_ms = time.now(),
   }
 
   .{ state, outgoing: [] }
