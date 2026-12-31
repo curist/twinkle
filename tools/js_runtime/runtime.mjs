@@ -17,6 +17,7 @@
 // The bridge module is embedded (base64) rather than loaded from disk/network,
 // so every entry point gets it with the runtime. See tools/generate_bridge_bytes.mjs.
 import { bridgeBytes } from "./bridge_bytes.mjs";
+import { openHttp } from "./http_client.mjs";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -1029,6 +1030,12 @@ function makeHostImports(b, runtime) {
     net_port: (id) => BigInt(runtime.net?.port(Number(id)) ?? 0),
     net_stop: (id) => { runtime.net?.close(Number(id)); },
     net_close: (id) => { runtime.net?.close(Number(id)); },
+
+    // --- Calls to other servers (@std.http.client) ---
+    // The first two are replaced where programs can wait: see httpWaits.
+    http_open: () => makeStringArray(b, ["failed", "HTTP calls need WebAssembly JSPI, which this engine does not have; Node.js 26 has it"]),
+    http_read: () => makeResultErr(b, encodeString(b, "the reply is closed")),
+    http_close: (id) => { runtime.http?.close(Number(id)); },
   };
 
   return { twinkle_runtime };
@@ -1067,6 +1074,25 @@ function netWaits(b, runtime) {
     async net_write(id, bytes, ms) {
       const copy = decodeByteArray(b, bytes);
       return encodeString(b, await (await net()).write(Number(id), copy, Number(ms)));
+    },
+  };
+}
+
+// The functions of @std.http.client that return a Promise. Every host has `fetch`, so none has to do anything for them.
+function httpWaits(b, runtime) {
+  return {
+    async http_open(method, url, headers, body, ms) {
+      runtime.http ??= openHttp();
+      const said = await runtime.http.open(
+        decodeString(b, method), decodeString(b, url), decodeStringArray(b, headers), decodeByteArray(b, body), Number(ms),
+      );
+      return makeStringArray(b, said);
+    },
+    async http_read(id, ms) {
+      const result = await runtime.http.read(Number(id), Number(ms));
+      return typeof result === "string"
+        ? makeResultErr(b, encodeString(b, result))
+        : makeResultOk(b, makeByteArray(b, result));
     },
   };
 }
@@ -1880,7 +1906,7 @@ function provideLibraryWaits(library, hostImports, jspi, scheduler, b, runtime) 
       bindings: [{ plain: rt.sleep, suspending: suspendingWith(scheduler)(sleepFor) }],
     },
   ];
-  for (const [name, op] of Object.entries(netWaits(b, runtime))) {
+  for (const [name, op] of Object.entries({ ...netWaits(b, runtime), ...httpWaits(b, runtime) })) {
     const plain = () => { throw library.cannotWait(name.replace("_", ".")); };
     waits.push({ module: "twinkle_runtime", name, bindings: [{ plain, suspending: suspendingWith(scheduler)(op) }] });
   }
@@ -2360,7 +2386,7 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
     const rt = hostImports.twinkle_runtime;
 
     rt.sleep = suspendHost(sleepFor);
-    for (const [name, op] of Object.entries(netWaits(b, runtime))) rt[name] = suspendHost(op);
+    for (const [name, op] of Object.entries({ ...netWaits(b, runtime), ...httpWaits(b, runtime) })) rt[name] = suspendHost(op);
 
     // Wrap stdin reads as suspending imports so the event loop stays free while
     // Twinkle waits for LSP input. Keep chunk and timeout reads on the same
@@ -2452,5 +2478,6 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
   } finally {
     // This process may go on, and what is open would keep it from ending.
     runtime.net?.end();
+    runtime.http?.end();
   }
 }

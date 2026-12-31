@@ -1,6 +1,7 @@
 # Serving the Web
 
-**Status:** all modules are implemented but `@std.http.client`. Signals do not stop the server yet. [API.md](../API.md) describes what is there.
+**Status:** all modules are implemented. `@std.http.client` is for programs that run as Wasm for now, and signals do not stop the server yet.
+[API.md](../API.md) describes what is there.
 
 How a Twinkle program serves and calls HTTP, and how a web app is put together on top.
 It consists of small modules that ship with `twk`:
@@ -52,14 +53,13 @@ Goals:
 * A handler can call other services, and its test can replace them.
 * Streaming, including server-sent events (SSE), works from the first version.
 
-Not in the first version: WebSockets, HTTP/2, TLS (a proxy can do it), handler timeouts
+Not in the first version: WebSockets, HTTP/2, handler timeouts
 (tasks cannot be cancelled yet, see
 [task-channel-api-maturation.md](../plans/task-channel-api-maturation.md)), Unix sockets, UDP,
-streaming request bodies, reading a client response piece by piece, multipart uploads, live
-reload, routing by file, and running on several cores. An app as one executable comes with the
+streaming request bodies, multipart uploads, live reload, routing by file, and running on several cores. An app as one executable comes with the
 native backend and is no work of its own here.
 
-Not wanted at all: a dependency-injection container, middleware registration, HTML builder
+Not wanted at all: [TLS in the server](#behind-a-proxy), a dependency-injection container, middleware registration, HTML builder
 blocks with an implicit receiver, and new syntax for HTML.
 
 ## The core: `@std.http`
@@ -215,49 +215,162 @@ first call on, one signal no longer ends the program, and the second does. `serv
 
 ## The client: `@std.http.client`
 
+It works on Wasm. Native programs get it [together with TLS](#the-native-client).
+
+A call is a value that is built in a chain, like a response, and sent at the end:
+
+```tw fragment
+use @std.http.client
+use @std.http.client.{ClientError, Send}
+
+type User = .{ name: String }
+
+user := json.field("name", json.string()).map(fn(name) { User.{ name } })
+
+fn find_user(id: Int) User!String {
+  res := try client.get("https://api.example.com/users/${id}").send().map_err(client.to_string)
+  if !res.status.is_success() {
+    return .Err("the service says ${res.status}")
+  }
+  user.decode(try res.body_json())
+}
+
+fn add_user(token: String) http.Response!ClientError {
+  client
+    .post("https://api.example.com/users")
+    .with_header("Authorization", "Bearer ${token}")
+    .with_json(json.object([("name", .Str("Ada"))]))
+    .with_timeout(2000)
+    .send()
+}
+```
+
 ```tw fragment
 pub type Call = .{
   method: Method,
   url: String,
   headers: Headers,
   body: Vector<Byte>,
-  timeout_ms: Int,           // 30 seconds by default
-  max_body: Int,             // 10 MiB by default
+  timeout_ms: Int,           // 30 seconds, if the program says nothing
+  max_body: Int,             // 10 MiB
 }
-pub type ClientError = { Timeout, BadUrl, TooLarge, Other(String) }   // has `to_string`
-pub type Send = fn(Call) Result<Response, ClientError>
+
+pub type ClientError = {
+  BadCall(String),           // nothing was sent: the address, the method or a header is wrong
+  Timeout,
+  TooLarge,                  // the answer is longer than `max_body`
+  Other(String),             // not reached, or the answer broke off
+}
 ```
 
-A call is built like a response, and sent at the end:
+* `get(url)`, `post`, `put`, `patch`, `delete` and `call(method, url)` make a `Call`.
+* The methods are those of `Request`, so there is nothing new to learn: `with_header`, `add_header`, `with_body`, `with_json`, `with_form`. A `Call` has three more:
+  `with_param(name, value)` adds to the query and encodes it, and there are `with_timeout(ms)` and `with_max_body(bytes)`.
+* `Call` is not `Request`: it has a full URL and limits, which a request that comes in has not.
+* **The result is the same `Response` that handlers return**, always with an `Empty` or `Bytes` body. So `res.status`, `res.headers.get(name)`, `res.body_text()` and
+  `res.body_json()` are there already.
+* **A 404 or a 500 is `.Ok`.** `.Err` means that there is no complete response. One that breaks off is never a short one.
+* **The time limit is for all of it**, from the look-up of the name to the last byte. When it is over, the call is cancelled. Only the calling task waits, others go on.
+* Redirects are followed, at most 20. There are no retries, cookies or caches.
+
+### A large answer
+
+`open` instead of `send` returns when the head is there, and the program reads the rest in pieces:
 
 ```tw fragment
-res := try client.get("https://api.example.com/users/7")
-  .with_header("Accept", "application/json")
-  .with_timeout(2000)
-  .send()
+fn size_of(url: String) Int!ClientError {
+  reply := try client.get(url).open()
+  defer reply.close()
+  size := 0
+  for true {
+    piece := try reply.read()
+    if piece.is_empty() {
+      break
+    }
+    size = size + piece.len()
+  }
+  .Ok(size)
+}
 ```
 
-* `get`, `post(url, body)`, `put`, `patch`, `delete` and `call(method, url)` make a `Call`.
-  `.with_json(value)` sets the body and its content type.
-* `Call` is not `Request`: it has a full URL and a timeout, which an incoming request has not.
-* **The result is the same `Response` that handlers return**, always with an `Empty` or
-  `Bytes` body. A handler can pass it on after dropping the headers that belong to the
-  connection.
-* **A 404 or a 500 is `.Ok`.** `.Err` means that there is no complete response.
-* Only the calling task waits, so other requests go on.
-* Timeouts work here, unlike for handlers, because the host cancels the call.
-* Redirects are followed as `fetch` does. There are no retries, cookies or caches.
-* The client also works in browsers with JSPI, within the limits of `fetch` there (CORS).
+```tw fragment
+pub type Reply = .{
+  status: Status,
+  headers: Headers,
+  read: fn() Vector<Byte>!ClientError,     // empty: the end, as with `@std.net`
+  close: fn() Void,
+}
+```
 
-A handler that calls out takes a `Send`, like any other dependency. The program passes
-`client.send`, and a test passes a function:
+* The time limit is for the head, and then for each `read`, since nobody knows how long all of it takes. `max_body` has no meaning here.
+* The next piece comes only when the program asks for it, so an answer of any length needs little memory.
+* This is not a `Response` with the body `Stream`. A channel can only end, and so could not say that the answer broke off.
+* A `Reply` that nobody closes keeps its connection until the program ends, like a `Conn`.
+
+### In a handler
+
+A handler that calls out takes a `Send`, like any other dependency. The program passes `client.send`, and a test passes a function:
 
 ```tw fragment
-fn weather(send: Send) Handler { ... }
+pub type Send = fn(Call) Response!ClientError
+
+fn weather(send: Send) Handler {
+  fn(req) {
+    city := req.param("city").unwrap_or("Taipei")
+    case send(client.get("https://weather.example.com/now").with_param("city", city)) {
+      .Ok(res) => if res.status.is_success() {
+        http.text(res.body_text().unwrap_or(""))
+      } else {
+        http.from_status(.BadGateway)
+      },
+      .Err(.Timeout) => http.from_status(.GatewayTimeout),
+      .Err(_) => http.from_status(.BadGateway),
+    }
+  }
+}
 
 app := weather(client.send)
-test := weather(fn(_call) { .Ok(http.text("sunny")) })
+test := weather(fn(_) { .Ok(http.text("sunny")) })
 ```
+
+### The same on every host
+
+It sends with `fetch`, which Node, Deno and browsers have. Where one of them differs from another, the library decides, so that a program sees the same:
+
+* Only `http` and `https` are allowed, without a name and password in the address. The rest is `BadCall`. Deno would open `file:` addresses.
+* A body with `GET` or `HEAD`, and the methods `CONNECT` and `TRACE`, are `BadCall`, because `fetch` refuses them. So is a line break in a header.
+* Headers are UTF-8 in both directions, as in the server. `fetch` has one character for each byte.
+* A `\` in an address is `BadCall`. For `fetch` it is a `/`, so the call would go to another host than it seems.
+* The client decides about `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive` and `Accept-Encoding`, and leaves out what the call says about them.
+* `fetch` asks for compressed answers and unpacks them, but keeps its `Content-Encoding` and `Content-Length`. The client removes them, so that a handler can pass the response on.
+* After 301, 302 and 303, a `POST` goes on as `GET` without the body. After 307 and 308 it stays the same.
+* `Authorization`, `Proxy-Authorization` and `Cookie` are not sent on to another server, which is one with another scheme, host or port. Other headers are, so a secret does not belong in them.
+
+What stays different: the texts in `Other`, some ports that `fetch` refuses, and a redirect to an address with a name and a password: Deno follows it, and Node does not. In a browser there is also what
+CORS forbids, its cache, and headers such as `Set-Cookie` that do not reach the program.
+The client needs JSPI, like the server.
+
+### The native client
+
+Not built yet. Until then, a native program that sends something with the client does not compile, and the error says why. One that only hands calls to a `Send` of
+its own compiles.
+
+It will be our own HTTP on `@std.net`, with the rules of the server's parser for the answer, and with [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) between the two:
+
+* TLS is nothing that we should write ourselves.
+* Mbed TLS reads and writes through functions that we give it. So a call that waits lets other tasks go on, as everything on `@std.net` does.
+* It is plain C, and can be compiled into the program. So a program stays one file, on Linux too.
+* libcurl was the alternative. It needs a TLS library as well, and its interface for programs that must not block is more complex. The HTTP that it brings is what we
+  have already.
+* There is no client without TLS before that. It would be of little use, and an address with `https` must never be asked for with `http`.
+
+**Certificates are always verified.** There is no switch that turns this off, because such switches stay on.
+
+Open until a trial, which comes after the work on the scheduler:
+
+* Which version, where its source comes from, and how it is pinned.
+* How much it adds to a program that uses the client. It must add nothing to others.
+* Where the trusted certificates are on macOS and on Linux.
 
 ## Connections: `@std.net`
 
@@ -295,7 +408,7 @@ pub fn close(c: Conn) Void
   * Parsing from the start again whenever more bytes come is simple and enough for small heads. A head that comes byte by byte costs the square of its length then, so
     `@std.http` should remember how far it has looked, and read a body as a list of pieces.
   * An `Expect: 100-continue` has to be answered before the body comes, so the parser has to be able to say "here is the head" on its own.
-* `connect` is for other protocols. The HTTP client does not use it, see below.
+* `connect` is for other protocols, and will be for the HTTP client of native programs.
 
 ## How the server works
 
@@ -365,6 +478,21 @@ closed the channel, and the reader waited forever.
 **`HEAD`** runs the handler as usual, and the server leaves out the body without starting a
 stream. The server sets `Content-Length` for `Bytes` and `Empty`, but for `HEAD` only of `Bytes`: a handler may have left out what it would have sent for `GET`.
 
+### Behind a proxy
+
+**The server speaks plain HTTP on every backend, and has no options for certificates.** Who needs `https` puts a proxy in front of it, such as Caddy, nginx or a load
+balancer. Certificates, their renewal and their keys are a job of its own. Proxies do it well, and most apps have one anyway. So TLS is only for the client.
+
+The server needs nothing else for that:
+
+* It listens at 127.0.0.1 unless the program says otherwise, so that only the proxy on the same machine reaches it.
+* What the proxy adds, such as `X-Forwarded-Proto` and `X-Forwarded-For`, are headers like any other: `req.headers.get("X-Forwarded-Proto")`. The server itself does
+  nothing with them. **Without a proxy in front, they prove nothing**, because any client can send them. The same holds for a proxy that passes on what the client
+  sent, or adds to it instead of replacing it.
+* `http.redirect("/")` works without the scheme and the host.
+* The server closes a connection after 30 seconds of silence. A proxy that keeps connections for the next request should give them up earlier.
+* Some proxies collect an answer before they pass it on, which holds up events. nginx does not for a response with the header `X-Accel-Buffering: no`.
+
 ### Limits to know about
 
 * All requests share one thread. A handler that computes for a long time holds up all others.
@@ -384,11 +512,9 @@ of these modules is the same on both. Only two things differ below:
 | | Wasm | Native |
 |---|---|---|
 | `@std.net` | `node:net`, in Node and Deno | POSIX sockets and `poll` |
-| Sending a `Call` | `fetch` | A C library that does TLS, such as libcurl |
+| Sending a `Call` | `fetch` | Not yet, see [The native client](#the-native-client) |
 
-**The client is not built on `@std.net`**, because it needs TLS, which we should not write
-ourselves, and because a browser offers nothing but `fetch`. The library for native programs
-is not chosen yet.
+**On Wasm the client is not built on `@std.net`**, because `fetch` has TLS, and a browser offers nothing else.
 
 On Wasm:
 
@@ -527,26 +653,25 @@ Six things, each with a test that calls the handler directly:
    wall clock);
 5. deleting a user by the ID in the path, for an admin with a bearer token only. This one
    uses path parameters and a provided `Admin` together;
-6. a page that shows data from another HTTP service, with a 502 if that fails or is too slow.
+6. a page that shows data from another HTTP service, with a 502 if that fails and a 504 if it is too slow.
    The example starts a second small server for this, so it needs no internet.
+
+Only `main.tw` sends with the client, so the example does not become a native program yet. Its tests do, because they give the app a function in place of `client.send`.
 
 Users live in a `Cell` behind a capability record. A few tests go through a real socket:
 simultaneous slow and fast requests, several
 requests on one connection, a trap that becomes a 500, a body that is too large, a
 client that leaves a stream, and shutdown.
 
-## Left to the builder
-
-Names and signatures of the host functions for the client, and its limits.
-
 ## Order of the work
 
-Each step is useful alone. The first three are done.
+Each step is useful alone. The first six are done.
 
 1. `@std.json`, from the code that the compiler has. The compiler uses it too.
 2. `@std.html`.
 3. The types of `@std.http`, the router, and the HTTP parser.
 4. `@std.http.client` on Wasm.
-5. The server. Done, but for signals.
-6. The proof app. Done, but for the page that needs the client.
-7. The client in native programs.
+5. The server. Signals do not stop it yet.
+6. The proof app.
+7. Mbed TLS for native programs, first as a trial that settles [what is open](#the-native-client).
+8. The client in native programs, on top of it.

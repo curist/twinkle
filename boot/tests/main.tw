@@ -224,6 +224,7 @@ use .suites.stdlib_date_suite
 use .suites.stdlib_heap_suite
 use .suites.stdlib_host_suite
 use .suites.stdlib_html_suite
+use .suites.stdlib_http_client_suite
 use .suites.stdlib_http_connection_suite
 use .suites.stdlib_http_parser_suite
 use .suites.stdlib_http_router_suite
@@ -455,6 +456,7 @@ suites := [
   stdlib_http_suite.suite(),
   stdlib_http_status_suite.suite(),
   stdlib_http_router_suite.suite(),
+  stdlib_http_client_suite.suite(),
   stdlib_http_connection_suite.suite(),
   stdlib_http_parser_suite.suite(),
   stdlib_http_server_suite.suite(),

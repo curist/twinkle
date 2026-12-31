@@ -25,7 +25,7 @@ Language design notes, rationale, and open questions.
 - [immutability.md](design/immutability.md) — Immutability and explicit state
 - [stdlib.md](design/stdlib.md) — Standard library API design
 - [dates.md](design/dates.md) — Moments, days and times of day: `@std.timestamp`, `@std.date` and `@std.time_of_day` (first draft)
-- [web.md](design/web.md) — HTTP server and client: the `@std.http` contract, middleware and dependencies, HTML as values (not implemented)
+- [web.md](design/web.md) — HTTP server and client: the `@std.http` contract, middleware and dependencies, HTML as values
 - [api-conventions.md](design/api-conventions.md) — Naming and return-type conventions (Option/Result/trap, unwrap/must/_unsafe)
 - [contracts.md](design/contracts.md) — Contract-system design rationale and non-goals
 - [stringify-vector.md](design/stringify-vector.md) — Historical plan for `Vector<T>` stringification under the earlier `Stringify` design
