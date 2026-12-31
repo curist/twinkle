@@ -83,9 +83,32 @@ Nothing that exists today needs its stack kept.
 
 - **Two tasks of one range do not run at the same time.** With more than 1024 tasks, one that wakes up may have to wait although a processor is free: until the next check of the other one, or
   **until a long call of a C library or the system ends**. For a task that wakes up while 6 others are busy the chance is about 6 in 1024. The worst case is that all ready tasks have the same range. Then they take turns, as with one processor.
+- **A program can hang because of it**, although processors are free: A and B share a range, A is in a call that only ends when B has done something, and B cannot run as long as the call lasts. It
+  takes more than 1024 tasks and bad luck, or the same with a system that has few addresses. See [below](#calls-that-wait-for-another-task).
 - With 20,000 waiting and 6 calculating, the median answer took as long as before, and 99.9% took 3 to 17 ms instead of 0.01 to 1.5. With 4096 ranges 0.1 to 0.2 ms. This has to be measured again on a quiet machine.
 - More ranges make it rarer, and cost up to 32 KB each on macOS and 12 KB on Linux.
 - **A deep stack that shares its range with one that is awake too** is copied at each change: 64 KB took about 3 to 6 µs both ways.
+
+## Calls that wait for another task
+
+**Which calls can do that:**
+
+| Call | |
+| --- | --- |
+| C libraries | Any. The likely one is a database that waits until another task has ended its transaction. Usually it gives up after some time |
+| Reading, writing or opening a file | Only a named pipe whose other end is a task of the same program, or a file or drive that this program serves. Ordinary files end by themselves |
+| Writing to the output | Only if its reader waits for this program |
+| Starting a program, making connections and pipes | No, only for the disk |
+| Reading the input, waiting for a program that was started, looking up a name, connections, time, channels, tasks | No. The task leaves its thread and its range |
+
+**It is not excluded.** The call has its data on the stack of A, and B can only be at the same addresses. Which range a task gets does not help either: a new one never gets a range that is in use, but both may have shared it for long when one of them makes the call.
+A hang of this kind exists without shared ranges too, and more easily: when as many tasks are in such calls as there are threads, with one processor a single one. So a program must not rely on it in any case.
+
+**It is not silent.** When a task has been ready for about 10 s and its range is in use by one that is in a single call all the time, the program says so on the error output, once. It cannot tell a call that takes long from one that never ends, so it goes on.
+
+**What would exclude it:** the thread makes the call on its own stack, and A gives up its range before and waits for it afterwards, like after any other wait. Then nothing that such a call uses may be on the stack of A: results, buffers, arguments. That
+changes each function around a call of C and of the system, also the generated ones. It belongs together with letting another thread take over when all are in long calls ([Calling C](../design/calling-c.md#calls-that-take-long)), which has the same hang and
+needs the same places in the code.
 
 ## Instead of this
 
@@ -94,5 +117,6 @@ Nothing that exists today needs its stack kept.
 ## Open
 
 - Whether 1024 is right: measure the times above on a quiet machine, also with 4096.
+- The way to exclude the hang above, with threads that take over.
 - One lock is around all queues. With all processors, 50,000 tasks that are woken at once need more processor time than in Go (about 10 µs against 4 each, on the busy machine).
 - With thousands of connections `poll` takes nearly all of the time, before and now ([speed](native-speed.md)).

@@ -8,7 +8,8 @@
 //   others that wait, and stays there until it ends.
 // - Two tasks of the same range cannot run at the same time. The second one is in the line of the range, and asks the first one to end its turn,
 //   unless it had to end its own just now. That is what it costs: with more tasks than ranges, a task may wait for one that runs
-//   although a processor is free. It can take long if that one is in a call of a C library.
+//   although a processor is free. It can take long if that one is in a call of a C library or of the system. **If that call only ends when the one that
+//   waits has done something, both wait for ever**. Nothing can be done then, since the call has its data at these addresses. So the program says it.
 //
 // **Nobody but the task itself may use an address in its stack while it waits**: another stack is there. What others need, such as who
 // waits for what (twinkle_wait.c), is in memory of its own. A build with -DTW_CHECK_STOPS writes over each stack that was copied, so that
@@ -154,6 +155,13 @@ static struct range *range_for_new(void) {
   return r;
 }
 
+bool tw_holds_up(struct tw_thread *t, bool same_turn) {
+  // Whoever is not in a call was asked to end the turn, and does.
+  bool waits = same_turn && t->range && t->range->line.first && __atomic_load_n(&t->doing, __ATOMIC_RELAXED) == TW_IS_OUTSIDE;
+  t->holds_up = waits ? t->holds_up + 1 : 0;
+  return t->holds_up == TW_LONG_CALL;
+}
+
 bool tw_take_range(struct task *t) {
   tw_check_tasks();
   struct range *r = t->range;
@@ -171,6 +179,7 @@ bool tw_take_range(struct task *t) {
     leave_list(r);
   }
   r->in_use = true;
+  TW_STATE->room.thread->range = r;
   t->was_stopped = false;
   // What the one before was asked.
   __atomic_fetch_and(&r->stack->asked, ~TW_END_TURN, __ATOMIC_RELAXED);
@@ -180,6 +189,7 @@ bool tw_take_range(struct task *t) {
 void tw_leave_range(struct range *r, bool ended) {
   tw_check_tasks();
   r->in_use = false;
+  TW_STATE->room.thread->range = 0;
   if (ended) {
     r->in = 0;
     r->tasks--;

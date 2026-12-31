@@ -150,6 +150,26 @@ static void is_asked(void) {
   if (!GET(went_on)) wrong("a turn does not end although another task needs the range");
 }
 
+// A call of a C library that only ends when the task has done something that waits for its range. That can never be, and the program says so. Here the call ends after
+// more rounds of the watcher than that takes.
+static void call_waits(void) {
+  SET(moments, 1);
+  UNTIL(in_lines());
+  tw_outside_begin();
+  for (int i = 0; i < 20 * TW_LONG_CALL && !GET(went_on); i++) usleep(10000);
+  tw_outside_end();
+  if (GET(went_on)) wrong("two tasks run in the same range");
+}
+// The other way round: whoever waits for a channel has left its range.
+static void both_wait(void) {
+  park(0);
+  start(1);
+  UNTIL(waits(1));
+  tw_channel_close(gates[0]);
+  UNTIL(GET(went_on));
+  tw_channel_close(gates[1]);
+}
+
 // ── A long turn ───────────────────────────────────────────────────────────────────────────
 
 static int others_ran;
@@ -176,17 +196,19 @@ static tw_ref work(tw_ref number) {
   else if (!strcmp(name, "fair")) take_turns(me);
   else if (!strcmp(name, "long_turn") && me) SET(moments, 1), stay();
   else if (!strcmp(name, "asks") && me) is_asked();
+  else if (!strcmp(name, "call") && me) call_waits();
   else wait_with_numbers(me);
   return new_number(0);
 }
 
 static void program(void) {
   for (int i = 0; i < MATES; i++) gates[i] = tw_channel_new(0);
-  tw_while_copying = in_the_middle;
+  if (!strcmp(name, "out") || !strcmp(name, "in")) tw_while_copying = in_the_middle;
   if (!strcmp(name, "out")) out();
   else if (!strcmp(name, "in")) in();
   else if (!strcmp(name, "fair")) fair();
-  else if (!strcmp(name, "asks")) asks();
+  else if (!strcmp(name, "asks") || !strcmp(name, "call")) asks();
+  else if (!strcmp(name, "both_wait")) both_wait();
   else if (!strcmp(name, "long_turn")) long_turn();
   else wrong("no such case");
   for (int i = 0; i < MATES; i++) {

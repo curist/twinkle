@@ -197,6 +197,12 @@ bool tw_take_range(struct task *t);
 void tw_move_in(struct task *t);
 // The turn is over. With the lock.
 void tw_leave_range(struct range *r, bool ended);
+// For the watcher (twinkle_turns.c), in each round. True once, if others have waited for this thread's range during a call of so many rounds, about 10 s.
+// With the lock. The watcher has no state at the end of its stack, so nothing that looks for one may be called here.
+#ifndef TW_LONG_CALL
+#define TW_LONG_CALL 1000
+#endif
+bool tw_holds_up(struct tw_thread *t, bool same_turn);
 #ifdef TW_CHECK_STOPS
 // For system/ranges.c: called when a stack is about to be copied aside, or back.
 extern void (*tw_while_copying)(bool aside);

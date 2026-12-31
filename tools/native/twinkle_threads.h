@@ -36,6 +36,8 @@ struct tw_thread {
   // The stack of the task that has its turn here, or null, and how many turns began. For who looks after long ones (twinkle_turns.c).
   struct tw_state *has_turn;
   uint64_t turns, turns_seen;
+  struct range *range;    // where that stack is, or null (twinkle_ranges.c)
+  uint32_t holds_up;      // for how many rounds of that one others have waited for the range during one call
   // An idle thread waits here until it is called.
   pthread_mutex_t bed;
   pthread_cond_t called_up;

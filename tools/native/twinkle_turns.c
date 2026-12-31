@@ -70,6 +70,17 @@ static bool rests;
 // Nobody asks the system for those who wait for it, because all threads have something to do.
 static bool forgets_outside(void) { return tw_outside && tw_outside->needs_somebody(); }
 
+// This can be a call that takes long, or one that never ends: it may wait for the task that waits for it. Nobody can tell which, and nothing helps in the second case. But whoever
+// looks at a program that does nothing should not have to guess.
+static void say_held_up(void) {
+  static const char text[] = "note: a task has been ready for 10 s, but its stack shares addresses with that of another task, which is in a call of a C library or of "
+                             "the system. If that call waits for this task, both wait for ever.\n";
+  static bool said;
+  if (said) return;
+  said = true;
+  fwrite(text, 1, sizeof text - 1, stderr);
+}
+
 static void *watch(void *unused) {
   uint64_t looks_seen = 0;
   pthread_mutex_lock(&tw_tasks.lock);
@@ -82,6 +93,7 @@ static void *watch(void *unused) {
     pthread_mutex_unlock(&tw_tasks.lock);
     nanosleep(&(struct timespec){.tv_nsec = TURN}, 0);
     pthread_mutex_lock(&tw_tasks.lock);
+    bool held_up = false;
     bool forgets = forgets_outside(), others_wait = tw_tasks.ready.first || tw_tasks.in_lines || forgets;
     for (struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
       uint64_t now = __atomic_load_n(&t->turns, __ATOMIC_RELAXED);
@@ -89,11 +101,18 @@ static void *watch(void *unused) {
       // If another turn has begun in between, that one is asked in vain and ends a little early, or the word is written
       // where nobody looks before the next turn clears it.
       if (stack && others_wait && now == t->turns_seen) __atomic_fetch_or(&stack->asked, TW_END_TURN, __ATOMIC_RELAXED);
+      held_up |= tw_holds_up(t, stack && now == t->turns_seen);
       t->turns_seen = now;
     }
     // Tasks that always wake each other have short turns, and would keep the others from time and input.
     if (forgets && tw_outside->looks() == looks_seen) tw_outside_first = true;
     if (tw_outside) looks_seen = tw_outside->looks();
+    if (held_up) {
+      // Not with the lock, since this can wait for the reader.
+      pthread_mutex_unlock(&tw_tasks.lock);
+      say_held_up();
+      pthread_mutex_lock(&tw_tasks.lock);
+    }
   }
   return 0;
 }

@@ -65,12 +65,15 @@ WITH_THE_COLLECTOR = [
 ]
 
 # The same for system/ranges.c. These say what is wrong.
-DRIVER = ['-O2', '-DTW_NEVER_FREE', '-DTW_THREADS=4', '-DTW_RANGES=2', *LOOKS]
-MOMENTS = ['out', 'in', 'fair', 'asks', 'long_turn']
+DRIVER = ['-O2', '-DTW_NEVER_FREE', '-DTW_THREADS=4', '-DTW_RANGES=2', '-DTW_LONG_CALL=5', *LOOKS]
+# In this one a call holds up a task that is ready, and the program has to say so.
+HELD_UP = 'note: a task has been ready for 10 s, but its stack shares addresses with that of another task, which is in a call of a C library or of the system. If that call waits for this task, both wait for ever.\n'
+MOMENTS = ['out', 'in', 'fair', 'asks', 'both_wait', 'call', 'long_turn']
 MISTAKES_AT_MOMENTS = [
     ('two tasks run in the same range', r'\} else if \(r->in_use\) \{', '} else if (false) {', 'asks', 'a stack is copied aside while its task runs'),
     ('who is in the line of a range is forgotten', r'struct task \*next = take\(&r->line\);', 'struct task *next = 0;', 'asks', 'a turn does not end although'),
     ('nobody is asked to end a turn', r'if \(!t->was_stopped\) __atomic_fetch_or[^;]*;', '{}', 'asks', 'a turn does not end although'),
+    ('nobody says that a call holds up a task', r'waits \? t->holds_up \+ 1 : 0', '0', 'call', 'says nothing'),
     ('a range is free while a stack is copied aside', r'\n  r->in_use = true;', '', 'out', 'a task runs while its range is used for a copy'),
     ('a range is free while a stack is copied back', r'\n  r->in_use = true;', '', 'in', 'a task runs while its range is used for a copy'),
     ('who comes last to the line of a range is first', r'    add\(&r->line, t\);', '    t->next = r->line.first;\n    r->line.first = t;\n    if (!t->next) r->line.last = t;',
@@ -132,7 +135,7 @@ def main():
         def at_moment(exe, case):
             got = subprocess.run(limited(natively([exe, case]), 60), capture_output=True, text=True, errors='replace', timeout=600)
             not_killed(got.returncode, [exe, case])
-            return None if (got.stdout, got.stderr, got.returncode) == ('ok\n', '', 0) else f'{got.returncode} {got.stdout}{got.stderr[:200]}'
+            return None if (got.stdout, got.stderr, got.returncode) == ('ok\n', HELD_UP if case == 'call' else '', 0) else f'{got.returncode} {got.stdout}{got.stderr[:200] or 'says nothing'}'
         driver = build_driver('ranges')
         for case in MOMENTS:
             report(f'two ranges, 4 threads, {case}', at_moment(driver, case))
@@ -142,7 +145,9 @@ def main():
             if not problem:
                 os.makedirs(f'{here}/system')
                 shutil.copy(f'{HERE}/system/ranges.c', f'{here}/system')
-                found = at_moment(build_driver(f'ranges_{n}', here), case)
+                # The watcher asks for the end of a turn too, but only after 10 ms. On a busy machine that can come first.
+                exe = build_driver(f'ranges_{n}', here)
+                found = next(filter(None, (at_moment(exe, case) for _ in range(10))), None)
                 problem = None if found and says in found else f'nobody notices it: {found}'
             report(f'mistake noticed: {name}', problem)
 
