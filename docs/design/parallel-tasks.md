@@ -259,8 +259,8 @@ before and after waiting. Answer:
 
 What is in it: free room for objects, the word for the check, the number of the thread, second results of dict functions. The handler of faults finds it from the stack pointer that was interrupted.
 
-**Built** as `tw_state` in `twinkle.h`. Only the free room is copied at a switch. Second results, random bytes and the open file belong to the task, so they stay where they are. The loop
-has such a stack too, since it makes objects.
+**Built** as `tw_state` in `twinkle.h`. Only the free room is copied at a switch. Second results and the open file belong to the task, so they stay with its stack, also when that is copied aside. Random
+bytes in reserve belong to the thread (`tw_thread`). The loop has such a stack too, since it makes objects.
 
 | Question | Answer |
 | --- | --- |
@@ -272,7 +272,7 @@ has such a stack too, since it makes objects.
 | Error at the top level, `proc.exit` | Ends the program at once, also in the middle of other tasks. The first thread that wants to end the program does, and nobody else prints from then on. The others are not stopped |
 | Error in a task | If nobody asked, it is reported at the end, and the first *started* counts |
 | End | When the top level has ended, the others run to their end |
-| Stacks | Kept ones are behind the lock |
+| Stacks | Who has which range is behind the lock. Copies are made without it, by the thread that uses the range (`twinkle_ranges.c`) |
 | Order | Woken tasks go to the end of the queue. No `runnext`, until measured |
 | Objects | Whoever has the lock makes none, and passes no check: who waits for the lock counts as running, so a stop would never come. The failure of a task is made before the lock is taken |
 | Files, programs, C libraries | The thread is "outside" during the call, so it does not hold up a collection. It still counts as one of the threads that run tasks: if all of them are in long calls, other tasks wait, and Go would start one more |

@@ -79,7 +79,8 @@ No keyword. Each call of C in a program with tasks says that its thread is outsi
 1. Numbers, pointers, strings, `from`, linking, errors from clang at the right place. **Built.**
 2. `out`, `Buffer`, C files of the project. **Built.**
 3. Long calls, together with several threads. **Built**, but for a thread that takes over when all are in C.
-4. Callbacks, structs, and bindings made from headers, when a program needs them.
+4. Callbacks, structs, and bindings made from headers, when a program needs them. **A rule for callbacks:** a task that waits inside of one has frames of C on its stack, and the library may
+   have kept their addresses, or give them to another thread. So its range has to be kept for it alone until the callback has returned: it is not shared, and not copied aside (`twinkle_ranges.c`).
 
 ## Other languages
 
