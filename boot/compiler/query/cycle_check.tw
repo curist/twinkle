@@ -338,8 +338,9 @@ fn is_same_method(a: OwnMethod, b: OwnMethod) Bool {
 fn shared_methods(own: Vector<Vector<OwnMethod>>) Vector<Vector<OwnMethod>> {
   collect methods, i in own {
     methods.filter(fn(method) {
-      own[0..i]
-        .concat(own[i + 1..own.len()])
+      own
+        .take(i)
+        .concat(own.drop(i + 1))
         .any(fn(others) {
           others.any(fn(other) { is_same_method(method, other) })
         })
