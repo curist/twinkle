@@ -425,7 +425,44 @@ bits: Vector<Sample> = masks.flat_map(fn(n) {
     .concat(with_number("xor", .I64Xor, n, fn(a, b) { a ^ b }))
 })
 
-all := samples.concat(inside).concat(bits)
+// ── Jumps ──────────────────────────────────────────────────────────────
+fn jump(name: String, condition: Vector<Instr>, holds: fn(Int) Bool) Vector<Sample> {
+  gives := fn(yes: Int, no: Int) {
+    fn(n: Int) {
+      if holds(n) {
+        yes
+      } else {
+        no
+      }
+    }
+  }
+  [
+    .{
+      name: "if ${name}",
+      body: condition.append(.If(.Some(.I64), [.I64Const(3)], [.I64Const(4)])),
+      gives: gives(3, 4),
+    },
+    .{
+      name: "if not ${name}",
+      body: condition.concat([.I32Eqz, .If(.Some(.I64), [.I64Const(3)], [.I64Const(4)])]),
+      gives: gives(4, 3),
+    },
+    .{
+      name: "whether ${name}",
+      body: condition.concat([.I32Eqz, .I32Eqz, .I64ExtendI32U]),
+      gives: gives(1, 0),
+    },
+    .{
+      name: "one of two by ${name}",
+      body: [Instr.I64Const(5), .I64Const(6)].concat(condition).append(.Select),
+      gives: gives(5, 6),
+    },
+  ]
+}
+
+jumps: Vector<Sample> = jump("half", half, fn(n) { low(n) != 0 })
+
+all := samples.concat(inside).concat(bits).concat(jumps)
 
 fn name_of(s: Sample) String {
   "halves: ${s.name}"

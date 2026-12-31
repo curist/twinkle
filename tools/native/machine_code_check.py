@@ -192,6 +192,9 @@ WRONG = [
     ('a number for bits leaves zeros if it is not below 0', [(UPPER_HALF, 'by_size(size) or 0 <= n and n < 1 << 32', 'by_size(size) or 0 <= n')]),
     ('a number for bits below 0 leaves zeros', [(UPPER_HALF, 'by_size(size) or 0 <= n and n < 1 << 32', 'by_size(size) or n < 1 << 32')]),
     ('ones that are put in leave zeros', [(UPPER_HALF, '.OrrNumber => by_size(size),', '.OrrNumber => true,')]),
+    # Jumps
+    ('a number is 0 when it is not', [(SELECT, 'return .Some((v, false))', 'return .Some((v, true))')]),
+    ('a jump looks at the upper half', [(SELECT, '.JumpIfZero(size, of(a), no)', '.JumpIfZero(.X, of(a), no)')]),
     # Shifts and cuts inside other instructions
     ('a half is cut where the instruction cannot do it', [(SELECT, 'op == .WithZeros and can_be_half', 'op == .WithZeros')]),
     ('a number with its sign is cut', [(SELECT, 'op == .WithZeros and can_be_half', '(op == .WithZeros or op == .WithSign) and can_be_half')]),

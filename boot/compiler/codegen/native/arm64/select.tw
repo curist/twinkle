@@ -328,8 +328,11 @@ fn condition_of(how: Comparison, kind: Kind) Condition {
   }
 }
 
-/// `x == 0`, for the instructions that compare with it and jump.
+/// `x == 0`, or `x` itself, for the instructions that compare with 0 and jump.
 fn compared_with_zero(ctx: Context, v: Value) (Value, Bool)? {
+  if !ctx.is_condition(v) {
+    return .Some((v, false))
+  }
   case ctx.made_by[v.id] {
     .Some(op) => case op {
       .Compare(how, a, b) => {
