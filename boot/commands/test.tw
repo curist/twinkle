@@ -10,13 +10,12 @@ use @std.proc
 use @std.testing
 use @std.testing.{RunStats}
 
-use commands.c_libraries.{can_be_wasm}
-use commands.common.{format_compile_error, print_warnings}
+use commands.linked.{linked_for_wasm, linked_tests}
 use commands.test_choice
 use commands.test_choice.{Program}
 use commands.wasm_only.{exit_unless_wasm_runs}
-use compiler.artifacts.{CompileError, PipelineArtifacts}
 use compiler.pipeline
+use compiler.pipeline.{LinkedProgram}
 use compiler.test_blocks.{Chosen}
 use lib.argparse.app.{ParseResult}
 use lib.argparse.style
@@ -139,33 +138,21 @@ fn counted(passed: Int, failed: Int, left_out: Int) RunStats {
   .{ total: passed + failed + left_out, passed, failed, filtered: left_out }
 }
 
-// The module, or none after telling why there is none.
-fn compiled(result: Result<PipelineArtifacts, CompileError>) (Vector<Byte>, PipelineArtifacts)? {
-  case result {
-    .Ok(artifacts) => {
-      print_warnings(artifacts.warnings)
+// Compiles a program and makes it ready to run. Gives its number, or none after telling why there is none. While the tests run, the
+// compiler keeps nothing else of them.
+fn ready(linked: fn() LinkedProgram?, argv: Vector<String>) Int? {
+  (bytes, source_root) := try written(linked)
+  .Some(twinkle_runtime.test_program(bytes, argv, source_root))
+}
 
-      if can_be_wasm(artifacts) {
-        .Some((pipeline.emit_wasm(artifacts), artifacts))
-      } else {
-        .None
-      }
-    },
-    .Err(err) => {
-      eprintln(format_compile_error(err))
-      .None
-    },
-  }
+fn written(linked: fn() LinkedProgram?) (Vector<Byte>, String)? {
+  program := try linked()
+  .Some((pipeline.emit_wasm(program), program.project_root))
 }
 
 // ── Test programs ───────────────────────────────────────────────────
 fn run_program(program: Program, forwarded: Vector<String>) RunStats? {
-  (bytes, artifacts) := try compiled(pipeline.compile_entry_path(program.file))
-  id := twinkle_runtime.test_program(
-    bytes,
-    [program.file].concat(forwarded),
-    artifacts.project_root,
-  )
+  id := try ready(fn() { linked_for_wasm(program.file) }, [program.file].concat(forwarded))
   outcome := run(id, whole_program, test_choice.shown(program.file, program.root))
 
   if outcome.report != "" {
@@ -196,8 +183,7 @@ fn run_program(program: Program, forwarded: Vector<String>) RunStats? {
 // Runs the tests in the order of the source, and shows the report: a mark for each, or what each one says.
 fn run_blocks(root: String, chosen: Chosen, is_verbose: Bool) RunStats? {
   tests := chosen.in_order()
-  (bytes, _) := try compiled(pipeline.compile_tests(root, chosen))
-  id := twinkle_runtime.test_program(bytes, ["test"], root)
+  id := try ready(fn() { linked_tests(root, chosen) }, ["test"])
 
   // What is shown of the failures, by file.
   failures: Dict<String, Vector<String>> = Dict.new()

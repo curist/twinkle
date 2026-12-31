@@ -185,6 +185,12 @@ fn last(path: String) String {
 fn app(req: Request) Response {
   case req.path {
     "/mistake" => error("a mistake"),
+    "/forwarded" => {
+      res := http.from_status(.Ok)
+      seen := ["X-Forwarded-Proto", "x-forwarded-for"].map(fn(name) { req.headers.get(name).unwrap() })
+      res.body = .Bytes(seen.join(" for ").utf8_bytes())
+      res
+    },
     "/forged" => http.redirect("/\r\nX: y"),
     "/stream" => http.stream(
       "t/x",
@@ -239,6 +245,16 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(answers([.Ends]), " [close]")
         .Ok
+      },
+    )
+    .test(
+      "what a proxy adds are headers like others",
+      fn() {
+        forwarded := "GET / HTTP/1.1\r\nHost: h\r\nX-Forwarded-Proto: https\r\nX-Forwarded-For: 192.0.2.7, 10.0.0.1\r\n\r\n"
+        assert.equal(
+          answers([.Sends(forwarded.replace("GET /", "GET /forwarded")), .Ends]),
+          "${ok("https for 192.0.2.7, 10.0.0.1")} [close]",
+        )
       },
     )
     .test(
@@ -563,7 +579,7 @@ pub fn suite() runner.Suite {
     .test(
       "streams end when the server stops, and do not look complete",
       fn() {
-        begun: Channel<Bool> = Channel.new()
+        written: Channel<Bool> = Channel.bounded(10)
         go_on: Channel<Bool> = Channel.new()
         c := client([.Sends(get("/"))])
         s := c.server_for(fn(_) {
@@ -571,7 +587,6 @@ pub fn suite() runner.Suite {
             "t/x",
             fn(out) {
               send_all(out, ["a"])
-              _ := begun.send(true)
 
               // As one that waits for something else, and sends only then.
               _ := go_on.recv()
@@ -579,8 +594,18 @@ pub fn suite() runner.Suite {
             },
           )
         })
-        server := Task.spawn(fn() { s.serve(c.connection()) })
-        _ := begun.recv()
+        connection := c.connection()
+        write := connection.write
+        connection.write = fn(bytes, ms) {
+          done := write(bytes, ms)
+          _ := written.send(true)
+          done
+        }
+        server := Task.spawn(fn() { s.serve(connection) })
+
+        // The head and the first piece.
+        _ := written.recv()
+        _ := written.recv()
         s.stopping.fire()
         try assert.equal(s.running.get(), 1)
         go_on.close()

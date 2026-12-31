@@ -6,8 +6,6 @@ use @std.testing as runner
 use tests.helpers.codegen_harness
 use tests.helpers.own_folder
 
-root: String = own_folder.of("alias_constructors")
-
 types: String = [
   "pub type P = .{ n: Int }",
   "pub fn sum(p: P) Int { p.n }",
@@ -52,14 +50,14 @@ uses: Vector<(String, String)> = [
 ]
 
 fn assert_four(modules: Vector<(String, String)>) Result<Void, String> {
-  try fs.mkdirp(root).map_err(fn(_) { "no directory for the test" })
+  folder := own_folder.new("alias_constructors")
 
   for (name, source) in modules {
-    try fs.write_text("${root}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
+    try fs.write_text("${folder}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
   }
 
   got := try codegen_harness
-    .run_path_exit_code("${root}/main.tw")
+    .run_path_exit_code("${folder}/main.tw")
     .map_err(fn(e) {
       "${e}: ${modules}"
     })

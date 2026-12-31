@@ -114,9 +114,21 @@ static void check_books(void) {
   }
 }
 
+// This would never come back.
+static void check_asks(void) {
+  if (!heap_count && !source_count) wrong("a thread waits for the system, and nobody waits for anything");
+}
+
+static void check_closes(int fd) {
+  for (uint32_t i = 0; asker.waits && i < asker.count; i++) {
+    if (asker.asked[i].fd == fd) wrong("a number is closed while the system is asked about it");
+  }
+}
+
 // Another thread waits for the system, and nobody will tell it to come back. Whenever the lock is given back, what it knows has to do.
 static void check_asker(void) {
   if (!asker.waits || asker.was_told || asker.asks_too_little) return;
+  if (late_count) wrong("nobody comes back to close what the system was asked about");
   if (heap_count && heap[0]->until < asker.until) wrong("nobody comes back in time for the one that is due next");
   for (uint32_t i = 0; i < source_count; i++) {
     bool is_known = false;

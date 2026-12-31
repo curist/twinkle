@@ -134,7 +134,8 @@ static void wait_outside_for_step(int step) {
 static void go_round_until_somebody_stops_all(void) {
   while (!__atomic_load_n(&tw_stopper, __ATOMIC_SEQ_CST)) {}
   // Whoever has set it asks all before it gives back the lock.
-  tw_forget_stack();
+  pthread_mutex_lock(&tw_heap_lock);
+  pthread_mutex_unlock(&tw_heap_lock);
 }
 
 // ── Objects ───────────────────────────────────────────────────────────────────────────────
@@ -456,6 +457,20 @@ static void a_foreign_thread_faults(struct worker *w) {
   pthread_join(other, 0);
 }
 
+// Both have an error, and the second one is in the middle of what it prints. The first one waits for the output, and must get it.
+static void two_end_the_program(struct worker *w) {
+  if (!w->number) {
+    wait_outside_for_step(1);
+    tw_die("the first error");
+  }
+  flockfile(stdout);
+  w->thread.has_output = true;
+  now(1);
+  // A moment: that thread comes no further, so it cannot tell.
+  while (!tw_ends_program(&workers[0].thread)) {}
+  tw_die("the second error");
+}
+
 static const struct {
   const char *name;
   int threads;
@@ -470,6 +485,7 @@ static const struct {
     {"turn", 2, a_turn_begins},
     {"ends", 2, someone_ends},
     {"foreign", 1, a_foreign_thread_faults},
+    {"two_errors", 2, two_end_the_program},
 };
 
 // ── How fast ──────────────────────────────────────────────────────────────────────────────

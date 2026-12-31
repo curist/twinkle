@@ -1,0 +1,45 @@
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.c.module.{default_options, emit_c}
+use compiler.codegen.linker.{LinkedModule}
+use tests.helpers.programs
+
+only_asks := "most := Cell.new(0)\nmost.update(fn(n) { n + Task.parallelism() })\nprintln(most.get())\n"
+
+fn imports_for_tasks(linked: LinkedModule) Vector<String> {
+  linked.imports.filter(fn(imp) { imp.module == "task" }).map(fn(imp) { imp.name })
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("how many tasks can run at once")
+    .test(
+      "a program that only asks is not one with tasks",
+      fn() {
+        native := programs.link(try programs.compile_native(only_asks))
+        try assert.equal(imports_for_tasks(native), [])
+        try assert.equal(
+          imports_for_tasks(programs.link(try programs.compile_source(only_asks))),
+          [],
+        )
+
+        // A cell is changed as in a program without tasks, and nothing is there that would start one.
+        try assert.is_false(native.funcs.any(fn(f) { f.name.ends_with("__task_run") }))
+        without := programs.link(
+          try programs.compile_native(only_asks.replace("Task.parallelism()", "1")),
+        )
+        assert.equal(native.imports.map(fn(i) { i.name }), without.imports.map(fn(i) { i.name }))
+      },
+    )
+    .test(
+      "a native program asks the scheduler",
+      fn() {
+        linked := programs.link(try programs.compile_native(only_asks))
+        files := try emit_c(linked, default_options()).map_err(fn(problems) { problems.join("\n") })
+        c := files.map(fn(f) { f.text }).join("")
+        try assert.is_true(c.contains("rt_task__parallelism()"))
+        assert.is_false(c.contains("rt_task__parallelism(void) {"))
+      },
+    )
+}

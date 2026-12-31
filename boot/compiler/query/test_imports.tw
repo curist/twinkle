@@ -2,7 +2,7 @@
 //! without the tests does not load it, and can rely on such a statement.
 
 use compiler.imports
-use compiler.lint.{LintFinding}
+use compiler.lint_finding.{LintFinding}
 use compiler.query.files.{ModuleInput}
 use compiler.test_blocks
 use compiler.test_blocks.{Namespaces}

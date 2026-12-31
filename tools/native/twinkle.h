@@ -11,7 +11,8 @@
 //   -DTW_DEBUG         each access checks that the object has the type that the code expects
 //   -DTW_TASK_SEED     a turn never ends because of the time, and TW_TASK_SEED in the environment makes the order of
 //                      tasks random, see twinkle_turns.h
-//   -DTW_TASK_CHECK    looks at each value that another task can get, see twinkle_task_check.h
+//   -DTW_TASK_CHECK    looks at each value that another task can get, see twinkle_task_check.h. The C has to be written
+//                      with TWINKLE_TASK_CHECK=1 in the environment
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
 
@@ -265,11 +266,8 @@ struct tw_state {
   // The check at which the turn ends. First, since the code that shows errors is compiled without this and finds all others from the end.
   uint64_t checks_left;
 #endif
-  // Random bytes from the system that nobody has got yet. What is before them must not move the rest.
-  _Alignas(16) char random[256];
-  uint32_t random_left;
-  // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw.
-  int32_t was_replace, dict_order_index, dict_removed_index;
+  // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw. What is before them must not move the rest.
+  _Alignas(16) int32_t was_replace, dict_order_index, dict_removed_index;
   // The cells that the task is updating, see boot/compiler/codegen/emit/cell_update.tw. The collector finds them on the stack.
   tw_ref cells_in_update;
   // Between the two calls that read a file into the linear memory.
@@ -596,6 +594,7 @@ void tw_collector_fill_dead(int64_t heap);
 void tw_start_heap(void);
 void tw_end_heap(void);
 char *tw_reserve(size_t size);
+void tw_leave_out_of_dumps(void *at, size_t size);
 
 // Runs `program`. `call` calls a function of a task, and is null if there are no tasks.
 _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
@@ -613,6 +612,8 @@ bool tw_output_is_left(void);
 // After each call of a C library, which can print by itself.
 void tw_others_print(void);
 void tw_keep_output(void);
+// The other way round, for one that wanted to end the program and came too late.
+void tw_give_output(void);
 void tw_write(FILE *stream, const char *bytes, size_t length, bool line);
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────────────────
@@ -705,6 +706,8 @@ tw_ref tw_task_create(tw_ref function);
 tw_ref tw_task_await(tw_ref task);
 tw_ref tw_task_try_await(tw_ref task);
 void tw_yield(void);
+// How many of them can run at once. A program without tasks can ask, and stays one.
+int64_t rt_task__parallelism(void);
 void tw_sleep(int64_t ms);
 // What there is to read, at most `most` bytes, as soon as there is something. No bytes are the end, and null means that
 // nothing came in time. A negative time is no limit. Freed by the caller.
@@ -739,6 +742,11 @@ void tw_trace_overflow(struct tw_trace *trace, const void *signal_context, const
 // Several threads can want to end the program. The first one does, and this does not return for the others. From then on nobody
 // but the first one prints. What it waits for is only that a line which is being printed is complete.
 void tw_only_one_ends(void);
+#ifdef TW_CHECK_STOPS
+void tw_check_ends(void);
+#else
+#define tw_check_ends() ((void)0)
+#endif
 // Whether this thread does it.
 struct tw_thread;
 bool tw_ends_program(const struct tw_thread *thread);

@@ -25,7 +25,8 @@ from check import HERE, RUNTIME, BUILDS, builder, copy_of_runtime, jobs, limited
 # The build with the thread sanitizer, which is not for build.sh.
 THREADS = 'threads'
 CASES = ['runs', 'outside', 'registers', 'reads', 'back', 'stack', 'turn', 'ends']
-FOREIGN = 'error: the program touched memory that it does not have'
+# Those that end with an error of the program.
+LAST = {'foreign': 'error: the program touched memory that it does not have', 'two_errors': 'error: the first error'}
 RANGE = {'TW_GC_EVERY': 'range', 'TW_GC_CHECK': '1', 'TW_HEAP_MB': '64'}
 RANDOM = 'random 1 6 1000'
 RACE = 'ThreadSanitizer: '
@@ -65,6 +66,8 @@ MISTAKES = [
     ('what a call reads outside is not looked at', 'O2', 'reads', 'twinkle_heap.c', r'\n    add_words\(\(char \*\)&t->reads[^\n]*', '', 'is lost'),
     ('the handler of faults takes every thread for one of ours', 'O2', 'foreign', 'twinkle_stacks.c',
      r'if \(here - \(uintptr_t\)t->fault_stack >= FAULT_STACK\) continue;', '', 'the handler of faults touched memory'),
+    ('two threads end the program', 'O2', 'two_errors', 'twinkle.c', r'(?s)  tw_give_output\(\);\n#ifdef.*?pause\(\);\n', '', 'another thread ends the program already'),
+    ('one that ends too late keeps the lock of the output', 'O2', 'two_errors', 'twinkle.c', r'\n  tw_give_output\(\);', '', 'never goes on has the lock of the output'),
     ('blocks are taken without the lock', THREADS, RANDOM, 'twinkle_heap.c',
      r'pthread_mutex_lock\(&tw_heap_lock\);\n  tw_check_asked\(\);(\n  void \*at = allocate_locked\(size\);\n)  pthread_mutex_unlock\(&tw_heap_lock\);', r'\1', RACE),
     ('a thread finds its next block by itself', THREADS, RANDOM, 'twinkle_heap.c',
@@ -72,8 +75,8 @@ MISTAKES = [
 ]
 
 
-def program_for(twk, folder):
-    """Gives a function that builds system/shared_heap.c with the runtime, for these options or THREADS, and with a change in the runtime.
+def program_for(twk, folder, source='shared_heap.c'):
+    """Gives a function that builds `source`, of the folder `system`, with the runtime, for these options or THREADS, and with a change in the runtime.
     That one gives the program, or a reason why there is none."""
     # The runtime wants the tables of some program.
     with open(f'{folder}/empty.tw', 'w') as f:
@@ -81,8 +84,8 @@ def program_for(twk, folder):
     subprocess.run([builder(twk), 'build', f'{folder}/empty.tw', '--c-files', f'{folder}/written', '--strip-debug'], check=True,
                    stdout=subprocess.DEVNULL)
     written = {name: text.replace('int main(', 'int main_of_program(') for name, text in read_c(f'{folder}/written').items()}
-    with open(f'{HERE}/system/shared_heap.c') as f:
-        written['shared_heap.c'] = f.read()
+    with open(f'{HERE}/system/{source}') as f:
+        written[source] = f.read()
 
     def made(name, options, change=()):
         here = f'{folder}/{name}'
@@ -127,7 +130,7 @@ def main():
         def run(exe, case, environment={}):
             """What it printed, and its message."""
             got = subprocess.run(limited(natively([exe, *case.split()]), 300), capture_output=True, text=True, errors='replace', timeout=1200,
-                                 env={**os.environ, **RANGE, 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66', **environment})
+                                 env={**os.environ, 'NO_COLOR': '1', **RANGE, 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66', **environment})
             not_killed(got.returncode, [exe, case])
             return got.stdout, got.stderr
 
@@ -152,11 +155,12 @@ def main():
                 for every in ('range', '997'):
                     runs.append((f'{build} seed {seed}, {threads} threads, collections: {every}',
                                  pool.submit(run, exe, f'random {seed} {threads} {steps}', {'TW_GC_EVERY': every})))
+            runs.append((f'{build} two_errors', pool.submit(run, exe, 'two_errors')))
             if build != THREADS:
                 runs.append((f'{build} foreign', pool.submit(run, exe, 'foreign')))
         for name, got in runs:
             out, err = got.result()
-            fine = err.strip() == FOREIGN if name.endswith('foreign') else (out, err) == ('right\n', '')
+            fine = err.split('\n')[0] == LAST[name.split()[-1]] if name.split()[-1] in LAST else (out, err) == ('right\n', '')
             report(name, None if fine else f'{out}{err[:3000]}')
 
         def noticed(number, mistake):

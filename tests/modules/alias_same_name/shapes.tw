@@ -1,0 +1,7 @@
+pub type Point = .{ x: Int, y: Int }
+
+pub type Pair<A, B> = .{ first: A, second: B }
+
+pub fn sum(p: Point) Int {
+  p.x + p.y
+}

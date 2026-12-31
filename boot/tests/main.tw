@@ -155,6 +155,7 @@ use .suites.nested_closure_capture_suite
 use .suites.nested_update_suite
 use .suites.never_completes_suite
 use .suites.never_types_suite
+use .suites.never_updated_suite
 use .suites.node_set_suite
 use .suites.number_rules_suite
 use .suites.occurrence_build_suite
@@ -171,6 +172,7 @@ use .suites.opt_defer_elim_suite
 use .suites.opt_pipeline_suite
 use .suites.own_cell_changes_suite
 use .suites.own_cell_suite
+use .suites.parallelism_suite
 use .suites.param_thaw_runtime_suite
 use .suites.parser_suite
 use .suites.parts_output_suite
@@ -228,6 +230,7 @@ use .suites.stdlib_errors_suite
 use .suites.stdlib_heap_suite
 use .suites.stdlib_host_suite
 use .suites.stdlib_html_suite
+use .suites.stdlib_http_client_suite
 use .suites.stdlib_http_connection_suite
 use .suites.stdlib_http_parser_suite
 use .suites.stdlib_http_router_suite
@@ -303,8 +306,10 @@ suites := [
   api_option_result_suite.suite(),
   api_cell_suite.suite(),
   cell_update_suite.suite(),
+  never_updated_suite.suite(),
   own_cell_suite.suite(),
   own_cell_changes_suite.suite(),
+  parallelism_suite.suite(),
   cell_numbers_suite.suite(),
   shared_module_variables_suite.suite(),
   shared_by_tasks_suite.suite(),
@@ -342,11 +347,7 @@ suites := [
   diag_suite.suite(),
   render_suite.suite(),
   parser_suite.suite(),
-  parts_suite.suite(),
-  parts_turns_suite.suite(),
-  parts_output_suite.suite(),
   file_errors_suite.suite(),
-  files_in_parts_suite.suite(),
   resolver_passes_suite.suite(),
   repeated_calls_suite.suite(),
   resolver_suite.suite(),
@@ -431,7 +432,6 @@ suites := [
   builtin_vectors_suite.suite(),
   query_analyze_suite.suite(),
   ast_path_suite.suite(),
-  debug_lines_suite.suite(),
   debug_section_suite.suite(),
   debug_steps_suite.suite(),
   stack_parse_suite.suite(),
@@ -465,6 +465,7 @@ suites := [
   stdlib_http_suite.suite(),
   stdlib_http_status_suite.suite(),
   stdlib_http_router_suite.suite(),
+  stdlib_http_client_suite.suite(),
   stdlib_http_connection_suite.suite(),
   stdlib_http_parser_suite.suite(),
   stdlib_http_server_suite.suite(),
@@ -532,7 +533,6 @@ suites := [
   cyclic_results_suite.suite(),
   module_environment_suite.suite(),
   module_names_suite.suite(),
-  modules_in_parts_suite.suite(),
   top_level_statements_suite.suite(),
   long_programs_suite.suite(),
   type_growth_suite.suite(),
@@ -568,8 +568,18 @@ suites := [
   native_build_suite.suite(),
 ]
 
+// These change for the whole program into how many tasks the compiler divides its work.
+alone := [
+  parts_suite.suite(),
+  parts_turns_suite.suite(),
+  parts_output_suite.suite(),
+  files_in_parts_suite.suite(),
+  modules_in_parts_suite.suite(),
+  debug_lines_suite.suite(),
+]
+
 own_folder.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
-  suites.map(fn(s) { in_tasks(s) })
+  in_tasks(suites, alone)
 } else {
-  suites
+  suites.concat(alone)
 })

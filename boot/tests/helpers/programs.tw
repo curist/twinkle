@@ -4,7 +4,7 @@
 //! whole test run. Nothing that a program adds is kept: each one starts from the same values.
 //! A test about how a compilation starts, or about what it keeps, uses `pipeline` itself.
 
-use compiler.artifacts.{CompileError, PipelineArtifacts}
+use compiler.artifacts.{CompileError, Forms, PipelineArtifacts}
 use compiler.codegen.codegen
 use compiler.codegen.linker.{LinkedModule}
 use compiler.pipeline
@@ -24,6 +24,11 @@ runtime := codegen.runtime()
 /// The program with the source `src`.
 pub fn compile_source(src: String) Result<PipelineArtifacts, String> {
   pipeline.compile_source_from(prelude, src)
+}
+
+/// Like `compile_source`, with all forms of the program.
+pub fn compile_source_forms(src: String) Result<Forms, String> {
+  pipeline.compile_source_forms(prelude, src)
 }
 
 /// The program with the source `src`, for C.
@@ -46,7 +51,7 @@ pub fn link(artifacts: PipelineArtifacts) LinkedModule {
 }
 
 pub fn emit_wasm(artifacts: PipelineArtifacts) Vector<Byte> {
-  pipeline.emit_wasm_with(runtime, artifacts)
+  pipeline.link_with(runtime, artifacts).emit_wasm()
 }
 
 pub fn emit_wat(artifacts: PipelineArtifacts) String {

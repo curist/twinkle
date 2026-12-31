@@ -293,7 +293,7 @@ The collector must know which locals hold references. C does not tell.
 
 | | Speed | Work | Remarks |
 | --- | --- | --- | --- |
-| **Read the whole stack and guess** (conservative) | No cost while running | Small | Objects found this way cannot be moved. A number that looks like a pointer keeps garbage alive |
+| **Read the whole stack and guess** (conservative) | No cost while running | Small | Objects found this way cannot be moved, all others can. A number that looks like a pointer keeps garbage alive |
 | Keep a list of roots in memory (shadow stack) | Each reference that lives across a call is stored | Medium | Exact, works with every C compiler |
 | Stack maps | No cost while running | Not possible from C | Would come with a machine code backend |
 
@@ -335,7 +335,7 @@ We write the code that has to follow this, but clang may rearrange it. What foll
 Twinkle programs make many small objects that die at once. V8 copies the few that survive, so garbage is
 almost free. A collector that does not move has to come close to that in another way. **Immix** does: the heap is
 in blocks of lines, allocation runs through free lines by adding to a pointer, and a line is free when
-nothing in it is marked. Since it does not have to move anything, it fits conservative roots.
+nothing in it is marked. It fits conservative roots, since it can work without moving anything. That has [a price](#memory-and-its-limit) in memory.
 
 Recommended order: never free, then mark in blocks with lines, then sticky marks. The second step should be
 designed so that the third fits, which mainly means where mark bits are.
@@ -428,10 +428,14 @@ memory only up to the last block that was ever used, about a twentieth of what t
 - **A range of its own for large objects.** It still needs more addresses than memory and a way to give memory back, since objects of different sizes leave gaps there too. And
   what a large object leaves behind could not be used for small ones without a detour through the system, also far below the limit.
 - **Giving back all empty blocks after each collection.** The program touches most of them again soon, and pays for that each time.
-- **Holes first for medium objects**, also below the limit. In the compiler this takes more instructions, and the program does not get by with less memory.
+- **Holes first for medium objects**, also below the limit. In the compiler this takes 2% more instructions. It builds itself with 1400 MB then, which fails otherwise, but not with 1200.
 
 **What remains.** A block with one small object that is alive stays in use, and only holes in it can be used. Near its limit the compiler has something alive in nearly every block, while all of that together is about a quarter of the memory. If
-a large object comes then, the program ends with `out of memory`, although much is free between the objects. Only objects that move would change that.
+a large object comes then, the program ends with `out of memory`, although much is free between the objects. Only objects that move would change that. [moving-objects.md](../plans/moving-objects.md) has the
+numbers and a design, which is agreed but not built.
+
+**Immix does move objects**, out of nearly empty blocks. Without that part it needs 45% more memory on average in the paper, and up to 361%. We left it out and did not say so here. Conservative roots
+are no reason for that: only the few objects that a stack leads to have to stay where they are. C functions are none either, since what they use is on their stack.
 
 **Libraries.** [Whippet](https://github.com/wingo/whippet) is a collector in C with the same design. It does not build on macOS without porting, so there is no comparison, and it
 is not a quick way out either.
@@ -620,18 +624,18 @@ of `Buffer` already take and return `Int`. Until then, no code should rely on sm
 
 On Wasm the scheduler is JavaScript and suspends with JSPI. Natively it is in C, and each task has its own stack. `tools/native/twinkle_scheduler.h` says how it works and has all that it changes in one struct, `twinkle_stacks.c`,
 `twinkle_tasks.c` and `twinkle_loop.c` are its parts, and `twinkle_threads.h` has what belongs to a thread.
-The rules for the order of tasks, for deadlocks and for failures that nobody waits for are the same as in `runtime.mjs`; the programs in `tools/native/programs` and the `tasks`
-generator of `program_fuzz` check them.
+Tasks run on as many threads as the program may use processors ([Several threads](#several-threads)). The rules for deadlocks and for failures that nobody waits for are the same as in `runtime.mjs`,
+and in a build with one thread the order of tasks is too. The programs in `tools/native/programs` and the `tasks` generator of `program_fuzz` check that.
 
 - **Switching** is a few instructions of assembly for each processor, in `twinkle_processor.h`. It saves the registers that a call preserves and changes the stack pointer.
-- **The loop** that chooses the next task and the top level of the program each have such a stack too. The one that the system gave us is only used to start.
+- **The loop** that chooses the next task has such a stack for each thread, and so has the top level of the program. The one that the system gave us is only used to start.
 - **What code needs all the time is at the end of the stack in use** (`tw_state` in `twinkle.h`): the free room for objects, second results of functions, what C keeps between two calls, and which task it is. Each
   stack lies in a range of 1 GB that starts at a multiple of 1 GB, so its address follows from the stack pointer. For a task it never changes. A variable of the thread would not do once tasks
   move between threads, because clang may compute its address before a switch and use it after. The free room belongs to the thread, and is copied at each switch. `errno` is such a variable, so only one
   function reads it, which is not inlined.
-- **Stacks** take 1 GB of address space each. That allows deeper recursion than a task on V8, also without optimization. The system gives memory when it is touched. So a
-  task that waits costs one page of its stack, usually 4 KB on Linux and 16 KB on macOS, and a few more for what the system itself notes about the address space. One that
-  has not started costs nearly nothing. Some stacks are kept for the next tasks, and the others go back to the system.
+- **Stacks** take 1 GB of address space each. That allows deeper recursion than a task on V8, also without optimization. The system gives memory when it is touched.
+- **After 1024 of them tasks share these addresses** (`twinkle_ranges.c`). What is in use of the stack of a task that waits, some hundred bytes, is copied aside when another task needs the place, and
+  copied back to the same addresses before it goes on. So nobody but the task itself may use an address in its stack while it waits. Why, and what it costs: [lighter-tasks.md](../plans/lighter-tasks.md).
 - **Waiting** for time, input and sockets is in `tools/native/twinkle_wait.c`, one place for all of them, with `poll`, which every system has. The system gets the whole list each time that no task can go on,
   so with many idle connections each message costs more. The scheduler only knows whether anybody waits, and a program that never waits for the outside does not contain this file's code.
   With `-DTW_CHECK_WAITS`, which only tests use, a program looks at these lists before it asks the system, and ends with a message if they
@@ -645,7 +649,7 @@ generator of `program_fuzz` check them.
 - **An error that nobody asked for** is reported at the end, although its `Task` may be gone by then. A list keeps these errors. At a collection it loses those that somebody asked for, and of the tasks that
   nobody can reach all but the one that was started first, since only that one can still be reported.
 - **A turn ends after 10 ms** or a little later, if others wait: loops and circles of calls look again and again whether somebody asks for that ([Checks](parallel-tasks.md#checks)). On Wasm a task that never waits stops
-  all others. Natively only a C function that blocks does.
+  all others. Natively one thread is then busy, and the others go on.
 
 How this was chosen, what others do and what is still open: [native-tasks.md](../plans/archive/native-tasks.md).
 
@@ -658,8 +662,7 @@ and a handler on another stack turn an overflow into our own message, which `try
 ### Several threads
 
 **The goal is what Go does.** Tasks and channels were made with goroutines in mind. The language does not promise that tasks run on several cores, and on Wasm they
-take turns on one. The native backend shall run them truly at the same time. It is a part of the backend, not only an idea for more speed, and it gets
-a design of its own before anything is built.
+take turns on one. Native programs run them truly at the same time, always on all processors that the process or its container may use. There is no flag for it.
 
 Values cannot change, so tasks can share them. **The runtime does change them**, though:
 the `own` word, vectors updated in place, and room in tails that versions share. None of that is safe with threads. Two ways out:
@@ -673,8 +676,8 @@ the `own` word, vectors updated in place, and room in tails that versions share.
 The second fits the goal. **The design is in [parallel-tasks.md](parallel-tasks.md)**, and the steps in [the plan](../plans/parallel-tasks.md). Freezing turned out to need no walk through the
 value: the compiler takes ownership away whenever something is stored outside of a local variable.
 
-**What it means for the language.** The specification promises that a task runs without interruption between two points where it waits. This is what makes a
-`Cell` that two tasks share safe today, and it cannot stay with several cores. Agreed with the author on December 30:
+**What it means for the language.** The specification promised that a task runs without interruption between two points where it waits. That made a
+`Cell` that two tasks share safe, and it could not stay with several cores. Agreed with the author on December 30:
 
 - **A `Cell` works like an atom in Clojure.** `get` and `set` read and write one whole value. `update` reads the value, calls the function, and stores the result only if the
   value is still the same (one compare-and-swap), or else tries again. There is no lock, so no deadlock. Hence the function may run more than once, and
@@ -695,9 +698,9 @@ Read in the sources of Lua 5.5 and Go, December 2026.
 | Lua: a coroutine is an object | Its stack is searched only if something reaches it. If nothing does, it is freed | We search the stacks of all tasks that wait. Tasks and channels are real objects by now, so it could tell which of these nobody can reach. See [the design](parallel-tasks.md#tasks-and-channels-as-objects) |
 | Lua: `coroutine.close` | Ends a coroutine that waits, and reports an error while cleaning up | A model for ending a task from outside |
 | Go: finding goroutines that wait forever (`findGoroutineLeaks` in `mgc.go`) | Marking starts from those that can run. A stack is searched when the channel that it waits for was reached. Who is left can never go on. Only on request, and only reported, nothing is freed | Fits our collector: search the stacks of those that wait last. The record of a task would have to say what it waits for |
-| Go: a system call that blocks | Others go on on another thread | For calls of C libraries that take long |
+| Go: a system call that blocks | Others go on on another thread | Built only in part: a thread in such a call does not hold up the collector, but no other thread takes its place |
 | Go: `runnext` | Whoever was just woken runs next | Not while tasks take turns: the order would differ from Wasm |
-| Go: a turn ends after 10 ms | A signal interrupts it | Matters with several cores, for the collector as well |
+| Go: a turn ends after 10 ms | A signal interrupts it | Built, with checks in place of a signal |
 | Go: `select` | Waits for several channels at once, and so makes time limits simple | Missing in the language. A proposal comes after the main parts |
 | Go: a stack starts with 2 KB and moves when it grows | The compiler knows each pointer on it | Not possible, clang does not tell |
 
@@ -752,8 +755,8 @@ machine code has none of this.
 
 ### Memory
 
-- **During a call**, C may use the memory of our objects, if the collector does not move them. This is the
-  strongest reason not to move.
+- **During a call**, C may use the memory of our objects, if the collector does not move them. Objects that
+  are found from its stack would stay where they are, so [moving others](../plans/moving-objects.md) is possible.
 - **Staying alive is not enough.** The runtime may update a vector, dict or string in place while C still reads it. There are three
   separate promises: the object is not freed, it does not move, and it is **not changed**. The second comes with our collector. For the third, whatever C
   gets to see must count as shared, during the call and for as long as a handle exists. `runtime_ownership.tw` already
@@ -776,8 +779,7 @@ inside `try_await`; C code may then leak or keep a lock.
 
 ### Blocking and threads
 
-A C function that blocks stops all tasks. Later, a mark on the declaration could move such a call to another thread,
-if it takes only numbers and buffers. Callbacks from foreign threads are not allowed; they have to go through a queue.
+A C function that blocks holds up its thread, and tasks go on with the others. If all threads are in such calls, the rest waits, where Go would start one more. Callbacks from foreign threads are not allowed; they have to go through a queue.
 
 ### Errors
 

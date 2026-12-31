@@ -19,7 +19,7 @@
 #define TW_LONGEST_TURN 1024
 #endif
 
-// How many threads may give turns.
+// How many threads may give turns. Always the same number, also for `Task.parallelism`.
 uint32_t tw_most_threads(void);
 // Before the first task.
 void tw_prepare_turns(void);
@@ -29,6 +29,8 @@ void tw_turn_begins(struct tw_state *stack);
 void tw_turn_ends(void);
 // From now on, turns that take too long are ended. Does nothing if they are already.
 void tw_watch_turns(void);
+// What happens every 10 ms. For who has the lock, and here only for programs that let time pass themselves (system/waits.c).
+void tw_look_at_turns(void);
 // A thread is about to give a turn. For who has the lock.
 void tw_somebody_runs(void);
 // A number below `n`. Without a seed always 0. For who has the lock.

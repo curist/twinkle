@@ -12,7 +12,7 @@ enum tw_outcome {
   TW_STOPPED,  // somebody called `tw_stop_waiting`. The source may be gone
 };
 
-// A task that waits, on its own stack.
+// A task that waits. Not on its stack, where nobody may look meanwhile (twinkle_ranges.c).
 struct tw_wait {
   struct task *who;
   struct tw_source *source; // or null if it waits only for a time, or its source is gone
@@ -43,7 +43,7 @@ struct tw_side {
   bool (*answers)(void *what);
 };
 
-// A number of the system for something open. It must stay where it is while somebody waits.
+// A number of the system for something open. It must stay where it is while somebody waits, and so cannot be on the stack of a task.
 struct tw_source {
   int fd;
   uint32_t place; // among those that the system is asked about, from 1
@@ -71,6 +71,12 @@ static inline bool tw_is_awaited(const struct tw_side *side) { return side->firs
 // Wakes all that wait for this. To be called before the number of the system is closed.
 void tw_stop_waiting(struct tw_source *source);
 
+// Closes a number that somebody may have waited for, and nobody does any more. A thread that waits for the system may still ask about it. Then
+// that one is told and closes it when it has come back, and wakes `closer`, or nobody if that is null. False if so. Until then the number is taken.
+// Otherwise the system could give it to the next one while it still looks at it for us, and macOS does not come back from `close` before
+// it has stopped looking. Who closes has the lock, without which that thread could not do anything.
+bool tw_close(int fd, struct task *closer);
+
 uint64_t tw_in_ms(int64_t ms);
 
 // ── Between this and the scheduler (twinkle_loop.c) ───────────────────────────────────────
@@ -82,9 +88,10 @@ extern const struct tw_outside {
   bool (*needs_somebody)(void);
   // Whether a thread waits for the system now.
   bool (*is_asked)(void);
-  // Asks the system, and wakes one task if something has happened for it. Waits until then, unless a task is ready.
+  // Asks the system, and wakes one task if something has happened for it, or all of them (`TW_ALL_DUE_FIRST`). Waits until then, unless a
+  // task is ready.
   void (*look)(void);
-  // How often somebody did.
+  // How often somebody did when no task was ready. Only then nobody waits for the outside longer than for the others.
   uint64_t (*looks)(void);
   // For a turn that ends although the task could go on: gives it to whoever waits for the outside. False if nobody does, or if
   // another thread asks the system already. Otherwise it comes back without the lock when the task has its next turn.
@@ -94,8 +101,9 @@ extern const struct tw_outside {
   bool (*must_be_told)(bool all_work);
   void (*tell)(void);
 } *tw_outside;
-// Whether the outside comes before the tasks that are ready.
-extern bool tw_outside_first;
+// Whether the outside comes before the tasks that are ready, once. A yield lets one task from there go on, as in Wasm. If there was always
+// somebody ready for a while, all go on that are due by then. They get behind those that are ready, so neither side keeps the other one from its turns.
+extern enum tw_first { TW_READY_FIRST, TW_ONE_FIRST, TW_ALL_DUE_FIRST } tw_outside_first;
 
 struct task *tw_task_that_runs(void);
 bool tw_somebody_is_ready(void);

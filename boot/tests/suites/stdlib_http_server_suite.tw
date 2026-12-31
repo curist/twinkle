@@ -320,12 +320,15 @@ pub fn suite() runner.Suite {
       "a server that has ended does not keep the program running until the time to stop is over",
       fn() {
         w := world(0)
-        sleeps := Cell.new(0)
+        has_ended := Cell.new(false)
         sleeps_now: Channel<Bool> = Channel.new()
         wake: Channel<Bool> = Channel.new()
         h := w.host()
         h.sleep = fn(_) {
-          _ := sleeps.update(fn(n) { n + 1 })
+          // In a task that nobody awaits, so this ends the tests.
+          if has_ended.get() {
+            error("the server has ended, and still sleeps")
+          }
           _ := sleeps_now.send(true)
           _ := wake.recv()
         }
@@ -345,12 +348,9 @@ pub fn suite() runner.Suite {
         _ := sleeps_now.recv()
         go_on.close()
         try assert.equal(s.wait(), .AllDone)
-        sleeps_now.close()
+        has_ended.set(true)
         wake.close()
-
-        // Each sleep ends at once now, so the task that sleeps goes on to its end when it has its turn.
-        Task.yield()
-        assert.equal(sleeps.get(), 1)
+        .Ok
       },
     )
     .test(

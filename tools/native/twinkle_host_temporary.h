@@ -29,6 +29,8 @@ static tw_ref host_twinkle_runtime_make_temp_file(tw_ref above) { return tw_new_
 
 // ── Removing ──────────────────────────────────────────────────────────────────────────────
 
+// All of this up to `host_twinkle_runtime_remove_all` runs outside.
+
 // Somebody else may put a link in place of a folder at any moment. So below the first folder nothing goes by its path: each step
 // starts from the folder that is open, and does not follow links. Only this one is open, and what is above it is a list and
 // not on the stack, so a folder can be as deep as it likes. All of it runs outside.
@@ -136,6 +138,7 @@ static int tw_leave_folder(struct tw_removal *r, int fd) {
 }
 
 static void tw_remove_folder(struct tw_removal *r) {
+  tw_check_outside();
   int fd = open(r->path, TW_FOLDER);
   int error = fd < 0 ? tw_errno() : tw_enter_folder(r, fd);
   if (error) {

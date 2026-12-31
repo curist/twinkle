@@ -11,14 +11,11 @@ use compiler.ast.{
   Block, CondArm, Expr, ForStmt, FunctionDecl, LetStmt, Module, Param, Pattern, RecordEntry, Stmt,
   TypeExpr,
 }
+use compiler.lint_finding.{LintFinding}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.report.{FixEdit}
 use lib.source.span.{Span}
-
-/// A lint finding. `edits` carries machine-applicable rewrites for auto-fixable
-/// rules (empty for report-only lints).
-pub type LintFinding = .{ span: Span, message: String, rule: String, edits: Vector<FixEdit> }
 
 /// A report-only finding: no machine-applicable edits.
 fn report_finding(span: Span, message: String, rule: String) LintFinding {
@@ -3019,15 +3016,13 @@ fn lint_record_copy(decl: FunctionDecl, env: ResolvedEnv, source: String) Vector
     .None => return [],
   }
 
-  // Flag if some parameter of the same nominal type is copied field-by-field.
+  written := fn(ty: TypeExpr?) {
+    ty.map(fn(t) { source.slice(t.span.start, t.span.end) })
+  }
+
+  // Flag if some parameter of the same type is copied field-by-field. One with other type arguments cannot be rebound.
   for param in decl.params {
-    same_type := case param.ty {
-      .Some(t) => case type_name(t) {
-        .Some(n) => n == found.rec_type,
-        .None => false,
-      },
-      .None => false,
-    }
+    same_type := param.ty.is_some() and written(param.ty) == written(decl.return_type)
 
     if same_type and is_copy_rebuild(param.name, found.entries) {
       edits := updated_copy_edits(param.name, found.entries, result, source)

@@ -87,22 +87,48 @@ Mutable reference cell for imperative state.
 | `Cell.new` | `fn<T>(v: T) Cell<T>` | Create a cell containing `v` |
 | `.get()` | `fn<T>(c: Cell<T>) T` | Read current value |
 | `.set(v)` | `fn<T>(c: Cell<T>, v: T) Void` | Overwrite value |
-| `.update(f)` | `fn<T>(c: Cell<T>, f: fn(T) T) T` | Apply `f` to the current value, store the result and return it: `id := next.update(fn(n) { n + 1 })`. It is a runtime error if `f` changes `c` itself, also through another function |
+| `.update(f)` | `fn<T>(c: Cell<T>, f: fn(T) T) T` | Replace the value by `f(value)` in one step, and return the new one: `id := next.update(fn(n) { n + 1 })`. If another task changes the cell meanwhile, `f` runs again, so it should only calculate, and be short: where others change the cell all the time, a slow `f` can be too late again and again. It is a runtime error if `f` changes `c` itself, also through another function |
 
 ### `Task<T>`
 
-Cooperative task handle. Tasks run on the same program thread and switch only at explicit task points (`await`, `yield`) or task-aware host operations such as `time.sleep`, stdin reads and connections; they are not CPU-parallel. An `await` of a task that has ended does not have to wait and does not switch. A loop that polls must call `Task.yield()`, or no other task runs.
+A computation that can run beside others. Tasks may run at the same time on several cores, as in native programs, or take turns on one, as in Wasm. A program must not rely on either: another task may run between any two operations. Values cannot change, so all tasks can use them. What tasks share in a `Cell` they change with `.update(f)`. The rules are in [section 15 of the specification](spec.md#15-concurrency). A call of a C library or of the system that only ends when another task does something can hold up that task for ever. A native program with very many tasks prints a note when it looks like that, and goes on.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `Task.spawn` | `fn<T>(f: fn() T) Task<T>` | Start `f` as a task and return a handle for its eventual result |
 | `Task.await` | `fn<T>(task: Task<T>) T` | Suspend until `task` completes, then return its result; propagates a task failure as a trap |
 | `Task.try_await` | `fn<T>(task: Task<T>) Result<T, String>` | Suspend until `task` completes; return `.Ok(value)` on success or `.Err(message)` for any failure raised by the task, including runtime traps. `proc.exit` is no failure, it ends the program |
-| `Task.yield` | `fn() Void` | Yield control to the scheduler so another runnable task can make progress |
+| `Task.yield` | `fn() Void` | Give other tasks a turn, if any can go on. It does not mean that all of them have run: to wait for a task, use `await` or a channel |
+| `Task.parallelism` | `fn() Int` | How many tasks can really run at once, at least 1. In a native program it is the number of threads that run its tasks, which is that of the processors it may use, also in a container. On Wasm it is always 1. It does not change while the program runs, and to ask starts no thread |
+
+Tasks that wait, for a connection, a file or each other, cost little, and there can be many more of them than `Task.parallelism()`: a server starts one for each connection and needs none of this. The number is for work that only calculates. That goes faster in as many parts as can run at once, and not in more:
+
+```tw
+fn square_sum(from: Int, to: Int) Int {
+  sum := 0
+  for i in from..to {
+    sum = sum + i * i
+  }
+  sum
+}
+
+n := 1000000
+parts := Task.parallelism()
+tasks := collect part in 0..parts {
+  Task.spawn(fn() { square_sum(n * part / parts, n * (part + 1) / parts) })
+}
+total := 0
+for task in tasks {
+  total = total + task.await()
+}
+println(total)
+```
+
+The sum is the same with any number of parts. If some parts take much longer than others, make more parts than tasks, and let each task take the next one when it is done.
 
 ### `Channel<T>`
 
-Typed channel for passing values between tasks. Send and receive are task points: when they have to wait, they suspend the current task and let the scheduler run others. Otherwise the task goes on without a switch, so a loop that polls a channel must call `Task.yield()`. A channel is iterable with `for value in ch { ... }`, which receives until the channel is closed and drained.
+Typed channel for passing values between tasks. A send or a receive that has to wait lets others run. Otherwise the task may go on without a switch, so a loop that polls a channel must call `Task.yield()`. What one task sends arrives in this order. A channel is iterable with `for value in ch { ... }`, which receives until the channel is closed and drained.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -854,7 +880,7 @@ In a folder of `make_temp_dir` nobody else can.
 
 ### `@std.io.stdin`, `@std.io.stdout`, `@std.io.stderr`
 
-The input and the two outputs of a program. Stdin reads may suspend cooperatively under a task-capable async runtime, but they remain I/O APIs rather than `Task` APIs.
+The input and the two outputs of a program. A task that reads stdin lets others go on. These functions remain I/O APIs rather than `Task` APIs.
 
 `@std.io.stdin`:
 
@@ -1257,7 +1283,8 @@ pub type Shutdown = { AllDone, StillRunning(Int) }
 - `HEAD`, 204 and 304 get no body, and a stream is not even started for them.
 - A stream goes out piece by piece. When the client leaves, `send` gives `.Err(.Closed)`, but only at the next piece or the one after it. One that waits for something else should therefore send
   something now and then.
-- There is no TLS and no HTTP/2. A proxy can do both.
+- The server speaks plain HTTP/1.1. For `https` and HTTP/2, put a proxy in front of it. What the proxy says, such as `X-Forwarded-For`, is a header like any other. Without a
+  proxy that replaces what clients send, it proves nothing.
 
 These are the limits. A program can only change those of `Options`, with `options.max_body = n`; `on_port` sets the values here.
 
@@ -1271,10 +1298,67 @@ These are the limits. A program can only change those of `Options`, with `option
 | Time for a client to take an answer | 30 seconds for each 64 KiB | The connection is closed |
 | Handlers and streams after `stop` | 10 seconds | Their connections are closed, and `wait` returns |
 
-[examples/web](../examples/web) is a whole app with a page, a form, JSON and events.
+[examples/web](../examples/web) is a whole app with a page, a form, JSON, events and calls to another service.
 
 The types and their methods are in modules of their own. `@std.http` passes the types on, and methods work wherever a value is, so most programs do not
 import these.
+
+### `@std.http.client`
+
+Calls to other servers, with `http` and `https`. It is for programs that run as Wasm for now: a native program that sends with it does not compile, because it has no TLS yet.
+
+```tw
+use @std.http.client
+use @std.json
+
+fn add_user(token: String) String!String {
+  res := try client
+    .post("https://api.example.com/users")
+    .with_header("Authorization", "Bearer ${token}")
+    .with_json(json.object([("name", .Str("Ada"))]))
+    .with_timeout(2000)
+    .send()
+    .map_err(client.to_string)
+  if !res.status.is_success() {
+    return .Err("the service says ${res.status}")
+  }
+  json.field("id", json.string()).decode(try res.body_json())
+}
+```
+
+```tw fragment
+pub type Call = .{ method: Method, url: String, headers: Headers, body: Vector<Byte>, timeout_ms: Int, max_body: Int }
+pub type ClientError = { BadCall(String), Timeout, TooLarge, Other(String) }
+pub type Send = fn(Call) Response!ClientError
+pub type Reply = .{ status: Status, headers: Headers, read: fn() Vector<Byte>!ClientError, close: fn() Void }
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `client.get(url)` / `client.post(url)` / `client.put(url)` / `client.patch(url)` / `client.delete(url)` | `fn(url: String) Call` | A call with this method, 30 seconds of time, and at most 10 MiB for the answer |
+| `client.call(method, url)` | `fn(method: Method, url: String) Call` | The same for any method |
+| `.with_param(name, value)` | `fn(c: Call, name: String, value: String) Call` | Add to the query. Both are encoded here |
+| `.with_header(name, value)` | `fn(c: Call, name: String, value: String) Call` | Set a header. It replaces all of that name |
+| `.add_header(name, value)` | `fn(c: Call, name: String, value: String) Call` | Add a header, and keep others of that name |
+| `.with_body(body)` | `fn(c: Call, body: Vector<Byte>) Call` | Set the body |
+| `.with_json(value)` | `fn(c: Call, value: Json) Call` | The body and the type for JSON |
+| `.with_form(pairs)` | `fn(c: Call, pairs: Vector<(String, String)>) Call` | The body and the type of a form |
+| `.with_timeout(ms)` | `fn(c: Call, ms: Int) Call` | How long the call can take |
+| `.with_max_body(bytes)` | `fn(c: Call, bytes: Int) Call` | How long the answer can be |
+| `.send()` | `fn(c: Call) Response!ClientError` | Send the call and wait for all of the answer. Its body is `Empty` or `Bytes` |
+| `.open()` | `fn(c: Call) Reply!ClientError` | Send the call and wait only for the head of the answer |
+| `.to_string()` | `fn(e: ClientError) String` | A text for messages |
+
+- A 404 or a 500 is `.Ok`. `.Err` means that there is no complete answer. One that breaks off is never a short one.
+- `BadCall` is a mistake in the call, so nothing was sent: an address without `http://` or `https://` or with a name and a password in it, a line break in a header, a body
+  with `GET` or `HEAD`, or the method `CONNECT` or `TRACE`.
+- With `send`, the time limit is for everything until the last byte. With `open` it is for the head, and then for each `read`, and `max_body` has no meaning. When it is over, the
+  call ends.
+- `reply.read()` gives the next piece, and no bytes at the end. The next one only comes when the program asks for it. A program that stops before the end calls `reply.close()`.
+- At most 20 redirects are followed. `Authorization`, `Proxy-Authorization` and `Cookie` do not go on to another server, and all other headers do.
+- There are no retries and no cookies. Only the task that calls waits.
+- A function that calls out takes a `Send`. The program gives it `client.send`, and a test a function: `fn(_) { .Ok(http.text("sunny")) }`.
+- It needs Node.js 26, or Deno as in `twk` itself, or a browser with WebAssembly JSPI. In a browser, the rules for pages (CORS) hold as well.
 
 ### `@std.http.request`
 
@@ -1492,7 +1576,9 @@ Sandboxed, low-level, manually-managed linear-memory buffers — Twinkle's secon
 mutate-in-place reference type alongside `Cell`. `Buffer` is an opt-in escape
 hatch for workloads where GC-managed `Vector<Byte>` is too slow (e.g. byte codecs,
 dense numeric arrays). Correctness — calling `free`, not using after free — is the
-**programmer's responsibility, like C**. The only safety floor Wasm provides for
+**programmer's responsibility, like C**. Two tasks that use the same
+buffer at the same time have to agree on who writes where. Nothing protects its
+content. Making and freeing buffers is safe. The only safety floor Wasm provides for
 free is that all access stays within linear memory, so the worst case is corrupting
 another buffer's bytes or trapping, never an escape from the sandbox. See
 [docs/design/buffer.md](design/buffer.md) for the design rationale.

@@ -53,9 +53,10 @@ foreign_memory := "touched memory that it does not have"
 // The collector stopped itself.
 no_object := "the collector found something that is no object"
 
-// It takes something for an object that is none, and follows what is in there. Which of the two comes first depends on
+// It takes something for an object that is none, and follows what is in there, or uses what is behind its memory. Which of the two comes first depends on
 // where the system puts memory.
 no_object_or_memory := "${no_object}|${foreign_memory}"
+too_much_or_memory := "more is counted than an object can take|${foreign_memory}"
 
 out_of_memory := "out of memory"
 
@@ -209,12 +210,26 @@ pub wrong_results: Vector<Mistake> = [
     "bits >> length",
     two_in_one_place,
   ),
+  in_shapes(
+    "miss a hole that begins at the end of a word",
+    "lines.tw",
+    "starts_of_runs(free, behind)",
+    "starts_of_runs(free, 0)",
+    out_of_memory,
+  ),
+  in_shapes(
+    "let a hole go on in the next block",
+    "lines.tw",
+    "if at + reach_of_word() < end {",
+    "if true {",
+    no_place,
+  ),
   in_sequences(
     "go on behind the end of a block",
     "lines.tw",
     "if at >= end {",
     "if false {",
-    "more is counted than an object can take",
+    too_much_or_memory,
   ),
   // Ranges for new objects
   in_sequences(

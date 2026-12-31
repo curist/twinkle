@@ -8,6 +8,7 @@
 // `tools/native/build.sh` links the C of it, with types and objects of its own. Here is what it asks for. It never frees anything and gets
 // fresh memory, so it works when the program that failed has none left. If it fails itself, the message
 // comes without a trace.
+#include "twinkle.h"
 #include "twinkle_threads.h"
 
 #include <sys/ucontext.h>
@@ -90,6 +91,7 @@ void tw_end_after_try(void) {
 
 _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_trace *trace) {
   tw_only_one_ends();
+  tw_check_ends();
   // Something is wrong with the trace itself. The first error is the one that matters.
   bool again = tw_report.message;
   const struct failed_try *f = __atomic_load_n(&failed_try, __ATOMIC_ACQUIRE);

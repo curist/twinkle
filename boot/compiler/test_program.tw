@@ -15,9 +15,9 @@ no_place := span.new(0, 0, 0)
 /// The entry module of the program, whose file is empty, with the code that runs the test.
 pub fn running_tests(entry: CompiledModule, chosen: Chosen) CompiledModule {
   // Behind all ids that the module knows.
-  next := entry.func_table
-    .values()
-    .map(fn(f) { f.id })
+  next := entry.functions
+    .map(fn(f) { f.func_id.id })
+    .concat(entry.methods.map(fn(m) { m.func.id }))
     .concat(entry.external_refs.keys())
     .concat(entry.extern_imports.keys())
     .fold(entry.builtin_count, fn(next, id) { next.max(id + 1) })
@@ -53,8 +53,8 @@ pub fn running_tests(entry: CompiledModule, chosen: Chosen) CompiledModule {
     body: void(.Let(number, call(ask, .Int), void(.Let(tested, test, call(end, .Void))))),
     return_ty: .Void,
   }
-  entry.core.functions = [run]
-  entry.core.init_func_id = .Some(run.func_id)
+  entry.functions = [run]
+  entry.init_func_id = .Some(run.func_id)
   entry
 }
 

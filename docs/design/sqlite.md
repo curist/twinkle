@@ -81,7 +81,7 @@ an error, but a server would wait forever. If this turns out to happen, a limit 
 ## What it needs from C
 
 Pointers, `out`, strings, and `Buffer` or a small C file for text with a length, for blobs, and for `SQLITE_TRANSIENT`, a cast that has no counterpart in Twinkle. A call that waits for the disk or
-for another program (`Busy` after 5 seconds) stops all tasks while there is one thread.
+for another program (`Busy` after 5 seconds) holds up only its own thread, as long as others are left.
 
 `[c]` names `sqlite3` of the system, or the one C file that SQLite is published as, for programs that shall run anywhere. That file is not kept in our repository.
 

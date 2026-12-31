@@ -1,4 +1,5 @@
 // Prints the limit for memory of the groups that the files below a folder describe, or the number of processors, for system_check.py.
+#define _GNU_SOURCE // for the processors that a process may use
 #include "../twinkle.h"
 #include "../twinkle_processors.h"
 

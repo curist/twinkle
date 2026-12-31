@@ -1,0 +1,47 @@
+//! From a file to a program that can be written as Wasm, as `run`, `test` and `wat` need it.
+
+use commands.c_libraries.{can_be_wasm}
+use commands.common.{format_compile_error, print_warnings}
+use compiler.artifacts.{CompileError, PipelineArtifacts}
+use compiler.pipeline
+use compiler.pipeline.{LinkedProgram}
+use compiler.test_blocks.{Chosen}
+
+/// The program in `file`, after its warnings were printed. None if this has printed why there is none.
+pub fn linked_for_wasm(file: String) LinkedProgram? {
+  linked(fn() { pipeline.compile_entry_path(file) })
+}
+
+/// The same for the program that runs these tests of the project at `root`.
+pub fn linked_tests(root: String, chosen: Chosen) LinkedProgram? {
+  linked(fn() { pipeline.compile_tests(root, chosen) })
+}
+
+fn linked(compiled: fn() Result<PipelineArtifacts, CompileError>) LinkedProgram? {
+  case pipeline.link_compiled(fn() { compiled_for_wasm(compiled) }) {
+    .Ok(done) => .Some(done._0),
+    .Err(_) => .None,
+  }
+}
+
+type Printed = { Printed }
+
+fn compiled_for_wasm(compiled: fn() Result<PipelineArtifacts, CompileError>) Result<
+  (PipelineArtifacts, Printed),
+  Printed,
+> {
+  case compiled() {
+    .Ok(artifacts) => {
+      print_warnings(artifacts.warnings)
+      if can_be_wasm(artifacts) {
+        .Ok((artifacts, .Printed))
+      } else {
+        .Err(.Printed)
+      }
+    },
+    .Err(err) => {
+      eprintln(format_compile_error(err))
+      .Err(.Printed)
+    },
+  }
+}

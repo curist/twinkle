@@ -67,13 +67,13 @@ fn with_tasks() Result<String, String> {
 }
 
 fn wasm(src: String) Result<String, String> {
-  a := try programs.compile_source(src)
-  .Ok("${pipeline.emit_wat(a)}\n${pipeline.emit_wasm(a)}")
+  a := pipeline.link(try programs.compile_source(src))
+  .Ok("${a.emit_wat()}\n${a.emit_wasm()}")
 }
 
 fn c(src: String) Result<String, String> {
   a := try programs.compile_native(src)
-  case pipeline.emit_c(a, false) {
+  case pipeline.link(a).emit_c(false) {
     .Ok(files) => .Ok(
       files
         .map(fn(f) {
@@ -173,12 +173,12 @@ fn steps_in_one_part(steps: Vector<Step>) Result<Void, String> {
 }
 
 fn test_making_core() Result<Void, String> {
-  a := try programs.compile_source(try program())
+  forms := try programs.compile_source_forms(try program())
   try steps_in_one_part([
     .{
       name: "references",
       run: fn() {
-        _ := dce.compute_reachable(a.core.functions, a.core.init_func_id, [], Dict.new())
+        _ := dce.compute_reachable(forms.core.functions, forms.core.init_func_id, [], Dict.new())
       },
     },
   ])
@@ -187,71 +187,81 @@ fn test_making_core() Result<Void, String> {
   versions := runs_of(
     4,
     fn() {
-      _ := monomorphize(a.core, a.builtins, one_field_records(a.core.type_env))
+      _ := monomorphize(
+        forms.core,
+        forms.artifacts.builtins,
+        one_field_records(forms.core.type_env),
+      )
     },
   )
   assert.ok(
-    versions > 2 * runs_of(4, fn() { nesting.verify(a.anf) }),
+    versions > 2 * runs_of(4, fn() { nesting.verify(forms.anf) }),
     "one task does a step of generic functions",
   )
 }
 
 fn test_optimizing() Result<Void, String> {
-  a := try programs.compile_source(try program())
+  forms := try programs.compile_source_forms(try program())
   steps_in_one_part([
     .{
       name: "lower to ANF",
       run: fn() {
-        _ := lower_module(a.mono)
+        _ := lower_module(forms.mono)
       },
     },
-    .{ name: "nesting", run: fn() { nesting.verify(a.anf) } },
+    .{ name: "nesting", run: fn() { nesting.verify(forms.anf) } },
     .{
       name: "module variables",
       run: fn() {
-        _ := hold_module_variables(a.anf, a.builtins)
+        _ := hold_module_variables(forms.anf, forms.artifacts.builtins)
       },
     },
     .{
       name: "defers",
       run: fn() {
-        _ := eliminate_defers(a.anf.functions)
+        _ := eliminate_defers(forms.anf.functions)
       },
     },
     .{
       name: "simplify",
       run: fn() {
-        _ := optimize_module(a.anf)
+        _ := optimize_module(forms.anf)
       },
     },
     .{
       name: "helpers",
       run: fn() {
-        _ := find_helpers(a.anf.functions)
+        _ := find_helpers(forms.anf.functions)
       },
     },
     .{
       name: "second versions",
       run: fn() {
-        _ := add_second_versions(a.anf, a.env, a.builtins)
+        _ := add_second_versions(forms.anf, forms.artifacts.env, forms.artifacts.builtins)
       },
     },
     .{
       name: "returned fields",
       run: fn() {
-        _ := return_fields(unchanged(a.anf), a.env, a.builtins)
+        _ := return_fields(unchanged(forms.anf), forms.artifacts.env, forms.artifacts.builtins)
       },
     },
     .{
       name: "records in variables",
       run: fn() {
-        _ := records_in_variables(a.anf, a.env, a.builtins, Dict.new(), no_results)
+        _ := records_in_variables(
+          forms.anf,
+          forms.artifacts.env,
+          forms.artifacts.builtins,
+          Dict.new(),
+          no_results,
+        )
       },
     },
     .{
       name: "dead functions",
       run: fn() {
-        _ := sweep_dead_functions(a.anf)
+        _ := sweep_dead_functions(forms.anf)
       },
     },
   ])

@@ -1,0 +1,441 @@
+//! `@std.http.client`: how a call is built, what is sent, and how an answer is read. A script says what the other side does and how much time
+//! passes, so nothing here has a connection. Those with one are in tools/js_runtime/http_client.test.mjs, because native programs have no client.
+
+use @std.http.client
+use @std.http.client.{Answer, Call, ClientError, Host, Reply, Send}
+use @std.http.request
+use @std.http
+use @std.http.{Handler, Response}
+use @std.json
+use @std.testing.assert as assert
+use @std.testing as runner
+
+// What the other side does at each read. A piece comes after so many milliseconds.
+type Step = { Piece(Int, String), Fails(ClientError) }
+
+type Script = .{
+  steps: Cell<Vector<Step>>,
+  headers: Vector<(String, String)>,
+  now: Cell<Float>,
+  // How long it takes until the head is there.
+  head_ms: Int,
+  // What was sent, the limits of the reads, and how often the answer was closed.
+  sent: Cell<Vector<Call>>,
+  limits: Cell<Vector<Int>>,
+  closed: Cell<Int>,
+}
+
+fn script(steps: Vector<Step>) Script {
+  .{
+    steps: Cell.new(steps),
+    headers: [("Content-Type", "text/plain")],
+    now: Cell.new(5.0),
+    head_ms: 0,
+    sent: Cell.new([]),
+    limits: Cell.new([]),
+    closed: Cell.new(0),
+  }
+}
+
+fn let_pass(s: Script, ms: Int) Void {
+  _ := s.now.update(fn(t) { t + ms.to_float() })
+}
+
+fn host(s: Script) Host {
+  .{
+    now: fn() { s.now.get() },
+    open: fn(call) {
+      _ := s.sent.update(fn(all) { all.append(call) })
+      s.let_pass(s.head_ms)
+      .Ok(
+        Answer.{
+          status: .Created,
+          headers: s.headers,
+          read: fn(ms) { s.read(ms) },
+          close: fn() {
+            _ := s.closed.update(fn(n) { n + 1 })
+          },
+        },
+      )
+    },
+  }
+}
+
+fn read(s: Script, ms: Int) Vector<Byte>!ClientError {
+  _ := s.limits.update(fn(all) { all.append(ms) })
+  case s.steps.get().first() {
+    .None => .Ok([]),
+    .Some(step) => {
+      _ := s.steps.update(fn(all) { all.drop_first() })
+      case step {
+        .Fails(e) => .Err(e),
+        .Piece(after, text) => {
+          s.let_pass(after)
+          .Ok(text.utf8_bytes())
+        },
+      }
+    },
+  }
+}
+
+fn text(r: Response!ClientError) String {
+  case r {
+    .Ok(res) => "${res.status}: ${res.body_text()}",
+    .Err(e) => "error: ${e}",
+  }
+}
+
+fn sent(c: Call) Call {
+  s := script([])
+  _ := c.send_on(s.host())
+  s.sent.get()[0]
+}
+
+fn shown(c: Call) String {
+  "${c.method} ${c.url} | ${c.headers} | ${String.from_utf8(c.body).unwrap()}"
+}
+
+// Why a call is not even sent.
+fn fault(c: Call) String {
+  s := script([])
+  got := c.send_on(s.host())
+  opened := c.open_on(s.host())
+  if s.sent.get().len() > 0 {
+    return "it was sent"
+  }
+  case (got, opened) {
+    (.Err(.BadCall(a)), .Err(.BadCall(b))) => if a == b {
+      a
+    } else {
+      "${a}, or ${b}"
+    },
+    _ => "no BadCall",
+  }
+}
+
+fn all_of(r: Reply) String!ClientError {
+  out := ""
+  for true {
+    piece := try r.read()
+    if piece.is_empty() {
+      break
+    }
+    out = .concat(String.from_utf8(piece).unwrap()).concat("|")
+  }
+  .Ok(out)
+}
+
+there := "http://there/"
+
+// A handler that asks another service, and is told how.
+fn weather(send: Send) Handler {
+  fn(req) {
+    city := req.param("city").unwrap_or("Taipei")
+    case send(client.get("https://weather.example.com/now").with_param("city", city)) {
+      .Ok(res) => http.text("${city}: ${res.body_text().unwrap_or("")}"),
+      .Err(.Timeout) => http.from_status(.GatewayTimeout),
+      .Err(_) => http.from_status(.BadGateway),
+    }
+  }
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("@std.http.client")
+    .test(
+      "a call is a value that is built in a chain",
+      fn() {
+        for (call, want) in [
+          (client.get(there), "GET http://there/ |  | "),
+          (client.post(there), "POST http://there/ |  | "),
+          (client.put(there), "PUT http://there/ |  | "),
+          (client.patch(there), "PATCH http://there/ |  | "),
+          (client.delete(there), "DELETE http://there/ |  | "),
+          (client.call(.Head, there), "HEAD http://there/ |  | "),
+          (
+            client.post(there).with_json(json.object([("name", .Str("é"))])),
+            "POST http://there/ | Content-Type: application/json | {\"name\":\"é\"}",
+          ),
+          (
+            client.post(there).with_form([("a b", "c&d"), ("e", "")]),
+            "POST http://there/ | Content-Type: application/x-www-form-urlencoded | a+b=c%26d&e=",
+          ),
+          (
+            client.get(there).with_header("A", "1").with_header("a", "2").add_header("A", "3"),
+            "GET http://there/ | a: 2, A: 3 | ",
+          ),
+          (client.put(there).with_body("x".utf8_bytes()), "PUT http://there/ |  | x"),
+        ] {
+          try assert.equal(shown(call), want)
+          try assert.equal(shown(sent(call)), want)
+        }
+        limits := client.get(there)
+        try assert.equal((limits.timeout_ms, limits.max_body), (30000, 10485760))
+        changed := limits.with_timeout(7).with_max_body(8)
+        assert.equal((changed.timeout_ms, changed.max_body), (7, 8))
+      },
+    )
+    .test(
+      "a parameter goes into the query, before what follows it",
+      fn() {
+        for (url, want) in [
+          ("http://h", "http://h?q=a+b%26c"),
+          ("http://h/p", "http://h/p?q=a+b%26c"),
+          ("http://h/p?", "http://h/p?q=a+b%26c"),
+          ("http://h/p?x=1", "http://h/p?x=1&q=a+b%26c"),
+          ("http://h/p?x=1&", "http://h/p?x=1&q=a+b%26c"),
+          ("http://h/p#part?", "http://h/p?q=a+b%26c#part?"),
+          ("http://h/p?x=?", "http://h/p?x=?&q=a+b%26c"),
+          ("http://h/p?x#part", "http://h/p?x&q=a+b%26c#part"),
+        ] {
+          try assert.equal(client.get(url).with_param("q", "a b&c").url, want)
+        }
+        twice := client.get(there).with_param("a", "1").with_param("a", "é")
+        assert.equal(twice.url, "http://there/?a=1&a=%C3%A9")
+      },
+    )
+    .test(
+      "a call that is wrong is not sent",
+      fn() {
+        needs_scheme := "an address has to begin with http:// or https://"
+        for url in [
+          "",
+          "there",
+          "/there",
+          "//there/",
+          "file:///etc/hosts",
+          "http:/there",
+          "data:,x",
+          " http://there/",
+        ] {
+          try assert.equal(fault(client.get(url)), needs_scheme)
+        }
+        for url in ["http://", "http:///x", "https://?x", "http://#x", "http://:80/"] {
+          try assert.equal(fault(client.get(url)), "the address has no host")
+        }
+        for url in ["http://a:b@there/", "https://a@there", "http://a@b@there?x"] {
+          try assert.equal(
+            fault(client.get(url)),
+            "an address cannot have a name or a password in it, use the header `Authorization`",
+          )
+        }
+        for url in ["http://there/\r\nX: y", "http://there/a\tb", "http://there\\@here/"] {
+          try assert.equal(
+            fault(client.get(url)),
+            "the address has a control character or a `\\` in it",
+          )
+        }
+        for method in ["", "A B", "CONNECT", "trace", "TRACK"] {
+          try assert.equal(
+            fault(client.call(.Other(method), there)),
+            "a call cannot have the method '${method}'",
+          )
+        }
+        x := "x".utf8_bytes()
+        try assert.equal(
+          fault(client.get(there).with_body(x)),
+          "a call with GET cannot have a body",
+        )
+        try assert.equal(
+          fault(client.call(.Head, there).with_body(x)),
+          "a call with HEAD cannot have a body",
+        )
+        try assert.equal(
+          fault(client.get(there).with_header("A", "b\r\nC: d")),
+          "the value of the header `A` has a control character",
+        )
+        assert.equal(
+          fault(client.get(there).with_header("A b", "")),
+          "a header cannot have the name 'A b'",
+        )
+      },
+    )
+    .test(
+      "addresses that are fine",
+      fn() {
+        for url in [
+          "HTTP://there",
+          "https://there:8080/a@b?c@d#e@f",
+          "http://[::1]:80/",
+          "http://there?a@b",
+          "http://there/é b",
+        ] {
+          try assert.equal(sent(client.get(url)).url, url)
+        }
+        .Ok
+      },
+    )
+    .test(
+      "the client decides about the headers of the connection",
+      fn() {
+        call := client.post(there).with_header("X-A", "1")
+        for name in [
+          "host",
+          "Content-Length",
+          "TRANSFER-ENCODING",
+          "Connection",
+          "Keep-Alive",
+          "Accept-Encoding",
+        ] {
+          call = .with_header(name, "x")
+        }
+        assert.equal(sent(call).headers.to_string(), "X-A: 1")
+      },
+    )
+    .test(
+      "an answer is a response, whatever its status",
+      fn() {
+        s := script([.Piece(0, "ab"), .Piece(0, "c")])
+        res := client.get(there).send_on(s.host()).unwrap()
+        try assert.equal(res.status, .Created)
+        try assert.equal(res.headers.get("content-type"), .Some("text/plain"))
+        try assert.equal(res.body_text(), .Some("abc"))
+        try assert.equal(s.closed.get(), 1)
+
+        // Without a body.
+        res = client.get(there).send_on(script([]).host()).unwrap()
+        case res.body {
+          .Empty => .Ok,
+          _ => .Err("not Empty"),
+        }
+      },
+    )
+    .test(
+      "one that breaks off is an error, and never a short answer",
+      fn() {
+        s := script([.Piece(0, "ab"), .Fails(.Other("it broke off"))])
+        try assert.equal(text(client.get(there).send_on(s.host())), "error: it broke off")
+        assert.equal(s.closed.get(), 1)
+      },
+    )
+    .test(
+      "the time limit is for all of a call",
+      fn() {
+        call := client.get(there).with_timeout(100)
+        s := script([.Piece(30, "a"), .Piece(40, "b"), .Piece(0, "c")])
+        s.head_ms = 10
+        try assert.equal(text(call.send_on(s.host())), "201 Created: Some(abc)")
+        try assert.equal(s.limits.get(), [90, 60, 20, 20])
+
+        s = script([.Piece(30, "a"), .Piece(70, "b"), .Piece(0, "c")])
+        try assert.equal(text(call.send_on(s.host())), "error: timeout")
+        try assert.equal(s.closed.get(), 1)
+
+        s = script([])
+        s.head_ms = 100
+        try assert.equal(text(call.send_on(s.host())), "error: timeout")
+        try assert.equal(s.closed.get(), 1)
+        assert.equal(s.limits.get(), [])
+      },
+    )
+    .test(
+      "an answer can be as long as the limit",
+      fn() {
+        steps: Vector<Step> = [.Piece(0, "abc"), .Piece(0, "def"), .Piece(0, "ghi")]
+        s := script(steps)
+        try assert.equal(
+          text(client.get(there).with_max_body(9).send_on(s.host())),
+          "201 Created: Some(abcdefghi)",
+        )
+        s = script(steps)
+        try assert.equal(
+          text(client.get(there).with_max_body(5).send_on(s.host())),
+          "error: the answer is longer than allowed",
+        )
+
+        // It reads no further.
+        try assert.equal(s.steps.get().len(), 1)
+        assert.equal(s.closed.get(), 1)
+      },
+    )
+    .test(
+      "a reply gives its pieces, and then nothing",
+      fn() {
+        s := script([.Piece(0, "ab"), .Piece(900, "c")])
+        s.head_ms = 900
+        reply := client.get(there).with_timeout(1000).with_max_body(1).open_on(s.host()).unwrap()
+        try assert.equal(reply.status, .Created)
+        try assert.equal(reply.headers.get("Content-Type"), .Some("text/plain"))
+        try assert.equal(s.limits.get(), [])
+        try assert.equal(all_of(reply), .Ok("ab|c|"))
+
+        // The limit is for each piece.
+        try assert.equal(s.limits.get(), [1000, 1000, 1000])
+        try assert.equal(reply.read(), .Ok([]))
+        try assert.equal(s.limits.get().len(), 3)
+        try assert.equal(s.closed.get(), 1)
+        reply.close()
+        assert.equal(s.closed.get(), 1)
+      },
+    )
+    .test(
+      "a reply that is closed or broke gives only errors",
+      fn() {
+        s := script([.Piece(0, "ab"), .Piece(0, "c")])
+        reply := client.get(there).open_on(s.host()).unwrap()
+        _ := reply.read()
+        reply.close()
+        reply.close()
+        try assert.equal(reply.read(), .Err(.Other("the reply is closed")))
+        try assert.equal((s.closed.get(), s.steps.get().len()), (1, 1))
+
+        s = script([.Fails(.Timeout), .Piece(0, "late")])
+        reply = client.get(there).open_on(s.host()).unwrap()
+        try assert.equal(reply.read(), .Err(.Timeout))
+        try assert.equal(reply.read(), .Err(.Timeout))
+        assert.equal(s.closed.get(), 1)
+      },
+    )
+    .test(
+      "a reply that is closed while somebody reads gives nothing of what comes then",
+      fn() {
+        for what_comes in [Result.Ok("late".utf8_bytes()), .Err(ClientError.Other("it broke off"))] {
+          close: Cell<fn() Void> = Cell.new(fn() {})
+          h := script([]).host()
+          h.open = fn(_) {
+            .Ok(
+              Answer.{
+                status: .Ok,
+                headers: [],
+                read: fn(_) {
+                  close_it := close.get()
+                  close_it()
+                  what_comes
+                },
+                close: fn() {},
+              },
+            )
+          }
+          reply := client.get(there).open_on(h).unwrap()
+          close.set(reply.close)
+          try assert.equal(reply.read(), .Err(.Other("the reply is closed")))
+        }
+        .Ok
+      },
+    )
+    .test(
+      "a handler that asks another service is tested with a function in its place",
+      fn() {
+        ask := fn(send: Send) { weather(send)(request.new(.Get, "/?city=New+York")) }
+        asked: Cell<String> = Cell.new("")
+        fine := ask(fn(call) {
+          asked.set(call.url)
+          .Ok(http.text("sunny"))
+        })
+        try assert.equal(fine.body_text(), .Some("New York: sunny"))
+        try assert.equal(asked.get(), "https://weather.example.com/now?city=New+York")
+        try assert.equal(
+          ask(fn(_) {
+            .Err(.Timeout)
+          }).status,
+          .GatewayTimeout,
+        )
+        assert.equal(
+          ask(fn(_) {
+            .Err(.Other("no"))
+          }).status,
+          .BadGateway,
+        )
+      },
+    )
+}

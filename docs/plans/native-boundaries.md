@@ -54,9 +54,10 @@ Steps 6 and 7 meet here, and calls of C libraries.
   After an overflow the handler runs on a stack of its own, where `TW_STATE` is not the one of the task: it starts from the context that was interrupted.
 - Frames of C libraries are skipped and do not end the walk.
 - A trace is a `struct tw_trace` on the stack of whoever makes it, and that of an overflow is at the start of the stack that ran out. So nothing about an error is shared between
-  threads until it ends the program. Two things exist once: `latest` in `tw_tasks` (`twinkle_scheduler.h`), the last task that had a turn, for deadlocks, which goes where the queues go;
-  and `tw_report`, the error that ends the program. The first thread that wants to end the program takes it (`tw_only_one_ends`), together with
-  the lock of the output, and gives neither back. The others may go on until the end, as in Go, but print nothing any more. The one that ends the program needs no lock that others can have.
+  threads until it ends the program. For a deadlock, each task has the number of its last stop, and the trace is the one of whoever stopped last among those that still wait.
+  One thing exists once: `tw_report`, the error that ends the program. The first thread that wants to end the program takes it (`tw_only_one_ends`), together with
+  the lock of the output, and gives neither back. The others may go on until the end, as in Go, but print nothing any more. The one that ends the program needs no lock that others can have:
+  a thread that comes too late gives back that of the output, if it was printing.
 
 The calls are in `twinkle_trace.c`. Tasks and C libraries only use them:
 

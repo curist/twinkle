@@ -124,3 +124,11 @@ pub fn has_c_version(imp: ImportDef) Bool {
   known(imp.module).contains(imp.name)
     and (imp.module != "Math" or imp.params.concat(imp.results).all(is_float))
 }
+
+/// What a program has to do without, if this function has no version in C.
+pub fn without(imp: ImportDef) String {
+  if imp.module == "twinkle_runtime" and ["http_open", "http_read", "http_close"].contains(imp.name) {
+    return "no `@std.http.client` yet, because it has no TLS. Programs that run as Wasm have it"
+  }
+  "no host function `${imp.module}.${imp.name}`"
+}

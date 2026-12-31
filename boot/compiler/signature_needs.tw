@@ -9,7 +9,7 @@ use lib.source.span
 use lib.source.span.{Span}
 
 use .builtin_refs
-use .checker.{CheckResult}
+use .check_result.{CheckResult}
 use .contracts.{BuiltinContract}
 use .dict_keys.{HashedType, is_key_type, unsupported_key_error}
 use .equality.{has_primitive_eq, is_eq_signature}

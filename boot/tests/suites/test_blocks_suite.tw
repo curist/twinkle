@@ -196,7 +196,7 @@ fn both(name: String, files: Vector<(String, String)>) (String, String)!String {
 fn output(program: Result<PipelineArtifacts, CompileError>) (Vector<Byte>, String, String)!String {
   artifacts := try program.map_err(format_compile_error)
   artifacts.strip_debug = true
-  c := case pipeline.emit_c(artifacts, true) {
+  c := case pipeline.link(artifacts).emit_c(true) {
     .Ok(files) => files
       .map(fn(f) {
         "${f.name}\n${f.text}"

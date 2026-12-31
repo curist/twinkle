@@ -43,6 +43,10 @@ void tw_start_output(void) {
   // A function that does nothing, so that writing gives an error instead. Programs that this one starts do not inherit it, as
   // they would if the signal were ignored.
   struct sigaction action = {.sa_handler = on_broken_pipe, .sa_flags = SA_RESTART | SA_ONSTACK};
+#ifdef TW_TSAN
+  // The sanitizer ends the program with an error of its own if this signal comes while it does something else for the thread.
+  action.sa_handler = SIG_IGN;
+#endif
   sigaction(SIGPIPE, &action, 0);
 
   // If one of the three is closed, the next file that the program opens would take its place, and get what it prints.
@@ -85,6 +89,29 @@ static int put_in_room(const char *bytes, size_t length, bool line) {
   return put(stdout, bytes, length, line);
 }
 
+#ifdef TW_CHECK_STOPS
+static bool is_kept;
+static void check_may_print(void) {
+  if (is_kept && !tw_ends_program(TW_STATE->room.thread)) tw_wrong("a thread prints while another one ends the program");
+}
+#else
+#define check_may_print() ((void)0)
+#endif
+// For whoever ends the program. The lock is never given back, so nobody else prints any more.
+void tw_keep_output(void) {
+  flockfile(stdout);
+#ifdef TW_CHECK_STOPS
+  is_kept = true;
+#endif
+}
+// For one that wanted to end it as well, in the middle of what it prints.
+void tw_give_output(void) {
+  struct tw_thread *me = TW_STATE->room.thread;
+  if (!me->has_output) return;
+  me->has_output = false;
+  funlockfile(stdout);
+}
+
 // All that can wait for the reader. Gives the error, or 0.
 static __attribute__((noinline)) int write_outside(FILE *stream, const char *bytes, size_t length, bool line) {
   int error = 0;
@@ -92,6 +119,7 @@ static __attribute__((noinline)) int write_outside(FILE *stream, const char *byt
   tw_check_outside();
   flockfile(stdout);
   TW_STATE->room.thread->has_output = true;
+  check_may_print();
   if (stream == stdout) {
     if (!fits(length + line) || others_printed) error = empty();
     if (!error && fits(length + line)) {
@@ -130,6 +158,7 @@ void tw_write(FILE *stream, const char *bytes, size_t length, bool line) {
   // What fits goes nowhere yet, and nobody waits for it.
   if (stream == stdout && !__atomic_load_n(&others_printed, __ATOMIC_RELAXED) && !ftrylockfile(stdout)) {
     TW_STATE->room.thread->has_output = true;
+    check_may_print();
     int error = 0;
     bool is_done = fits(length + line);
     if (is_done) error = put_in_room(bytes, length, line);
@@ -141,6 +170,3 @@ void tw_write(FILE *stream, const char *bytes, size_t length, bool line) {
   int error = write_outside(stream, bytes, length, line);
   if (error) failed(error);
 }
-
-// For whoever ends the program. The lock is never given back, so nobody else prints any more.
-void tw_keep_output(void) { flockfile(stdout); }

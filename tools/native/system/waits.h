@@ -33,7 +33,8 @@ ssize_t test_send(int fd, const void *from, size_t length);
 int test_getsockopt(int fd, int *error);
 int test_getaddrinfo(const char *host, const struct addrinfo *hints, struct addrinfo **found);
 void test_freeaddrinfo(struct addrinfo *found);
-int test_pthread_create(const char *name, void *(*f)(void *));
+ssize_t test_write(int fd, const void *from, size_t length);
+int test_pthread_create(const char *name, void *(*f)(void *), void *value);
 int test_posix_spawnp(pid_t *process);
 pid_t test_waitpid(pid_t process, int *status);
 int test_waitid(pid_t process, siginfo_t *about);
@@ -42,6 +43,7 @@ _Noreturn void test_exit(int code);
 #define clock_gettime(clock, now) test_clock_gettime(clock, now)
 #define poll(asked, count, ms) test_poll(asked, count, ms)
 #define read(fd, to, most) test_read(fd, to, most)
+#define write(fd, from, length) test_write(fd, from, length)
 #define pipe(ends) test_pipe(ends)
 #define close(fd) test_close(fd)
 #define fcntl(fd, ...) test_fcntl(fd, __VA_ARGS__, 0)
@@ -57,7 +59,7 @@ _Noreturn void test_exit(int code);
 #define getsockopt(fd, level, option, error, size) test_getsockopt(fd, error)
 #define getaddrinfo(host, port, hints, found) test_getaddrinfo(host, hints, found)
 #define freeaddrinfo(found) test_freeaddrinfo(found)
-#define pthread_create(thread, options, f, value) test_pthread_create(#f, f)
+#define pthread_create(thread, options, f, value) test_pthread_create(#f, f, value)
 #define posix_spawnp(process, ...) test_posix_spawnp(process)
 #define waitpid(process, status, how) test_waitpid(process, status)
 #define waitid(kind, process, about, how) test_waitid((pid_t)(process), about)

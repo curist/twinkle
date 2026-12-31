@@ -1,7 +1,9 @@
-// The app, called as a function, and a few conversations with the server through a real socket. Runs on both backends:
+// The app, called as a function, and a few conversations with the server through a real socket. Nothing here sends with the client, so this runs on
+// both backends:
 //
 //   cd examples/web && twk test
 //   tools/native/check.py examples/web/tests/main.tw
+use @std.http.client.{Call, ClientError}
 use @std.http.request
 use @std.http
 use @std.http.{Handler, Request, Response}
@@ -15,11 +17,22 @@ use app
 use app.{Services}
 use users
 use users.{Users}
+use weather_service
 
 // ── The app without a server ───────────────────────────────────────────
 
 fn services(names: Vector<String>) Services {
-  .{ users: users.in_memory(names), admin_token: "secret", pause: fn(_) {} }
+  .{
+    users: users.in_memory(names),
+    admin_token: "secret",
+    pause: fn(_) {},
+    weather: .{ url: "http://weather", send: to_the_service },
+  }
+}
+
+// The other service, called as a function too.
+fn to_the_service(call: Call) Response!ClientError {
+  .Ok(weather_service.app(request.new(call.method, call.url.replace("http://weather", ""))))
 }
 
 fn ask(s: Services, req: Request) Response {
@@ -175,6 +188,44 @@ suite := runner
     },
   )
   .test(
+    "the weather comes from another service",
+    fn() {
+      s := services([])
+      for (path, want) in [
+        ("/weather?city=Taipei", "Taipei: 24 degrees"),
+        ("/weather?city=New+York", "New York: 3 degrees"),
+        ("/weather", "Taipei: 24 degrees"),
+      ] {
+        page := ask(s, request.new(.Get, path))
+        try assert.equal(page.status, .Ok)
+        try assert.str_contains(text_of(page), want)
+      }
+      page := ask(s, request.new(.Get, "/weather?city=%3Cb%3E"))
+      try assert.equal(page.status, .NotFound)
+      assert.str_contains(text_of(page), "Nobody knows the weather in &lt;b&gt;.")
+    },
+  )
+  .test(
+    "without the other service the page says so",
+    fn() {
+      s := services([])
+      for (answer, status, want) in [
+        (Result.Err(ClientError.Timeout), http.Status.GatewayTimeout, "takes too long"),
+        (.Err(ClientError.Other("secret")), .BadGateway, "gives no answer"),
+        (.Ok(http.from_status(.InternalServerError)), .BadGateway, "gives no answer"),
+        (.Ok(http.text("not JSON")), .BadGateway, "gives no answer"),
+        (.Ok(http.json(json.object([]))), .BadGateway, "gives no answer"),
+      ] {
+        s.weather.send = fn(_) { answer }
+        page := ask(s, request.new(.Get, "/weather?city=Taipei"))
+        try assert.equal(page.status, status)
+        try assert.str_contains(text_of(page), want)
+        try assert.is_false(text_of(page).contains("secret"))
+      }
+      .Ok
+    },
+  )
+  .test(
     "only an admin deletes users",
     fn() {
       s := services(["Ada", "Bob"])
@@ -200,6 +251,28 @@ suite := runner
       s.admin_token = ""
       try assert.equal(ask(s, req.with_header("Authorization", "Bearer ")).status, .Unauthorized)
       .Ok
+    },
+  )
+  .test(
+    "of all who delete a user at the same time, one hears that there was one",
+    fn() {
+      ids := 1..501
+      u := users.in_memory(collect id in ids {
+        "user ${id}"
+      })
+      at_once := collect _ in 0..8 {
+        Task.spawn(fn() {
+          found := 0
+          for id in ids {
+            if u.remove(id) {
+              found = .inc()
+            }
+          }
+          found
+        })
+      }
+      found := at_once.map(fn(task) { task.await() })
+      assert.equal(found.fold(0, fn(a, b) { a + b }), 500)
     },
   )
   .test(

@@ -2,6 +2,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -130,6 +131,33 @@ case r { .Ok(_) => println("never"), .Err(_) => println("never") }
   } finally {
     (await accepted).destroy();
     goOn.close();
+  }
+});
+
+// The server sends only the start of its answer, and a task of the program waits for more.
+test("exit: a call to another server does not hold up the host", async () => {
+  const server = createHttpServer((_, response) => response.writeHead(200).write("some"));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const got = await inHost(await compiled("http_call", { source: `
+use @std.http.client
+use @std.proc
+reply := client.get(proc.args()[1]).open().unwrap()
+got: Channel<Int> = Channel.new()
+_ := Task.spawn(fn() {
+  for true {
+    _ := got.send((reply.read)().unwrap().len())
+  }
+  println("never")
+})
+_ := got.recv()
+r := Task.spawn(fn() { proc.exit(3) }).try_await()
+case r { .Ok(_) => println("never"), .Err(_) => println("never") }
+` }), [`http://127.0.0.1:${server.address().port}`]);
+    assert.deepEqual(got, { code: 0, output: "the host goes on after 3\n" });
+  } finally {
+    server.closeAllConnections();
+    server.close();
   }
 });
 

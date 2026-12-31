@@ -282,13 +282,8 @@ void tw_channel_close(tw_ref r) {
 
 // ── What the collector has to know ────────────────────────────────────────────────────────
 
-static void add_stack_of(const struct task *t, void (*words)(char *, char *)) {
-  // One that has not started has no stack, and the collector itself looks at those of the threads.
-  if (t->place) words(t->place, (char *)t->stack);
-}
-
 static void look_at(const struct task *t, void (*reference)(tw_ref), void (*words)(char *, char *)) {
-  add_stack_of(t, words);
+  tw_look_at_stack(t, words);
   reference(t->value);
   reference((tw_ref)t->failure);
   reference((tw_ref)t->seen_as);

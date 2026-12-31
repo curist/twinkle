@@ -20,11 +20,11 @@ fn made(result: Result<PipelineArtifacts, CompileError>) PipelineArtifacts {
 }
 
 fn wasm() Vector<Byte> {
-  pipeline.emit_wasm(made(pipeline.compile_entry_path(path)))
+  pipeline.emit_wasm(pipeline.link(made(pipeline.compile_entry_path(path))))
 }
 
 fn c() Vector<Byte> {
-  case pipeline.emit_c(made(pipeline.compile_entry_path_native(path)), false) {
+  case pipeline.emit_c(pipeline.link(made(pipeline.compile_entry_path_native(path))), false) {
     .Ok(files) => files
       .map(fn(f) {
         "${f.name}\n${f.text}"

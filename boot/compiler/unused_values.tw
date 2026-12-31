@@ -6,7 +6,7 @@
 //! which `unused-must-use` looks at, but only about expressions that show all they do.
 
 use compiler.ast.{BinOp, Expr, RecordEntry, UnOp}
-use compiler.lint.{LintFinding}
+use compiler.lint_finding.{LintFinding}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span.{Span}

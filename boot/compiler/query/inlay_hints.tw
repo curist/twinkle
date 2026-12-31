@@ -2,7 +2,7 @@
 //! and parameter name hints at call sites.
 
 use compiler.ast.{Block, CollectExpr, Expr, ForStmt, FunctionDecl, Item, LetStmt, Param, Stmt}
-use compiler.checker.{CheckResult}
+use compiler.check_result.{CheckResult}
 use compiler.mono_type.{MonoType}
 use compiler.query.call_resolve
 use compiler.query.semantic.{SemanticSnapshot}

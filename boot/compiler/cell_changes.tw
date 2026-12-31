@@ -2,7 +2,7 @@
 //! as long as the names in there mean the same variables.
 
 use compiler.ast.{Block, Expr, Stmt, rebinds_of}
-use compiler.checker.{CheckResult}
+use compiler.check_result.{CheckResult}
 use compiler.lint.{same_path}
 
 /// `x` in `x.f`, if this calls the function that the compiler knows as `name`.

@@ -77,6 +77,36 @@ fn test_module_circular_import_detected() {
     );
 }
 
+/// `type Point = shapes.Point` stands for the type of another module, also through a second one
+#[test]
+fn test_alias_with_the_name_of_an_imported_type() {
+    let result = lower("alias_same_name/main.tw");
+    assert!(result.is_ok(), "Expected lower to pass: {:?}", result.err());
+}
+
+/// a type parameter hides an alias with the same name
+#[test]
+fn test_alias_with_the_name_of_a_type_parameter() {
+    let result = check("alias_circle/parameter.tw");
+    assert!(result.is_ok(), "Expected check to pass: {:?}", result.err());
+}
+
+#[test]
+fn test_circular_aliases_are_rejected() {
+    for (file, names) in [
+        ("alias_circle/itself.tw", &["Loop"][..]),
+        ("alias_circle/two.tw", &["First", "Second"][..]),
+        // The names of types with a meaning of their own in the standard library
+        ("alias_circle/view.tw", &["I64View"][..]),
+    ] {
+        let err = check(file).expect_err(file);
+        for name in names {
+            let expected = format!("Circular type alias: {name}");
+            assert!(err.contains(&expected), "{file}: no `{expected}` in {err}");
+        }
+    }
+}
+
 /// private type from an imported module must be inaccessible
 #[test]
 fn test_module_private_type_rejected() {

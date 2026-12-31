@@ -24,14 +24,15 @@ type Program = Vector<(String, String)>
 root: String = own_folder.of("module_names")
 
 fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
-  try fs.mkdirp("${root}/p").map_err(fn(_) { "no directory for the test" })
-  try fs.mkdirp("${root}/q").map_err(fn(_) { "no directory for the test" })
+  folder := own_folder.new("module_names")
+  try fs.mkdirp("${folder}/p").map_err(fn(_) { "no directory for the test" })
+  try fs.mkdirp("${folder}/q").map_err(fn(_) { "no directory for the test" })
 
   for (name, source) in modules {
-    try fs.write_text("${root}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
+    try fs.write_text("${folder}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
   }
 
-  got := try codegen_harness.run_path_exit_code("${root}/main.tw")
+  got := try codegen_harness.run_path_exit_code("${folder}/main.tw")
 
   if got == expected {
     .Ok

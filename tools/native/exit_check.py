@@ -7,7 +7,6 @@
 - parallel/leave.tw, natively and on several threads: tasks that never end by themselves, and several calls at the same time. For
   these the build has -DTW_CHECK_ENDS, so that no call goes on before all are there.
 
-
 Then mistakes in both runtimes. Each of them has to be noticed for the right reason.
 
     tools/native/exit_check.py
@@ -32,14 +31,15 @@ with open(f'{HERE}/system/exit.json') as f:
     WANTED = {case: (want['output'], want['code']) for case, want in json.load(f).items()}
 WANTED['all output'] = (''.join(f'{i} {9 * "0123456789"}\n' + (f'error {i}\n' if i % 1000 == 999 else '') for i in range(3000)) + 'no line break', 3)
 THREADS = ['-O2', '-DTW_THREADS=8', '-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS']
-MEET = [*THREADS, '-DTW_CHECK_ENDS=4']
+# How many tasks end the program at the same time, by the case.
+MEETING = {'at the same time': 8, 'others print meanwhile': 4}
 OTHERS = ['others compute', 'others make objects', 'others print']
 
 # A name, the program and its case, the file, what is changed in it, and what the program then prints.
 MISTAKES = [
     ('an exit is an error of the task', CASES, 'try_await', 'twinkle_host.h', r'  tw_exit\(\(int\)\(code & 255\)\);', '  tw_trap("an error");', r'^never: Err\(an error\)$'),
     ('the exit code is that of any other end', CASES, 'try_await', 'twinkle_host.h', r'tw_exit\(\(int\)\(code & 255\)\)', 'tw_exit(0)', None),
-    ('what was printed is lost', CASES, 'all output', 'twinkle.c', r'(tw_only_one_ends\(\);\n)  tw_flush_output\(\);\n', r'\1', None),
+    ('what was printed is lost', CASES, 'all output', 'twinkle.c', r'(tw_check_ends\(\);\n)  tw_flush_output\(\);\n', r'\1', None),
     ('every thread ends the program', LEAVE, 'at the same time', 'twinkle.c', r'if \(__atomic_compare_exchange_n\(&ends, &nobody, me, [^;{]*\) \{', 'if ((ends = me)) {',
      r'^internal: several threads end the program$'),
 ]
@@ -50,6 +50,7 @@ MISTAKES_IN_JS = [
     ('timers go on', 'exit: others wait outside', 'runtime.mjs', r'end\.onEnd\(\(\) => clearTimeout\(timer\)\)', '() => {}', 'still open: Timeout'),
     ('input goes on', 'exit: others wait outside', 'node_host.mjs', r'process\.stdin\.pause\(\);', '{}', 'still open: input'),
     ('connections stay open', 'exit: others wait outside', 'runtime.mjs', r'\n      runtime\.end\.onEnd\(\(\) => opened\.end\(\)\);', '', 'still open: .*TCP'),
+    ('calls to other servers stay open', 'exit: a call to another server', 'runtime.mjs', r'\n        runtime\.end\.onEnd\(\(\) => opened\.end\(\)\);', '', 'still open: .*TCP'),
     ('the end of another program is awaited', 'exit: another program', 'node_host.mjs', r'child\.unref\(\);', '', 'still open: ProcessWrap'),
     ('the output of another program is awaited', 'exit: another program', 'node_host.mjs', r'\n      child\.stdout\?\.destroy\(\);', '', 'still open: PipeWrap'),
     ('a Wasm program goes on without the one that runs it', 'exit: a Wasm program', 'runtime.mjs', r', runBy: end \}\)', ' })', 'still open: .*TCP'),
@@ -77,6 +78,11 @@ MISTAKES_IN_JS = [
     ('a full memory is no reason', 'twk test: each way to fail', 'test_process.mjs', r'/out of memory/i\.test\(said\)', 'false', 'the process of the test ended with'),
     ('nobody says which test was interrupted', 'twk test: who interrupts', 'test_process.mjs', r'process\.stderr\.write\(`.*\);', '', 'interrupted while this was running'),
 ]
+
+
+def meeting(case):
+    """The options for a case of leave.tw in which several tasks end the program."""
+    return [*THREADS, f'-DTW_CHECK_ENDS={MEETING[case]}']
 
 
 def main():
@@ -117,9 +123,10 @@ def main():
             """For leave.tw, where some of the output depends on who is faster."""
             output, code = got
             lines = output.splitlines()
-            if case == 'at the same time':
-                ends = {f'task {i}': 10 + i for i in range(4)}
-                right = code in ends.values() and sorted(lines) == sorted(ends)
+            if case in MEETING:
+                ends = {f'task {i}': 10 + i for i in range(MEETING[case])}
+                printed = [line for line in lines if not re.fullmatch('line of [0-3]', line)]
+                right = code in ends.values() and sorted(printed) == sorted(ends) and output.endswith('\n') and (case == 'others print meanwhile' or printed == lines)
             elif case == 'others print':
                 right = code == 3 and lines.count('before') == 1 and all(re.fullmatch('before|line of [0-4]', line) for line in lines) and output.endswith('\n')
             else:
@@ -132,9 +139,9 @@ def main():
         for (how, case), got in zip(runs, pool.map(lambda r: run([programs[r[0]], r[1]]), runs)):
             report(f'{how}, {case}', differs(got, WANTED[case]))
 
-        leave = {'others': build('leave', LEAVE, THREADS), 'meet': build('meet', LEAVE, MEET)}
-        runs = [(case, leave['others'], environment) for case in OTHERS for environment in ({}, often('range'))]
-        runs.append(('at the same time', leave['meet'], {}))
+        leave = build('leave', LEAVE, THREADS)
+        runs = [(case, leave, environment) for case in OTHERS for environment in ({}, often('range'))]
+        runs += [(case, build(f'meet_{count}', LEAVE, meeting(case)), {}) for case, count in MEETING.items()]
         for case, exe, environment in runs:
             found = pool.map(lambda _: problem_of(case, run([exe, case], environment)), range(args.times))
             report(f'8 threads{", often checked" if environment else ""}, {case}', next(filter(None, found), None))
@@ -144,7 +151,7 @@ def main():
             here = f'{folder}/mistake_{n}'
             if problem := copy_of_runtime(here, file, pattern, replacement):
                 return problem
-            got = run([build(f'mistake_{n}_program', source, MEET if source == LEAVE else BUILDS['O0'], here), case])
+            got = run([build(f'mistake_{n}_program', source, meeting(case) if source == LEAVE else BUILDS['O0'], here), case])
             if says:
                 return None if re.search(says, got[0], re.M) else f'nobody notices it: {got}'
             return None if differs(got, WANTED[case]) else 'nobody notices it'

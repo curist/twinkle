@@ -1866,15 +1866,24 @@ of the two mutable reference types, alongside `@std.buffer`'s `Buffer`; see §2)
 If multiple names refer to the same cell, an update through one is visible through
 all of them. `==` compares cells by identity, not by content. A `Cell` does **not**
 change update-sugar semantics — `x.y = v`, `arr[i] = v`, and `m[k] = v` still
-rebuild-and-rebind. `update` returns the value that it stored. The operations
-(`Cell.new`/`get`/`set`/`update`) are in
+rebuild-and-rebind. The operations (`Cell.new`/`get`/`set`/`update`) are in
 [docs/API.md](API.md).
+
+A cell can be shared between tasks (§15). `get` and `set` read and write the whole
+value. `update(f)` replaces the value by `f(value)` in one step, and returns the value
+that it stored. If another task changed the cell meanwhile, `f` is called again with
+the new value. **So `f` can run more than once**, and should only calculate: output,
+waiting, or a change to another cell or a buffer would happen again each time. **Keep it
+short:** if others change the cell all the time, a function that takes long can be too late
+again and again. For long work let one task own the data and send it requests. A `get`
+followed by a `set` is two steps, and a change between them is lost. There is no step
+over two cells. What has to change together goes into one record in one cell.
 
 The function that `update` calls must not change the same cell, with `set` or with
 another `update`. That is a runtime error, also if the change is in a function that
 it calls, or in the update of another cell. Otherwise one of the two changes would
-be lost. The function may read the cell, which still has the old value, and may
-change other cells. `twk lint` reports a change that stands in the function itself.
+be lost. The function may read the cell, which still has the old value. `twk lint`
+reports a change that stands in the function itself.
 
 ```tw
 total := Cell.new(1)
@@ -2175,14 +2184,49 @@ as `x & (mask == 0)`; write bit tests with explicit parentheses: `(x & mask) == 
 
 ## 15. Concurrency
 
-Twinkle provides **cooperative** concurrency through two compiler-recognized
-prelude types, `Task<T>` and `Channel<T>`. Tasks run on a single program thread
-and are **not** CPU-parallel; they interleave only at explicit task points. Full
-signatures are in [docs/API.md](API.md).
+Twinkle provides concurrency through two compiler-recognized prelude types,
+`Task<T>` and `Channel<T>`. Tasks may run at the same time on several cores, or
+take turns on one. **A program must not rely on either.** Native programs use
+several cores, Wasm programs use one. Full signatures are in [docs/API.md](API.md).
+
+What holds everywhere:
+
+* Values cannot change, so every task can use any value without a lock and never
+  sees one half-made.
+* What a task did before it sent a value, stored it in a cell or ended is visible
+  to the task that received the value, read it from the cell or awaited the result.
+* Values that one task sends into a channel are received in the order in which they
+  were sent. Between tasks there is no order, except the one they make by waiting
+  for each other.
+* One call of `println` prints its text and the line break in one piece. Lines of
+  different tasks may come in any order.
+* An `await`, a send or a receive that does not have to wait may go on without
+  giving others a turn.
+
+What does not hold:
+
+* Another task may run between any two operations, also where nothing waits.
+  `if c.get() == 0 { c.set(1) }` can happen in two tasks at once. Use
+  `c.update(..)` (§13.6), or let one task own the data and send it requests.
+* A loop that waits for another task by looking at a cell may never end: where tasks
+  take turns, the others never get one. Wait with a channel or `await`. If it has to
+  be a loop, call `Task.yield()` in it.
+* `Task.yield()` does not mean that all others have run when it returns, or that any
+  of them has come to a certain place.
+* Which tasks run first, and how long, is not defined, and can differ each time.
+* A call into the system or of a C function that waits by itself, as opening or reading
+  a named pipe does, can hold up the others: on Wasm all of them, and in native programs
+  when as many tasks are in such calls as there are processors. If the call can only end
+  after another task has done something, the program can wait for ever, and this is not
+  reported as a deadlock. Time, standard input, connections and `proc.run` do not
+  count: there only the task waits.
+
+An error at the top level, or `proc.exit` there, ends the program at once, also in
+the middle of what other tasks do.
 
 ### Tasks
 
-`Task<T>` is a handle to a computation that runs cooperatively:
+`Task<T>` is a handle to a computation:
 
 * `Task.spawn(f: fn() T) Task<T>` — start `f` as a task and return a handle.
 * `Task.await(t: Task<T>) T` — suspend the current task until `t` completes, then
@@ -2194,23 +2238,19 @@ signatures are in [docs/API.md](API.md).
   plain trap message rather than a rendered source-mapped trace. This recovery
   boundary is specific to spawned tasks; traps remain uncatchable within the
   task's own control flow.
-* `Task.yield() Void` — yield control to the scheduler so another runnable task
-  can make progress.
+* `Task.parallelism() Int` — how many tasks can really run at once: the number of
+  threads that a native program has for its tasks, and 1 on Wasm, whatever the host
+  is. It is at least 1, and stays the same while a program runs. To ask starts
+  nothing. What a program calculates must not depend on it, only how it divides the
+  work.
+* `Task.yield() Void` — give other tasks a turn, if any of them can go on. Input,
+  connections and time are looked after as well.
 
 `proc.exit(code)` is not a failure of a task. It ends the whole program with this exit code,
 whichever task calls it, and whether others wait for that task with `await`, with `try_await` or not
 at all. What was printed before the call is written. Other tasks do not get to finish, and no
 `defer` runs. If tasks on several threads call it at the same time, the first call counts. A task that
 only wants to end itself returns.
-
-Control switches between tasks only at these **task points** (`await`, `yield`), at
-channel operations (below) or at task-aware host operations (e.g. `time.sleep`, connections, stdin
-reads). Between task points a task runs without interruption, so ordinary immutable
-values are never observed mid-update by another task.
-
-An `await`, a send or a receive that does not have to wait does not switch: the task goes
-on. A loop that polls, for example a channel or a cell that another task fills, must
-therefore call `Task.yield()`, or the other tasks never run.
 
 ### Channels
 

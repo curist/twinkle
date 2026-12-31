@@ -18,18 +18,21 @@ fn write_fixture(path: String, content: String) Result<Void, String> {
 // `rel_path`
 // mirrors a real project-relative path (as Task 3's producer now emits),
 // joined under `root` by `render_trace`/`build_disk_registry`.
-root: String = own_folder.of("trace_render")
-
 rel_path: String = "src/a.tw"
+
+// The tests only read it.
+root: String = written()
 
 // A relative path never written under `root` — proves the file-not-present
 // degradation.
 missing_rel_path: String = "src/missing.tw"
 
-fn ensure_root() Result<Void, String> {
-  case fs.mkdirp("${root}/src") {
-    .Ok(_) => .Ok,
-    .Err(_) => .Err("failed to create fixture root"),
+fn written() String {
+  folder := own_folder.new("trace_render")
+  _ := fs.mkdirp("${folder}/src")
+  case write_fixture("${folder}/${rel_path}", "a := 1\nb := a + 2\n") {
+    .Ok(_) => folder,
+    .Err(message) => error(message),
   }
 }
 
@@ -92,9 +95,6 @@ pub fn suite() runner.Suite {
     .test(
       "renders the innermost frame with a snippet and caret when the file is present under source_root",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         // frame_at(110) -> body-rel 10 -> `b := a + 2` on line 2.
         out := trace.render_trace(sample(), [frame_at(110, "deeper")], "boom", plain(), root)
         try assert.str_contains(out, "error: boom")
@@ -107,9 +107,6 @@ pub fn suite() runner.Suite {
     .test(
       "appends an ordered backtrace of resolved frames",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         frames: Vector<Frame> = [frame_at(110, "deeper"), frame_at(100, "main")]
         out := trace.render_trace(sample(), frames, "boom", plain(), root)
         try assert.str_contains(out, "at deeper (${rel_path}:2:1)")
@@ -125,9 +122,6 @@ pub fn suite() runner.Suite {
     .test(
       "shows the names of the source in the backtrace",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         frames: Vector<Frame> = [
           frame_at(110, "user__$main::cell"),
           frame_at(100, "user__$main::$init"),
@@ -153,9 +147,6 @@ pub fn suite() runner.Suite {
     .test(
       "drops unresolved (prelude/import) frames from the backtrace and caret",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         // frame_at(50) is below every body_start -> unresolved; it must not
         // become the primary caret nor appear in the backtrace.
         frames: Vector<Frame> = [frame_at(50, "rt_core__trap"), frame_at(110, "deeper")]
@@ -206,9 +197,6 @@ pub fn suite() runner.Suite {
     .test(
       "degrades to location-only when source_root is empty even though the file exists on disk",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         out := trace.render_trace(sample(), [frame_at(110, "deeper")], "boom", plain(), "")
         try assert.str_contains(out, "error: boom")
         try assert.is_false(out.contains("-->"))
@@ -237,9 +225,6 @@ pub fn suite() runner.Suite {
     .test(
       "points the primary caret at the first user frame when the innermost frame is @-logical stdlib",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         // Innermost frame resolves to @std/io.tw; the next resolves to the user
         // file. Primary + backtrace must prefer the user frame.
         frames: Vector<Frame> = [frame_at(200, "error"), frame_at(110, "deeper")]
@@ -256,9 +241,6 @@ pub fn suite() runner.Suite {
     .test(
       "keeps both user frames and drops an interior @-logical frame from the backtrace",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         // user(deeper) -> @std(error) -> user(main): both user frames stay, the
         // interior stdlib frame is dropped.
         frames: Vector<Frame> = [

@@ -6,7 +6,9 @@ use @std.testing as runner
 
 use compiler.query.analyze.{ModuleResult}
 use tests.helpers.in_parts.{backwards, in_parts}
-use tests.helpers.modules.{analyzed, analyzed_after, analyzed_until, messages}
+use tests.helpers.modules.{
+  analyzed, analyzed_after, analyzed_until, check_only, folder, kept_of, messages,
+}
 use tests.helpers.programs
 
 type Program = .{ name: String, files: Vector<(String, String)>, found: Vector<String> }
@@ -116,6 +118,22 @@ examples: Vector<Program> = [
       shape,
     ],
     found: ["duplicate method: `area on Shape`: module `one` defines it too"],
+  },
+  .{
+    name: "a method that two modules of a cycle have",
+    files: [
+      ("main", "use x\nprintln(x.f())\n"),
+      (
+        "x",
+        "use y\nuse shape\npub type Shape = shape.Shape\npub fn area(s: Shape) Int { s.n }\npub fn f() Int { y.g() }\n",
+      ),
+      (
+        "y",
+        "use x\nuse shape\npub type Shape = shape.Shape\npub fn area(s: Shape) Int { s.n }\npub fn g() Int { x.f() }\n",
+      ),
+      shape,
+    ],
+    found: ["duplicate method: `area on Shape`: module `x` defines it too"],
   },
 ]
 
@@ -234,10 +252,75 @@ fn test_messages() Result<Void, String> {
   .Ok
 }
 
+// `twk check` and builds are done with a module once it is checked. All that was found about it is several times what later steps
+// read, so a store with it would be most of their memory. For everybody else, the store has it.
+fn test_check_keeps_nothing() Result<Void, String> {
+  for p in examples {
+    whole := analyzed(p.files)
+    checked := check_only(p.files)
+    try assert.equal(messages(checked), messages(whole))
+    try assert.equal(checked.state.module_order, whole.state.module_order)
+
+    // What is known of the prelude is from before.
+    for name in whole.state.module_order.filter(fn(name) { name.starts_with(folder) }) {
+      known := whole.state.cache
+      try assert.ok(
+        known.latest_typed(name).is_some(),
+        "${p.name}: the store has no check of ${name}",
+      )
+      known = checked.state.cache
+      try assert.ok(known.latest_typed(name).is_none(), "${p.name}: the check of ${name} is kept")
+      try assert.ok(
+        known.latest_resolved(name).is_none(),
+        "${p.name}: the names of ${name} are kept",
+      )
+    }
+  }
+  .Ok
+}
+
+// A build lowers what was checked. Here, that waits for the check of a module which imports it, so with a task that did both
+// before others can go on, the run would stop with a deadlock.
+fn test_nobody_waits_for_what_is_kept() Result<Void, String> {
+  files := [("main", "use low\nprintln(low.one)\n"), ("low", "pub one := 1\n")]
+  for tasks in [2, 7] {
+    started: Channel<Void> = Channel.bounded(1)
+    kept := in_parts(
+      tasks,
+      fn() {
+        kept_of(
+          files,
+          fn(name) {
+            if path.stem(name) == "main" {
+              _ := started.send({})
+            }
+          },
+          .{
+            keep: fn(unit, _) {
+              name := path.stem(unit.members[0])
+              if name == "low" {
+                _ := started.recv()
+              }
+              name
+            },
+            changes: fn(_) {
+              []
+            },
+          },
+        )
+      },
+    )
+    try assert.equal(kept.filter(fn(name) { name == "low" or name == "main" }), ["low", "main"])
+  }
+  .Ok
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("modules in parts")
     .test("the same with several tasks", test_same)
     .test("an outdated check ends", test_outdated)
     .test("the messages", test_messages)
+    .test("a check keeps nothing of a module", test_check_keeps_nothing)
+    .test("nobody waits for what is kept of a module", test_nobody_waits_for_what_is_kept)
 }
