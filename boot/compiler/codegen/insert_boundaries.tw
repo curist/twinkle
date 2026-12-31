@@ -18,6 +18,7 @@ use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{LocalId}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
+use compiler.parts
 use compiler.raw_key.{raw_key_of}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
@@ -172,10 +173,10 @@ pub fn insert_boundaries(
     func_monos[func.func_id.id] = .Function(params, func.return_ty)
   }
 
-  new_funcs := collect func in anf.functions {
-    rewrite_func(func, registry, builtins, env, func_monos, anf.global_monos)
-  }
-  anf.functions = new_funcs
+  anf.functions = parts.map(
+    anf.functions,
+    fn(func) { rewrite_func(func, registry, builtins, env, func_monos, anf.global_monos) },
+  )
   anf
 }
 

@@ -1,0 +1,11 @@
+//! Files that several others use, files that use each other, and files with errors. Those with errors are used twice: first from far away, in the
+//! order of the imports, and then from nearby.
+
+use .early
+use .cycle_a
+use .shared
+use .folder
+use .no_import
+use .no_syntax
+
+println(early.x + cycle_a.x + shared.x)

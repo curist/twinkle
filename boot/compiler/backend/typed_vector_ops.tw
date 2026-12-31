@@ -14,6 +14,7 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.elem_family.{all_families, elem_family_of}
 use compiler.mono_type.{MonoType}
+use compiler.parts
 use compiler.raw_key.{raw_key_of, raw_keys}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span.{Span}
@@ -39,15 +40,23 @@ pub fn use_typed_ops(
   builtins: BuiltinRegistry,
 ) AnfModule {
   forms := typed_forms(builtins)
-  anf.functions = collect func in anf.functions {
-    ctx := Ctx.{
-      forms,
-      locals: local_types(func, captures.get(func.func_id.id).unwrap_or([]), env, anf.global_monos),
-      globals: anf.global_monos,
-    }
-    func.body = ctx.rewrite(func.body)
-    func
-  }
+  anf.functions = parts.map(
+    anf.functions,
+    fn(func) {
+      ctx := Ctx.{
+        forms,
+        locals: local_types(
+          func,
+          captures.get(func.func_id.id).unwrap_or([]),
+          env,
+          anf.global_monos,
+        ),
+        globals: anf.global_monos,
+      }
+      func.body = ctx.rewrite(func.body)
+      func
+    },
+  )
   anf
 }
 

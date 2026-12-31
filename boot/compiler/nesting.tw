@@ -6,6 +6,7 @@
 
 use compiler.anf.{AnfExpr, AnfModule}
 use compiler.internal_error.{unexpected_program_message}
+use compiler.parts
 use lib.source.diagnostics.{DiagKind}
 use lib.source.span
 use lib.source.span.{Span}
@@ -35,16 +36,16 @@ type Work = .{ expr: AnfExpr, depth: Int, at: Span }
 /// Stop if a function is nested far beyond the limit after all. `body_needs` counts the
 /// levels in the source, and reports the error.
 pub fn verify(m: AnfModule) {
-  for f in m.functions {
-    case find_in(f.body) {
-      .Some(at) => error(
-        unexpected_program_message(
-          "code generation",
-          "branches in ${f.name} are nested too deeply, at ${at.start} in file ${at.file_id}",
-        ),
-      ),
-      .None => {},
-    }
+  fault := parts.first(
+    m.functions,
+    fn(f) {
+      at := try find_in(f.body)
+      .Some("branches in ${f.name} are nested too deeply, at ${at.start} in file ${at.file_id}")
+    },
+  )
+  case fault {
+    .Some(message) => error(unexpected_program_message("code generation", message)),
+    .None => {},
   }
 }
 

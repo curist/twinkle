@@ -76,7 +76,7 @@ pub fn prepare_backend(
 
   // Refine SlotInfo.repr and SlotInfo.wasm_type from the slot-assignment
   // defaults using MonoType and boundary-op overrides.
-  funcs2 := assign_repr_for_module(funcs, env, builtins)
+  funcs2 := assign_repr_for_module(funcs, env)
   t3 := date.now()
 
   if timed {
@@ -89,7 +89,7 @@ pub fn prepare_backend(
   .{ anf: anf2, closure_captures, funcs: mutvec_repr.assign_mutvec_reprs(funcs2, env, builtins) }
 }
 
-fn empty_registry() WasmTypeRegistry {
+pub fn empty_registry() WasmTypeRegistry {
   .{
     type_defs: [],
     layout_cache: Dict.new(),

@@ -22,6 +22,7 @@ use compiler.elem_family.{elem_family_suffix, mutvec_families}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{next_local_id}
 use compiler.opt.use_count.{count_uses}
+use compiler.parts
 use lib.source.span
 
 pub type MutVecProducer = { CollectSeed, MakeSeed, ArrayLitSeed }
@@ -902,25 +903,11 @@ fn rewrite_func(f: AnfFunctionDef, regions: Vector<MutVecRegion>, ids: OpIds, b:
   f
 }
 
-fn regions_for(all: Vector<MutVecRegion>, func_id: FuncId) Vector<MutVecRegion> {
-  out: Vector<MutVecRegion> = []
-  for r in all {
-    if r.func_id.id == func_id.id {
-      out = .append(r)
-    }
-  }
-  out
-}
-
 // Rewrite every claimed MutVec region in the module to its flat mutable form.
 // Pure ANF->ANF transform, run immediately before builder_region.rewrite_module
 // before builder_region. Unclaimed code is byte-identical.
 pub fn rewrite_module(m: AnfModule, b: BuiltinRegistry) AnfModule {
   ids := resolve_ids(b)
-  regions := detect_regions(m, b)
-  result := m
-  result.functions = collect f in m.functions {
-    rewrite_func(f, regions_for(regions, f.func_id), ids, b)
-  }
-  result
+  m.functions = parts.map(m.functions, fn(f) { rewrite_func(f, detect_in_func(f, ids), ids, b) })
+  m
 }

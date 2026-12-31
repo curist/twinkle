@@ -10,9 +10,9 @@ use @std.date
 use @std.proc
 
 use compiler.artifacts.{DebugFile}
-use compiler.codegen.debug_lines.{RawLine, sources}
+use compiler.codegen.debug_lines.{Code, RawLine, locate}
 use compiler.codegen.linker.{LinkedModule}
-use compiler.codegen.refs.{functions_taken}
+use compiler.codegen.refs.{declared}
 use compiler.codegen.type_order.{compute_type_order, type_def_has_self_edge, type_def_name}
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, ExportMeta, ExternMeta, FieldDef, FuncDef, GlobalDef, HeapType,
@@ -20,6 +20,7 @@ use compiler.codegen.wasm_ir.{
   enum_tag_field,
 }
 use compiler.codegen.wasm_type_util.{val_type_eq}
+use compiler.parts
 use lib.debug.section
 use lib.source.span as span
 use lib.source.span.{Span}
@@ -706,22 +707,6 @@ fn encode_start_section_payload(start_name: String, ctx: WasmCtx) WasmBuf {
   empty_wasm_buf().emit_u32_leb(ctx.func_idx_of(start_name))
 }
 
-fn collect_ref_func_syms(funcs: Vector<FuncDef>, elems: Vector<ElemDef>) Vector<String> {
-  seen: Dict<String, Bool> = Dict.new()
-
-  for f in funcs {
-    seen = functions_taken(f.body, seen)
-  }
-
-  for elem in elems {
-    for s in elem.func_syms {
-      seen = .remove(s)
-    }
-  }
-
-  seen.keys().sort()
-}
-
 fn encode_elem_section_payload_with_refs(
   elems: Vector<ElemDef>,
   ref_func_syms: Vector<String>,
@@ -765,9 +750,9 @@ fn encode_elem_section_payload_with_refs(
 type LocalGroup = .{ count: Int, ty: ValType }
 
 // A function's raw debug info gathered as its body is encoded, before
-// line/col enrichment. `body_start` is payload-relative while captured by
-// `encode_code_section_payload`; the caller translates it to a module-absolute
-// offset once the code section's own module offset is known.
+// line/col enrichment. `body_start` counts from the first function of the run while `encode_funcs`
+// captures it; the caller translates it to a module-absolute offset once the bytes of the run
+// have their place in the module.
 type RawFunc = .{
   name: String,
   func_idx: Int,
@@ -956,10 +941,11 @@ fn compress_locals(locals: Vector<ValType>) Vector<LocalGroup> {
   groups
 }
 
-type CodeSectionResult = .{ payload: WasmBuf, funcs: Vector<RawFunc> }
+// The functions of one run. In each `RawFunc` the start of the body counts from the start of these bytes.
+type EncodedFuncs = .{ bytes: WasmBuf, funcs: Vector<RawFunc> }
 
-fn encode_code_section_payload(funcs: Vector<FuncDef>, ctx: WasmCtx) CodeSectionResult {
-  payload := empty_wasm_buf().emit_u32_leb(funcs.len())
+fn encode_funcs(funcs: Vector<FuncDef>, ctx: WasmCtx) EncodedFuncs {
+  payload := empty_wasm_buf()
   cache := empty_code_section_cache()
   captured: Vector<RawFunc> = []
 
@@ -998,7 +984,7 @@ fn encode_code_section_payload(funcs: Vector<FuncDef>, ctx: WasmCtx) CodeSection
     )
   }
 
-  .{ payload, funcs: captured }
+  .{ bytes: payload, funcs: captured }
 }
 
 fn encode_data_count_section_payload(data: Vector<DataSegment>) WasmBuf {
@@ -1683,7 +1669,7 @@ fn emit_wasm_parts(
   }
 
   // 9. Element section (id=9)
-  ref_syms := collect_ref_func_syms(funcs, elems)
+  ref_syms := declared(funcs, elems)
 
   if elems.len() > 0 or ref_syms.len() > 0 {
     buf = .emit_section_into(9, encode_elem_section_payload_with_refs(elems, ref_syms, ctx))
@@ -1706,24 +1692,26 @@ fn emit_wasm_parts(
   module_debug: Vector<RawFunc> = []
 
   if funcs.len() > 0 {
-    code := encode_code_section_payload(funcs, ctx)
-    hinted := code.funcs.filter(fn(f) { f.unlikely.len() > 0 })
+    pieces := parts.runs(funcs, fn(run) { encode_funcs(run, ctx) })
+    hinted := pieces.flat_map(fn(p) {
+      p.funcs.filter(fn(f) { f.unlikely.len() > 0 })
+    })
     if hinted.len() > 0 {
       buf = .emit_section_into(0x00, encode_branch_hints_payload(hinted))
     }
-    payload_module_offset := buf.len + 1 + uleb_len(code.payload.len)
-    buf = .emit_section_into(10, code.payload)
-
-    for cf in code.funcs {
-      module_debug = .append(
-        .{
-          name: cf.name,
-          func_idx: cf.func_idx,
-          body_start: payload_module_offset + cf.body_start,
-          lines: cf.lines,
-          unlikely: cf.unlikely,
-        },
-      )
+    size := uleb_len(funcs.len())
+    for piece in pieces {
+      size = size + piece.bytes.len
+    }
+    buf = .emit_u8(10).emit_u32_leb(size).emit_u32_leb(funcs.len())
+    for piece in pieces {
+      start := buf.len
+      buf = .emit_wasm_buf(piece.bytes)
+      piece.bytes.buf.free()
+      for cf in piece.funcs {
+        cf.body_start = start + cf.body_start
+        module_debug = .append(cf)
+      }
     }
   }
 
@@ -1747,13 +1735,14 @@ fn emit_wasm_parts(
   // itself never carries source text; the disk-backed renderer re-reads files
   // by path when it wants a snippet.
   if !strip_debug and module_debug.len() > 0 {
-    from := sources(debug_files)
-    enriched: Vector<section.FuncDebug> = collect rf in module_debug {
-      (with_origins, lines) := from.line_entries(rf.name, rf.lines)
-      from = with_origins
-      .{ body_start: rf.body_start, lines }
+    located := locate(
+      debug_files,
+      module_debug.map(fn(f) { Code.{ name: f.name, lines: f.lines } }),
+    )
+    enriched: Vector<section.FuncDebug> = collect rf, i in module_debug {
+      .{ body_start: rf.body_start, lines: located.lines[i] }
     }
-    dbg_bytes := section.encode(.{ origins: from.origins, funcs: enriched })
+    dbg_bytes := section.encode(.{ origins: located.origins, funcs: enriched })
     dbg_payload := empty_wasm_buf().emit_name(section.section_name).emit_bytes(dbg_bytes)
     buf = .emit_section_into(0x00, dbg_payload)
   }
