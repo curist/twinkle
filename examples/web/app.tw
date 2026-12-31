@@ -8,6 +8,7 @@ use @std.json
 use auth
 use pages
 use users.{Users}
+use weather.{Weather}
 
 pub type Services = .{
   users: Users,
@@ -15,6 +16,7 @@ pub type Services = .{
   admin_token: String,
   /// Waits for so many milliseconds.
   pause: fn(Int) Void,
+  weather: Weather,
 }
 
 pub fn new(s: Services) Handler {
@@ -29,6 +31,7 @@ pub fn new(s: Services) Handler {
         auth.with_admin(s.admin_token, fn(_, _) { remove(s.users, id_of(params.get("id"))) })
       },
     )
+    .get("/weather", fn(_) { forecast(s.weather) })
     .get("/seconds", fn(_) { seconds(s.pause) })
     .handler()
 }
@@ -75,6 +78,20 @@ fn remove(users: Users, id: Int?) Response {
 
 fn no_such_user() Response {
   http.json(json.object([("error", .Str("no such user"))])).with_status(.NotFound)
+}
+
+// Without the other service, only this page has a problem, and the answer says whose it is.
+fn forecast(weather: Weather) Handler {
+  fn(req) {
+    city := req.param("city").unwrap_or("Taipei")
+    (status, text) := case weather.now(city) {
+      .Ok(degrees) => (http.Status.Ok, "${city}: ${degrees} degrees"),
+      .Err(.NoSuchCity) => (.NotFound, "Nobody knows the weather in ${city}."),
+      .Err(.TooSlow) => (.GatewayTimeout, "The weather service takes too long."),
+      .Err(.NoAnswer) => (.BadGateway, "The weather service gives no answer."),
+    }
+    http.html(pages.weather(text)).with_status(status)
+  }
 }
 
 // The seconds since the client came, as events that `new EventSource("/seconds")` in a page gets.

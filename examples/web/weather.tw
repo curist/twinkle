@@ -1,0 +1,36 @@
+//! What another service says about the weather.
+
+use @std.http.client
+use @std.http.client.{Send}
+use @std.json
+
+pub type Weather = .{
+  /// Where the service is.
+  url: String,
+  /// How to ask it: `client.send`, or a function in a test.
+  send: Send,
+}
+
+pub type Problem = { NoSuchCity, TooSlow, NoAnswer }
+
+degrees := json.field("degrees", json.int())
+
+/// Degrees Celsius.
+pub fn now(w: Weather, city: String) Int!Problem {
+  call := client.get("${w.url}/now").with_param("city", city).with_timeout(2000)
+  res := try w
+    .send(call)
+    .map_err(fn(e) {
+      case e {
+        .Timeout => Problem.TooSlow,
+        _ => .NoAnswer,
+      }
+    })
+  if res.status == .NotFound {
+    return .Err(.NoSuchCity)
+  }
+  if !res.status.is_success() {
+    return .Err(.NoAnswer)
+  }
+  res.body_json().and_then(degrees.decode).map_err(fn(_) { Problem.NoAnswer })
+}

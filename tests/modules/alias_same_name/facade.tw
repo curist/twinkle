@@ -1,0 +1,6 @@
+// Each alias has the name of the type of another module that it stands for.
+use .shapes
+
+pub type Point = shapes.Point
+
+pub type Pair<A, B> = shapes.Pair<A, B>

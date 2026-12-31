@@ -3,7 +3,11 @@
 // asked, and about how many connections together.
 // build.sh gives the option also to what it assembles, and to what shows traces.
 #pragma once
-#define _GNU_SOURCE // as the runtime has it, which comes after these headers
+
+// As in twinkle.h, which comes behind this file: what the first header of the system hides stays hidden.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #if !defined(__ASSEMBLER__) && !defined(TW_RENDERER)
 #include <errno.h>
 #include <fcntl.h>

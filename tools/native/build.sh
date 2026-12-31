@@ -36,6 +36,7 @@ while [ $# -gt 0 ]; do
     --check) flags+=(-O1 -g -DTW_DEBUG -DTW_ALLOC_MALLOC -fsanitize=address,undefined -fno-sanitize-recover=all) ;;
     --verbose | --strip-debug) options+=("$1") ;;
     --target) target="$2"; shift ;;
+    -DTW_TASK_CHECK) flags+=("$1"); export TWINKLE_TASK_CHECK=1 ;;
     -*) flags+=("$1") ;;
     *) source="$1" ;;
   esac

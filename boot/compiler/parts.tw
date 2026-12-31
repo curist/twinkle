@@ -5,8 +5,10 @@
 //! - gives out no numbers. Whoever puts the results together does that, in the order of the things
 //! - may keep something from one thing to the next, in a run or in a cell, only if it would get the same without that
 //!
-//! With one task there is one run, and no other task is started. `after` is for things of which some need others: a task takes the first one
-//! that can start, and waits if there is none.
+//! With one task there is one run, and nothing of `Task` or `Channel` is called. The compiler has to run in browsers that have neither, since
+//! they lack JSPI. `make npm-test` checks that.
+//!
+//! `after` is for things of which some need others: a task takes the first one that can start, and waits if there is none.
 
 type Setting = .{
   // How many tasks can run at the same time.

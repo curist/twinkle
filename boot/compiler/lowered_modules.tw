@@ -1,7 +1,7 @@
 //! The modules of an analyzed program as Core IR, each by itself. `core_linker` puts them together.
 
 use compiler.builtins.{BuiltinRegistry}
-use compiler.checker.{CheckResult}
+use compiler.check_result.{CheckResult}
 use compiler.core_ir.{CompiledModule, ExternalRef}
 use compiler.lower_core
 use compiler.lower_core.{LowerResult}

@@ -1,6 +1,7 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use compiler.check_result.{CheckResult}
 use compiler.checker
 use compiler.parser
 use compiler.resolver
@@ -8,7 +9,7 @@ use tests.helpers.programs
 use tests.suites.resolver_suite as rsuite
 
 // ── Helpers ──────────────────────────────────────────────────────────
-fn check_src(src: String) checker.CheckResult {
+fn check_src(src: String) CheckResult {
   parsed := parser.parse(src, 0)
   resolved := resolver.empty_env().resolve(parsed.value)
   checker.check(parsed.value, resolved.env, false)
@@ -16,13 +17,13 @@ fn check_src(src: String) checker.CheckResult {
 
 // Resolves against the full builtin env so sources that synthesize builtin
 // types (`Range`, `Iterator`, `Order`) can look them up by name.
-fn check_src_builtins(src: String) checker.CheckResult {
+fn check_src_builtins(src: String) CheckResult {
   parsed := parser.parse(src, 0)
   resolved := programs.base_env.resolve(parsed.value)
   checker.check(parsed.value, resolved.env, false)
 }
 
-fn check_ok_builtins(src: String) Result<checker.CheckResult, String> {
+fn check_ok_builtins(src: String) Result<CheckResult, String> {
   r := check_src_builtins(src)
 
   if r.diagnostics.len() > 0 {
@@ -48,7 +49,7 @@ fn check_errs_builtins(src: String) Result<Vector<String>, String> {
   .Ok(msgs)
 }
 
-fn check_ok(src: String) Result<checker.CheckResult, String> {
+fn check_ok(src: String) Result<CheckResult, String> {
   r := check_src(src)
 
   if r.diagnostics.len() > 0 {
@@ -102,7 +103,7 @@ fn find_id_by_span(src: String, target_offset: Int) Int? {
   best
 }
 
-fn type_at(result: checker.CheckResult, src: String, needle: String) Result<String, String> {
+fn type_at(result: CheckResult, src: String, needle: String) Result<String, String> {
   offset := find_offset(src, needle)
 
   case offset {

@@ -122,6 +122,10 @@ the programs for tasks in `tools/native/programs`, and in one written to break t
 sending, results of tasks, cells), there was none. A walk from the module variables found many, as expected. With `retire` made to do nothing, the same walk
 found them everywhere, so it does look. The walk is now a permanent check, `TW_TASK_CHECK` in `twinkle_task_check.h`, see [Tests](#10-tests).
 
+A vector or a dict of a type that nothing in the program ever updates keeps its owner, as nobody will ever look at it. The walk cannot tell that from a mistake, since a dict does not know its
+type at run time. Taking the ownership away from these too would make it right everywhere, but it made the compiler do about 2% more work for nothing. So the compiler does it only if
+`TWINKLE_TASK_CHECK=1` is in the environment, and C that was written without that refuses to be compiled with the check.
+
 **Ownership that names its task**, worked out as asked:
 
 - *What it would save* is the walk, and there is none.

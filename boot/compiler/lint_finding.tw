@@ -1,0 +1,8 @@
+//! What a rule of `twk lint` reports.
+
+use lib.source.report.{FixEdit}
+use lib.source.span.{Span}
+
+/// A lint finding. `edits` carries machine-applicable rewrites for auto-fixable
+/// rules (empty for report-only lints).
+pub type LintFinding = .{ span: Span, message: String, rule: String, edits: Vector<FixEdit> }

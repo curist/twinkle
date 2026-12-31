@@ -11,7 +11,7 @@ use compiler.ast.{
   Block, Expr, ExprKind, FunctionDecl, ImportItem, Item, LetStmt, Param, Pattern, RecordEntry,
   RecordField, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl, punned_value,
 }
-use compiler.checker.{CheckResult}
+use compiler.check_result.{CheckResult}
 use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name}
 use compiler.imports
 use compiler.lexer

@@ -5,8 +5,8 @@
 
 use compiler.ast.{Block, Expr, Module}
 use compiler.cell_changes.{changes_of, names_of, receiver_of}
-use compiler.checker.{CheckResult}
-use compiler.lint.{LintFinding}
+use compiler.check_result.{CheckResult}
+use compiler.lint_finding.{LintFinding}
 
 rule := "changes-own-cell"
 

@@ -11,7 +11,7 @@ use @std.fs
 use @std.path
 
 use compiler.ast.{Block, CaseArm, Expr, Item, Stmt}
-use compiler.checker.{CheckResult}
+use compiler.check_result.{CheckResult}
 use compiler.lexer
 use compiler.mono_type.{MonoType}
 use compiler.parser

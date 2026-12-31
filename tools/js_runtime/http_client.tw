@@ -1,0 +1,472 @@
+// Calls of `@std.http.client` to servers in the same program. http_client.test.mjs runs this with Node and with Deno, since each of them has
+// a `fetch` of its own. What becomes of the connections is in http_calls.test.mjs. It is not in boot/tests, because those run natively as well.
+
+use @std.http.client
+use @std.http.client.{Call, ClientError, Reply}
+use @std.http
+use @std.http.{Handler, Request, Response}
+use @std.json
+use @std.net
+use @std.proc
+use @std.testing.assert as assert
+use @std.testing as runner
+use @std.time
+
+// Nothing here takes that long.
+far := 600000
+
+fn serve(handler: Handler) http.Server {
+  http.start(handler, http.on_port(0)).unwrap()
+}
+
+fn at(server: http.Server, path: String) String {
+  "http://127.0.0.1:${server.port()}${path}"
+}
+
+// The address of a server that takes one connection, reads the head of a request, writes these bytes and closes.
+fn answers_once(bytes: Vector<Byte>) String {
+  listener := net.listen("127.0.0.1", 0).unwrap()
+  _ := Task.spawn(fn() {
+    conn := listener.accept().unwrap()
+    _ := conn.read(65536, far)
+    _ := conn.write(bytes, far)
+    conn.close()
+    listener.stop()
+  })
+  "http://127.0.0.1:${listener.port()}/"
+}
+
+// One that says this and then nothing until the client leaves.
+fn falls_silent(first: String) String {
+  listener := net.listen("127.0.0.1", 0).unwrap()
+  _ := Task.spawn(fn() {
+    conn := listener.accept().unwrap()
+    _ := conn.read(65536, far)
+    _ := conn.write(first.utf8_bytes(), far)
+    for conn.read(65536, far).unwrap_or([]).len() > 0 {}
+    conn.close()
+    listener.stop()
+  })
+  "http://127.0.0.1:${listener.port()}/"
+}
+
+fn shown(r: Response!ClientError) String {
+  case r {
+    .Ok(res) => "${res.status}: ${res.body_text().unwrap_or("not UTF-8")}",
+    .Err(.BadCall(text)) => "BadCall ${text}",
+    .Err(.Timeout) => "Timeout",
+    .Err(.TooLarge) => "TooLarge",
+    .Err(.Other(text)) => if text == "" {
+      "Other without a text"
+    } else {
+      "Other"
+    },
+  }
+}
+
+fn send(c: Call) String {
+  shown(c.with_timeout(far).send())
+}
+
+// What of a request the tests look at. The headers are sorted, because each `fetch` has an order of its own.
+fn echo(req: Request) Response {
+  seen := [
+    "authorization",
+    "cookie",
+    "proxy-authorization",
+    "content-type",
+    "content-length",
+    "x-a",
+  ]
+  headers := seen
+    .flat_map(fn(name) {
+      // Deno sends two lines where Node sends one, and both mean the same.
+      values := req.headers.all(name)
+      if values.is_empty() {
+        []
+      } else {
+        ["${name}=${values.join(", ")}"]
+      }
+    })
+    .sort()
+    .join(" ")
+  http.text(
+    "${req.method} ${req.path}?${req.query} [${headers}] ${String.from_utf8(req.body).unwrap()}",
+  )
+}
+
+fn redirect(status: Int, to: String) Response {
+  http.from_status(.Other(status)).with_header("Location", to)
+}
+
+// `/n/3` leads to the end in three steps, and `/to/307?http://...` there with this status. All else is an echo.
+fn redirects(req: Request) Response {
+  parts := req.path.split("/")
+  case parts[1] {
+    "n" => if parts[2] == "0" {
+      http.text("the end")
+    } else {
+      redirect(302, "/n/${Int.from_string(parts[2]).unwrap() - 1}")
+    },
+    "to" => redirect(Int.from_string(parts[2]).unwrap(), req.query),
+    _ => echo(req),
+  }
+}
+
+fn secret(c: Call) Call {
+  c
+    .with_header("Authorization", "a")
+    .with_header("Cookie", "b")
+    .with_header("Proxy-Authorization", "c")
+    .with_header("X-A", "d")
+}
+
+fn read_all(reply: Reply) String!ClientError {
+  all := ""
+  for true {
+    piece := try reply.read()
+    if piece.is_empty() {
+      break
+    }
+    all = .concat(String.from_utf8(piece).unwrap())
+  }
+  .Ok(all)
+}
+
+suite := runner
+  .suite("@std.http.client with connections")
+  .test(
+    "every method, with headers, a query and a body",
+    fn() {
+      server := serve(echo)
+      url := at(server, "/a%20b")
+      for (call, want) in [
+        (
+          client.get(url).with_param("q", "é &").with_header("X-A", "1"),
+          "GET /a%20b?q=%C3%A9+%26 [x-a=1] ",
+        ),
+        (client.post(url), "POST /a%20b? [content-length=0] "),
+        (
+          client.post(url).with_json(json.object([("n", .Int(1))])),
+          "POST /a%20b? [content-length=7 content-type=application/json] {\"n\":1}",
+        ),
+        (client.put(url).with_body("é".utf8_bytes()), "PUT /a%20b? [content-length=2] é"),
+        (client.patch(url).with_body("x".utf8_bytes()), "PATCH /a%20b? [content-length=1] x"),
+        (client.delete(url).with_body("x".utf8_bytes()), "DELETE /a%20b? [content-length=1] x"),
+        (client.call(.Options, url), "OPTIONS /a%20b? [] "),
+        (client.call(.Other("PURGE"), url), "PURGE /a%20b? [] "),
+        (
+          client.get(url).with_header("X-A", "é").add_header("X-A", "b"),
+          "GET /a%20b? [x-a=é, b] ",
+        ),
+        (
+          client.get(url).with_header("Host", "elsewhere").with_header("Content-Length", "7"),
+          "GET /a%20b? [] ",
+        ),
+      ] {
+        try assert.equal(send(call), "200 OK: ${want}")
+      }
+      try assert.equal(send(client.call(.Head, url)), "200 OK: ")
+      server.stop()
+      .Ok
+    },
+  )
+  .test(
+    "status, headers and body of an answer",
+    fn() {
+      every_byte := collect i in 0..256 {
+        Byte.from_int(i).unwrap()
+      }
+      server := serve(fn(_) {
+        http.Response.{
+          status: .NotFound,
+          headers: http.text("").headers
+            .add("Set-Cookie", "a=1")
+            .add("Set-Cookie", "b=2")
+            .set("X-A", "é"),
+          body: .Bytes(every_byte),
+        }
+      })
+      res := client.get(at(server, "/")).with_timeout(far).send().unwrap()
+      server.stop()
+      try assert.equal(res.status, .NotFound)
+      try assert.equal(res.headers.all("Set-Cookie"), ["a=1", "b=2"])
+      try assert.equal(res.headers.get("X-A"), .Some("é"))
+      case res.body {
+        .Bytes(bytes) => assert.equal(bytes, every_byte),
+        _ => .Err("no Bytes"),
+      }
+    },
+  )
+  .test(
+    "a call waits alone",
+    fn() {
+      go: Channel<Bool> = Channel.new()
+      server := serve(fn(req) {
+        if req.path == "/wait" {
+          _ := go.recv()
+        } else {
+          _ := go.send(true)
+        }
+        http.text(req.path)
+      })
+      waits := Task.spawn(fn() { send(client.get(at(server, "/wait"))) })
+      try assert.equal(send(client.get(at(server, "/go"))), "200 OK: /go")
+      try assert.equal(waits.await(), "200 OK: /wait")
+      server.stop()
+      .Ok
+    },
+  )
+  .test(
+    "a limit that is longer than any timer is none",
+    fn() {
+      server := serve(fn(_) {
+        // Longer than the shortest timer. That is what a number becomes that is too large.
+        time.sleep(100)
+        http.text("hello")
+      })
+      call := client.get(at(server, "/")).with_timeout(1 << 40)
+      try assert.equal(shown(call.send()), "200 OK: hello")
+      server.stop()
+      .Ok
+    },
+  )
+  .test(
+    "redirects are followed, at most 20",
+    fn() {
+      server := serve(redirects)
+      try assert.equal(send(client.get(at(server, "/n/20"))), "200 OK: the end")
+      try assert.equal(send(client.get(at(server, "/n/21"))), "Other")
+      x := "x".utf8_bytes()
+      for (status, want) in [
+        (301, "GET /e? [] "),
+        (302, "GET /e? [] "),
+        (303, "GET /e? [] "),
+        (307, "POST /e? [content-length=1] x"),
+        (308, "POST /e? [content-length=1] x"),
+      ] {
+        try assert.equal(
+          send(client.post(at(server, "/to/${status}?/e")).with_body(x)),
+          "200 OK: ${want}",
+        )
+      }
+      try assert.equal(send(client.get(at(server, "/to/302?file:///etc/hosts"))), "Other")
+      server.stop()
+      .Ok
+    },
+  )
+  .test(
+    "what proves who the program is does not go to another server",
+    fn() {
+      first := serve(redirects)
+      second := serve(redirects)
+      all := "[authorization=a cookie=b proxy-authorization=c x-a=d]"
+      try assert.equal(send(secret(client.get(at(first, "/e")))), "200 OK: GET /e? ${all} ")
+      try assert.equal(send(secret(client.get(at(first, "/to/302?/e")))), "200 OK: GET /e? ${all} ")
+      for status in [301, 302, 303, 307, 308] {
+        try assert.equal(
+          send(secret(client.get(at(first, "/to/${status}?${at(second, "/e")}")))),
+          "200 OK: GET /e? [x-a=d] ",
+        )
+      }
+
+      // And it does not come back on the way back.
+      back := at(first, "/to/302?${at(second, "/to/302?${at(first, "/e")}")}")
+      try assert.equal(send(secret(client.get(back))), "200 OK: GET /e? [x-a=d] ")
+      first.stop()
+      second.stop()
+      .Ok
+    },
+  )
+  .test(
+    "an answer that breaks off is an error",
+    fn() {
+      for (answer, want) in [
+        ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", "200 OK: hello"),
+        ("HTTP/1.1 200 OK\r\n\r\nhello", "200 OK: hello"),
+        ("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello", "Other"),
+        ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n", "Other"),
+        ("HTTP/1.1 200 OK\r\nContent-", "Other"),
+        ("this is no HTTP\r\n\r\n", "Other"),
+        ("", "Other"),
+      ] {
+        try assert.equal(send(client.get(answers_once(answer.utf8_bytes()))), want)
+      }
+      .Ok
+    },
+  )
+  .test(
+    "a compressed answer comes unpacked, with headers that are right for it",
+    fn() {
+      // "hello", from gzip.
+      packed := [
+        31,
+        139,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        255,
+        203,
+        72,
+        205,
+        201,
+        201,
+        7,
+        0,
+        134,
+        166,
+        16,
+        54,
+        5,
+        0,
+        0,
+        0,
+      ].map(fn(n) { Byte.from_int(n).unwrap() })
+      head := "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: ${packed.len()}\r\nX-A: 1\r\n\r\n"
+      res := client
+        .get(answers_once(head.utf8_bytes().concat(packed)))
+        .with_timeout(far)
+        .send()
+        .unwrap()
+      try assert.equal(res.body_text(), .Some("hello"))
+      try assert.equal(res.headers.get("Content-Encoding"), .None)
+      try assert.equal(res.headers.get("Content-Length"), .None)
+      try assert.equal(res.headers.get("X-A"), .Some("1"))
+
+      // Nobody knows this one, so the answer is as it came.
+      unknown := "HTTP/1.1 200 OK\r\nContent-Encoding: own\r\nContent-Length: 5\r\n\r\nhello"
+      res = client.get(answers_once(unknown.utf8_bytes())).with_timeout(far).send().unwrap()
+      try assert.equal(res.body_text(), .Some("hello"))
+      try assert.equal(res.headers.get("Content-Encoding"), .Some("own"))
+
+      // Nothing was unpacked here, and the length is what the program asks for.
+      res = client.call(.Head, answers_once(head.utf8_bytes())).with_timeout(far).send().unwrap()
+      try assert.equal(res.headers.get("Content-Encoding"), .Some("gzip"))
+      assert.equal(res.headers.get("Content-Length"), .Some("${packed.len()}"))
+    },
+  )
+  .test(
+    "no server, or no address that means one",
+    fn() {
+      listener := net.listen("127.0.0.1", 0).unwrap()
+      nobody := "http://127.0.0.1:${listener.port()}/"
+      listener.stop()
+      try assert.equal(send(client.get(nobody)), "Other")
+
+      // The reason is not hidden behind the address, which may have a secret in it.
+      case client.get("${nobody}?key=secret").with_timeout(far).send() {
+        .Err(.Other(text)) => {
+          try assert.is_true(text.contains("refused") or text.contains("REFUSED"))
+          try assert.is_false(text.contains("http") or text.contains("secret"))
+        },
+        _ => return .Err("no Other"),
+      }
+      for url in ["http://127.0.0.1:99999/", "http://a b/", "http://[::1/"] {
+        try assert.equal(send(client.get(url)), "BadCall `fetch` cannot read the address")
+      }
+      .Ok
+    },
+  )
+  .test(
+    "the time limit, before the answer, in its head and in its body",
+    fn() {
+      for first in [
+        "",
+        "HTTP/1.1 200 OK\r\nContent-Le",
+        "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello",
+      ] {
+        try assert.equal(shown(client.get(falls_silent(first)).with_timeout(20).send()), "Timeout")
+      }
+      .Ok
+    },
+  )
+  .test(
+    "too long an answer",
+    fn() {
+      url := falls_silent("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello")
+      assert.equal(shown(client.get(url).with_timeout(far).with_max_body(4).send()), "TooLarge")
+    },
+  )
+  .test(
+    "a reply in pieces, while the server still sends",
+    fn() {
+      go: Channel<String> = Channel.new()
+      server := serve(fn(_) {
+        http.stream(
+          "text/plain",
+          fn(out) {
+            for text in go {
+              _ := out.send(text.utf8_bytes())
+            }
+          },
+        )
+      })
+      reply := client.get(at(server, "/")).with_timeout(far).open().unwrap()
+      try assert.equal(
+        (reply.status, reply.headers.get("Content-Type")),
+        (.Ok, .Some("text/plain")),
+      )
+      for text in ["one", "two"] {
+        _ := go.send(text)
+        try assert.equal(reply.read(), .Ok(text.utf8_bytes()))
+      }
+      go.close()
+      try assert.equal(reply.read(), .Ok([]))
+      reply.close()
+      server.stop()
+      .Ok
+    },
+  )
+  .test(
+    "a reply that is closed while somebody reads",
+    fn() {
+      reply := client
+        .get(falls_silent("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello"))
+        .with_timeout(far)
+        .open()
+        .unwrap()
+      try assert.equal(reply.read(), .Ok("hello".utf8_bytes()))
+      reads := Task.spawn(fn() { reply.read() })
+      Task.yield()
+      reply.close()
+      assert.equal(reads.await(), .Err(.Other("the reply is closed")))
+    },
+  )
+  .test(
+    "the limit of a reply is for each read",
+    fn() {
+      reply := client
+        .get(falls_silent("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello"))
+        .with_timeout(1000)
+        .open()
+        .unwrap()
+      try assert.equal(read_all(reply), .Err(.Timeout))
+      assert.equal(reply.read(), .Err(.Timeout))
+    },
+  )
+  .test(
+    "a large body in both directions",
+    fn() {
+      server := http
+        .start(
+          fn(req) {
+            http.Response.{ status: .Ok, headers: http.text("").headers, body: .Bytes(req.body) }
+          },
+          http.on_port(0),
+        )
+        .unwrap()
+      body: Vector<Byte> = Vector.make(1000000, 'x')
+      res := client.post(at(server, "/")).with_body(body).with_timeout(far).send().unwrap()
+      server.stop()
+      assert.is_true(res.body_text() == String.from_utf8(body))
+    },
+  )
+
+runner.run_all([suite])
+
+// A server that falls silent waits for its client. If that one is still there, http_calls.test.mjs says so, and this one does not wait for it.
+proc.exit(0)

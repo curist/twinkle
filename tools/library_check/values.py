@@ -212,14 +212,15 @@ fn byte(n: Int) Byte { Byte.from_int(n).unwrap() }
 fn show_float(x: Float) String { if x != x { "nan" } else { x.bits().to_string() } }
 fn show_void(x: Void) String { "()" }
 fn show_error(x: String) String { "error" }
+// Makes no object for a byte. There are many, and `tools/native` collects every few objects.
 fn show_text(s: String) String {
   digits := "0123456789abcdef"
-  out := "x"
+  out: Vector<Byte> = ['x']
   for i in 0..s.len() {
     b := s[i].to_int()
-    out = "${out}${digits.slice(b / 16, b / 16 + 1)}${digits.slice(b % 16, b % 16 + 1)}"
+    out = .append(digits[b / 16]).append(digits[b % 16])
   }
-  out
+  String.from_utf8(out).unwrap()
 }
 fn show_vector<T>(xs: Vector<T>, f: fn(T) String) String {
   out := "["

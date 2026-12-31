@@ -8,7 +8,7 @@ use lib.source.diagnostics as diag
 use lib.source.span.{Span}
 
 use .ast.{BinOp, Block, Expr, Module, Stmt, first_operand, punned_value}
-use .checker.{CheckResult}
+use .check_result.{CheckResult}
 use .dict_keys.{hashed_vars}
 use .equality.{has_primitive_eq}
 use .growing_types.{growing_type_errors}
