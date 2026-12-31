@@ -12,11 +12,12 @@ use compiler.resolver.{
   ResolvedEnv, ResolvedField, ResolvedTypeDef, ResolvedVariant, TypeEntry,
   plain_resolved_type_params,
 }
+use lib.source.span
 use lib.source.span.{Span}
 
 // ── Helpers ─────────────────────────────────────────────────────────
 fn dummy_span() Span {
-  .{ file_id: 0, start: 0, end: 0 }
+  span.new(0, 0, 0)
 }
 
 fn env_with_record(name: String, type_id: Int, fields: Vector<ResolvedField>) ResolvedEnv {

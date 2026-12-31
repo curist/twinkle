@@ -61,24 +61,24 @@ type Piece = .{ start: Int, at: Int, end: Int }
 
 fn piece_of(source: Parsed, item: Item) Piece {
   span := item_span(item)
-  start := span.start
-  end := span.end
+  start := span.start()
+  end := span.end()
 
   for token, i in source.tokens {
-    if token.span.start == span.start {
+    if token.span.start() == span.start() {
       start = attached(token.leading_trivia)
         .get(0)
-        .map(fn(first) { first.span.start })
+        .map(fn(first) { first.span.start() })
         .unwrap_or(start)
     }
 
-    if token.span.end == span.end {
-      end = token.trailing_trivia.fold(token.span.end, fn(at, t) { at.max(t.span.end) })
+    if token.span.end() == span.end() {
+      end = token.trailing_trivia.fold(token.span.end(), fn(at, t) { at.max(t.span.end()) })
       break
     }
   }
 
-  .{ start, at: span.start, end }
+  .{ start, at: span.start(), end }
 }
 
 // The comments without an empty line below them. A comment on the module is not about the item.
@@ -157,7 +157,7 @@ fn becomes_public(plan: Plan, item: Item, public: Vector<String>) Bool {
 fn old_file(plan: Plan, pieces: Vector<Piece>) String!String {
   text := plan.source.text
   opened := plan.opened.map(fn(i) {
-    at := item_span(plan.source.module.items[i]).start
+    at := item_span(plan.source.module.items[i]).start()
     FixEdit.{ start: at, end: at, replacement: "pub " }
   })
   rest := apply_edits(text, pieces.map(fn(piece) { removal(text, piece) }).concat(opened))
@@ -292,7 +292,7 @@ fn unused_names(plan: Plan, module: Module) Vector<(String, Int)> {
 
   for item in module.items {
     case item {
-      .Use(decl) => externs[decl.span.start] = plan.source.externs_of(decl),
+      .Use(decl) => externs[decl.span.start()] = plan.source.externs_of(decl),
       _ => {},
     }
   }
@@ -301,7 +301,7 @@ fn unused_names(plan: Plan, module: Module) Vector<(String, Int)> {
 
   collect item in found {
     case item.kind {
-      .Warning(.UnusedImport(d)) => (d.binding, d.span.start),
+      .Warning(.UnusedImport(d)) => (d.binding, d.span.start()),
       _ => continue,
     }
   }

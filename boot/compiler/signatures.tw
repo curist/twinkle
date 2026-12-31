@@ -242,7 +242,7 @@ fn load_group_from_source(src: String, stem: String, receiver: String?, env: Res
           param_names,
           params: param_tys,
           ret,
-          doc: parser.extract_doc_comment(src, decl.span.start),
+          doc: parser.extract_doc_comment(src, decl.span.start()),
           extern_module: .None,
           is_pub: true,
           needs: [],

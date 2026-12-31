@@ -41,7 +41,7 @@ pub fn resolve_callee(callee: Expr, typed: CheckResult) CalleeInfo? {
   }
 
   // The checker gives an undefined name a type that fits the call.
-  if is_undefined(typed, name, callee.span.start) {
+  if is_undefined(typed, name, callee.span.start()) {
     return .None
   }
 

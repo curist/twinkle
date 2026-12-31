@@ -17,6 +17,7 @@ use compiler.mono_type.{MonoType}
 use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 use compiler.symbol_names.{declared}
+use lib.source.span
 use lib.source.span.{Span}
 
 use .core_linker.dce.{build_reachability_index, collect_func_refs_indexed, compute_reachable}
@@ -674,5 +675,5 @@ fn remap_if_expr(expr: CoreExpr, remap: Dict<Int, Int>, global_remap: Dict<Int, 
 
 // ── Helpers ─────────────────────────────────────────────────────────
 fn dummy_span() Span {
-  .{ file_id: 0, start: 0, end: 0 }
+  span.new(0, 0, 0)
 }

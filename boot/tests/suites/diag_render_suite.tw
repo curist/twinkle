@@ -65,7 +65,7 @@ pub fn suite() runner.Suite {
         try assert.equal(r.labels.len(), 1)
         lbl := r.labels[0]
         try assert.is_true(lbl.is_primary)
-        try assert.equal(lbl.span.start, 3)
+        try assert.equal(lbl.span.start(), 3)
 
         case lbl.label {
           .Some(text) => {
@@ -91,7 +91,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(r.title.contains("foo"))
         try assert.equal(r.labels.len(), 1)
         try assert.is_true(r.labels[0].is_primary)
-        try assert.equal(r.labels[0].span.start, 4)
+        try assert.equal(r.labels[0].span.start(), 4)
         try assert.is_none(r.labels[0].label)
         .Ok
       },
@@ -214,9 +214,9 @@ pub fn suite() runner.Suite {
         primary_lbl := r.labels[0]
         secondary_lbl := r.labels[1]
         try assert.is_true(primary_lbl.is_primary)
-        try assert.equal(primary_lbl.span.start, 10)
+        try assert.equal(primary_lbl.span.start(), 10)
         try assert.is_false(secondary_lbl.is_primary)
-        try assert.equal(secondary_lbl.span.start, 2)
+        try assert.equal(secondary_lbl.span.start(), 2)
 
         case secondary_lbl.label {
           .Some(text) => try assert.is_true(text.contains("first")),
@@ -366,8 +366,8 @@ pub fn suite() runner.Suite {
       fn() {
         kind := DiagKind.Error(.UndefinedVar(.{ span: s(7, 14), name: "bar" }))
         r := diag_render.to_report(kind, ctx())
-        try assert.equal(r.labels[0].span.start, 7)
-        try assert.equal(r.labels[0].span.end, 14)
+        try assert.equal(r.labels[0].span.start(), 7)
+        try assert.equal(r.labels[0].span.end(), 14)
         .Ok
       },
     )

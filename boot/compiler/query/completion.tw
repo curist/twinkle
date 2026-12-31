@@ -253,7 +253,7 @@ fn resolve_receiver_by_name(items: Vector<Item>, typed: CheckResult, offset: Int
         // Check earlier top-level let-bindings
         for prev_item in items {
           case prev_item {
-            .Stmt(.Let(ls)) => if ls.name == name and ls.span.end <= offset {
+            .Stmt(.Let(ls)) => if ls.name == name and ls.span.end() <= offset {
               return typed.type_map[ls.value.id]
             },
             _ => {},
@@ -275,7 +275,7 @@ fn find_let_type_in_block(block: Block, name: String, type_map: Dict<Int, MonoTy
 
   for stmt in block.stmts {
     case stmt {
-      .Let(ls) => if ls.name == name and ls.span.end <= offset {
+      .Let(ls) => if ls.name == name and ls.span.end() <= offset {
         found = type_map[ls.value.id]
       },
       _ => {},
@@ -592,7 +592,7 @@ fn local_completions(snap: SemanticSnapshot, offset: Int, prefix: String) Vector
       },
       .Stmt(.Let(ls)) => {
         // Top-level let-bindings before the cursor
-        if ls.span.end <= offset {
+        if ls.span.end() <= offset {
           if prefix == "" or ls.name.starts_with(prefix) {
             case typed.type_map[ls.value.id] {
               .Some(ty) => {
@@ -628,7 +628,7 @@ fn collect_lets_in_block(
 
   for stmt in block.stmts {
     case stmt {
-      .Let(ls) => if ls.span.end <= offset {
+      .Let(ls) => if ls.span.end() <= offset {
         if prefix == "" or ls.name.starts_with(prefix) {
           case type_map[ls.value.id] {
             .Some(ty) => {
@@ -1221,7 +1221,7 @@ fn resolve_rebind_ident_type(items: Vector<Item>, typed: CheckResult, name: Stri
 
   for item in items {
     case item {
-      .Stmt(.Let(ls)) => if ls.name == name and ls.span.end <= cutoff {
+      .Stmt(.Let(ls)) => if ls.name == name and ls.span.end() <= cutoff {
         found = typed.type_map[ls.value.id]
       },
       _ => {},

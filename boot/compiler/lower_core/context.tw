@@ -308,7 +308,9 @@ pub fn expr_type(ctx: LowerCtx, expr: Expr) MonoType {
 
 /// The checker should have rejected this code.
 pub fn unexpected(at: Span, detail: String) Never {
-  error(unexpected_program_message("lowering", "${detail}, at ${at.start} in file ${at.file_id}"))
+  error(
+    unexpected_program_message("lowering", "${detail}, at ${at.start()} in file ${at.file_id()}"),
+  )
 }
 
 /// A call whose result has type `ty`, unless the callee itself never returns.

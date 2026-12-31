@@ -1370,7 +1370,7 @@ pub fn suite() runner.Suite {
     .test(
       "lower for-in iterator loop follows type definition rather than preferred stored name",
       fn() Result<Void, String> {
-        s0 := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s0 := span.new(0, 0, 0)
         t := mono_type.MonoType.Var("T")
 
         // Iterator (TypeId 62) — the type under test, intentionally a Sum
@@ -1672,7 +1672,7 @@ pub fn suite() runner.Suite {
     .test(
       "core linker validation rejects unresolved imported func ids",
       fn() Result<Void, String> {
-        s := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s := span.new(0, 0, 0)
         body := core_ir.CoreExpr.{
           kind: .Call(
             core_ir.CoreExpr.{
@@ -1727,7 +1727,7 @@ pub fn suite() runner.Suite {
     .test(
       "core linker validation rejects missing external targets",
       fn() Result<Void, String> {
-        s := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s := span.new(0, 0, 0)
         body := core_ir.CoreExpr.{
           kind: .Call(
             core_ir.CoreExpr.{
@@ -1787,7 +1787,7 @@ pub fn suite() runner.Suite {
     .test(
       "core linker contract reachability prefers exact method target",
       fn() Result<Void, String> {
-        s := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s := span.new(0, 0, 0)
         receiver := core_ir.CoreExpr.{ kind: .LitInt(1), ty: mono_type.MonoType.Int, span: s }
         body := core_ir.CoreExpr.{
           kind: .ContractCall(BuiltinContract.Stringify, "to_string", receiver, []),
@@ -1827,7 +1827,7 @@ pub fn suite() runner.Suite {
     .test(
       "core linker contract reachability uses method table for generic receivers",
       fn() Result<Void, String> {
-        s := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s := span.new(0, 0, 0)
 
         // Generic receiver (Var) can't resolve exactly — should use method table.
         receiver := core_ir.CoreExpr.{

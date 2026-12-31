@@ -271,7 +271,7 @@ fn has_broken_import(store: cache.Store, path: String, deps: Vector<String>) Boo
       .map(fn(parsed) {
         parsed.module.items.any(fn(item) {
           case item {
-            .ErrorItem(span) => lexer.lex(parsed.source.slice(span.start, span.end), 0).value
+            .ErrorItem(span) => lexer.lex(parsed.source.slice(span.start(), span.end()), 0).value
               .get(0)
               .map(fn(token) { token.kind == .Use })
               .unwrap_or(false),
@@ -296,7 +296,7 @@ fn has_unknown_use(r: Rename, store: cache.Store, parsed: cache.ParsedModule, pa
   for site in index.occurrences {
     if site.name == r.old_name()
       and !is_unresolved(site) and (is_typed or !is_field or site.role != .Shorthand) {
-      known[site.span.start] = true
+      known[site.span.start()] = true
     }
   }
 
@@ -306,10 +306,10 @@ fn has_unknown_use(r: Rename, store: cache.Store, parsed: cache.ParsedModule, pa
   for token, i in toks {
     if token.kind != .Ident
       or token.text != r.old_name()
-      or known.has(token.span.start)
-      or token.span.start < first
-      or token.span.start >= end
-      or is_module_path(parsed.module, token.span.start) {
+      or known.has(token.span.start())
+      or token.span.start() < first
+      or token.span.start() >= end
+      or is_module_path(parsed.module, token.span.start()) {
       continue
     }
 
@@ -354,7 +354,7 @@ fn region(r: Rename, parsed: cache.ParsedModule, path: String) (Int, Int) {
     return whole
   }
 
-  at := case enclosing_item(parsed.module, r.target.span.start) {
+  at := case enclosing_item(parsed.module, r.target.span.start()) {
     .Some(i) => i,
     .None => return whole,
   }
@@ -365,13 +365,13 @@ fn region(r: Rename, parsed: cache.ParsedModule, path: String) (Int, Int) {
       .ErrorItem(_) => {},
       .Stmt(_) => {},
       _ => {
-        end = item_span(item).start
+        end = item_span(item).start()
         break
       },
     }
   }
 
-  (item_span(parsed.module.items[at]).start, end)
+  (item_span(parsed.module.items[at]).start(), end)
 }
 
 fn is_unresolved(site: occ.Occurrence) Bool {
@@ -497,7 +497,7 @@ fn first_change(r: Rename, file: ChangedFile, old: occ.OccurrenceIndex, new: occ
 
   for site in new.occurrences {
     if r.has_name(site) {
-      found[site.span.start] = .unwrap_or([]).append(site)
+      found[site.span.start()] = .unwrap_or([]).append(site)
     }
   }
 
@@ -520,7 +520,7 @@ fn first_change(r: Rename, file: ChangedFile, old: occ.OccurrenceIndex, new: occ
 
   for site in new.occurrences {
     if r.has_name(site)
-      and !expected[site.span.start].unwrap_or([]).contains(site.symbol_key.encode_symbol_key()) {
+      and !expected[site.span.start()].unwrap_or([]).contains(site.symbol_key.encode_symbol_key()) {
       return .Some(.{ old: .None, new: .Some(site) })
     }
   }
@@ -534,11 +534,11 @@ fn has_name(r: Rename, site: occ.Occurrence) Bool {
 
 // Where the name of `site` is after the edits. An edit of `.{ name }` puts the field first.
 fn new_place(r: Rename, file: ChangedFile, site: occ.Occurrence) Int {
-  place := site.span.start
+  place := site.span.start()
 
   for edit in file.edits {
-    if edit.span.start >= site.span.start {
-      if edit.span.start == site.span.start and site.role == .Shorthand and site.kind != .Field {
+    if edit.span.start() >= site.span.start() {
+      if edit.span.start() == site.span.start() and site.role == .Shorthand and site.kind != .Field {
         place = place + edit.new_text.len() - last_name(edit).len()
       }
 
@@ -614,8 +614,8 @@ fn describe_change(
     .Some(text) => "`${r.new_name}` is already ${text}",
     .None => {
       (source, place) := case change.old {
-        .Some(site) => (file.source, site.span.start),
-        .None => (file.changed_text(), change.new.map(fn(site) { site.span.start }).unwrap_or(0)),
+        .Some(site) => (file.source, site.span.start()),
+        .None => (file.changed_text(), change.new.map(fn(site) { site.span.start() }).unwrap_or(0)),
       }
       "`${change.name_at(r.new_name)}` in `${r.program.shown_path(file.path)}`, line ${line_of(
         source,
@@ -661,12 +661,12 @@ fn describe(
         _ => "a local variable",
       }
       module := (try store.latest_parsed(file.path)).module
-      item := module.items[try enclosing_item(module, span.start)]
+      item := module.items[try enclosing_item(module, span.start())]
 
       case item {
         .Function(decl) => .Some("${what} of `${decl.name}`${in_file}"),
         .Type(decl) => .Some("${what} of `${decl.name}`${in_file}"),
-        _ => .Some("${what} in line ${line_of(file.source, span.start)}${in_file}"),
+        _ => .Some("${what} in line ${line_of(file.source, span.start())}${in_file}"),
       }
     },
   }

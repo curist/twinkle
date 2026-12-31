@@ -8,7 +8,7 @@ use compiler.unused_imports.{check_unused_imports, reconstruct_use_decl}
 use lib.source.span
 
 fn dummy_span() span.Span {
-  span.Span.{ file_id: 0, start: 0, end: 0 }
+  span.new(0, 0, 0)
 }
 
 fn dummy_expr(kind: ExprKind) Expr {
@@ -150,7 +150,7 @@ pub fn suite() runner.Suite {
           path: ["foo"],
           alias: .None,
           items: .Some([make_value_item("remove")]),
-          span: span.Span.{ file_id: 0, start: 0, end: 20 },
+          span: span.new(0, 0, 20),
         }
         call_expr := dummy_expr(
           .Call(dummy_expr(.Field(dummy_expr(.Ident("bar")), "remove")), [dummy_expr(.Ident("x"))]),
@@ -183,7 +183,7 @@ pub fn suite() runner.Suite {
           path: ["foo"],
           alias: .None,
           items: .Some([make_value_item("translate")]),
-          span: span.Span.{ file_id: 0, start: 0, end: 30 },
+          span: span.new(0, 0, 30),
         }
 
         // p.translate(1, 2)
@@ -220,7 +220,7 @@ pub fn suite() runner.Suite {
           path: ["foo"],
           alias: .None,
           items: .Some([make_value_item("transform")]),
-          span: span.Span.{ file_id: 0, start: 0, end: 30 },
+          span: span.new(0, 0, 30),
         }
 
         // get_items().transform()
@@ -255,7 +255,7 @@ pub fn suite() runner.Suite {
           path: ["foo"],
           alias: .None,
           items: .Some([make_value_item("translate")]),
-          span: span.Span.{ file_id: 0, start: 0, end: 30 },
+          span: span.new(0, 0, 30),
         }
         call_expr := dummy_expr(.Call(dummy_expr(.Ident("translate")), [dummy_expr(.Ident("p"))]))
         module := Module.{
@@ -283,7 +283,7 @@ pub fn suite() runner.Suite {
     .test(
       "check_unused_imports: unused selective item returns edit info",
       fn() {
-        use_span := span.Span.{ file_id: 0, start: 0, end: 25 }
+        use_span := span.new(0, 0, 25)
         decl := UseDecl.{
           is_stdlib: false,
           is_relative: false,
@@ -295,7 +295,7 @@ pub fn suite() runner.Suite {
               ImportItem.Value(ImportValueItem.{
                 name: "unused_fn",
                 alias: .None,
-                span: span.Span.{ file_id: 0, start: 15, end: 24 },
+                span: span.new(0, 15, 24),
               }),
             ],
           ),
@@ -319,8 +319,8 @@ pub fn suite() runner.Suite {
         try assert.str_contains(diag.kind.message(), "unused_fn")
 
         // Edit should span the whole use statement
-        try assert.equal(edit.use_span.start, 0)
-        try assert.equal(edit.use_span.end, 25)
+        try assert.equal(edit.use_span.start(), 0)
+        try assert.equal(edit.use_span.end(), 25)
 
         // Replacement should reconstruct with only used_fn
         try assert.equal(edit.replacement, "use foo.{used_fn}")

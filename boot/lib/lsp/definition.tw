@@ -10,6 +10,6 @@ use lib.text.line_index
 use .range.{range_to_json}
 
 pub fn definition_response(index: line_index.LineIndex, result: query_definition.DefinitionResult) json.Json {
-  range := index.byte_range_to_range(result.span.start, result.span.end, .Utf16)
+  range := index.byte_range_to_range(result.span.start(), result.span.end(), .Utf16)
   json.object([("uri", .Str(result.uri)), ("range", range_to_json(range))])
 }

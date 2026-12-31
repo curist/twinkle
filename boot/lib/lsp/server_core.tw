@@ -626,7 +626,7 @@ fn handle_prepare_rename(state: State, req: protocol.Request) Step {
 
   case query_rename.prepare_rename(snap, offset) {
     .Some(target) => {
-      range := lsp_range.byte_range_to_lsp_range(doc.index, target.span.start, target.span.end)
+      range := lsp_range.byte_range_to_lsp_range(doc.index, target.span.start(), target.span.end())
       .{ state, outgoing: [req.id.success_response(range)] }
     },
     .None => state.null_response_step(req),
@@ -909,11 +909,11 @@ fn diagnostics_for_actions(
       .None => continue,
     }
 
-    if !(s.start <= end and start <= s.end or named.contains(((s.start, s.end), d.message))) {
+    if !(s.start() <= end and start <= s.end() or named.contains(((s.start(), s.end()), d.message))) {
       continue
     }
 
-    (s.end - s.start, d)
+    (s.end() - s.start(), d)
   }
   found.sort_by(fn(a, b) { a._0.compare(b._0) }).map(fn(sized) { sized._1 })
 }

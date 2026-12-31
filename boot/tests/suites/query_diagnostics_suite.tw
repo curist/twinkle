@@ -237,7 +237,7 @@ fn test_position_of_an_error_of_the_program() Result<Void, String> {
     }
 
     at := try result.diagnostics[0].span.ok_or("no position")
-    ends = .append((at.start, at.end))
+    ends = .append((at.start(), at.end()))
   }
 
   (start, end) := ends[0]

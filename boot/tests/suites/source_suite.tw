@@ -59,8 +59,8 @@ pub fn suite() runner.Suite {
         a := span.new(0, 10, 20)
         b := span.new(0, 15, 25)
         m := a.merge(b)
-        try assert.equal(m.start, 10)
-        try assert.equal(m.end, 25)
+        try assert.equal(m.start(), 10)
+        try assert.equal(m.end(), 25)
         .Ok
       },
     )
@@ -70,8 +70,8 @@ pub fn suite() runner.Suite {
         a := span.new(0, 15, 25)
         b := span.new(0, 10, 20)
         m := a.merge(b)
-        try assert.equal(m.start, 10)
-        try assert.equal(m.end, 25)
+        try assert.equal(m.start(), 10)
+        try assert.equal(m.end(), 25)
         .Ok
       },
     )
@@ -350,8 +350,8 @@ pub fn suite() runner.Suite {
         s := span.new(0, 0, 5)
         d := diag.error(s, "something went wrong")
         try assert.equal(d.message(), "something went wrong")
-        try assert.equal(d.span().start, 0)
-        try assert.equal(d.span().end, 5)
+        try assert.equal(d.span().start(), 0)
+        try assert.equal(d.span().end(), 5)
         .Ok
       },
     )

@@ -277,7 +277,12 @@ pub fn pattern_leaf_idents(pat: Pattern) Vector<String> {
 /// The value of a record entry written as `.{ name }`, which means `.{ name: name }`. Its id
 /// comes from the position, as a negative number to keep clear of the parser's ids.
 pub fn punned_value(entry: RecordEntry) Expr {
-  .{ id: -1 - entry.span.start, kind: .Ident(entry.name), span: entry.span, name_span: entry.span }
+  .{
+    id: -1 - entry.span.start(),
+    kind: .Ident(entry.name),
+    span: entry.span,
+    name_span: entry.span,
+  }
 }
 
 /// `a or b or c`, which nests to the left as `(a or b) or c`: its operands in the order of the
@@ -873,7 +878,7 @@ fn add_stmt_starts(acc: Dict<Int, Int>, stmt: Stmt) Dict<Int, Int> {
 }
 
 fn add_expr_starts(acc: Dict<Int, Int>, expr: Expr) Dict<Int, Int> {
-  acc[expr.id] = expr.span.start
+  acc[expr.id] = expr.span.start()
 
   case expr.kind {
     .Record(entries) => add_entry_starts(acc, entries),

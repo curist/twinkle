@@ -516,9 +516,9 @@ pub fn in_source_order(errors: Vector<diag.DiagKind>) Vector<diag.DiagKind> {
     (x, y) := (a.span(), b.span())
 
     cond {
-      x.file_id != y.file_id => x.file_id.compare(y.file_id),
-      x.start != y.start => x.start.compare(y.start),
-      _ => x.end.compare(y.end),
+      x.file_id() != y.file_id() => x.file_id().compare(y.file_id()),
+      x.start() != y.start() => x.start().compare(y.start()),
+      _ => x.end().compare(y.end()),
     }
   })
 }

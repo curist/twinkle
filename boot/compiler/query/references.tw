@@ -43,7 +43,7 @@ pub fn references_to(snap: SemanticSnapshot, target: occ.Occurrence, include_dec
       }
 
       loc := location_in(idx.uri, site)
-      key := "${loc.uri}:${loc.span.start}:${loc.span.end}"
+      key := "${loc.uri}:${loc.span.start()}:${loc.span.end()}"
 
       if !seen.has(key) {
         seen[key] = true
@@ -114,9 +114,9 @@ fn location_after(a: ReferenceLocation, b: ReferenceLocation) Bool {
   cond {
     a.uri > b.uri => true,
     a.uri < b.uri => false,
-    a.span.start > b.span.start => true,
-    a.span.start < b.span.start => false,
-    a.span.end > b.span.end => true,
+    a.span.start() > b.span.start() => true,
+    a.span.start() < b.span.start() => false,
+    a.span.end() > b.span.end() => true,
     _ => false,
   }
 }

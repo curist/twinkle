@@ -4,6 +4,7 @@
 //! function returns an ExprOut or similar record carrying the result
 //! and updated context.
 
+use lib.source.span
 use lib.source.span.{Span}
 
 use .ast.{Block, CondArm, Expr, Module, Pattern, Stmt, first_operand, pattern_leaf_idents}
@@ -421,7 +422,7 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
   for name, guard in bindings.guards {
     if imported_globals.has(name) {
       stale[name] = true
-      init_stmts = .append(set_stale(guard, true, Span.{ file_id: 0, start: 0, end: 0 }))
+      init_stmts = .append(set_stale(guard, true, span.new(0, 0, 0)))
     }
   }
 
@@ -568,7 +569,7 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
     init_func_id = .Some(init_fid)
 
     // Build init body: chain stmts with Let
-    init_body := void_expr(Span.{ file_id: 0, start: 0, end: 0 })
+    init_body := void_expr(span.new(0, 0, 0))
     i := init_stmts.len() - 1
 
     for _ in 0..init_stmts.len() {

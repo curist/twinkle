@@ -50,7 +50,7 @@ fn reported(source: String) Vector<Report>!String {
       f := l.finding
 
       if f.rule == "unused-value" or f.rule == "unused-must-use" {
-        .{ rule: f.rule, text: text.slice(f.span.start, f.span.end), message: f.message }
+        .{ rule: f.rule, text: text.slice(f.span.start(), f.span.end()), message: f.message }
       } else {
         continue
       }

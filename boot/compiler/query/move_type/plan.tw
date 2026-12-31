@@ -55,7 +55,7 @@ type Decls = .{
 pub fn type_at(module: Module, offset: Int) TypeDecl? {
   for item in module.items {
     case item {
-      .Type(decl) => if decl.name_span.start <= offset and offset <= decl.name_span.end {
+      .Type(decl) => if decl.name_span.start() <= offset and offset <= decl.name_span.end() {
         return if is_own_type(decl) {
           .Some(decl)
         } else {

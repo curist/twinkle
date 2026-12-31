@@ -5,8 +5,8 @@
 //! here, but from the finished files, see `analyze.discover_closure`. Ids of files are given out between the parts that
 //! are divided, in the order of the waves.
 
-use @std.time
 use @std.fs
+use @std.time
 
 use compiler.imports
 use compiler.imports.{CanonicalRoots, DependencyPlan, ImportError}
@@ -79,17 +79,20 @@ pub fn read_from(reader: Reader, entry: String, store: cache.Store) Files {
     numbered: Vector<Numbered> = []
 
     for found, i in loaded {
-      case found {
-        .Some(.Ok(file)) => {
-          (store, one) := file.number(files.store)
+      file := case found {
+        .Some(file) => file,
+        .None => continue,
+      }
+
+      case file.and_then(fn(f) { f.number(files.store) }) {
+        .Ok((store, one)) => {
           files.store = store
           numbered = .append(one)
         },
-        .Some(.Err(reason)) => {
+        .Err(reason) => {
           files.store = .clear_module(wave[i])
           files.by_path[wave[i]] = .Unreadable(reason)
         },
-        .None => {},
       }
     }
 
@@ -144,12 +147,12 @@ fn load(reader: Reader, path: String) Result<Loaded, String>? {
 }
 
 // A file keeps its id as long as the store does, so that positions in different files stay different.
-fn number(file: Loaded, store: cache.Store) (cache.Store, Numbered) {
-  id := store.note_source_hash(file.path, file.source_hash).file_id_for(file.path)
+fn number(file: Loaded, store: cache.Store) Result<(cache.Store, Numbered), String> {
+  id := try store.note_source_hash(file.path, file.source_hash).file_id_for(file.path)
   known := file
     .parse_runner()
     .parsed_before(id.store.record_file_source(id.file_id, file.path, file.source.text))
-  (known.store, .{ file, file_id: id.file_id, known: known.value })
+  .Ok((known.store, .{ file, file_id: id.file_id, known: known.value }))
 }
 
 fn parse_runner(file: Loaded) stage_runner.Runner {

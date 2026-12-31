@@ -66,22 +66,22 @@ fn build_trivia_map(tokens: Vector<Token>, source: String) TriviaMap {
 
   for tok in tokens {
     if tok.leading_trivia.len() > 0 {
-      leading[tok.span.start] = tok.leading_trivia
-      leading_positions = .append(tok.span.start)
+      leading[tok.span.start()] = tok.leading_trivia
+      leading_positions = .append(tok.span.start())
     }
 
     if tok.trailing_trivia.len() > 0 {
-      trailing[tok.span.end] = tok.trailing_trivia
-      trailing_positions = .append(tok.span.end)
+      trailing[tok.span.end()] = tok.trailing_trivia
+      trailing_positions = .append(tok.span.end())
     }
 
     if tok.kind == .IntLit or tok.kind == .FloatLit {
-      literal_text[tok.span.start] = tok.text
+      literal_text[tok.span.start()] = tok.text
     }
 
     if tok.kind == .StringLit or tok.kind == .StringStart {
-      string_form[tok.span.start] = detect_string_form(source, tok.span.start)
-      open_strings = .append(tok.span.start)
+      string_form[tok.span.start()] = detect_string_form(source, tok.span.start())
+      open_strings = .append(tok.span.start())
     }
 
     if is_string_token(tok.kind) {
@@ -90,14 +90,14 @@ fn build_trivia_map(tokens: Vector<Token>, source: String) TriviaMap {
 
       if string_form.get(host) == .Some(StringForm.Cooked) {
         // It ends with a quote, or with `${`.
-        text_end := tok.span.end
+        text_end := tok.span.end()
           - if ends {
             1
           } else {
             2
           }
         parts := cooked_parts.get(host).unwrap_or([])
-        cooked_parts[host] = parts.append(source.slice(tok.span.start + 1, text_end))
+        cooked_parts[host] = parts.append(source.slice(tok.span.start() + 1, text_end))
       }
 
       if ends {
@@ -129,7 +129,7 @@ fn token_index(tm: TriviaMap, offset: Int) Int {
   for lo < hi {
     mid := (lo + hi) / 2
 
-    if tm.tokens[mid].span.start < offset {
+    if tm.tokens[mid].span.start() < offset {
       lo = mid + 1
     } else {
       hi = mid
@@ -151,7 +151,7 @@ fn literal_start(tm: TriviaMap, offset: Int) Int {
     idx = .inc()
   }
 
-  tm.tokens[idx].span.start
+  tm.tokens[idx].span.start()
 }
 
 // The end of the token before the one at `offset`.
@@ -161,7 +161,7 @@ fn end_before(tm: TriviaMap, offset: Int) Int {
   if idx == 0 {
     0
   } else {
-    tm.tokens[idx - 1].span.end
+    tm.tokens[idx - 1].span.end()
   }
 }
 
@@ -171,7 +171,7 @@ fn item_from(tm: TriviaMap, item_start: Int) Int {
   idx := tm.token_index(item_start)
 
   if idx >= 2 and tm.tokens[idx - 1].kind == .Comma {
-    tm.tokens[idx - 2].span.end
+    tm.tokens[idx - 2].span.end()
   } else {
     tm.end_before(item_start)
   }
@@ -295,7 +295,7 @@ fn item_trailing_trivia(tm: TriviaMap, item_end: Int) Vector<Trivia> {
 // Print the comments in front of the bracket `closer`, each on its own line. They go right
 // after the last item, inside the indentation.
 fn closing_comments(tm: TriviaMap, closer: Token, from: Int) Doc {
-  parts: Vector<Doc> = [doc.slot(closer.span.start, from, closer.span.end)]
+  parts: Vector<Doc> = [doc.slot(closer.span.start(), from, closer.span.end())]
   own_comments := non_blank_trivia(closer.leading_trivia)
 
   if own_comments.len() > 0 and is_blank_trivia(closer.leading_trivia[0]) {
@@ -311,7 +311,7 @@ fn closing_comments(tm: TriviaMap, closer: Token, from: Int) Doc {
 }
 
 fn emit_comment(t: Trivia) Doc {
-  doc.comment(t.span.start, t.text)
+  doc.comment(t.span.start(), t.text)
 }
 
 /// Emit trailing trivia as " // comment" after a statement/item doc. A second comment cannot
@@ -507,11 +507,11 @@ pub fn format_module(module: Module, tokens: Vector<Token>, source: String) Doc 
 
 // Where an item starts. The span of a `pub` value starts after the `pub`.
 fn item_start(item: Item, tm: TriviaMap) Int {
-  start := item_span(item).start
+  start := item_span(item).start()
 
   case item {
     .Stmt(.Let(s)) => if s.is_pub {
-      return tm.tokens[tm.token_index(start) - 1].span.start
+      return tm.tokens[tm.token_index(start) - 1].span.start()
     },
     _ => {},
   }
@@ -611,10 +611,10 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
       is_pub := extern_is_pub(item)
       group_end := extern_group_end(items, i)
       group_items := items.slice(i, group_end)
-      last_end := item_span(group_items[group_items.len() - 1]).end
+      last_end := item_span(group_items[group_items.len() - 1]).end()
       after := tm.token_from(last_end)
       slot_end := if after.kind == .RBrace {
-        after.span.end
+        after.span.end()
       } else {
         last_end
       }
@@ -623,7 +623,7 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
         // Single extern: emit standalone
         doc.concat([
           format_item(item, tm),
-          emit_trailing_trivia(tm.get_trailing_trivia(item_span(item).end)),
+          emit_trailing_trivia(tm.get_trailing_trivia(item_span(item).end())),
         ])
       } else {
         // Multiple externs with same module, or those of C, which have no other form: emit as block
@@ -636,7 +636,7 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
       continue
     }
 
-    end := item_span(item).end
+    end := item_span(item).end()
     previous: Stmt? = if i > 0 {
       case items[i - 1] {
         .Stmt(stmt) => .Some(stmt),
@@ -715,7 +715,7 @@ fn format_item(item: Item, tm: TriviaMap) Doc {
 
 // An extern block without items has no item of its own in the syntax tree.
 fn format_empty_extern(sp: Span, tm: TriviaMap) Doc {
-  idx := tm.token_index(sp.start)
+  idx := tm.token_index(sp.start())
   is_pub := tm.tokens[idx].kind == .Pub
 
   if is_pub {
@@ -751,7 +751,7 @@ fn format_empty_extern(sp: Span, tm: TriviaMap) Doc {
   } else {
     ""
   }
-  comments := tm.closing_comments(closer, tm.tokens[open].span.end)
+  comments := tm.closing_comments(closer, tm.tokens[open].span.end())
   doc.concat([
     doc.text("${visibility}${words.join(" ")} {"),
     comments.indent(),
@@ -1030,7 +1030,7 @@ type ExternComments = .{ above: Vector<Trivia>, inside: Vector<Trivia> }
 // Only the comments right above an extern item that was not in a block go into it. Above the
 // block they would seem to describe all of it.
 fn split_extern_comments(tm: TriviaMap, items: Vector<Item>, i: Int, trivia: Vector<Trivia>) ExternComments {
-  start := item_span(items[i]).start
+  start := item_span(items[i]).start()
   is_joined := extern_module_name(items[i]) != ""
     and extern_group_end(items, i) > i + 1 and extern_item_start(items[i], tm) == start
 
@@ -1044,35 +1044,35 @@ fn split_extern_comments(tm: TriviaMap, items: Vector<Item>, i: Int, trivia: Vec
   for k in 0..trivia.len() {
     t := trivia[trivia.len() - 1 - k]
 
-    if t.span.start >= start or is_blank_trivia(t) {
+    if t.span.start() >= start or is_blank_trivia(t) {
       continue
     }
 
-    if t.kind == .ModuleDocComment or tm.source.slice(t.span.end, from).split("\n").len() > 2 {
+    if t.kind == .ModuleDocComment or tm.source.slice(t.span.end(), from).split("\n").len() > 2 {
       break
     }
 
-    from = t.span.start
+    from = t.span.start()
   }
 
   .{
-    above: trivia.filter(fn(t) { t.span.start < from }),
-    inside: trivia.filter(fn(t) { t.span.start >= from }),
+    above: trivia.filter(fn(t) { t.span.start() < from }),
+    inside: trivia.filter(fn(t) { t.span.start() >= from }),
   }
 }
 
 // Where an extern item starts. All items of a block have the span start of the whole block.
 fn extern_item_start(item: Item, tm: TriviaMap) Int {
   name_idx := case item {
-    .ExternFunction(decl) => tm.token_index(decl.name_span.start),
-    .ExternType(decl) => tm.token_index(decl.name_span.start),
-    _ => tm.token_index(item_span(item).end) - 1,
+    .ExternFunction(decl) => tm.token_index(decl.name_span.start()),
+    .ExternType(decl) => tm.token_index(decl.name_span.start()),
+    _ => tm.token_index(item_span(item).end()) - 1,
   }
 
   if name_idx >= 3 and tm.tokens[name_idx - 3].kind == .Extern {
-    item_span(item).start
+    item_span(item).start()
   } else {
-    tm.tokens[name_idx - 1].span.start
+    tm.tokens[name_idx - 1].span.start()
   }
 }
 
@@ -1100,10 +1100,10 @@ fn format_extern_block(module: String, is_pub: Bool, items: Vector<Item>, tm: Tr
       _ => doc.nil(),
     }
     start := extern_item_start(item, tm)
-    end := item_span(item).end
+    end := item_span(item).end()
 
     // The comments above the block itself are already printed.
-    if start == item_span(items[0]).start {
+    if start == item_span(items[0]).start() {
       comments := tm.split_extern_comments(items, 0, tm.get_trivia(start))
       inner_parts = .append(emit_trivia(non_blank_trivia(comments.inside)))
     } else {
@@ -1215,7 +1215,7 @@ fn format_param(p: Param) Doc {
 
 // --- Blocks & Statements ---
 fn format_block(block: Block, tm: TriviaMap) Doc {
-  format_block_after(block, tm.end_before(block.span.start), tm)
+  format_block_after(block, tm.end_before(block.span.start()), tm)
 }
 
 // `opened` is where the part of the source that belongs to the block starts: comments between
@@ -1228,7 +1228,7 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
   previous: Stmt? = .None
 
   for stmt, i in block.stmts {
-    raw_trivia := tm.get_trivia(stmt_span(stmt).start)
+    raw_trivia := tm.get_trivia(stmt_span(stmt).start())
     trivia := non_blank_trivia(raw_trivia)
     has_author_blank = .append(i > 0 and has_blank_in_trivia(raw_trivia))
     has_leading_comment = .append(i > 0 and has_comment_in_trivia(raw_trivia))
@@ -1240,16 +1240,16 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
     stmt_doc := doc.concat([
       emit_trivia(trivia),
       format_stmt(stmt, line_tm),
-      emit_trailing_trivia(tm.get_trailing_trivia(sp.end)),
+      emit_trailing_trivia(tm.get_trailing_trivia(sp.end())),
     ])
-    body_docs = .append(stmt_doc.accepting(sp.start, prev_end, sp.end))
-    prev_end = sp.end
+    body_docs = .append(stmt_doc.accepting(sp.start(), prev_end, sp.end()))
+    prev_end = sp.end()
     previous = .Some(stmt)
   }
 
   case block.tail {
     .Some(expr) => {
-      raw_trivia := tm.get_trivia(expr.span.start)
+      raw_trivia := tm.get_trivia(expr.span.start())
       trivia := non_blank_trivia(raw_trivia)
       has_author_blank = .append(block.stmts.len() > 0 and has_blank_in_trivia(raw_trivia))
       has_leading_comment = .append(block.stmts.len() > 0 and has_comment_in_trivia(raw_trivia))
@@ -1266,15 +1266,15 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
       tail_doc = doc.concat([
         emit_trivia(trivia),
         tail_doc,
-        emit_trailing_trivia(tm.get_trailing_trivia(expr.span.end)),
+        emit_trailing_trivia(tm.get_trailing_trivia(expr.span.end())),
       ])
-      body_docs = .append(tail_doc.accepting(expr.span.start, prev_end, expr.span.end))
-      prev_end = expr.span.end
+      body_docs = .append(tail_doc.accepting(expr.span.start(), prev_end, expr.span.end()))
+      prev_end = expr.span.end()
     },
     .None => {},
   }
 
-  closer := tm.token_from(block.span.end - 1)
+  closer := tm.token_from(block.span.end() - 1)
   closing := tm.closing_comments(closer, prev_end)
 
   if body_docs.len() == 0 {
@@ -1328,8 +1328,8 @@ fn is_arm_inline_stmt(stmt: Stmt) Bool {
 
 // Whether a comment stands right behind the opening brace of a block, or before the closing one.
 fn has_comment_at_braces(block: Block, tm: TriviaMap) Bool {
-  has_comment_in_trivia(tm.get_trailing_trivia(block.span.start + 1))
-    or has_comment_in_trivia(tm.get_trivia(block.span.end - 1))
+  has_comment_in_trivia(tm.get_trailing_trivia(block.span.start() + 1))
+    or has_comment_in_trivia(tm.get_trivia(block.span.end() - 1))
 }
 
 // Whether an arm with only this block for a body can be printed without the braces.
@@ -1339,13 +1339,13 @@ fn can_unwrap_arm_stmt(block: Block, tm: TriviaMap) Bool {
   }
 
   // It is written without them, so the comments around it are those of the arm.
-  if tm.token_from(block.span.start).kind != .LBrace {
+  if tm.token_from(block.span.start()).kind != .LBrace {
     return true
   }
 
   stmt_s := stmt_span(block.stmts[0])
-  !has_comment_in_trivia(tm.get_trivia(stmt_s.start))
-    and tm.get_trailing_trivia(stmt_s.end).len() == 0 and !has_comment_at_braces(block, tm)
+  !has_comment_in_trivia(tm.get_trivia(stmt_s.start()))
+    and tm.get_trailing_trivia(stmt_s.end()).len() == 0 and !has_comment_at_braces(block, tm)
 }
 
 // The expression that the text of `expr` starts with.
@@ -1662,16 +1662,16 @@ fn format_expr(expr: Expr, tm: TriviaMap) Doc {
 
   case expr.kind {
     .Ident(name) => doc.text(name),
-    .IntLit(n) => case tm.literal_text.get(tm.literal_start(expr.span.start)) {
+    .IntLit(n) => case tm.literal_text.get(tm.literal_start(expr.span.start())) {
       .Some(raw) => doc.text(raw),
       .None => doc.text(n.to_string()),
     },
-    .FloatLit(f) => case tm.literal_text.get(tm.literal_start(expr.span.start)) {
+    .FloatLit(f) => case tm.literal_text.get(tm.literal_start(expr.span.start())) {
       .Some(raw) => doc.text(raw),
       .None => doc.text(format_float_literal(f)),
     },
-    .StringLit(s) => format_string_lit(s, expr.span.start, tm),
-    .StringInterp(parts) => format_string_interp(parts, expr.span.start, tm),
+    .StringLit(s) => format_string_lit(s, expr.span.start(), tm),
+    .StringInterp(parts) => format_string_interp(parts, expr.span.start(), tm),
     .BoolLit(b) => doc.text(if b {
       "true"
     } else {
@@ -1686,8 +1686,8 @@ fn format_expr(expr: Expr, tm: TriviaMap) Doc {
     },
     .Field(obj, name) => {
       recv := format_receiver(obj, tm)
-      gap := non_blank_trivia(tm.get_trivia_in_range(obj.span.end, expr.span.end))
-      trailing := tm.get_trailing_trivia(obj.span.end)
+      gap := non_blank_trivia(tm.get_trivia_in_range(obj.span.end(), expr.span.end()))
+      trailing := tm.get_trailing_trivia(obj.span.end())
 
       if gap.len() + trailing.len() > 0 and !is_upper_name(name) {
         // Comment between the receiver and `.name`: keep it on its own line
@@ -1712,7 +1712,7 @@ fn format_expr(expr: Expr, tm: TriviaMap) Doc {
       cond_e,
       then_block,
       else_expr,
-      tm.end_before(then_block.span.start),
+      tm.end_before(then_block.span.start()),
       tm,
     ),
     .Case(scrutinee, arms, _) => format_case(scrutinee, arms, tm),
@@ -1748,12 +1748,12 @@ fn format_variant(expr: Expr, name: String, fields: Vector<Expr>, tm: TriviaMap)
 fn can_leave_out_payload(tm: TriviaMap, expr: Expr) Bool {
   (args, name_end) := case expr.kind {
     .Variant(_, args) => if args.len() > 0 {
-      (args, expr.name_span.end)
+      (args, expr.name_span.end())
     } else {
       return false
     },
     .Call(callee, args) => if names_variant(callee) {
-      (args, callee.span.end)
+      (args, callee.span.end())
     } else {
       return false
     },
@@ -1791,7 +1791,7 @@ fn can_leave_out_payload(tm: TriviaMap, expr: Expr) Bool {
     }
   }
 
-  next := tm.token_index(expr.span.end)
+  next := tm.token_index(expr.span.end())
 
   case tm.tokens[next].kind {
     .LParen => tm.tokens[next].preceded_by_newline,
@@ -1891,14 +1891,14 @@ fn format_binary_inner(op: BinOp, lhs: Expr, rhs: Expr, tm: TriviaMap, indent_co
 fn binary_chain_sep(tm: TriviaMap, prev_end: Int, next: Span) Doc {
   trailing := tm
     .get_trailing_trivia(prev_end)
-    .concat(tm.get_trailing_trivia_in_range(prev_end, next.start))
-  leading := non_blank_trivia(tm.get_trivia_in_range(prev_end - 1, next.start + 1))
+    .concat(tm.get_trailing_trivia_in_range(prev_end, next.start()))
+  leading := non_blank_trivia(tm.get_trivia_in_range(prev_end - 1, next.start() + 1))
   sep := if trailing.len() > 0 or leading.len() > 0 {
     doc.concat([emit_trailing_trivia(trailing), doc.hard_line(), emit_trivia(leading)])
   } else {
     doc.line()
   }
-  sep.accepting(tm.token_from(prev_end).span.start, prev_end, next.end)
+  sep.accepting(tm.token_from(prev_end).span.start(), prev_end, next.end())
 }
 
 fn format_logical_or_binary(
@@ -1910,14 +1910,14 @@ fn format_logical_or_binary(
 ) Doc {
   chain := collect_binary_chain(op, lhs, rhs)
   first_doc := format_binary_child(op, chain.first, false, tm, false)
-  prev_end := chain.first.span.end
+  prev_end := chain.first.span.end()
   parts: Vector<Doc> = [first_doc]
 
   for piece, i in chain.pieces {
     parts = .append(tm.binary_chain_sep(prev_end, piece.expr.span))
     parts = .append(doc.text("${piece.op.symbol()} "))
     parts = .append(format_chain_piece(chain.pieces, i, tm))
-    prev_end = piece.expr.span.end
+    prev_end = piece.expr.span.end()
   }
 
   body := if indent_continuation and parts.len() > 1 {
@@ -1931,7 +1931,7 @@ fn format_logical_or_binary(
 fn format_chained_binary(op: BinOp, lhs: Expr, rhs: Expr, tm: TriviaMap, indent_continuation: Bool) Doc {
   chain := collect_binary_chain(op, lhs, rhs)
   first_doc := format_binary_child(op, chain.first, false, tm, false)
-  prev_end := chain.first.span.end
+  prev_end := chain.first.span.end()
 
   // Build Fill children: [item, sep, item, sep, ..., item]
   // Items after the first include the operator prefix.
@@ -1945,7 +1945,7 @@ fn format_chained_binary(op: BinOp, lhs: Expr, rhs: Expr, tm: TriviaMap, indent_
       format_chain_piece(chain.pieces, i, tm),
     ])
     fill_children = .append(piece_doc)
-    prev_end = piece.expr.span.end
+    prev_end = piece.expr.span.end()
   }
 
   if indent_continuation and fill_children.len() >= 3 {
@@ -2128,7 +2128,7 @@ fn collect_method_chain(callee: Expr, args: Vector<Expr>) ChainResult? {
         }
 
         segments = .append(
-          .{ name, args: cur_args, gap_start: obj.span.end, gap_end: cur_callee.span.end },
+          .{ name, args: cur_args, gap_start: obj.span.end(), gap_end: cur_callee.span.end() },
         )
 
         case obj.kind {
@@ -2164,9 +2164,9 @@ fn is_upper_name(name: String) Bool {
 // Whether `arg`, the only argument of a call, stands right inside the parentheses.
 fn hugs_parens(arg: Expr, tm: TriviaMap) Bool {
   is_self_breaking_arg(arg)
-    and !has_comment_in_trivia(tm.get_trivia(arg.span.start))
-    and !has_comment_in_trivia(tm.item_trailing_trivia(arg.span.end))
-    and !has_comment_in_trivia(tm.closing_token(arg.span.end).leading_trivia)
+    and !has_comment_in_trivia(tm.get_trivia(arg.span.start()))
+    and !has_comment_in_trivia(tm.item_trailing_trivia(arg.span.end()))
+    and !has_comment_in_trivia(tm.closing_token(arg.span.end()).leading_trivia)
 }
 
 fn format_chain_args(args: Vector<Expr>, tm: TriviaMap) Doc {
@@ -2230,12 +2230,12 @@ fn format_call(callee: Expr, args: Vector<Expr>, container: Span, tm: TriviaMap)
         seg_end := if i + 1 < chain.segments.len() {
           chain.segments[i + 1].gap_start
         } else {
-          container.end
+          container.end()
         }
         tail_parts = .append(
           seg
             .format_chain_segment(tm)
-            .accepting(tm.token_from(seg.gap_start).span.start, seg.gap_start, seg_end),
+            .accepting(tm.token_from(seg.gap_start).span.start(), seg.gap_start, seg_end),
         )
 
         // Trailing comment on this link's line (e.g. `.bar() // note`) is
@@ -2274,7 +2274,7 @@ fn format_if(cond_e: Expr, then_block: Block, else_expr: Expr?, opened: Int, tm:
     doc.text(" "),
     format_block_after(then_block, opened, tm),
   ]
-  then_end := then_block.span.end
+  then_end := then_block.span.end()
 
   case else_expr {
     .Some(el) => {
@@ -2318,13 +2318,13 @@ fn join_arm_docs(
     } else {
       doc.concat([d, doc.text(",")])
     }
-    line_doc = doc.concat([line_doc, emit_trailing_trivia(tm.item_trailing_trivia(spans[i].end))])
+    line_doc = doc.concat([line_doc, emit_trailing_trivia(tm.item_trailing_trivia(spans[i].end()))])
     prev_end := if i == 0 {
-      tm.end_before(spans[i].start)
+      tm.end_before(spans[i].start())
     } else {
-      spans[i - 1].end
+      spans[i - 1].end()
     }
-    line_doc = .accepting(spans[i].start, prev_end, spans[i].end)
+    line_doc = .accepting(spans[i].start(), prev_end, spans[i].end())
 
     if i == 0 {
       result = line_doc
@@ -2342,7 +2342,7 @@ fn join_arm_docs(
     return result
   }
 
-  last_end := spans[spans.len() - 1].end
+  last_end := spans[spans.len() - 1].end()
   doc.concat([result, tm.closing_comments(tm.closing_token(last_end), last_end)])
 }
 
@@ -2377,7 +2377,7 @@ fn format_case(scrutinee: Expr, arms: Vector<CaseArm>, tm: TriviaMap) Doc {
   has_author_blank: Vector<Bool> = []
 
   for arm, i in arms {
-    raw_trivia := tm.get_trivia(arm.span.start)
+    raw_trivia := tm.get_trivia(arm.span.start())
     trivia := non_blank_trivia(raw_trivia)
     has_author_blank = .append(i > 0 and has_blank_in_trivia(raw_trivia))
     arm_spans = .append(arm.span)
@@ -2419,8 +2419,8 @@ fn format_arm_body(body: Expr, tm: TriviaMap) Doc {
   if can_unwrap_arm_stmt(block, tm) {
     stmt_doc := format_stmt(block.stmts[0], tm)
 
-    return if tm.token_from(block.span.start).kind == .LBrace {
-      stmt_doc.accepting(stmt_span(block.stmts[0]).start, block.span.start, block.span.end)
+    return if tm.token_from(block.span.start()).kind == .LBrace {
+      stmt_doc.accepting(stmt_span(block.stmts[0]).start(), block.span.start(), block.span.end())
     } else {
       stmt_doc
     }
@@ -2428,9 +2428,9 @@ fn format_arm_body(body: Expr, tm: TriviaMap) Doc {
 
   case only_value(block, tm) {
     .Some(expr) => format_arm_body(expr, tm).accepting(
-      expr.span.start,
-      block.span.start,
-      block.span.end,
+      expr.span.start(),
+      block.span.start(),
+      block.span.end(),
     ),
     .None => format_block(block, tm),
   }
@@ -2441,8 +2441,8 @@ fn only_value(block: Block, tm: TriviaMap) Expr? {
   expr := try block.tail
 
   if block.stmts.len() == 0
-    and !has_comment_in_trivia(tm.get_trivia(expr.span.start))
-    and tm.get_trailing_trivia(expr.span.end).len() == 0 and !has_comment_at_braces(block, tm) {
+    and !has_comment_in_trivia(tm.get_trivia(expr.span.start()))
+    and tm.get_trailing_trivia(expr.span.end()).len() == 0 and !has_comment_at_braces(block, tm) {
     .Some(expr)
   } else {
     .None
@@ -2456,7 +2456,7 @@ fn format_cond(arms: Vector<CondArm>, tm: TriviaMap) Doc {
   has_author_blank: Vector<Bool> = []
 
   for arm, i in arms {
-    raw_trivia := tm.get_trivia(arm.span.start)
+    raw_trivia := tm.get_trivia(arm.span.start())
     trivia := non_blank_trivia(raw_trivia)
     has_author_blank = .append(i > 0 and has_blank_in_trivia(raw_trivia))
     arm_spans = .append(arm.span)
@@ -2525,15 +2525,15 @@ fn format_pattern(pat: Pattern, tm: TriviaMap) Doc {
 // Format a literal expression (used in patterns).
 fn format_literal_expr(expr: Expr, tm: TriviaMap) Doc {
   case expr.kind {
-    .IntLit(n) => case tm.literal_text.get(tm.literal_start(expr.span.start)) {
+    .IntLit(n) => case tm.literal_text.get(tm.literal_start(expr.span.start())) {
       .Some(raw) => doc.text(raw),
       .None => doc.text(n.to_string()),
     },
-    .FloatLit(f) => case tm.literal_text.get(tm.literal_start(expr.span.start)) {
+    .FloatLit(f) => case tm.literal_text.get(tm.literal_start(expr.span.start())) {
       .Some(raw) => doc.text(raw),
       .None => doc.text(format_float_literal(f)),
     },
-    .StringLit(s) => format_string_lit(s, expr.span.start, tm),
+    .StringLit(s) => format_string_lit(s, expr.span.start(), tm),
     .BoolLit(b) => doc.text(if b {
       "true"
     } else {
@@ -2579,17 +2579,17 @@ fn format_bracketed_items(
     return layout.lay_out_list(open, close, item_docs)
   }
 
-  last_end := spans.fold(0, fn(end, sp) { end.max(sp.end) })
+  last_end := spans.fold(0, fn(end, sp) { end.max(sp.end()) })
   closer := tm.closing_token(last_end)
   breaks := any_true(is_multiline) or has_comment_in_trivia(closer.leading_trivia)
 
   for sp, i in spans {
-    if has_comment_in_trivia(tm.get_trivia(sp.start))
-      or has_comment_in_trivia(tm.item_trailing_trivia(sp.end)) {
+    if has_comment_in_trivia(tm.get_trivia(sp.start()))
+      or has_comment_in_trivia(tm.item_trailing_trivia(sp.end())) {
       breaks = true
     }
 
-    item_docs[i] = .accepting(sp.start, tm.item_from(sp.start), sp.end)
+    item_docs[i] = .accepting(sp.start(), tm.item_from(sp.start()), sp.end())
   }
 
   closing := tm.closing_comments(closer, last_end)
@@ -2606,7 +2606,7 @@ fn format_bracketed_items(
     sp := spans[i]
     parts = .append(
       doc.concat([
-        emit_trivia(non_blank_trivia(tm.get_trivia(sp.start))),
+        emit_trivia(non_blank_trivia(tm.get_trivia(sp.start()))),
         d,
         if is_multiline[i] {
           doc.hard_line()
@@ -2614,7 +2614,7 @@ fn format_bracketed_items(
           doc.nil()
         },
         doc.text(","),
-        emit_trailing_trivia(tm.item_trailing_trivia(sp.end)),
+        emit_trailing_trivia(tm.item_trailing_trivia(sp.end())),
       ]),
     )
   }
@@ -2797,10 +2797,10 @@ fn format_inline_closure_body(body: Block, tm: TriviaMap) Doc? {
   }
 
   if is_simple_expr(expr, tm)
-    and !has_comment_in_trivia(tm.get_trivia(expr.span.start))
-    and tm.get_trailing_trivia(expr.span.end).len() == 0 and !has_comment_at_braces(body, tm) {
+    and !has_comment_in_trivia(tm.get_trivia(expr.span.start()))
+    and tm.get_trailing_trivia(expr.span.end()).len() == 0 and !has_comment_at_braces(body, tm) {
     inline_doc := doc.concat([doc.text("{ "), format_expr(expr, tm), doc.text(" }")])
-    return .Some(inline_doc.accepting(expr.span.start, body.span.start, body.span.end))
+    return .Some(inline_doc.accepting(expr.span.start(), body.span.start(), body.span.end()))
   }
 
   .None
@@ -2866,7 +2866,7 @@ fn format_collect(coll: CollectExpr, tm: TriviaMap) Doc {
 // end-of-line, so it is only emitted in statement-final position; elsewhere a
 // multiline value falls back to cooked.
 fn multiline_block_doc_for(value: Expr, tm: TriviaMap) Doc? {
-  is_multi := fn() { tm.string_form.get(tm.literal_start(value.span.start))
+  is_multi := fn() { tm.string_form.get(tm.literal_start(value.span.start()))
     == .Some(StringForm.Multiline) }
 
   case value.kind {
@@ -2974,23 +2974,23 @@ fn format_one_line_interpolation(expr: Expr, tm: TriviaMap) Doc {
 fn format_source_text(span: Span, tm: TriviaMap) Doc {
   text := fn(from: Int, to: Int) { doc.text(tm.source.slice(from, to).replace("\r\n", "\n")) }
   docs: Vector<Doc> = []
-  from := span.start
-  idx := tm.token_index(span.start)
+  from := span.start()
+  idx := tm.token_index(span.start())
 
-  for tm.tokens[idx].span.start < span.end {
+  for tm.tokens[idx].span.start() < span.end() {
     tok := tm.tokens[idx]
 
     for t in tok.leading_trivia.concat(tok.trailing_trivia) {
-      if is_comment_trivia(t) and from <= t.span.start and t.span.end <= span.end {
-        docs = .append(text(from, t.span.start)).append(emit_comment(t))
-        from = t.span.end
+      if is_comment_trivia(t) and from <= t.span.start() and t.span.end() <= span.end() {
+        docs = .append(text(from, t.span.start())).append(emit_comment(t))
+        from = t.span.end()
       }
     }
 
     idx = .inc()
   }
 
-  doc.concat(docs.append(text(from, span.end)))
+  doc.concat(docs.append(text(from, span.end())))
 }
 
 fn rstrip_spaces(s: String) String {

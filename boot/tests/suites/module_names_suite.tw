@@ -539,7 +539,7 @@ fn assert_import_error(
     span := d.kind.span()
     (
       d.identity.path,
-      source._1.slice(span.start, span.end),
+      source._1.slice(span.start(), span.end()),
       shown.title,
       shown.help_lines.join("\n"),
     )

@@ -1,58 +1,91 @@
-//! Span: file ID and byte offset range into source text.
+//! A place in the source: a file, and a range of bytes in it.
+//!
+//! The syntax trees have a place for each expression, and more for its parts. So it is one number, and as a type with one
+//! field it takes no object of its own. Lines and columns are only looked up for messages, in `registry`.
 
-pub type Span = .{ file_id: Int, start: Int, end: Int }
+/// From the highest bit: 15 bits for the file, 24 for the start and 24 for the length.
+pub opaque type Span = .{ packed: Int }
+
+bits := 24
+
+/// The longest file that places can point into, in bytes. Whoever parses a file has to refuse a longer one, see `parser.parse`.
+pub max_file_length: Int = (1 << bits) - 1
+
+/// How many files there can be.
+pub max_files: Int = 1 << 15
 
 pub fn new(file_id: Int, start: Int, end: Int) Span {
-  .{ file_id, start, end }
+  if start < 0 or end < start or end > max_file_length or file_id < 0 or file_id >= max_files {
+    error("internal: no place in a file goes from ${start} to ${end} in file ${file_id}")
+  }
+
+  .{ packed: file_id << 2 * bits | start << bits | end - start }
 }
 
 // A location-less span for compiler-synthesized nodes that have no source
-// origin. `file_id == -1` marks it so debug-info emission can skip it rather
-// than record a bogus offset→span entry.
+// origin. Debug-info emission skips it rather than record a bogus
+// offset→span entry.
 pub fn unknown() Span {
-  .{ file_id: -1, start: 0, end: 0 }
+  .{ packed: -1 }
 }
 
 pub fn is_unknown(s: Span) Bool {
-  s.file_id < 0
+  s.packed < 0
 }
 
-pub fn merge(a: Span, b: Span) Span {
-  start := if a.start < b.start {
-    a.start
-  } else {
-    b.start
-  }
-  end := if a.end > b.end {
-    a.end
-  } else {
-    b.end
-  }
-  a.start = start
-  a.end = end
-  a
+/// Negative for an unknown place.
+pub fn file_id(s: Span) Int {
+  s.packed >> 2 * bits
 }
 
-pub fn contains(s: Span, offset: Int) Bool {
-  s.start <= offset and offset < s.end
+pub fn start(s: Span) Int {
+  if s.is_unknown() {
+    0
+  } else {
+    s.packed >> bits & max_file_length
+  }
 }
 
 pub fn len(s: Span) Int {
-  s.end - s.start
+  if s.is_unknown() {
+    0
+  } else {
+    s.packed & max_file_length
+  }
+}
+
+pub fn end(s: Span) Int {
+  s.start() + s.len()
+}
+
+/// From the first byte of one of them to the last one, in the file of `a`.
+pub fn merge(a: Span, b: Span) Span {
+  a.with_range(a.start().min(b.start()), a.end().max(b.end()))
+}
+
+/// Another place in the same file.
+pub fn with_range(s: Span, start: Int, end: Int) Span {
+  if s.is_unknown() {
+    s
+  } else {
+    new(s.file_id(), start, end)
+  }
+}
+
+pub fn contains(s: Span, offset: Int) Bool {
+  s.start() <= offset and offset < s.end()
 }
 
 /// The first `len` bytes, such as the name that a declaration starts with.
 pub fn first(s: Span, len: Int) Span {
-  s.end = s.start + len
-  s
+  s.with_range(s.start(), s.start() + len)
 }
 
 /// The last `len` bytes, such as the name that a path ends with.
 pub fn last(s: Span, len: Int) Span {
-  s.start = s.end - len
-  s
+  s.with_range(s.end() - len, s.end())
 }
 
 pub fn is_empty(s: Span) Bool {
-  s.start >= s.end
+  s.len() == 0
 }

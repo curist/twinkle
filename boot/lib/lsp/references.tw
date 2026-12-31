@@ -21,7 +21,7 @@ pub fn references_response(
       .None => continue,
     }
 
-    range := index.byte_range_to_range(result.span.start, result.span.end, .Utf16)
+    range := index.byte_range_to_range(result.span.start(), result.span.end(), .Utf16)
     locations = .append(json.object([("uri", .Str(result.uri)), ("range", range_to_json(range))]))
   }
 

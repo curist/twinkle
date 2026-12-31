@@ -629,7 +629,20 @@ fn scan_operator(
   }
 }
 
+/// A file that is too long for places in it has no tokens, and an error.
 pub fn lex(source: String, file_id: Int) StageResult<Vector<Token>> {
+  if source.len() > span.max_file_length {
+    return .{
+      value: [tokens.eof(file_id, 0, false)],
+      diagnostics: [
+        diag.error(
+          span.new(file_id, 0, 0),
+          "this file has ${source.len()} bytes, and a file can have at most ${span.max_file_length}",
+        ),
+      ],
+    }
+  }
+
   out: Vector<Token> = []
   diagnostics_out: Vector<DiagKind> = []
   i := text_start(source)
@@ -995,12 +1008,17 @@ pub fn lex(source: String, file_id: Int) StageResult<Vector<Token>> {
 /// during completion-mode parsing.
 pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageResult<Vector<Token>> {
   lexed := lex(source, file_id)
+
+  if source.len() > span.max_file_length {
+    return lexed
+  }
+
   result: Vector<Token> = []
   inserted := false
 
   for tk in lexed.value {
     // Insert cursor hole before the first token that starts at or after the cursor
-    if !inserted and tk.span.start >= cursor_offset {
+    if !inserted and tk.span.start() >= cursor_offset {
       result = .append(
         tokens.make(
           .CursorHole,
@@ -1014,7 +1032,7 @@ pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageRe
 
     // If cursor falls inside this token (e.g., mid-identifier), split:
     // emit cursor hole just before this token
-    if !inserted and tk.span.start < cursor_offset and tk.span.end > cursor_offset {
+    if !inserted and tk.span.start() < cursor_offset and tk.span.end() > cursor_offset {
       result = .append(
         tokens.make(
           .CursorHole,

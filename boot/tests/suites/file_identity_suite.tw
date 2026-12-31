@@ -3,6 +3,7 @@ use @std.testing as runner
 
 use compiler.query.cache
 use lib.source.registry
+use lib.source.span
 use lib.source.span.{Span}
 
 pub fn suite() runner.Suite {
@@ -13,11 +14,11 @@ pub fn suite() runner.Suite {
       fn() {
         store := cache.empty()
 
-        a := store.file_id_for("/proj/main.tw")
-        b := a.store.file_id_for("/proj/util.tw")
+        a := try store.file_id_for("/proj/main.tw")
+        b := try a.store.file_id_for("/proj/util.tw")
 
         // Re-request the first path from the latest store.
-        again := b.store.file_id_for("/proj/main.tw")
+        again := try b.store.file_id_for("/proj/main.tw")
 
         try assert.is_true(a.file_id != b.file_id)
         try assert.equal(again.file_id, a.file_id)
@@ -34,7 +35,7 @@ pub fn suite() runner.Suite {
         reg = .add_file_with_id(5, "b.tw", "alpha\nbeta\ngamma\n")
 
         // "beta" starts at offset 6 in b.tw (after "alpha\n"), on line 2.
-        s: Span = .{ file_id: 5, start: 6, end: 10 }
+        s: Span = span.new(5, 6, 10)
         lc := try reg.line_col(s).ok_or("no line_col")
         try assert.equal(lc.line, 2)
         try assert.equal(lc.column, 1)
