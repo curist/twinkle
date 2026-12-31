@@ -206,6 +206,31 @@ V8 runs the tasks of the program on one thread, but compiles and collects on oth
   - In `tail_calls`, 23% of the ticks are at reads and writes of the stack. Each function in a circle of tail calls saves its registers and loads them again for the next one, one by one. In `strings` it is 4% and in the compiler too, so registers are not where most programs lose.
 - **What this says about the next step:** registers in loops can win something in `number_loops` and `tail_calls`. Merging small functions is worth more in some programs, and it would help Wasm and C too. For programs like the compiler, better code in each function is worth most.
 
+**Why the code of one function has more instructions than clang's.** Counted, not from a profile: both sides got a counter at the start of each block, and clang was kept from merging functions. The compiler writes itself as Wasm with 47.7 G instructions of ours in its functions, and with 31.7 G of clang's. `awfy` needs 17.9 G and 10.7 G. A script then removed one cause after another from our code, together with all that only the removed instructions needed. So no instruction counts twice, but what a cause is worth depends on the order.
+
+| Cause | Compiler | `awfy` |
+| --- | --- | --- |
+| **Instructions that do too little** | **36%** | **32%** |
+| - A number is cut to 32 bits that has no more (`mov w1, w1`) | 9% | 16% |
+| - A shift is not part of the addition behind it, mostly for the address of an element | 8% | 9% |
+| - `and`, `cmp` with 0 and a jump, in place of one jump that looks at a bit or at zero | 7% | 3% |
+| - A copy is read where the original is still there | 5% | 3% |
+| - A mask is put into a register, and `and` could contain it | 5% | 1% |
+| - The address of a global is not part of the load, `mul` and `add` are two | 3% | 0% |
+| **A `case` compares with one variant after another.** Clang jumps through a table | **17%** | **2%** |
+| **Registers are saved and loaded one by one,** and the room on the stack is made on its own | **16%** | **10%** |
+| **Something is known already** | **14%** | **33%** |
+| - It was computed on every way to this place | 5% | 9% |
+| - A constant is in a register already | 4% | 2% |
+| - It was loaded, and nothing can have changed it | 4% | 9% |
+| - A check was made before: a length, null, the type of an object | 2% | 13% |
+| **A result does not go where it is wanted,** and two fields side by side are not read together | **5%** | **2%** |
+| **Left over:** more moves for arguments, a jump back at the end of each loop, numbers that stay in a register during a loop | **11%** | **22%** |
+
+- After these steps each kind of instruction is close to its number in clang's code, except for moves. So the causes are the right ones.
+- **Few functions matter in `awfy`:** `bubble` has half of the gap. It checks each index twice, against the length of the vector and that of the array, and does so for each of up to six uses of the same two elements. In the compiler no function has more than 6%, and those with the most are in the vectors and dicts of the runtime: `rt_arr__get`, the hashes of strings and numbers, and the search in a dict.
+- **Instructions are not time.** Saving registers in pairs wins less time than its share, since two stores next to each other are cheap. The long rows of comparisons in a `case` may win more, since each is a jump that can be guessed wrong. Both have to be measured when they are built.
+
 **How long the code takes to make**, in instructions (`tools/native/machine_code_cost.py`). Ours is a native program that was built from the code generator with `-O2`. All begin where `LinkedModule` is ready. Clang also needs the C, which the C backend writes first:
 
 | | Ours | Write C | clang `-O0` | clang `-O2` |
