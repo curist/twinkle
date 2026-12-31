@@ -3,7 +3,7 @@
 use compiler.ast.{Block, CollectExpr, Expr, ForStmt, Pattern}
 use compiler.builder_family.{BuilderConfig, vector_builder_config}
 use compiler.builtin_refs
-use compiler.checker.{IterableLoweringKind}
+use compiler.check_result.{IterableLoweringKind}
 use compiler.core_fold.{fold_children, map_children}
 use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, CorePattern, FieldId, LocalId, MatchArm}
 use compiler.lower_core.collect_helpers.{collect_builder_push, global_func_call}

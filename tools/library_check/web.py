@@ -225,9 +225,10 @@ def html_rules(F):
 URL = ['/', 'a', 'B', '%20', '%C3%A9', '%2F', '%', '%4', '%zz', '%ff', '+', '&', '=', '?', '..', 'x', 'é', '%25']
 Target = texts(lambda r: r.choice(['/', '/', '']) + ''.join(r.choice(URL) for _ in range(r.randint(0, 8))))
 Query = texts(lambda r: ''.join(r.choice(['x', 'y', '=', '=', '&', '&', '+', '%20', '%', '%ff', 'é', '%78', '1']) for _ in range(r.randint(0, 14))))
+Address = texts(lambda r: ''.join(r.choice(['/', 'a', '?', '&', '=', '#', 'é', '%20']) for _ in range(r.randint(0, 6))))
 Known = texts(lambda r: r.choice(['x', 'y', 'X', 'Accept', 'accept', 'é', '', 'x y']))
 Lines = Vec(Tup(Known, Text), [0, 1, 2, 4], long=False)
-HTTP = ['http', 'http.request', 'http.response', 'http.status', 'http.method', 'http.headers', 'http.router', 'http.params', 'json']
+HTTP = ['http', 'http.client', 'http.request', 'http.response', 'http.status', 'http.method', 'http.headers', 'http.router', 'http.params', 'json']
 
 
 def decoded(s, plus=False):
@@ -253,6 +254,17 @@ def param(query, name):
 def form(body):
     found = [(decoded(k, True), decoded(v, True)) for k, v in pairs_of(body)]
     return None if any(None in p for p in found) else (found,)
+
+
+def encoded(pairs):
+    return urllib.parse.urlencode(pairs, safe='*').replace('~', '%7E')
+
+
+def with_param(url, name, value):
+    before, sharp, part = url.partition('#')
+    path, asks, query = before.partition('?')
+    added = encoded([(name, value)])
+    return f"{path}?{query}{'' if not query or query.endswith('&') else '&'}{added}{sharp}{part}"
 
 
 def segments(target):
@@ -304,7 +316,7 @@ def http_rules(F, js_number):
     rule(q + '.with_json', f'{{ r := {a_request}.with_json(.Str(a))\n (r.headers.to_vector(), r.body_text()) }}', [Text], Tup(Pairs, Opt(Text)),
          lambda s: ([('x', '1'), ('Content-Type', 'application/json')], (write(s),)))
     rule(q + '.with_form', f'{{ r := {a_request}.with_form(a)\n (r.headers.to_vector(), r.body_text()) }}', [Pairs], Tup(Pairs, Opt(Text)),
-         lambda ps: ([('x', '1'), ('Content-Type', 'application/x-www-form-urlencoded')], (urllib.parse.urlencode(ps, safe='*').replace('~', '%7E'),)))
+         lambda ps: ([('x', '1'), ('Content-Type', 'application/x-www-form-urlencoded')], (encoded(ps),)))
     rule(q + '.segments', new + '.segments()', [Target], Opt(Texts0), segments)
     rule(q + '.params', 'request.new(.Get, "/?${a}").params().map(fn(p) { p.to_vector() })', [Query], Opt(Pairs), form)
     rule(q + '.param', 'request.new(.Get, "/?${a}").param(b)', [Query, Known], Opt(Text), param)
@@ -313,6 +325,28 @@ def http_rules(F, js_number):
     rule(q + '.body_json', (body % 'body_json().map(fn(v) { v.to_string() })').replace('body = a', 'body = a.utf8_bytes()'), [Json], result(Text),
          lambda s: ('err', '') if (v := json_read(s)) == BROKEN else ('ok', write(v)))
     rule(q + '.form', (body % 'form().map(fn(p) { p.to_vector() })').replace('body = a', 'body = a.utf8_bytes()'), [Query], Opt(Pairs), form)
+
+    q = '.client'
+    call = '{ c := %s\n (c.method.to_string(), c.url, c.headers.to_vector(), (String.from_utf8(c.body), c.timeout_ms, c.max_body)) }'
+    Called = Tup(Text, Text, Pairs, Tup(Opt(Text), Int, Int))
+    X = [('x', '1')]
+    called = lambda url, method='PUT', headers=X, body='', ms=30000, most=10485760: (method, url, headers, ((body,), ms, most))
+    for method in 'get', 'post', 'put', 'patch', 'delete':
+        rule(f'{q}.client.{method}', call % f'client.{method}(a)', [Text], Called, lambda u, m=method: called(u, m.upper(), []))
+    rule(q + '.client.call', call % 'client.call(.Other(a), b)', [Text, Text], Called, lambda m, u: called(u, m, []))
+    a_call = 'client.put("/").with_header("x", "1")'
+    for name, model in ('with_header', lambda n, v: without(X, n) + [(n, v)]), ('add_header', lambda n, v: X + [(n, v)]):
+        rule(f'{q}.{name}', call % f'{a_call}.{name}(a, b)', [Known, Text], Called, lambda n, v, m=model: called('/', headers=m(n, v)))
+    rule(q + '.with_body', a_call + '.with_body(a).body', [Bytes], Bytes, lambda b: b)
+    rule(q + '.with_json', call % f'{a_call}.with_json(.Str(a))', [Text], Called,
+         lambda s: called('/', headers=X + [('Content-Type', 'application/json')], body=write(s)))
+    rule(q + '.with_form', call % f'{a_call}.with_form(a)', [Pairs], Called,
+         lambda ps: called('/', headers=X + [('Content-Type', 'application/x-www-form-urlencoded')], body=encoded(ps)))
+    rule(q + '.with_param', 'client.get(a).with_param(b, c).url', [Address, Text, Text], Text, with_param)
+    rule(q + '.with_timeout', call % f'{a_call}.with_timeout(a)', [Int], Called, lambda n: called('/', ms=n))
+    rule(q + '.with_max_body', call % f'{a_call}.with_max_body(a)', [Int], Called, lambda n: called('/', most=n))
+    rule(q + '.to_string', '[client.ClientError.BadCall(a), .Timeout, .TooLarge, .Other(a)].map(client.to_string)', [Text], Texts0,
+         lambda s: [s, 'timeout', 'the answer is longer than allowed', s])
 
     q = '.response'
     with_headers = f'http.Response.{{ status: .Ok, headers: headers.from(a), body: .Empty }}'

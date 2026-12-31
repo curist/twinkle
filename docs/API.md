@@ -1258,7 +1258,8 @@ pub type Shutdown = { AllDone, StillRunning(Int) }
 - `HEAD`, 204 and 304 get no body, and a stream is not even started for them.
 - A stream goes out piece by piece. When the client leaves, `send` gives `.Err(.Closed)`, but only at the next piece or the one after it. One that waits for something else should therefore send
   something now and then.
-- There is no TLS and no HTTP/2. A proxy can do both.
+- The server speaks plain HTTP/1.1. For `https` and HTTP/2, put a proxy in front of it. What the proxy says, such as `X-Forwarded-For`, is a header like any other. Without a
+  proxy that replaces what clients send, it proves nothing.
 
 These are the limits. A program can only change those of `Options`, with `options.max_body = n`; `on_port` sets the values here.
 
@@ -1272,10 +1273,67 @@ These are the limits. A program can only change those of `Options`, with `option
 | Time for a client to take an answer | 30 seconds for each 64 KiB | The connection is closed |
 | Handlers and streams after `stop` | 10 seconds | Their connections are closed, and `wait` returns |
 
-[examples/web](../examples/web) is a whole app with a page, a form, JSON and events.
+[examples/web](../examples/web) is a whole app with a page, a form, JSON, events and calls to another service.
 
 The types and their methods are in modules of their own. `@std.http` passes the types on, and methods work wherever a value is, so most programs do not
 import these.
+
+### `@std.http.client`
+
+Calls to other servers, with `http` and `https`. It is for programs that run as Wasm for now: a native program that sends with it does not compile, because it has no TLS yet.
+
+```tw
+use @std.http.client
+use @std.json
+
+fn add_user(token: String) String!String {
+  res := try client
+    .post("https://api.example.com/users")
+    .with_header("Authorization", "Bearer ${token}")
+    .with_json(json.object([("name", .Str("Ada"))]))
+    .with_timeout(2000)
+    .send()
+    .map_err(client.to_string)
+  if !res.status.is_success() {
+    return .Err("the service says ${res.status}")
+  }
+  json.field("id", json.string()).decode(try res.body_json())
+}
+```
+
+```tw fragment
+pub type Call = .{ method: Method, url: String, headers: Headers, body: Vector<Byte>, timeout_ms: Int, max_body: Int }
+pub type ClientError = { BadCall(String), Timeout, TooLarge, Other(String) }
+pub type Send = fn(Call) Response!ClientError
+pub type Reply = .{ status: Status, headers: Headers, read: fn() Vector<Byte>!ClientError, close: fn() Void }
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `client.get(url)` / `client.post(url)` / `client.put(url)` / `client.patch(url)` / `client.delete(url)` | `fn(url: String) Call` | A call with this method, 30 seconds of time, and at most 10 MiB for the answer |
+| `client.call(method, url)` | `fn(method: Method, url: String) Call` | The same for any method |
+| `.with_param(name, value)` | `fn(c: Call, name: String, value: String) Call` | Add to the query. Both are encoded here |
+| `.with_header(name, value)` | `fn(c: Call, name: String, value: String) Call` | Set a header. It replaces all of that name |
+| `.add_header(name, value)` | `fn(c: Call, name: String, value: String) Call` | Add a header, and keep others of that name |
+| `.with_body(body)` | `fn(c: Call, body: Vector<Byte>) Call` | Set the body |
+| `.with_json(value)` | `fn(c: Call, value: Json) Call` | The body and the type for JSON |
+| `.with_form(pairs)` | `fn(c: Call, pairs: Vector<(String, String)>) Call` | The body and the type of a form |
+| `.with_timeout(ms)` | `fn(c: Call, ms: Int) Call` | How long the call can take |
+| `.with_max_body(bytes)` | `fn(c: Call, bytes: Int) Call` | How long the answer can be |
+| `.send()` | `fn(c: Call) Response!ClientError` | Send the call and wait for all of the answer. Its body is `Empty` or `Bytes` |
+| `.open()` | `fn(c: Call) Reply!ClientError` | Send the call and wait only for the head of the answer |
+| `.to_string()` | `fn(e: ClientError) String` | A text for messages |
+
+- A 404 or a 500 is `.Ok`. `.Err` means that there is no complete answer. One that breaks off is never a short one.
+- `BadCall` is a mistake in the call, so nothing was sent: an address without `http://` or `https://` or with a name and a password in it, a line break in a header, a body
+  with `GET` or `HEAD`, or the method `CONNECT` or `TRACE`.
+- With `send`, the time limit is for everything until the last byte. With `open` it is for the head, and then for each `read`, and `max_body` has no meaning. When it is over, the
+  call ends.
+- `reply.read()` gives the next piece, and no bytes at the end. The next one only comes when the program asks for it. A program that stops before the end calls `reply.close()`.
+- At most 20 redirects are followed. `Authorization`, `Proxy-Authorization` and `Cookie` do not go on to another server, and all other headers do.
+- There are no retries and no cookies. Only the task that calls waits.
+- A function that calls out takes a `Send`. The program gives it `client.send`, and a test a function: `fn(_) { .Ok(http.text("sunny")) }`.
+- It needs Node.js 26, or Deno as in `twk` itself, or a browser with WebAssembly JSPI. In a browser, the rules for pages (CORS) hold as well.
 
 ### `@std.http.request`
 

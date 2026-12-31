@@ -1,0 +1,5 @@
+type Loop = Loop
+
+fn f(x: Loop) Int {
+  1
+}

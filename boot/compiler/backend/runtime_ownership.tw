@@ -45,6 +45,7 @@ use compiler.parts
 use compiler.raw_key.{raw_keys}
 use compiler.resolver.{ResolvedEnv}
 use compiler.symbol_names.{applied, constant}
+use compiler.task_check.{is_checked}
 use compiler.type_util.{subst_type_params}
 use lib.source.span
 use lib.source.span.{Span}
@@ -68,10 +69,24 @@ type TrackedField = .{ field: FieldId, name: String, mono: MonoType, shape: Shap
 // followed, what is stored in them is retired.
 followed_in_record := 256
 
+type Followed = {
+  // Those that some update may own.
+  Updated(Dict<String, Bool>),
+  // For the check of what tasks share.
+  Every,
+}
+
+fn has(followed: Followed, ty: MonoType) Bool {
+  case followed {
+    .Updated(types) => types.has(ty.type_key()),
+    .Every => true,
+  }
+}
+
 type ShapeCtx = .{
   env: ResolvedEnv,
-  // The vector and dict types that some update may own.
-  updated: Dict<String, Bool>,
+  // The vector and dict types that are followed.
+  followed: Followed,
   // The shapes that were asked for so far. Tasks share them, since a shape depends on the type alone.
   cache: Cell<Dict<String, Shape>>,
 }
@@ -79,10 +94,10 @@ type ShapeCtx = .{
 fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
   case ty {
     .Vector(_) => cond {
-      !ctx.updated.has(ty.type_key()) => .Plain,
+      !ctx.followed.has(ty) => .Plain,
       _ => .Single(elem_family_of(ty).map(fn(f) { Storage.Unboxed(f) }).unwrap_or(.Boxed)),
     },
-    .Dict(_, _) => if ctx.updated.has(ty.type_key()) {
+    .Dict(_, _) => if ctx.followed.has(ty) {
       .Single(.Table)
     } else {
       .Plain
@@ -1558,17 +1573,28 @@ fn retire_function(ctx: Ctx, record: MonoType, targets: Vector<Target>) FuncId {
 
   // The paths can be very many.
   name := applied(constant("retire", paths.join(" ")), [record], ctx.shapes.env)
-  made := ctx.retire_funcs.get()
-  case made.by_name.get(name) {
-    .Some(fid) => return fid,
-    .None => {},
-  }
+  made := ctx.retire_funcs.update(fn(made) {
+    if made.by_name.has(name) {
+      made
+    } else {
+      made.with(ctx.new_retire_function(.{ id: made.next_id }, name, record, targets))
+    }
+  })
+  made.by_name.get(name).unwrap()
+}
 
-  fid := FuncId.{ id: made.next_id }
+// It retires all in place, so it needs no other function like this one.
+fn new_retire_function(
+  ctx: Ctx,
+  func_id: FuncId,
+  name: String,
+  record: MonoType,
+  targets: Vector<Target>,
+) PreparedFunc {
   rw := Rewriter.{
     ctx,
     pf: .{
-      func_id: fid,
+      func_id,
       name,
       is_init: false,
       captures: [],
@@ -1607,8 +1633,7 @@ fn retire_function(ctx: Ctx, record: MonoType, targets: Vector<Target>) FuncId {
     pf.body = .Let(l.sid, l.op, span.unknown(), pf.body)
     i = .dec()
   }
-  ctx.retire_funcs.set(made.with(pf))
-  fid
+  pf
 }
 
 type PlacedLet = .{ sid: SlotId, op: PreparedOp, at: Span }
@@ -1743,11 +1768,16 @@ fn rewrite_op(rw: Rewriter, sid: SlotId, op: PreparedOp) RewrittenOp {
 /// Rewrite every function so that its updates of vectors and dicts check ownership at run time.
 pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedModule {
   ids := call_ids(builtins)
-  updated := updated_types(prepared, ids)
-  if updated.len() == 0 {
-    return prepared
+  followed: Followed = if is_checked() {
+    .Every
+  } else {
+    updated := updated_types(prepared, ids)
+    if updated.len() == 0 {
+      return prepared
+    }
+    .Updated(updated)
   }
-  shapes := ShapeCtx.{ env, updated, cache: Cell.new(Dict.new()) }
+  shapes := ShapeCtx.{ env, followed, cache: Cell.new(Dict.new()) }
 
   funcs: Dict<Int, PreparedFunc> = Dict.new()
   places: Dict<Int, FuncPlaces> = Dict.new()

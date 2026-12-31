@@ -1,6 +1,6 @@
 //! Where the time of an analysis goes, for `TWINKLE_TIMINGS`.
 
-use compiler.checker.{CheckTiming}
+use compiler.check_result.{CheckTiming}
 
 pub type FrontendTimings = .{
   load_source: Float,

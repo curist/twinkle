@@ -31,10 +31,11 @@ fn may_stop(sym: String) Bool {
 /// `linked` with calls of those functions of C that `versions` has for this, which are among its functions then.
 pub fn with_checks(ts: Types, linked: LinkedModule) LinkedModule {
   g := call_graph(ts.ids, linked)
-  checked := functions_with_check(g)
+  all_circles := circles(g.nodes, g.edges)
+  checked := functions_with_check(g, all_circles)
   works_long := long_ones(g, linked, checked)
 
-  circle_of := circle_of_each(g)
+  circle_of := circle_of_each(all_circles)
   reads_only: Dict<String, Int> = Dict.new()
   for f in linked.funcs {
     // Those of the runtime read a length. One of the program could read what somebody else changes.
@@ -65,13 +66,13 @@ pub fn with_checks(ts: Types, linked: LinkedModule) LinkedModule {
 
 // ── Circles of calls ───────────────────────────────────────────────────
 
-/// Functions so that each circle of calls has one of them, except for those that are only in the runtime.
-pub fn functions_with_check(g: CallGraph) Dict<String, Bool> {
+// Functions so that each circle of calls has one of them, except for those that are only in the runtime.
+fn functions_with_check(g: CallGraph, all_circles: Vector<Circle>) Dict<String, Bool> {
   chosen: Dict<String, Bool> = Dict.new()
 
   // A function that calls itself has no choice. Of the others in a circle, a function value costs more to call than a
   // name, so the check is less of the whole there. All of these at once also cut nearly all large circles.
-  for circle in circles(g.nodes, g.edges) {
+  for circle in all_circles {
     for node in circle.nodes {
       for target in circle.edges.get(node).unwrap_or([]) {
         if target == node or function_of(node).is_none() {
@@ -115,9 +116,9 @@ fn node_may_stop(node: String) Bool {
 }
 
 // The circle of each node that is in one, by the name of its first node.
-fn circle_of_each(g: CallGraph) Dict<String, String> {
+fn circle_of_each(all_circles: Vector<Circle>) Dict<String, String> {
   found: Dict<String, String> = Dict.new()
-  for circle in circles(g.nodes, g.edges) {
+  for circle in all_circles {
     for node in circle.nodes {
       found[node] = circle.nodes[0]
     }

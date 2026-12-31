@@ -538,6 +538,17 @@ fn test_what_is_missing_is_named() Result<Void, String> {
   }
 }
 
+// The name of a host function says nothing to who used a module of the library.
+fn test_the_missing_client_is_named_once() Result<Void, String> {
+  artifacts := try programs.compile_native(
+    "use @std.http.client\n_ := client.get(\"http://a/\").send()\n",
+  )
+  assert.equal(
+    c_of(programs.link(artifacts)),
+    .Err("no `@std.http.client` yet, because it has no TLS. Programs that run as Wasm have it"),
+  )
+}
+
 // Programs can declare functions of `Math` as they like, but only the usual types work in C.
 fn test_host_functions_have_types() Result<Void, String> {
   sin := ImportDef.{ module: "Math", name: "sin", as_sym: "s", params: [.F64], results: [.F64] }
@@ -811,6 +822,7 @@ pub fn suite() runner.Suite {
     .test("constants", test_constants)
     .test("names", test_names)
     .test("what is missing is named", test_what_is_missing_is_named)
+    .test("the missing client is named once", test_the_missing_client_is_named_once)
     .test("host functions have types", test_host_functions_have_types)
     .test("raw memory", test_raw_memory)
     .test("versions in C belong to the runtime", test_versions_in_c_belong_to_the_runtime)

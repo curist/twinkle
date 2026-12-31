@@ -11,7 +11,8 @@
 //   -DTW_DEBUG         each access checks that the object has the type that the code expects
 //   -DTW_TASK_SEED     a turn never ends because of the time, and TW_TASK_SEED in the environment makes the order of
 //                      tasks random, see twinkle_turns.h
-//   -DTW_TASK_CHECK    looks at each value that another task can get, see twinkle_task_check.h
+//   -DTW_TASK_CHECK    looks at each value that another task can get, see twinkle_task_check.h. The C has to be written
+//                      with TWINKLE_TASK_CHECK=1 in the environment
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
 

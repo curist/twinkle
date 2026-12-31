@@ -51,7 +51,7 @@ CHANGES = [
      '  if (used > stats.most_used) stats.most_used = used;\n  tw_collecting += tw_retired() - retired;\n'
      '  fprintf(stderr, "[collecting] %f\\n", (double)tw_collecting / 1e6);\n'),
     # Divided as for 8 tasks, but one does everything.
-    ('boot/compiler/parts.tw', 'Setting.{ tasks: 1,', 'Setting.{ tasks: 8,'),
+    ('boot/compiler/parts.tw', 'Setting.{ tasks: Task.parallelism(),', 'Setting.{ tasks: 8,'),
     ('boot/compiler/parts.tw', 'type Setting = ', 'use @std.time\n\ntype Setting = '),
     ('boot/compiler/parts.tw', '  s := setting.get()\n  users:',
      '  s := setting.get()\n  division_from := time.now()\n  log: Cell<Vector<String>> = Cell.new([])\n  users:'),

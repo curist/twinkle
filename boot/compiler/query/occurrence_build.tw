@@ -17,7 +17,7 @@ use compiler.ast.{
   Block, CollectExpr, Expr, ExternFunctionDecl, ForStmt, FunctionDecl, ImportItem, Module, Pattern,
   RecordEntry, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl,
 }
-use compiler.checker.{CheckResult, MethodCallInfo}
+use compiler.check_result.{CheckResult, MethodCallInfo}
 use compiler.lower_core.helpers.{extract_type_name_expr}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.query.occurrences as occ

@@ -8,7 +8,7 @@ use lib.source.span.{Span}
 
 use .ast.{Block, CondArm, Expr, Module, Pattern, Stmt, first_operand, pattern_leaf_idents}
 use .builtins.{BuiltinRegistry}
-use .checker.{CheckResult}
+use .check_result.{CheckResult}
 use .core_ir.{
   CoreExpr, CoreModule, ExternalValueRef, FieldId, FuncId, FunctionDef, GlobalId, LocalId,
 }
