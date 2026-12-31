@@ -33,6 +33,8 @@ ERRORS = [
     ('limit', 'large', 'out of memory'),
     ('limit', 'addresses', 'no place for a large object'),
     ('limit', 'no size', 'the collector found something that is no object'),
+    ('limit', 'no type', 'the collector found something that is no object'),
+    ('limit', 'no type in a new object', 'the collector found something that is no object'),
     ('limit', 'no end', 'the collector found something that is no object'),
 ]
 SEEDS_IN_ONE_RUN = 10

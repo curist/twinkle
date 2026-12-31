@@ -61,7 +61,7 @@ pub fn world(size: Int, allowance: Int, seed: Int) World {
 
 /// The same with so many `addresses` for `size` bytes of memory.
 pub fn world_in(addresses: Int, size: Int, allowance: Int, seed: Int) World {
-  h := heap.create(addresses, size, types.write_table(), allowance)
+  h := heap.create(addresses, size, types.write_table(), types.count(), allowance)
   .{
     heap: h,
     threads: [new_thread()],
@@ -523,7 +523,7 @@ fn is_checked(w: World) Bool {
 /// The collector finds nothing wrong with the objects that were made.
 pub fn check_soundness(h: Heap) Result<Void, String> {
   check.know_new_objects(h)
-  case check.broken_object(h, types.count()) {
+  case check.broken_object(h) {
     0 => .Ok,
     at => .Err("the object at ${at} is broken"),
   }

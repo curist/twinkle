@@ -115,7 +115,15 @@ fn test_little_memory() Result<Void, String> {
 }
 
 fn test_limit() Result<Void, String> {
-  for name in ["memory", "large", "addresses", "no size", "no end"] {
+  for name in [
+    "memory",
+    "large",
+    "addresses",
+    "no size",
+    "no type",
+    "no type in a new object",
+    "no end",
+  ] {
     if try run(["limit", name]) == 0 {
       return .Err("no error: ${name}")
     }

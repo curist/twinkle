@@ -312,7 +312,7 @@ pub wrong_results: Vector<Mistake> = [
   in_sequences(
     "take the size without what is behind it",
     "find.tw",
-    "room := object.room(heap.types(h), header)",
+    "room := heap.room_of(h, header)",
     "room := object.size(object.entry_of(heap.types(h), header), header)",
     no_object,
   ),

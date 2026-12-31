@@ -358,7 +358,7 @@ fn test_broken_objects() Result<World, String> {
   ] {
     try assert.equal(raw.load64(at), old)
     raw.store64(at, new)
-    found := check.broken_object(h, types.count())
+    found := check.broken_object(h)
     if found == 0 or found > at {
       return .Err("${new} at ${at} is not noticed: ${found}")
     }
