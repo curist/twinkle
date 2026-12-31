@@ -1,0 +1,509 @@
+//! SQLite for native programs. To use it in a project, copy this file and the folder `native`, and the section `[c]` of twinkle.toml.
+//!
+//! All tasks share the one connection of a `Database`, and take turns. The reasons are in docs/design/sqlite.md.
+
+use @std.buffer
+use @std.buffer.{Buffer}
+
+extern "c" c from "sqlite3.h" {
+  type Connection from "sqlite3"
+  type Statement from "sqlite3_stmt"
+  // Memory of SQLite. What is in there has to be copied before the next call for the same statement.
+  type Memory from "void"
+  fn open(path: String, out db: Connection?) Int from "sqlite3_open"
+  fn close(db: Connection) Int from "sqlite3_close"
+  fn busy_timeout(db: Connection, ms: CInt) Int from "sqlite3_busy_timeout"
+  fn message(db: Connection) Memory from "sqlite3_errmsg"
+  fn is_outside_transaction(db: Connection) Bool from "sqlite3_get_autocommit"
+  fn changes(db: Connection) Int from "sqlite3_changes"
+  fn all_changes(db: Connection) Int from "sqlite3_total_changes"
+  fn last_id(db: Connection) Int from "sqlite3_last_insert_rowid"
+  fn prepare(
+    db: Connection,
+    sql: String,
+    length: CInt,
+    out statement: Statement?,
+    out rest: String?,
+  ) Int from "sqlite3_prepare_v2"
+  fn parameters(s: Statement) Int from "sqlite3_bind_parameter_count"
+  fn bind_null(s: Statement, place: CInt) Int from "sqlite3_bind_null"
+  fn bind_int(s: Statement, place: CInt, n: Int) Int from "sqlite3_bind_int64"
+  fn bind_float(s: Statement, place: CInt, x: Float) Int from "sqlite3_bind_double"
+  fn step(s: Statement) Int from "sqlite3_step"
+  fn reset(s: Statement) Int from "sqlite3_reset"
+  fn clear_bindings(s: Statement) Int from "sqlite3_clear_bindings"
+  fn finalize(s: Statement) Int from "sqlite3_finalize"
+  fn columns(s: Statement) Int from "sqlite3_column_count"
+  fn column_name(s: Statement, i: CInt) Memory from "sqlite3_column_name"
+  fn column_type(s: Statement, i: CInt) Int from "sqlite3_column_type"
+  fn column_int(s: Statement, i: CInt) Int from "sqlite3_column_int64"
+  fn column_float(s: Statement, i: CInt) Float from "sqlite3_column_double"
+  fn column_text(s: Statement, i: CInt) Memory? from "sqlite3_column_text"
+  fn column_blob(s: Statement, i: CInt) Memory? from "sqlite3_column_blob"
+  fn column_length(s: Statement, i: CInt) Int from "sqlite3_column_bytes"
+}
+
+extern "c" own from "native/bind.h" {
+  fn bind_text(s: Statement, place: CInt, bytes: Buffer, length: CUInt64) Int
+  fn bind_bytes(s: Statement, place: CInt, bytes: Buffer, length: CUInt64) Int
+  fn run_script(db: Connection, sql: String) Int
+}
+
+extern "c" memory from "string.h" {
+  fn length(text: Memory) Int from "strlen"
+  fn copy(to: Buffer, from: Memory, length: CSize) from "memcpy"
+}
+
+// ── What a program sees ────────────────────────────────────────────────
+
+/// A value in the database. SQLite has no NaN, and stores it as null.
+pub type Value = { Null, Integer(Int), Real(Float), Text(String), Blob(Vector<Byte>) }
+
+/// What the data or the world can cause. `Busy`: another program held the database for longer than 5 seconds.
+pub type SqlError = { Busy, Constraint(String), Cancelled(String), Other(String) }
+
+/// `rows` is how many the statement changed itself, without triggers. `last_id` is the id of the last row that was added, so it
+/// only says something after an `insert` that added one.
+pub type Changes = .{ rows: Int, last_id: Int }
+
+/// A database, or a transaction in it.
+pub opaque type Database = .{
+  connection: Connection,
+  // Statements that are prepared, by their SQL.
+  statements: Cell<Dict<String, Statement>>,
+  // Holds one value. Who has it may use the connection.
+  turn: Channel<Bool>,
+  // How many transactions this one is in, itself included.
+  depth: Int,
+  is_over: Cell<Bool>,
+}
+
+/// One row of a result.
+pub opaque type Row = .{ columns: Vector<String>, values: Vector<Value> }
+
+pub fn to_string(e: SqlError) String {
+  case e {
+    .Busy => "the database is busy",
+    .Constraint(why) => why,
+    .Cancelled(why) => why,
+    .Other(why) => why,
+  }
+}
+
+/// Opens the file, and makes it if there is none. ":memory:" is a database without a file.
+pub fn open(path: String) Database!SqlError {
+  try no_zero("path", path)
+  (code, opened) := c.open(path)
+  connection := try opened.ok_or(SqlError.Other("SQLite has no memory left"))
+  if code != sqlite_ok {
+    // There is a connection also after an error, for the message.
+    problem := connection.problem(code)
+    _ := connection.close()
+    return .Err(problem)
+  }
+  _ := connection.busy_timeout(5000)
+  .Ok(new_database(connection, Cell.new(Dict.new()), 0))
+}
+
+/// Waits until nobody uses the database, and closes it. Any use after that is an error, but for another `close`.
+pub fn close(db: Database) Void {
+  if db.depth > 0 {
+    error("a transaction cannot be closed, only the database")
+  }
+
+  _ := db.turn.recv()
+  code := if db.is_over.get() {
+    sqlite_ok
+  } else {
+    db.is_over.set(true)
+    db.end_statements()
+    db.connection.close()
+  }
+  _ := db.turn.send(true)
+  if code != sqlite_ok {
+    error("SQLite does not close the database: something of it is still in use")
+  }
+}
+
+/// Runs one statement. The values take the places of the `?` in it.
+pub fn run(db: Database, sql: String, args: Vector<Value>) Changes!SqlError {
+  db.in_turn(fn() {
+    before := db.connection.all_changes()
+    _ := try db.rows_of(sql, args)
+
+    // Without this, a statement that changes no rows, such as `create table`, would get the number of the one before.
+    rows := if db.connection.all_changes() == before {
+      0
+    } else {
+      db.connection.changes()
+    }
+    .Ok(Changes.{ rows, last_id: db.connection.last_id() })
+  })
+}
+
+/// Runs several statements, for example to create tables. After an error, those before it have still taken place: use it in a
+/// transaction for all or nothing.
+pub fn script(db: Database, sql: String) Void!SqlError {
+  db.in_turn(fn() {
+    try no_zero("SQL", sql).map_err(fn(e) { Failure.Sql(e) })
+    db.execute(sql)
+  })
+}
+
+/// Runs one statement and gives what `make` makes of each row. All rows are read before the first `make`.
+pub fn query<T>(db: Database, sql: String, args: Vector<Value>, make: fn(Row) T) Vector<T>!SqlError {
+  rows := try db.in_turn(fn() { db.rows_of(sql, args) })
+  .Ok(rows.map(make))
+}
+
+/// Runs `work` as a whole: `.Ok` keeps its changes, `.Err` and an error undo them. In `work` only the database that it is given may be used.
+/// Using `db` there waits forever. A transaction in a transaction undoes only its own changes.
+pub fn transaction<T>(db: Database, work: fn(Database) T!SqlError) T!SqlError {
+  task := try db.in_turn(fn() {
+    (begin, commit, rollback) := if db.depth == 0 {
+      ("begin immediate", "commit", "rollback")
+    } else {
+      name := "twinkle_${db.depth}"
+      ("savepoint ${name}", "release ${name}", "rollback to ${name}; release ${name}")
+    }
+    try db.execute(begin)
+    tx := new_database(db.connection, db.statements, db.depth + 1)
+
+    // In a task, since nothing here would run after an error in `work`.
+    task := Task.spawn(fn() { work(tx) })
+    ended := task.try_await()
+
+    // Other tasks may still use `tx`. From here on, that is an error.
+    _ := tx.turn.recv()
+    tx.is_over.set(true)
+    _ := tx.turn.send(true)
+
+    keep := case ended {
+      .Ok(.Ok(_)) => true,
+      _ => false,
+    }
+    committed: Void!Failure = if keep {
+      tx.not_undone().and_then(fn(_) { db.execute(commit) })
+    } else {
+      .Ok
+    }
+
+    // After a commit that failed, `in_turn` does this.
+    if !keep and !db.connection.is_outside_transaction() {
+      _ := db.execute(rollback)
+    }
+    committed.map(fn(_) { task })
+  })
+
+  // An error of `work` goes on here, when others can use the database again.
+  task.await()
+}
+
+/// The value of a column that is a whole number. A wrong name or another kind of value is an error.
+pub fn int(r: Row, name: String) Int {
+  case r.get(name) {
+    .Integer(n) => n,
+    other => other.is_no("whole number", name),
+  }
+}
+
+/// The value of a column that is a number. SQLite may store 3.0 as 3, so this takes both.
+pub fn float(r: Row, name: String) Float {
+  case r.get(name) {
+    .Real(x) => x,
+    .Integer(n) => n.to_float(),
+    other => other.is_no("number", name),
+  }
+}
+
+/// The value of a column that is a text.
+pub fn text(r: Row, name: String) String {
+  case r.get(name) {
+    .Text(s) => s,
+    other => other.is_no("text", name),
+  }
+}
+
+/// The value of a column that is a blob.
+pub fn bytes(r: Row, name: String) Vector<Byte> {
+  case r.get(name) {
+    .Blob(all) => all,
+    other => other.is_no("blob", name),
+  }
+}
+
+/// The value of a column, for what may be null. A wrong name is an error.
+pub fn get(r: Row, name: String) Value {
+  found := collect column, i in r.columns {
+    if column != name {
+      continue
+    }
+    r.values[i]
+  }
+  case found.len() {
+    1 => found[0],
+    0 => error("the result has no column '${name}', only: ${r.columns.join(", ")}"),
+    _ => error("the result has several columns '${name}': give them other names with `as`"),
+  }
+}
+
+// ── Inside ─────────────────────────────────────────────────────────────
+
+// From sqlite3.h. A declaration cannot name a constant of C.
+sqlite_ok := 0
+sqlite_busy := 5
+sqlite_locked := 6
+sqlite_constraint := 19
+sqlite_row := 100
+sqlite_done := 101
+sqlite_integer := 1
+sqlite_float := 2
+sqlite_text := 3
+sqlite_blob := 4
+
+// A program that puts values into its SQL never comes to an end with new statements.
+most_statements := 100
+
+// `Mistake` is one of the program, and becomes an error when the turn is given back. An error before that would leave the
+// database locked.
+type Failure = { Sql(SqlError), Mistake(String) }
+
+fn new_database(connection: Connection, statements: Cell<Dict<String, Statement>>, depth: Int) Database {
+  turn: Channel<Bool> = Channel.bounded(1)
+  _ := turn.send(true)
+  .{ connection, statements, turn, depth, is_over: Cell.new(false) }
+}
+
+fn in_turn<T>(db: Database, work: fn() T!Failure) T!SqlError {
+  _ := db.turn.recv()
+  result := db.still_there().and_then(fn(_) { work() })
+
+  // A commit can fail, and SQL can begin a transaction by itself. The next task would be in it.
+  if db.depth == 0 and !db.is_over.get() and !db.connection.is_outside_transaction() {
+    _ := db.execute("rollback")
+    if result.is_ok() {
+      result = .Err(
+        .Mistake(
+          "the SQL begins a transaction and does not end it. It was rolled back: use `transaction`",
+        ),
+      )
+    }
+  }
+  _ := db.turn.send(true)
+  case result {
+    .Ok(value) => .Ok(value),
+    .Err(.Sql(e)) => .Err(e),
+    .Err(.Mistake(why)) => error(why),
+  }
+}
+
+fn still_there(db: Database) Void!Failure {
+  if db.is_over.get() {
+    what := if db.depth == 0 {
+      "the database is closed"
+    } else {
+      "the transaction has ended"
+    }
+    .Err(.Mistake(what))
+  } else {
+    db.not_undone()
+  }
+}
+
+// Some errors make SQLite roll back everything at once, such as a full disk. What comes after that would not be part of any
+// transaction.
+fn not_undone(db: Database) Void!Failure {
+  if db.depth > 0 and db.connection.is_outside_transaction() {
+    .Err(.Sql(.Other("SQLite has rolled back the transaction")))
+  } else {
+    .Ok
+  }
+}
+
+fn no_zero(what: String, text: String) Void!SqlError {
+  if text.contains("\0") {
+    .Err(.Other("the ${what} has a zero byte"))
+  } else {
+    .Ok
+  }
+}
+
+// Without arguments and results.
+fn execute(db: Database, sql: String) Void!Failure {
+  code := db.connection.run_script(sql)
+  if code == sqlite_ok {
+    .Ok
+  } else {
+    .Err(.Sql(db.connection.problem(code)))
+  }
+}
+
+fn problem(connection: Connection, code: Int) SqlError {
+  why := text_at(connection.message()).unwrap_or("error ${code} of SQLite")
+  cond {
+    code == sqlite_busy or code == sqlite_locked => .Busy,
+    code == sqlite_constraint => .Constraint(why),
+    _ => .Other(why),
+  }
+}
+
+fn prepared(db: Database, sql: String) Statement!Failure {
+  statements := db.statements.get()
+  case statements[sql] {
+    .Some(statement) => return .Ok(statement),
+    .None => {},
+  }
+
+  try no_zero("SQL", sql).map_err(fn(e) { Failure.Sql(e) })
+  (code, found, rest) := db.connection.prepare(sql, -1)
+  if code != sqlite_ok {
+    return .Err(.Sql(db.connection.problem(code)))
+  }
+  statement := try found.ok_or(Failure.Sql(.Other("the SQL has no statement")))
+  if !db.is_only_comment(rest.unwrap_or("")) {
+    _ := statement.finalize()
+    return .Err(.Sql(.Other("the SQL has more than one statement, which only `script` runs")))
+  }
+
+  if statements.len() >= most_statements {
+    db.end_statements()
+  }
+  _ := db.statements.update(fn(all) { all.set(sql, statement) })
+  .Ok(statement)
+}
+
+fn is_only_comment(db: Database, sql: String) Bool {
+  if sql.is_empty() {
+    return true
+  }
+  (code, found, _) := db.connection.prepare(sql, -1)
+  case found {
+    .Some(statement) => {
+      _ := statement.finalize()
+      false
+    },
+    .None => code == sqlite_ok,
+  }
+}
+
+fn end_statements(db: Database) Void {
+  for _, statement in db.statements.get() {
+    _ := statement.finalize()
+  }
+  db.statements.set(Dict.new())
+}
+
+fn rows_of(db: Database, sql: String, args: Vector<Value>) Vector<Row>!Failure {
+  statement := try db.prepared(sql)
+  result := db.read_all(statement, args)
+
+  // It holds locks until this. The code is that of the last step, which is known already.
+  _ := statement.reset()
+  _ := statement.clear_bindings()
+  result
+}
+
+fn read_all(db: Database, statement: Statement, args: Vector<Value>) Vector<Row>!Failure {
+  if statement.parameters() != args.len() {
+    return .Err(
+      .Mistake("the SQL has places for ${statement.parameters()} values, not for ${args.len()}"),
+    )
+  }
+  for value, i in args {
+    code := statement.bind(i + 1, value)
+    if code != sqlite_ok {
+      return .Err(.Sql(db.connection.problem(code)))
+    }
+  }
+
+  columns: Vector<String> = []
+  rows: Vector<Row> = []
+  for true {
+    code := statement.step()
+    if code == sqlite_done {
+      break
+    }
+    if code != sqlite_row {
+      return .Err(.Sql(db.connection.problem(code)))
+    }
+
+    // Only now: if a table has changed, the first step prepares the statement again.
+    if rows.is_empty() {
+      columns = collect i in 0..statement.columns() {
+        try text_at(statement.column_name(i)).ok_or(
+          Failure.Sql(.Other("the name of a column is not UTF-8")),
+        )
+      }
+    }
+    values := collect name, i in columns {
+      try statement
+        .value(i)
+        .ok_or(Failure.Sql(.Other("a text in the column '${name}' is not UTF-8")))
+    }
+    rows = .append(.{ columns, values })
+  }
+  .Ok(rows)
+}
+
+fn bind(statement: Statement, place: Int, value: Value) Int {
+  case value {
+    .Null => statement.bind_null(place),
+    .Integer(n) => statement.bind_int(place, n),
+    .Real(x) => statement.bind_float(place, x),
+    .Text(text) => with_buffer(text.utf8_bytes(), fn(b) { statement.bind_text(place, b, b.len()) }),
+    .Blob(bytes) => with_buffer(bytes, fn(b) { statement.bind_bytes(place, b, b.len()) }),
+  }
+}
+
+fn with_buffer(bytes: Vector<Byte>, work: fn(Buffer) Int) Int {
+  b := buffer.from_bytes(bytes)
+  defer b.free()
+  work(b)
+}
+
+// None for a text that is not UTF-8, which SQLite does not check.
+fn value(statement: Statement, i: Int) Value? {
+  kind := statement.column_type(i)
+  cond {
+    kind == sqlite_integer => .Some(.Integer(statement.column_int(i))),
+    kind == sqlite_float => .Some(.Real(statement.column_float(i))),
+    // First the address and then the length, as the documentation of SQLite wants it.
+    kind == sqlite_text => {
+      from := statement.column_text(i)
+      String.from_utf8(bytes_at(from, statement.column_length(i))).map(fn(s) { Value.Text(s) })
+    },
+    kind == sqlite_blob => {
+      from := statement.column_blob(i)
+      .Some(.Blob(bytes_at(from, statement.column_length(i))))
+    },
+    _ => .Some(.Null),
+  }
+}
+
+fn bytes_at(from: Memory?, length: Int) Vector<Byte> {
+  case from {
+    .Some(from) => {
+      b := buffer.new(length)
+      defer b.free()
+      memory.copy(b, from, length)
+      b.to_bytes()
+    },
+    // A blob without bytes.
+    .None => [],
+  }
+}
+
+fn text_at(from: Memory) String? {
+  String.from_utf8(bytes_at(.Some(from), from.length()))
+}
+
+fn is_no(value: Value, wanted: String, name: String) Never {
+  kind := case value {
+    .Null => "null",
+    .Integer(_) => "a whole number",
+    .Real(_) => "a number",
+    .Text(_) => "a text",
+    .Blob(_) => "a blob",
+  }
+  error("the column '${name}' has ${kind}, not a ${wanted}")
+}

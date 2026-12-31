@@ -129,7 +129,12 @@ system it has to be zig. `CC` chooses another one. The first build compiles the 
 compile what has changed.
 
 macOS and Linux are supported. A program that uses JavaScript through `extern` stays on WebAssembly, and one that calls
-[C functions](docs/design/calling-c.md) has to be native.
+C functions has to be native.
+
+### Using C libraries
+
+A native program can call any C library: declare the functions, name the library in `twinkle.toml`, and build with `twk build --native`.
+[Using a C library](docs/calling-c.md) shows how, and [examples/sqlite](examples/sqlite) is a larger example.
 
 ### Project mode
 

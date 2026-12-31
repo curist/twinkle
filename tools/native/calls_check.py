@@ -5,7 +5,7 @@
 
 What a program prints, and the errors at calls with their traces, in each build and with a collection at every allocation. Declarations
 that do not fit the header, which clang has to refuse at their line in the Twinkle file. What the
-commands say that cannot build such a program. And mistakes in the functions around the calls, each
+commands say that cannot build such a program. The projects of the guide docs/calling-c.md, as they stand there. And mistakes in the functions around the calls, each
 of which one of these programs has to notice.
 """
 import argparse
@@ -118,6 +118,18 @@ MISTAKES = [
      'tw_signed_truth(int64_t n) { return (unsigned char)n != 0; }', None,
      b'[false, true, false, false]', None),
 ]
+
+
+def projects_of_guide():
+    """The projects in docs/calling-c.md: their files, and what the program prints. Each begins with its twinkle.toml, and before a file stands its name."""
+    with open(f'{ROOT}/docs/calling-c.md', encoding='utf-8') as f:
+        blocks = re.findall(r'^(?:`([\w./]+)`|It prints):\n\n```\w+\n(.*?)^```$', f.read(), re.M | re.S)
+    found = []
+    for name, text in blocks:
+        if name == 'twinkle.toml':
+            found.append({})
+        found[-1][name] = text
+    return found
 
 
 def run(command, **options):
@@ -263,6 +275,18 @@ def main():
             done = with_config(text)
             good = (done.returncode != 0 and message in done.stderr) if message else done.returncode == 0
             report(f'twinkle.toml with {name}', None if good else f'{done.returncode} {done.stderr}')
+
+        guide = projects_of_guide()
+        report('the guide has projects', None if len(guide) == 2 and all('' in project for project in guide) else str(guide))
+        for i, project in enumerate(guide):
+            prints = project.pop('')
+            for name, text in project.items():
+                path = f'{folder}/guide_{i}/{name}'
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+            done = run([f'{HERE}/build.sh', f'{folder}/guide_{i}/main.tw', '-o', f'{folder}/guide_{i}/program'], environment={'TWK': args.twk})
+            report(f'project {i + 1} of the guide', done.stderr if done.returncode else compare(outcome(natively([f'{folder}/guide_{i}/program'])), (prints.encode(), None, 0)))
 
         # Without a script, and with the runtime that is inside the compiler. In another folder than the project.
         if not os.environ.get('NATIVE_TARGET'):
