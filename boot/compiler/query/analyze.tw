@@ -14,9 +14,8 @@ use compiler.imports
 use compiler.mono_type.{TypeId}
 use compiler.needs.{Failure}
 use compiler.parts
-use compiler.query.analysis_diag
 use compiler.query.analysis_diag.{
-  empty_type_names, fixes_to_json, synthetic_diag, type_name_snapshot, wrap_diags,
+  AnalysisDiag, empty_type_names, fixes_to_json, synthetic_diag, type_name_snapshot, wrap_diags,
 }
 use compiler.query.cache
 use compiler.query.files.{FileRead, ModuleInput, Reader}
@@ -41,9 +40,6 @@ use lib.source.pathclass
 use lib.source.report as report
 use lib.source.span
 use lib.source.span.{Span}
-
-/// A diagnostic of an analysis.
-pub type AnalysisDiag = analysis_diag.AnalysisDiag
 
 pub type AnalysisState = .{
   cache: cache.Store,

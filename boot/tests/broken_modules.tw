@@ -12,8 +12,9 @@ use @std.proc
 use compiler.base_env.{builtin_env}
 use compiler.lexer
 use compiler.parts
+use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.analyze
-use compiler.query.analyze.{AnalysisDiag, ModuleResult}
+use compiler.query.analyze.{ModuleResult}
 use compiler.query.cache
 use compiler.query.cache.{Store}
 use compiler.query.diag_render

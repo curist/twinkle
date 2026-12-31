@@ -8,6 +8,7 @@
 //! used by module_compiler for builds. Single-document analysis (no imports)
 //! remains self-contained here.
 
+use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.analyze
 use compiler.query.cache
 use compiler.query.progress.{ProgressSink}
@@ -198,7 +199,7 @@ pub fn diagnostic_key(d: Diagnostic) String {
   "${d.uri}|${d.stage}|${span_key}|${d.message}"
 }
 
-fn convert_analysis_diags(diags: Vector<analyze.AnalysisDiag>) Vector<Diagnostic> {
+fn convert_analysis_diags(diags: Vector<AnalysisDiag>) Vector<Diagnostic> {
   collect d in diags {
     Diagnostic.{
       uri: d.identity.uri,

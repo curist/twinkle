@@ -30,7 +30,7 @@ use compiler.one_field.{OneFieldRecords, one_field_records}
 use compiler.opt.dce_funcs
 use compiler.opt.module_vars.{hold_module_variables, starts_tasks}
 use compiler.opt.pipeline.{optimize_module, optimize_with_records}
-use compiler.query.analysis_diag.{type_name_snapshot}
+use compiler.query.analysis_diag.{AnalysisDiag, type_name_snapshot}
 use compiler.query.analyze
 use compiler.query.cache as query_cache
 use compiler.resolver.{ResolvedEnv, record_info}
@@ -93,13 +93,13 @@ pub fn compile_entry_for(known: query_cache.Store, entry_path: String, target: T
 
 /// Check an entry file and all its dependencies, and return the warnings. Analysis finds every
 /// error that a program can have, so nothing is compiled.
-pub fn check_entry(entry_path: String) Result<Vector<analyze.AnalysisDiag>, CompileError> {
+pub fn check_entry(entry_path: String) Result<Vector<AnalysisDiag>, CompileError> {
   a := try analyze_entry(query_cache.empty(), entry_path)
 
   .Ok(warnings_in(a.diagnostics))
 }
 
-fn warnings_in(diagnostics: Vector<analyze.AnalysisDiag>) Vector<analyze.AnalysisDiag> {
+fn warnings_in(diagnostics: Vector<AnalysisDiag>) Vector<AnalysisDiag> {
   diagnostics.filter(fn(d) {
     case d.kind {
       .Warning(_) => true,
@@ -112,7 +112,7 @@ type AnalyzedEntry = .{
   canonical_entry: String,
   env: ResolvedEnv,
   state: analyze.AnalysisState,
-  diagnostics: Vector<analyze.AnalysisDiag>,
+  diagnostics: Vector<AnalysisDiag>,
   timing: CompileGraphTiming,
 }
 
@@ -170,7 +170,7 @@ pub fn compile_analyzed_graph(
   state: analyze.AnalysisState,
   builtins: BuiltinRegistry,
   target: Target,
-  analysis_diagnostics: Vector<analyze.AnalysisDiag>,
+  analysis_diagnostics: Vector<AnalysisDiag>,
   timing: CompileGraphTiming,
 ) Result<CompileGraphSuccess, String> {
   compile_warnings := warnings_in(analysis_diagnostics)
@@ -366,7 +366,7 @@ fn abspath(p: String) String {
   }
 }
 
-pub type LibSelection = .{ exports: Vector<LibExport>, warnings: Vector<analyze.AnalysisDiag> }
+pub type LibSelection = .{ exports: Vector<LibExport>, warnings: Vector<AnalysisDiag> }
 
 /// Pick the eligible `pub` lib-export surface of an entry module: every
 /// all-primitive `pub fn` and every primitive `pub` value global. Ineligible
@@ -385,7 +385,7 @@ pub fn select_lib_exports(
 ) LibSelection {
   host := HostTypes.{ env: program, one_field, inside: [] }
   exports: Vector<LibExport> = []
-  warnings: Vector<analyze.AnalysisDiag> = []
+  warnings: Vector<AnalysisDiag> = []
   type_names := type_name_snapshot(env)
 
   for item in module.items {
@@ -674,8 +674,8 @@ fn lib_warning(
   name: String,
   reason: String,
   type_names: Dict<Int, String>,
-) analyze.AnalysisDiag {
-  analyze.AnalysisDiag.{
+) AnalysisDiag {
+  AnalysisDiag.{
     identity: identity.from_path(module_path),
     version: .None,
     kind: .Warning(
