@@ -176,6 +176,9 @@ def main():
             """What a program in a terminal of its own prints, and how it ends, after somebody typed Ctrl-C there."""
             pid, terminal = pty.fork()
             if not pid:
+                # Whoever starts this test in the background of a script ignores both, and programs inherit that.
+                for number in signal.SIGINT, signal.SIGQUIT:
+                    signal.signal(number, signal.SIG_DFL)
                 os.chdir(p.folder)
                 os.execve('/bin/sh', p.command('run', 'waits.tw'), p.environment)
             said = b''
