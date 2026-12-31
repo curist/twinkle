@@ -63,6 +63,11 @@ pub fn clear(h: Heap) {
   raw.clear(heap.ranges(h), size)
 }
 
+/// All lines of a block are free.
+pub fn clear_block(h: Heap, block: Address) {
+  raw.clear(word_of(origin(h, heap.lines(h)), block), heap.block_size() / heap.line_size() / 8)
+}
+
 // ── Used lines ─────────────────────────────────────────────────────────
 
 /// `use_for` will be asked for an object at `at` soon.

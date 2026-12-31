@@ -90,11 +90,13 @@ void tw_move_in(struct task *t) {
   t->copy = 0;
 }
 
-void tw_look_at_stack(const struct task *t, void (*words)(char *, char *)) {
+void tw_look_at_stack(const struct task *t, void (*place)(tw_ref *), void (*words)(char *, char *)) {
   // One that has not started has no stack, and the collector itself looks at those of the threads.
   if (!t->place) return;
   char *from = t->copy ? t->copy : t->place;
-  words(from, from + ((char *)t->stack - (char *)t->place));
+  char *state = from + ((char *)t->stack - (char *)t->place);
+  words(from, state);
+  place(&((struct tw_state *)state)->cells_in_update);
 }
 
 // ── Ranges ────────────────────────────────────────────────────────────────────────────────

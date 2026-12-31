@@ -18,22 +18,25 @@ sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import run as program_fuzz  # noqa: E402
 
 LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
-FULL = 'out of memory: the program holds too much for 64 MB (TW_HEAP_MB sets another limit)'
-NEVER_FREED = 'out of memory: the program used up 64 MB, and never frees any (TW_HEAP_MB sets another limit)'
+# What is in use at the end, and how large the object is that finds no room.
+FULL = r'out of memory: the program holds too much for 64 MB \(TW_HEAP_MB sets another limit\)\. {}\.\d MB are in use, and an object of {} bytes finds no room'
+NEVER_FREED = r'out of memory: the program used up 64 MB, and never frees any \(TW_HEAP_MB sets another limit\)'
 NO_NUMBER = 'TW_HEAP_MB has to be a number of megabytes'
-# The case, TW_HEAP_MB, and what is printed or the error.
+# The case, TW_HEAP_MB, and what is printed or a pattern for the error.
 CASES = [
-    ('small', '64', None, FULL),
-    ('medium', '64', None, FULL),
-    ('large', '64', None, FULL),
-    ('deep', '64', None, FULL),
+    ('small', '64', None, FULL.format('6[34]', 32)),
+    ('medium', '64', None, FULL.format('6[234]', 808)),
+    ('large', '64', None, FULL.format('[234]\\d', 41943048)),
+    ('deep', '64', None, FULL.format('6[34]', 32)),
+    # More than 45 MB were in use before that, but not at the end.
+    ('much, then a large one', '64', None, FULL.format('[23]\\d', 46137352)),
     ('garbage', '64', '4079800', None),
     ('a third', '64', '652509', None),
     ('scattered', '48', '43022640', None),
-    # Holds a quarter of the memory, and needs 90 MB. Objects never move, so nothing gets a block back with one that is alive in it. When
-    # they do, this has to print 13115690: docs/plans/moving-objects.md.
-    ('gaps', '64', None, FULL),
-    ('gaps', '90', '13115690', None),
+    # Holds a quarter of the memory, with something alive in every block. If nothing moved, it would need 90 MB: docs/design/moving-objects.md.
+    ('gaps', '64', '13115690', None),
+    # Half of the memory. It would need 66 MB.
+    ('dicts', '62', '730000', None),
     ('garbage', '0', None, NO_NUMBER),
     ('garbage', '64MB', None, NO_NUMBER),
     ('garbage', '99999999999999', None, NO_NUMBER),
@@ -77,8 +80,9 @@ def main():
         nonlocal failed
         got = outcome(natively([exe, case]), {'TW_HEAP_MB': limit})
         want = (f'{printed}\n' if printed else '').encode(), error, 1 if error else 0
-        failed += got != want
-        print(f'{"ok" if got == want else "FAILED":7}{name} {case}, {limit} MB' + ('' if got == want else f': {got}, wanted {want}'), flush=True)
+        right = (got[0], got[2]) == (want[0], want[2]) and (bool(got[1]) and bool(re.fullmatch(error, got[1])) if error else not got[1])
+        failed += not right
+        print(f'{"ok" if right else "FAILED":7}{name} {case}, {limit} MB' + ('' if right else f': {got}, wanted {want}'), flush=True)
 
     def expect(name, right):
         nonlocal failed

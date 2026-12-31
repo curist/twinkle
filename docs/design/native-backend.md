@@ -335,7 +335,8 @@ We write the code that has to follow this, but clang may rearrange it. What foll
 Twinkle programs make many small objects that die at once. V8 copies the few that survive, so garbage is
 almost free. A collector that does not move has to come close to that in another way. **Immix** does: the heap is
 in blocks of lines, allocation runs through free lines by adding to a pointer, and a line is free when
-nothing in it is marked. It fits conservative roots, since it can work without moving anything. That has [a price](#memory-and-its-limit) in memory.
+nothing in it is marked. It fits conservative roots, since it can work without moving anything. That has [a price](#memory-and-its-limit) in memory, so
+objects do move [before a program would run out of it](moving-objects.md).
 
 Recommended order: never free, then mark in blocks with lines, then sticky marks. The second step should be
 designed so that the third fits, which mainly means where mark bits are.
@@ -412,8 +413,9 @@ which costs nothing, and the limit counts only blocks that have memory (`boot/co
   stays below its limit never gives anything back.
 - Before that, an object goes to empty blocks that have memory.
 - When there is no memory for another block, an object of up to a block goes into a hole between others that is long enough. Below the limit it gets an empty block, because that is faster.
+- When a collection does not help either, [objects move](moving-objects.md) out of the emptiest blocks. Only if there is no room after that, the program ends.
 
-Why this is needed: objects never move, so a few that stay alive are soon everywhere. When the heap had as many addresses as memory, a third of all blocks could be empty and an array of a few megabytes
+Why this is needed: a few objects that stay alive are soon everywhere. When the heap had as many addresses as memory, a third of all blocks could be empty and an array of a few megabytes
 still found no row of them that was long enough.
 
 **How memory goes back.** Fresh memory is mapped over the old one (`mmap` with `MAP_FIXED`). That means the same on macOS and Linux: the bytes are 0, and the memory is gone at once. `madvise` differs in both. Neighbors
@@ -430,12 +432,9 @@ memory only up to the last block that was ever used, about a twentieth of what t
 - **Giving back all empty blocks after each collection.** The program touches most of them again soon, and pays for that each time.
 - **Holes first for medium objects**, also below the limit. In the compiler this takes 2% more instructions. It builds itself with 1400 MB then, which fails otherwise, but not with 1200.
 
-**What remains.** A block with one small object that is alive stays in use, and only holes in it can be used. Near its limit the compiler has something alive in nearly every block, while all of that together is about a quarter of the memory. If
-a large object comes then, the program ends with `out of memory`, although much is free between the objects. Only objects that move would change that. [moving-objects.md](../plans/moving-objects.md) has the
-numbers and a design, which is agreed but not built.
-
-**Immix does move objects**, out of nearly empty blocks. Without that part it needs 45% more memory on average in the paper, and up to 361%. We left it out and did not say so here. Conservative roots
-are no reason for that: only the few objects that a stack leads to have to stay where they are. C functions are none either, since what they use is on their stack.
+**Objects that move.** A block with one small object that is alive stays in use, and only holes in it can be used. Near its limit the compiler had something alive in nearly every block, while all of that together was about a quarter of the
+memory. So before a program ends, the objects of the emptiest blocks go into the holes of others: [moving-objects.md](moving-objects.md). Conservative roots are no reason against it, since only the few objects that a stack leads to have to stay
+where they are. C functions are none either, since what they use is on their stack.
 
 **Libraries.** [Whippet](https://github.com/wingo/whippet) is a collector in C with the same design. It does not build on macOS without porting, so there is no comparison, and it
 is not a quick way out either.
@@ -754,10 +753,10 @@ machine code has none of this.
 
 ### Memory
 
-- **During a call**, C may use the memory of our objects, if the collector does not move them. Objects that
-  are found from its stack would stay where they are, so [moving others](../plans/moving-objects.md) is possible.
+- **During a call**, C may use the memory of our objects. Those that are found from its stack stay where they are, and
+  only others [can move](moving-objects.md).
 - **Staying alive is not enough.** The runtime may update a vector, dict or string in place while C still reads it. There are three
-  separate promises: the object is not freed, it does not move, and it is **not changed**. The second comes with our collector. For the third, whatever C
+  separate promises: the object is not freed, it does not move, and it is **not changed**. The second holds for what a stack leads to. For the third, whatever C
   gets to see must count as shared, during the call and for as long as a handle exists. `runtime_ownership.tw` already
   gives up ownership of what is passed to the host, and handles must do the same.
 - **After a call**, C must not keep such a pointer: the collector does not look into the memory of C. For that
@@ -1050,10 +1049,23 @@ under its own hash. A text is compared with its hash before clang gets it. If on
 has a hash of the code that decides what is in the tables, which is made when the library is embedded (`core_lib.call_tables`). Any
 other new build of `twk` compiles nothing again. `traces.txt` beside the C says whether the program has traces, and is empty with `--strip-debug`.
 
-**Cosmopolitan** ([jart/cosmopolitan](https://github.com/jart/cosmopolitan), 5.1.0 of December 2026) is something to try for releases:
-one file that runs on Linux, macOS, Windows and the BSDs, on x64 and arm64. Windows would then need far less work of its own. Not for everyday builds: its default
-compiler is GCC, and we need clang for functions with several results, which it calls experimental. On Apple's processors a program needs a small loader. C libraries
-have to be compiled with its tools or loaded at run time. To find out: does the compiler build, does it write the same Wasm, and how fast is it?
+**Cosmopolitan** ([jart/cosmopolitan](https://github.com/jart/cosmopolitan)) makes one file that runs on Linux, macOS, Windows and the BSDs, on x64 and arm64. It
+is something for releases, not for everyday builds. Tried with version 5.1.0 on December 31, 2026, on a Mac with an Apple processor that was busy:
+
+- The runtime and the C of the compiler build with `cosmocc -mclang`, with one change: a stack switch must not load `x28` on ARM, where Cosmopolitan has the
+  address of the data of a thread. Its default compiler is GCC, which has neither `swiftcall` nor all tail calls that we need.
+- The compiler built with it checks and builds itself on several cores, writes the same Wasm, and is about as fast as the one built with zig. The benchmarks are
+  too, without a clear difference in this noise. It needs `-foptimize-sibling-calls -fpatchable-function-entry=0`, since `cosmocc` prepares each function for
+  tracing.
+- A hello world is 1.0 MB and not 0.2 MB, and the compiler 23 MB, with the code for both processors. On Apple's processors a small loader starts the program,
+  which took a few ms.
+- The same files run in a container for Linux on ARM: hello world, the benchmarks, and a program with tasks on two threads. Computing takes the same time there as on
+  macOS. Tasks that wait for each other a lot took less processor time on Linux, but the container has fewer processors, so this is only a hint.
+- Their code for x64 runs in QEMU, with the same results. Under Rosetta even plain C built with Cosmopolitan crashes, so that says nothing about our code.
+- `waitid`, which one of our checks for test builds uses, is not declared there.
+
+Not known yet: a real x64 processor; Windows and the BSDs; the native tests, above all those for tasks, faults, stack
+overflow, connections and started programs; how the loader gets to a user; and C libraries, which have to be compiled with its tools or loaded at run time.
 
 `twk` could fetch a pinned zig with a checksum when there is no C compiler, as it is planned for the seed.
 
@@ -1076,20 +1088,33 @@ declared or defined on both sides. `tools/native/agree_check.py` tests this with
 
 ### `twk run`
 
-**The native `twk` does not run Wasm**, neither for `twk run` nor for `twk test`. So it needs no Wasm engine, and `run_wasm` stays without a native form.
-Its work is `build`, `check`, `fmt`, `lint`, `fix` and the language server. The version with Deno remains for running Wasm.
+**To be decided.** The native `twk` has no `run` for now, and its `test` does not run Wasm either. Both end, before anything is compiled, with a message that says to build the program, or to use the
+version with Deno, which remains for running Wasm. The work of the native version is `build`, `check`, `fmt`, `lint`, `fix` and the language server.
 
-Until something better exists, `run` and `test` of the native version end, before anything is compiled, with a message that says to build the program, or to use the other version. The natural next step
-is to run the program as a native one: C, clang with `-O0`, start. That needs clang on the machine, and has to be measured: today `twk run` of a one-line program
-takes 0.14 s from source.
+The author does not want `run` to go through zig or clang (December 31, 2026). First comes a survey of writing machine code ourselves, some time later. What is known so far:
 
-Other ways to run a program without clang, if that is ever wanted:
-
-| | Work | Remarks |
+| | Fits | Speaks against it |
 | --- | --- | --- |
-| TinyCC inside `twk` | Medium | No `musttail` and no `swiftcall`; arm64 on macOS has to be checked |
-| An interpreter for the `LinkedModule` | Medium | Slow programs, but also useful to check both backends and to run code at compile time |
-| Our own machine code | Large | Everything around it is reused from this design |
+| [Cranelift](https://github.com/bytecodealliance/wasmtime/blob/main/cranelift) | Guaranteed tail calls, arm64 and x86-64, macOS and Linux | A library in Rust |
+| [MIR](https://github.com/vnmakarov/mir) | Small, in C, runs on Macs with arm64 | Its tail calls (`MIR_JCALL`) have no arguments and results, so we would need a way around that |
+| [QBE](https://c9x.me/compile/) | Small, in C | Writes assembly, so it needs an assembler and a linker. Its documentation does not mention tail calls |
+| [TPDE](https://github.com/tpde2/tpde) | Compiles very fast | Only ELF, so not for macOS |
+| TinyCC | Compiles C at once | No `musttail` and no `swiftcall`. arm64 on macOS was not tried |
+| An encoder of our own | Nothing foreign, all of it in Twinkle | The most work: registers, two processors, the format of traces |
+| A Wasm engine inside `twk` ([Wasmtime](https://docs.wasmtime.dev/stability-tiers.html) 52) | Runs our Wasm today, a small program starts in 0.02 s | Another runtime than that of native programs: no C libraries, tasks on one core, all host functions once more. Rust, and the program `wasmtime` has 46 MB |
+| An interpreter for the `LinkedModule` | Also useful to check both backends | Slow programs |
+
+Machine code of our own keeps the runtime of native programs: collector, tasks on all cores, C libraries. The collector finds references on stacks without help, so a code generator needs no maps of
+them. The inline functions of `twinkle.h`, for example for allocating, have to be calls or be written by the generator.
+
+To compare with, measured on a busy machine: `twk run` of a small program on V8 takes 0.3 s. Building it with zig and starting it takes 1.1 s after a change and 0.4 s when nothing changed. Three
+small programs needed this much processor time:
+
+| | Native, `-O2` | V8 | Wasmtime with its copying collector |
+| --- | --- | --- | --- |
+| Many calls | 0.6 s | 1.0 s | 1.3 s |
+| Trees | 0.1 s | 0.6 s | 0.6 s |
+| Vectors and strings | 0.03 s | 0.7 s | 0.2 s |
 
 ### Bootstrapping
 
@@ -1209,7 +1234,8 @@ Two backends for the same module are the best test we can have: **every program 
 6. At `-O0` and `-O2`. A difference between them points to undefined behavior in our C. The collector is always built with `-O2`, so it is the sanitizers that look for that there.
 7. The collector alone, on Wasm: random heaps against a model that finds what is alive in the simplest way.
 8. The collector with several threads (`tools/native/shared_heap_check.py`), from C, with the thread sanitizer. A thread that waits for something that cannot come is found by looking who waits for what, never by a limit of time.
-9. The same program written as a loop, with recursion, with a helper, with a record field and with a closure. The times should be close to each other, on both
+9. Objects that move after each collection (`TW_GC_MOVE=1`), and a search in all memory for places with an address that nobody knows: [tests of moving](moving-objects.md#tests).
+10. The same program written as a loop, with recursion, with a helper, with a record field and with a closure. The times should be close to each other, on both
    targets, because speed must not depend on style. This is a measurement and not a test that can fail by chance.
 
 **The outcome must not depend on luck or on what else the machine is doing.** Limits count processor time, `make native-test` runs the same random
@@ -1398,7 +1424,7 @@ Open, and yours to decide:
 1. Is the [result of stage 1](#what-the-first-stage-showed) good enough to go on? The mark was: level with V8 over all of AWFY, and no program more than 1.5x slower, **as a mark and not as a verdict**.
    What misses it is looked into, and the cause decides: objects that need not be made, and repeated reads and checks, have known remedies.
    Slow calls, casts or allocation do not, and would be a reason to stop. Even without a gain in speed there remain a `twk` that stands on its own and the use of C.
-2. Should `twk run` and `twk test` of the native version run native programs, with clang, or not exist there?
+2. How should [`twk run`](#twk-run) of the native version run programs? Not with zig or clang. Open until machine code of our own is surveyed.
 
 ## All ideas in one table
 

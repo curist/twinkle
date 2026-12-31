@@ -23,10 +23,12 @@ use .raw.{Address}
 /// says where the objects are.
 pub fn begin(h: Heap) {
   bits.clear(h, heap.marks(h))
+  blocks.clear_pins(h)
+  heap.set_moved(h, false)
   heap.set_searched(h, 0)
 }
 
-/// The program holds this reference.
+/// The program holds this reference, in a place that can get another one.
 pub fn add_root(h: Heap, reference: Int) {
   marks := bits.origin(h, heap.marks(h))
   m := marker.of(h, 0)
@@ -35,14 +37,21 @@ pub fn add_root(h: Heap, reference: Int) {
 
 /// Between `from` and `to` are words that may be references, as on the stack of the program. Any
 /// address in an object keeps it alive, and also the one just behind its end, where a loop
-/// may have stopped.
+/// may have stopped. It cannot be told from a number, so nobody can change it, and the object must not move.
 pub fn add_words(h: Heap, from: Address, to: Address) {
   heap.set_searched(h, heap.searched(h) + to - from)
   for from < to {
     number := raw.load64(from)
-    add_root(h, find.object_at(h, number))
-    add_root(h, find.object_at(h, number - 1))
+    keep(h, find.object_at(h, number))
+    keep(h, find.object_at(h, number - 1))
     from = from + 8
+  }
+}
+
+fn keep(h: Heap, object: Address) {
+  if object != 0 {
+    blocks.pin(h, heap.block_of(object))
+    add_root(h, object)
   }
 }
 

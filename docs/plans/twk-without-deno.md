@@ -38,7 +38,7 @@ The native version does not run Wasm. Two things make sense, one after the other
 1. **Now: a message, before anything is compiled.** It says that this `twk` runs no Wasm, and names the way out: `twk build app.tw --native -o app`, then `./app`.
    `@std.proc` gets `runs_wasm()`, which says whether `run_wasm` works. `run_wasm` in C ends the program with a message of the same kind, so no program needs the
    variable for missing host functions because of it.
-2. **Proposed, after step 4: `twk run` builds natively and runs that,** with `-O0`, through the same store. The runtime is compiled once, so a small program costs one
+2. **Not decided, see [the design](../design/native-backend.md#twk-run). The author does not want it this way for now:** `twk run` builds natively and runs that, with `-O0`, through the same store. The runtime is compiled once, so a small program costs one
    or two short runs of clang. `twk test` does the same for each entry. That needs a program that is started with the input and output of `twk` itself, which is one more option of
    `proc.run`. The author decides, because the same command then behaves differently in details: an `extern` for JavaScript is an error there.
 
@@ -109,6 +109,6 @@ It becomes a thin caller of `twk`: it sets the runtime folder and the store of t
 
 ## Open questions
 
-1. `twk run` and `twk test` natively, as proposed in step 2?
+1. `twk run` natively: open until machine code of our own is surveyed, see [the design](../design/native-backend.md#twk-run).
 2. Is one store for the whole user right, or one in `target/` of each project?
 3. Should the version come only from the compiler, so that the wrappers for Deno and Node no longer pass it?

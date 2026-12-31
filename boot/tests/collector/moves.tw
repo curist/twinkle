@@ -1,0 +1,144 @@
+//! Heaps where only a move gets memory back, or where something is in the way of one.
+
+use @std.testing.assert as assert
+
+use collector.blocks
+use collector.heap
+use collector.raw.{Address}
+use tests.collector.model.{World, no_references, world_in}
+use tests.collector.types
+
+memory_blocks := 16
+
+fn size() Int {
+  memory_blocks * heap.block_size()
+}
+
+// Nothing is on the stack.
+fn new_world(seed: Int) World {
+  w := world_in(16 * size(), size(), 2 * size(), seed)
+  w.old_words = false
+  w.on_stack = .Some(0)
+  w
+}
+
+// In each block, of all objects with `size` bytes, only those that start at one of these places.
+fn keep_in_blocks(w: World, places: Vector<Int>) Result<World, String> {
+  w.collect_with(w.roots.filter(fn(at) { places.contains(at % heap.block_size()) }))
+}
+
+fn empty_blocks(w: World) Int {
+  w.available() / heap.block_size()
+}
+
+// Two small objects in each block, and then one that needs most of the memory.
+fn test_gaps() Result<World, String> {
+  w := try new_world(1).make_many(types.pair, 0, size() / 32)
+  w = try keep_in_blocks(w, [320, 6400])
+  try assert.equal(empty_blocks(w), 0)
+  w = try w.make_many(types.array_of_bytes, (memory_blocks - 1) * heap.block_size() - 8, 1)
+  try assert.equal(w.left, memory_blocks - 1)
+  try assert.equal(w.roots.len(), 2 * memory_blocks + 1)
+  .Ok(w)
+}
+
+// The same with one of 10 KB in each block, of which three fit into one.
+fn test_medium() Result<World, String> {
+  length := 10 * 1024 - 8
+  w := try new_world(2).make_many(types.array_of_bytes, length, 3 * memory_blocks)
+  w = try keep_in_blocks(w, [10 * 1024])
+  try assert.equal(empty_blocks(w), 0)
+  w = try w.make_many(types.array_of_bytes, 8 * heap.block_size() - 8, 1)
+
+  // Two more go to a block that stays.
+  try assert.is_true(w.left >= memory_blocks / 2)
+  .Ok(w)
+}
+
+fn even(at: Address) Bool {
+  at / heap.block_size() % 2 == 0
+}
+
+fn odd(at: Address) Bool {
+  !even(at)
+}
+
+// Words lead to one object in every second block, once at its start and once behind its end. After the next collection there are none.
+fn test_pins() Result<World, String> {
+  w := try new_world(3).make_many(types.pair, 0, size() / 32)
+  w = try keep_in_blocks(w, [320, 6400])
+  w.roots = .filter(odd).concat(w.roots.filter(even))
+  w.on_stack = .Some(memory_blocks)
+  w = try w.collect_with(w.roots)
+  w = try w.move_and_check()
+  left := w.left
+  try assert.is_true(left > 0 and left <= memory_blocks / 2)
+  w.on_stack = .Some(0)
+  w = try w.collect_with(w.roots)
+  w = try w.move_and_check()
+  try assert.is_true(w.left - left >= memory_blocks / 2 - 1)
+  try assert.equal(empty_blocks(w), memory_blocks - 1)
+  .Ok(w)
+}
+
+// One block has a small object and one of 20 KB, and there are enough holes for them, but only short ones. So nothing moves.
+fn test_no_long_hole() Result<World, String> {
+  w := try new_world(4).make_many(types.array_of_bytes, 1024 - 8, 1)
+  w = try w.make_many(types.array_of_bytes, 20 * 1024 - 8, 1)
+  w = try w.make_many(types.array_of_bytes, 1024 - 8, 11)
+  first := w.roots[0]
+  others := 8 * heap.block_size() / 1024
+  w = try w.make_many(types.array_of_bytes, 1024 - 8, others)
+
+  // Of the block with the large one, one more stays. Of the others, every third one goes.
+  keep := collect at, i in w.roots {
+    if i > 1 and (heap.block_of(at) == heap.block_of(first) or i % 3 == 0) {
+      continue
+    }
+    at
+  }
+  w = try w.collect_with(keep)
+  before := w.roots
+  w = try w.move_and_check()
+  try assert.equal(w.moved, 0)
+  try assert.equal(w.roots, before)
+  try assert.is_true(blocks.has_holes(w.heap, heap.block_of(first)))
+  .Ok(w)
+}
+
+// A block with a medium object and small ones, in this order and the other way round, and only one hole that has room for them. Small objects
+// go up from the start of the heap and medium ones down from its end, and must not meet in it.
+fn test_both_kinds() Result<World, String> {
+  w := new_world(5)
+  for place in [0, 7] {
+    w = try w.make_many(types.array_of_bytes, 4 * 1024 - 8, 16)
+    first := w.roots.slice(0, 8)
+    last := w.roots[8 + place]
+    w = try w.collect_with(first.append(last))
+
+    // The first block is full, so these go beside the one in the second block.
+    w = try w.make_many(types.pair, 0, 64)
+    try assert.equal(heap.block_of(w.latest), heap.block_of(last))
+    w = try w.collect_with(w.roots.slice(6, w.roots.len()))
+    w = try w.move_and_check()
+    w = try w.collect_with([])
+  }
+  .Ok(w)
+}
+
+pub fn test() Result<String, String> {
+  out := ""
+  for (name, test) in [
+    ("gaps", test_gaps),
+    ("medium", test_medium),
+    ("pins", test_pins),
+    ("no long hole", test_no_long_hole),
+    ("both kinds", test_both_kinds),
+  ] {
+    done := try test().map_err(fn(message) {
+      "${name}: ${message}"
+    })
+    out = "${out}${name}: ${done.describe()}\n"
+  }
+  .Ok(out)
+}
