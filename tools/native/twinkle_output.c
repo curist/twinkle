@@ -43,6 +43,10 @@ void tw_start_output(void) {
   // A function that does nothing, so that writing gives an error instead. Programs that this one starts do not inherit it, as
   // they would if the signal were ignored.
   struct sigaction action = {.sa_handler = on_broken_pipe, .sa_flags = SA_RESTART | SA_ONSTACK};
+#ifdef TW_TSAN
+  // The sanitizer ends the program with an error of its own if this signal comes while it does something else for the thread.
+  action.sa_handler = SIG_IGN;
+#endif
   sigaction(SIGPIPE, &action, 0);
 
   // If one of the three is closed, the next file that the program opens would take its place, and get what it prints.

@@ -32,6 +32,7 @@
 #undef poll
 #undef read
 #undef pipe
+#undef write
 #undef close
 #undef fcntl
 #undef test_fcntl
@@ -60,6 +61,7 @@ struct step {
   int addresses;     // of a host
   uint64_t passes;   // before the answer
   bool finds_names;  // the threads that look up names go on in the meantime
+  bool until_told;   // the answer comes when another thread has written into a pipe
   bool takes_long;   // the thread that looks up this name stops here, until others go on another time
   struct {
     int fd;
@@ -247,15 +249,42 @@ static void let_threads_run(void) {
     if (has_thread) return;
   }
 }
-int test_pthread_create(const char *name, void *(*f)(void *)) {
-  // The one that ends turns (twinkle_turns.c) has nothing to say: no turn is long, and only the list lets time pass.
-  if (strcmp(name, "look_up_names")) return 0;
+// Most cases have only one thread that runs tasks, and what others do is in the list. With this there are as many as the program is built for.
+static bool has_other_threads;
+int test_pthread_create(const char *name, void *(*f)(void *), void *value) {
+  if (strcmp(name, "look_up_names")) {
+    // The one that ends turns (twinkle_turns.c) has nothing to say: no turn is long, and only the list lets time pass. It gets no value.
+    pthread_t thread;
+    return value && has_other_threads ? pthread_create(&thread, 0, f, value) || pthread_detach(thread) : 0;
+  }
   looks_up = f;
   waiting_threads++;
   return 0;
 }
 
 static int compare(const void *a, const void *b) { return ((const struct pollfd *)a)->fd - ((const struct pollfd *)b)->fd; }
+
+// One thread is in `poll`, and another one goes on when it is, and tells it to come back.
+static bool is_in_poll, is_told;
+static pthread_mutex_t poll_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t poll_changed = PTHREAD_COND_INITIALIZER;
+static void set(bool *what) {
+  pthread_mutex_lock(&poll_lock);
+  *what = true;
+  pthread_cond_broadcast(&poll_changed);
+  pthread_mutex_unlock(&poll_lock);
+}
+static void wait_until(const bool *what) {
+  pthread_mutex_lock(&poll_lock);
+  while (!*what) pthread_cond_wait(&poll_changed, &poll_lock);
+  pthread_mutex_unlock(&poll_lock);
+}
+ssize_t test_write(int fd, const void *from, size_t length) {
+  if (fd < FIRST_FILE) return write(fd, from, length);
+  file(fd);
+  set(&is_told);
+  return (ssize_t)length;
+}
 
 int test_poll(struct pollfd *asked, nfds_t count, int ms) {
   for (int fd = FIRST_FILE; fd < file_count; fd++) {
@@ -274,6 +303,10 @@ int test_poll(struct pollfd *asked, nfds_t count, int ms) {
   }
   const struct step *step = asked_for(text);
   now += step->passes;
+  if (step->until_told) {
+    set(&is_in_poll);
+    wait_until(&is_told);
+  }
   if (step->finds_names) {
     let_threads_run();
   }
@@ -927,6 +960,30 @@ static void first_wait(void) {
   start(waits_for_it, 0, "somebody");
 }
 
+// A connection is closed while another thread asks the system about it. That one is told, and closes the number when it has come back, and only then the
+// one that closes goes on.
+static const struct step closed_in_poll_steps[] = {
+    CONNECTED(10), {"recv 10", .error = EAGAIN}, {"wait forever: 10 in, 11 in", .until_told = true, .ready = {{11, POLLIN}}}, {"the top level closes"},
+    {"close 10"}, {"read 11", .gives = "!"}, {"read 11", .error = EAGAIN},
+};
+// Says nothing, since it can go on before or after the one that closes.
+static void must_be_closed(int64_t id, const char *unused) {
+  const char *failure;
+  size_t length;
+  free(tw_net_read(id, 100, FOREVER, &length, &failure));
+  if (!failure || strcmp(failure, "closed")) end_with("the reader does not hear that the connection is closed", "");
+}
+static void closed_in_poll(void) {
+  has_other_threads = true;
+  files_that_stay = 2;
+  conn = connected();
+  start(must_be_closed, conn, 0);
+  wait_until(&is_in_poll);
+  say("the top level closes");
+  tw_net_close(conn);
+  if (files[10].open) end_with("the connection is still open", "");
+}
+
 // ── All of them ───────────────────────────────────────────────────────────────────────────
 
 #define CASE(name) {#name, name, name##_steps, sizeof name##_steps / sizeof *name##_steps}
@@ -937,7 +994,7 @@ static const struct {
   size_t count;
 } cases[] = {
 #if TW_THREADS > 1
-    CASE(first_wait),
+    CASE(first_wait), CASE(closed_in_poll),
 #else
 #ifndef TW_TASK_SEED
     {"short_turns", many_short_turns, short_turns_steps, sizeof short_turns_steps / sizeof *short_turns_steps},

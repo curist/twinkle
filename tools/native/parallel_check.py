@@ -123,7 +123,7 @@ MISTAKES = [
     ('a thread that looks up names touches what it does not have', '8 threads', 'names', 'twinkle_net.c', r'\nstatic void \*look_up_names\(void \*nothing\) \{', r'\g<0>\n  *(volatile int *)8 = 1;',
      'touched memory that it does not have'),
     # Numbers of files.
-    ('a pipe is closed twice', 'owners of numbers', 'names', 'twinkle_net.c', r'\n  close\(ends\[0\]\);\n\n', '\n  close(ends[0]);\n  close(ends[0]);\n\n', 'is closed, but nobody has it|is closed while another thread uses it'),
+    ('a pipe is closed twice', 'owners of numbers', 'names', 'twinkle_net.c', r'\n  tw_close\(ends\[0\], 0\);\n', '\n  tw_close(ends[0], 0);\n  tw_close(ends[0], 0);\n', 'is closed, but nobody has it|is closed while another thread uses it'),
     ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock'),
 ]
 

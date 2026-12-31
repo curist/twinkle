@@ -38,6 +38,9 @@ FINE = (b'ok\n', None, 0)
 # Cases that end with an error of the program.
 ERRORS = {'very_long': 'the system cannot wait for so many connections at once'}
 
+# Cases in the build with several threads.
+SEVERAL = ['first_wait', 'closed_in_poll']
+
 # Cases that times.tw has for Wasm.
 ABOUT_TIME = ['in_order', 'same_time', 'one_at_a_time']
 
@@ -53,6 +56,7 @@ MISTAKES = [
     ('only one that is due goes on while others have short turns', 'short_turns', WAIT, r'while \(all && is_due\(\)\);', 'while (false);'),
     ('one that went on hides that others are late', 'short_turns', WAIT, r'if \(!others_are_ready\) look_count', 'look_count'),
     ('nobody looks for those who are late', 'short_turns', 'twinkle_turns.c', r'if \(forgets && tw_outside->looks[^\n]*', ''),
+    ('a number is closed while another thread asks about it', 'closed_in_poll', WAIT, r'is_asked = asker\.asked\[i\]\.fd == fd;', 'is_asked = false;'),
     ('a thread waits although the only wait has ended', 'first_wait', WAIT, r'\n    if \(!somebody_waits\(\)\) return;', ''),
     ('a wait is a little shorter', 'whole_time', WAIT, r'\+ MS - 1\) / MS', ') / MS'),
     ('an interrupted wait is over', 'whole_time', WAIT, r'if \(found < 0 && error != EINTR && error != EAGAIN\)', 'if (found < 0)', ERRORS['very_long']),
@@ -85,9 +89,9 @@ MISTAKES = [
     ('a question about a program is interrupted', 'programs', 'twinkle_process.c', r'WNOHANG\)\) < 0 && tw_errno\(\) == EINTR', 'WNOHANG)) < -1'),
     # Connections.
     ('closing tells nobody', 'closing', NET, r'\n  tw_stop_waiting\(&o->source\);', ''),
-    ('a connection is closed while another thread uses it', 'closed_in_a_call', NET, r'(o->is_closed = true;\n)  if \(!o->users\) end\(o\);', r'\1  end(o);'),
+    ('a connection is closed while another thread uses it', 'closed_in_a_call', NET, r'return o->users \|\| end\(o, closer\);', 'return end(o, closer);'),
     ('numbers are given out twice', 'closing', NET, r'slots\[n - 1\]\.used_before \+ 1', 'slots[n - 1].used_before'),
-    ('a write that is too late leaves the connection open', 'late_write', NET, r'\n      close_open\(id\);', ''),
+    ('a write that is too late leaves the connection open', 'late_write', NET, r'\n      close_open\(id, 0\);', ''),
     ('writers do not wait for their turn', 'writers', NET, r'tw_try_use\(out, false\)', '(out->in_use = true)'),
     ('a writer goes behind the others', 'writers', NET, r'out, until, has_turn', 'out, until, (tw_end_use(&o->source, out), false)'),
     ('a reader goes behind the others', 'repeated_read', NET, r'in, until, has_turn', 'in, until, (tw_end_use(&o->source, in), false)'),
@@ -178,7 +182,7 @@ def main():
 
         def notices(numbered):
             n, (name, case, file, pattern, replacement, *known) = numbered
-            program, problem = build(f'mistake_{n}', WITHOUT_MISTAKES['several threads' if case == 'first_wait' else 'it looks at itself'], file, pattern, replacement)
+            program, problem = build(f'mistake_{n}', WITHOUT_MISTAKES['several threads' if case in SEVERAL else 'it looks at itself'], file, pattern, replacement)
             if problem:
                 return name, None, problem
             printed, error, code = run(program, case)

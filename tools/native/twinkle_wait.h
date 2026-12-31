@@ -71,6 +71,12 @@ static inline bool tw_is_awaited(const struct tw_side *side) { return side->firs
 // Wakes all that wait for this. To be called before the number of the system is closed.
 void tw_stop_waiting(struct tw_source *source);
 
+// Closes a number that somebody may have waited for, and nobody does any more. A thread that waits for the system may still ask about it. Then
+// that one is told and closes it when it has come back, and wakes `closer`, or nobody if that is null. False if so. Until then the number is taken.
+// Otherwise the system could give it to the next one while it still looks at it for us, and macOS does not come back from `close` before
+// it has stopped looking. Who closes has the lock, without which that thread could not do anything.
+bool tw_close(int fd, struct task *closer);
+
 uint64_t tw_in_ms(int64_t ms);
 
 // ── Between this and the scheduler (twinkle_loop.c) ───────────────────────────────────────
