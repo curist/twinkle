@@ -39,13 +39,12 @@ pub fn add(origin: Address, at: Address) Bool {
 }
 
 /// Like `add` if `condition` is 1. Nothing if it is 0, and then `at` can be any number. 1 if the bit
-/// was not set before. There is no jump in here. `spare` is a word that is 0, and stays so.
+/// was not set before, and of several threads that add the same one at the same time, only one gets that. There is no
+/// jump in here. `spare` is a word that is 0, and stays so.
 pub fn add_if(origin: Address, at: Address, condition: Int, spare: Address) Int {
   word := word_of(origin, at) & -condition | spare & condition - 1
   shift := at >> 3 & 63
-  bits := raw.load64(word)
-  raw.store64(word, bits | condition << shift)
-  (bits >> shift ^ 1) & condition
+  (raw.set_bits(word, condition << shift) >> shift ^ 1) & condition
 }
 
 /// The last address with a bit from `first` to `at`, or 0. Both are multiples of 8.

@@ -1,7 +1,7 @@
 // Marking in Twinkle (boot/collector/mark.tw) against the same algorithm written by hand in C, and
 // against marks in the header of each object, in one program and on the same heaps. `collector_bench.py` adds this file to the C files of a program with the collector. It
 // puts the declarations of the functions before it, and HEAP_CREATE, MARK_TRACE and so on are their names.
-#include <time.h>
+#include "twinkle_system.h"
 
 // ── The collector in C ────────────────────────────────────────────────────────────────────
 
@@ -18,7 +18,7 @@ typedef struct {
 static Heap state_of(int64_t heap) {
   return (Heap){(uint64_t)HEAP_START(heap), (uint64_t)HEAP_END(heap), (char *)HEAP_TYPES(heap), (uint64_t *)HEAP_LINES(heap),
                 (uint64_t *)HEAP_RANGES(heap), (uint64_t *)HEAP_STARTS(heap), (uint64_t *)HEAP_MARKS(heap),
-                (uint64_t **)HEAP_STACK(heap), (uint64_t **)HEAP_STACK_TOP(heap), (uint64_t *)HEAP_QUEUE(heap)};
+                (uint64_t **)MARKER_FIRST(MARKER_OF(heap, 0)), (uint64_t **)MARKER_TOP(MARKER_OF(heap, 0)), (uint64_t *)MARKER_QUEUE(MARKER_OF(heap, 0))};
 }
 
 typedef struct {
@@ -56,7 +56,7 @@ TW_INLINE void trace(Marks kind, int64_t number) {
   memset(heap->lines, 0, (heap->end - heap->start) >> (LINE_BITS + 3));
   memset(heap->ranges, 0, (heap->end - heap->start) >> (LINE_BITS + 3));
 
-  uint64_t in_queue = (uint64_t)HEAP_QUEUE_LENGTH(), last_place = in_queue - 1;
+  uint64_t in_queue = (uint64_t)MARKER_QUEUE_LENGTH(), last_place = in_queue - 1;
   uint64_t entered = 0, left = 0;
   while (top > bottom || left < entered) {
     if (top > bottom && entered - left < in_queue) {
@@ -86,7 +86,7 @@ TW_INLINE void trace(Marks kind, int64_t number) {
       for (; offset < end; offset++) top = reach(kind, *(uint64_t *)(at + *offset), marks, mark, top);
     }
   }
-  HEAP_SET_STACK_TOP(number, (int64_t)top);
+  MARKER_SET_TOP(MARKER_OF(number, 0), (int64_t)top);
   HEAP_SWAP_STARTS_AND_MARKS(number);
 }
 
@@ -101,7 +101,7 @@ static void begin(int64_t number, uint64_t root, bool in_header) {
   heap->marks[(root - heap->start) >> 9] |= (uint64_t)1 << (root >> 3 & 63);
   *(uint64_t *)root = (*(uint64_t *)root & ~MARK_BITS) | mark_in_header;
   *heap->top = (uint64_t *)root;
-  HEAP_SET_STACK_TOP(number, (int64_t)(heap->top + 1));
+  MARKER_SET_TOP(MARKER_OF(number, 0), (int64_t)(heap->top + 1));
 }
 
 // ── Heaps ─────────────────────────────────────────────────────────────────────────────────
@@ -135,7 +135,7 @@ static uint64_t next_random(void) {
 
 // A heap that is in use up to its end, as if everything had been allocated.
 static int64_t new_heap(uint64_t size) {
-  int64_t heap = HEAP_CREATE((int64_t)size, (int64_t)size, types(), 0);
+  int64_t heap = HEAP_CREATE((int64_t)size, (int64_t)size, types(), TYPES, 1);
   HEAP_SET_END(heap, HEAP_RESERVED_END(heap));
   HEAP_SET_MEMORY(heap, HEAP_MOST_MEMORY(heap));
   return heap;
@@ -213,9 +213,9 @@ static double measure(Case *c, void (*volatile marker)(int64_t), int times) {
   uint64_t sum = 0;
   for (int i = 0; i < times; i++) {
     begin(c->heap, c->root, marker == trace_with_header);
-    uint64_t before = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    uint64_t before = tw_nanoseconds();
     marker(c->heap);
-    sum += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - before;
+    sum += tw_nanoseconds() - before;
   }
   return (double)sum / times;
 }

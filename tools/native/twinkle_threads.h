@@ -18,10 +18,14 @@
 struct tw_thread {
   // Of the collector (twinkle_heap.c).
   int64_t in_collector; // what boot/collector has for it
+  int64_t marker;       // while threads mark together, or 0 if it has not helped yet (twinkle_marking.c)
+  bool has_objects;     // to mark
   char *limit;          // of its room, if the program sees none
 
   // Of stops.
-  struct tw_thread *next; // of all
+  struct tw_thread *next, *next_asleep; // of all, and of those that sleep
+  bool sleeps;                          // until somebody wakes it up
+  pthread_cond_t wakes_up;
   enum { TW_RUNS, TW_STANDS, TW_IS_OUTSIDE } doing;
   struct tw_state *stack; // the one in use
   // Unless it runs: what the collector searches.
@@ -84,7 +88,7 @@ TW_INLINE void tw_take_along(struct tw_state *from, struct tw_state *to) {
 void tw_forget_stack(void);
 
 // After the first one, no other thread runs code of the program until the second one. False if somebody else has done
-// the same, and it is over now. The thread that stops the others has `tw_heap_lock` in between.
+// the same, and it is over now. The thread that stops the others has `tw_heap_lock` in between, but not while it marks (twinkle_marking.h).
 uint64_t tw_stop_from(uint64_t *registers, char *place);
 TW_INLINE bool tw_stop_others(void) {
   return tw_save_and_call(TW_STATE->room.thread->registers, tw_stop_from);
@@ -109,6 +113,14 @@ TW_INLINE void tw_outside_begin_with(const void *bytes) {
   TW_STATE->room.thread->reads = bytes;
   tw_outside_begin();
 }
+
+// For those who have `tw_heap_lock`, and wait for something of a stop. It is free while the thread sleeps. Who wakes one that does not sleep does
+// nothing.
+extern struct tw_thread *tw_asleep; // all of them
+void tw_fall_asleep(struct tw_thread *me);
+void tw_wake_up(struct tw_thread *t);
+// Instead of only giving back `tw_heap_lock`, for the checks below.
+void tw_unlock_heap(void);
 
 // ── The lock of the scheduler ─────────────────────────────────────────────────────────────
 

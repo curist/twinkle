@@ -23,8 +23,8 @@ from check import HERE, ROOT, read_c, write_c
 # What the files in C call, by its module and name. HEAP_CREATE is `create` in heap.tw there.
 FUNCTIONS = ('allocate__from_own', 'allocate__allocate', 'allocate__close_ranges', 'mark__begin', 'mark__add_root', 'mark__trace', 'sweep__sweep',
              *(f'heap__{f}' for f in ('create', 'new_thread', 'use_range', 'start', 'end', 'set_end', 'reserved_end', 'types', 'lines',
-                                      'ranges', 'starts', 'marks', 'swap_starts_and_marks', 'stack', 'stack_top', 'set_stack_top',
-                                      'queue', 'queue_length', 'memory', 'set_memory', 'most_memory')))
+                                      'ranges', 'starts', 'marks', 'swap_starts_and_marks', 'memory', 'set_memory', 'most_memory')),
+             *(f'marker__{f}' for f in ('of', 'first', 'top', 'set_top', 'queue', 'queue_length')))
 
 
 def marking(exe, runs, rounds):

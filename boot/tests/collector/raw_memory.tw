@@ -78,6 +78,13 @@ fn everything() Result<Void, String> {
   }
   try assert.equal(raw.count_ones(0), 0)
 
+  // Only adds bits, and says what was there.
+  raw.store64(other, 0x0F)
+  try assert.equal(raw.set_bits(other, 0x3C), 0x0F)
+  try assert.equal(raw.set_bits(other, 1 << 63), 0x3F)
+  try assert.equal(raw.set_bits(other, 0), 1 << 63 | 0x3F)
+  raw.store64(other, 0)
+
   // This has no result, and any number is fine.
   raw.fetch(at)
   raw.fetch(0)

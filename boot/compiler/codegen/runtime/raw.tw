@@ -25,6 +25,7 @@ pub fn module() WasmModule {
     copy_fn(),
     clear_fn(),
     fill_fn(),
+    set_bits_fn(),
     count_ones_fn(),
     zeros_below_fn(),
     fetch_fn(),
@@ -158,6 +159,28 @@ fn clear_fn() FuncDef {
     [],
     [.I64],
     [count_up(2, 1, plus(0, 2).concat([.I64Const(0), .Call("store8")]))],
+  )
+}
+
+// set_bits(at, bits) -> what was there. Wasm has only one thread here.
+fn set_bits_fn() FuncDef {
+  // L2=before
+  func(
+    "set_bits",
+    [.I64, .I64],
+    [.I64],
+    [.I64],
+    [
+      .LocalGet(0),
+      .Call("load64"),
+      .LocalSet(2),
+      .LocalGet(0),
+      .LocalGet(2),
+      .LocalGet(1),
+      .I64Or,
+      .Call("store64"),
+      .LocalGet(2),
+    ],
   )
 }
 

@@ -1,0 +1,109 @@
+//! What a thread has that marks objects: those that are marked while what they lead to is not. Most of them are on its stack. The next
+//! few are in its queue, while the processor fetches them.
+//!
+//! Each marker belongs to one thread as long as that marks, and nobody else touches it. One without any objects can get some
+//! of another one, see `hand_over`. A heap has several, and the first one also gets what the program holds.
+
+use .heap
+use .heap.{Heap}
+use .raw
+use .raw.{Address}
+
+pub type Marker = Address
+
+/// How many a heap can have. More threads than these would only wait for memory. Each needs addresses for
+/// as many objects as the heap can have.
+pub fn most() Int {
+  heap.most_markers()
+}
+
+fn word(m: Marker, n: Int) Address {
+  m + 8 * n
+}
+
+// So many words are here, each with its own number below this. Behind them is the queue.
+fn words() Int {
+  6
+}
+
+/// The marker `n`. It is made when somebody asks for the first time.
+pub fn of(h: Heap, n: Int) Marker {
+  place := heap.place_of_marker(h, n)
+  m := raw.load64(place)
+  if m != 0 {
+    return m
+  }
+  m = raw.reserve(8 * (words() + queue_length()))
+
+  // Every object is on a stack at most once, and the smallest has 8 bytes, as an entry has. All
+  // objects are in blocks with memory. So there is always room, and nobody has to look. Marking also
+  // writes the place above the top.
+  bottom := raw.reserve(heap.most_memory(h) + 8)
+  raw.store64(word(m, 0), bottom)
+  set_stack(m, bottom, bottom)
+  raw.store64(place, m)
+  m
+}
+
+/// Where the stack is that has the objects from `first` up to `top`. It grows up. What was before `first` was handed over.
+pub fn first(m: Marker) Address {
+  raw.load64(word(m, 1))
+}
+
+/// Where the next object goes.
+pub fn top(m: Marker) Address {
+  raw.load64(word(m, 2))
+}
+
+pub fn set_stack(m: Marker, first: Address, top: Address) {
+  raw.store64(word(m, 1), first)
+  raw.store64(word(m, 2), top)
+}
+
+pub fn set_top(m: Marker, top: Address) {
+  raw.store64(word(m, 2), top)
+}
+
+/// How many objects ever went into the queue, and how many came out. A place is one of these without its high bits.
+pub fn entered(m: Marker) Int {
+  raw.load64(word(m, 3))
+}
+
+pub fn left(m: Marker) Int {
+  raw.load64(word(m, 4))
+}
+
+pub fn set_queue(m: Marker, entered: Int, left: Int) {
+  raw.store64(word(m, 3), entered)
+  raw.store64(word(m, 4), left)
+}
+
+/// A word that is 0, for a write that should have no effect.
+pub fn spare(m: Marker) Address {
+  word(m, 5)
+}
+
+pub fn queue(m: Marker) Address {
+  word(m, words())
+}
+
+/// A power of 2.
+pub fn queue_length() Int {
+  16
+}
+
+/// How many objects it has, on the stack and in the queue.
+pub fn waiting(m: Marker) Int {
+  (top(m) - first(m)) / 8 + entered(m) - left(m)
+}
+
+/// The older half of the stack of `from` goes to `to`, which has nothing. What is older leads to more, so this happens seldom. With
+/// less than two objects on the stack nothing moves.
+pub fn hand_over(from: Marker, to: Marker) {
+  first := first(from)
+  size := (top(from) - first) / 16 * 8
+  bottom := raw.load64(word(to, 0))
+  raw.copy(bottom, first, size)
+  set_stack(to, bottom, bottom + size)
+  set_stack(from, first + size, top(from))
+}
