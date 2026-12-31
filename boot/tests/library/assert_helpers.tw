@@ -89,26 +89,16 @@ test "fail fits where a value is expected" {
   try assert.err_eq(alone(), "nobody comes here")
 }
 
-test "cases compares what a function gives for each input" {
-  try assert.cases([("a", 1), ("bcd", 3)], String.len)
-  try assert.cases([("8080", .Ok(8080)), ("x", .Err("invalid port: x"))], parse_port)
-  none: Vector<(String, Int)> = []
-  try assert.cases(none, String.len)
-  try assert.err_eq(
-    assert.cases([("a", 1), ("bcd", 2), ("xy", 4)], String.len),
-    "2 of 3 cases failed\nbcd: expected 2, got 3\nxy: expected 4, got 2",
-  )
-}
-
-test "each names every case that fails, also after a try" {
-  check := fn(p: Port) {
-    try assert.is_true(p.number > 0)
-    assert.equal(p.text.len(), 4)
+test "all names every case that fails" {
+  sums := fn(rows: Vector<(Int, Int, Int)>) {
+    assert.all(collect (a, b, sum) in rows {
+      assert.equal(a + b, sum)
+    })
   }
-  good := Port.{ text: "8080", number: 8080 }
-  try assert.each([good], check)
+  try sums([(1, 2, 3), (2, 2, 4)])
+  try sums([])
   try assert.err_eq(
-    assert.each([.{ text: "zero", number: 0 }, good, .{ text: "80", number: 80 }], check),
-    "2 of 3 cases failed\nport zero: expected true, got false\nport 80: expected 4, got 2",
+    sums([(1, 2, 3), (2, 2, 5), (3, 3, 6), (3, 3, 7)]),
+    "2 of 4 cases failed\ncase 2: expected 5, got 4\ncase 4: expected 7, got 6",
   )
 }
