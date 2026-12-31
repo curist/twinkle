@@ -1,0 +1,234 @@
+// Temporary files and folders, and folders that go with all that is in them. temporary_check.py runs this with mistakes in the
+// runtimes, and has what depends on the environment.
+use @std.fs
+use @std.proc
+
+/// The value, where a failure means that the rest makes no sense.
+fn must<T>(result: Result<T, fs.FsError>) T {
+  case result {
+    .Ok(value) => value,
+    .Err(.Other(message)) => error(message),
+    .Err(_) => error("a file operation failed"),
+  }
+}
+
+// All of this happens in a folder that the program made itself.
+folder := must(fs.make_temp_dir())
+
+fn text_of(e: fs.FsError) String {
+  case e {
+    .NotFound => "not found",
+    .PermissionDenied => "denied",
+    .InvalidUtf8 => "no text",
+    .Other(message) => message.replace(folder, "FOLDER"),
+  }
+}
+
+fn show<T>(name: String, result: Result<T, fs.FsError>) {
+  case result {
+    .Ok(_) => println("${name}: ok"),
+    .Err(e) => println("${name}: ${text_of(e)}"),
+  }
+}
+
+fn at(name: String) String {
+  "${folder}/${name}"
+}
+
+fn write(name: String, text: String) {
+  must(fs.write_text(at(name), text))
+}
+
+fn make(name: String) {
+  must(fs.mkdirp(at(name)))
+}
+
+fn remove(name: String) {
+  show("remove ${name}", fs.remove_all(at(name)))
+}
+
+fn read(name: String) {
+  println("${name} has: ${fs.read_text(at(name)).unwrap_or("nothing")}")
+}
+
+fn there(name: String) {
+  println("${name} exists: ${fs.exists(at(name))}")
+}
+
+/// What a command prints in the folder.
+fn sh(script: String) String {
+  cmd := proc.command(["sh", "-c", script])
+  cmd.folder = folder
+  cmd
+    .run()
+    .map(fn(r) {
+      "${r.stdout}${r.stderr}"
+    })
+    .unwrap_or("no shell")
+    .trim()
+}
+
+fn rights(path: String) String {
+  sh("ls -ld '${path}' | cut -c 1-10")
+}
+
+/// Uses a folder in the way that the documentation shows. Gives its path.
+fn work(fails: Bool) String!fs.FsError {
+  dir := try fs.make_temp_dir()
+  defer fs.remove_all(dir)
+  try fs.mkdirp("${dir}/below")
+  try fs.write_text("${dir}/below/file", "text")
+  println("in use: ${fs.exists("${dir}/below/file")}")
+  if fails {
+    try fs.read_text("${dir}/missing")
+  }
+  .Ok(dir)
+}
+
+// ── New ones ──
+file := must(fs.make_temp_file())
+println("absolute: ${folder.starts_with("/")} ${file.starts_with("/")}")
+println("folder ${rights(folder)}, file ${rights(file)}")
+println("empty: ${must(fs.list_dir(folder)).len()} ${must(fs.info(file)).size}")
+must(fs.write_text(file, "text"))
+println("written: ${must(fs.read_text(file))} ${rights(file)}")
+show("remove the file", fs.remove_all(file))
+println("the file exists: ${fs.exists(file)}")
+
+used := must(work(false))
+println("after its use: ${fs.exists(used)}")
+show("work that fails", work(true))
+
+// ── Many at the same time ──
+running := collect n in 0..8 {
+  Task.spawn(fn() {
+    collect i in 0..50 {
+      Task.yield()
+      must(if (n + i) % 2 == 0 {
+        fs.make_temp_dir()
+      } else {
+        fs.make_temp_file()
+      })
+    }
+  })
+}
+paths := Set.new()
+for task in running {
+  for path in task.await() {
+    paths = .insert(path)
+  }
+}
+println("different paths: ${paths.len()}")
+all_gone := true
+for path in paths.to_vector() {
+  all_gone = fs.exists(path) and fs.remove_all(path).is_ok() and !fs.exists(path) and all_gone
+}
+println("all were there and are gone: ${all_gone}")
+
+// ── Removing ──
+make("a/b/c")
+make("a/empty")
+write("a/one", "1")
+write("a/b/two", "2")
+write("a/b/c/three", "3")
+write("beside", "stays")
+remove("a")
+there("a")
+read("beside")
+remove("a")
+remove("beside/below")
+remove("missing/below")
+
+make("names/a b/é ü/日本")
+write("names/a b/.hidden", "")
+write("names/a b/é ü/-rf", "")
+write("names/a b/é ü/日本/'\"$HOME\\ *", "")
+write("names/new\nline", "")
+remove("names/a b/")
+there("names/a b")
+remove("names")
+there("names")
+
+// ── Links ──
+make("outside/deep")
+write("outside/kept", "content")
+write("outside/deep/kept", "content too")
+make("links/inside")
+sh(
+  "cd links; ln -s ../outside folder; ln -s ../outside/kept file; ln -s nowhere broken; ln -s . itself; ln -s ../../outside/deep inside/deep; ln -s \"$PWD/../outside\" inside/absolute; ln ../outside/kept inside/hard",
+)
+sh(
+  "ln -s outside link; ln -s outside link_with_slash; ln -s nowhere broken; ln -s outside/kept file_link",
+)
+remove("links")
+there("links")
+for name in ["link", "link_with_slash/", "broken", "file_link"] {
+  remove(name)
+}
+println("links that are left: ${sh("find . -type l")}")
+read("outside/kept")
+read("outside/deep/kept")
+
+// ── What cannot be removed ──
+make("closed/unreadable/below")
+write("closed/a", "")
+write("closed/z", "")
+sh("chmod 000 closed/unreadable")
+remove("closed")
+println("left: ${sh("ls closed")}")
+remove("closed/unreadable")
+sh("chmod 700 closed/unreadable")
+remove("closed")
+there("closed")
+
+make("fixed/keeps/more")
+write("fixed/keeps/more/file", "")
+sh("chmod 500 fixed/keeps/more")
+remove("fixed")
+sh("chmod 700 fixed/keeps/more; chmod 500 fixed/keeps")
+remove("fixed")
+sh("chmod 700 fixed/keeps")
+make("fixed/empty")
+sh("chmod 000 fixed/empty")
+remove("fixed")
+there("fixed")
+
+// A path has to end with a name. Everything here means a folder that this program made, so that a mistake costs nothing else.
+// The empty path, `/`, `.` and `..` are in tools/js_runtime/temporary.test.mjs, with a host that removes nothing.
+write("outside/kept", "still there")
+for path in ["/.", "/./", "/outside/..", "/outside/../", "//.//"] {
+  show("remove '${path}' of the folder", fs.remove_all("${folder}${path}"))
+}
+read("outside/kept")
+make("outside/x..")
+make("outside/.y")
+remove("missing/../outside/deep")
+remove("./outside//x..")
+remove("outside/.y")
+println("left: ${sh("find outside | sort | tr '\\n' ' '")}")
+
+zero := at("outside\u{0}more")
+println("a zero is an error: ${fs.remove_all(zero).is_err()}")
+read("outside/kept")
+
+// Deeper than there may be open files, and than a path may be long, by parts.
+bottom := "d/".repeat(300)
+make("deep/${bottom}")
+write("deep/${bottom}file", "")
+remove("deep")
+there("deep")
+
+// Many in one folder.
+make("wide")
+for i in 0..2000 {
+  if i % 3 == 0 {
+    make("wide/${i}/below")
+  } else {
+    write("wide/${i}", "")
+  }
+}
+remove("wide")
+there("wide")
+
+show("remove all", fs.remove_all(folder))
+println("the folder exists: ${fs.exists(folder)}")

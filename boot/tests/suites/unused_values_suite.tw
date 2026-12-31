@@ -122,6 +122,8 @@ fn test_places() Void!String {
       ("cond { yes => @, _ => {} }", 1),
       ("{ @ }", 1),
       ("defer @", 1),
+      ("defer {\n  g(1)\n  @\n}", 1),
+      ("defer if yes { @ } else { @ }", 2),
       ("h := collect i in 0..2 {\n  @\n  i\n}", 1),
     ] {
       expected := collect _ in 0..times {
@@ -244,6 +246,8 @@ fn test_with_must_use() Void!String {
     ("maybe", "unused-value: maybe"),
     ("Option.Some(g(1))", "unused-must-use: Option.Some(g(1))"),
     ("Option.Some(1)", "unused-value: Option.Some(1)"),
+    ("defer maybe", "unused-value: maybe"),
+    ("defer Option.Some(1)", "unused-value: Option.Some(1)"),
   ] {
     found := (try reported(source)).map(fn(r) {
       "${r.rule}: ${r.text}"

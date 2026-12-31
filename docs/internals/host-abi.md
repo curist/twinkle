@@ -226,11 +226,30 @@ Declared via `extern twinkle_runtime` in the stdlib.
 | `twinkle_runtime.mkdirp` | `(ref null $String) → (ref null $String)` | Create directory and parents; returns the same |
 | `twinkle_runtime.read_dir` | `(ref null $String) → (ref $Array)` | `""` or what failed, then each entry as its kind (`f`, `d` or `o`) and its name |
 | `twinkle_runtime.exists` | `(ref null $String) → (i32)` | Check if path exists (1=yes, 0=no) |
-
 | `twinkle_runtime.rename` | `(ref null $String, ref null $String) → (ref null $String)` | Give a file or folder another path, in one step; returns `""`, or what failed |
 | `twinkle_runtime.remove` | `(ref null $String) → (ref null $String)` | Remove a file, a link or an empty folder; returns the same |
+| `twinkle_runtime.remove_all` | `(ref null $String) → (ref null $String)` | Remove a file or link, or a folder with all that is in it; returns the same |
+| `twinkle_runtime.make_temp_dir` | `(ref null $String) → (ref null $Variant)` | Make a new folder in the given one; `Ok` with its path, or `Err` with what failed |
+| `twinkle_runtime.make_temp_file` | `(ref null $String) → (ref null $Variant)` | The same for an empty file |
 | `twinkle_runtime.touch` | `(ref null $String) → (ref null $String)` | Set the time of the last change to now; returns the same |
 | `twinkle_runtime.file_info` | `(ref null $String) → (ref $Array)` | `""` or what failed, then kind, size in bytes, and time of the last change in seconds, as text |
+
+What failed is `not-found` or `permission-denied`, or a message for everything else.
+
+**`make_temp_dir` and `make_temp_file`** get the folder from the program, which looks at `TMPDIR` itself. So all hosts agree on it, also where
+the language of the host has another idea of the place. The path that they give is absolute. The new name must not be there yet, and
+finding that out and making it is one step of the system (`mkdtemp`, `mkstemp`, or an exclusive open): a host that first looks and then makes is wrong. The rights are 0700
+and 0600.
+
+**`remove_all`** goes on after an error, and gives the first one. For an entry inside the folder this is always a message with its
+path, never one of the two words, since the caller could not know what it is about. What disappears meanwhile is no error. It must
+not follow links, needs no stack for deep folders, and keeps no folder open for each level. Which paths are too dangerous is
+decided in `@std.fs` before the call. The native version (`tools/native/twinkle_host_temporary.h`) starts each step from an
+open folder, so that somebody who exchanges folders for links meanwhile cannot lead it elsewhere. Node and Deno have no such
+calls, so `tools/js_runtime/node_host.mjs` goes by paths.
+
+In JavaScript these are `makeTempDir`, `makeTempFile` and `removeAll` of the host adapter. An adapter without them, as in browsers, gives an
+error that says so.
 
 ### Buffer (linear-memory) file I/O
 

@@ -47,6 +47,10 @@ The harness itself lives in the standard library: `@std.testing` (Suite, Test,
 `run_all`) and `@std.testing.assert` (assertion helpers). The boot suites import
 them aliased as `runner`/`assert`.
 
+A test that needs files uses `fs.make_temp_dir()` and removes the folder with a `defer`, or takes a path from
+`helpers/own_folder.tw`, a folder that all tests of a run share. A program with tests of the second kind
+starts them with `own_folder.run_all`, which removes that folder at the end.
+
 ```
 boot/tests/
   main.tw              # runs all suites (CI entry point)
