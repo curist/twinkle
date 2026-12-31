@@ -11,7 +11,8 @@ same as with Wasm, which has one thread:
 - random programs with tasks (tools/program_fuzz/turns.py).
 
 The builds are for tests: with -DTW_THREADS=N, also more than there are processors, and with -DTW_CHECK_STOPS. Such a program looks at
-its threads all the time, and ends with a message when somebody was forgotten, where another one would wait for ever. One build has the thread
+its threads all the time, and ends with a message when somebody was forgotten, where another one would wait for ever. One build knows who has
+each number of a file (system/numbers.h). One has the thread
 sanitizer. It finds what two threads do to the same memory without an order between them, also if it went well this time.
 
 Then mistakes in the runtime. Each of them has to be noticed for the right reason.
@@ -67,13 +68,15 @@ BUILDS = {
     '3 threads': ['-O0', '-DTW_THREADS=3', *LOOKS],
     '8 threads': ['-O2', '-DTW_THREADS=8', '-DTW_COUNT_TURNS', SMALL_STACKS, *LOOKS],
     'as many as a program has': ['-O2'],
+    'owners of numbers': ['-O2', '-DTW_THREADS=8', *LOOKS, f'-include{HERE}/system/numbers.h'],
 }
 # Which of them each program has. A random one is there for what nobody thought of, and needs little.
-HAS = {'meet': [*BUILDS, 'thread sanitizer'], 'outside': ['8 threads', 'as many as a program has', 'thread sanitizer'],
+HAS = {'meet': ['one thread', '3 threads', '8 threads', 'as many as a program has', 'thread sanitizer'],
+       'outside': ['8 threads', 'as many as a program has', 'owners of numbers', 'thread sanitizer'],
        'many': ['8 threads', 'thread sanitizer'],
-       'web': ['8 threads', 'as many as a program has', 'thread sanitizer'], 'example': ['8 threads', 'thread sanitizer'],
+       'web': ['owners of numbers', 'as many as a program has', 'thread sanitizer'], 'example': ['8 threads', 'thread sanitizer'],
        'ends': ['8 threads', 'thread sanitizer'], 'random': ['3 threads', 'thread sanitizer']}
-# How often the tests of the web server run.
+# How often the tests of the web server run. One of them checks collections, and has no long strings.
 WEB_RUNS = 5
 # Not for build.sh. A stack of a task has more memory of the sanitizer beside it than a program can have for some thousand of them.
 SANITIZER = 'thread sanitizer'
@@ -114,6 +117,9 @@ MISTAKES = [
      'nobody waits for anything'),
     # Ending.
     ('others print while one ends the program', '8 threads', 'error', 'twinkle_output.c', r'(void tw_keep_output\(void\) \{\n)  flockfile\(stdout\);', r'\1', 'prints while another one ends the program'),
+    # Numbers of files.
+    ('a connection is closed while another thread uses it', 'owners of numbers', 'connections', 'twinkle_net.c', r'(o->is_closed = true;\n)  if \(!o->users\) end\(o\);', r'\1  end(o);', 'is closed while another thread uses it|is closed, but nobody has it|is used after it was closed'),
+    ('a pipe is closed twice', 'owners of numbers', 'names', 'twinkle_net.c', r'\n  close\(ends\[0\]\);\n\n', '\n  close(ends[0]);\n  close(ends[0]);\n\n', 'is closed, but nobody has it|is closed while another thread uses it'),
     ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock'),
 ]
 
@@ -241,10 +247,11 @@ def main():
 
         web_wants = {}
         for name, source in web.items():
-            printed, error, code = outcome([args.twk, 'run', source])
-            web_wants[name] = printed.decode()
-            if error or code or ' passed' not in web_wants[name]:
-                report(f'Wasm {name}', f'{web_wants[name]}{error}')
+            for how in [], ['little']:
+                printed, error, code = outcome([args.twk, 'run', source, '--', *how])
+                web_wants[name, bool(how)] = printed.decode()
+                if error or code or ' passed' not in printed.decode():
+                    report(f'Wasm {name}', f'{printed.decode()}{error}')
 
         made = [(p, how) for p in written for how in HAS[p.rstrip('0123456789')] if how in builds]
         exes = dict(zip(made, pool.map(lambda x: build(f'{x[1]} {x[0]}', x[0], x[1]), made)))
@@ -271,7 +278,8 @@ def main():
                         runs.append((f'{how}{mode}, {case}', [exe, case, str(count), new_place()], environment, wants[case, count][0]))
             elif program in web:
                 for n in range(WEB_RUNS):
-                    runs.append((f'{how}, {program}, {n}', [exe], often('range') if n == 1 else {}, web_wants[program]))
+                    little = n == 1
+                    runs.append((f'{how}, {program}, {n}', [exe, *(['little'] if little else [])], often(101) if little else {}, web_wants[program, little]))
             elif program == 'ends':
                 for mode, environment in {'': {}, **({', often checked': often('range')} if how != SANITIZER else {})}.items():
                     for case in ENDS:
