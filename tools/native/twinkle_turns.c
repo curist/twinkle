@@ -69,8 +69,23 @@ static bool rests;
 // Nobody asks the system for those who wait for it, because all threads have something to do.
 static bool forgets_outside(void) { return tw_outside && tw_outside->needs_somebody(); }
 
+void tw_look_at_turns(void) {
+  static uint64_t looks_seen;
+  bool forgets = forgets_outside(), others_wait = tw_tasks.ready.first || forgets;
+  for (struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
+    uint64_t now = __atomic_load_n(&t->turns, __ATOMIC_RELAXED);
+    struct tw_state *stack = __atomic_load_n(&t->has_turn, __ATOMIC_ACQUIRE);
+    // If another turn has begun in between, that one is asked in vain and ends a little early, or the word is written
+    // where nobody looks before the next turn clears it.
+    if (stack && others_wait && now == t->turns_seen) __atomic_fetch_or(&stack->asked, TW_END_TURN, __ATOMIC_RELAXED);
+    t->turns_seen = now;
+  }
+  // Tasks that always wake each other have short turns, and would keep the others from time and input.
+  if (forgets && tw_outside->looks() == looks_seen) tw_outside_first = TW_ALL_DUE_FIRST;
+  if (tw_outside) looks_seen = tw_outside->looks();
+}
+
 static void *watch(void *unused) {
-  uint64_t looks_seen = 0;
   pthread_mutex_lock(&tw_tasks.lock);
   for (;;) {
     // All threads are idle, or wait for the system.
@@ -81,18 +96,7 @@ static void *watch(void *unused) {
     pthread_mutex_unlock(&tw_tasks.lock);
     nanosleep(&(struct timespec){.tv_nsec = TURN}, 0);
     pthread_mutex_lock(&tw_tasks.lock);
-    bool forgets = forgets_outside(), others_wait = tw_tasks.ready.first || forgets;
-    for (struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
-      uint64_t now = __atomic_load_n(&t->turns, __ATOMIC_RELAXED);
-      struct tw_state *stack = __atomic_load_n(&t->has_turn, __ATOMIC_ACQUIRE);
-      // If another turn has begun in between, that one is asked in vain and ends a little early, or the word is written
-      // where nobody looks before the next turn clears it.
-      if (stack && others_wait && now == t->turns_seen) __atomic_fetch_or(&stack->asked, TW_END_TURN, __ATOMIC_RELAXED);
-      t->turns_seen = now;
-    }
-    // Tasks that always wake each other have short turns, and would keep the others from time and input.
-    if (forgets && tw_outside->looks() == looks_seen) tw_outside_first = true;
-    if (tw_outside) looks_seen = tw_outside->looks();
+    tw_look_at_turns();
   }
   return 0;
 }

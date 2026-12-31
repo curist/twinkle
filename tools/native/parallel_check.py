@@ -39,7 +39,7 @@ sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
 
 MEET = ['without room', 'little room', 'much room', 'tree', 'circle', 'cells', 'values', 'ends', 'closing', 'one for all', 'work']
-OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'connections', 'names', 'closed by others', 'closed while used', 'everything']
+OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'connections', 'names', 'closed by others', 'closed while used', 'among short turns', 'everything']
 MANY = ['one by one', 'started at once', 'waiting at once', 'in groups', 'channels', 'values', 'results', 'results that nobody wants', 'open channels',
         'circles', 'failures', 'failures that nobody wants']
 # How each case of ends.tw ends: its code, the first line of what it writes for errors, a function in the trace, and what it prints

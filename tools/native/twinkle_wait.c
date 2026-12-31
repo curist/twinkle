@@ -303,7 +303,7 @@ static void step_back(void) {
   struct tw_wait w = new_wait(now + MS);
   w.pauses = true;
   add_to_heap(&w);
-  tw_outside_first = true;
+  if (!tw_outside_first) tw_outside_first = TW_ONE_FIRST;
   check_begins(&w);
   tw_park();
   has_waited(&w);
@@ -430,7 +430,11 @@ static bool is_due(void) { return ready_count || (heap_count && (heap[0]->pauses
 // Until something is due, or a task is ready. Or until nobody waits any more: another thread can end the last wait, and only a thread that
 // comes back ends the program.
 static void ask_the_system(void) {
-  if (tw_has_other_threads() && alarm_pipe[0] < 0) make_alarm();
+  if (tw_has_other_threads() && alarm_pipe[0] < 0) {
+    make_alarm();
+    // Others had the lock, and can have ended the last wait.
+    if (!somebody_waits()) return;
+  }
   do {
     struct tw_wait *next = heap_count ? heap[0] : 0;
     int ms = tw_somebody_is_ready() ? 0 : -1;
@@ -466,12 +470,7 @@ static void ask_the_system(void) {
   } while (!is_due() && !tw_somebody_is_ready() && somebody_waits());
 }
 
-static void look_outside(void) {
-  look_count++;
-  tw_outside_first = false;
-  if (!ready_count) ask_the_system();
-  check_books();
-  if (!is_due()) return;
+static void wake_first(void) {
   struct tw_wait *w = heap[0];
   take_from_heap(w);
   if (w->outcome == TW_READY) {
@@ -483,6 +482,18 @@ static void look_outside(void) {
     w->source = 0; // Another task may close it before this one has its turn.
   }
   tw_wake(w->who);
+}
+
+static void look_outside(void) {
+  bool others_are_ready = tw_somebody_is_ready(), all = others_are_ready && tw_outside_first == TW_ALL_DUE_FIRST;
+  tw_outside_first = TW_READY_FIRST;
+  // Whoever has an answer by now must not be told that its time is over.
+  if (all || !ready_count) ask_the_system();
+  if (!others_are_ready) look_count++;
+  check_books();
+  if (!is_due()) return;
+  do wake_first();
+  while (all && is_due());
 }
 
 static bool is_asked(void) { return asker.waits; }

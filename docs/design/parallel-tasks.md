@@ -268,6 +268,7 @@ has such a stack too, since it makes objects.
 | Threads | The first spawn starts one, further ones when something is ready and nobody idle, up to the limit. They are never ended. Each has its own small stack for signals |
 | Idle threads | Wait on a condition variable. One of them asks the system about time, input, connections and programs for all, and a pipe wakes it |
 | End of a turn | A **watcher** thread looks every 10 ms whether something has waited so long while all are busy, and sets the word of whoever runs longest. Like `sysmon` in Go. It sleeps when nothing waits |
+| Time and connections while somebody is always ready | A thread asks the system when nobody is ready. If that did not happen for a whole round of the watcher, everything goes on that is due by then, at once and behind the tasks that are ready. So sleepers do not wait until tasks with short turns are done with each other, and those do not wait longer than for one such look. A yield lets only one go on, as on Wasm |
 | Deadlock | With the lock: nobody runs, is ready, sleeps, reads or is outside. The same two messages. The trace is the one of the task that stopped last among those that still wait |
 | Error at the top level, `proc.exit` | Ends the program at once, also in the middle of other tasks. The first thread that wants to end the program does, and nobody else prints from then on. The others are not stopped |
 | Error in a task | If nobody asked, it is reported at the end, and the first *started* counts |
@@ -282,6 +283,19 @@ has such a stack too, since it makes objects.
 
 **Tests** can build a program with `-DTW_THREADS=N`. No program that `twk` makes otherwise has this. One thread takes turns in the same order as Wasm, and a build with
 `-DTW_TASK_SEED` never ends a turn by time. So tests that compare the order with Wasm stay as they are. All of them also run with all processors, where only what does not depend on the order is compared.
+
+### Known limits
+
+- **Long calls.** While all threads are in calls into the system or of C functions, no other task runs. If one of these calls can only end after another task has done something, the program waits for ever. With one processor two tasks at both ends
+  of a named pipe are enough. This is no deadlock for the runtime, since the threads are busy. Go gives the processor to another thread when a call takes long. For this the watcher would have to start one more thread, and `worker_count`
+  would have to leave out those that are outside.
+- **`Cell.update` with a long function** can lose again and again against short ones. One of them always gets on, but that need not be this one.
+- **Trees of tasks run level by level,** since a new task goes to the end of the queue. If each task starts two and awaits them, all tasks of a level have a stack at the same time: 4096 with 12 levels, where depth first would need
+  some for each thread. A queue for each thread that takes the newest first would change this, and also the order that programs see.
+- **A look at the outside while others are ready** happens with the lock, and `poll` gets all questions each time. With thousands of connections the others wait for that. `kqueue` and `epoll` would not need it.
+
+**For `select` and timeouts on channels:** a task is in one queue at most, and is linked there itself (`task.next`, `tw_wait`). Whoever waits for several things needs a record for each, as in Go, with what it waits for and who was first.
+Then the others have to be taken out of the middle of their queues. The same records would say what a task waits for, which the search for tasks that nobody can wake needs too.
 
 ### Checks
 

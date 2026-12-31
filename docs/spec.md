@@ -1796,7 +1796,9 @@ A cell can be shared between tasks (§15). `get` and `set` read and write the wh
 value. `update(f)` replaces the value by `f(value)` in one step, and returns the value
 that it stored. If another task changed the cell meanwhile, `f` is called again with
 the new value. **So `f` can run more than once**, and should only calculate: output,
-waiting, or a change to another cell or a buffer would happen again each time. A `get`
+waiting, or a change to another cell or a buffer would happen again each time. **Keep it
+short:** if others change the cell all the time, a function that takes long can be too late
+again and again. For long work let one task own the data and send it requests. A `get`
 followed by a `set` is two steps, and a change between them is lost. There is no step
 over two cells. What has to change together goes into one record in one cell.
 
@@ -2135,6 +2137,12 @@ What does not hold:
 * `Task.yield()` does not mean that all others have run when it returns, or that any
   of them has come to a certain place.
 * Which tasks run first, and how long, is not defined, and can differ each time.
+* A call into the system or of a C function that waits by itself, as opening or reading
+  a named pipe does, can hold up the others: on Wasm all of them, and in native programs
+  when as many tasks are in such calls as there are processors. If the call can only end
+  after another task has done something, the program can wait for ever, and this is not
+  reported as a deadlock. Time, standard input, connections and `proc.run` do not
+  count: there only the task waits.
 
 An error at the top level, or `proc.exit` there, ends the program at once, also in
 the middle of what other tasks do.

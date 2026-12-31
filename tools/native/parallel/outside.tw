@@ -239,6 +239,46 @@ case args[1] {
   "connections" => println(with_server("127.0.0.1")),
   "names" => println(with_server("localhost")),
   "closed while used" => println(all_of(close_while_used)),
+  // More tasks hand each other the turn than there are threads, so somebody is always ready. Those who sleep or wait for a connection have to
+  // go on all the same, or this does not end.
+  "among short turns" => {
+    stop := Cell.new(false)
+    players := collect _ in 0..10 {
+      there: Channel<Int> = Channel.new()
+      back: Channel<Int> = Channel.new()
+      _ := Task.spawn(fn() {
+        for x in there {
+          must(back.send(x + 1))
+        }
+      })
+      Task.spawn(fn() {
+        n := 0
+        for !stop.get() {
+          must(there.send(n))
+          if must(back.recv().ok_or("closed")) != n + 1 {
+            error("another one's number")
+          }
+          n = n + 1
+        }
+        there.close()
+      })
+    }
+    sleepers := collect _ in 0..50 {
+      Task.spawn(fn() {
+        time.sleep(1)
+        1
+      })
+    }
+    sum := with_server("127.0.0.1")
+    for t in sleepers {
+      sum = sum + t.await()
+    }
+    stop.set(true)
+    for t in players {
+      t.await()
+    }
+    println(sum)
+  },
   // Two wait for the system, and the second one begins while a thread asks for the first. Then both waits end because of somebody else.
   // Nobody waits for anything any more, and the program has to end.
   "closed by others" => {

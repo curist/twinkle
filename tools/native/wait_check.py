@@ -29,6 +29,7 @@ OPTIONS = ['-O2', '-DTW_NEVER_FREE', '-DTW_THREADS=1']
 WITHOUT_MISTAKES = {
     'the program': OPTIONS,
     'it looks at itself': [*OPTIONS, '-DTW_CHECK_WAITS'],
+    'several threads': ['-O2', '-DTW_NEVER_FREE', '-DTW_CHECK_WAITS', '-DTW_THREADS=2'],
     'in the order of tests': [*OPTIONS, '-DTW_CHECK_WAITS', IN_ORDER],
 }
 if 'check' in BUILDS:
@@ -48,7 +49,11 @@ MISTAKES = [
     ('whoever is due last is first', 'in_order', WAIT, r'a->until < b->until', 'a->until > b->until'),
     ('whoever came last is first', 'same_time', WAIT, r'a->number < b->number', 'a->number > b->number'),
     ('zero is no time', 'same_time', WAIT, r'ms < 1 \? 1 : ms', 'ms'),
-    ('all that are due wake at once', 'one_at_a_time', WAIT, r'(  tw_wake\(w->who\);\n)\}\n\nstatic bool is_asked', r'\1  if (heap_count && heap[0]->until <= tw_nanoseconds()) look_outside();\n}\n\nstatic bool is_asked'),
+    ('all that are due wake at once', 'one_at_a_time', WAIT, r'while \(all && is_due\(\)\);', 'while (is_due());'),
+    ('only one that is due goes on while others have short turns', 'short_turns', WAIT, r'while \(all && is_due\(\)\);', 'while (false);'),
+    ('one that went on hides that others are late', 'short_turns', WAIT, r'if \(!others_are_ready\) look_count', 'look_count'),
+    ('nobody looks for those who are late', 'short_turns', 'twinkle_turns.c', r'if \(forgets && tw_outside->looks[^\n]*', ''),
+    ('a thread waits although the only wait has ended', 'first_wait', WAIT, r'\n    if \(!somebody_waits\(\)\) return;', ''),
     ('a wait is a little shorter', 'whole_time', WAIT, r'\+ MS - 1\) / MS', ') / MS'),
     ('an interrupted wait is over', 'whole_time', WAIT, r'if \(found < 0 && error != EINTR && error != EAGAIN\)', 'if (found < 0)', ERRORS['very_long']),
     ('a long time is another one', 'very_long', WAIT, r'left > INT32_MAX \? INT32_MAX : \(int\)left', '(int)left'),
@@ -59,7 +64,7 @@ MISTAKES = [
     ('a line loses the others', 'late_reader', WAIT, r'before->next = w->next;', 'before->next = 0;'),
     ('the list of all that wait leads into itself', 'late_reader', 'twinkle_wait_check.h', r'w->other = all_waits;', 'w->other = w;'),
     ('one that has its answer waits as long as before', 'answer_first', WAIT, r'\n  w->until = w->since;', ''),
-    ('a time that is over counts more than what came', 'busy_program', WAIT, r'if \(!ready_count\) ask_the_system',
+    ('a time that is over counts more than what came', 'busy_program', WAIT, r'if \(all \|\| !ready_count\) ask_the_system',
      'if (!ready_count && (!heap_count || heap[0]->until > tw_nanoseconds())) ask_the_system'),
     ('closing wakes nobody who waits', 'closing', WAIT, r'(TW_STOPPED;\n)    tw_wake\(w->who\);', r'\1'),
     ('a timeout stays in the line', 'late_reader', WAIT, r'(else if \(w->source\) \{\n)    leave_line\(w\);', r'\1'),
@@ -172,7 +177,7 @@ def main():
 
         def notices(numbered):
             n, (name, case, file, pattern, replacement, *known) = numbered
-            program, problem = build(f'mistake_{n}', [*OPTIONS, '-DTW_CHECK_WAITS'], file, pattern, replacement)
+            program, problem = build(f'mistake_{n}', WITHOUT_MISTAKES['several threads' if case == 'first_wait' else 'it looks at itself'], file, pattern, replacement)
             if problem:
                 return name, None, problem
             printed, error, code = run(program, case)

@@ -244,7 +244,7 @@ static void give_turn(struct task *t) {
 // ── For twinkle_wait.c ────────────────────────────────────────────────────────────────────
 
 const struct tw_outside *tw_outside;
-bool tw_outside_first;
+enum tw_first tw_outside_first;
 struct task *tw_task_that_runs(void) { return current; }
 bool tw_somebody_is_ready(void) { return tw_tasks.ready.first; }
 bool tw_has_other_threads(void) { return most_workers > 1; }

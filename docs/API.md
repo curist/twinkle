@@ -87,7 +87,7 @@ Mutable reference cell for imperative state.
 | `Cell.new` | `fn<T>(v: T) Cell<T>` | Create a cell containing `v` |
 | `.get()` | `fn<T>(c: Cell<T>) T` | Read current value |
 | `.set(v)` | `fn<T>(c: Cell<T>, v: T) Void` | Overwrite value |
-| `.update(f)` | `fn<T>(c: Cell<T>, f: fn(T) T) T` | Replace the value by `f(value)` in one step, and return the new one: `id := next.update(fn(n) { n + 1 })`. If another task changes the cell meanwhile, `f` runs again, so it should only calculate. It is a runtime error if `f` changes `c` itself, also through another function |
+| `.update(f)` | `fn<T>(c: Cell<T>, f: fn(T) T) T` | Replace the value by `f(value)` in one step, and return the new one: `id := next.update(fn(n) { n + 1 })`. If another task changes the cell meanwhile, `f` runs again, so it should only calculate, and be short: where others change the cell all the time, a slow `f` can be too late again and again. It is a runtime error if `f` changes `c` itself, also through another function |
 
 ### `Task<T>`
 

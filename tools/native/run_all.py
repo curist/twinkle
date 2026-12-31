@@ -59,6 +59,7 @@ TOGETHER = {
     'output': ([f'{HERE}/output_check.py'], {}),
     'net': ([f'{HERE}/net_check.py'], {}),
     'waits': ([f'{HERE}/wait_check.py'], {}),
+    'wake_model': ([f'{HERE}/wake_model.py'], {}),
     'direct': ([f'{HERE}/direct_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
     'calls': ([f'{HERE}/calls_check.py'], {}),
