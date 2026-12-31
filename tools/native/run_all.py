@@ -38,6 +38,7 @@ TOGETHER = {
     'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
     'tasks': ([f'{HERE}/task_check.py'], {}),
     'turns': ([f'{HERE}/turn_check.py'], {}),
+    'stacks': ([f'{HERE}/stack_check.py'], {}),
     'parallel': ([f'{HERE}/parallel_check.py'], {}),
     'shared': ([f'{HERE}/shared_check.py'], {}),
     'parts': ([f'{HERE}/parts_check.py'], {}),

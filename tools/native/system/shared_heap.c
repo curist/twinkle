@@ -134,7 +134,8 @@ static void wait_outside_for_step(int step) {
 static void go_round_until_somebody_stops_all(void) {
   while (!__atomic_load_n(&tw_stopper, __ATOMIC_SEQ_CST)) {}
   // Whoever has set it asks all before it gives back the lock.
-  tw_forget_stack();
+  pthread_mutex_lock(&tw_heap_lock);
+  pthread_mutex_unlock(&tw_heap_lock);
 }
 
 // ── Objects ───────────────────────────────────────────────────────────────────────────────

@@ -23,13 +23,13 @@ from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROO
 FAR_AWAY = 1200
 # So many tasks or channels, and how many stacks come from the system for them.
 COUNT = 60000
-KEPT_STACKS = 1024 # as in twinkle_scheduler.h
+RANGES = 1024 # TW_RANGES in twinkle_scheduler.h
 MANY = [
     ('one by one', COUNT, 2),
-    ('deep', 100, 101),
+    ('deep', 100, 2),
     ('started at once', COUNT, 2),
     ('in groups', COUNT, 11),
-    ('waiting at once', 2000, 2001),
+    ('waiting at once', 2000, RANGES),
     ('channels', COUNT, 1),
     ('values', COUNT, 1),
     ('results', COUNT, 2),
@@ -172,18 +172,18 @@ def main():
                 held = [int(x) for x in found.groups()] if found else got.stderr
                 total = sum(range(count)) if case != 'in groups' else count // 10 * 45
                 lost = case == 'failures that nobody wants'
-                kept = 1 if case == 'deep' else min(stacks, KEPT_STACKS)
                 expect(f'{which} {count} tasks or channels, {case}', (got.stdout, held[:-1], got.returncode, 'error: 0 xxx' in got.stderr),
-                       (f'{total}\n', [stacks, kept, 0], int(lost), lost))
+                       (f'{total}\n', [stacks, stacks, 0], int(lost), lost))
                 # How many are left depends on the last collection, and on what the stack still has.
                 if found and 'failures' in case:
                     expect(f'{which} few errors are left, {case}', held[-1] < count // 2, True)
 
-            # A system that gives no more stacks ends the program, whoever asked. Linux has this limit for address space.
+            # Where the system has addresses for only a few stacks, tasks share these. Linux has this limit for address space.
             if 'linux' in os.environ.get('NATIVE_TARGET', sys.platform):
                 little = ['sh', '-c', 'ulimit -v 9000000; exec "$0" "waiting at once" 100', many]
-                expect(f'{which} no more stacks', outcome(natively(little), {'TW_HEAP_MB': '100'}),
-                       (b'', 'the system gives no address space for the stack of another task (100 wait)', 1))
+                expect(f'{which} few stacks', outcome(natively(little), {'TW_HEAP_MB': '100'}), (b'4950\n', None, 0))
+                none = ['sh', '-c', 'ulimit -v 3500000; exec "$0" "waiting at once" 100', many]
+                expect(f'{which} no stack', outcome(natively(none), {'TW_HEAP_MB': '100'}), (b'', 'no address space for the first task', 1))
 
             reads = build('reads.tw', f'reads_{which}', options)
             for case, steps, want in CONVERSATIONS:

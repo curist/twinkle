@@ -210,10 +210,13 @@ static const struct tw_outside outside;
 static bool somebody_waits(void) { return heap_count || source_count; }
 static bool needs_somebody(void) { return !asker.waits && somebody_waits(); }
 
-static struct tw_wait new_wait(uint64_t until) {
+// For who frees it after the wait.
+static struct tw_wait *new_wait(uint64_t until) {
   tw_outside = &outside;
-  return (struct tw_wait){
+  struct tw_wait *w = resized(0, sizeof *w);
+  *w = (struct tw_wait){
       .who = tw_task_that_runs(), .since = tw_nanoseconds(), .until = until, .number = ++last_number, .outcome = TW_TOO_LATE};
+  return w;
 }
 
 // Where an answer of the system can be for several, nobody uses the side alone.
@@ -226,6 +229,7 @@ static void has_waited(struct tw_wait *w) {
   check_ends(w);
   tw_unlock_tasks();
 #endif
+  free(w);
 }
 
 bool tw_try_use(struct tw_side *side, bool before_others) {
@@ -240,29 +244,34 @@ void tw_end_use(struct tw_source *source, struct tw_side *side) {
 }
 
 static enum tw_outcome wait_in_line(struct tw_source *source, struct tw_side *side, uint64_t until, bool had_turn, bool rests, void *what) {
-  struct tw_wait w = new_wait(until);
-  w.source = source;
-  w.side = side;
-  w.rests = rests;
-  w.what = what;
+  tw_check_not_on_stack(source);
+  tw_check_not_on_stack(what);
+  struct tw_wait *w = new_wait(until);
+  w->source = source;
+  w->side = side;
+  w->rests = rests;
+  w->what = what;
   if (had_turn) {
     side->in_use = false;
-    w.next = side->first;
-    side->first = &w;
-    if (!side->last) side->last = &w;
+    w->next = side->first;
+    side->first = w;
+    if (!side->last) side->last = w;
   } else {
-    if (side->last) side->last->next = &w;
-    else side->first = &w;
-    side->last = &w;
+    if (side->last) side->last->next = w;
+    else side->first = w;
+    side->last = w;
   }
   ask_for(source);
-  if (until != TW_NEVER) add_to_heap(&w);
-  check_begins(&w);
+  if (until != TW_NEVER) add_to_heap(w);
+  check_begins(w);
   tw_park();
   tw_lock_tasks();
-  check_ends(&w);
-  if (w.outcome != TW_READY || side_is_for_all(&w)) return w.outcome;
-  if (!w.source) return TW_STOPPED;
+  check_ends(w);
+  enum tw_outcome outcome = w->outcome;
+  bool uses_it = outcome == TW_READY && !side_is_for_all(w), is_gone = !w->source;
+  free(w);
+  if (!uses_it) return outcome;
+  if (is_gone) return TW_STOPPED;
   side->served = 0;
   side->in_use = true;
   return TW_READY;
@@ -277,11 +286,11 @@ void tw_sleep(int64_t ms) {
   // JavaScript has no shorter time, and so no difference between 0 and 1.
   tw_need_room();
   tw_lock_tasks();
-  struct tw_wait w = new_wait(tw_in_ms(ms < 1 ? 1 : ms));
-  add_to_heap(&w);
-  check_begins(&w);
+  struct tw_wait *w = new_wait(tw_in_ms(ms < 1 ? 1 : ms));
+  add_to_heap(w);
+  check_begins(w);
   tw_park();
-  has_waited(&w);
+  has_waited(w);
 }
 
 // Tasks that never stop to yield would keep the others from time and input. So now and then a yield steps back: at the first
@@ -300,13 +309,13 @@ static void note_step_back(uint64_t now) { last_pause = now; }
 static void step_back(void) {
   uint64_t now = tw_nanoseconds();
   note_step_back(now);
-  struct tw_wait w = new_wait(now + MS);
-  w.pauses = true;
-  add_to_heap(&w);
+  struct tw_wait *w = new_wait(now + MS);
+  w->pauses = true;
+  add_to_heap(w);
   tw_outside_first = true;
-  check_begins(&w);
+  check_begins(w);
   tw_park();
-  has_waited(&w);
+  has_waited(w);
 }
 static bool pause_for_outside(void) {
   if (!needs_somebody()) return false;
@@ -368,14 +377,18 @@ static bool child_has_ended(void *what) {
 int tw_wait_for_process(pid_t process) {
   static struct tw_source ended = {.in = {.take = tw_forget_ended_processes, .answers = child_has_ended}};
   tw_need_room();
-  struct child c = {.process = process};
+  // Whoever finds out that it has ended writes there.
+  struct child *c = resized(0, sizeof *c);
+  *c = (struct child){.process = process};
   tw_lock_tasks();
-  if (!child_has_ended(&c)) {
+  if (!child_has_ended(c)) {
     ended.fd = tw_ended_processes();
-    wait_in_line(&ended, &ended.in, TW_NEVER, false, false, &c);
+    wait_in_line(&ended, &ended.in, TW_NEVER, false, false, c);
   }
   tw_unlock_tasks();
-  return c.status;
+  int status = c->status;
+  free(c);
+  return status;
 }
 
 // ── The outside ───────────────────────────────────────────────────────────────────────────

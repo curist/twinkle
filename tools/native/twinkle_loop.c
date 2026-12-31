@@ -139,8 +139,10 @@ static void start_task(void) {
 // The task has ended. Nobody has the lock at the start, and this thread at the end.
 static void finish(struct task *t) {
   struct tw_state *stack = t->stack;
-  bool keep = !tw_was_deep(stack);
+  struct range *range = t->range;
+  bool was_deep = tw_was_deep(stack);
   t->stack = t->place = 0;
+  t->range = 0;
   stack->task = 0;
 #ifdef TW_TSAN
   __tsan_destroy_fiber(t->fiber);
@@ -148,8 +150,6 @@ static void finish(struct task *t) {
   if (t->error) tw_make_failure(t);
   tw_lock_tasks();
   tw_turn_ends();
-  keep &= tw_tasks.kept_count < KEPT_STACKS;
-  if (keep) tw_tasks.kept_stacks[tw_tasks.kept_count++] = stack;
   if (t != &tw_tasks.top) {
     struct tw_task *seen_as = t->seen_as;
     if (t->failure) t->failure->asked = t->asked;
@@ -165,10 +165,13 @@ static void finish(struct task *t) {
     forget(t);
     free(t);
   }
-  if (keep) return;
-  tw_unlock_tasks();
-  tw_drop_stack(stack);
-  tw_lock_tasks();
+  if (was_deep) {
+    // Nobody else uses it until then.
+    tw_unlock_tasks();
+    tw_empty_stack(stack);
+    tw_lock_tasks();
+  }
+  tw_leave_range(range, true);
 }
 
 static void take_along(struct tw_state *from, struct tw_state *to) {
@@ -180,34 +183,24 @@ static void take_along(struct tw_state *from, struct tw_state *to) {
 #endif
 }
 
-// With the lock, before and after. In between others have it.
+// With the lock, before and after. In between others have it. Nothing happens if another task runs where this one has its stack.
 static void give_turn(struct task *t) {
-  struct tw_state *kept = 0;
   bool starts = t->state == NOT_STARTED;
 #ifdef TW_CHECK_STOPS
   check_threads();
   if (!starts && (t->state != READY || !t->place)) tw_wrong("a task gets a turn before it has stopped");
 #endif
-  if (starts) {
-    if (tw_tasks.kept_count) {
-      kept = tw_tasks.kept_stacks[--tw_tasks.kept_count];
-#ifdef TW_CHECK_STOPS
-      if (kept->task) tw_wrong("a task gets the stack of another one that has not ended");
-#endif
-      kept->task = t;
-    } else {
-      tw_tasks.new_stacks++;
-    }
-  }
+  if (!tw_take_range(t)) return;
   t->state = HAS_TURN;
   tw_somebody_runs();
   tw_unlock_tasks();
   COUNT(turn_count, 1);
 
+  tw_move_in(t);
   if (starts) {
-    t->stack = kept ? kept : tw_stack_from_system();
+    // What another one left there, down to what belongs to the thread.
+    memset(t->stack, 0, offsetof(struct tw_state, asked));
     t->stack->task = t;
-    t->stack->cells_in_update = 0; // a task that failed left its own
 #ifdef TW_TSAN
     t->fiber = __tsan_create_fiber(0);
 #endif
@@ -239,6 +232,7 @@ static void give_turn(struct task *t) {
   take_along(t->stack, TW_STATE);
   tw_turn_ends();
   t->stopped = ++tw_tasks.stops;
+  tw_leave_range(t->range, false);
 }
 
 // ── For twinkle_wait.c ────────────────────────────────────────────────────────────────────
@@ -254,6 +248,7 @@ void tw_park(void) {
 }
 void tw_wake(struct task *t) { wake(t); }
 void tw_let_next_go(void) {
+  current->was_stopped = true;
   wake(current);
   end_turn();
 }
@@ -261,7 +256,7 @@ void tw_let_next_go(void) {
 void tw_let_others_go(void) {
   tw_lock_tasks();
   if (tw_outside && tw_outside->pause()) return;
-  if (tw_tasks.ready.first) {
+  if (tw_tasks.ready.first || current->range->line.first) {
     tw_let_next_go();
   } else {
     tw_unlock_tasks();
@@ -276,19 +271,20 @@ void tw_end_tasks(void) {
 #endif
   char *on = getenv("TW_TASK_STATS");
   if (!on || !strcmp(on, "0")) return;
-  fprintf(stderr, "stacks from the system: %" PRIu64 ", kept: %d; tasks: %u, failures: %zu\n", tw_tasks.new_stacks, tw_tasks.kept_count,
-          tw_tasks.count, tw_tasks.unasked_count);
+  fprintf(stderr, "stacks from the system: %u, kept: %u; tasks: %u, failures: %zu; copies of stacks: %" PRIu64 ", bytes: %" PRIu64 "\n",
+          tw_tasks.range_count, tw_tasks.unused_count, tw_tasks.count, tw_tasks.unasked_count, tw_tasks.copies, tw_tasks.copied);
 }
 
 // ── The end ───────────────────────────────────────────────────────────────────────────────
 
 // The error has the trace of whoever stopped last among those that still wait.
 static _Noreturn void deadlock(const char *message) {
-  const struct task *last = tw_tasks.top.state == ENDED ? 0 : &tw_tasks.top;
-  for (const struct task *t = tw_tasks.newest; t; t = t->older) {
+  struct task *last = tw_tasks.top.state == ENDED ? 0 : &tw_tasks.top;
+  for (struct task *t = tw_tasks.newest; t; t = t->older) {
     if (!last || t->stopped > last->stopped) last = t;
   }
   struct tw_trace trace;
+  tw_move_in(last);
   tw_trace_calls(&trace, TW_FRAME_OF_PLACE(last->place), last->stack);
   tw_end_with(message, strlen(message), &trace);
 }

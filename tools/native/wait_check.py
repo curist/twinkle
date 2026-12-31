@@ -55,7 +55,7 @@ MISTAKES = [
     ('others never get past those that yield', 'yielding', WAIT, r'>= 4 \* MS', '>= 4000 * MS'),
     ('the end of a time that nobody can reach', 'very_long', WAIT, r'\(uint64_t\)ms > \(TW_NEVER - now\) / MS \? TW_NEVER : ', ''),
     # What is written down about them. A walk through a line that has no end has to end all the same.
-    ('a line leads into itself', 'late_reader', WAIT, r'if \(side->last\) side->last->next = &w;', 'w.next = side->first;\n    if (side->last) side->last->next = &w;'),
+    ('a line leads into itself', 'late_reader', WAIT, r'if \(side->last\) side->last->next = w;', 'w->next = side->first;\n    if (side->last) side->last->next = w;'),
     ('a line loses the others', 'late_reader', WAIT, r'before->next = w->next;', 'before->next = 0;'),
     ('the list of all that wait leads into itself', 'late_reader', 'twinkle_wait_check.h', r'w->other = all_waits;', 'w->other = w;'),
     ('one that has its answer waits as long as before', 'answer_first', WAIT, r'\n  w->until = w->since;', ''),

@@ -49,6 +49,8 @@ struct tw_thread {
   const void *loop_stack;
   size_t loop_stack_size;
   void *loop_fiber; // the same for the thread sanitizer
+  char random[256]; // bytes from the system that nobody has got yet, the first `random_left` of these
+  uint32_t random_left;
   bool has_tasks, has_output; // the lock of the scheduler, and that of the output
 #ifdef TW_CHECK_STOPS
   bool rests, was_woken; // idle, and what happened to it since. For who has its `bed`
@@ -80,8 +82,6 @@ TW_INLINE void tw_take_along(struct tw_state *from, struct tw_state *to) {
   __atomic_store_n(&to->room.thread->stack, to, __ATOMIC_SEQ_CST);
   if (TW_UNLIKELY(__atomic_load_n(&tw_stopper, __ATOMIC_SEQ_CST) != 0)) __atomic_fetch_or(&to->asked, TW_STAND_STILL, __ATOMIC_RELAXED);
 }
-// After this, nobody writes any more to a stack that no thread uses, so its memory can go.
-void tw_forget_stack(void);
 
 // After the first one, no other thread runs code of the program until the second one. False if somebody else has done
 // the same, and it is over now. The thread that stops the others has `tw_heap_lock` in between.
@@ -128,6 +128,8 @@ void tw_unlock_tasks(void);
 void tw_check_asked(void);
 // The thread waits for something that is not in here.
 void tw_check_outside(void);
+// Others use this while the task waits, so it cannot be on a stack.
+void tw_check_not_on_stack(const void *at);
 // How many wait until the others go on.
 int tw_threads_that_wait(void);
 // Ends the program without a trace, for which it would need locks and stacks while others still run.
@@ -138,5 +140,6 @@ _Noreturn void tw_wrong(const char *what);
 #define tw_check_tasks() ((void)0)
 #define tw_check_asked() ((void)0)
 #define tw_check_outside() ((void)0)
+#define tw_check_not_on_stack(at) ((void)0)
 #define tw_threads_that_wait() 0
 #endif

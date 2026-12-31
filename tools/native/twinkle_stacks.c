@@ -14,9 +14,6 @@
 // without memory: Linux may give 2 MB at once where so much fits into one piece of address space, which is far too much
 // for most tasks. So stacks end in the middle between two such places, and the first half of that comes in small pages.
 _Static_assert(TW_BEHIND % ((uintptr_t)2 << 20) == (uintptr_t)1 << 20, "a stack ends where a large page does");
-// So many are kept for the next tasks, if no call went deeper than this. Others go back to the system, with the
-// memory that they used, or a program would hold for ever what a deep recursion once needed.
-#define KEPT_DEPTH ((size_t)256 << 10)
 
 // Ranges come in groups, since asking for one alone takes as long as for many. This is the first of a group that nobody has got yet, and in the
 // bits that are 0 in such an address how many there are from it on. Whoever ends the program may have any of the locks, so there is none here.
@@ -58,31 +55,24 @@ struct tw_state *tw_new_stack(void) {
   return mprotect(tw_start_of_stack(stack), TW_STACK_SIZE, PROT_READ | PROT_WRITE) ? 0 : stack;
 }
 
-struct tw_state *tw_stack_from_system(void) {
-  struct tw_state *stack = tw_new_stack();
-  if (stack) return stack;
-  tw_lock_tasks();
-  uint32_t count = tw_tasks.count;
-  tw_unlock_tasks();
-  char message[160];
-  snprintf(message, sizeof message, "the system gives no address space for the stack of another task (%u wait)", count);
-  tw_die(count ? message : "no address space for the stack");
-}
-
 // A stack that was not used is full of zeros, and no function leaves so many in a row, except for large arrays.
 #ifdef TW_ASAN
 __attribute__((no_sanitize("address")))
 #endif
 bool tw_was_deep(const struct tw_state *stack) {
-  const uint64_t *words = (const uint64_t *)((const char *)(stack + 1) - KEPT_DEPTH);
+  const uint64_t *words = (const uint64_t *)((const char *)(stack + 1) - TW_KEPT_DEPTH);
   uint64_t any = 0;
   for (int i = 0; i < 64; i++) any |= words[i];
   return any;
 }
 
-void tw_drop_stack(struct tw_state *stack) {
-  tw_forget_stack();
-  munmap((void *)((uintptr_t)stack & -TW_SPAN), TW_SPAN);
+// New memory at the same addresses takes the place of the old one, or a program would hold for ever what a deep recursion once needed. The
+// page tables go too.
+void tw_empty_stack(struct tw_state *stack) {
+  char *from = tw_start_of_stack(stack), *to = (char *)(stack + 1) - TW_KEPT_DEPTH;
+  if (mmap(from, (size_t)(to - from), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED, -1, 0) != from) {
+    tw_die("the system gives no new memory for a stack");
+  }
 }
 
 // ── Overflows ─────────────────────────────────────────────────────────────────────────────

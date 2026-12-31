@@ -65,12 +65,14 @@ BUILDS = {
     'one thread': ['-O2', '-DTW_THREADS=1', SMALL_STACKS, *LOOKS],
     '3 threads': ['-O0', '-DTW_THREADS=3', *LOOKS],
     '8 threads': ['-O2', '-DTW_THREADS=8', '-DTW_COUNT_TURNS', SMALL_STACKS, *LOOKS],
+    # Nearly each turn moves a stack, and who waits is often in the line of a range (twinkle_ranges.c).
+    'shared stacks': ['-O2', '-DTW_THREADS=8', '-DTW_RANGES=3', '-DTW_COUNT_TURNS', SMALL_STACKS, *LOOKS],
     'as many as a program has': ['-O2'],
 }
 # Which of them each program has. A random one is there for what nobody thought of, and needs little.
-HAS = {'meet': [*BUILDS, 'thread sanitizer'], 'outside': ['8 threads', 'as many as a program has', 'thread sanitizer'],
-       'many': ['8 threads', 'thread sanitizer'],
-       'ends': ['8 threads', 'thread sanitizer'], 'random': ['3 threads', 'thread sanitizer']}
+HAS = {'meet': [*BUILDS, 'thread sanitizer'], 'outside': ['8 threads', 'shared stacks', 'as many as a program has', 'thread sanitizer'],
+       'many': ['8 threads', 'shared stacks', 'thread sanitizer'],
+       'ends': ['8 threads', 'shared stacks', 'thread sanitizer'], 'random': ['3 threads', 'shared stacks', 'thread sanitizer']}
 # Not for build.sh. A stack of a task has more memory of the sanitizer beside it than a program can have for some thousand of them.
 SANITIZER = 'thread sanitizer'
 RACE = 'ThreadSanitizer: '
@@ -80,7 +82,7 @@ MISTAKES = [
     # The lock.
     # The only one here that no check can see: what is there afterwards is mostly right.
     ('an ended task changes something of the scheduler before it has the lock', SANITIZER, 'work', LOOP,
-     r'(  tw_lock_tasks\(\);\n  tw_turn_ends\(\);\n)(  keep &= .*\n)', r'\2\1', RACE),
+     r'(  tw_lock_tasks\(\);\n  tw_turn_ends\(\);\n)', r'  tw_tasks.stops++;\n\1', RACE),
     # Switches.
     ('a task that waits does not say so', '8 threads', 'without room', TASKS, r'(add\(&c->senders, current\);)', r'\1\n  add(&tw_tasks.ready, current);',
      'a task gets a turn before it has stopped'),
@@ -108,6 +110,11 @@ MISTAKES = [
      'nobody asks the system'),
     ('a thread asks the system although nobody waits any more', '8 threads', 'closed by others', 'twinkle_wait.c', r' && somebody_waits\(\)\);', ');',
      'nobody waits for anything'),
+    # What others need while a task waits.
+    ('who waits for a program is on the stack', 'shared stacks', 'programs', 'twinkle_wait.c', r'struct child \*c = resized\(0, sizeof \*c\);', 'struct child here, *c = &here;',
+     'something that is on its stack', ('twinkle_wait.c', r'\n  free\(c\);', '')),
+    ('who waits for a name is on the stack', 'shared stacks', 'names', 'twinkle_net.c', r'struct tw_source \*answer = memory\(sizeof \*answer\);', 'struct tw_source here, *answer = &here;',
+     'something that is on its stack', ('twinkle_net.c', r'\n  free\(answer\);', '')),
     # Ending.
     ('others print while one ends the program', '8 threads', 'error', 'twinkle_output.c', r'(void tw_keep_output\(void\) \{\n)  flockfile\(stdout\);', r'\1', 'prints while another one ends the program'),
     ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock'),
@@ -190,7 +197,7 @@ def main():
             command = [f'{here}/build.sh', f'{here}/c', '-o', exe, *BUILDS.get(how, [])]
             if how == SANITIZER:
                 command = ['clang', '-std=gnu23', '-O1', '-g', '-w', '-fsanitize=thread', '-ffp-contract=off', '-fno-strict-aliasing',
-                           '-fsigned-char', '-DTW_THREADS=6', SMALL_STACKS, *LOOKS, f'-I{here}',
+                           '-fsigned-char', '-DTW_THREADS=6', '-DTW_RANGES=3', SMALL_STACKS, *LOOKS, f'-I{here}',
                            *(f'{here}/c/{f}' for f in written[program] if f.endswith('.c')), *(f'{here}/{f}' for f in RUNTIME if f.endswith('.c')),
                            '-lm', '-o', exe]
             built = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'TWK': args.twk})

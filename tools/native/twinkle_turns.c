@@ -82,7 +82,7 @@ static void *watch(void *unused) {
     pthread_mutex_unlock(&tw_tasks.lock);
     nanosleep(&(struct timespec){.tv_nsec = TURN}, 0);
     pthread_mutex_lock(&tw_tasks.lock);
-    bool forgets = forgets_outside(), others_wait = tw_tasks.ready.first || forgets;
+    bool forgets = forgets_outside(), others_wait = tw_tasks.ready.first || tw_tasks.in_lines || forgets;
     for (struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
       uint64_t now = __atomic_load_n(&t->turns, __ATOMIC_RELAXED);
       struct tw_state *stack = __atomic_load_n(&t->has_turn, __ATOMIC_ACQUIRE);
@@ -110,8 +110,8 @@ void tw_prepare_turns(void) {}
 uint32_t tw_any_of(uint32_t n) { return 0; }
 
 void tw_turn_begins(struct tw_state *stack) {
+  // It was not asked to end before (twinkle_ranges.c), and may be by now.
   struct tw_thread *me = TW_STATE->room.thread;
-  forget_end(stack);
   __atomic_store_n(&me->has_turn, stack, __ATOMIC_RELEASE);
   __atomic_store_n(&me->turns, me->turns + 1, __ATOMIC_RELAXED);
 }

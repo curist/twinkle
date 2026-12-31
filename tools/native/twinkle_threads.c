@@ -40,6 +40,9 @@ static void check_others_stand(void) {
 void tw_check_asked(void) {
   if (tw_stopper && !(__atomic_load_n(&TW_STATE->asked, __ATOMIC_RELAXED) & TW_STAND_STILL)) tw_wrong("a thread goes on, because nobody asked it to stand still");
 }
+void tw_check_not_on_stack(const void *at) {
+  if ((uintptr_t)at - ((uintptr_t)TW_STATE & -TW_SPAN) < TW_SPAN) tw_wrong("a task waits, and others need something that is on its stack");
+}
 int tw_threads_that_wait(void) {
   pthread_mutex_lock(&tw_heap_lock);
   int count = others_go_on.untold;
@@ -131,11 +134,6 @@ void tw_thread_ends(void) {
   while (*at != me) at = &(*at)->next;
   __atomic_store_n(at, me->next, __ATOMIC_RELEASE);
   does(me, TW_IS_OUTSIDE);
-  unlock();
-}
-
-void tw_forget_stack(void) {
-  lock();
   unlock();
 }
 
