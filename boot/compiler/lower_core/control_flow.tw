@@ -106,7 +106,8 @@ pub fn lower_try(
         .Some(.Result(_, .Never)) => trap("unreachable", ctx, s),
         _ => if ctx.is_outside {
           error := local_expr(err_local_out.local, err_ty, s)
-          shown := try_end.leave(ctx, strings.text_of(ctx, operand.id, error, err_ty, s), s)
+          text := strings.text_of(ctx, operand.id, error, err_ty, s)
+          shown := try_end.leave(text.ctx, text.expr, s)
           ctx = shown.ctx
           shown.expr
         } else {

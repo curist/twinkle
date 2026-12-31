@@ -853,7 +853,7 @@ fn program_errors(state: AnalysisState, entry_env: ResolvedEnv) Vector<AnalysisD
     }
 
     seen = .append(kind)
-    record := case state.cache.file_records.get(kind.span().file_id) {
+    record := case state.cache.file_records.get(kind.span().file_id()) {
       .Some(r) => r,
       .None => error("internal: no file for an error"),
     }

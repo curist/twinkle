@@ -7,7 +7,7 @@
 //!   - Boundaries explicit — AWrapAnyref / AUnwrapAnyref already in IR
 //!   - Pattern match arm chains are delegated to codegen.emit.match
 
-use compiler.anf.{AnfFunctionDef, AnfModule, IndexKind, OpKind}
+use compiler.anf.{IndexKind, OpKind, Outline}
 use compiler.backend.context.{BackendContext}
 use compiler.backend.facts as facts
 use compiler.backend.prepare.{PreparedModule}
@@ -119,21 +119,18 @@ pub fn emit_module(
   backend: BackendContext,
 ) WasmModule {
   env := backend.env
-  anf := prepared.anf
+  outline := prepared.outline
 
   // Build FuncId → symbol map and prepared-function lookup
   func_sym_map: Dict<Int, String> = Dict.new()
   prepared_funcs: Dict<Int, PreparedFunc> = Dict.new()
 
-  for func in anf.functions {
-    func_sym_map[func.func_id.id] = function_symbol(func.name)
-  }
-
-  for fid, ext in anf.extern_imports {
+  for fid, ext in outline.extern_imports {
     func_sym_map[fid] = function_symbol(ext.name)
   }
 
   for pf in prepared.funcs {
+    func_sym_map[pf.func_id.id] = function_symbol(pf.name)
     prepared_funcs[pf.func_id.id] = pf
   }
 
@@ -156,7 +153,7 @@ pub fn emit_module(
     current_pf: .None,
     func_sym_map,
     prepared_funcs,
-    extern_imports: anf.extern_imports,
+    extern_imports: outline.extern_imports,
     loop_depth: 0,
     scratch_anyref_local: -1,
     intrinsic_table,
@@ -175,15 +172,8 @@ pub fn emit_module(
   funcs: Vector<FuncDef> = []
   trampolines: Vector<FuncDef> = []
 
-  emitted := parts.map(
-    anf.functions,
-    fn(func) {
-      case prepared_funcs[func.func_id.id] {
-        .Some(pf) => emit_func(func, pf, base_ctx),
-        .None => error("emit_module: missing PreparedFunc for F${func.func_id.id}"),
-      }
-    },
-  )
+  emitted := parts.map(prepared.funcs, fn(pf) { emit_func(pf, base_ctx) })
+
   for result in emitted {
     funcs = .append(result.func_def)
 
@@ -196,7 +186,7 @@ pub fn emit_module(
     funcs = .append(t)
   }
 
-  funcs = .concat(iterator_functions(prepared.funcs, builtins, anf.global_monos, backend))
+  funcs = .concat(iterator_functions(prepared.funcs, builtins, outline.global_monos, backend))
 
   funcs = .append(emit_host_read_file_result_helper(backend)).append(
     emit_host_read_file_string_result_helper(backend),
@@ -219,7 +209,7 @@ pub fn emit_module(
   }
 
   // Module globals
-  mod_globals := emit_module_globals(reg, anf, env)
+  mod_globals := emit_module_globals(reg, env)
 
   // Shared payload-free variant singletons (one struct.new at init, reused at
   // every use site via global.get).
@@ -242,7 +232,7 @@ pub fn emit_module(
 
   if base_ctx.updates_cells {
     others: cell_update.Others = if uses_tasks {
-      case anf.switches {
+      case outline.switches {
         .AtWaits => .AtWaits,
         .Anywhere => .Anywhere,
       }
@@ -250,17 +240,17 @@ pub fn emit_module(
       .Never
     }
     funcs = .concat(
-      cell_update.functions(prepared.funcs, builtins, anf.global_monos, others, backend),
+      cell_update.functions(prepared.funcs, builtins, outline.global_monos, others, backend),
     )
     globals = .concat(cell_update.globals())
     type_defs = .concat(cell_update.types())
-    if uses_tasks or !anf.lib_exports.is_empty() {
+    if uses_tasks or !outline.lib_exports.is_empty() {
       update_exports = cell_update.exports()
     }
   }
 
   // Start function
-  start: String? = case anf.init_func_id {
+  start: String? = case outline.init_func_id {
     .Some(fid) => func_sym_map[fid.id],
     .None => .None,
   }
@@ -278,12 +268,12 @@ pub fn emit_module(
   } else {
     []
   }
-  lib_result := emit_lib_exports(anf, reg, func_sym_map, base_ctx)
+  lib_result := emit_lib_exports(outline, reg, func_sym_map, base_ctx)
   funcs = .concat(lib_result.funcs)
   user_exports := task_exports.concat(update_exports).concat(lib_result.exports)
   extern_imports: Vector<ImportDef> = lib_result.imports
 
-  for fid, ext in anf.extern_imports {
+  for fid, ext in outline.extern_imports {
     case ext.c {
       .Some(c) => {
         adapted := c_functions.adapter(
@@ -456,7 +446,7 @@ fn held_type(t: LibType) LibType {
 }
 
 fn emit_lib_exports(
-  anf: AnfModule,
+  outline: Outline,
   reg: WasmTypeRegistry,
   func_sym_map: Dict<Int, String>,
   base_ctx: EmitCtx,
@@ -464,7 +454,7 @@ fn emit_lib_exports(
   funcs: Vector<FuncDef> = []
   exports: Vector<ExportDef> = []
 
-  lib_exports := anf.lib_exports.map(as_held)
+  lib_exports := outline.lib_exports.map(as_held)
 
   for exp in lib_exports {
     case exp.target {
@@ -1173,7 +1163,7 @@ fn split_slot(repr: ReprKind, first: Int, ctx: EmitCtx) SplitLocals? {
   }
 }
 
-fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) FuncResult {
+fn emit_func(prepared: PreparedFunc, base_ctx: EmitCtx) FuncResult {
   // Local handling is slot-based. PreparedFunc provides the authoritative
   // ABI/local ordering, so emission does not reconstruct it by scanning ANF.
   builder_slots := collect_vector_builder_slots(prepared.body, base_ctx.builtins)
@@ -1328,7 +1318,7 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     next_local: idx,
     wasm_locals: extra_locals,
     label_stack: [],
-    current_func_id: .Some(func.func_id),
+    current_func_id: .Some(prepared.func_id),
     current_pf: .Some(prepared),
     func_sym_map: base_ctx.func_sym_map,
     prepared_funcs: base_ctx.prepared_funcs,
@@ -1356,7 +1346,7 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     emit_expr(prepared.body, result, ctx, [])
   }
 
-  sym := lookup_func_sym(base_ctx.func_sym_map, func.func_id)
+  sym := lookup_func_sym(base_ctx.func_sym_map, prepared.func_id)
   fd := FuncDef.{
     name: sym,
     params: param_types,

@@ -17,6 +17,7 @@ use lib.module.core_lib
 use lib.module.loader
 use lib.source.diagnostics.{DiagKind, has_errors}
 use lib.source.report.{FixEdit, SuggestedFix}
+use lib.source.span
 use lib.source.span.{Span}
 
 use .import_edit
@@ -112,11 +113,11 @@ fn wanted_by(kind: DiagKind, parsed: cache.ParsedModule) Wanted? {
 
   case kind {
     .Error(.UndefinedVar(d)) => {
-      if is_rebound(parsed.module, d.name, d.span) or !has_at(source, d.span.start, d.name) {
+      if is_rebound(parsed.module, d.name, d.span) or !has_at(source, d.span.start(), d.name) {
         return .None
       }
 
-      end := d.span.start + d.name.len()
+      end := d.span.start() + d.name.len()
       is_type := d.name[0].is_upper()
 
       case member_after(source, end) {
@@ -132,7 +133,7 @@ fn wanted_by(kind: DiagKind, parsed: cache.ParsedModule) Wanted? {
           has_payload := byte_at(source, end) == .Some('(')
           .Some(
             .Unqualified(
-              .{ variant: .{ name: d.name, has_payload }, at: d.span.start, joined_with: "." },
+              .{ variant: .{ name: d.name, has_payload }, at: d.span.start(), joined_with: "." },
             ),
           )
         } else {
@@ -141,11 +142,11 @@ fn wanted_by(kind: DiagKind, parsed: cache.ParsedModule) Wanted? {
       }
     },
     .Error(.UndefinedType(d)) => {
-      if !has_at(source, d.span.start, d.name) {
+      if !has_at(source, d.span.start(), d.name) {
         return .None
       }
 
-      end := d.span.start + d.name.len()
+      end := d.span.start() + d.name.len()
       used: TypeUse = if has_at(source, end, ".{") {
         .Record
       } else {
@@ -162,7 +163,7 @@ fn wanted_by(kind: DiagKind, parsed: cache.ParsedModule) Wanted? {
     .Error(.CannotSynthesize(d)) => {
       // `.Some` and the like have no type that a module exports.
       if !d.form.starts_with(".")
-        or !has_at(source, d.span.start, d.form)
+        or !has_at(source, d.span.start(), d.form)
         or ["", ".Some", ".None", ".Ok", ".Err"].contains(d.form) {
         return .None
       }
@@ -172,8 +173,8 @@ fn wanted_by(kind: DiagKind, parsed: cache.ParsedModule) Wanted? {
         return .None
       }
 
-      has_payload := byte_at(source, d.span.start + d.form.len()) == .Some('(')
-      .Some(.Unqualified(.{ variant: .{ name, has_payload }, at: d.span.start, joined_with: "" }))
+      has_payload := byte_at(source, d.span.start() + d.form.len()) == .Some('(')
+      .Some(.Unqualified(.{ variant: .{ name, has_payload }, at: d.span.start(), joined_with: "" }))
     },
     _ => .None,
   }
@@ -195,11 +196,11 @@ fn variant_use(source: String, base_end: Int, name: String) VariantUse {
 
 // Whether the statement with the name gives it another value. That is an error for an import.
 fn is_rebound(module: Module, name: String, span: Span) Bool {
-  ast_path.find_path(module, span.start).nodes.any(fn(node) {
+  ast_path.find_path(module, span.start()).nodes.any(fn(node) {
     case node {
-      .Stmt(.Let(ls)) => ls.is_rebind and ls.name == name and ls.name_span.contains(span.start),
+      .Stmt(.Let(ls)) => ls.is_rebind and ls.name == name and ls.name_span.contains(span.start()),
       .Expr(e) => case e.kind {
-        .Binary(.Assign, target, _) => target.span.contains(span.start),
+        .Binary(.Assign, target, _) => target.span.contains(span.start()),
         _ => false,
       },
       _ => false,
@@ -494,7 +495,7 @@ fn import_of(ctx: ImportContext, c: Candidate, own: cache.ParsedModule) UseDecl 
     path: [],
     alias: .None,
     items: .None,
-    span: .{ file_id: 0, start: 0, end: 0 },
+    span: span.new(0, 0, 0),
   }
 
   case uses_in(own.module).find(fn(decl) { ctx.module_of(decl) == c.from.path }) {

@@ -21,7 +21,7 @@ fn error_type(f: FunctionDecl, source: String) String? {
     },
     _ => return .None,
   }
-  .Some(source.slice(ty.span.start, ty.span.end))
+  .Some(source.slice(ty.span.start(), ty.span.end()))
 }
 
 type Module = .{ name: String, source: String, items: Vector<Item> }

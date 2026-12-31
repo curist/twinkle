@@ -15,8 +15,8 @@ pub fn parts(module: Module) Vector<Part> {
   for item in module.items {
     case item {
       .Function(f) => {
-        w := Walk.{ found: found.append(.{ at: f.span.start, name: f.name }), name: f.name }
-        found = w.in_block(f.body).found.append(.{ at: f.span.end, name: "" })
+        w := Walk.{ found: found.append(.{ at: f.span.start(), name: f.name }), name: f.name }
+        found = w.in_block(f.body).found.append(.{ at: f.span.end(), name: "" })
       },
       .Stmt(s) => found = Walk.{ found, name: "" }.in_stmt(s).found,
       _ => {},
@@ -61,10 +61,10 @@ fn in_expr(w: Walk, expr: Expr) Walk {
       around := w.name
 
       // At its very first byte, the function around it makes it.
-      w.found = .append(.{ at: expr.span.start + 1, name: "<closure>" })
+      w.found = .append(.{ at: expr.span.start() + 1, name: "<closure>" })
       w.name = "<closure>"
       w = .in_block(body)
-      w.found = .append(.{ at: expr.span.end, name: around })
+      w.found = .append(.{ at: expr.span.end(), name: around })
       w.name = around
       w
     },

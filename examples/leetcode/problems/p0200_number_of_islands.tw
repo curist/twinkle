@@ -54,7 +54,8 @@ fn num_islands(grid: Vector<Vector<Int>>) Int {
 }
 
 pub fn suite() {
-  runner.suite("0200 number-of-islands")
+  runner
+    .suite("0200 number-of-islands")
     .test(
       "single large island",
       fn() {

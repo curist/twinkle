@@ -1,11 +1,13 @@
 use @std.testing.assert as assert
+use @std.testing as runner
+
 use frame.cell.{Scalar}
 use frame.column
 use frame.column.{ColData, DType}
-use @std.testing as runner
 
 pub fn suite() {
-  runner.suite("column")
+  runner
+    .suite("column")
     .test(
       "int_col has length and no nulls",
       fn() {

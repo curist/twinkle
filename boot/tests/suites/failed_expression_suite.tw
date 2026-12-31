@@ -165,7 +165,7 @@ pub fn suite() runner.Suite {
         resolved := programs.base_env.resolve(parsed.value)
         found := collect d in checker.check(parsed.value, resolved.env, false).diagnostics {
           span := d.span()
-          source.slice(span.start, span.end)
+          source.slice(span.start(), span.end())
         }
         assert.equal(found, ["raed_file"])
       },

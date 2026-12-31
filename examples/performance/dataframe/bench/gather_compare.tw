@@ -84,8 +84,7 @@ fn bench_n(n: Int) Void {
       gathered_key_col := key_col.gather(sorted)
       gathered_amount_col := amount_col.gather(sorted)
       gathered_score_col := score_col.gather(sorted)
-      gathered_key_col.len()
-        + gathered_amount_col.len() + gathered_score_col.len()
+      gathered_key_col.len() + gathered_amount_col.len() + gathered_score_col.len()
     },
   )
 
@@ -95,8 +94,7 @@ fn bench_n(n: Int) Void {
       gathered_key_col := column_gather_tw(key_col, sorted)
       gathered_amount_col := column_gather_tw(amount_col, sorted)
       gathered_score_col := column_gather_tw(score_col, sorted)
-      gathered_key_col.len()
-        + gathered_amount_col.len() + gathered_score_col.len()
+      gathered_key_col.len() + gathered_amount_col.len() + gathered_score_col.len()
     },
   )
 

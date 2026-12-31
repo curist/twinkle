@@ -43,7 +43,7 @@ fn first_of_each(functions: Vector<CFunction>) Vector<CFunction> {
   by_header: Dict<String, CFunction> = Dict.new()
   for c in functions {
     first := by_header.get(c.header.text).unwrap_or(c)
-    if c.span.file_id == first.span.file_id and c.span.start <= first.span.start {
+    if c.span.file_id() == first.span.file_id() and c.span.start() <= first.span.start() {
       by_header[c.header.text] = c
     }
   }
@@ -56,7 +56,7 @@ fn report(
   problem: fn(CFunction) DiagKind,
 ) {
   diagnostics := collect c in first_of_each(functions) {
-    file := artifacts.debug_files.find(fn(f) { f.file_id == c.span.file_id }).unwrap()
+    file := artifacts.debug_files.find(fn(f) { f.file_id == c.span.file_id() }).unwrap()
     AnalysisDiag.{
       identity: identity.from_path(path.join(artifacts.project_root, file.path)),
       version: .None,

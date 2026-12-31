@@ -38,7 +38,7 @@ pub fn run_parse_command(parsed: ParseResult) {
 
     case registry.line_col(reg, sp) {
       .Some(pos) => eprintln("${file}:${pos.line}:${pos.column}: ${label}: ${msg}"),
-      .None => eprintln("${file}:${sp.start}: ${label}: ${msg}"),
+      .None => eprintln("${file}:${sp.start()}: ${label}: ${msg}"),
     }
   }
 

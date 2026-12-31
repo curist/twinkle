@@ -8,6 +8,7 @@
 use @std.path
 
 use lib.source.diagnostics as diag
+use lib.source.span
 use lib.source.span.{Span}
 
 use .ast.{
@@ -2186,19 +2187,21 @@ fn detect_inherent_methods(
     collision := field_collision or method_collision
 
     if field_collision {
-      span := case local_field_spans[type_name] {
+      field_span := case local_field_spans[type_name] {
         .Some(fields) => case fields[method_name] {
           .Some(s) => s,
-          .None => .{ file_id: 0, start: 0, end: 0 },
+          .None => span.new(0, 0, 0),
         },
-        .None => .{ file_id: 0, start: 0, end: 0 },
+        .None => span.new(0, 0, 0),
       }
       method_span := case local_function_spans[f.name] {
         .Some(s) => s,
-        .None => .{ file_id: 0, start: 0, end: 0 },
+        .None => span.new(0, 0, 0),
       }
       method_diags = .append(
-        .Error(.FieldMethodCollision(.{ span, type_name, name: method_name, method_span })),
+        .Error(
+          .FieldMethodCollision(.{ span: field_span, type_name, name: method_name, method_span }),
+        ),
       )
     } else if collision {
       method_diags = .append(

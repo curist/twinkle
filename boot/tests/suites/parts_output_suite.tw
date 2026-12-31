@@ -272,6 +272,7 @@ fn test_optimizing() Result<Void, String> {
 fn test_preparing() Result<Void, String> {
   a := try programs.compile_source(try program())
   converted := convert_closures(a.opt, a.env)
+  with_boundaries := insert_boundaries(converted.anf, empty_registry(), a.builtins, a.env)
   prepared := prepare_backend(converted.anf, a.env, a.builtins, converted.captures)
   steps_in_one_part([
     .{
@@ -308,10 +309,10 @@ fn test_preparing() Result<Void, String> {
       name: "slots",
       run: fn() {
         _ := assign_slots_for_module(
-          prepared.anf.functions,
+          with_boundaries.functions,
           converted.captures,
           a.env,
-          prepared.anf.global_monos,
+          with_boundaries.global_monos,
         )
       },
     },

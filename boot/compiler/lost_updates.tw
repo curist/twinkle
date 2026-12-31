@@ -243,29 +243,29 @@ fn edits(ctx: Ctx, call: Expr, callee: Expr, cell: Expr, arg: Expr, reads: Vecto
   text := fn(start: Int, end: Int) { ctx.source.slice(start, end) }
 
   // A comment between the parts would be lost.
-  before := text(callee.span.end, arg.span.start).trim()
-  after := text(arg.span.end, call.span.end).trim()
+  before := text(callee.span.end(), arg.span.start()).trim()
+  after := text(arg.span.end(), call.span.end()).trim()
   if before != "(" or ![")", ",)"].contains(after) {
     return []
   }
 
-  value := text(arg.span.start, arg.span.end)
+  value := text(arg.span.start(), arg.span.end())
   name := case ["old", "current", "value"].find(fn(n) { !value.contains(n) }) {
     .Some(n) => n,
     .None => return [],
   }
 
   changed := ""
-  at := arg.span.start
+  at := arg.span.start()
   for read in reads {
-    changed = "${changed}${text(at, read.span.start)}${name}"
-    at = read.span.end
+    changed = "${changed}${text(at, read.span.start())}${name}"
+    at = read.span.end()
   }
-  changed = "${changed}${text(at, arg.span.end)}"
+  changed = "${changed}${text(at, arg.span.end())}"
   [
     .{
-      start: cell.span.end,
-      end: call.span.end,
+      start: cell.span.end(),
+      end: call.span.end(),
       replacement: ".update(fn(${name}) { ${changed} })",
     },
   ]

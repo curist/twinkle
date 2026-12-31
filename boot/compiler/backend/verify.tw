@@ -85,5 +85,5 @@ pub fn verify_prepared_module_with_level(
 // independent of the slot monos codegen emits from — so a wrong slot mono is
 // caught here rather than rubber-stamped.
 fn build_module_globals(prepared: PreparedModule) Dict<Int, MonoType> {
-  prepared.anf.global_monos
+  prepared.outline.global_monos
 }

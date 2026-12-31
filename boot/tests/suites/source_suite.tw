@@ -59,8 +59,8 @@ pub fn suite() runner.Suite {
         a := span.new(0, 10, 20)
         b := span.new(0, 15, 25)
         m := a.merge(b)
-        try assert.equal(m.start, 10)
-        try assert.equal(m.end, 25)
+        try assert.equal(m.start(), 10)
+        try assert.equal(m.end(), 25)
         .Ok
       },
     )
@@ -70,8 +70,8 @@ pub fn suite() runner.Suite {
         a := span.new(0, 15, 25)
         b := span.new(0, 10, 20)
         m := a.merge(b)
-        try assert.equal(m.start, 10)
-        try assert.equal(m.end, 25)
+        try assert.equal(m.start(), 10)
+        try assert.equal(m.end(), 25)
         .Ok
       },
     )
@@ -273,21 +273,21 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "line_col returns None for negative offset",
+      "line_col returns None for a place that is not known",
       fn() {
         reg := registry.empty()
         registry.add_file(reg, "test.tw", "hello")
-        s := span.new(0, -1, 5)
+        s := span.unknown()
         try assert.is_none(registry.line_col(reg, s))
         .Ok
       },
     )
     .test(
-      "line_text returns None for negative offset",
+      "line_text returns None for a place that is not known",
       fn() {
         reg := registry.empty()
         registry.add_file(reg, "test.tw", "hello")
-        s := span.new(0, -1, 5)
+        s := span.unknown()
         try assert.is_none(registry.line_text(reg, s))
         .Ok
       },
@@ -350,8 +350,8 @@ pub fn suite() runner.Suite {
         s := span.new(0, 0, 5)
         d := diag.error(s, "something went wrong")
         try assert.equal(d.message(), "something went wrong")
-        try assert.equal(d.span().start, 0)
-        try assert.equal(d.span().end, 5)
+        try assert.equal(d.span().start(), 0)
+        try assert.equal(d.span().end(), 5)
         .Ok
       },
     )

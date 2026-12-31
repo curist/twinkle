@@ -61,7 +61,7 @@ fn assert_errors(code: String, expected: Vector<(String, String)>) Result<Void, 
   )
   found := collect d in diagnostics(source) {
     span := d.span()
-    (source.slice(span.start, span.end), d.message())
+    (source.slice(span.start(), span.end()), d.message())
   }
 
   matches := found.len() == expected.len()

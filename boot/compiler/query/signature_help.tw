@@ -126,7 +126,7 @@ fn find_call_in_expr(expr: Expr, offset: Int) CallInfo? {
       }
 
       // Check if cursor is in the argument area (after callee)
-      if offset > callee.span.end {
+      if offset > callee.span.end() {
         return .Some(.{ callee, args, call_span: expr.span })
       }
 
@@ -286,7 +286,7 @@ fn compute_active_parameter(info: CallInfo, byte_offset: Int, source: String) In
   // being careful to skip nested parens/brackets/braces.
   // Use utf8_bytes for correct byte-level indexing (spans are byte offsets).
   bytes := source.utf8_bytes()
-  start := info.callee.span.end
+  start := info.callee.span.end()
   depth := 0
   commas := 0
 

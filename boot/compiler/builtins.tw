@@ -598,6 +598,16 @@ pub fn id(reg: BuiltinRegistry, name: String) FuncId {
   }
 }
 
+/// The function that the source of the program or of the prelude calls `name`.
+pub fn id_in_source(reg: BuiltinRegistry, name: String) FuncId? {
+  registered := if name.starts_with("__buf_") {
+    name.slice(2, name.len())
+  } else {
+    name
+  }
+  reg.by_name[registered].map(fn(entry) { entry.func_id })
+}
+
 pub fn entry(reg: BuiltinRegistry, func_id: FuncId) BuiltinEntry? {
   reg.by_id[func_id.id]
 }

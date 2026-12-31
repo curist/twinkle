@@ -9,7 +9,6 @@
 //   3
 //   6
 
-
 println("${42.to_float().to_int()}")
 println("${(-7).to_float().to_int()}")
 println("${Int.to_float(12).to_int()}")

@@ -21,7 +21,7 @@ pub fn findings(input: ModuleInput, known: Dict<String, ModuleInput>, namespaces
   always: Vector<String> = []
 
   for dep in input.dep_plan.dependencies {
-    if !decls.any(fn(decl) { decl.span.start == dep.span.start and dep.kind == .Import }) {
+    if !decls.any(fn(decl) { decl.span.start() == dep.span.start() and dep.kind == .Import }) {
       always = .append(dep.canonical_path)
     }
   }
@@ -30,7 +30,7 @@ pub fn findings(input: ModuleInput, known: Dict<String, ModuleInput>, namespaces
 
   collect decl in decls {
     dep := input.dep_plan.dependencies.find(fn(dep) { dep.kind == .Import
-      and dep.span.start == decl.span.start })
+      and dep.span.start() == decl.span.start() })
     path := case dep {
       .Some(found) => found.canonical_path,
       .None => continue,

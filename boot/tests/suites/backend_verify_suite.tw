@@ -118,7 +118,7 @@ fn first_func(prepared: PreparedModule) PreparedFunc {
 }
 
 fn replace_func(prepared: PreparedModule, pf: PreparedFunc) PreparedModule {
-  .{ anf: prepared.anf, closure_captures: prepared.closure_captures, funcs: [pf] }
+  .{ outline: prepared.outline, closure_captures: prepared.closure_captures, funcs: [pf] }
 }
 
 fn rewrite_func(pf: PreparedFunc, slots: Dict<Int, SlotInfo>) PreparedFunc {
@@ -546,7 +546,7 @@ pub fn suite() runner.Suite {
         bad_caps: Dict<Int, Vector<CaptureParam>> = Dict.new()
         bad_caps[99] = [CaptureParam.{ local_id: lid(1), param_local: lid(100), ty: .Int }]
         broken := PreparedModule.{
-          anf: prepared.anf,
+          outline: prepared.outline,
           closure_captures: bad_caps,
           funcs: prepared.funcs,
         }
