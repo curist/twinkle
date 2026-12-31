@@ -36,7 +36,7 @@ MISTAKES = [
     ('methods are not compared with those of other modules', ANALYSIS,
      'names.errors.concat(state.duplicate_methods(names))', 'names.errors'),
     ('a unit that nobody has checked is no matter', ANALYSIS,
-     '.None => result.ok = false,', '.None => {},'),
+     '.None => found.result.ok = false,', '.None => {},'),
     ('units are not checked again if their methods are kept', 'compiler/query/unit.tw',
      'changes: unit.members.map(fn(m) { StoreChange.StillPublished(m, key) })', 'changes: []'),
     ('modules of a cycle do not tell each other the types that they know', 'compiler/query/cycle_check.tw',
@@ -66,8 +66,10 @@ MISTAKES = [
      'for key, value in more.bodiless_values {\n    if true {'),
     ('one task renumbers functions', 'compiler/core_linker.tw',
      'parts.map(found,', 'found.map('),
-    ('one task lowers modules', 'compiler/lowered_modules.tw',
-     'parts.map(\n    checked,', 'checked.map('),
+    ('a check keeps what it finds of a module', ANALYSIS,
+     '      keep: fn(_, _) {\n        {}\n      },\n      changes: fn(_) {\n        []\n      },',
+     '      keep: fn(_, found) { found.changes },\n      changes: fn(changes) { changes },'),
+    ('errors for the methods of a cycle get lost', ANALYSIS, 'concat(names.taken)', 'concat([])'),
 ]
 
 if __name__ == '__main__':
