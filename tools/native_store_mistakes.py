@@ -41,7 +41,7 @@ MISTAKES = [
     ('all files get the folder of the project', BUILD, '.concat(["-I."]).concat(words)', '.concat(["-I.", "-iquote", b.project]).concat(words)'),
     ('errors of declarations stay in C', BUILD, '      .Calls => b.declaration_errors(u.shown_name(), done.stderr),\n', ''),
     ('libraries come after those that they need', BUILD,
-     '    .concat(req.link_options)\n    .concat(["-lm", "-lpthread"])\n', '    .concat(["-lm", "-lpthread"])\n    .concat(req.link_options)\n'),
+     'req.link_options.concat(["-lm", "-lpthread"])', '["-lm", "-lpthread"].concat(req.link_options)'),
     # Files in the store
     ('half an object is kept', BUILD, '  messages = .concat(try b.compile(u, options, ["-c", source, "-o", object]))\n',
      '  compiled := b.compile(u, options, ["-c", source, "-o", object])\n  _ := b.kept.put(u.key, b.in_folder(object), b.folder)\n  messages = .concat(try compiled)\n'),
@@ -66,11 +66,20 @@ MISTAKES = [
     ('a file of the runtime has the hash of something else', RUNTIME, 'core_lib.hash(file).unwrap()', 'store.hash(file)'),
     ('debuggers get no lines', BUILD, 'table_name(path.stem(u.name)), b.debugger)', 'table_name(path.stem(u.name)), false)'),
     # The program
+    ('a kept program is linked each time', BUILD, 'req.out == .Kept and', 'false and'),
+    ('files are not in the key of a program', BUILD, '        store.key([u.name, u.key])\n', '        store.key([u.name])\n'),
+    ('how it is linked is not in the key of a program', BUILD, ' store.key(b.last_words(req))]', ']'),
+    ('nobody links again for a library', BUILD, '  req.link_options.is_empty()\n', '  true\n'),
+    ('using a program does not count', STORE, 'fs.touch(store.program_path(key)).is_ok()', 'fs.exists(store.program_path(key))'),
+    ('programs stay for ever', STORE, ' or entry.name.ends_with(end_of_PROGRAMS)', ''),
+    ('a store without room has no program to start', BUILD,
+     '      b.kept.clean(b.folder)\n      try b.kept.put_program(key, b.in_folder(linked_program))\n',
+     '      kept := try b.kept.put_program(key, b.in_folder(linked_program))\n      b.kept.clean(b.folder)\n      kept\n'),
     ('messages have folders that are gone', BUILD, '  done.stderr = .replace("${b.folder}/", "")\n', ''),
     ('files are in the order of the compiler', BUILD, '  units = .sort_by(fn(x, y) { x.name.compare(y.name) })\n', ''),
     ('zig makes programs for one distribution', TOOLS, 'if is_zig and req.system == ""', 'if false'),
-    ('zig checks nothing without a word', TOOLS, 'checked("") {', 'false {'),
-    ('the clang of this system compiles for another one', TOOLS, 'req.system == "" and checked("")', 'checked("")'),
+    ('zig checks nothing without a word', TOOLS, '(checked("address") or checked("thread"))', 'false'),
+    ('the clang of this system compiles for another one', TOOLS, 'req.system == "" and (checked(', '(checked('),
 ]
 
 if __name__ == '__main__':

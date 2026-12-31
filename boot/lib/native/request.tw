@@ -39,14 +39,21 @@ pub type Traces = .{
   renderer: OwnC,
 }
 
+/// Where the finished program goes.
+pub type Out = {
+  /// This path.
+  Path(String),
+  /// It stays in the store, and is only linked if it is not there yet.
+  Kept,
+}
+
 pub type Request = .{
   program: Program,
   /// What frees the memory. None if it is one of the files of the program, or if that needs none.
   collector: OwnC?,
   /// None if an error only shows its message.
   traces: Traces?,
-  /// The path of the finished program.
-  out: String,
+  out: Out,
   /// The system that it is for, by the name that clang has for it. "" is this one.
   system: String,
   /// For each run of the C compiler.
@@ -61,7 +68,7 @@ pub type Request = .{
   env: fn(String) String?,
 }
 
-pub fn make(program: Program, out: String) Request {
+pub fn make(program: Program, out: Out) Request {
   .{
     program,
     collector: .None,

@@ -147,7 +147,7 @@ fn own_c(name: String, file: String, text: String, made: Cell<Int>) OwnC {
 }
 
 fn ask(p: Place, files: Vector<Written>) Request {
-  req := request.make(.Files(files), p.at("out"))
+  req := request.make(.Files(files), .Path(p.at("out")))
   req.env = fn(name) { p.variables[name] }
   req
 }
@@ -298,7 +298,7 @@ fn wrong_hashes(files: Vector<Source>) Vector<String> {
 }
 
 fn test_hashes_of_the_runtime() Result<Void, String> {
-  req := request.make(.Files([]), "out")
+  req := request.make(.Files([]), .Path("out"))
   req.env = fn(_) { .None }
   files := try runtime.files(req)
   try assert.is_true(files.len() > 10)
@@ -310,6 +310,83 @@ fn test_hashes_of_the_runtime() Result<Void, String> {
   }
   files[3] = changed
   assert.equal(wrong_hashes(files), [changed.name])
+}
+
+// How often something was linked. The compiler of these tests writes that down.
+fn count_links(p: Place) Int {
+  if fs.exists(p.at("bin/linked")) {
+    p.read("bin/linked").trim().split("\n").len()
+  } else {
+    0
+  }
+}
+
+// Builds a program that stays in the store, after `links` were linked. Gives its content.
+fn kept_after(p: Place, req: Request, links: Int) Result<String, String> {
+  req.out = .Kept
+  report := try build.build(req)
+  try assert.equal(p.count_links(), links)
+  try assert.equal(path.dirname(report.program), p.at("store"))
+  fs
+    .read_text(report.program)
+    .map_err(fn(_) {
+      "${report.program} is not there"
+    })
+}
+
+fn test_kept_programs() Result<Void, String> {
+  in_new_place(fn(p) {
+    req := p.ask(own)
+    try assert.equal(try p.kept_after(req, 1), whole)
+    try p.sh("touch -t 200101010000 store/*.program")
+    try assert.equal(try p.kept_after(req, 1), whole)
+    for entry in fs.list_dir(p.at("store")).unwrap_or([]) {
+      info := try fs.info(p.at("store/${entry.name}")).map_err(fn(_) { "gone" })
+      try assert.is_true(info.modified > 1000000000)
+    }
+
+    changed := own
+    changed[1].text = "another function a"
+    try assert.str_contains(try p.kept_after(p.ask(changed), 2), "another function a")
+    try assert.equal(try p.kept_after(req, 2), whole)
+
+    // The files stay the same, but not how they are linked.
+    req.link_options = ["-Lsomewhere"]
+    try assert.equal(try p.kept_after(req, 3), whole)
+
+    // A library can be another one each time, and nobody sees it here.
+    try assert.equal(try p.kept_after(req, 4), whole)
+
+    // And the one with a library is not the one without.
+    try p.sh("rm store/*.program")
+    try assert.equal(try p.kept_after(req, 5), whole)
+    req.link_options = []
+    try assert.equal(try p.kept_after(req, 6), whole)
+
+    // Somebody who names a place gets the program there.
+    _ := try build.build(p.ask(own))
+    try assert.equal(p.count_links(), 7)
+    assert.equal(p.read("out"), whole)
+  })
+}
+
+fn test_old_programs_go() Result<Void, String> {
+  in_new_place(fn(p) {
+    try p.write("store/old.program", "x".repeat(600000))
+    try p.write("store/older.program", "x".repeat(600000))
+    try p.sh("touch -t 200103010000 store/old.program; touch -t 200102010000 store/older.program")
+    p.variables["TWINKLE_STORE_MB"] = "1"
+    try assert.equal(try p.kept_after(p.ask(own), 1), whole)
+    try assert.is_true(fs.exists(p.at("store/old.program")))
+    try assert.is_false(fs.exists(p.at("store/older.program")))
+
+    // Even without room there is the program that somebody wants to start now.
+    p.variables["TWINKLE_STORE_MB"] = "0"
+    changed := own
+    changed[0].text = "other"
+    try assert.str_contains(try p.kept_after(p.ask(changed), 2), "other")
+    assert.equal(p.count_kept(), 1)
+  })
 }
 
 fn count_kept(p: Place) Int {
@@ -672,6 +749,8 @@ pub fn suite() runner.Suite {
       test("errors of clang about declarations", test_explain),
       test("the collector is always optimized", test_collector_is_optimized),
       test("texts in the store are only used if they are right", test_texts_in_the_store),
+      test("a program that stays in the store is linked once", test_kept_programs),
+      test("programs in the store count for its limit", test_old_programs_go),
       test("each file of the runtime has its own hash", test_hashes_of_the_runtime),
       test(
         "a folder with C says what else belongs to the program",
@@ -754,7 +833,7 @@ pub fn suite() runner.Suite {
             builds := collect i in 0..4 {
               Task.spawn(fn() {
                 req := p.ask(files)
-                req.out = p.at("out${i}")
+                req.out = .Path(p.at("out${i}"))
                 built := build.build(req)
                 try p.left()
                 built.map(fn(_) {
@@ -866,9 +945,11 @@ pub fn suite() runner.Suite {
               req.c_options = ["-fsanitize=${name}"]
               try assert.err_contains(build.build(req), "this is clang")
             }
-            req.c_options = ["-fsanitize=undefined"]
             req.system = "x86_64-linux-musl"
-            try assert.err_contains(build.build(req), "this is zig")
+            for name in ["undefined", "thread"] {
+              req.c_options = ["-fsanitize=${name}"]
+              try assert.err_contains(build.build(req), "this is zig")
+            }
             req.c_options = ["-fsanitize=address"]
             try assert.err_contains(build.build(req), "needs the clang of the system")
             p.variables["CC"] = "no-such-compiler -x"
@@ -909,7 +990,7 @@ pub fn suite() runner.Suite {
             try fs.mkdirp(p.at("out")).map_err(fn(_) { "no folder" })
             try assert.err_contains(build.build(p.ask(own)), "is a folder")
             req := p.ask(own)
-            req.out = p.at("program")
+            req.out = .Path(p.at("program"))
             p.variables["TWINKLE_JOBS"] = "many"
             req.env = fn(name) { p.variables[name] }
             try assert.err_contains(build.build(req), "TWINKLE_JOBS is 'many', which is no number")
