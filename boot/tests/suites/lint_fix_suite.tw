@@ -462,7 +462,8 @@ fn test_fix_after_other_characters() Result<Void, String> {
 
 fn test_call_in_parentheses() Result<Void, String> {
   store := prelude_cache()
-  head := "type P = .{ v: Int }\nfn add(p: P, n: Int) Int { p.v + n }\np := P.{ v: 2 }\n"
+  m := ("m", "pub type P = .{ v: Int }\npub fn add(p: P, n: Int) Int { p.v + n }\n")
+  head := "use m.{P, add}\np := P.{ v: 2 }\n"
 
   for (call, fixed) in [
     ("(add(p, 3))", "(p.add(3))"),
@@ -470,7 +471,7 @@ fn test_call_in_parentheses() Result<Void, String> {
     ("(add((p), 3) + 1) - 1", "((p).add(3) + 1) - 1"),
   ] {
     try assert_fixed(
-      [("main", "${head}proc.exit(${call})\n")],
+      [("main", "${head}proc.exit(${call})\n"), m],
       "inherent-calls",
       "${head}proc.exit(${fixed})\n",
       store,
@@ -478,6 +479,112 @@ fn test_call_in_parentheses() Result<Void, String> {
   }
 
   .Ok
+}
+
+// ── inherent-calls ──────────────────────────────────────────────────
+points := "pub type Point = .{ x: Int }\npub fn new(x: Int) Point { .{ x } }\npub fn from(p: Point) Point { p }\npub fn from_point(p: Point) Point { p }\npub fn newest(p: Point) Point { p }\npub fn left(p: Point) Int { p.x }\npub fn distance(a: Point, b: Point) Int { b.x - a.x + 2 }\n"
+
+fn test_functions_of_other_modules() Result<Void, String> {
+  store := prelude_cache()
+
+  for (main, fixed) in [
+    (
+      "xs := [3]\nproc.exit(Vector.map(xs, fn(x) { x })[0])\n",
+      "xs := [3]\nproc.exit(xs.map(fn(x) { x })[0])\n",
+    ),
+    (
+      "s := \"ab\"\nproc.exit(String.replace(s, \"b\", \"cd\").len())\n",
+      "s := \"ab\"\nproc.exit(s.replace(\"b\", \"cd\").len())\n",
+    ),
+    ("s := \"ab\"\nproc.exit(String.len(s))\n", "s := \"ab\"\nproc.exit(s.len())\n"),
+    ("c := Cell.new(3)\nproc.exit(Cell.get(c))\n", "c := Cell.new(3)\nproc.exit(c.get())\n"),
+    (
+      "use point\np := point.new(3)\nproc.exit(point.distance(p, p) + point.left(p))\n",
+      "use point\np := point.new(3)\nproc.exit(p.distance(p) + p.left())\n",
+    ),
+    (
+      "use point as at\np := at.new(3)\nproc.exit(at.left(p))\n",
+      "use point as at\np := at.new(3)\nproc.exit(p.left())\n",
+    ),
+    (
+      "use point.{distance, new}\np := new(3)\nproc.exit(distance(p, p))\n",
+      "use point.{distance, new}\np := new(3)\nproc.exit(p.distance(p))\n",
+    ),
+    // A method has the name that its module gives it.
+    (
+      "use point.{distance as between, new}\np := new(3)\nproc.exit(between(p, p))\n",
+      "use point.{distance as between, new}\np := new(3)\nproc.exit(p.distance(p))\n",
+    ),
+    (
+      "use point\np := point.new(3)\nproc.exit(point.newest(p).x)\n",
+      "use point\np := point.new(3)\nproc.exit(p.newest().x)\n",
+    ),
+  ] {
+    try assert_fixed([("main", main), ("point", points)], "inherent-calls", fixed, store)
+  }
+
+  .Ok
+}
+
+fn test_calls_that_stay() Result<Void, String> {
+  store := prelude_cache()
+  own := "p := new(3)\n"
+
+  for main in [
+    "${points}${own}println(left(p) + distance(p, p) + p.left())\n",
+    // Of the file, although others know them too.
+    "use user\n${points}${own}println(left(p) + user.k)\n",
+    // It makes a value, and has no receiver.
+    "use point\np := point.new(3)\nprintln(point.from(p).x + point.from_point(p).x)\n",
+    "use point.{from_point as same, new}\nprintln(same(new(3)).x)\n",
+    // Of an extern block in the file, which is always called with a name before it.
+    "extern canvas {\n  type Ctx\n  fn width(c: Ctx) Int\n}\npub fn f(c: Ctx) Int { canvas.width(c) }\n",
+    // Also if there is a cycle.
+    "use round.{k}\n${points}pub fn f() Int { left(new(3)) + k() }\n",
+    // Functions with the name of an imported one.
+    "use point\nfn left(p: point.Point) Int { p.x }\nprintln(left(point.new(3)))\n",
+    "use point.{left, new}\nfn f(left: fn(Int) Int) Int { left(1) }\nprintln(f(fn(n) { n }) + new(1).left())\nl := left\nprintln(l(new(2)))\n",
+  ] {
+    try assert_silent(
+      [
+        ("main", main),
+        ("point", points),
+        ("user", "use point\npub k := point.new(3).left()\n"),
+        ("round", "use main\npub fn k() Int { main.new(3).left() }\n"),
+      ],
+      "inherent-calls",
+      store,
+    )
+  }
+
+  .Ok
+}
+
+fn test_functions_of_an_extern_block() Result<Void, String> {
+  e := ("e", "pub extern canvas {\n  type Ctx\n  fn width(c: Ctx) Int\n}\n")
+  main := ("main", "use e\nuse e.{Ctx}\npub fn f(c: Ctx) Int { canvas.width(c) }\n")
+  findings := try found([main, e], "inherent-calls", prelude_cache())
+  try assert.equal(findings.len(), 1)
+  (_, source) := main
+  assert.equal(
+    report.apply_edits(source, findings[0].edits),
+    "use e\nuse e.{Ctx}\npub fn f(c: Ctx) Int { c.width() }\n",
+  )
+}
+
+// `twk lint --fix` goes on until nothing is left, and `--fix-inherent-calls` alone reports the import.
+fn test_import_after_inherent_calls() Result<Void, String> {
+  store := prelude_cache()
+  point := ("point", points)
+  fixed := "use point.{left, new}\nprintln(new(3).left())\n"
+  findings := try found([("main", fixed), point], "unused-imports", store)
+  try assert.equal(findings.len(), 1)
+  assert_fixed(
+    [("main", "use point.{left, new}\nproc.exit(new(3).left())\n"), point],
+    "unused-imports",
+    "use point.{new}\nproc.exit(new(3).left())\n",
+    store,
+  )
 }
 
 fn test_copied_record_in_parentheses() Result<Void, String> {
@@ -515,5 +622,12 @@ pub fn suite() runner.Suite {
     .test("an own `println` may need a string", test_own_print_takes_strings)
     .test("a fix after characters that are not ASCII", test_fix_after_other_characters)
     .test("a call in parentheses keeps them", test_call_in_parentheses)
+    .test("a function of another module reads better as a method", test_functions_of_other_modules)
+    .test("so does one of an extern block of another module", test_functions_of_an_extern_block)
+    .test("a function of the same file, and one that makes a value, stay", test_calls_that_stay)
+    .test(
+      "a fix of a call can leave an import that is not needed",
+      test_import_after_inherent_calls,
+    )
     .test("a copied record can have values in parentheses", test_copied_record_in_parentheses)
 }

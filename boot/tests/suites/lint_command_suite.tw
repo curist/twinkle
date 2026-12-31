@@ -389,26 +389,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "R1 detection: a function that makes a value keeps its form",
-      fn() {
-        types := "type Limits = .{ head: Int }\ntype Parser = .{ limits: Limits }\n"
-        found := fn(name: String) {
-          src := "${types}fn ${name}(l: Limits) Parser { .{ limits: l } }\nl := Limits.{ head: 1 }\n_p := ${name}(l)\n"
-          result := analyze_src(src, true)
-          (result.ok, result.rewrites.len())
-        }
-        for name in ["new", "from", "from_limits"] {
-          try assert.equal(found(name), (true, 0))
-        }
-
-        // Only these names say so.
-        for name in ["newest", "new_parser", "fromage", "parser", "renew"] {
-          try assert.equal(found(name), (true, 1))
-        }
-        .Ok
-      },
-    )
-    .test(
       "L2 detection: an ignored Result yields a unused-must-use lint",
       fn() {
         src := "fn risky() Result<Int, String> {\n  .Ok(1)\n}\nfn run() {\n  risky()\n  println(\"x\")\n}\n"
