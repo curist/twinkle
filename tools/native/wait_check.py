@@ -93,6 +93,7 @@ MISTAKES = [
     ('a connection is closed while another thread uses it', 'closed_in_a_call', NET, r'return o->users \|\| end\(o, closer\);', 'return end(o, closer);'),
     ('numbers are given out twice', 'closing', NET, r'slots\[n - 1\]\.used_before \+ 1', 'slots[n - 1].used_before'),
     ('a write that is too late leaves the connection open', 'late_write', NET, r'\n      close_open\(id, 0\);', ''),
+    ('a connection that broke looks like one that ended', 'given_up', NET, r'(bytes = 0;\n      if \(has_ended\) \{\n        )\*failure = name_of\(error\);', r'\1*length = 0;'),
     ('writers do not wait for their turn', 'writers', NET, r'tw_try_use\(out, false\)', '(out->in_use = true)'),
     ('a writer goes behind the others', 'writers', NET, r'out, until, has_turn', 'out, until, (tw_end_use(&o->source, out), false)'),
     ('a reader goes behind the others', 'repeated_read', NET, r'in, until, has_turn', 'in, until, (tw_end_use(&o->source, in), false)'),
