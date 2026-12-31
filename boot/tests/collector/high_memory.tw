@@ -50,8 +50,9 @@ fn test_far_references(seed: Int) Result<World, String> {
     w = connect(w)
   }
 
-  // Another one of this size only has room in the same memory.
+  // Another one of this size only has room in the same memory. So no old address may keep the first one.
   w.roots = []
+  w.old_words = false
   w = try w.collect_and_check()
   w = try w.make(types.array_of_numbers, 5 * gb / 8, no_references)
   w.hold(w.latest).collect_and_check()
