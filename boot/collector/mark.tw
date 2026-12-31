@@ -49,10 +49,7 @@ pub fn add_words(h: Heap, from: Address, to: Address) {
 /// Marks everything that the roots lead to.
 pub fn trace(h: Heap) {
   begin_trace(h)
-  m := marker.of(h, 0)
-  for marker.waiting(m) > 0 {
-    trace_some(h, m, 1 << 62)
-  }
+  trace_some(h, marker.of(h, 0), 1 << 62)
   end_trace(h)
 }
 

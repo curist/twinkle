@@ -20,13 +20,11 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, RUNTIME, BUILDS, builder, copy_of_runtime, jobs, limited, natively, not_killed, read_c, write_c
+from check import HERE, RUNTIME, SHARE_SOON, BUILDS, builder, copy_of_runtime, jobs, limited, natively, not_killed, read_c, write_c
 
 # The build with the thread sanitizer, which is not for build.sh.
 THREADS = 'threads'
 CASES = ['runs', 'outside', 'registers', 'reads', 'back', 'stack', 'turn', 'ends', 'marks']
-# So that threads mark together in small heaps too, and hand over work again and again.
-SHARE_SOON = ['-DTW_MARKED_ALONE=2', '-DTW_MARKED_AT_ONCE=3', '-DTW_LEAST_TO_SHARE=18']
 # Those that end with an error of the program.
 LAST = {'foreign': 'error: the program touched memory that it does not have', 'two_errors': 'error: the first error'}
 RANGE = {'TW_GC_EVERY': 'range', 'TW_GC_CHECK': '1', 'TW_HEAP_MB': '64'}

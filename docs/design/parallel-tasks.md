@@ -197,7 +197,8 @@ them out of loops. What must hold everywhere: each value that a field ever has i
 | `allocate.from_own`: the rest of a range, the next hole of the own block | Each thread for itself, without a lock. It reads and writes only words of that block |
 | `allocate.allocate`: another block, long holes, large objects, new memory and giving it back | With the lock |
 | `allocate.close_ranges` | Once for each thread, while all stand still, or for a thread that ends |
-| `mark`, `find`, `sweep`, `bits`, `check` | While all stand still. Unchanged |
+| `mark.trace_some` | While all stand still, by several threads at once, each with its own marker |
+| The rest of `mark`, `find`, `sweep`, `bits`, `check` | While all stand still, by one thread |
 
 - **Medium objects that need a hole** all come from one place behind the lock, as there is rarely one that is long enough. Only their empty blocks belong to a thread.
 - **What was taken** is added up when a thread wants another block, so each can be up to a block over the allowance. The first hole of a block is added at once. So the sum is 0 only if nobody has
@@ -238,7 +239,8 @@ The word lies in the state of the thread, so one load and one jump that is never
 back during a collection it waits until that is over. This has to be decided under one lock, or each could miss the other. It must not touch any object while outside: bytes for `write` are
 copied before, or belong to an object that its stack holds, which does not move.
 
-**Who marks:** the thread that ran out of its allowance. It takes the lock, asks for the stop, waits, and does what `collect` does today. If two want to, the second one stands still and then tries again.
+**Who marks:** the thread that ran out of its allowance. It takes the lock, asks for the stop, waits, and begins alone. In a large heap those that stand still help, see [parallel-marking.md](parallel-marking.md).
+If two threads want to collect, the second one stands still and then tries again.
 
 **A thread may stand still late,** when the system lets other programs run instead of it. On the busy machine stopping took up to 100 ms, with both methods. More threads
 than free cores make this worse. No design with a stop avoids it, only a collector that marks while the program runs.

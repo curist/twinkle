@@ -32,7 +32,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, RUNTIME, builder, copy_of_runtime, jobs, limited, natively, not_killed, often, outcome, read_c, write_c
+from check import HERE, ROOT, RUNTIME, SHARE_SOON, builder, copy_of_runtime, jobs, limited, natively, not_killed, often, outcome, read_c, write_c
 
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
@@ -59,7 +59,7 @@ SMALL = {'TW_HEAP_MB': '64'}
 # How often each task of outside.tw does its work, and with the sanitizer.
 ROUNDS = [4, 1]
 COUNTS = re.compile(r'^threads: .*\n', re.M)
-LOOKS = ['-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS']
+LOOKS = ['-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS', *SHARE_SOON]
 # An overflow takes a whole stack, and each collection until then looks at all of it.
 SMALL_STACKS = '-DTW_STACK_SIZE=67108864'
 BUILDS = {

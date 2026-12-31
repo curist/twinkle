@@ -137,8 +137,8 @@ pub wrong_results: Vector<Mistake> = [
   in_shapes(
     "stop while objects are in the queue",
     "mark.tw",
-    "for top > bottom or left < entered",
-    "for top > bottom",
+    "for top > first or left < entered",
+    "for top > first",
     not_marked,
   ),
   in_shapes(
@@ -147,6 +147,42 @@ pub wrong_results: Vector<Mistake> = [
     "entered - left <= places",
     "entered - left <= places + 1",
     not_marked,
+  ),
+  // Several markers
+  in_shapes(
+    "forget what is in the queue",
+    "marker.tw",
+    "/ 8 + entered(m) - left(m)",
+    "/ 8",
+    "handing over: expected",
+  ),
+  in_shapes(
+    "hand over one object less than was taken away",
+    "marker.tw",
+    "set_stack(to, bottom, bottom + size)",
+    "set_stack(to, bottom, bottom + size - 8)",
+    "handing over: expected",
+  ),
+  in_shapes(
+    "hand over objects and keep them",
+    "marker.tw",
+    "set_stack(from, first + size, top(from))",
+    "",
+    "handing over: expected",
+  ),
+  in_threads(
+    "write objects to the stack of the one that hands them over",
+    "marker.tw",
+    "bottom := raw.load64(word(to, 0))",
+    "bottom := raw.load64(word(from, 0))",
+    foreign_memory,
+  ),
+  in_threads(
+    "begin at the bottom of the stack after some were handed over",
+    "mark.tw",
+    "first := marker.first(m)",
+    "first := marker.first(m) - 8",
+    no_object_or_memory,
   ),
   // Marks
   in_sequences("keep old marks", "mark.tw", "bits.clear(h, heap.marks(h))", "", not_marked),
