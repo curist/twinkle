@@ -1229,6 +1229,13 @@ function httpWaits(b, runtime) {
 export function createMemoryHost(initialFiles) {
   const files = initialFiles instanceof Map ? initialFiles : new Map(initialFiles ?? []);
   const norm = (p) => (p.startsWith("/") ? p : "/" + p).replace(/\/+/g, "/");
+  // When each content was first asked about, in seconds. `files` is open to everybody, so a write is not the only way to
+  // change a file. Whoever changes one has to give it a new array.
+  const times = new WeakMap();
+  const modified = (data) => {
+    if (!times.has(data)) times.set(data, Math.floor(Date.now() / 1000));
+    return times.get(data);
+  };
   return {
     files,
     resolvePath(cwd, p) {
@@ -1266,6 +1273,12 @@ export function createMemoryHost(initialFiles) {
       return [...names].sort();
     },
     entryKind(path) { return files.has(norm(path)) ? "f" : "d"; },
+    info(path) {
+      const data = files.get(norm(path));
+      if (data !== undefined) return { kind: "f", size: data.length, modified: modified(data) };
+      if (this.exists(path)) return { kind: "d", size: 0, modified: 0 };
+      throw Object.assign(new Error(`file not found: ${path}`), { code: "ENOENT" });
+    },
     mkdirp() { /* virtual dirs are implicit */ },
     readStdin(_maxBytes, _timeoutMs, runtime) {
       runtime.stdinEof = true;
