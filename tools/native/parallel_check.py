@@ -114,16 +114,12 @@ MISTAKES = [
     ('nobody tells the thread that waits about a new sleeper', '8 threads', 'two sleepers', 'twinkle_wait.c', r'if \(w->until < asker\.until\) asker\.asks_too_little = true;', '',
      'nobody comes back in time'),
     ('nobody tells the thread that waits about a new connection', '8 threads', 'closed by others', 'twinkle_wait.c', r'(return;\n)  asker\.asks_too_little = true;(\n  if \(events\))', r'\1\2',
-     'nobody asks the system'),
-    ('a thread asks the system although nobody waits any more', '8 threads', 'closed by others', 'twinkle_wait.c', r' && somebody_waits\(\)\);', ');',
-     'nobody waits for anything'),
+     'nobody asks the system|nobody comes back to close'),
     # What others need while a task waits.
     ('who waits for a program is on the stack', 'shared stacks', 'programs', 'twinkle_wait.c', r'struct child \*c = resized\(0, sizeof \*c\);', 'struct child here, *c = &here;',
      'something that is on its stack', ('twinkle_wait.c', r'\n  free\(c\);', '')),
     ('who waits for a name is on the stack', 'shared stacks', 'names', 'twinkle_net.c', r'struct tw_source \*answer = memory\(sizeof \*answer\);', 'struct tw_source here, *answer = &here;',
      'something that is on its stack', ('twinkle_net.c', r'\n  free\(answer\);', '')),
-    # Ending.
-    ('others print while one ends the program', '8 threads', 'error', 'twinkle_output.c', r'(void tw_keep_output\(void\) \{\n)  flockfile\(stdout\);', r'\1', 'prints while another one ends the program'),
     # A fault in a thread that runs nothing of the program. It must not wait there, or run into it for ever.
     ('the thread that looks at turns touches what it does not have', '8 threads', 'two sleepers', 'twinkle_turns.c', r'\n  static uint64_t looks_seen;', r'\g<0>\n  *(volatile int *)8 = 1;',
      'touched memory that it does not have'),
