@@ -21,12 +21,14 @@ use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.cache
 use compiler.query.files.{ModuleInput}
 use compiler.query.fingerprint
-use compiler.query.interface.{ModuleInterface, Published}
+use compiler.query.interface.{ModuleInterface, OwnType}
+use compiler.query.occurrence_build
 use compiler.query.progress
 use compiler.query.spent
 use compiler.query.spent.{Spent}
 use compiler.query.stage_runner.{Runner}
 use compiler.query.test_imports
+use compiler.query.uses
 use compiler.resolver.{OwnMethod, ResolveResult, ResolvedEnv, extract_exports_for_module}
 use compiler.signature_needs
 use compiler.test_blocks
@@ -34,6 +36,7 @@ use compiler.unused_imports
 use compiler.unused_values
 use lib.query.keys
 use lib.source.diagnostics as diag
+use lib.source.identity
 use lib.source.overlay
 use lib.source.rewrite as rewrites_mod
 
@@ -51,6 +54,8 @@ pub type Unit = .{
   interfaces: Dict<String, ModuleInterface>,
   // What is known from before. It has ids for all types of the program.
   store: cache.Store,
+  // Whether somebody looks into a member. Then all that is found is kept, also without errors.
+  is_wanted: Bool,
   // Whether to look for what `twk lint` reports.
   lint_mode: Bool,
   timed: Bool,
@@ -62,10 +67,12 @@ pub type Unit = .{
 pub type StoreChange = {
   Resolved(Runner, ResolveResult),
   Typed(Runner, cache.ParsedModule, CheckResult),
-  Publish(String, Published),
+  Publish(String, cache.Published),
+  // The same for a module that nobody looks into.
+  PublishOnly(String, cache.Published),
   Lowered(Runner, LowerResult),
-  // The module is still as it was when it was published with this key.
-  StillPublished(String, Int),
+  // The module is still as it was when it was published.
+  StillPublished(Runner),
   Hide(String),
   ForgetResolved(String),
   ForgetTyped(String),
@@ -90,7 +97,7 @@ pub type Outcome = {
   // The errors are in `names`.
   Unresolved,
   IllTyped(Vector<AnalysisDiag>),
-  Correct(Vector<Published>),
+  Correct(Vector<cache.Published>),
 }
 
 pub type UnitResult = .{
@@ -132,7 +139,8 @@ pub fn apply(change: StoreChange, store: cache.Store) cache.Store {
     .Typed(runner, parsed, found) => runner.keep_typed(store, parsed, found),
     .Publish(path, published) => store.put_published(path, published),
     .Lowered(runner, lowered) => runner.keep_lowered(store, lowered),
-    .StillPublished(path, key) => store.get_published(path, key).store,
+    .PublishOnly(path, published) => store.put_only_published(path, published),
+    .StillPublished(runner) => runner.still_published(store),
     .Hide(path) => store.hide(path),
     .ForgetResolved(path) => store.clear_resolved_and_later(path),
     .ForgetTyped(path) => store.clear_typed_and_later(path),
@@ -161,6 +169,10 @@ pub fn discovered(unit: Unit, canonical: String) ModuleInput {
     .Some(input) => input,
     .None => error("internal: module '${canonical}' was not discovered"),
   }
+}
+
+fn runner_of(unit: Unit, canonical: String, key: Int) Runner {
+  unit.discovered(canonical).runner(canonical, key)
 }
 
 /// Stands for everything that the result depends on: the sources, and the interfaces from outside. There is none if an import has
@@ -480,7 +492,7 @@ fn to_publish(
   checked: CheckResult,
   settled: signature_needs.Member,
   acts_on_load: Bool,
-) Published {
+) cache.Published {
   canonical := settled.path
   input := unit.discovered(canonical)
   exports := extract_exports_for_module(
@@ -499,9 +511,44 @@ fn to_publish(
       top_level: settled.top_level,
       fingerprint: fingerprint.fingerprint_interface(canonical, exports, acts_on_load),
     },
-    env: settled.env,
+    own_types: own_types(settled.env),
+    body: if unit.is_wanted {
+      .Open(settled.env)
+    } else {
+      closed(canonical, input.parsed, checked)
+    },
     methods,
     unused_imports: unit.unused_imports_of(input),
+    origin: .{
+      members: unit.members,
+      is_cycle: unit.is_cycle,
+      parsed: input.parsed,
+      source_hash: input.source_hash,
+      dep_plan: input.dep_plan,
+      imports: unit.interfaces,
+    },
+  }
+}
+
+fn closed(canonical: String, parsed: cache.ParsedModule, checked: CheckResult) cache.Body {
+  uri := identity.from_path(canonical).uri
+  .Closed(
+    uses.from_occurrences(occurrence_build.occurrences(canonical, uri, parsed.module, checked)),
+  )
+}
+
+fn own_types(env: ResolvedEnv) Vector<OwnType> {
+  collect i in env.own_types {
+    entry := env.types[i]
+    .{ entry, name: env.type_names[i], origin: env.type_origins[entry.id.id] }
+  }
+}
+
+fn change_of(unit: Unit, published: cache.Published) StoreChange {
+  if unit.is_wanted {
+    .Publish(published.interface.path, published)
+  } else {
+    .PublishOnly(published.interface.path, published)
   }
 }
 
@@ -527,11 +574,11 @@ pub fn publish_members(
       unit.lint_findings(checked[i], unit.discovered(canonical))
     }
   } else {
-    done.changes = .concat(
-      collect canonical, i in unit.members {
-        StoreChange.Publish(canonical, published[i])
-      },
-    )
+    done.changes = (if unit.is_wanted {
+      done.changes
+    } else {
+      []
+    }).concat(published.map(fn(p) { unit.change_of(p) }))
     []
   }
 
@@ -542,14 +589,29 @@ pub fn publish_members(
   .{ outcome: .Correct(published), names, changes: done.changes, lints, spent: done.spent }
 }
 
-/// What an earlier check published for the members, if they and their imports are still the same.
+/// What an earlier check published for the members, if they and their imports are still the same. If somebody looks into
+/// them, all that it found has to be there too.
 pub fn published_before(unit: Unit, key: Int) UnitResult? {
   if unit.lint_mode {
     return .None
   }
 
   published := collect canonical in unit.members {
-    try unit.store.get_published(canonical, key).value
+    found := try unit.store.get_published(canonical, key)
+
+    case (found.body, unit.is_wanted) {
+      (.Open(_), _) => {
+        checked := try unit.runner_of(canonical, key).checked_before(unit.store)
+
+        if !unit.is_wanted {
+          found.body = closed(canonical, found.origin.parsed, checked)
+        }
+      },
+      (.Closed(_), true) => return .None,
+      (.Closed(_), false) => {},
+    }
+
+    found
   }
   .Some(
     .{
@@ -558,13 +620,19 @@ pub fn published_before(unit: Unit, key: Int) UnitResult? {
         .{
           path: canonical,
           source: unit.discovered(canonical).source,
-          env: published[i].env,
+          env: unit.base_env,
           errors: [],
           methods: published[i].methods,
           taken: [],
         }
       },
-      changes: unit.members.map(fn(m) { StoreChange.StillPublished(m, key) }),
+      changes: collect canonical, i in unit.members {
+        if unit.is_wanted {
+          .StillPublished(unit.runner_of(canonical, key))
+        } else {
+          .PublishOnly(canonical, published[i])
+        }
+      },
       lints: [],
       spent: spent.nothing(),
     },

@@ -258,20 +258,32 @@ second preparation, or a list of needs that has to agree with it. **Looked at, a
 
 ## Language server
 
-First numbers, native against V8, with the source of the compiler open and one line changed at the end of a file. Taken once on a busy machine, so
-only the sizes count. The errors after a change include two pauses of 150 ms that wait for the next key, one before the syntax is checked and one before the types are.
+With the source of the compiler open and one line changed at the end of `checker.tw`. Instructions in millions, the middle of several edits.
 
-| | Native | V8 |
-| --- | --- | --- |
-| First errors after opening `checker.tw` | 1.6 s | 6.4 s |
-| Errors after a change in `checker.tw` | 0.57 s | 1.2 s |
-| Errors after a change in `parts.tw` | 0.49 s | 0.70 s |
-| Completion right after a key, in `checker.tw` | 59 ms | 199 ms |
-| Memory from the system | 2.1 to 2.4 GB | 1.1 to 1.4 GB |
+| | Native, before | Native | V8, before | V8 |
+| --- | --- | --- | --- | --- |
+| First errors after opening the file | 20,825 | 20,290 | | 44,792 |
+| Errors after an edit | 2,550 | 1,310 | 4,350 | 2,320 |
+| Completion right after a key | 565 | 532 | 989 | 994 |
+| First search for a function | 3,464 | 317 | 7,524 | 1,068 |
+| First rename | 20,657 | 1,331 | 33,159 | 2,865 |
+| In use after the first check | 543 MB | 165 MB | | |
+| In use after a search | 567 MB | 172 MB | | |
+| Memory from the system at the end | 3,197 MB | 1,393 MB | 1,627 MB | 816 MB |
 
-- [ ] A permanent check that counts instructions for these, as `cost_check.py` does for builds
+"Before" is the server that kept every check of every module.
+
+**What it keeps now.** Of a module that nobody has open there is only what others see of it: its text, syntax tree and exports, and in two packed numbers each place where it uses
+something that other modules can use too. That is enough for searches and renames. An open module keeps all of its check.
+What is missing is found by checking the module again, in one place (`check_again.tw`), with the interfaces that belong to its text.
+
+**What it reads.** A file is read again only if its size or the time of its last change is different, or if it is so new that a change could leave no
+trace (`disk.tw`). All entries of a project share the texts, and so does the search for files with tests.
+
+- [x] The memory: what the server keeps for each module
+- [x] A permanent check: `cost_check.py` counts instructions and the bytes in use after a collection
 - [ ] Find out what a change of one line in a private function still does. No other module sees it, so only its own module needs a check
-- [ ] The memory: what the server keeps for each module, and why the native one takes so much more from the system
+- [ ] Give the memory back that the system still counts for the program, see [Less memory](#less-memory)
 - [ ] A shorter pause, once a check is quick enough
 
 ## Updates in place
@@ -354,6 +366,41 @@ identical, but workers cannot share objects of Wasm GC. Unpacking the 128 MB tha
 faster format did not help. So copying between heaps is not enough for the compiler, unless much less has to be sent.
 
 ## Compile time
+
+**Fresh builds come first**, decided by the author on December 31, 2026. They have no special cases, and what they win counts for every build. Skipping what did not
+change since the last run of `twk` (a store of what each module offers) waits.
+
+Measured on that day, on a busy machine with 10 cores, the compiler building itself with nothing stored:
+
+| | Elapsed | Processor time |
+| --- | --- | --- |
+| Check | 0.36 s | 1.7 s |
+| Build to Wasm | 1.4 to 1.6 s | 7.5 s |
+| Build to C | 2.5 s | 10.7 s |
+| Complete native build with zig, `-O2` | 41 s | 197 s |
+
+So clang is nine tenths of a native build. In the build to Wasm no step is long alone: 340 ms for the modules, 210 for optimizing, 170 for ownership, 130 for the bytes.
+
+**What clang does with it.** Counted on December 31, 2026, with zig 0.17.1, for 12 of the 127 files with functions. There is no large waste, only much code:
+
+| | Share | |
+| --- | --- | --- |
+| Starting processes | about 18% of the whole build before the next row, an estimate from their number | Each start of zig takes 590 M instructions, 0.035 s, before it does anything: Homebrew's is linked with all of LLVM. A file needs two for its assembly, and two for its object |
+| Front end and making IR | 12 to 19% of clang | `twinkle.h` alone is less than 2% of a file |
+| Optimizer | 35% of clang | InstCombine is the largest pass, with 8% |
+| Machine code | 45 to 50% of clang | Selecting instructions 17%, printing assembly 5%, registers 3% |
+
+- [x] An object from assembly without a process for clang's assembler: 0.15 s of processor time less for a large file, with the same object. For the whole compiler 192 s in place of 201, once
+  each on a busy machine
+- [x] As many files at once as there are processors. It was always 8. `tools/native/fresh_build_time.py` measures it on a quiet machine
+- [x] `cost_check.py` counts the instructions of clang for the code of the benchmark `parser`
+- [ ] Larger files: half as many would save about 8% of the processor time, by the number of processes. But then a small change compiles twice as much, so this is a choice
+- [ ] No assembly at all, since a table of calls could also come from an object. Printing it, reading it again and the two processes are 10 to 15%. Needs readers for the debug data of Mach-O and ELF
+- **Tried, and hardly any gain:** no lines `p = p` (0.2%), no start values for locals (0.5%), no lines for the helpers in `twinkle.h` (1.6% in the compiler, nothing in `parser`), `-gline-directives-only`
+  (0.6 to 1%, and one can no longer see that a clang is too old), no marks for the lives of locals (1.6%), no vectors (2%, and loops over numbers want them). Even without any test for null it is only 3.7%
+- **`-O1` was `-O2`:** `zig cc` makes one out of the other. The real one (`-Xclang -O1`) saves 8 to 9% of clang, and the benchmarks `parser` and `dicts` then need 7 and 5% more instructions.
+  `-O0` saves about a third, and they need five times as many. For the compiler itself neither is measured yet
+- The cost grows evenly with the size of a file, also for the largest functions, and no file holds up the end: `program.c` takes 0.7 s and the largest one with functions about 2 s
 
 - [ ] Reuse results for each function: steps 3 and later of the [per-module plan](per-module-compilation.md). A typical commit changes about 1% of the functions, but a quarter of
   the code when counted by module. After steps 1 and 2 (names that stay the same, C files that stay the same), a native build of the compiler after a typical commit takes 7.6 s, and

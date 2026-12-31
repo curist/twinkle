@@ -121,6 +121,17 @@ pub fn empty(module_path: String, uri: String) OccurrenceIndex {
   }
 }
 
+pub fn from_lists(
+  module_path: String,
+  uri: String,
+  symbols: Vector<SymbolDef>,
+  occurrences: Vector<Occurrence>,
+) OccurrenceIndex {
+  index := empty(module_path, uri)
+  index.symbols = symbols
+  occurrences.fold(index, fn(all, site) { all.add_occurrence(site) }).finalize()
+}
+
 /// Record a symbol definition.
 pub fn add_symbol(index: OccurrenceIndex, def: SymbolDef) OccurrenceIndex {
   index.symbols = .append(def)

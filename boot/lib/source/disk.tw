@@ -1,0 +1,157 @@
+//! The files as they are on disk. A file is only read again if it can have changed.
+//!
+//! The store of a program that goes on, such as the language server, keeps this from one round to the next. In a round each file
+//! is looked at once, so all who ask in it get the same text, and the next round finds what changed meanwhile.
+//!
+//! Whether a file has changed is told by its size and the time of its last change. That time is only known in seconds, so a
+//! file can change without a trace in the second in which it was read. A text is trusted only if the file already looked the same
+//! for longer than that when it was read.
+
+use @std.fs
+use @std.time
+
+use lib.module.core_lib
+use lib.query.keys
+
+pub type Disk = .{
+  files: Dict<String, File>,
+  round: Int,
+  // Milliseconds, as `time.now`.
+  clock: fn() Float,
+}
+
+pub type File = .{
+  text: String,
+  hash: Int,
+  look: Look,
+  // The last round in which somebody looked.
+  round: Int,
+  // Whether there are test blocks in it, if somebody has asked.
+  has_tests: Bool?,
+}
+
+/// How the file looked, and since when it is known to look so.
+pub type Look = {
+  // It is a part of the compiler.
+  BuiltIn,
+  OnDisk(Seen),
+}
+
+pub type Seen = .{ size: Int, modified: Int, since: Float, is_settled: Bool }
+
+// More than the second in which a change leaves no trace.
+settled_after_ms := 2000.0
+
+pub fn empty() Disk {
+  with_clock(time.now)
+}
+
+/// For tests, which cannot wait until a file is settled.
+pub fn with_clock(clock: fn() Float) Disk {
+  .{ files: Dict.new(), round: 0, clock }
+}
+
+pub fn next_round(disk: Disk) Disk {
+  disk.round = .inc()
+  disk
+}
+
+/// The file with its text. The error says why there is none. Several tasks can call this at the same time, so whoever has
+/// the result gives it to `keep`.
+pub fn read(disk: Disk, path: String) File!String {
+  case disk.files[path] {
+    .Some(file) => if file.round == disk.round {
+      .Ok(file)
+    } else {
+      disk.look_again(path, file)
+    },
+    .None => case core_lib.read_text(path) {
+      .Some(text) => .Ok(disk.file_of(text, .BuiltIn)),
+      .None => {
+        seen := try disk.look(path, .None)
+        .Ok(disk.file_of(try read_text(path), .OnDisk(seen)))
+      },
+    },
+  }
+}
+
+pub fn keep(disk: Disk, path: String, file: File) Disk {
+  disk.files[path] = file
+  disk
+}
+
+pub fn forget(disk: Disk, path: String) Disk {
+  disk.files = .remove(path)
+  disk
+}
+
+/// Forgets the files that nobody asked for in this round.
+pub fn keep_asked(disk: Disk) Disk {
+  for path, file in disk.files {
+    if file.round != disk.round {
+      disk.files = .remove(path)
+    }
+  }
+
+  disk
+}
+
+pub fn exists(disk: Disk, path: String) Bool {
+  case disk.files[path] {
+    .Some(file) => file.round == disk.round or core_lib.exists(path) or fs.exists(path),
+    .None => core_lib.exists(path) or fs.exists(path),
+  }
+}
+
+fn file_of(disk: Disk, text: String, look: Look) File {
+  .{ text, hash: keys.hash_text(text), look, round: disk.round, has_tests: .None }
+}
+
+fn look_again(disk: Disk, path: String, file: File) File!String {
+  file.round = disk.round
+
+  before := case file.look {
+    .BuiltIn => return .Ok(file),
+    .OnDisk(seen) => seen,
+  }
+  seen := try disk.look(path, .Some(before))
+
+  if before.is_settled and seen.is_settled {
+    return .Ok(file)
+  }
+
+  text := try read_text(path)
+  file.look = .OnDisk(seen)
+
+  // The syntax tree and others have the known text, and there should not be two of it.
+  if text == file.text {
+    .Ok(file)
+  } else {
+    .Ok(disk.file_of(text, .OnDisk(seen)))
+  }
+}
+
+// This comes before the text is read. So if the file changes in between, it looks different in the next round, or is not settled.
+fn look(disk: Disk, path: String, before: Seen?) Seen!String {
+  clock := disk.clock
+  asked := clock()
+  info := try fs.info(path).map_err(cannot_read)
+  same := before.filter(fn(seen) { seen.size == info.size and seen.modified == info.modified })
+  since := same.map(fn(seen) { seen.since }).unwrap_or_else(clock)
+  .Ok(
+    .{
+      size: info.size,
+      modified: info.modified,
+      since,
+      is_settled: asked - since >= settled_after_ms,
+    },
+  )
+}
+
+fn read_text(path: String) String!String {
+  fs.read_text(path).map_err(cannot_read)
+}
+
+fn cannot_read(e: fs.FsError) String {
+  "Cannot read ${e}"
+}

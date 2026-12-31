@@ -1,8 +1,7 @@
 //! What the check of a module leaves for the modules that import it.
 
 use compiler.needs.{Failure}
-use compiler.resolver.{ModuleExports, OwnMethod, ResolvedEnv}
-use compiler.unused_imports.{UnusedImportResult}
+use compiler.resolver.{ModuleExports, TypeEntry}
 use lib.source.diagnostics.{DiagKind}
 
 /// Everything that another module sees of this one. An importer is checked again only if the
@@ -20,15 +19,5 @@ pub type ModuleInterface = .{
   fingerprint: Int,
 }
 
-/// The result for a module without errors.
-pub type Published = .{
-  // Stands for the source of the module and the interfaces that it imports. The modules of an
-  // import cycle have the same one, for all their sources and imports.
-  key: Int,
-  interface: ModuleInterface,
-  // The environment of the module, with the needs of its functions.
-  env: ResolvedEnv,
-  // Those on types of other modules. No other module of a program may have them too.
-  methods: Vector<OwnMethod>,
-  unused_imports: UnusedImportResult,
-}
+/// A type that a module declares, with its name in there. `origin` is where it comes from, if that is another module.
+pub type OwnType = .{ entry: TypeEntry, name: String, origin: String? }
