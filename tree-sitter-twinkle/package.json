@@ -1,6 +1,6 @@
 {
   "name": "tree-sitter-twinkle",
-  "version": "0.1.8",
+  "version": "0.2.0",
   "description": "Twinkle grammar for tree-sitter",
   "repository": {
     "type": "git",

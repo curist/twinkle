@@ -583,10 +583,10 @@ pub fn suite() runner.Suite {
 
         for d in r.diagnostics {
           if d.message().contains("circular") {
-            has_span := d.span().start > 0
+            has_span := d.span().start() > 0
 
             if !has_span {
-              has_span = d.span().end > 0
+              has_span = d.span().end() > 0
             }
 
             if has_span {
@@ -798,7 +798,7 @@ pub fn suite() runner.Suite {
               [resolver.ResolvedField.{ name: "x", ty: mono_type.MonoType.Int }],
             ),
           ),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
           c_pointer: .None,
           opaque_in: .None,
@@ -1224,7 +1224,7 @@ pub fn suite() runner.Suite {
           id: mono_type.TypeId.{ id: 0 },
           arity: 0,
           def: .None,
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
           c_pointer: .None,
           opaque_in: .None,
@@ -1234,7 +1234,7 @@ pub fn suite() runner.Suite {
           id: mono_type.TypeId.{ id: 1 },
           arity: 0,
           def: .None,
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
           c_pointer: .None,
           opaque_in: .None,
@@ -1254,7 +1254,7 @@ pub fn suite() runner.Suite {
           id: tid,
           arity: 0,
           def: .Some(resolver.ResolvedTypeDef.Alias("geom.Support", [], mono_type.MonoType.Int)),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
           c_pointer: .None,
           opaque_in: .None,
@@ -1736,7 +1736,7 @@ pub fn suite() runner.Suite {
           id: tid,
           arity: 0,
           def: .Some(resolver.ResolvedTypeDef.Alias("dep.Support", [], mono_type.MonoType.Int)),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
           c_pointer: .None,
           opaque_in: .None,
@@ -1776,7 +1776,7 @@ pub fn suite() runner.Suite {
               [resolver.ResolvedField.{ name: "value", ty: mono_type.MonoType.Int }],
             ),
           ),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
           c_pointer: .None,
           opaque_in: .None,
@@ -1796,7 +1796,7 @@ pub fn suite() runner.Suite {
               ],
             ),
           ),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
           c_pointer: .None,
           opaque_in: .None,
@@ -1844,7 +1844,7 @@ pub fn suite() runner.Suite {
               [resolver.ResolvedField.{ name: "value", ty: mono_type.MonoType.Int }],
             ),
           ),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
           c_pointer: .None,
           opaque_in: .None,
@@ -1864,7 +1864,7 @@ pub fn suite() runner.Suite {
               ],
             ),
           ),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
           c_pointer: .None,
           opaque_in: .None,
@@ -1934,7 +1934,7 @@ pub fn suite() runner.Suite {
               [resolver.ResolvedField.{ name: "value", ty: mono_type.MonoType.Int }],
             ),
           ),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
           c_pointer: .None,
           opaque_in: .None,
@@ -2027,7 +2027,7 @@ pub fn suite() runner.Suite {
           id: tid,
           arity: 0,
           def: .Some(resolver.ResolvedTypeDef.Alias("dep.Support", [], mono_type.MonoType.Int)),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
           c_pointer: .None,
           opaque_in: .None,
@@ -2102,13 +2102,7 @@ pub fn suite() runner.Suite {
         r := resolver.empty_env().resolve(parsed.value)
         exports := r.env.extract_exports(parsed.value)
         items: Vector<ast.ImportItem> = [
-          .Value(
-            ast.ImportValueItem.{
-              name: "add",
-              alias: .None,
-              span: span.Span.{ file_id: 0, start: 0, end: 0 },
-            },
-          ),
+          .Value(ast.ImportValueItem.{ name: "add", alias: .None, span: span.new(0, 0, 0) }),
         ]
         env := resolver.empty_env()
         env = .merge_selective_imports("math", "", exports, items)
@@ -2132,13 +2126,7 @@ pub fn suite() runner.Suite {
         r := resolver.empty_env().resolve(parsed.value)
         exports := r.env.extract_exports_for_module(parsed.value, "test://diagnostic", Dict.new())
         items: Vector<ast.ImportItem> = [
-          .Type(
-            ast.ImportTypeItem.{
-              name: "Diagnostic",
-              alias: .None,
-              span: span.Span.{ file_id: 0, start: 0, end: 0 },
-            },
-          ),
+          .Type(ast.ImportTypeItem.{ name: "Diagnostic", alias: .None, span: span.new(0, 0, 0) }),
         ]
         env := resolver.empty_env()
         env = .merge_selective_imports("diagnostic", "", exports, items)
@@ -2180,11 +2168,7 @@ pub fn suite() runner.Suite {
         exports := r.env.extract_exports(parsed.value)
         items: Vector<ast.ImportItem> = [
           .Value(
-            ast.ImportValueItem.{
-              name: "calculate",
-              alias: .Some("calc"),
-              span: span.Span.{ file_id: 0, start: 0, end: 0 },
-            },
+            ast.ImportValueItem.{ name: "calculate", alias: .Some("calc"), span: span.new(0, 0, 0) },
           ),
         ]
         env := resolver.empty_env()
@@ -2204,13 +2188,7 @@ pub fn suite() runner.Suite {
         r := resolver.empty_env().resolve(parsed.value)
         exports := r.env.extract_exports(parsed.value)
         items: Vector<ast.ImportItem> = [
-          .Value(
-            ast.ImportValueItem.{
-              name: "add",
-              alias: .None,
-              span: span.Span.{ file_id: 0, start: 0, end: 0 },
-            },
-          ),
+          .Value(ast.ImportValueItem.{ name: "add", alias: .None, span: span.new(0, 0, 0) }),
         ]
         env := resolver.empty_env().merge_selective_imports("math", "", exports, items)
         try assert.is_true(env.has_function("add"))
@@ -2247,13 +2225,7 @@ pub fn suite() runner.Suite {
         r := resolver.empty_env().resolve(parsed.value)
         exports := r.env.extract_exports(parsed.value)
         items: Vector<ast.ImportItem> = [
-          .Type(
-            ast.ImportTypeItem.{
-              name: "Point",
-              alias: .None,
-              span: span.Span.{ file_id: 0, start: 0, end: 0 },
-            },
-          ),
+          .Type(ast.ImportTypeItem.{ name: "Point", alias: .None, span: span.new(0, 0, 0) }),
         ]
         env := resolver.empty_env()
         env = .merge_selective_imports("geom", "", exports, items)
@@ -2380,13 +2352,7 @@ pub fn suite() runner.Suite {
         r := resolver.empty_env().resolve(parsed.value)
         exports := r.env.extract_exports(parsed.value)
         items: Vector<ast.ImportItem> = [
-          .Value(
-            ast.ImportValueItem.{
-              name: "add",
-              alias: .None,
-              span: span.Span.{ file_id: 0, start: 0, end: 0 },
-            },
-          ),
+          .Value(ast.ImportValueItem.{ name: "add", alias: .None, span: span.new(0, 0, 0) }),
         ]
         env := resolver.empty_env()
         env = .merge_selective_imports("math", "test/math.tw", exports, items)

@@ -70,7 +70,7 @@ pub fn check_unused_imports(
               replacement := reconstruct_use_decl(decl, names)
 
               // As long as one name is left, the module is still loaded.
-              acts := replacement == "" and acts_on_load(decl.span.start)
+              acts := replacement == "" and acts_on_load(decl.span.start())
               (acts, removal(decl.span, replacement, acts))
             }
             (acts, edit_for_all) := without(unused.map(fn(u) { u._1 }))
@@ -98,12 +98,12 @@ pub fn check_unused_imports(
             },
           }
 
-          uses_extern := extern_functions[decl.span.start]
+          uses_extern := extern_functions[decl.span.start()]
             .unwrap_or([])
             .any(fn(name) { final_used.has(name) and !own_externs.has(name) })
 
           if alias != "" and !final_used.has(alias) and !uses_extern {
-            acts := acts_on_load(decl.span.start)
+            acts := acts_on_load(decl.span.start())
             result_items = .append(
               UnusedImportDiag.{
                 kind: .Warning(

@@ -213,7 +213,7 @@ pub fn render(report: Report, reg: registry.FileRegistry, config: RenderConfig) 
     .Some(pl) => case reg.line_col(pl.span) {
       .None => {},
       .Some(primary_lc) => {
-        fname := case reg.file_name(pl.span.file_id) {
+        fname := case reg.file_name(pl.span.file_id()) {
           .Some(n) => n,
           .None => "<unknown>",
         }

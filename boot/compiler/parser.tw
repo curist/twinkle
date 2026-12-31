@@ -2190,14 +2190,14 @@ fn parse_case_expr(c: Cursor) ExprParse {
     diagnostics_out = .append(diag.error(c.span(), "expected '{' after case expression"))
     expr := new_expr(
       c,
-      .Case(scrutinee, [], .{ open: c.span().start, brace: c.span().start, comma_at: .None }),
+      .Case(scrutinee, [], .{ open: c.span().start(), brace: c.span().start(), comma_at: .None }),
       c.span_through(start_pos),
     )
 
     return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
   }
 
-  open := c.span().start
+  open := c.span().start()
   c = .advance()
   arms: Vector<CaseArm> = []
   comma_at: Int? = .None
@@ -2226,14 +2226,14 @@ fn parse_case_expr(c: Cursor) ExprParse {
     comma_at = if c.kind() == .Comma {
       .None
     } else {
-      .Some(c.span_from(start_pos).end)
+      .Some(c.span_from(start_pos).end())
     }
     arms = .append(CaseArm.{ pattern: patt, expr: arm_expr, span: arm_span })
 
     if c.kind() == .Comma {
       c = .advance()
     } else if c.kind() != .RBrace {
-      eol_point := Span.{ file_id: arm_span.file_id, start: arm_span.end, end: arm_span.end }
+      eol_point := arm_span.last(0)
       diagnostics_out = .append(
         .Error(.MissingArmSeparator(.{ span: eol_point, next_span: c.span() })),
       )
@@ -2243,7 +2243,7 @@ fn parse_case_expr(c: Cursor) ExprParse {
   if c.kind() == .RBrace {
     expr := new_expr(
       c,
-      .Case(scrutinee, arms, .{ open, brace: c.span().start, comma_at }),
+      .Case(scrutinee, arms, .{ open, brace: c.span().start(), comma_at }),
       c.span_through(start_pos),
     )
 
@@ -2253,7 +2253,7 @@ fn parse_case_expr(c: Cursor) ExprParse {
   diagnostics_out = .append(diag.error(c.span(), "expected '}' to close case expression"))
   expr := new_expr(
     c,
-    .Case(scrutinee, arms, .{ open, brace: c.span().start, comma_at }),
+    .Case(scrutinee, arms, .{ open, brace: c.span().start(), comma_at }),
     c.span_from(start_pos),
   )
   .{ value: expr, cursor: c, diagnostics: diagnostics_out }
@@ -2313,7 +2313,7 @@ fn parse_cond_expr(c: Cursor) ExprParse {
     if c.kind() == .Comma {
       c = .advance()
     } else if c.kind() != .RBrace {
-      eol_point := Span.{ file_id: arm_span.file_id, start: arm_span.end, end: arm_span.end }
+      eol_point := arm_span.last(0)
       diagnostics_out = .append(
         .Error(.MissingArmSeparator(.{ span: eol_point, next_span: c.span() })),
       )
@@ -2547,7 +2547,7 @@ fn parse_prefix(c: Cursor) ExprParse {
       }
 
       diagnostics_out = .append(diag.error(c.span(), "expected ')'"))
-      expr.span.start = open_span.start
+      expr.span = open_span.merge(expr.span)
       .{ value: expr, cursor: c, diagnostics: diagnostics_out }
     },
     .LBracket => {
@@ -2997,7 +2997,7 @@ fn parse_expr_bp(c: Cursor, min_bp: Int) ExprParse {
       t1 := c.tokens[c.pos]
       t2 := c.tokens[c.pos + 1]
 
-      if t1.span.end == t2.span.start {
+      if t1.span.end() == t2.span.start() {
         // This is >> (shift right)
         shr_left_bp := 18
         shr_right_bp := 19
@@ -3632,7 +3632,11 @@ pub fn parse_tokens(
 
   module_doc := extract_module_doc(source)
   items := attach_doc_comments(source, state.items)
-  module_ast := Module.{ items, doc: module_doc, span: span.new(file_id, 0, source.len()) }
+  module_ast := Module.{
+    items,
+    doc: module_doc,
+    span: span.new(file_id, 0, tokens[tokens.len() - 1].span.end()),
+  }
   .{ value: module_ast, diagnostics: state.diagnostics }
 }
 
@@ -3640,11 +3644,11 @@ fn attach_doc_comments(source: String, items: Vector<Item>) Vector<Item> {
   collect item in items {
     case item {
       .Function(decl) => {
-        decl.doc = extract_doc_comment(source, decl.span.start)
+        decl.doc = extract_doc_comment(source, decl.span.start())
         .Function(decl)
       },
       .Type(decl) => {
-        decl.doc = extract_doc_comment(source, decl.span.start)
+        decl.doc = extract_doc_comment(source, decl.span.start())
         .Type(decl)
       },
       _ => item,

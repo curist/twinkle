@@ -169,7 +169,7 @@ pub fn agg(g: GroupBy, aggs: Vector<Aggregation>) Result<Table, String> {
   for key in order {
     case buckets[key] {
       .Some(idxs) => firsts = .append(idxs[0]),
-      .None => { return .Err("internal: missing bucket ${key}") },
+      .None => return .Err("internal: missing bucket ${key}"),
     }
   }
 
@@ -188,7 +188,7 @@ pub fn agg(g: GroupBy, aggs: Vector<Aggregation>) Result<Table, String> {
     for key in order {
       idxs := case buckets[key] {
         .Some(v) => v,
-        .None => { return .Err("internal: missing bucket ${key}") },
+        .None => return .Err("internal: missing bucket ${key}"),
       }
       cells = .append(a.apply(t, idxs))
     }

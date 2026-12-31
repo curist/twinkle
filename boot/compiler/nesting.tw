@@ -40,7 +40,7 @@ pub fn verify(m: AnfModule) {
     m.functions,
     fn(f) {
       at := try find_in(f.body)
-      .Some("branches in ${f.name} are nested too deeply, at ${at.start} in file ${at.file_id}")
+      .Some("branches in ${f.name} are nested too deeply, at ${at.start()} in file ${at.file_id()}")
     },
   )
   case fault {

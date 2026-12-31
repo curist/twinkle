@@ -5,6 +5,7 @@
 //! says so. So each end depends on one function only: an edit can move an end next to it, and all
 //! others stay where they are.
 
+use compiler.parts
 use lib.query.keys.{hash_text}
 
 // Lines of functions in a file: at least the first number, and on average both together. More files let
@@ -13,8 +14,15 @@ least_LINES := 5000
 
 further_LINES := 5000
 
-/// What decides the file of a function: its lines, and the other functions that it mentions.
+/// What decides the file of a function: its lines, and the functions that it mentions. Those that are in no file do not matter.
 pub type Placed = .{ lines: Int, mentions: Vector<String> }
+
+// The same with numbers, in the order of the names.
+type Numbered = .{ lines: Int, mentions: Vector<Int>, hash: Int }
+
+nobody := -1
+
+several := -2
 
 /// The functions of each file. A function that `goes_with_user` allows is beside the only one that
 /// mentions it. Clang can put it in place of the call there, and leave it out. `shared` are those that are
@@ -25,49 +33,70 @@ pub fn cut(
   goes_with_user: fn(String) Bool,
 ) Vector<Vector<String>> {
   names := functions.keys().sort()
-
-  // By the name of a function: the only one that mentions it, or nothing if there are more.
-  users: Dict<String, String?> = Dict.new()
-  for name in shared.keys() {
-    users[name] = .None
+  number_of: Dict<String, Int> = Dict.new()
+  for name, i in names {
+    number_of[name] = i
   }
-  for user in names {
-    for name in functions.get(user).unwrap().mentions {
-      if name != user {
-        users[name] = if users.has(name) {
-          .None
+  placed := parts.map(
+    names,
+    fn(name) {
+      f := functions.get(name).unwrap()
+      Numbered.{
+        lines: f.lines,
+        mentions: collect other in f.mentions {
+          if !number_of.has(other) {
+            continue
+          }
+          number_of.get(other).unwrap()
+        },
+        hash: hash_text(name) & 0xFFFFFFFF,
+      }
+    },
+  )
+
+  // The only one that mentions a function.
+  users := Vector.make(names.len(), nobody)
+  for name in shared.keys() {
+    case number_of[name] {
+      .Some(i) => users[i] = several,
+      .None => {},
+    }
+  }
+  for f, user in placed {
+    for i in f.mentions {
+      if i != user {
+        users[i] = if users[i] == nobody {
+          user
         } else {
-          .Some(user)
+          several
         }
       }
     }
   }
 
   // Functions that only mention each other have no host. Nothing calls them, so they are left out.
-  guests: Dict<String, Vector<String>> = Dict.new()
-  hosts: Vector<String> = []
-  for name in names {
-    user := users.get(name).unwrap_or(.None)
-    if user != .None and goes_with_user(name) {
-      user := user.unwrap()
-      guests[user] = guests.get(user).unwrap_or([]).append(name)
+  guests: Vector<Vector<Int>> = Vector.make(names.len(), [])
+  hosts: Vector<Int> = []
+  for name, i in names {
+    if users[i] >= 0 and goes_with_user(name) {
+      guests[users[i]] = .append(i)
     } else {
-      hosts = .append(name)
+      hosts = .append(i)
     }
   }
 
-  files: Vector<Vector<String>> = []
-  here: Vector<String> = []
+  files: Vector<Vector<Int>> = []
+  here: Vector<Int> = []
   lines := 0
-  for name in hosts {
-    group := with_guests(name, guests)
+  for host in hosts {
+    group := with_guests(host, guests)
     n := 0
     for member in group {
-      n = n + functions.get(member).unwrap().lines
+      n = n + placed[member].lines
     }
 
     // Long functions end a file more often, so files of long functions do not get larger.
-    chosen := (hash_text(name) & 0xFFFFFFFF) % further_LINES
+    chosen := placed[host].hash % further_LINES
     if lines >= least_LINES and chosen < n {
       files = .append(here)
       here = []
@@ -79,14 +108,16 @@ pub fn cut(
   if here.len() > 0 {
     files = .append(here)
   }
-  files
+  files.map(fn(file) {
+    file.map(fn(i) { names[i] })
+  })
 }
 
-fn with_guests(name: String, guests: Dict<String, Vector<String>>) Vector<String> {
-  group := [name]
+fn with_guests(host: Int, guests: Vector<Vector<Int>>) Vector<Int> {
+  group := [host]
   next := 0
   for next < group.len() {
-    group = .concat(guests.get(group[next]).unwrap_or([]))
+    group = .concat(guests[group[next]])
     next = .inc()
   }
   group

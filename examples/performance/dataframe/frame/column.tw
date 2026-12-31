@@ -242,7 +242,7 @@ fn first_non_null(cells: Vector<Scalar>) Scalar? {
   for c in cells {
     case c {
       .CNull => {},
-      _ => { return .Some(c) },
+      _ => return .Some(c),
     }
   }
 
@@ -256,7 +256,7 @@ fn pack_ints(cells: Vector<Scalar>, nulls: Vector<Bool>) Result<Column, String> 
     case c {
       .CInt(n) => data = .append(n),
       .CNull => data = .append(0),
-      _ => { return .Err("mixed cell types in from_cells (expected Int)") },
+      _ => return .Err("mixed cell types in from_cells (expected Int)"),
     }
   }
 
@@ -271,7 +271,7 @@ fn pack_floats(cells: Vector<Scalar>, nulls: Vector<Bool>) Result<Column, String
       .CFloat(f) => data = .append(f),
       .CInt(n) => data = .append(n.to_float()),
       .CNull => data = .append(0.0),
-      _ => { return .Err("mixed cell types in from_cells (expected Float)") },
+      _ => return .Err("mixed cell types in from_cells (expected Float)"),
     }
   }
 
@@ -285,7 +285,7 @@ fn pack_strs(cells: Vector<Scalar>, nulls: Vector<Bool>) Result<Column, String> 
     case c {
       .CStr(s) => data = .append(s),
       .CNull => data = .append(""),
-      _ => { return .Err("mixed cell types in from_cells (expected Str)") },
+      _ => return .Err("mixed cell types in from_cells (expected Str)"),
     }
   }
 
@@ -299,7 +299,7 @@ fn pack_bools(cells: Vector<Scalar>, nulls: Vector<Bool>) Result<Column, String>
     case c {
       .CBool(b) => data = .append(b),
       .CNull => data = .append(false),
-      _ => { return .Err("mixed cell types in from_cells (expected Bool)") },
+      _ => return .Err("mixed cell types in from_cells (expected Bool)"),
     }
   }
 

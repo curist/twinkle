@@ -127,17 +127,17 @@ fn entry(s: Sources, own: String?, l: RawLine) (Sources, LineEntry) {
 
 // The place is in the function `own`, or else its origin has the name of the function that it is in.
 fn origin_of(s: Sources, own: String?, at: Span) (Sources, Int) {
-  name := enclosing_function.name_at(s.parts_of(at.file_id), at.start)
+  name := enclosing_function.name_at(s.parts_of(at.file_id()), at.start())
   if own.is_none() or own == .Some(name) {
     name = ""
   }
-  key := "${at.file_id} ${name}"
+  key := "${at.file_id()} ${name}"
   case s.known[key] {
     .Some(i) => (s, i),
     .None => {
       i := s.origins.len()
       s.known[key] = i
-      path := s.files[at.file_id].map(fn(f) { f.path }).unwrap_or("")
+      path := s.files[at.file_id()].map(fn(f) { f.path }).unwrap_or("")
       s.origins = .append(.{ path, function: name })
       (s, i)
     },

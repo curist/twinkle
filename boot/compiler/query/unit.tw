@@ -574,7 +574,7 @@ pub fn published_before(unit: Unit, key: Int) UnitResult? {
 // Whether something may happen because the `use` statement at `use_start` loads its module.
 fn import_acts_on_load(unit: Unit, dep_plan: DependencyPlan, use_start: Int) Bool {
   loaded := dep_plan.dependencies.filter(fn(dep) { dep.kind == .Import
-    and dep.span.start == use_start })
+    and dep.span.start() == use_start })
   loaded.len() == 0
     or loaded.any(fn(dep) { unit.interfaces[dep.canonical_path]
       .map(fn(i) { i.acts_on_load })
@@ -592,7 +592,7 @@ fn imported_extern_functions(unit: Unit, dep_plan: DependencyPlan) Dict<Int, Vec
     }
 
     case unit.interfaces[dep.canonical_path] {
-      .Some(interface) => found[dep.span.start] = collect f in interface.exports.functions {
+      .Some(interface) => found[dep.span.start()] = collect f in interface.exports.functions {
         if f.sig.extern_module.is_none() {
           continue
         }
@@ -610,7 +610,7 @@ fn imported_extern_functions(unit: Unit, dep_plan: DependencyPlan) Dict<Int, Vec
 fn extern_blocks_of(unit: Unit, dep_plan: DependencyPlan) test_blocks.Namespaces {
   functions := unit.imported_extern_functions(dep_plan)
   fn(decl) {
-    functions[decl.span.start].unwrap_or([]).map(fn(name) { name.split(".")[0] })
+    functions[decl.span.start()].unwrap_or([]).map(fn(name) { name.split(".")[0] })
   }
 }
 

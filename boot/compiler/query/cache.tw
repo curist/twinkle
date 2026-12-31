@@ -23,6 +23,7 @@ use compiler.query.type_registry
 use compiler.resolver
 use lib.graph.dependency
 use lib.source.diagnostics.{DiagKind}
+use lib.source.span
 
 /// `source` is the text that the tree has its positions in.
 pub type ParsedModule = .{ source: String, module: ast.Module, diagnostics: Vector<DiagKind> }
@@ -102,15 +103,20 @@ pub type FileSourceRecord = .{ file_id: Int, path: String, source: String }
 pub type FileIdAlloc = .{ store: Store, file_id: Int }
 
 // Return the stable file_id for a canonical path, allocating the next id on
-// first sight. Callers thread the returned store forward.
-pub fn file_id_for(store: Store, path: String) FileIdAlloc {
+// first sight, as long as there are any. Callers thread the returned store forward.
+pub fn file_id_for(store: Store, path: String) Result<FileIdAlloc, String> {
   case store.file_ids[path] {
-    .Some(id) => .{ store, file_id: id },
+    .Some(id) => .Ok(.{ store, file_id: id }),
     .None => {
       id := store.next_file_id
+
+      if id >= span.max_files {
+        return .Err("this is one file too many, there can be ${span.max_files}")
+      }
+
       store.file_ids[path] = id
       store.next_file_id = id + 1
-      .{ store, file_id: id }
+      .Ok(.{ store, file_id: id })
     },
   }
 }

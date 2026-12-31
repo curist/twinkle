@@ -51,21 +51,27 @@ fn with_point(text: String) String {
   }
 }
 
-/// `bytes` as strings of C, one for each line of the output.
-pub fn string_lines(bytes: Vector<Byte>) Vector<String> {
-  lines: Vector<String> = []
-  line := ""
-  for b in bytes {
-    line = .concat(character(b))
-    if line.len() >= 100 {
-      lines = .append("\"${line}\"")
-      line = ""
-    }
+// A line of the output has so many bytes, whatever they look like there. So each line can be written by itself.
+bytes_IN_LINE := 40
+
+/// The numbers of the lines for so many bytes. There is at least one line.
+pub fn string_lines(count: Int) Vector<Int> {
+  collect i in 0..((count + bytes_IN_LINE - 1) / bytes_IN_LINE).max(1) {
+    i
   }
-  if line != "" or lines.len() == 0 {
-    lines = .append("\"${line}\"")
+}
+
+/// One of the `string_lines` of `bytes`, as a string of C. All of them together are one string.
+pub fn string_line(bytes: Vector<Byte>, line: Int) String {
+  text := "\""
+  for i in line * bytes_IN_LINE..((line + 1) * bytes_IN_LINE).min(bytes.len()) {
+    text = .concat(characters[bytes[i].to_int()])
   }
-  lines
+  text.concat("\"")
+}
+
+characters: Vector<String> = collect i in 0..256 {
+  character(Byte.from_int(i).unwrap())
 }
 
 fn character(b: Byte) String {

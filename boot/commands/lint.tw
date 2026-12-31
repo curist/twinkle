@@ -127,7 +127,7 @@ pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
         findings = .append(
           .{
             path: d.identity.path,
-            start: d.kind.span().start,
+            start: d.kind.span().start(),
             message: d.kind.message(),
             rule: "unused-imports",
             edits: parse_fix_edits(d.data),
@@ -150,7 +150,7 @@ pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
     findings = .append(
       .{
         path: h.path,
-        start: rewrite.span(h.rewrite).start,
+        start: rewrite.span(h.rewrite).start(),
         message: rewrite.message(h.rewrite),
         rule: rewrite.rule(h.rewrite),
         edits,
@@ -164,7 +164,7 @@ pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
     findings = .append(
       .{
         path: h.path,
-        start: h.finding.span.start,
+        start: h.finding.span.start(),
         message: h.finding.message,
         rule: h.finding.rule,
         edits: h.finding.edits,

@@ -18,7 +18,7 @@ pub fn workspace_edit_response(edits: Vector<FileEdit>, index_for: fn(String) li
       .Some(i) => i,
       .None => continue,
     }
-    range := lsp_range.byte_range_to_lsp_range(idx, planned.span.start, planned.span.end)
+    range := lsp_range.byte_range_to_lsp_range(idx, planned.span.start(), planned.span.end())
     edit := json.object([("range", range), ("newText", .Str(planned.new_text))])
 
     existing := case by_uri[planned.uri] {

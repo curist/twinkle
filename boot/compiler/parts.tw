@@ -19,9 +19,10 @@ type Setting = .{
 
 setting := Cell.new(Setting.{ tasks: Task.parallelism(), before_run: fn(_) {} })
 
-// Things differ in how long they take. So a task that has finished a run takes the next one, and there are more
-// runs than tasks.
-runs_for_each_other_task := 8
+// Things differ in how long they take, and large functions are often beside each other. So a task that has finished a run
+// takes the next one, and there are many more runs than tasks. With twice as many, putting the results together costs nearly as much
+// as waiting for the last run (`tools/native/phase_count.py`).
+runs_for_each_other_task := 16
 
 /// `f` of each of `things`, in their order.
 pub fn map<T, R>(things: Vector<T>, f: fn(T) R) Vector<R> {

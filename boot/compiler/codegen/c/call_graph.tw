@@ -1,118 +1,176 @@
 //! Which functions of a program can run while another one does.
 //!
 //! A function value can lead to every function of its type that is used as a value.
+//!
+//! The nodes are numbers. So a name is looked up once for each place where it is, by the task that reads the function, and all
+//! that follows from the whole graph, which is work for one task, needs no names.
 
 use compiler.codegen.c.type_ids.{TypeIds}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.refs.{Refs, fold_refs}
 use compiler.codegen.wasm_ir.{Instr}
+use compiler.graph_scc
 use compiler.parts
 
-/// The nodes are functions, by `func_node`, and types of functions. An edge leads from a function to all that it
-/// calls, and from a type to the functions that a value of it can be.
+/// The nodes are the functions of the module in their order, then those of the host, then the types of functions. An edge
+/// leads from a function to all that it calls, and from a type to the functions that a value of it can be. It is there
+/// once for each call.
 pub type CallGraph = .{
-  nodes: Vector<String>,
-  edges: Dict<String, Vector<String>>,
-  // The node of each type of functions, by its name.
-  types: Dict<String, String>,
+  // The names of the functions of the module.
+  functions: Vector<String>,
+  // The node of each function, also of those of the host, and that of each type by its name. Types that are the same
+  // have several names.
+  of_function: Dict<String, Int>,
+  of_type: Dict<String, Int>,
+  first_type: Int,
+  edges: Vector<Vector<Int>>,
+  // Those for calls that give up the frame, and all of types.
+  last_calls: Vector<Vector<Int>>,
 }
 
-pub fn func_node(sym: String) String {
-  "f ${sym}"
-}
-
-/// The function that `node` stands for, if it is not a type.
-pub fn function_of(node: String) String? {
-  if node.starts_with("f ") {
-    .Some(node.slice(2, node.len()))
-  } else {
-    .None
-  }
-}
+type Mentions = .{ calls: Vector<Int>, last_calls: Vector<Int>, values: Vector<Int> }
 
 pub fn call_graph(ids: TypeIds, linked: LinkedModule) CallGraph {
-  // Types that are the same have several names.
-  types: Dict<String, String> = Dict.new()
+  g := CallGraph.{
+    functions: linked.funcs.map(fn(f) { f.name }),
+    of_function: Dict.new(),
+    of_type: Dict.new(),
+    first_type: linked.funcs.len() + linked.imports.len(),
+    edges: [],
+    last_calls: [],
+  }
+  for f, i in linked.funcs {
+    g.of_function[f.name] = i
+  }
+  for imp, i in linked.imports {
+    g.of_function[imp.as_sym] = linked.funcs.len() + i
+  }
+
+  // By the text that is the same for the same types.
+  type_nodes: Dict<String, Int> = Dict.new()
   for td in linked.types {
     case td {
-      .FuncType(name, params, results) => types[name] = type_node(
-        ids.signature_text(params, results),
-      ),
+      .FuncType(name, params, results) => {
+        text := ids.signature_text(params, results)
+        if !type_nodes.has(text) {
+          type_nodes[text] = g.first_type + type_nodes.len()
+        }
+        g.of_type[name] = type_nodes[text].unwrap()
+      },
       _ => {},
     }
   }
-  type_of: Dict<String, String> = Dict.new()
-  g := CallGraph.{ nodes: [], edges: Dict.new(), types }
-  for f in linked.funcs {
-    type_of[f.name] = type_node(ids.signature_text(f.params, f.results))
-    g.nodes = .append(func_node(f.name))
-  }
-  there: Dict<String, Bool> = Dict.new()
-  for node in types.values() {
-    there[node] = true
-  }
-  g.nodes = .concat(there.keys())
 
-  (edges, values) := parts.gather(
-    linked.funcs,
-    fn(funcs) {
-      edges: Dict<String, Vector<String>> = Dict.new()
-      values: Dict<String, Bool> = Dict.new()
-      for f in funcs {
-        m := g.mentions(f.body, .{ calls: [], values })
-        values = m.values
-        edges[func_node(f.name)] = m.calls
+  found := parts.map(linked.funcs, fn(f) { g.mentions(f.body) })
+  is_value := Vector.make(linked.funcs.len(), false)
+  for body in found
+    .map(fn(m) { m.values })
+    .concat(linked.globals.map(fn(x) { g.mentions(x.init).values })) {
+    for node in body {
+      // Those of the host have no type here.
+      if node < is_value.len() {
+        is_value[node] = true
       }
-      (edges, values)
-    },
-    fn(all, more) {
-      (edges, values) := all
-      (more_edges, more_values) := more
-      (edges.merge(more_edges), values.merge(more_values))
-    },
-  )
-  g.edges = edges
-  for global in linked.globals {
-    values = g.mentions(global.init, .{ calls: [], values }).values
-  }
-  for sym in values.keys() {
-    case type_of[sym] {
-      .Some(ty) => g.edges[ty] = g.edges.get(ty).unwrap_or([]).append(func_node(sym)),
-      // A function of the host.
-      .None => {},
     }
   }
+  of_types: Vector<Vector<Int>> = Vector.make(type_nodes.len(), [])
+  for f, i in linked.funcs {
+    if is_value[i] {
+      case type_nodes[ids.signature_text(f.params, f.results)] {
+        .Some(node) => of_types[node - g.first_type] = .append(i),
+        // Nobody calls values of this type.
+        .None => {},
+      }
+    }
+  }
+  no_calls: Vector<Vector<Int>> = Vector.make(linked.imports.len(), [])
+  g.edges = found.map(fn(m) { m.calls }).concat(no_calls).concat(of_types)
+  g.last_calls = found.map(fn(m) { m.last_calls }).concat(no_calls).concat(of_types)
   g
 }
 
-fn type_node(text: String) String {
-  "t ${text}"
+pub fn is_type(g: CallGraph, node: Int) Bool {
+  node >= g.first_type
+}
+
+/// The name of the function `node`, if it is one of the module.
+pub fn name_of(g: CallGraph, node: Int) String? {
+  g.functions.get(node)
 }
 
 /// What an instruction calls that refers to `r`.
-pub fn callee(g: CallGraph, r: Refs) String? {
+pub fn callee(g: CallGraph, r: Refs) Int? {
   case r {
-    .Calls(sym, _) => .Some(func_node(sym)),
-    .CallsValue(ty, _) => .Some(g.types.get(ty).unwrap()),
+    .Calls(sym, _) => g.of_function[sym],
+    .CallsValue(ty, _) => g.of_type[ty],
     _ => .None,
   }
 }
 
-type Mentions = .{ calls: Vector<String>, values: Dict<String, Bool> }
-
-fn mentions(g: CallGraph, body: Vector<Instr>, m: Mentions) Mentions {
+fn mentions(g: CallGraph, body: Vector<Instr>) Mentions {
   fold_refs(
     body,
-    m,
+    Mentions.{ calls: [], last_calls: [], values: [] },
     fn(m, r: Refs) {
       case r {
-        .TakesFunction(sym) => m.values[sym] = true,
-        _ => case g.callee(r) {
-          .Some(node) => m.calls = .append(node),
-          .None => {},
-        },
+        .TakesFunction(sym) => m.values = .append(known(g.of_function[sym], sym)),
+        .Calls(sym, .Kept) => m.calls = .append(known(g.of_function[sym], sym)),
+        .CallsValue(ty, .Kept) => m.calls = .append(known(g.of_type[ty], ty)),
+        .Calls(sym, .GivenUp) => m = .add_last(known(g.of_function[sym], sym)),
+        .CallsValue(ty, .GivenUp) => m = .add_last(known(g.of_type[ty], ty)),
+        .Nothing => {},
+        .Bodies(_, _) => {},
+        .Makes(_) => {},
+        .MakesFromData(_, _) => {},
+        .Uses(_) => {},
+        .Copies(_, _) => {},
+        .Tests(_) => {},
+        .NullOf(_) => {},
+        .Global(_) => {},
       }
       m
     },
   )
+}
+
+fn add_last(m: Mentions, node: Int) Mentions {
+  m.calls = .append(node)
+  m.last_calls = .append(node)
+  m
+}
+
+fn known(node: Int?, name: String) Int {
+  case node {
+    .Some(n) => n,
+    .None => error("C backend: nobody has ${name}"),
+  }
+}
+
+// ── Circles ────────────────────────────────────────────────────────────
+
+/// The circles of a graph: nodes that can all lead to each other.
+pub type Circles = .{
+  nodes: Vector<Vector<Int>>,
+  // The number of the circle that each node is in, or -1.
+  of_node: Vector<Int>,
+}
+
+/// The circles with only those nodes for which `there` has true.
+pub fn circles(edges: Vector<Vector<Int>>, there: Vector<Bool>) Circles {
+  found := Circles.{ nodes: [], of_node: Vector.make(edges.len(), -1) }
+  for group in graph_scc.components(edges, there) {
+    first := group[0]
+    if group.len() > 1 or edges[first].contains(first) {
+      for node in group {
+        found.of_node[node] = found.nodes.len()
+      }
+      found.nodes = .append(group)
+    }
+  }
+  found
+}
+
+/// Whether an edge from `a` to `b` stays in a circle.
+pub fn is_inside(c: Circles, a: Int, b: Int) Bool {
+  c.of_node[a] >= 0 and c.of_node[a] == c.of_node[b]
 }

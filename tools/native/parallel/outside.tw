@@ -223,18 +223,20 @@ case args[1] {
   "files" => println(all_of(use_files)),
   "programs" => println(all_of(run_programs)),
   "sleepers" => println(all_of(sleep_often)),
-  // While one sleeps, a thread waits for the end of that, and has to hear of another one that is due earlier.
+  // While one sleeps, a thread waits for the end of that, and has to hear of another one that is due earlier. The first one sleeps longer than
+  // any machine needs for the rest, and the program ends without it. Each calculation is twice as long as the one before, so that the other
+  // thread waits by the end of one of them, however slow it is to begin.
   "two sleepers" => {
-    long := Task.spawn(fn() {
-      time.sleep(20)
-      1
-    })
+    _ := Task.spawn(fn() { time.sleep(3600000) })
     sum := 0
-    for _ in 0..4 {
-      sum = sum + calculate(100000)
+    steps := 100000
+    for _ in 0..9 {
+      sum = sum + calculate(steps)
       time.sleep(1)
+      steps = steps * 2
     }
-    println(sum + long.await())
+    println(sum)
+    proc.exit(0)
   },
   "connections" => println(with_server("127.0.0.1")),
   "names" => println(with_server("localhost")),

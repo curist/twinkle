@@ -54,12 +54,12 @@ pub type Report = .{
 pub fn primary_file_id(rep: Report) Int? {
   for l in rep.labels {
     if l.is_primary {
-      return .Some(l.span.file_id)
+      return .Some(l.span.file_id())
     }
   }
 
   if rep.labels.len() > 0 {
-    return .Some(rep.labels[0].span.file_id)
+    return .Some(rep.labels[0].span.file_id())
   }
 
   .None

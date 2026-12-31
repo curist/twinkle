@@ -13,19 +13,19 @@ use lib.text.lines
 /// Add `items` to a selective import that the file has.
 pub fn extend_import(decl: UseDecl, items: Vector<ImportItem>, source: String) FixEdit {
   known := decl.items.unwrap_or([])
-  written := source.slice(decl.span.start, decl.span.end)
+  written := source.slice(decl.span.start(), decl.span.end())
 
   // Printing the statement again would lose a comment in it.
   if known.len() > 0 and written.contains("//") {
     (_, _, last) := known[known.len() - 1].parts()
     names := items.map(item_text).join(", ")
-    return .{ start: last.end, end: last.end, replacement: ", ${names}" }
+    return .{ start: last.end(), end: last.end(), replacement: ", ${names}" }
   }
 
   decl.items = .Some(known.concat(items))
   .{
-    start: decl.span.start,
-    end: decl.span.end,
+    start: decl.span.start(),
+    end: decl.span.end(),
     replacement: lines.with_newlines(import_text(decl), lines.newline_of(source)),
   }
 }
@@ -56,7 +56,7 @@ pub fn insert_import(module: Module, decl: UseDecl, source: String) FixEdit {
       } else {
         "${newline}${newline}"
       }
-      insertion(end_with_comment(source, other.span.end), "${gap}${text}")
+      insertion(end_with_comment(source, other.span.end()), "${gap}${text}")
     },
     .None => {
       gap := if import_group(uses[0]) == import_group(decl) {
@@ -64,7 +64,7 @@ pub fn insert_import(module: Module, decl: UseDecl, source: String) FixEdit {
       } else {
         "${newline}${newline}"
       }
-      insertion(uses[0].span.start, "${text}${gap}")
+      insertion(uses[0].span.start(), "${text}${gap}")
     },
   }
 }
@@ -73,7 +73,7 @@ pub fn insert_import(module: Module, decl: UseDecl, source: String) FixEdit {
 /// have some.
 pub fn insert_below_imports(module: Module, text: String, source: String) FixEdit {
   newline := lines.newline_of(source)
-  end := first_imports(module).fold(0, fn(at, decl) { at.max(decl.span.end) })
+  end := first_imports(module).fold(0, fn(at, decl) { at.max(decl.span.end()) })
   insertion(
     end_with_comment(source, end),
     "${newline}${newline}${lines.with_newlines(text, newline)}",
@@ -83,11 +83,11 @@ pub fn insert_below_imports(module: Module, text: String, source: String) FixEdi
 /// Take out an import, or the names of it that the edit leaves out.
 pub fn import_removal(text: String, edit: ImportEdit) FixEdit {
   .{
-    start: edit.use_span.start,
+    start: edit.use_span.start(),
     end: if edit.replacement == "" {
-      lines.end_of_removed(text, edit.use_span.start, edit.use_span.end)
+      lines.end_of_removed(text, edit.use_span.start(), edit.use_span.end())
     } else {
-      edit.use_span.end
+      edit.use_span.end()
     },
     replacement: edit.replacement,
   }
@@ -186,5 +186,5 @@ fn first_import(module: Module, text: String, source: String, newline: String) F
 }
 
 fn first_byte(item: Item) Int {
-  item.item_span().start
+  item.item_span().start()
 }

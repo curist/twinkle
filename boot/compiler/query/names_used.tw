@@ -18,7 +18,7 @@ pub fn names_used(module: Module) Vector<Vector<String>> {
 
   for site in occurrence_build.build_lexical("", "", module).occurrences {
     case site.symbol_key {
-      .Local(_, _) => locals[site.span.start] = true,
+      .Local(_, _) => locals[site.span.start()] = true,
       _ => {},
     }
   }
@@ -111,7 +111,7 @@ fn in_stmt(used: Used, stmt: Stmt) Used {
     .Let(ls) => {
       used = .in_annotation(ls.ty)
 
-      if ls.is_rebind and !used.locals.has(ls.name_span.start) {
+      if ls.is_rebind and !used.locals.has(ls.name_span.start()) {
         used = .note(ls.name)
       }
     },
@@ -124,7 +124,7 @@ fn in_stmt(used: Used, stmt: Stmt) Used {
 
 fn in_expr(used: Used, expr: Expr) Used {
   case expr.kind {
-    .Ident(name) => if !used.locals.has(expr.name_span.start) {
+    .Ident(name) => if !used.locals.has(expr.name_span.start()) {
       used = .note(name)
     },
     .Record(entries) => used = .in_entries(entries),
@@ -140,7 +140,7 @@ fn in_expr(used: Used, expr: Expr) Used {
 // `.{ name }` uses a value without an expression for it.
 fn in_entries(used: Used, entries: Vector<RecordEntry>) Used {
   for entry in entries {
-    if entry.value.is_none() and !used.locals.has(entry.span.start) {
+    if entry.value.is_none() and !used.locals.has(entry.span.start()) {
       used = .note(entry.name)
     }
   }

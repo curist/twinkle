@@ -24,6 +24,7 @@
 
 use compiler.codegen.c.body.{empty_body, start_label}
 use compiler.codegen.c.c_calls.{call_files, call_name}
+use compiler.codegen.c.call_graph.{CallGraph, call_graph}
 use compiler.codegen.c.call_table.{file_prefix, table_name}
 use compiler.codegen.c.checks.{with_checks}
 use compiler.codegen.c.collector.{
@@ -34,7 +35,7 @@ use compiler.codegen.c.declarations.{declare, head, host_name, type_lines}
 use compiler.codegen.c.files.{Placed, cut}
 use compiler.codegen.c.host.{has_c_version, without}
 use compiler.codegen.c.instructions.{Context, data_symbol, global_symbol, unsupported_instr}
-use compiler.codegen.c.literals.{string_lines}
+use compiler.codegen.c.literals.{string_line, string_lines}
 use compiler.codegen.c.names.{c_name}
 use compiler.codegen.c.signatures.{signatures}
 use compiler.codegen.c.uses.{Uses, no_uses}
@@ -75,15 +76,16 @@ pub fn emit_c(linked: LinkedModule, options: Options) Result<Vector<CFile>, Vect
   }
 
   types := types_of(linked.types)
+  calls := call_graph(types.ids, linked)
   linked = case linked.switches {
     .AtWaits => if starts_tasks(linked) {
       error("this program with tasks was not compiled for a native build")
     } else {
       linked
     },
-    .Anywhere => with_checks(types, linked),
+    .Anywhere => with_checks(linked, calls),
   }
-  ctx := module_context(types, linked, options.prefix)
+  ctx := module_context(types, linked, calls, options.prefix)
   traced := options.traced_from.is_some()
   written := functions(ctx, linked.funcs)
   of_program := program_uses(ctx, linked)
@@ -173,11 +175,12 @@ fn unsupported(linked: LinkedModule, missing_hosts_trap: Bool) Vector<String> {
   problems
 }
 
-pub fn module_context(ts: Types, linked: LinkedModule, prefix: String) Context {
+/// `calls` is the graph of `linked`, or of what it was before it got its checks.
+pub fn module_context(ts: Types, linked: LinkedModule, calls: CallGraph, prefix: String) Context {
   ctx := Context.{
     types: ts,
     switches: linked.switches,
-    signatures: signatures(ts, linked),
+    signatures: signatures(ts, linked, calls),
     names: Dict.new(),
     globals: Dict.new(),
     data_sizes: Dict.new(),
@@ -198,12 +201,18 @@ pub fn module_context(ts: Types, linked: LinkedModule, prefix: String) Context {
     ctx.func_params[imp.as_sym] = imp.params
     ctx.func_results[imp.as_sym] = imp.results
   }
-  for f in linked.funcs {
-    ctx.names[f.name] = if is_in_c(f.name) {
-      c_name(f.name)
-    } else {
-      "${prefix}${c_name(f.name)}"
-    }
+  names := parts.map(
+    linked.funcs,
+    fn(f) {
+      if is_in_c(f.name) {
+        c_name(f.name)
+      } else {
+        "${prefix}${c_name(f.name)}"
+      }
+    },
+  )
+  for f, i in linked.funcs {
+    ctx.names[f.name] = names[i]
     ctx.func_params[f.name] = f.params
     ctx.func_results[f.name] = f.results
   }
@@ -260,8 +269,7 @@ most_LINES_OF_COPY := 8
 fn files_of(written: Dict<String, Written>, shared: Dict<String, Bool>) Vector<Vector<String>> {
   functions: Dict<String, Placed> = Dict.new()
   for name, w in written {
-    mentions := w.uses.functions.keys().filter(fn(f) { written.has(f) })
-    functions[name] = .{ lines: w.body.len(), mentions }
+    functions[name] = .{ lines: w.body.len(), mentions: w.uses.functions.keys() }
   }
   cut(
     functions,
@@ -409,7 +417,7 @@ fn position_lines(
   functions := collect c, i in code {
     native_positions.FunctionLines.{ name: c.name, lines: located.lines[i] }
   }
-  bytes := native_positions.encode(root, located.origins, functions)
+  bytes := native_positions.encode(root, located.origins, functions, parts.runs)
 
   // The names are those in the assembly, on any system.
   ["#ifdef TW_TRACES"]
@@ -423,9 +431,14 @@ fn position_lines(
     .append("  0};")
     .append("const size_t tw_positions_size = ${bytes.len()};")
     .append("const char tw_positions[] =")
-    .concat(collect l in string_lines(bytes) {
-      "  ${l}"
-    })
+    .concat(
+      parts.map(
+        string_lines(bytes.len()),
+        fn(line) {
+          "  ${string_line(bytes, line)}"
+        },
+      ),
+    )
     .append("  ;")
     .append("#endif")
 }
@@ -436,7 +449,8 @@ pub fn emit_collector(collector: LinkedModule) CFile {
 }
 
 fn collector_lines(collector: LinkedModule) Vector<String> {
-  ctx := module_context(types_of(collector.types), collector, "")
+  types := types_of(collector.types)
+  ctx := module_context(types, collector, call_graph(types.ids, collector), "")
   for name, c_name in collector_names(collector) {
     if !is_in_c(name) {
       ctx.names[name] = c_name
@@ -569,39 +583,49 @@ fn variables(linked: LinkedModule) Vector<GlobalDef> {
   linked.globals.filter(fn(g) { place_in_state(g).is_none() })
 }
 
-fn data_lines(ctx: Context, linked: LinkedModule) Vector<String> {
-  lines: Vector<String> = []
-  for d in linked.data {
-    lines = .append("TW_LOCAL const char ${ctx.name_of(data_symbol(d.name))}[] =")
-    for l in string_lines(d.bytes) {
-      lines = .append("  ${l}")
-    }
-    lines = .append("  ;")
-  }
-  lines
+pub fn data_lines(ctx: Context, linked: LinkedModule) Vector<String> {
+  parts.map(
+    linked.data,
+    fn(d) {
+      lines := string_lines(d.bytes.len())
+        .map(fn(line) {
+          "  ${string_line(d.bytes, line)}"
+        })
+        .join("\n")
+      "TW_LOCAL const char ${ctx.name_of(data_symbol(d.name))}[] =\n${lines}\n  ;"
+    },
+  )
 }
 
 // Clang takes much longer for one function without branches than for the same lines in several.
 most_GLOBALS_IN_FUNCTION := 50
 
 // Global values in their order, then the runtime, then the program itself.
-fn main_lines(ctx: Context, linked: LinkedModule, starts: Vector<String>) Vector<String> {
-  functions: Vector<String> = []
-  calls: Vector<String> = []
-  b := empty_body()
+pub fn main_lines(ctx: Context, linked: LinkedModule, starts: Vector<String>) Vector<String> {
   globals := variables(linked)
-  for g, i in globals {
-    b = ctx.instrs(g.init, b)
-    b = .drop_operands(1).line("${ctx.name_of(global_symbol(g.name))} = ${b.peek(0).expr.text()};")
-    if (i + 1) % most_GLOBALS_IN_FUNCTION == 0 or i + 1 == globals.len() {
-      functions = .append("").append("static __attribute__((noinline)) void globals_${i}(void) {").concat(
-        b.lines,
-      ).append("}")
-      calls = .append("  globals_${i}();")
-      b = empty_body()
+  ends := collect i in 0..globals.len() {
+    if (i + 1) % most_GLOBALS_IN_FUNCTION != 0 and i + 1 != globals.len() {
+      continue
     }
+    i + 1
   }
-  b = ctx.instrs(starts.map(fn(sym) { Instr.Call(sym) }), empty_body())
+  functions := parts.map(
+    ends,
+    fn(end) {
+      b := empty_body()
+      for g in globals.slice((end - 1) / most_GLOBALS_IN_FUNCTION * most_GLOBALS_IN_FUNCTION, end) {
+        b = ctx.instrs(g.init, b)
+        b = .drop_operands(1).line(
+          "${ctx.name_of(global_symbol(g.name))} = ${b.peek(0).expr.text()};",
+        )
+      }
+      "\nstatic __attribute__((noinline)) void globals_${end - 1}(void) {\n${b.lines.join("\n")}\n}"
+    },
+  )
+  calls := ends.map(fn(end) {
+    "  globals_${end - 1}();"
+  })
+  b := ctx.instrs(starts.map(fn(sym) { Instr.Call(sym) }), empty_body())
   memory := case linked.memories.get(0) {
     .Some(m) => "${m.min_pages}, ${m.max_pages.unwrap_or(65536)}",
     .None => "0, 0",

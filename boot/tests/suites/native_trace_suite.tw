@@ -105,6 +105,10 @@ fn line(offset: Int, line: Int) LineEntry {
   .{ offset, origin: 0, line, column: 3, width: 2 }
 }
 
+fn in_one_run(things: Vector<Int>, f: fn(Vector<Int>) Vector<Byte>) Vector<Vector<Byte>> {
+  [f(things)]
+}
+
 fn positions() Vector<Byte> {
   native_positions.encode(
     "/no/such/folder",
@@ -114,6 +118,7 @@ fn positions() Vector<Byte> {
       .{ name: "user__$main::inner", lines: [line(6, 9)] },
       .{ name: "user__$main::other", lines: [line(2, 6)] },
     ],
+    in_one_run,
   )
 }
 
@@ -133,13 +138,23 @@ fn test_positions() Result<Void, String> {
 // Each name shares its start with the one before.
 fn test_names() Result<Void, String> {
   names := ["user__$b::x", "user__$a::f<Int>", "user__$a::f", "user__$a::f.fn1", "user__$a::g"]
-  bytes := native_positions.encode(
+  functions := names.map(fn(name) {
+    native_positions.FunctionLines.{ name, lines: [] }
+  })
+  bytes := native_positions.encode("", [], functions, in_one_run)
+
+  // Also with the one before in another run.
+  each := native_positions.encode(
     "",
     [],
-    names.map(fn(name) {
-      native_positions.FunctionLines.{ name, lines: [] }
-    }),
+    functions,
+    fn(things, f) {
+      things.map(fn(i) {
+        f([i])
+      })
+    },
   )
+  try assert.equal(each, bytes)
   p := try native_positions.decode(bytes).ok_or("does not decode")
   for name in names {
     found := p.functions_with([key_of(c_name(name))])

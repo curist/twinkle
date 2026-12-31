@@ -23,6 +23,7 @@ use compiler.tokens.{Token}
 use lib.lsp.server_core
 use lib.lsp.server_core.{State}
 use lib.source.diagnostics.{has_errors}
+use lib.source.span
 use lib.source.span.{Span}
 use lib.text.line_index
 
@@ -324,7 +325,7 @@ fn hover_now(client: Client, uri: String, offset: Int) HoverNow {
   hover := Hover.{
     code: text.slice(0, code_end),
     doc: text.slice(text.len().min(code_end + 2), text.len()),
-    span: .{ file_id: 0, start: offset_of("start"), end: offset_of("end") },
+    span: span.new(0, offset_of("start"), offset_of("end")),
   }
   .{ client, hover: .Some(hover) }
 }
@@ -377,7 +378,7 @@ fn compare_with_last(client: Client, last: LastCheck, root: String, uri: String,
   now := asked.hover
   then := fn(offset: Int, shift: Int) Hover? {
     found := try last.hover_then(root, path, offset)
-    found.span = .{ file_id: 0, start: found.span.start + shift, end: found.span.end + shift }
+    found.span = span.new(0, found.span.start + shift, found.span.end + shift)
     .Some(found)
   }
   shown := fn(h: Hover?) String { h

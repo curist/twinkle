@@ -21,7 +21,7 @@ fn reported(line: String) Vector<String>!String {
   source := "${declarations}${line}\n"
   found := collect f in try findings_of("changes-own-cell", source) {
     try assert.equal(f.edits.len(), 0)
-    source.slice(f.span.start, f.span.end)
+    source.slice(f.span.start(), f.span.end())
   }
   .Ok(found)
 }

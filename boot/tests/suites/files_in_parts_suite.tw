@@ -8,6 +8,7 @@ use compiler.base_env.{builtin_env}
 use compiler.core_linker.dce
 use compiler.core_linker
 use compiler.module_compiler
+use compiler.parts
 use compiler.pipeline
 use compiler.query.analyze
 use compiler.query.analyze.{AnalysisState, Discovery}
@@ -37,7 +38,7 @@ fn own_names(paths: Vector<String>) Vector<String> {
 fn messages(d: Discovery) Vector<String> {
   collect found in d.diagnostics {
     at := diag.span(found.kind)
-    "${path.stem(found.identity.path)} ${found.stage} ${at.file_id} ${at.start}-${at.end}: ${diag.message(
+    "${path.stem(found.identity.path)} ${found.stage} ${at.file_id()} ${at.start()}-${at.end()}: ${diag.message(
       found.kind,
     )}"
   }
@@ -52,7 +53,7 @@ fn all_of(d: Discovery) Vector<String> {
   }
   read := collect file, input in d.state.inputs {
     uses := input.dep_plan.dependencies.map(fn(u) {
-      "${u.label} ${u.span.file_id} ${u.span.start}"
+      "${u.label} ${u.span.file_id()} ${u.span.start()}"
     })
     "${file} has ${input.source_hash} and ${input.parsed.module.items.len()} items, and imports ${uses.join(
       " ",
@@ -135,7 +136,15 @@ fn test_program_divided() Result<Void, String> {
       _ := link()
     },
   )
-  assert.ok(all > following, "one task renumbers all functions")
+
+  // Of the two steps before, neither alone can have more runs than that.
+  most := runs_of(
+    4,
+    fn() {
+      _ := parts.map(Vector.make(1000, 0), fn(n) { n })
+    },
+  )
+  assert.ok(all > following + most, "one task checks the modules or renumbers the functions")
 }
 
 // A server does not wait for the end when somebody has typed on.

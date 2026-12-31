@@ -102,7 +102,7 @@ fn test_functions_of_a_program() Result<Void, String> {
       name: "user__$${name}",
       lines: [
         .{ offset: 1, span: from },
-        .{ offset: 2, span: .{ file_id: 2 + i % 3, start: at(source, "1 / n").start, end: 30 } },
+        .{ offset: 2, span: span.new(2 + i % 3, at(source, "1 / n").start(), 30) },
       ],
     }
   }

@@ -1,55 +1,63 @@
 // Keywords
 fn test() Void {
-// <- keyword.function
+  // <- keyword.function
   if true {
-//^^ keyword.control
+    //^^ keyword.control
     return 42
-//  ^^^^^^ keyword.return
+    //  ^^^^^^ keyword.return
   }
 
   for x in range(10) {
-//^^^ keyword.control
-//    ^ variable
-//      ^^ keyword.control
+    //^^^ keyword.control
+    //    ^ variable
+    //      ^^ keyword.control
     defer println("hi")
-//  ^^^^^ keyword.control
+
+    //  ^^^^^ keyword.control
     break
-//  ^^^^^ keyword.control
+    //  ^^^^^ keyword.control
   }
 
   case x {
-//^^^^ keyword.control
+    //^^^^ keyword.control
     _ => continue,
-//       ^^^^^^^^ keyword.control
+    //       ^^^^^^^^ keyword.control
   }
 }
 
 pub type MyType = Int
+
 //^ keyword.modifier
 //  ^^^^ keyword.type
 
 pub opaque type Hidden = { A }
+
 //^ keyword.modifier
 //  ^^^^^^ keyword.modifier
 //         ^^^^ keyword.type
 
-fn keep(opaque: Int) Int { opaque }
+fn keep(opaque: Int) Int {
+  opaque
+}
+
 //                         ^^^^^^ variable
 
 use math.vector as vec
 //^ keyword.import
 //              ^^ keyword.import
 
-use math.vector.{translate, Vec2 as V2}
+use math.vector.{Vec2 as V2, translate}
+
 //^ keyword.import
 //                ^^^^^^^^^ function
 //                          ^^^^ type
 //                               ^^ keyword.import
 
 try foo()
+
 //^ keyword.exception
 
 test "a block" {
-// <- keyword.function
-//   ^ string
+  // <- keyword.function
+  //   ^ string
 }

@@ -105,7 +105,8 @@ def main():
 
         def run(command, environment={}):
             """What it prints, to both places in order, and its exit code. Its input stays open, and nobody writes to it."""
-            whole = limited(natively(command), LIMIT)
+            # Both places are one before the program runs: a container hands them on separately, and then the order is lost.
+            whole = limited(natively(['/bin/sh', '-c', 'exec "$0" "$@" 2>&1', *command]), LIMIT)
             reads, stays_open = os.pipe()
             try:
                 done = subprocess.run(whole, stdin=reads, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',

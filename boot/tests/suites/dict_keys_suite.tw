@@ -58,7 +58,7 @@ fn errors_of(modules: Program, store: cache.Store) Vector<String> {
         type_names: .Some(d.type_names),
       },
     )
-    "${name}: `${source.slice(at.start, at.end)}`: ${rendered.title}"
+    "${name}: `${source.slice(at.start(), at.end())}`: ${rendered.title}"
   }
 }
 

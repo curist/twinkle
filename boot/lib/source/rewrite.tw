@@ -65,14 +65,14 @@ pub fn fixes(rewrite: Rewrite) Vector<SuggestedFix> {
   case rewrite {
     .InherentMethodCall(d) => {
       // Edit A: delete the `Callee(` prefix, preserving args[0] verbatim.
-      del_prefix := FixEdit.{ start: d.span.start, end: d.arg0_start, replacement: "" }
+      del_prefix := FixEdit.{ start: d.span.start(), end: d.arg0_start, replacement: "" }
 
       // Edit B: reinsert the method between args[0] and the rest.
       reinsert := case d.second_start {
         // Replace the `, ` separator with `.method(`.
         .Some(s2) => FixEdit.{ start: d.arg0_end, end: s2, replacement: ".${d.method}(" },
         // Single arg: replace the trailing `)` with `.method()`.
-        .None => FixEdit.{ start: d.arg0_end, end: d.span.end, replacement: ".${d.method}()" },
+        .None => FixEdit.{ start: d.arg0_end, end: d.span.end(), replacement: ".${d.method}()" },
       }
       [SuggestedFix.{ title: "use inherent-method call syntax", edits: [del_prefix, reinsert] }]
     },

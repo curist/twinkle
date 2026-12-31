@@ -13,7 +13,7 @@ use @std.proc
 use @std.time
 
 use compiler.always_copy.{always_copies}
-use compiler.anf.{AnfModule, Switches}
+use compiler.anf.{AnfModule, Outline, Switches}
 use compiler.artifacts.{DebugFile}
 use compiler.backend.closure_convert.{convert_closures}
 use compiler.backend.context.{BackendContext, backend_context}
@@ -52,7 +52,7 @@ use compiler.codegen.wasm_layout.{WasmRecordLayout, lib_record_id, record_layout
 use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wat.{emit_wat}
-use compiler.core_ir.{ExternImport, LibExport, LibType}
+use compiler.core_ir.{LibExport, LibType}
 use compiler.internal_error.{internal_error_message}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
@@ -98,6 +98,19 @@ pub fn runtime_modules(records: Vector<WasmRecordLayout>) Vector<WasmModule> {
 
 // From optimized ANF to the backend form that verification, planning and emission read.
 pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedModule {
+  prepared := without_ownership(anf, env, builtins)
+  t0 := time.now()
+  prepared = runtime_ownership.insert_ownership(prepared, env, builtins)
+
+  if timings_enabled() {
+    log_time("insert_ownership", time.now() - t0)
+  }
+
+  prepared
+}
+
+// The versions of the ANF in between end with this function.
+fn without_ownership(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedModule {
   timed := timings_enabled()
 
   // Both rewrites replace whole regions within one function by growable storage. Vector
@@ -127,12 +140,6 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
     log_time("prepare_backend", t2 - t1)
   }
 
-  prepared = runtime_ownership.insert_ownership(prepared, env, builtins)
-
-  if timed {
-    log_time("insert_ownership", time.now() - t2)
-  }
-
   prepared
 }
 
@@ -153,7 +160,7 @@ pub fn link_program_with(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
-  runtime.link(prepare(anf, env, builtins).instructions(), debug_files)
+  runtime.link(prepare(anf, env, builtins).instructions().linkable(), debug_files)
 }
 
 /// Like `link_program_with`, for tests of what the last checks find.
@@ -164,41 +171,29 @@ pub fn link_unverified(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
-  runtime.linked(prepare(anf, env, builtins).instructions(), debug_files)
+  runtime.linked(prepare(anf, env, builtins).instructions().linkable(), debug_files)
 }
 
 // ── The forms ───────────────────────────────────────────────────────
 // Each is as large as the program, so a step gives all that later ones read of the form before it, and nothing else can keep that.
 
-/// What the optimized program says beside its functions.
-pub type Outline = .{
-  extern_imports: Dict<Int, ExternImport>,
-  lib_exports: Vector<LibExport>,
-  switches: Switches,
-}
-
 /// The form that instructions are made from, the largest of all.
-pub type Prepared = .{
-  module: PreparedModule,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-  outline: Outline,
-}
+pub type Prepared = .{ module: PreparedModule, env: ResolvedEnv, builtins: BuiltinRegistry }
 
 /// The code of the program before the linker, and the records that the runtime compares and hashes.
 pub type Instructions = .{ module: WasmModule, records: Vector<WasmRecordLayout>, outline: Outline }
 
+/// What the linker puts together with the runtime.
+pub type Linkable = .{
+  program: WasmModule,
+  // The functions that compare and hash the records of the program.
+  core: WasmModule,
+  has_dicts: Bool,
+  outline: Outline,
+}
+
 pub fn prepare(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) Prepared {
-  .{
-    module: prepare_codegen(anf, env, builtins),
-    env,
-    builtins,
-    outline: .{
-      extern_imports: anf.extern_imports,
-      lib_exports: anf.lib_exports,
-      switches: anf.switches,
-    },
-  }
+  .{ module: prepare_codegen(anf, env, builtins), env, builtins }
 }
 
 pub fn instructions(p: Prepared) Instructions {
@@ -207,17 +202,30 @@ pub fn instructions(p: Prepared) Instructions {
   .{
     module: emit_user_module(p.module, registry, p.builtins, backend_ctx),
     records: record_layouts(registry.layout_cache),
-    outline: p.outline,
+    outline: p.module.outline,
   }
 }
 
-pub fn link(runtime: Runtime, program: Instructions, debug_files: Vector<DebugFile>) LinkedModule {
+pub fn linkable(made: Instructions) Linkable {
+  has_dicts := made.module.imports.any(fn(imp) { imp.module == "rt.dict" })
+  own := complete([rt_core.module(made.records, has_dicts), made.module])
+  t0 := time.now()
+  program := share_locals(own[1])
+
+  if timings_enabled() {
+    log_time("share_locals", time.now() - t0)
+  }
+
+  .{ program, core: own[0], has_dicts, outline: made.outline }
+}
+
+pub fn link(runtime: Runtime, program: Linkable, debug_files: Vector<DebugFile>) LinkedModule {
   linked := runtime.linked(program, debug_files)
   verify_linked(linked)
   linked
 }
 
-fn linked(runtime: Runtime, program: Instructions, debug_files: Vector<DebugFile>) LinkedModule {
+fn linked(runtime: Runtime, program: Linkable, debug_files: Vector<DebugFile>) LinkedModule {
   if runtime.switches != program.outline.switches {
     error("this runtime is not the one for the program")
   }
@@ -315,24 +323,13 @@ pub fn runtime_for(switches: Switches) Runtime {
 }
 
 // All modules in the order in which `runtime_modules` has them, then the program.
-fn with_program(runtime: Runtime, program: WasmModule, records: Vector<WasmRecordLayout>) Vector<
-  WasmModule,
-> {
-  dicts := program.imports.any(fn(imp) { imp.module == "rt.dict" })
-  own := complete([rt_core.module(records, dicts), program])
-  t0 := time.now()
-  shared := share_locals(own[1])
-
-  if timings_enabled() {
-    log_time("share_locals", time.now() - t0)
-  }
-
-  modules := if dicts {
+fn with_program(runtime: Runtime, linkable: Linkable) Vector<WasmModule> {
+  modules := if linkable.has_dicts {
     runtime.modules
   } else {
     runtime.modules.map(without_dicts)
   }
-  modules.append(own[0]).append(runtime.intrinsics).append(shared)
+  modules.append(linkable.core).append(runtime.intrinsics).append(linkable.program)
 }
 
 // A program that has no dicts asks its host for no secrets.
@@ -353,12 +350,12 @@ fn complete(modules: Vector<WasmModule>) Vector<WasmModule> {
   flat_dict.with_flat_dicts(vectors, copies)
 }
 
-fn link_with_runtime(runtime: Runtime, program: Instructions) LinkedModule {
+fn link_with_runtime(runtime: Runtime, program: Linkable) LinkedModule {
   timed := timings_enabled()
   t5 := time.now()
 
   log_phase("begin link")
-  linked := case link_reachable(runtime.with_program(program.module, program.records), .None) {
+  linked := case link_reachable(runtime.with_program(program), .None) {
     .Ok(l) => l,
     .Err(errors) => {
       msg := "Link errors:"

@@ -3,7 +3,7 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use commands.common.{format_compile_error}
-use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
+use compiler.anf.{Outline}
 use compiler.backend.context.{backend_context}
 use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{
@@ -19,7 +19,7 @@ use compiler.codegen.wasm_layout.{
 }
 use compiler.codegen.wasm_plan_types.{ModuleGlobalEntry, WasmTypeRegistry}
 use compiler.codegen.wat.{emit_wat, emit_wat_unlinked_for_test}
-use compiler.core_ir.{FuncId, LocalId, Param, VariantId}
+use compiler.core_ir.{FuncId, LocalId, VariantId}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
 use compiler.resolver.{ResolvedEnv, ResolvedVariant, TypeEntry}
@@ -62,6 +62,17 @@ fn empty_registry() WasmTypeRegistry {
   }
 }
 
+fn no_outline() Outline {
+  .{
+    init_func_id: .None,
+    extern_imports: Dict.new(),
+    global_monos: Dict.new(),
+    global_names: Dict.new(),
+    lib_exports: [],
+    switches: .AtWaits,
+  }
+}
+
 fn emit_module_for_test(
   prepared: PreparedModule,
   reg: WasmTypeRegistry,
@@ -78,24 +89,6 @@ fn test_param_local_id_can_overlap_module_global_id() Result<Void, String> {
   reg := empty_registry()
   reg.module_globals[0] = ModuleGlobalEntry.{ sym: "global_local_0", mono: MonoType.String }
   reg.module_globals_order = [0]
-  func := AnfFunctionDef.{
-    func_id: fid(10),
-    name: "use_param",
-    params: [Param.{ local: lid(0), ty: MonoType.Int }],
-    op_result_mono: Dict.new(),
-    body: AnfExpr.Atom(.ALocal(lid(0))),
-    return_ty: MonoType.Int,
-    is_init: false,
-  }
-  anf := AnfModule.{
-    functions: [func],
-    init_func_id: .None,
-    extern_imports: Dict.new(),
-    global_monos: Dict.new(),
-    global_names: Dict.new(),
-    lib_exports: [],
-    switches: .AtWaits,
-  }
   slots: Dict<Int, SlotInfo> = Dict.new()
   slots[0] = SlotInfo.{
     slot: sid(0),
@@ -116,7 +109,11 @@ fn test_param_local_id_can_overlap_module_global_id() Result<Void, String> {
     return_mono: MonoType.Int,
     is_init: false,
   }
-  prepared := PreparedModule.{ anf, closure_captures: Dict.new(), funcs: [prepared_func] }
+  prepared := PreparedModule.{
+    outline: no_outline(),
+    closure_captures: Dict.new(),
+    funcs: [prepared_func],
+  }
   wasm := emit_module_for_test(prepared, reg, make_builtin_registry(), resolver.empty_env())
   wat := emit_wat_unlinked_for_test(wasm)
   try assert.str_contains(wat, "global $global_local_0")
@@ -135,26 +132,6 @@ fn make_one_func_module(
   body: PreparedExpr,
   return_mono: MonoType,
 ) PreparedModule {
-  func := AnfFunctionDef.{
-    func_id,
-    name,
-    params: collect p in params {
-      Param.{ local: lid(p.id), ty: slots[p.id].ok_or("").unwrap().mono }
-    },
-    op_result_mono: Dict.new(),
-    body: AnfExpr.Atom(.ALitVoid),
-    return_ty: return_mono,
-    is_init: false,
-  }
-  anf := AnfModule.{
-    functions: [func],
-    init_func_id: .None,
-    extern_imports: Dict.new(),
-    global_monos: Dict.new(),
-    global_names: Dict.new(),
-    lib_exports: [],
-    switches: .AtWaits,
-  }
   prepared_func := PreparedFunc.{
     func_id,
     name,
@@ -166,7 +143,7 @@ fn make_one_func_module(
     return_mono,
     is_init: false,
   }
-  .{ anf, closure_captures: Dict.new(), funcs: [prepared_func] }
+  .{ outline: no_outline(), closure_captures: Dict.new(), funcs: [prepared_func] }
 }
 
 fn test_tail_call_emits_return_call() Result<Void, String> {
@@ -338,35 +315,6 @@ fn test_tail_call_in_if_branches() Result<Void, String> {
     PreparedExpr.Return(.Some(PreparedAtom.ASlot(sid(1)))),
   )
 
-  // Need two functions in the module
-  dispatch_func := AnfFunctionDef.{
-    func_id: dispatch_id,
-    name: "dispatch",
-    params: [Param.{ local: lid(0), ty: MonoType.Int }],
-    op_result_mono: Dict.new(),
-    body: AnfExpr.Atom(.ALitVoid),
-    return_ty: MonoType.Int,
-    is_init: false,
-  }
-  callee_func := AnfFunctionDef.{
-    func_id: callee_id,
-    name: "callee",
-    params: [Param.{ local: lid(0), ty: MonoType.Int }],
-    op_result_mono: Dict.new(),
-    body: AnfExpr.Atom(.ALitVoid),
-    return_ty: MonoType.Int,
-    is_init: false,
-  }
-  anf := AnfModule.{
-    functions: [dispatch_func, callee_func],
-    init_func_id: .None,
-    extern_imports: Dict.new(),
-    global_monos: Dict.new(),
-    global_names: Dict.new(),
-    lib_exports: [],
-    switches: .AtWaits,
-  }
-
   callee_slots: Dict<Int, SlotInfo> = Dict.new()
   callee_slots[0] = make_int_slot(0, .Param)
   prepared_dispatch := PreparedFunc.{
@@ -392,7 +340,7 @@ fn test_tail_call_in_if_branches() Result<Void, String> {
     is_init: false,
   }
   prepared := PreparedModule.{
-    anf,
+    outline: no_outline(),
     closure_captures: Dict.new(),
     funcs: [prepared_dispatch, prepared_callee],
   }
@@ -441,34 +389,6 @@ fn test_tail_call_in_case_arms() Result<Void, String> {
     PreparedExpr.Return(.Some(PreparedAtom.ASlot(sid(1)))),
   )
 
-  dispatch_func := AnfFunctionDef.{
-    func_id: dispatch_id,
-    name: "dispatch",
-    params: [Param.{ local: lid(0), ty: MonoType.Int }],
-    op_result_mono: Dict.new(),
-    body: AnfExpr.Atom(.ALitVoid),
-    return_ty: MonoType.Int,
-    is_init: false,
-  }
-  callee_func := AnfFunctionDef.{
-    func_id: callee_id,
-    name: "callee",
-    params: [Param.{ local: lid(0), ty: MonoType.Int }],
-    op_result_mono: Dict.new(),
-    body: AnfExpr.Atom(.ALitVoid),
-    return_ty: MonoType.Int,
-    is_init: false,
-  }
-  anf := AnfModule.{
-    functions: [dispatch_func, callee_func],
-    init_func_id: .None,
-    extern_imports: Dict.new(),
-    global_monos: Dict.new(),
-    global_names: Dict.new(),
-    lib_exports: [],
-    switches: .AtWaits,
-  }
-
   callee_slots: Dict<Int, SlotInfo> = Dict.new()
   callee_slots[0] = make_int_slot(0, .Param)
   prepared_dispatch := PreparedFunc.{
@@ -494,7 +414,7 @@ fn test_tail_call_in_case_arms() Result<Void, String> {
     is_init: false,
   }
   prepared := PreparedModule.{
-    anf,
+    outline: no_outline(),
     closure_captures: Dict.new(),
     funcs: [prepared_dispatch, prepared_callee],
   }
@@ -515,7 +435,7 @@ fn env_with_sum_type(tid: TypeId, name: String, variant_names: Vector<String>) R
     id: tid,
     arity: 0,
     def: .Some(.Sum(name, [], variants)),
-    span: .{ file_id: 0, start: 0, end: 0 },
+    span: span.new(0, 0, 0),
     is_extern: false,
     c_pointer: .None,
     opaque_in: .None,
@@ -616,34 +536,6 @@ fn test_tail_call_in_br_table_match() Result<Void, String> {
     PreparedExpr.Return(.Some(PreparedAtom.ASlot(sid(1)))),
   )
 
-  dispatch_func := AnfFunctionDef.{
-    func_id: dispatch_id,
-    name: "dispatch",
-    params: [Param.{ local: lid(0), ty: action_mono }],
-    op_result_mono: Dict.new(),
-    body: AnfExpr.Atom(.ALitVoid),
-    return_ty: MonoType.Int,
-    is_init: false,
-  }
-  callee_func := AnfFunctionDef.{
-    func_id: callee_id,
-    name: "callee",
-    params: [Param.{ local: lid(0), ty: MonoType.Int }],
-    op_result_mono: Dict.new(),
-    body: AnfExpr.Atom(.ALitVoid),
-    return_ty: MonoType.Int,
-    is_init: false,
-  }
-  anf := AnfModule.{
-    functions: [dispatch_func, callee_func],
-    init_func_id: .None,
-    extern_imports: Dict.new(),
-    global_monos: Dict.new(),
-    global_names: Dict.new(),
-    lib_exports: [],
-    switches: .AtWaits,
-  }
-
   callee_slots: Dict<Int, SlotInfo> = Dict.new()
   callee_slots[0] = make_int_slot(0, .Param)
   prepared_dispatch := PreparedFunc.{
@@ -669,7 +561,7 @@ fn test_tail_call_in_br_table_match() Result<Void, String> {
     is_init: false,
   }
   prepared := PreparedModule.{
-    anf,
+    outline: no_outline(),
     closure_captures: Dict.new(),
     funcs: [prepared_dispatch, prepared_callee],
   }

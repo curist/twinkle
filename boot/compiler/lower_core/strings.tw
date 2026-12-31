@@ -3,54 +3,56 @@
 use compiler.ast.{Expr, StringPart}
 use compiler.core_ir.{CoreExpr, FuncId}
 use compiler.lower_core.calls.{builtin_type_name}
-use compiler.lower_core.context.{ExprOut, LowerCtx}
+use compiler.lower_core.context.{ExprOut, FoundFunc, LowerCtx}
 use compiler.mono_type.{MonoType}
 use lib.source.span.{Span}
 
-fn stringify_target_id(ctx: LowerCtx, part_ty: MonoType, func_name: String, method_name: String) FuncId {
+fn stringify_target(ctx: LowerCtx, part_ty: MonoType, func_name: String, method_name: String) FoundFunc {
   case builtin_type_name(part_ty) {
     .Some(type_name) => case ctx.builtins.try_method_id(type_name, method_name) {
-      .Some(id) => return id,
+      .Some(id) => return .{ func_id: .Some(id), ctx },
       .None => {},
     },
     .None => {},
   }
 
-  case ctx.func_table[func_name] {
-    .Some(id) => id,
-    .None => ctx.builtins.method_id("String", "to_string"),
-  }
+  ctx.find_func(func_name)
 }
 
 /// The value as text, as the checker found it for the expression `id`.
-pub fn text_of(ctx: LowerCtx, id: Int, value: CoreExpr, value_ty: MonoType, s: Span) CoreExpr {
+pub fn text_of(ctx: LowerCtx, id: Int, value: CoreExpr, value_ty: MonoType, s: Span) ExprOut {
   case value_ty {
-    .String => value,
+    .String => .{ expr: value, ctx },
     _ => case ctx.interpolations[id] {
       .Some(info) => case info.contract {
         .Some(contract) => .{
-          kind: .ContractCall(contract, info.method_name, value, []),
-          ty: .String,
-          span: s,
-        },
-        .None => {
-          fid := stringify_target_id(ctx, value_ty, info.func_name, info.method_name)
-          .{
-            kind: .Call(.{ kind: .GlobalFunc(fid), ty: .Void, span: s }, [value]),
+          expr: .{
+            kind: .ContractCall(contract, info.method_name, value, []),
             ty: .String,
             span: s,
-          }
+          },
+          ctx,
+        },
+        .None => {
+          found := stringify_target(ctx, value_ty, info.func_name, info.method_name)
+          call_to_string(found.ctx, found.func_id, value, s)
         },
       },
-      .None => .{
-        kind: .Call(
-          .{ kind: .GlobalFunc(ctx.builtins.method_id("String", "to_string")), ty: .Void, span: s },
-          [value],
-        ),
-        ty: .String,
-        span: s,
-      },
+      .None => call_to_string(ctx, .None, value, s),
     },
+  }
+}
+
+// `func` makes the text, or what there is for strings.
+fn call_to_string(ctx: LowerCtx, func: FuncId?, value: CoreExpr, s: Span) ExprOut {
+  fid := func.unwrap_or(ctx.builtins.method_id("String", "to_string"))
+  .{
+    expr: .{
+      kind: .Call(.{ kind: .GlobalFunc(fid), ty: .Void, span: s }, [value]),
+      ty: .String,
+      span: s,
+    },
+    ctx,
   }
 }
 
@@ -75,7 +77,9 @@ pub fn lower_string_interp(
         r := lower_expr_fn(cur_ctx, expr)
         cur_ctx = r.ctx
         part_ty := cur_ctx.expr_type(expr)
-        str_parts = .append(text_of(cur_ctx, expr.id, r.expr, part_ty, s))
+        text := text_of(cur_ctx, expr.id, r.expr, part_ty, s)
+        cur_ctx = text.ctx
+        str_parts = .append(text.expr)
       },
     }
   }

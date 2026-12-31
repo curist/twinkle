@@ -161,10 +161,10 @@ pub fn finalize(index: OccurrenceIndex) OccurrenceIndex {
     sb := occs[b].span
 
     cond {
-      sa.start < sb.start => .Lt,
-      sa.start > sb.start => .Gt,
-      sa.end < sb.end => .Lt,
-      sa.end > sb.end => .Gt,
+      sa.start() < sb.start() => .Lt,
+      sa.start() > sb.start() => .Gt,
+      sa.end() < sb.end() => .Lt,
+      sa.end() > sb.end() => .Gt,
       _ => .Eq,
     }
   })

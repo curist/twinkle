@@ -53,7 +53,7 @@ fn assert_refused(marked: String, at: String, message: String, store: cache.Stor
   source := marked.slice(0, start).concat(marked.slice(start + 1, marked.len()))
   found := collect d in analyzed(source, store).diagnostics {
     span := d.kind.span()
-    "${d.kind.message()} at ${source.slice(span.start, span.end)} ${span.start}"
+    "${d.kind.message()} at ${source.slice(span.start(), span.end())} ${span.start()}"
   }
   expected := ["${message} at ${at} ${start}"]
 
