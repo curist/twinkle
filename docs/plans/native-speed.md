@@ -82,6 +82,25 @@ Rightly put aside, because it was measured: exact reference counts (at most 4 to
 one check of the room for several objects (two programs faster, `bounce` 20% slower, the compiler the same). The numbers are in
 [native-backend.md](../design/native-backend.md#optimizations-that-were-measured).
 
+## Less memory
+
+A build of the compiler to Wasm takes about 2.3 GB from the system, and a check 1.0 GB. After a collection at most 541 and 264 MB are still in use. So most of it is not data
+that the compiler needs, but objects waiting for the next collection, and gaps. OCaml compiles its own compiler with 200 MB, one file at a time.
+
+| | Question or idea | Source | First step |
+| --- | --- | --- | --- |
+| [ ] | 1. **Where is the rest?** With `TW_HEAP_MB=1400` the build ends with "out of memory", although no collection left more than 565 MB in use. Perhaps blocks with a few objects left in them, since objects never move | [Immix](https://doi.org/10.1145/1375581.1375586), 2008, moves objects out of such blocks | Count after each collection: bytes of objects, of lines and of blocks in use |
+| [ ] | 2. **What is kept too long?** A form of the program that no later step reads should not be alive | [Safe-for-space closure conversion](https://doi.org/10.1145/345099.345125), 2000: a closure must not keep what it does not use | Count what is alive by type after each step of the compiler |
+| [ ] | 3. References of 32 bits, see [above](#put-aside-without-a-measurement) | [Object-relative addressing](https://doi.org/10.1007/978-3-540-73589-2_5), 2007, and V8, 2020 | Which part of the heap is references |
+| [ ] | 4. Leaner dicts | [Optimizing hash-array mapped tries](https://doi.org/10.1145/2858965.2814312) (CHAMP), 2015: less memory than Scala and Clojure, and iteration 1.3 to 6.7 times as fast | Which part of the heap is dicts, and how full their nodes are |
+| [ ] | 5. Equal types and names only once in memory | [Type-safe modular hash-consing](https://doi.org/10.1145/1159876.1159880), 2006. Values never change, so sharing cannot be seen | How many equal types there are at the end of the checks |
+| [ ] | 6. Smaller forms of enums | [Bit-stealing made legal](https://doi.org/10.1145/3607858), 2023 | See [Smaller objects](#smaller-objects) |
+| [ ] | 7. Trees as one row of bytes, without references | [Compiling tree transforms to operate on packed representations](https://doi.org/10.4230/LIPIcs.ECOOP.2017.26), 2017 | A large change. Only if the others are not enough |
+
+Of these papers only the abstracts were read so far. In use already is the rule for the time of the next collection, from [Optimal heap limits](https://doi.org/10.1145/3563323), 2022.
+Its constant is a choice between time and memory (`balance` in `boot/collector/allowance.tw`). Collecting only new objects, [first in the list above](#put-aside-without-a-measurement),
+makes collections cheaper, so that they can be more frequent.
+
 ## Asked for one at a time
 
 What the system or a lock gives is expensive to ask for and cheap to use, so it should come for many at once. Counted with `strace -c` on
