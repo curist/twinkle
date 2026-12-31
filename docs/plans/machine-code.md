@@ -209,15 +209,15 @@ V8 runs the tasks of the program on one thread, but compiles and collects on oth
 
 | | Ours | Write C | clang `-O0` | clang `-O2` |
 | --- | --- | --- | --- | --- |
-| The whole compiler | 82,230 M | 22,314 M | 330,978 M | 650,112 M |
-| Its longest functions | 9,370 M | 2,527 M | 6,405 M | 7,714 M |
-| Long random functions, with many variables and very short blocks | 10,258 M | 1,111 M | 5,368 M | 5,432 M |
+| The whole compiler | 73,369 M | 22,431 M | 330,895 M | 650,061 M |
+| Its longest functions | 8,310 M | 2,154 M | 6,403 M | 7,712 M |
+| Long random functions, with many variables and very short blocks | 8,956 M | 1,092 M | 5,364 M | 5,431 M |
 
-- **The whole compiler: 4.3 times less than C and `-O0` together,** and 8.2 times less than C and `-O2`.
-- **The longest: a little more than C and `-O0` together,** and 1.1 times less than C and `-O2`. More than half of ours is the register allocator. With the random functions, which are even harder, it is three quarters, and ours needs 1.6 times as much as C and `-O0`.
+- **The whole compiler: 4.8 times less than C and `-O0` together,** and 9.2 times less than C and `-O2`.
+- **The longest: about as much as C and `-O0` together,** and 1.2 times less than C and `-O2`. More than half of ours is the register allocator. With the random functions, which are even harder, it is more than three quarters, and ours needs 1.4 times as much as C and `-O0`.
 - **Where a task can be stopped is decided in the first step now,** and that needs the graph of all calls. This step costs more than it did with the functions alone. That the graph is the reason was not measured.
 - **No step gets out of hand with the length any more.** Functions that are four times as long need at most about five times the work, and the script checks that.
-- **A function value with a whole state in it is expensive.** `c.steps.any(fn(v) { c.needed[v.id] })` makes a second owner of `c`, so that the next write to each vector in it has to copy. Five such places cost 8% of all instructions for the compiler, from its source to the code. A profile with callers
+- **A function value with a whole state in it is expensive.** `c.steps.any(fn(v) { c.needed[v.id] })` makes a second owner of `c`, so that the next write to each vector in it has to copy. That and other needless copies cost 11% to 13% of the instructions in this table. A profile with callers
   found them (`machine_code_profile.py`). Nearly half of the time still goes into filling new memory, spread over many small vectors.
 - What is left is spread evenly: a fifth to a quarter is collecting, and most of the rest reads and changes vectors. Known ways to less, none of them tried: sets of bits for what lives at the start of a block, and fewer and flatter records in `lifetimes.tw`.
 
@@ -463,11 +463,76 @@ while values that are only used behind the loop kept their registers. Three reme
 2. **Giving up in front of the loop** and not in its middle. Otherwise the jump back has to bring the value into its register each time.
 3. **Coming back in front of the loop,** for a value that had to go to the stack before.
 
-Counted alone and together, for all programs in `examples/performance/native` and the compiler checking itself: **none of them changes the instructions that run by more than noise,** which is a few tenths of a percent up or down. The code has as many bytes as before. The reason is that nearly no
+Counted alone and together, for all programs in `examples/performance/native` and the compiler checking itself: **none of them changes the instructions that run by more than noise,** which is some tenths of a percent up or down, and up to 0.9% where hashes are random. The code has as many bytes as before. The reason is that nearly no
 loop of a real program has more values than registers. Arm64 has 25 that can be given away.
 
 **The same with as many registers as x86-64 has** (12 general ones and 14 for floats): the programs need up to 4% more instructions, the compiler 1%. The three remedies together win up to 1% in `sorting` and `number_loops`, and nothing elsewhere. So this is no reason to build them for x86-64 either.
-Braun and Hack (2009) would be another algorithm for the same loss, so it is not worth it for the same reason.
+[Braun and Hack (2009)](https://doi.org/10.1007/978-3-642-00722-4_13) have another algorithm for the same loss, so it is not worth it for the same reason. The first two remedies are from [Wimmer and Mössenböck (2005)](https://doi.org/10.1145/1064979.1064998), who won 4% on average.
+
+**The check of registers** could go backwards and only keep what is still needed, as in [Rideau, Leroy, 2010](https://doi.org/10.1007/978-3-642-11970-5_13). Its sets then grow with how long values live and not with the length of the function. That is only of interest if the check should
+run in ordinary builds, or is too slow for long functions.
+
+## Merging small functions into their callers
+
+**Not built.** Clang does this for the C backend, and it explains more than half of the gap between ours and `-O2` for the compiler. This is what it would take.
+
+**What we have already** is `boot/compiler/opt/inline.tw`, which works on ANF for all backends. It copies a function of at most 16 operations without a loop, closure or deferred code. It leaves most calls alone, for these reasons:
+
+- **Outside of loops** it only copies functions of up to 3 operations on an unboxed vector. A call in a function without a loop counts as outside, also if that function is called from a loop somewhere else.
+- **At most three deep.** In `count_words`, `is_alnum` calls `is_alpha`, that `is_upper`, and that `in_range`. The last one is too deep, so it stays a call, twice for each byte.
+- **A function with a match or an early return** is only copied where that saves a record. The reason in the file is that the engine merges such functions itself. That holds for V8, and clang does it for C. Nobody does it for our machine code.
+- **A function gains at most 256 operations.**
+
+**Counted with changed limits,** as a trial that is not in the code. Instructions of our machine code against now, and for the compiler the size of its code and the instructions to get from its source to the code:
+
+| | `strings` | `tail_calls` | `records` | `calls` | Compiler checks its source | Its code | To make it |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Six deep | -4.9% | 0 | 0 | 0 | -0.4% | 0 | -0.4% |
+| Outside of loops, up to 4 operations | 0 | -15.1% | -0.8% | -0.2% | -1.4% | +4.2% | +5.9% |
+| Outside of loops, up to 8 | 0 | -15.1% | -1.3% | -3.4% | -1.5% | +7.1% | +10.0% |
+| Outside of loops, up to 16 | 0 | -15.1% | -11.1% | -4.7% | -1.7% | +8.9% | +14.2% |
+| Six deep, and up to 8 | -4.9% | -15.1% | -1.3% | -2.4% | -1.9% | +7.1% | +9.9% |
+
+All other programs change by less than 2%. Six deep is not free either: `awfy` gets 6% more code, and 12% more work to make it. Functions with a match or an early return were still left alone in all rows.
+
+- **Larger limits alone do not close the gap for the compiler.** They win 2% of its instructions and cost 10% more work before it starts. For `twk run` of a short program that is a loss.
+- **What clang wins there must come from something that these rows do not have.** Two guesses, neither of them tested: functions with a match or an early return, and the functions of vectors and dicts. Those are made as Wasm in `codegen/runtime` and only come in when the program is linked, so ANF never sees them.
+  The table of the gap above cannot tell, since clang could then only merge functions marked `inline`, which are those of the C headers. That stopped both.
+
+**Where it belongs:**
+
+- **In our optimizer on ANF, for small functions of the program.** It is there already, and what is known about the variables helps the steps behind it. All backends get it. For Wasm and C it may win little, since V8 and clang do the same later, and it makes their input longer. So the limits may have to
+  depend on the backend. That is a number for each and not a second mechanism.
+- **On `LinkedModule` or SSA, before machine code, for the functions of vectors and dicts.** Only there are they visible. On SSA the arguments become the parameters of the first block, and each return a jump to the block behind the call. The call has to keep its place in the source for stack traces, and a
+  function in place still has to show up in them. Merged functions also have to keep the check whether a task should stop.
+
+**What to do first, if at all:** find out which of the two guesses holds, by letting clang merge only the one kind and then only the other. Then a choice by what a call costs and not by size alone: a function with one caller makes the code no longer, and a call that hardly ever runs, such as one that ends in an
+error, should stay.
+
+## The memory it takes to make code
+
+Making the code of the compiler takes 2.7 GB with one thread at its highest point. **Most of that is garbage that nobody has collected yet.** The same run also ends well if the heap may only have 1.5 GB, and not with 1 GB. What the collector still found in use, at most, up to the end of each step
+(a collection was forced there, one thread):
+
+| Up to the end of | In use |
+| --- | --- |
+| `LinkedModule` | 269 MB |
+| SSA for all functions | 560 MB |
+| The code of all functions | 642 MB |
+
+So there are two separate causes:
+
+- **Much is made and soon thrown away.** New arrays alone were 11.2 GB before the copies were removed. Fewer small vectors help here, and also with time.
+- **All functions wait for each other.** `whole_program` makes the SSA form of all of them, and only then does `compile` choose instructions, give out registers and write bytes. The SSA form is the largest part of what is in use, about 290 MB.
+
+**Functions could be finished one by one.** `select`, `allocate` and `encode` look at one function only. `make_ssa` needs one function and what `program_of` knows about the whole program. Placing needs the finished bytes, the names that they use and the constants. So one `parts.map` could go
+from `FuncDef` to `Piece`, and the SSA form of a function would be garbage right after it. Three things would change:
+
+- `WholeProgram` would have pieces in place of functions. Tests that look at the SSA form or change it, as those of the turns of tasks do, need a way in between.
+- An error in one function would come after others have been finished. All problems still have to be collected, as now.
+- `LinkedModule` stays until the last function is done, since the tasks share it. Dropping its functions one by one as well would need another way to hand them out.
+
+By these numbers what is in use would go down to between 350 and 400 MB. That is an estimate. The highest point also depends on when the collector runs, so it has to be measured. **Not built.**
 
 ## What the papers say
 
