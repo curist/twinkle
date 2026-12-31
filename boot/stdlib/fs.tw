@@ -15,6 +15,10 @@ extern twinkle_runtime {
   fn rename(from: String, to: String) String
   fn remove(path: String) String
   fn touch(path: String) String
+  fn env(name: String) Vector<String>
+  fn make_temp_dir(above: String) String!String
+  fn make_temp_file(above: String) String!String
+  fn remove_all(path: String) String
   fn file_info(path: String) Vector<String>
 }
 
@@ -149,6 +153,48 @@ pub fn rename(from: String, to: String) Void!FsError {
 /// Remove a file or an empty directory. Of a link, only the link goes.
 pub fn remove(path: String) Void!FsError {
   done(twinkle_runtime.remove(path))
+}
+
+/// Make a new, empty directory where the system keeps temporary files, and give its absolute path. Nobody
+/// else gets the same one, and only the user can look into it.
+///
+/// The place is TMPDIR, or `/tmp` if that is not set. Nothing removes the directory by itself:
+///
+/// ```tw
+/// dir := try fs.make_temp_dir()
+/// defer {
+///   _ := fs.remove_all(dir)
+/// }
+/// ```
+pub fn make_temp_dir() String!FsError {
+  twinkle_runtime.make_temp_dir(temporary()).map_err(error_of)
+}
+
+/// Make a new, empty file there, which only the user can read and write, and give its absolute path.
+pub fn make_temp_file() String!FsError {
+  twinkle_runtime.make_temp_file(temporary()).map_err(error_of)
+}
+
+fn temporary() String {
+  chosen := twinkle_runtime.env("TMPDIR").get(0).unwrap_or("")
+  if chosen == "" {
+    "/tmp"
+  } else {
+    chosen
+  }
+}
+
+/// Remove a file, or a directory with all that is in it. Of a link only the link goes, never what it leads to.
+///
+/// What cannot be removed stays, and all else goes. The error is about the first of these. If it is not
+/// `path` but something in it, the error is `.Other`, with a message that names it. The path has to end with a name, so it is an
+/// error to remove an empty path, `/`, `.` or `..`.
+pub fn remove_all(path: String) Void!FsError {
+  last := path.split("/").filter(fn(part) { part != "" }).last().unwrap_or(".")
+  if last == "." or last == ".." {
+    return .Err(.Other("cannot remove all of '${path}': the path does not end with a name"))
+  }
+  done(twinkle_runtime.remove_all(path))
 }
 
 /// Set the time of the last change to now. The file has to exist.
