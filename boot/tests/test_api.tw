@@ -20,6 +20,7 @@ use tests.suites.stdlib_html_suite
 use tests.suites.stdlib_http_connection_suite
 use tests.suites.stdlib_http_parser_suite
 use tests.suites.stdlib_http_router_suite
+use tests.suites.stdlib_http_server_suite
 use tests.suites.stdlib_http_status_suite
 use tests.suites.stdlib_http_suite
 use tests.suites.stdlib_http_writer_suite
@@ -36,6 +37,7 @@ runner.run_all([
   stdlib_http_router_suite.suite(),
   stdlib_http_connection_suite.suite(),
   stdlib_http_parser_suite.suite(),
+  stdlib_http_server_suite.suite(),
   stdlib_http_writer_suite.suite(),
   assert_helpers_suite.suite(),
   module_loader_suite.suite(),

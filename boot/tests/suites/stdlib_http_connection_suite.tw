@@ -63,8 +63,8 @@ fn pass(c: Client, ms: Int) Void {
 }
 
 fn read(c: Client, max: Int, ms: Int) Vector<Byte>!NetError {
-  if ms <= 0 {
-    c.note(" [a read without time]")
+  if ms <= 0 or max < 1 {
+    c.note(" [a read without time, or of nothing]")
   }
   for true {
     event := case c.events.get().first() {

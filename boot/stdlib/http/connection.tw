@@ -241,16 +241,20 @@ fn send_stream(s: Serving, c: Connection, what: String, stream: Stream) Bool {
 
 // Runs a part of the app. A mistake there ends only this part.
 fn work<T>(s: Serving, what: String, part: fn() T) T? {
+  // On Wasm the result of a task stays in memory until the program ends, so the task has none.
+  value: Cell<T?> = Cell.new(.None)
   _ := s.running.update(fn(n) { n + 1 })
-  result := Task.spawn(part).try_await()
+  result := Task
+    .spawn(fn() {
+      value.set(.Some(part()))
+    })
+    .try_await()
   _ := s.running.update(fn(n) { n - 1 })
   case result {
-    .Ok(value) => .Some(value),
-    .Err(why) => {
-      s.log("${what}: ${why}")
-      .None
-    },
+    .Ok(_) => {},
+    .Err(why) => s.log("${what}: ${why}"),
   }
+  value.get()
 }
 
 // Whether the client took all of it.
