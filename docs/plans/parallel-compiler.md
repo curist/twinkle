@@ -161,23 +161,23 @@ Only for a module that has nothing open once its results and top-level statement
 sees. Each body starts from the same state, and what it adds is put together in order. A module with something open has one run with all its bodies, so there is no second path. This is what would make the chain
 below shorter: if the work on `checker.tw` were divided evenly, the limit would be about 8 instead of 4.9. It changes much of the checker, so it should wait until the first part has been measured.
 
-## Proposal: a shorter longest chain
+## A shorter longest chain
 
-Only a proposal, there is no code for it.
+The first of these three is done. The second waits until somebody works on the checker anyway, and the third is not worth it.
 
-With any number of tasks, checking `boot/` cannot be faster than the longest chain of units that need each other. The numbers are for the steps below, each with those before it, by the number of expressions with a type,
+With any number of tasks, checking `boot/` cannot be faster than the longest chain of units that need each other. The numbers are for the three below, each with those before it, by the number of expressions with a type,
 which is close to the work of the checker:
 
 | | Longest chain | 4 tasks | 8 tasks | any number |
 | --- | --- | --- | --- | --- |
-| Now | 54,700 of 275,000 | 4.0 | 5.0 | 5.0 |
-| 1. Types apart from the code | 46,100 | 4.0 | 6.0 | 6.0 |
+| Before | 54,700 of 275,000 | 4.0 | 5.0 | 5.0 |
+| 1. Types apart from the code (now) | 46,100 | 4.0 | 6.0 | 6.0 |
 | 2. `checker.tw` in layers | 42,900 | 4.0 | 6.4 | 6.4 |
 | 3. Its core divided too | 37,600 | 4.0 | 7.3 | 7.3 |
 
-**1. Types apart from the code.** Most modules after the checker need no function of it, only the type `CheckResult`. The checker itself needs only the type `LintFinding` of `lint.tw`. So: `check_result.tw` with `CheckResult` and the types in
-it, and a file for `LintFinding`. Then only `query/stage_runner.tw` and `query/cycle_check.tw` wait for the checker. Lowering and `lint.tw` do not. This is a small change that moves types and no code, and it gives more than
-dividing the checker.
+**1. Types apart from the code.** Most modules after the checker need no function of it, only the type `CheckResult`. The checker itself needs only the type `LintFinding`. So `check_result.tw` has `CheckResult` and the types in
+it, and `lint_finding.tw` has `LintFinding`. Only `query/stage_runner.tw` and `query/cycle_check.tw` wait for the checker, lowering and `lint.tw` do not. A module that needs a type of a large module, and none of its functions, is the
+thing to look for if the chain grows again.
 
 **2. `checker.tw` in layers.** Its functions form these groups. A layer needs those above it, and the modules in one layer do not need each other:
 
@@ -197,8 +197,6 @@ function, see above, would also divide the core, without that cost and also in p
 
 A thing to know for 2 and 3: `ctx.synth(e)` finds only methods of the module that has the type. Functions in other modules are called as `synth(ctx, e)`, or each module has its own alias of the type.
 
-I would do 1 now, 2 when somebody works on the checker anyway, and 3 not.
-
 ## Steps
 
 1. Ids of types before checking. The compiler stays the same byte for byte
@@ -214,7 +212,7 @@ I would do 1 now, 2 when somebody works on the checker anyway, and 3 not.
 - [x] 3. Read and parse files, in waves
 - [x] 4. Checked modules to Core, linking them, and versions of generic functions
 - [x] 5. Check types, by module
-- [ ] 5a. Types apart from the code, see the proposal
+- [x] 5a. Types apart from the code, for a shorter longest chain
 - [ ] 6. The number of tasks from the library, once the scheduler offers it
 
 ## Tests

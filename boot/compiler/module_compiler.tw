@@ -15,7 +15,7 @@ use compiler.anf.{AnfModule, Switches}
 use compiler.artifacts.{CompileError, DebugFile, PipelineArtifacts}
 use compiler.ast.{Module}
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
-use compiler.checker.{CheckResult}
+use compiler.check_result.{CheckResult}
 use compiler.codegen.wasm_layout.{nominal_struct_sym}
 use compiler.core_ir.{CompiledModule, GlobalId, LibExport, LibField, LibType}
 use compiler.core_linker
@@ -675,7 +675,7 @@ fn lib_warning(
   reason: String,
   type_names: Dict<Int, String>,
 ) AnalysisDiag {
-  AnalysisDiag.{
+  .{
     identity: identity.from_path(module_path),
     version: .None,
     kind: .Warning(

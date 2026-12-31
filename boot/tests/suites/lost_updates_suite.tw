@@ -3,7 +3,7 @@
 use @std.testing.assert
 use @std.testing as runner
 
-use compiler.lint.{LintFinding}
+use compiler.lint_finding.{LintFinding}
 use lib.source.report.{apply_edits}
 use tests.helpers.lint_findings.{findings_of}
 
