@@ -32,7 +32,7 @@ use compiler.codegen.c.collector.{
 }
 use compiler.codegen.c.declarations.{declare, head, host_name, type_lines}
 use compiler.codegen.c.files.{Placed, cut}
-use compiler.codegen.c.host.{has_c_version}
+use compiler.codegen.c.host.{has_c_version, without}
 use compiler.codegen.c.instructions.{Context, data_symbol, global_symbol, unsupported_instr}
 use compiler.codegen.c.literals.{string_lines}
 use compiler.codegen.c.names.{c_name}
@@ -144,7 +144,10 @@ fn unsupported(linked: LinkedModule, missing_hosts_trap: Bool) Vector<String> {
   problems: Vector<String> = []
   for imp in linked.imports {
     if !missing_hosts_trap and !has_c_version(imp) and !linked.c_functions.has(imp.as_sym) {
-      problems = .append("no host function `${imp.module}.${imp.name}`")
+      problem := without(imp)
+      if !problems.contains(problem) {
+        problems = .append(problem)
+      }
     }
   }
   for name, i in parts.map(linked.funcs, fn(f) { unsupported_instr(f.body) }) {

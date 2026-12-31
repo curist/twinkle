@@ -185,6 +185,12 @@ fn last(path: String) String {
 fn app(req: Request) Response {
   case req.path {
     "/mistake" => error("a mistake"),
+    "/forwarded" => {
+      res := http.from_status(.Ok)
+      seen := ["X-Forwarded-Proto", "x-forwarded-for"].map(fn(name) { req.headers.get(name).unwrap() })
+      res.body = .Bytes(seen.join(" for ").utf8_bytes())
+      res
+    },
     "/forged" => http.redirect("/\r\nX: y"),
     "/stream" => http.stream(
       "t/x",
@@ -239,6 +245,16 @@ pub fn suite() runner.Suite {
         )
         try assert.equal(answers([.Ends]), " [close]")
         .Ok
+      },
+    )
+    .test(
+      "what a proxy adds are headers like others",
+      fn() {
+        forwarded := "GET / HTTP/1.1\r\nHost: h\r\nX-Forwarded-Proto: https\r\nX-Forwarded-For: 192.0.2.7, 10.0.0.1\r\n\r\n"
+        assert.equal(
+          answers([.Sends(forwarded.replace("GET /", "GET /forwarded")), .Ends]),
+          "${ok("https for 192.0.2.7, 10.0.0.1")} [close]",
+        )
       },
     )
     .test(
