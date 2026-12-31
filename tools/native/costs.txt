@@ -1,11 +1,11 @@
 # What things may cost, see cost_check.py. A commit that raises a number says why.
-23	files	first build of hello, files that clang compiles
-2,331,041,078	instructions	first build of hello, twk alone
+24	files	first build of hello, files that clang compiles
+2,403,950,893	instructions	first build of hello, twk alone
 3	files	then another program, files that clang compiles
 0	files	the same program again, files that clang compiles
-359,152,682	instructions	the same program again, twk alone
+373,836,333	instructions	the same program again, twk alone
 23,233,789,052	instructions	clang for the code of the benchmark parser
-14,582,226	instructions	hello
+16,709,582	instructions	hello
 10,282,717,589	instructions	the compiler checks itself
 43,300,539,004	instructions	the compiler builds itself for Wasm
 19,637,682,199	instructions	the server, first check

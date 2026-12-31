@@ -58,7 +58,8 @@ test("twk test: each way to fail ends only its own test", () => {
   assert.deepEqual(parts.map((part) => part.split("\n")[0]), FAILURES.map(([name]) => name));
   for (const [i, [, message, inside, printed]] of FAILURES.entries()) {
     const lines = parts[i].split("\n").map((line) => line.trim());
-    assert.ok(lines[1] === `error: ${message}` || (isNative && lines[1].startsWith(`error: ${message} (`)), lines[1]);
+    // The native message of a full memory goes on with numbers.
+    assert.equal(isNative ? lines[1].replace(/ \(TW_HEAP_MB.*/, "") : lines[1], `error: ${message}`);
     const trace = lines.filter((line) => line.startsWith("at "));
     if (inside === null) assert.deepEqual(trace, []);
     else assert.match(trace[0], new RegExp(`^at ${inside.replace(/[<>]/g, "\\$&")} \\(ends\\.tw:\\d+:\\d+\\)$`));
