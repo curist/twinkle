@@ -1195,6 +1195,7 @@ pub opaque type Server
 - Every request gets a task of its own. If a handler traps, the client gets a plain 500, and the message goes to stderr.
 - The server decides about `Content-Length`, `Transfer-Encoding` and `Connection`, and leaves out what a handler says about them, except for `Connection: close`. A header that has a line break in it
   is a 500 as well, because it could forge another one.
+- Every answer has the header `Date`, unless the handler set one.
 - `HEAD`, 204 and 304 get no body, and a stream is not even started for them.
 - A stream goes out piece by piece. When the client leaves, `send` gives `.Err(.Closed)`, but only at the next piece or the one after it. One that waits for something else should therefore send
   something now and then.

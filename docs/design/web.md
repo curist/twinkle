@@ -372,7 +372,6 @@ stream. The server sets `Content-Length` for `Bytes` and `Empty`, but for `HEAD`
 * A client that leaves is only noticed at the next read or write.
 * After a refusal the server reads on for up to 5 seconds and 16 MiB, so that the client gets the answer. It cannot end only its own direction, so a client that waits for the end of the
   connection waits that long.
-* There is no header `Date` until the library has a clock for it. The server gets it as a function.
 * `proc.exit` in a handler does not end the server on Wasm: it is a trap to `try_await`, and
   so a 500. The backends must agree on this.
 

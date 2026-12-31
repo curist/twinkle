@@ -4,6 +4,7 @@ use @std.io.stderr
 use @std.net
 use @std.net.{Conn, NetError}
 use @std.time
+use @std.timestamp
 
 use .connection.{Connection, Limits, Serving}
 use .request.{Request}
@@ -17,7 +18,7 @@ pub type Host = .{
   stop: fn() Void,
   /// See `Serving`.
   now: fn() Float,
-  date: fn() String?,
+  date: fn() String,
   sleep: fn(Int) Void,
   log: fn(String) Void,
 }
@@ -63,8 +64,7 @@ pub fn start(app: fn(Request) Response, options: Options) Server!ServeError {
     accept: fn() { listener.accept().map(connection_of) },
     stop: fn() { listener.stop() },
     now: time.now,
-    // There is no clock for this yet.
-    date: fn() { .None },
+    date: fn() { timestamp.now().to_http() },
     sleep: time.sleep,
     log: fn(line) {
       stderr.write_text("${line}\n")

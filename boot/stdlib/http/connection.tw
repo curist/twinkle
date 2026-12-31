@@ -47,8 +47,8 @@ pub type Serving = .{
   limits: Limits,
   /// Milliseconds since some point.
   now: fn() Float,
-  /// The time as the header `Date` has it. A server that does not know it leaves the header out.
-  date: fn() String?,
+  /// The time as the header `Date` has it.
+  date: fn() String,
   /// Gets one message for each mistake of the app.
   log: fn(String) Void,
   /// The server stops: no new requests, and streams end.
@@ -181,10 +181,7 @@ fn answer(s: Serving, c: Connection, incoming: Incoming) Bool {
 
 fn message(s: Serving, res: Response, to: Incoming) Message!String {
   if res.headers.get("Date").is_none() {
-    case s.date() {
-      .Some(date) => res = .with_header("Date", date),
-      .None => {},
-    }
+    res = .with_header("Date", s.date())
   }
   writer.message(res, to)
 }

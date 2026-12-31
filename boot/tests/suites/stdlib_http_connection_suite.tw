@@ -144,7 +144,7 @@ fn server_for(c: Client, app: Handler) Serving {
     app,
     limits,
     now: fn() { c.now.get() },
-    date: fn() { .None },
+    date: fn() { "today" },
     log: fn(line) {
       _ := c.logged.update(fn(all) { all.append(line) })
     },
@@ -160,7 +160,12 @@ fn talk(c: Client, app: Handler) String {
   c.all_seen()
 }
 
+// The date is left out here, since every answer has it. A test of its own looks for that.
 fn all_seen(c: Client) String {
+  c.with_dates().replace("Date: today|", "")
+}
+
+fn with_dates(c: Client) String {
   text := c.seen.get().join("").replace("\r\n", "|")
   text.replace(" [close] [close]", " [close]")
 }
@@ -404,16 +409,12 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "an answer has the date, if the server knows it",
+      "every answer has the date",
       fn() {
         dated := fn(app: Handler, request: String) {
           c := client([.Sends(request), .Ends])
-          s := c.server_for(app)
-          s.date = fn() {
-            .Some("today")
-          }
-          s.serve(c.connection())
-          c.all_seen()
+          c.server_for(app).serve(c.connection())
+          c.with_dates()
         }
         try assert.equal(
           dated(app, get("/a")),

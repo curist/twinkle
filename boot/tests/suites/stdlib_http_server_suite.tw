@@ -9,6 +9,7 @@ use @std.net
 use @std.net.{Conn, NetError}
 use @std.testing.assert as assert
 use @std.testing as runner
+use @std.timestamp
 
 request := "GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n"
 
@@ -43,7 +44,7 @@ fn host(w: World) Host {
     accept: fn() { w.coming.recv() },
     stop: fn() { w.coming.close() },
     now: fn() { 0.0 },
-    date: fn() { .None },
+    date: fn() { "today" },
     sleep: fn(ms) {
       if w.time_left.update(fn(t) { t - ms }) < 0 {
         _ := w.end.recv()
@@ -343,7 +344,11 @@ pub fn suite() runner.Suite {
           fn(port) {
             c := open(port)
             say(c, "GET /a HTTP/1.1\r\nHost: h\r\n\r\n")
-            try assert.str_starts_with(read_to(c, "/a ."), "HTTP/1.1 200 OK\r\n")
+            answer := read_to(c, "/a .")
+            try assert.str_starts_with(answer, "HTTP/1.1 200 OK\r\n")
+
+            // The server has the real clock here, so all that a test can know is the form.
+            try assert.is_ok(timestamp.parse_http(answer.split("\r\nDate: ")[1].split("\r\n")[0]))
             say(c, "POST /b HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhe")
             say(c, "llo")
             _ := read_to(c, "/b hello.")
