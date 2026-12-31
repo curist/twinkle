@@ -4,7 +4,7 @@ use @std.http.connection.{Connection, Limits}
 use @std.http.server
 use @std.http.server.{Host, Server}
 use @std.http
-use @std.http.{Handler}
+use @std.http.{Handler, Shutdown}
 use @std.net
 use @std.net.{Conn, NetError}
 use @std.testing.assert as assert
@@ -98,7 +98,7 @@ fn with_server(app: Handler, work: fn(Int) Result<Void, String>) Result<Void, St
   s.stop()
   left := s.wait()
   try result
-  assert.equal(left, 0)
+  assert.equal(left, .AllDone)
 }
 
 fn open(port: Int) Conn {
@@ -130,7 +130,7 @@ fn hello(_: http.Request) http.Response {
   http.text("hello")
 }
 
-fn left_after_stop(w: World, s: Server) Int {
+fn left_after_stop(w: World, s: Server) Shutdown {
   s.stop()
   left := s.wait()
   w.end.close()
@@ -160,7 +160,7 @@ pub fn suite() runner.Suite {
         _ := w.coming.send(asking(fn() { second.close() }, answers))
         try assert.equal(body_of(answers.recv().unwrap()), "hello")
         try assert.equal(body_of(answers.recv().unwrap()), "hello")
-        try assert.equal(left_after_stop(w, s), 0)
+        try assert.equal(left_after_stop(w, s), .AllDone)
         .Ok
       },
     )
@@ -207,7 +207,7 @@ pub fn suite() runner.Suite {
           }
           all.close()
         }
-        try assert.equal(left_after_stop(w, s), 0)
+        try assert.equal(left_after_stop(w, s), .AllDone)
         try assert.equal(open.get(), 0)
         try assert.equal(most.get(), 3)
         .Ok
@@ -231,7 +231,7 @@ pub fn suite() runner.Suite {
         s.stop()
         try assert.is_true(w.coming.send(asking(fn() {}, answers)).is_err())
         go_on.close()
-        try assert.equal(left_after_stop(w, s), 0)
+        try assert.equal(left_after_stop(w, s), .AllDone)
         try assert.equal(body_of(answers.recv().unwrap()), "done")
         .Ok
       },
@@ -245,7 +245,7 @@ pub fn suite() runner.Suite {
         silent := silent_client(reads)
         _ := w.coming.send(silent)
         _ := reads.recv()
-        try assert.equal(left_after_stop(w, s), 0)
+        try assert.equal(left_after_stop(w, s), .AllDone)
         .Ok
       },
     )
@@ -276,7 +276,7 @@ pub fn suite() runner.Suite {
         s := server.start_on(endless, w.host(), limits(10))
         _ := w.coming.send(slow)
         _ := writes.recv()
-        try assert.equal(left_after_stop(w, s), 0)
+        try assert.equal(left_after_stop(w, s), .AllDone)
         .Ok
       },
     )
@@ -296,7 +296,7 @@ pub fn suite() runner.Suite {
         s := server.start_on(hello, w.host(), limits(10))
         _ := w.coming.send(slow)
         _ := writes.recv()
-        try assert.equal(left_after_stop(w, s), 0)
+        try assert.equal(left_after_stop(w, s), .AllDone)
         _ := closed.recv()
 
         // Nothing can end a handler from outside.
@@ -306,12 +306,12 @@ pub fn suite() runner.Suite {
         app: Handler = fn(_) {
           _ := begun.send(true)
           _ := go_on.recv()
-          http.empty(.Ok)
+          http.from_status(.Ok)
         }
         s = server.start_on(app, w.host(), limits(10))
         _ := w.coming.send(asking(fn() {}, Channel.bounded(9)))
         _ := begun.recv()
-        try assert.equal(left_after_stop(w, s), 1)
+        try assert.equal(left_after_stop(w, s), .StillRunning(1))
         go_on.close()
         .Ok
       },
@@ -334,7 +334,7 @@ pub fn suite() runner.Suite {
         app: Handler = fn(_) {
           _ := begun.send(true)
           _ := go_on.recv()
-          http.empty(.Ok)
+          http.from_status(.Ok)
         }
         s := server.start_on(app, h, limits(10))
         _ := w.coming.send(asking(fn() {}, Channel.bounded(9)))
@@ -344,13 +344,21 @@ pub fn suite() runner.Suite {
         // The server has to look at the time while the handler works, and not after that.
         _ := sleeps_now.recv()
         go_on.close()
-        try assert.equal(s.wait(), 0)
+        try assert.equal(s.wait(), .AllDone)
         sleeps_now.close()
         wake.close()
 
         // Each sleep ends at once now, so the task that sleeps goes on to its end when it has its turn.
         Task.yield()
         assert.equal(sleeps.get(), 1)
+      },
+    )
+    .test(
+      "how a server ended is a text for messages",
+      fn() {
+        try assert.equal(Shutdown.AllDone.to_string(), "all handlers and streams are done")
+        try assert.equal(Shutdown.StillRunning(1).to_string(), "1 handler or stream still runs")
+        assert.equal("${Shutdown.StillRunning(2)}", "2 handlers or streams still run")
       },
     )
     .test(
@@ -362,7 +370,7 @@ pub fn suite() runner.Suite {
         _ := w.coming.send(silent_client(reads))
         _ := reads.recv()
         w.coming.close()
-        try assert.equal(s.wait(), 0)
+        try assert.equal(s.wait(), .AllDone)
         w.end.close()
         .Ok
       },
@@ -438,7 +446,7 @@ pub fn suite() runner.Suite {
         say(c, "GET / HTTP/1.1\r\nHost: h\r\n\r\n")
         _ := read_to(c, "hello")
         s.stop()
-        try assert.equal(s.wait(), 0)
+        try assert.equal(s.wait(), .AllDone)
         c.close()
         try assert.is_err(net.connect("127.0.0.1", s.port(), far))
         .Ok

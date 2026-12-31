@@ -53,7 +53,7 @@ fn with_user(next: fn(String, Request) Response) Handler {
   fn(req) {
     case req.headers.get("User") {
       .Some(user) => next(user, req),
-      .None => http.empty(.Unauthorized),
+      .None => http.from_status(.Unauthorized),
     }
   }
 }

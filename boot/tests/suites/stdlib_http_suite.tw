@@ -32,7 +32,7 @@ fn invalid_utf8() Vector<Byte> {
 fn with_cors(next: Handler, origin: String) Handler {
   fn(req) {
     res := if req.method == .Options {
-      http.empty(.NoContent)
+      http.from_status(.NoContent)
     } else {
       next(req)
     }
@@ -252,7 +252,7 @@ pub fn suite() runner.Suite {
           (http.html("<p>"), "200 OK | Content-Type: text/html; charset=utf-8 | 3 bytes"),
           (http.json(.Array([.Int(1)])), "200 OK | Content-Type: application/json | 3 bytes"),
           (http.redirect("/users/7"), "303 See Other | Location: /users/7 | empty"),
-          (http.empty(.NoContent), "204 No Content |  | empty"),
+          (http.from_status(.NoContent), "204 No Content |  | empty"),
           (
             http.stream("text/event-stream", fn(_out) {}),
             "200 OK | Content-Type: text/event-stream | stream",
@@ -286,9 +286,9 @@ pub fn suite() runner.Suite {
       "the body of a response as text and as JSON",
       fn() {
         try assert.equal(http.text("hé").body_text(), .Some("hé"))
-        try assert.equal(http.empty(.Ok).body_text(), .Some(""))
+        try assert.equal(http.from_status(.Ok).body_text(), .Some(""))
         try assert.equal(http.json(.Object(Dict.new())).body_json(), .Ok(.Object(Dict.new())))
-        try assert.is_err(http.empty(.Ok).body_json())
+        try assert.is_err(http.from_status(.Ok).body_json())
         stream := http.stream("text/plain", fn(_out) {})
         try assert.equal(stream.body_text(), .None)
         try assert.err_eq(stream.body_json(), "the body is a stream")

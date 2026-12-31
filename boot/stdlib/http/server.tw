@@ -9,6 +9,7 @@ use @std.timestamp
 use .connection.{Connection, Limits, Serving}
 use .request.{Request}
 use .response.{Response}
+use .shutdown.{Shutdown}
 use .wakes
 
 /// What a server needs from outside. The tests have one without sockets and without time.
@@ -24,7 +25,7 @@ pub type Host = .{
 }
 
 /// A server that runs beside the rest of the program.
-pub opaque type Server = .{ host: Host, serving: Serving, bound: Int, left: Task<Int> }
+pub opaque type Server = .{ host: Host, serving: Serving, bound: Int, left: Task<Shutdown> }
 
 /// Where a server listens, and what it allows. For more than this, there is a proxy.
 pub type Options = .{
@@ -104,8 +105,8 @@ pub fn stop(s: Server) Void {
 
 /// Wait until the server is stopped and has ended. 10 seconds after `stop` it cuts the connections that are left.
 ///
-/// Nothing can end a handler or a stream from outside. The result is how many of them still run, so 0 is what it should be.
-pub fn wait(s: Server) Int {
+/// The result says whether handlers or streams still run, since nothing can end them from outside.
+pub fn wait(s: Server) Shutdown {
   s.left.await()
 }
 
@@ -134,7 +135,7 @@ fn connection_of(c: Conn) Connection {
 // ── The server ───────────────────────────────────────────────────────────────────────────
 
 // Returns when the server has ended, with the number of handlers and streams that still run.
-fn serve_clients(serving: Serving, host: Host) Int {
+fn serve_clients(serving: Serving, host: Host) Shutdown {
   // Each client has a place in here. A `send` waits until there is one.
   places: Channel<Bool> = Channel.bounded(serving.limits.connections)
   for true {
@@ -159,7 +160,7 @@ fn serve_clients(serving: Serving, host: Host) Int {
 // What comes first when a server stops.
 type Ending = { AllGone, TimeOver }
 
-fn left_after_stop(serving: Serving, host: Host, places: Channel<Bool>) Int {
+fn left_after_stop(serving: Serving, host: Host, places: Channel<Bool>) Shutdown {
   // There is room for both, so no task waits here when nobody wants to know any more.
   endings: Channel<Ending> = Channel.bounded(2)
   all_gone := Cell.new(false)
@@ -177,10 +178,13 @@ fn left_after_stop(serving: Serving, host: Host, places: Channel<Bool>) Int {
   })
 
   case endings.recv().unwrap() {
-    .AllGone => 0,
+    .AllGone => .AllDone,
     .TimeOver => {
       serving.over.fire()
-      serving.running.get()
+      case serving.running.get() {
+        0 => .AllDone,
+        n => .StillRunning(n),
+      }
     },
   }
 }

@@ -200,7 +200,7 @@ fn app(req: Request) Response {
       },
     ),
     _ => {
-      res := http.empty(.Ok)
+      res := http.from_status(.Ok)
       res.body = .Bytes("${req.method} ${req.path} ${req.body.len()}".utf8_bytes())
       res
     },
@@ -425,7 +425,7 @@ pub fn suite() runner.Suite {
         }
 
         // One from the app stays, and is the only one.
-        own := fn(_: Request) { http.empty(.Ok).with_header("date", "x") }
+        own := fn(_: Request) { http.from_status(.Ok).with_header("date", "x") }
         try assert.equal(
           dated(own, get("/")),
           "HTTP/1.1 200 OK|date: x|Content-Length: 0|| [close]",
@@ -544,7 +544,7 @@ pub fn suite() runner.Suite {
         s := c.server_for(fn(_) {
           _ := begun.send(true)
           _ := go_on.recv()
-          http.empty(.Ok)
+          http.from_status(.Ok)
         })
         server := Task.spawn(fn() { s.serve(c.connection()) })
         _ := begun.recv()

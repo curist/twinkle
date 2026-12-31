@@ -48,7 +48,7 @@ fn with_server(handler: Handler, work: fn(Int) Result<Void, String>) Result<Void
   server.stop()
   left := server.wait()
   try result
-  assert.equal(left, 0)
+  assert.equal(left, .AllDone)
 }
 
 fn open(port: Int) Conn {
@@ -338,7 +338,7 @@ suite := runner
       _ := read_to(conn, "data: 0")
       server.stop()
       ticks.close()
-      try assert.equal(server.wait(), 0)
+      try assert.equal(server.wait(), .AllDone)
       try assert.equal(ended.recv(), .Some(true))
 
       // The client can tell that something is missing.

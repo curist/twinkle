@@ -1164,7 +1164,7 @@ pub type Handler = fn(Request) Response
 | `http.html(page)` | `fn(page: String) Response` | 200 with a page: `http.html(page.render_document())` |
 | `http.json(value)` | `fn(value: Json) Response` | 200 with a value as JSON |
 | `http.redirect(location)` | `fn(location: String) Response` | 303, after which the client asks for that address with `GET` |
-| `http.empty(status)` | `fn(status: Status) Response` | A response without a body |
+| `http.from_status(status)` | `fn(status: Status) Response` | A response with a status and no body, such as 204 |
 | `http.stream(content_type, produce)` | `fn(content_type: String, produce: fn(Channel<Vector<Byte>>) Void) Response` | 200 with a body that `produce` sends in pieces. It is done when it returns |
 
 **Serving.** `serve` is for a program that does nothing else, and `start` for all others and for tests.
@@ -1180,6 +1180,7 @@ case http.serve(app, http.on_port(8080)) {
 pub type Options = .{ host: String, port: Int, max_body: Int, max_connections: Int }
 pub type ServeError = { AddressInUse, PermissionDenied, Other(String) }
 pub opaque type Server
+pub type Shutdown = { AllDone, StillRunning(Int) }
 ```
 
 | Function | Signature | Description |
@@ -1189,7 +1190,7 @@ pub opaque type Server
 | `http.start(app, options)` | `fn(app: Handler, options: Options) Result<Server, ServeError>` | Serve clients beside the rest of the program |
 | `.port()` | `fn(s: Server) Int` | The port that the server has |
 | `.stop()` | `fn(s: Server) Void` | Take no more clients. Silent connections and streams end at once, and a request that is worked on still gets its answer |
-| `.wait()` | `fn(s: Server) Int` | Wait for the end after `stop`, at most about 10 seconds. The result is how many handlers and streams still run, because nothing can end them from outside |
+| `.wait()` | `fn(s: Server) Shutdown` | Wait for the end after `stop`, at most about 10 seconds. `.StillRunning(n)` if so many handlers and streams run even then, because nothing can end them from outside |
 | `.to_string()` | `fn(e: ServeError) String` | A text for messages |
 
 - Every request gets a task of its own. If a handler traps, the client gets a plain 500, and the message goes to stderr.
@@ -1199,9 +1200,19 @@ pub opaque type Server
 - `HEAD`, 204 and 304 get no body, and a stream is not even started for them.
 - A stream goes out piece by piece. When the client leaves, `send` gives `.Err(.Closed)`, but only at the next piece or the one after it. One that waits for something else should therefore send
   something now and then.
-- A client that is silent for 30 seconds between two requests is disconnected. A request has 20 seconds to arrive, and one more for each 1000 bytes that have come, or it gets a 408.
-  An answer may take 30 seconds for each 64 KB.
 - There is no TLS and no HTTP/2. A proxy can do both.
+
+These are the limits. A program can only change those of `Options`, with `options.max_body = n`; `on_port` sets the values here.
+
+| What | Default | Beyond it |
+|------|---------|-----------|
+| Body of a request (`max_body`) | 1 MiB | 413 |
+| Connections at the same time (`max_connections`) | 1000 | New clients wait |
+| Request line and headers | 16 KiB | 431 |
+| Silence between two requests | 30 seconds | The connection is closed |
+| Time for a request to arrive | 20 seconds, and one more for each 1000 bytes that have come | 408 |
+| Time for a client to take an answer | 30 seconds for each 64 KiB | The connection is closed |
+| Handlers and streams after `stop` | 10 seconds | Their connections are closed, and `wait` returns |
 
 [examples/web](../examples/web) is a whole app with a page, a form, JSON and events.
 
@@ -1250,6 +1261,12 @@ numbers are, so `Status.Other(404) == .NotFound`.
 | `.is_redirect()` | `fn(s: Status) Bool` | 300 to 399 |
 | `.is_client_error()` | `fn(s: Status) Bool` | 400 to 499 |
 | `.is_server_error()` | `fn(s: Status) Bool` | 500 to 599 |
+
+### `@std.http.shutdown`
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `.to_string()` | `fn(s: Shutdown) String` | "all handlers and streams are done", or "2 handlers or streams still run" |
 
 ### `@std.http.method`
 

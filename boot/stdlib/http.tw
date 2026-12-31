@@ -22,6 +22,7 @@ use .http.method as method_mod
 use .http.request as request_mod
 use .http.response as response_mod
 use .http.server as server_mod
+use .http.shutdown as shutdown_mod
 use .http.status as status_mod
 
 pub type Method = method_mod.Method
@@ -48,19 +49,22 @@ pub type ServeError = server_mod.ServeError
 /// A server that runs beside the rest of the program, with `port`, `stop` and `wait`.
 pub type Server = server_mod.Server
 
+/// How a server ended.
+pub type Shutdown = shutdown_mod.Shutdown
+
 /// Serve clients until the program ends. This only returns if it cannot listen.
 ///
 /// Every request gets a task of its own. A mistake in the app is a 500 for the client, and its message goes to stderr.
 pub fn serve(app: Handler, options: Options) Void!ServeError {
   server := try start(app, options)
-  left := server.wait()
-
-  // They may still use what the program would close now.
-  if left > 0 {
-    stderr.write_text("the server has stopped, but ${left} handlers or streams still run\n")
-    proc.exit(1)
+  case server.wait() {
+    .AllDone => .Ok,
+    left => {
+      // They may still use what the program would close now.
+      stderr.write_text("the server has stopped, but ${left}\n")
+      proc.exit(1)
+    },
   }
-  .Ok
 }
 
 /// Serve clients beside the rest of the program, for a server that is to stop, and for tests.
@@ -90,11 +94,11 @@ pub fn json(value: Json) Response {
 
 /// Send the client to another address with 303, so that it asks for that one with `GET`. This is the answer to a form.
 pub fn redirect(location: String) Response {
-  empty(.SeeOther).with_header("Location", location)
+  from_status(.SeeOther).with_header("Location", location)
 }
 
-/// A response without a body, such as 204.
-pub fn empty(status: Status) Response {
+/// A response with a status and no body, such as 204.
+pub fn from_status(status: Status) Response {
   .{ status, headers: headers_mod.from([]), body: .Empty }
 }
 

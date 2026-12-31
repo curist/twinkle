@@ -290,7 +290,7 @@ def http_rules(F, js_number):
     rule('.http.html', shown % 'http.html(a)', [Text], Shown, lambda s: (200, [('Content-Type', 'text/html; charset=utf-8')], (s,)))
     rule('.http.json', shown % 'http.json(.Str(a))', [Text], Shown, lambda s: (200, [('Content-Type', 'application/json')], (write(s),)))
     rule('.http.redirect', shown % 'http.redirect(a)', [Text], Shown, lambda s: (303, [('Location', s)], ('',)))
-    rule('.http.empty', shown % 'http.empty(.Other(a))', [Int], Shown, lambda n: (n, [], ('',)))
+    rule('.http.from_status', shown % 'http.from_status(.Other(a))', [Int], Shown, lambda n: (n, [], ('',)))
     rule('.http.stream', shown % 'http.stream(a, fn(_) {})', [Text], Shown, lambda s: (200, [('Content-Type', s)], None))
 
     q = '.request'
@@ -335,6 +335,8 @@ def http_rules(F, js_number):
     Method = texts(lambda r: r.choice(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'get', 'X', '']))
     rule('.method.method.from_string', '(method.from_string(a) == method.from_string(b), method.from_string(a) == .Get)', [Method, Method], Tup(Bool, Bool),
          lambda a, b: (a == b, a == 'GET'))
+    rule('.shutdown.to_string', '[http.Shutdown.AllDone, .StillRunning(1), .StillRunning(2)].map(fn(s) { s.to_string() })', [], Texts0,
+         lambda: ['all handlers and streams are done', '1 handler or stream still runs', '2 handlers or streams still run'])
     rule('.method.to_string', 'method.from_string(a).to_string()', [Method], Text, lambda s: s)
     q, of = '.headers', 'headers.from(a)'
     rule(q + '.headers.from', of + '.to_vector()', [Lines], Pairs, lambda hs: hs)
@@ -355,7 +357,7 @@ def http_rules(F, js_number):
     for name in 'router.new', 'get', 'post', 'put', 'patch', 'delete', 'route', 'handler':
         rule(f'{q}.{name}', asked, [Method, Path], Tup(Int, Text, Opt(Text)), lambda m, path: routed(routes, m, path))
     Pattern = texts(lambda r: r.choice(['/', 'a', '', '/:', '/:a/:b', '/:a/:a', '/a/:', '/a:', ':a']))
-    rule(q + '.route', 'router.new().route(.Get, a, fn(_) { fn(_) { http.empty(.Ok) } }).handler()(request.new(.Get, "/")).status.to_int()', [Pattern], Int, pattern_status)
+    rule(q + '.route', 'router.new().route(.Get, a, fn(_) { fn(_) { http.from_status(.Ok) } }).handler()(request.new(.Get, "/")).status.to_int()', [Pattern], Int, pattern_status)
     q, of = '.params', 'params.from(a)'
     rule(q + '.params.from', of + '.to_vector()', [Lines], Pairs, lambda ps: ps)
     rule(q + '.to_vector', of + '.to_vector()', [Lines], Pairs, lambda ps: ps)

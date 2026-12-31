@@ -197,7 +197,7 @@ A server that stops accepts nobody, wakes all connections that wait for a client
 
 * If all finish, `serve` returns `.Ok`, and the program can close its dependencies.
 * If not, the server says so on stderr and ends the process with exit code 1. Tasks cannot be
-  cancelled, so returning would leave handlers running on closed dependencies. `wait` returns their number instead and leaves the rest to the program.
+  cancelled, so returning would leave handlers running on closed dependencies. `wait` returns `.StillRunning` with their number instead and leaves the rest to the program.
 
 **Nothing stops `serve` yet.** SIGINT and SIGTERM end the process at once, as they do for any program. The plan is that the first one calls `stop`, and a second one ends the process, see
 [Signals](#signals).
@@ -423,7 +423,7 @@ Middleware is an ordinary function. There are two kinds, and their types tell th
 ```tw fragment
 fn with_cors(next: Handler, origin: String) Handler {
   fn(req) {
-    res := if req.method == .Options { http.empty(.NoContent) } else { next(req) }
+    res := if req.method == .Options { http.from_status(.NoContent) } else { next(req) }
     res.with_header("Access-Control-Allow-Origin", origin)
   }
 }

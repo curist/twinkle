@@ -67,7 +67,7 @@ fn show(users: Users, id: Int?) Handler {
 
 fn remove(users: Users, id: Int?) Response {
   if id.map(users.remove).unwrap_or(false) {
-    http.empty(.NoContent)
+    http.from_status(.NoContent)
   } else {
     no_such_user()
   }

@@ -11,7 +11,7 @@ pub fn with_admin(token: String, next: fn(Admin, Request) Response) Handler {
     if token != "" and req.headers.get("Authorization") == .Some("Bearer ${token}") {
       next(.{ token }, req)
     } else {
-      http.empty(.Unauthorized).with_header("WWW-Authenticate", "Bearer")
+      http.from_status(.Unauthorized).with_header("WWW-Authenticate", "Bearer")
     }
   }
 }
