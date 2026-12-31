@@ -13,7 +13,7 @@ FILE = 'lib/text/line_index.tw'
 
 def noticed(tests, old, new):
     assert (ROOT / 'boot' / FILE).read_text().count(old) == 1, old
-    return judge(*run(COMPILER, tests, 100, (FILE, old, new)))
+    return judge(*run(COMPILER, tests, 100, ('a mistake', FILE, old, new)))
 
 
 class Mistakes(unittest.TestCase):
@@ -27,9 +27,9 @@ class Mistakes(unittest.TestCase):
         self.assertIsNone(noticed([FILE], '== 10', '== "10"'))
 
     def test_a_suite_and_a_test_block_each_notice(self):
-        self.assertRegex(noticed(['project_config', FILE], '== 10', '== 11'), r'^[^:]+ and \d+ more$')
-        in_config = ('lib/project/config.tw', 'if !fs.exists(toml_path(root)) {', 'if true {')
-        self.assertRegex(judge(*run(COMPILER, ['project_config', FILE], 100, in_config)), '::')
+        self.assertRegex(noticed(['repeated_calls', FILE], '== 10', '== 11'), r'^[^:]+ and \d+ more$')
+        in_the_suite = ('a mistake', 'lib/debug/repeated_calls.tw', 'times == 1 => "once more"', 'times == 1 => "again"')
+        self.assertRegex(judge(*run(COMPILER, ['repeated_calls', FILE], 100, in_the_suite)), '::')
 
     def test_what_only_hangs_has_noticed_nothing(self):
         self.assertIsNone(judge(-signal.SIGXCPU, STARTED))
