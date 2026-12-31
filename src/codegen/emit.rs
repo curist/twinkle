@@ -23,8 +23,8 @@ use crate::ir::lower::prelude as prelude_ids;
 use crate::runtime::types::{
     T_ARRAY, T_BOXED_FLOAT, T_BOXED_INT, T_BYTES, T_CHANNEL, T_CLOSURE, T_CLOSURE_ENV,
     T_CLOSURE_FUNC, T_ITER_STATE, T_PVEC, T_STRING, T_TASK, T_VARIANT, ref_array, ref_array_null,
-    ref_bytes, ref_bytes_null, ref_iter_state_null, ref_pdict_null, ref_pvec, ref_pvec_null, ref_string,
-    ref_string_null, string_bytes, string_len, string_of_stack,
+    ref_bytes, ref_bytes_null, ref_iter_state_null, ref_pdict_null, ref_pvec, ref_pvec_null,
+    ref_string, ref_string_null, string_bytes, string_len, string_of_stack,
 };
 use crate::types::env::TypeEnv;
 use crate::types::ty::{

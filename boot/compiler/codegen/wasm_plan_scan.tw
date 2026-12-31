@@ -8,13 +8,14 @@
 
 use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{
-  PreparedAtom, PreparedExpr, PreparedOp, PreparedPattern, SlotId, SlotInfo,
+  PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, PreparedPattern, SlotId, SlotInfo,
 }
 use compiler.builtins as bi
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.dense_table_plan.{dense_table_plan}
 use compiler.codegen.wasm_layout.{mono_to_key}
 use compiler.mono_type.{MonoType}
+use compiler.parts
 
 // A payload-free variant literal actually constructed in some body, keyed by
 // "${mono_to_key(mono)}#${vid}". Carries the result mono so the planner can
@@ -32,6 +33,24 @@ pub type ScanResult = .{
 }
 
 pub fn scan_module_bodies(input: PreparedModule, builtins: BuiltinRegistry) ScanResult {
+  parts.gather(input.funcs, fn(funcs) { scan_funcs(funcs, builtins) }, with_later)
+}
+
+// What a program needs is in the order in which its functions first ask for it.
+fn with_later(all: ScanResult, later: ScanResult) ScanResult {
+  .{
+    strings: all.strings.merge(later.strings),
+    closure_materialized_funcs: all.closure_materialized_funcs.merge(
+      later.closure_materialized_funcs,
+    ),
+    direct_builtin_calls: all.direct_builtin_calls.merge(later.direct_builtin_calls),
+    module_globals: all.module_globals.merge(later.module_globals),
+    nullary_variants: all.nullary_variants.merge(later.nullary_variants),
+    dense_tables: all.dense_tables.merge(later.dense_tables),
+  }
+}
+
+fn scan_funcs(funcs: Vector<PreparedFunc>, builtins: BuiltinRegistry) ScanResult {
   out := ScanResult.{
     strings: Dict.new(),
     closure_materialized_funcs: Dict.new(),
@@ -41,11 +60,11 @@ pub fn scan_module_bodies(input: PreparedModule, builtins: BuiltinRegistry) Scan
     dense_tables: Dict.new(),
   }
 
-  for func in input.funcs {
+  for func in funcs {
     out = scan_expr(func.body, builtins, func.is_init, out)
   }
 
-  for func in input.funcs {
+  for func in funcs {
     out = collect_nullary_variants(func.body, func.slots, out)
   }
 

@@ -82,6 +82,7 @@ use .suites.equality_repro_suite
 use .suites.extern_option_suite
 use .suites.failed_expression_suite
 use .suites.file_identity_suite
+use .suites.files_in_parts_suite
 use .suites.fingerprint_suite
 use .suites.first_class_method_suite
 use .suites.fix_suite
@@ -168,6 +169,9 @@ use .suites.own_cell_changes_suite
 use .suites.own_cell_suite
 use .suites.param_thaw_runtime_suite
 use .suites.parser_suite
+use .suites.parts_output_suite
+use .suites.parts_suite
+use .suites.parts_turns_suite
 use .suites.pathclass_suite
 use .suites.project_config_suite
 use .suites.project_context_suite
@@ -318,6 +322,10 @@ suites := [
   diag_suite.suite(),
   render_suite.suite(),
   parser_suite.suite(),
+  parts_suite.suite(),
+  parts_turns_suite.suite(),
+  parts_output_suite.suite(),
+  files_in_parts_suite.suite(),
   resolver_passes_suite.suite(),
   repeated_calls_suite.suite(),
   resolver_suite.suite(),

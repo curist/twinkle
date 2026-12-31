@@ -14,6 +14,7 @@ use compiler.core_ir.{
   GlobalId, LibExport, LibExportTarget, LocalId, MatchArm,
 }
 use compiler.mono_type.{MonoType, TypeId}
+use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 use compiler.symbol_names.{declared}
 use lib.source.span.{Span}
@@ -141,7 +142,7 @@ pub fn link(
   }
 
   // Step 3: Build remap tables, rewrite functions, and preserve linked name table.
-  all_functions: Vector<FunctionDef> = []
+  found: Vector<ModuleFunction> = []
   linked_func_table: Dict<String, FuncId> = Dict.new()
   linked_extern_imports: Dict<Int, ExternImport> = Dict.new()
   all_init_ids: Vector<FuncId> = []
@@ -277,13 +278,8 @@ pub fn link(
       }
     }
 
-    // Remap and collect functions.
-    for f in m.core.functions {
-      remapped_id := remap_func_id(f.func_id, remap)
-      f.func_id = remapped_id
-      f.name = declared(m.name, f.name)
-      f.body = remap_expr(f.body, remap, global_remap, f.is_init)
-      all_functions = .append(f)
+    for func in m.core.functions {
+      found = .append(.{ func, module: m.name, remap, global_remap })
     }
 
     // Track entry module function IDs for DCE roots.
@@ -310,6 +306,8 @@ pub fn link(
       .None => {},
     }
   }
+
+  all_functions := parts.map(found, fn(f) { f.linked() })
 
   // Step 4: Create combined init that calls all inits in dependency order.
   combined_init := build_combined_init(all_init_ids, next_global)
@@ -372,6 +370,22 @@ pub fn link(
       }
     },
   }
+}
+
+// A function with the ids of its module, and what these are in the program.
+type ModuleFunction = .{
+  func: FunctionDef,
+  module: String,
+  remap: Dict<Int, Int>,
+  global_remap: Dict<Int, Int>,
+}
+
+fn linked(f: ModuleFunction) FunctionDef {
+  func := f.func
+  func.func_id = remap_func_id(func.func_id, f.remap)
+  func.name = declared(f.module, func.name)
+  func.body = remap_expr(func.body, f.remap, f.global_remap, func.is_init)
+  func
 }
 
 fn remap_lib_export(exp: LibExport, remap: Dict<Int, Int>, global_remap: Dict<Int, Int>) LibExport {

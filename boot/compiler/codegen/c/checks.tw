@@ -19,6 +19,7 @@ use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.refs.{inside, refs}
 use compiler.codegen.wasm_ir.{FuncDef, Instr}
 use compiler.graph_scc
+use compiler.parts
 
 // How the names of all functions start that come from a source file, of the program or of the library.
 from_source := linked_symbol("user", "")
@@ -42,20 +43,23 @@ pub fn with_checks(ts: Types, linked: LinkedModule) LinkedModule {
     }
   }
 
-  linked.funcs = .map(
-    fn(f) {
-      if may_stop(f.name) {
-        if checked.has(f.name) {
-          f.body = Going.{ g, circle_of, circle: circle_of.get(func_node(f.name)).unwrap() }.with_check(
-            f.body,
-          )
+  linked.funcs = parts
+    .map(
+      linked.funcs,
+      fn(f) {
+        if may_stop(f.name) {
+          if checked.has(f.name) {
+            f.body = Going.{ g, circle_of, circle: circle_of.get(func_node(f.name)).unwrap() }.with_check(
+              f.body,
+            )
+          }
+          Inserting.{ works_long, reads_only }.in_function(f)
+        } else {
+          f
         }
-        Inserting.{ works_long, reads_only }.in_function(f)
-      } else {
-        f
-      }
-    },
-  ).concat([check, piece, counted, at_most])
+      },
+    )
+    .concat([check, piece, counted, at_most])
   linked
 }
 

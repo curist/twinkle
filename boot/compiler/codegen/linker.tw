@@ -23,6 +23,7 @@ use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, ExportMeta, ExternMeta, FieldDef, FuncDef, GlobalDef, HeapType,
   ImportDef, Instr, MemoryDef, MemoryExportDef, TableDef, TypeDef, ValType, WasmModule,
 }
+use compiler.parts
 
 // ── Types ──────────────────────────────────────────────────────────────
 pub type LinkedModule = .{
@@ -284,6 +285,9 @@ fn rewrite_type_def(type_renames: Dict<String, String>, td: TypeDef) TypeDef {
 // A function that is not rewritten yet. `name` is its final name, the module is given by the
 // position in the renames.
 type Pending = .{ name: String, module: Int, func: FuncDef }
+
+// Functions that were found together, and what they refer to.
+type Wave = .{ funcs: Vector<FuncDef>, reached: Reached }
 
 fn rewrite_func(
   p: Pending,
@@ -593,17 +597,30 @@ fn link_modules(modules: Vector<WasmModule>, entry: String?, only_reachable: Boo
     kept: Dict<Int, FuncDef> = Dict.new()
     cursor := 0
 
+    // All that are known so far, then those that they lead to.
     for cursor < reached.queue.len() {
-      case by_name[reached.queue[cursor]] {
-        .Some(i) => {
-          f := rewritten(pending[i])
-          kept[i] = f
-          reached = .add_targets(f.body)
-        },
-        .None => {},
+      places := collect sym in reached.queue.slice(cursor, reached.queue.len()) {
+        case by_name[sym] {
+          .Some(i) => i,
+          .None => continue,
+        }
       }
-
-      cursor = .inc()
+      cursor = reached.queue.len()
+      found := parts.gather(
+        places,
+        fn(run) {
+          funcs := run.map(fn(i) { rewritten(pending[i]) })
+          Wave.{ funcs, reached: funcs.fold(nothing_reached(), fn(r, f) { r.add_targets(f.body) }) }
+        },
+        fn(all, later) { .{
+          funcs: all.funcs.concat(later.funcs),
+          reached: all.reached.add_all(later.reached),
+        } },
+      )
+      for i, at in places {
+        kept[i] = found.funcs[at]
+      }
+      reached = .add_all(found.reached)
     }
 
     // In the order of the modules, not in that of the search.

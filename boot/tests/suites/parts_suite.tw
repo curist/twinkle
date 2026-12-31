@@ -1,0 +1,123 @@
+//! Work that is divided between tasks gives what it gives when one task does all of it, in whatever order they have their turns.
+
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.parts
+use tests.helpers.in_parts.{backwards, in_parts}
+
+fn squares(n: Int) Vector<Int> {
+  numbers := collect i in 0..n {
+    i
+  }
+  parts.map(numbers, fn(i) { i * i })
+}
+
+// Fewer things than tasks, none, and numbers that no number of parts divides.
+fn test_results_in_order() Result<Void, String> {
+  for n in [0, 1, 2, 6, 100, 1001] {
+    want := collect i in 0..n {
+      i * i
+    }
+    for tasks in [1, 2, 7] {
+      try assert.equal(in_parts(tasks, fn() { squares(n) }), want)
+      try assert.equal(backwards(tasks, fn() { squares(n) }), want)
+    }
+  }
+  .Ok
+}
+
+// A run is what one task does in one go, so that it can keep something from one thing to the next.
+fn test_runs_are_the_whole() Result<Void, String> {
+  words := collect i in 0..50 {
+    "w${i}"
+  }
+  for tasks in [1, 2, 7] {
+    runs := backwards(
+      tasks,
+      fn() {
+        parts.runs(words, fn(run) { run })
+      },
+    )
+    try assert.equal(runs.fold([], fn(all, run) { all.concat(run) }), words)
+    try assert.ok(runs.all(fn(run) { run.len() > 0 }), "an empty run")
+  }
+  .Ok
+}
+
+fn test_one_task_makes_one_run() Result<Void, String> {
+  assert.equal(
+    in_parts(
+      1,
+      fn() {
+        parts.runs([1, 2, 3], fn(run) { run.len() })
+      },
+    ),
+    [3],
+  )
+}
+
+// What each run found, put together as if one run had found it.
+fn test_gathers_in_order() Result<Void, String> {
+  first_seen := fn(run: Vector<Int>) {
+    collect n, _ in run.fold(Dict.new(), fn(seen: Dict<Int, Bool>, n) { seen.set(n % 10, true) }) {
+      n
+    }
+  }
+  joined := fn(a: Vector<Int>, b: Vector<Int>) {
+    a.concat(b.filter(fn(n) { !a.contains(n) }))
+  }
+  numbers := collect i in 3..200 {
+    i
+  }
+  for tasks in [1, 2, 7] {
+    try assert.equal(
+      backwards(tasks, fn() { parts.gather(numbers, first_seen, joined) }),
+      [3, 4, 5, 6, 7, 8, 9, 0, 1, 2],
+    )
+    try assert.equal(
+      in_parts(
+        tasks,
+        fn() {
+          parts.gather([], first_seen, joined)
+        },
+      ),
+      [],
+    )
+  }
+  .Ok
+}
+
+// The first one in order, and not the one that is found first.
+fn test_first_fault() Result<Void, String> {
+  numbers := collect i in 0..100 {
+    i
+  }
+  first := fn() {
+    parts.first(
+      numbers,
+      fn(n) {
+        if n % 30 == 29 {
+          .Some("fault at ${n}")
+        } else {
+          .None
+        }
+      },
+    )
+  }
+  for tasks in [1, 2, 7] {
+    try assert.equal(backwards(tasks, first), .Some("fault at 29"))
+  }
+  nothing: String? = parts.first([1, 2], fn(_) { .None })
+  assert.equal(nothing, .None)
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("parts")
+    .test("the results are in the order of the things", test_results_in_order)
+    .test("the runs together are all things", test_runs_are_the_whole)
+    .test("one task makes one run", test_one_task_makes_one_run)
+    .test("what the runs found is put together in order", test_gathers_in_order)
+    .test("the first fault is the one that is reported", test_first_fault)
+}

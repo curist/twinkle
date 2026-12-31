@@ -27,6 +27,7 @@ use compiler.backend.prepared_ir.{
 }
 use compiler.core_ir.{CorePattern, GlobalId, LocalId}
 use compiler.mono_type.{MonoType}
+use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span.{Span}
 
@@ -38,9 +39,7 @@ pub fn assign_slots_for_module(
   env: ResolvedEnv,
   global_monos: Dict<Int, MonoType>,
 ) Vector<PreparedFunc> {
-  collect f in functions {
-    assign_slots(f, precomputed_captures, env, global_monos)
-  }
+  parts.map(functions, fn(f) { assign_slots(f, precomputed_captures, env, global_monos) })
 }
 
 // assign_slots builds the explicit slot map for a single function.

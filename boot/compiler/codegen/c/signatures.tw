@@ -14,6 +14,7 @@ use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.refs.{fold_refs}
 use compiler.codegen.wasm_ir.{Instr}
 use compiler.graph_scc
+use compiler.parts
 
 /// One letter for each parameter and result, see `values.letter`.
 pub type Signature = .{ params: String, results: String }
@@ -51,19 +52,30 @@ pub fn signatures(ts: Types, linked: LinkedModule) Signatures {
 
   // An edge for each call that gives up the frame, and from each function type to the
   // functions that its values can be.
-  edges: Dict<String, Vector<String>> = Dict.new()
-  values: Dict<String, Bool> = Dict.new()
-  for f in linked.funcs {
-    uses := uses_of(f.body, Uses.{ calls: [], value_calls: [], values })
-    values = uses.values
-    targets := uses.calls
-      .filter(fn(name) { type_of.has(name) })
-      .map(func_node)
-      .concat(uses.value_calls.map(fn(name) { named_types.get(name).unwrap_or("") }))
-    if targets.len() > 0 {
-      edges[func_node(f.name)] = targets
-    }
-  }
+  (edges, values) := parts.gather(
+    linked.funcs,
+    fn(funcs) {
+      edges: Dict<String, Vector<String>> = Dict.new()
+      values: Dict<String, Bool> = Dict.new()
+      for f in funcs {
+        uses := uses_of(f.body, Uses.{ calls: [], value_calls: [], values })
+        values = uses.values
+        targets := uses.calls
+          .filter(fn(name) { type_of.has(name) })
+          .map(func_node)
+          .concat(uses.value_calls.map(fn(name) { named_types.get(name).unwrap_or("") }))
+        if targets.len() > 0 {
+          edges[func_node(f.name)] = targets
+        }
+      }
+      (edges, values)
+    },
+    fn(all, more) {
+      (edges, values) := all
+      (more_edges, more_values) := more
+      (edges.merge(more_edges), values.merge(more_values))
+    },
+  )
   for g in linked.globals {
     values = uses_of(g.init, Uses.{ calls: [], value_calls: [], values }).values
   }

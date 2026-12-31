@@ -1,17 +1,21 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use compiler.artifacts.{DebugFile}
 use compiler.codegen.debug_lines
-use compiler.codegen.debug_lines.{RawLine, Sources}
+use compiler.codegen.debug_lines.{Located, RawLine}
 use compiler.parser
 use lib.debug.section.{LineEntry}
 use lib.source.span
 use lib.source.span.{Span}
+use tests.helpers.in_parts.{backwards, in_parts}
 
-fn from(source: String) Sources {
-  debug_lines.sources([
-    .{ file_id: 2, path: "main.tw", source, tree: .Some(parser.parse(source, 2).value) },
-  ])
+// `lines` in the function `name`.
+fn located(source: String, name: String, lines: Vector<RawLine>) Located {
+  debug_lines.locate(
+    [.{ file_id: 2, path: "main.tw", source, tree: .Some(parser.parse(source, 2).value) }],
+    [.{ name: "user__$${name}", lines }],
+  )
 }
 
 // Where `text` is in `source` for the first time.
@@ -32,7 +36,7 @@ fn test_positions() Result<Void, String> {
     .{ offset: 6, span: call },
     .{ offset: 9, span: span.unknown() },
   ]
-  (_, entries) := from(source).line_entries("user__$main::$init", lines)
+  entries := located(source, "main::$init", lines).lines[0]
   want: Vector<LineEntry> = [
     .{ offset: 1, origin: 0, line: 1, column: 6, width: 7 },
     // Up to the end of the line.
@@ -47,9 +51,9 @@ fn names(source: String, name: String, texts: Vector<String>) Vector<String> {
   lines := collect text, i in texts {
     RawLine.{ offset: i, span: at(source, text) }
   }
-  (with_origins, entries) := from(source).line_entries("user__$${name}", lines)
-  collect e in entries {
-    with_origins.origins[e.origin].function
+  all := located(source, name, lines)
+  collect e in all.lines[0] {
+    all.origins[e.origin].function
   }
 }
 
@@ -72,9 +76,41 @@ fn test_functions() Result<Void, String> {
   assert.equal(names(source, "main::outer", ["fn(m)"]), [""])
 }
 
+// Functions far apart have origins in common, and each new one gets the next number.
+fn test_functions_of_a_program() Result<Void, String> {
+  source := "fn pick(n: Int) Int { 1 / n }\nfn outer(n: Int) Int { n + pick(n) }\nvalue := outer(3)\n"
+  tree := parser.parse(source, 2).value
+  files := collect id in 2..5 {
+    DebugFile.{ file_id: id, path: "f${id}.tw", source, tree: .Some(tree) }
+  }
+  code := collect i in 0..60 {
+    from := span.new(2 + i * i % 3, 1 / (i + 1), 5)
+    name := if i % 7 == 0 {
+      "eq<main::Point>"
+    } else {
+      "main::outer"
+    }
+    debug_lines.Code.{
+      name: "user__$${name}",
+      lines: [
+        .{ offset: 1, span: from },
+        .{ offset: 2, span: .{ file_id: 2 + i % 3, start: at(source, "1 / n").start, end: 30 } },
+      ],
+    }
+  }
+  make := fn() { debug_lines.locate(files, code) }
+  want := in_parts(1, make)
+  for tasks in [2, 7] {
+    try assert.is_true(in_parts(tasks, make) == want)
+    try assert.is_true(backwards(tasks, make) == want)
+  }
+  .Ok
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("debug_lines")
     .test("a position has the characters of its line, and is there once", test_positions)
     .test("a place has the name of the function that it is in", test_functions)
+    .test("the origins of a program do not depend on the parts", test_functions_of_a_program)
 }

@@ -6,6 +6,7 @@ use compiler.codegen.c.type_ids.{TypeIds}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.refs.{Refs, fold_refs}
 use compiler.codegen.wasm_ir.{Instr}
+use compiler.parts
 
 /// The nodes are functions, by `func_node`, and types of functions. An edge leads from a function to all that it
 /// calls, and from a type to the functions that a value of it can be.
@@ -52,12 +53,25 @@ pub fn call_graph(ids: TypeIds, linked: LinkedModule) CallGraph {
   }
   g.nodes = .concat(there.keys())
 
-  values: Dict<String, Bool> = Dict.new()
-  for f in linked.funcs {
-    m := g.mentions(f.body, .{ calls: [], values })
-    values = m.values
-    g.edges[func_node(f.name)] = m.calls
-  }
+  (edges, values) := parts.gather(
+    linked.funcs,
+    fn(funcs) {
+      edges: Dict<String, Vector<String>> = Dict.new()
+      values: Dict<String, Bool> = Dict.new()
+      for f in funcs {
+        m := g.mentions(f.body, .{ calls: [], values })
+        values = m.values
+        edges[func_node(f.name)] = m.calls
+      }
+      (edges, values)
+    },
+    fn(all, more) {
+      (edges, values) := all
+      (more_edges, more_values) := more
+      (edges.merge(more_edges), values.merge(more_values))
+    },
+  )
+  g.edges = edges
   for global in linked.globals {
     values = g.mentions(global.init, .{ calls: [], values }).values
   }
