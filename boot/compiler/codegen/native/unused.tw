@@ -2,7 +2,7 @@
 //!
 //! Without this, each variable that a loop sets would go around with it, also those that only hold a value for a moment.
 
-use compiler.codegen.native.ssa.{Function, Jump, Value, can_be_left_out, used, used_at_end}
+use compiler.codegen.native.ssa.{Function, Jump, Value}
 
 /// Where a value comes from.
 type Origin = {
@@ -15,7 +15,7 @@ pub fn without_unused(f: Function) Function {
   is_used := used_values(f)
   f.blocks = .map(
     fn(b) {
-      b.steps = .filter(fn(s) { !can_be_left_out(s.op) or s.results.any(fn(v) { is_used[v.id] }) })
+      b.steps = .filter(fn(s) { !s.op.can_be_left_out() or s.results.any(fn(v) { is_used[v.id] }) })
       b.end = case b.end {
         .Go(jump) => .Go(only_used(f, jump, is_used)),
         _ => b.end,
@@ -51,11 +51,11 @@ fn used_values(f: Function) Vector<Bool> {
   for b in f.blocks {
     case b.end {
       .Go(jump) => jumps[jump.to.id] = .append(jump),
-      _ => waiting = .concat(used_at_end(b.end)),
+      _ => waiting = .concat(b.end.used_at_end()),
     }
     for s in b.steps {
-      if !can_be_left_out(s.op) {
-        waiting = .concat(used(s.op))
+      if !s.op.can_be_left_out() {
+        waiting = .concat(s.op.used())
       }
     }
   }
@@ -74,7 +74,7 @@ fn used_values(f: Function) Vector<Bool> {
           waiting = .append(jump.args[i])
         }
       },
-      .Made(block, i) => waiting = .concat(used(f.blocks[block].steps[i].op)),
+      .Made(block, i) => waiting = .concat(f.blocks[block].steps[i].op.used()),
     }
   }
   is_used

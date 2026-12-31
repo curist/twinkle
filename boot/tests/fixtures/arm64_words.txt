@@ -1,0 +1,102 @@
+// Words of arm64 for boot/tests/suites/arm64_suite.tw. tools/native/machine_code/assemble.py writes them.
+d29579a1 movz x1, #0xabcd
+d2e24682 movz x2, #0x1234, lsl #48
+52bfffe3 movz w3, #0xffff, lsl #16
+92c00204 movn x4, #0x10, lsl #32
+12800005 movn w5, #0
+f2aacf06 movk x6, #0x5678, lsl #16
+72800127 movk w7, #0x9
+8b0a0128 add x8, x9, x10
+0b0d018b add w11, w12, w13
+cb1301ee sub x14, x15, x19
+8a1602b4 and x20, x21, x22
+2a190317 orr w23, w24, w25
+ca00037a eor x26, x27, x0
+9b037c41 mul x1, x2, x3
+1b067ca4 mul w4, w5, w6
+9ac90d07 sdiv x7, x8, x9
+1acc0d6a sdiv w10, w11, w12
+9acf21cd lsl x13, x14, x15
+1ac22420 lsr w0, w1, w2
+9ac52883 asr x3, x4, x5
+913ffc41 add x1, x2, #4095
+51004483 sub w3, w4, #17
+d37df0c5 lsl x5, x6, #3
+d340fcc5 lsl x5, x6, #0
+53010107 lsl w7, w8, #31
+d37ffd49 lsr x9, x10, #63
+53057d8b lsr w11, w12, #5
+9347fdcd asr x13, x14, #7
+13017e0f asr w15, w16, #1
+9b039041 msub x1, x2, x3, x4
+1b07a0c5 msub w5, w6, w7, w8
+1e632841 fadd d1, d2, d3
+1e7f38a4 fsub d4, d5, d31
+1e690907 fmul d7, d8, d9
+1e6c196a fdiv d10, d11, d12
+1e6f59cd fmin d13, d14, d15
+1e724a30 fmax d16, d17, d18
+1e614041 fneg d1, d2
+1e60c083 fabs d3, d4
+1e64c0c5 frintp d5, d6
+1e654107 frintm d7, d8
+1e65c149 frintz d9, d10
+1e61c18b fsqrt d11, d12
+93407c41 sxtw x1, w2
+2a0403e3 mov w3, w4
+9e620041 scvtf d1, x2
+9e780083 fcvtzs x3, d4
+9e6600c5 fmov x5, d6
+9e670107 fmov d7, x8
+9e6703e7 fmov d7, xzr
+eb02003f cmp x1, x2
+6b04007f cmp w3, w4
+f13ffcbf cmp x5, #4095
+710000df cmp w6, #0
+1e622020 fcmp d1, d2
+1a9f17e1 cset w1, eq
+1a9f07e2 cset w2, ne
+1a9fa7e3 cset w3, lt
+1a9fb7e4 cset w4, ge
+1a9fd7e5 cset w5, gt
+1a9fc7e6 cset w6, le
+1a9f27e7 cset w7, lo
+1a9f37e8 cset w8, hs
+1a9f97e9 cset w9, hi
+1a9f87ea cset w10, ls
+1a9f57eb cset w11, mi
+1a9f47ec cset w12, pl
+9a83c041 csel x1, x2, x3, gt
+1a8630a4 csel w4, w5, w6, lo
+1e634c41 fcsel d1, d2, d3, mi
+540000a0 b.eq #20
+54ffffa5 b.pl #-12
+b4000041 cbz x1, #8
+34ffffe2 cbz w2, #-4
+b5000083 cbnz x3, #16
+35000024 cbnz w4, #4
+d42000e0 brk #7
+aa0303e4 mov x4, x3
+1e6040a6 fmov d6, d5
+f9000fe7 str x7, [sp, #24]
+f94013e8 ldr x8, [sp, #32]
+fd0003e9 str d9, [sp]
+fd7fffea ldr d10, [sp, #32760]
+a9bf7bfd stp x29, x30, [sp, #-16]!
+910003fd mov x29, sp
+d10083ff sub sp, sp, #32
+f9000bf3 str x19, [sp, #16]
+fd000fe8 str d8, [sp, #24]
+aa0003f3 mov x19, x0
+b4000040 cbz x0, #8
+14000008 b #32
+f90007e0 str x0, [sp, #8]
+94000000 bl #0
+f9400bf3 ldr x19, [sp, #16]
+fd400fe8 ldr d8, [sp, #24]
+910083ff add sp, sp, #32
+a8c17bfd ldp x29, x30, [sp], #16
+d65f03c0 ret
+1e604008 fmov d8, d0
+54ffffe0 b.eq #-4
+14000000 b #0

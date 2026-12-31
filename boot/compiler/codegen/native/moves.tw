@@ -1,0 +1,63 @@
+//! Moves that happen at the same time, as a row of steps.
+
+use compiler.codegen.native.processor.{Class, Real}
+
+/// Where the allocator has put a value.
+pub type Place = { In(Real), Slot(Int) }
+
+pub fn is_register(p: Place) Bool {
+  case p {
+    .In(_) => true,
+    .Slot(_) => false,
+  }
+}
+
+pub type Transfer = .{ from: Place, to: Place, class: Class }
+
+pub type Scratch = fn(Class) (Real, Real)
+
+/// No two transfers go to the same place. A value that is somewhere else than the others need comes first. If all that are left go in circles,
+/// one value steps aside.
+pub fn in_order(transfers: Vector<Transfer>, scratch: Scratch) Vector<Transfer> {
+  out: Vector<Transfer> = []
+  waiting := transfers.filter(fn(t) { t.from != t.to })
+  for waiting.len() > 0 {
+    case waiting.position(fn(t) { !waiting.any(fn(other) { other.from == t.to }) }) {
+      .Some(i) => {
+        out = .concat(waiting[i].direct(scratch))
+        waiting = .slice(0, i).concat(waiting.slice(i + 1, waiting.len()))
+      },
+      .None => {
+        t := waiting[0]
+        (aside, _) := scratch(t.class)
+        out = .append(.{ from: t.from, to: .In(aside), class: t.class })
+        waiting = .map(
+          fn(other) {
+            if other.from == t.from {
+              other.from = .In(aside)
+            }
+            other
+          },
+        )
+      },
+    }
+  }
+  out
+}
+
+/// From one slot to another there is no instruction.
+fn direct(t: Transfer, scratch: Scratch) Vector<Transfer> {
+  case t.from {
+    .Slot(_) => case t.to {
+      .Slot(_) => {
+        (_, between) := scratch(t.class)
+        [
+          .{ from: t.from, to: .In(between), class: t.class },
+          .{ from: .In(between), to: t.to, class: t.class },
+        ]
+      },
+      .In(_) => [t],
+    },
+    .In(_) => [t],
+  }
+}

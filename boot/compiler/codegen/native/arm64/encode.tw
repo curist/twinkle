@@ -1,0 +1,395 @@
+//! The bytes of a function for arm64. Each instruction is one word.
+//!
+//! The frame, from the stack pointer upwards: the places on the stack that the allocator gave away, the registers that a caller wants to keep,
+//! and the frame pointer and return address, which every frame has at the same place, for stack traces. A function that neither
+//! calls nor saves anything has no frame.
+
+use compiler.codegen.native.arm64.instructions.{
+  Condition, Instruction, Size, ThreeFloats, ThreeRegisters, TwoRegisters, WithNumber, kept_by_calls,
+}
+use compiler.codegen.native.processor.{Allocated, Fixup, FixupKind, Piece, Real, Register}
+use compiler.codegen.native.ssa.{BlockId}
+use lib.source.span
+use lib.source.span.{Span}
+
+/// The bytes while they are written. A jump to a block that comes later is filled in at the end.
+type Writing = .{ words: Vector<Int>, fixups: Vector<Fixup>, lines: Vector<(Int, Span)> }
+
+type Frame = .{ slots: Int, saved: Vector<Real>, exists: Bool }
+
+pub fn encode(f: Allocated<Instruction>) Piece {
+  frame := frame_of(f)
+  if frame.size() > longest_frame {
+    error(
+      "internal: ${f.name} needs a frame of ${frame.size()} bytes, and the code generator can only make ${longest_frame}",
+    )
+  }
+  starts := block_starts(f, frame)
+  w := Writing.{ words: enter(frame), fixups: [], lines: [] }
+  for b, i in f.blocks {
+    for item in b.code {
+      (step, at) := item
+      w = .line(at)
+      w = case step {
+        .Runs(instruction) => w.instruction(instruction, frame, starts),
+        .Copy(from, to) => w.add([copy(from, to)]),
+        .Save(from, slot) => w.add([store(from, slot)]),
+        .Load(slot, to) => w.add([load(slot, to)]),
+      }
+    }
+    case goes_on(f, i) {
+      .Some(to) => w = .add([0x14000000 | starts[to.id] - w.words.len() & 0x3FFFFFF]),
+      .None => {},
+    }
+  }
+  .{ symbol: f.name, bytes: bytes_of(w.words), fixups: w.fixups, lines: w.lines }
+}
+
+fn add(w: Writing, words: Vector<Int>) Writing {
+  w.words = .concat(words)
+  w
+}
+
+fn line(w: Writing, at: Span) Writing {
+  before := case w.lines.last() {
+    .Some((_, span)) => span,
+    .None => span.unknown(),
+  }
+  if at != before {
+    w.lines = .append((4 * w.words.len(), at))
+  }
+  w
+}
+
+pub fn bytes_of(words: Vector<Int>) Vector<Byte> {
+  collect i in 0..4 * words.len() {
+    Byte.from_int(words[i / 4] >> 8 * (i % 4) & 0xFF).unwrap()
+  }
+}
+
+// ── Blocks ─────────────────────────────────────────────────────────────
+
+/// The jump at the end of a block, if it does not lead to the next one.
+fn goes_on(f: Allocated<Instruction>, i: Int) BlockId? {
+  if is_left_out(f, i) {
+    return .None
+  }
+  to := behind_empty(f, try f.blocks[i].next)
+  next := i + 1
+  for next < f.blocks.len() and is_left_out(f, next) {
+    next = .inc()
+  }
+  if to.id == next {
+    .None
+  } else {
+    .Some(to)
+  }
+}
+
+/// Whether nothing is written for a block, since whoever wants to go there goes on to the one behind it.
+fn is_left_out(f: Allocated<Instruction>, i: Int) Bool {
+  i > 0 and behind_empty(f, .{ id: i }).id != i
+}
+
+/// Where a jump to a block ends up, if the block does nothing but go on. A loop that does nothing stays one.
+fn behind_empty(f: Allocated<Instruction>, start: BlockId) BlockId {
+  to := start
+  for _ in f.blocks {
+    if f.blocks[to.id].code.len() > 0 {
+      return to
+    }
+    case f.blocks[to.id].next {
+      .Some(next) => to = next,
+      .None => return to,
+    }
+  }
+  start
+}
+
+fn block_starts(f: Allocated<Instruction>, frame: Frame) Vector<Int> {
+  at := enter(frame).len()
+  starts := collect b, i in f.blocks {
+    start := at
+    for item in b.code {
+      (step, _) := item
+      at = at
+        + case step {
+          .Runs(instruction) => words_in(instruction, frame),
+          .Copy(_, _) => 1,
+          .Save(_, _) => 1,
+          .Load(_, _) => 1,
+        }
+    }
+    if goes_on(f, i).is_some() {
+      at = .inc()
+    }
+    start
+  }
+  collect _, i in f.blocks {
+    starts[behind_empty(f, .{ id: i }).id]
+  }
+}
+
+fn words_in(i: Instruction, frame: Frame) Int {
+  case i {
+    .TailCall(_, _) => leave(frame).len() + 1,
+    .Return(_) => leave(frame).len() + 1,
+    _ => 1,
+  }
+}
+
+// ── The frame ──────────────────────────────────────────────────────────
+// What an addition to the stack pointer can have, in steps of 16.
+longest_frame := 4080
+
+fn size(frame: Frame) Int {
+  8 * (frame.slots + frame.saved.len() + 1) / 16 * 16
+}
+
+fn frame_of(f: Allocated<Instruction>) Frame {
+  used: Vector<Real> = []
+  calls := false
+  for b in f.blocks {
+    for item in b.code {
+      (step, _) := item
+      case step {
+        .Runs(i) => {
+          o := i.operands()
+          used = .concat(o.changes.concat(o.writes).map(real))
+          case i {
+            .Call(_, _, _) => calls = true,
+            _ => {},
+          }
+        },
+        .Copy(_, to) => used = .append(to),
+        .Load(_, to) => used = .append(to),
+        .Save(_, _) => {},
+      }
+    }
+  }
+  saved := kept_by_calls.filter(fn(r) { used.contains(r) })
+  .{ slots: f.slots, saved, exists: calls or f.slots > 0 or saved.len() > 0 }
+}
+
+fn enter(frame: Frame) Vector<Int> {
+  if !frame.exists {
+    return []
+  }
+
+  // stp x29, x30, [sp, #-16]! ; mov x29, sp
+  out := [0xA9BF7BFD, 0x910003FD]
+  if frame.size() > 0 {
+    out = .append(0xD10003FF | frame.size() << 10)
+  }
+  out.concat(collect r, i in frame.saved {
+    store(r, frame.slots + i)
+  })
+}
+
+fn leave(frame: Frame) Vector<Int> {
+  if !frame.exists {
+    return []
+  }
+  out := collect r, i in frame.saved {
+    load(frame.slots + i, r)
+  }
+  if frame.size() > 0 {
+    out = .append(0x910003FF | frame.size() << 10)
+  }
+
+  // ldp x29, x30, [sp], #16
+  out.append(0xA8C17BFD)
+}
+
+pub fn store(r: Real, slot: Int) Int {
+  code := case r.class {
+    .General => 0xF9000000,
+    .Floating => 0xFD000000,
+  }
+  code | slot << 10 | 31 << 5 | r.number
+}
+
+pub fn load(slot: Int, r: Real) Int {
+  store(r, slot) | 1 << 22
+}
+
+pub fn copy(from: Real, to: Real) Int {
+  if from.class != to.class {
+    error("internal: a move from one class of registers to another")
+  }
+  case from.class {
+    .General => 0xAA0003E0 | from.number << 16 | to.number,
+    .Floating => 0x1E604000 | from.number << 5 | to.number,
+  }
+}
+
+// ── Instructions ───────────────────────────────────────────────────────
+fn real(r: Register) Real {
+  case r {
+    .Fixed(real) => real,
+    .Wanted(n) => error("internal: register ${n} was never given out"),
+  }
+}
+
+fn no(r: Register) Int {
+  real(r).number
+}
+
+fn wide(size: Size) Int {
+  case size {
+    .W => 0,
+    .X => 1 << 31,
+  }
+}
+
+fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Writing {
+  here := w.words.len()
+  case i {
+    .Call(sym, _, _) => {
+      w.fixups = .append(.{ at: 4 * here, kind: .CallTo, symbol: sym, plus: 0 })
+      w.add([0x94000000])
+    },
+    .TailCall(sym, _) => {
+      w = .add(leave(frame))
+      w.fixups = .append(.{ at: 4 * w.words.len(), kind: .CallTo, symbol: sym, plus: 0 })
+      w.add([0x14000000])
+    },
+    .Return(_) => w.add(leave(frame)).add([0xD65F03C0]),
+    _ => w.add([word(i, fn(to) { starts[to.id] - here })]),
+  }
+}
+
+/// The word of an instruction that is only one. `distance` is how many words further a block begins.
+pub fn word(i: Instruction, distance: fn(BlockId) Int) Int {
+  jump := fn(to: BlockId) {
+    words := distance(to)
+    if words < -(1 << 18) or words >= 1 << 18 {
+      error("internal: a function is too long for its jumps")
+    }
+    (words & 0x7FFFF) << 5
+  }
+  case i {
+    .Movz(size, d, n, shift) => wide(size) | 0x52800000 | shift / 16 << 21 | n << 5 | no(d),
+    .Movn(size, d, n, shift) => wide(size) | 0x12800000 | shift / 16 << 21 | n << 5 | no(d),
+    .Movk(size, d, n, shift) => wide(size) | 0x72800000 | shift / 16 << 21 | n << 5 | no(d),
+    .Three(op, size, d, a, b) => wide(size) | three(op) | no(b) << 16 | no(a) << 5 | no(d),
+    .Number(op, size, d, a, n) => wide(size) | with_number(op, size, n) | no(a) << 5 | no(d),
+    .Msub(size, d, a, b, c) => wide(size)
+      | 0x1B008000 | no(b) << 16 | no(c) << 10 | no(a) << 5 | no(d),
+    .Floats(op, d, a, b) => floats(op) | no(b) << 16 | no(a) << 5 | no(d),
+    .Two(op, d, a) => two(op, no(a)) | no(d),
+    .Cmp(size, a, b) => wide(size) | 0x6B00001F | no(b) << 16 | no(a) << 5,
+    .CmpNumber(size, a, n) => wide(size) | 0x7100001F | n << 10 | no(a) << 5,
+    .Fcmp(a, b) => 0x1E602000 | no(b) << 16 | no(a) << 5,
+    // `csinc` of two zeros, which adds 1 if the condition is false.
+    .Cset(d, c) => 0x1A9F07E0 | code(c.opposite()) << 12 | no(d),
+    .Csel(size, d, a, b, c) => wide(size)
+      | 0x1A800000 | no(b) << 16 | code(c) << 12 | no(a) << 5 | no(d),
+    .Fcsel(d, a, b, c) => 0x1E600C00 | no(b) << 16 | code(c) << 12 | no(a) << 5 | no(d),
+    .JumpIf(c, to) => 0x54000000 | jump(to) | code(c),
+    .JumpIfZero(size, a, to) => wide(size) | 0x34000000 | jump(to) | no(a),
+    .JumpIfNotZero(size, a, to) => wide(size) | 0x35000000 | jump(to) | no(a),
+    .Brk(n) => 0xD4200000 | n << 5,
+    .Call(_, _, _) => error("internal: a call is no single word"),
+    .TailCall(_, _) => error("internal: a call is no single word"),
+    .Return(_) => error("internal: a return is no single word"),
+  }
+}
+
+fn code(c: Condition) Int {
+  case c {
+    .Eq => 0,
+    .Ne => 1,
+    .Hs => 2,
+    .Lo => 3,
+    .Mi => 4,
+    .Pl => 5,
+    .Hi => 8,
+    .Ls => 9,
+    .Ge => 10,
+    .Lt => 11,
+    .Gt => 12,
+    .Le => 13,
+  }
+}
+
+fn three(op: ThreeRegisters) Int {
+  case op {
+    .Add => 0x0B000000,
+    .Sub => 0x4B000000,
+    .And => 0x0A000000,
+    .Orr => 0x2A000000,
+    .Eor => 0x4A000000,
+    .Mul => 0x1B007C00,
+    .Sdiv => 0x1AC00C00,
+    .Lsl => 0x1AC02000,
+    .Lsr => 0x1AC02400,
+    .Asr => 0x1AC02800,
+  }
+}
+
+fn with_number(op: WithNumber, size: Size, n: Int) Int {
+  // Shifts are `ubfm` and `sbfm`, which take the first and the last bit of a field.
+  (field, last) := case size {
+    .W => (0x13000000, 31),
+    .X => (0x13400000, 63),
+  }
+  case op {
+    .AddNumber => 0x11000000 | n << 10,
+    .SubNumber => 0x51000000 | n << 10,
+    .LslNumber => 0x40000000 | field | (-n & last) << 16 | last - n << 10,
+    .LsrNumber => 0x40000000 | field | n << 16 | last << 10,
+    .AsrNumber => field | n << 16 | last << 10,
+  }
+}
+
+fn floats(op: ThreeFloats) Int {
+  case op {
+    .Fmul => 0x1E600800,
+    .Fdiv => 0x1E601800,
+    .Fadd => 0x1E602800,
+    .Fsub => 0x1E603800,
+    .Fmax => 0x1E604800,
+    .Fmin => 0x1E605800,
+  }
+}
+
+fn two(op: TwoRegisters, a: Int) Int {
+  case op {
+    .Fabs => 0x1E60C000 | a << 5,
+    .Fneg => 0x1E614000 | a << 5,
+    .Fsqrt => 0x1E61C000 | a << 5,
+    .Frintp => 0x1E64C000 | a << 5,
+    .Frintm => 0x1E654000 | a << 5,
+    .Frintz => 0x1E65C000 | a << 5,
+    .Sxtw => 0x93407C00 | a << 5,
+    // `mov` of the lower halves, which is an `orr` with the zero register.
+    .Uxtw => 0x2A0003E0 | a << 16,
+    .Scvtf => 0x9E620000 | a << 5,
+    .Fcvtzs => 0x9E780000 | a << 5,
+    .FmovToGeneral => 0x9E660000 | a << 5,
+    .FmovToFloating => 0x9E670000 | a << 5,
+  }
+}
+
+// ── Addresses ──────────────────────────────────────────────────────────
+
+/// The bytes at a fixup, once the addresses are known.
+pub fn fill(kind: FixupKind, bytes: Vector<Byte>, here: Int, there: Int) Result<
+  Vector<Byte>,
+  String,
+> {
+  case kind {
+    .CallTo => {
+      words := (there - here) / 4
+      if words < -(1 << 25) or words >= 1 << 25 {
+        return .Err("the function that is called is too far away")
+      }
+      word := bytes.reverse().fold(0, fn(n, b) { n << 8 | b.to_int() })
+      .Ok(bytes_of([word | words & 0x3FFFFFF]))
+    },
+    .PageOf => .Err("addresses of pages are not supported yet"),
+    .OffsetInPage => .Err("addresses in pages are not supported yet"),
+    .Absolute => .Err("addresses in data are not supported yet"),
+  }
+}

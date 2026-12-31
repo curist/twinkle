@@ -1,0 +1,23 @@
+//! arm64, as the shared part sees it.
+
+use compiler.codegen.native.arm64.encode.{encode, fill}
+use compiler.codegen.native.arm64.instructions.{
+  Instruction, destroyed_by_calls, floating, general, kept_by_calls, operands, with_registers,
+}
+use compiler.codegen.native.arm64.select.{select}
+use compiler.codegen.native.processor.{Processor}
+
+pub arm64: Processor<Instruction> = .{
+  free: destroyed_by_calls.concat(kept_by_calls),
+  scratch: fn(class) {
+    case class {
+      .General => (general(16), general(17)),
+      .Floating => (floating(30), floating(31)),
+    }
+  },
+  select,
+  operands,
+  with_registers,
+  encode,
+  fill,
+}

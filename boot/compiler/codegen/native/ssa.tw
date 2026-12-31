@@ -107,7 +107,13 @@ pub type Step = .{ results: Vector<Value>, op: Op, span: Span }
 
 pub type Jump = .{ to: BlockId, args: Vector<Value> }
 
-pub type TrapReason = { DivisionByZero, QuotientTooLarge, FloatNotAnInt, Unreachable }
+pub type TrapReason = {
+  DivisionByZero,
+  RemainderByZero,
+  QuotientTooLarge,
+  FloatNotAnInt,
+  Unreachable,
+}
 
 pub type End = {
   Go(Jump),

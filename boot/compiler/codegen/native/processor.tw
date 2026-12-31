@@ -11,24 +11,76 @@ pub type Class = { General, Floating }
 
 pub type Real = .{ class: Class, number: Int }
 
+/// How many numbers `index` can give.
+pub real_registers: Int = 64
+
+/// A number for each real register, for tables.
+pub fn index(r: Real) Int {
+  case r.class {
+    .General => r.number,
+    .Floating => 32 + r.number,
+  }
+}
+
 // Before the allocator has run, most registers are only numbered.
 pub type Register = { Wanted(Int), Fixed(Real) }
 
-// What an instruction does to registers, which is all that the allocator needs. `destroys` is for calls.
-pub type Operands = .{ reads: Vector<Register>, writes: Vector<Register>, destroys: Vector<Real> }
+// What an instruction does to registers, which is all that the allocator needs. All `reads` come before anything is
+// written, so a result may be where an operand was. `changes` are for instructions with a result in the place of an operand:
+// each is read and written, and has the same register for both. `destroys` is for calls.
+pub type Operands = .{
+  reads: Vector<Register>,
+  changes: Vector<Register>,
+  writes: Vector<Register>,
+  destroys: Vector<Real>,
+}
 
-// The moves of a jump happen at the same time: none of them sees what another one has written.
 pub type Move = .{ from: Register, to: Register }
 
-pub type Edge = .{ to: BlockId, moves: Vector<Move> }
+pub type SelectedStep<I> = {
+  Run(I),
+  // These happen at the same time: none of them sees what another one has written. Whatever has to be in a fixed register, such as
+  // the arguments of a call, gets there and away from there with these.
+  Together(Vector<Move>),
+}
 
-pub type SelectedBlock<I> = .{ code: Vector<(I, Span)>, edges: Vector<Edge> }
+pub type SelectedEnd = {
+  // Hands the values of wanted registers over to the parameters of the block.
+  Goes(BlockId, Vector<Int>),
+  // The last instructions jump to one of the first blocks, or else it goes on with the last one.
+  Splits(Vector<BlockId>, BlockId),
+  // The last instruction does not come back.
+  Leaves,
+}
 
-// `classes` has an entry for each wanted register, by its number.
+// `params` are wanted registers. The first block has none, and begins by moving the arguments out of their fixed registers.
+pub type SelectedBlock<I> = .{
+  params: Vector<Int>,
+  code: Vector<(SelectedStep<I>, Span)>,
+  end: SelectedEnd,
+}
+
+// `classes` has an entry for each wanted register, by its number. The blocks have the numbers and the rules of `ssa`. A register that no
+// instruction changes is written once.
 pub type Selected<I> = .{ name: String, classes: Vector<Class>, blocks: Vector<SelectedBlock<I>> }
 
-// All registers are real, the moves of jumps are instructions, and `slots` are the places on the stack.
-pub type Allocated<I> = .{ name: String, blocks: Vector<Vector<(I, Span)>>, slots: Int }
+/// The blocks that an end leads to.
+pub fn targets(end: SelectedEnd) Vector<BlockId> {
+  case end {
+    .Goes(to, _) => [to],
+    .Splits(blocks, other) => blocks.append(other),
+    .Leaves => [],
+  }
+}
+
+// `Save` and `Load` have the number of a place on the stack, with room for any register.
+pub type AllocatedStep<I> = { Runs(I), Copy(Real, Real), Save(Real, Int), Load(Int, Real) }
+
+// `next` is where it goes on behind the last instruction.
+pub type AllocatedBlock<I> = .{ code: Vector<(AllocatedStep<I>, Span)>, next: BlockId? }
+
+// All registers are fixed, and what `Together` and the ends of blocks move is a row of steps.
+pub type Allocated<I> = .{ name: String, blocks: Vector<AllocatedBlock<I>>, slots: Int }
 
 pub type FixupKind = { CallTo, PageOf, OffsetInPage, Absolute }
 
@@ -45,15 +97,17 @@ pub type Piece = .{
 }
 
 pub type Processor<I> = .{
-  // The registers that may be given away, the ones that survive a call last.
+  // The registers that may be given away, in the order in which they are taken: the ones that a call destroys first.
   free: Vector<Real>,
-  survives_call: fn(Real) Bool,
-  select: fn(Function) Selected<I>,
+  // Two of each class that are not given away, for moves in a circle and from one place on the stack to another.
+  scratch: fn(Class) (Real, Real),
+  // Or what there are no instructions for.
+  select: fn(Function) Result<Selected<I>, String>,
   operands: fn(I) Operands,
-  // The same instruction with other registers.
-  with_registers: fn(I, fn(Register) Register) I,
-  move: fn(Move, Class) I,
-  save: fn(Register, Int) I,
-  load: fn(Int, Register) I,
+  // The same instruction, with real registers for the wanted ones.
+  with_registers: fn(I, fn(Int) Real) I,
+  // `Copy`, `Save` and `Load` must not change flags, since they can come between a comparison and its use.
   encode: fn(Allocated<I>) Piece,
+  // The bytes at a fixup, with the address of the fixup and of what it leads to.
+  fill: fn(FixupKind, Vector<Byte>, Int, Int) Result<Vector<Byte>, String>,
 }

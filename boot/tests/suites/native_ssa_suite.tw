@@ -69,7 +69,7 @@ fn test_traps() Result<Void, String> {
   smallest := -9223372036854775807 - 1
   try trap("quotient", [.I(1), .I(0)], .DivisionByZero)
   try trap("quotient", [.I(smallest), .I(-1)], .QuotientTooLarge)
-  try trap("rest", [.I(1), .I(0)], .DivisionByZero)
+  try trap("rest", [.I(1), .I(0)], .RemainderByZero)
   try trap("to_int", [.F(9223372036854775808.0), .I(1)], .FloatNotAnInt)
   trap("to_int", [.F(0.0 / 0.0), .I(1)], .FloatNotAnInt)
 }

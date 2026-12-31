@@ -1,0 +1,483 @@
+//! Which value is in which register: linear scan on SSA form, for any processor.
+//!
+//! After Wimmer and Franz (2010), with one simplification: a value that does not have a register for all of its life is saved once, where it is
+//! made. From then on its place on the stack is always right, since no value changes. So giving up a register costs nothing, a value
+//! can do so anywhere, and only comes back where an instruction needs it. The price is a `Save` on ways where nobody
+//! takes the register away.
+//!
+//! The result has a step for each move between places. SSA ends here: what a jump hands over is moved together with the values that are
+//! somewhere else on the other side.
+
+use @std.heap
+use @std.heap.{Heap}
+
+use compiler.codegen.native.lifetimes.{Lifetime, Lifetimes, first_common, lifetimes}
+use compiler.codegen.native.moves.{Place, Transfer, in_order}
+use compiler.codegen.native.processor.{
+  Allocated, AllocatedBlock, AllocatedStep, Move, Processor, Real, Register, Selected,
+  real_registers, targets,
+}
+use lib.source.span
+use lib.source.span.{Span}
+
+/// A part of the life of a value, which gets a register or none.
+type Part = .{ value: Int, life: Lifetime }
+
+/// From this position on, the value is at this place.
+type Stay = .{ from: Int, place: Place }
+
+/// The decisions so far.
+type Scan = .{
+  // The parts that begin later, the next one first.
+  waiting: Heap<Part>,
+  // Those that have a register, by its `index`. Without the ones that have ended.
+  holders: Vector<Vector<Part>>,
+  // By value, in order.
+  stays: Vector<Vector<Stay>>,
+  // By value. There is one as soon as a part of its life is without a register.
+  slot_of: Vector<Int?>,
+  slots: Int,
+}
+
+/// What does not change while the scan goes on.
+type Context<I> = .{
+  p: Processor<I>,
+  f: Selected<I>,
+  lives: Lifetimes,
+  wishes: Vector<Vector<Register>>,
+}
+
+never := 1 << 62
+
+pub fn allocate<I>(p: Processor<I>, f: Selected<I>) Allocated<I> {
+  ctx := Context.{ p, f, lives: lifetimes(f, p.operands), wishes: wishes(f) }
+  scan := Scan.{
+    waiting: heap.new(fn(a, b) {
+      case a.life.start().compare(b.life.start()) {
+        .Eq => a.value.compare(b.value),
+        order => order,
+      }
+    }),
+    holders: Vector.make(real_registers, []),
+    stays: f.classes.map(fn(_) {
+      []
+    }),
+    slot_of: f.classes.map(fn(_) { .None }),
+    slots: 0,
+  }
+  for life, value in ctx.lives.of {
+    if life.ranges.len() > 0 {
+      scan.waiting = .push(.{ value, life })
+    }
+  }
+  for true {
+    scan = case scan.waiting.pop() {
+      .Some(next) => {
+        scan.waiting = next.rest
+        ctx.give_place(scan, next.value)
+      },
+      .None => break,
+    }
+  }
+  d := ctx.decided(scan)
+  .{
+    name: f.name,
+    blocks: collect _, i in f.blocks {
+      d.block(i)
+    },
+    slots: scan.slots,
+  }
+}
+
+// ── The scan ───────────────────────────────────────────────────────────
+
+/// Values that would like to be where each other is, since one is moved to the other.
+fn wishes<I>(f: Selected<I>) Vector<Vector<Register>> {
+  out: Vector<Vector<Register>> = f.classes.map(fn(_) {
+    []
+  })
+  wish := fn(out: Vector<Vector<Register>>, a: Register, b: Register) {
+    case a {
+      .Wanted(n) => out[n] = .append(b),
+      .Fixed(_) => {},
+    }
+    out
+  }
+  for b in f.blocks {
+    for item in b.code {
+      (step, _) := item
+      case step {
+        .Together(moves) => {
+          for m in moves {
+            out = wish(wish(out, m.from, m.to), m.to, m.from)
+          }
+        },
+        .Run(_) => {},
+      }
+    }
+    case b.end {
+      .Goes(to, args) => {
+        for param, i in f.blocks[to.id].params {
+          out = wish(wish(out, .Wanted(args[i]), .Wanted(param)), .Wanted(param), .Wanted(args[i]))
+        }
+      },
+      .Splits(_, _) => {},
+      .Leaves => {},
+    }
+  }
+  out
+}
+
+fn give_place<I>(ctx: Context<I>, scan: Scan, part: Part) Scan {
+  now := part.life.start()
+  need := part.life.needs.first().unwrap_or(never)
+  class := ctx.f.classes[part.value]
+  real_ones := ctx.p.free.filter(fn(r) { r.class == class })
+  for r in real_ones {
+    scan.holders[r.index()] = .filter(fn(other) { other.life.end() > now })
+  }
+
+  // Until when each register is free.
+  free := real_ones.map(fn(r) {
+    until := ctx.taken_from(r, part)
+    for other in scan.holders[r.index()] {
+      until = .min(first_common(other.life.ranges, part.life.ranges).unwrap_or(never))
+    }
+    until
+  })
+  wished := ctx.wished(scan, part.value)
+  whole := fn(i: Int) { free[i] >= part.life.end() }
+  for w in wished {
+    case real_ones.position(fn(r) { r == w }) {
+      .Some(i) => if whole(i) {
+        return scan.hold(part, w)
+      },
+      .None => {},
+    }
+  }
+  for r, i in real_ones {
+    if whole(i) {
+      return scan.hold(part, r)
+    }
+  }
+  longest := latest(free)
+  if longest >= 0 and free[longest] > need {
+    return scan.hold_until(part, real_ones[longest], free[longest])
+  }
+
+  // Each register is needed by somebody. The one whose holder needs it last is given up, or this value waits itself.
+  next_need := real_ones.map(fn(r) {
+    until := ctx.taken_from(r, part)
+    for other in scan.holders[r.index()] {
+      if first_common(other.life.ranges, part.life.ranges).is_some() {
+        until = .min(other.life.needs.find(fn(p) { p >= now }).unwrap_or(never))
+      }
+    }
+    until
+  })
+  last := latest(next_need)
+  if need > now and (last < 0 or need >= next_need[last]) {
+    return scan.without_register(part.value, now, part.life)
+  }
+  if last < 0 or next_need[last] <= now {
+    error("internal: ${ctx.f.name} has an instruction that needs more registers than there are")
+  }
+  r := real_ones[last]
+  for other in scan.holders[r.index()] {
+    if first_common(other.life.ranges, part.life.ranges).is_some() {
+      (_, after) := other.life.split(now)
+      scan = .without_register(other.value, now, after)
+    }
+  }
+  scan.holders[r.index()] = collect other in scan.holders[r.index()] {
+    if first_common(other.life.ranges, part.life.ranges).is_none() {
+      other
+    } else {
+      (before, _) := other.life.split(now)
+      if before.ranges.len() == 0 {
+        continue
+      }
+      .{ value: other.value, life: before }
+    }
+  }
+  scan.hold_until(part, r, ctx.taken_from(r, part))
+}
+
+/// When instructions need the register for themselves.
+fn taken_from<I>(ctx: Context<I>, r: Real, part: Part) Int {
+  first_common(ctx.lives.taken[r.index()], part.life.ranges).unwrap_or(never)
+}
+
+fn latest(positions: Vector<Int>) Int {
+  best := -1
+  for p, i in positions {
+    if best < 0 or p > positions[best] {
+      best = i
+    }
+  }
+  best
+}
+
+fn wished<I>(ctx: Context<I>, scan: Scan, value: Int) Vector<Real> {
+  collect w in ctx.wishes[value] {
+    case w {
+      .Fixed(r) => r,
+      .Wanted(n) => case scan.stays[n].last() {
+        .Some(stay) => case stay.place {
+          .In(r) => r,
+          .Slot(_) => continue,
+        },
+        .None => continue,
+      },
+    }
+  }
+}
+
+fn hold(scan: Scan, part: Part, r: Real) Scan {
+  scan.holders[r.index()] = .append(part)
+  scan.stay(part.value, part.life.start(), .In(r))
+}
+
+fn hold_until(scan: Scan, part: Part, r: Real, until: Int) Scan {
+  if until >= part.life.end() {
+    return scan.hold(part, r)
+  }
+  (before, after) := part.life.split(until)
+  scan.hold(.{ value: part.value, life: before }, r).without_register(part.value, until, after)
+}
+
+/// From `at` on the value is only on the stack, until an instruction needs it. `life` is what comes from there on.
+fn without_register(scan: Scan, value: Int, at: Int, life: Lifetime) Scan {
+  slot := case scan.slot_of[value] {
+    .Some(slot) => slot,
+    .None => {
+      slot := scan.slots
+      scan.slot_of[value] = .Some(slot)
+      scan.slots = .inc()
+      slot
+    },
+  }
+  scan = .stay(value, at, .Slot(slot))
+  case life.needs.first() {
+    .Some(need) => {
+      if need.is_odd() {
+        // The instruction before reads the old value there, and writes the new one to the same register.
+        error("internal: an instruction destroys a register that it changes")
+      }
+      (_, rest) := life.split(need)
+      scan.waiting = .push(.{ value, life: rest })
+    },
+    .None => {},
+  }
+  scan
+}
+
+fn stay(scan: Scan, value: Int, from: Int, place: Place) Scan {
+  stays := scan.stays[value]
+  scan.stays[value] = stays
+    .filter(fn(s) { s.from < from })
+    .append(.{ from, place })
+    .concat(stays.filter(fn(s) { s.from > from }))
+  scan
+}
+
+// ── The code ───────────────────────────────────────────────────────────
+
+/// The decisions, prepared for writing the code.
+type Decided<I> = .{
+  ctx: Context<I>,
+  scan: Scan,
+  // The values that come back into a register at a position.
+  back_at: Dict<Int, Vector<Int>>,
+  // The values that are not always at the same place.
+  wandering: Vector<Int>,
+  // For a block behind a branch, the one that ends with it.
+  branched_from: Vector<Int?>,
+}
+
+fn decided<I>(ctx: Context<I>, scan: Scan) Decided<I> {
+  back_at: Dict<Int, Vector<Int>> = Dict.new()
+  wandering: Vector<Int> = []
+  for stays, value in scan.stays {
+    if stays.len() > 1 {
+      wandering = .append(value)
+      for s in stays.drop(1) {
+        if s.place.is_register() {
+          back_at[s.from] = .unwrap_or([]).append(value)
+        }
+      }
+    }
+  }
+  branched_from: Vector<Int?> = ctx.f.blocks.map(fn(_) { .None })
+  for b, from in ctx.f.blocks {
+    case b.end {
+      .Splits(_, _) => {
+        for to in targets(b.end) {
+          branched_from[to.id] = .Some(from)
+        }
+      },
+      .Goes(_, _) => {},
+      .Leaves => {},
+    }
+  }
+  .{ ctx, scan, back_at, wandering, branched_from }
+}
+
+fn place_at(scan: Scan, value: Int, position: Int) Place {
+  found: Place? = .None
+  for s in scan.stays[value] {
+    if s.from > position {
+      break
+    }
+    found = .Some(s.place)
+  }
+  case found {
+    .Some(place) => place,
+    .None => error("internal: value ${value} has no place at ${position}"),
+  }
+}
+
+fn block<I>(d: Decided<I>, number: Int) AllocatedBlock<I> {
+  b := d.ctx.f.blocks[number]
+  here := d.ctx.lives.blocks[number]
+  code: Vector<(AllocatedStep<I>, Span)> = []
+  add := fn(code: Vector<(AllocatedStep<I>, Span)>, steps: Vector<AllocatedStep<I>>, at: Span) {
+    code.concat(
+      steps.map(fn(s) {
+        (s, at)
+      }),
+    )
+  }
+
+  // Behind a branch, the values go to their new places here.
+  case d.branched_from[number] {
+    .Some(from) => code = add(code, d.moved(d.on_the_way(from, number)), span.unknown()),
+    .None => {},
+  }
+  for n in b.params {
+    code = add(code, d.saved(n, here.from), span.unknown())
+  }
+
+  for item, i in b.code {
+    (step, at) := item
+    p := here.from + 2 * (i + 1)
+    for n in d.back_at[p].unwrap_or([]) {
+      back := Transfer.{
+        from: .Slot(d.scan.slot_of[n].unwrap()),
+        to: d.scan.place_at(n, p),
+        class: d.ctx.f.classes[n],
+      }
+      code = add(code, d.moved([back]), at)
+    }
+    case step {
+      .Run(instruction) => {
+        placed := d.ctx.p.with_registers(instruction, fn(n) { d.register_at(n, p) })
+        code = .append((.Runs(placed), at))
+        used := d.ctx.p.operands(instruction)
+        for w in used.changes.concat(used.writes) {
+          case w {
+            .Wanted(n) => code = add(code, d.saved(n, p + 1), at),
+            .Fixed(_) => {},
+          }
+        }
+      },
+      .Together(moves) => {
+        code = add(code, d.moved(moves.map(fn(m) { d.transfer(m, p) })), at)
+        for m in moves {
+          case m.to {
+            .Wanted(n) => code = add(code, d.saved(n, p + 1), at),
+            .Fixed(_) => {},
+          }
+        }
+      },
+    }
+  }
+
+  case b.end {
+    .Goes(to, args) => {
+      there := d.ctx.lives.blocks[to.id]
+      handed_over := collect param, i in d.ctx.f.blocks[to.id].params {
+        Transfer.{
+          from: d.scan.place_at(args[i], here.to - 1),
+          to: d.scan.place_at(param, there.from),
+          class: d.ctx.f.classes[param],
+        }
+      }
+      moves := d.moved(handed_over.concat(d.on_the_way(number, to.id)))
+      .{ code: add(code, moves, span.unknown()), next: .Some(to) }
+    },
+    .Splits(_, other) => .{ code, next: .Some(other) },
+    .Leaves => .{ code, next: .None },
+  }
+}
+
+/// Where an instruction has a value that it reads, or that it makes.
+fn register_at<I>(d: Decided<I>, value: Int, p: Int) Real {
+  place := if d.scan.stays[value][0].from <= p {
+    d.scan.place_at(value, p)
+  } else {
+    d.scan.place_at(value, p + 1)
+  }
+  case place {
+    .In(r) => r,
+    .Slot(_) => error("internal: value ${value} is not in a register at ${p}"),
+  }
+}
+
+fn transfer<I>(d: Decided<I>, m: Move, p: Int) Transfer {
+  class := case m.from {
+    .Fixed(r) => r.class,
+    .Wanted(n) => d.ctx.f.classes[n],
+  }
+  place := fn(r: Register, position: Int) {
+    case r {
+      .Fixed(real) => .In(real),
+      .Wanted(n) => d.scan.place_at(n, position),
+    }
+  }
+  .{ from: place(m.from, p), to: place(m.to, p + 1), class }
+}
+
+/// A `Save` of a value that has just been made, if it has a place on the stack.
+fn saved<I>(d: Decided<I>, value: Int, position: Int) Vector<AllocatedStep<I>> {
+  case d.scan.place_at(value, position) {
+    .In(r) => case d.scan.slot_of[value] {
+      .Some(slot) => [.Save(r, slot)],
+      .None => [],
+    },
+    .Slot(_) => [],
+  }
+}
+
+fn moved<I>(d: Decided<I>, transfers: Vector<Transfer>) Vector<AllocatedStep<I>> {
+  collect t in in_order(transfers, d.ctx.p.scratch) {
+    case t.from {
+      .In(a) => case t.to {
+        .In(b) => .Copy(a, b),
+        .Slot(slot) => .Save(a, slot),
+      },
+      .Slot(slot) => case t.to {
+        .In(b) => .Load(slot, b),
+        .Slot(_) => error("internal: a move from the stack to the stack"),
+      },
+    }
+  }
+}
+
+/// The values that both blocks know, and have at different places. What is on the stack in the second one is there already.
+fn on_the_way<I>(d: Decided<I>, from: Int, to: Int) Vector<Transfer> {
+  end := d.ctx.lives.blocks[from].to - 1
+  start := d.ctx.lives.blocks[to].from
+  collect n in d.wandering {
+    life := d.ctx.lives.of[n]
+    if life.start() >= start or !life.covers(start) {
+      continue
+    }
+    place := d.scan.place_at(n, start)
+    before := d.scan.place_at(n, end)
+    if place == before or !place.is_register() {
+      continue
+    }
+    .{ from: before, to: place, class: d.ctx.f.classes[n] }
+  }
+}

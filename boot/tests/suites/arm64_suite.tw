@@ -1,0 +1,306 @@
+// The bytes of instructions of arm64. `fixtures/arm64_words.txt` has them as the assembler of clang gives them, written by
+// tools/native/machine_code/assemble.py, which also says whether they still are.
+use @std.fs
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.native.arm64.encode.{copy, encode, fill, load, store, word}
+use compiler.codegen.native.arm64.instructions.{Instruction, floating, general, operands, zero}
+use compiler.codegen.native.processor.{
+  Allocated, AllocatedBlock, AllocatedStep, Operands, Real, Register,
+}
+use compiler.codegen.native.ssa.{BlockId}
+use lib.module.loader
+use lib.source.span
+
+// The number of a wanted register in the samples says which real one it gets.
+fn real(n: Int) Real {
+  if n < 32 {
+    general(n)
+  } else {
+    floating(n - 32)
+  }
+}
+
+fn to(block: Int) BlockId {
+  .{ id: block }
+}
+
+// Each instruction, with registers and numbers that would show it if two of them were exchanged. A jump goes as many
+// words forward as the number of the block, or backward with 100 more.
+fn samples(register: fn(Int) Register) Vector<(Instruction, String)> {
+  x := register
+  d := fn(n) { register(32 + n) }
+  [
+    (.Movz(.X, x(1), 0xABCD, 0), "movz x1, #0xabcd"),
+    (.Movz(.X, x(2), 0x1234, 48), "movz x2, #0x1234, lsl #48"),
+    (.Movz(.W, x(3), 0xFFFF, 16), "movz w3, #0xffff, lsl #16"),
+    (.Movn(.X, x(4), 0x10, 32), "movn x4, #0x10, lsl #32"),
+    (.Movn(.W, x(5), 0, 0), "movn w5, #0"),
+    (.Movk(.X, x(6), 0x5678, 16), "movk x6, #0x5678, lsl #16"),
+    (.Movk(.W, x(7), 0x9, 0), "movk w7, #0x9"),
+    (.Three(.Add, .X, x(8), x(9), x(10)), "add x8, x9, x10"),
+    (.Three(.Add, .W, x(11), x(12), x(13)), "add w11, w12, w13"),
+    (.Three(.Sub, .X, x(14), x(15), x(19)), "sub x14, x15, x19"),
+    (.Three(.And, .X, x(20), x(21), x(22)), "and x20, x21, x22"),
+    (.Three(.Orr, .W, x(23), x(24), x(25)), "orr w23, w24, w25"),
+    (.Three(.Eor, .X, x(26), x(27), x(0)), "eor x26, x27, x0"),
+    (.Three(.Mul, .X, x(1), x(2), x(3)), "mul x1, x2, x3"),
+    (.Three(.Mul, .W, x(4), x(5), x(6)), "mul w4, w5, w6"),
+    (.Three(.Sdiv, .X, x(7), x(8), x(9)), "sdiv x7, x8, x9"),
+    (.Three(.Sdiv, .W, x(10), x(11), x(12)), "sdiv w10, w11, w12"),
+    (.Three(.Lsl, .X, x(13), x(14), x(15)), "lsl x13, x14, x15"),
+    (.Three(.Lsr, .W, x(0), x(1), x(2)), "lsr w0, w1, w2"),
+    (.Three(.Asr, .X, x(3), x(4), x(5)), "asr x3, x4, x5"),
+    (.Number(.AddNumber, .X, x(1), x(2), 4095), "add x1, x2, #4095"),
+    (.Number(.SubNumber, .W, x(3), x(4), 17), "sub w3, w4, #17"),
+    (.Number(.LslNumber, .X, x(5), x(6), 3), "lsl x5, x6, #3"),
+    (.Number(.LslNumber, .X, x(5), x(6), 0), "lsl x5, x6, #0"),
+    (.Number(.LslNumber, .W, x(7), x(8), 31), "lsl w7, w8, #31"),
+    (.Number(.LsrNumber, .X, x(9), x(10), 63), "lsr x9, x10, #63"),
+    (.Number(.LsrNumber, .W, x(11), x(12), 5), "lsr w11, w12, #5"),
+    (.Number(.AsrNumber, .X, x(13), x(14), 7), "asr x13, x14, #7"),
+    (.Number(.AsrNumber, .W, x(15), x(16), 1), "asr w15, w16, #1"),
+    (.Msub(.X, x(1), x(2), x(3), x(4)), "msub x1, x2, x3, x4"),
+    (.Msub(.W, x(5), x(6), x(7), x(8)), "msub w5, w6, w7, w8"),
+    (.Floats(.Fadd, d(1), d(2), d(3)), "fadd d1, d2, d3"),
+    (.Floats(.Fsub, d(4), d(5), d(31)), "fsub d4, d5, d31"),
+    (.Floats(.Fmul, d(7), d(8), d(9)), "fmul d7, d8, d9"),
+    (.Floats(.Fdiv, d(10), d(11), d(12)), "fdiv d10, d11, d12"),
+    (.Floats(.Fmin, d(13), d(14), d(15)), "fmin d13, d14, d15"),
+    (.Floats(.Fmax, d(16), d(17), d(18)), "fmax d16, d17, d18"),
+    (.Two(.Fneg, d(1), d(2)), "fneg d1, d2"),
+    (.Two(.Fabs, d(3), d(4)), "fabs d3, d4"),
+    (.Two(.Frintp, d(5), d(6)), "frintp d5, d6"),
+    (.Two(.Frintm, d(7), d(8)), "frintm d7, d8"),
+    (.Two(.Frintz, d(9), d(10)), "frintz d9, d10"),
+    (.Two(.Fsqrt, d(11), d(12)), "fsqrt d11, d12"),
+    (.Two(.Sxtw, x(1), x(2)), "sxtw x1, w2"),
+    (.Two(.Uxtw, x(3), x(4)), "mov w3, w4"),
+    (.Two(.Scvtf, d(1), x(2)), "scvtf d1, x2"),
+    (.Two(.Fcvtzs, x(3), d(4)), "fcvtzs x3, d4"),
+    (.Two(.FmovToGeneral, x(5), d(6)), "fmov x5, d6"),
+    (.Two(.FmovToFloating, d(7), x(8)), "fmov d7, x8"),
+    (.Two(.FmovToFloating, d(7), .Fixed(zero)), "fmov d7, xzr"),
+    (.Cmp(.X, x(1), x(2)), "cmp x1, x2"),
+    (.Cmp(.W, x(3), x(4)), "cmp w3, w4"),
+    (.CmpNumber(.X, x(5), 4095), "cmp x5, #4095"),
+    (.CmpNumber(.W, x(6), 0), "cmp w6, #0"),
+    (.Fcmp(d(1), d(2)), "fcmp d1, d2"),
+    (.Cset(x(1), .Eq), "cset w1, eq"),
+    (.Cset(x(2), .Ne), "cset w2, ne"),
+    (.Cset(x(3), .Lt), "cset w3, lt"),
+    (.Cset(x(4), .Ge), "cset w4, ge"),
+    (.Cset(x(5), .Gt), "cset w5, gt"),
+    (.Cset(x(6), .Le), "cset w6, le"),
+    (.Cset(x(7), .Lo), "cset w7, lo"),
+    (.Cset(x(8), .Hs), "cset w8, hs"),
+    (.Cset(x(9), .Hi), "cset w9, hi"),
+    (.Cset(x(10), .Ls), "cset w10, ls"),
+    (.Cset(x(11), .Mi), "cset w11, mi"),
+    (.Cset(x(12), .Pl), "cset w12, pl"),
+    (.Csel(.X, x(1), x(2), x(3), .Gt), "csel x1, x2, x3, gt"),
+    (.Csel(.W, x(4), x(5), x(6), .Lo), "csel w4, w5, w6, lo"),
+    (.Fcsel(d(1), d(2), d(3), .Mi), "fcsel d1, d2, d3, mi"),
+    (.JumpIf(.Eq, to(5)), "b.eq #20"),
+    (.JumpIf(.Pl, to(103)), "b.pl #-12"),
+    (.JumpIfZero(.X, x(1), to(2)), "cbz x1, #8"),
+    (.JumpIfZero(.W, x(2), to(101)), "cbz w2, #-4"),
+    (.JumpIfNotZero(.X, x(3), to(4)), "cbnz x3, #16"),
+    (.JumpIfNotZero(.W, x(4), to(1)), "cbnz w4, #4"),
+    (.Brk(7), "brk #7"),
+  ]
+}
+
+fixed := samples(fn(n) {
+  .Fixed(real(n))
+})
+wanted := samples(fn(n) {
+  .Wanted(n)
+})
+
+moves: Vector<(Int, String)> = [
+  (copy(general(3), general(4)), "mov x4, x3"),
+  (copy(floating(5), floating(6)), "fmov d6, d5"),
+  (store(general(7), 3), "str x7, [sp, #24]"),
+  (load(4, general(8)), "ldr x8, [sp, #32]"),
+  (store(floating(9), 0), "str d9, [sp]"),
+  (load(4095, floating(10)), "ldr d10, [sp, #32760]"),
+]
+
+// A function with everything around the instructions: a frame, a call, a call at the end, and jumps over blocks that are empty.
+function: Allocated<Instruction> = {
+  at := fn(steps: Vector<AllocatedStep<Instruction>>, next: BlockId?) AllocatedBlock<Instruction> {
+    .{
+      code: steps.map(fn(s) {
+        (s, span.unknown())
+      }),
+      next,
+    }
+  }
+  .{
+    name: "f",
+    slots: 2,
+    blocks: [
+      at(
+        [.Copy(general(0), general(19)), .Runs(.JumpIfZero(.X, .Fixed(general(0)), to(2)))],
+        .Some(to(1)),
+      ),
+      at([], .Some(to(4))),
+      at([], .Some(to(3))),
+      at(
+        [
+          .Save(general(0), 1),
+          .Runs(.Call("g", [general(0)], [general(0)])),
+          .Runs(.Return([general(0)])),
+        ],
+        .None,
+      ),
+      at([.Copy(floating(0), floating(8))], .Some(to(5))),
+      at([], .Some(to(6))),
+      at([.Runs(.JumpIf(.Eq, to(4)))], .Some(to(7))),
+      at([.Runs(.TailCall("h", []))], .None),
+    ],
+  }
+}
+
+function_text: Vector<String> = [
+  "stp x29, x30, [sp, #-16]!",
+  "mov x29, sp",
+  "sub sp, sp, #32",
+  "str x19, [sp, #16]",
+  "str d8, [sp, #24]",
+  "mov x19, x0",
+  "cbz x0, #8",
+  "b #32",
+  "str x0, [sp, #8]",
+  "bl #0",
+  "ldr x19, [sp, #16]",
+  "ldr d8, [sp, #24]",
+  "add sp, sp, #32",
+  "ldp x29, x30, [sp], #16",
+  "ret",
+  "fmov d8, d0",
+  "b.eq #-4",
+  "ldr x19, [sp, #16]",
+  "ldr d8, [sp, #24]",
+  "add sp, sp, #32",
+  "ldp x29, x30, [sp], #16",
+  "b #0",
+]
+
+fn expected() Result<Dict<String, String>, String> {
+  path := "${loader.find_project_root("boot")}/tests/fixtures/arm64_words.txt"
+  text := try fs
+    .read_text(path)
+    .map_err(fn(_) {
+      "no ${path}"
+    })
+  out: Dict<String, String> = Dict.new()
+  for line in text.lines() {
+    if !line.starts_with("//") {
+      out[line.slice(9, line.len())] = line.slice(0, 8)
+    }
+  }
+  .Ok(out)
+}
+
+fn check_word(expected: Dict<String, String>, text: String, word: Int) Result<Void, String> {
+  right := try expected[text].ok_or("not in the file: ${text}")
+  hex := word.to_hex()
+  assert.equal("${text} is ${"0".repeat(8 - hex.len())}${hex}", "${text} is ${right}")
+}
+
+fn test_words() Result<Void, String> {
+  expected := try expected()
+  for sample in fixed {
+    (instruction, text) := sample
+    distance := fn(b: BlockId) {
+      if b.id > 100 {
+        100 - b.id
+      } else {
+        b.id
+      }
+    }
+    try check_word(expected, text, word(instruction, distance))
+  }
+  for move in moves {
+    (word, text) := move
+    try check_word(expected, text, word)
+  }
+  .Ok
+}
+
+fn test_a_function() Result<Void, String> {
+  expected := try expected()
+  piece := encode(function)
+  try assert.equal(piece.bytes.len(), 4 * function_text.len())
+  for text, i in function_text {
+    word := collect k in 0..4 {
+      piece.bytes[4 * i + k].to_int() << 8 * k
+    }
+    try check_word(expected, text, word.sum()).map_err(fn(said) {
+      "word ${i}: ${said}"
+    })
+  }
+  places := piece.fixups.map(fn(f) {
+    "${f.symbol} ${f.at}"
+  })
+  assert.equal(places.join(", "), "g 36, h 84")
+}
+
+fn test_calls_are_filled_in() Result<Void, String> {
+  call := [0, 0, 0, 0x94].map(fn(n) { Byte.from_int(n).unwrap() })
+  forward := try fill(.CallTo, call, 100, 108)
+  try assert.equal(forward.map(fn(b) { b.to_int() }), [2, 0, 0, 0x94])
+  back := try fill(.CallTo, call, 100, 96)
+  try assert.equal(back.map(fn(b) { b.to_int() }), [0xFF, 0xFF, 0xFF, 0x97])
+  assert.is_err(fill(.CallTo, call, 0, 1 << 30))
+}
+
+// What the allocator is told about an instruction, and where it puts the registers, have to be the same places.
+fn test_registers_are_replaced_where_they_are_listed() Result<Void, String> {
+  numbers := fn(o: Operands) {
+    collect r in o.reads.concat(o.changes).concat(o.writes) {
+      case r {
+        .Wanted(n) => n,
+        .Fixed(_) => continue,
+      }
+    }
+  }
+  for sample, i in wanted {
+    (instruction, text) := sample
+    (with_real, _) := fixed[i]
+    try assert.ok(
+      instruction.with_registers(real) == with_real,
+      "${text}: another register comes out",
+    )
+    listed := numbers(operands(instruction))
+    for n in 0..63 {
+      changed := instruction.with_registers(fn(m) {
+        if m == n {
+          real(63)
+        } else {
+          real(m)
+        }
+      })
+      try assert.ok(
+        changed != with_real == listed.contains(n),
+        "${text}: register ${n} is replaced and not listed, or listed and not replaced",
+      )
+    }
+  }
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("arm64")
+    .test("words", test_words)
+    .test("a function", test_a_function)
+    .test("calls are filled in", test_calls_are_filled_in)
+    .test(
+      "registers are replaced where they are listed",
+      test_registers_are_replaced_where_they_are_listed,
+    )
+}

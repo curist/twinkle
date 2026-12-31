@@ -1,0 +1,32 @@
+//! Puts finished functions next to each other and fills in where they find each other. For memory as well as for a file, since all
+//! addresses between functions are distances.
+
+use compiler.codegen.native.processor.{Piece, Processor}
+
+pub type Placed = .{ bytes: Vector<Byte>, starts: Dict<String, Int> }
+
+pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>) Result<Placed, String> {
+  bytes: Vector<Byte> = []
+  starts: Dict<String, Int> = Dict.new()
+  for piece in pieces {
+    if starts.has(piece.symbol) {
+      return .Err("there are two functions ${piece.symbol}")
+    }
+    starts[piece.symbol] = bytes.len()
+    bytes = .concat(piece.bytes)
+  }
+  for piece in pieces {
+    start := starts[piece.symbol].unwrap()
+    for f in piece.fixups {
+      at := start + f.at
+      there := try starts[f.symbol].ok_or("${piece.symbol} calls ${f.symbol}, which there is not")
+
+      // As far as the longest one goes. What is behind stays the same.
+      filled := try p.fill(f.kind, bytes.slice(at, at + 4), at, there + f.plus)
+      for b, i in filled {
+        bytes[at + i] = b
+      }
+    }
+  }
+  .Ok(.{ bytes, starts })
+}

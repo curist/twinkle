@@ -285,7 +285,12 @@ fn check_division(b: Making, kind: Kind, smallest: Int, quotient: Bool) Making {
     return b
   }
   b = .push_op(kind, .ConstInt(0)).push(d).compare(.Equal)
-  b = .trap_if(b.peek(0), .DivisionByZero).drop_operands(1)
+  by_zero: TrapReason = if quotient {
+    .DivisionByZero
+  } else {
+    .RemainderByZero
+  }
+  b = .trap_if(b.peek(0), by_zero).drop_operands(1)
   if quotient {
     b = .push_op(kind, .ConstInt(-1)).push(d).compare(.Equal)
     b = .push_op(kind, .ConstInt(smallest)).push(a).compare(.Equal)

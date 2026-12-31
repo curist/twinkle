@@ -1,0 +1,230 @@
+//! Whether the allocator has kept every value: goes through the code with real registers next to the code before, and looks at each
+//! read whether the right value is there. For tests, and for finding mistakes. It knows nothing of how the allocator decides.
+//!
+//! For each register and each place on the stack it has the names of the values that are there. A value can have several names, since one that
+//! is handed over to a block is the one before and the parameter. Where ways meet, only names that all of them have are left.
+
+use compiler.codegen.native.processor.{
+  Allocated, AllocatedStep, Operands, Real, Register, Selected, real_registers,
+}
+use lib.source.span.{Span}
+
+// Real registers first, by their `index`, then the places on the stack.
+type State = Vector<Vector<Register>>
+
+type Names = Vector<Register>
+
+pub fn check_registers<I>(before: Selected<I>, after: Allocated<I>, operands: fn(I) Operands) Result<
+  Void,
+  String,
+> {
+  size := real_registers + after.slots
+  empty: State = Vector.make(size, [])
+
+  // At the start, each register has what the caller put there.
+  first := collect i in 0..size {
+    if i < real_registers {
+      [Register.Fixed(real(i))]
+    } else {
+      []
+    }
+  }
+  at_start: Vector<State?> = before.blocks.map(fn(_) { .None })
+  at_start[0] = .Some(first)
+
+  // Names only disappear, so this comes to an end.
+  changed := true
+  for changed {
+    changed = false
+    for b, i in before.blocks {
+      state := at_start[i].unwrap_or(empty)
+      if at_start[i].is_none() {
+        // Only a mistake in the order of the blocks, which `check_ssa` finds.
+        return .Err("${before.name}: nothing leads to block ${i} before it")
+      }
+      state = try block(before, after, operands, i, state).map_err(fn(text) {
+        "${before.name}: block ${i}: ${text}"
+      })
+      for to in b.end.targets() {
+        met := case at_start[to.id] {
+          .Some(other) => in_both(other, state),
+          .None => state,
+        }
+        if at_start[to.id] != .Some(met) {
+          at_start[to.id] = .Some(met)
+          changed = changed or to.id <= i
+        }
+      }
+    }
+  }
+  .Ok
+}
+
+fn real(i: Int) Real {
+  if i < 32 {
+    .{ class: .General, number: i }
+  } else {
+    .{ class: .Floating, number: i - 32 }
+  }
+}
+
+fn in_both(a: State, b: State) State {
+  a.zip_with(
+    b,
+    fn(xs, ys) {
+      xs.filter(fn(x) { ys.contains(x) })
+    },
+  )
+}
+
+fn text(r: Register) String {
+  case r {
+    .Wanted(n) => "value ${n}",
+    .Fixed(real) => case real.class {
+      .General => "register ${real.number}",
+      .Floating => "floating register ${real.number}",
+    },
+  }
+}
+
+fn block<I>(
+  before: Selected<I>,
+  after: Allocated<I>,
+  operands: fn(I) Operands,
+  i: Int,
+  state: State,
+) Result<State, String> {
+  b := before.blocks[i]
+  code := after.blocks[i].code
+
+  // How far the allocated code has been followed.
+  at := 0
+  for item, n in b.code {
+    (step, _) := item
+    case step {
+      .Together(moves) => state = renamed(
+        state,
+        moves.map(fn(m) {
+          (m.from, m.to)
+        }),
+      ),
+      .Run(instruction) => {
+        (there, placed) := try carried(state, code, at)
+        state = there
+        case placed {
+          .Some((placed, next)) => {
+            at = next
+            state = try run(state, operands(instruction), operands(placed)).map_err(fn(said) {
+              "step ${n}: ${said}"
+            })
+          },
+          .None => return .Err("step ${n} is missing"),
+        }
+      },
+    }
+  }
+  case b.end {
+    .Goes(to, args) => {
+      params := before.blocks[to.id].params
+      state = renamed(
+        state,
+        collect arg, k in args {
+          (.Wanted(arg), .Wanted(params[k]))
+        },
+      )
+      try need(after.blocks[i].next == .Some(to), "it does not go on where it should")
+    },
+    .Splits(_, other) => try need(
+      after.blocks[i].next == .Some(other),
+      "it does not go on where it should",
+    ),
+    .Leaves => try need(after.blocks[i].next.is_none(), "it goes on behind the end"),
+  }
+  (there, more) := try carried(state, code, at)
+  try need(more.is_none(), "there is an instruction too many")
+  .Ok(there)
+}
+
+fn need(right: Bool, text: String) Result<Void, String> {
+  if right {
+    .Ok
+  } else {
+    .Err(text)
+  }
+}
+
+/// Follows the steps that move values, up to the next instruction, which comes with the place behind it.
+fn carried<I>(state: State, code: Vector<(AllocatedStep<I>, Span)>, at: Int) Result<
+  (State, (I, Int)?),
+  String,
+> {
+  for at < code.len() {
+    (step, _) := code[at]
+    at = .inc()
+    case step {
+      .Runs(instruction) => return .Ok((state, .Some((instruction, at)))),
+      .Copy(from, to) => state[to.index()] = state[from.index()],
+      .Save(from, slot) => state[real_registers + slot] = state[from.index()],
+      .Load(slot, to) => state[to.index()] = state[real_registers + slot],
+    }
+  }
+  .Ok((state, .None))
+}
+
+/// What has the first name now has the second one too, and nothing else has. All at the same time.
+fn renamed(state: State, names: Vector<(Register, Register)>) State {
+  state.map(fn(here) {
+    kept := here.filter(fn(name) { !names.any(fn(pair) {
+      (_, to) := pair
+      to == name
+    }) })
+    kept.concat(collect pair in names {
+      (from, to) := pair
+      if !here.contains(from) {
+        continue
+      }
+      to
+    })
+  })
+}
+
+fn run(state: State, wanted: Operands, placed: Operands) Result<State, String> {
+  try reads(state, wanted.reads.concat(wanted.changes), placed.reads.concat(placed.changes))
+  for r in wanted.destroys {
+    state[r.index()] = []
+  }
+  names := wanted.changes.concat(wanted.writes)
+  places := placed.changes.concat(placed.writes)
+  try need(names.len() == places.len(), "it writes something else than before")
+  state = .map(
+    fn(here) {
+      here.filter(fn(name) { !names.contains(name) })
+    },
+  )
+  seen: Vector<Register> = []
+  for name, i in names {
+    case places[i] {
+      .Fixed(r) => {
+        try need(!seen.contains(places[i]), "two results go to ${text(places[i])}")
+        seen = .append(places[i])
+        state[r.index()] = [name]
+      },
+      .Wanted(_) => return .Err("${text(name)} has no register"),
+    }
+  }
+  .Ok(state)
+}
+
+fn reads(state: State, names: Names, places: Names) Result<Void, String> {
+  try need(names.len() == places.len(), "it reads something else than before")
+  for name, i in names {
+    case places[i] {
+      .Fixed(r) => try need(
+        state[r.index()].contains(name),
+        "${text(name)} is read from ${text(places[i])}, and is not there",
+      ),
+      .Wanted(_) => return .Err("${text(name)} has no register"),
+    }
+  }
+  .Ok
+}

@@ -1,0 +1,210 @@
+//! The instructions of arm64 that we use, and what they do to registers.
+//!
+//! One variant stands for all instructions with the same registers in the same roles, so `operands` and `with_registers` stay short.
+//! A result comes before the operands, as in assembler.
+
+use compiler.codegen.native.processor.{Class, Operands, Real, Register}
+use compiler.codegen.native.ssa.{BlockId}
+
+/// Of numbers: 32 or 64 bits.
+pub type Size = { W, X }
+
+/// The names of assembler. The last four are for floats, or unsigned numbers. Each has an opposite, which is also right for NaN.
+pub type Condition = { Eq, Ne, Lt, Ge, Gt, Le, Lo, Hs, Hi, Ls, Mi, Pl }
+
+pub type ThreeRegisters = { Add, Sub, And, Orr, Eor, Mul, Sdiv, Lsl, Lsr, Asr }
+
+/// With a number in the instruction: up to 4095, or for shifts less than the size.
+pub type WithNumber = { AddNumber, SubNumber, LslNumber, LsrNumber, AsrNumber }
+
+pub type ThreeFloats = { Fadd, Fsub, Fmul, Fdiv, Fmin, Fmax }
+
+pub type TwoRegisters = {
+  Fneg,
+  Fabs,
+  Frintp,
+  Frintm,
+  Frintz,
+  Fsqrt,
+  // Of 32 bits to 64
+  Sxtw,
+  Uxtw,
+  // Between classes
+  Scvtf,
+  Fcvtzs,
+  FmovToGeneral,
+  FmovToFloating,
+}
+
+pub type Instruction = {
+  // The number, shifted by a multiple of 16, and the opposite of its bits.
+  Movz(Size, Register, Int, Int),
+  Movn(Size, Register, Int, Int),
+  // Puts 16 bits into a register, and leaves the others.
+  Movk(Size, Register, Int, Int),
+  Three(ThreeRegisters, Size, Register, Register, Register),
+  Number(WithNumber, Size, Register, Register, Int),
+  // The last register minus the product of the two before.
+  Msub(Size, Register, Register, Register, Register),
+  Floats(ThreeFloats, Register, Register, Register),
+  Two(TwoRegisters, Register, Register),
+  // These set the flags. What reads the flags comes next, except for moves.
+  Cmp(Size, Register, Register),
+  CmpNumber(Size, Register, Int),
+  Fcmp(Register, Register),
+  // 1 or 0
+  Cset(Register, Condition),
+  Csel(Size, Register, Register, Register, Condition),
+  Fcsel(Register, Register, Register, Condition),
+  JumpIf(Condition, BlockId),
+  JumpIfZero(Size, Register, BlockId),
+  JumpIfNotZero(Size, Register, BlockId),
+  // With the registers that have the arguments, and those that get the results.
+  Call(String, Vector<Real>, Vector<Real>),
+  TailCall(String, Vector<Real>),
+  Return(Vector<Real>),
+  // Stops the program. The number says why.
+  Brk(Int),
+}
+
+pub fn general(number: Int) Real {
+  .{ class: .General, number }
+}
+
+pub fn floating(number: Int) Real {
+  .{ class: .Floating, number }
+}
+
+/// Reads as 0. Where an instruction can also have the stack pointer, 31 means that instead.
+pub zero := general(31)
+
+fn numbers(from: Int, to: Int) Vector<Int> {
+  collect i in from..to {
+    i
+  }
+}
+
+/// These are for the caller to save. `x18` belongs to macOS, `x16` and `x17` are for moves and for long calls.
+pub destroyed_by_calls: Vector<Real> = numbers(0, 16)
+  .map(general)
+  .concat(numbers(0, 8).concat(numbers(16, 30)).map(floating))
+
+/// Whoever uses these has to save them first. `x28` is meant for the state of the runtime.
+pub kept_by_calls: Vector<Real> = numbers(19, 28).map(general).concat(numbers(8, 16).map(floating))
+
+pub fn operands(i: Instruction) Operands {
+  case i {
+    .Movz(_, d, _, _) => made(d, []),
+    .Movn(_, d, _, _) => made(d, []),
+    .Movk(_, d, _, _) => .{ reads: [], changes: [d], writes: [], destroys: [] },
+    .Three(_, _, d, a, b) => made(d, [a, b]),
+    .Number(_, _, d, a, _) => made(d, [a]),
+    .Msub(_, d, a, b, c) => made(d, [a, b, c]),
+    .Floats(_, d, a, b) => made(d, [a, b]),
+    .Two(_, d, a) => made(d, [a]),
+    .Cmp(_, a, b) => read([a, b]),
+    .CmpNumber(_, a, _) => read([a]),
+    .Fcmp(a, b) => read([a, b]),
+    .Cset(d, _) => made(d, []),
+    .Csel(_, d, a, b, _) => made(d, [a, b]),
+    .Fcsel(d, a, b, _) => made(d, [a, b]),
+    .JumpIf(_, _) => read([]),
+    .JumpIfZero(_, a, _) => read([a]),
+    .JumpIfNotZero(_, a, _) => read([a]),
+    .Call(_, args, results) => .{
+      reads: fixed(args),
+      changes: [],
+      writes: fixed(results),
+      destroys: destroyed_by_calls,
+    },
+    .TailCall(_, args) => read(fixed(args)),
+    .Return(results) => read(fixed(results)),
+    .Brk(_) => read([]),
+  }
+}
+
+fn made(d: Register, reads: Vector<Register>) Operands {
+  .{ reads, changes: [], writes: [d], destroys: [] }
+}
+
+fn read(reads: Vector<Register>) Operands {
+  .{ reads, changes: [], writes: [], destroys: [] }
+}
+
+fn fixed(rs: Vector<Real>) Vector<Register> {
+  rs.map(fn(r) {
+    .Fixed(r)
+  })
+}
+
+pub fn with_registers(i: Instruction, real: fn(Int) Real) Instruction {
+  r := fn(r: Register) Register {
+    case r {
+      .Wanted(n) => .Fixed(real(n)),
+      .Fixed(_) => r,
+    }
+  }
+  case i {
+    .Movz(size, d, n, shift) => .Movz(size, r(d), n, shift),
+    .Movn(size, d, n, shift) => .Movn(size, r(d), n, shift),
+    .Movk(size, d, n, shift) => .Movk(size, r(d), n, shift),
+    .Three(op, size, d, a, b) => .Three(op, size, r(d), r(a), r(b)),
+    .Number(op, size, d, a, n) => .Number(op, size, r(d), r(a), n),
+    .Msub(size, d, a, b, c) => .Msub(size, r(d), r(a), r(b), r(c)),
+    .Floats(op, d, a, b) => .Floats(op, r(d), r(a), r(b)),
+    .Two(op, d, a) => .Two(op, r(d), r(a)),
+    .Cmp(size, a, b) => .Cmp(size, r(a), r(b)),
+    .CmpNumber(size, a, n) => .CmpNumber(size, r(a), n),
+    .Fcmp(a, b) => .Fcmp(r(a), r(b)),
+    .Cset(d, c) => .Cset(r(d), c),
+    .Csel(size, d, a, b, c) => .Csel(size, r(d), r(a), r(b), c),
+    .Fcsel(d, a, b, c) => .Fcsel(r(d), r(a), r(b), c),
+    .JumpIfZero(size, a, to) => .JumpIfZero(size, r(a), to),
+    .JumpIfNotZero(size, a, to) => .JumpIfNotZero(size, r(a), to),
+    .JumpIf(_, _) => i,
+    .Call(_, _, _) => i,
+    .TailCall(_, _) => i,
+    .Return(_) => i,
+    .Brk(_) => i,
+  }
+}
+
+pub fn opposite(c: Condition) Condition {
+  case c {
+    .Eq => .Ne,
+    .Ne => .Eq,
+    .Lt => .Ge,
+    .Ge => .Lt,
+    .Gt => .Le,
+    .Le => .Gt,
+    .Lo => .Hs,
+    .Hs => .Lo,
+    .Hi => .Ls,
+    .Ls => .Hi,
+    .Mi => .Pl,
+    .Pl => .Mi,
+  }
+}
+
+/// The registers of arguments or results, as C has them for up to eight of each class. More are not supported yet.
+pub fn convention(classes: Vector<Class>) Vector<Real>? {
+  generals := 0
+  floats := 0
+  out := collect class in classes {
+    case class {
+      .General => {
+        generals = .inc()
+        general(generals - 1)
+      },
+      .Floating => {
+        floats = .inc()
+        floating(floats - 1)
+      },
+    }
+  }
+  if generals > 8 or floats > 8 {
+    .None
+  } else {
+    .Some(out)
+  }
+}
