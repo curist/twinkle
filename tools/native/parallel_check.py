@@ -39,7 +39,7 @@ sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
 
 MEET = ['without room', 'little room', 'much room', 'tree', 'circle', 'cells', 'values', 'ends', 'closing', 'one for all', 'work']
-OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'connections', 'names', 'closed by others', 'everything']
+OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'connections', 'names', 'closed by others', 'closed while used', 'everything']
 MANY = ['one by one', 'started at once', 'waiting at once', 'in groups', 'channels', 'values', 'results', 'results that nobody wants', 'open channels',
         'circles', 'failures', 'failures that nobody wants']
 # How each case of ends.tw ends: its code, the first line of what it writes for errors, a function in the trace, and what it prints
@@ -118,7 +118,7 @@ MISTAKES = [
     # Ending.
     ('others print while one ends the program', '8 threads', 'error', 'twinkle_output.c', r'(void tw_keep_output\(void\) \{\n)  flockfile\(stdout\);', r'\1', 'prints while another one ends the program'),
     # Numbers of files.
-    ('a connection is closed while another thread uses it', 'owners of numbers', 'connections', 'twinkle_net.c', r'(o->is_closed = true;\n)  if \(!o->users\) end\(o\);', r'\1  end(o);', 'is closed while another thread uses it|is closed, but nobody has it|is used after it was closed'),
+    ('a connection is closed while another thread uses it', 'owners of numbers', 'closed while used', 'twinkle_net.c', r'(o->is_closed = true;\n)  if \(!o->users\) end\(o\);', r'\1  end(o);', 'is closed while another thread uses it|is closed, but nobody has it|is used after it was closed'),
     ('a pipe is closed twice', 'owners of numbers', 'names', 'twinkle_net.c', r'\n  close\(ends\[0\]\);\n\n', '\n  close(ends[0]);\n  close(ends[0]);\n\n', 'is closed, but nobody has it|is closed while another thread uses it'),
     ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock'),
 ]
