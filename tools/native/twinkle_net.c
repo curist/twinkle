@@ -118,9 +118,11 @@ static struct open *find(int64_t id) {
   return slots[n - 1].open;
 }
 
-static void end(struct open *o) {
-  close(o->source.fd);
+// False if the number is closed a little later, and `closer` woken then.
+static bool end(struct open *o, struct task *closer) {
+  bool is_closed = tw_close(o->source.fd, closer);
   free(o);
+  return is_closed;
 }
 // Around a call of the system without the lock. `leave` says whether the connection is still open. If not, `o` can be gone.
 static void use(struct open *o) {
@@ -131,13 +133,14 @@ static bool leave(struct open *o) {
   tw_lock_tasks();
   o->users--;
   if (!o->is_closed) return true;
-  if (!o->users) end(o);
+  if (!o->users) end(o, 0);
   return false;
 }
 
-static void close_open(int64_t id) {
+// Whether all is done. If not, `closer` is woken when it is.
+static bool close_open(int64_t id, struct task *closer) {
   struct open *o = find(id);
-  if (!o) return;
+  if (!o) return true;
   uint32_t n = (uint32_t)id;
   slots[n - 1] = (struct slot){.used_before = (slots[n - 1].used_before + 1) & INT32_MAX, .next_free = free_slot};
   free_slot = n;
@@ -146,14 +149,16 @@ static void close_open(int64_t id) {
   if (tw_is_awaited(&o->source.in) || tw_is_awaited(&o->source.out)) tw_die("internal: somebody waits for a connection that is closed");
 #endif
   o->is_closed = true;
-  if (!o->users) end(o);
+  // One that is in a call with it does not wait there, and closes it afterwards.
+  return o->users || end(o, closer);
 }
 
 void tw_net_close(int64_t id) {
   tw_need_room();
   tw_lock_tasks();
-  close_open(id);
-  tw_unlock_tasks();
+  // Whoever goes on after this can listen at the same port again.
+  if (close_open(id, tw_task_that_runs())) tw_unlock_tasks();
+  else tw_park();
 }
 
 static struct open *new_open(int fd, bool listens) {
@@ -295,9 +300,9 @@ static struct addrinfo *addresses_of(const char *host, const char *port, uint64_
   *waited = true;
   tw_lock_tasks();
   tw_wait_for(answer, &answer->in, until, false);
+  tw_close(ends[0], 0);
   tw_unlock_tasks();
   free(answer);
-  close(ends[0]);
 
   pthread_mutex_lock(&lock);
   bool done = l->done;
@@ -429,7 +434,10 @@ int64_t tw_net_connect(const char *host, const char *port, int64_t ms, const cha
     fd = new_socket(a, &error);
     *failure = fd < 0 ? name_of(error) : connect_to(fd, a, share, &waited);
     if (!*failure) break;
-    if (fd >= 0) close(fd);
+    if (fd < 0) continue;
+    tw_lock_tasks();
+    tw_close(fd, 0);
+    tw_unlock_tasks();
   }
   if (addresses) freeaddrinfo(addresses);
   int64_t id = *failure ? 0 : add(new_open(fd, false));
@@ -539,7 +547,7 @@ const char *tw_net_write(int64_t id, const char *bytes, size_t length, int64_t m
     waited = true;
     if (outcome == TW_TOO_LATE) {
       // Nobody can tell how much the other side got, so nobody can go on with it.
-      close_open(id);
+      close_open(id, 0);
       failure = "timeout";
       break;
     }

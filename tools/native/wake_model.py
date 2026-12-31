@@ -8,6 +8,7 @@ another one, wait for one or for the system, end the wait of another one, end. I
 
   - if a task is ready or waits for the system, and a thread could care for it, then somebody is on the way
   - the system is asked about everything that somebody waits for, or whoever asks is about to be told
+  - whoever has closed something that the system is asked about hears when that is over
   - the program ends only when nobody can go on any more, and then it does
 
 There is no time in it, no seed, no output and nobody who ends turns. The mistakes have to be found too.
@@ -31,22 +32,23 @@ from check import HERE
 COPIED = {
     'twinkle_loop.c': ['void tw_unlock_tasks', 'static void be_idle', 'static _Noreturn void give_turns', 'static _Noreturn void other_loop'],
     'twinkle_wait.c': ['static bool needs_somebody', 'static void make_alarm', 'static __attribute__((noinline)) int wait_for_system',
-                       'static void ask_the_system', 'static void look_outside', 'static bool must_be_told', 'static void tell'],
+                       'static void ask_the_system', 'static void look_outside', 'bool tw_close', 'static void close_late', 'static bool must_be_told', 'static void tell'],
 }
-KNOWN = 'ec8703df1530b39e'
+KNOWN = '51769c516e05fd14'
 # Threads and tasks.
 SIZES = [(2, 4), (3, 3)]
 # The number of threads and tasks that show it, and what is found.
 MISTAKES = {
     'nobody looks whether somebody still waits after the pipe is made': (2, 3, 'nobody can go on'),
     'who asks the system is not told that a task is ready': (2, 3, 'a task is ready'),
-    'who asks the system is not told about a new question': (2, 3, 'the system is asked too little'),
+    'who asks the system is not told about a new question': (2, 3, 'something is to be closed'),
     'the thread that was called does not say that it is there': (2, 3, 'a task is ready'),
     'an idle thread still counts': (2, 3, 'nobody can go on'),
 }
 NO_LOOK_AFTER_PIPE, NO_ALL_WORK, NO_NEW_QUESTION, STILL_COMES, IDLE_COUNTS = MISTAKES
 
-# `tasks` has a letter for each: r ready, c waits for another one, o waits for the system, h has a turn, e has ended, n is not there yet.
+# `tasks` has a letter for each: r ready, c waits for another one, o waits for the system, h has a turn, e has ended, n is not there yet,
+# p has closed what the thread in `poll` asks for, and waits until that one has come back.
 # `asked` are those that the thread in `poll` asks for, and `pipe` whether there is something to read for it. The others are called
 # as in the C files.
 State = namedtuple('State', 'tasks threads idle comes busy count waits too_little told asked pipe has_pipe')
@@ -118,7 +120,7 @@ class Model:
         elif self.needs_somebody(s):
             yield from self.ask_the_system(s, i)
         elif s.busy == 1:
-            if set(s.tasks) & set('hor'):
+            if set(s.tasks) & set('horp'):
                 raise Wrong('the program ends too early')
             if any(x.at not in 'I-' for k, x in enumerate(s.threads) if k != i):
                 raise Wrong('the program ends while another thread does something')
@@ -139,7 +141,7 @@ class Model:
             yield self.unlock(s, i, at='P', task=None)
 
     def after_poll(self, s, i, answer):
-        s = s._replace(waits=False, asked=frozenset())
+        s = s._replace(waits=False, asked=frozenset(), tasks=s.tasks.replace('p', 'r'))
         if answer is not None:
             # Something can have been written after `poll` came back. That stays there.
             yield from self.give_turns(with_task(s, answer, 'r'), i)
@@ -159,7 +161,11 @@ class Model:
                 yield self.unlock(with_task(s, t, 'r'), i)
             elif letter == 'o':
                 # Closes what it waits for.
-                yield self.unlock(with_task(s, t, 'r')._replace(asked=s.asked - {t}, too_little=True), i)
+                closed = with_task(s, t, 'r')._replace(asked=s.asked - {t}, too_little=True)
+                yield self.unlock(closed, i)
+                if s.waits and t in s.asked:
+                    # The same, if it is a number that has to be closed.
+                    yield from self.give_turns(with_thread(with_task(closed, me, 'p'), i, task=None), i)
         for letter in 'croe':
             after = with_task(s, me, letter)
             if letter == 'o':
@@ -198,6 +204,8 @@ class Model:
             return
         if 'r' in s.tasks:
             raise Wrong('a task is ready, a thread is free, and nobody comes')
+        if 'p' in s.tasks:
+            raise Wrong('something is to be closed, and nobody comes back for it')
         if self.needs_somebody(s):
             raise Wrong('somebody waits for the system, a thread is free, and nobody asks')
         if s.waits and any(letter == 'o' and t not in s.asked for t, letter in enumerate(s.tasks)):

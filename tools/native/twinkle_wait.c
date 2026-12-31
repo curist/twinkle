@@ -22,6 +22,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <unistd.h>
 #undef errno
 #pragma GCC poison errno // tw_errno is the way to it
 
@@ -48,6 +49,12 @@ static struct {
   uint64_t *questions;
   uint32_t count, room;
 } asker;
+// What it asks about and somebody has closed since. It does that when it has come back.
+static struct late {
+  int fd;
+  struct task *closer;
+} *late;
+static uint32_t late_count, late_room;
 static uint64_t look_count;
 static int alarm_pipe[2] = {-1, -1};
 
@@ -65,6 +72,7 @@ struct child {
 #define check_books()
 #define check_asker()
 #define check_asks()
+#define check_closes(fd)
 #define check_children_before(side)
 #define check_has_left(w)
 #define check_is_in_line(w)
@@ -196,6 +204,32 @@ void tw_stop_waiting(struct tw_source *source) {
   stop_side(&source->in);
   stop_side(&source->out);
   ask_for(source);
+}
+
+bool tw_close(int fd, struct task *closer) {
+  tw_check_tasks();
+  bool is_asked = false;
+  for (uint32_t i = 0; asker.waits && i < asker.count && !is_asked; i++) is_asked = asker.asked[i].fd == fd;
+  if (!is_asked) {
+    check_closes(fd);
+    close(fd);
+    return true;
+  }
+  if (late_count == late_room) {
+    late_room = late_room ? 2 * late_room : 16;
+    late = resized(late, late_room * sizeof *late);
+  }
+  // It is told already, because nobody waits for this any more.
+  late[late_count++] = (struct late){fd, closer};
+  return false;
+}
+// For the thread that has come back.
+static void close_late(void) {
+  for (uint32_t i = 0; i < late_count; i++) {
+    close(late[i].fd);
+    if (late[i].closer) tw_wake(late[i].closer);
+  }
+  late_count = 0;
 }
 
 // ── Waiting ───────────────────────────────────────────────────────────────────────────────
@@ -430,6 +464,8 @@ static __attribute__((noinline)) int wait_for_system(int ms, uint64_t until, int
   tw_lock_tasks();
   asker.waits = false;
   asker.until = 0;
+  asker.count = 0;
+  close_late();
   if (found > 0 && has_alarm && asker.asked[count].revents) {
     char bytes[16];
     while (read(alarm_pipe[0], bytes, sizeof bytes) > 0) {}
