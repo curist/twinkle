@@ -27,8 +27,8 @@ static uintptr_t new_range(void) {
     next = (unused & (TW_SPAN - 1)) > 1 ? unused + TW_SPAN - 1 : 0;
   } while (unused && !__atomic_compare_exchange_n(&unused_ranges, &unused, next, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
   if (unused) return unused & -TW_SPAN;
-  // Some processors and limits leave fewer addresses than for a whole group.
-  for (uintptr_t count = GROUP; count; count /= 2) {
+  // Some processors and limits leave fewer addresses than for a whole group. Then one at a time, or nothing would be left for objects and threads.
+  for (uintptr_t count = GROUP; count; count = count > 1 ? 1 : 0) {
     // Of one more than wanted, the others start at a multiple of TW_SPAN. The rest goes back.
     size_t most = (count + 1) * TW_SPAN;
     char *from = mmap(0, most, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
@@ -51,6 +51,10 @@ static uintptr_t new_range(void) {
 struct tw_state *tw_new_stack(void) {
   uintptr_t range = new_range();
   if (!range) return 0;
+#ifdef TW_CHECK_STOPS
+  static uintptr_t last;
+  if (__atomic_exchange_n(&last, range, __ATOMIC_RELAXED) == range) tw_wrong("a range is given out twice");
+#endif
   struct tw_state *stack = (struct tw_state *)(range + TW_SPAN - TW_BEHIND) - 1;
   return mprotect(tw_start_of_stack(stack), TW_STACK_SIZE, PROT_READ | PROT_WRITE) ? 0 : stack;
 }

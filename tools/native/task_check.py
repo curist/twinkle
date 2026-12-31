@@ -68,7 +68,7 @@ MISTAKES = [
     ('the address of a state is kept when another task runs', *STACKS, None, 'the state is not at the end of the stack', 'twinkle.h',
      r'#define TW_STATE \((.*)\)\n',
      r'static struct tw_state *tw_kept;\n#define TW_STATE (__INCLUDE_LEVEL__ || strstr(__BASE_FILE__, "twinkle_") ? (\1) : tw_kept ? tw_kept : (tw_kept = \1))\n'),
-    ('a range is given out twice', *STACKS, None, 'internal: the handler of faults touched memory that it does not have', 'twinkle_stacks.c', r'\? unused \+ TW_SPAN - 1 : 0', '? unused - 1 : 0'),
+    ('a range is given out twice', STACKS[0], [*STACKS[1], '-DTW_CHECK_STOPS'], None, 'internal: a range is given out twice', 'twinkle_stacks.c', r'\? unused \+ TW_SPAN - 1 : 0', '? unused - 1 : 0'),
     ('a task goes on with the room for objects that it had', *STACKS, None, 'two tasks have the same room for objects', 'twinkle_threads.h',
      r'\n  to->room = from->room;', '\n  if (!to->room.next) to->room = from->room;'),
 ]

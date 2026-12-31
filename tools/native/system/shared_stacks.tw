@@ -34,7 +34,7 @@ case proc.args().get(1).unwrap_or("") {
     gate: Channel<Int> = Channel.new()
     all := collect n in 0..count {
       Task.spawn(fn() {
-        gate.recv()
+        _ := gate.recv()
         n
       })
     }
@@ -87,7 +87,7 @@ case proc.args().get(1).unwrap_or("") {
     }
     for _ in 0..3 {
       for gate in gates {
-        gate.send(0)
+        _ := gate.send(0)
       }
     }
     sum := 0
@@ -106,7 +106,7 @@ case proc.args().get(1).unwrap_or("") {
       Task.spawn(fn() {
         own := "task ${n}"
         for asked in way {
-          answers.send(if own == "task ${n}" {
+          _ := answers.send(if own == "task ${n}" {
             asked * 1000 + n
           } else {
             -1
@@ -117,7 +117,7 @@ case proc.args().get(1).unwrap_or("") {
     for step in [1, count - 1, 7, 13] {
       sum := 0
       for i in 0..count {
-        ways[i * step % count].send(step)
+        _ := ways[i * step % count].send(step)
       }
       for _ in 0..count {
         sum = sum + answers.recv().unwrap_or(0)
@@ -152,20 +152,25 @@ case proc.args().get(1).unwrap_or("") {
     }
     println(sum == count)
   },
-  // Nobody can go on. The one that stopped last has to be shown, and its stack is aside, because another one ran there and ended.
+  // Nobody can go on. The one that stopped last has to be shown, and its stack is aside, because another one ran there and ended. The top level
+  // has ended too, or it could be the one that stopped last.
   "deadlock" => {
     gate: Channel<Int> = Channel.new()
-    all := collect n in 0..count {
-      Task.spawn(fn() { waits_for_ever(gate, n) })
+    arrived: Channel<Int> = Channel.bounded(count)
+    for n in 0..count {
+      Task.spawn(fn() {
+        _ := arrived.send(n)
+        waits_for_ever(gate, n)
+      })
     }
     Task.spawn(fn() {
+      for _ in 0..count {
+        _ := arrived.recv()
+      }
       for _ in 0..5 {
         Task.yield()
       }
     })
-    for t in all {
-      t.await()
-    }
   },
   _ => println("no such case"),
 }

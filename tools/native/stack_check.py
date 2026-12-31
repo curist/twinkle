@@ -108,7 +108,7 @@ def main():
                 return None if (got.stdout, got.stderr, got.returncode) == (wants[case], '', 0) else f'{got.returncode} {got.stdout[-100:]}{got.stderr[:200]}'
             if got.stdout or got.returncode != 1 or not got.stderr.startswith(f'error: {DEADLOCK}\n'):
                 return f'{got.returncode} {got.stdout[-100:]}{got.stderr[:200]}'
-            return 'no trace' if has_traces and 'at waits_for_ever (' not in got.stderr else None
+            return f'no trace: {got.stderr}' if has_traces and 'at waits_for_ever (' not in got.stderr else None
 
         exes = dict(zip(BUILDS, pool.map(lambda b: build(b, BUILDS[b]), BUILDS)))
         runs = []
