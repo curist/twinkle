@@ -30,10 +30,10 @@ PROCESSES = f'{HERE}/programs/processes.tw'
 
 def with_checks():
     """The options for net_checks.h, and for twinkle_wait_check.h, with which a program ends as soon as what it has written
-    down about those that wait is wrong. build.sh does not look into the first file, so its hash says when it is another one."""
+    down about those that wait is wrong, or as it does something slow with the lock. build.sh does not look into the first file, so its hash says when it is another one."""
     path = f'{HERE}/system/net_checks.h'
     with open(path, 'rb') as f:
-        return [f'-include{path}', f'-DTW_CHECKS_HASH=0x{hashlib.sha256(f.read()).hexdigest()[:8]}', '-DTW_CHECK_WAITS', IN_ORDER]
+        return [f'-include{path}', f'-DTW_CHECKS_HASH=0x{hashlib.sha256(f.read()).hexdigest()[:8]}', '-DTW_CHECK_WAITS', '-DTW_CHECK_STOPS', IN_ORDER]
 
 
 CHECKS = with_checks()
@@ -51,6 +51,7 @@ MISTAKES = [
     ('other programs get the sockets', 'names', 'twinkle_files.c', r'\n  if \(fd >= 0\) fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
     ('other programs get the pipe of a name', 'names that nobody finds', 'twinkle_files.c', r'made && i < 2; i\+\+\) marked', 'made && i < 1; i++) marked'),
     ('a slow name stops all tasks', 'names', 'twinkle_net.c', r'\n  numeric\.ai_flags \|= AI_NUMERICHOST;', ''),
+    ('bytes are copied with the lock', 'suite', 'twinkle_net.c', r'use\(o\);\n( +bytes = copy = .*)\n +if \(!leave\(o\)\) has_turn = false;', r'\1'),
     ('a listener does not rest', 'too many files', 'twinkle_net.c', r'tw_rest\([^;]*;', '', 'linux'),
     ('a socket takes the place of the output', 'no output', 'twinkle_output.c', r'open\("/dev/null", O_RDWR\) != fd', 'false'),
 ]

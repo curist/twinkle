@@ -484,6 +484,13 @@ char *tw_net_read(int64_t id, int64_t most, int64_t ms, size_t *length, const ch
   return bytes;
 }
 
+static char *copy_of(const char *bytes, size_t length) {
+  tw_check_free();
+  char *copy = resized(0, length);
+  memcpy(copy, bytes, length);
+  return copy;
+}
+
 const char *tw_net_write(int64_t id, const char *bytes, size_t length, int64_t ms) {
   bool waited = false, has_turn = false;
   uint64_t until = tw_in_ms(ms);
@@ -517,11 +524,12 @@ const char *tw_net_write(int64_t id, const char *bytes, size_t length, int64_t m
       }
       if (!has_turn || error == EINTR) continue;
     }
-    // Others go on now, and the bytes are in an object.
+    // Others go on now, and the bytes are in an object. They can be many, and nobody can wait for a copy with the lock.
     if (!copy) {
-      copy = resized(0, length);
-      memcpy(copy, bytes, length);
-      bytes = copy;
+      use(o);
+      bytes = copy = copy_of(bytes, length);
+      if (!leave(o)) has_turn = false;
+      continue;
     }
     enum tw_outcome outcome = tw_wait_for(&o->source, out, until, has_turn);
     has_turn = outcome == TW_READY;
