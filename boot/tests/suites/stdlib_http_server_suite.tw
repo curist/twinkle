@@ -143,7 +143,7 @@ pub fn suite() runner.Suite {
       "clients do not wait for each other",
       fn() {
         w := world(0)
-        s := server.start_on(w.host(), hello, limits(10))
+        s := server.start_on(hello, w.host(), limits(10))
         answers: Channel<String> = Channel.bounded(9)
         second: Channel<Bool> = Channel.new()
 
@@ -159,7 +159,7 @@ pub fn suite() runner.Suite {
         _ := w.coming.send(asking(fn() { second.close() }, answers))
         try assert.equal(body_of(answers.recv().unwrap()), "hello")
         try assert.equal(body_of(answers.recv().unwrap()), "hello")
-        try assert.equal(finish(w, s), 0)
+        try assert.equal(w.finish(s), 0)
         .Ok
       },
     )
@@ -188,7 +188,7 @@ pub fn suite() runner.Suite {
             .None => .None,
           }
         }
-        s := server.start_on(h, hello, limits(3))
+        s := server.start_on(hello, h, limits(3))
 
         // The clients of a group ask when all of the group are there. Each group is as large as the limit.
         for _ in 0..4 {
@@ -206,7 +206,7 @@ pub fn suite() runner.Suite {
           }
           all.close()
         }
-        try assert.equal(finish(w, s), 0)
+        try assert.equal(w.finish(s), 0)
         try assert.equal(open.get(), 0)
         try assert.equal(most.get(), 3)
         .Ok
@@ -223,14 +223,14 @@ pub fn suite() runner.Suite {
           _ := go_on.recv()
           http.text("done")
         }
-        s := server.start_on(w.host(), app, limits(10))
+        s := server.start_on(app, w.host(), limits(10))
         answers: Channel<String> = Channel.bounded(9)
         _ := w.coming.send(asking(fn() {}, answers))
         _ := begun.recv()
         s.stop()
         try assert.is_true(w.coming.send(asking(fn() {}, answers)).is_err())
         go_on.close()
-        try assert.equal(finish(w, s), 0)
+        try assert.equal(w.finish(s), 0)
         try assert.equal(body_of(answers.recv().unwrap()), "done")
         .Ok
       },
@@ -239,12 +239,12 @@ pub fn suite() runner.Suite {
       "a server that is full can stop",
       fn() {
         w := world(0)
-        s := server.start_on(w.host(), hello, limits(1))
+        s := server.start_on(hello, w.host(), limits(1))
         reads: Channel<Bool> = Channel.new()
         silent := silent_client(reads)
         _ := w.coming.send(silent)
         _ := reads.recv()
-        try assert.equal(finish(w, s), 0)
+        try assert.equal(w.finish(s), 0)
         .Ok
       },
     )
@@ -272,10 +272,10 @@ pub fn suite() runner.Suite {
             },
           )
         }
-        s := server.start_on(w.host(), endless, limits(10))
+        s := server.start_on(endless, w.host(), limits(10))
         _ := w.coming.send(slow)
         _ := writes.recv()
-        try assert.equal(finish(w, s), 0)
+        try assert.equal(w.finish(s), 0)
         .Ok
       },
     )
@@ -292,10 +292,10 @@ pub fn suite() runner.Suite {
           .Err(NetError.Closed)
         }
         slow.close = fn() { closed.close() }
-        s := server.start_on(w.host(), hello, limits(10))
+        s := server.start_on(hello, w.host(), limits(10))
         _ := w.coming.send(slow)
         _ := writes.recv()
-        try assert.equal(finish(w, s), 0)
+        try assert.equal(w.finish(s), 0)
         _ := closed.recv()
 
         // Nothing can end a handler from outside.
@@ -307,10 +307,10 @@ pub fn suite() runner.Suite {
           _ := go_on.recv()
           http.empty(.Ok)
         }
-        s = server.start_on(w.host(), app, limits(10))
+        s = server.start_on(app, w.host(), limits(10))
         _ := w.coming.send(asking(fn() {}, Channel.bounded(9)))
         _ := begun.recv()
-        try assert.equal(finish(w, s), 1)
+        try assert.equal(w.finish(s), 1)
         go_on.close()
         .Ok
       },
@@ -319,7 +319,7 @@ pub fn suite() runner.Suite {
       "a server whose listener fails ends as one that stops",
       fn() {
         w := world(0)
-        s := server.start_on(w.host(), hello, limits(10))
+        s := server.start_on(hello, w.host(), limits(10))
         reads: Channel<Bool> = Channel.new()
         _ := w.coming.send(silent_client(reads))
         _ := reads.recv()

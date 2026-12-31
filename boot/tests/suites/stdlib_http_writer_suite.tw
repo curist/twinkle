@@ -38,7 +38,7 @@ fn got(res: Response) String {
 }
 
 fn plain(status: http.Status) Response {
-  http.empty(status)
+  status.empty()
 }
 
 fn stream() Response {

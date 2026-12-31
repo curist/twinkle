@@ -13,7 +13,7 @@ pub fn new() Wakes {
 /// `work` has ended just before.
 pub fn during<T>(w: Wakes, wake: fn() Void, work: fn() T) T {
   state := w.state.update(fn(s) {
-    s.next = s.next + 1
+    s.next = .inc()
     s.waiting = .set(s.next, wake)
     s
   })

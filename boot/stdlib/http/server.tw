@@ -70,13 +70,13 @@ pub fn start(app: fn(Request) Response, options: Options) Server!ServeError {
       stderr.write_text("${line}\n")
     },
   }
-  server := start_on(host, app, limits_of(options))
+  server := start_on(app, host, options.limits())
   server.bound = listener.port()
   .Ok(server)
 }
 
 /// The same with another host.
-pub fn start_on(host: Host, app: fn(Request) Response, limits: Limits) Server {
+pub fn start_on(app: fn(Request) Response, host: Host, limits: Limits) Server {
   serving: Serving = .{
     app,
     limits,
@@ -109,7 +109,7 @@ pub fn wait(s: Server) Int {
   s.left.await()
 }
 
-fn limits_of(options: Options) Limits {
+fn limits(options: Options) Limits {
   .{
     head: 16384,
     body: options.max_body,

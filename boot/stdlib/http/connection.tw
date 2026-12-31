@@ -66,9 +66,7 @@ type Arrival = { Asks(Incoming, Parser), Refuses(Status), Late, Gone }
 type StreamEnd = { Open, Whole, Cut }
 
 // More does not go out at once, so that a client that takes a long body slowly has time for each piece.
-fn piece_size() Int {
-  65536
-}
+piece_size: Int = 65536
 
 /// Answer the requests of a client until one of both is done, and close the connection. This returns when the app is done too.
 pub fn serve(s: Serving, c: Connection) Void {
@@ -127,7 +125,7 @@ fn next_request(s: Serving, c: Connection, p: Parser) Arrival {
         if ms <= 0 {
           return .Late
         }
-        case s.receive(c, piece_size(), ms) {
+        case s.receive(c, piece_size, ms) {
           .Ok(bytes) => {
             if bytes.is_empty() {
               return .Gone
@@ -206,7 +204,7 @@ fn send_stream(s: Serving, c: Connection, what: String, stream: Stream) Bool {
     pieces.close()
   }
 
-  s.stopping.during(
+  all_sent := s.stopping.during(
     fn() {
       // The client may be one that takes nothing any more.
       finish(.Cut)
@@ -221,6 +219,7 @@ fn send_stream(s: Serving, c: Connection, what: String, stream: Stream) Bool {
           .Cut
         })
       })
+      all_sent := true
       for piece in pieces {
         bytes := if stream.in_chunks {
           writer.chunk(piece)
@@ -228,16 +227,18 @@ fn send_stream(s: Serving, c: Connection, what: String, stream: Stream) Bool {
           piece
         }
         if !s.send(c, bytes) {
-          finish(.Cut)
+          pieces.close()
+          all_sent = false
           break
         }
       }
       producer.await()
+      all_sent
     },
   )
 
   // A client that gets no last chunk knows that something is missing.
-  if end.get() != .Whole {
+  if !all_sent or end.get() != .Whole {
     return false
   }
   !stream.in_chunks or s.send(c, writer.last_chunk())
@@ -264,10 +265,10 @@ fn work<T>(s: Serving, what: String, part: fn() T) T? {
 // Whether the client took all of it.
 fn send(s: Serving, c: Connection, bytes: Vector<Byte>) Bool {
   for !bytes.is_empty() {
-    if c.write(bytes.take(piece_size()), s.limits.write_ms).is_err() {
+    if c.write(bytes.take(piece_size), s.limits.write_ms).is_err() {
       return false
     }
-    bytes = .drop(piece_size())
+    bytes = .drop(piece_size)
 
     // A client that takes everything at once never makes this task wait. On Wasm no other task and no other client would have a turn.
     Task.yield()
@@ -289,7 +290,7 @@ fn refuse(s: Serving, c: Connection, status: Status) Void {
     if ms <= 0 {
       return
     }
-    bytes := s.receive(c, room.min(piece_size()), ms).unwrap_or([])
+    bytes := s.receive(c, room.min(piece_size), ms).unwrap_or([])
     if bytes.is_empty() {
       return
     }
