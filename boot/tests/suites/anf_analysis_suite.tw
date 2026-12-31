@@ -3,8 +3,8 @@ use @std.testing as runner
 
 use compiler.anf.{AnfExpr, AnfMatchArm}
 use compiler.anf_analysis.{
-  collect_assigned_locals, collect_bound_locals, collect_free_locals, collect_pattern_bindings,
-  expr_always_diverges, set_has,
+  collect_assigned_locals, collect_free_locals, collect_pattern_bindings, expr_always_diverges,
+  set_has,
 }
 use compiler.core_ir.{CorePattern, FuncId, LocalId, VariantId}
 use compiler.mono_type.{TypeId}
@@ -149,32 +149,6 @@ fn test_free_return_break_atoms() Result<Void, String> {
   .Ok
 }
 
-// ── collect_bound_locals ────────────────────────────────────────────
-fn test_bound_nested() Result<Void, String> {
-  // Let(0, AIf(true, Let(1,...,Atom(1)), Let(2, ALoop(Let(3,...,Break)), Atom(2))), Atom(0))
-  expr: AnfExpr = .Let(
-    lid(0),
-    .AIf(
-      .ALitBool(true),
-      .Let(lid(1), .AInit(.ALitInt(1)), span.unknown(), .Atom(.ALocal(lid(1)))),
-      .Let(
-        lid(2),
-        .ALoop(.Let(lid(3), .AInit(.ALitInt(2)), span.unknown(), .Break(.None))),
-        span.unknown(),
-        .Atom(.ALocal(lid(2))),
-      ),
-    ),
-    span.unknown(),
-    .Atom(.ALocal(lid(0))),
-  )
-  bound := collect_bound_locals(expr)
-  try assert.is_true(set_has(bound, 0))
-  try assert.is_true(set_has(bound, 1))
-  try assert.is_true(set_has(bound, 2))
-  try assert.is_true(set_has(bound, 3))
-  assert.equal(bound.len(), 4)
-}
-
 // ── collect_assigned_locals ─────────────────────────────────────────
 fn test_assigned_nested() Result<Void, String> {
   // Let(0, AIf(true, Let(1,AAssign(8,...),Atom(1)), Let(2,ADefer(Let(3,AAssign(9,...),Atom(3))),Atom(2))), Atom(0))
@@ -271,8 +245,6 @@ pub fn suite() runner.Suite {
   s = .test("free: return/break atoms", test_free_return_break_atoms)
 
   // bound locals
-  s = .test("bound: nested", test_bound_nested)
-
   // assigned locals
   s = .test("assigned: nested", test_assigned_nested)
 

@@ -2,7 +2,7 @@
 //!
 //! Two variants:
 //! - count_uses: counts ALL references (including AMakeClosure.free_vars)
-//! - count_uses_excluding_free_vars: excludes closure free_var positions
+//! - count_uses_and_free_var_flags: excludes them, and says which locals stand there
 //!
 //! A "use" is any ALocal(id) in an operand/atom position.
 //! Let binders and AAssign targets are NOT counted as uses.
@@ -131,12 +131,8 @@ fn count_op(op: AnfOp, uses: Dict<Int, Int>) Dict<Int, Int> {
   u
 }
 
-// ── count_uses_excluding_free_vars ──────────────────────────────────
+// ── count_uses_and_free_var_flags ───────────────────────────────────
 pub type UsesAndFreeVars = .{ uses: Dict<Int, Int>, free_var_uses: Dict<Int, Bool> }
-
-pub fn count_uses_excluding_free_vars(expr: AnfExpr) Dict<Int, Int> {
-  count_uses_and_free_var_flags(expr).uses
-}
 
 pub fn count_uses_and_free_var_flags(expr: AnfExpr) UsesAndFreeVars {
   uses: Dict<Int, Int> = Dict.new()

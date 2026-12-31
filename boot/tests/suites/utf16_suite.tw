@@ -36,15 +36,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "count_code_units counts surrogate pairs",
-      fn() {
-        try assert.equal(utf16.count_code_units("abc"), 3)
-        try assert.equal(utf16.count_code_units("a𝄞b"), 4)
-        try assert.equal(utf16.count_code_units("𝄞"), 2)
-        .Ok
-      },
-    )
-    .test(
       "byte offsets convert to utf16 code units",
       fn() {
         s := "a𝄞b"

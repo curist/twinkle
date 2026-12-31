@@ -7,6 +7,11 @@ fn empty_registry() BuiltinRegistry {
   .{ by_name: Dict.new(), by_id: Dict.new(), by_canonical: Dict.new(), entries: [], next_id: 0 }
 }
 
+/// The name inside the compiler of the builtin that programs call `canonical`.
+fn name_of(reg: BuiltinRegistry, canonical: String) String? {
+  reg.entry_by_canonical(canonical).map(fn(entry) { entry.name })
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("builtins canonical mapping")
@@ -52,19 +57,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "id_by_canonical returns same FuncId as internal lookup",
-      fn() {
-        reg := empty_registry()
-          .runtime("string$len", "rt.str", "len")
-          .runtime("vector$append", "rt.arr", "push")
-          .with_canonical("String.len", "string$len")
-          .with_canonical("Vector.append", "vector$append")
-        try assert.equal(reg.id_by_canonical("String.len").id, reg.id("string$len").id)
-        try assert.equal(reg.id_by_canonical("Vector.append").id, reg.id("vector$append").id)
-        .Ok
-      },
-    )
-    .test(
       "multiple canonical names can map to different internal names",
       fn() {
         reg := empty_registry()
@@ -72,8 +64,8 @@ pub fn suite() runner.Suite {
           .intrinsic("cell$new")
           .with_canonical("Dict.new", "dict$new")
           .with_canonical("Cell.new", "cell$new")
-        try assert.equal(reg.id_by_canonical("Dict.new").id, reg.id("dict$new").id)
-        try assert.equal(reg.id_by_canonical("Cell.new").id, reg.id("cell$new").id)
+        try assert.equal(name_of(reg, "Dict.new"), .Some("dict$new"))
+        try assert.equal(name_of(reg, "Cell.new"), .Some("cell$new"))
         .Ok
       },
     )
@@ -81,10 +73,10 @@ pub fn suite() runner.Suite {
       "full registry has canonical names for string builtins",
       fn() {
         reg := make_builtin_registry()
-        try assert.equal(reg.id_by_canonical("String.len").id, reg.id("string$len").id)
-        try assert.equal(reg.id_by_canonical("String.concat").id, reg.id("string$concat").id)
-        try assert.equal(reg.id_by_canonical("String.get").id, reg.id("string$get").id)
-        try assert.equal(reg.id_by_canonical("String.slice").id, reg.id("string$slice").id)
+        try assert.equal(name_of(reg, "String.len"), .Some("string$len"))
+        try assert.equal(name_of(reg, "String.concat"), .Some("string$concat"))
+        try assert.equal(name_of(reg, "String.get"), .Some("string$get"))
+        try assert.equal(name_of(reg, "String.slice"), .Some("string$slice"))
         .Ok
       },
     )
@@ -92,11 +84,11 @@ pub fn suite() runner.Suite {
       "full registry has canonical names for vector builtins",
       fn() {
         reg := make_builtin_registry()
-        try assert.equal(reg.id_by_canonical("Vector.len").id, reg.id("vector$len").id)
-        try assert.equal(reg.id_by_canonical("Vector.append").id, reg.id("vector$append").id)
-        try assert.equal(reg.id_by_canonical("Vector.concat").id, reg.id("vector$concat").id)
-        try assert.equal(reg.id_by_canonical("Vector.get").id, reg.id("vector$get").id)
-        try assert.equal(reg.id_by_canonical("Vector.set").id, reg.id("vector$set").id)
+        try assert.equal(name_of(reg, "Vector.len"), .Some("vector$len"))
+        try assert.equal(name_of(reg, "Vector.append"), .Some("vector$append"))
+        try assert.equal(name_of(reg, "Vector.concat"), .Some("vector$concat"))
+        try assert.equal(name_of(reg, "Vector.get"), .Some("vector$get"))
+        try assert.equal(name_of(reg, "Vector.set"), .Some("vector$set"))
         .Ok
       },
     )
@@ -104,13 +96,13 @@ pub fn suite() runner.Suite {
       "full registry has canonical names for dict builtins",
       fn() {
         reg := make_builtin_registry()
-        try assert.equal(reg.id_by_canonical("Dict.new").id, reg.id("dict$new").id)
-        try assert.equal(reg.id_by_canonical("Dict.set").id, reg.id("dict$set").id)
-        try assert.equal(reg.id_by_canonical("Dict.get").id, reg.id("dict$get").id)
-        try assert.equal(reg.id_by_canonical("Dict.keys").id, reg.id("dict$keys").id)
-        try assert.equal(reg.id_by_canonical("Dict.len").id, reg.id("dict$len").id)
-        try assert.equal(reg.id_by_canonical("Dict.has").id, reg.id("dict$has").id)
-        try assert.equal(reg.id_by_canonical("Dict.remove").id, reg.id("dict$remove").id)
+        try assert.equal(name_of(reg, "Dict.new"), .Some("dict$new"))
+        try assert.equal(name_of(reg, "Dict.set"), .Some("dict$set"))
+        try assert.equal(name_of(reg, "Dict.get"), .Some("dict$get"))
+        try assert.equal(name_of(reg, "Dict.keys"), .Some("dict$keys"))
+        try assert.equal(name_of(reg, "Dict.len"), .Some("dict$len"))
+        try assert.equal(name_of(reg, "Dict.has"), .Some("dict$has"))
+        try assert.equal(name_of(reg, "Dict.remove"), .Some("dict$remove"))
         .Ok
       },
     )
@@ -118,10 +110,10 @@ pub fn suite() runner.Suite {
       "full registry has canonical names for cell builtins",
       fn() {
         reg := make_builtin_registry()
-        try assert.equal(reg.id_by_canonical("Cell.new").id, reg.id("cell$new").id)
-        try assert.equal(reg.id_by_canonical("Cell.get").id, reg.id("cell$get").id)
-        try assert.equal(reg.id_by_canonical("Cell.set").id, reg.id("cell$set").id)
-        try assert.equal(reg.id_by_canonical("Cell.update").id, reg.id("cell$update").id)
+        try assert.equal(name_of(reg, "Cell.new"), .Some("cell$new"))
+        try assert.equal(name_of(reg, "Cell.get"), .Some("cell$get"))
+        try assert.equal(name_of(reg, "Cell.set"), .Some("cell$set"))
+        try assert.equal(name_of(reg, "Cell.update"), .Some("cell$update"))
         .Ok
       },
     )
@@ -129,8 +121,8 @@ pub fn suite() runner.Suite {
       "full registry has canonical names for iterator builtins",
       fn() {
         reg := make_builtin_registry()
-        try assert.equal(reg.id_by_canonical("Iterator.next").id, reg.id("iterator$next").id)
-        try assert.equal(reg.id_by_canonical("Iterator.unfold").id, reg.id("iterator$unfold").id)
+        try assert.equal(name_of(reg, "Iterator.next"), .Some("iterator$next"))
+        try assert.equal(name_of(reg, "Iterator.unfold"), .Some("iterator$unfold"))
         .Ok
       },
     )
@@ -138,9 +130,9 @@ pub fn suite() runner.Suite {
       "full registry has canonical names for byte builtins",
       fn() {
         reg := make_builtin_registry()
-        try assert.equal(reg.id_by_canonical("Byte.to_int").id, reg.id("byte$to_int").id)
-        try assert.equal(reg.id_by_canonical("Byte.from_int").id, reg.id("byte$from_int").id)
-        try assert.equal(reg.id_by_canonical("Byte.to_string").id, reg.id("byte$to_string").id)
+        try assert.equal(name_of(reg, "Byte.to_int"), .Some("byte$to_int"))
+        try assert.equal(name_of(reg, "Byte.from_int"), .Some("byte$from_int"))
+        try assert.equal(name_of(reg, "Byte.to_string"), .Some("byte$to_string"))
         .Ok
       },
     )
@@ -148,9 +140,9 @@ pub fn suite() runner.Suite {
       "full registry has canonical names for int/float builtins",
       fn() {
         reg := make_builtin_registry()
-        try assert.equal(reg.id_by_canonical("Int.to_string").id, reg.id("int$to_string").id)
-        try assert.equal(reg.id_by_canonical("Float.to_string").id, reg.id("float$to_string").id)
-        try assert.equal(reg.id_by_canonical("Bool.to_string").id, reg.id("bool$to_string").id)
+        try assert.equal(name_of(reg, "Int.to_string"), .Some("int$to_string"))
+        try assert.equal(name_of(reg, "Float.to_string"), .Some("float$to_string"))
+        try assert.equal(name_of(reg, "Bool.to_string"), .Some("bool$to_string"))
         .Ok
       },
     )
@@ -158,9 +150,9 @@ pub fn suite() runner.Suite {
       "full registry has canonical names for range free functions",
       fn() {
         reg := make_builtin_registry()
-        try assert.equal(reg.id_by_canonical("range_from").id, reg.id("range_from").id)
-        try assert.equal(reg.id_by_canonical("range").id, reg.id("range").id)
-        try assert.equal(reg.id_by_canonical("range_step").id, reg.id("range_step").id)
+        try assert.equal(name_of(reg, "range_from"), .Some("range_from"))
+        try assert.equal(name_of(reg, "range"), .Some("range"))
+        try assert.equal(name_of(reg, "range_step"), .Some("range_step"))
         .Ok
       },
     )

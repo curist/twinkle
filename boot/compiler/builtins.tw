@@ -631,13 +631,6 @@ pub fn with_canonical(reg: BuiltinRegistry, canonical: String, internal: String)
   reg
 }
 
-pub fn id_by_canonical(reg: BuiltinRegistry, canonical: String) FuncId {
-  case reg.by_canonical[canonical] {
-    .Some(entry) => entry.func_id,
-    .None => error("unknown canonical builtin: ${canonical}"),
-  }
-}
-
 pub fn entry_by_canonical(reg: BuiltinRegistry, canonical: String) BuiltinEntry? {
   reg.by_canonical[canonical]
 }
