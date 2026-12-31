@@ -903,7 +903,10 @@ pub fn types_in_reach(env: ResolvedEnv) Vector<TypeId> {
   }
   types
     .sort_by(fn(a, b) {
-      (a._0, a._1).compare((b._0, b._1))
+      case a._0.compare(b._0) {
+        .Eq => a._1.compare(b._1),
+        other => other,
+      }
     })
     .map(fn(t) { t._2 })
 }

@@ -296,7 +296,12 @@ fn extern_import(sig: FunctionSig, from: ExternModule) ExternImport {
 
 /// The extern functions that the module uses, by id. Their order is that of the environment, not that of the uses.
 pub fn extern_imports(ctx: LowerCtx) Dict<Int, ExternImport> {
-  ordered := ctx.externs.sort_by(fn(a, b) { a.place.compare(b.place) })
+  ordered := ctx.externs.sort_by(fn(a, b) {
+    case a.place._0.compare(b.place._0) {
+      .Eq => a.place._1.compare(b.place._1),
+      other => other,
+    }
+  })
   ordered.fold(
     Dict.new(),
     fn(all, e) {

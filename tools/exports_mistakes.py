@@ -48,10 +48,10 @@ MISTAKES = [
      'r = env.own_methods_of(tid).fold(r, fn(all, m) { all.reach_function(m.function.name) })', 'r = r'),
     ('an editor lists types that nothing here leads to', RESOLVER,
      'if !found.has(entry.id.id) and env.known.has(origin(entry.id)) {', 'if false {'),
-    ('an editor lists types as they came', RESOLVER,
-     '\n      (a._0, a._1).compare((b._0, b._1))', '\n      Order.Eq'),
+    ('an editor lists types by their modules first', RESOLVER,
+     'case a._0.compare(b._0) {', 'case a._1.compare(a._1) {'),
     ('types of one name are listed as they came', RESOLVER,
-     '(a._0, a._1).compare((b._0, b._1))', 'a._0.compare(b._0)'),
+     '.Eq => a._1.compare(b._1),', '.Eq => .Eq,'),
     # When an importer is checked again
     ('a module does not change with what it rests on', FINGERPRINT,
      'h = mix_word(mix_word(h, keys.hash_text(other)), offered.types_fingerprint)', 'h = mix_word(h, keys.hash_text(other))'),
