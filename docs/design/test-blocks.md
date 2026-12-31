@@ -1,6 +1,6 @@
 # Test blocks
 
-**Status: first draft.** Only what is under "Settled" is decided. The rest is a proposal to go on from, and nothing is built.
+**Status: agreed, not built yet.** See "Steps".
 
 ## Why
 
@@ -56,7 +56,7 @@ same for all: files, ports, other programs.
 * **It lets the system choose a port,** and asks which one it got.
 * **It does not wait for time to pass,** and has no opinion on how fast the machine is. It waits for what has to happen.
 
-## Proposal
+## How it works
 
 **Which tests run.** The words after `twk test` choose files, and `--filter` chooses tests by name:
 
@@ -73,7 +73,8 @@ line always says how many tests ran and how many were left out. No test at all i
 **Starting a test.** A program makes the values of its modules when it starts. With all suites of the compiler that takes about 20 ms
 natively, and a program with one line starts in 4 ms. So the test program makes them once, and then splits (`fork`) for each
 test. The new process sees all that is there without making or copying it, and what it changes is only its own. This has to happen before the program has
-other threads. To be measured: what a split costs, and how much memory is copied when a collection marks objects.
+other threads. A split takes about 0.4 ms on macOS, however much memory is in use. On Wasm there is no such thing: each test is a new
+instance of the compiled module and makes the values again, one test after the other. To be measured: how much memory is copied when a collection marks objects.
 
 **Temporary files.** `twk test` makes a folder for its run, tells the tests with `TMPDIR` that temporary files go there, and
 removes it at the end. So nothing stays behind, also if a test crashes and its `defer` does not run.
@@ -93,18 +94,32 @@ made while the program runs, for example one for each file in a folder.
 
 **What there is now.** Suites go on working, and `[test].entries` too. They can be moved bit by bit.
 
-## Open
+**Errors of `try`.** Any error that can be written in a string as `"${e}"`, and each `try` in a test can have another type. Nobody handles this error, it is
+only shown, so its type does not matter. An error that has no text is reported by the compiler, with the advice to give it a
+`to_string`. A `try` that meets `.None` fails as well. The report shows the place of the `try`.
 
-* The error of a `try` in a test: only a `String`, as in `@std.testing`, or all that can become one?
-* An import can bring in a module that does something when it is loaded. Is it a surprise that this does not happen without
-  tests?
-* Is what a test prints shown only if it fails?
-* What does a new instance cost on Wasm when the values of the modules are expensive? Only the instance itself is cheap, as the code is compiled
-  once. Do instances run on several cores there, in workers?
-* May two tests in a file have the same name?
-* Can a test be an example in the documentation of a function, as in Zig, D and MoonBit?
-* How do blocks and suites appear together in one report?
-* Stage0 only has to skip the blocks. Which files of the compiler can have some before that?
+**Output.** What a test prints is shown if it fails, below its name. `--verbose` shows it for all.
+
+**Names.** Two tests in one file cannot have the same name, which is an error of the compiler. In different files they can, since the report names the file.
+
+**Tests that do not end.** There is no time limit. If all tasks of a test wait for each other, it fails with the message that says so. If
+somebody interrupts `twk test`, it names the tests that were running.
+
+**One report.** Blocks are listed by file and suites by their name, with one last line for both.
+
+**Imports with an effect.** An import that only tests use is not loaded without them, also if its module runs statements. The linter
+reports that case, because a program could rely on such a statement.
+
+**Stage0** reads over the blocks, and drops imports that only they use. Then every file of the compiler can have some.
+
+**Not now:** tests as examples in the documentation of a function, and tests on several cores on Wasm.
+
+## Steps
+
+1. The syntax, in the parser, formatter, checker, linter, editor and both grammars. Stage0 reads over it. Builds leave the blocks and their imports out
+2. `twk test` finds the files, chooses before compiling, and runs each test in an instance of its own on Wasm
+3. Native `twk test`, with a split for each test and as many at the same time as there are processors. Needs the scheduler
+4. A chapter in the guide on how to write a good test. Move the suites of the compiler whose tests belong to one file
 
 ## Others
 
