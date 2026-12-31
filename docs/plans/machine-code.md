@@ -151,8 +151,8 @@ So ours needs 1.0 to 1.8 times the cycles of `-O2`, and `-O0` needs 3 to 7 times
 | Long random functions, with many variables and very short blocks | 10,258 M | 1,111 M | 5,368 M | 5,432 M |
 
 - **The whole compiler: 4.3 times less than C and `-O0` together,** and 8.2 times less than C and `-O2`.
-- **The longest: as much as C and `-O0` together,** and 1.1 times less than C and `-O2`. More than half of ours is the register allocator. With the random functions, which are even harder, it is three quarters, and ours needs 1.6 times as much as C and `-O0`.
-- **Where a task can be stopped is decided in the first step now,** and that needs the graph of all calls. So this step has become more expensive than it was with the functions alone.
+- **The longest: a little more than C and `-O0` together,** and 1.1 times less than C and `-O2`. More than half of ours is the register allocator. With the random functions, which are even harder, it is three quarters, and ours needs 1.6 times as much as C and `-O0`.
+- **Where a task can be stopped is decided in the first step now,** and that needs the graph of all calls. This step costs more than it did with the functions alone. That the graph is the reason was not measured.
 - **No step gets out of hand with the length any more.** Functions that are four times as long need at most about five times the work, and the script checks that.
 - What is left is spread evenly: a fifth to a quarter is collecting, and most of the rest reads and changes vectors. Known ways to less, none of them tried: sets of bits for what lives at the start of a block, and fewer and flatter records in `lifetimes.tw`.
 
