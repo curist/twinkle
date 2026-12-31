@@ -4,6 +4,7 @@ use compiler.query.analyze
 use compiler.query.analyze.{AnalysisState, Keeping, ModuleResult}
 use compiler.query.cache.{Store}
 use compiler.query.diag_render
+use compiler.query.progress.{AnalysisProgress}
 use lib.source.identity
 use lib.source.overlay
 use lib.source.registry
@@ -41,6 +42,17 @@ pub fn analyzed_until(
   analyze.analyze_module(main, programs.base_env, state)
 }
 
+/// Analyses all programs that start from `entries`, as the language server does while no file is open. `note` gets each step.
+pub fn analyzed_from(
+  store: Store,
+  entries: Vector<String>,
+  files: Vector<(String, String)>,
+  note: fn(AnalysisProgress) Void,
+) ModuleResult {
+  state := state_of(store, files).with_wanted([]).with_progress(note)
+  analyze.analyze_modules(entries.map(path_of), programs.base_env, state)
+}
+
 /// Checks `main` as `twk check` does.
 pub fn check_only(files: Vector<(String, String)>) ModuleResult {
   analyze.check_module(main, programs.base_env, state_of(programs.prelude, files))
@@ -56,25 +68,25 @@ pub fn kept_of<T>(files: Vector<(String, String)>, checked: fn(String) Void, kee
       _ => {},
     }
   })
-  analyze.analyze_and_keep(main, programs.base_env, state, keeping).kept
+  analyze.analyze_and_keep([main], programs.base_env, state, keeping).kept
 }
 
-main := identity.from_path("${folder}/main.tw")
+fn path_of(name: String) identity.SourceIdentity {
+  identity.from_path("${folder}/${name}.tw")
+}
+
+main := path_of("main")
 
 fn state_of(store: Store, files: Vector<(String, String)>) AnalysisState {
   documents := collect file in files {
-    overlay.OverlayDocument.{
-      identity: identity.from_path("${folder}/${file._0}.tw"),
-      text: file._1,
-      version: .None,
-    }
+    overlay.OverlayDocument.{ identity: path_of(file._0), text: file._1, version: .None }
   }
   analyze.new_state(programs.base_env, store, overlay.from_documents(documents), folder)
 }
 
-/// Title and labels of each diagnostic.
+/// Title and labels of each diagnostic, those that depend on the whole program too.
 pub fn messages(r: ModuleResult) Vector<String> {
-  collect d in r.diagnostics {
+  collect d in r.diagnostics.concat(r.program_errors) {
     found := diag_render.to_report(
       d.kind,
       .{

@@ -35,11 +35,11 @@ Found by reading. The test of step 1 shows that the list was complete.
 
 The native version does not run Wasm. Two things make sense, one after the other:
 
-1. **First: a message, before anything is compiled.** `twk test` still has it. It says that this `twk` runs no Wasm, and names the way out: `twk build app.tw --native -o app`, then `./app`.
+1. **First: a message, before anything is compiled.** Neither has it any more. It said that this `twk` runs no Wasm, and named the way out: `twk build app.tw --native -o app`, then `./app`.
    `@std.proc` gets `runs_wasm()`, which says whether `run_wasm` works. `run_wasm` in C ends the program with a message of the same kind, so no program needs the
    variable for missing host functions because of it.
-2. **Built for `twk run`, see [the design](../design/native-backend.md#twk-run):** it builds natively and runs that, with the options of `twk build --native`, through the same store. The runtime is compiled once, so a small program costs one
-   or two short runs of clang, and nothing when it did not change. The program takes the place of `twk`. `twk test` follows, see [test-blocks.md](../design/test-blocks.md). One difference remains: an `extern` for JavaScript is an error there.
+2. **Built. For `twk run`, see [the design](../design/native-backend.md#twk-run):** it builds natively and runs that, with the options of `twk build --native`, through the same store. The runtime is compiled once, so a small program costs one
+   or two short runs of clang, and nothing when it did not change. The program takes the place of `twk`. `twk test` builds in the same way, and its program splits into a process for each test, see [test-blocks.md](../design/test-blocks.md#native-tests). One difference remains: an `extern` for JavaScript is an error there.
 
 ### 3. Additions to the library
 

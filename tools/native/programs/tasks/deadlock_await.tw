@@ -12,6 +12,6 @@ b := Task.spawn(fn() Int {
     .None => 0,
   }
 })
-to_a.send(b)
-to_b.send(a)
+_ := to_a.send(b)
+_ := to_b.send(a)
 println(a.await())

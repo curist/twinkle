@@ -1,9 +1,11 @@
+use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.ast
 use compiler.imports
 use compiler.parser
+use lib.module.core_lib
 use lib.module.loader
 
 fn parse_module(src: String) ast.Module {
@@ -14,8 +16,20 @@ fn get_project_root() String {
   loader.find_project_root("boot")
 }
 
+fn plan(module: ast.Module, path: String, root: String) Result<
+  imports.DependencyPlan,
+  imports.ImportError,
+> {
+  imports.plan_dependencies_with_exists(
+    module,
+    path,
+    root,
+    fn(file) { core_lib.exists(file) or fs.exists(file) },
+  )
+}
+
 fn plan_deps(module: ast.Module, path: String, root: String) Result<imports.DependencyPlan, String> {
-  case imports.plan_dependencies(module, path, root) {
+  case plan(module, path, root) {
     .Ok(p) => .Ok(p),
     .Err(e) => .Err(e.message),
   }
@@ -94,7 +108,7 @@ pub fn suite() runner.Suite {
       "missing import file returns error",
       fn() {
         module := parse_module("use @std.nonexistent_module\nfn main() { }")
-        result := imports.plan_dependencies(module, "${root}/main.tw", root)
+        result := plan(module, "${root}/main.tw", root)
 
         case result {
           .Ok(_) => assert.fail("expected error for missing module"),

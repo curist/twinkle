@@ -9,6 +9,8 @@ use lib.source.diagnostics.{DiagKind}
 pub type ModuleInterface = .{
   path: String,
   exports: ModuleExports,
+  // The other modules that an importer has to know, by path: those that `exports` rests on, and so on.
+  below: Dict<String, ModuleExports>,
   // Whether something may happen when the module is loaded, or one that it imports.
   acts_on_load: Bool,
   // The errors that count only if the program uses the function they are in. They have
@@ -16,6 +18,8 @@ pub type ModuleInterface = .{
   failures: Vector<DiagKind>,
   // Those of the top-level statements, here or in the interfaces of other modules.
   top_level: Vector<Failure>,
+  // Those that count too if a program starts from the module.
+  in_entry: Vector<Failure>,
   fingerprint: Int,
 }
 

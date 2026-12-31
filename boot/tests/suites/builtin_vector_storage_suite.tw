@@ -12,6 +12,7 @@ use compiler.codegen.codegen
 use compiler.codegen.runtime.core as rt_core
 use compiler.codegen.wasm_ir.{FuncDef, ValType}
 use compiler.codegen.wasm_layout.{val_type_of_mono}
+use compiler.function_id.{builtin_function}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{FunctionSig, ResolvedEnv}
 use compiler.type_util.{subst_type_params, type_parts}
@@ -31,10 +32,11 @@ fn heap_name(vt: ValType?) String {
 
 // The signature that a call is checked against. The library reaches some as `__name`.
 fn signature_of(env: ResolvedEnv, entry: BuiltinEntry) FunctionSig? {
-  case env.lookup_registered_function(entry.name) {
-    .Some(sig) => .Some(sig),
-    .None => env.lookup_registered_function("__${entry.name}"),
-  }
+  env
+    .signature_of(builtin_function(entry.name))
+    .or_else(fn() {
+      env.signature_of(builtin_function("__${entry.name}"))
+    })
 }
 
 // The source has no type for a builder. It says vector, and the runtime has an array for it.

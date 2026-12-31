@@ -15,8 +15,11 @@ pub fn methods_to_link(ctx: LowerCtx) MethodsOut {
     out = .add_methods(.Declared(.{ id }), is_builtin, entries)
   }
 
+  // All other names in there are those of imported modules.
   for name, entries in ctx.env.methods {
-    out = .add_methods(.Builtin(name), is_builtin_method_type(name), entries)
+    if is_builtin_method_type(name) {
+      out = .add_methods(.Builtin(name), true, entries)
+    }
   }
 
   out
@@ -24,19 +27,19 @@ pub fn methods_to_link(ctx: LowerCtx) MethodsOut {
 
 fn add_methods(out: MethodsOut, owner: MethodOwner, is_builtin: Bool, entries: Vector<MethodEntry>) MethodsOut {
   for entry in entries {
-    if !is_builtin and out.ctx.env.function_origins.has(entry.function_name) {
+    if !is_builtin and entry.function.module != out.ctx.env.module_path {
       continue
     }
 
-    found := out.ctx.find_func(entry.function_name)
+    found := out.ctx.find_func(entry.function)
     out.ctx = found.ctx
 
     case found.func_id {
       .Some(func) => out.methods = .append(
-        .{ owner, method_name: entry.method_name, function_name: entry.function_name, func },
+        .{ owner, method_name: entry.method_name, function: entry.function, func },
       ),
       .None => eprintln(
-        "[lowering] there is no function '${entry.function_name}' for the method '${entry.method_name}'",
+        "[lowering] there is no function '${entry.function.key()}' for the method '${entry.method_name}'",
       ),
     }
   }

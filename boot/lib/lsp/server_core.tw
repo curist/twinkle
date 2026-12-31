@@ -528,12 +528,24 @@ fn handle_references(state: State, req: protocol.Request) Step {
     .None => return state.empty_array_response_step(req),
   }
 
-  // Populate the cache from all open documents so cross-module refs work.
-  // Each open doc may be a separate import-graph root; snapshotting each one
-  // ensures every reachable module is in the cache.
-  for open_doc in state.documents.documents() {
-    ws := state.workspace_snapshot(open_doc)
-    state.query_cache = ws.cache
+  // A search looks into all modules in the cache, so what the open files lead to has to be there.
+  for root, docs in by_project(state.documents.documents()) {
+    unknown := docs.filter(fn(d) { semantic
+      .snapshot_workspace_from_cache_opt(state.query_cache, state.workspace_input(d), false)
+      .is_none() })
+
+    if unknown.len() > 0 {
+      entries := unknown.map(fn(d) { d.uri })
+      state.query_cache = state.checked_programs(root, entries, .None, fn() { false }).cache
+    }
+
+    // The places of names in an open file are kept for the next search.
+    for d in docs {
+      case state.workspace_snapshot_cached(d) {
+        .Some(found) => state.query_cache = found.cache,
+        .None => {},
+      }
+    }
   }
 
   snap := state.workspace_snapshot(doc)
@@ -559,6 +571,28 @@ fn handle_references(state: State, req: protocol.Request) Step {
     },
   )
   .{ state, outgoing: [req.id.success_response(response)] }
+}
+
+// Checks the programs that start from `entries`, with the texts of all open documents.
+fn checked_programs(
+  state: State,
+  root: String,
+  entries: Vector<String>,
+  progress: ProgressSink?,
+  is_outdated: fn() Bool,
+) query_diagnostics.WorkspaceAnalysisResult {
+  query_diagnostics.analyze_programs(
+    state.query_cache,
+    .{
+      entries,
+      project_root: root,
+      open_documents: collect doc in state.documents.documents() {
+        .{ uri: doc.uri, text: doc.text, version: doc.version }
+      },
+    },
+    progress,
+    is_outdated,
+  )
 }
 
 type RenameWarm = .{ state: State, snap: semantic.SemanticSnapshot }
@@ -590,22 +624,11 @@ fn prepare_rename_snapshot(state: State, doc: document_store.Document) RenameWar
 // whole configured project graph even when the module holding a reference is
 // not open. Returns the state with the warmed cache and the snapshot for `doc`.
 fn warm_rename_workspace(state: State, doc: document_store.Document) RenameWarm {
-  open_docs := state.documents.documents()
-  overlay_docs := collect d in open_docs {
-    query_diagnostics.DocumentInput.{ uri: d.uri, text: d.text, version: d.version }
-  }
   root := project_root_for_document(doc.identity.path)
-
-  (seeded, seeds) := state.analysis_entry_uris(root, open_docs)
+  (seeded, entries) := state.analysis_entry_uris(root, state.documents.documents())
+  checked := seeded.checked_programs(root, entries.append(doc.uri), .None, fn() { false })
   state = seeded
-
-  for seed_uri in seeds {
-    ws := semantic.snapshot_workspace(
-      state.query_cache,
-      .{ entry_uri: seed_uri, project_root: root, open_documents: overlay_docs },
-    )
-    state.query_cache = ws.cache
-  }
+  state.query_cache = checked.cache
 
   snap := state.workspace_snapshot(doc)
   state.query_cache = snap.cache
@@ -1312,88 +1335,49 @@ pub fn take_over_checks(state: State, outdated: State) State {
   state
 }
 
+// The documents of each project, by its root.
+fn by_project(docs: Vector<document_store.Document>) Dict<String, Vector<document_store.Document>> {
+  found: Dict<String, Vector<document_store.Document>> = Dict.new()
+
+  for doc in docs {
+    root := project_root_for_document(doc.identity.path)
+    found[root] = .unwrap_or([]).append(doc)
+  }
+
+  found
+}
+
 fn publish_workspace_diagnostics(state: State, progress: ProgressSink?, is_outdated: fn() Bool) Step {
   before := state.query_cache.disk.round
-  open_docs := state.documents.documents()
-  overlay_docs := collect doc in open_docs {
-    query_diagnostics.DocumentInput.{ uri: doc.uri, text: doc.text, version: doc.version }
-  }
-
-  // Group open docs by project root so we run one analysis per project
-  // instead of one per open document.
-  by_project: Dict<String, Vector<document_store.Document>> = Dict.new()
-
-  for doc in open_docs {
-    root := project_root_for_document(doc.identity.path)
-    existing := case by_project[root] {
-      .Some(ds) => ds,
-      .None => [],
-    }
-    by_project[root] = existing.append(doc)
-  }
-
   outgoing: Vector<json.Json> = []
 
   // The modules of all programs, unless one of them cannot be told.
   modules: Vector<String>? = .Some([])
 
-  for root in by_project.keys() {
-    docs := case by_project[root] {
-      .Some(ds) => ds,
-      .None => continue,
-    }
-
-    // Seed analysis from the configured project/test entries when twinkle.toml
-    // lists any, otherwise from the open documents (the historical fallback).
-    // Analysis walks all deps from each seed; we only publish for open docs.
-    //
-    // An error can show from one seed only, and in another file from another seed. So a
-    // file is published once all of them are done.
-    found: Dict<String, Vector<query_diagnostics.Diagnostic>> = Dict.new()
-    analyze_from := fn(at: Analyzing, seed_uri: String) {
-      if is_outdated() {
-        return at
-      }
-
-      result := query_diagnostics.analyze_workspace_with_progress(
-        at.state.query_cache,
-        .{ entry_uri: seed_uri, project_root: root, open_documents: overlay_docs },
-        progress,
-        is_outdated,
-      )
-      at.state.query_cache = result.cache
-      at.modules = case (at.modules, result.modules) {
-        (.Some(all), .Some(more)) => .Some(all.concat(more)),
-        _ => .None,
-      }
-
-      for group in result.diagnostics_by_uri {
-        known := at.found[group.uri].unwrap_or([])
-        keys := known.map(query_diagnostics.diagnostic_key)
-        at.found[group.uri] = known.concat(
-          group.diagnostics.filter(fn(d) { !keys.contains(query_diagnostics.diagnostic_key(d)) }),
-        )
-      }
-
-      at
-    }
-    (seeded, seeds) := state.analysis_entry_uris(root, docs)
+  for root, docs in by_project(state.documents.documents()) {
+    // The programs of the project are those of the entries that twinkle.toml lists. An open file may be outside of what
+    // these import, so it is an entry too. We only publish for open files.
+    (seeded, entries) := state.analysis_entry_uris(root, docs)
     state = seeded
-    done := seeds.fold(Analyzing.{ state, found, modules }, analyze_from)
+    done := state.checked_programs(
+      root,
+      entries.concat(docs.map(fn(doc) { doc.uri })),
+      progress,
+      is_outdated,
+    )
+    state.query_cache = done.cache
+    modules = case (modules, done.modules) {
+      (.Some(all), .Some(more)) => .Some(all.concat(more)),
+      _ => .None,
+    }
+    found: Dict<String, Vector<query_diagnostics.Diagnostic>> = Dict.new()
 
-    // An open doc without errors may be outside of what the seeds import, so analyze it as an
-    // entry too.
-    for doc in docs {
-      if !seeds.contains(doc.uri) and done.found[doc.identity.uri].unwrap_or([]).len() == 0 {
-        done = analyze_from(done, doc.uri)
-      }
+    for group in done.diagnostics_by_uri {
+      found[group.uri] = group.diagnostics
     }
 
-    state = done.state
-    modules = done.modules
-
     for doc in docs {
-      diagnostics := done.found[doc.identity.uri].unwrap_or([])
+      diagnostics := found[doc.identity.uri].unwrap_or([])
 
       if state.should_publish_diagnostics(doc, diagnostics) {
         outgoing = .append(
@@ -1422,14 +1406,6 @@ fn publish_workspace_diagnostics(state: State, progress: ProgressSink?, is_outda
   }
 
   .{ state, outgoing }
-}
-
-/// The state while the entries of a project are analyzed, with the errors by file and the modules
-/// so far.
-type Analyzing = .{
-  state: State,
-  found: Dict<String, Vector<query_diagnostics.Diagnostic>>,
-  modules: Vector<String>?,
 }
 
 fn diagnostics_signature(version: Int?, diags: Vector<query_diagnostics.Diagnostic>) String {

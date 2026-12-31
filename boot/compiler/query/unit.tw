@@ -16,6 +16,7 @@ use compiler.lint_finding.{LintFinding}
 use compiler.lost_updates.{lost_updates}
 use compiler.lower_core.{LowerResult}
 use compiler.mono_type.{MonoType}
+use compiler.needs.{Failure}
 use compiler.own_cell_changes.{own_cell_changes}
 use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.cache
@@ -29,7 +30,7 @@ use compiler.query.spent.{Spent}
 use compiler.query.stage_runner.{Runner}
 use compiler.query.test_imports
 use compiler.query.uses
-use compiler.resolver.{OwnMethod, ResolveResult, ResolvedEnv, extract_exports_for_module}
+use compiler.resolver.{ModuleExports, OwnMethod, ResolveResult, ResolvedEnv}
 use compiler.signature_needs
 use compiler.test_blocks
 use compiler.unused_imports
@@ -46,7 +47,7 @@ pub type Unit = .{
   members: Vector<String>,
   // Whether the members import each other, or the only one itself.
   is_cycle: Bool,
-  // What every module starts from. All else that it knows comes with its imports.
+  // What the members start from, see `with_prelude`. All else that they know comes with their imports.
   base_env: ResolvedEnv,
   // The files of the program.
   inputs: Dict<String, ModuleInput>,
@@ -241,7 +242,27 @@ pub fn reserved_name_diags(parsed: cache.ParsedModule, canonical: String, is_int
   diags
 }
 
-/// The environment in which a member is resolved: the base with the interfaces of `dep_plan`, in its order. `importer` is the path of
+/// `env` with the prelude, whose modules every module outside of the library depends on. It is the same for all of them, so it is made
+/// once, and what a module imports or declares hides it. Nothing is missing if an interface is: such a module is not checked.
+pub fn with_prelude(
+  env: ResolvedEnv,
+  dep_plan: DependencyPlan,
+  interfaces: Dict<String, ModuleInterface>,
+) ResolvedEnv {
+  for dep in dep_plan.dependencies {
+    case (dep.kind, interfaces[dep.canonical_path]) {
+      (.Prelude, .Some(interface)) => env = .merge_prelude_exports(
+        interface.path,
+        interface.exports,
+      ).with_modules(interface.below),
+      _ => {},
+    }
+  }
+
+  env
+}
+
+/// The environment in which a member is resolved: the base with the interfaces that `dep_plan` imports, in its order. `importer` is the path of
 /// the member, for the times.
 pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, importer: String) (
   ResolvedEnv,
@@ -250,6 +271,10 @@ pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, im
   env := unit.base_env
 
   for dep in dep_plan.dependencies {
+    if dep.kind == .Prelude {
+      continue
+    }
+
     t_import0 := time.now()
     t_lookup0 := time.now()
     interface := case unit.interfaces[dep.canonical_path] {
@@ -261,9 +286,8 @@ pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, im
       done.spent.timings.import_lookup = done.spent.timings.import_lookup + (time.now() - t_lookup0)
     }
 
-    export_entries := interface.exports.visible_types.len()
-      + interface.exports.support_types.len() + interface.exports.functions.len()
-      + interface.exports.support_functions.len() + interface.exports.values.len()
+    export_entries := interface.exports.all_types().len()
+      + interface.exports.functions.len() + interface.exports.values.len() + interface.below.len()
 
     if unit.timed {
       done.spent.counts.import_edges = .inc()
@@ -278,23 +302,16 @@ pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, im
       dt := time.now() - t_merge_kind0
       kind_name := ""
 
-      case dep.kind {
-        .Import => case dep.items {
-          .Some(_) => {
-            done.spent.timings.import_selective = done.spent.timings.import_selective + dt
-            done.spent.counts.import_selective_edges = .inc()
-            kind_name = "selective"
-          },
-          .None => {
-            done.spent.timings.import_module = done.spent.timings.import_module + dt
-            done.spent.counts.import_module_edges = .inc()
-            kind_name = "module"
-          },
+      case dep.items {
+        .Some(_) => {
+          done.spent.timings.import_selective = done.spent.timings.import_selective + dt
+          done.spent.counts.import_selective_edges = .inc()
+          kind_name = "selective"
         },
-        .Prelude => {
-          done.spent.timings.import_prelude = done.spent.timings.import_prelude + dt
-          done.spent.counts.import_prelude_edges = .inc()
-          kind_name = "prelude"
+        .None => {
+          done.spent.timings.import_module = done.spent.timings.import_module + dt
+          done.spent.counts.import_module_edges = .inc()
+          kind_name = "module"
         },
       }
       done.spent.imports = .append(
@@ -308,18 +325,11 @@ pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, im
 }
 
 pub fn merge_import_interface(env: ResolvedEnv, dep: imports.PlannedDep, interface: ModuleInterface) ResolvedEnv {
-  case dep.kind {
-    .Import => case dep.items {
-      .Some(items) => env.merge_selective_imports(
-        dep.alias,
-        interface.path,
-        interface.exports,
-        items,
-      ),
-      .None => env.merge_module_exports(dep.alias, interface.path, interface.exports),
-    },
-    .Prelude => env.merge_prelude_exports(dep.alias, interface.path, interface.exports),
+  merged := case dep.items {
+    .Some(items) => env.merge_selective_imports(interface.path, interface.exports, items),
+    .None => env.merge_module_exports(dep.alias, interface.path, interface.exports),
   }
+  merged.with_modules(interface.below)
 }
 
 /// The errors for names that `use` takes from a module that does not export them, and these
@@ -429,7 +439,7 @@ pub fn duplicate_imports(unit: Unit, dep_plan: DependencyPlan, env: ResolvedEnv)
       ty := exports.visible_types
         .find(fn(t) { t.name == name })
         .map(fn(t) { env.meaning_of(t.entry.id) })
-      is_function := exports.functions.any(fn(f) { f.name == name })
+      is_function := exports.public_function(name).is_some()
       is_value := !is_function and exports.values.any(fn(v) { v.name == name })
       exported := ty.is_some() or is_function or is_value
 
@@ -484,10 +494,27 @@ pub fn duplicate_imports(unit: Unit, dep_plan: DependencyPlan, env: ResolvedEnv)
   diags
 }
 
+/// What the members offer, once they are checked. The modules below one can be other members, so this is known for all first.
+fn offers_of(unit: Unit, checked: Vector<CheckResult>, settled: Vector<signature_needs.Member>) Dict<
+  String,
+  ModuleExports,
+> {
+  offers: Dict<String, ModuleExports> = Dict.new()
+
+  for m, i in settled {
+    exports := m.env.extract_exports(unit.discovered(m.path).parsed.module, checked[i].pub_values)
+    exports.types_fingerprint = fingerprint.of_types(exports)
+    offers[m.path] = exports
+  }
+
+  offers
+}
+
 /// What importers need of a checked module. `settled` is what `signature_needs` found for it.
 fn to_publish(
   unit: Unit,
   key: Int,
+  offers: Dict<String, ModuleExports>,
   methods: Vector<OwnMethod>,
   checked: CheckResult,
   settled: signature_needs.Member,
@@ -495,21 +522,25 @@ fn to_publish(
 ) cache.Published {
   canonical := settled.path
   input := unit.discovered(canonical)
-  exports := extract_exports_for_module(
-    settled.env,
-    input.parsed.module,
-    canonical,
-    checked.pub_values,
-  )
+  exports := offers[canonical].unwrap()
+  known := settled.env.known
+
+  for path, offered in offers {
+    known[path] = offered
+  }
+
+  below := exports.modules_below(canonical, known)
   .{
     key,
     interface: .{
       path: canonical,
       exports,
+      below,
       acts_on_load,
       failures: settled.failures,
       top_level: settled.top_level,
-      fingerprint: fingerprint.fingerprint_interface(canonical, exports, acts_on_load),
+      in_entry: failures_as_entry(settled.env),
+      fingerprint: fingerprint.of_interface(canonical, exports, below, acts_on_load),
     },
     own_types: own_types(settled.env),
     body: if unit.is_wanted {
@@ -528,6 +559,11 @@ fn to_publish(
       imports: unit.interfaces,
     },
   }
+}
+
+// The functions of an entry count as used.
+fn failures_as_entry(env: ResolvedEnv) Vector<Failure> {
+  env.functions.values().flat_map(signature_needs.failures_without_use)
 }
 
 fn closed(canonical: String, parsed: cache.ParsedModule, checked: CheckResult) cache.Body {
@@ -565,9 +601,10 @@ pub fn publish_members(
   settled := signature_needs.settle(collect c, i in checked {
     signature_needs.member(unit.members[i], c)
   })
+  offers := unit.offers_of(checked, settled)
   published := collect canonical, i in unit.members {
     unit.note(.Publishing, canonical)
-    unit.to_publish(key, names[i].methods, checked[i], settled[i], acts_on_load)
+    unit.to_publish(key, offers, names[i].methods, checked[i], settled[i], acts_on_load)
   }
   lints := if unit.lint_mode {
     collect canonical, i in unit.members {
@@ -660,12 +697,12 @@ fn imported_extern_functions(unit: Unit, dep_plan: DependencyPlan) Dict<Int, Vec
     }
 
     case unit.interfaces[dep.canonical_path] {
-      .Some(interface) => found[dep.span.start()] = collect f in interface.exports.functions {
-        if f.sig.extern_module.is_none() {
+      .Some(interface) => found[dep.span.start()] = collect sig in interface.exports.functions.values() {
+        if sig.extern_module.is_none() or !sig.is_pub {
           continue
         }
 
-        f.name
+        sig.id.name
       },
       .None => {},
     }

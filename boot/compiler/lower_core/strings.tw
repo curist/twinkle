@@ -2,12 +2,13 @@
 
 use compiler.ast.{Expr, StringPart}
 use compiler.core_ir.{CoreExpr, FuncId}
+use compiler.function_id.{FunctionId}
 use compiler.lower_core.calls.{builtin_type_name}
 use compiler.lower_core.context.{ExprOut, FoundFunc, LowerCtx}
 use compiler.mono_type.{MonoType}
 use lib.source.span.{Span}
 
-fn stringify_target(ctx: LowerCtx, part_ty: MonoType, func_name: String, method_name: String) FoundFunc {
+fn stringify_target(ctx: LowerCtx, part_ty: MonoType, function: FunctionId?, method_name: String) FoundFunc {
   case builtin_type_name(part_ty) {
     .Some(type_name) => case ctx.builtins.try_method_id(type_name, method_name) {
       .Some(id) => return .{ func_id: .Some(id), ctx },
@@ -16,7 +17,10 @@ fn stringify_target(ctx: LowerCtx, part_ty: MonoType, func_name: String, method_
     .None => {},
   }
 
-  ctx.find_func(func_name)
+  case function {
+    .Some(id) => ctx.find_func(id),
+    .None => .{ func_id: .None, ctx },
+  }
 }
 
 /// The value as text, as the checker found it for the expression `id`.
@@ -34,7 +38,7 @@ pub fn text_of(ctx: LowerCtx, id: Int, value: CoreExpr, value_ty: MonoType, s: S
           ctx,
         },
         .None => {
-          found := stringify_target(ctx, value_ty, info.func_name, info.method_name)
+          found := stringify_target(ctx, value_ty, info.function, info.method_name)
           call_to_string(found.ctx, found.func_id, value, s)
         },
       },

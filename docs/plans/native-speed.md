@@ -90,7 +90,7 @@ that the compiler needs, but objects waiting for the next collection, and gaps. 
 
 | | Question or idea | Source | First step |
 | --- | --- | --- | --- |
-| [ ] | **First: collect while a program waits, and give the memory back.** Branch `idle-memory` | A language server and other servers mostly wait. Today nothing goes back below the limit | No setting. Work that arrives must not wait for it |
+| [x] | **Collect while a program waits, and give the memory back** | A language server and other servers mostly wait | Done: [less memory while a program waits](../design/idle-memory.md). The language server goes from 1034 to 293 MB on macOS. Open: measure it on Linux |
 | [ ] | **Less room between collections** | Measured on December 31, 2026, checking the own compiler: memory peaks at 5.6 times of what is in use, in Go at 1.7 times. Go collected 30 times and we 7 times. With `GOGC=400` Go needs a quarter fewer instructions | Measure instructions and peak with 4, 3 and 2 times of what is in use (`most_times` in `allowance.tw`). The author decides with the numbers |
 | [x] | 1. **Where is the rest?** Without a limit it is mostly the allowance, a choice of time against memory. Near a limit it is free memory in blocks that are not empty: with 1400 MB, 406 MB of lines are spread over 1394 MB of blocks | [Immix](https://doi.org/10.1145/1375581.1375586), 2008, moves objects out of such blocks | Done: they move [before a program would end](../design/moving-objects.md). Open: whether to do it earlier |
 | [x] | 2. **What is kept too long?** Mostly the environment of each module, and all forms of the program. See [below](#less-memory-in-the-compiler) | [Safe-for-space closure conversion](https://doi.org/10.1145/345099.345125), 2000: a closure must not keep what it does not use | Done |
@@ -195,7 +195,7 @@ Agreed, in this order. The condition for all of them: the code stays easy to rea
 
 | | Idea | Why |
 | --- | --- | --- |
-| [ ] | 1. Exports registered once, not copied into each importer | A third of a check builds environments, with 366,000 functions of which 4,354 are called. This saves work more than memory. See [the design](exports-registered-once.md). Its first step is done |
+| [x] | 1. Exports registered once, not copied into each importer | A third of a check built environments, with 366,000 functions of which 4,354 are called. A check needs 44 % fewer instructions now, and a build 12 % fewer. See [the plan](archive/2026-12-31-exports-registered-once.md) |
 | [x] | 2. A `Span` in one number, and not an object with three | It was 18 of the 96 MB of a check. An opaque type of one field is its field on both backends. A file can have nearly 16 MB, and there can be 32,768 of them |
 | [ ] | Equal names of a file once in memory. **Not yet decided by the author** | The sources of the compiler have about 355,000 words, 55,000 if each counts once in its file. So up to about 20 of the 96 MB of a check, more than all `Span`s |
 | [-] | 3. One function at a time through the last stages, down to its code | Looked at, and not worth it now: about 25 of 215 MB for a second walk over all functions. See [below](#one-function-at-a-time) |

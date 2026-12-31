@@ -10,6 +10,7 @@ use @std.fs
 use compiler.ast.{
   Block, Expr, FunctionDecl, Item, Pattern, RecordEntry, Stmt, TypeDecl, TypeDef, TypeExpr, TypePath,
 }
+use compiler.function_id.{FunctionId}
 use compiler.imports
 use compiler.imports.{PlannedDep}
 use compiler.mono_type.{MonoType, TypeId}
@@ -210,7 +211,7 @@ fn resolve_ref(snap: SemanticSnapshot, ref: Ref, byte_offset: Int) DefinitionRes
             .Some(entries) => {
               for entry in entries {
                 if entry.method_name == field {
-                  return ctx.resolve_registered_function(entry.function_name)
+                  return ctx.resolve_function(entry.function)
                 }
               }
             },
@@ -234,18 +235,11 @@ fn resolve_ref(snap: SemanticSnapshot, ref: Ref, byte_offset: Int) DefinitionRes
 }
 
 fn resolve_function_name(ctx: DefCtx, name: String) DefinitionResult? {
-  registered := case ctx.env.function_bindings[name] {
-    .Some(target) => target,
-    .None => return .None,
-  }
-  ctx.resolve_registered_function(registered)
+  ctx.resolve_function(try ctx.env.function_bindings[name])
 }
 
-fn resolve_registered_function(ctx: DefCtx, registered: String) DefinitionResult? {
-  case ctx.env.function_origins[registered] {
-    .Some(origin) => find_function_in_module(ctx.snap, origin.module_path, origin.func_name),
-    .None => find_function_in_module(ctx.snap, ctx.snap.canonical_path, local_name(registered)),
-  }
+fn resolve_function(ctx: DefCtx, id: FunctionId) DefinitionResult? {
+  find_function_in_module(ctx.snap, id.module, id.name)
 }
 
 fn resolve_type_name(ctx: DefCtx, name: String) DefinitionResult? {
@@ -303,11 +297,9 @@ fn resolve_variant_name(ctx: DefCtx, name: String, scrutinee: Expr?) DefinitionR
     .None => {},
   }
 
-  // Fallback for qualified variants and constructor calls: scan visible types.
-  for i in 0..ctx.env.types.len() {
-    entry := ctx.env.types[i]
-
-    case ctx.find_variant_by_type_id(entry.id, name) {
+  // Fallback for qualified variants and constructor calls.
+  for tid in ctx.env.types_in_reach() {
+    case ctx.find_variant_by_type_id(tid, name) {
       .Some(target) => return .Some(target),
       .None => {},
     }

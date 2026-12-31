@@ -1,6 +1,7 @@
 // The part of the runtime that is the same for all programs: linear memory, errors, start and end. The
 // memory for objects is in twinkle_heap.c, and twinkle_scheduler.h says where stacks and tasks are.
 #include "twinkle_threads.h"
+#include "twinkle_tests.h"
 
 #include <sys/mman.h>
 #include <sys/random.h>
@@ -53,7 +54,20 @@ void tw_only_one_ends(void) {
   for (;;) pause();
 }
 
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+// What clang's sanitizer has to know on Linux, where it checks more than on macOS. A program ends with objects still in use, which
+// is no leak. And the message of an error can be in a function that never returns: its stack stays until the message is
+// printed, but the sanitizer would use its variables again before that. ASAN_OPTIONS can change both.
+const char *__asan_default_options(void);
+__attribute__((used, visibility("default"))) const char *__asan_default_options(void) {
+  return "detect_leaks=0:detect_stack_use_after_return=0";
+}
+#endif
+#endif
+
 _Noreturn void tw_exit(int code) {
+  tw_reaches_outside("the end");
   tw_only_one_ends();
   tw_check_ends();
   tw_flush_output();

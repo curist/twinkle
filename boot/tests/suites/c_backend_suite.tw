@@ -5,7 +5,7 @@ use @std.testing as runner
 
 use compiler.codegen.c.body.{empty_body}
 use compiler.codegen.c.expr.{CExpr, call, number}
-use compiler.codegen.c.host.{has_c_version}
+use compiler.codegen.c.host.{harmless, has_c_version}
 use compiler.codegen.c.instructions.{reading, writing}
 use compiler.codegen.c.literals.{float64, int32, int64, string_line, string_lines}
 use compiler.codegen.c.module.{CFile, default_options, emit_c}
@@ -604,6 +604,43 @@ fn test_a_program_with_tasks() Result<Void, String> {
   assert.is_true(c.contains("program, call);"))
 }
 
+// Each call says so, unless somebody has named the function as harmless. So nobody can forget a new one.
+fn test_calls_that_reach_outside() Result<Void, String> {
+  source := "use @std.fs\nuse @std.math\nprintln(math.random().sin())\n_ := fs.exists(\"a\")\n"
+  c := try c_of(programs.link(try programs.compile_native(source)))
+  try assert.str_contains(c, "TW_OUTSIDE_CALL(host_Math_random)(")
+  try assert.str_contains(c, "TW_OUTSIDE_CALL(host_twinkle_runtime_println)(")
+  for name in ["host_Math_sin(", "host_twinkle_runtime_exists("] {
+    try assert.str_contains(c, name)
+  }
+  assert.is_false(c.contains("TW_OUTSIDE_CALL(host_Math_sin)"))
+}
+
+fn test_harmless_functions_exist() Result<Void, String> {
+  for h in harmless {
+    for name in h.names {
+      found := has_c_version(.{ module: h.module, name, as_sym: name, params: [], results: [] })
+      try assert.ok(found, "${h.module}.${name} is not there any more")
+    }
+    try assert.ok(h.why != "", "no reason for ${h.names}")
+  }
+  .Ok
+}
+
+fn test_where_tests_begin() Result<Void, String> {
+  linked := program([], [], [func("starts", [], [], [])])
+  linked.start = .Some("starts")
+  options := default_options()
+  try assert.is_false((try c_of(linked)).contains("tests"))
+  options.starts = .ForBlocks(3)
+  blocks := all_files(try emit_c(linked, options).map_err(fn(p) { p.join(" ") }))
+  try assert.str_contains(blocks, "tw_tests_begin();")
+  try assert.str_contains(blocks, "tw_main_of_tests(3, argc")
+  options.starts = .AsTest
+  whole := all_files(try emit_c(linked, options).map_err(fn(p) { p.join(" ") }))
+  assert.str_contains(whole, "tw_main_of_tests(0, argc")
+}
+
 // C has the functions for raw memory, for real addresses. The ones for Wasm are left out.
 fn test_raw_memory() Result<Void, String> {
   c := try c_of(
@@ -857,6 +894,9 @@ pub fn suite() runner.Suite {
     .test("what is missing is named", test_what_is_missing_is_named)
     .test("the missing client is named once", test_the_missing_client_is_named_once)
     .test("host functions have types", test_host_functions_have_types)
+    .test("calls that reach outside", test_calls_that_reach_outside)
+    .test("harmless functions exist", test_harmless_functions_exist)
+    .test("where a program with tests begins", test_where_tests_begin)
     .test("raw memory", test_raw_memory)
     .test("versions in C belong to the runtime", test_versions_in_c_belong_to_the_runtime)
     .test("second results are not variables in C", test_second_results_are_not_variables)

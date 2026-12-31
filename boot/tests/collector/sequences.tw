@@ -69,6 +69,9 @@ fn run(seed: Int, steps: Int) Result<World, String> {
         w = .set_reference(old, at_random(7, slots), value)
       }
     }
+    if at_random(9, 400) == 0 {
+      w = .collect_and_give_up(step)
+    }
     if at_random(8, 1500) == 0 {
       w = try w.collect_and_check()
     }

@@ -4,10 +4,9 @@
 //! Explicit mode runs the named file. Project mode (no file argument) runs the
 //! sole configured project entry, or the one named by `--target`.
 
-use @std.fs
 use @std.proc
 
-use commands.build.{kept_program}
+use commands.build.{start_kept}
 use commands.linked.{linked_for_wasm}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
@@ -61,28 +60,14 @@ fn run_file(file: String, argv: Vector<String>, parsed: ParseResult) {
 }
 
 fn run_native(file: String, argv: Vector<String>, parsed: ParseResult) {
-  // Another build can remove the program from the store before it starts. A program that has started does not need its
-  // file any more.
-  for _ in 0..most_BUILDS {
-    program := case kept_program(file, parsed) {
-      .Some(program) => program,
-      .None => proc.exit(1),
-    }
-    failure := twinkle_runtime.become_program(program, argv)
-
-    if fs.exists(program) {
-      eprintln("error: cannot start ${program}: ${failure}")
-      proc.exit(1)
-    }
-  }
-
-  eprintln(
-    "error: other builds remove the program from the store before it can start (TWINKLE_STORE_MB sets another limit for the store)",
+  _ := start_kept(
+    fn() { pipeline.compile_entry_path_native(file) },
+    .Once,
+    parsed,
+    fn(program) { twinkle_runtime.become_program(program, argv) },
   )
   proc.exit(1)
 }
-
-most_BUILDS := 5
 
 fn run_wasm(file: String, argv: Vector<String>) {
   written := case write(file) {

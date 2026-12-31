@@ -626,6 +626,22 @@ pub fn suite() runner.Suite {
             req.c_options = ["-DX"]
             try assert.equal((try p.compiled(req)).sort(), ["a.c", "b.c", "program.c", "twinkle.c"])
             try assert.str_contains(p.read("out"), "[renderer/program.c]\nshows errors")
+
+            // A header may define something. It is in the assembly already, and would be there twice with the C around it.
+            try p.write("own.h", "int own;")
+            for options in [["-include", p.at("own.h")], ["-include${p.at("own.h")}"]] {
+              try p.write("bin/compiled", "")
+              req.c_options = options.append("-DY")
+              _ := try p.compiled(req)
+              for words in p
+                .read("bin/compiled")
+                .split("\n")
+                .filter(fn(line) { line.contains("own.h") or line.contains("a.s.c") }) {
+                try assert.equal(words.contains("own.h"), !words.contains("a.s.c"))
+                try assert.str_contains(words, "-DY")
+              }
+              try assert.str_contains(p.read("bin/compiled"), "a.s.c")
+            }
             req.c_options = []
             try assert.equal(made.get(), 1)
 

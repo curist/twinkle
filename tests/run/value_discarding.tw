@@ -145,7 +145,7 @@ fn ends_in_option() Void {
 }
 
 fn ends_in_result() Void {
-  result(false)
+  _ := result(false)
 }
 
 fn ends_in_small() Void {
@@ -308,7 +308,7 @@ fn statements(b: Bool, s: Shape) Int {
   case s {
     .Dot => note("."),
     .Line(n) => if n == 1 {
-      result(b)
+      _ := result(b)
     } else {
       vector()
     },
@@ -444,8 +444,12 @@ fn tries_option(some: Bool) Int? {
   .Some(int(3))
 }
 
-tries(true)
-tries(false)
+fn tries_both() Void {
+  _ := tries(true)
+  _ := tries(false)
+}
+
+tries_both()
 tries_option(true)
 tries_option(false)
 expect("try", "risrooioi")
@@ -476,7 +480,9 @@ call(fn() {
 })
 call(fn() {
   note("(")
-  call(fn() { result(true) })
+  call(fn() {
+    _ := result(true)
+  })
   float()
 })
 each([1, 2], fn(n) { int(n) })

@@ -18,7 +18,7 @@ pub fn renderer_in_c() Vector<CFile> {
   }
   written := c_backend.emit_c(
     link_program(a.opt, a.env, a.builtins, a.debug_files),
-    .{ missing_hosts_trap: false, traced_from: .None, prefix: "renderer_" },
+    .{ missing_hosts_trap: false, traced_from: .None, prefix: "renderer_", starts: .Once },
   )
   case written {
     .Ok(files) => files,

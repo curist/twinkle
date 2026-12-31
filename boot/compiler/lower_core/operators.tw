@@ -279,13 +279,13 @@ fn build_cmp_match(env: ResolvedEnv, ast_op: AstBinOp, compare_expr: CoreExpr, s
 }
 
 fn explicit_compare_func(ctx: LowerCtx, ty: MonoType) FoundFunc {
-  fn_name := case ty {
+  function := case ty {
     .Named(tid, _) => ctx.env.lookup_type_method(tid, "compare"),
     .Vector(_) => ctx.env.lookup_method("Vector", "compare"),
     _ => .None,
   }
-  case fn_name {
-    .Some(name) => ctx.find_func(name),
+  case function {
+    .Some(id) => ctx.find_func(id),
     .None => .{ func_id: .None, ctx },
   }
 }

@@ -2,6 +2,7 @@
 #include "twinkle_turns.h"
 #include "twinkle_processors.h"
 #include "twinkle_scheduler.h"
+#include "twinkle_tests.h"
 #include "twinkle_wait.h"
 
 #include <time.h>
@@ -134,7 +135,9 @@ uint32_t tw_most_threads(void) {
   static uint32_t most;
   uint32_t found = __atomic_load_n(&most, __ATOMIC_RELAXED);
   if (found) return found;
-  uint32_t usable = tw_usable_processors("");
+  // Tests that run at the same time share them.
+  uint32_t usable = tw_usable_processors("") / tw_tests_at_once;
+  if (!usable) usable = 1;
   return __atomic_compare_exchange_n(&most, &found, usable, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED) ? usable : found;
 #endif
 }
@@ -164,4 +167,5 @@ void tw_watch_turns(void) {
 
 #endif
 
-int64_t rt_task__parallelism(void) { return tw_most_threads(); }
+// What tests share is made without tasks: a program with threads cannot split (twinkle_tests.c).
+int64_t rt_task__parallelism(void) { return tw_prepares_tests ? 1 : tw_most_threads(); }

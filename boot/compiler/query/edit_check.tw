@@ -126,26 +126,19 @@ pub fn analyze(p: Program, store: cache.Store, entry: String) diagnostics.Worksp
   )
 }
 
-/// Analyze the program of each of `starts` that is not a part of an earlier one.
+/// Analyze the programs that start from `starts`.
 pub fn analyze_all(p: Program, store: cache.Store, starts: Vector<String>) Analysis {
-  errors: Vector<Diagnostic> = []
-  reached: Dict<String, Bool> = Dict.new()
-
-  for start in starts {
-    if reached.has(start) {
-      continue
-    }
-
-    out := p.analyze(store, start)
-    store = out.cache
-    errors = .concat(out.diagnostics.filter(fn(d) { d.severity == .Error }))
-
-    for path in out.modules.unwrap_or([start]) {
-      reached[path] = true
-    }
-  }
-
-  .{ cache: store, errors }
+  found := diagnostics.analyze_programs(
+    store,
+    .{
+      entries: starts.map(fn(start) { identity.from_path(start).uri }),
+      project_root: p.project_root,
+      open_documents: p.documents,
+    },
+    .None,
+    fn() { false },
+  )
+  .{ cache: found.cache, errors: found.diagnostics.filter(fn(d) { d.severity == .Error }) }
 }
 
 // ── Errors ──────────────────────────────────────────────────────────

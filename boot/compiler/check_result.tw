@@ -6,13 +6,15 @@ use lib.source.rewrite.{Rewrite}
 
 use .ast.{Expr}
 use .contracts.{BuiltinContract}
+use .function_id.{FunctionId}
 use .lint_finding.{LintFinding}
 use .mono_type.{MonoType}
 use .needs.{Body, FunctionUse}
 use .resolver.{ResolvedEnv}
 
 pub type MethodCallInfo = .{
-  func_name: String,
+  // There is none for the method of a contract.
+  function: FunctionId?,
   has_receiver: Bool,
   contract: BuiltinContract?,
   method_name: String,

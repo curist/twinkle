@@ -14,6 +14,7 @@
 // **Nobody but the task itself may use an address in its stack while it waits**: another stack is there. What others need, such as who
 // waits for what (twinkle_wait.c), is in memory of its own. A build with -DTW_CHECK_STOPS writes over each stack that was copied, so that
 // anybody who does it all the same finds nothing there.
+#include "twinkle_idle.h"
 #include "twinkle_scheduler.h"
 
 #ifdef TW_ASAN
@@ -145,6 +146,7 @@ static struct range *range_for_new(void) {
     tw_tasks.unused_ranges = r->newer;
     r->newer = 0;
     tw_tasks.unused_count--;
+    if (!r->has_memory) tw_tasks.empty_count--;
 #ifdef TW_CHECK_STOPS
     if (r->in) tw_wrong("a task gets the stack of another one that has not ended");
 #endif
@@ -180,7 +182,7 @@ bool tw_take_range(struct task *t) {
   } else {
     leave_list(r);
   }
-  r->in_use = true;
+  r->in_use = r->has_memory = true;
   TW_STATE->room.thread->range = r;
   t->was_stopped = false;
   // What the one before was asked.
@@ -212,4 +214,25 @@ void tw_leave_range(struct range *r, bool ended) {
   next->next = tw_tasks.ready.first;
   tw_tasks.ready.first = next;
   if (!next->next) tw_tasks.ready.last = next;
+}
+
+// ── While the program waits ───────────────────────────────────────────────────────────────
+
+uint32_t tw_stacks_to_empty(void) {
+  tw_check_tasks();
+  return tw_tasks.unused_count - tw_tasks.empty_count;
+}
+
+bool tw_empty_unused_stacks(bool (*work_has_come)(void)) {
+  tw_lock_tasks();
+  bool goes_on = true;
+  for (struct range *r = tw_tasks.unused_ranges; r && goes_on; r = r->newer) {
+    if (!r->has_memory) continue;
+    tw_empty_unused_stack(r->stack);
+    r->has_memory = false;
+    tw_tasks.empty_count++;
+    goes_on = !work_has_come();
+  }
+  tw_unlock_tasks();
+  return goes_on;
 }

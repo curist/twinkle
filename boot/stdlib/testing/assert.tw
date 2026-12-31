@@ -12,9 +12,42 @@ pub fn ok(cond_e: Bool, msg: String) Result<Void, String> {
   }
 }
 
-/// Always fail with `msg`. Useful for marking unreachable branches.
-pub fn fail(msg: String) Result<Void, String> {
+/// Always fail with `msg`. It fits where a value is expected too, for example in one arm of a `case`:
+/// `x := case r { .Ok(v) => v, .Err(e) => try assert.fail(e) }`.
+pub fn fail<T>(msg: String) Result<T, String> {
   .Err(msg)
+}
+
+/// Pass when `f` gives the right output for each input:
+/// `try assert.cases([("a", 1), ("bcd", 3)], String.len)`. For any other check, see `each`.
+pub fn cases<A: Stringify, B: Eq + Stringify>(rows: Vector<(A, B)>, f: fn(A) B) Result<Void, String> {
+  all_pass(collect (given, expected) in rows {
+    ("${given}", equal(f(given), expected))
+  })
+}
+
+/// Pass when `check` does for each case. In a `check` with several assertions, `try` only leaves that case. A case
+/// is shown in the message as `"${case}"`, so a record can say its name with a `to_string`.
+pub fn each<T: Stringify>(cases: Vector<T>, check: fn(T) Result<Void, String>) Result<Void, String> {
+  all_pass(collect c in cases {
+    ("${c}", check(c))
+  })
+}
+
+// A case that fails does not hide the others: the message names every one of them.
+fn all_pass(results: Vector<(String, Result<Void, String>)>) Result<Void, String> {
+  wrong := collect (name, result) in results {
+    case result {
+      .Ok => continue,
+      .Err(why) => "${name}: ${why}",
+    }
+  }
+
+  if wrong.is_empty() {
+    .Ok
+  } else {
+    .Err("${wrong.len()} of ${results.len()} cases failed\n${wrong.join("\n")}")
+  }
 }
 
 /// Pass when `actual` contains `expected_substring`.

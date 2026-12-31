@@ -946,12 +946,32 @@ of its own: `.None`, `.Ok`, `.{ x: 1 }` and `[]` are errors there. Write `{}` to
 **Why.** Statements ignore values anyway, so that a call like `count.update(...)` needs
 no ceremony. Without the exception, the same line would have to change when it is the last one
 of a function or an arm, though the result type already says that no value is wanted. The price is
-that a forgotten result is not an error there. `twk lint` reports the ones that matter: a dropped
-`Result` or `Option` (`unused-must-use`), and a value that was computed without any effect
-(`unused-value`), in all of these places. If it is dropped on purpose, write `_ := f()`. Only the
-value of a `defer` is not reported by `unused-must-use`, since a `defer` cannot hand an error on to
-anybody: `defer fs.remove_all(dir)` is fine. In a deferred block, `if`, `case` or `cond` that is its last value,
-and its other statements are reported as elsewhere.
+that a forgotten value is not an error there. `twk lint` reports the ones that matter: a dropped
+`Option` (`unused-must-use`), and a value that was computed without any effect
+(`unused-value`), in all of these places. If it is dropped on purpose, write `_ := f()`.
+
+**A `Result` cannot be dropped like that.** The error in it would be lost, and nobody would notice. So it is a
+compile error wherever the value of an expression is dropped: a statement, also at the top level, the end of a `Void` body or
+of a test block, and an arm, branch or loop body whose value nobody takes. `try` hands the error on, `case` handles
+it, and `_ := f()` drops it on purpose.
+
+```tw
+use @std.fs
+use @std.fs.{FsError}
+
+fn save(text: String) Void!FsError {
+  _ := fs.remove("old.txt")           // it may be missing
+  try fs.write_text("new.txt", text)  // without `try`: an error
+  .Ok
+}
+```
+
+What counts is the type where the value is dropped. In `fn call<T>(f: fn() T) Void { f() }` that is `T`, so it is no
+error there, also if somebody calls it with a function that gives a `Result`.
+
+**The value of a `defer`** can be a `Result`, since a `defer` cannot hand an error on to
+anybody: `defer fs.remove_all(dir)` is fine, and `unused-must-use` does not report an `Option` there. In a deferred block, `if`, `case` or
+`cond` that goes for its last value. The other statements in it follow the rules above.
 
 ---
 
@@ -1228,8 +1248,8 @@ the same line. Everywhere else it is a name like any other. `test("x")` is a cal
 **The name** is a string on one line, not empty and without `${…}`. It has to differ from the names
 of the other tests in the file. The block follows it, also on a new line.
 
-**The body** is like that of a function declared `Void`: the last value is dropped, `return` takes no
-value, and `defer` runs at the end. The test passes when its body ends. It fails if a `try` in it meets `.Err` or
+**The body** is like that of a function declared `Void`: the last value is dropped, unless it is a `Result`, which
+is an error there too (§7.10), `return` takes no value, and `defer` runs at the end. The test passes when its body ends. It fails if a `try` in it meets `.Err` or
 `.None`, which ends the body there. Nobody receives that error, it is only shown. So each `try` can
 have another type of error, as long as it provides `Stringify` (§10.1). A function in the block, also one without
 a name, has its own result, and `try` follows the usual rules there (§6).
@@ -1250,10 +1270,37 @@ new name to a value: an expression statement, a loop, `defer`, `return`, a rebin
 starts the program anew, and would run such a statement too. Bindings such as `limit := 10` are allowed,
 whatever computes the value.
 
+**Tests stand alone.** Each one sees the values of modules as if it had started the program itself, at the same moment as all others. So it
+sees nothing that another one changed in memory, and must not count on what another one did outside, such as in a file. The order in which tests run is not fixed, and they can run at the same time.
+
 **Programs have no tests.** `twk build`, `twk run` and all else that makes a program leave test blocks out, and with
-them each import that only tests use, and what it brings in. So an import with a statement that the program relies on has to be
-used outside of tests too (`twk lint` reports it as `import-only-for-tests`). `twk check`, the linter and the editor look at
-tests as at the other code.
+them all that only tests use: imports with what they bring in, and private functions, types and values. "Use" also counts through
+others: a private function that only another one calls, which only a test calls, is left out too, and so is an
+import that only these two need. Nothing of it is checked for the program or runs in it. `twk check`, the linter and the editor
+look at tests and what they need as at the other code.
+
+* What is `pub` always stays, since another module can use it.
+* A method that syntax calls, such as `to_string` for `"${x}"` or `eq` for `==`, belongs to its type and stays if that does. If its
+  type is from another module, it always stays.
+* Types are not looked at for this, so `x.f` counts as a use of every function `f` in the module.
+* A private declaration that nothing uses, no test either, is in the program and is checked like any other, as in a file without tests.
+
+An import with a statement that the program relies on has to be used outside of tests too (`twk lint` reports it as
+`import-only-for-tests`).
+
+```tw
+use @std.testing.assert
+use @std.json
+
+pub fn double(n: Int) Int { n * 2 }
+
+// Only for the test, and so is the import of `json`.
+fn doubled(text: String) Bool { json.parse(text) == .Ok(.Int(double(2))) }
+
+test "double" {
+  try assert.is_true(doubled("4"))
+}
+```
 
 ---
 

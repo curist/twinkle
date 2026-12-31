@@ -9,70 +9,34 @@
 
 use compiler.c_functions
 use compiler.mono_type.{MonoType}
-use compiler.resolver.{
-  ExportedFunction, ExportedType, FunctionSig, ModuleExports, ResolvedTypeDef, ResolvedTypeParam,
-}
+use compiler.resolver.{ExportedType, FunctionSig, ModuleExports, ResolvedTypeDef, ResolvedTypeParam}
 use lib.query.keys
 
-/// Fingerprint what a module offers — the critical early cutoff boundary.
-/// Same fingerprint → importers skip recomputation.
-pub fn fingerprint_interface(path: String, exports: ModuleExports, acts_on_load: Bool) Int {
-  mix_flag(mix_word(fingerprint_exports(exports), keys.hash_text(path)), acts_on_load)
-}
+/// Stands for all that an importer of the module at `path` sees. If it stays the same, the importer does not need to be checked again.
+pub fn of_interface(
+  path: String,
+  exports: ModuleExports,
+  below: Dict<String, ModuleExports>,
+  acts_on_load: Bool,
+) Int {
+  h := mix_word(mix_flag(keys.hash_text(path), acts_on_load), exports.types_fingerprint)
 
-pub fn fingerprint_exports(exports: ModuleExports) Int {
-  h := keys.hash_text("exports")
-
-  // Hash visible types
   for t in exports.visible_types {
-    h = mix_exported_type(h, t)
+    h = mix_word(h, keys.hash_text(t.name))
   }
 
-  // Hash support types
-  h = mix_word(h, keys.hash_text("support_types"))
-
-  for t in exports.support_types {
-    h = mix_exported_type(h, t)
-  }
-
-  // Hash functions
+  // Which functions are methods, and what those are like, is in the fingerprint of the types.
   h = mix_word(h, keys.hash_text("functions"))
+  methods := names_of_methods(exports)
 
-  for f in exports.functions {
-    h = mix_exported_function(h, f)
-  }
-
-  // Hash support functions
-  h = mix_word(h, keys.hash_text("support_functions"))
-
-  for f in exports.support_functions {
-    h = mix_exported_function(h, f)
-  }
-
-  // Hash methods (order-independent: XOR per-key hashes to avoid
-  // dependence on Dict insertion order)
-  methods_h := 0
-
-  for key in exports.methods.keys() {
-    kh := mix_word(keys.hash_text("method_key"), key)
-
-    case exports.methods[key] {
-      .Some(entries) => {
-        for entry in entries {
-          kh = mix_word(kh, keys.hash_text(entry.method_name))
-          kh = mix_word(kh, keys.hash_text(entry.function_name))
-        }
-      },
-      .None => {},
+  for name, sig in exports.functions {
+    h = if methods.has(name) {
+      mix_word(h, keys.hash_text(name))
+    } else {
+      mix_sig(h, sig)
     }
-
-    methods_h = methods_h ^ kh
   }
 
-  h = mix_word(h, keys.hash_text("methods"))
-  h = mix_word(h, methods_h)
-
-  // Hash values
   h = mix_word(h, keys.hash_text("values"))
 
   for v in exports.values {
@@ -80,7 +44,49 @@ pub fn fingerprint_exports(exports: ModuleExports) Int {
     h = mix_mono_type(h, v.ty)
   }
 
+  h = mix_word(h, keys.hash_text("below"))
+
+  for other, offered in below {
+    h = mix_word(mix_word(h, keys.hash_text(other)), offered.types_fingerprint)
+  }
+
   h
+}
+
+/// Stands for the types of a module and their methods: all that somebody sees of it who only gets values of these types.
+pub fn of_types(exports: ModuleExports) Int {
+  h := keys.hash_text("types")
+
+  for t in exports.all_types() {
+    h = mix_exported_type(h, t)
+  }
+
+  for id, methods in exports.methods {
+    h = mix_word(h, id)
+
+    for method in methods {
+      h = mix_word(h, keys.hash_text(method.method_name))
+
+      case exports.functions[method.function.name] {
+        .Some(sig) => h = mix_sig(h, sig),
+        .None => {},
+      }
+    }
+  }
+
+  h
+}
+
+fn names_of_methods(exports: ModuleExports) Dict<String, Bool> {
+  names: Dict<String, Bool> = Dict.new()
+
+  for _, methods in exports.methods {
+    for method in methods {
+      names[method.function.name] = true
+    }
+  }
+
+  names
 }
 
 fn mix_exported_type(h: Int, t: ExportedType) Int {
@@ -95,7 +101,7 @@ fn mix_exported_type(h: Int, t: ExportedType) Int {
       "${p.header.text}::${p.name}"
     }),
   )
-  h = mix_text(h, t.origin)
+  h = mix_word(h, keys.hash_text(t.origin))
 
   case t.entry.def {
     .Some(def) => h = mix_type_def(h, def),
@@ -105,20 +111,8 @@ fn mix_exported_type(h: Int, t: ExportedType) Int {
   h
 }
 
-fn mix_exported_function(h: Int, f: ExportedFunction) Int {
-  h = mix_word(h, keys.hash_text(f.name))
-  h = mix_word(h, keys.hash_text(f.source_name))
-  h = mix_text(
-    h,
-    f.origin.map(fn(o) {
-      "${o.module_path}::${o.func_name}"
-    }),
-  )
-  mix_sig(h, f.sig)
-}
-
 fn mix_sig(h: Int, sig: FunctionSig) Int {
-  h = mix_word(h, keys.hash_text(sig.name))
+  h = mix_word(h, keys.hash_text(sig.id.name))
 
   h = mix_type_params(h, sig.type_params)
   h = mix_word(h, sig.params.len())

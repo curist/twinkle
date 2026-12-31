@@ -7,6 +7,7 @@ use lib.source.span.{Span}
 
 use .c_functions.{CFunction}
 use .contracts.{BuiltinContract}
+use .function_id.{FunctionId}
 use .mono_type.{MonoType, TypeId}
 use .resolver.{ResolvedEnv, ResolvedTypeParam}
 
@@ -191,7 +192,7 @@ pub type CompiledModule = .{
 pub type ModuleMethod = .{
   owner: MethodOwner,
   method_name: String,
-  function_name: String,
+  function: FunctionId,
   func: FuncId,
 }
 

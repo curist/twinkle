@@ -81,6 +81,7 @@ use .suites.enum_containers_suite
 use .suites.enum_layout_suite
 use .suites.equality_matrix_suite
 use .suites.equality_repro_suite
+use .suites.exports_suite
 use .suites.extern_option_suite
 use .suites.failed_expression_suite
 use .suites.file_errors_suite
@@ -164,6 +165,7 @@ use .suites.occurrence_build_suite
 use .suites.occurrence_enrich_suite
 use .suites.occurrences_suite
 use .suites.one_field_suite
+use .suites.one_workspace_suite
 use .suites.opaque_types_suite
 use .suites.open_operators_suite
 use .suites.open_results_suite
@@ -347,7 +349,6 @@ suites := [
   stdlib_buffer_suite.suite(),
   stdlib_math_suite.suite(),
   stdlib_host_suite.suite(),
-  stdlib_net_suite.suite(),
   stdlib_testing_suite.suite(),
   source_places_suite.suite(),
   source_suite.suite(),
@@ -358,6 +359,7 @@ suites := [
   resolver_passes_suite.suite(),
   repeated_calls_suite.suite(),
   resolver_suite.suite(),
+  exports_suite.suite(),
   never_completes_suite.suite(),
   never_types_suite.suite(),
   share_locals_suite.suite(),
@@ -476,7 +478,6 @@ suites := [
   stdlib_http_client_suite.suite(),
   stdlib_http_connection_suite.suite(),
   stdlib_http_parser_suite.suite(),
-  stdlib_http_server_suite.suite(),
   stdlib_http_writer_suite.suite(),
   utf16_suite.suite(),
   line_index_suite.suite(),
@@ -578,13 +579,18 @@ suites := [
   native_build_suite.suite(),
 ]
 
-// These change for the whole program into how many tasks the compiler divides its work.
+// Those with connections: a turn of another test can take many seconds, and macOS forgets a connection a minute after one side has closed it.
+// A server closes one whose client says nothing for half a minute.
+// The other ones change for the whole program into how many tasks the compiler divides its work.
 alone := [
+  stdlib_net_suite.suite(),
+  stdlib_http_server_suite.suite(),
   parts_suite.suite(),
   parts_turns_suite.suite(),
   parts_output_suite.suite(),
   files_in_parts_suite.suite(),
   modules_in_parts_suite.suite(),
+  one_workspace_suite.suite(),
   debug_lines_suite.suite(),
 ]
 

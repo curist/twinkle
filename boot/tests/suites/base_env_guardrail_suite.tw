@@ -5,10 +5,8 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.base_env.{builtin_env, reserved_stdlib_type_origin}
-use compiler.resolver.{
-  FunctionSig, is_builtin_type_name, lookup_function, lookup_function_origin, lookup_method,
-  lookup_registered_function,
-}
+use compiler.function_id.{builtin_function}
+use compiler.resolver.{FunctionSig, is_builtin_type_name, lookup_function, lookup_method}
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 fn require_sig(name: String) Result<FunctionSig, String> {
@@ -19,7 +17,7 @@ fn require_sig(name: String) Result<FunctionSig, String> {
 }
 
 fn require_registered_sig(name: String) Result<FunctionSig, String> {
-  case lookup_registered_function(builtin_env(), name) {
+  case builtin_env().signature_of(builtin_function(name)) {
     .Some(sig) => .Ok(sig),
     .None => .Err("builtin_env() missing registered function: ${name}"),
   }
@@ -27,7 +25,7 @@ fn require_registered_sig(name: String) Result<FunctionSig, String> {
 
 fn require_method(type_name: String, method_name: String) Result<String, String> {
   case lookup_method(builtin_env(), type_name, method_name) {
-    .Some(fn_name) => .Ok(fn_name),
+    .Some(id) => .Ok(id.name),
     .None => .Err("builtin_env() missing method ${type_name}.${method_name}"),
   }
 }
@@ -119,15 +117,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "builtin_env has vector$map",
-      fn() {
-        sig := try require_registered_sig("vector$map")
-        try assert.equal(sig.type_params.len(), 2)
-        try assert.equal(sig.params.len(), 2)
-        .Ok
-      },
-    )
-    .test(
       "builtin_env has dict$new with two type params",
       fn() {
         sig := try require_registered_sig("dict$new")
@@ -192,42 +181,27 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "builtin_env records canonical origin for prelude-backed functions",
+      "a method that the prelude has in Twinkle is that function, not a builtin",
       fn() {
-        case lookup_function_origin(builtin_env(), "vector$map") {
-          .Some(origin) => {
-            try assert.str_contains(origin.module_path, "prelude/vector.tw")
-            try assert.equal(origin.func_name, "map")
-            .Ok
-          },
-          .None => .Err("expected builtin_env to record origin for vector$map"),
+        env := builtin_env()
+
+        prelude := [
+          ("Vector", "map", 2),
+          ("Iterator", "map", 2),
+          ("Option", "map", 2),
+          ("Result", "map", 3),
+          ("Vector", "to_string", 1),
+          ("Int", "compare", 0),
+        ]
+
+        for (owner, method, type_params) in prelude {
+          id := try env.lookup_method(owner, method).ok_or("no method ${owner}.${method}")
+          try assert.str_contains(id.module, "prelude/${owner.to_ascii_lower()}.tw")
+          try assert.equal(id.name, method)
+          sig := try env.signature_of(id).ok_or("no signature of ${owner}.${method}")
+          try assert.equal(sig.type_params.len(), type_params)
         }
-      },
-    )
-    .test(
-      "builtin_env has iterator$map",
-      fn() {
-        sig := try require_registered_sig("iterator$map")
-        try assert.equal(sig.type_params.len(), 2)
-        try assert.equal(sig.params.len(), 2)
-        .Ok
-      },
-    )
-    .test(
-      "builtin_env has option$map",
-      fn() {
-        sig := try require_registered_sig("option$map")
-        try assert.equal(sig.type_params.len(), 2)
-        try assert.equal(sig.params.len(), 2)
-        .Ok
-      },
-    )
-    .test(
-      "builtin_env has result$map",
-      fn() {
-        sig := try require_registered_sig("result$map")
-        try assert.equal(sig.type_params.len(), 3)
-        try assert.equal(sig.params.len(), 2)
+
         .Ok
       },
     )
@@ -319,14 +293,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "Vector.map resolves to vector$map",
-      fn() {
-        fn_name := try require_method("Vector", "map")
-        try assert.equal(fn_name, "vector$map")
-        .Ok
-      },
-    )
-    .test(
       "Dict.get resolves to dict$get",
       fn() {
         fn_name := try require_method("Dict", "get")
@@ -363,30 +329,6 @@ pub fn suite() runner.Suite {
       fn() {
         fn_name := try require_method("Iterator", "unfold")
         try assert.equal(fn_name, "iterator$unfold")
-        .Ok
-      },
-    )
-    .test(
-      "Iterator.map resolves to iterator$map",
-      fn() {
-        fn_name := try require_method("Iterator", "map")
-        try assert.equal(fn_name, "iterator$map")
-        .Ok
-      },
-    )
-    .test(
-      "Option.map resolves to option$map",
-      fn() {
-        fn_name := try require_method("Option", "map")
-        try assert.equal(fn_name, "option$map")
-        .Ok
-      },
-    )
-    .test(
-      "Result.map resolves to result$map",
-      fn() {
-        fn_name := try require_method("Result", "map")
-        try assert.equal(fn_name, "result$map")
         .Ok
       },
     )

@@ -1,5 +1,6 @@
 //! `test "name" { … }`: what is one, what may stand in it, and that programs do not contain it.
 
+use @std.fs
 use @std.testing.assert
 use @std.testing as runner
 
@@ -134,7 +135,7 @@ fn test_bodies() Void!String {
   for body in [
     "",
     "return",
-    "if some().is_some() { return }\nassert.equal(1, 1)",
+    "if some().is_some() { return }\ntry assert.equal(1, 1)",
     "5",
     "defer println(\"bye\")\ntry text()",
     // Each `try` has its own error, or none.
@@ -156,6 +157,13 @@ fn test_bodies() Void!String {
 fn test_wrong_bodies() Void!String {
   for (body, expected) in [
     ("return 5", ["`Void` has no value to give"]),
+    // A check without its `try` would say nothing.
+    (
+      "assert.equal(1, 2)",
+      [
+        "this `Result` is dropped, and with it the error that it can have\nhelp: `try` hands the error on, and `case` handles it\nhelp: to drop it on purpose, write `_ := ...`",
+      ],
+    ),
     ("try 5", ["try requires Option or Result"]),
     (
       "try mute()",
@@ -282,6 +290,110 @@ fn test_left_out() Void!String {
   .Ok
 }
 
+// What is private and only for tests goes with them. A line with `~` is one of these.
+helpers :=
+  \\~use heavy
+  \\~use heavy.{Weight, weigh}
+  \\~use numbers.{one}
+  \\use numbers.{two}
+  \\~type Case = .{ weight: Weight, digit: Digit }
+  \\~type Cases = Vector<Case>
+  \\~extern Clock { fn now() Float }
+  \\~limit := weigh(one())
+  \\~(low, high) := (one(), limit)
+  \\// Two that call each other.
+  \\~fn even(n: Int) Bool { if n == 0 { true } else { odd(n - 1) } }
+  \\~fn odd(n: Int) Bool { if n == 0 { false } else { even(n - 1) } }
+  \\~fn cases() Cases { [.{ weight: heavy.none(), digit: .{ value: limit } }] }
+  \\~fn eq(a: Case, b: Case) Bool { even(low + high) and a.digit.value == b.digit.value }
+  \\~fn doubled(d: Digit) Digit { .{ value: d.value * 2 } }
+  \\~test "a" { for c in cases() { println("${"$"}{c == c} ${"$"}{c.digit.doubled()} ${"$"}{Clock.now()}") } }
+  \\// The program shows a digit, though only the test names the function for that.
+  \\type Digit = .{ value: Int }
+  \\fn to_string(d: Digit) String { hidden(d.value) }
+  \\fn hidden(n: Int) String { "<${"$"}{n + two()}>" }
+  \\~test "b" { println(to_string(Digit.{ value: 1 }).concat(hidden(1)).concat(shown(1))) }
+  \\// Both use this one, one of them with a dot.
+  \\fn next(d: Digit) Digit { .{ value: d.value + 1 } }
+  \\~test "c" { println("${"$"}{next(.{ value: 1 })} ${"$"}{unused_too(1)}") }
+  \\pub fn shown(n: Int) String { d: Digit = .{ value: n } "${"$"}{d.next()}" }
+  \\// Nothing leads here, so it is as in a file without tests. What it uses stays as well.
+  \\fn unused(n: Int) Int { unused_too(n) }
+  \\fn unused_too(n: Int) Int { n }
+  \\
+
+fn test_helpers_left_out() Void!String {
+  (tests, plain) := try both(
+    "test_blocks_helpers",
+    [
+      ("twinkle.toml", "name = \"helpers\"\n"),
+      ("main.tw", "use part\nprintln(part.shown(1))\n"),
+      ("part.tw", helpers),
+      ("numbers.tw", "pub fn one() Int { 1 }\npub fn two() Int { 2 }\n"),
+      (
+        "heavy.tw",
+        "pub type Weight = .{ n: Int }\npub fn weigh(n: Int) Int { n }\npub fn none() Weight { .{ n: 0 } }\nprintln(\"loaded\")\n",
+      ),
+    ],
+  )
+
+  for (what, build) in [
+    ("program", programs.compile_entry_path),
+    ("library", pipeline.compile_entry_path_lib),
+  ] {
+    for file in ["main.tw", "part.tw"] {
+      (wasm, wat, c) := try output(build("${tests}/${file}"))
+      (plain_wasm, plain_wat, plain_c) := try output(build("${plain}/${file}"))
+      try assert.equal((what, file, wat), (what, file, plain_wat))
+      try assert.equal((what, file, c), (what, file, plain_c))
+      try assert.equal((what, file, wasm == plain_wasm), (what, file, true))
+    }
+  }
+
+  // The same by the items that are left, which tells more than a program does.
+  left := fn(root: String) {
+    source := fs.read_text("${root}/part.tw").unwrap()
+    module := parser.parse(source, 0).value
+    module = test_blocks
+      .with_tests(
+        module,
+        "part.tw",
+        .LeftOut,
+        fn(_) {
+          []
+        },
+      )
+      .unwrap_or(module)
+    collect item in module.items {
+      case item {
+        .Use(decl) => decl.path.join("."),
+        _ => item.declared_names().join(" "),
+      }
+    }
+  }
+  try assert.equal(left(tests), left(plain))
+
+  // They are checked, and nothing says that they are unused.
+  warnings := try pipeline.check_entry_path("${tests}/main.tw").map_err(format_compile_error)
+  try assert.equal(warnings.map(fn(w) { w.kind.message() }), [])
+
+  // What only a test uses can be wrong in a program.
+  broken := try disk_project.write_files(
+    "test_blocks_broken_helper",
+    [
+      ("twinkle.toml", "name = \"broken\"\n"),
+      ("main.tw", "use part\nprintln(\"\${part.one()}\")\n"),
+      (
+        "part.tw",
+        "pub fn one() Int { 1 }\nfn help() String { one() }\ntest \"a\" { println(help()) }\n",
+      ),
+    ],
+  )
+  try assert.is_err(pipeline.check_entry_path("${broken}/main.tw"))
+  _ := try programs.compile_entry_path("${broken}/main.tw").map_err(format_compile_error)
+  .Ok
+}
+
 fn test_checked_all_the_same() Void!String {
   (root, _) := try both("test_blocks_left_out", project)
   warnings := try pipeline.check_entry_path("${root}/main.tw").map_err(format_compile_error)
@@ -347,6 +459,8 @@ fn test_lint() Void!String {
     ("use around\ntest \"a\" { println(\"\${around.two()}\") }\n", 1),
     ("use quiet\ntest \"a\" { println(\"\${quiet.one()}\") }\n", 0),
     ("use setup\npub fn f() Int { setup.one() }\ntest \"a\" { println(\"\${setup.one()}\") }\n", 0),
+    // A function of the tests uses it.
+    ("use setup\nfn f() Int { setup.one() }\ntest \"a\" { println(\"\${f()}\") }\n", 1),
     // It is loaded anyway.
     (
       "use setup\nuse around\npub fn f() Int { around.two() }\ntest \"a\" { println(\"\${setup.one()}\") }\n",
@@ -370,6 +484,7 @@ pub fn suite() runner.Suite {
     .test("what a test can contain", test_bodies)
     .test("what it cannot contain", test_wrong_bodies)
     .test("a program is the same with and without them", test_left_out)
+    .test("what only they use is left out too", test_helpers_left_out)
     .test("the check looks at them", test_checked_all_the_same)
     .test("a test uses its functions", test_errors_of_generic_functions)
     .test("an import of statements that only tests use", test_lint)

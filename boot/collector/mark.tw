@@ -62,14 +62,27 @@ pub fn trace(h: Heap) {
   end_trace(h)
 }
 
-/// All roots are known. From here on, nobody asks which ranges are new.
+/// All roots are known.
 pub fn begin_trace(h: Heap) {
-  lines.clear(h)
+  lines.clear(h, heap.new_lines(h))
 }
 
-/// No marker has an object any more, so all are found.
+/// No marker has an object any more, so all are found. From here on, nobody asks which ranges are new.
 pub fn end_trace(h: Heap) {
-  heap.swap_starts_and_marks(h)
+  heap.swap_tables(h)
+  lines.clear(h, heap.ranges(h))
+}
+
+/// Ends a collection anywhere between `begin` and `end_trace`, as if it had not begun. Up to then all that it writes is in tables that nobody
+/// else reads. The program goes on with new ranges.
+pub fn give_up(h: Heap) {
+  n := 0
+  for n < marker.most() {
+    if raw.load64(heap.place_of_marker(h, n)) != 0 {
+      marker.empty(marker.of(h, n))
+    }
+    n = n + 1
+  }
 }
 
 /// Looks at `count` of the objects that the marker has, or at all if there are fewer, and also at those that they lead to. Returns how
@@ -79,7 +92,7 @@ pub fn end_trace(h: Heap) {
 pub fn trace_some(h: Heap, m: Marker, count: Int) Int {
   types := heap.types(h)
   marks := bits.origin(h, heap.marks(h))
-  lines_origin := lines.origin(h, heap.lines(h))
+  lines_origin := lines.origin(h, heap.new_lines(h))
   first := marker.first(m)
   top := marker.top(m)
   queue := marker.queue(m)

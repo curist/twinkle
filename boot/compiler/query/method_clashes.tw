@@ -1,0 +1,112 @@
+//! Methods of the same name on the same type in two modules, which no program may have.
+//!
+//! Of programs that are analyzed together, one can have both modules and another only one of them. So a clash counts for the
+//! programs that have both, and there for the module that comes later.
+
+use compiler.mono_type.{TypeId}
+use compiler.query.interface.{ModuleInterface}
+use compiler.query.programs.{Programs}
+use compiler.resolver.{OwnMethod, duplicate_method}
+use lib.source.diagnostics.{DiagKind}
+
+/// Entries of programs.
+type Entries = Dict<String, Bool>
+
+/// The programs in which a module does not count, because of a clash in it or in what it imports. Only modules are there that have
+/// such programs.
+pub type Clashes = .{ lost: Dict<String, Entries> }
+
+/// The errors for the methods of a module, and the programs that it is lost for now.
+pub type Taken = .{ errors: Vector<DiagKind>, lost: Entries }
+
+pub none := Clashes.{ lost: Dict.new() }
+
+fn lost_for(c: Clashes, module: String) Entries {
+  c.lost[module].unwrap_or(Dict.new())
+}
+
+fn joined(some: Entries, others: Vector<String>) Entries {
+  others.fold(some, fn(all, entry) { all.set(entry, true) })
+}
+
+/// The programs in which a module does not count because one of `imports` does not.
+pub fn of_imports(c: Clashes, imports: Vector<String>) Entries {
+  if c.lost.len() == 0 {
+    return Dict.new()
+  }
+
+  imports.fold(Dict.new(), fn(all, module) { joined(all, c.lost_for(module).keys()) })
+}
+
+/// Whether there is a program with `module` that is not in `lost`.
+pub fn is_left(_: Clashes, programs: Programs, module: String, lost: Entries) Bool {
+  lost.len() == 0 or programs.entries_with([module]).any(fn(entry) { !lost.has(entry) })
+}
+
+/// The imports for which `module` cannot be checked: all with a clash, if no program is left.
+pub fn stopping(c: Clashes, programs: Programs, module: String, lost: Entries) Vector<String> {
+  if c.is_left(programs, module, lost) {
+    []
+  } else {
+    c.lost.keys()
+  }
+}
+
+/// `interfaces` are the modules before this one, and `methods` those that it has on types of others. `lost` has the programs in which
+/// it does not count anyway.
+pub fn with_methods(
+  c: Clashes,
+  programs: Programs,
+  interfaces: Dict<String, ModuleInterface>,
+  module: String,
+  methods: Vector<OwnMethod>,
+  lost: Entries,
+) Taken {
+  errors: Vector<DiagKind> = []
+  before := lost
+
+  for method in methods {
+    // Each program tells of the first module that has the method.
+    told := before
+
+    for owner in others_with(interfaces, module, method.tid, method.name) {
+      not_there := c.lost_for(owner)
+      entries := programs
+        .entries_with([module, owner])
+        .filter(fn(entry) { !told.has(entry) and !not_there.has(entry) })
+
+      if entries.len() > 0 {
+        errors = .append(duplicate_method(method, owner))
+        told = joined(told, entries)
+        lost = joined(lost, entries)
+      }
+    }
+  }
+
+  .{ errors, lost }
+}
+
+// The modules other than `module` with a method called `name` on the type.
+fn others_with(interfaces: Dict<String, ModuleInterface>, module: String, tid: TypeId, name: String) Vector<
+  String,
+> {
+  collect path, interface in interfaces {
+    methods := interface.exports.methods[tid.id].unwrap_or([])
+
+    if path == module or !methods.any(fn(m) { m.method_name == name }) {
+      continue
+    }
+
+    path
+  }
+}
+
+pub fn add(c: Clashes, members: Vector<String>, lost: Entries) Clashes {
+  if lost.len() > 0 {
+    for module in members {
+      c.lost[module] = lost
+    }
+  }
+
+  c
+}

@@ -4,7 +4,7 @@ use compiler.ast as ast
 use compiler.ast.{Expr}
 use compiler.contracts.{BuiltinContract}
 use compiler.core_ir.{CoreExpr, FieldId, FieldInit, GlobalId, MatchArm}
-use compiler.lower_core.calls.{builtin_type_name, resolve_user_method_target, variant_from_tag}
+use compiler.lower_core.calls.{builtin_type_name, variant_from_tag}
 use compiler.lower_core.closures.{make_function_value}
 use compiler.lower_core.context.{ExprOut, FoundFunc, LowerCtx, unexpected}
 use compiler.lower_core.helpers.{extract_type_name_expr, return_expr, variant_pattern, void_expr}
@@ -153,22 +153,14 @@ pub fn lower_field(
         .None => {},
       }
 
-      fn_name: String? = case ctx.env.lookup_method(name, field_name) {
-        .Some(n) => .Some(n),
-        .None => {
-          // For extern namespaces, try direct qualified lookup
-          qualified := "${name}.${field_name}"
+      // For an extern block, the name with that of the block is bound.
+      function := ctx.env
+        .lookup_method(name, field_name)
+        .or_else(fn() { ctx.env.function_bindings["${name}.${field_name}"] })
 
-          case ctx.env.lookup_function(qualified) {
-            .Some(_) => .Some(qualified),
-            .None => .None,
-          }
-        },
-      }
-
-      case fn_name {
-        .Some(fn_name) => {
-          found := ctx.find_func(fn_name)
+      case function {
+        .Some(id) => {
+          found := ctx.find_func(id)
           case found.func_id {
             .Some(fid) => return .{ expr: .{ kind: .GlobalFunc(fid), ty, span: s }, ctx: found.ctx },
             .None => {},
@@ -249,8 +241,10 @@ fn lookup_method_value_target(ctx: LowerCtx, receiver_ty: MonoType, method_name:
     .None => {},
   }
 
-  target_name := resolve_user_method_target(ctx.env, receiver_ty, method_name, method_name)
-  ctx.find_func(target_name)
+  case ctx.env.method_of(receiver_ty, method_name) {
+    .Some(id) => ctx.find_func(id),
+    .None => .{ func_id: .None, ctx },
+  }
 }
 
 // `contract` is set if the receiver is a type parameter and one of its bounds declares the

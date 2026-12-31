@@ -66,8 +66,11 @@ pub fn compile_entry_for(known: query_cache.Store, entry_path: String, target: T
 }
 
 /// Compile the program that runs these tests, one at a time. All of them belong to the project at `project_root`.
-pub fn compile_tests(project_root: String, chosen: Chosen) Result<PipelineArtifacts, CompileError> {
-  program_steps.compile(fn() { lower_tests(project_root, chosen) })
+pub fn compile_tests(project_root: String, chosen: Chosen, target: Target) Result<
+  PipelineArtifacts,
+  CompileError,
+> {
+  program_steps.compile(fn() { lower_tests(project_root, chosen, target) })
 }
 
 /// Like `compile_entry`, with all forms of the program.
@@ -82,7 +85,7 @@ fn lower_entry(known: query_cache.Store, entry_path: String, target: Target) Res
   lower_from(start_at(known, entry_path, .LeftOut), target)
 }
 
-fn lower_tests(project_root: String, chosen: Chosen) Result<Separate, CompileError> {
+fn lower_tests(project_root: String, chosen: Chosen, target: Target) Result<Separate, CompileError> {
   entry := overlay.OverlayDocument.{
     identity: identity.from_path(test_blocks.entry_path),
     text: "",
@@ -91,7 +94,7 @@ fn lower_tests(project_root: String, chosen: Chosen) Result<Separate, CompileErr
   sources := overlay.empty().put(entry)
   lower_from(
     start_in(query_cache.empty(), project_root, sources, test_blocks.entry_path, .Chosen(chosen)),
-    .Wasm,
+    target,
   )
 }
 
@@ -166,7 +169,7 @@ pub fn lower(entry: identity.SourceIdentity, state: analyze.AnalysisState, targe
   analyze.ModuleResult,
 > {
   l := compilation(entry, state, target)
-  a := analyze.analyze_and_keep(entry, state.base_env, state, l.lowering.keep_modules())
+  a := analyze.analyze_and_keep([entry], state.base_env, state, l.lowering.keep_modules())
   l.finish(a.result, a.kept.flat_map(fn(modules) { modules }))
 }
 
@@ -179,7 +182,7 @@ pub fn lower_and_keep(entry: identity.SourceIdentity, state: analyze.AnalysisSta
   analyze.ModuleResult,
 > {
   l := compilation(entry, state, target)
-  a := analyze.analyze_and_keep(entry, state.base_env, state, l.lowering.keep_all())
+  a := analyze.analyze_and_keep([entry], state.base_env, state, l.lowering.keep_all())
   modules := try l.finish(a.result, a.kept.flat_map(fn(unit) { unit.modules }))
   .Ok(.{ modules, store: a.result.state.cache })
 }

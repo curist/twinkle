@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes exports-mistakes workspace-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -57,16 +57,24 @@ help:
 boot-test: target/twk
 	target/twk test
 
+# The linter over the project and all of its tests, also files that only have test blocks.
+lint: target/twk
+	target/twk lint
+
 rust-test:
 	cargo test --release
 
-test: rust-test boot-test npm-test doc-examples seed-test
+test: lint rust-test boot-test npm-test doc-examples seed-test mistakes-test
 
 # How the seed is made, kept and used, with small stand-ins for the compilers, and mistakes in that,
 # each of which the tests have to notice.
 seed-test:
 	python3 tools/seed_test.py
 	python3 tools/seed_test.py --mistakes
+
+# That the scripts tools/*_mistakes.py see whether a mistake is noticed, with the target/twk that exists.
+mistakes-test: target/twk
+	python3 tools/compiler_mistakes_test.py
 
 # The examples of the documentation compile, with the target/twk that exists.
 doc-examples:
@@ -103,6 +111,14 @@ symbol-names-mistakes:
 # Mistakes in how the compiler divides its work between tasks, each of which the tests have to notice, for the target/twk that exists.
 parts-mistakes:
 	python3 tools/parts_mistakes.py
+
+# Mistakes in what a module offers to others, each of which the tests have to notice, for the target/twk that exists.
+exports-mistakes:
+	python3 tools/exports_mistakes.py
+
+# Mistakes in the analysis of several programs together, each of which the tests have to notice, for the target/twk that exists.
+workspace-mistakes:
+	python3 tools/workspace_mistakes.py
 
 # Mistakes in what keeps the C files of a program the same, and in the store for what was compiled from them, each of which the tests have to notice, for the
 # target/twk that exists.

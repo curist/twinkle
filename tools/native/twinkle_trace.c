@@ -10,6 +10,7 @@
 // comes without a trace.
 #include "twinkle.h"
 #include "twinkle_threads.h"
+#include "twinkle_tests.h"
 
 #include <sys/ucontext.h>
 
@@ -90,6 +91,7 @@ void tw_end_after_try(void) {
 }
 
 _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_trace *trace) {
+  tw_reaches_outside("an error");
   tw_only_one_ends();
   tw_check_ends();
   // Something is wrong with the trace itself. The first error is the one that matters.
@@ -98,6 +100,7 @@ _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_t
   if (f) message = f->message, length = f->length, trace = &f->trace;
   // First, because a program that cannot write its output ends with that error.
   if (!again && tw_program_runs) tw_flush_output();
+  if (!again) tw_test_report_begins();
   if (!again) tw_report = (struct tw_report){message, length, trace};
   if (again || !tw_program_runs) tw_report_plainly();
 #ifdef TW_DEBUG_ABORT

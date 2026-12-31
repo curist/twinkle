@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 from collections import OrderedDict
 
+from without_tests import without_tests
+
 VIRTUAL_ROOT = "/__twinkle_core"
 CHUNK_LIMIT = 4000
 LINE_LIMIT = 100
@@ -51,13 +53,13 @@ def collect_tw_files(directory, prefix, vroot):
 
 
 def with_imports(entry, folder, vroot):
-    """The program `entry` and all modules of `folder` that it uses, in the same places below `vroot`."""
+    """The program `entry` and all modules of `folder` that it uses, in the same places below `vroot`. No tests are in them."""
     found, waiting = {}, [entry]
     while waiting:
         name = waiting.pop()
         if name in found:
             continue
-        source = found[name] = (folder / name).read_text(encoding="utf-8")
+        source = found[name] = without_tests((folder / name).read_text(encoding="utf-8"))
         for relative, module in re.findall(r"^use (\.?)([a-z_][a-z0-9_.]*)", source, re.M):
             path = module.rstrip(".").replace(".", "/") + ".tw"
             waiting.append(f"{Path(name).parent}/{path}" if relative else path)
@@ -65,12 +67,13 @@ def with_imports(entry, folder, vroot):
 
 
 def hash_of_compiler(boot):
-    """Stands for all that decides what the compiler writes. Two that differ in it can still write the same."""
+    """Stands for all that decides what the compiler writes. Two that differ in it can still write the same. Tests next to
+    the code decide nothing."""
     all_of_it = hashlib.sha256()
     for file in sorted(boot.rglob("*.tw")):
         name = file.relative_to(boot)
         if name.parts[0] not in ("tests", "tmp", "repros", "bench") and file != out_path:
-            all_of_it.update(f"{name}\0".encode() + file.read_bytes() + b"\0")
+            all_of_it.update(f"{name}\0{without_tests(file.read_text(encoding='utf-8'))}\0".encode())
     return all_of_it.hexdigest()
 
 

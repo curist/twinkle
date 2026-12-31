@@ -27,7 +27,7 @@ pub fn state() AnalysisState {
 
 /// Finds the files of the program.
 pub fn discover(state: AnalysisState) Discovery {
-  analyze.discover_closure(identity.from_path("${files}/main.tw"), state)
+  analyze.discover_closure([identity.from_path("${files}/main.tw")], state)
 }
 
 // The files of the program, without the library.
@@ -75,10 +75,10 @@ fn test_order() Result<Void, String> {
   try assert.equal(found.len(), 4)
   try assert.equal(found[0], "no_syntax parse ${no_syntax} 24-24: expected expression")
   try assert.equal(found[1], "no_syntax parse ${no_syntax} 24-24: expected ')'")
-  try assert.str_starts_with(found[2], "deep source ")
-  try assert.str_contains(found[2], "Cannot read")
-  try assert.str_starts_with(found[3], "no_import import ")
-  assert.str_contains(found[3], "Cannot resolve module '.nothing_here'")
+  try assert.str_starts_with(found[2], "no_import import ")
+  try assert.str_contains(found[2], "Cannot resolve module '.nothing_here'")
+  try assert.str_starts_with(found[3], "deep source ")
+  assert.str_contains(found[3], "Cannot read")
 }
 
 fn test_same() Result<Void, String> {

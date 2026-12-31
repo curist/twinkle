@@ -25,7 +25,8 @@ file sees, also what is not `pub`.
 
 **No `.Ok` at the end.** A test block is no function, and has no result. It passes when its end is reached, or
 with `return`. A `try` that meets an error ends it, and it has failed with that error. The value of the last expression
-is dropped, as in a function that is declared `Void`.
+is dropped, as in a function that is declared `Void`. A `Result` cannot be dropped, there and anywhere else, so a
+forgotten `try` in front of a check is a compile error.
 
 **Each test runs on its own, and nothing is shared between two of them,** also not in one file. A test
 starts as a new run of the program would: the values of all modules are made for it, so a `Cell` of a module is as new as if no other test had run.
@@ -85,8 +86,11 @@ instance of the compiled module and makes the values again, one test after the o
 removes it at the end. So nothing stays behind, also if a test crashes and its `defer` does not run. This is not built yet: it needs the
 functions for temporary files in `@std.fs`, which come from another branch.
 
-**Imports for tests.** No syntax of its own. An import that only test blocks use is not loaded in a
-build without tests, and does not count as unused.
+**Imports and helpers for tests.** No syntax of its own. An import that only test blocks use is not loaded in a
+build without tests, and does not count as unused. The same goes for private functions, types and values, and for what only these
+use in turn. Otherwise a helper that parses a program would load the parser into every program with that module. One place decides
+it for all commands, `used_only_by` in `boot/compiler/test_blocks.tw`. Two others have copies that keep more in doubt, because they run where there is no
+compiler: stage0 (`src/syntax/test_blocks.rs`) and the script that makes the first files of a build (`tools/without_tests.py`).
 
 **Files that are programs.** A test block is an error in a file that runs statements of its own, such as `println(...)`,
 because testing it would run the program. Values of the module, `limit := 10`, are fine. What is worth a test goes into another file,
@@ -97,6 +101,36 @@ test is noticed at once.
 
 **Many cases.** A loop in a test. The message of `assert` has to say which case it was. `@std.testing` stays for tests that are
 made while the program runs, for example one for each file in a folder.
+
+**All cases of a table in one run** (author, December 31, 2026). An `assert` that fails ends the test, so a loop over a table shows the first wrong
+case and hides the others. In Go, `t.Errorf` notes a mistake and goes on, and `t.Run` makes a named test of each case while the tests run.
+In Rust and MoonBit a wrong assertion ends the test, like here. For Rust, the library `rstest` makes a numbered test of each case when
+the code is compiled. Noting mistakes and going on needs a state that every `assert` writes to, and named tests that appear while the tests run break our rule that
+all names are known before anything is compiled. So the small way is one more function in `@std.testing.assert`, and nothing new in the language:
+
+```tw fragment
+test "the length of a string" {
+  try assert.cases([("", 0), ("a", 1), ("bcd", 3)], String.len)
+}
+
+test "accesses in straight code" {
+  try assert.each(cases, fn(c) {
+    found := try accesses(c.source)
+    assert.equal(found, c.expected)
+  })
+}
+```
+
+- `cases<A: Stringify, B: Eq + Stringify>(rows: Vector<(A, B)>, f: fn(A) B)` calls `f` with each input and compares. `B` can be an `Option` or a `Result`, so errors stand in the same table. Several arguments go in as a tuple.
+- `each<T: Stringify>(cases: Vector<T>, check: fn(T) Result<Void, String>)` is for all other checks. `try` in `check` only leaves that case.
+
+If some cases fail, the error names each of them with what was wrong, for example `2 of 14 cases failed`, and then `swap: expected 4, got 3`. The name of a case is its text, so a
+record says its name with a `to_string`. What they do not do: `--filter` chooses the whole test and not a case, a crash ends the test with all its cases, and the report has the line of
+`cases` or `each` and not that of the case. Cases that need one of these are tests of their own.
+
+**`assert.fail` where a value is expected** (author, December 31, 2026). A test has no result, so `return .Err("...")` is not possible in it, and
+`assert.fail` gave a `Result<Void, String>`. In `buf := case r { .Ok(b) => b, .Err(e) => try assert.fail(e) }` that was a type mismatch, and only `error(...)` was
+left, which ends the test with a crash. With `pub fn fail<T>(msg: String) Result<T, String>` it fits everywhere, and what was written before stays right.
 
 **What there is now.** Suites go on working, and `[test].entries` too. They can be moved bit by bit.
 
@@ -128,12 +162,139 @@ reports that case, because a program could rely on such a statement.
 
 **Not now:** tests as examples in the documentation of a function, and tests on several cores on Wasm.
 
+## Tests as a unit of their own
+
+**Status: a design, nothing of it is built.**
+
+The tests of `parser.tw` may import a helper that imports `parser.tw`. A build does not see this, but `twk test`, `twk check` and the
+editor find an import cycle, and a cycle in which a module has values like `limit := 10` is an error. So the tests would change what the code next to them may do.
+Therefore the front end checks a file with tests in two parts:
+
+* **The code** is what a build sees of the file, just as `with_tests` leaves it.
+* **The tests** are the blocks, and the declarations and imports that only they use.
+
+Each part is a unit. That of the tests comes after the code of its file and after what it imports. Nothing can import it, so it is never in a cycle, and its
+values are made after those of the code. A cycle in the code is found and reported as today. One that goes through the tests is none.
+
+**What the tests see.** All that the code of the file sees, under the same names: its declarations, private ones too, and its imports. Then their own
+imports and declarations. They have the rights of the module: they can look into its opaque types, and a helper with
+such a type in front can be called with a dot. What the file must not have twice, neither can the two parts together: a name, or a method of a type.
+The code cannot use anything of the tests, since what it uses belongs to the code by definition.
+For that the check of the code hands out a second list beside its interface: all types, functions and values of the file, also those that nothing public leads
+to, and the names that its imports have in it. Only the unit of its tests may ask for it, and it takes this list before the interfaces of its imports. Otherwise a helper that
+imports `parser.tw` would bring the public list of the same module, and hide the private names.
+
+What the tests add to a type of the code, such as a `to_string`, is not known to helpers in other modules. Nobody imports the unit, and it hands out nothing.
+
+**Its name.** In the compiler it is the path of the file with `#tests` behind it, which no import can write. No message shows that. Both parts have the same file, so
+places, stack traces and the report of `twk test` say `parser.tw`, and a type `Case` is called `Case`. Today the path of a module says two things: whose
+a function is, and what may be used there. For the tests these are two paths, `parser.tw#tests` and `parser.tw`.
+
+**What is kept between two checks.** The result of each part on its own.
+
+| What changed | Code | Tests | Modules that import the file |
+|---|---|---|---|
+| a block or a helper for tests | see below | again | kept |
+| the body of a function | again | kept if signatures and needs are the same | kept |
+| the signature of a private function | again | again | kept |
+| the signature of a `pub` function | again | again | again |
+| what the tests import | kept | again | kept |
+
+The key of the tests is made of their own text with its places, the fingerprint of the second list, and those of the interfaces that they import. The key of the code is made of
+its own text with its places. So it stays the same while one types in a block that stands below the code, but not if code stands behind the block and moves. A
+kept result belongs to the syntax tree that it was made with, since types are looked up by the ids in that tree. So the tree of the code has to be kept with it, instead of the one that the new text gives. As a first step the code
+can be checked again with every edit of the file, as now. What imports the file is kept either way.
+
+**The editor.** A question about a place goes to the part that has it. For the whole file (symbols, colors, references, renaming) both answers are put
+together. While one types in a block, the code stays checked and only the block has errors. While the code has an error, its tests are not checked, like any other module that
+imports it. Then their errors are not shown until the code is right, and hover and completion in a block use the last check, as in other files today. **This is a change:**
+today the errors of both appear at once. The other way would be to check the tests as soon as all names and signatures of the code are
+right. It shows more, but such a check could not know the needs of functions with errors in them, and no other importer works that way. I propose the first.
+
+**Order of errors.** That of the units, as today: first the code, then what its tests import, then the tests. So an error in a helper module stands before those in the tests that use it.
+What is unused is decided in each part, and what only tests use is not unused.
+
+**Commands.** `twk check`, the linter and the editor have both parts. Builds never make the second one. `twk test` makes it for the files with chosen tests, and its entry imports these
+parts instead of the files. The compiler links it like any other module.
+
+**What changes:**
+
+| | |
+|---|---|
+| `test_blocks.tw` | `with_tests` gives two parts instead of one module |
+| `query/files.tw` | A file is read once and gives one or two `ModuleInput`, with a plan of imports and a hash for each |
+| `query/analyze.tw` | Units for the tests, after the code. Their diagnostics belong to the file. The search for a second owner of a method (`other_method_owner`) takes both parts as one module |
+| `query/unit.tw`, `query/unit_check.tw` | The unit of the tests starts from the second list. The key as above. Nothing twice in both parts |
+| `query/interface.tw`, `query/fingerprint.tw` | The second list with a fingerprint of its own |
+| `resolver.tw` | The path that rights come from, beside that of the module: opaque types, private declarations, and which functions are methods of a type (`detect_inherent_methods`) |
+| `query/cache.tw`, `query/check_again.tw` | Both results under one file. `last_checked`, `docs` and `uses` put them together |
+| `query/occurrence_build.tw` and what asks for a place | Both parts of a file |
+| `module_compiler.tw`, `test_program.tw` | The entry of `twk test` imports the parts with tests. Private functions of the code can be linked from there |
+
+Stage0 needs nothing, as it drops the tests before anything else. A seed does (`tools/seed.pin`): one from before the rule for helpers sees the cycle through
+them, so a new one comes before the first such file.
+
+## Native tests
+
+`twk test` of the native version builds the test program with the C compiler, through the store of all native builds, and starts it once. That process makes
+the values of the modules, splits (`fork`) for each test, and waits. It is all in `tools/native/twinkle_tests.c`, and only programs that `twk test` builds use it.
+The report is the same as on Wasm, and `boot/commands/test.tw` writes both.
+
+**What is made once: all up to the first thing that reaches outside.** The program makes its values as always. Before the first call that can have an effect outside
+of its own memory it splits, at the latest when it asks for the number of the test. Each test goes on right there, in the middle of that call. So an effect happens once in each
+test, as on Wasm, and nothing has to be forbidden. A module that writes a file for a value only makes the tests dearer: each of them makes again what comes after that.
+
+**What may come before the split** has to follow one rule: *it changes nothing, and all tests that start at the same moment get the same answer.* That holds for calculations, the
+arguments, the environment, and for reading files and folders. The names of these functions are in one list, `harmless` in `boot/compiler/codegen/c/host.tw`, each with its reason. The
+generated code asks before each call of any other function of the host, and before each call of C. So nobody can forget a new function: without a reason in the list it splits.
+Some things the runtime knows better:
+
+- A file that is none, such as a pipe, a device or what is below `/proc`, can say something else to each who asks. The program splits before it reads one.
+- The end of the program, also with an error, splits first: then each test fails with it, as on Wasm.
+- A task would be a thread, and only the thread that splits lives on in the other process. So the program splits before the first task. While the values are made, a program that
+  asks how many tasks can run at the same time gets 1. The compiler then works without tasks, so our own tests get the prelude for nothing.
+
+When it splits, the program makes sure that it never had a second thread, that no collection is under way, that it holds no lock, and that nothing printed is left in a buffer. If not, it ends with a
+message that says "internal".
+
+A value of a module is therefore made before any test runs, and does not see what a test writes to a file. On Wasm it does if that test ran before, but tests must not count on their order.
+
+**After the split** the test is a process with one thread and all of the memory. Its output is new, its input is empty, signals do what they do in a new program, and the random numbers that were fetched and not
+used are thrown away. Shared by all tests are the secrets for the hashes of dicts, which are made at the start. No program can see them. `time.now` counts from the start of the program that split.
+
+**Output.** Each test gets a new file without a name for all that it prints, and so do the programs that it starts. Nobody has to read it in time, and nobody waits for its end.
+When an error ends the test, the place in the file is noted from which on it is the report. That note, and one that the test has reached its right end, are in a page of memory that it
+shares with the process that waits. A test has only passed with that note: a library of C that calls `exit(0)` makes it fail. Each line goes to the file at once, so it is there also when the system or a library ends the test.
+
+**Processes that a test leaves behind** go on, on macOS and on Linux, as they do on Wasm. The report does not wait for them, and does not show what they print later. If somebody interrupts the
+tests, they are ended with them: a test and all that it starts are one group of processes.
+
+**Waiting.** The process that split sleeps until a test has ended, somebody interrupts it, or `twk` is gone. It never looks at the clock. It sends each result to `twk` through a connection, and `twk` puts
+them in the order of the source. In the last two cases it ends the tests that run, and `twk` says which these were.
+
+**A test without an end** does not keep others from running: they use the other processors. The report shows what comes before it, and then waits, since there is no limit of time. Ctrl-C, or the signal of a server
+for builds that has waited long enough, names it. `ulimit -t 60` before `twk test` is a limit of processor time for each test, which does not depend on what else the machine does. A test that reaches it fails, and the
+others are right.
+
+**Memory and processors.** As many tests run at a time as the program may use processors, or one for each test if there are fewer. Together they may have what one program has, half of the memory: each gets its share, and
+the message of a full memory says so. With 10 processors and 24 GB that is 1.2 GB for a test, with 4 and 16 GB it is 2 GB. A test that compiles a file of the compiler needs about 0.1 GB. `TW_HEAP_MB` is for each test. The processors are shared
+in the same way, so a test starts fewer threads. Marks are in tables beside the objects, so a collection copies those and not the objects that all share.
+
+**What it costs.** An empty test takes about a million instructions. One that compiles a small program takes 60 million, and would take 240 million if it had to make the values of the modules itself.
+
+**Test programs,** such as those in `[test].entries`, are one test each, and work in the same way. They print directly to the output of `twk`.
+
+**Tests that run Wasm** themselves, with `proc.run_wasm`, fail natively with the message that every native program gives there. Nothing leaves them out by itself. For our own tests `tools/native/tests_that_run_wasm.txt` names them, and
+`suite_check.py` fails if one of these does not need Wasm, or another one does.
+
+`tools/native/tests_check.py` checks all this, with mistakes that have to be noticed.
+
 ## Steps
 
 1. **Done.** The syntax, in the parser, formatter, checker, linter, editor and both grammars. Stage0 reads over it. Builds leave the blocks and their imports out
 2. **Done, but for the folder for temporary files.** `twk test` finds the files, chooses before compiling, and runs each test in an instance of its own on Wasm.
    The instances are in a process beside `twk`, see [the host interface](../internals/host-abi.md#tests)
-3. Native `twk test`, with a split for each test and as many at the same time as there are processors. Needs the scheduler
+3. **Done.** Native `twk test`, with a split for each test and as many at the same time as there are processors
 4. A chapter in the guide on how to write a good test. Move the suites of the compiler whose tests belong to one file
 
 ## Others

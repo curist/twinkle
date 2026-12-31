@@ -1,6 +1,6 @@
 # Moving objects out of nearly empty blocks
 
-**Status: built**, in `boot/collector/move.tw` and `twinkle_heap.c`. It runs only where a native program would otherwise end with `out of memory`. Whether it should run [earlier](#moving-earlier) is open.
+**Status: built**, in `boot/collector/move.tw` and `twinkle_heap.c`. It runs where a native program would otherwise end with `out of memory`, and [while a program waits](idle-memory.md). Whether it should also run [earlier](#moving-earlier) is open.
 
 **Why:** a program could end with `out of memory` although most of its memory was free. A block with one small object that is alive stays in use. Sooner or later there is one in nearly every block, and nothing is left for an object that needs
 several blocks in a row.
@@ -37,7 +37,7 @@ With the compiler as it was before it [needed less memory](../plans/native-speed
 **Without a limit there is no mistake:** 507 of lines, 194 of short holes, 35 of large objects and the allowance of 1290 give 2026 of the 2061 that the blocks reach. The
 allowance is a choice of time against memory. With half of it the build takes 1675 instead of 2180 from the system, and 18% more instructions.
 
-**What moving does not do.** A program that stays below its limit gains nothing: no object is moved there, and it takes as much memory as before, because of the allowance.
+**What moving does not do.** A program that stays below its limit and never waits gains nothing: no object is moved there, and it takes as much memory as before, because of the allowance.
 Moving only decides how close to its limit a program can come.
 
 **What moving would do**, as it was calculated from the same tables, nothing was copied:
@@ -72,15 +72,17 @@ They move the point where the program fails, and do not take the cause away. Non
 After marking and before anything new is made, while all threads stand still:
 
 1. **Choose.** Blocks without a pin, the emptiest first, as long as the holes of the other blocks have twice the room that is needed. With exactly the room, fewer blocks became empty, since not every object fits into the end of a hole.
-2. **Copy**, block by block, into holes of blocks that stay. The new address goes where the header was. If one object of a block finds no hole, the block stays as it was: the
+2. **Find the places**: go through all objects that are alive, and write down where a reference leads into a block that will be left. A table with a number for each block says so. The list has two words for each place, in addresses of its own, and its
+   memory goes back afterwards.
+3. **Copy**, block by block, into holes of blocks that stay. The new address goes where the header was. If one object of a block finds no hole, the block stays as it was: the
    copies have the headers. Small objects go up from the start of the heap and medium ones down from its end, so that small ones do not use up the long holes.
-3. **Correct** every reference: in all objects that are alive, in globals, and in what the runtime holds. A table with a bit for each block says whether an address leads to a
-   block that was emptied. Only then is the old header read.
-4. **Correct the tables** `starts`, `lines` and `blocks` for the blocks that changed.
+4. **Correct** what was written down, the references in the copies, globals, and what the runtime holds. Then **the tables** `starts`, `lines` and `blocks` for the blocks that changed.
+
+At first there was no list, and the fourth step went through all objects. The list makes it possible to move in [parts](idle-memory.md#work-that-arrives), where nothing before the third step changes anything.
 
 **A pin** is a block that a word on a stack or in a register leads into. `add_words` finds these objects already. It also has to note the block when the object is marked before.
 
-**When:** only where the program would end, after a collection that did not make enough room. Then the object that found none is tried again, and only after that the program ends. So a program that stays below its limit moves nothing, and there is no choice by size. Whether it
+**When:** where the program would end, after a collection that did not make enough room, and while it waits. In the first case the object that found none is tried again, and only after that the program ends. So a program that stays below its limit and never waits moves nothing, and there is no choice by size. Whether it
 should come earlier is a question of its own, see [below](#moving-earlier).
 
 **No reserve is needed.** [Immix](https://doi.org/10.1145/1375581.1375586) keeps 2.5% free to copy into. Here the holes have eight times the room that is needed.
@@ -95,7 +97,7 @@ Immix moves while it marks, which saves the second pass. We do not:
 
 The price is the pass over the references, about half of a marking, and only when it is needed.
 
-A second review of the collector came to the same order independently. It would first plan all places and then copy, and keep a small reserve. Copying one block at a time needs no list of places.
+A second review of the collector came to the same order independently. It would first plan all places and then copy, and keep a small reserve. Copying one block at a time needs no plan.
 
 ## Who may hold an address
 
@@ -186,6 +188,7 @@ ones, and a word on a stack that leads to one of them would keep nearly everythi
 | --- | --- |
 | `boot/tests/collector` | Random programs and a model that allows new addresses, on Wasm and natively. An object to which a word leads must not move. Mistakes in choosing, copying and correcting are in `collector_mistakes.tw` |
 | `tools/native/check.py` | All native programs, each a third time with moves |
+| `tools/native/idle_check.py` | Moves in parts that end early, see [idle-memory.md](idle-memory.md#tests) |
 | `tools/native/moving_check.py` | Several threads that share few stacks, and mistakes in the part of the runtime |
 | `tools/native/places_check.py` | The search above |
 | `tools/native/shared_heap_check.py`, `parallel_check.py` | Threads that make and drop objects while others move them, also with the thread sanitizer |

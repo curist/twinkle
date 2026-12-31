@@ -39,8 +39,8 @@ println("${kept[3].await()} ${kept[3].try_await()}")
 for n in 0..10 {
   Task.spawn(fn() { text(n) })
   dropped: Channel<String> = Channel.bounded(3)
-  dropped.send(text(n))
-  dropped.send(text(n + 1))
+  _ := dropped.send(text(n))
+  _ := dropped.send(text(n + 1))
 }
 Task.yield()
 churn(4)
@@ -75,15 +75,15 @@ println("")
 // ── A channel that leads to itself, and two that lead to each other ──
 fn circle(name: String) Channel<Link> {
   c: Channel<Link> = Channel.bounded(2)
-  c.send(.{ next: c, name })
+  _ := c.send(.{ next: c, name })
   c
 }
 
 fn pair(name: String) Channel<Link> {
   a: Channel<Link> = Channel.bounded(1)
   b: Channel<Link> = Channel.bounded(1)
-  a.send(.{ next: b, name: "${name} to b" })
-  b.send(.{ next: a, name: "${name} to a" })
+  _ := a.send(.{ next: b, name: "${name} to b" })
+  _ := b.send(.{ next: a, name: "${name} to a" })
   a
 }
 
@@ -106,7 +106,7 @@ case two.recv() {
 // ── A result that leads to a task, and to a channel ──
 nested := Task.spawn(fn() {
   c: Channel<Task<String>> = Channel.bounded(1)
-  c.send(Task.spawn(fn() { text(7) }))
+  _ := c.send(Task.spawn(fn() { text(7) }))
   c
 })
 churn(2)
@@ -121,7 +121,7 @@ case inner.recv() {
 ways: Channel<Channel<String>> = Channel.new()
 waiting := Task.spawn(fn() {
   own: Channel<String> = Channel.new()
-  ways.send(own)
+  _ := ways.send(own)
   own.recv()
 })
 way := ways.recv()
@@ -129,7 +129,7 @@ Task.yield()
 churn(4)
 case way {
   .Some(c) => {
-    c.send(text(3))
+    _ := c.send(text(3))
     {}
   },
   .None => {},

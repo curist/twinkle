@@ -35,7 +35,7 @@ fn find_free_group(groups: Vector<SignatureGroup>) SignatureGroup? {
 }
 
 fn find_sig(sigs: Vector<FunctionSig>, name: String) FunctionSig? {
-  sigs.find(fn(s) { s.name == name })
+  sigs.find(fn(s) { s.id.name == name })
 }
 
 fn signatures_dir() String {

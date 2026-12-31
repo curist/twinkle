@@ -1,0 +1,157 @@
+//! The programs that are analyzed together. Each entry is one, with all modules that it leads to.
+//!
+//! They share most modules, so the graph is there once. What concerns a single program, such as whether two of its modules
+//! define the same method, is asked here, and costs a walk over the graph and not one for each entry.
+
+use compiler.graph_scc
+
+/// `units` are the components of the graph, each before those that depend on it.
+pub type Programs = .{
+  entries: Vector<String>,
+  units: Vector<Vector<String>>,
+  edges: Dict<String, Vector<String>>,
+}
+
+/// The modules of all these programs.
+pub fn modules(p: Programs) Dict<String, Bool> {
+  found: Dict<String, Bool> = Dict.new()
+  waiting: Vector<String> = []
+
+  for entry in p.entries {
+    if !found.has(entry) {
+      found[entry] = true
+      waiting = .append(entry)
+    }
+  }
+
+  for waiting.len() > 0 {
+    next: Vector<String> = []
+
+    for module in waiting {
+      for dep in p.edges[module].unwrap_or([]) {
+        if !found.has(dep) {
+          found[dep] = true
+          next = .append(dep)
+        }
+      }
+    }
+
+    waiting = next
+  }
+
+  found
+}
+
+/// The modules that lead to one of `targets`, and these.
+fn leading_to(p: Programs, targets: Dict<String, Bool>) Dict<String, Bool> {
+  found := targets
+
+  for members in p.units {
+    if members.any(fn(m) { found.has(m) or p.edges[m].unwrap_or([]).any(fn(dep) { found.has(dep) }) }) {
+      for m in members {
+        found[m] = true
+      }
+    }
+  }
+
+  found
+}
+
+/// The programs that have none of `modules`, with only the units of these.
+pub fn without(p: Programs, modules: Dict<String, Bool>) Programs {
+  if modules.len() == 0 {
+    return p
+  }
+
+  others := p.leading_to(modules)
+  p.entries = .filter(fn(entry) { !others.has(entry) })
+  kept := p.modules()
+  p.units = .filter(fn(members) { kept.has(members[0]) })
+  p
+}
+
+/// The entries of the programs that have all of `modules`.
+pub fn entries_with(p: Programs, modules: Vector<String>) Vector<String> {
+  modules.fold(
+    p.entries,
+    fn(entries, module) {
+      leading := p.leading_to(Dict.new().set(module, true))
+      entries.filter(fn(entry) { leading.has(entry) })
+    },
+  )
+}
+
+// What each module comes to first on its way through the graph, of the modules in `known`. Several programs may need it, so it is
+// found for all modules at once.
+fn first_of(p: Programs, known: Dict<String, String>, found_at: fn(String, String) String?) Dict<
+  String,
+  String,
+> {
+  first := known
+
+  for unit in p.units {
+    // In a circle, one member can have it from another that comes later.
+    for _ in unit {
+      for m in unit {
+        if first.has(m) {
+          continue
+        }
+
+        for dep in p.edges[m].unwrap_or([]) {
+          case found_at(m, dep).or_else(fn() { first[dep] }) {
+            .Some(found) => {
+              first[m] = found
+              break
+            },
+            .None => {},
+          }
+        }
+      }
+    }
+  }
+
+  first
+}
+
+fn from_entries(p: Programs, first: Dict<String, String>) Vector<String> {
+  found := collect entry in p.entries {
+    case first[entry] {
+      .Some(module) => module,
+      .None => continue,
+    }
+  }
+  found.unique()
+}
+
+/// The modules that import `module` before any other does, one for each program. An entry has none, so it is there itself.
+pub fn first_users(p: Programs, module: String) Vector<String> {
+  none: Dict<String, String> = Dict.new()
+  p.from_entries(
+    p.first_of(
+      none.set(module, module),
+      fn(user, dep) {
+        if dep == module {
+          .Some(user)
+        } else {
+          .None
+        }
+      },
+    ),
+  )
+}
+
+/// The orders in which programs find `members`, which are one unit: one for each member that some program finds first.
+pub fn orders_of(p: Programs, members: Vector<String>) Vector<Vector<String>> {
+  known: Dict<String, String> = Dict.new()
+  edges: Dict<String, Vector<String>> = Dict.new()
+
+  for m in members {
+    known[m] = m
+    edges[m] = p.edges[m].unwrap_or([]).filter(fn(dep) { members.contains(dep) })
+  }
+
+  starts := p.from_entries(p.first_of(known, fn(_, _) { .None }))
+  starts.flat_map(fn(start) {
+    graph_scc.strongly_connected([start], edges)
+  })
+}

@@ -465,9 +465,9 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "L2 detection: an ignored Result yields a unused-must-use lint",
+      "L2 detection: an ignored Option yields a unused-must-use lint",
       fn() {
-        src := "fn risky() Result<Int, String> {\n  .Ok(1)\n}\nfn run() {\n  risky()\n  println(\"x\")\n}\n"
+        src := "fn risky() Int? {\n  .Some(1)\n}\nfn run() {\n  risky()\n  println(\"x\")\n}\n"
         result := analyze_src(src, true)
         try assert.is_true(result.ok)
         found := false
@@ -482,7 +482,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "an Option or Result that Cell.update gives back may be ignored",
+      "an Option that Cell.update gives back may be ignored",
       fn() {
         src := "c: Cell<Int?> = Cell.new(.None)\nc.update(fn(_) { .Some(1) })\nfn set(n: Int) Void { c.update(fn(_) { .Some(n) }) }\nset(2)\n"
         result := analyze_src(src, true)
@@ -498,7 +498,7 @@ pub fn suite() runner.Suite {
     .test(
       "L2 detection: no lint when review mode is off",
       fn() {
-        src := "fn risky() Result<Int, String> {\n  .Ok(1)\n}\nfn run() {\n  risky()\n  println(\"x\")\n}\n"
+        src := "fn risky() Int? {\n  .Some(1)\n}\nfn run() {\n  risky()\n  println(\"x\")\n}\n"
         result := analyze_src(src, false)
         try assert.is_true(result.ok)
         try assert.equal(result.lints.len(), 0)

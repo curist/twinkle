@@ -1,13 +1,16 @@
 use @std.path
 
 use compiler.builtin_refs
+use compiler.function_id.{builtin_function}
 use compiler.imports
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
 use compiler.resolver.{
-  FunctionSig, ResolvedEnv, ResolvedTypeDef, TypeEntry, plain_resolved_type_params,
+  FunctionSig, ResolvedEnv, ResolvedTypeDef, TypeEntry, method_entry, plain_resolved_type_params,
+  with_signature,
 }
 use compiler.signatures
+use compiler.signatures.{SignatureGroup}
 use lib.module.loader
 use lib.source.span
 
@@ -30,7 +33,7 @@ fn builtin_doc_sig(
   doc: String?,
 ) FunctionSig {
   .{
-    name,
+    id: builtin_function(name),
     type_params: plain_resolved_type_params(type_params),
     param_names,
     params,
@@ -298,38 +301,16 @@ pub fn builtin_type_env() ResolvedEnv {
 }
 
 // ── method registration from signature groups ────────────────────────────────
-fn register_methods_from_groups(env: ResolvedEnv, groups: Vector<signatures.SignatureGroup>) ResolvedEnv {
-  cur := env
-
+fn register_methods_from_groups(env: ResolvedEnv, groups: Vector<SignatureGroup>) ResolvedEnv {
   for group in groups {
-    entries := group.group_method_entries()
-
     case group.receiver {
       .None => {},
-      .Some(recv) => {
-        cur = .register_bound_methods(recv, entries)
+      .Some(receiver) => {
+        methods := collect sig, i in group.sigs {
+          method_entry(group.names[i], sig.id)
+        }
+        env = .register_bound_methods(receiver, methods)
       },
-    }
-  }
-
-  cur
-}
-
-fn set_prelude_function_origins(
-  env: ResolvedEnv,
-  groups: Vector<signatures.SignatureGroup>,
-  prelude_dir: String,
-  canonical_roots: imports.CanonicalRoots,
-) ResolvedEnv {
-  for group in groups {
-    module_path := imports.canonical_module_path(
-      path.join(prelude_dir, "${group.stem}.tw"),
-      canonical_roots,
-    )
-
-    for sig in group.sigs {
-      internal_name := signatures.to_internal_name(group.receiver, sig.name)
-      env = .set_function_origin(internal_name, .{ module_path, func_name: sig.name })
     }
   }
 
@@ -349,30 +330,42 @@ fn hide_set_fields(env: ResolvedEnv, prelude_dir: String, canonical_roots: impor
   }
 }
 
-fn bind_public_free_builtins(env: ResolvedEnv) ResolvedEnv {
-  for name in [
-    // Public print/error sinks bind to the generic prelude wrappers in
-    // prelude/io.tw. The hidden string-only sinks they delegate to are bound
-    // just below so the wrapper bodies can call them by name.
-    "print",
-    "println",
-    "error",
-    "eprint",
-    "eprintln",
-    "range",
-    "range_from",
-    "range_step",
-    // Hidden string-only runtime sinks (called only from prelude/io.tw).
-    "__print_string",
-    "__println_string",
-    "__error_string",
-    "__eprint_string",
-    "__eprintln_string",
-  ] {
-    env = .bind_function(name, name)
+// What every module can call without a type or a module before it.
+free_functions := [
+  // These are generic and in prelude/io.tw. They call the hidden ones below, which only write strings.
+  "print",
+  "println",
+  "error",
+  "eprint",
+  "eprintln",
+  "range",
+  "range_from",
+  "range_step",
+  "__print_string",
+  "__println_string",
+  "__error_string",
+  "__eprint_string",
+  "__eprintln_string",
+]
+
+fn bind_free_functions(env: ResolvedEnv, prelude: Vector<SignatureGroup>) ResolvedEnv {
+  for name in free_functions {
+    in_prelude := prelude
+      .filter(fn(group) { group.receiver.is_none() })
+      .flat_map(fn(group) { group.sigs })
+      .find(fn(sig) { sig.id.name == name })
+      .map(fn(sig) { sig.id })
+    env = .bind_function(name, in_prelude.unwrap_or(builtin_function(name)))
   }
 
   env
+}
+
+fn loaded_signatures(dir: String) Vector<SignatureGroup> {
+  case signatures.load_signatures(dir, builtin_type_env()) {
+    .Ok(groups) => groups,
+    .Err(msg) => error("builtin_env: failed to load the signatures in ${dir}: ${msg}"),
+  }
 }
 
 pub fn builtin_env() ResolvedEnv {
@@ -384,24 +377,9 @@ pub fn builtin_env() ResolvedEnv {
   sigs_dir := path.join(prelude_dir, "signatures")
   canonical_roots := imports.make_canonical_roots(root)
 
-  // Load and resolve builtin/runtime signature stubs (parse + type-resolve only,
-  // no codegen).
-  groups := case signatures.load_signatures(sigs_dir, builtin_type_env()) {
-    .Ok(g) => g,
-    .Err(msg) => error("builtin_env: failed to load prelude signatures: ${msg}"),
-  }
-
-  // Load public signatures from the actual prelude modules as well. These
-  // provide the prelude-backed methods like Vector.map and Option.map that are
-  // not represented in prelude/signatures/*.tw.
-  prelude_groups := case signatures.load_signatures(prelude_dir, builtin_type_env()) {
-    .Ok(g) => g,
-    .Err(msg) => error("builtin_env: failed to load prelude sources: ${msg}"),
-  }
-
-  // Derive FunctionSigs with internal names from the signature groups.
-  sig_fns := signatures.all_internal_sigs(groups)
-  prelude_fns := signatures.all_internal_sigs(prelude_groups)
+  // Only the signatures count. Nothing of these files is compiled here.
+  prelude := loaded_signatures(prelude_dir)
+  builtins := signatures.as_builtins(loaded_signatures(sigs_dir), prelude)
 
   // Functions NOT covered by any signature file: I/O builtins, low-level
   // vector builders, and host ops.
@@ -424,28 +402,18 @@ pub fn builtin_env() ResolvedEnv {
   all_named_type_names := builtin_type_names(builtin_named_types)
     .concat(reserved_stdlib_type_names())
     .concat(builtin_type_names(tuple_types))
-  env := resolver
-    .empty_env()
-    .with_types(all_named_types, all_named_type_names)
-    .with_registered_functions(sig_fns.concat(prelude_fns).concat(hardcoded))
+  env := resolver.empty_env().with_types(all_named_types, all_named_type_names)
 
-  // Pin reserved stdlib type origins so a module's import of the defining stdlib
-  // module (e.g. @std.view) matches the seeded id instead of allocating a fresh,
-  // divergent one in plan_export_type_ids.
+  // The module that declares such a type gives it this id too.
   env = with_reserved_stdlib_origins(env, builtin_named_types.len())
-  env = bind_public_free_builtins(env)
 
-  // Actual prelude module functions should carry canonical imported origins in
-  // the builtin environment so internal/prelude modules can link through the
-  // same imported-function identity model as user modules.
-  env = set_prelude_function_origins(env, prelude_groups, prelude_dir, canonical_roots)
+  // The library itself is checked with these signatures of the prelude. For all others `unit.with_prelude` puts what the check of the
+  // prelude found in their place.
+  known := builtins.concat(prelude)
+  env = known.flat_map(fn(group) { group.sigs }).concat(hardcoded).fold(env, with_signature)
+  env = bind_free_functions(env, prelude)
   env = hide_set_fields(env, prelude_dir, canonical_roots)
-
-  // Register methods derived from signature groups and prelude modules.
-  env = register_methods_from_groups(env, groups)
-  env = register_methods_from_groups(env, prelude_groups)
-
-  env
+  register_methods_from_groups(env, known)
 }
 
 /// Register the builtins that only the library may call: those of `@std.buffer` (`__buf_*`),

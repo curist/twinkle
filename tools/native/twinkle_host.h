@@ -16,6 +16,7 @@
 
 #include "twinkle_files.h"
 #include "twinkle_process.h"
+#include "twinkle_tests.h"
 #include "twinkle_threads.h"
 
 TW_KEEP_CALLS_APART
@@ -285,6 +286,7 @@ static void host_twinkle_runtime_try_failed(tw_ref text) {
 static void host_twinkle_runtime_end_after_try(void) { tw_end_after_try(); }
 _Noreturn static void host_twinkle_runtime_exit(int64_t code) {
   tw_end_after_try();
+  tw_check_exit_of_test(code);
   tw_exit((int)(code & 255));
 }
 static int32_t host_twinkle_runtime_runs_wasm(void) { return false; }
@@ -297,9 +299,12 @@ static int64_t host_twinkle_runtime_test_program(tw_ref bytes, tw_ref arguments,
 static tw_ref host_twinkle_runtime_run_test(int64_t program, int64_t test, tw_ref label) {
   tw_trap("a native program does not run Wasm");
 }
-// Nobody else tells the user.
-static int32_t host_twinkle_runtime_tests_ran(int64_t passed, int64_t failed, int64_t left_out) { return false; }
-static int32_t host_twinkle_runtime_is_terminal(int64_t fd) { return isatty((int)fd); }
+static int32_t host_twinkle_runtime_tests_ran(int64_t passed, int64_t failed, int64_t left_out) {
+  return tw_test_tells(passed, failed, left_out);
+}
+static int64_t host_twinkle_runtime_chosen_test(void) { return tw_chosen_test(); }
+// Tests have none.
+static int32_t host_twinkle_runtime_is_terminal(int64_t fd) { return !tw_is_test() && isatty((int)fd); }
 
 static double host_twinkle_runtime_now(void) {
   return (double)(tw_nanoseconds() - tw_start_time) / 1e6;
@@ -555,7 +560,15 @@ static char *tw_take_all(int fd, size_t *length) {
   return bytes;
 }
 
+// A program with tests reads usual files before it splits (host.tw names these functions as harmless). Anything else can say something different to each
+// who asks. So can the files below /proc, which claim to be usual and empty.
+static void tw_before_reading(const char *path) {
+  struct stat info;
+  if (TW_UNLIKELY(tw_prepares_tests) && !stat(path, &info) && (!S_ISREG(info.st_mode) || !info.st_size)) tw_reaches_outside("a special file");
+}
+
 static int tw_read_whole(const char *path, char **bytes, size_t *length) {
+  if (path) tw_before_reading(path);
   tw_need_room();
   return path ? TW_OUTSIDE(tw_read_file(path, bytes, length)) : TW_NO_PATH;
 }
@@ -775,20 +788,26 @@ static int tw_character(const unsigned char *p, size_t length) {
 }
 
 // The same, as text. Bytes that are none become U+FFFD.
-static tw_ref tw_text_of(int fd) {
-  size_t have = 0, size = 0;
-  tw_need_room();
-  char *bytes = TW_OUTSIDE(tw_take_all(fd, &have));
+static tw_ref tw_text_of_bytes(const char *bytes, size_t have) {
+  size_t size = 0;
   char *text = tw_buffer(0, 3 * have);
   for (size_t at = 0; at < have;) {
-    int n = tw_character((unsigned char *)bytes + at, have - at);
+    int n = tw_character((const unsigned char *)bytes + at, have - at);
     memcpy(text + size, n > 0 ? bytes + at : "\xEF\xBF\xBD", n > 0 ? (size_t)n : 3);
     size += n > 0 ? (size_t)n : 3;
     at += (size_t)(n > 0 ? n : -n);
   }
-  free(bytes);
   tw_ref r = tw_new_string(text, size);
   free(text);
+  return r;
+}
+// All that is in the file, which is closed.
+static tw_ref tw_text_of(int fd) {
+  size_t have = 0;
+  tw_need_room();
+  char *bytes = TW_OUTSIDE(tw_take_all(fd, &have));
+  tw_ref r = tw_text_of_bytes(bytes, have);
+  free(bytes);
   return r;
 }
 
@@ -842,6 +861,8 @@ static tw_ref host_twinkle_runtime_become_program(tw_ref path, tw_ref arguments)
   free(name);
   return failure;
 }
+
+#include "twinkle_host_tests.h"
 
 // ── Tasks and channels ────────────────────────────────────────────────────────────────────
 

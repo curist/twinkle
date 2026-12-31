@@ -12,7 +12,7 @@ use compiler.base_env.{builtin_env}
 use compiler.dict_keys.{in_source_order}
 use compiler.graph_scc
 use compiler.imports
-use compiler.mono_type.{TypeId}
+use compiler.imports.{DependencyPlan}
 use compiler.needs.{Failure}
 use compiler.parts
 use compiler.query.analysis_diag.{
@@ -22,16 +22,19 @@ use compiler.query.cache
 use compiler.query.files.{FileRead, ModuleInput, Reader}
 use compiler.query.import_edit
 use compiler.query.interface.{ModuleInterface, OwnType}
+use compiler.query.method_clashes
+use compiler.query.method_clashes.{Clashes}
+use compiler.query.programs.{Programs}
 use compiler.query.progress
 use compiler.query.progress.{ProgressSink}
 use compiler.query.spent
 use compiler.query.spent.{Spent}
 use compiler.query.stage_runner
 use compiler.query.type_registry.{TypeRegistry}
+use compiler.query.unit
 use compiler.query.unit.{LintHit, LintResult, RewriteHit, StoreChange, Unit, UnitResult}
 use compiler.query.unit_check.{check_unit}
-use compiler.resolver.{ModuleExports, OwnMethod, ResolvedEnv, duplicate_method}
-use compiler.signature_needs
+use compiler.resolver.{ModuleExports, OwnMethod, ResolvedEnv}
 use compiler.test_blocks.{Tests}
 use compiler.unused_imports
 use lib.query.keys
@@ -41,7 +44,6 @@ use lib.source.overlay
 use lib.source.pathclass
 use lib.source.report as report
 use lib.source.span
-use lib.source.span.{Span}
 
 pub type AnalysisState = .{
   cache: cache.Store,
@@ -53,17 +55,18 @@ pub type AnalysisState = .{
   exports: Dict<String, ModuleExports>,
   interfaces: Dict<String, ModuleInterface>,
   failed: Dict<String, Bool>,
+  clashes: Clashes,
   // What discovery read, by canonical path. The later phases use it instead of reading,
   // parsing and planning again.
   inputs: Dict<String, ModuleInput>,
-  // What every module starts from. All else that it knows comes with its imports.
+  // The builtins, which every module starts from.
   base_env: ResolvedEnv,
   shared_type_origins: Dict<Int, String>,
   // The base environment with the types of all modules so far, for what is about the whole program.
   shared_env: ResolvedEnv,
   module_order: Vector<String>,
   module_runners: Dict<String, stage_runner.Runner>,
-  // Whether discovery found all modules of the program.
+  // Whether discovery found all modules of the programs.
   is_discovered: Bool,
   timed: Bool,
   spent: Spent,
@@ -83,10 +86,11 @@ pub type AnalysisState = .{
 }
 
 pub type ModuleResult = .{
+  // That of the first entry, if somebody looks into it.
   env: ResolvedEnv,
   state: AnalysisState,
   diagnostics: Vector<AnalysisDiag>,
-  // Errors that depend on what the program uses. There are none unless all modules are `ok`.
+  // Errors that depend on what a program uses. One has none of these unless all its modules are `ok`.
   program_errors: Vector<AnalysisDiag>,
   ok: Bool,
   rewrites: Vector<RewriteHit>,
@@ -108,6 +112,7 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     exports: Dict.new(),
     interfaces: Dict.new(),
     failed: Dict.new(),
+    clashes: method_clashes.none,
     inputs: Dict.new(),
     base_env: base,
     shared_type_origins: base.type_origins,
@@ -202,12 +207,22 @@ fn display_module_name(state: AnalysisState, canonical: String) String {
 }
 
 /// Analyze a module and all its transitive dependencies.
+pub fn analyze_module(id: identity.SourceIdentity, base: ResolvedEnv, state: AnalysisState) ModuleResult {
+  analyze_modules([id], base, state)
+}
+
+/// Analyze the programs of these entries. A module that several of them have is looked at once. An error in it is an error
+/// of all these programs, and each error is there once.
 ///
 /// Uses the overlay for source reading (falls back to disk).
 /// Accumulates diagnostics rather than short-circuiting.
 /// The store of the result has all that was found, for whoever asks about it or checks the program again.
-pub fn analyze_module(id: identity.SourceIdentity, base: ResolvedEnv, state: AnalysisState) ModuleResult {
-  analyze_module_scc(id, base, state)
+pub fn analyze_modules(
+  entries: Vector<identity.SourceIdentity>,
+  base: ResolvedEnv,
+  state: AnalysisState,
+) ModuleResult {
+  analyze_and_keep(entries, base, state, keep_in_store()).result
 }
 
 /// What becomes of all that the check of a unit found. The environment of a module has all that it imports, so those of a
@@ -229,7 +244,7 @@ pub type Analysis<T> = .{ result: ModuleResult, kept: Vector<T> }
 /// Whether the program has errors, and its warnings. The store of the result only has the syntax trees.
 pub fn check_module(id: identity.SourceIdentity, base: ResolvedEnv, state: AnalysisState) ModuleResult {
   analyze_and_keep(
-    id,
+    [id],
     base,
     state,
     .{
@@ -241,54 +256,6 @@ pub fn check_module(id: identity.SourceIdentity, base: ResolvedEnv, state: Analy
       },
     },
   ).result
-}
-
-/// The module other than `canonical` with a method called `name` on the type `tid`.
-fn other_method_owner(
-  env: ResolvedEnv,
-  interfaces: Dict<String, ModuleInterface>,
-  canonical: String,
-  tid: TypeId,
-  name: String,
-) String? {
-  for module_path, interface in interfaces {
-    exports := interface.exports
-
-    for exported in exports.visible_types.concat(exports.support_types) {
-      if env.method_source_tid(exported.entry) != tid {
-        continue
-      }
-
-      for method in exports.methods[exported.entry.id.id].unwrap_or([]) {
-        if method.method_name != name {
-          continue
-        }
-
-        for f in exports.functions.concat(exports.support_functions) {
-          if f.name == method.function_name {
-            owner := f.origin.map(fn(origin) { origin.module_path }).unwrap_or(module_path)
-
-            if owner != canonical {
-              return .Some(owner)
-            }
-          }
-        }
-      }
-    }
-  }
-
-  .None
-}
-
-/// The errors for the methods of a module on types of other modules that another one before it has too. An alias in the interface of
-/// that one can lead to any type of the program.
-fn duplicate_methods(state: AnalysisState, names: FoundNames) Vector<diag.DiagKind> {
-  collect method in names.methods {
-    case other_method_owner(state.shared_env, state.interfaces, names.path, method.tid, method.name) {
-      .Some(owner) => duplicate_method(method, owner),
-      .None => continue,
-    }
-  }
 }
 
 // ── Type accumulation ────────────────────────────────────────────────
@@ -316,7 +283,7 @@ fn capture_own_types(state: AnalysisState, own: Vector<OwnType>, canonical: Stri
 
 // ── Phase 1 Discovery ───────────────────────────────────────────────
 /// Result of env-independent Phase 1 discovery: the dependency adjacency graph
-/// for the module closure rooted at a given entry, built by only
+/// for all modules that the entries lead to, built by only
 /// load/parse/plan without any resolution or ResolvedEnv. `failed` has the modules with errors;
 /// `diagnostics` can also hold warnings, which do not stop the analysis.
 pub type Discovery = .{
@@ -327,8 +294,10 @@ pub type Discovery = .{
   diagnostics: Vector<AnalysisDiag>,
 }
 
+// `unreadable` has the reasons.
 type DiscoveryAcc = .{
   state: AnalysisState,
+  unreadable: Dict<String, String>,
   seen: Dict<String, Bool>,
   order: Vector<String>,
   edges: Dict<String, Vector<String>>,
@@ -346,13 +315,8 @@ fn parse_diags(source: overlay.SourceText, parsed: cache.ParsedModule) Vector<An
   wrap_diags(source, "parse", parsed.diagnostics, empty_type_names())
 }
 
-// Puts the module and all that it uses in order. `user` is what imports it, and where.
-fn discover_module(
-  acc: DiscoveryAcc,
-  read: Dict<String, FileRead>,
-  canonical: String,
-  user: (identity.SourceIdentity, Span)?,
-) DiscoveryAcc {
+// Puts the module and all that it uses in order.
+fn discover_module(acc: DiscoveryAcc, read: Dict<String, FileRead>, canonical: String) DiscoveryAcc {
   if acc.seen.has(canonical) {
     return acc
   }
@@ -367,8 +331,8 @@ fn discover_module(
   module_id := identity.from_path(canonical)
   input := case file {
     .Unreadable(reason) => {
-      (id, at) := user.unwrap_or((module_id, span.new(0, 0, 0)))
-      return acc.record_failure(canonical, [synthetic_diag(id, .None, at, "source", reason)])
+      acc.unreadable[canonical] = reason
+      return acc.record_failure(canonical, [])
     },
     .Unparsed(source, parsed) => return acc.record_failure(canonical, parse_diags(source, parsed)),
     .Unplanned(source, parsed, err) => {
@@ -386,17 +350,46 @@ fn discover_module(
   acc.state.note_progress(.AnalyzingDependencies, canonical)
 
   for dep in dependencies {
-    acc = .discover_module(read, dep.canonical_path, .Some((module_id, dep.span)))
+    acc = .discover_module(read, dep.canonical_path)
   }
 
   acc
 }
 
-/// Phase 1: build the module dependency graph for the closure rooted at `id`.
+// A file that cannot be read is an error where a program first needs it.
+fn with_unreadable(acc: DiscoveryAcc, entries: Vector<String>) DiscoveryAcc {
+  if acc.unreadable.len() == 0 {
+    return acc
+  }
+
+  programs := Programs.{
+    entries,
+    units: graph_scc.strongly_connected(acc.order, acc.edges),
+    edges: acc.edges,
+  }
+
+  for canonical, reason in acc.unreadable {
+    for user in programs.first_users(canonical) {
+      at := acc.state.inputs[user]
+        .and_then(fn(input) {
+          input.dep_plan.dependencies.find(fn(dep) { dep.canonical_path == canonical })
+        })
+        .map(fn(dep) { dep.span })
+        .unwrap_or(span.new(0, 0, 0))
+      acc.diagnostics = .append(
+        synthetic_diag(identity.from_path(user), .None, at, "source", reason),
+      )
+    }
+  }
+
+  acc
+}
+
+/// Phase 1: build the module dependency graph of all that `entries` lead to.
 /// Only loads/parses/plans — no resolution, no ResolvedEnv. The input to Tarjan
 /// condensation.
-pub fn discover_closure(id: identity.SourceIdentity, state: AnalysisState) Discovery {
-  canonical := imports.canonical_module_path(id.path, state.canonical_roots)
+pub fn discover_closure(entries: Vector<identity.SourceIdentity>, state: AnalysisState) Discovery {
+  canonicals := state.canonical_paths(entries)
   reader := Reader.{
     overlay: state.overlay,
     project_root: state.project_root,
@@ -405,13 +398,14 @@ pub fn discover_closure(id: identity.SourceIdentity, state: AnalysisState) Disco
     note: fn(stage, path) { state.note_progress(stage, path) },
     is_outdated: state.is_outdated,
   }
-  files := reader.read_from(canonical, state.cache)
+  files := reader.read_from(canonicals, state.cache)
   state.cache = files.store
   state.spent.timings.load_source = state.spent.timings.load_source + files.times.load
   state.spent.timings.parse = state.spent.timings.parse + files.times.parse
 
   acc := DiscoveryAcc.{
     state,
+    unreadable: Dict.new(),
     seen: Dict.new(),
     order: [],
     edges: Dict.new(),
@@ -419,7 +413,11 @@ pub fn discover_closure(id: identity.SourceIdentity, state: AnalysisState) Disco
     diagnostics: [],
   }
 
-  acc = .discover_module(files.by_path, canonical, .None)
+  for canonical in canonicals {
+    acc = .discover_module(files.by_path, canonical)
+  }
+
+  acc = .with_unreadable(canonicals)
 
   .{
     state: acc.state,
@@ -430,11 +428,14 @@ pub fn discover_closure(id: identity.SourceIdentity, state: AnalysisState) Disco
   }
 }
 
-fn self_edge(edges: Dict<String, Vector<String>>, node: String) Bool {
-  case edges[node] {
-    .Some(deps) => deps.contains(node),
-    .None => false,
-  }
+// Each once.
+fn canonical_paths(state: AnalysisState, entries: Vector<identity.SourceIdentity>) Vector<String> {
+  entries.map(fn(id) { imports.canonical_module_path(id.path, state.canonical_roots) }).unique()
+}
+
+fn imports_itself(state: AnalysisState, canonical: String) Bool {
+  state.inputs[canonical].unwrap().dep_plan.dependencies.any(fn(dep) { dep.canonical_path
+    == canonical })
 }
 
 fn wants(state: AnalysisState, canonical: String) Bool {
@@ -473,7 +474,7 @@ type FoundNames = .{
   type_names: Dict<Int, String>,
 }
 
-// `env` is only there for the entry module.
+// `env` is only there for the first entry.
 type FinishedModule = .{
   key: Int,
   interface: ModuleInterface,
@@ -483,7 +484,7 @@ type FinishedModule = .{
 }
 
 /// The check of a unit, and what is to be done for whoever asked for the analysis, which no other unit needs.
-fn check_first<T>(keeping: Keeping<T>, unit: Unit, entry: String) (SeenUnit, fn() Kept<T>) {
+fn check_first<T>(keeping: Keeping<T>, unit: Unit, entry: String?) (SeenUnit, fn() Kept<T>) {
   result := check_unit(unit)
   (.{ unit, found: found_in(result, entry) }, fn() { keeping.kept_of(unit, result) })
 }
@@ -503,12 +504,12 @@ fn with_kept<T>(seen: SeenUnit, kept: Kept<T>) CheckedUnit<T> {
   .{ unit: seen.unit, found, kept: kept.value }
 }
 
-fn check_and_keep<T>(keeping: Keeping<T>, unit: Unit, entry: String) CheckedUnit<T> {
+fn check_and_keep<T>(keeping: Keeping<T>, unit: Unit, entry: String?) CheckedUnit<T> {
   (seen, rest) := keeping.check_first(unit, entry)
   seen.with_kept(rest())
 }
 
-fn found_in(result: UnitResult, entry: String) Found {
+fn found_in(result: UnitResult, entry: String?) Found {
   .{
     outcome: case result.outcome {
       .Rejected(diags) => .Wrong(diags),
@@ -522,7 +523,7 @@ fn found_in(result: UnitResult, entry: String) Found {
             own_types: p.own_types,
             unused_imports: p.unused_imports,
             env: case p.body {
-              .Open(env) => if p.interface.path == entry {
+              .Open(env) => if .Some(p.interface.path) == entry {
                 .Some(env)
               } else {
                 .None
@@ -552,104 +553,161 @@ fn found_in(result: UnitResult, entry: String) Found {
   }
 }
 
+// What is to be done for the check of a program. The prelude is joined once for all modules outside of the library, whose plans name
+// the same modules of it.
+type Step = { Check(Vector<String>), JoinPrelude(DependencyPlan) }
+
+type StepResult = { Outdated, Checked(SeenUnit), Prelude(ResolvedEnv) }
+
+// The units in their order, and the prelude before the first one that needs it.
+fn steps_of(state: AnalysisState, units: Vector<Vector<String>>) Vector<Step> {
+  steps: Vector<Step> = []
+  has_prelude := false
+
+  for members in units {
+    plan := state.inputs[members[0]].unwrap().dep_plan
+
+    if !has_prelude and plan.dependencies.any(fn(dep) { dep.kind == .Prelude }) {
+      steps = .append(.JoinPrelude(plan))
+      has_prelude = true
+    }
+
+    steps = .append(.Check(members))
+  }
+
+  steps
+}
+
+// The steps that each one needs, by their places.
+fn needs_of(state: AnalysisState, steps: Vector<Step>) Vector<Vector<Int>> {
+  check_of: Dict<String, Int> = Dict.new()
+  joins: Vector<Int> = []
+
+  for step, i in steps {
+    case step {
+      .Check(members) => {
+        for canonical in members {
+          check_of[canonical] = i
+        }
+      },
+      .JoinPrelude(_) => joins = .append(i),
+    }
+  }
+
+  collect step, i in steps {
+    (deps, after_join) := case step {
+      .Check(members) => {
+        deps := members.flat_map(fn(m) { state.inputs[m].unwrap().dep_plan.dependencies })
+        (deps, deps.any(fn(dep) { dep.kind == .Prelude }))
+      },
+      .JoinPrelude(plan) => (plan.dependencies.filter(fn(dep) { dep.kind == .Prelude }), false),
+    }
+    needed: Dict<Int, Bool> = Dict.new()
+
+    for dep in deps {
+      needed[check_of[dep.canonical_path].unwrap()] = true
+    }
+
+    if after_join {
+      needed[joins[0]] = true
+    }
+
+    needed.remove(i).keys()
+  }
+}
+
 /// Checks the units, each once those that it imports are finished. A unit that nobody has started when the analysis is outdated has no
 /// result.
 fn check_units<T>(
   state: AnalysisState,
   units: Vector<Vector<String>>,
-  edges: Dict<String, Vector<String>>,
-  entry: String,
+  entry: String?,
   keeping: Keeping<T>,
 ) Vector<CheckedUnit<T>?> {
-  unit_of_member: Dict<String, Int> = Dict.new()
-
-  for members, i in units {
-    for canonical in members {
-      unit_of_member[canonical] = i
-    }
-  }
-
-  needs := collect members, i in units {
-    needed: Dict<Int, Bool> = Dict.new()
-
-    for canonical in members {
-      for other in edges[canonical].unwrap_or([]) {
-        needed[unit_of_member[other].unwrap()] = true
-      }
-    }
-
-    needed.remove(i).keys()
-  }
-  checked := parts.after_with_rest(
-    needs,
-    fn(i: Int, imported: Vector<SeenUnit?>) (SeenUnit?, fn() Kept<T>?) {
+  steps := state.steps_of(units)
+  done := parts.after_with_rest(
+    state.needs_of(steps),
+    fn(i: Int, needed: Vector<StepResult>) (StepResult, fn() Kept<T>?) {
       nothing := fn() Kept<T>? { .None }
 
       if state.is_outdated() {
-        return (.None, nothing)
+        return (.Outdated, nothing)
       }
 
-      members := units[i]
+      base_env := state.base_env
       interfaces: Dict<String, ModuleInterface> = Dict.new()
 
-      for found in imported {
-        seen := case found {
-          .Some(seen) => seen,
-          .None => return (.None, nothing),
-        }
-
-        case seen.found.outcome {
-          .Correct(finished) => {
-            for m in finished {
-              interfaces[m.interface.path] = m.interface
-            }
+      for found in needed {
+        case found {
+          .Checked(seen) => case seen.found.outcome {
+            .Correct(finished) => {
+              for m in finished {
+                interfaces[m.interface.path] = m.interface
+              }
+            },
+            .Wrong(_) => {},
+            .Unresolved => {},
           },
-          .Wrong(_) => {},
-          .Unresolved => {},
+          .Prelude(env) => base_env = env,
+          .Outdated => return (.Outdated, nothing),
         }
       }
 
+      members := case steps[i] {
+        .Check(members) => members,
+        .JoinPrelude(plan) => {
+          joined := unit.with_prelude(base_env, plan, interfaces)
+          return (.Prelude(joined), nothing)
+        },
+      }
       unit := Unit.{
         members,
-        is_cycle: members.len() > 1 or self_edge(edges, members[0]),
-        base_env: state.base_env,
+        is_cycle: members.len() > 1 or state.imports_itself(members[0]),
+        base_env,
         inputs: state.inputs,
         interfaces,
         store: state.cache,
-        is_wanted: members.any(fn(m) { m == entry or state.wants(m) }),
+        is_wanted: members.any(fn(m) { state.wants(m) }),
         lint_mode: state.lint_mode,
         timed: state.timed,
         note: fn(stage, canonical) { state.note_progress(stage, canonical) },
       }
       (seen, rest) := keeping.check_first(unit, entry)
       (
-        .Some(seen),
+        .Checked(seen),
         fn() Kept<T>? {
           .Some(rest())
         },
       )
     },
   )
-  collect (seen, kept) in checked {
-    case (seen, kept) {
-      (.Some(seen), .Some(kept)) => .Some(seen.with_kept(kept)),
+  collect (result, kept) in done {
+    case (result, kept) {
+      (.Checked(seen), .Some(kept)) => .Some(seen.with_kept(kept)),
+      (.Prelude(_), _) => continue,
       _ => .None,
     }
   }
 }
 
-/// Adds what the check of a unit found to the program. All units before it are there.
-fn add_unit<T>(so_far: Analysis<T>, entry: String, checked: CheckedUnit<T>, keeping: Keeping<T>) Analysis<
-  T,
-> {
+/// Adds what the check of a unit found to the programs. All units before it are there.
+fn add_unit<T>(
+  so_far: Analysis<T>,
+  programs: Programs,
+  entry: String?,
+  checked: CheckedUnit<T>,
+  keeping: Keeping<T>,
+) Analysis<T> {
   result := so_far.result
   state := result.state
   unit := checked.unit
 
   // The errors of a method are only found here. Whoever imports such a module is not checked, as with any other error.
+  clashes := state.clashes
+  lost := clashes.of_imports(unit.interfaces.keys())
   known := unit.interfaces.len()
 
-  for canonical in state.failed.keys() {
+  for canonical in state.failed.keys().concat(clashes.stopping(programs, unit.members[0], lost)) {
     unit.interfaces = .remove(canonical)
   }
 
@@ -664,14 +722,31 @@ fn add_unit<T>(so_far: Analysis<T>, entry: String, checked: CheckedUnit<T>, keep
   }
 
   // Which modules have a method on a type is only known here.
-  unresolved: Vector<AnalysisDiag> = []
+  wrong_names: Vector<AnalysisDiag> = []
+  taken_methods: Vector<AnalysisDiag> = []
 
   for names in found.names {
-    errors := names.errors.concat(state.duplicate_methods(names)).concat(names.taken)
+    taken := clashes.with_methods(programs, state.interfaces, names.path, names.methods, lost)
+    lost = taken.lost
+    errors := names.errors.concat(names.taken)
 
     if errors.len() > 0 {
-      unresolved = .concat(wrap_diags(names.source, "resolve", errors, names.type_names))
+      wrong_names = .concat(wrap_diags(names.source, "resolve", errors, names.type_names))
     }
+
+    if taken.errors.len() > 0 {
+      taken_methods = .concat(wrap_diags(names.source, "resolve", taken.errors, names.type_names))
+    }
+  }
+
+  state.clashes = clashes.add(unit.members, lost)
+
+  // A module whose method is taken in some programs is still right in the others.
+  unresolved := if wrong_names.len() > 0
+    or taken_methods.len() > 0 and !clashes.is_left(programs, unit.members[0], lost) {
+    wrong_names.concat(taken_methods)
+  } else {
+    []
   }
 
   changes_of := keeping.changes
@@ -683,11 +758,17 @@ fn add_unit<T>(so_far: Analysis<T>, entry: String, checked: CheckedUnit<T>, keep
   result.state = state
 
   if unresolved.len() > 0 {
-    return .{ result: result.with_failed_unit(unit, unresolved), kept: so_far.kept }
+    all := errors_in_all_orders(programs, unit, unresolved)
+    return .{ result: result.with_failed_unit(unit, all), kept: so_far.kept }
+  }
+
+  if taken_methods.len() > 0 {
+    result.diagnostics = .concat(taken_methods)
+    result.ok = false
   }
 
   case found.outcome {
-    .Wrong(diags) => result = .with_failed_unit(unit, diags),
+    .Wrong(diags) => result = .with_failed_unit(unit, errors_in_all_orders(programs, unit, diags)),
     .Unresolved => error("internal: a unit has no errors after all"),
     .Correct(finished) => {
       for canonical, i in unit.members {
@@ -707,6 +788,39 @@ fn add_unit<T>(so_far: Analysis<T>, entry: String, checked: CheckedUnit<T>, keep
   }
 
   .{ result, kept: so_far.kept.append(checked.kept) }
+}
+
+// The errors of a unit, of which `known` were found. For modules that import each other, the place of an error depends on the one
+// that comes first, and that can be another one in another program. Each program gets its errors.
+fn errors_in_all_orders(programs: Programs, unit: Unit, known: Vector<AnalysisDiag>) Vector<
+  AnalysisDiag,
+> {
+  if unit.members.len() == 1 or known.len() == 0 {
+    return known
+  }
+
+  for members in programs.orders_of(unit.members) {
+    if members != unit.members {
+      unit.members = members
+      found := check_unit(unit)
+      errors := case found.outcome {
+        .Rejected(diags) => diags,
+        .IllTyped(diags) => diags,
+        .Unresolved => found.names.flat_map(fn(n) { wrap_diags(
+          n.source,
+          "resolve",
+          n.errors.concat(n.taken),
+          type_name_snapshot(n.env),
+        ) }),
+        .Correct(_) => [],
+      }
+      known = .concat(
+        errors.filter(fn(d) { !known.any(fn(k) { k.stage == d.stage and k.kind == d.kind }) }),
+      )
+    }
+  }
+
+  known
 }
 
 fn with_failed_unit(result: ModuleResult, unit: Unit, diagnostics: Vector<AnalysisDiag>) ModuleResult {
@@ -767,23 +881,20 @@ fn convert_unused_import_diags(
   }
 }
 
-/// Phase 1 discovery → Tarjan condensation → the check of the units in dependency order.
+/// Phase 1 discovery → Tarjan condensation → the check of the units in dependency order. `keeping` says what stays of the units.
 ///
-/// This is THE production frontend driver (`analyze_module` delegates here).
-/// A unit that is still as it was at an earlier check is not looked at again.
-pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state: AnalysisState) ModuleResult {
-  analyze_and_keep(id, base, state, keep_in_store()).result
-}
-
-/// Like `analyze_module`, but `keeping` says what stays of the units.
+/// This is THE production frontend driver, for all programs that are analyzed together: one alone is the list with it. A unit
+/// that is still as it was at an earlier check is not looked at again.
+///
+/// If a file cannot be read or parsed, the programs with it are not checked, but the others are.
 pub fn analyze_and_keep<T>(
-  id: identity.SourceIdentity,
+  entries: Vector<identity.SourceIdentity>,
   base: ResolvedEnv,
   state: AnalysisState,
   keeping: Keeping<T>,
 ) Analysis<T> {
-  canonical := imports.canonical_module_path(id.path, state.canonical_roots)
-  disc := discover_closure(id, state)
+  canonicals := state.canonical_paths(entries)
+  disc := discover_closure(entries, state)
   result := ModuleResult.{
     env: base,
     state: disc.state,
@@ -795,25 +906,33 @@ pub fn analyze_and_keep<T>(
   }
 
   // An outdated discovery can lack modules.
-  if disc.failed.len() > 0 or disc.state.is_outdated() {
+  if disc.state.is_outdated() {
     return .{ result, kept: [] }
   }
 
-  units := graph_scc.strongly_connected(disc.order, disc.edges)
-  result.ok = true
-  result.state.is_discovered = true
-  result.state.cache.type_registry = result.state.with_type_ids(units, base)
+  programs := Programs.{
+    entries: canonicals,
+    units: graph_scc.strongly_connected(disc.order, disc.edges),
+    edges: disc.edges,
+  }.without(disc.failed)
+  result.ok = disc.failed.len() == 0
+  result.state.is_discovered = result.ok
+  result.state.cache.type_registry = result.state.with_type_ids(programs.units, base)
   found := Analysis.{ result, kept: [] }
+  entry := canonicals.get(0)
+  is_finished := true
 
-  for checked in result.state.check_units(units, disc.edges, canonical, keeping) {
+  for checked in result.state.check_units(programs.units, entry, keeping) {
     case checked {
-      .Some(checked) => found = .add_unit(canonical, checked, keeping),
-      .None => found.result.ok = false,
+      .Some(checked) => found = .add_unit(programs, entry, checked, keeping),
+      .None => is_finished = false,
     }
   }
 
-  if found.result.ok {
-    found.result.program_errors = found.result.state.program_errors(found.result.env)
+  if is_finished {
+    found.result.program_errors = found.result.state.program_errors(programs)
+  } else {
+    found.result.ok = false
   }
 
   found
@@ -832,19 +951,25 @@ fn with_type_ids(state: AnalysisState, components: Vector<Vector<String>>, base:
   ids
 }
 
-// Every module runs its top-level statements, and the functions of the entry module count as
-// used.
-fn program_errors(state: AnalysisState, entry_env: ResolvedEnv) Vector<AnalysisDiag> {
+// Every module runs its top-level statements, and the functions of the entry modules count as used. A program with an error
+// has none of these. In a correct one, all modules have an interface.
+fn program_errors(state: AnalysisState, programs: Programs) Vector<AnalysisDiag> {
+  programs.entries = .filter(fn(entry) { state.interfaces.has(entry) })
+  failing := state.module_order.filter(fn(path) { state.interfaces[path]
+    .map(fn(i) { i.top_level.len() > 0 })
+    .unwrap_or(false) })
   used: Vector<Failure> = []
 
-  for path in state.module_order {
-    used = .concat(state.interfaces[path].map(fn(i) { i.top_level }).unwrap_or([]))
+  if failing.len() > 0 {
+    modules := programs.modules()
+
+    for path in failing.filter(fn(path) { modules.has(path) }) {
+      used = .concat(state.interfaces[path].unwrap().top_level)
+    }
   }
 
-  for sig in entry_env.functions {
-    if sig.needs.len() > 0 and entry_env.lookup_function_origin(sig.name).is_none() {
-      used = .concat(signature_needs.failures_without_use(sig))
-    }
+  for entry in programs.entries {
+    used = .concat(state.interfaces[entry].unwrap().in_entry)
   }
 
   if used.len() == 0 {
@@ -858,7 +983,7 @@ fn program_errors(state: AnalysisState, entry_env: ResolvedEnv) Vector<AnalysisD
     }
   }
 
-  type_names := type_name_snapshot(entry_env)
+  type_names := type_name_snapshot(state.shared_env)
   seen: Vector<diag.DiagKind> = []
 
   // The span of an error tells its file. That can be another module than the one that uses it.

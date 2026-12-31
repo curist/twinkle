@@ -24,9 +24,11 @@ from check import HERE, RUNTIME, SHARE_SOON, BUILDS, builder, copy_of_runtime, j
 
 # The build with the thread sanitizer, which is not for build.sh.
 THREADS = 'threads'
-CASES = ['runs', 'each', 'outside', 'registers', 'reads', 'back', 'stack', 'turn', 'ends', 'marks', 'blocks', 'bits']
+CASES = ['runs', 'each', 'outside', 'registers', 'reads', 'back', 'stack', 'turn', 'ends', 'marks', 'idle', 'blocks', 'bits']
 # Those that end with an error of the program.
 LAST = {'foreign': 'error: the program touched memory that it does not have', 'two_errors': 'error: the first error'}
+# What is done at once while a program waits (twinkle_idle.h). The heaps here are small, so there are few steps otherwise.
+SMALL_STEPS = ['-DTW_IN_ONE_STEP=1000', '-DTW_LOOKED_AT_AT_ONCE=20', '-DTW_MOVED_AT_ONCE=((int64_t)40<<10)', '-DTW_GIVEN_BACK_AT_ONCE=((int64_t)1<<20)']
 RANGE = {'TW_GC_EVERY': 'range', 'TW_GC_CHECK': '1', 'TW_HEAP_MB': '64'}
 RACE = 'ThreadSanitizer: '
 
@@ -82,6 +84,7 @@ MISTAKES = [
      r'TW_MARKED_AT_ONCE\)\);\)', 'TW_MARKED_AT_ONCE)) > 20;)', 'an object was found, and nobody looked at it'),
     ('two threads set bits in a word, and one is lost', THREADS, 'bits', 'twinkle.h',
      r'return __atomic_fetch_or\(\(int64_t \*\)at, bits, __ATOMIC_RELAXED\);', 'int64_t n = *(int64_t *)at; *(int64_t *)at = n | bits; return n;', RACE),
+    ('the idle work goes on although a thread wants to come back', 'O2', 'idle', 'twinkle_heap.c', r'!somebody_waits && ', '', 'although a thread wants to come back'),
     ('blocks are taken without the lock', THREADS, 'blocks', 'twinkle_heap.c',
      r'pthread_mutex_lock\(&tw_heap_lock\);\n  tw_check_asked\(\);(\n  void \*at = allocate_locked\(size\);\n)  pthread_mutex_unlock\(&tw_heap_lock\);', r'\1', RACE),
     ('a thread finds its next block by itself', THREADS, 'blocks', 'twinkle_heap.c',
@@ -89,9 +92,9 @@ MISTAKES = [
 ]
 
 
-def program_for(twk, folder, source='shared_heap.c'):
+def program_for(twk, folder, source='shared_heap.c', calls=''):
     """Gives a function that builds `source`, of the folder `system`, with the runtime, for these options or THREADS, and with a change in the runtime.
-    That one gives the program, or a reason why there is none."""
+    `calls` comes before twinkle_system.h, so that calls of the system can go to `source`. That one gives the program, or a reason why there is none."""
     # The runtime wants the tables of some program.
     with open(f'{folder}/empty.tw', 'w') as f:
         f.write('println("never")\n')
@@ -105,11 +108,16 @@ def program_for(twk, folder, source='shared_heap.c'):
         here = f'{folder}/{name}'
         if problem := copy_of_runtime(here, *change):
             return None, problem
+        if calls:
+            with open(f'{here}/twinkle_system.h') as f:
+                system = f.read()
+            with open(f'{here}/twinkle_system.h', 'w') as f:
+                f.write(calls + system)
         write_c(f'{here}/c', written)
         exe = f'{here}/program'
         if options == THREADS:
             command = ['clang', '-std=gnu23', '-O1', '-g', '-w', '-fsanitize=thread', '-ffp-contract=off', '-fno-strict-aliasing', '-fsigned-char',
-                       '-DTW_CHECK_STOPS', *SHARE_SOON, '-DTW_STACK_SIZE=67108864', f'-I{here}',
+                       '-DTW_CHECK_STOPS', *SHARE_SOON, *SMALL_STEPS, '-DTW_STACK_SIZE=67108864', f'-I{here}',
                        *(f'{here}/c/{f}' for f in written if f.endswith('.c')), *(f'{here}/{f}' for f in RUNTIME if f.endswith('.c')),
                        '-lm', '-o', exe]
         else:
@@ -139,7 +147,7 @@ def main():
         program = program_for(args.twk, folder)
 
         def made(name, build, change=()):
-            return program(name, THREADS if build == THREADS else [*BUILDS[build], '-DTW_CHECK_STOPS', *SHARE_SOON], change)
+            return program(name, THREADS if build == THREADS else [*BUILDS[build], '-DTW_CHECK_STOPS', *SHARE_SOON, *SMALL_STEPS], change)
 
         def run(exe, case, environment={}):
             """What it printed, and its message."""

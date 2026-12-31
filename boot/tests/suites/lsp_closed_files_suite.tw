@@ -115,7 +115,8 @@ fn test_what_is_kept(folder: String) Void!String {
 
   for (name, wanted) in [
     ("shape.tw", true),
-    ("main.tw", true),
+    // An entry is not looked into either.
+    ("main.tw", false),
     ("user.tw", false),
     ("left.tw", false),
     ("right.tw", false),

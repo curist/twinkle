@@ -276,9 +276,10 @@ fn build_result(sig: FunctionSig, active: Int, env: ResolvedEnv, skip: Int) Sign
     .Some(t) => ty_to_string_env(env, t),
     .None => "Void",
   }
-  full_label := "fn ${sig.name}(${parts.join(", ")}) ${ret}"
+  name := env.shown_function_name(sig.id)
+  full_label := "fn ${name}(${parts.join(", ")}) ${ret}"
 
-  .Some(.{ name: sig.name, label: full_label, param_labels, active_parameter: active })
+  .Some(.{ name, label: full_label, param_labels, active_parameter: active })
 }
 
 fn compute_active_parameter(info: CallInfo, byte_offset: Int, source: String) Int {
