@@ -117,6 +117,22 @@ examples: Vector<Program> = [
     ],
     found: ["duplicate method: `area on Shape`: module `one` defines it too"],
   },
+  .{
+    name: "a method that two modules of a cycle have",
+    files: [
+      ("main", "use x\nprintln(x.f())\n"),
+      (
+        "x",
+        "use y\nuse shape\npub type Shape = shape.Shape\npub fn area(s: Shape) Int { s.n }\npub fn f() Int { y.g() }\n",
+      ),
+      (
+        "y",
+        "use x\nuse shape\npub type Shape = shape.Shape\npub fn area(s: Shape) Int { s.n }\npub fn g() Int { x.f() }\n",
+      ),
+      shape,
+    ],
+    found: ["duplicate method: `area on Shape`: module `x` defines it too"],
+  },
 ]
 
 // All that anybody can get to see, and the store that the next check starts from.
