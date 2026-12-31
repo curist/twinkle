@@ -30,6 +30,7 @@ struct tw_state *tw_new_stack(void) {
   if (range > from && munmap(from, (size_t)(range - from))) return 0;
   if (end > range + TW_SPAN && munmap(range + TW_SPAN, (size_t)(end - range - TW_SPAN))) return 0;
   tw_tasks.last_range = range;
+  tw_leave_out_of_dumps(range, TW_SPAN);
   struct tw_state *stack = (struct tw_state *)(range + TW_SPAN - TW_BEHIND) - 1;
   return mprotect(tw_start_of_stack(stack), TW_STACK_SIZE, PROT_READ | PROT_WRITE) ? 0 : stack;
 }
