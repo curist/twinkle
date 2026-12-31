@@ -16,7 +16,7 @@ go: Channel<Int> = Channel.new()
 
 fn first_and_last(xs: Vector<Int>) Int {
   first := xs[0]
-  arrived.send(0)
+  _ := arrived.send(0)
   go.recv()
   first * 100 + xs[69]
 }
@@ -45,12 +45,12 @@ looked: Channel<Int> = Channel.new()
 watcher := Task.spawn(fn() Void {
   for n in look {
     lens.update(fn(xs) { xs.append(line_len()) })
-    looked.send(n)
+    _ := looked.send(n)
   }
 })
 for _ in 0..3 {
   line = .concat("b")
-  look.send(0)
+  _ := look.send(0)
   looked.recv()
 }
 look.close()

@@ -40,14 +40,14 @@ if which == "leaks" {
   text := "x".repeat(1000000)
   for _ in 0..600 {
     failed := Task.spawn(fn() { c.longer(text, "\u{0}") })
-    failed.try_await()
+    _ := failed.try_await()
     empty := Task.spawn(fn() { c.after_first_always("") })
-    empty.try_await()
+    _ := empty.try_await()
     null := Task.spawn(fn() Int {
       (code, _) := c.open_counter_always(text)
       code
     })
-    null.try_await()
+    _ := null.try_await()
   }
   println(c.peak_kilobytes() < 300000)
 } else {

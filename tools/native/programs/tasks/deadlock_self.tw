@@ -5,5 +5,5 @@ t := Task.spawn(fn() Int {
     .None => 0,
   }
 })
-self.send(t)
+_ := self.send(t)
 println("start")

@@ -74,7 +74,7 @@ pub fn start(n: Int) Int {
   Task.spawn(fn() {
     time.sleep(1)
     other := Task.spawn(fn() { host.get(n + 1) })
-    replies.send(host.get(n) + other.await())
+    _ := replies.send(host.get(n) + other.await())
   })
   Task.spawn(fn() {
     case replies.recv() { .Some(v) => host.log("got \${v}"), .None => {} }
@@ -168,7 +168,7 @@ pub fn await_it() Int { Task.spawn(fn() { host.log("ran") 1 }).await() }
 pub fn try_it() Int { Task.spawn(fn() { host.log("ran") 1 }).try_await().unwrap_or(0) }
 pub fn nap() Void { time.sleep(1) }
 pub fn turn() Void { Task.yield() }
-pub fn start() Void { tasks.send(Task.spawn(fn() { host.log("ran") 7 })) {} }
+pub fn start() Void { _ := tasks.send(Task.spawn(fn() { host.log("ran") 7 })) }
 pub fn finish() Int { case tasks.recv() { .Some(t) => t.await(), .None => 0 } }
 `, { log: (s) => { log.push(s); } });
   assert.throws(() => lib.await_it(), /Task\.await has to wait, but .* export/);
@@ -249,18 +249,18 @@ kept: Channel<Task<String?>> = Channel.bounded(8)
 quiet: Channel<Task<Void>> = Channel.bounded(8)
 failing: Channel<Task<Int>> = Channel.bounded(8)
 pub fn start() Int {
-  kept.send(Task.spawn(fn() String? { .Some("kept") }))
-  kept.send(Task.spawn(fn() String? { .None }))
-  quiet.send(Task.spawn(fn() Void { {} }))
-  failing.send(Task.spawn(fn() Int { error("broken") }))
-  Task.spawn(fn() { case failing.recv() { .Some(t) => { t.try_await() failing.send(t) {} }, .None => {} } })
+  _ := kept.send(Task.spawn(fn() String? { .Some("kept") }))
+  _ := kept.send(Task.spawn(fn() String? { .None }))
+  _ := quiet.send(Task.spawn(fn() Void { {} }))
+  _ := failing.send(Task.spawn(fn() Int { error("broken") }))
+  Task.spawn(fn() { case failing.recv() { .Some(t) => { _ := t.try_await() _ := failing.send(t) }, .None => {} } })
   1
 }
 pub fn more(n: Int) Int { for i in 0..n { Task.spawn(fn() { i }) } n }
 pub fn read() String {
   case kept.recv() {
     .Some(t) => {
-      kept.send(t)
+      _ := kept.send(t)
       "\${t.await()} \${t.try_await()}"
     },
     .None => "closed",
@@ -268,14 +268,14 @@ pub fn read() String {
 }
 pub fn quiet_twice() Bool {
   case quiet.recv() {
-    .Some(t) => { quiet.send(t) t.await() t.try_await().is_ok() },
+    .Some(t) => { _ := quiet.send(t) t.await() t.try_await().is_ok() },
     .None => false,
   }
 }
 pub fn failure() String {
   case failing.recv() {
     .Some(t) => {
-      failing.send(t)
+      _ := failing.send(t)
       "\${t.try_await()} \${t.try_await()}"
     },
     .None => "closed",
@@ -298,7 +298,7 @@ test("a closed channel stays closed, and gives what is still in it", async () =>
   const lib = await load(`
 c: Channel<Int> = Channel.bounded(2)
 pub fn state() String { "\${c.send(9).is_ok()} \${c.recv()} \${c.recv()} \${c.recv()}" }
-pub fn fill() Void { c.send(1) c.send(2) c.close() }
+pub fn fill() Void { _ := c.send(1) _ := c.send(2) c.close() }
 pub fn close() Void { c.close() }
 `);
   lib.fill();
@@ -317,15 +317,15 @@ fn large(i: Int) Vector<Int> { collect k in 0..100 { i + k } }
 type Link = .{ next: Channel<Link>, value: Vector<Int> }
 pub fn results(n: Int) Int { for i in 0..n { Task.spawn(fn() { large(i) }) } n }
 pub fn open_channels(n: Int) Int {
-  for i in 0..n { c: Channel<Vector<Int>> = Channel.bounded(2) c.send(large(i)) }
+  for i in 0..n { c: Channel<Vector<Int>> = Channel.bounded(2) _ := c.send(large(i)) }
   n
 }
 pub fn circles(n: Int) Int {
   for i in 0..n {
     a: Channel<Link> = Channel.bounded(1)
     b: Channel<Link> = Channel.bounded(1)
-    a.send(.{ next: b, value: large(i) })
-    b.send(.{ next: a, value: large(i) })
+    _ := a.send(.{ next: b, value: large(i) })
+    _ := b.send(.{ next: a, value: large(i) })
   }
   n
 }

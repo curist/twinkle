@@ -225,7 +225,7 @@ waiting_header: String =
   \\arrived: Channel<Int> = Channel.bounded(100)
   \\gate: Channel<Int> = Channel.new()
   \\fn wait() Int {
-  \\  arrived.send(0)
+  \\  _ := arrived.send(0)
   \\  gate.recv()
   \\  0
   \\}

@@ -24,7 +24,7 @@ fails: Vector<fn() Int> = [
   fn() { (0.0 / zero.to_float()).to_int() },
   fn() {
     c: Channel<Int> = Channel.bounded(zero)
-    c.send(1)
+    _ := c.send(1)
     0
   },
 ]
@@ -111,8 +111,8 @@ println(holder.await())
 // A channel goes on without the one that failed.
 c: Channel<Int> = Channel.new()
 Task.spawn(fn() {
-  c.send(1)
-  c.send(2)
+  _ := c.send(1)
+  _ := c.send(2)
   c.close()
 })
 reader := Task.spawn(fn() Int {
