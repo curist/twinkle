@@ -45,7 +45,7 @@ MISTAKES = [
 # The same for the thread that looks at the clock, without a seed. With one thread, since others need no turn to end where there are more.
 CLOCK = ['-O2', '-DTW_THREADS=1']
 WITH_THE_CLOCK = [
-    ('nobody is asked to end a turn', 'twinkle_turns.c', r'if \(stack && others_wait && now == t->turns_seen\) .*;', ''),
+    ('nobody is asked to end a turn', 'twinkle_turns.c', r'if \(same_turn && others_wait\) .*;', ''),
     ('the thread that looks at the clock never starts', 'twinkle_tasks.c', r'tw_watch_turns\(\);', ''),
 ]
 

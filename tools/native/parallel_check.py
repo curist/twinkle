@@ -71,21 +71,25 @@ BUILDS = {
     '8 threads': ['-O2', '-DTW_THREADS=8', '-DTW_COUNT_TURNS', SMALL_STACKS, *LOOKS],
     # Nearly each turn moves a stack, and who waits is often in the line of a range (twinkle_ranges.c).
     'shared stacks': ['-O2', '-DTW_THREADS=8', '-DTW_RANGES=3', '-DTW_COUNT_TURNS', SMALL_STACKS, *LOOKS],
+    # Each call of the system or of C takes long, so another thread runs tasks in the meantime (docs/design/long-calls.md).
+    'long calls': ['-O2', '-DTW_THREADS=8', '-DTW_LONG_CALLS', SMALL_STACKS, *LOOKS],
     'as many as a program has': ['-O2'],
     'owners of numbers': ['-O2', '-DTW_THREADS=8', *LOOKS, *included('numbers.h')],
 }
 # Which of them each program has. A random one is there for what nobody thought of, and needs little.
 HAS = {'meet': ['one thread', '3 threads', '8 threads', 'shared stacks', 'as many as a program has', 'thread sanitizer'],
-       'outside': ['8 threads', 'shared stacks', 'as many as a program has', 'owners of numbers', 'thread sanitizer'],
-       'many': ['8 threads', 'shared stacks', 'thread sanitizer'],
+       'outside': ['8 threads', 'shared stacks', 'long calls', 'as many as a program has', 'owners of numbers', 'thread sanitizer'],
+       'many': ['8 threads', 'shared stacks', 'long calls', 'thread sanitizer'],
        'asks': ['one thread', '3 threads', '8 threads', 'as many as a program has', 'thread sanitizer'],
-       'web': ['owners of numbers', 'as many as a program has', 'thread sanitizer'], 'example': ['8 threads', 'thread sanitizer'],
-       'ends': ['8 threads', 'shared stacks', 'thread sanitizer'], 'random': ['3 threads', 'shared stacks', 'thread sanitizer']}
+       'web': ['owners of numbers', 'long calls', 'as many as a program has', 'thread sanitizer'], 'example': ['8 threads', 'thread sanitizer'],
+       'ends': ['8 threads', 'shared stacks', 'long calls', 'thread sanitizer'], 'random': ['3 threads', 'shared stacks', 'long calls', 'thread sanitizer']}
 # How often the tests of the web server run. One of them checks collections, and has no long strings.
 WEB_RUNS = 5
 # Not for build.sh. A stack of a task has more memory of the sanitizer beside it than a program can have for some thousand of them.
 SANITIZER = 'thread sanitizer'
-SANITIZED = ['-DTW_THREADS=6', '-DTW_RANGES=3', SMALL_STACKS, *LOOKS]
+# system/fiber_signals.c looks at each change of a fiber whether a signal could come during it.
+CHANGES_A_FIBER = ['create_fiber', 'destroy_fiber', 'switch_to_fiber']
+SANITIZED = [*(f'-D__tsan_{f}=twt_{f}' for f in CHANGES_A_FIBER), '-DTW_THREADS=6', '-DTW_RANGES=3', '-DTW_LONG_CALLS', SMALL_STACKS, *LOOKS]
 RACE = 'ThreadSanitizer: '
 ONLY_ONE = 'there was only one thread'
 LOOP, TASKS, SHARED = 'twinkle_loop.c', 'twinkle_tasks.c', 'twinkle_scheduler.h'
@@ -93,6 +97,10 @@ LOOP, TASKS, SHARED = 'twinkle_loop.c', 'twinkle_tasks.c', 'twinkle_scheduler.h'
 MISTAKES = [
     # The lock.
     # The only one here that no check can see: what is there afterwards is mostly right.
+    ('a signal can come while the sanitizer changes a fiber', SANITIZER, 'work', SHARED, r'sigset_t before_ = tw_hold_back_signals\(\);',
+     'sigset_t before_; pthread_sigmask(SIG_SETMASK, 0, &before_);', 'a signal can come while the sanitizer changes a fiber'),
+    ('a fault is inside of the sanitizer', SANITIZER, 'work', LOOP, r'(?<=\n)( *)(WITHOUT_SIGNALS\(t->fiber = .*)',
+     r'\1\2\n  extern void __tsan_func_exit(void);\n  for (long i = 0; i < 1L << 28; i++) __tsan_func_exit();', 'error: the program touched memory that it does not have'),
     ('an ended task changes something of the scheduler before it has the lock', SANITIZER, 'work', LOOP,
      r'(  tw_lock_tasks\(\);\n  tw_turn_ends\(\);\n)', r'  tw_tasks.stops++;\n\1', RACE),
     # Switches.
@@ -105,17 +113,17 @@ MISTAKES = [
      r'#ifdef TW_CHECK_STOPS\n  idle->was_woken = true;\n#endif\n  pthread_cond_signal\(&idle->called_up\);', '', 'a thread was called, and nobody woke it'),
     ('who calls a thread does not count it', '8 threads', 'little room', LOOP, r'\n      tw_tasks\.busy\+\+;', '',
      'the number of threads that have something to do is wrong'),
-    ('an idle thread still counts', '8 threads', 'little room', LOOP, r'\n  tw_tasks\.busy--;', '', 'the number of threads that have something to do is wrong'),
-    ('everybody is called for the same task', '8 threads', 'little room', LOOP, r'!tw_tasks\.somebody_comes && ', '', 'two threads were called at once'),
+    ('an idle thread still counts', '8 threads', 'little room', LOOP, r'(check_threads\(\);)\n  tw_tasks\.busy--;', r'\1', 'the number of threads that have something to do is wrong'),
+    ('everybody is called for the same task', '8 threads', 'little room', LOOP, r'!tw_tasks\.somebody_comes && (tw_tasks\.busy < )', r'\1', 'two threads were called at once'),
     ('a woken task is in no queue', '8 threads', 'little room', SHARED, r'(t->state = READY;\n)  add\(&tw_tasks\.ready, t\);', r'\1', 'deadlock'),
-    ('nobody starts another thread', '8 threads', 'work', LOOP, r'most_workers = [^;]*;', 'most_workers = 1;', ONLY_ONE),
+    ('nobody starts another thread', '8 threads', 'work', LOOP, r'most_places = [^;]*;', 'most_places = 1;', ONLY_ONE),
     # The number. A program that divides its work by it needs the one of the scheduler.
     ('asking gives another number than there are threads', '3 threads', 'asks alone', 'twinkle_turns.c', r': tw_most_threads\(\);', ': 1;', '1 tasks at once in place of 3'),
     # Outside. The program is outside.tw.
-    ('reading a file holds up all others', '8 threads', 'files', 'twinkle_host.h', r'TW_OUTSIDE\(tw_read_file\(path, bytes, length\)\)', 'tw_read_file(path, bytes, length)',
+    ('reading a file holds up all others', '8 threads', 'files', 'twinkle_host.h', r'tw_call\(tw_read_outside, &f\);', 'tw_read_outside(&f);',
      'has not said that it is outside'),
-    ('a program starts, and all others wait', '8 threads', 'programs', 'twinkle_process.c', r'  tw_outside_begin\(\);\n(  int error = start\(.*\n)  tw_outside_end\(\);',
-     r'\1', 'has not said that it is outside'),
+    ('a program starts, and all others wait', '8 threads', 'programs', 'twinkle_process.c', r'tw_call\(start_outside, &s\);',
+     'start_outside(&s);', 'has not said that it is outside'),
     ('a new pipe is made with the lock of the scheduler', '8 threads', 'sleepers', 'twinkle_wait.c', r'(asker\.was_told = true;\n)  tw_unlock_tasks\(\);', r'\1',
      'has the lock of the scheduler'),
     ('nobody tells the thread that waits about a new sleeper', '8 threads', 'two sleepers', 'twinkle_wait.c', r'if \(w->until < asker\.until\) asker\.asks_too_little = true;', '',
@@ -136,7 +144,8 @@ MISTAKES = [
      'touched memory that it does not have'),
     # Numbers of files.
     ('a pipe is closed twice', 'owners of numbers', 'names', 'twinkle_net.c', r'\n  tw_close\(ends\[0\], 0\);\n', '\n  tw_close(ends[0], 0);\n  tw_close(ends[0], 0);\n', 'is closed, but nobody has it|is closed while another thread uses it'),
-    ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock|a task gets a turn before it has stopped'),
+    # Then it uses the memory of a task that is gone, whatever is there by then.
+    ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock|a task gets a turn before it has stopped|touched memory that it does not have'),
 ]
 
 
@@ -229,7 +238,7 @@ def main():
                 command = ['clang', '-std=gnu23', '-O1', '-g', '-w', '-fsanitize=thread', '-ffp-contract=off', '-fno-strict-aliasing',
                            '-fsigned-char', *SANITIZED, f'-I{here}',
                            *(f'{here}/c/{f}' for f in written[program] if f.endswith('.c')), *(f'{here}/{f}' for f in RUNTIME if f.endswith('.c')),
-                           '-lm', '-o', exe]
+                           f'{HERE}/system/fiber_signals.c', '-lm', '-o', exe]
             built = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'TWK': args.twk})
             return (None, built.stderr[:2000]) if built.returncode else (exe, None)
 

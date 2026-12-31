@@ -22,7 +22,8 @@ Steps 4 and 7 of [several cores](parallel-tasks.md) meet here.
 | --- | --- |
 | `tw_thread_begins`, `tw_thread_ends` | This thread runs Twinkle code from now on, or no longer |
 | `tw_stop_others`, `tw_go_on` | After the first, every other thread stands at a check, at an allocation or is outside |
-| `tw_outside_begin`, `tw_outside_end` | Around a call that may wait. The second one waits while a collection runs |
+| `tw_call` | A call that may wait, of the system or a C library. It runs on the stack of the thread, and sees one struct (`twinkle_on_thread.h`). When it is over, it waits while a collection runs |
+| `tw_outside_begin`, `tw_outside_end` | The same around something that the loop of a thread does itself |
 | `tw_lock_tasks`, `tw_unlock_tasks` | Around all that threads share to give turns to tasks, also in `twinkle_wait.c`, `twinkle_net.c` and `twinkle_process.c` |
 | `tw_only_one_ends` | Whoever ends the program goes on, and all others that try wait for ever. With `-DTW_CHECK_ENDS=N`, N of them meet there first, see `twinkle_end_check.h` |
 
@@ -30,15 +31,15 @@ The calls are in `twinkle_threads.h`, and `tw_take_along` there is for a thread 
 
 - `tw_stop_others` says false if another thread stopped all in the meantime. That one is done by then, and there may be room again.
 - **While outside,** a thread makes and changes no object, and keeps no new reference anywhere. What the call reads or writes was copied, or is memory that is not on the heap. It may write numbers into its own frame, which the collector
-  searches meanwhile: any value of them does no harm.
+  searches meanwhile: any value of them does no harm. That is for the loop: a function that runs with `tw_call` has nothing but its struct.
 - **The bytes of an object may be read outside** if nobody changes them, as with a text or bytes to write to a file. No object moves. But the compiler may have only an address in the middle left, in a register that the call uses for something
-  else. So such an address is handed over with `tw_outside_begin_with`, and the collector looks at it. There is one for each thread.
-- **Files, starting programs and calls of C libraries** are outside, each with a pair of calls around it (`TW_OUTSIDE` in `twinkle_host.h`, `TW_BEGIN_C` in `twinkle_calls.h`). In a program without tasks there is nobody to hold up, so its calls of C cost nothing for this.
+  else. So such an address is handed over with `tw_call_with`, and the collector looks at it. There is one for each thread.
+- **Files, starting programs and calls of C libraries** are outside, each with `tw_call` (`TW_CALL_C` in `twinkle_calls.h` for those of C libraries). In a program without tasks there is nobody to hold up, so its calls of C cost nothing for this.
 - **New files, sockets and pipes** are marked, so that no program gets them that starts at the same moment. `twinkle_files.c` makes all that POSIX cannot open with the mark, under one lock that is also around the start of a program.
   Nobody who has it waits for anything else, and nobody takes it who has the lock of the scheduler.
 - **The collector** asks for all stacks through one function. It does not know what a task is.
 - **The scheduler** does not know how marking works. The free ranges for new objects belong to the thread, and it carries them from the stack that stops to the one that goes on.
-- **`errno` is read before `tw_outside_end`,** which may make system calls of its own.
+- **`errno` is read in the call itself,** since the task may go on in another thread.
 - **Who waits for another thread is outside,** or cannot be asked to stand still. For a lock that is too much work. So nobody who has a lock makes an object, passes a check, or waits for something else.
 - `tw_outside_begin` and `tw_outside_end` are called by the same function, since the registers and the stack are noted there. The frames of the calls in between are not searched.
 - **What needs the lock of the scheduler says so** with `tw_check_tasks`, at the start of each function that changes a queue or a list.
@@ -72,7 +73,7 @@ The calls are in `twinkle_trace.c`. Tasks and C libraries only use them:
 - Generated code around it sees an ordinary call that may collect and may switch tasks.
 - C never gets the address of an object. It gets numbers, copies, raw memory or a handle.
 
-The syntax is in [Calling C](../design/calling-c.md). The calls are in `codegen/c/c_calls.tw`, one line each, with `TW_BEGIN_C` and `TW_END_C` around it.
+The syntax is in [Calling C](../design/calling-c.md). The calls are in `codegen/c/c_calls.tw`, one line each, in a function of its own that `TW_CALL_C` runs.
 
 ## Who changes what
 

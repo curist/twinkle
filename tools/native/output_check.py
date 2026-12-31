@@ -57,8 +57,8 @@ CASES = [
 # The same for calls/prints, where a library of C prints without a word about errors. There is none of it on Wasm.
 PRINTS, IN_TASK = f'{HERE}/calls/prints/main.tw', f'{HERE}/calls/prints/task.tw'
 FOR_LIBRARY = [
-    *((place, case, QUIET) for place in list(PLACES)[:2] for case in ('ends', 'goes on', 'at once', 'waits', 'in a task')),
-    *(('a full disk', case, (1, 'cannot write the output', False)) for case in ('ends', 'goes on', 'at once', 'waits', 'in a task')),
+    *((place, case, QUIET) for place in list(PLACES)[:2] for case in ('ends', 'goes on', 'at once', 'waits', 'in a task', 'waits in a task')),
+    *(('a full disk', case, (1, 'cannot write the output', False)) for case in ('ends', 'goes on', 'at once', 'waits', 'in a task', 'waits in a task')),
 ]
 # A name, a file, a pattern, its replacement, the case that has to notice it, and how that ends then.
 MISTAKES = [
@@ -73,7 +73,9 @@ MISTAKES = [
      (0, None, True)),
     ('nobody looks at what a library printed', 'twinkle_output.c', r'if \(!ferror\(stdout\)\) return 0;', 'return 0;', ('nobody reads it', 'at once'),
      (0, None, True)),
-    ('nobody thinks of what a library printed', 'twinkle_calls.h', r'#define TW_AFTER_C\(\) tw_others_print\(\)', '#define TW_AFTER_C() ((void)0)', ('nobody reads it', 'waits'),
+    ('nobody thinks of what a library printed', 'twinkle_calls.h', r'(\(f\(all\)), tw_others_print\(\)', r'\1', ('nobody reads it', 'waits'),
+     (0, None, True)),
+    ('nobody thinks of what a library printed in a task', 'twinkle_calls.h', r'(tw_call\(f, all\)), tw_others_print\(\)', r'\1', ('nobody reads it', 'waits in a task'),
      (0, None, True)),
     ('the signal ends the program', 'twinkle_output.c', r'\n  sigaction\(SIGPIPE, &action, 0\);', '', ('nobody reads it', 'little'),
      (141, None, False)),
@@ -177,7 +179,7 @@ def main():
             expect(f'{name} a library prints between lines of the program', printed, 'first\nsecond\nthird\n' + 20000 * 'fourth\n' + 'fifth\n')
             in_task = build(f'{name}_task', BUILDS[name], source=IN_TASK)
             for place, case, want in FOR_LIBRARY:
-                expect(f'{name} a library, {place}, {case}', fits(outcome(place, case, in_task if case == 'in a task' else library, True), want), want)
+                expect(f'{name} a library, {place}, {case}', fits(outcome(place, case, in_task if case.endswith('in a task') else library, True), want), want)
         printed = subprocess.run(natively([*program, 'child']), capture_output=True, text=True).stdout
         expect('programs that this one starts end with the signal', printed, '141 \n')
 
@@ -194,7 +196,7 @@ def main():
             if problem:
                 expect(name, problem, None)
                 continue
-            program = build(f'mistake_{i}_program', ['-O0'], f'{folder}/mistake_{i}', PRINTS if noticed in [c[:2] for c in FOR_LIBRARY] else source)
+            program = build(f'mistake_{i}_program', ['-O0'], f'{folder}/mistake_{i}', IN_TASK if noticed[1].endswith('in a task') else PRINTS if noticed in [c[:2] for c in FOR_LIBRARY] else source)
             got = outcome(*noticed, program, True)
             assert shows != wants[noticed]
             expect(f'noticed: {name}', fits(got, shows), shows)

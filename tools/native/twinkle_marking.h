@@ -7,7 +7,9 @@
 // heap wakes nobody, and nobody has to guess how large a heap is. A thread that has nothing left sleeps, and all is marked when no
 // thread has anything.
 //
-// Threads that are outside do not help: idle ones of the scheduler, and those that wait for the system.
+// **Who helps:** only threads that have a place to run tasks (twinkle_loop.c) and stand still. So there are never more than places, and each has a processor. Those that
+// are outside do not help: idle ones of the scheduler, those that wait for the system, and those in a call. Who comes back from a call meanwhile stands still like the
+// others if it still has its place. If not, it only sleeps, and is not counted as one that could help. Otherwise those who mark would keep looking for its help.
 #pragma once
 
 #include "twinkle_threads.h"
@@ -25,6 +27,9 @@ void tw_mark(int64_t heap);
 bool tw_mark_in_steps(int64_t heap, bool (*goes_on)(void));
 // How often work was handed over since the start.
 extern uint64_t tw_times_shared;
+#ifdef TW_CHECK_STOPS
+extern uint32_t tw_most_marked; // so many threads had objects at the same time, at most
+#endif
 
 // For twinkle_threads.c, all with the lock.
 //

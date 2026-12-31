@@ -11,7 +11,7 @@
 // **Several threads.** What one call prints stays in one piece, with the end of its line, and in order with what others write to
 // the other stream. The lock for that is the one that the C library has for `stdout`, so that a library which prints as well fits in. The system may let us
 // wait for whoever reads the output, so what goes to the system is written while the thread is outside. As is waiting for the lock.
-#include "twinkle_threads.h"
+#include "twinkle_on_thread.h"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -113,9 +113,20 @@ void tw_give_output(void) {
 }
 
 // All that can wait for the reader. Gives the error, or 0.
-static __attribute__((noinline)) int write_outside(FILE *stream, const char *bytes, size_t length, bool line) {
+struct writing {
+  FILE *stream;
+  const char *bytes;
+  size_t length;
+  bool line;
+  int error;
+};
+static void write_outside(void *c) {
+  struct writing *w = c;
+  FILE *stream = w->stream;
+  const char *bytes = w->bytes;
+  size_t length = w->length;
+  bool line = w->line;
   int error = 0;
-  tw_outside_begin_with(bytes);
   tw_check_outside();
   flockfile(stdout);
   TW_STATE->room.thread->has_output = true;
@@ -135,21 +146,18 @@ static __attribute__((noinline)) int write_outside(FILE *stream, const char *byt
   }
   TW_STATE->room.thread->has_output = false;
   funlockfile(stdout);
-  tw_outside_end();
-  return error;
+  w->error = error;
 }
 
-static __attribute__((noinline)) int empty_outside(void) {
-  tw_outside_begin();
+static void empty_outside(void *error) {
   flockfile(stdout);
-  int error = empty();
+  *(int *)error = empty();
   funlockfile(stdout);
-  tw_outside_end();
-  return error;
 }
 void tw_flush_output(void) {
   if (is_over) return;
-  int error = empty_outside();
+  int error = 0;
+  tw_call(empty_outside, &error);
   if (error) failed(error);
 }
 
@@ -167,6 +175,7 @@ void tw_write(FILE *stream, const char *bytes, size_t length, bool line) {
     if (error) failed(error);
     if (is_done) return;
   }
-  int error = write_outside(stream, bytes, length, line);
-  if (error) failed(error);
+  struct writing w = {.stream = stream, .bytes = bytes, .length = length, .line = line};
+  tw_call_with(bytes, write_outside, &w);
+  if (w.error) failed(w.error);
 }

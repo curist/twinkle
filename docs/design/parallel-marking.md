@@ -59,6 +59,9 @@ comes back from a system call meanwhile sees that the others are stopped, and sl
 **Which threads help:** those that stand still. Idle ones of the scheduler and those in a system call do not, they are "outside". While the compiler works with eight tasks, all eight stand still in
 nearly every collection. No thread is started for marking.
 
+**Never more than there are places to run tasks.** A thread in a [long call](long-calls.md) loses its place to another one, so there can be more threads than processors. But whoever stands still had a place when the stop came,
+and the others are outside. One that comes back from a call while the others mark sleeps until they go on, and is not counted as one that could help.
+
 **When it is worth it** is not guessed. A small heap is marked before step 2, so it wakes nobody. A program with one thread has nobody to wake, so it stays in step 1 for good. It is the same code in both cases.
 
 **At most 16 threads.** Each marker needs addresses for as many objects as the heap can have, so nobody has to look whether there is room. More threads would only wait for memory.

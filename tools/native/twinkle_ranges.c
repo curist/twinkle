@@ -8,8 +8,8 @@
 //   others that wait, and stays there until it ends.
 // - Two tasks of the same range cannot run at the same time. The second one is in the line of the range, and asks the first one to end its turn,
 //   unless it had to end its own just now. That is what it costs: with more tasks than ranges, a task may wait for one that runs
-//   although a processor is free. It can take long if that one is in a call of a C library or of the system. **If that call only ends when the one that
-//   waits has done something, both wait for ever**. Nothing can be done then, since the call has its data at these addresses. So the program says it.
+//   although a processor is free. One that is in a call of a C library or of the system holds
+//   nobody up: the call is on the stack of its thread, so whoever needs the range takes it (twinkle_on_thread.h).
 //
 // **Nobody but the task itself may use an address in its stack while it waits**: another stack is there. What others need, such as who
 // waits for what (twinkle_wait.c), is in memory of its own. A build with -DTW_CHECK_STOPS writes over each stack that was copied, so that
@@ -71,7 +71,7 @@ static void put_aside(struct task *t) {
   char *copy = resized(0, size_of_copy(size));
   copy_begins(true);
   copy_aside(copy, t->place, size);
-  t->copy = copy;
+  __atomic_store_n(&t->copy, copy, __ATOMIC_RELEASE);
   __atomic_fetch_add(&tw_tasks.copies, 1, __ATOMIC_RELAXED);
   __atomic_fetch_add(&tw_tasks.copied, size, __ATOMIC_RELAXED);
 #ifdef TW_CHECK_STOPS
@@ -79,6 +79,17 @@ static void put_aside(struct task *t) {
 #endif
   if (size > TW_KEPT_DEPTH) tw_empty_stack(t->stack);
 }
+
+#ifdef TW_LONG_CALLS
+void tw_put_aside(struct task *t) {
+  if (t->copy) return;
+  // This thread is outside, so a collection does not wait for it.
+  pthread_mutex_lock(&tw_heap_lock);
+  put_aside(t);
+  pthread_mutex_unlock(&tw_heap_lock);
+  t->range->in = 0;
+}
+#endif
 
 void tw_move_in(struct task *t) {
   struct range *r = t->range;
@@ -159,21 +170,16 @@ static struct range *range_for_new(void) {
   return r;
 }
 
-bool tw_holds_up(struct tw_thread *t, bool same_turn) {
-  // Whoever is not in a call was asked to end the turn, and does.
-  bool waits = same_turn && t->range && t->range->line.first && __atomic_load_n(&t->doing, __ATOMIC_RELAXED) == TW_IS_OUTSIDE;
-  t->holds_up = waits ? t->holds_up + 1 : 0;
-  return t->holds_up == TW_LONG_CALL;
-}
-
 bool tw_take_range(struct task *t) {
   tw_check_tasks();
   struct range *r = t->range;
+  bool others_wait = r && r->line.first;
   if (!r) {
     r = t->range = range_for_new();
     t->stack = r->stack;
     r->tasks++;
-  } else if (r->in_use) {
+  } else if (r->user && (!tw_take_out_of_call(r->user) || others_wait)) {
+    // In the second case the first of these is the next one that is ready.
     add(&r->line, t);
     tw_tasks.in_lines++;
     // Both could go on for long. If each one stopped the other at once, they would do little else.
@@ -182,18 +188,21 @@ bool tw_take_range(struct task *t) {
   } else {
     leave_list(r);
   }
-  r->in_use = r->has_memory = true;
-  TW_STATE->room.thread->range = r;
+  struct tw_thread *me = TW_STATE->room.thread;
+  r->user = me;
+  r->has_memory = true;
+  me->range = r;
   t->was_stopped = false;
   // What the one before was asked.
   __atomic_fetch_and(&r->stack->asked, ~TW_END_TURN, __ATOMIC_RELAXED);
   return true;
 }
 
-void tw_leave_range(struct range *r, bool ended) {
+void tw_leave_range(struct tw_thread *user, bool ended) {
   tw_check_tasks();
-  r->in_use = false;
-  TW_STATE->room.thread->range = 0;
+  struct range *r = user->range;
+  user->range = 0;
+  r->user = 0;
   if (ended) {
     r->in = 0;
     r->tasks--;

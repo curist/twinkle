@@ -70,10 +70,10 @@ SAFE = {
 
 # A name, what notices it, a pattern in the header that is there once, and what comes in its place.
 MISTAKES = [
-    ('others can look into a folder', 'program', r'!mkdtemp\(path\)', '(!mkdtemp(path) || chmod(path, 0755))'),
-    ('others can read a file', 'program', r'if \(fd >= 0\) close\(fd\);\n  return error;', 'if (fd >= 0) fchmod(fd, 0644), close(fd);\n  return error;'),
-    ('a file may be there already', 'program', r'\(fd = mkostemp\(path, O_CLOEXEC\)\) < 0', '(fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600)) < 0'),
-    ('a new file stays open', 'few open files', r'if \(fd >= 0\) close\(fd\);\n  return error;', 'return error;'),
+    ('others can look into a folder', 'program', r'!mkdtemp\(n->path\)', '(!mkdtemp(n->path) || chmod(n->path, 0755))'),
+    ('others can read a file', 'program', r'if \(fd >= 0\) close\(fd\);\n\}', 'if (fd >= 0) fchmod(fd, 0644), close(fd);\n}'),
+    ('a file may be there already', 'program', r'\(fd = mkostemp\(n->path, O_CLOEXEC\)\) < 0', '(fd = open(n->path, O_RDWR | O_CREAT | O_CLOEXEC, 0600)) < 0'),
+    ('a new file stays open', 'few open files', r'if \(fd >= 0\) close\(fd\);\n\}', '}'),
     ('links are followed', 'program', r'&info, AT_SYMLINK_NOFOLLOW', '&info, 0'),
     ('hidden files stay', 'program', r'if \(!strcmp\(e->d_name, "\."\) \|\| !strcmp\(e->d_name, "\.\."\)\) continue;', "if (*e->d_name == '.') continue;"),
     ('an error does not say what it is about', 'program', r'r\.where \? r\.where : ""', '""'),
