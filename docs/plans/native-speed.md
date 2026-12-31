@@ -65,6 +65,19 @@ rows 3 and 4 would change. Removing repeated reads sounded as good, and brought 
 - [x] The compiler has such types for its ids. Building the same source takes it 2% fewer instructions.
 - [ ] `boot/collector` may not make objects, and could now have a type of its own for addresses.
 
+## Asked for one at a time
+
+What the system or a lock gives is expensive to ask for and cheap to use, so it should come for many at once. Counted with `strace -c` on
+Linux with small programs, on one thread. Output, objects and random bytes already come in large pieces.
+
+| | What | Calls today | Instead |
+|---|---|---|---|
+| [ ] | The stack of a waiting task | five for each task: two `munmap`, `mmap`, `madvise`, `mprotect` | Groups of stacks, on the branch `lighter-tasks` |
+| [ ] | Waiting for connections | One `poll` for each time that all tasks wait, and it gets **all** connections that somebody waits for. With 10,000 open ones, each request pays for 10,000 | The system keeps the list: `epoll` on Linux, `kqueue` on macOS. Two ways in place of one of POSIX, so first measure with many connections |
+| [ ] | A read of a connection | Almost two `recvfrom` for each read: the first one mostly finds nothing. It saves a wait when something is there | Only try first if the last read filled its room. Measure whether it is worth it |
+| [ ] | Answers of the HTTP server | Not counted yet | One `write` for the head and a small body |
+| [ ] | Waking another thread, sending to a channel | Not counted yet, the scheduler has just been built | Count the locks for each message, then decide |
+
 ## Slower than it should be
 
 Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30.
