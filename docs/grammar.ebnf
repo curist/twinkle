@@ -39,7 +39,12 @@ TopLevel =
      A fn named `main` has no distinguished status. *)
 
 ImportDecl =
-    "use" ModulePath [ "as" Identifier ] ;
+      "use" ModulePath [ "as" Identifier ]
+    | "use" ModulePath "." "{" ImportItem { "," ImportItem } [ "," ] "}" ;
+
+ImportItem =
+      Identifier [ "as" Identifier ]      (* a function or value *)
+    | UpperIdent [ "as" UpperIdent ] ;    (* a type *)
 
 ModulePath =
       "@" Identifier { "." Identifier }   (* stdlib module: @std.fs, @std.buffer *)
@@ -55,7 +60,8 @@ ModulePath =
    - Relative imports resolve from the importing file's parent directory.
    - Parent traversal (`..foo`) is not supported in MVP.
    - Project root: nearest ancestor directory containing twinkle.toml.
-   - No wildcard or destructuring in MVP (see docs/design/module.md "No Destructuring Imports"). *)
+   - `use foo.bar.{f, T as U}` binds the names in braces, and not the module "bar".
+   - There is no wildcard. *)
 
 (* ===== Tests ===== *)
 
@@ -454,7 +460,9 @@ IdentifierPattern =
 TryExpr =
     "try" UnaryExpr ;
 (* Implementation note:
-   - Semantics: works only with `Result<T, E>`; `try` propagates `Err`.
+   - Works with `Result<T, E>` and `Option<T>`: the function returns the `.Err(e)` or `.None` at once.
+   - At top level there is no function to return from. There it needs a `Result` whose error can be
+     shown, and an error ends the program.
    - Enforced in type checking, not grammar. *)
 
 (* ===== Loop Constructs ===== *)
@@ -602,6 +610,8 @@ DeferStmt =
    - Does NOT trigger on traps (OOB, div-by-zero, `error()`).
    - Since `{ ... }` is an expression, `defer { a() b() }` is valid.
    - There is no type constraint on the deferred expression; the result is discarded.
+   - Nothing in the deferred expression can leave it: no `try`, no `return`, and no `break` or
+     `continue` of a loop outside of it. The other defers still have to run.
    - Full design: see docs/design/defer.md. *)
 
 BreakStmt =
@@ -613,7 +623,7 @@ ContinueStmt =
 ReturnStmt =
     "return" [ Expr ] ;
 (* Implementation note:
-   - `return expr` allowed in any function; type must match function return.
+   - `return expr` allowed in any function; type must match function return. Not at top level.
    - Bare `return` is allowed for `Void` returns.
    - `break` and `continue` are only valid in loop/collect bodies.
    - `break expr` is not supported. *)
