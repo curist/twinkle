@@ -1,0 +1,23 @@
+name: Seed
+description: The compiler that builds start from (tools/seed.pin), kept between runs. Without it, the build makes it.
+
+runs:
+  using: composite
+  steps:
+    # The seed is the same file on every system, so all jobs share it. Its checksum is compared before each use.
+    - name: Cache the seed
+      id: seed
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/twinkle/seeds
+        key: seed-${{ hashFiles('tools/seed.pin') }}
+
+    # What the build needs to make one: the pinned commit, and Rust.
+    - name: Get the commit of the seed
+      if: steps.seed.outputs.cache-hit != 'true'
+      shell: bash
+      run: git fetch --depth 1 origin "$(python3 tools/seed.py commit)"
+
+    - name: Set up Rust
+      if: steps.seed.outputs.cache-hit != 'true'
+      uses: dtolnay/rust-toolchain@stable
