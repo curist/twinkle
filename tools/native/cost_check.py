@@ -4,8 +4,8 @@
     tools/native/cost_check.py              compares with the limits in costs.txt
     tools/native/cost_check.py --write      writes what it finds as the new limits
 
-It is about speed and memory. It counts work in place of time: instructions, and files that clang compiles. Of memory it
-counts what the objects of the language server need after a collection. A change that makes
+It is about speed and memory. It counts work in place of time: instructions of programs and of clang, and files that clang
+compiles. Of memory it counts what the objects of the language server need after a collection. A change that makes
 something more expensive has to change costs.txt too, so that it is seen, and its commit says why it is worth it.
 Something that got cheaper is reported, and `--write` keeps the gain.
 
@@ -37,6 +37,24 @@ NOISE = {'instructions': 1_500_000, 'files': 0, 'bytes': 0}
 MORE_RUNS = 20
 # Fewer rounds than to measure time, but enough that the noise is small beside the work.
 ROUNDS = {'warmup_rounds := 30': 'warmup_rounds := 0', 'measured_rounds := 20': 'measured_rounds := 14'}
+
+# Stands for `zig cc`, and counts for each file of C with functions of the program. What `time` counts does not include the processes that zig
+# starts. So zig says what they are, and each runs once more alone. It writes to the same places, and nobody needs these any more.
+COUNTING_COMPILER = f'''#!{sys.executable}
+import os, re, subprocess, sys
+words = sys.argv[1:]
+p = subprocess.run(['zig', 'cc', '-mcpu=baseline', '-fno-sanitize=undefined', *words], stderr=subprocess.PIPE, text=True,
+                   env={{**os.environ, 'ZIG_VERBOSE_CC': '1'}})
+started = re.findall(r'^\\S*zig clang .*\\n', p.stderr, re.M)
+sys.stderr.write(re.sub(r'^\\S*zig clang .*\\n', '', p.stderr, flags=re.M).lstrip('\\n'))
+if any(w.startswith('traced/') for w in words):
+    for command in started:
+        q = subprocess.run(['/usr/bin/time', '-l', *command.split()], capture_output=True, text=True)
+        count = re.search(r'(\\d+)\\s+instructions retired', q.stderr)
+        with open(__file__ + '.counts', 'a') as f:
+            f.write(('failed' if q.returncode else count[1]) + '\\n')
+sys.exit(p.returncode)
+'''
 
 
 def instructions(command, environment=None, runs=3):
@@ -118,6 +136,19 @@ def measure(folder, limits):
     count, files = build('again', f'{folder}/hello.tw')
     yield 'the same program again, files that clang compiles', 'files', files
     yield 'the same program again, twk alone', 'instructions', count
+
+    # ── What clang does for the code of a program, without the runtime ──
+    compiler = f'{folder}/counting_compiler'
+    with open(compiler, 'w') as f:
+        f.write(COUNTING_COMPILER)
+    os.chmod(compiler, 0o755)
+    subprocess.run([twk, 'build', f'{folder}/examples/performance/native/parser.tw', '--native', '-o', f'{folder}/parser'], check=True,
+                   capture_output=True, env={**os.environ, **store, 'CC': compiler})
+    with open(f'{compiler}.counts') as f:
+        counts = [int(x) for x in f]
+    # Each file goes through clang twice, for the assembly and for the object.
+    assert counts and len(counts) % 2 == 0, counts
+    yield 'clang for the code of the benchmark parser', 'instructions', sum(counts)
 
     # ── Small programs, and the compiler ──
     yield 'hello', 'instructions', instructions([f'{folder}/hello'])[0]

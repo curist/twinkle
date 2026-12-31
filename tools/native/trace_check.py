@@ -327,7 +327,9 @@ def change(file):
 
 words = sys.argv[1:]
 source = words[words.index('-c') + 1] if '-c' in words else ''
-if stage == 'table' and source.endswith('.s') or stage == 'renderer' and source.startswith('renderer/'):
+if stage == 'table' and source.endswith('.s.c'):
+    change(source[:-2])
+elif stage == 'renderer' and source.startswith('renderer/'):
     change(source)
 real = ['zig', 'cc', '-fno-sanitize=undefined'] if shutil.which('zig') else ['clang']
 code = subprocess.run([*real, *words]).returncode

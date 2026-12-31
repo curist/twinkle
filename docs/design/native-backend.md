@@ -977,7 +977,7 @@ and ordering functions by use come for nothing except build time.
 - **Functions of C:** the libraries and files in the section `[c]` of `twinkle.toml` become a part of the program, see [Calling C](calling-c.md).
 
 Clang runs in a folder that only this build knows, and gets relative paths. So nobody can change a file between its hash and its compilation, and no place gets into the program.
-Several compilers run at once (`TWINKLE_JOBS`, 8 without it), one for each task of `twk`. `proc.run` lets other tasks go on, on V8 as well as natively.
+Several compilers run at once (`TWINKLE_JOBS`, without it one for each processor and at least 8), one for each task of `twk`. `proc.run` lets other tasks go on, on V8 as well as natively.
 
 `tools/native/build.sh` calls this command with the runtime from its own folder, a store in `target/native-store`, and short options such as `--check`.
 
@@ -1088,10 +1088,12 @@ declared or defined on both sides. `tools/native/agree_check.py` tests this with
 
 ### `twk run`
 
-**To be decided.** The native `twk` has no `run` for now, and its `test` does not run Wasm either. Both end, before anything is compiled, with a message that says to build the program, or to use the
-version with Deno, which remains for running Wasm. The work of the native version is `build`, `check`, `fmt`, `lint`, `fix` and the language server.
+**It starts with the C compiler (author, December 31, 2026).** `twk run` builds the program as `twk build --native` does, with the same options and the same store, and then the program takes the place of
+`twk`: it has its input, output, signals and exit code. The program stays in the store, so a program that did not change starts without compiling or linking. [`twk test`](test-blocks.md) builds
+in the same way. Without a C compiler both end with the same message as a build. An `extern` for JavaScript is an error, as in each native build. The version with Deno still runs Wasm.
 
-The author does not want `run` to go through zig or clang (December 31, 2026). First comes a survey of writing machine code ourselves, some time later, see its [outline](../plans/machine-code.md). What is known so far:
+The price is the time after a change, which is mostly clang. Machine code of our own could take its place later, behind the same command. That is a survey for some later time, see its
+[outline](../plans/machine-code.md). What is known so far:
 
 | | Fits | Speaks against it |
 | --- | --- | --- |
@@ -1181,6 +1183,8 @@ does no more work. The other ways that were looked at are in [the plan](../plans
 2. Clang writes assembly, with the line of each instruction and all functions that were put into each other on the way there. `twk` puts a label behind each call and
    adds a table of them (`boot/compiler/codegen/c/call_table.tw`, read by `boot/lib/debug/native_calls.tw`). That works on the text, so there is no reader for object files or
    debug data, and nothing that differs between systems but how a section is called. A clang that does not write these calls is refused. A table is named after its file.
+   The assembly then becomes an object as a part of a C file that has only one line, `.include`: clang reads that itself, and starts one more process
+   for a file of assembly. The objects are the same.
 3. The program that shows the error is linked in, made from `boot/native_trace_renderer.tw`. `twk` has the sources of it in itself, like those of the collector, and writes the C once
    (`boot/compiler/native_renderer.tw`): the store keeps it under a hash of the compiler, which `tools/generate_core_lib.py` takes. It is compiled without the options of the program, so all programs share its objects. It uses the modules that write the text for Wasm. It is a whole program of its own: the compiler puts a prefix in front of its names, and `twinkle.h` renames the few that are the same in all programs (`TW_RENDERER`).
 
@@ -1398,7 +1402,7 @@ Decided:
 
 - Native code through C.
 - Wasm remains, for the browser and JavaScript.
-- The native `twk` does not run Wasm, see [`twk run`](#twk-run).
+- The native `twk` does not run Wasm. Its `run` and `test` build native programs, see [`twk run`](#twk-run).
 - Tail calls are promised, see [the specification](../spec.md#79-calls-that-give-up-the-frame).
 - C functions have a declaration of their own, apart from the `extern` for JavaScript, see [Declaring](#declaring).
 - Functions such as `sin` and `pow` may differ in the last digit between the targets. Nothing else may: arithmetic,
@@ -1424,7 +1428,7 @@ Open, and yours to decide:
 1. Is the [result of stage 1](#what-the-first-stage-showed) good enough to go on? The mark was: level with V8 over all of AWFY, and no program more than 1.5x slower, **as a mark and not as a verdict**.
    What misses it is looked into, and the cause decides: objects that need not be made, and repeated reads and checks, have known remedies.
    Slow calls, casts or allocation do not, and would be a reason to stop. Even without a gain in speed there remain a `twk` that stands on its own and the use of C.
-2. How should [`twk run`](#twk-run) of the native version run programs? Not with zig or clang. Open until machine code of our own is surveyed.
+2. Should machine code of our own replace the C compiler for [`twk run`](#twk-run) and `twk test`? Open until it is surveyed.
 
 ## All ideas in one table
 
