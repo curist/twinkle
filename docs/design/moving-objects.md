@@ -157,6 +157,7 @@ written before its next use.
 What it needs, and what it cannot see:
 
 - Free memory has old addresses. So a build with the search overwrites what goes back to `malloc`. The part of a stack below its place is left out, as well as the tables of the collector.
+- Threads of the system, such as one that looks up a name, do not stand still, and the stack of one can be gone in the middle of a search. So the system makes a copy of each page, and says no if there is nothing.
 - It finds only what a program does in the test.
 - It does not find an address **outside** of its object. For that, moved objects are overwritten, so that a use of the old place shows.
 - **A number can look like an address.** A library of macOS that every program has in its memory contains a table with the number `0x9000000000`, twice, in memory that can be written. Once in about ten runs macOS reserves the heap at exactly this address, and then

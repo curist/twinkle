@@ -33,7 +33,7 @@ MISTAKES = [
     ('no place of the runtime is corrected', ONE, HEAP, r'each_place\(change_place, change_place, no_words\)', '{}', OLD_PLACE),
     ('places that keep nothing alive are not corrected', ONE, HEAP, r'each_place\(change_place, change_place, ', 'each_place(change_place, no_place, ', OLD_PLACE),
     ('the old places are free before the runtime is corrected', ONE, HEAP,
-     r'  (each_place\(change_place, change_place, no_words\);)\n  (tw_collector_end_move\(heap\);)', r'  \2\n  tw_collector_fill_dead(heap);\n  \1', OLD_PLACE),
+     r'  (each_place\(change_place, change_place, no_words\);)\n  (in_use = \(size_t\)tw_collector_end_move\(heap\);)', r'  \2\n  tw_collector_fill_dead(heap);\n  \1', OLD_PLACE),
     ('objects move while others run', THREADS, HEAP,
      r'if \(TW_UNLIKELY\(options\.move\)\) \{\n', 'if (TW_UNLIKELY(options.move)) {\n    tw_go_on();\n', 'objects move while other threads can run'),
 ]

@@ -80,7 +80,8 @@ def main():
             how, source = job
             name = os.path.basename(source)[:-3]
             out, err, code, searches = run(f'{how} {name}', source, BUILDS[how])
-            if code is None or FORGOTTEN in err or not searches:
+            # 70 is for everything that the runtime finds wrong, also in the search itself.
+            if code in (None, 70) or not searches:
                 return f'code {code}, {searches} searches\n{err}'
             if source == PLACES:
                 wanted = subprocess.run(limited([args.twk, 'run', source], 100), capture_output=True, text=True)

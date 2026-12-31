@@ -14,6 +14,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -106,6 +107,9 @@ static void know_place(tw_ref *at) {
   }
   exact[exact_count++] = at;
 }
+// Of one page, as it was a moment ago.
+static uint64_t copied[1 << 13];
+
 static void know_words(char *from, char *to) { know(from, to, ANY_WORD, 0); }
 // Stacks have old calls below the place where they stopped, and those without a turn have the room that they had in their last one.
 static void know_rest_of_stack(struct tw_state *stack) {
@@ -160,6 +164,7 @@ static void know_all(void) {
   }
   know(known, known + known_room, COLLECTOR, 0);
   know(search_reserved, search_reserved + 64, COLLECTOR, 0);
+  know(copied, copied + (sizeof copied / sizeof *copied), COLLECTOR, 0);
   know(&heap, &heap + 1, COLLECTOR, 0);
 }
 
@@ -199,16 +204,30 @@ static _Noreturn void forgotten(uint64_t *at, const struct known *in, tw_ref obj
   _exit(70);
 }
 
-static void search_words(uint64_t *from, uint64_t *to, uint64_t first, uint64_t last) {
-  for (uint64_t *p = from; p < to; p++) {
-    uint64_t word = *(volatile uint64_t *)p;
-    if (word < first || word >= last) continue;
-    const struct known *in = known_at(p);
+// `words` is a copy of what is at `from`.
+static void search_words(uint64_t *from, const uint64_t *words, size_t count, uint64_t first, uint64_t last) {
+  for (size_t i = 0; i < count; i++) {
+    if (words[i] < first || words[i] >= last) continue;
+    const struct known *in = known_at(from + i);
     if (in && in->kind != OURS) continue;
-    tw_ref object = object_near(word);
-    if (!object || is_exact((tw_ref *)p)) continue;
-    forgotten(p, in, object);
+    tw_ref object = object_near(words[i]);
+    if (!object || is_exact((tw_ref *)(from + i))) continue;
+    forgotten(from + i, in, object);
   }
+}
+
+// Threads of the system, such as one that looks up a name, do not stand still. One can end now, and its stack is gone. So
+// the system makes a copy, and says no if there is nothing.
+static bool copy_page(const char *from, size_t size) {
+  if (size > sizeof copied) mistake("the search does not know pages of this size", 0);
+#ifdef __APPLE__
+  mach_vm_size_t got = 0;
+  return mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)from, size, (mach_vm_address_t)copied, &got) == KERN_SUCCESS && got == size;
+#else
+  static int memory = -1;
+  if (memory < 0 && (memory = open("/proc/self/mem", O_RDONLY | O_CLOEXEC)) < 0) mistake("the search cannot read the memory", 0);
+  return pread(memory, copied, size, (off_t)(uintptr_t)from) == (ssize_t)size;
+#endif
 }
 
 // What `mincore` says about a page that somebody has written to: that it is in memory, or was, before the system needed the room.
@@ -229,18 +248,26 @@ static void search_pages(char *from, char *to, uint64_t first, uint64_t last) {
     for (int i = 0; i < search_reserved_count; i++) {
       struct search_range r = search_reserved[i];
       if (r.from == tw_memory) continue;
-      if (at >= r.from && at < r.to) at = r.to, ours = true;
+      // A table can end inside of a page, and the system gave all of it.
+      if (at >= r.from && at < r.to) at = (char *)(((uintptr_t)r.to + page - 1) & -page), ours = true;
       else if (r.from > at && r.from < end) end = r.from;
     }
     if (ours) continue;
     while (at < end) {
       size_t pages = ((size_t)(end - at) + page - 1) / page;
       if (pages > sizeof has) pages = sizeof has;
-      if (mincore(at, pages * page, (void *)has)) mistake("the search cannot find out which memory is in use", 0);
+      if (mincore(at, pages * page, (void *)has)) {
+        // One of them is gone. Then each of them is looked at alone.
+        if (errno != ENOMEM) mistake("the search cannot find out which memory is in use", 0);
+        pages = 1;
+        if (mincore(at, page, (void *)has)) has[0] = 0;
+      }
       for (size_t i = 0; i < pages; i++, at += page) {
         if (!(has[i] & IN_USE)) continue;
+        size_t size = at + page < end ? page : (size_t)(end - at);
+        if (!copy_page(at, size)) continue;
         looked_at++;
-        search_words((uint64_t *)at, (uint64_t *)(at + page < end ? at + page : end), first, last);
+        search_words((uint64_t *)at, copied, size / 8, first, last);
       }
     }
     at = end;
