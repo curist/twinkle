@@ -151,14 +151,15 @@ def main():
                 with open(f'{folder}/{file}', 'w', encoding='utf-8') as f:
                     f.write(source.replace(text, instead))
 
-            def started(*command):
-                return subprocess.run([args.compiler, *command], capture_output=True, text=True, errors='replace', timeout=600,
-                                      env={**os.environ, 'NO_COLOR': '1'})
-            tests, compared = started('test', f'{folder}/tests'), started('run', f'{folder}/models.tw')
+            tests = subprocess.run([args.compiler, 'test', f'{folder}/tests'], capture_output=True, text=True, errors='replace', timeout=600,
+                                   env={**os.environ, 'NO_COLOR': '1'})
             total = re.search(r'^Ran \d+ tests: \d+ passed(, \d+ failed)?', tests.stdout, re.M)
             first = 'does not run: ' + (tests.stderr or tests.stdout)[-600:] if not total else 'notices' if total[1] else 'passes'
-            got = {tuple(parts[:2]): parts[2] for line in compared.stdout.split('\n') if len(parts := line.split(' ', 2)) == 3}
-            second = 'does not run: ' + compared.stderr[-600:] if compared.returncode or not got else 'passes' if got == wanted else 'notices'
+            try:
+                got = run.answers([args.compiler, 'run', f'{folder}/models.tw', '--'], entries, f'{folder}/inputs')
+                second = 'passes' if got == wanted else 'notices'
+            except SystemExit as stopped:
+                second = f'does not run: {stopped}'
             return [first, second]
 
     chosen = [m for m in MISTAKES if not args.names or m[0] in args.names]

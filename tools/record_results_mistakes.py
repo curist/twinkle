@@ -80,7 +80,7 @@ MISTAKES = [
      'get := AnfOp.ARecordGet(given, .{ id: i }, fields_type_id(tid))',
      'get := AnfOp.ARecordGet(given, .{ id: if field_types(w.ctx.env, ty).unwrap().all(fn(x) { x == t }) { 0 } else { i } }, fields_type_id(tid))'),
     ('a way that fails needs the record', PASS, 'all.filter(fn(way) { !way.fails })', 'all'),
-    ('what is returned is used after it', PASS, 'if !is_end and is_used_after(w.facts, name, local.id) {', 'if is_used_after(w.facts, name, local.id) {'),
+    ('what is returned is used after it', PASS, 'if !is_end and w.facts.is_used_after(name, local.id) {', 'if w.facts.is_used_after(name, local.id) {'),
     ('a result in a loop is no new record', FACTS, '.ACall(.AGlobalFunc(f), _) => if s.results.has(f.id) {', '.ACall(.AGlobalFunc(_), _) => if false {'),
     # The fields as a value
     ('a field is looked for as if all took one value', EMIT, 'first = first + passed_types(types[i], ctx.env).len()', 'first = first + 1'),

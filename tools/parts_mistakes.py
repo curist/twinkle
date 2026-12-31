@@ -44,14 +44,12 @@ MISTAKES = [
      'if p.missing[user] == 0 {', 'if p.missing[user] <= 1 and !p.ready.contains(user) {'),
     ('the errors of a method do not keep others from being checked', ANALYSIS,
      'if unit.interfaces.len() < known {', 'if unit.interfaces.len() > known {'),
-    ('methods are not compared with those of other modules', ANALYSIS,
-     'names.errors.concat(state.duplicate_methods(names))', 'names.errors'),
     ('a unit that nobody has checked is no matter', ANALYSIS,
-     '.None => found.result.ok = false,', '.None => {},'),
+     '.None => is_finished = false,', '.None => {},'),
     ('units are not checked again if their methods are kept', 'compiler/query/unit.tw',
-     'changes: unit.members.map(fn(m) { StoreChange.StillPublished(m, key) })', 'changes: []'),
+     '.StillPublished(unit.runner_of(canonical, key))', '.PublishOnly(canonical, published[i])'),
     ('modules of a cycle do not tell each other the types that they know', 'compiler/query/cycle_check.tw',
-     'check_envs = with_types_of_cycle(check_envs)', 'check_envs = check_envs.map(fn(e) { e })'),
+     'check_envs = with_modules_of_cycle(check_envs)', 'check_envs = check_envs.map(fn(e) { e })'),
     ('functions that retire fields keep the ids of their run', OWNERSHIP,
      'if other_ids.len() == 0 {', 'if other_ids.len() >= 0 {'),
     ('a record that contains itself leads to vectors', OWNERSHIP,
@@ -108,7 +106,6 @@ MISTAKES = [
     ('a check keeps what it finds of a module', ANALYSIS,
      '      keep: fn(_, _) {\n        {}\n      },\n      changes: fn(_) {\n        []\n      },',
      '      keep: fn(_, found) { found.changes },\n      changes: fn(changes) { changes },'),
-    ('errors for the methods of a cycle get lost', ANALYSIS, 'concat(names.taken)', 'concat([])'),
 ]
 
 if __name__ == '__main__':
