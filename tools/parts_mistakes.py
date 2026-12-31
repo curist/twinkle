@@ -9,14 +9,14 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['parts', 'parts_turns', 'parts_output', 'debug_lines']
+SUITES = ['parts', 'parts_turns', 'parts_output', 'files_in_parts', 'debug_lines']
 PARTS = 'compiler/parts.tw'
 OWNERSHIP = 'compiler/backend/runtime_ownership.tw'
-VARIABLES = 'compiler/opt/module_vars.tw'
 POSITIONS = 'compiler/codegen/debug_lines.tw'
 BYTES = 'compiler/codegen/wasm.tw'
-LINKER = 'compiler/codegen/linker.tw'
-PLAN = 'compiler/codegen/wasm_plan_scan.tw'
+GENERIC = 'compiler/monomorphize.tw'
+FILES = 'compiler/query/files.tw'
+ANALYSIS = 'compiler/query/analyze.tw'
 
 MISTAKES = [
     ('results are put together from the end', PARTS,
@@ -37,6 +37,21 @@ MISTAKES = [
      'parts.first(\n    funcs,', 'parts.first(\n    funcs.reverse(),'),
     ('locals are shared by one task', 'compiler/codegen/share_locals.tw',
      'parts.map(\n    m.funcs,', 'm.funcs.map('),
+    ('texts are read by one task', FILES,
+     'parts.map(wave,', 'wave.map('),
+    ('files are parsed by one task', FILES,
+     'parts.map(numbered,', 'numbered.map('),
+    ('modules that cannot be read are errors where they are read first', ANALYSIS,
+     'for dep in dependencies {', 'for dep in dependencies.reverse() {'),
+    ('a later run replaces what an earlier one compares', GENERIC,
+     'if !queue.parts_eqs.has(key) {', 'if queue.parts_eqs.has(key) {'),
+    ('a later run says where a function is used first', GENERIC,
+     'for key, value in more.bodiless_values {\n    if !queue.bodiless_values.has(key) {',
+     'for key, value in more.bodiless_values {\n    if true {'),
+    ('one task renumbers functions', 'compiler/core_linker.tw',
+     'parts.map(found,', 'found.map('),
+    ('one task lowers modules', 'compiler/lowered_modules.tw',
+     'parts.map(\n    checked,', 'checked.map('),
 ]
 
 if __name__ == '__main__':

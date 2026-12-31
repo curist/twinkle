@@ -89,15 +89,29 @@ fn test_same() Result<Void, String> {
   .Ok
 }
 
+// Both steps, reading a text and parsing it.
 fn test_divided() Result<Void, String> {
-  s := state()
-  runs := runs_of(
-    4,
-    fn() {
-      _ := discover(s)
-    },
-  )
-  assert.ok(runs > 1, "one task reads all files")
+  for step in ["reading", "parsing"] {
+    now := Cell.new(0)
+    most := Cell.new(0)
+    s := state().with_progress(fn(ev) {
+      is_this := case ev.stage {
+        .Loading => step == "reading",
+        .Parsing => step == "parsing",
+        _ => false,
+      }
+
+      if is_this {
+        count := now.update(fn(n) { n + 1 })
+        most.update(fn(m) { m.max(count) })
+        Task.yield()
+        now.update(fn(n) { n - 1 })
+      }
+    })
+    _ := in_parts(4, fn() { discover(s) })
+    try assert.ok(most.get() > 1, "${step} is done by one task")
+  }
+  .Ok
 }
 
 // ── The program made of them ───────────────────────────────────────────
