@@ -146,13 +146,13 @@ So ours needs 1.0 to 1.8 times the cycles of `-O2`, and `-O0` needs 3 to 7 times
 
 | | Ours | Write C | clang `-O0` | clang `-O2` |
 | --- | --- | --- | --- | --- |
-| All functions of the compiler that we can make so far, about two thirds, now with strings, vectors, closures and dicts | 50,937 M | 17,022 M | 185,724 M | 242,286 M |
-| The 30 longest of these | 6,886 M | 1,697 M | 5,288 M | 7,105 M |
-| Long random functions, with many variables and very short blocks | 10,003 M | 1,484 M | 5,364 M | 5,436 M |
+| The whole compiler | 82,230 M | 22,314 M | 330,978 M | 650,112 M |
+| Its longest functions | 9,370 M | 2,527 M | 6,405 M | 7,714 M |
+| Long random functions, with many variables and very short blocks | 10,258 M | 1,111 M | 5,368 M | 5,432 M |
 
-- **All of them: 4.0 times less than C and `-O0` together,** and 5.1 times less than C and `-O2`.
-- **The longest: as much as C and `-O0` together,** and 1.3 times less than C and `-O2`. Two thirds of ours is the register allocator, as with the random functions, which are even harder: 1.5 times more.
-- **What the other third of the functions needs** is nearly always a variable or field that tasks share at the same time, since the compiler itself has such tasks. A few have more arguments than there are registers.
+- **The whole compiler: 4.3 times less than C and `-O0` together,** and 8.2 times less than C and `-O2`.
+- **The longest: as much as C and `-O0` together,** and 1.1 times less than C and `-O2`. More than half of ours is the register allocator. With the random functions, which are even harder, it is three quarters, and ours needs 1.6 times as much as C and `-O0`.
+- **Where a task can be stopped is decided in the first step now,** and that needs the graph of all calls. So this step has become more expensive than it was with the functions alone.
 - **No step gets out of hand with the length any more.** Functions that are four times as long need at most about five times the work, and the script checks that.
 - What is left is spread evenly: a fifth to a quarter is collecting, and most of the rest reads and changes vectors. Known ways to less, none of them tried: sets of bits for what lives at the start of a block, and fewer and flatter records in `lifetimes.tw`.
 
@@ -331,6 +331,19 @@ The first eight of each class are in registers like in C, and all others have 8 
 itself: the new arguments are moved up over the frame, to end where its own ended. `Return` and `TailCall` say how many bytes the function got, and `Call` how many it hands over, since the room at the bottom of the frame is gone behind a call and has to be taken
 again. A function in C with more arguments than registers is refused: C packs them on macOS, and none of the runtime needs that.
 
+### Whole programs
+
+`boot/compiler/codegen/native/program.tw` takes everything the linker gives for a program, and says all that is missing at once. The compiler itself goes through: from memory, on several threads, it checks and compiles its own source with the same output as the usual one.
+
+- **Where a task can be stopped.** The same function puts the checks into the program as for the C backend, and `Check` reads one byte of the task's state. If somebody has asked, a small piece of code saves all registers on the stack, where the collector finds references, and calls the runtime. So a check
+  costs nothing else in registers. A loop with a counter is divided into pieces as in C, with one check for each piece.
+- **Programs whose tasks nobody can stop are refused:** those that were not compiled for a native build. They could wait forever for a collection.
+- **Linear memory** (`memory.tw`): each access compares its end with the size, and the address counts as a number without a sign.
+- **An array with many elements** gets a new address from time to time, since an instruction only reaches so far from one. Its constants are made one at a time, and not all before the first is written.
+
+These programs are compared by `machine_code_programs.py` (as usual, with collections, with moving objects) and `machine_code_tasks.py` (every kind of loop has to give others a turn, random orders of turns, eight threads). `tools/native/machine_code/twk` stands for `twk run`, so that
+`tools/program_fuzz` can use it.
+
 ### The end of the stack
 
 Our code does not look for it, like C from the C backend. In front of each stack is a guard of 16 MB, and whoever touches it ends its task with "stack overflow" (`tools/native/twinkle_stacks.c`). That works for our frames without a change: the handler finds the stack from the stack
@@ -345,7 +358,8 @@ Found on the way. After the present round is merged:
 
 ### Still missing
 
-How a value stays alive across a call where a task can be stopped, calls of C libraries, buffers (linear memory), what `twk test` needs before a call that others can notice (`TW_OUTSIDE_CALL`), and tables for stack traces from `lines`. What is missing is an error that names it.
+Calls of C libraries, `twk test` (which also needs something before each call that others can notice, `TW_OUTSIDE_CALL`), `call_indirect` and `f64.reinterpret_i32`, which the compiler never writes, and tables for stack traces from `lines`. All of these are an error that names
+what is missing, except for the traces: a program that ends with an error says which one, and not where. `twk run` does not use any of this yet.
 
 ## Later: code that is added to a running program
 
