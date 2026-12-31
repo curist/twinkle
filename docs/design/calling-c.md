@@ -63,6 +63,16 @@ It also does not know the types that a function like `printf` wants behind its n
 - **The trace of an error** starts at the call in the Twinkle file. The generated function has no place in the program, so it is left out like every function of a library.
 - **Text** can be `const char *` or `const unsigned char *`, which libraries use without a difference in meaning. A function that writes to its parameter takes no `String`.
 
+### Without generated C
+
+The native code generator has no C for clang to look at, but declarations are to be compared with the header there too. LuaJIT does not do this: the author copies the
+declarations into the program, and a mistake can crash it.
+
+**A proposal, not decided:** `twk` writes a small C file with only the declarations, and clang compares it with the header, as today. The same step can ask for the layout of structs and
+the values of constants, which the generator needs anyway. The answers go into a file of the project, for each system. So a program runs without a C compiler as long as its declarations are the
+ones in that file, and otherwise there is an error that says how to check them. To read headers ourselves would need a preprocessor and most of the declarations of C, with the
+extensions that system headers use.
+
 ## Calls that take long
 
 No keyword. Each call of C in a program with tasks says that its thread is outside, so it does not hold up a collection, and other threads go on with the other tasks. A program without tasks does not do this.
@@ -82,7 +92,8 @@ No keyword. Each call of C in a program with tasks says that its thread is outsi
 1. Numbers, pointers, strings, `from`, linking, errors from clang at the right place. **Built.**
 2. `out`, `Buffer`, C files of the project. **Built.**
 3. Long calls, together with several threads. **Built.** More in [Long calls](long-calls.md).
-4. Callbacks, structs, and bindings made from headers, when a program needs them. **A rule for callbacks:** the frames of C are on the stack of the thread, and the library may
+4. Callbacks, structs, and bindings made from headers. **They are built in the [native code generator](../plans/machine-code.md), not in the C backend,** which only gets
+   fixes once it is in `main`. **A rule for callbacks:** the frames of C are on the stack of the thread, and the library may
    have kept their addresses. So a task that waits inside of a callback can be copied aside like any other, but its thread is kept until the callback has returned, and runs no other task meanwhile.
 
 ## Other languages
