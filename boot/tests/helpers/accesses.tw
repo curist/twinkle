@@ -245,9 +245,14 @@ fn uses(when: String, e: Element) Vector<FuncDef> {
   })
 }
 
+// Whoever writes something that never changes has broken a promise, so there is nothing to compare.
 pub functions: Vector<FuncDef> = all_writes.flat_map(fn(w) {
-  (when, _) := w
-  elements.flat_map(fn(e) { uses(when, e) })
+  (when, writes) := w
+  if writes == .Never {
+    []
+  } else {
+    elements.flat_map(fn(e) { uses(when, e) })
+  }
 })
 
 pub calls: Vector<Expected> = functions.flat_map(fn(f) {

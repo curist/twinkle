@@ -1,9 +1,16 @@
 //! Calculates what a function in SSA form gives, for tests. Slow, and simple enough to be believed.
+//!
+//! It also stops where a right result would only be luck:
+//!
+//! - An address inside of an object is used behind a call or a `Check`, where the object can have moved. No object moves here.
+//! - A place is written that was read as one that never changes.
+//! - A value that `without_known_values` has remembered is not the one that the left out step gives now, or somebody else could have changed it
+//!   meanwhile. `left_out.tw` puts these comparisons into the function. Only one task runs here, so nobody has.
 
 use compiler.codegen.native.objects.{InState, bytes_of}
 use compiler.codegen.native.ssa.{
-  Address, Arithmetic, BlockId, Comparison, FloatArithmetic, Function, Kind, OneOperand, Op,
-  TrapReason, Value, Width,
+  Address, Arithmetic, BlockId, Callee, Comparison, FloatArithmetic, Function, Kind, OneOperand, Op,
+  Step, TrapReason, Value, Width,
 }
 use compiler.codegen.native.symbols.{variable_of_c}
 
@@ -23,6 +30,19 @@ pub type Memory = .{
   symbols: Dict<Int, String>,
   constants: Dict<Int, Vector<Byte>>,
   next: Int,
+  // How often objects could have moved, and how often others could have changed something.
+  moves: Int,
+  changes: Int,
+  // The places that were read as ones that never change.
+  fixed: Dict<Int, Bool>,
+}
+
+/// What values are besides their number, by their ids.
+type Origins = .{
+  // Of an address inside of an object, `moves` when it was made.
+  inside: Vector<Int?>,
+  // Of what was read and can change, `changes` at that time.
+  read: Vector<Int?>,
 }
 
 last_of_stack := (1 << 40) - 1
@@ -56,6 +76,9 @@ pub fn new_memory() Memory {
     symbols: Dict.new(),
     constants: Dict.new(),
     next: first_by_call,
+    moves: 0,
+    changes: 0,
+    fixed: Dict.new(),
   }
     .with_variable("tw_memory", linear_memory)
     .with_variable("tw_memory_size", 1 << 16)
@@ -98,6 +121,9 @@ fn write(m: Memory, at: Int, width: Width, n: Number) Memory {
     if reaches or i < size and m.at.has(at + i) {
       error("what is written to ${at} overlaps with something else")
     }
+  }
+  if m.fixed.has(at) {
+    error("${at} is written, which was read as something that never changes")
   }
   n = case width {
     .Byte1 => .I(int(n) & 0xFF),
@@ -202,6 +228,81 @@ fn from_bool(b: Bool) Number {
   )
 }
 
+fn may_change(m: Memory) Memory {
+  m.changes = .inc()
+  m
+}
+
+fn may_move(m: Memory) Memory {
+  m.moves = .inc()
+  m.may_change()
+}
+
+fn no_origins(f: Function) Origins {
+  .{ inside: Vector.make(f.kinds.len(), .None), read: Vector.make(f.kinds.len(), .None) }
+}
+
+/// Stops if one of the values is an address in an object that can have moved since.
+fn still_right(origins: Origins, values: Vector<Value>, m: Memory) Void {
+  for v in values {
+    case origins.inside[v.id] {
+      .Some(then) => if then != m.moves {
+        error("value ${v.id} is an address inside of an object, and is used behind a call")
+      },
+      .None => {},
+    }
+  }
+}
+
+fn with_step(origins: Origins, f: Function, s: Step, m: Memory) Origins {
+  is_inside := case s.op {
+    .Convert(.AsAddress, _) => true,
+    .Calculate(_, a, b) => f.kind_of(a) == .Int64
+      and (origins.inside[a.id].is_some() or origins.inside[b.id].is_some()),
+    _ => false,
+  }
+  if is_inside {
+    origins.inside[s.results[0].id] = .Some(m.moves)
+  }
+  case s.op {
+    .Read(_, _, .Sometimes) => origins.read[s.results[0].id] = .Some(m.changes),
+    .ReadCell(_, _) => origins.read[s.results[0].id] = .Some(m.changes),
+    _ => {},
+  }
+  origins
+}
+
+fn is_check(callee: Callee) Bool {
+  case callee {
+    .OfC(sym) => sym.starts_with("check_known"),
+    _ => false,
+  }
+}
+
+/// Compares what a left out step gives with the value that is used in its place.
+fn check_known(origins: Origins, again: Value, known: Value, values: Vector<Number>, m: Memory) Void {
+  if !same(values[again.id], values[known.id]) {
+    error(
+      "value ${known.id} is ${number_text(values[known.id])}, and would be ${number_text(
+        values[again.id],
+      )} now",
+    )
+  }
+  case origins.read[again.id] {
+    .Some(_) => if origins.read[known.id] != .Some(m.changes) {
+      error("value ${known.id} is remembered, and others can have changed it")
+    },
+    .None => {},
+  }
+}
+
+fn number_text(n: Number) String {
+  case n {
+    .I(n) => "${n}",
+    .F(x) => "${x}",
+  }
+}
+
 /// More blocks than any function here needs. A mistake can make a loop endless, and has to be said.
 most_blocks := 20000000
 
@@ -217,6 +318,7 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
 ) {
   f := program[name].unwrap()
   values := Vector.make(f.kinds.len(), Number.I(0))
+  origins := no_origins(f)
   at := BlockId.{ id: 0 }
   incoming := args
   for _ in 0..most_blocks {
@@ -225,8 +327,13 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
       values[p.id] = incoming[i]
     }
     for step in block.steps {
+      origins.still_right(step.op.used(), memory)
       case step.op {
         .Call(callee, args) => {
+          if is_check(callee) {
+            check_known(origins, args[0], args[1], values, memory)
+            continue
+          }
           arguments := args.map(fn(v) { values[v.id] })
           (after, outcome) := case callee {
             .Known(sym) => run_in(memory, program, sym, arguments),
@@ -238,7 +345,7 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
               called_in_c(memory, sym, arguments)
             },
           }
-          memory = after
+          memory = after.may_move()
           case outcome {
             .Gives(results) => {
               for v, i in step.results {
@@ -248,18 +355,25 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
             _ => return (memory, outcome),
           }
         },
-        .Read(place, width, _) => values[step.results[0].id] = memory.read(
-          address(place, values),
-          width,
-        ),
+        .Read(place, width, changes) => {
+          at := address(place, values)
+          values[step.results[0].id] = memory.read(at, width)
+          if changes == .Never {
+            memory.fixed[at] = true
+          }
+        },
         .Write(place, width, v) => memory = .write(address(place, values), width, values[v.id]),
         // Only one task runs here, so the order says nothing.
         .Publish(place, width, v) => memory = .write(address(place, values), width, values[v.id]),
-        .ReadCell(place, width) => values[step.results[0].id] = memory.read(
+        .ReadCell(place, width) => {
+          memory = .may_change()
+          values[step.results[0].id] = memory.read(address(place, values), width)
+        },
+        .WriteCell(place, width, v) => memory = .may_change().write(
           address(place, values),
           width,
+          values[v.id],
         ),
-        .WriteCell(place, width, v) => memory = .write(address(place, values), width, values[v.id]),
         .Swap(place, width, old, new) => {
           at := address(place, values)
           fits := same(memory.read(at, width), values[old.id])
@@ -267,8 +381,9 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
             memory = .write(at, width, values[new.id])
           }
           values[step.results[0].id] = from_bool(fits)
+          memory = .may_change()
         },
-        .Check => {},
+        .Check => memory = .may_move(),
         .AddressOf(symbol) => {
           (after, at) := memory.address_of(symbol)
           memory = after
@@ -281,7 +396,9 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
           fn(v) { values[v.id] },
         ),
       }
+      origins = .with_step(f, step, memory)
     }
+    origins.still_right(block.end.used_at_end(), memory)
     case block.end {
       .Go(jump) => {
         incoming = jump.args.map(fn(v) { values[v.id] })
@@ -318,6 +435,7 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
         }
         f = program[name].unwrap()
         values = Vector.make(f.kinds.len(), .I(0))
+        origins = no_origins(f)
         incoming = arguments
         at = .{ id: 0 }
       },
