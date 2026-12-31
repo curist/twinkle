@@ -157,7 +157,7 @@ fn parse_number(input: String, i: Int) Result<ParseResult<Json>, String> {
 
   text := input.slice(i, j)
 
-  whole := if has_float_part {
+  whole: Int? = if has_float_part {
     .None
   } else {
     Int.from_string(text)

@@ -31,7 +31,7 @@ pub fn code_action(
   diagnostics: Vector<json.Json>,
   is_preferred: Bool,
 ) json.Json {
-  fields := [
+  fields: Vector<(String, json.Json)> = [
     ("title", .Str(title)),
     ("kind", .Str(kind)),
     ("edit", edit),
