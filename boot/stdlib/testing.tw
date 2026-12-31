@@ -15,8 +15,8 @@
 //! which exits non-zero when any test fails. Reporting honors `TWK_TEST_FILTER`,
 //! `TWK_TEST_REPORT=verbose` or `costs`, and `NO_COLOR`.
 
-use @std.date
 use @std.proc
+use @std.time
 
 // Whether the host tells the user how many tests passed, failed and were left out. `twk test` does, for all programs together.
 extern twinkle_runtime fn tests_ran(passed: Int, failed: Int, left_out: Int) Bool
@@ -37,8 +37,7 @@ pub type Report = { Compact, Verbose, Costs }
 /// the `report` says.
 pub type RunOptions = .{ filter: String?, color: Bool, report: Report }
 
-/// Aggregate counts for a run: `total` tests, plus how many `passed`, `failed`,
-/// and were `filtered` out.
+/// How many tests of a run passed, failed, and were filtered out, for `totals`.
 pub type RunStats = .{ total: Int, passed: Int, failed: Int, filtered: Int }
 
 type FailedTest = .{ suite_name: String, test_name: String, message: String }
@@ -171,29 +170,7 @@ pub fn run(s: Suite) Bool {
 
 /// Run `s` with explicit `opts`. Returns true when no test failed.
 pub fn run_with(s: Suite, opts: RunOptions) Bool {
-  s.suite_stats_with(opts).failed == 0
-}
-
-/// Run `s` with default options and return its `RunStats`.
-pub fn suite_stats(s: Suite) RunStats {
-  s.suite_stats_with(default_options())
-}
-
-/// Run `s` with explicit `opts`, print its report, and return its `RunStats`.
-pub fn suite_stats_with(s: Suite, opts: RunOptions) RunStats {
-  if opts.report != .Verbose {
-    opts.print_compact_filter()
-  }
-
-  result := opts.run_suite(s)
-
-  if opts.report != .Verbose {
-    opts.finish_compact_run(result.failures, result.stats.passed + result.stats.failed)
-    opts.print_costs(result.costs)
-    println(totals(result.stats, opts.color))
-  }
-
-  result.stats
+  run_suites([s], opts).failed == 0
 }
 
 fn print_suite_header(opts: RunOptions, s: Suite) Void {
@@ -266,7 +243,7 @@ fn finish_compact_run(opts: RunOptions, failures: Vector<FailedTest>, executed: 
 // 0 where nobody asked for times.
 fn clock(opts: RunOptions) Float {
   case opts.report {
-    .Costs => date.now(),
+    .Costs => time.now(),
     .Compact => 0.0,
     .Verbose => 0.0,
   }
@@ -379,10 +356,9 @@ pub fn run_all(suites: Vector<Suite>) Void {
   run_all_with(suites, default_options())
 }
 
-/// Run every suite with default options and return the combined `RunStats`
-/// without exiting.
-pub fn run_all_stats(suites: Vector<Suite>) RunStats {
-  run_all_stats_with(suites, default_options())
+/// Like `run_all`, but tells whether all tests passed instead of ending the program, for one that has to clean up first.
+pub fn all_pass(suites: Vector<Suite>) Bool {
+  run_suites(suites, default_options()).failed == 0
 }
 
 /// The last line of a report, which says how many tests ran, failed and were left out by the filter.
@@ -405,15 +381,8 @@ pub fn totals(stats: RunStats, color: Bool) String {
   bold(color, line)
 }
 
-/// Run every suite with explicit `opts`, print the combined report, and return
-/// the combined `RunStats` without exiting.
-pub fn run_all_stats_with(suites: Vector<Suite>, opts: RunOptions) RunStats {
-  stats := opts.run_suites(suites)
-  println(totals(stats, opts.color))
-  stats
-}
-
-fn run_suites(opts: RunOptions, suites: Vector<Suite>) RunStats {
+// Runs every suite and prints the combined report.
+fn run_suites(suites: Vector<Suite>, opts: RunOptions) RunStats {
   total := 0
   passed := 0
   failed := 0
@@ -448,7 +417,7 @@ fn run_suites(opts: RunOptions, suites: Vector<Suite>) RunStats {
 /// Run every suite with explicit `opts` and exit the process non-zero if any
 /// test failed.
 pub fn run_all_with(suites: Vector<Suite>, opts: RunOptions) Void {
-  st := opts.run_suites(suites)
+  st := run_suites(suites, opts)
 
   if !twinkle_runtime.tests_ran(st.passed, st.failed, st.filtered) {
     println(totals(st, opts.color))

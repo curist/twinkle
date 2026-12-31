@@ -1,0 +1,705 @@
+//! HTML as values. An element is a function, and so are a component and a layout. Attributes are methods.
+//!
+//! ```tw
+//! use @std.html.{Html, a, li, text, ul}
+//!
+//! fn links(names: Vector<String>) Html {
+//!   ul(names.map(fn(name) { li([a([text(name)]).href("/users/${name}")]) })).class("list")
+//! }
+//!
+//! println(links(["ada", "bob"]).render())
+//! ```
+//!
+//! Text and values of attributes are escaped, so no input can become a tag. `raw` is the only way around that. A link is written as
+//! it is, though: one from outside can begin with `javascript:`. Nothing here checks which element may be inside which.
+
+/// A piece of HTML: an element, a text, or several of them.
+pub opaque type Html = { Text(String), Raw(String), Fragment(Vector<Html>), Element(Element) }
+
+type Element = .{ name: String, attributes: Vector<Attribute>, children: Vector<Html> }
+
+// Without a value for a flag.
+type Attribute = .{ name: String, value: String? }
+
+/// A text, in which nothing is a tag.
+pub fn text(s: String) Html {
+  .Text(s)
+}
+
+/// HTML that is written as it is. Whoever makes it answers for what is in it.
+pub fn raw(s: String) Html {
+  .Raw(s)
+}
+
+/// Several pieces beside each other, without an element around them. `fragment([])` is nothing.
+pub fn fragment(children: Vector<Html>) Html {
+  .Fragment(children)
+}
+
+/// An element that has no function of its own, such as those of SVG and custom ones. The name must be one: it is not escaped.
+pub fn element(name: String, children: Vector<Html>) Html {
+  if name.is_empty() or !name[0].is_alpha() or !name.utf8_bytes().all(fits_a_name) {
+    error("html: '${name}' is no name of an element")
+  }
+  if is_void(name) and !children.is_empty() {
+    error("html: `${name}` takes no children")
+  }
+  tag(name, children)
+}
+
+fn tag(name: String, children: Vector<Html>) Html {
+  .Element(.{ name, attributes: [], children })
+}
+
+// ── Attributes ─────────────────────────────────────────────────────────
+
+/// Set an attribute that has no method of its own, such as `type`. One that is there already gets the new value.
+///
+/// Only elements have attributes. For anything else this is an error, and so is a name that cannot be one.
+pub fn attr(node: Html, name: String, value: String) Html {
+  node.set(.{ name, value: .Some(value) })
+}
+
+/// Set an attribute without a value, such as `checked`.
+pub fn flag(node: Html, name: String) Html {
+  node.set(.{ name, value: .None })
+}
+
+fn set(node: Html, attribute: Attribute) Html {
+  if attribute.name.is_empty() or !attribute.name.utf8_bytes().all(fits_a_name) {
+    error("html: '${attribute.name}' is no name of an attribute")
+  }
+  case node {
+    .Element(it) => {
+      wanted := attribute.name.to_ascii_lower()
+      case it.attributes.position(fn(old) { old.name.to_ascii_lower() == wanted }) {
+        .Some(i) => it.attributes[i] = attribute,
+        .None => it.attributes = .append(attribute),
+      }
+      .Element(it)
+    },
+    _ => error("html: only an element has attributes, and `${attribute.name}` is not on one"),
+  }
+}
+
+pub fn id(node: Html, value: String) Html {
+  node.attr("id", value)
+}
+
+pub fn class(node: Html, value: String) Html {
+  node.attr("class", value)
+}
+
+pub fn lang(node: Html, value: String) Html {
+  node.attr("lang", value)
+}
+
+pub fn href(node: Html, value: String) Html {
+  node.attr("href", value)
+}
+
+pub fn rel(node: Html, value: String) Html {
+  node.attr("rel", value)
+}
+
+pub fn src(node: Html, value: String) Html {
+  node.attr("src", value)
+}
+
+pub fn alt(node: Html, value: String) Html {
+  node.attr("alt", value)
+}
+
+pub fn name(node: Html, value: String) Html {
+  node.attr("name", value)
+}
+
+pub fn value(node: Html, value: String) Html {
+  node.attr("value", value)
+}
+
+pub fn placeholder(node: Html, value: String) Html {
+  node.attr("placeholder", value)
+}
+
+pub fn action(node: Html, value: String) Html {
+  node.attr("action", value)
+}
+
+pub fn method(node: Html, value: String) Html {
+  node.attr("method", value)
+}
+
+pub fn content(node: Html, value: String) Html {
+  node.attr("content", value)
+}
+
+// ── From values to text ────────────────────────────────────────────────
+
+/// What a browser gets, for a part of a page.
+pub fn render(node: Html) String {
+  node.write([]).join("")
+}
+
+/// The same for a whole page, with `<!DOCTYPE html>` before it.
+pub fn render_document(page: Html) String {
+  "<!DOCTYPE html>\n${page.render()}"
+}
+
+fn write(node: Html, out: Vector<String>) Vector<String> {
+  case node {
+    .Text(s) => out.append(escape(s)),
+    .Raw(s) => out.append(s),
+    .Fragment(children) => write_all(children, out),
+    .Element(it) => {
+      out = .append("<${it.name}")
+      for attribute in it.attributes {
+        out = .append(
+          case attribute.value {
+            .Some(value) => " ${attribute.name}=\"${escape(value)}\"",
+            .None => " ${attribute.name}",
+          },
+        )
+      }
+      out = .append(">")
+      if is_void(it.name) {
+        return out
+      }
+      if loses_a_line_break(it.name) and first_byte(it.children) == .Some('\n') {
+        out = .append("\n")
+      }
+      write_all(it.children, out).append("</${it.name}>")
+    },
+  }
+}
+
+fn write_all(nodes: Vector<Html>, out: Vector<String>) Vector<String> {
+  for node in nodes {
+    out = node.write(out)
+  }
+  out
+}
+
+fn escape(s: String) String {
+  s
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+    .replace("\"", "&quot;")
+    .replace("'", "&#39;")
+}
+
+// Elements without an end, which can have nothing inside.
+fn is_void(name: String) Bool {
+  case name.to_ascii_lower() {
+    "area" => true,
+    "base" => true,
+    "br" => true,
+    "col" => true,
+    "embed" => true,
+    "hr" => true,
+    "img" => true,
+    "input" => true,
+    "link" => true,
+    "meta" => true,
+    "source" => true,
+    "track" => true,
+    "wbr" => true,
+    _ => false,
+  }
+}
+
+// A browser leaves out a line break right after the start of these.
+fn loses_a_line_break(name: String) Bool {
+  case name.to_ascii_lower() {
+    "pre" => true,
+    "textarea" => true,
+    _ => false,
+  }
+}
+
+// The first one that is written for these.
+fn first_byte(nodes: Vector<Html>) Byte? {
+  nodes.find_map(fn(node) {
+    case node {
+      .Text(s) => s.get(0),
+      .Raw(s) => s.get(0),
+      .Fragment(children) => first_byte(children),
+      .Element(_) => .Some('<'),
+    }
+  })
+}
+
+fn fits_a_name(b: Byte) Bool {
+  b.is_alnum() or b == '-' or b == '_' or b == ':' or b == '.'
+}
+
+// ── Elements ───────────────────────────────────────────────────────────
+
+// Without children.
+
+pub fn area() Html {
+  tag("area", [])
+}
+
+pub fn base() Html {
+  tag("base", [])
+}
+
+pub fn br() Html {
+  tag("br", [])
+}
+
+pub fn col() Html {
+  tag("col", [])
+}
+
+pub fn embed() Html {
+  tag("embed", [])
+}
+
+pub fn hr() Html {
+  tag("hr", [])
+}
+
+pub fn img() Html {
+  tag("img", [])
+}
+
+pub fn input() Html {
+  tag("input", [])
+}
+
+pub fn link() Html {
+  tag("link", [])
+}
+
+pub fn meta() Html {
+  tag("meta", [])
+}
+
+pub fn source() Html {
+  tag("source", [])
+}
+
+pub fn track() Html {
+  tag("track", [])
+}
+
+pub fn wbr() Html {
+  tag("wbr", [])
+}
+
+// The whole page.
+
+pub fn html(children: Vector<Html>) Html {
+  tag("html", children)
+}
+
+pub fn head(children: Vector<Html>) Html {
+  tag("head", children)
+}
+
+pub fn title(children: Vector<Html>) Html {
+  tag("title", children)
+}
+
+pub fn body(children: Vector<Html>) Html {
+  tag("body", children)
+}
+
+// Its parts.
+
+pub fn article(children: Vector<Html>) Html {
+  tag("article", children)
+}
+
+pub fn section(children: Vector<Html>) Html {
+  tag("section", children)
+}
+
+pub fn nav(children: Vector<Html>) Html {
+  tag("nav", children)
+}
+
+pub fn aside(children: Vector<Html>) Html {
+  tag("aside", children)
+}
+
+pub fn h1(children: Vector<Html>) Html {
+  tag("h1", children)
+}
+
+pub fn h2(children: Vector<Html>) Html {
+  tag("h2", children)
+}
+
+pub fn h3(children: Vector<Html>) Html {
+  tag("h3", children)
+}
+
+pub fn h4(children: Vector<Html>) Html {
+  tag("h4", children)
+}
+
+pub fn h5(children: Vector<Html>) Html {
+  tag("h5", children)
+}
+
+pub fn h6(children: Vector<Html>) Html {
+  tag("h6", children)
+}
+
+pub fn hgroup(children: Vector<Html>) Html {
+  tag("hgroup", children)
+}
+
+pub fn header(children: Vector<Html>) Html {
+  tag("header", children)
+}
+
+pub fn footer(children: Vector<Html>) Html {
+  tag("footer", children)
+}
+
+pub fn address(children: Vector<Html>) Html {
+  tag("address", children)
+}
+
+pub fn main(children: Vector<Html>) Html {
+  tag("main", children)
+}
+
+pub fn search(children: Vector<Html>) Html {
+  tag("search", children)
+}
+
+// Blocks.
+
+pub fn p(children: Vector<Html>) Html {
+  tag("p", children)
+}
+
+pub fn pre(children: Vector<Html>) Html {
+  tag("pre", children)
+}
+
+pub fn blockquote(children: Vector<Html>) Html {
+  tag("blockquote", children)
+}
+
+pub fn ol(children: Vector<Html>) Html {
+  tag("ol", children)
+}
+
+pub fn ul(children: Vector<Html>) Html {
+  tag("ul", children)
+}
+
+pub fn menu(children: Vector<Html>) Html {
+  tag("menu", children)
+}
+
+pub fn li(children: Vector<Html>) Html {
+  tag("li", children)
+}
+
+pub fn dl(children: Vector<Html>) Html {
+  tag("dl", children)
+}
+
+pub fn dt(children: Vector<Html>) Html {
+  tag("dt", children)
+}
+
+pub fn dd(children: Vector<Html>) Html {
+  tag("dd", children)
+}
+
+pub fn figure(children: Vector<Html>) Html {
+  tag("figure", children)
+}
+
+pub fn figcaption(children: Vector<Html>) Html {
+  tag("figcaption", children)
+}
+
+pub fn div(children: Vector<Html>) Html {
+  tag("div", children)
+}
+
+// In a line.
+
+pub fn a(children: Vector<Html>) Html {
+  tag("a", children)
+}
+
+pub fn em(children: Vector<Html>) Html {
+  tag("em", children)
+}
+
+pub fn strong(children: Vector<Html>) Html {
+  tag("strong", children)
+}
+
+pub fn small(children: Vector<Html>) Html {
+  tag("small", children)
+}
+
+pub fn s(children: Vector<Html>) Html {
+  tag("s", children)
+}
+
+pub fn cite(children: Vector<Html>) Html {
+  tag("cite", children)
+}
+
+pub fn q(children: Vector<Html>) Html {
+  tag("q", children)
+}
+
+pub fn dfn(children: Vector<Html>) Html {
+  tag("dfn", children)
+}
+
+pub fn abbr(children: Vector<Html>) Html {
+  tag("abbr", children)
+}
+
+pub fn ruby(children: Vector<Html>) Html {
+  tag("ruby", children)
+}
+
+pub fn rt(children: Vector<Html>) Html {
+  tag("rt", children)
+}
+
+pub fn rp(children: Vector<Html>) Html {
+  tag("rp", children)
+}
+
+pub fn data(children: Vector<Html>) Html {
+  tag("data", children)
+}
+
+pub fn time(children: Vector<Html>) Html {
+  tag("time", children)
+}
+
+pub fn code(children: Vector<Html>) Html {
+  tag("code", children)
+}
+
+pub fn var(children: Vector<Html>) Html {
+  tag("var", children)
+}
+
+pub fn samp(children: Vector<Html>) Html {
+  tag("samp", children)
+}
+
+pub fn kbd(children: Vector<Html>) Html {
+  tag("kbd", children)
+}
+
+pub fn sub(children: Vector<Html>) Html {
+  tag("sub", children)
+}
+
+pub fn sup(children: Vector<Html>) Html {
+  tag("sup", children)
+}
+
+pub fn i(children: Vector<Html>) Html {
+  tag("i", children)
+}
+
+pub fn b(children: Vector<Html>) Html {
+  tag("b", children)
+}
+
+pub fn u(children: Vector<Html>) Html {
+  tag("u", children)
+}
+
+pub fn mark(children: Vector<Html>) Html {
+  tag("mark", children)
+}
+
+pub fn bdi(children: Vector<Html>) Html {
+  tag("bdi", children)
+}
+
+pub fn bdo(children: Vector<Html>) Html {
+  tag("bdo", children)
+}
+
+pub fn span(children: Vector<Html>) Html {
+  tag("span", children)
+}
+
+pub fn ins(children: Vector<Html>) Html {
+  tag("ins", children)
+}
+
+pub fn del(children: Vector<Html>) Html {
+  tag("del", children)
+}
+
+// Pictures and media.
+
+pub fn picture(children: Vector<Html>) Html {
+  tag("picture", children)
+}
+
+pub fn iframe(children: Vector<Html>) Html {
+  tag("iframe", children)
+}
+
+pub fn object(children: Vector<Html>) Html {
+  tag("object", children)
+}
+
+pub fn video(children: Vector<Html>) Html {
+  tag("video", children)
+}
+
+pub fn audio(children: Vector<Html>) Html {
+  tag("audio", children)
+}
+
+pub fn map(children: Vector<Html>) Html {
+  tag("map", children)
+}
+
+pub fn canvas(children: Vector<Html>) Html {
+  tag("canvas", children)
+}
+
+// Tables.
+
+pub fn table(children: Vector<Html>) Html {
+  tag("table", children)
+}
+
+pub fn caption(children: Vector<Html>) Html {
+  tag("caption", children)
+}
+
+pub fn colgroup(children: Vector<Html>) Html {
+  tag("colgroup", children)
+}
+
+pub fn tbody(children: Vector<Html>) Html {
+  tag("tbody", children)
+}
+
+pub fn thead(children: Vector<Html>) Html {
+  tag("thead", children)
+}
+
+pub fn tfoot(children: Vector<Html>) Html {
+  tag("tfoot", children)
+}
+
+pub fn tr(children: Vector<Html>) Html {
+  tag("tr", children)
+}
+
+pub fn td(children: Vector<Html>) Html {
+  tag("td", children)
+}
+
+pub fn th(children: Vector<Html>) Html {
+  tag("th", children)
+}
+
+// Forms.
+
+pub fn form(children: Vector<Html>) Html {
+  tag("form", children)
+}
+
+pub fn label(children: Vector<Html>) Html {
+  tag("label", children)
+}
+
+pub fn button(children: Vector<Html>) Html {
+  tag("button", children)
+}
+
+pub fn select(children: Vector<Html>) Html {
+  tag("select", children)
+}
+
+pub fn datalist(children: Vector<Html>) Html {
+  tag("datalist", children)
+}
+
+pub fn optgroup(children: Vector<Html>) Html {
+  tag("optgroup", children)
+}
+
+pub fn option(children: Vector<Html>) Html {
+  tag("option", children)
+}
+
+pub fn textarea(children: Vector<Html>) Html {
+  tag("textarea", children)
+}
+
+pub fn output(children: Vector<Html>) Html {
+  tag("output", children)
+}
+
+pub fn progress(children: Vector<Html>) Html {
+  tag("progress", children)
+}
+
+pub fn meter(children: Vector<Html>) Html {
+  tag("meter", children)
+}
+
+pub fn fieldset(children: Vector<Html>) Html {
+  tag("fieldset", children)
+}
+
+pub fn legend(children: Vector<Html>) Html {
+  tag("legend", children)
+}
+
+// Parts that open.
+
+pub fn details(children: Vector<Html>) Html {
+  tag("details", children)
+}
+
+pub fn summary(children: Vector<Html>) Html {
+  tag("summary", children)
+}
+
+pub fn dialog(children: Vector<Html>) Html {
+  tag("dialog", children)
+}
+
+// Scripts and templates. What is in `script` and `style` is no text of HTML: give it as `raw`.
+
+pub fn script(children: Vector<Html>) Html {
+  tag("script", children)
+}
+
+pub fn style(children: Vector<Html>) Html {
+  tag("style", children)
+}
+
+pub fn noscript(children: Vector<Html>) Html {
+  tag("noscript", children)
+}
+
+pub fn template(children: Vector<Html>) Html {
+  tag("template", children)
+}
+
+pub fn slot(children: Vector<Html>) Html {
+  tag("slot", children)
+}

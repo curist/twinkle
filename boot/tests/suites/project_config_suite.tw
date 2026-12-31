@@ -69,6 +69,17 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "names can have any letters",
+      fn() {
+        cfg := try config.parse(
+          "[project]\nname = \"é日\"\nentries = [\"é/日.tw\", \"b.tw\"]\n",
+        )
+        try assert.equal(cfg.name, .Some("é日"))
+        try assert.equal(cfg.project_entries, ["é/日.tw", "b.tw"])
+        .Ok
+      },
+    )
+    .test(
       "project section name and entries parse",
       fn() {
         cfg := try config.parse(

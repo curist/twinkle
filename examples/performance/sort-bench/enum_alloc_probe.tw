@@ -1,4 +1,4 @@
-use @std.date
+use @std.time
 
 // Isolates the cost of producing+consuming a comparison result as an enum
 // (nullary variant => StructNew per call) vs as a bare Int (unboxed, no alloc).
@@ -12,7 +12,7 @@ use @std.date
 //   - Cmp3             : user-defined nullary-only enum
 //   - Option<Int>      : payloaded enum (can't be folded to a bare i32)
 fn print_time(label: String, start: Float, guard: Int) Void {
-  println("${label}: ${date.now() - start}ms (checksum ${guard})")
+  println("${label}: ${time.now() - start}ms (checksum ${guard})")
 }
 
 // ── Int return (no allocation) ──────────────────────────────────────────────
@@ -100,7 +100,7 @@ fn bench(reps: Int) Void {
   n := 1000
 
   // A. Int return, direct call — no enum.
-  start_a := date.now()
+  start_a := time.now()
   acc_a := 0
 
   for i in range(reps) {
@@ -112,7 +112,7 @@ fn bench(reps: Int) Void {
   print_time("A int  return  direct      ", start_a, acc_a)
 
   // B. Order return, direct call (inlinable — may let the optimizer fuse).
-  start_b := date.now()
+  start_b := time.now()
   acc_b := 0
 
   for i in range(reps) {
@@ -124,7 +124,7 @@ fn bench(reps: Int) Void {
   print_time("B Order return direct      ", start_b, acc_b)
 
   // C. Custom nullary enum, direct call.
-  start_c := date.now()
+  start_c := time.now()
   acc_c := 0
 
   for i in range(reps) {
@@ -137,7 +137,7 @@ fn bench(reps: Int) Void {
 
   // D. Int return via closure value (mirrors sort_by's comparator boundary).
   cmpi := fn(a: Int, b: Int) Int { cmp_int(a, b) }
-  start_d := date.now()
+  start_d := time.now()
   acc_d := 0
 
   for i in range(reps) {
@@ -150,7 +150,7 @@ fn bench(reps: Int) Void {
 
   // E. Order return via closure value (this is exactly the sort_by shape).
   cmpo := fn(a: Int, b: Int) Order { cmp_ord(a, b) }
-  start_e := date.now()
+  start_e := time.now()
   acc_e := 0
 
   for i in range(reps) {
@@ -163,7 +163,7 @@ fn bench(reps: Int) Void {
 
   // F. Payloaded enum via closure.
   cmpx := fn(a: Int, b: Int) Option<Int> { cmp_opt(a, b) }
-  start_f := date.now()
+  start_f := time.now()
   acc_f := 0
 
   for i in range(reps) {

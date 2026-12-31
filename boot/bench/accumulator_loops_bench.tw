@@ -1,7 +1,7 @@
 //! Loops that fill a string or a vector, and loops that write one: the shapes that regions with
 //! growable storage are for. Prints the fastest of several runs and a checksum.
 
-use @std.date
+use @std.time
 
 fn str_loop(n: Int) Int {
   s := ""
@@ -122,9 +122,9 @@ fn time(name: String, f: fn() Int) Void {
   best := 1000000000.0
   sum := 0
   for _ in 0..15 {
-    t := date.now()
+    t := time.now()
     sum = f()
-    took := date.now() - t
+    took := time.now() - t
     if took < best {
       best = took
     }

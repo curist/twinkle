@@ -5,6 +5,7 @@
 //! applies all rewrites, `--fix-<rule>` applies one. build/check never run this.
 
 use @std.fs
+use @std.json
 use @std.path
 use @std.proc
 
@@ -18,7 +19,6 @@ use compiler.query.cache as query_cache
 use compiler.query.progress as query_progress
 use lib.argparse.app.{ParseResult}
 use lib.argparse.style
-use lib.json
 use lib.module.loader
 use lib.project.context
 use lib.source.identity
@@ -61,27 +61,27 @@ fn parse_fix_edits(data: json.Json?) Vector<FixEdit> {
     .Some(v) => v,
     .None => return out,
   }
-  fixes := case json.decode(value, json.field("fixes", json.list(json.raw()))) {
+  fixes := case json.field("fixes", json.raw().list()).decode(value) {
     .Ok(v) => v,
     .Err(_) => return out,
   }
 
   for fix_obj in fixes.slice((fixes.len() - 1).max(0), fixes.len()) {
-    edits := case json.decode(fix_obj, json.field("edits", json.list(json.raw()))) {
+    edits := case json.field("edits", json.raw().list()).decode(fix_obj) {
       .Ok(v) => v,
       .Err(_) => continue,
     }
 
     for edit in edits {
-      start := case json.decode(edit, json.field("start", json.int())) {
+      start := case json.field("start", json.int()).decode(edit) {
         .Ok(s) => s,
         .Err(_) => continue,
       }
-      end := case json.decode(edit, json.field("end", json.int())) {
+      end := case json.field("end", json.int()).decode(edit) {
         .Ok(e) => e,
         .Err(_) => continue,
       }
-      replacement := case json.decode(edit, json.field("replacement", json.string())) {
+      replacement := case json.field("replacement", json.string()).decode(edit) {
         .Ok(r) => r,
         .Err(_) => continue,
       }

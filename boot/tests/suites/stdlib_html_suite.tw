@@ -1,0 +1,379 @@
+//! `@std.html`: what is written for values, and that no text of a user can become a tag or an attribute.
+
+use @std.html
+use @std.html.{Html, a, body, br, div, h1, head, input, li, p, pre, text, textarea, title, ul}
+use @std.testing.assert as assert
+use @std.testing as runner
+
+type User = .{ id: Int, name: String }
+
+// A component is a function. These are the ones of docs/design/web.md.
+fn user_row(u: User) Html {
+  li([a([text(u.name)]).href("/users/${u.id}")])
+}
+
+fn page(users: Vector<User>) Html {
+  div([h1([text("Users")]), ul(users.map(user_row)).class("list")]).class("page")
+}
+
+// What the error says, which ends the program outside of a task.
+fn mistake(work: fn() Html) String {
+  case Task.spawn(fn() { work().render() }).try_await() {
+    .Ok(written) => "no mistake: ${written}",
+    .Err(message) => message,
+  }
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("@std.html")
+    .test(
+      "a page of components",
+      fn() {
+        written := page([.{ id: 7, name: "Ada" }, .{ id: 8, name: "Bob" }]).render()
+        try assert.equal(
+          written,
+          "<div class=\"page\"><h1>Users</h1><ul class=\"list\"><li><a href=\"/users/7\">Ada</a></li><li><a href=\"/users/8\">Bob</a></li></ul></div>",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "text is escaped",
+      fn() {
+        try assert.equal(
+          text("<script>\"a\" & 'b'</script>é").render(),
+          "&lt;script&gt;&quot;a&quot; &amp; &#39;b&#39;&lt;/script&gt;é",
+        )
+        try assert.equal(text("&amp;").render(), "&amp;amp;")
+        try assert.equal(text("").render(), "")
+        .Ok
+      },
+    )
+    .test(
+      "values of attributes are escaped",
+      fn() {
+        try assert.equal(
+          a([]).href("\"><script>").attr("title", "it's & more").render(),
+          "<a href=\"&quot;&gt;&lt;script&gt;\" title=\"it&#39;s &amp; more\"></a>",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "raw is not escaped",
+      fn() {
+        try assert.equal(p([html.raw("<b>&amp;</b>")]).render(), "<p><b>&amp;</b></p>")
+        .Ok
+      },
+    )
+    .test(
+      "a fragment has no tag of its own",
+      fn() {
+        both := html.fragment([text("a"), p([text("b")]), html.fragment([])])
+        try assert.equal(both.render(), "a<p>b</p>")
+        try assert.equal(div([both]).render(), "<div>a<p>b</p></div>")
+        .Ok
+      },
+    )
+    .test(
+      "void elements have no end",
+      fn() {
+        try assert.equal(
+          p([text("a"), br(), input().name("q").value("")]).render(),
+          "<p>a<br><input name=\"q\" value=\"\"></p>",
+        )
+        try assert.equal(html.element("BR", []).render(), "<BR>")
+        .Ok
+      },
+    )
+    .test(
+      "every void element of HTML is one",
+      fn() {
+        void: Vector<Html> = [
+          html.area(),
+          html.base(),
+          html.br(),
+          html.col(),
+          html.embed(),
+          html.hr(),
+          html.img(),
+          html.input(),
+          html.link(),
+          html.meta(),
+          html.source(),
+          html.track(),
+          html.wbr(),
+        ]
+        try assert.equal(
+          html.fragment(void).render(),
+          "<area><base><br><col><embed><hr><img><input><link><meta><source><track><wbr>",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "a flag has no value",
+      fn() {
+        try assert.equal(
+          input().attr("type", "checkbox").flag("checked").render(),
+          "<input type=\"checkbox\" checked>",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "an attribute is there once",
+      fn() {
+        try assert.equal(
+          p([]).class("a").id("x").class("b").render(),
+          "<p class=\"b\" id=\"x\"></p>",
+        )
+        try assert.equal(p([]).attr("Class", "a").class("b").render(), "<p class=\"b\"></p>")
+        try assert.equal(p([]).flag("hidden").attr("hidden", "x").render(), "<p hidden=\"x\"></p>")
+        .Ok
+      },
+    )
+    .test(
+      "attributes with methods",
+      fn() {
+        all := div([])
+          .id("1")
+          .class("2")
+          .lang("3")
+          .href("4")
+          .rel("5")
+          .src("6")
+          .alt("7")
+          .name("8")
+          .value("9")
+          .placeholder("10")
+          .action("11")
+          .method("12")
+          .content("13")
+        try assert.equal(
+          all.render(),
+          "<div id=\"1\" class=\"2\" lang=\"3\" href=\"4\" rel=\"5\" src=\"6\" alt=\"7\" name=\"8\" value=\"9\" placeholder=\"10\" action=\"11\" method=\"12\" content=\"13\"></div>",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "a value keeps its versions",
+      fn() {
+        plain := p([text("x")])
+        marked := plain.class("m")
+        try assert.equal(plain.render(), "<p>x</p>")
+        try assert.equal(marked.render(), "<p class=\"m\">x</p>")
+        .Ok
+      },
+    )
+    .test(
+      "a line break at the start of pre and textarea stays",
+      // Browsers leave out the first one.
+      fn() {
+        try assert.equal(textarea([text("\na")]).render(), "<textarea>\n\na</textarea>")
+        try assert.equal(pre([html.fragment([text(""), text("\n")])]).render(), "<pre>\n\n</pre>")
+        try assert.equal(pre([text("a\n")]).render(), "<pre>a\n</pre>")
+        try assert.equal(pre([html.b([text("\na")])]).render(), "<pre><b>\na</b></pre>")
+        try assert.equal(div([text("\na")]).render(), "<div>\na</div>")
+        .Ok
+      },
+    )
+    .test(
+      "a whole page begins with its doctype",
+      fn() {
+        whole := html.html([head([title([text("T")])]), body([])]).lang("en")
+        try assert.equal(
+          whole.render_document(),
+          "<!DOCTYPE html>\n<html lang=\"en\"><head><title>T</title></head><body></body></html>",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "elements that this module does not name",
+      fn() {
+        try assert.equal(
+          html.element("my-card", [html.element("linearGradient", [])]).render(),
+          "<my-card><linearGradient></linearGradient></my-card>",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "attributes belong to elements",
+      fn() {
+        try assert.str_contains(
+          mistake(fn() { text("x").class("a") }),
+          "only an element has attributes",
+        )
+        try assert.str_contains(
+          mistake(fn() { html.raw("x").flag("a") }),
+          "only an element has attributes",
+        )
+        try assert.str_contains(
+          mistake(fn() { html.fragment([p([])]).id("a") }),
+          "only an element has attributes",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "names cannot carry anything else",
+      fn() {
+        for name in ["", "a b", "a>", "a\"", "a'", "a=", "a/", "a<", "a\n", "a\0", "a\u{7f}"] {
+          try assert.str_contains(
+            mistake(fn() { p([]).attr(name, "x") }),
+            "is no name of an attribute",
+          )
+          try assert.str_contains(mistake(fn() { p([]).flag(name) }), "is no name of an attribute")
+          try assert.str_contains(
+            mistake(fn() {
+              html.element(name, [])
+            }),
+            "is no name of an element",
+          )
+        }
+        try assert.str_contains(
+          mistake(fn() {
+            html.element("1a", [])
+          }),
+          "is no name of an element",
+        )
+        try assert.str_contains(
+          mistake(fn() {
+            html.element("!--", [])
+          }),
+          "is no name of an element",
+        )
+        try assert.equal(p([]).attr("data-x:y.z_1", "x").render(), "<p data-x:y.z_1=\"x\"></p>")
+        .Ok
+      },
+    )
+    .test(
+      "a void element takes no children",
+      fn() {
+        try assert.str_contains(
+          mistake(fn() {
+            html.element("br", [text("x")])
+          }),
+          "`br` takes no children",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "every element writes its own name",
+      fn() {
+        for (name, make) in elements() {
+          try assert.equal(make([]).render(), "<${name}></${name}>")
+        }
+        .Ok
+      },
+    )
+}
+
+fn elements() Vector<(String, fn(Vector<Html>) Html)> {
+  [
+    ("html", html.html),
+    ("head", html.head),
+    ("title", html.title),
+    ("style", html.style),
+    ("script", html.script),
+    ("body", html.body),
+    ("article", html.article),
+    ("section", html.section),
+    ("nav", html.nav),
+    ("aside", html.aside),
+    ("h1", html.h1),
+    ("h2", html.h2),
+    ("h3", html.h3),
+    ("h4", html.h4),
+    ("h5", html.h5),
+    ("h6", html.h6),
+    ("hgroup", html.hgroup),
+    ("header", html.header),
+    ("footer", html.footer),
+    ("address", html.address),
+    ("main", html.main),
+    ("search", html.search),
+    ("p", html.p),
+    ("pre", html.pre),
+    ("blockquote", html.blockquote),
+    ("ol", html.ol),
+    ("ul", html.ul),
+    ("menu", html.menu),
+    ("li", html.li),
+    ("dl", html.dl),
+    ("dt", html.dt),
+    ("dd", html.dd),
+    ("figure", html.figure),
+    ("figcaption", html.figcaption),
+    ("div", html.div),
+    ("a", html.a),
+    ("em", html.em),
+    ("strong", html.strong),
+    ("small", html.small),
+    ("s", html.s),
+    ("cite", html.cite),
+    ("q", html.q),
+    ("dfn", html.dfn),
+    ("abbr", html.abbr),
+    ("ruby", html.ruby),
+    ("rt", html.rt),
+    ("rp", html.rp),
+    ("data", html.data),
+    ("time", html.time),
+    ("code", html.code),
+    ("var", html.var),
+    ("samp", html.samp),
+    ("kbd", html.kbd),
+    ("sub", html.sub),
+    ("sup", html.sup),
+    ("i", html.i),
+    ("b", html.b),
+    ("u", html.u),
+    ("mark", html.mark),
+    ("bdi", html.bdi),
+    ("bdo", html.bdo),
+    ("span", html.span),
+    ("ins", html.ins),
+    ("del", html.del),
+    ("picture", html.picture),
+    ("iframe", html.iframe),
+    ("object", html.object),
+    ("video", html.video),
+    ("audio", html.audio),
+    ("map", html.map),
+    ("table", html.table),
+    ("caption", html.caption),
+    ("colgroup", html.colgroup),
+    ("tbody", html.tbody),
+    ("thead", html.thead),
+    ("tfoot", html.tfoot),
+    ("tr", html.tr),
+    ("td", html.td),
+    ("th", html.th),
+    ("form", html.form),
+    ("label", html.label),
+    ("button", html.button),
+    ("select", html.select),
+    ("datalist", html.datalist),
+    ("optgroup", html.optgroup),
+    ("option", html.option),
+    ("textarea", html.textarea),
+    ("output", html.output),
+    ("progress", html.progress),
+    ("meter", html.meter),
+    ("fieldset", html.fieldset),
+    ("legend", html.legend),
+    ("details", html.details),
+    ("summary", html.summary),
+    ("dialog", html.dialog),
+    ("noscript", html.noscript),
+    ("template", html.template),
+    ("slot", html.slot),
+    ("canvas", html.canvas),
+  ]
+}

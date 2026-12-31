@@ -1,10 +1,10 @@
 //! While a file or one of its imports has errors, hover shows the last types that were found.
 
+use @std.json
+use @std.json.{Json}
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use lib.json
-use lib.json.{Json}
 use lib.lsp.server_core
 use lib.lsp.server_core.{State}
 use lib.text.line_index
@@ -25,8 +25,13 @@ fn uri(name: String) Json {
   .Str("file://${folder}/${name}")
 }
 
-fn tell(c: Client, method: String, file: Vector<json.Field>, more: Vector<json.Field>) Client {
-  params := json.object([json.kv("textDocument", json.object(file))].concat(more))
+fn tell(
+  c: Client,
+  method: String,
+  file: Vector<(String, json.Json)>,
+  more: Vector<(String, json.Json)>,
+) Client {
+  params := json.object([("textDocument", json.object(file))].concat(more))
   c.server = .handle_message(.Notification(.{ method, params: .Some(params) })).state
   c
 }
@@ -36,10 +41,10 @@ fn open(c: Client, name: String, text: String) Client {
   c.tell(
     "textDocument/didOpen",
     [
-      json.kv("uri", uri(name)),
-      json.kv("languageId", .Str("twinkle")),
-      json.kv("version", .Int(1)),
-      json.kv("text", .Str(text)),
+      ("uri", uri(name)),
+      ("languageId", .Str("twinkle")),
+      ("version", .Int(1)),
+      ("text", .Str(text)),
     ],
     [],
   )
@@ -47,15 +52,15 @@ fn open(c: Client, name: String, text: String) Client {
 
 fn close(c: Client, name: String) Client {
   c.texts = .remove(name)
-  c.tell("textDocument/didClose", [json.kv("uri", uri(name))], [])
+  c.tell("textDocument/didClose", [("uri", uri(name))], [])
 }
 
 fn change(c: Client, name: String, text: String) Client {
   c.texts[name] = text
   c.tell(
     "textDocument/didChange",
-    [json.kv("uri", uri(name)), json.kv("version", .Int(2))],
-    [json.kv("contentChanges", json.array([json.object([json.kv("text", .Str(text))])]))],
+    [("uri", uri(name)), ("version", .Int(2))],
+    [("contentChanges", .Array([json.object([("text", .Str(text))])]))],
   )
 }
 
@@ -73,17 +78,17 @@ type Answer = .{ client: Client, result: Json }
 
 fn ask(c: Client, method: String, name: String, offset: Int) Answer {
   at := line_index.new(c.texts[name].unwrap()).byte_offset_to_position(offset, .Utf16)
-  position := json.object([json.kv("line", .Int(at.line)), json.kv("character", .Int(at.character))])
+  position := json.object([("line", .Int(at.line)), ("character", .Int(at.character))])
   params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", uri(name))])),
-    json.kv("position", position),
-    json.kv("context", json.object([json.kv("includeDeclaration", .Bool(true))])),
-    json.kv("newName", .Str("renamed")),
-    json.kv(
+    ("textDocument", json.object([("uri", uri(name))])),
+    ("position", position),
+    ("context", json.object([("includeDeclaration", .Bool(true))])),
+    ("newName", .Str("renamed")),
+    (
       "range",
       json.object([
-        json.kv("start", json.object([json.kv("line", .Int(0)), json.kv("character", .Int(0))])),
-        json.kv("end", json.object([json.kv("line", .Int(1000)), json.kv("character", .Int(0))])),
+        ("start", json.object([("line", .Int(0)), ("character", .Int(0))])),
+        ("end", json.object([("line", .Int(1000)), ("character", .Int(0))])),
       ]),
     ),
   ])
@@ -99,22 +104,27 @@ type Hover = .{ client: Client, shown: String, highlighted: String }
 fn hover(c: Client, name: String, offset: Int) Hover {
   answer := c.ask("textDocument/hover", name, offset)
   c = answer.client
-  result := answer.result.decode(json.field("result", json.raw())).ok().unwrap()
+  result := json.field("result", json.raw()).decode(answer.result).ok().unwrap()
 
   if result == .Null {
     return .{ client: c, shown: "nothing", highlighted: "" }
   }
 
-  content := result.decode(json.field("contents", json.field("value", json.string()))).ok().unwrap()
+  content := json.field("contents", json.field("value", json.string())).decode(result).ok().unwrap()
   text := c.texts[name].unwrap()
   index := line_index.new(text)
   offset_of := fn(end: String) {
-    at := json.map2(
-      fn(line: Int, character: Int) { line_index.Position.{ line, character } },
-      json.field("line", json.int()),
-      json.field("character", json.int()),
-    )
-    position := result.decode(json.field("range", json.field(end, at))).ok().unwrap()
+    at: json.Decoder<line_index.Position> = .{
+      decode: fn(value) {
+        .Ok(
+          .{
+            line: try json.field("line", json.int()).decode(value),
+            character: try json.field("character", json.int()).decode(value),
+          },
+        )
+      },
+    }
+    position := json.field("range", json.field(end, at)).decode(result).ok().unwrap()
     index.position_to_byte_offset(position, .Utf16).unwrap()
   }
   .{

@@ -1,0 +1,157 @@
+// JSON, HTML and the parts of HTTP that need no connection, together: bytes come in pieces, a router answers, and pages and values go out.
+// collect every 53
+use @std.html
+use @std.html.{Html, a, li, text, ul}
+use @std.http.parser
+use @std.http.parser.{Incoming}
+use @std.http.router
+use @std.http
+use @std.http.{Request, Response}
+use @std.json
+use @std.json.{Json}
+
+type Note = .{ id: Int, title: String }
+
+fn notes() Vector<Note> {
+  collect i in 0..3 {
+    Note.{ id: i, title: "<note> ${i} & \"é\"" }
+  }
+}
+
+fn to_json(n: Note) Json {
+  json.object([("id", .Int(n.id)), ("title", .Str(n.title))])
+}
+
+fn page() Html {
+  html.html([
+    html.body([
+      ul(
+        notes().map(fn(n) {
+          li([a([text(n.title)]).href("/notes/${n.id}?a&b")])
+        }),
+      ),
+    ]),
+  ])
+}
+
+fn show_note(id: String) Response {
+  case Int.from_string(id).and_then(fn(n) { notes().get(n) }) {
+    .Some(note) => http.json(note.to_json()),
+    .None => http.text("no note ${id}").with_status(.NotFound),
+  }
+}
+
+fn add_note(req: Request) Response {
+  title := req.body_json().and_then(fn(value) { json.field("title", json.string()).decode(value) })
+  case title {
+    .Ok(title) => http.json(to_json(.{ id: 3, title })).with_status(.Created),
+    .Err(message) => http.text(message).with_status(.BadRequest),
+  }
+}
+
+app := router
+  .new()
+  .get(
+    "/",
+    fn(_) {
+      fn(_) { http.html(page().render_document()) }
+    },
+  )
+  .get(
+    "/notes/:id",
+    fn(params) {
+      fn(_) { show_note(params.get("id").unwrap()) }
+    },
+  )
+  .post("/notes", fn(_) { add_note })
+  .post(
+    "/form",
+    fn(_) {
+      fn(req) {
+        http.text("${req.form()}")
+      }
+    },
+  )
+  .handler()
+
+fn answer(incoming: Incoming) {
+  req := incoming.request
+  res := app(req)
+  println("${req.method} ${req.path} -> ${res.status} [${res.headers}] ${res.body_text().unwrap()}")
+}
+
+fn get(path: String) String {
+  "GET ${path} HTTP/1.1\r\nHost: here\r\n\r\n"
+}
+
+fn post(path: String, body: String) String {
+  "POST ${path} HTTP/1.1\r\nHost: here\r\nContent-Length: ${body.len()}\r\n\r\n${body}"
+}
+
+// Every request that is in these bytes, in pieces of this size.
+fn serve(input: String, size: Int) {
+  p := parser.new(.{ head: 300, body: 100 })
+  rest := input.utf8_bytes()
+  for true {
+    case p.next() {
+      .NeedsMore(q) => {
+        if rest.is_empty() {
+          println("the end, idle: ${q.is_idle()}")
+          return
+        }
+        p = q.feed(rest.take(size))
+        rest = .drop(size)
+      },
+      .SendContinue(q) => {
+        println("continue")
+        p = q
+      },
+      .Complete(incoming, q) => {
+        answer(incoming)
+        p = q
+      },
+      .Refused(status) => {
+        println("refused: ${status}")
+        return
+      },
+    }
+  }
+}
+
+session := [
+  get("/"),
+  get("/notes/1"),
+  get("/notes/%39"),
+  get("/notes/%ff"),
+  get("/form"),
+  post("/notes", "{\"title\": \"\\ud83d\\udc4d\\n\", \"more\": [1.5, null]}"),
+  post("/notes", "{\"title\": 7}"),
+  post("/notes", "{\"title\": \"\\ud83d\"}"),
+  post("/form", "a=1+2&b=%C3%A9&a=3"),
+  "POST /form HTTP/1.1\r\nHost: here\r\nExpect: 100-continue\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nx=y\r\n2;z\r\n&z\r\n0\r\n\r\n",
+].join("")
+serve(session, 7)
+serve(session, 1000)
+serve(
+  get("/").concat("GET / HTTP/1.1\r\nHost: here\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n"),
+  3,
+)
+serve(post("/notes", "x".repeat(101)), 50)
+serve("GET /${"x".repeat(300)}", 1)
+serve(get("/")[0..20], 6)
+
+// Text that is nested deeply is an error and not the end of the stack.
+println(json.parse("[".repeat(100000)))
+println(
+  json.parse("[".repeat(512).concat("]".repeat(512))).map(fn(value) { value.to_string().len() }),
+)
+
+// Many values, so that a collection comes in between.
+all: Json = .Array(
+  collect i in 0..40 {
+    to_json(.{ id: i, title: "t${i}" })
+  },
+)
+again := json.parse(all.to_string()).unwrap()
+println(again == all)
+println(json.field("title", json.string()).list().decode(again).unwrap().join("").len())

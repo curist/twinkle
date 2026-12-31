@@ -1,8 +1,8 @@
 //! Fixed-point optimization pipeline: wire dead_let, copy_prop, const_fold,
 //! branch_simp into a loop, with module-level orchestration.
 
-use @std.date
 use @std.proc
+use @std.time
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
 use compiler.anf_analysis.{collect_global_stores}
@@ -111,25 +111,25 @@ fn run_fixed_point_simplifications(expr: AnfExpr, types: Dict<Int, MonoType>, ct
 
   for round < cap {
     round = .inc()
-    ta := date.now()
+    ta := time.now()
     r1 := dead_let_elim(cur)
     cur = r1.expr
-    tb := date.now()
+    tb := time.now()
     timing.dead_let = timing.dead_let + (tb - ta)
     r2 := copy_propagate(cur, ctx.written_globals)
     cur = r2.expr
-    tc := date.now()
+    tc := time.now()
     timing.copy_prop = timing.copy_prop + (tc - tb)
     r3 := constant_fold(cur)
     cur = r3.expr
-    td := date.now()
+    td := time.now()
     timing.const_fold = timing.const_fold + (td - tc)
     r4 := branch_simplify(cur, types)
     cur = r4.expr
     for local in r4.never {
       types[local] = .Never
     }
-    te := date.now()
+    te := time.now()
     timing.branch_simp = timing.branch_simp + (te - td)
 
     if !r1.changed and !r2.changed and !r3.changed and !r4.changed {
@@ -150,9 +150,9 @@ pub fn optimize_module(module: AnfModule) AnfModule {
   // Defers go before the peephole passes: branch_simplify would otherwise hoist
   // ADefer nodes out of constant-condition branches, breaking block-scoped defer
   // semantics.
-  ta := date.now()
+  ta := time.now()
   module.functions = eliminate_defers(module.functions)
-  tb := date.now()
+  tb := time.now()
 
   ctx := optimizer_context(module)
   timing := zero_pass_timing()

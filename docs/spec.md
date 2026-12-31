@@ -1358,8 +1358,9 @@ comparison: `"abc" < "abcd"` is `true`.
 
 **Character utilities:**
 
-* `String.char_code_at(s, i) Int` — byte value at byte offset `i` (alias for `Byte.to_int(s[i])`)
-* `String.from_char_code(n: Int) Option<String>` — ASCII code (0–127) → single-byte string; `None` otherwise
+* `s[i]` is the byte at the offset `i`, and `s[i].to_int()` its number
+* `String.from_byte(b: Byte) Option<String>` — an ASCII byte as a string; `None` for other bytes
+* `String.from_code_point(n: Int) Option<String>` — any Unicode code point as a string
 
 ---
 

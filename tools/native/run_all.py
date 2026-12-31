@@ -2,7 +2,7 @@
 """All tests of native programs, for `make native-test`. Parts that do not depend on each other run at
 the same time.
 
-    tools/native/run_all.py [--jobs N] [PART ...]
+    tools/native/run_all.py [--jobs N] [--share K/N] [PART ...]
 
 The output of a part comes when it has ended. Most parts look for mistakes with the collector as well,
 by collecting far more often than usual (tools/native/twinkle_heap.c). Longer versions:
@@ -75,21 +75,38 @@ def run(command, environment):
     return p.returncode, p.stdout, time.time() - start
 
 
+def show_on_github(times, total):
+    """A table on the page of the run, if this is one."""
+    page = os.environ.get('GITHUB_STEP_SUMMARY')
+    if not page:
+        return
+    with open(page, 'a', encoding='utf-8') as f:
+        print('| Part | Seconds | |\n| --- | ---: | --- |', file=f)
+        for seconds, name, code in sorted(times, reverse=True):
+            print(f'| {name} | {seconds:.0f} | {"**failed**" if code else "ok"} |', file=f)
+        print(f'| all, some at the same time | {total:.0f} | |\n', file=f)
+
+
 def main():
     parts = {**TOGETHER, **ALONE}
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('parts', nargs='*', metavar='PART', help=f'default: all of {" ".join(parts)}')
     p.add_argument('--jobs', type=int, default=jobs(3), help='parts at a time. Each uses several cores')
+    p.add_argument('--share', metavar='K/N', default='1/1', help='only each Nth part, from the Kth one: N machines do them all')
     args = p.parse_args()
+    share, shares = map(int, args.share.split('/'))
+    if not 1 <= share <= shares:
+        p.error(f'no share {args.share}')
     for name in args.parts:
         if name not in parts:
             p.error(f'no part {name}')
-    chosen = args.parts or list(parts)
-    failed, start = [], time.time()
+    chosen = (args.parts or list(parts))[share - 1::shares]
+    failed, times, start = [], [], time.time()
 
     def report(name, result):
         code, output, seconds = result
         print(f'── {name}: {"ok" if code == 0 else "FAILED"}, {seconds:.0f} s\n{output.rstrip()}\n', flush=True)
+        times.append((seconds, name, code))
         if code:
             failed.append(name)
 
@@ -103,7 +120,8 @@ def main():
         subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/main.tw', '-o', native], check=True,
                        env={k: v for k, v in os.environ.items() if k != 'NATIVE_TARGET'})
         os.environ['TWK_BUILDS'] = native
-        print(f'the compiler as a native program: {time.time() - start:.0f} s\n', flush=True)
+        times.append((time.time() - start, 'the compiler as a native program', 0))
+        print(f'the compiler as a native program: {times[-1][0]:.0f} s\n', flush=True)
     with ThreadPoolExecutor(args.jobs) as pool:
         running = {pool.submit(run, *TOGETHER[name]): name for name in TOGETHER if name in chosen}
         for done in as_completed(running):
@@ -111,6 +129,7 @@ def main():
     for name in ALONE:
         if name in chosen:
             report(name, run(*ALONE[name]))
+    show_on_github(times, time.time() - start)
     print(f'{time.time() - start:.0f} s, ' + (f'FAILED: {" ".join(failed)}' if failed else 'all parts ok'))
     return 1 if failed else 0
 

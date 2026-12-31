@@ -14,10 +14,6 @@ pub fn new<T>() Queue<T> {
   Queue.{ front: [], back: [] }
 }
 
-pub fn singleton<T>(value: T) Queue<T> {
-  Queue.{ front: [value], back: [] }
-}
-
 pub fn from_vector<T>(xs: Vector<T>) Queue<T> {
   n := xs.len()
   mid := (n + 1) / 2

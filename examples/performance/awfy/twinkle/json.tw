@@ -32,7 +32,7 @@ fn parse_str(s: String, pos: Int) SResult {
   for bat(s, i) != 34 {
     i = i + 1
   }
-  .{ str: s.substring(start, i), pos: i + 1 }
+  .{ str: s.slice(start, i), pos: i + 1 }
 }
 
 fn parse_num(s: String, pos: Int) NResult {

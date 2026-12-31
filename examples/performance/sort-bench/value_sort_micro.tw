@@ -1,4 +1,4 @@
-use @std.date
+use @std.time
 
 // Deterministic linear-congruential generator so the benchmark data is
 // reproducible across runs and across implementations.
@@ -39,18 +39,18 @@ fn bench_n(n: Int) Void {
   println("── N = ${n} ──")
 
   keys := int_keys(n)
-  start_i := date.now()
+  start_i := time.now()
   sorted_i := keys.sort()
-  elapsed_i := date.now() - start_i
+  elapsed_i := time.now() - start_i
   last_i := sorted_i.len() - 1
   println(
     "int   sort : ${elapsed_i}ms (len ${sorted_i.len()} first ${sorted_i[0]} last ${sorted_i[last_i]})",
   )
 
   fkeys := float_keys(n)
-  start_f := date.now()
+  start_f := time.now()
   sorted_f := fkeys.sort()
-  elapsed_f := date.now() - start_f
+  elapsed_f := time.now() - start_f
   last_f := sorted_f.len() - 1
   println(
     "float sort : ${elapsed_f}ms (len ${sorted_f.len()} first ${sorted_f[0]} last ${sorted_f[last_f]})",

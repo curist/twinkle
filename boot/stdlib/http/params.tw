@@ -1,0 +1,32 @@
+//! Names with their values, decoded: the open parts of a route, a query, or a form. A name may occur several times, as the checkboxes of a form do.
+
+pub opaque type Params = .{ pairs: Vector<(String, String)> }
+
+/// `params.from([("id", "7")])`, for tests of what takes them.
+pub fn from(pairs: Vector<(String, String)>) Params {
+  .{ pairs }
+}
+
+/// The first value of this name. For the route `/users/:id` and the path `/users/a%20b`, `get("id")` is "a b".
+pub fn get(p: Params, name: String) String? {
+  p.all(name).first()
+}
+
+/// All values of this name.
+pub fn all(p: Params, name: String) Vector<String> {
+  p.pairs.filter(fn(pair) { pair._0 == name }).map(fn(pair) { pair._1 })
+}
+
+/// Names and values in the order in which they were sent.
+pub fn to_vector(p: Params) Vector<(String, String)> {
+  p.pairs
+}
+
+/// For messages and logs.
+pub fn to_string(p: Params) String {
+  p.pairs
+    .map(fn(pair) {
+      "${pair._0}=${pair._1}"
+    })
+    .join(", ")
+}

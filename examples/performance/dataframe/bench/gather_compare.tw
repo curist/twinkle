@@ -1,4 +1,4 @@
-use @std.date
+use @std.time
 
 use frame.column
 use frame.column.{ColData, Column}
@@ -6,7 +6,7 @@ use frame.gen
 use frame.table.{Table}
 
 fn ms_since(start: Float) Float {
-  date.now() - start
+  time.now() - start
 }
 
 fn must_col(r: Result<Column, String>) Column {
@@ -42,7 +42,7 @@ fn table_take_tw(t: Table, idx: Vector<Int>) Table {
 }
 
 fn time_ms(label: String, work: fn() Int) Void {
-  start := date.now()
+  start := time.now()
   guard := work()
   elapsed := ms_since(start)
   println("${label}: ${elapsed}ms (checksum ${guard})")

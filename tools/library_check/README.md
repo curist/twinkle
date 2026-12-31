@@ -22,6 +22,8 @@ the other way round, so a new function cannot be forgotten.
 |---|---|
 | `models.py` | one entry for each function: a Twinkle expression, the types of its arguments, the model |
 | `regexps.py` | random patterns, compared with `re` |
+| `web.py` | `@std.json`, `@std.html` and `@std.http`, with a second parser of HTTP that has all bytes at once |
+| `dates.py` | `@std.date`, `@std.time_of_day` and `@std.timestamp`, with `datetime`. As a program of its own it compares every day of the years 1 to 9999 |
 | `outside.py` | files, standard streams, arguments and time, for which Python prepares a folder and looks at it afterwards |
 | `values.py` | the types: random values, how a program reads one, how both sides print one |
 | `run.py` | reads `docs/API.md`, writes the programs, runs them and compares |
@@ -35,8 +37,8 @@ Each case runs in a task, so a trap is a result like any other. A model says tha
 must stop with `need(condition)`.
 
 What cannot be compared exactly: `Float` functions such as `sin` come from the host, and may
-differ from Python in the last digits; `math.random` is only checked for its range; the clock
-only for going forward; the `is_terminal` functions only without a terminal.
+differ from Python in the last digits; `math.random` is only checked for its range; the stopwatch
+only for going forward, and `timestamp.now()` for lying between two readings of the clock by Python; the `is_terminal` functions only without a terminal.
 
 ## Adding a function
 

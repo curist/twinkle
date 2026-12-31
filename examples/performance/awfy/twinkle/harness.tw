@@ -1,4 +1,4 @@
-use @std.date
+use @std.time
 
 pub type Benchmark = .{
   name: String,
@@ -25,14 +25,14 @@ fn run_one(b: Benchmark) {
     println("unreachable ${warm_sink}")
   }
 
-  start := date.now()
+  start := time.now()
   i := 0
   checksum := 0
   for i < b.iters {
     checksum = b.run(b.size)
     i = i + 1
   }
-  elapsed := date.now() - start
+  elapsed := time.now() - start
 
   if checksum != b.expected {
     error("${b.name}: checksum ${checksum} != expected ${b.expected}")

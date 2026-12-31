@@ -29,7 +29,7 @@ fn drain(waiting: inbox.Inbox) (String, inbox.Inbox) {
     }
     waiting = next.inbox
     what := case next.message {
-      .Request(req) => req.id.request_id_to_json().stringify(),
+      .Request(req) => req.id.request_id_to_json().to_string(),
       .Notification(note) => note.method,
       .Response(_) => "response",
     }

@@ -95,7 +95,7 @@ fn entries_of(root: String, dir: String, entries: Vector<String>) Vector<String>
     if place == root {
       "."
     } else {
-      place.substring(root.len() + 1, place.len())
+      place.slice(root.len() + 1, place.len())
     }
   }
 }
@@ -117,7 +117,7 @@ pub fn parse(content: String) Result<Config, String> {
       if !closed {
         return .Err("malformed section header: ${line}")
       }
-      name := line.substring(1, line.len() - 1).trim()
+      name := line.slice(1, line.len() - 1).trim()
       if name != "project" and name != "test" and name != "lib" and name != "c" {
         return .Err("unknown section: [${name}]")
       }
@@ -134,8 +134,8 @@ pub fn parse(content: String) Result<Config, String> {
       .Some(i) => i,
       .None => return .Err("malformed line: ${line}"),
     }
-    key := line.substring(0, eq).trim()
-    value := line.substring(eq + 1, line.len()).trim()
+    key := line.slice(0, eq).trim()
+    value := line.slice(eq + 1, line.len()).trim()
     cfg = try cfg.apply_entry(section, key, value)
   }
 
@@ -204,7 +204,7 @@ fn parse_string(value: String) Result<String, String> {
   if !quoted {
     return .Err("expected a quoted string, got: ${value}")
   }
-  .Ok(value.substring(1, value.len() - 1))
+  .Ok(value.slice(1, value.len() - 1))
 }
 
 fn parse_string_array(value: String) Result<Vector<String>, String> {
@@ -213,7 +213,7 @@ fn parse_string_array(value: String) Result<Vector<String>, String> {
     return .Err("expected an array, got: ${value}")
   }
 
-  inner := value.substring(1, value.len() - 1).trim()
+  inner := value.slice(1, value.len() - 1).trim()
   out: Vector<String> = []
   if inner == "" {
     return .Ok(out)

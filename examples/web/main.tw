@@ -1,0 +1,22 @@
+// A small web app with everything around it.
+//
+//   twk run examples/web/main.tw                      then open the address that it prints
+//   ADMIN_TOKEN=secret twk run examples/web/main.tw -- 8080
+//   tools/native/build.sh examples/web/main.tw -o web && ./web
+use @std.http
+use @std.proc
+use @std.time
+
+use app
+use users
+
+port := proc.args().get(1).and_then(Int.from_string).unwrap_or(8080)
+services := app.Services.{
+  users: users.in_memory(["Ada", "Grace"]),
+  admin_token: proc.env("ADMIN_TOKEN").unwrap_or(""),
+  pause: time.sleep,
+}
+
+println("http://127.0.0.1:${port}/")
+
+try http.serve(app.new(services), http.on_port(port))

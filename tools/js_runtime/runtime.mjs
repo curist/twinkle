@@ -929,6 +929,7 @@ function makeHostImports(b, runtime) {
     },
     end_after_try: () => endAfterTry(runtime),
     now: () => performance.now(),
+    unix_ms: () => BigInt(Date.now()),
 
     // --- Random numbers ---
     // The secrets of the hash of dict keys. Without a source of good random numbers there is
@@ -1338,6 +1339,16 @@ class ChannelState extends State {
 }
 
 /**
+ * What the scheduler needs of the event loop: a clock in milliseconds that only goes forward, and a call when the loop has had a turn, in
+ * which timers and input get their chance. A timer is the slower way for the second, since hosts make each one wait for a millisecond or
+ * more.
+ */
+const hostEventLoop = {
+  now: () => performance.now(),
+  afterTurn: globalThis.setImmediate ? (f) => setImmediate(f) : (f) => setTimeout(f, 0),
+};
+
+/**
  * The JS host side of Twinkle's stackful Task<T> model. The compiler lowers
  * task composition operations to operation-named intrinsics
  * (task_create / suspend_await / suspend_yield) imported from the "task"
@@ -1360,19 +1371,15 @@ class ChannelState extends State {
  * neither start another task nor conclude that no task has work left, so
  * schedule() does nothing while a turn is held.
  */
-function createTaskScheduler(bridge, end, library = null) {
+function createTaskScheduler(bridge, end, library = null, eventLoop = hostEventLoop) {
   // Top-level is a pseudo-task so it can be parked as an await-waiter. It is
   // "awaited" by definition (its failure is the program's failure).
   const top = new TaskState(0, null);
   top.state = "running";
   top.awaited = true;
-  // Upper bound on how long continuous Task.yield()ing may withhold the host
-  // event loop. suspend_yield normally re-schedules via a microtask (cheap), but
-  // a task that yields in a tight loop would then keep the microtask queue
-  // non-empty forever and starve the host's timer/IO (macrotask) phase — pending
-  // stdin never gets read, setTimeout never fires. Forcing a macrotask hop at
-  // least this often lets the event loop service timers and IO between yields.
-  const YIELD_MACROTASK_MS = 4;
+  // How long tasks may run on before the event loop has a turn. One task resumes the next through a microtask, which is cheap, but timers and
+  // input wait until there are no more of these. Tasks that yield, exchange values or call a host that answers at once would never let them.
+  const LONGEST_RUN_MS = 4;
   const s = {
     started: 0, // how many tasks were
     current: top,
@@ -1394,7 +1401,8 @@ function createTaskScheduler(bridge, end, library = null) {
     loaded: false, // the library is loaded, and its exports may start and wake tasks
     doneResolve: null,
     doneReject: null,
-    lastYieldMacrotask: 0, // Date.now() of the last forced macrotask yield hop
+    runningSince: null, // when the first task ran since the event loop had a turn, or null
+    turnIsDue: false, // the next task runs only after that turn
   };
   s.done = new Promise((res, rej) => {
     s.doneResolve = res;
@@ -1465,7 +1473,25 @@ function createTaskScheduler(bridge, end, library = null) {
       return;
     }
     s.pumping = true;
+    // Whoever is next has to wait for the turn, so no task loses its place by it. Until then `pumping` keeps others from running a task, and
+    // from taking the pause for the end or a deadlock.
+    if (s.runningSince === null) {
+      s.runningSince = eventLoop.now();
+      eventLoop.afterTurn(hadTurn);
+    } else if (eventLoop.now() - s.runningSince >= LONGEST_RUN_MS) {
+      s.turnIsDue = true;
+      return;
+    }
     queueMicrotask(runOne);
+  }
+
+  // This is asked for once when tasks begin to run, and not when it is due, since the loop often has a turn without that.
+  function hadTurn() {
+    s.runningSince = null;
+    if (!s.turnIsDue) return;
+    s.turnIsDue = false;
+    s.pumping = false;
+    schedule();
   }
 
   function endTurn() {
@@ -1633,33 +1659,11 @@ function createTaskScheduler(bridge, end, library = null) {
   }
 
   // suspend_yield() -> void : re-enqueue at the back of the runnable queue.
-  //
-  // Fast path: re-schedule via a microtask so tasks round-robin without host
-  // overhead. But to keep continuous yielding from starving the host event loop
-  // (see YIELD_MACROTASK_MS), force a macrotask hop (setTimeout) at least that
-  // often. The hop is accounted as pendingHost so quiescence/await detection
-  // does not treat the yielding task as finished while the timer is in flight.
   function suspendYield() {
     const caller = s.current;
-    // The turn ends here, but the next one starts only in resume(): the hop is
-    // there to give the host event loop a pause from tasks.
-    endTurn();
     return new Promise((resolve) => {
-      const resume = () => {
-        s.runnable.push({ kind: "resume", task: caller, fire: () => resolve() });
-        schedule();
-      };
-      const now = Date.now();
-      if (now - s.lastYieldMacrotask >= YIELD_MACROTASK_MS) {
-        s.lastYieldMacrotask = now;
-        s.pendingHost++;
-        setTimeout(() => {
-          s.pendingHost--;
-          resume();
-        }, 0);
-      } else {
-        resume();
-      }
+      enqueueResume(caller, resolve);
+      yieldTurn();
     });
   }
 
@@ -1942,7 +1946,7 @@ function prepareWasm(wasmBytes, opts, end, { jspi = false, library = null } = {}
   let scheduler = null;
   if (needsTasks || taskNeedUnknown) {
     if (jspi) {
-      scheduler = createTaskScheduler(b, end, library);
+      scheduler = createTaskScheduler(b, end, library, opts.eventLoop);
       runtime.scheduler = scheduler;
       hostImports.task = scheduler.imports;
     } else {

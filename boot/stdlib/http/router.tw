@@ -1,0 +1,165 @@
+//! A list of routes that becomes a `Handler`.
+//!
+//! ```tw
+//! use @std.http
+//! use @std.http.request
+//! use @std.http.router
+//!
+//! app := router
+//!   .new()
+//!   .get("/", fn(_) { fn(_) { http.text("home") } })
+//!   .get("/users/:id", fn(params) { fn(_) { http.text("user ${params.get("id").unwrap()}") } })
+//!   .handler()
+//! println(app(request.new(.Get, "/users/7")).body_text().unwrap())
+//! ```
+//!
+//! A route has a function from the parameters to a handler. So the parameters are there when the handler is made, and any middleware fits
+//! around it.
+
+use @std.http
+use @std.http.{Handler, Method, Request, Response, Status}
+
+use .params as params_mod
+
+pub type Params = params_mod.Params
+
+/// Routes, in the order in which they are tried.
+pub opaque type Router = .{ routes: Vector<Route> }
+
+// A method, a path with names for its open parts, and what answers.
+type Route = .{ method: Method, pattern: Vector<Part>, make: fn(Params) Handler }
+
+type Part = { Exact(String), Named(String) }
+
+/// Without any route.
+pub fn new() Router {
+  .{ routes: [] }
+}
+
+/// The app: the first route that fits path and method answers. A route for `GET` also answers `HEAD`, unless there is one for `HEAD`: whoever
+/// writes the response leaves out the body.
+///
+/// Otherwise the answer is 404, or 405 with the header `Allow` if the path has routes for other methods, or 400 for a path that cannot be
+/// decoded.
+pub fn handler(r: Router) Handler {
+  fn(req) {
+    case req.segments() {
+      .Some(segments) => answer(r.routes, segments, req),
+      .None => plain(.BadRequest),
+    }
+  }
+}
+
+pub fn get(r: Router, path: String, make: fn(Params) Handler) Router {
+  r.route(.Get, path, make)
+}
+
+pub fn post(r: Router, path: String, make: fn(Params) Handler) Router {
+  r.route(.Post, path, make)
+}
+
+pub fn put(r: Router, path: String, make: fn(Params) Handler) Router {
+  r.route(.Put, path, make)
+}
+
+pub fn patch(r: Router, path: String, make: fn(Params) Handler) Router {
+  r.route(.Patch, path, make)
+}
+
+pub fn delete(r: Router, path: String, make: fn(Params) Handler) Router {
+  r.route(.Delete, path, make)
+}
+
+/// A route for any method. `/users/:id` fits `/users/7`, with "7" as `id`, and neither `/users/` nor `/users/7/`.
+///
+/// The path is written without `%`: `/a b` fits `/a%20b`. One that cannot be right is an error, which shows when the program starts.
+pub fn route(r: Router, method: Method, path: String, make: fn(Params) Handler) Router {
+  r.routes = .append(.{ method, pattern: pattern_of(path), make })
+  r
+}
+
+fn pattern_of(path: String) Vector<Part> {
+  if !path.starts_with("/") {
+    error("router: the path '${path}' has to begin with `/`")
+  }
+  if path == "/" {
+    return []
+  }
+  names: Set<String> = Set.new()
+  collect segment in path[1..path.len()].split("/") {
+    case segment.strip_prefix(":") {
+      .Some("") => error("router: '${path}' has a parameter without a name"),
+      .Some(name) => {
+        if names.contains(name) {
+          error("router: '${path}' has two parameters `${name}`")
+        }
+        names = .insert(name)
+        Part.Named(name)
+      },
+      .None => Part.Exact(segment),
+    }
+  }
+}
+
+fn answer(routes: Vector<Route>, segments: Vector<String>, req: Request) Response {
+  fitting := routes.filter(fn(r) { r.fits(segments) })
+  found := for_method(fitting, req.method).or_else(fn() {
+    if req.method == .Head {
+      for_method(fitting, .Get)
+    } else {
+      .None
+    }
+  })
+  case found {
+    .Some(r) => r.make(r.params_of(segments))(req),
+    .None => if fitting.is_empty() {
+      plain(.NotFound)
+    } else {
+      plain(.MethodNotAllowed).with_header("Allow", allowed(fitting))
+    },
+  }
+}
+
+fn for_method(routes: Vector<Route>, method: Method) Route? {
+  routes.find(fn(r) { r.method == method })
+}
+
+fn fits(r: Route, segments: Vector<String>) Bool {
+  r.pattern.len() == segments.len()
+    and r.pattern.zip_with(segments, fits_segment).all(fn(yes) { yes })
+}
+
+fn fits_segment(part: Part, segment: String) Bool {
+  case part {
+    .Exact(text) => text == segment,
+    .Named(_) => segment != "",
+  }
+}
+
+fn params_of(r: Route, segments: Vector<String>) Params {
+  pairs: Vector<(String, String)> = []
+  for part, i in r.pattern {
+    case part {
+      .Named(name) => pairs = .append((name, segments[i])),
+      .Exact(_) => {},
+    }
+  }
+  params_mod.from(pairs)
+}
+
+fn allowed(routes: Vector<Route>) String {
+  routes
+    .flat_map(fn(r) {
+      if r.method == .Get {
+        ["GET", "HEAD"]
+      } else {
+        [r.method.to_string()]
+      }
+    })
+    .unique()
+    .join(", ")
+}
+
+fn plain(status: Status) Response {
+  http.text("${status}").with_status(status)
+}

@@ -488,8 +488,6 @@ mod tests {
             prelude_ids::VECTOR_MAKE.0,
             prelude_ids::EPRINT.0,
             prelude_ids::EPRINTLN.0,
-            prelude_ids::CHAR_CODE_AT.0,
-            prelude_ids::FROM_CHAR_CODE.0,
             prelude_ids::FROM_BYTE.0,
             prelude_ids::STRING_UTF8_BYTES.0,
             prelude_ids::STRING_FROM_UTF8.0,

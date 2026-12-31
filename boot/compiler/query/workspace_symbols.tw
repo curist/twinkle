@@ -146,15 +146,8 @@ fn to_lower(s: String) String {
   result := ""
 
   for b in s.utf8_bytes() {
-    n := b.to_int()
-    code := if n >= 65 and n <= 90 {
-      n + 32
-    } else {
-      n
-    }
-
-    case String.from_char_code(code) {
-      .Some(ch) => result = "${result}${ch}",
+    case String.from_byte(b) {
+      .Some(ch) => result = "${result}${ch.to_ascii_lower()}",
       .None => {},
     }
   }

@@ -3,7 +3,8 @@
 //! Builds CodeAction, TextEdit, and WorkspaceEdit JSON objects for the
 //! textDocument/codeAction response.
 
-use lib.json
+use @std.json
+
 use lib.source.report.{FixEdit, SuggestedFix}
 use lib.text.line_index
 
@@ -11,12 +12,12 @@ use .range.{byte_range_to_lsp_range}
 
 /// Build a TextEdit JSON object.
 pub fn text_edit(range: json.Json, new_text: String) json.Json {
-  json.object([json.kv("range", range), json.kv("newText", .Str(new_text))])
+  json.object([("range", range), ("newText", .Str(new_text))])
 }
 
 /// Build a WorkspaceEdit with changes for a single file.
 pub fn workspace_edit(uri: String, edits: Vector<json.Json>) json.Json {
-  json.object([json.kv("changes", json.object([json.kv(uri, json.array(edits))]))])
+  json.object([("changes", json.object([(uri, .Array(edits))]))])
 }
 
 /// The kind of all actions that repair what a diagnostic reports.
@@ -30,15 +31,15 @@ pub fn code_action(
   diagnostics: Vector<json.Json>,
   is_preferred: Bool,
 ) json.Json {
-  fields := [
-    json.kv("title", .Str(title)),
-    json.kv("kind", .Str(kind)),
-    json.kv("edit", edit),
-    json.kv("diagnostics", json.array(diagnostics)),
+  fields: Vector<(String, json.Json)> = [
+    ("title", .Str(title)),
+    ("kind", .Str(kind)),
+    ("edit", edit),
+    ("diagnostics", .Array(diagnostics)),
   ]
 
   if is_preferred {
-    fields = .append(json.kv("isPreferred", .Bool(true)))
+    fields = .append(("isPreferred", .Bool(true)))
   }
 
   json.object(fields)
@@ -56,14 +57,14 @@ pub fn fix_actions(uri: String, index: line_index.LineIndex, diagnostics: Vector
   seen: Dict<String, Bool> = Dict.new()
 
   for d in diagnostics {
-    fixes := d.data.decode(json.field("fixes", fix_decoder().list())).unwrap_or([])
+    fixes := json.field("fixes", fix_decoder().list()).decode(d.data).unwrap_or([])
 
     for fix in fixes {
       text_edits := collect e in fix.edits {
         text_edit(byte_range_to_lsp_range(index, e.start, e.end), e.replacement)
       }
       edit := workspace_edit(uri, text_edits)
-      key := "${fix.title}\n${edit.stringify()}"
+      key := "${fix.title}\n${edit.to_string()}"
 
       if text_edits.len() == 0 or seen.has(key) {
         continue
@@ -79,9 +80,9 @@ pub fn fix_actions(uri: String, index: line_index.LineIndex, diagnostics: Vector
 
 fn fix_decoder() json.Decoder<SuggestedFix> {
   .{
-    run: fn(value: json.Json) Result<SuggestedFix, String> {
-      title := try value.decode(json.field("title", json.string()))
-      edits := try value.decode(json.field("edits", edit_decoder().list()))
+    decode: fn(value: json.Json) Result<SuggestedFix, String> {
+      title := try json.field("title", json.string()).decode(value)
+      edits := try json.field("edits", edit_decoder().list()).decode(value)
       .Ok(.{ title, edits })
     },
   }
@@ -89,10 +90,10 @@ fn fix_decoder() json.Decoder<SuggestedFix> {
 
 fn edit_decoder() json.Decoder<FixEdit> {
   .{
-    run: fn(value: json.Json) Result<FixEdit, String> {
-      start := try value.decode(json.field("start", json.int()))
-      end := try value.decode(json.field("end", json.int()))
-      replacement := try value.decode(json.field("replacement", json.string()))
+    decode: fn(value: json.Json) Result<FixEdit, String> {
+      start := try json.field("start", json.int()).decode(value)
+      end := try json.field("end", json.int()).decode(value)
+      replacement := try json.field("replacement", json.string()).decode(value)
       .Ok(.{ start, end, replacement })
     },
   }

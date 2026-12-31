@@ -24,10 +24,37 @@ separate installation step — the stdlib is versioned with the compiler.
 
 A module that meets this can ship without much worry. There is one tier, `@std`, and no
 separate place for experiments: Twinkle has no compatibility promise yet, so a module may
-change or go. An unused module adds nothing to a compiled program.
+change or go. Of a module that a program imports, only what it uses is compiled in, but the variables at the top of the module and what
+gives them their values always are. So a module of the library has few of them, and only cheap ones.
 
 Things that take over the structure of a program, such as frameworks and containers, do not
 belong here. Neither do bindings to one product, such as a database driver.
+
+---
+
+## Values First
+
+**What works on a value of ours is a method of it.** Its type is the first parameter, and the function is in the module of that type, so calls read from left to
+right:
+
+```tw fragment
+// Good
+req.headers.get("Host")
+router.new().get("/users/:id", show_user).handler()
+json.field("name", json.string()).list().decode(value)
+
+// Bad: the reader has to start in the middle, and `header` has to be imported for it
+header.first(req.headers, "Host")
+json.decode(value, json.list(json.field("name", json.string())))
+```
+
+* **A function without a receiver makes a value**: `json.parse(text)`, `status.from_int(404)`, `net.connect(host, port, timeout)`. What works on a `String`, a `Vector` or a
+  number is one too, as in `@std.path` and `@std.crypto`, because only the module of a type can give it methods.
+* **A list or a dict that has functions of its own becomes a type of its own.** `Headers` is opaque and not a `Vector`, which could not have `get(name)`.
+* **There is one way.** A function that a chain already says is left out: `json.parse(text).and_then(user.decode)` needs no `parse_and_decode`. A short form stays only if it does
+  more than save a few letters: `res.with_header(...)` goes on with the response, which `res.headers.set(...)` does not.
+* **A module has one function of a name.** If two types want the same name, each gets a module of its own, as below `@std.http`, and a module above them passes the types on.
+* **Errors have a `to_string`**, so that `"${e}"` is a message.
 
 ---
 
@@ -47,7 +74,8 @@ belong here. Neither do bindings to one product, such as a database driver.
 * **Logical paths.** All paths use `/` as separator. The host maps them to OS
   paths or virtual FS roots.
 
-* **Deterministic.** No clock, no randomness, no process spawning.
+* **Deterministic, but for what has to ask.** Only a function whose task it is reads the clock, a file or a connection, such as
+  `timestamp.now()`. All others compute, so they can be tested with any value.
 
 ---
 
@@ -115,6 +143,13 @@ pub fn exit(code: Int) -> Never
 
 ---
 
+### `@std.time`, `@std.timestamp`, `@std.date`, `@std.time_of_day` — Time and dates
+
+A stopwatch, a moment, a day of the calendar, and what a clock on the wall shows: one module for each. Only `time` and `timestamp.now()` ask the host. The
+design is in [dates.md](dates.md).
+
+---
+
 ## Prelude Additions
 
 Two prelude functions for writing to stderr (available without `use`):
@@ -132,9 +167,7 @@ These mirror `print`/`println` but target stderr.
 
 | Module       | Purpose |
 |--------------|---------|
-| `@std.json`  | JSON parse and encode, from `boot/lib/json.tw` |
-| `@std.http`  | HTTP server, client and router, see [web.md](web.md) |
-| `@std.html`  | HTML as values, see [web.md](web.md) |
+| `@std.http`  | `@std.http.client`, see [web.md](web.md). The rest is there |
+| `@std.time_zone` | The day and the time somewhere on earth, see [dates.md](dates.md). Moments, days and times of day are there |
 | `@std.math`  | `sqrt`, `floor`, `ceil`, `pow`, `abs`, trig |
-| `@std.io`    | Buffered stdout/stderr writes |
 | `@std.test`  | Test runner primitives (`assert`, `assert_eq`, `describe`) |

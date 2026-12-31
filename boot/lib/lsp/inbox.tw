@@ -94,5 +94,5 @@ pub fn next(inbox: Inbox) Next? {
 }
 
 fn id_key(id: protocol.RequestId) String {
-  id.request_id_to_json().stringify()
+  id.request_id_to_json().to_string()
 }

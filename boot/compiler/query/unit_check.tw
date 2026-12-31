@@ -1,6 +1,6 @@
 //! Checks a unit of a program, see `unit`.
 
-use @std.date
+use @std.time
 
 use compiler.base_env.{add_internal_builtins}
 use compiler.query.analysis_diag.{type_name_snapshot, wrap_diags}
@@ -9,9 +9,9 @@ use compiler.query.stage_runner.{new_typed}
 use compiler.query.unit.{MemberNames, Unit, UnitResult, reserved_name_diags, started}
 
 pub fn check_unit(unit: Unit) UnitResult {
-  t0 := date.now()
+  t0 := time.now()
   key := unit.key()
-  took := date.now() - t0
+  took := time.now() - t0
   found := case key.and_then(fn(k) { unit.published_before(k) }) {
     .Some(found) => found,
     .None => if unit.is_cycle {
@@ -59,14 +59,14 @@ fn check_module(unit: Unit, key: Int?) UnitResult {
   }
 
   runner := input.runner(canonical, key)
-  t_resolve := date.now()
+  t_resolve := time.now()
   resolved := runner
     .resolved_before(unit.store)
     .unwrap_or_else(fn() { runner.new_resolved(unit.store, input.parsed, env) })
   done.changes = .append(.Resolved(runner, resolved))
 
   if unit.timed {
-    done.spent.timings.resolve = date.now() - t_resolve
+    done.spent.timings.resolve = time.now() - t_resolve
   }
 
   missing := unit.missing_imports(dep_plan)
@@ -86,13 +86,13 @@ fn check_module(unit: Unit, key: Int?) UnitResult {
     return done.ends_with(.Unresolved, [names])
   }
 
-  t_check := date.now()
+  t_check := time.now()
   known := runner.typed_before(unit.store)
   checked := known.unwrap_or_else(fn() { new_typed(input.parsed, resolved, unit.lint_mode) })
   done.changes = .append(.Typed(runner, input.parsed, checked))
 
   if unit.timed {
-    done.spent.timings.typecheck = date.now() - t_check
+    done.spent.timings.typecheck = time.now() - t_check
 
     if known.is_none() {
       done.spent = .with_check(checked.timing)

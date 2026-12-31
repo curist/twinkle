@@ -6,7 +6,7 @@ use @std.regexp
 use @std.testing.assert
 use @std.testing as runner
 
-use compiler.ast.{FunctionDecl}
+use compiler.ast.{FunctionDecl, Item}
 use compiler.parser
 use tests.helpers.programs
 
@@ -24,23 +24,40 @@ fn error_type(f: FunctionDecl, source: String) String? {
   .Some(source.slice(ty.span.start, ty.span.end))
 }
 
-// The types of errors in the functions that a program can call, each with its module.
-fn error_types() Vector<String>!String {
-  found: Set<String> = Set.new()
+type Module = .{ name: String, source: String, items: Vector<Item> }
 
-  for entry in try fs.list_dir("boot/stdlib").map_err(fs.to_string) {
+// The modules in this folder and those in it.
+fn modules_in(folder: String, above: String) Vector<Module>!String {
+  found: Vector<Module> = []
+
+  for entry in try fs.list_dir(folder).map_err(fs.to_string) {
+    place := "${folder}/${entry.name}"
+
     if entry.kind == .Dir {
+      found = .concat(try modules_in(place, "${above}${entry.name}."))
       continue
     }
-    source := try fs.read_text("boot/stdlib/${entry.name}").map_err(fs.to_string)
-    module := entry.name.slice(0, entry.name.len() - 3)
 
-    for item in parser.parse(source, 0).value.items {
+    source := try fs.read_text(place).map_err(fs.to_string)
+    name := "${above}${entry.name.slice(0, entry.name.len() - 3)}"
+    found = .append(.{ name, source, items: parser.parse(source, 0).value.items })
+  }
+
+  .Ok(found)
+}
+
+// The types of errors in the functions that a program can call, each in every module that has it.
+fn error_types() Vector<String>!String {
+  modules := try modules_in("boot/stdlib", "")
+  names: Set<String> = Set.new()
+
+  for m in modules {
+    for item in m.items {
       case item {
-        .Function(f) => case error_type(f, source) {
+        .Function(f) => case error_type(f, m.source) {
           .Some(name) => if f.is_pub
             and name != "String" and f.type_params.all(fn(p) { p.name != name }) {
-            found = .insert("${module}.${name}")
+            names = .insert(name)
           },
           .None => {},
         },
@@ -49,7 +66,20 @@ fn error_types() Vector<String>!String {
     }
   }
 
-  .Ok(found.to_vector().sort_by(String.compare))
+  found: Vector<String> = []
+
+  for m in modules {
+    for item in m.items {
+      case item {
+        .Type(t) => if t.is_pub and names.contains(t.name) {
+          found = .append("${m.name}.${t.name}")
+        },
+        _ => {},
+      }
+    }
+  }
+
+  .Ok(found.sort_by(String.compare))
 }
 
 fn test_all_have_a_text() Void!String {
@@ -57,18 +87,24 @@ fn test_all_have_a_text() Void!String {
 
   // One in each way to write it.
   try assert.equal(
-    ["fs.FsError", "regexp.RegexError"].filter(fn(name) { !found.contains(name) }),
+    ["fs.FsError", "http.ServeError", "http.server.ServeError", "regexp.RegexError"].filter(fn(name) { !found.contains(
+      name,
+    ) }),
     [],
   )
 
-  for name in found.append("SendError") {
-    module := name.split(".")[0]
-    use_it := if module == name {
-      ""
-    } else {
-      "use @std.${module}\n"
-    }
-    _ := try programs.compile_source("${use_it}fn text(e: ${name}) String { \"\${e}\" }\n")
+  _ := try programs.compile_source("fn text(e: SendError) String { \"\${e}\" }\n")
+
+  for name in found {
+    parts := name.split(".")
+    module := parts.drop_last().join(".")
+    type_name := parts.slice(parts.len() - 2, parts.len()).join(".")
+    source := "use @std.${module}\nfn text(e: ${type_name}) String { \"\${e}\" }\n"
+    _ := try programs
+      .compile_source(source)
+      .map_err(fn(e) {
+        "${name}: ${e}"
+      })
   }
 
   .Ok

@@ -1,8 +1,8 @@
+use @std.json
 use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.query.cache as query_cache
-use lib.json
 use lib.lsp.client_capabilities
 use lib.lsp.document_store
 use lib.lsp.protocol
@@ -54,7 +54,7 @@ fn state_with_docs(entries: Vector<DocEntry>) server_core.State {
 }
 
 fn ws_symbol_request(id: Int, query: String) protocol.Message {
-  params := json.object([json.kv("query", .Str(query))])
+  params := json.object([("query", .Str(query))])
   protocol.Message.Request(.{ id: .IntId(id), method: "workspace/symbol", params: .Some(params) })
 }
 
@@ -66,7 +66,7 @@ fn extract_symbols(step: server_core.Step) Vector<SymbolInfo>!String {
   }
 
   out := step.outgoing[0]
-  result := try out.decode(json.field("result", json.raw()))
+  result := try json.field("result", json.raw()).decode(out)
   items := case result {
     .Array(arr) => arr,
     _ => return .Err("expected array result"),
@@ -82,11 +82,11 @@ fn extract_symbols(step: server_core.Step) Vector<SymbolInfo>!String {
 }
 
 fn extract_one_symbol(item: json.Json) SymbolInfo!String {
-  name := try item.decode(json.field("name", json.string()))
-  kind := try item.decode(json.field("kind", json.int()))
-  container_name := try item.decode(json.field("containerName", json.string()))
-  location := try item.decode(json.field("location", json.raw()))
-  uri := try location.decode(json.field("uri", json.string()))
+  name := try json.field("name", json.string()).decode(item)
+  kind := try json.field("kind", json.int()).decode(item)
+  container_name := try json.field("containerName", json.string()).decode(item)
+  location := try json.field("location", json.raw()).decode(item)
+  uri := try json.field("uri", json.string()).decode(location)
   .Ok(.{ name, kind, container_name, uri })
 }
 
@@ -190,9 +190,9 @@ pub fn suite() runner.Suite {
         msg := protocol.Message.Request(.{ id: .IntId(1), method: "initialize", params: .None })
         step := server_core.initial_state().handle_message(msg)
         out := step.outgoing[0]
-        result := try out.decode(json.field("result", json.raw()))
-        caps := try result.decode(json.field("capabilities", json.raw()))
-        try assert.is_true(try caps.decode(json.field("workspaceSymbolProvider", json.bool())))
+        result := try json.field("result", json.raw()).decode(out)
+        caps := try json.field("capabilities", json.raw()).decode(result)
+        try assert.is_true(try json.field("workspaceSymbolProvider", json.bool()).decode(caps))
         .Ok
       },
     )

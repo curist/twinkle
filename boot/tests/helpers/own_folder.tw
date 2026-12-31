@@ -18,7 +18,7 @@ pub fn of(name: String) String {
 
 /// Like `runner.run_all`, for suites that write into the folder: removes it at the end.
 pub fn run_all(suites: Vector<runner.Suite>) {
-  failed := runner.run_all_stats(suites).failed > 0
+  failed := !runner.all_pass(suites)
   case fs.remove_all(folder) {
     .Ok(_) => {},
     .Err(e) => {

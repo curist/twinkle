@@ -15,7 +15,7 @@
 //! removal. The appended value is still boxed by the ABI and unboxed inside the
 //! typed push.
 
-use @std.date
+use @std.time
 
 /// Reproducible pseudo-random index stream (glibc LCG constants).
 fn next_lcg(s: Int) Int {
@@ -23,11 +23,11 @@ fn next_lcg(s: Int) Int {
 }
 
 fn bench(n: Int, k: Int) Int {
-  t0 := date.now()
+  t0 := time.now()
   xs := collect i in range(n) {
     i
   }
-  t1 := date.now()
+  t1 := time.now()
 
   // Owned in-place write loop.
   s := 1
@@ -38,7 +38,7 @@ fn bench(n: Int, k: Int) Int {
     xs[idx] = j
     j = j + 1
   }
-  t2 := date.now()
+  t2 := time.now()
 
   // A few persistent appends keep the same typed vector group alive without
   // claiming the ABI-level element box disappears.
@@ -47,7 +47,7 @@ fn bench(n: Int, k: Int) Int {
     xs = .append(s + app)
     app = app + 1
   }
-  t3 := date.now()
+  t3 := time.now()
   total := n + 8
 
   // Read loop: the typed-read hot path. Two passes over the appended vector to
@@ -62,7 +62,7 @@ fn bench(n: Int, k: Int) Int {
     }
     pass = pass + 1
   }
-  t4 := date.now()
+  t4 := time.now()
 
   build_ms := t1 - t0
   write_ms := t2 - t1

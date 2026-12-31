@@ -11,15 +11,14 @@
 //!   result goes back as an event. If messages have come in meanwhile, the owner keeps its
 //!   own state and only takes over what the worker has checked.
 
-use @std.date
 use @std.io.stdin
 use @std.io.stdout
+use @std.json
 use @std.proc
 use @std.time
 
 use compiler.query.progress
 use lib.argparse.app.{ParseResult}
-use lib.json
 use lib.lsp.framing
 use lib.lsp.inbox
 use lib.lsp.protocol
@@ -164,7 +163,7 @@ fn serve(links: Links) Ending {
 // Handles the messages of a chunk. The start of the next one stays in `waiting`.
 fn take_input(links: Links, server: Server, chunk: Vector<Byte>) Result<Server, String> {
   server.waiting = try server.waiting.receive(chunk)
-  last_read := date.now()
+  last_read := time.now()
 
   for !server.state.should_exit {
     next := case server.waiting.next() {
@@ -176,9 +175,9 @@ fn take_input(links: Links, server: Server, chunk: Vector<Byte>) Result<Server, 
 
     // While that message took its time, the client may have cancelled one that still waits. The
     // reader is not at stdin now, because it waits for `go_on`.
-    if server.waiting.messages.len() > 0 and date.now() - last_read >= read_ahead_ms {
+    if server.waiting.messages.len() > 0 and time.now() - last_read >= read_ahead_ms {
       server.waiting = try server.waiting.receive(stdin.read_timeout(chunk_bytes, 1))
-      last_read = date.now()
+      last_read = time.now()
     }
   }
 
@@ -217,8 +216,8 @@ fn take_step(links: Links, server: Server, step: server_core.Step) Server {
 fn wake_at(links: Links, deadline: Float) {
   Task.spawn(fn() {
     // The sleep takes whole milliseconds and may end early.
-    for date.now() < deadline {
-      time.sleep((deadline - date.now()).to_int() + 1)
+    for time.now() < deadline {
+      time.sleep((deadline - time.now()).to_int() + 1)
     }
 
     _ := links.events.send(.ChecksDue)
@@ -292,7 +291,7 @@ fn progress_sink(links: Links, reports_progress: Bool) progress.ProgressSink {
   last_time := Cell.new(0.0)
   last_yield := Cell.new(0.0)
   fn(ev) {
-    now := date.now()
+    now := time.now()
 
     if reports_progress {
       message := progress_message(ev)
@@ -313,7 +312,7 @@ fn progress_sink(links: Links, reports_progress: Bool) progress.ProgressSink {
 
 // Header and text in one piece.
 fn write_message(out: json.Json) {
-  stdout.write_text(framing.encode_message(out.stringify()))
+  stdout.write_text(framing.encode_message(out.to_string()))
 }
 
 fn begin_progress(count: Int) String {
@@ -322,7 +321,7 @@ fn begin_progress(count: Int) String {
     protocol.request(
       .StringId("twinkle-lsp-create-${count}"),
       "window/workDoneProgress/create",
-      .Some(json.object([json.kv("token", .Str(token))])),
+      .Some(json.object([("token", .Str(token))])),
     ),
   )
   write_message(
@@ -349,19 +348,16 @@ fn write_progress(server: Server, kind: String, message: String) {
 }
 
 fn progress_notification(token: String, kind: String, title: String, message: String) json.Json {
-  value_fields: Vector<json.Field> = [
-    json.kv("kind", .Str(kind)),
-    json.kv("message", .Str(message)),
-  ]
+  value_fields: Vector<(String, json.Json)> = [("kind", .Str(kind)), ("message", .Str(message))]
 
   if title != "" {
-    value_fields = .append(json.kv("title", .Str(title)))
-    value_fields = .append(json.kv("cancellable", .Bool(false)))
+    value_fields = .append(("title", .Str(title)))
+    value_fields = .append(("cancellable", .Bool(false)))
   }
 
   protocol.notification(
     "$/progress",
-    .Some(json.object([json.kv("token", .Str(token)), json.kv("value", json.object(value_fields))])),
+    .Some(json.object([("token", .Str(token)), ("value", json.object(value_fields))])),
   )
 }
 

@@ -322,58 +322,14 @@ pub fn code_point_at(s: String, i: Int) Int? {
   .None
 }
 
-// The byte position `count` characters after `from`, at most the end of the string. Most text is
-// ASCII. The inner loop goes over that without the length of a character in the way: a compiler may
-// compute that without branches, and then every step waits for the byte that the step before has read.
-fn skip_chars(s: String, from: Int, count: Int) Int {
-  len := s.len()
-  pos := from
-  left := count
-
-  for left > 0 and pos < len {
-    lead := s[pos]
-
-    if lead < 0x80 {
-      pos = pos + 1
-      left = left - 1
-
-      for left > 0 and pos < len and s[pos] < 0x80 {
-        pos = pos + 1
-        left = left - 1
-      }
-    } else {
-      pos = pos + cp_len(lead)
-      left = left - 1
-    }
-  }
-
-  pos
-}
-
-/// Return a substring by character (Unicode scalar) indices [start, end).
-/// Indices are clamped to [0, char_len]; start > end yields "".
-pub fn substring(s: String, start: Int, end: Int) String {
-  start := if start < 0 {
-    0
-  } else {
-    start
-  }
-
-  if start >= end {
-    return ""
-  }
-
-  byte_start := skip_chars(s, 0, start)
-  s.slice(byte_start, skip_chars(s, byte_start, end - start))
-}
-
 /// Return the number of Unicode scalars.
 pub fn char_len(s: String) Int {
   len := s.len()
   count := 0
   pos := 0
 
-  // The inner loop is there for the same reason as in `skip_chars`.
+  // Most text is ASCII. The inner loop goes over that without the length of a character in the way: a compiler may
+  // compute that without branches, and then every step waits for the byte that the step before has read.
   for pos < len {
     lead := s[pos]
 
@@ -394,8 +350,8 @@ pub fn char_len(s: String) Int {
   count
 }
 
-fn is_ascii_space(code: Int) Bool {
-  code == 32 or code == 9 or code == 10 or code == 11 or code == 12 or code == 13
+fn is_ascii_space(b: Byte) Bool {
+  b == 32 or b >= 9 and b <= 13
 }
 
 /// Return the first byte offset of needle.
@@ -526,7 +482,7 @@ pub fn trim(s: String) String {
 
   start := 0
 
-  for start < n and is_ascii_space(s.char_code_at(start)) {
+  for start < n and is_ascii_space(s[start]) {
     start = start + 1
   }
 
@@ -536,7 +492,7 @@ pub fn trim(s: String) String {
 
   end := n - 1
 
-  for end >= start and is_ascii_space(s.char_code_at(end)) {
+  for end >= start and is_ascii_space(s[end]) {
     end = end - 1
   }
 
@@ -548,7 +504,7 @@ pub fn trim_start(s: String) String {
   n := s.len()
   start := 0
 
-  for start < n and is_ascii_space(s.char_code_at(start)) {
+  for start < n and is_ascii_space(s[start]) {
     start = start + 1
   }
 
@@ -560,7 +516,7 @@ pub fn trim_end(s: String) String {
   n := s.len()
   end := n
 
-  for end > 0 and is_ascii_space(s.char_code_at(end - 1)) {
+  for end > 0 and is_ascii_space(s[end - 1]) {
     end = end - 1
   }
 

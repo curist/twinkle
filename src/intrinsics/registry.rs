@@ -86,10 +86,6 @@ pub enum LoweringKind {
     StringGet,
     /// String.slice: byte-range extraction from GC string.
     StringSlice,
-    /// String.char_code_at: i32 byte extraction from GC string.
-    CharCodeAt,
-    /// String.from_char_code: creates single-char string from code point.
-    FromCharCode,
     /// String.from_byte: creates single-byte string.
     FromByte,
     /// String.from_code_point: creates string from Unicode code point.
@@ -392,22 +388,6 @@ const INTRINSIC_SPECS: &[IntrinsicSpec] = &[
         true,
         true,
         ByteToString
-    ),
-    spec!(
-        CHAR_CODE_AT,
-        "String.char_code_at",
-        Intrinsic,
-        true,
-        true,
-        CharCodeAt
-    ),
-    spec!(
-        FROM_CHAR_CODE,
-        "String.from_char_code",
-        Intrinsic,
-        true,
-        true,
-        FromCharCode
     ),
     spec!(
         FROM_BYTE,

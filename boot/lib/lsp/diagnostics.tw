@@ -4,8 +4,9 @@
 //! protocol edge that translates them into LSP ranges and publishDiagnostics
 //! notifications.
 
+use @std.json
+
 use compiler.query.diagnostics as query_diagnostics
-use lib.json
 use lib.lsp.protocol
 use lib.source.diagnostics as diag
 use lib.text.line_index
@@ -25,9 +26,9 @@ pub fn publish_diagnostics(
     "textDocument/publishDiagnostics",
     .Some(
       json.object([
-        json.kv("uri", .Str(uri)),
-        json.kv("version", version_to_json(version)),
-        json.kv("diagnostics", json.array(items)),
+        ("uri", .Str(uri)),
+        ("version", version_to_json(version)),
+        ("diagnostics", .Array(items)),
       ]),
     ),
   )
@@ -38,25 +39,25 @@ pub fn clear_diagnostics(uri: String, version: Int?) json.Json {
     "textDocument/publishDiagnostics",
     .Some(
       json.object([
-        json.kv("uri", .Str(uri)),
-        json.kv("version", version_to_json(version)),
-        json.kv("diagnostics", json.array([])),
+        ("uri", .Str(uri)),
+        ("version", version_to_json(version)),
+        ("diagnostics", .Array([])),
       ]),
     ),
   )
 }
 
 pub fn diagnostic_to_json(index: line_index.LineIndex, d: query_diagnostics.Diagnostic) json.Json {
-  fields: Vector<json.Field> = [
-    json.kv("range", range_to_json(diagnostic_range(index, d))),
-    json.kv("severity", .Int(severity_to_lsp(d.severity))),
-    json.kv("source", .Str("twinkle")),
-    json.kv("message", .Str(d.message)),
+  fields: Vector<(String, json.Json)> = [
+    ("range", range_to_json(diagnostic_range(index, d))),
+    ("severity", .Int(severity_to_lsp(d.severity))),
+    ("source", .Str("twinkle")),
+    ("message", .Str(d.message)),
   ]
 
   case d.data {
     .Some(data) => {
-      fields = .append(json.kv("data", data))
+      fields = .append(("data", data))
     },
     .None => {},
   }

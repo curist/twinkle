@@ -1,9 +1,9 @@
 //! The language server and `test "name" { … }`.
 
+use @std.json
 use @std.testing.assert
 use @std.testing as runner
 
-use lib.json
 use lib.lsp.server_core
 use lib.text.line_index
 use tests.helpers.quick_fixes
@@ -21,12 +21,12 @@ text :=
   \\
 
 /// The answer about the place `at` in the text. `more` are the other parameters.
-fn ask(state: server_core.State, method: String, at: String, more: Vector<json.Field>) json.Json!String {
+fn ask(state: server_core.State, method: String, at: String, more: Vector<(String, json.Json)>) json.Json!String {
   p := try position_of(at)
   params := json.object(
     [
-      json.kv("textDocument", json.object([json.kv("uri", .Str(quick_fixes.uri_of(file)))])),
-      json.kv("position", quick_fixes.position(p.line, p.character)),
+      ("textDocument", json.object([("uri", .Str(quick_fixes.uri_of(file)))])),
+      ("position", quick_fixes.position(p.line, p.character)),
     ].concat(more),
   )
   step := state.handle_message(.Request(.{ id: .IntId(1), method, params: .Some(params) }))
@@ -40,26 +40,26 @@ fn position_of(at: String) line_index.Position!String {
 
 // The lines of the ranges in an answer, in the order there.
 fn lines_in(answer: json.Json, name: String) Vector<Int>!String {
-  answer.decode(json.field(name, json.field("start", json.field("line", json.int()))).list())
+  json.field(name, json.field("start", json.field("line", json.int()))).list().decode(answer)
 }
 
 fn test_hover() Void!String {
   state := quick_fixes.server_with([(file, text)])
   shown := try ask(state, "textDocument/hover", "part, 1", [])
-  try assert.str_contains(json.stringify(shown), "Int")
+  try assert.str_contains(json.to_string(shown), "Int")
   shown = try ask(state, "textDocument/hover", "half(limit)", [])
-  try assert.str_contains(json.stringify(shown), "fn half(n: Int) Int")
+  try assert.str_contains(json.to_string(shown), "fn half(n: Int) Int")
 
   // The name of the test stands there already.
   shown = try ask(state, "textDocument/hover", "a half", [])
-  assert.equal(json.stringify(shown), "null")
+  assert.equal(json.to_string(shown), "null")
 }
 
 fn test_places() Void!String {
   state := quick_fixes.server_with([(file, text)])
   found := try ask(state, "textDocument/definition", "half(limit)", [])
-  try assert.str_contains(json.stringify(found), "\"line\":2")
-  with_declaration := json.kv("context", json.object([json.kv("includeDeclaration", .Bool(true))]))
+  try assert.str_contains(json.to_string(found), "\"line\":2")
+  with_declaration := ("context", json.object([("includeDeclaration", .Bool(true))]))
   uses := try ask(state, "textDocument/references", "half(n", [with_declaration])
   try assert.equal(try lines_in(uses, "range"), [2, 4])
   uses = try ask(state, "textDocument/references", "limit :=", [with_declaration])
@@ -70,19 +70,19 @@ fn test_rename() Void!String {
   state := quick_fixes.server_with([(file, text)])
 
   for (at, count) in [("half(n", 2), ("part :=", 2)] {
-    edit := try ask(state, "textDocument/rename", at, [json.kv("newName", .Str("other"))])
-    try assert.equal((at, json.stringify(edit).split("\"other\"").len() - 1), (at, count))
+    edit := try ask(state, "textDocument/rename", at, [("newName", .Str("other"))])
+    try assert.equal((at, json.to_string(edit).split("\"other\"").len() - 1), (at, count))
   }
 
   // Nothing refers to a test, so its name is only a text to edit.
   found := try ask(state, "textDocument/prepareRename", "a half", [])
-  assert.equal(json.stringify(found), "null")
+  assert.equal(json.to_string(found), "null")
 }
 
 fn test_symbols() Void!String {
   state := quick_fixes.server_with([(file, text)])
   symbols := try ask(state, "textDocument/documentSymbol", "limit", [])
-  names := try symbols.decode(json.field("name", json.string()).list())
+  names := try json.field("name", json.string()).list().decode(symbols)
   assert.equal(names, ["assert", "half", "test \"a half\""])
 }
 
@@ -90,7 +90,7 @@ fn test_symbols() Void!String {
 fn test_completion() Void!String {
   state := quick_fixes.server_with([(file, text)])
   offered := try ask(state, "textDocument/completion", "alf(limit)", [])
-  shown := json.stringify(offered)
+  shown := json.to_string(offered)
   try assert.str_contains(shown, "\"half\"")
   assert.ok(!shown.contains("a half"), shown)
 }
@@ -98,7 +98,7 @@ fn test_completion() Void!String {
 fn test_tokens() Void!String {
   state := quick_fixes.server_with([(file, text)])
   answer := try ask(state, "textDocument/semanticTokens/full", "limit", [])
-  numbers := try answer.decode(json.field("data", json.int().list()))
+  numbers := try json.field("data", json.int().list()).decode(answer)
 
   // Five numbers for each token. The first is how many lines it is below the one before it.
   line := 0

@@ -18,6 +18,16 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "classify a path with other letters",
+      fn() {
+        try assert.equal(
+          pathclass.classify("/é/src/日.tw", "/é", "/std", "/prel", "/coll"),
+          PathClass.Project("src/日.tw"),
+        )
+        .Ok
+      },
+    )
+    .test(
       "classify stdlib path",
       fn() {
         try assert.equal(
