@@ -128,6 +128,10 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
 - [ ] `helper_with_return`: 1.7 times. Both sides got much faster, V8 more so
 - [ ] `record_through_recursion`: 1.4 times
 - [ ] `int_look_up_missing` and `queens`: 1.2 times
+- [ ] **Marking many new objects that lie in order and do not fit in the cache:** 1.7 times plain C, and 1.3 times before a mark was only written if it is new (`tools/native/collector_bench.py`, "small objects in order").
+  Some 3 ns for each object, with one thread. The heap of the compiler does not show it, and with several threads looking first is what makes marking faster. The cause is a guess: such objects have their marks in the same word, so
+  each look waits for the atomic write just before it. To try, in this order: look at the word while the reference before is still being handled, as is done for the objects themselves; keep the word that was
+  seen last in a variable, with the bits that this thread has set, and only look again if it is another word. Both leave one way for one and several threads
 - [ ] A dict in a record that another branch may need whole is copied once more than needed, since small helpers are put in place
 
 ## The same program on macOS and Linux
