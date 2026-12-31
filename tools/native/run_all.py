@@ -49,6 +49,7 @@ TOGETHER = {
     'traces': ([f'{HERE}/trace_check.py'], {}),
     'text': ([f'{HERE}/text_check.py'], {}),
     'agree': ([f'{HERE}/agree_check.py'], {}),
+    'systems': ([f'{HERE}/systems_check.py'], {}),
     'files': ([f'{HERE}/files_check.py'], {}),
     'system': ([f'{HERE}/system_check.py'], {}),
     'temporary': ([f'{HERE}/temporary_check.py'], {}),

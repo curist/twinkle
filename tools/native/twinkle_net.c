@@ -8,7 +8,6 @@
 // has more would keep them from their turn otherwise, and it is so in JavaScript.
 //
 // The one thing that blocks is looking up the name of a host. Threads do that, which know only `struct lookup`.
-#define _GNU_SOURCE
 #include "twinkle_net.h"
 #include "twinkle_wait.h"
 
