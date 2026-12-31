@@ -9,6 +9,7 @@ use compiler.codegen.native.arm64.instructions.{
   Instruction, floating, general, kept_by_calls, operands, zero,
 }
 use compiler.codegen.native.arm64.select.{select}
+use compiler.codegen.native.arm64.upper_half.{leaves_zeros}
 use compiler.codegen.native.make_ssa.{make_ssa, program_of}
 use compiler.codegen.native.processor.{
   Allocated, AllocatedBlock, AllocatedStep, Operands, Real, Register,
@@ -664,10 +665,30 @@ fn test_two_conditions_need_one_jump() Result<Void, String> {
   )
 }
 
+// Assembler has two names for a register, and writing to the one with `w` leaves zeros in the upper half. So the text of a sample says
+// whether it does. What else is known to leave zeros is here.
+fn test_the_upper_half() Result<Void, String> {
+  also := ["lsr x9, x10, #63", "movk x6, #0x5678, lsl #16", "movz x1, #0xabcd"]
+  for sample in wanted {
+    (instruction, text) := sample
+    o := instruction.operands()
+    if o.writes.len() + o.changes.len() == 0 {
+      continue
+    }
+    is_half := text.slice(text.index_of(" ").unwrap() + 1, text.len()).starts_with("w")
+    try assert.equal(
+      "${text}: ${leaves_zeros(instruction)}",
+      "${text}: ${is_half or also.contains(text)}",
+    )
+  }
+  .Ok
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("arm64")
     .test("words", test_words)
+    .test("the upper half", test_the_upper_half)
     .test("functions", test_functions)
     .test("addresses", test_addresses)
     .test("calls are filled in", test_calls_are_filled_in)

@@ -22,6 +22,8 @@ PLACE, TRACES = f'{NATIVE}/place.tw', f'{NATIVE}/traces.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
 
+UPPER_HALF = f'{NATIVE}/arm64/upper_half.tw'
+
 SUITES = ['native_ssa', 'native_shared', 'arm64', 'native_registers', 'machine_code', 'machine_code_traces']
 
 # Name, file, the text to change, and what it becomes.
@@ -119,6 +121,9 @@ MISTAKES = [
     ('a register that has a holder counts as free', REGISTERS, 'if other.life.end() > part.life.start() {', 'if other.life.end() < part.life.start() {'),
     ('a label inside hides the one outside for good', MAKING, '.Some(i) => b.labels[label] = i,', '.Some(_) => b.labels = .remove(label),'),
     ('values are not moved behind a branch', REGISTERS, 'd.moved(d.on_the_way(from, number))', '[]'),
+    # Zeros in the upper half. The rest of these mistakes needs machine code that runs, see machine_code_check.py.
+    ('an instruction of 32 bits is not known to leave zeros', UPPER_HALF, '.W => true,', '.W => false,'),
+    ('a constant has nothing in the upper half', UPPER_HALF, '.Movz(size, _, _, shift) => by_size(size) or shift < 32,', '.Movz(_, _, _, _) => true,'),
     # Copies
     ('a copy of what changes is left out', COPIES, 'if !changes[from] and', 'if'),
     ('a copy that changes is left out', COPIES, 'and !changes[to] and', 'and'),

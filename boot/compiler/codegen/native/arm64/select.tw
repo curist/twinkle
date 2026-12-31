@@ -7,6 +7,7 @@ use compiler.codegen.native.arm64.instructions.{
   Access, Condition, Handed, Instruction, Size, Target, ThreeFloats, ThreeRegisters, TwoRegisters,
   WithNumber, address_of_call, bytes_on_stack, convention, in_register, operands, renamed, zero,
 }
+use compiler.codegen.native.arm64.upper_half.{without_needless_cuts}
 use compiler.codegen.native.copies.{without_copies}
 use compiler.codegen.native.processor.{
   Class, Move, Real, Register, Selected, SelectedBlock, SelectedEnd, SelectedStep,
@@ -65,7 +66,7 @@ pub fn select(f: Function) Result<Selected<Instruction>, String> {
     blocks = .append(b)
   }
   chosen: Selected<Instruction> = .{ name: f.name, classes: c.classes, blocks: blocks.reverse() }
-  .Ok(without_copies(chosen, operands, renamed))
+  .Ok(without_copies(without_needless_cuts(chosen), operands, renamed))
 }
 
 fn class_of(kind: Kind) Class {
@@ -668,8 +669,8 @@ fn convert(ctx: Context, c: Choosing, op: OneOperand, d: Value, a: Value) Choosi
         .Two(.FmovToGeneral, of(d), sum),
       ])
     },
-    // The upper half of the result means nothing, so leaving zeros there is as good as anything.
-    .LowerHalf => .Uxtw,
+    // The upper half of the result means nothing, so it can stay as it is.
+    .LowerHalf => return unchanged(),
     .WithSign => .Sxtw,
     .WithZeros => .Uxtw,
     .InReference => .Uxtw,

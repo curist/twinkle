@@ -1,0 +1,303 @@
+//! Numbers of 32 bits that become numbers of 64 bits, with something in the upper half of the register before. The code generator leaves
+//! out the cut where it believes that there are zeros, so each way in which such a number can come about is here.
+
+use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+use tests.helpers.casts.{Expected}
+
+/// Around the ends of both halves.
+pub interesting: Vector<Int> = [
+  0,
+  5,
+  -1,
+  -5,
+  0x7FFFFFFF,
+  0x80000000,
+  0x80000001,
+  0xFFFFFFFF,
+  0x100000000,
+  0x100000001,
+  -0x80000000,
+  -0x80000001,
+  -0x100000000,
+  0x123456789ABCDEF0,
+  0x7FFFFFFFFFFFFFFF,
+  1 << 63,
+]
+
+/// What it does with its argument, and what it has to give. The locals are the argument, a number of 32 bits and one of 64 bits.
+type Sample = .{ name: String, body: Vector<Instr>, gives: fn(Int) Int }
+
+fn low(n: Int) Int {
+  n & 0xFFFFFFFF
+}
+
+fn signed(n: Int) Int {
+  n << 32 >> 32
+}
+
+fn helper(name: String, params: Vector<ValType>, result: ValType, body: Vector<Instr>) FuncDef {
+  .{ name, params, results: [result], locals: [], body }
+}
+
+// Calls take and give the whole register.
+helpers := [
+  helper("half of", [.I64], .I32, [.LocalGet(0), .I32WrapI64]),
+  helper("from a half", [.I32], .I64, [.LocalGet(0), .I64ExtendI32U]),
+  helper("half as it is", [.I32], .I32, [.LocalGet(0)]),
+]
+
+half: Vector<Instr> = [.LocalGet(0), .I32WrapI64]
+
+is_negative: Vector<Instr> = [.LocalGet(0), .I64Const(0), .I64LtS]
+
+fn with_half(name: String, more: Vector<Instr>, gives: fn(Int) Int) Sample {
+  .{ name, body: half.concat(more), gives }
+}
+
+samples: Vector<Sample> = [
+  with_half("cut", [.I64ExtendI32U], low),
+  with_half("cut with sign", [.I64ExtendI32S], signed),
+  with_half("cut and shifted", [.I64ExtendI32U, .I64Const(3), .I64Shl], fn(n) { low(n) << 3 }),
+  with_half("cut twice", [.I64ExtendI32S, .I32WrapI64, .I64ExtendI32U], low),
+  with_half("an argument", [.Call("from a half")], low),
+  .{ name: "a result", body: [.LocalGet(0), .Call("half of"), .I64ExtendI32U], gives: low },
+  with_half("through a call", [.Call("half as it is"), .I64ExtendI32U], low),
+  with_half(
+    "across a call",
+    [.LocalSet(1), .I64Const(1), .Call("half of"), .Drop, .LocalGet(1), .I64ExtendI32U],
+    low,
+  ),
+  // The first way in has zeros, and the second one does not.
+  .{
+    name: "where two ways meet",
+    body: is_negative.concat([.If(.Some(.I32), [.I32Const(7)], half), .I64ExtendI32U]),
+    gives: fn(n) {
+      if n < 0 {
+        7
+      } else {
+        low(n)
+      }
+    },
+  },
+  .{
+    name: "the other way round",
+    body: is_negative.concat([.If(.Some(.I32), half, [.I32Const(7)]), .I64ExtendI32U]),
+    gives: fn(n) {
+      if n < 0 {
+        low(n)
+      } else {
+        7
+      }
+    },
+  },
+  // Only what comes back to the start of the loop has no zeros. It goes round twice.
+  .{
+    name: "around a loop",
+    body: [
+      .I32Const(1),
+      .LocalSet(1),
+      .Loop(
+        "again",
+        .None,
+        [
+          .LocalGet(2),
+          .LocalGet(1),
+          .I64ExtendI32U,
+          .I64Add,
+          .I64Const(1 << 40),
+          .I64Add,
+          .LocalTee(2),
+          .I64Const(1 << 41),
+          .I64LtS,
+          .LocalGet(0),
+          .I32WrapI64,
+          .LocalSet(1),
+          .BrIf("again"),
+        ],
+      ),
+      .LocalGet(2),
+    ],
+    gives: fn(n) { (1 << 41) + 1 + low(n) },
+  },
+  // The same number after two ways have met. The other way is never gone.
+  .{
+    name: "around a loop and where two ways meet",
+    body: [
+      .I32Const(1),
+      .LocalSet(1),
+      .Loop(
+        "again",
+        .None,
+        [
+          .LocalGet(2),
+          .I64Const(1 << 50),
+          .I64GtS,
+          .If(.None, [.I32Const(3), .LocalSet(1)], []),
+          .LocalGet(2),
+          .LocalGet(1),
+          .I64ExtendI32U,
+          .I64Add,
+          .I64Const(1 << 40),
+          .I64Add,
+          .LocalTee(2),
+          .I64Const(1 << 41),
+          .I64LtS,
+          .LocalGet(0),
+          .I32WrapI64,
+          .LocalSet(1),
+          .BrIf("again"),
+        ],
+      ),
+      .LocalGet(2),
+    ],
+    gives: fn(n) { (1 << 41) + 1 + low(n) },
+  },
+  .{
+    name: "one of two",
+    body: half.concat([.I32Const(9)]).concat(is_negative).concat([.Select, .I64ExtendI32U]),
+    gives: fn(n) {
+      if n < 0 {
+        low(n)
+      } else {
+        9
+      }
+    },
+  },
+  with_half("sum", half.concat([.I32Add, .I64ExtendI32U]), fn(n) { low(2 * low(n)) }),
+  with_half("below 0", [.I32Const(6), .I32Sub, .I64ExtendI32U], fn(n) { low(n - 6) }),
+  with_half("product", half.concat([.I32Mul, .I64ExtendI32U]), fn(n) { low(n * n) }),
+  with_half("quotient", [.I32Const(3), .I32DivS, .I64ExtendI32U], fn(n) { low(signed(n) / 3) }),
+  with_half("rest", [.I32Const(7), .I32RemS, .I64ExtendI32U], fn(n) { low(signed(n) % 7) }),
+  with_half("shifted", [.I32Const(4), .I32Shl, .I64ExtendI32U], fn(n) { low(n << 4) }),
+  with_half("shifted back", [.I32Const(4), .I32ShrU, .I64ExtendI32U], fn(n) { low(n) >> 4 }),
+  with_half("bits turned around", [.I32Const(-1), .I32Xor, .I64ExtendI32U], fn(n) { low(-1 - n) }),
+  with_half(
+    "how many bits",
+    [.I32Popcnt, .I64ExtendI32U],
+    fn(n) { (collect i in 0..32 {
+      n >> i & 1
+    }).sum() },
+  ),
+  .{
+    name: "a constant below 0",
+    body: [.I32Const(-3), .I64ExtendI32U, .LocalGet(0), .I64Add],
+    gives: fn(n) { n + 0xFFFFFFFD },
+  },
+  // The lower half of what an instruction of 64 bits has made.
+  .{
+    name: "upper half",
+    body: [.LocalGet(0), .I64Const(32), .I64ShrU, .I32WrapI64, .I64ExtendI32U],
+    gives: fn(n) { low(n >> 32) },
+  },
+  .{
+    name: "all but one bit",
+    body: [.LocalGet(0), .I64Const(31), .I64ShrU, .I32WrapI64, .I64ExtendI32U],
+    gives: fn(n) { low(n >> 31) },
+  },
+  .{
+    name: "upper half with sign",
+    body: [.LocalGet(0), .I64Const(40), .I64ShrS, .I32WrapI64, .I64ExtendI32U],
+    gives: fn(n) { low(n >> 40) },
+  },
+  .{
+    name: "sum of 64 bits",
+    body: [.LocalGet(0), .LocalGet(0), .I64Add, .I32WrapI64, .I64ExtendI32U],
+    gives: fn(n) { low(2 * n) },
+  },
+  .{
+    name: "large constant",
+    body: [.I64Const(0x500000007), .I32WrapI64, .I64ExtendI32U, .LocalGet(0), .I64Add],
+    gives: fn(n) { n + 7 },
+  },
+  .{
+    name: "from a float",
+    body: [
+      .LocalGet(0),
+      .I64Const(20),
+      .I64ShrS,
+      .F64ConvertI64S,
+      .I64TruncF64S,
+      .I32WrapI64,
+      .I64ExtendI32U,
+    ],
+    gives: fn(n) { low(n >> 20) },
+  },
+  .{
+    name: "bits of a float",
+    body: [.LocalGet(0), .F64ReinterpretI64, .I64ReinterpretF64, .I32WrapI64, .I64ExtendI32U],
+    gives: low,
+  },
+  // Memory
+  .{
+    name: "read whole",
+    body: [
+      .I32Const(64),
+      .LocalGet(0),
+      .I64Store(0, 0),
+      .I32Const(64),
+      .I64Load(0, 0),
+      .I32WrapI64,
+      .I64ExtendI32U,
+    ],
+    gives: low,
+  },
+  .{
+    name: "read half",
+    body: [
+      .I32Const(64),
+      .LocalGet(0),
+      .I32WrapI64,
+      .I32Store(0, 0),
+      .I32Const(64),
+      .I32Load(0, 0),
+      .I64ExtendI32U,
+    ],
+    gives: low,
+  },
+  .{
+    name: "read a byte",
+    body: [
+      .I32Const(64),
+      .LocalGet(0),
+      .I32WrapI64,
+      .I32Store8(0, 0),
+      .I32Const(64),
+      .I32Load8U(0, 0),
+      .I64ExtendI32U,
+    ],
+    gives: fn(n) { n & 255 },
+  },
+  .{
+    name: "a small number as a reference",
+    body: half.concat([.RefI31, .I31GetS, .I64ExtendI32S]),
+    gives: fn(n) { n << 33 >> 33 },
+  },
+  // Compared, where the upper half would change the answer.
+  .{
+    name: "compared",
+    body: half.concat([.I64ExtendI32U, .LocalGet(0), .I64Eq, .I64ExtendI32U]),
+    gives: fn(n) {
+      if low(n) == n {
+        1
+      } else {
+        0
+      }
+    },
+  },
+]
+
+fn name_of(s: Sample) String {
+  "halves: ${s.name}"
+}
+
+pub functions: Vector<FuncDef> = helpers.concat(
+  samples.map(fn(s) {
+    .{ name: name_of(s), params: [.I64], results: [.I64], locals: [.I32, .I64], body: s.body }
+  }),
+)
+
+pub calls: Vector<Expected> = samples.flat_map(fn(s) {
+  interesting.map(fn(n) {
+    Expected.{ function: name_of(s), value: n, gives: .Some(s.gives(n)) }
+  })
+})

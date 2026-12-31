@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs what the native code generator makes, from memory, and compares with the same functions through Wasm and C.
 
-    tools/native/machine_code_check.py [--seed N] [--groups N] [--no-c] [--mistakes]
+    tools/native/machine_code_check.py [--seed N] [--groups N] [--no-c] [--mistakes [NAME ...]]
 
 boot/tests/make_machine_code.tw writes the files. For each choice of registers that may be given away:
 
@@ -19,6 +19,7 @@ The random functions are compared with Wasm by boot/tests/suites/machine_code_su
 `--mistakes` changes words of the code, which has to be noticed. Only on macOS with arm64 so far.
 """
 import argparse
+import itertools
 import os
 import re
 import shutil
@@ -145,6 +146,7 @@ def mistakes(run, folder, expected):
 
 NATIVE = 'compiler/codegen/native'
 ENCODE, SELECT, OBJECTS = f'{NATIVE}/arm64/encode.tw', f'{NATIVE}/arm64/select.tw', f'{NATIVE}/objects.tw'
+UPPER_HALF = f'{NATIVE}/arm64/upper_half.tw'
 # What the code generator could do wrong for the collector: name, the choice of registers that shows it, and the changes: a file, the text to change,
 # and what it becomes. Without a collection the programs have to give the right results even so, which shows that only the collections notice it.
 HIDDEN = [
@@ -176,6 +178,17 @@ WRONG = [
     ('a function leaves its arguments on the stack', [(SELECT, '.Return(to, ctx.on_stack())', '.Return(to, 0)')]),
     ('a call does not say how many arguments are on the stack', [
         (SELECT, '.write([.Call(target(callee), real_ones(from), to, on_stack)])', '.write([.Call(target(callee), real_ones(from), to, 0)])')]),
+    # Where there are zeros in the upper half
+    ('arguments and results count as cut', [(UPPER_HALF, '.Fixed(_) => zeros[to] = false,', '.Fixed(_) => {},')]),
+    ('instructions of 64 bits leave zeros', [(UPPER_HALF, '.X => false,', '.X => true,')]),
+    ('whatever is read has zeros above it', [(UPPER_HALF, '.Double => false,', '.Double => true,')]),
+    ('a shift by 31 leaves only the lower half', [(UPPER_HALF, 'n >= 32', 'n >= 31')]),
+    ('a constant has nothing in the upper half', [(UPPER_HALF, '.Movk(size, _, _, shift) => by_size(size) or shift < 32,', '.Movk(_, _, _, _) => true,')]),
+    ('bits of a float have zeros above them', [(UPPER_HALF, '.FmovToGeneral => false,', '.FmovToGeneral => true,')]),
+    ('a float that becomes a number leaves zeros', [(UPPER_HALF, '.Fcvtzs => false,', '.Fcvtzs => true,')]),
+    ('a number with its sign has zeros above it', [(UPPER_HALF, '.Sxtw => false,', '.Sxtw => true,')]),
+    ('only the first way into a block counts', [(UPPER_HALF, 'copies = .append((from, s.blocks[to.id].params[i]))', 'if to.id > 1000000 { copies = .append((from, s.blocks[to.id].params[i])) }')]),
+    ('what is unknown stays with the first copy', [(UPPER_HALF, '        changed = true\n', '')]),
 ]
 
 
@@ -204,9 +217,9 @@ def changed_compiler(folder, changes):
             f.write(text.replace(old, new))
 
 
-def refused(twk, run):
+def refused(twk, run, mistakes):
     missed = 0
-    for name, change, message in REFUSED:
+    for name, change, message in mistakes:
         with tempfile.TemporaryDirectory() as folder:
             changed_compiler(folder, [change])
             said = runtime_types(twk, folder, f'{folder}/boot')
@@ -220,23 +233,26 @@ def refused(twk, run):
     return missed
 
 
-def wrong_results(twk, run, right):
+def wrong_results(twk, run, mistakes):
     missed = 0
-    for name, changes in WRONG:
+    for name, changes in mistakes:
         with tempfile.TemporaryDirectory() as folder:
             changed_compiler(folder, changes)
             generate(twk, f'{folder}/boot', folder, 1, 1)
+            # The evaluator knows nothing of the instructions of the processor, so it is still right.
+            right = [e for e in lines(f'{folder}/expected.txt') if not e.startswith('trap ')]
             p = subprocess.run(['/bin/sh', '-c', 'ulimit -t 20; exec "$0" "$@"', run, f'{folder}/all.code', f'{folder}/all.plan', 'all'],
                                capture_output=True, text=True, errors='replace')
-        noticed = p.returncode not in (-signal.SIGXCPU, -signal.SIGKILL) and p.stdout.splitlines()[:len(right)] != right
+        noticed = p.returncode not in (-signal.SIGXCPU, -signal.SIGKILL) and any(
+            e not in ('?', got) for e, got in itertools.zip_longest(right, p.stdout.splitlines()))
         print(f'{"ok    " if noticed else "MISSED"} {name}')
         missed += not noticed
     return missed
 
 
-def hidden_from_the_collector(twk, run, right):
+def hidden_from_the_collector(twk, run, right, mistakes):
     missed = 0
-    for name, registers, changes in HIDDEN:
+    for name, registers, changes in mistakes:
         with tempfile.TemporaryDirectory() as folder:
             changed_compiler(folder, changes)
             generate(twk, f'{folder}/boot', folder, 1, 1)
@@ -265,7 +281,7 @@ def main():
     p.add_argument('--seed', type=int, default=1)
     p.add_argument('--groups', type=int, default=30, help='random functions, in groups of three')
     p.add_argument('--no-c', action='store_true', help='compare with Wasm only')
-    p.add_argument('--mistakes', action='store_true')
+    p.add_argument('--mistakes', nargs='*', metavar='NAME', help='all, or those with one of these in the name')
     args = p.parse_args()
     if no_machine_code():
         return NOT_RUN
@@ -275,10 +291,14 @@ def main():
         loader = build_loader(args.twk, folder)
         output([sys.executable, f'{HERE}/machine_code/assemble.py'])
         expected = answers(args.twk, folder)
-        if args.mistakes:
+        if args.mistakes is not None:
             right = [e for e in expected[:program_calls(folder)] if not e.startswith('trap ')]
-            return min(1, mistakes(loader, folder, expected) + refused(args.twk, loader) + wrong_results(args.twk, loader, right)
-                       + hidden_from_the_collector(args.twk, loader, right))
+            missed = 0 if args.mistakes else mistakes(loader, folder, expected)
+            chosen = [[m for m in kind if not args.mistakes or any(name in m[0] for name in args.mistakes)] for kind in (REFUSED, WRONG, HIDDEN)]
+            if not any(chosen):
+                sys.exit('no mistake has such a name')
+            return min(1, missed + refused(args.twk, loader, chosen[0]) + wrong_results(args.twk, loader, chosen[1])
+                       + hidden_from_the_collector(args.twk, loader, right, chosen[2]))
         failed = 0
         traps = [i for i, e in enumerate(expected) if e.startswith('trap ')]
         for name in REGISTERS:

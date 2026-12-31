@@ -1,0 +1,177 @@
+//! Which registers have zeros in their upper half, bits 32 to 63.
+//!
+//! `leaves_zeros` is the only place that says so of an instruction. Whoever leaves out a cut to 32 bits asks here, and nowhere else. What an
+//! instruction does not promise counts as unknown: what comes from a caller or a call, and a place on the stack with an argument.
+
+use compiler.codegen.native.arm64.instructions.{Access, Instruction, Size}
+use compiler.codegen.native.processor.{Register, Selected, SelectedStep}
+
+/// Whether the registers that an instruction writes or changes have zeros in the upper half behind it. For a change it can count on zeros that were there before.
+pub fn leaves_zeros(i: Instruction) Bool {
+  // Whoever writes the lower half of a register, by its name `w`, writes zeros above it.
+  by_size := fn(size: Size) {
+    case size {
+      .W => true,
+      .X => false,
+    }
+  }
+  by_access := fn(access: Access) {
+    case access {
+      .Byte => true,
+      .Word => true,
+      .Double => false,
+      .DoubleFloat => false,
+    }
+  }
+  case i {
+    .Movz(size, _, _, shift) => by_size(size) or shift < 32,
+    .Movn(size, _, _, _) => by_size(size),
+    .Movk(size, _, _, shift) => by_size(size) or shift < 32,
+    .Three(_, size, _, _, _) => by_size(size),
+    .Number(how, size, _, _, n) => case how {
+      .LsrNumber => by_size(size) or n >= 32,
+      .AddNumber => by_size(size),
+      .SubNumber => by_size(size),
+      .LslNumber => by_size(size),
+      .AsrNumber => by_size(size),
+    },
+    .Msub(size, _, _, _, _) => by_size(size),
+    .Two(how, _, _) => case how {
+      .Uxtw => true,
+      .Sxtw => false,
+      .Fneg => false,
+      .Fabs => false,
+      .Frintp => false,
+      .Frintm => false,
+      .Frintz => false,
+      .Fsqrt => false,
+      .Cnt => false,
+      .Addv => false,
+      .Scvtf => false,
+      .Fcvtzs => false,
+      .FmovToGeneral => false,
+      .FmovToFloating => false,
+    },
+    .Cset(_, _) => true,
+    .Csel(size, _, _, _, _) => by_size(size),
+    .Load(access, _, _, _) => by_access(access),
+    .LoadInOrder(access, _, _) => by_access(access),
+    .Swap(access, _, _, _) => by_access(access),
+    .Floats(_, _, _, _) => false,
+    .Fcsel(_, _, _, _) => false,
+    .Address(_, _) => false,
+    .LastOfStack(_) => false,
+    .LoadParameter(_, _) => false,
+    // These write nothing, or only fixed registers.
+    .Cmp(_, _, _) => false,
+    .CmpNumber(_, _, _) => false,
+    .Fcmp(_, _) => false,
+    .Ccmp(_, _, _, _, _) => false,
+    .CcmpNumber(_, _, _, _, _) => false,
+    .Fccmp(_, _, _, _) => false,
+    .Store(_, _, _, _) => false,
+    .StoreInOrder(_, _, _) => false,
+    .Check(_) => false,
+    .JumpIf(_, _) => false,
+    .JumpIfZero(_, _, _) => false,
+    .JumpIfNotZero(_, _, _) => false,
+    .Call(_, _, _, _) => false,
+    .TailCall(_, _, _, _) => false,
+    .Return(_, _) => false,
+    .StoreArgument(_, _) => false,
+    .CallForGood(_) => false,
+    .Brk(_) => false,
+  }
+}
+
+/// By the number of a wanted register, whether it has zeros in its upper half all the time: if all that write it leave zeros there.
+pub fn zeros_above(s: Selected<Instruction>) Vector<Bool> {
+  zeros := s.classes.map(fn(class) {
+    case class {
+      .General => true,
+      .Floating => false,
+    }
+  })
+  copies: Vector<(Int, Int)> = []
+  for b in s.blocks {
+    for item in b.code {
+      (step, _) := item
+      case step {
+        .Run(i) => if !leaves_zeros(i) {
+          o := i.operands()
+          for r in o.writes.concat(o.changes) {
+            case r {
+              .Wanted(n) => zeros[n] = false,
+              .Fixed(_) => {},
+            }
+          }
+        },
+        .Together(all) => {
+          for m in all {
+            case m.to {
+              .Wanted(to) => case m.from {
+                .Wanted(from) => copies = .append((from, to)),
+                .Fixed(_) => zeros[to] = false,
+              },
+              .Fixed(_) => {},
+            }
+          }
+        },
+      }
+    }
+    case b.end {
+      .Goes(to, values) => {
+        for from, i in values {
+          copies = .append((from, s.blocks[to.id].params[i]))
+        }
+      },
+      .Splits(_, _) => {},
+      .Leaves => {},
+    }
+  }
+
+  // What is unknown makes its copies unknown, also around loops.
+  changed := true
+  for changed {
+    changed = false
+    for c in copies {
+      (from, to) := c
+      if zeros[to] and !zeros[from] {
+        zeros[to] = false
+        changed = true
+      }
+    }
+  }
+  zeros
+}
+
+/// Makes a copy of what only writes zeros where zeros are.
+pub fn without_needless_cuts(s: Selected<Instruction>) Selected<Instruction> {
+  zeros := zeros_above(s)
+  s.blocks = .map(
+    fn(b) {
+      b.code = .map(
+        fn(item) {
+          (step, at) := item
+          (without_cut(step, zeros), at)
+        },
+      )
+      b
+    },
+  )
+  s
+}
+
+fn without_cut(step: SelectedStep<Instruction>, zeros: Vector<Bool>) SelectedStep<Instruction> {
+  case step {
+    .Run(i) => case i {
+      .Two(.Uxtw, d, .Wanted(a)) => if zeros[a] {
+        .Together([.{ from: Register.Wanted(a), to: d }])
+      } else {
+        step
+      },
+      _ => step,
+    },
+    .Together(_) => step,
+  }
+}
