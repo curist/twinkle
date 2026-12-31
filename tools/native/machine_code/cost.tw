@@ -11,9 +11,9 @@ use compiler.codegen.c.module as c_backend
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.make_ssa.{make_ssa, program_of}
-use compiler.codegen.native.place.{place}
+use compiler.codegen.native.place.{Data, place}
 use compiler.codegen.native.registers.{allocate}
-use compiler.codegen.native.symbols.{of_global}
+use compiler.codegen.native.symbols.{of_data, of_global}
 use compiler.codegen.refs.{fold_refs, functions_in, inside}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
 use compiler.pipeline
@@ -65,7 +65,13 @@ fn count(name: String, linked: LinkedModule, funcs: Vector<FuncDef>) Void {
     piece
   }
   start := counter.retired()
-  placed := unwrap(place(arm64, pieces, linked.globals.map(fn(g) { of_global(g.name) })))
+  data := Data.{
+    constants: linked.data.map(fn(d) {
+      (of_data(d.name), d.bytes)
+    }),
+    variables: linked.globals.map(fn(g) { of_global(g.name) }),
+  }
+  placed := unwrap(place(arm64, pieces, data))
   steps[3] = steps[3] + counter.retired() - start
   size := funcs.fold(0, fn(n, f) { n + size(f.body) })
   println(
@@ -103,15 +109,28 @@ fn write_program(folder: String, name: String, linked: LinkedModule) Void {
   }
 }
 
-/// The functions of a program that get through all steps so far.
+/// The functions of a program that get through all steps so far. Says why others do not.
 fn real_functions(linked: LinkedModule) Vector<FuncDef> {
   known := program_of(linked)
-  linked.funcs.filter(fn(f) {
-    case make_ssa(f, known) {
-      .Ok(ssa) => arm64.select(ssa).is_ok(),
-      .Err(_) => false,
+  real: Vector<FuncDef> = []
+  missing: Dict<String, Int> = Dict.new()
+  for f in linked.funcs {
+    done := case make_ssa(f, known) {
+      .Ok(ssa) => arm64.select(ssa).map(fn(_) { f }),
+      .Err(why) => .Err(why),
     }
-  })
+    case done {
+      .Ok(f) => real = .append(f),
+      .Err(why) => {
+        reason := why.replace("${f.name}: ", "")
+        missing[reason] = missing.get(reason).unwrap_or(0) + 1
+      },
+    }
+  }
+  for reason, n in missing {
+    println("missing in ${n}: ${reason}")
+  }
+  real
 }
 
 fn nothing(ty: ValType) Instr {
@@ -162,6 +181,9 @@ fn program_with(linked: LinkedModule, chosen: Vector<FuncDef>) LinkedModule {
     })
   out := machine_code.linked(chosen.concat(others))
   out.types = linked.types
+  out.imports = linked.imports
+  out.c_functions = linked.c_functions
+  out.data = linked.data
   out.switches = linked.switches
   out.globals = collect g in linked.globals {
     if !used.has(g.name) {
@@ -189,7 +211,15 @@ case proc.args().get(2) {
       ("longest", program_with(linked, longest)),
     ] {
       (name, linked) := program
-      count(name, linked, linked.funcs)
+
+      // Those that only trap are here because others mention them, and can have more parameters than there are registers.
+      funcs := linked.funcs.map(fn(f) {
+        if f.body == [.Unreachable] {
+          f.params = []
+        }
+        f
+      })
+      count(name, linked, funcs)
       write_c(folder, name, linked)
     }
   },

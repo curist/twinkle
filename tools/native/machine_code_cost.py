@@ -54,6 +54,9 @@ def count(command):
         if line.startswith('made '):
             print(f'{line} functions of the compiler')
             continue
+        if line.startswith('missing '):
+            print(line)
+            continue
         name, *numbers = line.split(',')
         if name.startswith('C '):
             c[name[2:]] = int(numbers[0])

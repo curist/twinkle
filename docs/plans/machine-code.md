@@ -146,16 +146,17 @@ So ours needs 1.0 to 1.8 times the cycles of `-O2`, and `-O0` needs 3 to 7 times
 
 | | Ours | Write C | clang `-O0` | clang `-O2` |
 | --- | --- | --- | --- | --- |
-| All functions of the compiler that we can make so far, about a third, now with records | 12,478 M | 5,240 M | 28,944 M | 37,349 M |
-| The 30 longest of these | 3,705 M | 920 M | 2,018 M | 3,697 M |
-| Long random functions, with many variables and very short blocks | 10,433 M | 1,486 M | 5,365 M | 5,462 M |
+| All functions of the compiler that we can make so far, about two thirds, now with strings, vectors, closures and dicts | 50,937 M | 17,022 M | 185,724 M | 242,286 M |
+| The 30 longest of these | 6,886 M | 1,697 M | 5,288 M | 7,105 M |
+| Long random functions, with many variables and very short blocks | 10,003 M | 1,484 M | 5,364 M | 5,436 M |
 
-- **All of them: 2.7 times less than C and `-O0` together,** and 3.4 times less than C and `-O2`.
-- **The longest: 1.3 times more than C and `-O0` together,** and 1.2 times less than C and `-O2`. Two thirds of ours is the register allocator, as with the random functions, which are even harder: 1.5 times more. So the allocator comes before other work on speed.
+- **All of them: 4.0 times less than C and `-O0` together,** and 5.1 times less than C and `-O2`.
+- **The longest: as much as C and `-O0` together,** and 1.3 times less than C and `-O2`. Two thirds of ours is the register allocator, as with the random functions, which are even harder: 1.5 times more.
+- **What the other third of the functions needs** is nearly always a variable or field that tasks share at the same time, since the compiler itself has such tasks. A few have more arguments than there are registers.
 - **No step gets out of hand with the length any more.** Functions that are four times as long need at most about five times the work, and the script checks that.
 - What is left is spread evenly: a fifth to a quarter is collecting, and most of the rest reads and changes vectors. Known ways to less, none of them tried: sets of bits for what lives at the start of a block, and fewer and flatter records in `lifetimes.tw`.
 
-**So making the code is cheap for a whole program, and too expensive for long functions.**
+**So making the code is cheap for a whole program, and for long functions no better than clang without optimizing.**
 
 The code of `fib` shows where simple steps are left for later: a jump over a jump, and a result that is copied to another register and back before the function ends.
 
