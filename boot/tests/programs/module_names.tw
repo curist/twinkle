@@ -885,6 +885,21 @@ test "a private method" {
   )
 }
 
+// The method belongs to the module with the alias, not to that of the type.
+test "a private method on an alias" {
+  try assert_error(
+    [
+      ("d", "pub type D = .{ n: Int }\npub fn mk() D { .{ n: 4 } }\n"),
+      ("b", "use d\npub type D = d.D\nfn secret(x: D) Int { x.n }\npub fn mk() D { d.mk() }\n"),
+      ("a", "use b\npub fn g() Int { b.mk().secret() }\n"),
+    ],
+    ["a"],
+    "a",
+    "function 'secret' of module 'b' is not `pub`",
+    programs.prelude,
+  )
+}
+
 // The module that calls the method does not import the one that declares it.
 test "a method that becomes private" {
   d := "pub type D = .{ n: Int }\npub fn get(d: D) Int { d.n }\n"

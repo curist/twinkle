@@ -49,7 +49,8 @@ MISTAKES = [
      '.and_then(fn(owner) { env.known[owner] })', '.and_then(fn(owner) { if env.type_bindings.values().contains(tid) { env.known[owner] } else { .None } })'),
     # What comes without a name
     ('methods of a type that is not imported are missing', UNIT,
-     'merged.with_modules(interface.below)', 'interface.below.keys().fold(merged, fn(all, path) { all.with_module(path, resolver.empty_exports()) })'),
+     'merged.with_modules(interface.below)', 'interface.below.keys().fold(merged, fn(all, path) { all.with_module(path, resolver.empty_exports()) })',
+     UNIT, 'use compiler.resolver.{', 'use compiler.resolver\nuse compiler.resolver.{'),
     ('only the modules right below are there', RESOLVER,
      'next = .concat(exports.rests_on)', 'next = next'),
     ('a private method is not offered', RESOLVER,
@@ -67,7 +68,7 @@ MISTAKES = [
     ('a member does not know the modules of the others', RESOLVER,
      'envs.fold(env, fn(all, other) { all.with_modules(other.known) })', 'env'),
     ('a member sees the results of others as they were', RESOLVER,
-     'exports.functions[sig.id.name] = sig\n  env.known[sig.id.module] = exports', 'env.known[sig.id.module] = exports'),
+     'exports.functions[sig.id.name] = sig\n  env.known[sig.id.module] = exports', 'if !exports.functions.has(sig.id.name) {\n    exports.functions[sig.id.name] = sig\n  }\n  env.known[sig.id.module] = exports'),
 ]
 
 if __name__ == '__main__':

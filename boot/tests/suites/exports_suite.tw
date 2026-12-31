@@ -103,6 +103,17 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a private method through an alias is offered",
+      fn() {
+        program := no_modules
+          .with_module("a", [], shapes)
+          .with_module("b", ["a"], "pub type Point = a.Point\nfn secret(p: Point) Int { 1 }")
+        offered := program.offers["b"].unwrap()
+        try assert.equal(offered.functions.keys(), ["secret"])
+        assert.is_none(offered.public_function("secret"))
+      },
+    )
+    .test(
       "a method of a hidden type is offered with what it needs",
       fn() {
         exports := of_module(
