@@ -880,7 +880,7 @@ array since, see [vector-byte-buffer-interop.md](vector-byte-buffer-interop.md).
 | Library exports, both ways (`__lib_vec_to_array`, `__lib_vec_from_array`), and closures handed to JS | Boxed | The per-family forms that `Int` and `Bool` use. JS picks one by element type |
 | `Vector` operations and indexing, `collect`, literals, `Dict<Byte, _>.keys`, equality, `Channel`, `Task`, `Cell`, generic code | Boxed, or typed where the analysis allows it | Generated for the family, as for `Int`. Leaves are packed, so reads must be `array.get_u` |
 | `Vector<String>.join` in the prelude, `@std.json`, `@std.crypto`, `@std.buffer` `from_bytes`/`to_bytes`, the compiler's own Wasm writer | Twinkle code over the operations above | Nothing |
-| `String.get`, `slice`, `from_byte`, `from_char_code`, `builder_*`, `from_mem`, buffer loads and stores | Take or return single bytes or strings | Nothing |
+| `String.get`, `slice`, `from_byte`, `builder_*`, `from_mem`, buffer loads and stores | Take or return single bytes or strings | Nothing |
 | Builtins `host_read_file`, `host_write_bytes`, `host_stdin_read_*`, `host_stdout_write_bytes`, `host_run_wasm` | Older form of the externs; no source name leads to them | Nothing |
 
 Every place knows from its type that it has a byte vector, so each can be decided by itself. No

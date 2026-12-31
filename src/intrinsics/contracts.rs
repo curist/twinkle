@@ -51,7 +51,6 @@ fn intrinsic_abi_result(func_id: FuncId) -> Option<IntrinsicAbiResult> {
     if matches!(
         func_id,
         id if id == prelude_ids::BYTE_TO_INT
-            || id == prelude_ids::CHAR_CODE_AT
             || id == prelude_ids::STRING_LEN
             || id == prelude_ids::VECTOR_LEN
             || id == prelude_ids::DICT_LEN

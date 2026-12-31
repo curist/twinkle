@@ -129,7 +129,7 @@ fn name_of(tid: TypeId, env: ResolvedEnv) String {
 fn escape(text: String) String {
   (collect b in text {
     if is_plain(b) {
-      String.from_char_code(b.to_int()).unwrap()
+      String.from_byte(b).unwrap()
     } else {
       "%${(b.to_int() + 256).to_hex().slice(1, 3)}"
     }

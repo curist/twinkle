@@ -310,7 +310,6 @@ for name, code, args, result, model in [
     ('Float.to_int', 'a.to_int()', [Float], Int, to_int),
     ('Float.bits', 'if a != a { 0 } else { a.bits() }', [Float], Int, lambda a: 0 if math.isnan(a) else bits(a)),
     ('Float.from_bits', 'Float.from_bits(a)', [Int], Float, from_bits),
-    ('String.from_char_code', 'String.from_char_code(a)', [CodePoint], Opt(Text), lambda n: (chr(n),) if 0 <= n < 128 else None),
     ('String.from_byte', 'String.from_byte(a)', [Byte], Opt(Text), lambda n: (chr(n),) if n < 128 else None),
     ('String.from_code_point', 'String.from_code_point(a)', [CodePoint], Opt(Text), encoded),
 ]:
@@ -478,8 +477,7 @@ for name, code, args, result, model in [
     ('slice', 'a.slice(b, c)', [Text, Index, Index], Text, byte_slice),
     ('slice', 'a[b..c]', [Text, Index, Index], Text, byte_slice),
     ('concat', 'a.concat(b)', [Text, Text], Text, str.__add__),
-    ('char_code_at', 'a.char_code_at(b)', [Text, Index], Int, byte_at),
-    ('char_code_at', 'a[b].to_int()', [Text, Index], Int, byte_at),
+    ('s[i]', 'a[b].to_int()', [Text, Index], Int, byte_at),
     ('utf8_bytes', 'a.utf8_bytes()', [Text], Bytes, lambda s: list(s.encode())),
     ('String.from_utf8', 'String.from_utf8(a)', [Utf8], Opt(Text), valid_utf8),
     ('String.from_byte', 'String.from_byte(a)', [Byte], Opt(Text), lambda n: (chr(n),) if n < 128 else None),

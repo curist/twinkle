@@ -2675,8 +2675,6 @@ pub fn build_intrinsic_table(b: BuiltinRegistry) Dict<Int, IntrinsicTag> {
   }
   t[b.method_id("String", "get").id] = .StringGet
   t[b.method_id("String", "slice").id] = .StringSlice
-  t[b.method_id("String", "char_code_at").id] = .StringCharCodeAt
-  t[b.method_id("String", "from_char_code").id] = .StringFromCharCode
   t[b.method_id("String", "from_byte").id] = .StringFromByte
   t[b.method_id("String", "from_code_point").id] = .StringFromCodePoint
   t[b.method_id("String", "utf8_bytes").id] = .StringUtf8Bytes
@@ -2771,8 +2769,6 @@ fn emit_intrinsic_call(
     ),
     .StringGet => emit_intrinsic_string_get(args, result_idx, result_mono, ctx, buf),
     .StringSlice => emit_intrinsic_string_slice(args, result_idx, ctx, buf),
-    .StringCharCodeAt => emit_intrinsic_char_code_at(args, result_idx, ctx, buf),
-    .StringFromCharCode => emit_intrinsic_from_char_code(args, result_idx, result_mono, ctx, buf),
     .StringFromByte => emit_intrinsic_from_byte(args, result_idx, result_mono, ctx, buf),
     .StringFromCodePoint => emit_intrinsic_from_code_point(args, result_idx, result_mono, ctx, buf),
     .StringUtf8Bytes => emit_intrinsic_string_utf8_bytes(args, result_idx, ctx, buf),
@@ -3281,55 +3277,6 @@ fn emit_utf8_boundary_check_clamped(
   buf4 := emit_clamped_i32(idx_atom, ctx, buf3)
   buf5 := emit_atom(str_atom, ctx, buf4)
   buf5.append(get_LENGTH).append(.I32LtU).append(.I32And).append(.If(.None, check, []))
-}
-
-// ── char_code_at ───────────────────────────────────────────────────────
-fn emit_intrinsic_char_code_at(
-  args: Vector<PreparedAtom>,
-  result_idx: Int,
-  ctx: EmitCtx,
-  buf: Vector<Instr>,
-) Vector<Instr> {
-  // Trap if out of bounds, then read byte
-  buf2 := emit_atom(args[1], ctx, buf) // index (i64)
-  buf3 := buf2.append(.I64Const(0)).append(.I64GeS)
-  buf4 := emit_atom(args[1], ctx, buf3)
-  buf5 := emit_atom(args[0], ctx, buf4)
-  buf6 := buf5
-    .append(get_LENGTH)
-    .append(.I64ExtendI32U)
-    .append(.I64LtS)
-    .append(.I32And)
-    .append(.I32Eqz)
-  buf7 := buf6.append(.If(.None, [.Unreachable], []))
-  byte := byte_of(emit_atom(args[0], ctx, buf7), emit_checked_i32_narrow(args[1], ctx, []))
-  byte.append(.I64ExtendI32U).append(.LocalSet(result_idx))
-}
-
-// ── from_char_code: Int → Option<String> ───────────────────────────────
-fn emit_intrinsic_from_char_code(
-  args: Vector<PreparedAtom>,
-  result_idx: Int,
-  result_mono: MonoType,
-  ctx: EmitCtx,
-  buf: Vector<Instr>,
-) Vector<Instr> {
-  sum_layout := get_sum_layout_ctx(result_mono, ctx)
-
-  // Nested sub-bodies must use fresh []
-  converted := emit_atom(args[0], ctx, []).concat([.I32WrapI64, .Call("rt_str__one_byte")])
-
-  // Check 0 <= code < 128
-  buf2 := emit_atom(args[0], ctx, buf)
-  buf3 := buf2.append(.I64Const(0)).append(.I64GeS)
-  buf4 := emit_atom(args[0], ctx, buf3)
-  store_option(
-    ctx,
-    result_idx,
-    sum_layout,
-    converted,
-    buf4.append(.I64Const(128)).append(.I64LtS).append(.I32And),
-  )
 }
 
 // ── from_byte: Byte → Option<String> ───────────────────────────────────

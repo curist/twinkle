@@ -261,7 +261,6 @@ traps with a source-mapped trace (headline + snippet + backtrace); see spec §6.
 | `Float.pow` | `fn(base: Float, exp: Float) Float` | Exponentiation (host `Math.pow`) |
 | `Float.sign` | `fn(x: Float) Float` | Floating-point sign: -1.0, 0.0, -0.0, 1.0, or NaN (host `Math.sign`) |
 | `Float.fround` | `fn(x: Float) Float` | Round to nearest 32-bit float value (host `Math.fround`) |
-| `String.from_char_code` | `fn(n: Int) Option<String>` | Single-char string from integer code (ASCII range) |
 | `String.from_byte` | `fn(b: Byte) Option<String>` | Single-char string from byte value (ASCII range) |
 | `String.from_code_point` | `fn(n: Int) Option<String>` | String from Unicode code point (full range) |
 
@@ -307,7 +306,6 @@ Strings are immutable, UTF-8 encoded, and GC-managed. String interpolation: `"he
 | `.get(i)` | `fn(s: String, i: Int) Option<Byte>` | Safe byte lookup at byte offset |
 | `.slice(start, end)` | `fn(s: String, start: Int, end: Int) String` | Substring by **byte offsets** `[start, end)`. Out-of-range indices are clamped to `[0, len]`. Traps if a clamped index falls mid-codepoint. Also written `s[start..end]` (the `Sliceable` contract) |
 | `.concat(other)` | `fn(s: String, other: String) String` | Concatenate two strings |
-| `.char_code_at(i)` | `fn(s: String, i: Int) Int` | Byte value at byte offset `i` (same as `Byte.to_int(s[i])`) |
 | `.utf8_bytes()` | `fn(s: String) Vector<Byte>` | Copy string bytes into a vector |
 | `String.from_utf8` | `fn(bytes: Vector<Byte>) Option<String>` | Validate UTF-8 and create string |
 | `String.from_byte` | `fn(b: Byte) Option<String>` | Create a one-character string from an ASCII byte; returns `None` for non-ASCII bytes |

@@ -78,8 +78,6 @@ pub type IntrinsicTag = {
   DictEntryValue,
   StringGet,
   StringSlice,
-  StringCharCodeAt,
-  StringFromCharCode,
   StringFromByte,
   StringFromCodePoint,
   StringUtf8Bytes,

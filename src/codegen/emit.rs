@@ -4962,8 +4962,6 @@ fn emit_prelude_call(
         LoweringKind::VectorSetInPlace => emit_vector_set_in_place_intrinsic(args, bind_ty, ctx),
         LoweringKind::StringGet => emit_string_get_intrinsic(args, bind_ty, ctx),
         LoweringKind::StringSlice => emit_string_slice_intrinsic(args, bind_ty, ctx),
-        LoweringKind::CharCodeAt => emit_char_code_at_intrinsic(args, bind_ty, ctx),
-        LoweringKind::FromCharCode => emit_from_char_code_intrinsic(args, bind_ty, ctx),
         LoweringKind::FromByte => emit_from_byte_intrinsic(args, bind_ty, ctx),
         LoweringKind::FromCodePoint => emit_from_code_point_intrinsic(args, bind_ty, ctx),
         LoweringKind::StringUtf8Bytes => emit_string_utf8_bytes_intrinsic(args, bind_ty, ctx),
@@ -6660,71 +6658,6 @@ fn emit_string_slice_intrinsic(
     instrs.extend(end_i32);
     instrs.push(Instr::Call("rt_str__substring".to_string()));
     instrs.extend(emit_coerce_stack(&ref_string(), bind_ty));
-    instrs
-}
-
-fn emit_char_code_at_intrinsic(
-    args: &[Atom],
-    bind_ty: &ValType,
-    ctx: &mut EmitCtx<'_>,
-) -> Vec<Instr> {
-    // String.char_code_at(s: String, i: Int) -> Int
-    // Read byte from string array, zero-extend to i64
-    let mut instrs = emit_trap_unless(emit_string_index_in_bounds(&args[0], &args[1], ctx));
-    instrs.extend(emit_atom(&args[0], Some(&ref_string_null()), ctx));
-    instrs.push(string_bytes());
-    instrs.extend(emit_atom(&args[1], Some(&ValType::I64), ctx));
-    instrs.push(Instr::I32WrapI64);
-    instrs.push(Instr::ArrayGetU(T_BYTES.to_string()));
-    instrs.push(Instr::I64ExtendI32U);
-    instrs.extend(emit_coerce_stack(&ValType::I64, bind_ty));
-    instrs
-}
-
-fn emit_from_char_code_intrinsic(
-    args: &[Atom],
-    _bind_ty: &ValType,
-    ctx: &mut EmitCtx<'_>,
-) -> Vec<Instr> {
-    // String.from_char_code(n: Int) -> Option<String>
-    // For single-byte values (0-127 ASCII), create a 1-byte string.
-    // Values outside 0-127 → None (full Unicode support via host in future).
-    let mut instrs = emit_atom(&args[0], Some(&ValType::I64), ctx);
-    instrs.push(Instr::I64Const(0));
-    instrs.push(Instr::I64GeS); // code >= 0
-    instrs.extend(emit_atom(&args[0], Some(&ValType::I64), ctx));
-    instrs.push(Instr::I64Const(128));
-    instrs.push(Instr::I64LtS); // code < 128
-    instrs.push(Instr::I32And);
-    instrs.push(Instr::If {
-        result: Some(ValType::Anyref),
-        then_body: {
-            // Some(single-byte string)
-            let mut v = vec![
-                Instr::I32Const(0), // type_id (Option)
-                Instr::I32Const(1), // variant_id (Some)
-            ];
-            v.extend(emit_atom(&args[0], Some(&ValType::I64), ctx));
-            v.push(Instr::I32WrapI64);
-            v.extend(string_of_stack(1));
-            v.extend(emit_coerce_stack(&ref_string(), &ValType::Anyref));
-            v.push(Instr::ArrayNewFixed(T_ARRAY.to_string(), 1));
-            v.push(Instr::StructNew(T_VARIANT.to_string()));
-            v.extend(emit_coerce_stack(&ref_variant(), &ValType::Anyref));
-            v
-        },
-        else_body: {
-            // None
-            let mut v = vec![
-                Instr::I32Const(0), // type_id
-                Instr::I32Const(0), // variant_id (None)
-                Instr::ArrayNewFixed(T_ARRAY.to_string(), 0),
-                Instr::StructNew(T_VARIANT.to_string()),
-            ];
-            v.extend(emit_coerce_stack(&ref_variant(), &ValType::Anyref));
-            v
-        },
-    });
     instrs
 }
 

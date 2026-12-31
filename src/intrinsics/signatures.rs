@@ -179,24 +179,6 @@ pub fn contract(func_id: FuncId) -> Option<IntrinsicContract> {
             ret: MonoType::named(crate::types::ty::ORDER_TYPE_ID),
             abi_result: Some(IntrinsicAbiResult::Anyref),
         }),
-        id if id == prelude_ids::CHAR_CODE_AT => Some(IntrinsicContract {
-            func_id,
-            twinkle_name: "String.char_code_at",
-            dispatch: IntrinsicDispatch::Intrinsic,
-            type_params: vec![],
-            params: vec![MonoType::String, MonoType::Int],
-            ret: MonoType::Int,
-            abi_result: Some(IntrinsicAbiResult::I64),
-        }),
-        id if id == prelude_ids::FROM_CHAR_CODE => Some(IntrinsicContract {
-            func_id,
-            twinkle_name: "String.from_char_code",
-            dispatch: IntrinsicDispatch::Intrinsic,
-            type_params: vec![],
-            params: vec![MonoType::Int],
-            ret: option_ty(MonoType::String),
-            abi_result: Some(IntrinsicAbiResult::Anyref),
-        }),
         id if id == prelude_ids::FROM_BYTE => Some(IntrinsicContract {
             func_id,
             twinkle_name: "String.from_byte",
@@ -945,9 +927,6 @@ fn builtin_doc(name: &str) -> Option<&'static str> {
         "String.from_mem" => {
             "Wrap raw linear-memory bytes as a string without UTF-8 validation (low-level; backs @std.buffer.to_string)."
         }
-        "String.from_char_code" => {
-            "Create a string from an integer code (ASCII range). Returns `String?`."
-        }
         "String.from_byte" => "Create a string from a byte value (ASCII range). Returns `String?`.",
         "String.from_code_point" => "Create a string from a Unicode code point. Returns `String?`.",
 
@@ -1139,19 +1118,11 @@ mod tests {
     }
 
     #[test]
-    fn string_from_char_code_signature_doc_is_present() {
+    fn string_from_byte_signature_doc_is_present() {
         let by_name: std::collections::HashMap<_, _> = function_signatures()
             .into_iter()
             .map(|sig| (sig.name.clone(), sig))
             .collect();
-        let sig = by_name
-            .get("String.from_char_code")
-            .expect("String.from_char_code signature");
-        assert_eq!(
-            sig.doc.as_deref(),
-            Some("Create a string from an integer code (ASCII range). Returns `String?`.")
-        );
-
         let sig = by_name
             .get("String.from_byte")
             .expect("String.from_byte signature");
