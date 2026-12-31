@@ -152,7 +152,7 @@ library-check:
 # Programs as native ones, through C, with the target/twk that exists. Some parts only:
 #   tools/native/run_all.py connection limits
 native-test: boot/lib/module/core_lib.tw
-	python3 tools/native/run_all.py
+	python3 tools/native/run_all.py $(NATIVE_TEST_FLAGS)
 
 # The same for Linux from another system, in a container. `--arch amd64` in LINUX_FLAGS is for the other
 # processor, if the container system can emulate it.

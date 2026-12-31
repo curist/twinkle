@@ -2,7 +2,7 @@
 """All tests of native programs, for `make native-test`. Parts that do not depend on each other run at
 the same time.
 
-    tools/native/run_all.py [--jobs N] [PART ...]
+    tools/native/run_all.py [--jobs N] [--share K/N] [PART ...]
 
 The output of a part comes when it has ended. Most parts look for mistakes with the collector as well,
 by collecting far more often than usual (tools/native/twinkle_heap.c). Longer versions:
@@ -78,11 +78,15 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('parts', nargs='*', metavar='PART', help=f'default: all of {" ".join(parts)}')
     p.add_argument('--jobs', type=int, default=jobs(3), help='parts at a time. Each uses several cores')
+    p.add_argument('--share', metavar='K/N', default='1/1', help='only each Nth part, from the Kth one: N machines do them all')
     args = p.parse_args()
+    share, shares = map(int, args.share.split('/'))
+    if not 1 <= share <= shares:
+        p.error(f'no share {args.share}')
     for name in args.parts:
         if name not in parts:
             p.error(f'no part {name}')
-    chosen = args.parts or list(parts)
+    chosen = (args.parts or list(parts))[share - 1::shares]
     failed, start = [], time.time()
 
     def report(name, result):
