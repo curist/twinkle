@@ -34,9 +34,8 @@ pub type Report = { Compact, Verbose, Costs }
 /// the `report` says.
 pub type RunOptions = .{ filter: String?, color: Bool, report: Report }
 
-/// Aggregate counts for a run: `total` tests, plus how many `passed`, `failed`,
-/// and were `filtered` out.
-pub type RunStats = .{ total: Int, passed: Int, failed: Int, filtered: Int }
+// How many tests of a run passed, failed, and were filtered out.
+type RunStats = .{ total: Int, passed: Int, failed: Int, filtered: Int }
 
 type FailedTest = .{ suite_name: String, test_name: String, message: String }
 
@@ -168,34 +167,7 @@ pub fn run(s: Suite) Bool {
 
 /// Run `s` with explicit `opts`. Returns true when no test failed.
 pub fn run_with(s: Suite, opts: RunOptions) Bool {
-  s.suite_stats_with(opts).failed == 0
-}
-
-/// Run `s` with default options and return its `RunStats`.
-pub fn suite_stats(s: Suite) RunStats {
-  s.suite_stats_with(default_options())
-}
-
-/// Run `s` with explicit `opts`, print its report, and return its `RunStats`.
-pub fn suite_stats_with(s: Suite, opts: RunOptions) RunStats {
-  if opts.report != .Verbose {
-    opts.print_compact_filter()
-  }
-
-  result := opts.run_suite(s)
-
-  if opts.report != .Verbose {
-    opts.finish_compact_run(result.failures, result.stats.passed + result.stats.failed)
-    opts.print_costs(result.costs)
-    opts.print_totals(
-      result.stats.total,
-      result.stats.passed,
-      result.stats.failed,
-      result.stats.filtered,
-    )
-  }
-
-  result.stats
+  run_suites([s], opts).failed == 0
 }
 
 fn print_suite_header(opts: RunOptions, s: Suite) Void {
@@ -357,12 +329,6 @@ pub fn run_all(suites: Vector<Suite>) Void {
   run_all_with(suites, default_options())
 }
 
-/// Run every suite with default options and return the combined `RunStats`
-/// without exiting.
-pub fn run_all_stats(suites: Vector<Suite>) RunStats {
-  run_all_stats_with(suites, default_options())
-}
-
 fn print_totals(opts: RunOptions, total: Int, passed: Int, failed: Int, filtered: Int) Void {
   line := "Ran ${total} tests: ${passed} passed"
 
@@ -377,9 +343,8 @@ fn print_totals(opts: RunOptions, total: Int, passed: Int, failed: Int, filtered
   println(bold(opts.color, line))
 }
 
-/// Run every suite with explicit `opts`, print the combined report, and return
-/// the combined `RunStats` without exiting.
-pub fn run_all_stats_with(suites: Vector<Suite>, opts: RunOptions) RunStats {
+// Runs every suite and prints the combined report.
+fn run_suites(suites: Vector<Suite>, opts: RunOptions) RunStats {
   total := 0
   passed := 0
   failed := 0
@@ -415,9 +380,7 @@ pub fn run_all_stats_with(suites: Vector<Suite>, opts: RunOptions) RunStats {
 /// Run every suite with explicit `opts` and exit the process non-zero if any
 /// test failed.
 pub fn run_all_with(suites: Vector<Suite>, opts: RunOptions) Void {
-  st := run_all_stats_with(suites, opts)
-
-  if st.failed > 0 {
+  if run_suites(suites, opts).failed > 0 {
     proc.exit(1)
   }
 }
