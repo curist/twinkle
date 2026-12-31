@@ -7,7 +7,7 @@ use @std.time
 fn must<T, E: Stringify>(r: T!E) T {
   case r {
     .Ok(v) => v,
-    .Err(e) => error("${e}"),
+    .Err(e) => error(e),
   }
 }
 
@@ -24,11 +24,11 @@ must(fs.remove_all(folder))
 println(must(proc.command(["sh", "-c", "echo from a program"]).run()).stdout)
 time.sleep(1)
 server := must(net.listen("127.0.0.1", 0))
-client := must(net.connect("127.0.0.1", net.port(server), 60000))
-other := must(net.accept(server).ok_or("nobody"))
-must(net.write(client, "hello".utf8_bytes(), 60000))
-println(must(net.read(other, 100, 60000)))
-net.close(client)
-net.close(other)
-net.stop(server)
+client := must(net.connect("127.0.0.1", server.port(), 60000))
+other := must(server.accept().ok_or("nobody"))
+must(client.write("hello".utf8_bytes(), 60000))
+println(must(other.read(100, 60000)))
+client.close()
+other.close()
+server.stop()
 println("end")
