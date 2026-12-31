@@ -58,8 +58,6 @@ void tw_make_failure(struct task *t) {
   f->message = t->value;
   f->length = (uint32_t)e->length;
   f->started = t->started;
-  f->code = e->code;
-  f->exits = e->exits;
   f->asked = false;
   t->failure = f;
   t->value = 0;
@@ -77,7 +75,6 @@ static struct tw_trace trace_of(const struct tw_failure *f) {
 }
 
 _Noreturn void tw_end_program(const struct tw_failure *f) {
-  if (f->exits) tw_exit(f->code);
   struct tw_trace trace = trace_of(f);
   tw_end_with(((const struct tw_bytes *)f->message)->at, f->length, &trace);
 }
@@ -86,12 +83,12 @@ static bool is_spawned(void) { return current && current != &tw_tasks.top; }
 
 // The task that runs has failed. No code of it runs any more, not even `defer`. There may be little left of the stack, too
 // little for a collection, so the loop makes the object for the program.
-static _Noreturn void fail(const char *message, size_t length, const struct tw_trace *trace, bool exits, int code) {
+static _Noreturn void fail(const char *message, size_t length, const struct tw_trace *trace) {
   if (__atomic_load_n(&tw_has_memory, __ATOMIC_RELAXED) == TW_STATE) rt_buf__unlock_memory();
   size_t size = trace->count * sizeof *trace->at;
   if (length > INT32_MAX - size) length = INT32_MAX - size;
   struct error *e = resized(0, sizeof *e + length + size);
-  *e = (struct error){.length = length, .count = trace->count, .exits = exits, .code = code};
+  *e = (struct error){.length = length, .count = trace->count};
   memcpy(e->message, message, length);
   memcpy(e->message + length, trace->at, size);
   current->error = e;
@@ -101,7 +98,7 @@ static _Noreturn void fail(const char *message, size_t length, const struct tw_t
 _Noreturn void tw_trap(const char *message) { tw_fail(message, strlen(message)); }
 
 _Noreturn void tw_fail_with(const char *message, size_t length, const struct tw_trace *trace) {
-  if (is_spawned()) fail(message, length, trace, false, 0);
+  if (is_spawned()) fail(message, length, trace);
   tw_end_with(message, length, trace);
 }
 
@@ -109,11 +106,6 @@ _Noreturn void tw_fail(const char *message, size_t length) {
   struct tw_trace trace;
   tw_trace_calls(&trace, __builtin_frame_address(0), TW_STATE);
   tw_fail_with(message, length, &trace);
-}
-
-_Noreturn void tw_exit_here(int code, const char *message) {
-  if (is_spawned()) fail(message, strlen(message), &(struct tw_trace){0}, true, code);
-  tw_exit(code);
 }
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────────────────
@@ -164,7 +156,7 @@ tw_ref tw_task_await(tw_ref task) {
   if (tw_is_value(r)) return r;
   const struct tw_failure *f = (const void *)r;
   struct tw_trace trace = trace_of(f);
-  if (is_spawned()) fail(((const struct tw_bytes *)f->message)->at, f->length, &trace, f->exits, f->code);
+  if (is_spawned()) fail(((const struct tw_bytes *)f->message)->at, f->length, &trace);
   tw_end_program(f);
 }
 

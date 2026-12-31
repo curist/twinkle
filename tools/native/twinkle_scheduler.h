@@ -52,8 +52,6 @@ struct task {
 // An error before it is an object. The memory is not that of the collector. Behind the message are the `count` addresses
 // of its trace.
 struct error {
-  bool exits;
-  int code;
   size_t length, count;
   char message[];
 };

@@ -2,6 +2,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -102,22 +103,36 @@ test("exit: twk run ends with the code of a task that somebody waits for", async
   assert.deepEqual(got, { code: 3, output: "before\n" });
 });
 
-// The other program connects to this one, so it is known to run when this one ends. It ends when its connection does.
+// The other program connects to this one, so it is known to run when this one ends. It ends when the test closes its connection.
 test("exit: another program that a task waits for does not hold up the host", async () => {
-  const other = `require("net").connect(process.argv[1], "127.0.0.1").on("close", () => process.exit())`;
-  const got = await inHost(await compiled("other_program", { source: `
+  const goOn = createServer();
+  await new Promise((resolve) => goOn.listen(0, "127.0.0.1", resolve));
+  const accepted = new Promise((resolve) => goOn.once("connection", resolve));
+  const other = `
+const { connect } = require("node:net");
+const [program, test] = process.argv.slice(1);
+connect(test, "127.0.0.1").on("close", () => process.exit()).on("connect", () => {
+  connect(program, "127.0.0.1").on("error", () => {});
+});
+`;
+  try {
+    const got = await inHost(await compiled("other_program", { source: `
 use @std.net
 use @std.proc
 l := net.listen("127.0.0.1", 0).unwrap()
 _ := Task.spawn(fn() {
-  _ := proc.command(["node", "-e", ${JSON.stringify(other)}, l.port().to_string()]).run()
+  _ := proc.command(["node", "-e", ${JSON.stringify(other)}, l.port().to_string(), proc.args()[1]]).run()
   println("never")
 })
 _ := l.accept().unwrap()
 r := Task.spawn(fn() { proc.exit(3) }).try_await()
 case r { .Ok(_) => println("never"), .Err(_) => println("never") }
-` }), []);
-  assert.deepEqual(got, { code: 0, output: "the host goes on after 3\n" });
+` }), [String(goOn.address().port)]);
+    assert.deepEqual(got, { code: 0, output: "the host goes on after 3\n" });
+  } finally {
+    (await accepted).destroy();
+    goOn.close();
+  }
 });
 
 test("exit: a program that has read some input does not hold up the host", async () => {
@@ -255,8 +270,11 @@ go: Channel<Bool> = Channel.new()
 pub fn start() Void {
   _ := Task.spawn(fn() {
     _ := go.recv()
-    println("never")
+    println("never: it waited")
   })
+}
+pub fn start_another() Void {
+  _ := Task.spawn(fn() { println("never: it started") })
 }
 pub fn end(code: Int) Void {
   _ := go.send(true)
@@ -268,6 +286,7 @@ pub fn one() Int { 1 }
   assert.equal(lib.one(), 1n);
   lib.start();
   await someTurns();
+  lib.start_another();
   assert.throws(() => lib.end(3), isExit(3));
   assert.throws(() => lib.one(), isExit(3));
   await someTurns();

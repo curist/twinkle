@@ -24,7 +24,7 @@ Steps 4 and 7 of [several cores](parallel-tasks.md) meet here.
 | `tw_stop_others`, `tw_go_on` | After the first, every other thread stands at a check, at an allocation or is outside |
 | `tw_outside_begin`, `tw_outside_end` | Around a call that may wait. The second one waits while a collection runs |
 | `tw_lock_tasks`, `tw_unlock_tasks` | Around all that threads share to give turns to tasks, also in `twinkle_wait.c`, `twinkle_net.c` and `twinkle_process.c` |
-| `tw_only_one_ends` | Whoever ends the program goes on, and all others that try wait for ever |
+| `tw_only_one_ends` | Whoever ends the program goes on, and all others that try wait for ever. With `-DTW_CHECK_ENDS=N`, N of them meet there first, see `twinkle_end_check.h` |
 
 The calls are in `twinkle_threads.h`, and `tw_take_along` there is for a thread that goes on with another stack.
 

@@ -196,8 +196,7 @@ class Net {
       server.once("error", failed);
       server.once("listening", () => {
         server.off("error", failed);
-        // It may have looked for the address until now, and nothing stops that.
-        if (!this.starting.delete(giveUp)) return void server.close();
+        this.starting.delete(giveUp);
         resolve(this.add(new Listener(server)));
       });
       try {

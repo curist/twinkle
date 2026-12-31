@@ -596,6 +596,7 @@ _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t mo
                        tw_ref (*call)(tw_ref));
 extern int tw_argc;
 extern char **tw_argv;
+// Ends the program, whichever task calls it, after writing what was printed. If threads call it at the same time, the first one counts.
 _Noreturn void tw_exit(int code);
 
 // See twinkle_output.c. Everything that prints for the program uses the last one, and `line` adds the end of a line. All of
@@ -652,8 +653,6 @@ struct tw_failure {
   tw_ref message;   // a `tw_bytes`, with the addresses of the trace behind the message
   uint64_t started; // the number of its task
   uint32_t length; // of the message alone
-  int32_t code;
-  bool exits; // `proc.exit`, which in a task ends only the task until nobody else is left
   bool asked; // whether somebody waited for the task, now or before
 };
 struct tw_bytes {
@@ -711,9 +710,6 @@ void tw_channel_close(tw_ref channel);
 
 // Waiting for a task or a channel may give no value, but a failure or that the channel is closed, which has no type.
 TW_INLINE bool tw_is_value(tw_ref r) { return !r || tw_is_i31(r) || (TW_TYPE(r) != TW_FAILURE && TW_TYPE(r) != TW_NO_TYPE); }
-
-// `proc.exit`. As with JavaScript, it is an error with this message in a task.
-_Noreturn void tw_exit_here(int code, const char *message);
 
 // Calls `reference` with all that the scheduler holds, and `words` with the stack of each task that does not run.
 void tw_each_task_root(void (*reference)(tw_ref), void (*words)(char *from, char *to));

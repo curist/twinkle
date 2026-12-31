@@ -267,7 +267,7 @@ has such a stack too, since it makes objects.
 | Idle threads | Wait on a condition variable. One of them does what `look_outside` does today, and a pipe wakes it |
 | End of a turn | A **watcher** thread looks every 10 ms whether something has waited so long while all are busy, and sets the word of whoever runs longest. Like `sysmon` in Go. It sleeps when nothing waits |
 | Deadlock | With the lock: nobody runs, is ready, sleeps, reads or is outside. The same two messages |
-| Error at the top level, `proc.exit` | Ends the program at once, also in the middle of other tasks |
+| Error at the top level, `proc.exit` in any task | Ends the program at once, also in the middle of other tasks. The first of several calls counts |
 | Error in a task | As today. If nobody asked, it is reported at the end, and the first *started* counts |
 | End | When the top level has ended, the others run to their end, as today |
 | Stacks | As today. Kept ones are behind the lock |

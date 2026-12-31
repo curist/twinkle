@@ -1,0 +1,88 @@
+// Tasks on several threads, one or more of which end the program with `proc.exit`, for exit_check.py. The others never end by
+// themselves. These are not for Wasm, where no task goes on while another one computes for ever.
+//
+//   leave CASE
+use @std.proc
+
+type Tree = .{ value: Int, branches: Vector<Tree> }
+
+fn tree(depth: Int) Tree {
+  .{
+    value: depth,
+    branches: if depth == 0 {
+      []
+    } else {
+      [tree(depth - 1), tree(depth - 1)]
+    },
+  }
+}
+
+// Starts tasks that do this again and again, and comes back when each of them has done it once.
+fn others(work: fn(Int) Void) Void {
+  started: Channel<Bool> = Channel.new()
+  count := 5
+  for task in 0..count {
+    _ := Task.spawn(fn() {
+      work(task)
+      _ := started.send(true)
+      for true {
+        work(task)
+      }
+    })
+  }
+  for _ in 0..count {
+    _ := started.recv()
+  }
+}
+
+seen := Cell.new(0)
+
+case proc.args()[1] {
+  // Four tasks, as exit_check.py builds it.
+  "at the same time" => {
+    go: Channel<Bool> = Channel.new()
+    tasks := collect i in 0..4 {
+      Task.spawn(fn() Int {
+        _ := go.recv()
+        println("task ${i}")
+        proc.exit(10 + i)
+      })
+    }
+    go.close()
+    for t in tasks {
+      r := t.try_await()
+      println("never: ${r}")
+    }
+  },
+  "others compute" => {
+    others(fn(task) {
+      n := task
+      for i in 0..1000 {
+        n = (n * 31 + i) % 1000003
+      }
+      seen.set(n)
+    })
+    println("before")
+    r := Task.spawn(fn() Int { proc.exit(3) }).try_await()
+    println("never: ${r}")
+  },
+  "others make objects" => {
+    others(fn(task) { seen.set(tree(6).branches.len() + task) })
+    println("before")
+    r := Task.spawn(fn() Int { proc.exit(3) }).try_await()
+    println("never: ${r}")
+  },
+  "others print" => {
+    others(fn(task) {
+      println("line of ${task}")
+    })
+    r := Task
+      .spawn(fn() Int {
+        println("before")
+        proc.exit(3)
+      })
+      .try_await()
+    println("never: ${r}")
+  },
+  other => error("no case ${other}"),
+}

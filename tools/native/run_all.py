@@ -52,6 +52,7 @@ TOGETHER = {
     'files': ([f'{HERE}/files_check.py'], {}),
     'system': ([f'{HERE}/system_check.py'], {}),
     'output': ([f'{HERE}/output_check.py'], {}),
+    'exit': ([f'{HERE}/exit_check.py'], {}),
     'net': ([f'{HERE}/net_check.py'], {}),
     'waits': ([f'{HERE}/wait_check.py'], {}),
     'direct': ([f'{HERE}/direct_check.py'], {}),

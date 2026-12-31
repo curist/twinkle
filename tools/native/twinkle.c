@@ -18,18 +18,29 @@ uint64_t tw_allocations;
 uint64_t tw_allocated;
 #endif
 
+#ifdef TW_CHECK_ENDS
+#include "twinkle_end_check.h"
+#else
+#define tw_meet_at_end() ((void)0)
+#define tw_check_first(is_first) ((void)0)
+#endif
+
 static struct tw_thread *ends;
 
 bool tw_ends_program(const struct tw_thread *thread) { return thread && __atomic_load_n(&ends, __ATOMIC_ACQUIRE) == thread; }
 
 void tw_only_one_ends(void) {
   struct tw_thread *me = TW_STATE->room.thread, *nobody = 0;
+  if (tw_ends_program(me)) return;
+  tw_meet_at_end();
   if (__atomic_compare_exchange_n(&ends, &nobody, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    tw_check_first(true);
     tw_keep_output();
     return;
   }
+  tw_check_first(false);
   // The program is about to end. This thread may have locks that others wait for, but the one that ends it needs none of them.
-  while (nobody != me) pause();
+  for (;;) pause();
 }
 
 _Noreturn void tw_exit(int code) {

@@ -1366,7 +1366,7 @@ function createTaskScheduler(bridge, end, library = null) {
   }
 
   function schedule() {
-    if (end.reached || s.turnHeld || s.pumping) return;
+    if (s.turnHeld || s.pumping) return;
     if (s.runnable.length === 0) {
       checkQuiescence();
       return;

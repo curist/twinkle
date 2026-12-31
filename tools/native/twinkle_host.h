@@ -280,10 +280,7 @@ static tw_ref host_twinkle_runtime_env(tw_ref name) {
   return r;
 }
 _Noreturn static void host_twinkle_runtime_exit(int64_t code) {
-  char number[40], message[60];
-  tw_format((double)code, number);
-  snprintf(message, sizeof message, "host.exit(%s)", number);
-  tw_exit_here((int)(code & 255), message);
+  tw_exit((int)(code & 255));
 }
 static int32_t host_twinkle_runtime_runs_wasm(void) { return false; }
 static int64_t host_twinkle_runtime_run_wasm(tw_ref bytes, tw_ref arguments, tw_ref root) {
