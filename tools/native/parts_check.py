@@ -41,9 +41,9 @@ def main():
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:
         def build(source, *options):
             out = f'{folder}/{source}'
-            subprocess.run([builder(args.twk), 'build', f'{ROOT}/boot/tests/{source}.tw', '--c-files', f'{out}.c'],
+            subprocess.run([builder(args.twk), 'build', f'{ROOT}/boot/tests/{source}.tw', '--c-files', f'{out}-c'],
                            check=True, capture_output=True)
-            subprocess.run([f'{HERE}/build.sh', f'{out}.c', '-o', out, '-DTW_TASK_SEED', *options], check=True,
+            subprocess.run([f'{HERE}/build.sh', f'{out}-c', '-o', out, '-DTW_TASK_SEED', *options], check=True,
                            env={**os.environ, 'TWK': args.twk})
             return out
 
