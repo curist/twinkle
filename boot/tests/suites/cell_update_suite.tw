@@ -244,4 +244,41 @@ pub fn suite() runner.Suite {
         .Ok
       },
     )
+    .test(
+      "tasks share a large dict that was changed before, and each goes on from it",
+      fn() {
+        first: Dict<Int, Int> = Dict.new()
+        for i in 0..200 {
+          first[i] = i
+        }
+
+        // The second change of a shared dict of this size makes a tree. Then keys go while it has one owner.
+        shared := Cell.new(fewer(first))
+        shared.set(fewer(first))
+        others := collect n in 0..4 {
+          Task.spawn(fn() {
+            d := shared.get()
+            Task.yield()
+            d[2000 + n] = n
+            d = .remove(10 + n)
+            Task.yield()
+            d.keys()
+          })
+        }
+        left := first.keys().filter(fn(k) { k < 3 or k > 6 }).append(1000)
+        for other, n in others {
+          try assert.equal(other.await(), left.filter(fn(k) { k != 10 + n }).append(2000 + n))
+        }
+        try assert.equal(shared.get().keys(), left)
+        assert.equal(first.len(), 200)
+      },
+    )
+}
+
+fn fewer(d: Dict<Int, Int>) Dict<Int, Int> {
+  d[1000] = 1
+  for k in 3..7 {
+    d = .remove(k)
+  }
+  d
 }

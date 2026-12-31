@@ -45,6 +45,19 @@ static void tw_walk_to(tw_ref r) {
   tw_walk.found[tw_walk.count++] = r;
 }
 
+// To what the fields of a record lead. If it is an owner, another one in a field belongs to it alone, as the order of the keys
+// does to a dict. Such a mark only counts while the record has one, and is left when that is taken away. So only what is in there
+// is looked at.
+static void tw_walk_from(tw_ref r, bool is_owner) {
+  const struct tw_type *type = &tw_types[TW_TYPE(r)];
+  const uint32_t *offsets = (const uint32_t *)((const char *)tw_types + type->offsets);
+  for (uint32_t k = 0; k < type->references; k++) {
+    tw_ref part = *(tw_ref *)((char *)r + offsets[k]);
+    if (is_owner && part && !tw_is_i31(part) && tw_places_of_owners[TW_TYPE(part)]) tw_walk_from(part, false);
+    else tw_walk_to(part);
+  }
+}
+
 void tw_check_shared(tw_ref value) {
   if (tw_walk.table) memset(tw_walk.table, 0, tw_walk.room * sizeof(tw_ref));
   tw_walk.count = 0;
@@ -63,8 +76,7 @@ void tw_check_shared(tw_ref value) {
       tw_ref *at = (tw_ref *)((char *)r + type->size);
       for (uint32_t k = 0; k < (uint32_t)TW_LENGTH(r); k++) tw_walk_to(at[k]);
     } else {
-      const uint32_t *offsets = (const uint32_t *)((const char *)tw_types + type->offsets);
-      for (uint32_t k = 0; k < type->references; k++) tw_walk_to(*(tw_ref *)((char *)r + offsets[k]));
+      tw_walk_from(r, tw_places_of_owners[id] != 0);
     }
   }
 }
