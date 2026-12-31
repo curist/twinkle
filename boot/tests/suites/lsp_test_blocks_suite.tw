@@ -46,19 +46,19 @@ fn lines_in(answer: json.Json, name: String) Vector<Int>!String {
 fn test_hover() Void!String {
   state := quick_fixes.server_with([(file, text)])
   shown := try ask(state, "textDocument/hover", "part, 1", [])
-  try assert.str_contains(json.to_string(shown), "Int")
+  try assert.str_contains(shown.to_string(), "Int")
   shown = try ask(state, "textDocument/hover", "half(limit)", [])
-  try assert.str_contains(json.to_string(shown), "fn half(n: Int) Int")
+  try assert.str_contains(shown.to_string(), "fn half(n: Int) Int")
 
   // The name of the test stands there already.
   shown = try ask(state, "textDocument/hover", "a half", [])
-  assert.equal(json.to_string(shown), "null")
+  assert.equal(shown.to_string(), "null")
 }
 
 fn test_places() Void!String {
   state := quick_fixes.server_with([(file, text)])
   found := try ask(state, "textDocument/definition", "half(limit)", [])
-  try assert.str_contains(json.to_string(found), "\"line\":2")
+  try assert.str_contains(found.to_string(), "\"line\":2")
   with_declaration := ("context", json.object([("includeDeclaration", .Bool(true))]))
   uses := try ask(state, "textDocument/references", "half(n", [with_declaration])
   try assert.equal(try lines_in(uses, "range"), [2, 4])
@@ -71,12 +71,12 @@ fn test_rename() Void!String {
 
   for (at, count) in [("half(n", 2), ("part :=", 2)] {
     edit := try ask(state, "textDocument/rename", at, [("newName", .Str("other"))])
-    try assert.equal((at, json.to_string(edit).split("\"other\"").len() - 1), (at, count))
+    try assert.equal((at, edit.to_string().split("\"other\"").len() - 1), (at, count))
   }
 
   // Nothing refers to a test, so its name is only a text to edit.
   found := try ask(state, "textDocument/prepareRename", "a half", [])
-  assert.equal(json.to_string(found), "null")
+  assert.equal(found.to_string(), "null")
 }
 
 fn test_symbols() Void!String {
@@ -90,7 +90,7 @@ fn test_symbols() Void!String {
 fn test_completion() Void!String {
   state := quick_fixes.server_with([(file, text)])
   offered := try ask(state, "textDocument/completion", "alf(limit)", [])
-  shown := json.to_string(offered)
+  shown := offered.to_string()
   try assert.str_contains(shown, "\"half\"")
   assert.ok(!shown.contains("a half"), shown)
 }

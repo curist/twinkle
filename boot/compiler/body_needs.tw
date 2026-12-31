@@ -7,7 +7,7 @@
 use lib.source.diagnostics as diag
 use lib.source.span.{Span}
 
-use .ast.{BinOp, Block, Expr, Module, Stmt, first_operand, punned_value}
+use .ast.{BinOp, Block, Expr, Module, Stmt}
 use .checker.{CheckResult}
 use .dict_keys.{hashed_vars}
 use .equality.{has_primitive_eq}
@@ -225,7 +225,7 @@ fn in_expr(r: Reader, found: Found, expr: Expr, depth: Int) Found {
   }
 
   // Nothing can be done with an operand that never completes, so only it is compiled.
-  case first_operand(expr) {
+  case expr.first_operand() {
     .Some(operand) => if r.never_completes(operand) {
       return r.in_expr(found, operand, depth)
     },
@@ -321,11 +321,11 @@ fn in_expr(r: Reader, found: Found, expr: Expr, depth: Int) Found {
     .Collect(ce) => r.in_loop(found, ce.iter, ce.condition, ce.body, expr.span, depth),
     .Record(entries) => entries.fold(
       found,
-      fn(acc, e) { part(acc, e.value.unwrap_or(punned_value(e))) },
+      fn(acc, e) { part(acc, e.value.unwrap_or(e.punned_value())) },
     ),
     .NamedRecord(_, entries) => entries.fold(
       found,
-      fn(acc, e) { part(acc, e.value.unwrap_or(punned_value(e))) },
+      fn(acc, e) { part(acc, e.value.unwrap_or(e.punned_value())) },
     ),
     _ => expr.fold_parts(found, part, block),
   }

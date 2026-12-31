@@ -9,9 +9,9 @@
 
 use compiler.ast.{
   Block, CondArm, Expr, ForStmt, FunctionDecl, LetStmt, Module, Param, Pattern, RecordEntry, Stmt,
-  TypeExpr, pattern_leaf_idents, stmt_span,
+  TypeExpr,
 }
-use compiler.mono_type.{MonoType, contains_meta, mono_eq}
+use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.report.{FixEdit}
 use lib.source.span.{Span}
@@ -470,7 +470,7 @@ fn lint_block(block: Block, ctx: LintCtx) Vector<LintFinding> {
       // Flag the first statement after a diverging one; the rest of the block
       // is equally unreachable, so one finding per block is enough.
       if !reported {
-        out = .append(report_finding(stmt_span(stmt), "unreachable code", "unreachable-code"))
+        out = .append(report_finding(stmt.stmt_span(), "unreachable code", "unreachable-code"))
         reported = true
       }
     } else {
@@ -1685,7 +1685,7 @@ fn stmt_ident_spans(stmt: Stmt, name: String) IdentSpans {
     },
     // A destructuring leaf named `name` reintroduces the spelling in a new
     // role (bail like `.Let`); otherwise only the RHS can mention it.
-    .LetPattern(lp) => if pattern_leaf_idents(lp.pattern).contains(name) {
+    .LetPattern(lp) => if lp.pattern.pattern_leaf_idents().contains(name) {
       .Uncertain
     } else {
       expr_ident_spans(lp.value, name)
@@ -1914,7 +1914,7 @@ fn redundant_rebinding_edits(
       .Some(t) => t,
       .None => return [],
     }
-    if !comparable_mono(temp_ty) or !comparable_mono(base_ty) or !mono_eq(temp_ty, base_ty) {
+    if !comparable_mono(temp_ty) or !comparable_mono(base_ty) or !temp_ty.mono_eq(base_ty) {
       return []
     }
 
@@ -1958,7 +1958,7 @@ fn redundant_rebinding_edits(
 fn comparable_mono(ty: MonoType) Bool {
   case ty {
     .ErrorType => false,
-    _ => !contains_meta(ty),
+    _ => !ty.contains_meta(),
   }
 }
 
@@ -2275,7 +2275,7 @@ fn stmt_mentions_name(stmt: Stmt, name: String) Bool {
     // A rebinding of `name` counts as a mention (conservative).
     .Let(s) => s.name == name or expr_uses_name(s.value, name),
     // A leaf named `name` (a rebinding) or a mention in the RHS both count.
-    .LetPattern(lp) => pattern_leaf_idents(lp.pattern).contains(name)
+    .LetPattern(lp) => lp.pattern.pattern_leaf_idents().contains(name)
       or expr_uses_name(lp.value, name),
     .For(s) => {
       iter_u := case s.iter {

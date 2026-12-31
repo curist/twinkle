@@ -110,7 +110,7 @@ fn infer_column(cells: Vector<String>) Column {
       data = .append(parse_int_or(s, 0))
     }
 
-    Column.{ data: ColData.IntCol(data), nulls }
+    .{ data: ColData.IntCol(data), nulls }
   } else if any_value and all_float {
     data: Vector<Float> = []
 
@@ -118,7 +118,7 @@ fn infer_column(cells: Vector<String>) Column {
       data = .append(parse_float_or(s, 0.0))
     }
 
-    Column.{ data: ColData.FloatCol(data), nulls }
+    .{ data: ColData.FloatCol(data), nulls }
   } else if any_value and all_bool {
     data: Vector<Bool> = []
 
@@ -126,9 +126,9 @@ fn infer_column(cells: Vector<String>) Column {
       data = .append(s == "true")
     }
 
-    Column.{ data: ColData.BoolCol(data), nulls }
+    .{ data: ColData.BoolCol(data), nulls }
   } else {
-    Column.{ data: ColData.StrCol(cells), nulls }
+    .{ data: ColData.StrCol(cells), nulls }
   }
 }
 

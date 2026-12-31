@@ -6,7 +6,7 @@ fn count_multiples() Int {
 
   for i in range(mask.len()) {
     if mask[i] {
-      count = count + 1
+      count = .inc()
     }
   }
 

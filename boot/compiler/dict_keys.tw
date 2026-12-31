@@ -7,9 +7,7 @@
 use lib.source.diagnostics as diag
 use lib.source.span.{Span}
 
-use .ast.{
-  Block, Expr, Item, Module, Param, RecordEntry, Stmt, TypeExpr, punned_value, type_param_names,
-}
+use .ast.{Block, Expr, Item, Module, Param, RecordEntry, Stmt, TypeExpr, type_param_names}
 use .mono_type.{MonoType, TypeId, type_key}
 use .needs.{KeyUse}
 use .resolver.{ResolvedEnv}
@@ -451,7 +449,7 @@ fn keys_in_expr(typed: TypedModule, found: Inferred, expr: Expr) Inferred {
         parts,
         fn(acc, entry) {
           if entry.value.is_none() {
-            typed.keys_of(acc, punned_value(entry))
+            typed.keys_of(acc, entry.punned_value())
           } else {
             acc
           }

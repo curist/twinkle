@@ -10,7 +10,7 @@
 
 use compiler.ast.{
   Block, CaseArm, CollectExpr, Expr, FunctionDecl, Module, Pattern, RecordEntry, Stmt, TypeDecl,
-  UseDecl, stmt_span,
+  UseDecl,
 }
 
 // ── Node types ───────────────────────────────────────────────────────
@@ -129,7 +129,7 @@ fn path_in_block(block: Block, offset: Int) Vector<NodeRef> {
 }
 
 fn path_in_stmt(stmt: Stmt, offset: Int) Vector<NodeRef> {
-  s := stmt_span(stmt)
+  s := stmt.stmt_span()
 
   if !s.contains(offset) {
     return []

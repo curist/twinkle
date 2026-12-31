@@ -15,7 +15,7 @@
 //!
 //! The text format of Wasm allows no brackets, commas or spaces in a name.
 
-use compiler.mono_type.{MonoType, TypeId, is_fields, record_type_number}
+use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{ResolvedEnv}
 use lib.query.keys.{hash_text}
 use lib.source.pathclass
@@ -92,9 +92,9 @@ pub fn type_name(ty: MonoType, env: ResolvedEnv) String {
     .Never => "Never",
     .ExternRef(tid) => name_of(tid, env),
     .Named(tid, args) => {
-      name := applied(name_of(.{ id: record_type_number(tid) }, env), args, env)
+      name := applied(name_of(.{ id: tid.record_type_number() }, env), args, env)
 
-      if is_fields(ty) {
+      if ty.is_fields() {
         "~${name}"
       } else {
         name

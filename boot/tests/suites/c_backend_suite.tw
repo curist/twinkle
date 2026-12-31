@@ -623,7 +623,7 @@ fn test_second_results_are_not_variables() Result<Void, String> {
   for g in linked.globals {
     case place_in_state(g) {
       .Some(place) => {
-        found = found + 1
+        found = .inc()
         try assert.is_true(c.contains(place))
         try assert.is_false(c.contains(" ${g.name}"))
       },

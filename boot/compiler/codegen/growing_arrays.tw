@@ -14,9 +14,7 @@
 //! vector of boxed elements is a tree with leaves of 32 elements. The array is its last leaf
 //! here, and full ones are added to the third variable.
 
-use compiler.backend.prepared_ir.{
-  PreparedAtom, PreparedExpr, PreparedOp, SlotId, atoms, end_atoms, sub_bodies,
-}
+use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedOp, SlotId}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.elem_family.{ElemFamily, all_families}
 
@@ -71,12 +69,12 @@ fn scan(expr: PreparedExpr, steps: Dict<Int, BuilderStep>, found: Found) Found {
     case expr {
       .Let(sid, op, _, rest) => {
         found = .scan_op(sid, op, steps)
-        for body in sub_bodies(op) {
+        for body in op.sub_bodies() {
           found = scan(body, steps, found)
         }
         expr = rest
       },
-      _ => return end_atoms(expr).fold(found, use_otherwise),
+      _ => return expr.end_atoms().fold(found, use_otherwise),
     }
   }
   found
@@ -108,7 +106,7 @@ fn scan_op(found: Found, sid: SlotId, op: PreparedOp, steps: Dict<Int, BuilderSt
     .AAssign(target, _) => found = .use_otherwise(.ASlot(target)),
     _ => {},
   }
-  atoms(op).fold(found, use_otherwise)
+  op.atoms().fold(found, use_otherwise)
 }
 
 fn use_as_builder(found: Found, builder: SlotId, step: BuilderStep) Found {

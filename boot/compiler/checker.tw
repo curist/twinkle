@@ -13,8 +13,8 @@ use lib.source.span.{Span}
 use .ast.{
   BinOp, Block, BreakStmt, CaseArm, CaseEnd, CollectExpr, CondArm, ContinueStmt, DeferStmt, Expr,
   ForStmt, FunctionDecl, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt,
-  Stmt, StringPart, TypeExpr, UnOp, expr_starts, logical_chain, pattern_leaf_idents,
-  pattern_variables, punned_value, rebinds_of, returns_early,
+  Stmt, StringPart, TypeExpr, UnOp, logical_chain, pattern_leaf_idents, pattern_variables,
+  punned_value, rebinds_of, returns_early,
 }
 use .builtin_refs
 use .case_coverage.{CoverageCtx}
@@ -10559,7 +10559,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     if zonked.has_meta {
       starts = .or_else(
         fn() {
-          .Some(expr_starts(module))
+          .Some(module.expr_starts())
         },
       )
 

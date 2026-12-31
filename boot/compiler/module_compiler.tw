@@ -726,7 +726,7 @@ fn lib_warning(
   reason: String,
   type_names: Dict<Int, String>,
 ) AnalysisDiag {
-  AnalysisDiag.{
+  .{
     identity: identity.from_path(module_path),
     version: .None,
     kind: .Warning(

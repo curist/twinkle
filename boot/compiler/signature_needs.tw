@@ -13,7 +13,7 @@ use .checker.{CheckResult}
 use .contracts.{BuiltinContract}
 use .dict_keys.{HashedType, is_key_type, unsupported_key_error}
 use .equality.{has_primitive_eq, is_eq_signature}
-use .growing_types.{Flow, flows_into, growing_call_error, never_ends}
+use .growing_types.{Flow, flows_into, growing_call_error}
 use .lower_core.calls.{builtin_type_name}
 use .mono_type.{MonoType, type_key}
 use .needs.{Body, BodyUse, Failure, FunctionUse, Need, add_need}
@@ -172,7 +172,7 @@ fn fail_growing(st: Settling) Settling {
   flows := st.flows.values().map(fn(u) { u.flow })
 
   for used in st.flows.values() {
-    if !never_ends(used.flow, flows) {
+    if !used.flow.never_ends(flows) {
       continue
     }
 

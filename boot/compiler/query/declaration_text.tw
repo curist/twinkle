@@ -2,7 +2,7 @@
 
 use compiler.resolver.{
   FunctionSig, ResolvedContractRef, ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant,
-  TypeEntry, ty_to_string_env,
+  TypeEntry,
 }
 
 /// The longest declaration of a type that stays on one line.
@@ -15,7 +15,7 @@ max_members := 10
 pub fn function_text(env: ResolvedEnv, sig: FunctionSig) String {
   sig = env.as_shown(sig)
   params := collect ty, i in sig.params {
-    ty_text := ty_to_string_env(env, ty)
+    ty_text := env.ty_to_string_env(ty)
 
     if i < sig.param_names.len() and sig.param_names[i] != "" {
       "${sig.param_names[i]}: ${ty_text}"
@@ -23,7 +23,7 @@ pub fn function_text(env: ResolvedEnv, sig: FunctionSig) String {
       ty_text
     }
   }
-  ret := ty_to_string_env(env, sig.ret.unwrap_or(.Void))
+  ret := env.ty_to_string_env(sig.ret.unwrap_or(.Void))
   "fn ${last_segment(sig.name)}${type_params_text(env, sig.type_params)}(${params.join(", ")}) ${ret}"
 }
 
@@ -50,7 +50,7 @@ fn definition_text(env: ResolvedEnv, def: ResolvedTypeDef) String {
   case def {
     .Record(name, params, fields) => {
       members := collect f in fields {
-        "${f.name}: ${ty_to_string_env(env, f.ty)}"
+        "${f.name}: ${env.ty_to_string_env(f.ty)}"
       }
       "${type_head(env, name, params)} = .${braced(members)}"
     },
@@ -72,8 +72,7 @@ fn definition_text(env: ResolvedEnv, def: ResolvedTypeDef) String {
       }
       "${type_head(env, name, params)} = ${braced(members)}"
     },
-    .Alias(name, params, target) => "${type_head(env, name, params)} = ${ty_to_string_env(
-      env,
+    .Alias(name, params, target) => "${type_head(env, name, params)} = ${env.ty_to_string_env(
       target,
     )}",
   }
@@ -115,7 +114,7 @@ pub fn variant_text(env: ResolvedEnv, variant: ResolvedVariant) String {
   }
 
   fields := collect f in variant.fields {
-    ty_to_string_env(env, f)
+    env.ty_to_string_env(f)
   }
   "${variant.name}(${fields.join(", ")})"
 }
@@ -145,7 +144,7 @@ fn contract_text(env: ResolvedEnv, ref: ResolvedContractRef) String {
       if type_args.len() == 0 {
         name
       } else {
-        "${name}<${type_args.map(fn(a) { ty_to_string_env(env, a) }).join(", ")}>"
+        "${name}<${type_args.map(fn(a) { env.ty_to_string_env(a) }).join(", ")}>"
       }
     },
   }

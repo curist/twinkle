@@ -45,7 +45,7 @@ fn noted(expr: AnfExpr, note: FuncId, next: Int) (AnfExpr, Int) {
         if is_record {
           call := AnfOp.ACall(.AGlobalFunc(note), [.ALitInt(0)])
           steps = .append(.{ local: .{ id: next }, op: call, span: span.unknown() })
-          next = next + 1
+          next = .inc()
         }
         numbers := Cell.new(next)
         whole := map_bodies(

@@ -6,7 +6,7 @@
 //! before. So whatever can hide, capture or clash is found, also what nobody thought of here.
 //! Rules only find the clashes that change no use and are no error.
 
-use compiler.ast.{Module, expr_starts, item_span}
+use compiler.ast.{Module}
 use compiler.contracts.{is_method_of_contract}
 use compiler.imports
 use compiler.lexer
@@ -71,7 +71,7 @@ fn index_of(store: cache.Store, module: String) occ.OccurrenceIndex? {
 
 fn enclosing_item(module: Module, offset: Int) Int? {
   for item, i in module.items {
-    if item_span(item).contains(offset) {
+    if item.item_span().contains(offset) {
       return .Some(i)
     }
   }
@@ -365,13 +365,13 @@ fn region(r: Rename, parsed: cache.ParsedModule, path: String) (Int, Int) {
       .ErrorItem(_) => {},
       .Stmt(_) => {},
       _ => {
-        end = item_span(item).start
+        end = item.item_span().start
         break
       },
     }
   }
 
-  (item_span(parsed.module.items[at]).start, end)
+  (parsed.module.items[at].item_span().start, end)
 }
 
 fn is_unresolved(site: occ.Occurrence) Bool {
@@ -793,7 +793,7 @@ fn changed_loop(r: Rename, before: cache.Store, after: cache.Store) String? {
         _ => continue,
       }
       parsed := try before.latest_parsed(path)
-      start := expr_starts(parsed.module)[id].unwrap_or(0)
+      start := parsed.module.expr_starts()[id].unwrap_or(0)
       line := line_of(parsed.source, start)
       return .Some("the loop in `${r.program.shown_path(path)}`, line ${line}, would use ${change}")
     }

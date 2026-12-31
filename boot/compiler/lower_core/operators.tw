@@ -1,10 +1,10 @@
 //! Operator mapping and unit-variant equality helpers for Core lowering.
 
-use compiler.ast.{BinOp as AstBinOp, Expr, UnOp as AstUnOp, logical_chain}
+use compiler.ast.{BinOp as AstBinOp, Expr, UnOp as AstUnOp}
 use compiler.builtin_refs
 use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, FuncId, MatchArm, UnOp}
 use compiler.equality.{has_primitive_eq}
-use compiler.lower_core.context.{ExprOut, LowerCtx, lookup_func, unexpected}
+use compiler.lower_core.context.{ExprOut, LowerCtx, unexpected}
 use compiler.lower_core.control_flow.{lower_try}
 use compiler.lower_core.helpers.{global_func_expr, variant_pattern}
 use compiler.lower_core.lvalues.{lower_update}
@@ -290,7 +290,7 @@ fn explicit_compare_func_id(ctx: LowerCtx, ty: MonoType) FuncId? {
     },
     _ => return .None,
   }
-  lookup_func(ctx, fn_name)
+  ctx.lookup_func(fn_name)
 }
 
 fn lower_ord_cmp(ctx: LowerCtx, ast_op: AstBinOp, left: CoreExpr, right: CoreExpr, s: Span) CoreExprKind? {
@@ -341,7 +341,7 @@ fn lower_logical(
 ) ExprOut {
   operands: Vector<CoreExpr> = []
 
-  for operand in logical_chain(ast_op, lhs, rhs).operands {
+  for operand in ast_op.logical_chain(lhs, rhs).operands {
     r := lower_expr_fn(ctx, operand)
     ctx = r.ctx
     operands = .append(r.expr)

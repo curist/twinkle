@@ -23,7 +23,7 @@ fn point_str(p: Point) String {
 println("=== Rebinding ===")
 x := 10
 y := x
-y = y + 1
+y = .inc()
 println("x=${x} y=${y}")   // x unchanged, y incremented
 
 println("=== Record field update ===")
@@ -54,7 +54,7 @@ println("=== Rebinding across if ===")
 n := 0
 if n == 0 {
   n := 10         // new inner binding — shadows outer n
-  n = n + 1       // rebinds inner n (11), but outer n is unchanged
+  n = .inc()       // rebinds inner n (11), but outer n is unchanged
 }
 // outer n is still 0
 println("outer n=${n}")

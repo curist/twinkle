@@ -6,7 +6,7 @@
 
 use lib.source.span.{Span}
 
-use .ast.{Block, CondArm, Expr, Module, Pattern, Stmt, first_operand, pattern_leaf_idents}
+use .ast.{Block, CondArm, Expr, Module, Pattern, Stmt}
 use .builtins.{BuiltinRegistry}
 use .checker.{CheckResult}
 use .core_ir.{
@@ -154,7 +154,7 @@ fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
   }
 
   // Nothing can be done with an operand that never completes, so only it is lowered.
-  case first_operand(expr) {
+  case expr.first_operand() {
     .Some(operand) => if ctx.expr_type(operand) == .Never {
       return lower_expr(ctx, operand)
     },
@@ -576,7 +576,7 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
           // same order the pre-pass allocated them.
           r := lower_expr(ctx, lp.value)
           ctx = r.ctx
-          bound_names = pattern_leaf_idents(lp.pattern)
+          bound_names = lp.pattern.pattern_leaf_idents()
 
           for name in bound_names {
             gid := bindings.slots[module_let_index]

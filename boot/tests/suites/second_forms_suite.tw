@@ -136,7 +136,7 @@ fn check_vectors<T>(k: Kind<T>) Result<Void, String> {
         if !k.same(old[i], k.make(i)) {
           return .Err("${what}: an index reads something else at ${i}")
         }
-        i = i + 1
+        i = .inc()
       }
       numbers := collect j in 0..n {
         j
@@ -225,7 +225,7 @@ fn check_dict<K>(key: fn(Int) K, d: Dict<K, Int>, want: Vector<Int>, n: Int, wha
     if v != want[at] or d.get(key(v % (n + 1))) != .Some(v) or !d.has(k) {
       return .Err("${what}: entry ${at} is ${v}")
     }
-    at = at + 1
+    at = .inc()
   }
   .Ok
 }
@@ -247,7 +247,7 @@ fn check_dicts<K>(name: String, key: fn(Int) K) Result<Void, String> {
       if v != at or old.get(k) != .Some(at) or old.get(key(at)) != .Some(at) {
         return .Err("${what}: the loop reads something else at ${at}")
       }
-      at = at + 1
+      at = .inc()
     }
     if at != n {
       return .Err("${what}: the loop ends at ${at}")

@@ -3,7 +3,7 @@
 //! Finds the deepest AST node at a given byte offset, returning a NodeContext
 //! that both hover and definition can pattern-match on to do their specific work.
 
-use compiler.ast.{Block, CaseArm, CondArm, Expr, Pattern, RecordEntry, Stmt, StringPart, stmt_span}
+use compiler.ast.{Block, CaseArm, CondArm, Expr, Pattern, RecordEntry, Stmt, StringPart}
 use compiler.query.util.{find_map}
 
 /// A node found at a byte offset, with context about where it sits.
@@ -37,7 +37,7 @@ fn gap_between(start: Int, end: Int, offset: Int) NodeContext? {
 }
 
 pub fn find_node_in_stmt(stmt: Stmt, offset: Int) NodeContext? {
-  if !stmt_span(stmt).contains(offset) {
+  if !stmt.stmt_span().contains(offset) {
     return .None
   }
 

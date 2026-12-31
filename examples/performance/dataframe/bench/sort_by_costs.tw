@@ -1,6 +1,5 @@
 use @std.time
 
-use frame.column
 use frame.column.{Column}
 use frame.gen
 
@@ -59,7 +58,7 @@ fn bench_n(n: Int) Void {
   }
   base := gen.table(n, 64)
   amount_col := must_col(base.column("amount"))
-  amounts := column.as_ints(amount_col)
+  amounts := amount_col.as_ints()
   reps := n * 14
 
   start_mod := time.now()
@@ -96,17 +95,17 @@ fn bench_n(n: Int) Void {
     if ai and bi {
       sum_shape = sum_shape + 0
     } else if ai {
-      sum_shape = sum_shape + 1
+      sum_shape = .inc()
     } else if bi {
-      sum_shape = sum_shape - 1
+      sum_shape = .dec()
     } else {
-      sum_shape = sum_shape + order_rank(Int.compare(keys[a], keys[b]))
+      sum_shape = sum_shape + order_rank(keys[a].compare(keys[b]))
     }
   }
 
   print_time("loop null+key compare shape", start_shape, sum_shape)
 
-  cmp_direct := fn(a: Int, b: Int) Order { Int.compare(a, b) }
+  cmp_direct := fn(a: Int, b: Int) Order { a.compare(b) }
   start_closure := time.now()
   sum_closure := 0
 
@@ -126,14 +125,14 @@ fn bench_n(n: Int) Void {
   print_time("loop Cell.update only      ", start_cell, cell_calls.get())
 
   start_sort_int := time.now()
-  sorted_int := shuffled_idx.sort_by(fn(a, b) { Int.compare(a, b) })
+  sorted_int := shuffled_idx.sort_by(fn(a, b) { a.compare(b) })
   print_time("sort_by Int.compare       ", start_sort_int, sorted_int.len())
 
   start_sort_int_cell := time.now()
   calls_int := Cell.new(0)
   sorted_int_cell := shuffled_idx.sort_by(fn(a, b) {
     calls_int.update(fn(x) { x + 1 })
-    Int.compare(a, b)
+    a.compare(b)
   })
   print_time(
     "sort_by Int.compare + Cell",
@@ -142,14 +141,14 @@ fn bench_n(n: Int) Void {
   )
 
   start_sort_key_plain := time.now()
-  sorted_key_plain := idx.sort_by(fn(a, b) { Int.compare(keys[a], keys[b]) })
+  sorted_key_plain := idx.sort_by(fn(a, b) { keys[a].compare(keys[b]) })
   print_time("sort_by key reads         ", start_sort_key_plain, sorted_key_plain.len())
 
   start_sort_key := time.now()
   calls_key := Cell.new(0)
   sorted_key := idx.sort_by(fn(a, b) {
     calls_key.update(fn(x) { x + 1 })
-    Int.compare(keys[a], keys[b])
+    keys[a].compare(keys[b])
   })
   print_time("sort_by key reads + Cell  ", start_sort_key, calls_key.get() + sorted_key.len())
 
@@ -170,7 +169,7 @@ fn bench_n(n: Int) Void {
       return Order.Lt
     }
 
-    Int.compare(amounts[a], amounts[b])
+    amounts[a].compare(amounts[b])
   })
   print_time("sort_by dataframe shape   ", start_sort_df_plain, sorted_df_plain.len())
 
@@ -193,7 +192,7 @@ fn bench_n(n: Int) Void {
       return Order.Lt
     }
 
-    Int.compare(amounts[a], amounts[b])
+    amounts[a].compare(amounts[b])
   })
   print_time("sort_by dataframe + Cell  ", start_sort_df, calls_df.get() + sorted_df.len())
 

@@ -2,7 +2,7 @@ use compiler.ast.{
   BinOp, Block, BreakStmt, CDecl, CaseArm, CollectExpr, CondArm, DeferStmt, Expr, ExternFunctionDecl,
   ExternTypeDecl, ForStmt, FunctionDecl, ImportItem, Item, LetPatternStmt, LetStmt, Module, Param,
   Pattern, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeExpr, TypeParam,
-  TypePath, UnOp, UseDecl, VariantDecl, item_span, stmt_span,
+  TypePath, UnOp, UseDecl, VariantDecl,
 }
 use compiler.fmt.doc
 use compiler.fmt.doc.{Doc}
@@ -507,7 +507,7 @@ pub fn format_module(module: Module, tokens: Vector<Token>, source: String) Doc 
 
 // Where an item starts. The span of a `pub` value starts after the `pub`.
 fn item_start(item: Item, tm: TriviaMap) Int {
-  start := item_span(item).start
+  start := item.item_span().start
 
   case item {
     .Stmt(.Let(s)) => if s.is_pub {
@@ -611,7 +611,7 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
       is_pub := extern_is_pub(item)
       group_end := extern_group_end(items, i)
       group_items := items.slice(i, group_end)
-      last_end := item_span(group_items[group_items.len() - 1]).end
+      last_end := group_items[group_items.len() - 1].item_span().end
       after := tm.token_from(last_end)
       slot_end := if after.kind == .RBrace {
         after.span.end
@@ -623,7 +623,7 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
         // Single extern: emit standalone
         doc.concat([
           format_item(item, tm),
-          emit_trailing_trivia(tm.get_trailing_trivia(item_span(item).end)),
+          emit_trailing_trivia(tm.get_trailing_trivia(item.item_span().end)),
         ])
       } else {
         // Multiple externs with same module, or those of C, which have no other form: emit as block
@@ -636,7 +636,7 @@ fn layout_module(module: Module, items: Vector<Item>, tm: TriviaMap) Doc {
       continue
     }
 
-    end := item_span(item).end
+    end := item.item_span().end
     previous: Stmt? = if i > 0 {
       case items[i - 1] {
         .Stmt(stmt) => .Some(stmt),
@@ -1044,7 +1044,7 @@ type ExternComments = .{ above: Vector<Trivia>, inside: Vector<Trivia> }
 // Only the comments right above an extern item that was not in a block go into it. Above the
 // block they would seem to describe all of it.
 fn split_extern_comments(tm: TriviaMap, items: Vector<Item>, i: Int, trivia: Vector<Trivia>) ExternComments {
-  start := item_span(items[i]).start
+  start := items[i].item_span().start
   is_joined := extern_module_name(items[i]) != ""
     and extern_group_end(items, i) > i + 1 and extern_item_start(items[i], tm) == start
 
@@ -1080,11 +1080,11 @@ fn extern_item_start(item: Item, tm: TriviaMap) Int {
   name_idx := case item {
     .ExternFunction(decl) => tm.token_index(decl.name_span.start),
     .ExternType(decl) => tm.token_index(decl.name_span.start),
-    _ => tm.token_index(item_span(item).end) - 1,
+    _ => tm.token_index(item.item_span().end) - 1,
   }
 
   if name_idx >= 3 and tm.tokens[name_idx - 3].kind == .Extern {
-    item_span(item).start
+    item.item_span().start
   } else {
     tm.tokens[name_idx - 1].span.start
   }
@@ -1114,10 +1114,10 @@ fn format_extern_block(module: String, is_pub: Bool, items: Vector<Item>, tm: Tr
       _ => doc.nil(),
     }
     start := extern_item_start(item, tm)
-    end := item_span(item).end
+    end := item.item_span().end
 
     // The comments above the block itself are already printed.
-    if start == item_span(items[0]).start {
+    if start == items[0].item_span().start {
       comments := tm.split_extern_comments(items, 0, tm.get_trivia(start))
       inner_parts = .append(emit_trivia(non_blank_trivia(comments.inside)))
     } else {
@@ -1242,11 +1242,11 @@ fn format_block_after(block: Block, opened: Int, tm: TriviaMap) Doc {
   previous: Stmt? = .None
 
   for stmt, i in block.stmts {
-    raw_trivia := tm.get_trivia(stmt_span(stmt).start)
+    raw_trivia := tm.get_trivia(stmt.stmt_span().start)
     trivia := non_blank_trivia(raw_trivia)
     has_author_blank = .append(i > 0 and has_blank_in_trivia(raw_trivia))
     has_leading_comment = .append(i > 0 and has_comment_in_trivia(raw_trivia))
-    sp := stmt_span(stmt)
+    sp := stmt.stmt_span()
     line_tm := case stmt {
       .Expr(s) => tm.starting_line(s.expr, previous),
       _ => tm,
@@ -1357,7 +1357,7 @@ fn can_unwrap_arm_stmt(block: Block, tm: TriviaMap) Bool {
     return true
   }
 
-  stmt_s := stmt_span(block.stmts[0])
+  stmt_s := block.stmts[0].stmt_span()
   !has_comment_in_trivia(tm.get_trivia(stmt_s.start))
     and tm.get_trailing_trivia(stmt_s.end).len() == 0 and !has_comment_at_braces(block, tm)
 }
@@ -2434,7 +2434,7 @@ fn format_arm_body(body: Expr, tm: TriviaMap) Doc {
     stmt_doc := format_stmt(block.stmts[0], tm)
 
     return if tm.token_from(block.span.start).kind == .LBrace {
-      stmt_doc.accepting(stmt_span(block.stmts[0]).start, block.span.start, block.span.end)
+      stmt_doc.accepting(block.stmts[0].stmt_span().start, block.span.start, block.span.end)
     } else {
       stmt_doc
     }

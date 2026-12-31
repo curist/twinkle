@@ -1607,7 +1607,7 @@ fn retire_function(ctx: Ctx, record: MonoType, targets: Vector<Target>) FuncId {
     pf.body = .Let(l.sid, l.op, span.unknown(), pf.body)
     i = .dec()
   }
-  ctx.retire_funcs.set(made.with(pf))
+  ctx.retire_funcs.update(fn(all) { all.with(pf) })
   fid
 }
 

@@ -3,9 +3,7 @@ use @std.buffer.{Buffer}
 use compiler.artifacts.{CompileError, PipelineArtifacts}
 use compiler.builtins.{make_builtin_registry}
 use compiler.codegen.c.module as c_backend
-use compiler.codegen.codegen.{
-  Runtime, codegen, codegen_wasm, codegen_wasm_buffer, codegen_wasm_with, link_program,
-}
+use compiler.codegen.codegen.{Runtime, codegen, codegen_wasm, codegen_wasm_buffer, link_program}
 use compiler.imports
 use compiler.module_compiler
 use compiler.query.analysis_diag.{AnalysisDiag}
@@ -210,8 +208,7 @@ pub fn emit_wasm(artifacts: PipelineArtifacts) Vector<Byte> {
 
 /// Like `emit_wasm`, with a runtime that programs share.
 pub fn emit_wasm_with(runtime: Runtime, artifacts: PipelineArtifacts) Vector<Byte> {
-  codegen_wasm_with(
-    runtime,
+  runtime.codegen_wasm_with(
     artifacts.opt,
     artifacts.env,
     artifacts.builtins,

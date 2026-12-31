@@ -145,7 +145,7 @@ pub fn suite() runner.Suite {
           Float.sqrt(-1.0 - zero),
           infinity % 2.0,
           Float.min(zero / zero, 1.0),
-          Float.max(1.0, zero / zero),
+          1.0.max(zero / zero),
         ]
         for x in nans {
           try assert.equal(x.bits(), plain)

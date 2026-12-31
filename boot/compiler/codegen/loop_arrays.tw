@@ -12,10 +12,7 @@
 //! through another reference writes a copy.
 
 use compiler.always_copy.{always_copies}
-use compiler.backend.prepared_ir.{
-  PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, SlotId, atoms, end_atoms, pattern_slots,
-  sub_bodies,
-}
+use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, SlotId}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.elem_family.{ElemFamily, all_families, pvec_family_of}
 
@@ -82,11 +79,11 @@ fn count_mentions(expr: PreparedExpr, out: Dict<Int, Int>) Dict<Int, Int> {
   for true {
     case expr {
       .Let(_, op, _, rest) => {
-        out = atoms(op).fold(out, add_mention)
-        out = sub_bodies(op).fold(out, fn(acc, b) { count_mentions(b, acc) })
+        out = op.atoms().fold(out, add_mention)
+        out = op.sub_bodies().fold(out, fn(acc, b) { count_mentions(b, acc) })
         expr = rest
       },
-      _ => return end_atoms(expr).fold(out, add_mention),
+      _ => return expr.end_atoms().fold(out, add_mention),
     }
   }
   out
@@ -118,7 +115,7 @@ fn visit(f: Finder, expr: PreparedExpr, out: LoopArrays) LoopArrays {
           },
           _ => {},
         }
-        for body in sub_bodies(op) {
+        for body in op.sub_bodies() {
           out = f.visit(body, out)
         }
         expr = rest
@@ -175,7 +172,7 @@ fn scan(f: Finder, expr: PreparedExpr, u: LoopUse) LoopUse {
         }
       },
       .Return(_) => return u,
-      _ => return end_atoms(expr).fold(u, fn(acc, a) { f.note(acc, a, is_used) }),
+      _ => return expr.end_atoms().fold(u, fn(acc, a) { f.note(acc, a, is_used) }),
     }
   }
   u
@@ -196,18 +193,20 @@ fn scan_op(f: Finder, op: PreparedOp, u: LoopUse) LoopUse {
     },
     .AMatch(_, arms) => {
       for arm in arms {
-        u = pattern_slots(arm.pattern).fold(
-          u,
-          fn(acc, sid) {
-            f.note(acc, .ASlot(sid), is_set)
-          },
-        )
+        u = arm.pattern
+          .pattern_slots()
+          .fold(
+            u,
+            fn(acc, sid) {
+              f.note(acc, .ASlot(sid), is_set)
+            },
+          )
       }
     },
     _ => {},
   }
-  u = atoms(op).fold(u, fn(acc, a) { f.note(acc, a, is_used) })
-  sub_bodies(op).fold(u, fn(acc, body) { f.scan(body, acc) })
+  u = op.atoms().fold(u, fn(acc, a) { f.note(acc, a, is_used) })
+  op.sub_bodies().fold(u, fn(acc, body) { f.scan(body, acc) })
 }
 
 type WrittenBack = .{ args: Vector<PreparedAtom>, rest: PreparedExpr }
