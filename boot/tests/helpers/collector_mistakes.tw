@@ -177,12 +177,12 @@ pub wrong_results: Vector<Mistake> = [
     "if false {",
     "handing over: expected",
   ),
-  in_threads(
+  in_shapes(
     "write objects to the stack of the one that hands them over",
     "marker.tw",
     "bottom := raw.load64(word(to, 0))",
     "bottom := raw.load64(word(from, 0))",
-    foreign_memory,
+    "handing over: expected",
   ),
   in_threads(
     "begin at the bottom of the stack after some were handed over",

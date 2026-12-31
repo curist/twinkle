@@ -239,6 +239,7 @@ fn test_hand_over() Result<World, String> {
   second := marker.of(h, 1)
   third := marker.of(h, 2)
   bottom := marker.first(first)
+  bottom_of_second := marker.first(second)
   mark.begin_trace(h)
 
   // One has nothing to share.
@@ -253,6 +254,9 @@ fn test_hand_over() Result<World, String> {
   half := (100 - in_queue) / 2
   try assert.equal(marker.waiting(second), half)
   try assert.equal(marker.waiting(first), 100 - half)
+
+  // They are copied to where the second one has its own stack, or both would write to the same place.
+  try assert.equal(marker.first(second), bottom_of_second)
   marker.hand_over(second, third)
   try assert.equal(marker.waiting(second), half / 2)
   try assert.equal(marker.waiting(third), half / 2)
