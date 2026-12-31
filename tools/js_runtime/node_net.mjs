@@ -5,6 +5,7 @@
 // a number, which is never given out twice. A failure is "closed", "timeout", the name of an error of the system
 // such as "ECONNREFUSED", or a text if there is no name for it.
 
+import { lookup } from "node:dns";
 import { connect, createServer } from "node:net";
 
 // setTimeout takes no more than this. It is 24 days, and whoever waits longer waits without a limit.
@@ -17,6 +18,10 @@ const nothing = new Uint8Array(0);
 const wordFor = (e) => (typeof e?.code === "string" && !e.code.startsWith("ERR_") && e.code !== "ECANCELED" ? e.code : "closed");
 // Of one that never was.
 const reasonFor = (e) => (typeof e?.code === "string" && !e.code.startsWith("ERR_") ? e.code : e?.message || String(e));
+
+// Node leaves out IPv6 addresses here if the machine has only its own one, as in many containers, but not when it listens. So
+// "localhost" would be another address for who connects than for who listens.
+const allAddresses = (host, options, done) => lookup(host, { ...options, hints: 0 }, done);
 
 /** Calls that wait for the same thing, in the order in which they get their turn. */
 class Line {
@@ -234,7 +239,7 @@ class Net {
       };
       const failed = (e) => settle({ failure: e?.code === "ETIMEDOUT" ? "timeout" : reasonFor(e) });
       try {
-        socket = connect({ host, port, allowHalfOpen: true, noDelay: true });
+        socket = connect({ host, port, lookup: allAddresses, allowHalfOpen: true, noDelay: true });
       } catch (e) {
         failed(e);
         return;
