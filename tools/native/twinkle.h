@@ -587,6 +587,7 @@ void tw_collector_fill_dead(int64_t heap);
 void tw_start_heap(void);
 void tw_end_heap(void);
 char *tw_reserve(size_t size);
+void tw_leave_out_of_dumps(void *at, size_t size);
 
 // Runs `program`. `call` calls a function of a task, and is null if there are no tasks.
 _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),

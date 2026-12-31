@@ -111,9 +111,22 @@ void tw_random_bytes(void *to, size_t size) {
   memset(at, 0, size);
 }
 
+// When a program crashes, Linux can write its memory for a debugger, and Ubuntu does so unless it is told not to. All that is
+// only reserved counts as zeros there, a second or more for each GB, and a program has many. What is mapped anew has to be left
+// out anew.
+void tw_leave_out_of_dumps(void *at, size_t size) {
+#ifdef MADV_DONTDUMP
+  madvise(at, size, MADV_DONTDUMP);
+#else
+  (void)at, (void)size;
+#endif
+}
+
 char *tw_reserve(size_t size) {
   void *p = mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
-  return p == MAP_FAILED ? 0 : p;
+  if (p == MAP_FAILED) return 0;
+  tw_leave_out_of_dumps(p, size);
+  return p;
 }
 
 int64_t twinkle_raw__reserve(int64_t n) {
@@ -138,6 +151,7 @@ void twinkle_raw__give_back(int64_t at, int64_t size) {
            MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED) {
     tw_die("the system does not take memory back");
   }
+  tw_leave_out_of_dumps((void *)first, (size_t)(last - first));
 }
 
 _Noreturn void twinkle_raw__stop(int64_t reason) {

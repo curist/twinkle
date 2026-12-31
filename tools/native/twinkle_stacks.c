@@ -33,6 +33,7 @@ static uintptr_t new_range(void) {
     size_t most = (count + 1) * TW_SPAN;
     char *from = mmap(0, most, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
     if (from == MAP_FAILED) continue;
+    tw_leave_out_of_dumps(from, most);
     char *first = (char *)(((uintptr_t)from + TW_SPAN - 1) & -TW_SPAN), *end = first + count * TW_SPAN;
     if (first > from) munmap(from, (size_t)(first - from));
     if (from + most > end) munmap(end, (size_t)(from + most - end));
@@ -77,6 +78,7 @@ void tw_empty_stack(struct tw_state *stack) {
   if (mmap(from, (size_t)(to - from), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED, -1, 0) != from) {
     tw_die("the system gives no new memory for a stack");
   }
+  tw_leave_out_of_dumps(from, (size_t)(to - from));
 }
 
 // ── Overflows ─────────────────────────────────────────────────────────────────────────────

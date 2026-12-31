@@ -72,6 +72,17 @@ MISTAKES = [
     ('a task goes on with the room for objects that it had', *STACKS, None, 'two tasks have the same room for objects', 'twinkle_threads.h',
      r'\n  to->room = from->room;', '\n  if (!to->room.next) to->room = from->room;'),
 ]
+if 'linux' in os.environ.get('NATIVE_TARGET', sys.platform):
+    MISTAKES += [
+        ('what is reserved is in dumps', *STACKS, None, 'what is reserved is written when the program crashes', 'twinkle.c',
+         r'  tw_leave_out_of_dumps\(p, size\);\n', ''),
+        ('memory that was given back is in dumps', *STACKS, None, 'memory that was given back is written when the program crashes', 'twinkle.c',
+         r'  tw_leave_out_of_dumps\(\(void \*\)first, .*\n', ''),
+        ('stacks are in dumps', *STACKS, None, 'a stack is written when the program crashes', 'twinkle_stacks.c',
+         r'    tw_leave_out_of_dumps\(from, most\);\n', ''),
+        ('stacks that were emptied are in dumps', *STACKS, None, 'a stack that was emptied is written when the program crashes', 'twinkle_stacks.c',
+         r'  tw_leave_out_of_dumps\(from, \(size_t\)\(to - from\)\);\n', ''),
+    ]
 # The same for memory that is never freed, with the case of many_tasks.tw that needs too much then.
 KEPT = [
     ('a task that has ended is kept', 'results', 'twinkle_loop.c', r'\n    forget\(t\);\n    free\(t\);', ''),
