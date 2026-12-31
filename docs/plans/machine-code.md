@@ -187,6 +187,37 @@ V8 runs the tasks of the program on one thread, but compiles and collects on oth
 - **Starting code that is ready takes 2 to 8 ms.**
 - **Output of a native program comes late,** with C as well: the runtime keeps it until there is much of it, or the program waits or ends. A program that calculates for a second and prints a line first shows it after that second, and on V8 at once. For `twk run` on a terminal somebody has to decide that.
 
+**The same again after better instructions** (January 1, 2027, quiet machine, least of three), with the first round next to it. What changed is in the table of causes below:
+
+| | Time, ours / `-O2` | before | ours / V8 | before | M cycles, ours | `-O2` | V8 | M instructions, ours | before |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `vector_updates` | 1.67 | 1.73 | 1.22 | 1.26 | 1,915 | 1,216 | 1,913 | 8,799 | 10,231 |
+| `dict_updates_int` | 1.54 | 1.65 | 1.09 | 1.17 | 1,422 | 1,045 | 1,678 | 5,277 | 6,447 |
+| `dict_updates_string` | 1.45 | 1.66 | 1.12 | 1.30 | 1,938 | 1,391 | 2,074 | 7,334 | 9,631 |
+| `records` | 1.69 | 1.76 | 1.66 | 1.72 | 1,405 | 836 | 1,016 | 6,977 | 7,432 |
+| `number_loops` | 1.97 | 2.15 | 1.52 | 1.65 | 8,126 | 4,499 | 5,796 | 37,125 | 51,830 |
+| `sorting` | 1.51 | 1.58 | 1.46 | 1.53 | 2,835 | 1,953 | 2,277 | 8,940 | 10,920 |
+| `dicts` | 1.61 | 1.89 | 1.52 | 1.76 | 1,674 | 978 | 1,342 | 7,199 | 9,859 |
+| `parser` | 1.99 | 2.20 | 1.79 | 1.96 | 1,951 | 984 | 1,427 | 6,778 | 8,547 |
+| `tail_calls` | 2.27 | 2.31 | 1.73 | 1.72 | 4,041 | 1,840 | 2,497 | 15,652 | 18,911 |
+| `calls` | 2.06 | 2.14 | 1.63 | 1.64 | 3,183 | 1,369 | 1,871 | 12,843 | 15,496 |
+| `strings` | 2.40 | 2.71 | 1.40 | 1.45 | 3,233 | 967 | 2,239 | 13,558 | 18,907 |
+| `string_search` | 1.39 | 1.49 | 0.49 | 0.50 | 2,146 | 1,465 | 7,146 | 9,351 | 11,119 |
+| `awfy` | 1.84 | 1.98 | 1.74 | 1.86 | 4,510 | 2,439 | 2,809 | 15,814 | 20,614 |
+| **all cases** | **1.72** | 1.86 | **1.25** | 1.33 |  |  |  |  |  |
+
+| Milliseconds | Ours | before | `-O2` | `-O0` | V8 |
+| --- | --- | --- | --- | --- | --- |
+| The compiler checks its source, one thread | 588 | 587 | 441 | 2,450 | |
+| All processors | 188 | 199 | 153 | 655 | 588 |
+| Makes Wasm of its source, one thread | 4,386 | 4,643 | 3,403 | 16,569 | |
+| All processors | 1,232 | 1,272 | 1,032 | 4,425 | 3,749 |
+| First line of `println("hi")` | 29 | 28 | | | 133 |
+| First line of `awfy` | 58 | 63 | | | 208 |
+| First line of the compiler | 2,436 | 3,372 | | | 3,760 |
+
+**Fewer instructions gave much less in time:** for the compiler that makes Wasm, 5% less time. Many of those that are gone had cost nearly nothing. So from here on cycles are counted next to instructions, as the least of several runs on one thread, and a change has to show there to stay, unless it makes the code smaller or simpler.
+
 **Where the rest against `-O2` is.** For this, clang lost some of its abilities, one after the other, for the same programs:
 
 | M cycles | `-O2` | without merging functions of the program | and without vectors | Ours | Part of the gap that is merging |
