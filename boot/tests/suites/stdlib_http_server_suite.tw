@@ -159,7 +159,7 @@ pub fn suite() runner.Suite {
         _ := w.coming.send(asking(fn() { second.close() }, answers))
         try assert.equal(body_of(answers.recv().unwrap()), "hello")
         try assert.equal(body_of(answers.recv().unwrap()), "hello")
-        try assert.equal(w.left_after_stop(s), 0)
+        try assert.equal(left_after_stop(w, s), 0)
         .Ok
       },
     )
@@ -206,7 +206,7 @@ pub fn suite() runner.Suite {
           }
           all.close()
         }
-        try assert.equal(w.left_after_stop(s), 0)
+        try assert.equal(left_after_stop(w, s), 0)
         try assert.equal(open.get(), 0)
         try assert.equal(most.get(), 3)
         .Ok
@@ -230,7 +230,7 @@ pub fn suite() runner.Suite {
         s.stop()
         try assert.is_true(w.coming.send(asking(fn() {}, answers)).is_err())
         go_on.close()
-        try assert.equal(w.left_after_stop(s), 0)
+        try assert.equal(left_after_stop(w, s), 0)
         try assert.equal(body_of(answers.recv().unwrap()), "done")
         .Ok
       },
@@ -244,7 +244,7 @@ pub fn suite() runner.Suite {
         silent := silent_client(reads)
         _ := w.coming.send(silent)
         _ := reads.recv()
-        try assert.equal(w.left_after_stop(s), 0)
+        try assert.equal(left_after_stop(w, s), 0)
         .Ok
       },
     )
@@ -275,7 +275,7 @@ pub fn suite() runner.Suite {
         s := server.start_on(endless, w.host(), limits(10))
         _ := w.coming.send(slow)
         _ := writes.recv()
-        try assert.equal(w.left_after_stop(s), 0)
+        try assert.equal(left_after_stop(w, s), 0)
         .Ok
       },
     )
@@ -295,7 +295,7 @@ pub fn suite() runner.Suite {
         s := server.start_on(hello, w.host(), limits(10))
         _ := w.coming.send(slow)
         _ := writes.recv()
-        try assert.equal(w.left_after_stop(s), 0)
+        try assert.equal(left_after_stop(w, s), 0)
         _ := closed.recv()
 
         // Nothing can end a handler from outside.
@@ -310,7 +310,7 @@ pub fn suite() runner.Suite {
         s = server.start_on(app, w.host(), limits(10))
         _ := w.coming.send(asking(fn() {}, Channel.bounded(9)))
         _ := begun.recv()
-        try assert.equal(w.left_after_stop(s), 1)
+        try assert.equal(left_after_stop(w, s), 1)
         go_on.close()
         .Ok
       },
