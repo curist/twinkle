@@ -34,9 +34,9 @@ PLACES = [
     ('$F/link', 'FOLDER/link/'),
     ('below', 'HERE/below/'),
     ('.', 'HERE/'),
-    ('$F/missing', 'not found'),
-    ('$F/closed', 'denied'),
-    ('$F/file', "ENOTDIR: not a directory, {call} 'FOLDER/file/twinkle_XXXXXX'"),
+    ('$F/missing', 'FOLDER/missing: no such file or directory'),
+    ('$F/closed', 'FOLDER/closed: permission denied'),
+    ('$F/file', 'FOLDER/file: not a directory'),
 ]
 # The scripts get the program with its arguments, of which the folder is the last one.
 FOLDER = 'for F; do :; done; '
@@ -59,7 +59,7 @@ RACES = {
         '      if (!renameat(fd, name, fd, "../changed")) symlinkat("../outside", fd, name);\n    }\n'),
     'a folder moves while it is open': (
         r'(  int above = openat\(fd, "\.\.", TW_FOLDER\), error = 0;)',
-        '  if (renameat(fd, "../../tree/victim", fd, "../../outside/victim")) tw_trap("nothing moved");\n'
+        '  if (renameat(fd, "../../tree/victim", fd, "../../outside/victim")) tw_die("nothing moved");\n'
         '  close(openat(fd, "../../changed", O_CREAT | O_WRONLY, 0600));\n'),
 }
 # A folder that has moved there is one more, and has to stay.
@@ -71,12 +71,12 @@ SAFE = {
 # A name, what notices it, a pattern in the header that is there once, and what comes in its place.
 MISTAKES = [
     ('others can look into a folder', 'program', r'!mkdtemp\(path\)', '(!mkdtemp(path) || chmod(path, 0755))'),
-    ('others can read a file', 'program', r'if \(fd >= 0\) close\(fd\);\n  //', 'if (fd >= 0) fchmod(fd, 0644), close(fd);\n  //'),
+    ('others can read a file', 'program', r'if \(fd >= 0\) close\(fd\);\n  return error;', 'if (fd >= 0) fchmod(fd, 0644), close(fd);\n  return error;'),
     ('a file may be there already', 'program', r'\(fd = mkostemp\(path, O_CLOEXEC\)\) < 0', '(fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600)) < 0'),
-    ('a new file stays open', 'few open files', r'if \(fd >= 0\) close\(fd\);\n  //', '//'),
+    ('a new file stays open', 'few open files', r'if \(fd >= 0\) close\(fd\);\n  return error;', 'return error;'),
     ('links are followed', 'program', r'&info, AT_SYMLINK_NOFOLLOW', '&info, 0'),
     ('hidden files stay', 'program', r'if \(!strcmp\(e->d_name, "\."\) \|\| !strcmp\(e->d_name, "\.\."\)\) continue;', "if (*e->d_name == '.') continue;"),
-    ('an error does not say what it is about', 'program', r'if \(!r\.where\) return', 'return'),
+    ('an error does not say what it is about', 'program', r'r\.where \? r\.where : ""', '""'),
     ('an entry that stays is no error', 'program', r'  tw_note_error\(r, error, true\);\n  return fd;', '  return fd;'),
     ('folders on the way down stay open', 'few open files', r'      close\(fd\);\n      return below;', '      return below;'),
     ('folders on the way up stay open', 'few open files', r'  close\(fd\);\n  free\(r->folders\[--r->depth\]\.names\);', '  free(r->folders[--r->depth].names);'),
@@ -90,8 +90,8 @@ MISTAKES_IN_JS = [
     ('a file may be there already', 'at once', r'Math\.random\(\)\.toString\(36\)\.slice\(2\);\n    try \{\n      closeSync\(openSync\(path, "wx"',
      '"same";\n    try {\n      closeSync(openSync(path, "w"'),
     ('links are followed', 'program', r'if \(!lstatSync\(at\)', 'if (!statSync(at)'),
-    ('an error does not say what it is about', 'program', r'\n      if \(at !== path\) delete first\.code;', ''),
-    ('an entry that stays is no error', 'program', r' \|\| first\) return;', ' || at !== path) return;'),
+    ('an error does not say what it is about', 'program', r'Object\.assign\(e, \{ entry \}\)', 'e'),
+    ('an entry that stays is no error', 'program', r' \|\| first\) return;', ' || entry) return;'),
 ]
 
 
@@ -140,7 +140,7 @@ def main():
                 script = IN_PLACE % ('unset TMPDIR' if where is None else f'export TMPDIR="{where}"')
                 rights = {'dir': 'drwx------', 'file': '-rw-------'}
                 wanted = ''.join(f'{kind}: {result}, new: true, {rights[kind]}\n' if result.endswith('/') else
-                                 f'{kind}: {result.format(call=call)}\n' for kind, call in (('dir', 'mkdtemp'), ('file', 'mkstemp')))
+                                 f'{kind}: {result}\n' for kind in ('dir', 'file'))
                 yield f'{name}, TMPDIR {where!r}', in_shell(script, [*how, 'place']), (wanted.encode(), None, 0)
 
         def count(command):

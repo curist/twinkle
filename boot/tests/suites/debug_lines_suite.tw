@@ -64,9 +64,11 @@ fn names(source: String, name: String, texts: Vector<String>) Vector<String> {
 }
 
 fn test_functions() Result<Void, String> {
-  source := "fn pick(n: Int) Int { 1 / n }\n"
-    .concat("fn outer(n: Int) Int { [n].map(fn(m) { m + 7 }).len() + pick(n) }\n")
-    .concat("value := 5 * outer(3)\n")
+  source :=
+    \\fn pick(n: Int) Int { 1 / n }
+    \\fn outer(n: Int) Int { [n].map(fn(m) { m + 7 }).len() + pick(n) }
+    \\value := 5 * outer(3)
+    \\
   places := ["1 / n", "m + 7", "pick(n) }", "5 * outer(3)"]
 
   // Code that the optimizer put into another function keeps the name that it has in the source.

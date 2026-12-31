@@ -84,7 +84,7 @@ static void check_line(struct tw_side *side) {
 static void check_has_left(const struct tw_wait *w) {
   if (is_in_line(w->side, w)) wrong("one whose time is over is still in its line");
 }
-static bool should_ask(const struct tw_side *side) { return side->first && !side->first->rests && !side->served; }
+static bool should_ask(const struct tw_side *side) { return side->first && !side->first->rests && !side->served && !side->in_use; }
 static int events_for(const struct tw_source *s) { return (should_ask(&s->in) ? POLLIN : 0) | (should_ask(&s->out) ? POLLOUT : 0); }
 
 static void check_books(void) {
@@ -111,6 +111,29 @@ static void check_books(void) {
     if (asked[i].fd != s->fd) wrong("the system is asked about another number");
     if (!asked[i].events) wrong("the system is asked about something that nobody waits for");
     if (asked[i].events != events_for(s)) wrong("the system is asked for something else than what is waited for");
+  }
+}
+
+// This would never come back.
+static void check_asks(void) {
+  if (!heap_count && !source_count) wrong("a thread waits for the system, and nobody waits for anything");
+}
+
+static void check_closes(int fd) {
+  for (uint32_t i = 0; asker.waits && i < asker.count; i++) {
+    if (asker.asked[i].fd == fd) wrong("a number is closed while the system is asked about it");
+  }
+}
+
+// Another thread waits for the system, and nobody will tell it to come back. Whenever the lock is given back, what it knows has to do.
+static void check_asker(void) {
+  if (!asker.waits || asker.was_told || asker.asks_too_little) return;
+  if (late_count) wrong("nobody comes back to close what the system was asked about");
+  if (heap_count && heap[0]->until < asker.until) wrong("nobody comes back in time for the one that is due next");
+  for (uint32_t i = 0; i < source_count; i++) {
+    bool is_known = false;
+    for (uint32_t j = 0; j < asker.count; j++) is_known |= asker.questions[j] == questions[i];
+    if (!is_known) wrong("nobody asks the system what somebody has begun to wait for");
   }
 }
 

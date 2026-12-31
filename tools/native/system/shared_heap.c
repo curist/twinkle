@@ -8,6 +8,7 @@
 //
 // No thread here waits for a time. One that waits for another one is outside, and says for what. So it cannot hold up a stop, and the
 // runtime sees when nobody can go on.
+#include "twinkle_marking.h"
 #include "twinkle_scheduler.h"
 #include "twinkle_turns.h"
 
@@ -134,7 +135,8 @@ static void wait_outside_for_step(int step) {
 static void go_round_until_somebody_stops_all(void) {
   while (!__atomic_load_n(&tw_stopper, __ATOMIC_SEQ_CST)) {}
   // Whoever has set it asks all before it gives back the lock.
-  tw_forget_stack();
+  pthread_mutex_lock(&tw_heap_lock);
+  pthread_mutex_unlock(&tw_heap_lock);
 }
 
 // ── Objects ───────────────────────────────────────────────────────────────────────────────
@@ -338,6 +340,25 @@ static void someone_has_it_in_a_register(struct worker *w) {
   look_at_it((tw_ref)~hidden);
 }
 
+// Only the call that it waits for has an address in the object, which is on no stack and in no register.
+static __attribute__((noinline)) void hand_on(uint64_t hidden) { TW_STATE->room.thread->reads = (const char *)~hidden + 16; }
+static void someone_reads_outside(struct worker *w) {
+  if (!w->number) {
+    wait_outside_for_step(1);
+    collect();
+    now(2);
+    return;
+  }
+  uint64_t hidden = new_and_hidden();
+  hand_on(hidden);
+  do_something_else(1);
+  tw_outside_begin();
+  now(1);
+  wait_for_step(2);
+  tw_outside_end();
+  look_at_it((tw_ref)~hidden);
+}
+
 // The first one collects. The third one runs until the second one, which was outside, wants to come back. That has to wait then.
 static void someone_comes_back(struct worker *w) {
   switch (w->number) {
@@ -417,6 +438,53 @@ static void someone_ends(struct worker *w) {
   if (w->number == 1) now(2);
 }
 
+// One thread holds many objects, and all others stand still when it collects. They have to help, and nothing may be lost. A tree of arrays,
+// where each leads to several, and some also to those of their neighbours.
+#define WIDE 12
+static __attribute__((noinline)) tw_ref new_tree(int depth, uint8_t first) {
+  if (!depth) return new_bytes(40, first);
+  tw_ref r = tw_allocate(offsetof(struct tw_values, at) + WIDE * sizeof(tw_ref), TW_HEADER(TW_VALUES, WIDE));
+  memset(((struct tw_values *)r)->at, 0, WIDE * sizeof(tw_ref));
+  for (int i = 0; i < WIDE; i++) {
+    tw_ref v = new_tree(depth - 1, (uint8_t)(first * 5 + i));
+    ((struct tw_values *)r)->at[i] = v;
+  }
+  return r;
+}
+static void look_at_tree(tw_ref r, int depth, uint8_t first) {
+  if (!depth) {
+    look_at_bytes(r);
+    if (length_of(r) != 40 || (uint8_t)((struct tw_bytes *)r)->at[0] != first) wrong("an object that a thread holds is lost");
+    return;
+  }
+  if (type_of(r) != TW_VALUES || length_of(r) != WIDE) wrong("an object that a thread holds is lost");
+  for (int i = 0; i < WIDE; i++) look_at_tree(((struct tw_values *)r)->at[i], depth - 1, (uint8_t)(first * 5 + i));
+}
+static void all_mark(struct worker *w) {
+  static uint64_t rounds[MOST_THREADS];
+  if (w->number) {
+    while (!is_done(1)) {
+      tw_check();
+      __atomic_fetch_add(&rounds[w->number], 1, __ATOMIC_RELAXED);
+    }
+    return;
+  }
+  tw_ref volatile tree = new_tree(3, 1);
+  uint64_t before = tw_times_shared;
+  for (int i = 0; i < 20; i++) {
+    // One that has just been woken stands still for a moment longer, and does not sleep, so it would not help.
+    for (int k = 1; k < worker_count; k++) {
+      uint64_t seen = __atomic_load_n(&rounds[k], __ATOMIC_RELAXED);
+      while (__atomic_load_n(&rounds[k], __ATOMIC_RELAXED) == seen) {}
+    }
+    // Too large for what is left of any range.
+    new_bytes(100000, 1);
+    look_at_tree(tree, 3, 1);
+  }
+  if (tw_times_shared == before) wrong("nobody has helped to mark");
+  now(1);
+}
+
 // A thread that a C library has started, whose stack is not like ours: where ours have a state there is no memory. It looks like an
 // overflow of one of ours to whoever only knows the two addresses.
 static void *touch_nothing(void *at) {
@@ -437,6 +505,20 @@ static void a_foreign_thread_faults(struct worker *w) {
   pthread_join(other, 0);
 }
 
+// Both have an error, and the second one is in the middle of what it prints. The first one waits for the output, and must get it.
+static void two_end_the_program(struct worker *w) {
+  if (!w->number) {
+    wait_outside_for_step(1);
+    tw_die("the first error");
+  }
+  flockfile(stdout);
+  w->thread.has_output = true;
+  now(1);
+  // A moment: that thread comes no further, so it cannot tell.
+  while (!tw_ends_program(&workers[0].thread)) {}
+  tw_die("the second error");
+}
+
 static const struct {
   const char *name;
   int threads;
@@ -445,11 +527,14 @@ static const struct {
     {"runs", 2, someone_runs},
     {"outside", 2, someone_is_outside},
     {"registers", 2, someone_has_it_in_a_register},
+    {"reads", 2, someone_reads_outside},
     {"back", 3, someone_comes_back},
     {"stack", 2, someone_changes_the_stack},
     {"turn", 2, a_turn_begins},
     {"ends", 2, someone_ends},
+    {"marks", 5, all_mark},
     {"foreign", 1, a_foreign_thread_faults},
+    {"two_errors", 2, two_end_the_program},
 };
 
 // ── How fast ──────────────────────────────────────────────────────────────────────────────

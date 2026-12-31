@@ -38,6 +38,7 @@ use compiler.codegen.runtime.flat_vec
 use compiler.codegen.runtime.locked_memory.{with_locked_memory}
 use compiler.codegen.runtime.owned_tail
 use compiler.codegen.runtime.owned_vec
+use compiler.codegen.runtime.parallelism
 use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.runtime.shared_room.{with_shared_room}
 use compiler.codegen.runtime.str as rt_str
@@ -91,6 +92,7 @@ pub fn runtime_modules(records: Vector<WasmRecordLayout>) Vector<WasmModule> {
     cg_intrinsics.module(),
     raw_memory.module(),
     text_search.module(),
+    parallelism.module(),
   ]
 }
 
@@ -302,6 +304,7 @@ pub fn runtime_for(switches: Switches) Runtime {
     rt_buf.module(),
     raw_memory.module(),
     text_search.module(),
+    parallelism.module(),
   ])
   made := Runtime.{
     modules: case switches {

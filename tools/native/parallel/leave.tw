@@ -1,0 +1,105 @@
+// Tasks on several threads, one or more of which end the program with `proc.exit`, for exit_check.py. The others never end by
+// themselves. These are not for Wasm, where no task goes on while another one computes for ever.
+//
+//   leave CASE
+use @std.proc
+
+type Tree = .{ value: Int, branches: Vector<Tree> }
+
+fn tree(depth: Int) Tree {
+  .{
+    value: depth,
+    branches: if depth == 0 {
+      []
+    } else {
+      [tree(depth - 1), tree(depth - 1)]
+    },
+  }
+}
+
+// `count` tasks that wait for the same thing, and then end the program, each with a code of its own.
+fn end_at_the_same_time(count: Int) Void {
+  go: Channel<Bool> = Channel.new()
+  tasks := collect i in 0..count {
+    Task.spawn(fn() Int {
+      _ := go.recv()
+      println("task ${i}")
+      proc.exit(10 + i)
+    })
+  }
+  go.close()
+  for t in tasks {
+    r := t.try_await()
+    println("never: ${r}")
+  }
+}
+
+// Starts tasks that do this again and again, and comes back when each of them has done it once.
+fn others(count: Int, work: fn(Int) Void) Void {
+  started: Channel<Bool> = Channel.new()
+  for task in 0..count {
+    _ := Task.spawn(fn() {
+      work(task)
+      _ := started.send(true)
+      for true {
+        work(task)
+      }
+    })
+  }
+  for _ in 0..count {
+    _ := started.recv()
+  }
+}
+
+seen := Cell.new(0)
+
+case proc.args()[1] {
+  // As many tasks as exit_check.py builds these two for.
+  "at the same time" => end_at_the_same_time(8),
+  "others print meanwhile" => {
+    others(
+      4,
+      fn(task) {
+        println("line of ${task}")
+      },
+    )
+    end_at_the_same_time(4)
+  },
+  "others compute" => {
+    others(
+      5,
+      fn(task) {
+        n := task
+        for i in 0..1000 {
+          n = (n * 31 + i) % 1000003
+        }
+        seen.set(n)
+      },
+    )
+    println("before")
+    r := Task.spawn(fn() Int { proc.exit(3) }).try_await()
+    println("never: ${r}")
+  },
+  "others make objects" => {
+    others(5, fn(task) { seen.set(tree(6).branches.len() + task) })
+    println("before")
+    r := Task.spawn(fn() Int { proc.exit(3) }).try_await()
+    println("never: ${r}")
+  },
+  "others print" => {
+    others(
+      5,
+      fn(task) {
+        println("line of ${task}")
+      },
+    )
+    r := Task
+      .spawn(fn() Int {
+        println("before")
+        proc.exit(3)
+      })
+      .try_await()
+    println("never: ${r}")
+  },
+  other => error("no case ${other}"),
+}

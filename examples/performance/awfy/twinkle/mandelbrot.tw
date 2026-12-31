@@ -29,10 +29,10 @@ pub fn run(size: Int) Int {
           not_done = false
           escape = 1
         }
-        z = z + 1
+        z = .inc()
       }
       byte_acc = (byte_acc << 1) + escape
-      bit_num = bit_num + 1
+      bit_num = .inc()
       if bit_num == 8 {
         sum = sum ^ byte_acc
         byte_acc = 0
@@ -43,9 +43,9 @@ pub fn run(size: Int) Int {
         byte_acc = 0
         bit_num = 0
       }
-      x = x + 1
+      x = .inc()
     }
-    y = y + 1
+    y = .inc()
   }
   sum
 }

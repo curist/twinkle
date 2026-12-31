@@ -22,7 +22,7 @@ fn parse(input: String) Cols {
     right = .append(nums[1])
   }
 
-  Cols.{ left, right }
+  .{ left, right }
 }
 
 pub fn part1(input: String) Int {
@@ -49,7 +49,7 @@ pub fn part2(input: String) Int {
 
     for y in cols.right {
       if y == x {
-        count = count + 1
+        count = .inc()
       }
     }
 

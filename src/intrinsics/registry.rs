@@ -105,6 +105,8 @@ pub enum LoweringKind {
     IntToFloat,
     /// Float.to_int: f64 → i64 truncate toward zero (single Wasm instruction).
     FloatToInt,
+    /// Float.max: the larger of two f64 (single Wasm instruction).
+    FloatMax,
     /// Byte.to_int: i32 → i64 extend (trivial instruction).
     ByteToInt,
     /// Byte.from_int: i64 → i32 wrap with range check.
@@ -126,6 +128,8 @@ pub enum LoweringKind {
     TaskSpawn,
     /// Task.await: suspends until a task id settles and unboxes its result.
     TaskAwait,
+    /// Task.parallelism: always 1.
+    TaskParallelism,
     /// Task.yield: cooperative suspension point.
     TaskYield,
     /// Channel.new: creates an unbuffered channel handle.
@@ -444,6 +448,7 @@ const INTRINSIC_SPECS: &[IntrinsicSpec] = &[
         true,
         FloatToInt
     ),
+    spec!(FLOAT_MAX, "Float.max", Intrinsic, true, true, FloatMax),
     spec!(
         INT_COMPARE,
         "Int.compare",
@@ -486,6 +491,14 @@ const INTRINSIC_SPECS: &[IntrinsicSpec] = &[
     ),
     spec!(TASK_SPAWN, "Task.spawn", Intrinsic, true, true, TaskSpawn),
     spec!(TASK_AWAIT, "Task.await", Intrinsic, true, true, TaskAwait),
+    spec!(
+        TASK_PARALLELISM,
+        "Task.parallelism",
+        Intrinsic,
+        true,
+        true,
+        TaskParallelism
+    ),
     spec!(TASK_YIELD, "Task.yield", Intrinsic, true, true, TaskYield),
     spec!(
         CHANNEL_NEW,

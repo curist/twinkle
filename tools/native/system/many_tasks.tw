@@ -66,13 +66,17 @@ case proc.args().get(1).unwrap_or("") {
   // All of them wait at the same time.
   "waiting at once" => {
     gate: Channel<Int> = Channel.new()
+    begun: Channel<Int> = Channel.new()
     all := collect n in 0..count {
       Task.spawn(fn() {
+        begun.send(n)
         gate.recv()
         add(n)
       })
     }
-    Task.yield()
+    for _ in 0..count {
+      begun.recv()
+    }
     gate.close()
     for t in all {
       t.await()
@@ -117,13 +121,16 @@ case proc.args().get(1).unwrap_or("") {
       add(last(Task.spawn(fn() { large(n) }).await()))
     }
   },
+  // The next one starts when one is about to end.
   "results that nobody wants" => {
+    ends: Channel<Int> = Channel.new()
     for n in 0..count {
       Task.spawn(fn() {
         add(n)
+        ends.send(n)
         large(n)
       })
-      Task.yield()
+      ends.recv()
     }
   },
   "open channels" => {
@@ -169,12 +176,14 @@ case proc.args().get(1).unwrap_or("") {
   },
   // The first of them is reported in the end.
   "failures that nobody wants" => {
+    ends: Channel<Int> = Channel.new()
     for n in 0..count {
       Task.spawn(fn() {
         add(n)
+        ends.send(n)
         error("${n} ${text}")
       })
-      Task.yield()
+      ends.recv()
     }
   },
   _ => {},

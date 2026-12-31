@@ -8,6 +8,7 @@
 #include "../program/program.c"
 #undef main
 #include "../program/functions.h"
+#include "../twinkle_threads.h"
 
 #include <pthread.h>
 #include <sys/mman.h>
@@ -24,6 +25,7 @@
 struct thread {
   pthread_t id;
   int number;
+  struct tw_thread thread;
   void (*work)(int number);
   char *range;
   void *place, *back;
@@ -53,6 +55,9 @@ static void run_threads(int count, void (*work)(int)) {
     struct tw_state *state = (struct tw_state *)end - 1;
     *t = (struct thread){.number = i, .work = work, .range = from, .place = tw_new_place((char *)state, on_own_stack)};
     state->task = (struct task *)t;
+    // Not with tw_thread_begins: its lock would put the threads in order, and the sanitizer would not see what is missing.
+    // Only a collector would have to know them.
+    state->room.thread = &t->thread;
   }
   for (int i = 0; i < count; i++) pthread_create(&threads[i].id, 0, start, &threads[i]);
   for (int i = 0; i < count; i++) {

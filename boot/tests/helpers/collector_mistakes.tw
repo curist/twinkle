@@ -53,9 +53,10 @@ foreign_memory := "touched memory that it does not have"
 // The collector stopped itself.
 no_object := "the collector found something that is no object"
 
-// It takes something for an object that is none, and follows what is in there. Which of the two comes first depends on
+// It takes something for an object that is none, and follows what is in there, or uses what is behind its memory. Which of the two comes first depends on
 // where the system puts memory.
 no_object_or_memory := "${no_object}|${foreign_memory}"
+too_much_or_memory := "more is counted than an object can take|${foreign_memory}"
 
 out_of_memory := "out of memory"
 
@@ -100,15 +101,15 @@ pub wrong_results: Vector<Mistake> = [
   in_sequences(
     "take numbers for objects",
     "object.tw",
-    "is_not_null & (reference & 1 ^ 1)",
-    "is_not_null",
+    "reference != 0 and (reference & 1) == 0",
+    "reference != 0",
     foreign_memory,
   ),
   in_shapes(
     "take null for an object",
     "object.tw",
-    "is_not_null & (reference & 1 ^ 1)",
-    "reference & 1 ^ 1",
+    "reference != 0 and (reference & 1) == 0",
+    "(reference & 1) == 0",
     foreign_memory,
   ),
   // References
@@ -137,8 +138,8 @@ pub wrong_results: Vector<Mistake> = [
   in_shapes(
     "stop while objects are in the queue",
     "mark.tw",
-    "for top > bottom or left < entered",
-    "for top > bottom",
+    "for top > first or left < entered",
+    "for top > first",
     not_marked,
   ),
   in_shapes(
@@ -147,6 +148,49 @@ pub wrong_results: Vector<Mistake> = [
     "entered - left <= places",
     "entered - left <= places + 1",
     not_marked,
+  ),
+  // Several markers
+  in_shapes(
+    "forget what is in the queue",
+    "marker.tw",
+    "/ 8 + entered(m) - left(m)",
+    "/ 8",
+    "handing over: expected",
+  ),
+  in_shapes(
+    "hand over one object less than was taken away",
+    "marker.tw",
+    "set_stack(to, bottom, bottom + size)",
+    "set_stack(to, bottom, bottom + size - 8)",
+    "handing over: expected",
+  ),
+  in_shapes(
+    "hand over objects and keep them",
+    "marker.tw",
+    "set_stack(from, first + size, top(from))",
+    "",
+    "handing over: expected",
+  ),
+  in_shapes(
+    "leave a gap in the stack where objects were handed over",
+    "mark.tw",
+    "if top == first {",
+    "if false {",
+    "handing over: expected",
+  ),
+  in_shapes(
+    "write objects to the stack of the one that hands them over",
+    "marker.tw",
+    "bottom := raw.load64(word(to, 0))",
+    "bottom := raw.load64(word(from, 0))",
+    "handing over: expected",
+  ),
+  in_threads(
+    "begin at the bottom of the stack after some were handed over",
+    "mark.tw",
+    "first := marker.first(m)",
+    "first := marker.first(m) - 8",
+    no_object_or_memory,
   ),
   // Marks
   in_sequences("keep old marks", "mark.tw", "bits.clear(h, heap.marks(h))", "", not_marked),
@@ -209,12 +253,26 @@ pub wrong_results: Vector<Mistake> = [
     "bits >> length",
     two_in_one_place,
   ),
+  in_shapes(
+    "miss a hole that begins at the end of a word",
+    "lines.tw",
+    "starts_of_runs(free, behind)",
+    "starts_of_runs(free, 0)",
+    out_of_memory,
+  ),
+  in_shapes(
+    "let a hole go on in the next block",
+    "lines.tw",
+    "if at + reach_of_word() < end {",
+    "if true {",
+    no_place,
+  ),
   in_sequences(
     "go on behind the end of a block",
     "lines.tw",
     "if at >= end {",
     "if false {",
-    "more is counted than an object can take",
+    too_much_or_memory,
   ),
   // Ranges for new objects
   in_sequences(
@@ -689,19 +747,23 @@ pub forbidden: Vector<Mistake> = [
     "a record in trace",
     // Only a function that stays a call needs the record whole.
     "slot = last_of(range_of(slot, slot & 127), slot & 3)",
-    ["trace makes an object (", "Extent"],
+    ["trace_some makes an object (", "Extent"],
   ),
   in_trace("a closure", "slot = apply(fn(x) { x + marks }, slot)", ["calls a function value ("]),
   in_trace(
     "a message",
     "if slot == 9 { error(\"nine\") }\nslot = slot + 8",
-    ["trace -> ", "uses a variable that is not in raw memory (user__$str~"],
+    ["trace_some -> ", "uses a variable that is not in raw memory (user__$str~"],
   ),
-  in_trace("something printed", "println(slot)\nslot = slot + 8", ["trace -> ", "makes an object"]),
+  in_trace(
+    "something printed",
+    "println(slot)\nslot = slot + 8",
+    ["trace_some -> ", "makes an object"],
+  ),
   in_trace(
     "a variable of a file",
     "slot = slot + eight",
-    ["trace uses a variable that is not in raw memory"],
+    ["trace_some uses a variable that is not in raw memory"],
   ),
   rejected(
     "a vector in reach",

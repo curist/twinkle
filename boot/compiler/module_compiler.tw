@@ -31,6 +31,9 @@ use compiler.query.analyze
 use compiler.query.cache as query_cache
 use compiler.resolver.{ResolvedEnv, record_info}
 use compiler.symbol_names
+use compiler.test_blocks
+use compiler.test_blocks.{Chosen, Tests}
+use compiler.test_program.{running_tests}
 use lib.module.loader
 use lib.source.identity
 use lib.source.overlay
@@ -62,6 +65,11 @@ pub fn compile_entry_for(known: query_cache.Store, entry_path: String, target: T
   program_steps.compile(fn() { lower_entry(known, entry_path, target) })
 }
 
+/// Compile the program that runs these tests, one at a time. All of them belong to the project at `project_root`.
+pub fn compile_tests(project_root: String, chosen: Chosen) Result<PipelineArtifacts, CompileError> {
+  program_steps.compile(fn() { lower_tests(project_root, chosen) })
+}
+
 /// Like `compile_entry`, with all forms of the program.
 pub fn compile_entry_forms(entry_path: String) Result<Forms, CompileError> {
   .Ok(program_steps.compile_forms(try lower_entry(query_cache.empty(), entry_path, .Wasm)))
@@ -71,17 +79,30 @@ fn lower_entry(known: query_cache.Store, entry_path: String, target: Target) Res
   Separate,
   CompileError,
 > {
-  start := start_at(known, entry_path)
-  case lower(start.entry, start.state, target) {
-    .Ok(modules) => .Ok(modules),
-    .Err(result) => .Err(compile_error(result)),
+  lower_from(start_at(known, entry_path, .LeftOut), target)
+}
+
+fn lower_tests(project_root: String, chosen: Chosen) Result<Separate, CompileError> {
+  entry := overlay.OverlayDocument.{
+    identity: identity.from_path(test_blocks.entry_path),
+    text: "",
+    version: .None,
   }
+  sources := overlay.empty().put(entry)
+  lower_from(
+    start_in(query_cache.empty(), project_root, sources, test_blocks.entry_path, .Chosen(chosen)),
+    .Wasm,
+  )
+}
+
+fn lower_from(start: Start, target: Target) Result<Separate, CompileError> {
+  lower(start.entry, start.state, target).map_err(compile_error)
 }
 
 /// Check an entry file and all its dependencies, and return the warnings. Analysis finds every
 /// error that a program can have, so nothing is compiled.
 pub fn check_entry(entry_path: String) Result<Vector<AnalysisDiag>, CompileError> {
-  start := start_at(query_cache.empty(), entry_path)
+  start := start_at(query_cache.empty(), entry_path, .All)
   result := analyze.check_module(start.entry, start.state.base_env, start.state)
 
   if result.is_correct() {
@@ -102,13 +123,28 @@ fn warnings_in(diagnostics: Vector<AnalysisDiag>) Vector<AnalysisDiag> {
 
 type Start = .{ entry: identity.SourceIdentity, state: analyze.AnalysisState }
 
-fn start_at(known: query_cache.Store, entry_path: String) Start {
-  project_root := loader.find_project_root(path.dirname(entry_path))
+fn start_at(known: query_cache.Store, entry_path: String, tests: Tests) Start {
+  start_in(
+    known,
+    loader.find_project_root(path.dirname(entry_path)),
+    overlay.empty(),
+    entry_path,
+    tests,
+  )
+}
+
+fn start_in(
+  known: query_cache.Store,
+  project_root: String,
+  sources: overlay.Overlay,
+  entry_path: String,
+  tests: Tests,
+) Start {
   canonical_roots := imports.make_canonical_roots(project_root)
   base := analyze.with_base_env(known)
   .{
     entry: identity.from_path(imports.canonical_module_path(entry_path, canonical_roots)),
-    state: analyze.new_state(base.env, base.store, overlay.empty(), project_root),
+    state: analyze.new_state(base.env, base.store, sources, project_root).with_tests(tests),
   }
 }
 
@@ -234,7 +270,15 @@ fn finish(c: Compilation, result: analyze.ModuleResult, lowered: Vector<LoweredM
       .None => {},
     }
 
-    m.compiled
+    case state.tests {
+      .Chosen(chosen) => if m.compiled.path == c.entry {
+        running_tests(m.compiled, chosen)
+      } else {
+        m.compiled
+      },
+      .All => m.compiled,
+      .LeftOut => m.compiled,
+    }
   }
 
   if state.timed {

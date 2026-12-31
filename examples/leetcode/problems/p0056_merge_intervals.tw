@@ -11,7 +11,7 @@ fn merge(intervals: Vector<(Int, Int)>) Vector<(Int, Int)> {
     return []
   }
 
-  sorted := intervals.sort_by(fn(a, b) { Int.compare(a._0, b._0) })
+  sorted := intervals.sort_by(fn(a, b) { a._0.compare(b._0) })
   result: Vector<(Int, Int)> = [sorted[0]]
 
   for i in range_from(1, sorted.len()) {

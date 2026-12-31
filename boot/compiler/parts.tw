@@ -11,13 +11,13 @@
 //! `after` is for things of which some need others: a task takes the first one that can start, and waits if there is none.
 
 type Setting = .{
-  // How many tasks can run at the same time.
+  // How many tasks work, which is as many as can run at the same time.
   tasks: Int,
   // Called before each run with its number, for tests of the order in which they finish.
   before_run: fn(Int) Void,
 }
 
-setting := Cell.new(Setting.{ tasks: 1, before_run: fn(_) {} })
+setting := Cell.new(Setting.{ tasks: Task.parallelism(), before_run: fn(_) {} })
 
 // Things differ in how long they take. So a task that has finished a run takes the next one, and there are more
 // runs than tasks.

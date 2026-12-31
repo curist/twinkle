@@ -52,7 +52,7 @@ pub fn run(size: Int) Int {
     start := Pegs.{ a, b: empty, c: empty, moves: 0 }
     result := start.move_disks(13, 0, 2, 1)
     moves = result.moves
-    rep = rep + 1
+    rep = .inc()
   }
   moves
 }

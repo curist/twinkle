@@ -1,6 +1,6 @@
 //! Edits that add an import to a file, at the place and in the form that the formatter keeps.
 
-use compiler.ast.{ImportItem, Item, Module, UseDecl, item_span}
+use compiler.ast.{ImportItem, Item, Module, UseDecl}
 use compiler.fmt.formatter
 use compiler.fmt.printer.{import_group, import_sort_key}
 use compiler.imports
@@ -186,5 +186,5 @@ fn first_import(module: Module, text: String, source: String, newline: String) F
 }
 
 fn first_byte(item: Item) Int {
-  item_span(item).start()
+  item.item_span().start()
 }

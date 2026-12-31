@@ -7,6 +7,7 @@
 //! to change their size or sign on the way. `#line` says where the declaration is, so that is the
 //! place of the error.
 
+use compiler.anf.{Switches}
 use compiler.ast.{CName}
 use compiler.c_functions.{CFunction, CParam, CPointer, CValue, key, results}
 use compiler.codegen.c.declarations.{declare, head, types_of_headers}
@@ -135,7 +136,9 @@ fn file_lines(ctx: Context, linked: LinkedModule, syms: Vector<String>, places: 
     lines = .append("").concat(
       places.at(
         f.span,
-        ["TW_LOCAL ${head(ctx, sym)} {"].concat(body(f, ctx.signatures.func_signature(sym).results)),
+        ["TW_LOCAL ${head(ctx, sym)} {"].concat(
+          body(f, ctx.signatures.func_signature(sym).results, linked.switches),
+        ),
       ),
     ).append("}")
   }
@@ -144,7 +147,7 @@ fn file_lines(ctx: Context, linked: LinkedModule, syms: Vector<String>, places: 
 
 // ── A function ─────────────────────────────────────────────────────────
 
-fn body(f: CFunction, result_letters: String) Vector<String> {
+fn body(f: CFunction, result_letters: String, switches: Switches) Vector<String> {
   before: Vector<String> = ["tw_need_room();"]
   copies: Vector<String> = []
   frees: Vector<String> = []
@@ -233,8 +236,11 @@ fn body(f: CFunction, result_letters: String) Vector<String> {
   before
     .concat(copies)
     .concat(sign_check(f, strict))
-    // The only place where the thread is in C, so what tells the scheduler belongs around this line.
-    .concat(any_sign(f, call))
+    // The only place where the thread is in C.
+    .concat(case switches {
+      .Anywhere => ["TW_BEGIN_C();"].concat(any_sign(f, call)).append("TW_END_C();"),
+      .AtWaits => any_sign(f, call).append("TW_AFTER_C();"),
+    })
     .concat(any_sign_of_all(texts))
     .concat(frees)
     .concat(others)

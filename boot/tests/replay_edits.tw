@@ -195,7 +195,7 @@ fn same_start(a: String, b: String) Int {
 }
 
 fn around(text: String, at: Int) String {
-  text.slice(0.max(at - 150), text.len().min(at + 250))
+  text.slice(Int.max(0, at - 150), Int.min(text.len(), at + 250))
 }
 
 type Place = .{ line: Int, character: Int, name: String }

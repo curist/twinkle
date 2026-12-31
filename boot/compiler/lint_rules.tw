@@ -60,6 +60,26 @@ pub fn describe(rule: String) RuleInfo? {
         ,
       },
     ),
+    "import-only-for-tests" => .Some(
+      .{
+        brief: "only tests use this import, but loading its module runs statements",
+        detailed:
+          \\A program does not contain test blocks, and does not load a module that only
+          \\they use. If that module runs statements, they run in `twk test` but not in the
+          \\program:
+          \\
+          \\    // Avoid
+          \\    use app.setup          // does something when it is loaded
+          \\
+          \\    test "knows the user" {
+          \\      try assert.equal(setup.user, "ann")
+          \\    }
+          \\
+          \\If the program needs the statement, use the module outside of the tests too.
+          \\If it does not, move what the tests use into a module without statements.
+        ,
+      },
+    ),
     "record-copy-helper" => .Some(
       .{
         brief: "rebuilds a record by copying fields; rebind the changed field directly",
@@ -220,6 +240,8 @@ pub fn describe(rule: String) RuleInfo? {
           \\`twk lint --fix-inherent-calls`.
           \\
           \\A call of a function of the same file is left alone, because both forms are as short.
+          \\So is one whose arguments are all of the same type, as in `Int.max(0, n)`: none of
+          \\them is more of a receiver than the others.
           \\
           \\Functions named `new`, `from` or `from_...` make a value out of their argument
           \\and are left alone.

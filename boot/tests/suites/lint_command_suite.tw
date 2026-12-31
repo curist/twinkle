@@ -16,7 +16,7 @@ use lib.source.span
 use tests.helpers.programs
 
 fn analysis_diag(path: String, start: Int, end: Int, message: String) AnalysisDiag {
-  AnalysisDiag.{
+  .{
     identity: identity.from_path(path),
     version: .None,
     kind: diagnostics.error(span.new(0, start, end), message),
@@ -467,6 +467,7 @@ pub fn suite() runner.Suite {
           "prefer-inc-dec",
           "lost-update",
           "changes-own-cell",
+          "import-only-for-tests",
         ]
 
         for id in ids {

@@ -1,0 +1,243 @@
+//! What sets a test block apart from other parts of a module: which blocks a program contains,
+//! which imports are only for them, and what a file with tests may not have.
+
+use compiler.ast.{FunctionDecl, ImportItem, Item, Module, UseDecl}
+use compiler.imports
+use compiler.query.names_used.{names_used}
+use lib.query.keys
+use lib.source.diagnostics as diag
+use lib.source.diagnostics.{DiagKind}
+use lib.source.span.{Span}
+
+/// The tests that a program contains.
+pub type Tests = {
+  // For what looks at the source: `twk check`, the linter and the editor.
+  All,
+  // For `twk build`, `twk run` and all else that makes a program.
+  LeftOut,
+  // For `twk test`. No other file has any.
+  Chosen(Chosen),
+}
+
+/// Tests that run together, their names by the path of the file. A test has a number, which tells it apart from
+/// the others while the program runs: its place in this order.
+pub type Chosen = .{ by_path: Dict<String, Vector<String>> }
+
+pub fn in_order(chosen: Chosen) Vector<(String, String)> {
+  found: Vector<(String, String)> = []
+
+  for path, names in chosen.by_path {
+    found = .concat(
+      names.map(fn(name) {
+        (path, name)
+      }),
+    )
+  }
+
+  found
+}
+
+/// The path of the entry of a program for tests. There is no such file: it imports all files with a chosen test.
+pub entry_path := "/__virtual__/tests.tw"
+
+/// The function that a test block is, if `item` is one.
+pub fn test_in(item: Item) FunctionDecl? {
+  case item {
+    .Function(decl) => if decl.test.is_some() {
+      .Some(decl)
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+}
+
+/// The names of the tests in a module, in the order of the source.
+pub fn test_names(module: Module) Vector<String> {
+  collect item in module.items {
+    case test_in(item).and_then(fn(decl) { decl.test }) {
+      .Some(name) => name,
+      .None => continue,
+    }
+  }
+}
+
+/// Whether the text can have test blocks. It is quicker than parsing, and only wrong if `test "`
+/// stands in a comment or a string.
+pub fn may_have_tests(source: String) Bool {
+  source
+    .split("test")
+    .drop_first()
+    .any(fn(behind) {
+      after := behind.trim_start()
+      after.starts_with("\"") or after.starts_with("r\"") or after.starts_with("\\\\")
+    })
+}
+
+// ── What a file with tests may not have ─────────────────────────────
+/// The errors of a module that has tests: two with the same name, and a statement that runs
+/// with the program, because a test would run it too.
+pub fn problems(module: Module) Vector<DiagKind> {
+  seen: Dict<String, Bool> = Dict.new()
+  found: Vector<DiagKind> = []
+
+  for item in module.items {
+    decl := case test_in(item) {
+      .Some(decl) => decl,
+      .None => continue,
+    }
+    name := decl.test.unwrap_or("")
+
+    if seen.has(name) {
+      found = .append(
+        .Error(.DuplicateName(.{ span: decl.name_span, kind: "test", name, other: .None })),
+      )
+    }
+
+    seen[name] = true
+  }
+
+  if seen.is_empty() {
+    return []
+  }
+
+  case first_statement(module) {
+    .Some(span) => found.append(
+      diag.error_with_help(
+        span,
+        "a file with tests cannot run statements of its own",
+        [
+          "each test starts the program anew and would run them too",
+          "move what is worth a test into another file, together with its tests",
+        ],
+      ),
+    ),
+    .None => found,
+  }
+}
+
+/// The place of the first top-level statement that is there to do something. All others give
+/// a value a new name.
+pub fn first_statement(module: Module) Span? {
+  for item in module.items {
+    case item {
+      .Stmt(.ErrorStmt(_)) => {},
+      .Stmt(stmt) => if stmt.bound_names().all(fn(name) { name == "_" }) {
+        return .Some(stmt.stmt_span())
+      },
+      _ => {},
+    }
+  }
+
+  .None
+}
+
+// ── Leaving tests out ───────────────────────────────────────────────
+/// Gives the names of the extern blocks that a whole import brings in, like `Math`.
+pub type Namespaces = fn(UseDecl) Vector<String>
+
+/// The module of the file at `path` as a program with `tests` contains it: without the other
+/// tests and the imports that only these use. There is none if that is the same module.
+pub fn with_tests(module: Module, path: String, tests: Tests, namespaces: Namespaces) Module? {
+  names: Vector<String> = case tests {
+    .All => return .None,
+    .LeftOut => [],
+    .Chosen(chosen) => chosen.by_path[path].unwrap_or([]),
+  }
+  is_out := fn(item: Item) {
+    case test_in(item) {
+      .Some(decl) => !names.contains(decl.test.unwrap_or("")),
+      .None => false,
+    }
+  }
+
+  if !module.items.any(is_out) {
+    return .None
+  }
+
+  only := used_only_by(module, is_out, namespaces)
+  module.items = collect item in module.items {
+    if is_out(item) {
+      continue
+    }
+
+    case item {
+      .Use(decl) => case only.without_them(decl) {
+        .Some(kept) => .Use(kept),
+        .None => continue,
+      },
+      _ => item,
+    }
+  }
+  .Some(module)
+}
+
+/// Tells results for a program with `tests` apart from those with others.
+pub fn key(module: Module) Int {
+  keys.hash_text("tests ${test_names(module)}")
+}
+
+/// The imports that a build leaves out, because only tests use them.
+pub fn imports_for_tests(module: Module, namespaces: Namespaces) Vector<UseDecl> {
+  only := used_only_by(module, fn(item) { test_in(item).is_some() }, namespaces)
+  collect item in module.items {
+    case item {
+      .Use(decl) => if only.without_them(decl).is_some() {
+        continue
+      } else {
+        decl
+      },
+      _ => continue,
+    }
+  }
+}
+
+// The names that some items of a module use, and those that the rest uses.
+type UsedBy = .{ some: Dict<String, Bool>, rest: Dict<String, Bool>, namespaces: Namespaces }
+
+fn used_only_by(module: Module, is_one: fn(Item) Bool, namespaces: Namespaces) UsedBy {
+  used := UsedBy.{ some: Dict.new(), rest: Dict.new(), namespaces }
+
+  for names, i in names_used(module) {
+    for name in names {
+      if is_one(module.items[i]) {
+        used.some[name] = true
+      } else {
+        used.rest[name] = true
+      }
+    }
+  }
+
+  used
+}
+
+fn has_only(used: UsedBy, names: Vector<String>) Bool {
+  names.any(fn(name) { used.some.has(name) }) and !names.any(fn(name) { used.rest.has(name) })
+}
+
+// The import without the names that only the first items use. One that nothing uses stays, as it
+// does in a file without tests.
+fn without_them(used: UsedBy, decl: UseDecl) UseDecl? {
+  items: Vector<ImportItem> = case decl.items {
+    .Some(items) => items,
+    .None => {
+      names := [imports.module_alias(decl)].concat(used.namespaces(decl))
+      return if used.has_only(names) {
+        .None
+      } else {
+        .Some(decl)
+      }
+    },
+  }
+  kept := items.filter(fn(item) {
+    (name, alias, _) := item.parts()
+    !used.has_only([alias.unwrap_or(name)])
+  })
+
+  if kept.is_empty() and !items.is_empty() {
+    return .None
+  }
+
+  decl.items = .Some(kept)
+  .Some(decl)
+}

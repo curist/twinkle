@@ -1,6 +1,6 @@
 //! Operator mapping and unit-variant equality helpers for Core lowering.
 
-use compiler.ast.{BinOp as AstBinOp, Expr, UnOp as AstUnOp, logical_chain}
+use compiler.ast.{BinOp as AstBinOp, Expr, UnOp as AstUnOp}
 use compiler.builtin_refs
 use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, MatchArm, UnOp}
 use compiler.equality.{has_primitive_eq}
@@ -339,7 +339,7 @@ fn lower_logical(
 ) ExprOut {
   operands: Vector<CoreExpr> = []
 
-  for operand in logical_chain(ast_op, lhs, rhs).operands {
+  for operand in ast_op.logical_chain(lhs, rhs).operands {
     r := lower_expr_fn(ctx, operand)
     ctx = r.ctx
     operands = .append(r.expr)

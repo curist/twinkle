@@ -49,7 +49,7 @@ rows 3 and 4 would change. Removing repeated reads sounded as good, and brought 
 
 ## Notice when something gets slower
 
-- [x] `tools/native/cost_check.py` counts instructions, bytes and files that clang compiles: for each case of the benchmarks, for a small program and its build, and for the
+- [x] `tools/native/cost_check.py` counts instructions and files that clang compiles: for each case of the benchmarks, for a small program and its build, and for the
   compiler. More than the limits in `tools/native/costs.txt` fails, and a commit that raises one says why. With `-DTW_COUNTING` nothing is random, and the counts stay well within the margin
   from run to run. Only macOS on arm64 has limits so far.
 
@@ -90,13 +90,14 @@ that the compiler needs, but objects waiting for the next collection, and gaps. 
 
 | | Question or idea | Source | First step |
 | --- | --- | --- | --- |
-| [ ] | 1. **Where is the rest?** With `TW_HEAP_MB=1400` the build ends with "out of memory", although no collection left more than 565 MB in use. Perhaps blocks with a few objects left in them, since objects never move | [Immix](https://doi.org/10.1145/1375581.1375586), 2008, moves objects out of such blocks | Count after each collection: bytes of objects, of lines and of blocks in use |
+| [x] | 1. **Where is the rest?** Without a limit it is mostly the allowance, a choice of time against memory. Near a limit it is free memory in blocks that are not empty: with 1400 MB, 406 MB of lines are spread over 1394 MB of blocks | [Immix](https://doi.org/10.1145/1375581.1375586), 2008, moves objects out of such blocks | Next: [moving-objects.md](moving-objects.md), agreed, after marking with several threads |
 | [x] | 2. **What is kept too long?** Mostly the environment of each module, and all forms of the program. See [below](#less-memory-in-the-compiler) | [Safe-for-space closure conversion](https://doi.org/10.1145/345099.345125), 2000: a closure must not keep what it does not use | Done |
 | [ ] | 3. References of 32 bits, see [above](#put-aside-without-a-measurement) | [Object-relative addressing](https://doi.org/10.1007/978-3-540-73589-2_5), 2007, and V8, 2020 | Which part of the heap is references |
 | [ ] | 4. Leaner dicts | [Optimizing hash-array mapped tries](https://doi.org/10.1145/2858965.2814312) (CHAMP), 2015: less memory than Scala and Clojure, and iteration 1.3 to 6.7 times as fast | Which part of the heap is dicts, and how full their nodes are |
 | [ ] | 5. Equal types and names only once in memory | [Type-safe modular hash-consing](https://doi.org/10.1145/1159876.1159880), 2006. Values never change, so sharing cannot be seen | How many equal types there are at the end of the checks |
 | [ ] | 6. Smaller forms of enums | [Bit-stealing made legal](https://doi.org/10.1145/3607858), 2023 | See [Smaller objects](#smaller-objects) |
 | [ ] | 7. Trees as one row of bytes, without references | [Compiling tree transforms to operate on packed representations](https://doi.org/10.4230/LIPIcs.ECOOP.2017.26), 2017 | A large change. Only if the others are not enough |
+| [ ] | 8. **An array of 4096 references needs 8 bytes more than a block, and takes two.** The next sizes also take one more than they fill | Counted: 1230 objects of more than a block in a self-build, 748 of them just this large. Nearly all are the two arrays of a dict (`rebuild` in `flat_dict.tw`). What is unused behind them is 40 MB in all, for the whole build, so it is no question of memory. But near a limit two blocks in a row are hard to find, which started 9 of 22 collections with 1400 MB | A smaller array does not help: the index of a dict needs a power of two, and it is as large as the entries. So the collector would have to give the rest of the last block to small objects. Look at it again after [moving-objects.md](moving-objects.md), which makes blocks in a row |
 
 Of these papers only the abstracts were read so far. In use already is the rule for the time of the next collection, from [Optimal heap limits](https://doi.org/10.1145/3563323), 2022.
 Its constant is a choice between time and memory (`balance` in `boot/collector/allowance.tw`). Collecting only new objects, [first in the list above](#put-aside-without-a-measurement),
@@ -109,11 +110,12 @@ Linux with small programs, on one thread. Output, objects and random bytes alrea
 
 | | What | Calls today | Instead |
 |---|---|---|---|
-| [ ] | The stack of a waiting task | five for each task: two `munmap`, `mmap`, `madvise`, `mprotect` | Groups of stacks, on the branch `lighter-tasks` |
-| [ ] | Waiting for connections | One `poll` for each time that all tasks wait, and it gets **all** connections that somebody waits for. With 10,000 open ones, each request pays for 10,000 | The system keeps the list: `epoll` on Linux, `kqueue` on macOS. Two ways in place of one of POSIX, so first measure with many connections |
+| [x] | The stack of a waiting task | One for each of the first 1024, and a few for each group of 64 | Tasks share these stacks: [lighter-tasks.md](lighter-tasks.md) |
+| [ ] | Waiting for connections | One `poll` for each time that all tasks wait, and it gets **all** connections that somebody waits for. With 10,000 open ones, each request pays for 10,000. Measured on a busy Mac, one server that opens connections and lets them wait: 0.09 s of processor time for 200, 16 s for 4000, so 20 times the connections cost about 175 times as much | The system keeps the list: `epoll` on Linux, `kqueue` on macOS. Two ways in place of one of POSIX, so first measure with many connections |
 | [ ] | A read of a connection | Almost two `recvfrom` for each read: the first one mostly finds nothing. It saves a wait when something is there | Only try first if the last read filled its room. Measure whether it is worth it |
 | [ ] | Answers of the HTTP server | Not counted yet | One `write` for the head and a small body |
 | [ ] | Waking another thread, sending to a channel | Not counted yet, the scheduler has just been built | Count the locks for each message, then decide |
+| [ ] | Waking very many tasks at once | 50,000 that wait on one channel, on all processors of a busy Mac: about 10 µs of processor time each, Go 4 µs | Not taken apart yet. The guess: all threads want the one lock of the scheduler for each turn, and a turn is very short here; threads are called and rest again; and beyond the first 1024 a stack is copied back. First count with `TW_COUNT_TURNS` and with one thread. If it is the lock, a thread could take several ready tasks at once |
 
 ## Slower than it should be
 
@@ -234,9 +236,9 @@ second preparation, or a list of needs that has to agree with it. **Looked at, a
 | | Idea | What it could bring | Size |
 | --- | --- | --- | --- |
 | [ ] | Sticky marks: most collections look only at new objects | Large with a large heap. A self-build spends 0.8 of 3.5 s in collections | M |
-| [ ] | Marking on several threads, see [Several cores](#several-cores) | Medium with a large heap | M |
+| [x] | Marking on several threads, see [parallel-marking.md](../design/parallel-marking.md) | Large with a large heap and several tasks | M |
 | [ ] | Marking in small steps | Short pauses. Needs sticky marks | L |
-| [ ] | Exact roots with a shadow stack | Allows moving objects | M |
+| [ ] | Exact roots with a shadow stack | Not needed to [move objects](moving-objects.md): only a few dozen blocks have one that a stack leads to | M |
 
 ## Updates in place
 
@@ -280,7 +282,7 @@ The rows are in the order in which to try them.
 
 | | Idea | What it could bring | Size | Needs |
 | --- | --- | --- | --- | --- |
-| [ ] | The collector marks on several threads | A part of the 0.8 of 3.5 s that a self-build spends in collections | M | Nothing else: the program is stopped meanwhile |
+| [x] | The collector marks on several threads, see [parallel-marking.md](../design/parallel-marking.md) | A part of the 0.8 of 3.5 s that a self-build spends in collections | M | Nothing else: the program is stopped meanwhile |
 | [ ] | Threads with a heap each, and channels that copy | Programs with separate pieces of work and little data between them | L | State of the collector in one struct |
 | [ ] | Threads that share frozen values | Work on large shared data, such as the compiler's | XL | Safe ownership, and a collector that knows all threads |
 | [ ] | **The compiler and the test runner use several cores**, see below | Perhaps half the time for a first build, and more for `twk test` | L | The row above |

@@ -100,4 +100,5 @@ pub fn suite() runner.Suite {
     .test("in case and cond", check_program("arms"))
     .test("in statements", check_program("statements"))
     .test("in expressions", check_program("expressions"))
+    .test("in test blocks", check_program("test_blocks"))
 }

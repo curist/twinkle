@@ -11,6 +11,7 @@ enum TokenType {
   MULTILINE_FOLLOWS,
   RECORD_DOT,
   NO_OPERATOR,
+  TEST_WORD,
   ERROR_SENTINEL,
 };
 
@@ -100,6 +101,30 @@ static bool continues_line(TSLexer *lexer) {
   }
 }
 
+// Whether the word ahead is `test` and a string starts behind it on the line. The token ends with
+// the word.
+static bool starts_test(TSLexer *lexer) {
+  for (const char *letter = "test"; *letter != '\0'; letter++) {
+    if (lexer->lookahead != *letter) {
+      return false;
+    }
+    lexer->advance(lexer, false);
+  }
+
+  lexer->mark_end(lexer);
+  bool directly_behind = true;
+  while (is_space(lexer->lookahead) && lexer->lookahead != '\n') {
+    directly_behind = false;
+    lexer->advance(lexer, false);
+  }
+
+  if (lexer->lookahead == 'r' && !directly_behind) {
+    lexer->advance(lexer, false);
+    return lexer->lookahead == '"';
+  }
+  return lexer->lookahead == '"' || lexer->lookahead == '\\';
+}
+
 bool tree_sitter_twinkle_external_scanner_scan(void *payload, TSLexer *lexer,
                                                const bool *valid_symbols) {
   bool recovering = valid_symbols[ERROR_SENTINEL];
@@ -133,6 +158,12 @@ bool tree_sitter_twinkle_external_scanner_scan(void *payload, TSLexer *lexer,
     while (lexer->lookahead != '\n' && !lexer->eof(lexer)) {
       lexer->advance(lexer, false);
     }
+  }
+
+  // Here a statement starts, so there is no other to end.
+  if (valid_symbols[TEST_WORD] && !recovering && (line_breaks == 0 || !valid_symbols[LINE_BREAK])) {
+    lexer->result_symbol = TEST_WORD;
+    return !after_comment && starts_test(lexer);
   }
 
   if (line_breaks == 0) {

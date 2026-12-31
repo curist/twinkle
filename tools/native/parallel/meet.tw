@@ -1,0 +1,274 @@
+// Tasks that need each other all the time, for parallel_check.py. What a case prints does not depend on who is first.
+//
+//   meet CASE COUNT
+use @std.proc
+
+type Tree = .{ value: Int, branches: Vector<Tree> }
+
+fn work(a: Int, n: Int) Int {
+  for i in 0..n {
+    a = (a * 31 + i) % 1000003
+  }
+  a
+}
+
+fn channel<T>(room: Int) Channel<T> {
+  if room == 0 {
+    Channel.new()
+  } else {
+    Channel.bounded(room)
+  }
+}
+
+// As many senders as receivers share a channel with this room. Each value arrives once.
+fn shared_channel(count: Int, room: Int) Int {
+  c: Channel<Vector<Int>> = channel(room)
+  receivers := collect _ in 0..5 {
+    Task.spawn(fn() {
+      sum := 0
+      for xs in c {
+        for x in xs {
+          sum = sum + x
+        }
+      }
+      sum
+    })
+  }
+  senders := collect s in 0..5 {
+    Task.spawn(fn() {
+      for i in 0..count {
+        if c.send([s, i, 1]).is_err() {
+          error("the channel is closed too early")
+        }
+      }
+    })
+  }
+  for t in senders {
+    t.await()
+  }
+  c.close()
+  sum := 0
+  for t in receivers {
+    sum = sum + t.await()
+  }
+  sum
+}
+
+// Each task starts two more, and waits for them.
+fn tree(depth: Int) Tree {
+  if depth == 0 {
+    return .{ value: 1, branches: [] }
+  }
+  branches := collect _ in 0..2 {
+    Task.spawn(fn() { tree(depth - 1) })
+  }
+  found := collect b in branches {
+    b.await()
+  }
+  .{ value: found[0].value + found[1].value + 1, branches: found }
+}
+
+fn size(t: Tree) Int {
+  n := 1
+  for b in t.branches {
+    n = n + b.size()
+  }
+  n
+}
+
+fn deep(n: Int) Int {
+  if n == 0 {
+    0
+  } else {
+    n % 2 + (deep(n - 1) ^ 1)
+  }
+}
+
+count := Int.from_string(proc.args()[2]).unwrap()
+
+// A variable of this type is no number that the processor loads like the others.
+half := count.to_float() / 2.0
+
+fn halves(n: Int) Float {
+  half * n.to_float()
+}
+
+case proc.args()[1] {
+  "without room" => println(shared_channel(count, 0)),
+  "little room" => println(shared_channel(count, 3)),
+  "much room" => println(shared_channel(count, 1000)),
+  "tree" => {
+    t := tree(8)
+    println("${t.value} ${t.size()}")
+  },
+  // One number goes around a circle.
+  "circle" => {
+    places := collect _ in 0..20 {
+      c: Channel<Int> = Channel.new()
+      c
+    }
+    for i in 0..19 {
+      Task.spawn(fn() {
+        for x in places[i] {
+          _ := places[i + 1].send(x + 1)
+        }
+        places[i + 1].close()
+      })
+    }
+    sum := 0
+    for i in 0..count / 20 {
+      _ := places[0].send(i)
+      sum = sum + places[19].recv().unwrap_or(0)
+    }
+    places[0].close()
+    println(sum)
+  },
+  // Tasks add to the same cells. No sum is lost.
+  "cells" => {
+    number := Cell.new(0)
+    text: Cell<Vector<Int>> = Cell.new([])
+    all := collect k in 0..8 {
+      Task.spawn(fn() {
+        for i in 0..count {
+          _ := number.update(fn(n) { n + i })
+          if i % 16 == 0 {
+            _ := text.update(fn(xs) { xs.append(k) })
+          }
+        }
+      })
+    }
+    for t in all {
+      t.await()
+    }
+    of_each := collect k in 0..8 {
+      text.get().filter(fn(x) { x == k }).len()
+    }
+    println("${number.get()} ${of_each}")
+  },
+  // What one task has made, others go on with, each for itself.
+  "values" => {
+    names: Dict<String, Vector<Int>> = Dict.new()
+    for i in 0..100 {
+      names["n${i}"] = [i, 2 * i]
+    }
+    numbers := collect i in 0..count {
+      i
+    }
+    all := collect k in 0..8 {
+      Task.spawn(fn() {
+        mine := names
+        for i in 0..100 {
+          mine["n${i}"] = mine["n${i}"].unwrap_or([]).append(k)
+        }
+        more := numbers
+        for i in 0..count {
+          more = .append(k)
+        }
+        more[k] = 1000
+        sum := more.fold(0, fn(a, x) { a + x })
+        for _, xs in mine {
+          sum = sum + xs.fold(0, fn(a, x) { a + x }) + xs.len()
+        }
+        sum
+      })
+    }
+    sums := collect t in all {
+      t.await()
+    }
+    println("${sums} ${numbers.fold(0, fn(a, x) { a + x })} ${names["n7"].unwrap_or([]).len()}")
+  },
+  // Each of these ends in another way, and others go on.
+  "ends" => {
+    all := collect i in 0..count {
+      Task.spawn(fn() {
+        if i % 3 == 0 {
+          error("failed ${i}")
+        }
+        if i % 50 == 1 {
+          deep(2000)
+        } else {
+          work(i, i % 100)
+        }
+      })
+    }
+    well := 0
+    badly := 0
+    for t, i in all {
+      case t.try_await() {
+        .Ok(_) => {
+          well = .inc()
+        },
+        .Err(message) => if message == "failed ${i}" {
+          badly = .inc()
+        },
+      }
+    }
+    println("${well} ${badly}")
+  },
+  // A channel is closed while others send and receive: what was sent has arrived.
+  "closing" => {
+    right := true
+    for round in 0..count / 20 {
+      c: Channel<Int> = channel(round % 3)
+      senders := collect _ in 0..4 {
+        Task.spawn(fn() {
+          n := 0
+          for c.send(1).is_ok() {
+            n = .inc()
+          }
+          n
+        })
+      }
+      receivers := collect _ in 0..3 {
+        Task.spawn(fn() {
+          n := 0
+          for x in c {
+            n = n + x
+            if n == 20 {
+              c.close()
+            }
+          }
+          n
+        })
+      }
+      sent := 0
+      for t in senders {
+        sent = sent + t.await()
+      }
+      for t in receivers {
+        sent = sent - t.await()
+      }
+      if sent != 0 {
+        right = false
+      }
+    }
+    println(right)
+  },
+  // Several wait for the same task.
+  "one for all" => {
+    sum := 0
+    for i in 0..count / 20 {
+      one := Task.spawn(fn() { work(i, 200) })
+      others := collect k in 0..6 {
+        Task.spawn(fn() { one.await() + k })
+      }
+      for t in others {
+        sum = sum + t.await() - one.await()
+      }
+    }
+    println(sum)
+  },
+  // Work for all threads that never waits.
+  "work" => {
+    all := collect k in 0..16 {
+      Task.spawn(fn() { work(k, count * 1000) })
+    }
+    sum := 0
+    for t in all {
+      sum = sum + t.await()
+    }
+    println(sum)
+    println(Task.spawn(fn() { halves(4) }).await())
+  },
+  _ => error("no such case"),
+}

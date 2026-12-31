@@ -366,6 +366,28 @@ try expr
   `Option` inside a `Result`-returning function, bridge first:
   `x := try opt.ok_or("missing")`.
 * **Not valid on any other type** (compile-time error).
+* **Outside of functions**, in the statements of a module or in a test block, nobody receives the error, so it is shown.
+  Each `try` there can have another type of error, as long as it provides `Stringify` (§10.1).
+
+**In the statements of a module**, also inside of `if`, `for`, `case` and blocks there, an error ends the program:
+
+```tw
+fn limit() Int!String { .Ok(10) }
+
+n := try limit()
+println("at most ${n}")
+```
+
+The `defer`s that were reached run. Then `error: ` with the text goes to standard error, with the place of the `try`,
+and the exit code is 1. This ends all tasks, as `proc.exit` does. Whatever a `defer` does meanwhile, also a trap or
+`proc.exit(0)`, the program ends with the error of the `try`. In an imported module the `try` ends the program that
+imports it, so the statements of the modules after it do not run.
+
+`try` on an `Option` is a compile error there: say what is wrong with `try opt.ok_or("no limit")`. A test block allows it and fails at `.None`
+(§8.3). A failed test is read by somebody who has the source, where the line shows what was missing. A program is run by
+somebody who only sees the message.
+
+A function or closure that is called there has its own result.
 
 ### Traps (unrecoverable)
 
@@ -946,6 +968,7 @@ level, in any order:
 * **Value bindings** (`:=` or `: T =`) — module-level names bound to values.
 * **Expression statements** — side-effecting expressions, of any type; the value is dropped
   (§7.10).
+* **Test blocks** (`test "name" { … }`) — checks that no program contains (§8.3).
 
 ```tw
 pi: Float = 3.14159
@@ -1037,6 +1060,8 @@ it `pub` in the library entry of the project and build with `twk build --lib`:
 pub fn run() { println("running") }
 run()   // also runs at startup
 ```
+
+Nothing calls these statements, so `return` is a compile error in them. `try` ends the program if it meets an error (§6).
 
 A module with no top-level expression statements is a library module; its value
 and function exports are available to importers.
@@ -1179,6 +1204,55 @@ Wildcard imports (`use foo.*`) will never be supported.
   module where the binding is in scope (§7.3): in `fn f(point: point.Point) Int { point.x }`,
   `point.x` is the field. The types of the module can still be named, as in `point.Point`.
 * Destructuring binds no module name, so `use p.foo.{x}` and `use q.foo.{y}` do not clash.
+
+### 8.3 Test Blocks
+
+```tw
+use @std.testing.assert
+
+fn digits(n: Int) Int { "${n}".len() }
+
+test "zero has one digit" {
+  try assert.equal(digits(0), 1)
+}
+```
+
+A test block stands at the top level of a module, and uses whatever the module can, also what is not
+`pub`. `twk test` runs it. It is a declaration: it introduces no name, and nothing in a program can refer to it.
+
+**`test`** is a word of the language only at the start of a top-level item and in front of a string on
+the same line. Everywhere else it is a name like any other. `test("x")` is a call, and on two lines
+`test` and `"x"` are two statements, by the rule for [lines and statements](#lines-and-statements).
+
+**The name** is a string on one line, not empty and without `${…}`. It has to differ from the names
+of the other tests in the file. The block follows it, also on a new line.
+
+**The body** is like that of a function declared `Void`: the last value is dropped, `return` takes no
+value, and `defer` runs at the end. The test passes when its body ends. It fails if a `try` in it meets `.Err` or
+`.None`, which ends the body there. Nobody receives that error, it is only shown. So each `try` can
+have another type of error, as long as it provides `Stringify` (§10.1). A function in the block, also one without
+a name, has its own result, and `try` follows the usual rules there (§6).
+
+```tw
+test "reads a size" {
+  n := try Int.from_string("12")       // fails on `.None`
+  text: Result<String, Bool> = .Ok("12")
+  if try text != "12" {                // fails on `.Err`, with the text of a Bool
+    return
+  }
+  println("${n}")
+}
+```
+
+**No statements of its own.** A module with tests cannot have a top-level statement that gives no
+new name to a value: an expression statement, a loop, `defer`, `return`, a rebinding, or a binding to `_`. Each test
+starts the program anew, and would run such a statement too. Bindings such as `limit := 10` are allowed,
+whatever computes the value.
+
+**Programs have no tests.** `twk build`, `twk run` and all else that makes a program leave test blocks out, and with
+them each import that only tests use, and what it brings in. So an import with a statement that the program relies on has to be
+used outside of tests too (`twk lint` reports it as `import-only-for-tests`). `twk check`, the linter and the editor look at
+tests as at the other code.
 
 ---
 
@@ -1705,14 +1779,17 @@ fn write_file(path: String, data: String) !IoError {
 * **Scope:** tied to the nearest enclosing `{ ... }`, not the function. A `defer`
   in a loop body runs at the end of each iteration (and on `break`). At module
   scope, the top-level initialization sequence acts as an implicit enclosing
-  block, so its defers run when that sequence completes.
+  block, so its defers run when that sequence completes, before the next module starts.
 * **Ordering:** multiple defers in a block run LIFO.
 * **Capture:** variables are captured by value at declaration time (like closures). So a
   deferred expression cannot rebind a variable that is bound outside of it (§7.7).
+* **No way out:** the other defers still have to run, so nothing in a deferred expression can leave it. `try`, `return`, and a
+  `break` or `continue` for a loop around it are compile errors there. A loop in it is left as usual, and a
+  function or closure in it has its own result. To handle an error, use `case` or call a function.
 * **Triggers:** normal completion, `return` (unwinds all enclosing blocks),
-  `break`, `continue`, and `try`-propagated `Err`.
+  `break`, `continue`, and a `try` that meets an error, also one that ends the program (§6).
 * **Does not trigger on traps** (`error()`, OOB, division by zero) — no cleanup is
-  possible.
+  possible — and not when `proc.exit` ends the program, in whatever function or task.
 
 > **Implementation note:** `defer` desugars at the CFG level via edge insertion —
 > zero runtime overhead. See [docs/design/defer.md](design/defer.md).
@@ -1789,15 +1866,24 @@ of the two mutable reference types, alongside `@std.buffer`'s `Buffer`; see §2)
 If multiple names refer to the same cell, an update through one is visible through
 all of them. `==` compares cells by identity, not by content. A `Cell` does **not**
 change update-sugar semantics — `x.y = v`, `arr[i] = v`, and `m[k] = v` still
-rebuild-and-rebind. `update` returns the value that it stored. The operations
-(`Cell.new`/`get`/`set`/`update`) are in
+rebuild-and-rebind. The operations (`Cell.new`/`get`/`set`/`update`) are in
 [docs/API.md](API.md).
+
+A cell can be shared between tasks (§15). `get` and `set` read and write the whole
+value. `update(f)` replaces the value by `f(value)` in one step, and returns the value
+that it stored. If another task changed the cell meanwhile, `f` is called again with
+the new value. **So `f` can run more than once**, and should only calculate: output,
+waiting, or a change to another cell or a buffer would happen again each time. **Keep it
+short:** if others change the cell all the time, a function that takes long can be too late
+again and again. For long work let one task own the data and send it requests. A `get`
+followed by a `set` is two steps, and a change between them is lost. There is no step
+over two cells. What has to change together goes into one record in one cell.
 
 The function that `update` calls must not change the same cell, with `set` or with
 another `update`. That is a runtime error, also if the change is in a function that
 it calls, or in the update of another cell. Otherwise one of the two changes would
-be lost. The function may read the cell, which still has the old value, and may
-change other cells. `twk lint` reports a change that stands in the function itself.
+be lost. The function may read the cell, which still has the old value. `twk lint`
+reports a change that stands in the function itself.
 
 ```tw
 total := Cell.new(1)
@@ -2098,14 +2184,49 @@ as `x & (mask == 0)`; write bit tests with explicit parentheses: `(x & mask) == 
 
 ## 15. Concurrency
 
-Twinkle provides **cooperative** concurrency through two compiler-recognized
-prelude types, `Task<T>` and `Channel<T>`. Tasks run on a single program thread
-and are **not** CPU-parallel; they interleave only at explicit task points. Full
-signatures are in [docs/API.md](API.md).
+Twinkle provides concurrency through two compiler-recognized prelude types,
+`Task<T>` and `Channel<T>`. Tasks may run at the same time on several cores, or
+take turns on one. **A program must not rely on either.** Native programs use
+several cores, Wasm programs use one. Full signatures are in [docs/API.md](API.md).
+
+What holds everywhere:
+
+* Values cannot change, so every task can use any value without a lock and never
+  sees one half-made.
+* What a task did before it sent a value, stored it in a cell or ended is visible
+  to the task that received the value, read it from the cell or awaited the result.
+* Values that one task sends into a channel are received in the order in which they
+  were sent. Between tasks there is no order, except the one they make by waiting
+  for each other.
+* One call of `println` prints its text and the line break in one piece. Lines of
+  different tasks may come in any order.
+* An `await`, a send or a receive that does not have to wait may go on without
+  giving others a turn.
+
+What does not hold:
+
+* Another task may run between any two operations, also where nothing waits.
+  `if c.get() == 0 { c.set(1) }` can happen in two tasks at once. Use
+  `c.update(..)` (§13.6), or let one task own the data and send it requests.
+* A loop that waits for another task by looking at a cell may never end: where tasks
+  take turns, the others never get one. Wait with a channel or `await`. If it has to
+  be a loop, call `Task.yield()` in it.
+* `Task.yield()` does not mean that all others have run when it returns, or that any
+  of them has come to a certain place.
+* Which tasks run first, and how long, is not defined, and can differ each time.
+* A call into the system or of a C function that waits by itself, as opening or reading
+  a named pipe does, can hold up the others: on Wasm all of them, and in native programs
+  when as many tasks are in such calls as there are processors. If the call can only end
+  after another task has done something, the program can wait for ever, and this is not
+  reported as a deadlock. Time, standard input, connections and `proc.run` do not
+  count: there only the task waits.
+
+An error at the top level, or `proc.exit` there, ends the program at once, also in
+the middle of what other tasks do.
 
 ### Tasks
 
-`Task<T>` is a handle to a computation that runs cooperatively:
+`Task<T>` is a handle to a computation:
 
 * `Task.spawn(f: fn() T) Task<T>` — start `f` as a task and return a handle.
 * `Task.await(t: Task<T>) T` — suspend the current task until `t` completes, then
@@ -2117,17 +2238,19 @@ signatures are in [docs/API.md](API.md).
   plain trap message rather than a rendered source-mapped trace. This recovery
   boundary is specific to spawned tasks; traps remain uncatchable within the
   task's own control flow.
-* `Task.yield() Void` — yield control to the scheduler so another runnable task
-  can make progress.
+* `Task.parallelism() Int` — how many tasks can really run at once: the number of
+  threads that a native program has for its tasks, and 1 on Wasm, whatever the host
+  is. It is at least 1, and stays the same while a program runs. To ask starts
+  nothing. What a program calculates must not depend on it, only how it divides the
+  work.
+* `Task.yield() Void` — give other tasks a turn, if any of them can go on. Input,
+  connections and time are looked after as well.
 
-Control switches between tasks only at these **task points** (`await`, `yield`), at
-channel operations (below) or at task-aware host operations (e.g. `time.sleep`, connections, stdin
-reads). Between task points a task runs without interruption, so ordinary immutable
-values are never observed mid-update by another task.
-
-An `await`, a send or a receive that does not have to wait does not switch: the task goes
-on. A loop that polls, for example a channel or a cell that another task fills, must
-therefore call `Task.yield()`, or the other tasks never run.
+`proc.exit(code)` is not a failure of a task. It ends the whole program with this exit code,
+whichever task calls it, and whether others wait for that task with `await`, with `try_await` or not
+at all. What was printed before the call is written. Other tasks do not get to finish, and no
+`defer` runs. If tasks on several threads call it at the same time, the first call counts. A task that
+only wants to end itself returns.
 
 ### Channels
 

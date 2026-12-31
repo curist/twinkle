@@ -22,24 +22,29 @@ from check import BUILDS, HERE, IN_ORDER, ROOT, copy_of_runtime, jobs, natively,
 
 # Nothing takes a part of this. A program that gets there has failed, with a mistake in it as well.
 LIMIT = 10
-OPTIONS = ['-O2', '-DTW_NEVER_FREE']
+# Only the order of one thread can be in a list.
+OPTIONS = ['-O2', '-DTW_NEVER_FREE', '-DTW_THREADS=1']
 # With and without twinkle_wait_check.h, which has to find nothing here, and must not be needed either. Turns by the clock are those of a
 # program that somebody uses, and with a seed they are counted.
 WITHOUT_MISTAKES = {
     'the program': OPTIONS,
     'it looks at itself': [*OPTIONS, '-DTW_CHECK_WAITS'],
+    'several threads': ['-O2', '-DTW_NEVER_FREE', '-DTW_CHECK_WAITS', '-DTW_THREADS=2'],
     'in the order of tests': [*OPTIONS, '-DTW_CHECK_WAITS', IN_ORDER],
 }
 if 'check' in BUILDS:
-    WITHOUT_MISTAKES['with sanitizers'] = ['-O1', '-g', '-DTW_NEVER_FREE', '-DTW_CHECK_WAITS', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+    WITHOUT_MISTAKES['with sanitizers'] = ['-O1', '-g', '-DTW_NEVER_FREE', '-DTW_THREADS=1', '-DTW_CHECK_WAITS', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
 FINE = (b'ok\n', None, 0)
 # Cases that end with an error of the program.
 ERRORS = {'very_long': 'the system cannot wait for so many connections at once'}
 
+# Cases in the build with several threads.
+SEVERAL = ['first_wait', 'last_wait', 'closed_in_poll']
+
 # Cases that times.tw has for Wasm.
 ABOUT_TIME = ['in_order', 'same_time', 'one_at_a_time']
 
-WAIT, NET = 'twinkle_wait.c', 'twinkle_net.c'
+WAIT, NET, FILES = 'twinkle_wait.c', 'twinkle_net.c', 'twinkle_files.c'
 # Name, the case that notices it, the file, a pattern that is there once, and what comes in its place. The list of the case notices it, or the
 # program when it looks at itself. The last one is the error of the program where that is the right one.
 MISTAKES = [
@@ -47,18 +52,24 @@ MISTAKES = [
     ('whoever is due last is first', 'in_order', WAIT, r'a->until < b->until', 'a->until > b->until'),
     ('whoever came last is first', 'same_time', WAIT, r'a->number < b->number', 'a->number > b->number'),
     ('zero is no time', 'same_time', WAIT, r'ms < 1 \? 1 : ms', 'ms'),
-    ('all that are due wake at once', 'one_at_a_time', WAIT, r'(  tw_wake\(w->who\);\n)  return true;', r'\1  return !heap_count || heap[0]->until > tw_nanoseconds() || look_outside();'),
+    ('all that are due wake at once', 'one_at_a_time', WAIT, r'while \(all && is_due\(\)\);', 'while (is_due());'),
+    ('only one that is due goes on while others have short turns', 'short_turns', WAIT, r'while \(all && is_due\(\)\);', 'while (false);'),
+    ('one that went on hides that others are late', 'short_turns', WAIT, r'if \(!others_are_ready\) look_count', 'look_count'),
+    ('nobody looks for those who are late', 'short_turns', 'twinkle_turns.c', r'if \(forgets && tw_outside->looks[^\n]*', ''),
+    ('the system is asked although nobody waits any more', 'last_wait', WAIT, r' && somebody_waits\(\)\);', ');'),
+    ('a number is closed while another thread asks about it', 'closed_in_poll', WAIT, r'is_asked = asker\.asked\[i\]\.fd == fd;', 'is_asked = false;'),
+    ('a thread waits although the only wait has ended', 'first_wait', WAIT, r'\n    if \(!somebody_waits\(\)\) return;', ''),
     ('a wait is a little shorter', 'whole_time', WAIT, r'\+ MS - 1\) / MS', ') / MS'),
     ('an interrupted wait is over', 'whole_time', WAIT, r'if \(found < 0 && error != EINTR && error != EAGAIN\)', 'if (found < 0)', ERRORS['very_long']),
     ('a long time is another one', 'very_long', WAIT, r'left > INT32_MAX \? INT32_MAX : \(int\)left', '(int)left'),
     ('others never get past those that yield', 'yielding', WAIT, r'>= 4 \* MS', '>= 4000 * MS'),
     ('the end of a time that nobody can reach', 'very_long', WAIT, r'\(uint64_t\)ms > \(TW_NEVER - now\) / MS \? TW_NEVER : ', ''),
     # What is written down about them. A walk through a line that has no end has to end all the same.
-    ('a line leads into itself', 'late_reader', WAIT, r'if \(side->last\) side->last->next = &w;', 'w.next = side->first;\n    if (side->last) side->last->next = &w;'),
+    ('a line leads into itself', 'late_reader', WAIT, r'if \(side->last\) side->last->next = w;', 'w->next = side->first;\n    if (side->last) side->last->next = w;'),
     ('a line loses the others', 'late_reader', WAIT, r'before->next = w->next;', 'before->next = 0;'),
     ('the list of all that wait leads into itself', 'late_reader', 'twinkle_wait_check.h', r'w->other = all_waits;', 'w->other = w;'),
     ('one that has its answer waits as long as before', 'answer_first', WAIT, r'\n  w->until = w->since;', ''),
-    ('a time that is over counts more than what came', 'busy_program', WAIT, r'if \(!ready_count\) ask_the_system',
+    ('a time that is over counts more than what came', 'busy_program', WAIT, r'if \(all \|\| !ready_count\) ask_the_system',
      'if (!ready_count && (!heap_count || heap[0]->until > tw_nanoseconds())) ask_the_system'),
     ('closing wakes nobody who waits', 'closing', WAIT, r'(TW_STOPPED;\n)    tw_wake\(w->who\);', r'\1'),
     ('a timeout stays in the line', 'late_reader', WAIT, r'(else if \(w->source\) \{\n)    leave_line\(w\);', r'\1'),
@@ -79,16 +90,22 @@ MISTAKES = [
     ('a question about a program is interrupted', 'programs', 'twinkle_process.c', r'WNOHANG\)\) < 0 && tw_errno\(\) == EINTR', 'WNOHANG)) < -1'),
     # Connections.
     ('closing tells nobody', 'closing', NET, r'\n  tw_stop_waiting\(&o->source\);', ''),
+    ('a connection is closed while another thread uses it', 'closed_in_a_call', NET, r'return o->users \|\| end\(o, closer\);', 'return end(o, closer);'),
     ('numbers are given out twice', 'closing', NET, r'slots\[n - 1\]\.used_before \+ 1', 'slots[n - 1].used_before'),
-    ('a write that is too late leaves the connection open', 'late_write', NET, r'\n      tw_net_close\(id\);', ''),
-    ('writers do not wait for their turn', 'writers', NET, r'in_turn \|\| !tw_is_awaited\(&o->source\.out\)', '1'),
-    ('a writer goes behind the others', 'writers', NET, r'&o->source\.out, until, in_turn', '&o->source.out, until, false'),
-    ('a reader goes behind the others', 'repeated_read', NET, r'&o->source\.in, until, waited', '&o->source.in, until, false'),
-    ('a repeated read of a connection gets its whole time again', 'repeated_read', NET, r'&o->source\.in, until, waited', '&o->source.in, tw_in_ms(ms), waited'),
+    ('a write that is too late leaves the connection open', 'late_write', NET, r'\n      close_open\(id, 0\);', ''),
+    ('writers do not wait for their turn', 'writers', NET, r'tw_try_use\(out, false\)', '(out->in_use = true)'),
+    ('a writer goes behind the others', 'writers', NET, r'out, until, has_turn', 'out, until, (tw_end_use(&o->source, out), false)'),
+    ('a reader goes behind the others', 'repeated_read', NET, r'in, until, has_turn', 'in, until, (tw_end_use(&o->source, in), false)'),
+    ('a repeated read of a connection gets its whole time again', 'repeated_read', NET, r'in, until, has_turn', 'in, tw_in_ms(ms), has_turn'),
     ('sockets block', 'writers', NET, r'\n  fcntl\(fd, F_SETFL, O_NONBLOCK\);', ''),
-    ('other programs get the sockets', 'several_connections', NET, r'\n  fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
-    ('other programs get the pipe of a name', 'names', NET, r'\n  fcntl\(ends\[1\], F_SETFD, FD_CLOEXEC\);', ''),
+    ('other programs get the sockets', 'several_connections', FILES, r'\n  if \(fd >= 0\) fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
+    ('other programs get the pipe of a name', 'names', FILES, r'made && i < 2; i\+\+\) marked', 'made && i < 1; i++) marked'),
+    ('a program can start before a socket is marked', 'several_connections', FILES,
+     r'(int fd = )marked\((socket\(.*?\)), error\);\n  tw_unlock_new_files\(\);', r'\1\2;\n  tw_unlock_new_files();\n  marked(fd, error);'),
+    ('a program starts while somebody makes a file', 'programs', 'twinkle_process.c', r'\n    tw_lock_new_files\(\);', ''),
     ('a slow name stops all tasks', 'names', NET, r'\n  numeric\.ai_flags \|= AI_NUMERICHOST;', ''),
+    ('a name that nobody waits for any more stays in memory', 'name_comes_too_late', NET, r'\n      if \(!l->error\) freeaddrinfo\(l->found\);', ''),
+    ('a name that was found at the last moment is lost', 'name_in_time', NET, r'bool done = l->done;', 'bool done = false;'),
     ('a listener does not rest', 'resting', NET, r'tw_rest\([^;]*;', ''),
     ('a client that is gone makes the listener rest', 'resting', NET, r'case ECONNABORTED: case EPROTO:', 'case EPROTO:'),
     ('one address uses the time of all', 'addresses', NET, r'\(until - now\) / \(uint64_t\)left', '(until - now)'),
@@ -166,7 +183,7 @@ def main():
 
         def notices(numbered):
             n, (name, case, file, pattern, replacement, *known) = numbered
-            program, problem = build(f'mistake_{n}', [*OPTIONS, '-DTW_CHECK_WAITS'], file, pattern, replacement)
+            program, problem = build(f'mistake_{n}', WITHOUT_MISTAKES['several threads' if case in SEVERAL else 'it looks at itself'], file, pattern, replacement)
             if problem:
                 return name, None, problem
             printed, error, code = run(program, case)

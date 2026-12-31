@@ -7,7 +7,7 @@
 use lib.source.span
 use lib.source.span.{Span}
 
-use .ast.{Block, CondArm, Expr, Module, Pattern, Stmt, first_operand, pattern_leaf_idents}
+use .ast.{Block, CondArm, Expr, Module, Pattern, Stmt}
 use .builtins.{BuiltinRegistry}
 use .check_result.{CheckResult}
 use .core_ir.{
@@ -32,6 +32,7 @@ use .lower_core.top_level_bindings.{
   set_stale,
 }
 use .lower_core.top_level_captures.{capture_top_level_values}
+use .lower_core.try_end
 use .lower_core.types.{tuple_field_types}
 use .lower_core.variants.{lower_array, lower_case, lower_index, lower_variant}
 use .mono_type.{MonoType, stored_type}
@@ -159,7 +160,7 @@ fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
   }
 
   // Nothing can be done with an operand that never completes, so only it is lowered.
-  case first_operand(expr) {
+  case expr.first_operand() {
     .Some(operand) => if ctx.expr_type(operand) == .Never {
       return lower_expr(ctx, operand)
     },
@@ -412,6 +413,8 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
   // Preserve imported value phantom entries so cross-module value access
   // works in top-level init code.
   ctx = enter_top_level_code(ctx.enter_function("$init"), imported_globals)
+  ctx.is_outside = true
+  ctx.end_after_try = .None
   module_let_index := 0
   init_stmts: Vector<CoreExpr> = []
   has_init := false
@@ -469,7 +472,7 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
           // same order the pre-pass allocated them.
           r := lower_expr(ctx, lp.value)
           ctx = r.ctx
-          bound_names = pattern_leaf_idents(lp.pattern)
+          bound_names = lp.pattern.pattern_leaf_idents()
 
           for name in bound_names {
             gid := bindings.slots[module_let_index]
@@ -560,6 +563,14 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
   init_stmts = captured.init_stmts
   ctx.hoisted = captured.hoisted
   ctx.next_local = captured.next_local
+
+  case ctx.end_after_try {
+    .Some(end) => init_stmts = [try_end.end_after_defers(end, init_stmts[0].span)].concat(
+      init_stmts,
+    ),
+    .None => {},
+  }
+
   init_func_id: FuncId? = .None
 
   if has_init {

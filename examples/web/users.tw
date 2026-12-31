@@ -10,12 +10,12 @@ pub type Users = .{
   remove: fn(Int) Bool,
 }
 
-// The last ID that was given out, and the users by theirs.
-type State = .{ last: Int, by_id: Dict<Int, User> }
+// The last ID that was given out, the users by theirs, and whether the last call of `remove` found one.
+type State = .{ last: Int, by_id: Dict<Int, User>, found: Bool }
 
 /// Users that are forgotten when the program ends.
 pub fn in_memory(names: Vector<String>) Users {
-  state := Cell.new(State.{ last: 0, by_id: Dict.new() })
+  state := Cell.new(State.{ last: 0, by_id: Dict.new(), found: false })
 
   // Requests run at the same time, so each change is one `update`, and what it gives back is the state that it made.
   add := fn(name: String) User {
@@ -33,13 +33,10 @@ pub fn in_memory(names: Vector<String>) Users {
     all: fn() { state.get().by_id.values() },
     find: fn(id) { state.get().by_id.get(id) },
     add,
-    remove: fn(id) {
-      was_there := state.get().by_id.has(id)
-      _ := state.update(fn(s) {
-        s.by_id = .remove(id)
-        s
-      })
-      was_there
-    },
+    remove: fn(id) { state.update(fn(s) {
+      s.found = s.by_id.has(id)
+      s.by_id = .remove(id)
+      s
+    }).found },
   }
 }

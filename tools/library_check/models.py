@@ -112,6 +112,8 @@ F('Task.spawn', '{ c := Cell.new(0)\n t := Task.spawn(fn() { c.set(a) })\n t.awa
 F('Task.await', '{ t := Task.spawn(fn() { 100 / a })\n t.await() }', [Small], Int, lambda a: need(a) or int(100 / a))
 F('Task.try_await', 'Task.spawn(fn() { 100 / a }).try_await()', [Small], Res(Int, AnyError),
   lambda a: ('ok', int(100 / a)) if a else ('err', ''))
+# How many it is depends on the machine.
+F('Task.parallelism', 'Task.parallelism() >= 1', [], Bool, lambda: True)
 F('Task.yield', '{ log: Cell<Vector<Int>> = Cell.new([])\n'
   ' work := fn(n: Int) { fn() { for i in 0..3 { log.update(fn(xs) { xs.append(n * 10 + i) })\n Task.yield() } } }\n'
   ' s := Task.spawn(work(1))\n t := Task.spawn(work(2))\n s.await()\n t.await()\n log.get().sort() }', [], Ints,

@@ -15,7 +15,7 @@ use compiler.mono_type.{MonoType}
 use compiler.parser
 use compiler.resolver.{
   FunctionSig, MethodEntry, ResolvedContractRef, ResolvedEnv, ResolvedTypeParam,
-  resolve_bound_type_args, resolve_type_expr,
+  resolve_bound_type_args,
 }
 use lib.module.core_lib
 
@@ -36,6 +36,7 @@ fn receiver_for_stem(stem: String) String? {
     "iterator" => .Some("Iterator"),
     "option" => .Some("Option"),
     "order" => .Some("Order"),
+    "send_error" => .Some("SendError"),
     "range" => .None,
     "result" => .Some("Result"),
     "set" => .Some("Set"),
@@ -68,6 +69,7 @@ pub fn to_internal_name(receiver: String?, canonical_name: String) String {
         "Iterator" => "iterator",
         "Option" => "option",
         "Order" => "order",
+        "SendError" => "send_error",
         "Result" => "result",
         "Set" => "set",
         "Task" => "task",
@@ -155,7 +157,7 @@ fn resolve_param_type(env: ResolvedEnv, param: Param, type_vars: Vector<String>)
   case param.ty {
     .None => .Err("parameter '${param.name}' has no type annotation"),
     .Some(ty_expr) => {
-      r := resolve_type_expr(env, ty_expr, type_vars)
+      r := env.resolve_type_expr(ty_expr, type_vars)
 
       case r.ty {
         .Some(mono) => .Ok(mono),
@@ -175,7 +177,7 @@ fn resolve_return_type(env: ResolvedEnv, ret_expr: TypeExpr?, type_vars: Vector<
   case ret_expr {
     .None => .Ok(.None),
     .Some(ty_expr) => {
-      r := resolve_type_expr(env, ty_expr, type_vars)
+      r := env.resolve_type_expr(ty_expr, type_vars)
 
       case r.ty {
         .Some(mono) => .Ok(.Some(mono)),

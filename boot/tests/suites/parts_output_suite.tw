@@ -68,12 +68,12 @@ fn with_tasks() Result<String, String> {
 
 fn wasm(src: String) Result<String, String> {
   a := pipeline.link(try programs.compile_source(src))
-  .Ok("${pipeline.emit_wat(a)}\n${pipeline.emit_wasm(a)}")
+  .Ok("${a.emit_wat()}\n${a.emit_wasm()}")
 }
 
 fn c(src: String) Result<String, String> {
   a := try programs.compile_native(src)
-  case pipeline.emit_c(pipeline.link(a), false) {
+  case pipeline.link(a).emit_c(false) {
     .Ok(files) => .Ok(
       files
         .map(fn(f) {

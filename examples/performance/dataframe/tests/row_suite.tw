@@ -1,8 +1,9 @@
 use @std.testing.assert as assert
+use @std.testing as runner
+
 use frame.column
 use frame.table
 use frame.table.{RowRef, Table}
-use @std.testing as runner
 
 fn sample() Table {
   cols := [column.int_col([10, 20]), column.str_col(["x", "y"])]
@@ -14,7 +15,8 @@ fn sample() Table {
 }
 
 pub fn suite() {
-  runner.suite("row")
+  runner
+    .suite("row")
     .test(
       "typed accessors read the right cell",
       fn() {
@@ -27,7 +29,7 @@ pub fn suite() {
     .test(
       "is_null reports the mask",
       fn() {
-        c := column.with_nulls(column.ColData.IntCol([1, 2]), [true, false])
+        c := column.ColData.IntCol([1, 2]).with_nulls([true, false])
         t := case table.from_columns(["v"], [c]) {
           .Ok(tt) => tt,
           .Err(e) => error(e),

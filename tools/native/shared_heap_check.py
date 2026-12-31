@@ -20,12 +20,13 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, RUNTIME, BUILDS, builder, copy_of_runtime, jobs, limited, natively, not_killed, read_c, write_c
+from check import HERE, RUNTIME, SHARE_SOON, BUILDS, builder, copy_of_runtime, jobs, limited, natively, not_killed, read_c, write_c
 
 # The build with the thread sanitizer, which is not for build.sh.
 THREADS = 'threads'
-CASES = ['runs', 'outside', 'registers', 'back', 'stack', 'turn', 'ends']
-FOREIGN = 'error: the program touched memory that it does not have'
+CASES = ['runs', 'outside', 'registers', 'reads', 'back', 'stack', 'turn', 'ends', 'marks']
+# Those that end with an error of the program.
+LAST = {'foreign': 'error: the program touched memory that it does not have', 'two_errors': 'error: the first error'}
 RANGE = {'TW_GC_EVERY': 'range', 'TW_GC_CHECK': '1', 'TW_HEAP_MB': '64'}
 RANDOM = 'random 1 6 1000'
 RACE = 'ThreadSanitizer: '
@@ -38,15 +39,15 @@ MISTAKES = [
     ('one thread is not asked', 'O2', RANDOM, 'twinkle_threads.c',
      r'if \(t != me\) __atomic_fetch_or', 'if (t != me && t->next) __atomic_fetch_or', 'nobody asked it to stand still'),
     ('nobody waits until the others stand', 'O2', 'runs', 'twinkle_threads.c',
-     r'while \(somebody_runs\(\)\) wait_for\(&all_stand\);', '', 'a thread runs while another one has stopped all'),
+     r'while \(somebody_runs\(\)\) tw_fall_asleep\(me\);', '', 'a thread runs while another one has stopped all'),
     ('the last one that stands does not say so', 'O2', 'runs', 'twinkle_threads.c',
-     r'tell\(&all_stand\);', '{}', 'nobody told it that they do'),
+     r'if \(tw_stopper && !somebody_runs\(\)\) tw_wake_up\(tw_stopper\);', '', 'nobody told it that they do'),
     ('nobody says that the others go on', 'O2', 'runs', 'twinkle_threads.c',
-     r'\n  tell\(&others_go_on\);', '', 'nobody told it that the others go on'),
+     r'\n  while \(tw_asleep\) tw_wake_up\(tw_asleep\);', '', 'nobody told it that the others go on'),
     ('a thread that waits does not say that it is outside', 'O2', 'outside', 'twinkle_threads.c',
      r'does\(me, TW_IS_OUTSIDE\);\n  unlock\(\);\n  return', 'unlock();\n  return', 'has not said that it is outside'),
     ('a thread comes back from outside during a stop', 'O2', 'back', 'twinkle_threads.c',
-     r'while \(tw_stopper\) wait_for\(&others_go_on\);', '', 'nobody asked it to stand still'),
+     r'while \(tw_stopper\) \{', 'while (false) {', 'nobody asked it to stand still'),
     ('a stop is forgotten when a thread changes its stack', 'O2', 'stack', 'twinkle_threads.h',
      r'if \(TW_UNLIKELY\(__atomic_load_n\(&tw_stopper, __ATOMIC_SEQ_CST\) != 0\)\)', 'if (false)', 'nobody asked it to stand still'),
     ('a turn begins and forgets the stop', 'O2', 'turn', 'twinkle_turns.c',
@@ -57,13 +58,25 @@ MISTAKES = [
     ('a thread ends and leaves its room open', 'O2', 'ends', 'twinkle_threads.c',
      r'\n  tw_close_room\(me\);', '', 'found a mistake|found something that is no object'),
     ('only the stack of the thread that collects is searched', 'O2', 'runs', 'twinkle_heap.c',
-     r'\n    add_words\(t->place, ', '\n    if (t == tw_stopper) add_words(t->place, ', 'is lost'),
+     r'\n    (\(t->doing == TW_IS_OUTSIDE \? add_words_outside : add_words\)\(t->place, )', r'\n    if (t == tw_stopper) \1', 'is lost'),
     ('the stack of one that is outside is not searched', 'O2', 'outside', 'twinkle_heap.c',
-     r'\n    add_words\(t->place, ', '\n    if (t->doing != TW_IS_OUTSIDE) add_words(t->place, ', 'is lost'),
+     r'\n    (\(t->doing == TW_IS_OUTSIDE \? add_words_outside : add_words\)\(t->place, )', r'\n    if (t->doing != TW_IS_OUTSIDE) \1', 'is lost'),
     ('the registers of the others are not searched', 'O2', 'registers', 'twinkle_heap.c',
      r'\n    add_words\(\(char \*\)t->registers,', '\n    if (t == tw_stopper) add_words((char *)t->registers,', 'is lost'),
+    ('what a call reads outside is not looked at', 'O2', 'reads', 'twinkle_heap.c', r'\n    add_words\(\(char \*\)&t->reads[^\n]*', '', 'is lost'),
     ('the handler of faults takes every thread for one of ours', 'O2', 'foreign', 'twinkle_stacks.c',
      r'if \(here - \(uintptr_t\)t->fault_stack >= FAULT_STACK\) continue;', '', 'the handler of faults touched memory'),
+    ('two threads end the program', 'O2', 'two_errors', 'twinkle.c', r'(?s)  tw_give_output\(\);\n#ifdef.*?pause\(\);\n', '', 'another thread ends the program already'),
+    ('one that ends too late keeps the lock of the output', 'O2', 'two_errors', 'twinkle.c', r'\n  tw_give_output\(\);', '', 'never goes on has the lock of the output'),
+    ('a thread gets objects to mark, and nobody wakes it', 'O2', 'marks', 'twinkle_marking.c', r'\n    tw_wake_up\(other\);', '', 'has objects to mark, and nobody told it'),
+    ('nobody says that all is marked', 'O2', 'marks', 'twinkle_marking.c',
+     r'if \(!--marking.have_objects\) tw_wake_up\(tw_stopper\);', '--marking.have_objects;', 'waits until all is marked, and nobody told it'),
+    ('marking ends while others have objects', 'O2', 'marks', 'twinkle_marking.c',
+     r'while \(marking.have_objects\) \{', 'while (me->has_objects) {', 'ends while threads have objects'),
+    ('a thread sleeps although it has objects', 'O2', 'marks', 'twinkle_marking.c',
+     r'TW_MARKED_AT_ONCE\)\);\)', 'TW_MARKED_AT_ONCE)) > 20;)', 'an object was found, and nobody looked at it'),
+    ('two threads set bits in a word, and one is lost', THREADS, 'marks', 'twinkle.h',
+     r'return __atomic_fetch_or\(\(int64_t \*\)at, bits, __ATOMIC_RELAXED\);', 'int64_t n = *(int64_t *)at; *(int64_t *)at = n | bits; return n;', RACE),
     ('blocks are taken without the lock', THREADS, RANDOM, 'twinkle_heap.c',
      r'pthread_mutex_lock\(&tw_heap_lock\);\n  tw_check_asked\(\);(\n  void \*at = allocate_locked\(size\);\n)  pthread_mutex_unlock\(&tw_heap_lock\);', r'\1', RACE),
     ('a thread finds its next block by itself', THREADS, RANDOM, 'twinkle_heap.c',
@@ -71,8 +84,8 @@ MISTAKES = [
 ]
 
 
-def program_for(twk, folder):
-    """Gives a function that builds system/shared_heap.c with the runtime, for these options or THREADS, and with a change in the runtime.
+def program_for(twk, folder, source='shared_heap.c'):
+    """Gives a function that builds `source`, of the folder `system`, with the runtime, for these options or THREADS, and with a change in the runtime.
     That one gives the program, or a reason why there is none."""
     # The runtime wants the tables of some program.
     with open(f'{folder}/empty.tw', 'w') as f:
@@ -80,8 +93,8 @@ def program_for(twk, folder):
     subprocess.run([builder(twk), 'build', f'{folder}/empty.tw', '--c-files', f'{folder}/written', '--strip-debug'], check=True,
                    stdout=subprocess.DEVNULL)
     written = {name: text.replace('int main(', 'int main_of_program(') for name, text in read_c(f'{folder}/written').items()}
-    with open(f'{HERE}/system/shared_heap.c') as f:
-        written['shared_heap.c'] = f.read()
+    with open(f'{HERE}/system/{source}') as f:
+        written[source] = f.read()
 
     def made(name, options, change=()):
         here = f'{folder}/{name}'
@@ -91,7 +104,7 @@ def program_for(twk, folder):
         exe = f'{here}/program'
         if options == THREADS:
             command = ['clang', '-std=gnu23', '-O1', '-g', '-w', '-fsanitize=thread', '-ffp-contract=off', '-fno-strict-aliasing', '-fsigned-char',
-                       '-DTW_CHECK_STOPS', '-DTW_STACK_SIZE=67108864', f'-I{here}',
+                       '-DTW_CHECK_STOPS', *SHARE_SOON, '-DTW_STACK_SIZE=67108864', f'-I{here}',
                        *(f'{here}/c/{f}' for f in written if f.endswith('.c')), *(f'{here}/{f}' for f in RUNTIME if f.endswith('.c')),
                        '-lm', '-o', exe]
         else:
@@ -121,12 +134,12 @@ def main():
         program = program_for(args.twk, folder)
 
         def made(name, build, change=()):
-            return program(name, THREADS if build == THREADS else [*BUILDS[build], '-DTW_CHECK_STOPS'], change)
+            return program(name, THREADS if build == THREADS else [*BUILDS[build], '-DTW_CHECK_STOPS', *SHARE_SOON], change)
 
         def run(exe, case, environment={}):
             """What it printed, and its message."""
             got = subprocess.run(limited(natively([exe, *case.split()]), 300), capture_output=True, text=True, errors='replace', timeout=1200,
-                                 env={**os.environ, **RANGE, 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66', **environment})
+                                 env={**os.environ, 'NO_COLOR': '1', **RANGE, 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66', **environment})
             not_killed(got.returncode, [exe, case])
             return got.stdout, got.stderr
 
@@ -151,11 +164,12 @@ def main():
                 for every in ('range', '997'):
                     runs.append((f'{build} seed {seed}, {threads} threads, collections: {every}',
                                  pool.submit(run, exe, f'random {seed} {threads} {steps}', {'TW_GC_EVERY': every})))
+            runs.append((f'{build} two_errors', pool.submit(run, exe, 'two_errors')))
             if build != THREADS:
                 runs.append((f'{build} foreign', pool.submit(run, exe, 'foreign')))
         for name, got in runs:
             out, err = got.result()
-            fine = err.strip() == FOREIGN if name.endswith('foreign') else (out, err) == ('right\n', '')
+            fine = err.split('\n')[0] == LAST[name.split()[-1]] if name.split()[-1] in LAST else (out, err) == ('right\n', '')
             report(name, None if fine else f'{out}{err[:3000]}')
 
         def noticed(number, mistake):

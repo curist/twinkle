@@ -23,17 +23,17 @@ fn point_str(p: Point) String {
 println("=== Rebinding ===")
 x := 10
 y := x
-y = y + 1
-println("x=${x} y=${y}")   // x unchanged, y incremented
+y = .inc()
+println("x=${x} y=${y}") // x unchanged, y incremented
 
 println("=== Record field update ===")
 p := Point.{ x: 0, y: 0 }
-alias := p              // alias refers to same value
+alias := p // alias refers to same value
 p.x = 1
 p.y = 42
 alias_str := point_str(alias)
 p_str := point_str(p)
-println("alias still: ${alias_str}")   // alias sees old value
+println("alias still: ${alias_str}") // alias sees old value
 println("p after: ${p_str}")
 
 println("=== Vector update ===")
@@ -53,8 +53,8 @@ println("sum=${sum}")
 println("=== Rebinding across if ===")
 n := 0
 if n == 0 {
-  n := 10         // new inner binding — shadows outer n
-  n = n + 1       // rebinds inner n (11), but outer n is unchanged
+  n := 10 // new inner binding — shadows outer n
+  n = .inc() // rebinds inner n (11), but outer n is unchanged
 }
 // outer n is still 0
 println("outer n=${n}")

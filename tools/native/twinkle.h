@@ -245,6 +245,14 @@ TW_INLINE tw_ref tw_cast_none(tw_ref r) {
   return r;
 }
 
+// With -DTW_CHECK_STOPS, a test ends with a message where a thread could stand still and has a lock that others need, whether anybody
+// asks it to or not. See twinkle_threads.h.
+#if defined(TW_CHECK_STOPS) && !defined(TW_RENDERER)
+void tw_check_free(void);
+#else
+#define tw_check_free() ((void)0)
+#endif
+
 // ── The state at the end of the stack ─────────────────────────────────────────────────────
 
 // What the code that runs needs all the time or keeps between two calls, and what must not be in variables, as soon as
@@ -258,11 +266,8 @@ struct tw_state {
   // The check at which the turn ends. First, since the code that shows errors is compiled without this and finds all others from the end.
   uint64_t checks_left;
 #endif
-  // Random bytes from the system that nobody has got yet. What is before them must not move the rest.
-  _Alignas(16) char random[256];
-  uint32_t random_left;
-  // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw.
-  int32_t was_replace, dict_order_index, dict_removed_index;
+  // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw. What is before them must not move the rest.
+  _Alignas(16) int32_t was_replace, dict_order_index, dict_removed_index;
   // The cells that the task is updating, see boot/compiler/codegen/emit/cell_update.tw. The collector finds them on the stack.
   tw_ref cells_in_update;
   // Between the two calls that read a file into the linear memory.
@@ -299,6 +304,7 @@ struct tw_state {
 enum { TW_END_TURN = 1, TW_STAND_STILL = 2 };
 __attribute__((preserve_most, cold, noinline)) void tw_stop_here(void);
 TW_INLINE void tw_check(void) {
+  tw_check_free();
 #ifdef TW_TASK_SEED
   if (TW_UNLIKELY(!--TW_STATE->checks_left)) __atomic_fetch_or(&TW_STATE->asked, TW_END_TURN, __ATOMIC_RELAXED);
 #endif
@@ -345,13 +351,15 @@ _Noreturn void tw_out_of_memory(void);
 #ifdef TW_COUNT
 extern uint64_t tw_allocations;
 extern uint64_t tw_allocated;
-#define TW_COUNTED(size) (tw_allocations++, tw_allocated += (size))
+#define TW_COUNTED(size)                                                                       \
+  (__atomic_fetch_add(&tw_allocations, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&tw_allocated, size, __ATOMIC_RELAXED))
 #else
 #define TW_COUNTED(size) ((void)0)
 #endif
 
 // `size` is a multiple of 8.
 TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
+  tw_check_free();
   TW_COUNTED(size);
 #ifdef TW_ALLOC_MALLOC
   char *p = malloc(size);
@@ -524,6 +532,9 @@ TW_INLINE void twinkle_raw__copy(int64_t to, int64_t from, int64_t n) {
 }
 TW_INLINE void twinkle_raw__clear(int64_t at, int64_t n) { memset((void *)at, 0, (size_t)n); }
 TW_INLINE void twinkle_raw__fill(int64_t at, int64_t n, int64_t byte) { memset((void *)at, (int)(byte & 255), (size_t)n); }
+// Several threads may do this at the same time, and none needs to know what else the others have done: no order is asked for.
+TW_INLINE int64_t twinkle_raw__load_bits(int64_t at) { return __atomic_load_n((int64_t *)at, __ATOMIC_RELAXED); }
+TW_INLINE int64_t twinkle_raw__set_bits(int64_t at, int64_t bits) { return __atomic_fetch_or((int64_t *)at, bits, __ATOMIC_RELAXED); }
 // The zeros below the lowest one of `n`, which is not 0.
 TW_INLINE int64_t twinkle_raw__zeros_below(int64_t n) { return __builtin_ctzll((uint64_t)n); }
 TW_INLINE int64_t twinkle_raw__count_ones(int64_t n) { return __builtin_popcountll((uint64_t)n); }
@@ -573,11 +584,17 @@ void tw_collector_close_ranges(int64_t heap, int64_t thread, int64_t next, int64
 void tw_collector_begin(int64_t heap);
 void tw_collector_add_root(int64_t heap, int64_t reference);
 void tw_collector_add_words(int64_t heap, int64_t from, int64_t to);
-void tw_collector_trace(int64_t heap);
+int64_t tw_collector_most_markers(void);
+int64_t tw_collector_marker(int64_t heap, int64_t n);
+void tw_collector_begin_trace(int64_t heap);
+int64_t tw_collector_trace_some(int64_t heap, int64_t marker, int64_t count);
+void tw_collector_hand_over(int64_t from, int64_t to);
+void tw_collector_end_trace(int64_t heap);
 int64_t tw_collector_sweep(int64_t heap);
 void tw_collector_know_new_objects(int64_t heap);
 int32_t tw_collector_is_sound_reference(int64_t heap, int64_t reference);
 int64_t tw_collector_broken_object(int64_t heap);
+int64_t tw_collector_left_over(int64_t heap);
 int64_t tw_collector_unknown_object(int64_t heap);
 void tw_collector_fill_dead(int64_t heap);
 #endif
@@ -593,12 +610,19 @@ _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t mo
                        tw_ref (*call)(tw_ref));
 extern int tw_argc;
 extern char **tw_argv;
+// Ends the program, whichever task calls it, after writing what was printed. If threads call it at the same time, the first one counts.
 _Noreturn void tw_exit(int code);
 
 // See twinkle_output.c. Everything that prints for the program uses the last one, and `line` adds the end of a line. All of
 // them end the program if the output cannot be written.
 void tw_start_output(void);
 void tw_flush_output(void);
+bool tw_output_is_left(void);
+// After each call of a C library, which can print by itself.
+void tw_others_print(void);
+void tw_keep_output(void);
+// The other way round, for one that wanted to end the program and came too late.
+void tw_give_output(void);
 void tw_write(FILE *stream, const char *bytes, size_t length, bool line);
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────────────────
@@ -645,8 +669,6 @@ struct tw_failure {
   tw_ref message;   // a `tw_bytes`, with the addresses of the trace behind the message
   uint64_t started; // the number of its task
   uint32_t length; // of the message alone
-  int32_t code;
-  bool exits; // `proc.exit`, which in a task ends only the task until nobody else is left
   bool asked; // whether somebody waited for the task, now or before
 };
 struct tw_bytes {
@@ -693,6 +715,8 @@ tw_ref tw_task_create(tw_ref function);
 tw_ref tw_task_await(tw_ref task);
 tw_ref tw_task_try_await(tw_ref task);
 void tw_yield(void);
+// How many of them can run at once. A program without tasks can ask, and stays one.
+int64_t rt_task__parallelism(void);
 void tw_sleep(int64_t ms);
 // What there is to read, at most `most` bytes, as soon as there is something. No bytes are the end, and null means that
 // nothing came in time. A negative time is no limit. Freed by the caller.
@@ -704,9 +728,6 @@ void tw_channel_close(tw_ref channel);
 
 // Waiting for a task or a channel may give no value, but a failure or that the channel is closed, which has no type.
 TW_INLINE bool tw_is_value(tw_ref r) { return !r || tw_is_i31(r) || (TW_TYPE(r) != TW_FAILURE && TW_TYPE(r) != TW_NO_TYPE); }
-
-// `proc.exit`. As with JavaScript, it is an error with this message in a task.
-_Noreturn void tw_exit_here(int code, const char *message);
 
 // Calls `reference` with all that the scheduler holds, and `words` with the stack of each task that does not run.
 void tw_each_task_root(void (*reference)(tw_ref), void (*words)(char *from, char *to));
@@ -727,7 +748,19 @@ struct tw_trace {
 void tw_trace_calls(struct tw_trace *trace, const void *frame, const struct tw_state *stack);
 void tw_trace_overflow(struct tw_trace *trace, const void *signal_context, const struct tw_state *stack);
 
-// The error that ends the program. There is one, for as long as one thread runs all tasks.
+// Several threads can want to end the program. The first one does, and this does not return for the others. From then on nobody
+// but the first one prints. What it waits for is only that a line which is being printed is complete.
+void tw_only_one_ends(void);
+#ifdef TW_CHECK_STOPS
+void tw_check_ends(void);
+#else
+#define tw_check_ends() ((void)0)
+#endif
+// Whether this thread does it.
+struct tw_thread;
+bool tw_ends_program(const struct tw_thread *thread);
+
+// The error that ends the program. Only for the thread that ends it.
 extern struct tw_report {
   const char *message;
   size_t length;
@@ -736,6 +769,10 @@ extern struct tw_report {
 extern bool tw_program_runs; // or is only about to start
 // Shows the error and ends the program, which is not needed any more. Everything here stays as it is until then.
 _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_trace *trace);
+// A `try` outside of functions met an error with this text, which nobody receives. The program goes on only for its
+// `defer`s, and then ends with this error, whatever they do. `tw_end_after_try` returns if there is none.
+void tw_try_failed(const char *message, size_t length);
+void tw_end_after_try(void);
 // Prints the message without its trace, and ends the program.
 _Noreturn void tw_report_plainly(void);
 // Prints it with its trace.

@@ -12,6 +12,8 @@ extern twinkle_raw {
   fn copy(to: Int, from: Int, size: Int)
   fn clear(at: Int, size: Int)
   fn fill(at: Int, size: Int, byte: Int)
+  fn load_bits(at: Int) Int
+  fn set_bits(at: Int, bits: Int) Int
   fn count_ones(number: Int) Int
   fn zeros_below(number: Int) Int
   fn fetch(at: Int)
@@ -64,6 +66,17 @@ pub fn clear(at: Address, size: Int) {
 /// Sets each of `size` bytes to `byte`, a number from 0 to 255.
 pub fn fill(at: Address, size: Int, byte: Int) {
   twinkle_raw.fill(at, size, byte)
+}
+
+/// The 64 bits at `at`, while other threads may call `set_bits` for the same word.
+pub fn load_bits(at: Address) Int {
+  twinkle_raw.load_bits(at)
+}
+
+/// Sets those of the 64 bits at `at` that are 1 in `bits`, and says what was there before. Several threads can do that with the same word
+/// at the same time, and none of the bits is lost.
+pub fn set_bits(at: Address, bits: Int) Int {
+  twinkle_raw.set_bits(at, bits)
 }
 
 /// How many of the 64 bits are 1.

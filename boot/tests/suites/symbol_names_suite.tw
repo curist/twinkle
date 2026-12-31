@@ -4,7 +4,7 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.symbol_names
-use tests.helpers.edited_project.{Files, build, build_after, build_in, changed_functions, functions}
+use tests.helpers.edited_project.{Files, build, build_after, build_in, functions}
 
 main_source :=
   \\use shapes
@@ -84,7 +84,7 @@ fn changes_after_all(edits: Vector<(String, String)>) Result<Vector<String>, Str
   after := try build(project(edited))
   reused := try build_after(before.store, project(edited))
   try assert.is_true(reused.wat == after.wat)
-  .Ok(changed_functions(before, after))
+  .Ok(before.changed_functions(after))
 }
 
 fn names_differ() Result<Void, String> {
@@ -121,7 +121,7 @@ fn names_have_no_numbers_of_the_compiler() Result<Void, String> {
   files := project(shapes_source).append(("early.tw", added))
   files[0] = ("main.tw", "use early\nprintln(early.firsts().len())\n${main_source}")
   after := try build(files)
-  lost := changed_functions(before, after).filter(fn(c) { !c.starts_with("+") })
+  lost := before.changed_functions(after).filter(fn(c) { !c.starts_with("+") })
   assert.equal(lost, ["~main::$init"])
 }
 

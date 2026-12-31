@@ -143,6 +143,15 @@ pub fn contract(func_id: FuncId) -> Option<IntrinsicContract> {
             ret: MonoType::Int,
             abi_result: Some(IntrinsicAbiResult::I64),
         }),
+        id if id == prelude_ids::FLOAT_MAX => Some(IntrinsicContract {
+            func_id,
+            twinkle_name: "Float.max",
+            dispatch: IntrinsicDispatch::Intrinsic,
+            type_params: vec![],
+            params: vec![MonoType::Float, MonoType::Float],
+            ret: MonoType::Float,
+            abi_result: None,
+        }),
         id if id == prelude_ids::INT_COMPARE => Some(IntrinsicContract {
             func_id,
             twinkle_name: "Int.compare",
@@ -402,6 +411,15 @@ pub fn contract(func_id: FuncId) -> Option<IntrinsicContract> {
             params: vec![],
             ret: MonoType::Void,
             abi_result: None,
+        }),
+        id if id == prelude_ids::TASK_PARALLELISM => Some(IntrinsicContract {
+            func_id,
+            twinkle_name: "Task.parallelism",
+            dispatch: IntrinsicDispatch::Intrinsic,
+            type_params: vec![],
+            params: vec![],
+            ret: MonoType::Int,
+            abi_result: Some(IntrinsicAbiResult::I64),
         }),
         id if id == prelude_ids::CHANNEL_NEW => {
             let t = ty_var("T");
@@ -989,6 +1007,7 @@ fn builtin_doc(name: &str) -> Option<&'static str> {
             "Spawn a task that runs the given function and eventually produces a value."
         }
         "Task.await" => "Wait for a task to complete and return its result.",
+        "Task.parallelism" => "How many tasks can really run at once. Always 1 on Wasm.",
         "Task.yield" => "Yield control to the scheduler, allowing other tasks to run.",
 
         _ => return None,

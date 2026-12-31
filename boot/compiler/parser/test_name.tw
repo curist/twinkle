@@ -1,0 +1,55 @@
+//! What stands between the word `test` and the block of a test.
+
+use compiler.cursor.{Cursor}
+use lib.source.diagnostics as diag
+use lib.source.diagnostics.{DiagKind}
+use lib.source.span.{Span}
+
+/// The name and its place, and what comes after it.
+pub type NameParse = .{ value: (String, Span), cursor: Cursor, diagnostics: Vector<DiagKind> }
+
+/// Reads the string at the cursor. It has to say the name as it is, in one line: `twk test` shows
+/// it and looks for `--filter` in it before anything runs.
+pub fn parse(c: Cursor) NameParse {
+  span := c.span()
+
+  if c.kind() == .StringStart {
+    text := c.text()
+
+    for c.kind() != .StringEnd and !c.is_eof() {
+      c = .advance()
+    }
+
+    return .{
+      value: (text, span.merge(c.span())),
+      cursor: c.advance(),
+      diagnostics: [
+        diag.error_with_help(
+          span,
+          "the name of a test cannot contain `\${..}`",
+          ["a name is known before anything runs; for many cases, write a loop in one test"],
+        ),
+      ],
+    }
+  }
+
+  name := c.text()
+  diagnostics := cond {
+    name.trim() == "" => [diag.error(span, "a test needs a name")],
+    name.contains("\n") => [diag.error(span, "the name of a test is one line")],
+    _ => [],
+  }
+  .{ value: (name, span), cursor: c.advance(), diagnostics }
+}
+
+pub fn without_block(span: Span) DiagKind {
+  diag.error(span, "expected '{' after the name of the test")
+}
+
+pub fn exported(span: Span) DiagKind {
+  diag.error_with_help(
+    span,
+    "a test cannot be `pub`",
+    ["leave out `pub`: nothing can use a test, and `twk test` finds all of them"],
+  )
+}

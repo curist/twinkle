@@ -1,29 +1,28 @@
 //! Where tests write: a new folder for each run, which goes when the tests are over. So runs do not meet, and nothing of an
-//! earlier one is there.
+//! earlier one is there. Within a run tests may run at the same time.
 
 use @std.fs
-use @std.fs.{FsError}
 use @std.path
 use @std.proc
 use @std.testing as runner
 
-fn text_of(e: FsError) String {
-  case e {
-    .NotFound => "there is no such folder",
-    .PermissionDenied => "permission denied",
-    .InvalidUtf8 => "a name is not UTF-8",
-    .Other(message) => message,
-  }
-}
-
 folder: String = case fs.make_temp_dir() {
   .Ok(path) => path,
-  .Err(e) => error("no folder for the tests: ${text_of(e)}"),
+  .Err(e) => error("no folder for the tests: ${e}"),
 }
 
 /// A path for `name` in the folder of this run. All tests share it, so each needs its own name.
 pub fn of(name: String) String {
   path.join(folder, name)
+}
+
+used := Cell.new(0)
+
+/// A new folder below that of `name`, for functions that several tests call.
+pub fn new(name: String) String {
+  folder := path.join(of(name), "${used.update(fn(n) { n + 1 })}")
+  _ := fs.mkdirp(folder)
+  folder
 }
 
 /// Like `runner.run_all`, for suites that write into the folder: removes it at the end.
@@ -32,7 +31,7 @@ pub fn run_all(suites: Vector<runner.Suite>) {
   case fs.remove_all(folder) {
     .Ok(_) => {},
     .Err(e) => {
-      eprintln("cannot remove the folder of the tests: ${text_of(e)}")
+      eprintln("cannot remove the folder of the tests: ${e}")
       failed = true
     },
   }

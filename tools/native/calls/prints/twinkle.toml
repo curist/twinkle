@@ -1,0 +1,6 @@
+[project]
+name = "prints"
+entries = ["main.tw", "task.tw"]
+
+[c]
+files = ["native/prints.c"]

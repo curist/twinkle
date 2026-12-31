@@ -1,0 +1,2 @@
+# The programs in this folder are texts for the grammar, so `twk test` does not look for tests of the project around it here.
+name = "grammar_texts"

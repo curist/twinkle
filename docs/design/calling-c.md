@@ -53,7 +53,7 @@ It also does not know the types that a function like `printf` wants behind its n
 - **An adapter** in front of each function turns options, buffers and tuples into plain values, since their layout is the business of the compiler. After it, everything is numbers,
   strings, and pointers.
 - **One generated C function** for each declaration does the rest (`codegen/c/c_calls.tw`). It checks all arguments, copies the strings, calls, copies strings that come back, frees the
-  copies, and then checks what came back. In this order nothing is lost when an error ends a task. A single line has the call, and later says that the thread is outside.
+  copies, and then checks what came back. In this order nothing is lost when an error ends a task. A single line has the call, and around it the thread says that it is outside.
 - **A pointer** of C is in a small object of its own, because the collector could take a bare address for one of its objects.
 - **Errors of clang** come out at the right line because of `#line` in the generated C. The sizes of numbers are compared by passing variables of the declared
   type, where clang refuses each implicit conversion that could lose something.
@@ -62,10 +62,15 @@ It also does not know the types that a function like `printf` wants behind its n
 
 ## Calls that take long
 
-No keyword. Each call of C says that its thread is outside, which has to be cheap: a store before and after it. If the call takes longer than a turn, the watcher lets another
-thread go on with the other tasks. Go does it like this. With one thread, a long call stops all tasks, as today.
+No keyword. Each call of C in a program with tasks says that its thread is outside, so it does not hold up a collection, and other threads go on with the other tasks. A program without tasks does not do this.
 
-Whether it can be that cheap has to be measured. If not, the choice between a mark and a slower call comes back to the author.
+**Built**, but not cheap: a call takes about 245 more instructions in a program with tasks, for saving the registers and taking a lock twice. A program without tasks has 8 more, to remember that C may have printed something.
+
+- **Proposal, not built:** no lock. The thread writes where its stack ends and that it is outside, and then looks whether somebody wants to collect. Whoever collects does it the other way round. Only if both happen at once, they need the lock. That is
+  about 30 instructions, as in Go, but the order of memory has to be shown right again.
+- **Next:** [Long calls](long-calls.md) is the design for both points here.
+- **Still open:** a thread that is in C for long counts as one of the threads that run tasks. If all of them are in long calls, the other tasks wait, **and for ever if one of these calls waits for them**. Go lets another thread take over then. With more than 1024 tasks a
+  single such call can hold up a task for ever too, see [Calls that wait for another task](../plans/lighter-tasks.md#calls-that-wait-for-another-task).
 
 ## Errors
 
@@ -75,8 +80,9 @@ Whether it can be that cheap has to be measured. If not, the choice between a ma
 
 1. Numbers, pointers, strings, `from`, linking, errors from clang at the right place. **Built.**
 2. `out`, `Buffer`, C files of the project. **Built.**
-3. Long calls, together with several threads.
-4. Callbacks, structs, and bindings made from headers, when a program needs them.
+3. Long calls, together with several threads. **Built**, but for a thread that takes over when all are in C.
+4. Callbacks, structs, and bindings made from headers, when a program needs them. **A rule for callbacks:** a task that waits inside of one has frames of C on its stack, and the library may
+   have kept their addresses, or give them to another thread. So its range has to be kept for it alone until the callback has returned: it is not shared, and not copied aside (`twinkle_ranges.c`).
 
 ## Other languages
 

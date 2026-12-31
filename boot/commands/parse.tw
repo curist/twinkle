@@ -17,7 +17,7 @@ pub fn run_parse_command(parsed: ParseResult) {
   source := case fs.read_text(file) {
     .Ok(text) => text,
     .Err(err) => {
-      eprintln("error: failed to read '${file}': ${err}")
+      eprintln("error: failed to read ${err}")
       proc.exit(1)
     },
   }

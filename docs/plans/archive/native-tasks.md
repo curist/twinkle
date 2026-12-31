@@ -16,8 +16,7 @@ They come from `createTaskScheduler` in `tools/js_runtime/runtime.mjs`. A progra
 - The top level is a task too. When it has ended the others run to their end.
 - An error at the top level ends the program at once. An error in a task goes to those that wait for it. If nobody ever does, it ends the program
   after all others are done, and of several the task that was started first counts.
-- `proc.exit` at the top level ends the program at once. In a task it is an error of the task, with a message such as `host.exit(1)`. If nobody waits for that task, the
-  program ends with this code after all others are done.
+- `proc.exit` ends the program at once, whichever task calls it. (When this was built, it was an error of the task that called it, which `try_await` caught.)
 - `try_await` gives the message of the error, without a trace.
 - If nothing can run and nothing from outside is awaited, the program ends with one of the two messages about a deadlock.
 - A closed channel gives what is still in it. Those that wait to send into it learn that it is closed.
@@ -62,10 +61,11 @@ could move to Twinkle later, like the collector.
 | --- | --- | --- |
 | Reserve much address space, and let the system give memory when it is touched | libmprompt, threads of the system | **Yes.** Nothing moves, C code can run on it, and frames need no check |
 | Pieces that are added when one is full | Go until 2013, Rust at first, Capriccio | No. A loop that calls across the end of a piece adds and removes one in each round, and every function needs a check |
+| Copy what is in use aside, and back to the same addresses | libco | **Yes**, since December 31, beyond 1024 tasks |
 | Copy to a larger stack | Go today, OCaml 5 | No. All pointers into the stack have to be found exactly, and clang does not tell us where they are |
 | No stack: turn functions into state machines | C++, Rust | No. It would have to be done to each function that may wait, also through function values |
 
-- **A stack takes at least one page** as soon as it is used: 4 KB on most Linux systems, 16 KB on macOS with arm64. That, and not switching, limits how many tasks fit in memory.
+- (No longer so, see [lighter-tasks.md](../lighter-tasks.md).) **A stack takes at least one page** as soon as it is used: 4 KB on most Linux systems, 16 KB on macOS with arm64. That, and not switching, limits how many tasks fit in memory.
 - **Reserving can be refused on Linux** where overcommit is off, and the number of mappings has a limit there, so that the number of waiting tasks has one too. libmprompt has
   a second way for the first case: a signal handler gives memory page by page. We do without. A system call that writes to a page not given yet fails
   instead of calling the handler, so it would be a second set of errors that hardly anybody runs into, or tests.
@@ -101,6 +101,7 @@ Reading:
 - **Values of a waiting task are in one place**, whether it waits to send, for a result, or has not started. One line in the collector covers them all, and the
   deliberate mistakes tell the cases apart by the state of the task.
 - **A stack that was used deeply is given back** when its task ends, and only others are kept. Otherwise a few deep recursions would hold their memory for ever.
+- **Since December 31 tasks share stacks** beyond 1024, so the page for each, the mappings and the address space are no limit any more: [lighter-tasks.md](../lighter-tasks.md). What follows is how it was.
 - **A limit on Linux is the number of mappings** (`vm.max_map_count`), and each stack needs two. With the usual setting that allows some thirty thousand tasks that wait at the same time. Those that have not started need no stack.
   On processors with a small address space, as on some small boards with arm64, it is some hundred.
 - **Two tasks that read input at once**: on Wasm the second one never got its input, because it stopped to listen after the first one had been faster. That was a mistake in `tools/js_runtime/node_host.mjs`.

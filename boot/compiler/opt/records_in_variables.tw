@@ -39,9 +39,7 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId, Param}
 use compiler.mono_type.{MonoType, TypeId, fields_type_id}
 use compiler.opt.analysis.{Step, followed_by, map_operands, next_local_id}
-use compiler.opt.record_facts.{
-  RecordFacts, is_record, is_used_after, is_used_in_or_after, record_facts,
-}
+use compiler.opt.record_facts.{RecordFacts, is_record, record_facts}
 use compiler.opt.record_shapes.{Handed, OwnCall, Results, Shape, Version}
 use compiler.opt.unused_variables.{Filled, without_unused}
 use compiler.parts
@@ -1251,13 +1249,13 @@ fn join(w: Walk, all: Vector<Way>, local: LocalId, before: State, is_end: Bool) 
   names: Dict<Int, Bool> = Dict.new()
   for way in ways {
     for name in way.state.names.keys() {
-      if !is_end and is_used_after(w.facts, name, local.id) {
+      if !is_end and w.facts.is_used_after(name, local.id) {
         names[name] = true
       }
     }
   }
   in_parts := ways.any(fn(way) { way.value.map(is_parts).unwrap_or(false) })
-  if in_parts and is_used_after(w.facts, local.id, local.id) {
+  if in_parts and w.facts.is_used_after(local.id, local.id) {
     names[local.id] = true
   }
   w.state = .{ names: Dict.new(), recs: Dict.new() }
@@ -1720,8 +1718,7 @@ fn walk_loop(w: Walk, local: LocalId, body: AnfExpr, sp: Span) Walk {
   before := w.state
   steps := w.steps
   needed := w.needed
-  assigned := w.facts.loops[local.id].unwrap().assigned.filter(fn(r) { is_used_in_or_after(
-    w.facts,
+  assigned := w.facts.loops[local.id].unwrap().assigned.filter(fn(r) { w.facts.is_used_in_or_after(
     r,
     local.id,
   ) })
@@ -1775,7 +1772,7 @@ fn walk_loop(w: Walk, local: LocalId, body: AnfExpr, sp: Span) Walk {
 
 fn only_used_in_or_after(s: State, facts: RecordFacts, op: Int) State {
   for name in s.names.keys() {
-    if !is_used_in_or_after(facts, name, op) {
+    if !facts.is_used_in_or_after(name, op) {
       s.names = .remove(name)
     }
   }

@@ -248,6 +248,6 @@ pub fn run_ir_command(parsed: ParseResult) {
   }
 
   if should_show_ir(parsed, "wat") {
-    first = print_ir_stage("Linked WAT", pipeline.emit_wat(pipeline.link(artifacts)), first)
+    first = print_ir_stage("Linked WAT", pipeline.link(artifacts).emit_wat(), first)
   }
 }

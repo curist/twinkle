@@ -143,6 +143,7 @@ pub mod prelude {
     pub const BYTE_COMPARE: FuncId = FuncId(1043); // Byte.compare(a, b) -> Order
     pub const INT_TO_FLOAT: FuncId = FuncId(1048); // Int.to_float(n: Int) -> Float  (f64.convert_i64_s)
     pub const FLOAT_TO_INT: FuncId = FuncId(1049); // Float.to_int(f: Float) -> Int  (i64.trunc_f64_s)
+    pub const FLOAT_MAX: FuncId = FuncId(1050); // Float.max(a: Float, b: Float) -> Float  (f64.max)
 
     pub const INT_FROM_STRING: FuncId = FuncId(1019); // (s: String) -> Option<Int>
     pub const FLOAT_FROM_STRING: FuncId = FuncId(1020); // (s: String) -> Option<Float>
@@ -168,6 +169,7 @@ pub mod prelude {
     pub const BUF_STORE_F64: FuncId = FuncId(1121); // (base: Int, i: Int, v: Float) -> Void
     pub const BUF_LOAD_BYTES: FuncId = FuncId(1122); // (ptr: Int, len: Int) -> Vector<Byte>
     pub const BUF_STORE_BYTES: FuncId = FuncId(1123); // (bytes: Vector<Byte>, ptr: Int) -> Void
+    pub const TASK_PARALLELISM: FuncId = FuncId(1124); // Task.parallelism() -> Int
 
     // User functions start here
     pub const USER_FUNC_START: u32 = 41;

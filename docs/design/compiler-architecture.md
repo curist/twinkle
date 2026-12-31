@@ -41,10 +41,9 @@ Boot compiler distribution:
 
 ```text
 boot/main.tw + boot/compiler/* + boot/lib/*
-  └─ stage0 build ─→ target/boot-stage1.wasm
-       └─ stage1 builds stage2 ─→ target/boot.wasm
-            └─ stage2/stage3 fixed-point check
-                 └─ bundled with JS runtime ─→ target/twk
+  └─ the seed builds the compiler (round 1)
+       └─ that one builds the compiler, until nothing changes ─→ target/boot.wasm
+            └─ bundled with JS runtime ─→ target/twk
 ```
 
 Runtime / library inputs:
@@ -109,15 +108,55 @@ to preserve a useful reference implementation.
 The Makefile is the source of truth for bootstrap orchestration:
 
 ```text
-make stage2       # rebuild target/boot.wasm through the self-host loop
-make quick-stage2 # the same from the previous target/boot.wasm, without stage0
+make stage2       # rebuild target/boot.wasm, starting with the seed
 make bundle-cli   # rebuild target/boot.wasm, then build target/twk
+make check-stage0 # build it through the Rust stage0 too, and compare
+make pin-seed     # let builds start from the compiler of the current commit
 make playground   # build the playground assets using the boot payload
 make test         # Rust tests + boot compiler tests
 ```
 
-The self-host loop builds through multiple boot-compiled stages and compares the
-final outputs to ensure a fixed point.
+### Where a build starts
+
+A compiler in Twinkle needs a compiler to build it. There are two, and both lead to the same bytes:
+
+- **The seed**, for every normal build. It is the `boot.wasm` of an earlier commit, which was itself built through
+  stage0, on the same machine. `tools/seed.pin` has the commit and the SHA-256 of the seed. The seed is not in the
+  repository.
+- **stage0**, the Rust compiler, for `make boot-from-stage0`. It makes the seeds, and it is the independent check
+  that no compiler from a file is needed to build this one.
+
+`tools/self_host.sh` does the rest for both: the first compiler builds the source, and each result builds it
+again, until a compiler writes a copy of itself. That one depends only on the source, and not on the compiler that
+was the first. `target/boot.wasm` is replaced only at the end.
+
+**The place of the seeds** is `~/.cache/twinkle/seeds` (or below `XDG_CACHE_HOME`; `TWINKLE_SEEDS` chooses another
+folder). All worktrees of a machine share it, and each seed has its checksum as its name. `tools/seed.py`
+compares the checksum each time. If the seed is missing or damaged, it is made: from a copy of the pinned commit,
+with `make boot-from-stage0`, which needs Rust. A result with another checksum than the pin is an error, and is
+not kept. Only one build at a time makes seeds, others wait for it. Seeds of older pins stay, for older
+branches; it is always safe to delete the folder.
+
+**A new pin** is needed when the source of the compiler uses something that the seed does not know: a feature of
+the language, or a module of the library, since a compiler only finds the library that it contains. The build then
+ends with a message that says so. Commit, run `make pin-seed`, which builds that commit through stage0, and commit
+`tools/seed.pin`. The best order is one in which every commit can be built from its own seed:
+
+1. Teach the feature to the compiler, and to stage0 if it has to know it. Commit.
+2. `make pin-seed`, and commit the pin.
+3. Use the feature in `boot/`.
+
+The pinned commit has to stay reachable, so a branch with a new pin is merged and not squashed or rebased. If two
+branches moved the pin, merge the rest with either pin, commit, and run `make pin-seed`.
+
+**What may not have an influence.** The same commit has to give the same bytes in each folder and on each system,
+or the checksum would mean nothing. So nothing in the source may depend on what else is on the machine. An
+example: `boot/lib/module/core_lib.tw`, which contains the library, was once formatted only if `target/twk` was
+there. The compiler has the lines of its source in its debug info, and so there were two of each compiler. Now
+`tools/generate_core_lib.py` writes the file as the formatter would.
+
+`make check-stage0` belongs before each merge into `main`, and CI does it there. Without it nobody would notice
+that stage0 can no longer build the compiler, until the next seed is needed.
 
 ---
 
@@ -147,8 +186,8 @@ final outputs to ensure a fixed point.
    runtime structures, not assumptions about host-level immutable arrays/maps.
 
 7. **Incremental self-hosting**
-   Keep `boot/` continuously bootstrap-able from stage0 and verify the
-   boot-compiled fixed point.
+   Keep `boot/` continuously bootstrap-able from stage0 (`make check-stage0`) and verify
+   the boot-compiled fixed point in every build.
 
 8. **Shared helper boundaries**
    Keep semantic type helpers independent from backend facts and Wasm encoding

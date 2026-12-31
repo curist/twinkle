@@ -9,6 +9,7 @@ And what a program shows whose source is not there any more, one without positio
 memory. Then mistakes in the runtime and in the tables, which one of the programs has to show.
 """
 import argparse
+import json
 import os
 import re
 import shutil
@@ -39,6 +40,7 @@ CASES = {
                      'the program has ended', 'for each other', 'after sleeping'],
     'overflow.tw': [''],
     'files/main.tw': [''],
+    'top_level/main.tw': [*json.load(open(f'{TRACES}/top_level/cases.json'))],
 }
 # The functions of some traces: here the optimizer moves code, and does it for both backends.
 FUNCTIONS = {
@@ -46,6 +48,9 @@ FUNCTIONS = {
     ('callers.tw', 'library'): ['cut', '<script>'],
     ('callers.tw', 'library with its own error'): ['seen', '<script>'],
 }
+# Here Wasm has no trace: V8 has the calls of whoever runs, and nobody does when the last task has ended. Natively it is the one that stopped last
+# among those that still wait. The functions, without what a line of the source needs around it.
+ONLY_NATIVE = {('deadlocks.tw', 'a task ends last'): ['receive', '<script>']}
 # A program of several files in C, and a small function that each of them has a copy of.
 MANY = 400
 SEVERAL_FILES = """use @std.proc
@@ -82,10 +87,14 @@ MISTAKES = [
      '  memset(e->message + length, 0, size);', 'tasks.tw', 'awaited'),
     ('waiting for a task gives the trace of who waits', 'O2', 'twinkle_tasks.c', r'(  struct tw_trace trace = trace_of\(f\);\n)(?=  if \(is_spawned)',
      r'\1  tw_trace_calls(&trace, __builtin_frame_address(0), TW_STATE);\n', 'tasks.tw', 'awaited twice'),
+    ('a deadlock has the trace of the first one that waits', 'O2', 'twinkle_loop.c', r't->stopped > last->stopped', 't->stopped < last->stopped', 'deadlocks.tw', 'the program waits first'),
     ('the innermost frame is lost', 'O2', 'twinkle_trace.c', r'add_returns\(trace, frame,',
      'add_returns(trace, **(void *const *const *)frame,', 'traps.tw', 'error|divide'),
     ('an overflow has the calls of its handler', 'O0', 'twinkle_trace.c', r'add_returns\(trace, \(const uint64_t \*\)frame,',
      'add_returns(trace, __builtin_frame_address(0),', 'overflow.tw', ''),
+    ('a program goes on after a failed `try`', 'O2', 'twinkle_trace.c', r'if \(__atomic_load_n\(&failed_try, __ATOMIC_ACQUIRE\)\) .*', '', 'top_level/main.tw', 'a value'),
+    ('an exit in a `defer` hides a failed `try`', 'O2', 'twinkle_host.h', r'\n  tw_end_after_try\(\);', '', 'top_level/main.tw', 'an exit in a defer'),
+    ('an error in a `defer` hides a failed `try`', 'O2', 'twinkle_trace.c', r'if \(f\) message = .*', '', 'top_level/main.tw', 'an error in a defer'),
     ('a program does without its colors', 'O2', 'renderer', r'NO_COLOR', 'NO_COLOUR', 'traps.tw', 'divide'),
 ]
 
@@ -105,6 +114,8 @@ def wrong_names(what, text, program, case):
     if names != FUNCTIONS.get((program, case), names):
         problems.append(f'{what}: the functions are {names}')
     for name, file, line in re.findall(r'^  at (\S+) \((\S+\.tw):(\d+):\d+\)$', text, re.M):
+        if name == '$combined_init':
+            continue  # it calls the statements of one module after the other, and has no place of its own
         with open(f'{TRACES}/{file}') as f:
             before = f.read().split('\n')[:int(line)]
         # What is in a function is indented, and so are the lines of a long statement outside.
@@ -168,7 +179,12 @@ class Check:
                 if mode and build == 'check':
                     continue  # it has no collector
                 got = shown(natively([exe, case]), False, environment)
-                problems += differences(f'{program} {case}, {build}{mode}', got, self.wanted(program, case))
+                want = self.wanted(program, case)
+                if names := ONLY_NATIVE.get((program, case)):
+                    found = re.findall(r'^  at (\S+)', got[1], re.M)
+                    problems += [] if found == names else [f'{program} {case}, {build}{mode}: the functions are {found}']
+                    got, want = [(out, err.split('\n')[0], code) for out, err, code in (got, want)]
+                problems += differences(f'{program} {case}, {build}{mode}', got, want)
             problems += wrong_names(f'{program} {case}, {build}', got[1], program, case)
         if build == 'check':
             return problems

@@ -28,6 +28,17 @@ fn listener() Listener {
   net.listen("127.0.0.1", 0).unwrap()
 }
 
+// All programs of the machine get their ports from one row, and it comes round when somebody uses many. Then macOS gives one that is in use here
+// also to a program that listens on "::", and the clients of that one can come to us. Our own connection ends with the listener.
+fn belong_together(a: Conn, b: Conn) Result<Void, String> {
+  sent := a.write("both ends".utf8_bytes(), far)
+  came := b.read(9, far).map(text)
+  if sent.is_err() or came != .Ok("both ends") {
+    return .Err("another program has connected to the port of this test: ${outcome(sent)}, ${came}")
+  }
+  .Ok
+}
+
 // Runs `work` with both sides of a new connection.
 fn with_pair(work: fn(Conn, Conn) Result<Void, String>) Result<Void, String> {
   l := listener()
@@ -35,6 +46,7 @@ fn with_pair(work: fn(Conn, Conn) Result<Void, String>) Result<Void, String> {
   a := net.connect("127.0.0.1", l.port(), far).unwrap()
   b := accepted.await()
   l.stop()
+  try belong_together(a, b)
   result := work(a, b)
   a.close()
   b.close()
@@ -95,7 +107,7 @@ fn start<T>(begun: Channel<Bool>, work: fn() T) Task<T> {
   })
 }
 
-// Until `count` tasks have begun, and each has come to where it waits.
+// Until `count` tasks have begun. Most of them wait then, but the tests must hold for one that comes later as well.
 fn until_they_wait(begun: Channel<Bool>, count: Int) Void {
   for _ in 0..count {
     begun.recv().unwrap()
@@ -126,18 +138,27 @@ pub fn suite() runner.Suite {
             results
           })
 
-          // Each byte is the number of its writer, and they came in their order.
+          // Each byte is the number of its writer. Nobody knows which of them came first.
+          order: Vector<Int> = []
           total := 0
           for true {
             more := b.read(65536, far).unwrap()
             if more.is_empty() {
               break
             }
-            try assert.equal(more[0].to_int(), total / size)
+
+            // What is read at once is from one writer, or from two where one ends and the next one begins.
+            for at in [0, more.len() - 1] {
+              piece := (total + at) / size
+              if piece == order.len() {
+                order = .append(more[at].to_int())
+              }
+              try assert.equal(more[at].to_int(), order[piece])
+            }
             total = total + more.len()
-            try assert.equal(more[more.len() - 1].to_int(), (total - 1) / size)
           }
           try assert.equal(total, 3 * size)
+          try assert.equal(order.sort(), [0, 1, 2])
           assert.equal(closer.await(), ["ok", "ok", "ok"])
         })
       },
@@ -244,19 +265,25 @@ pub fn suite() runner.Suite {
           try assert.is_true(task.await())
         }
         try assert.is_true(l.accept().is_none())
-        with_pair(fn(a, _b) {
+        with_pair(fn(a, b) {
           waits := [
             start(begun, fn() { outcome(a.read(1, far)) }),
             start(begun, fn() { outcome(a.read(1, far)) }),
             start(begun, fn() { outcome(a.write(Vector.make(too_MUCH, 'x'), far)) }),
+          ]
+          until_they_wait(begun, 3)
+
+          // The large write has begun, and will not end. This one is behind it.
+          try assert.equal(b.read(1, far).map(text), .Ok("x"))
+          waits = .append(
             start(
               begun,
               fn() {
                 outcome(a.write([1], far))
               },
             ),
-          ]
-          until_they_wait(begun, 4)
+          )
+          until_they_wait(begun, 1)
           a.close()
           for task in waits {
             try assert.equal(task.await(), "the connection is closed")
@@ -349,18 +376,13 @@ pub fn with_little_data() runner.Suite {
       },
     )
     .test(
-      "readers get their turn in order",
+      "readers at once get what they asked for",
       fn() {
         with_pair(fn(a, b) {
           got: Channel<String> = Channel.bounded(10)
           begun: Channel<Bool> = Channel.new()
-          for n in 0..10 {
-            start(
-              begun,
-              fn() {
-                got.send("${n}${text(a.read(1, far).unwrap())}")
-              },
-            )
+          for _ in 0..10 {
+            start(begun, fn() { got.send(text(a.read(1, far).unwrap())) })
           }
           until_they_wait(begun, 10)
           b.write("abcdefghij".utf8_bytes(), far).unwrap()
@@ -370,7 +392,7 @@ pub fn with_little_data() runner.Suite {
           all := collect _ in 0..10 {
             got.recv().unwrap()
           }
-          assert.equal(all.join(" "), "0a 1b 2c 3d 4e 5f 6g 7h 8i 9j")
+          assert.equal(all.sort().join(""), "abcdefghij")
         })
       },
     )

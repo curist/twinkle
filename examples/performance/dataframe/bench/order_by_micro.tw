@@ -31,12 +31,12 @@ fn bench_n(n: Int) Void {
   println("sort values : ${elapsed1}ms (checksum ${sorted_values.len()})")
 
   start2 := time.now()
-  sorted_idx := idx.sort_by(fn(a, b) { Int.compare(a, b) })
+  sorted_idx := idx.sort_by(fn(a, b) { a.compare(b) })
   elapsed2 := time.now() - start2
   println("sort idx id: ${elapsed2}ms (checksum ${sorted_idx.len()})")
 
   start3 := time.now()
-  sorted_by_key := idx.sort_by(fn(a, b) { Int.compare(keys[a], keys[b]) })
+  sorted_by_key := idx.sort_by(fn(a, b) { keys[a].compare(keys[b]) })
   elapsed3 := time.now() - start3
   println("sort idx key: ${elapsed3}ms (checksum ${sorted_by_key.len()})")
 

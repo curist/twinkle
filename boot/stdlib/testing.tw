@@ -18,6 +18,9 @@
 use @std.proc
 use @std.time
 
+// Whether the host tells the user how many tests passed, failed and were left out. `twk test` does, for all programs together.
+extern twinkle_runtime fn tests_ran(passed: Int, failed: Int, left_out: Int) Bool
+
 /// A single named test. `run` returns `.Ok` on success or `.Err(message)` on
 /// failure.
 pub type Test = .{ name: String, run: fn() Result<Void, String> }
@@ -34,8 +37,8 @@ pub type Report = { Compact, Verbose, Costs }
 /// the `report` says.
 pub type RunOptions = .{ filter: String?, color: Bool, report: Report }
 
-// How many tests of a run passed, failed, and were filtered out.
-type RunStats = .{ total: Int, passed: Int, failed: Int, filtered: Int }
+/// How many tests of a run passed, failed, and were filtered out, for `totals`.
+pub type RunStats = .{ total: Int, passed: Int, failed: Int, filtered: Int }
 
 type FailedTest = .{ suite_name: String, test_name: String, message: String }
 
@@ -167,7 +170,9 @@ pub fn run(s: Suite) Bool {
 
 /// Run `s` with explicit `opts`. Returns true when no test failed.
 pub fn run_with(s: Suite, opts: RunOptions) Bool {
-  run_suites([s], opts).failed == 0
+  st := run_suites([s], opts)
+  println(totals(st, opts.color))
+  st.failed == 0
 }
 
 fn print_suite_header(opts: RunOptions, s: Suite) Void {
@@ -191,7 +196,7 @@ fn print_suite_summary(opts: RunOptions, passed: Int, failed: Int, filtered: Int
   }
 
   if filtered > 0 {
-    summary = "${summary}, ${dim(opts.color, "${filtered} filtered out")}"
+    summary = "${summary}, ${dim(opts.color, "${filtered} left out")}"
   }
 
   println("  ${summary}")
@@ -355,21 +360,27 @@ pub fn run_all(suites: Vector<Suite>) Void {
 
 /// Like `run_all`, but tells whether all tests passed instead of ending the program, for one that has to clean up first.
 pub fn all_pass(suites: Vector<Suite>) Bool {
-  run_suites(suites, default_options()).failed == 0
+  run_and_tell(suites, default_options()).failed == 0
 }
 
-fn print_totals(opts: RunOptions, total: Int, passed: Int, failed: Int, filtered: Int) Void {
-  line := "Ran ${total} tests: ${passed} passed"
+/// The last line of a report, which says how many tests ran, failed and were left out by the filter.
+pub fn totals(stats: RunStats, color: Bool) String {
+  ran := stats.passed + stats.failed
+  line := "Ran ${ran} ${if ran == 1 {
+    "test"
+  } else {
+    "tests"
+  }}: ${stats.passed} passed"
 
-  if failed > 0 {
-    line = "${line}, ${red(opts.color, "${failed} failed")}"
+  if stats.failed > 0 {
+    line = "${line}, ${red(color, "${stats.failed} failed")}"
   }
 
-  if filtered > 0 {
-    line = "${line}, ${dim(opts.color, "${filtered} filtered out")}"
+  if stats.filtered > 0 {
+    line = "${line}, ${dim(color, "${stats.filtered} left out")}"
   }
 
-  println(bold(opts.color, line))
+  bold(color, line)
 }
 
 // Runs every suite and prints the combined report.
@@ -402,14 +413,24 @@ fn run_suites(suites: Vector<Suite>, opts: RunOptions) RunStats {
     opts.print_failures(failures)
   }
 
-  opts.print_totals(total, passed, failed, filtered)
   RunStats.{ total, passed, failed, filtered }
 }
 
 /// Run every suite with explicit `opts` and exit the process non-zero if any
 /// test failed.
 pub fn run_all_with(suites: Vector<Suite>, opts: RunOptions) Void {
-  if run_suites(suites, opts).failed > 0 {
+  if run_and_tell(suites, opts).failed > 0 {
     proc.exit(1)
   }
+}
+
+// Runs all the suites of a program, and tells the host or the user how many tests there were.
+fn run_and_tell(suites: Vector<Suite>, opts: RunOptions) RunStats {
+  st := run_suites(suites, opts)
+
+  if !twinkle_runtime.tests_ran(st.passed, st.failed, st.filtered) {
+    println(totals(st, opts.color))
+  }
+
+  st
 }

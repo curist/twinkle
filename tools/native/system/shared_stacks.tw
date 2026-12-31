@@ -1,0 +1,180 @@
+// Tasks that share the addresses of their stacks (tools/native/twinkle_ranges.c), for stack_check.py. What a case prints does not depend on
+// who is first.
+//
+//   shared_stacks CASE COUNT
+use @std.proc
+
+count := proc.args().get(2).and_then(fn(s) { Int.from_string(s) }).unwrap_or(0)
+
+type Node = .{ name: String, below: Vector<Int> }
+
+// Waits at the bottom. Each call has a number and an object that nobody else holds, and needs both afterwards.
+fn wait_deep(depth: Int, gate: Channel<Int>) Int {
+  if depth == 0 {
+    return gate.recv().unwrap_or(1)
+  }
+  own := Node.{ name: "level ${depth}", below: [depth, depth + 1] }
+  got := wait_deep(depth - 1, gate)
+  if own.name != "level ${depth}" or own.below != [depth, depth + 1] {
+    error("a call at ${depth} has lost what it had")
+  }
+  got + own.below[1] - depth
+}
+
+fn too_deep(n: Int) Int {
+  if n < 0 {
+    0
+  } else {
+    (too_deep(n + 1) ^ n) + 1
+  }
+}
+
+case proc.args().get(1).unwrap_or("") {
+  "waiting" => {
+    gate: Channel<Int> = Channel.new()
+    all := collect n in 0..count {
+      Task.spawn(fn() {
+        _ := gate.recv()
+        n
+      })
+    }
+    Task.yield()
+    gate.close()
+    sum := 0
+    for t in all {
+      sum = sum + t.await()
+    }
+    println(sum == count * (count - 1) / 2)
+  },
+  // Each depth, so that copies have all sizes.
+  "deep" => {
+    gate: Channel<Int> = Channel.new()
+    all := collect n in 0..count {
+      Task.spawn(fn() { wait_deep(n * 7 % 50, gate) })
+    }
+    for _ in 0..3 {
+      Task.yield()
+    }
+    gate.close()
+    for t, n in all {
+      if t.await() != 1 + n * 7 % 50 {
+        println("task ${n} is wrong")
+      }
+    }
+    println("all right")
+  },
+  // One is much deeper than what a range keeps, and all go on again and again.
+  "very deep" => {
+    gates: Vector<Channel<Int>> = collect _ in 0..count {
+      Channel.new()
+    }
+    all := collect gate, n in gates {
+      Task.spawn(fn() {
+        sum := 0
+        for _ in 0..3 {
+          sum = sum
+            + wait_deep(
+              if n == 0 {
+                20000
+              } else {
+                n
+              },
+              gate,
+            )
+        }
+        sum
+      })
+    }
+    for _ in 0..3 {
+      for gate in gates {
+        _ := gate.send(0)
+      }
+    }
+    sum := 0
+    for t in all {
+      sum = sum + t.await()
+    }
+    println(sum == 3 * (20000 + count * (count - 1) / 2))
+  },
+  // They go on in other orders than they stopped in, and each answers for itself.
+  "any order" => {
+    ways := collect _ in 0..count {
+      Channel.bounded(1)
+    }
+    answers: Channel<Int> = Channel.new()
+    for way, n in ways {
+      Task.spawn(fn() {
+        own := "task ${n}"
+        for asked in way {
+          _ := answers.send(if own == "task ${n}" {
+            asked * 1000 + n
+          } else {
+            -1
+          })
+        }
+      })
+    }
+    for step in [1, count - 1, 7, 13] {
+      sum := 0
+      for i in 0..count {
+        _ := ways[i * step % count].send(step)
+      }
+      for _ in 0..count {
+        sum = sum + answers.recv().unwrap_or(0)
+      }
+      println(sum == count * step * 1000 + count * (count - 1) / 2)
+    }
+    for way in ways {
+      way.close()
+    }
+  },
+  // What others had is there after one ran out of stack, or failed, where they have theirs.
+  "overflows" => {
+    gate: Channel<Int> = Channel.new()
+    all := collect n in 0..count {
+      Task.spawn(fn() { wait_deep(n % 9, gate) })
+    }
+    Task.yield()
+    for _ in 0..3 {
+      case Task.spawn(fn() { too_deep(0) }).try_await() {
+        .Ok(_) => println("no overflow"),
+        .Err(m) => println(m),
+      }
+      case Task.spawn(fn() Int { error("failed") }).try_await() {
+        .Ok(_) => println("no error"),
+        .Err(m) => println(m),
+      }
+    }
+    gate.close()
+    sum := 0
+    for t, n in all {
+      sum = sum + t.await() - n % 9
+    }
+    println(sum == count)
+  },
+  // Nobody can go on. The one that stopped last has to be shown, and its stack is aside, because another one ran there and ended. The top level
+  // has ended too, or it could be the one that stopped last.
+  "deadlock" => {
+    gate: Channel<Int> = Channel.new()
+    arrived: Channel<Int> = Channel.bounded(count)
+    for n in 0..count {
+      Task.spawn(fn() {
+        _ := arrived.send(n)
+        waits_for_ever(gate, n)
+      })
+    }
+    Task.spawn(fn() {
+      for _ in 0..count {
+        _ := arrived.recv()
+      }
+      for _ in 0..5 {
+        Task.yield()
+      }
+    })
+  },
+  _ => println("no such case"),
+}
+
+fn waits_for_ever(gate: Channel<Int>, n: Int) Int {
+  gate.recv().unwrap_or(n) + 1
+}

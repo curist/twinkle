@@ -22,7 +22,7 @@ fn num_islands(grid: Vector<Vector<Int>>) Int {
       start := r * cols + c
 
       if grid[r][c] == 1 and !visited.contains(start) {
-        count = count + 1
+        count = .inc()
         visited = .insert(start)
         stack: Vector<Int> = [start]
 
@@ -54,7 +54,8 @@ fn num_islands(grid: Vector<Vector<Int>>) Int {
 }
 
 pub fn suite() {
-  runner.suite("0200 number-of-islands")
+  runner
+    .suite("0200 number-of-islands")
     .test(
       "single large island",
       fn() {

@@ -446,6 +446,7 @@ fn general_completions(snap: SemanticSnapshot, prefix: String, offset: Int) Vect
     "collect",
     "defer",
     "extern",
+    "test",
   ]
 
   for kw in keywords {
@@ -468,6 +469,11 @@ fn general_completions(snap: SemanticSnapshot, prefix: String, offset: Int) Vect
     .Some(e) => {
       // Functions
       for name in e.function_bindings.keys() {
+        // A test, as `test "name"`, which nobody can call.
+        if name.contains("\"") {
+          continue
+        }
+
         if prefix == "" or name.starts_with(prefix) {
           sig := e.lookup_function(name)
           detail: String? = case sig {

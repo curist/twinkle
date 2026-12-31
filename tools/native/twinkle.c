@@ -1,6 +1,6 @@
 // The part of the runtime that is the same for all programs: linear memory, errors, start and end. The
 // memory for objects is in twinkle_heap.c, and twinkle_scheduler.h says where stacks and tasks are.
-#include "twinkle.h"
+#include "twinkle_threads.h"
 
 #include <sys/mman.h>
 #include <sys/random.h>
@@ -18,7 +18,44 @@ uint64_t tw_allocations;
 uint64_t tw_allocated;
 #endif
 
+#ifdef TW_CHECK_ENDS
+#include "twinkle_end_check.h"
+#else
+#define tw_meet_at_end() ((void)0)
+#define tw_check_first(is_first) ((void)0)
+#endif
+
+static struct tw_thread *ends;
+
+bool tw_ends_program(const struct tw_thread *thread) { return thread && __atomic_load_n(&ends, __ATOMIC_ACQUIRE) == thread; }
+
+#ifdef TW_CHECK_STOPS
+void tw_check_ends(void) {
+  if (!tw_ends_program(TW_STATE->room.thread)) tw_wrong("another thread ends the program already");
+}
+#endif
+
+void tw_only_one_ends(void) {
+  struct tw_thread *me = TW_STATE->room.thread, *nobody = 0;
+  if (tw_ends_program(me)) return;
+  tw_meet_at_end();
+  if (__atomic_compare_exchange_n(&ends, &nobody, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    tw_check_first(true);
+    tw_keep_output();
+    return;
+  }
+  tw_check_first(false);
+  // The program is about to end. This thread may have locks that others wait for. The one that ends it only needs the one of the output.
+  tw_give_output();
+#ifdef TW_CHECK_STOPS
+  if (me->has_output) tw_wrong("a thread that never goes on has the lock of the output");
+#endif
+  for (;;) pause();
+}
+
 _Noreturn void tw_exit(int code) {
+  tw_only_one_ends();
+  tw_check_ends();
   tw_flush_output();
 #ifdef TW_COUNT
   fprintf(stderr, "allocations: %" PRIu64 ", bytes: %" PRIu64 "\n", tw_allocations, tw_allocated);
@@ -67,20 +104,20 @@ int32_t tw_memory_grow(int32_t pages) {
 
 void tw_random_bytes(void *to, size_t size) {
   // From the system in larger pieces, because each call of it takes long.
-  struct tw_state *state = TW_STATE;
+  struct tw_thread *me = TW_STATE->room.thread;
   tw_need_room();
-  if (size > sizeof state->random) tw_die("internal: too many random bytes at once");
-  if (state->random_left < size) {
+  if (size > sizeof me->random) tw_die("internal: too many random bytes at once");
+  if (me->random_left < size) {
 #ifdef TW_COUNTING
     // Any numbers that are the same each time. The hashes of dicts use them, and with that their trees.
-    for (size_t i = 0; i < sizeof state->random; i++) state->random[i] = (char)(i * 167 + 13 + i / 7);
+    for (size_t i = 0; i < sizeof me->random; i++) me->random[i] = (char)(i * 167 + 13 + i / 7);
 #else
-    if (getentropy(state->random, sizeof state->random)) tw_trap("the system has no random numbers");
+    if (getentropy(me->random, sizeof me->random)) tw_trap("the system has no random numbers");
 #endif
-    state->random_left = sizeof state->random;
+    me->random_left = sizeof me->random;
   }
-  state->random_left -= (uint32_t)size;
-  char *at = state->random + state->random_left;
+  me->random_left -= (uint32_t)size;
+  char *at = me->random + me->random_left;
   memcpy(to, at, size);
   memset(at, 0, size);
 }

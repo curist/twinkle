@@ -157,7 +157,7 @@ pub fn suite() runner.Suite {
     .test(
       "validate rejects non-.tw entry",
       fn() {
-        cfg := try config.parse("[test]\nentries = [\"tests/main.txt\"]\n")
+        cfg := try config.parse("[project]\nentries = [\"tests/main.txt\"]\n")
         case cfg.validate() {
           .Ok(_) => .Err("expected non-.tw rejection"),
           .Err(_) => .Ok,
@@ -198,24 +198,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "entry_paths resolves entries against the project root",
-      fn() {
-        cfg := try config.parse("[test]\nentries = [\"tests/main.tw\"]\n")
-        paths := cfg.entry_paths("/proj")
-        try assert.equal(paths.len(), 1)
-        try assert.equal(paths[0], "/proj/tests/main.tw")
-        .Ok
-      },
-    )
-    .test(
-      "entry_paths is empty when no entries are configured",
-      fn() {
-        cfg := config.empty()
-        try assert.equal(cfg.entry_paths("/proj").len(), 0)
-        .Ok
-      },
-    )
-    .test(
       "a project without entries takes its own from the file above",
       fn() {
         cfg := try load_at(
@@ -234,6 +216,28 @@ pub fn suite() runner.Suite {
         try assert.equal(cfg.project_entries, ["main.tw"])
         try assert.equal(cfg.test_entries, ["tests/main.tw"])
         assert.equal(cfg.lib_entries, ["lib.tw"])
+      },
+    )
+    .test(
+      "an entry of [test] can be a folder, which belongs to the project that it is or is in",
+      fn() {
+        files := [
+          ("twinkle.toml", "[test]\nentries = [\"inner\", \"inner/some\", \"other\"]\n"),
+          ("inner/twinkle.toml", ""),
+        ]
+        try assert.equal(
+          (try load_at("folders", ".", files)).test_entries,
+          ["inner", "inner/some", "other"],
+        )
+        try assert.equal((try load_at("folders", "inner", files)).test_entries, [".", "some"])
+
+        for entry in ["", "/folder", "../folder"] {
+          cfg := try config.parse("[test]\nentries = [\"${entry}\"]")
+          try assert.is_err(cfg.validate())
+        }
+
+        cfg := try config.parse("[project]\nentries = [\"folder\"]")
+        assert.is_err(cfg.validate())
       },
     )
     .test(
@@ -281,7 +285,10 @@ pub fn suite() runner.Suite {
         above := ("twinkle.toml", "nonsense")
         case load_at("malformed", "inner", [above, ("inner/twinkle.toml", "")]) {
           .Ok(_) => return .Err("expected an error"),
-          .Err(msg) => try assert.is_true(msg.contains("malformed/twinkle.toml: malformed line")),
+          .Err(msg) => {
+            try assert.is_true(msg.contains("/twinkle.toml: malformed line"))
+            try assert.is_false(msg.contains("inner/twinkle.toml"))
+          },
         }
 
         own := ("inner/twinkle.toml", "[project]\nentries = [\"main.tw\"]\n")

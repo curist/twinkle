@@ -6,6 +6,8 @@ use compiler.core_fold.{map_children}
 use compiler.core_ir.{CoreExpr, CorePattern, MatchArm}
 use compiler.lower_core.context.{ExprOut, LowerCtx, trap, unexpected}
 use compiler.lower_core.helpers.{local_expr, return_expr, variant_expr, variant_pattern, void_expr}
+use compiler.lower_core.strings
+use compiler.lower_core.try_end
 use compiler.mono_type.{MonoType}
 use lib.source.span.{Span}
 
@@ -102,7 +104,15 @@ pub fn lower_try(
       // An error that cannot exist needs no place in the result of this function.
       err_body := case r.ctx.type_map[operand.id] {
         .Some(.Result(_, .Never)) => trap("unreachable", ctx, s),
-        _ => return_expr(.Some(err_value), s),
+        _ => if ctx.is_outside {
+          error := local_expr(err_local_out.local, err_ty, s)
+          text := strings.text_of(ctx, operand.id, error, err_ty, s)
+          shown := try_end.leave(text.ctx, text.expr, s)
+          ctx = shown.ctx
+          shown.expr
+        } else {
+          return_expr(.Some(err_value), s)
+        },
       }
       err_arm := MatchArm.{ pattern: err_pattern, body: err_body }
       .{ expr: .{ kind: .Match(r.expr, [ok_arm, err_arm]), ty: ok_ty, span: s }, ctx }
@@ -127,7 +137,17 @@ pub fn lower_try(
       some_arm := MatchArm.{ pattern: some_pattern, body: some_body }
       none_pattern := variant_pattern(none_ref.tid, none_ref.vid, [])
       none_value := variant_expr(none_ref.tid, none_ref.vid, [], ret_ty, s)
-      none_arm := MatchArm.{ pattern: none_pattern, body: return_expr(.Some(none_value), s) }
+
+      // Only in a test, see `TryErrors`.
+      none_body := if ctx.is_outside {
+        text := CoreExpr.{ kind: .LitStr("`try` met `.None`"), ty: .String, span: s }
+        shown := try_end.leave(ctx, text, s)
+        ctx = shown.ctx
+        shown.expr
+      } else {
+        return_expr(.Some(none_value), s)
+      }
+      none_arm := MatchArm.{ pattern: none_pattern, body: none_body }
       .{ expr: .{ kind: .Match(r.expr, [some_arm, none_arm]), ty: inner_ty, span: s }, ctx }
     },
     _ => unexpected(s, "try requires Result or Option type"),

@@ -1,4 +1,4 @@
-// Nobody can go on. The trace is the one of whoever was the last to wait.
+// Nobody can go on. The trace is the one of whoever stopped last among those that still wait.
 use @std.proc
 use @std.time
 

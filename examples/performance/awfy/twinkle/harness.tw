@@ -19,7 +19,7 @@ fn run_one(b: Benchmark) {
   warm_sink := 0
   for w < b.warmup {
     warm_sink = warm_sink ^ b.run(b.size)
-    w = w + 1
+    w = .inc()
   }
   if warm_sink == 0x7fffffffffffffff {
     println("unreachable ${warm_sink}")
@@ -30,7 +30,7 @@ fn run_one(b: Benchmark) {
   checksum := 0
   for i < b.iters {
     checksum = b.run(b.size)
-    i = i + 1
+    i = .inc()
   }
   elapsed := time.now() - start
 

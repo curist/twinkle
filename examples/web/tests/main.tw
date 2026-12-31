@@ -254,6 +254,28 @@ suite := runner
     },
   )
   .test(
+    "of all who delete a user at the same time, one hears that there was one",
+    fn() {
+      ids := 1..501
+      u := users.in_memory(collect id in ids {
+        "user ${id}"
+      })
+      at_once := collect _ in 0..8 {
+        Task.spawn(fn() {
+          found := 0
+          for id in ids {
+            if u.remove(id) {
+              found = .inc()
+            }
+          }
+          found
+        })
+      }
+      found := at_once.map(fn(task) { task.await() })
+      assert.equal(found.fold(0, fn(a, b) { a + b }), 500)
+    },
+  )
+  .test(
     "the seconds as events, until the client leaves",
     fn() {
       pauses: Cell<Vector<Int>> = Cell.new([])

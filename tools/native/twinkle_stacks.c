@@ -13,56 +13,71 @@
 // without memory: Linux may give 2 MB at once where so much fits into one piece of address space, which is far too much
 // for most tasks. So stacks end in the middle between two such places, and the first half of that comes in small pages.
 _Static_assert(TW_BEHIND % ((uintptr_t)2 << 20) == (uintptr_t)1 << 20, "a stack ends where a large page does");
-// So many are kept for the next tasks, if no call went deeper than this. Others go back to the system, with the
-// memory that they used, or a program would hold for ever what a deep recursion once needed.
-#define KEPT_DEPTH ((size_t)256 << 10)
+
+// Ranges come in groups, since asking for one alone takes as long as for many. This is the first of a group that nobody has got yet, and in the
+// bits that are 0 in such an address how many there are from it on. Whoever ends the program may have any of the locks, so there is none here.
+#define GROUP 64
+static uintptr_t unused_ranges;
+
+// The start of a new range that nobody may touch yet, or 0.
+static uintptr_t new_range(void) {
+  uintptr_t unused = __atomic_load_n(&unused_ranges, __ATOMIC_RELAXED), next;
+  do {
+    next = (unused & (TW_SPAN - 1)) > 1 ? unused + TW_SPAN - 1 : 0;
+  } while (unused && !__atomic_compare_exchange_n(&unused_ranges, &unused, next, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+  if (unused) return unused & -TW_SPAN;
+  // Some processors and limits leave fewer addresses than for a whole group. Then one at a time, or nothing would be left for objects and threads.
+  for (uintptr_t count = GROUP; count; count = count > 1 ? 1 : 0) {
+    // Of one more than wanted, the others start at a multiple of TW_SPAN. The rest goes back.
+    size_t most = (count + 1) * TW_SPAN;
+    char *from = mmap(0, most, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (from == MAP_FAILED) continue;
+    tw_leave_out_of_dumps(from, most);
+    char *first = (char *)(((uintptr_t)from + TW_SPAN - 1) & -TW_SPAN), *end = first + count * TW_SPAN;
+    if (first > from) munmap(from, (size_t)(first - from));
+    if (from + most > end) munmap(end, (size_t)(from + most - end));
+    if (count == 1) return (uintptr_t)first;
+    uintptr_t none = 0;
+    // Two threads can ask at the same time, and one of them is late.
+    if (!__atomic_compare_exchange_n(&unused_ranges, &none, (uintptr_t)first + TW_SPAN + count - 1, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+      munmap(first + TW_SPAN, (count - 1) * TW_SPAN);
+    }
+    return (uintptr_t)first;
+  }
+  return 0;
+}
 
 // Null if the system has no addresses for it.
 struct tw_state *tw_new_stack(void) {
-  // Of so many addresses, some TW_SPAN start at a multiple of it. The others go back.
-  size_t most = 2 * TW_SPAN;
-  char *from = mmap(0, most, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
-  if (from == MAP_FAILED) return 0;
-  char *range = (char *)(((uintptr_t)from + TW_SPAN - 1) & -TW_SPAN), *end = from + most;
-  // If both halves would do: some systems go up and others go down, and there should be no hole between two stacks, which
-  // nobody could use. Then the parts of both that cannot be touched are also only one piece for the system.
-  if (range == from && end == tw_tasks.last_range) range += TW_SPAN;
-  if (range > from && munmap(from, (size_t)(range - from))) return 0;
-  if (end > range + TW_SPAN && munmap(range + TW_SPAN, (size_t)(end - range - TW_SPAN))) return 0;
-  tw_tasks.last_range = range;
-  tw_leave_out_of_dumps(range, TW_SPAN);
+  uintptr_t range = new_range();
+  if (!range) return 0;
+#ifdef TW_CHECK_STOPS
+  static uintptr_t last;
+  if (__atomic_exchange_n(&last, range, __ATOMIC_RELAXED) == range) tw_wrong("a range is given out twice");
+#endif
   struct tw_state *stack = (struct tw_state *)(range + TW_SPAN - TW_BEHIND) - 1;
   return mprotect(tw_start_of_stack(stack), TW_STACK_SIZE, PROT_READ | PROT_WRITE) ? 0 : stack;
-}
-
-struct tw_state *tw_get_stack(void) {
-  if (tw_tasks.kept_count) return tw_tasks.kept_stacks[--tw_tasks.kept_count];
-  tw_tasks.new_stacks++;
-  struct tw_state *stack = tw_new_stack();
-  if (stack) return stack;
-  char message[160];
-  snprintf(message, sizeof message, "the system gives no address space for the stack of another task (%u wait)", tw_tasks.count);
-  tw_die(tw_tasks.count ? message : "no address space for the stack");
 }
 
 // A stack that was not used is full of zeros, and no function leaves so many in a row, except for large arrays.
 #ifdef TW_ASAN
 __attribute__((no_sanitize("address")))
 #endif
-static bool was_deep(const struct tw_state *stack) {
-  const uint64_t *words = (const uint64_t *)((const char *)(stack + 1) - KEPT_DEPTH);
+bool tw_was_deep(const struct tw_state *stack) {
+  const uint64_t *words = (const uint64_t *)((const char *)(stack + 1) - TW_KEPT_DEPTH);
   uint64_t any = 0;
   for (int i = 0; i < 64; i++) any |= words[i];
   return any;
 }
 
-void tw_give_back_stack(struct tw_state *stack) {
-  if (tw_tasks.kept_count < KEPT_STACKS && !was_deep(stack)) tw_tasks.kept_stacks[tw_tasks.kept_count++] = stack;
-  else {
-    tw_forget_state();
-    tw_forget_stack();
-    munmap((void *)((uintptr_t)stack & -TW_SPAN), TW_SPAN);
+// New memory at the same addresses takes the place of the old one, or a program would hold for ever what a deep recursion once needed. The
+// page tables go too.
+void tw_empty_stack(struct tw_state *stack) {
+  char *from = tw_start_of_stack(stack), *to = (char *)(stack + 1) - TW_KEPT_DEPTH;
+  if (mmap(from, (size_t)(to - from), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED, -1, 0) != from) {
+    tw_die("the system gives no new memory for a stack");
   }
+  tw_leave_out_of_dumps(from, (size_t)(to - from));
 }
 
 // ── Overflows ─────────────────────────────────────────────────────────────────────────────
@@ -73,6 +88,8 @@ void tw_give_back_stack(struct tw_state *stack) {
 static _Noreturn void overflowed(void) {
   // The system would not report the next fault, and the program would hang there.
   if (TW_STATE->room.thread->handles_fault) tw_die("internal: the handler of an overflow has not returned");
+  // Code of ours asks for enough room before it takes one. Without this, all tasks would wait for the lock of one that has ended.
+  if (TW_STATE->room.thread->has_tasks || TW_STATE->room.thread->has_output) tw_die("internal: code of the runtime ran out of stack while it had a lock");
   tw_fail_with("stack overflow", strlen("stack overflow"), (const struct tw_trace *)tw_start_of_stack(TW_STATE));
 }
 
@@ -107,13 +124,13 @@ static void on_other_fault(int signal) {
   end_by(signal, message, sizeof message - 1);
 }
 
-static void on_fault_in_program(int signal, siginfo_t *info, void *context) {
+static void on_fault_in_program(const struct tw_thread *thread, int signal, siginfo_t *info, void *context) {
   // The handler has a stack of its own, without a state. Whom it interrupted is found from that one's stack pointer, which can be
   // in the guard already. That is in the same range.
   uintptr_t range = (uintptr_t)STACK_POINTER((ucontext_t *)context) & -TW_SPAN;
   struct tw_state *stack = (struct tw_state *)(range + TW_SPAN - TW_BEHIND) - 1;
   uintptr_t at = (uintptr_t)info->si_addr;
-  if (tw_report.message) {
+  if (tw_ends_program(thread)) {
     // While an error is shown. Without its trace it still says something.
     continue_with(context, TW_EMPTY_STACK(stack), tw_report_plainly);
     return;
@@ -145,7 +162,7 @@ static void on_fault(int signal, siginfo_t *info, void *context) {
       return;
     }
     t->handles_fault = 1;
-    on_fault_in_program(signal, info, context);
+    on_fault_in_program(t, signal, info, context);
     t->handles_fault = 0;
     return;
   }
@@ -174,8 +191,9 @@ static void start_last_function(void) {
 
 _Noreturn void tw_run_on_new_stack(void (*f)(void)) {
   TW_STATE->room.thread->last_function = f;
-  struct tw_state *stack = tw_get_stack();
-  *stack = (struct tw_state){0}; // not that of a task that used it before
+  // Whoever ends the program may have any of the locks, so this takes none.
+  struct tw_state *stack = tw_new_stack();
+  if (!stack) tw_report_plainly();
   tw_take_along(TW_STATE, stack);
 #ifdef TW_ASAN
   __sanitizer_start_switch_fiber(0, tw_start_of_stack(stack), TW_STACK_SIZE);
