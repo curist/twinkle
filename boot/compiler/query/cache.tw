@@ -27,6 +27,7 @@ use compiler.resolver.{OwnMethod, ResolvedEnv}
 use compiler.unused_imports.{UnusedImportResult}
 use lib.graph.dependency
 use lib.source.diagnostics.{DiagKind}
+use lib.source.disk
 use lib.source.span
 
 /// `source` is the text that the tree has its positions in.
@@ -133,6 +134,8 @@ pub type Store = .{
   // Source records keyed by file_id, retained so the debug backend can build the
   // twinkle.debug file table (path + inline source) without re-reading disk.
   file_records: Dict<Int, DebugFileRecord>,
+  // The files as they were read. The server begins a round of it for each message and each check.
+  disk: disk.Disk,
   // The environment that every module starts from, see `analyze.with_base_env`. It depends on
   // the compiler alone.
   base_env: resolver.ResolvedEnv?,
@@ -216,6 +219,7 @@ pub fn empty() Store {
     file_ids: Dict.new(),
     next_file_id: 0,
     file_records: Dict.new(),
+    disk: disk.empty(),
     base_env: .None,
   }
 }

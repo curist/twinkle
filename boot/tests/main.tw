@@ -76,6 +76,7 @@ use .suites.dict_number_keys_suite
 use .suites.dict_ownership_suite
 use .suites.dict_secrets_suite
 use .suites.discovery_suite
+use .suites.disk_suite
 use .suites.enum_containers_suite
 use .suites.enum_layout_suite
 use .suites.equality_matrix_suite
@@ -327,6 +328,7 @@ suites := [
   dict_hash_suite.suite(),
   check_command_suite.suite(),
   dict_keys_suite.suite(),
+  disk_suite.suite(),
   dict_number_keys_suite.suite(),
   dict_secrets_suite.suite(),
   dict_loops_suite.suite(),
