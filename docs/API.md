@@ -856,7 +856,6 @@ Process and environment.
 | `env` | `fn(name: String) Option<String>` | Environment variable lookup |
 | `cwd` | `fn() String` | Current working directory |
 | `exit` | `fn(code: Int) Never` | End the whole program with this exit code, also when a task calls it (see below) |
-| `set_running_test` | `fn(name: String?) String?` | For test runners: say which test runs from now on, and get the one before. While a test runs, `exit` prints its name, and never ends the program with the exit code 0 |
 | `command` | `fn(words: Vector<String>) Command` | A program and its arguments, with the environment and working directory of this process |
 | `.run()` | `fn(cmd: Command) Finished!RunError` | Start the program with an empty input, and wait for its end |
 
@@ -867,7 +866,8 @@ type RunError = { NotFound, PermissionDenied, Other(String) }
 ```
 
 `exit` ends all of the program. Everything printed before is written. Other tasks do not get to finish, whoever waits for the task that called it
-gets no answer, also not with `try_await`, and no `defer` runs. A task that only wants to end itself returns. A program that was started with
+gets no answer, also not with `try_await`, and no `defer` runs. A task that only wants to end itself returns.
+A test that calls it ends the whole test program, and the tests after it do not run. A program that was started with
 `.run()` goes on without this one. Where JavaScript runs the program, `run` returns the exit code and the process goes on. A library from `twk build --lib` has
 ended after it as well: the call of the export throws an error with the name `HostExit` and the `code`, and so does each later call.
 

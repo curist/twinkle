@@ -1,7 +1,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -30,12 +30,10 @@ let cases;
 const casesPath = () => (cases ??= compiled("cases", join(SYSTEM, "exit.tw")));
 
 /** Runs node with an input that stays open. Both outputs go to the same place. */
-function node(args, { input = "", env = {}, cwd } = {}) {
+function node(args, { input = "" } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn("sh", ["-c", 'exec node "$@" 2>&1', "sh", ...args], {
       stdio: ["pipe", "pipe", "inherit"],
-      env: { ...process.env, ...env },
-      cwd,
     });
     child.stdin.on("error", () => {}).write(input);
     let output = "";
@@ -216,21 +214,6 @@ _ := Task.spawn(fn() { proc.exit(3) }).try_await()
   const got = await inHost(outer, [inner]);
   assert.deepEqual(got, { code: 0, output: "the host goes on after 3\n" });
 });
-
-// --- a test that calls it is no success ---
-
-for (const [code, ends] of [["0", 1], ["7", 7]]) {
-  test(`exit: a test that calls proc.exit(${code}) fails the run`, async () => {
-    const project = mkdtempSync(join(folder, "tests-"));
-    writeFileSync(join(project, "twinkle.toml"), `[project]\nname = "some"\n\n[test]\nentries = ["tests.tw"]\n`);
-    cpSync(join(SYSTEM, "exit_in_test.tw"), join(project, "tests.tw"));
-    const twk = (args) => node([join(here, "node_main.mjs"), ...args], { env: { CODE: code, NO_COLOR: "1" }, cwd: project });
-    const message =
-      `.\nerror: the test some::in a task called proc.exit(${code}), which ended the program before all tests were done\n`;
-    assert.deepEqual(await twk(["run", "tests.tw"]), { code: ends, output: message });
-    assert.deepEqual(await twk(["test"]), { code: 1, output: message });
-  });
-}
 
 // --- libraries: the host goes on, and the library does not ---
 
