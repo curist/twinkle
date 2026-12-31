@@ -120,7 +120,7 @@ And what we left there:
   function for each format that has a name, and never a language of patterns.
 - **Names of months and days in languages.** `Weekday` has the English name for messages and for HTTP. Proposal: leave it to `Intl` in a browser, and to a package.
 - **Loose formats**, such as `31/1/26`. Nobody knows which number is the month. The two old formats of HTTP dates, which RFC 9110 wants servers to read, are left out
-  too: one has a year of two digits, whose meaning depends on today. A server that cannot read such a header answers as if it was not there, which is allowed.
+  too: one has a year of two digits, whose meaning depends on today. A server that cannot read such a header answers as if it was not there, so it only sends more than it had to.
 
 ---
 

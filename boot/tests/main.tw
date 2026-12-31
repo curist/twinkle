@@ -210,6 +210,7 @@ use .suites.stack_parse_suite
 use .suites.stale_results_suite
 use .suites.stdlib_buffer_suite
 use .suites.stdlib_crypto_suite
+use .suites.stdlib_date_suite
 use .suites.stdlib_heap_suite
 use .suites.stdlib_host_suite
 use .suites.stdlib_html_suite
@@ -224,6 +225,8 @@ use .suites.stdlib_path_suite
 use .suites.stdlib_queue_suite
 use .suites.stdlib_regexp_suite
 use .suites.stdlib_testing_suite
+use .suites.stdlib_time_of_day_suite
+use .suites.stdlib_timestamp_suite
 use .suites.string_edge_cases_suite
 use .suites.string_literal_suite
 use .suites.string_room_suite
@@ -424,6 +427,9 @@ suites := [
   last_hover_suite.suite(),
   lib_export_suite.suite(),
   stdlib_json_suite.suite(),
+  stdlib_date_suite.suite(),
+  stdlib_time_of_day_suite.suite(),
+  stdlib_timestamp_suite.suite(),
   stdlib_html_suite.suite(),
   stdlib_http_suite.suite(),
   stdlib_http_status_suite.suite(),

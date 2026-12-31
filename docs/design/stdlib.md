@@ -74,7 +74,8 @@ json.decode(value, json.list(json.field("name", json.string())))
 * **Logical paths.** All paths use `/` as separator. The host maps them to OS
   paths or virtual FS roots.
 
-* **Deterministic.** No clock, no randomness, no process spawning.
+* **Deterministic, but for what has to ask.** Only a function whose task it is reads the clock, a file or a connection, such as
+  `timestamp.now()`. All others compute, so they can be tested with any value.
 
 ---
 
@@ -141,6 +142,13 @@ pub fn exit(code: Int) -> Never
 
 ---
 
+### `@std.time`, `@std.timestamp`, `@std.date`, `@std.time_of_day` — Time and dates
+
+A stopwatch, a moment, a day of the calendar, and what a clock on the wall shows: one module for each. Only `time` and `timestamp.now()` ask the host. The
+design is in [dates.md](dates.md).
+
+---
+
 ## Prelude Additions
 
 Two prelude functions for writing to stderr (available without `use`):
@@ -159,5 +167,6 @@ These mirror `print`/`println` but target stderr.
 | Module       | Purpose |
 |--------------|---------|
 | `@std.http`  | The server and `@std.http.client`, see [web.md](web.md). Requests, responses, router and parser are there |
+| `@std.time_zone` | The day and the time somewhere on earth, see [dates.md](dates.md). Moments, days and times of day are there |
 | `@std.math`  | `sqrt`, `floor`, `ceil`, `pow`, `abs`, trig |
 | `@std.test`  | Test runner primitives (`assert`, `assert_eq`, `describe`) |

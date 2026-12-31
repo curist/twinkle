@@ -1,0 +1,44 @@
+//! The days of the week. `Date` and `Timestamp` give one: `d.weekday()`.
+
+/// From Monday to Sunday, as weeks go in ISO 8601.
+pub type Weekday = { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+
+/// 1 for Monday to 7 for Sunday, the numbers of ISO 8601.
+pub fn to_int(w: Weekday) Int {
+  case w {
+    .Monday => 1,
+    .Tuesday => 2,
+    .Wednesday => 3,
+    .Thursday => 4,
+    .Friday => 5,
+    .Saturday => 6,
+    .Sunday => 7,
+  }
+}
+
+/// 1 is `.Monday`, and 7 is `.Sunday`. There is no day for any other number.
+pub fn from_int(n: Int) Weekday? {
+  case n {
+    1 => .Some(.Monday),
+    2 => .Some(.Tuesday),
+    3 => .Some(.Wednesday),
+    4 => .Some(.Thursday),
+    5 => .Some(.Friday),
+    6 => .Some(.Saturday),
+    7 => .Some(.Sunday),
+    _ => .None,
+  }
+}
+
+/// The English name, such as "Monday".
+pub fn to_string(w: Weekday) String {
+  case w {
+    .Monday => "Monday",
+    .Tuesday => "Tuesday",
+    .Wednesday => "Wednesday",
+    .Thursday => "Thursday",
+    .Friday => "Friday",
+    .Saturday => "Saturday",
+    .Sunday => "Sunday",
+  }
+}
