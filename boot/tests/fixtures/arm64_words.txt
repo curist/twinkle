@@ -131,3 +131,17 @@ d63f0100 blr x8
 d61f0100 br x8
 0e205949 cnt v9.8b, v10.8b
 0e31b949 addv b9, v10.8b
+08dffc41 ldarb w1, [x2]
+88dffc83 ldar w3, [x4]
+c8dffcc5 ldar x5, [x6]
+089ffd07 stlrb w7, [x8]
+889ffd49 stlr w9, [x10]
+c89ffd8b stlr x11, [x12]
+08edfdee casalb w13, w14, [x15]
+88f3feb4 casal w19, w20, [x21]
+c8f6ff17 casal x22, x23, [x24]
+910003f0 mov x16, sp
+b2407610 orr x16, x16, #0x3fffffff
+d1440210 sub x16, x16, #256, lsl #12
+b85d9210 ldur w16, [x16, #-39]
+34000050 cbz w16, #8

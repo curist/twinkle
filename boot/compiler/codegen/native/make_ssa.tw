@@ -315,6 +315,8 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .ArrayGet(sym) => arrays.get(ctx.program, b, sym),
     .ArrayGetU(sym) => arrays.get(ctx.program, b, sym),
     .ArraySet(sym) => arrays.set(ctx.program, b, sym),
+    .ArrayCompareSwap(sym) => .Ok(arrays.compare_and_swap(ctx.program, b, sym)),
+    .StructCompareSwap(sym, i) => .Ok(ctx.program.struct_swap(b, sym, i)),
     .ArrayLen => .Ok(arrays.length(b)),
     .ArrayCopy(to, from) => arrays.copy(ctx.program, b, to, from),
     .GlobalGet(sym) => ctx.program.global_get(b, sym),
@@ -344,8 +346,6 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .Unlikely => .Ok(b),
     // Not yet
     .F64ReinterpretI32 => unsupported("f64.reinterpret_i32"),
-    .ArrayCompareSwap(sym) => unsupported("a compare and swap in ${sym}"),
-    .StructCompareSwap(sym, i) => unsupported("a compare and swap in ${sym} ${i}"),
     .CallIndirect(ty, _) => unsupported("call_indirect ${ty}"),
     .I32Load8U(_, _) => unsupported("i32.load8_u"),
     .I32Store8(_, _) => unsupported("i32.store8"),

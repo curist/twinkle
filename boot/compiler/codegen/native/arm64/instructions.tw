@@ -68,6 +68,14 @@ pub type Instruction = {
   // Memory at the address in the last register, and so many bytes further. See `has_offset`.
   Load(Access, Register, Register, Int),
   Store(Access, Register, Register, Int),
+  // In the order in which all tasks see these, without an offset: `ldar` and `stlr`.
+  LoadInOrder(Access, Register, Register),
+  StoreInOrder(Access, Register, Register),
+  // Compares the first register with what is at the address in the last one, and writes the second one if they are the same: `casal`. The
+  // first one gets what was there.
+  Swap(Access, Register, Register, Register),
+  // Calls the runtime if the task has to stop here. That gives all registers back.
+  Check(String),
   // The address of something with a name.
   Address(Register, String),
   // The address of the last byte of the memory for the stack.
@@ -153,6 +161,10 @@ pub fn operands(i: Instruction) Operands {
     .Fcsel(d, a, b, _) => made(d, [a, b]),
     .Load(_, d, base, _) => made(d, [base]),
     .Store(_, a, base, _) => read([a, base]),
+    .LoadInOrder(_, d, base) => made(d, [base]),
+    .StoreInOrder(_, a, base) => read([a, base]),
+    .Swap(_, old, new, base) => .{ reads: [new, base], changes: [old], writes: [], destroys: [] },
+    .Check(_) => read([]),
     .Address(d, _) => made(d, []),
     .LastOfStack(d) => made(d, []),
     .JumpIf(_, _) => read([]),
@@ -209,6 +221,10 @@ pub fn with_registers(i: Instruction, real: fn(Int) Real) Instruction {
     .Fcsel(d, a, b, c) => .Fcsel(r(d), r(a), r(b), c),
     .Load(access, d, base, offset) => .Load(access, r(d), r(base), offset),
     .Store(access, a, base, offset) => .Store(access, r(a), r(base), offset),
+    .LoadInOrder(access, d, base) => .LoadInOrder(access, r(d), r(base)),
+    .StoreInOrder(access, a, base) => .StoreInOrder(access, r(a), r(base)),
+    .Swap(access, old, new, base) => .Swap(access, r(old), r(new), r(base)),
+    .Check(_) => i,
     .Address(d, sym) => .Address(r(d), sym),
     .LastOfStack(d) => .LastOfStack(r(d)),
     .JumpIfZero(size, a, to) => .JumpIfZero(size, r(a), to),

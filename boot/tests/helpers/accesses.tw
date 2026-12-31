@@ -1,0 +1,257 @@
+//! Fields, elements and globals of every type that can get another value at every time that there is, and functions that use them, in the
+//! instructions of `LinkedModule`. Which ones a program has, and whether tasks share them, is up to the compiler and can change.
+
+use compiler.codegen.wasm_ir.{
+  FieldWrites, FuncDef, GlobalDef, GlobalWrites, Instr, TypeDef, ValType,
+}
+use tests.helpers.array_instructions
+use tests.helpers.array_instructions.{Element}
+use tests.helpers.casts.{Expected}
+
+elements: Vector<Element> = array_instructions.elements.append(.{
+  name: "holders",
+  ty: .Ref(true, .Named("holder")),
+  from: [.StructNew("holder")],
+  back: [.StructGet("holder", 0)],
+  zero: -1,
+})
+
+all_writes: Vector<(String, FieldWrites)> = [
+  ("never", .Never),
+  ("before_shared", .BeforeShared),
+  ("while_read", .WhileRead),
+  ("as_cell", .AsCell),
+]
+
+all_global_writes: Vector<(String, GlobalWrites)> = [
+  ("before_tasks", .BeforeTasks),
+  ("by_top_level", .ByTopLevel),
+  ("at_first_use", .AtFirstUse),
+  ("under_lock", .UnderLock),
+]
+
+fn record_of(when: String, e: Element) String {
+  "record_${when}_${e.name}"
+}
+
+fn array_of(when: String, e: Element) String {
+  "array_${when}_${e.name}"
+}
+
+/// The value is behind another field.
+pub types: Vector<TypeDef> = all_writes.flat_map(fn(w) {
+  (when, writes) := w
+  elements.flat_map(fn(e) {
+    [
+      TypeDef.Struct(
+        record_of(when, e),
+        [.{ name: .None, writes: .Never, ty: .I64 }, .{ name: .None, writes, ty: e.ty }],
+        .None,
+        true,
+      ),
+      .Array(array_of(when, e), .{ name: .None, writes, ty: e.ty }),
+    ]
+  })
+})
+
+fn unpacked(ty: ValType) ValType {
+  case ty {
+    .I8 => .I32,
+    _ => ty,
+  }
+}
+
+// ── One access each ────────────────────────────────────────────────────
+
+/// One access of a field or an element, in a function that does nothing else.
+fn single(when: String, e: Element) Vector<FuncDef> {
+  ty := unpacked(e.ty)
+  record := record_of(when, e)
+  array := array_of(when, e)
+  of_record := ValType.Ref(false, .Named(record))
+  of_array := ValType.Ref(false, .Named(array))
+  function := fn(
+    name: String,
+    params: Vector<ValType>,
+    results: Vector<ValType>,
+    body: Vector<Instr>,
+  ) {
+    FuncDef.{ name: "${name}_${when}_${e.name}", params, results, locals: [], body }
+  }
+  [
+    function("read_field", [of_record], [ty], [.LocalGet(0), .StructGet(record, 1)]),
+    function(
+      "write_field",
+      [of_record, ty],
+      [],
+      [.LocalGet(0), .LocalGet(1), .StructSet(record, 1)],
+    ),
+    function(
+      "swap_field",
+      [of_record, ty, ty],
+      [.I32],
+      [.LocalGet(0), .LocalGet(1), .LocalGet(2), .StructCompareSwap(record, 1)],
+    ),
+    function(
+      "read_element",
+      [of_array, .I32],
+      [ty],
+      [.LocalGet(0), .LocalGet(1), .ArrayGetU(array)],
+    ),
+    function(
+      "write_element",
+      [of_array, .I32, ty],
+      [],
+      [.LocalGet(0), .LocalGet(1), .LocalGet(2), .ArraySet(array)],
+    ),
+    function(
+      "swap_element",
+      [of_array, .I32, ty, ty],
+      [.I32],
+      [.LocalGet(0), .LocalGet(1), .LocalGet(2), .LocalGet(3), .ArrayCompareSwap(array)],
+    ),
+  ]
+}
+
+fn zero_of(ty: ValType) Vector<Instr> {
+  case ty {
+    .I64 => [.I64Const(0)],
+    .F64 => [.F64Const(0.0)],
+    .Anyref => [.RefNull(.Any)],
+    .Ref(_, ht) => [.RefNull(ht)],
+    _ => [.I32Const(0)],
+  }
+}
+
+fn global_of(when: String, e: Element) String {
+  "global_${when}_${e.name}"
+}
+
+kinds_of_global := elements.filter(fn(e) { e.ty != .I8 })
+
+pub globals: Vector<GlobalDef> = all_global_writes.flat_map(fn(w) {
+  (when, writes) := w
+  kinds_of_global.map(fn(e) { GlobalDef.{
+    name: global_of(when, e),
+    writes,
+    ty: e.ty,
+    init: zero_of(e.ty),
+  } })
+})
+
+/// One access each, by names that are the same in C.
+pub single_accesses: Vector<FuncDef> = all_writes
+  .flat_map(fn(w) {
+    (when, _) := w
+    elements.flat_map(fn(e) { single(when, e) })
+  })
+  .concat(
+    globals.flat_map(fn(g) {
+      [
+        FuncDef.{
+          name: "read_${g.name}",
+          params: [],
+          results: [g.ty],
+          locals: [],
+          body: [.GlobalGet(g.name)],
+        },
+        .{
+          name: "write_${g.name}",
+          params: [g.ty],
+          results: [],
+          locals: [],
+          body: [.LocalGet(0), .GlobalSet(g.name)],
+        },
+      ]
+    }),
+  )
+
+// ── What they do ───────────────────────────────────────────────────────
+
+/// Writes, swaps and reads, and makes a number of what it has seen.
+type Place = .{
+  name: String,
+  object: String,
+  make: Vector<Instr>,
+  at: Vector<Instr>,
+  get: Instr,
+  set: Instr,
+  swap: Instr,
+}
+
+fn uses(when: String, e: Element) Vector<FuncDef> {
+  record := record_of(when, e)
+  array := array_of(when, e)
+  one := Instr.LocalGet(3)
+  other := Instr.LocalGet(4)
+  [
+    Place.{
+      name: "field",
+      object: record,
+      make: [.I64Const(5), one, .StructNew(record)],
+      at: [.LocalGet(1)],
+      get: .StructGet(record, 1),
+      set: .StructSet(record, 1),
+      swap: .StructCompareSwap(record, 1),
+    },
+    .{
+      name: "element",
+      object: array,
+      make: [one, one, other, .ArrayNewFixed(array, 3)],
+      at: [.LocalGet(1), .I32Const(1)],
+      get: .ArrayGetU(array),
+      set: .ArraySet(array),
+      swap: .ArrayCompareSwap(array),
+    },
+  ].map(fn(p) {
+    ty := unpacked(e.ty)
+    plus := fn(factor: Int, value: Vector<Instr>) {
+      value.concat([Instr.I64Const(factor), .I64Mul, .I64Add])
+    }
+    read := p.at.append(p.get).concat(e.back)
+    above: Vector<Instr> = if e.ty == .I8 {
+      [.I32Const(256), .I32Add]
+    } else {
+      []
+    }
+
+    // Only the lower bits of a number are in a byte.
+    swapped := p.at.append(other).concat(above).concat([one, p.swap, .I64ExtendI32U])
+    write := fn(v: Instr) {
+      p.at.concat([v, p.set])
+    }
+    FuncDef.{
+      name: "use of ${p.name} ${when} ${e.name}",
+      params: [.I64],
+      results: [.I64],
+      locals: [.Ref(true, .Named(p.object)), .Anyref, ty, ty],
+      body: [Instr.LocalGet(0)]
+        .concat(e.from)
+        .concat([.LocalSet(3), .LocalGet(0), .I64Const(1), .I64Add])
+        .concat(e.from)
+        .append(.LocalSet(4))
+        .concat(p.make)
+        .append(.LocalSet(1))
+        // The value that is there already.
+        .concat(write(one))
+        .concat(read)
+        .concat(write(other))
+        .concat(plus(100, read))
+        // Works once, and then the old value is gone.
+        .concat(plus(10000, swapped))
+        .concat(plus(20000, swapped))
+        .concat(plus(1000000, read)),
+    }
+  })
+}
+
+pub functions: Vector<FuncDef> = all_writes.flat_map(fn(w) {
+  (when, _) := w
+  elements.flat_map(fn(e) { uses(when, e) })
+})
+
+pub calls: Vector<Expected> = functions.flat_map(fn(f) {
+  [3, 254].map(fn(n) {
+    Expected.{ function: f.name, value: n, gives: .Some(n + 100 * (n + 1) + 10000 + 1000000 * n) }
+  })
+})

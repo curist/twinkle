@@ -231,16 +231,21 @@ fn step(c: Checking, s: Step) Result<Void, String> {
       },
       .None => return .Ok,
     },
-    .Write(at, width, v) => {
-      try need(s.results.len() == 0, "a write has no result")
-      try c.address(at)
-      return need(c.fits(width, c.f.kind_of(v)), "a value of another width is written")
-    },
+    .Write(at, width, v) => return c.write(s, at, width, v),
+    .Publish(at, width, v) => return c.write(s, at, width, v),
+    .WriteCell(at, width, v) => return c.write(s, at, width, v),
+    .Check => return need(s.results.len() == 0, "a check has no result"),
     _ => {},
   }
   try need(s.results.len() == 1, "one result is needed")
   kind := c.f.kind_of(s.results[0])
   need(try c.gives(s.op, kind), "the kinds do not fit")
+}
+
+fn write(c: Checking, s: Step, at: Address, width: Width, v: Value) Result<Void, String> {
+  try need(s.results.len() == 0, "a write has no result")
+  try c.address(at)
+  need(c.fits(width, c.f.kind_of(v)), "a value of another width is written")
 }
 
 fn fits(_c: Checking, width: Width, kind: Kind) Bool {
@@ -281,7 +286,21 @@ fn gives(c: Checking, op: Op, kind: Kind) Result<Bool, String> {
       try c.address(at)
       .Ok(c.fits(width, kind))
     },
+    .ReadCell(at, width) => {
+      try c.address(at)
+      .Ok(c.fits(width, kind))
+    },
+    .Swap(at, width, old, new) => {
+      try c.address(at)
+      .Ok(
+        kind == .Int32
+          and width != .Float8 and c.fits(width, c.f.kind_of(old)) and c.has(new, c.f.kind_of(old)),
+      )
+    },
     .Write(_, _, _) => .Ok(false),
+    .Publish(_, _, _) => .Ok(false),
+    .WriteCell(_, _, _) => .Ok(false),
+    .Check => .Ok(false),
     .Call(_, _) => .Ok(false),
   }
 }

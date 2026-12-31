@@ -5,9 +5,15 @@ use compiler.codegen.wasm_ir.{DataSegment, FieldDef, FuncDef, Instr, TypeDef, Va
 use tests.helpers.casts.{Expected}
 
 /// A kind of element: how the number `n` becomes one, and an element a number again.
-type Element = .{ name: String, ty: ValType, from: Vector<Instr>, back: Vector<Instr>, zero: Int }
+pub type Element = .{
+  name: String,
+  ty: ValType,
+  from: Vector<Instr>,
+  back: Vector<Instr>,
+  zero: Int,
+}
 
-elements: Vector<Element> = [
+pub elements: Vector<Element> = [
   .{ name: "bytes", ty: .I8, from: [.I32WrapI64], back: [.I64ExtendI32U], zero: 0 },
   .{ name: "halves", ty: .I32, from: [.I32WrapI64], back: [.I64ExtendI32S], zero: 0 },
   .{ name: "ints", ty: .I64, from: [], back: [], zero: 0 },

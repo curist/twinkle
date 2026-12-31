@@ -13,11 +13,12 @@ from compiler_mistakes import main
 NATIVE = 'compiler/codegen/native'
 SSA, MAKING, UNUSED, LIVES = (f'{NATIVE}/{name}.tw' for name in ('make_ssa', 'making', 'unused', 'lifetimes'))
 REFERENCES, OBJECTS = f'{NATIVE}/references.tw', f'{NATIVE}/objects.tw'
+SHARED = f'{NATIVE}/shared.tw'
 ARRAYS, CALLS = f'{NATIVE}/arrays.tw', f'{NATIVE}/calls.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
 
-SUITES = ['native_ssa', 'arm64', 'native_registers', 'machine_code']
+SUITES = ['native_ssa', 'native_shared', 'arm64', 'native_registers', 'machine_code']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
@@ -44,6 +45,26 @@ MISTAKES = [
     ('a small number is taken for an object', REFERENCES, 'is_small_number(b, v).trap_if_top(.IllegalCast)', 'b'),
     ('a cast to nothing but null takes null when it must not', REFERENCES, 'nullable => try is_null', 'true => try is_null'),
     ('fields overlap', OBJECTS, 'at = offset + bytes_of(width)', 'at = offset + 1'),
+    # What tasks share
+    ('a field is not published', SHARED, '    } else {\n      .Published\n    },\n    .AsCell', '    } else {\n      .WritePlain\n    },\n    .AsCell'),
+    ('without tasks a field is not published for the threads of the collector', SHARED, '    } else {\n      .Published\n    },\n    .AsCell',
+     '    } else {\n      published_if(switches, true)\n    },\n    .AsCell'),
+    ('a cell is read like a field', SHARED, '.Anywhere => .ReadAsCell', '.Anywhere => .ReadPlain'),
+    ('a cell is written like a field', SHARED, '.Anywhere => .WriteAsCell', '.Anywhere => .WritePlain'),
+    ('a number that tasks read is always written', SHARED, '.Anywhere => .OnlyIfOther', '.Anywhere => .WritePlain'),
+    ('elements are not published', SHARED, '      .WhileRead => true,\n', '      .WhileRead => false,\n'),
+    ('a global of the top level is not published', SHARED, '.ByTopLevel => true', '.ByTopLevel => false'),
+    ('a global that is made when needed is not published', SHARED, '.AtFirstUse => true', '.AtFirstUse => false'),
+    ('a value is published with an ordinary write', SELECT, '    access => .Ok(c.write(before.append(.StoreInOrder(access, of(v), to)))),',
+     '    access => .Ok(c.write(before.append(.Store(access, of(v), to, 0)))),'),
+    ('a float is published with an ordinary write', SELECT, '.append(.StoreInOrder(.Double, bits, to))', '.append(.Store(.Double, bits, to, 0))'),
+    ('a cell is read with an ordinary instruction', SELECT, '.LoadInOrder(access, d, from)', '.Load(access, d, from, 0)'),
+    ('a swap has no order', ENCODE, '| 0x00E0FC00 |', '| 0x00A07C00 |'),
+    ('a swap says that it worked when it did not', SELECT, '.Cset(d, .Eq),\n          ])', '.Cset(d, .Ne),\n          ])'),
+    ('a swap writes the old value', REFERENCES, 'b.peek(1), b.peek(0)))\n', 'b.peek(1), b.peek(1)))\n'),
+    ('a swap compares what is above a byte', REFERENCES, '.push_op(.Int32, .ConstInt(255))', '.push_op(.Int32, .ConstInt(-1))'),
+    ('a check looks at something else', OBJECTS, '.Asked => -39,', '.Asked => -43,'),
+    ('a check is no call', ENCODE, '.Check(_) => calls = true', '.Check(_) => {}'),
     # Arrays and functions as values
     ('an index below 0 counts as small', ARRAYS, '.compare(.GreaterEqualUnsigned)', '.compare(.GreaterEqual)'),
     ('the place behind the last element counts as one', ARRAYS, '.compare(.GreaterEqualUnsigned)', '.compare(.GreaterUnsigned)'),

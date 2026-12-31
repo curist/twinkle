@@ -109,6 +109,17 @@ pub type Op = {
   Either(Value, Value, Value),
   Read(Address, Width, Changes),
   Write(Address, Width, Value),
+  // For what other tasks read or write at the same time, see `shared`. `Read` and `Write` promise them no order.
+  //
+  // Whoever sees the value sees all that was written before it.
+  Publish(Address, Width, Value),
+  // All tasks see all of these in one order, and what was done before one is seen by whoever sees the value.
+  ReadCell(Address, Width),
+  WriteCell(Address, Width, Value),
+  // Writes the second value if the first one is there, compared by its bits, in the order of cells. 1 if it did.
+  Swap(Address, Width, Value, Value),
+  // The task can be stopped here, and go on later. Others run meanwhile, and objects can move.
+  Check,
   Call(Callee, Vector<Value>),
 }
 
@@ -175,6 +186,11 @@ pub fn used(op: Op) Vector<Value> {
     .Either(c, a, b) => [c, a, b],
     .Read(at, _, _) => used_by_address(at),
     .Write(at, _, v) => used_by_address(at).append(v),
+    .Publish(at, _, v) => used_by_address(at).append(v),
+    .ReadCell(at, _) => used_by_address(at),
+    .WriteCell(at, _, v) => used_by_address(at).append(v),
+    .Swap(at, _, old, new) => used_by_address(at).append(old).append(new),
+    .Check => [],
     .Call(callee, args) => used_by_callee(callee).concat(args),
   }
 }
@@ -198,6 +214,11 @@ fn used_by_callee(callee: Callee) Vector<Value> {
 pub fn can_be_left_out(op: Op) Bool {
   case op {
     .Write(_, _, _) => false,
+    .Publish(_, _, _) => false,
+    .ReadCell(_, _) => false,
+    .WriteCell(_, _, _) => false,
+    .Swap(_, _, _, _) => false,
+    .Check => false,
     .Call(_, _) => false,
     _ => true,
   }

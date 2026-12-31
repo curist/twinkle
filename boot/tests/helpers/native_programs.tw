@@ -66,6 +66,9 @@ pub fn compiled(source: String, cases: Vector<Case>) Result<Compiled, String> {
   linked.types = .concat(by_hand.types)
   linked.funcs = .concat(by_hand.functions)
   linked.data = .concat(by_hand.constants)
+
+  // Has all that programs without tasks have, and more.
+  linked.switches = .Anywhere
   from(
     linked,
     cases.map(fn(c) { symbol(c.function) }).concat(by_hand.functions.map(fn(f) { f.name })),

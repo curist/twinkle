@@ -1,0 +1,199 @@
+// How machine code reads and writes what several tasks have at the same time. A run on one machine may never show an access that is too weak, so this
+// looks at the instructions, for each kind of place and each time when it can change. The C backend decides which order it needs.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.anf.{Switches}
+use compiler.codegen.c.module.{default_options, emit_c}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.arm64.instructions.{Access, Condition, Instruction}
+use compiler.codegen.native.arm64.processor.{arm64}
+use compiler.codegen.native.make_ssa.{make_ssa, program_of}
+use compiler.codegen.native.ssa.{Function}
+use compiler.codegen.wasm_ir.{FuncDef}
+use tests.helpers.accesses
+use tests.helpers.array_instructions
+use tests.helpers.machine_code
+
+// Each access in C, and what arm64 has for it. `ldr` is enough where the address leads to what was written before it. The C of all other
+// reads and writes has no name with SHARED, PUBLISH, CELL or SWAP.
+instructions: Vector<(String, Vector<String>)> = [
+  ("TW_FIELD", ["ldr"]),
+  ("TW_SET_FIELD", ["str"]),
+  ("TW_AT", ["ldr"]),
+  ("TW_SET_AT", ["str"]),
+  ("TW_SHARED_FIELD", ["ldr"]),
+  ("TW_SHARED_AT", ["ldr"]),
+  ("TW_SHARED", ["ldr"]),
+  ("TW_SET_SHARED_NUMBER", ["str"]),
+  // Only written if it is another number.
+  ("TW_CHANGE_SHARED_NUMBER", ["ldr", "str"]),
+  // With release.
+  ("TW_PUBLISH_IN_FIELD", ["stlr"]),
+  ("TW_PUBLISH_AT", ["stlr"]),
+  ("TW_PUBLISH", ["stlr"]),
+  // In one order for all.
+  ("TW_LOAD_CELL", ["ldar"]),
+  ("TW_STORE_CELL", ["stlr"]),
+  ("TW_SWAP_FIELD", ["casal"]),
+  ("TW_SWAP_AT", ["casal"]),
+]
+
+fn instructions_of(wanted: String) Vector<String> {
+  for known in instructions {
+    (macro, found) := known
+    if macro == wanted {
+      return found
+    }
+  }
+  error("no instructions for ${wanted}")
+}
+
+fn linked(switches: Switches) LinkedModule {
+  all := machine_code.linked(accesses.single_accesses)
+  all.types = array_instructions.types.concat(accesses.types)
+  all.globals = accesses.globals
+  all.switches = switches
+  all
+}
+
+fn with_size(name: String, access: Access) String {
+  "${name}${case access {
+    .Byte => " 1",
+    .Word => " 4",
+    .Double => " 8",
+    .DoubleFloat => " 8",
+  }}"
+}
+
+fn memory_access(i: Instruction) String? {
+  case i {
+    .Load(access, _, _, _) => .Some(with_size("ldr", access)),
+    .Store(access, _, _, _) => .Some(with_size("str", access)),
+    .LoadInOrder(access, _, _) => .Some(with_size("ldar", access)),
+    .StoreInOrder(access, _, _) => .Some(with_size("stlr", access)),
+    .Swap(access, _, _, _) => .Some(with_size("casal", access)),
+    _ => .None,
+  }
+}
+
+fn code_of(f: Function) Result<Vector<Instruction>, String> {
+  out: Vector<Instruction> = []
+  for block in (try arm64.select(f)).blocks {
+    for step in block.code {
+      (what, _) := step
+      case what {
+        .Run(i) => out = .append(i),
+        .Together(_) => {},
+      }
+    }
+  }
+  .Ok(out)
+}
+
+/// The condition for the 1 that a swap gives.
+fn when_swapped(code: Vector<Instruction>) Condition? {
+  last: Condition? = .None
+  for i in code {
+    case i {
+      .Cset(_, condition) => last = .Some(condition),
+      _ => {},
+    }
+  }
+  last
+}
+
+/// The accesses in the lines of a function in C, by the names of their macros.
+fn macros_of(c: String, name: String) Vector<String> {
+  out: Vector<String> = []
+  inside := false
+  for line in c.lines() {
+    cond {
+      line == "}" => inside = false,
+      inside => {
+        for known in instructions {
+          (macro, _) := known
+          if line.contains("${macro}(") {
+            out = .append(macro)
+          }
+        }
+      },
+      line.contains(" ${name}(") and line.ends_with("{") => inside = true,
+      _ => {},
+    }
+  }
+  out
+}
+
+fn size_of(f: FuncDef) String {
+  cond {
+    f.name.ends_with("_bytes") => " 1",
+    f.name.ends_with("_halves") => " 4",
+    _ => " 8",
+  }
+}
+
+fn check_accesses(switches: Switches) Result<Vector<String>, String> {
+  all := linked(switches)
+  files := try emit_c(all, default_options()).map_err(fn(problems) { problems.join("\n") })
+  c := files.map(fn(file) { file.text }).join("")
+  known := program_of(all)
+  seen: Vector<String> = []
+  for f in accesses.single_accesses {
+    // C does not publish it, but no type of the compiler has such a field, so nobody has met that.
+    if f.name == "write_field_while_read_references" {
+      continue
+    }
+    code := try code_of(try make_ssa(f, known))
+    found := code.map(memory_access).compact()
+    if f.name.contains("_element_") {
+      // The length comes first, to check the index.
+      try assert.equal(found[0], "ldr 4")
+      found = .drop(1)
+    }
+    macros := macros_of(c, f.name)
+
+    if macros.len() > 1 {
+      return .Err("the C of ${f.name} has ${macros.join(", ")}")
+    }
+
+    expected := cond {
+      macros.len() == 1 => instructions_of(macros[0]),
+      // A global that is not shared has no macro.
+      f.name.starts_with("read_global_") => ["ldr"],
+      f.name.starts_with("write_global_") => ["str"],
+      _ => return .Err("the C of ${f.name} shows no access"),
+    }
+    if f.name.starts_with("swap_") {
+      try assert.ok(
+        when_swapped(code) == .Some(.Eq),
+        "${f.name} says that it worked when it did not",
+      )
+    }
+    seen = .concat(macros)
+    try assert.equal(
+      "${f.name}: ${found.join(", ")}",
+      "${f.name}: ${expected
+        .map(fn(name) {
+          "${name}${size_of(f)}"
+        })
+        .join(", ")}",
+    )
+  }
+  .Ok(seen)
+}
+
+fn test_accesses_have_the_order_that_c_has() Result<Void, String> {
+  seen := (try check_accesses(.AtWaits)).concat(try check_accesses(.Anywhere))
+  for known in instructions {
+    (macro, _) := known
+    try assert.ok(seen.contains(macro), "no access here is a ${macro}")
+  }
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("native accesses that tasks share")
+    .test("accesses have the order that C has", test_accesses_have_the_order_that_c_has)
+}

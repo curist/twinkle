@@ -11,7 +11,8 @@ use compiler.codegen.c.values.{heap_type, is_nullable, non_null, unpacked}
 use compiler.codegen.native.making.{Making}
 use compiler.codegen.native.objects
 use compiler.codegen.native.objects.{Field, InState, Objects, Shape}
-use compiler.codegen.native.ssa.{Address, Arithmetic, Changes, Value}
+use compiler.codegen.native.shared
+use compiler.codegen.native.ssa.{Address, Arithmetic, Changes, Value, Width}
 use compiler.codegen.native.symbols.{of_global}
 use compiler.codegen.wasm_ir.{FieldDef, FuncDef, GlobalDef, HeapType, ImportDef, ValType}
 
@@ -250,24 +251,6 @@ pub fn select(b: Making) Making {
 
 // ── Records ────────────────────────────────────────────────────────────
 
-/// How far a field can be read and written like any other memory. What tasks share that run at the same time needs more.
-pub fn check_shared(p: Program, def: FieldDef, writes: Bool) Result<Void, String> {
-  problem := "no support for a field or element that several tasks can use at the same time"
-  case p.switches {
-    .AtWaits => .Ok,
-    .Anywhere => case def.writes {
-      .Never => .Ok,
-      .BeforeShared => .Ok,
-      .WhileRead => if writes {
-        .Err(problem)
-      } else {
-        .Ok
-      },
-      .AsCell => .Err(problem),
-    },
-  }
-}
-
 pub fn changes(def: FieldDef) Changes {
   case def.writes {
     .Never => .Never,
@@ -327,10 +310,10 @@ pub fn struct_new(p: Program, b: Making, sym: String) Result<Making, String> {
 
 pub fn struct_get(p: Program, b: Making, sym: String, field: Int) Result<Making, String> {
   f := p.objects.shape(sym).fields[field]
-  try p.check_shared(f.def, false)
   object := b.peek(0)
   b = check_null(b, object).drop_operands(1)
-  .Ok(b.push_typed(unpacked(f.def.ty), .Read(at(object, f.offset), f.width, changes(f.def))))
+  how := shared.reading_field(f.def, p.switches)
+  .Ok(b.push_typed(unpacked(f.def.ty), how.read(at(object, f.offset), f.width, changes(f.def))))
 }
 
 /// Of a number that was a byte.
@@ -344,31 +327,39 @@ pub fn with_sign_of_byte(b: Making) Making {
 
 pub fn struct_set(p: Program, b: Making, sym: String, field: Int) Result<Making, String> {
   f := p.objects.shape(sym).fields[field]
-  try p.check_shared(f.def, true)
   object := b.peek(1)
   v := b.peek(0)
-  .Ok(write_field(check_null(b, object), object, f, v).drop_operands(2))
+  b = check_null(b, object).drop_operands(2)
+  shared.write(b, shared.writing_field(f.def, p.switches), at(object, f.offset), f.width, v)
+}
+
+/// Writes the value on top if the one below it is still there, and says whether it did. Compares the bits, also of floats.
+pub fn swap(b: Making, place: Address, width: Width) Making {
+  if width == .Float8 {
+    b = .convert(.Int64, .Bits)
+    new := b.peek(0)
+    b = .drop_operands(1).convert(.Int64, .Bits).push(new)
+    width = .Bytes8
+  }
+  if width == .Byte1 {
+    // The number that comes out of memory has nothing above the byte.
+    new := b.peek(0)
+    b = .drop_operands(1).push_op(.Int32, .ConstInt(255)).calculate(.Int32, .And).push(new)
+  }
+  b.replace(2, .Int32, .Swap(place, width, b.peek(1), b.peek(0)))
+}
+
+pub fn struct_swap(p: Program, b: Making, sym: String, field: Int) Making {
+  f := p.objects.shape(sym).fields[field]
+  object := b.peek(2)
+  b = swap(check_null(b, object), at(object, f.offset), f.width)
+  done := b.peek(0)
+  b.drop_operands(2).push(done)
 }
 
 // ── Globals ────────────────────────────────────────────────────────────
 fn global(p: Program, sym: String) Result<GlobalDef, String> {
-  g := try p.globals[sym].ok_or("there is no global ${sym}")
-  shared := case g.writes {
-    .Never => false,
-    .BeforeTasks => false,
-    .ByTopLevel => true,
-    .AtFirstUse => true,
-    .UnderLock => false,
-    .ByItsTask => false,
-  }
-  case p.switches {
-    .AtWaits => .Ok(g),
-    .Anywhere => if shared {
-      .Err("no support for ${sym}, which several tasks can use at the same time")
-    } else {
-      .Ok(g)
-    },
-  }
+  p.globals[sym].ok_or("there is no global ${sym}")
 }
 
 fn place_of_global(b: Making, g: GlobalDef) Result<(Making, Address), String> {
@@ -399,5 +390,5 @@ pub fn global_set(p: Program, b: Making, sym: String) Result<Making, String> {
   g := try p.global(sym)
   v := b.peek(0)
   (after, place) := try place_of_global(b.drop_operands(1), g)
-  .Ok(after.add_step([], .Write(place, objects.width_of(g.ty), v)))
+  shared.write(after, shared.writing_global(g, p.switches), place, objects.width_of(g.ty), v)
 }

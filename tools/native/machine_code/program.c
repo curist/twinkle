@@ -94,7 +94,7 @@ static void *function(const char *name) {
 static const struct {
   const char *name;
   long at;
-} places[] = {PLACE(room.next), PLACE(room.limit), PLACE(cells_in_update), PLACE(was_replace), PLACE(dict_order_index), PLACE(dict_removed_index)};
+} places[] = {PLACE(room.next), PLACE(room.limit), PLACE(asked), PLACE(cells_in_update), PLACE(was_replace), PLACE(dict_order_index), PLACE(dict_removed_index)};
 static void check_place(const char *name, long at) {
   for (size_t i = 0; i < sizeof places / sizeof *places; i++) {
     if (!strcmp(places[i].name, name) && places[i].at == at) return;

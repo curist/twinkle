@@ -320,6 +320,25 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
       offset := try offset_of(at, access)
       .Ok(c.need([at.base]).write([.Load(access, d, of(at.base), offset)]))
     },
+    .ReadCell(at, width) => c.load_in_order(d, at, width),
+    .Publish(at, width, v) => c.store_in_order(at, width, v),
+    .WriteCell(at, width, v) => c.store_in_order(at, width, v),
+    .Swap(at, width, old, new) => {
+      (c, place, before) := try c.need([old, new]).whole_address(at)
+      (after, there) := c.between(.General)
+      size := size_of(ctx.f.kind_of(old))
+      .Ok(
+        after
+          .write([
+            .Swap(access_of(width), there, of(new), place),
+            .Cmp(size, there, of(old)),
+            .Cset(d, .Eq),
+          ])
+          .together([.{ from: of(old), to: there }])
+          .write(before),
+      )
+    },
+    .Check => .Ok(c.write([.Check(of_c("stop_here"))])),
     .Write(at, width, v) => {
       access := access_of(width)
       offset := try offset_of(at, access)
@@ -337,6 +356,50 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
       }
       .Ok(c.need(needed).write([.Store(access, from, of(at.base), offset)]))
     },
+  }
+}
+
+/// The register with the address of memory for an instruction that has no offset.
+fn whole_address(c: Choosing, at: Address) Result<(Choosing, Register, Vector<Instruction>), String> {
+  if at.index.is_some() or at.offset < 0 or at.offset > 4095 {
+    return .Err("no instructions of arm64 yet for this address in memory that tasks share")
+  }
+  c = .need([at.base])
+  if at.offset == 0 {
+    return .Ok((c, of(at.base), []))
+  }
+  (after, whole) := c.between(.General)
+  .Ok((after, whole, [.Number(.AddNumber, .X, whole, of(at.base), at.offset)]))
+}
+
+fn load_in_order(c: Choosing, d: Register, at: Address, width: Width) Result<Choosing, String> {
+  (c, from, before) := try c.whole_address(at)
+  case access_of(width) {
+    .DoubleFloat => {
+      (after, bits) := c.between(.General)
+      .Ok(
+        after.write(
+          before.append(.LoadInOrder(.Double, bits, from)).append(.Two(.FmovToFloating, d, bits)),
+        ),
+      )
+    },
+    access => .Ok(c.write(before.append(.LoadInOrder(access, d, from)))),
+  }
+}
+
+/// `stlr` keeps the order of a value that is published, and that of cells as well: it waits for all writes before it, and a later `ldar` waits for it.
+fn store_in_order(c: Choosing, at: Address, width: Width, v: Value) Result<Choosing, String> {
+  (c, to, before) := try c.need([v]).whole_address(at)
+  case access_of(width) {
+    .DoubleFloat => {
+      (after, bits) := c.between(.General)
+      .Ok(
+        after.write(
+          before.append(.Two(.FmovToGeneral, bits, of(v))).append(.StoreInOrder(.Double, bits, to)),
+        ),
+      )
+    },
+    access => .Ok(c.write(before.append(.StoreInOrder(access, of(v), to)))),
   }
 }
 

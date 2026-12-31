@@ -48,6 +48,7 @@ pub fn new_memory() Memory {
   }
     .write(in_state(.NextObject), .Bytes8, .I(first_object))
     .write(in_state(.EndOfRoom), .Bytes8, .I(first_object + room))
+    .write(in_state(.Asked), .Bytes4, .I(0))
     .write(in_state(.CellsInUpdate), .Bytes8, .I(0))
     .write(in_state(.WasReplace), .Bytes4, .I(0))
     .write(in_state(.DictOrderIndex), .Bytes4, .I(0))
@@ -81,6 +82,7 @@ fn read(m: Memory, at: Int, width: Width) Number {
     .Some((written, n)) => cond {
       written == width => n,
       written == .Bytes8 and width == .Float8 => .F(Float.from_bits(int(n))),
+      written == .Float8 and width == .Bytes8 => .I(float(n).bits()),
       // The type in the header of an object.
       written == .Bytes8 and width == .Bytes4 => .I(with_sign(int(n))),
       _ => error("a part of what was written to ${at} is read"),
@@ -217,6 +219,22 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
           width,
         ),
         .Write(place, width, v) => memory = .write(address(place, values), width, values[v.id]),
+        // Only one task runs here, so the order says nothing.
+        .Publish(place, width, v) => memory = .write(address(place, values), width, values[v.id]),
+        .ReadCell(place, width) => values[step.results[0].id] = memory.read(
+          address(place, values),
+          width,
+        ),
+        .WriteCell(place, width, v) => memory = .write(address(place, values), width, values[v.id]),
+        .Swap(place, width, old, new) => {
+          at := address(place, values)
+          fits := same(memory.read(at, width), values[old.id])
+          if fits {
+            memory = .write(at, width, values[new.id])
+          }
+          values[step.results[0].id] = from_bool(fits)
+        },
+        .Check => {},
         .AddressOf(symbol) => {
           (after, at) := memory.address_of(symbol)
           memory = after
@@ -404,6 +422,11 @@ fn calculated(f: Function, op: Op, kind: Kind, value: fn(Value) Number) Number {
     .AddressOf(_) => error("a name is no calculation"),
     .Read(_, _, _) => error("memory is no calculation"),
     .Write(_, _, _) => error("memory is no calculation"),
+    .Publish(_, _, _) => error("memory is no calculation"),
+    .ReadCell(_, _) => error("memory is no calculation"),
+    .WriteCell(_, _, _) => error("memory is no calculation"),
+    .Swap(_, _, _, _) => error("memory is no calculation"),
+    .Check => error("a check is no calculation"),
     .Call(_, _) => error("a call is no calculation"),
   }
 }

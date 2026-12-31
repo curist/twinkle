@@ -1,0 +1,130 @@
+//! How a program reads and writes what several tasks can have at the same time. The C backend decides the same in
+//! `boot/compiler/codegen/c/instructions.tw`, and a test compares the two.
+//!
+//! Mostly a plain read is enough: whoever makes an object visible to others publishes its address, so that nobody sees the address before the
+//! content, and every processor reads the content after the address that leads to it.
+
+use compiler.anf.{Switches}
+use compiler.codegen.native.making.{Making}
+use compiler.codegen.native.ssa.{Address, Changes, Op, Value, Width}
+use compiler.codegen.wasm_ir.{FieldDef, GlobalDef, ValType}
+
+pub type Reading = { ReadPlain, ReadAsCell }
+
+pub type Writing = {
+  WritePlain,
+  Published,
+  // A number that mostly has the value already. A write would take the object away from the caches of the others.
+  OnlyIfOther,
+  WriteAsCell,
+}
+
+pub fn reading_field(def: FieldDef, switches: Switches) Reading {
+  case def.writes {
+    .Never => .ReadPlain,
+    .BeforeShared => .ReadPlain,
+    .WhileRead => .ReadPlain,
+    .AsCell => case switches {
+      .AtWaits => .ReadPlain,
+      .Anywhere => .ReadAsCell,
+    },
+  }
+}
+
+pub fn writing_field(def: FieldDef, switches: Switches) Writing {
+  case def.writes {
+    .Never => .WritePlain,
+    .BeforeShared => .WritePlain,
+    // Several threads can mark for the collector, also in a program without tasks.
+    .WhileRead => if is_number(def.ty) {
+      case switches {
+        .AtWaits => .WritePlain,
+        .Anywhere => .OnlyIfOther,
+      }
+    } else {
+      .Published
+    },
+    .AsCell => case switches {
+      .AtWaits => .WritePlain,
+      .Anywhere => .WriteAsCell,
+    },
+  }
+}
+
+fn is_number(ty: ValType) Bool {
+  case ty {
+    .I8 => true,
+    .I32 => true,
+    .I64 => true,
+    .F64 => true,
+    .Anyref => false,
+    .I31ref => false,
+    .Funcref => false,
+    .Ref(_, _) => false,
+  }
+}
+
+pub fn writing_element(def: FieldDef, switches: Switches) Writing {
+  published_if(
+    switches,
+    case def.writes {
+      .Never => false,
+      .BeforeShared => false,
+      .WhileRead => true,
+      .AsCell => true,
+    },
+  )
+}
+
+pub fn writing_global(g: GlobalDef, switches: Switches) Writing {
+  published_if(
+    switches,
+    case g.writes {
+      .Never => false,
+      .BeforeTasks => false,
+      .ByTopLevel => true,
+      .AtFirstUse => true,
+      .UnderLock => false,
+      .ByItsTask => false,
+    },
+  )
+}
+
+fn published_if(switches: Switches, shared: Bool) Writing {
+  case switches {
+    .AtWaits => .WritePlain,
+    .Anywhere => if shared {
+      .Published
+    } else {
+      .WritePlain
+    },
+  }
+}
+
+pub fn read(how: Reading, at: Address, width: Width, changes: Changes) Op {
+  case how {
+    .ReadPlain => .Read(at, width, changes),
+    .ReadAsCell => .ReadCell(at, width),
+  }
+}
+
+pub fn write(b: Making, how: Writing, at: Address, width: Width, v: Value) Result<Making, String> {
+  case how {
+    .WritePlain => .Ok(b.add_step([], .Write(at, width, v))),
+    .Published => .Ok(b.add_step([], .Publish(at, width, v))),
+    .WriteAsCell => .Ok(b.add_step([], .WriteCell(at, width, v))),
+    .OnlyIfOther => b
+      .push_op(b.kinds[v.id], .Read(at, width, .Sometimes))
+      .push(v)
+      .compare(.NotEqual)
+      .fork(
+        .None,
+        fn(b) {
+          .Ok(b.add_step([], .Write(at, width, v)))
+        },
+        fn(b) {
+          .Ok(b)
+        },
+      ),
+  }
+}

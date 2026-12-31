@@ -8,6 +8,7 @@ use compiler.codegen.native.arm64.instructions.{
   Access, Condition, Instruction, Size, ThreeFloats, ThreeRegisters, TwoRegisters, WithNumber,
   kept_by_calls,
 }
+use compiler.codegen.native.objects.{place_in_state}
 use compiler.codegen.native.processor.{
   Allocated, Fixup, FixupKind, Piece, Real, Register, real_registers,
 }
@@ -175,6 +176,7 @@ fn words_in(i: Instruction, frame: Frame) Int {
     .CallForGood(_) => frame_to_be_seen(frame).len() + 1,
     .Address(_, _) => 2,
     .LastOfStack(_) => last_of_stack(0).len(),
+    .Check(_) => check(0).len(),
     _ => 1,
   }
 }
@@ -202,6 +204,7 @@ fn frame_of(f: Allocated<Instruction>) Frame {
           }
           case i {
             .Call(_, _, _) => calls = true,
+            .Check(_) => calls = true,
             _ => {},
           }
         },
@@ -268,6 +271,12 @@ fn frame_to_be_seen(frame: Frame) Vector<Int> {
 fn last_of_stack(d: Int) Vector<Int> {
   // mov d, sp ; orr d, d, #(1 << 30) - 1 ; sub d, d, #1 << 20
   [0x910003E0 | d, 0xB2407400 | d << 5 | d, 0xD1440000 | d << 5 | d]
+}
+
+/// `x16` is free between two instructions.
+fn check(place: Int) Vector<Int> {
+  // ldur w16, [x16, #place] ; cbz w16, #8 ; bl #0
+  last_of_stack(16).concat([0xB8400210 | (place & 0x1FF) << 12, 0x34000050, 0x94000000])
 }
 
 pub fn store(r: Real, slot: Int) Int {
@@ -348,6 +357,11 @@ fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Wr
       w.add([0x90000000 | no(d), 0x91000000 | no(d) << 5 | no(d)])
     },
     .LastOfStack(d) => w.add(last_of_stack(no(d))),
+    .Check(sym) => {
+      words := check(place_in_state(.Asked))
+      w.fixups = .append(.{ at: 4 * (here + words.len() - 1), kind: .CallTo, symbol: sym, plus: 0 })
+      w.add(words)
+    },
     _ => w.add([word(i, fn(to) { starts[to.id] - here })]),
   }
 }
@@ -384,6 +398,10 @@ pub fn word(i: Instruction, distance: fn(BlockId) Int) Int {
     .JumpIfNotZero(size, a, to) => wide(size) | 0x35000000 | jump(to) | no(a),
     .Load(access, d, base, offset) => memory(access, true, offset) | no(base) << 5 | no(d),
     .Store(access, a, base, offset) => memory(access, false, offset) | no(base) << 5 | no(a),
+    .LoadInOrder(access, d, base) => in_order(access) | 0x00DFFC00 | no(base) << 5 | no(d),
+    .StoreInOrder(access, a, base) => in_order(access) | 0x009FFC00 | no(base) << 5 | no(a),
+    .Swap(access, old, new, base) => in_order(access)
+      | 0x00E0FC00 | no(old) << 16 | no(base) << 5 | no(new),
     .Brk(n) => 0xD4200000 | n << 5,
     .Call(_, _, _) => error("internal: a call is no single word"),
     .TailCall(_, _) => error("internal: a call is no single word"),
@@ -391,6 +409,17 @@ pub fn word(i: Instruction, distance: fn(BlockId) Int) Int {
     .CallForGood(_) => error("internal: a call is no single word"),
     .Address(_, _) => error("internal: an address is no single word"),
     .LastOfStack(_) => error("internal: the end of the stack is no single word"),
+    .Check(_) => error("internal: a check is no single word"),
+  }
+}
+
+/// The size, in what `ldar`, `stlr` and `casal` have in common.
+fn in_order(access: Access) Int {
+  case access {
+    .Byte => 0x08000000,
+    .Word => 0x88000000,
+    .Double => 0xC8000000,
+    .DoubleFloat => error("internal: no instruction with an order takes a float"),
   }
 }
 

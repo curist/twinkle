@@ -3,10 +3,12 @@ use @std.testing as runner
 use .suites.arm64_suite
 use .suites.machine_code_suite
 use .suites.native_registers_suite
+use .suites.native_shared_suite
 use .suites.native_ssa_suite
 
 runner.run_all([
   native_ssa_suite.suite(),
+  native_shared_suite.suite(),
   arm64_suite.suite(),
   native_registers_suite.suite(),
   machine_code_suite.suite(),

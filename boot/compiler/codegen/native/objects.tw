@@ -138,11 +138,13 @@ pub fn count(objects: Objects) Int {
   first_type_of_program + objects.types.ids.count
 }
 
-/// What is in the state of whoever runs, `struct tw_state` in tools/native/twinkle.h. All but the first two are globals of the runtime
+/// What is in the state of whoever runs, `struct tw_state` in tools/native/twinkle.h. All but the first three are globals of the runtime
 /// that each task has for itself.
 pub type InState = {
   NextObject,
   EndOfRoom,
+  // Not 0 if the task has to stop at its next check.
+  Asked,
   CellsInUpdate,
   WasReplace,
   DictOrderIndex,
@@ -154,6 +156,7 @@ pub fn place_in_state(what: InState) Int {
   case what {
     .NextObject => -31,
     .EndOfRoom => -15,
+    .Asked => -39,
     .CellsInUpdate => -71,
     .DictRemovedIndex => -79,
     .DictOrderIndex => -95,
@@ -166,6 +169,7 @@ pub fn name_in_state(what: InState) String {
   case what {
     .NextObject => "room.next",
     .EndOfRoom => "room.limit",
+    .Asked => "asked",
     .CellsInUpdate => "cells_in_update",
     .DictRemovedIndex => "dict_removed_index",
     .DictOrderIndex => "dict_order_index",
@@ -176,6 +180,7 @@ pub fn name_in_state(what: InState) String {
 pub all_in_state: Vector<InState> = [
   .NextObject,
   .EndOfRoom,
+  .Asked,
   .CellsInUpdate,
   .WasReplace,
   .DictOrderIndex,

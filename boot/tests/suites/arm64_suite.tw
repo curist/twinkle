@@ -126,6 +126,15 @@ fn samples(register: fn(Int) Register) Vector<(Instruction, String)> {
     (.Store(.Word, x(22), x(23), 255), "stur w22, [x23, #255]"),
     (.Store(.Byte, x(24), x(25), 4095), "strb w24, [x25, #4095]"),
     (.Store(.DoubleFloat, d(26), x(27), 8), "str d26, [x27, #8]"),
+    (.LoadInOrder(.Byte, x(1), x(2)), "ldarb w1, [x2]"),
+    (.LoadInOrder(.Word, x(3), x(4)), "ldar w3, [x4]"),
+    (.LoadInOrder(.Double, x(5), x(6)), "ldar x5, [x6]"),
+    (.StoreInOrder(.Byte, x(7), x(8)), "stlrb w7, [x8]"),
+    (.StoreInOrder(.Word, x(9), x(10)), "stlr w9, [x10]"),
+    (.StoreInOrder(.Double, x(11), x(12)), "stlr x11, [x12]"),
+    (.Swap(.Byte, x(13), x(14), x(15)), "casalb w13, w14, [x15]"),
+    (.Swap(.Word, x(19), x(20), x(21)), "casal w19, w20, [x21]"),
+    (.Swap(.Double, x(22), x(23), x(24)), "casal x22, x23, [x24]"),
     (.Brk(7), "brk #7"),
   ]
 }
@@ -261,6 +270,31 @@ by_value_text: Vector<String> = [
   "br x8",
 ]
 
+// A place where the task can be asked to stop. It calls, so the function has a frame.
+checked: Allocated<Instruction> = .{
+  name: "f",
+  slots: 0,
+  blocks: [
+    .{
+      code: [(.Runs(.Check("c stop_here")), span.unknown()), (.Runs(.Return([])), span.unknown())],
+      next: .None,
+    },
+  ],
+}
+
+checked_text: Vector<String> = [
+  "stp x29, x30, [sp, #-16]!",
+  "mov x29, sp",
+  "mov x16, sp",
+  "orr x16, x16, #0x3fffffff",
+  "sub x16, x16, #256, lsl #12",
+  "ldur w16, [x16, #-39]",
+  "cbz w16, #8",
+  "bl #0",
+  "ldp x29, x30, [sp], #16",
+  "ret",
+]
+
 large_frame: Allocated<Instruction> = .{
   name: "f",
   slots: 4001,
@@ -348,6 +382,7 @@ fn test_functions() Result<Void, String> {
     (no_frame, no_frame_text, "global x 0, global x 4, c g 32"),
     (large_frame, large_frame_text, ""),
     (by_value, by_value_text, ""),
+    (checked, checked_text, "c stop_here 28"),
   ] {
     (f, texts, fixups) := expected
     piece := encode(f)

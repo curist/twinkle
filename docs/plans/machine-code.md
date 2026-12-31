@@ -305,6 +305,26 @@ All of these are functions of the program, except for a handful of instructions 
 
 `array_instructions.tw` in `boot/tests/helpers` has each instruction for each kind of element with every wrong index, because the prelude checks before the instruction does, and no program in Twinkle gets to these traps.
 
+### What tasks share
+
+`boot/compiler/codegen/native/shared.tw` decides like the C backend which order a read or write needs, and arm64 has one instruction for each:
+
+| In C | In SSA | On arm64 |
+|---|---|---|
+| `TW_FIELD`, `TW_AT`, `TW_SHARED_FIELD`, `TW_SHARED_AT`, `TW_SHARED` | `Read` | `ldr`. A reader only follows the address that it has read, and the processor keeps that order. |
+| `TW_SET_FIELD`, `TW_SET_AT`, `TW_SET_SHARED_NUMBER` | `Write` | `str` |
+| `TW_CHANGE_SHARED_NUMBER` | `Read`, a branch, `Write` | `ldr`, and `str` only if it is another number |
+| `TW_PUBLISH`, `TW_PUBLISH_IN_FIELD`, `TW_PUBLISH_AT` (release) | `Publish` | `stlr`. `TW_PUBLISH_IN_FIELD` also in programs without tasks, for the threads of the collector. |
+| `TW_LOAD_CELL` (one order for all) | `ReadCell` | `ldar` |
+| `TW_STORE_CELL` (the same) | `WriteCell` | `stlr`, which a later `ldar` waits for |
+| `TW_SWAP_FIELD`, `TW_SWAP_AT` (the same) | `Swap` | `casal`, and a comparison of what was there |
+
+These instructions take an address without an offset, so there is an addition before them, and floats go through a general register. They are operations of their own in SSA, and not a property of `Read` and `Write`: nothing that is allowed to
+move or leave out an ordinary read or write can take one of them for that by mistake.
+
+An access that is too weak may never go wrong on the machine that runs the tests. So `native_shared_suite` does not run anything: it goes through each time at which a field, element or global can change, each type, and programs with and without tasks,
+takes the name of the macro out of the C for the same function, and compares the instructions with this table.
+
 ### The end of the stack
 
 Our code does not look for it, like C from the C backend. In front of each stack is a guard of 16 MB, and whoever touches it ends its task with "stack overflow" (`tools/native/twinkle_stacks.c`). That works for our frames without a change: the handler finds the stack from the stack
@@ -315,10 +335,11 @@ pointer, and the trace follows the saved `x29`. The only condition is that no fr
 Found on the way. After the present round is merged:
 
 - **`tw_cast_none` lets null through** also where the cast does not allow null, and Wasm traps there. `cast` in `boot/compiler/codegen/c/instructions.tw` does not pass on `nullable`. The compiler never makes such a cast today.
+- **A field `WhileRead` with the type `Anyref` is not published,** since `writing` in `boot/compiler/codegen/c/instructions.tw` only looks for `.Ref`. No type of the compiler has such a field today. Our code publishes it.
 
 ### Still missing
 
-How a value stays alive across a call where a task can be stopped, calls of C libraries, more arguments than registers, buffers (linear memory), fields and globals that tasks share when they run at the same time, what `twk test` needs before a call that others can notice (`TW_OUTSIDE_CALL`), and tables for stack traces from `lines`. What is missing is an error that names it.
+How a value stays alive across a call where a task can be stopped, calls of C libraries, more arguments than registers, buffers (linear memory), what `twk test` needs before a call that others can notice (`TW_OUTSIDE_CALL`), and tables for stack traces from `lines`. What is missing is an error that names it.
 
 ## Later: code that is added to a running program
 
