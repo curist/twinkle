@@ -219,28 +219,11 @@ _ := Task.spawn(fn() { proc.exit(3) }).try_await()
 
 // --- a test that calls it is no success ---
 
-const SUITES = `
-use @std.proc
-use @std.testing
-
-testing.run_all([
-  testing.suite("some")
-    .test("before", fn() { .Ok })
-    .test("in a task", fn() {
-      code := proc.env("CODE").unwrap() == "0"
-      t := Task.spawn(fn() Int { proc.exit(if code { 0 } else { 7 }) })
-      _ := t.try_await()
-      .Ok
-    })
-    .test("after", fn() { .Ok }),
-])
-`;
-
 for (const [code, ends] of [["0", 1], ["7", 7]]) {
   test(`exit: a test that calls proc.exit(${code}) fails the run`, async () => {
     const project = mkdtempSync(join(folder, "tests-"));
     writeFileSync(join(project, "twinkle.toml"), `[project]\nname = "some"\n\n[test]\nentries = ["tests.tw"]\n`);
-    writeFileSync(join(project, "tests.tw"), SUITES);
+    cpSync(join(SYSTEM, "exit_in_test.tw"), join(project, "tests.tw"));
     const twk = (args) => node([join(here, "node_main.mjs"), ...args], { env: { CODE: code, NO_COLOR: "1" }, cwd: project });
     const message =
       `.\nerror: the test some::in a task called proc.exit(${code}), which ended the program before all tests were done\n`;

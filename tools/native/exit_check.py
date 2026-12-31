@@ -6,6 +6,8 @@
 - parallel/leave.tw, natively and on several threads: tasks that never end by themselves, and several calls at the same time. For
   these the build has -DTW_CHECK_ENDS, so that no call goes on before all are there.
 
+- system/exit_in_test.tw: a test that calls it is no success.
+
 Then mistakes in both runtimes. Each of them has to be noticed for the right reason.
 
     tools/native/exit_check.py
@@ -111,6 +113,11 @@ def main():
         runs = [(how, case) for how in builds for case in WANTED]
         for (how, case), got in zip(runs, pool.map(lambda r: run([programs[r[0]], r[1]]), runs)):
             report(f'{how}, {case}', differs(got, WANTED[case]))
+
+        in_test = build('in_test', f'{HERE}/system/exit_in_test.tw', BUILDS['O2'])
+        for code, ends in (0, 1), (7, 7):
+            message = f'.\nerror: the test some::in a task called proc.exit({code}), which ended the program before all tests were done\n'
+            report(f'a test calls proc.exit({code})', differs(run([in_test], {'CODE': str(code)}), (message, ends)))
 
         leave = {'others': build('leave', LEAVE, THREADS), 'meet': build('meet', LEAVE, MEET)}
         runs = [(case, leave['others'], environment) for case in OTHERS for environment in ({}, often('range'))]

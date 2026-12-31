@@ -1,0 +1,24 @@
+// A test that ends the program with the code in the variable CODE, 0 or 7. That is no success, for exit_check.py and
+// tools/js_runtime/exit.test.mjs.
+use @std.proc
+use @std.testing
+
+testing.run_all([
+  testing
+    .suite("some")
+    .test("before", fn() { .Ok })
+    .test(
+      "in a task",
+      fn() {
+        code := if proc.env("CODE") == .Some("0") {
+          0
+        } else {
+          7
+        }
+        t := Task.spawn(fn() Int { proc.exit(code) })
+        _ := t.try_await()
+        .Ok
+      },
+    )
+    .test("after", fn() { .Ok }),
+])
