@@ -14,6 +14,8 @@ pub fn test(name: String) Result<String, String> {
     "large" => test_large(),
     "addresses" => test_addresses(),
     "no size" => test_overwritten(0),
+    "no type" => test_overwritten(object.header(types.count(), 0)),
+    "no type in a new object" => test_new_without_type(),
     "no end" => test_overwritten(object.header(types.array_of_bytes, 1 << 30)),
     _ => .Err("no case ${name}"),
   }
@@ -53,6 +55,15 @@ fn test_overwritten(header: Int) Result<String, String> {
   w = try w.collect_with(w.roots)
   raw.store64(w.roots[1], header)
   check.fill_dead(w.heap)
+  .Ok("nobody noticed the object")
+}
+
+// The same with an object that is new, when the stack leads to it.
+fn test_new_without_type() Result<String, String> {
+  size := 4 * heap.block_size()
+  w := try world(size, size, 1).make_many(types.pair, 0, 4)
+  raw.store64(w.roots[1], object.header(types.count(), 0))
+  w = try w.collect_with(w.roots)
   .Ok("nobody noticed the object")
 }
 

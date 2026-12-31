@@ -558,7 +558,7 @@ extern const uint32_t tw_global_count;
 
 // The functions of boot/collector/program.tw, for twinkle_heap.c. An address is an `Int` there. The file with the collector
 // sees this as well, so clang refuses it if a function has other parameters.
-int64_t tw_collector_create(int64_t addresses, int64_t most_memory, int64_t types, int64_t least_allowance);
+int64_t tw_collector_create(int64_t addresses, int64_t most_memory, int64_t types, int64_t type_count, int64_t least_allowance);
 int64_t tw_collector_new_thread(void);
 int64_t tw_collector_allocate_own(int64_t heap, int64_t thread, int64_t next, int64_t limit, int64_t size);
 int64_t tw_collector_allocate(int64_t heap, int64_t thread, int64_t next, int64_t limit, int64_t size);
@@ -570,7 +570,7 @@ void tw_collector_trace(int64_t heap);
 int64_t tw_collector_sweep(int64_t heap);
 void tw_collector_know_new_objects(int64_t heap);
 int32_t tw_collector_is_sound_reference(int64_t heap, int64_t reference);
-int64_t tw_collector_broken_object(int64_t heap, int64_t type_count);
+int64_t tw_collector_broken_object(int64_t heap);
 int64_t tw_collector_unknown_object(int64_t heap);
 void tw_collector_fill_dead(int64_t heap);
 #endif
