@@ -23,6 +23,7 @@ from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROO
 FAR_AWAY = 1200
 # So many tasks or channels, and how many stacks come from the system for them.
 COUNT = 60000
+KEPT_STACKS = 1024 # as in twinkle_scheduler.h
 MANY = [
     ('one by one', COUNT, 2),
     ('deep', 100, 101),
@@ -67,6 +68,7 @@ MISTAKES = [
     ('the address of a state is kept when another task runs', *STACKS, None, 'the state is not at the end of the stack', 'twinkle.h',
      r'#define TW_STATE \((.*)\)\n',
      r'static struct tw_state *tw_kept;\n#define TW_STATE (__INCLUDE_LEVEL__ || strstr(__BASE_FILE__, "twinkle_") ? (\1) : tw_kept ? tw_kept : (tw_kept = \1))\n'),
+    ('a range is given out twice', *STACKS, None, 'internal: the handler of faults touched memory that it does not have', 'twinkle_stacks.c', r'\? unused \+ TW_SPAN - 1 : 0', '? unused - 1 : 0'),
     ('a task goes on with the room for objects that it had', *STACKS, None, 'two tasks have the same room for objects', 'twinkle_threads.h',
      r'\n  to->room = from->room;', '\n  if (!to->room.next) to->room = from->room;'),
 ]
@@ -170,7 +172,7 @@ def main():
                 held = [int(x) for x in found.groups()] if found else got.stderr
                 total = sum(range(count)) if case != 'in groups' else count // 10 * 45
                 lost = case == 'failures that nobody wants'
-                kept = 1 if case == 'deep' else min(stacks, 16)
+                kept = 1 if case == 'deep' else min(stacks, KEPT_STACKS)
                 expect(f'{which} {count} tasks or channels, {case}', (got.stdout, held[:-1], got.returncode, 'error: 0 xxx' in got.stderr),
                        (f'{total}\n', [stacks, kept, 0], int(lost), lost))
                 # How many are left depends on the last collection, and on what the stack still has.

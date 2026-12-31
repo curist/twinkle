@@ -59,8 +59,11 @@ struct error {
   char message[];
 };
 
+// So many stacks wait for the next tasks, with the memory that they have used. To give one back and get another one takes the system longer than all else
+// that starts a task.
+#define KEPT_STACKS 1024
+
 // Everything that the scheduler changes, but for what is in twinkle_wait.c. For who has the lock.
-#define KEPT_STACKS 16
 extern struct tw_tasks {
   pthread_mutex_t lock;
   // All that give turns, how many they are, how many of them are not idle, and those that are.
