@@ -7,7 +7,7 @@
 // - nobody reads it any more. Those are few and listed in `is_left_over`.
 //
 // Anything else is a place that everybody has forgotten. Today that does no harm while something else keeps the object alive.
-#if !defined(__ASSEMBLER__) && !defined(TW_RENDERER)
+#if !defined(TW_ASSEMBLY) && !defined(TW_RENDERER)
 
 #ifndef TW_SEARCH_BEGAN
 #define TW_SEARCH_BEGAN

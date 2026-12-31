@@ -84,7 +84,7 @@ MISTAKES = [
     ('a channel is closed without the lock', 'scheduler.c', 'waking', TASKS, r'(void tw_channel_close(?s:.*?))  tw_lock_tasks\(\);', r'\1', 'used without its lock'),
     ('an object is made with the lock', 'scheduler.c', 'ring', TASKS, r'\n    tw_unlock_tasks\(\);\n    make_room', '\n    make_room', 'has the lock of the scheduler'),
     ('an ended task becomes an error in the middle of the queues', 'scheduler.c', 'failures', LOOP,
-     r'  if \(t->error\) tw_make_failure\(t\);\n  tw_lock_tasks\(\);', '  tw_lock_tasks();\n  if (t->error) tw_make_failure(t);', 'has the lock of the scheduler'),
+     r'(  if \(t->error\) \{\n.*\n    tw_make_failure\(t\);\n  \}\n)(  tw_lock_tasks\(\);\n)', r'\2\1', 'has the lock of the scheduler'),
     ('the lock does not go along when a task waits', 'scheduler.c', 'waking', SCHEDULE,
      r'(static void end_turn\(void\) \{\n  struct task \*me = current;)', r'\1\n  if (me->state != ENDED) tw_unlock_tasks();', 'gives back the lock of the scheduler before it has stopped'),
     ('a stack is kept before its task has left it', 'scheduler.c', 'awaiting', LOOP,

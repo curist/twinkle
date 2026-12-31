@@ -35,14 +35,17 @@ RACE = 'ThreadSanitizer: '
 READY = r'  lock\(\);\n  me->has_objects = false;\n'
 READY_LATE = '  while (me != tw_stopper && !__atomic_load_n(&tw_stopper->sleeps, __ATOMIC_RELAXED)) {}\n  lock();\n  me->has_objects = false;\n'
 
+# Said by a thread that goes on, or by the one that has stopped all when it looks at them.
+NOT_ASKED = 'nobody asked it to stand still|nobody asked the stack that one of them uses'
+
 # A name, the build, what the program does, the file, what is changed in it, and what it has to say. The first message of several
 # that are possible depends on who is first, and each of them is right. **That there is one must not depend on the order in which threads run**,
 # also with one processor. So the case has to make that order, and `random` is not for this.
 MISTAKES = [
     ('nobody is asked to stop', 'O2', 'runs', 'twinkle_threads.c',
-     r'if \(t != me\) __atomic_fetch_or', 'if (false) __atomic_fetch_or', 'nobody asked it to stand still'),
+     r'if \(t != me\) __atomic_fetch_or', 'if (false) __atomic_fetch_or', NOT_ASKED),
     ('one thread is not asked', 'O2', 'each', 'twinkle_threads.c',
-     r'if \(t != me\) __atomic_fetch_or', 'if (t != me && t->next) __atomic_fetch_or', 'nobody asked it to stand still'),
+     r'if \(t != me\) __atomic_fetch_or', 'if (t != me && t->next) __atomic_fetch_or', NOT_ASKED),
     ('nobody waits until the others stand', 'O2', 'runs', 'twinkle_threads.c',
      r'while \(somebody_runs\(\)\) tw_fall_asleep\(me\);', '', 'a thread runs while another one has stopped all'),
     ('the last one that stands does not say so', 'O2', 'runs', 'twinkle_threads.c',
@@ -60,10 +63,10 @@ MISTAKES = [
     ('a call begins during a stop, and nobody hears of it', 'O2', 'leaves', 'twinkle_threads.h',
      r'if \([^\n]*\) tw_tell_stopper\(\);', '', 'nobody told it that they do'),
     ('a stop is forgotten when a thread changes its stack', 'O2', 'stack', 'twinkle_threads.h',
-     r'if \(TW_UNLIKELY\(__atomic_load_n\(&tw_stopper, __ATOMIC_SEQ_CST\) != 0\)\)( __atomic)', r'if (false)\1', 'nobody asked it to stand still'),
+     r'if \(TW_UNLIKELY\(__atomic_load_n\(&tw_stopper, __ATOMIC_SEQ_CST\) != 0\)\)( __atomic)', r'if (false)\1', NOT_ASKED),
     ('a turn begins and forgets the stop', 'O2', 'turn', 'twinkle_turns.c',
      r'__atomic_fetch_and\(&stack->asked, ~TW_END_TURN, __ATOMIC_RELAXED\)', '__atomic_store_n(&stack->asked, 0, __ATOMIC_RELAXED)',
-     'nobody asked it to stand still'),
+     NOT_ASKED),
     ('only the room of the thread that collects is closed', 'O2', 'runs', 'twinkle_heap.c',
      r'(t = t->next\)) tw_close_room\(t\);', r'\1 if (t == tw_stopper) tw_close_room(t);', 'could go on in the room that it had before'),
     ('a thread ends and leaves its room open', 'O2', 'ends', 'twinkle_threads.c',

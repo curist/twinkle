@@ -11,7 +11,8 @@ use tests.helpers.editor
 use tests.helpers.editor.{Client}
 
 extern "c" measure from "server_costs.h" {
-  fn in_use() Int from "tw_measure_in_use"
+  fn ask_to_collect() from "tw_ask_to_collect"
+  fn in_use() Int from "tw_in_use"
   fn instructions() Int
 }
 
@@ -22,6 +23,17 @@ original := fs.read_text("${folder}/${file}").ok().unwrap()
 // The place of a name that starts at the only `text` of the file.
 fn place(text: String) Int {
   original.index_of(text).unwrap()
+}
+
+fn in_use() Int {
+  measure.ask_to_collect()
+
+  for measure.in_use() == 0 {
+    // This makes objects, and nobody wants them.
+    _ := proc.args()
+  }
+
+  measure.in_use()
 }
 
 fn show(unit: String, number: Int, what: String) {
@@ -65,7 +77,7 @@ start.server.query_cache.disk = disk.with_clock(fn() {
 first := count(start, fn(c) { c.open(file, original).pause() })
 c := first.client
 show("instructions", first.count, "the server, first check")
-show("bytes", measure.in_use(), "the server, in use after the first check")
+show("bytes", in_use(), "the server, in use after the first check")
 
 c = count_middle(
   c,
@@ -83,7 +95,7 @@ c = count_middle(
   },
 )
 c = .change(file, original).pause()
-show("bytes", measure.in_use(), "the server, in use after edits")
+show("bytes", in_use(), "the server, in use after edits")
 
 name := place("pub fn ") + "pub fn ".len()
 c = count_middle(
@@ -98,4 +110,4 @@ c = count_middle(
   "the server, rename",
   fn(c, _) { c.ask("textDocument/rename", file, name).client },
 )
-show("bytes", measure.in_use(), "the server, in use after searches")
+show("bytes", in_use(), "the server, in use after searches")

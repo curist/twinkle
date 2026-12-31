@@ -8,7 +8,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-#if !defined(__ASSEMBLER__) && !defined(TW_RENDERER)
+#if !defined(TW_ASSEMBLY) && !defined(TW_RENDERER)
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
