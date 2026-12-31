@@ -24,19 +24,24 @@ from check import HERE, RUNTIME, SHARE_SOON, BUILDS, builder, copy_of_runtime, j
 
 # The build with the thread sanitizer, which is not for build.sh.
 THREADS = 'threads'
-CASES = ['runs', 'outside', 'registers', 'reads', 'back', 'stack', 'turn', 'ends', 'marks']
+CASES = ['runs', 'each', 'outside', 'registers', 'reads', 'back', 'stack', 'turn', 'ends', 'marks', 'blocks', 'bits']
 # Those that end with an error of the program.
 LAST = {'foreign': 'error: the program touched memory that it does not have', 'two_errors': 'error: the first error'}
 RANGE = {'TW_GC_EVERY': 'range', 'TW_GC_CHECK': '1', 'TW_HEAP_MB': '64'}
-RANDOM = 'random 1 6 1000'
 RACE = 'ThreadSanitizer: '
 
+# Whoever got objects to mark is not ready before the thread that collects sleeps. Without that, this one can be the last by chance, and then nobody
+# has to wake it, and it has nothing to wait for.
+READY = r'  lock\(\);\n  me->has_objects = false;\n'
+READY_LATE = '  while (me != tw_stopper && !__atomic_load_n(&tw_stopper->sleeps, __ATOMIC_RELAXED)) {}\n  lock();\n  me->has_objects = false;\n'
+
 # A name, the build, what the program does, the file, what is changed in it, and what it has to say. The first message of several
-# that are possible depends on who is first, and each of them is right.
+# that are possible depends on who is first, and each of them is right. **That there is one must not depend on the order in which threads run**,
+# also with one processor. So the case has to make that order, and `random` is not for this.
 MISTAKES = [
     ('nobody is asked to stop', 'O2', 'runs', 'twinkle_threads.c',
      r'if \(t != me\) __atomic_fetch_or', 'if (false) __atomic_fetch_or', 'nobody asked it to stand still'),
-    ('one thread is not asked', 'O2', RANDOM, 'twinkle_threads.c',
+    ('one thread is not asked', 'O2', 'each', 'twinkle_threads.c',
      r'if \(t != me\) __atomic_fetch_or', 'if (t != me && t->next) __atomic_fetch_or', 'nobody asked it to stand still'),
     ('nobody waits until the others stand', 'O2', 'runs', 'twinkle_threads.c',
      r'while \(somebody_runs\(\)\) tw_fall_asleep\(me\);', '', 'a thread runs while another one has stopped all'),
@@ -70,16 +75,16 @@ MISTAKES = [
     ('one that ends too late keeps the lock of the output', 'O2', 'two_errors', 'twinkle.c', r'\n  tw_give_output\(\);', '', 'never goes on has the lock of the output'),
     ('a thread gets objects to mark, and nobody wakes it', 'O2', 'marks', 'twinkle_marking.c', r'\n    tw_wake_up\(other\);', '', 'has objects to mark, and nobody told it'),
     ('nobody says that all is marked', 'O2', 'marks', 'twinkle_marking.c',
-     r'if \(!--marking.have_objects\) tw_wake_up\(tw_stopper\);', '--marking.have_objects;', 'waits until all is marked, and nobody told it'),
+     READY + r'  if \(!--marking.have_objects\) tw_wake_up\(tw_stopper\);', READY_LATE + '  --marking.have_objects;', 'waits until all is marked, and nobody told it'),
     ('marking ends while others have objects', 'O2', 'marks', 'twinkle_marking.c',
-     r'while \(marking.have_objects\) \{', 'while (me->has_objects) {', 'ends while threads have objects'),
+     '(?s)' + READY + r'(.*?)while \(marking.have_objects\) \{', READY_LATE + r'\1while (me->has_objects) {', 'ends while threads have objects'),
     ('a thread sleeps although it has objects', 'O2', 'marks', 'twinkle_marking.c',
      r'TW_MARKED_AT_ONCE\)\);\)', 'TW_MARKED_AT_ONCE)) > 20;)', 'an object was found, and nobody looked at it'),
-    ('two threads set bits in a word, and one is lost', THREADS, 'marks', 'twinkle.h',
+    ('two threads set bits in a word, and one is lost', THREADS, 'bits', 'twinkle.h',
      r'return __atomic_fetch_or\(\(int64_t \*\)at, bits, __ATOMIC_RELAXED\);', 'int64_t n = *(int64_t *)at; *(int64_t *)at = n | bits; return n;', RACE),
-    ('blocks are taken without the lock', THREADS, RANDOM, 'twinkle_heap.c',
+    ('blocks are taken without the lock', THREADS, 'blocks', 'twinkle_heap.c',
      r'pthread_mutex_lock\(&tw_heap_lock\);\n  tw_check_asked\(\);(\n  void \*at = allocate_locked\(size\);\n)  pthread_mutex_unlock\(&tw_heap_lock\);', r'\1', RACE),
-    ('a thread finds its next block by itself', THREADS, RANDOM, 'twinkle_heap.c',
+    ('a thread finds its next block by itself', THREADS, 'blocks', 'twinkle_heap.c',
      r'allocate_own\(heap,', 'allocate(heap,', RACE),
 ]
 
@@ -168,6 +173,12 @@ def main():
             runs.append((f'{build} two_errors', pool.submit(run, exe, 'two_errors')))
             if build != THREADS:
                 runs.append((f'{build} foreign', pool.submit(run, exe, 'foreign')))
+        # No mistake, only the order that two of them need.
+        if 'O2' in builds:
+            exe, problem = made('ready_late', 'O2', ('twinkle_marking.c', READY, READY_LATE))
+            report('ready late is built', problem)
+            if not problem:
+                runs.append(('O2 ready late, marks', pool.submit(run, exe, 'marks')))
         for name, got in runs:
             out, err = got.result()
             fine = err.split('\n')[0] == LAST[name.split()[-1]] if name.split()[-1] in LAST else (out, err) == ('right\n', '')
