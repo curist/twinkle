@@ -1,0 +1,34 @@
+// A program without tasks that waits for all kinds of things, for no_threads_check.py. The argument is a new folder.
+use @std.fs
+use @std.net
+use @std.proc
+use @std.time
+
+fn must<T, E: Stringify>(r: T!E) T {
+  case r {
+    .Ok(v) => v,
+    .Err(e) => error("${e}"),
+  }
+}
+
+println("begin")
+folder := proc.args()[1]
+words := collect i in 0..200000 {
+  "${i}"
+}
+println(words.join("").len())
+must(fs.mkdirp(folder))
+must(fs.write_text("${folder}/file", "text"))
+println(must(fs.read_text("${folder}/file")))
+must(fs.remove_all(folder))
+println(must(proc.command(["sh", "-c", "echo from a program"]).run()).stdout)
+time.sleep(1)
+server := must(net.listen("127.0.0.1", 0))
+client := must(net.connect("127.0.0.1", net.port(server), 60000))
+other := must(net.accept(server).ok_or("nobody"))
+must(net.write(client, "hello".utf8_bytes(), 60000))
+println(must(net.read(other, 100, 60000)))
+net.close(client)
+net.close(other)
+net.stop(server)
+println("end")

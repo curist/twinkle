@@ -67,6 +67,7 @@ TOGETHER = {
     'outside_model': ([f'{HERE}/outside_model.py'], {}),
     'places': ([f'{HERE}/places_check.py'], {}),
     'moving': ([f'{HERE}/moving_check.py'], {}),
+    'no_threads': ([f'{HERE}/no_threads_check.py'], {}),
     'direct': ([f'{HERE}/direct_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
     'calls': ([f'{HERE}/calls_check.py'], {}),
