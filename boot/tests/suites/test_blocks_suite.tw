@@ -134,7 +134,7 @@ fn test_bodies() Void!String {
   for body in [
     "",
     "return",
-    "if some().is_some() { return }\nassert.equal(1, 1)",
+    "if some().is_some() { return }\ntry assert.equal(1, 1)",
     "5",
     "defer println(\"bye\")\ntry text()",
     // Each `try` has its own error, or none.
@@ -156,6 +156,13 @@ fn test_bodies() Void!String {
 fn test_wrong_bodies() Void!String {
   for (body, expected) in [
     ("return 5", ["`Void` has no value to give"]),
+    // A check without its `try` would say nothing.
+    (
+      "assert.equal(1, 2)",
+      [
+        "this `Result` is dropped, and with it the error that it can have\nhelp: `try` hands the error on, and `case` handles it\nhelp: to drop it on purpose, write `_ := ...`",
+      ],
+    ),
     ("try 5", ["try requires Option or Result"]),
     (
       "try mute()",

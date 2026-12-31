@@ -138,7 +138,7 @@ fn pick<T>(c: Bool, a: T, b: T) T { if c { a } else { b } }
 fn call(f: fn(D) D, d: D) D { f(d) }
 fn sent(d: D) D {
 c: Channel<D> = Channel.bounded(1)
-c.send(d)
+_ := c.send(d)
 c.recv().unwrap_or(Dict.new())
 }
 '''

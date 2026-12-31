@@ -303,8 +303,8 @@ fn through_tasks<T: Stringify>(name: String, mk: fn() Vector<T>, v: T) {
   same("${name} task again", put(t.await(), 0, first_or(start, v)), start)
   ch: Channel<Vector<T>> = Channel.new()
   sender := Task.spawn(fn() {
-    ch.send(start)
-    ch.send([])
+    _ := ch.send(start)
+    _ := ch.send([])
     ch.close()
   })
   got: Vector<Vector<T>> = []

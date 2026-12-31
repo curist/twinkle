@@ -31,7 +31,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CHECKED = ['Makefile', 'tools/seed.py', 'tools/self_host.sh', 'tools/generate_core_lib.py']
+CHECKED = ['Makefile', 'tools/seed.py', 'tools/self_host.sh', 'tools/generate_core_lib.py', 'tools/without_tests.py']
 PLAIN = 'knows a\nuses a\ngenerator 1\n'
 
 
@@ -118,7 +118,7 @@ class Place:
             self.write(name, '')
         self.write('src/knows.rs', 'a b')
         self.write('tools/npm/package.json', '{"version": "1"}')
-        self.write('.gitignore', '/target\nboot/lib/module/core_lib.tw\n')
+        self.write('.gitignore', '/target\nboot/lib/module/core_lib.tw\n__pycache__/\n')
         self.write('boot/lib/module/other.tw', '')
         self.write('boot/main.tw', PLAIN)
         self.git('init', '-q', '-b', 'main')
@@ -256,6 +256,54 @@ def test_a_library_file_that_is_gone_is_gone_from_the_compiler(p):
     expect(p.run('make', 'stage2'), 0)
     if p.built() == before:
         raise AssertionError('it still has the file')
+
+
+CODE = r'''//! A module.
+use @std.path
+use lib.words.{joined, split as cut}
+
+// Says it.
+fn hello(name: String) String { path.join("${joined("{")} {", "\"${name}") }
+'''
+
+TESTS_BESIDE = r'''
+// ── Tests ──
+use @std.testing.assert
+use lib.words.{counted}
+
+// The bracket in the name closes nothing.
+test "a } and \" {" {
+  try assert.equal(hello("a"), "}${counted("{")}")
+}
+
+test r"cut \" {
+  text :=
+    \\ }
+    \\
+  _ := '}'  // }
+}
+'''
+
+
+def test_tests_next_to_the_code_are_no_part_of_the_compiler(p):
+    def made_of(text):
+        p.write('boot/compiler/codegen/c/call_table.tw', text)
+        expect(p.run('python3', 'tools/generate_core_lib.py'), 0)
+        return (p.repo / 'boot/lib/module/core_lib.tw').read_text()
+
+    p.write('boot/lib/words.tw', '')
+    code = made_of(CODE)
+    same(made_of(CODE + TESTS_BESIDE), code)
+    # Everything else is noticed: the code, an import of it that the tests use too, and what comes behind a test.
+    same_import = TESTS_BESIDE.replace('counted(', 'joined(')
+    for other in (CODE.replace('path.join', 'path.joined'), CODE.replace('{joined, split as cut}', '{joined}'),
+                  CODE.replace('use @std.path\n', '')):
+        if made_of(other + same_import) == code:
+            raise AssertionError(f'this is taken for the same:\n{other}')
+    if made_of(CODE + TESTS_BESIDE + '\nfn more() Int { 1 }\n') == code:
+        raise AssertionError('a function behind the tests is not noticed')
+    # The compiler says what is wrong with a mistake, so that is not for this to do.
+    made_of(CODE + TESTS_BESIDE + 'fn (')
 
 
 def test_a_damaged_seed_is_made_again(p):
@@ -478,6 +526,24 @@ MISTAKES = [
     (test_nothing_is_built_if_nothing_changed,
      'tools/generate_core_lib.py', 'if not out_path.exists() or out_path.read_text(encoding="utf-8") != output:',
      'if True:'),
+    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
+     'tools/generate_core_lib.py', "without_tests(file.read_text(encoding='utf-8'))",
+     "file.read_text(encoding='utf-8')"),
+    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
+     'tools/generate_core_lib.py', 'without_tests((folder / name).read_text(encoding="utf-8"))',
+     '(folder / name).read_text(encoding="utf-8")'),
+    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
+     'tools/without_tests.py', ' and not names & in_rest',
+     ''),
+    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
+     'tools/without_tests.py', "    if source[i] != '\"':\n",
+     '    if True:\n'),
+    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
+     'tools/without_tests.py', '    except IndexError:',
+     '    except KeyError:'),
+    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
+     'tools/without_tests.py', '        rest += source[at:start]',
+     '        rest = source[at:start]'),
     (test_a_library_file_that_is_gone_is_gone_from_the_compiler,
      'Makefile', 'boot/lib/module/core_lib.tw: FORCE',
      'boot/lib/module/core_lib.tw: $(CORE_LIB_SRCS)'),

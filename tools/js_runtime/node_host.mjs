@@ -17,7 +17,8 @@
 //   rename(from, to), remove(path), touch(path)   (optional)
 //   makeTempDir(above), makeTempFile(above) -> string   (optional; the path of a new one in the folder `above`)
 //   removeAll(path)     (optional; also a folder that is not empty, and never what a link leads to)
-//   info(path)          -> { kind: "f" | "d" | "o", size, modified }   (optional; modified in seconds since 1970)
+//   info(path)          -> { kind: "f" | "d" | "o", size, modified }   (modified in seconds since 1970; the compiler
+//                            needs it to see which files have changed)
 //   runProcess(command, args, { cwd, env })
 //                       -> Promise<{ code, stdout: Uint8Array, stderr: Uint8Array }>
 //                          (optional; rejects if it cannot be started)

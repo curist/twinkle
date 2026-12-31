@@ -174,14 +174,15 @@ pub fn describe(rule: String) RuleInfo? {
     ),
     "unused-must-use" => .Some(
       .{
-        brief: "a Result or Option is silently discarded",
+        brief: "an Option is silently discarded",
         detailed:
-          \\A statement-position `Result<_, _>` or `T?` that is neither `try`-ed,
-          \\matched, nor bound drops a possible error or `None`. Handle it with
-          \\`try`, `case`, `.ok_or(...)`, or bind it explicitly.
+          \\A statement-position `T?` that is neither `try`-ed, matched, nor bound
+          \\drops a possible `None`. Handle it with `try`, `case`, `.ok_or(...)`, or
+          \\write `_ := ...` to drop it on purpose. A dropped `Result` is an error of
+          \\the compiler and no finding.
           \\
           \\The value of a `defer` is not reported, as in `defer fs.remove_all(dir)`: it
-          \\runs when the block is left, so it cannot hand an error on. In a deferred
+          \\runs when the block is left, so it cannot hand anything on. In a deferred
           \\block, `if`, `case` or `cond` this goes for its last value. Other statements
           \\in it are reported as everywhere.
         ,
@@ -215,7 +216,7 @@ pub fn describe(rule: String) RuleInfo? {
           \\that can stop the program, nor a comparison or interpolation of a type
           \\that can bring its own function for it. The rule is report-only.
           \\
-          \\A `Result` or `Option` that is only named or written down is reported by
+          \\An `Option` that is only named or written down is reported by
           \\this rule and not by `unused-must-use`.
         ,
       },

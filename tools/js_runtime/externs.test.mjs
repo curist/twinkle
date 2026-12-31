@@ -219,7 +219,7 @@ v := [host.make(2)]
 show(v.get(0))
 show(v.get(1))
 c: Channel<Item> = Channel.bounded(1)
-c.send(host.make(3)) {}
+_ := c.send(host.make(3))
 c.close()
 show(c.recv())
 show(c.recv())

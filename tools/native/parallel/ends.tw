@@ -14,14 +14,14 @@ fn print_lines(k: Int, begun: Channel<Int>) Int {
     println("${k} ${i}")
     i = .inc()
     if i == 10 {
-      begun.send(k)
+      _ := begun.send(k)
     }
   }
   i
 }
 
 fn calculate(begun: Channel<Int>) Int {
-  begun.send(0)
+  _ := begun.send(0)
   a := 1
   for true {
     a = (a * 31 + 7) % 1000003
@@ -30,7 +30,7 @@ fn calculate(begun: Channel<Int>) Int {
 }
 
 fn make_objects(begun: Channel<Int>) Int {
-  begun.send(0)
+  _ := begun.send(0)
   n := 0
   for true {
     n = n + "${n}".len()
@@ -39,7 +39,7 @@ fn make_objects(begun: Channel<Int>) Int {
 }
 
 fn wait_for_system(begun: Channel<Int>) Int {
-  begun.send(0)
+  _ := begun.send(0)
   n := 0
   for true {
     if n % 2 == 0 {
@@ -157,7 +157,7 @@ case args[1] {
     for k in 0..8 {
       Task.spawn(fn() {
         if k == 7 {
-          first.send(1)
+          _ := first.send(1)
         }
         fails_here("number ${k}")
       })

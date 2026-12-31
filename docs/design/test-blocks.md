@@ -25,7 +25,8 @@ file sees, also what is not `pub`.
 
 **No `.Ok` at the end.** A test block is no function, and has no result. It passes when its end is reached, or
 with `return`. A `try` that meets an error ends it, and it has failed with that error. The value of the last expression
-is dropped, as in a function that is declared `Void`.
+is dropped, as in a function that is declared `Void`. A `Result` cannot be dropped, there and anywhere else, so a
+forgotten `try` in front of a check is a compile error.
 
 **Each test runs on its own, and nothing is shared between two of them,** also not in one file. A test
 starts as a new run of the program would: the values of all modules are made for it, so a `Cell` of a module is as new as if no other test had run.
