@@ -36,10 +36,10 @@ pub fn of(h: Heap, n: Int) Marker {
   m = raw.reserve(8 * (words() + queue_length()))
 
   // Every object is on a stack at most once, and the smallest has 8 bytes, as an entry has. All
-  // objects are in blocks with memory. So there is always room, and nobody has to look.
+  // objects are in blocks with memory. So there is always room, and nobody has to look: a stack begins at its bottom again when it was empty.
   bottom := raw.reserve(heap.most_memory(h))
   raw.store64(word(m, 0), bottom)
-  set_stack(m, bottom, bottom)
+  empty_stack(m)
   raw.store64(place, m)
   m
 }
@@ -57,6 +57,12 @@ pub fn top(m: Marker) Address {
 pub fn set_stack(m: Marker, first: Address, top: Address) {
   raw.store64(word(m, 1), first)
   raw.store64(word(m, 2), top)
+}
+
+/// Its stack is empty, and begins where it began at first.
+pub fn empty_stack(m: Marker) {
+  bottom := raw.load64(word(m, 0))
+  set_stack(m, bottom, bottom)
 }
 
 pub fn set_top(m: Marker, top: Address) {

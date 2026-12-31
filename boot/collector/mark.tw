@@ -115,7 +115,11 @@ pub fn trace_some(h: Heap, m: Marker, count: Int) Int {
       }
     }
   }
-  marker.set_stack(m, first, top)
+  if top == first {
+    marker.empty_stack(m)
+  } else {
+    marker.set_stack(m, first, top)
+  }
   marker.set_queue(m, entered, left)
   marker.waiting(m)
 }

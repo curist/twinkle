@@ -238,6 +238,7 @@ fn test_hand_over() Result<World, String> {
   first := marker.of(h, 0)
   second := marker.of(h, 1)
   third := marker.of(h, 2)
+  bottom := marker.first(first)
   mark.begin_trace(h)
 
   // One has nothing to share.
@@ -267,6 +268,10 @@ fn test_hand_over() Result<World, String> {
   try assert.equal(mark.trace_some(h, first, 1000), 0)
   try assert.equal(mark.trace_some(h, second, 1000), 0)
   try assert.equal(mark.trace_some(h, third, 1000), 0)
+
+  // What was handed over leaves no gap, or the stack would move up with each collection, until there is no room.
+  try assert.equal(marker.first(first), bottom)
+  try assert.equal(marker.top(first), bottom)
   mark.end_trace(h)
   starts := bits.origin(h, heap.starts(h))
   for at in w.roots {

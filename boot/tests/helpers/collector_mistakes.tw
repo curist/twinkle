@@ -170,6 +170,13 @@ pub wrong_results: Vector<Mistake> = [
     "",
     "handing over: expected",
   ),
+  in_shapes(
+    "leave a gap in the stack where objects were handed over",
+    "mark.tw",
+    "if top == first {",
+    "if false {",
+    "handing over: expected",
+  ),
   in_threads(
     "write objects to the stack of the one that hands them over",
     "marker.tw",
