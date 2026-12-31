@@ -1,0 +1,190 @@
+//! Reads the files of a program: the entry file, then all that it imports, then all that these import, and so on. The files of
+//! one such wave do not need each other, so tasks share them.
+//!
+//! What this finds for a file does not depend on who imports it first. So the order of the modules and of the messages is not made
+//! here, but from the finished files, see `analyze.discover_closure`. Ids of files are given out between the parts that
+//! are divided, in the order of the waves.
+
+use @std.date
+use @std.fs
+
+use compiler.imports
+use compiler.imports.{CanonicalRoots, DependencyPlan, ImportError}
+use compiler.parts
+use compiler.query.cache
+use compiler.query.progress
+use compiler.query.stage_runner
+use lib.module.core_lib
+use lib.query.keys
+use lib.source.diagnostics as diag
+use lib.source.identity
+use lib.source.overlay
+
+/// A module as it was found: its text, its syntax tree and what it imports.
+pub type ModuleInput = .{
+  source: overlay.SourceText,
+  source_hash: Int,
+  parsed: cache.ParsedModule,
+  dep_plan: DependencyPlan,
+}
+
+/// Runs the later stages of the module. `key` tells its imports apart.
+pub fn runner(input: ModuleInput, canonical: String, key: Int) stage_runner.Runner {
+  stage_runner.new(canonical, input.source_hash, key, key, input.dep_plan.is_internal)
+}
+
+/// What became of a file. One with an error does not lead to others.
+pub type FileRead = {
+  // The reason.
+  Unreadable(String),
+  Unparsed(overlay.SourceText, cache.ParsedModule),
+  // An import that is not there. The syntax tree can have warnings.
+  Unplanned(overlay.SourceText, cache.ParsedModule, ImportError),
+  Read(ModuleInput),
+}
+
+/// How files are read, the same for all of them. Several tasks can call the functions at the same time.
+pub type Reader = .{
+  overlay: overlay.Overlay,
+  project_root: String,
+  roots: CanonicalRoots,
+  // Tells what is done to a file, by its path.
+  note: fn(progress.AnalysisStage, String) Void,
+  // Whether nobody waits for the result any more. Once true, it stays true.
+  is_outdated: fn() Bool,
+}
+
+/// How long each step took, in milliseconds.
+pub type Times = .{ load: Float, parse: Float }
+
+/// The files by canonical path. Some are missing if the search ended because it was outdated.
+pub type Files = .{ store: cache.Store, by_path: Dict<String, FileRead>, times: Times }
+
+type Loaded = .{ path: String, source: overlay.SourceText, source_hash: Int }
+
+// A text with the id of its file, and with its syntax tree if that is known from before.
+type Numbered = .{ file: Loaded, file_id: Int, known: cache.ParsedModule? }
+
+type Parsed = .{ file: Loaded, parsed: cache.ParsedModule, is_new: Bool, read: FileRead }
+
+/// Reads `entry` and all that it leads to.
+pub fn read_from(reader: Reader, entry: String, store: cache.Store) Files {
+  files := Files.{ store, by_path: Dict.new(), times: .{ load: 0.0, parse: 0.0 } }
+  wave := [entry]
+
+  for wave.len() > 0 {
+    t0 := date.now()
+    loaded := parts.map(wave, fn(path) { reader.load(path) })
+    files.times.load = files.times.load + (date.now() - t0)
+    numbered: Vector<Numbered> = []
+
+    for found, i in loaded {
+      case found {
+        .Some(.Ok(file)) => {
+          (store, one) := file.number(files.store)
+          files.store = store
+          numbered = .append(one)
+        },
+        .Some(.Err(reason)) => {
+          files.store = .clear_module(wave[i])
+          files.by_path[wave[i]] = .Unreadable(reason)
+        },
+        .None => {},
+      }
+    }
+
+    t1 := date.now()
+    parsed := parts.map(numbered, fn(one) { reader.parse(one) })
+    files.times.parse = files.times.parse + (date.now() - t1)
+    wave = []
+    asked: Dict<String, Bool> = Dict.new()
+
+    for found in parsed {
+      one := case found {
+        .Some(p) => p,
+        .None => continue,
+      }
+      path := one.file.path
+
+      if one.is_new {
+        files.store = one.file.parse_runner().keep_parsed(files.store, one.parsed)
+      }
+
+      files.by_path[path] = one.read
+
+      case one.read {
+        .Read(input) => {
+          for dep in input.dep_plan.dependencies {
+            asked[dep.canonical_path] = true
+          }
+        },
+        .Unplanned(_, _, _) => files.store = .clear_resolved_and_later(path),
+        .Unparsed(_, _) => {},
+        .Unreadable(_) => {},
+      }
+    }
+
+    wave = asked.keys().filter(fn(path) { !files.by_path.has(path) })
+  }
+
+  files
+}
+
+fn load(reader: Reader, path: String) Result<Loaded, String>? {
+  if reader.is_outdated() {
+    return .None
+  }
+
+  reader.note(.Loading, path)
+  .Some(
+    reader.overlay
+      .lookup(identity.from_path(path))
+      .map(fn(source) { Loaded.{ path, source, source_hash: keys.hash_text(source.text) } }),
+  )
+}
+
+// A file keeps its id as long as the store does, so that positions in different files stay different.
+fn number(file: Loaded, store: cache.Store) (cache.Store, Numbered) {
+  id := store.note_source_hash(file.path, file.source_hash).file_id_for(file.path)
+  known := file
+    .parse_runner()
+    .parsed_before(id.store.record_file_source(id.file_id, file.path, file.source.text))
+  (known.store, .{ file, file_id: id.file_id, known: known.value })
+}
+
+fn parse_runner(file: Loaded) stage_runner.Runner {
+  stage_runner.new(file.path, file.source_hash, 0, 0, false)
+}
+
+fn parse(reader: Reader, one: Numbered) Parsed? {
+  if reader.is_outdated() {
+    return .None
+  }
+
+  source := one.file.source
+  reader.note(.Parsing, one.file.path)
+  parsed := one.known.unwrap_or_else(fn() { stage_runner.parse_text(source.text, one.file_id) })
+  read: FileRead = if diag.has_errors(parsed.diagnostics) {
+    .Unparsed(source, parsed)
+  } else {
+    reader.note(.PlanningImports, one.file.path)
+
+    case reader.plan(one.file.path, parsed) {
+      .Ok(dep_plan) => .Read(.{ source, source_hash: one.file.source_hash, parsed, dep_plan }),
+      .Err(err) => .Unplanned(source, parsed, err),
+    }
+  }
+  .Some(.{ file: one.file, parsed, is_new: one.known.is_none(), read })
+}
+
+fn plan(reader: Reader, path: String, parsed: cache.ParsedModule) DependencyPlan!ImportError {
+  imports.plan_dependencies_with_exists(
+    parsed.module,
+    path,
+    reader.project_root,
+    fn(path_str: String) Bool {
+      file := identity.from_path(imports.canonical_module_path(path_str, reader.roots)).path
+      reader.overlay.documents.has(file) or core_lib.exists(file) or fs.exists(file)
+    },
+  )
+}

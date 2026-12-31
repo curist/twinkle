@@ -285,7 +285,7 @@ pub fn compile_analyzed_graph(
     fc := state.counts
     eprintln("[time] compile_modules (${n} modules): ${t_modules_end - timing.modules_start}ms")
     eprintln(
-      "[time:frontend] load=${ft.load_source}ms  parse=${ft.parse}ms  plan_deps=${ft.plan_deps}ms  dep_hashes=${ft.dep_hashes}ms",
+      "[time:frontend] load=${ft.load_source}ms  parse=${ft.parse}ms  dep_hashes=${ft.dep_hashes}ms",
     )
     eprintln(
       "[time:frontend] import_merge=${ft.import_merge}ms  resolve=${ft.resolve}ms  typecheck=${ft.typecheck}ms",

@@ -5,7 +5,6 @@
 //! lowering on top; the LSP path wraps with structured diagnostics.
 
 use @std.date
-use @std.fs
 use @std.path
 use @std.proc
 
@@ -21,6 +20,7 @@ use compiler.lost_updates.{lost_updates}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.needs.{Failure}
 use compiler.query.cache
+use compiler.query.files.{FileRead, ModuleInput, Reader}
 use compiler.query.fingerprint
 use compiler.query.import_edit
 use compiler.query.interface.{ModuleInterface, Published}
@@ -35,7 +35,6 @@ use compiler.signature_needs
 use compiler.unused_imports
 use compiler.unused_values
 use lib.json
-use lib.module.core_lib
 use lib.query.keys
 use lib.source.diagnostics as diag
 use lib.source.identity
@@ -75,7 +74,6 @@ pub fn type_name_snapshot(env: ResolvedEnv) Dict<Int, String> {
 pub type FrontendTimings = .{
   load_source: Float,
   parse: Float,
-  plan_deps: Float,
   dep_hashes: Float,
   import_merge: Float,
   import_extend: Float,
@@ -108,14 +106,6 @@ pub type FrontendCounts = .{
   import_export_entries: Int,
   check_subst_size: Int,
   check_type_map_entries: Int,
-}
-
-/// A module as discovery found it: its text, its syntax tree and what it imports.
-pub type ModuleInput = .{
-  source: overlay.SourceText,
-  source_hash: Int,
-  parsed: cache.ParsedModule,
-  dep_plan: DependencyPlan,
 }
 
 pub type AnalysisState = .{
@@ -174,11 +164,7 @@ pub type ModuleResult = .{
   lints: Vector<LintHit>,
 }
 
-type SourceLoad = .{ state: AnalysisState, source: overlay.SourceText, source_hash: Int }
-
 type AnalysisError = .{ state: AnalysisState, diagnostics: Vector<AnalysisDiag> }
-
-type ParseLoad = .{ state: AnalysisState, parsed: cache.ParsedModule }
 
 type ImportEnvResult = .{ env: ResolvedEnv, state: AnalysisState }
 
@@ -191,7 +177,6 @@ pub fn empty_timings() FrontendTimings {
   .{
     load_source: 0.0,
     parse: 0.0,
-    plan_deps: 0.0,
     dep_hashes: 0.0,
     import_merge: 0.0,
     import_extend: 0.0,
@@ -340,88 +325,6 @@ fn mark_failed(state: AnalysisState, canonical: String) AnalysisState {
 }
 
 // ── Analysis helpers ────────────────────────────────────────────────
-fn load_source(
-  state: AnalysisState,
-  canonical: String,
-  module_id: identity.SourceIdentity,
-  caller_id: identity.SourceIdentity?,
-  use_span: Span?,
-) SourceLoad!AnalysisError {
-  source := case state.overlay.lookup(module_id) {
-    .Ok(found) => found,
-    .Err(err) => {
-      state.cache = .clear_module(canonical)
-      err_id := case caller_id {
-        .Some(cid) => cid,
-        .None => module_id,
-      }
-      err_span := case use_span {
-        .Some(s) => s,
-        .None => span.new(0, 0, 0),
-      }
-      d := synthetic_diag(err_id, .None, err_span, "source", err)
-
-      return .Err(.{ state, diagnostics: [d] })
-    },
-  }
-  source_hash := keys.hash_text(source.text)
-  state.cache = .note_source_hash(canonical, source_hash)
-  .Ok(.{ state, source, source_hash })
-}
-
-fn parse_cached(
-  state: AnalysisState,
-  canonical: String,
-  source: overlay.SourceText,
-  source_hash: Int,
-) ParseLoad!AnalysisError {
-  parse_runner := stage_runner.new(canonical, source_hash, 0, 0, false)
-
-  // Allocate a stable, compilation-wide file id per canonical path so spans
-  // from distinct modules stay distinguishable (a cache hit reuses the id).
-  id_alloc := state.cache.file_id_for(canonical)
-  state.cache = id_alloc.store.record_file_source(id_alloc.file_id, canonical, source.text)
-  parsed_out := parse_runner.parse(state.cache, source.text, id_alloc.file_id)
-  state.cache = parsed_out.store
-  parsed := parsed_out.value
-
-  if diag.has_errors(parsed.diagnostics) {
-    diags := wrap_diags(source, "parse", parsed.diagnostics, empty_type_names())
-
-    return .Err(.{ state, diagnostics: diags })
-  }
-
-  .Ok(.{ state, parsed })
-}
-
-fn plan_dependencies(
-  state: AnalysisState,
-  canonical: String,
-  parsed: cache.ParsedModule,
-  source: overlay.SourceText,
-) DependencyPlan!AnalysisError {
-  dep_plan := case imports.plan_dependencies_with_exists(
-    parsed.module,
-    canonical,
-    state.project_root,
-    fn(path_str: String) Bool {
-      dep_id := identity.from_path(imports.canonical_module_path(path_str, state.canonical_roots))
-      state.overlay.documents.has(dep_id.path)
-        or core_lib.exists(dep_id.path)
-        or fs.exists(dep_id.path)
-    },
-  ) {
-    .Ok(plan) => plan,
-    .Err(err) => {
-      state.cache = .clear_resolved_and_later(canonical)
-      d := synthetic_diag(source.identity, source.version, err.span, "import", err.message)
-
-      return .Err(.{ state, diagnostics: [d] })
-    },
-  }
-  .Ok(dep_plan)
-}
-
 fn reserved_stdlib_type_allowed(name: String, canonical: String) Bool {
   origin := "${canonical}::${name}"
   case reserved_stdlib_type_origin(name) {
@@ -910,10 +813,6 @@ fn nothing_published(state: AnalysisState) ComponentResult {
   .{ envs: Dict.new(), state, diagnostics: [], ok: true, rewrites: [], lints: [] }
 }
 
-fn runner(input: ModuleInput, canonical: String, key: Int) stage_runner.Runner {
-  stage_runner.new(canonical, input.source_hash, key, key, input.dep_plan.is_internal)
-}
-
 fn merge_import_interface(env: ResolvedEnv, dep: imports.PlannedDep, interface: ModuleInterface) ResolvedEnv {
   case dep.kind {
     .Import => case dep.items {
@@ -1222,84 +1121,57 @@ type DiscoveryAcc = .{
   diagnostics: Vector<AnalysisDiag>,
 }
 
-fn record_failure(acc: DiscoveryAcc, canonical: String, err: AnalysisError) DiscoveryAcc {
-  acc.state = err.state
+fn record_failure(acc: DiscoveryAcc, canonical: String, diagnostics: Vector<AnalysisDiag>) DiscoveryAcc {
   acc.failed[canonical] = true
-  acc.diagnostics = .concat(err.diagnostics)
+  acc.diagnostics = .concat(diagnostics)
   acc
 }
 
+fn parse_diags(source: overlay.SourceText, parsed: cache.ParsedModule) Vector<AnalysisDiag> {
+  wrap_diags(source, "parse", parsed.diagnostics, empty_type_names())
+}
+
+// Puts the module and all that it uses in order. `user` is what imports it, and where.
 fn discover_module(
-  canonical: String,
-  caller_id: identity.SourceIdentity?,
-  use_span: Span?,
   acc: DiscoveryAcc,
+  read: Dict<String, FileRead>,
+  canonical: String,
+  user: (identity.SourceIdentity, Span)?,
 ) DiscoveryAcc {
-  if acc.seen.has(canonical) or acc.state.is_outdated() {
+  if acc.seen.has(canonical) {
     return acc
   }
 
+  // It is missing if the search was outdated.
+  file := case read[canonical] {
+    .Some(file) => file,
+    .None => return acc,
+  }
   acc.seen[canonical] = true
   acc.order = .append(canonical)
-
   module_id := identity.from_path(canonical)
-
-  acc.state.note_progress(.Loading, canonical)
-  t_load0 := date.now()
-  loaded := case acc.state.load_source(canonical, module_id, caller_id, use_span) {
-    .Ok(v) => v,
-    .Err(err) => return acc.record_failure(canonical, err),
+  input := case file {
+    .Unreadable(reason) => {
+      (id, at) := user.unwrap_or((module_id, span.new(0, 0, 0)))
+      return acc.record_failure(canonical, [synthetic_diag(id, .None, at, "source", reason)])
+    },
+    .Unparsed(source, parsed) => return acc.record_failure(canonical, parse_diags(source, parsed)),
+    .Unplanned(source, parsed, err) => {
+      d := synthetic_diag(source.identity, source.version, err.span, "import", err.message)
+      return acc.record_failure(canonical, parse_diags(source, parsed).append(d))
+    },
+    .Read(input) => input,
   }
-  acc.state = loaded.state
-
-  if acc.state.timed {
-    acc.state.timings.load_source = acc.state.timings.load_source + (date.now() - t_load0)
-  }
-
-  acc.state.note_progress(.Parsing, canonical)
-  t_parse0 := date.now()
-  parsed_load := case acc.state.parse_cached(canonical, loaded.source, loaded.source_hash) {
-    .Ok(v) => v,
-    .Err(err) => return acc.record_failure(canonical, err),
-  }
-  acc.state = parsed_load.state
 
   // A module that was parsed only has warnings.
-  acc.diagnostics = .concat(
-    wrap_diags(loaded.source, "parse", parsed_load.parsed.diagnostics, empty_type_names()),
-  )
-
-  if acc.state.timed {
-    acc.state.timings.parse = acc.state.timings.parse + (date.now() - t_parse0)
-  }
-
-  acc.state.note_progress(.PlanningImports, canonical)
-  t_plan0 := date.now()
-  dep_plan := case acc.state.plan_dependencies(canonical, parsed_load.parsed, loaded.source) {
-    .Ok(plan) => plan,
-    .Err(err) => return acc.record_failure(canonical, err),
-  }
-
-  if acc.state.timed {
-    acc.state.timings.plan_deps = acc.state.timings.plan_deps + (date.now() - t_plan0)
-  }
-
-  acc.state.inputs[canonical] = .{
-    source: loaded.source,
-    source_hash: loaded.source_hash,
-    parsed: parsed_load.parsed,
-    dep_plan,
-  }
-
-  dep_canonicals: Vector<String> = collect dep in dep_plan.dependencies {
-    dep.canonical_path
-  }
-  acc.edges[canonical] = dep_canonicals
-
+  acc.diagnostics = .concat(parse_diags(input.source, input.parsed))
+  acc.state.inputs[canonical] = input
+  dependencies := input.dep_plan.dependencies
+  acc.edges[canonical] = dependencies.map(fn(dep) { dep.canonical_path })
   acc.state.note_progress(.AnalyzingDependencies, canonical)
 
-  for dep in dep_plan.dependencies {
-    acc = discover_module(dep.canonical_path, .Some(module_id), .Some(dep.span), acc)
+  for dep in dependencies {
+    acc = .discover_module(read, dep.canonical_path, .Some((module_id, dep.span)))
   }
 
   acc
@@ -1310,6 +1182,17 @@ fn discover_module(
 /// condensation.
 pub fn discover_closure(id: identity.SourceIdentity, state: AnalysisState) Discovery {
   canonical := imports.canonical_module_path(id.path, state.canonical_roots)
+  reader := Reader.{
+    overlay: state.overlay,
+    project_root: state.project_root,
+    roots: state.canonical_roots,
+    note: fn(stage, path) { state.note_progress(stage, path) },
+    is_outdated: state.is_outdated,
+  }
+  files := reader.read_from(canonical, state.cache)
+  state.cache = files.store
+  state.timings.load_source = state.timings.load_source + files.times.load
+  state.timings.parse = state.timings.parse + files.times.parse
 
   acc := DiscoveryAcc.{
     state,
@@ -1320,7 +1203,7 @@ pub fn discover_closure(id: identity.SourceIdentity, state: AnalysisState) Disco
     diagnostics: [],
   }
 
-  acc = discover_module(canonical, .None, .None, acc)
+  acc = .discover_module(files.by_path, canonical, .None)
 
   .{
     state: acc.state,
