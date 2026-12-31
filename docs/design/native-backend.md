@@ -335,7 +335,8 @@ We write the code that has to follow this, but clang may rearrange it. What foll
 Twinkle programs make many small objects that die at once. V8 copies the few that survive, so garbage is
 almost free. A collector that does not move has to come close to that in another way. **Immix** does: the heap is
 in blocks of lines, allocation runs through free lines by adding to a pointer, and a line is free when
-nothing in it is marked. It fits conservative roots, since it can work without moving anything. That has [a price](#memory-and-its-limit) in memory.
+nothing in it is marked. It fits conservative roots, since it can work without moving anything. That has [a price](#memory-and-its-limit) in memory, so
+objects do move [before a program would run out of it](moving-objects.md).
 
 Recommended order: never free, then mark in blocks with lines, then sticky marks. The second step should be
 designed so that the third fits, which mainly means where mark bits are.
@@ -412,8 +413,9 @@ which costs nothing, and the limit counts only blocks that have memory (`boot/co
   stays below its limit never gives anything back.
 - Before that, an object goes to empty blocks that have memory.
 - When there is no memory for another block, an object of up to a block goes into a hole between others that is long enough. Below the limit it gets an empty block, because that is faster.
+- When a collection does not help either, [objects move](moving-objects.md) out of the emptiest blocks. Only if there is no room after that, the program ends.
 
-Why this is needed: objects never move, so a few that stay alive are soon everywhere. When the heap had as many addresses as memory, a third of all blocks could be empty and an array of a few megabytes
+Why this is needed: a few objects that stay alive are soon everywhere. When the heap had as many addresses as memory, a third of all blocks could be empty and an array of a few megabytes
 still found no row of them that was long enough.
 
 **How memory goes back.** Fresh memory is mapped over the old one (`mmap` with `MAP_FIXED`). That means the same on macOS and Linux: the bytes are 0, and the memory is gone at once. `madvise` differs in both. Neighbors
@@ -430,12 +432,9 @@ memory only up to the last block that was ever used, about a twentieth of what t
 - **Giving back all empty blocks after each collection.** The program touches most of them again soon, and pays for that each time.
 - **Holes first for medium objects**, also below the limit. In the compiler this takes 2% more instructions. It builds itself with 1400 MB then, which fails otherwise, but not with 1200.
 
-**What remains.** A block with one small object that is alive stays in use, and only holes in it can be used. Near its limit the compiler has something alive in nearly every block, while all of that together is about a quarter of the memory. If
-a large object comes then, the program ends with `out of memory`, although much is free between the objects. Only objects that move would change that. [moving-objects.md](../plans/moving-objects.md) has the
-numbers and a design, which is agreed but not built.
-
-**Immix does move objects**, out of nearly empty blocks. Without that part it needs 45% more memory on average in the paper, and up to 361%. We left it out and did not say so here. Conservative roots
-are no reason for that: only the few objects that a stack leads to have to stay where they are. C functions are none either, since what they use is on their stack.
+**Objects that move.** A block with one small object that is alive stays in use, and only holes in it can be used. Near its limit the compiler had something alive in nearly every block, while all of that together was about a quarter of the
+memory. So before a program ends, the objects of the emptiest blocks go into the holes of others: [moving-objects.md](moving-objects.md). Conservative roots are no reason against it, since only the few objects that a stack leads to have to stay
+where they are. C functions are none either, since what they use is on their stack.
 
 **Libraries.** [Whippet](https://github.com/wingo/whippet) is a collector in C with the same design. It does not build on macOS without porting, so there is no comparison, and it
 is not a quick way out either.
@@ -754,10 +753,10 @@ machine code has none of this.
 
 ### Memory
 
-- **During a call**, C may use the memory of our objects, if the collector does not move them. Objects that
-  are found from its stack would stay where they are, so [moving others](../plans/moving-objects.md) is possible.
+- **During a call**, C may use the memory of our objects. Those that are found from its stack stay where they are, and
+  only others [can move](moving-objects.md).
 - **Staying alive is not enough.** The runtime may update a vector, dict or string in place while C still reads it. There are three
-  separate promises: the object is not freed, it does not move, and it is **not changed**. The second comes with our collector. For the third, whatever C
+  separate promises: the object is not freed, it does not move, and it is **not changed**. The second holds for what a stack leads to. For the third, whatever C
   gets to see must count as shared, during the call and for as long as a handle exists. `runtime_ownership.tw` already
   gives up ownership of what is passed to the host, and handles must do the same.
 - **After a call**, C must not keep such a pointer: the collector does not look into the memory of C. For that
@@ -1222,7 +1221,8 @@ Two backends for the same module are the best test we can have: **every program 
 6. At `-O0` and `-O2`. A difference between them points to undefined behavior in our C. The collector is always built with `-O2`, so it is the sanitizers that look for that there.
 7. The collector alone, on Wasm: random heaps against a model that finds what is alive in the simplest way.
 8. The collector with several threads (`tools/native/shared_heap_check.py`), from C, with the thread sanitizer. A thread that waits for something that cannot come is found by looking who waits for what, never by a limit of time.
-9. The same program written as a loop, with recursion, with a helper, with a record field and with a closure. The times should be close to each other, on both
+9. Objects that move after each collection (`TW_GC_MOVE=1`), and a search in all memory for places with an address that nobody knows: [tests of moving](moving-objects.md#tests).
+10. The same program written as a loop, with recursion, with a helper, with a record field and with a closure. The times should be close to each other, on both
    targets, because speed must not depend on style. This is a measurement and not a test that can fail by chance.
 
 **The outcome must not depend on luck or on what else the machine is doing.** Limits count processor time, `make native-test` runs the same random

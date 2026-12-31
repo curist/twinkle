@@ -10,6 +10,8 @@
 //   TW_GC_EVERY=range    collects whenever a range for new objects is full
 //   TW_GC_CHECK=1        in each collection, checks all objects that were made and all globals, and then writes
 //                        over all memory that is free
+//   TW_GC_MOVE=1         moves objects after each collection, and not only when there is no other way to get memory. New ones get a
+//                        block of their own each time, so this needs more memory
 // With TW_NEVER_FREE:
 //   TW_TOUCH_MB=N        uses so much memory before the start, to measure without the time that the
 //                        system takes for memory that is used for the first time
@@ -42,11 +44,15 @@ static void choose_size(void) {
   heap_size = (size_t)mb << 20;
 }
 
+// For the message, which only comes after a move: what was in use after the last one, and how large the object is that somebody wants. It can also be a
+// large object that finds no place although much is free, and then only these numbers show it.
+static size_t in_use, wanted;
+
 _Noreturn void tw_out_of_memory(void) {
-  char message[200];
+  char message[240];
 #ifdef TW_COLLECTOR
-  snprintf(message, sizeof message, "out of memory: the program holds too much for %zu MB (TW_HEAP_MB sets another limit)",
-           heap_size >> 20);
+  snprintf(message, sizeof message, "out of memory: the program holds too much for %zu MB (TW_HEAP_MB sets another limit). "
+           "%.1f MB are in use, and an object of %zu bytes finds no room", heap_size >> 20, (double)in_use / 0x1p20, wanted);
 #else
   snprintf(message, sizeof message, "out of memory: the program used up %zu MB, and never frees any (TW_HEAP_MB sets another limit)",
            heap_size >> 20);
@@ -107,17 +113,17 @@ static int64_t heap;
 #endif
 
 // The heap has so many times more addresses than memory, so that a large object finds enough of them in a
-// row although objects never move. Unused ones cost nothing. The worst program for this way to choose a
+// row although objects seldom move. Unused ones cost nothing. The worst program for this way to choose a
 // place needs about as many times more as the largest object has bits in its number of blocks.
 #define ADDRESSES_PER_BYTE 16
 
 static struct {
   uint64_t every;
-  bool every_range, check, stats;
+  bool every_range, check, stats, move;
 } options;
 
 static struct {
-  uint64_t collections, ns, longest_ns, most_used;
+  uint64_t collections, ns, longest_ns, most_used, moves, blocks_left;
 } stats;
 
 // ── Room for new objects ──────────────────────────────────────────────────────────────────
@@ -136,7 +142,7 @@ void tw_close_room(struct tw_thread *thread) {
 
 // After `trace`, only what is alive is known.
 static bool is_marked(tw_ref r) { return tw_collector_is_sound_reference(heap, (int64_t)r); }
-static void add_reference(tw_ref r) { tw_collector_add_root(heap, (int64_t)r); }
+static void add_place(tw_ref *at) { tw_collector_add_root(heap, (int64_t)*at); }
 static void add_words(char *from, char *to) { tw_collector_add_words(heap, (int64_t)from, (int64_t)to); }
 
 // The stack of a thread that is outside. A call writes numbers there meanwhile, such as its answers. No reference changes, so any
@@ -156,6 +162,17 @@ static void add_words_outside(char *from, char *to) {
 #else
 #define add_words_outside add_words
 #endif
+
+// All places of references that are not in objects, while all threads stand still. `weak` gets those that keep nothing alive, and
+// `words` the stacks of tasks that wait. What the threads have on their stacks and in registers is not among these: there an
+// address cannot be told from a number.
+static void each_place(void (*place)(tw_ref *), void (*weak)(tw_ref *), void (*words)(char *, char *)) {
+  for (uint32_t i = 0; i < tw_global_count; i++) place(tw_globals[i]);
+  for (struct tw_thread *t = tw_threads; t; t = t->next) place(&t->stack->cells_in_update);
+  tw_each_task_place(place, weak, words);
+}
+static void no_words(char *from, char *to) {}
+static void no_place(tw_ref *at) {}
 
 // ── Collections ───────────────────────────────────────────────────────────────────────────
 
@@ -177,10 +194,9 @@ _Noreturn static void mistake(const char *what, int64_t at) {
   tw_exit(70);
 }
 
-static void check_reference(tw_ref r) {
-  if (!tw_collector_is_sound_reference(heap, (int64_t)r)) mistake("a task or a channel holds an object that was freed", 0);
+static void check_place(tw_ref *at) {
+  if (!tw_collector_is_sound_reference(heap, (int64_t)*at)) mistake("a global or a task refers to an object that was freed", 0);
 }
-static void check_no_words(char *from, char *to) {}
 
 static void check_before(void) {
   for (const struct tw_thread *t = tw_threads; t; t = t->next) {
@@ -189,13 +205,17 @@ static void check_before(void) {
   tw_collector_know_new_objects(heap);
   int64_t broken = tw_collector_broken_object(heap);
   if (broken) mistake("an object is not complete, or refers to one that was freed", broken);
-  for (uint32_t i = 0; i < tw_global_count; i++) {
-    if (!tw_collector_is_sound_reference(heap, (int64_t)*tw_globals[i])) {
-      mistake("a global refers to an object that was freed", 0);
-    }
-  }
-  tw_each_task_root(check_reference, check_no_words);
+  each_place(check_place, no_place, no_words);
 }
+
+// For tests that look for places which `each_place` does not have.
+#ifdef TW_SEARCH
+#define TW_SEARCHES_HERE
+#include "forgotten_places.h"
+#else
+static void search_for_places(void) {}
+static void say_what_was_searched(void) {}
+#endif
 
 // While all other threads stand still. Clang may keep only an address in the middle of an object on a stack, or the one
 // behind it, which `add_words` knows. All registers that a function may change were saved by its callers.
@@ -206,13 +226,12 @@ static __attribute__((noinline)) void collect(void) {
   for (struct tw_thread *t = tw_threads; t; t = t->next) tw_close_room(t);
   tw_collector_begin(heap);
   if (options.check) check_before();
-  for (uint32_t i = 0; i < tw_global_count; i++) tw_collector_add_root(heap, (int64_t)*tw_globals[i]);
   for (struct tw_thread *t = tw_threads; t; t = t->next) {
     add_words((char *)t->registers, (char *)(t->registers + TW_SAVED_REGISTERS));
     add_words((char *)&t->reads, (char *)(&t->reads + 1));
     (t->doing == TW_IS_OUTSIDE ? add_words_outside : add_words)(t->place, (char *)t->stack);
   }
-  tw_each_task_root(add_reference, add_words);
+  each_place(add_place, no_place, add_words);
   tw_mark(heap);
   tw_forget_failures(is_marked);
   if (options.check) {
@@ -220,6 +239,7 @@ static __attribute__((noinline)) void collect(void) {
     int64_t unknown = tw_collector_unknown_object(heap);
     if (unknown) mistake("something was marked that is no object", unknown);
   }
+  search_for_places();
   uint64_t used = (uint64_t)tw_collector_sweep(heap);
   if (options.check) tw_collector_fill_dead(heap);
 
@@ -230,10 +250,32 @@ static __attribute__((noinline)) void collect(void) {
   if (used > stats.most_used) stats.most_used = used;
 }
 
+// Right after `collect`, while the others still stand: only then is it known what is on their stacks, and everything on it stays. See
+// boot/collector/move.tw.
+static void change_place(tw_ref *at) { *at = (tw_ref)tw_collector_new_place(heap, (int64_t)*at); }
+static __attribute__((noinline)) void move_objects(void) {
+  uint64_t start = tw_nanoseconds();
+  tw_check_stopped();
+  stats.moves++;
+  stats.blocks_left += (uint64_t)tw_collector_move(heap);
+  each_place(change_place, change_place, no_words);
+  in_use = (size_t)tw_collector_end_move(heap);
+  if (options.check) {
+    tw_collector_fill_dead(heap);
+    int64_t broken = tw_collector_broken_object(heap);
+    if (broken) mistake("an object is not complete after a move, or refers to the old place of another one", broken);
+    each_place(check_place, check_place, no_words);
+  }
+  uint64_t ns = tw_nanoseconds() - start;
+  stats.ns += ns;
+  if (ns > stats.longest_ns) stats.longest_ns = ns;
+}
+
 // ── Allocation ────────────────────────────────────────────────────────────────────────────
 
 // Null if there has to be a collection first. For those who have the lock.
 static void *allocate_locked(size_t size) {
+  wanted = size;
   struct tw_room *room = &TW_STATE->room;
   return (void *)tw_collector_allocate(heap, room->thread->in_collector, (int64_t)&room->next, (int64_t)limit_of(room), (int64_t)size);
 }
@@ -255,7 +297,15 @@ static void *allocate(size_t size) {
 static void *collect_and_allocate(size_t size) {
   if (!tw_stop_others()) return 0;
   collect();
+  if (TW_UNLIKELY(options.move)) {
+    move_objects();
+    tw_collector_avoid_holes(heap);
+  }
   void *at = allocate_locked(size);
+  if (TW_UNLIKELY(!at)) {
+    move_objects();
+    at = allocate_locked(size);
+  }
   tw_go_on();
   return at;
 }
@@ -298,6 +348,7 @@ void tw_start_heap(void) {
   choose_size();
   options.check = is_on("TW_GC_CHECK");
   options.stats = is_on("TW_GC_STATS");
+  options.move = is_on("TW_GC_MOVE");
   if (is_on("TW_GC_EVERY")) {
     char *every = getenv("TW_GC_EVERY"), *end;
     options.every_range = !strcmp(every, "range");
@@ -308,9 +359,10 @@ void tw_start_heap(void) {
 }
 
 void tw_end_heap(void) {
+  say_what_was_searched();
   if (!options.stats) return;
-  fprintf(stderr, "collections: %" PRIu64 ", all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB of %zu, work was shared: %" PRIu64 " times\n",
+  fprintf(stderr, "collections: %" PRIu64 ", all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB of %zu, work was shared: %" PRIu64 " times, objects moved: %" PRIu64 " times and left %" PRIu64 " blocks\n",
           stats.collections, (double)stats.ns / 1e6, (double)stats.longest_ns / 1e6,
-          (double)stats.most_used / 0x1p20, heap_size >> 20, tw_times_shared);
+          (double)stats.most_used / 0x1p20, heap_size >> 20, tw_times_shared, stats.moves, stats.blocks_left);
 }
 #endif

@@ -51,8 +51,8 @@ pub fn from_own(h: Heap, t: Thread, size: Int) Address {
   first_of_range(h, t, at, heap.holes(t), size)
 }
 
-/// The same when `from_own` has found nothing, or 0 if there has to be a collection first. After a
-/// collection it never returns 0. It ends the program if there is no memory.
+/// The same when `from_own` has found nothing, or 0 if there has to be a collection first. If it returns 0 right after a
+/// collection, objects have to move, see `move`. After that it never returns 0: it ends the program if there is no memory.
 pub fn allocate(h: Heap, t: Thread, size: Int) Address {
   add_up(h, t)
   if heap.taken(h) >= heap.allowance(h) {
@@ -67,7 +67,7 @@ pub fn allocate(h: Heap, t: Thread, size: Int) Address {
 
   // Another collection only helps if something was made since the last one. Whatever any thread has made since is in
   // a range, and the first one of each block was added here at once.
-  if at == 0 and heap.taken(h) == 0 {
+  if at == 0 and heap.taken(h) == 0 and heap.has_moved(h) {
     heap.out_of_memory()
   }
   at
@@ -92,6 +92,12 @@ pub fn start_again(h: Heap, allowance: Int) {
   heap.set_first_empty(h, heap.start(h))
   heap.set_taken(h, 0)
   heap.set_allowance(h, allowance)
+}
+
+/// For tests that move objects all the time: new small objects do not go into holes until the next collection. So they are not in the same blocks as older
+/// ones, and a word on the stack that leads to one of them keeps only those in their places that were made at the same time.
+pub fn avoid_holes(h: Heap) {
+  heap.set_cursor(h, heap.end(h))
 }
 
 // ── Small, medium and large objects ────────────────────────────────────

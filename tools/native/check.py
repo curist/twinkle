@@ -9,8 +9,8 @@ them, and the exit code.
                                                with these builds (default: all four)
 
 `check` has the sanitizers of clang, and no collector. The others run a second time with a collection
-at every allocation, where memory is filled after it was freed and all objects are checked
-(tools/native/twinkle_heap.c). A program that takes too long that way says how often is enough, with a
+at every allocation, where memory is filled after it was freed and all objects are checked, and a third time
+where all objects that can also move each time (tools/native/twinkle_heap.c). A program that takes too long that way says how often is enough, with a
 line `// collect every N`.
 
 For another system than the one here, for example with tools/native/linux_check.sh, NATIVE_TARGET has its name for
@@ -21,6 +21,7 @@ sanitizer for addresses.
 A program that needs a host function without a version in C has failed, like any other that cannot be built.
 """
 import argparse
+import hashlib
 import os
 import platform
 import re
@@ -56,6 +57,13 @@ SHARE_SOON = ['-DTW_MARKED_ALONE=2', '-DTW_MARKED_AT_ONCE=3', '-DTW_LEAST_TO_SHA
 RUNTIME = ['build.sh', *sorted(f for f in os.listdir(HERE) if re.fullmatch(r'twinkle\w*\.[ch]', f))]
 # Copies of build.sh are not beside the compiler.
 os.environ.setdefault('TWK', f'{ROOT}/target/twk')
+
+
+def included(name):
+    """Options to put the header `name` of the folder `system` into each file of a program. The store of what was compiled knows the options and
+    not what is in such a file, so they also say that."""
+    with open(f'{HERE}/system/{name}', 'rb') as f:
+        return [f'-include{HERE}/system/{name}', f'-DTW_INCLUDED={int(hashlib.sha256(f.read()).hexdigest()[:12], 16)}']
 
 
 def builder(twk):
@@ -117,6 +125,11 @@ def write_c(folder, texts):
 def often(every):
     """The environment for a program that has to find mistakes with the collector."""
     return {'TW_GC_EVERY': str(every), 'TW_GC_CHECK': '1'}
+
+
+def moving(every):
+    """The same, and after each collection all objects move that can."""
+    return {**often(every), 'TW_GC_MOVE': '1'}
 
 
 def limited(command, seconds):
@@ -204,6 +217,7 @@ def judge(path, args, folder):
         modes = {'': {}}
         if build != 'check':
             modes[' with collections'] = often(every(path))
+            modes[' with objects that move'] = moving(every(path))
         for mode, environment in modes.items():
             got = outcome(natively([*WITH_FOLDER, exe]), environment)
             for name, a, b in zip(('prints', 'error', 'exit code'), got, want):

@@ -61,7 +61,7 @@ MISTAKES = [
 # The same with collections at every allocation.
 WITH_THE_COLLECTOR = [
     ('the collector looks for a copy on the stack', RANGES, r'char \*from = t->copy \? t->copy : t->place;', 'char *from = t->place;', 'deep', 10),
-    ('the end of a copy is not searched', RANGES, r'words\(from, from \+ [^;]*;', 'words(from, from + ((char *)t->stack - (char *)t->place) / 2);', 'deep', 10),
+    ('the end of a copy is not searched', RANGES, r'words\(from, state\);', 'words(from, from + (state - from) / 2);', 'deep', 10),
 ]
 
 # The same for system/ranges.c. These say what is wrong.

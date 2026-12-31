@@ -47,6 +47,20 @@ fn with_little_memory(name: String, file: String, from: String, to: String, mess
   }
 }
 
+// For those about objects that move, in heaps where only that gets memory back.
+fn in_moves(name: String, file: String, from: String, to: String, message: String) Mistake {
+  .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["moves"], message) }
+}
+
+// The same in random programs. With these seeds, objects of all kinds move.
+fn in_random_moves(name: String, file: String, from: String, to: String, message: String) Mistake {
+  .{
+    name,
+    edits: [edit(file, from, to)],
+    noticed: .ByTest(["sequences", "5", "2", "2500"], message),
+  }
+}
+
 // What several of them say.
 foreign_memory := "touched memory that it does not have"
 
@@ -80,6 +94,12 @@ written := "somebody wrote to"
 used_without_memory := "are used, but it has no memory"
 
 broken_object := "is not noticed"
+
+has_moved := "has moved, although a word leads to it"
+
+changed := "has changed"
+
+two_moved_to_one_place := "two objects have moved to|${foreign_memory}"
 
 /// Mistakes in what the collector does.
 pub wrong_results: Vector<Mistake> = [
@@ -524,7 +544,103 @@ pub wrong_results: Vector<Mistake> = [
     "allocate.tw",
     "heap.set_medium_cursor(h, heap.start(h))",
     "",
+    "long holes: expected 3, got 4",
+  ),
+  // Objects that move
+  in_moves("forget a pin", "mark.tw", "blocks.pin(h, heap.block_of(object))", "", has_moved),
+  in_moves("move a block with a pin", "move.tw", " and !blocks.has_pin(h, block)", "", has_moved),
+  in_moves("keep old pins", "mark.tw", "blocks.clear_pins(h)", "", "pins: "),
+  in_moves(
+    "say that all has moved before it has",
+    "mark.tw",
+    "heap.set_moved(h, false)",
+    "heap.set_moved(h, true)",
     out_of_memory,
+  ),
+  in_moves(
+    "do not say that all has moved",
+    "move.tw",
+    "heap.set_moved(h, true)",
+    "",
+    "nobody is told that all has moved",
+  ),
+  in_random_moves(
+    "miss the last reference of a record that has moved",
+    "move.tw",
+    "for offset < end",
+    "for offset < end - 4",
+    changed,
+  ),
+  in_random_moves(
+    "miss the last element of an array to what has moved",
+    "move.tw",
+    "for slot < end",
+    "for slot < end - 8",
+    changed,
+  ),
+  in_random_moves(
+    "miss the references in arrays to what has moved",
+    "move.tw",
+    "object.references(entry) != 0",
+    "false",
+    changed,
+  ),
+  in_moves(
+    "move half a block",
+    "move.tw",
+    "put_headers_back(h, block, at)",
+    "",
+    no_object_or_memory,
+  ),
+  in_moves(
+    "take a block that stays for one that is left",
+    "move.tw",
+    "blocks.set_leaving(h, block, false)",
+    "",
+    no_object_or_memory,
+  ),
+  in_random_moves(
+    "move objects into a block that is left",
+    "move.tw",
+    "has_small(h, block) and !blocks.is_leaving(h, block)",
+    "has_small(h, block)",
+    not_marked,
+  ),
+  in_random_moves("do not note a new place", "move.tw", "bits.add(starts, new)", "", not_marked),
+  in_random_moves(
+    "do not note the lines of a new place",
+    "move.tw",
+    "lines.use_for(lines_origin, new, object.size(object.entry_of(types, header), header))",
+    "",
+    wrong_line,
+  ),
+  in_random_moves(
+    "keep the old places",
+    "move.tw",
+    "bits.clear_block(starts, block)",
+    "",
+    "are marked, but|${foreign_memory}",
+  ),
+  in_random_moves(
+    "keep the lines of a block that is left",
+    "move.tw",
+    "lines.clear_block(h, block)",
+    "",
+    wrong_line,
+  ),
+  in_moves(
+    "small and medium objects go to the same hole",
+    "move.tw",
+    "if block < first {",
+    "if block < heap.start(h) {",
+    two_moved_to_one_place,
+  ),
+  in_moves(
+    "small objects go where medium ones are",
+    "move.tw",
+    "last := raw.load64(medium_block(h))",
+    "last := heap.end(h)",
+    two_moved_to_one_place,
   ),
   // When to collect, and what is used again
   in_sequences(
@@ -645,8 +761,8 @@ pub wrong_results: Vector<Mistake> = [
   in_shapes(
     "search before the place to start",
     "bits.tw",
-    " & -bit_of(at)\n",
-    "\n",
+    "raw.load64(word_of(second, at)) & -bit_of(at)",
+    "raw.load64(word_of(second, at))",
     "only in one table: expected",
   ),
   in_shapes(
@@ -778,6 +894,8 @@ pub forbidden: Vector<Mistake> = [
   vector_in("allocate.tw", "medium", "lines.take_range(h, at)\n  heap.set_medium_range"),
   vector_in("allocate.tw", "large", "blocks.set_large(h, at, count)"),
   vector_in("allocate.tw", "next_long_hole", "heap.set_medium_cursor(h, end_of_hole)"),
+  vector_in("move.tw", "move_block", "new := find_room(h, size)"),
+  vector_in("move.tw", "change_references", "offset := object.offsets(types, entry)"),
   vector_in("memory.tw", "new_blocks", "end := at + size"),
   vector_in("memory.tw", "give_back", "raw.give_back(block"),
   vector_in("find.tw", "note_starts", "lines.forget_range(h, range)"),
