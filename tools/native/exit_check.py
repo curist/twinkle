@@ -40,7 +40,7 @@ MISTAKES = [
     ('an exit is an error of the task', CASES, 'try_await', 'twinkle_host.h', r'  tw_exit\(\(int\)\(code & 255\)\);', '  tw_trap("an error");', r'^never: Err\(an error\)$'),
     ('the exit code is that of any other end', CASES, 'try_await', 'twinkle_host.h', r'tw_exit\(\(int\)\(code & 255\)\)', 'tw_exit(0)', None),
     ('what was printed is lost', CASES, 'all output', 'twinkle.c', r'(tw_check_ends\(\);\n)  tw_flush_output\(\);\n', r'\1', None),
-    ('every thread ends the program', LEAVE, 'at the same time', 'twinkle.c', r'if \(__atomic_compare_exchange_n\(&ends, &nobody, me, [^;{]*\) \{', 'if ((ends = me)) {',
+    ('every thread ends the program', LEAVE, 'at the same time', 'twinkle.c', r'if \(__atomic_compare_exchange_n\(&tw_ends, &nobody, me, [^;{]*\) \{', 'if ((tw_ends = me)) {',
      r'^internal: several threads end the program$'),
 ]
 # The same for Wasm: a name, the test, the file, what is changed in it, and what the test then says.

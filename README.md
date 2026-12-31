@@ -111,6 +111,26 @@ twk fmt program.tw            # format in place
 twk lint program.tw           # report lints and rewrites
 ```
 
+### Native programs
+
+Twinkle programs are WebAssembly by default. `twk build --native` makes a program for the machine instead, which needs
+neither Node.js nor a browser. Its tasks run on all processors.
+
+```bash
+twk build program.tw --native -o program
+./program
+
+twk build program.tw --native --system aarch64-linux-musl -o program   # for Linux on arm64, also from macOS
+twk build program.tw --native --system x86_64-linux-musl -o program    # for Linux on x86-64
+```
+
+It goes through C, so it needs a C compiler: [zig](https://ziglang.org/download/), or clang if zig is not there. For another
+system it has to be zig. `CC` chooses another one. The first build compiles the runtime too. Later ones only
+compile what has changed.
+
+macOS and Linux are supported. A program that uses JavaScript through `extern` stays on WebAssembly, and one that calls
+C functions has to be native.
+
 ### Using C libraries
 
 A native program can call any C library: declare the functions, name the library in `twinkle.toml`, and build with `twk build --native`.

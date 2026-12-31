@@ -6,7 +6,7 @@
 #include "twinkle.h"
 #include "twinkle_process.h"
 #include "twinkle_files.h"
-#include "twinkle_threads.h"
+#include "twinkle_on_thread.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -91,21 +91,29 @@ static char **variables(char *const env[], size_t *made) {
   return all;
 }
 
-static int start(char *const words[], const char *folder, char *const env[], int out, int err, pid_t *process) {
+struct start {
+  char *const *words;
+  const char *folder;
+  char *const *env;
+  int out, err;
+  pid_t process;
+  int error;
+};
+static int start(struct start *s) {
   int error;
   posix_spawn_file_actions_t actions;
   if ((error = posix_spawn_file_actions_init(&actions))) return error;
   // The files themselves close, and only the copies of their numbers stay.
   error = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
-  if (!error) error = posix_spawn_file_actions_adddup2(&actions, out, 1);
-  if (!error) error = posix_spawn_file_actions_adddup2(&actions, err, 2);
-  if (!error) error = posix_spawn_file_actions_addchdir_np(&actions, folder);
+  if (!error) error = posix_spawn_file_actions_adddup2(&actions, s->out, 1);
+  if (!error) error = posix_spawn_file_actions_adddup2(&actions, s->err, 2);
+  if (!error) error = posix_spawn_file_actions_addchdir_np(&actions, s->folder);
   if (!error) {
     size_t made;
-    char **all = variables(env, &made);
+    char **all = variables(s->env, &made);
     tw_lock_new_files();
     error = prepare();
-    if (!error) error = posix_spawnp(process, words[0], &actions, 0, words, all);
+    if (!error) error = posix_spawnp(&s->process, s->words[0], &actions, 0, s->words, all);
     tw_unlock_new_files();
     for (size_t i = 0; i < made; i++) free(all[i]);
     free(all);
@@ -113,26 +121,37 @@ static int start(char *const words[], const char *folder, char *const env[], int
   posix_spawn_file_actions_destroy(&actions);
   return error;
 }
+static void start_outside(void *c) {
+  struct start *s = c;
+  s->error = start(s);
+}
 
+struct becoming {
+  const char *path;
+  char *const *words;
+  int error;
+};
+static void become(void *c) {
+  struct becoming *b = c;
+  // No other thread starts a program meanwhile, or has just made a file without a mark.
+  tw_lock_new_files();
+  execv(b->path, b->words);
+  b->error = tw_errno();
+  tw_unlock_new_files();
+}
 // Handlers of signals do not come along, and neither do files, which are all marked. No task runs on a thread that holds
 // back signals.
 int tw_become_program(const char *path, char *const words[]) {
   tw_need_room();
   tw_flush_output();
-  tw_outside_begin();
-  // No other thread starts a program meanwhile, or has just made a file without a mark.
-  tw_lock_new_files();
-  execv(path, words);
-  int error = tw_errno();
-  tw_unlock_new_files();
-  tw_outside_end();
-  return error;
+  struct becoming b = {.path = path, .words = words};
+  tw_call(become, &b);
+  return b.error;
 }
 
 int tw_start_process(char *const words[], const char *folder, char *const env[], int out, int err, pid_t *process) {
-  tw_need_room();
-  tw_outside_begin();
-  int error = start(words, folder, env, out, err, process);
-  tw_outside_end();
-  return error;
+  struct start s = {.words = words, .folder = folder, .env = env, .out = out, .err = err};
+  tw_call(start_outside, &s);
+  *process = s.process;
+  return s.error;
 }

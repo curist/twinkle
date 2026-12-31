@@ -5,6 +5,7 @@
 //
 // After each step of the idle time the runtime looks whether work has come. A case says at which of these looks there is some.
 #include "twinkle_idle.h"
+#include "twinkle_on_thread.h"
 #include "twinkle_scheduler.h"
 #include "twinkle_wait.h"
 
@@ -53,7 +54,7 @@ static bool is_short;
 static void after_step(enum tw_kind_of_step step) {
   if (is_short) wrong("it collects after a short time");
   if (step == TW_MARKS && steps && last_step != TW_MARKS) wrong("it collects again, and nothing has changed");
-  if (tw_tasks.busy > 1) wrong("it collects although another thread works");
+  if (tw_tasks.busy + tw_tasks.away > 1) wrong("it collects although another thread works");
   if (work_is_there) wrong("it goes on although work has come");
   if (steps != looks) wrong("nobody has looked for work after a step");
   steps++;
@@ -251,10 +252,21 @@ static void go_round_until(const bool *what) {
   }
 }
 static void now_is(bool *what) { __atomic_store_n(what, true, __ATOMIC_SEQ_CST); }
+static struct tw_thread *in_call;
+static bool calls;
+static void long_call(void *unused) {
+  now_is(&has_made);
+  wait_for(&may_end);
+}
 static tw_ref works_elsewhere(tw_ref unused) {
   now_is(&runs);
   go_round_until(&may_begin);
   new_list();
+  if (calls) {
+    in_call = TW_STATE->room.thread;
+    tw_call(long_call, &(int){0});
+    return 0;
+  }
   now_is(&has_made);
   go_round_until(&may_end);
   return 0;
@@ -264,12 +276,19 @@ static void others_work(void) {
     // The time is over, and the other one still works.
     now_is(&may_begin);
     wait_for(&has_made);
-  } else if (waits == 2) {
+    if (!calls) return;
+    pthread_mutex_lock(&tw_tasks.lock);
+    // As the thread that looks after calls does it, and the one here only waits for the system.
+    TW_STATE->room.thread->has_tasks = true;
+    if (!tw_take_out_of_call(in_call)) wrong("the task is not in its call");
+    TW_STATE->room.thread->has_tasks = false;
+    tw_unlock_without_state();
+  } else if (waits == (calls ? 3 : 2)) {
     // It ends during the second one. So nobody knows since when all are idle.
     now_is(&may_end);
     for (bool works = true; works; sched_yield()) {
       pthread_mutex_lock(&tw_tasks.lock);
-      works = tw_tasks.busy > 1;
+      works = tw_tasks.busy + tw_tasks.away > 1;
       pthread_mutex_unlock(&tw_tasks.lock);
     }
   }
@@ -281,13 +300,19 @@ static void another_works(void) {
   go_round_until(&runs);
   wait_for_input();
   if (!steps) wrong("it does not collect");
-  if (waits != 4) wrong("it waits %d times in place of 4", waits);
+  int wanted = calls ? 5 : 4;
+  if (waits != wanted) wrong("it waits %d times in place of %d", waits, wanted);
+}
+// The task is in a call that takes long, and its place went to somebody else.
+static void in_a_call(void) {
+  calls = true;
+  another_works();
 }
 
 static const struct {
   const char *name;
   void (*run)(void);
-} cases[] = {{"once", once}, {"sleeping", sleeping}, {"stopping", stopping}, {"time_comes", time_comes}, {"another_works", another_works}};
+} cases[] = {{"once", once}, {"sleeping", sleeping}, {"stopping", stopping}, {"time_comes", time_comes}, {"another_works", another_works}, {"in_a_call", in_a_call}};
 static void (*chosen)(void);
 static void program(void) {
   tw_while_idle = after_step;

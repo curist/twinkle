@@ -17,6 +17,9 @@
 #endif
 
 uint64_t tw_times_shared;
+#ifdef TW_CHECK_STOPS
+uint32_t tw_most_marked;
+#endif
 
 // All of this is behind `tw_heap_lock`.
 static struct {
@@ -29,7 +32,7 @@ static void lock(void) { pthread_mutex_lock(&tw_heap_lock); }
 
 static struct tw_thread *somebody_without_objects(void) {
   for (struct tw_thread *t = tw_asleep; t; t = t->next_asleep) {
-    if (t->doing == TW_STANDS) return t;
+    if (tw_stands(t)) return t;
   }
   return 0;
 }
@@ -45,6 +48,10 @@ static void share(struct tw_thread *me) {
     other->has_objects = true;
     marking.have_objects++;
     tw_times_shared++;
+#ifdef TW_CHECK_STOPS
+    if (!tw_stands(other)) tw_wrong("a thread that has no place marks");
+    if (marking.have_objects > (int)tw_most_marked) tw_most_marked = (uint32_t)marking.have_objects;
+#endif
     tw_wake_up(other);
   }
   tw_unlock_heap();
@@ -54,7 +61,7 @@ void tw_help_to_mark(struct tw_thread *me) {
   int64_t heap = marking.heap;
   tw_unlock_heap();
   for (int64_t left; (left = tw_collector_trace_some(heap, me->marker, TW_MARKED_AT_ONCE));) {
-    if (left >= TW_LEAST_TO_SHARE && __atomic_load_n(&tw_asleep, __ATOMIC_RELAXED)) share(me);
+    if (left >= TW_LEAST_TO_SHARE && __atomic_load_n(&tw_can_help, __ATOMIC_RELAXED)) share(me);
   }
   lock();
   me->has_objects = false;

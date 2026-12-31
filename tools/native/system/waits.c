@@ -543,6 +543,30 @@ static void yielding(void) {
 #endif
 }
 
+// Input is always there, so whoever reads never has to wait, and each read takes half a millisecond. One that yields is due a millisecond after it
+// stepped back. Reads that began before that go first, and no others, however many follow.
+static void reads_often(int64_t reads, const char *name) {
+  for (int64_t i = 0; i < reads; i++) {
+    reads_input(-1, name);
+    busy(0.5);
+  }
+}
+static const struct step yield_beside_input_steps[] = {
+    {"look: 0 in", .ready = {{0, POLLIN}}}, {"read 0", .gives = "1"}, {"reader got 1"},
+    {"look: 0 in", .ready = {{0, POLLIN}}}, {"read 0", .gives = "2"}, {"reader got 2"},
+    {"look: 0 in", .ready = {{0, POLLIN}}}, {"yielding goes on"},
+    {"read 0", .gives = "3"}, {"reader got 3"},
+    {"wait forever: 0 in", .ready = {{0, POLLIN}}}, {"read 0", .gives = "4"}, {"reader got 4"},
+};
+static void yields_once(int64_t unused, const char *name) {
+  tw_yield();
+  say("%s goes on", name);
+}
+static void yield_beside_input(void) {
+  start(reads_often, 4, "reader");
+  start(yields_once, 0, "yielding");
+}
+
 #ifndef TW_TASK_SEED
 // Always a task is ready, and each turn is short but for the clock. The thread that looks at turns comes once in each. Then all go on that are due,
 // also if it was the same the time before, and get behind the one that is ready.
@@ -1021,7 +1045,7 @@ static const struct {
 #ifndef TW_TASK_SEED
     {"short_turns", many_short_turns, short_turns_steps, sizeof short_turns_steps / sizeof *short_turns_steps},
 #endif
-    CASE(in_order), CASE(same_time), CASE(one_at_a_time), CASE(whole_time), CASE(very_long), CASE(yielding),
+    CASE(in_order), CASE(same_time), CASE(one_at_a_time), CASE(whole_time), CASE(very_long), CASE(yielding), CASE(yield_beside_input),
     CASE(busy_program), CASE(answer_first), CASE(two_readers), CASE(late_reader), CASE(stolen_input),
     CASE(closed_after_the_time), CASE(several_connections), CASE(given_up), CASE(repeated_read), CASE(writers), CASE(both_ways), CASE(late_write), CASE(closing), CASE(closed_in_a_call),
     CASE(resting), CASE(stopping), CASE(addresses), CASE(names), CASE(name_in_time), CASE(name_comes_too_late), CASE(programs),

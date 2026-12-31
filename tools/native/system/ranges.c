@@ -5,10 +5,11 @@
 //
 // Built with two ranges, four threads and -DTW_CHECK_STOPS. The top level never waits before the end, so nobody else gets its range, and all
 // tasks here share the other one.
+#include "../twinkle_on_thread.h"
 #include "../twinkle_scheduler.h"
+#include "../twinkle_turns.h"
 
 #include <sched.h>
-#include <unistd.h>
 
 #define MATES 6
 #define ROUNDS 200
@@ -150,15 +151,42 @@ static void is_asked(void) {
   if (!GET(went_on)) wrong("a turn does not end although another task needs the range");
 }
 
-// A call of a C library that only ends when the task has done something that waits for its range. That can never be, and the program says so. Here the call ends after
-// more rounds of the watcher than that takes.
-static void call_waits(void) {
-  SET(moments, 1);
-  UNTIL(in_lines());
-  tw_outside_begin();
-  for (int i = 0; i < 20 * TW_LONG_CALL && !GET(went_on); i++) usleep(10000);
-  tw_outside_end();
-  if (GET(went_on)) wrong("two tasks run in the same range");
+// A call that only ends when the other task of the same range has gone on. With `in_line` that one was woken before the call, and is in the line of the range already.
+struct tied {
+  bool in_line;
+  int found;
+};
+static void wait_for_other(void *c) {
+  struct tied *t = c;
+  if (t->in_line) {
+    // What the watcher does in two rounds, which may be busy with this too.
+    tw_lock_tasks();
+    tw_look_at_turns();
+    tw_look_at_turns();
+    tw_unlock_tasks();
+    if (in_lines()) wrong("a task stays in the line of a range that only a call uses");
+  } else {
+    SET(moments, 1);
+    // Whoever needs it takes it.
+    UNTIL(GET(went_on) || in_lines());
+    if (!GET(went_on)) wrong("a task waits in the line of a range that only a call uses");
+  }
+  UNTIL(GET(went_on));
+  t->found = 4711;
+}
+static __attribute__((noinline)) void call_waits(bool in_line) {
+  volatile uint64_t own[200];
+  for (int i = 0; i < 200; i++) own[i] = (uint64_t)i;
+  if (in_line) {
+    SET(moments, 1);
+    UNTIL(in_lines());
+  }
+  struct tied t = {.in_line = in_line};
+  tw_call(wait_for_other, &t);
+  if (t.found != 4711) wrong("a task has not got what its call gave");
+  for (int i = 0; i < 200; i++) {
+    if (own[i] != (uint64_t)i) wrong("a task has lost what was on its stack");
+  }
 }
 // The other way round: whoever waits for a channel has left its range.
 static void both_wait(void) {
@@ -174,7 +202,7 @@ static void both_wait(void) {
 
 static int others_ran;
 static void stay(void) {
-  // As in a long call of a C library: it cannot be asked to end its turn. 0 waits for the range, and all others go on.
+  // Code without a check, which cannot be asked to end its turn. 0 waits for the range, and all others go on.
   UNTIL(GET(others_ran) == 20);
   if (!in_lines()) wrong("the one that waits for the range has gone");
   if (GET(went_on)) wrong("two tasks run in the same range");
@@ -196,7 +224,7 @@ static tw_ref work(tw_ref number) {
   else if (!strcmp(name, "fair")) take_turns(me);
   else if (!strcmp(name, "long_turn") && me) SET(moments, 1), stay();
   else if (!strcmp(name, "asks") && me) is_asked();
-  else if (!strcmp(name, "call") && me) call_waits();
+  else if ((!strcmp(name, "call") || !strcmp(name, "line")) && me) call_waits(!strcmp(name, "line"));
   else wait_with_numbers(me);
   return new_number(0);
 }
@@ -207,7 +235,7 @@ static void program(void) {
   if (!strcmp(name, "out")) out();
   else if (!strcmp(name, "in")) in();
   else if (!strcmp(name, "fair")) fair();
-  else if (!strcmp(name, "asks") || !strcmp(name, "call")) asks();
+  else if (!strcmp(name, "asks") || !strcmp(name, "call") || !strcmp(name, "line")) asks();
   else if (!strcmp(name, "both_wait")) both_wait();
   else if (!strcmp(name, "long_turn")) long_turn();
   else wrong("no such case");

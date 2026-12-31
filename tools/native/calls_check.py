@@ -19,6 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from check import BUILDS, HERE, ROOT, copy_of_runtime, difference, jobs, natively, often, outcome
 
+# And each call in tasks is long at once, so what is given to C and what comes back is in memory of its own.
+BUILDS = {**BUILDS, 'long calls': ['-O2', '-DTW_LONG_CALLS', '-DTW_CHECK_STOPS', '-DTW_THREADS=3', '-DTW_RANGES=2']}
 VALUES = f'{HERE}/calls/values'
 FITS = 'which does not fit into'
 # The argument of errors.tw, and what the error says.

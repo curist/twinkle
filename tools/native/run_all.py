@@ -42,6 +42,7 @@ TOGETHER = {
     'tasks': ([f'{HERE}/task_check.py'], {}),
     'turns': ([f'{HERE}/turn_check.py'], {}),
     'stacks': ([f'{HERE}/stack_check.py'], {}),
+    'long_calls': ([f'{HERE}/long_call_check.py'], {}),
     'parallel': ([f'{HERE}/parallel_check.py'], {}),
     'shared': ([f'{HERE}/shared_check.py'], {}),
     'parts': ([f'{HERE}/parts_check.py', '--mistakes'], {}),
@@ -66,12 +67,15 @@ TOGETHER = {
     'net': ([f'{HERE}/net_check.py'], {}),
     'waits': ([f'{HERE}/wait_check.py'], {}),
     'wake_model': ([f'{HERE}/wake_model.py'], {}),
+    'outside_model': ([f'{HERE}/outside_model.py'], {}),
     'places': ([f'{HERE}/places_check.py'], {}),
     'moving': ([f'{HERE}/moving_check.py'], {}),
+    'no_threads': ([f'{HERE}/no_threads_check.py'], {}),
     'direct': ([f'{HERE}/direct_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
     'calls': ([f'{HERE}/calls_check.py'], {}),
     'sqlite': ([f'{HERE}/sqlite_check.py'], {}),
+    'call_stack': ([f'{HERE}/call_stack_check.py'], {}),
     'costs': ([f'{HERE}/cost_check.py'], {}),
 }
 # On their own: they need much memory, and the first one prints times that should mean something.
