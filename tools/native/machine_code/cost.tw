@@ -2,7 +2,7 @@
 // that counts its own instructions needs C.
 //
 //   cost                   for long functions with much of one thing
-//   cost FOLDER ENTRY      for random functions, and those of a program that the code generator can make. C for the same functions goes into the
+//   cost FOLDER ENTRY      for random functions, and those of a program. C for the same functions goes into the
 //                          folders `random`, `real` and `longest` there, and an almost empty program next to each
 use @std.fs
 use @std.proc
@@ -11,9 +11,9 @@ use compiler.codegen.c.module as c_backend
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.make_ssa.{make_ssa, program_of}
-use compiler.codegen.native.place.{Data, place}
+use compiler.codegen.native.place.{place}
+use compiler.codegen.native.program.{data_of, prepare}
 use compiler.codegen.native.registers.{allocate}
-use compiler.codegen.native.symbols.{of_data, of_global}
 use compiler.codegen.refs.{fold_refs, functions_in, inside}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
 use compiler.pipeline
@@ -46,10 +46,12 @@ asking := {
 }
 
 /// One function after the other goes through all steps, as in a build. So nothing between two steps lives long.
-fn count(name: String, linked: LinkedModule, funcs: Vector<FuncDef>) Void {
-  known := program_of(linked)
-  steps := [0, 0, 0, 0]
-  pieces := collect f in funcs {
+fn count(name: String, linked: LinkedModule) Void {
+  before := counter.retired()
+  prepared := prepare(linked)
+  known := program_of(prepared.linked)
+  steps := [counter.retired() - before, 0, 0, 0]
+  pieces := collect f in prepared.ours {
     start := counter.retired()
     ssa := unwrap(make_ssa(f, known))
     made := counter.retired()
@@ -65,14 +67,9 @@ fn count(name: String, linked: LinkedModule, funcs: Vector<FuncDef>) Void {
     piece
   }
   start := counter.retired()
-  data := Data.{
-    constants: linked.data.map(fn(d) {
-      (of_data(d.name), d.bytes)
-    }),
-    variables: linked.globals.map(fn(g) { of_global(g.name) }),
-  }
-  placed := unwrap(place(arm64, pieces, data))
+  placed := unwrap(place(arm64, pieces, data_of(linked.data, prepared.globals)))
   steps[3] = steps[3] + counter.retired() - start
+  funcs := prepared.ours
   size := funcs.fold(0, fn(n, f) { n + size(f.body) })
   println(
     "${name},${funcs.len()},${size},${placed.bytes.len() / 4},${steps
@@ -86,9 +83,12 @@ fn count(name: String, linked: LinkedModule, funcs: Vector<FuncDef>) Void {
 /// Next to it goes an almost empty program with the same types.
 fn write_c(folder: String, name: String, linked: LinkedModule) Void {
   write_program(folder, name, linked)
-  linked.funcs = [long_functions.one()]
-  linked.globals = []
-  write_program(folder, "${name}_empty", linked)
+  empty := machine_code.linked([long_functions.one()])
+  empty.types = linked.types
+  empty.imports = linked.imports
+  empty.c_functions = linked.c_functions
+  empty.switches = linked.switches
+  write_program(folder, "${name}_empty", empty)
 }
 
 fn write_program(folder: String, name: String, linked: LinkedModule) Void {
@@ -107,30 +107,6 @@ fn write_program(folder: String, name: String, linked: LinkedModule) Void {
         }),
     )
   }
-}
-
-/// The functions of a program that get through all steps so far. Says why others do not.
-fn real_functions(linked: LinkedModule) Vector<FuncDef> {
-  known := program_of(linked)
-  real: Vector<FuncDef> = []
-  missing: Dict<String, Int> = Dict.new()
-  for f in linked.funcs {
-    done := case make_ssa(f, known) {
-      .Ok(ssa) => arm64.select(ssa).map(fn(_) { f }),
-      .Err(why) => .Err(why),
-    }
-    case done {
-      .Ok(f) => real = .append(f),
-      .Err(why) => {
-        reason := why.replace("${f.name}: ", "")
-        missing[reason] = missing.get(reason).unwrap_or(0) + 1
-      },
-    }
-  }
-  for reason, n in missing {
-    println("missing in ${n}: ${reason}")
-  }
-  real
 }
 
 fn nothing(ty: ValType) Instr {
@@ -202,32 +178,21 @@ case proc.args().get(2) {
       .Ok(artifacts) => pipeline.link(artifacts).code,
       .Err(_) => error("${path} does not compile"),
     }
-    real := real_functions(linked)
-    longest := real.sort_by(fn(a, b) { size(b.body).compare(size(a.body)) }).take(30)
-    println("made ${real.len()} of ${linked.funcs.len()}")
+    longest := linked.funcs.sort_by(fn(a, b) { size(b.body).compare(size(a.body)) }).take(30)
     for program in [
       ("random", machine_code.linked(random_functions(1, 100))),
-      ("real", program_with(linked, real)),
+      ("real", linked),
       ("longest", program_with(linked, longest)),
     ] {
       (name, linked) := program
-
-      // Those that only trap are here because others mention them, and can have more parameters than there are registers.
-      funcs := linked.funcs.map(fn(f) {
-        if f.body == [.Unreachable] {
-          f.params = []
-        }
-        f
-      })
-      count(name, linked, funcs)
+      count(name, linked)
       write_c(folder, name, linked)
     }
   },
   .None => {
     for shape in long_functions.shapes {
       for n in [500, 2000] {
-        funcs := [shape.make(n), long_functions.one()]
-        count("${shape.name} ${n}", machine_code.linked(funcs), funcs)
+        count("${shape.name} ${n}", machine_code.linked([shape.make(n), long_functions.one()]))
       }
     }
   },
