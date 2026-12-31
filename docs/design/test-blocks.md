@@ -102,31 +102,30 @@ test is noticed at once.
 **Many cases.** A loop in a test. The message of `assert` has to say which case it was. `@std.testing` stays for tests that are
 made while the program runs, for example one for each file in a folder.
 
-**All cases of a table in one run** (author, December 31, 2026). An `assert` that fails ends the test, so a loop over a table shows the first wrong
-case and hides the others. In Go, `t.Errorf` notes a mistake and goes on, and `t.Run` makes a named test of each case while the tests run.
-In Rust and MoonBit a wrong assertion ends the test, like here. For Rust, the library `rstest` makes a numbered test of each case when
-the code is compiled. Noting mistakes and going on needs a state that every `assert` writes to, and named tests that appear while the tests run break our rule that
-all names are known before anything is compiled. So the small way is one more function in `@std.testing.assert`, and nothing new in the language:
+**A table of cases is a loop** (author, December 31, 2026).
 
 ```tw fragment
-test "the length of a string" {
-  try assert.cases([("", 0), ("a", 1), ("bcd", 3)], String.len)
+test "sums" {
+  for (a, b, sum) in [(1, 2, 3), (2, 2, 4)] {
+    try assert.equal(add(a, b), sum)
+  }
 }
+```
 
-test "accesses in straight code" {
-  try assert.each(cases, fn(c) {
-    found := try accesses(c.source)
-    assert.equal(found, c.expected)
+The first wrong case ends the test. To see all of them, `collect` the results:
+
+```tw fragment
+test "sums" {
+  try assert.all(collect (a, b, sum) in [(1, 2, 3), (2, 2, 4)] {
+    assert.equal(add(a, b), sum)
   })
 }
 ```
 
-- `cases<A: Stringify, B: Eq + Stringify>(rows: Vector<(A, B)>, f: fn(A) B)` calls `f` with each input and compares. `B` can be an `Option` or a `Result`, so errors stand in the same table. Several arguments go in as a tuple.
-- `each<T: Stringify>(cases: Vector<T>, check: fn(T) Result<Void, String>)` is for all other checks. `try` in `check` only leaves that case.
+`all(results: Vector<Result<Void, String>>)` gives each case that failed by its number, for example `case 2: expected 5, got 4`. Cases that need a name, that can crash, or that `--filter` should choose are tests of their own.
 
-If some cases fail, the error names each of them with what was wrong, for example `2 of 14 cases failed`, and then `swap: expected 4, got 3`. The name of a case is its text, so a
-record says its name with a `to_string`. What they do not do: `--filter` chooses the whole test and not a case, a crash ends the test with all its cases, and the report has the line of
-`cases` or `each` and not that of the case. Cases that need one of these are tests of their own.
+There were functions that took the rows and a function: `cases(rows, f)`, which compared what `f` gave, and `each(rows, check)`. The author dropped both. The first was only convenient for functions with one argument, so it tempted to write
+functions that take a tuple, just to test them. A loop calls the function as other code does, and a row can have any shape.
 
 **`assert.fail` where a value is expected** (author, December 31, 2026). A test has no result, so `return .Err("...")` is not possible in it, and
 `assert.fail` gave a `Result<Void, String>`. In `buf := case r { .Ok(b) => b, .Err(e) => try assert.fail(e) }` that was a type mismatch, and only `error(...)` was
