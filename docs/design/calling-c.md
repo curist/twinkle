@@ -38,7 +38,10 @@ files = ["native/helper.c"]
 - **Methods work:** `db.close()`, as for extern functions today. A library around C best has a type of its own, `pub opaque type Database = .{ db: Db }`, so that its users never
   hold the pointer.
 - **C never gets the address of an object.** Larger data goes through `Buffer`.
-- **Everything else** (macros with odd arguments, structs by value, callbacks) goes through a small C file of the project, until a later step.
+- **Everything else** (macros with odd arguments, structs by value) goes through a small C file of the project, until a later step.
+- **C must not call back into Twinkle for now, nor call a function of the runtime** (`tw_...`), such as one that makes an object. In a program with tasks a call runs on the stack of the thread, and
+  the collector does not search that one. C may call functions of its own as callbacks. **An ordinary build does not notice the mistake:** the program can crash, or lose an object. Only a build with `-DTW_CHECK_STOPS`, which is for tests of the
+  runtime, notices when a call begins inside of another one.
 
 ## Clang checks the declarations
 
