@@ -4,6 +4,7 @@
 
 - [spec.md](spec.md) — Language specification (canonical reference)
 - [API.md](API.md) — Built-in and standard-library API reference
+- [calling-c.md](calling-c.md) — Guide: how to use a C library in a native program
 - [contracts.md](contracts.md) — Builtin contract reference (`Stringify`, `Eq`, `Ord`)
 - [grammar.ebnf](grammar.ebnf) — Formal grammar
 

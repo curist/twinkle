@@ -111,6 +111,11 @@ twk fmt program.tw            # format in place
 twk lint program.tw           # report lints and rewrites
 ```
 
+### Using C libraries
+
+A native program can call any C library: declare the functions, name the library in `twinkle.toml`, and build with `twk build --native`.
+[Using a C library](docs/calling-c.md) shows how, and [examples/sqlite](examples/sqlite) is a larger example.
+
 ### Project mode
 
 `fmt`, `lint`, `check`, `build`, `run`, and `test` also work without a file

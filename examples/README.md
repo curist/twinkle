@@ -26,6 +26,9 @@ not claims that Twinkle is already good at these things.
   TDD-style solving loop on the sample then the real input.
 - **`web/`** — a small HTTP server on `@std.net`, one task for each connection. Its app is a
   function from a request to a response, with tests for all parts.
+- **`sqlite/`** — a module for the C library SQLite, and a program for notes that uses it. Only for native
+  programs: `cd examples/sqlite && twk build main.tw --native -o notes`. The guide is
+  [docs/calling-c.md](../docs/calling-c.md).
 - **`leetcode/`** — API ergonomics on small, self-contained algorithm problems.
 See each project's own README for details. They share the `assert.tw` /
 `runner.tw` test harness via symlinks to `boot/tests` when needed.

@@ -482,7 +482,7 @@ becomes `.None`.
 
 #### Functions of C
 
-A program that is compiled natively, through C, can call functions of C libraries. They are declared in a
+A program that is compiled natively, through C, can call functions of C libraries. [Using a C library](calling-c.md) shows how. They are declared in a
 block that names the header:
 
 ```tw
