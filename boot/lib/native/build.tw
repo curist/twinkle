@@ -83,13 +83,14 @@ variables_of_COMPILERS := [
   "ZIG_LIB_DIR",
 ]
 
-default_JOBS := 8
+// One for each processor, but on Wasm `twk` always sees one only.
+least_JOBS := 8
 
 pub fn build(req: Request) Result<Report, String> {
   if fs.list_dir(req.out).is_ok() {
     return .Err("'${req.out}' is a folder, so the program needs another name (-o)")
   }
-  jobs := try store.number_in(req, "TWINKLE_JOBS", default_JOBS)
+  jobs := try store.number_in(req, "TWINKLE_JOBS", least_JOBS.max(Task.parallelism()))
   files := try runtime.files(req)
   kept := try store.open(req)
   folder := try kept.building_folder()

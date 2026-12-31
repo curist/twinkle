@@ -977,7 +977,7 @@ and ordering functions by use come for nothing except build time.
 - **Functions of C:** the libraries and files in the section `[c]` of `twinkle.toml` become a part of the program, see [Calling C](calling-c.md).
 
 Clang runs in a folder that only this build knows, and gets relative paths. So nobody can change a file between its hash and its compilation, and no place gets into the program.
-Several compilers run at once (`TWINKLE_JOBS`, 8 without it), one for each task of `twk`. `proc.run` lets other tasks go on, on V8 as well as natively.
+Several compilers run at once (`TWINKLE_JOBS`, without it one for each processor and at least 8), one for each task of `twk`. `proc.run` lets other tasks go on, on V8 as well as natively.
 
 `tools/native/build.sh` calls this command with the runtime from its own folder, a store in `target/native-store`, and short options such as `--check`.
 
