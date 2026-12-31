@@ -16,6 +16,7 @@ use commands.common.{
   format_analysis_diags_with_env, format_compile_error, print_new_warnings, unique_analysis_diags,
 }
 use compiler.artifacts.{CompileError}
+use compiler.artifacts.{PipelineArtifacts}
 use compiler.codegen.c.module.{CFile}
 use compiler.native_collector.{collector_in_c}
 use compiler.pipeline
@@ -328,6 +329,9 @@ type Buildable = .{ program: LinkedProgram, outside: Outside }
 // There is no `buildable` if errors were printed instead.
 type Linked = .{ buildable: Buildable?, seen_diags: Dict<String, Bool> }
 
+// What is known beside the program that is compiled.
+type Besides = .{ outside: Outside, seen_diags: Dict<String, Bool> }
+
 // Compile `file` and write the artifact to `out`, choosing Wasm or WAT by the
 // extension of a file. Returns whether the build succeeded.
 fn build_to(
@@ -355,7 +359,6 @@ fn build_to(
   .{ ok, seen_diags: linked.seen_diags }
 }
 
-// All forms of the program but the last one end with this function.
 fn link(
   file: String,
   out: Output,
@@ -363,6 +366,23 @@ fn link(
   lib_build: Bool,
   strip_debug: Bool,
 ) Linked {
+  case pipeline.link_compiled(fn() { compile(file, out, seen_diags, lib_build, strip_debug) }) {
+    .Ok(done) => .{
+      buildable: .Some(.{ program: done._0, outside: done._1.outside }),
+      seen_diags: done._1.seen_diags,
+    },
+    .Err(seen_diags) => .{ buildable: .None, seen_diags },
+  }
+}
+
+// The error is what was printed until then.
+fn compile(
+  file: String,
+  out: Output,
+  seen_diags: Dict<String, Bool>,
+  lib_build: Bool,
+  strip_debug: Bool,
+) Result<(PipelineArtifacts, Besides), Dict<String, Bool>> {
   compiled := case out {
     .CFiles(_) => pipeline.compile_entry_path_native(file),
     .Program(_) => pipeline.compile_entry_path_native(file),
@@ -372,10 +392,7 @@ fn link(
       pipeline.compile_entry_path(file)
     },
   }
-  artifacts := case compiled {
-    .Ok(result) => result,
-    .Err(err) => return .{ buildable: .None, seen_diags: print_compile_error(err, seen_diags) },
-  }
+  artifacts := try compiled.map_err(fn(err) { print_compile_error(err, seen_diags) })
   artifacts.strip_debug = strip_debug
   seen_diags = print_new_warnings(artifacts.warnings, seen_diags)
   needed: Outside? = case out {
@@ -387,11 +404,8 @@ fn link(
       .None
     },
   }
-
-  .{
-    buildable: needed.map(fn(outside) { .{ program: pipeline.link(artifacts), outside } }),
-    seen_diags,
-  }
+  outside := try needed.ok_or(seen_diags)
+  .Ok((artifacts, .{ outside, seen_diags }))
 }
 
 // The compiler's own package version, used to pin `@twinkle-lang/twinkle` in

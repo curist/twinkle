@@ -13,7 +13,7 @@ use compiler.core_ir.{
   CompiledModule, CoreExpr, CoreExprKind, CoreModule, ExternImport, FieldInit, FuncId, FunctionDef,
   GlobalId, LibExport, LibExportTarget, LocalId, MatchArm, MethodOwner, ModuleMethod,
 }
-use compiler.mono_type.{MonoType, TypeId}
+use compiler.mono_type.{MonoType}
 use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 use compiler.symbol_names.{declared}

@@ -1,8 +1,11 @@
 use @std.buffer.{Buffer}
 
-use compiler.artifacts.{CompileError, Forms, PipelineArtifacts, Target}
+use compiler.artifacts.{CompileError, DebugFile, Forms, PipelineArtifacts, Target}
 use compiler.codegen.c.module as c_backend
-use compiler.codegen.codegen.{Runtime, codegen_wasm, codegen_wasm_buffer, runtime_for}
+use compiler.codegen.codegen
+use compiler.codegen.codegen.{
+  Instructions, Prepared, Runtime, codegen_wasm, codegen_wasm_buffer, runtime_for,
+}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.wat
 use compiler.module_compiler
@@ -172,9 +175,71 @@ pub fn compile_path(path: String) Result<PipelineArtifacts, CompileError> {
 }
 
 /// A program in the instructions that both backends write. Besides, it has what they are told: where the project is, and whether
-/// the output says nothing about places in the source. It has none of the forms before it, so who writes should not have
-/// them either: `link` belongs into a function that ends before.
+/// the output says nothing about places in the source. It has none of the forms before it.
 pub type LinkedProgram = .{ code: LinkedModule, project_root: String, strip_debug: Bool }
+
+/// The program that `compiled` gives, with whatever else it gives. No form of the program outlives the step that reads it, because
+/// each is made in a function that ends with that step, see `program_steps`. Whoever has a program already uses `link`, and keeps it.
+pub fn link_compiled<T, E>(compiled: fn() Result<(PipelineArtifacts, T), E>) Result<
+  (LinkedProgram, T),
+  E,
+> {
+  made := try in_instructions(compiled)
+  .Ok((made.linked(runtime_for(made.code.outline.switches)), made.besides))
+}
+
+// A form of the backend, with what is told to who writes the program.
+type InBackend<F, T> = .{
+  code: F,
+  debug_files: Vector<DebugFile>,
+  project_root: String,
+  strip_debug: Bool,
+  besides: T,
+}
+
+fn in_instructions<T, E>(compiled: fn() Result<(PipelineArtifacts, T), E>) Result<
+  InBackend<Instructions, T>,
+  E,
+> {
+  p := try prepared(compiled)
+  .Ok(with_code(p, p.code.instructions()))
+}
+
+fn prepared<T, E>(compiled: fn() Result<(PipelineArtifacts, T), E>) Result<
+  InBackend<Prepared, T>,
+  E,
+> {
+  made := try compiled()
+  .Ok(prepare(made._0, made._1))
+}
+
+fn prepare<T>(a: PipelineArtifacts, besides: T) InBackend<Prepared, T> {
+  .{
+    code: codegen.prepare(a.opt, a.env, a.builtins),
+    debug_files: a.debug_files,
+    project_root: a.project_root,
+    strip_debug: a.strip_debug,
+    besides,
+  }
+}
+
+fn with_code<F, G, T>(p: InBackend<F, T>, code: G) InBackend<G, T> {
+  .{
+    code,
+    debug_files: p.debug_files,
+    project_root: p.project_root,
+    strip_debug: p.strip_debug,
+    besides: p.besides,
+  }
+}
+
+fn linked<T>(p: InBackend<Instructions, T>, runtime: Runtime) LinkedProgram {
+  .{
+    code: runtime.link(p.code, p.debug_files),
+    project_root: p.project_root,
+    strip_debug: p.strip_debug,
+  }
+}
 
 pub fn link(artifacts: PipelineArtifacts) LinkedProgram {
   link_with(runtime_for(artifacts.opt.switches), artifacts)
