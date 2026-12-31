@@ -751,7 +751,8 @@ skipped_folders := ["node_modules", "target"]
 // ── The order ───────────────────────────────────────────────────────
 type Rank = .{ is_imported: Bool, uses: Int, is_sibling: Bool, is_std: Bool }
 
-// A module that the file or many others import comes first, then one of the same folder.
+// A module that the file imports comes first, then those of the project before the library, then those that many
+// others import, then those of the same folder.
 fn best_first(ctx: ImportContext, candidates: Vector<Candidate>, own: cache.ParsedModule) Vector<
   Candidate,
 > {
@@ -771,9 +772,9 @@ fn best_first(ctx: ImportContext, candidates: Vector<Candidate>, own: cache.Pars
     (rank_b, second) := b
     cond {
       rank_a.is_imported != rank_b.is_imported => before_if(rank_a.is_imported),
+      rank_a.is_std != rank_b.is_std => before_if(rank_b.is_std),
       rank_a.uses != rank_b.uses => rank_b.uses.compare(rank_a.uses),
       rank_a.is_sibling != rank_b.is_sibling => before_if(rank_a.is_sibling),
-      rank_a.is_std != rank_b.is_std => before_if(rank_b.is_std),
       _ => first.from.path.compare(second.from.path),
     }
   })

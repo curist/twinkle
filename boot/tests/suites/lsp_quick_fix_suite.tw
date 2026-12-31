@@ -634,6 +634,15 @@ fn test_order() Void!String {
     ],
   )
 
+  // A module of the project comes before the library, however many files use that.
+  for i in 0..5 {
+    files = .append(("u${i}.tw", "use @std.path\nx := path.stem(\"\")\n"))
+  }
+  try assert.equal(
+    titles(try imports_at(try in_project(files), "stem")).last(),
+    .Some("import `stem` from `@std.path`"),
+  )
+
   // The list stays short.
   for i in 0..9 {
     files = .append(("lib/m${i}.tw", exporter))
