@@ -8,7 +8,7 @@
 198,696	bytes	hello
 14,582,226	instructions	hello
 11,842,920	bytes	the compiler
-9,908,884,535	instructions	the compiler checks itself
+10,282,717,589	instructions	the compiler checks itself
 46,306,462,564	instructions	the compiler builds itself for Wasm
 6,297,921	bytes	the compiler for Wasm
 44,277,195	instructions	vector_updates set_owned
