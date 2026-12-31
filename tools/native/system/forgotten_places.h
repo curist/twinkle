@@ -15,11 +15,14 @@
 #define _GNU_SOURCE
 #endif
 #include <errno.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 #ifdef __APPLE__
 #include <malloc/malloc.h>
 #define SIZE_OF_BLOCK malloc_size
@@ -46,25 +49,49 @@ __attribute__((unused, noinline)) static void *search_realloc(void *old, size_t 
 #define free(at) search_free(at)
 #define realloc(old, size) search_realloc(old, size)
 
-// The ranges that are reserved for the whole program: the heap, the tables of the collector and the linear memory.
-__attribute__((weak)) struct search_range { char *from, *to; } search_reserved[64];
+// The ranges that are reserved for the whole program: the heap, the tables of the collector and the linear memory. And the stacks that threads get from
+// the system, see `search_create`.
+#define SEARCH_RANGES 4096
+__attribute__((weak)) struct search_range { char *from, *to; } search_reserved[SEARCH_RANGES];
 __attribute__((weak)) int search_reserved_count;
 // Libraries have tables of numbers, and macOS often reserves the heap at a round address. In one of its libraries is the number
 // 0x9000000000, and that was the first object of the heap once in ten runs. So the heap begins at an address here that is not round:
 // that way no memory has to be left out of the search, and it never finds such a number.
 #define NOT_ROUND ((size_t)12345 << 16)
+__attribute__((unused)) static void search_reserve(char *from, size_t size) {
+  int n = __atomic_fetch_add(&search_reserved_count, 1, __ATOMIC_RELAXED);
+  if (n >= SEARCH_RANGES) {
+    fprintf(stderr, "error: the search has no room for so many ranges\n");
+    _exit(70);
+  }
+  search_reserved[n] = (struct search_range){from, from + size};
+}
 __attribute__((unused)) static void *search_mmap(const char *function, void *at, size_t size, int protection, int flags, int fd, off_t offset) {
   bool reserves = !strcmp(function, "tw_reserve");
   char *p = mmap(at, reserves ? size + NOT_ROUND : size, protection, flags, fd, offset);
   if (p != MAP_FAILED && reserves) {
     p += NOT_ROUND;
-    int n = __atomic_fetch_add(&search_reserved_count, 1, __ATOMIC_RELAXED);
-    if (n >= 64) abort();
-    search_reserved[n] = (struct search_range){p, p + size};
+    search_reserve(p, size);
   }
   return p;
 }
 #define mmap(...) search_mmap(__func__, __VA_ARGS__)
+
+// On Linux a new thread begins with the registers of the one that made it, and these can be addresses of objects. Its first function saves some of them, and
+// a signal in this moment saves all. Nobody reads them, but they stay on its stack. No task runs on such a stack: tasks and the loops have others,
+// and those are searched. So this one is left out, and it has to be known before there is a thread.
+__attribute__((unused)) static int search_create(pthread_t *thread, pthread_attr_t *with, void *(*f)(void *), void *data) {
+  size_t size;
+  pthread_attr_getstacksize(with, &size);
+  char *stack = mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (stack == MAP_FAILED || pthread_attr_setstack(with, stack, size)) {
+    fprintf(stderr, "error: the search has no stack for a thread\n");
+    _exit(70);
+  }
+  search_reserve(stack, size);
+  return pthread_create(thread, with, f, data);
+}
+#define pthread_create(...) search_create(__VA_ARGS__)
 #endif
 
 #ifdef TW_SEARCHES_HERE
@@ -157,7 +184,7 @@ static void know_all(void) {
     if (search_reserved[i].from != tw_memory) know(search_reserved[i].from, search_reserved[i].to, COLLECTOR, 0);
   }
   know(known, known + MOST, COLLECTOR, 0);
-  know(search_reserved, search_reserved + 64, COLLECTOR, 0);
+  know(search_reserved, search_reserved + SEARCH_RANGES, COLLECTOR, 0);
   know(copied, copied + (sizeof copied / sizeof *copied), COLLECTOR, 0);
   know(&heap, &heap + 1, COLLECTOR, 0);
 }

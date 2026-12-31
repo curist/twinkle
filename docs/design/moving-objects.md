@@ -152,7 +152,7 @@ A build for tests can find every place in a second way: it goes through all memo
 programs, with few ranges for stacks so that copies are made, and with several threads that mark together.
 
 Besides the places in the tables above there are only old values, which the search has in a list: behind the end of `unasked`, in the parts of stacks that are not in use, and `room` in the state of stacks without a turn, which is
-written before its next use.
+written before its next use. And the stack that the system gives to a new thread, on which no task ever runs: on Linux a thread begins with the registers of the one that made it, and its first function saves some of them there.
 
 What it needs, and what it cannot see:
 
