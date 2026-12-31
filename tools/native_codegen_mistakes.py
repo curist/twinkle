@@ -23,6 +23,7 @@ MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
 
 UPPER_HALF = f'{NATIVE}/arm64/upper_half.tw'
+MASKS = f'{NATIVE}/arm64/masks.tw'
 
 SUITES = ['native_ssa', 'native_shared', 'arm64', 'native_registers', 'machine_code', 'machine_code_traces']
 
@@ -124,6 +125,10 @@ MISTAKES = [
     # Zeros in the upper half. The rest of these mistakes needs machine code that runs, see machine_code_check.py.
     ('an instruction of 32 bits is not known to leave zeros', UPPER_HALF, '.W => true,', '.W => false,'),
     ('a constant has nothing in the upper half', UPPER_HALF, '.Movz(size, _, _, shift) => by_size(size) or shift < 32,', '.Movz(_, _, _, _) => true,'),
+    # Numbers for bits
+    ('a number for 32 bits is looked at as if it had 64', MASKS, '.W => n & 0xFFFFFFFF | n << 32,', '.W => n,'),
+    ('a number is turned the wrong way', MASKS, 'is_64 << 22 | turns << 16', 'is_64 << 22 | (length - turns) % length << 16'),
+    ('a part that comes back is taken for one of 64 bits', MASKS, 'length > 2 and', 'length > 4 and'),
     # Copies
     ('a copy of what changes is left out', COPIES, 'if !changes[from] and', 'if'),
     ('a copy that changes is left out', COPIES, 'and !changes[to] and', 'and'),

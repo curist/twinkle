@@ -184,3 +184,12 @@ aa95a293 orr x19, x20, x21, asr #40
 8b3842f6 add x22, x23, w24, uxtw
 8b3b5359 add x25, x26, w27, uxtw #4
 cb234c41 sub x1, x2, w3, uxtw #3
+92401c41 and x1, x2, #0xff
+121f7883 and w3, w4, #0xfffffffe
+92407c41 and x1, x2, #0xffffffff
+92408041 and x1, x2, #0x1ffffffff
+b24100c5 orr x5, x6, #0x8000000000000000
+32009d07 orr w7, w8, #0xff00ff
+d200f149 eor x9, x10, #0x5555555555555555
+d27ff98b eor x11, x12, #0xfffffffffffffffe
+520409cd eor w13, w14, #0x70000000

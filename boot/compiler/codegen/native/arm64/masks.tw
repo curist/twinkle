@@ -1,0 +1,57 @@
+//! The numbers that `and`, `orr`, `eor` and `tst` can have in the instruction: ones next to each other, turned around by some bits, and the same again and
+//! again in each 2, 4, 8, 16, 32 or 64 bits.
+
+use compiler.codegen.native.arm64.instructions.{Size}
+
+/// The bits of the instruction that say which number it is, or nothing if there are none for it.
+pub fn code_of_mask(size: Size, n: Int) Int? {
+  // The upper half is the same as the lower one, so that the rest is only about 64 bits.
+  whole := case size {
+    .W => n & 0xFFFFFFFF | n << 32,
+    .X => n,
+  }
+  if whole == 0 or whole == -1 {
+    return .None
+  }
+  length := 64
+  for length > 2 and is_repeated(whole, length / 2) {
+    length = length / 2
+  }
+  part := whole & ones(length)
+  count := 0
+  for i in 0..length {
+    count = count + (part >> i & 1)
+  }
+  for turns in 0..length {
+    if turned_left(part, turns, length) == ones(count) {
+      is_64 := if length == 64 {
+        1
+      } else {
+        0
+      }
+      return .Some(is_64 << 22 | turns << 16 | (-2 * length & 0x3F | count - 1) << 10)
+    }
+  }
+  .None
+}
+
+fn ones(count: Int) Int {
+  if count == 64 {
+    -1
+  } else {
+    (1 << count) - 1
+  }
+}
+
+/// Whether all parts of this length are the same.
+fn is_repeated(whole: Int, length: Int) Bool {
+  turned_left(whole, length, 64) == whole
+}
+
+fn turned_left(part: Int, by: Int, length: Int) Int {
+  if by == 0 {
+    part
+  } else {
+    (part << by | part >> length - by & ones(by)) & ones(length)
+  }
+}

@@ -35,6 +35,9 @@ pub fn leaves_zeros(i: Instruction) Bool {
       .SubNumber => by_size(size),
       .LslNumber => by_size(size),
       .AsrNumber => by_size(size),
+      .AndNumber => by_size(size) or 0 <= n and n < 1 << 32,
+      .OrrNumber => by_size(size),
+      .EorNumber => by_size(size),
     },
     .Msub(size, _, _, _, _) => by_size(size),
     .Two(how, _, _) => case how {

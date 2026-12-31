@@ -189,6 +189,9 @@ WRONG = [
     ('a number with its sign has zeros above it', [(UPPER_HALF, '.Sxtw => false,', '.Sxtw => true,')]),
     ('only the first way into a block counts', [(UPPER_HALF, 'copies = .append((from, s.blocks[to.id].params[i]))', 'if to.id > 1000000 { copies = .append((from, s.blocks[to.id].params[i])) }')]),
     ('what is unknown stays with the first copy', [(UPPER_HALF, '        changed = true\n', '')]),
+    ('a number for bits leaves zeros if it is not below 0', [(UPPER_HALF, 'by_size(size) or 0 <= n and n < 1 << 32', 'by_size(size) or 0 <= n')]),
+    ('a number for bits below 0 leaves zeros', [(UPPER_HALF, 'by_size(size) or 0 <= n and n < 1 << 32', 'by_size(size) or n < 1 << 32')]),
+    ('ones that are put in leave zeros', [(UPPER_HALF, '.OrrNumber => by_size(size),', '.OrrNumber => true,')]),
     # Shifts and cuts inside other instructions
     ('a half is cut where the instruction cannot do it', [(SELECT, 'op == .WithZeros and can_be_half', 'op == .WithZeros')]),
     ('a number with its sign is cut', [(SELECT, 'op == .WithZeros and can_be_half', '(op == .WithZeros or op == .WithSign) and can_be_half')]),

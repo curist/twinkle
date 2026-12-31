@@ -375,7 +375,57 @@ inside: Vector<Sample> = [
   }),
 )
 
-all := samples.concat(inside)
+// ── Numbers for bits ───────────────────────────────────────────────────
+fn with_number(name: String, op: Instr, n: Int, gives: fn(Int, Int) Int) Vector<Sample> {
+  [
+    .{ name: "${name} ${n}", body: [.LocalGet(0), .I64Const(n), op], gives: fn(m) { gives(m, n) } },
+    // The number comes first, and the result is cut.
+    .{
+      name: "half of ${n} ${name}",
+      body: [.I64Const(n), .LocalGet(0), op].concat(cut),
+      gives: fn(m) { low(gives(m, n)) },
+    },
+    .{
+      name: "${name} ${n}, of halves",
+      body: half.concat([.I32Const(signed(n)), of_halves(op), .I64ExtendI32U]),
+      gives: fn(m) { low(gives(m, n)) },
+    },
+  ]
+}
+
+fn of_halves(op: Instr) Instr {
+  case op {
+    .I64And => .I32And,
+    .I64Or => .I32Or,
+    .I64Xor => .I32Xor,
+    _ => error("no such instruction"),
+  }
+}
+
+/// Some fit into an instruction with 64 bits, some with 32, and some with neither.
+masks := [
+  0,
+  1,
+  -1,
+  255,
+  5,
+  -2,
+  0xFFFFFFFF,
+  0x1FFFFFFFF,
+  0xFFFFFFFE,
+  -0x80000000,
+  1 << 63,
+  0x00FF00FF00FF00FF,
+  0x7FFFFFFF00000000,
+]
+
+bits: Vector<Sample> = masks.flat_map(fn(n) {
+  with_number("and", .I64And, n, fn(a, b) { a & b })
+    .concat(with_number("or", .I64Or, n, fn(a, b) { a | b }))
+    .concat(with_number("xor", .I64Xor, n, fn(a, b) { a ^ b }))
+})
+
+all := samples.concat(inside).concat(bits)
 
 fn name_of(s: Sample) String {
   "halves: ${s.name}"

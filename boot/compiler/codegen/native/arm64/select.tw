@@ -8,6 +8,7 @@ use compiler.codegen.native.arm64.instructions.{
   TwoRegisters, WithNumber, address_of_call, bytes_on_stack, convention, in_register, operands,
   renamed, zero,
 }
+use compiler.codegen.native.arm64.masks.{code_of_mask}
 use compiler.codegen.native.arm64.upper_half.{without_needless_cuts}
 use compiler.codegen.native.copies.{without_copies}
 use compiler.codegen.native.processor.{
@@ -667,6 +668,15 @@ fn calculate(ctx: Context, c: Choosing, op: Arithmetic, size: Size, d: Register,
       .None => three(op),
     }
   }
+  bits := fn(how: WithNumber, or_else: ThreeRegisters) {
+    case ctx.constant(b).filter(fn(n) { code_of_mask(size, n).is_some() }) {
+      .Some(n) => with_number(how, a, n),
+      .None => case ctx.constant(a).filter(fn(n) { code_of_mask(size, n).is_some() }) {
+        .Some(n) => with_number(how, b, n),
+        .None => maybe_bent(or_else),
+      },
+    }
+  }
   case op {
     .Add => case ctx.small(b) {
       .Some(n) => with_number(.AddNumber, a, n),
@@ -688,9 +698,9 @@ fn calculate(ctx: Context, c: Choosing, op: Arithmetic, size: Size, d: Register,
         .Msub(size, d, quotient, of(b), of(a)),
       ])
     },
-    .And => maybe_bent(.And),
-    .Or => maybe_bent(.Orr),
-    .Xor => maybe_bent(.Eor),
+    .And => bits(.AndNumber, .And),
+    .Or => bits(.OrrNumber, .Orr),
+    .Xor => bits(.EorNumber, .Eor),
     .ShiftLeft => shift(.LslNumber, .Lsl),
     .ShiftRight => shift(.AsrNumber, .Asr),
     .ShiftRightUnsigned => shift(.LsrNumber, .Lsr),

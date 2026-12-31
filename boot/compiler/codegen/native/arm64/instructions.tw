@@ -18,8 +18,17 @@ pub type ThreeRegisters = { Add, Sub, And, Orr, Eor, Mul, Sdiv, Lsl, Lsr, Asr }
 /// it, and shifts at most by 4.
 pub type Bent = { Left(Int), Right(Int), RightWithSign(Int), Half(Int) }
 
-/// With a number in the instruction: up to 4095, or for shifts less than the size.
-pub type WithNumber = { AddNumber, SubNumber, LslNumber, LsrNumber, AsrNumber }
+/// With a number in the instruction: up to 4095, or for shifts less than the size, or one that `masks` has a code for.
+pub type WithNumber = {
+  AddNumber,
+  SubNumber,
+  LslNumber,
+  LsrNumber,
+  AsrNumber,
+  AndNumber,
+  OrrNumber,
+  EorNumber,
+}
 
 pub type ThreeFloats = { Fadd, Fsub, Fmul, Fdiv, Fmin, Fmax }
 

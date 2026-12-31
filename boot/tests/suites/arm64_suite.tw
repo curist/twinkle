@@ -8,6 +8,7 @@ use compiler.codegen.native.arm64.encode.{bytes_of, copy, encode, far_jump, fill
 use compiler.codegen.native.arm64.instructions.{
   Instruction, floating, general, kept_by_calls, operands, zero,
 }
+use compiler.codegen.native.arm64.masks.{code_of_mask}
 use compiler.codegen.native.arm64.select.{select}
 use compiler.codegen.native.arm64.upper_half.{leaves_zeros}
 use compiler.codegen.native.make_ssa.{make_ssa, program_of}
@@ -77,6 +78,15 @@ fn samples(register: fn(Int) Register) Vector<(Instruction, String)> {
     (.Number(.LsrNumber, .W, x(11), x(12), 5), "lsr w11, w12, #5"),
     (.Number(.AsrNumber, .X, x(13), x(14), 7), "asr x13, x14, #7"),
     (.Number(.AsrNumber, .W, x(15), x(16), 1), "asr w15, w16, #1"),
+    (.Number(.AndNumber, .X, x(1), x(2), 255), "and x1, x2, #0xff"),
+    (.Number(.AndNumber, .W, x(3), x(4), -2), "and w3, w4, #0xfffffffe"),
+    (.Number(.AndNumber, .X, x(1), x(2), 0xFFFFFFFF), "and x1, x2, #0xffffffff"),
+    (.Number(.AndNumber, .X, x(1), x(2), 0x1FFFFFFFF), "and x1, x2, #0x1ffffffff"),
+    (.Number(.OrrNumber, .X, x(5), x(6), 1 << 63), "orr x5, x6, #0x8000000000000000"),
+    (.Number(.OrrNumber, .W, x(7), x(8), 0x00FF00FF), "orr w7, w8, #0xff00ff"),
+    (.Number(.EorNumber, .X, x(9), x(10), 0x5555555555555555), "eor x9, x10, #0x5555555555555555"),
+    (.Number(.EorNumber, .X, x(11), x(12), -2), "eor x11, x12, #0xfffffffffffffffe"),
+    (.Number(.EorNumber, .W, x(13), x(14), 0x70000000), "eor w13, w14, #0x70000000"),
     (.Msub(.X, x(1), x(2), x(3), x(4)), "msub x1, x2, x3, x4"),
     (.Msub(.W, x(5), x(6), x(7), x(8)), "msub w5, w6, w7, w8"),
     (.Floats(.Fadd, d(1), d(2), d(3)), "fadd d1, d2, d3"),
@@ -674,10 +684,57 @@ fn test_two_conditions_need_one_jump() Result<Void, String> {
   )
 }
 
+// Each number that has a code, made from the code, and some without one.
+fn test_masks() Result<Void, String> {
+  length := 2
+  for length <= 64 {
+    for count in 1..length {
+      for turns in 0..length {
+        // `count` ones, turned to the right in each part.
+        part := collect i in 0..length {
+          if (i + turns) % length < count {
+            1
+          } else {
+            0
+          }
+        }
+        n := collect i in 0..64 {
+          part[i % length] << i
+        }
+        is_64 := if length == 64 {
+          1
+        } else {
+          0
+        }
+        code := is_64 << 22 | turns << 16 | (64 - 2 * length + 64 & 63 | count - 1) << 10
+        try assert.equal(code_of_mask(.X, n.sum()), .Some(code))
+        if length < 64 {
+          try assert.equal(code_of_mask(.W, n.sum() & 0xFFFFFFFF), .Some(code))
+          try assert.equal(code_of_mask(.W, n.sum() << 32 >> 32), .Some(code))
+        }
+      }
+    }
+    length = length * 2
+  }
+  for n in [0, -1, 5, 0x101, 0xFF00FF, 0x7FFFFFFF00000001] {
+    try assert.is_none(code_of_mask(.X, n))
+  }
+  for n in [0, -1, 0xFFFFFFFF, 5, 0x80000002] {
+    try assert.is_none(code_of_mask(.W, n))
+  }
+  .Ok
+}
+
 // Assembler has two names for a register, and writing to the one with `w` leaves zeros in the upper half. So the text of a sample says
 // whether it does. What else is known to leave zeros is here.
 fn test_the_upper_half() Result<Void, String> {
-  also := ["lsr x9, x10, #63", "movk x6, #0x5678, lsl #16", "movz x1, #0xabcd"]
+  also := [
+    "lsr x9, x10, #63",
+    "movk x6, #0x5678, lsl #16",
+    "movz x1, #0xabcd",
+    "and x1, x2, #0xff",
+    "and x1, x2, #0xffffffff",
+  ]
   for sample in wanted {
     (instruction, text) := sample
     o := instruction.operands()
@@ -697,6 +754,7 @@ pub fn suite() runner.Suite {
   runner
     .suite("arm64")
     .test("words", test_words)
+    .test("numbers for bits", test_masks)
     .test("the upper half", test_the_upper_half)
     .test("functions", test_functions)
     .test("addresses", test_addresses)
