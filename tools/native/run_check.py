@@ -54,10 +54,11 @@ proc.exit(7)
 println("before")
 println(at([1, 2], 5))
 ''',
-    # It says when it is there, and then only an end of its input or a signal ends it.
+    # It says when it is there and where, and then only an end of its input or a signal ends it.
     'waits.tw': '''use @std.io.stdin
+use @std.io.stdout
 
-println("is there")
+println("is there, terminal: ${stdout.is_terminal()}")
 println("input <${input()}>")
 println([1][input().len() + 1])
 ''' + INPUT,
@@ -182,7 +183,7 @@ def main():
                 typed = False
                 while more := os.read(terminal, 1000):
                     said += more
-                    if b'is there' in said and not typed:
+                    if b'is there, terminal: ' in said and not typed:
                         typed = True
                         # Then Ctrl-\, for a program that does not get the first one. Whoever gets both ends with the lower number.
                         os.write(terminal, b'\x03\x1c')
@@ -228,7 +229,7 @@ def main():
             waits.stderr.close()
             yield 'a signal', f'ends with {code}' if code != -signal.SIGTERM else '' if ended else 'the program goes on'
             said, code = in_terminal(p)
-            yield 'Ctrl-C in a terminal', '' if code == -signal.SIGINT and 'is there' in said else f'ends with {code}, prints {said!r}'
+            yield 'Ctrl-C in a terminal', '' if code == -signal.SIGINT and 'is there, terminal: true' in said else f'ends with {code}, prints {said!r}'
 
         def only_right_ones(p):
             for words, want in [(['--target', 'one'], 'this is one\n'), (['--target', 'two'], 'this is two\n')]:
@@ -241,7 +242,7 @@ def main():
             waits.stdout.readline()
             shutil.rmtree(p.store)
             out, err = waits.communicate('more\n')
-            yield 'the store is emptied while a program runs', '' if out == 'input <more\n>\n' and 'waits.tw:5:9' in err and waits.returncode == 1 else \
+            yield 'the store is emptied while a program runs', '' if out == 'input <more\n>\n' and 'waits.tw:6:9' in err and waits.returncode == 1 else \
                 f'{out!r}, {err!r}, {waits.returncode}'
 
             # The store has only the runtime and no room, so each build removes what the other one has made.
