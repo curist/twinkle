@@ -351,16 +351,33 @@ fn test_writing() Result<Void, String> {
       _ := declared(linked.funcs, linked.elems)
     },
   )
-  try assert.ok(
-    runs_of(
-      4,
-      fn() {
-        _ := emit_linked_wasm(linked, true)
-      },
-    )
-      > taken,
-    "one task writes all bytes",
+  positions := runs_of(
+    4,
+    fn() {
+      _ := locate(
+        [],
+        linked.funcs.map(fn(f) {
+          Code.{ name: f.name, lines: [] }
+        }),
+      )
+    },
   )
+  stripped := runs_of(
+    4,
+    fn() {
+      _ := emit_linked_wasm(linked, true)
+    },
+  )
+
+  // For the types of functions and for their bodies.
+  try assert.ok(stripped >= taken + 2 * positions, "one task does a step of the bytes")
+  with_names := runs_of(
+    4,
+    fn() {
+      _ := emit_linked_wasm(linked, false)
+    },
+  )
+  try assert.ok(with_names >= stripped + 2 * positions, "one task writes the names")
   native := programs.link(try programs.compile_native(try with_tasks()))
   types := types_of(native.types)
   calls := call_graph(types.ids, native)
