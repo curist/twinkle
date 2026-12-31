@@ -1,11 +1,13 @@
 name: Native
 
-# Programs through C, on Linux with both processors, compared with the same programs on Wasm. macOS is
-# for `make native-test` on the machine of whoever changes something.
+# Programs through C, on Linux, compared with the same programs on Wasm. macOS is for `make native-test` on the
+# machine of whoever changes something, and so is Linux on ARM, in a container (tools/native/linux_check.sh). So a
+# branch only gets the processor that is hard to have there, x86-64. `main` and pull requests get both.
 
 on:
   push:
-    branches: [main]
+    branches: [main, native-c-backend]
+    paths-ignore: ['docs/**', '**/*.md', 'tree-sitter-twinkle/**', 'playground/**', 'editors/**']
   pull_request:
 
 concurrency:
@@ -20,7 +22,7 @@ jobs:
   compiler:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -28,7 +30,7 @@ jobs:
           targets: wasm32-wasip1
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -43,14 +45,14 @@ jobs:
           deno-version: v2.x
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 26
 
       - name: Build the compiler
         run: make bundle-cli
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: compiler
           path: |
@@ -63,18 +65,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - system: ubuntu-24.04
-          - system: ubuntu-24.04-arm
+        system: ${{ fromJSON(github.ref == 'refs/heads/native-c-backend' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.system }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       # What one program may use. Several run at the same time.
       TW_HEAP_MB: 3000
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: compiler
           path: target
@@ -84,10 +84,24 @@ jobs:
         with:
           deno-version: v2.x
 
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Cache zig
+        id: zig
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/zig
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/native/install_zig.sh') }}
+
       - name: Set up zig
-        run: |
-          tools/native/install_zig.sh "$RUNNER_TEMP/zig"
-          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+        if: steps.zig.outputs.cache-hit != 'true'
+        run: tools/native/install_zig.sh "$RUNNER_TEMP/zig"
+
+      - name: Use zig
+        run: echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
 
       # Zig has no sanitizer for addresses, so the builds with it use the clang of the system.
       - name: Set up clang

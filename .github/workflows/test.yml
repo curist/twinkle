@@ -2,7 +2,7 @@ name: Test
 
 on:
   push:
-    branches: [main]
+    branches: [main, native-c-backend]
   pull_request:
 
 concurrency:
@@ -13,7 +13,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -21,7 +21,7 @@ jobs:
           targets: wasm32-wasip1
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -36,11 +36,29 @@ jobs:
           deno-version: v2.x
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           # Any version from 22 runs Twinkle. Tasks, channels and `twk lsp` also need
           # WebAssembly JSPI, which 26 has.
           node-version: 26
 
-      - name: Run tests
-        run: make test
+      # The parts of `make test`, one by one: each shows its time, and all of them run even if one fails.
+      - name: Build the compiler
+        id: build
+        run: make bundle-cli
+
+      - name: Test the compiler
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make boot-test
+
+      - name: Test the npm package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make npm-test
+
+      - name: Compile the examples of the docs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make doc-examples
+
+      - name: Test stage0
+        if: ${{ !cancelled() }}
+        run: make rust-test

@@ -1,12 +1,12 @@
 # Plan: the compiler works in several tasks
 
-The compiler divides its work into about as many parts as tasks can run at once. A native `twk` then uses all cores, as soon as the scheduler for several cores is there. Until then the tasks
-take turns on one core, which is enough to build this and to show that it is right. The reasons are in [native-speed.md](native-speed.md#the-compiler-and-the-test-runner).
+The compiler divides its work into about as many parts as tasks can run at once. A native `twk` uses all
+cores that it may use, and on Wasm all is done in one part. The reasons are in [native-speed.md](native-speed.md#the-compiler-and-the-test-runner).
 
 ## Rules
 
-- **One compiler with one path.** Nothing asks whether it runs natively or on V8. How many tasks can run at once is one number in `boot/compiler/parts.tw`. It is 1 until the library can tell,
-  and tests set it. With 1 no task is started, and all is done in one part.
+- **One compiler with one path.** Nothing asks whether it runs natively or on V8. How many tasks can run at once is one number in `boot/compiler/parts.tw`. It comes from
+  `Task.parallelism()`, and tests set another one. With 1 no task is started, and all is done in one part.
 - **The output does not depend on the number,** nor on which task finishes first: the same bytes, and the same messages in the same order.
 - **What is done for a function depends on that function and on tables that are finished.** It gives out no numbers of the whole program. Whoever puts the parts together does that, in the order of the
   functions. The same is needed to keep results for each function from one build to the next ([per-module-compilation.md](per-module-compilation.md)).
@@ -217,7 +217,7 @@ I would do 1 now, 2 when somebody works on the checker anyway, and 3 not.
 - [x] 4. Checked modules to Core, linking them, and versions of generic functions
 - [x] 5. Check types, by module
 - [ ] 5a. Types apart from the code, see the proposal
-- [ ] 6. The number of tasks from the library, once the scheduler offers it
+- [x] 6. The number of tasks from the library: `Task.parallelism()`
 
 ## Tests
 

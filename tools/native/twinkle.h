@@ -15,6 +15,12 @@
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
 
+// All of C's library for all files, whatever they need. GNU's hides much of it otherwise, and musl and macOS do not, so
+// a file that forgets to ask would only fail with GNU's. This comes before the first header of the system.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 // The program that shows errors, boot/native_trace_renderer.tw, is a part of each program with traces, see
 // twinkle_trace.c. The compiler puts a prefix in front of its names. These here are the other ones that both
 // have. It never frees anything, and does without all that is for finding mistakes in a program. So its objects are
@@ -599,6 +605,7 @@ void tw_collector_fill_dead(int64_t heap);
 void tw_start_heap(void);
 void tw_end_heap(void);
 char *tw_reserve(size_t size);
+void tw_leave_out_of_dumps(void *at, size_t size);
 
 // Runs `program`. `call` calls a function of a task, and is null if there are no tasks.
 _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
@@ -711,6 +718,8 @@ tw_ref tw_task_create(tw_ref function);
 tw_ref tw_task_await(tw_ref task);
 tw_ref tw_task_try_await(tw_ref task);
 void tw_yield(void);
+// How many of them can run at once. A program without tasks can ask, and stays one.
+int64_t rt_task__parallelism(void);
 void tw_sleep(int64_t ms);
 // What there is to read, at most `most` bytes, as soon as there is something. No bytes are the end, and null means that
 // nothing came in time. A negative time is no limit. Freed by the caller.

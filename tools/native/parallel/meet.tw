@@ -85,6 +85,14 @@ fn deep(n: Int) Int {
 }
 
 count := Int.from_string(proc.args()[2]).unwrap()
+
+// A variable of this type is no number that the processor loads like the others.
+half := count.to_float() / 2.0
+
+fn halves(n: Int) Float {
+  half * n.to_float()
+}
+
 case proc.args()[1] {
   "without room" => println(shared_channel(count, 0)),
   "little room" => println(shared_channel(count, 3)),
@@ -260,6 +268,7 @@ case proc.args()[1] {
       sum = sum + t.await()
     }
     println(sum)
+    println(Task.spawn(fn() { halves(4) }).await())
   },
   _ => error("no such case"),
 }

@@ -1,0 +1,26 @@
+//! How many tasks can run at once, for `Task.parallelism`.
+//!
+//! On Wasm they take turns on one thread, whatever the host is. So this is no function of the host, and a program can ask
+//! where nothing for tasks is there. A native program has its own version, which asks the scheduler
+//! (`tools/native/twinkle_turns.c`).
+
+use compiler.codegen.wasm_ir.{WasmModule}
+
+pub namespace := "rt.task"
+
+pub fn module() WasmModule {
+  .{
+    namespace,
+    types: [],
+    imports: [],
+    funcs: [.{ name: "parallelism", params: [], results: [.I64], locals: [], body: [.I64Const(1)] }],
+    globals: [],
+    tables: [],
+    elems: [],
+    exports: [.{ wasm_name: "parallelism", func_sym: "parallelism" }],
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .None,
+  }
+}

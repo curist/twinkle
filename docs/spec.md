@@ -2153,6 +2153,11 @@ the middle of what other tasks do.
   plain trap message rather than a rendered source-mapped trace. This recovery
   boundary is specific to spawned tasks; traps remain uncatchable within the
   task's own control flow.
+* `Task.parallelism() Int` — how many tasks can really run at once: the number of
+  threads that a native program has for its tasks, and 1 on Wasm, whatever the host
+  is. It is at least 1, and stays the same while a program runs. To ask starts
+  nothing. What a program calculates must not depend on it, only how it divides the
+  work.
 * `Task.yield() Void` — give other tasks a turn, if any of them can go on. Input,
   connections and time are looked after as well.
 

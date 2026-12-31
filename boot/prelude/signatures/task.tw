@@ -15,5 +15,12 @@ pub fn try_await<T>(task: Task<T>) Result<T, String> {
   .Ok(0)
 }
 
+/// How many tasks can really run at once: the number of threads that a native program has for its
+/// tasks, which is that of the processors it may use, and 1 on Wasm. It does not change while a program runs.
+/// A calculation that takes long can be cut into about so many parts.
+pub fn parallelism() Int {
+  1
+}
+
 /// Yield control to the scheduler, allowing other tasks to run.
 pub fn yield() Void {}
