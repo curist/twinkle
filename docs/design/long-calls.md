@@ -35,6 +35,9 @@ Each thread has a word, `doing`, which exists today and is changed with a lock. 
 
 Both ways out of "in a call" are a compare and swap, so exactly one of them happens.
 
+**This is the call without a lock that [Calling C](calling-c.md#calls-that-take-long) proposes, with one difference.** There the thread may simply write "runs" after the call, since only a collection looks at the word. Here somebody can have taken the place at the same moment. So it has to be a compare and swap, and if
+that fails, the thread goes the way with the lock that step 1 has built. For whoever stops all threads, "taken" is the same as "in a call". So both are one change, step 3, and it needs nothing of step 2.
+
 **Who takes a task out of its call,** always both its place and its range:
 
 - **The watcher,** when it sees the same call in two rounds, so after 10 to 20 ms, and something is ready or nobody asks the system for those who wait for it. It gives the place to a thread that rests, or starts one.

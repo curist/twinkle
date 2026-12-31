@@ -28,7 +28,7 @@ static _Noreturn void wrong(const char *what) {
 #define ADD(x, n) __atomic_add_fetch(&(x), n, __ATOMIC_SEQ_CST)
 
 static const char *name;
-static tw_ref tasks[MOST];
+static tw_ref *tasks; // on the stack of the top level, since the collector does not search what is static in C
 static int task_count, in_calls, running, went_on;
 
 static tw_ref new_number(int64_t n) {
@@ -191,6 +191,8 @@ static tw_ref work(tw_ref number) {
 }
 
 static void program(void) {
+  tw_ref held[MOST] = {0};
+  tasks = held;
   for (int i = 0; i < (int)(sizeof cases / sizeof *cases); i++) {
     if (!strcmp(name, cases[i].name)) chosen = i;
   }

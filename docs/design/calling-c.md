@@ -67,7 +67,8 @@ No keyword. Each call of C in a program with tasks says that its thread is outsi
 **Built**, but not cheap: a call takes about 240 more instructions in a program with tasks, for saving the registers and taking a lock twice. A program without tasks has 8 more, to remember that C may have printed something.
 
 - **Proposal, not built:** no lock. The thread writes where its stack ends and that it is outside, and then looks whether somebody wants to collect. Whoever collects does it the other way round. Only if both happen at once, they need the lock. That is
-  about 30 instructions, as in Go, but the order of memory has to be shown right again.
+  about 30 instructions, as in Go, but the order of memory has to be shown right again. With long calls the way back has to be a compare and swap, see
+  [there](long-calls.md#one-word-decides).
 - **Next:** [Long calls](long-calls.md) is the design for both points here. The next one is built as its first step.
 - **While one is in C for long, another thread runs the other tasks.** So there can be more threads than processors, but never more tasks that run at once. After the call the task waits for its next turn. Nothing has to be marked, and a short call costs no more for it.
 - **Still open:** with more than 1024 tasks a single such call can hold up a certain other task for ever, see [Calls that wait for another task](../plans/lighter-tasks.md#calls-that-wait-for-another-task).
