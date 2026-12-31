@@ -142,10 +142,15 @@ static void must_not_block(int fd) {
   if (!file(fd)->never_blocks) end_with("a call with a socket can stop all tasks", "");
 }
 
-// What another thread does while the runtime makes a pipe.
+// What another thread does while the runtime makes a pipe, or is in a call with a connection. Once.
 static void (*meanwhile)(void);
+static void let_others_run(void) {
+  void (*others)(void) = meanwhile;
+  meanwhile = 0;
+  if (others) others();
+}
 int test_pipe(int ends[2]) {
-  if (meanwhile) meanwhile();
+  let_others_run();
   for (int i = 0; i < 2; i++) ends[i] = new_file(false);
   return 0;
 }
@@ -303,11 +308,14 @@ ssize_t test_read(int fd, void *to, size_t most) {
 }
 ssize_t test_recv(int fd, void *to, size_t most) {
   must_not_block(fd);
-  return give(expect("recv %d", fd), to, most);
+  const struct step *step = expect("recv %d", fd);
+  let_others_run();
+  return give(step, to, most);
 }
 ssize_t test_send(int fd, const void *from, size_t length) {
   must_not_block(fd);
   const struct step *step = expect("send %d %.*s", fd, (int)length, (const char *)from);
+  let_others_run();
   errno = step->error;
   return step->error ? -1 : step->takes ? (ssize_t)step->takes : (ssize_t)length;
 }
@@ -736,6 +744,27 @@ static void closing(void) {
   tw_net_close(new);
 }
 
+// Another thread closes the connection while one is in a call with it. The number has to stay until the call is over, or it could
+// be that of another connection by then.
+static void close_meanwhile(void) {
+  say("another one closes it");
+  tw_net_close(conn);
+  say("and goes on");
+}
+static const struct step closed_in_a_call_steps[] = {
+    CONNECTED(10), {"recv 10", .gives = "x"}, {"another one closes it"}, {"and goes on"}, {"close 10"}, {"reader got x"},
+    CONNECTED(11), {"recv 11", .error = EAGAIN}, {"another one closes it"}, {"and goes on"}, {"close 11"}, {"reader: closed"},
+    CONNECTED(12), {"send 12 abc", .takes = 1}, {"another one closes it"}, {"and goes on"}, {"send 12 bc", .error = EAGAIN}, {"close 12"}, {"wrote abc: closed"},
+};
+static void closed_in_a_call(void) {
+  for (int i = 0; i < 3; i++) {
+    conn = connected();
+    meanwhile = close_meanwhile;
+    if (i < 2) reads(conn, "reader");
+    else writes(FOREVER, "abc");
+  }
+}
+
 // ── Listeners ─────────────────────────────────────────────────────────────────────────────
 
 static int64_t listening(void) {
@@ -915,7 +944,7 @@ static const struct {
 #endif
     CASE(in_order), CASE(same_time), CASE(one_at_a_time), CASE(whole_time), CASE(very_long), CASE(yielding),
     CASE(busy_program), CASE(answer_first), CASE(two_readers), CASE(late_reader), CASE(stolen_input),
-    CASE(closed_after_the_time), CASE(several_connections), CASE(repeated_read), CASE(writers), CASE(both_ways), CASE(late_write), CASE(closing),
+    CASE(closed_after_the_time), CASE(several_connections), CASE(repeated_read), CASE(writers), CASE(both_ways), CASE(late_write), CASE(closing), CASE(closed_in_a_call),
     CASE(resting), CASE(stopping), CASE(addresses), CASE(names), CASE(name_in_time), CASE(name_comes_too_late), CASE(programs),
 #endif
 };

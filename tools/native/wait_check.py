@@ -85,6 +85,7 @@ MISTAKES = [
     ('a question about a program is interrupted', 'programs', 'twinkle_process.c', r'WNOHANG\)\) < 0 && tw_errno\(\) == EINTR', 'WNOHANG)) < -1'),
     # Connections.
     ('closing tells nobody', 'closing', NET, r'\n  tw_stop_waiting\(&o->source\);', ''),
+    ('a connection is closed while another thread uses it', 'closed_in_a_call', NET, r'(o->is_closed = true;\n)  if \(!o->users\) end\(o\);', r'\1  end(o);'),
     ('numbers are given out twice', 'closing', NET, r'slots\[n - 1\]\.used_before \+ 1', 'slots[n - 1].used_before'),
     ('a write that is too late leaves the connection open', 'late_write', NET, r'\n      close_open\(id\);', ''),
     ('writers do not wait for their turn', 'writers', NET, r'tw_try_use\(out, false\)', '(out->in_use = true)'),

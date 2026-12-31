@@ -123,7 +123,6 @@ MISTAKES = [
     ('a thread that looks up names touches what it does not have', '8 threads', 'names', 'twinkle_net.c', r'\nstatic void \*look_up_names\(void \*nothing\) \{', r'\g<0>\n  *(volatile int *)8 = 1;',
      'touched memory that it does not have'),
     # Numbers of files.
-    ('a connection is closed while another thread uses it', 'owners of numbers', 'closed while used', 'twinkle_net.c', r'(o->is_closed = true;\n)  if \(!o->users\) end\(o\);', r'\1  end(o);', 'is closed while another thread uses it|is closed, but nobody has it|is used after it was closed'),
     ('a pipe is closed twice', 'owners of numbers', 'names', 'twinkle_net.c', r'\n  close\(ends\[0\]\);\n\n', '\n  close(ends[0]);\n  close(ends[0]);\n\n', 'is closed, but nobody has it|is closed while another thread uses it'),
     ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock'),
 ]
@@ -211,9 +210,9 @@ def main():
             built = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'TWK': args.twk})
             return (None, built.stderr[:2000]) if built.returncode else (exe, None)
 
-        def run(command, environment={}):
+        def run(command, environment={}, on_wasm=False):
             # Without a limit of time: a program that waits for ever is a mistake in here, and the timeout says so.
-            got = subprocess.run(limited(natively(command), 300), capture_output=True, text=True, errors='replace', timeout=600,
+            got = subprocess.run(limited(command if on_wasm else natively(command), 300), capture_output=True, text=True, errors='replace', timeout=600,
                                  env={**os.environ, 'TW_HEAP_MB': '2000', 'NO_COLOR': '1', 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66', **environment})
             not_killed(got.returncode, command)
             # How many threads there were, from the build that counts them.
@@ -253,10 +252,10 @@ def main():
         web_wants = {}
         for name, source in web.items():
             for how in [], ['little']:
-                printed, error, code = outcome([args.twk, 'run', source, '--', *how])
-                web_wants[name, bool(how)] = printed.decode()
-                if error or code or ' passed' not in printed.decode():
-                    report(f'Wasm {name}', f'{printed.decode()}{error}')
+                # What they write about their own errors is a part of it.
+                printed, errors, code = web_wants[name, bool(how)] = run([args.twk, 'run', source, '--', *how], on_wasm=True)
+                if code or ' passed' not in printed:
+                    report(f'Wasm {name}', f'{printed}{errors}')
 
         made = [(p, how) for p in written for how in HAS[p.rstrip('0123456789')] if how in builds]
         exes = dict(zip(made, pool.map(lambda x: build(f'{x[1]} {x[0]}', x[0], x[1]), made)))
@@ -309,7 +308,8 @@ def main():
                 wrong = want(*got)
                 report(name, wrong and f'{wrong}\n{got[0][-300:]}\n{got[1]}')
                 continue
-            report(name, None if (got[0].strip(), *got[1:]) == (want.strip(), '', 0) else f'{got}, wanted {want}')
+            printed, *rest = want if isinstance(want, tuple) else (want, '', 0)
+            report(name, None if (got[0].strip(), *got[1:]) == (printed.strip(), *rest) else f'{got}, wanted {want}')
 
         def noticed(number, mistake):
             name, how, case, file, pattern, replacement, says, *second = mistake
