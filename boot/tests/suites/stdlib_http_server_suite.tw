@@ -317,6 +317,43 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a server that has ended does not keep the program running until the time to stop is over",
+      fn() {
+        w := world(0)
+        sleeps := Cell.new(0)
+        sleeps_now: Channel<Bool> = Channel.new()
+        wake: Channel<Bool> = Channel.new()
+        h := w.host()
+        h.sleep = fn(_) {
+          _ := sleeps.update(fn(n) { n + 1 })
+          _ := sleeps_now.send(true)
+          _ := wake.recv()
+        }
+        begun: Channel<Bool> = Channel.new()
+        go_on: Channel<Bool> = Channel.new()
+        app: Handler = fn(_) {
+          _ := begun.send(true)
+          _ := go_on.recv()
+          http.empty(.Ok)
+        }
+        s := server.start_on(app, h, limits(10))
+        _ := w.coming.send(asking(fn() {}, Channel.bounded(9)))
+        _ := begun.recv()
+        s.stop()
+
+        // The server has to look at the time while the handler works, and not after that.
+        _ := sleeps_now.recv()
+        go_on.close()
+        try assert.equal(s.wait(), 0)
+        sleeps_now.close()
+        wake.close()
+
+        // Each sleep ends at once now, so the task that sleeps goes on to its end when it has its turn.
+        Task.yield()
+        assert.equal(sleeps.get(), 1)
+      },
+    )
+    .test(
       "a server whose listener fails ends as one that stops",
       fn() {
         w := world(0)
