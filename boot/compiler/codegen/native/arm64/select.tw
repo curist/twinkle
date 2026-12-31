@@ -17,7 +17,7 @@ use compiler.codegen.native.processor.{
 }
 use compiler.codegen.native.ssa.{
   Address, Arithmetic, Block, Callee, Comparison, End, FloatArithmetic, Function, Kind, OneOperand,
-  Op, Step, Value, Width,
+  Op, Step, Value, Width, distinct,
 }
 use compiler.codegen.native.symbols.{of_c, trap_function}
 use lib.source.span
@@ -889,7 +889,9 @@ fn end(ctx: Context, c: Choosing, end: End) Result<(Choosing, SelectedEnd), Stri
       } else {
         code = [.JumpTo(size, of(v), blocks)]
       }
-      .Ok((c.need([v]).write(code), .Splits(blocks.unique().filter(fn(to) { to != other }), other)))
+      .Ok(
+        (c.need([v]).write(code), .Splits(distinct(blocks).filter(fn(to) { to != other }), other)),
+      )
     },
     .Return(values) => {
       to := try ctx.results(values)

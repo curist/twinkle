@@ -90,6 +90,7 @@ samples: Vector<Sample> = [
       }
     },
   },
+  // The product needs the whole number, which an addition could cut itself.
   // Only what comes back to the start of the loop has no zeros. It goes round twice.
   .{
     name: "around a loop",
@@ -103,6 +104,8 @@ samples: Vector<Sample> = [
           .LocalGet(2),
           .LocalGet(1),
           .I64ExtendI32U,
+          .I64Const(3),
+          .I64Mul,
           .I64Add,
           .I64Const(1 << 40),
           .I64Add,
@@ -117,7 +120,7 @@ samples: Vector<Sample> = [
       ),
       .LocalGet(2),
     ],
-    gives: fn(n) { (1 << 41) + 1 + low(n) },
+    gives: fn(n) { (1 << 41) + 3 + 3 * low(n) },
   },
   // The same number after two ways have met. The other way is never gone.
   .{
@@ -136,6 +139,8 @@ samples: Vector<Sample> = [
           .LocalGet(2),
           .LocalGet(1),
           .I64ExtendI32U,
+          .I64Const(3),
+          .I64Mul,
           .I64Add,
           .I64Const(1 << 40),
           .I64Add,
@@ -150,7 +155,7 @@ samples: Vector<Sample> = [
       ),
       .LocalGet(2),
     ],
-    gives: fn(n) { (1 << 41) + 1 + low(n) },
+    gives: fn(n) { (1 << 41) + 3 + 3 * low(n) },
   },
   .{
     name: "one of two",
@@ -180,8 +185,8 @@ samples: Vector<Sample> = [
   ),
   .{
     name: "a constant below 0",
-    body: [.I32Const(-3), .I64ExtendI32U, .LocalGet(0), .I64Add],
-    gives: fn(n) { n + 0xFFFFFFFD },
+    body: [.I32Const(-3), .I64ExtendI32U, .LocalGet(0), .I64Xor],
+    gives: fn(n) { n ^ 0xFFFFFFFD },
   },
   // The lower half of what an instruction of 64 bits has made.
   .{
@@ -206,8 +211,8 @@ samples: Vector<Sample> = [
   },
   .{
     name: "large constant",
-    body: [.I64Const(0x500000007), .I32WrapI64, .I64ExtendI32U, .LocalGet(0), .I64Add],
-    gives: fn(n) { n + 7 },
+    body: [.I64Const(0x500000007), .I32WrapI64, .I64ExtendI32U, .LocalGet(0), .I64Xor],
+    gives: fn(n) { n ^ 7 },
   },
   .{
     name: "from a float",

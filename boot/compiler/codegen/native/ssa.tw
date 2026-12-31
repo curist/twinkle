@@ -239,12 +239,24 @@ pub fn used_at_end(end: End) Vector<Value> {
   }
 }
 
+/// Each block once, in the order in which they come first. With a dict, since a choice can have thousands.
+pub fn distinct(blocks: Vector<BlockId>) Vector<BlockId> {
+  seen: Dict<Int, Bool> = Dict.new()
+  collect b in blocks {
+    if seen.has(b.id) {
+      continue
+    }
+    seen[b.id] = true
+    b
+  }
+}
+
 /// The blocks that an end leads to, each of them once.
 pub fn targets(end: End) Vector<BlockId> {
   case end {
     .Go(jump) => [jump.to],
     .Branch(_, yes, no) => [yes, no],
-    .Choose(_, blocks, other) => blocks.append(other).unique(),
+    .Choose(_, blocks, other) => distinct(blocks.append(other)),
     .Return(_) => [],
     .TailCall(_, _) => [],
     .Trap(_) => [],

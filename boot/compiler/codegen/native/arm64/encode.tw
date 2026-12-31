@@ -40,7 +40,7 @@ pub fn encode(f: Allocated<Instruction>) Piece {
   }
   order := order_of(f)
   f = order.without_detours(f)
-  if words_at_most(f, frame) >= reach_of_bits {
+  if jumps_too_far(f, frame) {
     f = without_short_jumps(f)
   }
   starts := order.block_starts(f, frame)
@@ -204,17 +204,25 @@ fn turned_around(b: AllocatedBlock<Instruction>) AllocatedBlock<Instruction>? {
 /// How many words a jump by one bit can go in each direction.
 reach_of_bits := 1 << 13
 
-/// With a jump at the end of each block.
-fn words_at_most(f: Allocated<Instruction>, frame: Frame) Int {
+/// Whether there is a jump by one bit in a function that may be too long for it, with a jump at the end of each block.
+fn jumps_too_far(f: Allocated<Instruction>, frame: Frame) Bool {
   words := enter(frame).len()
+  has_one := false
   for b in f.blocks {
     for item in b.code {
       (step, _) := item
       words = words + words_of(step, frame)
+      case step {
+        .Runs(i) => case i {
+          .JumpIfBit(_, _, _, _) => has_one = true,
+          _ => {},
+        },
+        _ => {},
+      }
     }
     words = .inc()
   }
-  words
+  has_one and words >= reach_of_bits
 }
 
 /// For a long function: two instructions for each jump by one bit, of which the second one reaches further.
