@@ -102,7 +102,7 @@ test is noticed at once.
 **Many cases.** A loop in a test. The message of `assert` has to say which case it was. `@std.testing` stays for tests that are
 made while the program runs, for example one for each file in a folder.
 
-**Proposed, not decided: all cases of a table in one run.** An `assert` that fails ends the test, so a loop over a table shows the first wrong
+**All cases of a table in one run** (author, December 31, 2026). An `assert` that fails ends the test, so a loop over a table shows the first wrong
 case and hides the others. In Go, `t.Errorf` notes a mistake and goes on, and `t.Run` makes a named test of each case while the tests run.
 In Rust and MoonBit a wrong assertion ends the test, like here. For Rust, the library `rstest` makes a numbered test of each case when
 the code is compiled. Noting mistakes and going on needs a state that every `assert` writes to, and named tests that appear while the tests run break our rule that
@@ -119,9 +119,9 @@ error names each of them with what was wrong, for example `2 of 14 cases failed`
 chooses the whole test and not a case, a crash ends the test with all its cases, and the report has the line of `each` and not that of the case. Cases that need
 one of these are tests of their own.
 
-**Proposed, not decided: `assert.fail` where a value is expected.** A test has no result, so `return .Err("...")` is not possible in it, and
-`assert.fail` gives a `Result<Void, String>`. In `buf := case r { .Ok(b) => b, .Err(e) => try assert.fail(e) }` that is a type mismatch, and only `error(...)` is
-left, which ends the test with a crash. With `pub fn fail<T>(msg: String) Result<T, String>` it fits everywhere, and what is written today stays right.
+**`assert.fail` where a value is expected** (author, December 31, 2026). A test has no result, so `return .Err("...")` is not possible in it, and
+`assert.fail` gave a `Result<Void, String>`. In `buf := case r { .Ok(b) => b, .Err(e) => try assert.fail(e) }` that was a type mismatch, and only `error(...)` was
+left, which ends the test with a crash. With `pub fn fail<T>(msg: String) Result<T, String>` it fits everywhere, and what was written before stays right.
 
 **What there is now.** Suites go on working, and `[test].entries` too. They can be moved bit by bit.
 

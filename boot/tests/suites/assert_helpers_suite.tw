@@ -112,4 +112,43 @@ pub fn suite() runner.Suite {
         .Ok
       },
     )
+    .test(
+      "fail fits where a value is expected",
+      fn() {
+        port := fn(s: String) Result<Int, String> {
+          found := case parse_port(s) {
+            .Ok(n) => n,
+            .Err(e) => try assert.fail(e),
+          }
+          .Ok(found + 1)
+        }
+        try assert.equal(port("8080"), .Ok(8081))
+        try assert.equal(port("x"), .Err("invalid port: x"))
+        alone := fn() Result<Void, String> {
+          try assert.fail("nobody comes here")
+          .Ok
+        }
+        assert.err_eq(alone(), "nobody comes here")
+      },
+    )
+    .test(
+      "each names every case that fails",
+      fn() {
+        name := fn(c: (String, Int)) {
+          (n, _) := c
+          n
+        }
+        small := fn(c: (String, Int)) {
+          (_, n) := c
+          assert.is_true(n < 10)
+        }
+        try assert.each([("one", 1), ("two", 2)], name, small)
+        try assert.err_eq(
+          assert.each([("ten", 10), ("one", 1), ("twenty", 20)], name, small),
+          "2 of 3 cases failed\nten: expected true, got false\ntwenty: expected true, got false",
+        )
+        none: Vector<(String, Int)> = []
+        assert.each(none, name, small)
+      },
+    )
 }

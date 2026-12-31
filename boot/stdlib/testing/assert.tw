@@ -12,9 +12,30 @@ pub fn ok(cond_e: Bool, msg: String) Result<Void, String> {
   }
 }
 
-/// Always fail with `msg`. Useful for marking unreachable branches.
-pub fn fail(msg: String) Result<Void, String> {
+/// Always fail with `msg`. It fits where a value is expected too, for example in one arm of a `case`:
+/// `x := case r { .Ok(v) => v, .Err(e) => try assert.fail(e) }`.
+pub fn fail<T>(msg: String) Result<T, String> {
   .Err(msg)
+}
+
+/// Run `check` for each case, and pass when all of them do. One that fails does not hide the
+/// others: the message has the name of each and what was wrong.
+pub fn each<T>(cases: Vector<T>, name: fn(T) String, check: fn(T) Result<Void, String>) Result<
+  Void,
+  String,
+> {
+  wrong := collect c in cases {
+    case check(c) {
+      .Ok => continue,
+      .Err(why) => "${name(c)}: ${why}",
+    }
+  }
+
+  if wrong.is_empty() {
+    .Ok
+  } else {
+    .Err("${wrong.len()} of ${cases.len()} cases failed\n${wrong.join("\n")}")
+  }
 }
 
 /// Pass when `actual` contains `expected_substring`.
