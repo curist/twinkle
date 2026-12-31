@@ -26,7 +26,7 @@ MISTAKES = [
     ('no other task is started', PARTS,
      'in 1..s.tasks.min(needs.len())', 'in 1..1'),
     ('nobody is woken when a thing is finished', PARTS,
-     'p.waiting.min(p.ready.len() - 1).max(0)', '0'),
+     'p.waiting.min(p.ready.len())', '0'),
     ('things start with the last one that is ready', PARTS,
      '.sort_by(fn(a, b) { a.compare(b) })', '.sort_by(fn(a, b) { b.compare(a) })'),
     ('one missing thing is enough to start', PARTS,

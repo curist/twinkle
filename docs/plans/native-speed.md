@@ -162,7 +162,7 @@ form of the program stayed until the end. Now a module is lowered as soon as it 
 | | Idea | Why |
 | --- | --- | --- |
 | [ ] | One environment for the prelude, which all modules share | Each module still copies all of its signatures into its own while it is checked. This would mostly save time |
-| [ ] | One function at a time through the last stages, down to its code | OCaml does this in `asmcomp/asmgen.ml`: only one function exists as machine instructions at any time. Ours all exist at once |
+| [ ] | One function at a time through the last stages, down to its code | The most memory is needed here now, since the prepared program and all its instructions exist at the same time. OCaml does this in `asmcomp/asmgen.ml`: only one function exists as machine instructions at any time. Ours all exist at once |
 | [ ] | A `Span` in one number, and not an object with three | Each expression has two. File, start and length fit into 64 bits. Zig keeps such positions as small numbers and finds the line only for a message |
 | [ ] | Nodes in tables with numbers of 32 bits and not references, as in Zig | Large change of the whole compiler, and it makes the code harder to read. Only if the rest is not enough |
 
