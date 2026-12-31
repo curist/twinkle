@@ -118,7 +118,7 @@ MISTAKES = [
     ('a woken task is in no queue', '8 threads', 'little room', SHARED, r'(t->state = READY;\n)  add\(&tw_tasks\.ready, t\);', r'\1', 'deadlock'),
     ('nobody starts another thread', '8 threads', 'work', LOOP, r'most_places = [^;]*;', 'most_places = 1;', ONLY_ONE),
     # The number. A program that divides its work by it needs the one of the scheduler.
-    ('asking gives another number than there are threads', '3 threads', 'asks alone', 'twinkle_turns.c', r'return tw_most_threads\(\);', 'return 1;', '1 tasks at once in place of 3'),
+    ('asking gives another number than there are threads', '3 threads', 'asks alone', 'twinkle_turns.c', r': tw_most_threads\(\);', ': 1;', '1 tasks at once in place of 3'),
     # Outside. The program is outside.tw.
     ('reading a file holds up all others', '8 threads', 'files', 'twinkle_host.h', r'tw_call\(tw_read_outside, &f\);', 'tw_read_outside(&f);',
      'has not said that it is outside'),

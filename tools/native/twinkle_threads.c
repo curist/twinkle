@@ -154,7 +154,9 @@ sigset_t tw_hold_back_signals(void) {
   return before;
 }
 
+bool tw_threads_were_started;
 bool tw_start_thread(void *(*f)(void *), void *data, bool signals) {
+  __atomic_store_n(&tw_threads_were_started, true, __ATOMIC_RELAXED);
   sigset_t before;
   if (!signals) before = tw_hold_back_signals();
   pthread_attr_t small;

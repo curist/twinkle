@@ -23,6 +23,8 @@ static inline uint64_t tw_nanoseconds(void) {
 // function that waits for something can go on in another one. Clang may keep the address from before,
 // because it takes a function to stay in its thread.
 __attribute__((noinline)) static int tw_errno(void) { return errno; }
+// For the handler of a signal: what was interrupted may be about to read it.
+__attribute__((noinline, unused)) static void tw_set_errno(int error) { errno = error; }
 
 // ── Memory ────────────────────────────────────────────────────────────────────────────────
 

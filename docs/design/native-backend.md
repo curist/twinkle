@@ -1298,7 +1298,7 @@ when everything works natively, but when this holds, measured against the versio
 | The same after a small change | 4.1 s | 4.0 s | under 1 s, by reusing results |
 | Start of an empty program | 23 ms | 2.5 ms | reached, keep it |
 | Size of `twk` | 78 MB | 9 MB | keep it near 10 MB, with traces and the C runtime |
-| `twk test` on the compiler's own suites | one core | does not run | several cores, for compiling and for running |
+| `twk test` on the compiler's own suites | one core | several cores for running, but none of the tests that run Wasm | several cores, for compiling and for running |
 | Memory while the compiler builds itself | to measure | to measure | clearly less |
 | Abilities | | | programs that stand alone, C libraries, tasks on all cores |
 

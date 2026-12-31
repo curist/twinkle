@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "./index.mjs";
+import { TWK, isNative } from "./tested_twk.mjs";
 
 // `twk test` is about a test program as a whole. One that ends with `proc.exit(0)` has not run all of its tests, so this is no
 // success. The program itself knows nothing of it, and `twk run` lets it end.
@@ -22,7 +23,7 @@ writeFileSync(join(project, "twinkle.toml"), `[project]\nname = "ending"\n\n[tes
 cpSync(join(here, "fixtures/ending_tests.tw"), join(project, "tests.tw"));
 
 function twk(args, name, env = {}) {
-  const { status, stdout, stderr, error } = spawnSync(process.execPath, [join(here, "node_main.mjs"), ...args], {
+  const { status, stdout, stderr, error } = spawnSync(TWK[0], [...TWK.slice(1), ...args], {
     cwd: project,
     encoding: "utf8",
     timeout: TIME_LIMIT_MS,
@@ -75,7 +76,8 @@ test("twk test: any other code is a failure without a message", () => {
   assert.deepEqual(run("exit 3"), { code: 3, stdout: ".", stderr: "" });
 });
 
-test("twk test: a program that a test runs may end with proc.exit(0)", async () => {
+// No native program runs Wasm.
+test("twk test: a program that a test runs may end with proc.exit(0)", { skip: isNative }, async () => {
   const program = join(project, "other.wasm");
   writeFileSync(program, await compile({ source: "use @std.proc\nproc.exit(0)\n" }));
   assert.deepEqual(runTests("another program", { PROGRAM: program }), { code: 0, stdout: PASSED, stderr: "" });
@@ -84,7 +86,7 @@ test("twk test: a program that a test runs may end with proc.exit(0)", async () 
 test("twk test: a process that a test starts may end with proc.exit(0)", () => {
   const other = join(project, "other.tw");
   writeFileSync(other, 'use @std.proc\nprintln("other")\nproc.exit(0)\n');
-  const words = [process.execPath, join(here, "node_main.mjs"), "run", other].join("\n");
+  const words = [...TWK, "run", other].join("\n");
   assert.deepEqual(runTests("another process", { WORDS: words }), { code: 0, stdout: PASSED, stderr: "" });
 });
 

@@ -100,6 +100,8 @@ sigset_t tw_hold_back_signals(void);
 // A thread that nobody waits for, on a small stack of the system. False if the system gives none. Without signals, none of the program comes
 // to it.
 bool tw_start_thread(void *(*f)(void *), void *data, bool signals);
+// Whoever starts a thread says so here. Only a program that has never had a second one can split (twinkle_tests.c).
+extern bool tw_threads_were_started;
 // In twinkle_heap.c. A thread that others may not see any more has no room for objects either.
 void tw_close_room(struct tw_thread *thread);
 
