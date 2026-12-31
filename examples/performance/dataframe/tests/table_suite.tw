@@ -1,8 +1,9 @@
 use @std.testing.assert as assert
+use @std.testing as runner
+
 use frame.column
 use frame.table
 use frame.table.{Table}
-use @std.testing as runner
 
 fn sample() Table {
   cols := [column.int_col([1, 2, 3]), column.str_col(["a", "b", "c"])]
@@ -14,7 +15,8 @@ fn sample() Table {
 }
 
 pub fn suite() {
-  runner.suite("table")
+  runner
+    .suite("table")
     .test(
       "from_columns sets nrows and rejects ragged columns",
       fn() {

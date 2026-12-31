@@ -327,7 +327,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(idx.occurrences.len() > 50)
 
         for o in idx.occurrences {
-          try assert.equal(src.slice(o.span.start, o.span.end), o.name)
+          try assert.equal(src.slice(o.span.start(), o.span.end()), o.name)
         }
 
         .Ok

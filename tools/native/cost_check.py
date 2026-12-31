@@ -74,7 +74,8 @@ def measure(folder, limits):
         f.write('println([3, 1, 2].sort())\n')
 
     # ── What a build costs, with a store of its own ──
-    store = {'TWINKLE_STORE': f'{folder}/store', 'TWINKLE_C_RUNTIME': HERE}
+    # And with the runtime that `twk` has in itself, as people use it.
+    store = {'TWINKLE_STORE': f'{folder}/store', 'TWINKLE_C_RUNTIME': ''}
 
     def build(name, source):
         count, p = instructions([twk, 'build', source, '--native', '-o', f'{folder}/{name}', '--verbose'], store, runs=1)

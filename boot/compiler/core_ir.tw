@@ -173,7 +173,7 @@ pub type CompiledModule = .{
   name: String,
   functions: Vector<FunctionDef>,
   init_func_id: FuncId?,
-  // Of its own types and of those that it imports.
+  // Those that it declares, and all of builtin types.
   methods: Vector<ModuleMethod>,
   types: Vector<ModuleType>,
   // Only those that its functions or `methods` mean.

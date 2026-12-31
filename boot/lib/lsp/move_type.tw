@@ -290,7 +290,7 @@ fn workspace_edit(origin: Origin, move: Move) json.Json {
             origin.uri,
             origin.version,
             text_edit(
-              lsp_range.byte_range_to_lsp_range(origin.index, changed.start, changed.end),
+              lsp_range.byte_range_to_lsp_range(origin.index, changed.start(), changed.end()),
               move.old_edit.new_text,
             ),
           ),

@@ -219,6 +219,7 @@ use .suites.signature_drift_suite
 use .suites.signature_loader_suite
 use .suites.slot_assign_suite
 use .suites.small_helpers_suite
+use .suites.source_places_suite
 use .suites.source_suite
 use .suites.stack_check_suite
 use .suites.stack_parse_suite
@@ -343,6 +344,7 @@ suites := [
   stdlib_host_suite.suite(),
   stdlib_net_suite.suite(),
   stdlib_testing_suite.suite(),
+  source_places_suite.suite(),
   source_suite.suite(),
   diag_suite.suite(),
   render_suite.suite(),

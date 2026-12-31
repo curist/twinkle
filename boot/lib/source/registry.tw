@@ -62,10 +62,10 @@ fn get_file(reg: FileRegistry, file_id: Int) SourceFile? {
 }
 
 pub fn snippet(reg: FileRegistry, s: Span) String? {
-  f := try reg.get_file(s.file_id)
+  f := try reg.get_file(s.file_id())
 
-  if s.start >= 0 and s.end <= f.source.len() {
-    .Some(f.source.slice(s.start, s.end))
+  if s.end() <= f.source.len() {
+    .Some(f.source.slice(s.start(), s.end()))
   } else {
     .None
   }
@@ -93,33 +93,25 @@ fn find_line_index(line_starts: Vector<Int>, offset: Int) Int {
 pub type LineCol = .{ line: Int, column: Int }
 
 pub fn line_col(reg: FileRegistry, s: Span) LineCol? {
-  if s.start < 0 {
-    return .None
-  }
-
-  f := try reg.get_file(s.file_id)
-  line_index := find_line_index(f.line_starts, s.start)
+  f := try reg.get_file(s.file_id())
+  line_index := find_line_index(f.line_starts, s.start())
   line := line_index + 1
   line_start := f.line_starts[line_index]
-  prefix := f.source.slice(line_start, s.start)
+  prefix := f.source.slice(line_start, s.start())
   column := prefix.char_len() + 1
   .Some(.{ line, column })
 }
 
 /// How many characters of the span are on the line where it starts, at least one.
 pub fn width(reg: FileRegistry, s: Span) Int? {
-  if s.start < 0 {
-    return .None
-  }
-
-  f := try reg.get_file(s.file_id)
-  next := find_line_index(f.line_starts, s.start) + 1
-  end := if next < f.line_starts.len() and f.line_starts[next] <= s.end {
+  f := try reg.get_file(s.file_id())
+  next := find_line_index(f.line_starts, s.start()) + 1
+  end := if next < f.line_starts.len() and f.line_starts[next] <= s.end() {
     f.line_starts[next] - 1
   } else {
-    s.end
+    s.end()
   }
-  count := f.source.slice(s.start, end).char_len()
+  count := f.source.slice(s.start(), end).char_len()
   .Some(
     if count == 0 {
       1
@@ -135,12 +127,8 @@ pub fn file_name(reg: FileRegistry, file_id: Int) String? {
 }
 
 pub fn line_text(reg: FileRegistry, s: Span) String? {
-  if s.start < 0 {
-    return .None
-  }
-
-  f := try reg.get_file(s.file_id)
-  line_index := find_line_index(f.line_starts, s.start)
+  f := try reg.get_file(s.file_id())
+  line_index := find_line_index(f.line_starts, s.start())
   line_start := f.line_starts[line_index]
   line_end := if line_index + 1 < f.line_starts.len() {
     f.line_starts[line_index + 1]

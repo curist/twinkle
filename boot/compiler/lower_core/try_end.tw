@@ -34,7 +34,10 @@ fn imported(ctx: LowerCtx, function: ExternImport) (FuncId, LowerCtx) {
     .None => {
       r := ctx.alloc_func_id()
       r.ctx.func_table[key] = r.func_id
-      r.ctx.extern_imports[r.func_id.id] = function
+
+      // Behind those that the module declares.
+      place := ctx.env.functions.len() + ctx.externs.len()
+      r.ctx.externs = .append(.{ place, func_id: r.func_id, declared: function })
       (r.func_id, r.ctx)
     },
   }

@@ -78,8 +78,8 @@ pub fn suite() runner.Suite {
           arg0_end: 13,
           second_start: .Some(15),
         })
-        try assert.equal(rw.span().start, 0)
-        try assert.equal(rw.span().end, 17)
+        try assert.equal(rw.span().start(), 0)
+        try assert.equal(rw.span().end(), 17)
         try assert.equal(rw.message(), "`map` can use inherent-method call syntax")
         try assert.equal(rw.rule(), "inherent-calls")
         .Ok

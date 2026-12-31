@@ -20,7 +20,7 @@ use tests.helpers.programs
 
 // ── Helpers ─────────────────────────────────────────────────────────
 fn dummy_span() span.Span {
-  span.Span.{ file_id: 0, start: 0, end: 0 }
+  span.new(0, 0, 0)
 }
 
 fn empty_builtins() BuiltinRegistry {

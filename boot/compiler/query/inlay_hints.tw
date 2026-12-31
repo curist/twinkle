@@ -35,7 +35,7 @@ pub fn inlay_hints(snap: SemanticSnapshot, range_start: Int, range_end: Int) Vec
 
 fn hints_from_item(ctx: HintCtx, item: Item) Vector<InlayHint> {
   case item {
-    .Function(decl) => if decl.span.end >= ctx.range_start and decl.span.start <= ctx.range_end {
+    .Function(decl) => if decl.span.end() >= ctx.range_start and decl.span.start() <= ctx.range_end {
       ctx.hints_from_function(decl)
     } else {
       []
@@ -93,7 +93,7 @@ fn hints_from_let(ctx: HintCtx, ls: LetStmt) Vector<InlayHint> {
     .None => {},
   }
 
-  if ls.name_span.end < ctx.range_start or ls.name_span.start > ctx.range_end {
+  if ls.name_span.end() < ctx.range_start or ls.name_span.start() > ctx.range_end {
     return []
   }
 
@@ -105,7 +105,7 @@ fn hints_from_let(ctx: HintCtx, ls: LetStmt) Vector<InlayHint> {
   case ctx.typed.type_map[ls.value.id] {
     .Some(ty) => {
       label := ty_to_string_env(ctx.typed.env, ty)
-      [InlayHint.{ position: ls.name_span.end, label: ": ${label}", kind: .TypeHint }]
+      [InlayHint.{ position: ls.name_span.end(), label: ": ${label}", kind: .TypeHint }]
     },
     .None => [],
   }
@@ -123,7 +123,7 @@ fn is_obvious_initializer(expr: Expr) Bool {
 }
 
 fn hints_from_expr(ctx: HintCtx, expr: Expr) Vector<InlayHint> {
-  if expr.span.end < ctx.range_start or expr.span.start > ctx.range_end {
+  if expr.span.end() < ctx.range_start or expr.span.start() > ctx.range_end {
     return []
   }
 
@@ -233,7 +233,7 @@ fn hints_from_for_pattern(ctx: HintCtx, fs: ForStmt) Vector<InlayHint> {
     .None => return [],
   }
 
-  if ps.end < ctx.range_start or ps.start > ctx.range_end {
+  if ps.end() < ctx.range_start or ps.start() > ctx.range_end {
     return []
   }
 
@@ -249,7 +249,7 @@ fn hints_from_for_pattern(ctx: HintCtx, fs: ForStmt) Vector<InlayHint> {
 
   elem_ty := iter_element_type(iter_ty)
   label := ty_to_string_env(ctx.typed.env, elem_ty)
-  [InlayHint.{ position: ps.end, label: ": ${label}", kind: .TypeHint }]
+  [InlayHint.{ position: ps.end(), label: ": ${label}", kind: .TypeHint }]
 }
 
 fn hints_from_collect_pattern(ctx: HintCtx, ce: CollectExpr) Vector<InlayHint> {
@@ -258,7 +258,7 @@ fn hints_from_collect_pattern(ctx: HintCtx, ce: CollectExpr) Vector<InlayHint> {
     .None => return [],
   }
 
-  if ps.end < ctx.range_start or ps.start > ctx.range_end {
+  if ps.end() < ctx.range_start or ps.start() > ctx.range_end {
     return []
   }
 
@@ -274,7 +274,7 @@ fn hints_from_collect_pattern(ctx: HintCtx, ce: CollectExpr) Vector<InlayHint> {
 
   elem_ty := iter_element_type(iter_ty)
   label := ty_to_string_env(ctx.typed.env, elem_ty)
-  [InlayHint.{ position: ps.end, label: ": ${label}", kind: .TypeHint }]
+  [InlayHint.{ position: ps.end(), label: ": ${label}", kind: .TypeHint }]
 }
 
 fn hints_from_closure_params(ctx: HintCtx, closure_expr: Expr, params: Vector<Param>) Vector<
@@ -296,7 +296,7 @@ fn hints_from_closure_params(ctx: HintCtx, closure_expr: Expr, params: Vector<Pa
       .None => {},
     }
 
-    if p.name_span.end < ctx.range_start or p.name_span.start > ctx.range_end {
+    if p.name_span.end() < ctx.range_start or p.name_span.start() > ctx.range_end {
       continue
     }
 
@@ -305,7 +305,7 @@ fn hints_from_closure_params(ctx: HintCtx, closure_expr: Expr, params: Vector<Pa
     }
 
     label := ty_to_string_env(ctx.typed.env, param_types[i])
-    out = .append(InlayHint.{ position: p.name_span.end, label: ": ${label}", kind: .TypeHint })
+    out = .append(InlayHint.{ position: p.name_span.end(), label: ": ${label}", kind: .TypeHint })
   }
 
   out
@@ -370,7 +370,9 @@ fn param_hints_for_call(ctx: HintCtx, callee: Expr, args: Vector<Expr>) Vector<I
       continue
     }
 
-    out = .append(InlayHint.{ position: arg.span.start, label: "${name}: ", kind: .ParameterHint })
+    out = .append(
+      InlayHint.{ position: arg.span.start(), label: "${name}: ", kind: .ParameterHint },
+    )
   }
 
   out

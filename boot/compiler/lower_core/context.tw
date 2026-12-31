@@ -5,8 +5,9 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.check_result.{CheckResult, IterableLoweringInfo, MethodCallInfo}
 use compiler.core_ir.{CoreExpr, ExternImport, FuncId, FunctionDef, GlobalId, LocalId}
 use compiler.internal_error.{unexpected_program_message}
-use compiler.mono_type.{MonoType, result_type}
-use compiler.resolver.{FunctionOrigin, ResolvedEnv}
+use compiler.mono_type.{MonoType, result_type, stored_type}
+use compiler.resolver.{ExternModule, FunctionOrigin, FunctionSig, ResolvedEnv}
+use compiler.symbol_names
 use compiler.symbol_names.{unnamed_function}
 use lib.source.span.{Span}
 
@@ -18,6 +19,7 @@ pub type LowerCtx = .{
   type_map: Dict<Int, MonoType>,
   env: ResolvedEnv,
   builtins: BuiltinRegistry,
+  // The functions by the names that they have here: those of the module, and others once they are used. See `find_func`.
   func_table: Dict<String, FuncId>,
   locals: Vector<Dict<String, LocalId>>,
   next_local: Int,
@@ -47,12 +49,15 @@ pub type LowerCtx = .{
   unreached_rebinds: Dict<Int, Bool>,
   // The values, by id, that are evaluated and then dropped.
   dropped: Dict<Int, Bool>,
-  // The functions, by id, that are declared or inferred to return `Never`.
+  // Those of them, by id, that are declared or inferred to return `Never`.
   stopping: Dict<Int, Bool>,
   imported_func_origins: Dict<Int, FunctionOrigin>,
   origin_cache: Dict<String, FuncId>,
-  extern_imports: Dict<Int, ExternImport>,
+  externs: Vector<UsedExtern>,
 }
+
+/// An extern function that the module uses, and its place in the environment.
+pub type UsedExtern = .{ place: Int, func_id: FuncId, declared: ExternImport }
 
 pub type ExprOut = .{ expr: CoreExpr, ctx: LowerCtx }
 
@@ -60,24 +65,17 @@ pub type LocalOut = .{ local: LocalId, ctx: LowerCtx }
 
 pub type FuncIdOut = .{ func_id: FuncId, ctx: LowerCtx }
 
+/// `ctx` knows the function from now on.
+pub type FoundFunc = .{ func_id: FuncId?, ctx: LowerCtx }
+
 pub type UnnamedFunction = .{ func_id: FuncId, name: String, ctx: LowerCtx }
 
 pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
-  func_table: Dict<String, FuncId> = Dict.new()
-
-  for entry in reg.entries {
-    func_table[entry.name] = entry.func_id
-
-    if entry.name.starts_with("buf_") {
-      func_table["__${entry.name}"] = entry.func_id
-    }
-  }
-
   .{
     type_map: check_result.type_map,
     env: check_result.env.with_stored_types(),
     builtins: reg,
-    func_table,
+    func_table: Dict.new(),
     locals: [Dict.new()],
     next_local: 0,
     next_func: reg.next_id,
@@ -101,7 +99,7 @@ pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
     stopping: Dict.new(),
     imported_func_origins: Dict.new(),
     origin_cache: Dict.new(),
-    extern_imports: Dict.new(),
+    externs: [],
   }
 }
 
@@ -190,8 +188,119 @@ pub fn is_own_variable(ctx: LowerCtx, name: String) Bool {
     or ctx.module_globals[name].map(fn(gid) { gid.id < ctx.first_imported_global }).unwrap_or(false)
 }
 
-pub fn lookup_func(ctx: LowerCtx, name: String) FuncId? {
-  ctx.func_table[name]
+/// Give a function of this module its number.
+pub fn declare_func(ctx: LowerCtx, name: String) LowerCtx {
+  r := ctx.alloc_func_id()
+  ctx = r.ctx.note_stop(name, r.func_id)
+  ctx.func_table[name] = r.func_id
+  ctx
+}
+
+/// The number of the function that `name` stands for. A function of another module gets its number when it is first asked for, so
+/// there are only those that the module uses.
+pub fn find_func(ctx: LowerCtx, name: String) FoundFunc {
+  case ctx.func_table[name] {
+    .Some(id) => return .{ func_id: .Some(id), ctx },
+    .None => {},
+  }
+
+  // An imported function also takes over the name of a function that the compiler builds, such as `range`.
+  target := ctx.env.function_bindings[name].unwrap_or(name)
+  found := if target != name {
+    ctx.find_func(target)
+  } else {
+    ctx.number_func(name)
+  }
+
+  case found.func_id {
+    .Some(id) => found.ctx.func_table[name] = id,
+    .None => {},
+  }
+
+  found
+}
+
+fn note_stop(ctx: LowerCtx, name: String, id: FuncId) LowerCtx {
+  if ctx.env.lookup_registered_function(name).and_then(fn(sig) { sig.ret }) == .Some(.Never) {
+    ctx.stopping[id.id] = true
+  }
+
+  ctx
+}
+
+fn number_func(ctx: LowerCtx, name: String) FoundFunc {
+  case ctx.builtins.id_in_source(name) {
+    .Some(id) => return .{ func_id: .Some(id), ctx: ctx.note_stop(name, id) },
+    .None => {},
+  }
+
+  sig := case ctx.env.lookup_registered_function(name) {
+    .Some(sig) => sig,
+    .None => return .{ func_id: .None, ctx },
+  }
+
+  // A function can be known by several names, as `filter` and `vector$filter`. The linker sees one.
+  origin := ctx.env.function_origins[name]
+  key := origin.map(fn(o) {
+    "${o.module_path}::${o.func_name}"
+  })
+
+  case key.and_then(fn(key) { ctx.origin_cache[key] }) {
+    .Some(id) => return .{ func_id: .Some(id), ctx },
+    .None => {},
+  }
+
+  r := ctx.alloc_func_id()
+  ctx = r.ctx
+
+  case sig.extern_module {
+    .Some(from) => ctx.externs = .append(
+      .{
+        place: ctx.env.func_index[name].unwrap(),
+        func_id: r.func_id,
+        declared: extern_import(sig, from),
+      },
+    ),
+    .None => case (origin, key) {
+      (.Some(origin), .Some(key)) => {
+        ctx.origin_cache[key] = r.func_id
+        ctx.imported_func_origins[r.func_id.id] = origin
+      },
+      _ => {},
+    },
+  }
+
+  .{ func_id: .Some(r.func_id), ctx: ctx.note_stop(name, r.func_id) }
+}
+
+fn extern_import(sig: FunctionSig, from: ExternModule) ExternImport {
+  // sig.name is qualified ("console.log"); extract bare name after the dot
+  prefix := "${from.name}."
+  wasm_name := if sig.name.starts_with(prefix) {
+    sig.name.slice(prefix.len(), sig.name.len())
+  } else {
+    sig.name
+  }
+  .{
+    name: symbol_names.extern_function(from.name, wasm_name),
+    wasm_module: from.name,
+    wasm_name,
+    param_tys: sig.params.map(stored_type),
+    return_ty: sig.ret.map(result_type),
+    c: from.c,
+  }
+}
+
+/// The extern functions that the module uses, by id. Their order is that of the environment, not that of the uses.
+pub fn extern_imports(ctx: LowerCtx) Dict<Int, ExternImport> {
+  ordered := ctx.externs.sort_by(fn(a, b) { a.place.compare(b.place) })
+  ordered.fold(
+    Dict.new(),
+    fn(all, e) {
+      all[e.func_id.id] = e.declared
+      all
+    },
+  )
 }
 
 /// The type that `expr` is compiled with. `Never` is only ever the whole type: nested in
@@ -205,26 +314,9 @@ pub fn expr_type(ctx: LowerCtx, expr: Expr) MonoType {
 
 /// The checker should have rejected this code.
 pub fn unexpected(at: Span, detail: String) Never {
-  error(unexpected_program_message("lowering", "${detail}, at ${at.start} in file ${at.file_id}"))
-}
-
-pub fn note_stopping_functions(ctx: LowerCtx) LowerCtx {
-  for sig in ctx.env.functions {
-    // The name of a prelude function can stand for an imported one.
-    if ctx.env.function_bindings[sig.name].unwrap_or(sig.name) != sig.name {
-      continue
-    }
-
-    case sig.ret {
-      .Some(.Never) => case ctx.func_table[sig.name] {
-        .Some(func_id) => ctx.stopping[func_id.id] = true,
-        .None => {},
-      },
-      _ => {},
-    }
-  }
-
-  ctx
+  error(
+    unexpected_program_message("lowering", "${detail}, at ${at.start()} in file ${at.file_id()}"),
+  )
 }
 
 /// A call whose result has type `ty`, unless the callee itself never returns.

@@ -11,14 +11,14 @@ fn parse_int(s: String) Result<Int, String> {
 
 fn describe(r: Result<Int, String>) String {
   case r {
-    .Ok(n)  => "ok: ${n}",
+    .Ok(n) => "ok: ${n}",
     .Err(e) => "err: ${e}",
   }
 }
 
-println(describe(parse_int("42")))   // ok: 42
-println(describe(parse_int("abc")))  // err: not a valid int: abc
-println(describe(parse_int("1")))    // ok: 1
+println(describe(parse_int("42"))) // ok: 42
+println(describe(parse_int("abc"))) // err: not a valid int: abc
+println(describe(parse_int("1"))) // ok: 1
 
 // Using try — .Variant on its own line is now correctly parsed as a variant literal
 fn double_parsed(s: String) Result<Int, String> {
@@ -26,8 +26,8 @@ fn double_parsed(s: String) Result<Int, String> {
   .Ok(n * 2)
 }
 
-println(describe(double_parsed("42")))   // ok: 84
-println(describe(double_parsed("bad")))  // err: not a valid int: bad
+println(describe(double_parsed("42"))) // ok: 84
+println(describe(double_parsed("bad"))) // err: not a valid int: bad
 
 // Chaining with try
 fn sum_parsed(a: String, b: String) Result<Int, String> {
@@ -36,6 +36,6 @@ fn sum_parsed(a: String, b: String) Result<Int, String> {
   .Ok(x + y)
 }
 
-println(describe(sum_parsed("1", "42")))    // ok: 43
-println(describe(sum_parsed("1", "bad")))   // err: not a valid int: bad
-println(describe(sum_parsed("bad", "42")))  // err: not a valid int: bad
+println(describe(sum_parsed("1", "42"))) // ok: 43
+println(describe(sum_parsed("1", "bad"))) // err: not a valid int: bad
+println(describe(sum_parsed("bad", "42"))) // err: not a valid int: bad

@@ -194,7 +194,7 @@ fn dedupe_diagnostics(diags: Vector<Diagnostic>) Vector<Diagnostic> {
 
 pub fn diagnostic_key(d: Diagnostic) String {
   span_key := case d.span {
-    .Some(s) => "${s.start}:${s.end}",
+    .Some(s) => "${s.start()}:${s.end()}",
     .None => "none",
   }
   "${d.uri}|${d.stage}|${span_key}|${d.message}"

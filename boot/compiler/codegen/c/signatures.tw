@@ -9,11 +9,10 @@
 //! share the signature of the type. Then a call through a function value needs no other form
 //! than one by name, and no trampoline.
 
+use compiler.codegen.c.call_graph.{CallGraph, circles}
 use compiler.codegen.c.values.{Types}
 use compiler.codegen.linker.{LinkedModule}
-use compiler.codegen.refs.{fold_refs}
-use compiler.codegen.wasm_ir.{Instr}
-use compiler.graph_scc
+use compiler.codegen.wasm_ir.{ValType}
 use compiler.parts
 
 /// One letter for each parameter and result, see `values.letter`.
@@ -21,159 +20,76 @@ pub type Signature = .{ params: String, results: String }
 
 pub type Signatures = .{ funcs: Dict<String, Signature>, func_types: Dict<String, Signature> }
 
-// The calls that give up the frame, and the functions used as values, of one or all functions.
-type Uses = .{ calls: Vector<String>, value_calls: Vector<String>, values: Dict<String, Bool> }
+// Nodes that must have the same signature. Each leads to another one of its class, or to -1, and the last one stands for all.
+type Classes = .{ next: Vector<Int> }
 
-// Functions and types that must have the same signature. Each leads to another one of its
-// class, and the last one stands for all.
-type Classes = .{ next: Dict<String, String> }
-
-pub fn signatures(ts: Types, linked: LinkedModule) Signatures {
-  own: Dict<String, Signature> = Dict.new()
-  type_of: Dict<String, String> = Dict.new()
-
-  for f in linked.funcs {
-    node := func_node(f.name)
-    own[node] = .{ params: ts.letters(f.params), results: ts.letters(f.results) }
-    type_of[f.name] = type_node(ts.ids.signature_text(f.params, f.results))
-  }
-
-  named_types: Dict<String, String> = Dict.new()
+/// `g` has the calls in `linked`, which may have more functions behind those of `g`. They call nobody, and are no values.
+pub fn signatures(ts: Types, linked: LinkedModule, g: CallGraph) Signatures {
+  own := parts
+    .map(linked.funcs, fn(f) { signature_of(ts, f.params, f.results) })
+    .slice(0, g.functions.len())
+    .concat(linked.imports.map(fn(imp) { signature_of(ts, imp.params, imp.results) }))
+    .concat(Vector.make(g.edges.len() - g.first_type, .{ params: "", results: "" }))
   for td in linked.types {
     case td {
-      .FuncType(name, params, results) => {
-        node := type_node(ts.ids.signature_text(params, results))
-        named_types[name] = node
-        own[node] = .{ params: ts.letters(params), results: ts.letters(results) }
-      },
+      .FuncType(name, params, results) => own[g.of_type[name].unwrap()] = signature_of(
+        ts,
+        params,
+        results,
+      ),
       _ => {},
     }
   }
 
-  // An edge for each call that gives up the frame, and from each function type to the
-  // functions that its values can be.
-  (edges, values) := parts.gather(
-    linked.funcs,
-    fn(funcs) {
-      edges: Dict<String, Vector<String>> = Dict.new()
-      values: Dict<String, Bool> = Dict.new()
-      for f in funcs {
-        uses := uses_of(f.body, Uses.{ calls: [], value_calls: [], values })
-        values = uses.values
-        targets := uses.calls
-          .filter(fn(name) { type_of.has(name) })
-          .map(func_node)
-          .concat(uses.value_calls.map(fn(name) { named_types.get(name).unwrap_or("") }))
-        if targets.len() > 0 {
-          edges[func_node(f.name)] = targets
-        }
-      }
-      (edges, values)
-    },
-    fn(all, more) {
-      (edges, values) := all
-      (more_edges, more_values) := more
-      (edges.merge(more_edges), values.merge(more_values))
-    },
-  )
-  for g in linked.globals {
-    values = uses_of(g.init, Uses.{ calls: [], value_calls: [], values }).values
-  }
-
-  classes := Classes.{ next: Dict.new() }
-  for name in values.keys() {
-    case type_of[name] {
-      .Some(ty) => {
-        edges[ty] = edges.get(ty).unwrap_or([]).append(func_node(name))
-
-        // Values of types that no call names have no signature of their own.
-        if own.has(ty) {
-          classes = .join(func_node(name), ty)
-        }
-      },
-      .None => {},
+  classes := Classes.{ next: Vector.make(own.len(), -1) }
+  for node in g.first_type..own.len() {
+    for value in g.edges[node] {
+      classes = .join(value, node)
     }
   }
 
-  component: Dict<String, Int> = Dict.new()
-  for members, i in graph_scc.strongly_connected(own.keys(), edges) {
-    for node in members {
-      component[node] = i
-    }
-  }
-  for node, targets in edges {
-    for target in targets {
-      if component[node] == component[target] and own.has(target) and own.has(node) {
-        classes = .join(node, target)
+  // Of calls that give up the frame, in a circle.
+  all := circles(g.last_calls, Vector.make(own.len(), true))
+  for nodes in all.nodes {
+    for node in nodes {
+      for target in g.last_calls[node] {
+        if all.is_inside(node, target) {
+          classes = .join(node, target)
+        }
       }
     }
   }
 
   chosen := classes.common_signatures(own)
-  signature_of := fn(node: String) Signature {
-    case chosen[classes.class_of(node)] {
-      .Some(sig) => sig,
-      .None => error("C backend: no signature for ${node}"),
+  out := Signatures.{ funcs: Dict.new(), func_types: Dict.new() }
+  for f, i in linked.funcs {
+    out.funcs[f.name] = if i < g.functions.len() {
+      chosen[classes.class_of(i)]
+    } else {
+      signature_of(ts, f.params, f.results)
     }
   }
-  out := Signatures.{ funcs: Dict.new(), func_types: Dict.new() }
-  for f in linked.funcs {
-    out.funcs[f.name] = signature_of(func_node(f.name))
-  }
-  for name, node in named_types {
-    out.func_types[name] = signature_of(node)
+  for name, node in g.of_type {
+    out.func_types[name] = chosen[classes.class_of(node)]
   }
   for imp in linked.imports {
-    out.funcs[imp.as_sym] = .{ params: ts.letters(imp.params), results: ts.letters(imp.results) }
+    out.funcs[imp.as_sym] = own[g.of_function[imp.as_sym].unwrap()]
   }
   out
 }
 
-fn func_node(name: String) String {
-  "f ${name}"
+fn signature_of(ts: Types, params: Vector<ValType>, results: Vector<ValType>) Signature {
+  .{ params: ts.letters(params), results: ts.letters(results) }
 }
 
-fn type_node(text: String) String {
-  "t ${text}"
-}
-
-fn uses_of(body: Vector<Instr>, uses: Uses) Uses {
-  fold_refs(
-    body,
-    uses,
-    fn(uses, r) {
-      case r {
-        .Calls(sym, .GivenUp) => uses.calls = .append(sym),
-        .CallsValue(ty, .GivenUp) => uses.value_calls = .append(ty),
-        .TakesFunction(sym) => uses.values[sym] = true,
-        .Calls(_, .Kept) => {},
-        .CallsValue(_, .Kept) => {},
-        .Nothing => {},
-        .Bodies(_, _) => {},
-        .Makes(_) => {},
-        .MakesFromData(_, _) => {},
-        .Uses(_) => {},
-        .Copies(_, _) => {},
-        .Tests(_) => {},
-        .NullOf(_) => {},
-        .Global(_) => {},
-      }
-      uses
-    },
-  )
-}
-
-fn class_of(cs: Classes, node: String) String {
-  for true {
-    case cs.next[node] {
-      .Some(n) => node = n,
-      .None => break,
-    }
+fn class_of(cs: Classes, node: Int) Int {
+  for cs.next[node] >= 0 {
+    node = cs.next[node]
   }
   node
 }
 
-fn join(cs: Classes, a: String, b: String) Classes {
+fn join(cs: Classes, a: Int, b: Int) Classes {
   from := cs.class_of(a)
   to := cs.class_of(b)
   if from != to {
@@ -182,13 +98,14 @@ fn join(cs: Classes, a: String, b: String) Classes {
   cs
 }
 
-fn common_signatures(cs: Classes, own: Dict<String, Signature>) Dict<String, Signature> {
-  common: Dict<String, Signature> = Dict.new()
-  for node, sig in own {
+// For the last node of each class, what fits for all of the class.
+fn common_signatures(cs: Classes, own: Vector<Signature>) Vector<Signature> {
+  common := own
+  for sig, node in own {
     class := cs.class_of(node)
-    common[class] = case common[class] {
-      .Some(so_far) => .{ params: common_params(so_far.params, sig.params), results: sig.results },
-      .None => sig,
+    common[class] = .{
+      params: common_params(common[class].params, sig.params),
+      results: sig.results,
     }
   }
   common

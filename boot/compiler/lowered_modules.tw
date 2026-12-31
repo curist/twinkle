@@ -7,14 +7,12 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.check_result.{CheckResult}
 use compiler.codegen.enclosing_function
 use compiler.codegen.enclosing_function.{Part}
-use compiler.core_ir.{CompiledModule, ExternalRef, MethodOwner, ModuleMethod}
-use compiler.core_linker.dce.{build_reachability_index, collect_func_refs_indexed}
+use compiler.core_ir.{CompiledModule, ExternalRef}
 use compiler.lower_core
 use compiler.lower_core.{LowerResult}
 use compiler.query.analyze.{Keeping}
 use compiler.query.cache
 use compiler.query.unit.{StoreChange, Unit, UnitResult}
-use compiler.resolver.{MethodEntry}
 
 /// How modules are lowered.
 pub type Lowering = .{
@@ -97,18 +95,23 @@ fn to_link(l: Lowering, path: String, lowered: LowerResult) CompiledModule {
     value_exports[value] = lid.id
   }
 
+  external_refs: Dict<Int, ExternalRef> = Dict.new()
+
+  for id, origin in lowered.imported_func_origins {
+    external_refs[id] = .{ module_path: origin.module_path, func_name: origin.func_name }
+  }
+
   name_of := l.name_of
-  methods := methods_in(lowered)
   .{
     path,
     name: name_of(path),
     functions,
     init_func_id: lowered.module.init_func_id,
-    methods,
+    methods: lowered.methods,
     types: collect entry, i in env.types {
       .{ id: entry.id, name: env.type_names[i] }
     },
-    external_refs: external_refs(lowered, methods),
+    external_refs,
     extern_imports: lowered.module.extern_imports,
     builtin_count: l.builtins.next_id,
     value_exports,
@@ -116,54 +119,4 @@ fn to_link(l: Lowering, path: String, lowered: LowerResult) CompiledModule {
     global_names: lowered.global_names,
     lib_exports: [],
   }
-}
-
-fn methods_in(lowered: LowerResult) Vector<ModuleMethod> {
-  env := lowered.module.type_env
-  methods: Vector<ModuleMethod> = []
-
-  for id, entries in env.methods_by_type {
-    methods = .concat(methods_of(lowered, .Declared(.{ id }), entries))
-  }
-
-  for name, entries in env.methods {
-    methods = .concat(methods_of(lowered, .Builtin(name), entries))
-  }
-
-  methods
-}
-
-fn methods_of(lowered: LowerResult, owner: MethodOwner, entries: Vector<MethodEntry>) Vector<
-  ModuleMethod,
-> {
-  collect entry in entries {
-    func := case lowered.func_table[entry.function_name] {
-      .Some(func) => func,
-      .None => {
-        eprintln(
-          "[lowering] there is no function '${entry.function_name}' for the method '${entry.method_name}'",
-        )
-        continue
-      },
-    }
-    .{ owner, method_name: entry.method_name, function_name: entry.function_name, func }
-  }
-}
-
-// A module can call each function that it sees, but it only means some of them.
-fn external_refs(lowered: LowerResult, methods: Vector<ModuleMethod>) Dict<Int, ExternalRef> {
-  index := build_reachability_index([], Dict.new())
-  refs: Dict<Int, ExternalRef> = Dict.new()
-  meant := methods
-    .map(fn(m) { m.func.id })
-    .concat(lowered.module.functions.flat_map(fn(f) { collect_func_refs_indexed(f.body, index) }))
-
-  for id in meant {
-    case lowered.imported_func_origins[id] {
-      .Some(origin) => refs[id] = .{ module_path: origin.module_path, func_name: origin.func_name },
-      .None => {},
-    }
-  }
-
-  refs
 }

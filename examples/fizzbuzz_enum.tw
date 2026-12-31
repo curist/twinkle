@@ -1,9 +1,4 @@
-type FB = {
-  Fizz,
-  Buzz,
-  FizzBuzz,
-  Num(Int),
-}
+type FB = { Fizz, Buzz, FizzBuzz, Num(Int) }
 
 fn classify(i: Int) FB {
   cond {

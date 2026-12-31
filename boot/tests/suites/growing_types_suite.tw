@@ -37,7 +37,7 @@ fn errors_of(modules: Program, store: cache.Store) Vector<String> {
       .None => "",
     }
     at := d.kind.span()
-    "${name}: `${source.slice(at.start, at.end)}`: ${d.kind.message()}"
+    "${name}: `${source.slice(at.start(), at.end())}`: ${d.kind.message()}"
   }
 }
 

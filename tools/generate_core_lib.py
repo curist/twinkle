@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate boot/lib/module/core_lib.tw from the sources in boot/prelude, boot/stdlib and
 boot/collector, the C runtime of native programs, what shows their errors, the version, and hashes
-of the compiler and of a part of it.
+of the compiler, of a part of it, and of each file of that C.
 
 The file is written as `twk fmt` leaves it. The compiler has the lines of its own source in its debug
 info, so its bytes would otherwise depend on whether somebody has formatted this file."""
@@ -204,6 +204,14 @@ def main():
                 j = end
             expr = "join_chunks([\n" + "".join(f"        {chunk},\n" for chunk in chunks) + "      ])"
         buf.append(arm(virtual_path, expr))
+    buf.append("    _ => .None,\n")
+    buf.append("  }\n}\n\n")
+
+    # hash function. A build knows a file by it, and reads the text only if it has to be compiled.
+    buf.append("pub fn hash(path_str: String) String? {\n")
+    buf.append("  case path.normalize(path_str) {\n")
+    for virtual_path, source in sorted(runtime_files):
+        buf.append(arm(virtual_path, quote(hashlib.sha256(source.encode()).hexdigest())))
     buf.append("    _ => .None,\n")
     buf.append("  }\n}\n\n")
 

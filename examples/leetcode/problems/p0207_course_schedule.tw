@@ -44,7 +44,8 @@ fn can_finish(num_courses: Int, prerequisites: Vector<Vector<Int>>) Bool {
 }
 
 pub fn suite() {
-  runner.suite("0207 course-schedule")
+  runner
+    .suite("0207 course-schedule")
     .test(
       "linear chain is finishable",
       fn() {

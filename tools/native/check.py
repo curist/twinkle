@@ -151,8 +151,8 @@ def not_killed(code, command=()):
 
 def outcome(command, environment={}, limit=300):
     """Prints, message of the error, exit code. If the program has no end, that is an error of the check."""
-    # The timeout is for programs that wait for something, and far away.
-    p = subprocess.run(limited(command, limit), capture_output=True, stdin=subprocess.DEVNULL, timeout=20 * limit,
+    # The timeout is for programs that wait for something that never comes, which uses no processor time. None of them takes a minute.
+    p = subprocess.run(limited(command, limit), capture_output=True, stdin=subprocess.DEVNULL, timeout=max(600, 2 * limit),
                        env={'TW_HEAP_MB': '6000', **os.environ, 'NO_COLOR': '1', **environment})
     not_killed(p.returncode, command)
     err = re.sub(r'\x1b\[[0-9;]*m', '', p.stderr.decode(errors='replace'))
@@ -181,6 +181,11 @@ EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
 # processor goes on. Which `push` it is depends on where the stack begins and on what the program has on it already, so also on
 # the options of the build: no start is right for all. So there a program that dies exactly like this, without a word, is built
 # again with OTHER_START in twinkle_processor.h. A mistake of ours shows with both.
+#
+# It also seems to lose a signal, very rarely: a program is not told that one it has started has ended, and waits forever, with all
+# signals blocked, which we never do. A few lines of plain C (posix_spawn, and a handler for SIGCHLD that writes to a pipe) got stuck like
+# that as well, once in some hundred rounds. So a check that ends with a timeout in a program that starts others has to run again, or on
+# a real processor, as on GitHub.
 ROSETTA = EMULATED and PROCESSOR == 'x86_64'
 ROSETTA_ENDS_IT = b'', None, 128 + signal.SIGSEGV
 OTHER_START = (r'\(uintptr_t\)\(end\) - 24\)', '(uintptr_t)(end) - 40)')

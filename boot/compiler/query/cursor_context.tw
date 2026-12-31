@@ -66,7 +66,7 @@ pub fn classify_completion(source: String, offset: Int) CompletionContext {
       if before_dot.kind == .Eq {
         case classify_rebind_lhs(tokens, cursor_idx - 2, source) {
           .Some(c) => return .RebindContinuation(
-            .{ dot_offset: prev.span.start, lhs_offset: c.lhs_offset, target: c.target },
+            .{ dot_offset: prev.span.start(), lhs_offset: c.lhs_offset, target: c.target },
           ),
           .None => return .Variant,
         }
@@ -82,7 +82,7 @@ pub fn classify_completion(source: String, offset: Int) CompletionContext {
       return .Variant
     }
 
-    dot_offset := prev.span.start
+    dot_offset := prev.span.start()
 
     return .Member(.{ dot_offset, receiver_name: .Some(extract_ident_before(source, dot_offset)) })
   }
@@ -91,7 +91,7 @@ pub fn classify_completion(source: String, offset: Int) CompletionContext {
     before := tokens[cursor_idx - 2]
 
     if before.kind == .Dot {
-      dot_offset := before.span.start
+      dot_offset := before.span.start()
 
       return .Member(
         .{ dot_offset, receiver_name: .Some(extract_ident_before(source, dot_offset)) },
@@ -100,8 +100,8 @@ pub fn classify_completion(source: String, offset: Int) CompletionContext {
   }
 
   if prev.kind == .Ident {
-    if offset >= prev.span.start and offset <= prev.span.end {
-      prefix := source.slice(prev.span.start, offset)
+    if offset >= prev.span.start() and offset <= prev.span.end() {
+      prefix := source.slice(prev.span.start(), offset)
 
       return .General(prefix)
     }
@@ -148,7 +148,7 @@ fn try_extract_import_path(tokens: Vector<Token>, cursor_idx: Int, source: Strin
   }
 
   if tk.kind == .Ident {
-    prefix = source.slice(tk.span.start, tk.span.end)
+    prefix = source.slice(tk.span.start(), tk.span.end())
     i = .dec()
   } else if tk.kind == .Dot {
     i = .dec()
@@ -171,7 +171,7 @@ fn try_extract_import_path(tokens: Vector<Token>, cursor_idx: Int, source: Strin
         break
       },
       .Ident => {
-        name := source.slice(tk.span.start, tk.span.end)
+        name := source.slice(tk.span.start(), tk.span.end())
         parent = .append(name)
       },
       .Dot => {},
@@ -260,13 +260,13 @@ fn classify_rebind_lhs(tokens: Vector<Token>, eq_idx: Int, source: String) LhsCl
 
   for i <= eq_idx - 1 {
     if tokens[i].kind == .Ident {
-      names = .append(source.slice(tokens[i].span.start, tokens[i].span.end))
+      names = .append(source.slice(tokens[i].span.start(), tokens[i].span.end()))
     }
 
     i = .inc()
   }
 
-  lhs_offset := tokens[head_idx].span.start
+  lhs_offset := tokens[head_idx].span.start()
 
   if names.len() == 1 {
     .Some(.{ target: .Ident(names[0]), lhs_offset })

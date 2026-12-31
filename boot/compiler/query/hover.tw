@@ -61,18 +61,17 @@ fn hover_last_check(snap: SemanticSnapshot, byte_offset: Int, source: String) Ho
   checked := try snap.cache.last_checked(snap.canonical_path)
   tokens := lexer.lex(source, 0).value
   token := tokens[try token_at(tokens, byte_offset)]
-  same := try same_text_around(checked.parsed.source, source, token.span.start, token.span.end)
+  same := try same_text_around(checked.parsed.source, source, token.span.start(), token.span.end())
 
   // Expressions have other ids in each tree, so the text, the tree and the types change together.
   snap.parsed = .Some(checked.parsed)
   snap.typed = .Some(checked.typed)
   shift := same.start - same.old_start
-  result := try hover_in(snap, token.span.start - shift, checked.parsed.source)
-  result.span.start = result.span.start + shift
-  result.span.end = result.span.end + shift
+  result := try hover_in(snap, token.span.start() - shift, checked.parsed.source)
+  result.span = .with_range(result.span.start() + shift, result.span.end() + shift)
 
   // The old token can go on where the new one ends.
-  if result.span.start < same.start or result.span.end > same.end {
+  if result.span.start() < same.start or result.span.end() > same.end {
     return .None
   }
 
@@ -93,7 +92,7 @@ fn hover_in(snap: SemanticSnapshot, byte_offset: Int, source: String) HoverResul
     tokens,
     at,
     token,
-    offset: token.span.start,
+    offset: token.span.start(),
     type_params: [],
   }
   find_map(ctx.items, fn(item) { ctx.hover_item(item) })
@@ -108,7 +107,7 @@ fn token_at(tokens: Vector<Token>, offset: Int) Int? {
   for first < end {
     middle := (first + end) / 2
 
-    if tokens[middle].span.end <= offset {
+    if tokens[middle].span.end() <= offset {
       first = middle + 1
     } else {
       end = middle
@@ -165,7 +164,7 @@ fn dots_since(ctx: HoverContext, start: Int) Int {
   dots := 0
 
   for i in 0..ctx.at {
-    if ctx.tokens[i].kind == .Dot and ctx.tokens[i].span.start >= start {
+    if ctx.tokens[i].kind == .Dot and ctx.tokens[i].span.start() >= start {
       dots = .inc()
     }
   }
@@ -227,7 +226,7 @@ fn import_path_span(ctx: HoverContext, decl: UseDecl) Span? {
   path: Span? = .None
 
   for token, i in ctx.tokens {
-    if !decl.span.contains(token.span.start) or token.kind == .Use {
+    if !decl.span.contains(token.span.start()) or token.kind == .Use {
       continue
     }
 
@@ -351,7 +350,7 @@ fn hover_variants(ctx: HoverContext, variants: Vector<VariantDecl>, sum: MonoTyp
     fn(v) {
       cond {
         !ctx.on(v.span) => .None,
-        ctx.offset == v.span.start => ctx.hover_variant_name(sum, v.name),
+        ctx.offset == v.span.start() => ctx.hover_variant_name(sum, v.name),
         // The number in `Red = 1`.
         ctx.token.kind == .IntLit => ctx.shown_type(.Int),
         _ => ctx.hover_type_exprs(v.fields),
@@ -560,7 +559,7 @@ fn hover_expr(ctx: HoverContext, expr: Expr) HoverResult? {
     .Record(entries) => ctx.hover_entry_name(expr, entries),
     .NamedRecord(name, entries) => ctx
       .hover_entry_name(expr, entries)
-      .or_else(fn() { ctx.hover_dotted_type(name.split("."), expr.span.start) }),
+      .or_else(fn() { ctx.hover_dotted_type(name.split("."), expr.span.start()) }),
     _ => .None,
   }
 }
@@ -700,7 +699,7 @@ fn field_type(ctx: HoverContext, record: MonoType, name: String) MonoType? {
 
 // Hover on the name of a field in the record literal `expr`.
 fn hover_entry_name(ctx: HoverContext, expr: Expr, entries: Vector<RecordEntry>) HoverResult? {
-  entry := try entries.find(fn(e) { e.span.start == ctx.offset })
+  entry := try entries.find(fn(e) { e.span.start() == ctx.offset })
 
   if entry.value.is_none() {
     return ctx.hover_ident(entry.punned_value(), entry.name)
@@ -816,7 +815,7 @@ fn hover_type_path(ctx: HoverContext, path: TypePath) HoverResult? {
     return .None
   }
 
-  ctx.hover_dotted_type(path.segments, path.span.start)
+  ctx.hover_dotted_type(path.segments, path.span.start())
 }
 
 // Hover on a part of `Type` or `module.Type`, which starts at `start`.
@@ -901,8 +900,8 @@ fn hover_pattern(ctx: HoverContext, pat: Pattern, expected: MonoType) HoverResul
     .Literal(_) => ctx.shown_type(expected),
     .Variant(name, subs) => ctx.hover_variant_pattern(name, subs, expected),
     .QualifiedVariant(segments, name, subs) => if !subs.any(fn(p) { ctx.on(p.span) })
-      and ctx.dots_since(pat.span.start) < segments.len() {
-      ctx.hover_dotted_type(segments, pat.span.start)
+      and ctx.dots_since(pat.span.start()) < segments.len() {
+      ctx.hover_dotted_type(segments, pat.span.start())
     } else {
       ctx.hover_variant_pattern(name, subs, expected)
     },

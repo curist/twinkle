@@ -4,19 +4,27 @@ use @std.fs
 use @std.path
 
 use lib.module.core_lib
-use lib.native.request.{Request, Written}
+use lib.native.request.{Request, Source}
+use lib.native.store
 
 /// For work on the runtime: a folder with files to take instead of those in the compiler.
 other_FOLDER := "TWINKLE_C_RUNTIME"
 
 /// The runtime, in the order of the names.
-pub fn files(req: Request) Result<Vector<Written>, String> {
+pub fn files(req: Request) Result<Vector<Source>, String> {
   case req.variable(other_FOLDER) {
     "" => {
       folder := path.join(core_lib.root, "native")
       .Ok(
         collect name in core_lib.list_dir(folder).unwrap() {
-          Written.{ name, text: core_lib.read_text(path.join(folder, name)).unwrap() }
+          file := path.join(folder, name)
+          Source.{
+            name,
+            hash: core_lib.hash(file).unwrap(),
+            text: fn() {
+              .Ok(core_lib.read_text(file).unwrap())
+            },
+          }
         },
       )
     },
@@ -24,7 +32,7 @@ pub fn files(req: Request) Result<Vector<Written>, String> {
   }
 }
 
-fn files_in(folder: String) Result<Vector<Written>, String> {
+fn files_in(folder: String) Result<Vector<Source>, String> {
   listed := try fs
     .list_dir(folder)
     .map_err(fn(_) {
@@ -36,14 +44,22 @@ fn files_in(folder: String) Result<Vector<Written>, String> {
       and (name.ends_with(".c") or name.ends_with(".h")) })
     .sort()
 
-  found: Vector<Written> = []
+  found: Vector<Source> = []
   for name in names {
     text := try fs
       .read_text(path.join(folder, name))
       .map_err(fn(err) {
         "cannot read ${err}"
       })
-    found = .append(.{ name, text })
+    found = .append(
+      .{
+        name,
+        hash: store.hash(text),
+        text: fn() {
+          .Ok(text)
+        },
+      },
+    )
   }
   if found.len() == 0 {
     return .Err("${other_FOLDER} is '${folder}', which has no runtime in it")

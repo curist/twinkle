@@ -254,7 +254,7 @@ pub fn suite() runner.Suite {
 
         case (try parse_ok(src)).items[0] {
           .ExternFunction(decl) => assert.equal(
-            src.slice(decl.span.start, decl.span.end),
+            src.slice(decl.span.start(), decl.span.end()),
             "extern math fn floor(x: Float) Float",
           ),
           _ => assert.fail("expected extern function"),
@@ -2840,8 +2840,8 @@ pub fn suite() runner.Suite {
           body := try parse_first_fn_body("fn f() { ${src} }")
           expr := try body.tail.ok_or("no expression in ${src}")
           text := "fn f() { ${src} }"
-          try assert.equal(text.slice(expr.name_span.start, expr.name_span.end), name)
-          try assert.equal(text.slice(expr.span.start, expr.span.end), src)
+          try assert.equal(text.slice(expr.name_span.start(), expr.name_span.end()), name)
+          try assert.equal(text.slice(expr.span.start(), expr.span.end()), src)
         }
 
         .Ok
@@ -2862,7 +2862,7 @@ pub fn suite() runner.Suite {
           case body.tail.map(fn(e) { e.kind }) {
             .Some(.Case(_, arms, _)) => {
               place := arms[0].pattern.name_span
-              try assert.equal(text.slice(place.start, place.end), name)
+              try assert.equal(text.slice(place.start(), place.end()), name)
             },
             _ => return .Err("no case in ${text}"),
           }

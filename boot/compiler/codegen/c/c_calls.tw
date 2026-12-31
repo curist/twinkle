@@ -74,9 +74,9 @@ fn places_of(linked: LinkedModule) Places {
 
 // Puts each of `lines` at the line of the program with `span`.
 fn at(places: Places, span: Span, lines: Vector<String>) Vector<String> {
-  case places.files[span.file_id] {
+  case places.files[span.file_id()] {
     .Some(place) => {
-      line := place.lines.byte_offset_to_position(span.start, .Utf8).line + 1
+      line := place.lines.byte_offset_to_position(span.start(), .Utf8).line + 1
       lines.flat_map(fn(l) {
         ["#line ${line} ${c_string(place.path)}", l]
       })

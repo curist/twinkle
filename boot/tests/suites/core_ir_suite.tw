@@ -84,6 +84,31 @@ fn lower_src_with_env(src: String, env: resolver.ResolvedEnv) Result<lower_core.
   .Ok(lower_core.lower_module(parsed.value, check_result, make_builtin_registry()))
 }
 
+/// An environment with functions of another module, which take nothing and return a number.
+fn imported_functions(names: Vector<String>) resolver.ResolvedEnv {
+  env := resolver
+    .empty_env()
+    .with_functions(collect name in names {
+      .{
+        name,
+        type_params: [],
+        param_names: [],
+        params: [],
+        ret: .Some(.Int),
+        doc: .None,
+        extern_module: .None,
+        is_pub: true,
+        needs: [],
+      }
+    })
+
+  for name in names {
+    env = .set_function_origin(name, .{ module_path: "other.tw", func_name: name })
+  }
+
+  env
+}
+
 fn lower_src_with_builtin_env(src: String) Result<lower_core.LowerResult, String> {
   parsed := parser.parse(src, 0)
 
@@ -1345,7 +1370,7 @@ pub fn suite() runner.Suite {
     .test(
       "lower for-in iterator loop follows type definition rather than preferred stored name",
       fn() Result<Void, String> {
-        s0 := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s0 := span.new(0, 0, 0)
         t := mono_type.MonoType.Var("T")
 
         // Iterator (TypeId 62) — the type under test, intentionally a Sum
@@ -1595,7 +1620,10 @@ pub fn suite() runner.Suite {
           .with_functions([filter_sig, vector_filter_sig])
           .set_function_origin("filter", origin)
           .set_function_origin("vector_filter", origin)
-        lr := try lower_src_with_env("fn main() Int { 0 }", env)
+        lr := try lower_src_with_env(
+          "fn main(xs: Vector<Int>) Int { filter(xs, fn(x) { true })\nvector_filter(xs, fn(x) { true })\n0 }",
+          env,
+        )
         filter_id := try lr.func_table["filter"].ok_or("expected filter in func_table")
         vector_filter_id := try lr.func_table["vector_filter"].ok_or(
           "expected vector_filter in func_table",
@@ -1613,9 +1641,38 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a module refers only to the functions that it uses",
+      fn() Result<Void, String> {
+        env := imported_functions(["unused", "used", "also_unused"])
+        lr := try lower_src_with_env("fn main() Int { used() }", env)
+        try assert.equal(
+          lr.imported_func_origins.values().map(fn(origin) { origin.func_name }),
+          ["used"],
+        )
+        assert.equal(lr.func_table.keys(), ["main", "used"])
+      },
+    )
+    .test(
+      "the order of extern functions is not that of their uses",
+      fn() Result<Void, String> {
+        src :=
+          \\extern js {
+          \\  fn first() Int
+          \\  fn unused() Int
+          \\  fn second() Int
+          \\}
+          \\fn main() Int { js.second() + js.first() + js.second() }
+        lr := try lower_src(src)
+        assert.equal(
+          lr.module.extern_imports.values().map(fn(e) { e.wasm_name }),
+          ["first", "second"],
+        )
+      },
+    )
+    .test(
       "core linker validation rejects unresolved imported func ids",
       fn() Result<Void, String> {
-        s := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s := span.new(0, 0, 0)
         body := core_ir.CoreExpr.{
           kind: .Call(
             core_ir.CoreExpr.{
@@ -1670,7 +1727,7 @@ pub fn suite() runner.Suite {
     .test(
       "core linker validation rejects missing external targets",
       fn() Result<Void, String> {
-        s := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s := span.new(0, 0, 0)
         body := core_ir.CoreExpr.{
           kind: .Call(
             core_ir.CoreExpr.{
@@ -1730,7 +1787,7 @@ pub fn suite() runner.Suite {
     .test(
       "core linker contract reachability prefers exact method target",
       fn() Result<Void, String> {
-        s := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s := span.new(0, 0, 0)
         receiver := core_ir.CoreExpr.{ kind: .LitInt(1), ty: mono_type.MonoType.Int, span: s }
         body := core_ir.CoreExpr.{
           kind: .ContractCall(BuiltinContract.Stringify, "to_string", receiver, []),
@@ -1770,7 +1827,7 @@ pub fn suite() runner.Suite {
     .test(
       "core linker contract reachability uses method table for generic receivers",
       fn() Result<Void, String> {
-        s := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s := span.new(0, 0, 0)
 
         // Generic receiver (Var) can't resolve exactly — should use method table.
         receiver := core_ir.CoreExpr.{

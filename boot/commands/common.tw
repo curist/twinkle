@@ -58,7 +58,7 @@ pub fn format_compile_error(err: CompileError) String {
 /// A stable key for deduping diagnostics reached through multiple entries.
 pub fn analysis_diag_key(d: AnalysisDiag) String {
   sp := d.kind.span()
-  "${d.identity.path}|${d.stage}|${sp.start}|${sp.end}|${d.kind.message()}"
+  "${d.identity.path}|${d.stage}|${sp.start()}|${sp.end()}|${d.kind.message()}"
 }
 
 pub type UniqueAnalysisDiags = .{ diagnostics: Vector<AnalysisDiag>, seen: Dict<String, Bool> }

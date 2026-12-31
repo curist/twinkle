@@ -90,6 +90,8 @@ that the compiler needs, but objects waiting for the next collection, and gaps. 
 
 | | Question or idea | Source | First step |
 | --- | --- | --- | --- |
+| [ ] | **First: collect while a program waits, and give the memory back.** Branch `idle-memory` | A language server and other servers mostly wait. Today nothing goes back below the limit | No setting. Work that arrives must not wait for it |
+| [ ] | **Less room between collections** | Measured on December 31, 2026, checking the own compiler: memory peaks at 5.6 times of what is in use, in Go at 1.7 times. Go collected 30 times and we 7 times. With `GOGC=400` Go needs a quarter fewer instructions | Measure instructions and peak with 4, 3 and 2 times of what is in use (`most_times` in `allowance.tw`). The author decides with the numbers |
 | [x] | 1. **Where is the rest?** Without a limit it is mostly the allowance, a choice of time against memory. Near a limit it is free memory in blocks that are not empty: with 1400 MB, 406 MB of lines are spread over 1394 MB of blocks | [Immix](https://doi.org/10.1145/1375581.1375586), 2008, moves objects out of such blocks | Done: they move [before a program would end](../design/moving-objects.md). Open: whether to do it earlier |
 | [x] | 2. **What is kept too long?** Mostly the environment of each module, and all forms of the program. See [below](#less-memory-in-the-compiler) | [Safe-for-space closure conversion](https://doi.org/10.1145/345099.345125), 2000: a closure must not keep what it does not use | Done |
 | [ ] | 3. References of 32 bits, see [above](#put-aside-without-a-measurement) | [Object-relative addressing](https://doi.org/10.1007/978-3-540-73589-2_5), 2007, and V8, 2020 | Which part of the heap is references |
@@ -131,6 +133,10 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
 - [ ] `helper_with_return`: 1.7 times. Both sides got much faster, V8 more so
 - [ ] `record_through_recursion`: 1.4 times
 - [ ] `int_look_up_missing` and `queens`: 1.2 times
+- [ ] **Marking many new objects that lie in order and do not fit in the cache:** 1.7 times plain C, and 1.3 times before a mark was only written if it is new (`tools/native/collector_bench.py`, "small objects in order").
+  Some 3 ns for each object, with one thread. The heap of the compiler does not show it, and with several threads looking first is what makes marking faster. The cause is a guess: such objects have their marks in the same word, so
+  each look waits for the atomic write just before it. To try, in this order: look at the word while the reference before is still being handled, as is done for the objects themselves; keep the word that was
+  seen last in a variable, with the bits that this thread has set, and only look again if it is another word. Both leave one way for one and several threads
 - [ ] A dict in a record that another branch may need whole is copied once more than needed, since small helpers are put in place
 
 ## The same program on macOS and Linux
@@ -145,28 +151,82 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
 
 What was alive when the compiler built itself, in MB after a collection at the end of each step:
 
-| After | Native before | Native now | V8 before | V8 now |
-| --- | --- | --- | --- | --- |
-| checking and lowering | 391 | 173 | 432 | 208 |
-| linking the modules | 422 | 122 | 470 | 147 |
-| monomorphizing | 452 | 90 | 506 | 111 |
-| ANF | 514 | 126 | 574 | 147 |
-| optimizing | 551 | 118 | 616 | 137 |
-| making instructions | 457 | 266 | 524 | 301 |
-| linking the instructions | 465 | 245 | 654 | 253 |
-| writing Wasm | 356 | 107 | 417 | 129 |
+| After | Native at first | Native, short lives | V8 at first | V8, short lives | V8 now |
+| --- | --- | --- | --- | --- | --- |
+| checking and lowering | 391 | 173 | 432 | 208 | 168 |
+| linking the modules | 422 | 122 | 470 | 147 | 115 |
+| monomorphizing | 452 | 90 | 506 | 111 | 100 |
+| ANF | 514 | 126 | 574 | 147 | 137 |
+| optimizing | 551 | 118 | 616 | 137 | 131 |
+| making instructions | 457 | 266 | 524 | 301 | 215 |
+| linking the instructions | 465 | 245 | 654 | 253 | 187 |
+| writing Wasm | 356 | 107 | 417 | 129 | 125 |
+
+*Short lives* is with a type for each step, *now* with all that is ticked below. 
+
+Natively, what is ticked below brought this for the source of the compiler. *In use* is the most after a collection. For a build that depends on when the collections happen, so its two runs differ by more
+than what was gained.
+
+| | Instructions before | Now | From the system before | Now | In use before | Now |
+| --- | --- | --- | --- | --- | --- | --- |
+| check, 1 task | 10,040 M | 9,949 M | 558 MB | 475 MB | 101 MB | 86 MB |
+| check, 8 tasks | 10,294 M | 10,204 M | 620 MB | 546 MB | 111 MB | 95 MB |
+| build, 1 task | 44,360 M | 42,580 M | 1,186 to 1,340 MB | 1,207 to 1,213 MB | 222 to 263 MB | 228 to 239 MB |
+| build, 8 tasks | 45,830 M | 43,909 M | 1,211 to 1,258 MB | 1,152 to 1,170 MB | 243 to 246 MB | 215 to 267 MB |
 
 Two things were the reason. The environment of a module has all functions and types that it imports, so those of all modules together were larger than everything else known of them. And each
 form of the program stayed until the end. Now a module is lowered as soon as it is checked, and each step has a type for what it gives (`boot/compiler/program_steps.tw`).
 
 **A variable keeps its value until its function ends**, on both backends. So types alone are not enough: a form has to be made in a function that ends with the step that reads it.
 
+At the two largest points this was alive, natively, for a build of the compiler, before what is ticked below. *Check* is near the end of checking all modules, 96 MB. *Build* is after making instructions, 239 MB.
+
+| Check | Objects | MB | Build | Objects | MB |
+| --- | --- | --- | --- | --- | --- |
+| Syntax trees, without the next rows | 880,000 | 28 | ANF and prepared program, their own objects | 2,125,000 | 72 |
+| Text: names and sources, two objects each | 779,000 | 26 | Arrays, vectors and dicts in all of them | 1,381,000 | 86 |
+| `Span` | 578,000 | 18 | Instructions, their own objects | 1,645,000 | 40 |
+| Interfaces of modules | 164,000 | 7 | Numbers with an object of their own | 793,000 | 12 |
+| Vectors, arrays and the rest | | 17 | Text | 302,000 | 15 |
+| | | | `Span` | 141,000 | 4 |
+| | | | Other | | 10 |
+
+Agreed, in this order. The condition for all of them: the code stays easy to read and to maintain. An idea that cannot do that goes back to the author with its numbers.
+
 | | Idea | Why |
 | --- | --- | --- |
-| [ ] | One environment for the prelude, which all modules share | Each module still copies all of its signatures into its own while it is checked. This would mostly save time |
-| [ ] | One function at a time through the last stages, down to its code | The most memory is needed here now, since the prepared program and all its instructions exist at the same time. OCaml does this in `asmcomp/asmgen.ml`: only one function exists as machine instructions at any time. Ours all exist at once |
-| [ ] | A `Span` in one number, and not an object with three | Each expression has two. File, start and length fit into 64 bits. Zig keeps such positions as small numbers and finds the line only for a message |
+| [ ] | 1. Exports registered once, not copied into each importer | A third of a check builds environments, with 366,000 functions of which 4,354 are called. This saves work more than memory. See [the design](exports-registered-once.md). Its first step is done |
+| [x] | 2. A `Span` in one number, and not an object with three | It was 18 of the 96 MB of a check. An opaque type of one field is its field on both backends. A file can have nearly 16 MB, and there can be 32,768 of them |
+| [ ] | Equal names of a file once in memory. **Not yet decided by the author** | The sources of the compiler have about 355,000 words, 55,000 if each counts once in its file. So up to about 20 of the 96 MB of a check, more than all `Span`s |
+| [-] | 3. One function at a time through the last stages, down to its code | Looked at, and not worth it now: about 25 of 215 MB for a second walk over all functions. See [below](#one-function-at-a-time) |
+
+Found while counting, and not decided:
+
+| | Idea | Why |
+| --- | --- | --- |
+| [x] | The prepared program without the ANF that it was made from | It kept the bodies of all functions while instructions were made, 65 of the 239 MB, for the number of one function |
+| [x] | Linking without the instructions as they were before | They were held by the caller until the program was linked. Now a step in between gives the linker only what it reads |
 | [ ] | Nodes in tables with numbers of 32 bits and not references, as in Zig | Large change of the whole compiler, and it makes the code harder to read. Only if the rest is not enough |
+
+### One function at a time
+
+The prepared program and all its instructions exist at the same time. OCaml only ever has one function as machine instructions (`asmcomp/asmgen.ml`).
+On V8, 115 MB are alive before instructions are made and 215 MB after, so the instructions are 100 MB. If each function went to its bytes at once, those would be a few MB of bytes, and what linking
+needs beside them would go too. Then preparing would be the largest point, with 190 MB: it has the ANF and the prepared functions at the same time. So the gain is about 25 MB of 215, unless
+each function also goes from its ANF to the prepared form alone, which is what makes the second row of this table hard. With several cores there is one function per core.
+
+What needs all functions at once:
+
+| Step | What it needs of the others | Could be |
+| --- | --- | --- |
+| Ownership (`runtime_ownership`) | Which parameters are only read, solved for the whole program | A small result for each function, found in a first walk |
+| Plan of types (`wasm_plan`) | Numbers for types, strings and tables in the order of first use | What a function uses, collected in the first walk. **This is the hard part**: it is read from prepared bodies, so a function would be prepared twice, or its needs known before |
+| Making instructions (`emit`) | Of a called function, how its parameters and result are held. Whether any function starts tasks or changes cells | Signatures apart from the bodies |
+| Linker | Which functions are reached, from the instructions | References of each function, collected when it is made. But then instructions are also made for functions that nobody reaches |
+| Bytes (`wasm`) | Indices of functions and types, which are only known after the linker | Bytes with places to fill in. The length of a number depends on the number, so the same bytes need a second pass over the places |
+
+So it needs two walks with a small step for the whole program between them, as in [ThinLTO](../design/separate-compilation-notes.md#thinlto-scalable-and-incremental-lto). The walks divide well between tasks. The price is a
+second preparation, or a list of needs that has to agree with it. **Looked at, and not worth it now** for the 25 MB alone.
 
 ## Fewer objects
 
@@ -299,4 +359,8 @@ faster format did not help. So copying between heaps is not enough for the compi
   the code when counted by module. After steps 1 and 2 (names that stay the same, C files that stay the same), a native build of the compiler after a typical commit takes 7.6 s, and
   4.7 s of that are `twk` itself, which does everything again. Estimated for a build to Wasm: 1.5 s instead of 3.9 s. Only programs as large as the compiler gain. The danger is a missing
   dependency: an old result is used and nothing looks wrong. So a check that compares with a full build comes first
+- [ ] Hardly a folder for a build. With everything in the store, building hello again took 510 M instructions of `twk` on December 31, 2026: 211 M to compile hello to C, 174 M to go
+  through texts that are the same in each build (gone, see [the store](../design/native-backend.md)), and 92 M around the folder of the build: 42 M to remove it, 32 M to copy the
+  objects into it, 18 M to write the headers. Objects could be linked where they lie in the store, if nobody can remove them meanwhile. zig puts them in the order of their
+  names, so names that are hashes would move code after each change. And the headers could stay in the store too, in a folder under their hash. Then there is hardly a folder to make and to remove
 - [x] C output in files that stay the same, so that clang only compiles what changed: 2.9 s instead of 18 s after a typical commit

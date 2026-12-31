@@ -232,7 +232,9 @@ pub fn lower_call(
             info.func_name
           }
 
-          ctx.func_table[target_name]
+          found := ctx.find_func(target_name)
+          ctx = found.ctx
+          found.func_id
         },
       }
 
