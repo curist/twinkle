@@ -20,7 +20,8 @@ use compiler.backend.verify.{verify_prepared_module}
 use compiler.codegen.builder_region
 use compiler.codegen.c.call_graph.{call_graph}
 use compiler.codegen.c.checks.{with_checks}
-use compiler.codegen.c.module.{functions, module_context}
+use compiler.codegen.c.files.{Placed, cut}
+use compiler.codegen.c.module.{data_lines, functions, main_lines, module_context}
 use compiler.codegen.c.signatures.{signatures}
 use compiler.codegen.c.values.{types_of}
 use compiler.codegen.codegen.{prepare_codegen}
@@ -384,7 +385,45 @@ fn test_writing() Result<Void, String> {
   spans := collect f in linked.funcs {
     Code.{ name: f.name, lines: [] }
   }
+
+  // This also looks for the signatures.
+  context := module_context(types, native, calls, "")
+  alone := runs_of(
+    4,
+    fn() {
+      _ := signatures(types, native, calls)
+    },
+  )
+  whole := runs_of(
+    4,
+    fn() {
+      _ := module_context(types, native, calls, "")
+    },
+  )
+  try assert.ok(whole > alone, "one task makes the names in C")
+  placed: Dict<String, Placed> = Dict.new()
+  for f in native.funcs {
+    placed[f.name] = .{ lines: 1, mentions: [] }
+  }
   steps_in_one_part([
+    .{
+      name: "files in C",
+      run: fn() {
+        _ := cut(placed, Dict.new(), fn(_) { true })
+      },
+    },
+    .{
+      name: "texts in C",
+      run: fn() {
+        _ := data_lines(context, native)
+      },
+    },
+    .{
+      name: "start values in C",
+      run: fn() {
+        _ := main_lines(context, native, [])
+      },
+    },
     .{
       name: "instructions",
       run: fn() {
@@ -460,7 +499,7 @@ fn test_writing() Result<Void, String> {
     .{
       name: "functions in C",
       run: fn() {
-        _ := functions(module_context(types, native, calls, ""), native.funcs)
+        _ := functions(context, native.funcs)
       },
     },
   ])

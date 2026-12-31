@@ -583,7 +583,7 @@ fn variables(linked: LinkedModule) Vector<GlobalDef> {
   linked.globals.filter(fn(g) { place_in_state(g).is_none() })
 }
 
-fn data_lines(ctx: Context, linked: LinkedModule) Vector<String> {
+pub fn data_lines(ctx: Context, linked: LinkedModule) Vector<String> {
   parts.map(
     linked.data,
     fn(d) {
@@ -601,7 +601,7 @@ fn data_lines(ctx: Context, linked: LinkedModule) Vector<String> {
 most_GLOBALS_IN_FUNCTION := 50
 
 // Global values in their order, then the runtime, then the program itself.
-fn main_lines(ctx: Context, linked: LinkedModule, starts: Vector<String>) Vector<String> {
+pub fn main_lines(ctx: Context, linked: LinkedModule, starts: Vector<String>) Vector<String> {
   globals := variables(linked)
   ends := collect i in 0..globals.len() {
     if (i + 1) % most_GLOBALS_IN_FUNCTION != 0 and i + 1 != globals.len() {

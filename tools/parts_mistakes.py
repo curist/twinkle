@@ -9,13 +9,14 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['parts', 'parts_turns', 'parts_output', 'files_in_parts', 'modules_in_parts', 'module_environment', 'debug_lines']
+SUITES = ['parts', 'parts_turns', 'parts_output', 'files_in_parts', 'modules_in_parts', 'module_environment', 'debug_lines', 'native_trace', 'c_backend']
 PARTS = 'compiler/parts.tw'
 OWNERSHIP = 'compiler/backend/runtime_ownership.tw'
 POSITIONS = 'compiler/codegen/debug_lines.tw'
 BYTES = 'compiler/codegen/wasm.tw'
 GENERIC = 'compiler/monomorphize.tw'
 FILES = 'compiler/query/files.tw'
+C_MODULE = 'compiler/codegen/c/module.tw'
 ANALYSIS = 'compiler/query/analyze.tw'
 
 MISTAKES = [
@@ -70,6 +71,25 @@ MISTAKES = [
      'for key, value in more.bodiless_values {\n    if true {'),
     ('one task renumbers functions', 'compiler/core_linker.tw',
      'parts.map(found,', 'found.map('),
+    ('one task checks the links of modules', 'compiler/core_linker.tw',
+     'parts.first(modules, fn(m) { validate_compiled_module_links(m, global_ids).err() })',
+     'modules.map(fn(m) { validate_compiled_module_links(m, global_ids).err() }).find(fn(e) { e.is_some() }).unwrap_or(.None)'),
+    ('one task makes the names in C', C_MODULE,
+     'parts.map(\n    linked.funcs,\n    fn(f) {\n      if is_in_c', 'linked.funcs.map(\n    fn(f) {\n      if is_in_c'),
+    ('one task writes the texts of a program in C', C_MODULE,
+     'parts.map(\n    linked.data,', 'linked.data.map('),
+    ('one task writes the start values in C', C_MODULE,
+     'parts.map(\n    ends,', 'ends.map('),
+    ('start values begin where the group before does', C_MODULE,
+     '(end - 1) / most_GLOBALS_IN_FUNCTION * most_GLOBALS_IN_FUNCTION, end)', '(end - 1) / most_GLOBALS_IN_FUNCTION, end)'),
+    ('one task looks at what is in which file', 'compiler/codegen/c/files.tw',
+     'parts.map(\n    names,', 'names.map('),
+    ('a line of a text ends too early', 'compiler/codegen/c/literals.tw',
+     '((line + 1) * bytes_IN_LINE)', '((line + 1) * bytes_IN_LINE - 1)'),
+    ('names of functions in positions compare with their own', 'lib/debug/native_positions.tw',
+     'functions.get(i - 1)', 'functions.get(if i == places[0] { -1 } else { i - 1 })'),
+    ('bytes that are left of eight are not copied', BYTES,
+     'for i < count {\n    to.set_u8', 'for i < 0 {\n    to.set_u8'),
     ('one task lowers modules', 'compiler/lowered_modules.tw',
      'parts.map(\n    checked,', 'checked.map('),
 ]

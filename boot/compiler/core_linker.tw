@@ -106,11 +106,9 @@ pub fn link(
   }
 
   // Step 2: Validate imported-link invariants before remapping.
-  for m in modules {
-    case validate_compiled_module_links(m, global_ids) {
-      .Ok(_) => {},
-      .Err(msg) => error(msg),
-    }
+  case parts.first(modules, fn(m) { validate_compiled_module_links(m, global_ids).err() }) {
+    .Some(msg) => error(msg),
+    .None => {},
   }
 
   // Step 2b: Assign globally unique GlobalLocal IDs for module-level values.

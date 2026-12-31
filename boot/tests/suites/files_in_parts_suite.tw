@@ -9,6 +9,7 @@ use compiler.builtins.{make_builtin_registry}
 use compiler.core_linker.dce
 use compiler.core_linker
 use compiler.lowered_modules.{lower_modules}
+use compiler.parts
 use compiler.pipeline
 use compiler.query.analyze
 use compiler.query.analyze.{AnalysisState, Discovery}
@@ -150,7 +151,16 @@ fn test_program_divided() Result<Void, String> {
       _ := link()
     },
   )
-  assert.ok(all > following, "one task renumbers all functions")
+
+  // There are more functions than runs, and fewer modules.
+  try assert.ok(all > following, "one task checks and renumbers everything")
+  functions := runs_of(
+    4,
+    fn() {
+      _ := parts.map(core.functions, fn(f) { f.name })
+    },
+  )
+  assert.ok(all > following + functions, "one task checks the modules or renumbers the functions")
 }
 
 // A server does not wait for the end when somebody has typed on.

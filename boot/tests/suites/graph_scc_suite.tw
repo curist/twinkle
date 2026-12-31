@@ -1,6 +1,7 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use compiler.codegen.c.call_graph.{circles, is_inside}
 use compiler.graph_scc
 
 // The same each time.
@@ -73,6 +74,23 @@ fn wrong(nodes: Vector<String>, edges: Dict<String, Vector<String>>) String? {
     }
   }
   .None
+}
+
+// A node that is not there is in no component, and leads nowhere.
+fn test_left_out() Result<Void, String> {
+  edges := [[1], [2], [0, 3], [3], [0]]
+  try assert.equal(
+    graph_scc.components(edges, Vector.make(5, true)).map(fn(c) { c.sort() }),
+    [[3], [0, 1, 2], [4]],
+  )
+  try assert.equal(
+    graph_scc.components(edges, [true, false, true, true, true]).map(fn(c) { c.sort() }),
+    [[0], [3], [2], [4]],
+  )
+  found := circles(edges, Vector.make(5, true))
+  try assert.equal(found.of_node, [1, 1, 1, 0, -1])
+  try assert.is_true(is_inside(found, 0, 2) and !is_inside(found, 2, 3) and !is_inside(found, 4, 4))
+  assert.equal(circles(edges, [true, false, true, true, true]).of_node, [-1, -1, -1, 0, -1])
 }
 
 pub fn suite() runner.Suite {
@@ -184,4 +202,5 @@ pub fn suite() runner.Suite {
         )
       },
     )
+    .test("nodes that are left out", test_left_out)
 }
