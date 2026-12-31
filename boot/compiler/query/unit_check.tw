@@ -78,7 +78,6 @@ fn check_module(unit: Unit, key: Int?) UnitResult {
       .concat(unit.duplicate_imports(dep_plan, resolved.env))
       .concat(missing.without_follow_ups(resolved.diagnostics)),
     methods: resolved.env.own_methods(input.parsed.module).filter(fn(m) { m.imported }),
-    taken: [],
   }
 
   if names.errors.len() > 0 {

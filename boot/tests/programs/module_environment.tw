@@ -136,5 +136,11 @@ test "a module with a method on a type of another one is not checked again" {
     },
   )
   try assert.ok(!checked.get().contains("a.tw"), "`a` is checked again")
-  try assert.equal(messages(after), ["duplicate method: `one on C`: module `a` defines it too"])
+  try assert.equal(
+    messages(after),
+    [
+      "duplicate method: `one on C`: module `b` defines it too",
+      "duplicate method: `one on C`: module `a` defines it too",
+    ],
+  )
 }

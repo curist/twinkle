@@ -85,6 +85,28 @@ fn assert_error(
   .Ok
 }
 
+// Each of `wrong` is a module with the error, and the other one that it names.
+fn assert_clashes(
+  modules: Program,
+  entries: Vector<String>,
+  method: String,
+  wrong: Vector<(String, String)>,
+) Result<Void, String> {
+  for entry in entries {
+    found := error_messages(modules, entry, programs.prelude)
+    are_there := wrong.all(fn(w) {
+      found.any(fn(message) { message.contains("/${w._0}.tw: ")
+        and message.contains("duplicate method: ${method}: module `${w._1}` defines it too") })
+    })
+    try assert.ok(
+      found.len() == wrong.len() and are_there,
+      "${found}, not ${wrong} from `${entry}`: ${modules}",
+    )
+  }
+
+  .Ok
+}
+
 fn main_with(uses: String, value: String) (String, String) {
   ("main", "use @std.proc\n${uses}\nfn result() Int { ${value} }\nproc.exit(result())\n")
 }
@@ -738,7 +760,6 @@ test "own type with an imported name" {
 // ── Methods ─────────────────────────────────────────────────────────
 // `d` declares a type, `b` re-exports it, and both have a method `get`.
 test "a method on a type and its alias" {
-  store := programs.prelude
   for private in [false, true] {
     get := if private {
       "fn get"
@@ -770,43 +791,31 @@ test "a method on a type and its alias" {
           ("m", "use d\nuse b\nuse a\npub fn m() Int { a.g() }\n"),
           ("n", "use b\nuse a\npub fn m() Int { a.g() }\n"),
         ]
-        try assert_error(
-          modules,
-          ["a", "b", "m", "n"],
-          "b",
-          "duplicate method: get on D: module `d` defines it too",
-          store,
-        )
+
+        // In a circle with `b`, the module of the type did not come first.
+        wrong := if d_uses != "" {
+          [("b", "d"), ("d", "b")]
+        } else {
+          [("b", "d")]
+        }
+        try assert_clashes(modules, ["a", "b", "m", "n"], "get on D", wrong)
       }
     }
   }
 }
 
 test "a method on two aliases" {
-  store := programs.prelude
   source := "use d\npub type D = d.D\npub fn get(x: D) Int { x.n }\n"
   d := ("d", "pub type D = .{ n: Int }\npub fn mk() D { .{ n: 4 } }\n")
 
-  for (uses, at, other) in [("use b\nuse c\n", "c", "b"), ("use c\nuse b\n", "b", "c")] {
-    try assert_error(
-      [d, ("b", source), ("c", source), ("a", "${uses}pub fn g() Int { 1 }\n")],
-      ["a"],
-      at,
-      "duplicate method: get on D: module `${other}` defines it too",
-      store,
-    )
-  }
-
   cycle := "use a\n${source}pub fn q() Int { a.z() }\n"
+  both := [("b", "c"), ("c", "b")]
 
   for uses in ["use b\nuse c\n", "use c\nuse b\n"] {
-    try assert_error(
-      [d, ("b", cycle), ("c", cycle), ("a", "${uses}pub fn z() Int { 1 }\n")],
-      ["a", "b", "c"],
-      "c",
-      "duplicate method: get on D: module `b` defines it too",
-      store,
-    )
+    for (text, entries) in [(source, ["a"]), (cycle, ["a", "b", "c"])] {
+      modules := [d, ("b", text), ("c", text), ("a", "${uses}pub fn z() Int { 1 }\n")]
+      try assert_clashes(modules, entries, "get on D", both)
+    }
   }
 }
 

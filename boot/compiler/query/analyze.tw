@@ -55,7 +55,6 @@ pub type AnalysisState = .{
   exports: Dict<String, ModuleExports>,
   interfaces: Dict<String, ModuleInterface>,
   failed: Dict<String, Bool>,
-  clashes: Clashes,
   // What discovery read, by canonical path. The later phases use it instead of reading,
   // parsing and planning again.
   inputs: Dict<String, ModuleInput>,
@@ -112,7 +111,6 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     exports: Dict.new(),
     interfaces: Dict.new(),
     failed: Dict.new(),
-    clashes: method_clashes.none,
     inputs: Dict.new(),
     base_env: base,
     shared_type_origins: base.type_origins,
@@ -463,14 +461,12 @@ type Found = .{
 
 type FoundOutcome = { Wrong(Vector<AnalysisDiag>), Unresolved, Correct(Vector<FinishedModule>) }
 
-// `type_names` are those for the messages of `errors` and `taken`. A duplicate method that is only found among the modules of the
-// program needs none, since its message has the name of the type.
+// `type_names` are those for the messages of `errors`.
 type FoundNames = .{
   path: String,
   source: overlay.SourceText,
   errors: Vector<diag.DiagKind>,
   methods: Vector<OwnMethod>,
-  taken: Vector<diag.DiagKind>,
   type_names: Dict<Int, String>,
 }
 
@@ -540,8 +536,7 @@ fn found_in(result: UnitResult, entry: String?) Found {
         source: n.source,
         errors: n.errors,
         methods: n.methods,
-        taken: n.taken,
-        type_names: if n.errors.len() + n.taken.len() > 0 {
+        type_names: if n.errors.len() > 0 {
           type_name_snapshot(n.env)
         } else {
           empty_type_names()
@@ -690,10 +685,42 @@ fn check_units<T>(
   }
 }
 
+// Which modules have a method on a type is only known when all are checked.
+fn clashes_among<T>(programs: Programs, units: Vector<CheckedUnit<T>?>) Clashes {
+  methods: Dict<String, Vector<OwnMethod>> = Dict.new()
+  interfaces: Dict<String, ModuleInterface> = Dict.new()
+
+  for checked in units {
+    found := case checked {
+      .Some(checked) => checked.found,
+      .None => continue,
+    }
+
+    for names in found.names {
+      if names.methods.len() > 0 {
+        methods[names.path] = names.methods
+      }
+    }
+
+    case found.outcome {
+      .Correct(finished) => {
+        for m in finished {
+          interfaces[m.interface.path] = m.interface
+        }
+      },
+      .Wrong(_) => {},
+      .Unresolved => {},
+    }
+  }
+
+  method_clashes.clashes(programs, methods, interfaces)
+}
+
 /// Adds what the check of a unit found to the programs. All units before it are there.
 fn add_unit<T>(
   so_far: Analysis<T>,
   programs: Programs,
+  clashes: Clashes,
   entry: String?,
   checked: CheckedUnit<T>,
   keeping: Keeping<T>,
@@ -702,8 +729,7 @@ fn add_unit<T>(
   state := result.state
   unit := checked.unit
 
-  // The errors of a method are only found here. Whoever imports such a module is not checked, as with any other error.
-  clashes := state.clashes
+  // Whoever imports a module with a clash is not checked, as with any other error.
   lost := clashes.of_imports(unit.interfaces.keys())
   known := unit.interfaces.len()
 
@@ -721,44 +747,38 @@ fn add_unit<T>(
     state.spent = .plus(found.spent)
   }
 
-  // Which modules have a method on a type is only known here.
-  wrong_names: Vector<AnalysisDiag> = []
-  taken_methods: Vector<AnalysisDiag> = []
+  wrong_names := found.names.flat_map(fn(n) { wrap_diags(
+    n.source,
+    "resolve",
+    n.errors,
+    n.type_names,
+  ) })
 
-  for names in found.names {
-    taken := clashes.with_methods(programs, state.interfaces, names.path, names.methods, lost)
-    lost = taken.lost
-    errors := names.errors.concat(names.taken)
-
-    if errors.len() > 0 {
-      wrong_names = .concat(wrap_diags(names.source, "resolve", errors, names.type_names))
-    }
-
-    if taken.errors.len() > 0 {
-      taken_methods = .concat(wrap_diags(names.source, "resolve", taken.errors, names.type_names))
-    }
-  }
-
-  state.clashes = clashes.add(unit.members, lost)
+  // The name of the type is in the message.
+  taken_methods := unit.members.flat_map(fn(m) {
+    wrap_diags(
+      state.inputs[m].unwrap().source,
+      "resolve",
+      clashes.errors[m].unwrap_or([]),
+      empty_type_names(),
+    )
+  })
 
   // A module whose method is taken in some programs is still right in the others.
-  unresolved := if wrong_names.len() > 0
-    or taken_methods.len() > 0 and !clashes.is_left(programs, unit.members[0], lost) {
-    wrong_names.concat(taken_methods)
-  } else {
-    []
-  }
+  is_unresolved := wrong_names.len() > 0
+    or taken_methods.len() > 0
+    and !clashes.is_left(programs, unit.members[0], clashes.lost_for(unit.members[0]))
 
   changes_of := keeping.changes
   changes := changes_of(checked.kept)
-  if unresolved.len() > 0 {
+  if is_unresolved {
     changes = unit.changes_if_unresolved(changes)
   }
   state.cache = changes.fold(state.cache, fn(store, change) { change.apply(store) })
   result.state = state
 
-  if unresolved.len() > 0 {
-    all := errors_in_all_orders(programs, unit, unresolved)
+  if is_unresolved {
+    all := errors_in_all_orders(programs, unit, wrong_names).concat(taken_methods)
     return .{ result: result.with_failed_unit(unit, all), kept: so_far.kept }
   }
 
@@ -809,7 +829,7 @@ fn errors_in_all_orders(programs: Programs, unit: Unit, known: Vector<AnalysisDi
         .Unresolved => found.names.flat_map(fn(n) { wrap_diags(
           n.source,
           "resolve",
-          n.errors.concat(n.taken),
+          n.errors,
           type_name_snapshot(n.env),
         ) }),
         .Correct(_) => [],
@@ -922,9 +942,12 @@ pub fn analyze_and_keep<T>(
   entry := canonicals.get(0)
   is_finished := true
 
-  for checked in result.state.check_units(programs.units, entry, keeping) {
+  units := result.state.check_units(programs.units, entry, keeping)
+  clashes := clashes_among(programs, units)
+
+  for checked in units {
     case checked {
-      .Some(checked) => found = .add_unit(programs, entry, checked, keeping),
+      .Some(checked) => found = .add_unit(programs, clashes, entry, checked, keeping),
       .None => is_finished = false,
     }
   }
