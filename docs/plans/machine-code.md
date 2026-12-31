@@ -1,4 +1,4 @@
-# Machine code of our own: outline of a survey
+# A native code generator: outline of a survey
 
 **Status: outline, not started.** It starts after the C backend is merged into `main`, and only when the author says so. Its result is a decision, not a backend.
 
@@ -82,6 +82,26 @@ Then the author decides: go on, go on for `twk run` and tests only, or stop.
 - What matters more: `twk run` without a C compiler, or program files in less time? The first needs only code in memory, the second needs the files of step 5.
 - Is it one backend for development, or the only native one some day?
 - How do we test it: all programs of the native tests and the random programs, compared with C and Wasm?
+
+## Name, and where processors and systems belong
+
+It is called the **native code generator**. "Native backend" would not say which one is meant, since the C backend makes native programs too.
+
+Processor and system are two questions, and most of the code should know neither:
+
+| Part | Knows | Contains |
+| --- | --- | --- |
+| Shared | nothing of both | SSA, the optimizer, how long values live, linear scan |
+| Processor: arm64, x86-64 | instructions and registers | patterns for instructions, their bytes, which registers there are |
+| System: macOS, Linux | program files | Mach-O with its signature, ELF, tables for stack traces, how symbols are called |
+| Both together | how C is called | which registers and stack places C functions expect |
+
+- **Calls of C need both.** On arm64, macOS passes the arguments of functions like `printf` in another way than Linux, and keeps one register (`x18`) for itself. So this is a small table for each pair, and not a part of either.
+- **Between Twinkle functions the convention is ours,** and only depends on the processor.
+- **Files, network and tasks stay in the runtime,** behind the POSIX calls that it uses today. The code generator knows nothing of them. Only switching between stacks has a few instructions for each processor, as today.
+- A target is a value with a processor and a system, and each place that differs is a `case` over all of them. So a new one is a compile error wherever something is missing.
+
+A code generator for one function only reads what all share: layouts, signatures, addresses of the runtime. So functions can be compiled on all cores without locks, and one short step at the end puts them together.
 
 ## The first version
 
