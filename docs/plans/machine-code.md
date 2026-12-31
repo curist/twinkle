@@ -1,6 +1,7 @@
 # A native code generator: outline and roadmap
 
-**Status: outline, not started.** It starts after the C backend is merged into `main`, and only when the author says so. The first three stages lead to a decision, the others to a backend.
+**Status: outline.** It starts after the C backend is merged into `main`, and only when the author says so. The first three stages lead to a decision, the others to a backend. A first slice goes through
+all steps for functions that only work on numbers, to try out the [contracts](#contracts). `twk` does not use it.
 
 ## What it is for
 
@@ -127,19 +128,76 @@ Processor and system are two questions, and most of the code should know neither
 
 A code generator for one function only reads what all share: layouts, signatures, addresses of the runtime. So functions can be compiled on all cores without locks, and one short step at the end puts them together.
 
-## Contracts (draft)
+## Contracts
 
-The types are in `boot/compiler/codegen/native/`. Nothing uses them yet, and they may change with the first functions that go all the way through.
+The types are in `boot/compiler/codegen/native/`. A slice of the generator goes through all of them: functions of numbers, with loops, calls and calls at the end, for arm64 on macOS. Nothing in `twk` uses it yet.
 
     LinkedModule -> ssa.Function -> Selected<I> -> Allocated<I> -> Piece -> memory or file
                     shared          processor      shared          processor  system
+
+| Step | File | Checked by |
+| --- | --- | --- |
+| SSA from the variables and nested blocks | `make_ssa.tw`, `unused.tw` | `check_ssa.tw`, an evaluator in the tests, Wasm |
+| Instructions, from the end to the start | `arm64/select.tw` | running them |
+| How long values live, registers, moves | `lifetimes.tw`, `registers.tw`, `moves.tw` | `check_registers.tw`, which follows each value to each read |
+| Bytes | `arm64/encode.tw` | words that clang's assembler gave |
+| Functions next to each other | `place.tw` | running them |
 
 - **It begins at `LinkedModule`,** as C does. Collector, vectors, dicts and strings are in there with the program, so a single way compiles all of them. What an object looks like and which fields never change is known there.
 - **It makes its own SSA** from the variables and nested blocks of `LinkedModule`. So the trials do not wait for SSA in the optimizer (stage 1), which stays worthwhile for all backends.
 - **A processor is a record of functions** (`processor.tw`) with a type of its own for instructions. The register allocator only asks what an instruction reads, writes and destroys, so there is one for all processors.
 - **A finished function is a `Piece`:** bytes, the places that need an address, and the lines. It knows others only by name, so all cores can work at the same time, and only the last step knows whether it goes into memory or a file.
 
-What the types do not say yet: how a value stays alive across a call where a task can be stopped, how the state of the runtime gets its fixed register, calls of C on each system, and more than one result.
+`tools/native/machine_code_check.py` runs the code from memory and compares with Wasm and C. `tools/native_codegen_mistakes.py` puts mistakes into the generator, which the tests have to notice.
+
+### What the slice changed
+
+| Change | Why |
+| --- | --- |
+| Only `Go` hands values over. A block behind a `Branch` or `Choose` has no parameters and no other way into it | Moves on the way between two blocks need a place. If both ends have several ways, there is none, and a later step would have to add blocks and change jumps inside of instructions. Nested code gives such blocks by itself |
+| The order of blocks is part of the contract: a loop in one piece, and each block behind one that leads to it | One pass over the blocks for lifetimes only works that way |
+| Division and conversion of floats never trap in SSA. `make_ssa` checks the operands with a branch to a block that ends with `Trap` and a reason | On arm64 a division by 0 gives 0, on x86-64 it is a signal. A branch is the same everywhere, and goes away where the divisor is known |
+| `Trap` is an end of a block, and each block has a `span` for its end | Traps and calls at the end need a place in stack traces |
+| `Convert`, `Either` and comparisons without sign were added | Wasm has them, and nothing else could stand for them |
+| **`Together`: moves at the same time are a step of their own**, next to instructions | Arguments and results of calls can exchange places just like the values of a loop. The allocator orders all of them in one way |
+| A block says how it ends: `Goes`, `Splits` or `Leaves` | The allocator has to put moves in front of the last jump. It cannot find that jump in instructions that it does not know |
+| `Copy`, `Save` and `Load` are steps of the allocated code. `move`, `save` and `load` of the processor are gone | The check can follow values without asking the processor, and only the encoder knows how such a step is written |
+| `scratch`: two registers of each class that are never given away | Moves in a circle need one, and from the stack to the stack the second one, at the same time |
+| `survives_call` is gone | Nobody asked. `destroys` of the call says it, and the order in `free` says what to take first |
+| `changes`, for registers that are read and written as one | Instructions with a result in the place of an operand |
+| `with_registers` gets the number of a wanted register and gives a real one | Fixed registers cannot be changed by mistake |
+| `select` can say that it has no instructions for something | A clear error instead of wrong code |
+| `fill` of the processor puts an address into the bytes | How a distance is written into a call is part of the instruction, and not of memory or file |
+
+### What we know now
+
+- **`Processor<I>` as a record reads well.** `I` appears in the signatures of the shared part and nowhere else, `compile_for` is the only place that joins the two, and tests take registers away from a processor by changing `free`. The price is
+  that `operands` and `with_registers` go through the same instructions twice and have to agree. A test compares them for each instruction. Variants that stand for all instructions with the same registers keep both short. If that
+  gets too much, the shared part could own the lists of registers, and `I` would only be the name of the operation. Then the encoder would have to trust that the lists have the right length.
+- **The allocator needs little that the types did not give:** the ends of blocks, moves at the same time, scratch registers, and `changes`.
+- **Saving a value once, where it is made, makes the allocator simple.** A value of SSA never changes, so its place on the stack stays right. A register can be given up anywhere, also between what an instruction reads and writes, and without code
+  on the ways between blocks. Only coming back needs a `Load`. The price is a `Save` on ways that never needed it, above all in loops.
+- **Fixed registers of calls fit without a special case.** A real register has lifetimes like a value, from the move into it to the call, and what a call destroys is a lifetime of one position. Values that live across a call get another register or the stack by themselves.
+  A value also asks for the register that it is moved to or comes from, so most of these moves disappear.
+- **Instructions of two addresses (x86-64)** work as `Together([a -> d])` and then the instruction with `d` in `changes`. `movk` of arm64 is one of these, so this is tried. The allocator gives `d` the register of `a` if that ends there. `idiv`, which takes and gives `rax` and `rdx`,
+  can be written like a call, with fixed registers and moves on both sides. Only one thing is refused with an error: an instruction that destroys registers and also changes one that is not fixed, if no other register is left.
+  Two scratch registers of each class are more of a loss there than on arm64. `xchg` could save one.
+- **Our convention is that of C,** for up to eight arguments of each class. So C and Twinkle could call each other without anything in between. A register that is not in `free` is never used, which is how the state of the runtime gets its own (`x28`). More arguments are an error so far.
+- **`Void` is a value in `LinkedModule`,** a small number in place of a reference. So functions of numbers have one too, although nobody reads it.
+- **Two functions that call each other at their end keep their frames.** The compiler makes `return_call` only for calls of a function itself. That is a choice made before `LinkedModule`, and holds for Wasm and C as well.
+
+Seen in the code, for stage 2:
+
+- `b.lt` over a `b`, where the opposite condition would need one jump.
+- Constants are made again in each round of a loop, and `x * 1 + 0` of `for i in 0..n` is calculated. The second one belongs into the optimizer, for all backends.
+- A jump back can load a value into a register that is given up before anybody reads it.
+- Each value that is saved has its own place on the stack. Values that do not live at the same time could share one, which matters for deep recursion.
+- The blocks of traps are in the middle of the code.
+- `registers.tw` goes through lists of lifetimes from their start each time, which is too slow for very long functions.
+
+### Still missing
+
+How a value stays alive across a call where a task can be stopped, memory, addresses, calls of closures and of C, more arguments than registers, a check for the end of the stack, messages of traps (now a `brk` with a number), and tables for stack traces from `lines`.
 
 ## Later: code that is added to a running program
 
@@ -180,4 +238,4 @@ The guess is 50 to 70% of the speed of clang's `-O2`. No paper below measures th
   LLVM `-O0` for database queries in that paper, and 2.4 times slower in the measurements of TPDE.
 - **[QBE](https://c9x.me/compile/)**, a small backend, has the goal of 70% of the performance in 10% of the code. That is its goal, not a measurement of ours.
 
-Still to look up before it is relied on: ANF and SSA as the same thing, building SSA without dominance frontiers, and how Go and OCaml do it.
+Still to look up before it is relied on: ANF and SSA as the same thing, and how Go and OCaml do it. Building SSA without dominance frontiers has turned out to need no paper: the nesting says where values meet.
