@@ -170,6 +170,22 @@ fn test_positions_are_apart() Result<Void, String> {
   assert.is_true(!plain.contains("#line") and !plain.contains("tw_positions"))
 }
 
+// There are too many for one function of C.
+fn test_many_globals() Result<Void, String> {
+  linked := program([], [], [])
+  linked.globals = collect i in 0..120 {
+    .{ name: "g${i}", writes: .ByTopLevel, ty: .I64, init: [.I64Const(i)] }
+  }
+  c := try c_of(linked)
+  set := c.lines().filter(fn(l) { l.starts_with("  global_g") and l.contains(" = ") })
+  assert.equal(
+    set,
+    collect i in 0..120 {
+      "  global_g${i} = ${i};"
+    },
+  )
+}
+
 // A program that becomes a part of another one must not have the same names. Those of the runtime stay.
 fn test_prefix() Result<Void, String> {
   linked := program(
@@ -835,6 +851,7 @@ pub fn suite() runner.Suite {
     .test("parentheses", test_parentheses)
     .test("long expressions are stored", test_long_expressions_are_stored)
     .test("constants", test_constants)
+    .test("start values of many globals", test_many_globals)
     .test("lines of strings", test_lines_of_strings)
     .test("names", test_names)
     .test("what is missing is named", test_what_is_missing_is_named)

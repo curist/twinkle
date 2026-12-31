@@ -152,15 +152,14 @@ fn test_program_divided() Result<Void, String> {
     },
   )
 
-  // There are more functions than runs, and fewer modules.
-  try assert.ok(all > following, "one task checks and renumbers everything")
-  functions := runs_of(
+  // Of the two steps before, neither alone can have more runs than that.
+  most := runs_of(
     4,
     fn() {
-      _ := parts.map(core.functions, fn(f) { f.name })
+      _ := parts.map(Vector.make(1000, 0), fn(n) { n })
     },
   )
-  assert.ok(all > following + functions, "one task checks the modules or renumbers the functions")
+  assert.ok(all > following + most, "one task checks the modules or renumbers the functions")
 }
 
 // A server does not wait for the end when somebody has typed on.
