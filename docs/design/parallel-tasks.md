@@ -151,8 +151,13 @@ On arm64 another thread can see a pointer before what it points to. The rule: **
 new pointer. It is not enough for reading *two* fields of one header that is changing. That is why `root` is read with acquire on the slow way, and `shift` not at all.
 
 C promises less than the processor here. Clang could in theory break such a dependency, and reads of a field that another thread writes are a race by the rules of C. So these few fields get
-a macro: an ordinary load, and a relaxed atomic one when built for the thread sanitizer. Always relaxed atomics would be cleaner, but clang does not take
-them out of loops. What must hold everywhere: each value that a field ever has is a right answer.
+a macro: an ordinary load, and a relaxed atomic one when built for the thread sanitizer. What must hold everywhere: each value that a field ever has is a right answer, also if it is read twice.
+
+**These are read without a lock while another thread may write them:** `root`, `tail` and `own` of vectors, `root`, `own` and `updates` of dicts, the table of short strings that are made when they are first needed, module variables that
+change or are made late, and the size of the memory for buffers. Cells are read and written with atomic operations.
+
+**Relaxed atomics everywhere** would follow the rules of C, and what the sanitizer tests would be what users run. They are not free, since clang does not take them out of loops and does not join two of them. Counted in programs with
+tasks: 0.3% more instructions over all benchmarks, 3 to 6% for appending to vectors whose old versions are kept, 4% for `to_hex`, and 6% less for appending to an owned vector. Not done yet.
 
 ## Cells
 
