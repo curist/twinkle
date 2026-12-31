@@ -275,6 +275,7 @@ use .suites.typed_vector_write_suite
 use .suites.uniqueness_guard_suite
 use .suites.unused_imports_suite
 use .suites.unused_values_suite
+use .suites.uses_suite
 use .suites.utf16_suite
 use .suites.value_alias_suite
 use .suites.value_discarding_suite
@@ -510,6 +511,7 @@ suites := [
   occurrences_suite.suite(),
   occurrence_build_suite.suite(),
   occurrence_enrich_suite.suite(),
+  uses_suite.suite(),
   multi_module_suite.suite(),
   base_env_guardrail_suite.suite(),
   signature_loader_suite.suite(),

@@ -138,9 +138,9 @@ pub fn typed_before(runner: Runner, store: cache.Store) CheckResult? {
   store.get_typed(runner.path, runner.typecheck_key()).value
 }
 
-/// Whether the store has all that the check of the module found, maybe hidden.
-pub fn has_results(runner: Runner, store: cache.Store) Bool {
-  store.has_results(runner.path, runner.typecheck_key())
+/// What the check of the module found, if the store still has all of that, maybe hidden.
+pub fn checked_before(runner: Runner, store: cache.Store) CheckResult? {
+  store.checked_with(runner.path, runner.typecheck_key())
 }
 
 pub fn still_published(runner: Runner, store: cache.Store) cache.Store {

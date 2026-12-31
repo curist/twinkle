@@ -521,10 +521,13 @@ fn found_in(result: UnitResult, entry: String) Found {
             interface: p.interface,
             own_types: p.own_types,
             unused_imports: p.unused_imports,
-            env: if p.interface.path == entry {
-              p.env
-            } else {
-              .None
+            env: case p.body {
+              .Open(env) => if p.interface.path == entry {
+                .Some(env)
+              } else {
+                .None
+              },
+              .Closed(_) => .None,
             },
           }
         },

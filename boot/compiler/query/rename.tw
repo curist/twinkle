@@ -117,9 +117,6 @@ pub fn rename(
     return .{ cache: snap.cache, edits: .Ok([]) }
   }
 
-  // Several of the steps go through them.
-  snap.cache = references.with_indexes(snap, byte_offset)
-
   plan := Rename.{
     target,
     new_name,

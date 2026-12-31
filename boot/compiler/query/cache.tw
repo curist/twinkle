@@ -21,6 +21,7 @@ use compiler.lower_core
 use compiler.query.interface.{ModuleInterface, OwnType}
 use compiler.query.occurrences
 use compiler.query.type_registry
+use compiler.query.uses.{Uses}
 use compiler.resolver
 use compiler.resolver.{OwnMethod, ResolvedEnv}
 use compiler.unused_imports.{UnusedImportResult}
@@ -64,10 +65,17 @@ pub type Published = .{
   // Those on types of other modules. No other module of a program may have them too.
   methods: Vector<OwnMethod>,
   unused_imports: UnusedImportResult,
-  // The environment of the module, with the needs of its functions. It is larger than all else, so it is
-  // only there if somebody looks into the module.
-  env: ResolvedEnv?,
+  body: Body,
   origin: Origin,
+}
+
+/// What is kept for requests that look into a module, and for searches.
+pub type Body = {
+  // Somebody looks into the module, so the store has all that the check found. This is the environment, with the needs
+  // of the functions.
+  Open(ResolvedEnv),
+  // Nobody does. All else is thrown away, see `check_again`.
+  Closed(Uses),
 }
 
 /// What a module was checked with. `members` are the modules of its unit, and `imports` the interfaces that these import.
@@ -389,6 +397,20 @@ pub fn last_published(store: Store, module: String) Published? {
   store.published[module].map(fn(last) { last.value })
 }
 
+/// The uses in the syntax tree that `latest_parsed` has. Only a closed module without errors has them.
+pub fn uses_of_parsed(store: Store, module: String) Uses? {
+  last := try store.published[module]
+
+  if !store.is_of_parsed(module, try last.right_at) {
+    return .None
+  }
+
+  case last.value.body {
+    .Closed(uses) => .Some(uses),
+    .Open(_) => .None,
+  }
+}
+
 /// Whether the last check of the module found no errors, and nothing has made it outdated.
 pub fn is_right(store: Store, module: String) Bool {
   store.published[module].and_then(fn(last) { last.right_at }).is_some()
@@ -555,10 +577,14 @@ pub fn get_published(store: Store, module: String, key: Int) Published? {
   }
 }
 
-/// Whether the store has all that the check with `typed_key` found, or it is hidden.
-pub fn has_results(store: Store, module: String, typed_key: Int) Bool {
-  store.typed[module].map(fn(typed) { typed.key == typed_key }).unwrap_or(false)
-    or store.hidden_results(module, typed_key).is_some()
+/// What the check with `typed_key` found. It can be hidden.
+pub fn checked_with(store: Store, module: String, typed_key: Int) CheckResult? {
+  store.typed[module]
+    .filter(fn(typed) { typed.key == typed_key })
+    .or_else(fn() {
+      store.hidden_results(module, typed_key).map(fn(found) { found.typed })
+    })
+    .map(fn(typed) { typed.value })
 }
 
 fn hidden_results(store: Store, module: String, typed_key: Int) Results? {

@@ -66,10 +66,6 @@ fn module_of(key: occ.SymbolKey) String? {
   }
 }
 
-fn index_of(store: cache.Store, module: String) occ.OccurrenceIndex? {
-  semantic.occurrences_for_modules(store, [module]).indexes.get(0)
-}
-
 fn enclosing_item(module: Module, offset: Int) Int? {
   for item, i in module.items {
     if item.item_span().contains(offset) {
@@ -290,7 +286,7 @@ fn has_broken_import(store: cache.Store, path: String, deps: Vector<String>) Boo
 // Whether the old name is somewhere in the file without anything that says what it means, where
 // it could mean the symbol.
 fn has_unknown_use(r: Rename, store: cache.Store, parsed: cache.ParsedModule, path: String) Bool {
-  index := case index_of(store, path) {
+  index := case semantic.occurrences_of(store, path) {
     .Some(found) => found,
     .None => return true,
   }
@@ -461,7 +457,10 @@ pub fn check_names(r: Rename, store: cache.Store, edits: Vector<FileEdit>) Check
       continue
     }
 
-    indexes := (index_of(store, file.path), index_of(after.cache, file.path))
+    indexes := (
+      semantic.occurrences_of(store, file.path),
+      semantic.occurrences_of(after.cache, file.path),
+    )
 
     case indexes {
       (.Some(old), .Some(new)) => case r.first_change(file, old, new) {

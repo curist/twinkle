@@ -22,11 +22,13 @@ use compiler.query.cache
 use compiler.query.files.{ModuleInput}
 use compiler.query.fingerprint
 use compiler.query.interface.{ModuleInterface, OwnType}
+use compiler.query.occurrence_build
 use compiler.query.progress
 use compiler.query.spent
 use compiler.query.spent.{Spent}
 use compiler.query.stage_runner.{Runner}
 use compiler.query.test_imports
+use compiler.query.uses
 use compiler.resolver.{OwnMethod, ResolveResult, ResolvedEnv, extract_exports_for_module}
 use compiler.signature_needs
 use compiler.test_blocks
@@ -34,6 +36,7 @@ use compiler.unused_imports
 use compiler.unused_values
 use lib.query.keys
 use lib.source.diagnostics as diag
+use lib.source.identity
 use lib.source.overlay
 use lib.source.rewrite as rewrites_mod
 
@@ -509,10 +512,10 @@ fn to_publish(
       fingerprint: fingerprint.fingerprint_interface(canonical, exports, acts_on_load),
     },
     own_types: own_types(settled.env),
-    env: if unit.is_wanted {
-      .Some(settled.env)
+    body: if unit.is_wanted {
+      .Open(settled.env)
     } else {
-      .None
+      closed(canonical, input.parsed, checked)
     },
     methods,
     unused_imports: unit.unused_imports_of(input),
@@ -525,6 +528,13 @@ fn to_publish(
       imports: unit.interfaces,
     },
   }
+}
+
+fn closed(canonical: String, parsed: cache.ParsedModule, checked: CheckResult) cache.Body {
+  uri := identity.from_path(canonical).uri
+  .Closed(
+    uses.from_occurrences(occurrence_build.occurrences(canonical, uri, parsed.module, checked)),
+  )
 }
 
 fn own_types(env: ResolvedEnv) Vector<OwnType> {
@@ -589,9 +599,16 @@ pub fn published_before(unit: Unit, key: Int) UnitResult? {
   published := collect canonical in unit.members {
     found := try unit.store.get_published(canonical, key)
 
-    if unit.is_wanted
-      and !(found.env.is_some() and unit.runner_of(canonical, key).has_results(unit.store)) {
-      return .None
+    case (found.body, unit.is_wanted) {
+      (.Open(_), _) => {
+        checked := try unit.runner_of(canonical, key).checked_before(unit.store)
+
+        if !unit.is_wanted {
+          found.body = closed(canonical, found.origin.parsed, checked)
+        }
+      },
+      (.Closed(_), true) => return .None,
+      (.Closed(_), false) => {},
     }
 
     found
