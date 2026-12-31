@@ -51,7 +51,7 @@ MISTAKES = [
     ('other programs get the sockets', 'names', 'twinkle_files.c', r'\n  if \(fd >= 0\) fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
     ('other programs get the pipe of a name', 'names that nobody finds', 'twinkle_files.c', r'made && i < 2; i\+\+\) marked', 'made && i < 1; i++) marked'),
     ('a slow name stops all tasks', 'names', 'twinkle_net.c', r'\n  numeric\.ai_flags \|= AI_NUMERICHOST;', ''),
-    ('bytes are copied with the lock', 'suite', 'twinkle_net.c', r'use\(o\);\n( +bytes = copy = .*)\n +if \(!leave\(o\)\) has_turn = false;', r'\1'),
+    ('bytes are copied with the lock', 'suite', 'twinkle_net.c', r'use\(o\);\n( +bytes = copy = .*\n) +if \(!leave\(o\)\) \{', r'\1      if (false) {'),
     ('a listener does not rest', 'too many files', 'twinkle_net.c', r'tw_rest\([^;]*;', '', 'linux'),
     ('a socket takes the place of the output', 'no output', 'twinkle_output.c', r'open\("/dev/null", O_RDWR\) != fd', 'false'),
 ]

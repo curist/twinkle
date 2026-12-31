@@ -64,6 +64,7 @@ struct child {
 #define check_ends(w)
 #define check_books()
 #define check_asker()
+#define check_asks()
 #define check_children_before(side)
 #define check_has_left(w)
 #define check_is_in_line(w)
@@ -206,7 +207,8 @@ uint64_t tw_in_ms(int64_t ms) {
 }
 
 static const struct tw_outside outside;
-static bool needs_somebody(void) { return !asker.waits && (heap_count || source_count); }
+static bool somebody_waits(void) { return heap_count || source_count; }
+static bool needs_somebody(void) { return !asker.waits && somebody_waits(); }
 
 static struct tw_wait new_wait(uint64_t until) {
   tw_outside = &outside;
@@ -405,6 +407,7 @@ static __attribute__((noinline)) int wait_for_system(int ms, uint64_t until, int
   asker.until = until;
   asker.count = count;
   asker.asks_too_little = asker.was_told = false;
+  check_asks();
   tw_unlock_tasks();
   tw_outside_begin();
   tw_check_outside();
@@ -424,7 +427,8 @@ static __attribute__((noinline)) int wait_for_system(int ms, uint64_t until, int
 
 static bool is_due(void) { return ready_count || (heap_count && (heap[0]->pauses || heap[0]->until <= tw_nanoseconds())); }
 
-// Until something is due, or a task is ready.
+// Until something is due, or a task is ready. Or until nobody waits any more: another thread can end the last wait, and only a thread that
+// comes back ends the program.
 static void ask_the_system(void) {
   if (tw_has_other_threads() && alarm_pipe[0] < 0) make_alarm();
   do {
@@ -459,7 +463,7 @@ static void ask_the_system(void) {
       if (events & ~POLLIN && wants(&s->out)) serve(&s->out);
       ask_for(s);
     }
-  } while (!is_due() && !tw_somebody_is_ready());
+  } while (!is_due() && !tw_somebody_is_ready() && somebody_waits());
 }
 
 static void look_outside(void) {

@@ -114,6 +114,11 @@ static void check_books(void) {
   }
 }
 
+// This would never come back.
+static void check_asks(void) {
+  if (!heap_count && !source_count) wrong("a thread waits for the system, and nobody waits for anything");
+}
+
 // Another thread waits for the system, and nobody will tell it to come back. Whenever the lock is given back, what it knows has to do.
 static void check_asker(void) {
   if (!asker.waits || asker.was_told || asker.asks_too_little) return;

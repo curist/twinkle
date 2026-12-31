@@ -182,6 +182,42 @@ case args[1] {
   },
   "connections" => println(with_server("127.0.0.1")),
   "names" => println(with_server("localhost")),
+  // Two wait for the system, and the second one begins while a thread asks for the first. Then both waits end because of somebody else.
+  // Nobody waits for anything any more, and the program has to end.
+  "closed by others" => {
+    l := must(net.listen("127.0.0.1", 0))
+    connect := fn() {
+      (must(net.connect("127.0.0.1", l.port(), 60000)), must(l.accept().ok_or("nobody")))
+    }
+    closed := 0
+    sum := 0
+    for _ in 0..40 * count {
+      pairs := [connect(), connect()]
+      readers := collect pair in pairs {
+        (a, _) := pair
+        reader := Task.spawn(fn() { a.read(1, 60000).is_err() })
+
+        // The reader mostly waits after this. If it comes later, it learns that the connection is closed. Without the sum, the C compiler
+        // would leave out the work.
+        sum = sum + calculate(300000)
+        reader
+      }
+      for pair, i in pairs {
+        (a, b) := pair
+        a.close()
+
+        // This thread goes on with the reader, before the one that asks the system has come back. That one finds that nobody waits
+        // any more while this one still works.
+        if readers[i].await() {
+          closed = closed + 1
+        }
+        b.close()
+      }
+      sum = sum + calculate(300000)
+    }
+    l.stop()
+    println("${closed} ${sum}")
+  },
   "everything" => println(
     all_of(fn(k) {
       case k % 3 {

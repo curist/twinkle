@@ -528,8 +528,10 @@ const char *tw_net_write(int64_t id, const char *bytes, size_t length, int64_t m
     if (!copy) {
       use(o);
       bytes = copy = copy_of(bytes, length);
-      if (!leave(o)) has_turn = false;
-      continue;
+      if (!leave(o)) {
+        has_turn = false;
+        continue;
+      }
     }
     enum tw_outcome outcome = tw_wait_for(&o->source, out, until, has_turn);
     has_turn = outcome == TW_READY;

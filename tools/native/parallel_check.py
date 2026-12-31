@@ -37,7 +37,7 @@ sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
 
 MEET = ['without room', 'little room', 'much room', 'tree', 'circle', 'cells', 'values', 'ends', 'closing', 'one for all', 'work']
-OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'connections', 'names', 'everything']
+OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'connections', 'names', 'closed by others', 'everything']
 MANY = ['one by one', 'started at once', 'waiting at once', 'in groups', 'channels', 'values', 'results', 'results that nobody wants', 'open channels',
         'circles', 'failures', 'failures that nobody wants']
 # How each case of ends.tw ends: its code, the first line of what it writes for errors, a function in the trace, and what it prints
@@ -104,8 +104,10 @@ MISTAKES = [
      'has the lock of the scheduler'),
     ('nobody tells the thread that waits about a new sleeper', '8 threads', 'two sleepers', 'twinkle_wait.c', r'if \(w->until < asker\.until\) asker\.asks_too_little = true;', '',
      'nobody comes back in time'),
-    ('nobody tells the thread that waits about a new connection', '8 threads', 'connections', 'twinkle_wait.c', r'(return;\n)  asker\.asks_too_little = true;(\n  if \(events\))', r'\1\2',
+    ('nobody tells the thread that waits about a new connection', '8 threads', 'closed by others', 'twinkle_wait.c', r'(return;\n)  asker\.asks_too_little = true;(\n  if \(events\))', r'\1\2',
      'nobody asks the system'),
+    ('a thread asks the system although nobody waits any more', '8 threads', 'closed by others', 'twinkle_wait.c', r' && somebody_waits\(\)\);', ');',
+     'nobody waits for anything'),
     # Ending.
     ('others print while one ends the program', '8 threads', 'error', 'twinkle_output.c', r'(void tw_keep_output\(void\) \{\n)  flockfile\(stdout\);', r'\1', 'prints while another one ends the program'),
     ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock'),
