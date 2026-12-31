@@ -1,0 +1,118 @@
+// For places_check.py: something of each kind that the runtime holds, while other tasks make objects.
+type Tree = .{ name: String, left: Tree?, right: Tree? }
+
+fn tree(name: String, depth: Int) Tree {
+  if depth == 0 {
+    .{ name, left: .None, right: .None }
+  } else {
+    .{
+      name: "${name}${depth}",
+      left: .Some(tree("${name}l", depth - 1)),
+      right: .Some(tree("${name}r", depth - 1)),
+    }
+  }
+}
+
+fn count(t: Tree) Int {
+  below := case t.left {
+    .Some(l) => count(l),
+    .None => 0,
+  }
+    + case t.right {
+      .Some(r) => count(r),
+      .None => 0,
+    }
+  below + t.name.len()
+}
+
+// Of the top level, so in globals.
+kept := tree("kept", 5)
+cell := Cell.new([tree("cell", 1)])
+gate: Channel<Tree> = Channel.bounded(1)
+
+fn work(n: Int) Int {
+  sum := 0
+  for i in 0..n {
+    sum = sum + count(tree("${i}", 3))
+    Task.yield()
+  }
+  sum
+}
+
+for round in 0..4 {
+  // These wait in the middle of an update of a cell of their own, far more of them than there are stacks.
+  inside := collect n in 0..6 {
+    Task.spawn(fn() {
+      own := Cell.new([tree("own${n}", 1)])
+      own.update(fn(all) {
+        case gate.recv() {
+          .Some(t) => all.append(t),
+          .None => all,
+        }
+      })
+      own.get().map(count)
+    })
+  }
+
+  // Nobody asks for these errors before the end, and nobody can ask for the first one.
+  Task.spawn(fn() Int {
+    if round < 9 {
+      error("nobody asks")
+    } else {
+      1
+    }
+  })
+  failed := Task.spawn(fn() Int {
+    if round < 9 {
+      error("kept ${round}")
+    } else {
+      1
+    }
+  })
+
+  // Several wait for one that fails, so its error is on the way to them while others have their turns.
+  slow := Task.spawn(fn() Int {
+    println("${work(3)}")
+    if round < 9 {
+      error("on the way ${round}")
+    } else {
+      1
+    }
+  })
+  wait := collect _ in 0..5 {
+    Task.spawn(fn() {
+      case slow.try_await() {
+        .Ok(n) => "ok ${n}",
+        .Err(m) => m,
+      }
+    })
+  }
+  busy := collect n in 0..5 {
+    Task.spawn(fn() { work(4 + n) })
+  }
+  for n in 0..6 {
+    gate.send(tree("sent${n}", 2))
+    Task.yield()
+  }
+  println(
+    "${collect t in inside {
+      t.await()
+    }}",
+  )
+  println(
+    "${collect t in wait {
+      t.await()
+    }} ${collect t in busy {
+      t.await()
+    }}",
+  )
+  case failed.try_await() {
+    .Ok(n) => println("${n}"),
+    .Err(m) => println(m),
+  }
+  cell.update(fn(all) {
+    println("${count(tree("in an update", 7))}")
+    all.append(tree("more", round))
+  })
+}
+println("${count(kept)} ${cell.get().map(count)}")

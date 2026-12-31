@@ -207,8 +207,8 @@ bool tw_holds_up(struct tw_thread *t, bool same_turn);
 // For system/ranges.c: called when a stack is about to be copied aside, or back.
 extern void (*tw_while_copying)(bool aside);
 #endif
-// Shows the collector the stack of a task that waits, wherever it is.
-void tw_look_at_stack(const struct task *t, void (*words)(char *from, char *to));
+// Shows the collector the stack of a task that waits, wherever it is, and the place of a reference in the state at its end.
+void tw_look_at_stack(const struct task *t, void (*place)(tw_ref *), void (*words)(char *from, char *to));
 
 // twinkle_loop.c. The task that runs has ended.
 _Noreturn void tw_end_task(void);

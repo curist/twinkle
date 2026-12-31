@@ -103,16 +103,16 @@ A second review of the collector came to the same order independently. It would 
 | --- | --- |
 | Fields and elements of objects | By the table of types. Also in objects with a pin, in large ones, and in the copies themselves. What is no object stays: null, small numbers in place of an address, and what is outside of the heap, such as `no_value` in `twinkle_tasks.c` |
 | Globals | `tw_globals`. In the C of the compiler no reference in a variable is missing there |
-| `value`, `failure`, `seen_as` of each `struct task`, also of the top level | `tw_each_task_root` gives the **values** today. It has to give the places. The value of one task can be in several: who waits gets it too |
+| `value`, `failure`, `seen_as` of each `struct task`, also of the top level | `tw_each_task_place` gives the places. The value of one task can be in several: who waits gets it too |
 | `failure` in `unasked` | The same |
 | `of` in `unasked` | Keeps nothing alive, so no list of roots has it. `tw_forget_failures` clears it if the task is gone, and after that it has to be corrected |
-| `cells_in_update` in the state of a stack | **Nobody looks at it today.** The code around keeps the object on the stack, which would pin it. It is better to correct it than to rely on that. Each state has one: of threads, waiting tasks, and copies |
+| `cells_in_update` in the state of a stack | Each state has one: of threads, waiting tasks, and copies. The code around it keeps the object on the stack too, but the place is corrected in any case |
 
 **No address, or not at that time.**
 
 | Where | Why |
 | --- | --- |
-| Stack of a scheduler loop while a task runs on its thread | It is **not** searched, on any branch. In `give_turn` only a `struct task` is on it then, which is not an object. A reference there would be lost already today if it were the only one, and with moving in any case. So this needs a note at `give_turn`, and the search below |
+| Stack of a scheduler loop while a task runs on its thread | It is **not** searched, on any branch. In `give_turn` only a `struct task` is on it then, which is not an object. A reference there would be lost already today if it were the only one, and with moving in any case. A note at `give_turn` says so, and the search below would find one |
 | Room for new objects (`next`, `limit`) of each thread | Closed before a collection. No thread may keep a room in a block that is emptied |
 | Queues of tasks, waits, sources, connections, processes, `late` | They have a `struct task` and other memory from `malloc`, also those in a channel. What a connection writes was copied |
 | The way from a `Task` to its `struct task` (`runs`) | The same. `seen_as` is the way back |
@@ -133,19 +133,25 @@ of the markers (`parallel-marking`) have to be empty before anything moves.
 
 A build for tests can find every place in a second way: it goes through all memory of the program that can be written, and names each word that is the address of an object that is alive. After a move there must be none that leads to an old place.
 
-**It works, and before anything moves.** Tried on macOS with a copy of the runtime of `lighter-tasks`, after marking in each collection, with 27 programs about tasks, channels, cells, connections, files and globals. All
-threads were in use, and only 4 ranges for stacks. It found the places in the tables above, also `of` and `cells_in_update`, which are in no list of roots. Besides these there were only old values: behind the end of `unasked`,
-in the parts of stacks that are not in use, and `room` in the state of stacks without a turn, which is written before its next use. It did not meet `reads`, `failure` of a `struct task`, or a waiting stack with cells in update. These are in the tables because of the code,
-and need a program each.
+**It is a test already**, before anything moves: `tools/native/places_check.py`, with the search in `tools/native/system/forgotten_places.h`. In each collection, after marking, it compares what it finds with `each_place` in
+`twinkle_heap.c`, the same list that a move corrects. Anything else ends the program. A program of its own has something of each kind, and the test leaves out one kind after the other to see that the search finds it. It also runs other native
+programs, with few ranges for stacks so that copies are made, and with several threads that mark together.
+
+Besides the places in the tables above there are only old values, which the search has in a list: behind the end of `unasked`, in the parts of stacks that are not in use, and `room` in the state of stacks without a turn, which is
+written before its next use.
 
 What it needs, and what it cannot see:
 
-- Free memory has old addresses. What `malloc` got back has to be overwritten (`MallocScribble` on macOS, `MALLOC_PERTURB_` on Linux), and the part of a stack below its place left out, as well as the tables of the collector.
-- It finds only what a program does in the test. So it runs with all native programs, with few ranges for stacks so that copies are made, and with collections at many moments.
+- Free memory has old addresses. So a build with the search overwrites what goes back to `malloc`. The part of a stack below its place is left out, as well as the tables of the collector.
+- It finds only what a program does in the test.
 - It does not find an address **outside** of its object. For that, moved objects are overwritten, so that a use of the old place shows.
-- A number can look like an address. That probably happened once, in memory of a system library that the program does not use, in the first collection of two programs. It did not come again in 16 short runs, and its cause is not proven.
+- **A number can look like an address.** A library of macOS that every program has in its memory contains a table with the number `0x9000000000`, twice, in memory that can be written. Once in about ten runs macOS reserves the heap at exactly this address, and then
+  the number is the address of the first object. No program reads this table, and nobody would change it in a move. For the test it was a mistake by chance. It does not leave out that memory, because a real address could be there too. Instead its heap begins at an address that is not
+  round, a fixed distance behind what the system gives, and no table has such a number.
+- `reads` of a thread is a pin, so the search does not ask for it. `shared_heap_check.py` has a case in which nothing else leads to the object.
 
-It should be the first step of building, as a permanent test: its list of allowed places is this table, and anything else is a mistake.
+**With the newer branches.** Marking by several threads adds no place: a thread that helps does it on its own stack, below the place where it stopped, so nothing there counts, and the stacks of the markers are empty afterwards. The copy of
+a stack is shown to the collector in place of the stack, with the state at its end, by `tw_look_at_stack`. So both its words and its `cells_in_update` are covered.
 
 ## Risks
 
@@ -167,7 +173,7 @@ It should be the first step of building, as a permanent test: its list of allowe
 
 | | Step | Gate |
 | --- | --- | --- |
-| [ ] | 1. The [search](#a-search-for-forgotten-places) as a test, on macOS and Linux. `tw_each_task_root` gives places, with `of` and `cells_in_update` | The search finds nothing outside of the table, and names a place that was left out on purpose |
+| [x] | 1. The [search](#a-search-for-forgotten-places) as a test, on macOS and Linux. `tw_each_task_place` gives places, with `of` and `cells_in_update` | The search finds nothing outside of the table, and names a place that was left out on purpose |
 | [ ] | 2. Note pins, and choose blocks without moving | The numbers above |
 | [ ] | 3. Copy and correct, forced in tests | No mistake in random programs, each mistake above noticed |
 | [ ] | 4. Use it before a program ends | `gaps`, and the build of the compiler with 1000 MB |

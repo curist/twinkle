@@ -268,7 +268,7 @@ struct tw_state {
 #endif
   // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw. What is before them must not move the rest.
   _Alignas(16) int32_t was_replace, dict_order_index, dict_removed_index;
-  // The cells that the task is updating, see boot/compiler/codegen/emit/cell_update.tw. The collector finds them on the stack.
+  // The cells that the task is updating, see boot/compiler/codegen/emit/cell_update.tw.
   tw_ref cells_in_update;
   // Between the two calls that read a file into the linear memory.
   char *open_file;
@@ -733,8 +733,10 @@ TW_INLINE bool tw_is_value(tw_ref r) { return !r || tw_is_i31(r) || (TW_TYPE(r) 
 // `proc.exit`. As with JavaScript, it is an error with this message in a task.
 _Noreturn void tw_exit_here(int code, const char *message);
 
-// Calls `reference` with all that the scheduler holds, and `words` with the stack of each task that does not run.
-void tw_each_task_root(void (*reference)(tw_ref), void (*words)(char *from, char *to));
+// All that the scheduler has of objects: calls `place` with each place that holds a reference, `weak` with those that keep nothing alive,
+// and `words` with the stack of each task that does not run. A place that nobody shows here is forgotten when an object moves, see
+// docs/plans/moving-objects.md.
+void tw_each_task_place(void (*place)(tw_ref *), void (*weak)(tw_ref *), void (*words)(char *from, char *to));
 // After marking.
 void tw_forget_failures(bool (*is_alive)(tw_ref));
 

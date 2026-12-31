@@ -34,7 +34,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, RUNTIME, SHARE_SOON, builder, copy_of_runtime, jobs, limited, natively, not_killed, often, outcome, read_c, write_c
+from check import HERE, ROOT, RUNTIME, SHARE_SOON, builder, copy_of_runtime, included, jobs, limited, natively, not_killed, often, outcome, read_c, write_c
 
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
@@ -72,7 +72,7 @@ BUILDS = {
     # Nearly each turn moves a stack, and who waits is often in the line of a range (twinkle_ranges.c).
     'shared stacks': ['-O2', '-DTW_THREADS=8', '-DTW_RANGES=3', '-DTW_COUNT_TURNS', SMALL_STACKS, *LOOKS],
     'as many as a program has': ['-O2'],
-    'owners of numbers': ['-O2', '-DTW_THREADS=8', *LOOKS, f'-include{HERE}/system/numbers.h'],
+    'owners of numbers': ['-O2', '-DTW_THREADS=8', *LOOKS, *included('numbers.h')],
 }
 # Which of them each program has. A random one is there for what nobody thought of, and needs little.
 HAS = {'meet': ['one thread', '3 threads', '8 threads', 'shared stacks', 'as many as a program has', 'thread sanitizer'],

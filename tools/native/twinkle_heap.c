@@ -136,7 +136,7 @@ void tw_close_room(struct tw_thread *thread) {
 
 // After `trace`, only what is alive is known.
 static bool is_marked(tw_ref r) { return tw_collector_is_sound_reference(heap, (int64_t)r); }
-static void add_reference(tw_ref r) { tw_collector_add_root(heap, (int64_t)r); }
+static void add_place(tw_ref *at) { tw_collector_add_root(heap, (int64_t)*at); }
 static void add_words(char *from, char *to) { tw_collector_add_words(heap, (int64_t)from, (int64_t)to); }
 
 // The stack of a thread that is outside. A call writes numbers there meanwhile, such as its answers. No reference changes, so any
@@ -156,6 +156,17 @@ static void add_words_outside(char *from, char *to) {
 #else
 #define add_words_outside add_words
 #endif
+
+// All places of references that are not in objects, while all threads stand still. `weak` gets those that keep nothing alive, and
+// `words` the stacks of tasks that wait. What the threads have on their stacks and in registers is not among these: there an
+// address cannot be told from a number.
+static void each_place(void (*place)(tw_ref *), void (*weak)(tw_ref *), void (*words)(char *, char *)) {
+  for (uint32_t i = 0; i < tw_global_count; i++) place(tw_globals[i]);
+  for (struct tw_thread *t = tw_threads; t; t = t->next) place(&t->stack->cells_in_update);
+  tw_each_task_place(place, weak, words);
+}
+static void no_words(char *from, char *to) {}
+static void no_place(tw_ref *at) {}
 
 // ── Collections ───────────────────────────────────────────────────────────────────────────
 
@@ -177,10 +188,9 @@ _Noreturn static void mistake(const char *what, int64_t at) {
   tw_exit(70);
 }
 
-static void check_reference(tw_ref r) {
-  if (!tw_collector_is_sound_reference(heap, (int64_t)r)) mistake("a task or a channel holds an object that was freed", 0);
+static void check_place(tw_ref *at) {
+  if (!tw_collector_is_sound_reference(heap, (int64_t)*at)) mistake("a global or a task refers to an object that was freed", 0);
 }
-static void check_no_words(char *from, char *to) {}
 
 static void check_before(void) {
   for (const struct tw_thread *t = tw_threads; t; t = t->next) {
@@ -189,13 +199,17 @@ static void check_before(void) {
   tw_collector_know_new_objects(heap);
   int64_t broken = tw_collector_broken_object(heap);
   if (broken) mistake("an object is not complete, or refers to one that was freed", broken);
-  for (uint32_t i = 0; i < tw_global_count; i++) {
-    if (!tw_collector_is_sound_reference(heap, (int64_t)*tw_globals[i])) {
-      mistake("a global refers to an object that was freed", 0);
-    }
-  }
-  tw_each_task_root(check_reference, check_no_words);
+  each_place(check_place, no_place, no_words);
 }
+
+// For tests that look for places which `each_place` does not have.
+#ifdef TW_SEARCH
+#define TW_SEARCHES_HERE
+#include "forgotten_places.h"
+#else
+static void search_for_places(void) {}
+static void say_what_was_searched(void) {}
+#endif
 
 // While all other threads stand still. Clang may keep only an address in the middle of an object on a stack, or the one
 // behind it, which `add_words` knows. All registers that a function may change were saved by its callers.
@@ -206,13 +220,12 @@ static __attribute__((noinline)) void collect(void) {
   for (struct tw_thread *t = tw_threads; t; t = t->next) tw_close_room(t);
   tw_collector_begin(heap);
   if (options.check) check_before();
-  for (uint32_t i = 0; i < tw_global_count; i++) tw_collector_add_root(heap, (int64_t)*tw_globals[i]);
   for (struct tw_thread *t = tw_threads; t; t = t->next) {
     add_words((char *)t->registers, (char *)(t->registers + TW_SAVED_REGISTERS));
     add_words((char *)&t->reads, (char *)(&t->reads + 1));
     (t->doing == TW_IS_OUTSIDE ? add_words_outside : add_words)(t->place, (char *)t->stack);
   }
-  tw_each_task_root(add_reference, add_words);
+  each_place(add_place, no_place, add_words);
   tw_mark(heap);
   tw_forget_failures(is_marked);
   if (options.check) {
@@ -220,6 +233,7 @@ static __attribute__((noinline)) void collect(void) {
     int64_t unknown = tw_collector_unknown_object(heap);
     if (unknown) mistake("something was marked that is no object", unknown);
   }
+  search_for_places();
   uint64_t used = (uint64_t)tw_collector_sweep(heap);
   if (options.check) tw_collector_fill_dead(heap);
 
@@ -308,6 +322,7 @@ void tw_start_heap(void) {
 }
 
 void tw_end_heap(void) {
+  say_what_was_searched();
   if (!options.stats) return;
   fprintf(stderr, "collections: %" PRIu64 ", all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB of %zu, work was shared: %" PRIu64 " times\n",
           stats.collections, (double)stats.ns / 1e6, (double)stats.longest_ns / 1e6,

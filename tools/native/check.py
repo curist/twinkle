@@ -21,6 +21,7 @@ sanitizer for addresses.
 A program that needs a host function without a version in C has failed, like any other that cannot be built.
 """
 import argparse
+import hashlib
 import os
 import platform
 import re
@@ -56,6 +57,13 @@ SHARE_SOON = ['-DTW_MARKED_ALONE=2', '-DTW_MARKED_AT_ONCE=3', '-DTW_LEAST_TO_SHA
 RUNTIME = ['build.sh', *sorted(f for f in os.listdir(HERE) if re.fullmatch(r'twinkle\w*\.[ch]', f))]
 # Copies of build.sh are not beside the compiler.
 os.environ.setdefault('TWK', f'{ROOT}/target/twk')
+
+
+def included(name):
+    """Options to put the header `name` of the folder `system` into each file of a program. The store of what was compiled knows the options and
+    not what is in such a file, so they also say that."""
+    with open(f'{HERE}/system/{name}', 'rb') as f:
+        return [f'-include{HERE}/system/{name}', f'-DTW_INCLUDED={int(hashlib.sha256(f.read()).hexdigest()[:12], 16)}']
 
 
 def builder(twk):

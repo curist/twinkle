@@ -184,6 +184,8 @@ static void take_along(struct tw_state *from, struct tw_state *to) {
 }
 
 // With the lock, before and after. In between others have it. Nothing happens if another task runs where this one has its stack.
+// While the task runs, nobody searches the stack here, neither for what is alive nor for what must not move. So there can be no reference to an
+// object in any function between `loop` and `tw_switch`.
 static void give_turn(struct task *t) {
   bool starts = t->state == NOT_STARTED;
 #ifdef TW_CHECK_STOPS
