@@ -11,10 +11,10 @@ args := proc.args()
 count := Int.from_string(args[2]).unwrap()
 folder := args[3]
 
-fn must<T, E>(r: T!E) T {
+fn must<T, E: Stringify>(r: T!E) T {
   case r {
     .Ok(v) => v,
-    .Err(_) => error("something has failed"),
+    .Err(e) => error("${e}"),
   }
 }
 
@@ -248,13 +248,13 @@ case args[1] {
       back: Channel<Int> = Channel.new()
       _ := Task.spawn(fn() {
         for x in there {
-          must(back.send(x + 1))
+          must(back.send(x + 1).map_err(fn(_) { "a channel is closed" }))
         }
       })
       Task.spawn(fn() {
         n := 0
         for !stop.get() {
-          must(there.send(n))
+          must(there.send(n).map_err(fn(_) { "a channel is closed" }))
           if must(back.recv().ok_or("closed")) != n + 1 {
             error("another one's number")
           }

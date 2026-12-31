@@ -153,11 +153,16 @@ fn test_after_what_it_needs() Result<Void, String> {
 
 fn test_one_task_goes_in_order() Result<Void, String> {
   order: Cell<Vector<Int>> = Cell.new([])
-  parts.after(
-    needs_of(40),
-    fn(i, _) {
-      order.update(fn(o) { o.append(i) })
-      i
+  _ := in_parts(
+    1,
+    fn() {
+      parts.after(
+        needs_of(40),
+        fn(i, _) {
+          order.update(fn(o) { o.append(i) })
+          i
+        },
+      )
     },
   )
   assert.equal(
@@ -192,7 +197,7 @@ fn test_rests_in_order() Result<Void, String> {
   want := collect i in 0..40 {
     (i, 10 * i)
   }
-  try assert.equal(work(), want)
+  try assert.equal(in_parts(1, work), want)
   try assert.equal(
     order.get(),
     want.flat_map(fn(both) {
