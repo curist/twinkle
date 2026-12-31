@@ -1092,6 +1092,18 @@ declared or defined on both sides. `tools/native/agree_check.py` tests this with
 `twk`: it has its input, output, signals and exit code. The program stays in the store, so a program that did not change starts without compiling or linking. [`twk test`](test-blocks.md) builds
 in the same way. Without a C compiler both end with the same message as a build. An `extern` for JavaScript is an error, as in each native build. The version with Deno still runs Wasm.
 
+How it works:
+
+- **What is kept.** A linked program is in the store as `KEY.program`. The key has the keys of all its objects, the compiler, the options, and what the linker gets after them. Twinkle and C of an unchanged program are
+  made each time, since that is how `twk` finds the key, but clang is only asked for its version. Programs count for the limit of the store like objects.
+- **C libraries.** A program that links one is linked each time: the file of the library can be another one, and only the linker knows which one it takes.
+- **`exec`.** The program becomes the process that was `twk`. So whoever started `twk` has the terminal, signals and exit code of the program without anybody in between, and the memory of the compiler
+  is free. `proc.args()` starts with the path of the source as on Wasm.
+- **Several at once.** A program moves into the store when it is complete. If another build removes it before it starts, `twk` builds again. A program that runs needs its file no more, also not for a trace.
+- **Variables for the runtime**, such as `TW_HEAP_MB`, count for `twk` as well as for the program.
+
+`tools/native/run_check.py` checks this.
+
 The price is the time after a change, which is mostly clang. Machine code of our own could take its place later, behind the same command. That is a survey for some later time, see its
 [outline](../plans/machine-code.md). What is known so far:
 
@@ -1109,7 +1121,7 @@ The price is the time after a change, which is mostly clang. Machine code of our
 Machine code of our own keeps the runtime of native programs: collector, tasks on all cores, C libraries. The collector finds references on stacks without help, so a code generator needs no maps of
 them. The inline functions of `twinkle.h`, for example for allocating, have to be calls or be written by the generator.
 
-To compare with, measured on a busy machine: `twk run` of a small program on V8 takes 0.3 s. Building it with zig and starting it takes 1.1 s after a change and 0.4 s when nothing changed. Three
+To compare with, measured on a busy machine: `twk run` of a small program on V8 takes 0.3 s. Building it with zig and starting it takes 1.1 s after a change and 0.2 s when nothing changed. Three
 small programs needed this much processor time:
 
 | | Native, `-O2` | V8 | Wasmtime with its copying collector |
