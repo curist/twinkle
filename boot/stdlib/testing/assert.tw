@@ -18,23 +18,22 @@ pub fn fail<T>(msg: String) Result<T, String> {
   .Err(msg)
 }
 
-/// Run `check` for each case, and pass when all of them do. One that fails does not hide the
-/// others: the message has the name of each and what was wrong.
-pub fn each<T>(cases: Vector<T>, name: fn(T) String, check: fn(T) Result<Void, String>) Result<
-  Void,
-  String,
-> {
-  wrong := collect c in cases {
-    case check(c) {
+/// Pass when all results are `.Ok`. Each has the name of its case, and a case that fails does not hide the
+/// others: the message names every one of them. The results usually come from a `collect`:
+/// `try assert.all(collect (text, n) in cases { (text, assert.equal(parse(text), n)) })`.
+/// A `try` in the `collect` leaves the test at once, so several checks of a case belong into a function.
+pub fn all(results: Vector<(String, Result<Void, String>)>) Result<Void, String> {
+  wrong := collect (name, result) in results {
+    case result {
       .Ok => continue,
-      .Err(why) => "${name(c)}: ${why}",
+      .Err(why) => "${name}: ${why}",
     }
   }
 
   if wrong.is_empty() {
     .Ok
   } else {
-    .Err("${wrong.len()} of ${cases.len()} cases failed\n${wrong.join("\n")}")
+    .Err("${wrong.len()} of ${results.len()} cases failed\n${wrong.join("\n")}")
   }
 }
 

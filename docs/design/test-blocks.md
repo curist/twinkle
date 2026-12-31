@@ -110,14 +110,15 @@ all names are known before anything is compiled. So the small way is one more fu
 
 ```tw fragment
 test "accesses in straight code" {
-  try assert.each(cases, fn(c) { c.name }, fn(c) { assert.equal(accesses(c.source), c.expected) })
+  try assert.all(collect c in cases { (c.name, assert.equal(accesses(c.source), c.expected)) })
 }
 ```
 
-`each<T>(cases: Vector<T>, name: fn(T) String, check: fn(T) Result<Void, String>) Result<Void, String>` checks all cases. If some fail, its
-error names each of them with what was wrong, for example `2 of 14 cases failed`, and then `swap: expected 4, got 3`. What it does not do: `--filter`
-chooses the whole test and not a case, a crash ends the test with all its cases, and the report has the line of `each` and not that of the case. Cases that need
-one of these are tests of their own.
+`all(results: Vector<(String, Result<Void, String>)>) Result<Void, String>` gets the name and the result of each case. `collect` has run all of them by then. If some fail, the
+error names each of them with what was wrong, for example `2 of 14 cases failed`, and then `swap: expected 4, got 3`. A `try` in the `collect` leaves the test at once, so
+several checks of one case belong into a function. What it does not do: `--filter` chooses the whole test and not a case, a crash ends the test with all its cases, and the report has the line
+of `all` and not that of the case. Cases that need one of these are tests of their own. A version that takes the cases, a function for the name and one for the check was
+built first. It needs two closures for what a loop says already.
 
 **`assert.fail` where a value is expected** (author, December 31, 2026). A test has no result, so `return .Err("...")` is not possible in it, and
 `assert.fail` gave a `Result<Void, String>`. In `buf := case r { .Ok(b) => b, .Err(e) => try assert.fail(e) }` that was a type mismatch, and only `error(...)` was

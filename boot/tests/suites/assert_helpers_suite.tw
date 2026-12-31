@@ -132,23 +132,19 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "each names every case that fails",
+      "all names every case that fails",
       fn() {
-        name := fn(c: (String, Int)) {
-          (n, _) := c
-          n
+        small := fn(cases: Vector<(String, Int)>) {
+          assert.all(collect (name, n) in cases {
+            (name, assert.is_true(n < 10))
+          })
         }
-        small := fn(c: (String, Int)) {
-          (_, n) := c
-          assert.is_true(n < 10)
-        }
-        try assert.each([("one", 1), ("two", 2)], name, small)
-        try assert.err_eq(
-          assert.each([("ten", 10), ("one", 1), ("twenty", 20)], name, small),
+        try small([("one", 1), ("two", 2)])
+        try small([])
+        assert.err_eq(
+          small([("ten", 10), ("one", 1), ("twenty", 20)]),
           "2 of 3 cases failed\nten: expected true, got false\ntwenty: expected true, got false",
         )
-        none: Vector<(String, Int)> = []
-        assert.each(none, name, small)
       },
     )
 }
