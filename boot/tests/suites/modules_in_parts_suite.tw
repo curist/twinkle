@@ -6,7 +6,7 @@ use @std.testing as runner
 
 use compiler.query.analyze.{ModuleResult}
 use tests.helpers.in_parts.{backwards, in_parts}
-use tests.helpers.modules.{analyzed, analyzed_after, analyzed_until, messages}
+use tests.helpers.modules.{analyzed, analyzed_after, analyzed_until, check_only, folder, messages}
 use tests.helpers.programs
 
 type Program = .{ name: String, files: Vector<(String, String)>, found: Vector<String> }
@@ -234,10 +234,38 @@ fn test_messages() Result<Void, String> {
   .Ok
 }
 
+// `twk check` and builds are done with a module once it is checked. All that was found about it is several times what later steps
+// read, so a store with it would be most of their memory. For everybody else, the store has it.
+fn test_check_keeps_nothing() Result<Void, String> {
+  for p in examples {
+    whole := analyzed(p.files)
+    checked := check_only(p.files)
+    try assert.equal(messages(checked), messages(whole))
+    try assert.equal(checked.state.module_order, whole.state.module_order)
+
+    // What is known of the prelude is from before.
+    for name in whole.state.module_order.filter(fn(name) { name.starts_with(folder) }) {
+      known := whole.state.cache
+      try assert.ok(
+        known.latest_typed(name).is_some(),
+        "${p.name}: the store has no check of ${name}",
+      )
+      known = checked.state.cache
+      try assert.ok(known.latest_typed(name).is_none(), "${p.name}: the check of ${name} is kept")
+      try assert.ok(
+        known.latest_resolved(name).is_none(),
+        "${p.name}: the names of ${name} are kept",
+      )
+    }
+  }
+  .Ok
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("modules in parts")
     .test("the same with several tasks", test_same)
     .test("an outdated check ends", test_outdated)
     .test("the messages", test_messages)
+    .test("a check keeps nothing of a module", test_check_keeps_nothing)
 }

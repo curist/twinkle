@@ -40,25 +40,12 @@ pub fn compile(name: String, edits: Vector<Edit>) Result<PipelineArtifacts, Stri
   id := identity.from_path(path.join(core_lib.root, "tests/collector/${name}.tw"))
   base := analyze.with_base_env(programs.prelude)
   state := analyze.new_state(base.env, base.store, sources, core_lib.root)
-  result := analyze.analyze_module(id, base.env, state)
-  if !result.ok {
-    return .Err(
-      format_compile_error(.Diagnostics(.{ diagnostics: result.diagnostics, env: result.env })),
-    )
-  }
-
   program_steps.compile(fn() {
-    lowered := try module_compiler.lower_program(
-      .{
-        canonical_entry: id.path,
-        env: result.env,
-        state: result.state,
-        diagnostics: result.diagnostics,
-        timing: .{ enabled: false, modules_start: 0.0 },
-      },
-      .Wasm,
-    )
-    .Ok(lowered.modules)
+    module_compiler
+      .lower(id, state, .Wasm)
+      .map_err(fn(result) {
+        format_compile_error(.Diagnostics(.{ diagnostics: result.diagnostics, env: result.env }))
+      })
   })
 }
 
