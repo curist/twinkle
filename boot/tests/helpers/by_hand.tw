@@ -9,6 +9,7 @@ use tests.helpers.halves
 use tests.helpers.joined_comparisons
 use tests.helpers.memory_instructions
 use tests.helpers.pieces
+use tests.helpers.rows
 
 pub types: Vector<TypeDef> = casts.types.concat(array_instructions.types).concat(accesses.types)
 
@@ -20,6 +21,7 @@ pub functions: Vector<FuncDef> = casts.functions
   .concat(memory_instructions.functions)
   .concat(joined_comparisons.functions)
   .concat(halves.functions)
+  .concat(rows.functions)
 
 /// Those that already have what `with_checks` puts into others.
 pub with_checks: Vector<FuncDef> = pieces.functions
@@ -30,4 +32,5 @@ pub calls: Vector<Expected> = casts.calls
   .concat(memory_instructions.calls)
   .concat(joined_comparisons.calls)
   .concat(halves.calls)
+  .concat(rows.calls)
   .concat(pieces.calls)

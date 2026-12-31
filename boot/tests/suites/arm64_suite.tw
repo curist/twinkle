@@ -288,6 +288,39 @@ no_frame_text: Vector<String> = [
   "ret",
 ]
 
+// To the first or third block, or on to the second one, which comes behind.
+choice: Allocated<Instruction> = {
+  jump := Instruction.JumpTo(.W, .Fixed(general(3)), [to(2), to(1), to(2), to(3)])
+  block := fn(i: Instruction, next: BlockId?) AllocatedBlock<Instruction> {
+    .{ code: [(.Runs(i), span.unknown())], next }
+  }
+  .{
+    name: "f",
+    slots: 0,
+    blocks: [
+      block(jump, .Some(to(1))),
+      block(.Brk(1), .None),
+      block(.Brk(2), .None),
+      block(.Brk(3), .None),
+    ],
+  }
+}
+
+choice_text: Vector<String> = [
+  "cmp w3, #4",
+  "b.hs #32",
+  "adr x16, #12",
+  "add x16, x16, w3, uxtw #2",
+  "br x16",
+  "b #20",
+  "b #12",
+  "b #12",
+  "b #12",
+  "brk #1",
+  "brk #2",
+  "brk #3",
+]
+
 // Memory at something with a name. The last part of the address counts in steps of the size.
 by_name: Allocated<Instruction> = .{
   name: "f",
@@ -509,6 +542,7 @@ fn test_functions() Result<Void, String> {
     (no_frame, no_frame_text, "global x 0, global x 4, c g 32"),
     (by_name, by_name_text, "x 0, x 4, y 8, y 12, x 16, x 20, z 24, z 28"),
     (large_frame, large_frame_text, ""),
+    (choice, choice_text, ""),
     (by_value, by_value_text, ""),
     (checked, checked_text, "c stop_here 28"),
     (on_the_stack, on_the_stack_text, "g 36, g 88"),

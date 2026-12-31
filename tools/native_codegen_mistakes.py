@@ -16,6 +16,7 @@ REFERENCES, OBJECTS = f'{NATIVE}/references.tw', f'{NATIVE}/objects.tw'
 SHARED = f'{NATIVE}/shared.tw'
 ARRAYS, CALLS = f'{NATIVE}/arrays.tw', f'{NATIVE}/calls.tw'
 MEMORY, PROGRAM = f'{NATIVE}/memory.tw', f'{NATIVE}/program.tw'
+CHOICES = f'{NATIVE}/choices.tw'
 COPIES = f'{NATIVE}/copies.tw'
 KNOWN = f'{NATIVE}/known_branches.tw'
 PLACE, TRACES = f'{NATIVE}/place.tw', f'{NATIVE}/traces.tw'
@@ -133,6 +134,16 @@ MISTAKES = [
     ('a long function has short jumps', ENCODE, 'words_at_most(f, frame) >= reach_of_bits', 'words_at_most(f, frame) > 2 * reach_of_bits'),
     ('a jump by one bit keeps its condition when its ways are exchanged', ENCODE, '(.JumpIfBit(a, bit, !is_one, next), to)', '(.JumpIfBit(a, bit, is_one, next), to)'),
     ('the opposite bit in a long function', ENCODE, 'condition := if is_one {', 'condition := if !is_one {'),
+    # Rows of questions
+    ('the places between the numbers lead to the first block', CHOICES, 'Vector.make(most - first + 1, r.other)', 'Vector.make(most - first + 1, r.blocks[0])'),
+    ('a choice does not start at its first number', CHOICES, '    x = from_first\n', ''),
+    ('questions about another value are in the same row', CHOICES, 'if next.x != r.x or', 'if'),
+    ('a number that comes twice leads to its second block', CHOICES, 'or seen.has(next.number)', ''),
+    ('what happens between two questions is lost', CHOICES, '      _ => false,\n    }\n  })', '      _ => true,\n    }\n  })'),
+    ('a question that is turned around stays as it was', CHOICES, '      yes = other\n      no = same\n', ''),
+    ('numbers that are too far apart for a number', CHOICES, 'most - first < 0 or', ''),
+    ('a jump over the row ends in the row', ENCODE, '4 + count << 5', '3 + count << 5'),
+    ('the row starts one jump too early', ENCODE, '0x10000070', '0x10000050'),
     # Copies
     ('a copy of what changes is left out', COPIES, 'if !changes[from] and', 'if'),
     ('a copy that changes is left out', COPIES, 'and !changes[to] and', 'and'),

@@ -1,0 +1,105 @@
+//! Rows of questions whether a number is this one or that one, which become a choice if the numbers are many and close.
+
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.casts.{Expected}
+use tests.helpers.halves.{interesting}
+
+/// `is_choice` is what the code generator has to make of it.
+pub type Row = .{ name: String, numbers: Vector<Int>, is_choice: Bool }
+
+pub rows: Vector<Row> = [
+  .{ name: "from 0", numbers: [0, 1, 2, 3, 4, 5, 6], is_choice: true },
+  .{ name: "in any order", numbers: [4, 1, 6, 0, 3, 5, 2], is_choice: true },
+  .{ name: "with gaps", numbers: [2, 3, 7, 11, 13, 30], is_choice: true },
+  .{ name: "around 0", numbers: [-3, -2, -1, 0, 1, 2, 5], is_choice: true },
+  .{ name: "far from 0", numbers: [1000, 1001, 1002, 1003, 1005, 1006], is_choice: true },
+  .{
+    name: "at the end of 32 bits",
+    numbers: [0x7FFFFFFF, 0x7FFFFFFE, 0x7FFFFFFD, 0x7FFFFFFC, 0x7FFFFFFB, 0x7FFFFFFA],
+    is_choice: true,
+  },
+  .{ name: "too few", numbers: [0, 1, 2, 3, 4], is_choice: false },
+  .{ name: "too far apart", numbers: [0, 10, 20, 30, 40, 50], is_choice: false },
+  .{
+    name: "from one end to the other",
+    numbers: [1 << 63, 0, 1, 2, 3, 0x7FFFFFFFFFFFFFFF],
+    is_choice: false,
+  },
+  // Only the first of two questions about the same number is ever answered with yes.
+  .{ name: "one twice", numbers: [0, 1, 2, 3, 4, 5, 3], is_choice: true },
+]
+
+pub type Question = fn(Int) Vector<Instr>
+
+whole: Question = fn(n) {
+  [.LocalGet(0), .I64Const(n), .I64Eq]
+}
+
+turned_around: Question = fn(n) {
+  [.LocalGet(0), .I64Const(n), .I64Ne, .I32Eqz]
+}
+
+half: Question = fn(n) {
+  [.LocalGet(1), .I32Const(n << 32 >> 32), .I32Eq]
+}
+
+/// The result is the place in the row and the number together, or -1.
+fn questions(numbers: Vector<Int>, ask: Question) Vector<Instr> {
+  body: Vector<Instr> = [.I64Const(-1)]
+  for back in 0..numbers.len() {
+    i := numbers.len() - 1 - back
+    body = ask(numbers[i]).append(.If(.Some(.I64), [.I64Const(i), .LocalGet(0), .I64Add], body))
+  }
+  body
+}
+
+fn function(name: String, body: Vector<Instr>) FuncDef {
+  start: Vector<Instr> = [.LocalGet(0), .I32WrapI64, .LocalSet(1)]
+  .{ name, params: [.I64], results: [.I64], locals: [.I32], body: start.concat(body) }
+}
+
+pub type Kind = .{ name: String, ask: Question, is_half: Bool }
+
+pub kinds: Vector<Kind> = [
+  .{ name: "", ask: whole, is_half: false },
+  .{ name: ", turned around", ask: turned_around, is_half: false },
+  .{ name: ", of halves", ask: half, is_half: true },
+]
+
+pub fn name_of(r: Row, kind: String) String {
+  "rows: ${r.name}${kind}"
+}
+
+pub functions: Vector<FuncDef> = rows.flat_map(fn(r) {
+  kinds.map(fn(k) { function(name_of(r, k.name), questions(r.numbers, k.ask)) })
+})
+
+fn expected(r: Row, is_half: Bool, n: Int) Int {
+  same := fn(m: Int) {
+    if is_half {
+      m << 32 >> 32 == n << 32 >> 32
+    } else {
+      m == n
+    }
+  }
+  case r.numbers.position(same) {
+    .Some(i) => i + n,
+    .None => -1,
+  }
+}
+
+pub calls: Vector<Expected> = rows.flat_map(fn(r) {
+  // Each number, those next to it, and those that only have the same lower half.
+  values := r.numbers
+    .flat_map(fn(n) {
+      [n, n - 1, n + 1, n ^ 1 << 32]
+    })
+    .concat(interesting)
+  kinds.flat_map(fn(k) {
+    values
+      .unique()
+      .map(fn(n) {
+        Expected.{ function: name_of(r, k.name), value: n, gives: .Some(expected(r, k.is_half, n)) }
+      })
+  })
+})

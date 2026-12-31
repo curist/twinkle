@@ -200,6 +200,8 @@ WRONG = [
     ('a jump looks at the upper half', [(SELECT, '.JumpIfZero(size, of(a), no)', '.JumpIfZero(.X, of(a), no)')]),
     ('a jump by one bit goes the other way', [(SELECT, '.JumpIfBit(of(x), bit, is_zero, no)', '.JumpIfBit(of(x), bit, !is_zero, no)')]),
     ('a jump by one of two bits', [(MASKS, 'if (n & ones(bits)) == 1 << bit {', 'if (n & ones(bits) & ~0x80000000) == 1 << bit {')]),
+    ('a choice looks at the whole register', [(SELECT, '[.JumpTo(size, of(v), blocks)]', '[.JumpTo(.X, of(v), blocks)]')]),
+    ('a choice looks at half of a number', [(SELECT, '[.JumpTo(size, of(v), blocks)]', '[.JumpTo(.W, of(v), blocks)]')]),
     # Shifts and cuts inside other instructions
     ('a half is cut where the instruction cannot do it', [(SELECT, 'op == .WithZeros and can_be_half', 'op == .WithZeros')]),
     ('a number with its sign is cut', [(SELECT, 'op == .WithZeros and can_be_half', '(op == .WithZeros or op == .WithSign) and can_be_half')]),

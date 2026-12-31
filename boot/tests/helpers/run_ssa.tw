@@ -297,8 +297,11 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
       },
       .Choose(v, blocks, other) => {
         incoming = []
-        n := unsigned(.Int32, int(values[v.id]))
-        at = if n < blocks.len() {
+        n := case f.kind_of(v) {
+          .Int32 => unsigned(.Int32, int(values[v.id])),
+          _ => int(values[v.id]),
+        }
+        at = if 0 <= n and n < blocks.len() {
           blocks[n]
         } else {
           other

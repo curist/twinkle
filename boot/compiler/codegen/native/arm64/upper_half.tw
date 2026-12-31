@@ -82,6 +82,7 @@ pub fn leaves_zeros(i: Instruction) Bool {
     .JumpIf(_, _) => false,
     .JumpIfZero(_, _, _) => false,
     .JumpIfNotZero(_, _, _) => false,
+    .JumpTo(_, _, _) => false,
     .JumpIfBit(_, _, _, _) => false,
     .Call(_, _, _, _) => false,
     .TailCall(_, _, _, _) => false,

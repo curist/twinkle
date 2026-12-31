@@ -143,7 +143,8 @@ pub type End = {
   Go(Jump),
   // To the first block if the value is not 0.
   Branch(Value, BlockId, BlockId),
-  // To the block at that place, or to the last one if there is none. The value is unsigned.
+  // To the block at that place, or to the last one if there is none. The value is a number without sign. A block can be at several places, also the
+  // last one.
   Choose(Value, Vector<BlockId>, BlockId),
   Return(Vector<Value>),
   TailCall(Callee, Vector<Value>),
@@ -238,12 +239,12 @@ pub fn used_at_end(end: End) Vector<Value> {
   }
 }
 
-/// The blocks that an end leads to.
+/// The blocks that an end leads to, each of them once.
 pub fn targets(end: End) Vector<BlockId> {
   case end {
     .Go(jump) => [jump.to],
     .Branch(_, yes, no) => [yes, no],
-    .Choose(_, blocks, other) => blocks.append(other),
+    .Choose(_, blocks, other) => blocks.append(other).unique(),
     .Return(_) => [],
     .TailCall(_, _) => [],
     .Trap(_) => [],

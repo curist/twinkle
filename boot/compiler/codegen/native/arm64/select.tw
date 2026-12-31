@@ -10,6 +10,7 @@ use compiler.codegen.native.arm64.instructions.{
 }
 use compiler.codegen.native.arm64.masks.{code_of_mask, only_bit}
 use compiler.codegen.native.arm64.upper_half.{without_needless_cuts}
+use compiler.codegen.native.choices.{fewest}
 use compiler.codegen.native.copies.{without_copies}
 use compiler.codegen.native.processor.{
   Class, Move, Real, Register, Selected, SelectedBlock, SelectedEnd, SelectedStep,
@@ -875,16 +876,20 @@ fn end(ctx: Context, c: Choosing, end: End) Result<(Choosing, SelectedEnd), Stri
       }
     },
     .Choose(v, blocks, other) => {
-      if blocks.len() > 4096 {
+      // As many as a comparison can have in the instruction.
+      if blocks.len() > 4095 {
         return .Err("no instructions of arm64 yet for a choice between so many blocks")
       }
-
-      // One comparison after the other. A table of jumps is for later.
+      size := size_of(ctx.f.kind_of(v))
       code: Vector<Instruction> = []
-      for to, i in blocks {
-        code = .append(.CmpNumber(.W, of(v), i)).append(.JumpIf(.Eq, to))
+      if blocks.len() < fewest {
+        for to, i in blocks {
+          code = .append(.CmpNumber(size, of(v), i)).append(.JumpIf(.Eq, to))
+        }
+      } else {
+        code = [.JumpTo(size, of(v), blocks)]
       }
-      .Ok((c.need([v]).write(code), .Splits(blocks, other)))
+      .Ok((c.need([v]).write(code), .Splits(blocks.unique().filter(fn(to) { to != other }), other)))
     },
     .Return(values) => {
       to := try ctx.results(values)

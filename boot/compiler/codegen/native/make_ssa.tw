@@ -8,6 +8,7 @@
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.arrays
 use compiler.codegen.native.calls
+use compiler.codegen.native.choices.{with_choices}
 use compiler.codegen.native.known_branches.{without_known_branches}
 use compiler.codegen.native.making
 use compiler.codegen.native.making.{Making, kind_of}
@@ -60,7 +61,7 @@ pub fn make_ssa(f: FuncDef, program: Program) Result<Function, String> {
     .map_err(fn(problem) {
       "${f.name}: ${problem}"
     })
-  .Ok(without_known_branches(without_unused(try made)))
+  .Ok(with_choices(without_known_branches(without_unused(try made))))
 }
 
 fn function(ctx: Context, f: FuncDef) Result<Function, String> {

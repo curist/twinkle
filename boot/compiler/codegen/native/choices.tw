@@ -1,0 +1,213 @@
+//! Finds rows of questions whether a value is this number or that one, and makes one choice between all their blocks out of them.
+//!
+//! ```text
+//!   b1: branch x == 0, b2, b3          b1: choose x between [b2, b5, b4], or else b6
+//!   b3: branch x == 2, b4, b5'
+//!   b5': branch x == 1, b5, b6
+//! ```
+//!
+//! That is what `case` becomes, since the code before has only `if`. The blocks with the other questions are gone afterwards.
+
+use compiler.codegen.native.ssa.{Block, BlockId, Function, Op, Step, Value}
+
+/// One of them: where it goes on if `x` is the number, and where if it is not.
+type Question = .{ x: Value, number: Int, same: BlockId, other: BlockId }
+
+/// All of a row. `steps` are those of the blocks that go away.
+type Row = .{
+  x: Value,
+  numbers: Vector<Int>,
+  blocks: Vector<BlockId>,
+  other: BlockId,
+  steps: Vector<Step>,
+  gone: Vector<Int>,
+}
+
+/// With fewer numbers the questions stay. A choice is worth five or six instructions, and by their count anything from 3 to 8 is the same for the
+/// compiler. But the processor has to guess where a choice leads, and the first questions are mostly easy to guess.
+pub fewest := 6
+
+/// How many places there may be for each number. Those between the numbers lead to the last block, and each takes one instruction. Numbers that are
+/// further apart stay questions.
+places_for_each := 8
+
+pub fn with_choices(f: Function) Function {
+  made: Vector<Op?> = Vector.make(f.kinds.len(), .None)
+  for b in f.blocks {
+    for s in b.steps {
+      for v in s.results {
+        made[v.id] = .Some(s.op)
+      }
+    }
+  }
+  is_gone := Vector.make(f.blocks.len(), false)
+
+  // The end of a row is a row as well, but each block is only looked at once.
+  is_seen := is_gone
+  found := false
+  for at in 0..f.blocks.len() {
+    if is_seen[at] {
+      continue
+    }
+    case row(f, made, at) {
+      .Some(r) => {
+        for n in r.gone {
+          is_seen[n] = true
+        }
+        case choice(f, at, r) {
+          .Some(changed) => {
+            f = changed
+            found = true
+            for n in r.gone {
+              is_gone[n] = true
+            }
+          },
+          .None => {},
+        }
+      },
+      .None => {},
+    }
+  }
+  if found {
+    without_blocks(f, is_gone)
+  } else {
+    f
+  }
+}
+
+/// The question at the end of a block. Only of numbers: `null` is one as well for the code generator, but nothing is close to it.
+fn question(f: Function, made: Vector<Op?>, b: Block) Question? {
+  (v, yes, no) := case b.end {
+    .Branch(v, yes, no) => (v, yes, no),
+    _ => return .None,
+  }
+  for true {
+    (how, x, y) := case try made[v.id] {
+      .Compare(how, x, y) => (how, x, y),
+      _ => return .None,
+    }
+    number := case try made[y.id] {
+      .ConstInt(n) => n,
+      _ => return .None,
+    }
+    (same, other) := case how {
+      .Equal => (yes, no),
+      .NotEqual => (no, yes),
+      _ => return .None,
+    }
+
+    // `==` 0 also turns the answer of another comparison around.
+    if number == 0 and is_comparison(made, x) {
+      v = x
+      yes = other
+      no = same
+      continue
+    }
+    return case f.kind_of(x) {
+      .Int32 => .Some(.{ x, number, same, other }),
+      .Int64 => .Some(.{ x, number, same, other }),
+      .Float64 => .None,
+      .Reference => .None,
+    }
+  }
+  .None
+}
+
+fn is_comparison(made: Vector<Op?>, v: Value) Bool {
+  case made[v.id] {
+    .Some(op) => case op {
+      .Compare(_, _, _) => true,
+      _ => false,
+    },
+    .None => false,
+  }
+}
+
+/// Whether a block does nothing before its question, so that nobody notices if it is not asked, or asked too early.
+fn only_asks(b: Block) Bool {
+  b.steps.all(fn(s) {
+    case s.op {
+      .ConstInt(_) => true,
+      .Compare(_, _, _) => true,
+      _ => false,
+    }
+  })
+}
+
+fn row(f: Function, made: Vector<Op?>, at: Int) Row? {
+  q := try question(f, made, f.blocks[at])
+  seen: Dict<Int, Bool> = Dict.new()
+  seen[q.number] = true
+  r := Row.{ x: q.x, numbers: [q.number], blocks: [q.same], other: q.other, steps: [], gone: [] }
+  for only_asks(f.blocks[r.other.id]) {
+    b := f.blocks[r.other.id]
+    next := case question(f, made, b) {
+      .Some(next) => next,
+      .None => break,
+    }
+    if next.x != r.x or seen.has(next.number) {
+      break
+    }
+    seen[next.number] = true
+    r.numbers = .append(next.number)
+    r.blocks = .append(next.same)
+    r.gone = .append(r.other.id)
+    r.steps = .concat(b.steps)
+    r.other = next.other
+  }
+  .Some(r)
+}
+
+/// The function with a choice at the end of the block `at`, if the numbers are many and close enough to each other.
+fn choice(f: Function, at: Int, r: Row) Function? {
+  count := r.numbers.len()
+  most := r.numbers.fold(r.numbers[0], fn(a, b) { a.max(b) })
+  first := r.numbers.fold(r.numbers[0], fn(a, b) { a.min(b) })
+
+  // Nothing has to be taken off if it starts at 0.
+  if first > 0 and most < places_for_each * count {
+    first = 0
+  }
+  if count < fewest or most - first < 0 or most - first >= places_for_each * count {
+    return .None
+  }
+  places := Vector.make(most - first + 1, r.other)
+  for n, i in r.numbers {
+    places[n - first] = r.blocks[i]
+  }
+  b := f.blocks[at]
+  b.steps = .concat(r.steps)
+  x := r.x
+  if first != 0 {
+    kind := f.kind_of(x)
+    number := Value.{ id: f.kinds.len() }
+    from_first := Value.{ id: f.kinds.len() + 1 }
+    f.kinds = .concat([kind, kind])
+    b.steps = .append(.{ results: [number], op: .ConstInt(first), span: b.span }).append(
+      .{ results: [from_first], op: .Calculate(.Sub, x, number), span: b.span },
+    )
+    x = from_first
+  }
+  b.end = .Choose(x, places, r.other)
+  f.blocks[at] = b
+  .Some(f)
+}
+
+fn without_blocks(f: Function, is_gone: Vector<Bool>) Function {
+  new := Vector.make(f.blocks.len(), 0)
+  next := 0
+  for gone, at in is_gone {
+    new[at] = next
+    if !gone {
+      next = .inc()
+    }
+  }
+  f.blocks = collect b, at in f.blocks {
+    if is_gone[at] {
+      continue
+    }
+    b.end = .renumbered(new)
+    b
+  }
+  f
+}

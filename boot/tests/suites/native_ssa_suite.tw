@@ -14,6 +14,7 @@ use tests.helpers.native_programs
 use tests.helpers.native_programs.{Case}
 use tests.helpers.numbers
 use tests.helpers.records
+use tests.helpers.rows
 use tests.helpers.run_ssa
 use tests.helpers.run_ssa.{Number}
 
@@ -392,6 +393,74 @@ fn test_the_same_label_twice() Result<Void, String> {
   .Ok
 }
 
+fn choices(f: Function) Int {
+  f.blocks.count_where(fn(b) {
+    case b.end {
+      .Choose(_, _, _) => true,
+      _ => false,
+    }
+  })
+}
+
+// What they give is checked with all other instructions by hand.
+fn test_rows_of_questions_become_a_choice() Result<Void, String> {
+  for r in rows.rows {
+    for k in rows.kinds {
+      name := r.name_of(k.name)
+      f := rows.functions.find(fn(f) { f.name == name }).unwrap()
+      right := if r.is_choice {
+        1
+      } else {
+        0
+      }
+      try assert.equal("${name}: ${choices(try made(f))}", "${name}: ${right}")
+    }
+  }
+
+  // Another value in the middle, and something that happens between two questions.
+  ask := fn(local: Int, n: Int) Vector<Instr> {
+    [.LocalGet(local), .I64Const(n), .I64Eq]
+  }
+  row := fn(local: fn(Int) Int, before: fn(Int) Vector<Instr>) {
+    body: Vector<Instr> = [.I64Const(9)]
+    for i in 0..8 {
+      body = before(i).concat(ask(local(i), i)).append(.If(.Some(.I64), [.I64Const(i)], body))
+    }
+    func([.I64, .I64], [.I64], body)
+  }
+  nothing_before := fn(_: Int) Vector<Instr> {
+    []
+  }
+  try assert.equal(choices(try made(row(fn(_) { 0 }, nothing_before))), 1)
+  try assert.equal(
+    choices(
+      try made(
+        row(
+          fn(i) {
+            if i == 4 {
+              1
+            } else {
+              0
+            }
+          },
+          nothing_before,
+        ),
+      ),
+    ),
+    0,
+  )
+
+  // The function calls itself.
+  something := fn(i: Int) Vector<Instr> {
+    if i == 4 {
+      [.LocalGet(0), .LocalGet(1), .Call("f"), .Drop]
+    } else {
+      []
+    }
+  }
+  assert.equal((try machine_code.in_ssa([row(fn(_) { 0 }, something)])).map(choices), [0])
+}
+
 fn test_operands_around_a_block() Result<Void, String> {
   f := try made(
     func(
@@ -559,6 +628,7 @@ pub fn suite() runner.Suite {
     .test("records give the same as Wasm", test_records_give_the_same_as_wasm)
     .test("collections give the same as Wasm", test_collections_give_the_same_as_wasm)
     .test("indices give the same as Wasm", test_indices_give_the_same_as_wasm)
+    .test("rows of questions become a choice", test_rows_of_questions_become_a_choice)
     .test("instructions by hand", test_instructions_by_hand)
     .test("traps", test_traps)
     .test("known divisors", test_known_divisors)

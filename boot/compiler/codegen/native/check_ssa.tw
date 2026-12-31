@@ -318,7 +318,7 @@ fn end(c: Checking, end: End) Result<Void, String> {
   case end {
     .Go(jump) => c.handed_over(jump.args, jump.to),
     .Branch(v, _, _) => need(c.has(v, .Int32), "the condition is no Int32"),
-    .Choose(v, _, _) => need(c.has(v, .Int32), "the choice is no Int32"),
+    .Choose(v, _, _) => need(is_int(c.f.kind_of(v)), "the choice is no number"),
     .Return(vs) => need(
       c.kinds(vs) == c.f.results,
       "the results have other kinds than the function",

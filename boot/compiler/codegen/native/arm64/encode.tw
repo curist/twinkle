@@ -57,7 +57,7 @@ pub fn encode(f: Allocated<Instruction>) Piece {
       }
     }
     case order.goes_on(f, i) {
-      .Some(to) => w = .add([0x14000000 | starts[to] - w.words.len() & 0x3FFFFFF]),
+      .Some(to) => w = .add([jump_word(starts[to] - w.words.len())]),
       .None => {},
     }
   }
@@ -278,6 +278,7 @@ fn words_in(i: Instruction, frame: Frame) Int {
     .CallForGood(_) => frame_to_be_seen(frame).len() + 1,
     .Call(_, _, _, handed) => 1 + change_stack_pointer(0, handed).len(),
     .Address(_, _) => 2,
+    .JumpTo(_, _, blocks) => jump_to(0, .W, blocks.len()).len() + blocks.len(),
     .LoadNamed(_, _, _) => 2,
     .StoreNamed(_, _, _) => 2,
     .LastOfStack(_) => last_of_stack(0).len(),
@@ -418,6 +419,23 @@ fn last_of_stack(d: Int) Vector<Int> {
   [0x910003E0 | d, 0xB2407400 | d << 5 | d, 0xD1440000 | d << 5 | d]
 }
 
+fn jump_word(words: Int) Int {
+  0x14000000 | words & 0x3FFFFFF
+}
+
+/// Jumps into a row of so many jumps that comes right behind, or over it. The row has only distances, so the code can be anywhere. `x16` is free here.
+fn jump_to(a: Int, size: Size, count: Int) Vector<Int> {
+  [
+    // cmp a, #count ; b.hs over the row
+    wide(size) | 0x7100001F | count << 10 | a << 5,
+    0x54000002 | 4 + count << 5,
+    // adr x16, #12 ; add x16, x16, a, uxtw #2 ; br x16
+    0x10000070,
+    0x8B204A10 | a << 16,
+    0xD61F0200,
+  ]
+}
+
 /// `x16` is free between two instructions.
 fn check(place: Int) Vector<Int> {
   // ldur w16, [x16, #place] ; cbz w16, #8 ; bl #0
@@ -534,6 +552,13 @@ fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Wr
     },
     .LoadNamed(access, d, sym) => w.named(sym, access, memory(access, true, 0) | no(d)),
     .StoreNamed(access, a, sym) => w.named(sym, access, memory(access, false, 0) | no(a)),
+    .JumpTo(size, a, blocks) => {
+      w = .add(jump_to(no(a), size, blocks.len()))
+      for to in blocks {
+        w = .add([jump_word(starts[to.id] - w.words.len())])
+      }
+      w
+    },
     .LastOfStack(d) => w.add(last_of_stack(no(d))),
     .Check(sym) => {
       words := check(place_in_state(.Asked))
@@ -622,6 +647,7 @@ pub fn word(i: Instruction, distance: fn(BlockId) Int) Int {
     .Address(_, _) => error("internal: an address is no single word"),
     .LoadNamed(_, _, _) => error("internal: an address is no single word"),
     .StoreNamed(_, _, _) => error("internal: an address is no single word"),
+    .JumpTo(_, _, _) => error("internal: a jump to one of many places is no single word"),
     .LastOfStack(_) => error("internal: the end of the stack is no single word"),
     .Check(_) => error("internal: a check is no single word"),
   }
