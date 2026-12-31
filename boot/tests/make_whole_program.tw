@@ -13,6 +13,7 @@ use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.target.{Target}
+use compiler.codegen.native.traces
 use compiler.pipeline
 use tests.helpers.native_programs
 
@@ -93,7 +94,9 @@ program := case whole_program(linked.code, linked.starts, finish) {
     proc.exit(4)
   },
 }
-placed := unwrap(place_for(program.functions, program.data(), target))
+data := program.data()
+data.positions = traces.positions(linked.project_root, linked.code.debug_files, program.functions)
+placed := unwrap(place_for(program.functions, data, target))
 
 at = took("code", at)
 

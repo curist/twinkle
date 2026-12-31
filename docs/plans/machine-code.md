@@ -277,7 +277,7 @@ The types are in `boot/compiler/codegen/native/`. A slice of the generator goes 
 - **It begins at `LinkedModule`,** as C does. Collector, vectors, dicts and strings are in there with the program, so a single way compiles all of them. What an object looks like and which fields never change is known there.
 - **It makes its own SSA** from the variables and nested blocks of `LinkedModule`. So the trials do not wait for SSA in the optimizer (stage 1), which stays worthwhile for all backends.
 - **A processor is a record of functions** (`processor.tw`) with a type of its own for instructions. The register allocator only asks what an instruction reads, writes and destroys, so there is one for all processors.
-- **A finished function is a `Piece`:** bytes, the places that need an address, and the lines. It knows others only by name, so all cores can work at the same time, and only the last step knows whether it goes into memory or a file.
+- **A finished function is a `Piece`:** bytes, the places that need an address, and those that a call returns to. It knows others only by name, so all cores can work at the same time, and only the last step knows whether it goes into memory or a file.
 
 `tools/native/machine_code_check.py` runs the code from memory and compares with Wasm and C. `tools/native_codegen_mistakes.py` puts mistakes into the generator, which the tests have to notice.
 
@@ -307,6 +307,8 @@ The types are in `boot/compiler/codegen/native/`. A slice of the generator goes 
 | `CountOnes` | Dicts count bits. arm64 only does that with the registers for floats |
 | Constants have places behind the code, next to the variables | Strings and arrays are made from them |
 | `fill` of the processor puts an address into the bytes | How a distance is written into a call is part of the instruction, and not of memory or file |
+| `Piece` has `calls` and `frame` in place of `lines`, and the processor has a `unit` | A trace only asks where a call was made, and whether a function had its frame yet when the stack ran out. All other lines would be for a debugger |
+| `whole_program` gets what to do with each function | The SSA form of all functions at the same time takes much memory, and nobody needs more than one |
 
 ### What we know now
 
@@ -328,7 +330,6 @@ The types are in `boot/compiler/codegen/native/`. A slice of the generator goes 
 
 Seen in the code, for stage 2:
 
-- `b.lt` over a `b`, where the opposite condition would need one jump.
 - Constants are made again in each round of a loop, and `x * 1 + 0` of `for i in 0..n` is calculated. The second one belongs into the optimizer, for all backends.
 - A jump back can load a value into a register that is given up before anybody reads it.
 - The blocks of traps are in the middle of the code.
@@ -415,6 +416,20 @@ These programs are compared by `machine_code_programs.py` (as usual, with collec
 Our code does not look for it, like C from the C backend. In front of each stack is a guard of 16 MB, and whoever touches it ends its task with "stack overflow" (`tools/native/twinkle_stacks.c`). That works for our frames without a change: the handler finds the stack from the stack
 pointer, and the trace follows the saved `x29`. The only condition is that no frame is larger than the guard. Ours end with an error of the code generator far below that.
 
+### Stack traces
+
+An error prints the same text as on Wasm and through C. `boot/compiler/codegen/native/traces.tw` writes the two tables that a program in C has as well, and the same program shows them, `boot/native_trace_renderer.tw`. So the runtime did not have to change.
+
+- **From an address to a call:** the encoder notes the place behind each call, with where in the source it was made. That includes the checks whether a task should stop and the calls that end the program with an error. Through C, `twk` has to find this in the assembly of clang.
+- **From a call to the source:** where the C backend has a line of C, we have a number that grows by one when the place in the source changes. `lib/debug/native_positions.tw` does not notice the difference.
+- **Both are behind the constants of the code,** and each table of calls knows its functions by the distance from itself. So they can go into memory or a file as they are.
+- **The runtime wants the positions as an array with a name,** which the linker gives it. A program in memory has none, so `tools/native/machine_code/tables.c` keeps room for them and copies them there. A pointer in the runtime would do without the copy.
+- **A function that our optimizer has put into another one** has no line of its own, as on Wasm.
+
+For the compiler the tables are 1.0 MB behind 11.9 MB of code. Making them costs nothing that can be seen among all else.
+
+`tools/native/machine_code_traces.py` compares all errors of `trace_check.py` with Wasm: in closures, tasks, the prelude, at the top level, in functions that call each other at their end, when the stack or the memory runs out, and without the source.
+
 ### To fix in the C backend
 
 Found on the way. After the present round is merged:
@@ -424,8 +439,8 @@ Found on the way. After the present round is merged:
 
 ### Still missing
 
-Calls of C libraries, `twk test` (which also needs something before each call that others can notice, `TW_OUTSIDE_CALL`), `call_indirect` and `f64.reinterpret_i32`, which the compiler never writes, and tables for stack traces from `lines`. All of these are an error that names
-what is missing, except for the traces: a program that ends with an error says which one, and not where. `twk run` does not use any of this yet.
+Calls of C libraries, `twk test` (which also needs something before each call that others can notice, `TW_OUTSIDE_CALL`), `call_indirect` and `f64.reinterpret_i32`, which the compiler never writes, and data for a debugger. All of these but the last are an error that names what is missing.
+`twk run` does not use any of this yet.
 
 ## Later: code that is added to a running program
 

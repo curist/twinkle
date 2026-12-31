@@ -17,11 +17,11 @@ SHARED = f'{NATIVE}/shared.tw'
 ARRAYS, CALLS = f'{NATIVE}/arrays.tw', f'{NATIVE}/calls.tw'
 MEMORY, PROGRAM = f'{NATIVE}/memory.tw', f'{NATIVE}/program.tw'
 KNOWN = f'{NATIVE}/known_branches.tw'
-PLACE = f'{NATIVE}/place.tw'
+PLACE, TRACES = f'{NATIVE}/place.tw', f'{NATIVE}/traces.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
 
-SUITES = ['native_ssa', 'native_shared', 'arm64', 'native_registers', 'machine_code']
+SUITES = ['native_ssa', 'native_shared', 'arm64', 'native_registers', 'machine_code', 'machine_code_traces']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
@@ -85,7 +85,7 @@ MISTAKES = [
     ('a library is taken for a program', PROGRAM, 'linked.exports.any(fn(e) { e.wasm_name.starts_with("__lib_") })', 'false'),
     ('only the first problem is named', PROGRAM, '.Err(problem) => problems = .append(problem)', '.Err(problem) => problems = [problem]'),
     # Arguments on the stack
-    ('the room for arguments is not taken again behind a call', ENCODE, 'w.add(change_stack_pointer(0xD10003FF, handed))', 'w'),
+    ('the room for arguments is not taken again behind a call', ENCODE, 'w.called().add(change_stack_pointer(0xD10003FF, handed))', 'w.called()'),
     ('arguments for another function are moved from the first to the last', ENCODE, 'i := handed / 8 - 1 - back', 'i := back'),
     ('a value is where the arguments go', ENCODE, 'frame.outgoing / 8 + slot', 'slot'),
     ('arguments on the stack are not at a multiple of 16', INSTRUCTIONS, '.len().inc() / 2 * 16', '.len() * 8'),
@@ -149,6 +149,20 @@ MISTAKES = [
     ('a call goes one word too far', ENCODE, 'words := (there - here) / 4', 'words := (there - here) / 4 + 1'),
     ('a function is filled in as if it was the first one', PLACE, 'start + f.at, there', 'f.at, there'),
     ('what is behind the functions counts from the first byte', PLACE, 'starts[symbol] = end + behind.len()', 'starts[symbol] = behind.len()'),
+    # Traces
+    ('a call returns to itself', ENCODE, 'w.calls = .append((4 * w.words.len(), w.span))', 'w.calls = .append((4 * w.words.len() - 4, w.span))'),
+    ('the call of a check is not noted', ENCODE, 'w.add(words).called()', 'w.add(words)'),
+    ('a call that never comes back is not noted', ENCODE, 'w.add([0x94000000]).called()', 'w.add([0x94000000])'),
+    ('calls have no place', ENCODE, '      w.span = at\n', ''),
+    ('a frame is there from the start', ENCODE, 'if frame.exists {\n      8', 'if frame.exists {\n      0'),
+    ('each function has a frame', ENCODE, '      8\n    } else {\n      0', '      8\n    } else {\n      8'),
+    ('the last functions are in no table', TRACES, '(pieces.len() + functions_in_table - 1) / functions_in_table', 'pieces.len() / functions_in_table'),
+    ('functions have the names of the first table', TRACES, 't.names.len() / key_size, piece', '0, piece'),
+    ('distances count from the start of the function', TRACES, '      before = at\n      line = call', '      line = call'),
+    ('a table does not know where it is', TRACES, 'starts[symbol].unwrap() - at', 'starts[symbol].unwrap()'),
+    ('each call has the line behind it', TRACES, 'if line > lines.len() {', 'if line >= lines.len() and line > 1 {'),
+    ('a function without positions says that it has some', TRACES, 'if !has_positions(piece) {', 'if piece.calls.len() == 0 {'),
+    ('a program without positions has tables', PLACE, 'if all.positions.len() == 0 {', 'if all.positions.len() < 0 {'),
 ]
 
 if __name__ == '__main__':

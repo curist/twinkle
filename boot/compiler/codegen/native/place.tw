@@ -6,6 +6,7 @@
 
 use compiler.codegen.native.processor.{Piece, Processor}
 use compiler.codegen.native.symbols.{in_c}
+use compiler.codegen.native.traces
 use compiler.parts
 
 pub type Placed = .{
@@ -14,6 +15,10 @@ pub type Placed = .{
   starts: Dict<String, Int>,
   // Where the address of a function or variable of C has to go, 8 bytes each.
   from_c: Vector<(String, Int)>,
+  // For stack traces: where the tables of calls are, and that of positions with its size.
+  tables: Vector<Int>,
+  positions: Int,
+  positions_size: Int,
   data: Int,
   data_size: Int,
 }
@@ -21,10 +26,15 @@ pub type Placed = .{
 /// A multiple of the size of a page on every system that we know.
 page := 1 << 16
 
-/// What code can refer to apart from functions, by symbol. Variables get 8 bytes each.
-pub type Data = .{ constants: Vector<(String, Vector<Byte>)>, variables: Vector<String> }
+/// What code can refer to apart from functions, by symbol. Variables get 8 bytes each. And the positions of its calls in the source, see
+/// `traces.tw`, which are empty for a program that shows no traces.
+pub type Data = .{
+  constants: Vector<(String, Vector<Byte>)>,
+  variables: Vector<String>,
+  positions: Vector<Byte>,
+}
 
-pub no_data: Data = .{ constants: [], variables: [] }
+pub no_data: Data = .{ constants: [], variables: [], positions: [] }
 
 pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed, String> {
   // Where everything is comes first. Then the addresses can go into each piece alone, on several tasks and in short vectors.
@@ -66,6 +76,18 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed
     starts[symbol] = end + behind.len()
     behind = .concat(content)
   }
+  positions := end + behind.len()
+  behind = .concat(all.positions)
+  traced := if all.positions.len() == 0 {
+    []
+  } else {
+    pieces
+  }
+  tables := collect table in traces.call_tables(traced, p.unit) {
+    at := end + behind.len()
+    behind = .concat(table.placed_at(at, starts))
+    at
+  }
   data := (end + behind.len() + page - 1) / page * page
   for symbol, i in all.variables {
     starts[symbol] = data + 8 * i
@@ -75,7 +97,18 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed
     bytes = .concat(try done)
   }
   bytes = .concat(behind)
-  .Ok(.{ bytes, starts, from_c, data, data_size: 8 * all.variables.len() })
+  .Ok(
+    .{
+      bytes,
+      starts,
+      from_c,
+      tables,
+      positions,
+      positions_size: all.positions.len(),
+      data,
+      data_size: 8 * all.variables.len(),
+    },
+  )
 }
 
 /// The bytes of a piece, with the addresses of all that it uses.

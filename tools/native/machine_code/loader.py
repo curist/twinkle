@@ -48,7 +48,7 @@ def build_loader(twk, folder, *options):
     with open(f'{c}/files.txt', 'w') as f:
         f.write('program.c\nruntime.c\ntables.c\ncollector.c\n')
     out = f'{folder}/loader'
-    p = subprocess.run([BUILD, c, '-o', out, '--strip-debug', f'-I{c}', *options], env={**os.environ, 'TWK': twk}, capture_output=True, text=True)
+    p = subprocess.run([BUILD, c, '-o', out, f'-I{c}', *options], env={**os.environ, 'TWK': twk}, capture_output=True, text=True)
     if p.returncode:
         sys.exit(f'the loader does not build:\n{p.stdout}{p.stderr}')
     return out

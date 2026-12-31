@@ -1,0 +1,130 @@
+//! What a program in machine code needs to show where an error happened: the same tables as a program in C, for the same reader
+//! (`boot/native_trace_renderer.tw`). `lib.debug.native_calls` and `lib.debug.native_positions` describe them.
+//!
+//! In C, the first table leads from an address to a line of C, and the second one from there to the source. Here is no C, so a line
+//! is a number: how often the place in the source has changed in the function up to this call.
+
+use compiler.artifacts.{DebugFile}
+use compiler.codegen.c.names.{c_name}
+use compiler.codegen.debug_lines.{Code, RawLine, locate}
+use compiler.codegen.native.processor.{Piece}
+use compiler.parts
+use lib.debug.bytes.{push_uleb}
+use lib.debug.function_key.{key_of, key_size}
+use lib.debug.native_positions
+use lib.debug.native_positions.{FunctionLines}
+use lib.debug.steps.{push_step}
+use lib.source.span
+
+/// A reader goes through all records in front of the one that it wants. So there are several tables, as in C, where each file has one.
+functions_in_table := 100
+
+/// A table that does not know yet where it is and where its functions are.
+pub type CallTable = .{
+  // The size of an instruction, or 1.
+  unit: Int,
+  symbols: Vector<String>,
+  records: Vector<Byte>,
+  names: Vector<Byte>,
+}
+
+pub fn call_tables(pieces: Vector<Piece>, unit: Int) Vector<CallTable> {
+  from := collect i in 0..(pieces.len() + functions_in_table - 1) / functions_in_table {
+    functions_in_table * i
+  }
+  parts.map(
+    from,
+    fn(i) { call_table(pieces.slice(i, (i + functions_in_table).min(pieces.len())), unit) },
+  )
+}
+
+fn call_table(pieces: Vector<Piece>, unit: Int) CallTable {
+  t := CallTable.{ unit, symbols: [], records: [], names: [] }
+  for piece in pieces {
+    t.symbols = .append(piece.symbol)
+    t.records = push_uleb(push_uleb(t.records, piece.bytes.len()), piece.frame)
+    if !has_positions(piece) {
+      // No function is in this one, and it calls nothing.
+      t.records = push_uleb(push_uleb(t.records, 0), 0)
+      continue
+    }
+
+    // The only function here is this one, which is in none.
+    t.records = push_uleb(t.records, 1)
+    for n in [0, 0, t.names.len() / key_size, piece.calls.len()] {
+      t.records = push_uleb(t.records, n)
+    }
+    t.names = push_number(t.names, key_of(c_name(piece.symbol)), key_size)
+    (before, line) := (0, 0)
+    for call, i in numbered(piece) {
+      (at, _) := piece.calls[i]
+      t.records = push_step(
+        t.records,
+        .{ distance: (at - before) / unit, lines: call - line, changed: .None },
+      )
+      before = at
+      line = call
+    }
+  }
+  t
+}
+
+/// The bytes of a table that is at `at`.
+pub fn placed_at(t: CallTable, at: Int, starts: Dict<String, Int>) Vector<Byte> {
+  heads := 16
+  names := heads + 4 * t.symbols.len() + t.records.len()
+  out: Vector<Byte> = []
+  for n in [names + t.names.len(), t.symbols.len(), names, t.unit] {
+    out = push_number(out, n, 4)
+  }
+  for symbol in t.symbols {
+    out = push_number(out, starts[symbol].unwrap() - at, 4)
+  }
+  out.concat(t.records).concat(t.names)
+}
+
+fn push_number(out: Vector<Byte>, n: Int, size: Int) Vector<Byte> {
+  for i in 0..size {
+    out = .append(Byte.from_int(n >> 8 * i & 0xFF).unwrap())
+  }
+  out
+}
+
+fn has_positions(piece: Piece) Bool {
+  piece.calls.any(fn(call) { !call._1.is_unknown() })
+}
+
+/// The line of each call.
+fn numbered(piece: Piece) Vector<Int> {
+  before := span.unknown()
+  line := 0
+  collect (_, at) in piece.calls {
+    if at != before {
+      line = .inc()
+      before = at
+    }
+    line
+  }
+}
+
+/// Where the lines of all functions are in the source, for a project in the folder `root`.
+pub fn positions(root: String, files: Vector<DebugFile>, pieces: Vector<Piece>) Vector<Byte> {
+  code := parts.map(
+    pieces.filter(has_positions),
+    fn(piece) {
+      lines: Vector<RawLine> = []
+      for line, i in numbered(piece) {
+        (_, at) := piece.calls[i]
+        if line > lines.len() {
+          lines = .append(.{ offset: line, span: at })
+        }
+      }
+      Code.{ name: piece.symbol, lines }
+    },
+  )
+  located := locate(files, code)
+  functions := collect c, i in code {
+    FunctionLines.{ name: c.name, lines: located.lines[i] }
+  }
+  native_positions.encode(root, located.origins, functions, parts.runs)
+}

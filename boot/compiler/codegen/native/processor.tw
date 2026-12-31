@@ -87,13 +87,15 @@ pub type FixupKind = { CallTo, PageOf, OffsetInPage, Absolute }
 // A place in the bytes that needs an address which is not known yet.
 pub type Fixup = .{ at: Int, kind: FixupKind, symbol: String, plus: Int }
 
-// A finished function. It knows nothing of others but their names, so that all can be made at the same time. `lines` are places in
-// `bytes` and what they were made from, for stack traces.
+// A finished function. It knows nothing of others but their names, so that all can be made at the same time. The rest is for stack
+// traces: `calls` are the places in `bytes` that something returns to, in their order, and where in the source it was called. From `frame` on, the
+// function has a frame of its own, or 0 if it never has.
 pub type Piece = .{
   symbol: String,
   bytes: Vector<Byte>,
   fixups: Vector<Fixup>,
-  lines: Vector<(Int, Span)>,
+  calls: Vector<(Int, Span)>,
+  frame: Int,
 }
 
 pub type Processor<I> = .{
@@ -112,4 +114,6 @@ pub type Processor<I> = .{
   fill: fn(FixupKind, Vector<Byte>, Int, Int) Result<Vector<Byte>, String>,
   // Instructions that go on at the address in the 8 bytes behind them. Functions of C can be further away than a call reaches.
   far_jump: Vector<Byte>,
+  // The length of an instruction, or 1 if they differ.
+  unit: Int,
 }

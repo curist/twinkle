@@ -146,6 +146,7 @@ use .suites.lsp_test_blocks_suite
 use .suites.lsp_type_definition_suite
 use .suites.lsp_workspace_symbol_suite
 use .suites.machine_code_suite
+use .suites.machine_code_traces_suite
 use .suites.missing_annotations_suite
 use .suites.module_environment_suite
 use .suites.module_loader_suite
@@ -457,6 +458,7 @@ suites := [
   arm64_suite.suite(),
   native_registers_suite.suite(),
   machine_code_suite.suite(),
+  machine_code_traces_suite.suite(),
   test_blocks_suite.suite(),
   top_level_try_suite.suite(),
   text_diff_suite.suite(),

@@ -241,6 +241,12 @@ pub fn plan<F>(c: WholeProgram<F>, placed: Placed, calls: Vector<Call>) Vector<S
         "c ${at} ${name}"
       }),
     )
+    .concat(
+      placed.tables.map(fn(at) {
+        "calls ${at}"
+      }),
+    )
+    .append("positions ${placed.positions} ${placed.positions_size}")
     .append("start ${start_of(c.start)}")
     .concat(case c.runs_task {
       .Some(sym) => ["runs_task ${start_of(sym)}"],

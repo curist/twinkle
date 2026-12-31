@@ -170,5 +170,6 @@ pub fn data_of(constants: Vector<DataSegment>, globals: Vector<GlobalDef>) Data 
       (of_data(d.name), d.bytes)
     }),
     variables: globals.map(fn(g) { of_global(g.name) }),
+    positions: [],
   }
 }

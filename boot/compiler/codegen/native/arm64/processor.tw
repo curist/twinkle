@@ -21,4 +21,5 @@ pub arm64: Processor<Instruction> = .{
   encode,
   fill,
   far_jump,
+  unit: 4,
 }

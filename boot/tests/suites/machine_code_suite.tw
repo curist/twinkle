@@ -143,7 +143,7 @@ fn test_addresses_are_filled_in() Result<Void, String> {
     .Ok(before)
   }
   piece := fn(symbol: String, words: Int, fixups: Vector<Fixup>) {
-    Piece.{ symbol, bytes: Vector.make(4 * words, byte(1)), fixups, lines: [] }
+    Piece.{ symbol, bytes: Vector.make(4 * words, byte(1)), fixups, calls: [], frame: 0 }
   }
   pieces := [
     piece("a", 2, [.{ at: 4, kind: .CallTo, symbol: "b", plus: 0 }]),
@@ -156,7 +156,11 @@ fn test_addresses_are_filled_in() Result<Void, String> {
       ],
     ),
   ]
-  placed := try place(p, pieces, .{ constants: [("text", [byte(7), byte(8)])], variables: [] })
+  placed := try place(
+    p,
+    pieces,
+    .{ constants: [("text", [byte(7), byte(8)])], variables: [], positions: [] },
+  )
 
   // `b` starts at 8 and the text at 20. All other bytes stay as they were.
   try assert.equal(

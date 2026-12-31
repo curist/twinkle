@@ -1,0 +1,173 @@
+// The tables of machine code that lead from a call to its place in the source. tools/native/machine_code_traces.py compares whole traces.
+use @std.fs
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.c.names.{c_name}
+use compiler.codegen.native.compile.{compile, place_for}
+use compiler.codegen.native.place.{Placed}
+use compiler.codegen.native.processor.{Piece}
+use compiler.codegen.native.program.{whole_program}
+use compiler.codegen.native.target.{Target}
+use compiler.codegen.native.traces
+use compiler.pipeline
+use lib.debug.bytes.{read_number}
+use lib.debug.function_key.{key_of}
+use lib.debug.native_calls.{CallTable}
+use lib.debug.native_positions
+use lib.debug.section
+use lib.debug.section.{entry_in}
+use lib.source.registry
+use lib.source.registry.{FileRegistry}
+use tests.helpers.programs
+
+target := Target.{ cpu: .Arm64, system: .MacOs }
+
+// Calls of all kinds: of functions, of a function value, of C, of a check whether the task has to stop, and those that end the program, in
+// a function with a frame and in one without.
+source :=
+  \\fn invert(n: Int) Int {
+  \\  100 / n
+  \\}
+  \\
+  \\fn outer(xs: Vector<Int>, f: fn(Int) Int) Int {
+  \\  sum := 0
+  \\  for x in xs {
+  \\    sum = sum + f(x)
+  \\  }
+  \\  sum + invert(sum - 3)
+  \\}
+  \\
+  \\println(outer([1, 2, 3], fn(x) { x + 1 }))
+  \\println(Task.spawn(fn() { outer([4], invert) }).await())
+
+type Made = .{
+  pieces: Vector<Piece>,
+  placed: Placed,
+  tables: Vector<CallTable>,
+  files: FileRegistry,
+}
+
+// Where the system puts the program.
+base := 1 << 32
+
+fn made() Result<Made, String> {
+  // With the functions of a longer program behind it.
+  more := try fs.read_text("boot/tests/fixtures/parts/program.tw").map_err(fn(_) { "no fixture" })
+  linked := pipeline.link(try programs.compile_native("${source}\n${more}"))
+  program := try whole_program(linked.code, linked.starts, fn(f) { compile(f, target) }).map_err(fn(
+    problems,
+  ) { problems.join("\n") })
+  data := program.data()
+  data.positions = traces.positions("/root", linked.code.debug_files, program.functions)
+  placed := try place_for(program.functions, data, target)
+  tables := collect at in placed.tables {
+    CallTable.{
+      address: base + at,
+      bytes: placed.bytes.slice(at, at + read_number(placed.bytes, at, 4)),
+    }
+  }
+  files := registry.empty()
+  for f in linked.code.debug_files {
+    files = registry.add_file_with_id(files, f.file_id, f.path, f.source)
+  }
+  .Ok(.{ pieces: program.functions, placed, tables, files })
+}
+
+fn word(piece: Piece, i: Int) Int {
+  read_number(piece.bytes, 4 * i, 4)
+}
+
+fn is_call(word: Int) Bool {
+  // bl or blr
+  word >> 26 == 0x25 or (word & 0xFFFFFC1F) == 0xD63F0000
+}
+
+// Read from the instructions again, so that none is forgotten.
+fn test_calls_are_noted() Result<Void, String> {
+  m := try made()
+  for piece in m.pieces {
+    words := piece.bytes.len() / 4
+    calls := collect i in 0..words {
+      if !is_call(word(piece, i)) {
+        continue
+      }
+      4 * (i + 1)
+    }
+    try assert.equal((piece.symbol, piece.calls.map(fn(c) { c._0 })), (piece.symbol, calls))
+
+    // mov x29, sp
+    frame := if words > 1 and word(piece, 1) == 0x910003FD {
+      8
+    } else {
+      0
+    }
+    try assert.equal((piece.symbol, piece.frame), (piece.symbol, frame))
+  }
+  .Ok
+}
+
+fn test_calls_lead_to_the_source() Result<Void, String> {
+  m := try made()
+  try assert.ok(m.tables.len() > 1, "one table is not enough to see how several of them are used")
+  positions := native_positions
+    .decode(m.placed.bytes.slice(m.placed.positions, m.placed.positions + m.placed.positions_size))
+    .unwrap()
+  by_key: Dict<Int, native_positions.FunctionLines> = Dict.new()
+  for known in positions.functions_with(m.pieces.map(fn(p) { key_of(c_name(p.symbol)) })) {
+    by_key[known.key] = known.function
+  }
+  in_the_program := 0
+  for piece in m.pieces {
+    start := base + m.placed.starts[piece.symbol].unwrap()
+    frames := m.tables.map(fn(t) { t.has_frame(start) }).filter(fn(f) { f.is_some() })
+    try assert.equal((piece.symbol, frames), (piece.symbol, [.Some(false)]))
+    frames = m.tables.map(fn(t) { t.has_frame(start + 8) }).filter(fn(f) { f.is_some() })
+    try assert.equal((piece.symbol, frames.contains(.Some(true))), (piece.symbol, piece.frame > 0))
+    for call in piece.calls {
+      (at, span) := call
+      places := m.tables.flat_map(fn(t) { t.places(start + at) })
+      if piece.calls.all(fn(c) { c._1.is_unknown() }) {
+        try assert.equal((piece.symbol, places.len()), (piece.symbol, 0))
+        continue
+      }
+      try assert.equal((piece.symbol, places.len()), (piece.symbol, 1))
+      f := by_key[places[0].function].unwrap()
+      try assert.equal(f.name, piece.symbol)
+      found := entry_in(f.lines, places[0].line)
+        .filter(section.is_known)
+        .map(fn(e) {
+          (e.line, e.column)
+        })
+      want := m.files
+        .line_col(span)
+        .map(fn(p) {
+          (p.line, p.column)
+        })
+      try assert.equal((piece.symbol, at, found), (piece.symbol, at, want))
+      if piece.symbol.contains("invert") {
+        try assert.equal(found, .Some((2, 3)))
+        in_the_program = .inc()
+      }
+    }
+  }
+  assert.ok(in_the_program > 0, "no call of the program was looked at")
+}
+
+// Without positions there are no tables either.
+fn test_no_traces() Result<Void, String> {
+  linked := pipeline.link(try programs.compile_native("println(\"hi\")"))
+  program := try whole_program(linked.code, linked.starts, fn(f) { compile(f, target) }).map_err(fn(
+    problems,
+  ) { problems.join("\n") })
+  placed := try place_for(program.functions, program.data(), target)
+  assert.equal((placed.tables.len(), placed.positions_size), (0, 0))
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("traces of machine code")
+    .test("each call is noted, and where a frame begins", test_calls_are_noted)
+    .test("each call leads to its place in the source", test_calls_lead_to_the_source)
+    .test("a program without positions has no tables", test_no_traces)
+}

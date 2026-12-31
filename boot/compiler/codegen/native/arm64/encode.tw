@@ -18,7 +18,12 @@ use lib.source.span
 use lib.source.span.{Span}
 
 /// The bytes while they are written. A jump to a block that comes later is filled in at the end.
-type Writing = .{ words: Vector<Int>, fixups: Vector<Fixup>, lines: Vector<(Int, Span)> }
+type Writing = .{
+  words: Vector<Int>,
+  fixups: Vector<Fixup>,
+  calls: Vector<(Int, Span)>,
+  span: Span,
+}
 
 /// `outgoing` is how many bytes the arguments for others need. The places of the allocator are behind them.
 type Frame = .{ outgoing: Int, slots: Int, saved: Vector<Real>, exists: Bool }
@@ -35,11 +40,11 @@ pub fn encode(f: Allocated<Instruction>) Piece {
   order := order_of(f)
   f = order.without_detours(f)
   starts := order.block_starts(f, frame)
-  w := Writing.{ words: enter(frame), fixups: [], lines: [] }
+  w := Writing.{ words: enter(frame), fixups: [], calls: [], span: span.unknown() }
   for b, i in f.blocks {
     for item in b.code {
       (step, at) := item
-      w = .line(at)
+      w.span = at
       w = case step {
         .Runs(instruction) => w.instruction(instruction, frame, starts),
         .Copy(from, to) => w.add([copy(from, to)]),
@@ -52,7 +57,18 @@ pub fn encode(f: Allocated<Instruction>) Piece {
       .None => {},
     }
   }
-  .{ symbol: f.name, bytes: bytes_of(w.words), fixups: w.fixups, lines: w.lines }
+  .{
+    symbol: f.name,
+    bytes: bytes_of(w.words),
+    fixups: w.fixups,
+    calls: w.calls,
+    // Behind the instruction that changes the frame pointer.
+    frame: if frame.exists {
+      8
+    } else {
+      0
+    },
+  }
 }
 
 fn add(w: Writing, words: Vector<Int>) Writing {
@@ -62,14 +78,9 @@ fn add(w: Writing, words: Vector<Int>) Writing {
   w
 }
 
-fn line(w: Writing, at: Span) Writing {
-  before := case w.lines.last() {
-    .Some((_, span)) => span,
-    .None => span.unknown(),
-  }
-  if at != before {
-    w.lines = .append((4 * w.words.len(), at))
-  }
+/// The last instruction is a call, so something returns to the place behind it.
+fn called(w: Writing) Writing {
+  w.calls = .append((4 * w.words.len(), w.span))
   w
 }
 
@@ -436,7 +447,7 @@ fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Wr
       }
 
       // The room for the arguments was given back.
-      w.add(change_stack_pointer(0xD10003FF, handed))
+      w.called().add(change_stack_pointer(0xD10003FF, handed))
     },
     .StoreArgument(a, bytes) => w.add([store(real(a), bytes / 8)]),
     // From the frame pointer, behind it and the return address.
@@ -456,7 +467,7 @@ fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Wr
     .CallForGood(sym) => {
       w = .add(frame_to_be_seen(frame))
       w.fixups = .append(.{ at: 4 * w.words.len(), kind: .CallTo, symbol: sym, plus: 0 })
-      w.add([0x94000000])
+      w.add([0x94000000]).called()
     },
     .Address(d, sym) => {
       w.fixups = .append(.{ at: 4 * here, kind: .PageOf, symbol: sym, plus: 0 }).append(
@@ -470,7 +481,7 @@ fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Wr
     .Check(sym) => {
       words := check(place_in_state(.Asked))
       w.fixups = .append(.{ at: 4 * (here + words.len() - 1), kind: .CallTo, symbol: sym, plus: 0 })
-      w.add(words)
+      w.add(words).called()
     },
     _ => w.add([word(i, fn(to) { starts[to.id] - here })]),
   }

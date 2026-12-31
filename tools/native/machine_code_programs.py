@@ -9,8 +9,8 @@ and the exit code.
     tools/native/machine_code_programs.py --tools FOLDER          only builds what tools/native/machine_code/twk needs
 
 boot/tests/make_whole_program.tw makes the code, as a native program itself, and tools/native/machine_code/program.c runs it with the runtime of
-every program. Each one also runs with a collection at each allocation, and with objects that move then, see check.py. Traces are not compared, since
-the code has no tables for them yet. A program that the code generator refuses is counted on its own. Only on macOS with arm64.
+every program. Each one also runs with a collection at each allocation, and with objects that move then, see check.py. Traces are for
+machine_code_traces.py. A program that the code generator refuses is counted on its own. Only on macOS with arm64.
 """
 import argparse
 import collections

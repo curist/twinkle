@@ -20,12 +20,15 @@
 // ── The tables ────────────────────────────────────────────────────────────────────────────
 
 // The names in twinkle.h are constants. These reach the variables of tables.c under others.
-extern const uint32_t most_types, most_globals;
+extern const uint32_t most_types, most_globals, most_call_tables, most_positions;
 extern const void *types_variable __asm__("_tw_types");
 extern uint32_t type_count_variable __asm__("_tw_type_count");
 extern const char *type_name_variables[] __asm__("_tw_type_names");
 extern void *global_variables[] __asm__("_tw_globals");
 extern uint32_t global_count_variable __asm__("_tw_global_count");
+extern const void *call_table_variables[] __asm__("_tw_call_tables");
+extern char positions_variable[] __asm__("_tw_positions");
+extern size_t positions_size_variable __asm__("_tw_positions_size");
 
 _Noreturn static void refuse(const char *text, const char *what) {
   fprintf(stderr, "program: %s%s\n", text, what);
@@ -321,7 +324,7 @@ int main(int count, char **args) {
   else if (count != 4) refuse("program CODE PLAN WHICH, or program run CODE PLAN ARG ...", "");
   which = whole ? 0 : args[3];
   size_t plan_size, size = 0;
-  uint32_t first_pages = 0, most_pages = 0;
+  uint32_t first_pages = 0, most_pages = 0, call_tables = 0;
   tw_ref (*runs_task)(tw_ref) = whole ? 0 : run_task;
   char *plan = read_file(args[2], &plan_size), *code = 0;
   for (char *line = plan, *next; line && *line; line = next) {
@@ -358,6 +361,14 @@ int main(int count, char **args) {
       most_pages = (uint32_t)number();
     } else if (!strcmp(what, "runs_task")) {
       runs_task = (tw_ref (*)(tw_ref))(void *)(code + number());
+    } else if (!strcmp(what, "calls")) {
+      if (call_tables == most_call_tables) refuse("too many tables of calls", "");
+      call_table_variables[call_tables++] = code + number();
+    } else if (!strcmp(what, "positions")) {
+      size_t at = number();
+      positions_size_variable = number();
+      if (positions_size_variable > most_positions) refuse("too many positions", "");
+      memcpy(positions_variable, code + at, positions_size_variable);
     } else if (!strcmp(what, "start")) {
       start = code + number();
     } else if (!strcmp(what, "call") || !strcmp(what, "trap")) {
