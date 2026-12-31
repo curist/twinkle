@@ -232,6 +232,30 @@ V8 runs the tasks of the program on one thread, but compiles and collects on oth
 - **Few functions matter in `awfy`:** `bubble` has half of the gap. It checks each index twice, against the length of the vector and that of the array, and does so for each of up to six uses of the same two elements. In the compiler no function has more than 6%, and those with the most are in the vectors and dicts of the runtime: `rt_arr__get`, the hashes of strings and numbers, and the search in a dict.
 - **Instructions are not time.** Saving registers in pairs wins less time than its share, since two stores next to each other are cheap. The long rows of comparisons in a `case` may win more, since each is a jump that can be guessed wrong. Both have to be measured when they are built.
 
+**What the first two causes gave when they were removed** (January 1, 2027). All instructions in our own code, for the same two programs, each row on top of those above it. `twk` and `awfy` give the same results as before.
+
+| Change | Compiler | `awfy` |
+| --- | --- | --- |
+| Whoever reads a copy reads the original (`copies.tw`) | -1.8% | -2.7% |
+| The lower half of a number is the same register | -1.5% | -3.4% |
+| No cut where the upper half is zero already (`arm64/upper_half.tw`) | -2.8% | -3.7% |
+| Shifts and cuts inside of `add`, `sub`, `and`, `orr`, `eor` | -2.7% | -7.3% |
+| Numbers for bits in the instruction (`arm64/masks.tw`) | -2.9% | -0.8% |
+| `cbz` for a number that is a condition | -1.4% | -1.5% |
+| `tbz` for one bit | -0.9% | -0.3% |
+| The address of a global inside of the load or store | -1.1% | 0.0% |
+| A row of questions becomes a choice (`choices.tw`) | -5.4% | 0.0% |
+| **All** | **-18.6%** | **-18.2%** |
+
+The functions of the compiler need 38.9 G instructions now where clang's need 30.6 G, and those of `awfy` 14.7 G against 10.7 G. So half of the gap is gone, and 45% of it for `awfy`. The code of the compiler is 9% smaller.
+
+**Built, counted and dropped,** each 0.2% or less for both programs: `tst` in place of `and` and a comparison where no jump follows, `tbz` for the sign of a number, `sub` for adding a constant below 0, and `madd`.
+
+- **Whether the upper half of a register is zero is said in one place.** `leaves_zeros` in `arm64/upper_half.tw` has an answer for each instruction. A register has zeros there if all that write it leave them, also through copies, over the borders of blocks and around loops. Parameters, results of calls and arguments on the stack are unknown. A test compares the answers with the assembler: an instruction that writes to `w3` leaves zeros, one that writes to `x3` does not, and the few that do so because of their number are named. `boot/tests/helpers/halves.tw` has functions for each way in which such a number comes about, with inputs around 2^31, 2^32 and below 0.
+- **A choice is a jump into a row of jumps:** `cmp`, `b.hs`, `adr`, `add`, `br`, and one `b` for each place. There is no table of numbers in the code, so whatever reads code finds only instructions. `adr` and `b` only know distances, so the code can be in memory or in a file, at any address.
+- **From six numbers on.** By instructions alone, anything from 3 to 8 is the same for the compiler, within 0.2%. A processor can guess the first questions of a short row better than a jump that leads to many places, so the larger number is safer. Only time can say more.
+- **Numbers that are far apart stay questions,** if there are more than eight places for each number. Between 4 and 40 places nothing changes, because hardly any program has such a row: what is left of rows costs the compiler 1.4%, nearly all of it in rows of two to five. Numbers in between lead to the block for all others, and a row that does not begin at 0 takes its first number off before.
+
 **How long the code takes to make**, in instructions (`tools/native/machine_code_cost.py`). Ours is a native program that was built from the code generator with `-O2`. All begin where `LinkedModule` is ready. Clang also needs the C, which the C backend writes first:
 
 | | Ours | Write C | clang `-O0` | clang `-O2` |
@@ -313,7 +337,7 @@ All `machine_code_*` checks are parts of `make native-test` (`tools/native/run_a
 
 | Change | Why |
 | --- | --- |
-| Only `Go` hands values over. A block behind a `Branch` or `Choose` has no parameters and no other way into it | Moves on the way between two blocks need a place. If both ends have several ways, there is none, and a later step would have to add blocks and change jumps inside of instructions. Nested code gives such blocks by itself |
+| Only `Go` hands values over. A block behind a `Branch` or `Choose` has no parameters and no other way into it. One `Choose` can lead to the same block from several places, for the numbers in between | Moves on the way between two blocks need a place. If both ends have several ways, there is none, and a later step would have to add blocks and change jumps inside of instructions. Nested code gives such blocks by itself |
 | The order of blocks is part of the contract: a loop in one piece, and each block behind one that leads to it | One pass over the blocks for lifetimes only works that way |
 | Division and conversion of floats never trap in SSA. `make_ssa` checks the operands with a branch to a block that ends with `Trap` and a reason | On arm64 a division by 0 gives 0, on x86-64 it is a signal. A branch is the same everywhere, and goes away where the divisor is known |
 | `Trap` is an end of a block, and each block has a `span` for its end | Traps and calls at the end need a place in stack traces |
@@ -525,6 +549,76 @@ loop of a real program has more values than registers. Arm64 has 25 that can be 
 
 **The check of registers** could go backwards and only keep what is still needed, as in [Rideau, Leroy, 2010](https://doi.org/10.1007/978-3-642-11970-5_13). Its sets then grow with how long values live and not with the length of the function. That is only of interest if the check should
 run in ordinary builds, or is too slow for long functions.
+
+## Remembering what is known
+
+**A design, not built.** It is about the fourth cause above: something is computed, loaded or checked again although it is known already. That was 14% of the gap for the compiler and 33% for `awfy`, about 2.4 G instructions in each. Nothing of it has been touched yet, so today it is nearly a third of what is left for the compiler, and more than half for `awfy`.
+
+**One pass over SSA,** in a file of its own, behind `known_branches.tw` and in front of `choices.tw`. It goes through the blocks in their order and has a table: from an operation with its operands to the value that has its result. An operation that is in the table is not done again, and whoever reads its result reads the known value. Operands are replaced first, so what is computed from equal values is equal as well. A block begins with what was known at the end of the block that every way to it comes through, less what is forgotten on the way. Nothing is ever done earlier than before, only left out. So nothing can trap that did not, and no address is used before its check.
+
+### What is remembered
+
+| What | Until when |
+| --- | --- |
+| **The result of a calculation, conversion or comparison** | For good. Its operands are values, which never change. |
+| **Which way a question went.** Behind `branch c, yes, no`, `c` is not 0 in `yes` and 0 in `no`. | For good, in the blocks that are only reached through this one. |
+| **What nobody can change:** the length of an array, the type of an object, a field or global that is never written after it was made (`Never`) | For good, also over calls. |
+| **What can change:** other fields, elements, globals, the state of the task, the linear memory | Until one of the points below. |
+| **What was just written.** The next read of the same place gets the written value, if the place is as wide as the value. | As above. |
+
+**Checks need no rule of their own.** A check for null, a type or an index is a comparison and a branch to a trap. The second one is the same comparison of the same values, so it is known, and the branch behind it goes one way only. That is how the second and third check of the same index go away in `bubble`.
+
+"For good" always means: where the value was made on every way. SSA demands that anyway, and `check_ssa` finds it if not.
+
+### What forgets it
+
+| Point | What is forgotten |
+| --- | --- |
+| **A write** (`Write`, `Publish`) | What can change and could be the same place. For that, `Read` and `Write` have to say what they touch: a field of a type, the elements of a type, a global by its name, the state, the linear memory, or memory of C. Two of these with different names are never the same place. The same field of two objects is, unless both are known to be the same value. A field that a type has from its parent counts as the parent's. |
+| **A call** | All that can change. No callee is looked into. |
+| **A `Check`,** where the task can stop and others run | All that can change. |
+| **`ReadCell`, `WriteCell` and `Swap`** | All that can change. They promise an order: whoever sees the value also sees what was written before it, and a number that was loaded earlier would break that. They themselves are never left out and never remembered. |
+| **The start of a loop** | All that can change, if the loop has any of the points above. Otherwise nothing. |
+| **Where ways meet** | What one of the ways has forgotten since they parted. |
+| **A call or `Check`, for an address inside of an object** | That address, even if the object cannot change. See below. |
+
+**Other threads write at any time, not only at a `Check`.** For a field that is written `WhileRead`, each value that it ever had is a right answer, and the order only counts from one point to the next. So a value that is remembered between two points is one that the program could have read. The same is true for clang with our C today. `BeforeShared` is only written while nobody else has the object, which is then a write or a call of the same task.
+
+### Objects that move
+
+The collector looks for whatever is an address in registers and on the stack, also one inside of an object, and leaves such an object where it is. So today an address inside of an object would stay right over a call. **We do not build on that:** an address that was calculated from a reference is forgotten at each call and `Check`, and calculated again behind it from the reference. That is one instruction, and it leaves the collector free to become exact later. References themselves are values like before: the collector finds them, and an exact one would have to change them where they are.
+
+- **"Address" follows from how it was made:** the result of `AsAddress`, and all sums with one. A test goes through the finished SSA and demands that no such value is made before a call or `Check` and used behind it.
+- **What was loaded may stay over a call only if it is `Never`.** A reference that was loaded that way is an ordinary reference and keeps its object alive. That is right, but an object can live longer than before.
+- **Room for a new object** is taken from the state without a call. Such a place moves nothing, but it writes to the state, which forgets what is known of that.
+
+### What it can cost
+
+- **A value that is remembered lives longer** and needs a register for that time. One that is only an addition may cost more in saves and loads than it wins. So the first version does not remember a calculation of a single cheap instruction over a call, and the counts decide about the rest.
+- **Constants stay out at first.** They are 4% and 2% of the gap, but each of them would live long. Making a constant again is as cheap as keeping it, so this is a question for the allocator: give up its register without saving it, and make it again.
+- **The table has to forget quickly.** All that can change gets a number that a point increases, and an entry counts only with the number that it was made with. So a point is one addition, and not a walk through the table.
+
+### How mistakes would be noticed
+
+A stale value gives a wrong result without a trap, and often a right one. So the tests must not depend on seeing the result:
+
+1. **The evaluator of SSA does all that was left out.** The pass also returns a list of what it has left out, with the place and the known value. In tests the evaluator does the operation there as well, and stops if the result is another one. Every program and random function of the tests then checks each remembered value each time it is used.
+2. **At each point that forgets, the evaluator can change all memory that others may change:** each field, element and global gets another value that is right for it. What was remembered over such a point is then wrong, also if no other task runs in the test.
+3. **Machine code with a collection at each allocation and objects that move,** as today, and the search for addresses inside of objects from above.
+4. **Mistakes for each row of the second table:** a write, a call, a `Check`, a cell, the start of a loop and a meeting of ways that forget nothing. And two fields that are taken for different ones although one is that of the parent type.
+
+### In which order
+
+Each step gets its own count, and stays only if it gains something:
+
+1. Calculations, comparisons and the ways that questions went.
+2. What nobody can change.
+3. What can change, with the names of places in `Read` and `Write`.
+4. What was just written.
+
+The first two need no knowledge of writes at all, so they are the safest, and they have all checks in them.
+
+**To decide first:** whether an address inside of an object may stay over a call after all, since the collector allows it (the design says no), and whether the elements of an array count as one place or as one for each index that is a constant (the design says one place, which is simpler, and two different elements in a loop then forget each other at a write).
 
 ## Merging small functions into their callers
 
