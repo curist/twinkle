@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes task-checks-mistakes dates-mistakes parts-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes task-checks-mistakes dates-mistakes parts-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -34,9 +34,12 @@ help:
 	@printf '  make value-discarding-mistakes  Check that the tests of values that are dropped notice mistakes\n'
 	@printf '  make semicolon-mistakes task-checks-mistakes  Check that the tests of `;`, which is an error, notice mistakes\n'
 	@printf '  make dates-mistakes    Check that the tests of dates and times notice mistakes in the library\n'
-	@printf '  make stage2            Rebuild target/boot.wasm\n'
+	@printf '  make stage2            Rebuild target/boot.wasm, starting with the seed\n'
 	@printf '  make bundle-cli        Rebuild target/boot.wasm and build Deno target/twk\n'
 	@printf '  make cli               Alias for bundle-cli\n'
+	@printf '  make check-stage0      Build through the Rust compiler too, and compare (before merging)\n'
+	@printf '  make pin-seed          Let builds start from the compiler of the current commit\n'
+	@printf '  make seed-test         Check how the seed is made, kept and used\n'
 	@printf '  make stage0            Build the Rust stage0 compiler\n'
 	@printf '  make native-test       Compare native programs, through C, with Wasm\n'
 	@printf '  make native-linux-test The same for Linux, in a container\n'
@@ -55,7 +58,13 @@ boot-test: target/twk
 rust-test:
 	cargo test --release
 
-test: rust-test boot-test npm-test doc-examples
+test: rust-test boot-test npm-test doc-examples seed-test
+
+# How the seed is made, kept and used, with small stand-ins for the compilers, and mistakes in that,
+# each of which the tests have to notice.
+seed-test:
+	python3 tools/seed_test.py
+	python3 tools/seed_test.py --mistakes
 
 # The examples of the documentation compile, with the target/twk that exists.
 doc-examples:
@@ -162,20 +171,35 @@ stage0: target/release/twk
 target/release/twk: $(RUST_SRCS)
 	cargo build --release
 
-# target/boot.wasm from the current boot sources.
+# target/boot.wasm from the current boot sources, starting with the seed: a compiler that was built
+# through stage0 once on this machine, from the commit in tools/seed.pin. It ends with a compiler that
+# reproduces itself, so with which one it started makes no difference to the result.
 stage2: $(STAGE2_WASM)
 
-$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw target/release/twk tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
-	$(MAKE) boot-from-stage0
-	cp $(FROM_STAGE0)/boot.wasm $@
+$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
+	DENO_BIN="$(DENO_BIN)" TWK_CLI="$(TWK_CLI)" tools/seed.py build $@
 
-# The compiler from the current sources through stage0.
+# The same compiler from the current sources through stage0, without a seed. Seeds are made by this
+# target, in a copy of their commit, so its name and the place of its result have to stay.
 FROM_STAGE0 := target/from-stage0
 boot-from-stage0: target/release/twk boot/lib/module/core_lib.tw
 	@mkdir -p $(FROM_STAGE0)
 	@printf '\n==> Build the first compiler with stage0\n'
 	./target/release/twk build boot/main.tw -o $(FROM_STAGE0)/first.wasm
 	TWK_CLI="$(TWK_CLI)" tools/self_host.sh $(FROM_STAGE0)/first.wasm $(FROM_STAGE0)/boot.wasm
+
+# Whether stage0 can still build the compiler, and both ways lead to the same bytes. For CI and before
+# merging.
+check-stage0: $(STAGE2_WASM)
+	$(MAKE) boot-from-stage0
+	@cmp $(STAGE2_WASM) $(FROM_STAGE0)/boot.wasm \
+		|| { printf 'error: the compiler built from the seed is not the one built through stage0\n' >&2; exit 1; }
+	@printf 'The seed and stage0 lead to the same compiler.\n'
+
+# Builds start from the compiler of this commit from now on. Needed when the source of the compiler
+# uses a feature or a library module that the seed does not know. COMMIT=... names another commit.
+pin-seed:
+	DENO_BIN="$(DENO_BIN)" tools/seed.py pin $(COMMIT)
 
 # It has a hash of the compiler. The script always runs, since Make does not notice a file that is gone,
 # and writes only what is new.
