@@ -170,7 +170,9 @@ pub fn run(s: Suite) Bool {
 
 /// Run `s` with explicit `opts`. Returns true when no test failed.
 pub fn run_with(s: Suite, opts: RunOptions) Bool {
-  run_suites([s], opts).failed == 0
+  st := run_suites([s], opts)
+  println(totals(st, opts.color))
+  st.failed == 0
 }
 
 fn print_suite_header(opts: RunOptions, s: Suite) Void {
@@ -358,7 +360,7 @@ pub fn run_all(suites: Vector<Suite>) Void {
 
 /// Like `run_all`, but tells whether all tests passed instead of ending the program, for one that has to clean up first.
 pub fn all_pass(suites: Vector<Suite>) Bool {
-  run_suites(suites, default_options()).failed == 0
+  run_and_tell(suites, default_options()).failed == 0
 }
 
 /// The last line of a report, which says how many tests ran, failed and were left out by the filter.
@@ -417,13 +419,18 @@ fn run_suites(suites: Vector<Suite>, opts: RunOptions) RunStats {
 /// Run every suite with explicit `opts` and exit the process non-zero if any
 /// test failed.
 pub fn run_all_with(suites: Vector<Suite>, opts: RunOptions) Void {
+  if run_and_tell(suites, opts).failed > 0 {
+    proc.exit(1)
+  }
+}
+
+// Runs all the suites of a program, and tells the host or the user how many tests there were.
+fn run_and_tell(suites: Vector<Suite>, opts: RunOptions) RunStats {
   st := run_suites(suites, opts)
 
   if !twinkle_runtime.tests_ran(st.passed, st.failed, st.filtered) {
     println(totals(st, opts.color))
   }
 
-  if st.failed > 0 {
-    proc.exit(1)
-  }
+  st
 }

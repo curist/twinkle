@@ -99,6 +99,18 @@ test("twk test: tests without run_all reach the end as well, and do not call pro
   });
 });
 
+test("twk test: a program that cleans up after its tests says how many there are", () => {
+  const program = `use @std.testing
+suite := testing.suite("s").test("one", fn() { .Ok }).test("two", fn() { .Ok }).test("three", fn() { .Ok })
+passed := testing.all_pass([suite])
+println("cleaned up: \${passed}")
+`;
+  withTests(program, () => {
+    assert.deepEqual(runTests("all_pass"), { code: 0, stdout: "...\ncleaned up: true\nRan 3 tests: 3 passed\n", stderr: "" });
+    assert.deepEqual(run("all_pass"), { code: 0, stdout: "...\nRan 3 tests: 3 passed\ncleaned up: true\n", stderr: "" });
+  });
+});
+
 test("twk test: all tests right is a success, and one wrong is none", () => {
   assert.deepEqual(runTests("right"), { code: 0, stdout: PASSED, stderr: "" });
   const { code, stdout, stderr } = runTests("fails");
