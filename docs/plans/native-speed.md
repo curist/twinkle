@@ -159,12 +159,52 @@ form of the program stayed until the end. Now a module is lowered as soon as it 
 
 **A variable keeps its value until its function ends**, on both backends. So types alone are not enough: a form has to be made in a function that ends with the step that reads it.
 
+At the two largest points this is alive, natively, for a build of the compiler. *Check* is near the end of checking all modules, 96 MB. *Build* is after making instructions, 239 MB.
+
+| Check | Objects | MB | Build | Objects | MB |
+| --- | --- | --- | --- | --- | --- |
+| Syntax trees, without the next rows | 880,000 | 28 | ANF and prepared program, their own objects | 2,125,000 | 72 |
+| Text: names and sources, two objects each | 779,000 | 26 | Arrays, vectors and dicts in all of them | 1,381,000 | 86 |
+| `Span` | 578,000 | 18 | Instructions, their own objects | 1,645,000 | 40 |
+| Interfaces of modules | 164,000 | 7 | Numbers with an object of their own | 793,000 | 12 |
+| Vectors, arrays and the rest | | 17 | Text | 302,000 | 15 |
+| | | | `Span` | 141,000 | 4 |
+| | | | Other | | 10 |
+
+Agreed, in this order. The condition for all of them: the code stays easy to read and to maintain. An idea that cannot do that goes back to the author with its numbers.
+
 | | Idea | Why |
 | --- | --- | --- |
-| [ ] | One environment for the prelude, which all modules share | Each module still copies all of its signatures into its own while it is checked. This would mostly save time |
-| [ ] | One function at a time through the last stages, down to its code | The most memory is needed here now, since the prepared program and all its instructions exist at the same time. OCaml does this in `asmcomp/asmgen.ml`: only one function exists as machine instructions at any time. Ours all exist at once |
-| [ ] | A `Span` in one number, and not an object with three | Each expression has two. File, start and length fit into 64 bits. Zig keeps such positions as small numbers and finds the line only for a message |
+| [ ] | 1. Exports registered once, not copied into each importer | A third of a check builds environments, with 366,000 functions of which 4,354 are called. This saves work more than memory. See [the design](exports-registered-once.md) |
+| [ ] | 2. A `Span` in one number, and not an object with three | 18 of the 96 MB of a check, 4 of the 239 of a build. An opaque type of one field is its field on both backends. 15 bits for the file, 24 for the start and 24 for the length: 32,767 files of up to 16 MB, and `-1` for no place. A length can be that of a whole file, so there are only two limits. Both are checked where a file gets its number, with an error that names the file |
+| [ ] | 3. One function at a time through the last stages, down to its code | See [below](#one-function-at-a-time). Only after the branch `parallel-writing` |
+
+Found while counting, and not decided:
+
+| | Idea | Why |
+| --- | --- | --- |
+| [ ] | The prepared program without the ANF that it was made from | `PreparedModule.anf` keeps the bodies of all functions while instructions are made: 65 of the 239 MB. Emitting only reads the number of a function from them, which the prepared function has too. Then linking is the largest point, with 248 MB |
+| [ ] | Equal names of a file once in memory | The sources of the compiler have about 355,000 words, 55,000 if each counts once in its file. So up to about 20 of the 96 MB of a check, more than all `Span`s |
 | [ ] | Nodes in tables with numbers of 32 bits and not references, as in Zig | Large change of the whole compiler, and it makes the code harder to read. Only if the rest is not enough |
+
+### One function at a time
+
+The prepared program and all its instructions exist at the same time, and linking has the instructions before and after. OCaml only ever has one function as machine instructions (`asmcomp/asmgen.ml`).
+If each function went from ANF to its bytes at once, the ANF would stay, about 94 MB with all else that is alive before preparing, with the bytes and the tables beside it. With several cores there is one
+function per core. So the limit is well below half of today's 266 MB, but the ANF is not freed before the end.
+
+What needs all functions at once:
+
+| Step | What it needs of the others | Could be |
+| --- | --- | --- |
+| Ownership (`runtime_ownership`) | Which parameters are only read, solved for the whole program | A small result for each function, found in a first walk |
+| Plan of types (`wasm_plan`) | Numbers for types, strings and tables in the order of first use | What a function uses, collected in the first walk. **This is the hard part**: it is read from prepared bodies, so a function would be prepared twice, or its needs known before |
+| Making instructions (`emit`) | Of a called function, how its parameters and result are held. Whether any function starts tasks or changes cells | Signatures apart from the bodies |
+| Linker | Which functions are reached, from the instructions | References of each function, collected when it is made. But then instructions are also made for functions that nobody reaches |
+| Bytes (`wasm`) | Indices of functions and types, which are only known after the linker | Bytes with places to fill in. The length of a number depends on the number, so the same bytes need a second pass over the places |
+
+So it needs two walks with a small step for the whole program between them, as in [ThinLTO](../design/separate-compilation-notes.md#thinlto-scalable-and-incremental-lto). The walks divide well between tasks. The price is a
+second preparation, or a list of needs that has to agree with it. The two rows above, the ANF and what linking holds twice, are simpler and should come first.
 
 ## Fewer objects
 
