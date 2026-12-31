@@ -30,7 +30,7 @@ MISTAKES = [
     ('nobody refuses a change of the cell', PROGRAM, r'user__cell_must_not_be_in_update\(\w+\);', ';'),
     ('an update stays in the list', PROGRAM, UPDATE + r'loop0(?s:.*?))TW_STATE->cells_in_update = \w+;', r'\1'),
     ('all tasks have one list', PROGRAM, r'TW_STATE->cells_in_update', '(*(tw_ref *)&tw_memory)'),
-    ('a task gets the list of one that failed', 'twinkle_loop.c', r't->stack->cells_in_update = 0;.*', ''),
+    ('a task gets the list of one that failed', 'twinkle_loop.c', r'memset\(t->stack, 0, offsetof\(struct tw_state, asked\)\);', 'tw_ref left = t->stack->cells_in_update;\n    memset(t->stack, 0, offsetof(struct tw_state, asked));\n    t->stack->cells_in_update = left;'),
 ]
 
 

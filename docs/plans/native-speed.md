@@ -108,11 +108,12 @@ Linux with small programs, on one thread. Output, objects and random bytes alrea
 
 | | What | Calls today | Instead |
 |---|---|---|---|
-| [ ] | The stack of a waiting task | five for each task: two `munmap`, `mmap`, `madvise`, `mprotect` | Groups of stacks, on the branch `lighter-tasks` |
-| [ ] | Waiting for connections | One `poll` for each time that all tasks wait, and it gets **all** connections that somebody waits for. With 10,000 open ones, each request pays for 10,000 | The system keeps the list: `epoll` on Linux, `kqueue` on macOS. Two ways in place of one of POSIX, so first measure with many connections |
+| [x] | The stack of a waiting task | One for each of the first 1024, and a few for each group of 64 | Tasks share these stacks: [lighter-tasks.md](lighter-tasks.md) |
+| [ ] | Waiting for connections | One `poll` for each time that all tasks wait, and it gets **all** connections that somebody waits for. With 10,000 open ones, each request pays for 10,000. Measured on a busy Mac, one server that opens connections and lets them wait: 0.09 s of processor time for 200, 16 s for 4000, so 20 times the connections cost about 175 times as much | The system keeps the list: `epoll` on Linux, `kqueue` on macOS. Two ways in place of one of POSIX, so first measure with many connections |
 | [ ] | A read of a connection | Almost two `recvfrom` for each read: the first one mostly finds nothing. It saves a wait when something is there | Only try first if the last read filled its room. Measure whether it is worth it |
 | [ ] | Answers of the HTTP server | Not counted yet | One `write` for the head and a small body |
 | [ ] | Waking another thread, sending to a channel | Not counted yet, the scheduler has just been built | Count the locks for each message, then decide |
+| [ ] | Waking very many tasks at once | 50,000 that wait on one channel, on all processors of a busy Mac: about 10 µs of processor time each, Go 4 µs | Not taken apart yet. The guess: all threads want the one lock of the scheduler for each turn, and a turn is very short here; threads are called and rest again; and beyond the first 1024 a stack is copied back. First count with `TW_COUNT_TURNS` and with one thread. If it is the lock, a thread could take several ready tasks at once |
 
 ## Slower than it should be
 

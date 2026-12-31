@@ -295,12 +295,14 @@ static struct addrinfo *addresses_of(const char *host, const char *port, uint64_
     *failure = "EAGAIN";
     return 0;
   }
-  struct tw_source answer = {.fd = ends[0]};
+  struct tw_source *answer = memory(sizeof *answer);
+  *answer = (struct tw_source){.fd = ends[0]};
   *waited = true;
   tw_lock_tasks();
-  tw_wait_for(&answer, &answer.in, until, false);
+  tw_wait_for(answer, &answer->in, until, false);
   tw_close(ends[0], 0);
   tw_unlock_tasks();
+  free(answer);
 
   pthread_mutex_lock(&lock);
   bool done = l->done;
@@ -404,11 +406,13 @@ static const char *connect_to(int fd, const struct addrinfo *address, uint64_t u
   // Also after a signal it goes on by itself.
   int error = tw_errno();
   if (error != EINPROGRESS && error != EINTR) return name_of(error);
-  struct tw_source source = {.fd = fd};
+  struct tw_source *source = memory(sizeof *source);
+  *source = (struct tw_source){.fd = fd};
   *waited = true;
   tw_lock_tasks();
-  enum tw_outcome outcome = tw_wait_for(&source, &source.out, until, false);
+  enum tw_outcome outcome = tw_wait_for(source, &source->out, until, false);
   tw_unlock_tasks();
+  free(source);
   if (outcome != TW_READY) return "timeout";
   socklen_t size = sizeof error;
   if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size)) error = tw_errno();

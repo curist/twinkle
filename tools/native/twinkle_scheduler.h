@@ -1,4 +1,4 @@
-// What the parts of the scheduler share: stacks (twinkle_stacks.c), tasks and channels (twinkle_tasks.c), and the loop that
+// What the parts of the scheduler share: stacks (twinkle_stacks.c) and who has which (twinkle_ranges.c), tasks and channels (twinkle_tasks.c), and the loop that
 // gives turns (twinkle_loop.c). No other file looks at what is in here.
 //
 // They do what `createTaskScheduler` in tools/js_runtime/runtime.mjs does for Wasm, and in the same order, because a program
@@ -15,8 +15,9 @@
 // A task that waits is in a queue before all of its registers are saved, so nobody may take it out until they are. That is why the lock
 // goes along to the loop, which gives it back.
 //
-//   TW_TASK_STATS=1      a variable of the environment: prints at the end how many stacks came from the system, and
-//                        what the scheduler still holds
+//   TW_TASK_STATS=1      a variable of the environment: prints at the end how many stacks came from the system, how often
+//                        one was copied, and what the scheduler still holds
+//   -DTW_RANGES=N        for tests: after so many stacks, tasks share them (twinkle_ranges.c). With 1 nearly each turn copies
 #pragma once
 
 #include "twinkle_threads.h"
@@ -37,8 +38,11 @@ struct task {
   uint64_t started;           // counts
   struct tw_task *seen_as;    // what the program has, null for the top level
   enum { NOT_STARTED, READY, HAS_TURN, IN_CHANNEL, FOR_TASK, OUTSIDE, ENDED } state;
+  struct range *range;    // where its stack is, or null before it starts
   struct tw_state *stack; // the state at its end, or null
   void *place; // where it stopped, null while it runs
+  char *copy;  // of its stack from there on, while another one is in its range. Or null
+  bool was_stopped; // could have gone on when its last turn ended
   void *sanitizer, *fiber; // for the one of addresses, and the one of threads
   // The function until the task starts, then what it sends, or what it waited for, and its result in the end.
   tw_ref value;
@@ -59,8 +63,21 @@ struct error {
   char message[];
 };
 
+// A stack, and those who share it. None is ever given back, only the memory of a deep one: with the page tables that the system needs for so many
+// addresses, a stack costs 32 KB on macOS and 12 KB on Linux, and to make one takes far longer than all else that starts a task.
+#ifndef TW_RANGES
+#define TW_RANGES 1024
+#endif
+struct range {
+  struct tw_state *stack;
+  struct task *in;       // whose stack is there, or null
+  uint32_t tasks;        // that started there and have not ended
+  bool in_use;           // by a thread, which may change `in` without the lock
+  struct tw_queue line;  // of those that are ready, but somebody else uses it
+  struct range *older, *newer; // of those that nobody uses
+};
+
 // Everything that the scheduler changes, but for what is in twinkle_wait.c. For who has the lock.
-#define KEPT_STACKS 16
 extern struct tw_tasks {
   pthread_mutex_t lock;
   // All that give turns, how many they are, how many of them are not idle, and those that are.
@@ -81,10 +98,11 @@ extern struct tw_tasks {
     struct tw_task *of;
   } *unasked;
   size_t unasked_count, unasked_room;
-  // Stacks for the next tasks, see twinkle_stacks.c.
-  struct tw_state *kept_stacks[KEPT_STACKS];
-  int kept_count;
-  uint64_t new_stacks;
+  // Of the ranges that no thread uses: those with tasks, by when they were left, and those without any, linked by `newer`.
+  struct range *oldest, *newest_range, *unused_ranges;
+  uint32_t range_count, unused_count;
+  uint32_t in_lines;       // how many tasks are in the line of a range
+  uint64_t copies, copied; // how often a stack was copied aside, and how many bytes
 } tw_tasks;
 
 // The task that runs, null for the loop.
@@ -162,16 +180,35 @@ static void wake(struct task *t) {
 
 // ── Between the parts ─────────────────────────────────────────────────────────────────────
 
-// twinkle_stacks.c. The first one gives null if the system has no addresses for it.
+// twinkle_stacks.c. Null if the system has no addresses for it. Takes no lock.
 struct tw_state *tw_new_stack(void);
-// Another one ends the program if there is none.
-struct tw_state *tw_stack_from_system(void);
-// Whether calls went so deep that it is not worth to keep it.
+// So much of a stack keeps its memory for whoever uses it next.
+#define TW_KEPT_DEPTH ((size_t)256 << 10)
+// Whether calls went deeper than that, and what gives back the memory there.
 bool tw_was_deep(const struct tw_state *stack);
-// No thread uses it any more. Without the lock.
-void tw_drop_stack(struct tw_state *stack);
+void tw_empty_stack(struct tw_state *stack);
 // From now on, an overflow is an error of the task that runs.
 void tw_handle_faults(void);
+
+// twinkle_ranges.c. A task that is ready gets its range for a turn, also its first. False if another one uses it: then the task is in its
+// line, and is ready again later.
+bool tw_take_range(struct task *t);
+// After that, without the lock: its stack is where it belongs. That of a new task is still to be made.
+void tw_move_in(struct task *t);
+// The turn is over. With the lock.
+void tw_leave_range(struct range *r, bool ended);
+// For the watcher (twinkle_turns.c), in each round. True once, if others have waited for this thread's range during a call of so many rounds, about 10 s.
+// With the lock. The watcher has no state at the end of its stack, so nothing that looks for one may be called here.
+#ifndef TW_LONG_CALL
+#define TW_LONG_CALL 1000
+#endif
+bool tw_holds_up(struct tw_thread *t, bool same_turn);
+#ifdef TW_CHECK_STOPS
+// For system/ranges.c: called when a stack is about to be copied aside, or back.
+extern void (*tw_while_copying)(bool aside);
+#endif
+// Shows the collector the stack of a task that waits, wherever it is.
+void tw_look_at_stack(const struct task *t, void (*words)(char *from, char *to));
 
 // twinkle_loop.c. The task that runs has ended.
 _Noreturn void tw_end_task(void);

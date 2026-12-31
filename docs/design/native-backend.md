@@ -629,9 +629,9 @@ and in a build with one thread the order of tasks is too. The programs in `tools
   stack lies in a range of 1 GB that starts at a multiple of 1 GB, so its address follows from the stack pointer. For a task it never changes. A variable of the thread would not do once tasks
   move between threads, because clang may compute its address before a switch and use it after. The free room belongs to the thread, and is copied at each switch. `errno` is such a variable, so only one
   function reads it, which is not inlined.
-- **Stacks** take 1 GB of address space each. That allows deeper recursion than a task on V8, also without optimization. The system gives memory when it is touched. So a
-  task that waits costs one page of its stack, usually 4 KB on Linux and 16 KB on macOS, and a few more for what the system itself notes about the address space. One that
-  has not started costs nearly nothing. Some stacks are kept for the next tasks, and the others go back to the system.
+- **Stacks** take 1 GB of address space each. That allows deeper recursion than a task on V8, also without optimization. The system gives memory when it is touched.
+- **After 1024 of them tasks share these addresses** (`twinkle_ranges.c`). What is in use of the stack of a task that waits, some hundred bytes, is copied aside when another task needs the place, and
+  copied back to the same addresses before it goes on. So nobody but the task itself may use an address in its stack while it waits. Why, and what it costs: [lighter-tasks.md](../plans/lighter-tasks.md).
 - **Waiting** for time, input and sockets is in `tools/native/twinkle_wait.c`, one place for all of them, with `poll`, which every system has. The system gets the whole list each time that no task can go on,
   so with many idle connections each message costs more. The scheduler only knows whether anybody waits, and a program that never waits for the outside does not contain this file's code.
   With `-DTW_CHECK_WAITS`, which only tests use, a program looks at these lists before it asks the system, and ends with a message if they

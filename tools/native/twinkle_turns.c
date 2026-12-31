@@ -69,15 +69,32 @@ static bool rests;
 // Nobody asks the system for those who wait for it, because all threads have something to do.
 static bool forgets_outside(void) { return tw_outside && tw_outside->needs_somebody(); }
 
+// The function around a call that holds up a task, once that was seen.
+static const char *held_up_in;
+
+// Nobody can tell a call that takes long from one that waits for the task that waits for it, and nothing helps in the second case. But whoever looks at a
+// program that does nothing should not have to guess.
+static void say_held_up(const char *function, uint32_t ranges) {
+  static bool said;
+  if (said) return;
+  said = true;
+  fprintf(stderr,
+          "note: a task is ready, but it has waited for about 10 s for another one, which has been in the same call since then, in `%s`.\n"
+          "  Two tasks can be tied like this when more than %u have started and not ended. The call may only be slow. But if it waits for\n"
+          "  something that the other task does, neither will ever go on. Then let fewer tasks run at once, or use a call with a time limit.\n",
+          function, ranges);
+}
+
 void tw_look_at_turns(void) {
   static uint64_t looks_seen;
-  bool forgets = forgets_outside(), others_wait = tw_tasks.ready.first || forgets;
+  bool forgets = forgets_outside(), others_wait = tw_tasks.ready.first || tw_tasks.in_lines || forgets;
   for (struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
     uint64_t now = __atomic_load_n(&t->turns, __ATOMIC_RELAXED);
     struct tw_state *stack = __atomic_load_n(&t->has_turn, __ATOMIC_ACQUIRE);
     // If another turn has begun in between, that one is asked in vain and ends a little early, or the word is written
     // where nobody looks before the next turn clears it.
     if (stack && others_wait && now == t->turns_seen) __atomic_fetch_or(&stack->asked, TW_END_TURN, __ATOMIC_RELAXED);
+    if (tw_holds_up(t, stack && now == t->turns_seen)) held_up_in = __atomic_load_n(&t->calls_from, __ATOMIC_RELAXED);
     t->turns_seen = now;
   }
   // Tasks that always wake each other have short turns, and would keep the others from time and input.
@@ -97,6 +114,14 @@ static void *watch(void *unused) {
     nanosleep(&(struct timespec){.tv_nsec = TURN}, 0);
     pthread_mutex_lock(&tw_tasks.lock);
     tw_look_at_turns();
+    if (held_up_in) {
+      uint32_t ranges = tw_tasks.range_count;
+      // Not with the lock, since this can wait for the reader.
+      pthread_mutex_unlock(&tw_tasks.lock);
+      say_held_up(held_up_in, ranges);
+      held_up_in = 0;
+      pthread_mutex_lock(&tw_tasks.lock);
+    }
   }
   return 0;
 }
@@ -113,8 +138,8 @@ void tw_prepare_turns(void) {}
 uint32_t tw_any_of(uint32_t n) { return 0; }
 
 void tw_turn_begins(struct tw_state *stack) {
+  // It was not asked to end before (twinkle_ranges.c), and may be by now.
   struct tw_thread *me = TW_STATE->room.thread;
-  forget_end(stack);
   __atomic_store_n(&me->has_turn, stack, __ATOMIC_RELEASE);
   __atomic_store_n(&me->turns, me->turns + 1, __ATOMIC_RELAXED);
 }

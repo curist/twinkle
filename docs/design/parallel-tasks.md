@@ -268,8 +268,8 @@ before and after waiting. Answer:
 
 What is in it: free room for objects, the word for the check, the number of the thread, second results of dict functions. The handler of faults finds it from the stack pointer that was interrupted.
 
-**Built** as `tw_state` in `twinkle.h`. Only the free room is copied at a switch. Second results, random bytes and the open file belong to the task, so they stay where they are. The loop
-has such a stack too, since it makes objects.
+**Built** as `tw_state` in `twinkle.h`. Only the free room is copied at a switch. Second results and the open file belong to the task, so they stay with its stack, also when that is copied aside. Random
+bytes in reserve belong to the thread (`tw_thread`). The loop has such a stack too, since it makes objects.
 
 | Question | Answer |
 | --- | --- |
@@ -278,12 +278,13 @@ has such a stack too, since it makes objects.
 | Idle threads | Wait on a condition variable. One of them asks the system about time, input, connections and programs for all, and a pipe wakes it |
 | A connection is closed while a thread waits for the system | That thread may still ask about its number. On macOS `close` then does not come back before the other thread has stopped asking, and on Linux the number could be that of another connection meanwhile. So it is told, closes the number when it has come back, and wakes the task that closes. Nothing that can wait is called with the lock |
 | End of a turn | A **watcher** thread looks every 10 ms whether something has waited so long while all are busy, and sets the word of whoever runs longest. Like `sysmon` in Go. It sleeps when nothing waits |
+| Long calls | A call into C or the system keeps its thread, and the stack of its task. [Long calls](long-calls.md) is the design for another thread to take over |
 | Time and connections while somebody is always ready | A thread asks the system when nobody is ready. If that did not happen for a whole round of the watcher, everything goes on that is due by then, at once and behind the tasks that are ready. So sleepers do not wait until tasks with short turns are done with each other, and those do not wait longer than for one such look. A yield lets only one go on, as on Wasm |
 | Deadlock | With the lock: nobody runs, is ready, sleeps, reads or is outside. The same two messages. The trace is the one of the task that stopped last among those that still wait |
 | Error at the top level, `proc.exit` | Ends the program at once, also in the middle of other tasks. The first thread that wants to end the program does, and nobody else prints from then on. The others are not stopped |
 | Error in a task | If nobody asked, it is reported at the end, and the first *started* counts |
 | End | When the top level has ended, the others run to their end |
-| Stacks | Kept ones are behind the lock |
+| Stacks | Who has which range is behind the lock. Copies are made without it, by the thread that uses the range (`twinkle_ranges.c`) |
 | Order | Woken tasks go to the end of the queue. No `runnext`, until measured |
 | Objects | Whoever has the lock makes none, and passes no check: who waits for the lock counts as running, so a stop would never come. The failure of a task is made before the lock is taken |
 | Files, programs, C libraries | The thread is "outside" during the call, so it does not hold up a collection. It still counts as one of the threads that run tasks: if all of them are in long calls, other tasks wait, and Go would start one more |

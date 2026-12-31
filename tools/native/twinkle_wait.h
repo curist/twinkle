@@ -12,7 +12,7 @@ enum tw_outcome {
   TW_STOPPED,  // somebody called `tw_stop_waiting`. The source may be gone
 };
 
-// A task that waits, on its own stack.
+// A task that waits. Not on its stack, where nobody may look meanwhile (twinkle_ranges.c).
 struct tw_wait {
   struct task *who;
   struct tw_source *source; // or null if it waits only for a time, or its source is gone
@@ -43,7 +43,7 @@ struct tw_side {
   bool (*answers)(void *what);
 };
 
-// A number of the system for something open. It must stay where it is while somebody waits.
+// A number of the system for something open. It must stay where it is while somebody waits, and so cannot be on the stack of a task.
 struct tw_source {
   int fd;
   uint32_t place; // among those that the system is asked about, from 1
