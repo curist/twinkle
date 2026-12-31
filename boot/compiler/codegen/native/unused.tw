@@ -63,7 +63,7 @@ fn used_values(f: Function) Vector<Bool> {
   is_used := Vector.make(f.kinds.len(), false)
   for waiting.len() > 0 {
     v := waiting[waiting.len() - 1]
-    waiting = .slice(0, waiting.len() - 1)
+    waiting = .drop_last()
     if is_used[v.id] {
       continue
     }
@@ -74,7 +74,11 @@ fn used_values(f: Function) Vector<Bool> {
           waiting = .append(jump.args[i])
         }
       },
-      .Made(block, i) => waiting = .concat(f.blocks[block].steps[i].op.used()),
+      .Made(block, i) => {
+        for used in f.blocks[block].steps[i].op.used() {
+          waiting = .append(used)
+        }
+      },
     }
   }
   is_used

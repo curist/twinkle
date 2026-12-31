@@ -95,7 +95,14 @@ pub fn lifetimes<I>(f: Selected<I>, operands: fn(I) Operands) Lifetimes {
     for n in block.params {
       l = .written(.Wanted(n), number, range.from, false)
     }
-    from_before := l.live.filter(fn(n) { l.live_in[n] == number })
+
+    // Without a function value: one that has `l` in it would be a second owner, and the next write would have to copy.
+    from_before := collect n in l.live {
+      if l.live_in[n] != number {
+        continue
+      }
+      n
+    }
     case ends[number] {
       .Some(last) => {
         around := Stretch.{ from: range.from, to: blocks[last].to }

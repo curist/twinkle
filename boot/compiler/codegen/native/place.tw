@@ -6,6 +6,7 @@
 
 use compiler.codegen.native.processor.{Piece, Processor}
 use compiler.codegen.native.symbols.{in_c}
+use compiler.parts
 
 pub type Placed = .{
   bytes: Vector<Byte>,
@@ -26,15 +27,17 @@ pub type Data = .{ constants: Vector<(String, Vector<Byte>)>, variables: Vector<
 pub no_data: Data = .{ constants: [], variables: [] }
 
 pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed, String> {
-  bytes: Vector<Byte> = []
+  // Where everything is comes first. Then the addresses can go into each piece alone, on several tasks and in short vectors.
   starts: Dict<String, Int> = Dict.new()
+  end := 0
   for piece in pieces {
     if starts.has(piece.symbol) {
       return .Err("there are two functions ${piece.symbol}")
     }
-    starts[piece.symbol] = bytes.len()
-    bytes = .concat(piece.bytes)
+    starts[piece.symbol] = end
+    end = end + piece.bytes.len()
   }
+  behind: Vector<Byte> = []
   from_c: Vector<(String, Int)> = []
   for piece in pieces {
     for f in piece.fixups {
@@ -43,10 +46,10 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed
       }
       name := case in_c(f.symbol) {
         .Some(what) => {
-          starts[f.symbol] = bytes.len()
+          starts[f.symbol] = end + behind.len()
           case what {
             .FunctionOfC(name) => {
-              bytes = .concat(p.far_jump)
+              behind = .concat(p.far_jump)
               name
             },
             .VariableOfC(name) => name,
@@ -54,31 +57,39 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed
         },
         .None => continue,
       }
-      from_c = .append((name, bytes.len()))
-      bytes = .concat(Vector.make(8, Byte.from_int(0).unwrap()))
+      from_c = .append((name, end + behind.len()))
+      behind = .concat(Vector.make(8, Byte.from_int(0).unwrap()))
     }
   }
   for constant in all.constants {
     (symbol, content) := constant
-    starts[symbol] = bytes.len()
-    bytes = .concat(content)
+    starts[symbol] = end + behind.len()
+    behind = .concat(content)
   }
-  data := (bytes.len() + page - 1) / page * page
+  data := (end + behind.len() + page - 1) / page * page
   for symbol, i in all.variables {
     starts[symbol] = data + 8 * i
   }
-  for piece in pieces {
-    start := starts[piece.symbol].unwrap()
-    for f in piece.fixups {
-      at := start + f.at
-      there := try starts[f.symbol].ok_or("${piece.symbol} uses ${f.symbol}, which there is not")
+  bytes: Vector<Byte> = []
+  for done in parts.map(pieces, fn(piece) { filled(p, piece, starts) }) {
+    bytes = .concat(try done)
+  }
+  bytes = .concat(behind)
+  .Ok(.{ bytes, starts, from_c, data, data_size: 8 * all.variables.len() })
+}
 
-      // As far as the longest one goes. What is behind stays the same.
-      filled := try p.fill(f.kind, bytes.slice(at, at + 4), at, there + f.plus)
-      for b, i in filled {
-        bytes[at + i] = b
-      }
+/// The bytes of a piece, with the addresses of all that it uses.
+fn filled<I>(p: Processor<I>, piece: Piece, starts: Dict<String, Int>) Result<Vector<Byte>, String> {
+  bytes := piece.bytes
+  start := starts[piece.symbol].unwrap()
+  for f in piece.fixups {
+    there := try starts[f.symbol].ok_or("${piece.symbol} uses ${f.symbol}, which there is not")
+
+    // Not a slice, which would share all bytes, so that each write had to copy. What is behind these four stays the same.
+    before := [bytes[f.at], bytes[f.at + 1], bytes[f.at + 2], bytes[f.at + 3]]
+    for b, i in try p.fill(f.kind, before, start + f.at, there + f.plus) {
+      bytes[f.at + i] = b
     }
   }
-  .Ok(.{ bytes, starts, from_c, data, data_size: 8 * all.variables.len() })
+  .Ok(bytes)
 }

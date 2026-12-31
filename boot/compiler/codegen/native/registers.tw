@@ -114,6 +114,9 @@ pub fn allocate<I>(p: Processor<I>, f: Selected<I>) Allocated<I> {
 /// The scan gives each value a place of its own on the stack. Values that do not live at the same time can have the same one, which keeps the frame
 /// small. A value is in its place from where it is made to its end.
 fn share_slots(scan: Scan, lives: Lifetimes) Scan {
+  if scan.slots == 0 {
+    return scan
+  }
   owners := (collect slot, value in scan.slot_of {
     if slot.is_none() {
       continue
@@ -140,21 +143,17 @@ fn share_slots(scan: Scan, lives: Lifetimes) Scan {
     ends = .push((lives.of[value].end(), slot))
     number[scan.slot_of[value].unwrap()] = slot
   }
-  scan.slot_of = .map(
-    fn(slot) {
-      slot.map(fn(n) { number[n] })
-    },
-  )
-  scan.stays = .map(
-    fn(stays) {
-      stays.map(fn(s) {
+  for value in owners {
+    scan.slot_of[value] = .map(fn(n) { number[n] })
+    scan.stays[value] = .map(
+      fn(s) {
         case s.place {
           .Slot(n) => .{ from: s.from, place: .Slot(number[n]) },
           .In(_) => s,
         }
-      })
-    },
-  )
+      },
+    )
+  }
   scan.slots = slots
   scan
 }

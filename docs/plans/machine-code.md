@@ -217,6 +217,8 @@ V8 runs the tasks of the program on one thread, but compiles and collects on oth
 - **The longest: a little more than C and `-O0` together,** and 1.1 times less than C and `-O2`. More than half of ours is the register allocator. With the random functions, which are even harder, it is three quarters, and ours needs 1.6 times as much as C and `-O0`.
 - **Where a task can be stopped is decided in the first step now,** and that needs the graph of all calls. This step costs more than it did with the functions alone. That the graph is the reason was not measured.
 - **No step gets out of hand with the length any more.** Functions that are four times as long need at most about five times the work, and the script checks that.
+- **A function value with a whole state in it is expensive.** `c.steps.any(fn(v) { c.needed[v.id] })` makes a second owner of `c`, so that the next write to each vector in it has to copy. Five such places cost 8% of all instructions for the compiler, from its source to the code. A profile with callers
+  found them (`machine_code_profile.py`). Nearly half of the time still goes into filling new memory, spread over many small vectors.
 - What is left is spread evenly: a fifth to a quarter is collecting, and most of the rest reads and changes vectors. Known ways to less, none of them tried: sets of bits for what lives at the start of a block, and fewer and flatter records in `lifetimes.tw`.
 
 **So making the code is cheap for a whole program, and for long functions no better than clang without optimizing.**
@@ -454,22 +456,18 @@ The guess is 50 to 70% of the speed of clang's `-O2`. No paper below measures th
 
 ## Better registers in loops
 
-For after records and the collector, in this order. Nothing of it is built. Each part is measured alone, in cycles of programs with many values in loops and in what the compiler needs for it, and dropped if the gain is lost in the noise.
+**Tried on January 1, 2027, and not kept.** A test confirmed what reading had suggested: the allocator does not know about loops when it decides who gives up a register. A value that is read at the start of a loop looks unused until behind the loop. So it went to the stack in each round,
+while values that are only used behind the loop kept their registers. Three remedies, and each did for its own test what it should:
 
-**What is probably wrong today** (from reading, a test has to confirm it first): the allocator does not know about loops when it decides who gives up a register. It takes the value whose next use is the furthest away, and `needs` only has real uses. So a value that
-is read at the start of a loop looks unused until behind the loop, although the next round needs it.
+1. **A wish for a register at the end of each loop,** for each value that the loop needs. Who is only needed behind the loop gives up first.
+2. **Giving up in front of the loop** and not in its middle. Otherwise the jump back has to bring the value into its register each time.
+3. **Coming back in front of the loop,** for a value that had to go to the stack before.
 
-1. **A use at the end of each loop, just before the jump back,** for each value that the loop uses. Then values that are only used behind the loop give up their register first. It is only a wish: `needs` also says where a value has to be in a register, and this one must not force a load.
-2. **Move the place where a value gives up its register or comes back** out of the loop, or else to the border of a block.
-3. **Only if these are not enough:** decide at the head of a loop who is in a register. The values that the loop uses come first, ordered by their next use, and one that only lives through it gets a register if enough are left. Uses behind the loop count as very far
-   away. That is one rule for both steps above, but another algorithm: first who is in a register, and then in which.
+Counted alone and together, for all programs in `examples/performance/native` and the compiler checking itself: **none of them changes the instructions that run by more than noise,** which is a few tenths of a percent up or down. The code has as many bytes as before. The reason is that nearly no
+loop of a real program has more values than registers. Arm64 has 25 that can be given away.
 
-The first two are from [Wimmer, Mössenböck, 2005](https://doi.org/10.1145/1064979.1064998), for the client compiler of HotSpot. The second one saved a quarter of the loads and stores in their benchmark with small nested loops. Together with hints, which we have as `wishes`, programs
-became 4% faster on average. They also save a value once, right after it is made, but only one that is loaded several times. We always do. The third one is from [Braun, Hack, 2009](https://doi.org/10.1007/978-3-642-00722-4_13), who count 54.5% fewer loads and 61.5% fewer
-stores that are run than with linear scan. They give no running times.
-
-**The check of registers** could go backwards and only keep what is still needed, as in [Rideau, Leroy, 2010](https://doi.org/10.1007/978-3-642-11970-5_13). Its sets then grow with how long values live and not with the length of the function. That is only of interest if the check should
-run in ordinary builds, or is too slow for long functions.
+**The same with as many registers as x86-64 has** (12 general ones and 14 for floats): the programs need up to 4% more instructions, the compiler 1%. The three remedies together win up to 1% in `sorting` and `number_loops`, and nothing elsewhere. So this is no reason to build them for x86-64 either.
+Braun and Hack (2009) would be another algorithm for the same loss, so it is not worth it for the same reason.
 
 ## What the papers say
 

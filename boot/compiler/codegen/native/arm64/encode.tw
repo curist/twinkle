@@ -55,7 +55,9 @@ pub fn encode(f: Allocated<Instruction>) Piece {
 }
 
 fn add(w: Writing, words: Vector<Int>) Writing {
-  w.words = .concat(words)
+  for word in words {
+    w.words = .append(word)
+  }
   w
 }
 

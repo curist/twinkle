@@ -94,7 +94,7 @@ fn block(ctx: Context, c: Choosing, b: Block, entry: Bool) Result<
   c = chosen
   for back in 0..b.steps.len() {
     step := b.steps[b.steps.len() - 1 - back]
-    if step.op.can_be_left_out() and !step.results.any(fn(v) { c.needed[v.id] }) {
+    if step.op.can_be_left_out() and !c.needs_one_of(step.results) {
       continue
     }
     c.span = step.span
@@ -148,6 +148,16 @@ fn together(c: Choosing, moves: Vector<Move>) Choosing {
     c.code = .append(([.Together(moves)], c.span))
   }
   c
+}
+
+/// Without a function value: one that has `c` in it would be a second owner, and the next write would have to copy.
+fn needs_one_of(c: Choosing, values: Vector<Value>) Bool {
+  for v in values {
+    if c.needed[v.id] {
+      return true
+    }
+  }
+  false
 }
 
 fn need(c: Choosing, values: Vector<Value>) Choosing {

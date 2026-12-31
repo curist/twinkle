@@ -62,6 +62,7 @@ def main():
     p.add_argument('folder')
     p.add_argument('source')
     p.add_argument('--show', type=int, default=1, help='the instructions of so many functions')
+    p.add_argument('--callers', type=int, default=15, help='how many functions with what they called')
     p.add_argument('--twk', default=os.path.abspath(os.environ.get('TWK', f'{ROOT}/target/twk')))
     args = p.parse_args(sys.argv[1:split])
     folder = os.path.abspath(args.folder)
@@ -75,7 +76,8 @@ def main():
     symbols = sorted((int(at), name) for at, name in (line.rstrip('\n').split(' ', 1) for line in open(f'{out}.symbols')))
     starts = [at for at, _ in symbols]
     code = open(f'{out}.code', 'rb').read()
-    ticks = [line.strip() for line in open(f'{out}.ticks')]
+    stacks = [line.split() for line in open(f'{out}.ticks')]
+    ticks = [stack[0] for stack in stacks]
     places = collections.Counter(int(t) for t in ticks if t.isdigit())
     functions = collections.Counter({f'runtime: {t}': n for t, n in collections.Counter(t for t in ticks if not t.isdigit()).items()})
     ours = collections.Counter()
@@ -85,6 +87,21 @@ def main():
         functions[symbols[i][1]] += n
     print(f'{len(ticks)} ticks')
     for name, n in functions.most_common(15):
+        print(f'{n / len(ticks):6.1%}  {name}')
+
+    def name_of(place):
+        return symbols[bisect.bisect_right(starts, int(place)) - 1][1] if place.isdigit() else f'runtime: {place}'
+    asked_by, inside = collections.Counter(), collections.Counter()
+    for stack in stacks:
+        names = [name_of(place) for place in stack]
+        # Vectors, dicts, strings and the runtime work for somebody.
+        asked_by[next((n for n in names if n.startswith('user__') and not n.startswith('user__$@prelude')), names[0])] += 1
+        inside.update(set(names))
+    print('\nWith all that arrays, dicts and the runtime did for it:')
+    for name, n in asked_by.most_common(args.callers):
+        print(f'{n / len(ticks):6.1%}  {name}')
+    print('\nWith all that it called:')
+    for name, n in inside.most_common(args.callers):
         print(f'{n / len(ticks):6.1%}  {name}')
     kinds = collections.Counter()
     for rank, (i, _) in enumerate(ours.most_common()):

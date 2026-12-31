@@ -261,13 +261,14 @@ static size_t number(void) {
 }
 
 #ifdef TW_PROFILE
-// Notes where the program is at each tick of its processor time, and writes that to the file TW_PROFILE at the end: a place in the code on a line, or
-// a function of the runtime. For tools/native/machine_code_profile.py.
+// Notes where the program is at each tick of its processor time, and writes that to the file TW_PROFILE at the end: a line for each tick with
+// that place and those that it was called from, each in the code or a function of the runtime. For tools/native/machine_code_profile.py.
 #include <dlfcn.h>
 #include <signal.h>
 #include <sys/time.h>
 #include <sys/ucontext.h>
-static uintptr_t ticks[1 << 20];
+#define DEPTH 24
+static uintptr_t ticks[1 << 17][DEPTH];
 static _Atomic size_t tick_count;
 static char *profiled;
 static size_t profiled_size;
@@ -275,17 +276,25 @@ static size_t profiled_size;
 static void on_tick(int signal, siginfo_t *info, void *context) {
   (void)signal, (void)info;
   size_t n = tick_count++;
-  if (n < sizeof ticks / sizeof *ticks) ticks[n] = (uintptr_t)((ucontext_t *)context)->uc_mcontext->__ss.__pc;
+  if (n >= sizeof ticks / sizeof *ticks) return;
+  ucontext_t *c = context;
+  ticks[n][0] = (uintptr_t)c->uc_mcontext->__ss.__pc;
+  // Between the start of a function and its frame the first caller is missing.
+  uintptr_t *frame = (uintptr_t *)c->uc_mcontext->__ss.__fp;
+  for (int i = 1; i < DEPTH && frame && frame[0] > (uintptr_t)frame; i++, frame = (uintptr_t *)frame[0]) ticks[n][i] = frame[1];
 }
 
 static void write_profile(void) {
   setitimer(ITIMER_PROF, &(struct itimerval){0}, 0);
   FILE *f = fopen(getenv("TW_PROFILE"), "w");
   for (size_t i = 0; i < tick_count && i < sizeof ticks / sizeof *ticks; i++) {
-    uintptr_t at = ticks[i] - (uintptr_t)profiled;
-    Dl_info found;
-    if (at < profiled_size) fprintf(f, "%zu\n", (size_t)at);
-    else fprintf(f, "%s\n", dladdr((void *)ticks[i], &found) && found.dli_sname ? found.dli_sname : "somewhere");
+    for (int j = 0; j < DEPTH && ticks[i][j]; j++) {
+      uintptr_t at = ticks[i][j] - (uintptr_t)profiled;
+      Dl_info found;
+      if (at < profiled_size) fprintf(f, "%zu ", (size_t)at);
+      else fprintf(f, "%s ", dladdr((void *)ticks[i][j], &found) && found.dli_sname ? found.dli_sname : "somewhere");
+    }
+    fprintf(f, "\n");
   }
   fclose(f);
 }
