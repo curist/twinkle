@@ -3276,7 +3276,8 @@ fn maybe_inherent_rewrite(
 
 /// Lint L2: flag a statement-position expression whose value is a `Result` or
 /// `Option` that is silently dropped (in `lint_mode`). `try`/`case`/binding all
-/// change the type away from Result/Option, so they never reach here.
+/// change the type away from Result/Option, so they never reach here. Neither does the value of
+/// a `defer`.
 ///
 /// Other values are only reported if computing them shows no effect: see `unused_values`.
 /// A call can have one, as `registry.add_file(...)` does.
@@ -4828,23 +4829,27 @@ fn check_closure(
 // A dropped value can have any type, and the arms and branches that give it need not agree on
 // one. So a dropped `if`, `case`, `cond` or block passes that on to its parts. A statement is
 // dropped, and so is the end of a body whose result is `Void`: they follow the same rule.
-type ValueUse = { Kept, Dropped }
+//
+// `Deferred` is the dropped value of a `defer`. It is the same, except that nobody could do anything about
+// an error in it, so `unused-must-use` does not ask for that.
+type ValueUse = { Kept, Dropped, Deferred }
 
 fn synth_for(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
   case value_use {
     .Kept => ctx.synth_part(expr, diags),
-    .Dropped => ctx.synth_dropped(expr, diags),
+    .Dropped => ctx.synth_dropped(expr, value_use, diags),
+    .Deferred => ctx.synth_dropped(expr, value_use, diags),
   }
 }
 
 // Check an expression whose value is not used and which is no statement by itself. The type is
 // `Never` if it does not complete, and `Void` otherwise.
-fn synth_dropped(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
+fn synth_dropped(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
   if !passes_value_on(expr) {
     ctx.dropped[expr.id] = true
   }
 
-  ctx.synth_statement(expr, diags)
+  ctx.synth_statement(expr, value_use, diags)
 }
 
 // Whether the value of `expr` is the one of a block or an arm in it.
@@ -4858,27 +4863,28 @@ fn passes_value_on(expr: Expr) Bool {
   }
 }
 
-fn synth_statement(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
+// `value_use` is not `Kept`.
+fn synth_statement(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
   r := case expr.kind {
-    .BlockExpr(block) => synth_block(block, .Dropped, ctx, diags),
+    .BlockExpr(block) => synth_block(block, value_use, ctx, diags),
     .If(cond_e, then_block, else_expr) => synth_if(
       cond_e,
       then_block,
       else_expr,
-      .Dropped,
+      value_use,
       expr.span,
       ctx,
       diags,
     ),
-    .Case(scrut, arms, end) => synth_case(scrut, arms, end, .Dropped, expr.span, ctx, diags),
-    .Cond(arms) => synth_cond(arms, .Dropped, expr.span, ctx, diags),
-    _ => return ctx.synth_unused(expr, diags),
+    .Case(scrut, arms, end) => synth_case(scrut, arms, end, value_use, expr.span, ctx, diags),
+    .Cond(arms) => synth_cond(arms, value_use, expr.span, ctx, diags),
+    _ => return ctx.synth_unused(expr, value_use, diags),
   }
   r.ctx = .set_type_map(expr.id, r.ty)
   r
 }
 
-fn synth_unused(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
+fn synth_unused(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
   case expr.kind {
     .Array(elems) => if elems.len() == 0 {
       return ctx.failed(expr.span, dropped_form("[]", expr.span), diags)
@@ -4904,7 +4910,7 @@ fn synth_unused(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
     _ => {},
   }
 
-  if !r.ctx.is_cell_update(expr) {
+  if value_use != .Deferred and !r.ctx.is_cell_update(expr) {
     r.ctx = .maybe_unused_value(expr.span, ty)
   }
 
@@ -4951,7 +4957,7 @@ fn synth_if(
   u := cr.ctx.unify(cr.ty, MonoType.Bool, cond_e.span, cr.diags)
 
   // Without an `else` there is no value.
-  if else_expr.is_none() {
+  if else_expr.is_none() and value_use == .Kept {
     value_use = .Dropped
   }
 
@@ -4965,8 +4971,8 @@ fn synth_if(
         return then_r.ctx.synth_for(else_e, value_use, then_r.diags)
       }
 
-      if value_use == .Dropped {
-        else_r := then_r.ctx.synth_dropped(else_e, then_r.diags)
+      if value_use != .Kept {
+        else_r := then_r.ctx.synth_dropped(else_e, value_use, then_r.diags)
         return .{ ty: .Void, ctx: else_r.ctx, diags: else_r.diags }
       }
 
@@ -5087,7 +5093,7 @@ fn synth_cond(
   has_default := has_cond_default(arms)
 
   // Without a last arm that always runs there is no value.
-  if !has_default {
+  if !has_default and value_use == .Kept {
     value_use = .Dropped
   }
 
@@ -7914,7 +7920,7 @@ fn check_continue_stmt(cs: ContinueStmt, ctx: InferCtx, diags: Vector<DiagKind>)
 }
 
 fn check_defer(ds: DeferStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
-  r := ctx.enter(.Defer).synth_statement(ds.expr, diags)
+  r := ctx.enter(.Defer).synth_statement(ds.expr, .Deferred, diags)
   r.ctx.boundary = ctx.boundary
 
   case r.ty {
@@ -7930,7 +7936,7 @@ fn check_stmt(stmt: Stmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
     .Let(ls) => check_let(ls, ctx, diags),
     .LetPattern(lp) => check_let_pattern(lp, ctx, diags),
     .Expr(es) => {
-      r := ctx.synth_statement(es.expr, diags)
+      r := ctx.synth_statement(es.expr, .Dropped, diags)
       .{ ctx: r.ctx, diags: r.diags }
     },
     .Return(rs) => check_return(rs, ctx, diags),
@@ -7945,7 +7951,7 @@ fn check_stmt(stmt: Stmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
 fn check_top_level_stmt(stmt: Stmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   case stmt {
     .Expr(es) => {
-      r := ctx.synth_statement(es.expr, diags)
+      r := ctx.synth_statement(es.expr, .Dropped, diags)
       .{ ctx: r.ctx, diags: r.diags }
     },
     .For(fs) => check_for(fs, ctx, diags),
