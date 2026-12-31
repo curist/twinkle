@@ -145,7 +145,7 @@ pub fn emit_module(
     builtins,
     env,
     backend,
-    updates_beside_tasks: uses_tasks and program_updates_cells(prepared_funcs, builtins),
+    updates_cells: program_updates_cells(prepared_funcs, builtins),
     local_map: Dict.new(),
     split_locals: Dict.new(),
     next_local: 0,
@@ -235,11 +235,23 @@ pub fn emit_module(
   type_defs: Vector<TypeDef> = reg.type_defs
   update_exports: Vector<ExportDef> = []
 
-  if base_ctx.updates_beside_tasks {
-    funcs = .concat(cell_update.functions(type_defs, anf.switches))
+  if base_ctx.updates_cells {
+    others: cell_update.Others = if uses_tasks {
+      case anf.switches {
+        .AtWaits => .AtWaits,
+        .Anywhere => .Anywhere,
+      }
+    } else {
+      .Never
+    }
+    funcs = .concat(
+      cell_update.functions(prepared.funcs, builtins, anf.global_monos, others, backend),
+    )
     globals = .concat(cell_update.globals())
     type_defs = .concat(cell_update.types())
-    update_exports = cell_update.exports()
+    if uses_tasks or !anf.lib_exports.is_empty() {
+      update_exports = cell_update.exports()
+    }
   }
 
   // Start function
@@ -1305,7 +1317,7 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     builtins: base_ctx.builtins,
     env: base_ctx.env,
     backend: base_ctx.backend,
-    updates_beside_tasks: base_ctx.updates_beside_tasks,
+    updates_cells: base_ctx.updates_cells,
     local_map,
     split_locals: splits,
     next_local: idx,
@@ -3550,7 +3562,7 @@ fn emit_intrinsic_cell_set(
   inner_mono := cell_inner_mono(cell_mono)
   sym := cell_struct_sym(inner_mono, ctx.env)
 
-  if ctx.updates_beside_tasks {
+  if ctx.updates_cells {
     buf = .concat(cell_update.refuse_if_in_update(emit_atom(args[0], ctx, [])))
   }
 
@@ -3571,38 +3583,15 @@ fn emit_intrinsic_cell_update(
   inner_mono := cell_inner_mono(cell_mono)
   sym := cell_struct_sym(inner_mono, ctx.env)
 
-  if ctx.updates_beside_tasks {
-    stored := emit_atom(args[1], ctx, emit_atom(args[0], ctx, buf)).append(
-      .Call(cell_update.update_function(sym, inner_mono)),
-    )
-    result := if sym == "$Cell_anyref" {
-      emit_unbox_from_anyref(inner_mono, ctx.backend, stored)
-    } else {
-      stored
-    }
-    return store_whole(ctx, result_idx, result)
-  }
-
-  // For simplicity, use the universal closure path
-  buf2 := emit_atom(args[0], ctx, buf) // cell ref for struct.set target
-  buf3 := emit_atom(args[1], ctx, buf2)
-  buf4 := buf3.append(.StructGet("rt_types__Closure", 1)) // env (field 1)
-  buf5 := emit_atom(args[0], ctx, buf4)
-  buf6 := buf5.append(.StructGet(sym, 0)) // current cell value
-  buf7 := if sym != "$Cell_anyref" {
-    emit_box_to_anyref(inner_mono, ctx.backend, buf6)
+  stored := emit_atom(args[1], ctx, emit_atom(args[0], ctx, buf)).append(
+    .Call(cell_update.update_function(inner_mono, ctx.env)),
+  )
+  result := if sym == "$Cell_anyref" {
+    emit_unbox_from_anyref(inner_mono, ctx.backend, stored)
   } else {
-    buf6
+    stored
   }
-  buf8 := buf7.append(.ArrayNewFixed("rt_types__Array", 1)) // args array
-  buf9 := emit_atom(args[1], ctx, buf8)
-  buf10 := buf9.append(.StructGet("rt_types__Closure", 0)).append(.CallRef("rt_types__ClosureFunc"))
-  buf11 := if sym != "$Cell_anyref" {
-    emit_unbox_from_anyref(inner_mono, ctx.backend, buf10)
-  } else {
-    buf10
-  }
-  emit_intrinsic_cell_get([args[0]], result_idx, result_mono, ctx, buf11.append(.StructSet(sym, 0)))
+  store_whole(ctx, result_idx, result)
 }
 
 // ── Task intrinsics (stackful, JSPI backend) ─────────────────────────

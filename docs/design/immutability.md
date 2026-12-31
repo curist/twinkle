@@ -113,6 +113,7 @@ fn Cell.update<T>(cell: Cell<T>, f: fn(T) T) T
 * `Cell<T>` is mutable and aliasable.
 * The payload `T` is still an ordinary immutable value.
 * `Cell.set` and `Cell.update` are side effects. `Cell.update` also returns the value that it stored.
+* The function for `Cell.update` must not change the same cell. That is an error, because one of the two changes would be lost.
 * Update sugar (`x.y = ...`, `arr[i] = ...`) never mutates a cell implicitly.
 
 ```tw

@@ -499,8 +499,7 @@ fn with_own_locals(
   snap_types: Cell<Dict<Int, MonoType>>,
 ) AnfExpr {
   copies := collect id in bound_locals(deferred, []) {
-    own := next.get()
-    next.set(own + 1)
+    own := next.update(fn(n) { n + 1 }) - 1
     SnapshotBinding.{ src: .{ id }, snap: .{ id: own } }
   }
   register_snapshot_types(copies, type_map, snap_types)
@@ -537,8 +536,7 @@ fn compute_captures(expr: AnfExpr, next: Cell<Int>) CaptureResult {
   sorted := free.keys().sort()
 
   for src_id in sorted {
-    snap_id := next.get()
-    next.set(snap_id + 1)
+    snap_id := next.update(fn(n) { n + 1 }) - 1
     remap[src_id] = snap_id
     snapshots = .append(SnapshotBinding.{ src: .{ id: src_id }, snap: .{ id: snap_id } })
   }

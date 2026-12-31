@@ -1,0 +1,111 @@
+//! A function for `Cell.update` that changes the cell itself is an error in every program. With tasks,
+//! `cell_update_suite` tests it, and `tools/native/programs/cells` holds the message, for Wasm and C.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.artifacts.{PipelineArtifacts}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.refs.{inside}
+use compiler.codegen.wasm_ir.{Instr}
+use tests.helpers.codegen_harness
+use tests.helpers.programs
+
+cells: String =
+  \\use @std.proc
+  \\c := Cell.new(1)
+  \\d := Cell.new("d")
+  \\fn change(n: Int) Void { c.set(n) }
+  \\
+
+// Runs `body` as the function for an update of `c`. A program that fails exits with 1.
+fn exit_code(body: String) Result<Int, String> {
+  codegen_harness.run_exit_code(
+    "${cells}r := c.update(fn(n) {\n${body}\n})\nproc.exit(c.get() + r)\n",
+  )
+}
+
+fn test_a_change_of_the_cell() Result<Void, String> {
+  for change in [
+    "c.set(5)\n n + 1",
+    "change(5)\n n + 1",
+    "c.update(fn(m) { m + 1 })",
+    // Not even with the same value.
+    "c.set(n)\n n + 1",
+    "d.update(fn(s) { c.set(5)\n s })\n n + 1",
+    "d.update(fn(s) { s })\n c.set(5)\n n + 1",
+  ] {
+    try assert.equal((change, try exit_code(change)), (change, 1))
+  }
+  .Ok
+}
+
+fn test_everything_else() Result<Void, String> {
+  for other in [
+    "n + 1",
+    "c.get() + 1",
+    "d.set(\"e\")\n n + 1",
+    "d.update(fn(s) { s.concat(c.get().to_string()) })\n n + d.get().len() - 1",
+    "same := Cell.new(n)\n same.set(5)\n same.update(fn(m) { m - 3 })",
+  ] {
+    try assert.equal((other, try exit_code(other)), (other, 4))
+  }
+  .Ok
+}
+
+// ── Who pays ───────────────────────────────────────────────────────────
+
+fn names(linked: LinkedModule) Vector<String> {
+  linked.funcs
+    .map(fn(f) { f.name })
+    .concat(linked.globals.map(fn(g) { g.name }))
+    .concat(linked.exports.map(fn(e) { e.wasm_name }))
+}
+
+fn about_updates(program: Result<PipelineArtifacts, String>) Result<Vector<String>, String> {
+  words := ["in_update", "cell_update_", "__cells_in"]
+  .Ok(
+    names(programs.link(try program)).filter(fn(name) {
+      words.any(fn(word) { name.contains(word) })
+    }),
+  )
+}
+
+fn test_only_programs_that_update_pay() Result<Void, String> {
+  source := "c := Cell.new(1)\nc.set(c.get() + 1)\nt := Task.spawn(fn() { c.set(3) })\nt.await()\n"
+  try assert.equal(try about_updates(programs.compile_source(source)), [])
+  assert.equal(try about_updates(programs.compile_native(source)), [])
+}
+
+fn made(body: Vector<Instr>) Vector<String> {
+  found: Vector<String> = []
+  for instr in body {
+    case instr {
+      .StructNew(sym) => found = .append(sym.split("::").last().unwrap()),
+      .If(_, _, _) => {},
+      _ => found = .concat(made(inside(instr))),
+    }
+  }
+  found
+}
+
+fn test_an_update_alone_makes_no_object_for_the_list() Result<Void, String> {
+  source := "c := Cell.new(\"\")\nc.update(fn(s) { s.concat(\"a\") })\n"
+  linked := programs.link(try programs.compile_source(source))
+  update := try linked.funcs
+    .find(fn(f) { f.name.contains("cell_update_object") })
+    .ok_or("no function for the update")
+  assert.equal(made(update.body), [])
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("a cell in its own update")
+    .test("a change of the cell is an error", test_a_change_of_the_cell)
+    .test("everything else is allowed", test_everything_else)
+    .test("only programs that update cells pay", test_only_programs_that_update_pay)
+    .test(
+      "an update that is not in another one makes no object for the list",
+      test_an_update_alone_makes_no_object_for_the_list,
+    )
+}

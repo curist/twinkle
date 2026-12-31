@@ -24,11 +24,6 @@ fn path_of(name: String) String {
   "${root}/${name}.tw"
 }
 
-// The prelude is analyzed once for all programs that start from this.
-fn prelude_cache() cache.Store {
-  analyzed([("main", "println(1)\n")], cache.empty()).state.cache
-}
-
 fn analyzed(program: Program, store: cache.Store) analyze.ModuleResult {
   docs := collect (name, text) in program {
     overlay.OverlayDocument.{ identity: identity.from_path(path_of(name)), text, version: .Some(1) }
@@ -112,7 +107,7 @@ fn assert_fixed(program: Program, rule: String, expected: String, store: cache.S
 prefix_types := "type Config = .{ a: Int }\ntype Wrap = .{ inner: Config }\ntype Box<T> = .{ value: T }\n"
 
 fn test_prefix_needed() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
 
   for body in [
     "b := Box.{ value: Config.{ a: 2 } }\nprintln(b.value.a)\n",
@@ -140,7 +135,7 @@ fn test_prefix_needed() Result<Void, String> {
 }
 
 fn test_prefix_redundant() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
 
   for (body, expected) in [
     (
@@ -186,7 +181,7 @@ fn test_prefix_redundant() Result<Void, String> {
 
 // ── unreachable-code ────────────────────────────────────────────────
 fn test_error_that_returns() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   m := (
     "m",
     "pub fn error(s: String) Void { println(s) }\npub fn log(s: String) Void { println(s) }\n",
@@ -220,7 +215,7 @@ fn test_error_that_returns() Result<Void, String> {
 }
 
 fn test_error_that_never_returns() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   m := ("m", "use @std.proc\npub fn error(s: String) Never { proc.exit(1) }\n")
 
   for (main, statement) in [
@@ -247,7 +242,7 @@ fn test_error_that_never_returns() Result<Void, String> {
 
 // ── unused-imports ──────────────────────────────────────────────────
 fn test_import_used() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   e := (
     "e",
     "pub extern Math { fn abs(x: Float) Float }\npub extern canvas {\n type Ctx\n fn mk() Ctx\n}\npub type Foo = .{ a: Int }\npub foo := 3\n",
@@ -277,7 +272,7 @@ fn test_import_used() Result<Void, String> {
 }
 
 fn test_import_unused() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   e := ("e", "pub extern Math { fn abs(x: Float) Float }\npub foo := 3\n")
   f := ("f", "pub extern Math { fn sqrt(x: Float) Float }\n")
   g := (
@@ -316,7 +311,7 @@ fn test_import_unused() Result<Void, String> {
 
 // Another module that does something when it is loaded, and the ways to import it for that.
 fn test_import_for_effect() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   deep := ("deep", "println(\"loaded\")\npub z := 1\n")
 
   for reg in [
@@ -368,7 +363,7 @@ fn assert_only_reported(program: Program, store: cache.Store) Result<Void, Strin
 }
 
 fn test_import_without_effect() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   plain := "pub type P = .{ n: Int }\npub type S = { A(Int), B }\nextern Math fn abs(x: Float) Float\npub fn f() Int { println(1)\n 2 }\npub n := -1\npub s := \"a\"\npub p := P.{ n: 3 }\npub q: P = .{ n }\npub a := S.A(4)\npub b := S.B\npub o := Option.Some(1)\npub v := [1, n]\n(t, u) := (1, true)\npub g := fn() { f() }\npub h := f\npub m := p.n\n"
   acts := "println(\"registered\")\npub x := 6\npub y := 2\n"
 
@@ -394,7 +389,7 @@ fn test_import_without_effect() Result<Void, String> {
 
 // ── redundant-print-stringify ───────────────────────────────────────
 fn test_own_print_takes_strings() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   m := (
     "m",
     "pub fn println(s: String) Void { print(s) }\npub fn log(s: String) Void { print(s) }\n",
@@ -440,7 +435,7 @@ fn test_own_print_takes_strings() Result<Void, String> {
 
 // The start of a line is looked for in text that is not ASCII.
 fn test_fix_after_other_characters() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   try assert_fixed(
     [
       (
@@ -461,7 +456,7 @@ fn test_fix_after_other_characters() Result<Void, String> {
 }
 
 fn test_call_in_parentheses() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   head := "type P = .{ v: Int }\nfn add(p: P, n: Int) Int { p.v + n }\np := P.{ v: 2 }\n"
 
   for (call, fixed) in [
@@ -481,7 +476,7 @@ fn test_call_in_parentheses() Result<Void, String> {
 }
 
 fn test_copied_record_in_parentheses() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   head := "type P = .{ v: Int, xs: Vector<Int> }\n"
   tail := "proc.exit(grow(P.{ v: 2, xs: [3] }).xs.len() + 1)\n"
 
