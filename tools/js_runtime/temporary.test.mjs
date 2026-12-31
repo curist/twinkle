@@ -25,14 +25,13 @@ use @std.fs
 for path in ${JSON.stringify(list)} {
   case fs.remove_all(path) {
     .Ok(_) => println("ok"),
-    .Err(.Other(message)) => println(message),
-    .Err(_) => println("another error"),
+    .Err(e) => println(e),
   }
 }
 `;
   const refused = ["", "/", "//", ".", "./", "..", "../", "../..", "/.", "/..", "/usr/..", "a/.", "a/../", ".//"];
   assert.deepEqual(await run(paths(refused), host),
-    refused.map((path) => `cannot remove all of '${path}': the path does not end with a name`));
+    refused.map((path) => `${path || "''"}: the path does not end with a name`));
   assert.deepEqual(asked, []);
 
   const taken = { "a": "/here/below/a", "a//": "/here/below/a", "/x/y": "/x/y", "../z": "/here/z", ".a": "/here/below/.a",
@@ -58,13 +57,14 @@ test("without a disk each of them gives an error that says so", async () => {
 use @std.fs
 fn show<T>(result: Result<T, fs.FsError>) {
   println(case result {
-    .Err(.Other(message)) => message,
-    _ => "no error",
+    .Err(e) => "\${e}",
+    .Ok(_) => "no error",
   })
 }
 show(fs.make_temp_dir())
 show(fs.make_temp_file())
 show(fs.remove_all("/file"))
 `, createMemoryHost([["/file", new Uint8Array(1)]]));
-  assert.deepEqual(lines, ["makeTempDir", "makeTempFile", "removeAll"].map((name) => `files here do not have the operation "${name}"`));
+  assert.deepEqual(lines, [["/tmp", "makeTempDir"], ["/tmp", "makeTempFile"], ["/file", "removeAll"]]
+    .map(([path, name]) => `${path}: files here do not have the operation "${name}"`));
 });

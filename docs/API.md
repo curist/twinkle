@@ -779,12 +779,30 @@ Path manipulation (string-based, no I/O).
 
 ### `@std.fs`
 
-File system operations. Functions return `Result` types with `FsError`; a failure
-without a case of its own is `.Other` with the message of the system. The text of an error does not name the path, so
-a message says it: `text := try fs.read_text(path).map_err(fn(e) { "${path}: ${e}" })`.
+File system operations. Functions return `Result` types with `FsError`. Its `path` is the one that the program passed, not made
+absolute, and its `kind` says what is wrong: a failure without a case of its own is `.Other` with the words of the system. So the text of
+an error is a whole message, such as `config.toml: no such file or directory`:
 
 ```tw
-type FsError = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }   // "${e}" gives a text such as `no such file or directory`
+use @std.fs
+
+fn load(path: String) String!fs.FsError {
+  case fs.read_text(path) {
+    .Err(e) => if e.kind == .NotFound {
+      .Ok("")
+    } else {
+      .Err(e)
+    },
+    text => text,
+  }
+}
+```
+
+An error of `rename` can be about either path, and the system does not say which. So there `path` names both, as `old.txt -> new.txt`.
+
+```tw
+type FsErrorKind = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
+type FsError = .{ kind: FsErrorKind, path: String }
 type EntryKind = { File, Dir, Other }
 type DirEntry = .{ name: String, kind: EntryKind }
 type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
@@ -812,7 +830,7 @@ type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
 **Temporary files** are in the folder that `TMPDIR` names, or in `/tmp` if it is not set or empty. The path is absolute,
 nobody else gets the same one, also at the same moment, and only the user can read what is there. A file is
 closed, so write to its path. If `TMPDIR` does not exist, that is `.NotFound`, and `.PermissionDenied` if the program may not
-write there. Nothing goes away by itself, so remove what you make:
+write there. The `path` of the error is this folder. Nothing goes away by itself, so remove what you make:
 
 ```tw
 use @std.fs
@@ -829,9 +847,8 @@ fn count_words(text: String) Int!fs.FsError {
 Nobody hears of a failure to remove it. A `defer` does not run after a trap or `proc.exit`.
 
 **`remove_all`** never follows a link, neither `path` itself nor one inside. A path that does not exist is `.NotFound`, as for `remove`.
-What cannot be removed stays, all else goes, and the error is about the first thing that stayed. If that is `path`
-itself, it is one of the usual errors. If it is something inside, it is `.Other` with a message that names it, such as
-`EACCES: permission denied, remove '/a/b/c'`. The path has to end with a name: an empty one, `/`, `.`, `..` and `a/..` are errors,
+What cannot be removed stays, all else goes, and the error is about the first thing that stayed. That can be something
+inside, and then the `path` of the error is longer than the one passed, as in `build/a/b: permission denied`. The path has to end with a name: an empty one, `/`, `.`, `..` and `a/..` are errors,
 and nothing happens.
 
 A native program also keeps to this if somebody puts a link into the folder while it goes, and it can remove folders that are deeper than a path

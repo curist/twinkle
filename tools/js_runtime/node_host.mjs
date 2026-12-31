@@ -178,20 +178,10 @@ function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
 
 const kindOf = (stat) => stat?.isFile() ? "f" : stat?.isDirectory() ? "d" : "o";
 
-// The error with the same words on all systems.
-function failure(e, call, path) {
-  const reason = /^[A-Z0-9]+: [^,]*/.exec(e.message)?.[0] ?? e.message;
-  return Object.assign(new Error(`${reason}, ${call} '${path}'`), { code: e.code });
-}
-
 const temporaryName = (above) => resolve(above, "twinkle_");
 
 function makeTempDir(above) {
-  try {
-    return mkdtempSync(temporaryName(above));
-  } catch (e) {
-    throw failure(e, "mkdtemp", `${temporaryName(above)}XXXXXX`);
-  }
+  return mkdtempSync(temporaryName(above));
 }
 
 function makeTempFile(above) {
@@ -202,26 +192,25 @@ function makeTempFile(above) {
       closeSync(openSync(path, "wx", 0o600));
       return path;
     } catch (e) {
-      if (e.code !== "EEXIST") throw failure(e, "mkstemp", `${temporaryName(above)}XXXXXX`);
+      if (e.code !== "EEXIST") throw e;
     }
   }
 }
 
-// Removes what it can, and throws the first error. The folders that are not empty yet are in a list and not on the stack.
+// Removes what it can, and throws the first error. Its `entry` is what it is about, as a path from `path` on, if that is not `path`
+// itself. The folders that are not empty yet are in a list and not on the stack.
 //
 // JavaScript has no calls that start from an open folder. So somebody who can write in there, and puts a link in place of a folder
 // at the right moment, could lead this elsewhere. Native programs do not have this weakness (tools/native/twinkle_host_temporary.h).
 function removeAll(path) {
   let first;
   // What is gone in the meantime is no error, except for `path` itself before anything happened.
-  const attempt = (at, act) => {
+  const attempt = (entry, act) => {
     try {
-      return act();
+      return act(entry ? `${path}/${entry}` : path);
     } catch (e) {
       if (e.code === "ENOENT" || first) return;
-      first = failure(e, "remove", at);
-      // The runtime has a word for some codes. But the caller does not know what this is about, so only the message helps.
-      if (at !== path) delete first.code;
+      first = Object.assign(e, { entry });
     }
   };
   // True for a folder that has to be emptied first.
@@ -239,21 +228,17 @@ function removeAll(path) {
     }
   };
   const folders = [];
-  const enter = (at) => folders.push({ at, names: attempt(at, () => readdirSync(at)) ?? [] });
+  const enter = (entry) => folders.push({ entry, names: attempt(entry, (at) => readdirSync(at)) ?? [] });
 
-  try {
-    lstatSync(path);
-  } catch (e) {
-    throw failure(e, "remove", path);
-  }
-  if (attempt(path, () => isFull(path))) enter(path);
+  lstatSync(path);
+  if (attempt("", isFull)) enter("");
   while (folders.length) {
-    const { at, names } = folders.at(-1);
+    const { entry, names } = folders.at(-1);
     if (names.length) {
-      const next = `${at}/${names.pop()}`;
-      if (attempt(next, () => isFull(next))) enter(next);
+      const next = entry ? `${entry}/${names.pop()}` : names.pop();
+      if (attempt(next, isFull)) enter(next);
     } else {
-      attempt(at, () => rmdirSync(at));
+      attempt(entry, (at) => rmdirSync(at));
       folders.pop();
     }
   }

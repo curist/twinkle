@@ -31,6 +31,8 @@ human-readable reason is enough.
 
 * Typed-error domains: `@std.fs` (`FsError`), `@std.regexp` compile (`RegexError`).
 * Each of these types provides `Stringify`, with a text for messages, so that `try` can show it in the statements of a program.
+* An error that is about something the program named holds that too, as `FsError` holds the path. Then the text is a whole message, and
+  nobody has to put the name in front.
 * Codecs with a diagnosable reason: `crypto.hex_decode`, `crypto.base64_decode`
   (`Result<_, String>`).
 

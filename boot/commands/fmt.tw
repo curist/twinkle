@@ -94,11 +94,11 @@ fn format_files(files: Vector<String>, check: Bool) FmtOutcome {
     index = .inc()
     shown := display_path(file)
     meter = .update(index, shown)
-    source := case fs.read_text(file) {
+    source := case fs.read_text(shown) {
       .Ok(text) => text,
       .Err(err) => {
         meter = .clear()
-        eprintln("error: failed to read '${shown}': ${err}")
+        eprintln("error: failed to read ${err}")
         has_errors = true
         continue
       },
@@ -134,14 +134,14 @@ fn format_files(files: Vector<String>, check: Bool) FmtOutcome {
       }
     } else {
       if source != formatted {
-        case fs.write_text(file, formatted) {
+        case fs.write_text(shown, formatted) {
           .Ok(_) => {
             meter = .clear()
             println("Formatted: ${shown}")
           },
           .Err(err) => {
             meter = .clear()
-            eprintln("error: failed to write '${shown}': ${err}")
+            eprintln("error: failed to write ${err}")
             has_errors = true
           },
         }

@@ -107,7 +107,7 @@ fn files_for(wanted: Wanted, root: String, cwd: String) Vector<Candidate>!String
       path.normalize(path.join(cwd, given))
     }
 
-    case fs.info(place) {
+    case fs.info(shown(place, cwd)) {
       .Ok(info) => if info.kind == .Dir {
         inside := entries.filter(fn(entry) {
           path.normalize(path.join(root, entry)).starts_with("${place}/")
@@ -116,7 +116,7 @@ fn files_for(wanted: Wanted, root: String, cwd: String) Vector<Candidate>!String
       } else {
         files = .append(.{ file: place, is_found: false })
       },
-      .Err(err) => return .Err("${given}: ${err}"),
+      .Err(err) => return .Err("${err}"),
     }
   }
 
@@ -124,12 +124,7 @@ fn files_for(wanted: Wanted, root: String, cwd: String) Vector<Candidate>!String
 }
 
 fn found_in(folder: String) Vector<Candidate>!String {
-  source_files
-    .files_in(folder)
-    .map(as_found)
-    .map_err(fn(err) {
-      "${folder}: ${err}"
-    })
+  source_files.files_in(folder).map(as_found).map_err(fs.to_string)
 }
 
 fn as_found(files: Vector<String>) Vector<Candidate> {
@@ -166,9 +161,5 @@ fn files_of_entries(entries: Vector<String>, root: String) Vector<Candidate>!Str
 }
 
 fn read(one: Candidate, cwd: String) String!String {
-  fs
-    .read_text(one.file)
-    .map_err(fn(err) {
-      "${shown(one.file, cwd)}: ${err}"
-    })
+  fs.read_text(shown(one.file, cwd)).map_err(fs.to_string)
 }

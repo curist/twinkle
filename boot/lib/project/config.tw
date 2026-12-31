@@ -68,7 +68,7 @@ fn read(dir: String) Result<Config, String> {
   file := toml_path(dir)
   content := case fs.read_text(file) {
     .Ok(text) => text,
-    .Err(_) => return .Err("failed to read ${file}"),
+    .Err(err) => return .Err("failed to read ${err}"),
   }
   in_file := fn(problem: String) {
     "${file}: ${problem}"

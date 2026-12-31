@@ -165,7 +165,7 @@ pub fn suite() runner.Suite {
 
 fn is_not_found<T>(result: Result<T, fs.FsError>) Bool {
   case result {
-    .Err(.NotFound) => true,
-    _ => false,
+    .Err(e) => e.kind == .NotFound,
+    .Ok(_) => false,
   }
 }

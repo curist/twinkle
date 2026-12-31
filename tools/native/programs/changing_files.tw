@@ -6,12 +6,7 @@ use @std.proc
 folder := proc.args()[1]
 
 fn text_of(e: fs.FsError) String {
-  case e {
-    .NotFound => "not found",
-    .PermissionDenied => "denied",
-    .InvalidUtf8 => "no text",
-    .Other(message) => message.replace(folder, "FOLDER"),
-  }
+  "${e}".replace(folder, "FOLDER")
 }
 
 fn show<T>(name: String, result: Result<T, fs.FsError>) {
@@ -126,9 +121,9 @@ show("touch missing", fs.touch(at("missing")))
 println("exists: ${fs.exists(at("missing"))}")
 
 zero := "${folder}/ten\u{0}more"
-println(fs.remove(zero).is_err())
-println(fs.touch(zero).is_err())
-println(fs.info(zero).is_err())
-println(fs.rename(zero, at("x")).is_err())
-println(fs.rename(at("ten"), zero).is_err())
+show("remove a path with a zero", fs.remove(zero))
+show("touch it", fs.touch(zero))
+show("ask for it", fs.info(zero))
+show("rename it", fs.rename(zero, at("x")))
+show("rename to it", fs.rename(at("ten"), zero))
 read("ten")

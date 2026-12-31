@@ -145,13 +145,21 @@ function makeResultErr(b, value) {
   return b.variant_new(RESULT_TYPE_ID, RESULT_ERR, payload);
 }
 
-// What @std.fs gets for a failed file operation: a fixed word for the errors that
-// it has a case for (FsError), otherwise the message.
-function fsFailure(e) {
+// The fixed word for an error that the library has a case for.
+function wordFor(e) {
   if (e?.code === "ENOENT") return "not-found";
   if (e?.code === "EACCES" || e?.code === "EPERM") return "permission-denied";
-  return e?.message || String(e);
 }
+
+// What @std.fs gets for a failed file operation: such a word, or the reason. The library knows the path, so of
+// "ENOTDIR: not a directory, open 'a/b'" only the middle is left.
+function fsFailure(e) {
+  const message = e?.message || String(e);
+  return wordFor(e) ?? /^[A-Z0-9]+: ([^,]*)/.exec(message)?.[1] ?? message;
+}
+
+// The same for a program that did not start, with the whole message.
+const spawnFailure = (e) => wordFor(e) ?? (e?.message || String(e));
 
 // An operation that not every host has.
 function fsOperation(host, name) {
@@ -1030,9 +1038,15 @@ function makeHostImports(b, runtime) {
       const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
       return fsStatus(b, () => fsOperation(runtime.host, "remove")(filePath));
     },
+    // The status, and the entry that it is about, as a path from the given one on. "" for that one itself.
     remove_all: (pathRef) => {
       const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
-      return fsStatus(b, () => fsOperation(runtime.host, "removeAll")(filePath));
+      try {
+        fsOperation(runtime.host, "removeAll")(filePath);
+        return makeStringArray(b, ["", ""]);
+      } catch (e) {
+        return makeStringArray(b, [fsFailure(e), e.entry ?? ""]);
+      }
     },
     make_temp_dir: (aboveRef) => newTemporary("makeTempDir", aboveRef),
     make_temp_file: (aboveRef) => newTemporary("makeTempFile", aboveRef),
@@ -2551,7 +2565,7 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
         const { code, stdout, stderr } = await runtime.host.runProcess(command, args, { cwd, env }, end);
         return makeStringArray(b, ["", `${code}`, processText(stdout), processText(stderr)]);
       } catch (e) {
-        return makeStringArray(b, [fsFailure(e)]);
+        return makeStringArray(b, [spawnFailure(e)]);
       }
     });
 

@@ -1,5 +1,6 @@
 //! Every error that a function of the library returns has a text, for a `try` in the statements of a module and for messages.
 
+use @std.buffer
 use @std.fs
 use @std.proc
 use @std.regexp
@@ -74,17 +75,53 @@ fn test_all_have_a_text() Void!String {
   .Ok
 }
 
-fn test_texts() Void!String {
-  try assert.equal(fs.read_text("boot/no such file").map(fn(_) { "" }), .Err(fs.FsError.NotFound))
-
-  for (e, text) in [
-    (fs.FsError.NotFound, "no such file or directory"),
-    (fs.FsError.PermissionDenied, "permission denied"),
-    (fs.FsError.InvalidUtf8, "not valid UTF-8"),
-    (fs.FsError.Other("the disk is full"), "the disk is full"),
+/// Each operation names the path as the program wrote it.
+fn test_paths() Void!String {
+  missing := "./boot//no such/file"
+  nothing := buffer.new(0)
+  for (name, result) in [
+    ("read_bytes", fs.read_bytes(missing).map(fn(_) {})),
+    ("read_buffer", fs.read_buffer(missing).map(fn(_) {})),
+    ("read_text", fs.read_text(missing).map(fn(_) {})),
+    ("write_text", fs.write_text(missing, "")),
+    ("write_bytes", fs.write_bytes(missing, [])),
+    ("write_buffer", fs.write_buffer(missing, nothing)),
+    ("list_dir", fs.list_dir(missing).map(fn(_) {})),
+    ("info", fs.info(missing).map(fn(_) {})),
+    ("remove", fs.remove(missing)),
+    ("remove_all", fs.remove_all(missing)),
+    ("touch", fs.touch(missing)),
   ] {
-    try assert.equal("${e}", text)
+    try assert.equal((name, text_of(result)), (name, "${missing}: no such file or directory"))
   }
+
+  nothing.free()
+  try assert.equal(
+    text_of(fs.rename(missing, "boot/other")),
+    "${missing} -> boot/other: no such file or directory",
+  )
+  assert.equal(text_of(fs.mkdirp("boot/main.tw/below")), "boot/main.tw/below: not a directory")
+}
+
+fn text_of(result: Void!fs.FsError) String {
+  case result {
+    .Ok(_) => "no error",
+    .Err(e) => "${e}",
+  }
+}
+
+fn test_texts() Void!String {
+  for (kind, text) in [
+    (fs.FsErrorKind.NotFound, "a/b: no such file or directory"),
+    (fs.FsErrorKind.PermissionDenied, "a/b: permission denied"),
+    (fs.FsErrorKind.InvalidUtf8, "a/b: not valid UTF-8"),
+    (fs.FsErrorKind.Other("the disk is full"), "a/b: the disk is full"),
+  ] {
+    try assert.equal("${fs.FsError.{ kind, path: "a/b" }}", text)
+  }
+
+  no_path: fs.FsError = .{ kind: .NotFound, path: "" }
+  try assert.equal("${no_path}", "'': no such file or directory")
 
   for (e, text) in [
     (proc.RunError.NotFound, "no such program or folder"),
@@ -108,4 +145,5 @@ pub fn suite() runner.Suite {
     .suite("errors of the library")
     .test("all have a text", test_all_have_a_text)
     .test("the texts", test_texts)
+    .test("the paths of files", test_paths)
 }

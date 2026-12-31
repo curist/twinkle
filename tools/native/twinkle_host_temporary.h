@@ -15,14 +15,12 @@ static int tw_make_temporary(char *path, bool is_folder) {
 static tw_ref tw_new_temporary(tw_ref above, bool is_folder) {
   static const char name[] = "/twinkle_XXXXXX";
   char *folder = tw_path(above);
-  if (!folder) return tw_new_result(1, tw_failure(TW_NO_PATH, "", ""));
+  if (!folder) return tw_new_result(1, tw_failure(TW_NO_PATH));
   size_t length = strcmp(folder, "/") ? strlen(folder) : 0;
   char *path = tw_buffer(folder, length + sizeof name);
   memcpy(path + length, name, sizeof name);
   int error = TW_OUTSIDE(tw_make_temporary(path, is_folder));
-  // Whoever failed can have left anything in the place of the X.
-  if (error) memcpy(path + length, name, sizeof name);
-  tw_ref r = error ? tw_failure(error, is_folder ? "mkdtemp" : "mkstemp", path) : tw_new_text(path);
+  tw_ref r = error ? tw_failure(error) : tw_new_text(path);
   free(path);
   return tw_new_result(error != 0, r);
 }
@@ -47,7 +45,7 @@ struct tw_removal {
   const char *path;
   struct tw_full_folder *folders;
   size_t depth, room;
-  // The first error, and what it is about, if that is not `path` itself. All others are likely to follow from it.
+  // The first error, and the entry that it is about, as a path from `path` on, or 0 for `path` itself. All others are likely to follow from it.
   int error;
   char *where;
 };
@@ -57,13 +55,12 @@ static void tw_note_error(struct tw_removal *r, int error, bool is_entry) {
   // What is gone in the meantime is no error.
   if (r->error || error == ENOENT) return;
   r->error = error;
-  size_t names = is_entry || !r->depth ? r->depth : r->depth - 1, size = strlen(r->path) + 1;
+  size_t names = is_entry || !r->depth ? r->depth : r->depth - 1, size = 0;
   if (!names) return;
   for (size_t i = 0; i < names; i++) size += strlen(r->folders[i].names + r->folders[i].name) + 1;
   char *end = r->where = tw_resized(0, size);
-  end = stpcpy(end, r->path);
   for (size_t i = 0; i < names; i++) {
-    *end++ = '/';
+    if (i) *end++ = '/';
     end = stpcpy(end, r->folders[i].names + r->folders[i].name);
   }
 }
@@ -181,15 +178,14 @@ static int tw_remove_whole(struct tw_removal *r) {
   }
   return r->error;
 }
+// The status, and the entry that it is about.
 static tw_ref host_twinkle_runtime_remove_all(tw_ref path) {
   char *name = tw_path(path);
-  if (!name) return tw_done(TW_NO_PATH, "", name);
   struct tw_removal r = {.path = name};
-  int error = TW_OUTSIDE(tw_remove_whole(&r));
-  if (!r.where) return tw_done(error, "remove", name);
-  // The caller does not know what this is about, so it needs a message also if @std.fs has a case for the error.
-  tw_ref message = tw_error_message(error, "remove", r.where);
+  int error = name ? TW_OUTSIDE(tw_remove_whole(&r)) : TW_NO_PATH;
+  tw_ref found = tw_new_array(2);
+  tw_put(found, 0, tw_done(error, name));
+  tw_put(found, 1, tw_new_text(r.where ? r.where : ""));
   free(r.where);
-  free(name);
-  return message;
+  return found;
 }

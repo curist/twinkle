@@ -451,7 +451,7 @@ fn ensure_parent(out: String) Bool {
     case fs.mkdirp(parent) {
       .Ok(_) => {},
       .Err(err) => {
-        eprintln("error: failed to create '${parent}': ${err}")
+        eprintln("error: failed to create ${err}")
         return false
       },
     }
@@ -476,7 +476,7 @@ fn write_wasm_copies(artifacts: PipelineArtifacts, targets: Vector<String>) Bool
         case fs.write_bytes(t, bytes) {
           .Ok(_) => {},
           .Err(err) => {
-            eprintln("error: failed to write '${t}': ${err}")
+            eprintln("error: failed to write ${err}")
             return false
           },
         }
@@ -489,7 +489,7 @@ fn write_wasm_copies(artifacts: PipelineArtifacts, targets: Vector<String>) Bool
         case fs.write_buffer(t, buf) {
           .Ok(_) => {},
           .Err(err) => {
-            eprintln("error: failed to write '${t}': ${err}")
+            eprintln("error: failed to write ${err}")
             buf.free()
             return false
           },
@@ -509,7 +509,7 @@ fn write_bundle_files(dir: String, files: Vector<bundle.BundleFile>) Bool {
   case fs.mkdirp(dir) {
     .Ok(_) => {},
     .Err(err) => {
-      eprintln("error: failed to create '${dir}': ${err}")
+      eprintln("error: failed to create ${err}")
       return false
     },
   }
@@ -520,7 +520,7 @@ fn write_bundle_files(dir: String, files: Vector<bundle.BundleFile>) Bool {
     case fs.write_text(p, f.content) {
       .Ok(_) => {},
       .Err(err) => {
-        eprintln("error: failed to write '${p}': ${err}")
+        eprintln("error: failed to write ${err}")
         return false
       },
     }
@@ -558,7 +558,7 @@ fn write_wasm(artifacts: PipelineArtifacts, out: String) Bool {
           true
         },
         .Err(err) => {
-          eprintln("error: failed to write '${out}': ${err}")
+          eprintln("error: failed to write ${err}")
           false
         },
       }
@@ -575,7 +575,7 @@ fn write_wasm(artifacts: PipelineArtifacts, out: String) Bool {
           true
         },
         .Err(err) => {
-          eprintln("error: failed to write '${out}': ${err}")
+          eprintln("error: failed to write ${err}")
           false
         },
       }
@@ -592,7 +592,7 @@ fn write_wat(artifacts: PipelineArtifacts, out: String) Bool {
       true
     },
     .Err(err) => {
-      eprintln("error: failed to write '${out}': ${err}")
+      eprintln("error: failed to write ${err}")
       false
     },
   }
