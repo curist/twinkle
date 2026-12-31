@@ -14,6 +14,7 @@ The least of several runs counts. Only on macOS with arm64.
 import argparse
 import os
 import platform
+import pty
 import re
 import shlex
 import shutil
@@ -159,12 +160,19 @@ def measure_compiler(folder, twk, runs):
 
 
 def first_line(command, environment):
-    """Milliseconds until the first byte of output."""
+    """Milliseconds until the first byte of output, on a terminal, where a program does not keep it back."""
+    ours, theirs = pty.openpty()
     start = time.perf_counter()
-    p = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, **environment})
-    if not p.stdout.read(1):
+    p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=theirs, stderr=subprocess.PIPE, env={**os.environ, **environment})
+    os.close(theirs)
+    try:
+        said = os.read(ours, 1)
+    except OSError:
+        said = b''
+    if not said:
         sys.exit(f'{command} prints nothing: {p.stderr.read()[-2000:]}')
     ms = (time.perf_counter() - start) * 1000
+    os.close(ours)
     # The rest does not matter, and benchmarks take long.
     p.kill()
     p.communicate()
