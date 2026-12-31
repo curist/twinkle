@@ -77,3 +77,54 @@ pub fn common(a: NodeSet, b: NodeSet) NodeSet {
 pub fn is_empty(s: NodeSet) Bool {
   !s.words.any(fn(word) { word != 0 })
 }
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+fn numbers(first: Int, end: Int) Vector<Int> {
+  collect n in first..end {
+    n
+  }
+}
+
+fn members(s: NodeSet) Vector<Int> {
+  numbers(0, 300).filter(fn(n) { s.has(n) })
+}
+
+fn of(numbers: Vector<Int>) NodeSet {
+  numbers.fold(empty(), fn(s, n) { s.add(n) })
+}
+
+test "runs of numbers" {
+  for (first, end) in [
+    (0, 0),
+    (0, 1),
+    (0, 64),
+    (3, 64),
+    (63, 65),
+    (64, 128),
+    (5, 200),
+    (128, 129),
+    (9, 9),
+  ] {
+    wanted := numbers(first, end)
+    try assert.equal(members(run(first, end)), wanted)
+    left := members(run(0, 210).without_run(first, end))
+    try assert.equal(left, numbers(0, first).concat(numbers(end, 210)))
+  }
+
+  // More than there is.
+  try assert.equal(members(of([1, 70]).without_run(60, 1000)), [1])
+}
+
+test "two sets" {
+  a := of([0, 63, 64, 200])
+  b := of([63, 65])
+  try assert.equal(members(a.union(b)), [0, 63, 64, 65, 200])
+  try assert.equal(members(b.union(a)), [0, 63, 64, 65, 200])
+  try assert.equal(members(a.common(b)), [63])
+  try assert.equal(members(a), [0, 63, 64, 200])
+  try assert.is_true(a.without_run(0, 201).is_empty())
+  try assert.is_true(empty().is_empty())
+  try assert.is_false(a.is_empty())
+}

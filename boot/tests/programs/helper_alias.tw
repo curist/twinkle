@@ -1,0 +1,17 @@
+use tests.helpers.ownership_fixture.{assert_fixture_runs}
+
+test "a field shared by a helper is not updated in place" {
+  try assert_fixture_runs("helper_shares_field")
+}
+
+test "a parameter shared twice is not returned as uniquely owned" {
+  try assert_fixture_runs("helper_shares_twice")
+}
+
+test "facts about a replaced or copied field do not survive the call" {
+  try assert_fixture_runs("helper_rewrites_result")
+}
+
+test "a helper that shares nothing leaves the caller's update correct" {
+  try assert_fixture_runs("helper_keeps_field_owned")
+}

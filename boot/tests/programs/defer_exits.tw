@@ -1,0 +1,72 @@
+//! Nothing in a `defer` can leave it: the other `defer`s of the block, and those of the blocks around it, still have to run.
+
+use @std.testing.assert
+
+use tests.helpers.quick_fixes
+
+/// Places for a `defer`: in a function, a closure, the statements of a module, and each of them in a loop.
+places := [
+  "fn f(xs: Vector<Int>) Int!String {\n  @\n  .Ok(xs.len())\n}",
+  "fn f(xs: Vector<Int>) Int!String {\n  for x in xs { @ }\n  .Ok(xs.len())\n}",
+  "f := fn(xs: Vector<Int>) Int!String {\n  for x in xs { @ }\n  .Ok(xs.len())\n}",
+  "@",
+  "for x in [1] { @ }",
+  "test \"a\" { for x in [1] { @ } }",
+]
+
+fn checks(place: String, body: String, expected: Vector<String>) Void!String {
+  source := "fn get() Int!String { .Ok(1) }\nfn some() Int? { .Some(1) }\n${place.replace("@", body)}\n"
+  found := quick_fixes.messages([("main.tw", source)])
+  try assert.equal((source, found.len()), (source, expected.len()))
+
+  for message, i in expected {
+    try assert.str_contains(found[i], message)
+  }
+
+  .Ok
+}
+
+test "nothing leaves it" {
+  for place in places {
+    for (body, what) in [
+      ("defer println(\"\${try get()}\")", "try"),
+      ("defer { x := try get() println(\"\${x}\") }", "try"),
+      ("defer { x := try some() println(\"\${x}\") }", "try"),
+      ("defer { if get().is_ok() { return } println(\"a\") }", "return"),
+      ("defer { return }", "return"),
+      ("defer { if get().is_ok() { break } println(\"a\") }", "break"),
+      ("defer { if get().is_ok() { continue } println(\"a\") }", "continue"),
+      ("defer { for i in [1] { if i == 1 { return } } }", "return"),
+      ("defer { defer println(\"\${try get()}\") }", "try"),
+      ("defer { { if get().is_ok() { break } } println(\"a\") }", "break"),
+    ] {
+      try checks(place, body, ["`${what}` cannot leave a `defer`"])
+    }
+  }
+
+  // The value has the type that the function returns.
+  try checks(
+    places[0],
+    "defer { if get().is_ok() { return .Ok(4) } println(\"a\") }",
+    ["`return` cannot leave a `defer`"],
+  )
+}
+
+test "what stays in it is allowed" {
+  for place in places {
+    for body in [
+      // A loop of its own.
+      "defer { for i in 0..3 { if i == 1 { continue } if i == 2 { break } println(\"\${i}\") } }",
+      // A function has its own result.
+      "defer { f := fn() Int!String { .Ok(try get()) } println(\"\${f()}\") }",
+      "defer { f := fn(i: Int) { if i == 1 { return } println(\"\${i}\") } f(1) }",
+      "defer { _ := get() }",
+    ] {
+      try checks(place, body, [])
+    }
+  }
+
+  // What comes after it still can.
+  try checks(places[1], "defer println(\"a\")\nif x == 1 { break }\nprintln(\"\${try get()}\")", [])
+  try checks(places[1], "defer { error(\"a\") }", ["a `defer` has to end, and this one never does"])
+}

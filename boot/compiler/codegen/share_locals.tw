@@ -346,3 +346,138 @@ fn rename(body: Vector<Instr>, new_index: Vector<Int>) Vector<Instr> {
     }
   }
 }
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+//! Hand-written bodies whose variables can or cannot use the same Wasm local. Parameter 0 is
+//! an i64, the locals from 1 on are what each test says.
+
+fn shared(locals: Vector<ValType>, body: Vector<Instr>) Vector<ValType> {
+  m := WasmModule.{
+    namespace: "test",
+    types: [],
+    imports: [],
+    funcs: [.{ name: "f", params: [.I64], results: [], locals, body }],
+    globals: [],
+    tables: [],
+    elems: [],
+    exports: [],
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .None,
+  }
+  share_locals(m).funcs[0].locals
+}
+
+fn assert_locals(locals: Vector<ValType>, body: Vector<Instr>, wanted: Int) Result<Void, String> {
+  assert.equal(shared(locals, body).len(), wanted)
+}
+
+// Gives the local a value and uses it.
+fn set(l: Int) Vector<Instr> {
+  [.LocalGet(0), .LocalSet(l)]
+}
+
+fn read(l: Int) Vector<Instr> {
+  [.LocalGet(l), .Drop]
+}
+
+fn use_once(l: Int) Vector<Instr> {
+  set(l).concat(read(l))
+}
+
+fn in_loop(body: Vector<Instr>) Vector<Instr> {
+  [.Block("break", .None, [.Loop("again", .None, body.append(.Br("again")))])]
+}
+
+test "variables that are used one after the other" {
+  try assert_locals([.I64, .I64], use_once(1).concat(use_once(2)), 1)
+  try assert_locals([.I64, .F64], use_once(1).concat([.F64Const(1.0), .LocalSet(2)]), 2)
+  try assert_locals([.I64, .I64], set(1).concat(set(2)).concat(read(1)), 2)
+
+  // One that nothing uses goes.
+  try assert_locals([.I64, .I64], use_once(2), 1)
+}
+
+test "parameters" {
+  body := use_once(1).concat(use_once(2))
+  try assert_locals([.I64, .I64], body.concat(read(0)), 1)
+}
+
+test "branches" {
+  on := Instr.I32Const(1)
+
+  // Set on both ways to the read, so the time starts at the first set.
+  both: Vector<Instr> = [on, .If(.None, set(1), set(1))]
+  try assert_locals([.I64, .I64], both.concat(read(1)).concat(use_once(2)), 1)
+
+  // The arms do not run together.
+  try assert_locals([.I64, .I64], [on, .If(.None, use_once(1), use_once(2))], 1)
+
+  // Without the `if` the read gives the default value, so the local is not shared.
+  one: Vector<Instr> = [on, .If(.None, set(1), [])]
+  try assert_locals([.I64, .I64], use_once(2).concat(one).concat(read(1)), 2)
+
+  // The other arm does not come to the read.
+  leaves: Vector<Instr> = [on, .If(.None, set(1), [.Return])]
+  try assert_locals([.I64, .I64], use_once(2).concat(leaves).concat(read(1)), 1)
+}
+
+test "jumps to the end of a block" {
+  on := Instr.I32Const(1)
+  arm := set(1).append(.Br("end"))
+
+  // As in a `case`: each arm sets the result and leaves.
+  arms: Vector<Instr> = [
+    .Block("end", .None, [on, .If(.None, arm, []), on, .If(.None, arm, []), .Unreachable]),
+  ]
+  try assert_locals([.I64, .I64], use_once(2).concat(arms).concat(read(1)), 1)
+
+  // One way out does not set it.
+  gap: Vector<Instr> = [.Block("end", .None, [on, .BrIf("end")].concat(arm))]
+  try assert_locals([.I64, .I64], use_once(2).concat(gap).concat(read(1)), 2)
+}
+
+test "loops" {
+  leave: Vector<Instr> = [.I32Const(1), .BrIf("break")]
+
+  // Both values live in one round.
+  try assert_locals([.I64, .I64], in_loop(use_once(1).concat(use_once(2)).concat(leave)), 1)
+
+  // The read sees what the round before has set, after 2 was used.
+  carried := set(1).concat(in_loop(read(1).concat(use_once(2)).concat(leave).concat(set(1))))
+  try assert_locals([.I64, .I64], carried, 2)
+
+  // The value from before the loop is read in each round.
+  constant := set(1).concat(in_loop(read(1).concat(leave).concat(use_once(2))))
+  try assert_locals([.I64, .I64], constant, 2)
+
+  // The round that leaves uses 2 after the round before has set 1.
+  late := set(1).concat(in_loop(use_once(2).concat(leave).concat(set(1)))).concat(read(1))
+  try assert_locals([.I64, .I64], late, 2)
+
+  // The same in an inner loop, while the value belongs to the outer one.
+  outer := in_loop(
+    set(1)
+      .concat([
+        .Block(
+          "inner break",
+          .None,
+          [
+            .Loop(
+              "inner",
+              .None,
+              read(1)
+                .concat([.I32Const(1), .BrIf("inner break")])
+                .concat(use_once(2))
+                .append(.Br("inner")),
+            ),
+          ],
+        ),
+      ])
+      .concat(leave),
+  )
+  try assert_locals([.I64, .I64], outer, 2)
+}

@@ -8,7 +8,7 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['test_blocks', 'top_level_try', 'defer_exits', 'stdlib_errors', 'lsp_test_blocks', 'demangle', 'lint_command']
+SUITES = ['test_blocks', 'top_level_try', 'defer_exits', 'stdlib_errors', 'lsp_test_blocks', 'lint_command', 'lib/debug/demangle.tw']
 BLOCKS = 'compiler/test_blocks.tw'
 
 MISTAKES = [

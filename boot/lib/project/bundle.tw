@@ -183,3 +183,83 @@ fn index_html(name: String) String {
     "</html>",
   ])
 }
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+// The generated content of the bundle file whose relative path is `rel`, or an
+// error naming what was searched.
+fn content_of(files: Vector<BundleFile>, rel: String) Result<String, String> {
+  for f in files {
+    if f.rel == rel {
+      return .Ok(f.content)
+    }
+  }
+
+  .Err("no bundle file named '${rel}'")
+}
+
+test "runtime_pin exact-matches a released version and falls back to latest" {
+  try assert.equal(runtime_pin("0.15.0"), "0.15.0")
+  try assert.equal(runtime_pin("dev"), "latest")
+  try assert.equal(runtime_pin(""), "latest")
+  try assert.is_true(is_released_version("1.2.3"))
+  try assert.is_false(is_released_version("dev"))
+
+  // Prerelease / build-metadata tags have no guaranteed published exact
+  // match, so they fall back to latest rather than pinning an absent one.
+  try assert.is_false(is_released_version("0.16.0-dev"))
+  try assert.is_false(is_released_version("0.16.0+local"))
+  try assert.equal(runtime_pin("0.16.0-rc.1"), "latest")
+}
+
+test "node bundle pins the runtime and hosts a movable wasm copy" {
+  files := node_files("demo", "0.15.0")
+  pkg := try content_of(files, "package.json")
+  try assert.str_contains(pkg, "\"@twinkle-lang/twinkle\": \"0.15.0\"")
+  try assert.str_contains(pkg, "\"start\": \"node main.mjs\"")
+
+  main := try content_of(files, "main.mjs")
+  try assert.str_contains(main, "import { loadLib } from \"@twinkle-lang/twinkle\"")
+  try assert.str_contains(main, "./demo.lib.wasm")
+}
+
+test "generated host discovers exports rather than naming any" {
+  main := try content_of(node_files("demo", "0.15.0"), "main.mjs")
+
+  // Library-agnostic: enumerates loadLib's keys, never a scaffold export.
+  try assert.str_contains(main, "Object.keys(lib)")
+  try assert.is_false(main.contains(".add("))
+  try assert.is_false(main.contains("lib.pi"))
+}
+
+test "web bundle is a Vite project targeting the /web runtime entry" {
+  files := web_files("demo", "0.15.0")
+  pkg := try content_of(files, "package.json")
+  try assert.str_contains(pkg, "\"vite\"")
+  try assert.str_contains(pkg, "\"dev\": \"vite\"")
+  try assert.str_contains(pkg, "\"build\": \"vite build\"")
+  try assert.str_contains(pkg, "\"preview\": \"vite preview\"")
+
+  main := try content_of(files, "main.mjs")
+  try assert.str_contains(main, "import { loadLib } from \"@twinkle-lang/twinkle/web\"")
+  try assert.str_contains(main, "./demo.lib.wasm")
+
+  html := try content_of(files, "index.html")
+  try assert.str_contains(html, "<title>demo</title>")
+  try assert.str_contains(html, "src=\"./main.mjs\"")
+
+  config := try content_of(files, "vite.config.js")
+  try assert.str_contains(config, "base: \"./\"")
+  try assert.str_contains(config, "assetsInlineLimit: 0")
+}
+
+test "web bundle has no top-level await, which the default target of Vite lacks" {
+  main := try content_of(web_files("demo", "0.15.0"), "main.mjs")
+
+  for line in main.split("\n") {
+    if !line.starts_with(" ") {
+      try assert.is_false(line.contains("await "))
+    }
+  }
+}

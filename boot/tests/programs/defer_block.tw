@@ -1,0 +1,513 @@
+// A `defer` belongs to the nearest enclosing `{ ... }`, also when that block is not
+// the body of a function, branch, or loop. Each program is compiled and run.
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+
+// Runs `body` with a log that defers write to. `expect_log` compares and clears it;
+// a failed check prints the log and exits with its own number.
+fn assert_logs(body: String) Result<Void, String> {
+  header :=
+    \\use @std.proc
+    \\log := Cell.new("")
+    \\fn note(s: String) Void { log.set(log.get().concat(s).concat(" ")) }
+    \\fn note_int(n: Int) Void { note(n.to_string()) }
+    \\fn mark(s: String, n: Int) Void { note(s.concat(n.to_string())) }
+    \\fn run_int(f: fn() Int) Void { note_int(f()) }
+    \\fn say(s: String, n: Int) Int { note(s)
+    \\ n }
+    \\fn add(a: Int, b: Int) Int { note("add")
+    \\ a + b }
+    \\fn expect(ok: Bool, n: Int) Void { if !ok { proc.exit(n) } }
+    \\fn expect_log(want: String, n: Int) Void {
+    \\  if log.get() != want { eprintln(n.to_string().concat(": ").concat(log.get())) }
+    \\  expect(log.get() == want, n)
+    \\  log.set("")
+    \\}
+    \\
+  code := try codegen_harness.run_exit_code(header.concat(body))
+  assert.equal(code, 0)
+}
+
+test "a block used as a statement" {
+  try assert_logs(
+    \\fn one() Int {
+    \\  {
+    \\    defer note("in")
+    \\    note("x")
+    \\  }
+    \\  note("after")
+    \\  1
+    \\}
+    \\fn lifo() Void {
+    \\  defer note("f1")
+    \\  {
+    \\    defer note("b1")
+    \\    note("x")
+    \\    defer note("b2")
+    \\    note("y")
+    \\  }
+    \\  defer note("f2")
+    \\  note("after")
+    \\}
+    \\fn nested() Void {
+    \\  {
+    \\    defer note("outer")
+    \\    {
+    \\      defer note("inner")
+    \\      { defer note("deep") }
+    \\      note("x")
+    \\    }
+    \\    note("y")
+    \\  }
+    \\  note("z")
+    \\}
+    \\fn plain_around() Void {
+    \\  {
+    \\    { defer note("in") }
+    \\    note("x")
+    \\  }
+    \\  note("after")
+    \\}
+    \\expect(one() == 1, 1)
+    \\expect_log("x in after ", 2)
+    \\lifo()
+    \\expect_log("x y b2 b1 after f2 f1 ", 3)
+    \\nested()
+    \\expect_log("deep x inner y outer z ", 4)
+    \\plain_around()
+    \\expect_log("in x after ", 5)
+    \\
+    ,
+  )
+}
+
+test "a block used as a value" {
+  try assert_logs(
+    \\type P = .{ a: Int, b: Int }
+    \\fn initializer() Int {
+    \\  v := {
+    \\    defer note("d")
+    \\    say("value", 7)
+    \\  }
+    \\  note("after")
+    \\  v
+    \\}
+    \\fn argument() Int {
+    \\  add({ defer note("d1")
+    \\    say("a", 1) }, { defer note("d2")
+    \\    say("b", 2) })
+    \\}
+    \\fn operand() Int {
+    \\  say("l", 1) + { defer note("d")
+    \\    say("r", 2) } * say("e", 10)
+    \\}
+    \\fn fields() P {
+    \\  .{ a: { defer note("d")
+    \\    say("a", 1) }, b: say("b", 2) }
+    \\}
+    \\fn elements() Vector<Int> {
+    \\  [{ defer note("d")
+    \\    say("a", 1) }, say("b", 2)]
+    \\}
+    \\fn result() Int {
+    \\  defer note("f")
+    \\  {
+    \\    defer note("d")
+    \\    say("value", 9)
+    \\  }
+    \\}
+    \\fn cell_read(c: Cell<Int>) Int {
+    \\  v := {
+    \\    defer c.set(0)
+    \\    c.get()
+    \\  }
+    \\  v * 10 + c.get()
+    \\}
+    \\fn widths() Bool {
+    \\  b: Byte = { defer note("b")
+    \\    65 }
+    \\  x := { defer note("x")
+    \\    1.5 }
+    \\  o: Int? = { defer note("o")
+    \\    .Some(3) }
+    \\  s := { defer note("s")
+    \\    "str" }
+    \\  b.to_int() == 65 and x == 1.5 and o.unwrap_or(0) == 3 and s == "str"
+    \\}
+    \\fn generic<T>(x: T, f: fn(T) Void) T {
+    \\  y := { defer f(x)
+    \\    x }
+    \\  note("after")
+    \\  y
+    \\}
+    \\expect(initializer() == 7, 1)
+    \\expect_log("value d after ", 2)
+    \\expect(argument() == 3, 3)
+    \\expect_log("a d1 b d2 add ", 4)
+    \\expect(operand() == 21, 5)
+    \\expect_log("l r d e ", 6)
+    \\expect(fields().b == 2, 7)
+    \\expect_log("a d b ", 8)
+    \\expect(elements().len() == 2, 9)
+    \\expect_log("a d b ", 10)
+    \\expect(result() == 9, 11)
+    \\expect_log("value d f ", 12)
+    \\expect(cell_read(Cell.new(4)) == 40, 13)
+    \\expect(widths(), 14)
+    \\expect_log("b x o s ", 15)
+    \\expect(generic(5, note_int) == 5, 16)
+    \\expect(generic("g", note) == "g", 17)
+    \\expect_log("5 after g after ", 18)
+    \\
+    ,
+  )
+}
+
+test "return and try out of a block" {
+  try assert_logs(
+    \\fn early(c: Bool) Int {
+    \\  defer note("f")
+    \\  {
+    \\    defer note("b")
+    \\    if c { return say("ret", 1) }
+    \\    note("x")
+    \\  }
+    \\  note("after")
+    \\  2
+    \\}
+    \\fn always() Int {
+    \\  defer note("f")
+    \\  {
+    \\    defer note("b")
+    \\    return say("ret", 3)
+    \\  }
+    \\}
+    \\fn unreachable(n: Int) Int {
+    \\  {
+    \\    defer note("b")
+    \\    return n
+    \\  }
+    \\  defer run_int(fn() { n })
+    \\  n + 1
+    \\}
+    \\fn both(c: Bool) Int {
+    \\  {
+    \\    defer note("b")
+    \\    if c { return 1 } else { return 2 }
+    \\  }
+    \\}
+    \\fn nested() Int {
+    \\  defer note("f")
+    \\  {
+    \\    defer note("o")
+    \\    {
+    \\      defer note("i")
+    \\      return 4
+    \\    }
+    \\  }
+    \\}
+    \\fn res(ok: Bool) Result<Int, String> {
+    \\  if ok { .Ok(5) } else { .Err("e") }
+    \\}
+    \\fn attempt(ok: Bool) Result<Int, String> {
+    \\  defer note("f")
+    \\  v := {
+    \\    defer note("b")
+    \\    n := try res(ok)
+    \\    note("x")
+    \\    n
+    \\  }
+    \\  note("after")
+    \\  .Ok(v)
+    \\}
+    \\fn option(o: Int?) Int? {
+    \\  defer note("f")
+    \\  v := { defer note("b")
+    \\    try o }
+    \\  .Some(v + 1)
+    \\}
+    \\expect(early(true) == 1, 1)
+    \\expect_log("ret b f ", 2)
+    \\expect(early(false) == 2, 3)
+    \\expect_log("x b after f ", 4)
+    \\expect(always() == 3, 5)
+    \\expect_log("ret b f ", 6)
+    \\expect(unreachable(1) == 1, 7)
+    \\expect_log("b ", 8)
+    \\expect(both(true) == 1 and both(false) == 2, 9)
+    \\expect_log("b b ", 10)
+    \\expect(nested() == 4, 11)
+    \\expect_log("i o f ", 12)
+    \\expect(attempt(true).unwrap_or(0) == 5, 13)
+    \\expect_log("x b after f ", 14)
+    \\expect(attempt(false).unwrap_or(0) == 0, 15)
+    \\expect_log("b f ", 16)
+    \\expect(option(.Some(1)).unwrap_or(0) == 2, 17)
+    \\expect(option(.None).unwrap_or(0) == 0, 18)
+    \\expect_log("b f b f ", 19)
+    \\
+    ,
+  )
+}
+
+test "blocks in and around loops" {
+  try assert_logs(
+    \\fn jumps() Void {
+    \\  defer note("f")
+    \\  for i in 0..4 {
+    \\    defer mark("l", i)
+    \\    {
+    \\      defer mark("b", i)
+    \\      if i == 0 { continue }
+    \\      if i == 2 { break }
+    \\      mark("x", i)
+    \\    }
+    \\    mark("after", i)
+    \\  }
+    \\  note("done")
+    \\}
+    \\fn direct() Void {
+    \\  for i in 0..3 {
+    \\    {
+    \\      defer mark("b", i)
+    \\      break
+    \\    }
+    \\  }
+    \\  for x in ["p", "q"] {
+    \\    {
+    \\      defer note(x)
+    \\      continue
+    \\    }
+    \\  }
+    \\  note("done")
+    \\}
+    \\fn around() Void {
+    \\  {
+    \\    defer note("b")
+    \\    for i in 0..5 {
+    \\      if i == 1 { break }
+    \\      mark("x", i)
+    \\    }
+    \\    note("y")
+    \\  }
+    \\  note("done")
+    \\}
+    \\fn gather() Vector<Int> {
+    \\  collect i in 0..5 {
+    \\    v := {
+    \\      defer mark("b", i)
+    \\      if i == 1 { continue }
+    \\      if i == 3 { break }
+    \\      i * 10
+    \\    }
+    \\    mark("v", v)
+    \\    v
+    \\  }
+    \\}
+    \\fn condition() Void {
+    \\  i := 0
+    \\  for { defer note("c")
+    \\    i < 2 } {
+    \\    note("x")
+    \\    i = i + 1
+    \\  }
+    \\}
+    \\fn leave() Int {
+    \\  defer note("f")
+    \\  for i in 0..3 {
+    \\    defer note("l")
+    \\    {
+    \\      defer note("b")
+    \\      return i
+    \\    }
+    \\  }
+    \\  9
+    \\}
+    \\jumps()
+    \\expect_log("b0 l0 x1 b1 after1 l1 b2 l2 done f ", 1)
+    \\direct()
+    \\expect_log("b0 p q done ", 2)
+    \\around()
+    \\expect_log("x0 y b done ", 3)
+    \\expect(gather() == [0, 20], 4)
+    \\expect_log("b0 v0 b1 b2 v20 b3 ", 5)
+    \\condition()
+    \\expect_log("c x c x c ", 6)
+    \\expect(leave() == 0, 7)
+    \\expect_log("b l f ", 8)
+    \\
+    ,
+  )
+}
+
+test "blocks inside branches, closures and defers" {
+  try assert_logs(
+    \\fn in_if(c: Bool) Void {
+    \\  if c {
+    \\    defer note("i")
+    \\    { defer note("b") }
+    \\    note("x")
+    \\  } else {
+    \\    { defer note("e") }
+    \\    note("y")
+    \\  }
+    \\  note("after")
+    \\}
+    \\fn in_case(o: Int?) Int {
+    \\  case o {
+    \\    .Some(n) => {
+    \\      defer note("arm")
+    \\      v := { defer note_int(n)
+    \\        n + 1 }
+    \\      note("x")
+    \\      v
+    \\    },
+    \\    .None => { defer note("none")
+    \\      0 },
+    \\  }
+    \\}
+    \\fn in_cond(n: Int) Int {
+    \\  cond {
+    \\    n > 0 => {
+    \\      { defer note("b") }
+    \\      note("x")
+    \\      1
+    \\    },
+    \\    _ => { defer note("d")
+    \\      say("y", 2) },
+    \\  }
+    \\}
+    \\fn in_closure() Int {
+    \\  f := fn(n: Int) {
+    \\    defer note("c")
+    \\    v := { defer mark("b", n)
+    \\      n * 2 }
+    \\    note("x")
+    \\    v
+    \\  }
+    \\  f(1) + f(2)
+    \\}
+    \\fn in_defer() Void {
+    \\  defer {
+    \\    { defer note("inner") }
+    \\    note("deferred")
+    \\  }
+    \\  note("body")
+    \\}
+    \\fn short_circuit(a: Bool) Bool {
+    \\  r := a and { defer note("d")
+    \\    true }
+    \\  note("after")
+    \\  r
+    \\}
+    \\in_if(true)
+    \\expect_log("b x i after ", 1)
+    \\in_if(false)
+    \\expect_log("e y after ", 2)
+    \\expect(in_case(.Some(4)) == 5, 3)
+    \\expect_log("4 x arm ", 4)
+    \\expect(in_case(.None) == 0, 5)
+    \\expect_log("none ", 6)
+    \\expect(in_cond(1) == 1 and in_cond(0) == 2, 7)
+    \\expect_log("b x y d ", 8)
+    \\expect(in_closure() == 6, 9)
+    \\expect_log("b1 x c b2 x c ", 10)
+    \\in_defer()
+    \\expect_log("body inner deferred ", 11)
+    \\expect(!short_circuit(false) and short_circuit(true), 12)
+    \\expect_log("after d after ", 13)
+    \\
+    ,
+  )
+}
+
+test "captured, shadowed and rebound variables" {
+  try assert_logs(
+    \\fn closure(n: Int) Void {
+    \\  {
+    \\    k := n * 10
+    \\    defer run_int(fn() { k + n })
+    \\    k = 0
+    \\    note_int(k)
+    \\  }
+    \\  note("after")
+    \\}
+    \\fn shadow(n: Int) Int {
+    \\  {
+    \\    defer note_int(n)
+    \\    n := n + 1
+    \\    defer note_int(n)
+    \\    note("x")
+    \\  }
+    \\  n
+    \\}
+    \\fn rebind() Int {
+    \\  n := 1
+    \\  xs := [1]
+    \\  {
+    \\    defer note_int(n)
+    \\    defer note_int(xs[0])
+    \\    n = 5
+    \\    xs[0] = 6
+    \\  }
+    \\  note("after")
+    \\  n * 10 + xs[0]
+    \\}
+    \\fn rebound_value() Int {
+    \\  n := 1
+    \\  v := {
+    \\    defer note_int(n)
+    \\    n = 5
+    \\    n
+    \\  }
+    \\  n = 7
+    \\  v * 10 + n
+    \\}
+    \\closure(2)
+    \\expect_log("0 22 after ", 1)
+    \\expect(shadow(1) == 1, 2)
+    \\expect_log("x 2 1 ", 3)
+    \\expect(rebind() == 56, 4)
+    \\expect_log("1 1 after ", 5)
+    \\expect(rebound_value() == 57, 6)
+    \\expect_log("1 ", 7)
+    \\
+    ,
+  )
+}
+
+test "top-level blocks" {
+  try assert_logs(
+    \\{
+    \\  defer note("in")
+    \\  note("x")
+    \\}
+    \\expect_log("x in ", 1)
+    \\n := 1
+    \\v := {
+    \\  defer run_int(fn() { n })
+    \\  defer note_int(n)
+    \\  n = 2
+    \\  n * 10
+    \\}
+    \\expect_log("1 1 ", 2)
+    \\expect(v == 20 and n == 2, 3)
+    \\for i in 0..2 {
+    \\  { defer note_int(i) }
+    \\  note("x")
+    \\}
+    \\expect_log("0 x 1 x ", 4)
+    \\(a, b) := { defer note("t")
+    \\  (1, 2) }
+    \\expect_log("t ", 5)
+    \\expect(a + b == 3, 6)
+    \\defer expect_log("last top ", 7)
+    \\defer note("top")
+    \\{
+    \\  { defer note("last") }
+    \\}
+    \\
+    ,
+  )
+}

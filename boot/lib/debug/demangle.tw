@@ -63,3 +63,84 @@ fn is_unnamed(part: String) Bool {
   // The other words behind a dot have no digits.
   part.len() > 2 and part.starts_with("fn") and part.at(2).is_digit()
 }
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+test "drops the namespace and the module of a function" {
+  try assert.equal(demangle_frame_name("user__$app/cells::cell"), "cell")
+}
+
+test "a module of the standard library has a name of its own" {
+  try assert.equal(demangle_frame_name("user__$@std/view::from"), "from")
+  try assert.equal(demangle_frame_name("user__$main::extern:console.log"), "extern:console.log")
+}
+
+test "maps the top-level statements to <script>" {
+  try assert.equal(demangle_frame_name("user__$main::$init"), "<script>")
+}
+
+test "a test keeps its name, whatever is in it" {
+  for name in ["adds", "a < b.fn2::c", "\"quoted\" text"] {
+    raw := "user__$app/cells::test \"${name}\""
+    try assert.equal(demangle_frame_name(raw), "test \"${name}\"")
+    try assert.equal(demangle_frame_name("${raw}.owned"), "test \"${name}\"")
+    try assert.equal(demangle_frame_name("${raw}.fn1"), "<closure>")
+  }
+}
+
+test "maps a function without a name to <closure>" {
+  try assert.equal(demangle_frame_name("user__$main::run.fn2"), "<closure>")
+}
+
+test "maps a copy of a function without a name to <closure>" {
+  try assert.equal(demangle_frame_name("user__$main::run.fn2<Int>"), "<closure>")
+}
+
+test "maps a function without a name in the top-level statements to <closure>" {
+  try assert.equal(demangle_frame_name("user__$main::$init.fn1"), "<closure>")
+}
+
+test "drops what the compiler adds for another version" {
+  try assert.equal(demangle_frame_name("user__$main::area.parts"), "area")
+  try assert.equal(demangle_frame_name("user__$main::run.fn1.in<Int>.2"), "<closure>")
+}
+
+test "drops the types of a copy" {
+  try assert.equal(demangle_frame_name("user__$@prelude/vector::sort_by<Int>"), "sort_by")
+}
+
+test "drops types that have a module" {
+  try assert.equal(
+    demangle_frame_name("user__$main::wrap<Vector<app/shapes::Shape>|Fn<Int|app/shapes::Box<Int>>>"),
+    "wrap",
+  )
+}
+
+test "keeps a double underscore in a name" {
+  try assert.equal(demangle_frame_name("user__$main::my__thing"), "my__thing")
+}
+
+test "keeps the name of a generated function" {
+  try assert.equal(demangle_frame_name("user__$eq<main::Point>"), "eq")
+}
+
+test "does not take a function called fn1 for one without a name" {
+  try assert.equal(demangle_frame_name("user__$main::fn1"), "fn1")
+}
+
+test "does not take a function called init for the top-level statements" {
+  try assert.equal(demangle_frame_name("user__$main::init"), "init")
+}
+
+test "drops another namespace too" {
+  try assert.equal(demangle_frame_name("std_view__$@std/view::from"), "from")
+}
+
+test "leaves the name of a function of the runtime unchanged" {
+  try assert.equal(demangle_frame_name("rt_arr__get"), "rt_arr__get")
+}
+
+test "leaves an empty string unchanged" {
+  try assert.equal(demangle_frame_name(""), "")
+}

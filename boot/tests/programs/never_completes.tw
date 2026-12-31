@@ -1,0 +1,368 @@
+// Expressions that never produce a value, because control leaves them: `return`, `break`,
+// `continue`, and calls that never return. They fit any type in any position. What was
+// evaluated before them still runs, in order, and nothing after them does. Folding a
+// constant condition must not change any of that. Each program is compiled and run.
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+
+header: String =
+  \\use @std.proc
+  \\type P = .{ x: Int, s: String, v: Vector<Int> }
+  \\type E = { A, B(Int), C(Int, Int) }
+  \\log := Cell.new("")
+  \\fn note(s: String) Void { _ := log.update(fn(old) { old.concat(s) }) }
+  \\fn say(n: Int) Int { note(n.to_string())
+  \\ n }
+  \\fn yes(n: Int) Bool { say(n) > 0 }
+  \\fn add(a: Int, b: Int, c: Int) Int { note("+")
+  \\ a + b + c }
+  \\fn second<T>(a: T, b: T) T { b }
+  \\fn expect(ok: Bool, n: Int) Void { if !ok { proc.exit(n) } }
+  \\fn ran(want: String) Bool { l := log.get()
+  \\ log.set("")
+  \\ if l != want { eprintln(l.concat(" is not ").concat(want)) }
+  \\ l == want }
+  \\
+
+fn assert_checks_pass(body: String) Result<Void, String> {
+  assert.equal(try codegen_harness.run_exit_code(header.concat(body)), 0)
+}
+
+// One statement with a hole for an operand, and what runs before the hole.
+type Place = .{ code: String, before: String }
+
+fn places() Vector<Place> {
+  [
+    .{ code: "add(HOLE, say(2), say(3))", before: "" },
+    .{ code: "add(say(1), HOLE, say(3))", before: "1" },
+    .{ code: "add(say(1), say(2), HOLE)", before: "12" },
+    .{ code: "(HOLE)(say(1))", before: "" },
+    .{ code: "x := HOLE + say(1)", before: "" },
+    .{ code: "x := say(1) * HOLE", before: "1" },
+    .{ code: "x := HOLE < say(1)", before: "" },
+    .{ code: "x := \"a\" == HOLE", before: "" },
+    .{ code: "x := -HOLE", before: "" },
+    .{ code: "x := !HOLE", before: "" },
+    .{ code: "x := HOLE and yes(1)", before: "" },
+    .{ code: "x := yes(1) and HOLE\n if x { note(\"x\") }", before: "1" },
+    .{ code: "x := yes(0) or HOLE\n if x { note(\"x\") }", before: "0" },
+    .{ code: "if HOLE { note(\"x\") } else { note(\"y\") }", before: "" },
+    .{ code: "x := cond { yes(0) => 1, HOLE => 2, _ => 3 }", before: "0" },
+    .{ code: "case HOLE { 1 => note(\"x\"), _ => note(\"y\") }", before: "" },
+    .{ code: "x := case HOLE { .Some(y) => y, .None => 0 }", before: "" },
+    .{ code: "p := P.{ x: say(1), s: HOLE, v: [say(2)] }", before: "1" },
+    .{ code: "p: P = .{ x: say(1), s: \"\", v: HOLE }", before: "1" },
+    .{ code: "t := (say(1), HOLE, say(2))", before: "1" },
+    .{ code: "(a, b) := HOLE\n say(a)", before: "" },
+    .{ code: "(a, b) := (say(1), HOLE)\n say(b)", before: "1" },
+    .{ code: "v := [HOLE]\n say(v.len())", before: "" },
+    .{ code: "v := [HOLE, say(1)]", before: "" },
+    .{ code: "v := [say(1), HOLE, say(2)]", before: "1" },
+    .{ code: "dict[HOLE] = say(1)", before: "" },
+    .{ code: "dict[say(1)] = HOLE", before: "1" },
+    .{ code: "s := \"a\${say(1)}b\${HOLE}c\${say(2)}\"", before: "1" },
+    .{ code: "x := HOLE[say(1)]", before: "" },
+    .{ code: "x := [1, 2][HOLE]", before: "" },
+    .{ code: "x := [1, 2][say(1)..HOLE]", before: "1" },
+    .{ code: "for x in say(1)..HOLE { note(\"x\") }", before: "1" },
+    .{ code: "nested[HOLE][say(1)] = say(2)", before: "" },
+    .{ code: "nested[say(1)][HOLE] = say(2)", before: "1" },
+    .{ code: "nested[say(1)][say(0)] = HOLE", before: "10" },
+    .{ code: "rec.v[say(1)] = HOLE", before: "1" },
+    .{ code: "rec.x = HOLE", before: "" },
+    .{ code: "n = HOLE", before: "" },
+    .{ code: "x: Vector<Int> = HOLE\n say(x.len())", before: "" },
+    .{ code: "x := (HOLE).s", before: "" },
+    .{ code: "x := [1].append(HOLE)", before: "" },
+    .{ code: "e := E.C(say(1), HOLE)", before: "1" },
+    .{ code: "o: Option<Int> = .Some(HOLE)", before: "" },
+    .{ code: "x := second(say(1), HOLE)", before: "1" },
+    .{ code: "for HOLE { note(\"x\") }", before: "" },
+    .{ code: "for x in HOLE { say(x) }", before: "" },
+    .{ code: "c := collect x in HOLE { x }", before: "" },
+    .{ code: "c := Cell.new(HOLE)", before: "" },
+    .{ code: "x := { say(1)\n HOLE }", before: "1" },
+    .{ code: "x := if yes(1) { HOLE } else { 3 }", before: "1" },
+    .{ code: "HOLE", before: "" },
+    .{ code: "defer { note(\"d\") }\n x := say(1) + HOLE", before: "1d" },
+  ]
+}
+
+fn in_loop(place: Place, hole: String) String {
+  statement := place.code.replace("HOLE", hole)
+  \\  for i in 0..2 {
+  \\    n := 1
+  \\    nested := [[1, 2], [3, 4]]
+  \\    dict: Dict<Int, Int> = Dict.new()
+  \\    rec := P.{ x: 1, s: "", v: [1, 2] }
+  \\    ${statement}
+  \\    note("after")
+  \\  }
+  \\
+}
+
+// Every place, with each way of leaving it: always, by a constant condition, and by one
+// that is only known when the program runs.
+fn assert_leaves(exits: Vector<String>, times: Int, result: Int) Result<Void, String> {
+  for hole in exits {
+    program := ""
+
+    for place, k in places() {
+      want := place.before.repeat(times)
+      program = .concat("fn f${k}(always: Bool) Int {\n${place.in_loop(hole)}  9\n}\n").concat(
+        "expect(f${k}(true) == ${result} and ran(\"${want}\"), ${k + 1})\n",
+      )
+    }
+
+    code := try codegen_harness.run_exit_code(header.concat(program))
+
+    if code != 0 {
+      return .Err("${hole}, place ${code}: wrong result or order")
+    }
+  }
+
+  .Ok
+}
+
+test "return in every place" {
+  try assert_leaves(
+    ["{ return 8 }", "(if 9 % 3 == 0 { return 8 } else { return 7 })", "{ return { return 8 } }"],
+    1,
+    8,
+  )
+}
+
+test "break in every place" {
+  try assert_leaves(["{ break }", "(if always { break } else { return 7 })"], 1, 9)
+}
+
+test "continue in every place" {
+  try assert_leaves(["{ continue }", "(cond { !always => return 7, _ => { continue } })"], 2, 9)
+}
+
+test "a call that never returns in every place" {
+  for place, k in places() {
+    if place.before.contains("d") {
+      continue
+    }
+
+    // Leaving through `proc.exit` shows that nothing ran after it.
+    leave := "fn leave() Never { proc.exit(if ran(\"${place.before}\") { 5 } else { 6 }) }\n"
+    program := "${leave}fn f() Int {\n${place.in_loop("leave()")}  9\n}\nf()\n"
+    code := try codegen_harness.run_exit_code(header.concat(program))
+
+    if code != 5 {
+      try assert.fail("place ${k}, ${place.code}: exit code ${code}")
+    }
+  }
+}
+
+test "constant conditions" {
+  try assert_checks_pass(
+    \\fn value(n: Int) Int { x := if true { n } else { return 0 }
+    \\ y := if 1 > 2 { return 1 } else { x + 1 }
+    \\ y + if false { error("no") } else { 1 } }
+    \\expect(value(3) == 5, 1)
+    \\fn unused(n: Int) Int { if true { say(n) } else { 0 }
+    \\ if false { 0 } else { say(n + 1) }
+    \\ cond { 2 > 1 => say(n + 2), _ => 0 }
+    \\ case 1 { 1 => say(n + 3), _ => return 0 }
+    \\ n }
+    \\expect(unused(1) == 1 and ran("1234"), 2)
+    \\fn only_effect(n: Int) Void { if true { say(n) }
+    \\ if 1 > 2 { 0 } }
+    \\only_effect(4)
+    \\expect(ran("4"), 3)
+    \\fn no_value(n: Int) Int { if n > 0 { if true { return n } else { error("no") } }
+    \\ if true { return 7 }
+    \\ note("x")
+    \\ 8 }
+    \\expect(no_value(1) == 1 and no_value(0) == 7 and ran(""), 4)
+    \\fn deferred(n: Int) Int { defer { note("d") }
+    \\ if true { defer { note("e") }
+    \\ return say(n) }
+    \\ 0 }
+    \\expect(deferred(5) == 5 and ran("5ed"), 5)
+    \\
+    ,
+  )
+}
+
+test "operands" {
+  try assert_checks_pass(
+    \\fn some(n: Int) Int { c := collect i in 0..n { { if i == 1 { continue }
+    \\ if i == 3 { break }
+    \\ i } }
+    \\ c.len() }
+    \\expect(some(9) == 2, 1)
+    \\fn argument(n: Int) Int { defer { note("d") }
+    \\ add(say(n), { say(2)
+    \\ return 7 }, say(3)) }
+    \\expect(argument(1) == 7 and ran("12d"), 2)
+    \\fn index() Int { w := [[1], [2, 3]]
+    \\ w[1][{ return 8 }] = 5
+    \\ w[1][0] }
+    \\expect(index() == 8, 3)
+    \\fn twice(n: Int) Int { return { note("r")
+    \\ return n } }
+    \\expect(twice(3) == 3 and ran("r"), 4)
+    \\
+    ,
+  )
+}
+
+test "types that no value determines" {
+  try assert_checks_pass(
+    \\fn all_leave(n: Int) Int { cond { n > 5 => return 1, n > 3 => { return 2 }, _ => return 3 } }
+    \\expect(all_leave(6) == 1 and all_leave(4) == 2 and all_leave(0) == 3, 1)
+    \\fn none() Int { c := collect i in 0..3 { continue }
+    \\ for x in c { say(x) }
+    \\ c.len() }
+    \\expect(none() == 0 and ran(""), 2)
+    \\fn element(n: Int) Int { v := [{ return n }]
+    \\ for x in v { note("x") }
+    \\ v.len() }
+    \\expect(element(4) == 4 and ran(""), 3)
+    \\fn first() Int { c := collect i in 0..3 { return i + 5 }
+    \\ c.len() }
+    \\expect(first() == 5, 4)
+    \\
+    ,
+  )
+}
+
+test "loops" {
+  try assert_checks_pass(
+    \\fn slices(xs: Vector<Int>) Int { sum := 0
+    \\ for x, i in xs { sum = sum + xs[(if x == 2 { continue } else { i })..3].len() }
+    \\ sum }
+    \\expect(slices([1, 2, 3]) == 4, 1)
+    \\fn condition(n: Int) Int { count := 0
+    \\ for i in 0..n { count = count + 1
+    \\  k := 0
+    \\  for (if i == 1 { continue } else { if i == 3 { break } else { k < 2 } }) { k = k + 1 }
+    \\  note("k") }
+    \\ count }
+    \\expect(condition(9) == 4 and ran("kk"), 2)
+    \\
+    ,
+  )
+}
+
+test "functions that never return, as values" {
+  try assert_checks_pass(
+    \\fn use_int(g: fn(Int) Int, n: Int) Int { if n > 0 { n } else { g(n) } }
+    \\fn use_text(g: fn(Int) String, n: Int) String { if n > 0 { "t" } else { g(n) } }
+    \\fn use_never(g: fn(Int) Never, n: Int) Int { if n > 0 { n } else { g(n) } }
+    \\fn stop(n: Int) { error("stop") }
+    \\fn run(n: Int, p: fn(Int) Never) Int {
+    \\ g := fn(x: Int) { error("g") }
+    \\ picked := if n < 0 { g } else { fn(x: Int) { x * 2 } }
+    \\ fs := [g, picked, p, stop]
+    \\ c := Cell.new(g)
+    \\ c.set(fn(x: Int) { x + 1 })
+    \\ h := c.get()
+    \\ t := use_text(g, n).concat(use_text(p, n)).concat(use_text(stop, n))
+    \\ use_int(g, n) + use_int(p, n) + use_never(g, n) + use_never(stop, n) + fs[1](n) + h(n) + t.len()
+    \\}
+    \\expect(run(5, stop) == 39, 1)
+    \\fn early(n: Int) Int { g := fn(x: Int) { return x + 1 }
+    \\ g(n) }
+    \\expect(early(4) == 5, 2)
+    \\
+    ,
+  )
+}
+
+test "functions used before they are checked" {
+  try assert_checks_pass(
+    \\text: String = if log.get() == "x" { stop() } else { "s" }
+    \\number: Int = if log.get() == "x" { stop() } else { 3 }
+    \\if log.get() == "x" { stop() }
+    \\expect(text == "s" and number == 3 and f(3) == 4, 1)
+    \\fn f(n: Int) Int { if n > 5 { stop() } else { n + 1 } }
+    \\fn stop() { leave(3) }
+    \\fn leave(n: Int) { proc.exit(n) }
+    \\expect(shadow(fn() { 4 }) == 4, 2)
+    \\fn shadow(stop: fn() Int) Int { stop() }
+    \\
+    ,
+  )
+}
+
+test "top-level variables" {
+  try assert_checks_pass(
+    \\fn get() Int { y }
+    \\if 1 > 2 { y: Int = proc.exit(3) }
+    \\y := 4
+    \\if y > 5 { y = proc.exit(3) }
+    \\y = if y > 5 { proc.exit(3) } else { y + 1 }
+    \\expect(y == 5 and get() == 5, 1)
+    \\
+    ,
+  )
+
+  for stops in [
+    "y: Int = leave()\nnote(\"\${y}\")\n",
+    "y := leave()\nnote(\"\${y}\")\n",
+    "y := 3\ny = leave()\nproc.exit(get())\nfn get() Int { y }\n",
+    "y: Int = leave()\nproc.exit(get())\nfn get() Int { y }\n",
+    "y: Int = if true { leave() } else { 1 }\nproc.exit(y)\n",
+    "(a, b): (Int, Int) = leave()\nproc.exit(a)\n",
+  ] {
+    program := "use @std.proc\nfn leave() Never { proc.exit(5) }\nfn note(s: String) Void { println(s) }\n"
+    try assert.equal(try codegen_harness.run_exit_code(program.concat(stops)), 5)
+  }
+}
+
+// A variable or a part of one can have the type `Never`. Assigning to a part of it reads it
+// first, as `v.x` does, and that is where the program stops.
+test "assigned parts of a value that never arrives" {
+  prefix := "use @std.proc\nfn leave() Never { proc.exit(5) }\nfn late() Int { proc.exit(6) }\n"
+  writes := [
+    "v.x = late()",
+    "v[late()] = late()",
+    "v.x.y = late()",
+    "v[late()].x = late()",
+    "v.x[late()] = late()",
+    "v[late()][late()] = late()",
+  ]
+
+  for write in writes {
+    for program in [
+      "v := leave()\n${write}\n",
+      "v: Never = leave()\n${write}\n",
+      "fn f() Void {\n  v := leave()\n  ${write}\n}\nf()\n",
+      "fn f(v: Never) Void { ${write} }\nf(leave())\n",
+      "fn f(v: Never, n: Int) Int { if n > 0 { ${write} }\n n }\nf(leave(), 1)\n",
+      "type R = .{ v: Never }\nfn f(r: R) Void { r.${write} }\nf(.{ v: leave() })\n",
+    ] {
+      case codegen_harness.run_exit_code(prefix.concat(program)) {
+        .Ok(5) => {},
+        .Ok(code) => try assert.fail("exit code ${code}: ${program}"),
+        .Err(message) => try assert.fail("${message}: ${program}"),
+      }
+    }
+  }
+
+  // The result of a call is not a variable, whether the call returns or not.
+  for write in ["leave().x = 1", "leave()[0] = 1", "leave().x[0] = 1"] {
+    try assert.err_contains(
+      codegen_harness.codegen_src(prefix.concat(write).concat("\n")),
+      "invalid assignment target",
+    )
+  }
+
+  // What is evaluated to reach the part without a value still runs, in order.
+  try assert_checks_pass(
+    \\fn write(d: Vector<Vector<Never>>) Int {
+    \\  d[say(1)][say(0)].x = say(3)
+    \\  7
+    \\}
+    \\d: Vector<Vector<Never>> = [[], []]
+    \\expect(Task.spawn(fn() { write(d) }).try_await().is_err() and ran("10"), 1)
+    \\
+    ,
+  )
+}

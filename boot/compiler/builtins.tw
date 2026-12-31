@@ -612,7 +612,7 @@ pub fn entry(reg: BuiltinRegistry, func_id: FuncId) BuiltinEntry? {
   reg.by_id[func_id.id]
 }
 
-pub fn with_canonical(reg: BuiltinRegistry, canonical: String, internal: String) BuiltinRegistry {
+fn with_canonical(reg: BuiltinRegistry, canonical: String, internal: String) BuiltinRegistry {
   entry := case reg.by_name[internal] {
     .Some(e) => e,
     .None => error("with_canonical: unknown internal builtin: ${internal}"),
@@ -681,7 +681,7 @@ fn intr(name: String, canonical: String?) BuiltinSpec {
 /// canonical names, not by these generated strings. Free functions (print,
 /// println, range, etc.) keep plain names. Host functions keep their `host_`
 /// prefix.
-pub fn builtin_specs() Vector<BuiltinSpec> {
+fn builtin_specs() Vector<BuiltinSpec> {
   [
     rt("__print_string", "rt.core", "print", .None),
     rt("__println_string", "rt.core", "println", .None),
@@ -883,4 +883,356 @@ pub fn make_builtin_registry() BuiltinRegistry {
   }
 
   reg
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.base_env.{builtin_env}
+
+fn empty_registry() BuiltinRegistry {
+  .{ by_name: Dict.new(), by_id: Dict.new(), by_canonical: Dict.new(), entries: [], next_id: 0 }
+}
+
+/// The name inside the compiler of the builtin that programs call `canonical`.
+fn name_of(reg: BuiltinRegistry, canonical: String) String? {
+  reg.entry_by_canonical(canonical).map(fn(entry) { entry.name })
+}
+
+test "empty registry has next_id 0" {
+  reg := empty_registry()
+  try assert.equal(reg.next_id, 0)
+  try assert.equal(reg.entries.len(), 0)
+}
+
+test "runtime registration assigns auto-incremented id" {
+  reg := empty_registry()
+    .runtime("print", "rt.core", "print")
+    .runtime("println", "rt.core", "println")
+  try assert.equal(reg.next_id, 2)
+  try assert.equal(reg.entries.len(), 2)
+  try assert.equal(reg.id("print").id, 0)
+  try assert.equal(reg.id("println").id, 1)
+}
+
+test "runtime entry has correct dispatch kind" {
+  reg := empty_registry().runtime("print", "rt.core", "print")
+  entry := try reg.entry(reg.id("print")).ok_or("missing")
+
+  case entry.kind {
+    .Runtime(info) => {
+      try assert.equal(info.wasm_module, "rt.core")
+      try assert.equal(info.wasm_name, "print")
+    },
+    .Intrinsic => try assert.fail("expected Runtime, got Intrinsic"),
+  }
+}
+
+test "runtime entry carries builtin ABI" {
+  reg := empty_registry().runtime("__println_string", "rt.core", "println")
+  entry := try reg.entry(reg.id("__println_string")).ok_or("missing")
+  try assert.equal(entry.abi.param_types.len(), 1)
+
+  case entry.abi.param_types[0] {
+    .Ref(nullable, .Named(name)) => {
+      try assert.equal(nullable, true)
+      try assert.equal(name, "rt_types__String")
+    },
+    _ => try assert.fail("expected __println_string ABI param to be ref null $String"),
+  }
+}
+
+test "runtime vector$set_owned carries PVec ABI result" {
+  reg := empty_registry().runtime("vector$set_owned", "rt.arr", "set_owned")
+  entry := try reg.entry(reg.id("vector$set_owned")).ok_or("missing")
+  try assert.equal(entry.abi.result_types.len(), 1)
+
+  case entry.abi.result_types[0] {
+    .Ref(nullable, .Named(name)) => {
+      try assert.equal(nullable, false)
+      try assert.equal(name, "rt_types__PVec")
+    },
+    _ => try assert.fail("expected vector$set_owned ABI result to be non-null rt_types__PVec"),
+  }
+}
+
+test "intrinsic registration assigns auto-incremented id" {
+  reg := empty_registry().runtime("print", "rt.core", "print").intrinsic("string$to_string")
+  try assert.equal(reg.id("string$to_string").id, 1)
+}
+
+test "intrinsic entry has correct dispatch kind" {
+  reg := empty_registry().intrinsic("string$get")
+  entry := try reg.entry(reg.id("string$get")).ok_or("missing")
+
+  case entry.kind {
+    .Intrinsic => {},
+    .Runtime(_) => try assert.fail("expected Intrinsic, got Runtime"),
+  }
+}
+
+test "custom runtime_with_abi overrides default ABI" {
+  reg := empty_registry().runtime_with_abi(
+    "custom",
+    "rt.test",
+    "custom",
+    AbiContract.{ param_types: [.Anyref], result_types: [.I64] },
+  )
+  entry := try reg.entry(reg.id("custom")).ok_or("missing")
+  try assert.equal(entry.abi.param_types.len(), 1)
+
+  case entry.abi.result_types[0] {
+    .I64 => {},
+    _ => try assert.fail("expected custom ABI result to be I64"),
+  }
+}
+
+test "id lookup returns correct FuncId" {
+  reg := empty_registry().runtime("a", "m", "a").intrinsic("b").runtime("c", "m", "c")
+  try assert.equal(reg.id("a").id, 0)
+  try assert.equal(reg.id("b").id, 1)
+  try assert.equal(reg.id("c").id, 2)
+}
+
+test "entry reverse lookup by FuncId" {
+  reg := empty_registry().runtime("print", "rt.core", "print").intrinsic("string$get")
+  e0 := try reg.entry(reg.id("print")).ok_or("missing 0")
+  try assert.equal(e0.name, "print")
+  e1 := try reg.entry(reg.id("string$get")).ok_or("missing 1")
+  try assert.equal(e1.name, "string$get")
+}
+
+test "entry returns None for unknown FuncId" {
+  reg := empty_registry().runtime("print", "rt.core", "print")
+  try assert.is_none(reg.entry(FuncId.{ id: 999 }))
+}
+
+test "full registry has expected builtins" {
+  reg := make_builtin_registry()
+
+  // Spot-check a few known entries exist and have correct kinds.
+  // The public print sink is a generic prelude wrapper; the runtime
+  // builtin is the hidden string-only sink `__print_string`.
+  print_entry := try reg.entry(reg.id("__print_string")).ok_or("missing __print_string")
+
+  case print_entry.kind {
+    .Runtime(info) => {
+      try assert.equal(info.wasm_module, "rt.core")
+      try assert.equal(info.wasm_name, "print")
+    },
+    .Intrinsic => try assert.fail("__print_string should be Runtime"),
+  }
+
+  // intrinsic check
+  sg_entry := try reg.entry(reg.id("string$get")).ok_or("missing string$get")
+
+  case sg_entry.kind {
+    .Intrinsic => {},
+    .Runtime(_) => try assert.fail("string$get should be Intrinsic"),
+  }
+
+  // vector ops
+  _ := reg.id("vector$len")
+  _ := reg.id("vector$append")
+  _ := reg.id("vector$set_unsafe")
+
+  // dict ops
+  _ := reg.id("dict$new")
+  _ := reg.id("dict$set")
+
+  // updates that check at run time whether the vector may be changed
+  _ := reg.id("vector$set_owned")
+  _ := reg.id("vector$retire")
+}
+
+test "method_id looks up by Type.method canonical name" {
+  reg := make_builtin_registry()
+  try assert.equal(reg.method_id("String", "len").id, reg.id("string$len").id)
+  try assert.equal(reg.method_id("Vector", "append").id, reg.id("vector$append").id)
+  try assert.equal(reg.method_id("Dict", "new").id, reg.id("dict$new").id)
+  try assert.equal(reg.method_id("Cell", "update").id, reg.id("cell$update").id)
+  try assert.equal(reg.method_id("Iterator", "next").id, reg.id("iterator$next").id)
+  try assert.equal(reg.method_id("Task", "spawn").id, reg.id("task$spawn").id)
+  try assert.equal(reg.method_id("Byte", "to_int").id, reg.id("byte$to_int").id)
+  try assert.equal(reg.method_id("Int", "to_string").id, reg.id("int$to_string").id)
+}
+
+test "try_method_id returns None for unknown method" {
+  reg := make_builtin_registry()
+  try assert.is_none(reg.try_method_id("String", "nonexistent"))
+  try assert.is_none(reg.try_method_id("Nonexistent", "len"))
+}
+
+test "try_method_id returns Some for known method" {
+  reg := make_builtin_registry()
+  fid := try reg.try_method_id("Vector", "len").ok_or("expected Some")
+  try assert.equal(fid.id, reg.id("vector$len").id)
+}
+
+test "a builtin that is given a function is known to call one" {
+  env := builtin_env()
+  reg := make_builtin_registry()
+  for entry in reg.entries {
+    takes_function := case env.lookup_function(entry.name) {
+      .Some(sig) => sig.params.any(fn(p) {
+        case p {
+          .Function(_, _) => true,
+          _ => false,
+        }
+      }),
+      .None => false,
+    }
+
+    if takes_function and !entry.calls_function() {
+      try assert.fail("${entry.name} takes a function, which its ABI does not say")
+    }
+  }
+
+  next := try reg.entry(reg.id("iterator$next")).ok_or("missing")
+  try assert.is_true(next.calls_function())
+}
+
+test "only builtins that switch tasks count as waiting" {
+  waiting := collect entry in make_builtin_registry().entries {
+    if !entry.may_wait() {
+      continue
+    }
+
+    entry.name
+  }
+  try assert.equal(
+    waiting,
+    ["task$await", "task$try_await", "task$yield", "channel$send", "channel$recv"],
+  )
+}
+
+test "full registry ids are contiguous from 0" {
+  reg := make_builtin_registry()
+  try assert.equal(reg.entries[0].func_id.id, 0)
+
+  // each entry's id matches its index
+  for entry, i in reg.entries {
+    if entry.func_id.id != i {
+      error("entry ${i} has id ${entry.func_id.id}")
+    }
+  }
+
+  try assert.equal(reg.next_id, reg.entries.len())
+}
+
+test "entry canonical_name is None after plain registration" {
+  reg := empty_registry().runtime("string$len", "rt.str", "len")
+  entry := try reg.entry(reg.id("string$len")).ok_or("missing")
+  try assert.is_none(entry.canonical_name)
+}
+
+test "with_canonical sets canonical_name on entry" {
+  reg := empty_registry()
+    .runtime("string$len", "rt.str", "len")
+    .with_canonical("String.len", "string$len")
+  entry := try reg.entry(reg.id("string$len")).ok_or("missing")
+  try assert.is_some(entry.canonical_name)
+  cn := try entry.canonical_name.ok_or("no canonical_name")
+  try assert.equal(cn, "String.len")
+}
+
+test "with_canonical adds entry to by_canonical index" {
+  reg := empty_registry()
+    .runtime("vector$append", "rt.arr", "push")
+    .with_canonical("Vector.append", "vector$append")
+  entry := try reg.entry_by_canonical("Vector.append").ok_or("not in by_canonical")
+  try assert.equal(entry.name, "vector$append")
+}
+
+test "entry_by_canonical returns None for unregistered canonical name" {
+  reg := empty_registry().runtime("string$len", "rt.str", "len")
+  try assert.is_none(reg.entry_by_canonical("String.len"))
+}
+
+test "multiple canonical names can map to different internal names" {
+  reg := empty_registry()
+    .runtime("dict$new", "rt.dict", "make")
+    .intrinsic("cell$new")
+    .with_canonical("Dict.new", "dict$new")
+    .with_canonical("Cell.new", "cell$new")
+  try assert.equal(name_of(reg, "Dict.new"), .Some("dict$new"))
+  try assert.equal(name_of(reg, "Cell.new"), .Some("cell$new"))
+}
+
+test "full registry has canonical names for string builtins" {
+  reg := make_builtin_registry()
+  try assert.equal(name_of(reg, "String.len"), .Some("string$len"))
+  try assert.equal(name_of(reg, "String.concat"), .Some("string$concat"))
+  try assert.equal(name_of(reg, "String.get"), .Some("string$get"))
+  try assert.equal(name_of(reg, "String.slice"), .Some("string$slice"))
+}
+
+test "full registry has canonical names for vector builtins" {
+  reg := make_builtin_registry()
+  try assert.equal(name_of(reg, "Vector.len"), .Some("vector$len"))
+  try assert.equal(name_of(reg, "Vector.append"), .Some("vector$append"))
+  try assert.equal(name_of(reg, "Vector.concat"), .Some("vector$concat"))
+  try assert.equal(name_of(reg, "Vector.get"), .Some("vector$get"))
+  try assert.equal(name_of(reg, "Vector.set"), .Some("vector$set"))
+}
+
+test "full registry has canonical names for dict builtins" {
+  reg := make_builtin_registry()
+  try assert.equal(name_of(reg, "Dict.new"), .Some("dict$new"))
+  try assert.equal(name_of(reg, "Dict.set"), .Some("dict$set"))
+  try assert.equal(name_of(reg, "Dict.get"), .Some("dict$get"))
+  try assert.equal(name_of(reg, "Dict.keys"), .Some("dict$keys"))
+  try assert.equal(name_of(reg, "Dict.len"), .Some("dict$len"))
+  try assert.equal(name_of(reg, "Dict.has"), .Some("dict$has"))
+  try assert.equal(name_of(reg, "Dict.remove"), .Some("dict$remove"))
+}
+
+test "full registry has canonical names for cell builtins" {
+  reg := make_builtin_registry()
+  try assert.equal(name_of(reg, "Cell.new"), .Some("cell$new"))
+  try assert.equal(name_of(reg, "Cell.get"), .Some("cell$get"))
+  try assert.equal(name_of(reg, "Cell.set"), .Some("cell$set"))
+  try assert.equal(name_of(reg, "Cell.update"), .Some("cell$update"))
+}
+
+test "full registry has canonical names for iterator builtins" {
+  reg := make_builtin_registry()
+  try assert.equal(name_of(reg, "Iterator.next"), .Some("iterator$next"))
+  try assert.equal(name_of(reg, "Iterator.unfold"), .Some("iterator$unfold"))
+}
+
+test "full registry has canonical names for byte builtins" {
+  reg := make_builtin_registry()
+  try assert.equal(name_of(reg, "Byte.to_int"), .Some("byte$to_int"))
+  try assert.equal(name_of(reg, "Byte.from_int"), .Some("byte$from_int"))
+  try assert.equal(name_of(reg, "Byte.to_string"), .Some("byte$to_string"))
+}
+
+test "full registry has canonical names for int/float builtins" {
+  reg := make_builtin_registry()
+  try assert.equal(name_of(reg, "Int.to_string"), .Some("int$to_string"))
+  try assert.equal(name_of(reg, "Float.to_string"), .Some("float$to_string"))
+  try assert.equal(name_of(reg, "Bool.to_string"), .Some("bool$to_string"))
+}
+
+test "full registry has canonical names for range free functions" {
+  reg := make_builtin_registry()
+  try assert.equal(name_of(reg, "range_from"), .Some("range_from"))
+  try assert.equal(name_of(reg, "range"), .Some("range"))
+  try assert.equal(name_of(reg, "range_step"), .Some("range_step"))
+}
+
+test "entry_by_canonical returns entry with correct kind" {
+  reg := empty_registry()
+    .runtime("string$len", "rt.str", "len")
+    .with_canonical("String.len", "string$len")
+  entry := try reg.entry_by_canonical("String.len").ok_or("missing")
+
+  case entry.kind {
+    .Runtime(info) => {
+      try assert.equal(info.wasm_module, "rt.str")
+      try assert.equal(info.wasm_name, "len")
+    },
+    .Intrinsic => try assert.fail("expected Runtime"),
+  }
 }

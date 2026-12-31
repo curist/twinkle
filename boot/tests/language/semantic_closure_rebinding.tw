@@ -1,0 +1,157 @@
+use @std.testing.assert
+
+fn make_adder(base: Int) fn(Int) Int {
+  fn(n: Int) Int { base + n }
+}
+
+fn make_counter() fn() Int {
+  c := Cell.new(0)
+  fn() Int {
+    c.update(fn(n) { n + 1 })
+    c.get()
+  }
+}
+
+test "capture by value freezes at definition" {
+  x := 1
+  f := fn() Int { x }
+  x = 99
+  try assert.equal(f(), 1)
+}
+
+test "closure captures innermost shadow" {
+  x := 1
+  inner := {
+    x := 10
+    fn() Int { x }
+  }
+  try assert.equal(inner(), 10)
+  try assert.equal(x, 1)
+}
+
+test "rebinding after closure does not affect it" {
+  x := 1
+  f := fn() Int { x }
+  x = 2
+  x = 3
+  try assert.equal(f(), 1)
+  try assert.equal(x, 3)
+}
+
+test "two closures capture different snapshots" {
+  x := 10
+  f := fn() Int { x }
+  x = 20
+  g := fn() Int { x }
+  try assert.equal(f(), 10)
+  try assert.equal(g(), 20)
+}
+
+test "loop closures capture per-iteration value" {
+  fns := collect i in 0..4 {
+    fn() Int { i }
+  }
+  try assert.equal(fns[0](), 0)
+  try assert.equal(fns[1](), 1)
+  try assert.equal(fns[2](), 2)
+  try assert.equal(fns[3](), 3)
+}
+
+test "loop closures capture vector element" {
+  names: Vector<String> = ["alice", "bob", "carol"]
+  greeters := collect name in names {
+    fn() String {
+      "hi ${name}"
+    }
+  }
+  try assert.equal(greeters[0](), "hi alice")
+  try assert.equal(greeters[1](), "hi bob")
+  try assert.equal(greeters[2](), "hi carol")
+}
+
+test "nested closures capture correctly" {
+  x := 5
+  outer := fn() fn() Int {
+    fn() Int { x }
+  }
+  inner := outer()
+  try assert.equal(inner(), 5)
+}
+
+test "closure factory captures argument" {
+  add5 := make_adder(5)
+  add100 := make_adder(100)
+  try assert.equal(add5(1), 6)
+  try assert.equal(add100(1), 101)
+  try assert.equal(add5(add100(0)), 105)
+}
+
+test "closures share state via cell" {
+  count := make_counter()
+  try assert.equal(count(), 1)
+  try assert.equal(count(), 2)
+  try assert.equal(count(), 3)
+}
+
+test "two closures sharing same cell see mutations" {
+  c := Cell.new(0)
+  inc := fn() {
+    c.update(fn(n) { n + 1 })
+  }
+  get := fn() Int { c.get() }
+  inc()
+  inc()
+  try assert.equal(get(), 2)
+  inc()
+  try assert.equal(get(), 3)
+}
+
+test "rebinding in for loop accumulates" {
+  acc := 0
+
+  for x in [1, 2, 3, 4, 5] {
+    acc = acc + x
+  }
+
+  try assert.equal(acc, 15)
+}
+
+test "rebinding inside if affects outer binding" {
+  x := 1
+
+  if true {
+    x = 42
+  }
+
+  try assert.equal(x, 42)
+}
+
+test "new binding inside if shadows but does not affect outer" {
+  x := 1
+
+  if true {
+    x := 99
+    try assert.equal(x, 99)
+  }
+
+  try assert.equal(x, 1)
+}
+
+test "pattern-bound name shadows outer binding" {
+  x := 100
+  opt: Int? = .Some(7)
+  val := case opt {
+    .Some(x) => x,
+    .None => -1,
+  }
+  try assert.equal(val, 7)
+  try assert.equal(x, 100)
+}
+
+test "rebinding does not affect aliases" {
+  xs: Vector<Int> = [1, 2, 3]
+  ys := xs
+  xs = .append(4)
+  try assert.equal(ys.len(), 3)
+  try assert.equal(xs.len(), 4)
+}

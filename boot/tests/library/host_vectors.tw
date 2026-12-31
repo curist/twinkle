@@ -1,0 +1,65 @@
+// Vectors that the runtime makes for the host. Compiled code never sees them alone: they are
+// in a container already, where every reader gets the same one.
+use @std.testing.assert
+
+extern twinkle_runtime fn read_file(path: String) Vector<Byte>!String
+
+path := "boot/tests/README.md"
+
+fn length(file: Vector<Byte>!String) Int {
+  case file {
+    .Ok(bytes) => bytes.len(),
+    .Err(_) => -1,
+  }
+}
+
+fn first(file: Vector<Byte>!String) Int {
+  case file {
+    .Ok(bytes) => bytes[0].to_int(),
+    .Err(_) => -1,
+  }
+}
+
+test "a write to the content of a file keeps the result of the read" {
+  file := twinkle_runtime.read_file(path)
+  before := first(file)
+  case file {
+    .Ok(bytes) => {
+      bytes[0] = Byte.from_int(before + 1).unwrap()
+      try assert.equal(bytes[0].to_int(), before + 1)
+    },
+    .Err(message) => try assert.fail(message),
+  }
+  try assert.equal(first(file), before)
+}
+
+test "resizing the content of a file keeps the result of the read" {
+  file := twinkle_runtime.read_file(path)
+  before := length(file)
+  case file {
+    .Ok(bytes) => {
+      bytes = .append(bytes[0])
+      try assert.equal(bytes.len(), before + 1)
+    },
+    .Err(message) => try assert.fail(message),
+  }
+  try assert.equal(length(file), before)
+  case file {
+    .Ok(bytes) => {
+      bytes = .drop_last()
+      try assert.equal(bytes.len(), before - 1)
+    },
+    .Err(message) => try assert.fail(message),
+  }
+  try assert.equal(length(file), before)
+}
+
+test "two names for the content of a file" {
+  file := twinkle_runtime.read_file(path)
+  a := try file
+  b := try file
+  before := b[1].to_int()
+  a[1] = Byte.from_int(before + 1).unwrap()
+  try assert.equal(b[1].to_int(), before)
+  try assert.equal(a[1].to_int(), before + 1)
+}

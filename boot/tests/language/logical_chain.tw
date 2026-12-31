@@ -1,0 +1,64 @@
+// Long `and` and `or` conditions are regrouped when they are compiled. That must not show: the
+// operands run from left to right, and only up to the one that decides.
+use @std.testing.assert
+
+// Counts the operands that ran, and says whether this one is the `special` one.
+fn step(ran: Cell<Int>, position: Int, special: Int) Bool {
+  if ran.get() != position {
+    error("operand ${position} ran after ${ran.get()} others")
+  }
+
+  ran.set(position + 1)
+  position == special
+}
+
+fn any(r: Cell<Int>, n: Int) Bool {
+  step(r, 0, n)
+    or step(r, 1, n)
+    or step(r, 2, n)
+    or step(r, 3, n)
+    or step(r, 4, n)
+    or step(r, 5, n)
+    or step(r, 6, n)
+}
+
+fn all(r: Cell<Int>, n: Int) Bool {
+  !step(r, 0, n)
+    and !step(r, 1, n) and !step(r, 2, n) and !step(r, 3, n) and !step(r, 4, n) and !step(r, 5, n)
+    and !step(r, 6, n)
+}
+
+fn mixed(r: Cell<Int>, n: Int) Bool {
+  !step(r, 0, n) and !step(r, 1, n) and !step(r, 2, n) and !step(r, 3, n)
+    or step(r, r.get(), n)
+    or step(r, r.get(), n)
+}
+
+test "operands run up to the one that decides" {
+  for special in 0..8 {
+    ran_all := if special < 7 {
+      special + 1
+    } else {
+      7
+    }
+
+    ran := Cell.new(0)
+    try assert.equal(any(ran, special), special < 7)
+    try assert.equal(ran.get(), ran_all)
+
+    ran = Cell.new(0)
+    try assert.equal(all(ran, special), special == 7)
+    try assert.equal(ran.get(), ran_all)
+  }
+}
+
+test "mixed `and` and `or`" {
+  // The first four decide at once, or the one that stops them hands over to the last two.
+  ran := Cell.new(0)
+  try assert.equal(mixed(ran, 9), true)
+  try assert.equal(ran.get(), 4)
+
+  ran = Cell.new(0)
+  try assert.equal(mixed(ran, 1), false)
+  try assert.equal(ran.get(), 4)
+}

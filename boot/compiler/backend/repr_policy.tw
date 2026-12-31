@@ -67,3 +67,62 @@ pub fn elem_repr_of_mono_key(key: String) ElemRepr? {
     _ => .None,
   }
 }
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+//! Tests for boot/compiler/backend/repr_policy.tw — the pure vector
+//! element-representation classification shared by repr_assign and wasm_layout.
+//!
+//! M1a supports only Vector<Int> -> .Some(.I64); every other vector (and any
+//! non-vector) classifies as .None and stays boxed.
+
+test "Vector<Int> → Some(I64)" {
+  try assert.is_true(candidate_typed_vec_family(.Vector(.Int)) == .Some(.I64))
+}
+
+test "Vector<Float> → Some(F64)" {
+  try assert.is_true(candidate_typed_vec_family(.Vector(.Float)) == .Some(.F64))
+}
+
+test "Vector<Byte> → Some(Byte)" {
+  // Byte reads into i32 like Bool, but keys a distinct ElemRepr so its
+  // mutvec handle resolves to MutVecByte rather than MutVecBool.
+  try assert.is_true(candidate_typed_vec_family(.Vector(.Byte)) == .Some(.Byte))
+}
+
+test "Vector<String> stays boxed → None" {
+  try assert.is_true(candidate_typed_vec_family(.Vector(.String)) == .None)
+}
+
+test "non-vector → None" {
+  try assert.is_true(candidate_typed_vec_family(.Int) == .None)
+}
+
+test "boxed family accepts concrete GC-reference vector elements" {
+  try assert.is_true(boxed_mutvec_family_of(.Vector(.String)).is_some())
+  try assert.is_true(boxed_mutvec_family_of(.Vector(.Named(.{ id: 7 }, []))).is_some())
+  try assert.is_true(boxed_mutvec_family_of(.Vector(.Vector(.String))).is_some())
+  try assert.is_true(boxed_mutvec_family_of(.Vector(.Function([.Int], .String))).is_some())
+  try assert.is_true(boxed_mutvec_family_of(.Vector(.Optional(.String))).is_some())
+}
+
+test "boxed family rejects primitives externrefs and unresolved sentinels" {
+  rejected: Vector<MonoType> = [
+    .Vector(.Int),
+    .Vector(.Float),
+    .Vector(.Bool),
+    .Vector(.Byte),
+    .Vector(.ExternRef(.{ id: 9 })),
+    .Vector(.Optional(.ExternRef(.{ id: 9 }))),
+    .Vector(.Void),
+    .Vector(.Never),
+    .Vector(.Anyref_),
+    .Vector(.Var("T")),
+    .Vector(.MetaVar(3)),
+    .Vector(.ErrorType),
+  ]
+  for mono in rejected {
+    try assert.is_true(boxed_mutvec_family_of(mono) == .None)
+  }
+}

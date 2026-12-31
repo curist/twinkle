@@ -12,7 +12,7 @@ use compiler.opt.use_count.{count_uses_and_free_var_flags}
 pub type PropResult = .{ expr: AnfExpr, changed: Bool }
 
 // ── subst_atom ──────────────────────────────────────────────────────
-pub fn subst_atom(expr: AnfExpr, target: LocalId, replacement: Atom) AnfExpr {
+fn subst_atom(expr: AnfExpr, target: LocalId, replacement: Atom) AnfExpr {
   bindings: Vector<Binding> = []
   rest := expr
 
@@ -255,4 +255,262 @@ fn copy_prop_op(op: AnfOp, uses: Dict<Int, Int>, free_var_uses: Dict<Int, Bool>,
     },
     _ => .{ op, changed: false },
   }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.core_ir.{FuncId}
+use lib.source.span
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn lid(id: Int) LocalId {
+  .{ id }
+}
+
+fn fid(id: Int) FuncId {
+  .{ id }
+}
+
+test "subst: replaces target" {
+  // Atom(ALocal(5)) → subst 5 with ALitInt(42) → Atom(ALitInt(42))
+  expr: AnfExpr = .Atom(.ALocal(lid(5)))
+  result := subst_atom(expr, lid(5), .ALitInt(42))
+
+  case result {
+    .Atom(.ALitInt(n)) => try assert.equal(n, 42),
+    _ => try assert.fail("expected substituted literal"),
+  }
+}
+
+test "subst: leaves other" {
+  // Atom(ALocal(3)) → subst 5 with ALitInt(42) → Atom(ALocal(3)) unchanged
+  expr: AnfExpr = .Atom(.ALocal(lid(3)))
+  result := subst_atom(expr, lid(5), .ALitInt(42))
+
+  case result {
+    .Atom(.ALocal(local)) => try assert.equal(local.id, 3),
+    _ => try assert.fail("expected unchanged local"),
+  }
+}
+
+test "subst: skips closure free_vars" {
+  // Let(0, AMakeClosure(99, [5]), Atom(ALocal(0)))
+  // subst 5 with ALitInt(42) → free_vars should remain [5] unchanged
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AMakeClosure(fid(99), [lid(5)]),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  result := subst_atom(expr, lid(5), .ALitInt(42))
+
+  case result {
+    .Let(_, op, _, _) => case op {
+      .AMakeClosure(_, free_vars) => try assert.equal(free_vars[0].id, 5),
+      _ => try assert.fail("expected AMakeClosure"),
+    },
+    _ => try assert.fail("expected Let"),
+  }
+}
+
+test "copy_prop: inlines literal" {
+  // Let(1, AInit(ALitInt(42)), Atom(ALocal(1)))
+  // local 1 used once with literal init → should inline
+  expr: AnfExpr = .Let(lid(1), .AInit(.ALitInt(42)), span.unknown(), .Atom(.ALocal(lid(1))))
+  result := copy_propagate(expr, Dict.new())
+  try assert.is_true(result.changed)
+
+  case result.expr {
+    .Atom(.ALitInt(n)) => try assert.equal(n, 42),
+    _ => try assert.fail("expected inlined literal"),
+  }
+}
+
+test "copy_prop: inlines global func" {
+  // Let(1, AInit(AGlobalFunc(99)), Atom(ALocal(1)))
+  expr: AnfExpr = .Let(
+    lid(1),
+    .AInit(.AGlobalFunc(fid(99))),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  result := copy_propagate(expr, Dict.new())
+  try assert.is_true(result.changed)
+
+  case result.expr {
+    .Atom(.AGlobalFunc(f)) => try assert.equal(f.id, 99),
+    _ => try assert.fail("expected inlined global func"),
+  }
+}
+
+// A copy of a module global can stand for the global only if nothing writes it again.
+test "copy_prop: global read, unless written again" {
+  expr: AnfExpr = .Let(
+    lid(1),
+    .AInit(.AGlobalLocal(.{ id: 7 })),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  try assert.is_true(copy_propagate(expr, Dict.new()).changed)
+  written: Dict<Int, Bool> = Dict.new()
+  written[7] = true
+  try assert.is_false(copy_propagate(expr, written).changed)
+}
+
+test "copy_prop: forwards local" {
+  // Let(1, AInit(ALocal(5)), Atom(ALocal(1))) → Atom(ALocal(5))
+  // Local-to-local forwarding when source isn't assigned
+  expr: AnfExpr = .Let(lid(1), .AInit(.ALocal(lid(5))), span.unknown(), .Atom(.ALocal(lid(1))))
+  result := copy_propagate(expr, Dict.new())
+  try assert.is_true(result.changed)
+
+  case result.expr {
+    .Atom(.ALocal(id)) => try assert.equal(id.id, 5),
+    _ => try assert.fail("expected Atom(ALocal(5))"),
+  }
+}
+
+test "copy_prop: keeps local when assigned" {
+  // Let(1, AInit(ALocal(5)), Let(2, AAssign(5, ALitInt(0)), Atom(ALocal(1))))
+  // Source local 5 is assigned → should NOT forward
+  expr: AnfExpr = .Let(
+    lid(1),
+    .AInit(.ALocal(lid(5))),
+    span.unknown(),
+    .Let(lid(2), .AAssign(lid(5), .ALitInt(0)), span.unknown(), .Atom(.ALocal(lid(1)))),
+  )
+  result := copy_propagate(expr, Dict.new())
+
+  // The AInit(ALocal(5)) should not be propagated because local 5 is assigned
+  case result.expr {
+    .Let(local, .AInit(.ALocal(_)), _, _) => try assert.equal(local.id, 1),
+    _ => try assert.fail("expected local 1 binding preserved"),
+  }
+}
+
+// The source is assigned, but only after the copy has been used.
+test "copy_prop: forwards local used at once" {
+  copied := fn(op: AnfOp) AnfExpr {
+    .Let(
+      lid(1),
+      .AInit(.ALocal(lid(5))),
+      span.unknown(),
+      .Let(
+        lid(2),
+        op,
+        span.unknown(),
+        .Let(lid(3), .AAssign(lid(5), .ALocal(lid(2))), span.unknown(), .Atom(.ALitVoid)),
+      ),
+    )
+  }
+  result := copy_propagate(
+    copied(.ACall(.AGlobalFunc(fid(9)), [.ALocal(lid(1)), .ALitInt(1)])),
+    Dict.new(),
+  )
+  case result.expr {
+    .Let(_, .ACall(_, args), _, _) => case args[0] {
+      .ALocal(id) => try assert.equal(id.id, 5),
+      _ => try assert.fail("expected the source as an argument"),
+    },
+    _ => try assert.fail("expected the call alone"),
+  }
+
+  // A branch may assign the source before it uses the copy.
+  branch := AnfExpr.Let(
+    lid(4),
+    .AAssign(lid(5), .ALitInt(0)),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  try assert.is_false(
+    copy_propagate(copied(.AIf(.ALitBool(true), branch, .Atom(.ALitInt(0)))), Dict.new()).changed,
+  )
+}
+
+test "copy_prop: inlines multi-use literal" {
+  // Let(1, AInit(ALitInt(42)), ABinOp(Add, ALocal(1), ALocal(1)))
+  // Literals are safe to duplicate → should propagate into both uses
+  expr: AnfExpr = .Let(
+    lid(1),
+    .AInit(.ALitInt(42)),
+    span.unknown(),
+    .Let(
+      lid(0),
+      .ABinOp(.Add, .ALocal(lid(1)), .ALocal(lid(1)), .Int),
+      span.unknown(),
+      .Atom(.ALocal(lid(0))),
+    ),
+  )
+  result := copy_propagate(expr, Dict.new())
+  try assert.is_true(result.changed)
+
+  // After propagation: Let(0, ABinOp(Add, ALitInt(42), ALitInt(42), Int), Atom(ALocal(0)))
+  case result.expr {
+    .Let(_, .ABinOp(_, .ALitInt(a), .ALitInt(b), _), _, _) => {
+      try assert.equal(a, 42)
+      try assert.equal(b, 42)
+    },
+    _ => try assert.fail("expected literal inlined into both operands"),
+  }
+}
+
+test "copy_prop: keeps closure-only use" {
+  // Let(1, AInit(ALitInt(10)), Let(0, AMakeClosure(99, [1]), Atom(ALocal(0))))
+  // local 1 used only as closure free_var → must NOT be propagated
+  expr: AnfExpr = .Let(
+    lid(1),
+    .AInit(.ALitInt(10)),
+    span.unknown(),
+    .Let(lid(0), .AMakeClosure(fid(99), [lid(1)]), span.unknown(), .Atom(.ALocal(lid(0)))),
+  )
+  result := copy_propagate(expr, Dict.new())
+  try assert.is_false(result.changed)
+}
+
+test "copy_prop: keeps local alias used by closure" {
+  // Let(2, AInit(ALocal(1)), Let(0, AMakeClosure(99, [2]), Atom(ALocal(0))))
+  // Closure free_vars name closure-body locals, so forwarding 2 -> 1 here would
+  // desynchronize the closure body from its capture list.
+  expr: AnfExpr = .Let(
+    lid(2),
+    .AInit(.ALocal(lid(1))),
+    span.unknown(),
+    .Let(lid(0), .AMakeClosure(fid(99), [lid(2)]), span.unknown(), .Atom(.ALocal(lid(0)))),
+  )
+  result := copy_propagate(expr, Dict.new())
+  try assert.is_false(result.changed)
+}
+
+test "copy_prop: keeps local alias used by closure in if" {
+  expr: AnfExpr = .Let(
+    lid(2),
+    .AInit(.ALocal(lid(1))),
+    span.unknown(),
+    .Let(
+      lid(9),
+      .AIf(
+        .ALitBool(false),
+        .Atom(.ALitVoid),
+        .Let(lid(0), .AMakeClosure(fid(99), [lid(2)]), span.unknown(), .Atom(.ALocal(lid(0)))),
+      ),
+      span.unknown(),
+      .Atom(.ALocal(lid(9))),
+    ),
+  )
+  result := copy_propagate(expr, Dict.new())
+  try assert.is_false(result.changed)
+}
+
+test "copy_prop: keeps assigned" {
+  // Let(1, AInit(ALitInt(42)), Let(0, AAssign(1, ALitInt(99)), Atom(ALocal(1))))
+  // local 1 is assigned → must NOT be propagated
+  expr: AnfExpr = .Let(
+    lid(1),
+    .AInit(.ALitInt(42)),
+    span.unknown(),
+    .Let(lid(0), .AAssign(lid(1), .ALitInt(99)), span.unknown(), .Atom(.ALocal(lid(1)))),
+  )
+  result := copy_propagate(expr, Dict.new())
+  try assert.is_false(result.changed)
 }

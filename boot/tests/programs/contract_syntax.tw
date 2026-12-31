@@ -1,0 +1,643 @@
+// Loops and `c[i]` on a type of the program that satisfies an access contract mean the same as
+// in a generic function with the bound. The checks run both and compare what they do, also the
+// calls of the methods.
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+
+header: String =
+  \\use @std.proc
+  \\trace: Cell<Vector<String>> = Cell.new([])
+  \\fn note<T: Stringify>(what: T) Void { trace.update(fn(t) { t.append(what.to_string()) }) }
+  \\fn note_pair(x: Int, i: Int) Void { note([x, i].map(fn(n) { n.to_string() }).join(":")) }
+  \\fn traced(n: Int) Int {
+  \\  note(n)
+  \\  n
+  \\}
+  \\fn expect(ok: Bool, n: Int) Void { if !ok { proc.exit(n) } }
+  \\fn took_trace() String {
+  \\  got := trace.get().join(" ")
+  \\  trace.set([])
+  \\  got
+  \\}
+  \\fn expect_trace(want: String, n: Int) Void { expect(took_trace() == want, n) }
+  \\
+
+// Goes by index, and can be written.
+log_type: String =
+  \\type Log<T> = .{ xs: Vector<T> }
+  \\fn len<T>(l: Log<T>) Int {
+  \\  note("len")
+  \\  l.xs.len()
+  \\}
+  \\fn at<T>(l: Log<T>, i: Int) T {
+  \\  note("at")
+  \\  l.xs[i]
+  \\}
+  \\fn set_at<T>(l: Log<T>, i: Int, v: T) Log<T> {
+  \\  note("set")
+  \\  .{ xs: l.xs.set_at(i, v) }
+  \\}
+  \\fn append<T>(l: Log<T>, v: T) Log<T> { .{ xs: l.xs.append(v) } }
+  \\fn log<T>(xs: Vector<T>) Log<T> { .{ xs } }
+  \\
+
+// Goes by an iterator.
+once_type: String =
+  \\type Once = .{ xs: Vector<Int> }
+  \\fn iter(o: Once) Iterator<Int> {
+  \\  note("iter")
+  \\  Iterator.unfold(0, fn(i) { if i < o.xs.len() { UnfoldStep.Yield(o.xs[i], i + 1) } else { .Done } })
+  \\}
+  \\
+
+fn assert_checks_pass(src: String) Result<Void, String> {
+  assert.equal(try codegen_harness.run_exit_code(header.concat(src)), 0)
+}
+
+fn assert_log_checks_pass(src: String) Result<Void, String> {
+  assert_checks_pass(log_type.concat(src))
+}
+
+fn assert_rejected(src: String, messages: Vector<String>) Result<Void, String> {
+  for message in messages {
+    try assert.err_contains(codegen_harness.codegen_src(src), message)
+  }
+
+  .Ok
+}
+
+grid_type: String =
+  \\type Grid<T> = .{ cells: Vector<T> }
+  \\fn len<T>(g: Grid<T>) Int { g.cells.len() }
+  \\fn at<T>(g: Grid<T>, i: Int) T {
+  \\  note("at")
+  \\  g.cells[i]
+  \\}
+  \\fn set_at<T>(g: Grid<T>, i: Int, v: T) Grid<T> {
+  \\  note("set")
+  \\  .{ cells: g.cells.set_at(i, v) }
+  \\}
+  \\fn grid<T>(cells: Vector<T>) Grid<T> { .{ cells } }
+  \\
+
+write_forms: String =
+  \\type Spot = .{ x: Int, y: Int }
+  \\type Board = .{ row: Rows<Int>, n: Int }
+  \\c := rows([1, 2])
+  \\c[traced(1)] = traced(7)
+  \\c[traced(0)] = .inc()
+  \\deep := rows([rows([1, 2]), rows([3, 4])])
+  \\deep[traced(1)][traced(0)] = traced(7)
+  \\deep[traced(0)][traced(1)] = .inc()
+  \\spots := rows([Spot.{ x: 1, y: 2 }])
+  \\spots[traced(0)].x = traced(5)
+  \\spots[traced(0)].y = .inc()
+  \\b := Board.{ row: c, n: 0 }
+  \\b.row[traced(1)] = b.row[0]
+  \\expect_trace("1 7 set 0 at set 1 at 0 7 set set 0 at 1 at set set 0 at 5 set 0 at set 1 at set", 1)
+  \\expect([c[0], c[1], deep[0][1], deep[1][0]] == [2, 7, 3, 7], 2)
+  \\expect(spots[0] == Spot.{ x: 5, y: 3 } and b.row[1] == 2, 3)
+  \\
+
+bag: String = "type Bag = .{ n: Int }\nb := Bag.{ n: 1 }\n"
+
+// The code of the function whose name in the WAT contains `name`, without its first line.
+fn body_of(wat: String, name: String) Vector<String> {
+  inside := false
+  collect line in wat.lines() {
+    if line.starts_with("  (func ") {
+      inside = line.contains(name)
+      continue
+    }
+
+    if !inside {
+      continue
+    }
+
+    line
+  }
+}
+
+test "loops" {
+  try assert_log_checks_pass(
+    once_type.concat(
+      \\fn each<C: IndexRead<Int>>(c: C) Void { for x in c { note(x) } }
+      \\fn each_i<C: IndexRead<Int>>(c: C) Void { for x, i in c { note_pair(x, i) } }
+      \\fn each_o<C: IntoIterator<Int>>(c: C) Void { for x, i in c { note_pair(x, i) } }
+      \\l := log([5, 6])
+      \\for x in l { note(x) }
+      \\expect_trace("len at 5 at 6", 1)
+      \\each(l)
+      \\expect_trace("len at 5 at 6", 2)
+      \\for x, i in l { note_pair(x, i) }
+      \\expect_trace("len at 5:0 at 6:1", 3)
+      \\each_i(l)
+      \\expect_trace("len at 5:0 at 6:1", 4)
+      \\o := Once.{ xs: [5, 6] }
+      \\for x, i in o { note_pair(x, i) }
+      \\expect_trace("iter 5:0 6:1", 5)
+      \\each_o(o)
+      \\expect_trace("iter 5:0 6:1", 6)
+      \\for x in log([]) { note(x + 1) }
+      \\each(log([]))
+      \\for x in Once.{ xs: [] } { note(x) }
+      \\expect_trace("len len iter", 7)
+      \\for (a, b), i in log([(1, 2)]) { expect(a + b + i == 3, 8) }
+      \\
+      ,
+    ),
+  )
+}
+
+test "collect" {
+  try assert_log_checks_pass(
+    once_type.concat(
+      \\fn all<C: IndexRead<Int>>(c: C) Vector<Int> { collect x, i in c { x * 10 + i } }
+      \\fn all_o<C: IntoIterator<Int>>(c: C) Vector<Int> { collect x in c { x } }
+      \\l := log([5, 6])
+      \\texts := collect x in l { x.to_string() }
+      \\expect(texts == ["5", "6"], 1)
+      \\found := collect x, i in l { x * 10 + i }
+      \\expect(found == [50, 61] and all(l) == found, 2)
+      \\o := Once.{ xs: [5, 6] }
+      \\through := collect x in o { x }
+      \\expect(through == [5, 6] and all_o(o) == through, 3)
+      \\lens := collect x in log([[1, 2], [3]]) { x.len() }
+      \\expect(lens == [2, 1], 4)
+      \\none := collect x in log([]) { x + 1 }
+      \\expect(none.is_empty(), 5)
+      \\
+      ,
+    ),
+  )
+}
+
+// A loop goes by index if it can. Whether it can may depend on the type arguments.
+test "a type with both contracts" {
+  try assert_checks_pass(
+    \\type Both<T> = .{ xs: Vector<T> }
+    \\fn len<T>(b: Both<T>) Int { b.xs.len() }
+    \\fn at<T: Ord>(b: Both<T>, i: Int) T {
+    \\  note("at")
+    \\  b.xs[i]
+    \\}
+    \\fn iter<T>(b: Both<T>) Iterator<T> {
+    \\  note("iter")
+    \\  Iterator.unfold(0, fn(i) { if i < b.xs.len() { UnfoldStep.Yield(b.xs[i], i + 1) } else { .Done } })
+    \\}
+    \\type Plain = .{ n: Int }
+    \\fn each<C: IntoIterator<E> + IndexRead<E>, E>(c: C) Int {
+    \\  n := 0
+    \\  for _ in c { n = .inc() }
+    \\  n
+    \\}
+    \\b := Both.{ xs: [1, 2] }
+    \\for x in b { note(x) }
+    \\expect_trace("at 1 at 2", 1)
+    \\expect(each(b) == 2, 2)
+    \\expect_trace("at at", 3)
+    \\for x in Both.{ xs: [Plain.{ n: 1 }] } { note(x.n) }
+    \\expect_trace("iter 1", 4)
+    \\
+    ,
+  )
+}
+
+test "leaving a loop and rebinding the collection" {
+  try assert_log_checks_pass(
+    \\fn walk<C: IndexRead<Int>>(c: C, other: C) Void {
+    \\  for x in c {
+    \\    c = other
+    \\    if x == 1 { continue }
+    \\    if x == 3 { break }
+    \\    note(x)
+    \\  }
+    \\  note(c.len())
+    \\}
+    \\fn first<C: IndexRead<Int>>(c: C) Int {
+    \\  for x in c { return x }
+    \\  0
+    \\}
+    \\fn first_of_log(c: Log<Int>) Int {
+    \\  for x in c { return x }
+    \\  0
+    \\}
+    \\c := log([1, 2, 3, 4])
+    \\walk(c, log([]))
+    \\want := took_trace()
+    \\expect(want == "len at at 2 at len 0", 1)
+    \\for x in c {
+    \\  c = log([])
+    \\  if x == 1 { continue }
+    \\  if x == 3 { break }
+    \\  note(x)
+    \\}
+    \\note(c.len())
+    \\expect_trace(want, 2)
+    \\expect(first(log([7, 8])) == 7 and first_of_log(log([7, 8])) == 7, 3)
+    \\expect_trace("len at len at", 4)
+    \\grow := log([1, 2])
+    \\for x in grow { grow = .append(x) }
+    \\expect(grow.xs == [1, 2, 1, 2], 5)
+    \\
+    ,
+  )
+}
+
+test "reads" {
+  try assert_log_checks_pass(
+    \\type Holder = .{ inner: Log<Int>, make: fn() Log<Int> }
+    \\fn get<C: IndexRead<E>, E>(c: C, i: Int) E { c[i] }
+    \\fn made() Log<Int> {
+    \\  note("made")
+    \\  log([8, 9])
+    \\}
+    \\h := Holder.{ inner: log([1, 2]), make: made }
+    \\expect(h.inner[traced(1)] == 2, 1)
+    \\expect_trace("1 at", 2)
+    \\expect(get(h.inner, 1) == 2, 3)
+    \\expect_trace("at", 4)
+    \\expect(made()[traced(0)] == 8 and h.make()[1] == 9, 5)
+    \\expect_trace("made 0 at made at", 6)
+    \\rows := log([log(["a"]), log(["b", "c"])])
+    \\expect(rows[1][1] == "c" and rows[0][0] == "a", 7)
+    \\expect_trace("at at at at", 8)
+    \\fs := log([fn(n: Int) { n + 1 }])
+    \\expect(fs[0](1) == 2, 9)
+    \\expect_trace("at", 10)
+    \\for x in rows[1] { note(x) }
+    \\expect_trace("at len at b at c", 11)
+    \\for l in [log([1]), log([2, 3])] { for x in l { note(x) } }
+    \\expect_trace("len at 1 len at 2 at 3", 12)
+    \\
+    ,
+  )
+}
+
+test "writes" {
+  try assert_log_checks_pass(
+    \\fn write<C: IndexWrite<Int>>(c: C) C {
+    \\  c[traced(1)] = traced(7)
+    \\  c
+    \\}
+    \\fn bump<C: IndexRead<Int> + IndexWrite<Int>>(c: C) C {
+    \\  c[traced(1)] = .inc()
+    \\  c
+    \\}
+    \\l := log([1, 2])
+    \\old := l
+    \\l[traced(1)] = traced(7)
+    \\expect_trace("1 7 set", 1)
+    \\expect(l == write(old) and old.xs == [1, 2] and l.xs == [1, 7], 2)
+    \\expect_trace("1 7 set", 3)
+    \\l[traced(1)] = .inc()
+    \\want := took_trace()
+    \\expect(want == "1 at set" and l.xs == [1, 8] and bump(log([1, 7])) == l, 4)
+    \\expect_trace(want, 5)
+    \\fn fill(l: Log<Int>) Log<Int> {
+    \\  for i in 0..l.len() { l[i] = i * 2 }
+    \\  i := 0
+    \\  l[i] = {
+    \\    i = 1
+    \\    40 + i
+    \\  }
+    \\  expect(l.xs == [41, 2, 4], 6)
+    \\  l[{
+    \\    l = log([0, 0, 0])
+    \\    2
+    \\  }] = 9
+    \\  l
+    \\}
+    \\expect(fill(log([1, 1, 1])).xs == [41, 2, 9], 7)
+    \\
+    ,
+  )
+}
+
+test "nested writes" {
+  try assert_log_checks_pass(
+    \\type Box = .{ items: Log<Int>, n: Int }
+    \\type Spot = .{ x: Int, y: Int }
+    \\fn deep<C: IndexRead<D> + IndexWrite<D>, D: IndexRead<Int> + IndexWrite<Int>>(c: C) C {
+    \\  c[traced(1)][traced(0)] = traced(7)
+    \\  c[traced(0)][traced(1)] = .inc()
+    \\  c
+    \\}
+    \\fn field<C: IndexRead<Spot> + IndexWrite<Spot>>(c: C) C {
+    \\  c[traced(1)].x = traced(7)
+    \\  c[traced(0)].y = .inc()
+    \\  c
+    \\}
+    \\rows := log([log([1, 2]), log([3, 4])])
+    \\rows_before := rows
+    \\rows[traced(1)][traced(0)] = traced(7)
+    \\rows[traced(0)][traced(1)] = .inc()
+    \\seen := took_trace()
+    \\expect(seen == "1 at 0 7 set set 0 at 1 at set set", 1)
+    \\expect(rows == deep(rows_before) and rows.xs[0].xs == [1, 3] and rows.xs[1].xs == [7, 4], 2)
+    \\expect_trace(seen, 3)
+    \\spots := log([Spot.{ x: 1, y: 2 }, Spot.{ x: 3, y: 4 }])
+    \\spots_before := spots
+    \\spots[traced(1)].x = traced(7)
+    \\spots[traced(0)].y = .inc()
+    \\steps := took_trace()
+    \\expect(spots == field(spots_before) and spots.xs[1].x == 7 and spots.xs[0].y == 3, 4)
+    \\expect_trace(steps, 5)
+    \\b := Box.{ items: log([1]), n: 0 }
+    \\b.items[traced(0)] = b.items[0] + 4
+    \\expect_trace("0 at set", 6)
+    \\expect(b.items.xs == [5] and b.n == 0, 7)
+    \\in_vector := [log([1, 2])]
+    \\in_vector[0][1] = 3
+    \\expect(in_vector[0].xs == [1, 3], 8)
+    \\maps: Log<Dict<String, Int>> = log([Dict.new()])
+    \\maps[0]["k"] = 7
+    \\expect(maps[0]["k"] == .Some(7), 9)
+    \\vectors := log([[1, 2]])
+    \\vectors[0][1] = .inc()
+    \\expect(vectors[0] == [1, 3], 10)
+    \\
+    ,
+  )
+}
+
+// A bound needs the whole contract, but `c[i] = v` calls only `set_at`.
+test "writes on a type without `append`" {
+  grid_forms := write_forms.replace("Rows", "Grid").replace("rows(", "grid(")
+  try assert_checks_pass(grid_type.concat(grid_forms))
+  try assert_log_checks_pass(write_forms.replace("Rows", "Log").replace("rows(", "log("))
+
+  // An `append` that has nothing to do with the contract does not matter.
+  try assert_checks_pass(
+    grid_type
+      .concat("fn append<T>(g: Grid<T>, a: String, b: String) String { a.concat(b) }\n")
+      .concat(grid_forms),
+  )
+
+  bound := "type Grid = .{ n: Int }\nfn set_at(g: Grid, i: Int, v: Int) Grid { .{ n: v } }\nfn put<C: IndexWrite<Int>>(c: C) C {\n  c[0] = 1\n  c\n}\n"
+  try assert_rejected(
+    bound.concat("g := put(Grid.{ n: 1 })\n"),
+    ["type argument `Grid` does not satisfy `IndexWrite`"],
+  )
+
+  // What syntax accepts does not decide what a bound accepts, whichever comes first.
+  try assert_rejected(
+    bound.concat("g := Grid.{ n: 1 }\ng[0] = 2\nh := put(g)\ng[0] = 3\n"),
+    ["type argument `Grid` does not satisfy `IndexWrite`"],
+  )
+}
+
+test "types of elements" {
+  try assert_log_checks_pass(
+    \\type Sorted<T> = .{ items: Vector<T> }
+    \\fn iter<T: Ord>(s: Sorted<T>) Iterator<T> {
+    \\  xs := s.items.sort()
+    \\  Iterator.unfold(0, fn(i) { if i < xs.len() { UnfoldStep.Yield(xs[i], i + 1) } else { .Done } })
+    \\}
+    \\fn max_of<T: Ord>(s: Sorted<T>, best: T) T {
+    \\  for x in s { best = x }
+    \\  best
+    \\}
+    \\fn total<C: IndexRead<Int>>(l: Log<C>) Int {
+    \\  sum := 0
+    \\  for row in l { for x in row { sum = sum + x } }
+    \\  sum + l[0][0]
+    \\}
+    \\sorted := collect x in Sorted.{ items: ["b", "a"] } { x }
+    \\expect(sorted == ["a", "b"], 1)
+    \\expect(max_of(Sorted.{ items: [2, 9, 3] }, 0) == 9, 2)
+    \\expect(total(log([[1, 2], [3]])) == 7 and total(log([log([1, 2])])) == 4, 3)
+    \\seconds := [log([1, 2]), log([3, 4])].map(fn(l) { l[1] })
+    \\expect(seconds == [2, 4], 4)
+    \\fn known_later() String {
+    \\  later := log([])
+    \\  first := []
+    \\  for x in later { first = .append(x) }
+    \\  later = .append("a")
+    \\  later[0]
+    \\}
+    \\expect(known_later() == "a", 5)
+    \\b: Byte = 200
+    \\bytes := log([1, b])
+    \\expect(bytes[0].to_int() == 1, 6)
+    \\
+    ,
+  )
+}
+
+// The methods do not have to name their result types.
+test "methods with inferred results" {
+  try assert_checks_pass(
+    \\type Bag = .{ xs: Vector<String> }
+    \\fn sizes(b: Bag) { collect x in b { x.len() } }
+    \\fn len(b: Bag) { b.xs.len() }
+    \\fn at(b: Bag, i: Int) { b.xs[i] }
+    \\b := Bag.{ xs: ["a", "bc"] }
+    \\expect(sizes(b) == [1, 2] and b[1] == "bc", 1)
+    \\
+    ,
+  )
+}
+
+test "types of the library" {
+  try assert_checks_pass(
+    "use @std.view\n"
+      .concat(log_type)
+      .concat(
+        "fn sum<C: IndexRead<Int>>(c: C) Int {\n  n := 0\n  for x in c { n = n + x }\n  n\n}\nv := view.from([1, 2, 3, 4])[1..3]\npairs := collect x, i in v { x * 10 + i }\nexpect(pairs == [20, 31] and v[1] == 3 and sum(v) == 5, 1)\ns := view.from(\"abc\").drop_first()\nbytes := collect b in s { b.to_int() }\nexpect(s[0].to_int() == 98 and bytes == [98, 99], 2)\nlogged := view.from(log([1, 2, 3])).drop_last()\ntrace.set([])\nfound := collect x in logged { x }\nexpect(found == [1, 2], 3)\nexpect_trace(\"at at\", 4)\nset := Set.from_vector([3, 1, 3])\nmembers := collect x, i in set { x * 10 + i }\nexpect(members == [30, 11], 5)\n",
+      ),
+  )
+}
+
+// A task that traps ends with an error, and the program goes on.
+test "traps" {
+  try assert_log_checks_pass(
+    \\type Holey = .{ n: Int }
+    \\fn iter(h: Holey) Iterator<Int> {
+    \\  Iterator.unfold(0, fn(i) { UnfoldStep.Yield([1, 2][i], i + 1) })
+    \\}
+    \\fn walk<C: IntoIterator<Int>>(c: C) Void { for x in c { note(x) } }
+    \\fn get<C: IndexRead<Int>>(c: C, i: Int) Void { note(c[i]) }
+    \\fn put<C: IndexRead<Int> + IndexWrite<Int>>(c: C, i: Int) Void { c[i] = .inc() }
+    \\fn walk_plain(c: Holey) Void { for x in c { note(x) } }
+    \\fn get_plain(c: Log<Int>, i: Int) Void { note(c[i]) }
+    \\fn put_plain(c: Log<Int>, i: Int) Void { c[i] = .inc() }
+    \\fn expect_trap(run: fn() Void, want: String, n: Int) Void {
+    \\  expect(Task.spawn(run).try_await().is_err(), n)
+    \\  expect_trace(want, n + 1)
+    \\}
+    \\l := log([1])
+    \\expect_trap(fn() { walk_plain(.{ n: 1 }) }, "1 2", 10)
+    \\expect_trap(fn() { walk(Holey.{ n: 1 }) }, "1 2", 20)
+    \\expect_trap(fn() { get_plain(l, 1) }, "at", 30)
+    \\expect_trap(fn() { get(l, 1) }, "at", 40)
+    \\expect_trap(fn() { put_plain(l, 1) }, "at", 50)
+    \\expect_trap(fn() { put(l, 1) }, "at", 60)
+    \\
+    ,
+  )
+}
+
+test "private methods and types of other modules" {
+  dir := "boot/tests/fixtures/multi"
+  try assert.equal(try codegen_harness.run_path_exit_code("${dir}/contract_syntax_main.tw"), 42)
+}
+
+test "missing methods" {
+  try assert_rejected(
+    bag.concat("for x in b {}\n"),
+    [
+      "cannot iterate over `Bag`",
+      "`for` goes over a type with `len(self) Int` and `at(self, Int) E`, or with `iter(self) Iterator<E>`",
+    ],
+  )
+  try assert_rejected(
+    bag.concat("x := b[0]\n"),
+    ["cannot index into `Bag`", "`c[i]` works on a type with `len(self) Int` and `at(self, Int) E`"],
+  )
+  try assert_rejected(
+    bag.concat("fn at(b: Bag, i: Int) Int { i }\nx := b[0]\n"),
+    ["`Bag` has no `len`"],
+  )
+  case codegen_harness.codegen_src(bag.concat("b[0] = 1\n")) {
+    .Ok(_) => try assert.fail("a write without `set_at` is accepted"),
+    .Err(message) => {
+      try assert.str_contains(
+        message,
+        "`c[i] = v` works on a type with `set_at(self, Int, E) Self`",
+      )
+      try assert.is_false(message.contains("append"))
+    },
+  }
+
+  // These also read the element.
+  writable := bag.concat("fn set_at(b: Bag, i: Int, v: Int) Bag { b }\n")
+  for text in ["b[0] = .inc()\n", "b[0][0] = 1\n"] {
+    try assert_rejected(
+      writable.concat(text),
+      ["`c[i]` works on a type with `len(self) Int` and `at(self, Int) E`"],
+    )
+  }
+
+  try assert_rejected(
+    bag.concat("x := b[0..1]\n"),
+    ["`c[a..b]` works on a type with `slice(self, Int, Int) Self`"],
+  )
+}
+
+test "methods that do not fit" {
+  try assert_rejected(
+    bag.concat("fn iter(b: Bag) Vector<Int> { [b.n] }\nfor x in b {}\n"),
+    ["the `iter` of `Bag` does not fit: it is `iter(Bag) Vector<Int>`"],
+  )
+  try assert_rejected(
+    bag.concat("fn len(b: Bag) Int { 1 }\nfn at(b: Bag, key: String) Int { 1 }\nx := b[\"a\"]\n"),
+    ["the `at` of `Bag` does not fit: it is `at(Bag, String) Int`"],
+  )
+  try assert_rejected(
+    bag.concat("fn slice(b: Bag, n: Int) Bag { b }\nx := b[0..1]\n"),
+    ["the `slice` of `Bag` does not fit: it is `slice(Bag, Int) Bag`"],
+  )
+  try assert_rejected(
+    bag.concat("fn set_at(b: Bag, i: Int, v: Int) Void {}\nb[0] = 1\n"),
+    ["the `set_at` of `Bag` does not fit: it is `set_at(Bag, Int, Int) Void`"],
+  )
+  row :=
+    \\type Row<T> = .{ xs: Vector<T> }
+    \\fn len<T>(r: Row<T>) Int { r.xs.len() }
+    \\fn at<T: Ord>(r: Row<T>, i: Int) T { r.xs[i] }
+    \\
+  try assert_rejected(
+    row.concat("x := Row.{ xs: [true] }[0]\n"),
+    ["`at` cannot be used on `Row<Bool>`: type Bool does not satisfy Ord"],
+  )
+  try assert_rejected(
+    row.concat("r := Row.{ xs: [] }\nfor x in r {}\n"),
+    ["a part of the type is not known here, and `at` needs it"],
+  )
+}
+
+test "wrong use" {
+  read_and_write :=
+    \\type Bag = .{ n: Int }
+    \\fn len(b: Bag) Int { 1 }
+    \\fn at(b: Bag, i: Int) Int { 1 }
+    \\fn set_at(b: Bag, i: Int, v: String) Bag { b }
+    \\fn append(b: Bag, v: String) Bag { b }
+    \\b := Bag.{ n: 1 }
+    \\
+  try assert_rejected(read_and_write.concat("x := b[\"a\"]\n"), ["expected Int, found String"])
+  try assert_rejected(read_and_write.concat("b[0] = 1\n"), ["expected String, found Int"])
+  try assert_rejected(read_and_write.concat("b[0] = .inc()\n"), ["expected String, found Int"])
+  try assert_rejected(read_and_write.concat("for x in b { x.len() }\n"), ["no method `len`"])
+  try assert_rejected(
+    read_and_write.concat("fn f() Void {\n  b[0] = \"a\"\n}\n"),
+    ["cannot rebind `b`"],
+  )
+
+  // The inner collection is read as one type and would be written as another.
+  try assert_rejected(
+    \\fn f<C: IndexRead<Vector<Int>> + IndexWrite<Vector<String>>>(c: C) C {
+    \\  c[0][0] = 1
+    \\  c
+    \\}
+    \\
+    ,
+    ["expected String, found Int"],
+  )
+
+  // Reading alone is not enough to change a part.
+  try assert_rejected(
+    \\type Rows = .{ xs: Vector<Vector<Int>> }
+    \\fn len(r: Rows) Int { r.xs.len() }
+    \\fn at(r: Rows, i: Int) Vector<Int> { r.xs[i] }
+    \\r := Rows.{ xs: [[1]] }
+    \\r[0][0] = 2
+    \\
+    ,
+    ["cannot index into `Rows`", "`c[i] = v` works on a type with"],
+  )
+}
+
+test "same code as in a generic function" {
+  wat := try codegen_harness.codegen_src(
+    \\type Bag = .{ xs: Vector<Int> }
+    \\fn len(b: Bag) Int { b.xs.len() }
+    \\fn at(b: Bag, i: Int) Int { b.xs[i] }
+    \\fn set_at(b: Bag, i: Int, v: Int) Bag { .{ xs: b.xs.set_at(i, v) } }
+    \\fn append(b: Bag, v: Int) Bag { .{ xs: b.xs.append(v) } }
+    \\type Once = .{ xs: Vector<Int> }
+    \\fn iter(o: Once) Iterator<Int> {
+    \\  Iterator.unfold(0, fn(i) { if i < o.xs.len() { UnfoldStep.Yield(o.xs[i], i + 1) } else { .Done } })
+    \\}
+    \\fn by_index_plain(c: Bag) Bag {
+    \\  for x, i in c {
+    \\    if x > 2 { continue }
+    \\    c[i] = c[0] + x
+    \\  }
+    \\  c
+    \\}
+    \\fn by_index_bound<C: IndexRead<Int> + IndexWrite<Int>>(c: C) C {
+    \\  for x, i in c {
+    \\    if x > 2 { continue }
+    \\    c[i] = c[0] + x
+    \\  }
+    \\  c
+    \\}
+    \\fn by_iterator_plain(c: Once) Vector<Int> { collect x, i in c { x + i } }
+    \\fn by_iterator_bound<C: IntoIterator<Int>>(c: C) Vector<Int> { collect x, i in c { x + i } }
+    \\b := Bag.{ xs: [1, 2, 3] }
+    \\println(by_index_plain(b).xs[0] + by_index_bound(b).xs[0])
+    \\o := Once.{ xs: [1, 2, 3] }
+    \\println(by_iterator_plain(o).len() + by_iterator_bound(o).len())
+    \\
+    ,
+  )
+
+  for way in ["by_index", "by_iterator"] {
+    plain := body_of(wat, "${way}_plain")
+    try assert.ok(plain.len() > 0, "${way}_plain is not a function of its own")
+    try assert.equal(plain.join("\n"), body_of(wat, "${way}_bound").join("\n"))
+  }
+}

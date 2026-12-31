@@ -1,0 +1,669 @@
+// Vectors whose versions share the array of the tail. An append may store its element after the
+// last one of an older version, in the array of that version. So every test keeps the older
+// versions, starts from them again, and looks at all of them in the end.
+//
+// The model of a vector is the `Vector<Int>` of its keys, made by `collect` for each version. So
+// it never appends, and a wrong vector cannot have the same mistake as its model.
+use @std.proc
+use @std.testing.assert
+
+use commands.common.{format_compile_error}
+use compiler.always_copy.{always_copies}
+use compiler.codegen.runtime.arr.{pv_TAIL_LEN}
+use compiler.codegen.runtime.owned_vec.{own_TAIL, pv_ROOT, pv_TAIL, t_NODE, vi_OWN}
+use compiler.codegen.wasm.{emit_linked_wasm}
+use compiler.codegen.wasm_ir.{Instr}
+use tests.helpers.programs
+
+type Kind<T> = .{ make: fn(Int) T, key: fn(T) Int }
+
+type Version<T> = .{ xs: Vector<T>, keys: Vector<Int> }
+
+fn version<T>(k: Kind<T>, n: Int, from: Int) Version<T> {
+  .{
+    xs: collect i in 0..n {
+      k.make(from + i)
+    },
+    keys: collect i in 0..n {
+      from + i
+    },
+  }
+}
+
+fn add<T>(k: Kind<T>, v: Version<T>, key: Int) Version<T> {
+  n := v.keys.len()
+  .{
+    xs: v.xs.append(k.make(key)),
+    keys: collect i in 0..n + 1 {
+      if i == n {
+        key
+      } else {
+        v.keys[i]
+      }
+    },
+  }
+}
+
+fn put<T>(k: Kind<T>, v: Version<T>, at: Int, key: Int) Version<T> {
+  .{
+    xs: v.xs.set_at(at, k.make(key)),
+    keys: collect old, i in v.keys {
+      if i == at {
+        key
+      } else {
+        old
+      }
+    },
+  }
+}
+
+// Writes in place where the vector owns its parts.
+fn overwrite<T>(k: Kind<T>, v: Version<T>, key: Int) Version<T> {
+  xs := v.xs
+  for i in 0..xs.len() {
+    xs[i] = k.make(key + i)
+  }
+  .{
+    xs,
+    keys: collect _, i in v.keys {
+      key + i
+    },
+  }
+}
+
+// Writes to a vector that owns its tail, between appends that share it.
+fn write_between<T>(k: Kind<T>, v: Version<T>) Result<Void, String> {
+  n := v.keys.len()
+  if n == 0 {
+    return .Ok
+  }
+  xs := v.xs
+  xs[n - 1] = k.make(100)
+  a := xs.append(k.make(101))
+  xs[n - 1] = k.make(200)
+  b := xs.append(k.make(201))
+  xs[0] = k.make(300)
+  a[n] = k.make(102)
+  c := a.append(k.make(103))
+  a[n] = k.make(104)
+  keys := fn(first: Int, last: Int, rest: Vector<Int>) Vector<Int> {
+    collect i in 0..n + rest.len() {
+      cond {
+        i >= n => rest[i - n],
+        i == 0 and first > 0 => first,
+        i == n - 1 => last,
+        _ => v.keys[i],
+      }
+    }
+  }
+  k.check_all(
+    [
+      v,
+      .{ xs, keys: keys(300, 200, []) },
+      .{ xs: a, keys: keys(0, 100, [104]) },
+      .{ xs: b, keys: keys(0, 200, [201]) },
+      .{ xs: c, keys: keys(0, 100, [102, 103]) },
+    ],
+    "writes between appends at length ${n}",
+  )
+}
+
+fn cut<T>(v: Version<T>, from: Int, to: Int) Version<T> {
+  .{
+    xs: v.xs.slice(from, to),
+    keys: collect i in from..to {
+      v.keys[i]
+    },
+  }
+}
+
+fn shorter<T>(v: Version<T>) Version<T> {
+  n := v.keys.len()
+  .{
+    xs: v.xs.drop_last(),
+    keys: collect i in 0..n - 1 {
+      v.keys[i]
+    },
+  }
+}
+
+fn join<T>(a: Version<T>, b: Version<T>) Version<T> {
+  n := a.keys.len()
+  .{
+    xs: a.xs.concat(b.xs),
+    keys: collect i in 0..n + b.keys.len() {
+      if i < n {
+        a.keys[i]
+      } else {
+        b.keys[i - n]
+      }
+    },
+  }
+}
+
+// Appends in a loop that the compiler fills an array for.
+fn add_many<T>(k: Kind<T>, v: Version<T>, count: Int, key: Int) Version<T> {
+  xs := v.xs
+  for i in 0..count {
+    xs = .append(k.make(key + i))
+  }
+  joined := v.join(.{
+    xs: [],
+    keys: collect i in 0..count {
+      key + i
+    },
+  })
+  .{ xs, keys: joined.keys }
+}
+
+fn check<T>(k: Kind<T>, v: Version<T>, what: String) Result<Void, String> {
+  n := v.keys.len()
+  if v.xs.len() != n {
+    return .Err("${what}: length ${v.xs.len()}, not ${n}")
+  }
+  seen := 0
+  for x, i in v.xs {
+    want := k.key(k.make(v.keys[i]))
+    if k.key(x) != want or k.key(v.xs[i]) != want {
+      return .Err("${what}: ${k.key(x)} at ${i} of ${n}, not ${want}")
+    }
+    seen = .inc()
+  }
+  if seen != n {
+    return .Err("${what}: ${seen} elements, not ${n}")
+  }
+  if v.xs.get(n).is_some() {
+    return .Err("${what}: an element after the last of ${n}")
+  }
+  .Ok
+}
+
+fn check_all<T>(k: Kind<T>, versions: Vector<Version<T>>, what: String) Result<Void, String> {
+  for v, i in versions {
+    try k.check(v, "${what}, version ${i}")
+  }
+  .Ok
+}
+
+// Every length has versions made by appending one element after the other, which share arrays,
+// and one version that was made at once.
+fn from_every_length<T>(k: Kind<T>) Result<Void, String> {
+  chain: Vector<Version<T>> = [k.version(0, 0)]
+  for i in 0..70 {
+    chain = .append(k.add(chain[i], i))
+  }
+  for v, n in chain {
+    for start, way in [v, k.version(n, 0)] {
+      what := "length ${n}, way ${way}"
+      out: Vector<Version<T>> = [start]
+      a := k.add(start, 1000)
+      b := k.add(start, 2000)
+      out = .append(a).append(b)
+      out = .append(k.add(a, 1001)).append(k.add(b, 2001)).append(k.add(a, 1002))
+      out = .append(k.add_many(start, 3, 3000)).append(k.add_many(a, 40, 3100))
+      out = .append(a.shorter()).append(k.add(b.shorter(), 4000)).append(k.add(b, 4001))
+      out = .append(k.put(a, n, 5000)).append(k.add(k.put(a, 0, 5001), 5002))
+      out = .append(k.overwrite(b, 6000)).append(k.add(k.overwrite(a, 6100), 6200))
+      out = .append(start.join(b)).append(b.join(a)).append(k.add(a.join(start), 7000))
+      out = .append(a.join(chain[40])).append(chain[40].join(a))
+      for from in [0, 1, n / 2] {
+        if from <= n {
+          piece := a.cut(from, n + 1)
+          out = .append(piece).append(k.add(piece, 8000)).append(k.add(piece, 8001))
+          out = .append(k.add(b.cut(from, n), 8002))
+        }
+      }
+      out = .append(k.add(start, 9000))
+      try k.check_all(out, what)
+      try k.write_between(start)
+    }
+  }
+  k.check_all(chain, "chain")
+}
+
+fn next(seed: Int) Int {
+  (seed * 1103515245 + 12345) % 2147483648
+}
+
+fn pick(seed: Int, n: Int) Int {
+  seed / 65536 % n
+}
+
+// Random operations on random versions, old ones as often as new ones.
+fn at_random<T>(k: Kind<T>, seed: Int, steps: Int) Result<Void, String> {
+  s := next(seed)
+  versions: Vector<Version<T>> = [k.version(0, 0), k.version(pick(s, 71), 100)]
+  for step in 0..steps {
+    s = next(s)
+    v := versions[pick(s, versions.len())]
+    n := v.keys.len()
+    s = next(s)
+    op := pick(s, 12)
+    s = next(s)
+    key := step * 100
+    made := cond {
+      op < 5 or n == 0 => k.add(v, key),
+      op == 5 => k.put(v, pick(s, n), key),
+      op == 6 => k.overwrite(v, key),
+      op == 7 => v.cut(0, pick(s, n + 1)),
+      op == 8 => v.cut(pick(s, n + 1), n),
+      op == 9 => v.shorter(),
+      op == 10 => {
+        other := versions[pick(s, versions.len())]
+        if n + other.keys.len() < 200 {
+          v.join(other)
+        } else {
+          v
+        }
+      },
+      _ => k.add_many(v, pick(s, 40), key),
+    }
+    try k.check(made, "seed ${seed}, step ${step}")
+    versions = .append(made)
+  }
+  k.check_all(versions, "seed ${seed}")
+}
+
+// The keys of the first `n` elements, from a model that is never made shorter itself.
+fn first_keys(cells: Dict<Int, Int>, n: Int) Vector<Int> {
+  collect i in 0..n {
+    cells.get(i).unwrap()
+  }
+}
+
+// One vector used as a stack for a long time, in place wherever nothing else has it. It often goes
+// over the end of a leaf and back. Some versions are kept and go on by themselves later.
+fn as_stack<T>(k: Kind<T>, seed: Int, size: Int, steps: Int) Result<Void, String> {
+  s := next(seed)
+  start := k.version(size, 0)
+  xs := start.xs
+  cells: Dict<Int, Int> = Dict.new()
+  for key, i in start.keys {
+    cells[i] = key
+  }
+  n := size
+  kept: Vector<Version<T>> = [start]
+  for step in 0..steps {
+    what := "stack from ${size}, seed ${seed}, step ${step}"
+    key := (step + 1) * 100
+    s = next(s)
+    op := pick(s, 20)
+    s = next(s)
+    count := [1, 1, 2, 3, 31, 32, 33, 66][pick(s, 8)]
+    s = next(s)
+    cond {
+      op < 7 => {
+        for i in 0..count {
+          xs = .append(k.make(key + i))
+          if k.key(xs[n]) != k.key(k.make(key + i)) {
+            return .Err("${what}: another element at ${n}")
+          }
+          cells[n] = key + i
+          n = .inc()
+        }
+      },
+      op < 14 => {
+        for _ in 0..count.min(n + 1) {
+          xs = .drop_last()
+          n = .dec().max(0)
+        }
+      },
+      op < 16 and n > 0 => {
+        at := [n - 1, 0, pick(s, n)][step % 3]
+        xs[at] = k.make(key)
+        cells[at] = key
+      },
+      op == 16 => {
+        n = n - pick(s, 3).min(n)
+        xs = .slice(0, n)
+      },
+      op == 17 and n > 0 => {
+        // Cuts the tree in another place than at the end of a leaf.
+        from := pick(s, 40).min(n - 1)
+        xs = .slice(from, n)
+        keys := first_keys(cells, n)
+        n = n - from
+        for i in 0..n {
+          cells[i] = keys[from + i]
+        }
+      },
+      op == 18 => {
+        // Goes on from an old version, whose place the present one takes.
+        i := pick(s, kept.len())
+        other := kept[i]
+        kept[i] = .{ xs, keys: first_keys(cells, n) }
+        xs = other.xs
+        n = other.keys.len()
+        for old, at in other.keys {
+          cells[at] = old
+        }
+      },
+      _ => kept = .append(.{ xs, keys: first_keys(cells, n) }),
+    }
+    if n < 100 or step % 16 == 0 {
+      try k.check(.{ xs, keys: first_keys(cells, n) }, what)
+    }
+  }
+  try k.check(.{ xs, keys: first_keys(cells, n) }, "stack from ${size}, seed ${seed}")
+  try k.check_all(kept, "stack from ${size}, seed ${seed}")
+
+  // Down to nothing and up again, with an old version of each length around the ends of leaves.
+  for n > 0 {
+    xs = .drop_last()
+    n = .dec()
+    if n % 32 < 2 or n % 32 == 31 {
+      kept = .append(.{ xs, keys: first_keys(cells, n) })
+    }
+  }
+  for i in 0..67 {
+    xs = .append(k.make(i))
+    cells[i] = i
+    try k.check(.{ xs, keys: first_keys(cells, i + 1) }, "filled again to ${i + 1}")
+  }
+  k.check_all(kept, "emptied from ${size}, seed ${seed}")
+}
+
+fn check_kind<T>(k: Kind<T>) Result<Void, String> {
+  try k.from_every_length()
+  for size, i in [0, 1, 31, 32, 33, 64, 65, 1023, 1024, 1056, 1057, 1090] {
+    try k.as_stack(i * 7919 + 17, size, 150)
+  }
+  for seed in 1..13 {
+    try k.at_random(seed * 7919, 60)
+  }
+  .Ok
+}
+
+type Item = .{ id: Int }
+
+type Shape = { Nothing, Line(Int), Box(Int, Int) }
+
+fn shape(n: Int) Shape {
+  cond {
+    n == 0 => .Nothing,
+    n % 2 == 1 => .Line(n),
+    _ => .Box(n / 2, n / 2),
+  }
+}
+
+fn shape_key(s: Shape) Int {
+  case s {
+    .Nothing => 0,
+    .Line(n) => n,
+    .Box(a, b) => a + b,
+  }
+}
+
+fn pair(n: Int) (Int, Bool) {
+  (n, true)
+}
+
+fn pair_key(p: (Int, Bool)) Int {
+  (n, _) := p
+  n
+}
+
+type Holder = .{ name: Int, words: Vector<String> }
+
+type Maybe = { Has(Vector<String>), HasNone }
+
+fn number(s: String) Int {
+  n := 0
+  for i in 0..s.len() {
+    n = n * 10 + s[i].to_int() - 48
+  }
+  n
+}
+
+fn word_kind() Kind<String> {
+  .{
+    make: fn(n) {
+      "${n}"
+    },
+    key: number,
+  }
+}
+
+fn total(xs: Vector<String>) String {
+  xs.join(",")
+}
+
+// An old version in each place that a value can be, while two longer ones are made from it there.
+fn in_every_place(n: Int) Result<Void, String> {
+  start: Vector<String> = []
+  for i in 0..n {
+    start = .concat(["${i}"])
+  }
+  want := total(start)
+  comma := if n == 0 {
+    ""
+  } else {
+    ","
+  }
+  one := "${want}${comma}a"
+  two := "${want}${comma}b"
+
+  holder := Holder.{ name: 1, words: start }
+  other := holder
+  holder.words = .append("a")
+  other.words = .append("b")
+  try assert.equal([total(holder.words), total(other.words), total(start)], [one, two, want])
+
+  has := Maybe.Has(start)
+  longer := case has {
+    .Has(xs) => [total(xs.append("a")), total(xs.append("b"))],
+    .HasNone => [],
+  }
+  try assert.equal(longer, [one, two])
+  case has {
+    .Has(xs) => try assert.equal(total(xs), want),
+    .HasNone => {},
+  }
+
+  dict: Dict<Int, Vector<String>> = Dict.new()
+  dict[0] = start
+  dict[1] = dict.get(0).unwrap().append("a")
+  dict[2] = dict.get(0).unwrap().append("b")
+  try assert.equal(dict.values().map(total), [want, one, two])
+
+  nested := [start, start]
+  nested[0] = nested[1].append("a")
+  nested = .append(nested[1].append("b"))
+  try assert.equal(nested.map(total), [one, want, two])
+
+  longer_by := fn(s: String) Vector<String> { start.append(s) }
+  (a, b) := (longer_by("a"), longer_by("b"))
+  try assert.equal([total(a), total(b), total(start)], [one, two, want])
+
+  task := Task.spawn(fn() Vector<String> {
+    longest := start.append("a")
+    Task.yield()
+    longest
+  })
+  here := start.append("b")
+  try assert.equal([total(task.await()), total(here), total(start)], [one, two, want])
+
+  cell := Cell.new(start)
+  cell.update(fn(xs) { xs.append("a") })
+  try assert.equal([total(cell.get()), total(start.append("b")), total(start)], [one, two, want])
+  cell.set(start)
+  cell.update(fn(xs) { xs.append("b") })
+  assert.equal([total(cell.get()), total(a), total(start)], [two, one, want])
+}
+
+// The exit code of the program `name` of `fixtures/vectors`, with other bodies for the functions
+// that are in `bodies`.
+fn run_fixture(name: String, bodies: Dict<String, Vector<Instr>>) Result<Int, String> {
+  linked := case programs.compile_entry_path("boot/tests/fixtures/vectors/${name}.tw") {
+    .Ok(artifacts) => programs.link(artifacts),
+    .Err(err) => return .Err(format_compile_error(err)),
+  }
+  for func, body in bodies {
+    found := 0
+    linked.funcs = collect f in linked.funcs {
+      if f.name.ends_with(func) {
+        found = .inc()
+        f.body = body
+      }
+      f
+    }
+    try assert.equal(found, 1)
+  }
+  .Ok(proc.run_wasm(emit_linked_wasm(linked, true), ["test"], ""))
+}
+
+// No type of the language has a value that is a null reference. The runtime must not depend on
+// that, since such an element looks like a free slot.
+fn null_elements() Result<Int, String> {
+  bodies: Dict<String, Vector<Instr>> = Dict.new()
+  bodies["::nothing"] = [.RefNull(.None_)]
+  bodies["::is_null"] = [.LocalGet(0), .RefIsNull]
+  run_fixture("null_elements", bodies)
+}
+
+fn shared_tails() Result<Int, String> {
+  tail_of := fn(local: Int) Vector<Instr> {
+    [.LocalGet(local), .RefAsNonNull, .StructGet("rt_types__PVec", pv_TAIL)]
+  }
+  bodies: Dict<String, Vector<Instr>> = Dict.new()
+  bodies["::same_array"] = tail_of(0).concat(tail_of(1)).append(.RefEq)
+  bodies["::slots"] = tail_of(0).concat([.ArrayLen, .I64ExtendI32U])
+  bodies["::is_null_at"] = tail_of(0).concat([
+    .LocalGet(1),
+    .I32WrapI64,
+    .ArrayGet("rt_types__Array"),
+    .RefIsNull,
+  ])
+  run_fixture("shared_tails", bodies)
+}
+
+// An owner stays one while it grows and shrinks, and leaves no removed element behind.
+fn owned_tails() Result<Int, String> {
+  vec: Vector<Instr> = [.LocalGet(0), .RefAsNonNull]
+  field := fn(i: Int) Vector<Instr> {
+    vec.append(.StructGet("rt_types__PVec", i))
+  }
+  bodies: Dict<String, Vector<Instr>> = Dict.new()
+  bodies["::owns_tail"] = field(pv_TAIL_LEN + 1).concat([.I32Const(own_TAIL), .I32And])
+  bodies["::slots"] = field(pv_TAIL).concat([.ArrayLen, .I64ExtendI32U])
+  bodies["::used"] = field(pv_TAIL_LEN).append(.I64ExtendI32U)
+  bodies["::is_null_at"] = field(pv_TAIL).concat([
+    .LocalGet(1),
+    .I32WrapI64,
+    .ArrayGet("rt_types__Array"),
+    .RefIsNull,
+  ])
+  bodies["::owned_leaves"] = field(pv_ROOT).concat([
+    .RefIsNull,
+    .If(
+      .Some(.I64),
+      [.I64Const(0)],
+      field(pv_ROOT).concat([.RefAsNonNull, .StructGet(t_NODE, vi_OWN), .I64ExtendI32U]),
+    ),
+  ])
+  run_fixture("owned_tails", bodies)
+}
+
+test "strings" {
+  try word_kind().check_kind()
+}
+
+test "records" {
+  try check_kind(Kind.{ make: fn(n: Int) Item { .{ id: n } }, key: fn(x: Item) Int { x.id } })
+}
+
+test "enums" {
+  try check_kind(Kind.{ make: shape, key: shape_key })
+}
+
+test "options" {
+  try check_kind(Kind.{
+    make: fn(n: Int) Int? {
+      if n == 0 {
+        .None
+      } else {
+        .Some(n)
+      }
+    },
+    key: fn(x: Int?) Int { x.unwrap_or(0) },
+  })
+}
+
+test "tuples" {
+  try check_kind(Kind.{ make: pair, key: pair_key })
+}
+
+test "vectors" {
+  try check_kind(Kind.{
+    make: fn(n: Int) Vector<Int> {
+      [n]
+    },
+    key: fn(x: Vector<Int>) Int { x[0] },
+  })
+}
+
+test "functions" {
+  try check_kind(Kind.{
+    make: fn(n: Int) fn() Int {
+      fn() { n }
+    },
+    key: fn(f: fn() Int) Int { f() },
+  })
+}
+
+test "ints" {
+  try check_kind(Kind.{ make: fn(n: Int) Int { n }, key: fn(n: Int) Int { n } })
+}
+
+test "floats" {
+  try check_kind(Kind.{
+    make: fn(n: Int) Float { n.to_float() },
+    key: fn(x: Float) Int { x.to_int() },
+  })
+}
+
+test "bools" {
+  try check_kind(Kind.{
+    make: fn(n: Int) Bool { n % 3 == 0 },
+    key: fn(x: Bool) Int {
+      if x {
+        1
+      } else {
+        0
+      }
+    },
+  })
+}
+
+test "bytes" {
+  try check_kind(Kind.{
+    make: fn(n: Int) Byte { Byte.from_int(n % 251).unwrap() },
+    key: fn(x: Byte) Int { x.to_int() },
+  })
+}
+
+test "elements that are null references" {
+  try assert.equal(try null_elements(), 0)
+}
+
+test "who shares an array, and what it keeps" {
+  try assert.equal(try shared_tails(), 0)
+}
+
+test "an owner grows and shrinks in place" {
+  // Without updates in place the first question for an owner fails.
+  try assert.equal(
+    try owned_tails(),
+    if always_copies() {
+      2
+    } else {
+      0
+    },
+  )
+}
+
+test "in every place" {
+  for n in 0..70 {
+    try in_every_place(n)
+  }
+}
