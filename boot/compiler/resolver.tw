@@ -1732,14 +1732,25 @@ pub fn own_methods(env: ResolvedEnv, module: Module) Vector<OwnMethod> {
   }
 }
 
-pub fn duplicate_method(method: OwnMethod, other_module: String) diag.DiagKind {
+/// `others` are the modules that have the method too.
+pub fn duplicate_method(method: OwnMethod, others: Vector<String>) diag.DiagKind {
+  names := others.map(fn(module) {
+    "`${module_display_name(module)}`"
+  })
+  last := names[names.len() - 1]
+  other := if names.len() == 1 {
+    "module ${last} defines it too"
+  } else {
+    "modules ${names.drop_last().join(", ")} and ${last} define it too"
+  }
+
   .Error(
     .DuplicateName(
       .{
         span: method.span,
         kind: "method",
         name: "${method.name} on ${method.type_name}",
-        other: .Some("module `${module_display_name(other_module)}` defines it too"),
+        other: .Some(other),
       },
     ),
   )

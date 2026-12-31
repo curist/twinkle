@@ -1,0 +1,145 @@
+use @std.fs
+use @std.path
+use @std.testing.assert
+
+use lib.module.loader
+use tests.helpers.own_folder
+
+test "find_project_root finds nearest twinkle.toml" {
+  root := loader.find_project_root(".")
+  result := loader.find_project_root(root)
+  try assert.equal(result, root)
+}
+
+test "resolve_module_path joins root and segments" {
+  root := loader.find_project_root(".")
+  try assert.equal(
+    loader.resolve_module_path("/project", ["math", "vector"]),
+    "/project/math/vector.tw",
+  )
+}
+
+test "resolve_module_path single segment" {
+  try assert.equal(loader.resolve_module_path("/project", ["main"]), "/project/main.tw")
+}
+
+test "resolve_module_path empty segments" {
+  try assert.equal(loader.resolve_module_path("/project", []), "/project.tw")
+}
+
+test "resolve_relative_module_path from parent dir" {
+  try assert.equal(
+    loader.resolve_relative_module_path("/project/lib/argparse/app.tw", ["helper"]),
+    "/project/lib/argparse/helper.tw",
+  )
+}
+
+test "resolve_relative_module_path nested segments" {
+  try assert.equal(
+    loader.resolve_relative_module_path("/project/src/main.tw", ["utils", "parse"]),
+    "/project/src/utils/parse.tw",
+  )
+}
+
+test "resolve_relative_module_path bare filename" {
+  try assert.equal(loader.resolve_relative_module_path("file.tw", ["sibling"]), "./sibling.tw")
+}
+
+test "resolve_stdlib_root uses bundled core library root" {
+  root := loader.find_project_root(".")
+  try assert.equal(loader.resolve_stdlib_root(), "/__twinkle_core/stdlib")
+}
+
+test "resolve_prelude_root uses bundled core library root" {
+  root := loader.find_project_root(".")
+  try assert.equal(loader.resolve_prelude_root(), "/__twinkle_core/prelude")
+}
+
+test "resolve_stdlib_root points at embedded stdlib" {
+  try assert.str_ends_with(loader.resolve_stdlib_root(), "/stdlib")
+}
+
+test "resolve_prelude_root points at embedded prelude" {
+  try assert.str_ends_with(loader.resolve_prelude_root(), "/prelude")
+}
+
+test "resolve_stdlib_module_path strips std prefix" {
+  try assert.equal(loader.resolve_stdlib_module_path("/stdlib", ["std", "path"]), "/stdlib/path.tw")
+}
+
+test "resolve_stdlib_module_path without std prefix" {
+  try assert.equal(loader.resolve_stdlib_module_path("/stdlib", ["fs"]), "/stdlib/fs.tw")
+}
+
+test "resolve_stdlib_module_path nested module" {
+  try assert.equal(
+    loader.resolve_stdlib_module_path("/stdlib", ["std", "io", "buf"]),
+    "/stdlib/io/buf.tw",
+  )
+}
+
+test "resolve_stdlib_module_path std-only segment" {
+  try assert.equal(loader.resolve_stdlib_module_path("/stdlib", ["std"]), "/stdlib.tw")
+}
+
+test "resolve_stdlib_module_path empty segments" {
+  try assert.equal(loader.resolve_stdlib_module_path("/stdlib", []), "/stdlib.tw")
+}
+
+test "resolve_stdlib_module_path resolves bundled module path" {
+  stdlib := loader.resolve_stdlib_root()
+  result := loader.resolve_stdlib_module_path(stdlib, ["std", "path"])
+  try assert.str_ends_with(result, "/stdlib/path.tw")
+}
+
+test "list_prelude_modules returns sorted .tw files" {
+  prelude := loader.resolve_prelude_root()
+  preludes := loader.list_prelude_modules(prelude)
+  try assert.is_true(preludes.len() > 0)
+
+  for p in preludes {
+    try assert.str_ends_with(p, ".tw")
+  }
+}
+
+test "list_prelude_modules includes known files" {
+  prelude := loader.resolve_prelude_root()
+  preludes := loader.list_prelude_modules(prelude)
+  names := collect p in preludes {
+    path.basename(p)
+  }
+  try assert.vec_contains(names, "vector.tw")
+  try assert.vec_contains(names, "string.tw")
+  try assert.vec_contains(names, "option.tw")
+  try assert.vec_contains(names, "result.tw")
+  try assert.vec_contains(names, "int.tw")
+  try assert.vec_contains(names, "float.tw")
+  try assert.vec_contains(names, "dict.tw")
+}
+
+test "list_prelude_modules is sorted" {
+  prelude := loader.resolve_prelude_root()
+  preludes := loader.list_prelude_modules(prelude)
+  i := 1
+
+  for i < preludes.len() {
+    try assert.is_true(preludes[i - 1] <= preludes[i])
+    i = .inc()
+  }
+}
+
+test "list_prelude_modules returns empty for nonexistent dir" {
+  result := loader.list_prelude_modules("/no/such/directory")
+  try assert.vec_len(result, 0)
+}
+
+test "find_project_root falls back to start directory when no manifest found" {
+  temp_dir := own_folder.of("module_loader")
+  case fs.mkdirp(temp_dir) {
+    .Ok(_) => {},
+    .Err(_) => try assert.fail("Failed to create temp directory"),
+  }
+  normalized := path.normalize(temp_dir)
+  result := loader.find_project_root(temp_dir)
+  try assert.equal(result, normalized)
+}

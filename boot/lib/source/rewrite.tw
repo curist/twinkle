@@ -78,3 +78,95 @@ pub fn fixes(rewrite: Rewrite) Vector<SuggestedFix> {
     },
   }
 }
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.ast.{Expr}
+use lib.source.span
+
+fn s(start: Int, end: Int) span.Span {
+  span.new(0, start, end)
+}
+
+fn expr(kind: ExprKind) Expr {
+  .{ id: 0, kind, span: s(0, 0), name_span: s(0, 0) }
+}
+
+test "inherent-method fix: Vector.map(xs, f) -> xs.map(f)" {
+  // source: "Vector.map(xs, f)"  (len 17)
+  rw := Rewrite.InherentMethodCall(.{
+    span: s(0, 17),
+    method: "map",
+    arg0_start: 11,
+    arg0_end: 13,
+    second_start: .Some(15),
+  })
+  fixes := rw.fixes()
+  try assert.equal(fixes.len(), 1)
+  fix := fixes[0]
+  try assert.equal(fix.edits.len(), 2)
+  a := fix.edits[0]
+  try assert.equal(a.start, 0)
+  try assert.equal(a.end, 11)
+  try assert.equal(a.replacement, "")
+  b := fix.edits[1]
+  try assert.equal(b.start, 13)
+  try assert.equal(b.end, 15)
+  try assert.equal(b.replacement, ".map(")
+}
+
+test "inherent-method fix: single-arg Vector.len(xs) -> xs.len()" {
+  rw := Rewrite.InherentMethodCall(.{
+    span: s(0, 14),
+    method: "len",
+    arg0_start: 11,
+    arg0_end: 13,
+    second_start: .None,
+  })
+  fixes := rw.fixes()
+  try assert.equal(fixes.len(), 1)
+  fix := fixes[0]
+  try assert.equal(fix.edits.len(), 2)
+  a := fix.edits[0]
+  try assert.equal(a.start, 0)
+  try assert.equal(a.end, 11)
+  try assert.equal(a.replacement, "")
+  b := fix.edits[1]
+  try assert.equal(b.start, 13)
+  try assert.equal(b.end, 14)
+  try assert.equal(b.replacement, ".len()")
+}
+
+test "rewrite metadata: span / message / rule for InherentMethodCall" {
+  rw := Rewrite.InherentMethodCall(.{
+    span: s(0, 17),
+    method: "map",
+    arg0_start: 11,
+    arg0_end: 13,
+    second_start: .Some(15),
+  })
+  try assert.equal(rw.span().start(), 0)
+  try assert.equal(rw.span().end(), 17)
+  try assert.equal(rw.message(), "`map` can use inherent-method call syntax")
+  try assert.equal(rw.rule(), "inherent-calls")
+}
+
+test "postfix-atomic: Ident / Field / Call / Index / literals are atomic" {
+  a := expr(.Ident("a"))
+  try assert.is_true(is_postfix_atomic(.Ident("x")))
+  try assert.is_true(is_postfix_atomic(.Field(a, "f")))
+  try assert.is_true(is_postfix_atomic(.Call(a, [])))
+  try assert.is_true(is_postfix_atomic(.Index(a, a)))
+  try assert.is_true(is_postfix_atomic(.IntLit(3)))
+  try assert.is_true(is_postfix_atomic(.StringLit("s")))
+  try assert.is_true(is_postfix_atomic(.BoolLit(true)))
+}
+
+test "postfix-atomic: binary / unary / if are NOT atomic" {
+  a := expr(.Ident("a"))
+  b := expr(.Ident("b"))
+  try assert.is_false(is_postfix_atomic(.Binary(.LogicalOr, a, b)))
+  try assert.is_false(is_postfix_atomic(.Unary(.Neg, a)))
+  try assert.is_false(is_postfix_atomic(.If(a, .{ stmts: [], tail: .None, span: s(0, 0) }, .None)))
+}

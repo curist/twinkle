@@ -39,8 +39,13 @@ def in_blocks(name):
     return name.endswith('.tw')
 
 
-def run(compiler, tests, seconds=None, change=None):
-    """Runs the tests in a copy of the compiler with one change. Returns the exit code, negative for a
+def changes(mistake):
+    """File, text and what it becomes, of each place that the mistake changes."""
+    return [mistake[i:i + 3] for i in range(1, len(mistake), 3)]
+
+
+def run(compiler, tests, seconds=None, mistake=()):
+    """Runs the tests in a copy of the compiler with a mistake. Returns the exit code, negative for a
     signal, and what they say, of the first kind of tests that fails. They get `seconds` of processor time."""
     with tempfile.TemporaryDirectory() as folder:
         shutil.copy(ROOT / 'twinkle.toml', folder)
@@ -57,8 +62,7 @@ def run(compiler, tests, seconds=None, change=None):
             commands.append(['run', entry])
         if files:
             commands.append(['test', *(f'boot/{file}' for file in files)])
-        if change:
-            file, old, new = change
+        for file, old, new in changes(mistake):
             text = (boot / file).read_text()
             (boot / file).write_text(text.replace(old, new))
         for command in commands:
@@ -97,18 +101,21 @@ def summary(names):
     return names[0] + (f' and {len(names) - 1} more' if names[1:] else '')
 
 
-def main(doc, tests, mistakes):
-    """Makes each of the mistakes, a list of (name, file, text, what it becomes), and runs the tests."""
+def main(doc, tests, mistakes, harmless=()):
+    """Makes each of the mistakes, a list of (name, file, text, what it becomes), and runs the tests. The last three may follow
+    again, for a mistake in several places. `harmless` are changes that no test may notice."""
     p = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('names', nargs='*', metavar='NAME')
     p.add_argument('--compiler', default=ROOT / 'target/twk', type=Path)
     p.add_argument('--jobs', type=int, default=4, help='mistakes at a time (default: 4)')
     args = p.parse_args()
     compiler = args.compiler.resolve()
-    sources = {file: (ROOT / 'boot' / file).read_text() for _, file, _, _ in mistakes}
-
-    wrong = [f'{sources[file].count(old)} times in {file}, not once: {name}'
-             for name, file, old, _ in mistakes if sources[file].count(old) != 1]
+    wrong = []
+    for mistake in (*mistakes, *harmless):
+        for file, old, _ in changes(mistake):
+            count = (ROOT / 'boot' / file).read_text().count(old)
+            if count != 1:
+                wrong.append(f'{count} times in {file}, not once: {mistake[0]}')
     if wrong:
         print('\n'.join(wrong))
         return 1
@@ -117,17 +124,19 @@ def main(doc, tests, mistakes):
         print('no mistake has such a name')
         return 1
 
-    code, said = run(compiler, tests)
-    if code or not has_started(said):
-        print(f'the tests fail without a mistake:\n{said[-3000:]}')
-        return 1
+    for control in (('without a mistake',), *harmless):
+        code, said = run(compiler, tests, mistake=control)
+        if code or not has_started(said):
+            print(f'the tests fail {control[0]}:\n{said[-3000:]}')
+            return 1
+        print(f'ok      {control[0]}', flush=True)
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
     seconds = 30 + 5 * int(used.ru_utime + used.ru_stime)
-    print(f'ok      without a mistake; each mistake gets {seconds} s of processor time', flush=True)
+    print(f'each mistake gets {seconds} s of processor time', flush=True)
 
     missed = 0
     with ThreadPoolExecutor(args.jobs) as pool:
-        runs = pool.map(lambda m: run(compiler, tests, seconds, m[1:]), chosen)
+        runs = pool.map(lambda m: run(compiler, tests, seconds, m), chosen)
         for (name, *_), (code, said) in zip(chosen, runs):
             noticed = judge(code, said)
             if noticed:

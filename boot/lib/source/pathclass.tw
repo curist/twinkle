@@ -22,7 +22,7 @@ pub fn to_string(pc: PathClass) String {
 
 /// Return `canonical` relative to `root` (without the leading separator), or
 /// `.None` when it does not live under `root`.
-pub fn strip_root(canonical: String, root: String) String? {
+fn strip_root(canonical: String, root: String) String? {
   if root == "" {
     return .None
   }
@@ -85,4 +85,57 @@ fn path_from(root: String, file: String) String {
     ".."
   }
   up.concat(to.drop(shared)).join("/")
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+test "classify project path" {
+  try assert.equal(
+    classify("/p/src/a.tw", "/p", "/std", "/prel", "/coll"),
+    PathClass.Project("src/a.tw"),
+  )
+}
+
+test "classify a path with other letters" {
+  try assert.equal(
+    classify("/é/src/日.tw", "/é", "/std", "/prel", "/coll"),
+    PathClass.Project("src/日.tw"),
+  )
+}
+
+test "classify stdlib path" {
+  try assert.equal(
+    classify("/std/vector.tw", "/p", "/std", "/prel", "/coll"),
+    PathClass.Std("vector.tw"),
+  )
+}
+
+test "classify prelude path" {
+  try assert.equal(
+    classify("/prel/io.tw", "/p", "/std", "/prel", "/coll"),
+    PathClass.Prelude("io.tw"),
+  )
+}
+
+test "classify collector path" {
+  try assert.equal(
+    classify("/coll/mark.tw", "/p", "/std", "/prel", "/coll"),
+    PathClass.Collector("mark.tw"),
+  )
+}
+
+test "classify extern path" {
+  try assert.equal(
+    classify("/other/x.tw", "/p", "/std", "/prel", "/coll"),
+    PathClass.Extern("../other/x.tw"),
+  )
+  try assert.equal(
+    classify("/home/me/lib/x.tw", "/home/me/app/web", "/std", "/prel", "/coll"),
+    PathClass.Extern("../../lib/x.tw"),
+  )
+  try assert.equal(
+    classify("/home/me/app-2/x.tw", "/home/me/app", "/std", "/prel", "/coll"),
+    PathClass.Extern("../app-2/x.tw"),
+  )
 }

@@ -1,0 +1,12 @@
+use @std.math
+use @std.testing.assert
+
+test "constants" {
+  try assert.equal(math.pi, 3.141592653589793)
+  try assert.equal(math.e, 2.718281828459045)
+}
+
+test "random stays in [0, 1)" {
+  r := math.random()
+  try assert.ok(r >= 0.0 and r < 1.0, "random returns [0, 1)")
+}

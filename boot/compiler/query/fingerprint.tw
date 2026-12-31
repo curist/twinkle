@@ -267,3 +267,75 @@ fn mix_type_def(h: Int, def: ResolvedTypeDef) Int {
 fn mix_word(h: Int, word: Int) Int {
   keys.mix_word(h, word)
 }
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.base_env
+use compiler.checker
+use compiler.parser
+
+fn fingerprint_of(source: String) Int {
+  parsed := parser.parse(source, 0)
+  env := base_env.builtin_env()
+  resolved := env.resolve(parsed.value)
+  checked := checker.check(parsed.value, resolved.env, false)
+  exports := checked.env.extract_exports(parsed.value, checked.pub_values)
+  exports.types_fingerprint = of_types(exports)
+  of_interface("test", exports, Dict.new(), false)
+}
+
+test "same source produces same fingerprint" {
+  src := "pub fn add(a: Int, b: Int) Int { a + b }"
+  fp1 := fingerprint_of(src)
+  fp2 := fingerprint_of(src)
+  try assert.equal(fp1, fp2)
+}
+
+test "body change does not change fingerprint" {
+  src1 := "pub fn add(a: Int, b: Int) Int { a + b }"
+  src2 := "pub fn add(a: Int, b: Int) Int { b + a }"
+  fp1 := fingerprint_of(src1)
+  fp2 := fingerprint_of(src2)
+  try assert.equal(fp1, fp2)
+}
+
+test "signature change produces different fingerprint" {
+  src1 := "pub fn add(a: Int, b: Int) Int { a + b }"
+  src2 := "pub fn add(a: Int, b: Int, c: Int) Int { a + b + c }"
+  fp1 := fingerprint_of(src1)
+  fp2 := fingerprint_of(src2)
+  try assert.is_true(fp1 != fp2)
+}
+
+test "return type change produces different fingerprint" {
+  src1 := "pub fn greet() String { \"hello\" }"
+  src2 := "pub fn greet() Int { 42 }"
+  fp1 := fingerprint_of(src1)
+  fp2 := fingerprint_of(src2)
+  try assert.is_true(fp1 != fp2)
+}
+
+test "adding a function changes fingerprint" {
+  src1 := "pub fn foo() Int { 1 }"
+  src2 := "pub fn foo() Int { 1 }\npub fn bar() Int { 2 }"
+  fp1 := fingerprint_of(src1)
+  fp2 := fingerprint_of(src2)
+  try assert.is_true(fp1 != fp2)
+}
+
+test "private function change does not change fingerprint" {
+  src1 := "fn helper() Int { 1 }\npub fn foo() Int { helper() }"
+  src2 := "fn helper() Int { 999 }\npub fn foo() Int { helper() }"
+  fp1 := fingerprint_of(src1)
+  fp2 := fingerprint_of(src2)
+  try assert.equal(fp1, fp2)
+}
+
+test "type definition change produces different fingerprint" {
+  src1 := "pub type Point = .{ x: Int, y: Int }"
+  src2 := "pub type Point = .{ x: Int, y: Int, z: Int }"
+  fp1 := fingerprint_of(src1)
+  fp2 := fingerprint_of(src2)
+  try assert.is_true(fp1 != fp2)
+}

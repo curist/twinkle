@@ -1,0 +1,104 @@
+use @std.testing.assert
+
+type Port = .{ text: String, number: Int }
+
+fn to_string(p: Port) String {
+  "port ${p.text}"
+}
+
+fn parse_port(s: String) Result<Int, String> {
+  if s == "8080" {
+    .Ok(8080)
+  } else {
+    .Err("invalid port: ${s}")
+  }
+}
+
+test "str_eq" {
+  try assert.equal("hello", "hello")
+}
+
+test "str_contains" {
+  try assert.str_contains("hello world", "world")
+}
+
+test "str_starts_with" {
+  try assert.str_starts_with("twinkle", "twin")
+}
+
+test "str_ends_with" {
+  try assert.str_ends_with("twinkle", "kle")
+}
+
+test "int_eq" {
+  try assert.equal(42, 42)
+}
+
+test "is_true" {
+  try assert.is_true(1 + 1 == 2)
+}
+
+test "is_false" {
+  try assert.is_false(1 > 2)
+}
+
+test "is_some" {
+  opt: Int? = .Some(5)
+  try assert.is_some(opt)
+}
+
+test "is_none" {
+  opt: Int? = .None
+  try assert.is_none(opt)
+}
+
+test "ok" {
+  try assert.ok(true, "should not fail")
+}
+
+test "is_ok" {
+  try assert.is_ok(parse_port("8080"))
+}
+
+test "is_err" {
+  try assert.is_err(parse_port("abc"))
+}
+
+test "err_eq" {
+  try assert.err_eq(parse_port("oops"), "invalid port: oops")
+}
+
+test "err_contains" {
+  try assert.err_contains(parse_port("bad"), "invalid port")
+}
+
+test "fail fits where a value is expected" {
+  port := fn(s: String) Result<Int, String> {
+    found := case parse_port(s) {
+      .Ok(n) => n,
+      .Err(e) => try assert.fail(e),
+    }
+    .Ok(found + 1)
+  }
+  try assert.equal(port("8080"), .Ok(8081))
+  try assert.equal(port("x"), .Err("invalid port: x"))
+  alone := fn() Result<Void, String> {
+    try assert.fail("nobody comes here")
+    .Ok
+  }
+  try assert.err_eq(alone(), "nobody comes here")
+}
+
+test "all names every case that fails" {
+  sums := fn(rows: Vector<(Int, Int, Int)>) {
+    assert.all(collect (a, b, sum) in rows {
+      assert.equal(a + b, sum)
+    })
+  }
+  try sums([(1, 2, 3), (2, 2, 4)])
+  try sums([])
+  try assert.err_eq(
+    sums([(1, 2, 3), (2, 2, 5), (3, 3, 6), (3, 3, 7)]),
+    "2 of 4 cases failed\ncase 2: expected 5, got 4\ncase 4: expected 7, got 6",
+  )
+}

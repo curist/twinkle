@@ -7,7 +7,7 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['lines_and_statements']
+SUITES = ['tests/programs/lines_and_statements.tw']
 SEMICOLONS = 'compiler/parser/semicolons.tw'
 
 MISTAKES = [

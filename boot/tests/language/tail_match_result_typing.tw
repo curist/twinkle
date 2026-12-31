@@ -1,0 +1,105 @@
+//! Values of functions whose tail is a branch or match that returns a vector, over the
+//! tricky shapes of arms: stored results, several arms, defaults, nesting, diverging arms.
+
+use @std.testing.assert
+
+// ── Value-correctness fixtures (compiled through the full pipeline) ──
+type Col = { IntCol(Vector<Int>), FloatCol(Vector<Float>), Other }
+
+fn mk_ints(n: Int) Col {
+  .IntCol(
+    collect i in range(n) {
+      i
+    },
+  )
+}
+
+// Idiomatic store form + diverging arm — the primary target shape.
+fn as_ints(c: Col) Vector<Int> {
+  case c {
+    .IntCol(v) => v,
+    _ => error("not int"),
+  }
+}
+
+// Multiple value arms (all Vector<Int> params) + diverging arm.
+fn pick(tag: Int, a: Vector<Int>, b: Vector<Int>) Vector<Int> {
+  case tag {
+    0 => a,
+    1 => b,
+    _ => error("bad"),
+  }
+}
+
+// One arm returns a payload, the other a parameter.
+fn with_default(c: Col, d: Vector<Int>) Vector<Int> {
+  case c {
+    .IntCol(v) => v,
+    _ => d,
+  }
+}
+
+// let-spine in the live arm + diverging arm.
+fn first_or_die(c: Col) Vector<Int> {
+  case c {
+    .IntCol(v) => {
+      w := v
+      w
+    },
+    _ => error("no"),
+  }
+}
+
+// Nested if in the live arm + diverging arm.
+fn nested(c: Col, tag: Int) Vector<Int> {
+  case c {
+    .IntCol(v) => if tag > 0 {
+      v
+    } else {
+      v
+    },
+    _ => error("x"),
+  }
+}
+
+test "store-form accessor returns correct values" {
+  xs := mk_ints(4).as_ints()
+  try assert.equal(xs.len(), 4)
+  try assert.equal(xs[2], 2)
+}
+
+test "multi value-arm accessor (returned params) stays correct" {
+  a := mk_ints(3)
+  b := mk_ints(5)
+  case a {
+    .IntCol(av) => case b {
+      .FloatCol(_) => {},
+      .IntCol(bv) => {
+        try assert.equal(pick(0, av, bv)[1], av[1])
+        try assert.equal(pick(1, av, bv)[4], bv[4])
+      },
+      .Other => {},
+    },
+    _ => {},
+  }
+}
+
+test "default arm that returns a parameter" {
+  d := mk_ints(3)
+  case d {
+    .IntCol(dv) => {
+      try assert.equal(with_default(.Other, dv)[1], dv[1])
+      try assert.equal(mk_ints(2).with_default(dv)[0], 0)
+    },
+    _ => {},
+  }
+}
+
+test "let-spine live arm returns correct values" {
+  try assert.equal(mk_ints(5).first_or_die()[3], 3)
+}
+
+test "nested-if live arm + returning diverging arm are correct" {
+  try assert.equal(mk_ints(3).nested(1)[0], 0)
+  try assert.equal(mk_ints(3).nested(0)[2], 2)
+}

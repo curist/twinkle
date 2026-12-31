@@ -1068,3 +1068,276 @@ pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageRe
 
   .{ value: result, diagnostics: lexed.diagnostics }
 }
+
+use @std.testing.assert
+
+// ── Tests ───────────────────────────────────────────────────────────
+use compiler.parser
+
+fn assert_char_diag(src: String, expected: String) Result<Void, String> {
+  result := lex(src, 0)
+
+  if result.diagnostics.len() == 0 {
+    return .Err("expected diagnostic for ${src}")
+  }
+
+  message := result.diagnostics[0].message()
+  assert.str_contains(message, expected)
+}
+
+fn classify(code: Int) String {
+  case code {
+    '0' => "digit",
+    '7' => "digit",
+    _ => "other",
+  }
+}
+
+test "ASCII code points" {
+  try assert.equal('A', 65)
+  try assert.equal('a', 97)
+  try assert.equal('0', 48)
+  try assert.equal(' ', 32)
+  try assert.equal('~', 126)
+}
+
+test "defaults to Int and joins Int arithmetic" {
+  x := 'A'
+  try assert.equal(x + 1, 66)
+  try assert.equal('z' - 'a', 25)
+}
+
+test "flexes to Byte in check position" {
+  b: Byte = 'A'
+  try assert.equal(b.to_int(), 65)
+  bytes: Vector<Byte> = ['a', 'b', 'c']
+  try assert.equal(bytes[1].to_int(), 98)
+}
+
+test "simple escapes" {
+  try assert.equal('\n', 10)
+  try assert.equal('\t', 9)
+  try assert.equal('\r', 13)
+  try assert.equal('\\', 92)
+  try assert.equal('\'', 39)
+  try assert.equal('\"', 34)
+  try assert.equal('\0', 0)
+  try assert.equal('\e', 27)
+}
+
+test "hex and unicode escapes" {
+  try assert.equal('\x41', 65)
+  try assert.equal('\x7e', 126)
+  try assert.equal('\u{41}', 65)
+  try assert.equal('\u{1F600}', 128512)
+}
+
+test "compares against a byte drawn from a string" {
+  s := "A1 "
+  try assert.is_true(s[0] == 'A')
+  try assert.is_true(s[1] >= '0' and s[1] <= '9')
+  try assert.is_true(s[2] == ' ')
+}
+
+test "usable as a case pattern" {
+  try assert.equal(classify('7'), "digit")
+  try assert.equal(classify('q'), "other")
+}
+
+test "rejects malformed escapes with clear diagnostics" {
+  try assert_char_diag("'\\q'", "unknown character escape")
+  try assert_char_diag("'\\xG0'", "hex character escape must use two hex digits")
+  try assert_char_diag("'\\x1'", "hex character escape must use two hex digits")
+  try assert_char_diag("'\\u{}'", "needs at least one hex digit")
+  try assert_char_diag("'\\u{12xz}'", "contains a non-hex digit")
+  try assert_char_diag("'\\u{D800}'", "cannot be a surrogate")
+  try assert_char_diag("'\\u{110000}'", "outside the valid Unicode range")
+}
+
+test "rejects empty, multi-character, and bare non-ASCII literals clearly" {
+  try assert_char_diag("''", "empty character literal")
+  try assert_char_diag("'ab'", "exactly one ASCII character")
+  try assert_char_diag("'é'", "use a Unicode escape")
+}
+
+// Non-trivia, non-Eof tokens from lexing `src`.
+fn lex_tokens(src: String) Vector<Token> {
+  result := lex(src, 0)
+  collect t in result.value {
+    t
+  }
+}
+
+fn parse_diag_count(src: String) Int {
+  parser.parse(src, 0).diagnostics.len()
+}
+
+// Concatenated messages of all lex diagnostics for `src`.
+fn lex_diag_messages(src: String) String {
+  msgs := collect d in lex(src, 0).diagnostics {
+    diag.message(d)
+  }
+  msgs.join(" | ")
+}
+
+test "raw single-line keeps backslashes literal" {
+  toks := lex_tokens("r\"\\d+\"")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "\\d+")
+}
+
+test "raw interpolation keeps both segments raw" {
+  // r"\d ${x} z\w" — backslashes stay literal across the interpolation.
+  toks := lex_tokens("r\"\\d ".concat("$").concat("{x} z\\w\""))
+  try assert.is_true(toks[0].kind == .StringStart)
+  try assert.equal(toks[0].text, "\\d ")
+  try assert.is_true(toks[1].kind == .Ident)
+  try assert.is_true(toks[2].kind == .StringEnd)
+  try assert.equal(toks[2].text, " z\\w")
+}
+
+test "raw backslash-n is two chars, not a newline" {
+  toks := lex_tokens("r\"\\n\"")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "\\n")
+  try assert.equal(toks[0].text.len(), 2)
+}
+
+test "raw string with a literal newline is unterminated" {
+  result := lex("r\"abc\ndef\"", 0)
+  try assert.is_true(result.diagnostics.len() > 0)
+}
+
+test "r prefix only applies immediately before a quote" {
+  red := lex_tokens("red")
+  try assert.is_true(red[0].kind == .Ident)
+  try assert.equal(red[0].text, "red")
+
+  bare := lex_tokens("r + 1")
+  try assert.is_true(bare[0].kind == .Ident)
+  try assert.equal(bare[0].text, "r")
+}
+
+test "multiline block joins lines with newline, no trailing newline" {
+  // \\a / \\b  ->  "a\nb"
+  toks := lex_tokens("\\\\a\n\\\\b")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "a\nb")
+}
+
+test "trailing empty marker line adds a newline" {
+  // \\last / \\   ->  "last\n"
+  toks := lex_tokens("\\\\last\n\\\\")
+  try assert.equal(toks[0].text, "last\n")
+}
+
+test "single marker line is its content with no newline" {
+  toks := lex_tokens("\\\\foo")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "foo")
+}
+
+test "marker indentation excluded, content indentation preserved" {
+  // Markers indented two spaces; the two spaces after a marker are content.
+  src := "  \\\\<div>\n  \\\\  <h1>x</h1>\n  \\\\</div>"
+  toks := lex_tokens(src)
+  try assert.equal(toks[0].text, "<div>\n  <h1>x</h1>\n</div>")
+}
+
+test "CRLF line endings normalize to LF" {
+  toks := lex_tokens("\\\\a\r\n\\\\b")
+  try assert.equal(toks[0].text, "a\nb")
+}
+
+test "a backslash does not carry a cooked string into the next line" {
+  for line_end in ["\n", "\r\n"] {
+    found := lex("x := \"a\\${line_end}b\"\n", 0).diagnostics.map(diag.message)
+    try assert.is_true(found.contains("unterminated string literal"))
+  }
+}
+
+test "the text of a comment ends before CRLF" {
+  toks := lex_tokens("/// a\r\nx // b\r\n// c\r\n")
+  try assert.equal(toks[0].leading_trivia.map(fn(t) { t.text }), ["/// a"])
+  try assert.equal(toks[0].trailing_trivia.map(fn(t) { t.text }), ["// b"])
+  try assert.equal(toks[1].leading_trivia.map(fn(t) { t.text }), ["// c"])
+}
+
+test "a non-marker line ends the block" {
+  toks := lex_tokens("\\\\a\nfoo")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "a")
+  try assert.is_true(toks[1].kind == .Ident)
+  try assert.equal(toks[1].text, "foo")
+}
+
+test "multiline block parses as a binding value on following lines" {
+  src := "query :=\n  \\\\SELECT *\n  \\\\FROM users\n"
+  try assert.equal(parse_diag_count(src), 0)
+}
+
+test "multiline single interpolation" {
+  // \\a ${x} b
+  toks := lex_tokens("\\\\a \${x} b")
+  try assert.is_true(toks[0].kind == .StringStart)
+  try assert.equal(toks[0].text, "a ")
+  try assert.is_true(toks[1].kind == .Ident)
+  try assert.equal(toks[1].text, "x")
+  try assert.is_true(toks[2].kind == .StringEnd)
+  try assert.equal(toks[2].text, " b")
+}
+
+test "multiline interpolation accumulates earlier lines" {
+  // \\a / \\b ${x}
+  toks := lex_tokens("\\\\a\n\\\\b \${x}")
+  try assert.is_true(toks[0].kind == .StringStart)
+  try assert.equal(toks[0].text, "a\nb ")
+  try assert.is_true(toks[1].kind == .Ident)
+  try assert.is_true(toks[2].kind == .StringEnd)
+  try assert.equal(toks[2].text, "")
+}
+
+test "multiline multiple interpolations" {
+  // \\${a} and ${b}!
+  toks := lex_tokens("\\\\\${a} and \${b}!")
+  try assert.is_true(toks[0].kind == .StringStart)
+  try assert.equal(toks[0].text, "")
+  try assert.is_true(toks[1].kind == .Ident)
+  try assert.is_true(toks[2].kind == .StringContinue)
+  try assert.equal(toks[2].text, " and ")
+  try assert.is_true(toks[3].kind == .Ident)
+  try assert.is_true(toks[4].kind == .StringEnd)
+  try assert.equal(toks[4].text, "!")
+}
+
+test "lone dollar in multiline stays literal" {
+  // \\price $5 (no interpolation)
+  toks := lex_tokens("\\\\price $5")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "price $5")
+}
+
+test "interpolation spanning a line break in a multiline block errors" {
+  // \\a ${x  (newline before closing }) -> diagnostic
+  result := lex("\\\\a \${x\n\\\\y}", 0)
+  try assert.is_true(result.diagnostics.len() > 0)
+}
+
+test "L1 lint suggests a single-line string for a one-line block" {
+  // plain content -> cooked string suggestion
+  try assert.str_contains(lex_diag_messages("\\\\hello"), "\"hello\"")
+
+  // backslash content -> raw string suggestion
+  try assert.str_contains(lex_diag_messages("\\\\\\d+"), "r\"\\d+\"")
+
+  // content with a quote -> escaped cooked suggestion
+  try assert.str_contains(lex_diag_messages("\\\\say \"hi\""), "say \\\"hi\\\"")
+}
+
+test "L1 lint does not fire for trailing-newline or multi-line blocks" {
+  // trailing empty marker => has a newline => not single-line
+  try assert.equal(lex_diag_messages("\\\\last\n\\\\"), "")
+
+  // genuinely multi-line
+  try assert.equal(lex_diag_messages("\\\\a\n\\\\b"), "")
+}

@@ -1,0 +1,277 @@
+//! The lint rule `unused-value`.
+
+use @std.testing.assert
+
+use commands.lint
+use compiler.query.analyze
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.programs
+
+// It ends with a function, so that nothing goes on with its last line.
+declarations :=
+  \\type P = .{ x: Int, y: Int }
+  \\type C = { Red, Blue(Int) }
+  \\type Own = .{ n: Int }
+  \\fn eq(a: Own, b: Own) Bool { println("eq") a.n == b.n }
+  \\fn to_string(o: Own) String { println("shown") "own" }
+  \\fn g(n: Int) Int { println("g") n }
+  \\p := P.{ x: 1, y: 2 }
+  \\own := Own.{ n: 1 }
+  \\xs := [1, 2]
+  \\maybe: Int? = .None
+  \\a := 1
+  \\b := 2
+  \\f := 1.5
+  \\yes := true
+  \\s := "s"
+  \\fn opt() Int? { .None }
+  \\
+
+type Report = .{ rule: String, text: String, message: String }
+
+/// What is reported about dropped values in `source`. It stands behind the declarations.
+fn reported(source: String) Vector<Report>!String {
+  text := "${declarations}${source}"
+  id := identity.from_path("/tmp/unused_values/main.tw")
+  documents := overlay.from_documents([.{ identity: id, text, version: .Some(1) }])
+  state := analyze.new_state(programs.base_env, programs.prelude, documents, "/tmp/unused_values")
+  state.lint_mode = true
+  result := analyze.analyze_module(id, programs.base_env, state)
+  errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.kind.message() })
+
+  if errors.len() > 0 {
+    return .Err("${source}: ${errors}")
+  }
+
+  .Ok(
+    collect l in result.lints {
+      f := l.finding
+
+      if f.rule == "unused-value" or f.rule == "unused-must-use" {
+        .{ rule: f.rule, text: text.slice(f.span.start(), f.span.end()), message: f.message }
+      } else {
+        continue
+      }
+    },
+  )
+}
+
+fn finds(source: String, expected: Vector<String>) Void!String {
+  found := (try reported(source)).map(fn(r) {
+    "${r.rule}: ${r.text}"
+  })
+  wanted := expected.map(fn(text) {
+    "unused-value: ${text}"
+  })
+  assert.equal((source, found), (source, wanted))
+}
+
+// Values without an effect.
+kinds := [
+  "a",
+  "5",
+  "1.5",
+  "\"text\"",
+  "true",
+  "p.x",
+  "(a, b)",
+  "[a, b]",
+  "xs",
+  "p",
+  "P.{ x: a, y: 2 }",
+  "Option.Some(a)",
+  "C.Blue(1)",
+  "C.Red",
+  "maybe",
+  "(fn(n: Int) { g(n) })",
+  "\"\${a} and \${xs}\"",
+  "a + b",
+  "a * b - 3",
+  "f / 2.0",
+  "a / 2",
+  "a % 2",
+  "a == b",
+  "s < \"b\"",
+  "xs == [1]",
+  "a < b and yes",
+  "yes or a == b",
+  "a & 3 | b << 1",
+  "~a",
+  "!yes",
+  "-a",
+  "a..b",
+]
+
+test "reports values without an effect wherever they are dropped" {
+  for kind in kinds {
+    for (place, times) in [
+      ("@", 1),
+      ("fn h() Void { @ }", 1),
+      ("fn h() Int {\n  @\n  1\n}", 1),
+      ("fn h() Int { @ return 1 }", 1),
+      ("h := fn() Void { @ }", 1),
+      ("h: fn() Void = fn() { @ }", 1),
+      ("for i in 0..2 { @ }", 1),
+      ("for yes {\n  @\n  break\n}", 1),
+      ("if yes { @ }", 1),
+      ("if yes { @ } else { g(1) }", 1),
+      ("if yes { g(1) } else { @ }", 1),
+      ("case a { 1 => @, _ => { @ } }", 2),
+      ("cond { yes => @, _ => {} }", 1),
+      ("{ @ }", 1),
+      ("defer @", 1),
+      ("defer {\n  g(1)\n  @\n}", 1),
+      ("defer if yes { @ } else { @ }", 2),
+      ("h := collect i in 0..2 {\n  @\n  i\n}", 1),
+    ] {
+      expected := collect _ in 0..times {
+        kind
+      }
+      try finds(place.replace("@", kind), expected)
+    }
+  }
+}
+
+test "does not report them where they are used" {
+  for kind in kinds {
+    for place in [
+      "h := @",
+      "_ := @",
+      "fn h() { @ }",
+      "h := fn() { @ }",
+      "h := if yes { @ } else { @ }",
+      "h := collect _ in 0..2 { @ }",
+      "h := { @ }",
+    ] {
+      try finds(place.replace("@", kind), [])
+    }
+  }
+}
+
+test "reports an operator whose result is dropped, also of a call" {
+  for (source, expected) in [
+    ("g(1) - a", ["g(1) - a"]),
+    ("a + g(1) * 2", ["a + g(1) * 2"]),
+    ("g(1) == 2", ["g(1) == 2"]),
+    ("xs[5] < 1", ["xs[5] < 1"]),
+    ("g(1) & 1", ["g(1) & 1"]),
+    ("-g(1)", ["-g(1)"]),
+    ("g(1) / 2", ["g(1) / 2"]),
+    // The operator begins a line, and what is reported begins with it.
+    ("g(1)\n-a", ["-a"]),
+    ("g(1)\n  // why\n\n  + a", ["+ a"]),
+    ("fn h() Int { g(1) g(2) }\nh()\n-a * 2", ["-a * 2"]),
+    ("g(1)\n-a\n+ g(2)", ["-a"]),
+    ("a + g(1)\n* 3", ["* 3"]),
+    ("g(1) // -\n  == a", ["== a"]),
+  ] {
+    try finds(source, expected)
+  }
+}
+
+// The checker looks at each of these more than once.
+test "reports a value once" {
+  for source in [
+    "fn outer() { inner() }\nfn inner() {\n  a\n  g(1)\n}",
+    "fn h(n: Int) {\n  a\n  if n == 0 { 0 } else { h(n - 1) }\n}",
+    "k := h()\nfn h() {\n  a\n  l()\n}\nfn l() { [1] }",
+    "h := xs.fold(0, fn(sum, x) {\n  a\n  sum + x\n})",
+    // `first` can be checked only when `later` has told what is in `c`.
+    "c := Cell.new([])\nfn first() Int {\n  a\n  c.get()[0].len()\n}\nfn later() Void { c.set([\"s\"]) }",
+    "h := { a 1 } == { 2 }",
+    "h := .None == { a maybe }",
+  ] {
+    try finds(source, ["a"])
+  }
+}
+
+// Something can happen, or the program can stop, or there is no value.
+test "does not report what can have an effect or stop the program" {
+  for source in [
+    "g(1)",
+    "a\n  .to_string()",
+    "xs[0]",
+    "xs[5]",
+    "xs.len()",
+    "a / b",
+    "a % b",
+    "a / 0",
+    "a / -1",
+    "g(1) / b",
+    "a + xs[0] / b == 1 and g(1) == 1",
+    "yes and g(1) == 1",
+    "g(1) == 1 or yes",
+    "[g(1)]",
+    "(a, g(1))",
+    "P.{ x: g(1), y: 2 }",
+    "\"\${g(1)}\"",
+    "g(1)..2",
+    "!(yes and g(1) == 1) or yes",
+    "own == own",
+    "g(1) == 1 and own != own",
+    "[own] == [own]",
+    "\"\${own}\"",
+    "a = 2",
+    "a = -b",
+    "{}",
+    "nothing := {}\nnothing",
+    "type N = Void\nnothing: N = {}\nnothing",
+    "if yes { g(1) }",
+    "for i in 0..2 {}",
+    "error(\"stop\")",
+    "fn h(k: Int) Void { return }\nh(1)",
+    "n := Cell.new(1)\nn.update(fn(k) { k + 1 })",
+    "fn h() Int!String {\n  try Result.Ok(1)\n  .Ok(1)\n}",
+  ] {
+    try finds(source, [])
+  }
+}
+
+// A dropped `Option` or `Result` is one finding.
+test "reports a dropped option or result once" {
+  for (source, expected) in [
+    ("opt()", "unused-must-use: opt()"),
+    ("maybe", "unused-value: maybe"),
+    ("Option.Some(g(1))", "unused-must-use: Option.Some(g(1))"),
+    ("Option.Some(1)", "unused-value: Option.Some(1)"),
+    ("defer maybe", "unused-value: maybe"),
+    ("defer Option.Some(1)", "unused-value: Option.Some(1)"),
+  ] {
+    found := (try reported(source)).map(fn(r) {
+      "${r.rule}: ${r.text}"
+    })
+    try assert.equal((source, found), (source, [expected]))
+  }
+}
+
+test "says what the line above has to do with it" {
+  alone := "this value is not used, and computing it has no effect"
+  lost := "nothing uses the result of this operator"
+
+  for (source, expected) in [
+    // A missing `+`, on one line and on two.
+    ("total := a b", alone),
+    ("total := a\nb", alone),
+    ("fn area(w: Int, h: Int) Int { w h }", alone),
+    ("g(1) - a", lost),
+    (
+      "g(1)\n-a",
+      "a line that starts with `-` goes on with the line above, and nothing uses the result; for a value of its own, write `(-a)`",
+    ),
+    (
+      "g(1)\n-(a + b\n  + 3)",
+      "a line that starts with `-` goes on with the line above, and nothing uses the result; for a value of its own, write `(-x)`",
+    ),
+    (
+      "g(1)\n+ a",
+      "a line that starts with `+` goes on with the line above, and nothing uses the result",
+    ),
+    ("(a\n  + b)", alone),
+  ] {
+    try assert.equal(
+      (source, (try reported(source)).map(fn(r) { r.message })),
+      (source, [expected]),
+    )
+  }
+}

@@ -1,0 +1,112 @@
+use @std.path
+use @std.testing.assert
+
+test "is_absolute detects leading slash" {
+  try assert.is_true(path.is_absolute("/usr/bin"))
+  try assert.is_false(path.is_absolute("usr/bin"))
+  try assert.is_false(path.is_absolute(""))
+}
+
+test "join two segments" {
+  try assert.equal(path.join("a", "b"), "a/b")
+  try assert.equal(path.join("a/", "b"), "a/b")
+  try assert.equal(path.join("a", "/b"), "a/b")
+  try assert.equal(path.join("a/", "/b"), "a/b")
+}
+
+test "join with empty segment" {
+  try assert.equal(path.join("", "b"), "b")
+  try assert.equal(path.join("a", ""), "a")
+}
+
+test "join_all combines multiple parts" {
+  parts: Vector<String> = ["usr", "local", "bin"]
+  try assert.equal(path.join_all(parts), "usr/local/bin")
+}
+
+test "join_all with single part" {
+  parts: Vector<String> = ["only"]
+  try assert.equal(path.join_all(parts), "only")
+}
+
+test "join_all empty returns empty" {
+  parts: Vector<String> = []
+  try assert.equal(path.join_all(parts), "")
+}
+
+test "dirname of nested path" {
+  try assert.equal(path.dirname("/usr/local/bin"), "/usr/local")
+  try assert.equal(path.dirname("/usr"), "/")
+  try assert.equal(path.dirname("a/b"), "a")
+}
+
+test "dirname of bare name returns dot" {
+  try assert.equal(path.dirname("file.txt"), ".")
+  try assert.equal(path.dirname(""), ".")
+}
+
+test "basename extracts filename" {
+  try assert.equal(path.basename("/usr/local/bin"), "bin")
+  try assert.equal(path.basename("a/b.txt"), "b.txt")
+  try assert.equal(path.basename("solo"), "solo")
+}
+
+test "basename of empty is empty" {
+  try assert.equal(path.basename(""), "")
+}
+
+test "stem strips extension" {
+  try assert.equal(path.stem("file.txt"), "file")
+  try assert.equal(path.stem("/a/b.tar.gz"), "b.tar")
+  try assert.equal(path.stem("noext"), "noext")
+}
+
+test "extension extracts dot suffix" {
+  try assert.equal(path.extension("file.txt"), ".txt")
+  try assert.equal(path.extension("archive.tar.gz"), ".gz")
+  try assert.equal(path.extension("noext"), "")
+  try assert.equal(path.extension("a/.."), "")
+  try assert.equal(path.stem("a/.."), "..")
+  try assert.equal(path.extension(".profile"), "")
+}
+
+test "normalize removes dot segments" {
+  try assert.equal(path.normalize("a/./b"), "a/b")
+  try assert.equal(path.normalize("a/b/../c"), "a/c")
+  try assert.equal(path.normalize("./a"), "a")
+}
+
+test "normalize collapses double slashes" {
+  try assert.equal(path.normalize("a//b//c"), "a/b/c")
+  try assert.equal(path.normalize("/a/b/"), "/a/b")
+  try assert.equal(path.normalize("a/b/.."), "a")
+  try assert.equal(path.normalize("a/b/."), "a/b")
+  try assert.equal(path.normalize("/.a/..b/c./.../d.e"), "/.a/..b/c./.../d.e")
+}
+
+test "normalize absolute path stays absolute" {
+  try assert.equal(path.normalize("/a/b/../c"), "/a/c")
+  try assert.equal(path.normalize("/.."), "/")
+  try assert.equal(path.normalize("/a/../../b"), "/b")
+}
+
+test "normalize relative dotdot preserved" {
+  try assert.equal(path.normalize("../a"), "../a")
+  try assert.equal(path.normalize("../../a"), "../../a")
+}
+
+test "normalize empty and dot" {
+  try assert.equal(path.normalize(""), ".")
+  try assert.equal(path.normalize("."), ".")
+  try assert.equal(path.normalize("/"), "/")
+}
+
+test "names that are not ASCII" {
+  try assert.equal(path.dirname("docs/café.txt"), "docs")
+  try assert.equal(path.basename("日本/é.tw"), "é.tw")
+  try assert.equal(path.stem("日本/é.tw"), "é")
+  try assert.equal(path.extension("日本.é"), ".é")
+  try assert.equal(path.join("café", "日本"), "café/日本")
+  try assert.equal(path.normalize("日本/../é/./x"), "é/x")
+  try assert.is_false(path.is_absolute("é"))
+}

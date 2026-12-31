@@ -21,7 +21,7 @@ MODULES = 'compiler/module_compiler.tw'
 EMIT = 'compiler/codegen/emit.tw'
 CODEGEN = 'compiler/codegen/codegen.tw'
 
-SUITES = ['one_field', 'fixture_output', 'contract_method', 'lib_export']
+SUITES = ['one_field', 'fixture_output', 'tests/programs/contract_method.tw', 'tests/compiler/lib_export.tw']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [

@@ -226,30 +226,36 @@ fn assert_deferred_reads(elem: String) Result<Void, String> {
   assert_results(elem, code.replace("Elem", elem))
 }
 
-test "accesses to one vector share a check" {
-  for c in covered_cases() {
-    try assert_covered(c.src, c.accesses, c.accesses).map_err(fn(e) {
-      "${c.name}: ${e}"
-    })
-  }
+fn named(name: String, result: Result<Void, String>) Result<Void, String> {
+  result.map_err(fn(why) {
+    "${name}: ${why}"
+  })
 }
 
-test "reads after code that reads another field" {
-  for elem in ["Int", "Float"] {
-    for c in codes_between() {
-      try assert_reads_after(elem, c).map_err(fn(e) {
-        "${elem}, ${c.name}: ${e}"
-      })
-    }
-  }
+test "accesses that share one check" {
+  try assert.all(collect c in covered_cases() {
+    named(c.name, assert_covered(c.src, c.accesses, c.accesses))
+  })
 }
 
-test "deferred reads" {
-  for elem in ["Int", "Float"] {
-    try assert_deferred_reads(elem).map_err(fn(e) {
-      "${elem}: ${e}"
-    })
-  }
+test "reads of Int after code that reads another field" {
+  try assert.all(collect c in codes_between() {
+    named(c.name, assert_reads_after("Int", c))
+  })
+}
+
+test "reads of Float after code that reads another field" {
+  try assert.all(collect c in codes_between() {
+    named(c.name, assert_reads_after("Float", c))
+  })
+}
+
+test "deferred reads of Int" {
+  try assert_deferred_reads("Int")
+}
+
+test "deferred reads of Float" {
+  try assert_deferred_reads("Float")
 }
 
 test "a vector that is kept elsewhere is written with a check" {

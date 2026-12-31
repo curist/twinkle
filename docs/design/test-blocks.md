@@ -294,7 +294,10 @@ in the same way, so a test starts fewer threads. Marks are in tables beside the 
 2. **Done, but for the folder for temporary files.** `twk test` finds the files, chooses before compiling, and runs each test in an instance of its own on Wasm.
    The instances are in a process beside `twk`, see [the host interface](../internals/host-abi.md#tests)
 3. **Done.** Native `twk test`, with a split for each test and as many at the same time as there are processors
-4. A chapter in the guide on how to write a good test. Move the suites of the compiler whose tests belong to one file
+4. **Begun.** Move the suites of the compiler. Those whose tests belong to one module are next to its code, below a heading `Tests` at the end of the
+   file, together with the imports that only they use. The others are files below boot/tests. A suite stays for tests that run alone and for those that
+   are made while they run. `boot/tests/every_suite.tw` checks that no suite is forgotten meanwhile. At the end, a chapter in the guide on how to
+   write a good test
 
 ## Others
 
