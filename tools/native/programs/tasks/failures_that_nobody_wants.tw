@@ -16,6 +16,6 @@ Task.spawn(fn() {
   }
 })
 handled := Task.spawn(fn() Int { error("handled") })
-handled.try_await()
+_ := handled.try_await()
 println("end")
-done.send(true)
+_ := done.send(true)

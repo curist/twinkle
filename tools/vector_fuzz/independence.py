@@ -49,7 +49,7 @@ UNRELATED = {
     'closure': 'fn other() Int { xs := mk(3)  f := fn(i: Int) ELEM { xs[i] }  if f(0) == VALUE { 1 } else { 2 } }',
     'function value': 'fn other() Int { fs: Vector<fn(Int) Vector<ELEM>> = [mk]  fs[0](3).len() }',
     'argument of a function value': 'fn other() Int { fs: Vector<fn(Vector<ELEM>, ELEM) Int> = [count]  fs[0](mk(3), VALUE) }',
-    'channel': 'fn other() Int { ch: Channel<Vector<ELEM>> = Channel.bounded(1)  t := Task.spawn(fn() { ch.send(mk(3))  ch.close() })  n := 0  for xs in ch { n = n + xs.len() }  t.await()  n }',
+    'channel': 'fn other() Int { ch: Channel<Vector<ELEM>> = Channel.bounded(1)  t := Task.spawn(fn() { _ := ch.send(mk(3))  ch.close() })  n := 0  for xs in ch { n = n + xs.len() }  t.await()  n }',
     'task': 'fn other() Int { t := Task.spawn(fn() { mk(3) })  t.await().len() }',
     'generic code': 'fn same<A>(a: A) A { a }\nfn other() Int { same(mk(3)).slice(1, 3).concat(mk(2)).map(fn(x) { same(x) }).len() }',
     'global': 'kept := mk(3)\nfn other() Int { kept.len() }',

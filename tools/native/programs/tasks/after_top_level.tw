@@ -9,7 +9,7 @@ Task.spawn(fn() {
   c: Channel<Int> = Channel.bounded(1)
   sum := 0
   for i in 0..100 {
-    c.send(i)
+    _ := c.send(i)
     case c.recv() {
       .Some(v) => {
         sum = sum + v

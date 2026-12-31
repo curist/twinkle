@@ -113,7 +113,7 @@ for round in 0..4 {
     Task.spawn(fn() { work(4 + n) })
   }
   for n in 0..6 {
-    gate.send(tree("sent${n}", 2))
+    _ := gate.send(tree("sent${n}", 2))
     Task.yield()
   }
   println(
