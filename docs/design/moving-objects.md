@@ -12,6 +12,9 @@ several blocks in a row.
 | `twk-native build boot/main.tw` | 1000 | 400 |
 | `twk-native check boot/main.tw` | 300 | 200 |
 
+The language server that opens `boot/compiler/checker.tw` and gets a few edits holds up to 615 MB. It ended with `out of memory` even with 1600, and runs with 900. Mostly the array of a growing dict found no place: it has
+32,776 bytes, 8 more than a block, so it needs two empty ones in a row. At the first such moment 477 of 1200 MB were in use.
+
 Near the limit most of the work is collecting: the build needs 45 G instructions without a limit, 48 G with 800 MB, 61 G with 500 and 95 G with 400. It moved seven times there, about 3000 blocks each time.
 
 **What it costs.** One move needs about 0.5 G instructions in that build and 0.2 G in the check, where 300 and 65 MB of blocks become empty each time. A program that does not move only pays for the pins, which is less than what two runs of the compiler differ by.
@@ -168,6 +171,8 @@ a stack is shown to the collector in place of the stack, with the state at its e
 
 - **A forgotten place.** This is the main risk, see above.
 - **Clang keeps an address outside of the object**, for example for a loop that reads `a[i + 2]`. The [contract](native-backend.md#finding-the-roots) forbids it, and only programs that move at every collection show it.
+- **What short holes take is not won back.** An object only goes to a hole of at least 128 bytes in a block that stays, so the shorter ones in there remain. With 800 MB the language server sometimes ends with 609 in use, and then no block could be emptied any more.
+  A move into empty blocks would use that memory too. It needs some blocks in reserve, as Immix has them.
 - **Rarely used code.** It only runs near the limit, so tests force it.
 - **Later:** collections of new objects only (sticky marks) need the same tables. Moving would stay a part of complete collections.
 
@@ -183,7 +188,7 @@ ones, and a word on a stack that leads to one of them would keep nearly everythi
 | `tools/native/moving_check.py` | Several threads that share few stacks, and mistakes in the part of the runtime |
 | `tools/native/places_check.py` | The search above |
 | `tools/native/shared_heap_check.py`, `parallel_check.py` | Threads that make and drop objects while others move them, also with the thread sanitizer |
-| `tools/native/limit_check.py` | `gaps` runs with 64 MB, of which it holds 15. It needed 90 |
+| `tools/native/limit_check.py` | `gaps` runs with 64 MB, of which it holds 15. It needed 90. `dicts` is the case of the language server in a small form: half of the memory is in use, and it needed 66 MB in place of 62 |
 
 ## Moving earlier
 

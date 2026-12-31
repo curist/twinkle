@@ -44,11 +44,15 @@ static void choose_size(void) {
   heap_size = (size_t)mb << 20;
 }
 
+// For the message, which only comes after a move: what was in use after the last one, and how large the object is that somebody wants. It can also be a
+// large object that finds no place although much is free, and then only these numbers show it.
+static size_t in_use, wanted;
+
 _Noreturn void tw_out_of_memory(void) {
-  char message[200];
+  char message[240];
 #ifdef TW_COLLECTOR
-  snprintf(message, sizeof message, "out of memory: the program holds too much for %zu MB (TW_HEAP_MB sets another limit)",
-           heap_size >> 20);
+  snprintf(message, sizeof message, "out of memory: the program holds too much for %zu MB (TW_HEAP_MB sets another limit). "
+           "%.1f MB are in use, and an object of %zu bytes finds no room", heap_size >> 20, (double)in_use / 0x1p20, wanted);
 #else
   snprintf(message, sizeof message, "out of memory: the program used up %zu MB, and never frees any (TW_HEAP_MB sets another limit)",
            heap_size >> 20);
@@ -255,7 +259,7 @@ static __attribute__((noinline)) void move_objects(void) {
   stats.moves++;
   stats.blocks_left += (uint64_t)tw_collector_move(heap);
   each_place(change_place, change_place, no_words);
-  tw_collector_end_move(heap);
+  in_use = (size_t)tw_collector_end_move(heap);
   if (options.check) {
     tw_collector_fill_dead(heap);
     int64_t broken = tw_collector_broken_object(heap);
@@ -271,6 +275,7 @@ static __attribute__((noinline)) void move_objects(void) {
 
 // Null if there has to be a collection first. For those who have the lock.
 static void *allocate_locked(size_t size) {
+  wanted = size;
   struct tw_room *room = &TW_STATE->room;
   return (void *)tw_collector_allocate(heap, room->thread->in_collector, (int64_t)&room->next, (int64_t)limit_of(room), (int64_t)size);
 }
