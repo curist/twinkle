@@ -4,7 +4,13 @@
 use @std.testing as runner
 
 use .suites.debug_lines_suite
+use .suites.files_in_parts_suite
 use .suites.parts_output_suite
 use .suites.parts_suite
 
-runner.run_all([parts_suite.suite(), parts_output_suite.suite(), debug_lines_suite.suite()])
+runner.run_all([
+  files_in_parts_suite.suite(),
+  parts_suite.suite(),
+  parts_output_suite.suite(),
+  debug_lines_suite.suite(),
+])

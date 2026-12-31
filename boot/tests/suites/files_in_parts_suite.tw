@@ -1,0 +1,121 @@
+//! What is read of a program does not depend on how many tasks read it: the modules, their order and ids, and what is wrong with them.
+
+use @std.path
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.base_env.{builtin_env}
+use compiler.query.analyze
+use compiler.query.analyze.{AnalysisState, Discovery}
+use compiler.query.cache
+use lib.source.diagnostics as diag
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.in_parts.{backwards, in_parts, runs_of}
+
+files := "boot/tests/fixtures/parts/files"
+
+fn state() AnalysisState {
+  analyze.new_state(builtin_env(), cache.empty(), overlay.empty(), "boot")
+}
+
+fn discover(state: AnalysisState) Discovery {
+  analyze.discover_closure(identity.from_path("${files}/main.tw"), state)
+}
+
+// The files of the program, without the library.
+fn own_names(paths: Vector<String>) Vector<String> {
+  paths.filter(fn(p) { p.contains(files) }).map(path.stem)
+}
+
+fn messages(d: Discovery) Vector<String> {
+  collect found in d.diagnostics {
+    at := diag.span(found.kind)
+    "${path.stem(found.identity.path)} ${found.stage} ${at.file_id} ${at.start}-${at.end}: ${diag.message(
+      found.kind,
+    )}"
+  }
+}
+
+fn all_of(d: Discovery) Vector<String> {
+  edges := collect from, to in d.edges {
+    "${from} uses ${to.join(" ")}"
+  }
+  ids := collect file, id in d.state.cache.file_ids {
+    "${id} is ${file}"
+  }
+  read := collect file, input in d.state.inputs {
+    uses := input.dep_plan.dependencies.map(fn(u) {
+      "${u.label} ${u.span.file_id} ${u.span.start}"
+    })
+    "${file} has ${input.source_hash} and ${input.parsed.module.items.len()} items, and imports ${uses.join(
+      " ",
+    )}"
+  }
+  d.order.concat(edges).concat(d.failed.keys()).concat(ids).concat(read).concat(messages(d))
+}
+
+// The order is that of the imports, each with all that it uses. A file that cannot be read is an error at the first import.
+fn test_order() Result<Void, String> {
+  d := discover(state())
+  try assert.equal(
+    own_names(d.order),
+    ["main", "early", "deep", "no_syntax", "folder", "no_import", "shared", "cycle_a", "cycle_b"],
+  )
+  try assert.equal(own_names(d.failed.keys()), ["no_syntax", "folder", "no_import"])
+  found := messages(d)
+  no_syntax := d.state.cache.file_ids["${files}/no_syntax.tw"].unwrap()
+  try assert.equal(found.len(), 4)
+  try assert.equal(found[0], "no_syntax parse ${no_syntax} 24-24: expected expression")
+  try assert.equal(found[1], "no_syntax parse ${no_syntax} 24-24: expected ')'")
+  try assert.str_starts_with(found[2], "deep source ")
+  try assert.str_contains(found[2], "Cannot read")
+  try assert.str_starts_with(found[3], "no_import import ")
+  assert.str_contains(found[3], "Cannot resolve module '.nothing_here'")
+}
+
+fn test_same() Result<Void, String> {
+  find := fn() { all_of(discover(state())) }
+  want := in_parts(1, find)
+  for tasks in [2, 7] {
+    try assert.equal(in_parts(tasks, find), want)
+    try assert.equal(backwards(tasks, find), want)
+  }
+  .Ok
+}
+
+fn test_divided() Result<Void, String> {
+  s := state()
+  runs := runs_of(
+    4,
+    fn() {
+      _ := discover(s)
+    },
+  )
+  assert.ok(runs > 1, "one task reads all files")
+}
+
+// A server does not wait for the end when somebody has typed on.
+fn test_outdated() Result<Void, String> {
+  read := Cell.new(0)
+  s := state()
+    .with_progress(fn(ev) {
+      case ev.stage {
+        .Parsing => read.update(fn(n) { n + 1 }),
+        _ => {},
+      }
+    })
+    .with_end(fn() { read.get() >= 3 })
+  d := in_parts(1, fn() { discover(s) })
+  try assert.equal(read.get(), 3)
+  assert.equal(d.state.inputs.len(), 3)
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("files in parts")
+    .test("order", test_order)
+    .test("the same with several tasks", test_same)
+    .test("reading is divided", test_divided)
+    .test("an outdated search ends", test_outdated)
+}

@@ -31,11 +31,12 @@ pub fn text(c: Cursor) String {
   }
 }
 
+/// Where the cursor is. After an error it can be behind the end of the file, which counts as the end.
 pub fn span(c: Cursor) Span {
-  if c.pos < 0 or c.pos >= c.tokens.len() {
+  if c.tokens.is_empty() {
     span.new(0, 0, 0)
   } else {
-    c.tokens[c.pos].span
+    c.tokens[c.pos.min(c.tokens.len() - 1)].span
   }
 }
 

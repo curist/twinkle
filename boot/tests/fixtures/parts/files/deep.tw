@@ -1,0 +1,6 @@
+use .no_syntax
+use .folder
+use .no_import
+use .shared
+
+pub x := shared.x
