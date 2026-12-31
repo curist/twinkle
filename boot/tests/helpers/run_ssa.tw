@@ -1,8 +1,9 @@
 //! Calculates what a function in SSA form gives, for tests. Slow, and simple enough to be believed.
 
+use compiler.codegen.native.objects.{InState, bytes_of}
 use compiler.codegen.native.ssa.{
-  Arithmetic, BlockId, Callee, Comparison, FloatArithmetic, Function, Kind, OneOperand, Op,
-  TrapReason, Value,
+  Address, Arithmetic, BlockId, Callee, Comparison, FloatArithmetic, Function, Kind, OneOperand, Op,
+  TrapReason, Value, Width,
 }
 
 /// Numbers of 32 bits are here with their sign.
@@ -11,6 +12,75 @@ pub type Number = { I(Int), F(Float) }
 pub type Outcome = { Gives(Vector<Number>), Trapped(TrapReason) }
 
 pub type Program = Dict<String, Function>
+
+/// Every place by its address, with how much was written there. Whoever reads something that nobody has written, or only a part of it, has made a mistake.
+pub type Memory = .{ at: Dict<Int, (Width, Number)>, globals: Dict<String, Int>, next: Int }
+
+last_of_stack := (1 << 40) - 1
+
+// So that some objects find room there, some fill it, and others need a call.
+room := 96
+
+first_object := 1 << 32
+
+// Behind some memory that belongs to nobody.
+first_by_call := first_object + 1024
+
+fn in_state(what: InState) Int {
+  last_of_stack + what.place_in_state()
+}
+
+pub fn new_memory() Memory {
+  Memory.{ at: Dict.new(), globals: Dict.new(), next: first_by_call }
+    .write(in_state(.NextObject), .Bytes8, .I(first_object))
+    .write(in_state(.EndOfRoom), .Bytes8, .I(first_object + room))
+}
+
+fn write(m: Memory, at: Int, width: Width, n: Number) Memory {
+  size := bytes_of(width)
+  if at + size > first_object + room and at < first_by_call and at >= first_object {
+    error("${at} is written, which is behind the room")
+  }
+  for i in 1..8 {
+    reaches := case m.at[at - i] {
+      .Some((before, _)) => bytes_of(before) > i,
+      .None => false,
+    }
+    if reaches or i < size and m.at.has(at + i) {
+      error("what is written to ${at} overlaps with something else")
+    }
+  }
+  n = case width {
+    .Byte1 => .I(int(n) & 0xFF),
+    _ => n,
+  }
+  m.at[at] = (width, n)
+  m
+}
+
+fn read(m: Memory, at: Int, width: Width) Number {
+  case m.at[at] {
+    .Some((written, n)) => cond {
+      written == width => n,
+      // The type in the header of an object.
+      written == .Bytes8 and width == .Bytes4 => .I(with_sign(int(n))),
+      _ => error("a part of what was written to ${at} is read"),
+    },
+    .None => error("nobody has written to ${at}"),
+  }
+}
+
+/// Globals have places far from everything else.
+fn address_of(m: Memory, symbol: String) (Memory, Int) {
+  case m.globals[symbol] {
+    .Some(at) => (m, at),
+    .None => {
+      at := (1 << 36) + 8 * m.globals.len()
+      m.globals[symbol] = at
+      (m, at)
+    },
+  }
+}
 
 pub fn same(a: Number, b: Number) Bool {
   case a {
@@ -66,6 +136,15 @@ fn from_bool(b: Bool) Number {
 most_blocks := 20000000
 
 pub fn run(program: Program, name: String, args: Vector<Number>) Outcome {
+  (_, outcome) := run_in(new_memory(), program, name, args)
+  outcome
+}
+
+/// The same with memory that was used before.
+pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Number>) (
+  Memory,
+  Outcome,
+) {
   f := program[name].unwrap()
   values := Vector.make(f.kinds.len(), Number.I(0))
   at := BlockId.{ id: 0 }
@@ -77,13 +156,31 @@ pub fn run(program: Program, name: String, args: Vector<Number>) Outcome {
     }
     for step in block.steps {
       case step.op {
-        .Call(callee, args) => case run(program, called(callee), args.map(fn(v) { values[v.id] })) {
-          .Gives(results) => {
-            for v, i in step.results {
-              values[v.id] = results[i]
-            }
-          },
-          .Trapped(reason) => return .Trapped(reason),
+        .Call(callee, args) => {
+          arguments := args.map(fn(v) { values[v.id] })
+          (after, outcome) := case callee {
+            .OfC(sym) => called_in_c(memory, sym, arguments),
+            _ => run_in(memory, program, called(callee), arguments),
+          }
+          memory = after
+          case outcome {
+            .Gives(results) => {
+              for v, i in step.results {
+                values[v.id] = results[i]
+              }
+            },
+            .Trapped(reason) => return (memory, .Trapped(reason)),
+          }
+        },
+        .Read(place, width, _) => values[step.results[0].id] = memory.read(
+          address(place, values),
+          width,
+        ),
+        .Write(place, width, v) => memory = .write(address(place, values), width, values[v.id]),
+        .AddressOf(symbol) => {
+          (after, at) := memory.address_of(symbol)
+          memory = after
+          values[step.results[0].id] = .I(at)
         },
         _ => values[step.results[0].id] = calculated(
           f,
@@ -115,7 +212,7 @@ pub fn run(program: Program, name: String, args: Vector<Number>) Outcome {
           other
         }
       },
-      .Return(vs) => return .Gives(vs.map(fn(v) { values[v.id] })),
+      .Return(vs) => return (memory, .Gives(vs.map(fn(v) { values[v.id] }))),
       .TailCall(callee, args) => {
         // As a loop, so that a long chain of calls needs no stack here either.
         arguments := args.map(fn(v) { values[v.id] })
@@ -124,11 +221,35 @@ pub fn run(program: Program, name: String, args: Vector<Number>) Outcome {
         incoming = arguments
         at = .{ id: 0 }
       },
-      .Trap(reason) => return .Trapped(reason),
+      .Trap(reason) => return (memory, .Trapped(reason)),
       .Never => error("the end of ${name} was reached"),
     }
   }
   error("${name} does not come to an end")
+}
+
+fn address(at: Address, values: Vector<Number>) Int {
+  index := case at.index {
+    .Some(i) => int(values[i.id]) * at.scale,
+    .None => 0,
+  }
+  int(values[at.base.id]) + index + at.offset
+}
+
+fn called_in_c(m: Memory, sym: String, args: Vector<Number>) (Memory, Outcome) {
+  case sym {
+    "tw_allocate_slowly" => {
+      at := m.next
+      size := int(args[0])
+      behind := int(m.read(in_state(.NextObject), .Bytes8)) + size
+      if behind <= int(m.read(in_state(.EndOfRoom), .Bytes8)) {
+        error("a call for ${size} bytes, for which there is room")
+      }
+      m.next = m.next + size
+      (m, .Gives([.I(at)]))
+    },
+    _ => error("a call of ${sym}"),
+  }
 }
 
 fn called(callee: Callee) String {
@@ -161,9 +282,10 @@ fn calculated(f: Function, op: Op, kind: Kind, value: fn(Value) Number) Number {
     } else {
       value(b)
     },
-    .AddressOf(_) => error("no memory here"),
-    .Read(_, _, _) => error("no memory here"),
-    .Write(_, _, _) => error("no memory here"),
+    .LastOfStack => .I(last_of_stack),
+    .AddressOf(_) => error("a name is no calculation"),
+    .Read(_, _, _) => error("memory is no calculation"),
+    .Write(_, _, _) => error("memory is no calculation"),
     .Call(_, _) => error("a call is no calculation"),
   }
 }
@@ -241,6 +363,8 @@ fn converted(op: OneOperand, n: Number) Number {
     .WithSign => .I(int(n)),
     .WithZeros => .I(int(n) & 0xFFFFFFFF),
     .InReference => .I(int(n) & 0xFFFFFFFF),
+    .AsAddress => n,
+    .AsReference => n,
     .ToFloat => .F(int(n).to_float()),
     .ToInt => .I(float(n).to_int()),
     .Bits => .I(float(n).bits()),

@@ -5,11 +5,14 @@
 
 boot/tests/make_machine_code.tw writes the files. For each choice of registers that may be given away:
 
-- `NAME.code` and `NAME.calls`, which tools/native/machine_code/run.c puts into memory and calls. The choices with few registers are there
-  so that much goes to the stack.
-- `expected.txt` has what a slow evaluator of SSA gives for the same calls: the programs of boot/tests/helpers/numbers.tw, and random
+- `NAME.code` and `NAME.plan`, which tools/native/machine_code/program.c puts into memory and calls, with the runtime and the collector of every
+  program. The choices with few registers are there so that much goes to the stack.
+- `expected.txt` has what a slow evaluator of SSA gives for the same calls: the programs of boot/tests/helpers/numbers.tw and records.tw, and random
   functions.
 - `program.tw` makes the calls of the programs. Wasm and C have to give the same, with the same reasons for traps.
+
+Our code runs once as usual, and again with a collection at each allocation, or at some, after which objects move. The collector then checks each
+object and writes over all memory that is free. So a reference that it cannot see leads to an object that is gone.
 
 The random functions are compared with Wasm by boot/tests/suites/machine_code_suite.tw.
 
@@ -18,6 +21,9 @@ The random functions are compared with Wasm by boot/tests/suites/machine_code_su
 import argparse
 import os
 import platform
+import re
+import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -27,10 +33,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(f'{HERE}/../..')
 LIMIT = 100
 REGISTERS = ['all', 'few', 'lost_in_calls', 'kept_in_calls']
+COLLECTIONS = {
+    'as usual': {},
+    'a collection at each allocation': {'TW_GC_EVERY': '1', 'TW_GC_CHECK': '1'},
+    'at each allocation, and objects move': {'TW_GC_EVERY': '1', 'TW_GC_CHECK': '1', 'TW_GC_MOVE': '1'},
+    'at each third one, and objects move': {'TW_GC_EVERY': '3', 'TW_GC_CHECK': '1', 'TW_GC_MOVE': '1'},
+}
+
+sys.path.insert(0, f'{HERE}/machine_code')
+from loader import build_loader  # noqa: E402
 
 
-def output(command, codes=(0,)):
-    p = subprocess.run(command, capture_output=True, text=True, timeout=LIMIT)
+def output(command, codes=(0,), env=None):
+    p = subprocess.run(command, capture_output=True, text=True, timeout=LIMIT, env={**os.environ, **(env or {})})
     if p.returncode not in codes:
         sys.exit(f'{" ".join(command)}: {p.returncode}\n{p.stdout[-2000:]}{p.stderr[-4000:]}')
     return p.stdout, p.stderr
@@ -52,10 +67,16 @@ def differences(what, got, expected, calls):
     return 1
 
 
-def backend(what, command, expected, traps):
+def backend(what, command, expected, traps, env=None):
     """The calls that do not trap in one program, and each of the others in one of its own."""
-    out, _ = output([*command, 'all'])
+    out, said = output([*command, 'all'], env={'TW_GC_STATS': '1', **env} if env else None)
     failed = differences(what, out.splitlines(), [e for i, e in enumerate(expected) if i not in traps], [])
+    if env and not re.search(r'^collections: [1-9]', said, re.M):
+        print(f'FAILED {what}: there was no collection')
+        failed += 1
+    if env and 'TW_GC_MOVE' in env and not re.search(r'objects moved: [1-9]', said):
+        print(f'FAILED {what}: no object has moved')
+        failed += 1
     for i in traps:
         out, error = output([*command, str(i)], codes=(1,))
         reason = expected[i].removeprefix('trap ')
@@ -63,11 +84,6 @@ def backend(what, command, expected, traps):
             print(f'FAILED {what}: call {i} should end with "{reason}", and says {out}{error}')
             failed += 1
     return failed
-
-
-def last_trap(expected):
-    """Behind the calls of the programs. Random functions do not trap, and come later."""
-    return max(i for i, e in enumerate(expected) if e.startswith('trap ')) + 1
 
 
 def mistakes(run, folder, expected):
@@ -82,9 +98,10 @@ def mistakes(run, folder, expected):
         'a register that the caller needs is not loaded':
             lambda w: 0xd503201f if w & 0xffc003e0 == 0xf94003e0 and w & 31 >= 19 else None,
     }
-    # In the programs, where nearly all code is run.
-    starts = [int(line.split()[0]) // 4 for line in lines(f'{folder}/all.calls')]
-    end = max(starts[:last_trap(expected)])
+    # In the programs, where nearly all code is run. The random functions come behind them.
+    starts = [int(line.split()[1]) // 4 for line in lines(f'{folder}/all.plan') if re.match('call |trap ', line)]
+    end = max(starts[:program_calls(folder)])
+    right = [e for e in expected if not e.startswith('trap ')]
     missed = 0
     for name, change in changes.items():
         at = [i for i, w in enumerate(words[:end]) if change(w) is not None]
@@ -95,15 +112,76 @@ def mistakes(run, folder, expected):
             wrong[i] = change(words[i])
             with open(f'{folder}/wrong.code', 'wb') as f:
                 f.write(struct.pack(f'<{len(wrong)}I', *wrong))
-            # A loop that does not end is stopped by its processor time, which does not count as noticed.
-            p = subprocess.run(['/bin/sh', '-c', 'ulimit -t 5; exec "$0" "$@"', run, f'{folder}/wrong.code', f'{folder}/all.calls'],
-                               capture_output=True, text=True)
-            noticed += p.returncode == 0 and p.stdout.splitlines() != expected
-        # Some change nothing: 0 can be added or subtracted.
+            # A loop that does not end is stopped by its processor time, which does not count as noticed. Nor does an error of the loader itself.
+            p = subprocess.run(['/bin/sh', '-c', 'ulimit -t 5; exec "$0" "$@"', run, f'{folder}/wrong.code', f'{folder}/all.plan', 'all'],
+                               capture_output=True, text=True, env={**os.environ, 'TW_HEAP_MB': '200'})
+            noticed += p.returncode in (0, 1) and p.stdout.splitlines() != right
+        # Some change nothing: 0 can be added or subtracted. And some end the program with a signal.
         enough = 2 * noticed > len(at)
         print(f'{"ok    " if enough else "MISSED"} {name}: {noticed} of {len(at)} noticed')
         missed += not enough
     return missed
+
+
+NATIVE = 'compiler/codegen/native'
+ENCODE, OBJECTS = f'{NATIVE}/arm64/encode.tw', f'{NATIVE}/objects.tw'
+# What the code generator could do wrong for the collector: name, the choice of registers that shows it, and the changes: a file, the text to change,
+# and what it becomes. Without a collection the programs have to give the right results even so, which shows that only the collections notice it.
+HIDDEN = [
+    # `mvn` turns all bits around, before the register is saved and again behind it.
+    ('references are on the stack with other bits', 'few', [
+        (ENCODE, '.Save(from, slot) => w.add([store(from, slot)]),',
+         '.Save(from, slot) => w.add(if from.class == .General { [0xAA2003E0 | from.number << 16 | from.number, store(from, slot), '
+         '0xAA2003E0 | from.number << 16 | from.number] } else { [store(from, slot)] }),'),
+        (ENCODE, '.Load(slot, to) => w.add([load(slot, to)]),',
+         '.Load(slot, to) => w.add(if to.class == .General { [load(slot, to), 0xAA2003E0 | to.number << 16 | to.number] } else { [load(slot, to)] }),'),
+        (ENCODE, '.Save(_, _) => 1,', '.Save(r, _) => if r.class == .General { 3 } else { 1 },'),
+        (ENCODE, '.Load(_, _) => 1,', '.Load(_, r) => if r.class == .General { 2 } else { 1 },'),
+    ]),
+    ('no type has references', 'all', [(OBJECTS, 'if !objects.is_followed(f.def.ty) {', 'if f.offset > 0 {')]),
+    ('the last reference of each type is missing', 'all', [
+        (OBJECTS, '      references,\n    }', '      references: references.take(references.len() - 1),\n    }')]),
+    ('types are smaller than their objects', 'all', [(OBJECTS, '      size: shape.size,', '      size: shape.size - 8,')]),
+    ('the collector does not know the globals', 'all', [
+        ('tests/helpers/native_programs.tw', 'c.objects.is_followed(g.ty)', 'g.name.len() < 0')]),
+]
+
+
+def generate(twk, boot, folder, seed, groups):
+    output([twk, 'run', f'{boot}/tests/make_machine_code.tw', folder, str(seed), str(groups)])
+
+
+def hidden_from_the_collector(twk, run, right):
+    missed = 0
+    for name, registers, changes in HIDDEN:
+        with tempfile.TemporaryDirectory() as folder:
+            shutil.copy(f'{ROOT}/twinkle.toml', folder)
+            shutil.copytree(f'{ROOT}/boot', f'{folder}/boot')
+            for file, old, new in changes:
+                with open(f'{folder}/boot/{file}', encoding='utf-8') as f:
+                    text = f.read()
+                if text.count(old) != 1:
+                    sys.exit(f'{text.count(old)} times in {file}, not once: {old}')
+                with open(f'{folder}/boot/{file}', 'w', encoding='utf-8') as f:
+                    f.write(text.replace(old, new))
+            generate(twk, f'{folder}/boot', folder, 1, 1)
+            command = ['/bin/sh', '-c', 'ulimit -t 20; exec "$0" "$@"', run, f'{folder}/{registers}.code', f'{folder}/{registers}.plan', 'all']
+            answers = {how: subprocess.run(command, capture_output=True, text=True, errors='replace', env={**os.environ, **env}) for how, env in COLLECTIONS.items()}
+        usual = answers.pop('as usual')
+        if usual.returncode or usual.stdout.splitlines()[:len(right)] != right:
+            print(f'MISSED {name}: the programs are wrong without a collection too, which says nothing about collections')
+            missed += 1
+            continue
+        # Running out of processor time is not noticing.
+        noticed = [how for how, p in answers.items() if p.returncode not in (-signal.SIGXCPU, -signal.SIGKILL) and p.stdout != usual.stdout]
+        print(f'{"ok    " if noticed else "MISSED"} {name}: {", ".join(noticed) or "nothing"}')
+        missed += not noticed
+    return missed
+
+
+def program_calls(folder):
+    """How many of the calls are of the programs. Those of random functions come later."""
+    return sum('println(' in line and 'which ==' in line for line in lines(f'{folder}/program.tw'))
 
 
 def main():
@@ -119,23 +197,25 @@ def main():
         return 0
 
     with tempfile.TemporaryDirectory() as folder:
-        output([args.twk, 'run', f'{ROOT}/boot/tests/make_machine_code.tw', folder, str(args.seed), str(args.groups)])
-        output([os.environ.get('CC', 'clang'), '-O1', '-Wall', '-Wextra', '-Werror', f'{HERE}/machine_code/run.c', '-o', f'{folder}/run'])
+        generate(args.twk, f'{ROOT}/boot', folder, args.seed, args.groups)
+        loader = build_loader(args.twk, folder)
         output([sys.executable, f'{HERE}/machine_code/assemble.py'])
         expected = lines(f'{folder}/expected.txt')
         if args.mistakes:
-            return min(1, mistakes(f'{folder}/run', folder, expected))
+            right = [e for e in expected[:program_calls(folder)] if not e.startswith('trap ')]
+            return min(1, mistakes(loader, folder, expected) + hidden_from_the_collector(args.twk, loader, right))
         failed = 0
-        for name in REGISTERS:
-            got, _ = output([f'{folder}/run', f'{folder}/{name}.code', f'{folder}/{name}.calls'])
-            failed += differences(f'registers: {name}', got.splitlines(), expected, lines(f'{folder}/{name}.calls'))
         traps = [i for i, e in enumerate(expected) if e.startswith('trap ')]
-        programs = expected[:last_trap(expected)]
+        for name in REGISTERS:
+            for how, env in COLLECTIONS.items():
+                failed += backend(f'registers: {name}, {how}', [loader, f'{folder}/{name}.code', f'{folder}/{name}.plan'], expected, traps, env)
+        programs = expected[:program_calls(folder)]
+        traps = [i for i in traps if i < len(programs)]
         failed += backend('Wasm', [args.twk, 'run', f'{folder}/program.tw'], programs, traps)
         if not args.no_c:
             output([f'{HERE}/build.sh', f'{folder}/program.tw', '-o', f'{folder}/program'])
             failed += backend('C', [f'{folder}/program'], programs, traps)
-        print(f'{len(expected)} calls with {len(REGISTERS)} choices of registers, {failed} failed')
+        print(f'{len(expected)} calls with {len(REGISTERS)} choices of registers and {len(COLLECTIONS)} ways to collect, {failed} failed')
         return min(1, failed)
 
 

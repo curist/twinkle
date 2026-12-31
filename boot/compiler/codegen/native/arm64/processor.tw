@@ -1,6 +1,6 @@
 //! arm64, as the shared part sees it.
 
-use compiler.codegen.native.arm64.encode.{encode, fill}
+use compiler.codegen.native.arm64.encode.{encode, far_jump, fill}
 use compiler.codegen.native.arm64.instructions.{
   Instruction, destroyed_by_calls, floating, general, kept_by_calls, operands, with_registers,
 }
@@ -20,4 +20,5 @@ pub arm64: Processor<Instruction> = .{
   with_registers,
   encode,
   fill,
+  far_jump,
 }

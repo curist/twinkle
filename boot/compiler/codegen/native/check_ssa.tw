@@ -1,7 +1,17 @@
 //! Whether a function keeps to what `ssa` says. For tests, and for finding out which step of the compiler has made a mistake.
 
 use compiler.codegen.native.make_ssa.{Signatures}
-use compiler.codegen.native.ssa.{Address, Block, BlockId, Callee, End, Function, Kind, OneOperand, Op, Signature, Step, Value, Width}
+use compiler.codegen.native.ssa.{
+  Address, Block, BlockId, Callee, End, Function, Kind, OneOperand, Op, Signature, Step, Value,
+  Width,
+}
+
+/// The functions of the runtime in C that our code calls.
+pub functions_of_c: Signatures = {
+  out: Signatures = Dict.new()
+  out["tw_allocate_slowly"] = .{ params: [.Int64], results: [.Reference] }
+  out
+}
 
 /// The places where a value is made: a block, and the number of the step in it. Parameters are before all steps.
 type Made = .{ block: Int, step: Int }
@@ -208,6 +218,8 @@ fn conversion(op: OneOperand) (Kind, Kind) {
     .WithSign => (.Int32, .Int64),
     .WithZeros => (.Int32, .Int64),
     .InReference => (.Int32, .Reference),
+    .AsAddress => (.Reference, .Int64),
+    .AsReference => (.Int64, .Reference),
     .ToFloat => (.Int64, .Float64),
     .ToInt => (.Float64, .Int64),
     .Bits => (.Float64, .Int64),
@@ -260,7 +272,8 @@ fn gives(c: Checking, op: Op, kind: Kind) Result<Bool, String> {
   case op {
     .ConstInt(n) => .Ok(kind != .Float64 and (kind != .Int32 or n == n << 32 >> 32)),
     .ConstFloat(_) => .Ok(kind == .Float64),
-    .AddressOf(_) => .Ok(kind == .Reference),
+    .AddressOf(_) => .Ok(kind == .Int64),
+    .LastOfStack => .Ok(kind == .Int64),
     .Calculate(_, a, b) => .Ok(is_int(kind) and c.has(a, kind) and c.has(b, kind)),
     .CalculateFloat(_, a, b) => .Ok(kind == .Float64 and c.has(a, .Float64) and c.has(b, .Float64)),
     .Convert(op, a) => {
@@ -283,7 +296,7 @@ fn callee(c: Checking, callee: Callee) Result<Signature?, String> {
   case callee {
     .Known(sym) => .Ok(.Some(try c.signatures[sym].ok_or("there is no function ${sym}"))),
     .Closure(_) => .Ok(.None),
-    .OfC(_) => .Ok(.None),
+    .OfC(sym) => .Ok(.Some(try functions_of_c[sym].ok_or("there is no function ${sym} in C"))),
   }
 }
 

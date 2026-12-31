@@ -1,0 +1,224 @@
+//! Functions with casts, checks for a type and checks for null, in the instructions of `LinkedModule`. The compiler leaves out most of these where it knows
+//! better, so programs in Twinkle hardly show them.
+//!
+//! Each gets the number of a value: 0 is null, 1 a small number, and the others are objects of `types`, in that order.
+
+use compiler.codegen.wasm_ir.{FieldDef, FuncDef, HeapType, Instr, TypeDef, ValType}
+
+fn record(name: String, fields: Vector<ValType>, parent: String?) TypeDef {
+  .Struct(name, fields.map(fn(ty) { FieldDef.{ name: .None, writes: .Never, ty } }), parent, true)
+}
+
+pub types: Vector<TypeDef> = [
+  record("base", [.I64], .None),
+  record("left", [.I64, .F64], .Some("base")),
+  record("right", [.I64, .I32], .Some("base")),
+  record("below_right", [.I64, .I32, .I64], .Some("right")),
+  record("other", [.F64], .None),
+]
+
+pub values := 7
+
+/// A type to cast to, and the numbers of the values that are of it.
+type Target = .{ name: String, heap: HeapType, has: Vector<Int> }
+
+targets: Vector<Target> = [
+  .{ name: "base", heap: .Named("base"), has: [2, 3, 4, 5] },
+  .{ name: "left", heap: .Named("left"), has: [3] },
+  .{ name: "right", heap: .Named("right"), has: [4, 5] },
+  .{ name: "other", heap: .Named("other"), has: [6] },
+  .{ name: "small", heap: .I31, has: [1] },
+  .{ name: "none", heap: .None_, has: [] },
+  .{ name: "any", heap: .Any, has: [1, 2, 3, 4, 5, 6] },
+]
+
+/// What a call has to give. `.None` for a trap.
+pub type Expected = .{ function: String, value: Int, gives: Int? }
+
+/// The value with this number.
+fn choose(ty: ValType, values: Vector<Vector<Instr>>) Vector<Instr> {
+  chosen: Vector<Instr> = [.Unreachable]
+  for make, i in values {
+    chosen = [.LocalGet(0), .I64Const(i), .I64Eq, .If(.Some(ty), make, chosen)]
+  }
+  chosen
+}
+
+/// The type is that of a value with nothing known about it.
+fn any_value() FuncDef {
+  .{
+    name: "any value",
+    params: [.I64],
+    results: [.Anyref],
+    locals: [],
+    body: choose(
+      .Anyref,
+      [
+        [.RefNull(.Any)],
+        [.I32Const(-5), .RefI31],
+        [.I64Const(20), .StructNew("base")],
+        [.I64Const(30), .F64Const(3.5), .StructNew("left")],
+        [.I64Const(40), .I32Const(4), .StructNew("right")],
+        [.I64Const(50), .I32Const(5), .I64Const(55), .StructNew("below_right")],
+        [.F64Const(6.5), .StructNew("other")],
+      ],
+    ),
+  }
+}
+
+/// The same value with a type that already says something.
+fn base_value() FuncDef {
+  .{
+    name: "base value",
+    params: [.I64],
+    results: [.Ref(true, .Named("base"))],
+    locals: [],
+    body: [.LocalGet(0), .Call("any value"), .RefCast(true, .Named("base"))],
+  }
+}
+
+fn function(name: String, body: Vector<Instr>) FuncDef {
+  .{ name, params: [.I64], results: [.I64], locals: [], body }
+}
+
+fn number(yes: Bool) Int {
+  if yes {
+    1
+  } else {
+    0
+  }
+}
+
+fn all_functions() (Vector<FuncDef>, Vector<Expected>) {
+  funcs := [
+    any_value(),
+    base_value(),
+    function(
+      "small number",
+      [.LocalGet(0), .Call("any value"), .RefCast(true, .I31), .I31GetS, .I64ExtendI32S],
+    ),
+    function("field", [.LocalGet(0), .Call("base value"), .StructGet("base", 0)]),
+    function("not null", [.LocalGet(0), .Call("any value"), .RefAsNonNull, .Drop, .I64Const(7)]),
+  ]
+
+  // What the first branch finds out about the value is not known in the second one.
+  as_left: Vector<Instr> = [.LocalGet(1), .RefCast(false, .Named("left")), .Drop]
+  funcs = .append(
+    .{
+      name: "in two branches",
+      params: [.I64],
+      results: [.I64],
+      locals: [.Anyref],
+      body: [
+        .LocalGet(0),
+        .Call("any value"),
+        .LocalSet(1),
+        .LocalGet(0),
+        .I64Const(3),
+        .I64Eq,
+        .If(.None, as_left, as_left),
+        .I64Const(7),
+      ],
+    },
+  )
+
+  // Records of 16 bytes, which together fill the room of the evaluator to its last byte.
+  one: Vector<Instr> = [.F64Const(1.5), .StructNew("other"), .Drop]
+  funcs = .append(
+    function(
+      "six records",
+      Vector.make(6, one).flat_map(fn(record) { record }).append(.I64Const(7)),
+    ),
+  )
+  expected: Vector<Expected> = [.{ function: "six records", value: 0, gives: .Some(7) }]
+  for value in 0..values {
+    expected = .append(
+      .{
+        function: "in two branches",
+        value,
+        gives: if value == 3 {
+          .Some(7)
+        } else {
+          .None
+        },
+      },
+    )
+    is_base := [2, 3, 4, 5].contains(value)
+    expected = .append(
+      .{
+        function: "small number",
+        value,
+        gives: if value == 1 {
+          .Some(-5)
+        } else {
+          .None
+        },
+      },
+    ).append(
+      .{
+        function: "field",
+        value,
+        gives: if is_base {
+          .Some(value * 10)
+        } else {
+          .None
+        },
+      },
+    ).append(
+      .{
+        function: "not null",
+        value,
+        gives: if value > 0 {
+          .Some(7)
+        } else {
+          .None
+        },
+      },
+    )
+  }
+  for from in ["any value", "base value"] {
+    for to in targets {
+      // Between types that have nothing to do with each other, Wasm has no casts.
+      if from == "base value" and ["other", "small"].contains(to.name) {
+        continue
+      }
+      for nullable in [true, false] {
+        name := "of ${from} to ${to.name}${if nullable {
+          " or null"
+        } else {
+          ""
+        }}"
+        value: Vector<Instr> = [.LocalGet(0), .Call(from)]
+        funcs = .append(
+          function("test ${name}", value.concat([.RefTest(nullable, to.heap), .I64ExtendI32U])),
+        ).append(
+          function("cast ${name}", value.concat([.RefCast(nullable, to.heap), .Drop, .I64Const(7)])),
+        )
+        for value in 0..values {
+          if from == "base value" and [1, 6].contains(value) {
+            continue
+          }
+          right := to.has.contains(value) or nullable and value == 0
+          expected = .append(.{ function: "test ${name}", value, gives: .Some(number(right)) }).append(
+            .{
+              function: "cast ${name}",
+              value,
+              gives: if right {
+                .Some(7)
+              } else {
+                .None
+              },
+            },
+          )
+        }
+      }
+    }
+  }
+  (funcs, expected)
+}
+
+(funcs, expected) := all_functions()
+
+pub functions: Vector<FuncDef> = funcs
+
+pub calls: Vector<Expected> = expected

@@ -1,0 +1,397 @@
+//! A function in SSA form while it is written: values, steps, and blocks where ways part and meet.
+//!
+//! `make_ssa` goes through the instructions, and `references` has those for objects.
+
+use compiler.codegen.native.ssa.{
+  Arithmetic, Block, BlockId, Comparison, End, FloatArithmetic, Kind, OneOperand, Op, TrapReason,
+  Value,
+}
+use compiler.codegen.wasm_ir.{ValType}
+use lib.source.span
+use lib.source.span.{Span}
+
+pub fn kind_of(ty: ValType) Kind {
+  case ty {
+    .I8 => .Int32,
+    .I32 => .Int32,
+    .I64 => .Int64,
+    .F64 => .Float64,
+    .Anyref => .Reference,
+    .I31ref => .Reference,
+    .Funcref => .Reference,
+    .Ref(_, _) => .Reference,
+  }
+}
+
+/// A way to a point that is not written yet: from the end of a block, with the values of the locals there.
+pub type Arrival = .{
+  from: BlockId,
+  locals: Vector<Value>,
+  result: Value?,
+  refs: Dict<Int, ValType>,
+}
+
+/// Where a jump to a label leads.
+pub type Place = {
+  // A loop, which hands over the values of these locals.
+  Again(BlockId, Vector<Int>),
+  // Behind a block, with a result if it has one.
+  Behind(Vector<Arrival>, ValType?),
+}
+
+/// The function while it is written. The last block is the one that steps are added to.
+pub type Making = .{
+  kinds: Vector<Kind>,
+  blocks: Vector<Block>,
+  locals: Vector<Value>,
+  // The locals that were set, in this order. What was set since a point is all that can be different from there.
+  set: Vector<Int>,
+  // The operand stack of the innermost body.
+  stack: Vector<Value>,
+  // The blocks and loops around the instruction, the innermost one last.
+  targets: Vector<Place>,
+  // Where the innermost one with a label is in `targets`.
+  labels: Dict<String, Int>,
+  // Whether control reaches this point. What follows a jump is never run, and not written.
+  live: Bool,
+  span: Span,
+  // The values that are known to be this number.
+  constants: Dict<Int, Int>,
+  // What is known of references here. A value never changes, but whoever has checked it knows more, up to where the ways meet again.
+  refs: Dict<Int, ValType>,
+  local_types: Vector<ValType>,
+}
+
+/// What was known where ways part.
+pub type Parting = .{ set: Int, refs: Dict<Int, ValType> }
+
+pub fn empty(local_types: Vector<ValType>) Making {
+  .{
+    kinds: [],
+    blocks: [],
+    locals: [],
+    set: [],
+    stack: [],
+    targets: [],
+    labels: Dict.new(),
+    live: true,
+    span: span.unknown(),
+    constants: Dict.new(),
+    refs: Dict.new(),
+    local_types,
+  }
+}
+
+// ── Values and steps ───────────────────────────────────────────────────
+pub fn new_value(b: Making, kind: Kind) (Making, Value) {
+  v := Value.{ id: b.kinds.len() }
+  b.kinds = .append(kind)
+  (b, v)
+}
+
+/// A value of a type of `LinkedModule`, which says more of references than the kind.
+pub fn new_typed(b: Making, ty: ValType) (Making, Value) {
+  (after, v) := b.new_value(kind_of(ty))
+  (after.learn(v, ty), v)
+}
+
+/// From here on, `v` is known to be of this type.
+pub fn learn(b: Making, v: Value, ty: ValType) Making {
+  if b.kinds[v.id] == .Reference {
+    b.refs[v.id] = ty
+  }
+  b
+}
+
+/// What is known of a reference.
+pub fn type_of(b: Making, v: Value) ValType {
+  b.refs.get(v.id).unwrap_or(.Anyref)
+}
+
+pub fn peek(b: Making, depth: Int) Value {
+  b.stack[b.stack.len() - 1 - depth]
+}
+
+/// The last `n` operands, the deepest one first.
+pub fn top(b: Making, n: Int) Vector<Value> {
+  b.stack.slice(b.stack.len() - n, b.stack.len())
+}
+
+pub fn drop_operands(b: Making, n: Int) Making {
+  b.stack = .slice(0, b.stack.len() - n)
+  b
+}
+
+pub fn push(b: Making, v: Value) Making {
+  b.stack = .append(v)
+  b
+}
+
+pub fn add_step(b: Making, results: Vector<Value>, op: Op) Making {
+  at := b.blocks.len() - 1
+  b.blocks[at].steps = .append(.{ results, op, span: b.span })
+  b
+}
+
+pub fn push_op(b: Making, kind: Kind, op: Op) Making {
+  (after, v) := b.new_value(kind)
+  b = after
+  case op {
+    .ConstInt(n) => b.constants[v.id] = n,
+    _ => {},
+  }
+  b.add_step([v], op).push(v)
+}
+
+/// A step whose result is not an operand.
+pub fn made(b: Making, kind: Kind, op: Op) (Making, Value) {
+  b = .push_op(kind, op)
+  (b.drop_operands(1), b.peek(0))
+}
+
+pub fn push_typed(b: Making, ty: ValType, op: Op) Making {
+  b = .push_op(kind_of(ty), op)
+  b.learn(b.peek(0), ty)
+}
+
+/// The step instead of its `n` operands.
+pub fn replace(b: Making, n: Int, kind: Kind, op: Op) Making {
+  b.drop_operands(n).push_op(kind, op)
+}
+
+pub fn calculate(b: Making, kind: Kind, op: Arithmetic) Making {
+  b.replace(2, kind, .Calculate(op, b.peek(1), b.peek(0)))
+}
+
+pub fn calculate_float(b: Making, op: FloatArithmetic) Making {
+  b.replace(2, .Float64, .CalculateFloat(op, b.peek(1), b.peek(0)))
+}
+
+pub fn convert(b: Making, kind: Kind, op: OneOperand) Making {
+  b.replace(1, kind, .Convert(op, b.peek(0)))
+}
+
+pub fn compare(b: Making, op: Comparison) Making {
+  b.replace(2, .Int32, .Compare(op, b.peek(1), b.peek(0)))
+}
+
+// ── Blocks ─────────────────────────────────────────────────────────────
+pub fn begin(b: Making, params: Vector<Value>) Making {
+  b.blocks = .append(.{ params, steps: [], end: .Never, span: b.span })
+  b.live = true
+  b
+}
+
+pub fn here(b: Making) BlockId {
+  .{ id: b.blocks.len() - 1 }
+}
+
+/// The block that `begin` makes next.
+pub fn next(b: Making) BlockId {
+  .{ id: b.blocks.len() }
+}
+
+pub fn end_with(b: Making, end: End) Making {
+  at := b.here().id
+  b.blocks[at].end = end
+  b.blocks[at].span = b.span
+  b
+}
+
+pub fn leave(b: Making, end: End) Making {
+  b = .end_with(end)
+  b.live = false
+  b
+}
+
+pub fn arrival(b: Making, has_result: Bool) Arrival {
+  result := if has_result {
+    Option.Some(b.peek(0))
+  } else {
+    .None
+  }
+  .{ from: b.here(), locals: b.locals, result, refs: b.refs }
+}
+
+pub fn set_local(b: Making, i: Int, v: Value) Making {
+  b.locals[i] = v
+  b.set = .append(i)
+  b
+}
+
+pub fn parting(b: Making) Parting {
+  .{ set: b.set.len(), refs: b.refs }
+}
+
+/// Goes on where all of `arrivals` meet. What the operand stack has there is only the result.
+pub fn join(b: Making, arrivals: Vector<Arrival>, ty: ValType?, parted: Parting) Making {
+  b.stack = []
+  if arrivals.len() == 0 {
+    b.live = false
+    return b
+  }
+  first := arrivals[0]
+  b.locals = first.locals
+  b.refs = if arrivals.len() == 1 {
+    first.refs
+  } else {
+    parted.refs
+  }
+  if arrivals.len() == 1 and first.from == b.here() {
+    // The only way is the one from the code before.
+    b.live = true
+    return case first.result {
+      .Some(v) => b.push(v),
+      .None => b,
+    }
+  }
+
+  params: Vector<Value> = []
+  args: Vector<Vector<Value>> = arrivals.map(fn(_) {
+    []
+  })
+  set := if arrivals.len() > 1 {
+    since := b.set.drop(parted.set).sort().dedup()
+    b.set = .take(parted.set).concat(since)
+    since
+  } else {
+    []
+  }
+  for i in set {
+    v := first.locals[i]
+    if arrivals.any(fn(a) { a.locals[i] != v }) {
+      (after, param) := b.new_typed(b.local_types[i])
+      b = after
+      b.locals[i] = param
+      params = .append(param)
+      for a, k in arrivals {
+        args[k] = .append(a.locals[i])
+      }
+    }
+  }
+  case ty {
+    .Some(vt) => {
+      (after, param) := b.new_typed(vt)
+      b = after.push(param)
+      params = .append(param)
+      for a, k in arrivals {
+        args[k] = .append(a.result.unwrap())
+      }
+    },
+    .None => {},
+  }
+  for a, k in arrivals {
+    b.blocks[a.from.id].end = .Go(.{ to: b.next(), args: args[k] })
+  }
+  b.begin(params)
+}
+
+/// Writes a part of the code, or says what is not supported.
+pub type Part = fn(Making) Result<Making, String>
+
+/// Runs a part that starts with an empty stack, and adds its end to the ways that lead behind it.
+pub fn nested(b: Making, part: Part, ty: ValType?, arrivals: Vector<Arrival>) Result<
+  (Making, Vector<Arrival>),
+  String,
+> {
+  b.stack = []
+  b = try part(b)
+  .Ok(
+    if b.live {
+      (b, arrivals.append(b.arrival(ty.is_some())))
+    } else {
+      (b, arrivals)
+    },
+  )
+}
+
+/// What was on the stack before a body, below what came out of it.
+pub fn on_top_of(b: Making, outer: Vector<Value>) Making {
+  b.stack = outer.concat(b.stack)
+  b
+}
+
+/// One of two parts, `yes` if the operand on top is not 0. Each of them gives a value if there is a type for it.
+pub fn fork(b: Making, ty: ValType?, yes: Part, no: Part) Result<Making, String> {
+  condition := b.peek(0)
+  b = .drop_operands(1)
+  parted := b.parting()
+  outer := b.stack
+  locals := b.locals
+  from := b.here()
+  first := b.next()
+  b = .end_with(.Never).begin([])
+  (after_yes, arrivals) := try b.nested(yes, ty, [])
+  b = after_yes
+  b.blocks[from.id].end = .Branch(condition, first, b.next())
+  b = .begin([])
+  b.locals = locals
+  b.refs = parted.refs
+  (after_no, both) := try b.nested(no, ty, arrivals)
+  .Ok(after_no.join(both, ty, parted).on_top_of(outer))
+}
+
+/// Goes to one of two blocks. The first one traps, and what follows is written into the second one.
+pub fn trap_if(b: Making, wrong: Value, reason: TrapReason) Making {
+  trap := b.next()
+  after := BlockId.{ id: trap.id + 1 }
+  b.end_with(.Branch(wrong, trap, after)).begin([]).end_with(.Trap(reason)).begin([])
+}
+
+/// Traps if the operand on top is not 0, and takes it away.
+pub fn trap_if_top(b: Making, reason: TrapReason) Making {
+  b.trap_if(b.peek(0), reason).drop_operands(1)
+}
+
+// ── Jumps ──────────────────────────────────────────────────────────────
+
+/// Inside of it, a label can hide the same one further out, which is given back for `exit`.
+pub fn enter(b: Making, label: String, place: Place) (Making, Int?) {
+  outer := b.labels[label]
+  b.labels[label] = b.targets.len()
+  b.targets = .append(place)
+  (b, outer)
+}
+
+pub fn exit(b: Making, label: String, outer: Int?) Making {
+  b.targets = .slice(0, b.targets.len() - 1)
+  case outer {
+    .Some(i) => b.labels[label] = i,
+    .None => b.labels = .remove(label),
+  }
+  b
+}
+
+pub fn jump(b: Making, label: String) Result<Making, String> {
+  i := try b.labels[label].ok_or("no label ${label} around a jump")
+  .Ok(
+    case b.targets[i] {
+      .Again(start, set) => b.leave(.Go(.{ to: start, args: set.map(fn(l) { b.locals[l] }) })),
+      .Behind(arrivals, ty) => {
+        b.targets[i] = .Behind(arrivals.append(b.arrival(ty.is_some())), ty)
+        b.leave(.Never)
+      },
+    },
+  )
+}
+
+pub fn jump_if(b: Making, label: String) Result<Making, String> {
+  condition := b.peek(0)
+  yes := b.next()
+  no := BlockId.{ id: yes.id + 1 }
+  b = .drop_operands(1).end_with(.Branch(condition, yes, no)).begin([])
+  .Ok((try b.jump(label)).begin([]))
+}
+
+pub fn jump_table(b: Making, labels: Vector<String>, default: String) Result<Making, String> {
+  value := b.peek(0)
+  first := b.next().id
+  blocks := collect i in 0..labels.len() {
+    BlockId.{ id: first + i }
+  }
+  b = .drop_operands(1).end_with(.Choose(value, blocks, .{ id: first + labels.len() }))
+  for label in labels.append(default) {
+    b = try b.begin([]).jump(label)
+  }
+  .Ok(b)
+}

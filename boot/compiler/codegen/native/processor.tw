@@ -110,4 +110,6 @@ pub type Processor<I> = .{
   encode: fn(Allocated<I>) Piece,
   // The bytes at a fixup, with the address of the fixup and of what it leads to.
   fill: fn(FixupKind, Vector<Byte>, Int, Int) Result<Vector<Byte>, String>,
+  // Instructions that go on at the address in the 8 bytes behind them. Functions of C can be further away than a call reaches.
+  far_jump: Vector<Byte>,
 }

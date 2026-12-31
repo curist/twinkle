@@ -1,0 +1,165 @@
+//! Functions with records, enums and `Option` for the native code generator, and what to call them with. They take and give numbers, like those of
+//! `numbers`, and make their objects themselves. What the collector could break is above all what these are about: references that only live
+//! across a call, in a loop, or while they change places.
+
+use tests.helpers.native_programs.{Case}
+
+pub source: String =
+  \\type Point = .{ x: Int, y: Float, on: Bool, small: Byte }
+  \\type Pair = .{ left: Point, right: Point }
+  \\type List = { End, Node(Int, List) }
+  \\type Tree = { Leaf, Fork(Tree, Int, Tree) }
+  \\type Shape = { Dot, Circle(Point, Int), Line(Point, Point), Both(Shape, Shape) }
+  \\type Box<T> = .{ value: T, next: Box<T>? }
+  \\
+  \\fn byte(n: Int) Byte { case Byte.from_int(n & 255) { .Some(b) => b, .None => byte(n) } }
+  \\fn point(n: Int) Point { .{ x: n, y: n.to_float() / 2.0, on: n % 3 == 0, small: byte(n) } }
+  \\
+  \\fn number(p: Point) Int { p.x * 1000 + p.small.to_int() + if p.on { 500 } else { 0 } + (p.y * 4.0).to_int() }
+  \\
+  \\fn fields(n: Int) Int {
+  \\  p := point(n)
+  \\  q := p
+  \\  q.x = n * 2
+  \\  q.on = !p.on
+  \\  number(p) * 31 + number(q)
+  \\}
+  \\
+  \\fn list(n: Int) List {
+  \\  l := List.End
+  \\  for i in 0..n { l = .Node(i * i, l) }
+  \\  l
+  \\}
+  \\fn sum(l: List, s: Int) Int { case l { .End => s, .Node(a, rest) => return sum(rest, s * 3 + a) } }
+  \\fn reversed(l: List, onto: List) List { case l { .End => onto, .Node(a, rest) => return reversed(rest, .Node(a, onto)) } }
+  \\fn lists(n: Int) Int {
+  \\  a := list(n)
+  \\  b := reversed(a, .End)
+  \\  sum(a, 1) ^ sum(b, 2) ^ sum(reversed(b, a), 3)
+  \\}
+  \\
+  \\fn tree(depth: Int, n: Int) Tree {
+  \\  if depth == 0 { .Leaf } else { .Fork(tree(depth - 1, n * 2), n, tree(depth - 1, n * 2 + 1)) }
+  \\}
+  \\fn weight(t: Tree) Int { case t { .Leaf => 1, .Fork(l, n, r) => weight(l) * 3 + n - weight(r) } }
+  \\fn mirrored(t: Tree) Tree { case t { .Leaf => .Leaf, .Fork(l, n, r) => .Fork(mirrored(r), n + 1, mirrored(l)) } }
+  \\fn trees(depth: Int) Int { weight(tree(depth, 1)) - weight(mirrored(tree(depth, 3))) }
+  \\
+  \\fn area(s: Shape) Int {
+  \\  case s {
+  \\    .Dot => 1,
+  \\    .Circle(p, r) => number(p) * r,
+  \\    .Line(p, q) => number(p) - number(q),
+  \\    .Both(a, b) => area(a) * 7 + area(b),
+  \\  }
+  \\}
+  \\fn shapes(n: Int) Int {
+  \\  s := Shape.Dot
+  \\  for i in 0..n {
+  \\    s = case i % 3 {
+  \\      0 => .Both(s, .Circle(point(i), i)),
+  \\      1 => .Both(.Line(point(i), point(i + 1)), s),
+  \\      _ => .Both(s, s),
+  \\    }
+  \\  }
+  \\  area(s)
+  \\}
+  \\
+  \\fn found(l: List, wanted: Int) Point? {
+  \\  case l { .End => .None, .Node(a, rest) => if a == wanted { .Some(point(a)) } else { found(rest, wanted) } }
+  \\}
+  \\fn options(n: Int) Int {
+  \\  s := 0
+  \\  for i in 0..n {
+  \\    s = s * 5 + case found(list(6), i) { .Some(p) => number(p), .None => -1 }
+  \\  }
+  \\  s
+  \\}
+  \\
+  \\fn boxes<T>(n: Int, value: T) Box<T>? {
+  \\  b: Box<T>? = .None
+  \\  for _ in 0..n { b = .Some(.{ value, next: b }) }
+  \\  b
+  \\}
+  \\fn boxed(n: Int) Int {
+  \\  s := 0
+  \\  b := boxes(n, point(n))
+  \\  for true {
+  \\    case b {
+  \\      .Some(box) => {
+  \\        s = s + number(box.value) + number(.{ x: s & 7, y: 1.0, on: false, small: box.value.small })
+  \\        b = box.next
+  \\      },
+  \\      .None => break,
+  \\    }
+  \\  }
+  \\  s
+  \\}
+  \\
+  \\fn changing_places(n: Int) Int {
+  \\  a := point(1)
+  \\  b := point(2)
+  \\  c := point(3)
+  \\  for i in 0..n {
+  \\    t := a
+  \\    a = b
+  \\    b = c
+  \\    c = if i % 4 == 0 { point(i) } else { t }
+  \\  }
+  \\  number(a) * 9 + number(b) * 3 + number(c)
+  \\}
+  \\
+  \\fn exchanged(n: Int, a: Point, b: Point, c: Point) Int {
+  \\  if n == 0 { number(a) * 5 + number(b) * 3 - number(c) } else { return exchanged(n - 1, c, a, if n % 5 == 0 { point(n) } else { b }) }
+  \\}
+  \\fn exchanging(n: Int) Int { exchanged(n, point(4), point(5), point(6)) }
+  \\
+  \\fn many_objects(n: Int) Int {
+  \\  a := point(n)
+  \\  b := point(n + 1)
+  \\  c := point(n + 2)
+  \\  d := point(n + 3)
+  \\  e := point(n + 4)
+  \\  f := point(n + 5)
+  \\  g := point(n + 6)
+  \\  h := point(n + 7)
+  \\  i := point(n + 8)
+  \\  j := point(n + 9)
+  \\  k := point(n + 10)
+  \\  l := point(n + 11)
+  \\  m := point(n + 12)
+  \\  s := 0
+  \\  for r in 0..3 {
+  \\    p := Pair.{ left: a, right: m }
+  \\    s = s * 3 + number(a) - number(b) + number(c) - number(d) + number(e) - number(f) + number(p.left)
+  \\    s = s ^ number(g) + number(h) * 3 - number(i) + number(j) * 5 - number(k) + number(l) - number(p.right)
+  \\    a = point(s & 1023)
+  \\    m = p.left
+  \\  }
+  \\  s
+  \\}
+  \\
+
+fn ints(function: String, args: Vector<Int>) Case {
+  .{
+    function,
+    args: args.map(fn(n) {
+      .I(n)
+    }),
+  }
+}
+
+pub cases: Vector<Case> = [
+  ints("fields", [7]),
+  ints("fields", [-300]),
+  ints("lists", [0]),
+  ints("lists", [40]),
+  ints("trees", [6]),
+  ints("shapes", [9]),
+  ints("options", [30]),
+  ints("boxed", [0]),
+  ints("boxed", [25]),
+  ints("changing_places", [50]),
+  ints("exchanging", [51]),
+  ints("many_objects", [3]),
+]

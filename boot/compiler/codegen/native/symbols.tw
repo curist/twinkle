@@ -1,0 +1,37 @@
+//! The names of what a finished function can refer to. Those of functions of the program are their own.
+
+use compiler.codegen.native.ssa.{TrapReason}
+
+pub fn of_global(name: String) String {
+  "global ${name}"
+}
+
+of_c_prefix := "c "
+
+/// A function of the runtime in C.
+pub fn of_c(name: String) String {
+  "${of_c_prefix}${name}"
+}
+
+/// The name in C, if it is one.
+pub fn name_in_c(symbol: String) String? {
+  if symbol.starts_with(of_c_prefix) {
+    .Some(symbol.slice(of_c_prefix.len(), symbol.len()))
+  } else {
+    .None
+  }
+}
+
+/// The function that ends a task with the message for `reason`. The program is not compiled with twinkle.h, where some
+/// of these are part of an operation, so those have a function where the code gets loaded.
+pub fn trap_function(reason: TrapReason) String {
+  case reason {
+    .Unreachable => "trap_unreachable",
+    .DivisionByZero => "trap_division",
+    .RemainderByZero => "trap_rest",
+    .QuotientTooLarge => "trap_quotient",
+    .FloatNotAnInt => "trap_to_int",
+    .NullReference => "tw_trap_null",
+    .IllegalCast => "tw_trap_cast",
+  }
+}

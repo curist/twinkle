@@ -7,17 +7,24 @@ use compiler.codegen.native.registers.{allocate}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.target.{Target}
 
-pub fn compile(functions: Vector<Function>, target: Target) Result<Placed, String> {
+/// `variables` are the symbols of all globals.
+pub fn compile(functions: Vector<Function>, variables: Vector<String>, target: Target) Result<
+  Placed,
+  String,
+> {
   case target.cpu {
-    .Arm64 => compile_for(arm64, functions),
+    .Arm64 => compile_for(arm64, functions, variables),
     .X64 => .Err("no support for x86-64 yet"),
   }
 }
 
 /// Only here is `I` known. All that comes behind is about bytes.
-pub fn compile_for<I>(p: Processor<I>, functions: Vector<Function>) Result<Placed, String> {
+pub fn compile_for<I>(p: Processor<I>, functions: Vector<Function>, variables: Vector<String>) Result<
+  Placed,
+  String,
+> {
   pieces := collect f in functions {
     p.encode(allocate(p, try p.select(f)))
   }
-  place(p, pieces)
+  place(p, pieces, variables)
 }

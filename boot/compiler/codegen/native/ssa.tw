@@ -55,6 +55,9 @@ pub type OneOperand = {
   WithZeros,
   // `Int32` to `Reference`, with zeros: a small number in place of the address of an object.
   InReference,
+  // Between `Reference` and `Int64`, without a change. The number still keeps the object alive.
+  AsAddress,
+  AsReference,
   // Between `Int64` and `Float64`. `ToInt` is only for floats that fit.
   ToFloat,
   ToInt,
@@ -91,7 +94,11 @@ pub type Op = {
   // Of the kind that the result has. For an `Int32` it is the number with its sign.
   ConstInt(Int),
   ConstFloat(Float),
+  // Of something with a name, see `symbols`.
   AddressOf(String),
+  // The address of the last byte of the memory for the stack that is in use. It is the same as long as the function runs. What a thread needs all the time is
+  // at the end of its stack, see `objects`.
+  LastOfStack,
   Calculate(Arithmetic, Value, Value),
   CalculateFloat(FloatArithmetic, Value, Value),
   Convert(OneOperand, Value),
@@ -112,6 +119,8 @@ pub type TrapReason = {
   RemainderByZero,
   QuotientTooLarge,
   FloatNotAnInt,
+  NullReference,
+  IllegalCast,
   Unreachable,
 }
 
@@ -155,6 +164,7 @@ pub fn used(op: Op) Vector<Value> {
     .ConstInt(_) => [],
     .ConstFloat(_) => [],
     .AddressOf(_) => [],
+    .LastOfStack => [],
     .Calculate(_, a, b) => [a, b],
     .CalculateFloat(_, a, b) => [a, b],
     .Convert(_, a) => [a],

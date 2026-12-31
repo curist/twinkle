@@ -1,0 +1,159 @@
+//! Where everything is in memory: the fields of objects, the state of the thread, and what the collector has to know of each type.
+//!
+//! The runtime in C and the collector look at the same objects, so all of this is as clang lays out the structs that the C backend writes. A test
+//! compares the two.
+
+use compiler.codegen.c.type_ids.{is_object}
+use compiler.codegen.c.values.{Types, types_of}
+use compiler.codegen.native.ssa.{Width}
+use compiler.codegen.type_order.{type_def_name}
+use compiler.codegen.wasm_ir.{FieldDef, TypeDef, ValType}
+
+/// The runtime has types of its own, with the ids before those of the program (`TW_FIRST_OF_PROGRAM` in tools/native/twinkle.h). Whoever loads the
+/// code checks this number.
+pub first_type_of_program := 7
+
+/// Each object starts with a word: the id of its type, 8 bits for the collector, and the length of an array in the upper half.
+pub size_of_header := 8
+
+pub type_mask := 0xFFFFFF
+
+pub type Field = .{ offset: Int, width: Width, def: FieldDef }
+
+/// A type of objects, with the ids of its subtypes up to `last`. An array has only the part that comes before its elements.
+pub type Shape = .{
+  id: Int,
+  last: Int,
+  size: Int,
+  fields: Vector<Field>,
+  // Of an array.
+  element: Field?,
+}
+
+pub type Objects = .{ types: Types, shapes: Dict<String, Shape> }
+
+pub fn objects_of(types: Vector<TypeDef>) Objects {
+  ts := types_of(types)
+  shapes: Dict<String, Shape> = Dict.new()
+  for td in types {
+    if is_object(td) {
+      shapes[type_def_name(td)] = shape_of(ts, td)
+    }
+  }
+  .{ types: ts, shapes }
+}
+
+fn shape_of(ts: Types, td: TypeDef) Shape {
+  name := type_def_name(td)
+  id := first_type_of_program + ts.ids.first_id(name)
+  last := first_type_of_program + ts.ids.last_id(name)
+  case td {
+    .Array(_, def) => {
+      element := Field.{ offset: size_of_header, width: width_of(def.ty), def }
+      .{ id, last, size: size_of_header, fields: [], element: .Some(element) }
+    },
+    _ => {
+      at := size_of_header
+      fields := collect def in ts.fields_of(name) {
+        width := width_of(def.ty)
+        offset := round_up(at, bytes_of(width))
+        at = offset + bytes_of(width)
+        Field.{ offset, width, def }
+      }
+      .{ id, last, size: round_up(at, 8), fields, element: .None }
+    },
+  }
+}
+
+pub fn width_of(ty: ValType) Width {
+  case ty {
+    .I8 => .Byte1,
+    .I32 => .Bytes4,
+    .I64 => .Bytes8,
+    .F64 => .Float8,
+    _ => .Bytes8,
+  }
+}
+
+fn round_up(n: Int, to: Int) Int {
+  (n + to - 1) / to * to
+}
+
+pub fn bytes_of(width: Width) Int {
+  case width {
+    .Byte1 => 1,
+    .Bytes4 => 4,
+    .Bytes8 => 8,
+    .Float8 => 8,
+  }
+}
+
+pub fn shape(objects: Objects, sym: String) Shape {
+  case objects.shapes[sym] {
+    .Some(shape) => shape,
+    .None => error("internal: no objects of type ${sym}"),
+  }
+}
+
+/// Whether the collector follows a value of this type. An address of code is not one.
+pub fn is_followed(objects: Objects, ty: ValType) Bool {
+  objects.types.letter(ty) == "r"
+}
+
+// ── For the runtime ────────────────────────────────────────────────────
+
+/// A type as the collector knows it, see boot/collector/object.tw: how large it is and where its references are. Of an array, `element` is
+/// the size of one, and `references` is only empty or not.
+pub type Described = .{ id: Int, name: String, size: Int, element: Int, references: Vector<Int> }
+
+/// One entry for all types that are the same.
+pub fn descriptions(objects: Objects) Vector<Described> {
+  collect sym, shape in objects.shapes {
+    if objects.types.ids.same_of(sym) != sym {
+      continue
+    }
+    fields := case shape.element {
+      .Some(element) => [element],
+      .None => shape.fields,
+    }
+    references := collect f in fields {
+      if !objects.is_followed(f.def.ty) {
+        continue
+      }
+      f.offset
+    }
+    Described.{
+      id: shape.id,
+      name: objects.types.struct_name(sym),
+      size: shape.size,
+      element: shape.element.map(fn(e) { bytes_of(e.width) }).unwrap_or(0),
+      references,
+    }
+  }
+}
+
+/// All ids are below this.
+pub fn count(objects: Objects) Int {
+  first_type_of_program + objects.types.ids.count
+}
+
+/// What is in the state of whoever runs, `struct tw_state` in tools/native/twinkle.h.
+pub type InState = { NextObject, EndOfRoom }
+
+/// How far behind the last byte of the stack it is.
+pub fn place_in_state(what: InState) Int {
+  case what {
+    .NextObject => -31,
+    .EndOfRoom => -15,
+  }
+}
+
+/// Its name there. Whoever loads the code checks the places.
+pub fn name_in_state(what: InState) String {
+  case what {
+    .NextObject => "room.next",
+    .EndOfRoom => "room.limit",
+  }
+}
+
+pub all_in_state: Vector<InState> = [.NextObject, .EndOfRoom]

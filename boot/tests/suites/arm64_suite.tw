@@ -4,7 +4,7 @@ use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.codegen.native.arm64.encode.{bytes_of, copy, encode, fill, load, store, word}
+use compiler.codegen.native.arm64.encode.{bytes_of, copy, encode, far_jump, fill, load, store, word}
 use compiler.codegen.native.arm64.instructions.{
   Instruction, floating, general, kept_by_calls, operands, zero,
 }
@@ -110,6 +110,20 @@ fn samples(register: fn(Int) Register) Vector<(Instruction, String)> {
     (.JumpIfZero(.W, x(2), to(101)), "cbz w2, #-4"),
     (.JumpIfNotZero(.X, x(3), to(4)), "cbnz x3, #16"),
     (.JumpIfNotZero(.W, x(4), to(1)), "cbnz w4, #4"),
+    (.Load(.Double, x(1), x(2), 0), "ldr x1, [x2]"),
+    (.Load(.Double, x(3), x(4), 32760), "ldr x3, [x4, #32760]"),
+    (.Load(.Double, x(5), x(6), -31), "ldur x5, [x6, #-31]"),
+    (.Load(.Double, x(7), x(8), 12), "ldur x7, [x8, #12]"),
+    (.Load(.Word, x(9), x(10), 8), "ldr w9, [x10, #8]"),
+    (.Load(.Byte, x(11), x(12), 25), "ldrb w11, [x12, #25]"),
+    (.Load(.Byte, x(11), x(12), -1), "ldurb w11, [x12, #-1]"),
+    (.Load(.DoubleFloat, d(13), x(14), 16), "ldr d13, [x14, #16]"),
+    (.Store(.Double, x(15), x(19), 24), "str x15, [x19, #24]"),
+    (.Store(.Double, x(20), x(21), -256), "stur x20, [x21, #-256]"),
+    (.Store(.Word, x(22), x(23), 16380), "str w22, [x23, #16380]"),
+    (.Store(.Word, x(22), x(23), 255), "stur w22, [x23, #255]"),
+    (.Store(.Byte, x(24), x(25), 4095), "strb w24, [x25, #4095]"),
+    (.Store(.DoubleFloat, d(26), x(27), 8), "str d26, [x27, #8]"),
     (.Brk(7), "brk #7"),
   ]
 }
@@ -191,6 +205,39 @@ function_text: Vector<String> = [
   "b #0",
 ]
 
+// What takes several words, in a function without a frame. A call that never comes back makes one.
+no_frame: Allocated<Instruction> = .{
+  name: "f",
+  slots: 0,
+  blocks: [
+    .{
+      code: [
+        (.Runs(.Address(.Fixed(general(3)), "global x")), span.unknown()),
+        (.Runs(.LastOfStack(.Fixed(general(4)))), span.unknown()),
+        (.Runs(.JumpIfZero(.X, .Fixed(general(3)), to(2))), span.unknown()),
+      ],
+      next: .Some(to(1)),
+    },
+    .{ code: [(.Runs(.CallForGood("c g")), span.unknown())], next: .None },
+    .{ code: [(.Runs(.Return([])), span.unknown())], next: .None },
+  ],
+}
+
+no_frame_text: Vector<String> = [
+  "adrp x3, #0",
+  "add x3, x3, #0",
+  "mov x4, sp",
+  "orr x4, x4, #0x3fffffff",
+  "sub x4, x4, #256, lsl #12",
+  "cbz x3, #16",
+  "stp x29, x30, [sp, #-16]!",
+  "mov x29, sp",
+  "bl #0",
+  "ret",
+]
+
+far_jump_text := ["ldr x16, #8", "br x16"]
+
 fn expected() Result<Dict<String, String>, String> {
   path := "${loader.find_project_root("boot")}/tests/fixtures/arm64_words.txt"
   text := try fs
@@ -233,22 +280,55 @@ fn test_words() Result<Void, String> {
   .Ok
 }
 
-fn test_a_function() Result<Void, String> {
+fn check_words(bytes: Vector<Byte>, texts: Vector<String>) Result<Void, String> {
   expected := try expected()
-  piece := encode(function)
-  try assert.equal(piece.bytes.len(), 4 * function_text.len())
-  for text, i in function_text {
+  try assert.equal(bytes.len(), 4 * texts.len())
+  for text, i in texts {
     word := collect k in 0..4 {
-      piece.bytes[4 * i + k].to_int() << 8 * k
+      bytes[4 * i + k].to_int() << 8 * k
     }
     try check_word(expected, text, word.sum()).map_err(fn(said) {
       "word ${i}: ${said}"
     })
   }
-  places := piece.fixups.map(fn(f) {
-    "${f.symbol} ${f.at}"
-  })
-  assert.equal(places.join(", "), "g 36, h 84")
+  .Ok
+}
+
+fn test_functions() Result<Void, String> {
+  for expected in [
+    (function, function_text, "g 36, h 84"),
+    (no_frame, no_frame_text, "global x 0, global x 4, c g 32"),
+  ] {
+    (f, texts, fixups) := expected
+    piece := encode(f)
+    try check_words(piece.bytes, texts)
+    places := piece.fixups.map(fn(f) {
+      "${f.symbol} ${f.at}"
+    })
+    try assert.equal(places.join(", "), fixups)
+  }
+  check_words(far_jump, far_jump_text)
+}
+
+// The page of an address, and the place in it, for data in front of the code and behind it.
+fn test_addresses() Result<Void, String> {
+  for places in [(0x1234, 0x30ABC), (0x40000, 0x1008)] {
+    (here, there) := places
+    word := fn(bytes: Vector<Byte>) Int {
+      bytes.reverse().fold(0, fn(n, b) { n << 8 | b.to_int() })
+    }
+    adrp := word(try fill(.PageOf, bytes_of([0x90000003]), here, there))
+    add := word(try fill(.OffsetInPage, bytes_of([0x91000063]), here + 4, there))
+    pages := (adrp >> 5 & 0x7FFFF) << 2 | adrp >> 29 & 3
+    pages = if pages < 1 << 20 {
+      pages
+    } else {
+      pages - (1 << 21)
+    }
+    try assert.equal((here >> 12) + pages << 12 | add >> 10 & 0xFFF, there)
+    try assert.equal(adrp & 0x9F00001F, 0x90000003)
+  }
+  .Ok
 }
 
 fn test_calls_are_filled_in() Result<Void, String> {
@@ -335,7 +415,8 @@ pub fn suite() runner.Suite {
   runner
     .suite("arm64")
     .test("words", test_words)
-    .test("a function", test_a_function)
+    .test("functions", test_functions)
+    .test("addresses", test_addresses)
     .test("calls are filled in", test_calls_are_filled_in)
     .test("a loop that does nothing", test_a_loop_that_does_nothing)
     .test("registers and calls", test_registers_and_calls)

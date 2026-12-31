@@ -4,7 +4,7 @@ use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.arm64.instructions.{Instruction, kept_by_calls}
 use compiler.codegen.native.check_registers.{check_registers}
 use compiler.codegen.native.check_ssa.{check_ssa}
-use compiler.codegen.native.make_ssa.{Signatures, make_ssa, signatures}
+use compiler.codegen.native.make_ssa.{Signatures, make_ssa, program_of}
 use compiler.codegen.native.processor.{Processor}
 use compiler.codegen.native.registers.{allocate}
 use compiler.codegen.native.ssa.{Function}
@@ -33,7 +33,7 @@ pub fn linked(funcs: Vector<FuncDef>) LinkedModule {
 }
 
 pub fn in_ssa(funcs: Vector<FuncDef>) Result<Vector<Function>, String> {
-  known := signatures(linked(funcs))
+  known := program_of(linked(funcs))
   .Ok(
     collect f in funcs {
       try make_ssa(f, known)

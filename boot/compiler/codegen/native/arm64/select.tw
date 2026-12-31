@@ -4,16 +4,17 @@
 //! of all instructions that use it, or a comparison that is one with its branch, is never written on its own.
 
 use compiler.codegen.native.arm64.instructions.{
-  Condition, Instruction, Size, ThreeFloats, ThreeRegisters, TwoRegisters, WithNumber, convention,
-  zero,
+  Access, Condition, Instruction, Size, ThreeFloats, ThreeRegisters, TwoRegisters, WithNumber,
+  convention, zero,
 }
 use compiler.codegen.native.processor.{
   Class, Move, Real, Register, Selected, SelectedBlock, SelectedEnd, SelectedStep,
 }
 use compiler.codegen.native.ssa.{
-  Arithmetic, Block, Callee, Comparison, End, FloatArithmetic, Function, Kind, OneOperand, Op, Step,
-  TrapReason, Value,
+  Address, Arithmetic, Block, Callee, Comparison, End, FloatArithmetic, Function, Kind, OneOperand,
+  Op, Step, Value, Width,
 }
+use compiler.codegen.native.symbols.{of_c, trap_function}
 use lib.source.span
 use lib.source.span.{Span}
 
@@ -283,7 +284,7 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
     },
     .Calculate(op, a, b) => .Ok(ctx.calculate(c, op, size_of(ctx.f.kind_of(a)), d, a, b)),
     .CalculateFloat(op, a, b) => .Ok(c.need([a, b]).write([.Floats(floats(op), d, of(a), of(b))])),
-    .Convert(op, a) => .Ok(c.need([a]).write([convert(op, d, of(a))])),
+    .Convert(op, a) => .Ok(ctx.convert(c, op, s.results[0], a)),
     .Compare(_, _, _) => {
       (after, code, condition) := ctx.flags(c, s.results[0])
       .Ok(after.write(code.append(.Cset(d, condition))))
@@ -311,9 +312,30 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
       )
       .Ok(c.together(back).write([.Call(sym, from, to)]).hand_over(args, from))
     },
-    .AddressOf(_) => unsupported("addresses"),
-    .Read(_, _, _) => unsupported("reading memory"),
-    .Write(_, _, _) => unsupported("writing memory"),
+    .AddressOf(sym) => .Ok(c.write([.Address(d, sym)])),
+    .LastOfStack => .Ok(c.write([.LastOfStack(d)])),
+    .Read(at, width, _) => {
+      access := access_of(width)
+      offset := try offset_of(at, access)
+      .Ok(c.need([at.base]).write([.Load(access, d, of(at.base), offset)]))
+    },
+    .Write(at, width, v) => {
+      access := access_of(width)
+      offset := try offset_of(at, access)
+
+      // A register that reads as 0 is always there.
+      from := if ctx.constant(v) == .Some(0) {
+        Register.Fixed(zero)
+      } else {
+        of(v)
+      }
+      needed := if from == of(v) {
+        [v, at.base]
+      } else {
+        [at.base]
+      }
+      .Ok(c.need(needed).write([.Store(access, from, of(at.base), offset)]))
+    },
   }
 }
 
@@ -321,8 +343,27 @@ fn known(callee: Callee) Result<String, String> {
   case callee {
     .Known(sym) => .Ok(sym),
     .Closure(_) => .Err("no instructions of arm64 yet for calls of closures"),
-    .OfC(sym) => .Err("no instructions of arm64 yet for calls of C, here ${sym}"),
+    .OfC(sym) => .Ok(of_c(sym)),
   }
+}
+
+fn access_of(width: Width) Access {
+  case width {
+    .Byte1 => .Byte,
+    .Bytes4 => .Word,
+    .Bytes8 => .Double,
+    .Float8 => .DoubleFloat,
+  }
+}
+
+fn offset_of(at: Address, access: Access) Result<Int, String> {
+  if at.index.is_some() {
+    return .Err("no instructions of arm64 yet for memory with an index")
+  }
+  if !access.has_offset(at.offset) {
+    return .Err("no instructions of arm64 yet for memory ${at.offset} bytes behind an address")
+  }
+  .Ok(at.offset)
 }
 
 /// Where the values are for a call or a return.
@@ -403,8 +444,14 @@ fn floats(op: FloatArithmetic) ThreeFloats {
   }
 }
 
-fn convert(op: OneOperand, d: Register, a: Register) Instruction {
+fn convert(ctx: Context, c: Choosing, op: OneOperand, d: Value, a: Value) Choosing {
+  // A move, which mostly goes away.
+  unchanged := fn() {
+    c.need([a]).together([.{ from: of(a), to: of(d) }])
+  }
   how: TwoRegisters = case op {
+    .AsAddress => return unchanged(),
+    .AsReference => return unchanged(),
     .Negate => .Fneg,
     .Absolute => .Fabs,
     .RoundUp => .Frintp,
@@ -421,7 +468,7 @@ fn convert(op: OneOperand, d: Register, a: Register) Instruction {
     .Bits => .FmovToGeneral,
     .FromBits => .FmovToFloating,
   }
-  .Two(how, d, a)
+  c.need([a]).write([.Two(how, of(d), of(a))])
 }
 
 /// Instructions that put a number into a register, 16 bits at a time. They begin with the kind of `mov` that leaves less to do.
@@ -508,18 +555,7 @@ fn end(ctx: Context, c: Choosing, end: End) Result<(Choosing, SelectedEnd), Stri
       to := try ctx.places(args, "arguments")
       .Ok((c.write([.TailCall(sym, to)]).hand_over(args, to), .Leaves))
     },
-    .Trap(reason) => .Ok((c.write([.Brk(trap_number(reason))]), .Leaves)),
-    .Never => .Ok((c.write([.Brk(trap_number(.Unreachable))]), .Leaves)),
-  }
-}
-
-/// What the program stops with, until there is a call that prints the message.
-pub fn trap_number(reason: TrapReason) Int {
-  case reason {
-    .Unreachable => 1,
-    .DivisionByZero => 2,
-    .QuotientTooLarge => 3,
-    .FloatNotAnInt => 4,
-    .RemainderByZero => 5,
+    .Trap(reason) => .Ok((c.write([.CallForGood(of_c(trap_function(reason)))]), .Leaves)),
+    .Never => .Ok((c.write([.Brk(0)]), .Leaves)),
   }
 }

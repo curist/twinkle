@@ -11,12 +11,14 @@ use compiler.codegen.wasm.{emit_linked_wasm}
 use compiler.codegen.wasm_ir.{FuncDef, Instr}
 use tests.helpers.long_functions
 use tests.helpers.machine_code
+use tests.helpers.native_programs
 use tests.helpers.numbers
 use tests.helpers.random_numbers.{random_functions}
+use tests.helpers.records
 use tests.helpers.run_ssa
 use tests.helpers.run_ssa.{Number}
 
-fn all_steps(functions: Vector<Function>) Result<Void, String> {
+fn all_steps(functions: Vector<Function>, variables: Vector<String>) Result<Void, String> {
   try machine_code.check(arm64, functions)
 
   // So few that nearly everything goes to the stack. A division with a rest needs three at the same time.
@@ -27,22 +29,27 @@ fn all_steps(functions: Vector<Function>) Result<Void, String> {
 
   // Only those: each value has to be saved for the caller.
   try machine_code.check(machine_code.only_kept(arm64), functions)
-  _ := try compile(functions, .{ cpu: .Arm64, system: .MacOs })
+  _ := try compile(functions, variables, .{ cpu: .Arm64, system: .MacOs })
   .Ok
 }
 
 fn test_programs() Result<Void, String> {
-  all_steps(try numbers.functions(numbers.cases))
+  for program in [(numbers.source, numbers.cases), (records.source, records.cases)] {
+    (source, cases) := program
+    compiled := try native_programs.compiled(source, cases)
+    try all_steps(compiled.functions, compiled.variables())
+  }
+  .Ok
 }
 
 fn test_random_functions() Result<Void, String> {
-  all_steps(try machine_code.in_ssa(random_functions(2, 8)))
+  all_steps(try machine_code.in_ssa(random_functions(2, 8)), [])
 }
 
 // More values than registers that live across calls, branches and loops.
 fn test_long_functions() Result<Void, String> {
   shapes := long_functions.shapes.map(fn(s) { s.make(45) })
-  all_steps(try machine_code.in_ssa(shapes.append(long_functions.one())))
+  all_steps(try machine_code.in_ssa(shapes.append(long_functions.one())), [])
 }
 
 inputs: Vector<Vector<Number>> = [
@@ -66,7 +73,7 @@ fn constants(args: Vector<Number>) Vector<Instr> {
 // Wasm calls each function and stops if the result is not the one that SSA gives.
 fn test_random_functions_give_the_same_as_wasm() Result<Void, String> {
   funcs := random_functions(1, 30)
-  program := numbers.program(try machine_code.in_ssa(funcs))
+  program := native_programs.program(try machine_code.in_ssa(funcs))
   body: Vector<Instr> = []
   different: Dict<Int, Bool> = Dict.new()
   for f, i in funcs {

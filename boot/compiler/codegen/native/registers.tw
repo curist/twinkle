@@ -13,7 +13,10 @@ use @std.heap.{Heap}
 
 use compiler.codegen.native.lifetimes.{Lifetime, Lifetimes, first_common, first_where, lifetimes}
 use compiler.codegen.native.moves.{Place, Transfer, in_order}
-use compiler.codegen.native.processor.{Allocated, AllocatedBlock, AllocatedStep, Move, Processor, Real, Register, Selected, real_registers}
+use compiler.codegen.native.processor.{
+  Allocated, AllocatedBlock, AllocatedStep, Move, Processor, Real, Register, Selected,
+  real_registers,
+}
 use lib.source.span
 use lib.source.span.{Span}
 

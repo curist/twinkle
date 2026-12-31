@@ -4,13 +4,18 @@ use @std.proc
 
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.compile.{compile_for}
-use compiler.codegen.native.ssa.{Function, Kind}
+use tests.helpers.casts
 use tests.helpers.machine_code
+use tests.helpers.native_programs
+use tests.helpers.native_programs.{Call, Case}
 use tests.helpers.numbers
-use tests.helpers.numbers.{Case}
 use tests.helpers.random_numbers.{random_functions}
-use tests.helpers.run_ssa
+use tests.helpers.records
 use tests.helpers.run_ssa.{Number, Outcome, Program}
+
+source := "${numbers.source}${records.source}"
+
+cases := numbers.cases.concat(records.cases)
 
 random_inputs: Vector<Vector<Number>> = [
   [.I(5), .I(-3), .F(2.5), .I(1)],
@@ -51,30 +56,16 @@ fn outcome_text(outcome: Outcome) String {
       .QuotientTooLarge => "divide result unrepresentable",
       .FloatNotAnInt => "float unrepresentable in integer range",
       .Unreachable => "unreachable",
+      .NullReference => "dereferencing a null pointer",
+      .IllegalCast => "illegal cast",
     }}",
-  }
-}
-
-fn argument(n: Number) String {
-  case n {
-    .I(_) => "general:${number_text(n)}",
-    .F(_) => "floating:${number_text(n)}",
-  }
-}
-
-fn kind_text(kind: Kind) String {
-  case kind {
-    .Int32 => "int32",
-    .Int64 => "int64",
-    .Reference => "int64",
-    .Float64 => "float64",
   }
 }
 
 /// The program that makes the call with the number that it is given, or without a number all that do not trap.
 fn program_source(program: Program, cases: Vector<Case>, traps: Vector<Bool>) String {
   lines := collect c, i in cases {
-    call := case program[numbers.symbol(c.function)].unwrap().results[0] {
+    call := case program[native_programs.symbol(c.function)].unwrap().results[0] {
       .Float64 => "${c.call_source()}.bits()",
       _ => c.call_source(),
     }
@@ -86,16 +77,16 @@ fn program_source(program: Program, cases: Vector<Case>, traps: Vector<Bool>) St
     "if ${condition} { println(\"\${${call}}\") }"
   }
   which := "which := Int.from_string(proc.args().last().unwrap()).unwrap_or(-1)\n"
-  "use @std.proc\n${numbers.source}${which}${lines.join("\n")}\n"
+  "use @std.proc\n${source}${which}${lines.join("\n")}\n"
 }
 
 fn main(folder: String, seed: Int, groups: Int) Void {
-  functions := unwrap(numbers.functions(numbers.cases))
+  compiled := unwrap(native_programs.compiled(source, cases))
   random := unwrap(machine_code.in_ssa(random_functions(seed, groups)))
-  all: Vector<Function> = functions.concat(random)
-  program := numbers.program(all)
-  calls := numbers.cases.map(fn(c) {
-    (numbers.symbol(c.function), c.args)
+  compiled.functions = .concat(random)
+  program := native_programs.program(compiled.functions)
+  calls := cases.map(fn(c) {
+    (native_programs.symbol(c.function), c.args)
   })
   for f, i in random {
     if i % 3 == 2 {
@@ -106,21 +97,30 @@ fn main(folder: String, seed: Int, groups: Int) Void {
       )
     }
   }
+  calls = .concat(
+    casts.calls.map(fn(c) {
+      (c.function, [Number.I(c.value)])
+    }),
+  )
+  memory := native_programs.started(program)
   outcomes := collect call in calls {
     (name, args) := call
-    run_ssa.run(program, name, args)
+    (_, outcome) := memory.run_in(program, name, args)
+    outcome
   }
   write("${folder}/expected.txt", outcomes.map(outcome_text))
 
-  traps := outcomes
-    .take(numbers.cases.len())
-    .map(fn(o) {
-      case o {
-        .Gives(_) => false,
-        .Trapped(_) => true,
-      }
-    })
-  write("${folder}/program.tw", [program_source(program, numbers.cases, traps)])
+  traps := outcomes.map(fn(o) {
+    case o {
+      .Gives(_) => false,
+      .Trapped(_) => true,
+    }
+  })
+  write("${folder}/program.tw", [program_source(program, cases, traps)])
+  planned := collect call, i in calls {
+    (symbol, args) := call
+    Call.{ symbol, args, traps: traps[i] }
+  }
 
   for registers in [
     ("all", arm64),
@@ -129,7 +129,7 @@ fn main(folder: String, seed: Int, groups: Int) Void {
     ("kept_in_calls", machine_code.only_kept(arm64)),
   ] {
     (name, processor) := registers
-    placed := unwrap(compile_for(processor, all))
+    placed := unwrap(compile_for(processor, compiled.functions, compiled.variables()))
     unwrap(
       fs
         .write_bytes("${folder}/${name}.code", placed.bytes)
@@ -137,14 +137,7 @@ fn main(folder: String, seed: Int, groups: Int) Void {
           "${e}"
         }),
     )
-    write(
-      "${folder}/${name}.calls",
-      collect call in calls {
-        (function, args) := call
-        kind := kind_text(program[function].unwrap().results[0])
-        "${placed.starts[function].unwrap()} ${kind} ${args.map(argument).join(" ")}"
-      },
-    )
+    write("${folder}/${name}.plan", compiled.plan(placed, planned))
   }
 }
 

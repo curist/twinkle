@@ -1,0 +1,236 @@
+//! Parts of programs for the native code generator: functions that take and give numbers, with all that they need, and calls of them.
+//!
+//! The suites follow them through all steps without running machine code. `tools/native/machine_code_check.py` runs them, and compares with Wasm and C.
+
+use compiler.codegen.linker.{LinkedModule, linked_symbol}
+use compiler.codegen.native.make_ssa.{make_ssa, program_of}
+use compiler.codegen.native.objects
+use compiler.codegen.native.objects.{Objects}
+use compiler.codegen.native.place.{Placed}
+use compiler.codegen.native.ssa.{Function, Kind}
+use compiler.codegen.native.symbols.{of_global}
+use compiler.codegen.refs.{fold_refs}
+use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
+use tests.helpers.casts
+use tests.helpers.programs
+use tests.helpers.run_ssa
+use tests.helpers.run_ssa.{Memory, Number, Outcome, Program}
+
+/// A call of `function`, which is a name of the program.
+pub type Case = .{ function: String, args: Vector<Number> }
+
+pub type Compiled = .{
+  functions: Vector<Function>,
+  // Those that the functions use.
+  globals: Vector<GlobalDef>,
+  objects: Objects,
+}
+
+/// The function that makes the globals. It has to run first.
+pub start := "start of the program"
+
+pub fn symbol(function: String) String {
+  linked_symbol("user", "$${programs.module}::${function}")
+}
+
+smallest := -9223372036854775807 - 1
+
+fn literal(n: Number) String {
+  case n {
+    .I(n) => if n == smallest {
+      "(-9223372036854775807 - 1)"
+    } else {
+      "(${n})"
+    },
+    // The text of a float can have other digits.
+    .F(x) => "Float.from_bits(${literal(.I(x.bits()))})",
+  }
+}
+
+/// The program that makes this call and prints its result.
+pub fn call_source(c: Case) String {
+  "${c.function}(${c.args.map(literal).join(", ")})"
+}
+
+/// The functions of the program that the cases call, and all that these call, and those of `casts`.
+pub fn compiled(source: String, calls: Vector<Case>) Result<Compiled, String> {
+  lines := calls.map(fn(c) {
+    "println(\"\${${call_source(c)}}\")"
+  })
+  linked := programs.link(try programs.compile_source("${source}${lines.join("\n")}\n"))
+  linked.types = .concat(casts.types)
+  linked.funcs = .concat(casts.functions)
+  from(
+    linked,
+    calls.map(fn(c) { symbol(c.function) }).concat(casts.functions.map(fn(f) { f.name })),
+  )
+}
+
+type Found = .{ functions: Vector<String>, globals: Vector<String> }
+
+fn mentioned(body: Vector<Instr>) Found {
+  fold_refs(
+    body,
+    Found.{ functions: [], globals: [] },
+    fn(found, r) {
+      case r {
+        .Calls(sym, _) => found.functions = .append(sym),
+        .TakesFunction(sym) => found.functions = .append(sym),
+        .Global(sym) => found.globals = .append(sym),
+        _ => {},
+      }
+      found
+    },
+  )
+}
+
+pub fn from(linked: LinkedModule, names: Vector<String>) Result<Compiled, String> {
+  all: Dict<String, FuncDef> = Dict.new()
+  for f in linked.funcs {
+    all[f.name] = f
+  }
+  globals: Dict<String, GlobalDef> = Dict.new()
+  for g in linked.globals {
+    globals[g.name] = g
+  }
+
+  needed: Vector<FuncDef> = []
+  seen: Dict<String, Bool> = Dict.new()
+  waiting := Found.{ functions: names, globals: [] }
+  for waiting.functions.len() + waiting.globals.len() > 0 {
+    now := waiting
+    waiting = .{ functions: [], globals: [] }
+    bodies: Vector<Vector<Instr>> = []
+    for name in now.functions.unique() {
+      if !seen.has(name) {
+        seen[name] = true
+        f := try all[name].ok_or("the program has no function ${name}")
+        needed = .append(f)
+        bodies = .append(f.body)
+      }
+    }
+    for name in now.globals.unique() {
+      if !seen.has(of_global(name)) {
+        seen[of_global(name)] = true
+        bodies = .append(globals[name].unwrap().init)
+      }
+    }
+    for body in bodies {
+      found := mentioned(body)
+      waiting.functions = .concat(found.functions)
+      waiting.globals = .concat(found.globals)
+    }
+  }
+
+  used := linked.globals.filter(fn(g) { seen.has(of_global(g.name)) })
+  starts := FuncDef.{
+    name: start,
+    params: [],
+    results: [],
+    locals: [],
+    body: used.flat_map(fn(g) {
+      g.init.append(.GlobalSet(g.name))
+    }),
+  }
+  program := program_of(linked)
+  functions := collect f in needed.append(starts) {
+    try make_ssa(f, program)
+  }
+  .Ok(.{ functions, globals: used, objects: program.objects })
+}
+
+pub fn program(functions: Vector<Function>) Program {
+  out: Program = Dict.new()
+  for f in functions {
+    out[f.name] = f
+  }
+  out
+}
+
+pub fn variables(c: Compiled) Vector<String> {
+  c.globals.map(fn(g) { of_global(g.name) })
+}
+
+/// Memory with the globals.
+pub fn started(program: Program) Memory {
+  (memory, _) := run_ssa.new_memory().run_in(program, start, [])
+  memory
+}
+
+pub fn run(program: Program, c: Case) Outcome {
+  (_, outcome) := started(program).run_in(program, symbol(c.function), c.args)
+  outcome
+}
+
+// ── For tools/native/machine_code/program.c ────────────────────────────
+
+/// A call of a function by its symbol, and whether it traps.
+pub type Call = .{ symbol: String, args: Vector<Number>, traps: Bool }
+
+fn argument(n: Number) String {
+  case n {
+    .I(n) => "general:${n}",
+    .F(x) => "floating:${x.bits()}",
+  }
+}
+
+fn kind_text(kind: Kind) String {
+  case kind {
+    .Int32 => "int32",
+    .Int64 => "int64",
+    .Reference => "int64",
+    .Float64 => "float64",
+  }
+}
+
+/// What the runtime has to know of the code, and which calls it makes.
+pub fn plan(c: Compiled, placed: Placed, calls: Vector<Call>) Vector<String> {
+  all := program(c.functions)
+  start_of := fn(symbol: String) { placed.starts[symbol].unwrap() }
+  [
+    "first_type ${objects.first_type_of_program}",
+    "data ${placed.data} ${placed.data_size}",
+    "types ${c.objects.count()}",
+  ]
+    .concat(
+      objects.all_in_state.map(fn(what) {
+        "state ${what.name_in_state()} ${what.place_in_state()}"
+      }),
+    )
+    .concat(
+      c.objects
+        .descriptions()
+        .map(fn(t) {
+          "type ${t.id} ${t.size} ${t.element} ${t.references.len()} ${t.name} ${t.references
+            .map(fn(n) {
+              "${n}"
+            })
+            .join(" ")}"
+        }),
+    )
+    .concat(
+      c.globals
+        .filter(fn(g) { c.objects.is_followed(g.ty) })
+        .map(fn(g) {
+          "root ${start_of(of_global(g.name))}"
+        }),
+    )
+    .concat(
+      placed.c_functions.map(fn(f) {
+        (name, at) := f
+        "c ${at} ${name}"
+      }),
+    )
+    .append("start ${start_of(start)}")
+    .concat(
+      calls.map(fn(call) {
+        what := if call.traps {
+          "trap"
+        } else {
+          "call"
+        }
+        kind := kind_text(all[call.symbol].unwrap().results[0])
+        "${what} ${start_of(call.symbol)} ${kind} ${call.args.map(argument).join(" ")}"
+      }),
+    )
+}

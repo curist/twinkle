@@ -11,7 +11,8 @@ sys.dont_write_bytecode = True
 from compiler_mistakes import main
 
 NATIVE = 'compiler/codegen/native'
-SSA, UNUSED, LIVES = f'{NATIVE}/make_ssa.tw', f'{NATIVE}/unused.tw', f'{NATIVE}/lifetimes.tw'
+SSA, MAKING, UNUSED, LIVES = (f'{NATIVE}/{name}.tw' for name in ('make_ssa', 'making', 'unused', 'lifetimes'))
+REFERENCES, OBJECTS = f'{NATIVE}/references.tw', f'{NATIVE}/objects.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
 
@@ -20,16 +21,28 @@ SUITES = ['native_ssa', 'arm64', 'native_registers', 'machine_code']
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
     # SSA
-    ('the second branch begins with the variables of the first', SSA, '  b.locals = locals\n', ''),
+    ('the second branch begins with the variables of the first', MAKING, '  b.locals = locals\n', ''),
     ('only variables that are set directly in a loop go around', SSA, '_ => set_locals(inside(instr), found)', '_ => found'),
     ('a variable that is set by `local.tee` does not go around', SSA, '.LocalTee(i) => found.set(i, true)', '.LocalTee(_) => found'),
-    ('operands below a block are lost', SSA, 'b.stack = outer.concat(b.stack)', 'b.stack = b.stack'),
-    ('a quotient that is too large does not trap', SSA, 'b.check_division(kind, smallest, op == .DivSigned)',
-     'b.check_division(kind, smallest, false)'),
+    ('operands below a block are lost', MAKING, 'b.stack = outer.concat(b.stack)', 'b.stack = b.stack'),
+    ('a quotient that is too large does not trap', SSA, 'check_division(b, kind, smallest, op == .DivSigned)',
+     'check_division(b, kind, smallest, false)'),
     ('a division by 0 is not checked when the divisor is known', SSA, 'known != .Some(0) and ', ''),
     ('the largest float that is no integer does not trap', SSA, '.ConstFloat(limit)).compare(.Less)', '.ConstFloat(limit)).compare(.LessEqual)'),
     ('a value that is only handed over counts as unused', UNUSED, 'waiting = .append(jump.args[i])', '_ := jump.args[i]'),
-    ('an outer block does not know what was set in one inside', SSA, 'b.set = .take(set_before).concat(since)', 'b.set = .take(set_before)'),
+    ('an outer block does not know what was set in one inside', MAKING, 'b.set = .take(parted.set).concat(since)', 'b.set = .take(parted.set)'),
+    # References
+    ('what one branch knows of a reference is used in the other', MAKING, '  b.refs = parted.refs\n  (after_no', '  (after_no'),
+    ('a null reference is not noticed', REFERENCES, 'b = is_null(b, v).trap_if_top(.NullReference)', 'b = b'),
+    ('the room is given out twice', REFERENCES, '.Bytes8, behind)', '.Bytes8, object)'),
+    ('the object that fills the room takes a call too', REFERENCES, 'try b\n    .compare(.LessEqualUnsigned)', 'try b\n    .compare(.LessUnsigned)'),
+    ('an object can end behind the room', REFERENCES, 'try b\n    .compare(.LessEqualUnsigned)', 'try b\n    .compare(.GreaterEqualUnsigned)'),
+    ('an object has the header of another type', REFERENCES, 'allocate(b.drop_operands(values.len()), s.size, s.id)',
+     'allocate(b.drop_operands(values.len()), s.size, s.id + 1)'),
+    ('a subtype is not of its parent type', REFERENCES, 'if s.last == s.id {', 'if s.last >= s.id {'),
+    ('a small number is taken for an object', REFERENCES, 'is_small_number(b, v).trap_if_top(.IllegalCast)', 'b'),
+    ('a cast to nothing but null takes null when it must not', REFERENCES, 'nullable => try is_null', 'true => try is_null'),
+    ('fields overlap', OBJECTS, 'at = offset + bytes_of(width)', 'at = offset + 1'),
     # How long values live
     ('a loop inside does not make the one around it longer', LIVES, 'last = .max(ends[i].unwrap_or(0))', '_ := ends[i]'),
     ('values do not live through the whole loop', LIVES, 'to: blocks[last].to', 'to: range.to'),
@@ -45,7 +58,7 @@ MISTAKES = [
     ('a value that comes back a second time is not found', REGISTERS, 'stays[behind - 1].place', 'stays[(behind - 1).min(2)].place'),
     ('a place on the stack is given away too early', REGISTERS, 'if end <= lives.of[value].start() {', 'if end > 0 {'),
     ('a register that has a holder counts as free', REGISTERS, 'if other.life.end() > part.life.start() {', 'if other.life.end() < part.life.start() {'),
-    ('a label inside hides the one outside for good', SSA, '.Some(i) => b.labels[label] = i,', '.Some(_) => b.labels = .remove(label),'),
+    ('a label inside hides the one outside for good', MAKING, '.Some(i) => b.labels[label] = i,', '.Some(_) => b.labels = .remove(label),'),
     ('values are not moved behind a branch', REGISTERS, 'd.moved(d.on_the_way(from, number))', '[]'),
     # arm64
     ('a call leaves a register alone that it destroys', INSTRUCTIONS, 'destroys: destroyed_by_calls', 'destroys: destroyed_by_calls.drop(8)'),
@@ -56,6 +69,8 @@ MISTAKES = [
     ('an empty block is written', ENCODE, 'i == 0 or o.leads_to[i] == i', 'i >= 0 or o.leads_to[i] == i'),
     ('a loop that does nothing is taken for an end', ENCODE, 'leads_to[at] == on_the_way or ', ''),
     ('a saved register is not loaded', ENCODE, 'out := collect r, i in frame.saved {', 'out := collect r, i in frame.saved.drop(1) {'),
+    ('a field is written into its neighbour', ENCODE, '1 << 24 | offset / size << 10', '1 << 24 | offset / size + 1 << 10'),
+    ('an address in a page lacks its last part', ENCODE, '(there & 0xFFF) << 10', '(there & 0xFF0) << 10'),
     ('a call goes one word too far', ENCODE, 'words := (there - here) / 4', 'words := (there - here) / 4 + 1'),
 ]
 

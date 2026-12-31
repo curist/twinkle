@@ -100,3 +100,25 @@ d65f03c0 ret
 1e604008 fmov d8, d0
 54ffffe0 b.eq #-4
 14000000 b #0
+f9400041 ldr x1, [x2]
+f97ffc83 ldr x3, [x4, #32760]
+f85e10c5 ldur x5, [x6, #-31]
+f840c107 ldur x7, [x8, #12]
+b9400949 ldr w9, [x10, #8]
+3940658b ldrb w11, [x12, #25]
+385ff18b ldurb w11, [x12, #-1]
+fd4009cd ldr d13, [x14, #16]
+f9000e6f str x15, [x19, #24]
+f81002b4 stur x20, [x21, #-256]
+b93ffef6 str w22, [x23, #16380]
+b80ff2f6 stur w22, [x23, #255]
+393fff38 strb w24, [x25, #4095]
+fd00077a str d26, [x27, #8]
+90000003 adrp x3, #0
+91000063 add x3, x3, #0
+910003e4 mov x4, sp
+b2407484 orr x4, x4, #0x3fffffff
+d1440084 sub x4, x4, #256, lsl #12
+b4000083 cbz x3, #16
+58000050 ldr x16, #8
+d61f0200 br x16

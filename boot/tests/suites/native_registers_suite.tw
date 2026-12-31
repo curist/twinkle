@@ -14,6 +14,7 @@ use compiler.codegen.native.registers.{allocate}
 use compiler.codegen.wasm_ir.{Instr}
 use lib.source.span
 use tests.helpers.machine_code
+use tests.helpers.native_programs
 use tests.helpers.numbers
 
 // ── Moves at the same time ─────────────────────────────────────────────
@@ -124,7 +125,7 @@ fn without(f: Allocated<Instruction>, block: Int, step: Int) Allocated<Instructi
 // still be in the register of an argument when it is an argument again, and a jump back can bring a value into a register that
 // nobody reads before it is given up.
 fn test_the_check_finds_moves_that_are_missing() Result<Void, String> {
-  functions := try numbers.functions(numbers.cases)
+  functions := (try native_programs.compiled(numbers.source, numbers.cases)).functions
   found: Dict<String, Int> = Dict.new()
   needless: Dict<String, Int> = Dict.new()
   for f in functions {

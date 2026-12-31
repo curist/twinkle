@@ -36,6 +36,9 @@ pub type TwoRegisters = {
   FmovToFloating,
 }
 
+/// What is read from memory or written there. A byte has zeros above it in the register.
+pub type Access = { Byte, Word, Double, DoubleFloat }
+
 pub type Instruction = {
   // The number, shifted by a multiple of 16, and the opposite of its bits.
   Movz(Size, Register, Int, Int),
@@ -56,6 +59,13 @@ pub type Instruction = {
   Cset(Register, Condition),
   Csel(Size, Register, Register, Register, Condition),
   Fcsel(Register, Register, Register, Condition),
+  // Memory at the address in the last register, and so many bytes further. See `has_offset`.
+  Load(Access, Register, Register, Int),
+  Store(Access, Register, Register, Int),
+  // The address of something with a name.
+  Address(Register, String),
+  // The address of the last byte of the memory for the stack.
+  LastOfStack(Register),
   JumpIf(Condition, BlockId),
   JumpIfZero(Size, Register, BlockId),
   JumpIfNotZero(Size, Register, BlockId),
@@ -63,8 +73,25 @@ pub type Instruction = {
   Call(String, Vector<Real>, Vector<Real>),
   TailCall(String, Vector<Real>),
   Return(Vector<Real>),
-  // Stops the program. The number says why.
+  // A call that never comes back.
+  CallForGood(String),
+  // Where the code never gets.
   Brk(Int),
+}
+
+pub fn size_of_access(access: Access) Int {
+  case access {
+    .Byte => 1,
+    .Word => 4,
+    .Double => 8,
+    .DoubleFloat => 8,
+  }
+}
+
+/// Whether `Load` and `Store` can have this offset: a multiple of the size, up to 4095 of it, or anything close.
+pub fn has_offset(access: Access, offset: Int) Bool {
+  size := size_of_access(access)
+  offset >= -256 and offset < 256 or offset >= 0 and offset % size == 0 and offset / size < 4096
 }
 
 pub fn general(number: Int) Real {
@@ -108,6 +135,10 @@ pub fn operands(i: Instruction) Operands {
     .Cset(d, _) => made(d, []),
     .Csel(_, d, a, b, _) => made(d, [a, b]),
     .Fcsel(d, a, b, _) => made(d, [a, b]),
+    .Load(_, d, base, _) => made(d, [base]),
+    .Store(_, a, base, _) => read([a, base]),
+    .Address(d, _) => made(d, []),
+    .LastOfStack(d) => made(d, []),
     .JumpIf(_, _) => read([]),
     .JumpIfZero(_, a, _) => read([a]),
     .JumpIfNotZero(_, a, _) => read([a]),
@@ -119,6 +150,7 @@ pub fn operands(i: Instruction) Operands {
     },
     .TailCall(_, args) => read(fixed(args)),
     .Return(results) => read(fixed(results)),
+    .CallForGood(_) => read([]),
     .Brk(_) => read([]),
   }
 }
@@ -159,12 +191,17 @@ pub fn with_registers(i: Instruction, real: fn(Int) Real) Instruction {
     .Cset(d, c) => .Cset(r(d), c),
     .Csel(size, d, a, b, c) => .Csel(size, r(d), r(a), r(b), c),
     .Fcsel(d, a, b, c) => .Fcsel(r(d), r(a), r(b), c),
+    .Load(access, d, base, offset) => .Load(access, r(d), r(base), offset),
+    .Store(access, a, base, offset) => .Store(access, r(a), r(base), offset),
+    .Address(d, sym) => .Address(r(d), sym),
+    .LastOfStack(d) => .LastOfStack(r(d)),
     .JumpIfZero(size, a, to) => .JumpIfZero(size, r(a), to),
     .JumpIfNotZero(size, a, to) => .JumpIfNotZero(size, r(a), to),
     .JumpIf(_, _) => i,
     .Call(_, _, _) => i,
     .TailCall(_, _) => i,
     .Return(_) => i,
+    .CallForGood(_) => i,
     .Brk(_) => i,
   }
 }

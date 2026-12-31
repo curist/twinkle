@@ -1,11 +1,30 @@
 //! Puts finished functions next to each other and fills in where they find each other. For memory as well as for a file, since all
-//! addresses between functions are distances.
+//! addresses inside of the program are distances.
+//!
+//! Behind the functions of the program comes a jump to each function of C that they call. Behind that, on pages of their own, are the variables, which
+//! are 0 at the start.
 
 use compiler.codegen.native.processor.{Piece, Processor}
+use compiler.codegen.native.symbols.{name_in_c}
 
-pub type Placed = .{ bytes: Vector<Byte>, starts: Dict<String, Int> }
+pub type Placed = .{
+  bytes: Vector<Byte>,
+  // Functions and variables, by their symbols. Those of variables are behind `bytes`.
+  starts: Dict<String, Int>,
+  // Where the address of a function of C has to go, 8 bytes each.
+  c_functions: Vector<(String, Int)>,
+  data: Int,
+  data_size: Int,
+}
 
-pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>) Result<Placed, String> {
+/// A multiple of the size of a page on every system that we know.
+page := 1 << 16
+
+/// `variables` get 8 bytes each.
+pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, variables: Vector<String>) Result<
+  Placed,
+  String,
+> {
   bytes: Vector<Byte> = []
   starts: Dict<String, Int> = Dict.new()
   for piece in pieces {
@@ -15,11 +34,32 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>) Result<Placed, String> {
     starts[piece.symbol] = bytes.len()
     bytes = .concat(piece.bytes)
   }
+  c_functions: Vector<(String, Int)> = []
+  for piece in pieces {
+    for f in piece.fixups {
+      if starts.has(f.symbol) {
+        continue
+      }
+      case name_in_c(f.symbol) {
+        .Some(name) => {
+          starts[f.symbol] = bytes.len()
+          bytes = .concat(p.far_jump)
+          c_functions = .append((name, bytes.len()))
+          bytes = .concat(Vector.make(8, Byte.from_int(0).unwrap()))
+        },
+        .None => {},
+      }
+    }
+  }
+  data := (bytes.len() + page - 1) / page * page
+  for symbol, i in variables {
+    starts[symbol] = data + 8 * i
+  }
   for piece in pieces {
     start := starts[piece.symbol].unwrap()
     for f in piece.fixups {
       at := start + f.at
-      there := try starts[f.symbol].ok_or("${piece.symbol} calls ${f.symbol}, which there is not")
+      there := try starts[f.symbol].ok_or("${piece.symbol} uses ${f.symbol}, which there is not")
 
       // As far as the longest one goes. What is behind stays the same.
       filled := try p.fill(f.kind, bytes.slice(at, at + 4), at, there + f.plus)
@@ -28,5 +68,5 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>) Result<Placed, String> {
       }
     }
   }
-  .Ok(.{ bytes, starts })
+  .Ok(.{ bytes, starts, c_functions, data, data_size: 8 * variables.len() })
 }
