@@ -59,7 +59,8 @@ pub fn give_back_some(h: Heap, most: Int) Int {
   size
 }
 
-fn size_of_empty(h: Heap) Int {
+/// The bytes of all blocks that have memory and nothing in them.
+pub fn size_of_empty(h: Heap) Int {
   size := 0
   block := blocks.next_empty(h, heap.first_empty(h))
   for block < heap.end(h) {

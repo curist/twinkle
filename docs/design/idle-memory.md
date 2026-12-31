@@ -51,7 +51,7 @@ All together that is 0.8 ms for each MB in use, and 3 G instructions. The edit i
 
 So nobody watches. The thread that waits comes back from `poll` by itself, once, and does the work. No other thread and no timer is needed. While others still work, it waits again.
 
-- **A program that never waits pays nothing.** It never gets there. One that waits pays one comparison before each `poll`.
+- **A program that never waits pays nothing.** It never gets there. One that waits reads three numbers before each `poll`, with the lock of the heap.
 - **Programs without tasks have the same rule.** Reading input, sleeping, and waiting for a program all go through the same `poll`.
 - **A call into C or the system that waits** is no idle time. The thread counts as busy there, as nobody knows what the call does.
 
@@ -76,32 +76,36 @@ If it is not worth it, the thread waits in `poll` without an end, as today.
 
 ## Work that arrives
 
-Between two steps of the work the thread asks `poll` without waiting, about the same sources. If there is an answer, or somebody's time has come, it stops there and gives turns. No other thread can bring work, since all are idle.
+Between two steps of the work the thread asks `poll` without waiting, about the same sources, and looks whether a thread that was outside wants to come back. If so, or if somebody's time has come, it stops there and gives turns.
 
-| Part | Steps | What happens to it |
+| Part | One step | If it ends early |
 | --- | --- | --- |
-| Mark | Some thousand objects, below 1 ms | Is given up. The next idle time begins again |
-| Choose, and find the places | The same | Is given up |
-| Copy and change these places | **One step**, see below | Is finished |
-| Give back | 8 MB, about 0.1 ms | The rest stays for the next time |
+| Mark | 32,768 objects | It is as if there had been no collection. The next idle time begins again |
+| Choose | 4096 blocks | Nothing has changed |
+| Find the places | 32,768 objects | Nothing has changed |
+| Copy, and change these places | 2 MB | What has moved stays there. The rest stays where it is |
+| Give back | 8 MB | The rest stays for the next time |
 
-**A mark can only be given up if it has changed nothing.** The table of the objects that are alive is a new one already, and the old one is still there. But the table of used lines and that of new ranges are cleared at the start. So the lines get a second table, as the objects have,
-and both are exchanged at the end. This costs 1/128 of the memory of the heap, and no instructions.
+**A mark can only end early if it has changed nothing.** The table of the objects that are alive is a new one already, and the old one is still there. But the table of used lines and that of new ranges were cleared at the start. So the lines have a second table, as the objects have,
+and both are exchanged at the end. This costs 1/128 of the memory of the blocks, and no instructions. For a program with 1 MB that is 8 KB, or one page.
 
-**Correcting all references is too long for one step:** 150 ms here, and more than a second with 5 GB. It cannot be given up half way either, as some references would lead to the old object and some to the new one, and a change of one would not show in the other. So the
-order becomes another one:
+**Correcting all references is too long for one step:** 150 ms here, and more than a second with 5 GB. It cannot end half way either, as some references would lead to the old object and some to the new one, and a change of one would not show in the other. So the
+order is another one:
 
-1. **Choose** the emptiest blocks, but only so many that their objects have at most 16 MB, or a sixteenth of what is in use if that is more.
-2. **Find the places:** go through all objects, and write down where a reference leads into one of these blocks. That changes nothing and can be given up. The list goes where the stack of a marker is, which is empty then and always has enough room: an address for every 8
-   bytes of the heap.
-3. **In one step:** copy the objects, change the places in the list, and those of the runtime.
-4. Give the blocks back, and begin with 1 again, as long as that wins at least as much as a pass costs.
+1. **Choose** the emptiest blocks, and put them into **parts** of 2 MB. A block counts 1 KB more than what is in it, because looking at it takes time too.
+2. **Find the places:** go through all objects once, and write down for each part where a reference leads into one of its blocks.
+3. **For each part, in one step:** copy its objects, and change the places of its list, those of the runtime, and those in the copies. If a copy also leads to an object of a later part, its new place goes into the list of that part. Entries for the old place are left out then.
+4. Give the blocks back when nothing more can be won.
 
-Now the longest wait depends on 16 MB and not on the heap. From the table above that is about 10 ms for the copies and as much for the places, so **about 20 ms**. That is an estimate. It has to be measured when it is built.
+So one pass over all objects serves for as many parts as there are, and a part takes as long as what moves in it, however large the heap is. After each part the program could go on.
 
-The same order also serves when a program is out of memory, with no limit in 1 and no question in between. So there is still one way to move, and the pass that corrects everything is gone.
+This is done again as long as the last time has really won a 16th of what is in use. `choose` can only hope: objects may also go to empty blocks, and then nothing is won.
 
-**It is repeated,** so it gets near to what is in use at the first time, and not only after some edits.
+**The same steps serve when a program is out of memory,** with all in one part and nobody who asks. So there is one way to move, and the pass that corrects everything is gone.
+
+What still grows with the heap in one step: counting the lines of all blocks at the end, and clearing the tables at the start. That is about 2 ms for 1.5 GB.
+
+A single object is never divided. An array with ten million references is one step, and so is an object to which ten million references lead.
 
 ## Stacks
 
@@ -121,22 +125,26 @@ The same order also serves when a program is out of memory, with no limit in 1 a
 
 Only plain POSIX calls, as before: `poll`, and `mmap` with `MAP_FIXED`. Wasm has a collector of its own, and does not change.
 
+**No thread is started for it,** neither at the start of a program nor for a collection. So a program without tasks can still `fork`, which keeps only the calling thread: a program with tests does that.
+
 The other threads are not woken to help. It would be faster, but nobody waits, and they would have to sleep again.
 
 ## Tests
 
-No test depends on a time. A build for tests has no while: it begins as soon as `poll` without waiting finds nothing. It counts the collections, moves and blocks given back in this way, and it calls a function between two steps. There a test writes into the pipe that the program reads from, so work
-arrives at exactly this step.
+No test depends on a time. In `idle_check.py` the clock and `poll` are made up, and the scheduler and the collector are the real ones. The runtime calls a function of the test after each step, and the made-up `poll` answers that there is work at exactly this look: at each one, in one round after the other, as input and as a time
+that has come. Then all objects are looked at, and the next collection checks the whole heap. `shared_heap_check.py` has the thread that comes back from outside.
 
 | Mistake | Who notices |
 | --- | --- |
-| It collects although a task is ready or another thread works | The scheduler has to be idle at every step, or the build for tests ends the program |
-| It collects twice in one idle time, or again when nothing has changed | The counts |
-| It gives back a block that is in use | `TW_GC_CHECK`, which looks at all objects afterwards |
-| It goes on although work has arrived | After the answer of the system no step may begin |
-| A mark that was given up leaves something behind | `TW_GC_CHECK` in the next collection, at every step that can be given up |
-| It forgets a place | As with every move: `TW_GC_CHECK`, and `places_check.py` |
-| It does not wait again afterwards, or not until the right time | The books of `twinkle_wait_check.h`, and a task that sleeps longer than the idle time |
+| It collects although another thread works, or has just worked | `another_works`: at each step only one may be busy, and the number of waits |
+| It collects twice in one idle time, or again when nothing has changed, or never again | `once` |
+| It keeps memory, or does not move | `once`: how much more than what is in use is left |
+| A step does too much | `once` counts the looks for work, for each kind of step |
+| It goes on although work or a time has come | `stopping`, `time_comes`: no step may follow |
+| A mark that ended early leaves something behind, or a place is forgotten | `stopping`, with `TW_GC_CHECK` |
+| It does not wait again afterwards, or not until the right time | `sleeping`, with the books of `twinkle_wait_check.h` |
+| A thread that comes back has to wait for the end | `idle` of `shared_heap_check.py` |
+| A part forgets what a copy has of a later one, writes to old places, or is too large | The tests of the collector, `moves` and `sequences`: they end after some objects or some parts, and look at everything after each part |
 
 ## Order of the work
 

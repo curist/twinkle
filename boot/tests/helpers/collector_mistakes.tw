@@ -558,9 +558,16 @@ pub wrong_results: Vector<Mistake> = [
   in_moves(
     "do not say that all has moved",
     "move.tw",
-    "heap.set_moved(h, most_moved >= heap.most_memory(h))",
+    "heap.set_moved(h, is_all)",
     "",
     "nobody is told that all has moved",
+  ),
+  in_random_moves(
+    "say that all has moved after a part of it",
+    "move.tw",
+    "heap.set_moved(h, is_all)",
+    "heap.set_moved(h, true)",
+    "somebody is told that all has moved",
   ),
   in_random_moves(
     "miss the last reference of a record that has moved",
@@ -598,10 +605,24 @@ pub wrong_results: Vector<Mistake> = [
     changed,
   ),
   in_random_moves(
-    "miss the references in a block that stays after all",
+    "write to an object that has left in an earlier part",
     "move.tw",
-    "find_in_block(h, block)",
-    "",
+    "blocks.part(h, heap.block_of(slot)) != blocks.has_left()",
+    "true",
+    "XX",
+  ),
+  in_random_moves(
+    "miss what a copy has of objects that move later",
+    "move.tw",
+    "  } else {\n    write_down(h, slot)\n  }",
+    "  }",
+    changed,
+  ),
+  in_random_moves(
+    "know only the last place of each part",
+    "move.tw",
+    "raw.store64(entry + 8, raw.load64(last))",
+    "raw.store64(entry + 8, 0)",
     changed,
   ),
   in_moves(
@@ -611,13 +632,7 @@ pub wrong_results: Vector<Mistake> = [
     "",
     "${changed}|${no_object_or_memory}",
   ),
-  in_moves(
-    "move more than is allowed",
-    "move.tw",
-    "moved + more > most_moved or ",
-    "",
-    "were allowed to",
-  ),
+  in_moves("make a part as large as all", "move.tw", "part = part + 1\n", "", "were allowed to"),
   // What is given up
   in_random_moves(
     "forget the new ranges before all is marked",
@@ -664,14 +679,14 @@ pub wrong_results: Vector<Mistake> = [
   in_moves(
     "take a block that stays for one that is left",
     "move.tw",
-    "blocks.set_leaving(h, block, false)",
+    "blocks.set_part(h, block, 0)",
     "",
     no_object_or_memory,
   ),
   in_random_moves(
     "move objects into a block that is left",
     "move.tw",
-    "has_small(h, block) and !blocks.is_leaving(h, block)",
+    "has_small(h, block) and blocks.part(h, block) == 0",
     "has_small(h, block)",
     "${not_marked}|${foreign_memory}",
   ),
@@ -686,14 +701,14 @@ pub wrong_results: Vector<Mistake> = [
   in_random_moves(
     "keep the old places",
     "move.tw",
-    "bits.clear_block(starts, block)",
+    "bits.clear_block(starts, end)",
     "",
     "are marked, but|${foreign_memory}",
   ),
   in_random_moves(
     "keep the lines of a block that is left",
     "move.tw",
-    "lines.clear_block(h, block)",
+    "lines.clear_block(h, end)",
     "",
     wrong_line,
   ),

@@ -108,6 +108,8 @@ extern enum tw_first { TW_READY_FIRST, TW_ONE_FIRST, TW_ALL_DUE_FIRST } tw_outsi
 struct task *tw_task_that_runs(void);
 bool tw_somebody_is_ready(void);
 bool tw_has_other_threads(void);
+// Whether any of them has something to do, also in a call into C or the system. With the lock.
+bool tw_others_work(void);
 // Ends the turn. Whoever gets the task wakes it. The lock goes along, and the task comes back without it.
 void tw_park(void);
 void tw_wake(struct task *t);

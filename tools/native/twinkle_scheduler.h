@@ -71,6 +71,7 @@ struct range {
   struct task *in;       // whose stack is there, or null
   uint32_t tasks;        // that started there and have not ended
   bool in_use;           // by a thread, which may change `in` without the lock
+  bool has_memory;       // since a task used it, and until it was emptied
   struct tw_queue line;  // of those that are ready, but somebody else uses it
   struct range *older, *newer; // of those that nobody uses
 };
@@ -98,7 +99,7 @@ extern struct tw_tasks {
   size_t unasked_count, unasked_room;
   // Of the ranges that no thread uses: those with tasks, by when they were left, and those without any, linked by `newer`.
   struct range *oldest, *newest_range, *unused_ranges;
-  uint32_t range_count, unused_count;
+  uint32_t range_count, unused_count, empty_count; // of the unused ones, so many have no memory
   uint32_t in_lines;       // how many tasks are in the line of a range
   uint64_t copies, copied; // how often a stack was copied aside, and how many bytes
 } tw_tasks;
@@ -185,6 +186,8 @@ struct tw_state *tw_new_stack(void);
 // Whether calls went deeper than that, and what gives back the memory there.
 bool tw_was_deep(const struct tw_state *stack);
 void tw_empty_stack(struct tw_state *stack);
+// All of it but for the page with the state. For one that no task uses.
+void tw_empty_unused_stack(struct tw_state *stack);
 // From now on, an overflow is an error of the task that runs.
 void tw_handle_faults(void);
 

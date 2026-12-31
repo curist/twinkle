@@ -128,23 +128,23 @@ fn test_both_kinds() Result<World, String> {
   .Ok(w)
 }
 
-// As in `test_gaps`, but only the objects of two blocks may move at once. After some rounds nothing is left to win. Then the empty blocks give their
-// memory back, a part at a time.
+// As in `test_gaps`, but in parts of up to two blocks. Then the empty blocks give their memory back, some at a time.
 fn test_parts() Result<World, String> {
   w := try new_world(6).make_many(types.pair, 0, size() / 32)
   w = try keep_in_blocks(w, [320, 6400])
   h := w.heap
-  most := 4 * types.room(types.pair, 0)
-  rounds := 0
-  for move.choose(h, most) > 0 {
-    rounds = .inc()
-    w = try w.move_some_and_check(most, .Some(rounds))
-    try assert.equal(w.left, (2 * rounds).min(memory_blocks - 1))
-  }
-  try assert.equal(w.left, memory_blocks - 1)
 
-  // The first of those that were left got the objects of others.
-  used := 2
+  // In each block there are 64 bytes, and 1024 are counted for the block.
+  most := 2 * (64 + 1024)
+  w = try w.move_parts_and_check(most, 3)
+  try assert.equal(w.left, 6)
+
+  // The first of those that were left can get the objects of others.
+  used := 1
+  for _ in 0..3 {
+    w = try w.move_parts_and_check(most, memory_blocks)
+  }
+  try assert.equal(move.next_part(h), false)
   try assert.equal(empty_blocks(w), memory_blocks - used)
 
   memory_before := heap.memory(h)

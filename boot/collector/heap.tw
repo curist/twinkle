@@ -13,8 +13,8 @@
 //! - `lines` and `ranges`: a bit for each line, whether something in it is alive, and whether a range
 //!   for new objects starts there, see `lines`
 //! - `blocks`: 32 bits for each block, how much room it has, or that it is a part of a large object
-//! - `pins` and `leaving`: a bit for each block, whether its objects have to stay where they are, and whether they move away, see
-//!   `move`
+//! - `pins`: a bit for each block, whether its objects have to stay where they are
+//! - `parts`: 32 bits for each block, whether and when its objects move away, see `move`
 //! - `starts` and `marks`: a bit for each 8 bytes, where the objects are that were alive in the
 //!   last collection, and those that the running one has found. `new_lines` belongs to `lines` in the same way. So a collection can be
 //!   given up as long as it marks, see `mark.give_up`
@@ -248,8 +248,8 @@ pub fn pins(heap: Heap) Address {
   raw.load64(word(heap, 20))
 }
 
-/// The table of `leaving`, see `blocks`.
-pub fn leaving(heap: Heap) Address {
+/// The table of `parts`, see `blocks`.
+pub fn parts(heap: Heap) Address {
   raw.load64(word(heap, 21))
 }
 
@@ -258,8 +258,13 @@ pub fn choice(heap: Heap) Address {
   raw.load64(word(heap, 22))
 }
 
+/// A move has at most so many parts.
+pub fn most_parts() Int {
+  1024
+}
+
 pub fn room_to_choose() Int {
-  16 * (block_size() / line_size() + 4)
+  16 * (block_size() / line_size() + 6) + 8 * (most_parts() + 1)
 }
 
 /// Whether the last collection has moved what it can, so that there is no more room to get.
@@ -388,7 +393,7 @@ pub fn create(
   raw.store64(word(heap, 8), raw.reserve(size / 64))
   raw.store64(word(heap, 17), raw.reserve(size / line_size() / 8))
   raw.store64(word(heap, 20), raw.reserve((blocks + 63 >> 6) * 8))
-  raw.store64(word(heap, 21), raw.reserve((blocks + 63 >> 6) * 8))
+  raw.store64(word(heap, 21), raw.reserve(blocks * 4))
   raw.store64(word(heap, 22), raw.reserve(room_to_choose()))
   raw.store64(word(heap, 11), start)
   raw.store64(word(heap, 12), start)

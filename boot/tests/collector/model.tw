@@ -564,12 +564,21 @@ pub fn collect_and_check(w: World) Result<World, String> {
     w = if at_random(6, 2) == 0 {
       try w.move_and_check()
     } else {
-      // In parts, each of them after a look for places that is given up.
+      // It ends after some objects, then after some parts, and then goes on to the end.
+      move.begin(h)
+      if at_random(11, 2) == 0 {
+        for move.look_at_blocks(h, 7) {}
+        move.choose(h, 1)
+        move.find_places(h, at_random(8, 60))
+      } else {
+        move.look_at_blocks(h, 1)
+      }
       try w
-        .move_some_and_check(at_random(7, 3 * heap.block_size()), .Some(at_random(8, 60)))
-        .and_then(fn(w) {
-          w.move_some_and_check(at_random(9, 3 * heap.block_size()), .Some(at_random(10, 1000)))
-        })
+        .move_parts_and_check(at_random(7, 8 * 1024), at_random(10, 4))
+        .and_then(fn(w) { w.move_parts_and_check(
+          at_random(9, 3 * heap.block_size()),
+          heap.most_parts(),
+        ) })
     }
   }
   .Ok(w)
@@ -608,27 +617,40 @@ pub fn collect_and_give_up(w: World, step: Int) World {
 
 /// Objects move after a collection. Those that the stack knows stay, and all others have the same contents and references, wherever they are.
 pub fn move_and_check(w: World) Result<World, String> {
-  w.move_some_and_check(heap.most_memory(w.heap), .None)
+  w = try w.move_parts_and_check(heap.most_memory(w.heap), heap.most_parts())
+  if !heap.has_moved(w.heap) {
+    return .Err("nobody is told that all has moved")
+  }
+  .Ok(w)
 }
 
-/// The same with up to `most` bytes of them. With `give_up_after`, it gives up at first when it has looked for places in so many objects.
-pub fn move_some_and_check(w: World, most: Int, give_up_after: Int?) Result<World, String> {
+/// The same with parts of up to `most` bytes, and only the first `count` of them. After each part all is as it should be.
+pub fn move_parts_and_check(w: World, most: Int, count: Int) Result<World, String> {
+  h := w.heap
+  move.begin(h)
+  for move.look_at_blocks(h, 1 + random(w.seed, w.collections, 6, 10)) {}
+  if move.choose(h, most) < 0 {
+    return .Err("a move would need more memory than it wins")
+  }
+  if heap.has_moved(h) and most < heap.most_memory(h) {
+    return .Err("somebody is told that all has moved, and it has not yet")
+  }
+  for move.find_places(h, 1 + random(w.seed, w.collections, 5, 100)) {}
+  left_before := w.left
+  for _ in 0..count {
+    if !move.next_part(h) {
+      break
+    }
+    w = try w.move_part_and_check(most, left_before)
+  }
+  .Ok(w)
+}
+
+fn move_part_and_check(w: World, most: Int, left_before: Int) Result<World, String> {
   h := w.heap
   before := w.with_memory()
   old := try w.places()
   given_back := w.given_back
-  case give_up_after {
-    .Some(count) => {
-      move.choose(h, most)
-      move.find_places(h, count)
-      mark.give_up(h)
-    },
-    .None => {},
-  }
-  if move.choose(h, most) < 0 {
-    return .Err("a move would need more memory than it wins")
-  }
-  for move.find_places(h, 1 + random(w.seed, w.collections, 5, 100)) {}
   left := move.move(h)
   places: Dict<Address, Address> = Dict.new()
   moved := 0
@@ -641,7 +663,7 @@ pub fn move_some_and_check(w: World, most: Int, give_up_after: Int?) Result<Worl
     w.moved = .inc()
     moved = moved + w.objects[at].unwrap().room()
   }
-  if moved > most {
+  if moved > most and left > 1 {
     return .Err("${moved} bytes have moved, and only ${most} were allowed to")
   }
   for at in w.known_to_words {
@@ -649,11 +671,8 @@ pub fn move_some_and_check(w: World, most: Int, give_up_after: Int?) Result<Worl
       return .Err("the object at ${at} has moved, although a word leads to it")
     }
   }
-  used := move.end(h)
-  if heap.has_moved(h) != (most == heap.most_memory(h)) {
-    return .Err("nobody is told that all has moved, or that not all has")
-  }
-
+  move.end(h)
+  used := sweep.sweep(h)
   new_place := fn(at: Address) Address { places[at].unwrap_or(at) }
   objects: Dict<Address, Object> = Dict.new()
   for o in old.objects {
@@ -682,7 +701,7 @@ pub fn move_some_and_check(w: World, most: Int, give_up_after: Int?) Result<Worl
   all := Vector.make(new.starts.len(), true)
   try w.check_tables(new, all, before, used)
   try w.check_contents(new, all)
-  try w.check_soundness_after(left)
+  try w.check_soundness_after(w.left - left_before)
   w = try w.check_memory(before)
   try assert.equal(w.given_back, given_back)
   .Ok(w)
@@ -698,7 +717,7 @@ fn check_soundness_after(w: World, left: Int) Result<Void, String> {
   empty := 0
   block := heap.start(h)
   for block < heap.end(h) {
-    if blocks.is_leaving(h, block) {
+    if blocks.part(h, block) == blocks.has_left() {
       empty = .inc()
       if !blocks.is_empty(h, block) {
         return .Err("the block at ${block} was left and is not empty")

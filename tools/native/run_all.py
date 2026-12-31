@@ -47,6 +47,7 @@ TOGETHER = {
     'language_server': ([f'{HERE}/lsp_check.py'], {}),
     'forms': ([f'{HERE}/forms_check.py'], {}),
     'shared_heap': ([f'{HERE}/shared_heap_check.py'], {}),
+    'idle': ([f'{HERE}/idle_check.py'], {}),
     'connection': ([f'{HERE}/connection_check.py'], {}),
     'allocations': ([f'{HERE}/allocation_check.py'], {}),
     'one_field': ([f'{HERE}/one_field_check.py'], {}),
