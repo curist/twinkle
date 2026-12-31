@@ -1,0 +1,264 @@
+// The register allocator: moves that happen at the same time, instructions with a result in the place of an operand, and
+// whether the check of its work finds mistakes. More of it is in machine_code_suite.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.native.arm64.instructions.{Instruction, floating, general, operands}
+use compiler.codegen.native.arm64.processor.{arm64}
+use compiler.codegen.native.check_registers.{check_registers}
+use compiler.codegen.native.moves.{Place, Transfer, in_order}
+use compiler.codegen.native.processor.{
+  Allocated, AllocatedStep, Class, Register, Selected, SelectedStep,
+}
+use compiler.codegen.native.registers.{allocate}
+use compiler.codegen.wasm_ir.{Instr}
+use lib.source.span
+use tests.helpers.machine_code
+use tests.helpers.numbers
+
+// ── Moves at the same time ─────────────────────────────────────────────
+fn places(class: Class) Vector<Place> {
+  real := case class {
+    .General => general,
+    .Floating => floating,
+  }
+  [.In(real(0)), .In(real(1)), .Slot(0), .Slot(1)]
+}
+
+fn check_moves(sources: Vector<Int>, class: Class) Result<Void, String> {
+  places := places(class)
+
+  // Two places of scratch.
+  all := places.concat(case class {
+    .General => [Place.In(general(16)), .In(general(17))],
+    .Floating => [Place.In(floating(30)), .In(floating(31))],
+  })
+  what := "from ${sources} to all places"
+  values := [0, 1, 2, 3, -1, -1]
+  transfers := collect from, to in sources {
+    Transfer.{ from: places[from], to: places[to], class }
+  }
+  for t in in_order(transfers, arm64.scratch) {
+    try assert.ok(
+      t.from.is_register() or t.to.is_register(),
+      "${what}: from the stack to the stack",
+    )
+    from := all.position(fn(p) { p == t.from }).unwrap()
+    to := all.position(fn(p) { p == t.to }).unwrap()
+    values[to] = values[from]
+  }
+  assert.ok(values.take(4) == sources, "${what}: ${values}")
+}
+
+// Every way to fill two registers and two places on the stack with what was in them.
+fn test_moves_at_the_same_time() Result<Void, String> {
+  for class in [Class.General, .Floating] {
+    for n in 0..256 {
+      try check_moves([n % 4, n / 4 % 4, n / 16 % 4, n / 64], class)
+    }
+  }
+  .Ok
+}
+
+// ── Instructions that change a register ────────────────────────────────
+fn of_steps(steps: Vector<Instruction>, wanted: Int) Selected<Instruction> {
+  .{
+    name: "f",
+    classes: Vector.make(wanted, .General),
+    blocks: [
+      .{
+        params: [],
+        code: steps.map(fn(i) {
+          (SelectedStep.Run(i), span.unknown())
+        }),
+        end: .Leaves,
+      },
+    ],
+  }
+}
+
+// `v0` is changed while it has no register, then again, and is read when it had to give up the register once more. Each time the
+// place on the stack has to get the new value.
+fn test_a_register_that_changes() Result<Void, String> {
+  v := fn(n: Int) { Register.Wanted(n) }
+
+  // Each time with two registers that are new.
+  others := fn(first: Int) Vector<Instruction> {
+    [
+      .Three(.Add, .X, v(first), v(1), v(2)),
+      .Three(.Add, .X, v(first + 1), v(first), v(2)),
+      .Cmp(.X, v(first + 1), v(1)),
+    ]
+  }
+  steps: Vector<Instruction> = [.Movz(.X, v(0), 1, 0), .Movz(.X, v(1), 2, 0), .Movz(.X, v(2), 3, 0)]
+  steps = .concat(others(3)).append(.Movk(.X, v(0), 4, 16)).concat(others(5)).append(
+    .Movk(.X, v(0), 5, 32),
+  ).concat(others(7)).append(.Cmp(.X, v(0), v(1))).append(.Brk(1))
+  selected := of_steps(steps, 9)
+  for registers in 2..5 {
+    p := machine_code.with_only(arm64, registers, 1)
+    allocated := allocate(p, selected)
+    try check_registers(selected, allocated, operands)
+    if registers == 2 {
+      // A place on the stack for each of the three that live long. The first one is saved each time it gets a value.
+      saves := collect slot in 0..allocated.slots {
+        allocated.blocks[0].code.count_where(fn(item) {
+          (step, _) := item
+          step == .Save(general(0), slot) or step == .Save(general(1), slot)
+        })
+      }
+      try assert.equal(saves.sort(), [1, 1, 3])
+    }
+  }
+  .Ok
+}
+
+// ── Mistakes in the code with real registers ───────────────────────────
+fn without(f: Allocated<Instruction>, block: Int, step: Int) Allocated<Instruction> {
+  code := f.blocks[block].code
+  f.blocks[block].code = code.take(step).concat(code.drop(step + 1))
+  f
+}
+
+// Without one of the moves that the allocator writes, the check finds a read that gets something else. Few are for nothing: a value can
+// still be in the register of an argument when it is an argument again, and a jump back can bring a value into a register that
+// nobody reads before it is given up.
+fn test_the_check_finds_moves_that_are_missing() Result<Void, String> {
+  functions := try numbers.functions(numbers.cases)
+  found: Dict<String, Int> = Dict.new()
+  needless: Dict<String, Int> = Dict.new()
+  for f in functions {
+    for p in [arm64, machine_code.with_only(arm64, 4, 2)] {
+      selected := try p.select(f)
+      allocated := allocate(p, selected)
+      try check_registers(selected, allocated, operands)
+      for b, i in allocated.blocks {
+        for item, k in b.code {
+          (step, _) := item
+          what := case step {
+            .Runs(_) => continue,
+            .Copy(_, _) => "copies",
+            .Save(_, _) => "saves",
+            .Load(_, _) => "loads",
+          }
+          case check_registers(selected, without(allocated, i, k), operands) {
+            .Ok(_) => needless[what] = needless[what].unwrap_or(0) + 1,
+            .Err(_) => found[what] = found[what].unwrap_or(0) + 1,
+          }
+        }
+      }
+    }
+  }
+  for what in ["copies", "saves", "loads"] {
+    text := "${found[what].unwrap_or(0)} ${what} found, ${needless[what].unwrap_or(0)} not"
+    try assert.ok(found[what].unwrap_or(0) > 10 + 5 * needless[what].unwrap_or(0), text)
+  }
+  .Ok
+}
+
+fn test_the_check_finds_other_mistakes() Result<Void, String> {
+  v := fn(n: Int) { Register.Wanted(n) }
+  x := fn(n: Int) { Register.Fixed(general(n)) }
+  before := of_steps(
+    [.Movz(.X, v(0), 1, 0), .Movz(.X, v(1), 2, 0), .Cmp(.X, v(0), v(1)), .Brk(1)],
+    2,
+  )
+  with := fn(steps: Vector<Instruction>) Allocated<Instruction> {
+    .{
+      name: "f",
+      blocks: [
+        .{
+          code: steps.map(fn(i) {
+            (AllocatedStep.Runs(i), span.unknown())
+          }),
+          next: .None,
+        },
+      ],
+      slots: 0,
+    }
+  }
+  first := Instruction.Movz(.X, x(0), 1, 0)
+  second := Instruction.Movz(.X, x(1), 2, 0)
+  end := Instruction.Brk(1)
+  try check_registers(before, with([first, second, .Cmp(.X, x(0), x(1)), end]), operands)
+  for mistake in [
+    (
+      with([first, .Movz(.X, x(0), 2, 0), .Cmp(.X, x(0), x(0)), end]),
+      "f: block 0: step 2: value 0 is read from register 0, and is not there",
+    ),
+    (
+      with([first, second, .Cmp(.X, x(1), x(0)), end]),
+      "f: block 0: step 2: value 0 is read from register 1, and is not there",
+    ),
+    (
+      with([first, second, .Cmp(.X, v(0), x(1)), end]),
+      "f: block 0: step 2: value 0 has no register",
+    ),
+    (with([first, second, .Cmp(.X, x(0), x(1))]), "f: block 0: step 3 is missing"),
+    (
+      with([first, second, .Cmp(.X, x(0), x(1)), end, end]),
+      "f: block 0: there is an instruction too many",
+    ),
+    (with([first, second, end, end]), "f: block 0: step 2: it reads something else than before"),
+  ] {
+    (after, message) := mistake
+    case check_registers(before, after, operands) {
+      .Ok(_) => return .Err("not found: ${message}"),
+      .Err(said) => try assert.equal(said, message),
+    }
+  }
+  .Ok
+}
+
+// ── Loops ──────────────────────────────────────────────────────────────
+
+// The last jump of the outer loop comes before the last one of the inner loop. A value that only the start of the outer loop needs has
+// to be kept until behind both, also where the inner loop goes on.
+fn test_a_loop_that_ends_behind_the_one_around_it() Result<Void, String> {
+  busy: Vector<Instr> = (collect i in 2..12 {
+    [Instr.LocalGet(i), .I64Const(i), .I64Mul, .LocalGet(i - 1), .I64Add, .LocalSet(i)]
+  }).flat_map(fn(steps) { steps })
+  count_down: Vector<Instr> = [.LocalGet(0), .I64Const(1), .I64Sub, .LocalTee(0)]
+  body: Vector<Instr> = [
+    .Loop(
+      "outer",
+      .None,
+      [
+        // Only here.
+        .LocalGet(1),
+        .LocalGet(2),
+        .I64Xor,
+        .LocalSet(2),
+        .Loop(
+          "inner",
+          .None,
+          count_down
+            .concat([.I64Const(3), .I64And, .I64Eqz, .BrIf("outer")])
+            .concat(busy)
+            .concat([.LocalGet(0), .I64Const(0), .I64GtS, .BrIf("inner")]),
+        ),
+      ],
+    ),
+    .LocalGet(2),
+  ]
+  functions := try machine_code.in_ssa([
+    .{ name: "f", params: [.I64, .I64], results: [.I64], locals: Vector.make(10, .I64), body },
+  ])
+  for registers in [3, 6, 25] {
+    try machine_code.check(machine_code.with_only(arm64, registers, 1), functions)
+  }
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("native registers")
+    .test("moves at the same time", test_moves_at_the_same_time)
+    .test("a register that changes", test_a_register_that_changes)
+    .test("the check finds moves that are missing", test_the_check_finds_moves_that_are_missing)
+    .test("the check finds other mistakes", test_the_check_finds_other_mistakes)
+    .test(
+      "a loop that ends behind the one around it",
+      test_a_loop_that_ends_behind_the_one_around_it,
+    )
+}
