@@ -1,0 +1,279 @@
+//! What a module offers to others, and what another one sees of it.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.ast.{ImportItem, Module}
+use compiler.parser
+use compiler.query.fingerprint
+use compiler.query.type_registry
+use compiler.query.type_registry.{TypeRegistry}
+use compiler.resolver
+use compiler.resolver.{ModuleExports, ResolvedEnv}
+
+// The modules so far, by path.
+type Program = .{ ids: TypeRegistry, offers: Dict<String, ModuleExports> }
+
+no_modules := Program.{ ids: type_registry.empty(0), offers: Dict.new() }
+
+fn parsed(source: String) Module {
+  parser.parse(source, 0).value
+}
+
+// What the module at `path` starts with if it imports all of the modules at `uses`, each under its path as a name.
+fn importing(program: Program, path: String, uses: Vector<String>) ResolvedEnv {
+  env := resolver.empty_env()
+  env.module_path = path
+
+  for other in uses {
+    exports := program.offers[other].unwrap()
+    env = .merge_module_exports(other, other, exports).with_modules(
+      exports.modules_below(other, program.offers),
+    )
+  }
+
+  env
+}
+
+fn with_module(program: Program, path: String, uses: Vector<String>, source: String) Program {
+  env := program.importing(path, uses)
+  module := parsed(source)
+  program.ids = env.with_ids_of(module, program.ids, path)
+  resolved := env.resolve_with_ids(module, program.ids, path).env
+  exports := resolved.extract_exports(module, Dict.new())
+  exports.types_fingerprint = fingerprint.of_types(exports)
+  program.offers[path] = exports
+  program
+}
+
+fn of_module(source: String) ModuleExports {
+  no_modules.with_module("m", [], source).offers["m"].unwrap()
+}
+
+fn fingerprint_of(program: Program, path: String) Int {
+  exports := program.offers[path].unwrap()
+  fingerprint.of_interface(path, exports, exports.modules_below(path, program.offers), false)
+}
+
+// The items of `use m.{…}`.
+fn items_of(list: String) Vector<ImportItem> {
+  case parsed("use m.{${list}}").items[0] {
+    .Use(decl) => decl.items.unwrap(),
+    _ => error("no import"),
+  }
+}
+
+fn selecting(exports: ModuleExports, list: String) ResolvedEnv {
+  resolver.empty_env().merge_selective_imports("m", exports, items_of(list))
+}
+
+fn names(types: Vector<resolver.ExportedType>) Vector<String> {
+  types.map(fn(t) { t.name })
+}
+
+// What `name` stands for in `env`.
+fn function_at(env: ResolvedEnv, name: String) String {
+  env.lookup_function(name).map(fn(sig) { sig.id.key() }).unwrap_or("nothing")
+}
+
+shapes := "pub type Point = .{ x: Int }\npub fn origin() Point { .{ x: 0 } }\npub fn moved(p: Point) Point { p }\nfn doubled(p: Point) Point { p }\nfn helper() Int { 0 }"
+
+// Uses the module of `shapes` as `a`.
+wrapper := "pub type Box = .{ p: a.Point }\npub fn boxed(p: a.Point) Box { .{ p } }"
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("exports")
+    .test(
+      "a type without a public name is offered if something public has it",
+      fn() {
+        exports := of_module(
+          "pub type Foo = .{ inner: Inner }\ntype Inner = .{ y: Deep? }\ntype Deep = .{ z: Int }\ntype Unused = .{ y: Bool }",
+        )
+        try assert.equal(names(exports.visible_types), ["Foo"])
+        assert.equal(names(exports.hidden_types).sort(), ["Deep", "Inner"])
+      },
+    )
+    .test(
+      "private functions are offered only as methods",
+      fn() {
+        exports := of_module(shapes)
+        try assert.equal(exports.functions.keys().sort(), ["doubled", "moved", "origin"])
+        assert.is_none(exports.public_function("doubled"))
+      },
+    )
+    .test(
+      "a method of a hidden type is offered with what it needs",
+      fn() {
+        exports := of_module(
+          "type Inner = .{ y: Int }\ntype Part = .{ z: Int }\npub fn make() Inner { .{ y: 1 } }\nfn part(i: Inner) Part { .{ z: 1 } }",
+        )
+        try assert.equal(names(exports.hidden_types).sort(), ["Inner", "Part"])
+        assert.equal(exports.functions.keys().sort(), ["make", "part"])
+      },
+    )
+    .test(
+      "what belongs to another module is not copied",
+      fn() {
+        program := no_modules.with_module("a", [], shapes).with_module("b", ["a"], wrapper)
+        offered := program.offers["b"].unwrap()
+        try assert.equal(names(offered.all_types()), ["Box"])
+        try assert.equal(offered.functions.keys(), ["boxed"])
+        assert.equal(offered.rests_on, ["a"])
+      },
+    )
+    .test(
+      "a module rests on nothing that only its private code uses",
+      fn() {
+        program := no_modules
+          .with_module("a", [], shapes)
+          .with_module("b", ["a"], "pub fn size() Int { 1 }\nfn inside(p: a.Point) Int { p.x }")
+        assert.equal(program.offers["b"].unwrap().rests_on, [])
+      },
+    )
+    .test(
+      "a value of a type that is not imported has its methods, but the type has no name",
+      fn() {
+        env := no_modules
+          .with_module("a", [], shapes)
+          .with_module("b", ["a"], wrapper)
+          .with_module("c", ["b"], "pub fn again(b: b.Box) b.Box { b }")
+          .importing("d", ["c"])
+        point := try env.types
+          .find(fn(t) { env.type_origins[t.id.id] == .Some("a::Point") })
+          .ok_or("the type is not known")
+        try assert.equal(
+          env.lookup_type_method(point.id, "moved").map(fn(id) { id.key() }).unwrap_or("nothing"),
+          "a::moved",
+        )
+        try assert.is_true(!env.has_type("Point"))
+        try assert.is_true(!env.has_type("a.Point"))
+        try assert.equal(function_at(env, "a.origin"), "nothing")
+        assert.equal(function_at(env, "moved"), "nothing")
+      },
+    )
+    .test(
+      "the whole module is imported under its name",
+      fn() {
+        env := resolver.empty_env().merge_module_exports("s", "m", of_module(shapes))
+        try assert.is_true(env.has_type("s.Point"))
+        try assert.is_true(!env.has_type("Point"))
+        try assert.equal(function_at(env, "origin"), "nothing")
+        try assert.equal(function_at(env, "s.doubled"), "nothing")
+        try assert.equal(env.lookup_method("s", "origin").map(fn(id) { id.name }), .Some("origin"))
+        assert.is_none(env.lookup_method("s", "doubled"))
+      },
+    )
+    .test(
+      "a list of items is all that is imported",
+      fn() {
+        env := selecting(of_module(shapes), "Point, origin as zero")
+        try assert.is_true(env.has_type("Point"))
+        try assert.is_true(!env.has_type("m.Point"))
+        try assert.equal(function_at(env, "zero"), "m::origin")
+        try assert.equal(function_at(env, "origin"), "nothing")
+        try assert.equal(function_at(env, "m.origin"), "nothing")
+        assert.equal(function_at(env, "moved"), "nothing")
+      },
+    )
+    .test(
+      "a private function cannot be selected",
+      fn() { assert.equal(
+        function_at(selecting(of_module(shapes), "doubled"), "doubled"),
+        "nothing",
+      ) },
+    )
+    .test(
+      "a module that is imported twice is one module",
+      fn() {
+        exports := of_module(shapes)
+        env := selecting(exports, "Point, origin")
+          .merge_module_exports("one", "m", exports)
+          .merge_module_exports("two", "m", exports)
+        first := try env.lookup_type("one.Point").ok_or("no `one.Point`")
+
+        for name in ["two.Point", "Point"] {
+          other := try env.lookup_type(name).ok_or("no `${name}`")
+          try assert.equal(other.id.id, first.id.id)
+        }
+
+        try assert.equal(env.types.len(), 1)
+        assert.equal(function_at(env, "one.origin"), function_at(env, "origin"))
+      },
+    )
+    .test(
+      "a type of an imported module can be used in a declaration",
+      fn() {
+        env := resolver.empty_env().merge_module_exports("s", "m", of_module(shapes))
+        assert.equal(env.resolve(parsed("type Line = .{ from: s.Point }")).diagnostics.len(), 0)
+      },
+    )
+    .test(
+      "the first module of the prelude keeps a name",
+      fn() {
+        program := no_modules
+          .with_module("int", [], "pub fn compare(a: Int) Int { a }")
+          .with_module(
+            "float",
+            [],
+            "pub fn compare(a: Float) Int { 0 }\npub fn floor(a: Float) Int { 0 }",
+          )
+        env := ["int", "float"].fold(
+          resolver.empty_env(),
+          fn(env, path) { env.merge_prelude_exports(path, program.offers[path].unwrap()) },
+        )
+        try assert.equal(function_at(env, "compare"), "int::compare")
+        assert.equal(function_at(env, "floor"), "float::floor")
+      },
+    )
+    .test(
+      "a function of the module itself hides an imported one",
+      fn() {
+        env := selecting(of_module(shapes), "origin")
+        env = .resolve(parsed("fn origin() Int { 0 }")).env
+        try assert.equal(function_at(env, "origin"), "::origin")
+        assert.is_none(env.private_elsewhere(env.lookup_function("origin").unwrap()))
+      },
+    )
+    .test(
+      "a module changes for its importers with the types that it rests on",
+      fn() {
+        before := no_modules.with_module("a", [], shapes).with_module("b", ["a"], wrapper)
+        larger := shapes.replace("x: Int }\npub fn origin", "x: Int, y: Int }\npub fn origin")
+        other_method := shapes.replace("moved(p: Point) Point", "moved(p: Point) Int")
+        other_function := shapes.replace("origin() Point", "origin() Int")
+        found := collect source in [larger, other_method, other_function] {
+          after := no_modules.with_module("a", [], source).with_module("b", ["a"], wrapper)
+          after.fingerprint_of("b") != before.fingerprint_of("b")
+        }
+        assert.equal(found, [true, true, false])
+      },
+    )
+    .test(
+      "types that only come with a module are not in reach",
+      fn() {
+        env := no_modules
+          .with_module("a", [], shapes.concat("\npub type Other = .{ x: Int }"))
+          .with_module("b", ["a"], wrapper)
+          .importing("c", ["b"])
+        name := fn(tid) { env.find_type_name(tid).unwrap() }
+        try assert.equal(env.type_names.sort(), ["Box", "Other", "Point"])
+        assert.equal(env.types_in_reach().map(name), ["Box", "Point"])
+      },
+    )
+    .test(
+      "a type is in reach through a method",
+      fn() {
+        with_method := shapes.replace(
+          "fn doubled(p: Point) Point { p }",
+          "fn doubled(p: Point) Twice { .{ p } }\npub type Twice = .{ p: Point }",
+        )
+        env := no_modules
+          .with_module("a", [], with_method)
+          .with_module("b", ["a"], wrapper)
+          .importing("c", ["b"])
+        name := fn(tid) { env.find_type_name(tid).unwrap() }
+        assert.equal(env.types_in_reach().map(name), ["Box", "Point", "Twice"])
+      },
+    )
+}

@@ -13,6 +13,7 @@ use compiler.ast.{
 }
 use compiler.check_result.{CheckResult}
 use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name}
+use compiler.function_id.{FunctionId}
 use compiler.imports
 use compiler.lexer
 use compiler.mono_type.{MonoType, TypeId}
@@ -142,7 +143,13 @@ fn has_error(ty: MonoType) Bool {
 fn shown_function(ctx: HoverContext, sig: FunctionSig) HoverResult? {
   ctx.shown(
     function_text(ctx.typed.env, sig),
-    sig.doc.or_else(fn() { ctx.own_function_doc(sig.name) }),
+    sig.doc.or_else(fn() {
+      if sig.id.module == ctx.typed.env.module_path {
+        ctx.own_function_doc(sig.id.name)
+      } else {
+        .None
+      }
+    }),
   )
 }
 
@@ -714,14 +721,16 @@ fn hover_entry_name(ctx: HoverContext, expr: Expr, entries: Vector<RecordEntry>)
 fn hover_recorded_method(ctx: HoverContext, callee: Expr, base: Expr) HoverResult? {
   meta := try ctx.typed.method_calls[callee.id]
 
-  if meta.func_name == "" {
-    contract := try meta.contract
-    code := try contract_method_text(contract, meta.method_name)
-    name := contract.name()
-    return ctx.shown(code, .Some("Contract method from `${name}`."))
+  function := case meta.function {
+    .Some(id) => id,
+    .None => {
+      contract := try meta.contract
+      code := try contract_method_text(contract, meta.method_name)
+      name := contract.name()
+      return ctx.shown(code, .Some("Contract method from `${name}`."))
+    },
   }
-
-  sig := try ctx.typed.env.lookup_registered_function(meta.func_name)
+  sig := try ctx.typed.env.signature_of(function)
 
   if meta.has_receiver {
     sig = call_resolve.instantiate_receiver_sig(sig, callee.id, base, ctx.typed)
@@ -732,8 +741,7 @@ fn hover_recorded_method(ctx: HoverContext, callee: Expr, base: Expr) HoverResul
 
 // For a method that the checker did not record, as in a call with an error.
 fn hover_method_by_name(ctx: HoverContext, callee: Expr, base: Expr, method: String) HoverResult? {
-  func_name := try method_function_name(base, method, ctx.typed)
-  sig := try ctx.typed.env.lookup_registered_function(func_name)
+  sig := try ctx.typed.env.signature_of(try method_function(base, method, ctx.typed))
 
   if ctx.typed.env.private_elsewhere(sig).is_some() {
     return .None
@@ -742,44 +750,15 @@ fn hover_method_by_name(ctx: HoverContext, callee: Expr, base: Expr, method: Str
   ctx.shown_function(call_resolve.instantiate_receiver_sig(sig, callee.id, base, ctx.typed))
 }
 
-fn method_function_name(base: Expr, method: String, typed: CheckResult) String? {
-  case typed.type_map[base.id] {
-    .Some(ty) => case method_function_name_for_type(ty, method, typed.env) {
-      .Some(func_name) => return .Some(func_name),
-      .None => {},
-    },
-    .None => {},
-  }
-
-  case base.kind {
-    .Ident(type_name) => typed.env.lookup_method(type_name, method),
-    _ => .None,
-  }
-}
-
-fn method_function_name_for_type(ty: MonoType, method: String, env: ResolvedEnv) String? {
-  case ty {
-    .Named(tid, _) => env.lookup_type_method(tid, method),
-    _ => {
-      owner := try builtin_method_owner(ty)
-      env.lookup_method(owner, method)
-    },
-  }
-}
-
-fn builtin_method_owner(ty: MonoType) String? {
-  case ty {
-    .Vector(_) => .Some("Vector"),
-    .Dict(_, _) => .Some("Dict"),
-    .String => .Some("String"),
-    .Int => .Some("Int"),
-    .Float => .Some("Float"),
-    .Bool => .Some("Bool"),
-    .Byte => .Some("Byte"),
-    .Optional(_) => .Some("Option"),
-    .Result(_, _) => .Some("Result"),
-    _ => .None,
-  }
+fn method_function(base: Expr, method: String, typed: CheckResult) FunctionId? {
+  typed.type_map[base.id]
+    .and_then(fn(ty) { typed.env.method_of(ty, method) })
+    .or_else(fn() {
+      case base.kind {
+        .Ident(type_name) => typed.env.lookup_method(type_name, method),
+        _ => .None,
+      }
+    })
 }
 
 // ── Types ──────────────────────────────────────────────────────────

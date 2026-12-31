@@ -1,5 +1,7 @@
 // Names that two modules have, and functions that a module keeps to itself.
 use @std.fs
+use @std.json
+use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.imports
@@ -15,6 +17,7 @@ use lib.source.identity
 use lib.source.overlay
 use lib.source.registry
 use tests.helpers.codegen_harness
+use tests.helpers.editor
 use tests.helpers.own_folder
 use tests.helpers.programs
 
@@ -997,10 +1000,190 @@ fn test_definition_of_modules_with_one_name() Result<Void, String> {
   .Ok
 }
 
+// ── What messages call things of other modules ──────────────────────
+// Title, label and help of each error in the entry module.
+fn error_texts(modules: Program, entry: String) Vector<String> {
+  collect d in analyzed(modules, entry, programs.prelude).diagnostics {
+    shown := diag_render.to_report(
+      d.kind,
+      .{
+        registry: registry.empty(),
+        env: .None,
+        module: .None,
+        config: .{ color: false },
+        type_names: .Some(d.type_names),
+      },
+    )
+    [shown.title]
+      .concat(shown.labels.map(fn(l) { l.label.unwrap_or("") }))
+      .concat(shown.help_lines)
+      .join(" / ")
+  }
+}
+
+// `far` is used by `near` only, and `main` imports only `near`.
+far := "pub type Point = .{ x: Int }\npub fn point() Point { .{ x: 1 } }\npub fn moved(p: Point, by: Int) Point { .{ x: p.x + by } }\nfn hidden(p: Point) Int { p.x }\npub opaque type Lock = .{ n: Int }\npub fn lock() Lock { .{ n: 1 } }\n"
+
+near := "use far\npub type Both = .{ p: far.Point, l: far.Lock }\npub fn both() Both { .{ p: far.point(), l: far.lock() } }\npub fn keep<T: Eq>(x: T) T { x }\n"
+
+// A function has the name that the module at hand has for it.
+fn test_names_of_functions_in_messages() Result<Void, String> {
+  for (source, name) in [
+    ("use near\nx := near.keep(fn() { 1 })", "near.keep"),
+    ("use near as n\nx := n.keep(fn() { 1 })", "n.keep"),
+    ("use near.{keep}\nx := keep(fn() { 1 })", "keep"),
+    ("use near.{keep as hold}\nx := hold(fn() { 1 })", "hold"),
+  ] {
+    found := error_texts([("far", far), ("near", near), ("main", source)], "main").join("\n")
+    try assert.str_contains(found, "does not satisfy `Eq` required by `${name}<T: Eq>`")
+  }
+
+  found := error_texts([("main", "x := [fn() { 1 }].sort()")], "main").join("\n")
+  assert.str_contains(found, "does not satisfy `Ord` required by `sort<T: Ord>`")
+}
+
+fn test_types_that_are_not_imported_in_messages() Result<Void, String> {
+  for (code, expected) in [
+    ("x: Int = near.both().p", "type mismatch / expected Int, found Point"),
+    ("x := near.both().p.nope()", "type `Point` has no method `nope` / unknown method"),
+    (
+      "x := near.both().p.hidden()",
+      "function `hidden` of module `far` is not `pub` / only `far` can use it / declare it with `pub fn hidden` to use it in other modules",
+    ),
+    ("x := near.both().p.moved(\"\")", "type mismatch / expected Int, found String"),
+    (
+      "x := near.both().l.n",
+      "`Lock` is opaque: only module `far` can use field `n` / hidden by `far` / use a function of `far` instead, such as `lock`",
+    ),
+    ("x := Point.{ x: 1 }", "undefined type `Point` / "),
+    ("x := far.point()", "undefined variable `far` / "),
+    ("x: far.Point = near.both().p", "undefined type `far.Point` / "),
+  ] {
+    program := [("far", far), ("near", near), ("main", "use near\n${code}\n")]
+    try assert.equal(error_texts(program, "main"), [expected])
+  }
+
+  .Ok
+}
+
+fn test_names_of_functions_in_signature_help() Result<Void, String> {
+  for (source, label) in [
+    ("use near\nx := near.keep(§1§)\n", "near.keep"),
+    ("use near.{keep}\nx := keep(§1§)\n", "keep"),
+    ("use near.{keep as hold}\nx := hold(§1§)\n", "hold"),
+  ] {
+    c := editor
+      .in_folder(root)
+      .open("far.tw", far)
+      .open("near.tw", near)
+      .open("main.tw", source.replace("§", ""))
+    answer := c.ask("textDocument/signatureHelp", "main.tw", editor.marks(source)[0]._0).result
+    try assert.str_contains(answer.to_string(), "\"label\":\"fn ${label}(x: T) T\"")
+  }
+
+  .Ok
+}
+
+// Each edit of `far` is seen by `near`, which imports it, and by `main`, which imports only `near`.
+fn test_edit_of_an_export_reaches_all_importers() Result<Void, String> {
+  near := "use far\npub fn both() { far.point() }\npub n := both().§x§\n"
+  main := "use near\nm := near.§both§().§x§\n"
+  c := editor
+    .in_folder(root)
+    .open("far.tw", far)
+    .open("near.tw", near.replace("§", ""))
+    .open("main.tw", main.replace("§", ""))
+  text_point := far
+    .replace(".{ x: Int }", ".{ x: String }")
+    .replace("x: 1", "x: \"\"")
+    .replace("p.x + by", "p.x")
+    .replace("Int { p.x }", "String { p.x }")
+
+  for (text, ty) in [(far, "Int"), (text_point, "String"), (far, "Int")] {
+    c = .change("far.tw", text).pause()
+    c = try c.see("near.tw", near, [ty])
+    c = try c.see("main.tw", main, ["fn both() Point", ty])
+  }
+
+  .Ok
+}
+
+// The list after a lone `.` follows from the source: it does not matter which module of a circle was opened first, or what was edited.
+fn test_order_of_variants() Result<Void, String> {
+  zoo := "use ant\npub type Zoo = { Lion, Bear }\npub fn zoo(n: Int) Zoo { if n > 0 { ant.up(n) } else { .Lion } }\n"
+  ant := "use zoo\npub type Ant = { Red, Black }\npub fn up(n: Int) zoo.Zoo { zoo.zoo(n - 1) }\npub fn one() Ant { .Red }\n"
+  main := "use zoo\nuse ant\ntype Mine = { My }\nn := 1\nx := .§§\n"
+  other_main := main.replace("use zoo\nuse ant\n", "use ant\nuse zoo\n")
+  variants := json.field("result", json.field("label", json.string()).list())
+  listed := fn(c: editor.Client) {
+    at := editor.marks(main)[0]._0
+    all := try variants
+      .decode(c.ask("textDocument/completion", "main.tw", at).result)
+      .map_err(fn(_) { "no list" })
+
+    // Between those of the library.
+    found := all.filter(fn(name) { ["Lion", "Bear", "Red", "Black", "My"].contains(name) })
+    Result.Ok(found.join(" "))
+  }
+
+  // By the names of the types: `Ant`, `Mine`, `Zoo`.
+  want := "Red Black My Lion Bear"
+
+  for source in [main, other_main] {
+    // An editor has the text before the dot first.
+    text := source.replace("§", "")
+    before := text.replace(".\n", "1\n")
+
+    for names in [["zoo", "ant"], ["ant", "zoo"]] {
+      c := editor.in_folder(root)
+
+      for name in names {
+        c = .open(
+          "${name}.tw",
+          if name == "zoo" {
+            zoo
+          } else {
+            ant
+          },
+        )
+      }
+
+      c = .pause().open("main.tw", before).pause().change("main.tw", text)
+      try assert.equal(try listed(c), want)
+
+      for (name, edited) in [("zoo", zoo), ("ant", ant), ("ant", ant)] {
+        c = .change("${name}.tw", "pub type New = { No }\n".concat(edited)).pause()
+        try assert.equal(try listed(c), want)
+        c = .change("${name}.tw", edited).pause()
+        try assert.equal(try listed(c), want)
+      }
+    }
+  }
+
+  .Ok
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("module_names")
     .test("own function hides an import", test_own_function_hides_import)
+    .test(
+      "private types of one name keep their own methods for a contract",
+      fn() {
+        part := "type Item = .{ n: Int }\nfn to_string(i: Item) String { \"\${i.n}LETTER\" }\nfn text<T: Stringify>(x: T) String { \"\${x}\" }\npub fn shown() String { text(Item.{ n: 1 }) }"
+        assert_exits(
+          [
+            ("p/a", part.replace("LETTER", "a")),
+            ("q/b", part.replace("LETTER", "b")),
+            (
+              "main",
+              "use @std.proc\nuse p.a\nuse q.b\nif \"\${a.shown()} \${b.shown()}\" != \"1a 1b\" { proc.exit(1) }",
+            ),
+          ],
+          0,
+        )
+      },
+    )
     .test(
       "own function hides an import for other modules of a cycle",
       test_own_function_hides_import_for_others,
@@ -1033,4 +1216,12 @@ pub fn suite() runner.Suite {
     .test("a static function of an alias", test_static_function_of_alias)
     .test("the editor offers no private method", test_editor_offers_no_private_method)
     .test("definition of modules with one name", test_definition_of_modules_with_one_name)
+    .test("names of functions in messages", test_names_of_functions_in_messages)
+    .test("types that are not imported in messages", test_types_that_are_not_imported_in_messages)
+    .test("names of functions in signature help", test_names_of_functions_in_signature_help)
+    .test(
+      "an edit of an export reaches all importers",
+      test_edit_of_an_export_reaches_all_importers,
+    )
+    .test("the order of variants", test_order_of_variants)
 }

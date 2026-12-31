@@ -8,6 +8,7 @@ use lib.source.diagnostics as diag
 use lib.source.span.{Span}
 
 use .ast.{Block, Expr, Item, Module, Param, RecordEntry, Stmt, TypeExpr, type_param_names}
+use .function_id.{FunctionId}
 use .mono_type.{MonoType, TypeId, type_key}
 use .needs.{KeyUse}
 use .resolver.{ResolvedEnv}
@@ -338,7 +339,7 @@ pub type TypedModule = .{
   module: Module,
   type_map: Dict<Int, MonoType>,
   // The function that a method call or a call through a module name calls, by callee.
-  called: fn(Int) String?,
+  called: fn(Int) FunctionId?,
 }
 
 // `sources` are uses of generic functions that bring such a type in, `others` the rest.
@@ -487,20 +488,17 @@ fn entries(expr: Expr) Vector<RecordEntry> {
 
 // Whether `expr` names a function that has another type at each use.
 fn names_generic(typed: TypedModule, expr: Expr) Bool {
-  name := case expr.kind {
-    .Ident(name) => name,
+  sig := case expr.kind {
+    .Ident(name) => typed.env.lookup_function(name),
     .Field(base, field) => case typed.called(expr.id) {
-      .Some(name) => name,
+      .Some(id) => typed.env.signature_of(id),
       .None => case base.kind {
-        .Ident(owner) => "${typed.env.static_owner(owner)}.${field}",
+        .Ident(owner) => typed.env.lookup_function("${typed.env.static_owner(owner)}.${field}"),
         _ => return false,
       },
     },
     _ => return false,
   }
-  sig := typed.env
-    .lookup_function(name)
-    .or_else(fn() { typed.env.lookup_registered_function(name) })
 
   case sig {
     .Some(found) => found.type_params.len() > 0,

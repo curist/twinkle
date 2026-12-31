@@ -3,6 +3,7 @@
 
 use compiler.ast.{Block, Expr, Stmt, rebinds_of}
 use compiler.check_result.{CheckResult}
+use compiler.function_id.{builtin_function}
 use compiler.lint.{same_path}
 
 /// `x` in `x.f`, if this calls the function that the compiler knows as `name`.
@@ -10,7 +11,7 @@ pub fn receiver_of(checked: CheckResult, callee: Expr, name: String) Expr? {
   method := try checked.method_calls[callee.id]
 
   case callee.kind {
-    .Field(base, _) => if method.has_receiver and method.func_name == name {
+    .Field(base, _) => if method.has_receiver and method.function == .Some(builtin_function(name)) {
       .Some(base)
     } else {
       .None

@@ -12,6 +12,7 @@ use compiler.core_fold.{fold_children}
 use compiler.core_ir
 use compiler.core_linker.dce
 use compiler.core_linker
+use compiler.function_id.{FunctionId}
 use compiler.lower_core
 use compiler.mono_type as mono_type
 use compiler.monomorphize
@@ -86,27 +87,25 @@ fn lower_src_with_env(src: String, env: resolver.ResolvedEnv) Result<lower_core.
 
 /// An environment with functions of another module, which take nothing and return a number.
 fn imported_functions(names: Vector<String>) resolver.ResolvedEnv {
-  env := resolver
-    .empty_env()
-    .with_functions(collect name in names {
-      .{
-        name,
-        type_params: [],
-        param_names: [],
-        params: [],
-        ret: .Some(.Int),
-        doc: .None,
-        extern_module: .None,
-        is_pub: true,
-        needs: [],
-      }
-    })
-
-  for name in names {
-    env = .set_function_origin(name, .{ module_path: "other.tw", func_name: name })
-  }
-
-  env
+  names.fold(
+    resolver.empty_env(),
+    fn(env: resolver.ResolvedEnv, name) {
+      id := FunctionId.{ module: "other.tw", name }
+      env
+        .with_signature(.{
+          id,
+          type_params: [],
+          param_names: [],
+          params: [],
+          ret: .Some(.Int),
+          doc: .None,
+          extern_module: .None,
+          is_pub: true,
+          needs: [],
+        })
+        .bind_function(name, id)
+    },
+  )
 }
 
 fn lower_src_with_builtin_env(src: String) Result<lower_core.LowerResult, String> {
@@ -1483,11 +1482,12 @@ pub fn suite() runner.Suite {
         src := "fn f(xs: Vector<String>) Vector<String> { xs.sort_by(String.compare) }"
         lr := try lower_src_with_builtin_env(src)
         body := lr.module.functions[0].body
-        compare_id := try lr.func_table["string$compare"].ok_or(
-          "expected string$compare in func_table",
-        )
-        try assert.ok(has_func_id(body, compare_id.id), "expected string$compare reference")
-        .Ok
+        compare := try builtin_env().lookup_method("String", "compare").ok_or("no `String.compare`")
+        number := try lr.imported_functions
+          .keys()
+          .find(fn(id) { lr.imported_functions[id] == .Some(compare) })
+          .ok_or("`String.compare` is not used")
+        assert.ok(has_func_id(body, number), "expected a reference to `String.compare`")
       },
     )
     .test(
@@ -1584,60 +1584,12 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "imported prelude aliases reuse one phantom func id",
+      "a function with two names in a module is one function",
       fn() Result<Void, String> {
-        filter_sig := resolver.FunctionSig.{
-          name: "filter",
-          type_params: plain_resolved_type_params(["T"]),
-          param_names: ["xs", "pred"],
-          params: [
-            mono_type.MonoType.Vector(mono_type.MonoType.Var("T")),
-            mono_type.MonoType.Function([mono_type.MonoType.Var("T")], mono_type.MonoType.Bool),
-          ],
-          ret: .Some(mono_type.MonoType.Vector(mono_type.MonoType.Var("T"))),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        vector_filter_sig := resolver.FunctionSig.{
-          name: "vector_filter",
-          type_params: plain_resolved_type_params(["T"]),
-          param_names: ["xs", "pred"],
-          params: [
-            mono_type.MonoType.Vector(mono_type.MonoType.Var("T")),
-            mono_type.MonoType.Function([mono_type.MonoType.Var("T")], mono_type.MonoType.Bool),
-          ],
-          ret: .Some(mono_type.MonoType.Vector(mono_type.MonoType.Var("T"))),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        origin := resolver.FunctionOrigin.{ module_path: "prelude/vector.tw", func_name: "filter" }
-        env := resolver
-          .empty_env()
-          .with_functions([filter_sig, vector_filter_sig])
-          .set_function_origin("filter", origin)
-          .set_function_origin("vector_filter", origin)
-        lr := try lower_src_with_env(
-          "fn main(xs: Vector<Int>) Int { filter(xs, fn(x) { true })\nvector_filter(xs, fn(x) { true })\n0 }",
-          env,
-        )
-        filter_id := try lr.func_table["filter"].ok_or("expected filter in func_table")
-        vector_filter_id := try lr.func_table["vector_filter"].ok_or(
-          "expected vector_filter in func_table",
-        )
-        try assert.equal(filter_id.id, vector_filter_id.id)
-
-        case lr.imported_func_origins[filter_id.id] {
-          .Some(found) => {
-            try assert.equal(found.module_path, "prelude/vector.tw")
-            try assert.equal(found.func_name, "filter")
-            .Ok
-          },
-          .None => .Err("expected imported origin for shared prelude filter FuncId"),
-        }
+        env := imported_functions(["size"])
+        env = .bind_function("length", env.function_bindings["size"].unwrap())
+        lr := try lower_src_with_env("fn main() Int { size() + length() }", env)
+        assert.equal(lr.imported_functions.values().map(fn(id) { id.key() }), ["other.tw::size"])
       },
     )
     .test(
@@ -1645,11 +1597,8 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         env := imported_functions(["unused", "used", "also_unused"])
         lr := try lower_src_with_env("fn main() Int { used() }", env)
-        try assert.equal(
-          lr.imported_func_origins.values().map(fn(origin) { origin.func_name }),
-          ["used"],
-        )
-        assert.equal(lr.func_table.keys(), ["main", "used"])
+        try assert.equal(lr.imported_functions.values().map(fn(id) { id.name }), ["used"])
+        assert.equal(lr.func_table.keys(), ["main"])
       },
     )
     .test(

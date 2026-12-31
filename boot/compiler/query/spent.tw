@@ -11,7 +11,6 @@ pub type FrontendTimings = .{
   import_lookup: Float,
   import_module: Float,
   import_selective: Float,
-  import_prelude: Float,
   resolve: Float,
   typecheck: Float,
   check_setup: Float,
@@ -35,7 +34,6 @@ pub type FrontendCounts = .{
   import_edges: Int,
   import_module_edges: Int,
   import_selective_edges: Int,
-  import_prelude_edges: Int,
   import_export_entries: Int,
   check_subst_size: Int,
   check_type_map_entries: Int,
@@ -58,7 +56,6 @@ pub fn empty_timings() FrontendTimings {
     import_lookup: 0.0,
     import_module: 0.0,
     import_selective: 0.0,
-    import_prelude: 0.0,
     resolve: 0.0,
     typecheck: 0.0,
     check_setup: 0.0,
@@ -75,7 +72,6 @@ pub fn empty_counts() FrontendCounts {
     import_edges: 0,
     import_module_edges: 0,
     import_selective_edges: 0,
-    import_prelude_edges: 0,
     import_export_entries: 0,
     check_subst_size: 0,
     check_type_map_entries: 0,
@@ -116,7 +112,6 @@ pub fn plus(a: Spent, b: Spent) Spent {
       import_lookup: t.import_lookup + u.import_lookup,
       import_module: t.import_module + u.import_module,
       import_selective: t.import_selective + u.import_selective,
-      import_prelude: t.import_prelude + u.import_prelude,
       resolve: t.resolve + u.resolve,
       typecheck: t.typecheck + u.typecheck,
       check_setup: t.check_setup + u.check_setup,
@@ -130,7 +125,6 @@ pub fn plus(a: Spent, b: Spent) Spent {
       import_edges: c.import_edges + d.import_edges,
       import_module_edges: c.import_module_edges + d.import_module_edges,
       import_selective_edges: c.import_selective_edges + d.import_selective_edges,
-      import_prelude_edges: c.import_prelude_edges + d.import_prelude_edges,
       import_export_entries: c.import_export_entries + d.import_export_entries,
       check_subst_size: c.check_subst_size + d.check_subst_size,
       check_type_map_entries: c.check_type_map_entries + d.check_type_map_entries,
@@ -158,10 +152,10 @@ pub fn report(spent: Spent, modules: Int, ms: Float) {
     "[time:check] subst_entries=${fc.check_subst_size}  type_map_entries=${fc.check_type_map_entries}",
   )
   eprintln(
-    "[time:imports] extend=${ft.import_extend}ms  lookup=${ft.import_lookup}ms  module=${ft.import_module}ms  selective=${ft.import_selective}ms  prelude=${ft.import_prelude}ms",
+    "[time:imports] extend=${ft.import_extend}ms  lookup=${ft.import_lookup}ms  module=${ft.import_module}ms  selective=${ft.import_selective}ms",
   )
   eprintln(
-    "[time:imports] edges=${fc.import_edges}  module=${fc.import_module_edges}  selective=${fc.import_selective_edges}  prelude=${fc.import_prelude_edges}  export_entries=${fc.import_export_entries}",
+    "[time:imports] edges=${fc.import_edges}  module=${fc.import_module_edges}  selective=${fc.import_selective_edges}  export_entries=${fc.import_export_entries}",
   )
   top_imports := spent.imports.sort_by(fn(a, b) { b.ms.compare(a.ms) })
   top_n := if top_imports.len() < 8 {

@@ -24,7 +24,7 @@ pub fn function_text(env: ResolvedEnv, sig: FunctionSig) String {
     }
   }
   ret := env.ty_to_string_env(sig.ret.unwrap_or(.Void))
-  "fn ${last_segment(sig.name)}${type_params_text(env, sig.type_params)}(${params.join(", ")}) ${ret}"
+  "fn ${last_segment(sig.id.name)}${type_params_text(env, sig.type_params)}(${params.join(", ")}) ${ret}"
 }
 
 /// `type Point = .{ x: Int, y: Int }`, over several lines if it is long. An opaque type has only its

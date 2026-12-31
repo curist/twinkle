@@ -97,8 +97,8 @@ fn to_link(l: Lowering, path: String, lowered: LowerResult) CompiledModule {
 
   external_refs: Dict<Int, ExternalRef> = Dict.new()
 
-  for id, origin in lowered.imported_func_origins {
-    external_refs[id] = .{ module_path: origin.module_path, func_name: origin.func_name }
+  for id, f in lowered.imported_functions {
+    external_refs[id] = .{ module_path: f.module, func_name: f.name }
   }
 
   name_of := l.name_of

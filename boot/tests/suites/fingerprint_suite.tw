@@ -5,14 +5,15 @@ use compiler.base_env
 use compiler.checker
 use compiler.parser
 use compiler.query.fingerprint
-use compiler.resolver.{ModuleExports, extract_exports_for_module}
 
-fn exports_for(source: String) ModuleExports {
+fn fingerprint_of(source: String) Int {
   parsed := parser.parse(source, 0)
   env := base_env.builtin_env()
   resolved := env.resolve(parsed.value)
   checked := checker.check(parsed.value, resolved.env, false)
-  extract_exports_for_module(checked.env, parsed.value, "test", checked.pub_values)
+  exports := checked.env.extract_exports(parsed.value, checked.pub_values)
+  exports.types_fingerprint = fingerprint.of_types(exports)
+  fingerprint.of_interface("test", exports, Dict.new(), false)
 }
 
 pub fn suite() runner.Suite {
@@ -22,8 +23,8 @@ pub fn suite() runner.Suite {
       "same source produces same fingerprint",
       fn() {
         src := "pub fn add(a: Int, b: Int) Int { a + b }"
-        fp1 := fingerprint.fingerprint_exports(exports_for(src))
-        fp2 := fingerprint.fingerprint_exports(exports_for(src))
+        fp1 := fingerprint_of(src)
+        fp2 := fingerprint_of(src)
         try assert.equal(fp1, fp2)
         .Ok
       },
@@ -33,8 +34,8 @@ pub fn suite() runner.Suite {
       fn() {
         src1 := "pub fn add(a: Int, b: Int) Int { a + b }"
         src2 := "pub fn add(a: Int, b: Int) Int { b + a }"
-        fp1 := fingerprint.fingerprint_exports(exports_for(src1))
-        fp2 := fingerprint.fingerprint_exports(exports_for(src2))
+        fp1 := fingerprint_of(src1)
+        fp2 := fingerprint_of(src2)
         try assert.equal(fp1, fp2)
         .Ok
       },
@@ -44,8 +45,8 @@ pub fn suite() runner.Suite {
       fn() {
         src1 := "pub fn add(a: Int, b: Int) Int { a + b }"
         src2 := "pub fn add(a: Int, b: Int, c: Int) Int { a + b + c }"
-        fp1 := fingerprint.fingerprint_exports(exports_for(src1))
-        fp2 := fingerprint.fingerprint_exports(exports_for(src2))
+        fp1 := fingerprint_of(src1)
+        fp2 := fingerprint_of(src2)
         try assert.is_true(fp1 != fp2)
         .Ok
       },
@@ -55,8 +56,8 @@ pub fn suite() runner.Suite {
       fn() {
         src1 := "pub fn greet() String { \"hello\" }"
         src2 := "pub fn greet() Int { 42 }"
-        fp1 := fingerprint.fingerprint_exports(exports_for(src1))
-        fp2 := fingerprint.fingerprint_exports(exports_for(src2))
+        fp1 := fingerprint_of(src1)
+        fp2 := fingerprint_of(src2)
         try assert.is_true(fp1 != fp2)
         .Ok
       },
@@ -66,8 +67,8 @@ pub fn suite() runner.Suite {
       fn() {
         src1 := "pub fn foo() Int { 1 }"
         src2 := "pub fn foo() Int { 1 }\npub fn bar() Int { 2 }"
-        fp1 := fingerprint.fingerprint_exports(exports_for(src1))
-        fp2 := fingerprint.fingerprint_exports(exports_for(src2))
+        fp1 := fingerprint_of(src1)
+        fp2 := fingerprint_of(src2)
         try assert.is_true(fp1 != fp2)
         .Ok
       },
@@ -77,8 +78,8 @@ pub fn suite() runner.Suite {
       fn() {
         src1 := "fn helper() Int { 1 }\npub fn foo() Int { helper() }"
         src2 := "fn helper() Int { 999 }\npub fn foo() Int { helper() }"
-        fp1 := fingerprint.fingerprint_exports(exports_for(src1))
-        fp2 := fingerprint.fingerprint_exports(exports_for(src2))
+        fp1 := fingerprint_of(src1)
+        fp2 := fingerprint_of(src2)
         try assert.equal(fp1, fp2)
         .Ok
       },
@@ -88,8 +89,8 @@ pub fn suite() runner.Suite {
       fn() {
         src1 := "pub type Point = .{ x: Int, y: Int }"
         src2 := "pub type Point = .{ x: Int, y: Int, z: Int }"
-        fp1 := fingerprint.fingerprint_exports(exports_for(src1))
-        fp2 := fingerprint.fingerprint_exports(exports_for(src2))
+        fp1 := fingerprint_of(src1)
+        fp2 := fingerprint_of(src2)
         try assert.is_true(fp1 != fp2)
         .Ok
       },

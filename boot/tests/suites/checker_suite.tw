@@ -3,10 +3,11 @@ use @std.testing as runner
 
 use compiler.check_result.{CheckResult}
 use compiler.checker
+use compiler.function_id.{builtin_function}
 use compiler.mono_type as mono_type
 use compiler.parser
 use compiler.resolver
-use compiler.resolver.{plain_resolved_type_params}
+use compiler.resolver.{method_entry, plain_resolved_type_params}
 use lib.source.span
 use tests.helpers.programs
 use tests.suites.resolver_suite as rsuite
@@ -31,7 +32,7 @@ fn builtin_sig(
   ret: mono_type.MonoType?,
 ) resolver.FunctionSig {
   resolver.FunctionSig.{
-    name,
+    id: builtin_function(name),
     type_params: [],
     param_names: params,
     params: param_tys,
@@ -67,11 +68,11 @@ fn test_env() resolver.ResolvedEnv {
       .Some(mono_type.MonoType.String),
     ),
   ]
-  env := resolver.empty_env().with_registered_functions(fns)
-  env = .bind_function("range", "range")
-  env = .bind_function("range_from", "range_from")
-  env = .bind_function("error", "error")
-  env = .bind_function("println", "println")
+  env := fns.fold(resolver.empty_env(), resolver.with_signature)
+
+  for name in ["range", "range_from", "error", "println"] {
+    env = .bind_function(name, builtin_function(name))
+  }
 
   // Register Iterator type so checker can look it up by name for iteration checks
   iter_entry := resolver.TypeEntry.{
@@ -113,11 +114,11 @@ fn test_env() resolver.ResolvedEnv {
   env = .add_type(range_entry, "Range")
   env = .register_bound_methods(
     "Int",
-    [resolver.MethodEntry.{ method_name: "to_string", function_name: "int$to_string" }],
+    [method_entry("to_string", builtin_function("int$to_string"))],
   )
   env = .register_bound_methods(
     "Bool",
-    [resolver.MethodEntry.{ method_name: "to_string", function_name: "bool$to_string" }],
+    [method_entry("to_string", builtin_function("bool$to_string"))],
   )
   env
 }
@@ -2202,7 +2203,7 @@ pub fn suite() runner.Suite {
           opaque_in: .None,
         }
         len_sig := resolver.FunctionSig.{
-          name: "len",
+          id: .{ module: "", name: "len" },
           type_params: [],
           param_names: ["p"],
           params: [mono_type.MonoType.Named(point_tid, [])],
@@ -2217,10 +2218,7 @@ pub fn suite() runner.Suite {
           .register_type_entry(point_entry, "dep.Point")
           .bind_type("Point", point_tid)
           .add_function(len_sig)
-          .register_bound_methods(
-            "Point",
-            [resolver.MethodEntry.{ method_name: "len", function_name: "len" }],
-          )
+          .register_bound_methods("Point", [method_entry("len", len_sig.id)])
         src := "fn f(p: Point) Int { p.len() }"
         r := try check_ok_with_env(src, env)
         try assert.equal(try type_at(r, src, "p.len()"), "Int")

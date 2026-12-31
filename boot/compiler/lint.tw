@@ -646,13 +646,12 @@ fn is_public_prelude_io_sink(ctx: LintCtx, name: String) Bool {
   }
 
   // An imported function can have the name too.
-  if ctx.env.lookup_function(name).map(fn(sig) { sig.name }) != .Some(name)
-    or ctx.env.value_bindings.has(name) {
+  if ctx.env.value_bindings.has(name) {
     return false
   }
 
-  case ctx.env.lookup_function_origin(name) {
-    .Some(origin) => origin.func_name == name and origin.module_path.ends_with("/prelude/io.tw"),
+  case ctx.env.function_bindings[name] {
+    .Some(id) => id.name == name and id.module.ends_with("/prelude/io.tw"),
     .None => false,
   }
 }

@@ -42,7 +42,7 @@ pub fn with_bodies(module: Module, checked: CheckResult) CheckResult {
   for item in module.items {
     case item {
       .Function(decl) => {
-        sig := case checked.env.lookup_registered_function(decl.name) {
+        sig := case checked.env.functions[decl.name] {
           .Some(found) => found,
           .None => continue,
         }

@@ -251,14 +251,19 @@ pub fn reachable_modules(ctx: ProjectContext, entries: Vector<EntryTarget>) Reac
   failed: Vector<String> = []
   diagnostics: Vector<AnalysisDiag> = []
 
+  // An entry may live in a nested project (its own twinkle.toml) below `ctx.root`, where imports resolve differently. So its
+  // nearest root counts, the same way as for `compile_entry` and `lint`.
+  by_root: Dict<String, Vector<identity.SourceIdentity>> = Dict.new()
+
   for e in entries {
-    // Resolve module paths against the entry's own nearest project root, the
-    // same way `compile_entry`/`lint` do — an entry may live in a nested project
-    // (its own twinkle.toml) below `ctx.root`, where imports resolve differently.
-    entry_root := loader.find_project_root(path.dirname(e.abs_path))
-    state := analyze.new_state(builtin_env(), query_cache.empty(), overlay.empty(), entry_root)
+    root := loader.find_project_root(path.dirname(e.abs_path))
+    by_root[root] = .unwrap_or([]).append(identity.from_path(e.abs_path))
+  }
+
+  for root, ids in by_root {
+    state := analyze.new_state(builtin_env(), query_cache.empty(), overlay.empty(), root)
     roots := state.canonical_roots
-    d := analyze.discover_closure(identity.from_path(e.abs_path), state)
+    d := analyze.discover_closure(ids, state)
 
     for canonical in d.order {
       if !is_project_local(canonical, roots) {
