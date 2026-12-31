@@ -43,6 +43,13 @@ Done with it: the handler of faults only reads the state of a stack if it runs f
 | [ ] | Written twice: decoding of UTF-8 in `twinkle_host.h`, names of registers in `twinkle_stacks.c` and `twinkle_trace.c`, sizes of blocks and type ids as bare numbers, the rule for the emulator in two tests, `copy_of_runtime` in `system_check.py` | One place each |
 | [ ] | `docs/design/native-backend.md` begins with "Nothing here is built" | Say what is |
 
+**When the lint rule `inherent-calls` leaves calls within a module alone** (branch `std-http`): write these as plain calls again where they are called, as no
+value stands out in them. The rule rewrote them at the time.
+
+- [ ] `mono_eq`, `vec_phys_eq`, `merge_name_refs`, `merge_ident_spans`, `newest_first`
+- [ ] Look at the others with two or more parameters of one type, and judge each by how it reads: `both_parts`, `location_after`, `shares_diagnostic`,
+  `add_pass_timing`, `emit_wasm_buf`, `if_break`, `take_checks`, `take_over_checks`, `both`, `chooses`, `plus`, `common`, `union`. Calls from another module stay methods, as the rule says
+
 After `std-net` and `calling-c`: host functions are in a header that each C file compiles again, because the runtime does
 not know what a string is. With fixed ids for strings, byte arrays, arrays and variants they become ordinary C files,
 one for each area.
