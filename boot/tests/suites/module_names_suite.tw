@@ -1,5 +1,6 @@
 // Names that two modules have, and functions that a module keeps to itself.
 use @std.fs
+use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.imports
@@ -15,6 +16,7 @@ use lib.source.identity
 use lib.source.overlay
 use lib.source.registry
 use tests.helpers.codegen_harness
+use tests.helpers.editor
 use tests.helpers.own_folder
 use tests.helpers.programs
 
@@ -997,6 +999,90 @@ fn test_definition_of_modules_with_one_name() Result<Void, String> {
   .Ok
 }
 
+// ── What messages call things of other modules ──────────────────────
+// Title, label and help of each error in the entry module.
+fn error_texts(modules: Program, entry: String) Vector<String> {
+  collect d in analyzed(modules, entry, programs.prelude).diagnostics {
+    shown := diag_render.to_report(
+      d.kind,
+      .{
+        registry: registry.empty(),
+        env: .None,
+        module: .None,
+        config: .{ color: false },
+        type_names: .Some(d.type_names),
+      },
+    )
+    [shown.title]
+      .concat(shown.labels.map(fn(l) { l.label.unwrap_or("") }))
+      .concat(shown.help_lines)
+      .join(" / ")
+  }
+}
+
+// `far` is used by `near` only, and `main` imports only `near`.
+far := "pub type Point = .{ x: Int }\npub fn point() Point { .{ x: 1 } }\npub fn moved(p: Point, by: Int) Point { .{ x: p.x + by } }\nfn hidden(p: Point) Int { p.x }\npub opaque type Lock = .{ n: Int }\npub fn lock() Lock { .{ n: 1 } }\n"
+
+near := "use far\npub type Both = .{ p: far.Point, l: far.Lock }\npub fn both() Both { .{ p: far.point(), l: far.lock() } }\npub fn keep<T: Eq>(x: T) T { x }\n"
+
+// A function has the name that the module at hand has for it.
+fn test_names_of_functions_in_messages() Result<Void, String> {
+  for (source, name) in [
+    ("use near\nx := near.keep(fn() { 1 })", "near.keep"),
+    ("use near as n\nx := n.keep(fn() { 1 })", "n.keep"),
+    ("use near.{keep}\nx := keep(fn() { 1 })", "keep"),
+    ("use near.{keep as hold}\nx := hold(fn() { 1 })", "hold"),
+  ] {
+    found := error_texts([("far", far), ("near", near), ("main", source)], "main").join("\n")
+    try assert.str_contains(found, "does not satisfy `Eq` required by `${name}<T: Eq>`")
+  }
+
+  found := error_texts([("main", "x := [fn() { 1 }].sort()")], "main").join("\n")
+  assert.str_contains(found, "does not satisfy `Ord` required by `sort<T: Ord>`")
+}
+
+fn test_types_that_are_not_imported_in_messages() Result<Void, String> {
+  for (code, expected) in [
+    ("x: Int = near.both().p", "type mismatch / expected Int, found Point"),
+    ("x := near.both().p.nope()", "type `Point` has no method `nope` / unknown method"),
+    (
+      "x := near.both().p.hidden()",
+      "function `hidden` of module `far` is not `pub` / only `far` can use it / declare it with `pub fn hidden` to use it in other modules",
+    ),
+    ("x := near.both().p.moved(\"\")", "type mismatch / expected Int, found String"),
+    (
+      "x := near.both().l.n",
+      "`Lock` is opaque: only module `far` can use field `n` / hidden by `far` / use a function of `far` instead, such as `lock`",
+    ),
+    ("x := Point.{ x: 1 }", "undefined type `Point` / "),
+    ("x := far.point()", "undefined variable `far` / "),
+    ("x: far.Point = near.both().p", "undefined type `far.Point` / "),
+  ] {
+    program := [("far", far), ("near", near), ("main", "use near\n${code}\n")]
+    try assert.equal(error_texts(program, "main"), [expected])
+  }
+
+  .Ok
+}
+
+fn test_names_of_functions_in_signature_help() Result<Void, String> {
+  for (source, label) in [
+    ("use near\nx := near.keep(§1§)\n", "near.keep"),
+    ("use near.{keep}\nx := keep(§1§)\n", "keep"),
+    ("use near.{keep as hold}\nx := hold(§1§)\n", "hold"),
+  ] {
+    c := editor
+      .in_folder(root)
+      .open("far.tw", far)
+      .open("near.tw", near)
+      .open("main.tw", source.replace("§", ""))
+    answer := c.ask("textDocument/signatureHelp", "main.tw", editor.marks(source)[0]._0).result
+    try assert.str_contains(answer.to_string(), "\"label\":\"fn ${label}(x: T) T\"")
+  }
+
+  .Ok
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("module_names")
@@ -1050,4 +1136,7 @@ pub fn suite() runner.Suite {
     .test("a static function of an alias", test_static_function_of_alias)
     .test("the editor offers no private method", test_editor_offers_no_private_method)
     .test("definition of modules with one name", test_definition_of_modules_with_one_name)
+    .test("names of functions in messages", test_names_of_functions_in_messages)
+    .test("types that are not imported in messages", test_types_that_are_not_imported_in_messages)
+    .test("names of functions in signature help", test_names_of_functions_in_signature_help)
 }
