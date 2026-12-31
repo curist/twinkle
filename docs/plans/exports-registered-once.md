@@ -83,8 +83,8 @@ A signature is found in two steps: a name leads to an identity, and that to the 
 
 Each is useful alone and gives the same bytes.
 
-1. **Lowering numbers a function when it is first called**, not each one that could be. **Done**, see `find_func` in `lower_core/context.tw`. On V8 17 MB less are alive after lowering. How much of the
-   1,300 million above it saves is still to be counted natively.
+1. **Lowering numbers a function when it is first called**, not each one that could be. **Done**, see `find_func` in `lower_core/context.tw`. On V8 17 MB less are alive after lowering. Together with places in one
+   number, a build takes 1,800 million instructions less than before.
 2. **A signature has the name of its own module.** The environment gets `names`, and the registered functions are found by identity. Importers share the signatures. The code that changes ids goes away.
 3. **The prelude is one table for all**, looked at last. 5,600 of the 7,822 merges go away.
 4. **An interface has only what its module declares.** The checker finds the rest through `rests_on`. Support functions and types go away, with them most of publishing and fingerprints.

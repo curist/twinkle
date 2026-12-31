@@ -156,7 +156,17 @@ What was alive when the compiler built itself, in MB after a collection at the e
 | linking the instructions | 465 | 245 | 654 | 253 | 187 |
 | writing Wasm | 356 | 107 | 417 | 129 | 125 |
 
-*Short lives* is with a type for each step, *now* with all that is ticked below. The native numbers for it are still to be measured.
+*Short lives* is with a type for each step, *now* with all that is ticked below. 
+
+Natively, what is ticked below brought this for the source of the compiler. *In use* is the most after a collection. For a build that depends on when the collections happen, so its two runs differ by more
+than what was gained.
+
+| | Instructions before | Now | From the system before | Now | In use before | Now |
+| --- | --- | --- | --- | --- | --- | --- |
+| check, 1 task | 10,040 M | 9,949 M | 558 MB | 475 MB | 101 MB | 86 MB |
+| check, 8 tasks | 10,294 M | 10,204 M | 620 MB | 546 MB | 111 MB | 95 MB |
+| build, 1 task | 44,360 M | 42,580 M | 1,186 to 1,340 MB | 1,207 to 1,213 MB | 222 to 263 MB | 228 to 239 MB |
+| build, 8 tasks | 45,830 M | 43,909 M | 1,211 to 1,258 MB | 1,152 to 1,170 MB | 243 to 246 MB | 215 to 267 MB |
 
 Two things were the reason. The environment of a module has all functions and types that it imports, so those of all modules together were larger than everything else known of them. And each
 form of the program stayed until the end. Now a module is lowered as soon as it is checked, and each step has a type for what it gives (`boot/compiler/program_steps.tw`).
