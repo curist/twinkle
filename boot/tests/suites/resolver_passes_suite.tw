@@ -1,59 +1,80 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use compiler.base_env.{builtin_env}
 use compiler.parser
 use compiler.query.type_registry
 use compiler.query.type_registry.{TypeRegistry}
 use compiler.resolver
 
-fn collect_types(ids: TypeRegistry, source: String, path: String) resolver.DeclCollection {
-  resolver.empty_env().collect_declarations_from(parser.parse(source, 0).value, ids, path)
+fn with_types(ids: TypeRegistry, source: String, path: String) TypeRegistry {
+  resolver.empty_env().with_ids_of(parser.parse(source, 0).value, ids, path)
 }
 
-fn id_of(c: resolver.DeclCollection, name: String) Int {
-  env := c.result.env
-
-  for i in env.own_types {
-    if env.type_names[i] == name {
-      return env.types[i].id.id
-    }
-  }
-
-  -1
+fn id_of(ids: TypeRegistry, path: String, name: String) Int {
+  ids.id_of(path, name).id
 }
 
 pub fn suite() runner.Suite {
   runner
     .suite("resolver_passes")
     .test(
-      "types of modules that are collected apart have different ids",
+      "types of different modules have different ids",
       fn() {
-        a := collect_types(type_registry.empty(0), "pub type A = .{ x: Int }", "/a.tw")
-        b := collect_types(a.ids, "pub type B = .{ y: Int }", "/b.tw")
-        try assert.is_true(id_of(a, "A") != id_of(b, "B"))
-        .Ok
+        ids := with_types(type_registry.empty(0), "pub type A = .{ x: Int }", "/a.tw")
+        ids = with_types(ids, "pub type A = .{ y: Int }", "/b.tw")
+        assert.is_true(id_of(ids, "/a.tw", "A") != id_of(ids, "/b.tw", "A"))
       },
     )
     .test(
       "a type keeps its id when types before it come and go",
       fn() {
         shape := "type Shape = { Circle(Float), Rect(.{ w: Int, h: Int }) }"
-        first := collect_types(type_registry.empty(0), shape, "/b.tw")
-        other := collect_types(first.ids, "type A = Int\ntype B = Int", "/a.tw")
-        again := collect_types(other.ids, "type New = Int\n${shape}", "/b.tw")
-        try assert.equal(id_of(again, "Shape"), id_of(first, "Shape"))
-        try assert.equal(id_of(again, "Shape.Rect"), id_of(first, "Shape.Rect"))
+        first := with_types(type_registry.empty(0), shape, "/b.tw")
+        other := with_types(first, "type A = Int\ntype B = Int", "/a.tw")
+        again := with_types(other, "type New = Int\n${shape}", "/b.tw")
+        for name in ["Shape", "Shape.Rect"] {
+          try assert.equal(id_of(again, "/b.tw", name), id_of(first, "/b.tw", name))
+        }
         .Ok
       },
     )
     .test(
-      "a type of a record variant has an id of its own",
+      "types get their ids in the order of their declarations, each with those of its records",
       fn() {
-        source := "type Shape = { Circle(Float), Rect(.{ w: Int, h: Int }) }"
-        c := collect_types(type_registry.empty(0), source, "/a.tw")
-        try assert.equal(id_of(c, "Shape.Rect"), id_of(c, "Shape") + 1)
-        try assert.equal(c.ids.next_id, id_of(c, "Shape") + 2)
-        .Ok
+        source :=
+          \\type Last = { One(.{ a: Int }), Two, Three(.{ b: Last }) }
+          \\extern host {
+          \\  type Handle
+          \\}
+          \\type Int = .{ x: Float }
+          \\type First = .{ x: Last }
+        base := builtin_env()
+        ids := base.with_ids_after(type_registry.empty(0))
+        first := ids.next_id
+        module := parser.parse(source, 0).value
+        ids = base.with_ids_of(module, ids, "/a.tw")
+        for name, i in ["Last", "Last.One", "Last.Three", "Handle", "First"] {
+          try assert.equal(id_of(ids, "/a.tw", name), first + i)
+        }
+        try assert.equal(ids.next_id, first + 5)
+
+        // The environment of a module has them.
+        env := base.resolve_with_ids(module, ids, "/a.tw").env
+        assert.equal(env.own_types.map(fn(i) { env.types[i].id.id - first }), [0, 1, 2, 3, 4])
+      },
+    )
+    .test(
+      "a type that the library declares for all keeps its id",
+      fn() {
+        base := builtin_env()
+        ids := base.with_ids_after(type_registry.empty(0))
+        after := base.with_ids_of(
+          parser.parse("pub type View<C> = .{ c: C }", 0).value,
+          ids,
+          "/v.tw",
+        )
+        assert.equal(after.next_id, ids.next_id)
       },
     )
 }

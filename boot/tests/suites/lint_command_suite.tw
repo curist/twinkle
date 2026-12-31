@@ -4,6 +4,7 @@ use @std.testing as runner
 use commands.common
 use commands.lint
 use compiler.lint_rules
+use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.analyze
 use lib.source.diagnostics
 use lib.source.identity
@@ -14,8 +15,8 @@ use lib.source.rewrite
 use lib.source.span
 use tests.helpers.programs
 
-fn analysis_diag(path: String, start: Int, end: Int, message: String) analyze.AnalysisDiag {
-  analyze.AnalysisDiag.{
+fn analysis_diag(path: String, start: Int, end: Int, message: String) AnalysisDiag {
+  AnalysisDiag.{
     identity: identity.from_path(path),
     version: .None,
     kind: diagnostics.error(span.new(0, start, end), message),

@@ -44,7 +44,7 @@ pub fn code_action(
   json.object(fields)
 }
 
-/// A diagnostic as the client has it, and its fixes in the shape of analyze.fixes_to_json.
+/// A diagnostic as the client has it, and its fixes in the shape of analysis_diag.fixes_to_json.
 pub type Fixable = .{ shown: json.Json, data: json.Json }
 
 /// Build a quickfix code action from each fix, whose WorkspaceEdit applies all edits of the fix.

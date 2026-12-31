@@ -8,6 +8,7 @@ use compiler.codegen.codegen.{
 }
 use compiler.imports
 use compiler.module_compiler
+use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.analyze
 use compiler.query.cache as query_cache
 use compiler.query.diag_render
@@ -106,7 +107,7 @@ fn compile_source_impl(known: query_cache.Store, src: String, target: module_com
 }
 
 /// Format analysis diagnostics using the in-memory source (for virtual paths).
-fn format_analysis_diags_inline(env: ResolvedEnv, src: String, diags: Vector<analyze.AnalysisDiag>) String {
+fn format_analysis_diags_inline(env: ResolvedEnv, src: String, diags: Vector<AnalysisDiag>) String {
   if diags.len() == 0 {
     return "compilation failed"
   }
@@ -120,7 +121,7 @@ fn format_analysis_diags_inline(env: ResolvedEnv, src: String, diags: Vector<ana
   parts.join("\n")
 }
 
-fn format_analysis_diag_inline(env: ResolvedEnv, src: String, d: analyze.AnalysisDiag) String {
+fn format_analysis_diag_inline(env: ResolvedEnv, src: String, d: AnalysisDiag) String {
   reg := registry.empty()
   config := report.default_config()
   ctx := diag_render.RenderCtx.{
@@ -157,7 +158,7 @@ pub fn compile_tests(project_root: String, chosen: Chosen) Result<PipelineArtifa
 }
 
 /// Check a program without compiling it to the end, and return its warnings.
-pub fn check_entry_path(path: String) Result<Vector<analyze.AnalysisDiag>, CompileError> {
+pub fn check_entry_path(path: String) Result<Vector<AnalysisDiag>, CompileError> {
   module_compiler.check_entry(path)
 }
 

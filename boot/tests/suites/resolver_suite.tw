@@ -2059,10 +2059,7 @@ pub fn suite() runner.Suite {
         env := resolver.empty_env().merge_module_exports("mod", "", exports)
         try assert.is_true(!env.has_type("dep.Support"))
         try assert.is_true(env.has_function("mod.expose"))
-        try assert.equal(
-          try env.find_type_name(mono_type.TypeId.{ id: 0 }).ok_or("support type missing"),
-          "dep.Support",
-        )
+        try assert.equal(try env.find_type_name(tid).ok_or("support type missing"), "dep.Support")
         .Ok
       },
     )

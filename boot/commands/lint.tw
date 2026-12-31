@@ -12,6 +12,7 @@ use commands.common.{display_path, format_analysis_diags, print_warnings, unique
 use commands.progress
 use compiler.imports
 use compiler.lint_rules
+use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.analyze
 use compiler.query.cache as query_cache
 use compiler.query.progress as query_progress
@@ -41,9 +42,9 @@ type FileResult = .{ path: String, count: Int }
 pub type LintResult = .{
   findings: Vector<Finding>,
   // The errors.
-  diagnostics: Vector<analyze.AnalysisDiag>,
+  diagnostics: Vector<AnalysisDiag>,
   // Those that are not findings. They do not make the command fail.
-  warnings: Vector<analyze.AnalysisDiag>,
+  warnings: Vector<AnalysisDiag>,
 }
 
 /// A LintResult plus the warm analysis cache produced while gathering it. The
@@ -116,8 +117,8 @@ fn gather_lint(file: String, sink: query_progress.ProgressSink?, store: query_ca
 /// Every finding and error of an analysis that ran in review mode.
 pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
   findings: Vector<Finding> = []
-  diagnostics: Vector<analyze.AnalysisDiag> = []
-  warnings: Vector<analyze.AnalysisDiag> = []
+  diagnostics: Vector<AnalysisDiag> = []
+  warnings: Vector<AnalysisDiag> = []
 
   // R2: unused-import removals ride the UnusedImport warning's data.fixes.
   for d in a_result.diagnostics {
@@ -183,8 +184,8 @@ fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) Gat
   seen_findings: Dict<String, Bool> = Dict.new()
   seen_diags: Dict<String, Bool> = Dict.new()
   findings: Vector<Finding> = []
-  diagnostics: Vector<analyze.AnalysisDiag> = []
-  warnings: Vector<analyze.AnalysisDiag> = []
+  diagnostics: Vector<AnalysisDiag> = []
+  warnings: Vector<AnalysisDiag> = []
   meter := progress.make_count("Linting")
   module_count := Cell.new(0)
   sink := fn(ev: query_progress.AnalysisProgress) {

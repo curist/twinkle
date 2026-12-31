@@ -15,8 +15,7 @@ fn write_fixture(path: String, content: String) Result<Void, String> {
   }
 }
 
-// Stable `/tmp` root (not the session scratchpad) so the fixture works on any
-// machine/session, matching lsp_definition_suite.tw's precedent. `rel_path`
+// `rel_path`
 // mirrors a real project-relative path (as Task 3's producer now emits),
 // joined under `root` by `render_trace`/`build_disk_registry`.
 root: String = own_folder.of("trace_render")
@@ -24,8 +23,7 @@ root: String = own_folder.of("trace_render")
 rel_path: String = "src/a.tw"
 
 // A relative path never written under `root` — proves the file-not-present
-// degradation without needing a filesystem delete API (none exists in
-// `@std.fs`).
+// degradation.
 missing_rel_path: String = "src/missing.tw"
 
 fn ensure_root() Result<Void, String> {

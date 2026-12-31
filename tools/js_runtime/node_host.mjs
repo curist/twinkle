@@ -15,6 +15,8 @@
 //   entryKind(path)     -> "f" | "d" | "o"   (file, directory, anything else)
 //   mkdirp(path)
 //   rename(from, to), remove(path), touch(path)   (optional)
+//   makeTempDir(above), makeTempFile(above) -> string   (optional; the path of a new one in the folder `above`)
+//   removeAll(path)     (optional; also a folder that is not empty, and never what a link leads to)
 //   info(path)          -> { kind: "f" | "d" | "o", size, modified }   (optional; modified in seconds since 1970)
 //   runProcess(command, args, { cwd, env })
 //                       -> Promise<{ code, stdout: Uint8Array, stderr: Uint8Array }>
@@ -33,7 +35,7 @@
 import { setFlagsFromString } from "node:v8";
 import {
   readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, readSync, statSync, lstatSync, renameSync, rmdirSync,
-  unlinkSync, utimesSync,
+  unlinkSync, utimesSync, mkdtempSync, openSync, closeSync,
 } from "node:fs";
 import { constants } from "node:os";
 import { resolve } from "node:path";
@@ -176,6 +178,88 @@ function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
 
 const kindOf = (stat) => stat?.isFile() ? "f" : stat?.isDirectory() ? "d" : "o";
 
+// The error with the same words on all systems.
+function failure(e, call, path) {
+  const reason = /^[A-Z0-9]+: [^,]*/.exec(e.message)?.[0] ?? e.message;
+  return Object.assign(new Error(`${reason}, ${call} '${path}'`), { code: e.code });
+}
+
+const temporaryName = (above) => resolve(above, "twinkle_");
+
+function makeTempDir(above) {
+  try {
+    return mkdtempSync(temporaryName(above));
+  } catch (e) {
+    throw failure(e, "mkdtemp", `${temporaryName(above)}XXXXXX`);
+  }
+}
+
+function makeTempFile(above) {
+  for (;;) {
+    // Somebody may guess the name. That is no use to him, as the file must not be there, not even as a link.
+    const path = temporaryName(above) + Math.random().toString(36).slice(2);
+    try {
+      closeSync(openSync(path, "wx", 0o600));
+      return path;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw failure(e, "mkstemp", `${temporaryName(above)}XXXXXX`);
+    }
+  }
+}
+
+// Removes what it can, and throws the first error. The folders that are not empty yet are in a list and not on the stack.
+//
+// JavaScript has no calls that start from an open folder. So somebody who can write in there, and puts a link in place of a folder
+// at the right moment, could lead this elsewhere. Native programs do not have this weakness (tools/native/twinkle_host_temporary.h).
+function removeAll(path) {
+  let first;
+  // What is gone in the meantime is no error, except for `path` itself before anything happened.
+  const attempt = (at, act) => {
+    try {
+      return act();
+    } catch (e) {
+      if (e.code === "ENOENT" || first) return;
+      first = failure(e, "remove", at);
+      // The runtime has a word for some codes. But the caller does not know what this is about, so only the message helps.
+      if (at !== path) delete first.code;
+    }
+  };
+  // True for a folder that has to be emptied first.
+  const isFull = (at) => {
+    if (!lstatSync(at).isDirectory()) {
+      unlinkSync(at);
+      return false;
+    }
+    try {
+      rmdirSync(at);
+      return false;
+    } catch (e) {
+      if (e.code === "ENOTEMPTY" || e.code === "EEXIST") return true;
+      throw e;
+    }
+  };
+  const folders = [];
+  const enter = (at) => folders.push({ at, names: attempt(at, () => readdirSync(at)) ?? [] });
+
+  try {
+    lstatSync(path);
+  } catch (e) {
+    throw failure(e, "remove", path);
+  }
+  if (attempt(path, () => isFull(path))) enter(path);
+  while (folders.length) {
+    const { at, names } = folders.at(-1);
+    if (names.length) {
+      const next = `${at}/${names.pop()}`;
+      if (attempt(next, () => isFull(next))) enter(next);
+    } else {
+      attempt(at, () => rmdirSync(at));
+      folders.pop();
+    }
+  }
+  if (first) throw first;
+}
+
 async function runProcess(command, args, options, end) {
   // Only now, since hardly any program needs it, and loading it takes a while.
   const { spawn } = await import("node:child_process");
@@ -218,6 +302,9 @@ export const nodeHost = {
   mkdirp(path) { mkdirSync(path, { recursive: true }); },
   rename(from, to) { renameSync(from, to); },
   remove(path) { (lstatSync(path).isDirectory() ? rmdirSync : unlinkSync)(path); },
+  makeTempDir,
+  makeTempFile,
+  removeAll,
   touch(path) {
     const now = new Date();
     utimesSync(path, now, now);
