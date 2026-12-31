@@ -431,7 +431,6 @@ pub type Pop<T> = .{ value: T, rest: Queue<T> }
 | Function / Method | Signature | Description |
 |-------------------|-----------|-------------|
 | `queue.new()` | `fn<T>() Queue<T>` | Create an empty queue |
-| `queue.singleton(value)` | `fn<T>(value: T) Queue<T>` | Create a queue with one value |
 | `queue.from_vector(xs)` | `fn<T>(xs: Vector<T>) Queue<T>` | Build a queue preserving vector order |
 | `.to_vector()` | `fn<T>(q: Queue<T>) Vector<T>` | Materialize values from front to back |
 | `.len()` | `fn<T>(q: Queue<T>) Int` | Number of values |
@@ -478,7 +477,6 @@ pub type Pop<T> = .{ value: T, rest: Heap<T> }
 |-------------------|-----------|-------------|
 | `heap.new(cmp)` | `fn<T>(cmp: fn(T, T) Order) Heap<T>` | Empty heap ordered by `cmp` |
 | `heap.new_ord()` | `fn<T: Ord>() Heap<T>` | Empty min-heap using the `Ord` contract |
-| `heap.singleton(value, cmp)` | `fn<T>(value: T, cmp: fn(T, T) Order) Heap<T>` | Heap of one value |
 | `heap.from_vector(xs, cmp)` | `fn<T>(xs: Vector<T>, cmp: fn(T, T) Order) Heap<T>` | Build a heap from a vector |
 | `.to_vector()` | `fn<T>(h: Heap<T>) Vector<T>` | Drain into a vector in priority order |
 | `.len()` | `fn<T>(h: Heap<T>) Int` | Number of values |

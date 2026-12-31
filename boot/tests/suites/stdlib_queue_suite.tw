@@ -53,9 +53,9 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "singleton contains one value",
+      "one value",
       fn() {
-        q := queue.singleton(42)
+        q := queue.new().push_back(42)
         try assert.equal(q.len(), 1)
         try assert.is_false(q.is_empty())
         try assert.equal(some_int(q.peek_front(), -1), 42)

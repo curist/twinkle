@@ -642,7 +642,6 @@ def queue_of(moves):
 QU = ['queue']
 for name, code, args, result, model in [
     ('queue.new', '{ q: Queue<Int> = queue.new()\n q.to_vector() }', [], Ints, lambda: []),
-    ('queue.singleton', 'queue.singleton(a).to_vector()', [Int], Ints, lambda a: [a]),
     ('queue.from_vector', 'queue.from_vector(a).push_back(b).push_front(b).to_vector()', [Ints, Int], Ints, lambda a, b: [b] + a + [b]),
     ('to_vector', 'queue_of(a).to_vector()', [Steps], Ints, queue_of),
     ('len', 'queue_of(a).len()', [Steps], Int, lambda a: len(queue_of(a))),
@@ -663,7 +662,6 @@ for name, code, args, result, model in [
      lambda a: sorted(a, reverse=True)),
     ('heap.new_ord', '{ h: Heap<String> = heap.new_ord()\n for x in a { h = .push(x) }\n h.to_vector() }', [Texts], Texts,
      lambda a: sorted(a, key=str.encode)),
-    ('heap.singleton', 'heap.singleton(a, Int.compare).push(b).to_vector()', [Int, Int], Ints, lambda a, b: sorted([a, b])),
     ('heap.from_vector', H + '.to_vector()', [Ints], Ints, sorted),
     ('to_vector', H + '.to_vector()', [Smalls], Ints, sorted),
     ('len', H + '.len()', [Smalls], Int, len),
