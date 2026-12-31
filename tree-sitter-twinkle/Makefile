@@ -4,7 +4,7 @@ endif
 
 LANGUAGE_NAME := tree-sitter-twinkle
 HOMEPAGE_URL := https://github.com/curist/twinkle
-VERSION := 0.1.9
+VERSION := 0.2.0
 
 # repository
 SRC_DIR := src

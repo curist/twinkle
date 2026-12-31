@@ -10,7 +10,7 @@
   "dependencies": {
     "@twinkle-lang/twinkle": "^0.21.0",
     "codejar": "^4.2.0",
-    "tree-sitter-twinkle": "^0.1.5",
+    "tree-sitter-twinkle": "^0.2.0",
     "web-tree-sitter": "^0.25.3"
   },
   "devDependencies": {
