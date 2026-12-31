@@ -124,7 +124,7 @@ name = "demo"
 entries = ["cmd/server.tw"]   # buildable/runnable program roots
 
 [test]
-entries = ["tests/main.tw"]   # executable test programs
+entries = ["tests/main.tw"]   # executable test programs, and folders with test blocks
 ```
 
 ```bash
@@ -166,7 +166,9 @@ twk test --filter span        # only tests whose name contains the text
 ```
 
 All of these go together, and nothing that is left out is compiled. Hidden folders, `node_modules`, `target` and
-folders with a `twinkle.toml` of their own are not searched. Each test block runs in a new instance of
+folders with a `twinkle.toml` of their own are not searched. A folder in `[test].entries` stands for all files with test blocks in it,
+by the same rule. It can be one with a `twinkle.toml` of its own, which is then searched like the rest: `entries = ["tests/main.tw", "plugin"]`.
+For `fmt`, `lint`, `check --all` and the editor, these files are entries like others. An entry that does not exist is an error. Each test block runs in a new instance of
 the program, so a crash, a full memory or `proc.exit` in one is only a failure of that one. What a test block prints is
 shown if it fails, and with `--verbose` always. It is an error if no test is chosen.
 

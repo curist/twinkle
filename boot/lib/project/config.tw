@@ -81,13 +81,22 @@ fn read(dir: String) Result<Config, String> {
 // Those `entries` of the config in `dir` whose imports resolve from `root`, relative to `root`.
 fn entries_of(root: String, dir: String, entries: Vector<String>) Vector<String> {
   collect entry in entries {
-    file := path.normalize(path.join(dir, entry))
+    place := path.normalize(path.join(dir, entry))
+    folder := if is_folder(entry) {
+      place
+    } else {
+      path.dirname(place)
+    }
 
-    if loader.find_project_root(path.dirname(file)) != root {
+    if loader.find_project_root(folder) != root {
       continue
     }
 
-    file.substring(root.len() + 1, file.len())
+    if place == root {
+      "."
+    } else {
+      place.substring(root.len() + 1, place.len())
+    }
   }
 }
 
@@ -227,22 +236,16 @@ pub fn entries(cfg: Config) Vector<String> {
   cfg.project_entries.concat(cfg.test_entries).concat(cfg.lib_entries)
 }
 
-/// Resolve all configured entries against `project_root`, yielding absolute
-/// (or root-relative) `.tw` paths. Empty when nothing is configured, which
-/// lets callers fall back to their default discovery.
-pub fn entry_paths(cfg: Config, project_root: String) Vector<String> {
-  collect entry in cfg.entries() {
-    path.join(project_root, entry)
-  }
-}
-
-/// Validate that all configured entries are project-local `.tw` files.
+/// Validate that all configured entries are project-local `.tw` files, or in `[test]` also folders.
 pub fn validate(cfg: Config) Result<Void, String> {
   for entry in cfg.project_entries {
     try validate_entry(entry)
   }
   for entry in cfg.test_entries {
-    try validate_entry(entry)
+    if entry == "" {
+      return .Err("an entry in [test] is a .tw file or a folder, not \"\"")
+    }
+    try validate_local(entry)
   }
   for entry in cfg.lib_entries {
     try validate_entry(entry)
@@ -267,6 +270,11 @@ pub fn validate(cfg: Config) Result<Void, String> {
     .None => {},
   }
   .Ok
+}
+
+/// An entry of `[test]` without the ending of a source file. It stands for all files with test blocks in this folder.
+pub fn is_folder(entry: String) Bool {
+  !entry.ends_with(".tw")
 }
 
 fn is_library_byte(b: Byte) Bool {

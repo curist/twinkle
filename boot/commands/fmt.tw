@@ -44,7 +44,14 @@ pub fn run_fmt_command(parsed: ParseResult) {
       proc.exit(1)
     },
   }
-  reach := ctx.reachable_modules(ctx.all_entries())
+  entries := case ctx.all_entries() {
+    .Ok(found) => found,
+    .Err(err) => {
+      eprintln("error: ${err}")
+      proc.exit(1)
+    },
+  }
+  reach := ctx.reachable_modules(entries)
 
   // Several entries can reach a module.
   found := unique_analysis_diags(reach.diagnostics, Dict.new()).diagnostics

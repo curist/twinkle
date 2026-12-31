@@ -4,14 +4,12 @@ use @std.fs
 use @std.path
 
 use commands.common.{fs_error_message}
-use compiler.ast.{Module}
-use compiler.parser
 use compiler.test_blocks
 use compiler.test_blocks.{Chosen}
 use lib.module.loader
 use lib.project.config
 use lib.project.source_files
-use lib.source.diagnostics
+use lib.project.test_files
 
 /// Paths, and parts of a path or a name. All that is given has to match.
 pub type Wanted = .{ paths: Vector<String>, file: String?, name: String? }
@@ -26,15 +24,6 @@ pub type Choice = .{
 }
 
 pub type Program = .{ root: String, file: String }
-
-type SourceKind = {
-  // The names of the tests, and whether some can be missing because of an error, which the compilation then tells.
-  WithTests(Vector<String>, Bool),
-  // A file with statements, or one that says what is wrong when it is compiled.
-  Program,
-  // Only declarations.
-  Nothing,
-}
 
 /// All that is wanted of the project at `root`. Without paths that is the whole project. Paths are relative to `cwd`.
 pub fn choose(wanted: Wanted, root: String, cwd: String) Choice!String {
@@ -62,10 +51,10 @@ pub fn choose(wanted: Wanted, root: String, cwd: String) Choice!String {
       continue
     }
 
-    kind := kind_of(source)
+    kind := test_files.kind_of(source)
 
     // An entry of the project is found in its folder as well.
-    if one.is_found and !kind.has_tests() {
+    if one.is_found and !kind.is_with_tests() {
       continue
     }
 
@@ -107,7 +96,7 @@ fn files_for(wanted: Wanted, root: String, cwd: String) Vector<Candidate>!String
   entries := try test_entries(root)
 
   if wanted.paths.is_empty() {
-    return .Ok((try found_in(root)).concat(entries))
+    return .Ok((try found_in(root)).concat(try files_of_entries(entries, root)))
   }
 
   files: Vector<Candidate> = []
@@ -122,9 +111,9 @@ fn files_for(wanted: Wanted, root: String, cwd: String) Vector<Candidate>!String
     case fs.info(place) {
       .Ok(info) => if info.kind == .Dir {
         inside := entries.filter(fn(entry) {
-          entry.file.starts_with("${place}/")
+          path.normalize(path.join(root, entry)).starts_with("${place}/")
         })
-        files = .concat(try found_in(place)).concat(inside)
+        files = .concat(try found_in(place)).concat(try files_of_entries(inside, root))
       } else {
         files = .append(.{ file: place, is_found: false })
       },
@@ -136,26 +125,45 @@ fn files_for(wanted: Wanted, root: String, cwd: String) Vector<Candidate>!String
 }
 
 fn found_in(folder: String) Vector<Candidate>!String {
-  files := try source_files
+  source_files
     .files_in(folder)
+    .map(as_found)
     .map_err(fn(err) {
       "${folder}: ${fs_error_message(err)}"
     })
-  .Ok(files.map(fn(file) { Candidate.{ file, is_found: true } }))
 }
 
-// The files in `[test].entries` of twinkle.toml, and `tests/main.tw` if it lists none.
-fn test_entries(root: String) Vector<Candidate>!String {
+fn as_found(files: Vector<String>) Vector<Candidate> {
+  files.map(fn(file) { Candidate.{ file, is_found: true } })
+}
+
+// Those in `[test].entries` of twinkle.toml, and `tests/main.tw` if it lists none.
+fn test_entries(root: String) Vector<String>!String {
   cfg := try config.load(root)
   usual := "tests/main.tw"
-  files := cond {
-    !cfg.test_entries.is_empty() => cfg.test_entries,
-    fs.exists(path.join(root, usual)) => [usual],
-    _ => [],
-  }
   .Ok(
-    files.map(fn(file) { Candidate.{ file: path.normalize(path.join(root, file)), is_found: false } }),
+    cond {
+      !cfg.test_entries.is_empty() => cfg.test_entries,
+      fs.exists(path.join(root, usual)) => [usual],
+      _ => [],
+    },
   )
+}
+
+// Files, and all files in the folders, also if a folder is a project of its own.
+fn files_of_entries(entries: Vector<String>, root: String) Vector<Candidate>!String {
+  files: Vector<Candidate> = []
+
+  for entry in entries {
+    place := path.normalize(path.join(root, entry))
+    files = if config.is_folder(entry) {
+      files.concat(as_found(try test_files.files_in_entry(place, entry)))
+    } else {
+      files.append(.{ file: place, is_found: false })
+    }
+  }
+
+  .Ok(files)
 }
 
 fn read(one: Candidate, cwd: String) String!String {
@@ -164,31 +172,4 @@ fn read(one: Candidate, cwd: String) String!String {
     .map_err(fn(err) {
       "${shown(one.file, cwd)}: ${fs_error_message(err)}"
     })
-}
-
-fn has_tests(kind: SourceKind) Bool {
-  case kind {
-    .WithTests(_, _) => true,
-    .Program => false,
-    .Nothing => false,
-  }
-}
-
-fn kind_of(source: String) SourceKind {
-  parsed := parser.parse(source, 0)
-  is_broken := diagnostics.has_errors(parsed.diagnostics)
-  names := test_blocks.test_names(parsed.value)
-
-  cond {
-    !names.is_empty() or is_broken and test_blocks.may_have_tests(source) => .WithTests(
-      names,
-      is_broken,
-    ),
-    is_broken or has_statements(parsed.value) => .Program,
-    _ => .Nothing,
-  }
-}
-
-fn has_statements(module: Module) Bool {
-  test_blocks.first_statement(module).is_some()
 }

@@ -241,7 +241,7 @@ fn resolve_lint_targets(parsed: ParseResult) Result<Vector<String>, String> {
 
   ctx := try context.discover()
   .Ok(
-    collect e in ctx.all_entries() {
+    collect e in try ctx.all_entries() {
       e.abs_path
     },
   )

@@ -117,6 +117,37 @@ for (const [what, args, stdout] of [
   test(`twk test: chooses ${what}`, () => assert.deepEqual(twkTest(chosen, args), { code: 0, stdout, stderr: "" }));
 }
 
+// The folder is a project of its own, which is not searched without its name.
+const named = write("named", {
+  "twinkle.toml": `[test]\nentries = ["tests/all.tw", "inner", "src", "src/a.tw"]\n`,
+  "tests/all.tw": suite("all"),
+  "src/a.tw": `test "a" { }\n`,
+  "inner/twinkle.toml": "",
+  "inner/b.tw": `test "b" { }\ntest "b too" { }\n`,
+  "inner/statements.tw": `println("nobody asks for it")\n`,
+  "other/twinkle.toml": "",
+  "other/c.tw": `test "c" { broken }\n`,
+});
+
+for (const [what, args, stdout, cwd = named] of [
+  ["is searched, and nothing runs twice", [], ".\n..\n.\nRan 4 tests: 4 passed\n"],
+  ["goes with --file", ["--file", "b.tw"], "..\nRan 2 tests: 2 passed\n"],
+  ["goes with --filter", ["--filter", "too"], ".\nfilter: too\nRan 1 test: 1 passed, 3 left out\n"],
+  ["counts below a path", [".", "--file", ".tw"], ".\n..\n.\nRan 4 tests: 4 passed\n"],
+  ["is searched from inside", [], "..\nRan 2 tests: 2 passed\n", join(named, "inner")],
+]) {
+  test(`twk test: a folder in [test].entries ${what}`, () => assert.deepEqual(twkTest(cwd, args), { code: 0, stdout, stderr: "" }));
+}
+
+for (const entry of ["gone", "gone.tw"]) {
+  test(`twk test: the entry ${entry}, which does not exist, is an error`, () => {
+    const cwd = write(`without ${entry}`, { "twinkle.toml": `[test]\nentries = ["${entry}"]\n`, "a.tw": `test "a" { }\n` });
+    const { code, stdout, stderr } = twkTest(cwd, []);
+    assert.deepEqual([code, stdout], [1, ""]);
+    assert.match(stderr, new RegExp(`^error: .*${entry}.*\n$`));
+  });
+}
+
 for (const [args, message] of [
   [["src/nothing.tw"], "src/nothing.tw: file not found"],
   [["src/plain.tw"], "src/plain.tw has no tests, and no statements that could test something"],
