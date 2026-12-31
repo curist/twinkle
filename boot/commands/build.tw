@@ -27,12 +27,12 @@ use lib.module.loader
 use lib.native.command as native
 use lib.native.outside
 use lib.native.outside.{Outside}
-use lib.native.request.{Written}
+use lib.native.request.{Out, Written}
 use lib.project.bundle
 use lib.project.context
 
 // Where the result goes, which also says what it is.
-type Output = { File(String), CFiles(String), Program(String) }
+type Output = { File(String), CFiles(String), Program(Out) }
 
 type BuildResult = .{ ok: Bool, seen_diags: Dict<String, Bool> }
 
@@ -78,7 +78,13 @@ fn validate_output_ext(out: String) String!String {
 // What the options ask for, if they do.
 fn requested_output(parsed: ParseResult) Result<Output?, String> {
   if parsed.has_flag("native") {
-    return .Ok(parsed.get_option("output").map(fn(out) { Output.Program(out) }))
+    return .Ok(
+      parsed
+        .get_option("output")
+        .map(fn(out) {
+          Output.Program(.Path(out))
+        }),
+    )
   }
 
   case (parsed.get_option("output"), parsed.get_option("c-files")) {
@@ -150,7 +156,7 @@ pub fn run_build_command(parsed: ParseResult) {
 
     out := requested_output_or_exit(parsed).unwrap_or(
       cond {
-        parsed.has_flag("native") => .Program(native.default_program(file)),
+        parsed.has_flag("native") => .Program(.Path(native.default_program(file))),
         lib_build => .File(default_lib_build_output(file)),
         _ => .File(default_build_output(file)),
       },
@@ -203,7 +209,8 @@ fn build_from_c(file: String, parsed: ParseResult) Bool {
       eprintln("error: ${message}")
       false
     },
-    (.Some(out), .Ok(source)) => ensure_parent(out) and source.build_program(out, parsed),
+    (.Some(out), .Ok(source)) => ensure_parent(out)
+      and source.build_program(.Path(out), parsed).is_some(),
   }
 }
 
@@ -306,7 +313,7 @@ fn run_build_project(parsed: ParseResult) {
 
   for t in targets {
     out := requested.unwrap_or(if parsed.has_flag("native") {
-      .Program(path.join(ctx.root, "target/native/${t.name}"))
+      .Program(.Path(path.join(ctx.root, "target/native/${t.name}")))
     } else {
       .File(ctx.default_output_path(t))
     })
@@ -345,7 +352,7 @@ fn build_to(
   ok := case linked.buildable {
     .Some(b) => case out {
       .CFiles(folder) => b.write_c(folder),
-      .Program(out) => ensure_parent(out) and b.build_native(out, parsed),
+      .Program(out) => b.build_native(out, parsed).is_some(),
       .File(out) => ensure_parent(out)
         and if path.extension(out) == ".wasm" {
           write_wasm(b.program, out)
@@ -650,7 +657,21 @@ fn c_of(program: LinkedProgram) Vector<CFile>? {
   }
 }
 
-fn build_native(b: Buildable, out: String, parsed: ParseResult) Bool {
+/// The path of a native program that stays in the store, made from this file. None if it cannot be made, and then
+/// this has said why.
+pub fn kept_program(file: String, parsed: ParseResult) String? {
+  linked := link(file, .Program(.Kept), Dict.new(), false, parsed.has_flag("strip-debug"))
+  (try linked.buildable).build_native(.Kept, parsed)
+}
+
+fn build_native(b: Buildable, out: Out, parsed: ParseResult) String? {
+  case out {
+    .Path(file) => if !ensure_parent(file) {
+      return .None
+    },
+    .Kept => {},
+  }
+
   case c_of(b.program) {
     .Some(files) => {
       own := files.map(fn(f) { Written.{ name: f.name, text: f.text } })
@@ -662,7 +683,7 @@ fn build_native(b: Buildable, out: String, parsed: ParseResult) Bool {
       }
       source.build_program(out, parsed)
     },
-    .None => false,
+    .None => .None,
   }
 }
 

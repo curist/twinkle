@@ -9,6 +9,9 @@
 // has a name and a value in turn. The error, or 0.
 int tw_start_process(char *const words[], const char *folder, char *const env[], int out, int err, pid_t *process);
 
+// The program at `path` takes the place of this one, with its input and output. Returns the error if it does not.
+int tw_become_program(const char *path, char *const words[]);
+
 // Whether it has ended, and then its exit code, or 128 and the signal that ended it. Has to be asked until it
 // has, and not again.
 bool tw_process_has_ended(pid_t process, int *status);

@@ -8,7 +8,6 @@ use commands.lint
 use compiler.lint_rules
 use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.analyze
-use compiler.query.cache as query_cache
 use lib.source.diagnostics
 use lib.source.identity
 use lib.source.overlay
@@ -90,8 +89,7 @@ pub fn suite() runner.Suite {
           .map_err(fn(e) {
             "${e}"
           })
-        store := query_cache.empty()
-        store.disk = .keep(file, try store.disk.read(file))
+        texts := Dict.new().set(file, "println(1)\n")
         edits := Dict.new().set(file, [FixEdit.{ start: 8, end: 9, replacement: "2" }])
 
         try fs
@@ -99,7 +97,12 @@ pub fn suite() runner.Suite {
           .map_err(fn(e) {
             "${e}"
           })
-        try assert.equal(lint.apply_to_files(edits, store).len(), 0)
+        left := lint.apply_to_files(edits, texts)
+        try assert.equal(left.files.len(), 0)
+        try assert.equal(
+          left.problems,
+          ["'${file}' is not as it was when it was checked, skipping"],
+        )
         try assert.equal(fs.read_text(file).ok(), .Some("// new\nprintln(1)\n"))
 
         try fs
@@ -107,7 +110,7 @@ pub fn suite() runner.Suite {
           .map_err(fn(e) {
             "${e}"
           })
-        try assert.equal(lint.apply_to_files(edits, store).len(), 1)
+        try assert.equal(lint.apply_to_files(edits, texts).files.len(), 1)
         assert.equal(fs.read_text(file).ok(), .Some("println(2)\n"))
       },
     )

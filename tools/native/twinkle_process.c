@@ -125,6 +125,30 @@ static void start_outside(void *c) {
   struct start *s = c;
   s->error = start(s);
 }
+
+struct becoming {
+  const char *path;
+  char *const *words;
+  int error;
+};
+static void become(void *c) {
+  struct becoming *b = c;
+  // No other thread starts a program meanwhile, or has just made a file without a mark.
+  tw_lock_new_files();
+  execv(b->path, b->words);
+  b->error = tw_errno();
+  tw_unlock_new_files();
+}
+// Handlers of signals do not come along, and neither do files, which are all marked. No task runs on a thread that holds
+// back signals.
+int tw_become_program(const char *path, char *const words[]) {
+  tw_need_room();
+  tw_flush_output();
+  struct becoming b = {.path = path, .words = words};
+  tw_call(become, &b);
+  return b.error;
+}
+
 int tw_start_process(char *const words[], const char *folder, char *const env[], int out, int err, pid_t *process) {
   struct start s = {.words = words, .folder = folder, .env = env, .out = out, .err = err};
   tw_call(start_outside, &s);

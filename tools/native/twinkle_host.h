@@ -901,6 +901,15 @@ static tw_ref host_twinkle_runtime_run_process(tw_ref command, tw_ref in, tw_ref
   return r;
 }
 
+static tw_ref host_twinkle_runtime_become_program(tw_ref path, tw_ref arguments) {
+  char *name = tw_c_string(path), **words = tw_c_strings(arguments);
+  int error = tw_become_program(name, words);
+  tw_ref failure = tw_spawn_failure(error, name);
+  tw_free_strings(words);
+  free(name);
+  return failure;
+}
+
 // ── Tasks and channels ────────────────────────────────────────────────────────────────────
 
 static tw_ref host_task_task_create(tw_ref function) { return tw_task_create(function); }
