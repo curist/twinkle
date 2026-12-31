@@ -375,17 +375,22 @@ fn test_server_outdated() Result<Void, String> {
   c.server.diagnostics_deadline_ms = 0.0
   c.server.diagnostics_tier = .Full
   started := Cell.new(0)
-  half := c.server.publish_due_diagnostics_with_progress(
-    .Some(
-      fn(ev) {
-        if ev.stage == .Resolving {
-          started.update(fn(n) { n + 1 })
-        }
-      },
-    ),
-    fn() { started.get() >= 2 },
+  half := in_parts(
+    1,
+    fn() {
+      c.server.publish_due_diagnostics_with_progress(
+        .Some(
+          fn(ev) {
+            if ev.stage == .Resolving {
+              started.update(fn(n) { n + 1 })
+            }
+          },
+        ),
+        fn() { started.get() >= 2 },
+      )
+    },
   )
-  try assert.ok(started.get() >= 2, "nothing was checked")
+  try assert.equal(started.get(), 2)
   c.server = .take_over_checks(half.state)
   checked: Cell<Vector<String>> = Cell.new([])
   whole := c.server.publish_due_diagnostics_with_progress(
