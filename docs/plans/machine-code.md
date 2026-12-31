@@ -227,6 +227,7 @@ V8 runs the tasks of the program on one thread, but compiles and collects on oth
 | **A result does not go where it is wanted,** and two fields side by side are not read together | **5%** | **2%** |
 | **Left over:** more moves for arguments, a jump back at the end of each loop, numbers that stay in a register during a loop | **11%** | **22%** |
 
+- **To count again:** `tools/native/machine_code_gap.py SOURCE [-- ARG ...]` shows the kinds of instructions on both sides and the functions that differ most, and `--show NAME` the code of a function on both sides with how often each block runs. It is exact and the same each time. For the compiler: `machine_code_gap.py boot/main.tw -- build boot/main.tw -o /tmp/out.wasm`.
 - After these steps each kind of instruction is close to its number in clang's code, except for moves. So the causes are the right ones.
 - **Few functions matter in `awfy`:** `bubble` has half of the gap. It checks each index twice, against the length of the vector and that of the array, and does so for each of up to six uses of the same two elements. In the compiler no function has more than 6%, and those with the most are in the vectors and dicts of the runtime: `rt_arr__get`, the hashes of strings and numbers, and the search in a dict.
 - **Instructions are not time.** Saving registers in pairs wins less time than its share, since two stores next to each other are cheap. The long rows of comparisons in a `case` may win more, since each is a jump that can be guessed wrong. Both have to be measured when they are built.

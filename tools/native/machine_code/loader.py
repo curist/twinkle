@@ -39,7 +39,7 @@ def build_loader(twk, folder, *options):
     for name in os.listdir(c):
         if name.endswith('.c') and name != 'collector.c':
             os.remove(f'{c}/{name}')
-    for name in ('program.c', 'runtime.c', 'tables.c'):
+    for name in ('program.c', 'runtime.c', 'tables.c', 'count_blocks.c'):
         shutil.copy(f'{HERE}/{name}', c)
     wrong = runtime_types(twk, c)
     if wrong:

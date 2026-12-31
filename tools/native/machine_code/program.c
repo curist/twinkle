@@ -241,11 +241,19 @@ static char *read_file(const char *path, size_t *size) {
   return bytes;
 }
 
-// Code and variables, at the distance that the code knows.
-static char *place(const char *path, size_t data_at, size_t data_size, size_t *size) {
+#ifdef TW_COUNT_BLOCKS
+#include "count_blocks.c"
+#else
+#define ROOM_TO_COUNT 0
+static void count_blocks(char *code, char *room) { (void)code, (void)room; }
+#endif
+
+// Code and variables, at the distance that the code knows. Behind them is room to count, on pages of its own.
+static char *place(const char *path, size_t data_at, size_t data_size, size_t *size, char **room) {
   char *bytes = read_file(path, size);
   if (*size > data_at) refuse("the variables are inside of the code", "");
-  char *p = mmap(0, data_at + data_size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+  size_t end = (data_at + data_size + 16383) & ~(size_t)16383;
+  char *p = mmap(0, end + ROOM_TO_COUNT, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
   if (p == MAP_FAILED) refuse("no memory for code", "");
   // Memory for code can only be written by a thread that does not run it, so the variables get ordinary memory.
   if (data_size && mmap(p + data_at, data_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED) {
@@ -254,6 +262,7 @@ static char *place(const char *path, size_t data_at, size_t data_size, size_t *s
   pthread_jit_write_protect_np(0);
   memcpy(p, bytes, *size);
   free(bytes);
+  *room = p + end;
   return p;
 }
 
@@ -326,7 +335,7 @@ int main(int count, char **args) {
   size_t plan_size, size = 0;
   uint32_t first_pages = 0, most_pages = 0, call_tables = 0;
   tw_ref (*runs_task)(tw_ref) = whole ? 0 : run_task;
-  char *plan = read_file(args[2], &plan_size), *code = 0;
+  char *plan = read_file(args[2], &plan_size), *code = 0, *room = 0;
   for (char *line = plan, *next; line && *line; line = next) {
     next = strchr(line, '\n');
     if (next) *next++ = 0;
@@ -339,7 +348,7 @@ int main(int count, char **args) {
       check_place(name, strtol(strtok(0, " "), 0, 10));
     } else if (!strcmp(what, "data")) {
       size_t at = number();
-      code = place(args[1], at, number(), &size);
+      code = place(args[1], at, number(), &size, &room);
     } else if (!strcmp(what, "types")) {
       start_types((uint32_t)number());
     } else if (!strcmp(what, "type")) {
@@ -379,6 +388,7 @@ int main(int count, char **args) {
     }
   }
   if (!code || !types) refuse("the plan has no code or no types", "");
+  count_blocks(code, room);
   pthread_jit_write_protect_np(1);
   sys_icache_invalidate(code, size);
   start_profile(code, size);
