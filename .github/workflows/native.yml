@@ -1,11 +1,13 @@
 name: Native
 
-# Programs through C, on Linux with both processors, compared with the same programs on Wasm. macOS is
-# for `make native-test` on the machine of whoever changes something.
+# Programs through C, on Linux, compared with the same programs on Wasm. macOS is for `make native-test` on the
+# machine of whoever changes something, and so is Linux on ARM, in a container (tools/native/linux_check.sh). So a
+# branch only gets the processor that is hard to have there, x86-64. `main` and pull requests get both.
 
 on:
   push:
     branches: [main, native-c-backend]
+    paths-ignore: ['docs/**', '**/*.md', 'tree-sitter-twinkle/**', 'playground/**', 'editors/**']
   pull_request:
 
 concurrency:
@@ -63,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [ubuntu-24.04, ubuntu-24.04-arm]
+        system: ${{ fromJSON(github.ref == 'refs/heads/native-c-backend' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]') }}
         # Which parts these are, tools/native/run_all.py decides.
         share: [1/3, 2/3, 3/3]
     runs-on: ${{ matrix.system }}
@@ -83,6 +85,11 @@ jobs:
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
 
       - name: Set up zig
         run: |
