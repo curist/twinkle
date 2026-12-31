@@ -112,6 +112,73 @@ fn test_first_fault() Result<Void, String> {
   assert.equal(nothing, .None)
 }
 
+// Each needs some before it: none, one twice, or many.
+fn needs_of(n: Int) Vector<Vector<Int>> {
+  collect i in 0..n {
+    cond {
+      i % 5 == 0 => [],
+      i % 11 == 0 => collect j in 0..i {
+        j
+      },
+      _ => [i - 1, i / 2, i / 2],
+    }
+  }
+}
+
+fn line_of(i: Int, found: Vector<String>) String {
+  "${i}(${found
+    .map(fn(f) {
+      "${f.len()}"
+    })
+    .join(",")})"
+}
+
+fn test_after_what_it_needs() Result<Void, String> {
+  for n in [0, 1, 2, 60] {
+    needs := needs_of(n)
+    line := fn() {
+      parts.after(needs, fn(i, found) { line_of(i, found) })
+    }
+    want: Vector<String> = []
+    for i in 0..n {
+      want = .append(line_of(i, needs[i].map(fn(j) { want[j] })))
+    }
+    for tasks in [1, 2, 7] {
+      try assert.equal(in_parts(tasks, line), want)
+      try assert.equal(backwards(tasks, line), want)
+    }
+  }
+  .Ok
+}
+
+fn test_one_task_goes_in_order() Result<Void, String> {
+  order: Cell<Vector<Int>> = Cell.new([])
+  parts.after(
+    needs_of(40),
+    fn(i, _) {
+      order.update(fn(o) { o.append(i) })
+      i
+    },
+  )
+  assert.equal(
+    order.get(),
+    collect i in 0..40 {
+      i
+    },
+  )
+}
+
+// So a cycle cannot let everybody wait forever.
+fn test_needs_are_before() Result<Void, String> {
+  try assert.equal(parts.misplaced([[], [0], [1, 0]]), .None)
+  try assert.equal(
+    parts.misplaced([[], [2], [1]]),
+    .Some("thing 1 needs 2, which is not before it"),
+  )
+  try assert.equal(parts.misplaced([[0]]), .Some("thing 0 needs 0, which is not before it"))
+  assert.equal(parts.misplaced([[-1]]), .Some("thing 0 needs -1, which is not before it"))
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("parts")
@@ -119,5 +186,8 @@ pub fn suite() runner.Suite {
     .test("the runs together are all things", test_runs_are_the_whole)
     .test("one task makes one run", test_one_task_makes_one_run)
     .test("what the runs found is put together in order", test_gathers_in_order)
+    .test("a thing gets the results of those that it needs", test_after_what_it_needs)
+    .test("one task goes from the first to the last", test_one_task_goes_in_order)
+    .test("a thing can only need those before it", test_needs_are_before)
     .test("the first fault is the one that is reported", test_first_fault)
 }

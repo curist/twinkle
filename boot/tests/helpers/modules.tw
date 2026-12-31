@@ -1,0 +1,67 @@
+//! Programs of several small modules, analysed from their sources.
+
+use compiler.query.analyze
+use compiler.query.analyze.{ModuleResult}
+use compiler.query.cache.{Store}
+use compiler.query.diag_render
+use lib.source.identity
+use lib.source.overlay
+use lib.source.registry
+use lib.source.report
+use tests.helpers.programs
+
+/// Where the modules are said to be.
+pub folder := "/tmp/module_environment"
+
+/// Analyses `main` of modules given by name and source. Only the prelude is known.
+pub fn analyzed(files: Vector<(String, String)>) ModuleResult {
+  analyzed_after(programs.prelude, files, fn(_) {})
+}
+
+/// Goes on with what an earlier analysis has stored, and tells which modules are checked.
+pub fn analyzed_after(store: Store, files: Vector<(String, String)>, checked: fn(String) Void) ModuleResult {
+  analyzed_until(store, files, checked, fn() { false })
+}
+
+/// The same, where nobody waits for the result any more once `is_outdated`.
+pub fn analyzed_until(
+  store: Store,
+  files: Vector<(String, String)>,
+  checked: fn(String) Void,
+  is_outdated: fn() Bool,
+) ModuleResult {
+  documents := collect file in files {
+    overlay.OverlayDocument.{
+      identity: identity.from_path("${folder}/${file._0}.tw"),
+      text: file._1,
+      version: .None,
+    }
+  }
+  state := analyze
+    .new_state(programs.base_env, store, overlay.from_documents(documents), folder)
+    .with_end(is_outdated)
+    .with_progress(fn(ev) {
+      case ev.stage {
+        .Resolving => checked(ev.module),
+        _ => {},
+      }
+    })
+  analyze.analyze_module(identity.from_path("${folder}/main.tw"), programs.base_env, state)
+}
+
+/// Title and labels of each diagnostic.
+pub fn messages(r: ModuleResult) Vector<String> {
+  collect d in r.diagnostics {
+    found := diag_render.to_report(
+      d.kind,
+      .{
+        registry: registry.empty(),
+        env: .None,
+        module: .None,
+        config: report.default_config(),
+        type_names: .Some(d.type_names),
+      },
+    )
+    "${found.title}: ${found.labels.map(fn(l) { l.label.unwrap_or("") }).join(" ")}"
+  }
+}
