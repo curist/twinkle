@@ -434,6 +434,10 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
     .LastOfStack => .Ok(c.write([.LastOfStack(d)])),
     .Read(at, width, _) => {
       access := access_of(width)
+      case ctx.name_of(c, at) {
+        .Some(sym) => return .Ok(c.write([.LoadNamed(access, d, sym)])),
+        .None => {},
+      }
       offset := try offset_of(at, access)
       .Ok(c.need([at.base]).write([.Load(access, d, of(at.base), offset)]))
     },
@@ -471,8 +475,23 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
       } else {
         [at.base]
       }
+      case ctx.name_of(c, at) {
+        .Some(sym) => return .Ok(c.need(needed.drop_last()).write([.StoreNamed(access, from, sym)])),
+        .None => {},
+      }
       .Ok(c.need(needed).write([.Store(access, from, of(at.base), offset)]))
     },
+  }
+}
+
+/// The name of what is at an address. Not if something else needs the address, which has a register then.
+fn name_of(ctx: Context, c: Choosing, at: Address) String? {
+  if at.index.is_some() or at.offset != 0 or c.needed[at.base.id] {
+    return .None
+  }
+  case try ctx.made_by[at.base.id] {
+    .AddressOf(sym) => .Some(sym),
+    _ => .None,
   }
 }
 

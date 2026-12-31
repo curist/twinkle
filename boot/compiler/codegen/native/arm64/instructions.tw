@@ -89,6 +89,9 @@ pub type Instruction = {
   // Memory at the address in the last register, and so many bytes further. See `has_offset`.
   Load(Access, Register, Register, Int),
   Store(Access, Register, Register, Int),
+  // Memory at something with a name.
+  LoadNamed(Access, Register, String),
+  StoreNamed(Access, Register, String),
   // In the order in which all tasks see these, without an offset: `ldar` and `stlr`.
   LoadInOrder(Access, Register, Register),
   StoreInOrder(Access, Register, Register),
@@ -196,6 +199,8 @@ pub fn operands(i: Instruction) Operands {
     .Fcsel(d, a, b, _) => made(d, [a, b]),
     .Load(_, d, base, _) => made(d, [base]),
     .Store(_, a, base, _) => read([a, base]),
+    .LoadNamed(_, d, _) => made(d, []),
+    .StoreNamed(_, a, _) => read([a]),
     .LoadInOrder(_, d, base) => made(d, [base]),
     .StoreInOrder(_, a, base) => read([a, base]),
     .Swap(_, old, new, base) => .{ reads: [new, base], changes: [old], writes: [], destroys: [] },
@@ -268,6 +273,8 @@ pub fn renamed(i: Instruction, r: fn(Register) Register) Instruction {
     .Fcsel(d, a, b, c) => .Fcsel(r(d), r(a), r(b), c),
     .Load(access, d, base, offset) => .Load(access, r(d), r(base), offset),
     .Store(access, a, base, offset) => .Store(access, r(a), r(base), offset),
+    .LoadNamed(access, d, sym) => .LoadNamed(access, r(d), sym),
+    .StoreNamed(access, a, sym) => .StoreNamed(access, r(a), sym),
     .LoadInOrder(access, d, base) => .LoadInOrder(access, r(d), r(base)),
     .StoreInOrder(access, a, base) => .StoreInOrder(access, r(a), r(base)),
     .Swap(access, old, new, base) => .Swap(access, r(old), r(new), r(base)),

@@ -82,7 +82,8 @@ pub type AllocatedBlock<I> = .{ code: Vector<(AllocatedStep<I>, Span)>, next: Bl
 // All registers are fixed, and what `Together` and the ends of blocks move is a row of steps.
 pub type Allocated<I> = .{ name: String, blocks: Vector<AllocatedBlock<I>>, slots: Int }
 
-pub type FixupKind = { CallTo, PageOf, OffsetInPage, Absolute }
+// `StepsInPage` is the same as `OffsetInPage` for an instruction that counts in steps of so many bytes.
+pub type FixupKind = { CallTo, PageOf, OffsetInPage, StepsInPage(Int), Absolute }
 
 // A place in the bytes that needs an address which is not known yet.
 pub type Fixup = .{ at: Int, kind: FixupKind, symbol: String, plus: Int }

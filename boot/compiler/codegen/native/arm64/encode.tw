@@ -278,6 +278,8 @@ fn words_in(i: Instruction, frame: Frame) Int {
     .CallForGood(_) => frame_to_be_seen(frame).len() + 1,
     .Call(_, _, _, handed) => 1 + change_stack_pointer(0, handed).len(),
     .Address(_, _) => 2,
+    .LoadNamed(_, _, _) => 2,
+    .StoreNamed(_, _, _) => 2,
     .LastOfStack(_) => last_of_stack(0).len(),
     .Check(_) => check(0).len(),
     _ => 1,
@@ -530,6 +532,8 @@ fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Wr
       // adrp d ; add d, d, #0
       w.add([0x90000000 | no(d), 0x91000000 | no(d) << 5 | no(d)])
     },
+    .LoadNamed(access, d, sym) => w.named(sym, access, memory(access, true, 0) | no(d)),
+    .StoreNamed(access, a, sym) => w.named(sym, access, memory(access, false, 0) | no(a)),
     .LastOfStack(d) => w.add(last_of_stack(no(d))),
     .Check(sym) => {
       words := check(place_in_state(.Asked))
@@ -538,6 +542,15 @@ fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Wr
     },
     _ => w.add([word(i, fn(to) { starts[to.id] - here })]),
   }
+}
+
+/// An access to something with a name. `x16` is free between two instructions, and has the page.
+fn named(w: Writing, sym: String, access: Access, code: Int) Writing {
+  at := 4 * w.words.len()
+  w.fixups = .append(.{ at, kind: .PageOf, symbol: sym, plus: 0 }).append(
+    .{ at: at + 4, kind: .StepsInPage(access.size_of_access()), symbol: sym, plus: 0 },
+  )
+  w.add([0x90000010, code | 16 << 5])
 }
 
 /// The word of an instruction that is only one. `distance` is how many words further a block begins.
@@ -607,6 +620,8 @@ pub fn word(i: Instruction, distance: fn(BlockId) Int) Int {
     .Return(_, _) => error("internal: a return is no single word"),
     .CallForGood(_) => error("internal: a call is no single word"),
     .Address(_, _) => error("internal: an address is no single word"),
+    .LoadNamed(_, _, _) => error("internal: an address is no single word"),
+    .StoreNamed(_, _, _) => error("internal: an address is no single word"),
     .LastOfStack(_) => error("internal: the end of the stack is no single word"),
     .Check(_) => error("internal: a check is no single word"),
   }
@@ -787,6 +802,12 @@ pub fn fill(kind: FixupKind, bytes: Vector<Byte>, here: Int, there: Int) Result<
       .Ok(bytes_of([word | (pages & 3) << 29 | (pages >> 2 & 0x7FFFF) << 5]))
     },
     .OffsetInPage => .Ok(bytes_of([word | (there & 0xFFF) << 10])),
+    .StepsInPage(size) => {
+      if there % size != 0 {
+        return .Err("something in memory is not at a multiple of its size")
+      }
+      .Ok(bytes_of([word | (there & 0xFFF) / size << 10]))
+    },
     .Absolute => .Err("addresses in data are not supported yet"),
   }
 }

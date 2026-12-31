@@ -288,6 +288,34 @@ no_frame_text: Vector<String> = [
   "ret",
 ]
 
+// Memory at something with a name. The last part of the address counts in steps of the size.
+by_name: Allocated<Instruction> = .{
+  name: "f",
+  slots: 0,
+  blocks: [
+    .{
+      code: [
+        (.Runs(.LoadNamed(.Double, .Fixed(general(3)), "x")), span.unknown()),
+        (.Runs(.LoadNamed(.Byte, .Fixed(general(4)), "y")), span.unknown()),
+        (.Runs(.StoreNamed(.DoubleFloat, .Fixed(floating(5)), "x")), span.unknown()),
+        (.Runs(.StoreNamed(.Word, .Fixed(zero), "z")), span.unknown()),
+      ],
+      next: .None,
+    },
+  ],
+}
+
+by_name_text: Vector<String> = [
+  "adrp x16, #0",
+  "ldr x3, [x16]",
+  "adrp x16, #0",
+  "ldrb w4, [x16]",
+  "adrp x16, #0",
+  "str d5, [x16]",
+  "adrp x16, #0",
+  "str wzr, [x16]",
+]
+
 // Calls of functions that are values.
 by_value: Allocated<Instruction> = .{
   name: "f",
@@ -479,6 +507,7 @@ fn test_functions() Result<Void, String> {
   for expected in [
     (function, function_text, "g 32, h 80"),
     (no_frame, no_frame_text, "global x 0, global x 4, c g 32"),
+    (by_name, by_name_text, "x 0, x 4, y 8, y 12, x 16, x 20, z 24, z 28"),
     (large_frame, large_frame_text, ""),
     (by_value, by_value_text, ""),
     (checked, checked_text, "c stop_here 28"),
@@ -492,6 +521,13 @@ fn test_functions() Result<Void, String> {
     })
     try assert.equal(places.join(", "), fixups)
   }
+  steps := encode(by_name).fixups.map(fn(f) {
+    case f.kind {
+      .StepsInPage(size) => size,
+      _ => 0,
+    }
+  })
+  try assert.equal(steps, [0, 8, 0, 1, 0, 8, 0, 4])
   check_words(far_jump, far_jump_text)
 }
 
@@ -512,8 +548,18 @@ fn test_addresses() Result<Void, String> {
     }
     try assert.equal((here >> 12) + pages << 12 | add >> 10 & 0xFFF, there)
     try assert.equal(adrp & 0x9F00001F, 0x90000003)
+
+    // ldr x3, [x16, #0], and strb
+    for access in [(0xF9400203, 8), (0x39000203, 1)] {
+      (code, size) := access
+      with_place := word(
+        try fill(.StepsInPage(size), bytes_of([code]), here, there + 8 - there % 8),
+      )
+      try assert.equal((with_place >> 10 & 0xFFF) * size, there + 8 - there % 8 & 0xFFF)
+      try assert.equal(with_place & ~(0xFFF << 10), code)
+    }
   }
-  .Ok
+  assert.is_err(fill(.StepsInPage(8), bytes_of([0xF9400203]), 0, 0x1004))
 }
 
 fn test_calls_are_filled_in() Result<Void, String> {

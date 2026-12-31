@@ -192,6 +192,9 @@ WRONG = [
     ('a number for bits leaves zeros if it is not below 0', [(UPPER_HALF, 'by_size(size) or 0 <= n and n < 1 << 32', 'by_size(size) or 0 <= n')]),
     ('a number for bits below 0 leaves zeros', [(UPPER_HALF, 'by_size(size) or 0 <= n and n < 1 << 32', 'by_size(size) or n < 1 << 32')]),
     ('ones that are put in leave zeros', [(UPPER_HALF, '.OrrNumber => by_size(size),', '.OrrNumber => true,')]),
+    # Memory at something with a name
+    ('the address of a variable is taken for its value', [(SELECT, '.LoadNamed(access, d, sym)', '.Address(d, sym)')]),
+    ('a write goes to another variable', [(ENCODE, 'w.named(sym, access, memory(access, false, 0) | no(a))', 'w.named(sym, access, memory(access, false, 8) | no(a))')]),
     # Jumps
     ('a number is 0 when it is not', [(SELECT, 'return .Some((v, false))', 'return .Some((v, true))')]),
     ('a jump looks at the upper half', [(SELECT, '.JumpIfZero(size, of(a), no)', '.JumpIfZero(.X, of(a), no)')]),

@@ -162,10 +162,10 @@ fn test_addresses_are_filled_in() Result<Void, String> {
     .{ constants: [("text", [byte(7), byte(8)])], variables: [], positions: [] },
   )
 
-  // `b` starts at 8 and the text at 20. All other bytes stay as they were.
+  // `b` starts at 8 and the text at 24, since what is behind the functions starts at a multiple of 8. All other bytes stay as they were.
   try assert.equal(
     placed.bytes.map(fn(b) { b.to_int() }),
-    [1, 1, 1, 1, 4, 1, 1, 1, 248, 1, 1, 1, 1, 1, 1, 1, 6, 1, 1, 1, 7, 8],
+    [1, 1, 1, 1, 4, 1, 1, 1, 248, 1, 1, 1, 1, 1, 1, 1, 10, 1, 1, 1, 0, 0, 0, 0, 7, 8],
   )
   nowhere := piece("a", 1, [.{ at: 0, kind: .CallTo, symbol: "c", plus: 0 }])
   try assert.equal(

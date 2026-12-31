@@ -47,7 +47,9 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed
     starts[piece.symbol] = end
     end = end + piece.bytes.len()
   }
-  behind: Vector<Byte> = []
+
+  // Addresses are at a multiple of their size, which is in the instructions that read them.
+  behind := Vector.make(-end & 7, Byte.from_int(0).unwrap())
   from_c: Vector<(String, Int)> = []
   for piece in pieces {
     for f in piece.fixups {

@@ -170,6 +170,9 @@ MISTAKES = [
     ('a call goes one word too far', ENCODE, 'words := (there - here) / 4', 'words := (there - here) / 4 + 1'),
     ('a function is filled in as if it was the first one', PLACE, 'start + f.at, there', 'f.at, there'),
     ('what is behind the functions counts from the first byte', PLACE, 'starts[symbol] = end + behind.len()', 'starts[symbol] = behind.len()'),
+    ('a place in a page does not count in steps', ENCODE, '(there & 0xFFF) / size << 10', '(there & 0xFFF) << 10'),
+    ('an access by name says nothing of its size', ENCODE, 'kind: .StepsInPage(access.size_of_access())', 'kind: .OffsetInPage'),
+    ('addresses come right behind the code', PLACE, 'Vector.make(-end & 7,', 'Vector.make(0,'),
     # Traces
     ('a call returns to itself', ENCODE, 'w.calls = .append((4 * w.words.len(), w.span))', 'w.calls = .append((4 * w.words.len() - 4, w.span))'),
     ('the call of a check is not noted', ENCODE, 'w.add(words).called()', 'w.add(words)'),
