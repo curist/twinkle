@@ -115,6 +115,50 @@ fn is_generic(func: &FunctionDef) -> bool {
     func.param_tys.iter().any(contains_var) || contains_var(&func.return_ty)
 }
 
+/// The type parameters of the generic function around each closure, by the id of the closure.
+///
+/// A closure can use them without a trace in its own type: `fn() { cell.update(f) }` is a
+/// `fn() Void`, whatever is in `cell`. So it gets a version for each version of that function.
+fn type_params_around(functions: &[FunctionDef]) -> HashMap<FuncId, Vec<String>> {
+    let mut inside: HashMap<FuncId, Vec<FuncId>> = HashMap::new();
+    let mut is_closure = HashSet::new();
+    for func in functions {
+        let mut found = Vec::new();
+        closures_in(&func.body, &mut found);
+        is_closure.extend(found.iter().copied());
+        inside.insert(func.func_id, found);
+    }
+
+    let mut around = HashMap::new();
+    for func in functions {
+        if !is_generic(func) || is_closure.contains(&func.func_id) {
+            continue;
+        }
+        let type_params = collect_type_params(&func.param_tys, &func.return_ty);
+        let mut left = inside[&func.func_id].clone();
+        while let Some(closure) = left.pop() {
+            left.extend(&inside[&closure]);
+            around.insert(closure, type_params.clone());
+        }
+    }
+    around
+}
+
+fn closures_in(expr: &CoreExpr, found: &mut Vec<FuncId>) {
+    if let CoreExprKind::MakeClosure { func_id, .. } = &expr.kind {
+        found.push(*func_id);
+    }
+    expr.for_each_child(&mut |child| closures_in(child, found));
+}
+
+/// Has every closure in `expr`, which is part of a version of a generic function, made by `version`.
+fn choose_closures(expr: &mut CoreExpr, version: &mut dyn FnMut(FuncId) -> FuncId) {
+    if let CoreExprKind::MakeClosure { func_id, .. } = &mut expr.kind {
+        *func_id = version(*func_id);
+    }
+    expr.for_each_child_mut(&mut |child| choose_closures(child, version));
+}
+
 /// Collect type-variable names in left-to-right, first-appearance order across
 /// `param_tys` then `return_ty`.  Gives a deterministic ordering for the
 /// canonical type-args vector used as the specialisation map key.
@@ -1152,11 +1196,14 @@ fn rewrite_calls_in_kind(
 ///
 /// Comparisons with `==` get their concrete meaning on the way, see [`EqualityFunctions`].
 pub fn monomorphize(mut module: CoreModule) -> CoreModule {
+    let params_around = type_params_around(&module.functions);
+    let has_versions = |f: &FunctionDef| is_generic(f) || params_around.contains_key(&f.func_id);
+
     // Clone generic FunctionDefs so we can later consume module.functions freely.
     let generic_owned: Vec<FunctionDef> = module
         .functions
         .iter()
-        .filter(|f| is_generic(f))
+        .filter(|f| has_versions(f))
         .cloned()
         .collect();
 
@@ -1192,7 +1239,12 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
 
     // Seed: collect instantiations from all non-generic functions.
     let mut concrete: Vec<FunctionDef> = Vec::new();
-    for mut func in module.functions.iter().filter(|f| !is_generic(f)).cloned() {
+    for mut func in module
+        .functions
+        .iter()
+        .filter(|f| !has_versions(f))
+        .cloned()
+    {
         equality.resolve(&mut func.body, &module, &mut fresh_func_id);
         concrete.push(func);
     }
@@ -1208,7 +1260,10 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
             None => continue,
         };
 
-        let type_params = collect_type_params(&gf.param_tys, &gf.return_ty);
+        let type_params = match params_around.get(&orig_fid) {
+            Some(type_params) => type_params.clone(),
+            None => collect_type_params(&gf.param_tys, &gf.return_ty),
+        };
         let type_args: Vec<MonoType> = type_params
             .iter()
             .map(|p| subst.get(p).cloned().unwrap_or(MonoType::Void))
@@ -1229,8 +1284,8 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
         }
         processed.insert(key.clone());
 
-        let new_fid = fresh_func_id();
-        spec_map.insert(key, new_fid);
+        // A closure has its id already, from the function around it.
+        let new_fid = *spec_map.entry(key).or_insert_with(&mut fresh_func_id);
 
         // Clone and substitute all type annotations.
         let suffix = type_args.iter().map(type_key).collect::<Vec<_>>().join("_");
@@ -1247,6 +1302,16 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
             return_ty: apply_mono_subst(&gf.return_ty, &subst),
             eq_method_of: None,
         };
+
+        choose_closures(&mut specialised.body, &mut |closure| {
+            if !params_around.contains_key(&closure) {
+                return closure;
+            }
+            queue.push_back((closure, subst.clone()));
+            *spec_map
+                .entry((closure, type_args.clone()))
+                .or_insert_with(&mut fresh_func_id)
+        });
 
         // Collect transitive instantiations from the now-concrete body.
         equality.resolve(&mut specialised.body, &module, &mut fresh_func_id);

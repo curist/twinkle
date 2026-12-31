@@ -268,7 +268,9 @@ impl Parser {
 
         // `pub opaque type`: only the boot compiler checks what `opaque` hides.
         if is_pub
-            && self.peek().is_some_and(|t| t.kind == TokenKind::Ident && t.text == "opaque")
+            && self
+                .peek()
+                .is_some_and(|t| t.kind == TokenKind::Ident && t.text == "opaque")
             && self
                 .tokens
                 .get(self.pos + 1)
