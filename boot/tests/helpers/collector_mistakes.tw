@@ -53,6 +53,10 @@ foreign_memory := "touched memory that it does not have"
 // The collector stopped itself.
 no_object := "the collector found something that is no object"
 
+// It takes something for an object that is none, and follows what is in there. Which of the two comes first depends on
+// where the system puts memory.
+no_object_or_memory := "${no_object}|${foreign_memory}"
+
 out_of_memory := "out of memory"
 
 // The others are what the model says.
@@ -314,7 +318,7 @@ pub wrong_results: Vector<Mistake> = [
     "find.tw",
     "room := heap.room_of(h, header)",
     "room := object.size(object.entry_of(heap.types(h), header), header)",
-    no_object,
+    no_object_or_memory,
   ),
   // Memory for blocks, and its limit
   with_little_memory(
