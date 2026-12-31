@@ -141,6 +141,20 @@ The types are in `boot/compiler/codegen/native/`. Nothing uses them yet, and the
 
 What the types do not say yet: how a value stays alive across a call where a task can be stopped, how the state of the runtime gets its fixed register, calls of C on each system, and more than one result.
 
+## Later: code that is added to a running program
+
+Not part of the stages. These become practical because a function is a piece of its own that knows others by name, and because code can go into memory. Through C, each piece would have to go through clang and be loaded as a library, which needs a C
+compiler and takes too long to do while somebody waits.
+
+- **A REPL** at the full speed of compiled code.
+- **Hot reload:** a function changes while the program runs, as long as the types stay the same. Open: what happens to calls that are still running, and to closures that exist already.
+- **Compiling a function when it is first called,** through a stub that puts the address in place. Only if the trials show that generating code takes a noticeable part of the start.
+- **Two levels:** quick code first, better code in the background for what runs often. After stage 7, if at all.
+
+Optimizing by watching the program, as V8 does, would give little: types are known before the start, and generic functions have a version for each type. What is left is which calls are worth inlining.
+
+To begin with, everything is compiled before the program starts.
+
 ## The first version
 
 Agreed with the author as good enough for an early version. Each part is a known method, and the simple one of its kind:
