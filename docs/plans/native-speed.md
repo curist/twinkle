@@ -195,7 +195,7 @@ Agreed, in this order. The condition for all of them: the code stays easy to rea
 
 | | Idea | Why |
 | --- | --- | --- |
-| [ ] | 1. Exports registered once, not copied into each importer | A third of a check builds environments, with 366,000 functions of which 4,354 are called. This saves work more than memory. See [the design](exports-registered-once.md). Its first step is done |
+| [x] | 1. Exports registered once, not copied into each importer | A third of a check built environments, with 366,000 functions of which 4,354 are called. A check needs 44 % fewer instructions now, and a build 12 % fewer. See [the plan](archive/2026-12-31-exports-registered-once.md) |
 | [x] | 2. A `Span` in one number, and not an object with three | It was 18 of the 96 MB of a check. An opaque type of one field is its field on both backends. A file can have nearly 16 MB, and there can be 32,768 of them |
 | [ ] | Equal names of a file once in memory. **Not yet decided by the author** | The sources of the compiler have about 355,000 words, 55,000 if each counts once in its file. So up to about 20 of the 96 MB of a check, more than all `Span`s |
 | [-] | 3. One function at a time through the last stages, down to its code | Looked at, and not worth it now: about 25 of 215 MB for a second walk over all functions. See [below](#one-function-at-a-time) |

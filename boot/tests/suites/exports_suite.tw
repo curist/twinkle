@@ -249,4 +249,31 @@ pub fn suite() runner.Suite {
         assert.equal(found, [true, true, false])
       },
     )
+    .test(
+      "types that only come with a module are not in reach",
+      fn() {
+        env := no_modules
+          .with_module("a", [], shapes.concat("\npub type Other = .{ x: Int }"))
+          .with_module("b", ["a"], wrapper)
+          .importing("c", ["b"])
+        name := fn(tid) { env.find_type_name(tid).unwrap() }
+        try assert.equal(env.type_names.sort(), ["Box", "Other", "Point"])
+        assert.equal(env.types_in_reach().map(name).sort(), ["Box", "Point"])
+      },
+    )
+    .test(
+      "a type is in reach through a method",
+      fn() {
+        with_method := shapes.replace(
+          "fn doubled(p: Point) Point { p }",
+          "fn doubled(p: Point) Twice { .{ p } }\npub type Twice = .{ p: Point }",
+        )
+        env := no_modules
+          .with_module("a", [], with_method)
+          .with_module("b", ["a"], wrapper)
+          .importing("c", ["b"])
+        name := fn(tid) { env.find_type_name(tid).unwrap() }
+        assert.equal(env.types_in_reach().map(name).sort(), ["Box", "Point", "Twice"])
+      },
+    )
 }

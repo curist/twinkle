@@ -899,17 +899,15 @@ fn all_variant_completions(snap: SemanticSnapshot) Vector<lsp_completion.Complet
   }
   items: Vector<lsp_completion.CompletionItem> = []
 
-  for i in 0..env.types.len() {
-    name := env.type_names[i]
-
-    case env.visible_type_def(env.types[i].id) {
+  for tid in env.types_in_reach() {
+    case env.visible_type_def(tid) {
       .Some(.Sum(_, _, variants)) => {
         for v in variants {
           items = .append(
             lsp_completion.CompletionItem.{
               label: v.name,
               kind: .EnumMember,
-              detail: .Some(name),
+              detail: env.find_type_name(tid),
               documentation: .None,
             },
           )

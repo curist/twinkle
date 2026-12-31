@@ -1,8 +1,16 @@
 # Exports registered once
 
-**Designed, not built.** What a module exports is kept in one place. A module that imports it gets a small table of names, and no copies.
+**Status: done.** What a module exports is kept in one place. A module that imports it gets a small table of names, and no copies. How it works now is in
+[the design of modules](../../design/module.md#what-an-importer-gets). A check of the compiler with itself needs 44 % fewer instructions than before steps 2 to 4, and a build 12 % fewer.
 
-The author wants this on one condition: the code stays easy to read and to maintain. If a step cannot do that, it goes back to them with its numbers.
+What became different from the design below:
+
+- `ModuleExports` has the types and functions of its module, and `rests_on` is a list of paths. `ResolvedEnv.known` has the tables of all modules that a value can lead to.
+- There is no `Names` type. `function_bindings`, `type_bindings` and `value_bindings` are the names, and the prelude is bound in them once for all modules. What a module imports or declares replaces that.
+- The members of a cycle get the tables of all others in the cycle at once (`with_modules_of_cycle`), and `with_signature` changes a result in the table of its module.
+- An environment knows more types than a value of the module can have, since it gets each module as a whole. Where that matters, in the lists of an editor, `types_in_reach` leaves out the others.
+
+The text below is the plan as it was.
 
 ## What is repeated today
 
@@ -77,7 +85,7 @@ A signature is found in two steps: a name leads to an identity, and that to the 
 | Language server | Completion after `module.` lists the interface, and after a value its methods. It keeps environments for open files, which become much smaller |
 | Several tasks | A module gets the finished interfaces of its imports from `parts.after`, as now, and all others through them. No table is shared and changed |
 | Checked again or not | The fingerprint covers what the module declares and the fingerprints of what it rests on. Two numbers for each interface, one for the types with their methods and one for everything. Otherwise a new function would have more modules checked again than today |
-| [Compiling by module](per-module-compilation.md) | An interface stands for itself. On disk `rests_on` is a list of paths with fingerprints, and an id of a type is its module and name |
+| [Compiling by module](../per-module-compilation.md) | An interface stands for itself. On disk `rests_on` is a list of paths with fingerprints, and an id of a type is its module and name |
 
 ## Steps
 

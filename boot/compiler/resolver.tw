@@ -796,17 +796,27 @@ fn reach_type_id(r: Reach, tid: TypeId) Reach {
     .Some(false) => r.own_types[tid.id] = true,
   }
 
+  r.env
+    .own_methods_of(tid)
+    .fold(r.reach_parts(tid), fn(all, method) { all.reach_function(method.function.name) })
+}
+
+// What the definition of the type mentions.
+fn reach_parts(r: Reach, tid: TypeId) Reach {
   case r.env.type_entry(tid).def {
-    .Some(.Record(_, _, fields)) => r = fields.fold(r, fn(all, field) { all.reach_type(field.ty) }),
-    .Some(.Sum(_, _, variants)) => r = variants.fold(
+    .Some(.Record(_, _, fields)) => fields.fold(r, fn(all, field) { all.reach_type(field.ty) }),
+    .Some(.Sum(_, _, variants)) => variants.fold(
       r,
       fn(all, variant) { variant.fields.fold(all, reach_type) },
     ),
-    .Some(.Alias(_, _, target)) => r = .reach_type(target),
-    .None => {},
+    .Some(.Alias(_, _, target)) => r.reach_type(target),
+    .None => r,
   }
+}
 
-  r.env.own_methods_of(tid).fold(r, fn(all, method) { all.reach_function(method.function.name) })
+fn reach_signature(r: Reach, sig: FunctionSig) Reach {
+  r = sig.params.fold(r, reach_type)
+  sig.ret.map(fn(ret) { r.reach_type(ret) }).unwrap_or(r)
 }
 
 fn reach_function(r: Reach, name: String) Reach {
@@ -817,8 +827,7 @@ fn reach_function(r: Reach, name: String) Reach {
   case r.env.functions[name] {
     .Some(sig) => {
       r.functions[name] = true
-      r = sig.params.fold(r, reach_type)
-      sig.ret.map(fn(ret) { r.reach_type(ret) }).unwrap_or(r)
+      r.reach_signature(sig)
     },
     .None => r,
   }
@@ -827,6 +836,69 @@ fn reach_function(r: Reach, name: String) Reach {
 // The methods of a type that the module of `env` declares.
 fn own_methods_of(env: ResolvedEnv, tid: TypeId) Vector<MethodEntry> {
   env.methods_by_type[tid.id].unwrap_or([]).filter(fn(m) { m.function.module == env.module_path })
+}
+
+/// The types that code of this module can have a value of: its own and builtin ones, and those that the modules lead to from which it has a
+/// name. `env` knows more, since it gets each of these with its whole module.
+pub fn types_in_reach(env: ResolvedEnv) Vector<TypeId> {
+  origin := fn(tid: TypeId) { module_of_origin(env.type_origins[tid.id].unwrap_or("")) }
+  modules: Dict<String, Bool> = Dict.new()
+
+  for _, id in env.function_bindings {
+    modules[id.module] = true
+  }
+
+  for _, tid in env.type_bindings {
+    modules[origin(tid)] = true
+  }
+
+  for _, value in env.value_origins {
+    modules[value.module_path] = true
+  }
+
+  // Without types of its own, a `Reach` finds those that are mentioned, and goes no further.
+  nothing := Reach.{ env, own_types: Dict.new(), other_types: Dict.new(), functions: Dict.new() }
+  open := nothing
+
+  for path, _ in modules {
+    exports := env.known[path].unwrap_or(empty_exports())
+    open = exports.all_types().fold(open, fn(r, t) { r.reach_type_id(t.entry.id) })
+    open = exports.values.fold(open, fn(r, v) { r.reach_type(v.ty) })
+
+    for _, sig in exports.functions {
+      open = .reach_signature(sig)
+    }
+  }
+
+  found: Dict<Int, Bool> = Dict.new()
+
+  for open.other_types.len() > 0 {
+    next := nothing
+
+    for id, _ in open.other_types {
+      if !found.has(id) {
+        found[id] = true
+        next = .reach_parts(.{ id })
+
+        for method in env.methods_by_type[id].unwrap_or([]) {
+          next = env
+            .signature_of(method.function)
+            .map(fn(sig) { next.reach_signature(sig) })
+            .unwrap_or(next)
+        }
+      }
+    }
+
+    open = next
+  }
+
+  collect entry in env.types {
+    if !found.has(entry.id.id) and env.known.has(origin(entry.id)) {
+      continue
+    }
+
+    entry.id
+  }
 }
 
 fn exported_type(env: ResolvedEnv, tid: TypeId) ExportedType {

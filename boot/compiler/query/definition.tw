@@ -297,11 +297,9 @@ fn resolve_variant_name(ctx: DefCtx, name: String, scrutinee: Expr?) DefinitionR
     .None => {},
   }
 
-  // Fallback for qualified variants and constructor calls: scan visible types.
-  for i in 0..ctx.env.types.len() {
-    entry := ctx.env.types[i]
-
-    case ctx.find_variant_by_type_id(entry.id, name) {
+  // Fallback for qualified variants and constructor calls.
+  for tid in ctx.env.types_in_reach() {
+    case ctx.find_variant_by_type_id(tid, name) {
       .Some(target) => return .Some(target),
       .None => {},
     }
