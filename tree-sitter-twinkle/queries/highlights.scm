@@ -9,7 +9,7 @@
  (#match? @type "^[A-Z]"))
 
 ; Keywords by semantic role
-"fn" @keyword.function
+[ "fn" "test" ] @keyword.function
 
 "extern" @keyword.import
 
