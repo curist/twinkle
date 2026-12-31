@@ -20,9 +20,8 @@ pub type Toolchain = .{
   identity: Vector<String>,
 }
 
-type Candidate = .{ words: Vector<String>, version: Vector<String> }
-
-type Found = .{ candidate: Candidate, identity: Vector<String> }
+// `system` is that of this machine as the compiler calls it. Nobody asks clang if the program is for another one.
+type Found = .{ words: Vector<String>, system: String, identity: Vector<String> }
 
 nobody_there := "there is no C compiler: install zig (https://ziglang.org) or clang, or set CC to one that understands the options of clang"
 
@@ -41,28 +40,28 @@ pub fn find(req: Request, folder: String) Result<Toolchain, String> {
     chosen.len() > 0 => try named(req, chosen, folder).map_err(fn(why) {
       "CC is '${req.variable("CC")}', but ${why}"
     }),
-    _ => case zig(req, folder) {
+    _ => case locate(req, "zig") {
       // It accepts the address sanitizer and then checks nothing. The one for threads was never tried with it. It has
       // the checks for undefined behaviour, and the clang of a Linux system can be too old for traces.
-      .Ok(found) => if req.system == "" and (checked("address") or checked("thread")) {
+      .Ok(program) => if req.system == "" and (checked("address") or checked("thread")) {
         try clang(req, folder)
       } else {
         is_zig = true
-        found
+        try zig(program, folder)
       },
       .Err(_) => try clang(req, folder),
     },
   }
 
   tools := Toolchain.{
-    words: found.candidate.words,
+    words: found.words,
     always: ["-std=gnu23"].concat(always),
     options: program_options(req),
     system: req.system,
     identity: found.identity,
   }
   if req.system == "" {
-    tools.system = (try output_of(tools.words.append("-dumpmachine"), folder)).trim()
+    tools.system = found.system
   } else {
     // Not asked for: zig builds for `aarch64-linux-gnu.2.36`, but does not answer for a name with a version.
     tools.words = .concat(["-target", req.system])
@@ -79,37 +78,65 @@ pub fn find(req: Request, folder: String) Result<Toolchain, String> {
 
 fn named(req: Request, words: Vector<String>, folder: String) Result<Found, String> {
   words[0] = try locate(req, words[0])
-  identify(.{ words, version: words.append("--version") }, folder)
-}
-
-// For any processor of this kind and not only the one here, and without the checks for undefined
-// behaviour that zig adds to -O0.
-fn zig(req: Request, folder: String) Result<Found, String> {
-  program := try locate(req, "zig")
-  identify(
-    .{
-      words: [program, "cc", "-mcpu=baseline", "-fno-sanitize=undefined"],
-      version: [program, "version"],
-    },
-    folder,
-  )
+  ask_clang(req, words, folder)
 }
 
 fn clang(req: Request, folder: String) Result<Found, String> {
   program := try locate(req, "clang").map_err(fn(_) { nobody_there })
-  identify(.{ words: [program], version: [program, "--version"] }, folder).map_err(fn(why) {
+  ask_clang(req, [program], folder).map_err(fn(why) {
     "${nobody_there} (${why})"
   })
 }
 
-// Its version, and the file that it is, since another one can have the same version.
-fn identify(candidate: Candidate, folder: String) Result<Found, String> {
-  version := try output_of(candidate.version, folder)
-  file := case fs.info(candidate.words[0]) {
+fn ask_clang(req: Request, words: Vector<String>, folder: String) Result<Found, String> {
+  version := try output_of(words.append("--version"), folder)
+  system := if req.system == "" {
+    (try output_of(words.append("-dumpmachine"), folder)).trim()
+  } else {
+    ""
+  }
+  .Ok(.{ words, system, identity: [version, file_of(words[0])] })
+}
+
+// For any processor of this kind and not only the one here, and without the checks for undefined
+// behaviour that zig adds to -O0.
+//
+// Each start of zig takes longer than all that `twk` does for a small program, so one has to answer everything. The program that was
+// started can be one that starts the right zig for each project, so the other one counts too.
+fn zig(program: String, folder: String) Result<Found, String> {
+  asked := [program, "env"]
+  said := try output_of(asked, folder)
+  value := fn(name: String) {
+    line_with(said, ".${name} = \"").ok_or(
+      "'${asked.join(" ")}' does not say its ${name}. Is this a zig that is too old? CC can name another compiler",
+    )
+  }
+  behind := try value("zig_exe")
+  .Ok(
+    .{
+      words: [program, "cc", "-mcpu=baseline", "-fno-sanitize=undefined"],
+      system: try value("target"),
+      identity: [try value("version"), file_of(program), behind, file_of(behind)],
+    },
+  )
+}
+
+// What stands between `start` and the end of the text, in the line that begins so. Zig writes each value into a line.
+fn line_with(said: String, start: String) String? {
+  line := try said.split("\n").map(fn(l) { l.trim() }).find(fn(l) { l.starts_with(start) })
+  if line.ends_with("\",") {
+    .Some(line.slice(start.len(), line.len() - 2))
+  } else {
+    .None
+  }
+}
+
+// Tells it from another one, since that can have the same version.
+fn file_of(program: String) String {
+  case fs.info(program) {
     .Ok(info) => "${info.size} ${info.modified}",
     .Err(_) => "",
   }
-  .Ok(.{ candidate, identity: [version, file] })
 }
 
 // The full path of a program, because it runs in another folder and its path is a part of the key.

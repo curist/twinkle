@@ -10,7 +10,7 @@ moving_too := 0
 asked: Channel<Int> = Channel.new()
 changed: Channel<Int> = Channel.new()
 fn wait(n: Int) Int {
-asked.send(n)
+_ := asked.send(n)
 changed.recv()
 n
 }
@@ -29,7 +29,7 @@ asked.close()
 for n in asked {
 moving = (moving + 1) % 3
 moving_too = (moving_too + 1) % 3
-changed.send(n)
+_ := changed.send(n)
 }
 println("${job.await()}")'''
 

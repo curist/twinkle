@@ -214,7 +214,7 @@ fn build_command_plan(parsed: ParseResult) CommandPlan!String {
         "run" => try file_detail(
           parsed,
           fn(file) {
-            "Would run '${file}' via WASM backend."
+            "Would run '${file}'."
           },
         ),
         "build" => {

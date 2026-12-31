@@ -1,5 +1,5 @@
 // Ends the program at once: nobody else gets a turn.
 Task.spawn(fn() { println("never") })
 c: Channel<Int> = Channel.bounded(1)
-c.send(1)
+_ := c.send(1)
 error("top level failed")

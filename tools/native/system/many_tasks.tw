@@ -27,7 +27,7 @@ fn last(xs: Vector<Int>) Int {
 fn filled(n: Int) Channel<Vector<Int>> {
   c: Channel<Vector<Int>> = Channel.bounded(n)
   for i in 0..n {
-    c.send(large(i))
+    _ := c.send(large(i))
   }
   c
 }
@@ -69,7 +69,7 @@ case proc.args().get(1).unwrap_or("") {
     begun: Channel<Int> = Channel.new()
     all := collect n in 0..count {
       Task.spawn(fn() {
-        begun.send(n)
+        _ := begun.send(n)
         gate.recv()
         add(n)
       })
@@ -99,7 +99,7 @@ case proc.args().get(1).unwrap_or("") {
   "channels" => {
     for n in 0..count {
       c: Channel<Int> = Channel.bounded(2)
-      c.send(n)
+      _ := c.send(n)
       c.close()
       add(c.recv().unwrap_or(0))
     }
@@ -108,7 +108,7 @@ case proc.args().get(1).unwrap_or("") {
   "values" => {
     c: Channel<Int> = Channel.bounded(count)
     for n in 0..count {
-      c.send(n)
+      _ := c.send(n)
     }
     c.close()
     for n in c {
@@ -127,7 +127,7 @@ case proc.args().get(1).unwrap_or("") {
     for n in 0..count {
       Task.spawn(fn() {
         add(n)
-        ends.send(n)
+        _ := ends.send(n)
         large(n)
       })
       ends.recv()
@@ -136,8 +136,8 @@ case proc.args().get(1).unwrap_or("") {
   "open channels" => {
     for n in 0..count {
       c: Channel<Vector<Int>> = Channel.bounded(4)
-      c.send(large(n))
-      c.send(large(n))
+      _ := c.send(large(n))
+      _ := c.send(large(n))
       add(c.recv().map(last).unwrap_or(0))
     }
   },
@@ -157,8 +157,8 @@ case proc.args().get(1).unwrap_or("") {
     for n in 0..count {
       a: Channel<Link> = Channel.bounded(1)
       b: Channel<Link> = Channel.bounded(1)
-      a.send(.{ next: b, value: large(n) })
-      b.send(.{ next: a, value: large(n) })
+      _ := a.send(.{ next: b, value: large(n) })
+      _ := b.send(.{ next: a, value: large(n) })
       add(n)
     }
   },
@@ -180,7 +180,7 @@ case proc.args().get(1).unwrap_or("") {
     for n in 0..count {
       Task.spawn(fn() {
         add(n)
-        ends.send(n)
+        _ := ends.send(n)
         error("${n} ${text}")
       })
       ends.recv()

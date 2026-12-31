@@ -281,7 +281,7 @@ fn test_task_reads_the_current_value() Result<Void, String> {
     \\ready: Channel<Int> = Channel.new()
     \\fn read_twice() Int {
     \\  before := y
-    \\  arrived.send(0)
+    \\  _ := arrived.send(0)
     \\  ready.recv()
     \\  before * 10 + y
     \\}

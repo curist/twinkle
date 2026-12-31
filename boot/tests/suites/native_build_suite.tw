@@ -148,7 +148,7 @@ fn own_c(name: String, file: String, text: String, made: Cell<Int>) OwnC {
 }
 
 fn ask(p: Place, files: Vector<Written>) Request {
-  req := request.make(.Files(files), p.at("out"))
+  req := request.make(.Files(files), .Path(p.at("out")))
   req.env = fn(name) { p.variables[name] }
   req
 }
@@ -300,7 +300,7 @@ fn wrong_hashes(files: Vector<Source>) Vector<String> {
 }
 
 fn test_hashes_of_the_runtime() Result<Void, String> {
-  req := request.make(.Files([]), "out")
+  req := request.make(.Files([]), .Path("out"))
   req.env = fn(_) { .None }
   files := try runtime.files(req)
   try assert.is_true(files.len() > 10)
@@ -312,6 +312,132 @@ fn test_hashes_of_the_runtime() Result<Void, String> {
   }
   files[3] = changed
   assert.equal(wrong_hashes(files), [changed.name])
+}
+
+// How often something was linked. The compiler of these tests writes that down.
+fn count_links(p: Place) Int {
+  if fs.exists(p.at("bin/linked")) {
+    p.read("bin/linked").trim().split("\n").len()
+  } else {
+    0
+  }
+}
+
+// Builds a program that stays in the store, after `links` were linked. Gives its content.
+fn kept_after(p: Place, req: Request, links: Int) Result<String, String> {
+  req.out = .Kept
+  report := try build.build(req)
+  try assert.equal(p.count_links(), links)
+  try assert.equal(path.dirname(report.program), p.at("store"))
+  fs
+    .read_text(report.program)
+    .map_err(fn(_) {
+      "${report.program} is not there"
+    })
+}
+
+fn test_kept_programs() Result<Void, String> {
+  in_new_place(fn(p) {
+    req := p.ask(own)
+    try assert.equal(try p.kept_after(req, 1), whole)
+    try p.sh("touch -t 200101010000 store/*.program")
+    try assert.equal(try p.kept_after(req, 1), whole)
+    for entry in fs.list_dir(p.at("store")).unwrap_or([]) {
+      info := try fs.info(p.at("store/${entry.name}")).map_err(fn(_) { "gone" })
+      try assert.is_true(info.modified > 1000000000)
+    }
+
+    changed := own
+    changed[1].text = "another function a"
+    try assert.str_contains(try p.kept_after(p.ask(changed), 2), "another function a")
+    try assert.equal(try p.kept_after(req, 2), whole)
+
+    // The files stay the same, but not how they are linked.
+    req.link_options = ["-Lsomewhere"]
+    try assert.equal(try p.kept_after(req, 3), whole)
+
+    // A library can be another one each time, and nobody sees it here.
+    try assert.equal(try p.kept_after(req, 4), whole)
+
+    // And the one with a library is not the one without.
+    try p.sh("rm store/*.program")
+    try assert.equal(try p.kept_after(req, 5), whole)
+    req.link_options = []
+    try assert.equal(try p.kept_after(req, 6), whole)
+
+    // Somebody who names a place gets the program there.
+    _ := try build.build(p.ask(own))
+    try assert.equal(p.count_links(), 7)
+    assert.equal(p.read("out"), whole)
+  })
+}
+
+fn test_old_programs_go() Result<Void, String> {
+  in_new_place(fn(p) {
+    try p.write("store/old.program", "x".repeat(600000))
+    try p.write("store/older.program", "x".repeat(600000))
+    try p.sh("touch -t 200103010000 store/old.program; touch -t 200102010000 store/older.program")
+    p.variables["TWINKLE_STORE_MB"] = "1"
+    try assert.equal(try p.kept_after(p.ask(own), 1), whole)
+    try assert.is_true(fs.exists(p.at("store/old.program")))
+    try assert.is_false(fs.exists(p.at("store/older.program")))
+
+    // Even without room there is the program that somebody wants to start now.
+    p.variables["TWINKLE_STORE_MB"] = "0"
+    changed := own
+    changed[0].text = "other"
+    try assert.str_contains(try p.kept_after(p.ask(changed), 2), "other")
+    assert.equal(p.count_kept(), 1)
+  })
+}
+
+// What `zig env` says, but for lines that nobody reads.
+fn say_env(p: Place, version: String, target: String) Result<Void, String> {
+  p.write(
+    "bin/env",
+    ".{\n    .zig_exe = \"${p.at("bin/real_zig")}\",\n    .version = \"${version}\",\n    .target = \"${target}\",\n    .env = .{\n        .CC = null,\n    },\n}\n",
+  )
+}
+
+// Each start of zig takes long, and it is asked before anybody knows whether there is something to do.
+fn test_zig_is_asked_once() Result<Void, String> {
+  in_new_place(fn(p) {
+    p.variables = .remove("CC")
+    p.variables["PATH"] = p.at("bin")
+    try p.write(
+      "bin/zig",
+      "#!/bin/sh\nhere=$(dirname \"$0\")\necho \"$1\" >> \"$here/asked\"\n[ \"$1\" = env ] && exec cat \"$here/env\"\nshift\nexec \"$here/cc\" \"$@\"\n",
+    )
+    try p.write("bin/real_zig", "this one")
+    try p.sh("chmod +x bin/zig")
+    try p.say_env("1.0", "aarch64-macos.1.0...1.0-none")
+    req := p.ask(own)
+    try assert.equal(try p.compiled(req), all)
+
+    // Another version, another system, and another zig behind the same name.
+    try p.say_env("1.1", "aarch64-macos.1.0...1.0-none")
+    try assert.equal(try p.compiled(req), all)
+    try p.say_env("1.1", "aarch64-macos.1.1...1.1-none")
+    try assert.equal(try p.compiled(req), all)
+    try p.write("bin/real_zig", "another one")
+    try assert.equal(try p.compiled(req), all)
+    try assert.equal(try p.compiled(req), [])
+
+    // It is not even asked to link when there is nothing to do.
+    req.out = .Kept
+    _ := try build.build(req)
+    try p.write("bin/asked", "")
+    _ := try build.build(req)
+    try assert.equal(p.read("bin/asked"), "env\n")
+
+    // Zig of long ago writes JSON.
+    for name in ["version", "target", "zig_exe"] {
+      try p.say_env("1.0", "aarch64-macos.1.0...1.0-none")
+      try p.sh("sed 's/\\.${name} =/\"${name}\":/' bin/env > other && mv other bin/env")
+      try assert.err_contains(build.build(req), "zig env' does not say its ${name}")
+    }
+    .Ok
+  })
 }
 
 fn count_kept(p: Place) Int {
@@ -500,6 +626,22 @@ pub fn suite() runner.Suite {
             req.c_options = ["-DX"]
             try assert.equal((try p.compiled(req)).sort(), ["a.c", "b.c", "program.c", "twinkle.c"])
             try assert.str_contains(p.read("out"), "[renderer/program.c]\nshows errors")
+
+            // A header may define something. It is in the assembly already, and would be there twice with the C around it.
+            try p.write("own.h", "int own;")
+            for options in [["-include", p.at("own.h")], ["-include${p.at("own.h")}"]] {
+              try p.write("bin/compiled", "")
+              req.c_options = options.append("-DY")
+              _ := try p.compiled(req)
+              for words in p
+                .read("bin/compiled")
+                .split("\n")
+                .filter(fn(line) { line.contains("own.h") or line.contains("a.s.c") }) {
+                try assert.equal(words.contains("own.h"), !words.contains("a.s.c"))
+                try assert.str_contains(words, "-DY")
+              }
+              try assert.str_contains(p.read("bin/compiled"), "a.s.c")
+            }
             req.c_options = []
             try assert.equal(made.get(), 1)
 
@@ -674,6 +816,9 @@ pub fn suite() runner.Suite {
       test("errors of clang about declarations", test_explain),
       test("the collector is always optimized", test_collector_is_optimized),
       test("texts in the store are only used if they are right", test_texts_in_the_store),
+      test("a program that stays in the store is linked once", test_kept_programs),
+      test("zig is asked once for all that a build wants to know", test_zig_is_asked_once),
+      test("programs in the store count for its limit", test_old_programs_go),
       test("each file of the runtime has its own hash", test_hashes_of_the_runtime),
       test(
         "a folder with C says what else belongs to the program",
@@ -756,7 +901,7 @@ pub fn suite() runner.Suite {
             builds := collect i in 0..4 {
               Task.spawn(fn() {
                 req := p.ask(files)
-                req.out = p.at("out${i}")
+                req.out = .Path(p.at("out${i}"))
                 built := build.build(req)
                 try p.left()
                 built.map(fn(_) {
@@ -857,9 +1002,10 @@ pub fn suite() runner.Suite {
             try assert.err_contains(build.build(p.ask(own)), "this is clang")
             try p.write(
               "bin/zig",
-              "#!/bin/sh\n[ \"$*\" = version ] && exit\necho \"this is zig $*\" >&2; exit 1\n",
+              "#!/bin/sh\n[ \"$*\" = env ] && exec cat ${p.at("bin/env")}\necho \"this is zig $*\" >&2; exit 1\n",
             )
             try p.sh("chmod +x bin/zig")
+            try p.say_env("1.0", "aarch64-macos.1.0...1.0-none")
             try assert.err_contains(build.build(p.ask(own)), "this is zig cc -mcpu=baseline")
             req := p.ask(own)
             req.c_options = ["-fsanitize=undefined"]
@@ -868,9 +1014,11 @@ pub fn suite() runner.Suite {
               req.c_options = ["-fsanitize=${name}"]
               try assert.err_contains(build.build(req), "this is clang")
             }
-            req.c_options = ["-fsanitize=undefined"]
             req.system = "x86_64-linux-musl"
-            try assert.err_contains(build.build(req), "this is zig")
+            for name in ["undefined", "thread"] {
+              req.c_options = ["-fsanitize=${name}"]
+              try assert.err_contains(build.build(req), "this is zig")
+            }
             req.c_options = ["-fsanitize=address"]
             try assert.err_contains(build.build(req), "needs the clang of the system")
             p.variables["CC"] = "no-such-compiler -x"
@@ -887,17 +1035,17 @@ pub fn suite() runner.Suite {
           in_new_place(fn(p) {
             p.variables = .remove("CC")
             p.variables["PATH"] = p.at("bin")
-            try p.write("bin/system", "aarch64-unknown-linux-gnu")
             try p.write(
               "bin/zig",
-              "#!/bin/sh\nhere=$(dirname \"$0\")\n[ \"$1\" = version ] && exit\necho \"$*\" >> \"$here/words\"\nshift\nexec \"$here/cc\" \"$@\"\n",
+              "#!/bin/sh\nhere=$(dirname \"$0\")\necho \"$*\" >> \"$here/words\"\n[ \"$1\" = env ] && exec cat \"$here/env\"\nshift\nexec \"$here/cc\" \"$@\"\n",
             )
             try p.sh("chmod +x bin/zig")
+            try p.say_env("1.0", "aarch64-linux.6.8...6.8-gnu.2.36")
             _ := try build.build(p.ask(own))
             try assert.str_contains(p.read("bin/words"), "-target aarch64-linux-musl")
             try assert.is_false(p.read("bin/words").contains("-Wl,-S"))
             try p.write("bin/words", "")
-            try p.write("bin/system", "arm64-apple-darwin1")
+            try p.say_env("1.0", "aarch64-macos.1.0...1.0-none")
             _ := try build.build(p.ask(own))
             try assert.is_false(p.read("bin/words").contains("-target"))
             assert.str_contains(p.read("bin/words"), "-Wl,-S")
@@ -911,7 +1059,7 @@ pub fn suite() runner.Suite {
             try fs.mkdirp(p.at("out")).map_err(fn(_) { "no folder" })
             try assert.err_contains(build.build(p.ask(own)), "is a folder")
             req := p.ask(own)
-            req.out = p.at("program")
+            req.out = .Path(p.at("program"))
             p.variables["TWINKLE_JOBS"] = "many"
             req.env = fn(name) { p.variables[name] }
             try assert.err_contains(build.build(req), "TWINKLE_JOBS is 'many', which is no number")

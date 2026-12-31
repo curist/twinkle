@@ -2,8 +2,8 @@
 c: Channel<Int> = Channel.bounded(1)
 Task.spawn(fn() {
   println("work")
-  c.send(1)
-  c.send(2)
+  _ := c.send(1)
+  _ := c.send(2)
   println("never")
 })
 Task.spawn(fn() Int { error("not the reason that counts") })
