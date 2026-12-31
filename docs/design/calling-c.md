@@ -69,7 +69,8 @@ The native code generator has no C for clang to look at, but declarations are to
 declarations into the program, and a mistake can crash it.
 
 **Decided, not built:** `twk` writes a small C file with only the declarations, and clang compares it with the header, as today. The same step can ask for the layout of structs and
-the values of constants, which the generator needs anyway. The answers go into a file of the project, for each system. So a program runs without a C compiler as long as its declarations are the
+the values of constants, which the generator needs anyway. The answers go into **one file of the project**, next to `twinkle.toml`, with a part for each system. It is
+text in a fixed order, so a change is easy to read in a diff, and it is committed. A library for Twinkle brings its own, so whoever uses it needs neither clang nor to know about the file. So a program runs without a C compiler as long as its declarations are the
 ones in that file, and otherwise there is an error that says how to check them. To read headers ourselves would need a preprocessor and most of the declarations of C, with the
 extensions that system headers use.
 
