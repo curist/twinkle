@@ -1050,10 +1050,20 @@ under its own hash. A text is compared with its hash before clang gets it. If on
 has a hash of the code that decides what is in the tables, which is made when the library is embedded (`core_lib.call_tables`). Any
 other new build of `twk` compiles nothing again. `traces.txt` beside the C says whether the program has traces, and is empty with `--strip-debug`.
 
-**Cosmopolitan** ([jart/cosmopolitan](https://github.com/jart/cosmopolitan), 5.1.0 of December 2026) is something to try for releases:
-one file that runs on Linux, macOS, Windows and the BSDs, on x64 and arm64. Windows would then need far less work of its own. Not for everyday builds: its default
-compiler is GCC, and we need clang for functions with several results, which it calls experimental. On Apple's processors a program needs a small loader. C libraries
-have to be compiled with its tools or loaded at run time. To find out: does the compiler build, does it write the same Wasm, and how fast is it?
+**Cosmopolitan** ([jart/cosmopolitan](https://github.com/jart/cosmopolitan)) makes one file that runs on Linux, macOS, Windows and the BSDs, on x64 and arm64. It
+is something for releases, not for everyday builds. Tried with version 5.1.0 on December 31, 2026, on a Mac with an Apple processor that was busy:
+
+- The runtime and the C of the compiler build with `cosmocc -mclang`, with one change: a stack switch must not load `x28` on ARM, where Cosmopolitan has the
+  address of the data of a thread. Its default compiler is GCC, which has neither `swiftcall` nor all tail calls that we need.
+- The compiler built with it checks and builds itself on several cores, writes the same Wasm, and is about as fast as the one built with zig. The benchmarks are
+  too, without a clear difference in this noise. It needs `-foptimize-sibling-calls -fpatchable-function-entry=0`, since `cosmocc` prepares each function for
+  tracing.
+- A hello world is 1.0 MB and not 0.2 MB, and the compiler 23 MB, with the code for both processors. On Apple's processors a small loader starts the program,
+  which took a few ms.
+- The same hello world runs in a container for Linux on ARM.
+
+Not known yet: x64, since there even plain C built with it crashes under Rosetta; Windows and the BSDs; the native tests, above all those for tasks, faults, stack
+overflow, connections and started programs; how the loader gets to a user; and C libraries, which have to be compiled with its tools or loaded at run time.
 
 `twk` could fetch a pinned zig with a checksum when there is no C compiler, as it is planned for the seed.
 
