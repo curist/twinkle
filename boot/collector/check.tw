@@ -7,7 +7,7 @@
 //! notices more than a look at what is alive after a collection, and before marking goes astray.
 //!
 //! In a collection the order is: `allocate.close_ranges`, `mark.begin`, `know_new_objects`, `broken_object`, the roots,
-//! `mark.trace`, `unknown_object`, `sweep.sweep`, `fill_dead`.
+//! `mark.trace`, `left_over`, `unknown_object`, `sweep.sweep`, `fill_dead`.
 
 use .bits
 use .blocks
@@ -15,6 +15,7 @@ use .find
 use .heap
 use .heap.{Heap}
 use .lines
+use .marker
 use .object
 use .raw
 use .raw.{Address}
@@ -108,6 +109,19 @@ fn is_sound(h: Heap, at: Address, limit: Address) Bool {
     }
   }
   true
+}
+
+/// How many objects were found that nobody has looked at. After marking there are none.
+pub fn left_over(h: Heap) Int {
+  count := 0
+  n := 0
+  for n < marker.most() {
+    if raw.load64(heap.place_of_marker(h, n)) != 0 {
+      count = count + marker.waiting(marker.of(h, n))
+    }
+    n = n + 1
+  }
+  count
 }
 
 /// The first object that is marked but was not known, or 0. Large ones are not in the table of what

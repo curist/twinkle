@@ -13,7 +13,7 @@
 // With TW_NEVER_FREE:
 //   TW_TOUCH_MB=N        uses so much memory before the start, to measure without the time that the
 //                        system takes for memory that is used for the first time
-#include "twinkle_threads.h"
+#include "twinkle_marking.h"
 
 #ifndef TW_ALLOC_MALLOC
 
@@ -213,9 +213,10 @@ static __attribute__((noinline)) void collect(void) {
     (t->doing == TW_IS_OUTSIDE ? add_words_outside : add_words)(t->place, (char *)t->stack);
   }
   tw_each_task_root(add_reference, add_words);
-  tw_collector_trace(heap);
+  tw_mark(heap);
   tw_forget_failures(is_marked);
   if (options.check) {
+    if (tw_collector_left_over(heap)) mistake("an object was found, and nobody looked at it", 0);
     int64_t unknown = tw_collector_unknown_object(heap);
     if (unknown) mistake("something was marked that is no object", unknown);
   }
@@ -308,8 +309,8 @@ void tw_start_heap(void) {
 
 void tw_end_heap(void) {
   if (!options.stats) return;
-  fprintf(stderr, "collections: %" PRIu64 ", all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB of %zu\n",
+  fprintf(stderr, "collections: %" PRIu64 ", all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB of %zu, work was shared: %" PRIu64 " times\n",
           stats.collections, (double)stats.ns / 1e6, (double)stats.longest_ns / 1e6,
-          (double)stats.most_used / 0x1p20, heap_size >> 20);
+          (double)stats.most_used / 0x1p20, heap_size >> 20, tw_times_shared);
 }
 #endif

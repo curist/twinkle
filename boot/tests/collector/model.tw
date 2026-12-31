@@ -12,6 +12,7 @@ use collector.heap
 use collector.heap.{Heap, Thread}
 use collector.lines
 use collector.mark
+use collector.marker
 use collector.object
 use collector.raw
 use collector.raw.{Address}
@@ -487,7 +488,7 @@ pub fn collect_and_check(w: World) Result<World, String> {
   if w.is_checked() {
     try check_soundness(h)
   }
-  mark.trace(h)
+  try w.trace()
   if w.is_checked() {
     try assert.equal(check.unknown_object(h), 0)
   }
@@ -506,6 +507,39 @@ pub fn collect_and_check(w: World) Result<World, String> {
   w = try w.check_memory(before)
   try assert.equal(w.given_back, given_back)
   .Ok(w.without_dead(p, alive))
+}
+
+// As many markers as there are threads. Any of them does a little, or gets something from another one, in any order.
+fn trace(w: World) Result<Void, String> {
+  h := w.heap
+  count := w.threads.len()
+  if count == 1 {
+    mark.trace(h)
+    return .Ok
+  }
+  markers := collect n in 0..count {
+    marker.of(h, n)
+  }
+  mark.begin_trace(h)
+  step := 0
+  for markers.any(fn(m) { marker.waiting(m) > 0 }) {
+    step = .inc()
+    at_random := fn(k: Int, n: Int) Int { random(w.seed, w.collections * 1000003 + step, k, n) }
+    m := markers[at_random(0, count)]
+    other := markers[at_random(1, count)]
+    if marker.waiting(m) > 0 {
+      before := marker.waiting(m)
+      left := mark.trace_some(h, m, 1 + at_random(2, 40))
+      try assert.equal(left, marker.waiting(m))
+      try assert.is_true(left > 0 or before <= 40 or marker.waiting(m) == 0)
+    } else if m != other {
+      before := marker.waiting(other)
+      marker.hand_over(other, m)
+      try assert.equal(marker.waiting(m) + marker.waiting(other), before)
+    }
+  }
+  mark.end_trace(h)
+  .Ok
 }
 
 /// Collects when the program holds only the `roots`.

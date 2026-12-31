@@ -26,9 +26,12 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
+            target/release
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Set up the compiler that builds start from
+        uses: ./.github/actions/seed
 
       - name: Set up Deno
         uses: denoland/setup-deno@v2
@@ -46,6 +49,15 @@ jobs:
       - name: Build the compiler
         id: build
         run: make bundle-cli
+
+      # That the Rust compiler can still build it, and that the same comes out. Only for what is or will be on main.
+      - name: Build the compiler without the seed, and compare
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}
+        run: make check-stage0
+
+      - name: Test how builds start
+        if: ${{ !cancelled() }}
+        run: make seed-test
 
       - name: Test the compiler
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

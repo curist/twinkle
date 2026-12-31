@@ -44,6 +44,8 @@ pub fn versions_in_c() Vector<InC> {
         "copy",
         "clear",
         "fill",
+        "load_bits",
+        "set_bits",
         "count_ones",
         "zeros_below",
         "fetch",
