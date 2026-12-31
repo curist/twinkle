@@ -1271,9 +1271,33 @@ starts the program anew, and would run such a statement too. Bindings such as `l
 whatever computes the value.
 
 **Programs have no tests.** `twk build`, `twk run` and all else that makes a program leave test blocks out, and with
-them each import that only tests use, and what it brings in. So an import with a statement that the program relies on has to be
-used outside of tests too (`twk lint` reports it as `import-only-for-tests`). `twk check`, the linter and the editor look at
-tests as at the other code.
+them all that only tests use: imports with what they bring in, and private functions, types and values. "Use" also counts through
+others: a private function that only another one calls, which only a test calls, is left out too, and so is an
+import that only these two need. Nothing of it is checked for the program or runs in it. `twk check`, the linter and the editor
+look at tests and what they need as at the other code.
+
+* What is `pub` always stays, since another module can use it.
+* A method that syntax calls, such as `to_string` for `"${x}"` or `eq` for `==`, belongs to its type and stays if that does. If its
+  type is from another module, it always stays.
+* Types are not looked at for this, so `x.f` counts as a use of every function `f` in the module.
+* A private declaration that nothing uses, no test either, is in the program and is checked like any other, as in a file without tests.
+
+An import with a statement that the program relies on has to be used outside of tests too (`twk lint` reports it as
+`import-only-for-tests`).
+
+```tw
+use @std.testing.assert
+use @std.json
+
+pub fn double(n: Int) Int { n * 2 }
+
+// Only for the test, and so is the import of `json`.
+fn doubled(text: String) Bool { json.parse(text) == .Ok(.Int(double(2))) }
+
+test "double" {
+  try assert.is_true(doubled("4"))
+}
+```
 
 ---
 

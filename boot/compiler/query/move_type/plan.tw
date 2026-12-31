@@ -144,7 +144,7 @@ pub fn plan(source: Source, name: String) Plan!String {
       continue
     }
 
-    declared_names(module.items[i])[0]
+    module.items[i].declared_names()[0]
   }
 
   .Ok(
@@ -206,7 +206,7 @@ fn declarations(module: Module) Decls {
   owners: Dict<Int, String> = Dict.new()
 
   for item, i in module.items {
-    for name in declared_names(item) {
+    for name in item.declared_names() {
       by_name[name] = .unwrap_or([]).append(i)
     }
 
@@ -219,21 +219,7 @@ fn declarations(module: Module) Decls {
     }
   }
 
-  .{ module, names: names_used(module), by_name, owners, uses: [] }
-}
-
-// The names that other items use for this one. A function of an extern block goes by the name of
-// the block.
-fn declared_names(item: Item) Vector<String> {
-  case item {
-    .Type(decl) => [decl.name],
-    .Function(decl) => [decl.name],
-    .ExternType(decl) => [decl.name],
-    .ExternFunction(decl) => [decl.module],
-    .Stmt(stmt) => stmt.bound_names(),
-    .Use(_) => [],
-    .ErrorItem(_) => [],
-  }
+  .{ module, names: names_used(module).map(fn(used) { used.names }), by_name, owners, uses: [] }
 }
 
 fn is_public(item: Item) Bool {
@@ -286,7 +272,7 @@ fn moving(decls: Decls, own: Dict<Int, Bool>) (Vector<Int>, Vector<Int>, Vector<
         continue
       }
 
-      name := declared_names(item)[0]
+      name := item.declared_names()[0]
       return .Err(
         case item {
           .ExternFunction(_) => "it uses the extern block `${name}`, which stays",
@@ -314,7 +300,7 @@ fn clashes(decls: Decls, own: Dict<Int, Bool>, moved: Dict<Int, Bool>) Vector<Cl
 
   for i in own.keys() {
     if decls.owners.has(i) {
-      taken[declared_names(decls.module.items[i])[0]] = true
+      taken[decls.module.items[i].declared_names()[0]] = true
     }
   }
 
@@ -338,7 +324,7 @@ fn clashes(decls: Decls, own: Dict<Int, Bool>, moved: Dict<Int, Bool>) Vector<Cl
       continue
     }
 
-    methods := decls.methods_of(type_name).map(fn(m) { declared_names(decls.module.items[m])[0] })
+    methods := decls.methods_of(type_name).map(fn(m) { decls.module.items[m].declared_names()[0] })
 
     case methods.find(fn(name) { taken.has(name) }) {
       .Some(method) => found = .append(.{ type_name, method }),

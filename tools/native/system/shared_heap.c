@@ -8,6 +8,7 @@
 //
 // No thread here waits for a time. One that waits for another one is outside, and says for what. So it cannot hold up a stop, and the
 // runtime sees when nobody can go on.
+#include "twinkle_idle.h"
 #include "twinkle_marking.h"
 #include "twinkle_scheduler.h"
 #include "twinkle_turns.h"
@@ -557,6 +558,57 @@ static void short_calls(struct worker *w) {
   }
 }
 
+// The first one does the work of a program that waits, and the second one wants to come back from outside: after a step of each kind, one round after the
+// other. It must not wait until all is done.
+static enum tw_kind_of_step kind;
+static bool wants_to_come_back;
+static void lets_the_other_come(enum tw_kind_of_step step) {
+  if (wants_to_come_back) wrong("it goes on although a thread wants to come back");
+  if (step != kind) return;
+  wants_to_come_back = true;
+  now(3 * (int)kind + 2);
+  while (!tw_threads_that_wait()) {}
+}
+static bool nothing_comes(void) { return false; }
+static __attribute__((noinline)) tw_ref new_scattered_tree(int depth, uint8_t first) {
+  for (int i = 0; i < 20; i++) new_bytes(100, 1);
+  if (!depth) return new_bytes(40, first);
+  tw_ref r = tw_allocate(offsetof(struct tw_values, at) + WIDE * sizeof(tw_ref), TW_HEADER(TW_VALUES, WIDE));
+  memset(((struct tw_values *)r)->at, 0, WIDE * sizeof(tw_ref));
+  for (int i = 0; i < WIDE; i++) {
+    tw_ref v = new_scattered_tree(depth - 1, (uint8_t)(first * 5 + i));
+    ((struct tw_values *)r)->at[i] = v;
+  }
+  return r;
+}
+static void someone_comes_back_in_idle_time(struct worker *w) {
+  if (!w->number) {
+    tw_while_idle = lets_the_other_come;
+    for (int i = 0; i < TW_EMPTIES_STACKS; i++) {
+      tw_ref volatile tree = new_scattered_tree(3, 1);
+      wait_outside_for_step(3 * i + 1);
+      kind = (enum tw_kind_of_step)i;
+      wants_to_come_back = false;
+      if (tw_tidy_heap(nothing_comes)) wrong("it goes on to the end although a thread wants to come back");
+      if (!wants_to_come_back) wrong("there is no such step");
+      look_at_tree(tree, 3, 1);
+      wait_outside_for_step(3 * i + 3);
+    }
+    return;
+  }
+  tw_ref volatile mine = 0;
+  make_into(&mine);
+  for (int i = 0; i < TW_EMPTIES_STACKS; i++) {
+    tw_outside_begin();
+    now(3 * i + 1);
+    wait_for_step(3 * i + 2);
+    tw_outside_end();
+    new_bytes(40, 7);
+    look_at_it(mine);
+    now(3 * i + 3);
+  }
+}
+
 // Goes on when all are here. The sanitizer takes a lock between two threads for an order, and then what they do is no race for it. This has none, so
 // what they do between two meetings has no order, even if one processor runs one thread after the other.
 static void meet(void) {
@@ -636,6 +688,7 @@ static const struct {
     {"ends", 2, someone_ends},
     {"marks", 5, all_mark},
     {"short", 4, short_calls},
+    {"idle", 2, someone_comes_back_in_idle_time, .never_collects = true},
     {"blocks", 2, both_take_a_block, .never_collects = true},
     {"bits", 2, both_set_bits},
     {"foreign", 1, a_foreign_thread_faults},

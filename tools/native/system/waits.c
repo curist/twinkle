@@ -506,7 +506,7 @@ static void whole_time(void) {
 
 static const struct step very_long_steps[] = {
     {"wait 2147483647 ms", .passes = 2147483647 * MS}, {"wait 852516353 ms", .passes = 852516353 * MS}, {"over"},
-    {"wait 2147483647 ms", .error = EINVAL}, // the end: see `wait_check.py`
+    {"wait forever", .error = EINVAL}, // the end: see `wait_check.py`
 };
 static void very_long(void) {
   start(sleeps, 3000000000, "over");
@@ -716,6 +716,18 @@ static void several_connections(void) {
   start(reads, conn, "first");
   start(reads, others[0], "second");
   start(reads, others[1], "third");
+}
+
+// The other side has sent something and closed, and the reader comes more than a minute later. macOS has given up the connection by then: what came
+// is still there, and in place of the end there is an error, only once. This must not look like an end, since a connection that broke in the middle looks the same.
+static const struct step given_up_steps[] = {
+    CONNECTED(10), {"recv 10", .gives = "all", .passes = 61000 * MS}, {"late got all"}, {"recv 10", .error = ECONNRESET}, {"late: ECONNRESET"}, {"close 10"},
+};
+static void given_up(void) {
+  conn = connected();
+  reads(conn, "late");
+  reads(conn, "late");
+  tw_net_close(conn);
 }
 
 // A place in the line stays the first one if the system was wrong or interrupted, and no time starts anew.
@@ -1035,7 +1047,7 @@ static const struct {
 #endif
     CASE(in_order), CASE(same_time), CASE(one_at_a_time), CASE(whole_time), CASE(very_long), CASE(yielding), CASE(yield_beside_input),
     CASE(busy_program), CASE(answer_first), CASE(two_readers), CASE(late_reader), CASE(stolen_input),
-    CASE(closed_after_the_time), CASE(several_connections), CASE(repeated_read), CASE(writers), CASE(both_ways), CASE(late_write), CASE(closing), CASE(closed_in_a_call),
+    CASE(closed_after_the_time), CASE(several_connections), CASE(given_up), CASE(repeated_read), CASE(writers), CASE(both_ways), CASE(late_write), CASE(closing), CASE(closed_in_a_call),
     CASE(resting), CASE(stopping), CASE(addresses), CASE(names), CASE(name_in_time), CASE(name_comes_too_late), CASE(programs),
 #endif
 };

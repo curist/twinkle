@@ -16,6 +16,7 @@
 // nothing, since the system gives the same answer again as long as it is true.
 #include "twinkle_wait.h"
 #include "twinkle_files.h"
+#include "twinkle_idle.h"
 #include "twinkle_process.h"
 #include "twinkle_on_thread.h"
 #include "twinkle_turns.h"
@@ -442,6 +443,18 @@ static void make_alarm(void) {
   asker.waits = false;
 }
 
+static int ms_until(uint64_t until) {
+  if (until == TW_NEVER) return -1;
+  // A little longer rather than a little shorter.
+  uint64_t now = tw_nanoseconds(), left = until > now ? (until - now + MS - 1) / MS : 0;
+  return left > INT32_MAX ? INT32_MAX : (int)left;
+}
+
+// For the thread that waits, while it does something else (twinkle_idle.c).
+static bool work_has_come(void) {
+  return poll(asker.asked, asker.count + (alarm_pipe[0] >= 0), 0) || asker.until <= tw_nanoseconds();
+}
+
 // Waits without the lock, for up to `ms`. The answers are in the copy.
 static __attribute__((noinline)) int wait_for_system(int ms, uint64_t until, int *error) {
   bool has_alarm = alarm_pipe[0] >= 0;
@@ -459,13 +472,26 @@ static __attribute__((noinline)) int wait_for_system(int ms, uint64_t until, int
   asker.count = count;
   asker.asks_too_little = asker.was_told = false;
   check_asks();
-  tw_unlock_tasks();
-  tw_outside_begin();
-  tw_check_outside();
-  int found = poll(asker.asked, count + has_alarm, ms);
-  *error = tw_errno();
-  tw_outside_end();
-  tw_lock_tasks();
+  int found;
+  for (;;) {
+    bool others_work = tw_others_work();
+    int idle_after = tw_idle_after(others_work);
+    bool can_be_idle = idle_after >= 0 && (ms < 0 || idle_after < ms);
+    tw_unlock_tasks();
+    tw_outside_begin();
+    tw_check_outside();
+    found = poll(asker.asked, count + has_alarm, can_be_idle ? idle_after : ms);
+    *error = tw_errno();
+    tw_outside_end();
+    tw_lock_tasks();
+    if (found || !can_be_idle) break;
+    if (!others_work && !tw_others_work()) {
+      tw_unlock_tasks();
+      tw_use_idle_time(work_has_come);
+      tw_lock_tasks();
+    }
+    ms = ms_until(until);
+  }
   asker.waits = false;
   asker.until = 0;
   asker.count = 0;
@@ -491,11 +517,7 @@ static void ask_the_system(void) {
   do {
     struct tw_wait *next = heap_count ? heap[0] : 0;
     int ms = tw_somebody_is_ready() ? 0 : -1;
-    if (next && ms) {
-      // A little longer rather than a little shorter.
-      uint64_t now = tw_nanoseconds(), left = !next->pauses && next->until > now ? (next->until - now + MS - 1) / MS : 0;
-      ms = left > INT32_MAX ? INT32_MAX : (int)left;
-    }
+    if (next && ms) ms = next->pauses ? 0 : ms_until(next->until);
     check_books();
     int found = 0, error = 0;
     uint32_t count = source_count;

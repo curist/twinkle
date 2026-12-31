@@ -264,6 +264,28 @@ use lib.words.{joined, split as cut}
 
 // Says it.
 fn hello(name: String) String { path.join("${joined("{")} {", "\"${name}") }
+
+type Named = .{ name: String }
+
+most := 2
+
+// Only `"${..}"` uses it.
+fn to_string(n: Named) String { hello(n.loud()) }
+
+fn loud(n: Named) String { n.name }
+
+pub fn shown(name: String) String { "${Named.{ name }}" }
+
+// Its variables and texts are not what the tests have under these names.
+pub fn other(names: Vector<String>) String {
+  again := names.map(fn(case_of) { case_of })
+  for i in 0..most { println("\${${i}") }
+  for (counted, limit) in again.map(fn(n) { (n, 1) }) { println("${counted} said ${limit}") }
+  case names.first() {
+    .Some(assert) => assert,
+    .None => "said",
+  }
+}
 '''
 
 TESTS_BESIDE = r'''
@@ -271,9 +293,30 @@ TESTS_BESIDE = r'''
 use @std.testing.assert
 use lib.words.{counted}
 
+type Case = .{ name: String, said: String }
+
+// Only `==` uses it.
+fn eq(a: Case, b: Case) Bool { counted(a.name) == counted(b.name) }
+
+cases: Vector<Case> = [
+  .{ name: "a", said: "}" },
+]
+
+limit := 1
+fn case_of(n: Int) String { cases[n].name }
+
+fn said(name: String) String {
+  again(name)
+}
+fn again(name: String) String { if name == "" { said("a") } else { hello(name) } }
+
 // The bracket in the name closes nothing.
 test "a } and \" {" {
-  try assert.equal(hello("a"), "}${counted("{")}")
+  try assert.equal(said("a"), "}${counted("{")}")
+  try assert.is_true(cases[0] == cases[0])
+  try assert.equal(most, 2)
+  try assert.equal(loud(Named.{ name: case_of(limit) }), "a")
+  try assert.equal(to_string(Named.{ name: "a" }), hello("a"))
 }
 
 test r"cut \" {
@@ -302,6 +345,10 @@ def test_tests_next_to_the_code_are_no_part_of_the_compiler(p):
             raise AssertionError(f'this is taken for the same:\n{other}')
     if made_of(CODE + TESTS_BESIDE + '\nfn more() Int { 1 }\n') == code:
         raise AssertionError('a function behind the tests is not noticed')
+    if made_of(CODE + TESTS_BESIDE + '\nfn more() String { said("a") }\n') == code:
+        raise AssertionError('a function that the code uses is taken for one of the tests')
+    if made_of((CODE + TESTS_BESIDE).replace('hello(n.loud())', 'n.loud()')) == code:
+        raise AssertionError('a method that only syntax calls is taken for one of the tests')
     # The compiler says what is wrong with a mistake, so that is not for this to do.
     made_of(CODE + TESTS_BESIDE + 'fn (')
 
@@ -533,7 +580,7 @@ MISTAKES = [
      'tools/generate_core_lib.py', 'without_tests((folder / name).read_text(encoding="utf-8"))',
      '(folder / name).read_text(encoding="utf-8")'),
     (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/without_tests.py', ' and not names & in_rest',
+     'tools/without_tests.py', ' and not names & needed',
      ''),
     (test_tests_next_to_the_code_are_no_part_of_the_compiler,
      'tools/without_tests.py', "    if source[i] != '\"':\n",
@@ -542,8 +589,26 @@ MISTAKES = [
      'tools/without_tests.py', '    except IndexError:',
      '    except KeyError:'),
     (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/without_tests.py', '        rest += source[at:start]',
-     '        rest = source[at:start]'),
+     'tools/without_tests.py', '            following += uses.get(word, ())',
+     '            pass'),
+    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
+     'tools/without_tests.py', '                uses.setdefault(each, {name}).update({name} | words_in(codes[i]))',
+     '                pass'),
+    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
+     'tools/without_tests.py', "[private[i]] + ['.' + private[i]] * code.startswith('fn ')",
+     '[private[i]]'),
+    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
+     'tools/without_tests.py', "r'(?:(?<=\\.\\.)|(?<!\\.)\\.?)\\b",
+     "r'(?<!\\.)\\.?\\b"),
+    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
+     'tools/without_tests.py', "i += 2 if code[i] == '\\\\' else 1",
+     'i += 1'),
+    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
+     'tools/without_tests.py', "if not any(start <= word.start() < end for start, end in hidden.get(word[0], ()))",
+     'if True'),
+    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
+     'tools/without_tests.py', 'if i in private and i not in always else set()',
+     'if False else set()'),
     (test_a_library_file_that_is_gone_is_gone_from_the_compiler,
      'Makefile', 'boot/lib/module/core_lib.tw: FORCE',
      'boot/lib/module/core_lib.tw: $(CORE_LIB_SRCS)'),

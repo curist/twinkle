@@ -2,8 +2,9 @@
 //! which imports are only for them, and what a file with tests may not have.
 
 use compiler.ast.{FunctionDecl, ImportItem, Item, Module, UseDecl}
+use compiler.contracts
 use compiler.imports
-use compiler.query.names_used.{names_used}
+use compiler.query.names_used.{ItemNames, names_used}
 use lib.query.keys
 use lib.source.diagnostics as diag
 use lib.source.diagnostics.{DiagKind}
@@ -137,7 +138,7 @@ pub fn first_statement(module: Module) Span? {
 pub type Namespaces = fn(UseDecl) Vector<String>
 
 /// The module of the file at `path` as a program with `tests` contains it: without the other
-/// tests and the imports that only these use. There is none if that is the same module.
+/// tests and what only these use. There is none if that is the same module.
 pub fn with_tests(module: Module, path: String, tests: Tests, namespaces: Namespaces) Module? {
   names: Vector<String> = case tests {
     .All => return .None,
@@ -156,8 +157,8 @@ pub fn with_tests(module: Module, path: String, tests: Tests, namespaces: Namesp
   }
 
   only := used_only_by(module, is_out, namespaces)
-  module.items = collect item in module.items {
-    if is_out(item) {
+  module.items = collect item, i in module.items {
+    if only.items.has(i) {
       continue
     }
 
@@ -192,32 +193,137 @@ pub fn imports_for_tests(module: Module, namespaces: Namespaces) Vector<UseDecl>
   }
 }
 
-// The names that some items of a module use, and those that the rest uses.
-type UsedBy = .{ some: Dict<String, Bool>, rest: Dict<String, Bool>, namespaces: Namespaces }
+// What some tests of a module use and nothing else does. `items` has the tests, and the private
+// declarations that only they lead to, by their place in the module. `names` are used in
+// these, and `rest` in all others.
+type OnlyUsed = .{
+  items: Dict<Int, Bool>,
+  names: Dict<String, Bool>,
+  rest: Dict<String, Bool>,
+  namespaces: Namespaces,
+}
 
-fn used_only_by(module: Module, is_one: fn(Item) Bool, namespaces: Namespaces) UsedBy {
-  used := UsedBy.{ some: Dict.new(), rest: Dict.new(), namespaces }
+fn used_only_by(module: Module, is_one: fn(Item) Bool, namespaces: Namespaces) OnlyUsed {
+  names := names_used(module)
+  uses := declarations_used(module, names)
+  tests := collect item, i in module.items {
+    if !is_one(item) {
+      continue
+    }
 
-  for names, i in names_used(module) {
-    for name in names {
-      if is_one(module.items[i]) {
-        used.some[name] = true
+    i
+  }
+  from_tests := reached(uses, tests)
+
+  // What nothing uses at all is checked and in the program like anything else.
+  needed := reached(
+    uses,
+    collect item, i in module.items {
+      if from_tests.has(i) and !can_be_used_unseen(module, item) {
+        continue
+      }
+
+      i
+    },
+  )
+  only := OnlyUsed.{ items: Dict.new(), names: Dict.new(), rest: Dict.new(), namespaces }
+
+  for used, i in names {
+    if !needed.has(i) {
+      only.items[i] = true
+    }
+
+    for name in used.names {
+      if needed.has(i) {
+        only.rest[name] = true
       } else {
-        used.rest[name] = true
+        only.names[name] = true
       }
     }
   }
 
-  used
+  only
 }
 
-fn has_only(used: UsedBy, names: Vector<String>) Bool {
-  names.any(fn(name) { used.some.has(name) }) and !names.any(fn(name) { used.rest.has(name) })
+// The declarations of the module that each item uses, by their places. No types are known here, so
+// `x.f` uses each function `f`. A type uses its methods for `==`, `"${..}"` and
+// other syntax, which nothing names.
+fn declarations_used(module: Module, names: Vector<ItemNames>) Vector<Vector<Int>> {
+  by_name: Dict<String, Vector<Int>> = Dict.new()
+  functions: Dict<String, Vector<Int>> = Dict.new()
+  by_type: Dict<String, Vector<Int>> = Dict.new()
+
+  for item, i in module.items {
+    for name in item.declared_names() {
+      by_name[name] = .unwrap_or([]).append(i)
+    }
+
+    case item {
+      .Function(decl) => {
+        functions[decl.name] = .unwrap_or([]).append(i)
+
+        case (contracts.is_method_of_contract(decl.name), module.method_owner(decl)) {
+          (true, .Some(owner)) => by_type[owner] = .unwrap_or([]).append(i),
+          _ => {},
+        }
+      },
+      _ => {},
+    }
+  }
+
+  at := fn(places: Dict<String, Vector<Int>>, found: Vector<String>) {
+    found.flat_map(fn(name) {
+      places[name].unwrap_or([])
+    })
+  }
+  collect item, i in module.items {
+    own_type := case item {
+      .Type(decl) => at(by_type, [decl.name]),
+      _ => [],
+    }
+    at(by_name, names[i].names).concat(at(functions, names[i].behind_dots)).concat(own_type)
+  }
 }
 
-// The import without the names that only the first items use. One that nothing uses stays, as it
+fn reached(uses: Vector<Vector<Int>>, from: Vector<Int>) Dict<Int, Bool> {
+  seen: Dict<Int, Bool> = Dict.new()
+  next := from
+
+  for !next.is_empty() {
+    i := next[next.len() - 1]
+    next = .drop_last()
+
+    if !seen.has(i) {
+      seen[i] = true
+      next = .concat(uses[i])
+    }
+  }
+
+  seen
+}
+
+// Whether there can be uses that no name in the module tells of: in other modules, or by the syntax for a
+// value of a type that is from elsewhere.
+fn can_be_used_unseen(module: Module, item: Item) Bool {
+  case item {
+    .Type(decl) => decl.is_pub,
+    .Function(decl) => decl.is_pub
+      or contracts.is_method_of_contract(decl.name) and !decl.params.is_empty()
+      and module.method_owner(decl).is_none(),
+    .ExternFunction(decl) => decl.is_pub,
+    .ExternType(decl) => decl.is_pub,
+    .Stmt(.Let(ls)) => ls.is_pub,
+    _ => false,
+  }
+}
+
+fn has_only(used: OnlyUsed, names: Vector<String>) Bool {
+  names.any(fn(name) { used.names.has(name) }) and !names.any(fn(name) { used.rest.has(name) })
+}
+
+// The import without the names that only the tests use. One that nothing uses stays, as it
 // does in a file without tests.
-fn without_them(used: UsedBy, decl: UseDecl) UseDecl? {
+fn without_them(used: OnlyUsed, decl: UseDecl) UseDecl? {
   items: Vector<ImportItem> = case decl.items {
     .Some(items) => items,
     .None => {

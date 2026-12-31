@@ -9,21 +9,43 @@ list that does not have to. --write writes the list anew, for a look at what cha
 
 Once on one thread and once on all processors, where many tests run at the same time. And both again where each collection
 fills the memory that it freed and checks all objects (tools/native/twinkle_heap.c).
+
+Files, programs and connections are open beside each other here as nowhere else, so these programs know who has each number of a file
+(system/numbers.h). They also write down why connections broke, which a failure then shows.
+
+With one thread a turn never ends because of the time, and each step of a test can wait for a long step of all others. macOS forgets a
+connection 60 s after one side has closed it, and the other side gets an error in place of the end. A server of `@std.http` closes one whose client
+says nothing for 30 s. So whoever has connections runs alone.
 """
 import argparse
+import glob
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, IN_ORDER, ROOT, builder, limited, natively, not_killed
+from check import HERE, IN_ORDER, ROOT, builder, included, limited, natively, not_killed
 
 LIST = f'{HERE}/tests_that_run_wasm.txt'
 HEAD = '# Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.\n'
-BUILDS = {'one thread': [IN_ORDER], 'all processors': []}
+BUILDS = {'one thread': [IN_ORDER, *included('numbers.h')], 'all processors': included('numbers.h')}
+CONNECTS = re.compile(r'\b(?:net\.(?:listen|connect)|http\.start)\(')
 RUNS_WASM = 'trap: a native program does not run Wasm'
+
+
+def connected_beside_others(main):
+    """The suites with connections that do not run alone, by the text of boot/tests/main.tw."""
+    with_connections = {os.path.basename(path)[:-3] for path in glob.glob(f'{ROOT}/boot/tests/suites/*.tw') if CONNECTS.search(read(path))}
+    alone = re.search(r'^alone := \[(.*?)^\]', main, re.M | re.S)
+    return sorted(with_connections - set(re.findall(r'(\w+)\.suite\(\)', alone[1])))
+
+
+def read(path):
+    with open(path, encoding='utf-8') as f:
+        return f.read()
 
 
 def main():
@@ -33,6 +55,13 @@ def main():
     args = p.parse_args()
     # The tests read some variables themselves.
     clean = {k: v for k, v in os.environ.items() if not k.startswith('TWK_TEST')}
+    tests = read(f'{ROOT}/boot/tests/main.tw')
+    if beside := connected_beside_others(tests):
+        print(f'FAILED these have connections and do not run alone: {", ".join(beside)}')
+        return 1
+    if connected_beside_others(tests.replace('  stdlib_net_suite.suite(),\n', '')) != ['stdlib_net_suite']:
+        print('FAILED nobody notices a suite with connections that does not run alone')
+        return 1
     failed = 0
     with tempfile.TemporaryDirectory() as folder:
         environment = {**clean, 'TWK': args.twk}
@@ -42,12 +71,13 @@ def main():
             subprocess.run([f'{HERE}/build.sh', f'{folder}/c', '-o', f'{folder}/{name}', *options], check=True, cwd=ROOT, env=environment)
 
         def run_with(name, environment):
+            broken = f'{folder}/{uuid.uuid4()}'
             # Not a variable of the environment, because a container gets only some of them.
-            command = ['env', 'TWK_TEST_IN_TASKS=1', 'NO_COLOR=1', f'{folder}/{name}', '--verbose']
+            command = ['env', 'TWK_TEST_IN_TASKS=1', f'TW_SHOW_BROKEN={broken}', 'NO_COLOR=1', f'{folder}/{name}', '--verbose']
             done = subprocess.run(limited(natively(command), 1200), capture_output=True, text=True, errors='replace', cwd=ROOT,
                                   stdin=subprocess.DEVNULL, env={**clean, **environment})
             not_killed(done.returncode)
-            return done
+            return done, read(broken) if os.path.exists(broken) else ''
 
         # The tests make billions of objects, so there are thousands of collections without asking for more.
         modes = {f' on {name}{checked}': (name, environment) for checked, environment in (('', {}), (', each collection checked', {'TW_GC_CHECK': '1'}))
@@ -55,7 +85,7 @@ def main():
         # Two at a time, one of which has a single thread.
         with ThreadPoolExecutor(2) as pool:
             runs = list(pool.map(lambda x: run_with(*x), modes.values()))
-        for mode, run in zip(modes, runs):
+        for mode, (run, broken) in zip(modes, runs):
             total = re.search(r'^Ran (\d+) tests: (\d+) passed(?:, (\d+) failed)?$', run.stdout, re.M)
             if not total or run.returncode != 1 or run.stderr:
                 print(f'FAILED the tests do not come to their end{mode}: exit code {run.returncode}\n{run.stdout[-2000:]}\n{run.stderr[-2000:]}')
@@ -75,6 +105,8 @@ def main():
                 problems.append('not all failures are found in what the tests print, or two have the same name')
             for problem in problems:
                 print(f'FAILED {problem}')
+            if problems and broken:
+                print(f'Connections that broke meanwhile, also those that a test breaks:\n{broken}', end='')
             print(f'{total[1]} tests{mode}: {total[2]} passed, {len(wasm)} need Wasm, {len(problems)} problems', flush=True)
             failed += len(problems)
     return 1 if failed else 0

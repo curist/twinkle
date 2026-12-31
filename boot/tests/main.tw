@@ -347,7 +347,6 @@ suites := [
   stdlib_buffer_suite.suite(),
   stdlib_math_suite.suite(),
   stdlib_host_suite.suite(),
-  stdlib_net_suite.suite(),
   stdlib_testing_suite.suite(),
   source_places_suite.suite(),
   source_suite.suite(),
@@ -476,7 +475,6 @@ suites := [
   stdlib_http_client_suite.suite(),
   stdlib_http_connection_suite.suite(),
   stdlib_http_parser_suite.suite(),
-  stdlib_http_server_suite.suite(),
   stdlib_http_writer_suite.suite(),
   utf16_suite.suite(),
   line_index_suite.suite(),
@@ -578,8 +576,12 @@ suites := [
   native_build_suite.suite(),
 ]
 
-// These change for the whole program into how many tasks the compiler divides its work.
+// Those with connections: a turn of another test can take many seconds, and macOS forgets a connection a minute after one side has closed it.
+// A server closes one whose client says nothing for half a minute.
+// The other ones change for the whole program into how many tasks the compiler divides its work.
 alone := [
+  stdlib_net_suite.suite(),
+  stdlib_http_server_suite.suite(),
   parts_suite.suite(),
   parts_turns_suite.suite(),
   parts_output_suite.suite(),

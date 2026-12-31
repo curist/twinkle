@@ -75,13 +75,15 @@ bool tw_was_deep(const struct tw_state *stack) {
 
 // New memory at the same addresses takes the place of the old one, or a program would hold for ever what a deep recursion once needed. The
 // page tables go too.
-void tw_empty_stack(struct tw_state *stack) {
-  char *from = tw_start_of_stack(stack), *to = (char *)(stack + 1) - TW_KEPT_DEPTH;
+static void empty_up_to(struct tw_state *stack, char *to) {
+  char *from = tw_start_of_stack(stack);
   if (mmap(from, (size_t)(to - from), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED, -1, 0) != from) {
     tw_die("the system gives no new memory for a stack");
   }
   tw_leave_out_of_dumps(from, (size_t)(to - from));
 }
+void tw_empty_stack(struct tw_state *stack) { empty_up_to(stack, (char *)(stack + 1) - TW_KEPT_DEPTH); }
+void tw_empty_unused_stack(struct tw_state *stack) { empty_up_to(stack, (char *)((uintptr_t)stack & -(uintptr_t)sysconf(_SC_PAGESIZE))); }
 
 // ── Overflows ─────────────────────────────────────────────────────────────────────────────
 

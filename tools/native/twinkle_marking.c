@@ -88,6 +88,18 @@ void tw_mark(int64_t heap) {
   tw_collector_end_trace(heap);
 }
 
+bool tw_mark_in_steps(int64_t heap, bool (*goes_on)(void)) {
+  int64_t marker = tw_collector_marker(heap, 0);
+  tw_collector_begin_trace(heap);
+  while (tw_collector_trace_some(heap, marker, TW_IN_ONE_STEP)) {
+    if (goes_on()) continue;
+    tw_collector_give_up(heap);
+    return false;
+  }
+  tw_collector_end_trace(heap);
+  return true;
+}
+
 const char *tw_forgotten_in_marking(const struct tw_thread *t) {
   if (t->has_objects) return "a thread has objects to mark, and nobody told it";
   if (marking.heap && t == tw_stopper && !marking.have_objects) return "a thread waits until all is marked, and nobody told it that it is";
