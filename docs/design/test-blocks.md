@@ -130,45 +130,64 @@ reports that case, because a program could rely on such a statement.
 
 ## Native tests
 
-`twk test` of the native version builds the test program with the C compiler, through the store of all native builds, and starts it once. That process prepares
-the values of the modules, splits (`fork`) for each test, and waits. It is all in `tools/native/twinkle_tests.c`. Only programs that `twk test` builds use it.
+`twk test` of the native version builds the test program with the C compiler, through the store of all native builds, and starts it once. That process makes
+the values of the modules, splits (`fork`) for each test, and waits. It is all in `tools/native/twinkle_tests.c`, and only programs that `twk test` builds use it.
+The report is the same as on Wasm, and `boot/commands/test.tw` writes both.
 
-**What is prepared: all up to the first thing that reaches outside.** The program makes its values as always. Before the first call that asks or changes anything
-outside of its own memory, it stops and splits, at the latest when it asks for the number of the test. Each test goes on right there, in the middle of that call. So
-an effect happens once in each test, as on Wasm, and nothing has to be forbidden or found out by reading the program. A module that opens a file for a value only makes the tests
-dearer: what comes after that is done again by each of them. Outside are
+**What is made once: all up to the first thing that reaches outside.** The program makes its values as always. Before the first call that can have an effect outside
+of its own memory it splits, at the latest when it asks for the number of the test. Each test goes on right there, in the middle of that call. So an effect happens once in each
+test, as on Wasm, and nothing has to be forbidden. A module that writes a file for a value only makes the tests dearer: each of them makes again what comes after that.
 
-| | |
-| --- | --- |
-| Files, input, connections, other programs, calls of C | All that may wait goes through `tw_outside_begin`, which is where the program splits |
-| Printing | It would appear in no test, or in one |
-| The time and random numbers | Two tests would get the same ones |
-| Starting a task | It would be a thread, and a split takes only one along. So until then there is none: none for tasks, none that watches them, and marking only uses those that are there |
-| The end of the program, also with an error | Each test fails with it, as on Wasm |
+**What may come before the split** has to follow one rule: *it changes nothing, and all tests that start at the same moment get the same answer.* That holds for calculations, the
+arguments, the environment, and for reading files and folders. The names of these functions are in one list, `harmless` in `boot/compiler/codegen/c/host.tw`, each with its reason. The
+generated code asks before each call of any other function of the host, and before each call of C. So nobody can forget a new function: without a reason in the list it splits.
+Some things the runtime knows better:
 
-Arguments, variables of the environment, the current folder and the number of processors do not change while a program runs, and are no reason to split.
+- A file that is none, such as a pipe, a device or what is below `/proc`, can say something else to each who asks. The program splits before it reads one.
+- The end of the program, also with an error, splits first: then each test fails with it, as on Wasm.
+- A task would be a thread, and only the thread that splits lives on in the other process. So the program splits before the first task. While the values are made, a program that
+  asks how many tasks can run at the same time gets 1. The compiler then works without tasks, so our own tests get the prelude for nothing.
 
-**After the split** the test is a process with one thread, which has all of the memory. New for it are its output, an empty input, the stack for the handler of faults (macOS forgets it),
-the clock of `time.now`, and the random numbers that were fetched and not used. No lock is taken when the program splits, since nobody goes outside with one.
+When it splits, the program makes sure that it never had a second thread, that no collection is under way, that it holds no lock, and that nothing printed is left in a buffer. If not, it ends with a
+message that says "internal".
 
-**Output.** Each test gets one new file without a name for all that it prints, as other programs do that a program starts. So nobody has to read it in time, and a process that a test leaves behind can keep it
-open without anybody waiting. When an error ends the test, the place in the file is noted from which on it is the report. That note, and one that the test has reached its right end, are in a page of memory that the
-test shares with the process that waits. A test has only passed with that note: a library of C that calls `exit(0)` makes it fail.
+A value of a module is therefore made before any test runs, and does not see what a test writes to a file. On Wasm it does if that test ran before, but tests must not count on their order.
 
-**Waiting.** The process that splits sleeps until a test has ended, somebody interrupts it, or `twk` is gone. It never looks at the clock. It sends each result to `twk` through a pipe, and `twk` puts
+**After the split** the test is a process with one thread and all of the memory. Its output is new, its input is empty, signals do what they do in a new program, and the random numbers that were fetched and not
+used are thrown away. Shared by all tests are the secrets for the hashes of dicts, which are made at the start. No program can see them. `time.now` counts from the start of the program that split.
+
+**Output.** Each test gets a new file without a name for all that it prints, and so do the programs that it starts. Nobody has to read it in time, and nobody waits for its end.
+When an error ends the test, the place in the file is noted from which on it is the report. That note, and one that the test has reached its right end, are in a page of memory that it
+shares with the process that waits. A test has only passed with that note: a library of C that calls `exit(0)` makes it fail. If the system kills a test, what was in the buffer of the program is lost.
+
+**Processes that a test leaves behind** go on, on macOS and on Linux, as they do on Wasm. The report does not wait for them, and does not show what they print later. If somebody interrupts the
+tests, they are ended with them: a test and all that it starts are one group of processes.
+
+**Waiting.** The process that split sleeps until a test has ended, somebody interrupts it, or `twk` is gone. It never looks at the clock. It sends each result to `twk` through a connection, and `twk` puts
 them in the order of the source. In the last two cases it ends the tests that run, and `twk` says which these were.
 
-**Memory.** As many tests run at a time as the program may use processors. Together they may have what one program has: each gets the usual limit divided by their number. `TW_HEAP_MB` is for each of them.
-Marks are in tables beside the objects, so a collection copies those and not the objects.
+**A test without an end** does not keep others from running: they use the other processors. The report shows what comes before it, and then waits, since there is no limit of time. Ctrl-C, or the signal of a server
+for builds that has waited long enough, names it. `ulimit -t 60` before `twk test` is a limit of processor time for each test, which does not depend on what else the machine does. A test that reaches it fails, and the
+others are right.
 
-**Test programs,** such as those in `[test].entries`, are one test each. They print directly to the output of `twk`.
+**Memory and processors.** As many tests run at a time as the program may use processors, or one for each test if there are fewer. Together they may have what one program has, half of the memory: each gets its share, and
+the message of a full memory says so. With 10 processors and 24 GB that is 1.2 GB for a test, with 4 and 16 GB it is 2 GB. A test that compiles a file of the compiler needs about 0.1 GB. `TW_HEAP_MB` is for each test. The processors are shared
+in the same way, so a test starts fewer threads. Marks are in tables beside the objects, so a collection copies those and not the objects that all share.
+
+**What it costs.** An empty test takes about a million instructions. One that compiles a small program takes 60 million, and would take 240 million if it had to make the values of the modules itself.
+
+**Test programs,** such as those in `[test].entries`, are one test each, and work in the same way. They print directly to the output of `twk`.
+
+**Tests that run Wasm** themselves, with `proc.run_wasm`, fail natively with the message that every native program gives there.
+
+`tools/native/tests_check.py` checks all this, with mistakes that have to be noticed.
 
 ## Steps
 
 1. **Done.** The syntax, in the parser, formatter, checker, linter, editor and both grammars. Stage0 reads over it. Builds leave the blocks and their imports out
 2. **Done, but for the folder for temporary files.** `twk test` finds the files, chooses before compiling, and runs each test in an instance of its own on Wasm.
    The instances are in a process beside `twk`, see [the host interface](../internals/host-abi.md#tests)
-3. Native `twk test`, with a split for each test and as many at the same time as there are processors. Needs the scheduler
+3. **Done.** Native `twk test`, with a split for each test and as many at the same time as there are processors
 4. A chapter in the guide on how to write a good test. Move the suites of the compiler whose tests belong to one file
 
 ## Others

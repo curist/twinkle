@@ -1,0 +1,111 @@
+//! What a test has for itself, for tests_check.py, which makes the pipes that these tests read and write. All values here are made before the program splits.
+
+use @std.fs
+use @std.math
+use @std.testing.assert
+
+extern "c" c from "native/calls.h" {
+  fn end_by_signal()
+  fn end_by_abort()
+  fn end_in_c()
+  fn leave_a_process() Int
+}
+
+count := Cell.new(0)
+
+// The secret for its hashes is made at the start, and random numbers may be left then.
+numbers: Dict<String, Int> = Dict.new().set("one", 1)
+
+// Reading a file is no reason to split.
+config := fs.read_text("twinkle.toml").unwrap_or("")
+
+fn say(name: String, times: Int) {
+  for i in 0..times {
+    println("${name} ${i}")
+  }
+}
+
+fn tell(place: String) {
+  fs.write_text(place, "x").unwrap()
+}
+
+fn wait_for(place: String) {
+  _ := fs.read_text(place).unwrap()
+}
+
+fn own_folder() String {
+  folder := fs.make_temp_dir().unwrap()
+  fs.remove(folder).unwrap()
+  folder
+}
+
+// The second one goes on when the first one has made its change.
+test "changes a value" {
+  try assert.equal(count.get(), 0)
+  count.set(5)
+  tell("changed")
+}
+
+test "sees the value from before" {
+  wait_for("changed")
+  try assert.equal(count.get(), 0)
+  try assert.is_true(config.contains("tests"))
+  try assert.equal(numbers["one"], .Some(1))
+}
+
+// Each needs the other one, so they run at the same time.
+test "meets another" {
+  tell("one")
+  wait_for("two")
+}
+
+test "is met" {
+  wait_for("one")
+  tell("two")
+}
+
+test "prints much" {
+  say("much", 20000)
+}
+
+test "prints as well" {
+  say("well", 20000)
+}
+
+test "a random number" {
+  println(math.random())
+}
+
+test "another random number" {
+  println(math.random())
+}
+
+// Two tests at the same time get two of these, also if the first one is gone already.
+test "a new folder" {
+  println(own_folder())
+}
+
+test "another new folder" {
+  println(own_folder())
+}
+
+test "a signal" {
+  c.end_by_signal()
+}
+
+test "an abort in C" {
+  println("before")
+  c.end_by_abort()
+}
+
+test "an end in C" {
+  c.end_in_c()
+}
+
+test "leaves a process" {
+  println("started ${c.leave_a_process()}")
+}
+
+test "the last one" {
+  println("still here")
+}

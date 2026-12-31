@@ -560,7 +560,15 @@ static char *tw_take_all(int fd, size_t *length) {
   return bytes;
 }
 
+// A program with tests reads usual files before it splits (host.tw names these functions as harmless). Anything else can say something different to each
+// who asks. So can the files below /proc, which claim to be usual and empty.
+static void tw_before_reading(const char *path) {
+  struct stat info;
+  if (TW_UNLIKELY(tw_prepares_tests) && !stat(path, &info) && (!S_ISREG(info.st_mode) || !info.st_size)) tw_reaches_outside("a special file");
+}
+
 static int tw_read_whole(const char *path, char **bytes, size_t *length) {
+  if (path) tw_before_reading(path);
   tw_need_room();
   return path ? TW_OUTSIDE(tw_read_file(path, bytes, length)) : TW_NO_PATH;
 }

@@ -1250,6 +1250,9 @@ new name to a value: an expression statement, a loop, `defer`, `return`, a rebin
 starts the program anew, and would run such a statement too. Bindings such as `limit := 10` are allowed,
 whatever computes the value.
 
+**Tests stand alone.** Each one sees the values of modules as if it had started the program itself, at the same moment as all others. So it
+sees nothing that another one changed in memory, and must not count on what another one did outside, such as in a file. The order in which tests run is not fixed, and they can run at the same time.
+
 **Programs have no tests.** `twk build`, `twk run` and all else that makes a program leave test blocks out, and with
 them each import that only tests use, and what it brings in. So an import with a statement that the program relies on has to be
 used outside of tests too (`twk lint` reports it as `import-only-for-tests`). `twk check`, the linter and the editor look at

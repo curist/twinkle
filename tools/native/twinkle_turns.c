@@ -167,4 +167,5 @@ void tw_watch_turns(void) {
 
 #endif
 
-int64_t rt_task__parallelism(void) { return tw_most_threads(); }
+// What tests share is made without tasks: a program with threads cannot split (twinkle_tests.c).
+int64_t rt_task__parallelism(void) { return tw_prepares_tests ? 1 : tw_most_threads(); }

@@ -61,6 +61,7 @@ TOGETHER = {
     'output': ([f'{HERE}/output_check.py'], {}),
     'exit': ([f'{HERE}/exit_check.py'], {}),
     'run': ([f'{HERE}/run_check.py'], {}),
+    'tests': ([f'{HERE}/tests_check.py'], {}),
     'net': ([f'{HERE}/net_check.py'], {}),
     'waits': ([f'{HERE}/wait_check.py'], {}),
     'wake_model': ([f'{HERE}/wake_model.py'], {}),
