@@ -140,10 +140,22 @@ fn test_collections_give_the_same_as_wasm() Result<Void, String> {
       "27",
       "1341104507447624",
       "9081392082810306660",
+      "0",
+      "trap",
+      "trap",
+      "trap",
       "host_twinkle_runtime_f64_to_string",
       "host_Math_sin",
     ],
   )
+}
+
+fn test_indices_give_the_same_as_wasm() Result<Void, String> {
+  expected := collections.at_indices.map(fn(c) {
+    (_, result) := c
+    result
+  })
+  check_programs(collections.source, collections.cases_at_indices(), expected)
 }
 
 fn test_instructions_by_hand() Result<Void, String> {
@@ -151,7 +163,9 @@ fn test_instructions_by_hand() Result<Void, String> {
   program := native_programs.program(compiled.functions)
   for c in by_hand.calls {
     call := "${c.function} with value ${c.value}"
-    (_, outcome) := native_programs.started(compiled, program).run_in(program, c.function, [.I(c.value)])
+    (_, outcome) := native_programs
+      .started(compiled, program)
+      .run_in(program, c.function, [.I(c.value)])
     case outcome {
       .Gives(results) => case c.gives {
         .Some(n) => try assert.ok(results[0].same(.I(n)), call),
@@ -448,6 +462,7 @@ pub fn suite() runner.Suite {
     .test("programs give the same as Wasm", test_programs_give_the_same_as_wasm)
     .test("records give the same as Wasm", test_records_give_the_same_as_wasm)
     .test("collections give the same as Wasm", test_collections_give_the_same_as_wasm)
+    .test("indices give the same as Wasm", test_indices_give_the_same_as_wasm)
     .test("instructions by hand", test_instructions_by_hand)
     .test("traps", test_traps)
     .test("known divisors", test_known_divisors)

@@ -46,7 +46,7 @@ fn test_programs() Result<Void, String> {
   for program in [
     (numbers.source, numbers.cases),
     (records.source, records.cases),
-    (collections.source, collections.cases),
+    (collections.source, collections.cases.concat(collections.cases_at_indices())),
     (many_arguments.source, many_arguments.cases),
   ] {
     (source, cases) := program

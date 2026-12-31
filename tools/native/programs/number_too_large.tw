@@ -1,0 +1,9 @@
+// The largest number that fits where the runtime takes 32 bits, and the one behind it.
+fn room(n: Int) Int {
+  c: Channel<Int> = Channel.bounded(n)
+  _ := c.send(5)
+  n
+}
+
+println(room(2147483647))
+println(room(2147483648))

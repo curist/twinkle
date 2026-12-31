@@ -1,0 +1,8 @@
+fn byte(s: String, i: Int) Int {
+  s[i].to_int()
+}
+
+println(byte("abc", 2))
+
+// Its lower half is 1, which would be in the string.
+println(byte("abc", 4294967297))

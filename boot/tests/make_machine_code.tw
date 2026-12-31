@@ -18,7 +18,11 @@ use tests.helpers.run_ssa.{Number, Outcome, Program}
 
 source := "${numbers.source}${records.source}${collections.source}${many_arguments.source}"
 
-cases := numbers.cases.concat(records.cases).concat(collections.cases).concat(many_arguments.cases)
+cases := numbers.cases
+  .concat(records.cases)
+  .concat(collections.cases)
+  .concat(collections.cases_at_indices())
+  .concat(many_arguments.cases)
 
 random_inputs: Vector<Vector<Number>> = [
   [.I(5), .I(-3), .F(2.5), .I(1)],

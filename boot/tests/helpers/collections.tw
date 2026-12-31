@@ -42,6 +42,10 @@ pub source: String =
   \\}
   \\fn at_index(n: Int, i: Int) Int { numbers_in(n)[i] }
   \\fn at_index_of_names(n: Int, i: Int) Int { (collect k in 0..n { joined(k) })[i].len() }
+  \\fn sevens(n: Int) Int { Vector.make(n, 7).len() }
+  \\fn byte_at(n: Int, i: Int) Int { joined(n)[i].to_int() }
+  \\fn byte_if_there(n: Int, i: Int) Int { joined(n).get(i).map(fn(b) { b.to_int() }).unwrap_or(-1) }
+  \\fn name_if_there(n: Int, i: Int) Int { (collect k in 0..n { joined(k) }).get(i).map(fn(s) { s.len() }).unwrap_or(-1) }
   \\fn float_vector(n: Int) Float {
   \\  xs := collect i in 0..n { i.to_float() * 0.25 }
   \\  xs[n / 2] = -3.5
@@ -128,6 +132,54 @@ pub cases: Vector<Case> = [
   ints("last_calls", [9]),
   ints("higher", [45]),
   ints("dicts", [60]),
+  // The runtime takes the length as 32 bits, and not more than 2147483647.
+  ints("sevens", [0]),
+  ints("sevens", [-1]),
+  ints("sevens", [2147483648]),
+  ints("sevens", [4294967297]),
   .{ function: "of_float", args: [.F(1.1)] },
   .{ function: "mathematics", args: [.F(0.3)] },
 ]
+
+// Indices that are out of range: next to it, and at the ends of 32 and of 64 bits. The lower half of 4294967297 is 1.
+wrong_indices: Vector<Int> = [
+  -1,
+  10,
+  2147483647,
+  2147483648,
+  4294967295,
+  4294967296,
+  4294967297,
+  -4294967295,
+  9223372036854775807,
+  -9223372036854775807 - 1,
+]
+
+/// Calls with the first index, the last one, and all of `wrong_indices`, together with what comes out. `joined(4)` has 10 bytes, so
+/// the vectors have 10 elements too.
+pub at_indices: Vector<(Case, String)> = [
+  ("byte_at", 4, ("97", "98"), true),
+  ("byte_if_there", 4, ("97", "98"), false),
+  ("at_index", 10, ("-7", "74"), true),
+  ("at_index_of_names", 10, ("0", "24"), true),
+  ("name_if_there", 10, ("0", "24"), false),
+].flat_map(fn(what) {
+  (function, n, inside, traps) := what
+  (first, last) := inside
+  wrong := collect i in wrong_indices {
+    result := if traps {
+      "index ${i} out of bounds for length 10"
+    } else {
+      "-1"
+    }
+    (ints(function, [n, i]), result)
+  }
+  [(ints(function, [n, 0]), first), (ints(function, [n, 9]), last)].concat(wrong)
+})
+
+pub fn cases_at_indices() Vector<Case> {
+  at_indices.map(fn(c) {
+    (at, _) := c
+    at
+  })
+}

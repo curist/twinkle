@@ -1,0 +1,7 @@
+// The smallest number that fits where the runtime takes 32 bits, and the one before it.
+fn numbers(n: Int) Int {
+  Vector.make(n, 7).len()
+}
+
+println(numbers(0))
+println(numbers(-1))
