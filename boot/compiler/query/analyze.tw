@@ -451,14 +451,15 @@ type Found = .{
 
 type FoundOutcome = { Wrong(Vector<AnalysisDiag>), Unresolved, Correct(Vector<FinishedModule>) }
 
-// `env` is only there for the messages of errors in names.
+// `type_names` are those for the messages of `errors` and `taken`. A duplicate method that is only found among the modules of the
+// program needs none, since its message has the name of the type.
 type FoundNames = .{
   path: String,
   source: overlay.SourceText,
   errors: Vector<diag.DiagKind>,
   methods: Vector<OwnMethod>,
   taken: Vector<diag.DiagKind>,
-  env: ResolvedEnv?,
+  type_names: Dict<Int, String>,
 }
 
 // `env` is only there for the entry module.
@@ -509,7 +510,11 @@ fn found_in(result: UnitResult, entry: String) Found {
             interface: p.interface,
             own_types: own_types(p.env),
             unused_imports: p.unused_imports,
-            env: only_if(p.interface.path == entry, p.env),
+            env: if p.interface.path == entry {
+              .Some(p.env)
+            } else {
+              .None
+            },
           }
         },
       ),
@@ -521,19 +526,15 @@ fn found_in(result: UnitResult, entry: String) Found {
         errors: n.errors,
         methods: n.methods,
         taken: n.taken,
-        env: only_if(n.errors.len() + n.taken.len() > 0, n.env),
+        type_names: if n.errors.len() + n.taken.len() > 0 {
+          type_name_snapshot(n.env)
+        } else {
+          empty_type_names()
+        },
       }
     },
     lints: result.lints,
     spent: result.spent,
-  }
-}
-
-fn only_if(needed: Bool, env: ResolvedEnv) ResolvedEnv? {
-  if needed {
-    .Some(env)
-  } else {
-    .None
   }
 }
 
@@ -650,12 +651,11 @@ fn add_unit<T>(so_far: Analysis<T>, entry: String, checked: CheckedUnit<T>, keep
   // Which modules have a method on a type is only known here.
   unresolved: Vector<AnalysisDiag> = []
 
-  for names, i in found.names {
+  for names in found.names {
     errors := names.errors.concat(state.duplicate_methods(names)).concat(names.taken)
 
     if errors.len() > 0 {
-      env := names.env.unwrap_or_else(fn() { check_unit(unit).names[i].env })
-      unresolved = .concat(wrap_diags(names.source, "resolve", errors, type_name_snapshot(env)))
+      unresolved = .concat(wrap_diags(names.source, "resolve", errors, names.type_names))
     }
   }
 

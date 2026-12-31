@@ -193,26 +193,26 @@ fn test_rt_buf_module_shape() Result<Void, String> {
 }
 
 // ── runtime_modules tests ───────────────────────────────────────────
-fn test_runtime_modules_count() Result<Void, String> {
-  mods := runtime_modules([])
-  try assert.equal(mods.len(), 9)
-  .Ok
-}
-
 fn test_runtime_modules_namespaces() Result<Void, String> {
   mods := runtime_modules([])
   names := collect m in mods {
     m.namespace
   }
-  try assert.ok(names[0] == "rt.types", "first module should be rt.types")
-  try assert.ok(names[1] == "rt.str", "second module should be rt.str")
-  try assert.ok(names[2] == "rt.arr", "third module should be rt.arr")
-  try assert.ok(names[3] == "rt.dict", "fourth module should be rt.dict")
-  try assert.ok(names[4] == "rt.buf", "fifth module should be rt.buf")
-  try assert.ok(names[5] == "rt.core", "sixth module should be rt.core")
-  try assert.ok(names[6] == "codegen.intrinsics", "seventh module should be codegen.intrinsics")
-  try assert.ok(names[7] == "twinkle_raw", "eighth module should be twinkle_raw")
-  try assert.ok(names[8] == "twinkle_text", "ninth module should be twinkle_text")
+  try assert.equal(
+    names,
+    [
+      "rt.types",
+      "rt.str",
+      "rt.arr",
+      "rt.dict",
+      "rt.buf",
+      "rt.core",
+      "codegen.intrinsics",
+      "twinkle_raw",
+      "twinkle_text",
+      "twinkle_parallelism",
+    ],
+  )
   .Ok
 }
 
@@ -1434,8 +1434,10 @@ pub fn suite() runner.Suite {
       test_cell_record_field_uses_declared_typed_cell_symbol,
     )
     .test("rt.buf module has correct shape", test_rt_buf_module_shape)
-    .test("runtime_modules returns all runtime modules", test_runtime_modules_count)
-    .test("runtime_modules has correct namespaces", test_runtime_modules_namespaces)
+    .test(
+      "runtime_modules has each module of the runtime, in its order",
+      test_runtime_modules_namespaces,
+    )
     .test("linking runtime resolves all inter-module imports", test_link_runtime_resolves_imports)
     .test("linked runtime emits valid WAT with qualified names", test_link_runtime_emits_valid_wat)
     .test("slice never copies the whole source", test_slice_never_copies_the_whole_source)
