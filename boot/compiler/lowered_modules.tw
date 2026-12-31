@@ -1,0 +1,98 @@
+//! The modules of an analyzed program as Core IR, each by itself. `core_linker` puts them together.
+
+use compiler.builtins.{BuiltinRegistry}
+use compiler.checker.{CheckResult}
+use compiler.core_ir.{CompiledModule, ExternalRef}
+use compiler.lower_core
+use compiler.lower_core.{LowerResult}
+use compiler.parts
+use compiler.query.analyze.{AnalysisState}
+use compiler.query.cache
+use compiler.query.stage_runner.{Runner}
+
+pub type LoweredModule = .{
+  path: String,
+  parsed: cache.ParsedModule,
+  typed: CheckResult,
+  lowered: LowerResult,
+}
+
+/// `store` also has what is new.
+pub type LoweredModules = .{ store: cache.Store, modules: Vector<LoweredModule> }
+
+type Checked = .{
+  path: String,
+  parsed: cache.ParsedModule,
+  typed: CheckResult,
+  runner: Runner,
+  // From another compilation.
+  known: LowerResult?,
+}
+
+/// Lowers all modules of the program, in their order. A module needs nothing of what others become.
+pub fn lower_modules(state: AnalysisState, builtins: BuiltinRegistry) Result<LoweredModules, String> {
+  store := state.cache
+  checked: Vector<Checked> = []
+
+  for path in state.module_order {
+    parsed := try store.latest_parsed(path).ok_or("internal: missing parsed cache for '${path}'")
+    typed := try store.latest_typed(path).ok_or("internal: missing typed cache for '${path}'")
+    runner := try state.module_runners[path].ok_or("internal: missing runner for '${path}'")
+    known := runner.lowered_before(store)
+    store = known.store
+    checked = .append(.{ path, parsed, typed, runner, known: known.value })
+  }
+
+  modules := parts.map(
+    checked,
+    fn(c) {
+      LoweredModule.{
+        path: c.path,
+        parsed: c.parsed,
+        typed: c.typed,
+        lowered: c.known.unwrap_or_else(fn() { lower_core.lower_module(
+          c.parsed.module,
+          c.typed,
+          builtins,
+        ) }),
+      }
+    },
+  )
+
+  for c, i in checked {
+    if c.known.is_none() {
+      store = c.runner.keep_lowered(store, modules[i].lowered)
+    }
+  }
+
+  .Ok(.{ store, modules })
+}
+
+/// What the linker needs of the module. `name` is that in the names of the output.
+pub fn to_link(m: LoweredModule, name: String, builtins: BuiltinRegistry) CompiledModule {
+  external_refs: Dict<Int, ExternalRef> = Dict.new()
+
+  for fid, origin in m.lowered.imported_func_origins {
+    external_refs[fid] = .{ module_path: origin.module_path, func_name: origin.func_name }
+  }
+
+  value_exports: Dict<String, Int> = Dict.new()
+
+  for value, lid in m.lowered.pub_value_globals {
+    value_exports[value] = lid.id
+  }
+
+  .{
+    path: m.path,
+    name,
+    core: m.lowered.module,
+    func_table: m.lowered.func_table,
+    external_refs,
+    extern_imports: m.lowered.module.extern_imports,
+    builtin_count: builtins.next_id,
+    value_exports,
+    value_refs: m.lowered.imported_value_origins,
+    global_names: m.lowered.global_names,
+    lib_exports: [],
+  }
+}

@@ -41,6 +41,7 @@ use compiler.codegen.wasm_layout.{pvec_wasm_type, val_type_of_mono}
 use compiler.core_ir.{FieldId, FuncId, Param}
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId}
+use compiler.parts
 use compiler.raw_key.{raw_keys}
 use compiler.resolver.{ResolvedEnv}
 use compiler.symbol_names.{applied, constant}
@@ -71,6 +72,7 @@ type ShapeCtx = .{
   env: ResolvedEnv,
   // The vector and dict types that some update may own.
   updated: Dict<String, Bool>,
+  // The shapes that were asked for so far. Tasks share them, since a shape depends on the type alone.
   cache: Cell<Dict<String, Shape>>,
 }
 
@@ -91,9 +93,10 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
         .Some(s) => return s,
         .None => {},
       }
-      ctx.cache.update(fn(c) { c.set(key, .Plain) })
       shape := case ctx.env.lookup_type_def(tid) {
-        .Some(.Record(_, params, fields)) => {
+        .Some(.Record(_, params, fields)) => if contains_itself(ctx.env, ty) {
+          .Plain
+        } else {
           tracked: Vector<TrackedField> = []
           nodes: Vector<TrackedField> = []
           for f, i in fields {
@@ -126,6 +129,47 @@ fn shape_of(ctx: ShapeCtx, ty: MonoType) Shape {
     },
     _ => .Plain,
   }
+}
+
+// Whether a record is in a field of itself, maybe with other records around it. Nobody can make such a record, and
+// following its fields would not end.
+fn contains_itself(env: ResolvedEnv, record: MonoType) Bool {
+  key := record.type_key()
+  seen: Dict<String, Bool> = Dict.new()
+  queue := [record]
+  next := 0
+  for next < queue.len() {
+    for ty in types_inside(env, queue[next]) {
+      inside := ty.type_key()
+      if inside == key {
+        return true
+      }
+      if !seen.has(inside) {
+        seen[inside] = true
+        queue = .append(ty)
+      }
+    }
+    next = .inc()
+  }
+  false
+}
+
+// The named types that a value of `ty` has directly in it.
+fn types_inside(env: ResolvedEnv, ty: MonoType) Vector<MonoType> {
+  all := case ty {
+    .Named(tid, args) => case env.lookup_type_def(tid) {
+      .Some(.Record(_, params, fields)) => fields.map(fn(f) { subst_type_params(f.ty, params, args) }),
+      .Some(.Alias(_, params, target)) => [subst_type_params(target, params, args)],
+      _ => [],
+    },
+    _ => [],
+  }
+  all.filter(fn(t) {
+    case t {
+      .Named(_, _) => true,
+      _ => false,
+    }
+  })
 }
 
 // The field once for each of its nodes, with only what that node stands for.
@@ -270,6 +314,7 @@ type Ctx = .{
   bases: Dict<Int, Int>,
   // Functions the runtime may call, keeping the result.
   result_kept: Dict<Int, Bool>,
+  // Those that the functions of this run needed so far.
   retire_funcs: Cell<RetireFuncs>,
 }
 
@@ -635,8 +680,16 @@ fn all_lets(body: PreparedExpr) Vector<LetOp> {
 }
 
 fn updated_types(prepared: PreparedModule, ids: CallIds) Dict<String, Bool> {
+  parts.gather(
+    prepared.funcs,
+    fn(funcs) { updated_types_in(funcs, ids) },
+    fn(all, more) { all.merge(more) },
+  )
+}
+
+fn updated_types_in(funcs: Vector<PreparedFunc>, ids: CallIds) Dict<String, Bool> {
   out: Dict<String, Bool> = Dict.new()
-  for pf in prepared.funcs {
+  for pf in funcs {
     for l in all_lets(pf.body) {
       if ids.is_update(l.op) {
         case pf.slots.get(l.sid.id) {
@@ -779,6 +832,29 @@ fn exit_uses(ctx: Ctx, places: FuncPlaces, fid: FuncId, exit: Exit, atom: Prepar
 type ReadOnlyEdges = .{ consumed: Vector<Int>, into: Dict<Int, Vector<Int>> }
 
 fn solve_read_only(ctx: Ctx, funcs: Vector<PreparedFunc>, total: Int) Vector<Bool> {
+  edges := parts.gather(funcs, fn(some) { ctx.edges_of(some) }, with_more_edges)
+  result := Vector.make(total, true)
+  work := edges.consumed
+  for work.len() > 0 {
+    n := work[work.len() - 1]
+    work = .drop_last()
+    if result[n] {
+      result[n] = false
+      work = .concat(edges.into.get(n).unwrap_or([]))
+    }
+  }
+  result
+}
+
+fn with_more_edges(all: ReadOnlyEdges, more: ReadOnlyEdges) ReadOnlyEdges {
+  all.consumed = .concat(more.consumed)
+  for dst, srcs in more.into {
+    all.into[dst] = all.into.get(dst).unwrap_or([]).concat(srcs)
+  }
+  all
+}
+
+fn edges_of(ctx: Ctx, funcs: Vector<PreparedFunc>) ReadOnlyEdges {
   edges := ReadOnlyEdges.{ consumed: [], into: Dict.new() }
   for pf in funcs {
     places := ctx.places.get(pf.func_id.id).unwrap_or(empty_places())
@@ -792,18 +868,7 @@ fn solve_read_only(ctx: Ctx, funcs: Vector<PreparedFunc>, total: Int) Vector<Boo
       edges = ctx.edges_expr(places, pf.func_id, base, pf.body, return_exit(), return_exit(), edges)
     }
   }
-
-  result := Vector.make(total, true)
-  work := edges.consumed
-  for work.len() > 0 {
-    n := work[work.len() - 1]
-    work = .drop_last()
-    if result[n] {
-      result[n] = false
-      work = .concat(edges.into.get(n).unwrap_or([]))
-    }
-  }
-  result
+  edges
 }
 
 fn add_edge(edges: ReadOnlyEdges, src: Int, dst: Int) ReadOnlyEdges {
@@ -1469,6 +1534,18 @@ fn field_path(f: TrackedField) String {
 // The functions that retire some of the fields of a record, made when first needed.
 type RetireFuncs = .{ by_name: Dict<String, FuncId>, funcs: Vector<PreparedFunc>, next_id: Int }
 
+fn no_retire_funcs(next_id: Int) RetireFuncs {
+  .{ by_name: Dict.new(), funcs: [], next_id }
+}
+
+// With another one, that has the next id.
+fn with(made: RetireFuncs, pf: PreparedFunc) RetireFuncs {
+  made.by_name[pf.name] = pf.func_id
+  made.funcs = .append(pf)
+  made.next_id = .inc()
+  made
+}
+
 fn retire_function(ctx: Ctx, record: MonoType, targets: Vector<Target>) FuncId {
   paths := collect t in targets {
     path := t.field.map(field_path).unwrap_or("")
@@ -1530,10 +1607,7 @@ fn retire_function(ctx: Ctx, record: MonoType, targets: Vector<Target>) FuncId {
     pf.body = .Let(l.sid, l.op, span.unknown(), pf.body)
     i = .dec()
   }
-  made.by_name[name] = fid
-  made.funcs = .append(pf)
-  made.next_id = .inc()
-  ctx.retire_funcs.set(made)
+  ctx.retire_funcs.set(made.with(pf))
   fid
 }
 
@@ -1681,21 +1755,18 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
   total := 0
   kept_types: Dict<String, Bool> = Dict.new()
   closure_funcs: Dict<Int, Bool> = Dict.new()
-  for pf in prepared.funcs {
-    fp := shapes.places_of_func(pf, builtins, prepared.anf.global_monos)
+  facts := parts.map(
+    prepared.funcs,
+    fn(pf) { shapes.facts_of_func(pf, builtins, prepared.anf.global_monos) },
+  )
+  for pf, i in prepared.funcs {
+    fp := facts[i].places
     funcs[pf.func_id.id] = pf
     places[pf.func_id.id] = fp
     bases[pf.func_id.id] = total
     total = total + fp.count
-    for l in all_lets(pf.body) {
-      case l.op {
-        .AMakeClosure(fid, _) => closure_funcs[fid.id] = true,
-        .ACall(.AGlobalFunc(fid), args) => if builtins.by_id.has(fid.id) {
-          kept_types = shapes.add_kept_results(pf, prepared.anf.global_monos, args, kept_types)
-        },
-        _ => {},
-      }
-    }
+    kept_types = .merge(facts[i].kept_types)
+    closure_funcs = .merge(facts[i].closure_funcs)
   }
 
   result_kept: Dict<Int, Bool> = Dict.new()
@@ -1712,7 +1783,6 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
   for fid in prepared.anf.extern_imports.keys() {
     next_id = .max(fid + 1)
   }
-  retire_funcs := Cell.new(RetireFuncs.{ by_name: Dict.new(), funcs: [], next_id })
   ctx := Ctx.{
     builtins,
     switches: prepared.anf.switches,
@@ -1723,16 +1793,19 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
     read_only: [],
     bases,
     result_kept,
-    retire_funcs,
+    retire_funcs: Cell.new(no_retire_funcs(next_id)),
   }
 
   // Direct calls are looked up only once this is known.
   ctx.read_only = ctx.solve_read_only(prepared.funcs, total)
 
-  prepared.funcs = collect pf in prepared.funcs {
-    ctx.rewrite_func(pf)
-  }
-  for pf in retire_funcs.get().funcs {
+  rewritten := parts.gather(
+    prepared.funcs,
+    fn(funcs) { ctx.rewrite_funcs(funcs, next_id) },
+    with_later,
+  )
+  prepared.funcs = rewritten.funcs
+  for pf in rewritten.retires.funcs {
     prepared.funcs = .append(pf)
     prepared.anf.functions = .append(
       .{
@@ -1750,6 +1823,37 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
     )
   }
   prepared
+}
+
+type FuncFacts = .{
+  places: FuncPlaces,
+  // The results of functions that the runtime may call and keep, see `add_kept_results`.
+  kept_types: Dict<String, Bool>,
+  // The functions of closures that are made here.
+  closure_funcs: Dict<Int, Bool>,
+}
+
+fn facts_of_func(
+  shapes: ShapeCtx,
+  pf: PreparedFunc,
+  builtins: BuiltinRegistry,
+  global_monos: Dict<Int, MonoType>,
+) FuncFacts {
+  facts := FuncFacts.{
+    places: shapes.places_of_func(pf, builtins, global_monos),
+    kept_types: Dict.new(),
+    closure_funcs: Dict.new(),
+  }
+  for l in all_lets(pf.body) {
+    case l.op {
+      .AMakeClosure(fid, _) => facts.closure_funcs[fid.id] = true,
+      .ACall(.AGlobalFunc(fid), args) => if builtins.by_id.has(fid.id) {
+        facts.kept_types = shapes.add_kept_results(pf, global_monos, args, facts.kept_types)
+      },
+      _ => {},
+    }
+  }
+  facts
 }
 
 // A runtime operation that takes a function (`Cell.update`, `Task.spawn`) stores its
@@ -1775,6 +1879,48 @@ fn add_kept_results(
     }
   }
   out
+}
+
+// Functions with the ones that they need to retire fields. The ids of these begin at the same number in each run, and
+// are changed when the runs are put together.
+type RewrittenFuncs = .{ funcs: Vector<PreparedFunc>, retires: RetireFuncs }
+
+fn rewrite_funcs(ctx: Ctx, funcs: Vector<PreparedFunc>, next_id: Int) RewrittenFuncs {
+  ctx.retire_funcs = Cell.new(no_retire_funcs(next_id))
+  rewritten := collect pf in funcs {
+    ctx.rewrite_func(pf)
+  }
+  .{ funcs: rewritten, retires: ctx.retire_funcs.get() }
+}
+
+fn with_later(all: RewrittenFuncs, later: RewrittenFuncs) RewrittenFuncs {
+  other_ids: Dict<Int, FuncId> = Dict.new()
+  for pf in later.retires.funcs {
+    fid := case all.retires.by_name.get(pf.name) {
+      .Some(fid) => fid,
+      .None => {
+        fid := FuncId.{ id: all.retires.next_id }
+        made := pf
+        made.func_id = fid
+        all.retires = .with(made)
+        fid
+      },
+    }
+    if fid.id != pf.func_id.id {
+      other_ids[pf.func_id.id] = fid
+    }
+  }
+  all.funcs = .concat(
+    if other_ids.len() == 0 {
+      later.funcs
+    } else {
+      collect pf in later.funcs {
+        pf.body = .with_callees(other_ids)
+        pf
+      }
+    },
+  )
+  all
 }
 
 fn rewrite_func(ctx: Ctx, pf: PreparedFunc) PreparedFunc {

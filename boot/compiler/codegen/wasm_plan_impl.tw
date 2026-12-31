@@ -24,6 +24,7 @@ use compiler.codegen.wasm_plan_types.{
 }
 use compiler.core_ir.{FuncId}
 use compiler.mono_type.{MonoType, TypeId, is_fields}
+use compiler.parts
 use compiler.resolver.{ResolvedEnv, ResolvedTypeDef, plain_resolved_type_params}
 use compiler.symbol_names.{constant}
 use compiler.type_util.{subst_type_params}
@@ -62,45 +63,15 @@ pub fn plan_wasm_types_impl(
   t0 := date.now()
   scan := scan_module_bodies(input, builtins)
   t1 := date.now()
-  total_slot_reg: Int = 0
 
-  for func in input.funcs {
-    for sid in func.captures {
-      info := facts.slot_info(func, sid)
-      validate_concrete_mono(
-        info.mono,
-        env,
-        "function '${func.name}' capture slot S${sid.id} / L${info.source_local.id}",
-      )
-      reg = register_mono(reg, info.mono, ctx)
-      total_slot_reg = .inc()
-    }
-
-    for sid in func.params {
-      info := facts.slot_info(func, sid)
-      validate_concrete_mono(
-        info.mono,
-        env,
-        "function '${func.name}' parameter slot S${sid.id} / L${info.source_local.id}",
-      )
-      reg = register_mono(reg, info.mono, ctx)
-      total_slot_reg = .inc()
-    }
-
-    for sid in func.locals {
-      info := facts.slot_info(func, sid)
-      validate_concrete_mono(
-        info.mono,
-        env,
-        "function '${func.name}' local slot S${sid.id} / L${info.source_local.id}",
-      )
-      reg = register_mono(reg, info.mono, ctx)
-      total_slot_reg = .inc()
-    }
-
-    validate_concrete_mono(func.return_mono, env, "function '${func.name}' return type")
-    reg = register_mono(reg, func.return_mono, ctx)
-    total_slot_reg = .inc()
+  // A type is registered where the first function has it. Later ones change nothing.
+  types := parts.gather(
+    input.funcs,
+    fn(funcs) { types_of(funcs, env) },
+    fn(all, later) { all.merge(later) },
+  )
+  for _, ty in types {
+    reg = register_mono(reg, ty, ctx)
   }
 
   t2 := date.now()
@@ -185,7 +156,7 @@ pub fn plan_wasm_types_impl(
 
   if timed {
     eprintln(
-      "[time:plan] funcs=${input.funcs.len().to_string()}  slot_reg_calls=${total_slot_reg.to_string()}  unique_types=${result.type_defs
+      "[time:plan] funcs=${input.funcs.len().to_string()}  unique_types=${result.type_defs
         .len()
         .to_string()}  strings=${result.string_pool_order.len().to_string()}",
     )
@@ -197,6 +168,34 @@ pub fn plan_wasm_types_impl(
   }
 
   result
+}
+
+// The types of the slots and results of `funcs`, in the order in which they first occur, by their keys.
+fn types_of(funcs: Vector<PreparedFunc>, env: ResolvedEnv) Dict<String, MonoType> {
+  types: Dict<String, MonoType> = Dict.new()
+  for func in funcs {
+    slots := [("capture", func.captures), ("parameter", func.params), ("local", func.locals)]
+    for (kind, sids) in slots {
+      for sid in sids {
+        info := facts.slot_info(func, sid)
+        key := info.mono.type_key()
+        if !types.has(key) {
+          validate_concrete_mono(
+            info.mono,
+            env,
+            "function '${func.name}' ${kind} slot S${sid.id} / L${info.source_local.id}",
+          )
+          types[key] = info.mono
+        }
+      }
+    }
+    key := func.return_mono.type_key()
+    if !types.has(key) {
+      validate_concrete_mono(func.return_mono, env, "function '${func.name}' return type")
+      types[key] = func.return_mono
+    }
+  }
+  types
 }
 
 fn validate_concrete_mono(ty: MonoType, env: ResolvedEnv, context: String) {

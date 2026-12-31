@@ -40,12 +40,13 @@ use compiler.codegen.c.signatures.{signatures}
 use compiler.codegen.c.uses.{Uses, no_uses}
 use compiler.codegen.c.values.{Types, types_of}
 use compiler.codegen.c.versions.{is_in_c, place_in_state}
-use compiler.codegen.debug_lines.{RawLine, sources}
+use compiler.codegen.debug_lines.{Code, RawLine, locate}
 use compiler.codegen.emit.closures.{is_trampoline}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.runtime.core.{eq_record_NAME}
 use compiler.codegen.runtime.task_abi.{sym_task_create}
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
+use compiler.parts
 use lib.debug.native_positions
 
 /// A file that clang compiles by itself.
@@ -86,7 +87,10 @@ pub fn emit_c(linked: LinkedModule, options: Options) Result<Vector<CFile>, Vect
   traced := options.traced_from.is_some()
   written := functions(ctx, linked.funcs)
   of_program := program_uses(ctx, linked)
-  files := files_of(written, of_program.functions).map(fn(names) { function_file(written, names) })
+  files := parts.map(
+    files_of(written, of_program.functions),
+    fn(names) { function_file(written, names) },
+  )
 
   // What other files mention as well.
   shared := of_program.functions
@@ -98,15 +102,16 @@ pub fn emit_c(linked: LinkedModule, options: Options) Result<Vector<CFile>, Vect
     }
   }
 
+  of_functions := parts.map(
+    files,
+    fn(f) { c_file(file_name(ctx, f.names[0]), function_file_lines(ctx, written, f, shared, traced)) },
+  )
+
   // The files with functions of the source.
-  tables: Vector<String> = []
-  of_functions := collect f in files {
-    name := file_name(ctx, f.names[0])
-    if f.names.concat(f.copies).any(fn(n) { written.get(n).unwrap().has_positions() }) {
-      tables = .append(name)
-    }
-    c_file(name, function_file_lines(ctx, written, f, shared, traced))
-  }
+  with_positions := files.filter(fn(f) {
+    f.names.concat(f.copies).any(fn(n) { written.get(n).unwrap().has_positions() })
+  })
+  tables := with_positions.map(fn(f) { file_name(ctx, f.names[0]) })
   positions := case options.traced_from {
     .Some(root) => [c_file("positions", position_lines(ctx, written, linked, root, tables))],
     .None => [],
@@ -142,9 +147,9 @@ fn unsupported(linked: LinkedModule, missing_hosts_trap: Bool) Vector<String> {
       problems = .append("no host function `${imp.module}.${imp.name}`")
     }
   }
-  for f in linked.funcs {
-    case unsupported_instr(f.body) {
-      .Some(name) => problems = .append("no instruction `${name}`, used in ${f.name}"),
+  for name, i in parts.map(linked.funcs, fn(f) { unsupported_instr(f.body) }) {
+    case name {
+      .Some(name) => problems = .append("no instruction `${name}`, used in ${linked.funcs[i].name}"),
       .None => {},
     }
   }
@@ -165,7 +170,7 @@ fn unsupported(linked: LinkedModule, missing_hosts_trap: Bool) Vector<String> {
   problems
 }
 
-fn module_context(ts: Types, linked: LinkedModule, prefix: String) Context {
+pub fn module_context(ts: Types, linked: LinkedModule, prefix: String) Context {
   ctx := Context.{
     types: ts,
     switches: linked.switches,
@@ -219,21 +224,25 @@ fn module_context(ts: Types, linked: LinkedModule, prefix: String) Context {
 // A function without its head, and what it mentions. `marks` says from where in the source its lines come, by the
 // line of the C function, which starts with 1. It is no part of the text, so that this stays the same when
 // only the place in the source is another.
-type Written = .{ name: String, body: Vector<String>, marks: Vector<RawLine>, uses: Uses }
+pub type Written = .{ name: String, body: Vector<String>, marks: Vector<RawLine>, uses: Uses }
 
 fn has_positions(w: Written) Bool {
   w.marks.len() > 0
 }
 
-fn functions(ctx: Context, funcs: Vector<FuncDef>) Dict<String, Written> {
-  written: Dict<String, Written> = Dict.new()
-  for f in funcs {
-    if !is_in_c(f.name) and f.name != eq_record {
+pub fn functions(ctx: Context, funcs: Vector<FuncDef>) Dict<String, Written> {
+  all := parts.map(
+    funcs.filter(fn(f) { !is_in_c(f.name) and f.name != eq_record }),
+    fn(f) {
       uses := no_uses().add(ctx, f.body)
       uses.results[ctx.signatures.func_signature(f.name).results] = true
       (body, marks) := written_body(ctx, f)
-      written[f.name] = .{ name: f.name, body, marks, uses }
-    }
+      Written.{ name: f.name, body, marks, uses }
+    },
+  )
+  written: Dict<String, Written> = Dict.new()
+  for w in all {
+    written[w.name] = w
   }
   written
 }
@@ -390,13 +399,14 @@ fn position_lines(
   root: String,
   tables: Vector<String>,
 ) Vector<String> {
-  from := sources(linked.debug_files)
-  functions := collect w in written.values().filter(has_positions) {
-    (with_origins, lines) := from.line_entries(w.name, w.marks)
-    from = with_origins
-    native_positions.FunctionLines.{ name: w.name, lines }
+  code := collect w in written.values().filter(has_positions) {
+    Code.{ name: w.name, lines: w.marks }
   }
-  bytes := native_positions.encode(root, from.origins, functions)
+  located := locate(linked.debug_files, code)
+  functions := collect c, i in code {
+    native_positions.FunctionLines.{ name: c.name, lines: located.lines[i] }
+  }
+  bytes := native_positions.encode(root, located.origins, functions)
 
   // The names are those in the assembly, on any system.
   ["#ifdef TW_TRACES"]

@@ -1,0 +1,5 @@
+use .cycle_b
+use .shared
+
+pub x := shared.x
+pub fn a() Int { cycle_b.b() }

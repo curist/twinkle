@@ -43,6 +43,7 @@ use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{bodies, map_bodies}
 use compiler.opt.record_shapes.{Handed, OwnCall, Shape, Version}
 use compiler.opt.records_in_variables.{SecondVersion, second_version}
+use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 use compiler.type_util.{field_types}
 
@@ -73,8 +74,9 @@ pub fn add_second_versions(module: AnfModule, env: ResolvedEnv, builtins: Builti
   added := Added.{ module, versions: Dict.new(), others: Dict.new(), tried: 0, walks: 0 }
   m := Module.{ env, builtins, functions: module.functions }
   next := -1
-  for f in module.functions {
-    if f.is_init or !may_get_version(f, env) {
+  may_get_one := parts.map(module.functions, fn(f) { !f.is_init and may_get_version(f, env) })
+  for f, i in module.functions {
+    if !may_get_one[i] {
       continue
     }
     if next < 0 {

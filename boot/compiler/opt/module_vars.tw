@@ -17,13 +17,14 @@
 //! loop can tell it how far the loop is, it cannot notice that the variable still has the value from
 //! before. A cell can tell it, or that it starts, so these count like waiting there.
 
-use compiler.anf.{AnfExpr, AnfModule, AnfOp, Atom, Switches}
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom, Switches}
 use compiler.anf_analysis.{op_atoms}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, GlobalId, LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{Step, bodies, followed_by, is_loop, map_bodies, next_local_id}
 use compiler.opt.defer_elim.{Renames, remap_expr, remap_op}
+use compiler.parts
 
 // What a piece of code mentions itself. `calls_unknown` is set for a call through a function
 // value, `waits` where another task may go on, and `publishes` where one that runs beside this may learn how far
@@ -92,8 +93,9 @@ pub fn hold_module_variables(module: AnfModule, builtins: BuiltinRegistry) AnfMo
       .Function(_) => {},
     }
   }
-  for f in module.functions {
-    facts := no_facts().gather(f.body, builtins)
+  all_facts := parts.map(module.functions, fn(f) { no_facts().gather(f.body, builtins) })
+  for f, i in module.functions {
+    facts := all_facts[i]
     h.functions[f.func_id.id] = facts
     h.taken = .merge(facts.taken)
     h.has_tasks = h.has_tasks or facts.starts_tasks_itself(builtins)
@@ -108,19 +110,28 @@ pub fn hold_module_variables(module: AnfModule, builtins: BuiltinRegistry) AnfMo
     h.own = .remove(gid)
   }
 
-  module.functions = collect f in module.functions {
-    if f.is_init {
-      h.next.set(next_local_id(f))
-      h.types.set(f.op_result_mono)
-      h.room.set(max_moved_variables)
-      f.body = h.localize_own(f.body)
-      h.room.set(max_moved_variables)
-      f.body = h.hold_in_loops(f.body)
-      f.op_result_mono = h.types.get()
-    }
-    f
-  }
+  module.functions = parts.map(
+    module.functions,
+    fn(f) {
+      if f.is_init {
+        h.hold_in(f)
+      } else {
+        f
+      }
+    },
+  )
   module
+}
+
+fn hold_in(h: Holder, f: AnfFunctionDef) AnfFunctionDef {
+  h.next = Cell.new(next_local_id(f))
+  h.types = Cell.new(f.op_result_mono)
+  h.room = Cell.new(max_moved_variables)
+  f.body = h.localize_own(f.body)
+  h.room.set(max_moved_variables)
+  f.body = h.hold_in_loops(f.body)
+  f.op_result_mono = h.types.get()
+  f
 }
 
 // Makes the variables that nothing else mentions local. Each starts at its first store, which
