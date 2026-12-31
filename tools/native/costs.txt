@@ -4,6 +4,7 @@
 3	files	then another program, files that clang compiles
 0	files	the same program again, files that clang compiles
 359,152,682	instructions	the same program again, twk alone
+23,233,789,052	instructions	clang for the code of the benchmark parser
 14,582,226	instructions	hello
 10,282,717,589	instructions	the compiler checks itself
 46,306,462,564	instructions	the compiler builds itself for Wasm

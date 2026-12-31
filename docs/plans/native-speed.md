@@ -369,6 +369,27 @@ Measured on that day, on a busy machine with 10 cores, the compiler building its
 
 So clang is nine tenths of a native build. In the build to Wasm no step is long alone: 340 ms for the modules, 210 for optimizing, 170 for ownership, 130 for the bytes.
 
+**What clang does with it.** Counted on December 31, 2026, with zig 0.17.1, for 12 of the 127 files with functions. There is no large waste, only much code:
+
+| | Share | |
+| --- | --- | --- |
+| Starting processes | about 18% of the whole build before the next row, an estimate from their number | Each start of zig takes 590 M instructions, 0.035 s, before it does anything: Homebrew's is linked with all of LLVM. A file needs two for its assembly, and two for its object |
+| Front end and making IR | 12 to 19% of clang | `twinkle.h` alone is less than 2% of a file |
+| Optimizer | 35% of clang | InstCombine is the largest pass, with 8% |
+| Machine code | 45 to 50% of clang | Selecting instructions 17%, printing assembly 5%, registers 3% |
+
+- [x] An object from assembly without a process for clang's assembler: 0.15 s of processor time less for a large file, with the same object. For the whole compiler 192 s in place of 201, once
+  each on a busy machine
+- [x] As many files at once as there are processors. It was always 8. `tools/native/fresh_build_time.py` measures it on a quiet machine
+- [x] `cost_check.py` counts the instructions of clang for the code of the benchmark `parser`
+- [ ] Larger files: half as many would save about 8% of the processor time, by the number of processes. But then a small change compiles twice as much, so this is a choice
+- [ ] No assembly at all, since a table of calls could also come from an object. Printing it, reading it again and the two processes are 10 to 15%. Needs readers for the debug data of Mach-O and ELF
+- **Tried, and hardly any gain:** no lines `p = p` (0.2%), no start values for locals (0.5%), no lines for the helpers in `twinkle.h` (1.6% in the compiler, nothing in `parser`), `-gline-directives-only`
+  (0.6 to 1%, and one can no longer see that a clang is too old), no marks for the lives of locals (1.6%), no vectors (2%, and loops over numbers want them). Even without any test for null it is only 3.7%
+- **`-O1` was `-O2`:** `zig cc` makes one out of the other. The real one (`-Xclang -O1`) saves 8 to 9% of clang, and the benchmarks `parser` and `dicts` then need 7 and 5% more instructions.
+  `-O0` saves about a third, and they need five times as many. For the compiler itself neither is measured yet
+- The cost grows evenly with the size of a file, also for the largest functions, and no file holds up the end: `program.c` takes 0.7 s and the largest one with functions about 2 s
+
 - [ ] Reuse results for each function: steps 3 and later of the [per-module plan](per-module-compilation.md). A typical commit changes about 1% of the functions, but a quarter of
   the code when counted by module. After steps 1 and 2 (names that stay the same, C files that stay the same), a native build of the compiler after a typical commit takes 7.6 s, and
   4.7 s of that are `twk` itself, which does everything again. Estimated for a build to Wasm: 1.5 s instead of 3.9 s. Only programs as large as the compiler gain. The danger is a missing
