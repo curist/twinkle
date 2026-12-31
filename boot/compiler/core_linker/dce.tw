@@ -7,6 +7,7 @@
 use compiler.contracts.{BuiltinContract, elem_method}
 use compiler.core_ir.{CoreExpr, FuncId, FunctionDef}
 use compiler.mono_type.{MonoType}
+use compiler.parts
 
 use .contract_resolve.{exact_contract_ref}
 
@@ -67,13 +68,12 @@ pub fn collect_func_refs(
 
 fn bfs_reachable(index: ReachabilityIndex, queue: Vector<Int>, reachable: Dict<Int, Bool>) BfsState {
   state := BfsState.{ queue, reachable }
-  qi := 0
 
-  for qi < state.queue.len() {
-    fid := state.queue[qi]
-    qi = .inc()
-    refs := index.get_body_refs(fid)
-    state = .add_refs(refs)
+  // All that one wave leads to is the next one.
+  for state.queue.len() > 0 {
+    refs := parts.map(state.queue, fn(fid) { index.get_body_refs(fid) })
+    state.queue = []
+    state = refs.fold(state, add_refs)
   }
 
   state

@@ -25,6 +25,14 @@ pub fn add(state: Reached, sym: String) Reached {
   }
 }
 
+/// Add those of `more`, which were found after these.
+pub fn add_all(state: Reached, more: Reached) Reached {
+  for sym in more.queue {
+    state = .add(sym)
+  }
+  state
+}
+
 /// Add the functions that `instrs` refer to.
 pub fn add_targets(state: Reached, instrs: Vector<Instr>) Reached {
   for sym in functions_in(instrs) {

@@ -1,0 +1,468 @@
+//! What the compiler writes does not depend on how many tasks write it, or on the order in which they finish.
+//!
+//! The program has at least two functions for everything that is found, counted or named once for the whole program, so that these
+//! can be in different runs.
+
+use @std.fs
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.anf.{AnfModule}
+use compiler.backend.closure_convert.{convert_closures}
+use compiler.backend.context.{backend_context}
+use compiler.backend.mutvec_repr.{assign_mutvec_reprs}
+use compiler.backend.prepare.{empty_registry, prepare_backend}
+use compiler.backend.repr_assign.{assign_repr_for_module}
+use compiler.backend.runtime_ownership.{insert_ownership}
+use compiler.backend.slot_assign.{assign_slots_for_module}
+use compiler.backend.typed_vector_ops.{use_typed_ops}
+use compiler.backend.verify.{verify_prepared_module}
+use compiler.codegen.builder_region
+use compiler.codegen.c.call_graph.{call_graph}
+use compiler.codegen.c.checks.{with_checks}
+use compiler.codegen.c.module.{functions, module_context}
+use compiler.codegen.c.signatures.{signatures}
+use compiler.codegen.c.values.{types_of}
+use compiler.codegen.codegen.{prepare_codegen}
+use compiler.codegen.debug_lines.{Code, locate}
+use compiler.codegen.emit.iterators.{iterator_functions}
+use compiler.codegen.emit.{emit_module}
+use compiler.codegen.insert_boundaries.{insert_boundaries}
+use compiler.codegen.linker.{link_reachable}
+use compiler.codegen.mutvec_region
+use compiler.codegen.refs.{declared}
+use compiler.codegen.runtime.owned_vec.{with_ownership}
+use compiler.codegen.share_locals.{share_locals}
+use compiler.codegen.stack_check.{check_stack}
+use compiler.codegen.wasm.{emit_linked_wasm}
+use compiler.codegen.wasm_plan.{plan_wasm_types}
+use compiler.codegen.wat
+use compiler.core_linker.dce
+use compiler.lower_anf.{lower_module}
+use compiler.monomorphize.{monomorphize}
+use compiler.nesting
+use compiler.one_field.{one_field_records}
+use compiler.opt.dce_funcs.{sweep_dead_functions}
+use compiler.opt.defer_elim.{eliminate_defers}
+use compiler.opt.inline.{find_helpers}
+use compiler.opt.module_vars.{hold_module_variables}
+use compiler.opt.pipeline.{optimize_module}
+use compiler.opt.record_parameters.{Added, add_second_versions}
+use compiler.opt.record_results.{return_fields}
+use compiler.opt.record_shapes.{Results}
+use compiler.opt.records_in_variables.{records_in_variables}
+use compiler.pipeline
+use tests.helpers.codegen_harness
+use tests.helpers.in_parts.{backwards, in_parts, runs_of}
+use tests.helpers.programs
+
+// As source, so that the prelude is compiled only once for all tests.
+fn program() Result<String, String> {
+  fs.read_text("boot/tests/fixtures/parts/program.tw").map_err(fn(_) { "no fixture" })
+}
+
+// `Task.spawn` makes it another program in C: tasks can be stopped, and strings and vectors are shared.
+fn with_tasks() Result<String, String> {
+  .Ok("${try program()}\nprintln(Task.spawn(fn() { walk(.{ x: 1, y: 1 }, 100000) }).await())\n")
+}
+
+fn wasm(src: String) Result<String, String> {
+  a := try programs.compile_source(src)
+  .Ok("${pipeline.emit_wat(a)}\n${pipeline.emit_wasm(a)}")
+}
+
+fn c(src: String) Result<String, String> {
+  a := try programs.compile_native(src)
+  case pipeline.emit_c(a, false) {
+    .Ok(files) => .Ok(
+      files
+        .map(fn(f) {
+          "${f.name}\n${f.text}"
+        })
+        .join("\n"),
+    ),
+    .Err(problems) => .Err(problems.join("\n")),
+  }
+}
+
+// The first line that differs says more than two programs.
+fn same(got: String, want: String) Result<Void, String> {
+  if got == want {
+    return .Ok
+  }
+  want_lines := want.lines()
+  for line, i in got.lines() {
+    if want_lines.get(i) != .Some(line) {
+      return .Err(
+        "line ${i + 1} is\n  ${line}\nand not\n  ${want_lines.get(i).unwrap_or("(nothing)")}",
+      )
+    }
+  }
+  .Err("the end is missing")
+}
+
+fn same_in_parts(make: fn() Result<String, String>) Result<Void, String> {
+  want := try in_parts(1, make)
+  for tasks in [2, 7] {
+    try same(try in_parts(tasks, make), want)
+    try same(try backwards(tasks, make), want)
+  }
+  .Ok
+}
+
+fn test_wasm() Result<Void, String> {
+  src := try program()
+  same_in_parts(fn() { wasm(src) })
+}
+
+fn test_c() Result<Void, String> {
+  src := try program()
+  try same_in_parts(fn() { c(src) })
+  with_tasks := try with_tasks()
+  same_in_parts(fn() { c(with_tasks) })
+}
+
+// Many functions have a fault, and the first one is reported.
+fn test_message() Result<Void, String> {
+  linked := programs.link(try programs.compile_source(try program()))
+  wrong := collect f, i in linked.funcs {
+    if i % 9 == 8 {
+      f.body = [.Drop]
+    }
+    f
+  }
+  fault := fn() {
+    case check_stack(linked.types, linked.imports, wrong) {
+      .Err(message) => message,
+      .Ok => "none",
+    }
+  }
+  want := "function ${wrong[8].name}:"
+  for tasks in [1, 2, 7] {
+    try assert.str_contains(in_parts(tasks, fault), want)
+    try assert.str_contains(backwards(tasks, fault), want)
+  }
+  .Ok
+}
+
+// ── What must not depend on an earlier function ────────────────────────
+
+// Records that contain each other, so that what one holds leads to the other and back. Nobody can make one.
+fn test_records_that_contain_each_other() Result<Void, String> {
+  types := "type A = .{ b: B, v: Vector<Int> }\ntype B = .{ a: A, w: Vector<Int> }\n"
+  one := "fn one(a: A) A {\n  a.v = .append(1)\n  a.b.w = .append(2)\n  a\n}\n"
+  other := "fn other(b: B) B {\n  b.w = .append(1)\n  b.a.v = .append(2)\n  b\n}\n"
+  uses := "println([one].len() + [other].len())\n"
+  for name in ["one", "other"] {
+    first := try codegen_harness.user_func_wat("${types}${one}${other}${uses}", name)
+    second := try codegen_harness.user_func_wat("${types}${other}${one}${uses}", name)
+    try same(second, first)
+  }
+  .Ok
+}
+
+// ── What is divided ────────────────────────────────────────────────────
+
+// Each step with the program as it is before it. A step that one task does alone would not make the output wrong, so
+// only this notices it.
+type Step = .{ name: String, run: fn() Void }
+
+fn steps_in_one_part(steps: Vector<Step>) Result<Void, String> {
+  alone := steps.filter(fn(s) { runs_of(4, s.run) <= 1 }).map(fn(s) { s.name })
+  assert.equal(alone, [])
+}
+
+fn test_making_core() Result<Void, String> {
+  a := try programs.compile_source(try program())
+  try steps_in_one_part([
+    .{
+      name: "references",
+      run: fn() {
+        _ := dce.compute_reachable(a.core.functions, a.core.init_func_id, [], Dict.new())
+      },
+    },
+  ])
+
+  // The first uses of generic functions, the versions for them, which can need others, and the calls of these versions.
+  versions := runs_of(
+    4,
+    fn() {
+      _ := monomorphize(a.core, a.builtins, one_field_records(a.core.type_env))
+    },
+  )
+  assert.ok(
+    versions > 2 * runs_of(4, fn() { nesting.verify(a.anf) }),
+    "one task does a step of generic functions",
+  )
+}
+
+fn test_optimizing() Result<Void, String> {
+  a := try programs.compile_source(try program())
+  steps_in_one_part([
+    .{
+      name: "lower to ANF",
+      run: fn() {
+        _ := lower_module(a.mono)
+      },
+    },
+    .{ name: "nesting", run: fn() { nesting.verify(a.anf) } },
+    .{
+      name: "module variables",
+      run: fn() {
+        _ := hold_module_variables(a.anf, a.builtins)
+      },
+    },
+    .{
+      name: "defers",
+      run: fn() {
+        _ := eliminate_defers(a.anf.functions)
+      },
+    },
+    .{
+      name: "simplify",
+      run: fn() {
+        _ := optimize_module(a.anf)
+      },
+    },
+    .{
+      name: "helpers",
+      run: fn() {
+        _ := find_helpers(a.anf.functions)
+      },
+    },
+    .{
+      name: "second versions",
+      run: fn() {
+        _ := add_second_versions(a.anf, a.env, a.builtins)
+      },
+    },
+    .{
+      name: "returned fields",
+      run: fn() {
+        _ := return_fields(unchanged(a.anf), a.env, a.builtins)
+      },
+    },
+    .{
+      name: "records in variables",
+      run: fn() {
+        _ := records_in_variables(a.anf, a.env, a.builtins, Dict.new(), no_results)
+      },
+    },
+    .{
+      name: "dead functions",
+      run: fn() {
+        _ := sweep_dead_functions(a.anf)
+      },
+    },
+  ])
+}
+
+fn test_preparing() Result<Void, String> {
+  a := try programs.compile_source(try program())
+  converted := convert_closures(a.opt, a.env)
+  prepared := prepare_backend(converted.anf, a.env, a.builtins, converted.captures)
+  steps_in_one_part([
+    .{
+      name: "regions of vectors",
+      run: fn() {
+        _ := mutvec_region.rewrite_module(a.opt, a.builtins)
+      },
+    },
+    .{
+      name: "regions of builders",
+      run: fn() {
+        _ := builder_region.rewrite_module(a.opt, a.builtins)
+      },
+    },
+    .{
+      name: "closures",
+      run: fn() {
+        _ := convert_closures(a.opt, a.env)
+      },
+    },
+    .{
+      name: "typed operations",
+      run: fn() {
+        _ := use_typed_ops(converted.anf, a.env, converted.captures, a.builtins)
+      },
+    },
+    .{
+      name: "boundaries",
+      run: fn() {
+        _ := insert_boundaries(converted.anf, empty_registry(), a.builtins, a.env)
+      },
+    },
+    .{
+      name: "slots",
+      run: fn() {
+        _ := assign_slots_for_module(
+          prepared.anf.functions,
+          converted.captures,
+          a.env,
+          prepared.anf.global_monos,
+        )
+      },
+    },
+    .{
+      name: "representations",
+      run: fn() {
+        _ := assign_repr_for_module(prepared.funcs, a.env)
+      },
+    },
+    .{
+      name: "flat vectors",
+      run: fn() {
+        _ := assign_mutvec_reprs(prepared.funcs, a.env, a.builtins)
+      },
+    },
+    .{
+      name: "ownership",
+      run: fn() {
+        _ := insert_ownership(prepared, a.env, a.builtins)
+      },
+    },
+    .{
+      name: "verifier",
+      run: fn() {
+        _ := verify_prepared_module(prepared, backend_context(a.env), a.builtins)
+      },
+    },
+    .{
+      name: "plan of types",
+      run: fn() {
+        _ := plan_wasm_types(prepared, backend_context(a.env), a.builtins)
+      },
+    },
+  ])
+}
+
+fn test_writing() Result<Void, String> {
+  a := try programs.compile_source(try program())
+  prepared := prepare_codegen(a.opt, a.env, a.builtins)
+  ctx := backend_context(a.env)
+  registry := plan_wasm_types(prepared, ctx, a.builtins)
+  module := emit_module(prepared, registry, a.builtins, ctx)
+  linked := programs.link(a)
+
+  // The bytes come after another step.
+  taken := runs_of(
+    4,
+    fn() {
+      _ := declared(linked.funcs, linked.elems)
+    },
+  )
+  try assert.ok(
+    runs_of(
+      4,
+      fn() {
+        _ := emit_linked_wasm(linked, true)
+      },
+    )
+      > taken,
+    "one task writes all bytes",
+  )
+  native := programs.link(try programs.compile_native(try with_tasks()))
+  types := types_of(native.types)
+  spans := collect f in linked.funcs {
+    Code.{ name: f.name, lines: [] }
+  }
+  steps_in_one_part([
+    .{
+      name: "instructions",
+      run: fn() {
+        _ := emit_module(prepared, registry, a.builtins, ctx)
+      },
+    },
+    .{
+      name: "iterators",
+      run: fn() {
+        _ := iterator_functions(prepared.funcs, a.builtins, Dict.new(), ctx)
+      },
+    },
+    .{
+      name: "owners",
+      run: fn() {
+        _ := with_ownership([module], false)
+      },
+    },
+    .{
+      name: "locals",
+      run: fn() {
+        _ := share_locals(module)
+      },
+    },
+    .{
+      name: "linker",
+      run: fn() {
+        _ := link_reachable([module], .None)
+      },
+    },
+    .{
+      name: "stack",
+      run: fn() {
+        _ := check_stack(linked.types, linked.imports, linked.funcs)
+      },
+    },
+    .{
+      name: "functions as values",
+      run: fn() {
+        _ := declared(linked.funcs, linked.elems)
+      },
+    },
+    .{
+      name: "positions",
+      run: fn() {
+        _ := locate([], spans)
+      },
+    },
+    .{
+      name: "text",
+      run: fn() {
+        _ := wat.emit_wat(linked)
+      },
+    },
+    .{
+      name: "signatures in C",
+      run: fn() {
+        _ := signatures(types, native)
+      },
+    },
+    .{
+      name: "calls in C",
+      run: fn() {
+        _ := call_graph(types.ids, native)
+      },
+    },
+    .{
+      name: "checks in C",
+      run: fn() {
+        _ := with_checks(types, native)
+      },
+    },
+    .{
+      name: "functions in C",
+      run: fn() {
+        _ := functions(module_context(types, native, ""), native.funcs)
+      },
+    },
+  ])
+}
+
+fn unchanged(module: AnfModule) Added {
+  .{ module, versions: Dict.new(), others: Dict.new(), tried: 0, walks: 0 }
+}
+
+no_results := Results.{ by_id: Dict.new(), read_in: Dict.new(), done: Dict.new() }
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("output in parts")
+    .test("Wasm", test_wasm)
+    .test("C", test_c)
+    .test("messages", test_message)
+    .test("records that contain each other", test_records_that_contain_each_other)
+    .test("making Core is divided", test_making_core)
+    .test("optimizing is divided", test_optimizing)
+    .test("preparing is divided", test_preparing)
+    .test("writing is divided", test_writing)
+}

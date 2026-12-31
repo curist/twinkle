@@ -30,6 +30,10 @@ LIMITS = f'{HERE}/costs.txt'
 SAME = {'instructions': 3, 'bytes': 1, 'files': 0}
 # Starting a process takes about this many more or fewer each time, however little it does.
 NOISE = {'instructions': 1_500_000, 'bytes': 0, 'files': 0}
+# What the system does for a process counts as well. That is more on a busy machine and never less than needed, so the least
+# of several runs is the cost. A few runs find it most of the time. What looks too expensive gets this many more:
+# if it really is, none of them helps.
+MORE_RUNS = 20
 # Fewer rounds than to measure time, but enough that the noise is small beside the work.
 ROUNDS = {'warmup_rounds := 30': 'warmup_rounds := 0', 'measured_rounds := 20': 'measured_rounds := 14'}
 
@@ -47,7 +51,11 @@ def instructions(command, environment=None, runs=3):
     return min(found), p
 
 
-def measure(folder):
+def most(limit, unit):
+    return limit + limit * SAME[unit] // 100 + NOISE[unit]
+
+
+def measure(folder, limits):
     """Gives a name, a unit and a number for each thing that has a limit."""
     twk = os.environ['TWK_BUILDS']
     shutil.copytree(f'{ROOT}/examples/performance', f'{folder}/examples/performance')
@@ -100,7 +108,15 @@ def measure(folder):
                        env={**os.environ, **store})
         rest = instructions([exe, 'no such case'])[0]
         names = benchmarks.parse_cases(subprocess.run([exe], check=True, capture_output=True, text=True).stdout)
-        return [(f'{program} {name}', instructions([exe, name])[0] - rest) for name in names]
+        found = []
+        for name in names:
+            key = f'{program} {name}'
+            count = instructions([exe, name])[0] - rest
+            limit = limits.get((key, 'instructions'))
+            if limit and count > most(limit, 'instructions'):
+                count = min(count, instructions([exe, name], runs=MORE_RUNS)[0] - rest)
+            found.append((key, count))
+        return found
 
     with ThreadPoolExecutor(jobs(4)) as pool:
         for found in pool.map(cases, benchmarks.PROGRAMS):
@@ -126,11 +142,10 @@ def compare(found, limits):
             wrong.append(f'{name}: {number:,}, and costs.txt has no limit for it')
             continue
         limit = limits[key]
-        same = limit * SAME[key[1]] // 100 + NOISE[key[1]]
         more = f'{name}: {number:,}, was {limit:,}' + (f' ({number / limit - 1:+.1%})' if limit else '')
-        if number > limit + same:
+        if number > most(limit, key[1]):
             wrong.append(more)
-        elif number < limit - same:
+        elif number < 2 * limit - most(limit, key[1]):
             cheaper.append(more)
     wrong += [f'{name}, {unit}: has a limit, but was not measured' for name, unit in limits.keys() - found.keys()]
     return wrong, cheaper
@@ -152,7 +167,7 @@ def main():
     assert compare({a: 102 * m, b: 2}, {a: 100 * m, b: 2}) == ([], []) and compare({a: 90 * m}, {a: 100 * m})[1]
 
     with tempfile.TemporaryDirectory() as folder:
-        found = {(name, unit): number for name, unit, number in measure(folder)}
+        found = {(name, unit): number for name, unit, number in measure(folder, read_limits())}
     if args.write:
         with open(LIMITS, 'w') as f:
             f.write('# What things may cost, see cost_check.py. A commit that raises a number says why.\n')

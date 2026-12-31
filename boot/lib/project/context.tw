@@ -9,6 +9,7 @@ use @std.proc
 
 use compiler.base_env.{builtin_env}
 use compiler.imports
+use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.analyze
 use compiler.query.cache as query_cache
 use lib.module.loader
@@ -25,7 +26,7 @@ pub type EntryTarget = .{ name: String, rel_path: String, abs_path: String }
 pub type Reachable = .{
   modules: Vector<String>,
   failed: Vector<String>,
-  diagnostics: Vector<analyze.AnalysisDiag>,
+  diagnostics: Vector<AnalysisDiag>,
 }
 
 pub type ProjectContext = .{
@@ -244,7 +245,7 @@ pub fn reachable_modules(ctx: ProjectContext, entries: Vector<EntryTarget>) Reac
   seen: Dict<String, Bool> = Dict.new()
   modules: Vector<String> = []
   failed: Vector<String> = []
-  diagnostics: Vector<analyze.AnalysisDiag> = []
+  diagnostics: Vector<AnalysisDiag> = []
 
   for e in entries {
     // Resolve module paths against the entry's own nearest project root, the

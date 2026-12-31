@@ -1,4 +1,4 @@
-.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes task-checks-mistakes dates-mistakes
+.PHONY: help test boot-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes task-checks-mistakes dates-mistakes parts-mistakes
 
 STAGE1_WASM ?= target/boot-stage1.wasm
 STAGE2_WASM ?= target/boot.wasm
@@ -28,6 +28,7 @@ help:
 	@printf '  make record-parameters-mistakes  Check that the tests of second versions that take fields notice mistakes\n'
 	@printf '  make record-results-mistakes  Check that the tests of functions that return fields notice mistakes\n'
 	@printf '  make symbol-names-mistakes  Check that the tests of the names in the output notice mistakes\n'
+	@printf '  make parts-mistakes  Check that the tests of work in several tasks notice mistakes\n'
 	@printf '  make c-files-mistakes  Check that the tests of what keeps C files the same notice mistakes\n'
 	@printf '  make boxed-tails-mistakes  Check that the tests of growing and shrinking boxed vectors notice mistakes in it\n'
 	@printf '  make one-field-mistakes  Check that the tests of records with one field notice mistakes in it\n'
@@ -91,6 +92,10 @@ record-results-mistakes:
 # target/twk that exists.
 symbol-names-mistakes:
 	python3 tools/symbol_names_mistakes.py
+
+# Mistakes in how the compiler divides its work between tasks, each of which the tests have to notice, for the target/twk that exists.
+parts-mistakes:
+	python3 tools/parts_mistakes.py
 
 # Mistakes in what keeps the C files of a program the same, and in the store for what was compiled from them, each of which the tests have to notice, for the
 # target/twk that exists.

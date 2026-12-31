@@ -925,7 +925,10 @@ no ceremony. Without the exception, the same line would have to change when it i
 of a function or an arm, though the result type already says that no value is wanted. The price is
 that a forgotten result is not an error there. `twk lint` reports the ones that matter: a dropped
 `Result` or `Option` (`unused-must-use`), and a value that was computed without any effect
-(`unused-value`), in all of these places. If it is dropped on purpose, write `_ := f()`.
+(`unused-value`), in all of these places. If it is dropped on purpose, write `_ := f()`. Only the
+value of a `defer` is not reported by `unused-must-use`, since a `defer` cannot hand an error on to
+anybody: `defer fs.remove_all(dir)` is fine. In a deferred block, `if`, `case` or `cond` that is its last value,
+and its other statements are reported as elsewhere.
 
 ---
 
@@ -1688,7 +1691,8 @@ if ready { handler = fn(n: Int) { n + 1 } }   // handler: fn(Int) Int
 ### `defer`
 
 `defer expr` schedules an expression to run when the **enclosing block** exits. It
-is a statement and produces no value; the deferred result is dropped (§7.10).
+is a statement and produces no value; the deferred result is dropped (§7.10). `twk lint` accepts
+that also for a `Result` or `Option`.
 
 ```tw fragment
 fn write_file(path: String, data: String) !IoError {
@@ -1793,7 +1797,7 @@ The function that `update` calls must not change the same cell, with `set` or wi
 another `update`. That is a runtime error, also if the change is in a function that
 it calls, or in the update of another cell. Otherwise one of the two changes would
 be lost. The function may read the cell, which still has the old value, and may
-change other cells.
+change other cells. `twk lint` reports a change that stands in the function itself.
 
 ```tw
 total := Cell.new(1)

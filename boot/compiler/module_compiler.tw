@@ -17,13 +17,12 @@ use compiler.ast.{Module}
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.checker.{CheckResult}
 use compiler.codegen.wasm_layout.{nominal_struct_sym}
-use compiler.core_ir.{
-  CompiledModule, ExternalRef, ExternalValueRef, GlobalId, LibExport, LibField, LibType,
-}
+use compiler.core_ir.{CompiledModule, GlobalId, LibExport, LibField, LibType}
 use compiler.core_linker
 use compiler.imports
 use compiler.lower_anf
 use compiler.lower_core.{LowerResult}
+use compiler.lowered_modules.{lower_modules}
 use compiler.mono_type.{MonoType, TypeId, result_type, stored_type, ty_to_string}
 use compiler.monomorphize
 use compiler.nesting
@@ -31,9 +30,9 @@ use compiler.one_field.{OneFieldRecords, one_field_records}
 use compiler.opt.dce_funcs
 use compiler.opt.module_vars.{hold_module_variables, starts_tasks}
 use compiler.opt.pipeline.{optimize_module, optimize_with_records}
+use compiler.query.analysis_diag.{AnalysisDiag, type_name_snapshot}
 use compiler.query.analyze
 use compiler.query.cache as query_cache
-use compiler.query.stage_runner
 use compiler.resolver.{ResolvedEnv, record_info}
 use compiler.symbol_names
 use lib.module.loader
@@ -94,13 +93,13 @@ pub fn compile_entry_for(known: query_cache.Store, entry_path: String, target: T
 
 /// Check an entry file and all its dependencies, and return the warnings. Analysis finds every
 /// error that a program can have, so nothing is compiled.
-pub fn check_entry(entry_path: String) Result<Vector<analyze.AnalysisDiag>, CompileError> {
+pub fn check_entry(entry_path: String) Result<Vector<AnalysisDiag>, CompileError> {
   a := try analyze_entry(query_cache.empty(), entry_path)
 
   .Ok(warnings_in(a.diagnostics))
 }
 
-fn warnings_in(diagnostics: Vector<analyze.AnalysisDiag>) Vector<analyze.AnalysisDiag> {
+fn warnings_in(diagnostics: Vector<AnalysisDiag>) Vector<AnalysisDiag> {
   diagnostics.filter(fn(d) {
     case d.kind {
       .Warning(_) => true,
@@ -113,7 +112,7 @@ type AnalyzedEntry = .{
   canonical_entry: String,
   env: ResolvedEnv,
   state: analyze.AnalysisState,
-  diagnostics: Vector<analyze.AnalysisDiag>,
+  diagnostics: Vector<AnalysisDiag>,
   timing: CompileGraphTiming,
 }
 
@@ -171,7 +170,7 @@ pub fn compile_analyzed_graph(
   state: analyze.AnalysisState,
   builtins: BuiltinRegistry,
   target: Target,
-  analysis_diagnostics: Vector<analyze.AnalysisDiag>,
+  analysis_diagnostics: Vector<AnalysisDiag>,
   timing: CompileGraphTiming,
 ) Result<CompileGraphSuccess, String> {
   compile_warnings := warnings_in(analysis_diagnostics)
@@ -196,96 +195,40 @@ pub fn compile_analyzed_graph(
   program := core_linker.program_env(state.shared_env, module_names).with_stored_types()
   one_field := one_field_records(program)
   compiled_modules: Vector<CompiledModule> = []
-  cur_cache := state.cache
-  lower_total_ms := 0.0
+  t_lower0 := time.now()
+  lowered := try lower_modules(state, builtins)
+  lower_total_ms := time.now() - t_lower0
+  cur_cache := lowered.store
 
-  for module_path in state.module_order {
-    // Retrieve cached artifacts.
-    parsed := try query_cache
-      .latest_parsed(cur_cache, module_path)
-      .ok_or("internal: missing parsed cache for '${module_path}'")
-    typed := try query_cache
-      .latest_typed(cur_cache, module_path)
-      .ok_or("internal: missing typed cache for '${module_path}'")
-    runner := try state.module_runners[module_path].ok_or(
-      "internal: missing runner for '${module_path}'",
-    )
-    t_lower0 := time.now()
-    lowered_out := stage_runner.lower(runner, cur_cache, parsed, typed, builtins)
-    cur_cache = lowered_out.store
+  for m in lowered.modules {
+    linked := m.to_link(module_names[m.path].unwrap(), builtins)
 
-    if timing.enabled {
-      lower_total_ms = lower_total_ms + (time.now() - t_lower0)
-    }
-
-    lowered := lowered_out.value
-
-    // Build external_refs from lowering's canonical imported origins.
-    external_refs: Dict<Int, ExternalRef> = Dict.new()
-
-    for fid, origin in lowered.imported_func_origins {
-      external_refs[fid] = ExternalRef.{
-        module_path: origin.module_path,
-        func_name: origin.func_name,
-      }
-    }
-
-    // Build value_exports from pub_value_globals.
-    value_exports: Dict<String, Int> = Dict.new()
-
-    for name, lid in lowered.pub_value_globals {
-      value_exports[name] = lid.id
-    }
-
-    // Build value_refs from imported_value_origins.
-    value_refs: Dict<Int, ExternalValueRef> = Dict.new()
-
-    for lid, origin in lowered.imported_value_origins {
-      value_refs[lid] = origin
-    }
-
-    lib_exports: Vector<LibExport> = []
-
-    if target == .WasmLibrary and module_path == canonical_entry {
+    if target == .WasmLibrary and m.path == canonical_entry {
       selected := select_lib_exports(
-        parsed.module,
-        typed,
-        lowered,
-        module_path,
+        m.parsed.module,
+        m.typed,
+        m.lowered,
+        m.path,
         env,
         program,
         one_field,
       )
-      lib_exports = selected.exports
+      linked.lib_exports = selected.exports
       compile_warnings = .concat(selected.warnings)
     }
 
-    compiled_modules = .append(
-      .{
-        path: module_path,
-        name: module_names[module_path].unwrap(),
-        core: lowered.module,
-        func_table: lowered.func_table,
-        external_refs,
-        extern_imports: lowered.module.extern_imports,
-        builtin_count: builtins.next_id,
-        value_exports,
-        value_refs,
-        global_names: lowered.global_names,
-        lib_exports,
-      },
-    )
+    compiled_modules = .append(linked)
   }
 
   t_modules_end := time.now()
 
   if timing.enabled {
     n := compiled_modules.len()
-    ft := state.timings
-    fc := state.counts
+    ft := state.spent.timings
+    fc := state.spent.counts
     eprintln("[time] compile_modules (${n} modules): ${t_modules_end - timing.modules_start}ms")
     eprintln(
-      "[time:frontend] load=${ft.load_source}ms  parse=${ft.parse}ms  plan_deps=${ft.plan_deps}ms  dep_hashes=${ft.dep_hashes}ms",
+      "[time:frontend] load=${ft.load_source}ms  parse=${ft.parse}ms  dep_hashes=${ft.dep_hashes}ms",
     )
     eprintln(
       "[time:frontend] import_merge=${ft.import_merge}ms  resolve=${ft.resolve}ms  typecheck=${ft.typecheck}ms",
@@ -303,7 +246,7 @@ pub fn compile_analyzed_graph(
     eprintln(
       "[time:imports] edges=${fc.import_edges}  module=${fc.import_module_edges}  selective=${fc.import_selective_edges}  prelude=${fc.import_prelude_edges}  export_entries=${fc.import_export_entries}",
     )
-    top_imports := state.import_timings.sort_by(fn(a, b) { b.ms.compare(a.ms) })
+    top_imports := state.spent.imports.sort_by(fn(a, b) { b.ms.compare(a.ms) })
     top_n := if top_imports.len() < 8 {
       top_imports.len()
     } else {
@@ -423,7 +366,7 @@ fn abspath(p: String) String {
   }
 }
 
-pub type LibSelection = .{ exports: Vector<LibExport>, warnings: Vector<analyze.AnalysisDiag> }
+pub type LibSelection = .{ exports: Vector<LibExport>, warnings: Vector<AnalysisDiag> }
 
 /// Pick the eligible `pub` lib-export surface of an entry module: every
 /// all-primitive `pub fn` and every primitive `pub` value global. Ineligible
@@ -442,8 +385,8 @@ pub fn select_lib_exports(
 ) LibSelection {
   host := HostTypes.{ env: program, one_field, inside: [] }
   exports: Vector<LibExport> = []
-  warnings: Vector<analyze.AnalysisDiag> = []
-  type_names := analyze.type_name_snapshot(env)
+  warnings: Vector<AnalysisDiag> = []
+  type_names := type_name_snapshot(env)
 
   for item in module.items {
     case item {
@@ -731,8 +674,8 @@ fn lib_warning(
   name: String,
   reason: String,
   type_names: Dict<Int, String>,
-) analyze.AnalysisDiag {
-  analyze.AnalysisDiag.{
+) AnalysisDiag {
+  AnalysisDiag.{
     identity: identity.from_path(module_path),
     version: .None,
     kind: .Warning(

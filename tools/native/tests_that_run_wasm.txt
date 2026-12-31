@@ -329,6 +329,7 @@ helper_alias::a parameter shared twice is not returned as uniquely owned
 helper_alias::facts about a replaced or copied field do not survive the call
 helper_alias::a helper that shares nothing leaves the caller's update correct
 value_alias::a value assigned to a second name is not updated in place through either
+value_alias::a value that is read some rounds of a loop later is not updated in place
 value_alias::a branch result that still has another name is not updated in place
 value_alias::neither version of a persistently updated value is updated in place
 value_alias::a helper returning its parameter or a shared value does not return ownership

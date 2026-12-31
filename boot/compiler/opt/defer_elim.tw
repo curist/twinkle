@@ -25,33 +25,26 @@ use compiler.core_ir.{CorePattern, FuncId, LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{bound_locals, next_local_id}
 use compiler.opt.branch_simp.{splice_branch}
+use compiler.parts
 use lib.source.span
 
 // ── Public entry point ─────────────────────────────────────────────
 // Takes the whole module, because a deferred expression can create closures whose
 // bodies are functions of their own.
 pub fn eliminate_defers(functions: Vector<AnfFunctionDef>) Vector<AnfFunctionDef> {
-  if !functions.any(fn(f) { has_defer(f.body) }) {
+  with_defers := parts.map(functions, fn(f) { has_defer(f.body) })
+  if !with_defers.contains(true) {
     return functions
   }
 
   // A snapshot may end up named in another function's body, so its id has to be
   // unused in every function, not just the one that takes the snapshot.
-  first_free := functions.fold(
-    0,
-    fn(m, f) {
-      n := next_local_id(f)
-
-      if n > m {
-        n
-      } else {
-        m
-      }
-    },
-  )
+  first_free := parts.map(functions, next_local_id).fold(0, fn(m, n) { m.max(n) })
   next := Cell.new(first_free)
-  rewritten := collect func in functions {
-    if has_defer(func.body) {
+
+  // One after the other, since each goes on with the ids after those of the one before.
+  rewritten := collect func, i in functions {
+    if with_defers[i] {
       eliminate_function_defers(func, next)
     } else {
       func
@@ -85,8 +78,8 @@ fn eliminate_function_defers(func: AnfFunctionDef, next: Cell<Int>) AnfFunctionD
 fn capture_names(functions: Vector<AnfFunctionDef>) Dict<Int, Vector<LocalId>> {
   out: Dict<Int, Vector<LocalId>> = Dict.new()
 
-  for func in functions {
-    for site in closure_sites(func.body) {
+  for sites in parts.map(functions, fn(f) { closure_sites(f.body) }) {
+    for site in sites {
       if site.free_vars.len() > 0 {
         out[site.func_id.id] = site.free_vars
       }
@@ -499,8 +492,7 @@ fn with_own_locals(
   snap_types: Cell<Dict<Int, MonoType>>,
 ) AnfExpr {
   copies := collect id in bound_locals(deferred, []) {
-    own := next.get()
-    next.set(own + 1)
+    own := next.update(fn(n) { n + 1 }) - 1
     SnapshotBinding.{ src: .{ id }, snap: .{ id: own } }
   }
   register_snapshot_types(copies, type_map, snap_types)
@@ -537,8 +529,7 @@ fn compute_captures(expr: AnfExpr, next: Cell<Int>) CaptureResult {
   sorted := free.keys().sort()
 
   for src_id in sorted {
-    snap_id := next.get()
-    next.set(snap_id + 1)
+    snap_id := next.update(fn(n) { n + 1 }) - 1
     remap[src_id] = snap_id
     snapshots = .append(SnapshotBinding.{ src: .{ id: src_id }, snap: .{ id: snap_id } })
   }

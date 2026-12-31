@@ -80,6 +80,7 @@ use compiler.elem_family.{
   ElemFamily, all_families, elem_family_of, family_byte, host_array_type, pvec_family_of,
 }
 use compiler.mono_type.{MonoType, TypeId}
+use compiler.parts
 use compiler.raw_key.{raw_keys}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span.{Span}
@@ -174,12 +175,16 @@ pub fn emit_module(
   funcs: Vector<FuncDef> = []
   trampolines: Vector<FuncDef> = []
 
-  for func in anf.functions {
-    pf := case prepared_funcs[func.func_id.id] {
-      .Some(f) => f,
-      .None => error("emit_module: missing PreparedFunc for F${func.func_id.id}"),
-    }
-    result := emit_func(func, pf, base_ctx)
+  emitted := parts.map(
+    anf.functions,
+    fn(func) {
+      case prepared_funcs[func.func_id.id] {
+        .Some(pf) => emit_func(func, pf, base_ctx),
+        .None => error("emit_module: missing PreparedFunc for F${func.func_id.id}"),
+      }
+    },
+  )
+  for result in emitted {
     funcs = .append(result.func_def)
 
     for t in result.trampolines {
@@ -244,7 +249,9 @@ pub fn emit_module(
     } else {
       .Never
     }
-    funcs = .concat(cell_update.functions(type_defs, others))
+    funcs = .concat(
+      cell_update.functions(prepared.funcs, builtins, anf.global_monos, others, backend),
+    )
     globals = .concat(cell_update.globals())
     type_defs = .concat(cell_update.types())
     if uses_tasks or !anf.lib_exports.is_empty() {
@@ -3529,7 +3536,7 @@ fn emit_intrinsic_cell_update(
   sym := cell_struct_sym(inner_mono, ctx.env)
 
   stored := emit_atom(args[1], ctx, emit_atom(args[0], ctx, buf)).append(
-    .Call(cell_update.update_function(sym, inner_mono)),
+    .Call(cell_update.update_function(inner_mono, ctx.env)),
   )
   result := if sym == "$Cell_anyref" {
     emit_unbox_from_anyref(inner_mono, ctx.backend, stored)

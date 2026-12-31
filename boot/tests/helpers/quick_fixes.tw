@@ -5,6 +5,7 @@ use @std.json
 
 use lib.lsp.server_core
 use lib.text.line_index
+use tests.helpers.programs
 
 pub type Offered = .{ title: String, is_preferred: Bool, text: String }
 
@@ -70,6 +71,7 @@ pub fn settle(state: server_core.State) server_core.State {
 /// A server that has checked these files, given by name and text.
 pub fn server_with(files: Vector<(String, String)>) server_core.State {
   state := server_core.initial_state()
+  state.query_cache = programs.prelude
 
   for (file, text) in files {
     state = open(state, file, text)

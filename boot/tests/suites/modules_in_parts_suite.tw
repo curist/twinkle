@@ -1,0 +1,243 @@
+//! What the check of a program finds does not depend on how many tasks check it, or on which module is finished first.
+
+use @std.path
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.query.analyze.{ModuleResult}
+use tests.helpers.in_parts.{backwards, in_parts}
+use tests.helpers.modules.{analyzed, analyzed_after, analyzed_until, messages}
+use tests.helpers.programs
+
+type Program = .{ name: String, files: Vector<(String, String)>, found: Vector<String> }
+
+shape := ("shape", "pub type Shape = .{ n: Int }\npub fn make() Shape { .{ n: 1 } }\n")
+
+fn area(name: String, n: Int) (String, String) {
+  (name, "use shape\npub type Shape = shape.Shape\npub fn area(s: Shape) Int { s.n + ${n} }\n")
+}
+
+examples: Vector<Program> = [
+  .{
+    name: "a cycle, and a module that everybody uses",
+    files: [
+      ("main", "use left\nuse right\nuse all\nprintln(left.f(3) + right.g() + all.one)\n"),
+      (
+        "left",
+        "use right\nuse all\npub type L = .{ n: Int }\npub fn f(n: Int) Int { if n == 0 { all.one } else { right.h(n) } }\n",
+      ),
+      (
+        "right",
+        "use left\nuse all\npub type R = .{ n: Int }\npub fn g() Int { all.two() }\npub fn h(n: Int) Int { left.f(n - 1) }\n",
+      ),
+      ("all", "pub type A = .{ n: Int }\npub one := 1\npub fn two() Int { one + one }\n"),
+    ],
+    found: [],
+  },
+  .{
+    name: "a type that a function without a result type brings into a cycle",
+    files: [
+      ("main", "use x\nprintln(x.f())\n"),
+      ("x", "use y\npub fn f() Int { y.made(1).n }\npub fn g(n: Int) Int { n }\n"),
+      ("y", "use x\nuse a\npub fn made(n: Int) { a.pair(x.g(n)) }\n"),
+      ("a", "pub type Pair = .{ n: Int }\npub fn pair(n: Int) Pair { .{ n } }\n"),
+    ],
+    found: [],
+  },
+  .{
+    name: "a type that somebody has to find first",
+    files: [
+      ("main", "use b\nuse c\nprintln(b.twice(c.pair()))\n"),
+      ("b", "use a\npub fn twice(p: a.Pair) Int { p.x + p.y }\n"),
+      ("c", "use a\npub fn pair() { a.made }\n"),
+      ("a", "pub type Pair = .{ x: Int, y: Int }\npub made := Pair.{ x: 1, y: 2 }\n"),
+    ],
+    found: [],
+  },
+  .{
+    name: "two modules with errors, and those that need them",
+    files: [
+      (
+        "main",
+        "use good\nuse needs_both\nuse other\nprintln(good.x + needs_both.y)\nn: Int = \"not looked at\"\n",
+      ),
+      ("needs_both", "use wrong_type\nuse wrong_name\npub y := wrong_type.a() + wrong_name.b()\n"),
+      ("wrong_type", "use good\npub fn a() Int { \"one\" }\npub fn c() Int { good.nothing() }\n"),
+      ("wrong_name", "pub fn b() Int { nowhere }\npub fn d(x: Nothing) Int { 1 }\n"),
+      ("other", "use good\npub fn e() Bool { good.x }\n"),
+      ("good", "pub x := 1\n"),
+    ],
+    found: [
+      "type mismatch: expected Int, found String",
+      "module `good` has no `nothing`: not exported by `good`",
+      "undefined type `Nothing`: ",
+      "type mismatch: expected Bool, found Int",
+    ],
+  },
+  .{
+    name: "a cycle with an error",
+    files: [
+      ("main", "use p\nuse r\nprintln(p.f())\n"),
+      ("p", "use q\npub fn f() Int { q.g() }\n"),
+      ("q", "use p\npub fn g() String { p.f() }\n"),
+      ("r", "pub fn h() Int { true }\n"),
+    ],
+    found: [
+      "type mismatch: expected Int, found String",
+      "type mismatch: expected String, found Int",
+      "type mismatch: expected Int, found Bool",
+    ],
+  },
+  .{
+    name: "a method that three modules have, and those that need them",
+    files: [
+      ("main", "use first\nuse needs_second\nuse third\nprintln(needs_second.z)\n"),
+      area("first", 1),
+      area("second", 2),
+      area("third", 3),
+      ("needs_second", "use second\nuse shape\npub z: String = second.area(shape.make())\n"),
+      shape,
+    ],
+    found: [
+      "duplicate method: `area on Shape`: module `first` defines it too",
+      "duplicate method: `area on Shape`: module `first` defines it too",
+    ],
+  },
+  .{
+    name: "a method that a cycle and another module have",
+    files: [
+      ("main", "use one\nuse x\nprintln(x.f())\n"),
+      area("one", 1),
+      (
+        "x",
+        "use y\nuse shape\npub type Shape = shape.Shape\npub fn area(s: Shape) Int { s.n }\npub fn f() Int { y.g() }\n",
+      ),
+      ("y", "use x\npub fn g() Int { x.f() }\n"),
+      shape,
+    ],
+    found: ["duplicate method: `area on Shape`: module `one` defines it too"],
+  },
+]
+
+// All that anybody can get to see, and the store that the next check starts from.
+fn all_of(r: ModuleResult) Vector<String> {
+  s := r.state
+  at := r.diagnostics.map(fn(d) {
+    "${d.stage} in ${path.stem(d.identity.path)}"
+  })
+  types := collect entry, i in s.shared_env.types {
+    "${s.shared_env.type_names[i]} is ${entry.id.id}"
+  }
+  interfaces := collect name, interface in s.interfaces {
+    "${name} has ${interface.fingerprint}"
+  }
+  names := s.module_order.map(path.stem).append("failed").concat(s.failed.keys().map(path.stem))
+  stats := s.cache.get_stats()
+  messages(r)
+    .concat(at)
+    .concat(types)
+    .concat(interfaces)
+    .concat(names)
+    .append("${r.ok}")
+    .append(
+      "${stats.resolve_hits} ${stats.resolve_misses} ${stats.typecheck_hits} ${stats.typecheck_misses}",
+    )
+}
+
+// With a space after each module, so that it is another one with the same meaning.
+fn touched(files: Vector<(String, String)>, name: String) Vector<(String, String)> {
+  collect (n, text) in files {
+    (
+      n,
+      if n == name {
+        "${text} "
+      } else {
+        text
+      },
+    )
+  }
+}
+
+fn each_way(want: Vector<String>, find: fn() Vector<String>, what: String) Result<Void, String> {
+  for tasks in [1, 2, 7] {
+    try assert.ok(in_parts(tasks, find) == want, "${what}: not the same with ${tasks} tasks")
+    try assert.equal(backwards(tasks, find), want)
+  }
+
+  .Ok
+}
+
+fn test_same() Result<Void, String> {
+  for p in examples {
+    fresh := fn() { analyzed(p.files) }
+    first := fresh()
+    try each_way(all_of(first), fn() { all_of(fresh()) }, p.name)
+
+    // As in the server: all from before is known, but one module is new.
+    for (name, _) in p.files {
+      again := fn() {
+        all_of(analyzed_after(first.state.cache, touched(p.files, name), fn(_) {}))
+      }
+      try assert.equal(backwards(3, again), in_parts(1, again))
+    }
+  }
+
+  .Ok
+}
+
+// What was finished is there for the next check, which then finds the same as without it.
+fn test_outdated() Result<Void, String> {
+  for p in examples {
+    want := messages(analyzed(p.files))
+
+    for tasks in [1, 7] {
+      started := Cell.new(0)
+      half := in_parts(
+        tasks,
+        fn() {
+          analyzed_until(
+            programs.prelude,
+            p.files,
+            fn(_) {
+              started.update(fn(n) { n + 1 })
+            },
+            fn() { started.get() >= 2 },
+          )
+        },
+      )
+      try assert.ok(!half.ok, "${p.name}: it did not end")
+      try assert.ok(started.get() < p.files.len(), "${p.name}: all was checked")
+      again: Cell<Vector<String>> = Cell.new([])
+      whole := analyzed_after(
+        half.state.cache,
+        p.files,
+        fn(name) {
+          again.update(fn(all) { all.append(name) })
+        },
+      )
+      try assert.equal(messages(whole), want)
+
+      for done in half.state.module_order {
+        name := "${path.stem(done)}.tw"
+        try assert.ok(!again.get().contains(name), "${p.name}: ${name} is checked again")
+      }
+    }
+  }
+
+  .Ok
+}
+
+fn test_messages() Result<Void, String> {
+  for p in examples {
+    try assert.equal(messages(analyzed(p.files)), p.found)
+  }
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("modules in parts")
+    .test("the same with several tasks", test_same)
+    .test("an outdated check ends", test_outdated)
+    .test("the messages", test_messages)
+}

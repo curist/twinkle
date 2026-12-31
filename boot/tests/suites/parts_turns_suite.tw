@@ -1,0 +1,165 @@
+//! What the other tests of parts rely on, if tasks have their turns one after the other: work is really divided, and the runs can finish in
+//! another order.
+
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.parts
+use tests.helpers.in_parts.{backwards, in_parts}
+use tests.helpers.modules.{analyzed_after}
+use tests.helpers.programs
+
+use .files_in_parts_suite.{discover, state}
+
+// Without this, no other test would show that anything is divided.
+fn test_several_tasks_work() Result<Void, String> {
+  waiting := Cell.new(0)
+  most := Cell.new(0)
+  in_parts(
+    3,
+    fn() {
+      parts.map(
+        Vector.make(30, 0),
+        fn(n) {
+          now := waiting.update(fn(w) { w + 1 })
+          most.update(fn(m) { m.max(now) })
+          Task.yield()
+          waiting.update(fn(w) { w - 1 })
+          n
+        },
+      )
+    },
+  )
+  assert.equal(most.get(), 3)
+}
+
+fn test_finishes_backwards() Result<Void, String> {
+  order: Cell<Vector<Int>> = Cell.new([])
+  backwards(
+    3,
+    fn() {
+      parts.runs(
+        [10, 20, 30],
+        fn(run) {
+          order.update(fn(o) { o.concat(run) })
+          0
+        },
+      )
+    },
+  )
+  assert.equal(order.get(), [30, 20, 10])
+}
+
+// The third thing needs the first one, and can start although the second one is not finished.
+fn test_after_is_no_wave() Result<Void, String> {
+  third_started := Cell.new(false)
+  results := in_parts(
+    2,
+    fn() {
+      parts.after(
+        [[], [], [0]],
+        fn(i, _) {
+          if i == 1 {
+            for _ in 0..1000 {
+              if !third_started.get() {
+                Task.yield()
+              }
+            }
+          }
+          if i == 2 {
+            third_started.set(true)
+          }
+          third_started.get()
+        },
+      )
+    },
+  )
+  assert.equal(results, [false, true, true])
+}
+
+// A task without anything to do waits until there is something, and all that can have work get it.
+fn test_waiting_tasks_go_on() Result<Void, String> {
+  now := Cell.new(0)
+  most := Cell.new(0)
+  in_parts(
+    4,
+    fn() {
+      parts.after(
+        [[], [0], [0], [0], [0], [1, 2, 3, 4], [5], [5], [5], [5]],
+        fn(i, _) {
+          count := now.update(fn(n) { n + 1 })
+          if i > 5 {
+            most.update(fn(m) { m.max(count) })
+          }
+          for _ in 0..10 {
+            Task.yield()
+          }
+          now.update(fn(n) { n - 1 })
+        },
+      )
+    },
+  )
+  assert.equal(most.get(), 4)
+}
+
+// Both steps, reading a text and parsing it.
+fn test_files_are_divided() Result<Void, String> {
+  for step in ["reading", "parsing"] {
+    now := Cell.new(0)
+    most := Cell.new(0)
+    s := state().with_progress(fn(ev) {
+      is_this := case ev.stage {
+        .Loading => step == "reading",
+        .Parsing => step == "parsing",
+        _ => false,
+      }
+
+      if is_this {
+        count := now.update(fn(n) { n + 1 })
+        most.update(fn(m) { m.max(count) })
+        Task.yield()
+        now.update(fn(n) { n - 1 })
+      }
+    })
+    _ := in_parts(4, fn() { discover(s) })
+    try assert.ok(most.get() > 1, "${step} is done by one task")
+  }
+  .Ok
+}
+
+// `early` and `late` do not need each other, but `main` needs both.
+fn test_modules_are_divided() Result<Void, String> {
+  now := Cell.new(0)
+  most := Cell.new(0)
+  in_parts(
+    4,
+    fn() {
+      analyzed_after(
+        programs.prelude,
+        [
+          ("main", "use early\nuse late\nprintln(early.x + late.x)\n"),
+          ("early", "pub x := 1\n"),
+          ("late", "pub x := 2\n"),
+        ],
+        fn(_) {
+          count := now.update(fn(n) { n + 1 })
+          most.update(fn(m) { m.max(count) })
+          Task.yield()
+          now.update(fn(n) { n - 1 })
+        },
+      )
+    },
+  )
+  assert.ok(most.get() > 1, "modules are checked by one task")
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("turns of parts")
+    .test("several tasks work at the same time", test_several_tasks_work)
+    .test("a thing starts once those that it needs are finished", test_after_is_no_wave)
+    .test("tasks that wait get the work that comes later", test_waiting_tasks_go_on)
+    .test("reading and parsing files is divided", test_files_are_divided)
+    .test("checking modules is divided", test_modules_are_divided)
+    .test("the runs can finish backwards", test_finishes_backwards)
+}

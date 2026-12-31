@@ -1,5 +1,4 @@
-use @std.testing as runner
-
+use tests.helpers.own_folder
 use tests.suites.api_cell_suite
 use tests.suites.api_dict_suite
 use tests.suites.api_option_result_suite
@@ -29,7 +28,7 @@ use tests.suites.stdlib_path_suite
 use tests.suites.stdlib_testing_suite
 use tests.suites.string_search_suite
 
-runner.run_all([
+own_folder.run_all([
   stdlib_json_suite.suite(),
   stdlib_html_suite.suite(),
   stdlib_http_suite.suite(),

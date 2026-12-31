@@ -632,14 +632,15 @@ fn loop_variables(pattern: String?, element: Pattern?, index: String?) Vector<St
 }
 
 /// What happens to a variable in the rest of its scope: the `values` it is given with
-/// `name = value`, and the names that are newly `bound` anywhere in there.
-pub type Rebinds = .{ values: Vector<Expr>, bound: Vector<String> }
+/// `name = value`, the names that are newly `bound` anywhere in there, and the ids of the
+/// expressions that are the variable.
+pub type Rebinds = .{ values: Vector<Expr>, bound: Vector<String>, uses: Vector<Int> }
 
 /// Follow the variable `name` through the statements `stmts` and the expression `tail`
 /// after them. Where its name is bound anew, by a statement, a loop, a pattern or a closure
 /// parameter, it means another variable.
 pub fn rebinds_of(stmts: Vector<Stmt>, tail: Expr?, name: String) Rebinds {
-  Rebinds.{ values: [], bound: [] }.in_scope(stmts, tail, name)
+  Rebinds.{ values: [], bound: [], uses: [] }.in_scope(stmts, tail, name)
 }
 
 fn in_scope(found: Rebinds, stmts: Vector<Stmt>, tail: Expr?, name: String) Rebinds {
@@ -724,6 +725,12 @@ fn in_expr(found: Rebinds, expr: Expr, name: String) Rebinds {
   on_block := fn(acc: Rebinds, block: Block) { acc.in_scope(block.stmts, block.tail, name) }
 
   case expr.kind {
+    .Ident(n) => {
+      if n == name {
+        found.uses = .append(expr.id)
+      }
+      found
+    },
     .Binary(.Assign, target, value) => {
       found.values = .concat(target.assigned_values(value, name))
       on_expr(on_expr(found, target), value)
@@ -978,4 +985,21 @@ pub fn name(kind: ExprKind) String {
     .Collect(_) => "Collect",
     .ErrorExpr => "ErrorExpr",
   }
+}
+
+/// The variants with a record of their own, as in `Rect(.{ w: Int })`.
+pub fn record_variants(decl: TypeDecl) Vector<VariantDecl> {
+  case decl.def {
+    .Sum(variants) => variants.filter(fn(v) { v.fields.len() == 1
+      and case v.fields[0].kind {
+        .Record(_) => true,
+        _ => false,
+      } }),
+    _ => [],
+  }
+}
+
+/// The name of the type that such a record gets.
+pub fn record_name(decl: TypeDecl, variant: VariantDecl) String {
+  "${decl.name}.${variant.name}"
 }

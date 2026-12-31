@@ -39,7 +39,7 @@ type RunStats = .{ total: Int, passed: Int, failed: Int, filtered: Int }
 
 type FailedTest = .{ suite_name: String, test_name: String, message: String }
 
-type Cost = .{ name: String, ms: Float }
+type Cost = .{ suite_name: String, test_name: String, ms: Float }
 
 // `costs` stays empty unless the report is about them.
 type SuiteRun = .{ stats: RunStats, failures: Vector<FailedTest>, costs: Vector<Cost> }
@@ -246,24 +246,48 @@ fn clock(opts: RunOptions) Float {
   }
 }
 
-// The tests that took longest, and which part of the whole time each of them had.
+// How many lines each of the two lists has.
 most_costs := 30
 
+// Many tests of a suite can have a cause in common, and then none of them stands out.
 fn print_costs(opts: RunOptions, costs: Vector<Cost>) Void {
   if costs.is_empty() {
     return
   }
 
+  suites: Dict<String, Float> = Dict.new()
+  for c in costs {
+    suites[c.suite_name] = suites.get(c.suite_name).unwrap_or(0.0) + c.ms
+  }
+
   sum := costs.fold(0.0, fn(sum, c) { sum + c.ms })
-  sorted := costs.sort_by(fn(a, b) { b.ms.compare(a.ms) })
-  println(bold(opts.color, "Tests that took longest, of ${sum.to_fixed(0)} ms:"))
-  for c, i in sorted {
+  opts.print_longest(
+    "Suites",
+    collect name, ms in suites {
+      (name, ms)
+    },
+    sum,
+  )
+  opts.print_longest(
+    "Tests",
+    collect c in costs {
+      ("${c.suite_name}::${c.test_name}", c.ms)
+    },
+    sum,
+  )
+}
+
+// With the part that each has of the whole time.
+fn print_longest(opts: RunOptions, what: String, costs: Vector<(String, Float)>, sum: Float) Void {
+  sorted := costs.sort_by(fn(a, b) { b._1.compare(a._1) })
+  println(bold(opts.color, "${what} that took longest, of ${sum.to_fixed(0)} ms:"))
+  for (name, ms), i in sorted {
     if i == most_costs {
       break
     }
 
-    part := 100.0 * c.ms / Float.max(sum, 0.001)
-    println("  ${c.ms.to_fixed(0)} ms  ${dim(opts.color, "${part.to_fixed(1)} %")}  ${c.name}")
+    part := 100.0 * ms / Float.max(sum, 0.001)
+    println("  ${ms.to_fixed(0)} ms  ${dim(opts.color, "${part.to_fixed(1)} %")}  ${name}")
   }
 
   println("")
@@ -286,7 +310,7 @@ fn run_suite(opts: RunOptions, s: Suite) SuiteRun {
       before := opts.clock()
       outcome := t.run()
       if opts.report == .Costs {
-        costs = .append(.{ name: "${s.name}::${t.name}", ms: opts.clock() - before })
+        costs = .append(.{ suite_name: s.name, test_name: t.name, ms: opts.clock() - before })
       }
 
       case outcome {
@@ -327,6 +351,11 @@ fn run_suite(opts: RunOptions, s: Suite) SuiteRun {
 /// program (`testing.run_all([suite_a.suite(), suite_b.suite()])`).
 pub fn run_all(suites: Vector<Suite>) Void {
   run_all_with(suites, default_options())
+}
+
+/// Like `run_all`, but tells whether all tests passed instead of ending the program, for one that has to clean up first.
+pub fn all_pass(suites: Vector<Suite>) Bool {
+  run_suites(suites, default_options()).failed == 0
 }
 
 fn print_totals(opts: RunOptions, total: Int, passed: Int, failed: Int, filtered: Int) Void {

@@ -216,6 +216,34 @@ pub fn sub_bodies(op: PreparedOp) Vector<PreparedExpr> {
   }
 }
 
+/// `expr` with other functions in its calls, by their ids.
+pub fn with_callees(expr: PreparedExpr, others: Dict<Int, FuncId>) PreparedExpr {
+  case expr {
+    .Let(sid, op, at, rest) => .Let(sid, op.callees_changed(others), at, rest.with_callees(others)),
+    _ => expr,
+  }
+}
+
+fn callees_changed(op: PreparedOp, others: Dict<Int, FuncId>) PreparedOp {
+  case op {
+    .ACall(.AGlobalFunc(fid), args) => case others.get(fid.id) {
+      .Some(other) => .ACall(.AGlobalFunc(other), args),
+      .None => op,
+    },
+    .AIf(c, a, b) => .AIf(c, a.with_callees(others), b.with_callees(others)),
+    .AMatch(s, arms) => .AMatch(
+      s,
+      collect arm in arms {
+        arm.body = .with_callees(others)
+        arm
+      },
+    ),
+    .ALoop(body) => .ALoop(body.with_callees(others)),
+    .ADefer(body) => .ADefer(body.with_callees(others)),
+    _ => op,
+  }
+}
+
 /// The value that ends a body.
 pub fn end_atoms(expr: PreparedExpr) Vector<PreparedAtom> {
   case expr {

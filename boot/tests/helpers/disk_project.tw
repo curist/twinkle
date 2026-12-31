@@ -6,7 +6,7 @@ use @std.path
 use tests.helpers.own_folder
 
 /// Write the files, given by name and text, below a folder for `name`, and return that folder.
-/// Files of an earlier run stay, so each test needs its own name.
+/// All tests write below one folder, so each needs its own name.
 pub fn write_files(name: String, files: Vector<(String, String)>) Result<String, String> {
   root := own_folder.of("projects/${name}")
 

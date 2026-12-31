@@ -339,13 +339,13 @@ static tw_ref host_twinkle_runtime_cwd(void) {
 // The error for a string that is no path.
 #define TW_NO_PATH -1
 
-// What @std.fs gets for a failure: a word if it has a case for it, otherwise a message. The messages of
-// systems differ, so these are the ones that programs see on Wasm.
-static tw_ref tw_failure(int error, const char *call, const char *path) {
+// The messages of systems differ, so these are the ones that programs see on Wasm.
+static tw_ref tw_error_message(int error, const char *call, const char *path) {
   static const struct {
     int error;
     const char *name, *text;
   } known[] = {
+      {EACCES, "EACCES", "permission denied"},
       {EBUSY, "EBUSY", "resource busy or locked"},
       {EEXIST, "EEXIST", "file already exists"},
       {EFBIG, "EFBIG", "file too large"},
@@ -356,17 +356,16 @@ static tw_ref tw_failure(int error, const char *call, const char *path) {
       {EMFILE, "EMFILE", "too many open files"},
       {ENAMETOOLONG, "ENAMETOOLONG", "name too long"},
       {ENFILE, "ENFILE", "file table overflow"},
+      {ENOENT, "ENOENT", "no such file or directory"},
       {ENOSPC, "ENOSPC", "no space left on device"},
       {ENOTDIR, "ENOTDIR", "not a directory"},
       {ENOTEMPTY, "ENOTEMPTY", "directory not empty"},
       {ENXIO, "ENXIO", "no such device or address"},
+      {EPERM, "EPERM", "operation not permitted"},
       {EROFS, "EROFS", "read-only file system"},
       {ETXTBSY, "ETXTBSY", "text file is busy"},
       {EXDEV, "EXDEV", "cross-device link not permitted"},
   };
-  if (error == ENOENT) return tw_new_text("not-found");
-  if (error == EACCES || error == EPERM) return tw_new_text("permission-denied");
-  if (error == TW_NO_PATH) return tw_new_text("a path cannot contain a zero byte");
   char number[40];
   const char *name = number, *text = "unknown system error";
   snprintf(number, sizeof number, "error %d", error);
@@ -380,6 +379,13 @@ static tw_ref tw_failure(int error, const char *call, const char *path) {
   tw_ref r = tw_new_string(message, (size_t)length);
   free(message);
   return r;
+}
+// What @std.fs gets for a failure: a word if it has a case for it, otherwise a message.
+static tw_ref tw_failure(int error, const char *call, const char *path) {
+  if (error == ENOENT) return tw_new_text("not-found");
+  if (error == EACCES || error == EPERM) return tw_new_text("permission-denied");
+  if (error == TW_NO_PATH) return tw_new_text("a path cannot contain a zero byte");
+  return tw_error_message(error, call, path);
 }
 
 // The whole file, or the error. Freed by the caller.
@@ -611,6 +617,8 @@ static tw_ref host_twinkle_runtime_read_dir(tw_ref path) {
   return r;
 }
 
+#include "twinkle_host_temporary.h"
+
 // Files that go straight to and from the linear memory, in two calls for reading: the first
 // gives the size or a negative number, the second one the content.
 static char *tw_memory_range(int64_t at, uint64_t length) {
@@ -727,9 +735,10 @@ static void tw_free_strings(char **strings) {
 // nobody has to read it in time.
 static tw_ref host_twinkle_runtime_run_process(tw_ref command, tw_ref in, tw_ref variables) {
   char **words = tw_c_strings(command), **env = tw_c_strings(variables), *folder = tw_path(in);
-  FILE *out = tmpfile(), *err = out ? tmpfile() : 0;
+  FILE *out = tw_nameless_file(), *err = out ? tw_nameless_file() : 0;
   pid_t process;
-  int error = err ? tw_start_process(words, folder, env, out, err, &process) : tw_errno();
+  // Only that there is an error counts if there is no file.
+  int error = err ? tw_start_process(words, folder, env, out, err, &process) : ENOSPC;
   tw_ref status = !err ? tw_new_text("there is no place for a temporary file with the output")
       : error ? tw_failure(error, "spawn", words[0]) : tw_new_text("");
   tw_free_strings(words);

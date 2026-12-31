@@ -1,7 +1,7 @@
 use @std.proc
-use @std.testing as runner
 
 use .helpers.in_tasks.{in_tasks}
+use .helpers.own_folder
 use .suites.access_runs_suite
 use .suites.alias_constructors_suite
 use .suites.alias_reexport_suite
@@ -40,6 +40,7 @@ use .suites.c_files_suite
 use .suites.call_table_suite
 use .suites.calling_c_suite
 use .suites.case_coverage_suite
+use .suites.cell_numbers_suite
 use .suites.cell_update_suite
 use .suites.channel_suite
 use .suites.char_literal_suite
@@ -81,6 +82,7 @@ use .suites.equality_repro_suite
 use .suites.extern_option_suite
 use .suites.failed_expression_suite
 use .suites.file_identity_suite
+use .suites.files_in_parts_suite
 use .suites.fingerprint_suite
 use .suites.first_class_method_suite
 use .suites.fix_suite
@@ -137,8 +139,10 @@ use .suites.lsp_signature_help_suite
 use .suites.lsp_type_definition_suite
 use .suites.lsp_workspace_symbol_suite
 use .suites.missing_annotations_suite
+use .suites.module_environment_suite
 use .suites.module_loader_suite
 use .suites.module_names_suite
+use .suites.modules_in_parts_suite
 use .suites.multi_module_suite
 use .suites.mutvec_boxed_runtime_suite
 use .suites.mutvec_region_suite
@@ -162,9 +166,13 @@ use .suites.opt_const_fold_suite
 use .suites.opt_dead_let_suite
 use .suites.opt_defer_elim_suite
 use .suites.opt_pipeline_suite
+use .suites.own_cell_changes_suite
 use .suites.own_cell_suite
 use .suites.param_thaw_runtime_suite
 use .suites.parser_suite
+use .suites.parts_output_suite
+use .suites.parts_suite
+use .suites.parts_turns_suite
 use .suites.pathclass_suite
 use .suites.project_config_suite
 use .suites.project_context_suite
@@ -290,6 +298,8 @@ suites := [
   api_cell_suite.suite(),
   cell_update_suite.suite(),
   own_cell_suite.suite(),
+  own_cell_changes_suite.suite(),
+  cell_numbers_suite.suite(),
   shared_module_variables_suite.suite(),
   shared_by_tasks_suite.suite(),
   api_vector_suite.suite(),
@@ -325,6 +335,10 @@ suites := [
   diag_suite.suite(),
   render_suite.suite(),
   parser_suite.suite(),
+  parts_suite.suite(),
+  parts_turns_suite.suite(),
+  parts_output_suite.suite(),
+  files_in_parts_suite.suite(),
   resolver_passes_suite.suite(),
   repeated_calls_suite.suite(),
   resolver_suite.suite(),
@@ -504,7 +518,9 @@ suites := [
   alias_constructors_suite.suite(),
   cyclic_alias_suite.suite(),
   cyclic_results_suite.suite(),
+  module_environment_suite.suite(),
   module_names_suite.suite(),
+  modules_in_parts_suite.suite(),
   top_level_statements_suite.suite(),
   long_programs_suite.suite(),
   type_growth_suite.suite(),
@@ -540,7 +556,7 @@ suites := [
   native_build_suite.suite(),
 ]
 
-runner.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
+own_folder.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
   suites.map(fn(s) { in_tasks(s) })
 } else {
   suites

@@ -33,6 +33,8 @@ ERRORS = [
     ('limit', 'large', 'out of memory'),
     ('limit', 'addresses', 'no place for a large object'),
     ('limit', 'no size', 'the collector found something that is no object'),
+    ('limit', 'no type', 'the collector found something that is no object'),
+    ('limit', 'no type in a new object', 'the collector found something that is no object'),
     ('limit', 'no end', 'the collector found something that is no object'),
 ]
 SEEDS_IN_ONE_RUN = 10
@@ -104,7 +106,7 @@ def main():
         def mistake(name, c, arguments, message):
             code, out = run([build(f'{folder}/{c}', f'{folder}/{c}_O0', BUILDS['O0']), *arguments.split()], 60)
             said = [line for line in out.strip().split('\n') if line.startswith('error: ')] or ['no error']
-            return name, '' if code and message in said[0] else f'it has to say: {message}\n{out}', said[0]
+            return name, '' if code and any(m in said[0] for m in message.split('|')) else f'it has to say: {message}\n{out}', said[0]
 
         # Built and called in the same way, but without a mistake.
         right = pool.submit(build, f'{folder}/run', f'{folder}/right', BUILDS['O0'])

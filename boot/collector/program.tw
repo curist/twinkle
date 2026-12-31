@@ -10,8 +10,14 @@ use .mark
 use .raw.{Address}
 use .sweep as sweeping
 
-pub fn create(addresses: Int, most_memory: Int, types: Address, least_allowance: Int) Address {
-  heap.create(addresses, most_memory, types, least_allowance)
+pub fn create(
+  addresses: Int,
+  most_memory: Int,
+  types: Address,
+  type_count: Int,
+  least_allowance: Int,
+) Address {
+  heap.create(addresses, most_memory, types, type_count, least_allowance)
 }
 
 pub fn new_thread() Address {
@@ -63,8 +69,8 @@ pub fn is_sound_reference(h: Address, reference: Int) Bool {
   check.is_sound_reference(h, reference)
 }
 
-pub fn broken_object(h: Address, type_count: Int) Address {
-  check.broken_object(h, type_count)
+pub fn broken_object(h: Address) Address {
+  check.broken_object(h)
 }
 
 pub fn unknown_object(h: Address) Address {

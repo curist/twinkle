@@ -12,7 +12,7 @@ use compiler.fmt.formatter
 use compiler.imports
 use compiler.lexer
 use compiler.parser
-use compiler.query.analyze.{fixes_to_json}
+use compiler.query.analysis_diag.{fixes_to_json}
 use compiler.query.cache as query_cache
 use compiler.query.completion as query_completion
 use compiler.query.definition as query_definition

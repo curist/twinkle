@@ -20,6 +20,7 @@ use .equality.{
 use .internal_error.{unexpected_program_message}
 use .mono_type.{MonoType, TypeId, stored_type, type_key}
 use .one_field.{OneFieldRecords}
+use .parts
 use .resolver.{FunctionSig, ResolvedEnv, lookup_registered_function}
 use .symbol_names.{applied}
 use .type_util.{builtin_container_elem, contains_var, match_type_against}
@@ -1026,10 +1027,11 @@ fn collect_instantiations(expr: CoreExpr, ctx: MonoCtx, queue: InstQueue) InstQu
     },
     .GlobalFunc(fid) => {
       if !ctx.func_map.has(fid.id) {
-        queue.bodiless_values[value_key(fid, expr.ty)] = .{
-          func_id: fid,
-          ty: expr.ty,
-          span: expr.span,
+        key := value_key(fid, expr.ty)
+
+        // The function gets the position of its first use.
+        if !queue.bodiless_values.has(key) {
+          queue.bodiless_values[key] = .{ func_id: fid, ty: expr.ty, span: expr.span }
         }
       } else if ctx.type_params.has(fid.id) {
         case ctx.func_map[fid.id] {
@@ -1716,17 +1718,18 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry, one_field: On
   }
 
   // Seed: collect instantiations from non-generic functions.
-  queue := InstQueue.{ items: [], bodiless_values: Dict.new(), parts_eqs: Dict.new() }
-
-  for func in module.functions {
-    if !ctx.type_params.has(func.func_id.id) {
-      queue = collect_instantiations(func.body, ctx, queue)
-    }
-  }
+  concrete := module.functions.filter(fn(func) { !ctx.type_params.has(func.func_id.id) })
+  nothing := InstQueue.{ items: [], bodiless_values: Dict.new(), parts_eqs: Dict.new() }
+  queue := parts.gather(
+    concrete,
+    fn(run) {
+      run.fold(nothing, fn(q, func) { collect_instantiations(func.body, ctx, q) })
+    },
+    join,
+  )
 
   // BFS: process queue, specializing functions.
   spec_map: Dict<String, FuncId> = Dict.new()
-  processed: Dict<String, Bool> = Dict.new()
   specializations: Vector<Specialization> = []
   next_func_id := 0
 
@@ -1743,84 +1746,63 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry, one_field: On
     }
   }
 
-  qi := 0
+  // All that the functions of one wave use is the next one.
+  for queue.items.len() > 0 {
+    wave: Vector<Version> = []
 
-  for qi < queue.items.len() {
-    item := queue.items[qi]
-    qi = .inc()
+    for item in queue.items {
+      gf := case func_map[item.func_id.id] {
+        .Some(gf) => gf,
+        .None => continue,
+      }
+      type_params := ctx.type_params_of(gf.func_id)
 
-    case func_map[item.func_id.id] {
-      .Some(gf) => {
-        type_params := ctx.type_params_of(gf.func_id)
+      if !subst_covers(type_params, item.subst) {
+        continue
+      }
 
-        if !subst_covers(type_params, item.subst) {
-          continue
-        }
+      type_args := collect tp in type_params {
+        item.subst[tp].unwrap()
+      }
+      key := spec_key(item.func_id, type_args)
 
-        type_args: Vector<MonoType> = []
+      if spec_map.has(key) {
+        continue
+      }
 
-        for tp in type_params {
-          case item.subst[tp] {
-            .Some(t) => {
-              type_args = .append(t)
-            },
-            .None => {},
-          }
-        }
-
-        key := spec_key(item.func_id, type_args)
-
-        if processed.has(key) {
-          continue
-        }
-
-        processed[key] = true
-
-        // Assign fresh FuncId
-        new_fid := FuncId.{ id: next_func_id }
-        next_func_id = .inc()
-        spec_map[key] = new_fid
-
-        spec_name := applied(gf.name, type_args, ctx.env)
-
-        // Clone and substitute
-        new_params: Vector<Param> = []
-
-        for p in gf.params {
-          new_params = .append(Param.{ local: p.local, ty: apply_subst(p.ty, item.subst) })
-        }
-
-        new_body := apply_subst_to_expr(gf.body, item.subst)
-        new_ret := apply_subst(gf.return_ty, item.subst)
-        specialized := FunctionDef.{
-          func_id: new_fid,
-          name: spec_name,
-          is_init: false,
-          type_params: [],
-          params: new_params,
-          body: new_body,
-          return_ty: new_ret,
-        }
-
-        if func_has_free_var(specialized) {
-          error(
-            unexpected_program_message(
-              "monomorphization",
-              "specialized function '${spec_name}' still contains a free type variable",
-            ),
-          )
-        }
-
-        ctx.subst = item.subst
-        queue = collect_instantiations(specialized.body, ctx, queue)
-        specializations = .append(.{ func: specialized, subst: item.subst })
-      },
-      .None => {},
+      func_id := FuncId.{ id: next_func_id }
+      next_func_id = .inc()
+      spec_map[key] = func_id
+      wave = .append(.{ of: gf, func_id, type_args, subst: item.subst })
     }
+
+    queue.items = []
+    known := queue
+    found := parts.gather(
+      wave,
+      fn(run) {
+        run.fold(
+          WaveResult.{ made: [], queue: known },
+          fn(r, version) {
+            made := ctx.specialize(version)
+            in_func := ctx
+            in_func.subst = made.subst
+            r.made = .append(made)
+            r.queue = collect_instantiations(made.func.body, in_func, r.queue)
+            r
+          },
+        )
+      },
+      fn(all, more) { WaveResult.{
+        made: all.made.concat(more.made),
+        queue: all.queue.join(more.queue),
+      } },
+    )
+    specializations = .concat(found.made)
+    queue = found.queue
   }
 
-  ctx.subst = Dict.new()
-  rewritten: Vector<FunctionDef> = []
+  wrappers: Vector<FunctionDef> = []
   parts_eqs := collect key, func in queue.parts_eqs {
     func.func_id = .{ id: next_func_id }
     next_func_id = .inc()
@@ -1832,50 +1814,80 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry, one_field: On
     wrapper_id := FuncId.{ id: next_func_id }
     next_func_id = .inc()
     spec_map[key] = wrapper_id
-    rewritten = .append(ctx.bodiless_value_wrapper(value, wrapper_id))
+    wrappers = .append(ctx.bodiless_value_wrapper(value, wrapper_id))
   }
 
-  for func in parts_eqs {
-    func.body = rewrite_calls(func.body, spec_map, ctx)
-    rewritten = .append(func)
-  }
+  unchanged := parts_eqs
+    .concat(concrete)
+    .map(fn(func) { Specialization.{ func, subst: ctx.subst } })
+  module.functions = wrappers.concat(
+    parts.map(
+      unchanged.concat(specializations),
+      fn(spec) {
+        in_func := ctx
+        in_func.subst = spec.subst
+        spec.func.body = rewrite_calls(spec.func.body, spec_map, in_func)
+        spec.func
+      },
+    ),
+  )
+  module
+}
 
-  // Rewrite all non-generic functions
-  for func in module.functions {
-    if !ctx.type_params.has(func.func_id.id) {
-      new_body := rewrite_calls(func.body, spec_map, ctx)
-      rewritten = .append(
-        FunctionDef.{
-          func_id: func.func_id,
-          name: func.name,
-          is_init: func.is_init,
-          type_params: func.type_params,
-          params: func.params,
-          body: new_body,
-          return_ty: func.return_ty,
-        },
-      )
+// The versions made for a wave, and what these need.
+type WaveResult = .{ made: Vector<Specialization>, queue: InstQueue }
+
+// What a run found, with what the next ones did. These started with the same dictionaries, so what they add is new only
+// if no run before them has it, as if one after the other had looked.
+fn join(queue: InstQueue, more: InstQueue) InstQueue {
+  queue.items = .concat(more.items)
+
+  for key, value in more.bodiless_values {
+    if !queue.bodiless_values.has(key) {
+      queue.bodiless_values[key] = value
     }
   }
 
-  // Rewrite specialized functions too
-  for spec in specializations {
-    func := spec.func
-    ctx.subst = spec.subst
-    new_body := rewrite_calls(func.body, spec_map, ctx)
-    rewritten = .append(
-      FunctionDef.{
-        func_id: func.func_id,
-        name: func.name,
-        is_init: func.is_init,
-        type_params: func.type_params,
-        params: func.params,
-        body: new_body,
-        return_ty: func.return_ty,
-      },
+  for key, func in more.parts_eqs {
+    if !queue.parts_eqs.has(key) {
+      queue.parts_eqs[key] = func
+    }
+  }
+
+  queue
+}
+
+// A version of a generic function that is needed, with its new id.
+type Version = .{
+  of: FunctionDef,
+  func_id: FuncId,
+  type_args: Vector<MonoType>,
+  subst: Dict<String, MonoType>,
+}
+
+fn specialize(ctx: MonoCtx, version: Version) Specialization {
+  gf := version.of
+  func := FunctionDef.{
+    func_id: version.func_id,
+    name: applied(gf.name, version.type_args, ctx.env),
+    is_init: false,
+    type_params: [],
+    params: collect p in gf.params {
+      p.ty = apply_subst(p.ty, version.subst)
+      p
+    },
+    body: apply_subst_to_expr(gf.body, version.subst),
+    return_ty: apply_subst(gf.return_ty, version.subst),
+  }
+
+  if func_has_free_var(func) {
+    error(
+      unexpected_program_message(
+        "monomorphization",
+        "specialized function '${func.name}' still contains a free type variable",
+      ),
     )
   }
 
-  module.functions = rewritten
-  module
+  .{ func, subst: version.subst }
 }

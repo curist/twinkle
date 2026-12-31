@@ -25,6 +25,7 @@
 use compiler.codegen.wasm_ir.{FuncDef, ImportDef, Instr, TypeDef, ValType}
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.internal_error.{internal_error_message}
+use compiler.parts
 
 type Arity = .{ params: Int, results: Vector<ValType> }
 
@@ -67,16 +68,19 @@ pub fn check_stack(types: Vector<TypeDef>, imports: Vector<ImportDef>, funcs: Ve
     ctx.funcs[f.name] = .{ params: f.params.len(), results: f.results }
   }
 
-  for f in funcs {
-    ctx.results = f.results
-
-    case ctx.body_fault(f.body, f.results.len()) {
-      .Some(fault) => return .Err("wasm stack check: function ${f.name}: ${fault}"),
-      .None => {},
-    }
+  fault := parts.first(
+    funcs,
+    fn(f) {
+      in_func := ctx
+      in_func.results = f.results
+      fault := try in_func.body_fault(f.body, f.results.len())
+      .Some("wasm stack check: function ${f.name}: ${fault}")
+    },
+  )
+  case fault {
+    .Some(message) => .Err(message),
+    .None => .Ok,
   }
-
-  .Ok
 }
 
 // Checks one body, which starts with an empty stack and must end with `promised`

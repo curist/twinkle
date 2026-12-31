@@ -5,7 +5,8 @@
 //! in the passes over `Refs`, so they have to answer a new kind of reference. A pass that needs to know more about a few
 //! instructions looks at these first.
 
-use compiler.codegen.wasm_ir.{HeapType, Instr}
+use compiler.codegen.wasm_ir.{ElemDef, FuncDef, HeapType, Instr}
+use compiler.parts
 
 /// The names are those of the module. Labels and locals are not here, since they mean nothing outside of the function, and
 /// neither is the type of the result of a block.
@@ -222,6 +223,24 @@ pub fn functions_taken(body: Vector<Instr>, taken: Dict<String, Bool>) Dict<Stri
       }
     },
   )
+}
+
+/// The functions among `functions_taken` of `funcs` that no segment of `elems` has, in the order of their names. Wasm wants
+/// these declared.
+pub fn declared(funcs: Vector<FuncDef>, elems: Vector<ElemDef>) Vector<String> {
+  taken := parts.gather(
+    funcs,
+    fn(run) {
+      run.fold(Dict.new(), fn(taken, f) { functions_taken(f.body, taken) })
+    },
+    fn(all, more) { all.merge(more) },
+  )
+  for elem in elems {
+    for s in elem.func_syms {
+      taken = .remove(s)
+    }
+  }
+  taken.keys().sort()
 }
 
 /// The instructions inside of `instr`.

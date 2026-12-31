@@ -159,6 +159,11 @@ pub fn describe(rule: String) RuleInfo? {
           \\A statement-position `Result<_, _>` or `T?` that is neither `try`-ed,
           \\matched, nor bound drops a possible error or `None`. Handle it with
           \\`try`, `case`, `.ok_or(...)`, or bind it explicitly.
+          \\
+          \\The value of a `defer` is not reported, as in `defer fs.remove_all(dir)`: it
+          \\runs when the block is left, so it cannot hand an error on. In a deferred
+          \\block, `if`, `case` or `cond` this goes for its last value. Other statements
+          \\in it are reported as everywhere.
         ,
       },
     ),
@@ -309,6 +314,37 @@ pub fn describe(rule: String) RuleInfo? {
           \\`twk lint --fix-lost-update` only rewrites values that are made of
           \\operators and methods of built-in types. Before you rewrite others
           \\yourself, see that they do nothing else, and do not change the cell.
+          \\
+          \\The rule also finds a value that goes through a variable, and only
+          \\reports it, since the code in between has to move too:
+          \\
+          \\    // Avoid
+          \\    id := next.get()
+          \\    next.set(id + 1)
+          \\
+          \\    // Prefer
+          \\    id := next.update(fn(old) { old + 1 }) - 1
+        ,
+      },
+    ),
+    "changes-own-cell" => .Some(
+      .{
+        brief: "a function given to `update` changes the same cell, which stops the program",
+        detailed:
+          \\`update` stores what its function returns, so another change of the
+          \\cell in there would be lost. The program stops with an error instead:
+          \\
+          \\    // Avoid
+          \\    count.update(fn(old) {
+          \\      if old > 9 { count.set(0) }
+          \\      count.get() + 1
+          \\    })
+          \\
+          \\    // Prefer
+          \\    count.update(fn(old) { if old > 9 { 1 } else { old + 1 } })
+          \\
+          \\The rule reports a `set` or `update` that stands in the function
+          \\itself. It does not see one in a function that this one calls.
         ,
       },
     ),

@@ -726,6 +726,16 @@ function makeHostImports(b, runtime) {
   };
   const hostBufOffset = (ptr, off) => Number(ptr) + Number(off);
 
+  // The path of what the host has made in the folder `aboveRef`.
+  const newTemporary = (operation, aboveRef) => {
+    const above = runtime.host.resolvePath(runtime.cwd, decodeString(b, aboveRef));
+    try {
+      return makeResultOk(b, encodeString(b, fsOperation(runtime.host, operation)(above)));
+    } catch (e) {
+      return makeResultErr(b, encodeString(b, fsFailure(e)));
+    }
+  };
+
   // Every host capability lives under a single import namespace,
   // "twinkle_runtime": the compiler-emitted core builtins (console I/O,
   // f64_to_string, numeric parsing, the stage0 linear-memory buffer shim) and
@@ -934,6 +944,12 @@ function makeHostImports(b, runtime) {
       const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
       return fsStatus(b, () => fsOperation(runtime.host, "remove")(filePath));
     },
+    remove_all: (pathRef) => {
+      const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
+      return fsStatus(b, () => fsOperation(runtime.host, "removeAll")(filePath));
+    },
+    make_temp_dir: (aboveRef) => newTemporary("makeTempDir", aboveRef),
+    make_temp_file: (aboveRef) => newTemporary("makeTempFile", aboveRef),
     touch: (pathRef) => {
       const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
       return fsStatus(b, () => fsOperation(runtime.host, "touch")(filePath));

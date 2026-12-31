@@ -13,6 +13,7 @@
 
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType, WasmModule}
 use compiler.codegen.wasm_type_util.{val_type_eq}
+use compiler.parts
 
 // A block or an `if` whose end is reached from several places.
 type Join = .{
@@ -54,13 +55,16 @@ type Scan = .{
 }
 
 pub fn share_locals(m: WasmModule) WasmModule {
-  m.funcs = collect f in m.funcs {
-    if f.locals.len() > 1 {
-      share_in_func(f)
-    } else {
-      f
-    }
-  }
+  m.funcs = parts.map(
+    m.funcs,
+    fn(f) {
+      if f.locals.len() > 1 {
+        share_in_func(f)
+      } else {
+        f
+      }
+    },
+  )
   m
 }
 

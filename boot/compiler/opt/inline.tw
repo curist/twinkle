@@ -24,6 +24,7 @@ use compiler.opt.branch_simp.{never_there, splice_branch}
 use compiler.opt.defer_elim.{remap_expr}
 use compiler.opt.use_count.{count_uses}
 use compiler.opt.value_at_end.{value_at_end}
+use compiler.parts
 use lib.source.span.{Span}
 
 // The most operations in a helper, and the most that one function may gain. The branches and
@@ -70,8 +71,9 @@ no_traffic := Traffic.{ made: Dict.new(), read: Dict.new(), copies: [] }
 /// The helpers among `functions`.
 pub fn find_helpers(functions: Vector<AnfFunctionDef>) Helpers {
   out := Helpers.{ all: Dict.new(), with_records: Dict.new() }
-  for f in functions {
-    case as_helper(f) {
+  found := parts.map(functions, as_helper)
+  for f, i in functions {
+    case found[i] {
       .Some(h) => {
         out.all[f.func_id.id] = h
         if h.records.is_some() {
@@ -476,8 +478,7 @@ fn updated_by(inl: Inliner, args: Vector<Atom>, result: LocalId, rest: AnfExpr) 
 }
 
 fn fresh(inl: Inliner, ty: MonoType?) Int {
-  id := inl.next.get()
-  inl.next.set(id + 1)
+  id := inl.next.update(fn(n) { n + 1 }) - 1
   case ty {
     .Some(t) => inl.types.update(fn(types) {
       types[id] = t

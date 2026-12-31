@@ -12,11 +12,13 @@
 //! The rewrite consumes these validated records; it does not re-run detection.
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom}
+use compiler.builder_family.{vector_builder_config}
 use compiler.builder_region_detect as detect
 use compiler.builder_region_detect.{BuilderRegionKey, RegionCandidate}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.opt.analysis.{next_local_id}
+use compiler.parts
 
 pub type BuilderRegionDecision = .{
   key: BuilderRegionKey,
@@ -209,16 +211,6 @@ fn allocate_locals(f: AnfFunctionDef, cands: Vector<RegionCandidate>) Vector<Bui
   out
 }
 
-fn filter_certified(cands: Vector<RegionCandidate>, func_id: FuncId) Vector<RegionCandidate> {
-  out: Vector<RegionCandidate> = []
-  for c in cands {
-    if c.structural_ok and c.func_id.id == func_id.id {
-      out = .append(c)
-    }
-  }
-  out
-}
-
 fn filter_fu1_safe(f: AnfFunctionDef, cands: Vector<RegionCandidate>) Vector<RegionCandidate> {
   out: Vector<RegionCandidate> = []
   for c in cands {
@@ -234,10 +226,17 @@ fn filter_fu1_safe(f: AnfFunctionDef, cands: Vector<RegionCandidate>) Vector<Reg
 /// fresh locals. Rejects near-misses (via detection) and regions failing the
 /// FU-1 fold-result deadness gate.
 pub fn produce_builder_region_decisions(m: AnfModule, b: BuiltinRegistry) BuilderRegionDecisionTable {
-  cands := detect.detect_candidates(m, b)
+  vectors := vector_builder_config(b)
+  all_decisions := parts.map(
+    m.functions,
+    fn(f) {
+      certified := detect.candidates_in(f, vectors).filter(fn(c) { c.structural_ok })
+      allocate_locals(f, filter_fu1_safe(f, certified))
+    },
+  )
   by_func: Dict<Int, Vector<BuilderRegionDecision>> = Dict.new()
-  for f in m.functions {
-    decisions := allocate_locals(f, filter_fu1_safe(f, filter_certified(cands, f.func_id)))
+  for f, i in m.functions {
+    decisions := all_decisions[i]
     if decisions.len() > 0 {
       by_func[f.func_id.id] = decisions
     }

@@ -43,23 +43,23 @@ pub fn is_sound_reference(h: Heap, reference: Int) Bool {
   }
 }
 
-/// The first known object that is not sound, or 0: the table, with `type_count` entries, does not have
+/// The first known object that is not sound, or 0: the table does not have
 /// its type, it goes on where the next object starts, or a reference in it leads to nothing.
-pub fn broken_object(h: Heap, type_count: Int) Address {
+pub fn broken_object(h: Heap) Address {
   starts := bits.origin(h, heap.starts(h))
   block := heap.start(h)
   for block < heap.end(h) {
     end := block + heap.block_size()
     if blocks.is_large(h, block) {
       end = block + blocks.count_of_large(h, block) * heap.block_size()
-      if !is_sound(h, block, end, type_count) {
+      if !is_sound(h, block, end) {
         return block
       }
     } else {
       at := bits.next(starts, block, end)
       for at < end {
         next := bits.next(starts, at + 8, end)
-        if !is_sound(h, at, next, type_count) {
+        if !is_sound(h, at, next) {
           return at
         }
         at = next
@@ -71,10 +71,10 @@ pub fn broken_object(h: Heap, type_count: Int) Address {
 }
 
 // Whether the object at `at` is one, up to `limit`.
-fn is_sound(h: Heap, at: Address, limit: Address, type_count: Int) Bool {
+fn is_sound(h: Heap, at: Address, limit: Address) Bool {
   header := raw.load64(at)
   id := object.type_id(header)
-  if id == 0 or id >= type_count or (header >> 24 & 255) != 0 or object.length(header) < 0 {
+  if id == 0 or id >= heap.type_count(h) or (header >> 24 & 255) != 0 or object.length(header) < 0 {
     return false
   }
   types := heap.types(h)
@@ -145,7 +145,7 @@ pub fn fill_dead(h: Heap) {
     raw.fill(at, next - at, dead_byte())
     at = next
     if next < end {
-      size := object.room(heap.types(h), raw.load64(next))
+      size := heap.room_of(h, raw.load64(next))
       if size < object.header_size() or size > end - next {
         heap.broken()
       }

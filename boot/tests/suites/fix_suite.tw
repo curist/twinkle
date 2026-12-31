@@ -3,7 +3,7 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.mono_type.{MonoType}
-use compiler.query.analyze
+use compiler.query.analysis_diag.{fixes_to_json}
 use lib.lsp.code_action as code_action
 use lib.source.diagnostics as diag
 use lib.source.diagnostics.{DiagKind}
@@ -63,7 +63,7 @@ pub fn suite() runner.Suite {
     .test(
       "fixes_to_json: serializes fixes into the data.fixes shape",
       fn() {
-        data := analyze.fixes_to_json(diag.fixes(missing_variants_kind(), source))
+        data := fixes_to_json(diag.fixes(missing_variants_kind(), source))
         json_data := case data {
           .Some(j) => j,
           .None => return assert.fail("expected Some(data)"),
@@ -85,7 +85,7 @@ pub fn suite() runner.Suite {
           title: "remove unused import `foo`",
           edits: [report.FixEdit.{ start: 0, end: 15, replacement: "" }],
         }
-        data := case analyze.fixes_to_json([fix]) {
+        data := case fixes_to_json([fix]) {
           .Some(j) => j,
           .None => return assert.fail("expected Some(data)"),
         }
@@ -100,7 +100,7 @@ pub fn suite() runner.Suite {
       "fix_actions: builds a quickfix from data.fixes",
       fn() {
         index := line_index.new(source)
-        data := case analyze.fixes_to_json(diag.fixes(missing_variants_kind(), source)) {
+        data := case fixes_to_json(diag.fixes(missing_variants_kind(), source)) {
           .Some(j) => j,
           .None => return assert.fail("expected data"),
         }
