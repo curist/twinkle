@@ -71,6 +71,7 @@ MISTAKES = [
     ('a saved register is not loaded', ENCODE, 'out := collect r, i in frame.saved {', 'out := collect r, i in frame.saved.drop(1) {'),
     ('a field is written into its neighbour', ENCODE, '1 << 24 | offset / size << 10', '1 << 24 | offset / size + 1 << 10'),
     ('an address in a page lacks its last part', ENCODE, '(there & 0xFFF) << 10', '(there & 0xFF0) << 10'),
+    ('the upper part of a large frame is forgotten', ENCODE, 'change | 1 << 22 | high << 10', 'change | high << 10'),
     ('a call goes one word too far', ENCODE, 'words := (there - here) / 4', 'words := (there - here) / 4 + 1'),
 ]
 

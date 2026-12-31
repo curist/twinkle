@@ -56,6 +56,27 @@ fn calls(n: Int) FuncDef {
   function("calls", 30, start.concat(middle).concat(sum_of(30)))
 }
 
+/// So many values that live across one call that they need a large frame.
+pub fn wide(n: Int) FuncDef {
+  start := repeated(
+    n,
+    fn(i) {
+      [.LocalGet(0), .I64Const(i * i + 1), .I64Mul, .LocalSet(i + 1)]
+    },
+  )
+  middle: Vector<Instr> = [.LocalGet(0), .Call("one"), .LocalSet(0)]
+  function("wide ${n}", n, start.concat(middle).concat(sum_of(n)))
+}
+
+/// Calls itself until the stack is full.
+pub fn endless() FuncDef {
+  function(
+    "endless",
+    0,
+    [.LocalGet(0), .I64Const(1), .I64Add, .Call("endless"), .LocalGet(0), .I64Xor],
+  )
+}
+
 /// Many variables that live long, and where ways meet. Each `if` sets one of them.
 fn branches(n: Int) FuncDef {
   body := repeated(

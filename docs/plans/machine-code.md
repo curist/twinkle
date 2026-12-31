@@ -288,9 +288,20 @@ Rule 1 forbids something for later: a loop over an array may not keep only an ad
 
 `machine_code_check.py` runs everything with a collection at each allocation, with moving objects, and with free memory written over. Its mistakes hide references on purpose, for example by turning around the bits of what is on the stack, and only the collections notice those.
 
+### The end of the stack
+
+Our code does not look for it, like C from the C backend. In front of each stack is a guard of 16 MB, and whoever touches it ends its task with "stack overflow" (`tools/native/twinkle_stacks.c`). That works for our frames without a change: the handler finds the stack from the stack
+pointer, and the trace follows the saved `x29`. The only condition is that no frame is larger than the guard. Ours end with an error of the code generator far below that.
+
+### To fix in the C backend
+
+Found on the way. After the present round is merged:
+
+- **`tw_cast_none` lets null through** also where the cast does not allow null, and Wasm traps there. `cast` in `boot/compiler/codegen/c/instructions.tw` does not pass on `nullable`. The compiler never makes such a cast today.
+
 ### Still missing
 
-How a value stays alive across a call where a task can be stopped, arrays, calls of closures and of C in general, more arguments than registers, a check for the end of the stack, fields and globals that tasks share when they run at the same time (an error so far), and tables for stack traces from `lines`.
+How a value stays alive across a call where a task can be stopped, arrays, calls of closures and of C in general, more arguments than registers, fields and globals that tasks share when they run at the same time (an error so far), and tables for stack traces from `lines`.
 
 ## Later: code that is added to a running program
 

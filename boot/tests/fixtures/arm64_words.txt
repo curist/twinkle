@@ -122,3 +122,8 @@ d1440084 sub x4, x4, #256, lsl #12
 b4000083 cbz x3, #16
 58000050 ldr x16, #8
 d61f0200 br x16
+d1401fff sub sp, sp, #7, lsl #12
+d13443ff sub sp, sp, #3344
+f93e83e0 str x0, [sp, #32000]
+91401fff add sp, sp, #7, lsl #12
+913443ff add sp, sp, #3344

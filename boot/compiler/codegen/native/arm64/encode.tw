@@ -180,8 +180,9 @@ fn words_in(i: Instruction, frame: Frame) Int {
 }
 
 // ── The frame ──────────────────────────────────────────────────────────
-// What an addition to the stack pointer can have, in steps of 16.
-longest_frame := 4080
+// `ldr` and `str` reach 4095 places of 8 bytes from the stack pointer. That is far less than the guard before each stack in
+// tools/native/twinkle_stacks.c, so no function steps over it, and nobody has to look for the end of the stack.
+longest_frame := 32752
 
 fn size(frame: Frame) Int {
   8 * (frame.slots + frame.saved.len() + 1) / 16 * 16
@@ -214,6 +215,20 @@ fn frame_of(f: Allocated<Instruction>) Frame {
   .{ slots: f.slots, saved, exists: calls or f.slots > 0 or saved.len() > 0 }
 }
 
+/// `change` is `sub sp, sp, #0` or `add sp, sp, #0`. One instruction takes 12 bits, or 12 bits with as many zeros behind them.
+fn change_stack_pointer(change: Int, size: Int) Vector<Int> {
+  low := size & 0xFFF
+  high := size >> 12
+  out: Vector<Int> = []
+  if high > 0 {
+    out = .append(change | 1 << 22 | high << 10)
+  }
+  if low > 0 {
+    out = .append(change | low << 10)
+  }
+  out
+}
+
 fn enter(frame: Frame) Vector<Int> {
   if !frame.exists {
     return []
@@ -221,9 +236,7 @@ fn enter(frame: Frame) Vector<Int> {
 
   // stp x29, x30, [sp, #-16]! ; mov x29, sp
   out := [0xA9BF7BFD, 0x910003FD]
-  if frame.size() > 0 {
-    out = .append(0xD10003FF | frame.size() << 10)
-  }
+  out = .concat(change_stack_pointer(0xD10003FF, frame.size()))
   out.concat(collect r, i in frame.saved {
     store(r, frame.slots + i)
   })
@@ -236,9 +249,7 @@ fn leave(frame: Frame) Vector<Int> {
   out := collect r, i in frame.saved {
     load(frame.slots + i, r)
   }
-  if frame.size() > 0 {
-    out = .append(0x910003FF | frame.size() << 10)
-  }
+  out = .concat(change_stack_pointer(0x910003FF, frame.size()))
 
   // ldp x29, x30, [sp], #16
   out.append(0xA8C17BFD)

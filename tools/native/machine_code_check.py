@@ -67,22 +67,29 @@ def differences(what, got, expected, calls):
     return 1
 
 
-def backend(what, command, expected, traps, env=None):
+def backend(what, command, expected, traps):
     """The calls that do not trap in one program, and each of the others in one of its own."""
-    out, said = output([*command, 'all'], env={'TW_GC_STATS': '1', **env} if env else None)
+    out, _ = output([*command, 'all'])
     failed = differences(what, out.splitlines(), [e for i, e in enumerate(expected) if i not in traps], [])
-    if env and not re.search(r'^collections: [1-9]', said, re.M):
-        print(f'FAILED {what}: there was no collection')
-        failed += 1
-    if env and 'TW_GC_MOVE' in env and not re.search(r'objects moved: [1-9]', said):
-        print(f'FAILED {what}: no object has moved')
-        failed += 1
     for i in traps:
         out, error = output([*command, str(i)], codes=(1,))
         reason = expected[i].removeprefix('trap ')
         if out or reason not in error:
             print(f'FAILED {what}: call {i} should end with "{reason}", and says {out}{error}')
             failed += 1
+    return failed
+
+
+def in_tasks(what, command, expected, env):
+    """All calls in one program, each in a task of its own, which goes on when one of them traps."""
+    out, said = output([*command, 'tasks'], env={'TW_GC_STATS': '1', **env} if env else None)
+    failed = differences(what, out.splitlines(), expected, [])
+    if env and not re.search(r'^collections: [1-9]', said, re.M):
+        print(f'FAILED {what}: there was no collection')
+        failed += 1
+    if env and 'TW_GC_MOVE' in env and not re.search(r'objects moved: [1-9]', said):
+        print(f'FAILED {what}: no object has moved')
+        failed += 1
     return failed
 
 
@@ -207,8 +214,11 @@ def main():
         failed = 0
         traps = [i for i, e in enumerate(expected) if e.startswith('trap ')]
         for name in REGISTERS:
+            command = [loader, f'{folder}/{name}.code', f'{folder}/{name}.plan']
             for how, env in COLLECTIONS.items():
-                failed += backend(f'registers: {name}, {how}', [loader, f'{folder}/{name}.code', f'{folder}/{name}.plan'], expected, traps, env)
+                failed += in_tasks(f'registers: {name}, {how}', command, expected, env)
+            if name == 'all':
+                failed += backend('without tasks', command, expected, traps)
         programs = expected[:program_calls(folder)]
         traps = [i for i in traps if i < len(programs)]
         failed += backend('Wasm', [args.twk, 'run', f'{folder}/program.tw'], programs, traps)

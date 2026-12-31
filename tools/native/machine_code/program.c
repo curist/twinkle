@@ -1,7 +1,8 @@
 // Runs machine code from memory, with the runtime that all programs share: program CODE PLAN WHICH
 //
 // CODE has the bytes of all functions, PLAN says what the runtime has to know of them, and which calls to make. WHICH is the number of one
-// call, or `all` for those that do not trap. Each call prints its result on a line. boot/tests/helpers/plans.tw writes the plan.
+// call, `all` for those that do not trap, or `tasks` for all of them, each in a task of its own. Each call prints its result on a line, or in a task
+// the message of its trap. boot/tests/helpers/native_programs.tw writes the plan.
 // Nothing here belongs to a certain program, so it is compiled once.
 #include "twinkle.h"
 
@@ -182,8 +183,26 @@ static void make_call(struct planned *p) {
   tw_write(stdout, text, (size_t)length, true);
 }
 
+// What the function of a task is here: the number of a call.
+static tw_ref run_task(tw_ref n) {
+  make_call(&calls[tw_i31_get_s(n)]);
+  return n;
+}
+
+static void run_in_tasks(void) {
+  for (size_t i = 0; i < call_count; i++) {
+    tw_ref r = tw_task_try_await(tw_task_create(tw_i31((int32_t)i)));
+    if (tw_is_value(r)) continue;
+    const struct tw_failure *failure = (const struct tw_failure *)r;
+    char text[1000];
+    int length = snprintf(text, sizeof text, "trap %.*s", (int)failure->length, ((const struct tw_bytes *)failure->message)->at);
+    tw_write(stdout, text, (size_t)length, true);
+  }
+}
+
 static void run(void) {
   if (start) ((void (*)(void))start)();
+  if (!strcmp(which, "tasks")) return run_in_tasks();
   if (strcmp(which, "all")) {
     size_t n = strtoull(which, 0, 10);
     if (n >= call_count) tw_die("there is no such call");
@@ -278,5 +297,5 @@ int main(int count, char **args) {
   if (!code || !types) refuse("the plan has no code or no types", "");
   pthread_jit_write_protect_np(1);
   sys_icache_invalidate(code, size);
-  tw_main(count, args, 0, 0, run, 0);
+  tw_main(count, args, 0, 0, run, run_task);
 }

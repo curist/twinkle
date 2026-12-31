@@ -5,6 +5,7 @@ use @std.proc
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.compile.{compile_for}
 use tests.helpers.casts
+use tests.helpers.long_functions
 use tests.helpers.machine_code
 use tests.helpers.native_programs
 use tests.helpers.native_programs.{Call, Case}
@@ -83,7 +84,10 @@ fn program_source(program: Program, cases: Vector<Case>, traps: Vector<Bool>) St
 fn main(folder: String, seed: Int, groups: Int) Void {
   compiled := unwrap(native_programs.compiled(source, cases))
   random := unwrap(machine_code.in_ssa(random_functions(seed, groups)))
-  compiled.functions = .concat(random)
+  wide := long_functions.wide(700)
+  endless := long_functions.endless()
+  others := unwrap(machine_code.in_ssa([wide, endless, long_functions.one()]))
+  compiled.functions = .concat(random).concat(others)
   program := native_programs.program(compiled.functions)
   calls := cases.map(fn(c) {
     (native_programs.symbol(c.function), c.args)
@@ -102,20 +106,26 @@ fn main(folder: String, seed: Int, groups: Int) Void {
       (c.function, [Number.I(c.value)])
     }),
   )
+  calls = .append((wide.name, [.I(3)]))
   memory := native_programs.started(program)
   outcomes := collect call in calls {
     (name, args) := call
     (_, outcome) := memory.run_in(program, name, args)
     outcome
   }
-  write("${folder}/expected.txt", outcomes.map(outcome_text))
 
-  traps := outcomes.map(fn(o) {
-    case o {
-      .Gives(_) => false,
-      .Trapped(_) => true,
-    }
-  })
+  // Nobody evaluates this one.
+  calls = .append((endless.name, [.I(0)]))
+  write("${folder}/expected.txt", outcomes.map(outcome_text).append("trap stack overflow"))
+
+  traps := outcomes
+    .map(fn(o) {
+      case o {
+        .Gives(_) => false,
+        .Trapped(_) => true,
+      }
+    })
+    .append(true)
   write("${folder}/program.tw", [program_source(program, cases, traps)])
   planned := collect call, i in calls {
     (symbol, args) := call

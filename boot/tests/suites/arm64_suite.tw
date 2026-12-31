@@ -236,6 +236,29 @@ no_frame_text: Vector<String> = [
   "ret",
 ]
 
+large_frame: Allocated<Instruction> = .{
+  name: "f",
+  slots: 4001,
+  blocks: [
+    .{
+      code: [(.Save(general(0), 4000), span.unknown()), (.Runs(.Return([])), span.unknown())],
+      next: .None,
+    },
+  ],
+}
+
+large_frame_text: Vector<String> = [
+  "stp x29, x30, [sp, #-16]!",
+  "mov x29, sp",
+  "sub sp, sp, #7, lsl #12",
+  "sub sp, sp, #3344",
+  "str x0, [sp, #32000]",
+  "add sp, sp, #7, lsl #12",
+  "add sp, sp, #3344",
+  "ldp x29, x30, [sp], #16",
+  "ret",
+]
+
 far_jump_text := ["ldr x16, #8", "br x16"]
 
 fn expected() Result<Dict<String, String>, String> {
@@ -298,6 +321,7 @@ fn test_functions() Result<Void, String> {
   for expected in [
     (function, function_text, "g 36, h 84"),
     (no_frame, no_frame_text, "global x 0, global x 4, c g 32"),
+    (large_frame, large_frame_text, ""),
   ] {
     (f, texts, fixups) := expected
     piece := encode(f)
