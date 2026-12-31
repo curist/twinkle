@@ -77,8 +77,8 @@ MISTAKES_AT_MOMENTS = [
     ('who is in the line of a range is forgotten', r'struct task \*next = take\(&r->line\);', 'struct task *next = 0;', 'asks', 'a turn does not end although'),
     ('nobody is asked to end a turn', r'if \(!t->was_stopped\) __atomic_fetch_or[^;]*;', '{}', 'asks', 'a turn does not end although'),
     ('nobody says that a call holds up a task', r'waits \? t->holds_up \+ 1 : 0', '0', 'call', 'says nothing'),
-    ('a range is free while a stack is copied aside', r'\n  r->in_use = true;', '', 'out', 'a task runs while its range is used for a copy'),
-    ('a range is free while a stack is copied back', r'\n  r->in_use = true;', '', 'in', 'a task runs while its range is used for a copy'),
+    ('a range is free while a stack is copied aside', r'r->in_use = r->has_memory = true;', 'r->has_memory = true;', 'out', 'a task runs while its range is used for a copy'),
+    ('a range is free while a stack is copied back', r'r->in_use = r->has_memory = true;', 'r->has_memory = true;', 'in', 'a task runs while its range is used for a copy'),
     ('who comes last to the line of a range is first', r'    add\(&r->line, t\);', '    t->next = r->line.first;\n    r->line.first = t;\n    if (!t->next) r->line.last = t;',
      'fair', 'a task had to wait although others got several turns'),
 ]

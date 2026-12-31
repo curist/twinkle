@@ -17,6 +17,12 @@
 // The program holds what was added to the first marker. After this, all that it leads to is marked. For who has stopped the others. In
 // between, `tw_heap_lock` is free: who comes back from outside sleeps, since the others are still stopped.
 void tw_mark(int64_t heap);
+// The same alone, and without the lock. After every few objects it asks whether it should go on. Returns false if not, and then it is as if the collection
+// had not begun.
+#ifndef TW_IN_ONE_STEP
+#define TW_IN_ONE_STEP 32768
+#endif
+bool tw_mark_in_steps(int64_t heap, bool (*goes_on)(void));
 // How often work was handed over since the start.
 extern uint64_t tw_times_shared;
 

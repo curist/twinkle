@@ -52,8 +52,9 @@ __attribute__((unused, noinline)) static void *search_realloc(void *old, size_t 
 // The ranges that are reserved for the whole program: the heap, the tables of the collector and the linear memory. And the stacks that threads get from
 // the system, see `search_create`.
 #define SEARCH_RANGES 4096
-__attribute__((weak)) struct search_range { char *from, *to; } search_reserved[SEARCH_RANGES];
-__attribute__((weak)) int search_reserved_count;
+struct search_range { char *from, *to; };
+extern struct search_range search_reserved[SEARCH_RANGES];
+extern int search_reserved_count;
 // Libraries have tables of numbers, and macOS often reserves the heap at a round address. In one of its libraries is the number
 // 0x9000000000, and that was the first object of the heap once in ten runs. So the heap begins at an address here that is not round:
 // that way no memory has to be left out of the search, and it never finds such a number.
@@ -95,6 +96,8 @@ __attribute__((unused)) static int search_create(pthread_t *thread, pthread_attr
 #endif
 
 #ifdef TW_SEARCHES_HERE
+struct search_range search_reserved[SEARCH_RANGES];
+int search_reserved_count;
 #include "twinkle_scheduler.h"
 
 #ifdef __APPLE__

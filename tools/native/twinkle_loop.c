@@ -244,6 +244,7 @@ enum tw_first tw_outside_first;
 struct task *tw_task_that_runs(void) { return current; }
 bool tw_somebody_is_ready(void) { return tw_tasks.ready.first; }
 bool tw_has_other_threads(void) { return most_workers > 1; }
+bool tw_others_work(void) { return tw_tasks.busy > 1; }
 void tw_park(void) {
   current->state = OUTSIDE;
   end_turn();

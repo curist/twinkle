@@ -65,6 +65,12 @@ pub fn empty_stack(m: Marker) {
   set_stack(m, bottom, bottom)
 }
 
+/// It has nothing any more, neither on its stack nor in its queue.
+pub fn empty(m: Marker) {
+  empty_stack(m)
+  set_queue(m, 0, 0)
+}
+
 pub fn set_top(m: Marker, top: Address) {
   raw.store64(word(m, 2), top)
 }

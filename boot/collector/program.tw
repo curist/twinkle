@@ -8,6 +8,7 @@ use .check
 use .heap
 use .mark
 use .marker
+use .memory
 use .move as moving
 use .raw.{Address}
 use .sweep as sweeping
@@ -79,6 +80,30 @@ pub fn end_trace(h: Address) {
   mark.end_trace(h)
 }
 
+pub fn give_up(h: Address) {
+  mark.give_up(h)
+}
+
+pub fn begin_move(h: Address) {
+  moving.begin(h)
+}
+
+pub fn look_at_blocks(h: Address, count: Int) Bool {
+  moving.look_at_blocks(h, count)
+}
+
+pub fn choose(h: Address, most_at_once: Int) Int {
+  moving.choose(h, most_at_once)
+}
+
+pub fn find_places(h: Address, count: Int) Bool {
+  moving.find_places(h, count)
+}
+
+pub fn next_part(h: Address) Bool {
+  moving.next_part(h)
+}
+
 pub fn move(h: Address) Int {
   moving.move(h)
 }
@@ -87,8 +112,21 @@ pub fn new_place(h: Address, reference: Int) Int {
   moving.new_place(h, reference)
 }
 
-pub fn end_move(h: Address) Int {
+pub fn end_move(h: Address) {
   moving.end(h)
+}
+
+/// The bytes of all blocks that have memory.
+pub fn memory(h: Address) Int {
+  heap.memory(h)
+}
+
+pub fn empty_memory(h: Address) Int {
+  memory.size_of_empty(h)
+}
+
+pub fn give_back_some(h: Address, most: Int) Int {
+  memory.give_back_some(h, most)
 }
 
 pub fn avoid_holes(h: Address) {

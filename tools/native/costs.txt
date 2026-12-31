@@ -1,9 +1,9 @@
 # What things may cost, see cost_check.py. A commit that raises a number says why.
-23	files	first build of hello, files that clang compiles
-2,331,041,078	instructions	first build of hello, twk alone
+24	files	first build of hello, files that clang compiles
+2,474,291,234	instructions	first build of hello, twk alone
 3	files	then another program, files that clang compiles
 0	files	the same program again, files that clang compiles
-359,152,682	instructions	the same program again, twk alone
+377,272,435	instructions	the same program again, twk alone
 23,233,789,052	instructions	clang for the code of the benchmark parser
 14,582,226	instructions	hello
 10,282,717,589	instructions	the compiler checks itself
