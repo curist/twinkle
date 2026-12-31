@@ -11,7 +11,7 @@ test "a" {
 test r"b \d" {}
 
 fn test() Int {
-  1
+  limit
 }
 
 test "c" {

@@ -59,6 +59,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: make seed-test
 
+      - name: Look for mistakes with the linter
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make lint
+
       - name: Test the compiler
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: make boot-test

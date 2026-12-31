@@ -57,10 +57,14 @@ help:
 boot-test: target/twk
 	target/twk test
 
+# The linter over the project and all of its tests, also files that only have test blocks.
+lint: target/twk
+	target/twk lint
+
 rust-test:
 	cargo test --release
 
-test: rust-test boot-test npm-test doc-examples seed-test
+test: lint rust-test boot-test npm-test doc-examples seed-test
 
 # How the seed is made, kept and used, with small stand-ins for the compilers, and mistakes in that,
 # each of which the tests have to notice.
