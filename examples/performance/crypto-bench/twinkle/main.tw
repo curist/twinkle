@@ -11,7 +11,7 @@ fn make_bytes(n: Int) Vector<Byte> {
   i := 0
   for i < n {
     out = .append(byte(i))
-    i = i + 1
+    i = .inc()
   }
   out
 }
@@ -43,7 +43,7 @@ warm_sink := first_byte(warm_md5)
   ^ first_byte(warm_sha1) ^ first_byte(warm_sha256) ^ first_byte(warm_hmac) ^ warm_bytes[0].to_int()
   ^ first_byte(warm_md5b) ^ first_byte(warm_sha1b) ^ first_byte(warm_sha256b)
 if warm_sink < 0 {
-  println("${warm_sink}")
+  println(warm_sink)
 }
 
 iters_small := 5001
@@ -56,7 +56,7 @@ start := time.now()
 i := 0
 for i < iters_small {
   sink = sink ^ first_byte(crypto.md5(small))
-  i = i + 1
+  i = .inc()
 }
 print_result("md5_small", iters_small, time.now() - start, sink)
 
@@ -65,7 +65,7 @@ start = time.now()
 i = 0
 for i < iters_small {
   sink = sink ^ first_byte(crypto.sha1(small))
-  i = i + 1
+  i = .inc()
 }
 print_result("sha1_small", iters_small, time.now() - start, sink)
 
@@ -74,7 +74,7 @@ start = time.now()
 i = 0
 for i < iters_small {
   sink = sink ^ first_byte(crypto.sha256(small))
-  i = i + 1
+  i = .inc()
 }
 print_result("sha256_small", iters_small, time.now() - start, sink)
 
@@ -83,7 +83,7 @@ start = time.now()
 i = 0
 for i < iters_hmac {
   sink = sink ^ first_byte(crypto.hmac_sha256(key, small))
-  i = i + 1
+  i = .inc()
 }
 print_result("hmac_sha256_small", iters_hmac, time.now() - start, sink)
 
@@ -92,7 +92,7 @@ start = time.now()
 i = 0
 for i < iters_large {
   sink = sink ^ first_byte(crypto.md5_bytes(large))
-  i = i + 1
+  i = .inc()
 }
 print_result("md5_4k", iters_large, time.now() - start, sink)
 
@@ -101,7 +101,7 @@ start = time.now()
 i = 0
 for i < iters_large {
   sink = sink ^ first_byte(crypto.sha1_bytes(large))
-  i = i + 1
+  i = .inc()
 }
 print_result("sha1_4k", iters_large, time.now() - start, sink)
 
@@ -110,7 +110,7 @@ start = time.now()
 i = 0
 for i < iters_large {
   sink = sink ^ first_byte(crypto.sha256_bytes(large))
-  i = i + 1
+  i = .inc()
 }
 print_result("sha256_4k", iters_large, time.now() - start, sink)
 
@@ -119,7 +119,7 @@ start = time.now()
 i = 0
 for i < iters_large {
   sink = sink ^ first_byte(crypto.md5_buf(large_buf))
-  i = i + 1
+  i = .inc()
 }
 print_result("md5_4k_buf", iters_large, time.now() - start, sink)
 
@@ -128,7 +128,7 @@ start = time.now()
 i = 0
 for i < iters_large {
   sink = sink ^ first_byte(crypto.sha1_buf(large_buf))
-  i = i + 1
+  i = .inc()
 }
 print_result("sha1_4k_buf", iters_large, time.now() - start, sink)
 
@@ -137,7 +137,7 @@ start = time.now()
 i = 0
 for i < iters_large {
   sink = sink ^ first_byte(crypto.sha256_buf(large_buf))
-  i = i + 1
+  i = .inc()
 }
 print_result("sha256_4k_buf", iters_large, time.now() - start, sink)
 
@@ -148,7 +148,7 @@ for i < iters_b64 {
   text := crypto.base64_encode(large)
   bytes := crypto.base64_decode(text).unwrap()
   sink = sink ^ bytes[0].to_int() ^ bytes[bytes.len() - 1].to_int()
-  i = i + 1
+  i = .inc()
 }
 print_result("base64_roundtrip_4k", iters_b64, time.now() - start, sink)
 

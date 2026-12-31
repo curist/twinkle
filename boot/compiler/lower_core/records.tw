@@ -1,7 +1,7 @@
 //! Record construction and field access lowering.
 
 use compiler.ast as ast
-use compiler.ast.{Expr, punned_value}
+use compiler.ast.{Expr}
 use compiler.contracts.{BuiltinContract}
 use compiler.core_ir.{CoreExpr, FieldId, FieldInit, FuncId, GlobalId, MatchArm}
 use compiler.lower_core.calls.{builtin_type_name, resolve_user_method_target, variant_from_tag}
@@ -81,7 +81,7 @@ pub fn lower_record_fields(
         ctx = r.ctx
       },
       .None => {
-        r := lower_expr_fn(ctx, punned_value(entry))
+        r := lower_expr_fn(ctx, entry.punned_value())
         fields = .append(.{ field, value: r.expr })
         ctx = r.ctx
       },

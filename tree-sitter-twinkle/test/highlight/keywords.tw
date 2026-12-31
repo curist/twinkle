@@ -48,3 +48,8 @@ use math.vector.{translate, Vec2 as V2}
 
 try foo()
 //^ keyword.exception
+
+test "a block" {
+// <- keyword.function
+//   ^ string
+}

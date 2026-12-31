@@ -1,0 +1,13 @@
+{
+  "top level": { "code": 3, "output": "before\n" },
+  "function": { "code": 3, "output": "before\n" },
+  "await": { "code": 3, "output": "before\n" },
+  "try_await": { "code": 3, "output": "before\n" },
+  "task in a task": { "code": 3, "output": "before\n" },
+  "nobody": { "code": 3, "output": "before\n" },
+  "many wait for it": { "code": 3, "output": "before\n" },
+  "others wait outside": { "code": 3, "output": "before\n" },
+  "in Cell.update": { "code": 3, "output": "before\n" },
+  "code zero": { "code": 0, "output": "before\n" },
+  "error": { "code": 4, "output": "Err(a failure)\n" }
+}

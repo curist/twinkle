@@ -1,0 +1,106 @@
+{
+  "nothing fails": {
+    "code": 0,
+    "stdout": [
+      "part is there",
+      "the defer of part",
+      "7, text 2",
+      "the end",
+      "the last defer of main",
+      "the first defer of main"
+    ]
+  },
+  "a value": {
+    "code": 1,
+    "stdout": [
+      "part is there",
+      "the defer of part",
+      "7, text 2",
+      "the first defer of main"
+    ],
+    "error": "no a value",
+    "place": "main.tw:50:12"
+  },
+  "another type of error": {
+    "code": 1,
+    "stdout": [
+      "part is there",
+      "the defer of part",
+      "7, text 2",
+      "the first defer of main"
+    ],
+    "error": "3 is too large,\nand this is a second line",
+    "place": "main.tw:55:11"
+  },
+  "in blocks": {
+    "code": 1,
+    "stdout": [
+      "part is there",
+      "the defer of part",
+      "7, text 2",
+      "a defer of one",
+      "found 2",
+      "a defer of two",
+      "a defer of three",
+      "a defer of if",
+      "the first defer of main"
+    ],
+    "error": "no three",
+    "place": "main.tw:67:14"
+  },
+  "an error in a defer": {
+    "code": 1,
+    "stdout": [
+      "part is there",
+      "the defer of part",
+      "7, text 2",
+      "stop: error"
+    ],
+    "error": "no me",
+    "place": "main.tw:78:8"
+  },
+  "an exit in a defer": {
+    "code": 1,
+    "stdout": [
+      "part is there",
+      "the defer of part",
+      "7, text 2",
+      "stop: exit"
+    ],
+    "error": "no me",
+    "place": "main.tw:83:8"
+  },
+  "with tasks": {
+    "code": 1,
+    "stdout": [
+      "part is there",
+      "the defer of part",
+      "7, text 2",
+      "a task waits",
+      "a defer that waits",
+      "the first defer of main"
+    ],
+    "error": "no tasks",
+    "place": "main.tw:101:8"
+  },
+  "in a closure": {
+    "code": 1,
+    "stdout": [
+      "part is there",
+      "the defer of part",
+      "7, text 2",
+      "true",
+      "the first defer of main"
+    ],
+    "error": "no closure",
+    "place": "main.tw:110:8"
+  },
+  "in an imported module": {
+    "code": 1,
+    "stdout": [
+      "the defer of part"
+    ],
+    "error": "no size",
+    "place": "part.tw:14:13"
+  }
+}

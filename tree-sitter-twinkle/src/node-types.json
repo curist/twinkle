@@ -2636,6 +2636,10 @@
           "named": true
         },
         {
+          "type": "test_declaration",
+          "named": true
+        },
+        {
           "type": "top_level_let_binding",
           "named": true
         },
@@ -2686,6 +2690,40 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "test_declaration",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "block",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "multiline_string",
+            "named": true
+          },
+          {
+            "type": "raw_string_literal",
+            "named": true
+          },
+          {
+            "type": "string_literal",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -3475,6 +3513,10 @@
   {
     "type": "string_content",
     "named": true
+  },
+  {
+    "type": "test",
+    "named": false
   },
   {
     "type": "true",

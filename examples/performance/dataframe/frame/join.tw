@@ -1,5 +1,3 @@
-use frame.cell
-use frame.column
 use frame.column.{Column}
 use frame.table
 use frame.table.{Table}
@@ -15,7 +13,7 @@ pub fn to_string(h: How) String {
 }
 
 fn key_string(c: Column, i: Int) String {
-  cell.to_string(column.cell_at(c, i))
+  c.cell_at(i).to_string()
 }
 
 /// Hash join `l` and `r` on a shared key column name. Right key column is
@@ -30,7 +28,7 @@ pub fn join(l: Table, r: Table, on: String, how: How) Result<Table, String> {
   rmap: Dict<String, Vector<Int>> = Dict.new()
 
   for ri in range(r.nrows) {
-    if !column.is_null(rkey, ri) {
+    if !rkey.is_null(ri) {
       k := key_string(rkey, ri)
 
       case rmap[k] {
@@ -45,7 +43,7 @@ pub fn join(l: Table, r: Table, on: String, how: How) Result<Table, String> {
   ridx: Vector<Int> = []
 
   for li in range(l.nrows) {
-    matches := if column.is_null(lkey, li) {
+    matches := if lkey.is_null(li) {
       empty_indices()
     } else {
       case rmap[key_string(lkey, li)] {
@@ -87,7 +85,7 @@ fn build_output(l: Table, r: Table, on: String, lidx: Vector<Int>, ridx: Vector<
   // All left columns, gathered by lidx.
   for c, i in l.cols {
     out_names = .append(l.names[i])
-    out_cols = .append(column.gather(c, lidx))
+    out_cols = .append(c.gather(lidx))
   }
 
   // Right columns except the join key; gathered by ridx, null-filling -1.
@@ -101,7 +99,7 @@ fn build_output(l: Table, r: Table, on: String, lidx: Vector<Int>, ridx: Vector<
         name
       }
       out_names = .append(out_name)
-      out_cols = .append(column.gather_or_null(c, ridx))
+      out_cols = .append(c.gather_or_null(ridx))
     }
   }
 

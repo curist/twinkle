@@ -35,7 +35,7 @@
 use compiler.codegen.runtime.arr.{concat_with, exact_push_fn, sort_numbers_between}
 use compiler.codegen.runtime.owned_vec.{
   Family, add_functions, doubled, flat_families, init_own, ins, own_FLAT, pv_LEN, pv_OWN, pv_ROOT,
-  pv_SHIFT, pv_TAIL, t_CHILDREN, t_NODE, vec_null, vi_CHILDREN,
+  pv_SHIFT, pv_TAIL, t_CHILDREN, t_NODE, vi_CHILDREN,
 }
 use compiler.codegen.runtime.retype.{retyped}
 use compiler.codegen.runtime.string_layout.{t_BYTES}
@@ -309,7 +309,7 @@ fn get_within_fn(f: Family) FuncDef {
 fn read_tree_fn(f: Family) FuncDef {
   .{
     name: "read_tree${f.suffix}",
-    params: [vec_null(f), .I64],
+    params: [f.vec_null(), .I64],
     results: [f.elem],
     locals: [],
     body: panic_out_of_range(f).concat([
@@ -324,7 +324,7 @@ fn read_tree_fn(f: Family) FuncDef {
 fn write_shared_fn(f: Family) FuncDef {
   .{
     name: "write_shared${f.suffix}",
-    params: [vec_null(f), .I64, f.elem],
+    params: [f.vec_null(), .I64, f.elem],
     results: [vec_ref(f)],
     locals: [],
     body: panic_out_of_range(f).concat([

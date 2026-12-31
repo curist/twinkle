@@ -32,6 +32,19 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a test keeps its name, whatever is in it",
+      fn() {
+        for name in ["adds", "a < b.fn2::c", "\"quoted\" text"] {
+          raw := "user__$app/cells::test \"${name}\""
+          try assert.equal(demangle.demangle_frame_name(raw), "test \"${name}\"")
+          try assert.equal(demangle.demangle_frame_name("${raw}.owned"), "test \"${name}\"")
+          try assert.equal(demangle.demangle_frame_name("${raw}.fn1"), "<closure>")
+        }
+
+        .Ok
+      },
+    )
+    .test(
       "maps a function without a name to <closure>",
       fn() {
         try assert.equal(demangle.demangle_frame_name("user__$main::run.fn2"), "<closure>")

@@ -71,8 +71,9 @@ pub fn fetch(origin: Address, at: Address) {
 }
 
 /// The lines of an object are used, unless it is large and has blocks of its own. `origin` is that
-/// of the table `lines`. Nearly always one word has all of its lines, and then there is no loop.
-pub fn use_for(origin: Address, object: Address, size: Int) {
+/// of the table `lines`. Nearly always one word has all of its lines, and then there is no loop. Several threads can do this at
+/// the same time, as they mark.
+pub fn use_for(origin: Address, object: Address, size: Int) Void {
   first := object >> heap.line_bits()
   more := (object + size - 1 >> heap.line_bits()) - first
   place := first & 63
@@ -86,14 +87,20 @@ pub fn use_for(origin: Address, object: Address, size: Int) {
 
   // As many ones as there are lines. `more` is up to 63.
   ones := (2 << more) - 1
-  raw.store64(word, raw.load64(word) | ones << place)
+  set_new(word, ones << place)
+}
+
+// Only writes if one of the bits is new. A write takes the word away from all other processors, although they often look at it.
+fn set_new(word: Address, bits: Int) Void {
+  if (bits & ~raw.load_bits(word)) != 0 {
+    raw.set_bits(word, bits)
+  }
 }
 
 fn use_each(origin: Address, object: Address, size: Int) {
   at := object & -heap.line_size()
   for at < object + size {
-    word := word_of(origin, at)
-    raw.store64(word, raw.load64(word) | 1 << place_of(at))
+    set_new(word_of(origin, at), 1 << place_of(at))
     at = at + heap.line_size()
   }
 }

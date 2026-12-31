@@ -25,9 +25,9 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 import check
-from check import HERE, IN_ORDER, ROOT, builder, copy_of_runtime, jobs, limited, natively, not_killed, often
+from check import HERE, IN_ORDER, ROOT, SHARE_SOON, builder, copy_of_runtime, jobs, limited, natively, not_killed, often
 
-LOOKS = ['-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS']
+LOOKS = ['-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS', *SHARE_SOON]
 # An overflow takes a whole stack, and each collection until then looks at all of it.
 SMALL = '-DTW_STACK_SIZE=67108864'
 ONE = '-DTW_RANGES=1'

@@ -7,6 +7,7 @@ use .allocate as allocation
 use .check
 use .heap
 use .mark
+use .marker
 use .raw.{Address}
 use .sweep as sweeping
 
@@ -24,7 +25,7 @@ pub fn new_thread() Address {
   heap.new_thread()
 }
 
-/// Several threads can be in this one at the same time, each for itself. All others are for one thread at a time. `next` and `limit` are where the words of `heap.use_range` are.
+/// Several threads can be in this one at the same time, each for itself. All others but `trace_some` are for one thread at a time. `next` and `limit` are where the words of `heap.use_range` are.
 pub fn allocate_own(h: Address, thread: Address, next: Address, limit: Address, size: Int) Address {
   heap.use_range(thread, next, limit)
   allocation.from_own(h, thread, size)
@@ -52,8 +53,29 @@ pub fn add_words(h: Address, from: Address, to: Address) {
   mark.add_words(h, from, to)
 }
 
-pub fn trace(h: Address) {
-  mark.trace(h)
+pub fn most_markers() Int {
+  marker.most()
+}
+
+pub fn marker(h: Address, n: Int) Address {
+  marker.of(h, n)
+}
+
+pub fn begin_trace(h: Address) {
+  mark.begin_trace(h)
+}
+
+/// Several threads can be in this one at the same time, each with its own marker.
+pub fn trace_some(h: Address, marker: Address, count: Int) Int {
+  mark.trace_some(h, marker, count)
+}
+
+pub fn hand_over(from: Address, to: Address) {
+  marker.hand_over(from, to)
+}
+
+pub fn end_trace(h: Address) {
+  mark.end_trace(h)
 }
 
 pub fn sweep(h: Address) Int {
@@ -71,6 +93,10 @@ pub fn is_sound_reference(h: Address, reference: Int) Bool {
 
 pub fn broken_object(h: Address) Address {
   check.broken_object(h)
+}
+
+pub fn left_over(h: Address) Int {
+  check.left_over(h)
 }
 
 pub fn unknown_object(h: Address) Address {

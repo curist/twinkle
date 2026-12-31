@@ -192,7 +192,7 @@ form of the program stayed until the end. Now a module is lowered as soon as it 
 | | Idea | What it could bring | Size |
 | --- | --- | --- | --- |
 | [ ] | Sticky marks: most collections look only at new objects | Large with a large heap. A self-build spends 0.8 of 3.5 s in collections | M |
-| [ ] | Marking on several threads, see [Several cores](#several-cores) | Medium with a large heap | M |
+| [x] | Marking on several threads, see [parallel-marking.md](../design/parallel-marking.md) | Large with a large heap and several tasks | M |
 | [ ] | Marking in small steps | Short pauses. Needs sticky marks | L |
 | [ ] | Exact roots with a shadow stack | Not needed to [move objects](moving-objects.md): only a few dozen blocks have one that a stack leads to | M |
 
@@ -238,7 +238,7 @@ The rows are in the order in which to try them.
 
 | | Idea | What it could bring | Size | Needs |
 | --- | --- | --- | --- | --- |
-| [ ] | The collector marks on several threads | A part of the 0.8 of 3.5 s that a self-build spends in collections | M | Nothing else: the program is stopped meanwhile |
+| [x] | The collector marks on several threads, see [parallel-marking.md](../design/parallel-marking.md) | A part of the 0.8 of 3.5 s that a self-build spends in collections | M | Nothing else: the program is stopped meanwhile |
 | [ ] | Threads with a heap each, and channels that copy | Programs with separate pieces of work and little data between them | L | State of the collector in one struct |
 | [ ] | Threads that share frozen values | Work on large shared data, such as the compiler's | XL | Safe ownership, and a collector that knows all threads |
 | [ ] | **The compiler and the test runner use several cores**, see below | Perhaps half the time for a first build, and more for `twk test` | L | The row above |

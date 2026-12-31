@@ -4,6 +4,7 @@
 //
 // Built with a number of places, `TW_THREADS`. With -DTW_LONG_CALLS each call is long at once. Without it, a call lets those rounds of the watcher pass itself
 // that make it long. So nothing here waits for a time: a call that waits looks whether there is a thread at all that could run the others, and ends the program if not.
+#include "twinkle_marking.h"
 #include "twinkle_scheduler.h"
 
 #include "twinkle_turns.h"
@@ -143,6 +144,60 @@ static void collects(int me) {
   SET(went_on, 1);
 }
 
+// One task holds many objects and collects, those with the other places stand still and help to mark, and calls end while the others mark. Whoever comes back then
+// has to wait, may not help, and loses nothing.
+#define WIDE 12
+static __attribute__((noinline)) tw_ref new_tree(int depth, int64_t first) {
+  if (!depth) return new_number(first);
+  tw_ref r = tw_allocate(offsetof(struct tw_values, at) + WIDE * sizeof(tw_ref), TW_HEADER(TW_VALUES, WIDE));
+  memset(((struct tw_values *)r)->at, 0, WIDE * sizeof(tw_ref));
+  for (int i = 0; i < WIDE; i++) {
+    tw_ref v = new_tree(depth - 1, first * WIDE + i);
+    ((struct tw_values *)r)->at[i] = v;
+  }
+  return r;
+}
+static void look_at_tree(tw_ref r, int depth, int64_t first) {
+  if (!depth) {
+    if (number_of(r) != first) wrong("an object that a task holds is lost");
+    return;
+  }
+  for (int i = 0; i < WIDE; i++) look_at_tree(((struct tw_values *)r)->at[i], depth - 1, first * WIDE + i);
+}
+static void marks(int me) {
+#ifdef TW_COLLECTOR
+  if (!me) {
+    tw_ref volatile tree = new_tree(3, 1);
+    // Whoever has just been woken does not sleep yet when the next stop comes. So this goes on until it has happened.
+    while (!tw_slept_after_calls || (PLACES > 1 && !tw_times_shared)) {
+      // Too large for what is left of any range, so with TW_GC_EVERY=range it collects.
+      tw_allocate(sizeof(struct tw_bytes) + 100000, TW_HEADER(TW_BYTES, 100000));
+      look_at_tree(tree, 3, 1);
+      // Those that came back want to call again.
+      run_ends();
+      tw_let_others_go();
+      run_begins();
+    }
+    if (PLACES == 1 && tw_times_shared) wrong("somebody helps to mark, and there is only one place");
+    if (tw_most_marked > PLACES) wrong("more threads mark than there are places");
+    SET(went_on, 1);
+  } else if (me < PLACES) {
+    while (!GET(went_on)) {
+      run_ends();
+      tw_check();
+      run_begins();
+    }
+  } else {
+    int64_t own = me;
+    while (!GET(went_on)) {
+      CALL(UNTIL(GET(tw_stopper) || GET(went_on)));
+      own += 64;
+    }
+    if (own % 64 != me % 64) wrong("a task has lost what was on its stack");
+  }
+#endif
+}
+
 // The call is the last thing that happens in the program: all other threads are idle, and nobody has a place.
 static bool all_rest(void) {
   pthread_mutex_lock(&tw_tasks.lock);
@@ -178,7 +233,7 @@ static const struct {
   const char *name;
   void (*work)(int);
   int tasks;
-} cases[] = {{"pipe", pipe_ends, 2}, {"as_many", as_many, PLACES + 1}, {"calculate", calculate, 4}, {"many", many, 40}, {"collects", collects, 2}, {"alone", alone, 2},
+} cases[] = {{"pipe", pipe_ends, 2}, {"as_many", as_many, PLACES + 1}, {"calculate", calculate, 4}, {"many", many, 40}, {"collects", collects, 2}, {"marks", marks, PLACES + 5}, {"alone", alone, 2},
              {"limit", limit, 8}};
 static int chosen = -1;
 

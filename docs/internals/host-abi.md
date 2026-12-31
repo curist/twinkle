@@ -228,21 +228,22 @@ Declared via `extern twinkle_runtime` in the stdlib.
 | `twinkle_runtime.exists` | `(ref null $String) → (i32)` | Check if path exists (1=yes, 0=no) |
 | `twinkle_runtime.rename` | `(ref null $String, ref null $String) → (ref null $String)` | Give a file or folder another path, in one step; returns `""`, or what failed |
 | `twinkle_runtime.remove` | `(ref null $String) → (ref null $String)` | Remove a file, a link or an empty folder; returns the same |
-| `twinkle_runtime.remove_all` | `(ref null $String) → (ref null $String)` | Remove a file or link, or a folder with all that is in it; returns the same |
+| `twinkle_runtime.remove_all` | `(ref null $String) → (ref $Array)` | Remove a file or link, or a folder with all that is in it; returns `""` or what failed, then the entry that it is about |
 | `twinkle_runtime.make_temp_dir` | `(ref null $String) → (ref null $Variant)` | Make a new folder in the given one; `Ok` with its path, or `Err` with what failed |
 | `twinkle_runtime.make_temp_file` | `(ref null $String) → (ref null $Variant)` | The same for an empty file |
 | `twinkle_runtime.touch` | `(ref null $String) → (ref null $String)` | Set the time of the last change to now; returns the same |
 | `twinkle_runtime.file_info` | `(ref null $String) → (ref $Array)` | `""` or what failed, then kind, size in bytes, and time of the last change in seconds, as text |
 
-What failed is `not-found` or `permission-denied`, or a message for everything else.
+What failed is `not-found` or `permission-denied`, or the reason in words for everything else, such as `not a directory`. It does not
+name the path or the call, since `@std.fs` puts the path of the program into the error.
 
 **`make_temp_dir` and `make_temp_file`** get the folder from the program, which looks at `TMPDIR` itself. So all hosts agree on it, also where
 the language of the host has another idea of the place. The path that they give is absolute. The new name must not be there yet, and
 finding that out and making it is one step of the system (`mkdtemp`, `mkstemp`, or an exclusive open): a host that first looks and then makes is wrong. The rights are 0700
 and 0600.
 
-**`remove_all`** goes on after an error, and gives the first one. For an entry inside the folder this is always a message with its
-path, never one of the two words, since the caller could not know what it is about. What disappears meanwhile is no error. It must
+**`remove_all`** goes on after an error, and gives the first one. The entry is a path from the given one on, such as `a/b`,
+or `""` if the error is about the given path itself. What disappears meanwhile is no error. It must
 not follow links, needs no stack for deep folders, and keeps no folder open for each level. Which paths are too dangerous is
 decided in `@std.fs` before the call. The native version (`tools/native/twinkle_host_temporary.h`) starts each step from an
 open folder, so that somebody who exchanges folders for links meanwhile cannot lead it elsewhere. Node and Deno have no such
@@ -274,16 +275,46 @@ have to call back into it.
 | `twinkle_runtime.args` | `() → (ref $Array)` | Command-line arguments as array of strings |
 | `twinkle_runtime.env` | `(ref null $String) → (ref $Array)` | Get environment variable; returns 1-element array or empty |
 | `twinkle_runtime.cwd` | `() → (ref $String)` | Current working directory |
-| `twinkle_runtime.exit` | `(i64) → ()` | Exit process with given code (declared `Never`; must not return) |
+| `twinkle_runtime.exit` | `(i64) → ()` | End the whole program with this exit code (declared `Never`; must not return). See [the end of a program](#the-end-of-a-program) |
 | `twinkle_runtime.now` | `() → (f64)` | Milliseconds since about the start of the program, from a clock that nobody sets |
 | `twinkle_runtime.unix_ms` | `() → (i64)` | Milliseconds since the start of 1970 in UTC, from the clock of the machine. Rounded down, also before 1970 |
 | `twinkle_runtime.run_wasm` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | Run a child Wasm module (bytes, argv, source_root); returns its exit code |
 | `twinkle_runtime.runs_wasm` | `() → (i32)` | True (1) if `run_wasm` works. In a native program it does not |
 | `twinkle_runtime.run_process` | `(ref null $Array, ref null $String, ref null $Array) → (ref $Array)` | Start a program and wait for its end. Gets its words, the folder, and names and values of further variables, one after the other. Returns `""` or why it does not start, then the exit code, and its output and errors as text |
 
-The third arg, `source_root`, is the absolute directory that the child's
+The third arg of `run_wasm`, `source_root`, is the absolute directory that the child's
 project-relative `twinkle.debug` paths are safe-joined against when the
 renderer reads a source snippet (empty string disables snippet reads).
+
+### `try` outside of functions
+
+| Import | Signature | Description |
+|---|---|---|
+| `twinkle_runtime.try_failed` | `(ref null $String) → ()` | A `try` in the statements of a module or in a test block met an error with this text. The host remembers it with the place of the call, and returns |
+| `twinkle_runtime.end_after_try` | `() → ()` | Ends the program with that error, and returns if there is none. Called when the `defer`s have run |
+
+From `try_failed` on, the program only goes on for its `defer`s. However it ends then, the host shows this error and gives exit code 1. A program without
+such a `try` does not import them.
+
+### Tests
+
+| Import | Signature | Description |
+|---|---|---|
+| `twinkle_runtime.test_program` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | For `twk test`: make a program ready to run (bytes, argv, source_root). Returns its number |
+| `twinkle_runtime.run_test` | `(i64, i64, ref null $String) → (ref $Array)` | Run the program with this number for the test with that number, or -1 for the whole program. The text names the test if somebody interrupts it. Returns the exit code, the report of a failure, the numbers of `tests_ran` or `""`, and what a single test printed |
+| `twinkle_runtime.chosen_test` | `() → (i64)` | In a program made of test blocks: the number of the test to run |
+| `twinkle_runtime.tests_ran` | `(i64, i64, i64) → (i32)` | How many tests of the suites passed, failed and were left out. True (1) if the host tells the user, so that the program does not |
+
+`twk test` compiles all chosen test blocks of a project into one program. Its entry makes the values of the modules, asks for
+`chosen_test` and calls that test. The numbers follow the order of the source, which is written once, as `in_order` in
+`boot/compiler/test_blocks.tw`.
+
+Each run is a new instance of the module. All runs are in another process than `twk`, one after the other: it is `twk` itself, started with
+`TWK_TEST_PROCESS`, and `tools/js_runtime/test_process.mjs` has both sides of it. In V8 a full heap ends the whole
+process, and a loop without an end lets nothing else happen in it. If the process ends too early, the run in it has failed and the next one
+starts a new process. Programs that run as tests have no input and no terminal.
+
+A native `twk` has no `test_program` and `run_test`.
 
 ### Stdin / stdout (byte streams)
 
@@ -375,14 +406,40 @@ The plain function throws an error with the name of the extern if the host retur
 operations on tasks and channels throw one if they have no answer at once. The scheduler goes on after
 the library is loaded: the end of an export lets the tasks run that it started or woke.
 
+### The end of a program
+
+A program ends once: with `twinkle_runtime.exit`, or when its result is known. In the JS runtime this is
+its `ProgramEnd`. The process that runs the program may go on, so from then on
+
+- the scheduler gives no turn to any task, whatever they waited for;
+- what they wait for is given up, because it would keep the process from ending: timers, input, connections, calls to other servers
+  and Wasm programs started with `run_wasm`. A program started with `run_process` goes on, but nobody waits for it;
+- the exports of a library throw the `HostExit` again.
+
+`exit` reaches the end before it throws, so no JS code between it and the scheduler can turn it into something
+else. A host operation that waits calls `end.onEnd(giveUp)`, and the function that this returns when it does not wait any
+more. Host adapters get the `ProgramEnd` as `runtime.end` in `readStdinAsync`, and as the last argument of `runProcess`.
+
+A promise from an extern of the user cannot be given up. When it is fulfilled later, nothing happens.
+
+A test that is right reaches its end. So in a test block each `exit` is a failure, and in a test program one with a code that the
+system takes for success: that is, if its lowest byte is 0. There, `exit` throws an `EndOfTest` in place of the `HostExit`. The end is the same, but the host shows
+it as [a trap](#runtime-trap-traces) with the place of the call, and the exit code is 1. The program cannot
+see how it was started, and the programs that it starts with `run_wasm` are ordinary ones. `run_test` is an import of its own and no
+further argument of `run_wasm`, because a host that does not know it then refuses to start `twk`, and does not
+ignore it.
+
+If a task of a loaded library calls `exit`, no caller is there to get the error. It becomes an unhandled
+rejection, like a failure of a task that nobody asks for.
+
 ### Runtime trap traces
 
-When a module launched via `run_wasm` traps, the host captures the trap message
+When a module launched via `run_wasm` or `run_test` traps, the host captures the trap message
 and the V8 `.stack` string and renders a source-mapped trace via the renderer
 library's `render_runtime_trace(bytes, stack, message, source_root)` export — a
 dedicated library instance loaded beside `boot.wasm`, so rendering never
 re-enters the suspended child. The trace is printed once to stderr and the run
-exits nonzero. When no renderer is available (embeddable/web), the trap
+exits nonzero; `run_test` returns it instead, for the report. When no renderer is available (embeddable/web), the trap
 re-throws unchanged. `twk build --strip-debug` drops the `name`/`twinkle.debug`
 sections, so a stripped module renders only the trap headline.
 

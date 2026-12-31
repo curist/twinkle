@@ -1,0 +1,114 @@
+// A `try` in the statements of a module, for each argument in another place. What each case prints is in cases.json, for both
+// backends.
+use @std.proc
+
+use .part
+
+type Problem = { Missing(String), Broken }
+
+fn to_string(p: Problem) String {
+  case p {
+    .Missing(name) => "no ${name}",
+    .Broken => "broken",
+  }
+}
+
+fn find(name: String) Int!Problem {
+  case name {
+    "one" => .Ok(1),
+    "two" => .Ok(2),
+    _ => .Err(.Missing(name)),
+  }
+}
+
+fn text(n: Int) String!String {
+  if n < 3 {
+    .Ok("text ${n}")
+  } else {
+    .Err("${n} is too large,\nand this is a second line")
+  }
+}
+
+fn stop(how: String) Void {
+  println("stop: ${how}")
+
+  if how == "exit" {
+    proc.exit(0)
+  }
+
+  if how == "error" {
+    error("an error in a defer")
+  }
+}
+
+mode := proc.args()[1]
+defer println("the first defer of main")
+total := try find("one") + try find("two")
+println("${total + part.size}, ${try text(total - 1)}")
+
+if mode == "a value" {
+  value := try find("a value")
+  println("${value}")
+}
+
+if mode == "another type of error" {
+  println(try text(total))
+}
+
+if mode == "in blocks" {
+  defer println("a defer of if")
+
+  for name in ["one", "two", "three", "four"] {
+    defer println("a defer of ${name}")
+
+    case name {
+      "one" => continue,
+      _ => {
+        n := try find(name)
+        println("found ${n}")
+      },
+    }
+  }
+
+  println("behind the loop")
+}
+
+if mode == "an error in a defer" {
+  defer stop("error")
+  _ := try find("me")
+}
+
+if mode == "an exit in a defer" {
+  defer stop("exit")
+  _ := try find("me")
+}
+
+if mode == "with tasks" {
+  waits: Channel<Int> = Channel.new()
+  _ := Task.spawn(fn() {
+    defer println("never: a defer of a task")
+    println("a task waits")
+    _ := waits.recv()
+    println("never: a task goes on")
+  })
+  Task.yield()
+
+  defer {
+    Task.yield()
+    println("a defer that waits")
+  }
+
+  _ := try find("tasks")
+}
+
+if mode == "in a closure" {
+  // It has a result of its own.
+  get := fn(name: String) Int!Problem {
+    .Ok(try find(name) + 1)
+  }
+  println("${get("nobody").is_err()}")
+  _ := try get("closure")
+}
+
+defer println("the last defer of main")
+println("the end")

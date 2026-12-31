@@ -11,6 +11,7 @@ use compiler.lower_core
 use compiler.parser
 use compiler.query.cache
 use compiler.resolver
+use compiler.test_blocks
 use lib.query.keys
 
 pub opaque type Runner = .{
@@ -43,7 +44,11 @@ fn parse_key(runner: Runner) Int {
 /// The syntax tree of a text. It depends on nothing else.
 pub fn parse_text(source: String, file_id: Int) cache.ParsedModule {
   parsed := parser.parse(source, file_id)
-  .{ source, module: parsed.value, diagnostics: parsed.diagnostics }
+  .{
+    source,
+    module: parsed.value,
+    diagnostics: parsed.diagnostics.concat(test_blocks.problems(parsed.value)),
+  }
 }
 
 pub fn parse(runner: Runner, store: cache.Store, source: String, file_id: Int) StageOut<

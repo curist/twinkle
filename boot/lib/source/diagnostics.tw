@@ -4,7 +4,7 @@
 //! Emission sites store structured data (zonked types, names, spans) — no string
 //! formatting at emit time. Rendering happens at the CLI or LSP boundary.
 
-use compiler.mono_type.{MonoType, ty_to_string}
+use compiler.mono_type.{MonoType}
 
 use .missing_arms.{MissingArms}
 use .registry
@@ -28,6 +28,9 @@ pub type MissingImportReason = {
 }
 
 // ── Diagnostic enums ─────────────────────────────────────────────────
+/// A value that has to become text, and why its type does not allow that.
+pub type TextProblem = .{ span: Span, ty: MonoType, reason: String }
+
 pub type ErrorDiag = {
   TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType }),
   // A `return` without a value, where the function gives an `expected`.
@@ -69,7 +72,11 @@ pub type ErrorDiag = {
   StringConcatOperator(.{ span: Span }),
   TryOperandError(.{ span: Span, ty: MonoType }),
   TryReturnMismatch(.{ span: Span, expected_kind: String }),
-  CannotInterpolate(.{ span: Span, ty: MonoType, reason: String }),
+  // On an `Option` in a top-level statement, where nobody receives `.None`.
+  TryWithoutError(.{ span: Span }),
+  CannotInterpolate(TextProblem),
+  // The same for the error of a `try` in a test, which is only shown.
+  ErrorWithoutText(TextProblem),
   DeferDiverge(.{ span: Span }),
   InvalidControlFlow(GenericDiag),
   CompilerBug(.{ span: Span, message: String }),
@@ -188,7 +195,9 @@ pub fn span(kind: DiagKind) Span {
       .StringConcatOperator(d) => d.span,
       .TryOperandError(d) => d.span,
       .TryReturnMismatch(d) => d.span,
+      .TryWithoutError(d) => d.span,
       .CannotInterpolate(d) => d.span,
+      .ErrorWithoutText(d) => d.span,
       .DeferDiverge(d) => d.span,
       .InvalidControlFlow(d) => d.span,
       .CompilerBug(d) => d.span,
@@ -225,52 +234,52 @@ pub fn span(kind: DiagKind) Span {
 pub fn message(kind: DiagKind) String {
   case kind {
     .Error(e) => case e {
-      .TypeMismatch(d) => "type mismatch: expected ${ty_to_string(d.expected)}, found ${ty_to_string(
-        d.found,
-      )}",
-      .BareReturn(d) => "type mismatch: expected ${ty_to_string(d.expected)}, found Void",
+      .TypeMismatch(d) => "type mismatch: expected ${d.expected.ty_to_string()}, found ${d.found.ty_to_string()}",
+      .BareReturn(d) => "type mismatch: expected ${d.expected.ty_to_string()}, found Void",
       .UndefinedVar(d) => "undefined variable: ${d.name}",
       .UndefinedType(d) => "undefined type: ${d.name}",
       .WrongArity(d) => "expected ${d.expected} arguments, got ${d.found}",
       .TypeArityMismatch(d) => "${d.name} expects ${d.expected} type argument(s), got ${d.found}",
-      .MissingVariants(d) => "non-exhaustive match on `${ty_to_string(d.scrutinee_ty)}`, missing: ${d.missing
+      .MissingVariants(d) => "non-exhaustive match on `${d.scrutinee_ty.ty_to_string()}`, missing: ${d.missing
         .labels()
         .join(", ")}",
       .DuplicateField(d) => "duplicate field: ${d.name}",
       .InfiniteType(_) => "infinite type (occurs check)",
-      .NoField(d) => "no field `${d.name}` on type ${ty_to_string(d.ty)}",
-      .NotIterable(d) => "cannot iterate over ${ty_to_string(d.ty)}",
+      .NoField(d) => "no field `${d.name}` on type ${d.ty.ty_to_string()}",
+      .NotIterable(d) => "cannot iterate over ${d.ty.ty_to_string()}",
       .NotIndexable(d) => {
-        message := "cannot index into ${ty_to_string(d.ty)}"
+        message := "cannot index into ${d.ty.ty_to_string()}"
 
         case d.missing_bound {
           .Some(bound) => "${message} without the bound ${bound}",
           .None => message,
         }
       },
-      .NoMethod(d) => "type ${ty_to_string(d.ty)} has no method '${d.name}'",
-      .MissingField(d) => "missing field '${d.name}' in record literal for ${ty_to_string(d.ty)}",
-      .ContractViolation(d) => "type argument ${ty_to_string(d.ty)} does not satisfy ${d.contract} required by ${d.owner}: ${d.reason}",
-      .UnsupportedKey(d) => "type ${ty_to_string(d.ty)} cannot be ${d.used_as}: ${d.reason}",
+      .NoMethod(d) => "type ${d.ty.ty_to_string()} has no method '${d.name}'",
+      .MissingField(d) => "missing field '${d.name}' in record literal for ${d.ty.ty_to_string()}",
+      .ContractViolation(d) => "type argument ${d.ty.ty_to_string()} does not satisfy ${d.contract} required by ${d.owner}: ${d.reason}",
+      .UnsupportedKey(d) => "type ${d.ty.ty_to_string()} cannot be ${d.used_as}: ${d.reason}",
       .CannotSynthesize(d) => unknown_type_title(d.form),
       .AmbiguousType(_) => "cannot infer type for this expression",
       .InvalidMethodSig(d) => "invalid method signature for '${d.name}'",
-      .NotARecord(d) => "expected a record type, got ${ty_to_string(d.ty)}",
-      .MissingPayload(d) => "`${d.written}` needs a value of type `${ty_to_string(d.ty)}`",
-      .VariantTypeMismatch(d) => "variant .${d.name} used where ${ty_to_string(d.ty)} expected",
+      .NotARecord(d) => "expected a record type, got ${d.ty.ty_to_string()}",
+      .MissingPayload(d) => "`${d.written}` needs a value of type `${d.ty.ty_to_string()}`",
+      .VariantTypeMismatch(d) => "variant .${d.name} used where ${d.ty.ty_to_string()} expected",
       .ByteOutOfRange(d) => "integer literal ${d.value.to_string()} is out of range for Byte (0..255)",
-      .InvalidScrutinee(d) => "cannot match on ${ty_to_string(d.ty)}: case scrutinee must be a sum type or primitive (Int, Bool, String)",
+      .InvalidScrutinee(d) => "cannot match on ${d.ty.ty_to_string()}: case scrutinee must be a sum type or primitive (Int, Bool, String)",
       .QualifierMismatch(d) => "qualifier ${d.qualifier} does not match scrutinee type ${d.scrutinee_type}",
       .PublicRebind(d) => "cannot rebind public binding '${d.name}'",
       .CapturedRebind(d) => captured_rebind_title(d.name, d.in_defer),
       .ImportedRebind(d) => imported_rebind_title(d.name),
       .InvalidAssignTarget(_) => "invalid assignment target",
-      .InvalidOperand(d) => "${d.operation} not supported for ${ty_to_string(d.ty)}",
+      .InvalidOperand(d) => "${d.operation} not supported for ${d.ty.ty_to_string()}",
       .StringConcatOperator(_) => "cannot concatenate strings with `+`",
-      .TryOperandError(d) => "try requires Option or Result, got ${ty_to_string(d.ty)}",
+      .TryOperandError(d) => "try requires Option or Result, got ${d.ty.ty_to_string()}",
       .TryReturnMismatch(d) => "try on ${d.expected_kind} requires function to return ${d.expected_kind}",
-      .CannotInterpolate(d) => "cannot interpolate ${ty_to_string(d.ty)}: ${d.reason}",
-      .DeferDiverge(_) => "defer body cannot diverge (return, break, continue, or error(...))",
+      .TryWithoutError(_) => "try on Option at the top level needs an error to show",
+      .CannotInterpolate(d) => "cannot interpolate ${d.ty.ty_to_string()}: ${d.reason}",
+      .ErrorWithoutText(d) => "the error of this `try` has no text, its type is ${d.ty.ty_to_string()}: ${d.reason}",
+      .DeferDiverge(_) => "a `defer` has to end, and this one never does",
       .InvalidControlFlow(d) => d.message,
       .CompilerBug(d) => d.message,
       .ReservedTypeName(d) => "type name '${d.name}' is reserved",

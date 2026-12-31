@@ -21,8 +21,8 @@
 
 use compiler.codegen.runtime.arr.{pv_TAIL_LEN}
 use compiler.codegen.runtime.owned_vec.{
-  add_functions, family_boxed, ins, is_even_fn, own_ROOT, own_TAIL, pv_LEN, pv_ROOT, pv_SHIFT,
-  pv_TAIL, t_CHILDREN, t_NODE, vi_CHILDREN, vi_OWN,
+  add_functions, family_boxed, ins, own_ROOT, own_TAIL, pv_LEN, pv_ROOT, pv_SHIFT, pv_TAIL,
+  t_CHILDREN, t_NODE, vi_CHILDREN, vi_OWN,
 }
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType, WasmModule}
 
@@ -44,7 +44,7 @@ pub fn with_owned_tails(modules: Vector<WasmModule>, always_copy: Bool) Vector<W
     [never_in_place("push", [.Anyref]), never_in_place("drop_last", [])]
   } else {
     [
-      is_even_fn(family_boxed()),
+      family_boxed().is_even_fn(),
       new_node_fn(),
       push_owned_fn(),
       push_to_full_fn(),

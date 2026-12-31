@@ -2,14 +2,16 @@
 // unused: a program that keeps some objects, and replaces one of them at random each time it makes a
 // new one. `collector_bench.py` adds this file to the C files of a program with the collector. It puts
 // the declarations of the functions before it, and their names are macros as well.
-#include <time.h>
+#include "twinkle_system.h"
+
+enum { LEAF = 1, ARRAY, BYTES, TYPES };
 
 static int64_t heap, thread;
 static struct tw_room room;
 
 static void start_heap(int64_t types, int64_t allowance) {
   room = (struct tw_room){0};
-  heap = HEAP_CREATE((int64_t)8 << 30, (int64_t)8 << 30, types, allowance);
+  heap = HEAP_CREATE((int64_t)8 << 30, (int64_t)8 << 30, types, TYPES, allowance);
   thread = HEAP_NEW_THREAD();
   HEAP_USE_RANGE(thread, (int64_t)&room.next, (int64_t)&room.limit);
 }
@@ -18,9 +20,7 @@ static int64_t take(int64_t size) {
   return own ? own : ALLOCATE_ALLOCATE(heap, thread, size);
 }
 
-enum { LEAF = 1, ARRAY, BYTES, TYPES };
-
-static uint64_t clock_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+static uint64_t clock_ns(void) { return tw_nanoseconds(); }
 
 // What one look at the clock costs, which is about as much as a call of the slow path.
 static double clock_cost(void) {

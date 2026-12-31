@@ -1,6 +1,5 @@
 use @std.time
 
-use frame.column
 use frame.column.{Column}
 use frame.gen
 use frame.table.{Dir}
@@ -27,7 +26,7 @@ fn bench_n(n: Int) Void {
   amount_col := must_col(base.column("amount"))
   key_col := must_col(base.column("key"))
   score_col := must_col(base.column("score"))
-  amounts := column.as_ints(amount_col)
+  amounts := amount_col.as_ints()
 
   start_idx := time.now()
   idx := collect i in range(n) {
@@ -37,7 +36,7 @@ fn bench_n(n: Int) Void {
   println("build idx           : ${idx_ms}ms (checksum ${idx.len()})")
 
   start_sort := time.now()
-  sorted := idx.sort_by(fn(a, b) { Int.compare(amounts[a], amounts[b]) })
+  sorted := idx.sort_by(fn(a, b) { amounts[a].compare(amounts[b]) })
   sort_ms := ms_since(start_sort)
   println("sort idx by amount  : ${sort_ms}ms (checksum ${sorted.len()})")
 
@@ -58,7 +57,7 @@ fn bench_n(n: Int) Void {
       return Order.Lt
     }
 
-    Int.compare(amounts[a], amounts[b])
+    amounts[a].compare(amounts[b])
   })
   sort_nulls_ms := ms_since(start_sort_nulls)
   println("sort idx + nulls    : ${sort_nulls_ms}ms (checksum ${sorted_with_nulls.len()})")
@@ -69,12 +68,12 @@ fn bench_n(n: Int) Void {
   println("gather amount vector: ${gather_amount_ms}ms (checksum ${gathered_amounts.len()})")
 
   start_gather_cols := time.now()
-  gathered_key_col := column.gather(key_col, sorted)
-  gathered_amount_col := column.gather(amount_col, sorted)
-  gathered_score_col := column.gather(score_col, sorted)
+  gathered_key_col := key_col.gather(sorted)
+  gathered_amount_col := amount_col.gather(sorted)
+  gathered_score_col := score_col.gather(sorted)
   gather_cols_ms := ms_since(start_gather_cols)
-  checksum_cols := column.len(gathered_key_col)
-    + column.len(gathered_amount_col) + column.len(gathered_score_col)
+  checksum_cols := gathered_key_col.len()
+    + gathered_amount_col.len() + gathered_score_col.len()
   println("gather 3 columns    : ${gather_cols_ms}ms (checksum ${checksum_cols})")
 
   start_take := time.now()

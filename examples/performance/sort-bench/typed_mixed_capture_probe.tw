@@ -24,7 +24,7 @@ fn run() {
         .Gt
       }
     } else {
-      Int.compare(keys[a], keys[b])
+      keys[a].compare(keys[b])
     }
   })
   println("first=${sorted[0]}")

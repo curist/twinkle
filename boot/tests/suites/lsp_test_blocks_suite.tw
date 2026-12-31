@@ -1,0 +1,125 @@
+//! The language server and `test "name" { … }`.
+
+use @std.json
+use @std.testing.assert
+use @std.testing as runner
+
+use lib.lsp.server_core
+use lib.text.line_index
+use tests.helpers.quick_fixes
+
+file := "blocks.tw"
+
+text :=
+  \\use @std.testing.assert
+  \\limit := 2
+  \\fn half(n: Int) Int { n / 2 }
+  \\test "a half" {
+  \\  part := half(limit)
+  \\  try assert.equal(part, 1)
+  \\}
+  \\
+
+/// The answer about the place `at` in the text. `more` are the other parameters.
+fn ask(state: server_core.State, method: String, at: String, more: Vector<(String, json.Json)>) json.Json!String {
+  p := try position_of(at)
+  params := json.object(
+    [
+      ("textDocument", json.object([("uri", .Str(quick_fixes.uri_of(file)))])),
+      ("position", quick_fixes.position(p.line, p.character)),
+    ].concat(more),
+  )
+  step := state.handle_message(.Request(.{ id: .IntId(1), method, params: .Some(params) }))
+  quick_fixes.result_of(step)
+}
+
+fn position_of(at: String) line_index.Position!String {
+  offset := try text.index_of(at).ok_or("`${at}` is not in the text")
+  .Ok(line_index.new(text).byte_offset_to_position(offset, .Utf16))
+}
+
+// The lines of the ranges in an answer, in the order there.
+fn lines_in(answer: json.Json, name: String) Vector<Int>!String {
+  json.field(name, json.field("start", json.field("line", json.int()))).list().decode(answer)
+}
+
+fn test_hover() Void!String {
+  state := quick_fixes.server_with([(file, text)])
+  shown := try ask(state, "textDocument/hover", "part, 1", [])
+  try assert.str_contains(shown.to_string(), "Int")
+  shown = try ask(state, "textDocument/hover", "half(limit)", [])
+  try assert.str_contains(shown.to_string(), "fn half(n: Int) Int")
+
+  // The name of the test stands there already.
+  shown = try ask(state, "textDocument/hover", "a half", [])
+  assert.equal(shown.to_string(), "null")
+}
+
+fn test_places() Void!String {
+  state := quick_fixes.server_with([(file, text)])
+  found := try ask(state, "textDocument/definition", "half(limit)", [])
+  try assert.str_contains(found.to_string(), "\"line\":2")
+  with_declaration := ("context", json.object([("includeDeclaration", .Bool(true))]))
+  uses := try ask(state, "textDocument/references", "half(n", [with_declaration])
+  try assert.equal(try lines_in(uses, "range"), [2, 4])
+  uses = try ask(state, "textDocument/references", "limit :=", [with_declaration])
+  assert.equal(try lines_in(uses, "range"), [1, 4])
+}
+
+fn test_rename() Void!String {
+  state := quick_fixes.server_with([(file, text)])
+
+  for (at, count) in [("half(n", 2), ("part :=", 2)] {
+    edit := try ask(state, "textDocument/rename", at, [("newName", .Str("other"))])
+    try assert.equal((at, edit.to_string().split("\"other\"").len() - 1), (at, count))
+  }
+
+  // Nothing refers to a test, so its name is only a text to edit.
+  found := try ask(state, "textDocument/prepareRename", "a half", [])
+  assert.equal(found.to_string(), "null")
+}
+
+fn test_symbols() Void!String {
+  state := quick_fixes.server_with([(file, text)])
+  symbols := try ask(state, "textDocument/documentSymbol", "limit", [])
+  names := try json.field("name", json.string()).list().decode(symbols)
+  assert.equal(names, ["assert", "half", "test \"a half\""])
+}
+
+/// Only names that the program can use are offered.
+fn test_completion() Void!String {
+  state := quick_fixes.server_with([(file, text)])
+  offered := try ask(state, "textDocument/completion", "alf(limit)", [])
+  shown := offered.to_string()
+  try assert.str_contains(shown, "\"half\"")
+  assert.ok(!shown.contains("a half"), shown)
+}
+
+fn test_tokens() Void!String {
+  state := quick_fixes.server_with([(file, text)])
+  answer := try ask(state, "textDocument/semanticTokens/full", "limit", [])
+  numbers := try json.field("data", json.int().list()).decode(answer)
+
+  // Five numbers for each token. The first is how many lines it is below the one before it.
+  line := 0
+  per_line: Dict<Int, Int> = Dict.new()
+
+  for i in 0..numbers.len() / 5 {
+    line = line + numbers[i * 5]
+    per_line[line] = per_line[line].unwrap_or(0) + 1
+  }
+
+  try assert.equal((per_line[3], per_line[4]), (.None, .Some(3)))
+  assert.equal(per_line[5], .Some(3))
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("lsp test blocks")
+    .test("hover in a test", test_hover)
+    .test("a test counts for definitions and references", test_places)
+    .test("a rename changes the uses in tests", test_rename)
+    .test("the outline has tests", test_symbols)
+    .test("completion offers no tests", test_completion)
+    .test("semantic tokens in a test", test_tokens)
+}

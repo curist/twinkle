@@ -105,6 +105,8 @@ pub enum LoweringKind {
     IntToFloat,
     /// Float.to_int: f64 → i64 truncate toward zero (single Wasm instruction).
     FloatToInt,
+    /// Float.max: the larger of two f64 (single Wasm instruction).
+    FloatMax,
     /// Byte.to_int: i32 → i64 extend (trivial instruction).
     ByteToInt,
     /// Byte.from_int: i64 → i32 wrap with range check.
@@ -446,6 +448,7 @@ const INTRINSIC_SPECS: &[IntrinsicSpec] = &[
         true,
         FloatToInt
     ),
+    spec!(FLOAT_MAX, "Float.max", Intrinsic, true, true, FloatMax),
     spec!(
         INT_COMPARE,
         "Int.compare",

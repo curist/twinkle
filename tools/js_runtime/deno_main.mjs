@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runWasmBytesAsync } from "./runtime.mjs";
-import { nodeHost } from "./node_host.mjs";
+import { TEST_PROCESS_VARIABLE, nodeHost } from "./node_host.mjs";
 
 const textEncoder = new TextEncoder();
 const rootDir = resolve(import.meta.dirname, "../..");
@@ -79,7 +79,6 @@ function loadBootWasm() {
   } catch (e) {
     console.error(`Error: boot compiler wasm not found: ${e.message}`);
     console.error("Build the verified self-hosted payload with:");
-    console.error("  cargo build --release");
     console.error("  make stage2");
     Deno.exit(1);
   }
@@ -120,7 +119,19 @@ function loadPackageVersion() {
   return undefined;
 }
 
+// How this program was started, without its arguments.
+function ownCommand() {
+  if (Deno.build.standalone) return [Deno.execPath()];
+  const flags = readFileSync(`${rootDir}/tools/deno_v8_flags`, "utf8").trim();
+  return [Deno.execPath(), "run", "-A", `--v8-flags=${flags}`, import.meta.filename];
+}
+
 async function main() {
+  if (Deno.env.get(TEST_PROCESS_VARIABLE)) {
+    const { serveTests } = await import("./test_process.mjs");
+    await serveTests((bytes) => writeAllSync(Deno.stdout, bytes), loadRendererWasm());
+    Deno.exit(0);
+  }
   const bootOverride = Deno.env.get("BOOT_WASM");
   const env = Deno.env.toObject();
   const version = loadPackageVersion();
@@ -135,6 +146,7 @@ async function main() {
     stderr: denoStream(Deno.stderr),
     host: nodeHost,
     rendererWasm: loadRendererWasm(),
+    ownCommand: ownCommand(),
   });
   Deno.exit(exitCode);
 }

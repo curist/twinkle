@@ -14,17 +14,18 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import ROOT, jobs, limited, natively, not_killed, often
+from check import ROOT, SHARE_SOON, jobs, limited, natively, not_killed, often
 from shared_heap_check import program_for
 
-OPTIONS = ['-O2', '-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS']
-CASES = ['pipe', 'as_many', 'calculate', 'many', 'collects']
+OPTIONS = ['-O2', '-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS', *SHARE_SOON]
+CASES = ['pipe', 'as_many', 'calculate', 'many', 'collects', 'marks']
+ENVIRONMENTS = {'collects': often(1), 'marks': often('range')}
 AT_ONCE = '-DTW_LONG_CALLS'
 BUILDS = {f'{places} place{"s" * (places > 1)}, {name}': [f'-DTW_THREADS={places}', *how] for places in [1, 3] for name, how in [('long at once', [AT_ONCE]), ('seen twice', [])]}
 LIMITED = {f'at most 3 threads, {name}': ['-DTW_THREADS=1', '-DTW_MOST_THREADS=3', *how] for name, how in [('long at once', [AT_ONCE])]}
 NOTE = 'note: tasks are ready, but the program has 3 threads'
 
-LOOP, TURNS, THREADS = 'twinkle_loop.c', 'twinkle_turns.c', 'twinkle_threads.c'
+LOOP, TURNS, THREADS, MARKING = 'twinkle_loop.c', 'twinkle_turns.c', 'twinkle_threads.c', 'twinkle_marking.c'
 # A name, the build, the case, the file, what is changed in it, and what the program has to say.
 MISTAKES = [
     ('the place is not given on', '1 place, long at once', 'as_many', LOOP, r'\n  tw_tasks\.busy--;\n  tw_tasks\.away\+\+;', '\n  tw_tasks.away++;',
@@ -42,6 +43,10 @@ MISTAKES = [
     ('the task is ready twice', '1 place, long at once', 'many', LOOP, r'(void tw_come_back\(void\) \{\n  tw_lock_tasks\(\);\n)', r'\1  wake(current);\n',
      'a task gets a turn before it has stopped'),
     ('nobody asks whether somebody is in a call at the end', '1 place, long at once', 'alone', LOOP, r'busy == 1 && !tw_tasks\.away', 'busy == 1', 'deadlock'),
+    ('one that comes back from a call helps to mark', '3 places, long at once', 'marks', MARKING, r'if \(t->doing == TW_STANDS\) return t;', 'if (t->lost_place) return t;',
+     'a thread that has no place marks'),
+    ('one that comes back from a call does not wait for the others', '3 places, seen twice', 'marks', THREADS, r'while \(tw_stopper\) \{', 'while (tw_stopper && me->doing == TW_STANDS) {',
+     'error: internal: a thread '),
     ('threads are started without an end', 'at most 3 threads, long at once', 'limit', LOOP, r'tw_tasks\.worker_count < most_threads', 'true', 'there are more threads than there may be'),
 ]
 
@@ -61,7 +66,7 @@ def main():
         def run(exe, case):
             command = natively([exe, case])
             got = subprocess.run(limited(command, 60), capture_output=True, text=True, errors='replace', timeout=600,
-                                 env={'TW_HEAP_MB': '200', **os.environ, 'NO_COLOR': '1', **(often(1) if case == 'collects' else {})})
+                                 env={'TW_HEAP_MB': '200', **os.environ, 'NO_COLOR': '1', **ENVIRONMENTS.get(case, {})})
             not_killed(got.returncode, command)
             return got.stdout, got.stderr, got.returncode
 

@@ -51,23 +51,23 @@ fn ms_reads(xs: Vector<Int>, lo: Int, hi: Int, cmp: fn(Int, Int) Order) Int {
     case cmp(xs[i], xs[j]) {
       .Gt => {
         acc = acc + xs[j]
-        j = j + 1
+        j = .inc()
       },
       _ => {
         acc = acc + xs[i]
-        i = i + 1
+        i = .inc()
       },
     }
   }
 
   for i < mid {
     acc = acc + xs[i]
-    i = i + 1
+    i = .inc()
   }
 
   for j < hi {
     acc = acc + xs[j]
-    j = j + 1
+    j = .inc()
   }
 
   l + r + acc
@@ -99,23 +99,23 @@ fn ms_singletons(xs: Vector<Int>, lo: Int, hi: Int, cmp: fn(Int, Int) Order) Int
     case cmp(xs[i], xs[j]) {
       .Gt => {
         acc = acc + xs[j]
-        j = j + 1
+        j = .inc()
       },
       _ => {
         acc = acc + xs[i]
-        i = i + 1
+        i = .inc()
       },
     }
   }
 
   for i < mid {
     acc = acc + xs[i]
-    i = i + 1
+    i = .inc()
   }
 
   for j < hi {
     acc = acc + xs[j]
-    j = j + 1
+    j = .inc()
   }
 
   l + r + acc
@@ -131,23 +131,23 @@ fn merge_build(a: Vector<Int>, b: Vector<Int>, cmp: fn(Int, Int) Order) Vector<I
     case cmp(a[i], b[j]) {
       .Gt => {
         out = .append(b[j])
-        j = j + 1
+        j = .inc()
       },
       _ => {
         out = .append(a[i])
-        i = i + 1
+        i = .inc()
       },
     }
   }
 
   for i < a.len() {
     out = .append(a[i])
-    i = i + 1
+    i = .inc()
   }
 
   for j < b.len() {
     out = .append(b[j])
-    j = j + 1
+    j = .inc()
   }
 
   out
@@ -173,7 +173,7 @@ fn ms_build(xs: Vector<Int>, lo: Int, hi: Int, cmp: fn(Int, Int) Order) Vector<I
 fn bench_n(n: Int) Void {
   println("── N = ${n} ──")
   xs := shuffled(n)
-  cmp := fn(a: Int, b: Int) Order { Int.compare(a, b) }
+  cmp := fn(a: Int, b: Int) Order { a.compare(b) }
 
   start_r := time.now()
   r := ms_reads(xs, 0, n, cmp)
@@ -188,7 +188,7 @@ fn bench_n(n: Int) Void {
   print_time("B real merge (alloc+append)", start_b, b.len())
 
   start_ref := time.now()
-  ref := xs.sort_by(fn(a, b) { Int.compare(a, b) })
+  ref := xs.sort_by(fn(a, b) { a.compare(b) })
   print_time("ref real sort_by           ", start_ref, ref.len())
 
   println("  derived: singleton alloc (S-R), append+output alloc (B-S), total alloc (B-R)")

@@ -149,7 +149,7 @@ fn renamed_text(step: server_core.Step, uri: String, text: String) String!String
     .field("result", json.raw())
     .decode(step.outgoing[0])
     .map_err(fn(_) {
-      "no edits: ${json.to_string(step.outgoing[0])}"
+      "no edits: ${step.outgoing[0].to_string()}"
     })
   changes := try json.field("changes", json.raw()).decode(result)
   edits: Vector<FixEdit> = []
@@ -211,7 +211,10 @@ fn assert_renames_to(files: Marked, new_name: String, wanted: Vector<String>) Vo
 
 // Rename `f` in `dep.tw`, the only open file of a project whose `twinkle.toml` lists no entries.
 // `main.tw` of the same project uses it. The folder of the project, and the answer.
-fn rename_in_nested_project(name: String, above: String) Result<(String, server_core.Step), String> {
+fn rename_in_nested_project(name: String, above: String, main: String) Result<
+  (String, server_core.Step),
+  String,
+> {
   dep := "pub fn f() Int { 1 }\n"
   root := try disk_project.write_files(
     name,
@@ -219,7 +222,7 @@ fn rename_in_nested_project(name: String, above: String) Result<(String, server_
       ("twinkle.toml", above),
       ("inner/twinkle.toml", "name = \"inner\"\n"),
       ("inner/dep.tw", dep),
-      ("inner/main.tw", "use dep\nx := dep.f()\n"),
+      ("inner/main.tw", "use dep\n${main}\n"),
     ],
   )
   inner := "file://${root}/inner"
@@ -1345,15 +1348,31 @@ pub fn suite() runner.Suite {
       "renames in a closed file that a twinkle.toml further up leads to",
       fn() {
         above := "[project]\nentries = [\"inner/main.tw\"]\n"
-        (inner, step) := try rename_in_nested_project("rename_above", above)
+        (inner, step) := try rename_in_nested_project("rename_above", above, "x := dep.f()")
         try assert.equal(try rename_edit_texts(step, "${inner}/dep.tw"), ["g"])
+        assert.equal(try rename_edit_texts(step, "${inner}/main.tw"), ["g"])
+      },
+    )
+    .test(
+      "renames in a test of a folder that [test] lists",
+      fn() {
+        above := "[test]\nentries = [\"inner\"]\n"
+        (inner, step) := try rename_in_nested_project(
+          "rename_in_tests",
+          above,
+          "test \"f\" { println(dep.f()) }",
+        )
         assert.equal(try rename_edit_texts(step, "${inner}/main.tw"), ["g"])
       },
     )
     .test(
       "a malformed twinkle.toml further up leaves the open files",
       fn() {
-        (inner, step) := try rename_in_nested_project("rename_malformed", "nonsense")
+        (inner, step) := try rename_in_nested_project(
+          "rename_malformed",
+          "nonsense",
+          "x := dep.f()",
+        )
         try assert.equal(try rename_edit_texts(step, "${inner}/dep.tw"), ["g"])
         assert.is_err(rename_edit_texts(step, "${inner}/main.tw"))
       },

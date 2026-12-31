@@ -44,7 +44,9 @@ the `defer` statement. Multiple defers in the same block execute in LIFO order:
 
 The top-level initialization sequence of a module acts as an implicit block. A
 top-level `defer` therefore runs after the module's final top-level statement,
-when its initialization completes.
+when its initialization completes. A `try` that ends the program counts as such an end: the
+`defer`s that were reached run first. `lower_core/try_end.tw` puts the call that ends the program into a `defer` of its own, before
+all others, so that it runs last on every way out.
 
 ### Exit paths
 
@@ -59,6 +61,12 @@ when its initialization completes.
 
 Traps do not trigger defer — this maps directly to Wasm's trap semantics, which
 cannot be intercepted by any cleanup mechanism.
+
+### Nothing leaves a `defer`
+
+`try`, `return`, and `break` or `continue` for a loop around it are compile errors directly in a `defer`. They would
+skip the defers that still have to run, and a `return` would replace the result of the function. A loop, function or closure inside the
+`defer` works as anywhere else.
 
 ### Capture-by-value
 

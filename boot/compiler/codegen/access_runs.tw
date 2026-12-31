@@ -30,8 +30,7 @@ use @std.proc
 
 use compiler.always_copy.{always_copies}
 use compiler.backend.prepared_ir.{
-  PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, SlotId, SlotInfo, atoms, pattern_slots,
-  sub_bodies,
+  PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, SlotId, SlotInfo,
 }
 use compiler.backend.repr_policy.{elem_repr_of_mono_key}
 use compiler.builtins.{BuiltinRegistry}
@@ -198,7 +197,7 @@ fn step(flow: Flow, sid: SlotId, op: PreparedOp, f: Finder) Flow {
     .AAssign(target, a) => return flow.copy(a, target.id),
     .AGlobalSet(gid, a) => return flow.copy(a, key_of_global(gid.id)),
     .ARecord(_, fields) => {
-      (ns, next) := flow.numbers(atoms(op))
+      (ns, next) := flow.numbers(op.atoms())
       r := next.add(.Unknown)
       for x, i in fields {
         r.flow.fields[pair(r.n, x.field.id)] = ns[i]
@@ -206,7 +205,7 @@ fn step(flow: Flow, sid: SlotId, op: PreparedOp, f: Finder) Flow {
       return r.flow.set(sid.id, r.n)
     },
     .ARecordUpdate(_, field, _, _) => {
-      (ns, next) := flow.numbers(atoms(op))
+      (ns, next) := flow.numbers(op.atoms())
       r := next.add(.Unknown)
       r.flow.fields[pair(r.n, field.id)] = ns[1]
       r.flow.updated_from[r.n] = ns[0]
@@ -243,7 +242,7 @@ fn step(flow: Flow, sid: SlotId, op: PreparedOp, f: Finder) Flow {
 fn operands_of(op: PreparedOp) Vector<PreparedAtom> {
   case op {
     .ACall(_, args) => args,
-    _ => atoms(op),
+    _ => op.atoms(),
   }
 }
 
@@ -268,7 +267,7 @@ fn forget_set(flow: Flow, sid: SlotId, op: PreparedOp) Flow {
 // The variables from outside that the bodies of `op` may change. Those that the bodies bind have
 // no use after it: every slot is bound in one place, which the backend verifier checks.
 fn set_in_bodies(op: PreparedOp, out: Vector<Int>) Vector<Int> {
-  for body in sub_bodies(op) {
+  for body in op.sub_bodies() {
     for true {
       case body {
         .Let(_, inner, _, rest) => {
@@ -354,7 +353,7 @@ fn count_accesses(f: Finder, expr: PreparedExpr, count: Int) Int {
         if f.access_of(op).is_some() {
           count = .inc()
         }
-        count = sub_bodies(op).fold(count, fn(acc, b) { f.count_accesses(b, acc) })
+        count = op.sub_bodies().fold(count, fn(acc, b) { f.count_accesses(b, acc) })
         expr = rest
       },
       _ => return count,
@@ -461,7 +460,7 @@ fn visit(f: Finder, expr: PreparedExpr, outside: Bool, out: AccessRuns) AccessRu
           },
           _ => {},
         }
-        bodies := sub_bodies(op)
+        bodies := op.sub_bodies()
         for body in bodies {
           out = inner.visit(body, still_outside, out)
         }
@@ -558,7 +557,7 @@ fn has_loop(op: PreparedOp) Bool {
     .ADefer(_) => return true,
     _ => {},
   }
-  for body in sub_bodies(op) {
+  for body in op.sub_bodies() {
     for true {
       case body {
         .Let(_, inner, _, rest) => {
@@ -675,11 +674,11 @@ fn scan_body(f: Finder, s: Scan, expr: PreparedExpr) Ending {
 fn scan_branches(f: Finder, s: Scan, sid: SlotId, op: PreparedOp) Scan {
   before := s.flow.vars
   ends: Vector<Vars> = []
-  for body, i in sub_bodies(op) {
+  for body, i in op.sub_bodies() {
     s.flow.vars = before
     case op {
       .AMatch(_, arms) => {
-        for p in pattern_slots(arms[i].pattern) {
+        for p in arms[i].pattern.pattern_slots() {
           s.flow = .set_unknown(p.id)
         }
       },

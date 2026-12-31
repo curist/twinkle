@@ -102,9 +102,14 @@ async function main() {
   }
   // Loaded only now, so that an older Node.js gets the message above and not a stack trace.
   const { runWasmBytesAsync } = await import("./runtime.mjs");
-  const { enlargeWasmStacks } = await import("./node_host.mjs");
+  const { TEST_PROCESS_VARIABLE, enlargeWasmStacks } = await import("./node_host.mjs");
   const { nodeOnlyHost } = await import("./node_only_host.mjs");
   enlargeWasmStacks();
+  if (process.env[TEST_PROCESS_VARIABLE]) {
+    const { serveTests } = await import("./test_process.mjs");
+    await serveTests((bytes) => writeAllFd(1, bytes), loadRendererWasm());
+    process.exit(0);
+  }
   const bootOverride = process.env.BOOT_WASM;
   const env = { ...process.env };
   const version = loadPackageVersion();
@@ -119,6 +124,7 @@ async function main() {
     stderr: nodeStream(2),
     host: nodeOnlyHost,
     rendererWasm: loadRendererWasm(),
+    ownCommand: [process.execPath, ...process.execArgv, fileURLToPath(import.meta.url)],
   });
   process.exit(exitCode);
 }

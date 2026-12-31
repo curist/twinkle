@@ -13,7 +13,7 @@ use .check_result.{CheckResult}
 use .contracts.{BuiltinContract}
 use .dict_keys.{HashedType, is_key_type, unsupported_key_error}
 use .equality.{has_primitive_eq, is_eq_signature}
-use .growing_types.{Flow, flows_into, growing_call_error, never_ends}
+use .growing_types.{Flow, flows_into, growing_call_error}
 use .lower_core.calls.{builtin_type_name}
 use .mono_type.{MonoType, type_key}
 use .needs.{Body, BodyUse, Failure, FunctionUse, Need, add_need}
@@ -29,7 +29,7 @@ pub type Member = .{
   bodies: Vector<Body>,
   // The errors in it that count only if the program uses the function they are in.
   failures: Vector<diag.DiagKind>,
-  // Those of the top-level statements, which every program with this module runs.
+  // Those of the top-level statements and tests, which every program with this module runs.
   top_level: Vector<Failure>,
 }
 
@@ -83,7 +83,17 @@ pub fn settle(members: Vector<Member>) Vector<Member> {
 
   collect m in members {
     m.failures = st.failures[m.path].unwrap_or([])
-    m.top_level = failures_in(st.found[m.path].and_then(fn(all) { all[""] }).unwrap_or([]))
+    found := st.found[m.path].unwrap_or(Dict.new())
+    m.top_level = m.bodies.fold(
+      [],
+      fn(all: Vector<Failure>, body) {
+        if body.always_runs {
+          all.concat(failures_in(found[body.name].unwrap_or([])))
+        } else {
+          all
+        }
+      },
+    )
 
     if st.found.values().any(fn(all) { all.len() > 0 }) {
       m.env = .with_changed_signatures(
@@ -162,7 +172,7 @@ fn fail_growing(st: Settling) Settling {
   flows := st.flows.values().map(fn(u) { u.flow })
 
   for used in st.flows.values() {
-    if !never_ends(used.flow, flows) {
+    if !used.flow.never_ends(flows) {
       continue
     }
 

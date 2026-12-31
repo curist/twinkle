@@ -33,6 +33,10 @@ pub type LowerCtx = .{
   evaluated: Dict<Int, LocalId>,
   next_global: Int,
   current_fn_return_type: MonoType?,
+  // Whether this is code outside of functions, where nobody receives the error of a `try`. See `try_end`.
+  is_outside: Bool,
+  // The host function that ends the program, once such a `try` was lowered.
+  end_after_try: FuncId?,
   // The function that is being lowered, and how many functions without a name it has so far.
   current_fn: String,
   unnamed_functions: Int,
@@ -86,6 +90,8 @@ pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
     current_fn: "",
     unnamed_functions: 0,
     current_fn_return_type: .None,
+    is_outside: false,
+    end_after_try: .None,
     method_calls: check_result.method_calls,
     interpolations: check_result.interpolations,
     iterable_lowering: check_result.iterable_lowering,

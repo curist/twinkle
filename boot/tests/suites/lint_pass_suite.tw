@@ -284,6 +284,20 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "L3: does not flag a copy with other type arguments, which cannot be rebound",
+      fn() {
+        fs := findings(
+          "fn with_code<F, G>(p: Pair<F>, code: G) Pair<G> {\n  .{ code, name: p.name, size: p.size }\n}\n",
+        )
+        try assert.equal(fs.len(), 0)
+        same := findings(
+          "fn with_code<F>(p: Pair<F>, code: F) Pair<F> {\n  .{ code, name: p.name, size: p.size }\n}\n",
+        )
+        try assert.equal(same.map(fn(f) { f.rule }), ["record-copy-helper"])
+        .Ok
+      },
+    )
+    .test(
       "L3: does not flag a fresh constructor with a same-type param",
       fn() {
         fs := findings("fn reset(state: State) State {\n  .{ count: 0 }\n}\n")

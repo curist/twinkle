@@ -532,6 +532,9 @@ TW_INLINE void twinkle_raw__copy(int64_t to, int64_t from, int64_t n) {
 }
 TW_INLINE void twinkle_raw__clear(int64_t at, int64_t n) { memset((void *)at, 0, (size_t)n); }
 TW_INLINE void twinkle_raw__fill(int64_t at, int64_t n, int64_t byte) { memset((void *)at, (int)(byte & 255), (size_t)n); }
+// Several threads may do this at the same time, and none needs to know what else the others have done: no order is asked for.
+TW_INLINE int64_t twinkle_raw__load_bits(int64_t at) { return __atomic_load_n((int64_t *)at, __ATOMIC_RELAXED); }
+TW_INLINE int64_t twinkle_raw__set_bits(int64_t at, int64_t bits) { return __atomic_fetch_or((int64_t *)at, bits, __ATOMIC_RELAXED); }
 // The zeros below the lowest one of `n`, which is not 0.
 TW_INLINE int64_t twinkle_raw__zeros_below(int64_t n) { return __builtin_ctzll((uint64_t)n); }
 TW_INLINE int64_t twinkle_raw__count_ones(int64_t n) { return __builtin_popcountll((uint64_t)n); }
@@ -581,11 +584,17 @@ void tw_collector_close_ranges(int64_t heap, int64_t thread, int64_t next, int64
 void tw_collector_begin(int64_t heap);
 void tw_collector_add_root(int64_t heap, int64_t reference);
 void tw_collector_add_words(int64_t heap, int64_t from, int64_t to);
-void tw_collector_trace(int64_t heap);
+int64_t tw_collector_most_markers(void);
+int64_t tw_collector_marker(int64_t heap, int64_t n);
+void tw_collector_begin_trace(int64_t heap);
+int64_t tw_collector_trace_some(int64_t heap, int64_t marker, int64_t count);
+void tw_collector_hand_over(int64_t from, int64_t to);
+void tw_collector_end_trace(int64_t heap);
 int64_t tw_collector_sweep(int64_t heap);
 void tw_collector_know_new_objects(int64_t heap);
 int32_t tw_collector_is_sound_reference(int64_t heap, int64_t reference);
 int64_t tw_collector_broken_object(int64_t heap);
+int64_t tw_collector_left_over(int64_t heap);
 int64_t tw_collector_unknown_object(int64_t heap);
 void tw_collector_fill_dead(int64_t heap);
 #endif
@@ -601,6 +610,7 @@ _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t mo
                        tw_ref (*call)(tw_ref));
 extern int tw_argc;
 extern char **tw_argv;
+// Ends the program, whichever task calls it, after writing what was printed. If threads call it at the same time, the first one counts.
 _Noreturn void tw_exit(int code);
 
 // See twinkle_output.c. Everything that prints for the program uses the last one, and `line` adds the end of a line. All of
@@ -659,8 +669,6 @@ struct tw_failure {
   tw_ref message;   // a `tw_bytes`, with the addresses of the trace behind the message
   uint64_t started; // the number of its task
   uint32_t length; // of the message alone
-  int32_t code;
-  bool exits; // `proc.exit`, which in a task ends only the task until nobody else is left
   bool asked; // whether somebody waited for the task, now or before
 };
 struct tw_bytes {
@@ -721,9 +729,6 @@ void tw_channel_close(tw_ref channel);
 // Waiting for a task or a channel may give no value, but a failure or that the channel is closed, which has no type.
 TW_INLINE bool tw_is_value(tw_ref r) { return !r || tw_is_i31(r) || (TW_TYPE(r) != TW_FAILURE && TW_TYPE(r) != TW_NO_TYPE); }
 
-// `proc.exit`. As with JavaScript, it is an error with this message in a task.
-_Noreturn void tw_exit_here(int code, const char *message);
-
 // Calls `reference` with all that the scheduler holds, and `words` with the stack of each task that does not run.
 void tw_each_task_root(void (*reference)(tw_ref), void (*words)(char *from, char *to));
 // After marking.
@@ -765,6 +770,10 @@ extern struct tw_report {
 extern bool tw_program_runs; // or is only about to start
 // Shows the error and ends the program, which is not needed any more. Everything here stays as it is until then.
 _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_trace *trace);
+// A `try` outside of functions met an error with this text, which nobody receives. The program goes on only for its
+// `defer`s, and then ends with this error, whatever they do. `tw_end_after_try` returns if there is none.
+void tw_try_failed(const char *message, size_t length);
+void tw_end_after_try(void);
 // Prints the message without its trace, and ends the program.
 _Noreturn void tw_report_plainly(void);
 // Prints it with its trace.

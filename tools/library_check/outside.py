@@ -28,9 +28,11 @@ fn check(key: String, ok: Bool) { println("${key} ${ok}") }
 fn failed<T>(r: Result<T, fs.FsError>) String {
   case r {
     .Ok(_) => "ok",
-    .Err(.NotFound) => "not found",
-    .Err(.InvalidUtf8) => "utf8",
-    .Err(_) => "other",
+    .Err(e) => case e.kind {
+      .NotFound => "not found",
+      .InvalidUtf8 => "utf8",
+      _ => "other",
+    },
   }
 }
 text := "\u{e9} \u{65e5}\u{672c}\n\u{1f44d} \u{0}end"
@@ -58,6 +60,7 @@ check("@std.fs.touch", fs.info("data").map(fn(i) { i.modified }).unwrap_or(0) > 
 check("@std.fs.rename", fs.rename("old", "new").is_ok() and failed(fs.rename("old", "new")) == "not found")
 check("@std.fs.remove", fs.remove("useless").is_ok() and failed(fs.remove("useless")) == "not found")
 new_dir := fs.make_temp_dir().unwrap_or("")
+check("@std.fs.error_at", fs.error_at("x", .NotFound) == .{ kind: .NotFound, path: "x", new_path: .None })
 check("@std.fs.make_temp_dir", new_dir.starts_with("/") and fs.list_dir(new_dir).map(fn(all) { all.len() }).unwrap_or(1) == 0)
 check("@std.fs.make_temp_dir", fs.make_temp_dir().map(fn(other) { other != new_dir and fs.remove(other).is_ok() }).unwrap_or(false))
 new_file := fs.make_temp_file().unwrap_or("")

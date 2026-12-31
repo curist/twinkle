@@ -9,6 +9,7 @@ use collector.blocks
 use collector.check
 use collector.heap
 use collector.mark
+use collector.marker
 use collector.object
 use collector.raw
 use collector.sweep
@@ -265,6 +266,63 @@ fn test_late_references() Result<World, String> {
   w.collect_with([first])
 }
 
+// What moves from one marker to another: the older half of its stack, and never what it has in its queue.
+fn test_hand_over() Result<World, String> {
+  w := try world(1 << 18, 1 << 22, 14).make_many(types.link, 0, 100)
+  h := w.heap
+  w = try w.make(types.array_of_references, 100, fn(k) { w.roots[k] })
+  allocate.close_ranges(h, w.threads[0])
+  mark.begin(h)
+  mark.add_root(h, w.latest)
+  first := marker.of(h, 0)
+  second := marker.of(h, 1)
+  third := marker.of(h, 2)
+  bottom := marker.first(first)
+  bottom_of_second := marker.first(second)
+  mark.begin_trace(h)
+
+  // One has nothing to share.
+  marker.hand_over(first, second)
+  try assert.equal(marker.waiting(first), 1)
+  try assert.equal(marker.waiting(second), 0)
+
+  // The array is done, and leads to all others. The first of them are in the queue already.
+  in_queue := marker.queue_length()
+  try assert.equal(mark.trace_some(h, first, 1), 100)
+  marker.hand_over(first, second)
+  half := (100 - in_queue) / 2
+  try assert.equal(marker.waiting(second), half)
+  try assert.equal(marker.waiting(first), 100 - half)
+
+  // They are copied to where the second one has its own stack, or both would write to the same place.
+  try assert.equal(marker.first(second), bottom_of_second)
+  marker.hand_over(second, third)
+  try assert.equal(marker.waiting(second), half / 2)
+  try assert.equal(marker.waiting(third), half / 2)
+
+  // The same again, from the middle of a stack.
+  try assert.equal(mark.trace_some(h, second, 1000), 0)
+  left := 100 - half - 10
+  try assert.equal(mark.trace_some(h, first, 10), left)
+  marker.hand_over(first, second)
+  try assert.equal(marker.waiting(second), (left - in_queue) / 2)
+  try assert.equal(marker.waiting(first), left - (left - in_queue) / 2)
+
+  try assert.equal(mark.trace_some(h, first, 1000), 0)
+  try assert.equal(mark.trace_some(h, second, 1000), 0)
+  try assert.equal(mark.trace_some(h, third, 1000), 0)
+
+  // What was handed over leaves no gap, or the stack would move up with each collection, until there is no room.
+  try assert.equal(marker.first(first), bottom)
+  try assert.equal(marker.top(first), bottom)
+  mark.end_trace(h)
+  starts := bits.origin(h, heap.starts(h))
+  for at in w.roots {
+    try assert.is_true(bits.has(starts, at))
+  }
+  .Ok(w)
+}
+
 fn test_allowance() Result<World, String> {
   mb := 1 << 20
   w := world(1 << 16, 32 * mb, 11)
@@ -422,6 +480,7 @@ pub fn test() Result<String, String> {
     ("long holes", test_long_holes),
     ("scattered objects", test_scattered),
     ("many references at the end", test_late_references),
+    ("handing over", test_hand_over),
     ("allowance", test_allowance),
     ("allowance with stacks", test_allowance_with_stacks),
     ("only in one table", test_only_in_one_table),

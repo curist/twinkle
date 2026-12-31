@@ -97,7 +97,7 @@ A computation that can run beside others. Tasks may run at the same time on seve
 |----------|-----------|-------------|
 | `Task.spawn` | `fn<T>(f: fn() T) Task<T>` | Start `f` as a task and return a handle for its eventual result |
 | `Task.await` | `fn<T>(task: Task<T>) T` | Suspend until `task` completes, then return its result; propagates a task failure as a trap |
-| `Task.try_await` | `fn<T>(task: Task<T>) Result<T, String>` | Suspend until `task` completes; return `.Ok(value)` on success or `.Err(message)` for any failure raised by the task, including runtime traps |
+| `Task.try_await` | `fn<T>(task: Task<T>) Result<T, String>` | Suspend until `task` completes; return `.Ok(value)` on success or `.Err(message)` for any failure raised by the task, including runtime traps. `proc.exit` is no failure, it ends the program |
 | `Task.yield` | `fn() Void` | Give other tasks a turn, if any can go on. It does not mean that all of them have run: to wait for a task, use `await` or a channel |
 | `Task.parallelism` | `fn() Int` | How many tasks can really run at once, at least 1. In a native program it is the number of threads that run its tasks, which is that of the processors it may use, also in a container. On Wasm it is always 1. It does not change while the program runs, and to ask starts no thread |
 
@@ -138,7 +138,7 @@ Typed channel for passing values between tasks. A send or a receive that has to 
 | `.recv()` | `fn<T>(ch: Channel<T>) T?` | Receive the next value, or `.None` once the channel is closed and drained |
 | `.close()` | `fn<T>(ch: Channel<T>) Void` | Close the channel; closing an already-closed channel is a no-op |
 
-`SendError` has one variant, `.Closed`. Because values are immutable, the
+`SendError` has one variant, `.Closed`, whose text is `the channel is closed`. Because values are immutable, the
 caller retains the attempted value after a failed send. `.Err(.Closed)`
 guarantees that value was not delivered; `.Ok` records a completed send but
 does not guarantee that a receiver remains alive afterward.
@@ -714,7 +714,7 @@ input.
 
 | Type / Function | Signature | Description |
 |-----------------|-----------|-------------|
-| `RegexError` | `.{ pos: Int, message: String }` | Compile error; `pos` is a scalar offset in the pattern |
+| `RegexError` | `.{ pos: Int, message: String }` | Compile error; `pos` is a scalar offset in the pattern. `"${e}"` gives the text that `must` traps with |
 | `CompileOptions` | `.{ ignore_case: Bool, multiline: Bool, dotall: Bool }` | Global flags; also expressible inline (`(?i)`/`(?m)`/`(?s)`) |
 | `Match` | `.{ start: Int, end: Int, groups: Vector<String?>, group_names: ... }` | Successful match with pre-materialized capture text |
 | `regexp.compile(pattern)` | `fn(pattern: String) Result<Regexp, RegexError>` | Compile a pattern (all flags off) |
@@ -800,17 +800,35 @@ Path manipulation (string-based, no I/O).
 
 ### `@std.fs`
 
-File system operations. Functions return `Result` types with `FsError`; a failure
-without a case of its own is `.Other` with the message of the system.
+File system operations. Functions return `Result` types with `FsError`. Its `path` is the one that the program passed, not made
+absolute, and its `kind` says what is wrong: a failure without a case of its own is `.Other` with the words of the system. So the text of
+an error is a whole message, such as `config.toml: no such file or directory`:
 
 ```tw
-type FsError = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
+use @std.fs
+
+fn load(path: String) String!fs.FsError {
+  case fs.read_text(path) {
+    .Err(e) => if e.kind == .NotFound {
+      .Ok("")
+    } else {
+      .Err(e)
+    },
+    text => text,
+  }
+}
+```
+
+An error of `rename` can be about either path, and the system does not say which. So there `path` is the old one and
+`new_path` the new one, and the text names both: `old.txt -> new.txt: no such file or directory`. Everywhere else `new_path` is `.None`.
+
+```tw
+type FsErrorKind = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
+type FsError = .{ kind: FsErrorKind, path: String, new_path: String? }
 type EntryKind = { File, Dir, Other }
 type DirEntry = .{ name: String, kind: EntryKind }
 type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
 ```
-
-`"${e}"` is a text for messages, such as "file not found".
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -829,12 +847,13 @@ type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
 | `make_temp_dir` | `fn() String!FsError` | Make a new, empty directory for temporary files, and give its path |
 | `make_temp_file` | `fn() String!FsError` | The same for a new, empty file |
 | `touch` | `fn(path: String) !FsError` | Set the time of the last change to now |
+| `error_at` | `fn(path: String, kind: FsErrorKind) FsError` | An error about one path, for a function of yours that gives such errors |
 | `exists` | `fn(path: String) Bool` | Check if path exists |
 
 **Temporary files** are in the folder that `TMPDIR` names, or in `/tmp` if it is not set or empty. The path is absolute,
 nobody else gets the same one, also at the same moment, and only the user can read what is there. A file is
 closed, so write to its path. If `TMPDIR` does not exist, that is `.NotFound`, and `.PermissionDenied` if the program may not
-write there. Nothing goes away by itself, so remove what you make:
+write there. The `path` of the error is this folder. Nothing goes away by itself, so remove what you make:
 
 ```tw
 use @std.fs
@@ -851,9 +870,8 @@ fn count_words(text: String) Int!fs.FsError {
 Nobody hears of a failure to remove it. A `defer` does not run after a trap or `proc.exit`.
 
 **`remove_all`** never follows a link, neither `path` itself nor one inside. A path that does not exist is `.NotFound`, as for `remove`.
-What cannot be removed stays, all else goes, and the error is about the first thing that stayed. If that is `path`
-itself, it is one of the usual errors. If it is something inside, it is `.Other` with a message that names it, such as
-`EACCES: permission denied, remove '/a/b/c'`. The path has to end with a name: an empty one, `/`, `.`, `..` and `a/..` are errors,
+What cannot be removed stays, all else goes, and the error is about the first thing that stayed. That can be something
+inside, and then the `path` of the error is longer than the one passed, as in `build/a/b: permission denied`. The path has to end with a name: an empty one, `/`, `.`, `..` and `a/..` are errors,
 and nothing happens.
 
 A native program also keeps to this if somebody puts a link into the folder while it goes, and it can remove folders that are deeper than a path
@@ -898,17 +916,26 @@ Process and environment.
 | `args` | `fn() Vector<String>` | The path of the program, then its arguments: those after `--` in `twk run file.tw -- a b` |
 | `env` | `fn(name: String) Option<String>` | Environment variable lookup |
 | `cwd` | `fn() String` | Current working directory |
-| `exit` | `fn(code: Int) Never` | Exit process (never returns) |
+| `exit` | `fn(code: Int) Never` | End the whole program with this exit code, also when a task calls it (see below) |
 | `command` | `fn(words: Vector<String>) Command` | A program and its arguments, with the environment and working directory of this process |
 | `.run()` | `fn(cmd: Command) Finished!RunError` | Start the program with an empty input, and wait for its end |
 
 ```tw
 type Command = .{ words: Vector<String>, folder: String, env: Dict<String, String> }
 type Finished = .{ exit_code: Int, stdout: String, stderr: String }
-type RunError = { NotFound, PermissionDenied, Other(String) }
+type RunError = { NotFound, PermissionDenied, Other(String) }   // "${e}" gives a text for messages
 ```
 
-`"${e}"` is a text for messages, such as "there is no such program".
+`exit` ends all of the program. Everything printed before is written. Other tasks do not get to finish, whoever waits for the task that called it
+gets no answer, also not with `try_await`, and no `defer` runs. A task that only wants to end itself returns.
+A program that was started with `.run()` goes on without this one.
+
+In a test block, `exit` is a failure of that test, whatever the code is. A test of a suite that calls it ends the whole test program, and
+the tests after it do not run. So `twk test` treats `proc.exit(0)` in a
+test program as a failure and shows where the call is. When all tests are done, let the program run to its end instead.
+
+Where JavaScript runs the program, `run` returns the exit code and the process goes on. A library from `twk build --lib` has
+ended after it as well: the call of the export throws an error with the name `HostExit` and the `code`, and so does each later call.
 
 No shell looks at the words. A name without `/` is looked up in `PATH`. `env` has variables beside those of this process or in place
 of them, and `folder` is another working directory. `NotFound` means that there is no such program or no such folder. If a signal ended the
@@ -1225,13 +1252,11 @@ pub type Handler = fn(Request) Response
 | `http.from_status(status)` | `fn(status: Status) Response` | A response with a status and no body, such as 204 |
 | `http.stream(content_type, produce)` | `fn(content_type: String, produce: fn(Channel<Vector<Byte>>) Void) Response` | 200 with a body that `produce` sends in pieces. It is done when it returns |
 
-**Serving.** `serve` is for a program that does nothing else, and `start` for all others and for tests.
+**Serving.** `serve` is for a program that does nothing else, and `start` for all others and for tests. If the program cannot listen, this ends
+it with a message such as `the address is in use`, the place, and the exit code 1:
 
 ```tw fragment
-case http.serve(app, http.on_port(8080)) {
-  .Ok(_) => {},
-  .Err(e) => error("cannot serve: ${e}"),
-}
+try http.serve(app, http.on_port(8080))
 ```
 
 ```tw fragment

@@ -1,0 +1,79 @@
+//! The path in an error of `@std.fs` is the one that the program passed, whatever the operation. tools/file_errors_mistakes.py runs this with
+//! mistakes in the module. The errors for temporary files need another TMPDIR, so tools/native/temporary_check.py looks at them.
+
+use @std.buffer
+use @std.fs
+use @std.testing.assert
+use @std.testing as runner
+
+fn test_each_operation() Void!String {
+  missing := "./boot//no such/file"
+  nothing := buffer.new(0)
+  for (name, result) in [
+    ("read_bytes", fs.read_bytes(missing).map(fn(_) {})),
+    ("read_buffer", fs.read_buffer(missing).map(fn(_) {})),
+    ("read_text", fs.read_text(missing).map(fn(_) {})),
+    ("write_text", fs.write_text(missing, "")),
+    ("write_bytes", fs.write_bytes(missing, [])),
+    ("write_buffer", fs.write_buffer(missing, nothing)),
+    ("list_dir", fs.list_dir(missing).map(fn(_) {})),
+    ("info", fs.info(missing).map(fn(_) {})),
+    ("remove", fs.remove(missing)),
+    ("remove_all", fs.remove_all(missing)),
+    ("touch", fs.touch(missing)),
+  ] {
+    try assert.equal((name, paths_of(result)), (name, .Some((missing, .None))))
+    try assert.equal((name, text_of(result)), (name, "${missing}: no such file or directory"))
+  }
+
+  nothing.free()
+  renamed := fs.rename(missing, "boot/other")
+  try assert.equal(paths_of(renamed), .Some((missing, .Some("boot/other"))))
+  try assert.equal(text_of(renamed), "${missing} -> boot/other: no such file or directory")
+  below := fs.mkdirp("boot/main.tw/below")
+  try assert.equal(paths_of(below), .Some(("boot/main.tw/below", .None)))
+  assert.equal(text_of(below), "boot/main.tw/below: not a directory")
+}
+
+fn paths_of(result: Void!fs.FsError) (String, String?)? {
+  case result {
+    .Ok(_) => .None,
+    .Err(e) => .Some((e.path, e.new_path)),
+  }
+}
+
+fn text_of(result: Void!fs.FsError) String {
+  case result {
+    .Ok(_) => "no error",
+    .Err(e) => "${e}",
+  }
+}
+
+fn test_zero_bytes() Void!String {
+  zero := "a\u{0}b"
+  for (name, result) in [
+    ("read_text", fs.read_text(zero).map(fn(_) {})),
+    ("rename from", fs.rename(zero, "c")),
+    ("rename to", fs.rename("c", zero)),
+  ] {
+    kind := case result {
+      .Ok(_) => return .Err("no error of ${name}"),
+      .Err(e) => e.kind,
+    }
+    try assert.ok(kind == .Other("a path cannot contain a zero byte"), name)
+  }
+
+  .Ok
+}
+
+fn test_dangerous_path() Void!String {
+  assert.equal(paths_of(fs.remove_all("a/..")), .Some(("a/..", .None)))
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("paths in errors of files")
+    .test("each operation", test_each_operation)
+    .test("a zero byte", test_zero_bytes)
+    .test("a path that remove_all refuses", test_dangerous_path)
+}

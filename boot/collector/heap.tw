@@ -73,9 +73,9 @@ fn word(state: Address, n: Int) Address {
   state + 8 * n
 }
 
-// So many words are here, each with its own number below this. Behind them is the queue.
+// So many words are here, each with its own number below this. Behind them are the places of the markers.
 fn words() Int {
-  23
+  20
 }
 
 /// Where the first block starts.
@@ -104,7 +104,7 @@ pub fn types(heap: Heap) Address {
 
 /// The ids of all types are below this.
 pub fn type_count(heap: Heap) Int {
-  raw.load64(word(heap, 22))
+  raw.load64(word(heap, 10))
 }
 
 /// The bytes from what should be an object with this header to the next one, or 0 if there is no such type.
@@ -141,21 +141,6 @@ pub fn swap_starts_and_marks(heap: Heap) {
   marks := marks(heap)
   raw.store64(word(heap, 8), starts(heap))
   raw.store64(word(heap, 7), marks)
-}
-
-/// The bottom of the stack of objects that are marked while what they lead to is not. It grows
-/// up.
-pub fn stack(heap: Heap) Address {
-  raw.load64(word(heap, 9))
-}
-
-/// Where the next object on this stack goes.
-pub fn stack_top(heap: Heap) Address {
-  raw.load64(word(heap, 10))
-}
-
-pub fn set_stack_top(heap: Heap, top: Address) {
-  raw.store64(word(heap, 10), top)
 }
 
 /// The first block that nobody has taken or passed since the last collection, in the search for holes. These are free lines in a
@@ -201,11 +186,6 @@ pub fn least_allowance(heap: Heap) Int {
   raw.load64(word(heap, 15))
 }
 
-/// A word that is 0, for a write that should have no effect.
-pub fn spare(heap: Heap) Address {
-  word(heap, 16)
-}
-
 /// The table of `ranges`, see `lines`.
 pub fn ranges(heap: Heap) Address {
   raw.load64(word(heap, 17))
@@ -227,20 +207,20 @@ pub fn most_memory(heap: Heap) Int {
 
 /// All blocks before this one have memory.
 pub fn first_without_memory(heap: Heap) Address {
-  raw.load64(word(heap, 20))
+  raw.load64(word(heap, 16))
 }
 
 pub fn set_first_without_memory(heap: Heap, block: Address) {
-  raw.store64(word(heap, 20), block)
+  raw.store64(word(heap, 16), block)
 }
 
 /// The bytes of stacks and registers that this collection has searched.
 pub fn searched(heap: Heap) Int {
-  raw.load64(word(heap, 21))
+  raw.load64(word(heap, 9))
 }
 
 pub fn set_searched(heap: Heap, bytes: Int) {
-  raw.store64(word(heap, 21), bytes)
+  raw.store64(word(heap, 9), bytes)
 }
 
 /// Where the search for long holes goes on, for medium objects: behind the last one, or at the start of a block.
@@ -252,14 +232,14 @@ pub fn set_medium_cursor(heap: Heap, at: Address) {
   raw.store64(word(heap, 0), at)
 }
 
-/// Where objects wait in marking while they are fetched.
-pub fn queue(heap: Heap) Address {
-  word(heap, words())
+/// How many markers the heap can have, see `marker`.
+pub fn most_markers() Int {
+  16
 }
 
-/// A power of 2.
-pub fn queue_length() Int {
-  16
+/// Where it says where the marker `n` is, or 0 if there is none yet.
+pub fn place_of_marker(heap: Heap, n: Int) Address {
+  word(heap, words() + n)
 }
 
 // ── Threads ────────────────────────────────────────────────────────────
@@ -342,7 +322,7 @@ pub fn create(
   type_count: Int,
   least_allowance: Int,
 ) Heap {
-  heap := raw.reserve(8 * (words() + queue_length()))
+  heap := raw.reserve(8 * (words() + most_markers()))
   blocks := blocks_for(addresses)
   size := blocks * block_size()
   most_memory = blocks_for(most_memory) * block_size()
@@ -354,25 +334,18 @@ pub fn create(
   raw.store64(word(heap, 2), start)
   raw.store64(word(heap, 3), start + size)
   raw.store64(word(heap, 4), types)
-  raw.store64(word(heap, 22), type_count)
+  raw.store64(word(heap, 10), type_count)
   raw.store64(word(heap, 5), raw.reserve(size / line_size() / 8))
   raw.store64(word(heap, 6), raw.reserve(blocks * 4))
   raw.store64(word(heap, 7), raw.reserve(size / 64))
   raw.store64(word(heap, 8), raw.reserve(size / 64))
-
-  // Every object is on the stack at most once, and the smallest has 8 bytes, as an entry has. All
-  // objects are in blocks with memory. So there is always room, and nobody has to look. Marking also
-  // writes the place above the top.
-  stack := raw.reserve(most_memory + 8)
-  raw.store64(word(heap, 9), stack)
-  raw.store64(word(heap, 10), stack)
   raw.store64(word(heap, 17), raw.reserve(size / line_size() / 8))
   raw.store64(word(heap, 11), start)
   raw.store64(word(heap, 12), start)
   raw.store64(word(heap, 14), least_allowance)
   raw.store64(word(heap, 15), least_allowance)
   raw.store64(word(heap, 19), most_memory)
-  raw.store64(word(heap, 20), start)
+  raw.store64(word(heap, 16), start)
   raw.store64(word(heap, 0), start)
   heap
 }

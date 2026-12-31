@@ -50,6 +50,8 @@ BUILDS = {
 }
 if os.environ.get('NATIVE_TARGET'):
     del BUILDS['check']
+# Options so that threads mark together in small heaps too (twinkle_marking.c), and hand over work again and again.
+SHARE_SOON = ['-DTW_MARKED_ALONE=2', '-DTW_MARKED_AT_ONCE=3', '-DTW_LEAST_TO_SHARE=18']
 # What build.sh needs beside the program. The runtime is all files with this name.
 RUNTIME = ['build.sh', *sorted(f for f in os.listdir(HERE) if re.fullmatch(r'twinkle\w*\.[ch]', f))]
 # Copies of build.sh are not beside the compiler.
