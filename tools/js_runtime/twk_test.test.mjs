@@ -12,6 +12,8 @@ import { compile } from "./index.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TIME_LIMIT_MS = 60_000;
+// A program that does not say how many tests it has counts as one, also if it did not come so far.
+const ONE_FAILED = "Ran 1 test: 0 passed, 1 failed\n";
 const PASSED = "...\nRan 3 tests: 3 passed\n";
 
 const project = mkdtempSync(join(tmpdir(), "twinkle-twk-test-"));
@@ -44,7 +46,7 @@ function withTests(source, body) {
 
 // The message, and the functions of the program in the trace, the innermost first.
 function assertTooEarly({ code, stdout, stderr }, exit, printed, functions) {
-  assert.equal(stdout, printed);
+  assert.equal(stdout, `${printed}\n${ONE_FAILED}`);
   assert.match(stderr, new RegExp(
     `^error: proc\\.exit\\(${exit}\\) ended the test program, which skips the tests that are left\\. ` +
       "When all tests are done, let the program run to its end instead\\n",
@@ -69,7 +71,7 @@ for (const [name, exit, printed, functions] of [
 }
 
 test("twk test: any other code is a failure without a message", () => {
-  assert.deepEqual(runTests("exit 3"), { code: 1, stdout: ".", stderr: "" });
+  assert.deepEqual(runTests("exit 3"), { code: 1, stdout: `.\n${ONE_FAILED}`, stderr: "" });
   assert.deepEqual(run("exit 3"), { code: 3, stdout: ".", stderr: "" });
 });
 
@@ -89,7 +91,7 @@ test("twk test: a process that a test starts may end with proc.exit(0)", () => {
 test("twk test: tests without run_all reach the end as well, and do not call proc.exit(0)", () => {
   const byHand = 'use @std.proc\nok := 1 + 1 == 2\nprintln("checked")\n';
   withTests(byHand + "if !ok {\n  proc.exit(1)\n}\n", () => {
-    assert.deepEqual(runTests("by hand"), { code: 0, stdout: "checked\n", stderr: "" });
+    assert.deepEqual(runTests("by hand"), { code: 0, stdout: "checked\nRan 1 test: 1 passed\n", stderr: "" });
   });
   withTests(byHand + "proc.exit(if ok { 0 } else { 1 })\n", () => {
     assertTooEarly(runTests("by hand"), 0, "checked\n", ["<script>"]);

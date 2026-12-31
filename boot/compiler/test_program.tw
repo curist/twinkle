@@ -1,0 +1,78 @@
+//! The program that `twk test` runs: all modules with a chosen test, and all that they import. It makes the values of the modules
+//! as any program does, asks the host for the number of a test, and runs that one.
+
+use compiler.core_ir.{
+  CompiledModule, CoreExpr, CoreExprKind, ExternImport, ExternalRef, FuncId, FunctionDef, LocalId,
+}
+use compiler.mono_type.{MonoType}
+use compiler.symbol_names
+use compiler.test_blocks.{Chosen}
+use lib.source.span
+
+no_place := span.new(0, 0, 0)
+
+/// The entry module of the program, whose file is empty, with the code that runs the test.
+pub fn running_tests(entry: CompiledModule, chosen: Chosen) CompiledModule {
+  // Behind all ids that the module knows.
+  next := entry.func_table
+    .values()
+    .map(fn(f) { f.id })
+    .concat(entry.external_refs.keys())
+    .concat(entry.extern_imports.keys())
+    .fold(entry.builtin_count, fn(next, id) { next.max(id + 1) })
+
+  tests := collect (path, name), i in chosen.in_order() {
+    id := next + 2 + i
+    entry.external_refs[id] = ExternalRef.{
+      module_path: path,
+      func_name: symbol_names.test_function(name),
+    }
+    FuncId.{ id }
+  }
+  ask := FuncId.{ id: next + 1 }
+  entry.extern_imports[ask.id] = ExternImport.{
+    name: symbol_names.extern_function("twinkle_runtime", "chosen_test"),
+    wasm_module: "twinkle_runtime",
+    wasm_name: "chosen_test",
+    param_tys: [],
+    return_ty: .Some(.Int),
+    c: .None,
+  }
+  number := LocalId.{ id: 0 }
+  run := FunctionDef.{
+    func_id: .{ id: next },
+    name: "$run_test",
+    is_init: true,
+    type_params: [],
+    params: [],
+    body: void(.Let(number, call(ask, .Int), run_one(tests, number, 0, tests.len()))),
+    return_ty: .Void,
+  }
+  entry.core.functions = [run]
+  entry.core.init_func_id = .Some(run.func_id)
+  entry
+}
+
+// Runs the test with this number, which is one from `start` up to `end`. Halving them keeps the code flat, however
+// many there are.
+fn run_one(tests: Vector<FuncId>, number: LocalId, start: Int, end: Int) CoreExpr {
+  if end - start == 1 {
+    return call(tests[start], .Void)
+  }
+
+  middle := (start + end) / 2
+  is_before := place(.BinOp(.Lt, place(.Local(number), .Int), place(.LitInt(middle), .Int)), .Bool)
+  void(.If(is_before, run_one(tests, number, start, middle), run_one(tests, number, middle, end)))
+}
+
+fn call(f: FuncId, ty: MonoType) CoreExpr {
+  place(.Call(place(.GlobalFunc(f), .Function([], ty)), []), ty)
+}
+
+fn void(kind: CoreExprKind) CoreExpr {
+  place(kind, .Void)
+}
+
+fn place(kind: CoreExprKind, ty: MonoType) CoreExpr {
+  .{ kind, ty, span: no_place }
+}

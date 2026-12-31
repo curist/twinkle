@@ -258,13 +258,33 @@ have to call back into it.
 | `twinkle_runtime.exit` | `(i64) → ()` | End the whole program with this exit code (declared `Never`; must not return). See [the end of a program](#the-end-of-a-program) |
 | `twinkle_runtime.now` | `() → (f64)` | Milliseconds since the runtime time origin |
 | `twinkle_runtime.run_wasm` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | Run a child Wasm module (bytes, argv, source_root); returns its exit code |
-| `twinkle_runtime.run_wasm_test` | the same | The same for `twk test`: `exit` with a code whose lowest byte is 0 is a failure of the child. See [the end of a program](#the-end-of-a-program) |
 | `twinkle_runtime.runs_wasm` | `() → (i32)` | True (1) if `run_wasm` works. In a native program it does not |
 | `twinkle_runtime.run_process` | `(ref null $Array, ref null $String, ref null $Array) → (ref $Array)` | Start a program and wait for its end. Gets its words, the folder, and names and values of further variables, one after the other. Returns `""` or why it does not start, then the exit code, and its output and errors as text |
 
-The third arg, `source_root`, is the absolute directory that the child's
+The third arg of `run_wasm`, `source_root`, is the absolute directory that the child's
 project-relative `twinkle.debug` paths are safe-joined against when the
 renderer reads a source snippet (empty string disables snippet reads).
+
+### Tests
+
+| Import | Signature | Description |
+|---|---|---|
+| `twinkle_runtime.test_program` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | For `twk test`: make a program ready to run (bytes, argv, source_root). Returns its number |
+| `twinkle_runtime.run_test` | `(i64, i64, ref null $String) → (ref $Array)` | Run the program with this number for the test with that number, or -1 for the whole program. The text names the test if somebody interrupts it. Returns the exit code, the report of a failure, the numbers of `tests_ran` or `""`, and what a single test printed |
+| `twinkle_runtime.chosen_test` | `() → (i64)` | In a program made of test blocks: the number of the test to run |
+| `twinkle_runtime.test_failed` | `(ref null $String) → ()` | A `try` of a test block met this error. The test has failed, and ends after it |
+| `twinkle_runtime.tests_ran` | `(i64, i64, i64) → (i32)` | How many tests of the suites passed, failed and were left out. True (1) if the host tells the user, so that the program does not |
+
+`twk test` compiles all chosen test blocks of a project into one program. Its entry makes the values of the modules, asks for
+`chosen_test` and calls that test. The numbers follow the order of the source, which is written once, as `in_order` in
+`boot/compiler/test_blocks.tw`.
+
+Each run is a new instance of the module. All runs are in another process than `twk`, one after the other: it is `twk` itself, started with
+`TWK_TEST_PROCESS`, and `tools/js_runtime/test_process.mjs` has both sides of it. In V8 a full heap ends the whole
+process, and a loop without an end lets nothing else happen in it. If the process ends too early, the run in it has failed and the next one
+starts a new process. Programs that run as tests have no input and no terminal.
+
+A native `twk` has no `test_program` and `run_test`.
 
 ### Stdin / stdout (byte streams)
 
@@ -357,10 +377,10 @@ more. Host adapters get the `ProgramEnd` as `runtime.end` in `readStdinAsync`, a
 
 A promise from an extern of the user cannot be given up. When it is fulfilled later, nothing happens.
 
-A test program that is right reaches its end. So if it runs with `run_wasm_test`, and `exit` gets a code that the system takes
-for success, `exit` throws an `EndOfTest` in place of the `HostExit`. The end is the same, but the host shows
+A test that is right reaches its end. So in a test block each `exit` is a failure, and in a test program one with a code that the
+system takes for success: that is, if its lowest byte is 0. There, `exit` throws an `EndOfTest` in place of the `HostExit`. The end is the same, but the host shows
 it as [a trap](#runtime-trap-traces) with the place of the call, and the exit code is 1. The program cannot
-see how it was started, and the programs that it starts with `run_wasm` are ordinary ones. This is an import of its own and no
+see how it was started, and the programs that it starts with `run_wasm` are ordinary ones. `run_test` is an import of its own and no
 further argument of `run_wasm`, because a host that does not know it then refuses to start `twk`, and does not
 ignore it.
 
@@ -369,12 +389,12 @@ rejection, like a failure of a task that nobody asks for.
 
 ### Runtime trap traces
 
-When a module launched via `run_wasm` or `run_wasm_test` traps, the host captures the trap message
+When a module launched via `run_wasm` or `run_test` traps, the host captures the trap message
 and the V8 `.stack` string and renders a source-mapped trace via the renderer
 library's `render_runtime_trace(bytes, stack, message, source_root)` export — a
 dedicated library instance loaded beside `boot.wasm`, so rendering never
 re-enters the suspended child. The trace is printed once to stderr and the run
-exits nonzero. When no renderer is available (embeddable/web), the trap
+exits nonzero; `run_test` returns it instead, for the report. When no renderer is available (embeddable/web), the trap
 re-throws unchanged. `twk build --strip-debug` drops the `name`/`twinkle.debug`
 sections, so a stripped module renders only the trap headline.
 

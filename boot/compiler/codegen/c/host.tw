@@ -39,8 +39,8 @@ fn known(module: String) Vector<String> {
       "remove",
       "rename",
       "run_process",
+      "run_test",
       "run_wasm",
-      "run_wasm_test",
       "runs_wasm",
       "sleep",
       "stderr_write_bytes",
@@ -48,6 +48,8 @@ fn known(module: String) Vector<String> {
       "stdin_read_chunk",
       "stdin_read_timeout",
       "stdout_write_bytes",
+      "test_program",
+      "tests_ran",
       "touch",
       // Only for `boot/native_trace_renderer.tw`, and clang finds it nowhere else.
       "trace_part",

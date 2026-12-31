@@ -15,9 +15,30 @@ pub type Tests = {
   All,
   // For `twk build`, `twk run` and all else that makes a program.
   LeftOut,
-  // For `twk test`: their names, by the path of the file. No other file has any.
-  Chosen(Dict<String, Vector<String>>),
+  // For `twk test`. No other file has any.
+  Chosen(Chosen),
 }
+
+/// Tests that run together, their names by the path of the file. A test has a number, which tells it apart from
+/// the others while the program runs: its place in this order.
+pub type Chosen = .{ by_path: Dict<String, Vector<String>> }
+
+pub fn in_order(chosen: Chosen) Vector<(String, String)> {
+  found: Vector<(String, String)> = []
+
+  for path, names in chosen.by_path {
+    found = .concat(
+      names.map(fn(name) {
+        (path, name)
+      }),
+    )
+  }
+
+  found
+}
+
+/// The path of the entry of a program for tests. There is no such file: it imports all files with a chosen test.
+pub entry_path := "/__virtual__/tests.tw"
 
 /// The function that a test block is, if `item` is one.
 pub fn test_in(item: Item) FunctionDecl? {
@@ -117,11 +138,11 @@ pub type Namespaces = fn(UseDecl) Vector<String>
 
 /// The module of the file at `path` as a program with `tests` contains it: without the other
 /// tests and the imports that only these use. There is none if that is the same module.
-pub fn chosen(module: Module, path: String, tests: Tests, namespaces: Namespaces) Module? {
+pub fn with_tests(module: Module, path: String, tests: Tests, namespaces: Namespaces) Module? {
   names: Vector<String> = case tests {
     .All => return .None,
     .LeftOut => [],
-    .Chosen(by_path) => by_path[path].unwrap_or([]),
+    .Chosen(chosen) => chosen.by_path[path].unwrap_or([]),
   }
   is_out := fn(item: Item) {
     case test_in(item) {

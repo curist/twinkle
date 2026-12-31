@@ -10,7 +10,7 @@ use @std.fs
 
 use compiler.ast.{UseDecl}
 use compiler.imports
-use compiler.imports.{CanonicalRoots, DependencyPlan, ImportError}
+use compiler.imports.{CanonicalRoots, DependencyPlan, ImportError, PlannedDep}
 use compiler.parser
 use compiler.parts
 use compiler.query.cache
@@ -23,6 +23,7 @@ use lib.query.keys
 use lib.source.diagnostics as diag
 use lib.source.identity
 use lib.source.overlay
+use lib.source.span
 
 /// A module as it was found: its text, its syntax tree and what it imports. The tests that the program
 /// does not contain are not in the tree, and `source_hash` tells that apart.
@@ -189,7 +190,7 @@ fn parse(reader: Reader, one: Numbered) Parsed? {
 fn choose_tests(reader: Reader, file: Loaded, parsed: cache.ParsedModule) (cache.ParsedModule, Int) {
   namespaces := fn(decl: UseDecl) { reader.extern_blocks(decl, file.path) }
 
-  case test_blocks.chosen(parsed.module, file.path, reader.tests, namespaces) {
+  case test_blocks.with_tests(parsed.module, file.path, reader.tests, namespaces) {
     .Some(module) => {
       parsed.module = module
       (parsed, keys.mix_word(file.source_hash, test_blocks.key(module)))
@@ -225,6 +226,32 @@ fn extern_blocks(reader: Reader, decl: UseDecl, file: String) Vector<String> {
 }
 
 fn plan(reader: Reader, path: String, parsed: cache.ParsedModule) DependencyPlan!ImportError {
+  plan := try reader.plan_of(path, parsed)
+
+  case reader.tests {
+    .Chosen(chosen) => if path == test_blocks.entry_path {
+      plan.dependencies = chosen.by_path.keys().map(only_loaded).concat(plan.dependencies)
+    },
+    .All => {},
+    .LeftOut => {},
+  }
+
+  .Ok(plan)
+}
+
+// A module that is a part of the program, though no name of it is used.
+fn only_loaded(path: String) PlannedDep {
+  .{
+    canonical_path: path,
+    alias: path,
+    label: path,
+    kind: .Import,
+    items: .Some([]),
+    span: span.new(0, 0, 0),
+  }
+}
+
+fn plan_of(reader: Reader, path: String, parsed: cache.ParsedModule) DependencyPlan!ImportError {
   imports.plan_dependencies_with_exists(
     parsed.module,
     path,

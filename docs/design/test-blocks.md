@@ -1,6 +1,6 @@
 # Test blocks
 
-**Status: agreed, not built yet.** See "Steps".
+**Status: agreed. The syntax and `twk test` on Wasm are built.** See "Steps".
 
 ## Why
 
@@ -77,7 +77,8 @@ other threads. A split takes about 0.4 ms on macOS, however much memory is in us
 instance of the compiled module and makes the values again, one test after the other. To be measured: how much memory is copied when a collection marks objects.
 
 **Temporary files.** `twk test` makes a folder for its run, tells the tests with `TMPDIR` that temporary files go there, and
-removes it at the end. So nothing stays behind, also if a test crashes and its `defer` does not run.
+removes it at the end. So nothing stays behind, also if a test crashes and its `defer` does not run. This is not built yet: it needs the
+functions for temporary files in `@std.fs`, which come from another branch.
 
 **Imports for tests.** No syntax of its own. An import that only test blocks use is not loaded in a
 build without tests, and does not count as unused.
@@ -116,8 +117,9 @@ reports that case, because a program could rely on such a statement.
 
 ## Steps
 
-1. The syntax, in the parser, formatter, checker, linter, editor and both grammars. Stage0 reads over it. Builds leave the blocks and their imports out
-2. `twk test` finds the files, chooses before compiling, and runs each test in an instance of its own on Wasm
+1. **Done.** The syntax, in the parser, formatter, checker, linter, editor and both grammars. Stage0 reads over it. Builds leave the blocks and their imports out
+2. **Done, but for the folder for temporary files.** `twk test` finds the files, chooses before compiling, and runs each test in an instance of its own on Wasm.
+   The instances are in a process beside `twk`, see [the host interface](../internals/host-abi.md#tests)
 3. Native `twk test`, with a split for each test and as many at the same time as there are processors. Needs the scheduler
 4. A chapter in the guide on how to write a good test. Move the suites of the compiler whose tests belong to one file
 

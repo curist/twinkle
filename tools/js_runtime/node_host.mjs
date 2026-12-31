@@ -26,6 +26,7 @@
 //                            runtime takes them from globalThis.crypto)
 //   openNet() -> Promise<Net>  (optional: TCP connections, see node_net.mjs; without it
 //                            @std.net fails with an error that says so)
+//   openTests() -> Promise<{ TestProgram }>   (optional, only for `twk test`: see test_process.mjs)
 //
 // The stdin helpers set runtime.stdinEof when the stream reaches EOF.
 
@@ -231,7 +232,12 @@ export const nodeHost = {
   isTerminal,
   // Loaded only for programs that use it, since each start of twk would take longer otherwise.
   async openNet() { return (await import("./node_net.mjs")).openNet(); },
+  // The same, for `twk test`.
+  async openTests() { return await import("./test_process.mjs"); },
 };
+
+/** Tells a `twk` that `twk test` started that it is there to run tests, see test_process.mjs. */
+export const TEST_PROCESS_VARIABLE = "TWK_TEST_PROCESS";
 
 // 128 MB, the size tools/deno_v8_flags gives the Deno builds.
 const WASM_STACK_KB = 131072;

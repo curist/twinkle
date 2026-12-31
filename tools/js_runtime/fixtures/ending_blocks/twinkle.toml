@@ -1,0 +1,2 @@
+# A project of its own, since `twk test` on the project around it should not run tests that fail.
+name = "ending_blocks"

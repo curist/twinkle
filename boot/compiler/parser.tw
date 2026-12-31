@@ -17,6 +17,7 @@ use .parser.extern_c.{is_from, is_function_name, is_header, is_out, is_type_name
 use .parser.literals.{int_literal_fits, parse_float_literal, parse_int_literal}
 use .parser.semicolons
 use .parser.test_name
+use .symbol_names
 use .tokens.{Token, TokenKind}
 
 type Parse<T> = .{ value: T, cursor: Cursor, diagnostics: Vector<DiagKind> }
@@ -1389,7 +1390,7 @@ fn parse_test(c: Cursor) ItemParse {
   decl := FunctionDecl.{
     is_pub: false,
     test: .Some(name),
-    name: "test \"${name}\"",
+    name: symbol_names.test_function(name),
     name_span,
     type_params: [],
     params: [],

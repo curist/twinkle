@@ -869,7 +869,8 @@ type RunError = { NotFound, PermissionDenied, Other(String) }
 gets no answer, also not with `try_await`, and no `defer` runs. A task that only wants to end itself returns.
 A program that was started with `.run()` goes on without this one.
 
-A test that calls `exit` ends the whole test program, and the tests after it do not run. So `twk test` treats `proc.exit(0)` in a
+In a test block, `exit` is a failure of that test, whatever the code is. A test of a suite that calls it ends the whole test program, and
+the tests after it do not run. So `twk test` treats `proc.exit(0)` in a
 test program as a failure and shows where the call is. When all tests are done, let the program run to its end instead.
 
 Where JavaScript runs the program, `run` returns the exit code and the process goes on. A library from `twk build --lib` has

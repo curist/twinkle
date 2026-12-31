@@ -39,14 +39,20 @@ export class HostExit extends Error {
   }
 }
 
+/** The number of a test that stands for the whole program, with all that it does by itself. */
+const WHOLE_PROGRAM = -1;
+
 /**
- * What `proc.exit` throws in a test program if its code says that all is well. Only a test program that reaches its end has
- * run all of its tests, so this is a failure, and no HostExit.
+ * What `proc.exit` throws in a test where that is a failure to show with its place, and no HostExit. A test block has to reach its
+ * end, whatever the code is. A test program can say with a code that it has failed. Only at its end it has run all of its
+ * tests, so no code can say that all is well.
  */
 class EndOfTest extends Error {
-  constructor(code) {
-    super(`proc.exit(${code}) ended the test program, which skips the tests that are left. ` +
-      "When all tests are done, let the program run to its end instead");
+  constructor(code, test) {
+    super(test === WHOLE_PROGRAM
+      ? `proc.exit(${code}) ended the test program, which skips the tests that are left. ` +
+        "When all tests are done, let the program run to its end instead"
+      : `proc.exit(${code}) ended the program before the end of the test`);
     this.name = "EndOfTest";
   }
 }
@@ -874,7 +880,9 @@ function makeHostImports(b, runtime) {
     exit: (code) => {
       // The system keeps only the lowest byte of the code.
       const isSuccess = BigInt.asUintN(8, code) === 0n;
-      const exit = runtime.isTest && isSuccess ? new EndOfTest(code) : new HostExit(Number(code));
+      const test = runtime.testRun?.test;
+      const isFailure = test !== undefined && (test !== WHOLE_PROGRAM || isSuccess);
+      const exit = isFailure ? new EndOfTest(code, test) : new HostExit(Number(code));
       runtime.end.reach(exit);
       throw exit;
     },
@@ -902,9 +910,28 @@ function makeHostImports(b, runtime) {
       const [bytes, opts] = childProgram(b, runtime, refs);
       return BigInt(runWasmBytes(bytes, opts));
     },
-    run_wasm_test: (...refs) => {
-      const [bytes, opts] = childProgram(b, runtime, refs);
-      return BigInt(runWasmBytes(bytes, { ...opts, isTest: true }));
+
+    // --- Tests ---
+    // For `twk test`: makes a program ready for any number of runs, and gives its number.
+    test_program: (bytesRef, argvRef, srcRootRef) => {
+      const [programPath, ...guestArgs] = decodeStringArray(b, argvRef);
+      const program = { programPath, guestArgs, cwd: runtime.cwd, env: runtime.env, sourceRoot: decodeString(b, srcRootRef) };
+      runtime.testPrograms.push([decodeByteArray(b, bytesRef), program]);
+      return BigInt(runtime.testPrograms.length - 1);
+    },
+    run_test: () => {
+      throw new Error("tests run in a process of their own, which cannot be started here");
+    },
+    // For a program that runs as a test: which of its tests it should run, and why that has ended.
+    chosen_test: () => BigInt(runtime.testRun?.test ?? WHOLE_PROGRAM),
+    test_failed: (messageRef) => {
+      runtime.testRun.failures.push({ message: decodeString(b, messageRef), stack: new Error().stack });
+    },
+    // For the end of all suites. Whether somebody else tells the user.
+    tests_ran: (passed, failed, leftOut) => {
+      if (runtime.testRun?.test !== WHOLE_PROGRAM) return 0;
+      runtime.testRun.counts = `${passed} ${failed} ${leftOut}`;
+      return 1;
     },
 
     // --- File system (routed through the injected host adapter) ---
@@ -1815,7 +1842,9 @@ function prepareWasm(wasmBytes, opts, end, { jspi = false, library = null } = {}
     imports = {},
     rendererWasm,
     childTrapHandler,
-    isTest = false,
+    module,
+    testRun = null,
+    ownCommand,
   } = opts;
 
   if (!host) {
@@ -1839,12 +1868,15 @@ function prepareWasm(wasmBytes, opts, end, { jspi = false, library = null } = {}
     // True for a child launched with a trap handler: its `error` import must not
     // pre-print, leaving the boundary handler as the sole printer.
     suppressErrorPrint: !!childTrapHandler,
-    // Whether `twk test` runs it. A program that it starts itself is an ordinary one again.
-    isTest,
+    // What is known of the test that this run is, see runTest. A program that it starts itself is an ordinary one again.
+    testRun,
+    // How `twk` is started, which `twk test` does for the runs of its programs.
+    ownCommand,
+    testPrograms: [],
   };
 
   const hostImports = makeHostImports(b, runtime);
-  const mainModule = new WebAssembly.Module(wasmBytes);
+  const mainModule = module ?? new WebAssembly.Module(wasmBytes);
   const externMeta = readExternMeta(mainModule);
 
   // Install task imports before auto-bridging so the internal task namespace is
@@ -1892,6 +1924,16 @@ function prepareWasm(wasmBytes, opts, end, { jspi = false, library = null } = {}
     needsTasks,
     scheduler,
   };
+}
+
+function joinBytes(parts) {
+  const all = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    all.set(part, at);
+    at += part.length;
+  }
+  return all;
 }
 
 // What a program wrote, which can be anything.
@@ -2005,15 +2047,19 @@ function renderChildTrace(runtime, childBytes, stack, message, sourceRoot) {
   return cachedRendererLib.render_runtime_trace(childBytes, stack, message, sourceRoot);
 }
 
+// V8 keeps ten frames by itself, and most of them can be those of the prelude. The renderer decides how many to show, and
+// knows this number (boot/lib/debug/trace.tw).
+function keepWholeStacks() {
+  Error.stackTraceLimit = 1000;
+}
+
 // Opt-in child-trap handler installed by the `run_wasm` import when a renderer
 // is available. It renders the trace, prints it once to stderr, and yields a
 // nonzero exit code. Without a renderer it returns undefined, so the runner
 // re-throws exactly as before (embeddable/web unaffected).
 function makeChildTrapHandler(runtime, sourceRoot) {
   if (!runtime.rendererWasm) return undefined;
-  // V8 keeps ten frames by itself, and most of them can be those of the prelude. The renderer decides how many to show, and
-  // knows this number (boot/lib/debug/trace.tw).
-  Error.stackTraceLimit = 1000;
+  keepWholeStacks();
   return (trapInfo, childBytes) => {
     let out;
     try {
@@ -2479,9 +2525,22 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
       const [bytes, opts] = childProgram(b, runtime, refs);
       return BigInt(await runWasmBytesAsync(bytes, { ...opts, runBy: end }));
     });
-    rt.run_wasm_test = suspendHost(async (...refs) => {
-      const [bytes, opts] = childProgram(b, runtime, refs);
-      return BigInt(await runWasmBytesAsync(bytes, { ...opts, runBy: end, isTest: true }));
+
+    // One run of a test program, see runTest. Gives the exit code, the report of a failure, how many tests passed,
+    // failed and were left out, or "" if the program says nothing about that, and what a single test printed. The output of a whole
+    // program is shown as it comes.
+    rt.run_test = suspendHost(async (programRef, testRef, labelRef) => {
+      const [test, label] = [Number(testRef), decodeString(b, labelRef)];
+      const { TestProgram } = await runtime.host.openTests();
+      const entry = runtime.testPrograms[Number(programRef)];
+      if (!(entry[0] instanceof TestProgram)) entry[0] = new TestProgram(runtime.ownCommand, ...entry);
+      const printed = [];
+      const { code, report, counts } = await entry[0].run(test, label, (isError, bytes) => {
+        if (test === WHOLE_PROGRAM) (isError ? runtime.stderr : runtime.stdout).write(bytes);
+        else printed.push(bytes);
+      });
+      if (test === WHOLE_PROGRAM) entry[0].close();
+      return makeStringArray(b, [`${code}`, report, counts, processText(joinBytes(printed))]);
     });
   }
 
@@ -2513,4 +2572,27 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
     end.reach();
     isOver?.();
   }
+}
+
+/**
+ * One run of a test program: that of the test `opts.test`, or of the whole program, which is WHOLE_PROGRAM. It gets an instance of
+ * its own, so nothing is left of the runs before it. The result has the exit code, the report of a failure as text, and `counts`, see
+ * the import `tests_ran`.
+ */
+export async function runTest(wasmBytes, { test, sourceRoot, ...opts }) {
+  keepWholeStacks();
+  const testRun = { test, failures: [], counts: "" };
+  const code = await runWasmBytesAsync(wasmBytes, {
+    ...opts,
+    testRun,
+    childTrapHandler: (trapInfo) => {
+      testRun.failures.push(trapInfo);
+      return 1;
+    },
+  });
+  const report = testRun.failures.map(({ message, stack }) => {
+    if (!opts.rendererWasm) return `error: ${message}`;
+    return renderChildTrace(opts, wasmBytes, stack, message, sourceRoot);
+  });
+  return { code: report.length > 0 ? 1 : code, report: report.join("\n\n"), counts: testRun.counts };
 }

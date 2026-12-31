@@ -18,6 +18,9 @@
 use @std.date
 use @std.proc
 
+// Whether the host tells the user how many tests passed, failed and were left out. `twk test` does, for all programs together.
+extern twinkle_runtime fn tests_ran(passed: Int, failed: Int, left_out: Int) Bool
+
 /// A single named test. `run` returns `.Ok` on success or `.Err(message)` on
 /// failure.
 pub type Test = .{ name: String, run: fn() Result<Void, String> }
@@ -187,12 +190,7 @@ pub fn suite_stats_with(s: Suite, opts: RunOptions) RunStats {
   if opts.report != .Verbose {
     opts.finish_compact_run(result.failures, result.stats.passed + result.stats.failed)
     opts.print_costs(result.costs)
-    opts.print_totals(
-      result.stats.total,
-      result.stats.passed,
-      result.stats.failed,
-      result.stats.filtered,
-    )
+    println(totals(result.stats, opts.color))
   }
 
   result.stats
@@ -219,7 +217,7 @@ fn print_suite_summary(opts: RunOptions, passed: Int, failed: Int, filtered: Int
   }
 
   if filtered > 0 {
-    summary = "${summary}, ${dim(opts.color, "${filtered} filtered out")}"
+    summary = "${summary}, ${dim(opts.color, "${filtered} left out")}"
   }
 
   println("  ${summary}")
@@ -387,23 +385,35 @@ pub fn run_all_stats(suites: Vector<Suite>) RunStats {
   run_all_stats_with(suites, default_options())
 }
 
-fn print_totals(opts: RunOptions, total: Int, passed: Int, failed: Int, filtered: Int) Void {
-  line := "Ran ${total} tests: ${passed} passed"
+/// The last line of a report, which says how many tests ran, failed and were left out by the filter.
+pub fn totals(stats: RunStats, color: Bool) String {
+  ran := stats.passed + stats.failed
+  line := "Ran ${ran} ${if ran == 1 {
+    "test"
+  } else {
+    "tests"
+  }}: ${stats.passed} passed"
 
-  if failed > 0 {
-    line = "${line}, ${red(opts.color, "${failed} failed")}"
+  if stats.failed > 0 {
+    line = "${line}, ${red(color, "${stats.failed} failed")}"
   }
 
-  if filtered > 0 {
-    line = "${line}, ${dim(opts.color, "${filtered} filtered out")}"
+  if stats.filtered > 0 {
+    line = "${line}, ${dim(color, "${stats.filtered} left out")}"
   }
 
-  println(bold(opts.color, line))
+  bold(color, line)
 }
 
 /// Run every suite with explicit `opts`, print the combined report, and return
 /// the combined `RunStats` without exiting.
 pub fn run_all_stats_with(suites: Vector<Suite>, opts: RunOptions) RunStats {
+  stats := opts.run_suites(suites)
+  println(totals(stats, opts.color))
+  stats
+}
+
+fn run_suites(opts: RunOptions, suites: Vector<Suite>) RunStats {
   total := 0
   passed := 0
   failed := 0
@@ -432,14 +442,17 @@ pub fn run_all_stats_with(suites: Vector<Suite>, opts: RunOptions) RunStats {
     opts.print_failures(failures)
   }
 
-  opts.print_totals(total, passed, failed, filtered)
   RunStats.{ total, passed, failed, filtered }
 }
 
 /// Run every suite with explicit `opts` and exit the process non-zero if any
 /// test failed.
 pub fn run_all_with(suites: Vector<Suite>, opts: RunOptions) Void {
-  st := run_all_stats_with(suites, opts)
+  st := opts.run_suites(suites)
+
+  if !twinkle_runtime.tests_ran(st.passed, st.failed, st.filtered) {
+    println(totals(st, opts.color))
+  }
 
   if st.failed > 0 {
     proc.exit(1)

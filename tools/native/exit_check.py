@@ -2,7 +2,7 @@
 """`proc.exit` ends the whole program, whichever task calls it.
 
 - system/exit.tw is the same on both backends. What each case of it prints is in system/exit.json. tools/js_runtime/exit.test.mjs is
-  about Wasm, and twk_test.test.mjs there about `twk test`, for which `proc.exit(0)` is a failure.
+  about Wasm, and twk_test.test.mjs and twk_blocks.test.mjs there about `twk test`, for which `proc.exit(0)` is a failure.
 - parallel/leave.tw, natively and on several threads: tasks that never end by themselves, and several calls at the same time. For
   these the build has -DTW_CHECK_ENDS, so that no call goes on before all are there.
 
@@ -57,14 +57,20 @@ MISTAKES_IN_JS = [
     ('a callback of the host hides it', 'exit: in a library', 'runtime.mjs', r'(const result = jsFn\(\.\.\.jsArgs\);)\n        end\.check\(\);', r'\1', 'Missing expected exception'),
     ('a function of the host hides it', 'exit: in a library', 'runtime.mjs', r'\n        library\.end\.check\(\);', '', 'Missing expected exception'),
     ('nobody is told that a library ended', 'exit: a task of a library', 'runtime.mjs', r'\n      if \(s\.loaded && err === end\.exit\) Promise\.reject\(err\);', '', r"output: ''"),
-    ('an exit is a success of the tests', 'twk test: exit 0', 'runtime.mjs', r'runtime\.isTest && isSuccess', 'false', "did not match .*Input:\\s+''"),
+    ('an exit is a success of the tests', 'twk test: exit 0', 'runtime.mjs', r' \|\| isSuccess\)', ')', '1 test: 1 passed'),
     ('only 0 is a success', 'twk test: exit 256', 'runtime.mjs', r'BigInt\.asUintN\(8, code\)', 'code', "did not match .*Input:\\s+''"),
-    ('every exit of a test is wrong', 'twk test: any other code', 'runtime.mjs', r'runtime\.isTest && isSuccess', 'runtime.isTest', r'proc\.exit\(3\) ended the test program'),
+    ('every exit of a test is wrong', 'twk test: any other code', 'runtime.mjs', r'\(test !== WHOLE_PROGRAM \|\| isSuccess\)', 'true', r'proc\.exit\(3\) ended the test program'),
     ('an exit is an error of the test that calls it', 'twk test: in a task', 'runtime.mjs', r'\n      runtime\.end\.reach\(exit\);', '', 'goes on with'),
-    ('every program is a test', 'twk run: exit 0', 'runtime.mjs', r'isTest = false', 'isTest = true', r'proc\.exit\(0\) ended the test program'),
-    ('what a test starts is a test', 'twk test: a program that a test runs', 'runtime.mjs', r'(rendererWasm: runtime\.rendererWasm,)', r'\1 isTest: runtime.isTest,',
+    ('every program is a test', 'twk run: exit 0', 'runtime.mjs', r'testRun = null', 'testRun = { test: -1, failures: [] }', r'proc\.exit\(0\) ended the test program'),
+    ('what a test starts is a test', 'twk test: a program that a test runs', 'runtime.mjs', r'(rendererWasm: runtime\.rendererWasm,)', r'\1 testRun: runtime.testRun,',
      r'proc\.exit\(0\) ended the test program'),
-    ('the host is older', 'twk test: all tests right', 'runtime.mjs', r'\n    run_wasm_test: ', '\n    run_wasm_older: ', 'twinkle_runtime\\.run_wasm_test'),
+    ('the host is older', 'twk test: all tests right', 'runtime.mjs', r'\n    test_program: ', '\n    older_program: ', 'twinkle_runtime\\.test_program'),
+    ('the programs report their numbers themselves', 'twk test: all tests right', 'runtime.mjs', r'(counts = `.*;)\n      return 1;', r'\1\n      return 0;', 'Ran 3 tests'),
+    ('an exit from a test block can go unnoticed', 'twk test: each way to fail', 'runtime.mjs', r'test !== WHOLE_PROGRAM \|\| isSuccess', 'isSuccess', r'proc\.exit\(3\)'),
+    ('a failed `try` does not count', 'twk test: each way to fail', 'runtime.mjs', r'report\.length > 0 \? 1 : code', 'code', r'\.\.\.xxxxxxxx\.\.'),
+    ('what a test printed is lost', 'twk test: each way to fail', 'runtime.mjs', r'else printed\.push\(bytes\);', '', 'cleaned up'),
+    ('a full memory is no reason', 'twk test: each way to fail', 'test_process.mjs', r'/out of memory/i\.test\(said\)', 'false', 'the process of the test ended with'),
+    ('nobody says which test was interrupted', 'twk test: who interrupts', 'test_process.mjs', r'process\.stderr\.write\(`.*\);', '', 'interrupted while this was running'),
 ]
 
 
@@ -147,8 +153,10 @@ def main():
             os.symlink(HERE, f'{here}/native')
             if problem := change_file(f'{here}/js_runtime', file, pattern, replacement):
                 return problem
-            done = subprocess.run(limited(['node', '--test', '--test-name-pattern', test, f'{here}/js_runtime/exit.test.mjs', f'{here}/js_runtime/twk_test.test.mjs'], LIMIT), capture_output=True,
-                                  text=True, env={**os.environ, 'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')}, timeout=10 * LIMIT)
+            done = subprocess.run(limited(['node', '--test', '--test-name-pattern', test, f'{here}/js_runtime/exit.test.mjs', f'{here}/js_runtime/twk_test.test.mjs',
+                                          f'{here}/js_runtime/twk_blocks.test.mjs'], LIMIT), capture_output=True,
+                                  text=True, env={**os.environ, **{name: os.path.realpath(f'{ROOT}/target/{file}') for name, file in (('BOOT_WASM', 'boot.wasm'), ('RENDERER_WASM', 'renderer.wasm'))}},
+                                  timeout=10 * LIMIT)
             not_killed(done.returncode, ['node', test])
             if 'did not end' in done.stdout:
                 return f'it reaches a limit of time:\n{done.stdout}'

@@ -34,7 +34,9 @@ use compiler.query.analyze
 use compiler.query.cache as query_cache
 use compiler.resolver.{ResolvedEnv, record_info}
 use compiler.symbol_names
-use compiler.test_blocks.{Tests}
+use compiler.test_blocks
+use compiler.test_blocks.{Chosen, Tests}
+use compiler.test_program.{running_tests}
 use lib.module.loader
 use lib.source.identity
 use lib.source.overlay
@@ -75,6 +77,28 @@ pub fn compile_entry_for(known: query_cache.Store, entry_path: String, target: T
   CompileError,
 > {
   a := try analyze_entry(known, entry_path, .LeftOut)
+  a.compile(target)
+}
+
+/// Compile the program that runs these tests, one at a time. All of them belong to the project at `project_root`.
+pub fn compile_tests(project_root: String, chosen: Chosen) Result<PipelineArtifacts, CompileError> {
+  entry := overlay.OverlayDocument.{
+    identity: identity.from_path(test_blocks.entry_path),
+    text: "",
+    version: .None,
+  }
+  sources := overlay.empty().put(entry)
+  a := try analyze_in(
+    query_cache.empty(),
+    project_root,
+    sources,
+    test_blocks.entry_path,
+    .Chosen(chosen),
+  )
+  a.compile(.Wasm)
+}
+
+fn compile(a: AnalyzedEntry, target: Target) Result<PipelineArtifacts, CompileError> {
   graph := compile_analyzed_graph(
     a.canonical_entry,
     a.env,
@@ -122,7 +146,22 @@ fn analyze_entry(known: query_cache.Store, entry_path: String, tests: Tests) Res
   AnalyzedEntry,
   CompileError,
 > {
-  project_root := loader.find_project_root(path.dirname(entry_path))
+  analyze_in(
+    known,
+    loader.find_project_root(path.dirname(entry_path)),
+    overlay.empty(),
+    entry_path,
+    tests,
+  )
+}
+
+fn analyze_in(
+  known: query_cache.Store,
+  project_root: String,
+  sources: overlay.Overlay,
+  entry_path: String,
+  tests: Tests,
+) Result<AnalyzedEntry, CompileError> {
   canonical_roots := imports.make_canonical_roots(project_root)
   canonical_entry := imports.canonical_module_path(entry_path, canonical_roots)
   timing := CompileGraphTiming.{
@@ -131,7 +170,7 @@ fn analyze_entry(known: query_cache.Store, entry_path: String, tests: Tests) Res
   }
   entry_id := identity.from_path(canonical_entry)
   base := analyze.with_base_env(known)
-  state := analyze.new_state(base.env, base.store, overlay.empty(), project_root).with_tests(tests)
+  state := analyze.new_state(base.env, base.store, sources, project_root).with_tests(tests)
   result := analyze.analyze_module(entry_id, base.env, state)
 
   if !result.ok {
@@ -205,6 +244,14 @@ pub fn compile_analyzed_graph(
 
   for m in lowered.modules {
     linked := m.to_link(module_names[m.path].unwrap(), builtins)
+
+    case state.tests {
+      .Chosen(chosen) => if m.path == canonical_entry {
+        linked = running_tests(linked, chosen)
+      },
+      .All => {},
+      .LeftOut => {},
+    }
 
     if target == .WasmLibrary and m.path == canonical_entry {
       selected := select_lib_exports(

@@ -57,6 +57,11 @@ pub fn extern_function(host_module: String, name: String) String {
   "extern:${escape(host_module)}.${escape(name)}"
 }
 
+/// The function that a test is. No other one can have this name.
+pub fn test_function(test: String) String {
+  "test \"${test}\""
+}
+
 /// The `n`th function without a name in the function `outer`.
 pub fn unnamed_function(outer: String, n: Int) String {
   "${outer}.fn${n}"
