@@ -1,0 +1,160 @@
+// Says how many instructions each step to machine code needs. tools/native/machine_code_cost.py puts it into `boot` of a copy, since a program
+// that counts its own instructions needs C.
+//
+//   cost                   for long functions with much of one thing
+//   cost FOLDER ENTRY      for random functions, and those of a program that the code generator can make. C for the same functions goes into the
+//                          folders `random` and `real` there, and an almost empty program next to each
+use @std.fs
+use @std.proc
+
+use compiler.codegen.c.module as c_backend
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.arm64.processor.{arm64}
+use compiler.codegen.native.make_ssa.{make_ssa, signatures}
+use compiler.codegen.native.place.{place}
+use compiler.codegen.native.registers.{allocate}
+use compiler.codegen.refs.{functions_in, inside}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, TypeDef}
+use compiler.pipeline
+use tests.helpers.long_functions
+use tests.helpers.machine_code
+use tests.helpers.random_numbers.{random_functions}
+
+extern "c" counter from "counter.h" {
+  fn retired() Int
+}
+
+fn unwrap<T>(result: Result<T, String>) T {
+  case result {
+    .Ok(value) => value,
+    .Err(message) => error(message),
+  }
+}
+
+fn size(body: Vector<Instr>) Int {
+  body.fold(0, fn(n, i) { n + 1 + size(inside(i)) })
+}
+
+/// What it takes to ask, which would count for much with small functions.
+asking := {
+  first := counter.retired()
+  for _ in 0..1000 {
+    _ := counter.retired()
+  }
+  (counter.retired() - first) / 1000
+}
+
+/// One function after the other goes through all steps, as in a build. So nothing between two steps lives long.
+fn count(name: String, funcs: Vector<FuncDef>) Void {
+  known := signatures(machine_code.linked(funcs))
+  steps := [0, 0, 0, 0]
+  pieces := collect f in funcs {
+    start := counter.retired()
+    ssa := unwrap(make_ssa(f, known))
+    made := counter.retired()
+    selected := unwrap(arm64.select(ssa))
+    chosen := counter.retired()
+    allocated := allocate(arm64, selected)
+    given := counter.retired()
+    piece := arm64.encode(allocated)
+    steps[0] = steps[0] + made - start - asking
+    steps[1] = steps[1] + chosen - made - asking
+    steps[2] = steps[2] + given - chosen - asking
+    steps[3] = steps[3] + counter.retired() - given - asking
+    piece
+  }
+  start := counter.retired()
+  placed := unwrap(place(arm64, pieces))
+  steps[3] = steps[3] + counter.retired() - start
+  size := funcs.fold(0, fn(n, f) { n + size(f.body) })
+  println(
+    "${name},${funcs.len()},${size},${placed.bytes.len() / 4},${steps
+      .map(fn(n) {
+        "${n}"
+      })
+      .join(",")}",
+  )
+}
+
+/// Next to it goes an almost empty program with the same types.
+fn write_c(folder: String, name: String, types: Vector<TypeDef>, funcs: Vector<FuncDef>) Void {
+  write_program(folder, "${name}_empty", types, [long_functions.one()])
+  write_program(folder, name, types, funcs)
+}
+
+fn write_program(folder: String, name: String, types: Vector<TypeDef>, funcs: Vector<FuncDef>) Void {
+  linked := machine_code.linked(funcs)
+  linked.types = types
+  before := counter.retired()
+  files := case c_backend.emit_c(linked, c_backend.default_options()) {
+    .Ok(files) => files,
+    .Err(problems) => error(problems.join("\n")),
+  }
+  println("C ${name},${counter.retired() - before}")
+  for file in files {
+    unwrap(
+      fs
+        .write_text("${folder}/${name}/${file.name}", file.text)
+        .map_err(fn(e) {
+          "${e}"
+        }),
+    )
+  }
+}
+
+/// The functions of a program that get through all steps so far, and for each other one that they call a function that only traps.
+fn real_functions(linked: LinkedModule) Vector<FuncDef> {
+  known := signatures(linked)
+  chosen: Dict<String, FuncDef> = Dict.new()
+  for f in linked.funcs {
+    case make_ssa(f, known) {
+      .Ok(ssa) => if arm64.select(ssa).is_ok() {
+        chosen[f.name] = f
+      },
+      .Err(_) => {},
+    }
+  }
+  called: Dict<String, Bool> = Dict.new()
+  for _, f in chosen {
+    for sym in functions_in(f.body) {
+      if !chosen.has(sym) {
+        called[sym] = true
+      }
+    }
+  }
+  others := linked.funcs
+    .filter(fn(f) { called.has(f.name) })
+    .map(fn(f) {
+      FuncDef.{
+        name: f.name,
+        params: f.params,
+        results: f.results,
+        locals: [],
+        body: [.Unreachable],
+      }
+    })
+  chosen.values().concat(others)
+}
+
+case proc.args().get(2) {
+  .Some(path) => {
+    folder := proc.args()[1]
+    random := random_functions(1, 100)
+    count("random", random)
+    linked := case pipeline.compile_entry_path_native(path) {
+      .Ok(artifacts) => pipeline.link(artifacts).code,
+      .Err(_) => error("${path} does not compile"),
+    }
+    real := real_functions(linked)
+    count("real", real)
+    write_c(folder, "random", [], random)
+    write_c(folder, "real", linked.types, real)
+  },
+  .None => {
+    for shape in long_functions.shapes {
+      for n in [500, 2000] {
+        count("${shape.name} ${n}", [shape.make(n), long_functions.one()])
+      }
+    }
+  },
+}

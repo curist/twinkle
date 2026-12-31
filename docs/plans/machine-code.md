@@ -114,7 +114,29 @@ From December 31, 2026, on a busy machine: the slice of stage 2 without any work
 | `primes`: loops and division | 22,667 M | 15,233 M | 89,286 M | 42,264 M |
 
 So ours needs about 1.5 times the cycles, which is 60 to 70% of clang's speed, as guessed. These are two programs on numbers only and prove little about programs with objects. A loop that adds squares is left out, because clang replaces it
-by a formula. Not measured yet: how long our code takes to make, and clang with `-O0`. Stage 2 is not complete without them.
+by a formula.
+
+**Against `-O0`**, counted again for all three, with a smaller number of primes and another program for them than above. `-O0` is that of the C backend, with the runtime at `-O0` as well:
+
+| Cycles | Ours | `-O2` | `-O0` |
+| --- | --- | --- | --- |
+| `fib(40)` | 1,363 M | 876 M | 3,457 M |
+| `primes(3000000)` | 1,322 M | 864 M | 4,048 M |
+
+**How long the code takes to make**, in instructions (`tools/native/machine_code_cost.py`). Ours is a native program that was built from the code generator with `-O2`. All begin where `LinkedModule` is ready. Clang also needs the C, which the C backend writes first:
+
+| | Ours | Write C | clang `-O0` | clang `-O2` |
+| --- | --- | --- | --- | --- |
+| All functions of the compiler that we can make so far, mostly very short | 501 M | 389 M | 937 M | 1,275 M |
+| Long random functions, with many variables and very short blocks | 10,334 M | 1,512 M | 5,358 M | 5,424 M |
+
+- **Short functions: 2.6 times less than C and `-O0` together,** and 3.3 times less than C and `-O2`.
+- **Long random functions: 1.5 times more than C and clang together.** About three quarters of ours is the register allocator. These functions are harder than real ones: about 25 values live at the start of each block, and a block has four instructions. Real functions of that length have
+  objects, so stage 3 has to say how common this is.
+- **No step gets out of hand with the length any more.** Functions that are four times as long need at most about five times the work, and the script checks that.
+- What is left is spread evenly: a fifth to a quarter is collecting, and most of the rest reads and changes vectors. Known ways to less, none of them tried: sets of bits for what lives at the start of a block, and fewer and flatter records in `lifetimes.tw`.
+
+**So stage 2 passes for the code itself, and for making it only with short functions.** The question is open for long ones.
 
 The code of `fib` shows where simple steps are left for later: a jump over a jump, and a result that is copied to another register and back before the function ends.
 
@@ -207,16 +229,26 @@ The types are in `boot/compiler/codegen/native/`. A slice of the generator goes 
   Two scratch registers of each class are more of a loss there than on arm64. `xchg` could save one.
 - **Our convention is that of C,** for up to eight arguments of each class. So C and Twinkle could call each other without anything in between. A register that is not in `free` is never used, which is how the state of the runtime gets its own (`x28`). More arguments are an error so far.
 - **`Void` is a value in `LinkedModule`,** a small number in place of a reference. So functions of numbers have one too, although nobody reads it.
-- **Two functions that call each other at their end keep their frames.** The compiler makes `return_call` only for calls of a function itself. That is a choice made before `LinkedModule`, and holds for Wasm and C as well.
+- **Every call that `LinkedModule` marks as `return_call` gives up its frame,** whatever its parameters are, since arguments are in registers. Not marked is the call of another function at the end of a body without `return`:
+  [the language](../spec.md#79-calls-that-give-up-the-frame) keeps that frame, for Wasm and C as well.
 
 Seen in the code, for stage 2:
 
 - `b.lt` over a `b`, where the opposite condition would need one jump.
 - Constants are made again in each round of a loop, and `x * 1 + 0` of `for i in 0..n` is calculated. The second one belongs into the optimizer, for all backends.
 - A jump back can load a value into a register that is given up before anybody reads it.
-- Each value that is saved has its own place on the stack. Values that do not live at the same time could share one, which matters for deep recursion.
 - The blocks of traps are in the middle of the code.
-- `registers.tw` goes through lists of lifetimes from their start each time, which is too slow for very long functions.
+
+### What of the runtime depends on the program
+
+From reading the code, nothing of it was tried yet:
+
+- **The `.c` files of the runtime know nothing of a program** but these names, which the linker connects: the table of types with its length and their names, the list of globals, the tables for traces, and the function to run. One compiled runtime could get them from memory. They are
+  constants today, so a small C file for our programs would have them as variables that are filled in before `tw_main`.
+- **The ids of the runtime's own types come first** and are the same in each program.
+- **The functions of the host and of strings are in headers** and get compiled into each program. They use three types that the compiler defines, `String`, `ArrayByte` and `Variant`, by layout and by id. The layout is always the same. The id is not, since the compiler counts all types of a program. Either
+  these three always get the same ids, or the ids become variables in the compiled version.
+- **What `twinkle.h` puts in place of a call** (allocation, checks, casts, access to fields) is no part of a compiled runtime at all. Our own code has to do the same.
 
 ### Still missing
 
