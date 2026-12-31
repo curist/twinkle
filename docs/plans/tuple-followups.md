@@ -216,7 +216,7 @@ brought up the short form.
 Asked for by the author on December 31, 2026, to be built after the C backend is in `main`.
 
 ```tw fragment
-try assert.cases([((1, 2), 3), ((2, 2), 4)], fn((a, b)) { add(a, b) })
+sums := pairs.map(fn((a, b)) { a + b })
 ```
 
 **Today** a parameter is a name. A function that gets a pair takes it apart in its first line, with `(a, b) := c`. `:=`, `for` and `collect` accept the pattern already.
