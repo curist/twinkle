@@ -205,6 +205,37 @@ A thing to know for 2 and 3: `ctx.synth(e)` finds only methods of the module tha
 4. `parts.after`, and the units in it. Tests: a program with a cycle, a module that everybody uses, two modules with errors, one that depends on one with errors, and two with the same method. The same with 1, 2 and 7 tasks,
    backwards, and with random turns
 
+## What is left, by weight
+
+Counted, not timed: a native compiler builds `boot/`, and its clock gives the instructions that the process has retired. Each division is cut as for 8 tasks, and the
+runs are done one after the other. What 4 and 8 tasks would need is simulated from the count of each run. Work of the collector is counted apart. It leaves out what several cores cost by themselves:
+waiting for memory, locks and slower cores.
+
+| Phase | Share for Wasm | Share for C | 4 tasks | 8 tasks | Not divided |
+| --- | --- | --- | --- | --- | --- |
+| Reading, checking types, Core | 28% | 19% | 3.3 | 4.8 | Nearly nothing. The longest chain of modules is the limit |
+| Linking Core | 3% | 2% | 1.1 | 1.1 | Nearly all of it: tables of names |
+| Versions of generic functions, ANF | 2% | 2% | 2.7 | 3.7 | |
+| Optimizing | 18% | 12% | 3.7 | 5.7 | |
+| Regions, closures, preparing | 5% | 3% | 3.3 | 5.2 | |
+| Ownership | 12% | 8% | 2.8 | 3.6 | Little, but a few functions are very large |
+| Verifying, planning types | 6% | 4% | 3.1 | 4.4 | Registering types |
+| Instructions | 7% | 5% | 3.6 | 5.8 | |
+| Linking | 7% | 5% | 2.8 | 3.9 | |
+| Check of the stack | 1% | 0% | 3.0 | 4.3 | |
+| Bytes of Wasm | 10% | | 1.8 | 2.0 | 40% of it: the small sections, and names and positions |
+| C | | 37% | 2.3 | 2.9 | 22% of it: circles of calls, the tables of the program, what comes after the functions |
+| **All without the collector** | | | **2.8** (C 2.6) | **3.8** (C 3.4) | |
+| **All, if the collector works alone** | | | **2.1** (C 2.0) | **2.5** (C 2.3) | The collector is a fifth of a build |
+
+So in this order:
+
+1. **The collector,** which is a matter of the runtime. While it marks in one thread and all others wait, no division gets a build beyond about 2.5 times as fast.
+2. **What is not divided in writing C** and in **the bytes of Wasm.** The first piece is done: circles of calls are found with numbers instead of names, and those of the whole program only once.
+3. **Linking Core.**
+4. **Very large functions:** they are the longest runs of ownership and of writing C. A run should be cut by the size of its functions, and not only by their number.
+5. The chain of modules, see above.
+
 ## Steps
 
 - [x] 1. The map, and one place that divides work
@@ -213,6 +244,7 @@ A thing to know for 2 and 3: `ctx.synth(e)` finds only methods of the module tha
 - [x] 4. Checked modules to Core, linking them, and versions of generic functions
 - [x] 5. Check types, by module
 - [x] 5a. Types apart from the code, for a shorter longest chain
+- [ ] 5b. What is left, by weight
 - [ ] 6. The number of tasks from the library, once the scheduler offers it
 
 ## Tests

@@ -3,6 +3,78 @@ use @std.testing as runner
 
 use compiler.graph_scc
 
+// The same each time.
+fn graph(seed: Int, n: Int, per_node: Int) (Vector<String>, Dict<String, Vector<String>>) {
+  x := seed
+  nodes: Vector<String> = []
+  edges: Dict<String, Vector<String>> = Dict.new()
+  for i in 0..n {
+    nodes = .append("n${i}")
+    targets: Vector<String> = []
+    x = x * 1103515245 + 12345 & 2147483647
+    for _ in 0..(x >> 8) % (per_node + 1) {
+      x = x * 1103515245 + 12345 & 2147483647
+      targets = .append("n${(x >> 8) % (n + 2)}")
+    }
+    if targets.len() > 0 {
+      edges["n${i}"] = targets
+    }
+  }
+  (nodes, edges)
+}
+
+fn reached_from(node: String, edges: Dict<String, Vector<String>>) Dict<String, Bool> {
+  found: Dict<String, Bool> = Dict.new()
+  queue := edges.get(node).unwrap_or([])
+  next := 0
+  for next < queue.len() {
+    at := queue[next]
+    next = .inc()
+    if !found.has(at) {
+      found[at] = true
+      queue = .concat(edges.get(at).unwrap_or([]))
+    }
+  }
+  found
+}
+
+// What is wrong with the components of a graph, by what a component is.
+fn wrong(nodes: Vector<String>, edges: Dict<String, Vector<String>>) String? {
+  components := graph_scc.strongly_connected(nodes, edges)
+  place: Dict<String, Int> = Dict.new()
+  for c, i in components {
+    for node in c {
+      if place.has(node) {
+        return .Some("${node} is there twice")
+      }
+      place[node] = i
+    }
+  }
+  reached: Dict<String, Dict<String, Bool>> = Dict.new()
+  for node in place.keys() {
+    reached[node] = reached_from(node, edges)
+  }
+  for node in nodes {
+    if !place.has(node) {
+      return .Some("${node} is missing")
+    }
+  }
+  for a, there in reached {
+    for b in there.keys() {
+      if !place.has(b) {
+        return .Some("${b} is missing")
+      }
+      if place[b].unwrap() > place[a].unwrap() {
+        return .Some("${b} is behind ${a}, which needs it")
+      }
+      if place[b] == place[a] != reached[b].unwrap().has(a) and a != b {
+        return .Some("${a} and ${b}")
+      }
+    }
+  }
+  .None
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("graph_scc")
@@ -82,6 +154,34 @@ pub fn suite() runner.Suite {
         try assert.vec_contains(comps[0], "a")
         try assert.vec_contains(comps[1], "b")
         .Ok
+      },
+    )
+    .test(
+      "components of many graphs are what they should be, and those that others need come first",
+      fn() {
+        for seed in 0..200 {
+          (nodes, edges) := graph(seed, 1 + seed % 14, 1 + seed % 3)
+          case wrong(nodes, edges) {
+            .Some(what) => return .Err("graph ${seed}: ${what}"),
+            .None => {},
+          }
+        }
+        .Ok
+      },
+    )
+    .test(
+      "each component starts with the node that was found first, and nodes that only an edge names are there",
+      fn() {
+        edges: Dict<String, Vector<String>> = Dict.new()
+        edges["a"] = ["b", "x"]
+        edges["b"] = ["c", "c"]
+        edges["c"] = ["d", "b"]
+        edges["d"] = ["b"]
+        edges["e"] = ["e", "a"]
+        assert.equal(
+          graph_scc.strongly_connected(["a", "e", "d"], edges),
+          [["b", "c", "d"], ["x"], ["a"], ["e"]],
+        )
       },
     )
 }
