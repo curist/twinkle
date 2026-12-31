@@ -466,6 +466,7 @@ pub fn suite() runner.Suite {
           "prefer-case-dispatch",
           "prefer-inc-dec",
           "lost-update",
+          "changes-own-cell",
         ]
 
         for id in ids {

@@ -3,14 +3,9 @@
 use @std.testing.assert
 use @std.testing as runner
 
-use commands.lint
 use compiler.lint.{LintFinding}
-use compiler.query.analyze
-use compiler.query.cache
-use lib.source.identity
-use lib.source.overlay
 use lib.source.report.{apply_edits}
-use tests.helpers.programs
+use tests.helpers.lint_findings.{findings_of}
 
 declarations :=
   \\type P = .{ count: Cell<Int>, name: String }
@@ -42,27 +37,7 @@ fn reported(line: String) Vector<String>!String {
 }
 
 fn findings(line: String) Vector<LintFinding>!String {
-  id := identity.from_path("/tmp/lost_updates/main.tw")
-  source := "${declarations}${line}\n"
-  documents := overlay.from_documents([.{ identity: id, text: source, version: .Some(1) }])
-  state := analyze.new_state(programs.base_env, cache.empty(), documents, "/tmp/lost_updates")
-  state.lint_mode = true
-  result := analyze.analyze_module(id, programs.base_env, state)
-  errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.kind.message() })
-
-  if errors.len() > 0 {
-    return .Err("${line}: ${errors}")
-  }
-
-  .Ok(
-    collect l in result.lints {
-      if l.finding.rule == "lost-update" {
-        l.finding
-      } else {
-        continue
-      }
-    },
-  )
+  findings_of("lost-update", "${declarations}${line}\n")
 }
 
 fn fixes(line: String, fixed: String) Void!String {
@@ -108,6 +83,33 @@ fn test_only_reported() Void!String {
   only_reports("c.set( // one more\n  c.get() + 1)")
 }
 
+fn test_through_a_variable() Void!String {
+  for line in [
+    "fn f() Void {\n  i := c.get()\n  c.set(i + 1)\n}",
+    "fn f() Void {\n  i := p.count.get()\n  println(i)\n  if i < 9 { p.count.set(next(i)) }\n}",
+    "i := c.get()\nc.set(i + 1)",
+  ] {
+    try only_reports(line)
+  }
+  for body in [
+    // Puts back what was there.
+    "i := c.get()\n  c.set(5)\n  c.set(i)",
+    "i := c.get()\n  c.set(5)\n  c.set(i + 1)",
+    "i := c.get()\n  d.set(i + 1)",
+    "i := c.get()\n  c.set(d.get() + 1)\n  println(i)",
+    // Not the value that was read, or not the cell.
+    "i := c.get()\n  i = 7\n  c.set(i + 1)",
+    "i := c.get()\n  for i in 0..3 { c.set(i + 1) }",
+    "i := c.get()\n  c := Cell.new(0)\n  c.set(i + 1)",
+    "q := p\n  i := q.count.get()\n  q.count = d\n  q.count.set(i + 1)",
+    // Another time.
+    "i := c.get()\n  run(fn() { c.set(i + 1) })",
+  ] {
+    try assert.equal(try reported("fn f() Void {\n  ${body}\n}"), [])
+  }
+  .Ok
+}
+
 fn test_not_reported() Void!String {
   lines := [
     "c.set(d.get() + 1)",
@@ -128,5 +130,6 @@ pub fn suite() runner.Suite {
     .suite("lost updates")
     .test("fixed by `update`", test_fixed)
     .test("reported without a fix", test_only_reported)
+    .test("reported through a variable", test_through_a_variable)
     .test("not reported", test_not_reported)
 }

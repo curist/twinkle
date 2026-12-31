@@ -214,8 +214,7 @@ fn held_in(h: Holder, body: AnfExpr) Dict<Int, LocalId> {
 }
 
 fn fresh(h: Holder, ty: MonoType) LocalId {
-  id := h.next.get()
-  h.next.set(id + 1)
+  id := h.next.update(fn(n) { n + 1 }) - 1
   h.types.update(fn(types) { types.set(id, ty) })
   .{ id }
 }

@@ -3,8 +3,12 @@
 //!
 //! It reports a cell that is named in the same way in both calls. It says nothing about a function in the argument
 //! that reads the cell, as that one can run later.
+//!
+//! It also reports `i := c.get()` with `c.set(i + 1)` later in the same block, if that is the next change of the cell
+//! there. It says nothing about `c.set(i)`, which puts back what was there.
 
-use compiler.ast.{Block, Expr, Module, RecordEntry}
+use compiler.ast.{Block, Expr, Module, RecordEntry, Stmt}
+use compiler.cell_changes.{changes_of, names_of, receiver_of, uses_of}
 use compiler.checker.{CheckResult}
 use compiler.lint.{LintFinding, same_path}
 use lib.source.report.{FixEdit}
@@ -20,8 +24,15 @@ pub fn lost_updates(module: Module, checked: CheckResult, source: String) Vector
   }
   ctx := Ctx.{ checked, dropped, source }
 
+  at_top := collect item in module.items {
+    case item {
+      .Stmt(stmt) => stmt,
+      _ => continue,
+    }
+  }
+
   module.items.fold(
-    [],
+    ctx.through_variables(at_top, .None),
     fn(found: Vector<LintFinding>, item) {
       case item {
         .Function(decl) => ctx.in_block(found, decl.body),
@@ -39,7 +50,7 @@ pub fn lost_updates(module: Module, checked: CheckResult, source: String) Vector
 fn in_block(ctx: Ctx, found: Vector<LintFinding>, block: Block) Vector<LintFinding> {
   on_expr := fn(acc: Vector<LintFinding>, e: Expr) { ctx.in_expr(acc, e) }
   block.fold_block(
-    found,
+    found.concat(ctx.through_variables(block.stmts, block.tail)),
     fn(acc, stmt) {
       stmt.fold_stmt(acc, on_expr, fn(inner, b) { ctx.in_block(inner, b) })
     },
@@ -56,10 +67,65 @@ fn in_expr(ctx: Ctx, found: Vector<LintFinding>, expr: Expr) Vector<LintFinding>
   expr.fold_parts(found, fn(acc, e) { ctx.in_expr(acc, e) }, fn(acc, b) { ctx.in_block(acc, b) })
 }
 
+// For each `i := c.get()` in a block, the next change of the cell after it, if that is `c.set(i + 1)`.
+fn through_variables(ctx: Ctx, stmts: Vector<Stmt>, tail: Expr?) Vector<LintFinding> {
+  collect stmt, at in stmts {
+    case ctx.set_after(stmt, stmts.slice(at + 1, stmts.len()), tail) {
+      .Some(f) => f,
+      .None => continue,
+    }
+  }
+}
+
+fn set_after(ctx: Ctx, stmt: Stmt, rest: Vector<Stmt>, tail: Expr?) LintFinding? {
+  (name, value) := case stmt {
+    .Let(ls) => if ls.is_rebind {
+      return .None
+    } else {
+      (ls.name, ls.value)
+    },
+    _ => return .None,
+  }
+  cell := case value.kind {
+    .Call(callee, _) => try receiver_of(ctx.checked, callee, "cell$get"),
+    _ => return .None,
+  }
+
+  // The variable has the name of the cell: `c := c.get()`.
+  if names_of(cell).contains(name) {
+    return .None
+  }
+
+  uses := try uses_of([name], rest, tail)
+  next := try changes_of(ctx.checked, cell, rest, tail).get(0)
+  case next.kind {
+    .Call(callee, args) => {
+      _ := try receiver_of(ctx.checked, callee, "cell$set")
+      arg := try args.get(0)
+      puts_back := case arg.kind {
+        .Ident(_) => true,
+        _ => false,
+      }
+      if puts_back or !uses.is_used_in(arg) or !ctx.reads_of(cell, [], arg).is_empty() {
+        return .None
+      }
+      .Some(
+        .{
+          span: next.span,
+          message: "another task can change this cell after `${name}` was read from it, and that change is lost; use `update`",
+          rule,
+          edits: [],
+        },
+      )
+    },
+    _ => .None,
+  }
+}
+
 fn finding(ctx: Ctx, expr: Expr) LintFinding? {
   case expr.kind {
     .Call(callee, args) => {
-      cell := try ctx.receiver_of(callee, "cell$set")
+      cell := try receiver_of(ctx.checked, callee, "cell$set")
       arg := try args.get(0)
       reads := ctx.reads_of(cell, [], arg)
       if args.len() != 1 or reads.is_empty() {
@@ -83,27 +149,13 @@ fn finding(ctx: Ctx, expr: Expr) LintFinding? {
   }
 }
 
-// `x` in `x.f`, if this calls the function that the compiler knows as `name`.
-fn receiver_of(ctx: Ctx, callee: Expr, name: String) Expr? {
-  method := try ctx.checked.method_calls[callee.id]
-
-  case callee.kind {
-    .Field(base, _) => if method.has_receiver and method.func_name == name {
-      .Some(base)
-    } else {
-      .None
-    },
-    _ => .None,
-  }
-}
-
 // Every `cell.get()` that runs when `expr` is computed.
 fn reads_of(ctx: Ctx, cell: Expr, found: Vector<Expr>, expr: Expr) Vector<Expr> {
   on_expr := fn(acc: Vector<Expr>, e: Expr) { ctx.reads_of(cell, acc, e) }
 
   case expr.kind {
     .Closure(_, _, _) => return found,
-    .Call(callee, _) => case ctx.receiver_of(callee, "cell$get") {
+    .Call(callee, _) => case receiver_of(ctx.checked, callee, "cell$get") {
       .Some(base) => if same_path(base, cell) {
         return found.append(expr)
       },
@@ -153,7 +205,7 @@ fn can_run_again(ctx: Ctx, expr: Expr) Bool {
     .Variant(_, parts) => parts.all(again),
     .Record(entries) => ctx.entries_can_run_again(entries),
     .NamedRecord(_, entries) => ctx.entries_can_run_again(entries),
-    .Call(callee, args) => ctx.receiver_of(callee, "cell$get").is_some()
+    .Call(callee, args) => receiver_of(ctx.checked, callee, "cell$get").is_some()
       or case callee.kind {
         .Field(base, _) => ctx.has_built_in_type(base) and again(base) and args.all(again),
         _ => false,
