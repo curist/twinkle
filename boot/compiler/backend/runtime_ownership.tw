@@ -1558,17 +1558,28 @@ fn retire_function(ctx: Ctx, record: MonoType, targets: Vector<Target>) FuncId {
 
   // The paths can be very many.
   name := applied(constant("retire", paths.join(" ")), [record], ctx.shapes.env)
-  made := ctx.retire_funcs.get()
-  case made.by_name.get(name) {
-    .Some(fid) => return fid,
-    .None => {},
-  }
+  made := ctx.retire_funcs.update(fn(made) {
+    if made.by_name.has(name) {
+      made
+    } else {
+      made.with(ctx.new_retire_function(.{ id: made.next_id }, name, record, targets))
+    }
+  })
+  made.by_name.get(name).unwrap()
+}
 
-  fid := FuncId.{ id: made.next_id }
+// It retires all in place, so it needs no other function like this one.
+fn new_retire_function(
+  ctx: Ctx,
+  func_id: FuncId,
+  name: String,
+  record: MonoType,
+  targets: Vector<Target>,
+) PreparedFunc {
   rw := Rewriter.{
     ctx,
     pf: .{
-      func_id: fid,
+      func_id,
       name,
       is_init: false,
       captures: [],
@@ -1607,8 +1618,7 @@ fn retire_function(ctx: Ctx, record: MonoType, targets: Vector<Target>) FuncId {
     pf.body = .Let(l.sid, l.op, span.unknown(), pf.body)
     i = .dec()
   }
-  ctx.retire_funcs.set(made.with(pf))
-  fid
+  pf
 }
 
 type PlacedLet = .{ sid: SlotId, op: PreparedOp, at: Span }
