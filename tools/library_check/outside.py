@@ -1,8 +1,10 @@
 """Functions that reach outside the program: files, standard streams, arguments, time. Python prepares the
 surroundings, and afterwards looks at what the program left there."""
 import os
+import re
 import subprocess
 import tempfile
+import time
 
 KEYS = ('', 'outside')            # what --only has to be for these to run
 DATA = bytes(range(256)) * 5
@@ -17,6 +19,7 @@ use @std.io.stderr
 use @std.net
 use @std.proc
 use @std.time
+use @std.timestamp
 
 fn check(key: String, ok: Bool) { println("${key} ${ok}") }
 fn failed<T>(r: Result<T, fs.FsError>) String {
@@ -69,6 +72,7 @@ time.sleep(30)
 passed := time.now() - t0
 check("@std.time.sleep", passed >= 29.0 and passed < 5000.0)
 check("@std.time.now", time.now() >= t0)
+println("now ${timestamp.now().to_unix_ms()}")
 check("@std.io.stdin.is_terminal", !stdin.is_terminal())
 check("@std.io.stdout.is_terminal", !stdout.is_terminal())
 check("@std.io.stderr.is_terminal", !stderr.is_terminal())
@@ -128,12 +132,16 @@ def check(compiler):
                 f.write(name)
         os.utime(f'{work}/data', (1000000000, 1000000000))
         env = {**os.environ, 'LIBRARY_CHECK': 'a=é', 'NO_COLOR': '1'}
+        before = time.time_ns() // 10**6
         p = subprocess.run([compiler, 'run', 'p.tw', '--', 'one', '', '--two', 'é 3'], cwd=work, env=env, input=DATA, capture_output=True, timeout=60)
+        after = time.time_ns() // 10**6
         out = p.stdout.decode(errors='replace')
         seen = [line.rsplit(' ', 1) for line in out.split('\n') if line.startswith('@std')]
         yield from ((key, value == 'true') for key, value in seen)
         if '@std.io.stdin.eof' not in [key for key, _ in seen]:
             raise SystemExit('the program for files and streams stopped early:\n' + out + p.stderr.decode(errors='replace'))
+        now = re.search(r'^now (\d+)$', out, re.M)
+        yield '@std.timestamp.timestamp.now', before <= int(now[1]) <= after
         yield 'I/O.print', 'Io.print 1\n' in out
         yield 'I/O.println', 'Io.print 1\n' in out
         rest = out.split('Io.print 1\n')[-1]
