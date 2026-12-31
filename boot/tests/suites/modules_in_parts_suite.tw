@@ -177,7 +177,7 @@ fn touched(files: Vector<(String, String)>, name: String) Vector<(String, String
 }
 
 fn each_way(want: Vector<String>, find: fn() Vector<String>, what: String) Result<Void, String> {
-  for tasks in [1, 2, 7] {
+  for tasks in [1, 2, 10] {
     try assert.ok(in_parts(tasks, find) == want, "${what}: not the same with ${tasks} tasks")
     try assert.equal(backwards(tasks, find), want)
   }
@@ -272,6 +272,58 @@ fn test_outdated() Result<Void, String> {
   .Ok
 }
 
+// The members of a cycle come to know the types of each other in an order that depends on the first one.
+fn test_types_in_reach() Result<Void, String> {
+  files := [
+    ("main", "use left\nuse right\nprintln(left.f(3) + right.g(left.z()))\n"),
+    (
+      "left",
+      "use right\nuse low\npub type Zoo = { Lion }\npub type Bird = { Owl }\npub fn z() Zoo { .Lion }\npub fn b() low.Same { .Low }\npub fn f(n: Int) Int { if n == 0 { 1 } else { right.h(n) } }\n",
+    ),
+    (
+      "right",
+      "use left\npub type Same = { Right }\npub type Ant = { Red }\npub fn g(z: left.Zoo) Int { 1 }\npub fn h(n: Int) Int { left.f(n - 1) }\npub fn s() Same { .Right }\n",
+    ),
+    ("low", "pub type Unknown = { No }\npub type Same = { Low }\n"),
+  ]
+  names := fn(r: ModuleResult) {
+    collect name in ["main", "left", "right"] {
+      env := r.state.cache.latest_typed("${folder}/${name}.tw").unwrap().env
+      own := env
+        .types_in_reach()
+        .filter(fn(tid) { env.type_origins[tid.id].unwrap_or("").starts_with(folder) })
+      "${name}: ${own
+        .map(fn(tid) { env.type_origins[tid.id].unwrap().slice(folder.len() + 1, 999) })
+        .join(" ")}"
+    }
+  }
+
+  // Only `left` imports `low`, so only it can name `Unknown`, which nothing leads to.
+  want := [
+    "main: right.tw::Ant left.tw::Bird low.tw::Same right.tw::Same left.tw::Zoo",
+    "left: right.tw::Ant left.tw::Bird low.tw::Same right.tw::Same low.tw::Unknown left.tw::Zoo",
+    "right: right.tw::Ant left.tw::Bird low.tw::Same right.tw::Same left.tw::Zoo",
+  ]
+  first := analyzed(files)
+  try assert.equal(messages(first), [])
+  try assert.equal(names(first), want)
+  others := [files[0], files[2], files[1], files[3]]
+  others[0]._1 = "use right\nuse left\nprintln(left.f(3) + right.g(left.z()))\n"
+
+  for program in [files, others] {
+    try each_way(want, fn() { names(analyzed(program)) }, "types")
+
+    for (name, _) in program {
+      again := fn() {
+        names(analyzed_after(first.state.cache, touched(program, name), fn(_) {}))
+      }
+      try each_way(want, again, "types after an edit of ${name}")
+    }
+  }
+
+  .Ok
+}
+
 fn test_messages() Result<Void, String> {
   for p in examples {
     try assert.equal(messages(analyzed(p.files)), p.found)
@@ -345,6 +397,7 @@ fn test_nobody_waits_for_what_is_kept() Result<Void, String> {
 pub fn suite() runner.Suite {
   runner
     .suite("modules in parts")
+    .test("types in reach have one order", test_types_in_reach)
     .test("the same with several tasks", test_same)
     .test("no module is checked twice", test_checked_once)
     .test("an outdated check ends", test_outdated)

@@ -840,6 +840,8 @@ fn own_methods_of(env: ResolvedEnv, tid: TypeId) Vector<MethodEntry> {
 
 /// The types that code of this module can have a value of: its own and builtin ones, and those that the modules lead to from which it has a
 /// name. `env` knows more, since it gets each of these with its whole module.
+/// They are in the order of their names, and those of one name in the order of their modules. In `env` they are as they came, and that depends
+/// on where the program was entered and on earlier edits.
 pub fn types_in_reach(env: ResolvedEnv) Vector<TypeId> {
   origin := fn(tid: TypeId) { module_of_origin(env.type_origins[tid.id].unwrap_or("")) }
   modules: Dict<String, Bool> = Dict.new()
@@ -892,13 +894,18 @@ pub fn types_in_reach(env: ResolvedEnv) Vector<TypeId> {
     open = next
   }
 
-  collect entry in env.types {
+  types := collect entry in env.types {
     if !found.has(entry.id.id) and env.known.has(origin(entry.id)) {
       continue
     }
 
-    entry.id
+    (env.declared_type_name(entry.id), origin(entry.id), entry.id)
   }
+  types
+    .sort_by(fn(a, b) {
+      (a._0, a._1).compare((b._0, b._1))
+    })
+    .map(fn(t) { t._2 })
 }
 
 fn exported_type(env: ResolvedEnv, tid: TypeId) ExportedType {

@@ -1,5 +1,6 @@
 // Names that two modules have, and functions that a module keeps to itself.
 use @std.fs
+use @std.json
 use @std.testing.assert as assert
 use @std.testing as runner
 
@@ -1107,6 +1108,61 @@ fn test_edit_of_an_export_reaches_all_importers() Result<Void, String> {
   .Ok
 }
 
+// The list after a lone `.` follows from the source: it does not matter which module of a circle was opened first, or what was edited.
+fn test_order_of_variants() Result<Void, String> {
+  zoo := "use ant\npub type Zoo = { Lion, Bear }\npub fn zoo(n: Int) Zoo { if n > 0 { ant.up(n) } else { .Lion } }\n"
+  ant := "use zoo\npub type Ant = { Red, Black }\npub fn up(n: Int) zoo.Zoo { zoo.zoo(n - 1) }\npub fn one() Ant { .Red }\n"
+  main := "use zoo\nuse ant\ntype Mine = { My }\nn := 1\nx := .§§\n"
+  other_main := main.replace("use zoo\nuse ant\n", "use ant\nuse zoo\n")
+  variants := json.field("result", json.field("label", json.string()).list())
+  listed := fn(c: editor.Client) {
+    at := editor.marks(main)[0]._0
+    all := try variants
+      .decode(c.ask("textDocument/completion", "main.tw", at).result)
+      .map_err(fn(_) { "no list" })
+
+    // Between those of the library.
+    found := all.filter(fn(name) { ["Lion", "Bear", "Red", "Black", "My"].contains(name) })
+    Result.Ok(found.join(" "))
+  }
+
+  // By the names of the types: `Ant`, `Mine`, `Zoo`.
+  want := "Red Black My Lion Bear"
+
+  for source in [main, other_main] {
+    // An editor has the text before the dot first.
+    text := source.replace("§", "")
+    before := text.replace(".\n", "1\n")
+
+    for names in [["zoo", "ant"], ["ant", "zoo"]] {
+      c := editor.in_folder(root)
+
+      for name in names {
+        c = .open(
+          "${name}.tw",
+          if name == "zoo" {
+            zoo
+          } else {
+            ant
+          },
+        )
+      }
+
+      c = .pause().open("main.tw", before).pause().change("main.tw", text)
+      try assert.equal(try listed(c), want)
+
+      for (name, edited) in [("zoo", zoo), ("ant", ant), ("ant", ant)] {
+        c = .change("${name}.tw", "pub type New = { No }\n".concat(edited)).pause()
+        try assert.equal(try listed(c), want)
+        c = .change("${name}.tw", edited).pause()
+        try assert.equal(try listed(c), want)
+      }
+    }
+  }
+
+  .Ok
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("module_names")
@@ -1167,4 +1223,5 @@ pub fn suite() runner.Suite {
       "an edit of an export reaches all importers",
       test_edit_of_an_export_reaches_all_importers,
     )
+    .test("the order of variants", test_order_of_variants)
 }

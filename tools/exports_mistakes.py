@@ -16,7 +16,7 @@ FINGERPRINT = 'compiler/query/fingerprint.tw'
 CYCLE = 'compiler/query/cycle_check.tw'
 UNIT = 'compiler/query/unit.tw'
 
-SUITES = ['exports', 'module_names', 'module_environment', 'query_diagnostics', 'cyclic_results', 'opaque_types', 'lsp_completion']
+SUITES = ['exports', 'module_names', 'module_environment', 'query_diagnostics', 'cyclic_results', 'opaque_types', 'lsp_completion', 'modules_in_parts']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
@@ -45,6 +45,12 @@ MISTAKES = [
      'next = .concat(exports.rests_on)', 'next = next'),
     ('a private method is not offered', RESOLVER,
      'r = env.own_methods_of(tid).fold(r, fn(all, m) { all.reach_function(m.function.name) })', 'r = r'),
+    ('an editor lists types that nothing here leads to', RESOLVER,
+     'if !found.has(entry.id.id) and env.known.has(origin(entry.id)) {', 'if false {'),
+    ('an editor lists types as they came', RESOLVER,
+     'types.sort_by(fn(a, b) { (a._0, a._1).compare((b._0, b._1)) }).map(', 'types.map('),
+    ('types of one name are listed as they came', RESOLVER,
+     '(a._0, a._1).compare((b._0, b._1))', 'a._0.compare(b._0)'),
     # When an importer is checked again
     ('a module does not change with what it rests on', FINGERPRINT,
      'h = mix_word(mix_word(h, keys.hash_text(other)), offered.types_fingerprint)', 'h = mix_word(h, keys.hash_text(other))'),

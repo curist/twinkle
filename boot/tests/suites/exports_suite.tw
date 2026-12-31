@@ -258,7 +258,7 @@ pub fn suite() runner.Suite {
           .importing("c", ["b"])
         name := fn(tid) { env.find_type_name(tid).unwrap() }
         try assert.equal(env.type_names.sort(), ["Box", "Other", "Point"])
-        assert.equal(env.types_in_reach().map(name).sort(), ["Box", "Point"])
+        assert.equal(env.types_in_reach().map(name), ["Box", "Point"])
       },
     )
     .test(
@@ -273,7 +273,7 @@ pub fn suite() runner.Suite {
           .with_module("b", ["a"], wrapper)
           .importing("c", ["b"])
         name := fn(tid) { env.find_type_name(tid).unwrap() }
-        assert.equal(env.types_in_reach().map(name).sort(), ["Box", "Point", "Twice"])
+        assert.equal(env.types_in_reach().map(name), ["Box", "Point", "Twice"])
       },
     )
 }

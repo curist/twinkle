@@ -283,7 +283,7 @@ The environment of a module (`ResolvedEnv`) has three parts:
 So a name in the source never leads to something that is not imported, and a value always has its methods. A name stands for what the module declares, then for what it imports, then for what the prelude has. Each of these is
 bound after the one that it hides. Of several prelude modules with a function of one name, the first one keeps it.
 
-`known` often has more than any value of the module can lead to, since a module comes as a whole. `types_in_reach` are those that a value can have, for the lists of an editor.
+`known` often has more than any value of the module can lead to, since a module comes as a whole. `types_in_reach` are those that a value can have, for the lists of an editor. They are ordered by their names, and those of one name by their modules, so that a list follows from the source alone.
 
 A module is checked again if the fingerprint of an import changes. That covers what the import offers, and the types and methods of all that it rests on, but not their other functions: nobody sees those through the import.
 
