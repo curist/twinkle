@@ -60,34 +60,36 @@ pub fn prepare_backend(
   timed := prepare_timings_enabled()
   t0 := time.now()
 
-  typed := use_typed_ops(anf, env, closure_captures, builtins)
-
-  // Insert explicit wrap/unwrap nodes at every representation-crossing point.
-  anf2 := insert_boundaries(typed, empty_registry(), builtins, env)
+  outline := anf.outline()
+  funcs := with_slots(anf, env, builtins, closure_captures)
   t1 := time.now()
-
-  // Assign slots after boundary insertion so wrap/unwrap temporaries are
-  // included in the slot maps.
-  funcs := assign_slots_for_module(anf2.functions, closure_captures, env, anf2.global_monos)
-  t2 := time.now()
 
   // Refine SlotInfo.repr and SlotInfo.wasm_type from the slot-assignment
   // defaults using MonoType and boundary-op overrides.
-  funcs2 := assign_repr_for_module(funcs, env)
-  t3 := time.now()
+  funcs = assign_repr_for_module(funcs, env)
 
   if timed {
-    eprintln(
-      "[time:prepare] insert_boundaries=${(t1 - t0).to_string()}ms  assign_slots=${(t2 - t1).to_string()}ms  assign_repr=${(t3
-        - t2).to_string()}ms",
-    )
+    eprintln("[time:prepare] with_slots=${t1 - t0}ms  assign_repr=${time.now() - t1}ms")
   }
 
-  .{
-    outline: anf2.outline(),
-    closure_captures,
-    funcs: mutvec_repr.assign_mutvec_reprs(funcs2, env, builtins),
-  }
+  .{ outline, closure_captures, funcs: mutvec_repr.assign_mutvec_reprs(funcs, env, builtins) }
+}
+
+// The versions of the ANF in between end with this function.
+fn with_slots(
+  anf: AnfModule,
+  env: ResolvedEnv,
+  builtins: BuiltinRegistry,
+  closure_captures: Dict<Int, Vector<CaptureParam>>,
+) Vector<PreparedFunc> {
+  anf = use_typed_ops(anf, env, closure_captures, builtins)
+
+  // Insert explicit wrap/unwrap nodes at every representation-crossing point.
+  anf = insert_boundaries(anf, empty_registry(), builtins, env)
+
+  // Assign slots after boundary insertion so wrap/unwrap temporaries are
+  // included in the slot maps.
+  assign_slots_for_module(anf.functions, closure_captures, env, anf.global_monos)
 }
 
 pub fn empty_registry() WasmTypeRegistry {

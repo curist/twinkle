@@ -96,6 +96,19 @@ pub fn runtime_modules(records: Vector<WasmRecordLayout>) Vector<WasmModule> {
 
 // From optimized ANF to the backend form that verification, planning and emission read.
 pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedModule {
+  prepared := without_ownership(anf, env, builtins)
+  t0 := time.now()
+  prepared = runtime_ownership.insert_ownership(prepared, env, builtins)
+
+  if timings_enabled() {
+    log_time("insert_ownership", time.now() - t0)
+  }
+
+  prepared
+}
+
+// The versions of the ANF in between end with this function.
+fn without_ownership(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedModule {
   timed := timings_enabled()
 
   // Both rewrites replace whole regions within one function by growable storage. Vector
@@ -123,12 +136,6 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
 
   if timed {
     log_time("prepare_backend", t2 - t1)
-  }
-
-  prepared = runtime_ownership.insert_ownership(prepared, env, builtins)
-
-  if timed {
-    log_time("insert_ownership", time.now() - t2)
   }
 
   prepared
