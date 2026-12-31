@@ -295,6 +295,32 @@ trace (`disk.tw`). All entries of a project share the texts, and so does the sea
 
 Exact reference counts are not on the list: [measurement A](../design/native-backend.md#settling-it-early) speaks against them.
 
+### A function value that holds the whole state
+
+A function value keeps each variable that it uses, and not only the field that it reads. So `xs.any(fn(x) { state.marks[x] })` makes a second owner of all of `state`. It does not matter that the function value is gone right after the call. The next write to each vector and dict in `state`
+finds that it is shared, and copies. In a loop that happens in each round. The result is right, and nothing says that it was slow.
+
+**How it was found:** in the code generator for machine code, a profile showed nearly half of the time in new memory, and none of the functions around it looked expensive. Two things then showed the places:
+
+- `tools/native/machine_code_profile.py` lists what a function costs together with all that vectors, dicts and the runtime do for it.
+- A counter in the runtime, for that measurement only, added up the bytes of new arrays by their callers. Behind the largest ones were `write_shared` and `set_shared`, which only copy if there is a second owner.
+
+A loop in place of the function value, or a variable with only the field (`marks := state.marks` does not help if `state.marks` is what gets written), removed the copies. Together with a slice that shared all bytes of the program and some smaller ones, that was 11% to 13% of the instructions there.
+
+**Places outside of `codegen/native` that look the same.** A search for function values that use a variable whose fields or elements are written later, or in the same loop. None of them was counted, and only some may cost anything:
+
+| Place | What the function value holds | What is written |
+| --- | --- | --- |
+| `query/uses.tw`, `from_occurrences` | `uses` | `places` and `kinds`, once for each occurrence. The most likely one |
+| `query/files.tw`, `read_from` | `files`, four times | the store and `by_path`, for each file |
+| `query/programs.tw`, `first_of` | `first` | `first`, for each edge |
+| `opt/records_in_variables.tw`, `walk_loop` | `w` | the state of the walk, for each loop |
+| `opt/record_results.tw`, `return_fields` | `r` | `r.results`, for each round |
+| `checker.tw`, `check_open_calls` and `check` | `ctx` | fields of `ctx`, for each open call, or once |
+| `dict_keys.tw`, `use_of_param` | `place`, a small record | hardly anything |
+
+A general remedy would be better than a rule for how to write: a function value could keep only the fields that it reads, if the variable is not written inside. Then one field is shared and not all. That is an idea and was not looked at any further.
+
 ## Checks, constants and bytes
 
 | | Idea | What it could bring | Size | Both |
