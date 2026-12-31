@@ -6,6 +6,7 @@
 // yet, which it names.
 use @std.fs
 use @std.proc
+use @std.time
 
 use compiler.codegen.native.compile.{compile}
 use compiler.codegen.native.program.{whole_program}
@@ -46,6 +47,17 @@ fn with_checks(f: Function, how: String) Function {
   f
 }
 
+/// Says how long a step has taken since `from`, in milliseconds, if TWINKLE_TIMINGS is set. Gives the time now.
+fn took(step: String, from: Float) Float {
+  now := time.now()
+  if proc.env("TWINKLE_TIMINGS").is_some() {
+    eprintln("[step ${step}] ${(now - from).to_fixed(2)}")
+  }
+  now
+}
+
+at := time.now()
+
 args := proc.args()
 (entry, out) := (args[1], args[2])
 
@@ -56,6 +68,8 @@ linked := case pipeline.compile_entry_path_native(entry) {
     proc.exit(3)
   },
 }
+
+at = took("front", at)
 
 program := case whole_program(linked.code, linked.starts) {
   .Ok(program) => program,
@@ -68,7 +82,11 @@ if args.len() > 3 {
   program.functions = .map(fn(f) { with_checks(f, args[3]) })
 }
 
+at = took("ssa", at)
+
 placed := unwrap(compile(program.functions, program.data(), .{ cpu: .Arm64, system: .MacOs }))
+
+at = took("code", at)
 
 unwrap(
   fs
@@ -85,3 +103,5 @@ unwrap(
       "${e}"
     }),
 )
+
+_ := took("files", at)
