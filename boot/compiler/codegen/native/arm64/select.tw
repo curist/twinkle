@@ -200,12 +200,16 @@ fn flags(ctx: Context, c: Choosing, v: Value) (Choosing, Vector<Instruction>, Co
     .Some(op) => case op {
       .Compare(how, a, b) => {
         // `Equal` to 0 is how a condition is turned around.
-        if how == .Equal and ctx.constant(b) == .Some(0) and ctx.is_comparison(a) {
+        if how == .Equal and ctx.constant(b) == .Some(0) and ctx.is_condition(a) {
           (after, code, condition) := ctx.flags(c, a)
           return (after, code, condition.opposite())
         }
         (after, code) := ctx.compare(c, a, b)
         return (after, code, condition_of(how, ctx.f.kind_of(a)))
+      },
+      .Calculate(_, _, _) => case ctx.joined(v) {
+        .Some(j) => return ctx.joined_flags(c, j),
+        .None => {},
       },
       _ => {},
     },
@@ -214,14 +218,74 @@ fn flags(ctx: Context, c: Choosing, v: Value) (Choosing, Vector<Instruction>, Co
   (c.need([v]), [.CmpNumber(size_of(ctx.f.kind_of(v)), of(v), 0)], .Ne)
 }
 
-fn is_comparison(ctx: Context, v: Value) Bool {
+/// Whether `v` is 0 or 1 by the way it is made, so that `And` and `Or` mean what they say.
+fn is_condition(ctx: Context, v: Value) Bool {
   case ctx.made_by[v.id] {
     .Some(op) => case op {
       .Compare(_, _, _) => true,
+      .Calculate(_, _, _) => ctx.joined(v).is_some(),
       _ => false,
     },
     .None => false,
   }
+}
+
+/// Two conditions of which both or one have to hold. The second one is a single comparison, and holds if `last` does after it.
+type Joined = .{ both: Bool, first: Value, a: Value, b: Value, last: Condition }
+
+fn joined(ctx: Context, v: Value) Joined? {
+  (both, x, y) := case try ctx.made_by[v.id] {
+    .Calculate(op, x, y) => case op {
+      .And => (true, x, y),
+      .Or => (false, x, y),
+      _ => return .None,
+    },
+    _ => return .None,
+  }
+  for order in [(x, y), (y, x)] {
+    (first, second) := order
+    case ctx.comparison(second) {
+      .Some(found) => if ctx.is_condition(first) {
+        (a, b, last) := found
+        return .Some(.{ both, first, a, b, last })
+      },
+      .None => {},
+    }
+  }
+  .None
+}
+
+/// The operands of the comparison that `v` is, maybe turned around, and what holds after it if `v` is 1.
+fn comparison(ctx: Context, v: Value) (Value, Value, Condition)? {
+  (how, a, b) := case try ctx.made_by[v.id] {
+    .Compare(how, a, b) => (how, a, b),
+    _ => return .None,
+  }
+  if how == .Equal and ctx.constant(b) == .Some(0) and ctx.is_condition(a) {
+    (c, d, condition) := try ctx.comparison(a)
+    return .Some((c, d, condition.opposite()))
+  }
+  .Some((a, b, condition_of(how, ctx.f.kind_of(a))))
+}
+
+/// The second comparison only happens if the first condition has not decided it. Otherwise the flags become those of the answer.
+fn joined_flags(ctx: Context, c: Choosing, j: Joined) (Choosing, Vector<Instruction>, Condition) {
+  (after, code, first) := ctx.flags(c, j.first)
+  (goes_on, or_else) := if j.both {
+    (first, j.last.opposite())
+  } else {
+    (first.opposite(), j.last)
+  }
+  a := j.a
+  b := j.b
+  (needed, second) := case ctx.f.kind_of(a) {
+    .Float64 => ([a, b], Instruction.Fccmp(of(a), of(b), goes_on, or_else)),
+    kind => case ctx.constant(b).filter(fn(n) { 0 <= n and n < 32 }) {
+      .Some(n) => ([a], .CcmpNumber(size_of(kind), of(a), n, goes_on, or_else)),
+      .None => ([a, b], .Ccmp(size_of(kind), of(a), of(b), goes_on, or_else)),
+    },
+  }
+  (after.need(needed), code.append(second), j.last)
 }
 
 fn compare(ctx: Context, c: Choosing, a: Value, b: Value) (Choosing, Vector<Instruction>) {
@@ -265,7 +329,7 @@ fn compared_with_zero(ctx: Context, v: Value) (Value, Bool)? {
     .Some(op) => case op {
       .Compare(how, a, b) => {
         is_number := ctx.f.kind_of(a) != .Float64
-          and ctx.constant(b) == .Some(0) and !ctx.is_comparison(a)
+          and ctx.constant(b) == .Some(0) and !ctx.is_condition(a)
         cond {
           is_number and how == .Equal => .Some((a, true)),
           is_number and how == .NotEqual => .Some((a, false)),
@@ -295,7 +359,13 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
       (after, bits) := c.between(.General)
       .Ok(after.write(number(.X, bits, x.bits()).append(.Two(.FmovToFloating, d, bits))))
     },
-    .Calculate(op, a, b) => .Ok(ctx.calculate(c, op, size_of(ctx.f.kind_of(a)), d, a, b)),
+    .Calculate(op, a, b) => case ctx.joined(s.results[0]) {
+      .Some(j) => {
+        (after, code, condition) := ctx.joined_flags(c, j)
+        .Ok(after.write(code.append(.Cset(d, condition))))
+      },
+      .None => .Ok(ctx.calculate(c, op, size_of(ctx.f.kind_of(a)), d, a, b)),
+    },
     .CalculateFloat(op, a, b) => .Ok(c.need([a, b]).write([.Floats(floats(op), d, of(a), of(b))])),
     .Convert(op, a) => .Ok(ctx.convert(c, op, s.results[0], a)),
     .Compare(_, _, _) => {

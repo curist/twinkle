@@ -8,12 +8,16 @@ use compiler.codegen.native.arm64.encode.{bytes_of, copy, encode, far_jump, fill
 use compiler.codegen.native.arm64.instructions.{
   Instruction, floating, general, kept_by_calls, operands, zero,
 }
+use compiler.codegen.native.arm64.select.{select}
+use compiler.codegen.native.make_ssa.{make_ssa, program_of}
 use compiler.codegen.native.processor.{
   Allocated, AllocatedBlock, AllocatedStep, Operands, Real, Register,
 }
 use compiler.codegen.native.ssa.{BlockId}
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
 use lib.module.loader
 use lib.source.span
+use tests.helpers.machine_code
 
 // The number of a wanted register in the samples says which real one it gets.
 fn real(n: Int) Real {
@@ -91,6 +95,19 @@ fn samples(register: fn(Int) Register) Vector<(Instruction, String)> {
     (.CmpNumber(.X, x(5), 4095), "cmp x5, #4095"),
     (.CmpNumber(.W, x(6), 0), "cmp w6, #0"),
     (.Fcmp(d(1), d(2)), "fcmp d1, d2"),
+    // The number has the flags N, Z, C and V.
+    (.Ccmp(.X, x(1), x(2), .Lt, .Eq), "ccmp x1, x2, #4, lt"),
+    (.Ccmp(.W, x(3), x(4), .Hi, .Ne), "ccmp w3, w4, #0, hi"),
+    (.CcmpNumber(.X, x(5), 31, .Ge, .Lo), "ccmp x5, #31, #0, ge"),
+    (.CcmpNumber(.W, x(6), 0, .Eq, .Hs), "ccmp w6, #0, #2, eq"),
+    (.CcmpNumber(.X, x(7), 1, .Ne, .Hi), "ccmp x7, #1, #2, ne"),
+    (.CcmpNumber(.X, x(7), 1, .Ne, .Ls), "ccmp x7, #1, #0, ne"),
+    (.CcmpNumber(.X, x(7), 1, .Le, .Lt), "ccmp x7, #1, #8, le"),
+    (.CcmpNumber(.X, x(7), 1, .Le, .Ge), "ccmp x7, #1, #0, le"),
+    (.CcmpNumber(.X, x(7), 1, .Gt, .Le), "ccmp x7, #1, #4, gt"),
+    (.CcmpNumber(.X, x(7), 1, .Lo, .Gt), "ccmp x7, #1, #0, lo"),
+    (.Fccmp(d(1), d(2), .Mi, .Pl), "fccmp d1, d2, #0, mi"),
+    (.Fccmp(d(3), d(4), .Ls, .Mi), "fccmp d3, d4, #8, ls"),
     (.Cset(x(1), .Eq), "cset w1, eq"),
     (.Cset(x(2), .Ne), "cset w2, ne"),
     (.Cset(x(3), .Lt), "cset w3, lt"),
@@ -555,6 +572,71 @@ fn test_registers_and_calls() Result<Void, String> {
   assert.ok(all.contains(floating(31)), "nothing is said about d31")
 }
 
+/// What becomes of a function that asks for the condition, up to the jump. `x`, `y` and `z` are its parameters, the last one a float.
+fn asked(condition: Vector<Instr>) Result<Vector<Instruction>, String> {
+  f := FuncDef.{
+    name: "f",
+    params: [.I64, .I64, .F64],
+    results: [.I64],
+    locals: [],
+    body: condition.append(.If(.Some(.I64), [.I64Const(1)], [.I64Const(2)])),
+  }
+  selected := try select(try make_ssa(f, program_of(machine_code.linked([]))))
+  .Ok(
+    selected.blocks[0].code.flat_map(fn(step) {
+      (what, _) := step
+      case what {
+        .Run(i) => [i],
+        .Together(_) => [],
+      }
+    }),
+  )
+}
+
+// One jump for two comparisons. The number of a value is its place among all that the function makes.
+fn test_two_conditions_need_one_jump() Result<Void, String> {
+  x := Register.Wanted(0)
+  y := Register.Wanted(1)
+  z := Register.Wanted(2)
+  less: Vector<Instr> = [.LocalGet(0), .I64Const(3), .I64LtS]
+  same: Vector<Instr> = [.LocalGet(1), .I64Const(4), .I64Eq]
+  above: Vector<Instr> = [.LocalGet(2), .LocalGet(2), .F64Gt]
+  first := Instruction.CmpNumber(.X, x, 3)
+  for expected, i in [
+    ([less, same, [.I32And]], [first, .CcmpNumber(.X, y, 4, .Lt, .Ne), .JumpIf(.Ne, to(2))]),
+    ([less, same, [.I32Or]], [first, .CcmpNumber(.X, y, 4, .Ge, .Eq), .JumpIf(.Ne, to(2))]),
+    (
+      [less, same, [.I32And, .I32Eqz]],
+      [first, .CcmpNumber(.X, y, 4, .Lt, .Ne), .JumpIf(.Eq, to(2))],
+    ),
+    (
+      [less, same, [.I32Eqz, .I32And]],
+      [first, .CcmpNumber(.X, y, 4, .Lt, .Eq), .JumpIf(.Eq, to(2))],
+    ),
+    ([less, above, [.I32And]], [first, .Fccmp(z, z, .Lt, .Le), .JumpIf(.Le, to(2))]),
+    (
+      [less, same, [.I32And], above, [.I32Or]],
+      [first, .CcmpNumber(.X, y, 4, .Lt, .Ne), .Fccmp(z, z, .Ne, .Gt), .JumpIf(.Le, to(2))],
+    ),
+  ] {
+    (condition, instructions) := expected
+    found := try asked(condition.flat_map(fn(part) { part }))
+    try assert.ok(found == instructions, "sample ${i}")
+  }
+
+  // 32 has no place in the instruction.
+  too_large := try asked(less.concat([.LocalGet(1), .I64Const(32), .I64Eq, .I32And]))
+  assert.ok(
+    too_large.any(fn(i) {
+      case i {
+        .Ccmp(.X, _, _, .Lt, .Ne) => true,
+        _ => false,
+      }
+    }),
+    "no comparison of two registers",
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("arm64")
@@ -563,6 +645,7 @@ pub fn suite() runner.Suite {
     .test("addresses", test_addresses)
     .test("calls are filled in", test_calls_are_filled_in)
     .test("a loop that does nothing", test_a_loop_that_does_nothing)
+    .test("two conditions need one jump", test_two_conditions_need_one_jump)
     .test("registers and calls", test_registers_and_calls)
     .test(
       "registers are replaced where they are listed",

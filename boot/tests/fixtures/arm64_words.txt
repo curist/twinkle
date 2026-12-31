@@ -54,6 +54,18 @@ eb02003f cmp x1, x2
 f13ffcbf cmp x5, #4095
 710000df cmp w6, #0
 1e622020 fcmp d1, d2
+fa42b024 ccmp x1, x2, #4, lt
+7a448060 ccmp w3, w4, #0, hi
+fa5fa8a0 ccmp x5, #31, #0, ge
+7a4008c2 ccmp w6, #0, #2, eq
+fa4118e2 ccmp x7, #1, #2, ne
+fa4118e0 ccmp x7, #1, #0, ne
+fa41d8e8 ccmp x7, #1, #8, le
+fa41d8e0 ccmp x7, #1, #0, le
+fa41c8e4 ccmp x7, #1, #4, gt
+fa4138e0 ccmp x7, #1, #0, lo
+1e624420 fccmp d1, d2, #0, mi
+1e649468 fccmp d3, d4, #8, ls
 1a9f17e1 cset w1, eq
 1a9f07e2 cset w2, ne
 1a9fa7e3 cset w3, lt

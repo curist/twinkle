@@ -250,3 +250,14 @@ pub fn targets(end: End) Vector<BlockId> {
     .Never => [],
   }
 }
+
+/// The same end after blocks have got other numbers, which `new` has by the old ones.
+pub fn renumbered(end: End, new: Vector<Int>) End {
+  to := fn(b: BlockId) { BlockId.{ id: new[b.id] } }
+  case end {
+    .Go(jump) => .Go(.{ to: to(jump.to), args: jump.args }),
+    .Branch(v, yes, no) => .Branch(v, to(yes), to(no)),
+    .Choose(v, blocks, other) => .Choose(v, blocks.map(to), to(other)),
+    _ => end,
+  }
+}

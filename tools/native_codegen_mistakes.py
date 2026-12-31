@@ -16,6 +16,7 @@ REFERENCES, OBJECTS = f'{NATIVE}/references.tw', f'{NATIVE}/objects.tw'
 SHARED = f'{NATIVE}/shared.tw'
 ARRAYS, CALLS = f'{NATIVE}/arrays.tw', f'{NATIVE}/calls.tw'
 MEMORY, PROGRAM = f'{NATIVE}/memory.tw', f'{NATIVE}/program.tw'
+KNOWN = f'{NATIVE}/known_branches.tw'
 PLACE = f'{NATIVE}/place.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
@@ -117,7 +118,19 @@ MISTAKES = [
     ('a register that has a holder counts as free', REGISTERS, 'if other.life.end() > part.life.start() {', 'if other.life.end() < part.life.start() {'),
     ('a label inside hides the one outside for good', MAKING, '.Some(i) => b.labels[label] = i,', '.Some(_) => b.labels = .remove(label),'),
     ('values are not moved behind a branch', REGISTERS, 'd.moved(d.on_the_way(from, number))', '[]'),
+    # Branches that are known
+    ('a known condition leads to the wrong block', KNOWN, 'if n != 0 {', 'if n == 0 {'),
+    ('a condition that something else needs is skipped', KNOWN, 'uses[f.blocks[at].params[0].id] != 1', 'false'),
+    ('a number of 64 bits becomes a condition', KNOWN, 'f.kind_of(b.params[0]) != .Int32', 'false'),
+    ('a condition that is turned around stays as it was', KNOWN, '.Some(.{ yes: no, no: yes })', '.Some(.{ yes, no })'),
+    ('a block that nothing leads to stays', KNOWN, 'is_reached := Vector.make(f.blocks.len(), false)', 'is_reached := Vector.make(f.blocks.len(), true)'),
+    ('the start of a loop is skipped', KNOWN, 'if jump.to.id <= at {', 'if jump.to.id < 0 {'),
     # arm64
+    ('the second comparison comes when the first one has decided', SELECT, '(first, j.last.opposite())', '(first.opposite(), j.last.opposite())'),
+    ('`or` is taken for `and`', SELECT, '.Or => (false, x, y)', '.Or => (true, x, y)'),
+    ('a comparison that is turned around stays as it was', SELECT, '.Some((c, d, condition.opposite()))', '.Some((c, d, condition))'),
+    ('a number that is too large goes into a comparison', SELECT, 'n < 32', 'n < 64'),
+    ('the flags are those of the opposite', ENCODE, '.Le => 4,', '.Le => 0,'),
     ('a call leaves a register alone that it destroys', INSTRUCTIONS, 'destroys: destroyed_by_calls', 'destroys: destroyed_by_calls.drop(8)'),
     ('`movk` only writes', INSTRUCTIONS, '.{ reads: [], changes: [d], writes: [], destroys: [] }', 'made(d, [])'),
     ('an operand is not listed', INSTRUCTIONS, '.Msub(_, d, a, b, c) => made(d, [a, b, c])', '.Msub(_, d, a, b, _) => made(d, [a, b])'),

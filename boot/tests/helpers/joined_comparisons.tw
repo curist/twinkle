@@ -1,0 +1,197 @@
+//! Two comparisons of which both or one have to hold, for each comparison of Wasm. The answer is used for a jump, as a number, and turned
+//! around.
+
+use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+use tests.helpers.casts.{Expected}
+
+/// A comparison, and what it says of two numbers.
+type Sample<T> = (Instr, fn(T, T) Bool)
+
+ints: Vector<Sample<Int>> = [
+  (.I64Eq, fn(a, b) { a == b }),
+  (.I64Ne, fn(a, b) { a != b }),
+  (.I64LtS, fn(a, b) { a < b }),
+  (.I64GtS, fn(a, b) { a > b }),
+  (.I64LeS, fn(a, b) { a <= b }),
+  (.I64GeS, fn(a, b) { a >= b }),
+  (.I64LtU, fn(a, b) { without_sign(a) < without_sign(b) }),
+]
+
+halves: Vector<Sample<Int>> = [
+  (.I32LtU, fn(a, b) { without_sign(a) < without_sign(b) }),
+  (.I32GtU, fn(a, b) { without_sign(a) > without_sign(b) }),
+  (.I32LeU, fn(a, b) { without_sign(a) <= without_sign(b) }),
+  (.I32GeU, fn(a, b) { without_sign(a) >= without_sign(b) }),
+]
+
+floats: Vector<Sample<Float>> = [
+  (.F64Eq, fn(a, b) { a == b }),
+  (.F64Ne, fn(a, b) { a != b }),
+  (.F64Lt, fn(a, b) { a < b }),
+  (.F64Gt, fn(a, b) { a > b }),
+  (.F64Le, fn(a, b) { a <= b }),
+  (.F64Ge, fn(a, b) { a >= b }),
+]
+
+// The only negative one is -1, which is larger than all others.
+fn without_sign(n: Int) Int {
+  if n < 0 {
+    1000
+  } else {
+    n
+  }
+}
+
+// ── The functions ──────────────────────────────────────────────────────
+
+/// -1, 2, 3 or 4 by a number from 0 to 3.
+fn picked(i: Vector<Instr>) Vector<Instr> {
+  [Instr.I64Const(-1)]
+    .concat(i)
+    .concat([.I64Const(1), .I64Add])
+    .concat(i)
+    .concat([.I64Eqz, .Select])
+}
+
+/// The same as a float, and NaN in place of -1.
+fn picked_float(i: Vector<Instr>) Vector<Instr> {
+  [Instr.F64Const(0.0), .F64Const(0.0), .F64Div]
+    .concat(i)
+    .concat([.I64Const(1), .I64Add, .F64ConvertI64S])
+    .concat(i)
+    .concat([.I64Eqz, .Select])
+}
+
+// Locals: the argument, the two numbers of the kind, and 3, which the code generator does not see through.
+fn function(
+  name: String,
+  ty: ValType,
+  pick: fn(Vector<Instr>) Vector<Instr>,
+  three: Instr,
+  one: Instr,
+  two: Instr,
+) FuncDef {
+  first: Vector<Instr> = [.LocalGet(1), three, one]
+  second: Vector<Instr> = [.LocalGet(2), three, two]
+  hidden: Vector<Instr> = [.LocalGet(2), .LocalGet(3), two]
+  both := first.concat(second).append(.I32And)
+  either := first.concat(second).append(.I32Or)
+  jump := fn(condition: Vector<Instr>) {
+    condition.append(.If(.Some(.I64), [.I64Const(1)], [.I64Const(0)]))
+  }
+  number := fn(condition: Vector<Instr>) { condition.append(.I64ExtendI32U) }
+  answers := [
+    jump(both),
+    jump(either),
+    number(both),
+    number(either),
+    jump(both.append(.I32Eqz)),
+    jump(either.append(.I32Eqz)),
+    jump(first.concat(hidden).append(.I32And)),
+    jump(first.append(.I32Eqz).concat(second).append(.I32Eqz).append(.I32And)),
+    jump(both.concat(hidden).append(.I32Or)),
+    // As the compiler writes `and` and `or`, if the second part may not always run.
+    jump(first.append(.If(.Some(.I32), second, [.I32Const(0)]))),
+    jump(first.append(.If(.Some(.I32), [.I32Const(1)], second))),
+    jump(first.append(.If(.Some(.I32), second, [.I32Const(0)])).append(.I32Eqz)),
+  ]
+  body := pick([.LocalGet(0), .I64Const(4), .I64DivS])
+    .append(.LocalSet(1))
+    .concat(pick([.LocalGet(0), .I64Const(4), .I64RemS]))
+    .append(.LocalSet(2))
+    .concat(pick([.LocalGet(0), .I64Const(0), .I64Mul, .I64Const(2), .I64Add]))
+    .append(.LocalSet(3))
+    .append(.I64Const(0))
+  for a in answers {
+    body = .concat([.I64Const(2), .I64Mul]).concat(a).append(.I64Add)
+  }
+  .{ name, params: [.I64], results: [.I64], locals: [ty, ty, ty], body }
+}
+
+fn answer(first: Bool, second: Bool) Int {
+  [
+    first and second,
+    first or second,
+    first and second,
+    first or second,
+    !(first and second),
+    !(first or second),
+    first and second,
+    !first and !second,
+    second,
+    first and second,
+    first or second,
+    !(first and second),
+  ].fold(
+    0,
+    fn(all, a) { 2 * all
+      + if a {
+        1
+      } else {
+        0
+      } },
+  )
+}
+
+/// Each comparison comes second once, behind the one before it in the list.
+fn all_of<T>(
+  kind: String,
+  samples: Vector<Sample<T>>,
+  values: Vector<T>,
+  make: fn(String, Instr, Instr) FuncDef,
+) Vector<(FuncDef, Vector<Expected>)> {
+  collect sample, i in samples {
+    (one, holds_first) := samples[(i + samples.len() - 1) % samples.len()]
+    (two, holds_second) := sample
+    name := "joined ${kind} ${i}"
+    calls := collect n in 0..16 {
+      Expected.{
+        function: name,
+        value: n,
+        gives: .Some(
+          answer(holds_first(values[n / 4], values[2]), holds_second(values[n % 4], values[2])),
+        ),
+      }
+    }
+    (make(name, one, two), calls)
+  }
+}
+
+all := all_of(
+  "ints",
+  ints,
+  [-1, 2, 3, 4],
+  fn(name, one, two) {
+    function(name, .I64, picked, .I64Const(3), one, two)
+  },
+)
+  .concat(
+    all_of(
+      "halves",
+      halves,
+      [-1, 2, 3, 4],
+      fn(name, one, two) {
+        function(name, .I32, fn(i) { picked(i).append(.I32WrapI64) }, .I32Const(3), one, two)
+      },
+    ),
+  )
+  .concat(
+    all_of(
+      "floats",
+      floats,
+      [0.0 / 0.0, 2.0, 3.0, 4.0],
+      fn(name, one, two) {
+        function(name, .F64, picked_float, .F64Const(3.0), one, two)
+      },
+    ),
+  )
+
+pub functions: Vector<FuncDef> = all.map(fn(f) {
+  (function, _) := f
+  function
+})
+
+pub calls: Vector<Expected> = all.flat_map(fn(f) {
+  (_, calls) := f
+  calls
+})

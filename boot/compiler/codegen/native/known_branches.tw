@@ -1,0 +1,187 @@
+//! Lets a jump go straight on if it leads to a block that only asks for a value, and the jump brings a number for it.
+//!
+//! ```text
+//!   b1: go b3(1)                        b1: go b4
+//!   b2: c = compare ..; go b3(c)        b2: c = compare ..; branch c, b4, b5
+//!   b3(x): branch x, b4, b5
+//! ```
+//!
+//! That is what `a or b` and `a and b` become in Wasm: a number, and then a question for it. `b3` is gone afterwards. Nothing else may
+//! use `x`, since on the new ways nobody makes it.
+
+use compiler.codegen.native.ssa.{Block, BlockId, End, Function, Value}
+
+/// A block that only asks for its parameter, and where it leads if that is not 0, or else.
+type Question = .{ yes: BlockId, no: BlockId }
+
+/// The end of a block, with the numbers that blocks had before.
+type Way = {
+  Same(End),
+  // Asks for the value itself. The ways to both blocks need a block each, since others lead there too.
+  Asks(Value, Question),
+}
+
+pub fn without_known_branches(f: Function) Function {
+  questions := questions_in(f)
+  if questions.len() == 0 {
+    return f
+  }
+  numbers := constants(f)
+  ways: Vector<Way> = f.blocks.map(fn(b) { way_of(b.end, questions, numbers) })
+
+  // A question that every jump knows the answer to leaves one of its ways unused. Blocks come after one that leads to them.
+  is_reached := Vector.make(f.blocks.len(), false)
+  is_reached[0] = true
+  place := Vector.make(f.blocks.len(), 0)
+  next := 0
+  for way, at in ways {
+    if !is_reached[at] {
+      continue
+    }
+    place[at] = next
+    next = .inc()
+    to := case way {
+      .Same(end) => end.targets(),
+      .Asks(_, q) => {
+        next = next + 2
+        [q.yes, q.no]
+      },
+    }
+    for b in to {
+      is_reached[b.id] = true
+    }
+  }
+
+  blocks: Vector<Block> = []
+  for way, at in ways {
+    if !is_reached[at] {
+      continue
+    }
+    b := f.blocks[at]
+    case way {
+      .Same(end) => {
+        b.end = end.renumbered(place)
+        blocks = .append(b)
+      },
+      .Asks(v, q) => {
+        b.end = .Branch(v, .{ id: place[at] + 1 }, .{ id: place[at] + 2 })
+        blocks = .append(b)
+        for to in [q.yes, q.no] {
+          end := End.Go(.{ to: .{ id: place[to.id] }, args: [] })
+          blocks = .append(.{ params: [], steps: [], end, span: b.span })
+        }
+      },
+    }
+  }
+  f.blocks = blocks
+  f
+}
+
+fn way_of(end: End, questions: Dict<Int, Question>, numbers: Dict<Int, Int>) Way {
+  case end {
+    .Go(jump) => case questions.get(jump.to.id) {
+      .Some(q) => {
+        v := jump.args[0]
+        case numbers.get(v.id) {
+          .Some(n) => .Same(
+            .Go(
+              .{
+                to: if n != 0 {
+                  q.yes
+                } else {
+                  q.no
+                },
+                args: [],
+              },
+            ),
+          ),
+          .None => .Asks(v, q),
+        }
+      },
+      .None => .Same(end),
+    },
+    _ => .Same(end),
+  }
+}
+
+fn constants(f: Function) Dict<Int, Int> {
+  found: Dict<Int, Int> = Dict.new()
+  for b in f.blocks {
+    for s in b.steps {
+      case s.op {
+        .ConstInt(n) => found[s.results[0].id] = n,
+        _ => {},
+      }
+    }
+  }
+  found
+}
+
+/// By the number of the block, those that at least one jump has a number for.
+fn questions_in(f: Function) Dict<Int, Question> {
+  found: Dict<Int, Question> = Dict.new()
+  for b, at in f.blocks {
+    case question(f, b) {
+      .Some(q) => found[at] = q,
+      .None => {},
+    }
+  }
+  if found.len() == 0 {
+    return found
+  }
+
+  uses := Vector.make(f.kinds.len(), 0)
+  numbers := constants(f)
+  has_number: Dict<Int, Bool> = Dict.new()
+  for b, at in f.blocks {
+    for s in b.steps {
+      for v in s.op.used() {
+        uses[v.id] = .inc()
+      }
+    }
+    for v in b.end.used_at_end() {
+      uses[v.id] = .inc()
+    }
+    case b.end {
+      .Go(jump) => if found.has(jump.to.id) {
+        // The start of a loop has to stay its only entry.
+        if jump.to.id <= at {
+          found = .remove(jump.to.id)
+        } else if numbers.has(jump.args[0].id) {
+          has_number[jump.to.id] = true
+        }
+      },
+      _ => {},
+    }
+  }
+  for at in found.keys() {
+    if !has_number.has(at) or uses[f.blocks[at].params[0].id] != 1 {
+      found = .remove(at)
+    }
+  }
+  found
+}
+
+/// The steps may only turn the parameter around, which is a comparison with 0.
+fn question(f: Function, b: Block) Question? {
+  // Whoever brings the value asks for it instead, and a branch only takes an `Int32`.
+  if b.params.len() != 1 or f.kind_of(b.params[0]) != .Int32 {
+    return .None
+  }
+  x := b.params[0]
+  case b.end {
+    .Branch(v, yes, no) => cond {
+      b.steps.len() == 0 and v == x => .Some(.{ yes, no }),
+      b.steps.len() == 2 and b.steps[1].results == [v] => case b.steps[0].op {
+        .ConstInt(0) => if b.steps[1].op == .Compare(.Equal, x, b.steps[0].results[0]) {
+          .Some(.{ yes: no, no: yes })
+        } else {
+          .None
+        },
+        _ => .None,
+      },
+      _ => .None,
+    },
+    _ => .None,
+  }
+}

@@ -466,6 +466,12 @@ pub fn word(i: Instruction, distance: fn(BlockId) Int) Int {
     .Cmp(size, a, b) => wide(size) | 0x6B00001F | no(b) << 16 | no(a) << 5,
     .CmpNumber(size, a, n) => wide(size) | 0x7100001F | n << 10 | no(a) << 5,
     .Fcmp(a, b) => 0x1E602000 | no(b) << 16 | no(a) << 5,
+    .Ccmp(size, a, b, c, or_else) => wide(size)
+      | 0x7A400000 | no(b) << 16 | code(c) << 12 | no(a) << 5 | flags_for(or_else),
+    .CcmpNumber(size, a, n, c, or_else) => wide(size)
+      | 0x7A400800 | n << 16 | code(c) << 12 | no(a) << 5 | flags_for(or_else),
+    .Fccmp(a, b, c, or_else) => 0x1E600400
+      | no(b) << 16 | code(c) << 12 | no(a) << 5 | flags_for(or_else),
     // `csinc` of two zeros, which adds 1 if the condition is false.
     .Cset(d, c) => 0x1A9F07E0 | code(c.opposite()) << 12 | no(d),
     .Csel(size, d, a, b, c) => wide(size)
@@ -540,6 +546,24 @@ fn code(c: Condition) Int {
     .Lt => 11,
     .Gt => 12,
     .Le => 13,
+  }
+}
+
+/// The flags N, Z, C and V, from the highest bit on, with which the condition holds.
+fn flags_for(c: Condition) Int {
+  case c {
+    .Eq => 4,
+    .Ne => 0,
+    .Hs => 2,
+    .Lo => 0,
+    .Mi => 8,
+    .Pl => 0,
+    .Hi => 2,
+    .Ls => 0,
+    .Ge => 0,
+    .Lt => 8,
+    .Gt => 0,
+    .Le => 4,
   }
 }
 
