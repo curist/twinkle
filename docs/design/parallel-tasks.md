@@ -18,7 +18,7 @@ at the same time, as Go does. Wasm keeps one core, and the language promises nei
   only every few thousand rounds, and cost something in short recursive functions.
 - **What a thread needs all the time is at the end of the stack in use**, found from the stack pointer. No thread-local variables, so nothing
   to go wrong when a task moves.
-- **First version simple:** one queue and one lock, one thread marks while all others stand still.
+- **First version simple:** one queue and one lock. A collection stops all threads, and in a large heap they help to mark, see [parallel-marking.md](parallel-marking.md).
 - **`Task` and `Channel` hold their state themselves**, no tables by number. This frees what nobody can reach, works with one thread now, and
   stays as it is with several.
 - A program that never spawns a task pays nothing: no checks and no atomic operations are compiled into it.
