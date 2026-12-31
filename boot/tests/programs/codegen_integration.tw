@@ -500,7 +500,7 @@ test "the runtime alone has only a start section" {
 // ── Checked narrowing tests ─────────────────────────────────────────
 test "a vector index is compared once, without a sign" {
   // The index is compared with all of its 64 bits, and only then cut to 32.
-  // tests/language/number_rules.tw has what comes out.
+  // tests/programs/number_rules.tw has what comes out.
   wat := try codegen_harness.user_func_wat(
     "fn at(xs: Vector<String>, i: Int) String { xs[i] }\nprintln(at([\"a\", \"b\"], 1))\n",
     "at",
