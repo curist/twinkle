@@ -171,8 +171,8 @@ EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
 #
 # It also seems to lose a signal, very rarely: a program is not told that one it has started has ended, and waits forever, with all
 # signals blocked, which we never do. A few lines of plain C (posix_spawn, and a handler for SIGCHLD that writes to a pipe) got stuck like
-# that as well, once in some hundred rounds. QEMU, in a container for ARM, did not in thousands. So a check that ends with a timeout in a
-# program that starts others has to run again, there or on a real processor, as on GitHub.
+# that as well, once in some hundred rounds. So a check that ends with a timeout in a program that starts others has to run again, or on
+# a real processor, as on GitHub.
 ROSETTA = EMULATED and PROCESSOR == 'x86_64'
 ROSETTA_ENDS_IT = b'', None, 128 + signal.SIGSEGV
 OTHER_START = (r'\(uintptr_t\)\(end\) - 24\)', '(uintptr_t)(end) - 40)')
