@@ -63,6 +63,15 @@ It also does not know the types that a function like `printf` wants behind its n
 - **The trace of an error** starts at the call in the Twinkle file. The generated function has no place in the program, so it is left out like every function of a library.
 - **Text** can be `const char *` or `const unsigned char *`, which libraries use without a difference in meaning. A function that writes to its parameter takes no `String`.
 
+### What the SQLite example missed
+
+Agreed with the author, to be built after the C backend is in `main`:
+
+- **Constants of a header,** such as `row: Int from "SQLITE_ROW"` in an `extern "c"` block. Now a program copies the number, and nobody compares it. Clang gives the value, in the same step
+  that compares the declarations, see below.
+- **A function in `@std.buffer` that copies bytes from an address of C,** also up to the zero at the end. Now each library declares `memcpy` for itself.
+- **`Void` has a text,** so that `assert.equal` takes a `Result<Void, E>`. This one has nothing to do with C.
+
 ### Without generated C
 
 The native code generator has no C for clang to look at, but declarations are to be compared with the header there too. LuaJIT does not do this: the author copies the
