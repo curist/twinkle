@@ -1,0 +1,70 @@
+//! Machine code for tests, with a check after each step.
+
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.arm64.instructions.{Instruction, kept_by_calls}
+use compiler.codegen.native.check_registers.{check_registers}
+use compiler.codegen.native.check_ssa.{check_ssa}
+use compiler.codegen.native.make_ssa.{Signatures, make_ssa, signatures}
+use compiler.codegen.native.processor.{Processor}
+use compiler.codegen.native.registers.{allocate}
+use compiler.codegen.native.ssa.{Function}
+use compiler.codegen.wasm_ir.{FuncDef}
+
+/// Functions that only call each other, without types and globals.
+pub fn linked(funcs: Vector<FuncDef>) LinkedModule {
+  .{
+    types: [],
+    imports: [],
+    funcs,
+    globals: [],
+    tables: [],
+    elems: [],
+    exports: [],
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .None,
+    extern_meta: [],
+    export_meta: [],
+    c_functions: Dict.new(),
+    switches: .AtWaits,
+    debug_files: [],
+  }
+}
+
+pub fn in_ssa(funcs: Vector<FuncDef>) Result<Vector<Function>, String> {
+  known := signatures(linked(funcs))
+  .Ok(
+    collect f in funcs {
+      try make_ssa(f, known)
+    },
+  )
+}
+
+/// Goes through all steps up to the bytes, or says which one has made a mistake.
+pub fn check<I>(p: Processor<I>, functions: Vector<Function>) Result<Void, String> {
+  signatures: Signatures = Dict.new()
+  for f in functions {
+    signatures[f.name] = f.signature()
+  }
+  for f in functions {
+    try check_ssa(f, signatures)
+    selected := try p.select(f)
+    try check_registers(selected, allocate(p, selected), p.operands)
+  }
+  .Ok
+}
+
+/// Fewer registers, so that more has to go to the stack.
+pub fn with_only<I>(p: Processor<I>, general: Int, floating: Int) Processor<I> {
+  p.free = .filter(fn(r) { r.class == .General }).take(general).concat(
+    p.free.filter(fn(r) { r.class == .Floating }).take(floating),
+  )
+  p
+}
+
+/// Only those that a function has to give back as they were.
+pub fn only_kept(p: Processor<Instruction>) Processor<Instruction> {
+  p.free = kept_by_calls
+  p
+}

@@ -1,0 +1,398 @@
+//! Random functions of numbers, as the instructions that come from the linker. The same seed gives the same ones.
+//!
+//! They end after a short time and never trap, so that Wasm can run all of them in one program. A result does not show which NaN it is, since
+//! processors differ there.
+
+use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+
+/// Where a random choice comes from. Each choice at a place has a number of its own, so nothing has to be handed back.
+type Dice = .{ seed: Int }
+
+/// Another one, for a part of what is made here.
+fn part(d: Dice, n: Int) Dice {
+  x := (d.seed ^ (d.seed >> 29 & 0x7FFFFFFFF) + n + 1) * 6364136223846793005 + 1442695040888963407
+  .{ seed: x ^ x >> 32 & 0xFFFFFFFF }
+}
+
+fn roll(d: Dice, n: Int, sides: Int) Int {
+  (d.part(1000 + n).seed >> 20 & 0x3FFFFFFF) % sides
+}
+
+fn pick<T>(d: Dice, n: Int, xs: Vector<T>) T {
+  xs[d.roll(n, xs.len())]
+}
+
+type Context = .{
+  // Of all variables. The last ones count for loops, one for each depth, and nothing else sets them.
+  types: Vector<ValType>,
+  counters: Int,
+  callees: Vector<FuncDef>,
+}
+
+/// How deep the code is nested, with how many loops, and the labels of blocks around, which a jump may leave.
+type Around = .{ depth: Int, loops: Int, labels: Vector<String> }
+
+numbers: Vector<ValType> = [.I64, .I64, .I32, .F64]
+
+/// What the last function of each group takes. It gives a number of 64 bits.
+pub params: Vector<ValType> = [.I64, .I64, .F64, .I32]
+
+/// Functions in groups of three. Each one can call those of its group that come before.
+pub fn random_functions(seed: Int, groups: Int) Vector<FuncDef> {
+  out: Vector<FuncDef> = []
+  for i in 0..3 * groups {
+    dice := Dice.{ seed }.part(i)
+    before := out.slice(i / 3 * 3, i)
+    out = .append(
+      if i % 3 == 2 {
+        function(dice, "f${i}", params, .I64, before)
+      } else {
+        own := collect k in 0..dice.roll(0, 8) {
+          dice.pick(10 + k, numbers)
+        }
+        function(dice, "f${i}", own, dice.pick(1, numbers), before)
+      },
+    )
+  }
+  out
+}
+
+fn function(
+  d: Dice,
+  name: String,
+  params: Vector<ValType>,
+  result: ValType,
+  callees: Vector<FuncDef>,
+) FuncDef {
+  // Often more than there are registers.
+  more := collect i in 0..d.roll(2, 40) {
+    d.pick(100 + i, numbers)
+  }
+  locals := [ValType.I64, .I32, .F64].concat(more)
+  counters := params.len() + locals.len()
+  ctx := Context.{ types: params.concat(locals).concat(Vector.make(4, .I32)), counters, callees }
+  body: Vector<Instr> = []
+  for i in params.len()..counters {
+    body = .concat(ctx.expression(d.part(i), ctx.types[i], 1)).append(.LocalSet(i))
+  }
+  around := Around.{ depth: 0, loops: 0, labels: [] }
+  body = .concat(ctx.statements(d.part(200), around, 6))
+  .{
+    name,
+    params,
+    results: [result],
+    locals: ctx.types.drop(params.len()),
+    body: body.concat(ctx.end(d.part(201), result)),
+  }
+}
+
+fn variables(ctx: Context, ty: ValType) Vector<Int> {
+  collect i in 0..ctx.counters {
+    if ctx.types[i] != ty {
+      continue
+    }
+    i
+  }
+}
+
+fn bits_of(x: Int) Vector<Instr> {
+  // Every NaN gives the same number.
+  [.LocalGet(x), .I64ReinterpretF64, .I64Const(77), .LocalGet(x), .LocalGet(x), .F64Eq, .Select]
+}
+
+/// The result, which all variables are part of.
+fn end(ctx: Context, d: Dice, result: ValType) Vector<Instr> {
+  case d.roll(0, 5) {
+    0 => {
+      // A call at the end.
+      for f in ctx.callees {
+        if f.results[0] == result {
+          return ctx.arguments(d, f, 1).append(.ReturnCall(f.name))
+        }
+      }
+    },
+    1 => return ctx.expression(d.part(1), result, 4),
+    _ => {},
+  }
+  sum: Vector<Instr> = [.I64Const(d.seed)]
+  for i in 0..ctx.types.len() {
+    part: Vector<Instr> = case ctx.types[i] {
+      .I64 => [.LocalGet(i)],
+      .I32 => [.LocalGet(i), .I64ExtendI32S],
+      _ => bits_of(i),
+    }
+    sum = .concat([.I64Const(31), .I64Mul]).concat(part).append(.I64Add)
+  }
+  sum.concat(case result {
+    .I64 => [],
+    .I32 => [.I32WrapI64],
+    _ => [.F64ConvertI64S],
+  })
+}
+
+fn arguments(ctx: Context, d: Dice, f: FuncDef, depth: Int) Vector<Instr> {
+  out: Vector<Instr> = []
+  for ty, i in f.params {
+    out = .concat(ctx.expression(d.part(50 + i), ty, depth))
+  }
+  out
+}
+
+// ── Statements ─────────────────────────────────────────────────────────
+fn statements(ctx: Context, d: Dice, around: Around, most: Int) Vector<Instr> {
+  out: Vector<Instr> = []
+  for i in 0..d.roll(0, most) + 1 {
+    out = .concat(ctx.statement(d.part(i), around))
+  }
+  out
+}
+
+fn inside(around: Around, label: String?) Around {
+  .{
+    depth: around.depth + 1,
+    loops: around.loops,
+    labels: case label {
+      .Some(l) => around.labels.append(l),
+      .None => around.labels,
+    },
+  }
+}
+
+fn statement(ctx: Context, d: Dice, around: Around) Vector<Instr> {
+  label := "l${around.depth}"
+  condition := ctx.expression(d.part(0), .I32, 2)
+
+  // Deep enough: only plain ones.
+  kinds := if around.depth < 4 {
+    12
+  } else {
+    5
+  }
+  case d.roll(0, kinds) {
+    0 => {
+      // Two or three variables change places.
+      ty := d.pick(1, numbers)
+      all := ctx.variables(ty)
+      a := d.pick(2, all)
+      b := d.pick(3, all)
+      c := d.pick(4, all)
+      [.LocalGet(a), .LocalGet(b), .LocalGet(c), .LocalSet(a), .LocalSet(c), .LocalSet(b)]
+    },
+    5 => condition.append(
+      .If(
+        .None,
+        ctx.statements(d.part(1), inside(around, .None), 3),
+        ctx.statements(d.part(2), inside(around, .None), 3),
+      ),
+    ),
+    6 => condition.append(.If(.None, ctx.statements(d.part(1), inside(around, .None), 3), [])),
+    7 => {
+      // A block that can be left from anywhere inside.
+      [.Block(label, .None, ctx.statements(d.part(1), inside(around, .Some(label)), 5))]
+    },
+    8 => ctx.loop(d, around),
+    9 => ctx.loop(d, around),
+    10 => {
+      if around.labels.len() == 0 {
+        return []
+      }
+      to := d.pick(1, around.labels)
+      if d.roll(2, 2) == 0 {
+        condition.append(.BrIf(to))
+      } else {
+        condition.append(
+          .If(.None, ctx.statements(d.part(1), inside(around, .None), 2).append(.Br(to)), []),
+        )
+      }
+    },
+    11 => {
+      // A choice between the ends of blocks.
+      inner := "${label}a"
+      choice: Vector<Instr> = condition.concat([
+        .I32Const(3),
+        .I32And,
+        .BrTable([inner, label, inner], label),
+      ])
+      [
+        .Block(
+          label,
+          .None,
+          [Instr.Block(inner, .None, choice)].concat(
+            ctx.statements(d.part(1), inside(around, .Some(label)), 3),
+          ),
+        ),
+      ]
+    },
+    _ => {
+      ty := d.pick(1, numbers)
+      ctx.expression(d.part(1), ty, 4).append(.LocalSet(d.pick(2, ctx.variables(ty))))
+    },
+  }
+}
+
+fn loop(ctx: Context, d: Dice, around: Around) Vector<Instr> {
+  if around.loops == 3 {
+    return []
+  }
+  counter := ctx.counters + around.loops
+  again := "again${around.depth}"
+
+  // `break` and `continue`: out of the loop, and to its end.
+  break_label := "l${around.depth}"
+  body_label := "c${around.depth}"
+  within := Around.{
+    depth: around.depth + 1,
+    loops: around.loops + 1,
+    labels: around.labels.concat([break_label, body_label]),
+  }
+  count: Vector<Instr> = [.LocalGet(counter), .I32Const(1), .I32Sub, .LocalTee(counter)]
+  body: Vector<Instr> = [.Block(body_label, .None, ctx.statements(d.part(1), within, 4))]
+  [
+    .I32Const(d.roll(1, 6) + 1),
+    .LocalSet(counter),
+    .Block(break_label, .None, [.Loop(again, .None, body.concat(count).append(.BrIf(again)))]),
+  ]
+}
+
+// ── Expressions ────────────────────────────────────────────────────────
+fn constant(d: Dice, ty: ValType) Instr {
+  n := d.pick(
+    0,
+    [
+      0,
+      1,
+      -1,
+      2,
+      7,
+      255,
+      4095,
+      4096,
+      -4096,
+      65535,
+      65536,
+      0x7FFFFFFF,
+      -0x80000000,
+      0x123456789ABCDEF,
+      -0x100000001,
+      d.seed,
+    ],
+  )
+  case ty {
+    .I64 => .I64Const(n),
+    .I32 => .I32Const(n << 32 >> 32),
+    _ => .F64Const(
+      d.pick(
+        0,
+        [
+          0.0,
+          -0.0,
+          1.0,
+          -1.5,
+          0.1,
+          1000000.25,
+          -123456789.5,
+          1.0 / 0.0,
+          0.0 / 0.0,
+          d.seed.to_float(),
+        ],
+      ),
+    ),
+  }
+}
+
+compare_ints: Vector<Instr> = [.I64Eq, .I64Ne, .I64LtS, .I64GtS, .I64LeS, .I64GeS, .I64LtU]
+compare_small: Vector<Instr> = [
+  .I32Eq,
+  .I32Ne,
+  .I32LtS,
+  .I32GtS,
+  .I32LeS,
+  .I32GeS,
+  .I32LtU,
+  .I32GtU,
+  .I32LeU,
+  .I32GeU,
+]
+compare_floats: Vector<Instr> = [.F64Eq, .F64Ne, .F64Lt, .F64Gt, .F64Le, .F64Ge]
+of_ints: Vector<Instr> = [
+  .I64Add,
+  .I64Sub,
+  .I64Mul,
+  .I64And,
+  .I64Or,
+  .I64Xor,
+  .I64Shl,
+  .I64ShrS,
+  .I64ShrU,
+]
+of_small: Vector<Instr> = [.I32Add, .I32Sub, .I32Mul, .I32And, .I32Or, .I32Xor, .I32Shl, .I32ShrU]
+of_floats: Vector<Instr> = [.F64Add, .F64Sub, .F64Mul, .F64Div, .F64Min, .F64Max]
+of_one_float: Vector<Instr> = [.F64Neg, .F64Abs, .F64Ceil, .F64Floor, .F64Trunc, .F64Sqrt]
+
+fn expression(ctx: Context, d: Dice, ty: ValType, depth: Int) Vector<Instr> {
+  if depth == 0 or d.roll(0, 5) == 0 {
+    return if d.roll(1, 4) == 0 {
+      [d.constant(ty)]
+    } else {
+      [.LocalGet(d.pick(2, ctx.variables(ty)))]
+    }
+  }
+  sub := fn(n: Int, ty: ValType) { ctx.expression(d.part(n), ty, depth - 1) }
+  two := fn(ty: ValType) { sub(1, ty).concat(sub(2, ty)) }
+
+  // What all kinds have.
+  case d.roll(3, 12) {
+    0 => return sub(3, .I32).append(.If(.Some(ty), sub(1, ty), sub(2, ty))),
+    1 => return two(ty).concat(sub(3, .I32)).append(.Select),
+    2 => {
+      for f in ctx.callees {
+        if f.results[0] == ty and depth == 4 {
+          return ctx.arguments(d, f, 1).append(.Call(f.name))
+        }
+      }
+    },
+    3 => {
+      // The value, and a jump that brings another one.
+      label := "e${depth}"
+      return [
+        .Block(
+          label,
+          .Some(ty),
+          sub(1, ty).concat(sub(3, .I32)).concat([.BrIf(label), .Drop]).concat(sub(2, ty)),
+        ),
+      ]
+    },
+    _ => {},
+  }
+  case ty {
+    .I64 => case d.roll(4, 12) {
+      0 => sub(1, .I32).append(.I64ExtendI32S),
+      1 => sub(1, .I32).append(.I64ExtendI32U),
+      // Divisors that are neither 0 nor -1.
+      2 => two(.I64).concat([.I64Const(255), .I64And, .I64Const(1), .I64Or, .I64DivS]),
+      3 => two(.I64).concat([.I64Const(255), .I64And, .I64Const(1), .I64Or, .I64RemS]),
+      4 => sub(1, .I64).concat([.I64Const(d.roll(5, 100) + 2), .I64DivS]),
+      5 => sub(1, .I64).concat([.F64ConvertI64S, .F64Const(3.0), .F64Div, .I64TruncF64S]),
+      6 => sub(1, .I64).concat([d.constant(.I64), d.pick(6, of_ints)]),
+      _ => two(.I64).append(d.pick(6, of_ints)),
+    },
+    .I32 => case d.roll(4, 12) {
+      0 => sub(1, .I32).append(.I32Eqz),
+      1 => sub(1, .I64).append(.I64Eqz),
+      2 => sub(1, .I64).append(.I32WrapI64),
+      3 => two(.I64).append(d.pick(6, compare_ints)),
+      4 => two(.I32).append(d.pick(6, compare_small)),
+      5 => two(.F64).append(d.pick(6, compare_floats)),
+      6 => two(.I32).concat([.I32Const(255), .I32And, .I32Const(1), .I32Or, .I32DivS]),
+      7 => two(.I32).concat([.I32Const(255), .I32And, .I32Const(1), .I32Or, .I32RemS]),
+      8 => sub(1, .I32).concat([d.constant(.I32), d.pick(6, compare_small)]),
+      _ => two(.I32).append(d.pick(6, of_small)),
+    },
+    _ => case d.roll(4, 8) {
+      0 => sub(1, .I64).append(.F64ConvertI64S),
+      1 => sub(1, .I64).append(.F64ReinterpretI64),
+      2 => sub(1, .F64).append(d.pick(6, of_one_float)),
+      _ => two(.F64).append(d.pick(6, of_floats)),
+    },
+  }
+}

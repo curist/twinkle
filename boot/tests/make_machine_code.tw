@@ -1,0 +1,157 @@
+// Writes files for tools/native/machine_code_check.py, which describes them.
+use @std.fs
+use @std.proc
+
+use compiler.codegen.native.arm64.processor.{arm64}
+use compiler.codegen.native.compile.{compile_for}
+use compiler.codegen.native.ssa.{Function, Kind}
+use tests.helpers.machine_code
+use tests.helpers.numbers
+use tests.helpers.numbers.{Case}
+use tests.helpers.random_numbers.{random_functions}
+use tests.helpers.run_ssa
+use tests.helpers.run_ssa.{Number, Outcome, Program}
+
+random_inputs: Vector<Vector<Number>> = [
+  [.I(5), .I(-3), .F(2.5), .I(1)],
+  [.I(-9000000000), .I(1 << 40), .F(-0.0), .I(-7)],
+  [.I(0), .I(-1), .F(0.0 / 0.0), .I(2147483647)],
+]
+
+fn unwrap<T>(result: Result<T, String>) T {
+  case result {
+    .Ok(value) => value,
+    .Err(message) => error(message),
+  }
+}
+
+fn write(path: String, lines: Vector<String>) Void {
+  unwrap(
+    fs
+      .write_text(path, lines.join("\n").concat("\n"))
+      .map_err(fn(e) {
+        "${e}"
+      }),
+  )
+}
+
+fn number_text(n: Number) String {
+  case n {
+    .I(n) => "${n}",
+    .F(x) => "${x.bits()}",
+  }
+}
+
+fn outcome_text(outcome: Outcome) String {
+  case outcome {
+    .Gives(results) => results.map(number_text).join(" "),
+    .Trapped(reason) => "trap ${case reason {
+      .DivisionByZero => "divide by zero",
+      .RemainderByZero => "remainder by zero",
+      .QuotientTooLarge => "divide result unrepresentable",
+      .FloatNotAnInt => "float unrepresentable in integer range",
+      .Unreachable => "unreachable",
+    }}",
+  }
+}
+
+fn argument(n: Number) String {
+  case n {
+    .I(_) => "general:${number_text(n)}",
+    .F(_) => "floating:${number_text(n)}",
+  }
+}
+
+fn kind_text(kind: Kind) String {
+  case kind {
+    .Int32 => "int32",
+    .Int64 => "int64",
+    .Reference => "int64",
+    .Float64 => "float64",
+  }
+}
+
+/// The program that makes the call with the number that it is given, or without a number all that do not trap.
+fn program_source(program: Program, cases: Vector<Case>, traps: Vector<Bool>) String {
+  lines := collect c, i in cases {
+    call := case program[numbers.symbol(c.function)].unwrap().results[0] {
+      .Float64 => "${c.call_source()}.bits()",
+      _ => c.call_source(),
+    }
+    condition := if traps[i] {
+      "which == ${i}"
+    } else {
+      "which == -1"
+    }
+    "if ${condition} { println(\"\${${call}}\") }"
+  }
+  which := "which := Int.from_string(proc.args().last().unwrap()).unwrap_or(-1)\n"
+  "use @std.proc\n${numbers.source}${which}${lines.join("\n")}\n"
+}
+
+fn main(folder: String, seed: Int, groups: Int) Void {
+  functions := unwrap(numbers.functions(numbers.cases))
+  random := unwrap(machine_code.in_ssa(random_functions(seed, groups)))
+  all: Vector<Function> = functions.concat(random)
+  program := numbers.program(all)
+  calls := numbers.cases.map(fn(c) {
+    (numbers.symbol(c.function), c.args)
+  })
+  for f, i in random {
+    if i % 3 == 2 {
+      calls = .concat(
+        random_inputs.map(fn(args) {
+          (f.name, args)
+        }),
+      )
+    }
+  }
+  outcomes := collect call in calls {
+    (name, args) := call
+    run_ssa.run(program, name, args)
+  }
+  write("${folder}/expected.txt", outcomes.map(outcome_text))
+
+  traps := outcomes
+    .take(numbers.cases.len())
+    .map(fn(o) {
+      case o {
+        .Gives(_) => false,
+        .Trapped(_) => true,
+      }
+    })
+  write("${folder}/program.tw", [program_source(program, numbers.cases, traps)])
+
+  for registers in [
+    ("all", arm64),
+    ("few", machine_code.with_only(arm64, 3, 2)),
+    ("lost_in_calls", machine_code.with_only(arm64, 8, 8)),
+    ("kept_in_calls", machine_code.only_kept(arm64)),
+  ] {
+    (name, processor) := registers
+    placed := unwrap(compile_for(processor, all))
+    unwrap(
+      fs
+        .write_bytes("${folder}/${name}.code", placed.bytes)
+        .map_err(fn(e) {
+          "${e}"
+        }),
+    )
+    write(
+      "${folder}/${name}.calls",
+      collect call in calls {
+        (function, args) := call
+        kind := kind_text(program[function].unwrap().results[0])
+        "${placed.starts[function].unwrap()} ${kind} ${args.map(argument).join(" ")}"
+      },
+    )
+  }
+}
+
+fn int(text: String) Int {
+  Int.from_string(text).unwrap()
+}
+
+args := proc.args()
+
+main(args[1], int(args[2]), int(args[3]))

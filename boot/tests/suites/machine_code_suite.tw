@@ -1,0 +1,97 @@
+// From functions of numbers to machine code, checked after each step. Nothing here runs machine code, which
+// tools/native/machine_code_check.py does with the same functions.
+use @std.proc
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.native.arm64.processor.{arm64}
+use compiler.codegen.native.compile.{compile}
+use compiler.codegen.native.ssa.{Function}
+use compiler.codegen.wasm.{emit_linked_wasm}
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.machine_code
+use tests.helpers.numbers
+use tests.helpers.random_numbers.{random_functions}
+use tests.helpers.run_ssa
+use tests.helpers.run_ssa.{Number}
+
+fn all_steps(functions: Vector<Function>) Result<Void, String> {
+  try machine_code.check(arm64, functions)
+
+  // So few that nearly everything goes to the stack. A division with a rest needs three at the same time.
+  try machine_code.check(machine_code.with_only(arm64, 3, 2), functions)
+
+  // None that a call leaves alone.
+  try machine_code.check(machine_code.with_only(arm64, 8, 8), functions)
+
+  // Only those: each value has to be saved for the caller.
+  try machine_code.check(machine_code.only_kept(arm64), functions)
+  _ := try compile(functions, .{ cpu: .Arm64, system: .MacOs })
+  .Ok
+}
+
+fn test_programs() Result<Void, String> {
+  all_steps(try numbers.functions(numbers.cases))
+}
+
+fn test_random_functions() Result<Void, String> {
+  all_steps(try machine_code.in_ssa(random_functions(2, 8)))
+}
+
+inputs: Vector<Vector<Number>> = [
+  [.I(5), .I(-3), .F(2.5), .I(1)],
+  [.I(-9000000000), .I(1 << 40), .F(-0.0), .I(-7)],
+]
+
+fn constants(args: Vector<Number>) Vector<Instr> {
+  collect n, i in args {
+    case n {
+      .I(n) => if i == 3 {
+        .I32Const(n)
+      } else {
+        .I64Const(n)
+      },
+      .F(x) => .F64Const(x),
+    }
+  }
+}
+
+// Wasm calls each function and stops if the result is not the one that SSA gives.
+fn test_random_functions_give_the_same_as_wasm() Result<Void, String> {
+  funcs := random_functions(1, 30)
+  program := numbers.program(try machine_code.in_ssa(funcs))
+  body: Vector<Instr> = []
+  different: Dict<Int, Bool> = Dict.new()
+  for f, i in funcs {
+    if i % 3 != 2 {
+      continue
+    }
+    for args in inputs {
+      result := case run_ssa.run(program, f.name, args) {
+        .Gives(results) => case results[0] {
+          .I(n) => n,
+          .F(_) => return .Err("${f.name} gives a float"),
+        },
+        .Trapped(_) => return .Err("${f.name} traps"),
+      }
+      different[result] = true
+      body = .concat(constants(args)).concat(
+        [.Call(f.name), .I64Const(result), .I64Ne, .If(.None, [.Unreachable], [])],
+      )
+    }
+  }
+  try assert.ok(different.len() > 30, "nearly all functions give the same")
+  main := FuncDef.{ name: "main", params: [], results: [], locals: [], body }
+  linked := machine_code.linked(funcs.append(main))
+  linked.exports = [.{ wasm_name: "__twinkle_start", func_sym: "main" }]
+  wasm := emit_linked_wasm(linked, true)
+  assert.equal(proc.run_wasm(wasm, ["test"], ""), 0)
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("machine code")
+    .test("programs", test_programs)
+    .test("random functions give the same as Wasm", test_random_functions_give_the_same_as_wasm)
+    .test("random functions", test_random_functions)
+}

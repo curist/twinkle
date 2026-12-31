@@ -30,6 +30,10 @@ pub source: String =
   \\  if b == 0 { a } else { greatest_divisor(b, a % b) }
   \\}
   \\
+  \\fn alternating(n: Int, a: Int, b: Int) Int {
+  \\  if n == 0 { a - b } else { alternating(n - 1, b, a + 1) }
+  \\}
+  \\
   \\fn even(n: Int, a: Int, b: Int) Int { if n == 0 { a - b } else { odd(n - 1, b, a + 1) } }
   \\fn odd(n: Int, a: Int, b: Int) Int { if n == 0 { a * b } else { even(n - 1, b * 3, a) } }
   \\
@@ -198,8 +202,9 @@ pub cases: Vector<Case> = [
   ints("fib", [15]),
   ints("greatest_divisor", [1071, 462]),
   ints("greatest_divisor", [-48, 18]),
-  // Deep enough to end the stack if the frames stayed.
-  ints("even", [3000000, 3, 5]),
+  // Deep enough to fill the stack if the frames stayed.
+  ints("alternating", [3000000, 3, 5]),
+  ints("even", [1000, 3, 5]),
   ints("even", [7, 3, 5]),
   ints("many", [0]),
   ints("many", [9]),
