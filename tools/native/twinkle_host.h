@@ -729,9 +729,10 @@ static void tw_free_strings(char **strings) {
 // nobody has to read it in time.
 static tw_ref host_twinkle_runtime_run_process(tw_ref command, tw_ref in, tw_ref variables) {
   char **words = tw_c_strings(command), **env = tw_c_strings(variables), *folder = tw_path(in);
-  FILE *out = tmpfile(), *err = out ? tmpfile() : 0;
+  FILE *out = tw_nameless_file(), *err = out ? tw_nameless_file() : 0;
   pid_t process;
-  int error = err ? tw_start_process(words, folder, env, out, err, &process) : tw_errno();
+  // Only that there is an error counts if there is no file.
+  int error = err ? tw_start_process(words, folder, env, out, err, &process) : ENOSPC;
   tw_ref status = !err ? tw_new_text("there is no place for a temporary file with the output")
       : error ? tw_failure(error, "spawn", words[0]) : tw_new_text("");
   tw_free_strings(words);

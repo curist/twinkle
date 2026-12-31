@@ -23,6 +23,23 @@ static tw_ref tw_new_temporary(tw_ref above, bool is_folder) {
 static tw_ref host_twinkle_runtime_make_temp_dir(tw_ref above) { return tw_new_temporary(above, true); }
 static tw_ref host_twinkle_runtime_make_temp_file(tw_ref above) { return tw_new_temporary(above, false); }
 
+// A file without a name for the runtime itself, which goes when it is closed, or null. In the same place as those of @std.fs. `tmpfile`
+// has another idea of it on each system, and fails on macOS if TMPDIR is empty.
+static FILE *tw_nameless_file(void) {
+  const char *chosen = getenv("TMPDIR"), *folder = chosen && *chosen ? chosen : "/tmp";
+  static const char name[] = "/twinkle_XXXXXX";
+  size_t length = strlen(folder);
+  char *path = tw_buffer(0, length + sizeof name);
+  memcpy(path, folder, length);
+  memcpy(path + length, name, sizeof name);
+  int fd = mkostemp(path, O_CLOEXEC);
+  if (fd >= 0) unlink(path);
+  free(path);
+  FILE *file = fd < 0 ? 0 : fdopen(fd, "w+");
+  if (fd >= 0 && !file) close(fd);
+  return file;
+}
+
 // ── Removing ──────────────────────────────────────────────────────────────────────────────
 
 // Somebody else may put a link in place of a folder at any moment. So below the first folder nothing goes by its path: each step
