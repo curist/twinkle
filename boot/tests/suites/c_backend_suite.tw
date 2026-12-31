@@ -762,7 +762,18 @@ fn test_the_collector_is_in_native_programs_only() Result<Void, String> {
   try assert.is_false(linked.funcs.any(fn(f) { f.name.contains("collector") }))
   try assert.is_false((try c_of(linked)).contains("tw_collector_"))
   c := collector_in_c().text
-  for name in ["create", "allocate", "begin", "add_root", "add_words", "trace", "sweep"] {
+  for name in [
+    "create",
+    "allocate",
+    "begin",
+    "add_root",
+    "add_words",
+    "begin_trace",
+    "trace_some",
+    "hand_over",
+    "end_trace",
+    "sweep",
+  ] {
     // A declaration and the function itself.
     uses := c.split("tw_collector_${name}(").len() - 1
     if uses != 2 {

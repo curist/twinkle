@@ -384,7 +384,7 @@ What is awkward in the language: no distinct type over `Int` that costs nothing,
 they are functions.
 
 Marking spends its time on waiting for memory and on jumps that the processor guesses wrong. So objects wait in a short queue while they are fetched, and there is no jump for each reference.
-`tools/native/collector_bench.py` compares it with the same in C.
+`tools/native/collector_bench.py` compares it with the same in C. In a program with several threads, those that stand still help with a large heap, see [parallel-marking.md](parallel-marking.md).
 
 In C remain: asking the system for memory, finding the stacks, saving registers, the order of the steps of a collection, and the fast path of allocation, which is in line.
 
@@ -443,7 +443,6 @@ is not a quick way out either.
 ### Later
 
 - Give memory back to other programs. Empty blocks do it only when the program itself needs it elsewhere, see [Memory and its limit](#memory-and-its-limit).
-- Marking on several threads. Possible with a stopped program.
 - Marking in small steps, for programs that need short pauses, such as a user interface. Needs a second kind of
   barrier.
 - Regions: a compiler run frees nearly everything at once. Turning the collector off below a chosen heap
