@@ -1,13 +1,24 @@
 # Moving objects out of nearly empty blocks
 
-**Status: agreed, but not built.** It is built after marking with several threads is there, and at first only runs where a program would end today. It is for the [collector](native-collector.md) of native programs.
+**Status: built**, in `boot/collector/move.tw` and `twinkle_heap.c`. It runs only where a native program would otherwise end with `out of memory`. Whether it should run [earlier](#moving-earlier) is open.
 
-**Why:** a program can end with `out of memory` although most of its memory is free. Objects never move, so a block with one small object
-that is alive stays in use. Sooner or later there is one in nearly every block, and nothing is left for an object that needs several blocks in a row.
+**Why:** a program could end with `out of memory` although most of its memory was free. A block with one small object that is alive stays in use. Sooner or later there is one in nearly every block, and nothing is left for an object that needs
+several blocks in a row.
 
-## What was measured
+**What it brings.** The least `TW_HEAP_MB` with which the compiler builds itself and checks itself, in steps of 100. At most 266 and 114 MB were in use after a collection.
 
-The compiler builds itself to Wasm, on one core, 2026-12-31, in MB. Counted in a copy of `twinkle_heap.c` from the tables of the heap.
+| | Without moving | With |
+| --- | --- | --- |
+| `twk-native build boot/main.tw` | 1000 | 400 |
+| `twk-native check boot/main.tw` | 300 | 200 |
+
+Near the limit most of the work is collecting: the build needs 45 G instructions without a limit, 48 G with 800 MB, 61 G with 500 and 95 G with 400. It moved seven times there, about 3000 blocks each time.
+
+**What it costs.** One move needs about 0.5 G instructions in that build and 0.2 G in the check, where 300 and 65 MB of blocks become empty each time. A program that does not move only pays for the pins.
+
+## What was measured before
+
+With the compiler as it was before it [needed less memory](../plans/native-speed.md#less-memory-in-the-compiler). It builds itself to Wasm, on one core, 2026-12-31, in MB. Counted in a copy of `twinkle_heap.c` from the tables of the heap.
 
 | | Limit 1400, at the end | Limit 1000, at the end | No limit, collection 8 |
 | --- | --- | --- | --- |
@@ -23,10 +34,10 @@ The compiler builds itself to Wasm, on one core, 2026-12-31, in MB. Counted in a
 **Without a limit there is no mistake:** 507 of lines, 194 of short holes, 35 of large objects and the allowance of 1290 give 2026 of the 2061 that the blocks reach. The
 allowance is a choice of time against memory. With half of it the build takes 1675 instead of 2180 from the system, and 18% more instructions.
 
-**What moving does not do.** A program that stays below its limit gains nothing: no object is moved there, and it takes as much memory as today. So a normal build of the compiler still takes 2.3 GB, because of the allowance.
+**What moving does not do.** A program that stays below its limit gains nothing: no object is moved there, and it takes as much memory as before, because of the allowance.
 Moving only decides how close to its limit a program can come.
 
-**What moving would do**, calculated from the same tables, nothing was copied:
+**What moving would do**, as it was calculated from the same tables, nothing was copied:
 
 | | Limit 1400, at the end | Limit 1000, at the end | No limit, last collection |
 | --- | --- | --- | --- |
@@ -40,7 +51,7 @@ Moving only decides how close to its limit a program can come.
 
 | | Without a limit | 1400 | 1200 | 1000 |
 | --- | --- | --- | --- | --- |
-| As it is | 47.1 G instructions | fails | fails | fails |
+| As it was | 47.1 G instructions | fails | fails | fails |
 | Long holes first for medium objects | 2% more | works | fails | fails |
 | Never more than half of what is free as the allowance | the same | works | fails | fails |
 | Both | not run | works | works | fails |
@@ -57,23 +68,23 @@ They move the point where the program fails, and do not take the cause away. Non
 
 After marking and before anything new is made, while all threads stand still:
 
-1. **Choose.** Blocks without a pin, the emptiest first, as long as the holes of the other blocks have room. If that empties too few blocks, nothing is moved.
+1. **Choose.** Blocks without a pin, the emptiest first, as long as the holes of the other blocks have twice the room that is needed. With exactly the room, fewer blocks became empty, since not every object fits into the end of a hole.
 2. **Copy**, block by block, into holes of blocks that stay. The new address goes where the header was. If one object of a block finds no hole, the block stays as it was: the
-   copies have the headers.
+   copies have the headers. Small objects go up from the start of the heap and medium ones down from its end, so that small ones do not use up the long holes.
 3. **Correct** every reference: in all objects that are alive, in globals, and in what the runtime holds. A table with a bit for each block says whether an address leads to a
    block that was emptied. Only then is the old header read.
 4. **Correct the tables** `starts`, `lines` and `blocks` for the blocks that changed.
 
 **A pin** is a block that a word on a stack or in a register leads into. `add_words` finds these objects already. It also has to note the block when the object is marked before.
 
-**When:** only where the program would end today, after a collection that did not make enough room. So a program that stays below its limit pays nothing, and there is no choice by size. Whether it
+**When:** only where the program would end, after a collection that did not make enough room. Then the object that found none is tried again, and only after that the program ends. So a program that stays below its limit moves nothing, and there is no choice by size. Whether it
 should come earlier is a question of its own, see [below](#moving-earlier).
 
 **No reserve is needed.** [Immix](https://doi.org/10.1145/1375581.1375586) keeps 2.5% free to copy into. Here the holes have eight times the room that is needed.
 
 ### After marking, and not while marking
 
-Immix moves while it marks, which saves the second pass. We should not:
+Immix moves while it marks, which saves the second pass. We do not:
 
 - The choice can use what is alive now. Immix has to guess from the last collection, and can run out of room halfway.
 - The marking loop stays as it is. Otherwise it would have to look for a new address at each reference, in every collection or in a second version of the loop.
@@ -85,8 +96,8 @@ A second review of the collector came to the same order independently. It would 
 
 ## Who may hold an address
 
-**Today a forgotten place does no harm if something else keeps the object alive.** With moving it does. So the list has to have every place with an address, and not only those that keep something alive. It is from the code of
-`native-c-backend`, `scheduler`, `lighter-tasks` and `parallel-marking`, compared with a second review of the collector, and with [a search in memory](#a-search-for-forgotten-places).
+**Today a forgotten place does no harm if something else keeps the object alive.** With moving it does. So the list has to have every place with an address, and not only those that keep something alive. It is from the code
+of the runtime, compared with a second review of the collector, and with [a search in memory](#a-search-for-forgotten-places).
 
 **Pins: the object stays.** Any word can be such an address, also of its middle or its end.
 
@@ -94,8 +105,8 @@ A second review of the collector came to the same order independently. It would 
 | --- | --- |
 | Stack and registers of each thread that stands still or is outside | From `place` up to the state, and `registers`. C functions of ours and of libraries are on it too: `tw_string_bytes` is an address in the middle, and stays in use over an allocation |
 | Stacks of waiting tasks | From where they stopped, with the registers that a switch puts there |
-| A stack that was copied aside (`copy`, on `lighter-tasks`) | The copy counts. At its addresses is the stack of another task, which counts for that one alone. No copy is made during a collection |
-| `reads` of a thread: the bytes that a call outside reads (`scheduler`, `lighter-tasks`) | Perhaps the only place that leads to them |
+| A stack that was copied aside (`copy`) | The copy counts. At its addresses is the stack of another task, which counts for that one alone. No copy is made during a collection |
+| `reads` of a thread: the bytes that a call outside reads | Perhaps the only place that leads to them |
 
 **Exact: the place gets the new address.**
 
@@ -112,7 +123,7 @@ A second review of the collector came to the same order independently. It would 
 
 | Where | Why |
 | --- | --- |
-| Stack of a scheduler loop while a task runs on its thread | It is **not** searched, on any branch. In `give_turn` only a `struct task` is on it then, which is not an object. A reference there would be lost already today if it were the only one, and with moving in any case. A note at `give_turn` says so, and the search below would find one |
+| Stack of a scheduler loop while a task runs on its thread | It is **not** searched. In `give_turn` only a `struct task` is on it then, which is not an object. A reference there would be a mistake. A note at `give_turn` says so, and the search below would find one |
 | Room for new objects (`next`, `limit`) of each thread | Closed before a collection. No thread may keep a room in a block that is emptied |
 | Queues of tasks, waits, sources, connections, processes, `late` | They have a `struct task` and other memory from `malloc`, also those in a channel. What a connection writes was copied |
 | The way from a `Task` to its `struct task` (`runs`) | The same. `seen_as` is the way back |
@@ -125,7 +136,7 @@ A second review of the collector came to the same order independently. It would 
 | Threads for looking up names, and the one that waits for the system | They have no object. The second is outside, with its stack searched like all others |
 
 **The collector itself.** `starts`, `marks`, `lines` and `blocks` belong to a place and are corrected in step 4. The numbers of owners in vectors and dicts go along with the bytes, and the old object is not used again, so there are never two. The stacks
-of the markers (`parallel-marking`) have to be empty before anything moves.
+of the markers have to be empty before anything moves.
 
 "C may use the memory of our objects during a call" does not speak against moving: what C uses is on its stack or in a register, and stays.
 
@@ -133,7 +144,7 @@ of the markers (`parallel-marking`) have to be empty before anything moves.
 
 A build for tests can find every place in a second way: it goes through all memory of the program that can be written, and names each word that is the address of an object that is alive. After a move there must be none that leads to an old place.
 
-**It is a test already**, before anything moves: `tools/native/places_check.py`, with the search in `tools/native/system/forgotten_places.h`. In each collection, after marking, it compares what it finds with `each_place` in
+**The test** is `tools/native/places_check.py`, with the search in `tools/native/system/forgotten_places.h`. In each collection, after marking, it compares what it finds with `each_place` in
 `twinkle_heap.c`, the same list that a move corrects. Anything else ends the program. A program of its own has something of each kind, and the test leaves out one kind after the other to see that the search finds it. It also runs other native
 programs, with few ranges for stacks so that copies are made, and with several threads that mark together.
 
@@ -150,38 +161,33 @@ What it needs, and what it cannot see:
   round, a fixed distance behind what the system gives, and no table has such a number.
 - `reads` of a thread is a pin, so the search does not ask for it. `shared_heap_check.py` has a case in which nothing else leads to the object.
 
-**With the newer branches.** Marking by several threads adds no place: a thread that helps does it on its own stack, below the place where it stopped, so nothing there counts, and the stacks of the markers are empty afterwards. The copy of
+**Marking and copied stacks.** Marking by several threads adds no place: a thread that helps does it on its own stack, below the place where it stopped, so nothing there counts, and the stacks of the markers are empty afterwards. The copy of
 a stack is shown to the collector in place of the stack, with the state at its end, by `tw_look_at_stack`. So both its words and its `cells_in_update` are covered.
 
 ## Risks
 
 - **A forgotten place.** This is the main risk, see above.
-- **Clang keeps an address outside of the object**, for example for a loop that reads `a[i + 2]`. The [contract](../design/native-backend.md#finding-the-roots) forbids it already, but today nobody notices as long as the object is alive for
-  another reason. With moving it is a wrong read. Only programs that move at every collection show it.
-- **Rarely used code.** It only runs near the limit, so tests have to force it.
+- **Clang keeps an address outside of the object**, for example for a loop that reads `a[i + 2]`. The [contract](native-backend.md#finding-the-roots) forbids it, and only programs that move at every collection show it.
+- **Rarely used code.** It only runs near the limit, so tests force it.
 - **Later:** collections of new objects only (sticky marks) need the same tables. Moving would stay a part of complete collections.
 
 ## Tests
 
-- A variable like `TW_GC_EVERY` that moves in every collection, as many blocks as possible, for all programs of the native tests, together with `TW_GC_CHECK`.
-- What was moved away is overwritten, and no reference may lead there.
-- The random programs of `boot/tests/collector` compare with a model, which has to allow new addresses.
-- Mistakes that have to be noticed: a pin that is not noted, one kind of place that is not corrected, a block with a pin that is moved, half a block that is moved.
-- `gaps` in `tools/native/limit_check.py` has to run with 64 MB. It ends with `out of memory` today, with 15 MB in use.
+`TW_GC_MOVE=1` moves after every collection, and `TW_GC_CHECK=1` overwrites what is free and then looks at all objects and places. New objects then get a block of their own after each collection. Otherwise they would go into the holes of the old
+ones, and a word on a stack that leads to one of them would keep nearly everything in its place.
 
-## Steps
+| Where | What |
+| --- | --- |
+| `boot/tests/collector` | Random programs and a model that allows new addresses, on Wasm and natively. An object to which a word leads must not move. Mistakes in choosing, copying and correcting are in `collector_mistakes.tw` |
+| `tools/native/check.py` | All native programs, each a third time with moves |
+| `tools/native/moving_check.py` | Several threads that share few stacks, and mistakes in the part of the runtime |
+| `tools/native/places_check.py` | The search above |
+| `tools/native/shared_heap_check.py`, `parallel_check.py` | Threads that make and drop objects while others move them, also with the thread sanitizer |
+| `tools/native/limit_check.py` | `gaps` runs with 64 MB, of which it holds 15. It needed 90 |
 
-| | Step | Gate |
-| --- | --- | --- |
-| [x] | 1. The [search](#a-search-for-forgotten-places) as a test, on macOS and Linux. `tw_each_task_place` gives places, with `of` and `cells_in_update` | The search finds nothing outside of the table, and names a place that was left out on purpose |
-| [ ] | 2. Note pins, and choose blocks without moving | The numbers above |
-| [ ] | 3. Copy and correct, forced in tests | No mistake in random programs, each mistake above noticed |
-| [ ] | 4. Use it before a program ends | `gaps`, and the build of the compiler with 1000 MB |
-| [ ] | 5. Look at [doing it earlier](#moving-earlier) near the limit | Fewer instructions with 1400 MB |
+## Moving earlier
 
-### Moving earlier
-
-An estimate from the tables above and from the collections before and after them. Nothing of this was run.
+**Open.** An estimate from the tables above and from the collections before and after them. Nothing of this was run.
 
 **Without a limit, at most 194 of 2026 MB, and probably less than half of that.** The most memory is needed after collection 8. Moving 82 MB there would empty 744 MB of blocks, and after the last collection it is 1067. But that is not what a program
 would save. The allowance is 1290 MB, and new objects go into the long holes first, so the 767 MB of these are used again before the next collection. What nobody uses are the short holes, 194 MB in all blocks together, and

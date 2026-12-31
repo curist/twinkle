@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Every place outside of objects that holds the address of one: whether the runtime knows it. Objects can only move if all of them are corrected
-(docs/plans/moving-objects.md). system/forgotten_places.h finds them in a second way, by looking at all memory of the program
+(docs/design/moving-objects.md). system/forgotten_places.h finds them in a second way, by looking at all memory of the program
 after marking, and ends the program if one is not in the list of `each_place` in twinkle_heap.c.
 
     tools/native/places_check.py [--every N] [PROGRAM ...]

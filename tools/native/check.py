@@ -9,8 +9,8 @@ them, and the exit code.
                                                with these builds (default: all four)
 
 `check` has the sanitizers of clang, and no collector. The others run a second time with a collection
-at every allocation, where memory is filled after it was freed and all objects are checked
-(tools/native/twinkle_heap.c). A program that takes too long that way says how often is enough, with a
+at every allocation, where memory is filled after it was freed and all objects are checked, and a third time
+where all objects that can also move each time (tools/native/twinkle_heap.c). A program that takes too long that way says how often is enough, with a
 line `// collect every N`.
 
 For another system than the one here, for example with tools/native/linux_check.sh, NATIVE_TARGET has its name for
@@ -127,6 +127,11 @@ def often(every):
     return {'TW_GC_EVERY': str(every), 'TW_GC_CHECK': '1'}
 
 
+def moving(every):
+    """The same, and after each collection all objects move that can."""
+    return {**often(every), 'TW_GC_MOVE': '1'}
+
+
 def limited(command, seconds):
     """The command with a limit of processor time, so that it makes no difference what else is running. Linux
     ends a program at the hard limit in another way, so there is only the soft one."""
@@ -207,6 +212,7 @@ def judge(path, args, folder):
         modes = {'': {}}
         if build != 'check':
             modes[' with collections'] = often(every(path))
+            modes[' with objects that move'] = moving(every(path))
         for mode, environment in modes.items():
             got = outcome(natively([*WITH_FOLDER, exe]), environment)
             for name, a, b in zip(('prints', 'error', 'exit code'), got, want):

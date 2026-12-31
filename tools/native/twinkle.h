@@ -338,7 +338,8 @@ TW_INLINE int64_t tw_at_most(int64_t at, int64_t end) { return at < end ? at : e
 // - Whoever needs an object later has a reference to it, or an address inside of it, in a local
 //   variable. A pointer to the elements of an array is one. Memory from malloc is not looked at.
 //
-// Objects never move, so pointers into them stay valid.
+// An object to which such a word leads never moves, so pointers into it stay valid. All others can move in a collection, and then the collector changes
+// every place that holds a reference. So a reference outside of an object, a stack and a global has to be one that `tw_each_task_place` gives.
 #if !defined(TW_NEVER_FREE) && !defined(TW_ALLOC_MALLOC)
 #define TW_COLLECTOR
 #endif
@@ -591,6 +592,10 @@ int64_t tw_collector_trace_some(int64_t heap, int64_t marker, int64_t count);
 void tw_collector_hand_over(int64_t from, int64_t to);
 void tw_collector_end_trace(int64_t heap);
 int64_t tw_collector_sweep(int64_t heap);
+int64_t tw_collector_move(int64_t heap);
+int64_t tw_collector_new_place(int64_t heap, int64_t reference);
+int64_t tw_collector_end_move(int64_t heap);
+void tw_collector_avoid_holes(int64_t heap);
 void tw_collector_know_new_objects(int64_t heap);
 int32_t tw_collector_is_sound_reference(int64_t heap, int64_t reference);
 int64_t tw_collector_broken_object(int64_t heap);
@@ -735,7 +740,7 @@ _Noreturn void tw_exit_here(int code, const char *message);
 
 // All that the scheduler has of objects: calls `place` with each place that holds a reference, `weak` with those that keep nothing alive,
 // and `words` with the stack of each task that does not run. A place that nobody shows here is forgotten when an object moves, see
-// docs/plans/moving-objects.md.
+// docs/design/moving-objects.md.
 void tw_each_task_place(void (*place)(tw_ref *), void (*weak)(tw_ref *), void (*words)(char *from, char *to));
 // After marking.
 void tw_forget_failures(bool (*is_alive)(tw_ref));

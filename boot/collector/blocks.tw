@@ -110,6 +110,62 @@ pub fn end_of_empty(h: Heap, block: Address, most: Address) Address {
   block
 }
 
+// ── Blocks that stay, and blocks that become empty ─────────────────────
+//
+// Two tables with a bit for each block, `heap.pins(h)` and `heap.leaving(h)`.
+
+fn word_of(h: Heap, table: Address, block: Address) Address {
+  table + (block - heap.start(h) >> 21) * 8
+}
+
+fn bit_of(h: Heap, block: Address) Int {
+  1 << (block - heap.start(h) >> 15 & 63)
+}
+
+fn has(h: Heap, table: Address, block: Address) Bool {
+  (raw.load64(word_of(h, table, block)) & bit_of(h, block)) != 0
+}
+
+fn clear(h: Heap, table: Address) {
+  raw.clear(table, (heap.end(h) - heap.start(h) + (1 << 21) - 1 >> 21) * 8)
+}
+
+/// Something on a stack may be an address in this block. Nobody can change that, so all its objects have to stay.
+pub fn pin(h: Heap, block: Address) {
+  word := word_of(h, heap.pins(h), block)
+  raw.store64(word, raw.load64(word) | bit_of(h, block))
+}
+
+pub fn has_pin(h: Heap, block: Address) Bool {
+  has(h, heap.pins(h), block)
+}
+
+pub fn clear_pins(h: Heap) {
+  clear(h, heap.pins(h))
+}
+
+/// All objects of this block move away.
+pub fn set_leaving(h: Heap, block: Address, leaving: Bool) {
+  word := word_of(h, heap.leaving(h), block)
+  others := raw.load64(word) & ~bit_of(h, block)
+  raw.store64(
+    word,
+    if leaving {
+      others | bit_of(h, block)
+    } else {
+      others
+    },
+  )
+}
+
+pub fn is_leaving(h: Heap, block: Address) Bool {
+  has(h, heap.leaving(h), block)
+}
+
+pub fn clear_leaving(h: Heap) {
+  clear(h, heap.leaving(h))
+}
+
 // ── Large objects ──────────────────────────────────────────────────────
 pub fn is_large(h: Heap, block: Address) Bool {
   free_lines(h, block) >= large()

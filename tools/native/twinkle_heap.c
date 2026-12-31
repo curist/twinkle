@@ -10,6 +10,8 @@
 //   TW_GC_EVERY=range    collects whenever a range for new objects is full
 //   TW_GC_CHECK=1        in each collection, checks all objects that were made and all globals, and then writes
 //                        over all memory that is free
+//   TW_GC_MOVE=1         moves objects after each collection, and not only when there is no other way to get memory. New ones get a
+//                        block of their own each time, so this needs more memory
 // With TW_NEVER_FREE:
 //   TW_TOUCH_MB=N        uses so much memory before the start, to measure without the time that the
 //                        system takes for memory that is used for the first time
@@ -107,17 +109,17 @@ static int64_t heap;
 #endif
 
 // The heap has so many times more addresses than memory, so that a large object finds enough of them in a
-// row although objects never move. Unused ones cost nothing. The worst program for this way to choose a
+// row although objects seldom move. Unused ones cost nothing. The worst program for this way to choose a
 // place needs about as many times more as the largest object has bits in its number of blocks.
 #define ADDRESSES_PER_BYTE 16
 
 static struct {
   uint64_t every;
-  bool every_range, check, stats;
+  bool every_range, check, stats, move;
 } options;
 
 static struct {
-  uint64_t collections, ns, longest_ns, most_used;
+  uint64_t collections, ns, longest_ns, most_used, moves, blocks_left;
 } stats;
 
 // ── Room for new objects ──────────────────────────────────────────────────────────────────
@@ -244,6 +246,27 @@ static __attribute__((noinline)) void collect(void) {
   if (used > stats.most_used) stats.most_used = used;
 }
 
+// Right after `collect`, while the others still stand: only then is it known what is on their stacks, and everything on it stays. See
+// boot/collector/move.tw.
+static void change_place(tw_ref *at) { *at = (tw_ref)tw_collector_new_place(heap, (int64_t)*at); }
+static __attribute__((noinline)) void move_objects(void) {
+  uint64_t start = tw_nanoseconds();
+  tw_check_stopped();
+  stats.moves++;
+  stats.blocks_left += (uint64_t)tw_collector_move(heap);
+  each_place(change_place, change_place, no_words);
+  tw_collector_end_move(heap);
+  if (options.check) {
+    tw_collector_fill_dead(heap);
+    int64_t broken = tw_collector_broken_object(heap);
+    if (broken) mistake("an object is not complete after a move, or refers to the old place of another one", broken);
+    each_place(check_place, check_place, no_words);
+  }
+  uint64_t ns = tw_nanoseconds() - start;
+  stats.ns += ns;
+  if (ns > stats.longest_ns) stats.longest_ns = ns;
+}
+
 // ── Allocation ────────────────────────────────────────────────────────────────────────────
 
 // Null if there has to be a collection first. For those who have the lock.
@@ -269,7 +292,15 @@ static void *allocate(size_t size) {
 static void *collect_and_allocate(size_t size) {
   if (!tw_stop_others()) return 0;
   collect();
+  if (TW_UNLIKELY(options.move)) {
+    move_objects();
+    tw_collector_avoid_holes(heap);
+  }
   void *at = allocate_locked(size);
+  if (TW_UNLIKELY(!at)) {
+    move_objects();
+    at = allocate_locked(size);
+  }
   tw_go_on();
   return at;
 }
@@ -312,6 +343,7 @@ void tw_start_heap(void) {
   choose_size();
   options.check = is_on("TW_GC_CHECK");
   options.stats = is_on("TW_GC_STATS");
+  options.move = is_on("TW_GC_MOVE");
   if (is_on("TW_GC_EVERY")) {
     char *every = getenv("TW_GC_EVERY"), *end;
     options.every_range = !strcmp(every, "range");
@@ -324,8 +356,8 @@ void tw_start_heap(void) {
 void tw_end_heap(void) {
   say_what_was_searched();
   if (!options.stats) return;
-  fprintf(stderr, "collections: %" PRIu64 ", all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB of %zu, work was shared: %" PRIu64 " times\n",
+  fprintf(stderr, "collections: %" PRIu64 ", all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB of %zu, work was shared: %" PRIu64 " times, objects moved: %" PRIu64 " times and left %" PRIu64 " blocks\n",
           stats.collections, (double)stats.ns / 1e6, (double)stats.longest_ns / 1e6,
-          (double)stats.most_used / 0x1p20, heap_size >> 20, tw_times_shared);
+          (double)stats.most_used / 0x1p20, heap_size >> 20, tw_times_shared, stats.moves, stats.blocks_left);
 }
 #endif

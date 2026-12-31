@@ -13,20 +13,29 @@ use collector.heap.{Heap, Thread}
 use collector.lines
 use collector.mark
 use collector.marker
+use collector.move
 use collector.object
 use collector.raw
 use collector.raw.{Address}
 use collector.sweep
 use tests.collector.types
 
-/// `references` is what its references hold, in the order of their offsets.
-pub type Object = .{ at: Address, type_id: Int, length: Int, references: Vector<Int> }
+/// `references` is what its references hold, in the order of their offsets. `made_at` is where it was when it was made, on which its
+/// other words depend.
+pub type Object = .{
+  at: Address,
+  made_at: Address,
+  type_id: Int,
+  length: Int,
+  references: Vector<Int>,
+}
 
 /// `objects` are all that were alive in the last collection or are newer. The program holds the
 /// `roots`, and `latest` is what it made last. `words` stands for its stack, which may also have
 /// `old_words` that keep something alive by chance. Each object is made by any of the `threads`, which take
 /// turns here. `given_back` counts the blocks that lost their
-/// memory.
+/// memory. In a collection, the last `on_stack` of the `roots` are words, or a random number of them if it does not say how many, and `known_to_words` are the objects that the stack knew in the last collection. With `moves_often`, objects move after some collections without need. `new_places` says where they went since the last object was
+/// made, `moved` counts them, and `left` the blocks that became empty.
 pub type World = .{
   heap: Heap,
   threads: Vector<Thread>,
@@ -42,6 +51,12 @@ pub type World = .{
   most_alive: Int,
   collections: Int,
   given_back: Int,
+  moves_often: Bool,
+  on_stack: Int?,
+  known_to_words: Vector<Address>,
+  new_places: Dict<Address, Address>,
+  moved: Int,
+  left: Int,
 }
 
 /// A number from 0 to `n - 1` that depends on nothing but the arguments.
@@ -78,6 +93,12 @@ pub fn world_in(addresses: Int, size: Int, allowance: Int, seed: Int) World {
     most_alive: 0,
     collections: 0,
     given_back: 0,
+    moves_often: false,
+    on_stack: .None,
+    known_to_words: [],
+    new_places: Dict.new(),
+    moved: 0,
+    left: 0,
   }
 }
 
@@ -124,17 +145,18 @@ fn write_words(h: Heap, at: Address, words: Int) {
 }
 
 // Whether all of them still hold that.
-fn has_words(h: Heap, at: Address, words: Int) Bool {
+fn has_words(h: Heap, o: Object) Bool {
   start := heap.start(h)
+  words := o.room() / 8
 
   // The bits that differ somewhere. So there is no jump for each word.
   different := 0
   for word in 1..words.min(most_checked) {
-    place := at + 8 * word
-    different = different | raw.load64(place) ^ start + ((place - start) * 31 & 0xFFFF8)
+    place := o.made_at + 8 * word
+    different = different | raw.load64(o.at + 8 * word) ^ start + ((place - start) * 31 & 0xFFFF8)
   }
   if words > most_checked {
-    different = different | raw.load64(at + 8 * (words - 1)) ^ filler(h, at, words - 1)
+    different = different | raw.load64(o.at + 8 * (words - 1)) ^ filler(h, o.made_at, words - 1)
   }
   different == 0
 }
@@ -225,11 +247,13 @@ fn check_memory(w: World, before: Vector<Bool>) Result<World, String> {
 }
 
 /// Makes an object, `latest`, with what `reference` says for each of its references. There may be
-/// a collection before.
+/// a collection before, in which objects can move. So what `reference` says is changed as the program would change it on its stack, if it
+/// had no pins.
 pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<World, String> {
   h := w.heap
   size := types.room(type_id, length)
   taken := w.taken()
+  w.new_places = Dict.new()
 
   // In a large heap only collections look at this, since it takes long.
   is_watched := heap.most_memory(h) <= 1 << 22
@@ -262,6 +286,13 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
     }
     w = try w.collect_and_check()
     at = allocate.allocate(h, thread, size)
+    if at == 0 {
+      if heap.has_moved(h) {
+        return .Err("no room and no error, although all has moved")
+      }
+      w = try w.move_and_check()
+      at = allocate.allocate(h, thread, size)
+    }
   }
 
   // All objects since the last collection lie in memory that nobody else has.
@@ -279,14 +310,19 @@ pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<
   raw.store64(at, object.header(type_id, length))
   write_words(h, at, size / 8)
   references := collect k in 0..types.reference_count(type_id, length) {
-    value := reference(k)
+    value := w.now_at(reference(k))
     raw.store64(at + types.reference_offset(type_id, k), value)
     value
   }
-  w.objects[at] = .{ at, type_id, length, references }
+  w.objects[at] = .{ at, made_at: at, type_id, length, references }
   w.latest = at
   w.allocated = w.allocated + size
   .Ok(w)
+}
+
+// Where an object is that was at `at` before the last one was made.
+fn now_at(w: World, at: Address) Address {
+  w.new_places[at].unwrap_or(at)
 }
 
 /// The reference `k` of the object at `at` becomes `value`.
@@ -450,7 +486,16 @@ pub fn collect_and_check(w: World) Result<World, String> {
 
   // The first roots are exact, the others are somewhere on the stack: as an address in the
   // object, or just behind it.
-  exact := at_random(1, w.roots.len() + 1).max(w.roots.len() - most_words + 100)
+  // Each word keeps a whole block in its place, so there are only a few before most moves.
+  will_move := w.moves_often and at_random(4, 2) == 0
+  exact := case w.on_stack {
+    .Some(count) => w.roots.len() - count.min(w.roots.len()),
+    .None => if will_move {
+      (w.roots.len() - 2).max(0)
+    } else {
+      at_random(1, w.roots.len() + 1).max(w.roots.len() - most_words + 100)
+    },
+  }
   known: Vector<Address> = []
   on_stack: Vector<Int> = []
   for root, i in w.roots {
@@ -472,15 +517,21 @@ pub fn collect_and_check(w: World) Result<World, String> {
 
   // Numbers that are no addresses, or old ones.
   if w.old_words {
-    for k in 0..at_random(2, 40) {
+    count := if will_move {
+      2
+    } else {
+      at_random(2, 40)
+    }
+    for k in 0..count {
       on_stack = .append(numbers[at_random(100 + k, numbers.len())])
     }
   }
+  w.known_to_words = []
   for number, i in on_stack {
     raw.store64(w.words + 8 * i, number)
-    known = .append(p.object_at(number))
-    known = .append(p.object_at(number - 1))
+    w.known_to_words = .append(p.object_at(number)).append(p.object_at(number - 1))
   }
+  known = .concat(w.known_to_words)
   mark.add_words(h, w.words, w.words + 8 * on_stack.len())
   mark.add_root(h, 0)
   mark.add_root(h, 2 * at_random(3, 1000) + 1)
@@ -506,7 +557,87 @@ pub fn collect_and_check(w: World) Result<World, String> {
   given_back := w.given_back
   w = try w.check_memory(before)
   try assert.equal(w.given_back, given_back)
-  .Ok(w.without_dead(p, alive))
+  w = .without_dead(p, alive)
+  if will_move {
+    w = try w.move_and_check()
+  }
+  .Ok(w)
+}
+
+/// Objects move after a collection. Those that the stack knows stay, and all others have the same contents and references, wherever they are.
+pub fn move_and_check(w: World) Result<World, String> {
+  h := w.heap
+  before := w.with_memory()
+  old := try w.places()
+  given_back := w.given_back
+  left := move.move(h)
+  places: Dict<Address, Address> = Dict.new()
+  for at in old.starts {
+    new := move.new_place(h, at)
+    places[at] = new
+    if new == at {
+      continue
+    }
+    w.moved = .inc()
+  }
+  for at in w.known_to_words {
+    if at != 0 and places[at].unwrap_or(at) != at {
+      return .Err("the object at ${at} has moved, although a word leads to it")
+    }
+  }
+  used := move.end(h)
+  if !heap.has_moved(h) {
+    return .Err("nobody is told that all has moved")
+  }
+
+  new_place := fn(at: Address) Address { places[at].unwrap_or(at) }
+  objects: Dict<Address, Object> = Dict.new()
+  for o in old.objects {
+    o.at = new_place(o.at)
+    o.references = .map(new_place)
+    if objects.has(o.at) {
+      return .Err("two objects have moved to ${o.at}")
+    }
+    objects[o.at] = o
+  }
+  w.objects = objects
+  w.roots = .map(new_place)
+  w.latest = new_place(w.latest)
+  w.new_places = places
+  w.left = w.left + left
+  if w.is_checked() {
+    check.fill_dead(h)
+  }
+
+  new := try w.places()
+  all := Vector.make(new.starts.len(), true)
+  try w.check_tables(new, all, before, used)
+  try w.check_contents(new, all)
+  try w.check_soundness_after(left)
+  w = try w.check_memory(before)
+  try assert.equal(w.given_back, given_back)
+  .Ok(w)
+}
+
+fn check_soundness_after(w: World, left: Int) Result<Void, String> {
+  if w.is_checked() {
+    try check_soundness(w.heap)
+  }
+
+  // A block that is left was not empty before, and is now.
+  h := w.heap
+  empty := 0
+  block := heap.start(h)
+  for block < heap.end(h) {
+    if blocks.is_leaving(h, block) {
+      empty = .inc()
+      if !blocks.is_empty(h, block) {
+        return .Err("the block at ${block} was left and is not empty")
+      }
+    }
+    block = block + heap.block_size()
+  }
+  assert.equal(empty, left)
 }
 
 // As many markers as there are threads. Any of them does a little, or gets something from another one, in any order.
@@ -690,7 +821,7 @@ fn check_contents(w: World, p: Places, alive: Vector<Bool>) Result<Void, String>
       right = right and raw.load64(o.at + types.reference_offset(o.type_id, k)) == reference
     }
     if o.references.is_empty() {
-      right = right and has_words(w.heap, o.at, o.room() / 8)
+      right = right and has_words(w.heap, o)
     }
     if !right {
       return .Err("the object at ${o.at} of type ${o.type_id} has changed")
@@ -729,5 +860,5 @@ fn without_dead(w: World, p: Places, alive: Vector<Bool>) World {
 
 pub fn describe(w: World) String {
   size := heap.end(w.heap) - heap.start(w.heap)
-  "${w.collections} collections, ${w.allocated} bytes in a heap of ${size}, at most ${w.most_alive} alive, ${w.given_back} blocks given back"
+  "${w.collections} collections, ${w.allocated} bytes in a heap of ${size}, at most ${w.most_alive} alive, ${w.given_back} blocks given back, ${w.moved} objects moved and left ${w.left} blocks"
 }

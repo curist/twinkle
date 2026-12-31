@@ -30,10 +30,8 @@ CASES = [
     ('garbage', '64', '4079800', None),
     ('a third', '64', '652509', None),
     ('scattered', '48', '43022640', None),
-    # Holds a quarter of the memory, and needs 90 MB. Objects never move, so nothing gets a block back with one that is alive in it. When
-    # they do, this has to print 13115690: docs/plans/moving-objects.md.
-    ('gaps', '64', None, FULL),
-    ('gaps', '90', '13115690', None),
+    # Holds a quarter of the memory, with something alive in every block. If nothing moved, it would need 90 MB: docs/design/moving-objects.md.
+    ('gaps', '64', '13115690', None),
     ('garbage', '0', None, NO_NUMBER),
     ('garbage', '64MB', None, NO_NUMBER),
     ('garbage', '99999999999999', None, NO_NUMBER),

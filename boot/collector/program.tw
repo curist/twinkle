@@ -8,6 +8,7 @@ use .check
 use .heap
 use .mark
 use .marker
+use .move as moving
 use .raw.{Address}
 use .sweep as sweeping
 
@@ -76,6 +77,22 @@ pub fn hand_over(from: Address, to: Address) {
 
 pub fn end_trace(h: Address) {
   mark.end_trace(h)
+}
+
+pub fn move(h: Address) Int {
+  moving.move(h)
+}
+
+pub fn new_place(h: Address, reference: Int) Int {
+  moving.new_place(h, reference)
+}
+
+pub fn end_move(h: Address) Int {
+  moving.end(h)
+}
+
+pub fn avoid_holes(h: Address) {
+  allocation.avoid_holes(h)
 }
 
 pub fn sweep(h: Address) Int {

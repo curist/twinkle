@@ -52,6 +52,7 @@ fn make_room(w: World, size: Int, step: Int) Result<World, String> {
 fn run(seed: Int, steps: Int) Result<World, String> {
   size := memory_blocks * heap.block_size()
   w := world_in(16 * size, size, size / 2, seed)
+  w.moves_often = true
   for step in 0..steps {
     length := random_size(seed, step)
     w = try make_room(w, length + 8, step)

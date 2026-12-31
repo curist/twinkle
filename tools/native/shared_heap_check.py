@@ -158,12 +158,13 @@ def main():
                 continue
             for case in CASES:
                 runs.append((f'{build} {case}', pool.submit(run, exe, case)))
+                runs.append((f'{build} with moves {case}', pool.submit(run, exe, case, {'TW_GC_MOVE': '1'})))
             for seed in range(args.first, args.first + args.seeds):
                 threads, steps = (2, 3, 6, 12)[seed % 4], 400 if build == THREADS else 1500
                 # Seldom enough that a thread fills several blocks between two collections, or at every range.
-                for every in ('range', '997'):
-                    runs.append((f'{build} seed {seed}, {threads} threads, collections: {every}',
-                                 pool.submit(run, exe, f'random {seed} {threads} {steps}', {'TW_GC_EVERY': every})))
+                for every, moves in ('range', '0'), ('range', '1'), ('997', '1'):
+                    runs.append((f'{build} seed {seed}, {threads} threads, collections: {every}{" with moves" if moves == "1" else ""}',
+                                 pool.submit(run, exe, f'random {seed} {threads} {steps}', {'TW_GC_EVERY': every, 'TW_GC_MOVE': moves})))
             runs.append((f'{build} two_errors', pool.submit(run, exe, 'two_errors')))
             if build != THREADS:
                 runs.append((f'{build} foreign', pool.submit(run, exe, 'foreign')))
