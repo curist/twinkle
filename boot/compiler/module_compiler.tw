@@ -15,13 +15,13 @@ use compiler.artifacts.{CompileError, DebugFile, Forms, PipelineArtifacts, Targe
 use compiler.ast.{Module}
 use compiler.builtins.{make_builtin_registry}
 use compiler.check_result.{CheckResult}
-use compiler.codegen.enclosing_function
+use compiler.codegen.enclosing_function.{Part}
 use compiler.codegen.wasm_layout.{nominal_struct_sym}
-use compiler.core_ir.{CompiledModule, GlobalId, LibExport, LibField, LibType}
+use compiler.core_ir.{GlobalId, LibExport, LibField, LibType}
 use compiler.core_linker
 use compiler.imports
 use compiler.lower_core.{LowerResult}
-use compiler.lowered_modules.{lower_modules}
+use compiler.lowered_modules.{LoweredModule, Lowering}
 use compiler.mono_type.{MonoType, TypeId, result_type, stored_type, ty_to_string}
 use compiler.one_field.{OneFieldRecords, one_field_records}
 use compiler.program_steps
@@ -67,23 +67,28 @@ pub fn compile_entry_forms(entry_path: String) Result<Forms, CompileError> {
   .Ok(program_steps.compile_forms(try lower_entry(query_cache.empty(), entry_path, .Wasm)))
 }
 
-// Nothing of the analysis is in the result, so it is gone when this returns.
 fn lower_entry(known: query_cache.Store, entry_path: String, target: Target) Result<
   Separate,
   CompileError,
 > {
-  case lower_program(try analyze_entry(known, entry_path), target) {
-    .Ok(lowered) => .Ok(lowered.modules),
-    .Err(msg) => .Err(.Internal(msg)),
+  start := start_at(known, entry_path)
+  case lower(start.entry, start.state, target) {
+    .Ok(modules) => .Ok(modules),
+    .Err(result) => .Err(compile_error(result)),
   }
 }
 
 /// Check an entry file and all its dependencies, and return the warnings. Analysis finds every
 /// error that a program can have, so nothing is compiled.
 pub fn check_entry(entry_path: String) Result<Vector<AnalysisDiag>, CompileError> {
-  a := try analyze_entry(query_cache.empty(), entry_path)
+  start := start_at(query_cache.empty(), entry_path)
+  result := analyze.check_module(start.entry, start.state.base_env, start.state)
 
-  .Ok(warnings_in(a.diagnostics))
+  if result.is_correct() {
+    .Ok(warnings_in(result.diagnostics))
+  } else {
+    .Err(compile_error(result))
+  }
 }
 
 fn warnings_in(diagnostics: Vector<AnalysisDiag>) Vector<AnalysisDiag> {
@@ -95,188 +100,178 @@ fn warnings_in(diagnostics: Vector<AnalysisDiag>) Vector<AnalysisDiag> {
   })
 }
 
-/// A program without errors. `env` is the environment of its entry file.
-pub type AnalyzedProgram = .{
-  canonical_entry: String,
-  env: ResolvedEnv,
-  state: analyze.AnalysisState,
-  diagnostics: Vector<AnalysisDiag>,
-  timing: CompileGraphTiming,
-}
+type Start = .{ entry: identity.SourceIdentity, state: analyze.AnalysisState }
 
-// Phase 1: Frontend analysis (parse → resolve → typecheck → exports).
-// Uses the shared analyze module (same path as LSP diagnostics).
-fn analyze_entry(known: query_cache.Store, entry_path: String) Result<AnalyzedProgram, CompileError> {
+fn start_at(known: query_cache.Store, entry_path: String) Start {
   project_root := loader.find_project_root(path.dirname(entry_path))
   canonical_roots := imports.make_canonical_roots(project_root)
-  canonical_entry := imports.canonical_module_path(entry_path, canonical_roots)
-  timing := CompileGraphTiming.{
-    enabled: proc.env("TWINKLE_TIMINGS").is_some(),
-    modules_start: time.now(),
-  }
-  entry_id := identity.from_path(canonical_entry)
   base := analyze.with_base_env(known)
-  state := analyze.new_state(base.env, base.store, overlay.empty(), project_root)
-  result := analyze.analyze_module(entry_id, base.env, state)
-
-  if !result.ok {
-    if result.diagnostics.len() > 0 {
-      return .Err(.Diagnostics(.{ diagnostics: result.diagnostics, env: result.env }))
-    }
-
-    return .Err(.Internal("analysis failed"))
+  .{
+    entry: identity.from_path(imports.canonical_module_path(entry_path, canonical_roots)),
+    state: analyze.new_state(base.env, base.store, overlay.empty(), project_root),
   }
-
-  if result.program_errors.len() > 0 {
-    found := result.diagnostics.concat(result.program_errors)
-    return .Err(.Diagnostics(.{ diagnostics: found, env: result.env }))
-  }
-
-  .Ok(
-    .{
-      canonical_entry,
-      env: result.env,
-      state: result.state,
-      diagnostics: result.diagnostics,
-      timing,
-    },
-  )
 }
 
-pub type CompileGraphTiming = .{ enabled: Bool, modules_start: Float }
+// What to say of an analysis that did not end with a correct program.
+fn compile_error(result: analyze.ModuleResult) CompileError {
+  found := result.diagnostics.concat(result.program_errors)
+
+  if found.len() > 0 {
+    .Diagnostics(.{ diagnostics: found, env: result.env })
+  } else {
+    .Internal("analysis failed")
+  }
+}
+
+/// Analyze the program that starts at `entry`, and lower its modules, for `program_steps`. The error is the analysis of a program
+/// that is not correct.
+pub fn lower(entry: identity.SourceIdentity, state: analyze.AnalysisState, target: Target) Result<
+  Separate,
+  analyze.ModuleResult,
+> {
+  l := compilation(entry, state, target)
+  a := analyze.analyze_and_keep(entry, state.base_env, state, l.lowering.keep_modules())
+  l.finish(a.result, a.kept.flat_map(fn(modules) { modules }))
+}
 
 /// `store` has what is known of the modules now, for a later compilation.
 pub type LoweredProgram = .{ modules: Separate, store: query_cache.Store }
 
-/// Lower every module of an analyzed program, and gather what `program_steps` needs besides. Callers
-/// remain responsible for the analysis, and for formatting any diagnostics for their public API.
-pub fn lower_program(analyzed: AnalyzedProgram, target: Target) Result<LoweredProgram, String> {
-  canonical_entry := analyzed.canonical_entry
-  env := analyzed.env
-  state := analyzed.state
-  timing := analyzed.timing
-  builtins := make_builtin_registry()
-  compile_warnings := warnings_in(analyzed.diagnostics)
+/// Like `lower`, with the store.
+pub fn lower_and_keep(entry: identity.SourceIdentity, state: analyze.AnalysisState, target: Target) Result<
+  LoweredProgram,
+  analyze.ModuleResult,
+> {
+  l := compilation(entry, state, target)
+  a := analyze.analyze_and_keep(entry, state.base_env, state, l.lowering.keep_all())
+  modules := try l.finish(a.result, a.kept.flat_map(fn(unit) { unit.modules }))
+  .Ok(.{ modules, store: a.result.state.cache })
+}
 
-  // Phase 2: Lower each analyzed module to Core IR.
-  abs_root := abspath(state.project_root)
-  abs_std := abspath(state.canonical_roots.stdlib_root)
-  abs_prel := abspath(state.canonical_roots.prelude_root)
-  abs_coll := abspath(state.canonical_roots.collector_root)
+// What is known of a program before its files are read.
+type Compilation = .{
+  entry: String,
+  roots: Roots,
+  lowering: Lowering,
+  target: Target,
+  // When it started, in milliseconds.
+  start: Float,
+}
+
+type Roots = .{ project: String, stdlib: String, prelude: String, collector: String }
+
+fn compilation(entry: identity.SourceIdentity, state: analyze.AnalysisState, target: Target) Compilation {
+  roots := Roots.{
+    project: abspath(state.project_root),
+    stdlib: abspath(state.canonical_roots.stdlib_root),
+    prelude: abspath(state.canonical_roots.prelude_root),
+    collector: abspath(state.canonical_roots.collector_root),
+  }
+  canonical := imports.canonical_module_path(entry.path, state.canonical_roots)
+  .{
+    entry: canonical,
+    roots,
+    lowering: .{
+      builtins: make_builtin_registry(),
+      name_of: fn(path) { roots.module_name(path) },
+      library: case target {
+        .WasmLibrary => .Some(canonical),
+        .Wasm => .None,
+        .Native => .None,
+      },
+    },
+    target,
+    start: time.now(),
+  }
+}
+
+fn module_name(roots: Roots, path: String) String {
+  symbol_names.module_name(
+    abspath(path),
+    roots.project,
+    roots.stdlib,
+    roots.prelude,
+    roots.collector,
+  )
+}
+
+// The modules of a program that was analyzed, with all that is known of it as a whole.
+fn finish(c: Compilation, result: analyze.ModuleResult, lowered: Vector<LoweredModule>) Result<
+  Separate,
+  analyze.ModuleResult,
+> {
+  if !result.is_correct() {
+    return .Err(result)
+  }
+
+  state := result.state
   module_names: Dict<String, String> = Dict.new()
+  functions: Dict<String, Vector<Part>> = Dict.new()
 
-  for path in state.module_order {
-    module_names[path] = symbol_names.module_name(
-      abspath(path),
-      abs_root,
-      abs_std,
-      abs_prel,
-      abs_coll,
-    )
+  for m in lowered {
+    module_names[m.compiled.path] = m.compiled.name
+    functions[m.compiled.path] = m.functions
   }
 
   program := core_linker.program_env(state.shared_env, module_names).with_stored_types()
   one_field := one_field_records(program)
-  compiled_modules: Vector<CompiledModule> = []
-  t_lower0 := time.now()
-  lowered := try lower_modules(state, builtins)
-  lower_total_ms := time.now() - t_lower0
-  cur_cache := lowered.store
-
-  for m in lowered.modules {
-    linked := m.to_link(module_names[m.path].unwrap(), builtins)
-
-    if target == .WasmLibrary and m.path == canonical_entry {
-      selected := select_lib_exports(
-        m.parsed.module,
-        m.typed,
-        m.lowered,
-        m.path,
-        env,
-        program,
-        one_field,
-      )
-      linked.lib_exports = selected.exports
-      compile_warnings = .concat(selected.warnings)
+  warnings := warnings_in(result.diagnostics)
+  modules := collect m in lowered {
+    case m.library {
+      .Some(library) => {
+        selected := select_lib_exports(
+          library.parsed.module,
+          library.typed,
+          library.lowered,
+          m.compiled.path,
+          result.env,
+          program,
+          one_field,
+        )
+        m.compiled.lib_exports = selected.exports
+        warnings = .concat(selected.warnings)
+      },
+      .None => {},
     }
 
-    compiled_modules = .append(linked)
+    m.compiled
   }
 
-  t_modules_end := time.now()
-
-  if timing.enabled {
-    n := compiled_modules.len()
-    ft := state.spent.timings
-    fc := state.spent.counts
-    eprintln("[time] compile_modules (${n} modules): ${t_modules_end - timing.modules_start}ms")
-    eprintln(
-      "[time:frontend] load=${ft.load_source}ms  parse=${ft.parse}ms  dep_hashes=${ft.dep_hashes}ms",
-    )
-    eprintln(
-      "[time:frontend] import_merge=${ft.import_merge}ms  resolve=${ft.resolve}ms  typecheck=${ft.typecheck}ms",
-    )
-    eprintln("[time:frontend] publish=${ft.publish}ms  lower=${lower_total_ms}ms")
-    eprintln(
-      "[time:check] setup=${ft.check_setup}ms  toplevel=${ft.check_toplevel}ms  bodies=${ft.check_bodies}ms  finalize=${ft.check_finalize}ms",
-    )
-    eprintln(
-      "[time:check] subst_entries=${fc.check_subst_size}  type_map_entries=${fc.check_type_map_entries}",
-    )
-    eprintln(
-      "[time:imports] extend=${ft.import_extend}ms  lookup=${ft.import_lookup}ms  module=${ft.import_module}ms  selective=${ft.import_selective}ms  prelude=${ft.import_prelude}ms",
-    )
-    eprintln(
-      "[time:imports] edges=${fc.import_edges}  module=${fc.import_module_edges}  selective=${fc.import_selective_edges}  prelude=${fc.import_prelude_edges}  export_entries=${fc.import_export_entries}",
-    )
-    top_imports := state.spent.imports.sort_by(fn(a, b) { b.ms.compare(a.ms) })
-    top_n := if top_imports.len() < 8 {
-      top_imports.len()
-    } else {
-      8
-    }
-
-    for i in 0..top_n {
-      it := top_imports[i]
-      eprintln(
-        "[time:imports:top] ${it.ms}ms  ${it.kind}  entries=${it.export_entries}  ${it.importer} <- ${it.dependency}",
-      )
-    }
+  if state.timed {
+    state.spent.report(modules.len(), time.now() - c.start)
   }
 
-  if compiled_modules.len() == 0 {
-    return .Err("no modules compiled")
-  }
-
-  debug_files: Vector<DebugFile> = collect r in cur_cache.file_records_list() {
+  debug_files: Vector<DebugFile> = collect r in state.cache.file_records_list() {
     // The store can know modules of other programs.
-    if !state.module_runners.has(r.path) {
-      continue
+    found := case functions[r.path] {
+      .Some(found) => found,
+      .None => continue,
     }
-
-    rel := case pathclass.classify(abspath(r.path), abs_root, abs_std, abs_prel, abs_coll) {
+    rel := case pathclass.classify(
+      abspath(r.path),
+      c.roots.project,
+      c.roots.stdlib,
+      c.roots.prelude,
+      c.roots.collector,
+    ) {
       .Project(p) => p,
       .Std(p) => "@std/${p}",
       .Prelude(p) => "@std/${p}",
       .Collector(p) => "@collector/${p}",
       .Extern(p) => "@extern/${p}",
     }
-    functions := query_cache
-      .latest_parsed(cur_cache, r.path)
-      .map(fn(p) { enclosing_function.parts(p.module) })
-      .unwrap_or([])
-    .{ file_id: r.file_id, path: rel, source: r.source, functions }
+    .{ file_id: r.file_id, path: rel, source: r.source, functions: found }
   }
   about := About.{
     env: program,
     one_field,
-    builtins,
-    target,
-    warnings: compile_warnings,
-    project_root: abs_root,
+    builtins: c.lowering.builtins,
+    target: c.target,
+    warnings,
+    project_root: c.roots.project,
     debug_files,
   }
-  .Ok(.{ modules: .{ modules: compiled_modules, entry: canonical_entry, about }, store: cur_cache })
+  .Ok(.{ modules, entry: c.entry, about })
 }
 
 // Resolve `p` to an absolute, normalized path. Relative paths are joined

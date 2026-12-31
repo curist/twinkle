@@ -19,6 +19,8 @@ pub type FrontendTimings = .{
   check_bodies: Float,
   check_finalize: Float,
   publish: Float,
+  // What a build does with a module that is checked.
+  lower: Float,
 }
 
 pub type ImportTiming = .{
@@ -64,6 +66,7 @@ pub fn empty_timings() FrontendTimings {
     check_bodies: 0.0,
     check_finalize: 0.0,
     publish: 0.0,
+    lower: 0.0,
   }
 }
 
@@ -121,6 +124,7 @@ pub fn plus(a: Spent, b: Spent) Spent {
       check_bodies: t.check_bodies + u.check_bodies,
       check_finalize: t.check_finalize + u.check_finalize,
       publish: t.publish + u.publish,
+      lower: t.lower + u.lower,
     },
     counts: .{
       import_edges: c.import_edges + d.import_edges,
@@ -132,5 +136,44 @@ pub fn plus(a: Spent, b: Spent) Spent {
       check_type_map_entries: c.check_type_map_entries + d.check_type_map_entries,
     },
     imports: a.imports.concat(b.imports),
+  }
+}
+
+/// Prints it. Reading, checking and lowering all `modules` took `ms`.
+pub fn report(spent: Spent, modules: Int, ms: Float) {
+  ft := spent.timings
+  fc := spent.counts
+  eprintln("[time] compile_modules (${modules} modules): ${ms}ms")
+  eprintln(
+    "[time:frontend] load=${ft.load_source}ms  parse=${ft.parse}ms  dep_hashes=${ft.dep_hashes}ms",
+  )
+  eprintln(
+    "[time:frontend] import_merge=${ft.import_merge}ms  resolve=${ft.resolve}ms  typecheck=${ft.typecheck}ms",
+  )
+  eprintln("[time:frontend] publish=${ft.publish}ms  lower=${ft.lower}ms")
+  eprintln(
+    "[time:check] setup=${ft.check_setup}ms  toplevel=${ft.check_toplevel}ms  bodies=${ft.check_bodies}ms  finalize=${ft.check_finalize}ms",
+  )
+  eprintln(
+    "[time:check] subst_entries=${fc.check_subst_size}  type_map_entries=${fc.check_type_map_entries}",
+  )
+  eprintln(
+    "[time:imports] extend=${ft.import_extend}ms  lookup=${ft.import_lookup}ms  module=${ft.import_module}ms  selective=${ft.import_selective}ms  prelude=${ft.import_prelude}ms",
+  )
+  eprintln(
+    "[time:imports] edges=${fc.import_edges}  module=${fc.import_module_edges}  selective=${fc.import_selective_edges}  prelude=${fc.import_prelude_edges}  export_entries=${fc.import_export_entries}",
+  )
+  top_imports := spent.imports.sort_by(fn(a, b) { b.ms.compare(a.ms) })
+  top_n := if top_imports.len() < 8 {
+    top_imports.len()
+  } else {
+    8
+  }
+
+  for i in 0..top_n {
+    it := top_imports[i]
+    eprintln(
+      "[time:imports:top] ${it.ms}ms  ${it.kind}  entries=${it.export_entries}  ${it.importer} <- ${it.dependency}",
+    )
   }
 }

@@ -11,7 +11,7 @@
 
 use compiler.core_ir.{
   CompiledModule, CoreExpr, CoreExprKind, CoreModule, ExternImport, FieldInit, FuncId, FunctionDef,
-  GlobalId, LibExport, LibExportTarget, LocalId, MatchArm,
+  GlobalId, LibExport, LibExportTarget, LocalId, MatchArm, MethodOwner, ModuleMethod,
 }
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.parts
@@ -62,7 +62,6 @@ pub fn link(
       functions: [],
       type_env: env,
       init_func_id: .None,
-      func_table: Dict.new(),
       extern_imports: Dict.new(),
       global_names: Dict.new(),
       method_table: Dict.new(),
@@ -79,7 +78,7 @@ pub fn link(
     name_to_id: Dict<String, Int> = Dict.new()
     local_to_global: Dict<Int, Int> = Dict.new()
 
-    for f in m.core.functions {
+    for f in m.functions {
       local_to_global[f.func_id.id] = next_global
       name_to_id[f.name] = next_global
       next_global = .inc()
@@ -141,9 +140,8 @@ pub fn link(
     global_value_ids[m.path] = name_to_id
   }
 
-  // Step 3: Build remap tables, rewrite functions, and preserve linked name table.
+  // Step 3: Build remap tables, and rewrite functions.
   found: Vector<ModuleFunction> = []
-  linked_func_table: Dict<String, FuncId> = Dict.new()
   linked_extern_imports: Dict<Int, ExternImport> = Dict.new()
   all_init_ids: Vector<FuncId> = []
   entry_init: FuncId? = .None
@@ -206,85 +204,35 @@ pub fn link(
       global_remap[phantom_id] = gid
     }
 
-    // Preserve the module's visible name table with remapped global FuncIds.
-    for name, fid in m.func_table {
-      linked_func_table[name] = remap_func_id(fid, remap)
-    }
+    check_types(m, env)
 
-    check_type_ids(m.path, m.core.type_env, env)
+    for method in m.methods {
+      if !has_method(m, method, env, remap) {
+        continue
+      }
 
-    // Collect method table entries from this module.
-    // Uses the module's func_table + remap to resolve local method names to
-    // global FuncIds, and type_remap to canonicalize receiver TypeIds.
-    for tid_id, entries in m.core.type_env.methods_by_type {
-      for entry in entries {
-        allow_external_method := case env.find_type_name(TypeId.{ id: tid_id }) {
-          .Some(type_name) => is_builtin_method_type(type_name),
-          .None => false,
-        }
+      key := table_key(method)
 
-        case m.func_table[entry.function_name] {
-          .Some(local_fid) => if local_fid.id < builtin_count
-            or remap.has(local_fid.id)
-            and (!m.external_refs.has(local_fid.id) or allow_external_method) {
-            global_fid := remap_func_id(local_fid, remap)
-            key := "t${tid_id}::${entry.method_name}"
-
-            case pre_dce_method_names[key] {
-              .Some(existing_name) => if existing_name != entry.function_name {
-                error(
-                  "linker: ambiguous method metadata for '${key}': '${existing_name}' and '${entry.function_name}' both implement method '${entry.method_name}' on type ${tid_id} (module ${m.path})",
-                )
-              },
-              .None => {
-                pre_dce_method_names[key] = entry.function_name
-                pre_dce_method_table[key] = global_fid
-              },
-            }
-          },
-          .None => eprintln(
-            "[linker] method_table: func_table miss for '${entry.function_name}' (method '${entry.method_name}' on type ${tid_id}) in module ${m.path}",
-          ),
-        }
+      case pre_dce_method_names[key] {
+        .Some(existing_name) => if existing_name != method.function_name {
+          error(
+            "linker: ambiguous method metadata for '${key}': '${existing_name}' and '${method.function_name}' both implement it (module ${m.path})",
+          )
+        },
+        .None => {
+          pre_dce_method_names[key] = method.function_name
+          pre_dce_method_table[key] = remap_func_id(method.func, remap)
+        },
       }
     }
 
-    // Also collect builtin method entries from the module's methods dict.
-    for type_name, entries in m.core.type_env.methods {
-      for entry in entries {
-        case m.func_table[entry.function_name] {
-          .Some(local_fid) => if local_fid.id < builtin_count
-            or remap.has(local_fid.id)
-            and (!m.external_refs.has(local_fid.id) or is_builtin_method_type(type_name)) {
-            global_fid := remap_func_id(local_fid, remap)
-            key := "${type_name}::${entry.method_name}"
-
-            case pre_dce_method_names[key] {
-              .Some(existing_name) => if existing_name != entry.function_name {
-                error(
-                  "linker: ambiguous method metadata for '${key}': '${existing_name}' and '${entry.function_name}' both implement method '${type_name}.${entry.method_name}' (module ${m.path})",
-                )
-              },
-              .None => {
-                pre_dce_method_names[key] = entry.function_name
-                pre_dce_method_table[key] = global_fid
-              },
-            }
-          },
-          .None => eprintln(
-            "[linker] method_table: func_table miss for '${entry.function_name}' (method '${type_name}.${entry.method_name}') in module ${m.path}",
-          ),
-        }
-      }
-    }
-
-    for func in m.core.functions {
+    for func in m.functions {
       found = .append(.{ func, module: m.name, remap, global_remap })
     }
 
     // Track entry module function IDs for DCE roots.
     if m.path == entry_path {
-      for f in m.core.functions {
+      for f in m.functions {
         entry_func_ids = .append(remap_func_id(f.func_id, remap).id)
       }
 
@@ -294,7 +242,7 @@ pub fn link(
     }
 
     // Track init functions.
-    case m.core.init_func_id {
+    case m.init_func_id {
       .Some(init_id) => {
         remapped_init := remap_func_id(init_id, remap)
         all_init_ids = .append(remapped_init)
@@ -328,14 +276,6 @@ pub fn link(
     }
   }
 
-  live_func_table: Dict<String, FuncId> = Dict.new()
-
-  for name, fid in linked_func_table {
-    if fid.id < builtin_count or reachable.has(fid.id) {
-      live_func_table[name] = fid
-    }
-  }
-
   // Filter extern imports after DCE so dead modules do not leak dead imports.
   live_extern_imports: Dict<Int, ExternImport> = Dict.new()
 
@@ -358,7 +298,6 @@ pub fn link(
     functions: live_functions,
     type_env: env,
     init_func_id: combined_init.init_func_id,
-    func_table: live_func_table,
     extern_imports: live_extern_imports,
     global_names,
     method_table,
@@ -413,15 +352,15 @@ pub fn validate_compiled_module_links(
 ) Result<Void, String> {
   defined: Dict<Int, Bool> = Dict.new()
 
-  for f in m.core.functions {
+  for f in m.functions {
     defined[f.func_id.id] = true
   }
 
   // Imported refs must either be builtins, locally defined functions, or have
   // an ExternalRef recorded by the module compiler/lowering pipeline.
-  reachability_index := build_reachability_index(m.core.functions, m.core.method_table)
+  reachability_index := build_reachability_index(m.functions, Dict.new())
 
-  for f in m.core.functions {
+  for f in m.functions {
     refs := collect_func_refs_indexed(f.body, reachability_index)
 
     for ref_id in refs {
@@ -434,15 +373,7 @@ pub fn validate_compiled_module_links(
       }
 
       if !m.external_refs.has(ref_id) {
-        ref_name := func_name_for_id(m.func_table, ref_id)
-        label := case ref_name {
-          .Some(name) => " name='${name}'",
-          .None => "",
-        }
-
-        return .Err(
-          "core_linker.link: unresolved imported FuncId=${ref_id}${label} in module '${m.path}'",
-        )
+        return .Err("core_linker.link: unresolved imported FuncId=${ref_id} in module '${m.path}'")
       }
     }
   }
@@ -540,12 +471,40 @@ pub fn program_env(known: ResolvedEnv, module_names: Dict<String, String>) Resol
 
 // The id of a type is given out once for its module and name, see `type_registry`, so it means
 // the same in all modules.
-fn check_type_ids(path: String, env: ResolvedEnv, program: ResolvedEnv) {
-  for entry, i in env.types {
-    if program.find_type_name(entry.id).is_none() {
-      error("linker: the program does not know the type '${env.type_names[i]}' of ${path}")
+fn check_types(m: CompiledModule, program: ResolvedEnv) {
+  for t in m.types {
+    if program.find_type_name(t.id).is_none() {
+      error("linker: the program does not know the type '${t.name}' of ${m.path}")
     }
   }
+}
+
+// ── Methods ─────────────────────────────────────────────────────────
+// Whether the method table has this method because of `m`. A method that is imported comes from the module that has it, unless
+// its type is one of the compiler.
+fn has_method(m: CompiledModule, method: ModuleMethod, program: ResolvedEnv, remap: Dict<Int, Int>) Bool {
+  id := method.func.id
+  id < m.builtin_count
+    or remap.has(id) and (!m.external_refs.has(id) or is_builtin(method.owner, program))
+}
+
+fn is_builtin(owner: MethodOwner, program: ResolvedEnv) Bool {
+  name := case owner {
+    .Declared(id) => program.find_type_name(id),
+    .Builtin(name) => .Some(name),
+  }
+  case name {
+    .Some(name) => is_builtin_method_type(name),
+    .None => false,
+  }
+}
+
+fn table_key(method: ModuleMethod) String {
+  owner := case method.owner {
+    .Declared(id) => "t${id.id}",
+    .Builtin(name) => name,
+  }
+  "${owner}::${method.method_name}"
 }
 
 // ── FuncId remapping ────────────────────────────────────────────────
@@ -757,16 +716,6 @@ fn remap_if_expr(expr: CoreExpr, remap: Dict<Int, Int>, global_remap: Dict<Int, 
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
-fn func_name_for_id(func_table: Dict<String, FuncId>, ref_id: Int) String? {
-  for name, fid in func_table {
-    if fid.id == ref_id {
-      return .Some(name)
-    }
-  }
-
-  .None
-}
-
 fn dummy_span() Span {
   .{ file_id: 0, start: 0, end: 0 }
 }

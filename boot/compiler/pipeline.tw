@@ -5,7 +5,6 @@ use compiler.codegen.c.module as c_backend
 use compiler.codegen.codegen.{Runtime, codegen_wasm, codegen_wasm_buffer, runtime_for}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.wat
-use compiler.imports
 use compiler.module_compiler
 use compiler.program_steps
 use compiler.query.analysis_diag.{AnalysisDiag}
@@ -39,9 +38,9 @@ pub fn compile_source_from(known: query_cache.Store, src: String) Result<Pipelin
 
 /// What a compilation finds out about the prelude, which every program needs.
 pub fn known_prelude() query_cache.Store {
-  case lower_source(query_cache.empty(), "", .Wasm) {
+  case module_compiler.lower_and_keep(virtual_id(), source_state(query_cache.empty(), ""), .Wasm) {
     .Ok(done) => done.store.clear_module(virtual_path),
-    .Err(msg) => error("the prelude does not compile: ${msg}"),
+    .Err(result) => error("the prelude does not compile: ${messages_of(result, "")}"),
   }
 }
 
@@ -62,61 +61,45 @@ pub fn compile_native_source_from(known: query_cache.Store, src: String) Result<
 
 /// Like `compile_source_from`, with all forms of the program.
 pub fn compile_source_forms(known: query_cache.Store, src: String) Result<Forms, String> {
-  .Ok(program_steps.compile_forms((try lower_source(known, src, .Wasm)).modules))
+  .Ok(program_steps.compile_forms(try lower_source(known, src, .Wasm)))
 }
 
 fn compile_source_for(known: query_cache.Store, src: String, target: Target) Result<
   PipelineArtifacts,
   String,
 > {
-  program_steps.compile(fn() {
-    .Ok((try lower_source(known, src, target)).modules)
-  })
+  program_steps.compile(fn() { lower_source(known, src, target) })
 }
 
 fn lower_source(known: query_cache.Store, src: String, target: Target) Result<
-  module_compiler.LoweredProgram,
+  program_steps.Separate,
   String,
 > {
-  virtual_id := identity.from_path(virtual_path)
+  module_compiler
+    .lower(virtual_id(), source_state(known, src), target)
+    .map_err(fn(result) { messages_of(result, src) })
+}
 
-  // Put the source in an overlay so analyze_module finds it without disk access.
+fn virtual_id() identity.SourceIdentity {
+  identity.from_path(virtual_path)
+}
+
+// The source is in an overlay, so that the analysis finds it without the disk.
+fn source_state(known: query_cache.Store, src: String) analyze.AnalysisState {
   ov := overlay
     .empty()
-    .put(overlay.OverlayDocument.{ identity: virtual_id, text: src, version: .None })
-
-  // Phase 1: Frontend analysis (parse → resolve → typecheck)
+    .put(overlay.OverlayDocument.{ identity: virtual_id(), text: src, version: .None })
   base := analyze.with_base_env(known)
-  a_state := analyze.new_state(base.env, base.store, ov, virtual_root)
-  a_result := analyze.analyze_module(virtual_id, base.env, a_state)
+  analyze.new_state(base.env, base.store, ov, virtual_root)
+}
 
-  if !a_result.ok {
-    return .Err(format_analysis_diags_inline(a_result.env, src, a_result.diagnostics))
+fn messages_of(result: analyze.ModuleResult, src: String) String {
+  found := if result.ok {
+    result.program_errors
+  } else {
+    result.diagnostics
   }
-
-  if a_result.program_errors.len() > 0 {
-    return .Err(format_analysis_diags_inline(a_result.env, src, a_result.program_errors))
-  }
-
-  canonical := imports.canonical_module_path(virtual_path, a_result.state.canonical_roots)
-  module_compiler
-    .lower_program(
-      .{
-        canonical_entry: canonical,
-        env: a_result.env,
-        state: a_result.state,
-        diagnostics: a_result.diagnostics,
-        timing: .{ enabled: false, modules_start: 0.0 },
-      },
-      target,
-    )
-    .map_err(fn(msg) {
-      if msg.starts_with("internal:") {
-        msg
-      } else {
-        "internal: ${msg}"
-      }
-    })
+  format_analysis_diags_inline(result.env, src, found)
 }
 
 /// Format analysis diagnostics using the in-memory source (for virtual paths).

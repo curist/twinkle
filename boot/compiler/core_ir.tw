@@ -157,7 +157,6 @@ pub type CoreModule = .{
   functions: Vector<FunctionDef>,
   type_env: ResolvedEnv,
   init_func_id: FuncId?,
-  func_table: Dict<String, FuncId>,
   extern_imports: Dict<Int, ExternImport>,
   // The names of the module variables of a whole program, by id.
   global_names: Dict<Int, String>,
@@ -166,13 +165,18 @@ pub type CoreModule = .{
 }
 
 // ── Linker types ────────────────────────────────────────────────────
-/// A single compiled module with its Core IR and linker metadata.
+/// A single compiled module with its Core IR and linker metadata. All modules of a program exist at the same time, so it does not
+/// have the environment of the module or any other table of all that the module could use.
 pub type CompiledModule = .{
   path: String,
   // What the names of its functions and variables in the output start with.
   name: String,
-  core: CoreModule,
-  func_table: Dict<String, FuncId>,
+  functions: Vector<FunctionDef>,
+  init_func_id: FuncId?,
+  // Of its own types and of those that it imports.
+  methods: Vector<ModuleMethod>,
+  types: Vector<ModuleType>,
+  // Only those that its functions or `methods` mean.
   external_refs: Dict<Int, ExternalRef>,
   extern_imports: Dict<Int, ExternImport>,
   builtin_count: Int,
@@ -182,6 +186,19 @@ pub type CompiledModule = .{
   global_names: Vector<String>,
   lib_exports: Vector<LibExport>,
 }
+
+/// The function that is the method of a type, with its id in the module.
+pub type ModuleMethod = .{
+  owner: MethodOwner,
+  method_name: String,
+  function_name: String,
+  func: FuncId,
+}
+
+/// Which type has a method. The compiler's own types are known by name.
+pub type MethodOwner = { Declared(TypeId), Builtin(String) }
+
+pub type ModuleType = .{ id: TypeId, name: String }
 
 /// Tracks where a phantom FuncId (imported function) lives.
 pub type ExternalRef = .{ module_path: String, func_name: String }
