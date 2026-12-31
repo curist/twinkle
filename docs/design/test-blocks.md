@@ -86,8 +86,11 @@ instance of the compiled module and makes the values again, one test after the o
 removes it at the end. So nothing stays behind, also if a test crashes and its `defer` does not run. This is not built yet: it needs the
 functions for temporary files in `@std.fs`, which come from another branch.
 
-**Imports for tests.** No syntax of its own. An import that only test blocks use is not loaded in a
-build without tests, and does not count as unused.
+**Imports and helpers for tests.** No syntax of its own. An import that only test blocks use is not loaded in a
+build without tests, and does not count as unused. The same goes for private functions, types and values, and for what only these
+use in turn. Otherwise a helper that parses a program would load the parser into every program with that module. One place decides
+it for all commands, `used_only_by` in `boot/compiler/test_blocks.tw`. Two others have copies that keep more in doubt, because they run where there is no
+compiler: stage0 (`src/syntax/test_blocks.rs`) and the script that makes the first files of a build (`tools/without_tests.py`).
 
 **Files that are programs.** A test block is an error in a file that runs statements of its own, such as `println(...)`,
 because testing it would run the program. Values of the module, `limit := 10`, are fine. What is worth a test goes into another file,

@@ -195,7 +195,7 @@ impl Parser {
         let mut items = Vec::new();
 
         let mut tests = Vec::new();
-        let mut imports = Vec::new();
+        let mut places = Vec::new();
 
         while !self.is_eof() || !self.pending_items.is_empty() {
             let start = self.pos;
@@ -207,13 +207,11 @@ impl Parser {
                 continue;
             }
             let item = self.parse_item()?;
-            if matches!(item, Item::Import(_)) {
-                imports.push(start..self.pos);
-            }
+            places.push(start..self.pos);
             items.push(item);
         }
 
-        let items = test_blocks::drop_imports_for_tests(items, &self.tokens, &tests, &imports);
+        let items = test_blocks::drop_what_tests_need(items, &self.tokens, &tests, &places);
 
         let end_span = items
             .last()
