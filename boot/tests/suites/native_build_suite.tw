@@ -389,6 +389,55 @@ fn test_old_programs_go() Result<Void, String> {
   })
 }
 
+// What `zig env` says, but for lines that nobody reads.
+fn say_env(p: Place, version: String, target: String) Result<Void, String> {
+  p.write(
+    "bin/env",
+    ".{\n    .zig_exe = \"${p.at("bin/real_zig")}\",\n    .version = \"${version}\",\n    .target = \"${target}\",\n    .env = .{\n        .CC = null,\n    },\n}\n",
+  )
+}
+
+// Each start of zig takes long, and it is asked before anybody knows whether there is something to do.
+fn test_zig_is_asked_once() Result<Void, String> {
+  in_new_place(fn(p) {
+    p.variables = .remove("CC")
+    p.variables["PATH"] = p.at("bin")
+    try p.write(
+      "bin/zig",
+      "#!/bin/sh\nhere=$(dirname \"$0\")\necho \"$1\" >> \"$here/asked\"\n[ \"$1\" = env ] && exec cat \"$here/env\"\nshift\nexec \"$here/cc\" \"$@\"\n",
+    )
+    try p.write("bin/real_zig", "this one")
+    try p.sh("chmod +x bin/zig")
+    try p.say_env("1.0", "aarch64-macos.1.0...1.0-none")
+    req := p.ask(own)
+    try assert.equal(try p.compiled(req), all)
+
+    // Another version, another system, and another zig behind the same name.
+    try p.say_env("1.1", "aarch64-macos.1.0...1.0-none")
+    try assert.equal(try p.compiled(req), all)
+    try p.say_env("1.1", "aarch64-macos.1.1...1.1-none")
+    try assert.equal(try p.compiled(req), all)
+    try p.write("bin/real_zig", "another one")
+    try assert.equal(try p.compiled(req), all)
+    try assert.equal(try p.compiled(req), [])
+
+    // It is not even asked to link when there is nothing to do.
+    req.out = .Kept
+    _ := try build.build(req)
+    try p.write("bin/asked", "")
+    _ := try build.build(req)
+    try assert.equal(p.read("bin/asked"), "env\n")
+
+    // Zig of long ago writes JSON.
+    for name in ["version", "target", "zig_exe"] {
+      try p.say_env("1.0", "aarch64-macos.1.0...1.0-none")
+      try p.sh("sed 's/\\.${name} =/\"${name}\":/' bin/env > other && mv other bin/env")
+      try assert.err_contains(build.build(req), "zig env' does not say its ${name}")
+    }
+    .Ok
+  })
+}
+
 fn count_kept(p: Place) Int {
   fs.list_dir(p.at("store")).unwrap_or([]).len()
 }
@@ -750,6 +799,7 @@ pub fn suite() runner.Suite {
       test("the collector is always optimized", test_collector_is_optimized),
       test("texts in the store are only used if they are right", test_texts_in_the_store),
       test("a program that stays in the store is linked once", test_kept_programs),
+      test("zig is asked once for all that a build wants to know", test_zig_is_asked_once),
       test("programs in the store count for its limit", test_old_programs_go),
       test("each file of the runtime has its own hash", test_hashes_of_the_runtime),
       test(
@@ -934,9 +984,10 @@ pub fn suite() runner.Suite {
             try assert.err_contains(build.build(p.ask(own)), "this is clang")
             try p.write(
               "bin/zig",
-              "#!/bin/sh\n[ \"$*\" = version ] && exit\necho \"this is zig $*\" >&2; exit 1\n",
+              "#!/bin/sh\n[ \"$*\" = env ] && exec cat ${p.at("bin/env")}\necho \"this is zig $*\" >&2; exit 1\n",
             )
             try p.sh("chmod +x bin/zig")
+            try p.say_env("1.0", "aarch64-macos.1.0...1.0-none")
             try assert.err_contains(build.build(p.ask(own)), "this is zig cc -mcpu=baseline")
             req := p.ask(own)
             req.c_options = ["-fsanitize=undefined"]
@@ -966,17 +1017,17 @@ pub fn suite() runner.Suite {
           in_new_place(fn(p) {
             p.variables = .remove("CC")
             p.variables["PATH"] = p.at("bin")
-            try p.write("bin/system", "aarch64-unknown-linux-gnu")
             try p.write(
               "bin/zig",
-              "#!/bin/sh\nhere=$(dirname \"$0\")\n[ \"$1\" = version ] && exit\necho \"$*\" >> \"$here/words\"\nshift\nexec \"$here/cc\" \"$@\"\n",
+              "#!/bin/sh\nhere=$(dirname \"$0\")\necho \"$*\" >> \"$here/words\"\n[ \"$1\" = env ] && exec cat \"$here/env\"\nshift\nexec \"$here/cc\" \"$@\"\n",
             )
             try p.sh("chmod +x bin/zig")
+            try p.say_env("1.0", "aarch64-linux.6.8...6.8-gnu.2.36")
             _ := try build.build(p.ask(own))
             try assert.str_contains(p.read("bin/words"), "-target aarch64-linux-musl")
             try assert.is_false(p.read("bin/words").contains("-Wl,-S"))
             try p.write("bin/words", "")
-            try p.write("bin/system", "arm64-apple-darwin1")
+            try p.say_env("1.0", "aarch64-macos.1.0...1.0-none")
             _ := try build.build(p.ask(own))
             try assert.is_false(p.read("bin/words").contains("-target"))
             assert.str_contains(p.read("bin/words"), "-Wl,-S")
