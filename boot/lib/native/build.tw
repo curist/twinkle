@@ -205,7 +205,7 @@ fn files_of(b: Build, own: OwnC) Vector<Source> {
     .Some(listed) => collect (name, hash) in listed {
       Source.{ name, hash, text: fn() { b.text_of(own, name, hash) } }
     },
-    .None => b.make_files(own).map(as_source),
+    .None => b.make_files(own),
   }
 }
 
@@ -217,12 +217,13 @@ fn key_of_text(hash: String) String {
   store.key(["text", hash])
 }
 
-fn make_files(b: Build, own: OwnC) Vector<Written> {
-  files := own.files()
+fn make_files(b: Build, own: OwnC) Vector<Source> {
+  made := own.files()
+  files := made.map(as_source)
 
   // Only for other builds, so it does not matter if there is no room.
-  for f in files {
-    _ := b.kept.put_text(key_of_text(store.hash(f.text)), f.text, b.folder)
+  for f, i in made {
+    _ := b.kept.put_text(key_of_text(files[i].hash), f.text, b.folder)
   }
   _ := b.kept.put_text(key_of_list(own), as_list(files), b.folder)
   files
@@ -237,16 +238,16 @@ fn text_of(b: Build, own: OwnC, name: String, hash: String) Result<String, Strin
     .None => {},
   }
   case b.make_files(own).find(fn(f) { f.name == name }) {
-    .Some(f) => .Ok(f.text),
+    .Some(f) => f.text(),
     .None => .Err("the ${own.name} has no file '${name}'"),
   }
 }
 
 // The hash of all other lines comes first.
-fn as_list(files: Vector<Written>) String {
+fn as_list(files: Vector<Source>) String {
   lines := files
     .map(fn(f) {
-      "${store.hash(f.text)} ${f.name}"
+      "${f.hash} ${f.name}"
     })
     .join("\n")
   "${store.hash(lines)}\n${lines}"
