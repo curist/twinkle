@@ -20,6 +20,7 @@ Language design notes, rationale, and open questions.
 - [native-backend.md](design/native-backend.md) — Exploration of native programs through C: objects, garbage collection, calling C, and in which order
 - [parallel-tasks.md](design/parallel-tasks.md) — How native programs can run tasks on several cores: alternatives, measurements, proposed text for the specification
 - [moving-objects.md](design/moving-objects.md) — Why a native program with free memory could run out of it, how objects move then, who may hold an address, tests
+- [idle-memory.md](design/idle-memory.md) — How a native program that waits collects and gives memory back, when it is worth it, how work that arrives ends it, tests
 - [parallel-marking.md](design/parallel-marking.md) — How the threads that stand still during a collection help to mark: measurements, handing over work, the end, tests
 - [traits.md](design/traits.md) — Why no traits; records-of-functions instead
 - [iterator.md](design/iterator.md) — Iterator design
