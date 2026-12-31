@@ -43,6 +43,7 @@ Done with it: the handler of faults only reads the state of a stack if it runs f
 | [ ] | Written twice: decoding of UTF-8 in `twinkle_host.h`, names of registers in `twinkle_stacks.c` and `twinkle_trace.c`, sizes of blocks and type ids as bare numbers, the rule for the emulator in two tests, `copy_of_runtime` in `system_check.py` | One place each |
 | [ ] | `docs/design/native-backend.md` begins with "Nothing here is built" | Say what is |
 | [ ] | A native test program that calls `proc.exit(0)` ends before its other tests, and this looks like success. On Wasm `twk test` notices it | It comes with a native `twk test`, for example with an `exit` of its own in the build for tests, as the host has on Wasm. The program and `@std.proc` know nothing of it |
+| [ ] | With clang's thread sanitizer, a signal can come while the sanitizer changes or destroys its own fiber (`give_turns`, `run_task`). Then it fails a check of its own and waits for itself forever | Signals wait during these calls in such builds. Whoever runs such a build by hand gives it a limit of processor time, as `check.limited` does |
 
 **When the lint rule `inherent-calls` leaves calls within a module alone** (branch `std-http`): write these as plain calls again where they are called, as no
 value stands out in them. The rule rewrote them at the time.

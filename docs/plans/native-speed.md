@@ -200,6 +200,24 @@ form of the program stayed until the end. Now a module is lowered as soon as it 
 | [ ] | Marking in small steps | Short pauses. Needs sticky marks | L |
 | [ ] | Exact roots with a shadow stack | Not needed to [move objects](moving-objects.md): only a few dozen blocks have one that a stack leads to | M |
 
+## Language server
+
+First numbers, native against V8, with the source of the compiler open and one line changed at the end of a file. Taken once on a busy machine, so
+only the sizes count. The errors after a change include two pauses of 150 ms that wait for the next key, one before the syntax is checked and one before the types are.
+
+| | Native | V8 |
+| --- | --- | --- |
+| First errors after opening `checker.tw` | 1.6 s | 6.4 s |
+| Errors after a change in `checker.tw` | 0.57 s | 1.2 s |
+| Errors after a change in `parts.tw` | 0.49 s | 0.70 s |
+| Completion right after a key, in `checker.tw` | 59 ms | 199 ms |
+| Memory from the system | 2.1 to 2.4 GB | 1.1 to 1.4 GB |
+
+- [ ] A permanent check that counts instructions for these, as `cost_check.py` does for builds
+- [ ] Find out what a change of one line in a private function still does. No other module sees it, so only its own module needs a check
+- [ ] The memory: what the server keeps for each module, and why the native one takes so much more from the system
+- [ ] A shorter pause, once a check is quick enough
+
 ## Updates in place
 
 | | Idea | What it could bring | Size | Both |
