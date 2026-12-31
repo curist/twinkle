@@ -12,13 +12,35 @@ at_once := 16
 
 type Entry = .{ test: runner.Test, outcome: Channel<Result<Void, String>> }
 
-pub fn in_tasks(suites: Vector<runner.Suite>) Vector<runner.Suite> {
-  entries: Vector<Vector<Entry>> = suites.map(fn(s) {
+/// The tests of `alone` have their turns one after the other, when all others have ended.
+pub fn in_tasks(suites: Vector<runner.Suite>, alone: Vector<runner.Suite>) Vector<runner.Suite> {
+  beside := entries_of(suites)
+  after := entries_of(alone)
+  Task.spawn(fn() {
+    run_all(beside, at_once)
+    run_all(after, 1)
+  })
+
+  // Each test of the runner only waits for what came out.
+  collect s, i in suites.concat(alone) {
+    s.tests = beside.concat(after)[i].map(fn(e) {
+      runner.Test.{ name: e.test.name, run: fn() { e.outcome.recv().unwrap() } }
+    })
+    s
+  }
+}
+
+fn entries_of(suites: Vector<runner.Suite>) Vector<Vector<Entry>> {
+  suites.map(fn(s) {
     s.tests.map(fn(test) { .{ test, outcome: Channel.bounded(1) } })
   })
+}
+
+// Returns when all have ended.
+fn run_all(entries: Vector<Vector<Entry>>, tasks: Int) {
   all: Vector<Entry> = entries.fold([], fn(all, some) { all.concat(some) })
   next := Cell.new(0)
-  for _ in 0..at_once {
+  workers := collect _ in 0..tasks {
     Task.spawn(fn() {
       for true {
         i := next.update(fn(n) { n + 1 }) - 1
@@ -29,13 +51,8 @@ pub fn in_tasks(suites: Vector<runner.Suite>) Vector<runner.Suite> {
       }
     })
   }
-
-  // Each test of the runner only waits for what came out.
-  collect s, i in suites {
-    s.tests = entries[i].map(fn(e) {
-      runner.Test.{ name: e.test.name, run: fn() { e.outcome.recv().unwrap() } }
-    })
-    s
+  for worker in workers {
+    worker.await()
   }
 }
 

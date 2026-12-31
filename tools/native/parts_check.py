@@ -4,8 +4,8 @@
     tools/native/parts_check.py [--seeds N] [--large] [--mistakes]
 
 The suites in boot/tests/in_parts.tw run with -DTW_TASK_SEED: each seed ends turns at other checks, and does so again in the
-same places. With -DTW_TASK_CHECK nothing that a task can get may have an owner. `--large` compiles the compiler itself in several tasks as
-well, which takes some minutes of processor time.
+same places. And they run as a program does, on all processors. With -DTW_TASK_CHECK nothing that a task can get may have an owner. `--large` compiles the compiler itself in several tasks as
+well, on all processors, which takes some minutes of processor time.
 
 tools/parts_mistakes.py checks that these suites notice mistakes. Those that only matter if a turn ends between two steps are here:
 `--mistakes` builds each into a copy of the compiler, and one of the seeds has to notice it.
@@ -56,7 +56,7 @@ def main():
             out = f'{folder}/{name or source}'
             subprocess.run([builder(args.twk), 'build', 'boot/tests/' + source + '.tw', '--c-files', f'{out}-c'],
                            check=True, capture_output=True, cwd=root)
-            subprocess.run([f'{HERE}/build.sh', f'{out}-c', '-o', out, '-DTW_TASK_SEED', *options], check=True,
+            subprocess.run([f'{HERE}/build.sh', f'{out}-c', '-o', out, *options], check=True,
                            env={**os.environ, 'TWK': args.twk})
             return out
 
@@ -72,9 +72,11 @@ def main():
             return [x for x in pool.map(lambda seed: problem(program, seed), range(args.seeds)) if x]
 
         os.chdir(ROOT)
-        checked = ['-O1', '-DTW_DEBUG', '-DTW_TASK_CHECK']
+        checked = ['-O1', '-DTW_DEBUG', '-DTW_TASK_CHECK', '-DTW_TASK_SEED']
+        threads = ['-O2', '-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS']
         found = problems(build('in_parts', *checked))
         report(f'the suites with {args.seeds} seeds', found[:3])
+        report('the suites on all processors', problem(build('in_parts', *threads, name='on_threads'), 1))
         for i, (name, file, text, becomes) in enumerate(MISTAKES if args.mistakes else []):
             copy = f'{folder}/copy{i}'
             shutil.copytree(f'{ROOT}/boot', f'{copy}/boot')
@@ -87,7 +89,7 @@ def main():
             noticed = problems(build('in_parts', *checked, root=copy, name=f'mistake{i}'))
             report(f'noticed: {name}', None if noticed else 'no seed notices it')
         if args.large:
-            large = build('large_in_parts', '-O2')
+            large = build('large_in_parts', *threads)
             report('the compiler compiled in several tasks', problem(large, 1))
     print(f'{failed} failed' if failed else 'all as wanted')
     return 1 if failed else 0

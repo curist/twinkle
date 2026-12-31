@@ -10,6 +10,8 @@ take turns on one core, which is enough to build this and to show that it is rig
 - **The output does not depend on the number,** nor on which task finishes first: the same bytes, and the same messages in the same order.
 - **What is done for a function depends on that function and on tables that are finished.** It gives out no numbers of the whole program. Whoever puts the parts together does that, in the order of the
   functions. The same is needed to keep results for each function from one build to the next ([per-module-compilation.md](per-module-compilation.md)).
+- **Tests say what they need, and do not rely on `Task.yield`.** Tasks run on several cores in a native program. A test that wants several at work at the same time uses `boot/tests/helpers/meeting.tw`, and one
+  that wants an order uses a channel. `parts.with_tasks` is a setting of the whole program, so the suites that use it are in the list `alone` in `boot/tests/main.tw`.
 
 ## How work is divided
 

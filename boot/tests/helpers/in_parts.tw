@@ -1,4 +1,5 @@
-//! Runs something as if the machine could run several tasks at the same time.
+//! Runs something as if the machine could run several tasks at the same time. That is a setting of the whole program, so suites that
+//! use this run alone, see tests/main.tw.
 
 use compiler.parts
 
@@ -7,7 +8,8 @@ pub fn in_parts<T>(tasks: Int, work: fn() T) T {
   parts.with_tasks(tasks, fn(_) {}, work)
 }
 
-/// The same, where of the runs that wait for a turn the last one gets it first.
+/// The same with another order: on one core the last one of the runs that wait for a turn gets it first, and on several cores
+/// nobody knows.
 pub fn backwards<T>(tasks: Int, work: fn() T) T {
   parts.with_tasks(
     tasks,
