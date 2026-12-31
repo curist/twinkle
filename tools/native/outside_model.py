@@ -24,7 +24,7 @@ from wake_model import has_changed
 COPIED = {'twinkle_threads.c': ['static bool somebody_runs', 'static void does', 'static void stand_until_others_go_on', 'uint64_t tw_stop_from', 'void tw_go_on', 'void tw_tell_stopper', 'void tw_stand_after_call',
                                 'void tw_is_back_without_place', 'bool tw_take_place'],
           'twinkle_threads.h': ['TW_INLINE void tw_goes_outside', 'TW_INLINE bool tw_is_back']}
-KNOWN = '48fad1fe7dd3fe80'
+KNOWN = '3870673beef38cd5'
 MISTAKES = {
     'a thread looks at the stop before it says that it runs': 'a thread runs during a collection',
     'a thread does not look at the stop when it comes back': 'a thread runs during a collection',

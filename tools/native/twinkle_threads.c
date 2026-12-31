@@ -27,9 +27,10 @@ _Noreturn void tw_wrong(const char *what) {
   _exit(70);
 }
 static void now_stops_all(bool so) { stops_all = so; }
+// With the lock. Who sleeps has done all that follows, and nobody comes after it.
 static bool somebody_looks(void) {
   for (const struct tw_thread *t = tw_threads; t; t = t->next) {
-    if (__atomic_load_n(&t->looks, __ATOMIC_SEQ_CST)) return true;
+    if (!t->sleeps && __atomic_load_n(&t->looks, __ATOMIC_SEQ_CST)) return true;
   }
   return false;
 }
@@ -49,7 +50,7 @@ static void check_others_stand(void) {
   }
 }
 void tw_check_asked(void) {
-  if (tw_stopper && !(__atomic_load_n(&TW_STATE->asked, __ATOMIC_RELAXED) & TW_STAND_STILL)) tw_wrong("a thread goes on, because nobody asked it to stand still");
+  if (tw_stopper && !(__atomic_load_n(&ME->stack->asked, __ATOMIC_RELAXED) & TW_STAND_STILL)) tw_wrong("a thread goes on, because nobody asked it to stand still");
 }
 void tw_check_stopped(void) {
   if (tw_stopper != ME) tw_wrong("objects move while other threads can run");
@@ -251,7 +252,10 @@ void tw_stand_after_call(struct tw_thread *me) {
 
 void tw_tell_stopper(void) {
   lock();
+  tw_check_asked();
   tell_if_nobody_runs();
+  // That was all, so `unlock` can see whether somebody is forgotten. This thread may be the last one that looks.
+  tw_now_looks(ME, false);
   unlock();
 }
 
