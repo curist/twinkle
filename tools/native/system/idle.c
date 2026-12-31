@@ -278,7 +278,10 @@ static void others_work(void) {
     wait_for(&has_made);
     if (!calls) return;
     pthread_mutex_lock(&tw_tasks.lock);
+    // As the thread that looks after calls does it, and the one here only waits for the system.
+    TW_STATE->room.thread->has_tasks = true;
     if (!tw_take_out_of_call(in_call)) wrong("the task is not in its call");
+    TW_STATE->room.thread->has_tasks = false;
     tw_unlock_without_state();
   } else if (waits == (calls ? 3 : 2)) {
     // It ends during the second one. So nobody knows since when all are idle.

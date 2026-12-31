@@ -144,7 +144,8 @@ MISTAKES = [
      'touched memory that it does not have'),
     # Numbers of files.
     ('a pipe is closed twice', 'owners of numbers', 'names', 'twinkle_net.c', r'\n  tw_close\(ends\[0\], 0\);\n', '\n  tw_close(ends[0], 0);\n  tw_close(ends[0], 0);\n', 'is closed, but nobody has it|is closed while another thread uses it'),
-    ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock|a task gets a turn before it has stopped'),
+    # Then it uses the memory of a task that is gone, whatever is there by then.
+    ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock|a task gets a turn before it has stopped|touched memory that it does not have'),
 ]
 
 
