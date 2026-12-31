@@ -117,8 +117,8 @@ MISTAKES = [
     # Errors while an error is shown.
     ('an error while an error is shown is shown as well', 'broken_renderer.c', 'error', 'twinkle_trace.c', r'if \(again \|\| !tw_program_runs\)', 'if (!tw_program_runs)',
      'what shows errors is tried again'),
-    ('an overflow while an error is shown is shown as well', 'broken_renderer.c', 'stack', 'twinkle_stacks.c', r'if \(tw_ends_program\(thread\)\) \{\n(.*\n)    continue_with\([^\n]*',
-     r'if (tw_ends_program(thread)) {\n\1    continue_with(context, TW_EMPTY_STACK(stack), tw_report_with_trace);', 'what shows errors is tried again'),
+    ('an overflow while an error is shown is shown as well', 'broken_renderer.c', 'stack', 'twinkle_stacks.c', r'if \(tw_ends_program\(thread\) && !reports_plainly\) \{\n(.*\n.*\n)    continue_with\([^\n]*',
+     r'if (tw_ends_program(thread) && !reports_plainly) {\n\1    continue_with(context, TW_EMPTY_STACK(stack), tw_report_with_trace);', 'what shows errors is tried again'),
 ]
 
 

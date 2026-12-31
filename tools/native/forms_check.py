@@ -51,7 +51,7 @@ MISTAKES = [
     ('a byte behind a string is taken by an ordinary write', Race('rt_str__concat_long'), [], PROGRAM, SWAP_AT.format('ArrayByte'), TAKEN.format('ArrayByte')),
     ('a longer tail is there before its new element', Race('rt_arr__push'), [], PROGRAM,
      r'(rt_arr__push\([^;{]*\{(?s:.*?)TW_SWAP_AT(?s:.*?)more_tail_room.*\n(?:.*\n){2})(.*TW_SET_AT.*\n)((?s:.*?)\n      \}\n)', r'\1\3\2'),
-    ('an update of a cell is stored by an ordinary write', Race('user__cell_update_Int'), [], PROGRAM, r'TW_SWAP_FIELD\((\w+), (\S+), (\w+), (\w+), (\w+)\)',
+    ('an update of a cell is stored by an ordinary write', Race('user__cell_update_'), [], PROGRAM, r'TW_SWAP_FIELD\((\w+), (\S+), (\w+), (\w+), (\w+)\)',
      r'(TW_FIELD(\1, \2, \3) == \4 ? (TW_SET_FIELD(\1, \2, \3, \5), 1) : 0)'),
     ('a module variable or a literal is stored like a number', Race('user___str_'), [], 'twinkle_shared.h', r'(#define TW_PUBLISH\(place, v\)) .*',
      r'\1 ((place) = (v))'),
