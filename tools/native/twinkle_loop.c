@@ -148,7 +148,6 @@ static void finish(struct task *t) {
   if (t->error) tw_make_failure(t);
   tw_lock_tasks();
   tw_turn_ends();
-  tw_tasks.latest = 0;
   keep &= tw_tasks.kept_count < KEPT_STACKS;
   if (keep) tw_tasks.kept_stacks[tw_tasks.kept_count++] = stack;
   if (t != &tw_tasks.top) {
@@ -239,7 +238,7 @@ static void give_turn(struct task *t) {
 #endif
   take_along(t->stack, TW_STATE);
   tw_turn_ends();
-  tw_tasks.latest = t;
+  t->stopped = ++tw_tasks.stops;
 }
 
 // ── For twinkle_wait.c ────────────────────────────────────────────────────────────────────
@@ -283,11 +282,14 @@ void tw_end_tasks(void) {
 
 // ── The end ───────────────────────────────────────────────────────────────────────────────
 
-// The error has the trace of whoever was the last to wait, if it was not the end of a task that left the others
-// without help.
+// The error has the trace of whoever stopped last among those that still wait.
 static _Noreturn void deadlock(const char *message) {
-  struct tw_trace trace = {0};
-  if (tw_tasks.latest) tw_trace_calls(&trace, TW_FRAME_OF_PLACE(tw_tasks.latest->place), tw_tasks.latest->stack);
+  const struct task *last = tw_tasks.top.state == ENDED ? 0 : &tw_tasks.top;
+  for (const struct task *t = tw_tasks.newest; t; t = t->older) {
+    if (!last || t->stopped > last->stopped) last = t;
+  }
+  struct tw_trace trace;
+  tw_trace_calls(&trace, TW_FRAME_OF_PLACE(last->place), last->stack);
   tw_end_with(message, strlen(message), &trace);
 }
 

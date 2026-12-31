@@ -110,7 +110,7 @@ MISTAKES = [
      r'static struct tw_room *room;\n  if (!room) room = &thread->stack->room;'),
     # The order of turns, and who has which stack.
     ('a stack is used again while its task waits', 'tasks', 'twinkle_loop.c',
-     r'(\n  tw_tasks.latest = t;)', r'\1\n  if (t != &tw_tasks.top && tw_tasks.kept_count < KEPT_STACKS) tw_tasks.kept_stacks[tw_tasks.kept_count++] = t->stack;'),
+     r'(\n  t->stopped = \+\+tw_tasks\.stops;)', r'\1\n  if (t != &tw_tasks.top && tw_tasks.kept_count < KEPT_STACKS) tw_tasks.kept_stacks[tw_tasks.kept_count++] = t->stack;'),
     ('a task that is woken goes to the front', 'tasks', 'twinkle_scheduler.h',
      r'(t->state = READY;\n)  add\(&tw_tasks.ready, t\);',
      r'\1  t->next = tw_tasks.ready.first;\n  tw_tasks.ready.first = t;\n  if (!tw_tasks.ready.last) tw_tasks.ready.last = t;'),

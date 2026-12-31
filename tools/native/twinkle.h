@@ -606,6 +606,8 @@ bool tw_output_is_left(void);
 // After each call of a C library, which can print by itself.
 void tw_others_print(void);
 void tw_keep_output(void);
+// The other way round, for one that wanted to end the program and came too late.
+void tw_give_output(void);
 void tw_write(FILE *stream, const char *bytes, size_t length, bool line);
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────────────────
@@ -737,6 +739,11 @@ void tw_trace_overflow(struct tw_trace *trace, const void *signal_context, const
 // Several threads can want to end the program. The first one does, and this does not return for the others. From then on nobody
 // but the first one prints. What it waits for is only that a line which is being printed is complete.
 void tw_only_one_ends(void);
+#ifdef TW_CHECK_STOPS
+void tw_check_ends(void);
+#else
+#define tw_check_ends() ((void)0)
+#endif
 // Whether this thread does it.
 struct tw_thread;
 bool tw_ends_program(const struct tw_thread *thread);

@@ -42,6 +42,7 @@ struct task {
   void *sanitizer, *fiber; // for the one of addresses, and the one of threads
   // The function until the task starts, then what it sends, or what it waited for, and its result in the end.
   tw_ref value;
+  uint64_t stopped; // the number of its last stop
   bool closed;                // the channel that it waited for
   struct tw_failure *failure; // like `value`, if there is none because of an error
   struct error *error;        // that it ended with
@@ -72,7 +73,7 @@ extern struct tw_tasks {
   struct task *newest;    // of the others that have not ended
   uint32_t count;         // without the top level
   uint64_t started;       // how many tasks there were
-  struct task *latest;    // had the last turn, null if it has ended
+  uint64_t stops;         // how often a task stopped
   // The errors that nobody has asked for yet, because the first of them is reported in the end. Other entries stay
   // until the next collection. `of` is null when the program cannot reach the task any more.
   struct unasked {

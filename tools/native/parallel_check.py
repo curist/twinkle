@@ -3,6 +3,8 @@
 same as with Wasm, which has one thread:
 
 - parallel/meet.tw, whose tasks need each other all the time,
+- parallel/ends.tw, which ends in all kinds of ways while its tasks run on other threads. Only here the output depends on who is first, but
+  each line is whole, those of one task are in order, and there is one error,
 - parallel/outside.tw, where many wait for files, programs, connections and time, and others make objects,
 - system/many_tasks.tw, with far more of them than there is memory for,
 - random programs with tasks (tools/program_fuzz/turns.py).
@@ -18,6 +20,7 @@ Then mistakes in the runtime. Each of them has to be noticed for the right reaso
 Needs about two minutes of processor time.
 """
 import argparse
+import functools
 import itertools
 import os
 import platform
@@ -35,21 +38,39 @@ import turns as random_programs
 
 MEET = ['without room', 'little room', 'much room', 'tree', 'circle', 'cells', 'values', 'ends', 'closing', 'one for all', 'work']
 OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'connections', 'names', 'everything']
-# What the last of these print depends on who is first: some tasks may not have had a turn when the program ends.
-MANY = ['one by one', 'started at once', 'waiting at once', 'in groups', 'channels', 'values', 'results', 'open channels', 'circles', 'failures']
+MANY = ['one by one', 'started at once', 'waiting at once', 'in groups', 'channels', 'values', 'results', 'results that nobody wants', 'open channels',
+        'circles', 'failures', 'failures that nobody wants']
+# How each case of ends.tw ends: its code, the first line of what it writes for errors, a function in the trace, and what it prints
+# apart from lines of the tasks.
+ENDS = {
+    'error': (1, 'error: at the top', 'fails_here', ''),
+    'exit': (3, '', '', ''),
+    'exit in a task': (4, '', '', ''),
+    'error in a task': (1, 'error: in a task', 'fails_here', ''),
+    'overflow': (1, 'error: stack overflow', 'too_deep', ''),
+    'overflows': (0, '', '', 'stack overflow\n' * 12),
+    'memory': (1, 'error: out of memory', '', ''),
+    'deadlock': (1, 'error: task deadlock: remaining tasks are all blocked on channels/awaits', '<closure>', 'the end of the top level\n'),
+    'nobody asked': (1, 'error: the first one', 'fails_here', ''),
+    'the top level ends': (0, '', '', ''),
+}
+SMALL = {'TW_HEAP_MB': '64'}
 # How often each task of outside.tw does its work, and with the sanitizer.
 ROUNDS = [4, 1]
 COUNTS = re.compile(r'^threads: .*\n', re.M)
 LOOKS = ['-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS']
+# An overflow takes a whole stack, and each collection until then looks at all of it.
+SMALL_STACKS = '-DTW_STACK_SIZE=67108864'
 BUILDS = {
-    'one thread': ['-O2', '-DTW_THREADS=1', *LOOKS],
+    'one thread': ['-O2', '-DTW_THREADS=1', SMALL_STACKS, *LOOKS],
     '3 threads': ['-O0', '-DTW_THREADS=3', *LOOKS],
-    '8 threads': ['-O2', '-DTW_THREADS=8', '-DTW_COUNT_TURNS', *LOOKS],
+    '8 threads': ['-O2', '-DTW_THREADS=8', '-DTW_COUNT_TURNS', SMALL_STACKS, *LOOKS],
     'as many as a program has': ['-O2'],
 }
 # Which of them each program has. A random one is there for what nobody thought of, and needs little.
 HAS = {'meet': [*BUILDS, 'thread sanitizer'], 'outside': ['8 threads', 'as many as a program has', 'thread sanitizer'],
-       'many': ['8 threads', 'thread sanitizer'], 'random': ['3 threads', 'thread sanitizer']}
+       'many': ['8 threads', 'thread sanitizer'],
+       'ends': ['8 threads', 'thread sanitizer'], 'random': ['3 threads', 'thread sanitizer']}
 # Not for build.sh. A stack of a task has more memory of the sanitizer beside it than a program can have for some thousand of them.
 SANITIZER = 'thread sanitizer'
 RACE = 'ThreadSanitizer: '
@@ -59,7 +80,7 @@ MISTAKES = [
     # The lock.
     # The only one here that no check can see: what is there afterwards is mostly right.
     ('an ended task changes something of the scheduler before it has the lock', SANITIZER, 'work', LOOP,
-     r'  tw_lock_tasks\(\);\n  tw_turn_ends\(\);\n  tw_tasks\.latest = 0;', '  tw_tasks.latest = 0;\n  tw_lock_tasks();\n  tw_turn_ends();', RACE),
+     r'(  tw_lock_tasks\(\);\n  tw_turn_ends\(\);\n)(  keep &= .*\n)', r'\2\1', RACE),
     # Switches.
     ('a task that waits does not say so', '8 threads', 'without room', TASKS, r'(add\(&c->senders, current\);)', r'\1\n  add(&tw_tasks.ready, current);',
      'a task gets a turn before it has stopped'),
@@ -86,8 +107,41 @@ MISTAKES = [
     ('nobody tells the thread that waits about a new connection', '8 threads', 'connections', 'twinkle_wait.c', r'(return;\n)  asker\.asks_too_little = true;(\n  if \(events\))', r'\1\2',
      'nobody asks the system'),
     # Ending.
+    ('others print while one ends the program', '8 threads', 'error', 'twinkle_output.c', r'(void tw_keep_output\(void\) \{\n)  flockfile\(stdout\);', r'\1', 'prints while another one ends the program'),
     ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock'),
 ]
+
+
+def wrong_end(case, has_traces, out, err, code):
+    """What is wrong with the end of a program with tasks that print lines of their own, or None."""
+    wanted, error, function, rest = ENDS[case]
+    if code != wanted:
+        return f'exit code {code} in place of {wanted}'
+    if (err.split('\n')[0][:len(error)] if error else err, len(re.findall('^error', err, re.M))) != (error, 1 if error else 0):
+        return 'another error'
+    # The build with the sanitizer has no table of the functions.
+    if function and has_traces and f'\n  at {function} (' not in err:
+        return f'the trace does not have {function}'
+    lines = {}
+    for line in re.findall(r'.*\n|.+', out):
+        found = re.fullmatch(r'(\d+) (\d+)\n', line)
+        if not found:
+            if not rest.startswith(line):
+                return f'a line that nobody printed: {line!r}'
+            rest = rest[len(line):]
+        elif int(found[2]) != lines.setdefault(found[1], 0):
+            return f'task {found[1]} printed {found[2]} after {lines[found[1]] - 1}'
+        else:
+            lines[found[1]] += 1
+    if rest:
+        return f'what is missing: {rest!r}'
+    if case == 'the top level ends' and lines != {str(k): 100 for k in range(8)}:
+        return f'not all lines: {lines}'
+
+
+def first_failure(printed, out, err, code):
+    """All fail, and the program ends with the error of the one that was started first."""
+    return None if out == printed and code == 1 and err.startswith('error: 0 xxx') and err.count('error: ') == 1 else 'another end'
 
 
 def main():
@@ -134,7 +188,7 @@ def main():
             command = [f'{here}/build.sh', f'{here}/c', '-o', exe, *BUILDS.get(how, [])]
             if how == SANITIZER:
                 command = ['clang', '-std=gnu23', '-O1', '-g', '-w', '-fsanitize=thread', '-ffp-contract=off', '-fno-strict-aliasing',
-                           '-fsigned-char', '-DTW_THREADS=6', '-DTW_STACK_SIZE=67108864', *LOOKS, f'-I{here}',
+                           '-fsigned-char', '-DTW_THREADS=6', SMALL_STACKS, *LOOKS, f'-I{here}',
                            *(f'{here}/c/{f}' for f in written[program] if f.endswith('.c')), *(f'{here}/{f}' for f in RUNTIME if f.endswith('.c')),
                            '-lm', '-o', exe]
             built = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'TWK': args.twk})
@@ -153,6 +207,7 @@ def main():
 
         to_c('meet', f'{HERE}/parallel/meet.tw')
         to_c('outside', f'{HERE}/parallel/outside.tw')
+        to_c('ends', f'{HERE}/parallel/ends.tw')
         to_c('many', f'{HERE}/system/many_tasks.tw')
         for k in range(args.programs):
             wanted = random_programs.generate(k)[0]
@@ -194,26 +249,43 @@ def main():
             elif program == 'outside':
                 count = ROUNDS[how == SANITIZER]
                 for mode, environment in {'': {}, ', often checked': often('range')}.items():
+                    if mode and how == 'as many as a program has':
+                        continue
                     for case in OUTSIDE:
                         runs.append((f'{how}{mode}, {case}', [exe, case, str(count), new_place()], environment, wants[case, count][0]))
+            elif program == 'ends':
+                for mode, environment in {'': {}, **({', often checked': often('range')} if how != SANITIZER else {})}.items():
+                    for case in ENDS:
+                        # They fill a stack or the memory, which collections make long. And the sanitizer notes all calls in a small stack.
+                        if (mode or how == SANITIZER) and case in ('overflow', 'overflows', 'memory'):
+                            continue
+                        runs.append((f'{how}{mode}, {case}', [exe, case, new_place()], {**environment, **(SMALL if case == 'memory' else {})}, functools.partial(wrong_end, case, how != SANITIZER)))
             elif program == 'many':
                 count = counts[how] // 2
                 for case in MANY:
                     total = sum(range(count)) if case != 'in groups' else count // 10 * 45
-                    runs.append((f'{how}, {count} tasks, {case}', [exe, case, str(count)], {}, f'{total}\n'))
+                    want = f'{total}\n'
+                    if case == 'failures that nobody wants':
+                        want = functools.partial(first_failure, want)
+                    runs.append((f'{how}, {count} tasks, {case}', [exe, case, str(count)], {}, want))
             else:
                 want = random_programs.generate(int(program[6:]))[0].want.printed
                 for seed in range(args.seeds):
                     runs.append((f'{how}, random program {program[6:]}, {seed}', [exe], often('range') if seed % 3 == 1 else {}, want))
         for (name, _, _, want), got in zip(runs, pool.map(lambda r: run(r[1], r[2]), runs)):
+            if callable(want):
+                wrong = want(*got)
+                report(name, wrong and f'{wrong}\n{got[0][-300:]}\n{got[1]}')
+                continue
             report(name, None if (got[0].strip(), *got[1:]) == (want.strip(), '', 0) else f'{got}, wanted {want}')
 
         def noticed(number, mistake):
             name, how, case, file, pattern, replacement, says, *second = mistake
-            exe, problem = build(f'mistake_{number}', 'outside' if case in OUTSIDE else 'meet', how, (file, pattern, replacement), *second)
+            exe, problem = build(f'mistake_{number}', 'outside' if case in OUTSIDE else 'ends' if case in ENDS else 'meet', how, (file, pattern, replacement), *second)
             if problem:
                 return problem, ''
-            out, err, code = run([exe, case, str(ROUNDS[0] if case in OUTSIDE else counts[how]), new_place()])
+            count = [] if case in ENDS else [str(ROUNDS[0] if case in OUTSIDE else counts[how])]
+            out, err, code = run([exe, case, *count, new_place()])
             if code and (found := re.search(f'.*(?:{says}).*', err)):
                 return None, found[0].strip()[:120]
             return f'nobody notices it: {out}{err}', ''
