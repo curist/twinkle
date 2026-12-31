@@ -4,110 +4,42 @@
 //! module_compiler (build) and diagnostics (LSP). The build path adds
 //! lowering on top; the LSP path wraps with structured diagnostics.
 
-use @std.date
 use @std.path
 use @std.proc
 
-use compiler.base_env.{add_internal_builtins, builtin_env, reserved_stdlib_type_origin}
-use compiler.checker
-use compiler.codegen.runtime.library_externs.{is_for_library}
+use compiler.base_env.{builtin_env}
 use compiler.dict_keys.{in_source_order}
 use compiler.graph_scc
 use compiler.imports
-use compiler.imports.{DependencyPlan}
-use compiler.lint
-use compiler.lost_updates.{lost_updates}
-use compiler.mono_type.{MonoType, TypeId}
+use compiler.mono_type.{TypeId}
 use compiler.needs.{Failure}
-use compiler.own_cell_changes.{own_cell_changes}
+use compiler.parts
+use compiler.query.analysis_diag.{
+  AnalysisDiag, empty_type_names, fixes_to_json, synthetic_diag, type_name_snapshot, wrap_diags,
+}
 use compiler.query.cache
 use compiler.query.files.{FileRead, ModuleInput, Reader}
-use compiler.query.fingerprint
 use compiler.query.import_edit
 use compiler.query.interface.{ModuleInterface, Published}
 use compiler.query.progress
 use compiler.query.progress.{ProgressSink}
+use compiler.query.spent
+use compiler.query.spent.{Spent}
 use compiler.query.stage_runner
-use compiler.resolver.{
-  ExportedType, ModuleExports, OwnMethod, ResolveResult, ResolvedEnv, TypeEntry, duplicate_method,
-  duplicate_type, extract_exports_for_module, has_top_level_statements, with_methods_of_cycle,
-}
+use compiler.query.type_registry.{TypeRegistry}
+use compiler.query.unit.{LintHit, MemberNames, RewriteHit, Unit, UnitResult}
+use compiler.query.unit_check.{check_unit}
+use compiler.resolver.{ModuleExports, ResolvedEnv, duplicate_method}
 use compiler.signature_needs
 use compiler.unused_imports
-use compiler.unused_values
-use lib.json
 use lib.query.keys
 use lib.source.diagnostics as diag
 use lib.source.identity
 use lib.source.overlay
 use lib.source.pathclass
 use lib.source.report as report
-use lib.source.rewrite as rewrites_mod
 use lib.source.span
 use lib.source.span.{Span}
-
-// ── Types ───────────────────────────────────────────────────────────
-/// A diagnostic emitted during analysis, tagged with module identity.
-pub type AnalysisDiag = .{
-  identity: identity.SourceIdentity,
-  version: Int?,
-  kind: diag.DiagKind,
-  stage: String,
-  data: json.Json?,
-  type_names: Dict<Int, String>,
-}
-
-pub fn empty_type_names() Dict<Int, String> {
-  Dict.new()
-}
-
-pub fn type_name_snapshot(env: ResolvedEnv) Dict<Int, String> {
-  names: Dict<Int, String> = Dict.new()
-
-  for i in range(env.types.len()) {
-    names[env.types[i].id.id] = env.type_names[i]
-  }
-
-  names
-}
-
-/// Accumulated state during recursive module-graph analysis.
-pub type FrontendTimings = .{
-  load_source: Float,
-  parse: Float,
-  dep_hashes: Float,
-  import_merge: Float,
-  import_extend: Float,
-  import_lookup: Float,
-  import_module: Float,
-  import_selective: Float,
-  import_prelude: Float,
-  resolve: Float,
-  typecheck: Float,
-  check_setup: Float,
-  check_toplevel: Float,
-  check_bodies: Float,
-  check_finalize: Float,
-  publish: Float,
-}
-
-pub type ImportTiming = .{
-  ms: Float,
-  kind: String,
-  importer: String,
-  dependency: String,
-  export_entries: Int,
-}
-
-pub type FrontendCounts = .{
-  import_edges: Int,
-  import_module_edges: Int,
-  import_selective_edges: Int,
-  import_prelude_edges: Int,
-  import_export_entries: Int,
-  check_subst_size: Int,
-  check_type_map_entries: Int,
-}
 
 pub type AnalysisState = .{
   cache: cache.Store,
@@ -120,18 +52,17 @@ pub type AnalysisState = .{
   // What discovery read, by canonical path. The later phases use it instead of reading,
   // parsing and planning again.
   inputs: Dict<String, ModuleInput>,
+  // What every module starts from. All else that it knows comes with its imports.
+  base_env: ResolvedEnv,
   shared_type_origins: Dict<Int, String>,
-  // The base environment with all shared types, without names for them. Every module starts
-  // from it.
+  // The base environment with the types of all modules so far, for what is about the whole program.
   shared_env: ResolvedEnv,
   module_order: Vector<String>,
   module_runners: Dict<String, stage_runner.Runner>,
   // Whether discovery found all modules of the program.
   is_discovered: Bool,
   timed: Bool,
-  timings: FrontendTimings,
-  counts: FrontendCounts,
-  import_timings: Vector<ImportTiming>,
+  spent: Spent,
   // Review mode (twk lint): when on, the checker collects rewrites; set only by
   // the `twk lint` entry point. Off for build/check/LSP.
   lint_mode: Bool,
@@ -144,16 +75,6 @@ pub type AnalysisState = .{
   is_outdated: fn() Bool,
 }
 
-/// A safe rewrite (`twk lint --fix-<rule>`) tagged with its file path. Populated
-/// only in review mode (entry module). Carried alongside diagnostics but never on
-/// the DiagKind stream. The command projects span/message/edits via the `rewrite`
-/// module.
-pub type RewriteHit = .{ path: String, rewrite: rewrites_mod.Rewrite }
-
-/// A report-only structural lint finding tagged with its file path. Same
-/// channel discipline as RewriteHit; populated only in review mode.
-pub type LintHit = .{ path: String, finding: lint.LintFinding }
-
 pub type ModuleResult = .{
   env: ResolvedEnv,
   state: AnalysisState,
@@ -163,67 +84,6 @@ pub type ModuleResult = .{
   ok: Bool,
   rewrites: Vector<RewriteHit>,
   lints: Vector<LintHit>,
-}
-
-type AnalysisError = .{ state: AnalysisState, diagnostics: Vector<AnalysisDiag> }
-
-type ImportEnvResult = .{ env: ResolvedEnv, state: AnalysisState }
-
-type LocalCheck = .{ state: AnalysisState, checked: checker.CheckResult }
-
-// ── Public API ──────────────────────────────────────────────────────
-/// Create a fresh analysis state.
-/// `base` provides the initial type vectors (from builtin_env).
-pub fn empty_timings() FrontendTimings {
-  .{
-    load_source: 0.0,
-    parse: 0.0,
-    dep_hashes: 0.0,
-    import_merge: 0.0,
-    import_extend: 0.0,
-    import_lookup: 0.0,
-    import_module: 0.0,
-    import_selective: 0.0,
-    import_prelude: 0.0,
-    resolve: 0.0,
-    typecheck: 0.0,
-    check_setup: 0.0,
-    check_toplevel: 0.0,
-    check_bodies: 0.0,
-    check_finalize: 0.0,
-    publish: 0.0,
-  }
-}
-
-pub fn empty_counts() FrontendCounts {
-  .{
-    import_edges: 0,
-    import_module_edges: 0,
-    import_selective_edges: 0,
-    import_prelude_edges: 0,
-    import_export_entries: 0,
-    check_subst_size: 0,
-    check_type_map_entries: 0,
-  }
-}
-
-/// Fold a module's per-module typecheck sub-phase timing into the aggregate
-/// frontend buckets. Only cache misses did real work — a cache hit contributes
-/// nothing, since its `CheckTiming` snapshot is stale from when it was first
-/// computed. Called under `state.timed` from the resolve/typecheck tail.
-fn accumulate_check_timing(state: AnalysisState, checked: checker.CheckResult, cache_hit: Bool) AnalysisState {
-  if cache_hit {
-    return state
-  }
-
-  ct := checked.timing
-  state.timings.check_setup = state.timings.check_setup + ct.setup
-  state.timings.check_toplevel = state.timings.check_toplevel + ct.toplevel
-  state.timings.check_bodies = state.timings.check_bodies + ct.bodies
-  state.timings.check_finalize = state.timings.check_finalize + ct.finalize
-  state.counts.check_subst_size = state.counts.check_subst_size + ct.subst_size
-  state.counts.check_type_map_entries = state.counts.check_type_map_entries + ct.type_map_entries
-  state
 }
 
 pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, project_root: String) AnalysisState {
@@ -236,6 +96,7 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     interfaces: Dict.new(),
     failed: Dict.new(),
     inputs: Dict.new(),
+    base_env: base,
     shared_type_origins: base.type_origins,
     shared_env: base,
     module_order: [],
@@ -245,9 +106,7 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
       .Some(_) => true,
       .None => false,
     },
-    timings: empty_timings(),
-    counts: empty_counts(),
-    import_timings: [],
+    spent: spent.nothing(),
     lint_mode: false,
     progress: .None,
     is_outdated: fn() { false },
@@ -318,339 +177,6 @@ pub fn analyze_module(id: identity.SourceIdentity, base: ResolvedEnv, state: Ana
   analyze_module_scc(id, base, state)
 }
 
-/// Record that `canonical` failed analysis so later paths to it short-circuit
-/// instead of re-walking its subtree.
-fn mark_failed(state: AnalysisState, canonical: String) AnalysisState {
-  state.failed[canonical] = true
-  state
-}
-
-// ── Analysis helpers ────────────────────────────────────────────────
-fn reserved_stdlib_type_allowed(name: String, canonical: String) Bool {
-  origin := "${canonical}::${name}"
-  case reserved_stdlib_type_origin(name) {
-    .Some(reserved_origin) => reserved_origin == origin
-      or name == "View" and canonical.ends_with("/stdlib/view.tw"),
-    .None => true,
-  }
-}
-
-fn opaque_export_type(exported: ExportedType) ExportedType {
-  exported.entry.def = .None
-  exported
-}
-
-fn opaque_type_exports(exports: ModuleExports) ModuleExports {
-  .{
-    doc: exports.doc,
-    visible_types: collect exported in exports.visible_types {
-      opaque_export_type(exported)
-    },
-    support_types: collect exported in exports.support_types {
-      opaque_export_type(exported)
-    },
-    functions: exports.functions,
-    support_functions: exports.support_functions,
-    methods: exports.methods,
-    values: exports.values,
-  }
-}
-
-/// Stands for everything that the result for `members` depends on, one module or an import
-/// cycle: the sources, and the interfaces from outside. There is none if an import has errors.
-/// `duplicate_methods` alone looks at other modules too, see `publish_members`.
-fn component_key(state: AnalysisState, members: Vector<String>) Int? {
-  key := keys.hash_text("component")
-
-  for canonical in members.sort_by(fn(a, b) { a.compare(b) }) {
-    input := state.discovered(canonical)
-    key = keys.mix_word(key, keys.hash_text(canonical))
-    key = keys.mix_word(key, input.source_hash)
-
-    for dep in input.dep_plan.dependencies {
-      if !members.contains(dep.canonical_path) {
-        key = keys.mix_word(key, (try state.interfaces[dep.canonical_path]).fingerprint)
-      }
-    }
-  }
-
-  .Some(key)
-}
-
-/// Whether loading one of `members` may run something, also in a module that it imports. What is
-/// not known counts as doing something.
-fn acts_on_load(state: AnalysisState, members: Vector<String>) Bool {
-  members.any(fn(canonical) {
-    input := state.discovered(canonical)
-    unused_imports.acts_on_load(input.parsed.module)
-      or input.dep_plan.dependencies.any(fn(dep) { !members.contains(dep.canonical_path)
-        and state.interfaces[dep.canonical_path].map(fn(i) { i.acts_on_load }).unwrap_or(true) })
-  })
-}
-
-// Names that a module may not declare, since they belong to the library.
-fn reserved_name_diags(parsed: cache.ParsedModule, canonical: String, is_internal: Bool) Vector<
-  diag.DiagKind,
-> {
-  diags: Vector<diag.DiagKind> = []
-
-  for item in parsed.module.items {
-    case item {
-      .Type(decl) => if !reserved_stdlib_type_allowed(decl.name, canonical) {
-        diags = .append(.Error(.ReservedTypeName(.{ span: decl.span, name: decl.name })))
-      },
-      .ExternType(decl) => if !reserved_stdlib_type_allowed(decl.name, canonical) {
-        diags = .append(.Error(.ReservedTypeName(.{ span: decl.span, name: decl.name })))
-      },
-      .ExternFunction(decl) => if !is_internal and is_for_library(decl.module) {
-        diags = .append(
-          diag.error(decl.span, "`${decl.module}` is only for the library of Twinkle"),
-        )
-      },
-      _ => {},
-    }
-  }
-
-  diags
-}
-
-fn resolve_and_check_local(
-  state: AnalysisState,
-  canonical: String,
-  runner: stage_runner.Runner,
-  parsed: cache.ParsedModule,
-  env: ResolvedEnv,
-  source: overlay.SourceText,
-  prior_diagnostics: Vector<AnalysisDiag>,
-  dep_plan: DependencyPlan,
-) LocalCheck!AnalysisError {
-  reserved_diags := reserved_name_diags(parsed, canonical, dep_plan.is_internal)
-  if reserved_diags.len() > 0 {
-    state.cache = .clear_resolved_and_later(canonical)
-    diags := wrap_diags(source, "resolve", reserved_diags, type_name_snapshot(env))
-
-    return .Err(.{ state, diagnostics: prior_diagnostics.concat(diags) })
-  }
-
-  t_resolve0 := date.now()
-  resolved_out := runner.resolve(state.cache, parsed, env)
-  state.cache = resolved_out.store
-
-  if state.timed {
-    state.timings.resolve = state.timings.resolve + (date.now() - t_resolve0)
-  }
-
-  resolved := resolved_out.value
-  missing := missing_imports(state.cache, dep_plan)
-  resolved.diagnostics = missing.diags
-    .concat(duplicate_imports(state.interfaces, dep_plan, resolved.env))
-    .concat(missing.without_follow_ups(resolved.diagnostics))
-    .concat(
-      duplicate_methods(
-        resolved.env,
-        state.interfaces,
-        canonical,
-        resolved.env.own_methods(parsed.module),
-      ),
-    )
-
-  if resolved.diagnostics.len() > 0 {
-    state.cache = .clear_typed_and_later(canonical)
-    diags := wrap_diags(source, "resolve", resolved.diagnostics, type_name_snapshot(resolved.env))
-
-    return .Err(.{ state, diagnostics: prior_diagnostics.concat(diags) })
-  }
-
-  t_check0 := date.now()
-  checked_out := runner.typecheck(state.cache, parsed, resolved, state.lint_mode)
-  state.cache = checked_out.store
-
-  if state.timed {
-    state.timings.typecheck = state.timings.typecheck + (date.now() - t_check0)
-    state = .accumulate_check_timing(checked_out.value, checked_out.cache_hit)
-  }
-
-  checked := checked_out.value
-
-  errors := if checked.diagnostics.len() > 0 {
-    checked.diagnostics
-  } else {
-    checked.follow_ups
-  }
-  errors = with_private_members(state.cache, dep_plan, errors)
-
-  if errors.len() > 0 {
-    state.cache = .clear_lowered_and_hash(canonical)
-    diags := wrap_diags(source, "check", errors, type_name_snapshot(checked.env))
-
-    return .Err(.{ state, diagnostics: prior_diagnostics.concat(diags) })
-  }
-
-  .Ok(.{ state, checked })
-}
-
-/// The errors for names that `use` takes from a module that does not export them, and these
-/// names as the importer would use them.
-type MissingImports = .{ diags: Vector<diag.DiagKind>, names: Dict<String, Bool> }
-
-fn missing_imports(store: cache.Store, dep_plan: DependencyPlan) MissingImports {
-  missing := MissingImports.{ diags: [], names: Dict.new() }
-
-  for dep in dep_plan.dependencies {
-    items := case dep.items {
-      .Some(items) => items,
-      .None => continue,
-    }
-    module := case store.latest_parsed(dep.canonical_path) {
-      .Some(parsed) => parsed.module,
-      .None => continue,
-    }
-
-    for item in items {
-      (name, alias, span) := item.parts()
-      reason: diag.MissingImportReason = case module.declared(name) {
-        .Exported => continue,
-        .Nowhere => .NotThere,
-        .Private => .Private(.{ in_library: dep.canonical_path.contains("/__twinkle_core/") }),
-        .InExtern(block) => .InExtern(block),
-      }
-      missing.names[alias.unwrap_or(name)] = true
-      missing.diags = .append(
-        .Error(.MissingImport(.{ span, name, module_name: dep.label, reason })),
-      )
-    }
-  }
-
-  missing
-}
-
-/// The errors of a module, where those about a missing member of an imported module say whether
-/// that module declares it without `pub`.
-fn with_private_members(store: cache.Store, dep_plan: DependencyPlan, diags: Vector<diag.DiagKind>) Vector<
-  diag.DiagKind,
-> {
-  collect d in diags {
-    case d {
-      .Error(.MissingImport(e)) => {
-        dep := dep_plan.dependencies.find(fn(dep) { dep.items.is_none()
-          and dep.alias == e.module_name })
-        module := dep.and_then(fn(dep) { store.latest_parsed(dep.canonical_path) })
-
-        case (dep, module) {
-          (.Some(dep), .Some(parsed)) => case parsed.module.declared(e.name) {
-            .Private => {
-              e.reason = .Private(.{ in_library: dep.canonical_path.contains("/__twinkle_core/") })
-              .Error(.MissingImport(e))
-            },
-            _ => d,
-          },
-          _ => d,
-        }
-      },
-      _ => d,
-    }
-  }
-}
-
-/// The errors of a module but those that say again that a name is missing.
-fn without_follow_ups(missing: MissingImports, diags: Vector<diag.DiagKind>) Vector<diag.DiagKind> {
-  diags.filter(fn(d) {
-    case d {
-      .Error(.UndefinedType(e)) => !missing.names.has(e.name),
-      _ => true,
-    }
-  })
-}
-
-type ImportedName = .{ dep: imports.PlannedDep, name: String, ty: MonoType? }
-
-/// The errors for names that `use` gives to two things, of two modules or of one, or to a value
-/// and a module. `env` knows all types.
-/// The same type can come from two modules, since one can re-export it.
-fn duplicate_imports(
-  interfaces: Dict<String, ModuleInterface>,
-  dep_plan: DependencyPlan,
-  env: ResolvedEnv,
-) Vector<diag.DiagKind> {
-  diags := imports.duplicate_modules(dep_plan.dependencies)
-
-  // Types start with an uppercase letter, functions and values do not.
-  bound: Dict<String, ImportedName> = Dict.new()
-
-  modules: Dict<String, Bool> = Dict.new()
-
-  for dep in dep_plan.dependencies {
-    if dep.kind == .Import and dep.items.is_none() {
-      modules[dep.alias] = true
-    }
-  }
-
-  for dep in dep_plan.dependencies {
-    exports := case interfaces[dep.canonical_path] {
-      .Some(interface) => interface.exports,
-      .None => continue,
-    }
-
-    for item in dep.items.unwrap_or([]) {
-      (name, alias, span) := item.parts()
-      ty := exports.visible_types
-        .find(fn(t) { t.name == name })
-        .map(fn(t) { env.meaning_of(t.entry.id) })
-      is_function := exports.functions.any(fn(f) { f.name == name })
-      is_value := !is_function and exports.values.any(fn(v) { v.name == name })
-      exported := ty.is_some() or is_function or is_value
-
-      if !exported {
-        continue
-      }
-
-      binding := alias.unwrap_or(name)
-
-      // `config.size` would mean the module. A function has no fields, so it is no clash.
-      if is_value and modules.has(binding) and !bound.has(binding) {
-        bound[binding] = .{ dep, name, ty }
-        diags = .append(
-          .Error(
-            .DuplicateName(
-              .{
-                span,
-                kind: "import",
-                name: binding,
-                other: .Some("a module is imported as `${binding}` too; name one of them with `as`"),
-              },
-            ),
-          ),
-        )
-        continue
-      }
-
-      first := bound[binding].unwrap_or(.{ dep, name, ty })
-      bound[binding] = first
-
-      same := first.dep.canonical_path == dep.canonical_path and first.name == name
-
-      if same or ty.is_some() and first.ty == ty {
-        continue
-      }
-
-      diags = .append(
-        .Error(
-          .DuplicateName(
-            .{
-              span,
-              kind: "import",
-              name: binding,
-              other: .Some("also imported from `${first.dep.label}`"),
-            },
-          ),
-        ),
-      )
-    }
-  }
-
-  diags
-}
-
 /// The module other than `canonical` with a method called `name` on the type `tid`.
 fn other_method_owner(
   env: ResolvedEnv,
@@ -688,225 +214,19 @@ fn other_method_owner(
   .None
 }
 
-/// The errors for the methods of a module that re-exports the type of another one, if a third
-/// module or that one has them too.
-fn duplicate_methods(
-  env: ResolvedEnv,
-  interfaces: Dict<String, ModuleInterface>,
-  canonical: String,
-  methods: Vector<OwnMethod>,
-) Vector<diag.DiagKind> {
-  collect method in methods {
-    if !method.imported {
-      continue
-    }
-
-    case other_method_owner(env, interfaces, canonical, method.tid, method.name) {
+/// The errors for the methods of a module on types of other modules that another one before it has too. An alias in the interface of
+/// that one can lead to any type of the program.
+fn duplicate_methods(state: AnalysisState, names: MemberNames) Vector<diag.DiagKind> {
+  collect method in names.methods {
+    case other_method_owner(state.shared_env, state.interfaces, names.path, method.tid, method.name) {
       .Some(owner) => duplicate_method(method, owner),
       .None => continue,
     }
   }
 }
 
-/// The same for a group of modules that import each other, for each of them. Its members do
-/// not have complete interfaces yet.
-fn duplicate_methods_of_group(
-  interfaces: Dict<String, ModuleInterface>,
-  members: Vector<GroupMember>,
-) Vector<Vector<diag.DiagKind>> {
-  for m in members {
-    interfaces = .remove(m.canonical)
-  }
-
-  own := collect m in members {
-    m.resolved_env.own_methods(m.parsed.module)
-  }
-
-  collect m, i in members {
-    diags := duplicate_methods(m.resolved_env, interfaces, m.canonical, own[i])
-
-    for method in own[i] {
-      if !method.imported {
-        continue
-      }
-
-      for other, j in members {
-        // Of two modules that re-export the type, only one gets the error.
-        same := own[j].any(fn(o) { o.tid == method.tid
-          and o.name == method.name and (!o.imported or other.canonical.compare(m.canonical) == .Lt) })
-
-        if i != j and same {
-          diags = .append(duplicate_method(method, other.canonical))
-          break
-        }
-      }
-    }
-
-    diags
-  }
-}
-
-/// What importers need of a checked module. `settled` is what `signature_needs` found for it.
-fn to_publish(
-  state: AnalysisState,
-  key: Int,
-  checked: checker.CheckResult,
-  settled: signature_needs.Member,
-  acts_on_load: Bool,
-) Published {
-  canonical := settled.path
-  input := state.discovered(canonical)
-  exports := extract_exports_for_module(
-    settled.env,
-    input.parsed.module,
-    canonical,
-    checked.pub_values,
-  )
-  .{
-    key,
-    interface: .{
-      path: canonical,
-      exports,
-      acts_on_load,
-      failures: settled.failures,
-      top_level: settled.top_level,
-      fingerprint: fingerprint.fingerprint_interface(canonical, exports, acts_on_load),
-    },
-    env: settled.env,
-    unused_imports: state.unused_imports_of(input),
-  }
-}
-
-/// Make a module available to later ones, and add its types to their environment.
-fn publish(out: ComponentResult, canonical: String, published: Published) ComponentResult {
-  state := out.state.capture_own_types(published.env, canonical)
-  input := state.discovered(canonical)
-  state.exports[canonical] = published.interface.exports
-  state.interfaces[canonical] = published.interface
-  state.cache = .set_module_hash(canonical, keys.module_hash(input.source_hash, published.key))
-  state.module_runners[canonical] = input.runner(canonical, published.key)
-  state.module_order = .append(canonical)
-  out.state = state
-  out.envs[canonical] = published.env
-  out.diagnostics = .concat(convert_unused_import_diags(input.source, published.unused_imports))
-  out
-}
-
-/// What an earlier check published for `members`, if they and their imports are still the same.
-fn published_before(state: AnalysisState, members: Vector<String>, key: Int) ComponentResult? {
-  if state.lint_mode {
-    return .None
-  }
-
-  out := state.nothing_published()
-
-  for canonical in members {
-    found := out.state.cache.get_published(canonical, key)
-    published := try found.value
-    out.state.cache = found.store
-    out = .publish(canonical, published)
-  }
-
-  .Some(out)
-}
-
-fn nothing_published(state: AnalysisState) ComponentResult {
-  .{ envs: Dict.new(), state, diagnostics: [], ok: true, rewrites: [], lints: [] }
-}
-
-fn merge_import_interface(env: ResolvedEnv, dep: imports.PlannedDep, interface: ModuleInterface) ResolvedEnv {
-  case dep.kind {
-    .Import => case dep.items {
-      .Some(items) => env.merge_selective_imports(
-        dep.alias,
-        interface.path,
-        interface.exports,
-        items,
-      ),
-      .None => env.merge_module_exports(dep.alias, interface.path, interface.exports),
-    },
-    .Prelude => env.merge_prelude_exports(dep.alias, interface.path, interface.exports),
-  }
-}
-
-/// What the other members of an import cycle see of a member before it is checked.
-fn declared_interface(canonical: String, exports: ModuleExports, acts_on_load: Bool) ModuleInterface {
-  .{ path: canonical, exports, acts_on_load, failures: [], top_level: [], fingerprint: 0 }
-}
-
-/// Build the resolution env for a module from the shared env + the already-published
-/// interfaces of its deps in `dep_plan`. Precondition: every dep's interface is already
-/// published in `state.interfaces`.
-/// Used by Phase 2 SCC resolution to construct a member's env from a fully-analyzed state.
-///
-/// Accumulates the frontend import/env sub-timings (`import_merge` and the
-/// per-kind module/selective/prelude buckets + edge counts) so the SCC path reports the same
-/// instrumentation the old recursive analyzer did. `importer` tags each edge's `import_timings`
-/// entry with the module doing the importing.
-fn build_import_env(state: AnalysisState, dep_plan: imports.DependencyPlan, importer: String) ImportEnvResult {
-  cur := state
-  env := cur.shared_env
-
-  for dep in dep_plan.dependencies {
-    t_import0 := date.now()
-    t_lookup0 := date.now()
-    interface := case cur.interfaces[dep.canonical_path] {
-      .Some(i) => i,
-      .None => error("internal: no interface for '${dep.canonical_path}'"),
-    }
-
-    if cur.timed {
-      cur.timings.import_lookup = cur.timings.import_lookup + (date.now() - t_lookup0)
-    }
-
-    export_entries := interface.exports.visible_types.len()
-      + interface.exports.support_types.len() + interface.exports.functions.len()
-      + interface.exports.support_functions.len() + interface.exports.values.len()
-
-    if cur.timed {
-      cur.counts.import_edges = .inc()
-      cur.counts.import_export_entries = cur.counts.import_export_entries + export_entries
-    }
-
-    t_merge_kind0 := date.now()
-    env = merge_import_interface(env, dep, interface)
-
-    if cur.timed {
-      dt := date.now() - t_merge_kind0
-      kind_name := ""
-
-      case dep.kind {
-        .Import => case dep.items {
-          .Some(_) => {
-            cur.timings.import_selective = cur.timings.import_selective + dt
-            cur.counts.import_selective_edges = .inc()
-            kind_name = "selective"
-          },
-          .None => {
-            cur.timings.import_module = cur.timings.import_module + dt
-            cur.counts.import_module_edges = .inc()
-            kind_name = "module"
-          },
-        },
-        .Prelude => {
-          cur.timings.import_prelude = cur.timings.import_prelude + dt
-          cur.counts.import_prelude_edges = .inc()
-          kind_name = "prelude"
-        },
-      }
-      cur.import_timings = .append(
-        .{ ms: dt, kind: kind_name, importer, dependency: dep.canonical_path, export_entries },
-      )
-      cur.timings.import_merge = cur.timings.import_merge + (date.now() - t_import0)
-    }
-  }
-
-  .{ env, state: cur }
-}
-
 // ── Type accumulation ────────────────────────────────────────────────
-/// Add the types that the module of `env` declares to the environment that later modules
-/// start from.
+/// Add the types that the module of `env` declares to those of the program.
 fn capture_own_types(state: AnalysisState, env: ResolvedEnv, canonical: String) AnalysisState {
   for i in env.own_types {
     entry := env.types[i]
@@ -926,179 +246,6 @@ fn capture_own_types(state: AnalysisState, env: ResolvedEnv, canonical: String) 
   }
 
   state
-}
-
-// ── Helpers ─────────────────────────────────────────────────────────
-fn synthetic_diag(
-  id: identity.SourceIdentity,
-  version: Int?,
-  diag_span: Span,
-  stage: String,
-  message: String,
-) AnalysisDiag {
-  kind: diag.DiagKind = .Error(.ParseError(.{ span: diag_span, message, help_lines: [] }))
-  .{ identity: id, version, kind, stage, data: .None, type_names: empty_type_names() }
-}
-
-/// Serialize structured fixes into the uniform `data.fixes` JSON the LSP
-/// code-action builder consumes. Returns `.None` when there are no fixes.
-pub fn fixes_to_json(fixes: Vector<report.SuggestedFix>) json.Json? {
-  if fixes.len() == 0 {
-    return .None
-  }
-
-  fix_objs := collect fix in fixes {
-    edit_objs := collect e in fix.edits {
-      json.object([
-        json.kv("start", .Int(e.start)),
-        json.kv("end", .Int(e.end)),
-        json.kv("replacement", .Str(e.replacement)),
-      ])
-    }
-    json.object([json.kv("title", .Str(fix.title)), json.kv("edits", json.array(edit_objs))])
-  }
-
-  .Some(json.object([json.kv("fixes", json.array(fix_objs))]))
-}
-
-fn convert_unused_import_diags(
-  source: overlay.SourceText,
-  result: unused_imports.UnusedImportResult,
-) Vector<AnalysisDiag> {
-  collect item in result.items {
-    binding := case item.kind {
-      .Warning(.UnusedImport(d)) => d.binding,
-      _ => "import",
-    }
-    fixes: Vector<report.SuggestedFix> = []
-
-    for (title, edit) in [
-      ("remove unused import `${binding}`", item.edit),
-      ("remove all unused names of this `use`", item.edit_for_all),
-    ] {
-      case edit {
-        .Some(found) => fixes = .append(
-          .{ title, edits: [import_edit.import_removal(source.text, found)] },
-        ),
-        .None => {},
-      }
-    }
-
-    AnalysisDiag.{
-      identity: source.identity,
-      version: source.version,
-      kind: item.kind,
-      stage: "import",
-      data: fixes_to_json(fixes),
-      type_names: empty_type_names(),
-    }
-  }
-}
-
-/// What `twk lint` reports of a module beside its diagnostics.
-type LintResult = .{ rewrites: Vector<RewriteHit>, lints: Vector<LintHit> }
-
-// Whether something may happen because the `use` statement at `use_start` loads its module.
-fn import_acts_on_load(state: AnalysisState, dep_plan: DependencyPlan, use_start: Int) Bool {
-  loaded := dep_plan.dependencies.filter(fn(dep) { dep.kind == .Import
-    and dep.span.start == use_start })
-  loaded.len() == 0
-    or loaded.any(fn(dep) { state.interfaces[dep.canonical_path]
-      .map(fn(i) { i.acts_on_load })
-      .unwrap_or(true) })
-}
-
-// The public extern functions of each module that is imported as a whole, by the start of
-// its `use` statement.
-fn imported_extern_functions(state: AnalysisState, dep_plan: DependencyPlan) Dict<
-  Int,
-  Vector<String>,
-> {
-  found: Dict<Int, Vector<String>> = Dict.new()
-
-  for dep in dep_plan.dependencies {
-    if dep.kind != .Import or dep.items.is_some() {
-      continue
-    }
-
-    case state.interfaces[dep.canonical_path] {
-      .Some(interface) => found[dep.span.start] = collect f in interface.exports.functions {
-        if f.sig.extern_module.is_none() {
-          continue
-        }
-
-        f.name
-      },
-      .None => {},
-    }
-  }
-
-  found
-}
-
-fn unused_imports_of(state: AnalysisState, input: ModuleInput) unused_imports.UnusedImportResult {
-  dep_plan := input.dep_plan
-
-  if dep_plan.is_internal {
-    return .{ items: [] }
-  }
-
-  unused_imports.check_unused_imports(
-    input.parsed.module,
-    state.imported_extern_functions(dep_plan),
-    fn(use_start) { state.import_acts_on_load(dep_plan, use_start) },
-  )
-}
-
-/// Findings of `twk lint` only. Internal modules are never linted.
-fn lint_findings(state: AnalysisState, checked: checker.CheckResult, input: ModuleInput) LintResult {
-  if !state.lint_mode or input.dep_plan.is_internal {
-    return .{ rewrites: [], lints: [] }
-  }
-
-  path := input.source.identity.path
-
-  // Structural lints (L3/L4) from the AST visitor + type-dependent lints
-  // (L2, …) collected by the checker.
-  text := input.source.text
-  dropped := unused_values.with_unused_values(
-    checked.lints,
-    checked.unused_values,
-    checked.env,
-    checked.type_map,
-    text,
-  )
-  findings := lint
-    .lint_module(input.parsed.module, checked.env, checked.type_map, text)
-    .concat(dropped)
-    .concat(lost_updates(input.parsed.module, checked, text))
-    .concat(own_cell_changes(input.parsed.module, checked))
-  .{
-    rewrites: collect rw in checked.rewrites {
-      .{ path, rewrite: rw }
-    },
-    lints: collect f in findings {
-      .{ path, finding: f }
-    },
-  }
-}
-
-fn wrap_diags(
-  source: overlay.SourceText,
-  stage: String,
-  diagnostics: Vector<diag.DiagKind>,
-  type_names: Dict<Int, String>,
-) Vector<AnalysisDiag> {
-  collect d in diagnostics {
-    AnalysisDiag.{
-      identity: source.identity,
-      version: source.version,
-      kind: d,
-      stage,
-      data: fixes_to_json(diag.fixes(d, source.text)),
-      type_names,
-    }
-  }
 }
 
 // ── Phase 1 Discovery ───────────────────────────────────────────────
@@ -1193,8 +340,8 @@ pub fn discover_closure(id: identity.SourceIdentity, state: AnalysisState) Disco
   }
   files := reader.read_from(canonical, state.cache)
   state.cache = files.store
-  state.timings.load_source = state.timings.load_source + files.times.load
-  state.timings.parse = state.timings.parse + files.times.parse
+  state.spent.timings.load_source = state.spent.timings.load_source + files.times.load
+  state.spent.timings.parse = state.spent.timings.parse + files.times.parse
 
   acc := DiscoveryAcc.{
     state,
@@ -1216,105 +363,6 @@ pub fn discover_closure(id: identity.SourceIdentity, state: AnalysisState) Disco
   }
 }
 
-// ── Phase 2 SCC resolution ──────────────────────────────────────────
-//
-// The two-pass driver below (`analyze_module_scc`) is the production frontend:
-// `analyze_module` delegates to it, so build, diagnostics, and lint all use the
-// Phase 1 discovery → Tarjan → Phase 2 SCC-ordered resolution path.
-type ComponentResult = .{
-  // The environments of the members.
-  envs: Dict<String, ResolvedEnv>,
-  state: AnalysisState,
-  diagnostics: Vector<AnalysisDiag>,
-  ok: Bool,
-  rewrites: Vector<RewriteHit>,
-  lints: Vector<LintHit>,
-}
-
-/// The result for `members` that have errors, or import a module that has.
-fn failed_component(
-  state: AnalysisState,
-  members: Vector<String>,
-  diagnostics: Vector<AnalysisDiag>,
-) ComponentResult {
-  .{
-    envs: Dict.new(),
-    state: state.mark_members_failed(members),
-    diagnostics,
-    ok: false,
-    rewrites: [],
-    lints: [],
-  }
-}
-
-/// One SCC member's threaded state across group steps A–D. The fields are
-/// filled progressively: step A sets the declaration env + index range, step B
-/// fills the resolved env, step C updates the resolved diagnostics.
-type GroupMember = .{
-  canonical: String,
-  parsed: cache.ParsedModule,
-  source: overlay.SourceText,
-  source_hash: Int,
-  dep_plan: DependencyPlan,
-  decl_env: ResolvedEnv,
-  decl_diags: Vector<diag.DiagKind>,
-  resolved_env: ResolvedEnv,
-  resolved_diags: Vector<diag.DiagKind>,
-}
-
-type TypedGroupMember = .{ member: GroupMember, typed: checker.CheckResult }
-
-fn build_member_set(members: Vector<String>) Dict<String, Bool> {
-  s: Dict<String, Bool> = Dict.new()
-
-  for m in members {
-    s[m] = true
-  }
-
-  s
-}
-
-fn mark_members_failed(state: AnalysisState, members: Vector<String>) AnalysisState {
-  for m in members {
-    state = .mark_failed(m)
-  }
-
-  state
-}
-
-fn clear_group_artifacts(state: AnalysisState, members: Vector<String>) AnalysisState {
-  for m in members {
-    state.cache = .clear_resolved_and_later(m)
-    state.exports = .remove(m)
-    state.interfaces = .remove(m)
-    state.module_runners = .remove(m)
-  }
-
-  state.module_order = collect m in state.module_order {
-    if members.contains(m) {
-      continue
-    }
-
-    m
-  }
-
-  state
-}
-
-/// The dependencies of `dep_plan` that fall OUTSIDE the group (already published
-/// by an earlier SCC), as a standalone plan for `build_import_env`.
-fn external_dep_plan(dep_plan: DependencyPlan, mset: Dict<String, Bool>) DependencyPlan {
-  ext := collect dep in dep_plan.dependencies {
-    if mset.has(dep.canonical_path) {
-      continue
-    }
-
-    dep
-  }
-  dep_plan.dependencies = ext
-  dep_plan
-}
-
 fn self_edge(edges: Dict<String, Vector<String>>, node: String) Bool {
   case edges[node] {
     .Some(deps) => deps.contains(node),
@@ -1322,696 +370,255 @@ fn self_edge(edges: Dict<String, Vector<String>>, node: String) Bool {
   }
 }
 
-/// What discovery found for a module. A module that it could not read, parse or plan ends the
-/// analysis before this is asked.
-fn discovered(state: AnalysisState, canonical: String) ModuleInput {
-  case state.inputs[canonical] {
-    .Some(input) => input,
-    .None => error("internal: module '${canonical}' was not discovered"),
-  }
-}
+// ── Checking the units ──────────────────────────────────────────────
 
-/// Resolve + typecheck + publish a single-module SCC using the normal per-module
-/// tail (build_import_env → resolve_and_check_local → publish_members).
-fn resolve_singleton(state: AnalysisState, canonical: String, component: Int?) ComponentResult {
-  key := case component {
-    .Some(key) => key,
-    .None => {
-      // An import has errors. Nothing must be shown that depends on what it was before.
-      state.cache = .hide(canonical)
-      return state.failed_component([canonical], [])
-    },
-  }
-  input := state.discovered(canonical)
-  dep_plan := input.dep_plan
-  ienv := state.build_import_env(dep_plan, canonical)
-  env := ienv.env
-  env.module_path = canonical
+/// A unit, and what its check found.
+type CheckedUnit = .{ unit: Unit, found: UnitResult }
 
-  if dep_plan.is_internal {
-    env = add_internal_builtins(env)
-  }
-
-  ienv.state.note_progress(.Resolving, canonical)
-  local := case ienv.state.resolve_and_check_local(
-    canonical,
-    input.runner(canonical, key),
-    input.parsed,
-    env,
-    input.source,
-    [],
-    dep_plan,
-  ) {
-    .Ok(v) => v,
-    .Err(err) => return err.state.failed_component([canonical], err.diagnostics),
-  }
-  settled := signature_needs.settle([signature_needs.member(canonical, local.checked)])[0]
-  publish_members([canonical], local.state, key, [local.checked], [settled])
-}
-
-/// Publish all members of a component, which have no errors.
-fn publish_members(
-  members: Vector<String>,
+/// Checks the units, each once those that it imports are finished. A unit that nobody has started when the analysis is outdated has no
+/// result.
+fn check_units(
   state: AnalysisState,
-  key: Int,
-  checked: Vector<checker.CheckResult>,
-  settled: Vector<signature_needs.Member>,
-) ComponentResult {
-  t0 := date.now()
-  acts_on_load := state.acts_on_load(members)
-  out := state.nothing_published()
+  units: Vector<Vector<String>>,
+  edges: Dict<String, Vector<String>>,
+) Vector<CheckedUnit?> {
+  unit_of_member: Dict<String, Int> = Dict.new()
 
-  for canonical, i in members {
-    state.note_progress(.Publishing, canonical)
-    published := out.state.to_publish(key, checked[i], settled[i], acts_on_load)
-    out = .publish(canonical, published)
-
-    if state.lint_mode {
-      input := state.discovered(canonical)
-      found := state.lint_findings(checked[i], input)
-      out.rewrites = .concat(found.rewrites)
-      out.lints = .concat(found.lints)
-      continue
-    }
-
-    // A method on a type of another module must be the only one with its name in the program, so
-    // `duplicate_methods` has to look at all modules each time.
-    own := published.env.own_methods(state.discovered(canonical).parsed.module)
-
-    if !own.any(fn(m) { m.imported }) {
-      out.state.cache = .put_published(canonical, published)
+  for members, i in units {
+    for canonical in members {
+      unit_of_member[canonical] = i
     }
   }
 
-  if out.state.timed {
-    out.state.timings.publish = out.state.timings.publish + (date.now() - t0)
-  }
+  needs := collect members, i in units {
+    needed: Dict<Int, Bool> = Dict.new()
 
-  out
-}
-
-/// The closing back-edge of a cycle: the importing module and the span of the
-/// `use` that targets an ancestor still on the DFS path. Used to attribute a
-/// value-init-cycle diagnostic on the importer file + its `use` statement span.
-type BackEdge = .{ source: String, span: Span }
-
-type DfsAcc = .{
-  visited: Dict<String, Bool>,
-  path: Dict<String, Bool>,
-  found: Bool,
-  source: String,
-  span: Span,
-}
-
-fn dfs_back_edge(
-  node: String,
-  by_canon: Dict<String, GroupMember>,
-  mset: Dict<String, Bool>,
-  acc: DfsAcc,
-) DfsAcc {
-  if acc.found {
-    return acc
-  }
-
-  acc.visited[node] = true
-  acc.path[node] = true
-
-  deps := case by_canon[node] {
-    .Some(m) => m.dep_plan.dependencies,
-    .None => [],
-  }
-
-  for dep in deps {
-    if acc.found {
-      continue
-    }
-
-    if !mset.has(dep.canonical_path) {
-      continue
-    }
-
-    on_path := case acc.path[dep.canonical_path] {
-      .Some(b) => b,
-      .None => false,
-    }
-
-    if on_path {
-      acc.found = true
-      acc.source = node
-      acc.span = dep.span
-    } else {
-      visited := case acc.visited[dep.canonical_path] {
-        .Some(b) => b,
-        .None => false,
-      }
-
-      if !visited {
-        acc = dfs_back_edge(dep.canonical_path, by_canon, mset, acc)
-      }
-    }
-  }
-
-  acc.path[node] = false
-  acc
-}
-
-/// Find the cycle's closing back-edge by a DFS from the SCC root. `members` is
-/// root-first (graph_scc emits components root-first), so members[0] is the node
-/// the entry-rooted DFS first reached in this SCC.
-fn find_group_back_edge(
-  members: Vector<String>,
-  loaded_members: Vector<GroupMember>,
-  mset: Dict<String, Bool>,
-) BackEdge {
-  by_canon: Dict<String, GroupMember> = Dict.new()
-
-  for lm in loaded_members {
-    by_canon[lm.canonical] = lm
-  }
-
-  acc := DfsAcc.{
-    visited: Dict.new(),
-    path: Dict.new(),
-    found: false,
-    source: members[0],
-    span: span.new(0, 0, 0),
-  }
-  acc = dfs_back_edge(members[0], by_canon, mset, acc)
-  .{ source: acc.source, span: acc.span }
-}
-
-/// Resolve + typecheck + publish every member of a MULTI-module SCC as a group.
-/// Precondition: all deps OUTSIDE `members` are already published in `state`.
-///
-/// Steps (see docs/plans/scc-module-groups-design.md "Group resolution"):
-///   A — collect declarations for all members against per-member external-only
-///       envs; publish declaration-only interfaces so
-///       siblings become visible.
-///   B — resolve references for all members against own-decls + merged sibling
-///       declaration interfaces; re-publish a signature-complete (opaque-type)
-///       interface so a sibling's typecheck sees its function signatures.
-///   C — circular-alias check over the whole group.
-///   D — typecheck + publish per member.
-type GroupTypeBundle = .{
-  types: Vector<TypeEntry>,
-  names: Vector<String>,
-  origins: Dict<Int, String>,
-}
-
-/// Collect every group member's own-declared types
-/// into one bundle, tagging each with the same synthetic origin
-/// (`canonical::Name`) that `extract_exports_for_module` stamps on a module's
-/// own exported types. `use_resolved` picks the resolved env (full defs, for the
-/// typecheck phase) over the declaration env (for reference resolution).
-fn group_member_type_bundle(members: Vector<GroupMember>, use_resolved: Bool) GroupTypeBundle {
-  types: Vector<TypeEntry> = []
-  names: Vector<String> = []
-  origins: Dict<Int, String> = Dict.new()
-
-  for m in members {
-    env := if use_resolved {
-      m.resolved_env
-    } else {
-      m.decl_env
-    }
-
-    for i in env.own_types {
-      entry := env.types[i]
-      name := env.type_names[i]
-      types = .append(entry)
-      names = .append(name)
-      origins[entry.id.id] = "${m.canonical}::${name}"
-    }
-  }
-
-  .{ types, names, origins }
-}
-
-/// Register the bundle's type entries into `env` under their canonical ids and
-/// synthetic origins. This is what lets the import-merge dedup (`plan_export_type_ids`)
-/// resolve a sibling's type back to its canonical id instead of minting a fresh
-/// one — the source of the cross-cycle `Named(20)` vs `Named(21)` identity split.
-/// With `overwrite`, an already-present entry is replaced (used at typecheck to
-/// upgrade a declaration-time placeholder to its fully-resolved definition).
-fn inject_group_member_types(env: ResolvedEnv, bundle: GroupTypeBundle, overwrite: Bool) ResolvedEnv {
-  cur := env
-
-  for i in 0..bundle.types.len() {
-    entry := bundle.types[i]
-    name := bundle.names[i]
-
-    case cur.find_type_entry_index(entry.id) {
-      .Some(idx) => if overwrite {
-        cur.types[idx] = entry
-        cur.type_index[name] = idx
-        cur.type_id_index[entry.id.id] = idx
-      },
-      .None => {
-        cur.type_index[name] = cur.types.len()
-        cur.type_id_index[entry.id.id] = cur.types.len()
-        cur.types = .append(entry)
-        cur.type_names = .append(name)
-      },
-    }
-  }
-
-  for tid, origin in bundle.origins {
-    if !cur.type_origins.has(tid) {
-      cur.type_origins[tid] = origin
-    }
-  }
-
-  cur
-}
-
-fn has_alias(bundle: GroupTypeBundle) Bool {
-  bundle.types.any(is_alias)
-}
-
-fn is_alias(entry: TypeEntry) Bool {
-  case entry.def {
-    .Some(.Alias(_, _, _)) => true,
-    _ => false,
-  }
-}
-
-type ResolvedMembers = .{ state: AnalysisState, members: Vector<GroupMember> }
-
-/// Resolve the references of all members. Each member's env is its own declarations plus the
-/// selectively-merged declaration interfaces of the sibling group members it imports. After
-/// resolving, re-publish a signature-complete (opaque-type) interface so later members'
-/// typechecks see resolved sibling function signatures.
-fn resolve_group_references(
-  state: AnalysisState,
-  members: Vector<GroupMember>,
-  known: GroupTypeBundle,
-  acts_on_load: Bool,
-) ResolvedMembers {
-  mset := build_member_set(members.map(fn(m) { m.canonical }))
-  resolved := collect m in members {
-    // Seed sibling-declared types under their canonical ids + origins so the
-    // import-merge dedups references back to those ids rather than minting fresh
-    // ones (the cross-cycle identity split). Own types dedup harmlessly.
-    env := inject_group_member_types(m.decl_env, known, false)
-
-    for dep in m.dep_plan.dependencies {
-      if !mset.has(dep.canonical_path) {
-        continue
-      }
-
-      case state.interfaces[dep.canonical_path] {
-        .Some(iface) => env = merge_import_interface(env, dep, iface),
-        .None => {},
+    for canonical in members {
+      for other in edges[canonical].unwrap_or([]) {
+        needed[unit_of_member[other].unwrap()] = true
       }
     }
 
-    diags := m.decl_diags
-
-    // An imported type cannot have the name of one that the module declares.
-    for item in m.parsed.module.items {
-      decl := case item {
-        .Type(decl) => (decl.name, decl.span),
-        .ExternType(decl) => (decl.name, decl.span),
-        _ => continue,
+    needed.remove(i).keys()
+  }
+  parts.after(
+    needs,
+    fn(i, imported) {
+      if state.is_outdated() {
+        return .None
       }
 
-      own := m.decl_env.lookup_type(decl._0).map(fn(t) { t.id })
+      members := units[i]
+      interfaces: Dict<String, ModuleInterface> = Dict.new()
 
-      if env.lookup_type(decl._0).map(fn(t) { t.id }) != own {
-        diags = .append(duplicate_type(m.parsed.module, decl._0, decl._1))
-
-        // The declaration must not end up in the imported type.
-        env = own.map(fn(tid) { env.bind_type(decl._0, tid) }).unwrap_or(env)
-      }
-    }
-
-    r := env.resolve_references(m.parsed.module, diags)
-    exports := opaque_type_exports(
-      extract_exports_for_module(r.env, m.parsed.module, m.canonical, Dict.new()),
-    )
-    state.interfaces[m.canonical] = declared_interface(m.canonical, exports, acts_on_load)
-    m.resolved_env = r.env
-    m.resolved_diags = r.diagnostics
-    m
-  }
-
-  .{ state, members: resolved }
-}
-
-fn resolve_group(base: ResolvedEnv, state: AnalysisState, members: Vector<String>, component: Int?) ComponentResult {
-  cur := state
-  mset := build_member_set(members)
-
-  loaded_members: Vector<GroupMember> = []
-
-  for m in members {
-    input := cur.discovered(m)
-    empty_diags: Vector<diag.DiagKind> = []
-    loaded_members = .append(
-      GroupMember.{
-        canonical: m,
-        parsed: input.parsed,
-        source: input.source,
-        source_hash: input.source_hash,
-        dep_plan: input.dep_plan,
-        decl_env: base,
-        decl_diags: empty_diags,
-        resolved_env: base,
-        resolved_diags: empty_diags,
-      },
-    )
-  }
-
-  // Value-init guard: a multi-module cycle whose members include top-level
-  // executable statements has undefined cross-module init order — reject the
-  // whole group, naming all members sorted by canonical path.
-  has_init := false
-
-  for lm in loaded_members {
-    if has_top_level_statements(lm.parsed.module) {
-      has_init = true
-    }
-  }
-
-  if has_init {
-    sorted := members.sort_by(fn(a, b) { a.compare(b) })
-    names := sorted.join(", ")
-
-    // Attribute the diagnostic to the cycle's closing back-edge — the importing
-    // module and its `use` span.
-    be := find_group_back_edge(members, loaded_members, mset)
-    d := synthetic_diag(
-      identity.from_path(be.source),
-      .None,
-      be.span,
-      "import",
-      "Top-level initialization cycle: modules ${names} form an import cycle and have top-level statements",
-    )
-
-    return cur.clear_group_artifacts(members).failed_component(members, [d])
-  }
-
-  // Match the singleton path's pre-resolve reserved-name guard before any group
-  // declaration interfaces are published. Without this, a cyclic user module can
-  // shadow reserved stdlib surface names and leave opaque builtins in the group
-  // interface.
-  for lm in loaded_members {
-    reserved_diags := reserved_name_diags(lm.parsed, lm.canonical, lm.dep_plan.is_internal)
-
-    if reserved_diags.len() > 0 {
-      diags := wrap_diags(lm.source, "resolve", reserved_diags, type_name_snapshot(base))
-      return cur.clear_group_artifacts(members).failed_component(members, diags)
-    }
-  }
-
-  key := case component {
-    .Some(key) => key,
-    .None => {
-      for m in members {
-        cur.cache = .hide(m)
+      for checked in imported {
+        case (try checked).found.outcome {
+          .Correct(published) => {
+            for p in published {
+              interfaces[p.interface.path] = p.interface
+            }
+          },
+          .Rejected(_) => {},
+          .Unresolved => {},
+          .IllTyped(_) => {},
+        }
       }
 
-      return cur.clear_group_artifacts(members).failed_component(members, [])
+      unit := Unit.{
+        members,
+        is_cycle: members.len() > 1 or self_edge(edges, members[0]),
+        base_env: state.base_env,
+        inputs: state.inputs,
+        interfaces,
+        store: state.cache,
+        lint_mode: state.lint_mode,
+        timed: state.timed,
+        note: fn(stage, canonical) { state.note_progress(stage, canonical) },
+      }
+      .Some(.{ unit, found: check_unit(unit) })
     },
-  }
-  acts_on_load := cur.acts_on_load(members)
+  )
+}
 
-  // Step A — collect declarations for all members, each in an environment with only its
-  // imports from outside of the group; publish a declaration-only interface so step B's
-  // reference resolution can see sibling type names.
-  step_a: Vector<GroupMember> = []
+/// Adds what the check of a unit found to the program. All units before it are there.
+fn add_unit(result: ModuleResult, entry: String, checked: CheckedUnit) ModuleResult {
+  state := result.state
+  unit := checked.unit
+  found := checked.found
 
-  for lm in loaded_members {
-    ext_plan := external_dep_plan(lm.dep_plan, mset)
-    ext_res := cur.build_import_env(ext_plan, lm.canonical)
-    cur = ext_res.state
+  // The errors of a method are only found here. Whoever imports such a module is not checked, as with any other error.
+  known := unit.interfaces.len()
 
-    ext_env := ext_res.env
-    ext_env.module_path = lm.canonical
-
-    if lm.dep_plan.is_internal {
-      ext_env = add_internal_builtins(ext_env)
-    }
-
-    c := ext_env.collect_declarations_from(lm.parsed.module, cur.cache.type_registry, lm.canonical)
-    cur.cache.type_registry = c.ids
-    decl_exports := opaque_type_exports(
-      extract_exports_for_module(c.result.env, lm.parsed.module, lm.canonical, Dict.new()),
-    )
-    cur.interfaces[lm.canonical] = declared_interface(lm.canonical, decl_exports, acts_on_load)
-    member := lm
-    member.decl_env = c.result.env
-    member.decl_diags = c.result.diagnostics
-    step_a = .append(member)
+  for canonical in state.failed.keys() {
+    unit.interfaces = .remove(canonical)
   }
 
-  // Step B — resolve references for all members.
-  decl_bundle := group_member_type_bundle(step_a, false)
-
-  for ma in step_a {
-    cur.note_progress(.Resolving, ma.canonical)
+  if unit.interfaces.len() < known {
+    found = check_unit(unit)
   }
 
-  resolved := cur.resolve_group_references(step_a, decl_bundle, acts_on_load)
-
-  // Step C — circular-alias check, over the aliases of all members.
-  resolved_bundle := group_member_type_bundle(resolved.members, true)
-  step_c := collect mb in resolved.members {
-    env := inject_group_member_types(mb.resolved_env, resolved_bundle, true)
-    mb.resolved_diags = env.detect_circular_aliases(env.own_types, mb.resolved_diags)
-    mb
+  if state.timed {
+    state.spent = .plus(found.spent)
   }
 
-  // An alias stands for its target wherever its name is resolved. The first time, a member
-  // did not know the targets of its siblings' aliases, so resolve again with them.
-  if resolved_bundle.has_alias() and step_c.all(fn(mc) { mc.resolved_diags.len() == 0 }) {
-    all_types := inject_group_member_types(step_c[0].resolved_env, resolved_bundle, true)
-    decl_bundle.types = collect entry, i in decl_bundle.types {
-      known := resolved_bundle.types[i]
-
-      if is_alias(known) {
-        known.with_expanded_target(all_types)
-      } else {
-        entry
-      }
-    }
-    resolved = cur.resolve_group_references(step_a, decl_bundle, acts_on_load)
-    step_c = resolved.members
-    resolved_bundle = group_member_type_bundle(step_c, true)
-  }
-
-  cur = resolved.state
-
-  missing := collect mc in step_c {
-    missing_imports(cur.cache, mc.dep_plan)
-  }
-  step_c = collect mc, i in step_c {
-    mc.resolved_diags = missing[i].without_follow_ups(mc.resolved_diags)
-    mc
-  }
-
-  // This needs types without another error, such as circular aliases.
-  if step_c.all(fn(mc) { mc.resolved_diags.len() == 0 }) {
-    method_diags := duplicate_methods_of_group(cur.interfaces, step_c)
-    step_c = collect mc, i in step_c {
-      env := inject_group_member_types(mc.resolved_env, resolved_bundle, true)
-      mc.resolved_diags = duplicate_imports(cur.interfaces, mc.dep_plan, env).concat(
-        method_diags[i],
-      )
-      mc
-    }
-  }
-
-  step_c = collect mc, i in step_c {
-    mc.resolved_diags = missing[i].diags.concat(mc.resolved_diags)
-    mc
-  }
-
-  // As without a cycle, a module is only checked if all names that it imports are clear.
+  // Which modules have a method on a type is only known here.
   unresolved: Vector<AnalysisDiag> = []
 
-  for mc in step_c {
-    unresolved = .concat(
-      wrap_diags(mc.source, "resolve", mc.resolved_diags, type_name_snapshot(mc.resolved_env)),
-    )
+  for names in found.names {
+    errors := names.errors.concat(state.duplicate_methods(names)).concat(names.taken)
+
+    if errors.len() > 0 {
+      unresolved = .concat(
+        wrap_diags(names.source, "resolve", errors, type_name_snapshot(names.env)),
+      )
+    }
   }
+
+  changes := if unresolved.len() > 0 {
+    unit.changes_if_unresolved(found)
+  } else {
+    found.changes
+  }
+  state.cache = changes.fold(state.cache, fn(store, change) { change.apply(store) })
+  result.state = state
 
   if unresolved.len() > 0 {
-    return cur.clear_group_artifacts(members).failed_component(members, unresolved)
+    return result.with_failed_unit(unit, unresolved)
   }
 
-  // Step D — typecheck every member first, then publish only if the whole group
-  // is clean. Group resolution is atomic: a failed member must not leave sibling
-  // exports, interfaces, module_order entries, or typed artifacts behind.
-  all_diags: Vector<AnalysisDiag> = []
-  typed_members: Vector<TypedGroupMember> = []
-  group_ok := true
-  check_envs := collect mc in step_c {
-    // Upgrade sibling types to their fully-resolved definitions so a value of a
-    // sibling-defined record/enum keeps its fields during this member's typecheck.
-    tc_env := inject_group_member_types(mc.resolved_env, resolved_bundle, true)
+  case found.outcome {
+    .Rejected(diags) => result.with_failed_unit(unit, diags),
+    .Unresolved => error("internal: a unit has no errors after all"),
+    .IllTyped(diags) => result.with_failed_unit(unit, diags),
+    .Correct(published) => {
+      for canonical, i in unit.members {
+        result = .add_module(canonical, published[i])
 
-    for dep in mc.dep_plan.dependencies {
-      if !mset.has(dep.canonical_path) {
-        continue
+        if canonical == entry {
+          result.env = published[i].env
+        }
       }
 
-      case cur.interfaces[dep.canonical_path] {
-        .Some(iface) => tc_env = merge_import_interface(tc_env, dep, iface),
+      for lints in found.lints {
+        result.rewrites = .concat(lints.rewrites)
+        result.lints = .concat(lints.lints)
+      }
+
+      result
+    },
+  }
+}
+
+fn with_failed_unit(result: ModuleResult, unit: Unit, diagnostics: Vector<AnalysisDiag>) ModuleResult {
+  for canonical in unit.members {
+    result.state.failed[canonical] = true
+  }
+
+  result.diagnostics = .concat(diagnostics)
+  result.ok = false
+  result
+}
+
+/// Make a module available to later ones, and add its types to those of the program.
+fn add_module(result: ModuleResult, canonical: String, published: Published) ModuleResult {
+  state := result.state.capture_own_types(published.env, canonical)
+  input := state.inputs[canonical].unwrap()
+  state.exports[canonical] = published.interface.exports
+  state.interfaces[canonical] = published.interface
+  state.cache = .set_module_hash(canonical, keys.module_hash(input.source_hash, published.key))
+  state.module_runners[canonical] = input.runner(canonical, published.key)
+  state.module_order = .append(canonical)
+  result.state = state
+  result.diagnostics = .concat(convert_unused_import_diags(input.source, published.unused_imports))
+  result
+}
+
+fn convert_unused_import_diags(
+  source: overlay.SourceText,
+  result: unused_imports.UnusedImportResult,
+) Vector<AnalysisDiag> {
+  collect item in result.items {
+    binding := case item.kind {
+      .Warning(.UnusedImport(d)) => d.binding,
+      _ => "import",
+    }
+    fixes: Vector<report.SuggestedFix> = []
+
+    for (title, edit) in [
+      ("remove unused import `${binding}`", item.edit),
+      ("remove all unused names of this `use`", item.edit_for_all),
+    ] {
+      case edit {
+        .Some(found) => fixes = .append(
+          .{ title, edits: [import_edit.import_removal(source.text, found)] },
+        ),
         .None => {},
       }
     }
 
-    // A function of the module itself hides an imported one.
-    for item in mc.parsed.module.items {
-      case item {
-        .Function(decl) => tc_env = .bind_function(decl.name, decl.name),
-        _ => {},
-      }
-    }
-
-    tc_env
-  }
-  check_envs = with_methods_of_cycle(collect mc, i in step_c {
-    .{ path: mc.canonical, env: check_envs[i] }
-  })
-
-  // A function without a result annotation gets its type from its body, which can use
-  // functions of the other members. So these types are found for the whole group first.
-  settled := checker.settle_cycle(collect mc, i in step_c {
-    .{ path: mc.canonical, module: mc.parsed.module, env: check_envs[i] }
-  })
-  check_envs = settled.envs
-
-  for mc, i in step_c {
-    if settled.diagnostics[i].len() > 0 {
-      errors := with_private_members(cur.cache, mc.dep_plan, settled.diagnostics[i])
-      all_diags = .concat(wrap_diags(mc.source, "check", errors, type_name_snapshot(check_envs[i])))
-      group_ok = false
+    AnalysisDiag.{
+      identity: source.identity,
+      version: source.version,
+      kind: item.kind,
+      stage: "import",
+      data: fixes_to_json(fixes),
+      type_names: empty_type_names(),
     }
   }
-
-  follow_ups: Vector<AnalysisDiag> = []
-
-  for mc, i in step_c {
-    tc_env := check_envs[i]
-
-    runner := cur.discovered(mc.canonical).runner(mc.canonical, key)
-    resolved_result := ResolveResult.{ env: tc_env, diagnostics: [] }
-    typed_out := runner.typecheck(cur.cache, mc.parsed, resolved_result, cur.lint_mode)
-    cur.cache = typed_out.store
-
-    if cur.timed {
-      cur = .accumulate_check_timing(typed_out.value, typed_out.cache_hit)
-    }
-
-    typed := typed_out.value
-
-    if typed.diagnostics.len() > 0 {
-      errors := with_private_members(cur.cache, mc.dep_plan, typed.diagnostics)
-      diags := wrap_diags(mc.source, "check", errors, type_name_snapshot(typed.env))
-      all_diags = .concat(diags)
-      group_ok = false
-      continue
-    }
-
-    follow_ups = .concat(
-      wrap_diags(mc.source, "check", typed.follow_ups, type_name_snapshot(typed.env)),
-    )
-    typed_members = .append(TypedGroupMember.{ member: mc, typed })
-  }
-
-  // Without another error, these are the reason.
-  if group_ok and follow_ups.len() > 0 {
-    all_diags = follow_ups
-    group_ok = false
-  }
-
-  if !group_ok {
-    return cur.clear_group_artifacts(members).failed_component(members, all_diags)
-  }
-
-  settled := signature_needs.settle(
-    typed_members.map(fn(tm) { signature_needs.member(tm.member.canonical, tm.typed) }),
-  )
-
-  publish_members(members, cur, key, typed_members.map(fn(tm) { tm.typed }), settled)
 }
 
-/// Two-pass SCC frontend driver (Phase 1 discovery → Tarjan condensation →
-/// Phase 2 SCC-ordered resolution). Singleton SCCs go through the existing
-/// per-module path; multi-member SCCs through `resolve_group`.
+/// Phase 1 discovery → Tarjan condensation → the check of the units in dependency order.
 ///
 /// This is THE production frontend driver (`analyze_module` delegates here).
-/// A component that is still as it was at an earlier check is not looked at again.
+/// A unit that is still as it was at an earlier check is not looked at again.
 pub fn analyze_module_scc(id: identity.SourceIdentity, base: ResolvedEnv, state: AnalysisState) ModuleResult {
   canonical := imports.canonical_module_path(id.path, state.canonical_roots)
   disc := discover_closure(id, state)
+  result := ModuleResult.{
+    env: base,
+    state: disc.state,
+    diagnostics: disc.diagnostics,
+    program_errors: [],
+    ok: false,
+    rewrites: [],
+    lints: [],
+  }
 
   // An outdated discovery can lack modules.
   if disc.failed.len() > 0 or disc.state.is_outdated() {
-    return .{
-      env: base,
-      state: disc.state,
-      diagnostics: disc.diagnostics,
-      program_errors: [],
-      ok: false,
-      rewrites: [],
-      lints: [],
+    return result
+  }
+
+  units := graph_scc.strongly_connected(disc.order, disc.edges)
+  result.ok = true
+  result.state.is_discovered = true
+  result.state.cache.type_registry = result.state.with_type_ids(units, base)
+
+  for checked in result.state.check_units(units, disc.edges) {
+    case checked {
+      .Some(checked) => result = .add_unit(canonical, checked),
+      .None => result.ok = false,
     }
   }
 
-  comps := graph_scc.strongly_connected(disc.order, disc.edges)
-  cur := disc.state
-  cur.is_discovered = true
-  entry_env := base
-  all_diags := disc.diagnostics
-  all_rewrites: Vector<RewriteHit> = []
-  all_lints: Vector<LintHit> = []
-  ok := true
-
-  for comp in comps {
-    if cur.is_outdated() {
-      ok = false
-      break
-    }
-
-    t_hash0 := date.now()
-    key := cur.component_key(comp)
-
-    if cur.timed {
-      cur.timings.dep_hashes = cur.timings.dep_hashes + (date.now() - t_hash0)
-    }
-
-    result := case key.and_then(fn(k) { cur.published_before(comp, k) }) {
-      .Some(found) => found,
-      .None => if comp.len() == 1 and !self_edge(disc.edges, comp[0]) {
-        cur.resolve_singleton(comp[0], key)
-      } else {
-        resolve_group(base, cur, comp, key)
-      },
-    }
-    cur = result.state
-    all_diags = .concat(result.diagnostics)
-    all_rewrites = .concat(result.rewrites)
-    all_lints = .concat(result.lints)
-    ok = ok and result.ok
-    entry_env = result.envs[canonical].unwrap_or(entry_env)
+  if result.ok {
+    result.program_errors = result.state.program_errors(result.env)
   }
 
-  .{
-    env: entry_env,
-    state: cur,
-    diagnostics: all_diags,
-    program_errors: if ok {
-      cur.program_errors(entry_env)
-    } else {
-      []
-    },
-    ok,
-    rewrites: all_rewrites,
-    lints: all_lints,
+  result
+}
+
+// An id for each type of the program: in the order of the components, and in each module as they are declared.
+fn with_type_ids(state: AnalysisState, components: Vector<Vector<String>>, base: ResolvedEnv) TypeRegistry {
+  ids := base.with_ids_after(state.cache.type_registry)
+
+  for members in components {
+    for canonical in members {
+      ids = base.with_ids_of(state.inputs[canonical].unwrap().parsed.module, ids, canonical)
+    }
   }
+
+  ids
 }
 
 // Every module runs its top-level statements, and the functions of the entry module count as

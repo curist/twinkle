@@ -802,8 +802,40 @@ type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
 | `info` | `fn(path: String) FileInfo!FsError` | Kind, size in bytes, and the last change in seconds since 1970. For a link, those of its target |
 | `rename` | `fn(from: String, to: String) !FsError` | Give a file or directory another path on the same file system. A file that is there is replaced in one step |
 | `remove` | `fn(path: String) !FsError` | Remove a file or an empty directory. Of a link, only the link goes |
+| `remove_all` | `fn(path: String) !FsError` | Remove a file, or a directory with all that is in it. Of a link, only the link goes |
+| `make_temp_dir` | `fn() String!FsError` | Make a new, empty directory for temporary files, and give its path |
+| `make_temp_file` | `fn() String!FsError` | The same for a new, empty file |
 | `touch` | `fn(path: String) !FsError` | Set the time of the last change to now |
 | `exists` | `fn(path: String) Bool` | Check if path exists |
+
+**Temporary files** are in the folder that `TMPDIR` names, or in `/tmp` if it is not set or empty. The path is absolute,
+nobody else gets the same one, also at the same moment, and only the user can read what is there. A file is
+closed, so write to its path. If `TMPDIR` does not exist, that is `.NotFound`, and `.PermissionDenied` if the program may not
+write there. Nothing goes away by itself, so remove what you make:
+
+```tw
+use @std.fs
+
+fn count_words(text: String) Int!fs.FsError {
+  dir := try fs.make_temp_dir()
+  defer fs.remove_all(dir)
+  try fs.write_text("${dir}/words", text)
+  written := try fs.read_text("${dir}/words")
+  .Ok(written.split(" ").len())
+}
+```
+
+Nobody hears of a failure to remove it. A `defer` does not run after a trap or `proc.exit`.
+
+**`remove_all`** never follows a link, neither `path` itself nor one inside. A path that does not exist is `.NotFound`, as for `remove`.
+What cannot be removed stays, all else goes, and the error is about the first thing that stayed. If that is `path`
+itself, it is one of the usual errors. If it is something inside, it is `.Other` with a message that names it, such as
+`EACCES: permission denied, remove '/a/b/c'`. The path has to end with a name: an empty one, `/`, `.`, `..` and `a/..` are errors,
+and nothing happens.
+
+A native program also keeps to this if somebody puts a link into the folder while it goes, and it can remove folders that are deeper than a path
+may be long. On JavaScript neither is possible, so do not use it there on a folder in which others can write whom you do not trust.
+In a folder of `make_temp_dir` nobody else can.
 
 ### `@std.io`, `@std.io.stdin`, `@std.io.stdout`, `@std.io.stderr`
 

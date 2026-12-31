@@ -1,7 +1,7 @@
 //! What the check of a module leaves for the modules that import it.
 
 use compiler.needs.{Failure}
-use compiler.resolver.{ModuleExports, ResolvedEnv}
+use compiler.resolver.{ModuleExports, OwnMethod, ResolvedEnv}
 use compiler.unused_imports.{UnusedImportResult}
 use lib.source.diagnostics.{DiagKind}
 
@@ -28,5 +28,7 @@ pub type Published = .{
   interface: ModuleInterface,
   // The environment of the module, with the needs of its functions.
   env: ResolvedEnv,
+  // Those on types of other modules. No other module of a program may have them too.
+  methods: Vector<OwnMethod>,
   unused_imports: UnusedImportResult,
 }

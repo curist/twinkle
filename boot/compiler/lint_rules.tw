@@ -159,6 +159,11 @@ pub fn describe(rule: String) RuleInfo? {
           \\A statement-position `Result<_, _>` or `T?` that is neither `try`-ed,
           \\matched, nor bound drops a possible error or `None`. Handle it with
           \\`try`, `case`, `.ok_or(...)`, or bind it explicitly.
+          \\
+          \\The value of a `defer` is not reported, as in `defer fs.remove_all(dir)`: it
+          \\runs when the block is left, so it cannot hand an error on. In a deferred
+          \\block, `if`, `case` or `cond` this goes for its last value. Other statements
+          \\in it are reported as everywhere.
         ,
       },
     ),

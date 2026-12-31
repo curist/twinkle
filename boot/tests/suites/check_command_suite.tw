@@ -5,10 +5,10 @@ use @std.testing as runner
 
 use commands.common.{format_compile_error}
 use compiler.pipeline
-use compiler.query.analyze
+use compiler.query.analysis_diag.{AnalysisDiag}
 use tests.helpers.codegen_harness
 
-fn shown(found: Vector<analyze.AnalysisDiag>) String {
+fn shown(found: Vector<AnalysisDiag>) String {
   "ok: ${found.map(fn(d) { d.kind.message() })}"
 }
 

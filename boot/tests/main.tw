@@ -1,7 +1,7 @@
 use @std.proc
-use @std.testing as runner
 
 use .helpers.in_tasks.{in_tasks}
+use .helpers.own_folder
 use .suites.access_runs_suite
 use .suites.alias_constructors_suite
 use .suites.alias_reexport_suite
@@ -140,8 +140,10 @@ use .suites.lsp_signature_help_suite
 use .suites.lsp_type_definition_suite
 use .suites.lsp_workspace_symbol_suite
 use .suites.missing_annotations_suite
+use .suites.module_environment_suite
 use .suites.module_loader_suite
 use .suites.module_names_suite
+use .suites.modules_in_parts_suite
 use .suites.multi_module_suite
 use .suites.mutvec_boxed_runtime_suite
 use .suites.mutvec_region_suite
@@ -494,7 +496,9 @@ suites := [
   alias_constructors_suite.suite(),
   cyclic_alias_suite.suite(),
   cyclic_results_suite.suite(),
+  module_environment_suite.suite(),
   module_names_suite.suite(),
+  modules_in_parts_suite.suite(),
   top_level_statements_suite.suite(),
   long_programs_suite.suite(),
   type_growth_suite.suite(),
@@ -530,7 +534,7 @@ suites := [
   native_build_suite.suite(),
 ]
 
-runner.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
+own_folder.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
   suites.map(fn(s) { in_tasks(s) })
 } else {
   suites

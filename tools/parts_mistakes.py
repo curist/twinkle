@@ -9,7 +9,7 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['parts', 'parts_turns', 'parts_output', 'files_in_parts', 'debug_lines']
+SUITES = ['parts', 'parts_turns', 'parts_output', 'files_in_parts', 'modules_in_parts', 'module_environment', 'debug_lines']
 PARTS = 'compiler/parts.tw'
 OWNERSHIP = 'compiler/backend/runtime_ownership.tw'
 POSITIONS = 'compiler/codegen/debug_lines.tw'
@@ -24,7 +24,23 @@ MISTAKES = [
     ('a run is done twice', PARTS,
      '(run + 1) * count / runs)', '((run + 1) * count / runs + 1).min(count))'),
     ('no other task is started', PARTS,
-     'in 1..s.tasks.min(runs)', 'in 1..1'),
+     'in 1..s.tasks.min(needs.len())', 'in 1..1'),
+    ('nobody is woken when a thing is finished', PARTS,
+     'p.waiting.min(p.ready.len() - 1).max(0)', '0'),
+    ('things start with the last one that is ready', PARTS,
+     '.sort_by(fn(a, b) { a.compare(b) })', '.sort_by(fn(a, b) { b.compare(a) })'),
+    ('one missing thing is enough to start', PARTS,
+     'if p.missing[user] == 0 {', 'if p.missing[user] <= 1 and !p.ready.contains(user) {'),
+    ('the errors of a method do not keep others from being checked', ANALYSIS,
+     'if unit.interfaces.len() < known {', 'if unit.interfaces.len() > known {'),
+    ('methods are not compared with those of other modules', ANALYSIS,
+     'names.errors.concat(state.duplicate_methods(names))', 'names.errors'),
+    ('a unit that nobody has checked is no matter', ANALYSIS,
+     '.None => result.ok = false,', '.None => {},'),
+    ('units are not checked again if their methods are kept', 'compiler/query/unit.tw',
+     'changes: unit.members.map(fn(m) { StoreChange.StillPublished(m, key) })', 'changes: []'),
+    ('modules of a cycle do not tell each other the types that they know', 'compiler/query/cycle_check.tw',
+     'check_envs = with_types_of_cycle(check_envs)', 'check_envs = check_envs.map(fn(e) { e })'),
     ('functions that retire fields keep the ids of their run', OWNERSHIP,
      'if other_ids.len() == 0 {', 'if other_ids.len() >= 0 {'),
     ('a record that contains itself leads to vectors', OWNERSHIP,

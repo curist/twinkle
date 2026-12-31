@@ -1,0 +1,155 @@
+//! What a module is checked with follows from its imports alone, and not from the other modules of the program.
+
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.query.analyze.{ModuleResult}
+use compiler.resolver.{ResolvedEnv}
+use tests.helpers.modules.{analyzed, analyzed_after, folder, messages}
+
+fn env_of(r: ModuleResult, name: String) ResolvedEnv {
+  r.state.cache.latest_typed("${folder}/${name}.tw").unwrap().env
+}
+
+core := (
+  "core",
+  "pub type Inner = .{ n: Int }\ntype Hidden = .{ h: Int }\npub fn inner() Inner { .{ n: 1 } }\n",
+)
+wrap := ("wrap", "use core\npub fn made() core.Inner { core.inner() }\n")
+
+fn test_types_of_imports() Result<Void, String> {
+  r := analyzed([
+    ("main", "use first\nuse second\nuse wrap\nprintln(first.a().x + second.b() + wrap.made().n)\n"),
+    ("first", "pub type Apart = .{ x: Int }\npub fn a() Apart { .{ x: 1 } }\n"),
+    ("second", "pub fn b() Int { 1 }\n"),
+    core,
+    wrap,
+  ])
+  try assert.equal(messages(r), [])
+  own := fn(name) {
+    env := env_of(r, name)
+    collect tid, origin in env.type_origins {
+      if !origin.contains(folder) {
+        continue
+      }
+
+      env.find_type_name(.{ id: tid }).unwrap_or("?")
+    }
+  }
+  try assert.equal(own("second"), [])
+
+  // The type of a result comes with the function, but `Hidden` with nothing.
+  try assert.equal(own("wrap"), ["Inner"])
+  assert.equal(own("main"), ["Apart", "Inner"])
+}
+
+// A message calls a type as its own module does, however it came here.
+fn test_names_in_messages() Result<Void, String> {
+  r := analyzed([("main", "use wrap\nn: Int = wrap.made()\n"), core, wrap])
+  try assert.equal(messages(r), ["type mismatch: expected Int, found Inner"])
+  direct := analyzed([("main", "use core as c\nn: Int = c.inner()\nm: Int = c.inner().o\n"), core])
+  assert.equal(
+    messages(direct),
+    ["type mismatch: expected Int, found Inner", "no field `o` on type `Inner`: unknown field"],
+  )
+}
+
+// Neither its methods nor its variants are found by accident.
+fn test_not_imported() Result<Void, String> {
+  shape := ("shape", "pub type Shape = { Circle, Square }\npub fn area(s: Shape) Int { 1 }\n")
+  r := analyzed([
+    ("main", "use shape\nuse other\nprintln(shape.area(.Circle) + other.f())\n"),
+    ("other", "pub fn f() Int {\n  x: Shape = .Circle\n  1\n}\n"),
+    shape,
+  ])
+  assert.equal(
+    messages(r),
+    ["undefined type `Shape`: ", "nothing here tells the type of `.Circle`: "],
+  )
+}
+
+// Such a record has no name of its own that others could hide.
+fn test_records_of_variants_in_a_cycle() Result<Void, String> {
+  a :=
+    \\use b
+    \\pub type Shape = { Rect(.{ w: Int, h: Int }), Dot }
+    \\pub fn area(s: Shape) Int { case s { .Rect(r) => r.w * r.h, .Dot => b.one() } }
+    \\pub fn both() Int { area(.Dot) + area(.Rect(.{ w: 2, h: 3 })) }
+  b :=
+    \\use a
+    \\pub type Shape = { Rect(.{ name: String }), Line }
+    \\pub fn one() Int { 1 }
+    \\pub fn two() Int { a.both() }
+    \\pub fn text(s: Shape) String { case s { .Rect(r) => r.name, .Line => "line" } }
+  main := "use a\nuse b\nprintln(a.both())\nprintln(b.text(.Rect(.{ name: \"n\" })))\n"
+  assert.equal(messages(analyzed([("main", main), ("a", a), ("b", b)])), [])
+}
+
+// Whether another module has the same method is no matter of the module, so its check can be kept.
+fn test_methods_on_types_of_others() Result<Void, String> {
+  main := ("main", "use c\nuse a\nuse b\nprintln(a.one(c.make()) + b.two())\n")
+  c := ("c", "pub type C = .{ n: Int }\npub fn make() C { .{ n: 1 } }\n")
+  a := ("a", "use c\npub type C = c.C\npub fn one(x: C) Int { x.n }\n")
+  before := analyzed([main, c, a, ("b", "pub fn two() Int { 2 }\n")])
+  try assert.equal(messages(before), [])
+  checked: Cell<Vector<String>> = Cell.new([])
+  after := analyzed_after(
+    before.state.cache,
+    [
+      main,
+      c,
+      a,
+      ("b", "use c\npub type C = c.C\npub fn two() Int { 2 }\npub fn one(x: C) Int { x.n }\n"),
+    ],
+    fn(name) {
+      checked.update(fn(all) { all.append(name) })
+    },
+  )
+  try assert.ok(!checked.get().contains("a.tw"), "`a` is checked again")
+  assert.equal(messages(after), ["duplicate method: `one on C`: module `a` defines it too"])
+}
+
+// While an import has errors, nothing is known of a module. Once it is as before, all is there again.
+fn test_import_with_errors() Result<Void, String> {
+  main := ("main", "use a\nprintln(a.one())\n")
+  a := ("a", "use b\npub fn one() Int { b.two() }\n")
+  b := ("b", "pub fn two() Int { 2 }\n")
+  before := analyzed([main, a, b])
+  wrong := analyzed_after(
+    before.state.cache,
+    [main, a, ("b", "pub fn two() Int { true }\n")],
+    fn(_) {},
+  )
+  known := fn(r: ModuleResult) {
+    collect name in ["main", "a", "b"] {
+      r.state.cache.latest_typed("${folder}/${name}.tw").is_some()
+    }
+  }
+  try assert.equal(known(before), [true, true, true])
+  try assert.equal(known(wrong), [false, false, true])
+  checked: Cell<Vector<String>> = Cell.new([])
+  after := analyzed_after(
+    wrong.state.cache,
+    [main, a, b],
+    fn(name) {
+      checked.update(fn(all) { all.append(name) })
+    },
+  )
+  try assert.equal(known(after), [true, true, true])
+  try assert.equal(messages(after), [])
+  assert.equal(checked.get(), ["b.tw"])
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("module environment")
+    .test("a module knows the types that its imports lead to", test_types_of_imports)
+    .test("names of types in messages", test_names_in_messages)
+    .test("a type of a module that is not imported", test_not_imported)
+    .test("a module whose import had errors for a while", test_import_with_errors)
+    .test("records of variants in a cycle", test_records_of_variants_in_a_cycle)
+    .test(
+      "a module with a method on a type of another one is not checked again",
+      test_methods_on_types_of_others,
+    )
+}

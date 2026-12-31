@@ -40,3 +40,11 @@ pub fn lookup(registry: TypeRegistry, module_path: String, type_name: String) Ty
     .None => .None,
   }
 }
+
+/// The id of a type that got one before.
+pub fn id_of(registry: TypeRegistry, module_path: String, type_name: String) TypeId {
+  case registry.lookup(module_path, type_name) {
+    .Some(id) => id,
+    .None => error("internal: the type '${type_name}' of '${module_path}' has no id"),
+  }
+}

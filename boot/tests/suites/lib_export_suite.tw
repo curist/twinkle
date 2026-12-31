@@ -12,7 +12,7 @@ use @std.testing as runner
 use compiler.codegen.codegen
 use compiler.core_ir.{LibExport, LibField, LibType}
 use compiler.pipeline
-use compiler.query.analyze
+use compiler.query.analysis_diag.{AnalysisDiag}
 use lib.source.diagnostics as diag
 
 fn find_export(exports: Vector<LibExport>, name: String) LibExport? {
@@ -102,7 +102,7 @@ fn lib_type_eq(p: LibType, want: LibType) Bool {
 
 // Join every warning message so a test can assert a member was skipped without
 // depending on warning ordering.
-fn warning_text(warnings: Vector<analyze.AnalysisDiag>) String {
+fn warning_text(warnings: Vector<AnalysisDiag>) String {
   parts := collect w in warnings {
     diag.message(w.kind)
   }
