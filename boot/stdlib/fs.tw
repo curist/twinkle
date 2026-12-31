@@ -26,7 +26,17 @@ extern twinkle_runtime {
 pub type FsErrorKind = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
 
 /// A failure, and the path that it is about, as the program wrote it.
-pub type FsError = .{ kind: FsErrorKind, path: String }
+pub type FsError = .{
+  kind: FsErrorKind,
+  path: String,
+  /// Only for `rename`: the path that `path` should have got. The error can be about either.
+  new_path: String?,
+}
+
+/// An error about one path.
+pub fn error_at(path: String, kind: FsErrorKind) FsError {
+  .{ kind, path, new_path: .None }
+}
 
 /// A text for messages, such as `config.toml: no such file or directory`.
 pub fn to_string(e: FsError) String {
@@ -36,12 +46,19 @@ pub fn to_string(e: FsError) String {
     .InvalidUtf8 => "not valid UTF-8",
     .Other(message) => message,
   }
-  path := if e.path == "" {
+  paths := case e.new_path {
+    .Some(new_path) => "${shown(e.path)} -> ${shown(new_path)}",
+    .None => shown(e.path),
+  }
+  "${paths}: ${reason}"
+}
+
+fn shown(path: String) String {
+  if path == "" {
     "''"
   } else {
-    e.path
+    path
   }
-  "${path}: ${reason}"
 }
 
 /// Kind of directory entry.
@@ -70,7 +87,7 @@ fn error_of(failure: String, path: String) FsError {
     failure == "invalid-utf8" => .InvalidUtf8,
     _ => .Other(failure),
   }
-  .{ kind, path }
+  error_at(path, kind)
 }
 
 fn about<T>(result: T!String, path: String) T!FsError {
@@ -172,9 +189,17 @@ pub fn exists(path: String) Bool {
 /// Give a file or directory another path. A file that is there already is replaced, and nobody ever
 /// sees the path without one of the two. Both have to be on the same file system.
 ///
-/// The system does not say which of the two paths an error is about. So the `path` of the error names both, as `from -> to`.
+/// The system does not say which of the two paths an error is about. So the error holds both, with `to` as its `new_path`.
 pub fn rename(from: String, to: String) Void!FsError {
-  done(twinkle_runtime.rename(from, to), "${from} -> ${to}")
+  // A zero byte in `to` is as wrong as one in `from`.
+  status := twinkle_runtime.rename(from, to)
+  if status == "" {
+    return .Ok
+  }
+  e := error_of(status, "${from}${to}")
+  e.path = from
+  e.new_path = .Some(to)
+  .Err(e)
 }
 
 /// Remove a file or an empty directory. Of a link, only the link goes.
@@ -219,7 +244,7 @@ fn temporary() String {
 pub fn remove_all(path: String) Void!FsError {
   last := path.split("/").filter(fn(part) { part != "" }).last().unwrap_or(".")
   if last == "." or last == ".." {
-    return .Err(.{ kind: .Other("the path does not end with a name"), path })
+    return .Err(error_at(path, .Other("the path does not end with a name")))
   }
 
   // The status, and the entry that it is about, or "" for `path` itself.

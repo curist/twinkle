@@ -82,6 +82,7 @@ use .suites.equality_matrix_suite
 use .suites.equality_repro_suite
 use .suites.extern_option_suite
 use .suites.failed_expression_suite
+use .suites.file_errors_suite
 use .suites.file_identity_suite
 use .suites.files_in_parts_suite
 use .suites.fingerprint_suite
@@ -333,6 +334,7 @@ suites := [
   parts_suite.suite(),
   parts_turns_suite.suite(),
   parts_output_suite.suite(),
+  file_errors_suite.suite(),
   files_in_parts_suite.suite(),
   resolver_passes_suite.suite(),
   repeated_calls_suite.suite(),

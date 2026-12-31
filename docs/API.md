@@ -798,11 +798,12 @@ fn load(path: String) String!fs.FsError {
 }
 ```
 
-An error of `rename` can be about either path, and the system does not say which. So there `path` names both, as `old.txt -> new.txt`.
+An error of `rename` can be about either path, and the system does not say which. So there `path` is the old one and
+`new_path` the new one, and the text names both: `old.txt -> new.txt: no such file or directory`. Everywhere else `new_path` is `.None`.
 
 ```tw
 type FsErrorKind = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
-type FsError = .{ kind: FsErrorKind, path: String }
+type FsError = .{ kind: FsErrorKind, path: String, new_path: String? }
 type EntryKind = { File, Dir, Other }
 type DirEntry = .{ name: String, kind: EntryKind }
 type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
@@ -825,6 +826,7 @@ type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
 | `make_temp_dir` | `fn() String!FsError` | Make a new, empty directory for temporary files, and give its path |
 | `make_temp_file` | `fn() String!FsError` | The same for a new, empty file |
 | `touch` | `fn(path: String) !FsError` | Set the time of the last change to now |
+| `error_at` | `fn(path: String, kind: FsErrorKind) FsError` | An error about one path, for a function of yours that gives such errors |
 | `exists` | `fn(path: String) Bool` | Check if path exists |
 
 **Temporary files** are in the folder that `TMPDIR` names, or in `/tmp` if it is not set or empty. The path is absolute,
