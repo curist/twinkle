@@ -6,21 +6,35 @@ import assert from "node:assert/strict";
 import { compile } from "./index.mjs";
 import { createMemoryHost, runWasmBytesAsync } from "./runtime.mjs";
 
-/** An event loop that has a turn at the steps for which `isDue` says so, and counts what it is asked for. */
+/**
+ * An event loop that has a turn at the steps for which `isDue` says so. `stuck` fails when tasks do not go on after a turn. That takes a
+ * number of turns and no time, since tasks here always have something to do.
+ */
 function eventLoop(isDue) {
   let time = 0;
+  let isStuck;
   const loop = {
     looks: 0,
-    turns: 0,
+    stuck: new Promise((_, reject) => { isStuck = () => reject(new Error("no task goes on")); }),
     now() {
       if (isDue(loop.looks++)) time += 1000;
       return time;
     },
     afterTurn(f) {
-      loop.turns++;
-      setImmediate(f);
+      setImmediate(() => {
+        f();
+        const before = loop.looks;
+        let turns = 0;
+        const watch = () => {
+          if (loop.looks !== before) return;
+          if (++turns === 1000) isStuck();
+          else setImmediate(watch);
+        };
+        watch();
+      });
     },
   };
+  loop.stuck.catch(() => {});
   return loop;
 }
 
@@ -33,10 +47,16 @@ const host = () => ({
   readStdinAsync: (max) => Number(max) === 1 ? Promise.resolve(new Uint8Array(1)) : new Promise((resolve) => setImmediate(resolve, new Uint8Array(2))),
 });
 
-async function output(wasm, options) {
+/** Runs a program with `loop`, or with the one of Node. */
+const run = (wasm, write, loop) => Promise.race([
+  runWasmBytesAsync(wasm, { host: host(), stdout: { write }, stderr: { write }, eventLoop: loop }),
+  ...(loop ? [loop.stuck] : []),
+]);
+
+async function output(wasm, loop) {
   let text = "";
   const write = (chunk) => { text += chunk; return true; };
-  const code = await runWasmBytesAsync(wasm, { host: host(), stdout: { write }, stderr: { write }, ...options });
+  const code = await run(wasm, write, loop);
   assert.equal(code, 0, text);
   return text;
 }
@@ -139,12 +159,12 @@ print(" \${count(4)}")
 for (const [name, [source, expected]] of Object.entries(orders)) {
   test(`the order does not depend on the clock: ${name}`, async () => {
     const wasm = await compile({ source });
-    const wanted = expected ?? await output(wasm, { eventLoop: eventLoop(never) });
+    const wanted = expected ?? await output(wasm, eventLoop(never));
     const dues = [never, always, (n) => n % 2 === 0, (n) => n % 2 === 1, (n) => n % 3 === 0, (n) => n === 0, (n) => n === 1, (n) => n === 4];
     for (const isDue of dues) {
-      assert.equal(await output(wasm, { eventLoop: eventLoop(isDue) }), wanted, String(isDue));
+      assert.equal(await output(wasm, eventLoop(isDue)), wanted, String(isDue));
     }
-    assert.equal(await output(wasm, {}), wanted);
+    assert.equal(await output(wasm), wanted);
   });
 }
 
@@ -181,8 +201,8 @@ println("\${came.get()}")
   for (const [what, wait] of [["a timer", "time.sleep(1)"], ["input", "_ := stdin.read_chunk(2)"]]) {
     test(`${what} gets its chance while tasks run on through ${name}`, async () => {
       const wasm = await compile({ source: program(wait) });
-      assert.equal(await output(wasm, { eventLoop: eventLoop(always) }), "true\n");
-      assert.equal(await output(wasm, {}), "true\n");
+      assert.equal(await output(wasm, eventLoop(always)), "true\n");
+      assert.equal(await output(wasm), "true\n");
     });
   }
 }
@@ -207,9 +227,8 @@ _ := Task.spawn(fn() {
   for (const isDue of [never, always]) {
     let text = "";
     const write = (chunk) => { text += chunk; return true; };
-    await assert.rejects(
-      runWasmBytesAsync(blocked, { host: host(), stdout: { write }, stderr: { write }, eventLoop: eventLoop(isDue) }), /task deadlock/);
+    await assert.rejects(run(blocked, write, eventLoop(isDue)), /task deadlock/);
     assert.match(text, /^ba/);
-    assert.equal(await output(ends, { eventLoop: eventLoop(isDue) }), "late");
+    assert.equal(await output(ends, eventLoop(isDue)), "late");
   }
 });
