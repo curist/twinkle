@@ -38,11 +38,6 @@ fn analyzed(modules: Program, store: cache.Store) analyze.ModuleResult {
   analyze.analyze_module(identity.from_path("${root}/${modules[0]._0}.tw"), env, state)
 }
 
-// Analyze the prelude once for all programs that start from this.
-fn prelude_cache() cache.Store {
-  analyzed([("a", "x := 1\n")], cache.empty()).state.cache
-}
-
 // Each error as "module: `code`: message".
 fn errors_of(modules: Program, store: cache.Store) Vector<String> {
   found := analyzed(modules, store)
@@ -90,7 +85,7 @@ fn bad_element(code: String, ty: String) String {
 
 // All cases that fail are reported together.
 fn assert_all(cases: Vector<(String, Vector<String>)>) Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   failures := collect (code, expected) in cases {
     case assert_errors([("main", types.concat(code))], expected, store) {
       .Ok(_) => continue,
@@ -268,7 +263,7 @@ fn test_contracts() Result<Void, String> {
 // The functions of the entry module count whether they are called or not. A generic one has no
 // types unless it is called, and what follows a `return` is not part of the program.
 fn test_code_that_never_runs() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   functions :=
     \\fn count<K>(ks: Vector<K>) Int { Set.from_vector(ks).len() }
     \\
@@ -387,7 +382,7 @@ fn test_function_values() Result<Void, String> {
 }
 
 fn test_import_cycles() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   a := (
     "a",
     "use b\npub type R = .{ x: Int }\npub fn first<T>(x: T, n: Int) Int { b.second([x], n) }\npub fn last<T>(x: T) Int { Set.new().insert(x).len() }\npub fn wrong() Int { b.third(R.{ x: 1 }, 0) }\n",
@@ -461,7 +456,7 @@ fn test_literals() Result<Void, String> {
 
 // `main` sees neither the type with the `eq` nor the module that defines it.
 fn test_rules_of_types_out_of_sight() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   inner := (
     "inner",
     "pub type R = .{ x: Int }\npub type Many<T> = .{ items: Vector<T> }\npub fn eq<T>(a: Many<T>, b: Many<T>) Bool { Set.from_vector(a.items).len() == b.items.len() }\npub fn to_string<T>(m: Many<T>) String { Set.from_vector(m.items).len().to_string() }\n",
@@ -516,7 +511,7 @@ fn test_own_containers() Result<Void, String> {
       ),
     ],
     [bad_element("a.ratio(path)", "Point")],
-    prelude_cache(),
+    programs.prelude,
   )
   assert_all(collect (code, expected) in [
     ("println(it2(rs))\n", [bad_key("it2(rs)", "R")]),
@@ -650,7 +645,7 @@ fn test_other_errors() Result<Void, String> {
 }
 
 fn test_other_modules() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   library := (
     "a",
     "pub type R = .{ x: Int }\npub type Bag<K> = .{ items: Set<K> }\npub fn count<K>(ks: Vector<K>) Int { Set.from_vector(ks).len() }\npub fn bag<K>(k: K) Bag<K> { .{ items: Set.new().insert(k) } }\npub fn both<K>(k: K) Int { count([k]) }\n",
