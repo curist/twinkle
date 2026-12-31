@@ -14,6 +14,7 @@ use lib.json
 use lib.json.{Json}
 use lib.lsp.server_core
 use tests.helpers.own_folder
+use tests.helpers.programs
 
 // `main` imports the module that is edited. `^` marks the place to ask about, if there is one.
 type Edit = .{ name: String, before: String, after: String, main: String }
@@ -138,9 +139,9 @@ fn see(store: cache.Store, dep: String, main: String) Seen {
 }
 
 fn check(edit: Edit) Result<Void, String> {
-  old := see(cache.empty(), edit.before, edit.main)
+  old := see(programs.prelude, edit.before, edit.main)
   kept := see(old.store, edit.after, edit.main)
-  new := see(cache.empty(), edit.after, edit.main)
+  new := see(programs.prelude, edit.after, edit.main)
 
   if new.text == old.text {
     return .Err("${edit.name}: the edit changes nothing here")
@@ -161,6 +162,13 @@ fn uri(c: Client, name: String) Json {
 }
 
 fn client() Client {
+  c := new_client()
+  c.server.query_cache = programs.prelude
+  c
+}
+
+// One that still has to analyze the prelude.
+fn new_client() Client {
   .{
     folder: own_folder.new("stale_results"),
     server: server_core.initial_state(),
@@ -367,11 +375,12 @@ fn test_repair_keeps_the_importers() Result<Void, String> {
   expect("in the importer", c.errors_of("main.tw"), "type mismatch")
 }
 
-// An edit ends the check that is running, wherever it is. The next one goes on from there.
+// An edit ends the check that is running, wherever it is, in the prelude too. The next one goes on
+// from there.
 fn test_outdated_checks() Result<Void, String> {
   dep := "pub fn f() Int { 1 }"
   main := "use dep\nuse other\ny := other.x\nfn h() String { dep.f() }"
-  opened := client().open("dep.tw", dep).open("other.tw", "pub x := 1").open("main.tw", main)
+  opened := new_client().open("dep.tw", dep).open("other.tw", "pub x := 1").open("main.tw", main)
   whole := opened.pause()
   misses := whole.server.query_cache.get_stats().typecheck_misses
   try expect("without a break", whole.errors_of("main.tw"), "type mismatch")

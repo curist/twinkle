@@ -93,6 +93,15 @@ twk lint file.tw
 twk lint --only=unused-vars file.tw
 ```
 
+### Rules about cells
+
+- `lost-update`: a cell is read and then set with a value that is made of the
+  old one, directly or through a variable. `update` does both in one step.
+- `changes-own-cell`: a function given to `update` changes the same cell, which
+  is a runtime error. Only what stands in the function itself is reported.
+
+`twk lint --explain` tells more about each rule that found something.
+
 ### Planned rules
 
 **Syntactic** (parse only):

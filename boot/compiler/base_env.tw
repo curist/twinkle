@@ -54,8 +54,7 @@ fn builtin_type_entry(next: Cell<Int>, arity: Int, def: ResolvedTypeDef) TypeEnt
 }
 
 fn next_builtin_type_id(next: Cell<Int>) TypeId {
-  id := next.get()
-  next.set(id + 1)
+  id := next.update(fn(n) { n + 1 }) - 1
   .{ id }
 }
 

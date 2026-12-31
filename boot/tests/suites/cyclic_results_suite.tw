@@ -62,7 +62,7 @@ fn error_messages(result: analyze.ModuleResult) Vector<String> {
 // The only error is in the module `at`, for each entry module.
 fn assert_error(modules: Program, at: String, expected: String) Result<Void, String> {
   for (entry, _) in modules {
-    found := error_messages(analyzed(modules, entry, cache.empty()))
+    found := error_messages(analyzed(modules, entry, programs.prelude))
 
     if found.len() != 1 or !found[0].contains("/${at}.tw: ") or !found[0].contains(expected) {
       return .Err("${found}, not ${expected} in `${at}`: ${modules}")
@@ -199,7 +199,7 @@ fn test_types_without_answer() Result<Void, String> {
         ),
       ],
       "a",
-      cache.empty(),
+      programs.prelude,
     ),
   )
 
@@ -217,7 +217,11 @@ fn test_changed_dependency() Result<Void, String> {
     ("a", "use b\npub fn w() String { b.name() }\npub fn z() Int { 1 }\n"),
     ("b", "use a\nuse d\npub fn name() { d.value() }\npub fn y() Int { a.z() }\n"),
   ]
-  first := analyzed(others.append(("d", "pub fn value() String { \"s\" }\n")), "a", cache.empty())
+  first := analyzed(
+    others.append(("d", "pub fn value() String { \"s\" }\n")),
+    "a",
+    programs.prelude,
+  )
 
   if !first.ok {
     return .Err("${error_messages(first)}")
@@ -378,7 +382,7 @@ fn test_extern_types() Result<Void, String> {
       ("b", b),
       ("a", "use b\npub fn g() { x := b.mk()\n x.twice()\n x.fill(3) }\npub fn z() Int { 1 }\n"),
     ]
-    found := error_messages(analyzed(modules, "a", cache.empty()))
+    found := error_messages(analyzed(modules, "a", programs.prelude))
 
     if found.len() > 0 {
       return .Err("${found}: ${modules}")
@@ -436,7 +440,7 @@ fn test_names_do_not_arrive() Result<Void, String> {
       "use a\nuse d\npub fn mk() { d.mk() }\npub fn y() Int { a.z() }\n",
     ] {
       modules := [("d", d), ("b", b), ("a", "${a}\npub fn z() Int { 1 }\n")]
-      found := error_messages(analyzed(modules, "a", cache.empty()))
+      found := error_messages(analyzed(modules, "a", programs.prelude))
 
       if found.len() == 0 or !found[0].contains(expected) {
         return .Err("${found}, not ${expected}: ${modules}")
@@ -469,7 +473,7 @@ fn test_own_names_first() Result<Void, String> {
           ("a", "use b.{T, mk}\npub type T = .{ s: String }\npub fn z() Int { 1 }\n"),
         ],
         "a",
-        cache.empty(),
+        programs.prelude,
       ),
     )
 
@@ -488,7 +492,7 @@ fn test_changed_type_of_another_module() Result<Void, String> {
     ("b", "use a\nuse d\npub fn mk() { d.mk() }\npub fn y() Int { a.z() }\n"),
   ]
   source := "pub type D = .{ n: Int }\npub fn mk() { D.{ n: 1 } }\npub fn get(d: D) Int { 7 }\n"
-  first := analyzed(others.append(("d", source)), "a", cache.empty())
+  first := analyzed(others.append(("d", source)), "a", programs.prelude)
 
   if !first.ok {
     return .Err("${error_messages(first)}")
@@ -540,7 +544,7 @@ fn test_shown_names() Result<Void, String> {
     ),
   ]
   wrong := "use b\npub fn z() Int { 1 }\npub fn less() { b.mk().cmp(fn() { 1 }) }\n"
-  found := error_messages(analyzed(others.append(("a", wrong)), "a", cache.empty()))
+  found := error_messages(analyzed(others.append(("a", wrong)), "a", programs.prelude))
 
   if found.len() != 1 or !found[0].contains("required by cmp<T: Ord>") {
     return .Err("${found}")
@@ -551,7 +555,7 @@ fn test_shown_names() Result<Void, String> {
     diagnostics.DocumentInput.{ uri: "file://${root}/${name}.tw", version: .Some(1), text }
   }
   snapshot := semantic.snapshot_workspace(
-    cache.empty(),
+    programs.prelude,
     .{ entry_uri: "file://${root}/a.tw", project_root: root, open_documents: documents },
   )
   at := try source.index_of("(3)").ok_or("no call")

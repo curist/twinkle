@@ -41,11 +41,6 @@ fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
   }
 }
 
-// The prelude is analyzed once for all programs that start from this.
-fn prelude_cache() cache.Store {
-  analyzed([("a", "pub fn z() Int { 1 }\n")], "a", cache.empty()).state.cache
-}
-
 fn analyzed(modules: Program, entry: String, store: cache.Store) analyze.ModuleResult {
   docs := collect (name, text) in modules {
     overlay.OverlayDocument.{
@@ -197,7 +192,7 @@ fn test_import_hides_builtin_function() Result<Void, String> {
 }
 
 fn test_two_imports_of_a_name() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   function := "pub fn x() Int { 1 }\n"
   value := "pub x := 5\n"
 
@@ -229,7 +224,7 @@ fn test_two_imports_of_a_name() Result<Void, String> {
 
 // ── Modules ─────────────────────────────────────────────────────────
 fn test_two_names_of_one_module_as_one() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   e := (
     "e",
     "pub fn f() Int { 1 }\npub fn g() Int { 2 }\npub x := 5\npub y := 6\npub type A = .{ n: Int }\npub type B = .{ n: Int }\n",
@@ -266,7 +261,7 @@ fn test_two_names_of_one_module_as_one() Result<Void, String> {
 }
 
 fn test_two_modules_of_a_name() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   source := fn(name: String, n: Int) {
     "pub type ${name} = .{ n: Int }\npub fn mk() ${name} { .{ n: ${n} } }\npub fn show(x: ${name}) Int { ${n
       * 10} }\npub fn x() Int { ${n} }\n"
@@ -312,7 +307,7 @@ fn test_two_modules_of_a_name() Result<Void, String> {
 
 // ── Types ───────────────────────────────────────────────────────────
 fn test_own_type_with_imported_name() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   a := (
     "a",
     "use b.{T, f}\npub type T = .{ s: String }\npub fn z() Int { 1 }\npub fn g() String { t: T = .{ s: \"k\" }\n t.s }\n",
@@ -338,7 +333,7 @@ fn test_own_type_with_imported_name() Result<Void, String> {
 // ── Methods ─────────────────────────────────────────────────────────
 // `d` declares a type, `b` re-exports it, and both have a method `get`.
 fn test_method_on_type_and_alias() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   for private in [false, true] {
     get := if private {
       "fn get"
@@ -385,7 +380,7 @@ fn test_method_on_type_and_alias() Result<Void, String> {
 }
 
 fn test_method_on_two_aliases() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   source := "use d\npub type D = d.D\npub fn get(x: D) Int { x.n }\n"
   d := ("d", "pub type D = .{ n: Int }\npub fn mk() D { .{ n: 4 } }\n")
 
@@ -416,7 +411,7 @@ fn test_method_on_two_aliases() Result<Void, String> {
 
 // Aliases that name each other have an end where methods are looked up.
 fn test_methods_of_circular_aliases() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   source := "type A = B\ntype B = A\nfn get(x: A) Int { 1 }\npub fn z() Int { 1 }\n"
 
   for modules in [
@@ -447,7 +442,7 @@ fn test_method_next_to_a_type_of_the_same_name() Result<Void, String> {
 
 // The same for a type of the host.
 fn test_method_on_extern_type_and_alias() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   a := "pub extern canvas {\n type Ctx\n fn mk() Ctx\n}\n"
   b := "use a\npub type Ctx = a.Ctx\npub fn wipe(c: Ctx) Int { 1 }\npub fn q(c: Ctx) Int { c.wipe() }\n"
   c := "use b\npub type Ctx = b.Ctx\npub fn wipe(c: Ctx) Int { 2 }\n"
@@ -562,7 +557,7 @@ fn assert_import_error(
 }
 
 fn test_missing_import() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   e := (
     "e",
     "use f.{far}\npub fn yes() Int { far() }\nfn hidden() Int { 2 }\nsecret := 3\n(one, two) := (1, 2)\ntype Own = .{ n: Int }\nextern Host type Handle\npub type P = .{ own: Own }\nextern Math fn floor(x: Float) Float\npub extern Math { fn abs(x: Float) Float }\n",
@@ -619,12 +614,12 @@ fn test_private_import_of_library() Result<Void, String> {
     "replace_n",
     "`replace_n` of module `@std.regexp` is not `pub`",
     "",
-    prelude_cache(),
+    programs.prelude,
   )
 }
 
 fn test_missing_import_in_a_cycle() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   main := ("main", "use a\nprintln(a.z())\n")
   a := (
     "a",
@@ -664,7 +659,7 @@ fn test_every_missing_import_is_reported() Result<Void, String> {
       ("a", "use e.{no, yes, No}\nfn f(n: No, m: Other) Int { no(n) + yes() }\n"),
     ],
     "a",
-    prelude_cache(),
+    programs.prelude,
   ).map(fn(text) { text.slice(try_index(text, ": ") + 2, text.len()) })
   expected := ["module `e` has no `no`", "module `e` has no `No`", "undefined type: Other"]
 
@@ -702,7 +697,7 @@ fn test_exported_names_can_be_imported() Result<Void, String> {
 
 // ── Values with the name of a module ────────────────────────────────
 fn test_imported_value_with_the_name_of_a_module() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   a := (
     "a",
     "pub type C = .{ size: Int }\npub config: C = .{ size: 3 }\npub fn date() Int { 4 }\npub fn q(c: C) Int { c.size }\n",
@@ -775,7 +770,7 @@ fn private_program(cycle: Bool, body: String) Program {
 }
 
 fn test_private_method() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   for cycle in [false, true] {
     for (body, name) in [
       ("d.mk(1).secret()", "secret"),
@@ -813,7 +808,7 @@ fn test_private_method() Result<Void, String> {
 
 // The library of the compiler cannot be edited, so the help must not say so.
 fn test_help_for_private_method() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   own := ("d", "pub type D = .{ n: Int }\npub fn mk() D { .{ n: 1 } }\nfn secret(d: D) Int { 1 }\n")
   no_help: Vector<String> = []
 
@@ -856,7 +851,7 @@ fn test_method_that_becomes_private() Result<Void, String> {
     ("b", "use d\npub fn mk() d.D { .{ n: 4 } }\n"),
     ("a", "use b\npub fn g() Int { b.mk().get() }\n"),
   ]
-  first := analyzed(others.append(("d", d)), "a", prelude_cache())
+  first := analyzed(others.append(("d", d)), "a", programs.prelude)
 
   if !first.ok {
     return .Err("an error before the change")
@@ -905,7 +900,7 @@ fn test_private_methods_that_stay_usable() Result<Void, String> {
 
 // ── Functions of a type through an alias ────────────────────────────
 fn test_static_function_of_alias() Result<Void, String> {
-  store := prelude_cache()
+  store := programs.prelude
   e := ("e", "pub type S = Set<Int>\npub type T<A> = Set<A>\n")
 
   uses := "use e.{S, T}\ntype U = S\ntype L = Set<Int>\ntype D = Dict<Int, String>\ntype V = Vector<Int>\ntype C = Cell<Int>\ntype B = Byte"
@@ -946,7 +941,7 @@ fn snapshot(modules: Program, entry: String) semantic.SemanticSnapshot {
     diagnostics.DocumentInput.{ uri: "file://${root}/${name}.tw", version: .Some(1), text }
   }
   semantic.snapshot_workspace(
-    cache.empty(),
+    programs.prelude,
     .{ entry_uri: "file://${root}/${entry}.tw", project_root: root, open_documents: documents },
   )
 }

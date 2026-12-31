@@ -20,6 +20,7 @@ use compiler.lint
 use compiler.lost_updates.{lost_updates}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.needs.{Failure}
+use compiler.own_cell_changes.{own_cell_changes}
 use compiler.query.cache
 use compiler.query.fingerprint
 use compiler.query.import_edit
@@ -1172,6 +1173,7 @@ fn lint_findings(state: AnalysisState, checked: checker.CheckResult, input: Modu
     .lint_module(input.parsed.module, checked.env, checked.type_map, text)
     .concat(dropped)
     .concat(lost_updates(input.parsed.module, checked, text))
+    .concat(own_cell_changes(input.parsed.module, checked))
   .{
     rewrites: collect rw in checked.rewrites {
       .{ path, rewrite: rw }

@@ -51,7 +51,7 @@ pub fn note_starts(h: Heap, range: Address) {
       break
     }
     bits.add(starts, at)
-    room := object.room(heap.types(h), header)
+    room := heap.room_of(h, header)
     if room < object.header_size() or room > end - at {
       heap.broken()
     }

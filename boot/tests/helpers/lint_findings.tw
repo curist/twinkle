@@ -1,0 +1,33 @@
+//! What one lint rule finds in a program.
+
+use commands.lint
+use compiler.lint.{LintFinding}
+use compiler.query.analyze
+use compiler.query.cache
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.programs
+
+/// The findings of `rule` in `source`, which has to be free of errors.
+pub fn findings_of(rule: String, source: String) Vector<LintFinding>!String {
+  id := identity.from_path("/tmp/lint_findings/main.tw")
+  documents := overlay.from_documents([.{ identity: id, text: source, version: .Some(1) }])
+  state := analyze.new_state(programs.base_env, cache.empty(), documents, "/tmp/lint_findings")
+  state.lint_mode = true
+  result := analyze.analyze_module(id, programs.base_env, state)
+  errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.kind.message() })
+
+  if errors.len() > 0 {
+    return .Err("${source}: ${errors}")
+  }
+
+  .Ok(
+    collect l in result.lints {
+      if l.finding.rule == rule {
+        l.finding
+      } else {
+        continue
+      }
+    },
+  )
+}

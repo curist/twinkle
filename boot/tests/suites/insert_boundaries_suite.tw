@@ -597,6 +597,31 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "an intrinsic gets its arguments and gives its result as they are",
+      fn() {
+        // The code for an intrinsic is written in place, and converts what has to be.
+        builtins := empty_builtins().intrinsic_with_abi("make", mk_abi([.Anyref], [.Anyref]))
+        body: AnfExpr = .Let(
+          lid(10),
+          .ACall(.AGlobalFunc(builtins.id("make")), [.ALocal(lid(0))]),
+          span.unknown(),
+          .Atom(.ALocal(lid(10))),
+        )
+        func := mk_func_def(
+          1,
+          "f",
+          [mk_param(0, .Int)],
+          .Int,
+          body,
+          mk_mono_map([10], [MonoType.Int]),
+        )
+        reg := registry_with_layouts([MonoType.Int])
+        result := insert_boundaries(mk_module([func]), reg, builtins, empty_env())
+        result_body := result.functions[0].body
+        assert.equal((count_wraps_expr(result_body), count_unwraps_expr(result_body)), (0, 0))
+      },
+    )
+    .test(
       "wraps only args at anyref positions in multi-arg call",
       fn() {
         // builtin(ref $Array, i32, anyref) → (ref $Array)

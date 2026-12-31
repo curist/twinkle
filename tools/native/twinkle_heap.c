@@ -187,7 +187,7 @@ static void check_before(void) {
     if (t->stack->room.next || *limit_of(&t->stack->room)) mistake("a thread could go on in the room that it had before", 0);
   }
   tw_collector_know_new_objects(heap);
-  int64_t broken = tw_collector_broken_object(heap, tw_type_count);
+  int64_t broken = tw_collector_broken_object(heap);
   if (broken) mistake("an object is not complete, or refers to one that was freed", broken);
   for (uint32_t i = 0; i < tw_global_count; i++) {
     if (!tw_collector_is_sound_reference(heap, (int64_t)*tw_globals[i])) {
@@ -303,7 +303,7 @@ void tw_start_heap(void) {
     options.every = options.every_range ? 0 : strtoull(every, &end, 10);
     if (!options.every_range && (*end || !options.every)) tw_trap("TW_GC_EVERY has to be a number or `range`");
   }
-  heap = tw_collector_create(ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_types, TW_LEAST_ALLOWANCE);
+  heap = tw_collector_create(ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_types, tw_type_count, TW_LEAST_ALLOWANCE);
 }
 
 void tw_end_heap(void) {

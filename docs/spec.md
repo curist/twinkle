@@ -1798,7 +1798,8 @@ over two cells. What has to change together goes into one record in one cell.
 The function that `update` calls must not change the same cell, with `set` or with
 another `update`. That is a runtime error, also if the change is in a function that
 it calls, or in the update of another cell. Otherwise one of the two changes would
-be lost. The function may read the cell, which still has the old value.
+be lost. The function may read the cell, which still has the old value. `twk lint`
+reports a change that stands in the function itself.
 
 ```tw
 total := Cell.new(1)
