@@ -1,5 +1,4 @@
 // See twinkle_turns.h.
-#define _GNU_SOURCE // for the processors that a process may use
 #include "twinkle_turns.h"
 #include "twinkle_processors.h"
 #include "twinkle_scheduler.h"
