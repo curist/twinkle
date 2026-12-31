@@ -6,6 +6,8 @@
 //! removes those that nobody needs.
 
 use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.arrays
+use compiler.codegen.native.calls
 use compiler.codegen.native.making
 use compiler.codegen.native.making.{Making, kind_of}
 use compiler.codegen.native.objects.{objects_of}
@@ -14,17 +16,9 @@ use compiler.codegen.native.references.{Program}
 use compiler.codegen.native.ssa.{Arithmetic, Function, Kind, Signature, TrapReason, Value}
 use compiler.codegen.native.unused.{without_unused}
 use compiler.codegen.refs.{inside}
-use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr, ValType}
+use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, ImportDef, Instr, ValType}
 
 pub type Signatures = Dict<String, Signature>
-
-pub fn signatures(linked: LinkedModule) Signatures {
-  out: Signatures = Dict.new()
-  for f in linked.funcs {
-    out[f.name] = .{ params: f.params.map(kind_of), results: f.results.map(kind_of) }
-  }
-  out
-}
 
 pub fn program_of(linked: LinkedModule) Program {
   functions: Dict<String, FuncDef> = Dict.new()
@@ -36,7 +30,23 @@ pub fn program_of(linked: LinkedModule) Program {
   for g in linked.globals {
     globals[g.name] = g
   }
-  .{ functions, globals, objects: objects_of(linked.types), switches: linked.switches }
+  imports: Dict<String, ImportDef> = Dict.new()
+  for imp in linked.imports {
+    imports[imp.as_sym] = imp
+  }
+  constants: Dict<String, Int> = Dict.new()
+  for d in linked.data {
+    constants[d.name] = d.bytes.len()
+  }
+  .{
+    functions,
+    globals,
+    imports,
+    c_functions: linked.c_functions,
+    constants,
+    objects: objects_of(linked.types),
+    switches: linked.switches,
+  }
 }
 
 type Context = .{ program: Program, results: Int }
@@ -185,27 +195,6 @@ fn set_locals(body: Vector<Instr>, found: Dict<Int, Bool>) Dict<Int, Bool> {
   found
 }
 
-fn callee(ctx: Context, sym: String) Result<FuncDef, String> {
-  ctx.program.functions[sym].ok_or(
-    "no support for calls of ${sym}, which is not a function of the program",
-  )
-}
-
-fn direct_call(ctx: Context, b: Making, sym: String) Result<Making, String> {
-  f := try ctx.callee(sym)
-  args := b.top(f.params.len())
-  b = .drop_operands(args.len())
-  results: Vector<Value> = []
-  for ty in f.results {
-    (after, v) := b.new_typed(ty)
-    b = after
-    results = .append(v)
-  }
-  b = .add_step(results, .Call(.Known(sym), args))
-  b.stack = .concat(results)
-  .Ok(b)
-}
-
 // ── All instructions ───────────────────────────────────────────────────
 fn unsupported(name: String) Result<Making, String> {
   .Err("no support for ${name}")
@@ -281,6 +270,10 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .F64Ceil => .Ok(b.convert(.Float64, .RoundUp)),
     .F64Floor => .Ok(b.convert(.Float64, .RoundDown)),
     .F64Trunc => .Ok(b.convert(.Float64, .RoundToZero)),
+    // The same reference, which only has another type in Wasm.
+    .AnyConvertExtern => .Ok(b),
+    .ExternConvertAny => .Ok(b),
+    .I32Popcnt => .Ok(b.convert(.Int32, .CountOnes)),
     .F64Sqrt => .Ok(b.convert(.Float64, .SquareRoot)),
     // Conversions
     .I32WrapI64 => .Ok(b.convert(.Int32, .LowerHalf)),
@@ -314,14 +307,24 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .StructGet(sym, i) => ctx.program.struct_get(b, sym, i),
     .StructGetS(sym, i) => .Ok(references.with_sign_of_byte(try ctx.program.struct_get(b, sym, i))),
     .StructSet(sym, i) => ctx.program.struct_set(b, sym, i),
+    .ArrayNew(sym) => .Ok(arrays.new(ctx.program, b, sym)),
+    .ArrayNewDefault(sym) => .Ok(arrays.new_default(ctx.program, b, sym)),
+    .ArrayNewFixed(sym, n) => arrays.new_fixed(ctx.program, b, sym, n),
+    .ArrayNewData(sym, data) => arrays.new_from_data(ctx.program, b, sym, data),
+    // A byte is never read with a sign.
+    .ArrayGet(sym) => arrays.get(ctx.program, b, sym),
+    .ArrayGetU(sym) => arrays.get(ctx.program, b, sym),
+    .ArraySet(sym) => arrays.set(ctx.program, b, sym),
+    .ArrayLen => .Ok(arrays.length(b)),
+    .ArrayCopy(to, from) => arrays.copy(ctx.program, b, to, from),
     .GlobalGet(sym) => ctx.program.global_get(b, sym),
     .GlobalSet(sym) => ctx.program.global_set(b, sym),
     // Calls
-    .Call(sym) => ctx.direct_call(b, sym),
-    .ReturnCall(sym) => {
-      f := try ctx.callee(sym)
-      .Ok(b.leave(.TailCall(.Known(sym), b.top(f.params.len()))))
-    },
+    .Call(sym) => calls.by_name(ctx.program, b, sym),
+    .ReturnCall(sym) => calls.at_the_end(ctx.program, b, sym),
+    .CallRef(ty) => .Ok(calls.by_value(ctx.program, b, ty)),
+    .ReturnCallRef(ty) => .Ok(calls.by_value_at_the_end(ctx.program, b, ty)),
+    .RefFunc(sym) => calls.as_value(ctx.program, b, sym),
     // Control flow
     .Drop => .Ok(b.drop_operands(1)),
     .Return => .Ok(b.leave(.Return(b.top(ctx.results)))),
@@ -340,25 +343,10 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     },
     .Unlikely => .Ok(b),
     // Not yet
-    .I32Popcnt => unsupported("i32.popcnt"),
     .F64ReinterpretI32 => unsupported("f64.reinterpret_i32"),
-    .RefFunc(sym) => unsupported("ref.func ${sym}"),
-    .AnyConvertExtern => unsupported("any.convert_extern"),
-    .ExternConvertAny => unsupported("extern.convert_any"),
-    .ArrayNew(sym) => unsupported("array.new ${sym}"),
-    .ArrayNewDefault(sym) => unsupported("array.new_default ${sym}"),
-    .ArrayNewFixed(sym, n) => unsupported("array.new_fixed ${sym} ${n}"),
-    .ArrayNewData(sym, data) => unsupported("array.new_data ${sym} ${data}"),
-    .ArrayGet(sym) => unsupported("array.get ${sym}"),
-    .ArrayGetU(sym) => unsupported("array.get_u ${sym}"),
-    .ArraySet(sym) => unsupported("array.set ${sym}"),
     .ArrayCompareSwap(sym) => unsupported("a compare and swap in ${sym}"),
     .StructCompareSwap(sym, i) => unsupported("a compare and swap in ${sym} ${i}"),
-    .ArrayLen => unsupported("array.len"),
-    .ArrayCopy(to, from) => unsupported("array.copy ${to} ${from}"),
-    .CallRef(ty) => unsupported("call_ref ${ty}"),
     .CallIndirect(ty, _) => unsupported("call_indirect ${ty}"),
-    .ReturnCallRef(ty) => unsupported("return_call_ref ${ty}"),
     .I32Load8U(_, _) => unsupported("i32.load8_u"),
     .I32Store8(_, _) => unsupported("i32.store8"),
     .I32Load(_, _) => unsupported("i32.load"),

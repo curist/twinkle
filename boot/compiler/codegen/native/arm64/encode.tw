@@ -314,14 +314,24 @@ fn wide(size: Size) Int {
 fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Writing {
   here := w.words.len()
   case i {
-    .Call(sym, _, _) => {
-      w.fixups = .append(.{ at: 4 * here, kind: .CallTo, symbol: sym, plus: 0 })
-      w.add([0x94000000])
+    .Call(to, _, _) => case to {
+      .Named(sym) => {
+        w.fixups = .append(.{ at: 4 * here, kind: .CallTo, symbol: sym, plus: 0 })
+        w.add([0x94000000])
+      },
+      // blr
+      .In(r) => w.add([0xD63F0000 | r.number << 5]),
     },
-    .TailCall(sym, _) => {
+    .TailCall(to, _) => {
       w = .add(leave(frame))
-      w.fixups = .append(.{ at: 4 * w.words.len(), kind: .CallTo, symbol: sym, plus: 0 })
-      w.add([0x14000000])
+      case to {
+        .Named(sym) => {
+          w.fixups = .append(.{ at: 4 * w.words.len(), kind: .CallTo, symbol: sym, plus: 0 })
+          w.add([0x14000000])
+        },
+        // br
+        .In(r) => w.add([0xD61F0000 | r.number << 5]),
+      }
     },
     .Return(_) => w.add(leave(frame)).add([0xD65F03C0]),
     .CallForGood(sym) => {
@@ -473,6 +483,8 @@ fn two(op: TwoRegisters, a: Int) Int {
     .Frintp => 0x1E64C000 | a << 5,
     .Frintm => 0x1E654000 | a << 5,
     .Frintz => 0x1E65C000 | a << 5,
+    .Cnt => 0x0E205800 | a << 5,
+    .Addv => 0x0E31B800 | a << 5,
     .Sxtw => 0x93407C00 | a << 5,
     // `mov` of the lower halves, which is an `orr` with the zero register.
     .Uxtw => 0x2A0003E0 | a << 16,

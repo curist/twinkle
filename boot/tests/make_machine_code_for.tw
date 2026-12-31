@@ -31,7 +31,7 @@ folder := args[1]
 source := unwrap_file(fs.read_text(args[2]))
 c := Case.{ function: args[3], args: [.I(Int.from_string(args[4]).unwrap())] }
 compiled := unwrap(native_programs.compiled(source, [c]))
-placed := unwrap(compile_for(arm64, compiled.functions, compiled.variables()))
+placed := unwrap(compile_for(arm64, compiled.functions, compiled.data()))
 plan := compiled.plan(
   placed,
   [.{ symbol: native_programs.symbol(c.function), args: c.args, traps: false }],

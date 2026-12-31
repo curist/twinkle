@@ -5,13 +5,7 @@ use compiler.codegen.native.ssa.{
   Address, Block, BlockId, Callee, End, Function, Kind, OneOperand, Op, Signature, Step, Value,
   Width,
 }
-
-/// The functions of the runtime in C that our code calls.
-pub functions_of_c: Signatures = {
-  out: Signatures = Dict.new()
-  out["tw_allocate_slowly"] = .{ params: [.Int64], results: [.Reference] }
-  out
-}
+use compiler.codegen.native.symbols.{of_c}
 
 /// The places where a value is made: a block, and the number of the step in it. Parameters are before all steps.
 type Made = .{ block: Int, step: Int }
@@ -214,6 +208,7 @@ fn conversion(op: OneOperand) (Kind, Kind) {
     .RoundDown => (.Float64, .Float64),
     .RoundToZero => (.Float64, .Float64),
     .SquareRoot => (.Float64, .Float64),
+    .CountOnes => (.Int32, .Int32),
     .LowerHalf => (.Int64, .Int32),
     .WithSign => (.Int32, .Int64),
     .WithZeros => (.Int32, .Int64),
@@ -296,7 +291,7 @@ fn callee(c: Checking, callee: Callee) Result<Signature?, String> {
   case callee {
     .Known(sym) => .Ok(.Some(try c.signatures[sym].ok_or("there is no function ${sym}"))),
     .Closure(_) => .Ok(.None),
-    .OfC(sym) => .Ok(.Some(try functions_of_c[sym].ok_or("there is no function ${sym} in C"))),
+    .OfC(sym) => .Ok(.Some(try c.signatures[of_c(sym)].ok_or("there is no function ${sym} in C"))),
   }
 }
 

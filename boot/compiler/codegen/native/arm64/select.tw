@@ -4,8 +4,8 @@
 //! of all instructions that use it, or a comparison that is one with its branch, is never written on its own.
 
 use compiler.codegen.native.arm64.instructions.{
-  Access, Condition, Instruction, Size, ThreeFloats, ThreeRegisters, TwoRegisters, WithNumber,
-  convention, zero,
+  Access, Condition, Instruction, Size, Target, ThreeFloats, ThreeRegisters, TwoRegisters,
+  WithNumber, address_of_call, convention, zero,
 }
 use compiler.codegen.native.processor.{
   Class, Move, Real, Register, Selected, SelectedBlock, SelectedEnd, SelectedStep,
@@ -301,7 +301,6 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
       )
     },
     .Call(callee, args) => {
-      sym := try known(callee)
       from := try ctx.places(args, "arguments")
       to := try ctx.places(s.results, "results")
       back := to.zip_with(
@@ -310,7 +309,9 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
           Move.{ from: .Fixed(real), to: of(v) }
         },
       )
-      .Ok(c.together(back).write([.Call(sym, from, to)]).hand_over(args, from))
+      .Ok(
+        c.together(back).write([.Call(target(callee), from, to)]).hand_over_to(callee, args, from),
+      )
     },
     .AddressOf(sym) => .Ok(c.write([.Address(d, sym)])),
     .LastOfStack => .Ok(c.write([.LastOfStack(d)])),
@@ -339,11 +340,20 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
   }
 }
 
-fn known(callee: Callee) Result<String, String> {
+fn target(callee: Callee) Target {
   case callee {
-    .Known(sym) => .Ok(sym),
-    .Closure(_) => .Err("no instructions of arm64 yet for calls of closures"),
-    .OfC(sym) => .Ok(of_c(sym)),
+    .Known(sym) => .Named(sym),
+    .Closure(_) => .In(address_of_call),
+    .OfC(sym) => .Named(of_c(sym)),
+  }
+}
+
+/// The arguments, and the function if it is a value.
+fn hand_over_to(c: Choosing, callee: Callee, args: Vector<Value>, to: Vector<Real>) Choosing {
+  case callee {
+    .Known(_) => c.hand_over(args, to),
+    .Closure(f) => c.hand_over(args.append(f), to.append(address_of_call)),
+    .OfC(_) => c.hand_over(args, to),
   }
 }
 
@@ -458,6 +468,20 @@ fn convert(ctx: Context, c: Choosing, op: OneOperand, d: Value, a: Value) Choosi
     .RoundDown => .Frintm,
     .RoundToZero => .Frintz,
     .SquareRoot => .Fsqrt,
+    // Only the other registers can count.
+    .CountOnes => {
+      (c1, whole) := c.need([a]).between(.General)
+      (c2, bits) := c1.between(.Floating)
+      (c3, counts) := c2.between(.Floating)
+      (c4, sum) := c3.between(.Floating)
+      return c4.write([
+        .Two(.Uxtw, whole, of(a)),
+        .Two(.FmovToFloating, bits, whole),
+        .Two(.Cnt, counts, bits),
+        .Two(.Addv, sum, counts),
+        .Two(.FmovToGeneral, of(d), sum),
+      ])
+    },
     // The upper half of the result means nothing, so leaving zeros there is as good as anything.
     .LowerHalf => .Uxtw,
     .WithSign => .Sxtw,
@@ -551,9 +575,8 @@ fn end(ctx: Context, c: Choosing, end: End) Result<(Choosing, SelectedEnd), Stri
       .Ok((c.write([.Return(to)]).hand_over(values, to), .Leaves))
     },
     .TailCall(callee, args) => {
-      sym := try known(callee)
       to := try ctx.places(args, "arguments")
-      .Ok((c.write([.TailCall(sym, to)]).hand_over(args, to), .Leaves))
+      .Ok((c.write([.TailCall(target(callee), to)]).hand_over_to(callee, args, to), .Leaves))
     },
     .Trap(reason) => .Ok((c.write([.CallForGood(of_c(trap_function(reason)))]), .Leaves)),
     .Never => .Ok((c.write([.Brk(0)]), .Leaves)),

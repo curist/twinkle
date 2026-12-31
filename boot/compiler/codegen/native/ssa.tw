@@ -49,6 +49,8 @@ pub type OneOperand = {
   RoundDown,
   RoundToZero,
   SquareRoot,
+  // How many bits of an `Int32` are 1
+  CountOnes,
   // `Int64` to `Int32`, and back with the sign or with zeros
   LowerHalf,
   WithSign,
@@ -121,6 +123,7 @@ pub type TrapReason = {
   FloatNotAnInt,
   NullReference,
   IllegalCast,
+  IndexOutOfBounds,
   Unreachable,
 }
 

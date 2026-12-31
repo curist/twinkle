@@ -41,9 +41,11 @@ pub fn in_ssa(funcs: Vector<FuncDef>) Result<Vector<Function>, String> {
   )
 }
 
-/// Goes through all steps up to the bytes, or says which one has made a mistake.
-pub fn check<I>(p: Processor<I>, functions: Vector<Function>) Result<Void, String> {
-  signatures: Signatures = Dict.new()
+/// Goes through all steps up to the bytes, or says which one has made a mistake. `signatures` are those of what else the functions call.
+pub fn check<I>(p: Processor<I>, functions: Vector<Function>, signatures: Signatures) Result<
+  Void,
+  String,
+> {
   for f in functions {
     signatures[f.name] = f.signature()
   }

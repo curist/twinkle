@@ -7,9 +7,11 @@ use compiler.codegen.native.make_ssa.{Signatures, make_ssa, program_of}
 use compiler.codegen.native.ssa.{Block, End, Function, Kind, Op, Signature, Step, TrapReason, Value}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
 use lib.source.span
-use tests.helpers.casts
+use tests.helpers.by_hand
+use tests.helpers.collections
 use tests.helpers.machine_code
 use tests.helpers.native_programs
+use tests.helpers.native_programs.{Case}
 use tests.helpers.numbers
 use tests.helpers.records
 use tests.helpers.run_ssa
@@ -30,8 +32,9 @@ fn made(f: FuncDef) Result<Function, String> {
 }
 
 fn test_programs_give_the_same_as_wasm() Result<Void, String> {
-  functions := (try native_programs.compiled(numbers.source, numbers.cases)).functions
-  signatures: Signatures = Dict.new()
+  compiled := try native_programs.compiled(numbers.source, numbers.cases)
+  functions := compiled.functions
+  signatures := compiled.signatures
   for f in functions {
     signatures[f.name] = f.signature()
   }
@@ -58,58 +61,103 @@ fn test_programs_give_the_same_as_wasm() Result<Void, String> {
     )
     case outcome {
       .Gives(results) => try assert.ok(results[0].same(.I(result)), name),
-      .Trapped(_) => return .Err("${name} trapped"),
+      _ => return .Err("${name} trapped"),
     }
   }
   .Ok
 }
 
 // The results are what `twk run` prints.
-fn test_records_give_the_same_as_wasm() Result<Void, String> {
-  program := native_programs.program(
-    (try native_programs.compiled(records.source, records.cases)).functions,
-  )
-  signatures: Signatures = Dict.new()
-  for name, f in program {
-    signatures[name] = f.signature()
+fn check_programs(source: String, cases: Vector<Case>, expected: Vector<String>) Result<
+  Void,
+  String,
+> {
+  compiled := try native_programs.compiled(source, cases)
+  program := native_programs.program(compiled.functions)
+  for f in compiled.functions {
+    compiled.signatures[f.name] = f.signature()
   }
-  for _, f in program {
-    try check_ssa(f, signatures)
+  for f in compiled.functions {
+    try check_ssa(f, compiled.signatures)
   }
-  expected := [
-    232172,
-    -9896916,
-    0,
-    2524463582600348864,
-    -5397,
-    -174139848,
-    -6824134939829271155,
-    0,
-    627600,
-    583240,
-    61680,
-    -6287243,
-  ]
-  for c, i in records.cases {
-    case native_programs.run(program, c) {
-      .Gives(results) => try assert.ok(results[0].same(.I(expected[i])), c.function),
-      .Trapped(_) => return .Err("${c.function} trapped"),
+  got := cases.map(fn(c) {
+    case compiled.run(program, c) {
+      .Gives(results) => case results[0] {
+        .I(n) => "${n}",
+        .F(x) => "${x}",
+      },
+      .Trapped(_) => "trap",
+      .Stopped(message) => message,
+      .Unknown(sym) => sym,
     }
-  }
-  .Ok
+  })
+  assert.equal(got, expected)
 }
 
-fn test_casts() Result<Void, String> {
-  program := native_programs.program((try native_programs.compiled("", [])).functions)
-  for c in casts.calls {
+fn test_records_give_the_same_as_wasm() Result<Void, String> {
+  check_programs(
+    records.source,
+    records.cases,
+    [
+      "232172",
+      "-9896916",
+      "0",
+      "2524463582600348864",
+      "-5397",
+      "-174139848",
+      "-6824134939829271155",
+      "0",
+      "627600",
+      "583240",
+      "61680",
+      "-6287243",
+    ],
+  )
+}
+
+fn test_collections_give_the_same_as_wasm() Result<Void, String> {
+  check_programs(
+    collections.source,
+    collections.cases,
+    [
+      "0",
+      "-1310666168557714726",
+      "1210",
+      "1210",
+      "7206",
+      "12957",
+      "1080165711277859987",
+      "9",
+      "index 5 out of bounds for length 5",
+      "index -1 out of bounds for length 5",
+      "index 40 out of bounds for length 40",
+      "5",
+      "index 3 out of bounds for length 3",
+      "23.999999418854713",
+      "3585173580746103554",
+      "46429402535644",
+      "132616",
+      "27",
+      "1341104507447624",
+      "9081392082810306660",
+      "host_twinkle_runtime_f64_to_string",
+      "host_Math_sin",
+    ],
+  )
+}
+
+fn test_instructions_by_hand() Result<Void, String> {
+  compiled := try native_programs.compiled("", [])
+  program := native_programs.program(compiled.functions)
+  for c in by_hand.calls {
     call := "${c.function} with value ${c.value}"
-    (_, outcome) := native_programs.started(program).run_in(program, c.function, [.I(c.value)])
+    (_, outcome) := compiled.started(program).run_in(program, c.function, [.I(c.value)])
     case outcome {
       .Gives(results) => case c.gives {
         .Some(n) => try assert.ok(results[0].same(.I(n)), call),
         .None => return .Err("${call} does not trap"),
       },
-      .Trapped(_) => if c.gives.is_some() {
+      _ => if c.gives.is_some() {
         return .Err("${call} traps")
       },
     }
@@ -125,6 +173,7 @@ fn test_traps() Result<Void, String> {
     case run_ssa.run(program, native_programs.symbol(name), args) {
       .Gives(_) => .Err("${name} gave a result"),
       .Trapped(reason) => assert.ok(reason == expected, name),
+      _ => .Err("${name} needs something else"),
     }
   }
   smallest := -9223372036854775807 - 1
@@ -154,7 +203,7 @@ fn test_known_divisors() Result<Void, String> {
       } else {
         "another number"
       },
-      .Trapped(_) => "a trap",
+      _ => "a trap",
     }
     try assert.equal(outcome, result)
     try assert.equal(f.blocks.len() > 1, checks > 0)
@@ -227,7 +276,7 @@ fn test_the_same_label_twice() Result<Void, String> {
     (condition, result) := expected
     case run_ssa.run(program, "f", [.I(condition)]) {
       .Gives(results) => try assert.ok(results[0].same(.I(result)), "${condition}"),
-      .Trapped(_) => return .Err("a trap"),
+      _ => return .Err("a trap"),
     }
   }
   .Ok
@@ -262,7 +311,7 @@ fn test_operands_around_a_block() Result<Void, String> {
     (condition, result) := expected
     case run_ssa.run(program, "f", [.I(5), .I(condition)]) {
       .Gives(results) => try assert.ok(results[0].same(.I(result)), "${condition}"),
-      .Trapped(_) => return .Err("a trap"),
+      _ => return .Err("a trap"),
     }
   }
   .Ok
@@ -272,17 +321,10 @@ fn test_unsupported_instructions_are_named() Result<Void, String> {
   for expected in [
     ([Instr.MemorySize], "f: no support for memory.size"),
     (
-      [
-        Instr.LocalGet(0),
-        .I32WrapI64,
-        .If(.None, [.I32Const(1), .ArrayNewDefault("points"), .Drop], []),
-      ],
-      "f: no support for array.new_default points",
+      [Instr.LocalGet(0), .I32WrapI64, .If(.None, [.F64ReinterpretI32], [])],
+      "f: no support for f64.reinterpret_i32",
     ),
-    (
-      [Instr.Call("print")],
-      "f: no support for calls of print, which is not a function of the program",
-    ),
+    ([Instr.Call("print")], "f: there is no function print"),
   ] {
     (body, message) := expected
     case make_ssa(func([.I64], [], body), nothing) {
@@ -405,7 +447,8 @@ pub fn suite() runner.Suite {
     .suite("native SSA")
     .test("programs give the same as Wasm", test_programs_give_the_same_as_wasm)
     .test("records give the same as Wasm", test_records_give_the_same_as_wasm)
-    .test("casts", test_casts)
+    .test("collections give the same as Wasm", test_collections_give_the_same_as_wasm)
+    .test("instructions by hand", test_instructions_by_hand)
     .test("traps", test_traps)
     .test("known divisors", test_known_divisors)
     .test("only what is needed goes around a loop", test_only_what_is_needed_goes_around)

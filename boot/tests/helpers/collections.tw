@@ -1,0 +1,133 @@
+//! Functions with strings, vectors, closures and dicts for the native code generator, and what to call them with, like those of `records`.
+//!
+//! `print_number` and `mathematics` need functions that only C has, which no evaluator here knows.
+
+use tests.helpers.native_programs.{Case}
+
+pub source: String =
+  \\type Item = .{ name: String, count: Int }
+  \\
+  \\fn joined(n: Int) String {
+  \\  s := ""
+  \\  for i in 0..n { s = s.concat(if i % 3 == 0 { "ab" } else { "xyz" }) }
+  \\  s
+  \\}
+  \\fn letters(n: Int) Int {
+  \\  s := joined(n)
+  \\  h := s.len()
+  \\  for b in s.utf8_bytes() { h = h * 31 + b.to_int() }
+  \\  h
+  \\}
+  \\fn order(a: String, b: String) Int { if a == b { 0 } else if a < b { 1 } else { 2 } }
+  \\fn compared(n: Int) Int {
+  \\  s := joined(n)
+  \\  order(s, joined(n)) + 10 * order(s, s.concat("!")) + 100 * order("b", s) + 1000 * order(s, "é")
+  \\}
+  \\fn searched(n: Int) Int {
+  \\  s := joined(n)
+  \\  at := s.index_of("zab").unwrap_or(-1)
+  \\  parts := s.split("z")
+  \\  at * 1000 + parts.len() * 10 + parts.join("--").len()
+  \\}
+  \\
+  \\fn numbers_in(n: Int) Vector<Int> { collect i in 0..n { i * i - 7 } }
+  \\fn vectors(n: Int) Int {
+  \\  xs := numbers_in(n)
+  \\  for i in 0..n { if i % 5 == 0 { xs[i] = xs[i] + n } }
+  \\  ys := xs.concat(numbers_in(n / 2)).slice(1, n)
+  \\  ys = .append(3)
+  \\  h := ys.len()
+  \\  for y in ys { h = h * 17 + y }
+  \\  h
+  \\}
+  \\fn at_index(n: Int, i: Int) Int { numbers_in(n)[i] }
+  \\fn at_index_of_names(n: Int, i: Int) Int { (collect k in 0..n { joined(k) })[i].len() }
+  \\fn float_vector(n: Int) Float {
+  \\  xs := collect i in 0..n { i.to_float() * 0.25 }
+  \\  xs[n / 2] = -3.5
+  \\  s := 0.0
+  \\  for x in xs { s = s * 0.5 + x }
+  \\  s
+  \\}
+  \\fn items(n: Int) Int {
+  \\  all := collect i in 0..n { Item.{ name: joined(i % 7), count: i } }
+  \\  for i in 0..n { all[i].count = all[i].count * 2 + all[n - 1 - i].name.len() }
+  \\  h := 0
+  \\  for item in all { h = h * 13 + item.count + item.name.len() }
+  \\  h
+  \\}
+  \\fn grid(n: Int) Int {
+  \\  rows := collect y in 0..n { collect x in 0..n { x * y } }
+  \\  for y in 0..n { rows[y][n - 1 - y] = -y }
+  \\  h := 0
+  \\  for row in rows { for x in row { h = h * 3 + x } }
+  \\  h
+  \\}
+  \\
+  \\fn adder(n: Int) fn(Int) Int { fn(x) { x * 3 + n } }
+  \\fn twice(f: fn(Int) Int, x: Int) Int { f(f(x)) }
+  \\fn applied(fs: Vector<fn(Int) Int>, x: Int) Int {
+  \\  for f in fs { x = f(x) }
+  \\  x
+  \\}
+  \\fn closures(n: Int) Int {
+  \\  fs := collect i in 0..n { adder(i) }
+  \\  applied(fs, 1) + twice(adder(n), 5) + twice(fn(x) { applied(fs, x) }, 2)
+  \\}
+  \\fn passed_on(f: fn(Int) Int, n: Int) Int { return f(n) }
+  \\fn last_calls(n: Int) Int { passed_on(adder(n), n) - passed_on(fn(x) { x }, n) }
+  \\fn higher(n: Int) Int {
+  \\  xs := numbers_in(n)
+  \\  xs.filter(fn(x) { x % 2 == 0 }).map(fn(x) { x / 2 }).fold(1, fn(a, x) { a * 5 + x })
+  \\    + xs.sort_by(fn(a, b) { (a % 10).compare(b % 10) })[n / 3]
+  \\}
+  \\
+  \\fn dicts(n: Int) Int {
+  \\  d: Dict<Int, Int> = Dict.new()
+  \\  for i in 0..n { d[i * 7 % 31] = i }
+  \\  names: Dict<String, Int> = Dict.new()
+  \\  for i in 0..n { names[joined(i % 9)] = i }
+  \\  d = .remove(7)
+  \\  h := d.len() * 100 + names.len()
+  \\  for k, v in d { h = h * 11 + k * v }
+  \\  for k, v in names { h = h * 5 + k.len() * v }
+  \\  h + d.get(3).unwrap_or(-1)
+  \\}
+  \\
+  \\fn of_float(x: Float) Int { x.to_string().concat((x * 3.0).to_string()).len() }
+  \\fn mathematics(x: Float) Float { x.sin() + x.atan2(2.0) * x.exp() }
+  \\
+
+fn ints(function: String, args: Vector<Int>) Case {
+  .{
+    function,
+    args: args.map(fn(n) {
+      .I(n)
+    }),
+  }
+}
+
+pub cases: Vector<Case> = [
+  ints("letters", [0]),
+  ints("letters", [30]),
+  ints("compared", [0]),
+  ints("compared", [9]),
+  ints("searched", [20]),
+  ints("vectors", [3]),
+  ints("vectors", [150]),
+  ints("at_index", [5, 4]),
+  ints("at_index", [5, 5]),
+  ints("at_index", [5, -1]),
+  ints("at_index", [40, 40]),
+  ints("at_index_of_names", [3, 2]),
+  ints("at_index_of_names", [3, 3]),
+  ints("float_vector", [50]),
+  ints("items", [40]),
+  ints("grid", [6]),
+  ints("closures", [5]),
+  ints("last_calls", [9]),
+  ints("higher", [45]),
+  ints("dicts", [60]),
+  .{ function: "of_float", args: [.F(1.1)] },
+  .{ function: "mathematics", args: [.F(0.3)] },
+]

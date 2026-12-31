@@ -127,3 +127,7 @@ d13443ff sub sp, sp, #3344
 f93e83e0 str x0, [sp, #32000]
 91401fff add sp, sp, #7, lsl #12
 913443ff add sp, sp, #3344
+d63f0100 blr x8
+d61f0100 br x8
+0e205949 cnt v9.8b, v10.8b
+0e31b949 addv b9, v10.8b

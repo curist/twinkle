@@ -249,7 +249,7 @@ fn test_a_loop_that_ends_behind_the_one_around_it() Result<Void, String> {
     .{ name: "f", params: [.I64, .I64], results: [.I64], locals: Vector.make(12, .I64), body },
   ])
   for registers in [3, 6, 25] {
-    try machine_code.check(machine_code.with_only(arm64, registers, 1), functions)
+    try machine_code.check(machine_code.with_only(arm64, registers, 1), functions, Dict.new())
   }
   .Ok
 }

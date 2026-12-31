@@ -6,23 +6,29 @@
 //! the stack. No step gives an address outside of the object that it belongs to.
 
 use compiler.anf.{Switches}
+use compiler.c_functions.{CFunction}
 use compiler.codegen.c.values.{heap_type, is_nullable, non_null, unpacked}
 use compiler.codegen.native.making.{Making}
 use compiler.codegen.native.objects
 use compiler.codegen.native.objects.{Field, InState, Objects, Shape}
 use compiler.codegen.native.ssa.{Address, Arithmetic, Changes, Value}
 use compiler.codegen.native.symbols.{of_global}
-use compiler.codegen.wasm_ir.{FieldDef, FuncDef, GlobalDef, HeapType, ValType}
+use compiler.codegen.wasm_ir.{FieldDef, FuncDef, GlobalDef, HeapType, ImportDef, ValType}
 
 /// What a function can refer to. The functions are here without their code.
 pub type Program = .{
   functions: Dict<String, FuncDef>,
   globals: Dict<String, GlobalDef>,
+  // Functions of the host, and which of them are of C libraries.
+  imports: Dict<String, ImportDef>,
+  c_functions: Dict<String, CFunction>,
+  // How many bytes each has.
+  constants: Dict<String, Int>,
   objects: Objects,
   switches: Switches,
 }
 
-fn at(base: Value, offset: Int) Address {
+pub fn at(base: Value, offset: Int) Address {
   .{ base, index: .None, scale: 1, offset }
 }
 
@@ -245,8 +251,8 @@ pub fn select(b: Making) Making {
 // ── Records ────────────────────────────────────────────────────────────
 
 /// How far a field can be read and written like any other memory. What tasks share that run at the same time needs more.
-fn check_shared(p: Program, def: FieldDef, writes: Bool) Result<Void, String> {
-  problem := "no support for a field that several tasks can use at the same time"
+pub fn check_shared(p: Program, def: FieldDef, writes: Bool) Result<Void, String> {
+  problem := "no support for a field or element that several tasks can use at the same time"
   case p.switches {
     .AtWaits => .Ok,
     .Anywhere => case def.writes {
@@ -262,7 +268,7 @@ fn check_shared(p: Program, def: FieldDef, writes: Bool) Result<Void, String> {
   }
 }
 
-fn changes(def: FieldDef) Changes {
+pub fn changes(def: FieldDef) Changes {
   case def.writes {
     .Never => .Never,
     .BeforeShared => .Sometimes,
@@ -277,7 +283,7 @@ fn in_state(last: Value, what: InState) Address {
 
 /// Room for an object with this header, on top of the operands. Nothing is in it yet, so whoever asks for it has to fill it before anything else
 /// is made. Like `tw_allocate`: objects lie one after the other in the room that the thread has, and only when that is full does it take a call. The size is a multiple of 8.
-fn allocate(b: Making, size: Int, header: Int) Result<Making, String> {
+pub fn allocate(b: Making, size: Int, header: Int) Result<Making, String> {
   (b1, last) := b.made(.Int64, .LastOfStack)
   (b2, object) := b1.made(.Int64, .Read(in_state(last, .NextObject), .Bytes8, .Sometimes))
   b = b2.push(object).push_op(.Int64, .ConstInt(size)).calculate(.Int64, .Add)
@@ -353,7 +359,7 @@ fn global(p: Program, sym: String) Result<GlobalDef, String> {
     .ByTopLevel => true,
     .AtFirstUse => true,
     .UnderLock => false,
-    .ByItsTask => return .Err("no support for ${sym}, which each task has for itself"),
+    .ByItsTask => false,
   }
   case p.switches {
     .AtWaits => .Ok(g),
@@ -365,19 +371,33 @@ fn global(p: Program, sym: String) Result<GlobalDef, String> {
   }
 }
 
+fn place_of_global(b: Making, g: GlobalDef) Result<(Making, Address), String> {
+  case g.writes {
+    .ByItsTask => {
+      what := try objects.state_of_global(g.name).ok_or("${g.name} is not in the state of a task")
+      (after, last) := b.made(.Int64, .LastOfStack)
+      .Ok((after, in_state(last, what)))
+    },
+    _ => {
+      (after, place) := b.made(.Int64, .AddressOf(of_global(g.name)))
+      .Ok((after, at(place, 0)))
+    },
+  }
+}
+
 pub fn global_get(p: Program, b: Making, sym: String) Result<Making, String> {
   g := try p.global(sym)
   how: Changes = case g.writes {
     .Never => .Never,
     _ => .Sometimes,
   }
-  (after, place) := b.made(.Int64, .AddressOf(of_global(sym)))
-  .Ok(after.push_typed(g.ty, .Read(at(place, 0), objects.width_of(g.ty), how)))
+  (after, place) := try place_of_global(b, g)
+  .Ok(after.push_typed(g.ty, .Read(place, objects.width_of(g.ty), how)))
 }
 
 pub fn global_set(p: Program, b: Making, sym: String) Result<Making, String> {
   g := try p.global(sym)
   v := b.peek(0)
-  (after, place) := b.drop_operands(1).made(.Int64, .AddressOf(of_global(sym)))
-  .Ok(after.add_step([], .Write(at(place, 0), objects.width_of(g.ty), v)))
+  (after, place) := try place_of_global(b.drop_operands(1), g)
+  .Ok(after.add_step([], .Write(place, objects.width_of(g.ty), v)))
 }

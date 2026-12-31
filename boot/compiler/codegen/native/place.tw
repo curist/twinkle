@@ -1,7 +1,7 @@
 //! Puts finished functions next to each other and fills in where they find each other. For memory as well as for a file, since all
 //! addresses inside of the program are distances.
 //!
-//! Behind the functions of the program comes a jump to each function of C that they call. Behind that, on pages of their own, are the variables, which
+//! Behind the functions of the program comes a jump to each function of C that they call, and then the constants. Behind that, on pages of their own, are the variables, which
 //! are 0 at the start.
 
 use compiler.codegen.native.processor.{Piece, Processor}
@@ -20,11 +20,12 @@ pub type Placed = .{
 /// A multiple of the size of a page on every system that we know.
 page := 1 << 16
 
-/// `variables` get 8 bytes each.
-pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, variables: Vector<String>) Result<
-  Placed,
-  String,
-> {
+/// What code can refer to apart from functions, by symbol. Variables get 8 bytes each.
+pub type Data = .{ constants: Vector<(String, Vector<Byte>)>, variables: Vector<String> }
+
+pub no_data: Data = .{ constants: [], variables: [] }
+
+pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed, String> {
   bytes: Vector<Byte> = []
   starts: Dict<String, Int> = Dict.new()
   for piece in pieces {
@@ -51,8 +52,13 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, variables: Vector<String
       }
     }
   }
+  for constant in all.constants {
+    (symbol, content) := constant
+    starts[symbol] = bytes.len()
+    bytes = .concat(content)
+  }
   data := (bytes.len() + page - 1) / page * page
-  for symbol, i in variables {
+  for symbol, i in all.variables {
     starts[symbol] = data + 8 * i
   }
   for piece in pieces {
@@ -68,5 +74,5 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, variables: Vector<String
       }
     }
   }
-  .Ok(.{ bytes, starts, c_functions, data, data_size: 8 * variables.len() })
+  .Ok(.{ bytes, starts, c_functions, data, data_size: 8 * all.variables.len() })
 }

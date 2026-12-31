@@ -236,6 +236,9 @@ The types are in `boot/compiler/codegen/native/`. A slice of the generator goes 
 | Reasons for `Trap` have a function of the runtime each | A trap is a call that never comes back, with the message of the runtime. The function gets a frame first, so that a trace can have it |
 | `place` gets the list of variables, and `Placed` says where the addresses of C functions go | Globals are 8 bytes each on pages behind the code. Each function of C that is called gets a jump there, since a call reaches only 128 MB |
 | `far_jump` of the processor | What such a jump looks like |
+| `Closure` holds a value, and `Call` of arm64 goes to a name or to a register | The address of the function must not be where an argument goes. On arm64 it is always `x8`, which has no other meaning in a call |
+| `CountOnes` | Dicts count bits. arm64 only does that with the registers for floats |
+| Constants have places behind the code, next to the variables | Strings and arrays are made from them |
 | `fill` of the processor puts an address into the bytes | How a distance is written into a call is part of the instruction, and not of memory or file |
 
 ### What we know now
@@ -270,8 +273,9 @@ Seen in the code, for stage 2:
 - **The `.c` files of the runtime know nothing of a program** but these names, which the linker connects: the table of types with its length and their names, the list of globals, the tables for traces, and the function to run. One compiled runtime could get them from memory. They are
   constants there. `tables.c` has them as variables instead, which are filled in before `tw_main`.
 - **The ids of the runtime's own types come first** and are the same in each program.
-- **The functions of the host and of strings are in headers** and get compiled into each program. They use three types that the compiler defines, `String`, `ArrayByte` and `Variant`, by layout and by id. The layout is always the same. The id is not, since the compiler counts all types of a program. Either
-  these three always get the same ids, or the ids become variables in the compiled version.
+- **The functions of the host and of strings are in headers,** which make strings, arrays and enums. So the four types that they use have the same ids in every program, in the order of one list in `boot/compiler/codegen/c/type_ids.tw`. `runtime.c` in `tools/native/machine_code` compiles the
+  headers once, with the types as the compiler writes them for C, and gives each function a name in a table.
+- **Where things are is compared before anything runs:** clang compiles a file with the types of a program and what the code generator believes about each field (`boot/tests/make_runtime_types.tw`). The runtime compares the places in the state of a task when it gets the code.
 - **What `twinkle.h` puts in place of a call** (allocation, checks, casts, access to fields) is no part of a compiled runtime at all. Our own code has to do the same.
 
 ### What our code has to guarantee to the collector
@@ -288,6 +292,18 @@ Rule 1 forbids something for later: a loop over an array may not keep only an ad
 
 `machine_code_check.py` runs everything with a collection at each allocation, with moving objects, and with free memory written over. Its mistakes hide references on purpose, for example by turning around the bits of what is on the stack, and only the collections notice those.
 
+### Arrays, strings, closures and dicts
+
+All of these are functions of the program, except for a handful of instructions for arrays. So with arrays and calls of values, nearly the whole of the runtime that is in Twinkle goes through.
+
+- **In place:** the length, reading and writing an element with its check, and new arrays with a known length. An element is read from the reference plus the index, which is an address inside of the object, so the collector finds the array by that alone.
+- **As calls of C:** filling, copying, and arrays from constants, in `runtime.c`. They get the size of an element and not its type. An element goes there as 64 bits, and that of a reference is its address, so it still keeps its object alive.
+- **Functions that have a version in C** (`boot/compiler/codegen/c/versions.tw`) are called there, by the same list as in the C backend. So are those of the host. Calls of C libraries are an error so far.
+- **What each task has for itself** is in its state at the end of the stack.
+- **A call of C at the end of a function gives the frame back later than the C backend does.** Functions of C are in no cycle, so no stack grows from that.
+
+`array_instructions.tw` in `boot/tests/helpers` has each instruction for each kind of element with every wrong index, because the prelude checks before the instruction does, and no program in Twinkle gets to these traps.
+
 ### The end of the stack
 
 Our code does not look for it, like C from the C backend. In front of each stack is a guard of 16 MB, and whoever touches it ends its task with "stack overflow" (`tools/native/twinkle_stacks.c`). That works for our frames without a change: the handler finds the stack from the stack
@@ -301,7 +317,7 @@ Found on the way. After the present round is merged:
 
 ### Still missing
 
-How a value stays alive across a call where a task can be stopped, arrays, calls of closures and of C in general, more arguments than registers, fields and globals that tasks share when they run at the same time (an error so far), and tables for stack traces from `lines`.
+How a value stays alive across a call where a task can be stopped, calls of C libraries, more arguments than registers, buffers (linear memory), fields and globals that tasks share when they run at the same time, what `twk test` needs before a call that others can notice (`TW_OUTSIDE_CALL`), and tables for stack traces from `lines`. What is missing is an error that names it.
 
 ## Later: code that is added to a running program
 

@@ -1,0 +1,333 @@
+//! Functions with arrays and functions as values, in the instructions of `LinkedModule`. The prelude checks each index before the instruction does, so
+//! programs in Twinkle never get to these traps.
+
+use compiler.codegen.wasm_ir.{DataSegment, FieldDef, FuncDef, Instr, TypeDef, ValType}
+use tests.helpers.casts.{Expected}
+
+/// A kind of element: how the number `n` becomes one, and an element a number again.
+type Element = .{ name: String, ty: ValType, from: Vector<Instr>, back: Vector<Instr>, zero: Int }
+
+elements: Vector<Element> = [
+  .{ name: "bytes", ty: .I8, from: [.I32WrapI64], back: [.I64ExtendI32U], zero: 0 },
+  .{ name: "halves", ty: .I32, from: [.I32WrapI64], back: [.I64ExtendI32S], zero: 0 },
+  .{ name: "ints", ty: .I64, from: [], back: [], zero: 0 },
+  .{ name: "floats", ty: .F64, from: [.F64ConvertI64S], back: [.I64TruncF64S], zero: 0 },
+  .{
+    name: "references",
+    ty: .Anyref,
+    from: [.StructNew("holder")],
+    // Null counts as -1.
+    back: [
+      .LocalTee(2),
+      .RefIsNull,
+      .If(
+        .Some(.I64),
+        [.I64Const(-1)],
+        [.LocalGet(2), .RefCast(false, .Named("holder")), .StructGet("holder", 0)],
+      ),
+    ],
+    zero: -1,
+  },
+]
+
+fn field(ty: ValType) FieldDef {
+  .{ name: .None, writes: .BeforeShared, ty }
+}
+
+pub types: Vector<TypeDef> = elements
+  .map(fn(e) { TypeDef.Array(e.name, field(e.ty)) })
+  .concat([
+    .Struct("holder", [field(.I64)], .None, true),
+    .FuncType("from two numbers", [.I64, .I64], [.I64]),
+  ])
+
+pub constants: Vector<DataSegment> = [
+  .{
+    name: "seventeen bytes",
+    offset: [],
+    bytes: collect i in 0..17 {
+      Byte.from_int(i * 37 + 180 & 255).unwrap()
+    },
+  },
+]
+
+fn bytes_from(at: Int, count: Int) Int {
+  n := 0
+  for i in 0..count {
+    n = n | constants[0].bytes[at + i].to_int() << 8 * i
+  }
+  n
+}
+
+/// Its first local is the array, and the second one a value of any type.
+fn function(e: Element, name: String, body: Vector<Instr>) FuncDef {
+  .{
+    name: "${name} ${e.name}",
+    params: [.I64],
+    results: [.I64],
+    locals: [.Ref(true, .Named(e.name)), .Anyref],
+    body,
+  }
+}
+
+fn element(e: Element, n: Vector<Instr>) Vector<Instr> {
+  n.concat(e.from)
+}
+
+fn index() Vector<Instr> {
+  [.LocalGet(0), .I32WrapI64]
+}
+
+/// All elements of an array in one number, the first `count` ones.
+fn sum(e: Element, count: Int) Vector<Instr> {
+  out: Vector<Instr> = [.LocalGet(1), .ArrayLen, .I64ExtendI32S]
+  for i in 0..count {
+    out = .concat([.I64Const(7), .I64Mul, .LocalGet(1), .I32Const(i), .ArrayGetU(e.name)]).concat(
+      e.back,
+    ).append(.I64Add)
+  }
+  out
+}
+
+fn sum_of(xs: Vector<Int>) Int {
+  xs.fold(xs.len(), fn(s, x) { s * 7 + x })
+}
+
+numbers := [200, 3, 90, 41, 77]
+
+/// Five elements in the local.
+fn five(e: Element) Vector<Instr> {
+  numbers
+    .flat_map(fn(n) {
+      element(e, [.I64Const(n)])
+    })
+    .append(.ArrayNewFixed(e.name, 5))
+    .append(.LocalSet(1))
+}
+
+fn all_functions() (Vector<FuncDef>, Vector<Expected>) {
+  funcs: Vector<FuncDef> = []
+  expected: Vector<Expected> = []
+  places := [-1, 0, 2, 4, 5, 6, 1 << 31, (1 << 32) - 1]
+  for e in elements {
+    add := fn(name: String, body: Vector<Instr>, values: Vector<Int>, gives: fn(Int) Int?) {
+      f := function(e, name, body)
+      (f, values.map(fn(value) { Expected.{ function: f.name, value, gives: gives(value) } }))
+    }
+    read: Vector<Instr> = [Instr.LocalGet(1)]
+      .concat(index())
+      .append(.ArrayGetU(e.name))
+      .concat(e.back)
+    at_place := fn(i: Int) { numbers.get(i) }
+    all := [
+      add("get from", five(e).concat(read), places, at_place),
+      add("get from no", read, [0], fn(_) { .None }),
+      add("length of no", [.LocalGet(1), .ArrayLen, .I64ExtendI32S], [0], fn(_) { .None }),
+      add(
+        "set in",
+        five(e)
+          .append(.LocalGet(1))
+          .concat(index())
+          .concat(element(e, [.I64Const(99)]))
+          .append(.ArraySet(e.name))
+          .concat(sum(e, 5)),
+        places,
+        fn(i) {
+          numbers
+            .get(i)
+            .map(fn(_) {
+              changed := numbers
+              changed[i] = 99
+              sum_of(changed)
+            })
+        },
+      ),
+      add(
+        "copy forwards in",
+        five(e)
+          .concat([.LocalGet(1)])
+          .concat(index())
+          .concat([.LocalGet(1), .I32Const(0), .I32Const(3), .ArrayCopy(e.name, e.name)])
+          .concat(sum(e, 5)),
+        places,
+        fn(i) {
+          if i < 0 or i > 2 {
+            .None
+          } else {
+            .Some(sum_of(numbers.take(i).concat(numbers.take(3)).concat(numbers.drop(i + 3))))
+          }
+        },
+      ),
+      add(
+        "copy backwards in",
+        five(e)
+          .concat([.LocalGet(1), .I32Const(0), .LocalGet(1)])
+          .concat(index())
+          .concat([.I32Const(3), .ArrayCopy(e.name, e.name)])
+          .concat(sum(e, 5)),
+        places,
+        fn(i) {
+          if i < 0 or i > 2 {
+            .None
+          } else {
+            .Some(sum_of(numbers.slice(i, i + 3).concat(numbers.drop(3))))
+          }
+        },
+      ),
+      // Nothing at all may be copied to the end, but not behind it.
+      add(
+        "copy nothing in",
+        five(e)
+          .concat([.LocalGet(1)])
+          .concat(index())
+          .concat([.LocalGet(1), .I32Const(0), .I32Const(0), .ArrayCopy(e.name, e.name)])
+          .concat(sum(e, 0)),
+        [0, 5, 6],
+        fn(i) {
+          if i > 5 {
+            .None
+          } else {
+            .Some(5)
+          }
+        },
+      ),
+      add(
+        "copy from no",
+        five(e).concat([
+          .LocalGet(1),
+          .I32Const(0),
+          .RefNull(.Named(e.name)),
+          .I32Const(0),
+          .I32Const(0),
+          .ArrayCopy(e.name, e.name),
+          .I64Const(1),
+        ]),
+        [0],
+        fn(_) { .None },
+      ),
+      add(
+        "many",
+        element(e, [.I64Const(200)])
+          .concat(index())
+          .concat([.ArrayNew(e.name), .LocalSet(1)])
+          .concat(sum(e, 3)),
+        [2, 3, 4, 300, -1, 1 << 31],
+        fn(n) {
+          if n < 3 or n > 300 {
+            .None
+          } else {
+            .Some(((n * 7 + 200) * 7 + 200) * 7 + 200)
+          }
+        },
+      ),
+      add(
+        "empty",
+        index().concat([.ArrayNewDefault(e.name), .LocalSet(1)]).concat(sum(e, 1)),
+        [0, 1, 9, -1],
+        fn(n) {
+          if n < 1 {
+            .None
+          } else {
+            .Some(n * 7 + e.zero)
+          }
+        },
+      ),
+    ]
+    for one in all {
+      (f, calls) := one
+      funcs = .append(f)
+      expected = .concat(calls)
+    }
+  }
+  (funcs, expected)
+}
+
+/// What only some elements have, and functions as values.
+fn others() (Vector<FuncDef>, Vector<Expected>) {
+  plain := fn(name: String, body: Vector<Instr>) {
+    FuncDef.{ name, params: [.I64], results: [.I64], locals: [], body }
+  }
+  from_data := fn(e: Element, size: Int, count: Int) {
+    f := function(
+      e,
+      "constant",
+      index()
+        .concat([.I32Const(count), .ArrayNewData(e.name, constants[0].name), .LocalSet(1)])
+        .concat(sum(e, count)),
+    )
+    calls := [0, 1, 2, 17 - size * count, 18 - size * count, -1].map(fn(at) {
+      right := at >= 0 and at + size * count <= 17
+      Expected.{
+        function: f.name,
+        value: at,
+        gives: if right {
+          .Some(
+            sum_of(collect i in 0..count {
+              bytes_from(at + i * size, size)
+            }),
+          )
+        } else {
+          .None
+        },
+      }
+    })
+    (f, calls)
+  }
+  length_of_data := plain(
+    "length of a constant",
+    [Instr.I32Const(3)]
+      .concat(index())
+      .concat([.ArrayNewData("bytes", constants[0].name), .ArrayLen, .I64ExtendI32S]),
+  )
+  (bytes, bytes_expected) := from_data(elements[0], 1, 5)
+  (ints, ints_expected) := from_data(elements[2], 8, 2)
+  two := FuncDef.{
+    name: "difference",
+    params: [.I64, .I64],
+    results: [.I64],
+    locals: [],
+    body: [.LocalGet(0), .LocalGet(1), .I64Sub],
+  }
+  chosen: Vector<Instr> = [
+    .LocalGet(0),
+    .I64Const(0),
+    .I64Eq,
+    .If(
+      .Some(.Ref(true, .Named("from two numbers"))),
+      [.RefNull(.Named("from two numbers"))],
+      [.RefFunc("difference")],
+    ),
+  ]
+  args: Vector<Instr> = [.LocalGet(0), .I64Const(5)]
+  by_value := plain(
+    "call of a value",
+    args.concat(chosen).concat([.CallRef("from two numbers"), .I64Const(1), .I64Add]),
+  )
+  at_the_end := plain(
+    "call of a value at the end",
+    args.concat(chosen).append(.ReturnCallRef("from two numbers")),
+  )
+  gives := fn(f: FuncDef, value: Int, gives: Int?) { Expected.{ function: f.name, value, gives } }
+  (
+    [bytes, ints, length_of_data, two, by_value, at_the_end],
+    bytes_expected
+      .concat(ints_expected)
+      .concat([
+        gives(length_of_data, 0, .Some(0)),
+        gives(length_of_data, 14, .Some(14)),
+        gives(length_of_data, 15, .None),
+        gives(length_of_data, -1, .None),
+        gives(by_value, 9, .Some(5)),
+        gives(by_value, 0, .None),
+        gives(at_the_end, 9, .Some(4)),
+        gives(at_the_end, 0, .None),
+      ]),
+  )
+}
+
+(funcs, expected) := all_functions()
+(more, expected_of_more) := others()
+
+pub functions: Vector<FuncDef> = funcs.concat(more)
+
+pub calls: Vector<Expected> = expected.concat(expected_of_more)

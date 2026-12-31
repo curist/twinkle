@@ -13,6 +13,7 @@ from compiler_mistakes import main
 NATIVE = 'compiler/codegen/native'
 SSA, MAKING, UNUSED, LIVES = (f'{NATIVE}/{name}.tw' for name in ('make_ssa', 'making', 'unused', 'lifetimes'))
 REFERENCES, OBJECTS = f'{NATIVE}/references.tw', f'{NATIVE}/objects.tw'
+ARRAYS, CALLS = f'{NATIVE}/arrays.tw', f'{NATIVE}/calls.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
 
@@ -43,6 +44,18 @@ MISTAKES = [
     ('a small number is taken for an object', REFERENCES, 'is_small_number(b, v).trap_if_top(.IllegalCast)', 'b'),
     ('a cast to nothing but null takes null when it must not', REFERENCES, 'nullable => try is_null', 'true => try is_null'),
     ('fields overlap', OBJECTS, 'at = offset + bytes_of(width)', 'at = offset + 1'),
+    # Arrays and functions as values
+    ('an index below 0 counts as small', ARRAYS, '.compare(.GreaterEqualUnsigned)', '.compare(.GreaterEqual)'),
+    ('the place behind the last element counts as one', ARRAYS, '.compare(.GreaterEqualUnsigned)', '.compare(.GreaterUnsigned)'),
+    ('no array has elements', ARRAYS, 'b = check_null(b, array).push(index)', 'b = b.push(index)'),
+    ('no array has a length', ARRAYS, 'b = check_null(b, array).drop_operands(1)', 'b = b.drop_operands(1)'),
+    ('nothing is copied from no array', ARRAYS, '  b = check_null(b, values[2])\n', ''),
+    ('elements are further apart than they are large', ARRAYS, '.Bytes4 => 2,', '.Bytes4 => 3,'),
+    ('an array does not know its length', ARRAYS, 's.id | n << 32', 's.id'),
+    ('where to copy and from where are exchanged', ARRAYS, 'values := b.top(5)', 'v := b.top(5)\n  values := [v[2], v[3], v[0], v[1], v[4]]'),
+    ('a constant is longer than it is', ARRAYS, 'bytes_of(width_of_element(s)), bytes]', 'bytes_of(width_of_element(s)), bytes + 1]'),
+    ('no function is called', CALLS, 'b = check_null(b, f).drop_operands(1)\n  args', 'b = b.drop_operands(1)\n  args'),
+    ('no function is called at the end', CALLS, 'b = check_null(b, f).drop_operands(1)\n  b.leave', 'b = b.drop_operands(1)\n  b.leave'),
     # How long values live
     ('a loop inside does not make the one around it longer', LIVES, 'last = .max(ends[i].unwrap_or(0))', '_ := ends[i]'),
     ('values do not live through the whole loop', LIVES, 'to: blocks[last].to', 'to: range.to'),
@@ -72,6 +85,7 @@ MISTAKES = [
     ('a field is written into its neighbour', ENCODE, '1 << 24 | offset / size << 10', '1 << 24 | offset / size + 1 << 10'),
     ('an address in a page lacks its last part', ENCODE, '(there & 0xFFF) << 10', '(there & 0xFF0) << 10'),
     ('the upper part of a large frame is forgotten', ENCODE, 'change | 1 << 22 | high << 10', 'change | high << 10'),
+    ('the function of a call is where an argument is', INSTRUCTIONS, 'address_of_call := general(8)', 'address_of_call := general(1)'),
     ('a call goes one word too far', ENCODE, 'words := (there - here) / 4', 'words := (there - here) / 4 + 1'),
 ]
 

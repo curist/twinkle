@@ -6,9 +6,12 @@ use @std.testing as runner
 
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.compile.{compile}
+use compiler.codegen.native.make_ssa.{Signatures}
+use compiler.codegen.native.place.{Data, no_data}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.wasm.{emit_linked_wasm}
 use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.collections
 use tests.helpers.long_functions
 use tests.helpers.machine_code
 use tests.helpers.native_programs
@@ -18,38 +21,42 @@ use tests.helpers.records
 use tests.helpers.run_ssa
 use tests.helpers.run_ssa.{Number}
 
-fn all_steps(functions: Vector<Function>, variables: Vector<String>) Result<Void, String> {
-  try machine_code.check(arm64, functions)
+fn all_steps(functions: Vector<Function>, signatures: Signatures, data: Data) Result<Void, String> {
+  try machine_code.check(arm64, functions, signatures)
 
   // So few that nearly everything goes to the stack. A division with a rest needs three at the same time.
-  try machine_code.check(machine_code.with_only(arm64, 3, 2), functions)
+  try machine_code.check(machine_code.with_only(arm64, 3, 2), functions, signatures)
 
   // None that a call leaves alone.
-  try machine_code.check(machine_code.with_only(arm64, 8, 8), functions)
+  try machine_code.check(machine_code.with_only(arm64, 8, 8), functions, signatures)
 
   // Only those: each value has to be saved for the caller.
-  try machine_code.check(machine_code.only_kept(arm64), functions)
-  _ := try compile(functions, variables, .{ cpu: .Arm64, system: .MacOs })
+  try machine_code.check(machine_code.only_kept(arm64), functions, signatures)
+  _ := try compile(functions, data, .{ cpu: .Arm64, system: .MacOs })
   .Ok
 }
 
 fn test_programs() Result<Void, String> {
-  for program in [(numbers.source, numbers.cases), (records.source, records.cases)] {
+  for program in [
+    (numbers.source, numbers.cases),
+    (records.source, records.cases),
+    (collections.source, collections.cases),
+  ] {
     (source, cases) := program
     compiled := try native_programs.compiled(source, cases)
-    try all_steps(compiled.functions, compiled.variables())
+    try all_steps(compiled.functions, compiled.signatures, compiled.data())
   }
   .Ok
 }
 
 fn test_random_functions() Result<Void, String> {
-  all_steps(try machine_code.in_ssa(random_functions(2, 8)), [])
+  all_steps(try machine_code.in_ssa(random_functions(2, 8)), Dict.new(), no_data)
 }
 
 // More values than registers that live across calls, branches and loops.
 fn test_long_functions() Result<Void, String> {
   shapes := long_functions.shapes.map(fn(s) { s.make(45) })
-  all_steps(try machine_code.in_ssa(shapes.append(long_functions.one())), [])
+  all_steps(try machine_code.in_ssa(shapes.append(long_functions.one())), Dict.new(), no_data)
 }
 
 inputs: Vector<Vector<Number>> = [
@@ -86,7 +93,7 @@ fn test_random_functions_give_the_same_as_wasm() Result<Void, String> {
           .I(n) => n,
           .F(_) => return .Err("${f.name} gives a float"),
         },
-        .Trapped(_) => return .Err("${f.name} traps"),
+        _ => return .Err("${f.name} traps"),
       }
       different[result] = true
       body = .concat(constants(args)).concat(

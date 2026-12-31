@@ -26,6 +26,9 @@ pub type TwoRegisters = {
   Frintm,
   Frintz,
   Fsqrt,
+  // The bits that are 1 in each byte, and the sum of the 8 bytes
+  Cnt,
+  Addv,
   // Of 32 bits to 64
   Sxtw,
   Uxtw,
@@ -38,6 +41,9 @@ pub type TwoRegisters = {
 
 /// What is read from memory or written there. A byte has zeros above it in the register.
 pub type Access = { Byte, Word, Double, DoubleFloat }
+
+/// Which code a call goes to. A value is in a register that is not one of an argument.
+pub type Target = { Named(String), In(Real) }
 
 pub type Instruction = {
   // The number, shifted by a multiple of 16, and the opposite of its bits.
@@ -70,8 +76,8 @@ pub type Instruction = {
   JumpIfZero(Size, Register, BlockId),
   JumpIfNotZero(Size, Register, BlockId),
   // With the registers that have the arguments, and those that get the results.
-  Call(String, Vector<Real>, Vector<Real>),
-  TailCall(String, Vector<Real>),
+  Call(Target, Vector<Real>, Vector<Real>),
+  TailCall(Target, Vector<Real>),
   Return(Vector<Real>),
   // A call that never comes back.
   CallForGood(String),
@@ -119,6 +125,16 @@ pub destroyed_by_calls: Vector<Real> = numbers(0, 16)
 /// Whoever uses these has to save them first. `x28` is meant for the state of the runtime.
 pub kept_by_calls: Vector<Real> = numbers(19, 28).map(general).concat(numbers(8, 16).map(floating))
 
+/// For the address of a function that is a value.
+pub address_of_call := general(8)
+
+fn in_registers(to: Target) Vector<Real> {
+  case to {
+    .Named(_) => [],
+    .In(r) => [r],
+  }
+}
+
 pub fn operands(i: Instruction) Operands {
   case i {
     .Movz(_, d, _, _) => made(d, []),
@@ -142,13 +158,13 @@ pub fn operands(i: Instruction) Operands {
     .JumpIf(_, _) => read([]),
     .JumpIfZero(_, a, _) => read([a]),
     .JumpIfNotZero(_, a, _) => read([a]),
-    .Call(_, args, results) => .{
-      reads: fixed(args),
+    .Call(to, args, results) => .{
+      reads: fixed(to.in_registers().concat(args)),
       changes: [],
       writes: fixed(results),
       destroys: destroyed_by_calls,
     },
-    .TailCall(_, args) => read(fixed(args)),
+    .TailCall(to, args) => read(fixed(to.in_registers().concat(args))),
     .Return(results) => read(fixed(results)),
     .CallForGood(_) => read([]),
     .Brk(_) => read([]),

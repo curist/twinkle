@@ -1,0 +1,14 @@
+//! Everything for the native code generator that is written in the instructions of `LinkedModule`: functions of one number.
+
+use compiler.codegen.wasm_ir.{DataSegment, FuncDef, TypeDef}
+use tests.helpers.array_instructions
+use tests.helpers.casts
+use tests.helpers.casts.{Expected}
+
+pub types: Vector<TypeDef> = casts.types.concat(array_instructions.types)
+
+pub constants: Vector<DataSegment> = array_instructions.constants
+
+pub functions: Vector<FuncDef> = casts.functions.concat(array_instructions.functions)
+
+pub calls: Vector<Expected> = casts.calls.concat(array_instructions.calls)

@@ -1,0 +1,191 @@
+//! SSA for arrays. An object has the header, with the length in its upper half, and then the elements.
+//!
+//! The address of an element is calculated from the reference, and points into the object, so the collector finds it by that alone. Only an index that was
+//! checked gets that far.
+//!
+//! What goes through all elements is a function of the runtime. An array with a known length is made here, like a record.
+
+use compiler.codegen.native.making.{Making}
+use compiler.codegen.native.objects.{Shape, bytes_of, size_of_header}
+use compiler.codegen.native.references.{Program, allocate, at, changes, check_null}
+use compiler.codegen.native.ssa.{Value, Width}
+use compiler.codegen.native.symbols.{of_data}
+use compiler.codegen.wasm_ir.{ValType}
+
+// Behind the start of an object, in the upper half of the header.
+place_of_length := 4
+
+// The largest array that is made here. All of its elements are operands, and each write has its place in the instruction.
+most_elements := 1000
+
+fn unpacked(ty: ValType) ValType {
+  case ty {
+    .I8 => .I32,
+    _ => ty,
+  }
+}
+
+fn element_of(p: Program, sym: String) Shape {
+  p.objects.shape(sym)
+}
+
+fn width_of_element(s: Shape) Width {
+  s.element.unwrap().width
+}
+
+fn length_of(b: Making, array: Value) Making {
+  b.push_op(.Int32, .Read(at(array, place_of_length), .Bytes4, .Never))
+}
+
+pub fn length(b: Making) Making {
+  array := b.peek(0)
+  b = check_null(b, array).drop_operands(1)
+  length_of(b, array)
+}
+
+/// Where the element is, without the header. Traps if there is none.
+fn place_of(b: Making, width: Width, array: Value, index: Value) (Making, Value) {
+  b = check_null(b, array).push(index)
+  b = length_of(b, array).compare(.GreaterEqualUnsigned).trap_if_top(.IndexOutOfBounds)
+  b = .push(index).convert(.Int64, .WithZeros)
+  shift := case width {
+    .Byte1 => 0,
+    .Bytes4 => 2,
+    .Bytes8 => 3,
+    .Float8 => 3,
+  }
+  if shift > 0 {
+    b = .push_op(.Int64, .ConstInt(shift)).calculate(.Int64, .ShiftLeft)
+  }
+  offset := b.peek(0)
+  b = .drop_operands(1).push(array).convert(.Int64, .AsAddress).push(offset).calculate(.Int64, .Add)
+  (b.drop_operands(1), b.peek(0))
+}
+
+pub fn get(p: Program, b: Making, sym: String) Result<Making, String> {
+  element := element_of(p, sym).element.unwrap()
+  try p.check_shared(element.def, false)
+  (after, place) := place_of(b, element.width, b.peek(1), b.peek(0))
+  .Ok(
+    after
+      .drop_operands(2)
+      .push_typed(
+        unpacked(element.def.ty),
+        .Read(at(place, size_of_header), element.width, changes(element.def)),
+      ),
+  )
+}
+
+pub fn set(p: Program, b: Making, sym: String) Result<Making, String> {
+  element := element_of(p, sym).element.unwrap()
+  try p.check_shared(element.def, true)
+  (after, place) := place_of(b, element.width, b.peek(2), b.peek(1))
+  v := b.peek(0)
+  .Ok(after.add_step([], .Write(at(place, size_of_header), element.width, v)).drop_operands(3))
+}
+
+// ── New arrays ─────────────────────────────────────────────────────────
+
+/// Calls a function of tools/native/machine_code/arrays.c with these values, after the numbers.
+fn call(b: Making, name: String, numbers: Vector<Int>, values: Vector<Value>, ty: ValType?) Making {
+  args: Vector<Value> = []
+  for n in numbers {
+    (after, v) := b.made(.Int64, .ConstInt(n))
+    b = after
+    args = .append(v)
+  }
+  args = .concat(values)
+  case ty {
+    .Some(ty) => b.push_typed(ty, .Call(.OfC(name), args)),
+    .None => b.add_step([], .Call(.OfC(name), args)),
+  }
+}
+
+/// An element as 64 bits, whatever it is. That of a reference is its address, so the collector still finds it.
+fn as_bits(b: Making, v: Value) (Making, Value) {
+  b = case b.kinds[v.id] {
+    .Int32 => b.push(v).convert(.Int64, .WithZeros),
+    .Int64 => b.push(v),
+    .Float64 => b.push(v).convert(.Int64, .Bits),
+    .Reference => b.push(v).convert(.Int64, .AsAddress),
+  }
+  (b.drop_operands(1), b.peek(0))
+}
+
+fn new_of(sym: String) ValType? {
+  .Some(.Ref(false, .Named(sym)))
+}
+
+/// `length` times the same value.
+fn filled(p: Program, b: Making, sym: String, v: Value, length: Value) Making {
+  s := element_of(p, sym)
+  (after, bits) := as_bits(b, v)
+  call(
+    after,
+    "new_array_filled",
+    [s.id, bytes_of(width_of_element(s))],
+    [bits, length],
+    new_of(sym),
+  )
+}
+
+pub fn new(p: Program, b: Making, sym: String) Making {
+  v := b.peek(1)
+  length := b.peek(0)
+  filled(p, b.drop_operands(2), sym, v, length)
+}
+
+pub fn new_default(p: Program, b: Making, sym: String) Making {
+  length := b.peek(0)
+  (after, zero) := b.drop_operands(1).made(.Int64, .ConstInt(0))
+  filled(p, after, sym, zero, length)
+}
+
+pub fn new_fixed(p: Program, b: Making, sym: String, n: Int) Result<Making, String> {
+  if n > most_elements {
+    return .Err("no support for an array of ${n} operands")
+  }
+  s := element_of(p, sym)
+  width := width_of_element(s)
+  values := b.top(n)
+  size := (size_of_header + n * bytes_of(width) + 7) / 8 * 8
+  b = try allocate(b.drop_operands(n), size, s.id | n << 32)
+  array := b.peek(0)
+  for v, i in values {
+    b = .add_step([], .Write(at(array, size_of_header + i * bytes_of(width)), width, v))
+  }
+  .Ok(b.learn(array, .Ref(false, .Named(sym))))
+}
+
+/// Elements of the constant `data`, from the byte on that is the first operand.
+pub fn new_from_data(p: Program, b: Making, sym: String, data: String) Result<Making, String> {
+  bytes := try p.constants[data].ok_or("there is no constant ${data}")
+  s := element_of(p, sym)
+  from := b.peek(1)
+  length := b.peek(0)
+  (after, place) := b.drop_operands(2).made(.Int64, .AddressOf(of_data(data)))
+  .Ok(
+    call(
+      after,
+      "new_array_from_data",
+      [s.id, bytes_of(width_of_element(s)), bytes],
+      [place, from, length],
+      new_of(sym),
+    ),
+  )
+}
+
+/// Operands: where to, the index there, where from, the index there, and how many.
+pub fn copy(p: Program, b: Making, to: String, from: String) Result<Making, String> {
+  target := element_of(p, to).element.unwrap()
+  source := element_of(p, from).element.unwrap()
+  try p.check_shared(target.def, true)
+  try p.check_shared(source.def, false)
+  if target.width != source.width {
+    return .Err("internal: a copy between arrays with elements of different sizes")
+  }
+  values := b.top(5)
+  b = check_null(b, values[0])
+  b = check_null(b, values[2])
+  .Ok(call(b.drop_operands(5), "copy_array", [bytes_of(target.width)], values, .None))
+}

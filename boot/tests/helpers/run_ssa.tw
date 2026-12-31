@@ -2,19 +2,27 @@
 
 use compiler.codegen.native.objects.{InState, bytes_of}
 use compiler.codegen.native.ssa.{
-  Address, Arithmetic, BlockId, Callee, Comparison, FloatArithmetic, Function, Kind, OneOperand, Op,
+  Address, Arithmetic, BlockId, Comparison, FloatArithmetic, Function, Kind, OneOperand, Op,
   TrapReason, Value, Width,
 }
 
 /// Numbers of 32 bits are here with their sign.
 pub type Number = { I(Int), F(Float) }
 
-pub type Outcome = { Gives(Vector<Number>), Trapped(TrapReason) }
+/// `Stopped` is a trap by a function in C, with its message. `Unknown` is for a function in C that only C has, which it names.
+pub type Outcome = { Gives(Vector<Number>), Trapped(TrapReason), Stopped(String), Unknown(String) }
 
 pub type Program = Dict<String, Function>
 
 /// Every place by its address, with how much was written there. Whoever reads something that nobody has written, or only a part of it, has made a mistake.
-pub type Memory = .{ at: Dict<Int, (Width, Number)>, globals: Dict<String, Int>, next: Int }
+pub type Memory = .{
+  at: Dict<Int, (Width, Number)>,
+  // By symbol, and the symbol of a function by its place.
+  globals: Dict<String, Int>,
+  symbols: Dict<Int, String>,
+  constants: Dict<Int, Vector<Byte>>,
+  next: Int,
+}
 
 last_of_stack := (1 << 40) - 1
 
@@ -31,9 +39,19 @@ fn in_state(what: InState) Int {
 }
 
 pub fn new_memory() Memory {
-  Memory.{ at: Dict.new(), globals: Dict.new(), next: first_by_call }
+  Memory.{
+    at: Dict.new(),
+    globals: Dict.new(),
+    symbols: Dict.new(),
+    constants: Dict.new(),
+    next: first_by_call,
+  }
     .write(in_state(.NextObject), .Bytes8, .I(first_object))
     .write(in_state(.EndOfRoom), .Bytes8, .I(first_object + room))
+    .write(in_state(.CellsInUpdate), .Bytes8, .I(0))
+    .write(in_state(.WasReplace), .Bytes4, .I(0))
+    .write(in_state(.DictOrderIndex), .Bytes4, .I(0))
+    .write(in_state(.DictRemovedIndex), .Bytes4, .I(0))
 }
 
 fn write(m: Memory, at: Int, width: Width, n: Number) Memory {
@@ -62,12 +80,27 @@ fn read(m: Memory, at: Int, width: Width) Number {
   case m.at[at] {
     .Some((written, n)) => cond {
       written == width => n,
+      written == .Bytes8 and width == .Float8 => .F(Float.from_bits(int(n))),
       // The type in the header of an object.
       written == .Bytes8 and width == .Bytes4 => .I(with_sign(int(n))),
       _ => error("a part of what was written to ${at} is read"),
     },
-    .None => error("nobody has written to ${at}"),
+    .None => case m.at[at - 4] {
+      // The length in the header of an array.
+      .Some((.Bytes8, n)) => if width == .Bytes4 {
+        .I(with_sign(int(n) >> 32))
+      } else {
+        error("a part of what was written before ${at} is read")
+      },
+      _ => error("nobody has written to ${at}"),
+    },
   }
+}
+
+pub fn with_constant(m: Memory, symbol: String, bytes: Vector<Byte>) Memory {
+  (after, at) := m.address_of(symbol)
+  after.constants[at] = bytes
+  after
 }
 
 /// Globals have places far from everything else.
@@ -77,6 +110,7 @@ fn address_of(m: Memory, symbol: String) (Memory, Int) {
     .None => {
       at := (1 << 36) + 8 * m.globals.len()
       m.globals[symbol] = at
+      m.symbols[at] = symbol
       (m, at)
     },
   }
@@ -159,8 +193,14 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
         .Call(callee, args) => {
           arguments := args.map(fn(v) { values[v.id] })
           (after, outcome) := case callee {
-            .OfC(sym) => called_in_c(memory, sym, arguments),
-            _ => run_in(memory, program, called(callee), arguments),
+            .Known(sym) => run_in(memory, program, sym, arguments),
+            .Closure(f) => run_in(memory, program, memory.function_at(values[f.id]), arguments),
+            // What the runtime has in C as well as in Wasm.
+            .OfC(sym) => if program.has(sym) {
+              run_in(memory, program, sym, arguments)
+            } else {
+              called_in_c(memory, sym, arguments)
+            },
           }
           memory = after
           case outcome {
@@ -169,7 +209,7 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
                 values[v.id] = results[i]
               }
             },
-            .Trapped(reason) => return (memory, .Trapped(reason)),
+            _ => return (memory, outcome),
           }
         },
         .Read(place, width, _) => values[step.results[0].id] = memory.read(
@@ -216,7 +256,12 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
       .TailCall(callee, args) => {
         // As a loop, so that a long chain of calls needs no stack here either.
         arguments := args.map(fn(v) { values[v.id] })
-        f = program[called(callee)].unwrap()
+        name = case callee {
+          .Known(sym) => sym,
+          .Closure(f) => memory.function_at(values[f.id]),
+          .OfC(sym) => error("a call of ${sym} without a way back"),
+        }
+        f = program[name].unwrap()
         values = Vector.make(f.kinds.len(), .I(0))
         incoming = arguments
         at = .{ id: 0 }
@@ -248,16 +293,89 @@ fn called_in_c(m: Memory, sym: String, args: Vector<Number>) (Memory, Outcome) {
       m.next = m.next + size
       (m, .Gives([.I(at)]))
     },
-    _ => error("a call of ${sym}"),
+    "new_array_filled" => {
+      (id, width, bits, length) := (int(args[0]), width_of(int(args[1])), args[2], int(args[3]))
+      if length < 0 {
+        return (m, .Stopped("requested new array is too large"))
+      }
+      m.new_array(id, width, Vector.make(length, bits))
+    },
+    "new_array_from_data" => {
+      size := int(args[1])
+      bytes := m.constants[int(args[3])].unwrap()
+      from := unsigned(.Int32, int(args[4]))
+      length := int(args[5])
+      if int(args[2]) != bytes.len() {
+        error("the constant has another length")
+      }
+      if from + unsigned(.Int32, length) * size > bytes.len() {
+        return (m, .Stopped("data segment out of bounds"))
+      }
+      elements := collect i in 0..length {
+        n := 0
+        for k in 0..size {
+          n = n | bytes[from + i * size + k].to_int() << 8 * k
+        }
+        Number.I(n)
+      }
+      m.new_array(int(args[0]), width_of(size), elements)
+    },
+    "copy_array" => {
+      size := int(args[0])
+      (to, i, from, j) := (
+        int(args[1]),
+        unsigned(.Int32, int(args[2])),
+        int(args[3]),
+        unsigned(.Int32, int(args[4])),
+      )
+      n := unsigned(.Int32, int(args[5]))
+      length := fn(array: Int) { int(m.read(array + 4, .Bytes4)) }
+      if i + n > length(to) or j + n > length(from) {
+        return (m, .Trapped(.IndexOutOfBounds))
+      }
+
+      // Read before anything is written, since the two can be the same.
+      elements := collect k in 0..n {
+        m.at[from + 8 + (j + k) * size].unwrap()
+      }
+      for (width, v), k in elements {
+        m = .write(to + 8 + (i + k) * size, width, v)
+      }
+      (m, .Gives([]))
+    },
+    "host_twinkle_runtime_error" => {
+      string := int(args[0])
+      bytes := int(m.read(string + 8, .Bytes8))
+      text := collect i in 0..int(m.read(string + 16, .Bytes4)) {
+        Byte.from_int(int(m.read(bytes + 8 + i, .Byte1))).unwrap()
+      }
+      (m, .Stopped(String.from_utf8(text).unwrap_or("no text")))
+    },
+    _ => (m, .Unknown(sym)),
   }
 }
 
-fn called(callee: Callee) String {
-  case callee {
-    .Known(sym) => sym,
-    .Closure(_) => error("a call of a closure"),
-    .OfC(sym) => error("a call of ${sym}"),
+fn width_of(size: Int) Width {
+  case size {
+    1 => .Byte1,
+    4 => .Bytes4,
+    8 => .Bytes8,
+    _ => error("an element of ${size} bytes"),
   }
+}
+
+fn new_array(m: Memory, id: Int, width: Width, elements: Vector<Number>) (Memory, Outcome) {
+  at := m.next
+  m.next = at + (8 + elements.len() * bytes_of(width) + 7) / 8 * 8
+  m = .write(at, .Bytes8, .I(id | elements.len() << 32))
+  for n, i in elements {
+    m = .write(at + 8 + i * bytes_of(width), width, n)
+  }
+  (m, .Gives([.I(at)]))
+}
+
+fn function_at(m: Memory, place: Number) String {
+  m.symbols[int(place)].unwrap()
 }
 
 fn calculated(f: Function, op: Op, kind: Kind, value: fn(Value) Number) Number {
@@ -359,6 +477,15 @@ fn converted(op: OneOperand, n: Number) Number {
       )
     },
     .SquareRoot => .F(float(n).sqrt()),
+    .CountOnes => {
+      left := unsigned(.Int32, int(n))
+      ones := 0
+      for left != 0 {
+        left = left & left - 1
+        ones = .inc()
+      }
+      .I(ones)
+    },
     .LowerHalf => .I(with_sign(int(n))),
     .WithSign => .I(int(n)),
     .WithZeros => .I(int(n) & 0xFFFFFFFF),

@@ -6,6 +6,11 @@ pub fn of_global(name: String) String {
   "global ${name}"
 }
 
+/// Bytes that never change.
+pub fn of_data(name: String) String {
+  "data ${name}"
+}
+
 of_c_prefix := "c "
 
 /// A function of the runtime in C.
@@ -33,5 +38,6 @@ pub fn trap_function(reason: TrapReason) String {
     .FloatNotAnInt => "trap_to_int",
     .NullReference => "tw_trap_null",
     .IllegalCast => "tw_trap_cast",
+    .IndexOutOfBounds => "tw_trap_bounds",
   }
 }

@@ -79,10 +79,13 @@ static const struct {
     FUNCTION(tw_allocate_slowly), FUNCTION(tw_trap_null), FUNCTION(tw_trap_bounds), FUNCTION(tw_trap_cast),
     FUNCTION(trap_unreachable), FUNCTION(trap_division), FUNCTION(trap_rest), FUNCTION(trap_quotient), FUNCTION(trap_to_int),
 };
+extern void *function_of_runtime(const char *name); // in runtime.c
 static void *function(const char *name) {
   for (size_t i = 0; i < sizeof functions / sizeof *functions; i++) {
     if (!strcmp(functions[i].name, name)) return functions[i].at;
   }
+  void *at = function_of_runtime(name);
+  if (at) return at;
   refuse("the code calls something that is not here: ", name);
 }
 

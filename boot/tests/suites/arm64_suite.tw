@@ -76,6 +76,8 @@ fn samples(register: fn(Int) Register) Vector<(Instruction, String)> {
     (.Two(.Frintp, d(5), d(6)), "frintp d5, d6"),
     (.Two(.Frintm, d(7), d(8)), "frintm d7, d8"),
     (.Two(.Frintz, d(9), d(10)), "frintz d9, d10"),
+    (.Two(.Cnt, d(9), d(10)), "cnt v9.8b, v10.8b"),
+    (.Two(.Addv, d(9), d(10)), "addv b9, v10.8b"),
     (.Two(.Fsqrt, d(11), d(12)), "fsqrt d11, d12"),
     (.Two(.Sxtw, x(1), x(2)), "sxtw x1, w2"),
     (.Two(.Uxtw, x(3), x(4)), "mov w3, w4"),
@@ -167,7 +169,7 @@ function: Allocated<Instruction> = {
       at(
         [
           .Save(general(0), 1),
-          .Runs(.Call("g", [general(0)], [general(0)])),
+          .Runs(.Call(.Named("g"), [general(0)], [general(0)])),
           .Runs(.Return([general(0)])),
         ],
         .None,
@@ -175,7 +177,7 @@ function: Allocated<Instruction> = {
       at([.Copy(floating(0), floating(8))], .Some(to(5))),
       at([], .Some(to(6))),
       at([.Runs(.JumpIf(.Eq, to(4)))], .Some(to(7))),
-      at([.Runs(.TailCall("h", []))], .None),
+      at([.Runs(.TailCall(.Named("h"), []))], .None),
     ],
   }
 }
@@ -234,6 +236,29 @@ no_frame_text: Vector<String> = [
   "mov x29, sp",
   "bl #0",
   "ret",
+]
+
+// Calls of functions that are values.
+by_value: Allocated<Instruction> = .{
+  name: "f",
+  slots: 0,
+  blocks: [
+    .{
+      code: [
+        (.Runs(.Call(.In(general(8)), [], [])), span.unknown()),
+        (.Runs(.TailCall(.In(general(8)), [])), span.unknown()),
+      ],
+      next: .None,
+    },
+  ],
+}
+
+by_value_text: Vector<String> = [
+  "stp x29, x30, [sp, #-16]!",
+  "mov x29, sp",
+  "blr x8",
+  "ldp x29, x30, [sp], #16",
+  "br x8",
 ]
 
 large_frame: Allocated<Instruction> = .{
@@ -322,6 +347,7 @@ fn test_functions() Result<Void, String> {
     (function, function_text, "g 36, h 84"),
     (no_frame, no_frame_text, "global x 0, global x 4, c g 32"),
     (large_frame, large_frame_text, ""),
+    (by_value, by_value_text, ""),
   ] {
     (f, texts, fixups) := expected
     piece := encode(f)
@@ -424,7 +450,7 @@ fn test_a_loop_that_does_nothing() Result<Void, String> {
 
 // A call can change every register but those that it gives back, and the ones that nobody uses for values.
 fn test_registers_and_calls() Result<Void, String> {
-  destroyed := operands(.Call("f", [], [])).destroys
+  destroyed := operands(.Call(.Named("f"), [], [])).destroys
   reserved := [16, 17, 18, 28, 29, 30].map(general).concat([floating(30), floating(31)])
   all := destroyed.concat(kept_by_calls).concat(reserved)
   try assert.equal(all.len(), 63)

@@ -7,8 +7,8 @@ boot/tests/make_machine_code.tw writes the files. For each choice of registers t
 
 - `NAME.code` and `NAME.plan`, which tools/native/machine_code/program.c puts into memory and calls, with the runtime and the collector of every
   program. The choices with few registers are there so that much goes to the stack.
-- `expected.txt` has what a slow evaluator of SSA gives for the same calls: the programs of boot/tests/helpers/numbers.tw and records.tw, and random
-  functions.
+- `expected.txt` has what a slow evaluator of SSA gives for the same calls: the programs of boot/tests/helpers/numbers.tw, records.tw and
+  collections.tw, and random functions.
 - `program.tw` makes the calls of the programs. Wasm and C have to give the same, with the same reasons for traps.
 
 Our code runs once as usual, and again with a collection at each allocation, or at some, after which objects move. The collector then checks each
@@ -41,7 +41,7 @@ COLLECTIONS = {
 }
 
 sys.path.insert(0, f'{HERE}/machine_code')
-from loader import build_loader  # noqa: E402
+from loader import build_loader, runtime_types  # noqa: E402
 
 
 def output(command, codes=(0,), env=None):
@@ -93,10 +93,24 @@ def in_tasks(what, command, expected, env):
     return failed
 
 
+def answers(twk, folder):
+    """What the calls have to give. `?` is for those that need a function that only C has: there Wasm is right."""
+    expected = lines(f'{folder}/expected.txt')
+    if '?' in expected:
+        out, _ = output([twk, 'run', f'{folder}/program.tw', 'all'])
+        plain = [i for i, e in enumerate(expected[:program_calls(folder)]) if not e.startswith('trap ')]
+        for i, answer in zip(plain, out.splitlines(), strict=True):
+            if expected[i] == '?':
+                expected[i] = answer
+    return expected
+
+
 def mistakes(run, folder, expected):
     """A word that does something else, in functions that the calls reach. Each has to be noticed."""
     with open(f'{folder}/all.code', 'rb') as f:
         code = f.read()
+    # Constants come last, and can end anywhere.
+    code += bytes(-len(code) % 4)
     words = list(struct.unpack(f'<{len(code) // 4}I', code))
     changes = {
         'an addition becomes a subtraction': lambda w: w ^ 0x40000000 if w & 0x7f200000 == 0x0b000000 else None,
@@ -146,6 +160,7 @@ HIDDEN = [
         (ENCODE, '.Load(_, _) => 1,', '.Load(_, r) => if r.class == .General { 2 } else { 1 },'),
     ]),
     ('no type has references', 'all', [(OBJECTS, 'if !objects.is_followed(f.def.ty) {', 'if f.offset > 0 {')]),
+    ('the elements of arrays are not followed', 'all', [(OBJECTS, '.Some(element) => [element],', '.Some(_) => [],')]),
     ('the last reference of each type is missing', 'all', [
         (OBJECTS, '      references,\n    }', '      references: references.take(references.len() - 1),\n    }')]),
     ('types are smaller than their objects', 'all', [(OBJECTS, '      size: shape.size,', '      size: shape.size - 8,')]),
@@ -158,19 +173,48 @@ def generate(twk, boot, folder, seed, groups):
     output([twk, 'run', f'{boot}/tests/make_machine_code.tw', folder, str(seed), str(groups)])
 
 
+# What the compiler could believe about C that is not so: name, the change as above, and what is said.
+REFUSED = [
+    ('the end of the room is somewhere else', (OBJECTS, '.EndOfRoom => -15,', '.EndOfRoom => -23,'), 'looks for it somewhere else in the state: room.limit'),
+    ('a global of the task is somewhere else', (OBJECTS, '.WasReplace => -111,', '.WasReplace => -103,'), 'looks for it somewhere else in the state: was_replace'),
+    ('fields have no gaps', (OBJECTS, 'offset := round_up(at, bytes_of(width))', 'offset := at'), 'clang puts something in another place'),
+    ('the headers have other ids', (OBJECTS, 'id := first_type_of_program + ts', 'id := 1 + first_type_of_program + ts'), 'clang puts something in another place'),
+]
+
+
+def changed_compiler(folder, changes):
+    shutil.copy(f'{ROOT}/twinkle.toml', folder)
+    shutil.copytree(f'{ROOT}/boot', f'{folder}/boot')
+    for file, old, new in changes:
+        with open(f'{folder}/boot/{file}', encoding='utf-8') as f:
+            text = f.read()
+        if text.count(old) != 1:
+            sys.exit(f'{text.count(old)} times in {file}, not once: {old}')
+        with open(f'{folder}/boot/{file}', 'w', encoding='utf-8') as f:
+            f.write(text.replace(old, new))
+
+
+def refused(twk, run):
+    missed = 0
+    for name, change, message in REFUSED:
+        with tempfile.TemporaryDirectory() as folder:
+            changed_compiler(folder, [change])
+            said = runtime_types(twk, folder, f'{folder}/boot')
+            if not said:
+                generate(twk, f'{folder}/boot', folder, 1, 1)
+                p = subprocess.run([run, f'{folder}/all.code', f'{folder}/all.plan', 'all'], capture_output=True, text=True, errors='replace')
+                said = p.stderr
+        noticed = message in said
+        print(f'{"ok    " if noticed else "MISSED"} {name}{"" if noticed else ": " + said[:500]}')
+        missed += not noticed
+    return missed
+
+
 def hidden_from_the_collector(twk, run, right):
     missed = 0
     for name, registers, changes in HIDDEN:
         with tempfile.TemporaryDirectory() as folder:
-            shutil.copy(f'{ROOT}/twinkle.toml', folder)
-            shutil.copytree(f'{ROOT}/boot', f'{folder}/boot')
-            for file, old, new in changes:
-                with open(f'{folder}/boot/{file}', encoding='utf-8') as f:
-                    text = f.read()
-                if text.count(old) != 1:
-                    sys.exit(f'{text.count(old)} times in {file}, not once: {old}')
-                with open(f'{folder}/boot/{file}', 'w', encoding='utf-8') as f:
-                    f.write(text.replace(old, new))
+            changed_compiler(folder, changes)
             generate(twk, f'{folder}/boot', folder, 1, 1)
             command = ['/bin/sh', '-c', 'ulimit -t 20; exec "$0" "$@"', run, f'{folder}/{registers}.code', f'{folder}/{registers}.plan', 'all']
             answers = {how: subprocess.run(command, capture_output=True, text=True, errors='replace', env={**os.environ, **env}) for how, env in COLLECTIONS.items()}
@@ -207,10 +251,10 @@ def main():
         generate(args.twk, f'{ROOT}/boot', folder, args.seed, args.groups)
         loader = build_loader(args.twk, folder)
         output([sys.executable, f'{HERE}/machine_code/assemble.py'])
-        expected = lines(f'{folder}/expected.txt')
+        expected = answers(args.twk, folder)
         if args.mistakes:
             right = [e for e in expected[:program_calls(folder)] if not e.startswith('trap ')]
-            return min(1, mistakes(loader, folder, expected) + hidden_from_the_collector(args.twk, loader, right))
+            return min(1, mistakes(loader, folder, expected) + refused(args.twk, loader) + hidden_from_the_collector(args.twk, loader, right))
         failed = 0
         traps = [i for i, e in enumerate(expected) if e.startswith('trap ')]
         for name in REGISTERS:

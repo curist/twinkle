@@ -1,30 +1,26 @@
 //! From functions in SSA form to machine code that only has to be put into memory or a file.
 
 use compiler.codegen.native.arm64.processor.{arm64}
-use compiler.codegen.native.place.{Placed, place}
+use compiler.codegen.native.place.{Data, Placed, place}
 use compiler.codegen.native.processor.{Processor}
 use compiler.codegen.native.registers.{allocate}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.target.{Target}
 
-/// `variables` are the symbols of all globals.
-pub fn compile(functions: Vector<Function>, variables: Vector<String>, target: Target) Result<
-  Placed,
-  String,
-> {
+pub fn compile(functions: Vector<Function>, data: Data, target: Target) Result<Placed, String> {
   case target.cpu {
-    .Arm64 => compile_for(arm64, functions, variables),
+    .Arm64 => compile_for(arm64, functions, data),
     .X64 => .Err("no support for x86-64 yet"),
   }
 }
 
 /// Only here is `I` known. All that comes behind is about bytes.
-pub fn compile_for<I>(p: Processor<I>, functions: Vector<Function>, variables: Vector<String>) Result<
+pub fn compile_for<I>(p: Processor<I>, functions: Vector<Function>, data: Data) Result<
   Placed,
   String,
 > {
   pieces := collect f in functions {
     p.encode(allocate(p, try p.select(f)))
   }
-  place(p, pieces, variables)
+  place(p, pieces, data)
 }

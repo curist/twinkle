@@ -103,6 +103,10 @@ pub fn learn(b: Making, v: Value, ty: ValType) Making {
   b
 }
 
+pub fn learn_top(b: Making, ty: ValType) Making {
+  b.learn(b.peek(0), ty)
+}
+
 /// What is known of a reference.
 pub fn type_of(b: Making, v: Value) ValType {
   b.refs.get(v.id).unwrap_or(.Anyref)

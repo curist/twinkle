@@ -5,6 +5,7 @@
 
 use compiler.codegen.c.type_ids.{is_object}
 use compiler.codegen.c.values.{Types, types_of}
+use compiler.codegen.linker.{name_in_module}
 use compiler.codegen.native.ssa.{Width}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FieldDef, TypeDef, ValType}
@@ -137,14 +138,26 @@ pub fn count(objects: Objects) Int {
   first_type_of_program + objects.types.ids.count
 }
 
-/// What is in the state of whoever runs, `struct tw_state` in tools/native/twinkle.h.
-pub type InState = { NextObject, EndOfRoom }
+/// What is in the state of whoever runs, `struct tw_state` in tools/native/twinkle.h. All but the first two are globals of the runtime
+/// that each task has for itself.
+pub type InState = {
+  NextObject,
+  EndOfRoom,
+  CellsInUpdate,
+  WasReplace,
+  DictOrderIndex,
+  DictRemovedIndex,
+}
 
 /// How far behind the last byte of the stack it is.
 pub fn place_in_state(what: InState) Int {
   case what {
     .NextObject => -31,
     .EndOfRoom => -15,
+    .CellsInUpdate => -71,
+    .DictRemovedIndex => -79,
+    .DictOrderIndex => -95,
+    .WasReplace => -111,
   }
 }
 
@@ -153,7 +166,23 @@ pub fn name_in_state(what: InState) String {
   case what {
     .NextObject => "room.next",
     .EndOfRoom => "room.limit",
+    .CellsInUpdate => "cells_in_update",
+    .DictRemovedIndex => "dict_removed_index",
+    .DictOrderIndex => "dict_order_index",
+    .WasReplace => "was_replace",
   }
 }
 
-pub all_in_state: Vector<InState> = [.NextObject, .EndOfRoom]
+pub all_in_state: Vector<InState> = [
+  .NextObject,
+  .EndOfRoom,
+  .CellsInUpdate,
+  .WasReplace,
+  .DictOrderIndex,
+  .DictRemovedIndex,
+]
+
+/// Where a global is that each task has for itself. It has the same name there.
+pub fn state_of_global(sym: String) InState? {
+  all_in_state.find(fn(what) { what.name_in_state() == name_in_module(sym) })
+}

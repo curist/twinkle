@@ -1,0 +1,128 @@
+//! SSA for calls: of functions of the program, of values that are functions, and of the runtime in C.
+
+use compiler.codegen.c.declarations.{host_name}
+use compiler.codegen.c.host.{has_c_version, without}
+use compiler.codegen.c.versions.{is_in_c}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.making.{Making, kind_of}
+use compiler.codegen.native.references.{Program, check_null}
+use compiler.codegen.native.ssa.{Callee, Signature, Value}
+use compiler.codegen.native.symbols.{of_c}
+use compiler.codegen.wasm_ir.{ValType}
+
+/// What a call by name leads to.
+pub type Called = .{ callee: Callee, params: Vector<ValType>, results: Vector<ValType> }
+
+pub fn called(p: Program, sym: String) Result<Called, String> {
+  case p.functions[sym] {
+    .Some(f) => {
+      callee := if is_in_c(sym) {
+        Callee.OfC(sym)
+      } else {
+        Callee.Known(sym)
+      }
+      return .Ok(.{ callee, params: f.params, results: f.results })
+    },
+    .None => {},
+  }
+  imp := try p.imports[sym].ok_or("there is no function ${sym}")
+  if p.c_functions.has(sym) {
+    return .Err("no support for functions of C libraries, here ${imp.name}")
+  }
+  if !has_c_version(imp) {
+    return .Err(without(imp))
+  }
+  .Ok(.{ callee: .OfC(host_name(imp)), params: imp.params, results: imp.results })
+}
+
+fn call(b: Making, callee: Callee, args: Vector<Value>, types: Vector<ValType>) Making {
+  results: Vector<Value> = []
+  for ty in types {
+    (after, v) := b.new_typed(ty)
+    b = after
+    results = .append(v)
+  }
+  b = .add_step(results, .Call(callee, args))
+  b.stack = .concat(results)
+  b
+}
+
+pub fn by_name(p: Program, b: Making, sym: String) Result<Making, String> {
+  f := try called(p, sym)
+  args := b.top(f.params.len())
+  .Ok(call(b.drop_operands(args.len()), f.callee, args, f.results))
+}
+
+/// The last thing that a function does. Its frame is gone by then, except for functions of C, which are not in any cycle.
+pub fn at_the_end(p: Program, b: Making, sym: String) Result<Making, String> {
+  f := try called(p, sym)
+  case f.callee {
+    .OfC(_) => {
+      b = try by_name(p, b, sym)
+      .Ok(b.leave(.Return(b.top(f.results.len()))))
+    },
+    _ => .Ok(b.leave(.TailCall(f.callee, b.top(f.params.len())))),
+  }
+}
+
+/// The function is on top of the arguments.
+pub fn by_value(p: Program, b: Making, ty: String) Making {
+  (params, results) := p.objects.types.func_type_of(ty)
+  f := b.peek(0)
+  b = check_null(b, f).drop_operands(1)
+  args := b.top(params.len())
+  call(b.drop_operands(args.len()), .Closure(f), args, results)
+}
+
+pub fn by_value_at_the_end(p: Program, b: Making, ty: String) Making {
+  (params, _) := p.objects.types.func_type_of(ty)
+  f := b.peek(0)
+  b = check_null(b, f).drop_operands(1)
+  b.leave(.TailCall(.Closure(f), b.top(params.len())))
+}
+
+/// A function as a value: the address of its code. The collector does not follow it.
+pub fn as_value(p: Program, b: Making, sym: String) Result<Making, String> {
+  case (try called(p, sym)).callee {
+    .Known(_) => .Ok(
+      b
+        .push_op(.Int64, .AddressOf(sym))
+        .convert(.Reference, .AsReference)
+        .learn_top(.Ref(false, .Func)),
+    ),
+    _ => .Err("no support for ${sym} as a value, which is a function of C"),
+  }
+}
+
+/// All functions that a call can name, those of C with their symbols. What is made in place, like room for an object, calls some more.
+pub fn signatures(linked: LinkedModule) Dict<String, Signature> {
+  out: Dict<String, Signature> = Dict.new()
+  signature := fn(params: Vector<ValType>, results: Vector<ValType>) { Signature.{
+    params: params.map(kind_of),
+    results: results.map(kind_of),
+  } }
+  for f in linked.funcs {
+    s := signature(f.params, f.results)
+    out[f.name] = s
+    if is_in_c(f.name) {
+      out[of_c(f.name)] = s
+    }
+  }
+  for imp in linked.imports {
+    out[of_c(host_name(imp))] = signature(imp.params, imp.results)
+  }
+  out[of_c("tw_allocate_slowly")] = .{ params: [.Int64], results: [.Reference] }
+  out[of_c("new_array_filled")] = .{
+    params: [.Int64, .Int64, .Int64, .Int32],
+    results: [.Reference],
+  }
+  out[of_c("new_array_from_data")] = .{
+    params: [.Int64, .Int64, .Int64, .Int64, .Int32, .Int32],
+    results: [.Reference],
+  }
+  out[of_c("copy_array")] = .{
+    params: [.Int64, .Reference, .Int32, .Reference, .Int32, .Int32],
+    results: [],
+  }
+  out
+}
