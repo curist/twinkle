@@ -35,6 +35,8 @@ BUILDS = {
     'one range': ['-O2', '-DTW_THREADS=1', ONE, SMALL, *LOOKS],
     'one range, -O0': ['-O0', '-DTW_THREADS=1', ONE, SMALL, *LOOKS],
     'two ranges, 8 threads': ['-O2', '-DTW_THREADS=8', '-DTW_RANGES=2', SMALL, *LOOKS],
+    # Each call of the system takes long, and another thread runs tasks in the meantime.
+    'two ranges, 3 threads, long calls': ['-O2', '-DTW_THREADS=3', '-DTW_RANGES=2', '-DTW_LONG_CALLS', SMALL, *LOOKS],
 }
 if 'check' in check.BUILDS:
     BUILDS['sanitizers'] = ['--check', '--strip-debug', '-DTW_THREADS=1', ONE]

@@ -1,6 +1,6 @@
 # Long calls
 
-**Status:** agreed, nothing of it is built yet. It belongs to [Tasks on several threads](parallel-tasks.md) and [Calling C](calling-c.md), and comes after shared stacks ([lighter-tasks.md](../plans/lighter-tasks.md)).
+**Status:** agreed. [Step 1](#steps) is built: another thread takes over. Calls still run on the stack of their task and keep its range. It belongs to [Tasks on several threads](parallel-tasks.md) and [Calling C](calling-c.md), and comes after shared stacks ([lighter-tasks.md](../plans/lighter-tasks.md)).
 
 **A call** here is one into the system or a C library that may wait: files, output, starting a program, functions of C. Waiting for channels, tasks, time, input and connections is none: there the task leaves its thread already.
 
@@ -154,9 +154,31 @@ Each one is useful alone, and has its tests first.
 | 4 | **Threads end** when many rest | A thousand long calls at once, then none: threads and memory go back | One ends while it is called |
 | 5 | A task tied to a thread, callbacks | When a library needs them | |
 
-The tests of step 1 are there: `tools/native/long_call_check.py`. With one place they fail today, and say that a task is ready while all threads are in calls. The deliberate mistakes come with the code that they change.
+**Step 1 is built.** `tools/native/long_call_check.py` has its tests and mistakes, and `wake_model.py` tries all orders of the steps for a few places, threads and tasks. What is different from above, or not said there:
 
-Step 1 costs nothing for short calls: a word is read when the lock is taken anyway. Steps 2 and 3 have to be measured together, since 2 alone makes a short call dearer by the switch.
+- `tw_thread.lost_place` says that a thread may not run tasks. The word `doing` keeps its lock until step 3.
+- The watcher deletes the name of the function around the call when it has seen it. Each call writes it anew. So it knows the same call from the next one, and a call needs no number.
+- Whoever comes back always gives the task to the queue, also if a place is free. So there is one way back, not two.
+- If the system gives no more threads, that number is the limit from then on, with the same message as for 1000. A program that could run so far does not end because of a long call.
+- With `-DTW_TASK_SEED` no call is long yet. To choose some by chance needs an order for those that come back while others wait for a time, and that is not solved.
+
+**A short call costs no more:** about 285 instructions for one of C from Twinkle, 290 before. One more word is looked at, and a function call less makes up for it. `costs.txt` watches it.
+
+
+### Is 10 to 20 ms soon enough?
+
+Measured with 400 tasks, each of which makes two calls of C that only sleep. 10 processors, on a busy Mac, the shortest of three runs, in seconds:
+
+| One call takes | Before | Step 1 | Go 1.27 |
+| --- | --- | --- | --- |
+| 1 ms | 0.15 | 0.18 | 0.02 |
+| 5 ms | 0.49 | 0.49 | 0.03 |
+| 50 ms | 4.28 | 1.95 | 0.12 |
+
+So hangs are gone, but **many calls of a few ms still leave processors idle**, and with longer ones it takes 10 to 20 ms until the next 10 may begin. Go looks again after 20 µs as long as it finds something to do, and seldom otherwise.
+
+**Proposal:** the watcher looks for long calls more often while tasks are ready and all places are taken by calls, beginning with 50 µs and up to 10 ms if it finds nothing. Turns keep their 10 ms, so both need a time of their own. Before that, measure what more threads cost when calls read
+files, which mostly take some µs. Not built.
 
 ## Decided against
 

@@ -102,12 +102,12 @@ Nothing that exists today needs its stack kept.
 | Reading the input, waiting for a program that was started, looking up a name, connections, time, channels, tasks | No. The task leaves its thread and its range |
 
 **It is not excluded.** The call has its data on the stack of A, and B can only be at the same addresses. Which range a task gets does not help either: a new one never gets a range that is in use, but both may have shared it for long when one of them makes the call.
-A hang of this kind exists without shared ranges too, and more easily: when as many tasks are in such calls as there are threads, with one processor a single one. So a program must not rely on it in any case.
+It takes more than 1024 tasks, and just these two in one range.
 
 **It is not silent.** When a task has been ready for about 10 s and its range is in use by one that is in a single call all the time, the program says so on the error output, once, with the name of the function around the call. It cannot tell a call that takes long from one that never
 ends, so it goes on.
 
-[Long calls](../design/long-calls.md) is the design that excludes it: such a call gives up the range, and its place among the threads that run tasks. The second part matters more, since the same hang exists without shared ranges, when all threads are in long calls.
+[Long calls](../design/long-calls.md) is the design that excludes it: such a call gives up its place among the threads that run tasks, and the range. The first part is built. It matters more, since that hang came without shared ranges too. The range is the next step.
 
 ## Instead of this
 
@@ -116,6 +116,6 @@ ends, so it goes on.
 ## Open
 
 - Whether 1024 is right: measure the times above on a quiet machine, also with 4096.
-- [Long calls](../design/long-calls.md): the design is there, nothing of it is built.
+- [Long calls](../design/long-calls.md): the first step is built, the stack of the task still keeps its range during a call.
 - One lock is around all queues. With all processors, 50,000 tasks that are woken at once need more processor time than in Go (about 10 µs against 4 each, on the busy machine).
 - With thousands of connections `poll` takes nearly all of the time, before and now ([speed](native-speed.md)).

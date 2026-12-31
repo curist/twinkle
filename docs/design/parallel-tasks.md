@@ -270,11 +270,11 @@ bytes in reserve belong to the thread (`tw_thread`). The loop has such a stack t
 | Question | Answer |
 | --- | --- |
 | A task is woken before it has left its stack | It goes to the loop *with* the lock. The loop releases it when all registers are saved |
-| Threads | The first spawn starts one, further ones when something is ready and nobody idle, up to the limit. They are never ended. Each has its own small stack for signals |
+| Threads | The first spawn starts one, further ones when something is ready and nobody idle, up to the limit, and one more for each that is in a long call. They are never ended. Each has its own small stack for signals |
 | Idle threads | Wait on a condition variable. One of them asks the system about time, input, connections and programs for all, and a pipe wakes it |
 | A connection is closed while a thread waits for the system | That thread may still ask about its number. On macOS `close` then does not come back before the other thread has stopped asking, and on Linux the number could be that of another connection meanwhile. So it is told, closes the number when it has come back, and wakes the task that closes. Nothing that can wait is called with the lock |
 | End of a turn | A **watcher** thread looks every 10 ms whether something has waited so long while all are busy, and sets the word of whoever runs longest. Like `sysmon` in Go. It sleeps when nothing waits |
-| Long calls | A call into C or the system keeps its thread, and the stack of its task. [Long calls](long-calls.md) is the design for another thread to take over |
+| Long calls | After one full round of the watcher in the same call, 10 to 20 ms, a thread loses its **place**, the right to run tasks, and another thread gets it. The task stays with its call, keeps its stack there, and afterwards waits for its next turn. See [Long calls](long-calls.md) |
 | Time and connections while somebody is always ready | A thread asks the system when nobody is ready. If that did not happen for a whole round of the watcher, everything goes on that is due by then, at once and behind the tasks that are ready. So sleepers do not wait until tasks with short turns are done with each other, and those do not wait longer than for one such look. A yield lets only one go on, as on Wasm |
 | Deadlock | With the lock: nobody runs, is ready, sleeps, reads or is outside. The same two messages. The trace is the one of the task that stopped last among those that still wait |
 | Error at the top level, `proc.exit` | Ends the program at once, also in the middle of other tasks. The first thread that wants to end the program does, and nobody else prints from then on. The others are not stopped |
@@ -283,7 +283,7 @@ bytes in reserve belong to the thread (`tw_thread`). The loop has such a stack t
 | Stacks | Who has which range is behind the lock. Copies are made without it, by the thread that uses the range (`twinkle_ranges.c`) |
 | Order | Woken tasks go to the end of the queue. No `runnext`, until measured |
 | Objects | Whoever has the lock makes none, and passes no check: who waits for the lock counts as running, so a stop would never come. The failure of a task is made before the lock is taken |
-| Files, programs, C libraries | The thread is "outside" during the call, so it does not hold up a collection. It still counts as one of the threads that run tasks: if all of them are in long calls, other tasks wait, and Go would start one more |
+| Files, programs, C libraries | The thread is "outside" during the call, so it does not hold up a collection. If it takes long, another thread runs the other tasks |
 | Files that a program inherits | New files are closed at `exec`. Where the system cannot do that in one step, making such a file and starting a program have a lock of their own |
 
 **Number of threads:** always the number of processors that the process may use, and the limit of the container, as with memory. There is no flag and no variable for it, so there is one way in which programs run.
@@ -293,9 +293,7 @@ bytes in reserve belong to the thread (`tw_thread`). The loop has such a stack t
 
 ### Known limits
 
-- **Long calls.** While all threads are in calls into the system or of C functions, no other task runs. If one of these calls can only end after another task has done something, the program waits for ever. With one processor two tasks at both ends
-  of a named pipe are enough. This is no deadlock for the runtime, since the threads are busy. Go gives the processor to another thread when a call takes long. For this the watcher would have to start one more thread, and `worker_count`
-  would have to leave out those that are outside.
+- **Long calls** keep the stack of their task where it is. With more than 1024 tasks two can have the same place for it, and then one waits while the other is in a call. If that call waits for this very task, both wait for ever, and the program says so after about 10 s. [Step 2](long-calls.md#steps) removes that.
 - **`Cell.update` with a long function** can lose again and again against short ones. One of them always gets on, but that need not be this one.
 - **Trees of tasks run level by level,** since a new task goes to the end of the queue. If each task starts two and awaits them, all tasks of a level have a stack at the same time: 4096 with 12 levels, where depth first would need
   some for each thread. A queue for each thread that takes the newest first would change this, and also the order that programs see.

@@ -440,7 +440,7 @@ static void make_alarm(void) {
 
 // Waits without the lock, for up to `ms`. The answers are in the copy.
 static __attribute__((noinline)) int wait_for_system(int ms, uint64_t until, int *error) {
-  bool has_alarm = tw_has_other_threads();
+  bool has_alarm = alarm_pipe[0] >= 0;
   uint32_t count = source_count;
   if (asker.room <= count) {
     asker.room = 2 * count + 1;

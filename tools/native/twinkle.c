@@ -18,9 +18,7 @@ uint64_t tw_allocations;
 uint64_t tw_allocated;
 #endif
 
-static struct tw_thread *ends;
-
-bool tw_ends_program(const struct tw_thread *thread) { return thread && __atomic_load_n(&ends, __ATOMIC_ACQUIRE) == thread; }
+struct tw_thread *tw_ends;
 
 #ifdef TW_CHECK_STOPS
 void tw_check_ends(void) {
@@ -30,7 +28,7 @@ void tw_check_ends(void) {
 
 void tw_only_one_ends(void) {
   struct tw_thread *me = TW_STATE->room.thread, *nobody = 0;
-  if (__atomic_compare_exchange_n(&ends, &nobody, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+  if (__atomic_compare_exchange_n(&tw_ends, &nobody, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
     tw_keep_output();
     return;
   }

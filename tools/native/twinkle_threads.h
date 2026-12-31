@@ -43,6 +43,10 @@ struct tw_thread {
   pthread_mutex_t bed;
   pthread_cond_t called_up;
   bool is_called;
+  // The task here is in a long call, and its thread may not go on with it afterwards before it has a place again (`tw_take_place`). For who has the lock
+  // of the scheduler, and others who set it have `tw_heap_lock` as well.
+  bool lost_place;
+  const char *long_call; // the function around the call that somebody has seen already (twinkle_turns.c), or null
   char *fault_stack; // for `tw_handle_faults`
   volatile sig_atomic_t handles_fault;
   void *loop; // where its loop stopped (twinkle_loop.c)
@@ -104,7 +108,7 @@ TW_INLINE void tw_stand_still(void) {
 }
 
 // Around a call that may wait, both in the same function. In between the thread touches no object. `errno` has to be read
-// before the second one.
+// before the second one. If the call was long, that one ends the turn of the task, and it may go on in another thread.
 uint64_t tw_outside_from(uint64_t *registers, char *place);
 TW_INLINE void tw_outside_begin_in(const char *function) {
   __atomic_store_n(&TW_STATE->room.thread->calls_from, function, __ATOMIC_RELAXED);
@@ -112,6 +116,13 @@ TW_INLINE void tw_outside_begin_in(const char *function) {
 }
 #define tw_outside_begin() tw_outside_begin_in(__func__)
 void tw_outside_end(void);
+// For who has the lock of the scheduler, and knows that a task has its turn in this thread: another thread may run others in its place, if it is in a call
+// now. False if not. See twinkle_loop.c, which has the next one too: the thread is back from a call, and has no place.
+bool tw_take_place(struct tw_thread *thread);
+void tw_come_back(void);
+#ifdef TW_LONG_CALLS
+void tw_lose_place(void); // before a call, which counts as long at once
+#endif
 // The same for a call that reads the bytes of an object. When they have been handed on, no register and no place on the stack that the collector
 // knows need lead to the object any more.
 TW_INLINE void tw_outside_begin_with_in(const void *bytes, const char *function) {
@@ -128,6 +139,8 @@ TW_INLINE void tw_outside_begin_with_in(const void *bytes, const char *function)
 // calls another thread, if there is something for it to do. Each function that needs the lock says so with `tw_check_tasks`.
 void tw_lock_tasks(void);
 void tw_unlock_tasks(void);
+// The same for a thread of the runtime that has no `tw_state`, and took the lock itself.
+void tw_unlock_without_state(void);
 
 // ── Checks for tests ──────────────────────────────────────────────────────────────────────
 

@@ -7,6 +7,7 @@
 503,540,060	instructions	the same program again, twk alone
 201,176	bytes	hello
 14,582,226	instructions	hello
+285,000,000	instructions	a million short calls of C
 12,097,192	bytes	the compiler
 10,282,717,589	instructions	the compiler checks itself
 46,306,462,564	instructions	the compiler builds itself for Wasm

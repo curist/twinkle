@@ -2,9 +2,11 @@
 //
 //   long_calls CASE       prints `ok`, or what is wrong
 //
-// Built with -DTW_LONG_CALLS, so each call is long at once, and with a number of places, `TW_THREADS`. Nothing here waits for a time: a call that waits looks whether
-// there is a thread at all that could run the others, and ends the program if not.
+// Built with a number of places, `TW_THREADS`. With -DTW_LONG_CALLS each call is long at once. Without it, a call lets those rounds of the watcher pass itself
+// that make it long. So nothing here waits for a time: a call that waits looks whether there is a thread at all that could run the others, and ends the program if not.
 #include "twinkle_scheduler.h"
+
+#include "twinkle_turns.h"
 
 #include <fcntl.h>
 #include <sched.h>
@@ -51,6 +53,13 @@ static void run_ends(void) { ADD(running, -1); }
 
 // Every thread that could give turns is in a call here, and somebody is ready.
 static void look_for_others(void) {
+#ifndef TW_LONG_CALLS
+  for (int i = 0; i < 2; i++) {
+    pthread_mutex_lock(&tw_tasks.lock);
+    tw_look_at_turns();
+    tw_unlock_without_state();
+  }
+#endif
   pthread_mutex_lock(&tw_tasks.lock);
   uint32_t idle = 0;
   for (struct tw_thread *t = tw_tasks.idle; t; t = t->next_idle) idle++;
@@ -134,11 +143,43 @@ static void collects(int me) {
   SET(went_on, 1);
 }
 
+// The call is the last thing that happens in the program: all other threads are idle, and nobody has a place.
+static bool all_rest(void) {
+  pthread_mutex_lock(&tw_tasks.lock);
+  bool rest = !tw_tasks.busy;
+  pthread_mutex_unlock(&tw_tasks.lock);
+  return rest;
+}
+static void alone(int me) {
+  if (me) SET(went_on, 1);
+  else CALL(UNTIL(GET(went_on) && all_rest()));
+}
+
+// There can be no more threads, with -DTW_MOST_THREADS=3. The calls end when all of them are in one, and the program has said it.
+static bool said_it(void) {
+  static bool too_many;
+  pthread_mutex_lock(&tw_tasks.lock);
+  bool now = tw_tasks.too_many, said = too_many && !now;
+  too_many |= now;
+  pthread_mutex_unlock(&tw_tasks.lock);
+  return said;
+}
+static void limit(int me) {
+#ifdef TW_MOST_THREADS
+  CALL(while (!GET(went_on)) {
+    if (tw_tasks.worker_count > TW_MOST_THREADS) wrong("there are more threads than there may be");
+    if (GET(in_calls) == TW_MOST_THREADS && said_it()) SET(went_on, 1);
+    sched_yield();
+  });
+#endif
+}
+
 static const struct {
   const char *name;
   void (*work)(int);
   int tasks;
-} cases[] = {{"pipe", pipe_ends, 2}, {"as_many", as_many, PLACES + 1}, {"calculate", calculate, 4}, {"many", many, 40}, {"collects", collects, 2}};
+} cases[] = {{"pipe", pipe_ends, 2}, {"as_many", as_many, PLACES + 1}, {"calculate", calculate, 4}, {"many", many, 40}, {"collects", collects, 2}, {"alone", alone, 2},
+             {"limit", limit, 8}};
 static int chosen = -1;
 
 static tw_ref work(tw_ref number) {

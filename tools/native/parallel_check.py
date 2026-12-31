@@ -69,15 +69,17 @@ BUILDS = {
     '8 threads': ['-O2', '-DTW_THREADS=8', '-DTW_COUNT_TURNS', SMALL_STACKS, *LOOKS],
     # Nearly each turn moves a stack, and who waits is often in the line of a range (twinkle_ranges.c).
     'shared stacks': ['-O2', '-DTW_THREADS=8', '-DTW_RANGES=3', '-DTW_COUNT_TURNS', SMALL_STACKS, *LOOKS],
+    # Each call of the system or of C takes long, so another thread runs tasks in the meantime (docs/design/long-calls.md).
+    'long calls': ['-O2', '-DTW_THREADS=8', '-DTW_LONG_CALLS', SMALL_STACKS, *LOOKS],
     'as many as a program has': ['-O2'],
     'owners of numbers': ['-O2', '-DTW_THREADS=8', *LOOKS, f'-include{HERE}/system/numbers.h'],
 }
 # Which of them each program has. A random one is there for what nobody thought of, and needs little.
 HAS = {'meet': ['one thread', '3 threads', '8 threads', 'shared stacks', 'as many as a program has', 'thread sanitizer'],
-       'outside': ['8 threads', 'shared stacks', 'as many as a program has', 'owners of numbers', 'thread sanitizer'],
-       'many': ['8 threads', 'shared stacks', 'thread sanitizer'],
-       'web': ['owners of numbers', 'as many as a program has', 'thread sanitizer'], 'example': ['8 threads', 'thread sanitizer'],
-       'ends': ['8 threads', 'shared stacks', 'thread sanitizer'], 'random': ['3 threads', 'shared stacks', 'thread sanitizer']}
+       'outside': ['8 threads', 'shared stacks', 'long calls', 'as many as a program has', 'owners of numbers', 'thread sanitizer'],
+       'many': ['8 threads', 'shared stacks', 'long calls', 'thread sanitizer'],
+       'web': ['owners of numbers', 'long calls', 'as many as a program has', 'thread sanitizer'], 'example': ['8 threads', 'thread sanitizer'],
+       'ends': ['8 threads', 'shared stacks', 'long calls', 'thread sanitizer'], 'random': ['3 threads', 'shared stacks', 'long calls', 'thread sanitizer']}
 # How often the tests of the web server run. One of them checks collections, and has no long strings.
 WEB_RUNS = 5
 # Not for build.sh. A stack of a task has more memory of the sanitizer beside it than a program can have for some thousand of them.
@@ -100,10 +102,10 @@ MISTAKES = [
      r'#ifdef TW_CHECK_STOPS\n  idle->was_woken = true;\n#endif\n  pthread_cond_signal\(&idle->called_up\);', '', 'a thread was called, and nobody woke it'),
     ('who calls a thread does not count it', '8 threads', 'little room', LOOP, r'\n      tw_tasks\.busy\+\+;', '',
      'the number of threads that have something to do is wrong'),
-    ('an idle thread still counts', '8 threads', 'little room', LOOP, r'\n  tw_tasks\.busy--;', '', 'the number of threads that have something to do is wrong'),
-    ('everybody is called for the same task', '8 threads', 'little room', LOOP, r'!tw_tasks\.somebody_comes && ', '', 'two threads were called at once'),
+    ('an idle thread still counts', '8 threads', 'little room', LOOP, r'(check_threads\(\);)\n  tw_tasks\.busy--;', r'\1', 'the number of threads that have something to do is wrong'),
+    ('everybody is called for the same task', '8 threads', 'little room', LOOP, r'!tw_tasks\.somebody_comes && (tw_tasks\.busy < )', r'\1', 'two threads were called at once'),
     ('a woken task is in no queue', '8 threads', 'little room', SHARED, r'(t->state = READY;\n)  add\(&tw_tasks\.ready, t\);', r'\1', 'deadlock'),
-    ('nobody starts another thread', '8 threads', 'work', LOOP, r'most_workers = [^;]*;', 'most_workers = 1;', 'there was only one thread'),
+    ('nobody starts another thread', '8 threads', 'work', LOOP, r'most_places = [^;]*;', 'most_places = 1;', 'there was only one thread'),
     # Outside. The program is outside.tw.
     ('reading a file holds up all others', '8 threads', 'files', 'twinkle_host.h', r'TW_OUTSIDE\(tw_read_file\(path, bytes, length\)\)', 'tw_read_file(path, bytes, length)',
      'has not said that it is outside'),
@@ -209,7 +211,7 @@ def main():
             command = [f'{here}/build.sh', f'{here}/c', '-o', exe, *BUILDS.get(how, [])]
             if how == SANITIZER:
                 command = ['clang', '-std=gnu23', '-O1', '-g', '-w', '-fsanitize=thread', '-ffp-contract=off', '-fno-strict-aliasing',
-                           '-fsigned-char', '-DTW_THREADS=6', '-DTW_RANGES=3', SMALL_STACKS, *LOOKS, f'-I{here}',
+                           '-fsigned-char', '-DTW_THREADS=6', '-DTW_RANGES=3', '-DTW_LONG_CALLS', SMALL_STACKS, *LOOKS, f'-I{here}',
                            *(f'{here}/c/{f}' for f in written[program] if f.endswith('.c')), *(f'{here}/{f}' for f in RUNTIME if f.endswith('.c')),
                            '-lm', '-o', exe]
             built = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'TWK': args.twk})

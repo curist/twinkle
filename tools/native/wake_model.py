@@ -3,12 +3,14 @@
 threads see only some of these orders.
 
 What happens while a thread has the lock of the scheduler is one step, since nobody else sees anything of it. What it does without the lock are single
-steps: calling an idle thread, starting one, writing into the pipe, waiting for the system. The tasks do anything in any order: wake
-another one, wait for one or for the system, end the wait of another one, end. In each state:
+steps: calling an idle thread, starting one, writing into the pipe, waiting for the system, a call. The tasks do anything in any order: wake
+another one, wait for one or for the system, end the wait of another one, begin a call, end. The watcher takes the place of a thread in a call whenever somebody
+could use it. In each state:
 
   - if a task is ready or waits for the system, and a thread could care for it, then somebody is on the way
   - the system is asked about everything that somebody waits for, or whoever asks is about to be told
   - whoever has closed something that the system is asked about hears when that is over
+  - no more threads run tasks than there are places
   - the program ends only when nobody can go on any more, and then it does
 
 There is no time in it, no seed, no output and nobody who ends turns. The mistakes have to be found too.
@@ -18,7 +20,7 @@ model still does the same as they do, change it if not, and write down the new n
 
     tools/native/wake_model.py
 
-Needs about 5 s of processor time.
+Needs about 12 s of processor time.
 """
 import hashlib
 import itertools
@@ -30,29 +32,33 @@ from check import HERE
 
 # The functions that this copies, and the hash of their text without comments and spaces.
 COPIED = {
-    'twinkle_loop.c': ['void tw_unlock_tasks', 'static void be_idle', 'static _Noreturn void give_turns', 'static _Noreturn void other_loop'],
+    'twinkle_loop.c': ['TW_INLINE struct coming who_comes', 'static void call_who_comes', 'void tw_unlock_tasks', 'void tw_unlock_without_state', 'void tw_come_back', 'static void rest', 'static void be_idle', 'static void find_place', 'static _Noreturn void give_turns', 'static _Noreturn void other_loop'],
     'twinkle_wait.c': ['static bool needs_somebody', 'static void make_alarm', 'static __attribute__((noinline)) int wait_for_system',
                        'static void ask_the_system', 'static void look_outside', 'bool tw_close', 'static void close_late', 'static bool must_be_told', 'static void tell'],
 }
-KNOWN = '51769c516e05fd14'
-# Threads and tasks.
-SIZES = [(2, 4), (3, 3)]
-# The number of threads and tasks that show it, and what is found.
+KNOWN = 'ce639be7f720ccb3'
+# Places, threads and tasks.
+SIZES = [(2, 2, 4), (3, 3, 3), (1, 2, 3), (1, 3, 3), (2, 3, 3)]
+# The number of places, threads and tasks that show it, and what is found.
 MISTAKES = {
-    'nobody looks whether somebody still waits after the pipe is made': (2, 3, 'nobody can go on'),
-    'who asks the system is not told that a task is ready': (2, 3, 'a task is ready'),
-    'who asks the system is not told about a new question': (2, 3, 'something is to be closed'),
-    'the thread that was called does not say that it is there': (2, 3, 'a task is ready'),
-    'an idle thread still counts': (2, 3, 'nobody can go on'),
+    'nobody looks whether somebody still waits after the pipe is made': (2, 2, 3, 'nobody can go on'),
+    'who asks the system is not told that a task is ready': (2, 2, 3, 'a task is ready'),
+    'who asks the system is not told about a new question': (2, 2, 3, 'something is to be closed'),
+    'the thread that was called does not say that it is there': (2, 2, 3, 'a task is ready'),
+    'an idle thread still counts': (2, 2, 3, 'nobody can go on'),
+    'the watcher calls nobody': (1, 2, 3, 'a task is ready'),
+    'who comes back takes a place that is not free': (1, 2, 3, 'more threads run tasks'),
+    'nobody asks at the end whether somebody is in a call': (1, 2, 3, 'the program ends too early'),
 }
-NO_LOOK_AFTER_PIPE, NO_ALL_WORK, NO_NEW_QUESTION, STILL_COMES, IDLE_COUNTS = MISTAKES
+NO_LOOK_AFTER_PIPE, NO_ALL_WORK, NO_NEW_QUESTION, STILL_COMES, IDLE_COUNTS, WATCHER_CALLS_NOBODY, NO_FREE_PLACE, ENDS_IN_CALL = MISTAKES
 
 # `tasks` has a letter for each: r ready, c waits for another one, o waits for the system, h has a turn, e has ended, n is not there yet,
 # p has closed what the thread in `poll` asks for, and waits until that one has come back.
 # `asked` are those that the thread in `poll` asks for, and `pipe` whether there is something to read for it. The others are called
 # as in the C files.
-State = namedtuple('State', 'tasks threads idle comes busy count waits too_little told asked pipe has_pipe')
-# `at`: - not started, S starts, T gives a turn to `task`, I idle, A makes the pipe, P in `poll`. `todo` comes before that, without the lock.
+State = namedtuple('State', 'tasks threads idle comes busy away count waits too_little told asked pipe has_pipe')
+# `at`: - not started, S starts, T gives a turn to `task`, I idle, A makes the pipe, P in `poll`, C is in a call of `task`, L the same
+# without a place, W is the watcher, the last one. `todo` comes before that, without the lock.
 Thread = namedtuple('Thread', 'at task todo called')
 END = 'the end'
 
@@ -70,10 +76,10 @@ def with_thread(s, i, **what):
 
 
 class Model:
-    def __init__(self, threads, tasks, mistake=None):
-        self.most, self.mistake = threads, mistake
-        self.first = State('h' + 'n' * (tasks - 1), (Thread('T', 0, (), False),) + (Thread('-', None, (), False),) * (threads - 1),
-                           (), False, 1, 1, False, False, False, frozenset(), False, False)
+    def __init__(self, places, threads, tasks, mistake=None):
+        self.places, self.most, self.mistake = places, threads, mistake
+        self.first = State('h' + 'n' * (tasks - 1), (Thread('T', 0, (), False),) + (Thread('-', None, (), False),) * (threads - 1) + (Thread('W', None, (), False),),
+                           (), False, 1, 0, 1, False, False, False, frozenset(), False, False)
 
     @staticmethod
     def needs_somebody(s):
@@ -81,16 +87,15 @@ class Model:
 
     def unlock(self, s, i, **then):
         """tw_unlock_tasks. The thread goes on with `then` when it has done what is left without the lock."""
-        todo, all_work = [], False
-        if not s.comes and ('r' in s.tasks or self.needs_somebody(s)):
+        todo = []
+        all_work = not s.comes and s.busy == self.places and 'r' in s.tasks and self.mistake != NO_ALL_WORK
+        if not s.comes and s.busy < self.places and ('r' in s.tasks or self.needs_somebody(s)):
             if s.idle:
                 todo.append(('call', s.idle[0]))
                 s = s._replace(idle=s.idle[1:])
             elif s.count < self.most:
                 todo.append(('start', s.count))
                 s = s._replace(count=s.count + 1)
-            else:
-                all_work = 'r' in s.tasks and self.mistake != NO_ALL_WORK
             if todo:
                 s = s._replace(comes=True, busy=s.busy + 1)
         if s.waits and not s.told and (all_work or (s.too_little and self.mistake != NO_NEW_QUESTION)):
@@ -119,18 +124,27 @@ class Model:
                         yield from self.give_turn(woken, i)
         elif self.needs_somebody(s):
             yield from self.ask_the_system(s, i)
-        elif s.busy == 1:
+        elif s.busy == 1 and (not s.away or self.mistake == ENDS_IN_CALL):
             if set(s.tasks) & set('horp'):
                 raise Wrong('the program ends too early')
-            if any(x.at not in 'I-' for k, x in enumerate(s.threads) if k != i):
+            if any(x.at not in 'I-W' for k, x in enumerate(s.threads) if k != i):
                 raise Wrong('the program ends while another thread does something')
             yield END
         else:
-            s = s._replace(idle=(i,) + s.idle, busy=s.busy - (self.mistake != IDLE_COUNTS))
-            yield self.unlock(s, i, at='I', task=None)
+            yield self.rest(s._replace(busy=s.busy - (self.mistake != IDLE_COUNTS)), i)
+
+    def rest(self, s, i):
+        return self.unlock(s._replace(idle=(i,) + s.idle), i, at='I', task=None)
+
+    def come_back(self, s, i, me):
+        s = with_thread(with_task(s, me, 'r')._replace(away=s.away - 1), i, task=None)
+        if s.busy < self.places or self.mistake == NO_FREE_PLACE:
+            yield from self.give_turns(s._replace(busy=s.busy + 1), i)
+        else:
+            yield self.rest(s, i)
 
     def ask_the_system(self, s, i):
-        if not s.has_pipe:
+        if not s.has_pipe and (self.places > 1 or s.count > 1):
             s = self.unlock(s._replace(waits=True, told=True), i, at='A', task=None)
             yield s._replace(has_pipe=True)
         elif 'r' in s.tasks:
@@ -177,6 +191,8 @@ class Model:
             if x.todo:
                 (what, other), after = x.todo[0], with_thread(s, i, todo=x.todo[1:])
                 if what == 'tell':
+                    if not s.has_pipe:
+                        raise Wrong('somebody writes into a pipe that is not there')
                     yield after._replace(pipe=True)
                 else:
                     yield with_thread(after, other, **({'called': True} if what == 'call' else {'at': 'S'}))
@@ -196,9 +212,20 @@ class Model:
                         yield from self.after_poll(s, i, t)
             elif x.at == 'T':
                 yield from self.turn(s, i, x.task)
+                yield with_thread(s, i, at='C')
+            elif x.at == 'C':
+                yield with_thread(s, i, at='T')
+                watcher = len(s.threads) - 1
+                if not s.threads[watcher].todo and ('r' in s.tasks or self.needs_somebody(s)):
+                    taken = with_thread(s._replace(busy=s.busy - 1, away=s.away + 1), i, at='L')
+                    yield taken if self.mistake == WATCHER_CALLS_NOBODY else self.unlock(taken, watcher)
+            elif x.at == 'L':
+                yield from self.come_back(s, i, x.task)
 
     def look_at(self, s):
-        is_free = s.idle or s.count < self.most or any(x.at == 'P' for x in s.threads)
+        if sum(x.at in 'TC' for x in s.threads) > self.places:
+            raise Wrong('more threads run tasks than there are places')
+        is_free = (s.busy < self.places and (s.idle or s.count < self.most)) or any(x.at == 'P' for x in s.threads)
         comes = any(x.todo or x.at in 'SA' or x.called for x in s.threads) or (s.pipe and s.waits)
         if not is_free or comes:
             return
@@ -259,11 +286,11 @@ def main():
 
     now = hashlib.sha256(text_of_the_copied().encode()).hexdigest()[:16]
     report('the model is that of the C files', now != KNOWN and f'They have changed. See the start of this file. The new number is {now}')
-    for threads, tasks in SIZES:
-        states, wrong, way = Model(threads, tasks).run()
-        report(f'{threads} threads, {tasks} tasks, {states} states', wrong and '\n'.join([wrong, *map(str, way)]))
-    for name, (threads, tasks, wanted) in MISTAKES.items():
-        _, wrong, _ = Model(threads, tasks, name).run()
+    for places, threads, tasks in SIZES:
+        states, wrong, way = Model(places, threads, tasks).run()
+        report(f'places: {places}, {threads} threads, {tasks} tasks, {states} states', wrong and '\n'.join([wrong, *map(str, way)]))
+    for name, (places, threads, tasks, wanted) in MISTAKES.items():
+        _, wrong, _ = Model(places, threads, tasks, name).run()
         report(f'mistake found: {name}', None if wrong and wrong.startswith(wanted) else f'found: {wrong}')
     print(f'{failed} failed')
     return 1 if failed else 0

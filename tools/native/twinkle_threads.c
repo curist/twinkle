@@ -194,6 +194,12 @@ uint64_t tw_outside_from(uint64_t *registers, char *place) {
   // It may have this lock already, and there is no collection any more that it could hold up.
   if (tw_ends_program(me)) return 0;
   me->place = place;
+#ifdef TW_CHECK_STOPS
+  if (me->lost_place) tw_wrong("a task runs, and its thread has no place");
+#endif
+#ifdef TW_LONG_CALLS
+  if (TW_STATE->task) tw_lose_place();
+#endif
   lock();
   does(me, TW_IS_OUTSIDE);
   unlock();
@@ -206,5 +212,19 @@ void tw_outside_end(void) {
   lock();
   wait_until_others_go_on(me);
   me->reads = 0; // not before, since the collector may look at it
+  if (TW_UNLIKELY(me->lost_place)) {
+    unlock();
+    tw_come_back();
+    return;
+  }
   unlock();
+}
+
+bool tw_take_place(struct tw_thread *t) {
+  // Nobody waits for the lock of the scheduler while all stand still, so whoever has it may wait for this one.
+  lock();
+  bool takes = t->doing == TW_IS_OUTSIDE && !t->lost_place;
+  if (takes) t->lost_place = true;
+  unlock();
+  return takes;
 }

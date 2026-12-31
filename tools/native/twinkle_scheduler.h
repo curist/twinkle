@@ -83,6 +83,8 @@ extern struct tw_tasks {
   // All that give turns, how many they are, how many of them are not idle, and those that are.
   struct tw_thread *workers, *idle;
   uint32_t worker_count, busy;
+  uint32_t away; // are in a long call. They are not idle, and do not count as busy
+  bool too_many; // another thread should have come, and there may be no more
   // One was called because there is something to do, and has not looked yet what it is. Until then nobody else is.
   bool somebody_comes;
   struct tw_queue ready;
@@ -118,6 +120,9 @@ static void *resized(void *old, size_t size) {
 
 static void add(struct tw_queue *q, struct task *t) {
   tw_check_tasks();
+#ifdef TW_CHECK_STOPS
+  if (q->last == t) tw_wrong("a task gets a turn before it has stopped, since it is in a queue twice");
+#endif
   t->next = 0;
   if (q->last) q->last->next = t;
   else q->first = t;
