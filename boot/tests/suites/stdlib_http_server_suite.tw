@@ -249,6 +249,37 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "a server that stops does not wait for a client that takes a stream slowly",
+      fn() {
+        w := world(0)
+        writes: Channel<Bool> = Channel.new()
+        closed: Channel<Bool> = Channel.new()
+        slow := asking(fn() {}, Channel.bounded(9))
+        slow.write = fn(bytes, _) {
+          if String.from_utf8(bytes).unwrap().starts_with("HTTP/") {
+            return .Ok
+          }
+          _ := writes.send(true)
+          _ := closed.recv()
+          .Err(NetError.Closed)
+        }
+        slow.close = fn() { closed.close() }
+        endless: Handler = fn(_) {
+          http.stream(
+            "t/x",
+            fn(out) {
+              for out.send(['a']).is_ok() {}
+            },
+          )
+        }
+        s := server.start_on(w.host(), endless, limits(10))
+        _ := w.coming.send(slow)
+        _ := writes.recv()
+        try assert.equal(finish(w, s), 0)
+        .Ok
+      },
+    )
+    .test(
       "when the time is over, connections end, and the server says how much of the app still runs",
       fn() {
         w := world(1000000)

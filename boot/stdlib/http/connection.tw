@@ -207,7 +207,11 @@ fn send_stream(s: Serving, c: Connection, what: String, stream: Stream) Bool {
   }
 
   s.stopping.during(
-    fn() { finish(.Cut) },
+    fn() {
+      // The client may be one that takes nothing any more.
+      finish(.Cut)
+      c.close()
+    },
     fn() {
       producer := Task.spawn(fn() {
         done := s.work(what, fn() { stream.produce(pieces) })
