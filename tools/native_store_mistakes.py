@@ -61,7 +61,7 @@ MISTAKES = [
     ('the collector and what shows errors are taken for the same', BUILD, 'store.key([own.name, own.compiler])', 'store.key([own.compiler])'),
     # Texts that a build knows by their hash
     ('a text of the store is not compared with its hash', BUILD, 'if store.hash(text) == hash {', 'if true {'),
-    ('a text that is damaged or gone is made each time', BUILD, 'case b.make_files(own).find(', 'case own.files().find('),
+    ('a text that is damaged or gone is made each time', BUILD, 'case b.make_files(own).find(', 'case own.files().map(as_source).find('),
     ('a list with other hashes counts', BUILD, 'if store.hash(lines) != text.slice(0, end) {', 'if false {'),
     ('a file of the runtime has the hash of something else', RUNTIME, 'core_lib.hash(file).unwrap()', 'store.hash(file)'),
     ('debuggers get no lines', BUILD, 'table_name(path.stem(u.name)), b.debugger)', 'table_name(path.stem(u.name)), false)'),

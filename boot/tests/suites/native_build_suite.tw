@@ -44,7 +44,7 @@ compiler :=
   \\  if grep -q WRONG "$file"; then echo "$(dirname $ZIG_LOCAL_CACHE_DIR)/$file is no C" >&2; exit 1; fi
   \\  if grep -q UNFITTING "$file"; then echo "main.tw:2:3: error: too few arguments" >&2; exit 1; fi
   \\  if grep -q ODD "$file"; then echo "warning about $(dirname $ZIG_LOCAL_CACHE_DIR)/$file" >&2; fi
-  \\  if grep -q TOGETHER "$file"; then (cd "$here/.." && exec 3<>arrived 4<>go && echo >&3 && read _ <&4); fi
+  \\  if grep -q TOGETHER "$file"; then (cd "$here/.." && exec 3<>arrived 4<>go && echo >&3 && { [ -e opened ] || read _ <&4; }); fi
   \\  { echo "[$file]"; cat "$file"; } > "$out"
   \\elif [ "$what" = translate ]; then
   \\  { cat "$here/assembly"; cat "$file"; } > "$out"
@@ -116,11 +116,11 @@ own := [
 ]
 
 // Holds each build at a file that says TOGETHER, where half an object is there, until all `builds` have come. One that
-// ends says so with `left`, so that the others never wait for it.
+// ends says so with `left`, so that the others never wait for it. Whoever comes later than these goes on at once.
 fn meet(p: Place, builds: Int) Result<Void, String> {
   p.sh(
     \\mkfifo arrived go && exec 3<>arrived 4<>go
-    \\{ for i in $(seq ${builds}); do read _ <&3; done; for i in $(seq ${builds}); do echo >&4; done; } >/dev/null 2>&1 &
+    \\{ for i in $(seq ${builds}); do read _ <&3; done; touch opened; for i in $(seq ${builds}); do echo >&4; done; } >/dev/null 2>&1 &
     ,
   )
 }
