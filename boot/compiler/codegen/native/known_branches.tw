@@ -21,11 +21,17 @@ type Way = {
   Asks(Value, Question),
 }
 
+/// An answer can lead to the next question, so this goes on until none is left. Each time at least one block with a parameter is gone.
 pub fn without_known_branches(f: Function) Function {
   questions := questions_in(f)
-  if questions.len() == 0 {
-    return f
+  for questions.len() > 0 {
+    f = without(f, questions)
+    questions = questions_in(f)
   }
+  f
+}
+
+fn without(f: Function, questions: Dict<Int, Question>) Function {
   numbers := constants(f)
   ways: Vector<Way> = f.blocks.map(fn(b) { way_of(b.end, questions, numbers) })
 

@@ -100,8 +100,7 @@ d10083ff sub sp, sp, #32
 f9000bf3 str x19, [sp, #16]
 fd000fe8 str d8, [sp, #24]
 aa0003f3 mov x19, x0
-b4000040 cbz x0, #8
-14000008 b #32
+b5000100 cbnz x0, #32
 f90007e0 str x0, [sp, #8]
 94000000 bl #0
 f9400bf3 ldr x19, [sp, #16]

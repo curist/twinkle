@@ -11,7 +11,7 @@ use compiler.codegen.native.arm64.instructions.{
 }
 use compiler.codegen.native.objects.{place_in_state}
 use compiler.codegen.native.processor.{
-  Allocated, Fixup, FixupKind, Piece, Real, Register, real_registers,
+  Allocated, AllocatedBlock, Fixup, FixupKind, Piece, Real, Register, real_registers,
 }
 use compiler.codegen.native.ssa.{BlockId}
 use lib.source.span
@@ -33,6 +33,7 @@ pub fn encode(f: Allocated<Instruction>) Piece {
     )
   }
   order := order_of(f)
+  f = order.without_detours(f)
   starts := order.block_starts(f, frame)
   w := Writing.{ words: enter(frame), fixups: [], lines: [] }
   for b, i in f.blocks {
@@ -151,6 +152,37 @@ fn goes_on(o: BlockOrder, f: Allocated<Instruction>, i: Int) Int? {
   } else {
     .Some(to)
   }
+}
+
+/// Where a jump with a condition only skips the jump behind it, one with the opposite condition goes there at once.
+fn without_detours(o: BlockOrder, f: Allocated<Instruction>) Allocated<Instruction> {
+  f.blocks = collect b, i in f.blocks {
+    case o.goes_on(f, i).and_then(fn(_) { turned_around(b) }) {
+      .Some(turned) => if o.leads_to[turned.next.unwrap().id] == o.behind[i] {
+        turned
+      } else {
+        b
+      },
+      .None => b,
+    }
+  }
+  f
+}
+
+/// The same block with its two ways exchanged, if it ends with a jump that has a condition.
+fn turned_around(b: AllocatedBlock<Instruction>) AllocatedBlock<Instruction>? {
+  next := try b.next
+  (step, at) := try b.code.last()
+  (jump, to) := case step {
+    .Runs(i) => case i {
+      .JumpIf(c, to) => (Instruction.JumpIf(c.opposite(), next), to),
+      .JumpIfZero(size, a, to) => (.JumpIfNotZero(size, a, next), to),
+      .JumpIfNotZero(size, a, to) => (.JumpIfZero(size, a, next), to),
+      _ => return .None,
+    },
+    _ => return .None,
+  }
+  .Some(.{ code: b.code.drop_last().append((.Runs(jump), at)), next: .Some(to) })
 }
 
 fn block_starts(o: BlockOrder, f: Allocated<Instruction>, frame: Frame) Vector<Int> {

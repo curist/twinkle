@@ -215,8 +215,7 @@ function_text: Vector<String> = [
   "str x19, [sp, #16]",
   "str d8, [sp, #24]",
   "mov x19, x0",
-  "cbz x0, #8",
-  "b #32",
+  "cbnz x0, #32",
   "str x0, [sp, #8]",
   "bl #0",
   "ldr x19, [sp, #16]",
@@ -453,7 +452,7 @@ fn check_words(bytes: Vector<Byte>, texts: Vector<String>) Result<Void, String> 
 
 fn test_functions() Result<Void, String> {
   for expected in [
-    (function, function_text, "g 36, h 84"),
+    (function, function_text, "g 32, h 80"),
     (no_frame, no_frame_text, "global x 0, global x 4, c g 32"),
     (large_frame, large_frame_text, ""),
     (by_value, by_value_text, ""),
@@ -555,8 +554,36 @@ fn test_a_loop_that_does_nothing() Result<Void, String> {
     ],
   }
 
-  // cbz x0, #8 ; b #8 ; b #0 ; ret
-  assert.equal(encode(f).bytes, bytes_of([0xB4000040, 0x14000002, 0x14000000, 0xD65F03C0]))
+  // cbnz x0, #8 ; b #0 ; ret
+  assert.equal(encode(f).bytes, bytes_of([0xB5000040, 0x14000000, 0xD65F03C0]))
+}
+
+// A jump with a condition that leads to the next block, and then one to somewhere else: the opposite condition needs no second jump.
+fn test_no_jump_over_a_jump() Result<Void, String> {
+  x := Register.Fixed(general(3))
+  f := fn(jump: Instruction, next: Int) Vector<Int> {
+    block := fn(i: Instruction, next: BlockId?) AllocatedBlock<Instruction> {
+      .{ code: [(.Runs(i), span.unknown())], next }
+    }
+    blocks := [
+      block(jump, .Some(to(next))),
+      block(.Cmp(.X, x, x), .Some(to(3))),
+      block(.Cmp(.W, x, x), .Some(to(3))),
+      block(.Return([], 0), .None),
+    ]
+    encode(.{ name: "f", slots: 0, blocks }).bytes.map(fn(b) { b.to_int() })
+  }
+  for ways in [
+    (Instruction.JumpIf(.Lt, to(1)), Instruction.JumpIf(.Ge, to(2))),
+    (.JumpIfZero(.X, x, to(1)), .JumpIfNotZero(.X, x, to(2))),
+    (.JumpIfNotZero(.W, x, to(1)), .JumpIfZero(.W, x, to(2))),
+  ] {
+    (long, short) := ways
+    try assert.equal(f(long, 2), f(short, 1))
+  }
+
+  // Both ways lead further.
+  assert.equal(f(.JumpIf(.Lt, to(2)), 3).len(), f(.JumpIf(.Lt, to(2)), 1).len() + 4)
 }
 
 // A call can change every register but those that it gives back, and the ones that nobody uses for values.
@@ -645,6 +672,7 @@ pub fn suite() runner.Suite {
     .test("addresses", test_addresses)
     .test("calls are filled in", test_calls_are_filled_in)
     .test("a loop that does nothing", test_a_loop_that_does_nothing)
+    .test("no jump over a jump", test_no_jump_over_a_jump)
     .test("two conditions need one jump", test_two_conditions_need_one_jump)
     .test("registers and calls", test_registers_and_calls)
     .test(
