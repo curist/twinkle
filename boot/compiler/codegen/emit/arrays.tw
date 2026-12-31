@@ -145,17 +145,14 @@ fn emit_pvec_oob_guard(
   panic_body = .append(.RefAsNonNull).append(.StructGet(pvec_type, 0)).append(
     .Call("rt_arr____panic_oob"),
   ).append(.Unreachable)
-  out := fns.emit_atom(index, ctx, buf).append(.I64Const(0)).append(.I64GeS)
-  out = fns.emit_atom(index, ctx, out)
-  out = fns.emit_atom(base, ctx, out)
-  out
-    .append(.RefAsNonNull)
-    .append(.StructGet(pvec_type, 0))
-    .append(.I64ExtendI32U)
-    .append(.I64LtS)
-    .append(.I32And)
-    .append(.I32Eqz)
-    .append(.If(.None, panic_body, []))
+  length := fns.emit_atom(base, ctx, []).concat([.RefAsNonNull, .StructGet(pvec_type, 0)])
+  buf.concat(is_below(fns.emit_atom(index, ctx, []), length)).append(.If(.None, [], panic_body))
+}
+
+/// Whether an index of 64 bits is below a length of 32. One comparison without a sign finds a negative index as well, if it comes
+/// before anything is cut off. If it is below, its lower half is the index.
+pub fn is_below(index: Vector<Instr>, length: Vector<Instr>) Vector<Instr> {
+  index.concat(length).concat([.I64ExtendI32U, .I64LtU])
 }
 
 // Whether `index` is below the length of `vec`. The array of a flat vector may be longer.
@@ -167,10 +164,8 @@ fn emit_in_range(
   buf: Vector<Instr>,
   fns: ArrayEmitFns,
 ) Vector<Instr> {
-  out := fns.emit_atom(index, ctx, buf)
-  fns
-    .emit_atom(vec, ctx, out)
-    .concat([.RefAsNonNull, .StructGet(fam.pvec_type, 0), .I64ExtendI32U, .I64LtU])
+  length := fns.emit_atom(vec, ctx, []).concat([.RefAsNonNull, .StructGet(fam.pvec_type, 0)])
+  buf.concat(is_below(fns.emit_atom(index, ctx, []), length))
 }
 
 fn emit_flat_read(
@@ -255,10 +250,7 @@ fn emit_in_array(
     .emit_atom(index, ctx, [])
     .concat(length)
     .concat([.Call("rt_arr____panic_oob"), .Unreachable])
-  fns
-    .emit_atom(index, ctx, buf)
-    .concat(length)
-    .concat([.I64ExtendI32U, .I64LtU, .If(.None, [], panic)])
+  buf.concat(is_below(fns.emit_atom(index, ctx, []), length)).append(.If(.None, [], panic))
 }
 
 /// Whether the indices that a run of accesses knows at its start are in range.
@@ -415,8 +407,7 @@ pub fn emit_index_op(
 
       // Get element
       out = fns.emit_atom(base, ctx, out)
-      out = fns.emit_checked_i32_narrow(index, ctx, out)
-      out = .append(.Call("rt_arr__get"))
+      out = fns.emit_atom(index, ctx, out).concat([.I32WrapI64, .Call("rt_arr__get")])
 
       // Erased container egress: coerce anyref element to the expected typed slot.
       case result_vt {
@@ -433,16 +424,12 @@ pub fn emit_index_op(
       panic_body := fns.emit_atom(index, ctx, [])
       panic_body = fns.emit_atom(base, ctx, panic_body)
       panic_body = .append(get_LENGTH).append(.Call("rt_arr____panic_oob")).append(.Unreachable)
-      out := fns.emit_atom(index, ctx, buf)
-      out = .append(.I64Const(0)).append(.I64GeS)
-      out = fns.emit_atom(index, ctx, out)
-      out = fns.emit_atom(base, ctx, out)
-      out = .append(get_LENGTH).append(.I64ExtendI32U).append(.I64LtS).append(.I32And).append(
-        .I32Eqz,
-      ).append(.If(.None, panic_body, []))
+      at := fns.emit_atom(index, ctx, [])
+      out := buf.concat(is_below(at, fns.emit_atom(base, ctx, []).append(get_LENGTH)))
+      out = .append(.If(.None, [], panic_body))
 
       // Get byte
-      byte_of(fns.emit_atom(base, ctx, out), fns.emit_checked_i32_narrow(index, ctx, []))
+      byte_of(fns.emit_atom(base, ctx, out), at.append(.I32WrapI64))
     },
   }
 }

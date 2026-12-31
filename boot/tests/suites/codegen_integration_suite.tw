@@ -364,38 +364,35 @@ fn test_link_runtime_start_section() Result<Void, String> {
 
 // ── Checked narrowing tests ─────────────────────────────────────────
 fn test_checked_narrowing_vector_index() Result<Void, String> {
-  // Vector indexing should emit a checked i64→i32 narrowing with trap,
-  // not a bare i32.wrap_i64.  The hallmark is the upper-bound constant.
-  wat := try assert_codegen_src_compiles(
-    "xs := [\"a\", \"b\", \"c\"]\n_ := xs[1]\n",
-    "checked narrowing vector index",
+  // The index is compared with all of its 64 bits, and only then cut to 32.
+  // tests/language/number_rules.tw has what comes out.
+  wat := try codegen_harness.user_func_wat(
+    "fn at(xs: Vector<String>, i: Int) String { xs[i] }\nprintln(at([\"a\", \"b\"], 1))\n",
+    "at",
   )
-  try assert.str_contains(wat, "i64.const 2147483647")
-  .Ok
+  assert.str_contains(wat, "i64.lt_u")
 }
 
 fn test_checked_narrowing_runtime_call() Result<Void, String> {
-  // Runtime calls that narrow Int→i32 (e.g. vector.set) should be checked.
+  // What the runtime takes as 32 bits is compared with the first number that does not fit.
   wat := try assert_codegen_src_compiles(
-    "xs: Vector<Int> = [10, 20]\ncase xs.set(0, 99) {\n  .Some(ys) => println(\"ok\"),\n  .None => println(\"fail\"),\n}\n",
+    "xs := Vector.make([4].len(), \"a\")\nprintln(xs[0])\n",
     "checked narrowing runtime call",
   )
-  try assert.str_contains(wat, "i64.const 2147483647")
+  try assert.str_contains(wat, "i64.const 2147483648")
   .Ok
 }
 
 fn test_checked_narrowing_string_index() Result<Void, String> {
-  // String byte indexing should emit checked narrowing.
-  wat := try assert_codegen_src_compiles(
-    "s := \"hello\"\nb := s[0]\nprintln(b.to_string())\n",
-    "checked narrowing string index",
+  wat := try codegen_harness.user_func_wat(
+    "fn at(s: String, i: Int) Int { s[i].to_int() }\nprintln(at(\"hello\", 1))\n",
+    "at",
   )
-  try assert.str_contains(wat, "i64.const 2147483647")
+  try assert.str_contains(wat, "i64.lt_u")
 
   // Out-of-bounds string indexing routes through the rich __panic_oob helper
   // (like Vector), not a bare `unreachable`.
-  try assert.str_contains(wat, "rt_arr____panic_oob")
-  .Ok
+  assert.str_contains(wat, "rt_arr____panic_oob")
 }
 
 fn test_large_vector_literal_uses_runtime_push() Result<Void, String> {

@@ -2998,25 +2998,17 @@ fn emit_intrinsic_vector_get(
 
   // Nested sub-bodies must use fresh []
   element := emit_atom(args[0], ctx, [])
-    .concat(emit_checked_i32_narrow(args[1], ctx, []))
+    .concat(emit_atom(args[1], ctx, []))
+    .append(.I32WrapI64)
     .concat(read)
 
-  // Bounds check: 0 <= index < len (index is i64, len is i32)
-  buf2 := emit_atom(args[1], ctx, buf)
-  buf3 := buf2.append(.I64Const(0)).append(.I64GeS) // index >= 0
-  buf4 := emit_atom(args[1], ctx, buf3)
-  buf5 := emit_atom(args[0], ctx, buf4)
+  length := emit_atom(args[0], ctx, []).append(.RefAsNonNull).append(.StructGet(vec_type, 0))
   store_option_if(
     ctx,
     result_idx,
     result_mono,
     element,
-    buf5
-      .append(.RefAsNonNull)
-      .append(.StructGet(vec_type, 0))
-      .append(.I64ExtendI32U)
-      .append(.I64LtS)
-      .append(.I32And),
+    buf.concat(array_emit.is_below(emit_atom(args[1], ctx, []), length)),
   )
 }
 
@@ -3037,24 +3029,17 @@ fn emit_intrinsic_vector_set(
 
   // Nested sub-bodies must use fresh []
   updated := emit_atom(args[0], ctx, [])
-    .concat(emit_checked_i32_narrow(args[1], ctx, []))
+    .concat(emit_atom(args[1], ctx, []))
+    .append(.I32WrapI64)
     .concat(emit_erased_container_ingress(args[2], ctx, []))
     .append(.Call("rt_arr__set${suffix}"))
-  buf2 := emit_atom(args[1], ctx, buf) // index (i64)
-  buf3 := buf2.append(.I64Const(0)).append(.I64GeS)
-  buf4 := emit_atom(args[1], ctx, buf3)
-  buf5 := emit_atom(args[0], ctx, buf4)
+  length := emit_atom(args[0], ctx, []).append(.RefAsNonNull).append(.StructGet(vec_type, 0))
   store_option(
     ctx,
     result_idx,
     sum_layout,
     updated,
-    buf5
-      .append(.RefAsNonNull)
-      .append(.StructGet(vec_type, 0))
-      .append(.I64ExtendI32U)
-      .append(.I64LtS)
-      .append(.I32And),
+    buf.concat(array_emit.is_below(emit_atom(args[1], ctx, []), length)),
   )
 }
 
@@ -3214,19 +3199,14 @@ fn emit_intrinsic_string_get(
   sum_layout := get_sum_layout_ctx(result_mono, ctx)
 
   // Nested sub-bodies must use fresh []
-  found := byte_of(emit_atom(args[0], ctx, []), emit_checked_i32_narrow(args[1], ctx, []))
-
-  // Bounds check in i64 domain
-  buf2 := emit_atom(args[1], ctx, buf) // index (i64)
-  buf3 := buf2.append(.I64Const(0)).append(.I64GeS)
-  buf4 := emit_atom(args[1], ctx, buf3)
-  buf5 := emit_atom(args[0], ctx, buf4) // string
+  found := byte_of(emit_atom(args[0], ctx, []), emit_atom(args[1], ctx, []).append(.I32WrapI64))
+  length := emit_atom(args[0], ctx, []).append(get_LENGTH)
   store_option(
     ctx,
     result_idx,
     sum_layout,
     found,
-    buf5.append(get_LENGTH).append(.I64ExtendI32U).append(.I64LtS).append(.I32And),
+    buf.concat(array_emit.is_below(emit_atom(args[1], ctx, []), length)),
   )
 }
 
@@ -3269,7 +3249,7 @@ fn emit_utf8_boundary_check(
 ) Vector<Instr> {
   // if idx > 0 && idx < len: check (s[idx] & 0xC0) != 0x80
   // The check sub-body is a nested Wasm control flow body — use fresh []
-  byte := byte_of(emit_atom(str_atom, ctx, []), emit_checked_i32_narrow(idx_atom, ctx, []))
+  byte := byte_of(emit_atom(str_atom, ctx, []), emit_atom(idx_atom, ctx, []).append(.I32WrapI64))
   check: Vector<Instr> = byte
     .append(.I32Const(192))
     .append(.I32And)
@@ -4523,14 +4503,10 @@ fn emit_unwrap_anyref(atom: PreparedAtom, mono: MonoType, ctx: EmitCtx, buf: Vec
 
 // ── Checked i32 narrowing ──────────────────────────────────────────────
 fn emit_checked_i32_narrow(atom: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
-  // Safe i64→i32: trap if < 0 or > i32::MAX (2147483647).
-  // Emits the atom three times: twice for the range check, once for the wrap.
-  // Atoms are cheap (local.get / const), so re-emission is fine.
+  // Traps unless the value is from 0 to 2147483647. Without a sign, all negative numbers are larger than that. The runtime
+  // takes the result with a sign, so 2^31 must not get through.
   buf = emit_atom(atom, ctx, buf)
-  buf = .concat([.I64Const(0), .I64GeS]) // value >= 0
-  buf = emit_atom(atom, ctx, buf)
-  buf = .concat([.I64Const(2147483647), .I64LeS]) // value <= i32::MAX
-  buf = .concat([.I32And, .I32Eqz, .If(.None, [.Unreachable], [])])
+  buf = .concat([.I64Const(2147483648), .I64LtU, .If(.None, [], [.Unreachable])])
   buf = emit_atom(atom, ctx, buf)
   buf.append(.I32WrapI64)
 }
