@@ -35,7 +35,11 @@ type Binding = .{ key: occ.SymbolKey, kind: occ.SymbolKind, declared: Span? }
 type Env = Dict<String, Binding>
 
 /// Accumulating builder state (flows through the whole walk and back out).
-type Builder = .{ index: occ.OccurrenceIndex, next_local: Int }
+type Builder = .{
+  symbols: Vector<occ.SymbolDef>,
+  occurrences: Vector<occ.Occurrence>,
+  next_local: Int,
+}
 
 /// A walk step that may extend the environment (binders) as well as the index.
 type Walk = .{ b: Builder, env: Env }
@@ -59,24 +63,32 @@ type TParamAlloc = .{ b: Builder, map: Dict<String, Int> }
 /// Build only the lexical occurrence layer for a parsed module.
 pub fn build_lexical(mod: String, uri: String, module: Module) occ.OccurrenceIndex {
   ctx := Ctx.{ mod, uri, env: .None, typed: .None, tparams: Dict.new(), functions: Dict.new() }
-  ctx.build_with(module)
+  ctx.walk_module(module).indexed(ctx)
 }
 
 /// Build a fully enriched occurrence index using resolver/checker metadata.
 pub fn build(mod: String, uri: String, module: Module, env: ResolvedEnv, typed: CheckResult) occ.OccurrenceIndex {
-  ctx := Ctx.{
-    mod,
-    uri,
-    env: .Some(env),
-    typed: .Some(typed),
-    tparams: Dict.new(),
-    functions: Dict.new(),
-  }
-  ctx.build_with(module)
+  ctx := with_types(mod, uri, env, typed)
+  ctx.walk_module(module).indexed(ctx)
 }
 
-fn build_with(ctx: Ctx, module: Module) occ.OccurrenceIndex {
-  b := Builder.{ index: occ.empty(ctx.mod, ctx.uri), next_local: 0 }
+/// The occurrences that the index of `build` has, in no order.
+pub fn occurrences(mod: String, uri: String, module: Module, typed: CheckResult) Vector<
+  occ.Occurrence,
+> {
+  with_types(mod, uri, typed.env, typed).walk_module(module).occurrences
+}
+
+fn with_types(mod: String, uri: String, env: ResolvedEnv, typed: CheckResult) Ctx {
+  .{ mod, uri, env: .Some(env), typed: .Some(typed), tparams: Dict.new(), functions: Dict.new() }
+}
+
+fn indexed(b: Builder, ctx: Ctx) occ.OccurrenceIndex {
+  occ.from_lists(ctx.mod, ctx.uri, b.symbols, b.occurrences)
+}
+
+fn walk_module(ctx: Ctx, module: Module) Builder {
+  b := Builder.{ symbols: [], occurrences: [], next_local: 0 }
   top_env: Env = Dict.new()
 
   for item in module.items {
@@ -110,7 +122,7 @@ fn build_with(ctx: Ctx, module: Module) occ.OccurrenceIndex {
     }
   }
 
-  b.index.finalize()
+  b
 }
 
 // A function of this module can have the same name as an extern one.
@@ -950,7 +962,7 @@ fn alloc_tparams(ctx: Ctx, b: Builder, tps: Vector<TypeParam>) TParamAlloc {
   for tp in tps {
     id := b.next_local
     key := occ.SymbolKey.TypeParam(ctx.mod, id)
-    b.index = .add_symbol(
+    b.symbols = .append(
       .{
         key,
         name: tp.name,
@@ -960,7 +972,7 @@ fn alloc_tparams(ctx: Ctx, b: Builder, tps: Vector<TypeParam>) TParamAlloc {
         detail: .NoDetail,
       },
     )
-    b.index = .add_occurrence(
+    b.occurrences = .append(
       .{
         symbol_key: key,
         name: tp.name,
@@ -1158,7 +1170,7 @@ fn emit_decl(
     return b
   }
 
-  b.index = .add_symbol(
+  b.symbols = .append(
     .{
       key,
       name,
@@ -1182,7 +1194,7 @@ fn declare(ctx: Ctx, b: Builder, env: Env, name: String, name_span: Span, kind: 
 
 /// Record the declaration of `bind` and put it in scope as `name`.
 fn bind(ctx: Ctx, b: Builder, env: Env, name: String, name_span: Span, bind: Binding) Walk {
-  b.index = .add_symbol(
+  b.symbols = .append(
     .{
       key: bind.key,
       name,
@@ -1206,7 +1218,7 @@ fn ref_binding(
   span: Span,
   expr_id: Int?,
 ) Builder {
-  b.index = .add_occurrence(
+  b.occurrences = .append(
     .{ symbol_key: bind.key, name, kind: bind.kind, role, span, expr_id, declared: bind.declared },
   )
   b
@@ -1222,6 +1234,6 @@ fn add_occ(
   span: Span,
   expr_id: Int?,
 ) Builder {
-  b.index = .add_occurrence(.{ symbol_key: key, name, kind, role, span, expr_id, declared: .None })
+  b.occurrences = .append(.{ symbol_key: key, name, kind, role, span, expr_id, declared: .None })
   b
 }
