@@ -175,6 +175,8 @@ watcher has taken the place. After both it looks whether somebody stops all. Onl
 aside. What is different from above, or not said there:
 
 - **A short call moves nothing but the stack.** The room for new objects, and the note which stack the thread uses, stay those of the task. Only whoever takes the task out of the call changes them, with the lock of the heap. Doing it at each call took half as much time again.
+- **Taking a task out has several steps, and the call can end in the middle.** Whoever does it has the lock of the scheduler until all is done, and a thread that has lost its place waits for that lock before it goes on. If somebody waits for all threads to stand still
+  meanwhile, the stack that the thread uses from then on is asked as well.
 - **The caller keeps its struct.** `tw_call` copies it to the thread and back, so no code has to use another address after the call.
 - **A task that needs the range takes it at once** if nobody waited for it before. If others were in its line already, it is behind them, and the watcher takes the range for the first one, after 20 ms at the latest.
 - **An overflow in C** happens on the stack of the thread. The handler of faults sees that a call runs there, and the *task* fails with `stack overflow`, as when C ran on its own stack. What C held at that moment, such as a lock, stays as it is. That was so before too.
