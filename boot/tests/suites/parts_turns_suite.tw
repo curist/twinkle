@@ -7,6 +7,8 @@ use @std.testing as runner
 use compiler.parts
 use tests.helpers.in_parts.{backwards, in_parts}
 
+use .files_in_parts_suite.{discover, state}
+
 // Without this, no other test would show that anything is divided.
 fn test_several_tasks_work() Result<Void, String> {
   waiting := Cell.new(0)
@@ -46,9 +48,35 @@ fn test_finishes_backwards() Result<Void, String> {
   assert.equal(order.get(), [30, 20, 10])
 }
 
+// Both steps, reading a text and parsing it.
+fn test_files_are_divided() Result<Void, String> {
+  for step in ["reading", "parsing"] {
+    now := Cell.new(0)
+    most := Cell.new(0)
+    s := state().with_progress(fn(ev) {
+      is_this := case ev.stage {
+        .Loading => step == "reading",
+        .Parsing => step == "parsing",
+        _ => false,
+      }
+
+      if is_this {
+        count := now.update(fn(n) { n + 1 })
+        most.update(fn(m) { m.max(count) })
+        Task.yield()
+        now.update(fn(n) { n - 1 })
+      }
+    })
+    _ := in_parts(4, fn() { discover(s) })
+    try assert.ok(most.get() > 1, "${step} is done by one task")
+  }
+  .Ok
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("turns of parts")
     .test("several tasks work at the same time", test_several_tasks_work)
+    .test("reading and parsing files is divided", test_files_are_divided)
     .test("the runs can finish backwards", test_finishes_backwards)
 }

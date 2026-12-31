@@ -18,6 +18,11 @@ type Lists = .{
 
 type Pair = .{ first: Lists, second: Lists }
 
+// The compiler makes the comparison and the function that calls the builtin one, at the place of their first use. Others at the end use both too.
+fn first_uses(a: Int?, b: Int?) Bool {
+  a == b and [1.5].map(Float.to_string).len() == 1
+}
+
 fn add_a(l: Lists, n: Int) Lists {
   kept := [l]
   l.a = .append(n)
@@ -170,6 +175,10 @@ fn twice<T>(x: T, f: fn(T) T) T {
   f(f(x))
 }
 
+fn last_uses(a: Int?, b: Int?, p: Point?, q: Point?) Bool {
+  a == b and p == q and [2.5, 3.5].map(Float.to_string).len() == 2
+}
+
 log := Cell.new("")
 (changed, old) := both(.{ first: empty(), second: empty() })
 println("${changed.first.a.len()} ${changed.second.e.len()} ${old.len()}")
@@ -205,3 +214,4 @@ println(
 )
 println(halves(3) == thirds(4))
 println(fs.exists("/nowhere"))
+println(first_uses(.Some(1), .None) or last_uses(.Some(1), .Some(1), .None, .Some(.{ x: 1, y: 1 })))

@@ -20,11 +20,13 @@ use tests.helpers.in_parts.{backwards, in_parts, runs_of}
 
 files := "boot/tests/fixtures/parts/files"
 
-fn state() AnalysisState {
+/// An analysis that knows nothing yet.
+pub fn state() AnalysisState {
   analyze.new_state(builtin_env(), cache.empty(), overlay.empty(), "boot")
 }
 
-fn discover(state: AnalysisState) Discovery {
+/// Finds the files of the program.
+pub fn discover(state: AnalysisState) Discovery {
   analyze.discover_closure(identity.from_path("${files}/main.tw"), state)
 }
 
@@ -85,31 +87,6 @@ fn test_same() Result<Void, String> {
   for tasks in [2, 7] {
     try assert.equal(in_parts(tasks, find), want)
     try assert.equal(backwards(tasks, find), want)
-  }
-  .Ok
-}
-
-// Both steps, reading a text and parsing it.
-fn test_divided() Result<Void, String> {
-  for step in ["reading", "parsing"] {
-    now := Cell.new(0)
-    most := Cell.new(0)
-    s := state().with_progress(fn(ev) {
-      is_this := case ev.stage {
-        .Loading => step == "reading",
-        .Parsing => step == "parsing",
-        _ => false,
-      }
-
-      if is_this {
-        count := now.update(fn(n) { n + 1 })
-        most.update(fn(m) { m.max(count) })
-        Task.yield()
-        now.update(fn(n) { n - 1 })
-      }
-    })
-    _ := in_parts(4, fn() { discover(s) })
-    try assert.ok(most.get() > 1, "${step} is done by one task")
   }
   .Ok
 }
@@ -197,7 +174,6 @@ pub fn suite() runner.Suite {
     .suite("files in parts")
     .test("order", test_order)
     .test("the same with several tasks", test_same)
-    .test("reading is divided", test_divided)
     .test("the program", test_program)
     .test("making the program is divided", test_program_divided)
     .test("an outdated search ends", test_outdated)
