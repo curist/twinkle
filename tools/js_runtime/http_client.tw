@@ -1,5 +1,5 @@
 // Calls of `@std.http.client` to servers in the same program. http_client.test.mjs runs this with Node and with Deno, since each of them has
-// a `fetch` of its own. It is not in boot/tests, because those run natively as well.
+// a `fetch` of its own. What becomes of the connections is in http_calls.test.mjs. It is not in boot/tests, because those run natively as well.
 
 use @std.http.client
 use @std.http.client.{Call, ClientError, Reply}
@@ -7,6 +7,7 @@ use @std.http
 use @std.http.{Handler, Request, Response}
 use @std.json
 use @std.net
+use @std.proc
 use @std.testing.assert as assert
 use @std.testing as runner
 use @std.time
@@ -35,8 +36,8 @@ fn answers_once(bytes: Vector<Byte>) String {
   "http://127.0.0.1:${listener.port()}/"
 }
 
-// One that never answers, and says when the client has left.
-fn never_answers(first: String, left: Channel<Bool>) String {
+// One that says this and then nothing until the client leaves.
+fn falls_silent(first: String) String {
   listener := net.listen("127.0.0.1", 0).unwrap()
   _ := Task.spawn(fn() {
     conn := listener.accept().unwrap()
@@ -45,7 +46,6 @@ fn never_answers(first: String, left: Channel<Bool>) String {
     for conn.read(65536, far).unwrap_or([]).len() > 0 {}
     conn.close()
     listener.stop()
-    _ := left.send(true)
   })
   "http://127.0.0.1:${listener.port()}/"
 }
@@ -356,6 +356,15 @@ suite := runner
       nobody := "http://127.0.0.1:${listener.port()}/"
       listener.stop()
       try assert.equal(send(client.get(nobody)), "Other")
+
+      // The reason is not hidden behind the address, which may have a secret in it.
+      case client.get("${nobody}?key=secret").with_timeout(far).send() {
+        .Err(.Other(text)) => {
+          try assert.is_true(text.contains("refused") or text.contains("REFUSED"))
+          try assert.is_false(text.contains("http") or text.contains("secret"))
+        },
+        _ => return .Err("no Other"),
+      }
       for url in ["http://127.0.0.1:99999/", "http://a b/", "http://[::1/"] {
         try assert.equal(send(client.get(url)), "BadCall `fetch` cannot read the address")
       }
@@ -363,30 +372,23 @@ suite := runner
     },
   )
   .test(
-    "after the time limit the server is told",
+    "the time limit, before the answer, in its head and in its body",
     fn() {
-      left: Channel<Bool> = Channel.new()
       for first in [
         "",
         "HTTP/1.1 200 OK\r\nContent-Le",
         "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello",
       ] {
-        try assert.equal(
-          shown(client.get(never_answers(first, left)).with_timeout(20).send()),
-          "Timeout",
-        )
-        try assert.equal(left.recv(), .Some(true))
+        try assert.equal(shown(client.get(falls_silent(first)).with_timeout(20).send()), "Timeout")
       }
       .Ok
     },
   )
   .test(
-    "after too long an answer the server is told",
+    "too long an answer",
     fn() {
-      left: Channel<Bool> = Channel.new()
-      url := never_answers("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello", left)
-      try assert.equal(shown(client.get(url).with_timeout(far).with_max_body(4).send()), "TooLarge")
-      assert.equal(left.recv(), .Some(true))
+      url := falls_silent("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello")
+      assert.equal(shown(client.get(url).with_timeout(far).with_max_body(4).send()), "TooLarge")
     },
   )
   .test(
@@ -420,11 +422,10 @@ suite := runner
     },
   )
   .test(
-    "a reply that is closed ends the connection, also while somebody reads",
+    "a reply that is closed while somebody reads",
     fn() {
-      left: Channel<Bool> = Channel.new()
       reply := client
-        .get(never_answers("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello", left))
+        .get(falls_silent("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello"))
         .with_timeout(far)
         .open()
         .unwrap()
@@ -432,22 +433,19 @@ suite := runner
       reads := Task.spawn(fn() { reply.read() })
       Task.yield()
       reply.close()
-      try assert.equal(reads.await(), .Err(.Other("the reply is closed")))
-      assert.equal(left.recv(), .Some(true))
+      assert.equal(reads.await(), .Err(.Other("the reply is closed")))
     },
   )
   .test(
     "the limit of a reply is for each read",
     fn() {
-      left: Channel<Bool> = Channel.new()
       reply := client
-        .get(never_answers("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello", left))
+        .get(falls_silent("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello"))
         .with_timeout(1000)
         .open()
         .unwrap()
       try assert.equal(read_all(reply), .Err(.Timeout))
-      try assert.equal(reply.read(), .Err(.Timeout))
-      assert.equal(left.recv(), .Some(true))
+      assert.equal(reply.read(), .Err(.Timeout))
     },
   )
   .test(
@@ -469,3 +467,6 @@ suite := runner
   )
 
 runner.run_all([suite])
+
+// A server that falls silent waits for its client. If that one is still there, http_calls.test.mjs says so, and this one does not wait for it.
+proc.exit(0)

@@ -7,19 +7,32 @@ import { execFile, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-import { openHttp } from "./http_client.mjs";
-import { compile, loadLib } from "./index.mjs";
+import { compile, loadLib, runSource } from "./index.mjs";
 import { createMemoryHost, runWasmBytesAsync } from "./runtime.mjs";
 
 const at = (name) => fileURLToPath(new URL(name, import.meta.url));
 
+// Without the variable that tells Node that it runs inside of a test, and so says nothing of its own.
+const { NODE_TEST_CONTEXT, ...env } = { ...process.env, NO_COLOR: "1" };
 const run = (command, args) => new Promise((resolve) => {
-  execFile(command, args, { env: { ...process.env, NO_COLOR: "1" } }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, said: stdout + stderr }));
+  execFile(command, args, { env }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, said: stdout + stderr }));
 });
 
-for (const [engine, ...args] of [[process.execPath], ["deno", "run", "--allow-all"]]) {
-  test(`calls with the fetch of ${engine === "deno" ? "Deno" : "Node"}`, async () => {
-    const { code, said } = await run(engine, [...args, at("node_main.mjs"), "run", at("http_client.tw")]);
+// http_calls.test.mjs notices at once what would let the tests here wait forever, so nothing begins before it has passed.
+const engines = [
+  { name: "Node", run: [process.execPath], test: [process.execPath, "--test"] },
+  { name: "Deno", run: ["deno", "run", "--allow-all"], test: ["deno", "test", "--allow-all"] },
+];
+for (const engine of engines) {
+  const [command, ...args] = engine.test;
+  const { code, said } = await run(command, [...args, at("http_calls.test.mjs")]);
+  assert.equal(code, 0, `the calls of the host with the fetch of ${engine.name}:\n${said}`);
+}
+
+for (const engine of engines) {
+  test(`calls with the fetch of ${engine.name}`, async () => {
+    const [command, ...args] = engine.run;
+    const { code, said } = await run(command, [...args, at("node_main.mjs"), "run", at("http_client.tw")]);
     assert.equal(code, 0, said);
   });
 }
@@ -36,21 +49,20 @@ const listen = async (t, server) => {
 };
 
 test("what a program leaves open ends with it", async (t) => {
-  const gone = [];
-  const server = createServer((request, response) => {
-    gone.push(once(response, "close"));
-    if (request.url === "/head") response.writeHead(200).write("a");
+  const url = await listen(t, createServer((request, response) => response.writeHead(200).write("a")));
+  const signals = [];
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (address, init) => {
+    signals.push(init.signal);
+    return real(address, init);
   });
-  const url = await listen(t, server);
-  const calls = openHttp();
-  const got = await calls.open("GET", `${url}/head`, [], new Uint8Array(0), 600000);
-  assert.equal(got[0], "answer");
-  const asked = once(server, "request");
-  const waits = calls.open("GET", url, [], new Uint8Array(0), 600000);
-  await asked;
-  calls.end();
-  await Promise.all(gone);
-  assert.notEqual((await waits)[0], "answer");
+  const code = await runSource(`
+use @std.http.client
+reply := client.get("${url}").with_timeout(600000).open().unwrap()
+_ := reply.read()
+`, { stdout: process.stderr, stderr: process.stderr });
+  assert.equal(code, 0);
+  assert.deepEqual(signals.map((signal) => signal.aborted), [true]);
 });
 
 test("examples/web asks its second server", async () => {
