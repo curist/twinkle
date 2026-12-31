@@ -950,6 +950,10 @@ function makeHostImports(b, runtime) {
       throw new Error("proc.run needs a runtime where a program can wait (JSPI), and does not work in a library");
     },
     runs_wasm: () => 1,
+    // For the native `twk run`.
+    become_program: () => {
+      throw new Error("only a native program can hand over to another one");
+    },
     run_wasm: (...refs) => {
       const [bytes, opts] = childProgram(b, runtime, refs);
       return BigInt(runWasmBytes(bytes, opts));

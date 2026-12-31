@@ -1,19 +1,19 @@
-//! Run command: compile and execute via Wasm backend.
+//! Run command: compile a program and run it. A native `twk` builds a native program, and the one with Deno or
+//! Node runs Wasm.
 //!
 //! Explicit mode runs the named file. Project mode (no file argument) runs the
 //! sole configured project entry, or the one named by `--target`.
 
+use @std.fs
 use @std.proc
 
+use commands.build.{kept_program}
 use commands.linked.{linked_for_wasm}
-use commands.wasm_only.{exit_unless_wasm_runs}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
 use lib.project.context
 
 pub fn run_run_command(parsed: ParseResult) {
-  exit_unless_wasm_runs("run", parsed.positional.get(0))
-
   if parsed.has_flag("interpreter") {
     eprintln("error: boot run does not support --interpreter yet")
     proc.exit(1)
@@ -26,7 +26,7 @@ pub fn run_run_command(parsed: ParseResult) {
     } else {
       []
     }
-    run_file(file, [file].concat(user_args))
+    run_file(file, [file].concat(user_args), parsed)
     return
   }
 
@@ -45,10 +45,46 @@ pub fn run_run_command(parsed: ParseResult) {
       proc.exit(1)
     },
   }
-  run_file(entry.abs_path, [entry.abs_path])
+  run_file(entry.abs_path, [entry.abs_path], parsed)
 }
 
-fn run_file(file: String, argv: Vector<String>) {
+// The program at this path takes the place of this one, and has these as `proc.args()`. So its input, output, signals and
+// exit code are its own. Only comes back if that does not work, with the word for the failure as `run_process` has it.
+extern twinkle_runtime fn become_program(path: String, argv: Vector<String>) String
+
+fn run_file(file: String, argv: Vector<String>, parsed: ParseResult) {
+  if proc.runs_wasm() {
+    run_wasm(file, argv)
+  } else {
+    run_native(file, argv, parsed)
+  }
+}
+
+fn run_native(file: String, argv: Vector<String>, parsed: ParseResult) {
+  // Another build can remove the program from the store before it starts. A program that has started does not need its
+  // file any more.
+  for _ in 0..most_BUILDS {
+    program := case kept_program(file, parsed) {
+      .Some(program) => program,
+      .None => proc.exit(1),
+    }
+    failure := twinkle_runtime.become_program(program, argv)
+
+    if fs.exists(program) {
+      eprintln("error: cannot start ${program}: ${failure}")
+      proc.exit(1)
+    }
+  }
+
+  eprintln(
+    "error: other builds remove the program from the store before it can start (TWINKLE_STORE_MB sets another limit for the store)",
+  )
+  proc.exit(1)
+}
+
+most_BUILDS := 5
+
+fn run_wasm(file: String, argv: Vector<String>) {
   written := case write(file) {
     .Some(written) => written,
     .None => proc.exit(1),

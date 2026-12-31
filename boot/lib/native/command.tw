@@ -12,7 +12,7 @@ use lib.native.build
 use lib.native.outside
 use lib.native.outside.{Outside}
 use lib.native.request
-use lib.native.request.{OwnC, Program, Traces, Written}
+use lib.native.request.{Out, OwnC, Program, Traces, Written}
 use lib.native.toolchain
 
 /// What a program is built from.
@@ -96,8 +96,9 @@ fn traces() Traces {
   .{ version: core_lib.call_tables, renderer: own_c("renderer", renderer_in_c) }
 }
 
-/// Builds and says so. False if it does not work.
-pub fn build_program(source: Source, out: String, parsed: ParseResult) Bool {
+/// Builds and gives the path of the program. None if that does not work, and then this has said why. It also says where
+/// the program is, but not of one that only stays in the store.
+pub fn build_program(source: Source, out: Out, parsed: ParseResult) String? {
   req := request.make(source.program, out)
   req.collector = source.collector
   req.project = source.outside.project
@@ -123,12 +124,15 @@ pub fn build_program(source: Source, out: String, parsed: ParseResult) Bool {
             .join("")}",
         )
       }
-      println("Native output: ${out}")
-      true
+      case out {
+        .Path(out) => println("Native output: ${out}"),
+        .Kept => {},
+      }
+      .Some(report.program)
     },
     .Err(message) => {
       eprintln("error: ${message}")
-      false
+      .None
     },
   }
 }

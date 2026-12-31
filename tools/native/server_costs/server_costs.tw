@@ -6,6 +6,7 @@
 use @std.fs
 use @std.proc
 
+use compiler.parts
 use lib.source.disk
 use tests.helpers.editor
 use tests.helpers.editor.{Client}
@@ -62,40 +63,50 @@ start.server.query_cache.disk = disk.with_clock(fn() {
   now.update(fn(ms) { ms + 10000.0 })
   now.get()
 })
-first := count(start, fn(c) { c.open(file, original).pause() })
-c := first.client
-show("instructions", first.count, "the server, first check")
-show("bytes", measure.in_use(), "the server, in use after the first check")
+// Everything is done by one task, in the same order each time.
+parts.with_tasks(1, fn(_) {}, fn() { work(start) })
 
-c = count_middle(
-  c,
-  "instructions",
-  "the server, check after an edit",
-  fn(c, i) { c.change(file, "${original}\nfn added() Int { ${i} }\n").pause() },
-)
-c = count_middle(
-  c,
-  "instructions",
-  "the server, completion after a key",
-  fn(c, i) {
-    c = .change(file, "${original}\nfn added() Int { ${i} }\n ")
-    c.ask("textDocument/completion", file, original.len()).client
-  },
-)
-c = .change(file, original).pause()
-show("bytes", measure.in_use(), "the server, in use after edits")
+fn work(start: Client) {
+  first := count(start, fn(c) { c.open(file, original).pause() })
+  c := first.client
+  show("instructions", first.count, "the server, first check")
+  show("bytes", measure.in_use(), "the server, in use after the first check")
 
-name := place("pub fn ") + "pub fn ".len()
-c = count_middle(
-  c,
-  "instructions",
-  "the server, references",
-  fn(c, _) { c.ask("textDocument/references", file, name).client },
-)
-c = count_middle(
-  c,
-  "instructions",
-  "the server, rename",
-  fn(c, _) { c.ask("textDocument/rename", file, name).client },
-)
-show("bytes", measure.in_use(), "the server, in use after searches")
+  c = count_middle(
+    c,
+    "instructions",
+    "the server, check after an edit",
+    fn(c, i) { c.change(file, "${original}\nfn added() Int { ${i} }\n").pause() },
+  )
+  c = count_middle(
+    c,
+    "instructions",
+    "the server, completion after a key",
+    fn(c, i) {
+      c = .change(file, "${original}\nfn added() Int { ${i} }\n ")
+      c.ask("textDocument/completion", file, original.len()).client
+    },
+  )
+  c = .change(file, original).pause()
+  show("bytes", measure.in_use(), "the server, in use after edits")
+
+  name := place("pub fn ") + "pub fn ".len()
+  c = count_middle(
+    c,
+    "instructions",
+    "the server, references",
+    fn(c, _) { c.ask("textDocument/references", file, name).client },
+  )
+  c = count_middle(
+    c,
+    "instructions",
+    "the server, rename",
+    fn(c, _) { c.ask("textDocument/rename", file, name).client },
+  )
+  show("bytes", measure.in_use(), "the server, in use after searches")
+
+  // The collector frees what the program does not need any more, so somebody has to need the server here.
+  if c.ask("textDocument/hover", file, name).result == .Null {
+    error("the server is gone")
+  }
+}

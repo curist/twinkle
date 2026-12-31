@@ -8,7 +8,7 @@ Each command runs in a copy of tools/native/commands, at the same path for both,
 Without names, all of them run. The language server gets the same messages from both, about each position in some
 files, and each time a file is checked before the next question about it.
 
-What cannot be the same is not here: `run` and `test`, which end with a message natively. That is checked too.
+What cannot be the same is not here: `test`, which ends with a message natively. That is checked too. `run` is in run_check.py.
 """
 import argparse
 import json
@@ -363,7 +363,7 @@ def main():
             good = found['ends with'] == 1 and b'there is no C compiler: install zig' in found['writes to stderr'] and not os.path.exists(f'{place}/cmd/main')
             report('native: no C compiler', [] if good else [str(found)])
         if not args.names or 'wasm' in args.names:
-            for line in ['run', 'cmd/main.tw'], ['run'], ['test']:
+            for line in [['test']]:
                 found = run([*makers['native'], *line], f'{HERE}/commands')
                 message = found['writes to stderr'].decode()
                 good = found['ends with'] == 1 and 'does not run Wasm' in message and 'build' in message and not found['prints']
