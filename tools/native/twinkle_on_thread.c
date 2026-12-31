@@ -83,10 +83,15 @@ TW_INLINE void leave_task(struct task *t, struct tw_thread *me, void *c, size_t 
 void tw_leave_call(struct tw_thread *t) {
   struct tw_state *loop = (struct tw_state *)(((uintptr_t)t->loop & -TW_SPAN) + TW_SPAN - TW_BEHIND) - 1;
   pthread_mutex_lock(&tw_heap_lock);
+#ifdef TW_CHECK_STOPS
+  if (t->doing != TW_HAS_LOST_PLACE) tw_wrong("a thread goes on before its task is out of the call");
+#endif
   t->call.of->place = t->place;
   loop->room = t->stack->room;
   t->place = (char *)loop; // So there is nothing to search. The collector finds the task by itself.
   __atomic_store_n(&t->stack, loop, __ATOMIC_SEQ_CST);
+  // Whoever stops all has asked the other stack.
+  if (__atomic_load_n(&tw_stopper, __ATOMIC_SEQ_CST)) __atomic_fetch_or(&loop->asked, TW_STAND_STILL, __ATOMIC_RELAXED);
   pthread_mutex_unlock(&tw_heap_lock);
 }
 

@@ -24,7 +24,7 @@ from wake_model import has_changed
 COPIED = {'twinkle_threads.c': ['static bool somebody_runs', 'static void does', 'static void stand_until_others_go_on', 'uint64_t tw_stop_from', 'void tw_go_on', 'void tw_tell_stopper', 'void tw_stand_after_call',
                                 'void tw_is_back_without_place', 'bool tw_take_place'],
           'twinkle_threads.h': ['TW_INLINE void tw_goes_outside', 'TW_INLINE bool tw_is_back']}
-KNOWN = '3870673beef38cd5'
+KNOWN = '34cf3bc3cbb4b7a6'
 MISTAKES = {
     'a thread looks at the stop before it says that it runs': 'a thread runs during a collection',
     'a thread does not look at the stop when it comes back': 'a thread runs during a collection',
@@ -33,15 +33,16 @@ MISTAKES = {
     'who comes back during a stop tells nobody': 'nobody can go on',
     'who stops the others looks at the words first': 'a thread runs during a collection',
     'a thread says that it is outside before it has written where its stack ends': 'the collector reads what is not there yet',
-    'the thread takes its place back without a look': 'two have the place',
+    'a thread goes on before whoever took its task is done': 'a task is taken out of a call that is over',
+    'the thread takes its place back without a look': 'a task is taken out of a call that is over',
     'the watcher takes the place without a look': 'two have the place',
 }
-BACK_LOOKS_FIRST, BACK_NEVER_LOOKS, LEAVES_LOOKS_FIRST, LEAVES_TELLS_NOBODY, BACK_TELLS_NOBODY, STOPPER_LOOKS_FIRST, WRITES_LATE, THREAD_WINS, WATCHER_WINS = MISTAKES
+BACK_LOOKS_FIRST, BACK_NEVER_LOOKS, LEAVES_LOOKS_FIRST, LEAVES_TELLS_NOBODY, BACK_TELLS_NOBODY, STOPPER_LOOKS_FIRST, WRITES_LATE, GOES_ON_EARLY, THREAD_WINS, WATCHER_WINS = MISTAKES
 
 # `stopper` is the number of the thread that stops the others, or None, and `lock` who has tw_heap_lock.
 State = namedtuple('State', 'threads stopper lock')
 # `at` is where it is, `doing` the word: r runs, s stands, o outside, l outside and without a place. `written` says that the collector finds what it needs, `asleep` that
-# it waits for another one, `taken` that somebody else has its place, `calls` and `stops` what is left to do.
+# it waits for another one, `taken` that somebody else has its place: `begun` as long as that one is not done with it, `calls` and `stops` what is left to do.
 Thread = namedtuple('Thread', 'at doing written asleep taken calls stops')
 
 
@@ -127,7 +128,7 @@ class Model:
                     raise Wrong('two have the place')
                 yield go('runs')
             elif x.at == 'has lost its place':
-                if free:
+                if free and (x.taken != 'begun' or self.mistake == GOES_ON_EARLY):
                     yield go('has lost its place', asleep=True) if s.stopper is not None else go('waits for a place', doing='r', written=False)
             elif x.at == 'waits for a place':
                 yield go('runs', taken=False)
@@ -153,9 +154,13 @@ class Model:
                     after = go('runs', doing='r', written=False, s=s._replace(stopper=None, lock=None))
                     yield after._replace(threads=tuple(y._replace(asleep=False) for y in after.threads))
 
-            # tw_take_place
+            # tw_take_out_of_call
+            if x.taken == 'begun' and free:
+                if x.doing == 'r':
+                    raise Wrong('a task is taken out of a call that is over')
+                yield self.put(s, i, taken=True)
             if x.doing == 'o' or (self.mistake == WATCHER_WINS and x.at == 'looks at the stop'):
-                yield self.put(s, i, doing='l' if x.doing == 'o' else x.doing, taken=True)
+                yield self.put(s, i, doing='l' if x.doing == 'o' else x.doing, taken='begun' if x.doing == 'o' else True)
 
     @staticmethod
     def look_at(s):

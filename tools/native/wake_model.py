@@ -37,7 +37,7 @@ COPIED = {
     'twinkle_wait.c': ['static bool needs_somebody', 'static void make_alarm', 'static __attribute__((noinline)) int wait_for_system',
                        'static void ask_the_system', 'static void look_outside', 'bool tw_close', 'static void close_late', 'static bool must_be_told', 'static void tell'],
 }
-KNOWN = '1f3faecefc1b340a'
+KNOWN = '9d066d714805a9c9'
 # Places, threads and tasks.
 SIZES = [(2, 2, 4), (3, 3, 3), (1, 2, 3), (1, 3, 3), (2, 3, 3)]
 # The number of places, threads and tasks that show it, and what is found.

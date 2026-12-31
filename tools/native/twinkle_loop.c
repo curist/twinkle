@@ -401,8 +401,18 @@ static void be_idle(void) {
 // and then another thread runs tasks in its place. So a call that waits for another task does not keep that one from its turn, and there can be
 // more threads than places. The call goes on without its task, which waits for its next turn when the call has ended (twinkle_on_thread.c).
 
+#ifdef TW_CHECK_STOPS
+void (*tw_while_taking)(struct tw_thread *t);
+#endif
+
 bool tw_take_out_of_call(struct tw_thread *t) {
+#ifdef TW_CHECK_STOPS
+  __atomic_store_n(&t->awaits_taker, false, __ATOMIC_SEQ_CST);
+#endif
   if (!tw_take_place(t)) return false;
+#ifdef TW_CHECK_STOPS
+  if (tw_while_taking) tw_while_taking(t);
+#endif
   tw_tasks.busy--;
   tw_tasks.away++;
   tw_leave_call(t);

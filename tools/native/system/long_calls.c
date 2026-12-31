@@ -203,6 +203,65 @@ static void rooms(int me) {
   }
 }
 
+// Somebody takes the task out of a call, and is not done with it when the call ends. Then the thread has to wait for that.
+static int in_the_middle;
+static void until_it_is_taken(int me) {
+  while (!GET(in_the_middle)) sched_yield();
+}
+static void until_the_thread_is_back(struct tw_thread *t) {
+  tw_while_taking = 0;
+  SET(in_the_middle, 1);
+  while (!GET(t->awaits_taker) && GET(t->doing) == TW_HAS_LOST_PLACE) sched_yield();
+}
+static struct tw_thread *in_long_call;
+static void take_it_out(void) {
+  while (!GET(in_the_middle)) {
+    tw_lock_tasks();
+    if (GET(in_calls)) tw_take_out_of_call(in_long_call);
+    tw_unlock_tasks();
+    sched_yield();
+  }
+}
+static void between(int me) {
+  if (me) {
+    take_it_out();
+    return;
+  }
+  in_long_call = TW_STATE->room.thread;
+  tw_while_taking = until_the_thread_is_back;
+  call(until_it_is_taken, me);
+}
+
+// The same while somebody wants to collect, and has asked all stacks. The one that the thread uses from now on was not among them.
+static void until_somebody_stops_all(struct tw_thread *t) {
+  tw_while_taking = 0;
+  SET(in_the_middle, 1);
+  while (!GET(tw_stopper)) sched_yield();
+  // Whoever has set it asks all before it gives back the lock.
+  pthread_mutex_lock(&tw_heap_lock);
+  pthread_mutex_unlock(&tw_heap_lock);
+}
+static void until_it_has_collected(int me) {
+  while (!GET(went_on)) sched_yield();
+}
+static void taken_in_a_stop(int me) {
+  static int who_collects_is_there;
+  if (!me) {
+    while (!GET(who_collects_is_there)) sched_yield();
+    in_long_call = TW_STATE->room.thread;
+    tw_while_taking = until_somebody_stops_all;
+    call(until_it_has_collected, me);
+  } else if (me == 1) {
+    take_it_out();
+    tw_check();
+  } else {
+    SET(who_collects_is_there, 1);
+    until_it_is_taken(me);
+    for (int i = 0; i < 3; i++) new_number(i); // With TW_GC_EVERY=1.
+    SET(went_on, 1);
+  }
+}
+
 // A call uses much of the stack of its thread, and that gives the memory back when it has nothing to do.
 static __attribute__((noinline)) void use_stack(int me) {
   volatile char room[1 << 16];
@@ -353,7 +412,7 @@ static const struct {
   const char *name;
   void (*work)(int);
   int tasks;
-} cases[] = {{"pipe", pipe_ends, 2}, {"as_many", as_many, PLACES + 1}, {"calculate", calculate, 4}, {"many", many, 40}, {"collects", collects, 2}, {"marks", marks, PLACES + 5}, {"registers", registers, 2}, {"rooms", rooms, 8}, {"deep", deep, 2}, {"dies", dies, 2}, {"pauses", pauses, 2}, {"alone", alone, 2},
+} cases[] = {{"pipe", pipe_ends, 2}, {"as_many", as_many, PLACES + 1}, {"calculate", calculate, 4}, {"many", many, 40}, {"collects", collects, 2}, {"marks", marks, PLACES + 5}, {"registers", registers, 2}, {"rooms", rooms, 8}, {"between", between, 2}, {"taken_in_a_stop", taken_in_a_stop, 3}, {"deep", deep, 2}, {"dies", dies, 2}, {"pauses", pauses, 2}, {"alone", alone, 2},
              {"limit", limit, 8}};
 static int chosen = -1;
 

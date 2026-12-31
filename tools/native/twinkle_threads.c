@@ -46,6 +46,7 @@ static void check_waits(void) {
 }
 static void check_others_stand(void) {
   for (const struct tw_thread *t = tw_threads; t; t = t->next) {
+    if (t != tw_stopper && !(__atomic_load_n(&t->stack->asked, __ATOMIC_RELAXED) & TW_STAND_STILL)) tw_wrong("a stop is over all threads, and nobody asked the stack that one of them uses");
     if (t != tw_stopper && __atomic_load_n(&t->doing, __ATOMIC_SEQ_CST) == TW_RUNS && !__atomic_load_n(&t->looks, __ATOMIC_SEQ_CST)) tw_wrong("a thread runs while another one has stopped all");
   }
 }
@@ -277,6 +278,10 @@ void tw_outside_end(void) {
 }
 
 void tw_is_back_without_place(struct tw_thread *me) {
+  // Whoever took the place has the lock of the scheduler until all that belongs to the call is with its new owners. Before that, this thread
+  // must not go on: it would change `call`, and a stop would ask a stack that is not the one in use a moment later.
+  tw_now_awaits_taker(me);
+  tw_lock_tasks(), tw_unlock_tasks();
   lock();
   wait_until_others_go_on(me);
   unlock();

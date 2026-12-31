@@ -232,6 +232,10 @@ void tw_trace_more_calls(struct tw_trace *trace, const void *frame, const struct
 _Noreturn void tw_end_task(void);
 // If the thread is in a call of a task, that task loses its place and its range, and others can have them. The call goes on. False if it is in none. With the lock.
 bool tw_take_out_of_call(struct tw_thread *t);
+#ifdef TW_CHECK_STOPS
+// For system/long_calls.c: called when the place is taken, and the rest is not done yet.
+extern void (*tw_while_taking)(struct tw_thread *t);
+#endif
 
 // twinkle_tasks.c
 void tw_make_failure(struct task *t);

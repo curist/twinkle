@@ -73,6 +73,7 @@ struct tw_thread {
   bool has_tasks, has_output; // the lock of the scheduler, and that of the output
 #ifdef TW_CHECK_STOPS
   bool rests, was_woken; // idle, and what happened to it since. For who has its `bed`
+  bool awaits_taker;     // comes back from a call, and somebody has taken its task out of it
   bool looks;            // has just changed `doing` for a call, and not yet done what follows from that
 #endif
 };
@@ -104,8 +105,10 @@ void tw_close_room(struct tw_thread *thread);
 
 #ifdef TW_CHECK_STOPS
 TW_INLINE void tw_now_looks(struct tw_thread *thread, bool so) { __atomic_store_n(&thread->looks, so, __ATOMIC_SEQ_CST); }
+TW_INLINE void tw_now_awaits_taker(struct tw_thread *thread) { __atomic_store_n(&thread->awaits_taker, true, __ATOMIC_SEQ_CST); }
 #else
 #define tw_now_looks(thread, so) ((void)0)
+#define tw_now_awaits_taker(thread) ((void)0)
 #endif
 
 // Everything that belongs to the thread goes from one stack to another one, which it uses from now on.

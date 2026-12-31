@@ -19,7 +19,7 @@ from shared_heap_check import program_for
 
 OPTIONS = ['-O2', '-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS', *SHARE_SOON]
 CASES = ['pipe', 'as_many', 'calculate', 'many', 'collects', 'registers', 'rooms', 'marks']
-ENVIRONMENTS = {'collects': often(1), 'registers': often(1), 'marks': often('range')}
+ENVIRONMENTS = {'collects': often(1), 'registers': often(1), 'marks': often('range'), 'taken_in_a_stop': often(1)}
 AT_ONCE = '-DTW_LONG_CALLS'
 BUILDS = {f'{places} place{"s" * (places > 1)}, {name}': [f'-DTW_THREADS={places}', *how] for places in [1, 3] for name, how in [('long at once', [AT_ONCE]), ('seen twice', [])]}
 # All tasks and the top level share one range, so each one that goes on needs that of the one in a call.
@@ -57,6 +57,10 @@ MISTAKES = [
      'that a task in a call has in a register'),
     ('the stack of a task in a call is not searched', '3 places, seen twice', 'collects', HEAP, r'\n    (\(tw_is_outside\(t\) \? )', r'\n    if (!t->call.of) \1',
      'that a task in a call has on its stack'),
+    ('a thread goes on before whoever took its task is done', '3 places, seen twice', 'between', 'twinkle_threads.c',
+     r'\n  tw_now_awaits_taker\(me\);\n  tw_lock_tasks\(\), tw_unlock_tasks\(\);', '', 'a thread goes on before its task is out of the call'),
+    ('a stop does not ask the stack that a thread uses since its task was taken', '3 places, seen twice', 'taken_in_a_stop', THREAD,
+     r'if \(__atomic_load_n\(&tw_stopper, __ATOMIC_SEQ_CST\)\) __atomic_fetch_or\(&loop->asked[^\n]*', '', 'nobody asked the stack that one of them uses'),
     ('a thread keeps the memory of a deep call', '3 places, seen twice', 'deep', LOOP, r'if \(tw_was_deep\(TW_STATE\)\) tw_empty_stack\(TW_STATE\);', '', 'keeps the memory of a deep call'),
     ('nobody asks whether somebody is in a call at the end', '1 place, long at once', 'alone', LOOP, r'busy == 1 && !tw_tasks\.away', 'busy == 1', 'deadlock'),
     ('one that comes back from a call helps to mark', '3 places, long at once', 'marks', MARKING, r'if \(tw_stands\(t\)\) return t;', 'if (t->doing == TW_HAS_LOST_PLACE) return t;',
@@ -90,7 +94,7 @@ def main():
                 return [(name, problem)]
             results = []
             # Nobody takes a place away while no one else could use it. And `pauses` is about one place and calls that become long.
-            for case in ['limit'] if name in LIMITED else [*CASES, 'alone'] if AT_ONCE in builds[name] else [*CASES, *(['pauses'] if '1 place' in name else [])] + (['dies', 'deep'] if name in BUILDS else []):
+            for case in ['limit'] if name in LIMITED else [*CASES, 'alone'] if AT_ONCE in builds[name] else [*CASES, *(['pauses'] if '1 place' in name else [])] + (['dies', 'deep', 'between'] if name in BUILDS else []) + (['taken_in_a_stop'] if name == '3 places, seen twice' else []):
                 out, err, code = run(exe, case)
                 good = (out, err.split('  (no')[0], code) == DIES if case == 'dies' else (out, code) == ('ok\n', 0) and (err.count(NOTE) == 1 == err.count('note: ') if name in LIMITED else not err)
                 results.append((f'{name}, {case}', None if good else f'{code} {out}{err.strip()[:300]}'))
