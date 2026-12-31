@@ -195,15 +195,16 @@ V8 runs the tasks of the program on one thread, but compiles and collects on oth
 | `tail_calls` | 1,860 | 2,742 | 2,540 | 4,479 | 34% |
 | `parser` | 993 | 1,217 | 1,214 | 2,142 | 20% |
 | `number_loops` | 4,447 | 4,856 | 5,053 | 8,718 | 10% |
-| The compiler makes Wasm, one thread | 13,762 | 16,731 | 16,714 | 18,986 | 57% |
+| The compiler makes Wasm, one thread | 13,762 | 16,731 | 16,714 | 18,986 | not 57%, but 18% |
 
-- **For the compiler, more than half of the gap is that clang puts small functions of the program into their callers.** Our optimizer does that too, but stops earlier. In `strings`, `is_alnum` calls `in_range` twice for each byte.
+- **The last row was read wrongly at first.** Clang could not merge the functions of the collector either in that trial, and our machine code runs with the same collector as C, which clang has merged. With only the functions of the program left apart, it is 14,480 M, and ours needs 18,313 M by now. So for the
+  compiler merging is about a fifth of the gap, and the code of single functions the rest. For `strings` and `tail_calls` it stays a third: in `strings`, `is_alnum` calls `in_range` twice for each byte. Our optimizer merges functions too, but stops earlier.
 - **Vectors matter little,** at most a tenth of the instructions of the gap in `number_loops`.
 - **What is left is in the code of one function.** From a profile (`tools/native/machine_code_profile.py`) and the code at its hot places. None of these was measured alone:
   - The same index was checked three times for one byte of a string: against the length of the string, against the range of 32 bits, and against the length of the array. Now it is twice, see below.
   - A comparison that is put together with `and` became a number first, and then a jump. Now it is one jump.
   - In `tail_calls`, 23% of the ticks are at reads and writes of the stack. Each function in a circle of tail calls saves its registers and loads them again for the next one, one by one. In `strings` it is 4% and in the compiler too, so registers are not where most programs lose.
-- **What this says about the next step:** registers in loops can win something in `number_loops` and `tail_calls`. For programs like the compiler, merging small functions is worth more, and it would help Wasm and C too.
+- **What this says about the next step:** registers in loops can win something in `number_loops` and `tail_calls`. Merging small functions is worth more in some programs, and it would help Wasm and C too. For programs like the compiler, better code in each function is worth most.
 
 **How long the code takes to make**, in instructions (`tools/native/machine_code_cost.py`). Ours is a native program that was built from the code generator with `-O2`. All begin where `LinkedModule` is ready. Clang also needs the C, which the C backend writes first:
 
@@ -484,7 +485,7 @@ run in ordinary builds, or is too slow for long functions.
 
 ## Merging small functions into their callers
 
-**Not built.** Clang does this for the C backend, and it explains more than half of the gap between ours and `-O2` for the compiler. This is what it would take.
+**Not built.** Clang does this for the C backend. For `strings` and `tail_calls` it explains a third of the gap between ours and `-O2`, for the compiler about a fifth. This is what it would take, and what each kind of function is worth.
 
 **What we have already** is `boot/compiler/opt/inline.tw`, which works on ANF for all backends. It copies a function of at most 16 operations without a loop, closure or deferred code. It leaves most calls alone, for these reasons:
 
@@ -506,8 +507,24 @@ run in ordinary builds, or is too slow for long functions.
 All other programs change by less than 2%. Six deep is not free either: `awfy` gets 6% more code, and 12% more work to make it. Functions with a match or an early return were still left alone in all rows.
 
 - **Larger limits alone do not close the gap for the compiler.** They win 2% of its instructions and cost 10% more work before it starts. For `twk run` of a short program that is a loss.
-- **What clang wins there must come from something that these rows do not have.** Two guesses, neither of them tested: functions with a match or an early return, and the functions of vectors and dicts. Those are made as Wasm in `codegen/runtime` and only come in when the program is linked, so ANF never sees them.
-  The table of the gap above cannot tell, since clang could then only merge functions marked `inline`, which are those of the C headers. That stopped both.
+- **What clang wins there comes from something that these rows do not have:** the functions of vectors and dicts. The next table shows that.
+
+**What clang gains with each kind of function.** All functions of the program were marked so that clang merges none of them, and then all but one kind. The numbers are the instructions against no merging at all, on January 1, 2027. The functions of the C runtime and of the collector were merged in every
+row, as they are for our machine code. The kinds are those that `inline.tw` knows, after it has done its work. "Others" are what the compiler and the runtime add: strings, the entries of closures, comparisons of records.
+
+| | `strings` | `tail_calls` | `records` | `parser` | `awfy` | `calls` | Compiler checks its source | It makes Wasm |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Without a loop, a match or an early return | -27.6% | -18.1% | -13.1% | -0.1% | -1.4% | -2.6% | -1.8% | -0.4% |
+| With a match or an early return | 0 | -11.3% | -13.2% | -1.8% | -0.2% | -0.1% | -0.6% | -1.1% |
+| With a loop | -5.0% | 0 | -0.9% | 0 | -0.2% | -0.4% | +0.2% | -1.1% |
+| Vectors and dicts | -1.2% | -1.0% | -1.2% | -8.8% | -12.2% | -3.0% | -3.7% | -3.9% |
+| Others | -16.0% | -4.2% | +0.1% | -1.5% | -0.2% | 0 | -0.6% | -0.3% |
+| All | -46.5% | -32.6% | -30.4% | -12.1% | -17.5% | -7.0% | -6.6% | -5.8% |
+
+- **For programs like the compiler, `parser` and `awfy`, it is the functions of vectors and dicts:** more than half of what merging wins there, and nearly all of it in cycles. ANF never sees them, since they are made as Wasm in `codegen/runtime` and only come in when the program is linked.
+- **Functions with a match or an early return matter for two of these programs only,** `tail_calls` and `records`, and there as much as the plain ones or somewhat less.
+- **Plain functions still have much to give in small programs.** `inline.tw` leaves them alone because of its limits, as in the table before.
+- For the compiler all of it together is 6% to 7%. So merging is no large step there, whatever the kind.
 
 **Where it belongs:**
 
@@ -516,7 +533,7 @@ All other programs change by less than 2%. Six deep is not free either: `awfy` g
 - **On `LinkedModule` or SSA, before machine code, for the functions of vectors and dicts.** Only there are they visible. On SSA the arguments become the parameters of the first block, and each return a jump to the block behind the call. The call has to keep its place in the source for stack traces, and a
   function in place still has to show up in them. Merged functions also have to keep the check whether a task should stop.
 
-**What to do first, if at all:** find out which of the two guesses holds, by letting clang merge only the one kind and then only the other. Then a choice by what a call costs and not by size alone: a function with one caller makes the code no longer, and a call that hardly ever runs, such as one that ends in an
+**What to do first, if at all:** the functions of vectors and dicts, on `LinkedModule` or SSA. And then a choice by what a call costs and not by size alone: a function with one caller makes the code no longer, and a call that hardly ever runs, such as one that ends in an
 error, should stay.
 
 ## The memory it takes to make code
