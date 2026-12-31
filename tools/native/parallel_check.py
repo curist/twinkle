@@ -117,7 +117,7 @@ MISTAKES = [
      'something that is on its stack', ('twinkle_net.c', r'\n  free\(answer\);', '')),
     # Ending.
     ('others print while one ends the program', '8 threads', 'error', 'twinkle_output.c', r'(void tw_keep_output\(void\) \{\n)  flockfile\(stdout\);', r'\1', 'prints while another one ends the program'),
-    ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock'),
+    ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock|a task gets a turn before it has stopped'),
 ]
 
 

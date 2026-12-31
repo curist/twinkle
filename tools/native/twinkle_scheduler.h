@@ -197,6 +197,10 @@ bool tw_take_range(struct task *t);
 void tw_move_in(struct task *t);
 // The turn is over. With the lock.
 void tw_leave_range(struct range *r, bool ended);
+#ifdef TW_CHECK_STOPS
+// For system/ranges.c: called when a stack is about to be copied aside, or back.
+extern void (*tw_while_copying)(bool aside);
+#endif
 // Shows the collector the stack of a task that waits, wherever it is.
 void tw_look_at_stack(const struct task *t, void (*words)(char *from, char *to));
 

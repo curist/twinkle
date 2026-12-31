@@ -52,10 +52,24 @@ static void copy_aside(char *copy, char *stack, size_t size) { memcpy(copy, stac
 static void copy_back(char *stack, const char *copy, size_t size) { memcpy(stack, copy, size); }
 #endif
 
+#ifdef TW_CHECK_STOPS
+void (*tw_while_copying)(bool aside);
+static void copy_begins(bool aside) {
+  if (tw_while_copying) tw_while_copying(aside);
+}
+#else
+static void copy_begins(bool aside) {}
+#endif
+
 static void put_aside(struct task *t) {
+#ifdef TW_CHECK_STOPS
+  if (!t->place) tw_wrong("a stack is copied aside while its task runs");
+#endif
   size_t size = size_of(t);
-  t->copy = resized(0, size_of_copy(size));
-  copy_aside(t->copy, t->place, size);
+  char *copy = resized(0, size_of_copy(size));
+  copy_begins(true);
+  copy_aside(copy, t->place, size);
+  t->copy = copy;
   __atomic_fetch_add(&tw_tasks.copies, 1, __ATOMIC_RELAXED);
   __atomic_fetch_add(&tw_tasks.copied, size, __ATOMIC_RELAXED);
 #ifdef TW_CHECK_STOPS
@@ -69,6 +83,7 @@ void tw_move_in(struct task *t) {
   if (r->in && r->in != t) put_aside(r->in);
   r->in = t;
   if (!t->copy) return;
+  copy_begins(false);
   copy_back(t->place, t->copy, size_of(t));
   free(t->copy);
   t->copy = 0;

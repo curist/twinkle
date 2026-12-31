@@ -29,14 +29,6 @@ fn too_deep(n: Int) Int {
   }
 }
 
-fn work(rounds: Int) Int {
-  a := 1
-  for i in 0..rounds {
-    a = (a * 31 + i) % 1000003
-  }
-  a
-}
-
 case proc.args().get(1).unwrap_or("") {
   "waiting" => {
     gate: Channel<Int> = Channel.new()
@@ -159,36 +151,6 @@ case proc.args().get(1).unwrap_or("") {
       sum = sum + t.await() - n % 9
     }
     println(sum == count)
-  },
-  // One works until all others have done something, and some of them can only do it where that one is.
-  "same place" => {
-    gate: Channel<Int> = Channel.new()
-    done := Cell.new(0)
-    others := collect _ in 0..count {
-      Task.spawn(fn() {
-        gate.recv()
-        _ := done.update(fn(n) { n + 1 })
-      })
-    }
-    for _ in 0..3 {
-      Task.yield()
-    }
-    worker := Task.spawn(fn() {
-      gate.close()
-      rounds := 0
-      for done.get() < count and rounds < 20000000 {
-        rounds = rounds + work(10) * 0 + 1
-      }
-      done.get()
-    })
-    println(if worker.await() == count {
-      "end"
-    } else {
-      "others got no turn"
-    })
-    for t in others {
-      t.await()
-    }
   },
   // Nobody can go on. The one that stopped last has to be shown, and its stack is aside, because another one ran there and ended.
   "deadlock" => {
