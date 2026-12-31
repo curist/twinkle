@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate boot/lib/module/core_lib.tw from the sources in boot/prelude, boot/stdlib and
 boot/collector, the C runtime of native programs, what shows their errors, the version, and hashes
-of the compiler and of a part of it."""
+of the compiler, of a part of it, and of each file of that C."""
 
 import hashlib
 import json
@@ -187,6 +187,14 @@ def main():
                 j = end
             expr = f'join_chunks([{", ".join(chunks)}])'
         buf.append(f"    {quote(virtual_path)} => .Some({expr}),\n")
+    buf.append("    _ => .None,\n")
+    buf.append("  }\n}\n\n")
+
+    # hash function. A build knows a file by it, and reads the text only if it has to be compiled.
+    buf.append("pub fn hash(path_str: String) String? {\n")
+    buf.append("  case path.normalize(path_str) {\n")
+    for virtual_path, source in sorted(runtime_files):
+        buf.append(f"    {quote(virtual_path)} => .Some({quote(hashlib.sha256(source.encode()).hexdigest())}),\n")
     buf.append("    _ => .None,\n")
     buf.append("  }\n}\n\n")
 

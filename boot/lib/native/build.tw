@@ -12,7 +12,7 @@ use compiler.codegen.c.c_calls.{is_file_of_calls}
 use compiler.codegen.c.call_table.{add_call_table, file_prefix, table_name}
 use compiler.codegen.c.collector.{is_file_of_collector}
 use lib.native.declarations
-use lib.native.request.{OwnC, Request, Written}
+use lib.native.request.{OwnC, Request, Source, Written}
 use lib.native.runtime
 use lib.native.store
 use lib.native.store.{Store}
@@ -53,8 +53,7 @@ type Unit = .{
   // With the folder.
   name: String,
   // None for a file that is in the folder already.
-  text: String?,
-  size: Int,
+  source: Source?,
   key: String,
 }
 
@@ -98,7 +97,7 @@ pub fn build(req: Request) Result<Report, String> {
   build_in_folder(req, files, kept, folder, jobs.max(1))
 }
 
-fn build_in_folder(req: Request, files: Vector<Written>, kept: Store, folder: String, jobs: Int) Result<
+fn build_in_folder(req: Request, files: Vector<Source>, kept: Store, folder: String, jobs: Int) Result<
   Report,
   String,
 > {
@@ -117,7 +116,7 @@ fn build_in_folder(req: Request, files: Vector<Written>, kept: Store, folder: St
       store.key(variables_of_COMPILERS.map(fn(name) { req.variable(name) })),
     ].concat(
       headers.map(fn(f) {
-        store.key([f.name, f.text])
+        store.key([f.name, f.hash])
       }),
     ),
   )
@@ -145,7 +144,7 @@ fn hash_of_file(file: String) Result<String, fs.FsError> {
   .Ok(hash)
 }
 
-fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Written>) Result<
+fn build_with(b: Build, req: Request, files: Vector<Source>, headers: Vector<Source>) Result<
   Report,
   String,
 > {
@@ -154,27 +153,27 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
     try b.make_folder(kind.folder_of())
   }
   for header in headers {
-    try b.write(header.name, header.text)
+    try b.write(header.name, try header.text())
   }
 
-  sources := files.filter(fn(f) { f.name.ends_with(".c") })
+  units := files.filter(fn(f) { f.name.ends_with(".c") }).map(fn(f) { b.unit(.Plain, f) })
   by_hand := req.more_c
   case req.program {
-    .Files(own) => sources = own.concat(sources),
+    .Files(own) => {
+      for f in own {
+        units = .append(
+          case b.kind_of(f) {
+            .Calls => try b.preprocessed_calls(f),
+            kind => b.unit(kind, as_source(f)),
+          },
+        )
+      }
+    },
     .ByHand(file) => by_hand = [file].concat(by_hand),
   }
   case req.collector {
-    .Some(own) => sources = .concat(b.files_of(own)),
+    .Some(own) => units = .concat(b.files_of(own).map(fn(f) { b.unit(.Collector, f) })),
     .None => {},
-  }
-  units: Vector<Unit> = []
-  for f in sources {
-    units = .append(
-      case b.kind_of(f) {
-        .Calls => try b.preprocessed_calls(f),
-        kind => b.unit(kind, f),
-      },
-    )
   }
   case req.traces {
     .Some(traces) => units = .concat(
@@ -190,7 +189,7 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
   units = .sort_by(fn(x, y) { x.name.compare(y.name) })
 
   missing := units.filter(fn(u) { !b.kept.take(u.key, b.in_folder(object_of(u.name))) })
-  messages := try b.compile_all(missing.sort_by(fn(x, y) { y.size.compare(x.size) }))
+  messages := try b.compile_all(try b.written(missing))
   if missing.len() > 0 {
     b.kept.clean(b.folder)
   }
@@ -199,57 +198,72 @@ fn build_with(b: Build, req: Request, files: Vector<Written>, headers: Vector<Wr
   .Ok(.{ files: units.len(), compiled: missing.map(fn(u) { u.shown_name() }), messages })
 }
 
-// These are other ones only for another `twk`, so the store has them as well.
-fn files_of(b: Build, own: OwnC) Vector<Written> {
-  key := store.key([own.name, own.compiler])
-  file := b.in_folder("${own.name}.txt")
-  if b.kept.take(key, file) {
-    case fs.read_text(file).ok().and_then(files_in) {
-      .Some(files) => return files,
-      .None => {},
-    }
+// These are other ones only for another `twk`, so the store has them as well: a list with the hash of each, and each text
+// under its hash. As long as there are objects, a build reads the list and no text.
+fn files_of(b: Build, own: OwnC) Vector<Source> {
+  case b.kept.text(key_of_list(own)).and_then(listed_in) {
+    .Some(listed) => collect (name, hash) in listed {
+      Source.{ name, hash, text: fn() { b.text_of(own, name, hash) } }
+    },
+    .None => b.make_files(own).map(as_source),
   }
+}
+
+fn key_of_list(own: OwnC) String {
+  store.key([own.name, own.compiler])
+}
+
+fn key_of_text(hash: String) String {
+  store.key(["text", hash])
+}
+
+fn make_files(b: Build, own: OwnC) Vector<Written> {
   files := own.files()
 
-  // Only for the next build, so it does not matter if there is no room.
-  if fs.write_text(file, as_one(files)).is_ok() {
-    _ := b.kept.put(key, file, b.folder)
+  // Only for other builds, so it does not matter if there is no room.
+  for f in files {
+    _ := b.kept.put_text(key_of_text(store.hash(f.text)), f.text, b.folder)
   }
+  _ := b.kept.put_text(key_of_list(own), as_list(files), b.folder)
   files
 }
 
-// Each file comes with its name and its size in a line of their own.
-fn as_one(files: Vector<Written>) String {
-  files
+// The store removes what was not used for a long time, and what it has can be damaged. Then all are made again.
+fn text_of(b: Build, own: OwnC, name: String, hash: String) Result<String, String> {
+  case b.kept.text(key_of_text(hash)) {
+    .Some(text) => if store.hash(text) == hash {
+      return .Ok(text)
+    },
+    .None => {},
+  }
+  case b.make_files(own).find(fn(f) { f.name == name }) {
+    .Some(f) => .Ok(f.text),
+    .None => .Err("the ${own.name} has no file '${name}'"),
+  }
+}
+
+// The hash of all other lines comes first.
+fn as_list(files: Vector<Written>) String {
+  lines := files
     .map(fn(f) {
-      "${f.name} ${f.text.len()}\n${f.text}"
+      "${store.hash(f.text)} ${f.name}"
     })
-    .join("")
+    .join("\n")
+  "${store.hash(lines)}\n${lines}"
 }
 
-fn files_in(text: String) Vector<Written>? {
-  files: Vector<Written> = []
-  at := 0
-  for at < text.len() {
-    // No name is this long.
-    head := text.slice(at, text.len().min(at + 1000))
-    line := head.slice(0, try head.index_of("\n"))
-    words := line.split(" ")
-    if words.len() != 2 {
-      return .None
-    }
-    start := at + line.len() + 1
-    at = start + try Int.from_string(words[1])
-    if at < start or at > text.len() {
-      return .None
-    }
-    files = .append(.{ name: words[0], text: text.slice(start, at) })
+fn listed_in(text: String) Vector<(String, String)>? {
+  end := try text.index_of("\n")
+  lines := text.slice(end + 1, text.len())
+  if store.hash(lines) != text.slice(0, end) {
+    return .None
   }
-  if files.len() == 0 {
-    .None
-  } else {
-    .Some(files)
-  }
+  .Some(
+    collect line in lines.split("\n") {
+      space := line.index_of(" ").unwrap()
+      (line.slice(space + 1, line.len()), line.slice(0, space))
+    },
+  )
 }
 
 fn in_folder(b: Build, name: String) String {
@@ -340,15 +354,44 @@ fn steps(b: Build, kind: Kind) String {
   store.key([kind.folder_of(), store.key(options), store.key(options.map(content_behind)), tables])
 }
 
+fn as_source(f: Written) Source {
+  .{
+    name: f.name,
+    hash: store.hash(f.text),
+    text: fn() {
+      .Ok(f.text)
+    },
+  }
+}
+
 // The name is a part of the key, because it can be in the object.
-fn unit(b: Build, kind: Kind, f: Written) Unit {
+fn unit(b: Build, kind: Kind, f: Source) Unit {
   .{
     kind,
     name: "${kind.folder_of()}/${f.name}",
-    text: .Some(f.text),
-    size: f.text.len(),
-    key: store.key([b.common, b.steps(kind), f.name, f.text]),
+    source: .Some(f),
+    key: store.key([b.common, b.steps(kind), f.name, f.hash]),
   }
+}
+
+type Sized = .{ unit: Unit, size: Int }
+
+// These units with their texts in the folder, the largest first. One after the other, since the first text that the
+// store does not have brings all others of its kind.
+fn written(b: Build, units: Vector<Unit>) Result<Vector<Unit>, String> {
+  found: Vector<Sized> = []
+  for u in units {
+    size := case u.source {
+      .Some(source) => {
+        text := try source.text()
+        try b.write(u.name, text)
+        text.len()
+      },
+      .None => 0,
+    }
+    found = .append(.{ unit: u, size })
+  }
+  .Ok(found.sort_by(fn(x, y) { y.size.compare(x.size) }).map(fn(f) { f.unit }))
 }
 
 // Others know the files of the program without a folder.
@@ -396,7 +439,7 @@ fn preprocessed_unit(b: Build, kind: Kind, name: String) Result<Unit, String> {
   hash := try hash_of_file(b.in_folder(name)).map_err(fn(_) {
     "cannot read what the C compiler made of ${path.basename(name)}"
   })
-  .Ok(.{ kind, name, text: .None, size: 0, key: store.key([b.common, b.steps(kind), name, hash]) })
+  .Ok(.{ kind, name, source: .None, key: store.key([b.common, b.steps(kind), name, hash]) })
 }
 
 fn declaration_errors(b: Build, name: String, said: String) String {
@@ -470,13 +513,9 @@ fn compile_all(b: Build, units: Vector<Unit>) Result<String, String> {
   .Ok(warnings)
 }
 
-// From the text to an object in the folder, which the store keeps. Whatever happens in between has to be in
+// From the text in the folder to an object there, which the store keeps. Whatever happens in between has to be in
 // the key.
 fn make_object(b: Build, u: Unit) Result<String, String> {
-  case u.text {
-    .Some(text) => try b.write(u.name, text),
-    .None => {},
-  }
   object := object_of(u.name)
   options := b.options_for(u.kind)
   messages := ""

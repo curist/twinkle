@@ -13,7 +13,9 @@ use lib.native.command
 use lib.native.declarations
 use lib.native.outside
 use lib.native.request
-use lib.native.request.{OwnC, Request, Traces, Written}
+use lib.native.request.{OwnC, Request, Source, Traces, Written}
+use lib.native.runtime
+use lib.native.store
 
 compiler :=
   \\#!/bin/sh
@@ -223,6 +225,93 @@ fn test_collector_is_optimized() Result<Void, String> {
   })
 }
 
+// All that is in the store under names that fit no object: lists of files, and their texts. `script` gets each as $f.
+fn with_texts(p: Place, script: String) Result<Void, String> {
+  p.sh("for f in store/*.o; do if ! grep -q '^\\[' $f; then ${script} || true; fi; done")
+}
+
+fn test_texts_in_the_store() Result<Void, String> {
+  in_new_place(fn(p) {
+    made := Cell.new(0)
+    req := p.ask(own)
+    collector := own_c("collector", "collector.c", "frees memory", made)
+    collector.files = fn() {
+      made.update(fn(old) { old + 1 })
+      [
+        Written.{ name: "collector.c", text: "frees memory\n" },
+        Written.{ name: "more.c", text: "and more\n" },
+      ]
+    }
+    req.collector = .Some(collector)
+    _ := try p.compiled(req)
+    try assert.equal(made.get(), 1)
+
+    // With objects nobody reads a text, so a broken one does not matter.
+    try p.with_texts("grep -q '^frees memory$' $f && echo WRONG > $f")
+    try assert.equal(try p.compiled(req), [])
+    try assert.equal(made.get(), 1)
+
+    // It must not be compiled.
+    versions := Cell.new(0)
+    build_all := fn(times: Int, after: String) {
+      try p.write("bin/version", "one 2.${versions.update(fn(n) { n + 1 })}")
+      try assert.equal((try p.compiled(req)).len(), all.len() + 2)
+      try assert.str_contains(
+        p.read("out"),
+        "[collector/collector.c]\nfrees memory\n[collector/more.c]\nand more\n",
+      )
+      if made.get() != times {
+        return .Err("after ${after} the files were made ${made.get()} times, not ${times}")
+      }
+      .Ok
+    }
+    try build_all(2, "another text")
+    try build_all(2, "a text that was made again")
+    is_text := "grep -q '^and more$' $f"
+    try p.with_texts("${is_text} && printf 'and ' > $f")
+    try build_all(3, "half a text")
+    try p.with_texts("${is_text} && rm $f")
+    try build_all(4, "a text that is gone")
+
+    // A list that is broken. The objects of the files are still right.
+    times := 4
+    for change in [
+      "printf '' > $f",
+      "head -n 2 $f > cut && cp cut $f",
+      "sed 's/ more.c/ mare.c/' $f > other && cp other $f",
+      "sed '2s/^./x/' $f > other && cp other $f",
+      "sed '1s/^./x/' $f > other && cp other $f",
+      "rm $f",
+    ] {
+      try p.with_texts("if grep -q ' more.c$' $f; then ${change}; fi")
+      try assert.equal(try p.compiled(req), [])
+      times = times + 1
+      try build_all(times, change)
+    }
+    .Ok
+  })
+}
+
+// The files of a runtime with a hash that is not the one of their text.
+fn wrong_hashes(files: Vector<Source>) Vector<String> {
+  files.filter(fn(f) { store.hash(f.text().unwrap()) != f.hash }).map(fn(f) { f.name })
+}
+
+fn test_hashes_of_the_runtime() Result<Void, String> {
+  req := request.make(.Files([]), "out")
+  req.env = fn(_) { .None }
+  files := try runtime.files(req)
+  try assert.is_true(files.len() > 10)
+  try assert.equal(wrong_hashes(files), [])
+  changed := files[3]
+  text := try changed.text()
+  changed.text = fn() {
+    .Ok("${text}\n")
+  }
+  files[3] = changed
+  assert.equal(wrong_hashes(files), [changed.name])
+}
+
 fn count_kept(p: Place) Int {
   fs.list_dir(p.at("store")).unwrap_or([]).len()
 }
@@ -425,23 +514,6 @@ pub fn suite() runner.Suite {
             req.traces = .Some(traces)
             try assert.equal(try p.compiled(req), ["renderer/program.c"])
 
-            // What is in the store can be broken, and then nobody gets half of it.
-            for text in [
-              "",
-              "program.c 100\nshort",
-              "program.c",
-              "a b c\n",
-              "program.c x\n",
-              "program.c -12\n",
-            ] {
-              try p.write("broken", text)
-              try p.sh(
-                "for f in store/*.o; do if grep -q '^program.c 10$' $f; then cp broken $f; fi; done",
-              )
-              try assert.equal(try p.compiled(req), [])
-              try assert.str_contains(p.read("out"), "[renderer/program.c]\nshows more")
-            }
-
             // A debugger needs the lines.
             req.c_options = ["-g"]
             try assert.equal((try p.compiled(req)).sort(), ["a.c", "b.c", "program.c", "twinkle.c"])
@@ -599,6 +671,8 @@ pub fn suite() runner.Suite {
       ),
       test("errors of clang about declarations", test_explain),
       test("the collector is always optimized", test_collector_is_optimized),
+      test("texts in the store are only used if they are right", test_texts_in_the_store),
+      test("each file of the runtime has its own hash", test_hashes_of_the_runtime),
       test(
         "a folder with C says what else belongs to the program",
         fn() {

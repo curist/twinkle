@@ -68,6 +68,11 @@ pub fn key(parts: Vector<String>) String {
     .hex()
 }
 
+/// What stands for a text wherever nobody needs to read it. tools/generate_core_lib.py makes the same.
+pub fn hash(text: String) String {
+  crypto.sha256(text).hex()
+}
+
 /// A new folder that only this build uses. It is in the store, so that files can move from one to the
 /// other.
 pub fn building_folder(store: Store) Result<String, String> {
@@ -90,6 +95,21 @@ pub fn take(store: Store, key: String, to: String) Bool {
     },
     .Err(_) => false,
   }
+}
+
+/// The text that is kept under `key`, if there is one. It can be damaged.
+pub fn text(store: Store, key: String) String? {
+  kept := store.path_of(key)
+  found := try fs.read_text(kept).ok()
+  _ := fs.touch(kept)
+  .Some(found)
+}
+
+/// Keeps a text. `folder` is the one of this build.
+pub fn put_text(store: Store, key: String, text: String, folder: String) Result<Void, fs.FsError> {
+  unfinished := path.join(folder, "${key}.new")
+  try fs.write_text(unfinished, text)
+  fs.rename(unfinished, store.path_of(key))
 }
 
 /// Keeps the file at `from`. `folder` is the one of this build.
