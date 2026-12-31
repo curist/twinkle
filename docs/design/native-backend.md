@@ -1424,7 +1424,7 @@ Open, and yours to decide:
 1. Is the [result of stage 1](#what-the-first-stage-showed) good enough to go on? The mark was: level with V8 over all of AWFY, and no program more than 1.5x slower, **as a mark and not as a verdict**.
    What misses it is looked into, and the cause decides: objects that need not be made, and repeated reads and checks, have known remedies.
    Slow calls, casts or allocation do not, and would be a reason to stop. Even without a gain in speed there remain a `twk` that stands on its own and the use of C.
-2. Should `twk run` and `twk test` of the native version run native programs, with clang, or not exist there?
+2. How should [`twk run`](#twk-run) of the native version run programs? Not with zig or clang. Open until machine code of our own is surveyed.
 
 ## All ideas in one table
 
