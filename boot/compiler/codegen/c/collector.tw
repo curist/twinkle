@@ -13,6 +13,7 @@ use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.linker_dce.{nothing_reached}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FuncDef, TypeDef}
+use compiler.task_check.{is_checked}
 
 /// The file that it is in, without the ending.
 pub name_of_FILE := "collector"
@@ -103,8 +104,11 @@ pub fn type_list_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
 }
 
 /// The types with an owner, for `tools/native/twinkle_task_check.h`. Owners of the nodes of a tree only count if the vector
-/// has one.
+/// has one. That check only works if the ownership of all vectors and dicts was followed.
 pub fn owner_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
+  if !is_checked() {
+    return ["#define TW_OWNERS_NOT_FOLLOWED"]
+  }
   owners := collect td in types {
     sym := type_def_name(td)
     has_owner := case td {

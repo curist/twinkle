@@ -2,6 +2,9 @@
 // task, a value that is sent, the result of a task, and what is stored in a cell or in a module variable. Nothing in there may
 // have an owner (`own` in a vector or a dict), or two tasks could write to it in place.
 //
+// The C is written with TWINKLE_TASK_CHECK=1 in the environment. Otherwise the compiler leaves the owner of a vector or a dict
+// whose type nothing in the program ever updates in place, as nobody looks at it (boot/compiler/task_check.tw).
+//
 // Nothing else looks for this. A program is only right without it because boot/compiler/backend/runtime_ownership.tw takes the
 // ownership away before a value gets there. A walk for each of them takes long, so this is for tests.
 //
