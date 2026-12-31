@@ -21,7 +21,7 @@ use compiler.query.analysis_diag.{
 use compiler.query.cache
 use compiler.query.files.{FileRead, ModuleInput, Reader}
 use compiler.query.import_edit
-use compiler.query.interface.{ModuleInterface}
+use compiler.query.interface.{ModuleInterface, OwnType}
 use compiler.query.progress
 use compiler.query.progress.{ProgressSink}
 use compiler.query.spent
@@ -30,7 +30,7 @@ use compiler.query.stage_runner
 use compiler.query.type_registry.{TypeRegistry}
 use compiler.query.unit.{LintHit, LintResult, RewriteHit, StoreChange, Unit, UnitResult}
 use compiler.query.unit_check.{check_unit}
-use compiler.resolver.{ModuleExports, OwnMethod, ResolvedEnv, TypeEntry, duplicate_method}
+use compiler.resolver.{ModuleExports, OwnMethod, ResolvedEnv, duplicate_method}
 use compiler.signature_needs
 use compiler.test_blocks.{Tests}
 use compiler.unused_imports
@@ -74,6 +74,9 @@ pub type AnalysisState = .{
   // coarse stage events as it is analyzed. `.None` for build/CLI/test runs, so
   // those pay nothing.
   progress: ProgressSink?,
+  // Whether somebody looks into a module, by its path. Of one without errors into which nobody looks, the store only keeps
+  // what it published.
+  is_wanted: fn(String) Bool,
   // Whether nobody waits for the result any more. Once true, it stays true. The analysis then
   // ends early, and what it has found so far is in the cache for the next one.
   is_outdated: fn() Bool,
@@ -119,6 +122,7 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     spent: spent.nothing(),
     lint_mode: false,
     progress: .None,
+    is_wanted: fn(_) { true },
     is_outdated: fn() { false },
   }
 }
@@ -147,6 +151,18 @@ pub fn with_tests(state: AnalysisState, tests: Tests) AnalysisState {
 /// Attach a progress sink so each analyzed module emits coarse stage events.
 pub fn with_progress(state: AnalysisState, sink: ProgressSink) AnalysisState {
   state.progress = .Some(sink)
+  state
+}
+
+/// Somebody looks into these modules only.
+pub fn with_wanted(state: AnalysisState, modules: Vector<String>) AnalysisState {
+  wanted: Dict<String, Bool> = Dict.new()
+
+  for m in modules {
+    wanted[m] = true
+  }
+
+  state.is_wanted = fn(m) { wanted.has(m) }
   state
 }
 
@@ -276,16 +292,6 @@ fn duplicate_methods(state: AnalysisState, names: FoundNames) Vector<diag.DiagKi
 }
 
 // ── Type accumulation ────────────────────────────────────────────────
-
-// A type that a module declares, with its name in there. `origin` is where it comes from, if that is another module.
-type OwnType = .{ entry: TypeEntry, name: String, origin: String? }
-
-fn own_types(env: ResolvedEnv) Vector<OwnType> {
-  collect i in env.own_types {
-    entry := env.types[i]
-    .{ entry, name: env.type_names[i], origin: env.type_origins[entry.id.id] }
-  }
-}
 
 /// Add the types that a module declares to those of the program.
 fn capture_own_types(state: AnalysisState, own: Vector<OwnType>, canonical: String) AnalysisState {
@@ -431,6 +437,11 @@ fn self_edge(edges: Dict<String, Vector<String>>, node: String) Bool {
   }
 }
 
+fn wants(state: AnalysisState, canonical: String) Bool {
+  is_wanted := state.is_wanted
+  is_wanted(canonical)
+}
+
 // ── Checking the units ──────────────────────────────────────────────
 
 /// A unit, what the rest of the program needs of its check, and what whoever asked for the analysis keeps of it.
@@ -508,12 +519,15 @@ fn found_in(result: UnitResult, entry: String) Found {
           .{
             key: p.key,
             interface: p.interface,
-            own_types: own_types(p.env),
+            own_types: p.own_types,
             unused_imports: p.unused_imports,
-            env: if p.interface.path == entry {
-              .Some(p.env)
-            } else {
-              .None
+            env: case p.body {
+              .Open(env) => if p.interface.path == entry {
+                .Some(env)
+              } else {
+                .None
+              },
+              .Closed(_) => .None,
             },
           }
         },
@@ -602,6 +616,7 @@ fn check_units<T>(
         inputs: state.inputs,
         interfaces,
         store: state.cache,
+        is_wanted: members.any(fn(m) { m == entry or state.wants(m) }),
         lint_mode: state.lint_mode,
         timed: state.timed,
         note: fn(stage, canonical) { state.note_progress(stage, canonical) },

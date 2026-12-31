@@ -462,13 +462,14 @@ fn general_completions(snap: SemanticSnapshot, prefix: String, offset: Int) Vect
     }
   }
 
-  // Functions and types from the resolved env
+  // Functions and types from the resolved env, by name. Their order in it depends on which module of an import
+  // cycle was checked first.
   env := snap.best_env()
 
   case env {
     .Some(e) => {
       // Functions
-      for name in e.function_bindings.keys() {
+      for name in e.function_bindings.keys().sort() {
         // A test, as `test "name"`, which nobody can call.
         if name.contains("\"") {
           continue
@@ -496,7 +497,7 @@ fn general_completions(snap: SemanticSnapshot, prefix: String, offset: Int) Vect
       }
 
       // Types
-      for name in e.type_bindings.keys() {
+      for name in e.type_bindings.keys().sort() {
         if prefix == "" or name.starts_with(prefix) {
           items = .append(
             lsp_completion.CompletionItem.{

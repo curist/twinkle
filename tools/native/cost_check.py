@@ -4,7 +4,8 @@
     tools/native/cost_check.py              compares with the limits in costs.txt
     tools/native/cost_check.py --write      writes what it finds as the new limits
 
-It is about speed, and counts work in place of time: instructions, and files that clang compiles. A change that makes
+It is about speed and memory. It counts work in place of time: instructions, and files that clang compiles. Of memory it
+counts what the objects of the language server need after a collection. A change that makes
 something more expensive has to change costs.txt too, so that it is seen, and its commit says why it is worth it.
 Something that got cheaper is reported, and `--write` keeps the gain.
 
@@ -27,9 +28,9 @@ import run as benchmarks
 
 LIMITS = f'{HERE}/costs.txt'
 # How much more is still the same, in percent.
-SAME = {'instructions': 3, 'files': 0}
+SAME = {'instructions': 3, 'files': 0, 'bytes': 2}
 # Starting a process takes about this many more or fewer each time, however little it does.
-NOISE = {'instructions': 1_500_000, 'files': 0}
+NOISE = {'instructions': 1_500_000, 'files': 0, 'bytes': 0}
 # What the system does for a process counts as well. That is more on a busy machine and never less than needed, so the least
 # of several runs is the cost. A few runs find it most of the time. What looks too expensive gets this many more:
 # if it really is, none of them helps.
@@ -53,6 +54,34 @@ def instructions(command, environment=None, runs=3):
 
 def most(limit, unit):
     return limit + limit * SAME[unit] // 100 + NOISE[unit]
+
+
+def measure_server(folder, limits):
+    """What server_costs.tw finds, with the source of the compiler as the project that is open."""
+    source = f'{HERE}/server_costs'
+    shutil.copytree(f'{ROOT}/boot', f'{folder}/boot')
+    shutil.copy(f'{ROOT}/twinkle.toml', folder)
+    for name in ('server_costs.tw', 'server_costs.h'):
+        shutil.copy(f'{source}/{name}', f'{folder}/boot')
+    with open(f'{folder}/boot/twinkle.toml', 'a') as f:
+        f.write('\n[c]\n')
+    shutil.copytree(HERE, f'{folder}/runtime')
+    with open(f'{source}/in_use.c') as more, open(f'{folder}/runtime/twinkle_heap.c', 'a') as f:
+        f.write(more.read())
+    exe = f'{folder}/server'
+    subprocess.run([os.environ['TWK_BUILDS'], 'build', f'{folder}/boot/server_costs.tw', '--native', '-o', exe], check=True,
+                   capture_output=True, env={**os.environ, 'TWINKLE_STORE': f'{folder}/store', 'TWINKLE_C_RUNTIME': f'{folder}/runtime'})
+    least = {}
+    # With one task the same is done in the same order each time. Collections still fall into other steps.
+    for run in range(MORE_RUNS):
+        p = subprocess.run([exe, f'{folder}/boot'], check=True, capture_output=True, text=True, env={**os.environ, 'TW_CORES': '1'})
+        for line in p.stdout.splitlines():
+            unit, number, name = line.split('\t')
+            least[name, unit] = min(int(number), least.get((name, unit), 1 << 62))
+        if run >= 2 and all(number <= most(limits.get(key, number), key[1]) for key, number in least.items()):
+            break
+    for (name, unit), number in least.items():
+        yield name, unit, number
 
 
 def measure(folder, limits):
@@ -96,6 +125,9 @@ def measure(folder, limits):
     yield 'the compiler checks itself', 'instructions', instructions([twk, 'check', main], runs=1)[0]
     yield 'the compiler builds itself for Wasm', 'instructions', instructions(
         [twk, 'build', main, '-o', f'{folder}/boot.wasm'], runs=1)[0]
+
+    os.mkdir(f'{folder}/with_server')
+    yield from measure_server(f'{folder}/with_server', limits)
 
     # ── Benchmarks, each case alone ──
     def cases(program):

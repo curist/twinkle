@@ -1,0 +1,89 @@
+//! Where a module uses the symbols that other modules can use too, in little memory.
+//!
+//! A search goes through all modules of a program. For each that nobody looks into, this is all that is kept of its occurrence
+//! index. So there is one number for a place and one for what is there, not an object.
+
+use compiler.query.occurrences.{Occurrence, OccurrenceRole, SymbolKey}
+use lib.source.span.{Span}
+
+/// `kinds` says for each of `places`, in the order of the text, which of `symbols` it is and in which role.
+pub opaque type Uses = .{ symbols: Vector<SymbolKey>, places: Vector<Span>, kinds: Vector<Int> }
+
+pub type Use = .{ place: Span, role: OccurrenceRole }
+
+// Their positions stand for them in `kinds`.
+roles: Vector<OccurrenceRole> = [.Declaration, .Reference, .Write, .Import, .Shorthand]
+
+fn number_of(role: OccurrenceRole) Int {
+  case role {
+    .Declaration => 0,
+    .Reference => 1,
+    .Write => 2,
+    .Import => 3,
+    .Shorthand => 4,
+  }
+}
+
+// The name of a symbol that other modules can refer to too, without that of its module.
+fn shared_name(key: SymbolKey) String? {
+  case key {
+    .Local(_, _) => .None,
+    .TypeParam(_, _) => .None,
+    .ModuleAlias(_, _) => .None,
+    .Function(_, name) => .Some(name),
+    .TypeDef(_, name) => .Some(name),
+    .ModuleValue(_, name) => .Some(name),
+    .Field(_, _, name) => .Some(name),
+    .Variant(_, _, name) => .Some(name),
+    .ExternNamespace(name) => .Some(name),
+  }
+}
+
+/// Whether other modules can refer to the symbol.
+pub fn is_shared(key: SymbolKey) Bool {
+  shared_name(key).is_some()
+}
+
+pub fn from_occurrences(occurrences: Vector<Occurrence>) Uses {
+  uses := Uses.{ symbols: [], places: [], kinds: [] }
+
+  // The numbers of the symbols with a name. They are few, and a key for each symbol would be long.
+  named: Dict<String, Vector<Int>> = Dict.new()
+
+  for site in occurrences {
+    key := site.symbol_key
+    name := case shared_name(key) {
+      .Some(name) => name,
+      .None => continue,
+    }
+    same_name := named[name].unwrap_or([])
+    number := case same_name.find(fn(n) { uses.symbols[n] == key }) {
+      .Some(known) => known,
+      .None => {
+        new := uses.symbols.len()
+        named[name] = same_name.append(new)
+        uses.symbols = .append(key)
+        new
+      },
+    }
+    uses.places = .append(site.span)
+    uses.kinds = .append(number * roles.len() + number_of(site.role))
+  }
+
+  uses
+}
+
+pub fn of_symbol(uses: Uses, key: SymbolKey) Vector<Use> {
+  number := case uses.symbols.position(fn(s) { s == key }) {
+    .Some(found) => found,
+    .None => return [],
+  }
+  first := number * roles.len()
+  collect kind, i in uses.kinds {
+    if kind < first or kind >= first + roles.len() {
+      continue
+    }
+
+    .{ place: uses.places[i], role: roles[kind - first] }
+  }
+}

@@ -466,4 +466,18 @@ pub fn suite() runner.Suite {
         .Ok
       },
     )
+    .test(
+      "a search keeps what it finds out about the other files",
+      fn() {
+        uri_a := "file:///kept_a.tw"
+        uri_b := "file:///kept_b.tw"
+        text_b := "use kept_a.{size}\n\nx := size()\n"
+        state := state_with_two_docs(uri_a, "pub fn size() Int { 1 }\n", uri_b, text_b)
+        first := state.handle_message(ref_request(1, uri_a, 0, 8, true))
+        try assert.is_some(first.state.query_cache.latest_occurrences("/kept_b.tw"))
+        second := first.state.handle_message(ref_request(2, uri_a, 0, 8, true))
+        try assert.equal(try ref_result_count(second), 3)
+        assert.equal(first.outgoing.len(), second.outgoing.len())
+      },
+    )
 }

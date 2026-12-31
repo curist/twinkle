@@ -1,0 +1,64 @@
+//! A few edits, with what `tools/edit_fuzz/run.py` does for many. So that tool cannot break without anybody noticing.
+
+use @std.fs
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.replay
+use tests.helpers.replay.{Op, ReplayStep}
+
+shape := "pub type Shape = .{ side: Int }\npub fn area(s: Shape) Int { s.side * s.side }\n"
+
+main := "use shape\nuse shape.{Shape}\nfn both(s: Shape) Int { shape.area(s) + s.side }\nx := both(Shape.{ side: 2 })\n"
+
+fn op(kind: String, file: String, text: String) Op {
+  .{ kind, file, text }
+}
+
+// An edit of an open file, one of a file on disk that is closed, one that breaks a file, and the way back.
+steps: Vector<ReplayStep> = [
+  .{
+    name: "start",
+    ops: [op("write", "shape.tw", shape), op("write", "main.tw", main), op("open", "main.tw", main)],
+  },
+  .{
+    name: "one more use",
+    ops: [op("change", "main.tw", main.concat("y := both(Shape.{ side: x })\n"))],
+  },
+  .{
+    name: "another type",
+    ops: [op("write", "shape.tw", shape.replace("side: Int", "side: Float"))],
+  },
+  .{ name: "a syntax error", ops: [op("change", "main.tw", main.concat("fn f( {\n"))] },
+  .{
+    name: "the way back",
+    ops: [
+      op("write", "shape.tw", shape),
+      op("open", "shape.tw", shape),
+      op("change", "main.tw", main),
+    ],
+  },
+  .{ name: "one file less", ops: [op("close", "main.tw", "")] },
+]
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("replay edits")
+    .test(
+      "a server that has seen edits answers like a new one",
+      fn() {
+        folder := fs.make_temp_dir().ok().unwrap()
+        defer fs.remove_all(folder).ok().unwrap()
+        try fs
+          .write_text(
+            "${folder}/twinkle.toml",
+            "[project]\nname = \"edits\"\nentries = [\"main.tw\"]\n",
+          )
+          .map_err(fs.to_string)
+        found := replay.replay(folder, steps, 5, 6)
+        try assert.equal(found.problems, [])
+        try assert.is_true(found.compared > 40 and found.skipped > 0 and found.remembered > 0)
+        .Ok
+      },
+    )
+}

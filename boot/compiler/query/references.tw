@@ -9,6 +9,7 @@
 use compiler.query.occurrences as occ
 use compiler.query.semantic
 use compiler.query.semantic.{SemanticSnapshot}
+use compiler.query.uses
 use lib.source.span.{Span}
 
 /// `name` is the one written there: with `use m.{f as g}`, `g` refers to `f`.
@@ -32,91 +33,70 @@ pub fn find_references(snap: SemanticSnapshot, byte_offset: Int, include_declara
 pub fn references_to(snap: SemanticSnapshot, target: occ.Occurrence, include_declaration: Bool) Vector<
   ReferenceLocation,
 > {
-  indexes := candidate_indexes(snap, target.symbol_key)
   out: Vector<ReferenceLocation> = []
-  seen: Dict<String, Bool> = Dict.new()
 
-  for idx in indexes {
-    for site in idx.occurrences_for_symbol(target.symbol_key) {
-      if !include_declaration and site.role == .Declaration {
-        continue
-      }
-
-      loc := location_in(idx.uri, site)
-      key := "${loc.uri}:${loc.span.start()}:${loc.span.end()}"
-
-      if !seen.has(key) {
-        seen[key] = true
-        out = .append(loc)
-      }
+  for loc in sorted(places_of(snap, target.symbol_key)) {
+    if !include_declaration and loc.role == .Declaration {
+      continue
     }
+
+    // The two of a shorthand can be of one symbol.
+    if out.last().map(fn(l) { l.uri == loc.uri and l.span == loc.span }).unwrap_or(false) {
+      continue
+    }
+
+    out = .append(loc)
   }
 
-  sort_locations(out)
-}
-
-fn location_in(uri: String, site: occ.Occurrence) ReferenceLocation {
-  .{ uri, span: site.span, name: site.name, role: site.role }
+  out
 }
 
 /// Location of the declaration of the symbol that `target` stands for, if a declaration
-/// occurrence exists in the workspace occurrence indexes. Returns `.None` for
-/// symbols whose declaration is not in an analyzed module (e.g. builtins), which
+/// occurrence exists in an analyzed module. Returns `.None` for
+/// symbols whose declaration is not in one (e.g. builtins), which
 /// lets rename refuse symbols it cannot safely edit.
 pub fn declaration_location(snap: SemanticSnapshot, target: occ.Occurrence) ReferenceLocation? {
-  for idx in candidate_indexes(snap, target.symbol_key) {
-    for site in idx.occurrences_for_symbol(target.symbol_key) {
-      if site.role == .Declaration {
-        return .Some(location_in(idx.uri, site))
-      }
-    }
-  }
-
-  .None
+  places_of(snap, target.symbol_key).find(fn(loc) { loc.role == .Declaration })
 }
 
-fn candidate_indexes(snap: SemanticSnapshot, key: occ.SymbolKey) Vector<occ.OccurrenceIndex> {
-  current := case snap.occurrences {
-    .Some(i) => i,
+// In all modules, if they can use the symbol.
+fn places_of(snap: SemanticSnapshot, key: occ.SymbolKey) Vector<ReferenceLocation> {
+  index := case snap.occurrences {
+    .Some(found) => found,
     .None => return [],
   }
 
-  case key {
-    .Local(_, _) => [current],
-    .TypeParam(_, _) => [current],
-    .ModuleAlias(_, _) => [current],
-    _ => semantic.occurrences_for_cached_modules(snap.cache).indexes,
-  }
-}
-
-fn sort_locations(locations: Vector<ReferenceLocation>) Vector<ReferenceLocation> {
-  if locations.len() <= 1 {
-    return locations
-  }
-
-  sorted := locations
-
-  for i in 1..sorted.len() {
-    j := i
-
-    for j > 0 and sorted[j - 1].location_after(sorted[j]) {
-      tmp := sorted[j]
-      sorted[j] = sorted[j - 1]
-      sorted[j - 1] = tmp
-      j = .dec()
+  if !uses.is_shared(key) {
+    return collect site in index.occurrences_for_symbol(key) {
+      .{ uri: index.uri, span: site.span, name: site.name, role: site.role }
     }
   }
 
-  sorted
+  out: Vector<ReferenceLocation> = []
+
+  for module in semantic.uses_of_modules(snap.cache) {
+    for use_ in module.uses.of_symbol(key) {
+      span := use_.place
+      out = .append(
+        .{
+          uri: module.uri,
+          span,
+          name: module.text.slice(span.start(), span.end()),
+          role: use_.role,
+        },
+      )
+    }
+  }
+
+  out
 }
 
-fn location_after(a: ReferenceLocation, b: ReferenceLocation) Bool {
-  cond {
-    a.uri > b.uri => true,
-    a.uri < b.uri => false,
-    a.span.start() > b.span.start() => true,
-    a.span.start() < b.span.start() => false,
-    a.span.end() > b.span.end() => true,
-    _ => false,
-  }
+fn sorted(locations: Vector<ReferenceLocation>) Vector<ReferenceLocation> {
+  locations.sort_by(fn(a, b) {
+    cond {
+      a.uri != b.uri => a.uri.compare(b.uri),
+      a.span.start() != b.span.start() => a.span.start().compare(b.span.start()),
+      _ => a.span.end().compare(b.span.end()),
+    }
+  })
 }

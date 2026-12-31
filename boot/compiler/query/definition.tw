@@ -16,7 +16,7 @@ use compiler.mono_type.{MonoType, TypeId}
 use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_expr, find_node_in_stmt}
 use compiler.query.cache
 use compiler.query.occurrences as occ
-use compiler.query.semantic
+use compiler.query.references
 use compiler.query.semantic.{SemanticSnapshot}
 use compiler.resolver.{ResolvedEnv}
 use lib.module.core_lib
@@ -140,14 +140,8 @@ fn occurrence_definition(snap: SemanticSnapshot, byte_offset: Int) DefinitionRes
     .None => {},
   }
 
-  for candidate in semantic.occurrences_for_cached_modules(snap.cache).indexes {
-    case occ.definition_for_occurrence(candidate, occurrence) {
-      .Some(def) => return definition_result_from_symbol(def),
-      .None => {},
-    }
-  }
-
-  .None
+  loc := try references.declaration_location(snap, occurrence)
+  .Some(.{ uri: loc.uri, span: loc.span })
 }
 
 fn definition_result_from_symbol(def: occ.SymbolDef) DefinitionResult? {

@@ -1,6 +1,5 @@
 //! Files with tests, and what a folder in `[test].entries` stands for.
 
-use @std.fs
 use @std.path
 
 use compiler.ast.{Module}
@@ -9,6 +8,7 @@ use compiler.test_blocks
 use lib.project.config
 use lib.project.source_files
 use lib.source.diagnostics
+use lib.source.disk.{Disk}
 
 pub type SourceKind = {
   // The names of the tests, and whether some can be missing because of an error, which the compilation then tells.
@@ -19,21 +19,31 @@ pub type SourceKind = {
   Nothing,
 }
 
+/// The files, and the disk that knows which files have tests.
+pub type Found = .{ disk: Disk, files: Vector<String> }
+
 /// The absolute paths of these entries of a project. A folder stands for each file in it that has test blocks.
-pub fn of_entries(entries: Vector<String>, root: String) Vector<String>!String {
+pub fn of_entries(entries: Vector<String>, root: String, disk: Disk) Found!String {
   files: Vector<String> = []
 
   for entry in entries {
     place := path.normalize(path.join(root, entry))
 
     if config.is_folder(entry) {
-      files = .concat((try files_in_entry(place, entry)).filter(has_tests))
+      for file in try files_in_entry(place, entry) {
+        (now, is_with_tests) := has_tests(disk, file)
+        disk = now
+
+        if is_with_tests {
+          files = .append(file)
+        }
+      }
     } else {
       files = .append(place)
     }
   }
 
-  .Ok(files.unique())
+  .Ok(.{ disk, files: files.unique() })
 }
 
 /// All source files in the folder that an entry of `[test]` names.
@@ -45,10 +55,15 @@ pub fn files_in_entry(folder: String, entry: String) Vector<String>!String {
     })
 }
 
-fn has_tests(file: String) Bool {
-  case fs.read_text(file) {
-    .Ok(source) => test_blocks.may_have_tests(source) and kind_of(source).is_with_tests(),
-    .Err(_) => false,
+fn has_tests(disk: Disk, path: String) (Disk, Bool) {
+  case disk.read(path) {
+    .Ok(file) => {
+      found := file.has_tests.unwrap_or_else(fn() { test_blocks.may_have_tests(file.text)
+        and kind_of(file.text).is_with_tests() })
+      file.has_tests = .Some(found)
+      (disk.keep(path, file), found)
+    },
+    .Err(_) => (disk.forget(path), false),
   }
 }
 

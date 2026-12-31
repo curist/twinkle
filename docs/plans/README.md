@@ -67,6 +67,7 @@ throughput.
 | [parallel-compiler.md](parallel-compiler.md) | **In progress.** The compiler divides its work between tasks, so that a native `twk` uses all cores. Reading files, checking modules, optimizing and writing functions is divided. How many tasks there are comes from `Task.parallelism()`. Next is a shorter longest chain of modules |
 | [native-boundaries.md](native-boundaries.md) | **In use.** What the remaining parts of the native backend promise each other, and which files each may change, so that they can be built in parallel |
 | [twk-without-deno.md](twk-without-deno.md) | **Built, open questions left.** `twk` as a native program of its own, with a command that builds native programs and needs only a C compiler |
+| [machine-code.md](machine-code.md) | **Outline, not started.** A survey of machine code of our own: SSA, a small trial for arm64, and what the rest would take. After the C backend is merged |
 | [native-tests.md](native-tests.md) | **In progress.** Every finding of two reviews of the native tests, and what happens with it: no extremely long tests, no sleeping or spinning, and no time limit that counts as success |
 | [native-speed.md](native-speed.md) | **A list to pick from.** Ideas for speed and memory that are still open, mostly for the C backend, and how to work on one |
 | [exports-registered-once.md](exports-registered-once.md) | **Designed, not built.** What a module exports is kept in one place, and importers get a table of names, not copies. A third of a check builds these copies |

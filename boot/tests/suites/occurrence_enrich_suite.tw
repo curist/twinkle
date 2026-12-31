@@ -264,26 +264,15 @@ pub fn suite() runner.Suite {
         store := snap.cache
         store.occurrences = Dict.new()
 
-        loaded := semantic.occurrences_for_modules(store, ["/m.tw"])
-        try assert.equal(loaded.indexes.len(), 1)
-
-        idx := loaded.indexes[0]
+        idx := try semantic.occurrences_of(store, "/m.tw").ok_or("expected an index")
         call := try at_nth(idx, src, "helper", 2).ok_or("expected the helper call")
         try assert.ok(call.kind == .Function, "helper call should be enriched")
-        try assert.ok(
-          loaded.cache.latest_occurrences("/m.tw") != .None,
-          "helper should store the rebuilt occurrence index",
-        )
         .Ok
       },
     )
     .test(
       "workspace occurrence helper skips modules without parsed artifacts",
-      fn() {
-        loaded := semantic.occurrences_for_modules(cache.empty(), ["/missing.tw"])
-        try assert.equal(loaded.indexes.len(), 0)
-        .Ok
-      },
+      fn() { assert.is_true(semantic.occurrences_of(cache.empty(), "/missing.tw").is_none()) },
     )
     .test(
       "build_lexical stays purely lexical (no global enrichment)",

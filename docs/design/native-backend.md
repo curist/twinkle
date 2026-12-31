@@ -998,7 +998,7 @@ Compared on 2026-12-30, zig 0.17.1 (clang 22) with Apple's clang 21, both `-O2`:
 What to know:
 
 - **The address sanitizer does nothing.** Zig accepts the option, and a program that uses freed memory then runs without a message. So builds with
-  sanitizers use the clang of the system.
+  it, or with the one for threads, use the clang of the system. The checks for undefined behaviour work with zig, and use it.
 - `-O0` has checks for undefined behaviour of its own, which are switched off.
 - Without `-mcpu=baseline` a program is made for the processor of this machine, and may not run on an older one.
 - **For another system** there is `--target` of `build.sh`, `NATIVE_TARGET` in the environment, or `--system` of `twk build --native`. On a Linux machine
@@ -1091,7 +1091,7 @@ declared or defined on both sides. `tools/native/agree_check.py` tests this with
 **To be decided.** The native `twk` has no `run` for now, and its `test` does not run Wasm either. Both end, before anything is compiled, with a message that says to build the program, or to use the
 version with Deno, which remains for running Wasm. The work of the native version is `build`, `check`, `fmt`, `lint`, `fix` and the language server.
 
-The author does not want `run` to go through zig or clang (December 31, 2026). First comes a survey of writing machine code ourselves, some time later. What is known so far:
+The author does not want `run` to go through zig or clang (December 31, 2026). First comes a survey of writing machine code ourselves, some time later, see its [outline](../plans/machine-code.md). What is known so far:
 
 | | Fits | Speaks against it |
 | --- | --- | --- |

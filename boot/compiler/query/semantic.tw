@@ -7,10 +7,13 @@ use compiler.check_result.{CheckResult}
 use compiler.imports
 use compiler.query.analyze
 use compiler.query.cache
+use compiler.query.check_again
 use compiler.query.diagnostics
 use compiler.query.occurrence_build
 use compiler.query.occurrences.{OccurrenceIndex}
 use compiler.query.stage_runner
+use compiler.query.uses
+use compiler.query.uses.{Uses}
 use compiler.resolver.{ResolveResult, ResolvedEnv}
 use lib.query.keys
 use lib.source.diagnostics.{has_errors}
@@ -33,16 +36,14 @@ pub type SemanticSnapshot = .{
 
 type OccBuildResult = .{ cache: cache.Store, occurrences: OccurrenceIndex? }
 
-pub type WorkspaceOccurrences = .{ cache: cache.Store, indexes: Vector<OccurrenceIndex> }
-
-/// `key` stands for everything that the index depends on. A module without one, such as a module
+/// `typed` is only asked if there is no index yet. `key` stands for everything that the index depends on. A module without one, such as a module
 /// with errors, has its index built each time.
 fn build_occurrences_cached(
   store: cache.Store,
   canonical_path: String,
   uri: String,
   parsed: cache.ParsedModule?,
-  typed: CheckResult?,
+  typed: fn() CheckResult?,
   key: Int?,
 ) OccBuildResult {
   p := case parsed {
@@ -62,7 +63,7 @@ fn build_occurrences_cached(
     .None => {},
   }
 
-  index := case typed {
+  index := case typed() {
     .Some(t) => occurrence_build.build(canonical_path, uri, p.module, t.env, t),
     .None => occurrence_build.build_lexical(canonical_path, uri, p.module),
   }
@@ -73,40 +74,36 @@ fn build_occurrences_cached(
   }
 }
 
-/// Load occurrence indexes for workspace candidate modules from the query cache,
-/// building and storing any missing index when the module's parsed artifact is
-/// available. This gives cross-file consumers a shared path for references,
-/// definitions, highlights, and rename without inventing their own workspace-
-/// wide occurrence store.
-pub fn occurrences_for_modules(store: cache.Store, modules: Vector<String>) WorkspaceOccurrences {
-  out: Vector<OccurrenceIndex> = []
-
-  for canonical in modules {
-    id := identity.from_path(canonical)
-    res := build_occurrences_cached(
-      store,
-      canonical,
-      id.uri,
-      store.latest_parsed(canonical),
-      store.typed_of_parsed(canonical),
-      store.module_hash(canonical),
-    )
-    store = res.cache
-
-    case res.occurrences {
-      .Some(index) => out = .append(index),
-      .None => {},
-    }
-  }
-
-  .{ cache: store, indexes: out }
+/// The occurrences in the tree of a module. One that is not open is checked again for it, so a search asks
+/// `uses_of_modules`.
+pub fn occurrences_of(store: cache.Store, module: String) OccurrenceIndex? {
+  build_occurrences_cached(
+    store,
+    module,
+    identity.from_path(module).uri,
+    store.latest_parsed(module),
+    fn() { check_again.typed_of_parsed(store, module) },
+    store.module_hash(module),
+  ).occurrences
 }
 
-/// Load/build occurrence indexes for every parsed module currently known to the
-/// cache. Use this for broad workspace consumers; narrower consumers should pass
-/// candidate modules to `occurrences_for_modules`.
-pub fn occurrences_for_cached_modules(store: cache.Store) WorkspaceOccurrences {
-  occurrences_for_modules(store, store.parsed.keys())
+/// A module and where it uses what other modules can use too. `text` has the names.
+pub type ModuleUses = .{ uri: String, text: String, uses: Uses }
+
+/// All modules that the store has a syntax tree of.
+pub fn uses_of_modules(store: cache.Store) Vector<ModuleUses> {
+  collect module, parsed in store.parsed {
+    found := case store.uses_of_parsed(module) {
+      .Some(known) => known,
+
+      // It is open, or its check found errors.
+      .None => case occurrences_of(store, module) {
+        .Some(index) => uses.from_occurrences(index.occurrences),
+        .None => continue,
+      },
+    }
+    .{ uri: identity.from_path(module).uri, text: parsed.value.source, uses: found }
+  }
 }
 
 /// Best available ResolvedEnv: typed.env > resolved.env > None.
@@ -150,6 +147,7 @@ pub fn snapshot_workspace_from_cache_opt(
     id.path,
     imports.make_canonical_roots(input.project_root),
   )
+  store = check_again.with_results(store, canonical)
   parsed := case store.latest_parsed(canonical) {
     .Some(value) => value,
     .None => return .None,
@@ -181,7 +179,9 @@ pub fn snapshot_workspace_from_cache_opt(
       canonical,
       id.uri,
       .Some(parsed),
-      .Some(typed),
+      fn() {
+        .Some(typed)
+      },
       store.module_hash(canonical),
     )
   } else {
@@ -229,6 +229,7 @@ pub fn snapshot_workspace_for_editor(store: cache.Store, input: diagnostics.Work
     imports.make_canonical_roots(input.project_root),
   )
 
+  snap.cache = check_again.with_results(snap.cache, canonical)
   snap.typed = snap.cache.latest_typed(canonical)
 
   if snap.resolved == .None {
@@ -298,7 +299,7 @@ pub fn snapshot_workspace_opt(
       canonical,
       id.uri,
       parsed,
-      typed,
+      fn() { typed },
       cur_cache.module_hash(canonical),
     )
   } else {
@@ -339,7 +340,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       id.path,
       id.uri,
       .Some(parsed),
-      .None,
+      fn() { .None },
       .Some(keys.module_hash(source_hash, 0)),
     )
 
@@ -370,7 +371,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       id.path,
       id.uri,
       .Some(parsed),
-      .None,
+      fn() { .None },
       .Some(keys.module_hash(source_hash, 0)),
     )
 
@@ -399,7 +400,9 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       id.path,
       id.uri,
       .Some(parsed),
-      .Some(checked),
+      fn() {
+        .Some(checked)
+      },
       .Some(keys.module_hash(source_hash, 0)),
     )
 
@@ -424,7 +427,9 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
     id.path,
     id.uri,
     .Some(parsed),
-    .Some(checked),
+    fn() {
+      .Some(checked)
+    },
     .Some(keys.module_hash(source_hash, 0)),
   )
 

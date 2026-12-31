@@ -16,13 +16,18 @@
 
 use compiler.ast
 use compiler.check_result.{CheckResult}
+use compiler.imports.{DependencyPlan}
 use compiler.lower_core
-use compiler.query.interface.{Published}
+use compiler.query.interface.{ModuleInterface, OwnType}
 use compiler.query.occurrences
 use compiler.query.type_registry
+use compiler.query.uses.{Uses}
 use compiler.resolver
+use compiler.resolver.{OwnMethod, ResolvedEnv}
+use compiler.unused_imports.{UnusedImportResult}
 use lib.graph.dependency
 use lib.source.diagnostics.{DiagKind}
+use lib.source.disk
 use lib.source.span
 
 /// `source` is the text that the tree has its positions in.
@@ -51,10 +56,47 @@ pub type CacheStats = .{
 
 type CacheEntry<T> = .{ key: Int, value: T, verified_at: Int, changed_at: Int }
 
-type Hidden = .{
-  resolved: CacheEntry<resolver.ResolveResult>,
+/// The result for a module without errors: what others need of it, and what it takes to check it again.
+pub type Published = .{
+  // Stands for the source of the module and the interfaces that it imports. The modules of an
+  // import cycle have the same one, for all their sources and imports.
+  key: Int,
+  interface: ModuleInterface,
+  own_types: Vector<OwnType>,
+  // Those on types of other modules. No other module of a program may have them too.
+  methods: Vector<OwnMethod>,
+  unused_imports: UnusedImportResult,
+  body: Body,
+  origin: Origin,
+}
+
+/// What is kept for requests that look into a module, and for searches.
+pub type Body = {
+  // Somebody looks into the module, so the store has all that the check found. This is the environment, with the needs
+  // of the functions.
+  Open(ResolvedEnv),
+  // Nobody does. All else is thrown away, see `check_again`.
+  Closed(Uses),
+}
+
+/// What a module was checked with. `members` are the modules of its unit, and `imports` the interfaces that these import.
+pub type Origin = .{
+  members: Vector<String>,
+  is_cycle: Bool,
+  parsed: ParsedModule,
+  source_hash: Int,
+  dep_plan: DependencyPlan,
+  imports: Dict<String, ModuleInterface>,
+}
+
+// `right_at` is the revision at which it was last found to be right. There is none while the module or an import of it has
+// errors. `docs` are the comments of all modules at that time.
+type LastPublished = .{ value: Published, right_at: Int?, docs: Dict<String, ModuleDocs> }
+
+/// All that a check found. A module of an import cycle has nothing in `resolved`.
+type Results = .{
+  resolved: CacheEntry<resolver.ResolveResult>?,
   typed: CacheEntry<CheckResult>,
-  published: Published,
   checked: Checked,
 }
 
@@ -63,13 +105,14 @@ pub type Store = .{
   resolved: Dict<String, CacheEntry<resolver.ResolveResult>>,
   typed: Dict<String, CacheEntry<CheckResult>>,
   lowered: Dict<String, CacheEntry<lower_core.LowerResult>>,
-  // Each belongs to the entry in `typed`, and is dropped with it.
-  published: Dict<String, Published>,
-  // What was found for modules before one of their imports had errors. Only `get_published`
+  // The last result without errors of each module. It stays while the module, or one that it imports, has errors. Of a module
+  // that nobody looks into this is all there is, see `check_again`.
+  published: Dict<String, LastPublished>,
+  // What was found for modules before one of their imports had errors. Only `still_published`
   // looks at it, so nothing is shown that may be out of date.
-  hidden: Dict<String, Hidden>,
-  // The last check of each module. It stays while a module, or one that it imports, has errors
-  // that prevent a new one. The entry for a module in `typed`, if there is one, has the same
+  hidden: Dict<String, Results>,
+  // The last check of each module that somebody looks into. It stays while the module, or one that it imports, has
+  // errors that prevent a new one. The entry for a module in `typed`, if there is one, has the same
   // result. Only `last_checked` looks at it.
   checked: Dict<String, Checked>,
   // Those of the trees in `parsed`. They stay when an edit removes a tree.
@@ -91,6 +134,8 @@ pub type Store = .{
   // Source records keyed by file_id, retained so the debug backend can build the
   // twinkle.debug file table (path + inline source) without re-reading disk.
   file_records: Dict<Int, DebugFileRecord>,
+  // The files as they were read. The server begins a round of it for each message and each check.
+  disk: disk.Disk,
   // The environment that every module starts from, see `analyze.with_base_env`. It depends on
   // the compiler alone.
   base_env: resolver.ResolvedEnv?,
@@ -174,6 +219,7 @@ pub fn empty() Store {
     file_ids: Dict.new(),
     next_file_id: 0,
     file_records: Dict.new(),
+    disk: disk.empty(),
     base_env: .None,
   }
 }
@@ -259,18 +305,16 @@ pub fn clear_module(store: Store, module: String) Store {
   store.checked = .remove(module)
   store.docs = .remove(module)
   store = .clear_resolved_and_later(module)
+  store.published = .remove(module)
   store
 }
 
 /// Hide what was found for a module while an import of it has errors. Once they are repaired it
-/// is often still right, and `get_published` takes it back.
+/// is often still right, and `still_published` takes it back.
 pub fn hide(store: Store, module: String) Store {
-  case (store.resolved[module], store.typed[module], store.published[module], store.checked[module]) {
-    (.Some(resolved), .Some(typed), .Some(published), .Some(checked)) => store.hidden[module] = .{
-      resolved,
-      typed,
-      published,
-      checked,
+  case (store.published[module], store.typed[module], store.checked[module]) {
+    (.Some(last), .Some(typed), .Some(checked)) => if last.right_at.is_some() {
+      store.hidden[module] = .{ resolved: store.resolved[module], typed, checked }
     },
     // It can be hidden already.
     _ => {},
@@ -293,8 +337,20 @@ pub fn clear_typed_and_later(store: Store, module: String) Store {
 
 pub fn clear_lowered_and_hash(store: Store, module: String) Store {
   store.lowered = .remove(module)
-  store.published = .remove(module)
   store.module_hashes = .remove(module)
+  store.not_right(module)
+}
+
+// Its last result is not right for what the modules are now, or nobody knows.
+fn not_right(store: Store, module: String) Store {
+  case store.published[module] {
+    .Some(last) => if last.right_at.is_some() {
+      last.right_at = .None
+      store.published[module] = last
+    },
+    .None => {},
+  }
+
   store
 }
 
@@ -327,14 +383,48 @@ pub fn last_checked(store: Store, module: String) Checked? {
 /// The result of the check of the syntax tree that `latest_parsed` has. The last result can be of
 /// an older one, whose expressions have other ids.
 pub fn typed_of_parsed(store: Store, module: String) CheckResult? {
-  parsed := try store.parsed[module]
   typed := try store.typed[module]
 
-  if typed.verified_at < parsed.changed_at {
+  if store.is_of_parsed(module, typed.verified_at) {
+    .Some(typed.value)
+  } else {
+    .None
+  }
+}
+
+fn is_of_parsed(store: Store, module: String, verified_at: Int) Bool {
+  store.parsed[module].map(fn(parsed) { verified_at >= parsed.changed_at }).unwrap_or(false)
+}
+
+/// What was last published of the module.
+pub fn last_published(store: Store, module: String) Published? {
+  store.published[module].map(fn(last) { last.value })
+}
+
+/// The uses in the syntax tree that `latest_parsed` has. Only a closed module without errors has them.
+pub fn uses_of_parsed(store: Store, module: String) Uses? {
+  last := try store.published[module]
+
+  if !store.is_of_parsed(module, try last.right_at) {
     return .None
   }
 
-  .Some(typed.value)
+  case last.value.body {
+    .Closed(uses) => .Some(uses),
+    .Open(_) => .None,
+  }
+}
+
+/// Whether the last check of the module found no errors, and nothing has made it outdated.
+pub fn is_right(store: Store, module: String) Bool {
+  store.published[module].and_then(fn(last) { last.right_at }).is_some()
+}
+
+/// Whether the syntax tree that `latest_parsed` has was checked. The names in it can have errors.
+pub fn is_checked(store: Store, module: String) Bool {
+  right_at := store.published[module].and_then(fn(last) { last.right_at })
+  right_at.map(fn(at) { store.is_of_parsed(module, at) }).unwrap_or(false)
+    or store.typed_of_parsed(module).is_some()
 }
 
 pub fn latest_occurrences(store: Store, module: String) occurrences.OccurrenceIndex? {
@@ -477,41 +567,108 @@ fn check_is_right(store: Store, module: String) Store {
 pub fn put_typed(store: Store, module: String, key: Int, parsed: ParsedModule, value: CheckResult) Store {
   store.typed[module] = .{ key, value, verified_at: store.revision, changed_at: store.revision }
   store.checked[module] = .{ parsed, typed: value, docs: store.docs }
-  store.published = .remove(module)
-  store
+  store.not_right(module)
 }
 
 /// What was published of the module, if that was under `key`.
-pub fn get_published(store: Store, module: String, key: Int) Lookup<Published> {
-  case store.hidden[module] {
-    .Some(found) => if found.published.key == key {
-      store.resolved[module] = found.resolved
-      store.typed[module] = found.typed
-      store.published[module] = found.published
-      store.checked[module] = found.checked
-      store.hidden = .remove(module)
+pub fn get_published(store: Store, module: String, key: Int) Published? {
+  found := try store.last_published(module)
+
+  if found.key == key {
+    .Some(found)
+  } else {
+    .None
+  }
+}
+
+/// What the check with `typed_key` found. It can be hidden.
+pub fn checked_with(store: Store, module: String, typed_key: Int) CheckResult? {
+  store.typed[module]
+    .filter(fn(typed) { typed.key == typed_key })
+    .or_else(fn() {
+      store.hidden_results(module, typed_key).map(fn(found) { found.typed })
+    })
+    .map(fn(typed) { typed.value })
+}
+
+fn hidden_results(store: Store, module: String, typed_key: Int) Results? {
+  found := try store.hidden[module]
+
+  if found.typed.key == typed_key {
+    .Some(found)
+  } else {
+    .None
+  }
+}
+
+/// What was last published of the module is right for what the modules are now, and so are the results of that check.
+pub fn still_published(store: Store, module: String, typed_key: Int) Store {
+  case store.hidden_results(module, typed_key) {
+    .Some(found) => store = .put_results(module, found),
+    .None => {},
+  }
+
+  store.hidden = .remove(module)
+
+  case store.typed[module] {
+    .Some(typed) => {
+      typed.verified_at = store.revision
+      store.typed[module] = typed
+      store = .check_is_right(module)
     },
     .None => {},
   }
 
-  case (store.published[module], store.typed[module]) {
-    (.Some(found), .Some(typed)) => if found.key == key {
-      typed.verified_at = store.revision
-      store.typed[module] = typed
-      store = .check_is_right(module)
-
-      return .{ store, value: .Some(found), cache_hit: true }
-    },
-    _ => {},
+  case store.last_published(module) {
+    .Some(value) => store.put_published(module, value),
+    .None => store,
   }
-
-  .{ store, value: .None, cache_hit: false }
 }
 
+fn put_results(store: Store, module: String, found: Results) Store {
+  case found.resolved {
+    .Some(resolved) => store.resolved[module] = resolved,
+    .None => {},
+  }
+
+  store.typed[module] = found.typed
+  store.checked[module] = found.checked
+  store
+}
+
+/// The store has what the check of the module found.
 pub fn put_published(store: Store, module: String, value: Published) Store {
-  store.published[module] = value
+  store.published[module] = .{ value, right_at: .Some(store.revision), docs: store.docs }
   store.hidden = .remove(module)
   store
+}
+
+/// Forgets what else is known of the module.
+pub fn put_only_published(store: Store, module: String, value: Published) Store {
+  store.resolved = .remove(module)
+  store.typed = .remove(module)
+  store.checked = .remove(module)
+  store.lowered = .remove(module)
+  store.put_published(module, value)
+}
+
+/// Takes what another check with what the module was last checked with has found. `from` has it.
+pub fn take_again(store: Store, module: String, from: Store) Store {
+  case (store.published[module], from.typed[module], from.checked[module]) {
+    (.Some(last), .Some(typed), .Some(checked)) => {
+      checked.docs = last.docs
+      store.checked[module] = checked
+
+      case last.right_at {
+        .Some(at) => {
+          typed.verified_at = at
+          store.put_results(module, .{ resolved: from.resolved[module], typed, checked })
+        },
+        .None => store,
+      }
+    },
+    _ => store,
+  }
 }
 
 pub fn get_lowered(store: Store, module: String, key: Int) Lookup<lower_core.LowerResult> {
