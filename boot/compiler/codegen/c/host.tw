@@ -40,6 +40,7 @@ fn known(module: String) Vector<String> {
       "rename",
       "run_process",
       "run_wasm",
+      "run_wasm_test",
       "runs_wasm",
       "sleep",
       "stderr_write_bytes",

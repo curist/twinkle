@@ -40,13 +40,25 @@ export class HostExit extends Error {
 }
 
 /**
+ * What `proc.exit` throws in a test program if its code says that all is well. Only a test program that reaches its end has
+ * run all of its tests, so this is a failure, and no HostExit.
+ */
+class EndOfTest extends Error {
+  constructor(code) {
+    super(`proc.exit(${code}) ended the test program, which skips the tests that are left. ` +
+      "When all tests are done, let the program run to its end instead");
+    this.name = "EndOfTest";
+  }
+}
+
+/**
  * The end of one program, which comes once: with `proc.exit`, or when its result is known. This process may go
  * on after it, but nothing of the program does. Its tasks get no turn any more, and what they wait for is given up, as
  * that would keep the process from ending.
  */
 class ProgramEnd {
   reached = false;
-  exit = null; // the HostExit, if the program ended with `proc.exit`
+  exit = null; // what `proc.exit` threw, if the program ended with it: a HostExit, or an EndOfTest
   #waits = new Set();
 
   /** Calls `giveUp` at the end, unless the function that this returns is called before. */
@@ -860,7 +872,9 @@ function makeHostImports(b, runtime) {
     cwd: () => encodeString(b, runtime.cwd),
     is_terminal: (fd) => runtime.host.isTerminal?.(Number(fd), runtime) ? 1 : 0,
     exit: (code) => {
-      const exit = new HostExit(Number(code));
+      // The system keeps only the lowest byte of the code.
+      const isSuccess = BigInt.asUintN(8, code) === 0n;
+      const exit = runtime.isTest && isSuccess ? new EndOfTest(code) : new HostExit(Number(code));
       runtime.end.reach(exit);
       throw exit;
     },
@@ -884,26 +898,13 @@ function makeHostImports(b, runtime) {
       throw new Error("proc.run needs a runtime where a program can wait (JSPI), and does not work in a library");
     },
     runs_wasm: () => 1,
-    run_wasm: (bytesRef, argvRef, srcRootRef) => {
-      const childBytes = decodeByteArray(b, bytesRef);
-      const childArgv = decodeStringArray(b, argvRef);
-      const [programPath, ...guestArgs] = childArgv;
-      const sourceRoot = srcRootRef === undefined ? "" : decodeString(b, srcRootRef);
-      const exitCode = runWasmBytes(childBytes, {
-        programPath: programPath ?? "<memory>.wasm",
-        guestArgs,
-        cwd: runtime.cwd,
-        env: runtime.env,
-        stdout: runtime.stdout,
-        stderr: runtime.stderr,
-        imports: runtime.imports,
-        host: runtime.host,
-        // Forward the renderer so a further-nested run_wasm renders its own
-        // child against the right module (each level scopes its own handler).
-        rendererWasm: runtime.rendererWasm,
-        childTrapHandler: makeChildTrapHandler(runtime, sourceRoot),
-      });
-      return BigInt(exitCode);
+    run_wasm: (...refs) => {
+      const [bytes, opts] = childProgram(b, runtime, refs);
+      return BigInt(runWasmBytes(bytes, opts));
+    },
+    run_wasm_test: (...refs) => {
+      const [bytes, opts] = childProgram(b, runtime, refs);
+      return BigInt(runWasmBytes(bytes, { ...opts, isTest: true }));
     },
 
     // --- File system (routed through the injected host adapter) ---
@@ -1814,6 +1815,7 @@ function prepareWasm(wasmBytes, opts, end, { jspi = false, library = null } = {}
     imports = {},
     rendererWasm,
     childTrapHandler,
+    isTest = false,
   } = opts;
 
   if (!host) {
@@ -1837,6 +1839,8 @@ function prepareWasm(wasmBytes, opts, end, { jspi = false, library = null } = {}
     // True for a child launched with a trap handler: its `error` import must not
     // pre-print, leaving the boundary handler as the sole printer.
     suppressErrorPrint: !!childTrapHandler,
+    // Whether `twk test` runs it. A program that it starts itself is an ordinary one again.
+    isTest,
   };
 
   const hostImports = makeHostImports(b, runtime);
@@ -2025,6 +2029,33 @@ function makeChildTrapHandler(runtime, sourceRoot) {
   };
 }
 
+/** The bytes and the options for a program that this one starts, from the arguments of `run_wasm`. */
+function childProgram(b, runtime, [bytesRef, argvRef, srcRootRef]) {
+  const [programPath, ...guestArgs] = decodeStringArray(b, argvRef);
+  const sourceRoot = srcRootRef === undefined ? "" : decodeString(b, srcRootRef);
+  return [decodeByteArray(b, bytesRef), {
+    programPath: programPath ?? "<memory>.wasm",
+    guestArgs,
+    cwd: runtime.cwd,
+    env: runtime.env,
+    stdout: runtime.stdout,
+    stderr: runtime.stderr,
+    imports: runtime.imports,
+    host: runtime.host,
+    // Forward the renderer so a further-nested run_wasm renders its own
+    // child against the right module (each level scopes its own handler).
+    rendererWasm: runtime.rendererWasm,
+    childTrapHandler: makeChildTrapHandler(runtime, sourceRoot),
+  }];
+}
+
+/** The exit code of a program that did not reach its end. Throws the failure if nobody is there to show it. */
+function codeAfterFailure(failure, wasmBytes, opts) {
+  if (failure instanceof HostExit) return failure.code;
+  if (opts.childTrapHandler) return opts.childTrapHandler(trapInfoFromError(failure), wasmBytes);
+  throw failure;
+}
+
 export function runWasmBytes(wasmBytes, opts = {}) {
   const end = new ProgramEnd();
   const { mainModule, hostImports, b, runtime, imports, externMeta, jspi, scheduler } = prepareWasm(wasmBytes, opts, end);
@@ -2039,11 +2070,7 @@ export function runWasmBytes(wasmBytes, opts = {}) {
     }
     return 0;
   } catch (e) {
-    if (end.exit) return end.exit.code;
-    if (opts.childTrapHandler) {
-      return opts.childTrapHandler(trapInfoFromError(e), wasmBytes);
-    }
-    throw e;
+    return codeAfterFailure(end.exit ?? e, wasmBytes, opts);
   }
 }
 
@@ -2448,30 +2475,14 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
     // Wrap run_wasm as a suspending import so child programs can themselves use
     // JSPI suspending imports. In task-enabled programs this also preserves the
     // scheduler's single-resume discipline.
-    rt.run_wasm = suspendHost(
-      async (bytesRef, argvRef, srcRootRef) => {
-        const childBytes = decodeByteArray(b, bytesRef);
-        const childArgv = decodeStringArray(b, argvRef);
-        const [programPath, ...guestArgs] = childArgv;
-        const sourceRoot = srcRootRef === undefined ? "" : decodeString(b, srcRootRef);
-        const exitCode = await runWasmBytesAsync(childBytes, {
-          programPath: programPath ?? "<memory>.wasm",
-          guestArgs,
-          cwd: runtime.cwd,
-          env: runtime.env,
-          stdout: runtime.stdout,
-          stderr: runtime.stderr,
-          imports: runtime.imports,
-          host: runtime.host,
-          // Forward the renderer so a further-nested run_wasm renders its own
-          // child against the right module (each level scopes its own handler).
-          rendererWasm: runtime.rendererWasm,
-          childTrapHandler: makeChildTrapHandler(runtime, sourceRoot),
-          runBy: end,
-        });
-        return BigInt(exitCode);
-      },
-    );
+    rt.run_wasm = suspendHost(async (...refs) => {
+      const [bytes, opts] = childProgram(b, runtime, refs);
+      return BigInt(await runWasmBytesAsync(bytes, { ...opts, runBy: end }));
+    });
+    rt.run_wasm_test = suspendHost(async (...refs) => {
+      const [bytes, opts] = childProgram(b, runtime, refs);
+      return BigInt(await runWasmBytesAsync(bytes, { ...opts, runBy: end, isTest: true }));
+    });
   }
 
   try {
@@ -2497,11 +2508,7 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
     }
     return 0;
   } catch (e) {
-    if (end.exit) return end.exit.code;
-    if (opts.childTrapHandler) {
-      return opts.childTrapHandler(trapInfoFromError(e), wasmBytes);
-    }
-    throw e;
+    return codeAfterFailure(end.exit ?? e, wasmBytes, opts);
   } finally {
     end.reach();
     isOver?.();

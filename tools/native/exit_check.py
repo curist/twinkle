@@ -2,7 +2,7 @@
 """`proc.exit` ends the whole program, whichever task calls it.
 
 - system/exit.tw is the same on both backends. What each case of it prints is in system/exit.json. tools/js_runtime/exit.test.mjs is
-  about Wasm.
+  about Wasm, and twk_test.test.mjs there about `twk test`, for which `proc.exit(0)` is a failure.
 - parallel/leave.tw, natively and on several threads: tasks that never end by themselves, and several calls at the same time. For
   these the build has -DTW_CHECK_ENDS, so that no call goes on before all are there.
 
@@ -51,12 +51,20 @@ MISTAKES_IN_JS = [
     ('connections stay open', 'exit: others wait outside', 'runtime.mjs', r'\n      runtime\.end\.onEnd\(\(\) => opened\.end\(\)\);', '', 'still open: .*TCP'),
     ('the end of another program is awaited', 'exit: another program', 'node_host.mjs', r'child\.unref\(\);', '', 'still open: ProcessWrap'),
     ('the output of another program is awaited', 'exit: another program', 'node_host.mjs', r'\n      child\.stdout\?\.destroy\(\);', '', 'still open: PipeWrap'),
-    ('a Wasm program goes on without the one that runs it', 'exit: a Wasm program', 'runtime.mjs', r'\n          runBy: end,', '', 'still open: .*TCP'),
+    ('a Wasm program goes on without the one that runs it', 'exit: a Wasm program', 'runtime.mjs', r', runBy: end \}\)', ' })', 'still open: .*TCP'),
     ('a library goes on after its end', 'exit: a library without tasks', 'runtime.mjs', r'\n        end\.check\(\);\n        // The host calls', '\n        // The host calls',
      'Missing expected exception'),
     ('a callback of the host hides it', 'exit: in a library', 'runtime.mjs', r'(const result = jsFn\(\.\.\.jsArgs\);)\n        end\.check\(\);', r'\1', 'Missing expected exception'),
     ('a function of the host hides it', 'exit: in a library', 'runtime.mjs', r'\n        library\.end\.check\(\);', '', 'Missing expected exception'),
     ('nobody is told that a library ended', 'exit: a task of a library', 'runtime.mjs', r'\n      if \(s\.loaded && err === end\.exit\) Promise\.reject\(err\);', '', r"output: ''"),
+    ('an exit is a success of the tests', 'twk test: exit 0', 'runtime.mjs', r'runtime\.isTest && isSuccess', 'false', "did not match .*Input:\\s+''"),
+    ('only 0 is a success', 'twk test: exit 256', 'runtime.mjs', r'BigInt\.asUintN\(8, code\)', 'code', "did not match .*Input:\\s+''"),
+    ('every exit of a test is wrong', 'twk test: any other code', 'runtime.mjs', r'runtime\.isTest && isSuccess', 'runtime.isTest', r'proc\.exit\(3\) ended the test program'),
+    ('an exit is an error of the test that calls it', 'twk test: in a task', 'runtime.mjs', r'\n      runtime\.end\.reach\(exit\);', '', 'goes on with'),
+    ('every program is a test', 'twk run: exit 0', 'runtime.mjs', r'isTest = false', 'isTest = true', r'proc\.exit\(0\) ended the test program'),
+    ('what a test starts is a test', 'twk test: a program that a test runs', 'runtime.mjs', r'(rendererWasm: runtime\.rendererWasm,)', r'\1 isTest: runtime.isTest,',
+     r'proc\.exit\(0\) ended the test program'),
+    ('the host is older', 'twk test: all tests right', 'runtime.mjs', r'\n    run_wasm_test: ', '\n    run_wasm_older: ', 'twinkle_runtime\\.run_wasm_test'),
 ]
 
 
@@ -139,7 +147,7 @@ def main():
             os.symlink(HERE, f'{here}/native')
             if problem := change_file(f'{here}/js_runtime', file, pattern, replacement):
                 return problem
-            done = subprocess.run(limited(['node', '--test', '--test-name-pattern', test, f'{here}/js_runtime/exit.test.mjs'], LIMIT), capture_output=True,
+            done = subprocess.run(limited(['node', '--test', '--test-name-pattern', test, f'{here}/js_runtime/exit.test.mjs', f'{here}/js_runtime/twk_test.test.mjs'], LIMIT), capture_output=True,
                                   text=True, env={**os.environ, 'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')}, timeout=10 * LIMIT)
             not_killed(done.returncode, ['node', test])
             if 'did not end' in done.stdout:

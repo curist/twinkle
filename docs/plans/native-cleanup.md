@@ -42,7 +42,7 @@ Done with it: the handler of faults only reads the state of a stack if it runs f
 | [ ] | Choices that nobody uses: `TW_DEBUG_ABORT`, the `#ifndef` around `TW_LEAST_ALLOWANCE`. Hidden ones: `TWINKLE_C_MISSING_HOSTS_TRAP`, `TW_TOUCH_MB` | Remove the first two, list or remove the others |
 | [ ] | Written twice: decoding of UTF-8 in `twinkle_host.h`, names of registers in `twinkle_stacks.c` and `twinkle_trace.c`, sizes of blocks and type ids as bare numbers, the rule for the emulator in two tests, `copy_of_runtime` in `system_check.py` | One place each |
 | [ ] | `docs/design/native-backend.md` begins with "Nothing here is built" | Say what is |
-| [ ] | A test that calls `proc.exit(0)` ends the test program before the other tests, and `twk test` takes that for success, as does `twk run` of the test program | `twk test` notices when a test program ended before all its tests were done. This belongs into `twk test`, which starts the program and will do so natively as well, and not into `@std.proc` |
+| [ ] | A native test program that calls `proc.exit(0)` ends before its other tests, and this looks like success. On Wasm `twk test` notices it | It comes with a native `twk test`, for example with an `exit` of its own in the build for tests, as the host has on Wasm. The program and `@std.proc` know nothing of it |
 
 After `std-net` and `calling-c`: host functions are in a header that each C file compiles again, because the runtime does
 not know what a string is. With fixed ids for strings, byte arrays, arrays and variants they become ordinary C files,

@@ -867,8 +867,12 @@ type RunError = { NotFound, PermissionDenied, Other(String) }
 
 `exit` ends all of the program. Everything printed before is written. Other tasks do not get to finish, whoever waits for the task that called it
 gets no answer, also not with `try_await`, and no `defer` runs. A task that only wants to end itself returns.
-A test that calls it ends the whole test program, and the tests after it do not run. A program that was started with
-`.run()` goes on without this one. Where JavaScript runs the program, `run` returns the exit code and the process goes on. A library from `twk build --lib` has
+A program that was started with `.run()` goes on without this one.
+
+A test that calls `exit` ends the whole test program, and the tests after it do not run. So `twk test` treats `proc.exit(0)` in a
+test program as a failure and shows where the call is. When all tests are done, let the program run to its end instead.
+
+Where JavaScript runs the program, `run` returns the exit code and the process goes on. A library from `twk build --lib` has
 ended after it as well: the call of the export throws an error with the name `HostExit` and the `code`, and so does each later call.
 
 No shell looks at the words. A name without `/` is looked up in `PATH`. `env` has variables beside those of this process or in place

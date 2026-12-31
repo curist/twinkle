@@ -3,6 +3,7 @@
 //! Each `[test].entries` file is a normal Twinkle program that aggregates
 //! suites and calls `testing.run_all([...])`, exiting non-zero on failure.
 //! `twk test` compiles and runs each one and exits non-zero if any failed.
+//! When all went well, such a program runs to its end: `proc.exit(0)` in it is a failure.
 //! Reporting environment variables (`TWK_TEST_FILTER`, `TWK_TEST_REPORT`,
 //! `NO_COLOR`) are read by the test program itself, so they pass through.
 
@@ -17,6 +18,14 @@ use compiler.pipeline
 use lib.argparse.app.{ParseResult}
 use lib.module.loader
 use lib.project.config
+
+// Runs a program as `proc.run_wasm` does, but `proc.exit(0)` in it is a failure, which the host shows with the place of
+// the call. A test program that is right reaches its end, and this one would leave out the tests that come after.
+extern twinkle_runtime fn run_wasm_test(
+  bytes: Vector<Byte>,
+  argv: Vector<String>,
+  source_root: String,
+) Int
 
 pub fn run_test_command(parsed: ParseResult) {
   exit_unless_wasm_runs("test", .None)
@@ -104,5 +113,5 @@ fn run_test_entry(file: String, reporting_args: Vector<String>) Bool {
     return false
   }
   wasm_bytes := pipeline.emit_wasm(artifacts)
-  proc.run_wasm(wasm_bytes, [file].concat(reporting_args), "") == 0
+  twinkle_runtime.run_wasm_test(wasm_bytes, [file].concat(reporting_args), "") == 0
 }

@@ -258,6 +258,7 @@ have to call back into it.
 | `twinkle_runtime.exit` | `(i64) → ()` | End the whole program with this exit code (declared `Never`; must not return). See [the end of a program](#the-end-of-a-program) |
 | `twinkle_runtime.now` | `() → (f64)` | Milliseconds since the runtime time origin |
 | `twinkle_runtime.run_wasm` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | Run a child Wasm module (bytes, argv, source_root); returns its exit code |
+| `twinkle_runtime.run_wasm_test` | the same | The same for `twk test`: `exit` with a code whose lowest byte is 0 is a failure of the child. See [the end of a program](#the-end-of-a-program) |
 | `twinkle_runtime.runs_wasm` | `() → (i32)` | True (1) if `run_wasm` works. In a native program it does not |
 | `twinkle_runtime.run_process` | `(ref null $Array, ref null $String, ref null $Array) → (ref $Array)` | Start a program and wait for its end. Gets its words, the folder, and names and values of further variables, one after the other. Returns `""` or why it does not start, then the exit code, and its output and errors as text |
 
@@ -356,12 +357,19 @@ more. Host adapters get the `ProgramEnd` as `runtime.end` in `readStdinAsync`, a
 
 A promise from an extern of the user cannot be given up. When it is fulfilled later, nothing happens.
 
+A test program that is right reaches its end. So if it runs with `run_wasm_test`, and `exit` gets a code that the system takes
+for success, `exit` throws an `EndOfTest` in place of the `HostExit`. The end is the same, but the host shows
+it as [a trap](#runtime-trap-traces) with the place of the call, and the exit code is 1. The program cannot
+see how it was started, and the programs that it starts with `run_wasm` are ordinary ones. This is an import of its own and no
+further argument of `run_wasm`, because a host that does not know it then refuses to start `twk`, and does not
+ignore it.
+
 If a task of a loaded library calls `exit`, no caller is there to get the error. It becomes an unhandled
 rejection, like a failure of a task that nobody asks for.
 
 ### Runtime trap traces
 
-When a module launched via `run_wasm` traps, the host captures the trap message
+When a module launched via `run_wasm` or `run_wasm_test` traps, the host captures the trap message
 and the V8 `.stack` string and renders a source-mapped trace via the renderer
 library's `render_runtime_trace(bytes, stack, message, source_root)` export — a
 dedicated library instance loaded beside `boot.wasm`, so rendering never
