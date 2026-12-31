@@ -1088,20 +1088,33 @@ declared or defined on both sides. `tools/native/agree_check.py` tests this with
 
 ### `twk run`
 
-**The native `twk` does not run Wasm**, neither for `twk run` nor for `twk test`. So it needs no Wasm engine, and `run_wasm` stays without a native form.
-Its work is `build`, `check`, `fmt`, `lint`, `fix` and the language server. The version with Deno remains for running Wasm.
+**To be decided.** The native `twk` has no `run` for now, and its `test` does not run Wasm either. Both end, before anything is compiled, with a message that says to build the program, or to use the
+version with Deno, which remains for running Wasm. The work of the native version is `build`, `check`, `fmt`, `lint`, `fix` and the language server.
 
-Until something better exists, `run` and `test` of the native version end, before anything is compiled, with a message that says to build the program, or to use the other version. The natural next step
-is to run the program as a native one: C, clang with `-O0`, start. That needs clang on the machine, and has to be measured: today `twk run` of a one-line program
-takes 0.14 s from source.
+The author does not want `run` to go through zig or clang (December 31, 2026). First comes a survey of writing machine code ourselves, some time later. What is known so far:
 
-Other ways to run a program without clang, if that is ever wanted:
-
-| | Work | Remarks |
+| | Fits | Speaks against it |
 | --- | --- | --- |
-| TinyCC inside `twk` | Medium | No `musttail` and no `swiftcall`; arm64 on macOS has to be checked |
-| An interpreter for the `LinkedModule` | Medium | Slow programs, but also useful to check both backends and to run code at compile time |
-| Our own machine code | Large | Everything around it is reused from this design |
+| [Cranelift](https://github.com/bytecodealliance/wasmtime/blob/main/cranelift) | Guaranteed tail calls, arm64 and x86-64, macOS and Linux | A library in Rust |
+| [MIR](https://github.com/vnmakarov/mir) | Small, in C, runs on Macs with arm64 | Its tail calls (`MIR_JCALL`) have no arguments and results, so we would need a way around that |
+| [QBE](https://c9x.me/compile/) | Small, in C | Writes assembly, so it needs an assembler and a linker. Its documentation does not mention tail calls |
+| [TPDE](https://github.com/tpde2/tpde) | Compiles very fast | Only ELF, so not for macOS |
+| TinyCC | Compiles C at once | No `musttail` and no `swiftcall`. arm64 on macOS was not tried |
+| An encoder of our own | Nothing foreign, all of it in Twinkle | The most work: registers, two processors, the format of traces |
+| A Wasm engine inside `twk` ([Wasmtime](https://docs.wasmtime.dev/stability-tiers.html) 52) | Runs our Wasm today, a small program starts in 0.02 s | Another runtime than that of native programs: no C libraries, tasks on one core, all host functions once more. Rust, and the program `wasmtime` has 46 MB |
+| An interpreter for the `LinkedModule` | Also useful to check both backends | Slow programs |
+
+Machine code of our own keeps the runtime of native programs: collector, tasks on all cores, C libraries. The collector finds references on stacks without help, so a code generator needs no maps of
+them. The inline functions of `twinkle.h`, for example for allocating, have to be calls or be written by the generator.
+
+To compare with, measured on a busy machine: `twk run` of a small program on V8 takes 0.3 s. Building it with zig and starting it takes 1.1 s after a change and 0.4 s when nothing changed. Three
+small programs needed this much processor time:
+
+| | Native, `-O2` | V8 | Wasmtime with its copying collector |
+| --- | --- | --- | --- |
+| Many calls | 0.6 s | 1.0 s | 1.3 s |
+| Trees | 0.1 s | 0.6 s | 0.6 s |
+| Vectors and strings | 0.03 s | 0.7 s | 0.2 s |
 
 ### Bootstrapping
 
