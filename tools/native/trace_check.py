@@ -46,6 +46,9 @@ FUNCTIONS = {
     ('callers.tw', 'library'): ['cut', '<script>'],
     ('callers.tw', 'library with its own error'): ['seen', '<script>'],
 }
+# Here Wasm has no trace: V8 has the calls of whoever runs, and nobody does when the last task has ended. Natively it is the one that stopped last
+# among those that still wait. The functions, without what a line of the source needs around it.
+ONLY_NATIVE = {('deadlocks.tw', 'a task ends last'): ['receive', '<script>']}
 # A program of several files in C, and a small function that each of them has a copy of.
 MANY = 400
 SEVERAL_FILES = """use @std.proc
@@ -82,6 +85,7 @@ MISTAKES = [
      '  memset(e->message + length, 0, size);', 'tasks.tw', 'awaited'),
     ('waiting for a task gives the trace of who waits', 'O2', 'twinkle_tasks.c', r'(  struct tw_trace trace = trace_of\(f\);\n)(?=  if \(is_spawned)',
      r'\1  tw_trace_calls(&trace, __builtin_frame_address(0), TW_STATE);\n', 'tasks.tw', 'awaited twice'),
+    ('a deadlock has the trace of the first one that waits', 'O2', 'twinkle_loop.c', r't->stopped > last->stopped', 't->stopped < last->stopped', 'deadlocks.tw', 'the program waits first'),
     ('the innermost frame is lost', 'O2', 'twinkle_trace.c', r'add_returns\(trace, frame,',
      'add_returns(trace, **(void *const *const *)frame,', 'traps.tw', 'error|divide'),
     ('an overflow has the calls of its handler', 'O0', 'twinkle_trace.c', r'add_returns\(trace, \(const uint64_t \*\)frame,',
@@ -168,7 +172,12 @@ class Check:
                 if mode and build == 'check':
                     continue  # it has no collector
                 got = shown(natively([exe, case]), False, environment)
-                problems += differences(f'{program} {case}, {build}{mode}', got, self.wanted(program, case))
+                want = self.wanted(program, case)
+                if names := ONLY_NATIVE.get((program, case)):
+                    found = re.findall(r'^  at (\S+)', got[1], re.M)
+                    problems += [] if found == names else [f'{program} {case}, {build}{mode}: the functions are {found}']
+                    got, want = [(out, err.split('\n')[0], code) for out, err, code in (got, want)]
+                problems += differences(f'{program} {case}, {build}{mode}', got, want)
             problems += wrong_names(f'{program} {case}, {build}', got[1], program, case)
         if build == 'check':
             return problems

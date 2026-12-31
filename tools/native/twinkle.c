@@ -1,6 +1,6 @@
 // The part of the runtime that is the same for all programs: linear memory, errors, start and end. The
 // memory for objects is in twinkle_heap.c, and twinkle_scheduler.h says where stacks and tasks are.
-#include "twinkle.h"
+#include "twinkle_threads.h"
 
 #include <sys/mman.h>
 #include <sys/random.h>
@@ -18,7 +18,33 @@ uint64_t tw_allocations;
 uint64_t tw_allocated;
 #endif
 
+static struct tw_thread *ends;
+
+bool tw_ends_program(const struct tw_thread *thread) { return thread && __atomic_load_n(&ends, __ATOMIC_ACQUIRE) == thread; }
+
+#ifdef TW_CHECK_STOPS
+void tw_check_ends(void) {
+  if (!tw_ends_program(TW_STATE->room.thread)) tw_wrong("another thread ends the program already");
+}
+#endif
+
+void tw_only_one_ends(void) {
+  struct tw_thread *me = TW_STATE->room.thread, *nobody = 0;
+  if (__atomic_compare_exchange_n(&ends, &nobody, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    tw_keep_output();
+    return;
+  }
+  // The program is about to end. This thread may have locks that others wait for. The one that ends it only needs the one of the output.
+  tw_give_output();
+#ifdef TW_CHECK_STOPS
+  if (me->has_output) tw_wrong("a thread that never goes on has the lock of the output");
+#endif
+  while (nobody != me) pause();
+}
+
 _Noreturn void tw_exit(int code) {
+  tw_only_one_ends();
+  tw_check_ends();
   tw_flush_output();
 #ifdef TW_COUNT
   fprintf(stderr, "allocations: %" PRIu64 ", bytes: %" PRIu64 "\n", tw_allocations, tw_allocated);

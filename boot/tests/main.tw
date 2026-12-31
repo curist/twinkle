@@ -338,10 +338,6 @@ suites := [
   diag_suite.suite(),
   render_suite.suite(),
   parser_suite.suite(),
-  parts_suite.suite(),
-  parts_turns_suite.suite(),
-  parts_output_suite.suite(),
-  files_in_parts_suite.suite(),
   resolver_passes_suite.suite(),
   repeated_calls_suite.suite(),
   resolver_suite.suite(),
@@ -426,7 +422,6 @@ suites := [
   builtin_vectors_suite.suite(),
   query_analyze_suite.suite(),
   ast_path_suite.suite(),
-  debug_lines_suite.suite(),
   debug_section_suite.suite(),
   debug_steps_suite.suite(),
   stack_parse_suite.suite(),
@@ -524,7 +519,6 @@ suites := [
   cyclic_results_suite.suite(),
   module_environment_suite.suite(),
   module_names_suite.suite(),
-  modules_in_parts_suite.suite(),
   top_level_statements_suite.suite(),
   long_programs_suite.suite(),
   type_growth_suite.suite(),
@@ -560,8 +554,18 @@ suites := [
   native_build_suite.suite(),
 ]
 
+// These change for the whole program into how many tasks the compiler divides its work.
+alone := [
+  parts_suite.suite(),
+  parts_turns_suite.suite(),
+  parts_output_suite.suite(),
+  files_in_parts_suite.suite(),
+  modules_in_parts_suite.suite(),
+  debug_lines_suite.suite(),
+]
+
 own_folder.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
-  suites.map(fn(s) { in_tasks(s) })
+  in_tasks(suites, alone)
 } else {
-  suites
+  suites.concat(alone)
 })

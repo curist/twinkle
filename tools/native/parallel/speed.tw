@@ -1,0 +1,59 @@
+// The same piece of work in each of several tasks, for parallel_bench.py.
+//
+//   speed KIND TASKS ROUNDS
+use @std.proc
+
+args := proc.args()
+
+fn number(i: Int) Int {
+  Int.from_string(args[i]).unwrap()
+}
+
+tasks := number(2)
+rounds := number(3)
+
+// Only the processor.
+fn calculate(k: Int) Int {
+  a := k + 1
+  for i in 0..rounds {
+    a = (a * 31 + i) % 1000003
+  }
+  a
+}
+
+// Many small objects, a few of which stay.
+fn make_objects(k: Int) Int {
+  kept: Vector<String> = Vector.make(64, "")
+  for i in 0..rounds {
+    kept[i % 64] = "${k} ${i}"
+  }
+  kept.fold(0, fn(n, s) { n + s.len() })
+}
+
+// A value goes to another task and back, and hardly anything else happens.
+fn send(k: Int) Int {
+  (there, back) := (Channel.new(), Channel.new())
+  Task.spawn(fn() {
+    for n in there {
+      _ := back.send(n + 1)
+    }
+  })
+  n := k
+  for _ in 0..rounds {
+    _ := there.send(n)
+    n = back.recv().unwrap()
+  }
+  there.close()
+  n
+}
+
+work := case args[1] {
+  "calculate" => calculate,
+  "objects" => make_objects,
+  "channels" => send,
+  _ => error("no such kind"),
+}
+all := collect k in 0..tasks {
+  Task.spawn(fn() { work(k) })
+}
+println(all.map(fn(t) { t.await() }).sum())

@@ -579,7 +579,7 @@ pub fn suite() runner.Suite {
     .test(
       "streams end when the server stops, and do not look complete",
       fn() {
-        begun: Channel<Bool> = Channel.new()
+        written: Channel<Bool> = Channel.bounded(10)
         go_on: Channel<Bool> = Channel.new()
         c := client([.Sends(get("/"))])
         s := c.server_for(fn(_) {
@@ -587,7 +587,6 @@ pub fn suite() runner.Suite {
             "t/x",
             fn(out) {
               send_all(out, ["a"])
-              _ := begun.send(true)
 
               // As one that waits for something else, and sends only then.
               _ := go_on.recv()
@@ -595,8 +594,18 @@ pub fn suite() runner.Suite {
             },
           )
         })
-        server := Task.spawn(fn() { s.serve(c.connection()) })
-        _ := begun.recv()
+        connection := c.connection()
+        write := connection.write
+        connection.write = fn(bytes, ms) {
+          done := write(bytes, ms)
+          _ := written.send(true)
+          done
+        }
+        server := Task.spawn(fn() { s.serve(connection) })
+
+        // The head and the first piece.
+        _ := written.recv()
+        _ := written.recv()
         s.stopping.fire()
         try assert.equal(s.running.get(), 1)
         go_on.close()

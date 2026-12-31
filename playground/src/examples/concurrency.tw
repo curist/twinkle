@@ -1,10 +1,9 @@
-// Cooperative concurrency: Task and Channel.
+// Concurrency: Task and Channel.
 //
-// Tasks share one thread and switch only at task points — yield, await, and
-// channel send/recv. Between those points a task runs uninterrupted, so
-// immutable values are never observed half-updated.
-// Task.yield() hands control back to the scheduler, letting spawned tasks
-// interleave. The mixed output below shows both making progress together.
+// Native programs run tasks on several cores. Here in the browser they take turns.
+// Values cannot change, so all tasks can use them, and none sees one half-made.
+// Which task is first is not defined: whoever needs an order waits with await or
+// a channel. Task.yield() gives others a turn, so the output below is mixed.
 fn count_up(id: Int, n: Int) Int {
   for i in 1..n + 1 {
     println("task ${id}: step ${i}")

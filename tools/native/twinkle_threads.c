@@ -23,23 +23,22 @@ static bool somebody_runs(void) {
 }
 
 #ifdef TW_CHECK_STOPS
-static _Noreturn void wrong(const char *what) {
-  // Without a trace, for which the program would need locks and stacks while others still run.
+_Noreturn void tw_wrong(const char *what) {
   fprintf(stderr, "error: internal: %s\n", what);
   fflush(stderr);
   _exit(70);
 }
 static void check_waits(void) {
-  if (!tw_stopper && others_go_on.untold) wrong("a thread stands still, and nobody told it that the others go on");
-  if (tw_stopper && all_stand.untold && !somebody_runs()) wrong("a thread waits until all stand still, and nobody told it that they do");
+  if (!tw_stopper && others_go_on.untold) tw_wrong("a thread stands still, and nobody told it that the others go on");
+  if (tw_stopper && all_stand.untold && !somebody_runs()) tw_wrong("a thread waits until all stand still, and nobody told it that they do");
 }
 static void check_others_stand(void) {
   for (const struct tw_thread *t = tw_threads; t; t = t->next) {
-    if (t != tw_stopper && t->doing == TW_RUNS) wrong("a thread runs while another one has stopped all");
+    if (t != tw_stopper && t->doing == TW_RUNS) tw_wrong("a thread runs while another one has stopped all");
   }
 }
 void tw_check_asked(void) {
-  if (tw_stopper && !(TW_STATE->asked & TW_STAND_STILL)) wrong("a thread goes on, because nobody asked it to stand still");
+  if (tw_stopper && !(__atomic_load_n(&TW_STATE->asked, __ATOMIC_RELAXED) & TW_STAND_STILL)) tw_wrong("a thread goes on, because nobody asked it to stand still");
 }
 int tw_threads_that_wait(void) {
   pthread_mutex_lock(&tw_heap_lock);
@@ -48,7 +47,8 @@ int tw_threads_that_wait(void) {
   return count;
 }
 void tw_check_outside(void) {
-  if (ME->doing != TW_IS_OUTSIDE) wrong("a thread waits for something, and has not said that it is outside");
+  if (tw_ends_program(ME)) return;
+  if (ME->doing != TW_IS_OUTSIDE) tw_wrong("a thread waits for something, and has not said that it is outside");
 }
 #else
 #define check_waits()
@@ -70,9 +70,18 @@ static void tell(struct moment *m) {
   pthread_cond_broadcast(&m->came);
 }
 
+#ifdef TW_CHECK_STOPS
+void tw_check_free(void) {
+  struct tw_thread *me = ME;
+  if (me && me->has_tasks) tw_wrong("a thread could stop here for a collection, and has the lock of the scheduler");
+  if (__atomic_load_n(&tw_has_memory, __ATOMIC_RELAXED) == TW_STATE) tw_wrong("a thread could stop here for a collection, and has the lock of the memory for buffers");
+}
+#endif
+
 // This thread does not run any more.
 static void does(struct tw_thread *me, int what) {
   tw_check_asked();
+  tw_check_free();
   me->doing = what;
   if (tw_stopper && !somebody_runs()) tell(&all_stand);
 }
@@ -85,6 +94,29 @@ static void wait_until_others_go_on(struct tw_thread *me) {
 }
 
 // ── Threads ───────────────────────────────────────────────────────────────────────────────
+
+sigset_t tw_hold_back_signals(void) {
+  static const int faults[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGABRT, SIGSYS};
+  sigset_t held_back, before;
+  sigfillset(&held_back);
+  for (size_t i = 0; i < sizeof faults / sizeof *faults; i++) sigdelset(&held_back, faults[i]);
+  pthread_sigmask(SIG_SETMASK, &held_back, &before);
+  return before;
+}
+
+bool tw_start_thread(void *(*f)(void *), void *data, bool signals) {
+  sigset_t before;
+  if (!signals) before = tw_hold_back_signals();
+  pthread_attr_t small;
+  pthread_attr_init(&small);
+  pthread_attr_setstacksize(&small, (size_t)256 << 10);
+  pthread_attr_setdetachstate(&small, PTHREAD_CREATE_DETACHED);
+  pthread_t thread;
+  bool started = !pthread_create(&thread, &small, f, data);
+  pthread_attr_destroy(&small);
+  if (!signals) pthread_sigmask(SIG_SETMASK, &before, 0);
+  return started;
+}
 
 void tw_thread_begins(struct tw_thread *me) {
   struct tw_state *stack = TW_STATE;
@@ -120,6 +152,7 @@ void tw_forget_stack(void) {
 uint64_t tw_stop_from(uint64_t *registers, char *place) {
   struct tw_thread *me = ME;
   me->place = place;
+  tw_check_free();
   lock();
   if (tw_stopper) {
     does(me, TW_STANDS);
@@ -157,6 +190,8 @@ uint64_t tw_stand_from(uint64_t *registers, char *place) {
 
 uint64_t tw_outside_from(uint64_t *registers, char *place) {
   struct tw_thread *me = ME;
+  // It may have this lock already, and there is no collection any more that it could hold up.
+  if (tw_ends_program(me)) return 0;
   me->place = place;
   lock();
   does(me, TW_IS_OUTSIDE);
@@ -165,7 +200,10 @@ uint64_t tw_outside_from(uint64_t *registers, char *place) {
 }
 
 void tw_outside_end(void) {
+  struct tw_thread *me = ME;
+  if (tw_ends_program(me)) return;
   lock();
-  wait_until_others_go_on(ME);
+  wait_until_others_go_on(me);
+  me->reads = 0; // not before, since the collector may look at it
   unlock();
 }

@@ -1,0 +1,20 @@
+//! For tests that want several tasks to be at work at the same time, whatever has its turn when. `Task.yield` cannot do that:
+//! tasks may run on several cores, and others may be done by then.
+
+/// What each task calls. The first `count` calls all return when the last of them has come, and later ones at once. If fewer
+/// come, nothing is left to do for the program, which ends it with an error.
+pub fn of(count: Int) fn() Void {
+  came := Cell.new(0)
+  all_are_here: Channel<Void> = Channel.bounded(count)
+  fn() {
+    number := came.update(fn(n) { n + 1 })
+    if number < count {
+      _ := all_are_here.recv()
+    }
+    if number == count {
+      for _ in 1..count {
+        _ := all_are_here.send({})
+      }
+    }
+  }
+}

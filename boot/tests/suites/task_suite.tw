@@ -115,28 +115,11 @@ pub fn suite() runner.Suite {
           20
         })
 
-        // Awaiting t1 should run it (and possibly t2 too since scheduler drains)
         r1 := t1.await()
         try assert.equal(r1, 10)
         r2 := t2.await()
         try assert.equal(r2, 20)
         try assert.equal(c.get(), 2)
-        .Ok
-      },
-    )
-    .test(
-      "task does not run immediately at spawn",
-      fn() {
-        c := Cell.new(0)
-        t := Task.spawn(fn() { c.set(42) })
-
-        // Before await, side effect hasn't happened yet
-        // (it runs when we await or at drain)
-        val_before := c.get()
-        t.await()
-        val_after := c.get()
-        try assert.equal(val_before, 0)
-        try assert.equal(val_after, 42)
         .Ok
       },
     )
@@ -200,26 +183,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "yield interleaves tasks",
-      fn() {
-        log := Cell.new("")
-        t1 := Task.spawn(fn() {
-          log.update(fn(s) { s.concat("A1") })
-          Task.yield()
-          log.update(fn(s) { s.concat("A2") })
-        })
-        t2 := Task.spawn(fn() {
-          log.update(fn(s) { s.concat("B1") })
-          Task.yield()
-          log.update(fn(s) { s.concat("B2") })
-        })
-        t1.await()
-        t2.await()
-        try assert.equal(log.get(), "A1B1A2B2")
-        .Ok
-      },
-    )
-    .test(
       "yield with return value",
       fn() {
         t := Task.spawn(fn() Int {
@@ -231,22 +194,26 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "multiple yields",
+      "tasks that look at a cell give each other turns with yield",
       fn() {
         log := Cell.new("")
+        turn := Cell.new(0)
+        say := fn(mine: Int, text: String) {
+          for turn.get() != mine {
+            Task.yield()
+          }
+          log.update(fn(s) { s.concat(text) })
+          turn.set(mine + 1)
+        }
         t1 := Task.spawn(fn() {
-          log.update(fn(s) { s.concat("1") })
-          Task.yield()
-          log.update(fn(s) { s.concat("2") })
-          Task.yield()
-          log.update(fn(s) { s.concat("3") })
+          say(0, "1")
+          say(2, "2")
+          say(4, "3")
         })
         t2 := Task.spawn(fn() {
-          log.update(fn(s) { s.concat("a") })
-          Task.yield()
-          log.update(fn(s) { s.concat("b") })
-          Task.yield()
-          log.update(fn(s) { s.concat("c") })
+          say(1, "a")
+          say(3, "b")
+          say(5, "c")
         })
         t1.await()
         t2.await()
@@ -285,7 +252,6 @@ pub fn suite() runner.Suite {
       fn() {
         t1 := Task.spawn(fn() Int { 10 })
         t2 := Task.spawn(fn() Int {
-          // t1 will be done by the time we run (FIFO, t1 first)
           r := t1.await()
           r + 5
         })
@@ -304,7 +270,6 @@ pub fn suite() runner.Suite {
           42
         })
         t2 := Task.spawn(fn() Int {
-          // t1 is not done yet — will block until t1 finishes
           r := t1.await()
           log.update(fn(s) { s.concat("C") })
           r + 1
@@ -315,20 +280,20 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "tasks execute in FIFO order",
+      "each task awaits the one before it",
       fn() {
         log := Cell.new("")
         t1 := Task.spawn(fn() {
           log.update(fn(s) { s.concat("A") })
         })
         t2 := Task.spawn(fn() {
+          t1.await()
           log.update(fn(s) { s.concat("B") })
         })
         t3 := Task.spawn(fn() {
+          t2.await()
           log.update(fn(s) { s.concat("C") })
         })
-        t1.await()
-        t2.await()
         t3.await()
         try assert.equal(log.get(), "ABC")
         .Ok
@@ -400,21 +365,17 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "sleep yields control to other tasks",
+      "others go on while a task sleeps",
       fn() {
-        log := Cell.new("")
+        done := Cell.new(false)
         sleeper := Task.spawn(fn() {
-          time.sleep(5)
-          log.update(fn(s) { s.concat("slept") })
+          for !done.get() {
+            time.sleep(1)
+          }
         })
-        runner_task := Task.spawn(fn() {
-          log.update(fn(s) { s.concat("ran") })
-        })
+        other := Task.spawn(fn() { done.set(true) })
         sleeper.await()
-        runner_task.await()
-
-        // The non-sleeping task runs while the sleeper is parked on the timer.
-        try assert.equal(log.get(), "ranslept")
+        other.await()
         .Ok
       },
     )
@@ -469,8 +430,8 @@ pub fn suite() runner.Suite {
         })
 
         // If `Task.yield` only used a microtask, timers would have to wait until the loop
-        // ends. The number is far more than fit into the time of the sleeper.
-        for _ in 0..10000000 {
+        // ends. Only a mistake gets to so many rounds, however busy the machine is.
+        for _ in 0..100000000 {
           if woke.get() {
             break
           }
@@ -514,11 +475,13 @@ pub fn suite() runner.Suite {
       "steps of iterators wait for other tasks",
       fn() {
         log := Cell.new("")
-        walk := fn(name: String) {
+        (to_a, to_b) := (Channel.new(), Channel.new())
+        walk := fn(name: String, meet: fn(Int) Int?) {
           steps := Iterator.unfold(
             0,
             fn(i) {
-              Task.yield()
+              // Neither of them can make this step before the other one has made those before it.
+              _ := meet(i)
               if i < 3 {
                 UnfoldStep.Yield(i, i + 1)
               } else {
@@ -535,10 +498,29 @@ pub fn suite() runner.Suite {
           }
           sum
         }
-        a := Task.spawn(fn() { walk("a") })
-        b := Task.spawn(fn() { walk("b") })
+        a := Task.spawn(fn() {
+          walk(
+            "a",
+            fn(i) {
+              _ := to_b.send(i)
+              to_a.recv()
+            },
+          )
+        })
+        b := Task.spawn(fn() {
+          walk(
+            "b",
+            fn(i) {
+              got := to_b.recv()
+              _ := to_a.send(i)
+              got
+            },
+          )
+        })
         try assert.equal([a.await(), b.await()], [21, 21])
-        assert.equal(log.get(), "a0 b0 a20 b20 ")
+        said := log.get().split(" ")
+        try assert.equal(said.filter(fn(s) { s.starts_with("a") }), ["a0", "a20"])
+        assert.equal(said.filter(fn(s) { s.starts_with("b") }), ["b0", "b20"])
       },
     )
     .test(

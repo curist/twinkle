@@ -58,14 +58,14 @@ fn assert_silent(program: Program, rule: String, store: cache.Store) Result<Void
 
 // The exit code of the program. The one of a program that fails is 1.
 fn exit_code(program: Program) Result<Int, String> {
-  try fs.mkdirp(root).map_err(fn(_) { "no directory for the test" })
+  folder := own_folder.new("lint_fix")
 
   for (name, source) in program {
-    try fs.write_text(path_of(name), source).map_err(fn(_) { "cannot write a module" })
+    try fs.write_text("${folder}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
   }
 
   (entry, _) := program[0]
-  codegen_harness.run_path_exit_code(path_of(entry))
+  codegen_harness.run_path_exit_code("${folder}/${entry}.tw")
 }
 
 // The rule finds something, and its fixes turn the entry module into `expected`, which compiles,

@@ -59,7 +59,7 @@ RACES = {
         '      if (!renameat(fd, name, fd, "../changed")) symlinkat("../outside", fd, name);\n    }\n'),
     'a folder moves while it is open': (
         r'(  int above = openat\(fd, "\.\.", TW_FOLDER\), error = 0;)',
-        '  if (renameat(fd, "../../tree/victim", fd, "../../outside/victim")) tw_trap("nothing moved");\n'
+        '  if (renameat(fd, "../../tree/victim", fd, "../../outside/victim")) tw_die("nothing moved");\n'
         '  close(openat(fd, "../../changed", O_CREAT | O_WRONLY, 0600));\n'),
 }
 # A folder that has moved there is one more, and has to stay.

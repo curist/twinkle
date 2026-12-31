@@ -27,8 +27,19 @@ struct tw_thread {
   // Unless it runs: what the collector searches.
   char *place;
   uint64_t registers[TW_SAVED_REGISTERS];
+  // What a call reads while the thread is outside, or null.
+  const void *reads;
 
-  // Of the scheduler.
+  // Of the scheduler (twinkle_loop.c).
+  struct tw_thread *next_worker; // of all that give turns. Only grows
+  struct tw_thread *next_idle;
+  // The stack of the task that has its turn here, or null, and how many turns began. For who looks after long ones (twinkle_turns.c).
+  struct tw_state *has_turn;
+  uint64_t turns, turns_seen;
+  // An idle thread waits here until it is called.
+  pthread_mutex_t bed;
+  pthread_cond_t called_up;
+  bool is_called;
   char *fault_stack; // for `tw_handle_faults`
   volatile sig_atomic_t handles_fault;
   void *loop; // where its loop stopped (twinkle_loop.c)
@@ -37,6 +48,11 @@ struct tw_thread {
   void *loop_sanitizer;
   const void *loop_stack;
   size_t loop_stack_size;
+  void *loop_fiber; // the same for the thread sanitizer
+  bool has_tasks, has_output; // the lock of the scheduler, and that of the output
+#ifdef TW_CHECK_STOPS
+  bool rests, was_woken; // idle, and what happened to it since. For who has its `bed`
+#endif
 };
 
 // All threads between `tw_thread_begins` and `tw_thread_ends`. For those who have `tw_heap_lock`.
@@ -51,6 +67,13 @@ extern struct tw_thread *tw_stopper;
 // in between, and can be for another one afterwards. Whoever faults may read it at any time, so it is never given back.
 void tw_thread_begins(struct tw_thread *thread);
 void tw_thread_ends(void);
+// For a thread that is about to start another one, which gets this from it: no signal of the program comes to it. Gives back what to set
+// afterwards. A fault in the thread itself still ends the program. What happens to one that is held back is not defined, and macOS runs into it
+// for ever.
+sigset_t tw_hold_back_signals(void);
+// A thread that nobody waits for, on a small stack of the system. False if the system gives none. Without signals, none of the program comes
+// to it.
+bool tw_start_thread(void *(*f)(void *), void *data, bool signals);
 // In twinkle_heap.c. A thread that others may not see any more has no room for objects either.
 void tw_close_room(struct tw_thread *thread);
 
@@ -84,8 +107,25 @@ TW_INLINE void tw_outside_begin(void) {
   tw_save_and_call(TW_STATE->room.thread->registers, tw_outside_from);
 }
 void tw_outside_end(void);
+// The same for a call that reads the bytes of an object. When they have been handed on, no register and no place on the stack that the collector
+// knows need lead to the object any more.
+TW_INLINE void tw_outside_begin_with(const void *bytes) {
+  TW_STATE->room.thread->reads = bytes;
+  tw_outside_begin();
+}
 
-// Tests are built with this. A thread that waits for something that does not come would only wait. So whenever somebody
+// ── The lock of the scheduler ─────────────────────────────────────────────────────────────
+
+// For all that threads share to give turns to tasks: queues, channels, results, and who waits for what (twinkle_loop.c). Who waits for
+// this lock counts as running, and holds up whoever wants to collect. So nobody who has it makes an object, passes a check, goes
+// outside or waits for anything. It is for a few steps, and goes along when a task ends its turn. The second one also
+// calls another thread, if there is something for it to do. Each function that needs the lock says so with `tw_check_tasks`.
+void tw_lock_tasks(void);
+void tw_unlock_tasks(void);
+
+// ── Checks for tests ──────────────────────────────────────────────────────────────────────
+
+// Tests are built with -DTW_CHECK_STOPS. A thread that waits for something that does not come would only wait. So whenever somebody
 // gives back the lock, the program looks who waits for what, and ends with a message if that has happened already.
 #ifdef TW_CHECK_STOPS
 // A thread runs, so if somebody stops the others, it was asked too. With the lock.
@@ -94,7 +134,12 @@ void tw_check_asked(void);
 void tw_check_outside(void);
 // How many wait until the others go on.
 int tw_threads_that_wait(void);
+// Ends the program without a trace, for which it would need locks and stacks while others still run.
+_Noreturn void tw_wrong(const char *what);
+#define tw_check_tasks()                                                                       \
+  ((void)(TW_STATE->room.thread->has_tasks || (tw_wrong("something of the scheduler is used without its lock"), 0)))
 #else
+#define tw_check_tasks() ((void)0)
 #define tw_check_asked() ((void)0)
 #define tw_check_outside() ((void)0)
 #define tw_threads_that_wait() 0

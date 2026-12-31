@@ -1,11 +1,11 @@
 # Tasks on several cores: steps
 
-**Status:** step 1 is built, natively and on Wasm, and so are steps 2 to 6. The reasons are in [the design](../design/parallel-tasks.md), and the
+**Status:** steps 1 to 7 are built. Step 8 is a list of what may come, each only if measured. The reasons are in [the design](../design/parallel-tasks.md), and the
 [decisions](../design/parallel-tasks.md#decisions) are made.
 
 **Goal:** native programs run tasks on several cores. A program without tasks costs what it does today.
 
-Steps 1 to 5 run on one thread. Each is worth having even if there is never a second one. The compiler has to build itself, and all native checks have to pass, after each step.
+Steps 1 to 5 ran on one thread. Each is worth having even if there is never a second one. The compiler has to build itself, and all native checks have to pass, after each step.
 
 | Step | Useful by itself because | Gate | Stop if |
 | --- | --- | --- | --- |
@@ -77,23 +77,27 @@ it works is in the [design](../design/parallel-tasks.md#4-collector).
 
 ## Step 7: scheduler
 
-- One lock, a loop for each thread, the watcher, idle threads. The lock goes over the switch with the task.
-- **Nobody makes an object or passes a check while they have this lock.** Who waits for the lock counts as running. So if its owner stopped all others, both would wait for ever. Today `finish` makes
-  the failure of a task in the middle of its work on the queues (`tw_make_failure`), and tasks and channels make objects too. That has to come before the lock. With `-DTW_CHECK_STOPS` one more line can test it.
-- Each thread calls `tw_thread_begins` and `tw_handle_faults`. An idle one is outside. So is one that waits for the end of another one.
-- Signals for a stack that is full, on each thread. The state is found from the stack pointer that was interrupted.
-- An error that ends the program while others run: see the last point of boundary 3 in [native-boundaries.md](native-boundaries.md).
-- Thread sanitizer with the calls that tell it about switches.
-- Count switches and time spent waiting for the lock, for step 8.
+Built. How it works is in [the design](../design/parallel-tasks.md#5-scheduler), and what the parts promise each other in [native-boundaries.md](native-boundaries.md).
 
-**The boot suite is a real test for it**: it is large, makes many objects, and it is known what it has to print. With `TWK_TEST_IN_TASKS` each suite is a task already. It
-has to pass with one thread and with many, many times in a row, and with forced collections.
+- **What a program may rely on** is in the specification now. Our own programs relied on little, but tests did: on `yield`, and on the order in which tasks were started.
+- **Rules about the lock are looked at where they are broken**, in builds of tests: `-DTW_CHECK_STOPS` ends a program that makes an object, passes a check, goes outside or waits for the system
+  while it has the lock, or that uses something of the scheduler without it. `direct_check.py` makes each of these mistakes.
+- `parallel_check.py` runs real programs with one, three, eight and all threads, and with the thread sanitizer: calculations and channels, everything that waits outside, all ways to end, far more tasks than
+  there is memory for, and random programs. The tests of the compiler run beside each other on all processors (`suite_check.py`).
+- **Once in some hundred runs the web server's tests hung,** also in a build without any checks: `close` waited, with the lock, for the thread in `poll`. `wait_check.py` has this as a fixed order of two real threads, and builds with
+  `-DTW_CHECK_WAITS` end the program as soon as a number is closed that the system is asked about.
+- `wake_model.py` tries all orders in which up to three threads can call each other, in a model of the loop and of waiting for the system. It found a thread that would have waited for ever: the last wait
+  ended while that thread made its pipe, without the lock. `wait_check.py` forces the same order on the real code. The model is a copy by hand, so it fails when the C functions change that it copies.
+- **One thread costs hardly more than before** where tasks calculate: a third of a percent more instructions in the benchmarks. A send or a receive has about 130 more, for taking and giving back the lock.
+- A short call of a C library costs about 245 more instructions in a program with tasks. [calling-c.md](../design/calling-c.md) has a proposal.
+- **Not measured yet:** the time. `tools/native/parallel_bench.py` does it, alone on the machine.
 
 ## Step 8: only if measured
 
 | What | When |
 | --- | --- |
-| Queues for each thread, stealing, a lock for each channel | Real programs spend a tenth of their time at the lock |
+| Queues for each thread, stealing, a lock for each channel | Real programs spend a tenth of their time at the lock. `-DTW_COUNT_TURNS` counts how often it is taken and how long threads wait for it |
+| A lock of our own with one compare-and-swap when nobody else has it | Programs that send very small pieces |
+| Another thread takes over while one is in a long call of the system or of a C library | A program has more such calls at once than processors |
 | Several threads mark | Pauses, or the share of the time that all stand still, are what limits a program |
-| Blocking calls of C libraries | With C libraries |
 | Search for tasks that nobody can wake | Wanted for servers. Step 1 makes it possible |

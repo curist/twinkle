@@ -1,58 +1,68 @@
-//! What the other tests of parts rely on, if tasks have their turns one after the other: work is really divided, and the runs can finish in
-//! another order.
+//! What the other tests of parts rely on: work is really divided, and the runs can finish in another order.
 
+use @std.path
 use @std.testing.assert
 use @std.testing as runner
 
 use compiler.parts
-use tests.helpers.in_parts.{backwards, in_parts}
+use tests.helpers.in_parts.{in_parts}
+use tests.helpers.meeting
 use tests.helpers.modules.{analyzed_after}
 use tests.helpers.programs
 
 use .files_in_parts_suite.{discover, state}
 
-// Without this, no other test would show that anything is divided.
+// Without this, no other test would show that anything is divided. If one task did it all, it would wait for the others for ever.
 fn test_several_tasks_work() Result<Void, String> {
-  waiting := Cell.new(0)
-  most := Cell.new(0)
-  in_parts(
+  meet := meeting.of(3)
+  numbers := collect n in 0..30 {
+    n
+  }
+  got := in_parts(
     3,
     fn() {
       parts.map(
-        Vector.make(30, 0),
+        numbers,
         fn(n) {
-          now := waiting.update(fn(w) { w + 1 })
-          most.update(fn(m) { m.max(now) })
-          Task.yield()
-          waiting.update(fn(w) { w - 1 })
+          meet()
           n
         },
       )
     },
   )
-  assert.equal(most.get(), 3)
+  assert.equal(got, numbers)
 }
 
+// Each run waits until the next one is finished.
 fn test_finishes_backwards() Result<Void, String> {
+  finished: Vector<Channel<Void>> = collect _ in 0..3 {
+    Channel.bounded(1)
+  }
   order: Cell<Vector<Int>> = Cell.new([])
-  backwards(
+  got := in_parts(
     3,
     fn() {
       parts.runs(
-        [10, 20, 30],
+        [0, 1, 2],
         fn(run) {
-          order.update(fn(o) { o.concat(run) })
-          0
+          n := run[0]
+          if n < 2 {
+            _ := finished[n + 1].recv()
+          }
+          order.update(fn(o) { o.append(n) })
+          _ := finished[n].send({})
+          n
         },
       )
     },
   )
-  assert.equal(order.get(), [30, 20, 10])
+  try assert.equal(order.get(), [2, 1, 0])
+  assert.equal(got, [0, 1, 2])
 }
 
-// The third thing needs the first one, and can start although the second one is not finished.
+// The third thing needs the first one, and starts although the second one is not finished, which waits for that.
 fn test_after_is_no_wave() Result<Void, String> {
-  third_started := Cell.new(false)
+  third_started: Channel<Void> = Channel.bounded(1)
   results := in_parts(
     2,
     fn() {
@@ -60,53 +70,48 @@ fn test_after_is_no_wave() Result<Void, String> {
         [[], [], [0]],
         fn(i, _) {
           if i == 1 {
-            for _ in 0..1000 {
-              if !third_started.get() {
-                Task.yield()
-              }
-            }
+            _ := third_started.recv()
           }
           if i == 2 {
-            third_started.set(true)
+            _ := third_started.send({})
           }
-          third_started.get()
+          i
         },
       )
     },
   )
-  assert.equal(results, [false, true, true])
+  assert.equal(results, [0, 1, 2])
 }
 
 // A task without anything to do waits until there is something, and all that can have work get it.
 fn test_waiting_tasks_go_on() Result<Void, String> {
-  now := Cell.new(0)
-  most := Cell.new(0)
-  in_parts(
+  first := meeting.of(4)
+  second := meeting.of(4)
+  results := in_parts(
     4,
     fn() {
       parts.after(
         [[], [0], [0], [0], [0], [1, 2, 3, 4], [5], [5], [5], [5]],
         fn(i, _) {
-          count := now.update(fn(n) { n + 1 })
+          if i > 0 and i < 5 {
+            first()
+          }
           if i > 5 {
-            most.update(fn(m) { m.max(count) })
+            second()
           }
-          for _ in 0..10 {
-            Task.yield()
-          }
-          now.update(fn(n) { n - 1 })
+          i
         },
       )
     },
   )
-  assert.equal(most.get(), 4)
+  assert.equal(results, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
 }
 
 // Both steps, reading a text and parsing it.
 fn test_files_are_divided() Result<Void, String> {
   for step in ["reading", "parsing"] {
-    now := Cell.new(0)
-    most := Cell.new(0)
+    meet := meeting.of(2)
+    seen := Cell.new(0)
     s := state().with_progress(fn(ev) {
       is_this := case ev.stage {
         .Loading => step == "reading",
@@ -115,23 +120,23 @@ fn test_files_are_divided() Result<Void, String> {
       }
 
       if is_this {
-        count := now.update(fn(n) { n + 1 })
-        most.update(fn(m) { m.max(count) })
-        Task.yield()
-        now.update(fn(n) { n - 1 })
+        // The first file says which others there are.
+        if seen.update(fn(n) { n + 1 }) > 1 {
+          meet()
+        }
       }
     })
     _ := in_parts(4, fn() { discover(s) })
-    try assert.ok(most.get() > 1, "${step} is done by one task")
+    try assert.ok(seen.get() > 2, "only ${seen.get()} files for ${step}")
   }
   .Ok
 }
 
 // `early` and `late` do not need each other, but `main` needs both.
 fn test_modules_are_divided() Result<Void, String> {
-  now := Cell.new(0)
-  most := Cell.new(0)
-  in_parts(
+  meet := meeting.of(2)
+  seen: Cell<Vector<String>> = Cell.new([])
+  _ := in_parts(
     4,
     fn() {
       analyzed_after(
@@ -141,16 +146,16 @@ fn test_modules_are_divided() Result<Void, String> {
           ("early", "pub x := 1\n"),
           ("late", "pub x := 2\n"),
         ],
-        fn(_) {
-          count := now.update(fn(n) { n + 1 })
-          most.update(fn(m) { m.max(count) })
-          Task.yield()
-          now.update(fn(n) { n - 1 })
+        fn(name) {
+          seen.update(fn(all) { all.append(path.stem(name)) })
+          if path.stem(name) != "main" {
+            meet()
+          }
         },
       )
     },
   )
-  assert.ok(most.get() > 1, "modules are checked by one task")
+  assert.equal(seen.get().sort(), ["early", "late", "main"])
 }
 
 pub fn suite() runner.Suite {

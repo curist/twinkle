@@ -9,6 +9,7 @@
 // fresh memory, so it works when the program that failed has none left. If it fails itself, the message
 // comes without a trace.
 #include "twinkle.h"
+#include "twinkle_threads.h"
 
 #include <sys/ucontext.h>
 
@@ -68,6 +69,8 @@ struct tw_report tw_report;
 bool tw_program_runs;
 
 _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_trace *trace) {
+  tw_only_one_ends();
+  tw_check_ends();
   // Something is wrong with the trace itself. The first error is the one that matters.
   bool again = tw_report.message;
   // First, because a program that cannot write its output ends with that error.

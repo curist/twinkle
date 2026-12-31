@@ -21,6 +21,8 @@
 #include "../twinkle.h"
 #include "../twinkle_net.h"
 #include "../twinkle_process.h"
+#include "../twinkle_scheduler.h"
+#include "../twinkle_turns.h"
 #include "../twinkle_wait.h"
 
 #include <netinet/in.h>
@@ -30,6 +32,7 @@
 #undef poll
 #undef read
 #undef pipe
+#undef write
 #undef close
 #undef fcntl
 #undef test_fcntl
@@ -58,6 +61,9 @@ struct step {
   int addresses;     // of a host
   uint64_t passes;   // before the answer
   bool finds_names;  // the threads that look up names go on in the meantime
+  bool others_run;   // what `in_poll` does
+  bool until_told;   // the answer comes when another thread has written into a pipe
+  bool takes_long;   // the thread that looks up this name stops here, until others go on another time
   struct {
     int fd;
     short events;
@@ -112,7 +118,17 @@ static struct file {
 } files[64];
 static int file_count = FIRST_FILE, files_that_stay;
 
+#ifdef TW_CHECK_WAITS
+extern bool tw_new_files_are_locked;
+static void must_be_locked(void) {
+  if (!tw_new_files_are_locked) end_with("another program could start between a new file and its mark", "");
+}
+#else
+static void must_be_locked(void) {}
+#endif
+
 static int new_file(bool is_socket) {
+  must_be_locked();
   if (file_count == 64) end_with("too many files", "");
   files[file_count] = (struct file){.open = true, .is_socket = is_socket};
   return file_count++;
@@ -129,7 +145,15 @@ static void must_not_block(int fd) {
   if (!file(fd)->never_blocks) end_with("a call with a socket can stop all tasks", "");
 }
 
+// What another thread does while the runtime makes a pipe, or is in a call with a connection. Once.
+static void (*meanwhile)(void), (*in_poll)(void);
+static void let_others_run(void) {
+  void (*others)(void) = meanwhile;
+  meanwhile = 0;
+  if (others) others();
+}
 int test_pipe(int ends[2]) {
+  let_others_run();
   for (int i = 0; i < 2; i++) ends[i] = new_file(false);
   return 0;
 }
@@ -137,7 +161,7 @@ int test_socket(void) { return new_file(true); }
 int test_fcntl(int fd, int what, int value) {
   if (fd < FIRST_FILE) return fcntl(fd, what, value);
   struct file *f = file(fd);
-  if (what == F_SETFD) f->stays_here = value & FD_CLOEXEC;
+  if (what == F_SETFD) must_be_locked(), f->stays_here = value & FD_CLOEXEC;
   else if (what == F_SETFL) f->never_blocks = value & O_NONBLOCK;
   else if (what == F_GETFL) return f->never_blocks ? O_NONBLOCK : 0;
   else end_with("an unknown call of fcntl", "");
@@ -160,6 +184,7 @@ static int ended_count, started_count, interrupted;
 #define FIRST_PROCESS 100
 
 int test_posix_spawnp(pid_t *process) {
+  must_be_locked();
   *process = FIRST_PROCESS + started_count++;
   return 0;
 }
@@ -185,18 +210,82 @@ int test_waitid(pid_t process, siginfo_t *about) {
   return 0;
 }
 
-// Threads do not run here. What one does happens at a line of the list, while the runtime waits for the system.
+// What a thread does that looks up names happens at a line of the list, while the runtime waits for the system. Either one of the two
+// runs, or the other.
 static void *(*looks_up)(void *);
 static int waiting_threads;
-int test_pthread_create(const char *name, void *(*f)(void *)) {
-  // The one that ends turns (twinkle_turns.c) has nothing to say: no turn is long, and only the list lets time pass.
-  if (strcmp(name, "look_up_names")) return 0;
+static pthread_mutex_t hand = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t handed = PTHREAD_COND_INITIALIZER;
+static bool has_thread, thread_runs;
+
+static void hand_over_to(bool thread) {
+  pthread_mutex_lock(&hand);
+  thread_runs = thread;
+  pthread_cond_broadcast(&handed);
+  while (thread_runs == thread) pthread_cond_wait(&handed, &hand);
+  pthread_mutex_unlock(&hand);
+}
+static void *runs_apart(void *nothing) {
+  // It may be there before the one that makes it has handed over.
+  pthread_mutex_lock(&hand);
+  while (!thread_runs) pthread_cond_wait(&handed, &hand);
+  pthread_mutex_unlock(&hand);
+  looks_up(0);
+  pthread_mutex_lock(&hand);
+  has_thread = thread_runs = false;
+  waiting_threads--;
+  pthread_cond_broadcast(&handed);
+  pthread_mutex_unlock(&hand);
+  return nothing;
+}
+// Until all have ended, or one stops in the middle.
+static void let_threads_run(void) {
+  while (waiting_threads) {
+    if (!has_thread) {
+      has_thread = true;
+      pthread_t thread;
+      if (pthread_create(&thread, 0, runs_apart, 0) || pthread_detach(thread)) end_with("the system gives no thread", "");
+    }
+    hand_over_to(true);
+    if (has_thread) return;
+  }
+}
+// Most cases have only one thread that runs tasks, and what others do is in the list. With this there are as many as the program is built for.
+static bool has_other_threads;
+int test_pthread_create(const char *name, void *(*f)(void *), void *value) {
+  if (strcmp(name, "look_up_names")) {
+    // The one that ends turns (twinkle_turns.c) has nothing to say: no turn is long, and only the list lets time pass. It gets no value.
+    pthread_t thread;
+    return value && has_other_threads ? pthread_create(&thread, 0, f, value) || pthread_detach(thread) : 0;
+  }
   looks_up = f;
   waiting_threads++;
   return 0;
 }
 
 static int compare(const void *a, const void *b) { return ((const struct pollfd *)a)->fd - ((const struct pollfd *)b)->fd; }
+
+// One thread is in `poll`, and another one goes on when it is, and tells it to come back.
+static bool is_in_poll, is_told;
+static pthread_mutex_t poll_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t poll_changed = PTHREAD_COND_INITIALIZER;
+static void set(bool *what) {
+  pthread_mutex_lock(&poll_lock);
+  *what = true;
+  pthread_cond_broadcast(&poll_changed);
+  pthread_mutex_unlock(&poll_lock);
+}
+static void wait_until(const bool *what) {
+  pthread_mutex_lock(&poll_lock);
+  while (!*what) pthread_cond_wait(&poll_changed, &poll_lock);
+  pthread_mutex_unlock(&poll_lock);
+}
+ssize_t test_write(int fd, const void *from, size_t length) {
+  if (fd < FIRST_FILE) return write(fd, from, length);
+  file(fd);
+  set(&is_told);
+  return (ssize_t)length;
+}
 
 int test_poll(struct pollfd *asked, nfds_t count, int ms) {
   for (int fd = FIRST_FILE; fd < file_count; fd++) {
@@ -215,8 +304,13 @@ int test_poll(struct pollfd *asked, nfds_t count, int ms) {
   }
   const struct step *step = asked_for(text);
   now += step->passes;
+  if (step->others_run) in_poll();
+  if (step->until_told) {
+    set(&is_in_poll);
+    wait_until(&is_told);
+  }
   if (step->finds_names) {
-    for (; waiting_threads; waiting_threads--) looks_up(0);
+    let_threads_run();
   }
   for (int i = 0; i < 3 && step->ends[i].process; i++) {
     ended[ended_count].process = step->ends[i].process;
@@ -249,11 +343,14 @@ ssize_t test_read(int fd, void *to, size_t most) {
 }
 ssize_t test_recv(int fd, void *to, size_t most) {
   must_not_block(fd);
-  return give(expect("recv %d", fd), to, most);
+  const struct step *step = expect("recv %d", fd);
+  let_others_run();
+  return give(step, to, most);
 }
 ssize_t test_send(int fd, const void *from, size_t length) {
   must_not_block(fd);
   const struct step *step = expect("send %d %.*s", fd, (int)length, (const char *)from);
+  let_others_run();
   errno = step->error;
   return step->error ? -1 : step->takes ? (ssize_t)step->takes : (ssize_t)length;
 }
@@ -277,6 +374,7 @@ int test_getsockopt(int fd, int *error) {
 static int lists_of_addresses;
 int test_getaddrinfo(const char *host, const struct addrinfo *hints, struct addrinfo **found) {
   const struct step *step = expect("%s%s", hints->ai_flags & AI_NUMERICHOST ? "is it an address: " : "look up ", host);
+  if (step->takes_long) hand_over_to(false);
   if (step->error) return step->error;
   // The addresses are 1, 2 and so on.
   struct place {
@@ -341,7 +439,7 @@ static tw_ref run_work(tw_ref unused) {
 // The others come to where they wait, and then the outside has a turn, as when the turn of this task is over.
 static void others_wait(void) {
   tw_yield();
-  tw_pause();
+  tw_let_others_go();
 }
 
 static void sleeps(int64_t ms, const char *name) {
@@ -445,6 +543,32 @@ static void yielding(void) {
 #endif
 }
 
+#ifndef TW_TASK_SEED
+// Always a task is ready, and each turn is short but for the clock. The thread that looks at turns comes once in each. Then all go on that are due,
+// also if it was the same the time before, and get behind the one that is ready.
+static void short_turns(int64_t left, const char *unused) {
+  say("%d left", (int)left);
+  if (left) start(short_turns, left - 1, 0);
+  busy(10);
+  tw_lock_tasks();
+  tw_look_at_turns();
+  tw_unlock_tasks();
+}
+static const struct step short_turns_steps[] = {
+    {"3 left"}, {"look: 0 in", .ready = {{0, POLLIN}}}, {"2 left"}, {"read 0", .gives = "x"}, {"reader got x"}, {"first"}, {"third"},
+    {"1 left"}, {"second"}, {"0 left"}, {"wait 60 ms", .passes = 60 * MS}, {"last"},
+};
+static void many_short_turns(void) {
+  start(sleeps, 3, "first");
+  start(sleeps, 15, "second");
+  start(sleeps, 3, "third");
+  start(sleeps, 100, "last");
+  // Its time is over as well when somebody looks. What came counts more.
+  start(reads_input, 5, "reader");
+  start(short_turns, 3, 0);
+}
+#endif
+
 // ── Input ─────────────────────────────────────────────────────────────────────────────────
 
 // What came while the program was busy is no timeout.
@@ -470,7 +594,7 @@ static void answer_first(void) {
 
 // One that has its answer has not read yet when the system could be asked again. That must not wake the other one, whose read would
 // stop the whole program.
-static void takes_long(int64_t unused, const char *name) { tw_pause(); }
+static void takes_long(int64_t unused, const char *name) { tw_let_others_go(); }
 static const struct step two_readers_steps[] = {
     {"look: 0 in", .ready = {{0, POLLIN}}}, {"read 0", .gives = "one"}, {"first got one"}, {"look: 0 in"},
     {"wait forever: 0 in", .ready = {{0, POLLIN}}}, {"read 0", .gives = ""}, {"second got the end"},
@@ -550,7 +674,7 @@ static void closed_after_the_time(void) {
   tw_yield();
   start(closes, conn, 0);
   busy(10);
-  tw_pause();
+  tw_let_others_go();
 }
 
 // The system is asked about several, and each has its place there. One leaves from the middle and one from the start.
@@ -655,6 +779,27 @@ static void closing(void) {
   tw_net_close(new);
 }
 
+// Another thread closes the connection while one is in a call with it. The number has to stay until the call is over, or it could
+// be that of another connection by then.
+static void close_meanwhile(void) {
+  say("another one closes it");
+  tw_net_close(conn);
+  say("and goes on");
+}
+static const struct step closed_in_a_call_steps[] = {
+    CONNECTED(10), {"recv 10", .gives = "x"}, {"another one closes it"}, {"and goes on"}, {"close 10"}, {"reader got x"},
+    CONNECTED(11), {"recv 11", .error = EAGAIN}, {"another one closes it"}, {"and goes on"}, {"close 11"}, {"reader: closed"},
+    CONNECTED(12), {"send 12 abc", .takes = 1}, {"another one closes it"}, {"and goes on"}, {"send 12 bc", .error = EAGAIN}, {"close 12"}, {"wrote abc: closed"},
+};
+static void closed_in_a_call(void) {
+  for (int i = 0; i < 3; i++) {
+    conn = connected();
+    meanwhile = close_meanwhile;
+    if (i < 2) reads(conn, "reader");
+    else writes(FOREVER, "abc");
+  }
+}
+
 // ── Listeners ─────────────────────────────────────────────────────────────────────────────
 
 static int64_t listening(void) {
@@ -740,12 +885,35 @@ static void names(void) {
   start(says, 0, "others go on");
 }
 
+// The name is found while the time runs out. The system can say so or not. Both ways the program gets it, once.
+static const struct step name_in_time_steps[] = {
+    {"is it an address: a", .error = EAI_NONAME}, {"wait 1 ms: 10 in", .passes = MS, .finds_names = true, .ready = {{10, POLLHUP}}},
+    {"look up a", .addresses = 1}, {"close 11"}, {"close 10"}, {"connect 12 to 1"}, {"a: ok"}, {"close 12"},
+    {"is it an address: b", .error = EAI_NONAME}, {"wait 1 ms: 13 in", .passes = MS, .finds_names = true},
+    {"look up b", .addresses = 1}, {"close 14"}, {"close 13"}, {"connect 15 to 1"}, {"b: ok"}, {"close 15"},
+};
+static void name_in_time(void) {
+  connects(1, "a");
+  connects(1, "b");
+}
+
+// The thread is in the middle of it when the task gives up, and frees what it finds afterwards.
+static const struct step name_comes_too_late_steps[] = {
+    {"is it an address: a", .error = EAI_NONAME}, {"wait 1 ms: 10 in", .passes = MS, .finds_names = true},
+    {"look up a", .addresses = 2, .takes_long = true}, {"close 10"}, {"a: timeout"},
+    {"wait 4 ms", .passes = 4 * MS, .finds_names = true}, {"close 11"}, {"later"},
+};
+static void name_comes_too_late(void) {
+  start(sleeps, 5, "later");
+  start(connects, 1, "a");
+}
+
 // ── Other programs ────────────────────────────────────────────────────────────────────────
 
 static void runs(int64_t unused, const char *name) {
   pid_t process;
   char *const words[] = {"program", 0}, *const none[] = {0};
-  int error = tw_start_process(words, "/", none, stdout, stderr, &process);
+  int error = tw_start_process(words, "/", none, 1, 2, &process);
   if (error) say("%s does not start", name);
   int code = tw_wait_for_process(process);
   say("%s ended with %d", name, code);
@@ -765,6 +933,67 @@ static void programs(void) {
   start(runs, 0, "fourth");
 }
 
+// ── Several threads ───────────────────────────────────────────────────────────────────────
+
+// The first wait of the program ends because of another thread, while the one that will ask the system makes the pipe for that. Then nobody
+// waits, and nobody would ever tell it to come back. There is only one thread here, and the other one is what `meanwhile` does: it
+// closes what the task waits for, gives it its turn, in which it ends, and is idle.
+static struct tw_source closed = {.fd = 9};
+static void close_it(void) {
+  tw_lock_tasks();
+  tw_stop_waiting(&closed);
+  tw_unlock_tasks();
+  say("the only wait ends");
+  tw_lock_tasks();
+  take(&tw_tasks.ready);
+  tw_tasks.busy--;
+  tw_unlock_tasks();
+}
+static void waits_for_it(int64_t unused, const char *name) {
+  tw_lock_tasks();
+  tw_wait_for(&closed, &closed.in, TW_NEVER, false);
+  tw_unlock_tasks();
+  say("%s goes on", name);
+}
+static const struct step first_wait_steps[] = {{"the only wait ends"}};
+static void first_wait(void) {
+  files_that_stay = 2;
+  meanwhile = close_it;
+  start(waits_for_it, 0, "somebody");
+}
+
+// The same while the system is asked. That comes back, and must not be asked again when nobody waits any more.
+static const struct step last_wait_steps[] = {{"wait forever: 9 in, 10 in", .others_run = true}, {"the only wait ends"}};
+static void last_wait(void) {
+  files_that_stay = 2;
+  in_poll = close_it;
+  start(waits_for_it, 0, "somebody");
+}
+
+// A connection is closed while another thread asks the system about it. That one is told, and closes the number when it has come back, and only then the
+// one that closes goes on.
+static const struct step closed_in_poll_steps[] = {
+    CONNECTED(10), {"recv 10", .error = EAGAIN}, {"wait forever: 10 in, 11 in", .until_told = true, .ready = {{11, POLLIN}}}, {"the top level closes"},
+    {"close 10"}, {"read 11", .gives = "!"}, {"read 11", .error = EAGAIN},
+};
+// Says nothing, since it can go on before or after the one that closes.
+static void must_be_closed(int64_t id, const char *unused) {
+  const char *failure;
+  size_t length;
+  free(tw_net_read(id, 100, FOREVER, &length, &failure));
+  if (!failure || strcmp(failure, "closed")) end_with("the reader does not hear that the connection is closed", "");
+}
+static void closed_in_poll(void) {
+  has_other_threads = true;
+  files_that_stay = 2;
+  conn = connected();
+  start(must_be_closed, conn, 0);
+  wait_until(&is_in_poll);
+  say("the top level closes");
+  tw_net_close(conn);
+  if (files[10].open) end_with("the connection is still open", "");
+}
+
 // ── All of them ───────────────────────────────────────────────────────────────────────────
 
 #define CASE(name) {#name, name, name##_steps, sizeof name##_steps / sizeof *name##_steps}
@@ -774,10 +1003,17 @@ static const struct {
   const struct step *steps;
   size_t count;
 } cases[] = {
+#if TW_THREADS > 1
+    CASE(first_wait), CASE(last_wait), CASE(closed_in_poll),
+#else
+#ifndef TW_TASK_SEED
+    {"short_turns", many_short_turns, short_turns_steps, sizeof short_turns_steps / sizeof *short_turns_steps},
+#endif
     CASE(in_order), CASE(same_time), CASE(one_at_a_time), CASE(whole_time), CASE(very_long), CASE(yielding),
     CASE(busy_program), CASE(answer_first), CASE(two_readers), CASE(late_reader), CASE(stolen_input),
-    CASE(closed_after_the_time), CASE(several_connections), CASE(repeated_read), CASE(writers), CASE(both_ways), CASE(late_write), CASE(closing),
-    CASE(resting), CASE(stopping), CASE(addresses), CASE(names), CASE(programs),
+    CASE(closed_after_the_time), CASE(several_connections), CASE(repeated_read), CASE(writers), CASE(both_ways), CASE(late_write), CASE(closing), CASE(closed_in_a_call),
+    CASE(resting), CASE(stopping), CASE(addresses), CASE(names), CASE(name_in_time), CASE(name_comes_too_late), CASE(programs),
+#endif
 };
 static void (*chosen)(void);
 static void program(void) { chosen(); }

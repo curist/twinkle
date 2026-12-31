@@ -33,7 +33,7 @@ KINDS = re.findall(r'^    "(\w+)" => work_', open(f'{HERE}/turns/works.tw').read
 SECONDS = str(2**33)
 # A name, the file of the runtime, the change, and the program, its arguments and seed that show it.
 MISTAKES = [
-    ('nobody looks for those who wait for the outside', 'twinkle_loop.c', r'if \(tw_pause && tw_pause\(\)\) return;', '',
+    ('nobody looks for those who wait for the outside', 'twinkle_loop.c', r'if \(tw_outside && tw_outside->pause\(\)\) return;', '',
      'outside', [LONGER], 'too late'),
     # The one that is lost can also be the top level. Then nothing is printed.
     ('a task is lost when another one is next', 'twinkle_loop.c', r'before->next = t->next;', 'before->next = t->next->next;',
@@ -42,9 +42,10 @@ MISTAKES = [
     ('one check is enough for a whole loop', 'twinkle.h', r'#define TW_PIECE 4096', '#define TW_PIECE INT64_MAX',
      'works', ['range', LONG_ENOUGH], 'no turn'),
 ]
-# The same for the thread that looks at the clock, without a seed.
+# The same for the thread that looks at the clock, without a seed. With one thread, since others need no turn to end where there are more.
+CLOCK = ['-O2', '-DTW_THREADS=1']
 WITH_THE_CLOCK = [
-    ('nobody is asked to end a turn', 'twinkle_turns.c', r'if \(stack && now == seen\) .*;', ''),
+    ('nobody is asked to end a turn', 'twinkle_turns.c', r'if \(stack && others_wait && now == t->turns_seen\) .*;', ''),
     ('the thread that looks at the clock never starts', 'twinkle_tasks.c', r'tw_watch_turns\(\);', ''),
 ]
 
@@ -80,8 +81,8 @@ def main():
         for name in ('works', 'outside', 'order'):
             to_c(f'{HERE}/turns/{name}.tw', name)
             build(name, name, ['-O2', *SHORT])
-        build('works', 'works_in_time', ['-O2'])
-        build('outside', 'outside_in_time', ['-O2'])
+        build('works', 'works_in_time', CLOCK)
+        build('outside', 'outside_in_time', CLOCK)
 
         # A few turns have to end before the work does.
         kinds = {k: pool.submit(lambda k: {said('works', [k, LONG_ENOUGH], seed) for seed in range(1, 9)}, k) for k in KINDS}
@@ -126,7 +127,7 @@ def main():
         for n, (name, file, pattern, replacement) in enumerate(WITH_THE_CLOCK):
             reason = copy_of_runtime(f'{folder}/clock{n}', file, pattern, replacement)
             if not reason:
-                build('works', f'works_clock{n}', ['-O2'], f'{folder}/clock{n}')
+                build('works', f'works_clock{n}', CLOCK, f'{folder}/clock{n}')
             expect(f'mistake noticed: {name}', reason or said(f'works_clock{n}', ['range', SECONDS]), 'no turn')
 
         # The same result for every order. A second time with a collection at many allocations.

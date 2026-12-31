@@ -49,7 +49,7 @@ rows 3 and 4 would change. Removing repeated reads sounded as good, and brought 
 
 ## Notice when something gets slower
 
-- [x] `tools/native/cost_check.py` counts instructions, bytes and files that clang compiles: for each case of the benchmarks, for a small program and its build, and for the
+- [x] `tools/native/cost_check.py` counts instructions and files that clang compiles: for each case of the benchmarks, for a small program and its build, and for the
   compiler. More than the limits in `tools/native/costs.txt` fails, and a commit that raises one says why. With `-DTW_COUNTING` nothing is random, and the counts stay well within the margin
   from run to run. Only macOS on arm64 has limits so far.
 

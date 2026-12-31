@@ -155,12 +155,10 @@ fn check(edit: Edit) Result<Void, String> {
 }
 
 /// A server, and the last errors that it published for each file.
-type Client = .{ server: server_core.State, errors: Dict<String, String> }
+type Client = .{ folder: String, server: server_core.State, errors: Dict<String, String> }
 
-folder := own_folder.of("stale_results")
-
-fn uri(name: String) Json {
-  .Str("file://${folder}/${name}")
+fn uri(c: Client, name: String) Json {
+  .Str("file://${c.folder}/${name}")
 }
 
 fn client() Client {
@@ -171,8 +169,11 @@ fn client() Client {
 
 // One that still has to analyze the prelude.
 fn new_client() Client {
-  _ := fs.mkdirp(folder)
-  .{ server: server_core.initial_state(), errors: Dict.new() }
+  .{
+    folder: own_folder.new("stale_results"),
+    server: server_core.initial_state(),
+    errors: Dict.new(),
+  }
 }
 
 fn tell(
@@ -190,7 +191,7 @@ fn open(c: Client, name: String, text: String) Client {
   c.tell(
     "textDocument/didOpen",
     [
-      ("uri", uri(name)),
+      ("uri", c.uri(name)),
       ("languageId", .Str("twinkle")),
       ("version", .Int(1)),
       ("text", .Str(text)),
@@ -200,20 +201,20 @@ fn open(c: Client, name: String, text: String) Client {
 }
 
 fn close(c: Client, name: String) Client {
-  c.tell("textDocument/didClose", [("uri", uri(name))], [])
+  c.tell("textDocument/didClose", [("uri", c.uri(name))], [])
 }
 
 fn change(c: Client, name: String, version: Int, text: String) Client {
   c.tell(
     "textDocument/didChange",
-    [("uri", uri(name)), ("version", .Int(version))],
+    [("uri", c.uri(name)), ("version", .Int(version))],
     [("contentChanges", .Array([json.object([("text", .Str(text))])]))],
   )
 }
 
 /// Save a file, which has the server check the project.
 fn save(c: Client, name: String) Client {
-  c.tell("textDocument/didSave", [("uri", uri(name))], []).run_check()
+  c.tell("textDocument/didSave", [("uri", c.uri(name))], []).run_check()
 }
 
 /// Wait until the server has checked all that it wants to after an edit.
@@ -244,7 +245,7 @@ fn run_check(c: Client) Client {
 }
 
 fn errors_of(c: Client, name: String) String {
-  c.errors["file://${folder}/${name}"].unwrap_or("not published")
+  c.errors["file://${c.folder}/${name}"].unwrap_or("not published")
 }
 
 type Answer = .{ client: Client, text: String }
@@ -252,7 +253,7 @@ type Answer = .{ client: Client, text: String }
 /// The answer to a request about the name at a place in the first line.
 fn ask(c: Client, method: String, name: String, character: Int) Answer {
   params := json.object([
-    ("textDocument", json.object([("uri", uri(name))])),
+    ("textDocument", json.object([("uri", c.uri(name))])),
     ("position", json.object([("line", .Int(0)), ("character", .Int(character))])),
     ("context", json.object([("includeDeclaration", .Bool(true))])),
   ])
@@ -272,9 +273,10 @@ fn expect(what: String, found: String, part: String) Result<Void, String> {
 fn test_question_before_the_check() Result<Void, String> {
   // The project has one entry and the other file a warning, so only the entry is analyzed, and
   // what the server found for the modules below it is kept.
-  _ := fs.mkdirp("${folder}/entry")
-  _ = fs.write_text("${folder}/entry/twinkle.toml", "[project]\nentries = [\"main.tw\"]\n")
-  c := client().open("entry/dep.tw", "pub fn f() Int { 1 }\nuse @std.fs")
+  c := client()
+  _ := fs.mkdirp("${c.folder}/entry")
+  _ = fs.write_text("${c.folder}/entry/twinkle.toml", "[project]\nentries = [\"main.tw\"]\n")
+  c = .open("entry/dep.tw", "pub fn f() Int { 1 }\nuse @std.fs")
   c = .open("entry/main.tw", "use dep\nx: Int = dep.f()").save("entry/main.tw")
   c = .change("entry/dep.tw", 2, "pub fn f() String { \"\" }\nuse @std.fs")
   c = c.ask("textDocument/prepareRename", "entry/dep.tw", 7).client.save("entry/dep.tw")
@@ -282,8 +284,8 @@ fn test_question_before_the_check() Result<Void, String> {
 }
 
 fn test_repair_of_a_closed_file() Result<Void, String> {
-  dep := "${folder}/dep.tw"
   c := client()
+  dep := "${c.folder}/dep.tw"
   _ := fs.write_text(dep, "pub fn f() Int { \"\" }")
   c = .open("main.tw", "use dep\nx: Int = dep.f()").save("main.tw")
   _ = fs.write_text(dep, "pub fn f() Int { 1 }")
@@ -313,7 +315,7 @@ fn test_cycle_has_symbols() Result<Void, String> {
 fn test_file_that_is_not_used_any_more() Result<Void, String> {
   main := "x := dep.f() + old.g()\nuse dep\nuse old"
   c := client().open("dep.tw", "pub fn f() Int { 1 }").open("main.tw", main)
-  _ := fs.write_text("${folder}/old.tw", "use dep\npub fn g() Int { dep.f() }")
+  _ := fs.write_text("${c.folder}/old.tw", "use dep\npub fn g() Int { dep.f() }")
   c = .save("main.tw").change("main.tw", 2, "x := dep.f()\nuse dep").save("main.tw")
   found := c.ask("textDocument/references", "dep.tw", 7).text
   try expect("references", found, "main.tw")

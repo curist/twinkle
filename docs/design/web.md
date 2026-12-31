@@ -495,7 +495,8 @@ The server needs nothing else for that:
 
 ### Limits to know about
 
-* All requests share one thread. A handler that computes for a long time holds up all others.
+* On Wasm all requests share one thread, so a handler that computes for a long time holds up all others. Native programs answer on all cores, so
+  what handlers share is in a `Cell` that they change with `update`, or belongs to one task.
 * `defer` does not run on a trap, so a handler that traps may leave a resource open.
 * A client that leaves is only noticed at the next read or write.
 * After a refusal the server reads on for up to 5 seconds and 16 MiB, so that the client gets the answer. It cannot end only its own direction, so a client that waits for the end of the

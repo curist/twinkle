@@ -620,11 +620,11 @@ of `Buffer` already take and return `Int`. Until then, no code should rely on sm
 
 On Wasm the scheduler is JavaScript and suspends with JSPI. Natively it is in C, and each task has its own stack. `tools/native/twinkle_scheduler.h` says how it works and has all that it changes in one struct, `twinkle_stacks.c`,
 `twinkle_tasks.c` and `twinkle_loop.c` are its parts, and `twinkle_threads.h` has what belongs to a thread.
-The rules for the order of tasks, for deadlocks and for failures that nobody waits for are the same as in `runtime.mjs`; the programs in `tools/native/programs` and the `tasks`
-generator of `program_fuzz` check them.
+Tasks run on as many threads as the program may use processors ([Several threads](#several-threads)). The rules for deadlocks and for failures that nobody waits for are the same as in `runtime.mjs`,
+and in a build with one thread the order of tasks is too. The programs in `tools/native/programs` and the `tasks` generator of `program_fuzz` check that.
 
 - **Switching** is a few instructions of assembly for each processor, in `twinkle_processor.h`. It saves the registers that a call preserves and changes the stack pointer.
-- **The loop** that chooses the next task and the top level of the program each have such a stack too. The one that the system gave us is only used to start.
+- **The loop** that chooses the next task has such a stack for each thread, and so has the top level of the program. The one that the system gave us is only used to start.
 - **What code needs all the time is at the end of the stack in use** (`tw_state` in `twinkle.h`): the free room for objects, second results of functions, what C keeps between two calls, and which task it is. Each
   stack lies in a range of 1 GB that starts at a multiple of 1 GB, so its address follows from the stack pointer. For a task it never changes. A variable of the thread would not do once tasks
   move between threads, because clang may compute its address before a switch and use it after. The free room belongs to the thread, and is copied at each switch. `errno` is such a variable, so only one
@@ -645,7 +645,7 @@ generator of `program_fuzz` check them.
 - **An error that nobody asked for** is reported at the end, although its `Task` may be gone by then. A list keeps these errors. At a collection it loses those that somebody asked for, and of the tasks that
   nobody can reach all but the one that was started first, since only that one can still be reported.
 - **A turn ends after 10 ms** or a little later, if others wait: loops and circles of calls look again and again whether somebody asks for that ([Checks](parallel-tasks.md#checks)). On Wasm a task that never waits stops
-  all others. Natively only a C function that blocks does.
+  all others. Natively one thread is then busy, and the others go on.
 
 How this was chosen, what others do and what is still open: [native-tasks.md](../plans/archive/native-tasks.md).
 
@@ -658,8 +658,7 @@ and a handler on another stack turn an overflow into our own message, which `try
 ### Several threads
 
 **The goal is what Go does.** Tasks and channels were made with goroutines in mind. The language does not promise that tasks run on several cores, and on Wasm they
-take turns on one. The native backend shall run them truly at the same time. It is a part of the backend, not only an idea for more speed, and it gets
-a design of its own before anything is built.
+take turns on one. Native programs run them truly at the same time, always on all processors that the process or its container may use. There is no flag for it.
 
 Values cannot change, so tasks can share them. **The runtime does change them**, though:
 the `own` word, vectors updated in place, and room in tails that versions share. None of that is safe with threads. Two ways out:
@@ -673,8 +672,8 @@ the `own` word, vectors updated in place, and room in tails that versions share.
 The second fits the goal. **The design is in [parallel-tasks.md](parallel-tasks.md)**, and the steps in [the plan](../plans/parallel-tasks.md). Freezing turned out to need no walk through the
 value: the compiler takes ownership away whenever something is stored outside of a local variable.
 
-**What it means for the language.** The specification promises that a task runs without interruption between two points where it waits. This is what makes a
-`Cell` that two tasks share safe today, and it cannot stay with several cores. Agreed with the author on December 30:
+**What it means for the language.** The specification promised that a task runs without interruption between two points where it waits. That made a
+`Cell` that two tasks share safe, and it could not stay with several cores. Agreed with the author on December 30:
 
 - **A `Cell` works like an atom in Clojure.** `get` and `set` read and write one whole value. `update` reads the value, calls the function, and stores the result only if the
   value is still the same (one compare-and-swap), or else tries again. There is no lock, so no deadlock. Hence the function may run more than once, and
@@ -695,9 +694,9 @@ Read in the sources of Lua 5.5 and Go, December 2026.
 | Lua: a coroutine is an object | Its stack is searched only if something reaches it. If nothing does, it is freed | We search the stacks of all tasks that wait. Tasks and channels are real objects by now, so it could tell which of these nobody can reach. See [the design](parallel-tasks.md#tasks-and-channels-as-objects) |
 | Lua: `coroutine.close` | Ends a coroutine that waits, and reports an error while cleaning up | A model for ending a task from outside |
 | Go: finding goroutines that wait forever (`findGoroutineLeaks` in `mgc.go`) | Marking starts from those that can run. A stack is searched when the channel that it waits for was reached. Who is left can never go on. Only on request, and only reported, nothing is freed | Fits our collector: search the stacks of those that wait last. The record of a task would have to say what it waits for |
-| Go: a system call that blocks | Others go on on another thread | For calls of C libraries that take long |
+| Go: a system call that blocks | Others go on on another thread | Built only in part: a thread in such a call does not hold up the collector, but no other thread takes its place |
 | Go: `runnext` | Whoever was just woken runs next | Not while tasks take turns: the order would differ from Wasm |
-| Go: a turn ends after 10 ms | A signal interrupts it | Matters with several cores, for the collector as well |
+| Go: a turn ends after 10 ms | A signal interrupts it | Built, with checks in place of a signal |
 | Go: `select` | Waits for several channels at once, and so makes time limits simple | Missing in the language. A proposal comes after the main parts |
 | Go: a stack starts with 2 KB and moves when it grows | The compiler knows each pointer on it | Not possible, clang does not tell |
 
@@ -776,8 +775,7 @@ inside `try_await`; C code may then leak or keep a lock.
 
 ### Blocking and threads
 
-A C function that blocks stops all tasks. Later, a mark on the declaration could move such a call to another thread,
-if it takes only numbers and buffers. Callbacks from foreign threads are not allowed; they have to go through a queue.
+A C function that blocks holds up its thread, and tasks go on with the others. If all threads are in such calls, the rest waits, where Go would start one more. Callbacks from foreign threads are not allowed; they have to go through a queue.
 
 ### Errors
 

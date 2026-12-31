@@ -1,0 +1,328 @@
+// Many tasks that wait for the system at the same time, while others make objects, for parallel_check.py. What a case prints does not
+// depend on who is first.
+//
+//   outside CASE COUNT FOLDER
+use @std.fs
+use @std.net
+use @std.proc
+use @std.time
+
+args := proc.args()
+count := Int.from_string(args[2]).unwrap()
+folder := args[3]
+
+fn must<T, E>(r: T!E) T {
+  case r {
+    .Ok(v) => v,
+    .Err(_) => error("something has failed"),
+  }
+}
+
+// So that there are collections while others are outside.
+fn make_objects() Int {
+  for _ in 0..200 * count {
+    words := collect i in 0..50 {
+      "${i}"
+    }
+    if words.join("").len() != 90 {
+      error("an object has changed")
+    }
+  }
+  1
+}
+
+fn text_of(k: Int, i: Int) String {
+  "${k} ${i} ".repeat(200 + i)
+}
+
+fn use_files(k: Int) Int {
+  place := "${folder}/${k}"
+  must(fs.mkdirp("${place}/deeper"))
+  sum := 0
+  for i in 0..count {
+    file := "${place}/deeper/${i}"
+    must(fs.write_text(file, text_of(k, i)))
+    if must(fs.read_text(file)) != text_of(k, i) {
+      error("a file has the text of another one")
+    }
+    buf := must(fs.read_buffer(file))
+    sum = sum + buf.len()
+    must(fs.write_buffer("${place}/copy", buf))
+    buf.free()
+    if must(fs.read_bytes("${place}/copy")) != text_of(k, i).utf8_bytes() {
+      error("a file has the bytes of another one")
+    }
+    must(fs.rename("${place}/copy", "${place}/other"))
+    sum = sum + must(fs.info("${place}/other")).size + must(fs.list_dir("${place}/deeper")).len()
+    if fs.exists("${place}/copy") or fs.remove("${place}/copy").is_ok() {
+      error("a file is still there")
+    }
+  }
+  sum
+}
+
+// Each program gets its own words, and its output comes back to whoever started it.
+fn run_programs(k: Int) Int {
+  sum := 0
+  for i in 0..count {
+    done := must(
+      proc
+        .command(["sh", "-c", "echo $0 $1; echo $1 >&2; exit $2", "${k}", "${i}", "${i % 5}"])
+        .run(),
+    )
+    if done.stdout != "${k} ${i}\n" or done.stderr != "${i}\n" {
+      error("the output of another program: ${done.stdout}${done.stderr}")
+    }
+    sum = sum + done.exit_code
+  }
+  sum
+}
+
+fn sleep_often(k: Int) Int {
+  sum := k
+  for i in 0..count {
+    time.sleep((k + i) % 3)
+
+    // Not at the same moment as the others.
+    sum = sum + calculate(k * 5000)
+  }
+  sum
+}
+
+fn calculate(rounds: Int) Int {
+  a := 1
+  for i in 0..rounds {
+    a = (a * 31 + i) % 1000003
+  }
+  a
+}
+
+// Each connection says something, and hears it again from the server.
+fn talk(k: Int, port: Int, name: String) Int {
+  sum := 0
+  for i in 0..count {
+    c := must(net.connect(name, port, 60000))
+    said := text_of(k, i).utf8_bytes()
+    must(net.write(c, said, 60000))
+    heard: Vector<Byte> = []
+    for heard.len() < said.len() {
+      heard = .concat(must(net.read(c, 700, 60000)))
+    }
+    if heard != said {
+      error("another one's answer")
+    }
+    net.close(c)
+    sum = sum + heard.len()
+  }
+  sum
+}
+
+fn all_of(work: fn(Int) Int) Int {
+  others := collect _ in 0..2 {
+    Task.spawn(fn() { make_objects() })
+  }
+  tasks := collect k in 0..12 {
+    Task.spawn(fn() { work(k) })
+  }
+  sum := 0
+  for t in tasks {
+    sum = sum + t.await()
+  }
+  for t in others {
+    sum = sum + t.await()
+  }
+  sum
+}
+
+// Closes connections while one task writes and another one reads there, again and again. Their numbers go to new connections at once, so each
+// `k` looks whether all that it gets is its own.
+fn close_while_used(k: Int) Int {
+  own := "abcdefghijkl".utf8_bytes()[k]
+  piece := Vector.make(500, own)
+  look := fn(bytes: Vector<Byte>) {
+    if bytes.any(fn(b) { b != own }) {
+      error("bytes of another connection")
+    }
+  }
+  for _ in 0..5 * count {
+    l := must(net.listen("127.0.0.1", 0))
+    a := must(net.connect("127.0.0.1", l.port(), 60000))
+    b := must(l.accept().ok_or("nobody"))
+    l.stop()
+    enough: Channel<Void> = Channel.bounded(1)
+    writer := Task.spawn(fn() {
+      for a.write(piece, 60000).is_ok() {}
+    })
+    reader := Task.spawn(fn() {
+      for true {
+        case a.read(1000, 60000) {
+          .Ok(bytes) => look(bytes),
+          .Err(_) => break,
+        }
+      }
+    })
+    other := Task.spawn(fn() {
+      seen := 0
+      for true {
+        case b.read(700, 60000) {
+          .Ok(bytes) => {
+            if bytes.is_empty() {
+              break
+            }
+            look(bytes)
+            seen = seen + 1
+            if seen == 20 {
+              _ := enough.send({})
+            }
+            _ := b.write([own], 60000)
+          },
+          .Err(_) => break,
+        }
+      }
+      b.close()
+    })
+    _ := enough.recv()
+    a.close()
+    writer.await()
+    reader.await()
+    other.await()
+  }
+  5 * count
+}
+
+fn with_server(name: String) Int {
+  l := must(net.listen("127.0.0.1", 0))
+  server := Task.spawn(fn() {
+    served := collect _ in 0..12 * count {
+      c := must(net.accept(l).ok_or("nobody"))
+      Task.spawn(fn() {
+        for true {
+          got := must(net.read(c, 900, 60000))
+          if got.is_empty() {
+            break
+          }
+          must(net.write(c, got, 60000))
+        }
+        net.close(c)
+        1
+      })
+    }
+    sum := 0
+    for t in served {
+      sum = sum + t.await()
+    }
+    sum
+  })
+  sum := all_of(fn(k) { talk(k, net.port(l), name) })
+  sum = sum + server.await()
+  net.stop(l)
+  sum
+}
+
+case args[1] {
+  "files" => println(all_of(use_files)),
+  "programs" => println(all_of(run_programs)),
+  "sleepers" => println(all_of(sleep_often)),
+  // While one sleeps, a thread waits for the end of that, and has to hear of another one that is due earlier.
+  "two sleepers" => {
+    long := Task.spawn(fn() {
+      time.sleep(20)
+      1
+    })
+    sum := 0
+    for _ in 0..4 {
+      sum = sum + calculate(100000)
+      time.sleep(1)
+    }
+    println(sum + long.await())
+  },
+  "connections" => println(with_server("127.0.0.1")),
+  "names" => println(with_server("localhost")),
+  "closed while used" => println(all_of(close_while_used)),
+  // More tasks hand each other the turn than there are threads, so somebody is always ready. Those who sleep or wait for a connection have to
+  // go on all the same, or this does not end.
+  "among short turns" => {
+    stop := Cell.new(false)
+    players := collect _ in 0..10 {
+      there: Channel<Int> = Channel.new()
+      back: Channel<Int> = Channel.new()
+      _ := Task.spawn(fn() {
+        for x in there {
+          must(back.send(x + 1))
+        }
+      })
+      Task.spawn(fn() {
+        n := 0
+        for !stop.get() {
+          must(there.send(n))
+          if must(back.recv().ok_or("closed")) != n + 1 {
+            error("another one's number")
+          }
+          n = n + 1
+        }
+        there.close()
+      })
+    }
+    sleepers := collect _ in 0..50 {
+      Task.spawn(fn() {
+        time.sleep(1)
+        1
+      })
+    }
+    sum := with_server("127.0.0.1")
+    for t in sleepers {
+      sum = sum + t.await()
+    }
+    stop.set(true)
+    for t in players {
+      t.await()
+    }
+    println(sum)
+  },
+  // Two wait for the system, and the second one begins while a thread asks for the first. Then both waits end because of somebody else.
+  // Nobody waits for anything any more, and the program has to end.
+  "closed by others" => {
+    l := must(net.listen("127.0.0.1", 0))
+    connect := fn() {
+      (must(net.connect("127.0.0.1", l.port(), 60000)), must(l.accept().ok_or("nobody")))
+    }
+    closed := 0
+    sum := 0
+    for _ in 0..40 * count {
+      pairs := [connect(), connect()]
+      readers := collect pair in pairs {
+        (a, _) := pair
+        reader := Task.spawn(fn() { a.read(1, 60000).is_err() })
+
+        // The reader mostly waits after this. If it comes later, it learns that the connection is closed. Without the sum, the C compiler
+        // would leave out the work.
+        sum = sum + calculate(300000)
+        reader
+      }
+      for pair, i in pairs {
+        (a, b) := pair
+        a.close()
+
+        // This thread goes on with the reader, before the one that asks the system has come back. That one finds that nobody waits
+        // any more while this one still works.
+        if readers[i].await() {
+          closed = closed + 1
+        }
+        b.close()
+      }
+      sum = sum + calculate(300000)
+    }
+    l.stop()
+    println("${closed} ${sum}")
+  },
+  "everything" => println(
+    all_of(fn(k) {
+      case k % 3 {
+        0 => use_files(k),
+        1 => run_programs(k),
+        _ => sleep_often(k),
+      }
+    }),
+  ),
+  _ => error("no such case"),
+}
