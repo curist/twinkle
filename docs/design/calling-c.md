@@ -68,7 +68,7 @@ It also does not know the types that a function like `printf` wants behind its n
 The native code generator has no C for clang to look at, but declarations are to be compared with the header there too. LuaJIT does not do this: the author copies the
 declarations into the program, and a mistake can crash it.
 
-**A proposal, not decided:** `twk` writes a small C file with only the declarations, and clang compares it with the header, as today. The same step can ask for the layout of structs and
+**Decided, not built:** `twk` writes a small C file with only the declarations, and clang compares it with the header, as today. The same step can ask for the layout of structs and
 the values of constants, which the generator needs anyway. The answers go into a file of the project, for each system. So a program runs without a C compiler as long as its declarations are the
 ones in that file, and otherwise there is an error that says how to check them. To read headers ourselves would need a preprocessor and most of the declarations of C, with the
 extensions that system headers use.
