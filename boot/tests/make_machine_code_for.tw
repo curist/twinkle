@@ -1,0 +1,42 @@
+// Machine code for one call in a program without top-level statements, for tools/native/machine_code_speed.py:
+//
+//   make_machine_code_for FOLDER SOURCE FUNCTION NUMBER
+//
+// It writes FUNCTION.code and FUNCTION.plan, which tools/native/machine_code/program.c runs, and FUNCTION.tw, which prints the same.
+use @std.fs
+use @std.proc
+
+use compiler.codegen.native.arm64.processor.{arm64}
+use compiler.codegen.native.compile.{compile_for}
+use tests.helpers.native_programs
+use tests.helpers.native_programs.{Case}
+
+fn unwrap<T>(result: Result<T, String>) T {
+  case result {
+    .Ok(value) => value,
+    .Err(message) => error(message),
+  }
+}
+
+fn unwrap_file<T>(result: Result<T, fs.FsError>) T {
+  unwrap(
+    result.map_err(fn(e) {
+      "${e}"
+    }),
+  )
+}
+
+args := proc.args()
+folder := args[1]
+source := unwrap_file(fs.read_text(args[2]))
+c := Case.{ function: args[3], args: [.I(Int.from_string(args[4]).unwrap())] }
+compiled := unwrap(native_programs.compiled(source, [c]))
+placed := unwrap(compile_for(arm64, compiled.functions, compiled.variables()))
+plan := compiled.plan(
+  placed,
+  [.{ symbol: native_programs.symbol(c.function), args: c.args, traps: false }],
+)
+path := "${folder}/${c.function}"
+unwrap_file(fs.write_bytes("${path}.code", placed.bytes))
+unwrap_file(fs.write_text("${path}.plan", "${plan.join("\n")}\n"))
+unwrap_file(fs.write_text("${path}.tw", "${source}\nprintln(\"\${${c.call_source()}}\")\n"))

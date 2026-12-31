@@ -123,6 +123,25 @@ by a formula.
 | `fib(40)` | 1,363 M | 876 M | 3,457 M |
 | `primes(3000000)` | 1,322 M | 864 M | 4,048 M |
 
+**Programs with records** (`tools/native/machine_code_speed.py`), from December 31, 2026, on a busy machine:
+
+| Millions | Cycles, ours | `-O2` | `-O0` | Instructions, ours | `-O2` | `-O0` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `trees`: makes objects in recursive functions | 179 | 127 | 533 | 829 | 556 | 1,695 |
+| `walks`: only reads a tree | 247 | 154 | 880 | 1,075 | 729 | 2,722 |
+| `lists`: makes objects in loops | 360 | 279 | 1,411 | 1,649 | 770 | 4,622 |
+| `moved`: a loop, its records are variables | 106 | 104 | 608 | 617 | 257 | 1,740 |
+| `shapes`: reads an enum with several kinds | 277 | 156 | 1,912 | 1,240 | 747 | 4,329 |
+
+So ours needs 1.0 to 1.8 times the cycles of `-O2`, and `-O0` needs 3 to 7 times ours. Nothing was done for speed yet. From reading the code of `weight` in `walks` next to that of clang, these differ. What each is worth was not measured:
+
+- The tag of an enum is read and compared again for the second variant, although the first comparison has settled it. Clang reads it once. This is work for the optimizer, or for SSA with fields that never change.
+- Registers are saved one by one, and clang does it in pairs.
+- `x * 3` is a multiplication, and with clang an addition with a shift.
+- Two fields next to each other are read one by one.
+- A check for null jumps over a call. Clang puts the call behind the function.
+- For each allocation, the place of the thread's state is calculated again from the stack pointer.
+
 **How long the code takes to make**, in instructions (`tools/native/machine_code_cost.py`). Ours is a native program that was built from the code generator with `-O2`. All begin where `LinkedModule` is ready. Clang also needs the C, which the C backend writes first:
 
 | | Ours | Write C | clang `-O0` | clang `-O2` |
@@ -212,6 +231,11 @@ The types are in `boot/compiler/codegen/native/`. A slice of the generator goes 
 | `changes`, for registers that are read and written as one | Instructions with a result in the place of an operand |
 | `with_registers` gets the number of a wanted register and gives a real one | Fixed registers cannot be changed by mistake |
 | `select` can say that it has no instructions for something | A clear error instead of wrong code |
+| `Reference` and `Int64` are different kinds, and only `AsAddress` and `AsReference` go from one to the other | Room for an object is a number until the object is in it. The checker notices code that calculates with a reference |
+| `LastOfStack` is an operation | What the runtime keeps for each thread lies at the end of its stack, which is found from the stack pointer. It depends on the processor how |
+| Reasons for `Trap` have a function of the runtime each | A trap is a call that never comes back, with the message of the runtime. The function gets a frame first, so that a trace can have it |
+| `place` gets the list of variables, and `Placed` says where the addresses of C functions go | Globals are 8 bytes each on pages behind the code. Each function of C that is called gets a jump there, since a call reaches only 128 MB |
+| `far_jump` of the processor | What such a jump looks like |
 | `fill` of the processor puts an address into the bytes | How a distance is written into a call is part of the instruction, and not of memory or file |
 
 ### What we know now
@@ -241,18 +265,32 @@ Seen in the code, for stage 2:
 
 ### What of the runtime depends on the program
 
-From reading the code, nothing of it was tried yet:
+**One compiled runtime takes the tables of another program,** without a change in its files. `tools/native/machine_code/program.c` does it for the tests: types, globals and addresses of C functions come from a list, the collector is compiled once.
 
 - **The `.c` files of the runtime know nothing of a program** but these names, which the linker connects: the table of types with its length and their names, the list of globals, the tables for traces, and the function to run. One compiled runtime could get them from memory. They are
-  constants today, so a small C file for our programs would have them as variables that are filled in before `tw_main`.
+  constants there. `tables.c` has them as variables instead, which are filled in before `tw_main`.
 - **The ids of the runtime's own types come first** and are the same in each program.
 - **The functions of the host and of strings are in headers** and get compiled into each program. They use three types that the compiler defines, `String`, `ArrayByte` and `Variant`, by layout and by id. The layout is always the same. The id is not, since the compiler counts all types of a program. Either
   these three always get the same ids, or the ids become variables in the compiled version.
 - **What `twinkle.h` puts in place of a call** (allocation, checks, casts, access to fields) is no part of a compiled runtime at all. Our own code has to do the same.
 
+### What our code has to guarantee to the collector
+
+The rules are those of the C backend (see "Allocation" in `tools/native/twinkle.h`). There is no table of live values. The collector looks through the whole stack and all registers, and an object that it finds this way stays where it is.
+
+1. **A reference that is needed later is in a register or on the stack as it is:** the address of the object or one inside of it, never only one outside, and never changed or packed. The register allocator does that by itself, since it only copies whole values. It also holds in the
+   middle of `Together`: a move copies before the old place is written, and the scratch registers are registers too.
+2. **An object is complete before anything else is allocated.** So its fields are operands before there is room for it, and nothing between the room and the last field can start a collection.
+3. **The collector knows the size and the references of each type, and each global with a reference.**
+4. **Whoever writes to an object has its address in a register** until then. What it calculates from it for one instruction does not matter.
+
+Rule 1 forbids something for later: a loop over an array may not keep only an address that runs past the end, or that starts in front of the first element. The object itself has to stay a value as long as that.
+
+`machine_code_check.py` runs everything with a collection at each allocation, with moving objects, and with free memory written over. Its mistakes hide references on purpose, for example by turning around the bits of what is on the stack, and only the collections notice those.
+
 ### Still missing
 
-How a value stays alive across a call where a task can be stopped, memory, addresses, calls of closures and of C, more arguments than registers, a check for the end of the stack, messages of traps (now a `brk` with a number), and tables for stack traces from `lines`.
+How a value stays alive across a call where a task can be stopped, arrays, calls of closures and of C in general, more arguments than registers, a check for the end of the stack, fields and globals that tasks share when they run at the same time (an error so far), and tables for stack traces from `lines`.
 
 ## Later: code that is added to a running program
 
@@ -281,6 +319,25 @@ Agreed with the author as good enough for an early version. Each part is a known
 3. **Linear scan for registers, directly on SSA.** Most of the care goes here.
 
 The guess is 50 to 70% of the speed of clang's `-O2`. No paper below measures this combination against LLVM, so stage 2 has to.
+
+## Better registers in loops
+
+For after records and the collector, in this order. Nothing of it is built. Each part is measured alone, in cycles of programs with many values in loops and in what the compiler needs for it, and dropped if the gain is lost in the noise.
+
+**What is probably wrong today** (from reading, a test has to confirm it first): the allocator does not know about loops when it decides who gives up a register. It takes the value whose next use is the furthest away, and `needs` only has real uses. So a value that
+is read at the start of a loop looks unused until behind the loop, although the next round needs it.
+
+1. **A use at the end of each loop, just before the jump back,** for each value that the loop uses. Then values that are only used behind the loop give up their register first. It is only a wish: `needs` also says where a value has to be in a register, and this one must not force a load.
+2. **Move the place where a value gives up its register or comes back** out of the loop, or else to the border of a block.
+3. **Only if these are not enough:** decide at the head of a loop who is in a register. The values that the loop uses come first, ordered by their next use, and one that only lives through it gets a register if enough are left. Uses behind the loop count as very far
+   away. That is one rule for both steps above, but another algorithm: first who is in a register, and then in which.
+
+The first two are from [Wimmer, Mössenböck, 2005](https://doi.org/10.1145/1064979.1064998), for the client compiler of HotSpot. The second one saved a quarter of the loads and stores in their benchmark with small nested loops. Together with hints, which we have as `wishes`, programs
+became 4% faster on average. They also save a value once, right after it is made, but only one that is loaded several times. We always do. The third one is from [Braun, Hack, 2009](https://doi.org/10.1007/978-3-642-00722-4_13), who count 54.5% fewer loads and 61.5% fewer
+stores that are run than with linear scan. They give no running times.
+
+**The check of registers** could go backwards and only keep what is still needed, as in [Rideau, Leroy, 2010](https://doi.org/10.1007/978-3-642-11970-5_13). Its sets then grow with how long values live and not with the length of the function. That is only of interest if the check should
+run in ordinary builds, or is too slow for long functions.
 
 ## What the papers say
 

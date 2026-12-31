@@ -1,0 +1,115 @@
+// Programs with records for tools/native/machine_code_speed.py. Each function is called with one number, long enough that the start does not count.
+type Tree = { Leaf, Fork(Tree, Int, Tree) }
+
+type List = { End, Node(Int, List) }
+
+type Point = .{ x: Int, y: Int, z: Float }
+
+type Shape = { Dot, Circle(Point, Int), Line(Point, Point), Both(Shape, Shape) }
+
+fn tree(depth: Int, n: Int) Tree {
+  if depth == 0 {
+    .Leaf
+  } else {
+    .Fork(tree(depth - 1, n * 2), n, tree(depth - 1, n * 2 + 1))
+  }
+}
+
+fn weight(t: Tree) Int {
+  case t {
+    .Leaf => 1,
+    .Fork(l, n, r) => weight(l) * 3 + n - weight(r),
+  }
+}
+
+/// Makes objects in recursive functions. Most die soon.
+fn trees(rounds: Int) Int {
+  s := 0
+  kept := tree(16, 1)
+  for i in 0..rounds {
+    s = s ^ weight(tree(14, i))
+  }
+  s + weight(kept)
+}
+
+/// Only reads.
+fn walks(rounds: Int) Int {
+  t := tree(12, 1)
+  s := 0
+  for i in 0..rounds {
+    s = s * 3 + weight(t)
+  }
+  s
+}
+
+fn list(n: Int) List {
+  l := List.End
+  for i in 0..n {
+    l = .Node(i, l)
+  }
+  l
+}
+
+fn reversed(l: List, onto: List) List {
+  case l {
+    .End => onto,
+    .Node(a, rest) => return reversed(rest, .Node(a, onto)),
+  }
+}
+
+fn sum(l: List, s: Int) Int {
+  case l {
+    .End => s,
+    .Node(a, rest) => return sum(rest, s * 3 + a),
+  }
+}
+
+/// Makes objects in loops.
+fn lists(rounds: Int) Int {
+  s := 0
+  for _ in 0..rounds {
+    s = s ^ sum(reversed(list(1000), .End), s)
+  }
+  s
+}
+
+/// Records with a new field in each round. The optimizer turns them into variables, so this makes no objects and is about loops.
+fn moved(rounds: Int) Int {
+  p := Point.{ x: 1, y: 2, z: 0.5 }
+  q := p
+  for i in 0..rounds {
+    p.x = p.x + q.y
+    q.y = p.x ^ i
+    p.z = p.z + 1.0
+  }
+  p.x + q.y + p.z.to_int()
+}
+
+fn area(s: Shape) Int {
+  case s {
+    .Dot => 1,
+    .Circle(p, r) => p.x * r,
+    .Line(p, q) => p.x - q.y,
+    .Both(a, b) => area(a) * 7 + area(b),
+  }
+}
+
+fn shape(depth: Int, n: Int) Shape {
+  p := Point.{ x: n, y: n * 3, z: 1.0 }
+  cond {
+    depth > 0 => .Both(shape(depth - 1, n * 2), shape(depth - 1, n * 2 + 1)),
+    n % 3 == 0 => .Dot,
+    n % 3 == 1 => .Circle(p, n),
+    _ => .Line(p, p),
+  }
+}
+
+/// Reads an enum with several kinds of values.
+fn shapes(rounds: Int) Int {
+  tree := shape(10, 1)
+  s := 0
+  for _ in 0..rounds {
+    s = s * 5 + area(tree)
+  }
+  s
+}
