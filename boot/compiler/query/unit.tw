@@ -46,7 +46,7 @@ pub type Unit = .{
   members: Vector<String>,
   // Whether the members import each other, or the only one itself.
   is_cycle: Bool,
-  // What every module starts from. All else that it knows comes with its imports.
+  // What the members start from, see `with_prelude`. All else that they know comes with their imports.
   base_env: ResolvedEnv,
   // The files of the program.
   inputs: Dict<String, ModuleInput>,
@@ -241,7 +241,28 @@ pub fn reserved_name_diags(parsed: cache.ParsedModule, canonical: String, is_int
   diags
 }
 
-/// The environment in which a member is resolved: the base with the interfaces of `dep_plan`, in its order. `importer` is the path of
+/// `env` with the prelude, whose modules every module outside of the library depends on. It is the same for all of them, so it is made
+/// once, and what a module imports or declares hides it. Nothing is missing if an interface is: such a module is not checked.
+pub fn with_prelude(
+  env: ResolvedEnv,
+  dep_plan: DependencyPlan,
+  interfaces: Dict<String, ModuleInterface>,
+) ResolvedEnv {
+  for dep in dep_plan.dependencies {
+    case (dep.kind, interfaces[dep.canonical_path]) {
+      (.Prelude, .Some(interface)) => env = .merge_prelude_exports(
+        dep.alias,
+        interface.path,
+        interface.exports,
+      ),
+      _ => {},
+    }
+  }
+
+  env
+}
+
+/// The environment in which a member is resolved: the base with the interfaces that `dep_plan` imports, in its order. `importer` is the path of
 /// the member, for the times.
 pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, importer: String) (
   ResolvedEnv,
@@ -250,6 +271,10 @@ pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, im
   env := unit.base_env
 
   for dep in dep_plan.dependencies {
+    if dep.kind == .Prelude {
+      continue
+    }
+
     t_import0 := time.now()
     t_lookup0 := time.now()
     interface := case unit.interfaces[dep.canonical_path] {
@@ -278,23 +303,16 @@ pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, im
       dt := time.now() - t_merge_kind0
       kind_name := ""
 
-      case dep.kind {
-        .Import => case dep.items {
-          .Some(_) => {
-            done.spent.timings.import_selective = done.spent.timings.import_selective + dt
-            done.spent.counts.import_selective_edges = .inc()
-            kind_name = "selective"
-          },
-          .None => {
-            done.spent.timings.import_module = done.spent.timings.import_module + dt
-            done.spent.counts.import_module_edges = .inc()
-            kind_name = "module"
-          },
+      case dep.items {
+        .Some(_) => {
+          done.spent.timings.import_selective = done.spent.timings.import_selective + dt
+          done.spent.counts.import_selective_edges = .inc()
+          kind_name = "selective"
         },
-        .Prelude => {
-          done.spent.timings.import_prelude = done.spent.timings.import_prelude + dt
-          done.spent.counts.import_prelude_edges = .inc()
-          kind_name = "prelude"
+        .None => {
+          done.spent.timings.import_module = done.spent.timings.import_module + dt
+          done.spent.counts.import_module_edges = .inc()
+          kind_name = "module"
         },
       }
       done.spent.imports = .append(
@@ -308,17 +326,9 @@ pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, im
 }
 
 pub fn merge_import_interface(env: ResolvedEnv, dep: imports.PlannedDep, interface: ModuleInterface) ResolvedEnv {
-  case dep.kind {
-    .Import => case dep.items {
-      .Some(items) => env.merge_selective_imports(
-        dep.alias,
-        interface.path,
-        interface.exports,
-        items,
-      ),
-      .None => env.merge_module_exports(dep.alias, interface.path, interface.exports),
-    },
-    .Prelude => env.merge_prelude_exports(dep.alias, interface.path, interface.exports),
+  case dep.items {
+    .Some(items) => env.merge_selective_imports(dep.alias, interface.path, interface.exports, items),
+    .None => env.merge_module_exports(dep.alias, interface.path, interface.exports),
   }
 }
 

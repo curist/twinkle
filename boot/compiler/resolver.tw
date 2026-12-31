@@ -1555,11 +1555,7 @@ pub fn merge_prelude_exports(
       cur = .register_function(exported.sig.remap_function_sig(exported.name, reg.type_ids))
     }
 
-    // What the module imports itself hides a prelude function.
-    imported := cur.value_bindings.has(exported.name)
-      or cur.function_bindings[exported.name].unwrap_or(exported.name) != exported.name
-
-    if visible_functions.has(exported.name) and !imported {
+    if visible_functions.has(exported.name) {
       cur = .bind_function(exported.name, exported.name)
     }
 

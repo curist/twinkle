@@ -12,6 +12,7 @@ use compiler.base_env.{builtin_env}
 use compiler.dict_keys.{in_source_order}
 use compiler.graph_scc
 use compiler.imports
+use compiler.imports.{DependencyPlan}
 use compiler.mono_type.{TypeId}
 use compiler.needs.{Failure}
 use compiler.parts
@@ -28,6 +29,7 @@ use compiler.query.spent
 use compiler.query.spent.{Spent}
 use compiler.query.stage_runner
 use compiler.query.type_registry.{TypeRegistry}
+use compiler.query.unit
 use compiler.query.unit.{LintHit, LintResult, RewriteHit, StoreChange, Unit, UnitResult}
 use compiler.query.unit_check.{check_unit}
 use compiler.resolver.{ModuleExports, OwnMethod, ResolvedEnv, duplicate_method}
@@ -56,7 +58,7 @@ pub type AnalysisState = .{
   // What discovery read, by canonical path. The later phases use it instead of reading,
   // parsing and planning again.
   inputs: Dict<String, ModuleInput>,
-  // What every module starts from. All else that it knows comes with its imports.
+  // The builtins, which every module starts from.
   base_env: ResolvedEnv,
   shared_type_origins: Dict<Int, String>,
   // The base environment with the types of all modules so far, for what is about the whole program.
@@ -430,11 +432,9 @@ pub fn discover_closure(id: identity.SourceIdentity, state: AnalysisState) Disco
   }
 }
 
-fn self_edge(edges: Dict<String, Vector<String>>, node: String) Bool {
-  case edges[node] {
-    .Some(deps) => deps.contains(node),
-    .None => false,
-  }
+fn imports_itself(state: AnalysisState, canonical: String) Bool {
+  state.inputs[canonical].unwrap().dep_plan.dependencies.any(fn(dep) { dep.canonical_path
+    == canonical })
 }
 
 fn wants(state: AnalysisState, canonical: String) Bool {
@@ -552,67 +552,117 @@ fn found_in(result: UnitResult, entry: String) Found {
   }
 }
 
+// What is to be done for the check of a program. The prelude is joined once for all modules outside of the library, whose plans name
+// the same modules of it.
+type Step = { Check(Vector<String>), JoinPrelude(DependencyPlan) }
+
+type StepResult = { Outdated, Checked(SeenUnit), Prelude(ResolvedEnv) }
+
+// The units in their order, and the prelude before the first one that needs it.
+fn steps_of(state: AnalysisState, units: Vector<Vector<String>>) Vector<Step> {
+  steps: Vector<Step> = []
+  has_prelude := false
+
+  for members in units {
+    plan := state.inputs[members[0]].unwrap().dep_plan
+
+    if !has_prelude and plan.dependencies.any(fn(dep) { dep.kind == .Prelude }) {
+      steps = .append(.JoinPrelude(plan))
+      has_prelude = true
+    }
+
+    steps = .append(.Check(members))
+  }
+
+  steps
+}
+
+// The steps that each one needs, by their places.
+fn needs_of(state: AnalysisState, steps: Vector<Step>) Vector<Vector<Int>> {
+  check_of: Dict<String, Int> = Dict.new()
+  joins: Vector<Int> = []
+
+  for step, i in steps {
+    case step {
+      .Check(members) => {
+        for canonical in members {
+          check_of[canonical] = i
+        }
+      },
+      .JoinPrelude(_) => joins = .append(i),
+    }
+  }
+
+  collect step, i in steps {
+    (deps, after_join) := case step {
+      .Check(members) => {
+        deps := members.flat_map(fn(m) { state.inputs[m].unwrap().dep_plan.dependencies })
+        (deps, deps.any(fn(dep) { dep.kind == .Prelude }))
+      },
+      .JoinPrelude(plan) => (plan.dependencies.filter(fn(dep) { dep.kind == .Prelude }), false),
+    }
+    needed: Dict<Int, Bool> = Dict.new()
+
+    for dep in deps {
+      needed[check_of[dep.canonical_path].unwrap()] = true
+    }
+
+    if after_join {
+      needed[joins[0]] = true
+    }
+
+    needed.remove(i).keys()
+  }
+}
+
 /// Checks the units, each once those that it imports are finished. A unit that nobody has started when the analysis is outdated has no
 /// result.
 fn check_units<T>(
   state: AnalysisState,
   units: Vector<Vector<String>>,
-  edges: Dict<String, Vector<String>>,
   entry: String,
   keeping: Keeping<T>,
 ) Vector<CheckedUnit<T>?> {
-  unit_of_member: Dict<String, Int> = Dict.new()
-
-  for members, i in units {
-    for canonical in members {
-      unit_of_member[canonical] = i
-    }
-  }
-
-  needs := collect members, i in units {
-    needed: Dict<Int, Bool> = Dict.new()
-
-    for canonical in members {
-      for other in edges[canonical].unwrap_or([]) {
-        needed[unit_of_member[other].unwrap()] = true
-      }
-    }
-
-    needed.remove(i).keys()
-  }
-  checked := parts.after_with_rest(
-    needs,
-    fn(i: Int, imported: Vector<SeenUnit?>) (SeenUnit?, fn() Kept<T>?) {
+  steps := state.steps_of(units)
+  done := parts.after_with_rest(
+    state.needs_of(steps),
+    fn(i: Int, needed: Vector<StepResult>) (StepResult, fn() Kept<T>?) {
       nothing := fn() Kept<T>? { .None }
 
       if state.is_outdated() {
-        return (.None, nothing)
+        return (.Outdated, nothing)
       }
 
-      members := units[i]
+      base_env := state.base_env
       interfaces: Dict<String, ModuleInterface> = Dict.new()
 
-      for found in imported {
-        seen := case found {
-          .Some(seen) => seen,
-          .None => return (.None, nothing),
-        }
-
-        case seen.found.outcome {
-          .Correct(finished) => {
-            for m in finished {
-              interfaces[m.interface.path] = m.interface
-            }
+      for found in needed {
+        case found {
+          .Checked(seen) => case seen.found.outcome {
+            .Correct(finished) => {
+              for m in finished {
+                interfaces[m.interface.path] = m.interface
+              }
+            },
+            .Wrong(_) => {},
+            .Unresolved => {},
           },
-          .Wrong(_) => {},
-          .Unresolved => {},
+          .Prelude(env) => base_env = env,
+          .Outdated => return (.Outdated, nothing),
         }
       }
 
+      members := case steps[i] {
+        .Check(members) => members,
+        .JoinPrelude(plan) => {
+          joined := unit.with_prelude(base_env, plan, interfaces)
+          return (.Prelude(joined), nothing)
+        },
+      }
       unit := Unit.{
         members,
-        is_cycle: members.len() > 1 or self_edge(edges, members[0]),
-        base_env: state.base_env,
+        is_cycle: members.len() > 1 or state.imports_itself(members[0]),
+        base_env,
         inputs: state.inputs,
         interfaces,
         store: state.cache,
@@ -623,16 +673,17 @@ fn check_units<T>(
       }
       (seen, rest) := keeping.check_first(unit, entry)
       (
-        .Some(seen),
+        .Checked(seen),
         fn() Kept<T>? {
           .Some(rest())
         },
       )
     },
   )
-  collect (seen, kept) in checked {
-    case (seen, kept) {
-      (.Some(seen), .Some(kept)) => .Some(seen.with_kept(kept)),
+  collect (result, kept) in done {
+    case (result, kept) {
+      (.Checked(seen), .Some(kept)) => .Some(seen.with_kept(kept)),
+      (.Prelude(_), _) => continue,
       _ => .None,
     }
   }
@@ -805,7 +856,7 @@ pub fn analyze_and_keep<T>(
   result.state.cache.type_registry = result.state.with_type_ids(units, base)
   found := Analysis.{ result, kept: [] }
 
-  for checked in result.state.check_units(units, disc.edges, canonical, keeping) {
+  for checked in result.state.check_units(units, canonical, keeping) {
     case checked {
       .Some(checked) => found = .add_unit(canonical, checked, keeping),
       .None => found.result.ok = false,
