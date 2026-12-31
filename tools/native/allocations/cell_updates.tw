@@ -1,6 +1,6 @@
 // What makes sure that a function does not change the cell that it is called for needs no object, if no update is in
-// another one. The objects of a round are the closure and what it captures, the old and the new number in boxes, what
-// hands over the argument, and the box for `set`.
+// another one. Numbers go into a cell, to the function and back as they are. The objects of a round are the closure,
+// what it captures, and the captured number in a box.
 use @std.proc
 
 rounds := Int.from_string(proc.args()[1]).unwrap()

@@ -27,6 +27,7 @@ pub fn change_itself() Int {
   })
 }
 pub fn with(f: fn(Int) Int) Int { c.update(fn(n) { f(n) }) }
+pub fn with_it(f: fn(Int) Int) Int { c.update(f) }
 pub fn failing() fn(Int) Int {
   fn(n: Int) Int { c.update(fn(_) { error("no \${n}") }) }
 }
@@ -43,6 +44,7 @@ for (const [kind, more] of [["without tasks", ""], ["with tasks", TASK]]) {
       [() => lib.fail_inside(), /no/],
       [() => lib.change_itself(), REFUSED],
       [() => failing(3), /no 3/],
+      [() => lib.with_it(() => { throw new Error("from the host"); }), /from the host/],
       [() => lib.with(() => { throw new Error("from the host"); }), /from the host/],
     ];
     let value = 0n;
@@ -58,6 +60,8 @@ for (const [kind, more] of [["without tasks", ""], ["with tasks", TASK]]) {
   test(`${kind}, the host must not change a cell while it is updated`, async () => {
     const lib = await loadLib(await library(CELLS));
     assert.equal(lib.with((n) => n + lib.get() + 2n), 2n);
+    assert.equal(lib.with_it((n) => n * 3n), 6n);
+    assert.equal(lib.get(), 6n);
     for (const change of [() => lib.set(5), () => lib.add(5), () => lib.with((n) => n)]) {
       assert.throws(() => lib.with((n) => { change(); return n; }), REFUSED);
 
