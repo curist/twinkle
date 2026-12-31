@@ -19,6 +19,7 @@ use .suites.api_string_suite
 use .suites.api_vector_suite
 use .suites.api_view_suite
 use .suites.argparse_suite
+use .suites.arm64_suite
 use .suites.assert_helpers_suite
 use .suites.ast_path_suite
 use .suites.backend_prepare_suite
@@ -144,6 +145,7 @@ use .suites.lsp_signature_help_suite
 use .suites.lsp_test_blocks_suite
 use .suites.lsp_type_definition_suite
 use .suites.lsp_workspace_symbol_suite
+use .suites.machine_code_suite
 use .suites.missing_annotations_suite
 use .suites.module_environment_suite
 use .suites.module_loader_suite
@@ -153,6 +155,9 @@ use .suites.multi_module_suite
 use .suites.mutvec_boxed_runtime_suite
 use .suites.mutvec_region_suite
 use .suites.native_build_suite
+use .suites.native_registers_suite
+use .suites.native_shared_suite
+use .suites.native_ssa_suite
 use .suites.native_trace_suite
 use .suites.nested_closure_capture_suite
 use .suites.nested_update_suite
@@ -447,6 +452,11 @@ suites := [
   stack_parse_suite.suite(),
   symbolicate_suite.suite(),
   native_trace_suite.suite(),
+  native_ssa_suite.suite(),
+  native_shared_suite.suite(),
+  arm64_suite.suite(),
+  native_registers_suite.suite(),
+  machine_code_suite.suite(),
   test_blocks_suite.suite(),
   top_level_try_suite.suite(),
   text_diff_suite.suite(),
