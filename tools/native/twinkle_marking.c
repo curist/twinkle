@@ -32,7 +32,7 @@ static void lock(void) { pthread_mutex_lock(&tw_heap_lock); }
 
 static struct tw_thread *somebody_without_objects(void) {
   for (struct tw_thread *t = tw_asleep; t; t = t->next_asleep) {
-    if (t->doing == TW_STANDS) return t;
+    if (tw_stands(t)) return t;
   }
   return 0;
 }
@@ -49,7 +49,7 @@ static void share(struct tw_thread *me) {
     marking.have_objects++;
     tw_times_shared++;
 #ifdef TW_CHECK_STOPS
-    if (other->lost_place) tw_wrong("a thread that has no place marks");
+    if (!tw_stands(other)) tw_wrong("a thread that has no place marks");
     if (marking.have_objects > (int)tw_most_marked) tw_most_marked = (uint32_t)marking.have_objects;
 #endif
     tw_wake_up(other);

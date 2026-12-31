@@ -263,9 +263,10 @@ class Model:
         return len(line), None if ends else 'it never ends', []
 
 
-def text_of_the_copied():
+def has_changed(copied, known):
+    """What to do if one of these functions is not as it was when the model was written, or None. Also for outside_model.py."""
     texts = []
-    for file, functions in COPIED.items():
+    for file, functions in copied.items():
         with open(f'{HERE}/{file}', encoding='utf-8') as f:
             text = f.read()
         for function in functions:
@@ -273,7 +274,8 @@ def text_of_the_copied():
             if len(found) != 1:
                 sys.exit(f'{function} is there {len(found)} times in {file}')
             texts.append(re.sub(r'//.*|\s+', '', found[0]))
-    return '\n'.join(texts)
+    now = hashlib.sha256('\n'.join(texts).encode()).hexdigest()[:16]
+    return None if now == known else f'They have changed. See the start of this file. The new number is {now}'
 
 
 def main():
@@ -284,8 +286,7 @@ def main():
         failed += bool(problem)
         print(f'{"FAILED" if problem else "ok":7}{name}' + (f'\n{problem}' if problem else ''), flush=True)
 
-    now = hashlib.sha256(text_of_the_copied().encode()).hexdigest()[:16]
-    report('the model is that of the C files', now != KNOWN and f'They have changed. See the start of this file. The new number is {now}')
+    report('the model is that of the C files', has_changed(COPIED, KNOWN))
     for places, threads, tasks in SIZES:
         states, wrong, way = Model(places, threads, tasks).run()
         report(f'places: {places}, {threads} threads, {tasks} tasks, {states} states', wrong and '\n'.join([wrong, *map(str, way)]))

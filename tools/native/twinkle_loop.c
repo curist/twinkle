@@ -395,9 +395,11 @@ static void be_idle(void) {
 #ifdef TW_LONG_CALLS
 void tw_lose_place(void) {
   tw_lock_tasks();
-  ME->lost_place = true;
-  tw_tasks.busy--;
-  tw_tasks.away++;
+  // The watcher can have been faster.
+  if (tw_take_place(ME)) {
+    tw_tasks.busy--;
+    tw_tasks.away++;
+  }
   tw_unlock_tasks();
 }
 #endif

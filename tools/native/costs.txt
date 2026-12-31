@@ -5,7 +5,7 @@
 0	files	the same program again, files that clang compiles
 503,540,060	instructions	the same program again, twk alone
 14,582,226	instructions	hello
-285,000,000	instructions	a million short calls of C
+118,215,644	instructions	a million short calls of C
 10,282,717,589	instructions	the compiler checks itself
 46,306,462,564	instructions	the compiler builds itself for Wasm
 44,277,195	instructions	vector_updates set_owned

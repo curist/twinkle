@@ -7,10 +7,9 @@
 // heap wakes nobody, and nobody has to guess how large a heap is. A thread that has nothing left sleeps, and all is marked when no
 // thread has anything.
 //
-// **Who helps:** only threads that ran when the stop came. So there are never more than places to run tasks (twinkle_loop.c), and each has a processor. Those
-// that are outside do not help: idle ones of the scheduler, those that wait for the system, and those in a call, with a place or without. Who comes
-// back from a call meanwhile sleeps until the others go on. It is not counted as one that could help, or each of them would keep those who mark busy
-// with looking for help.
+// **Who helps:** only threads that have a place to run tasks (twinkle_loop.c) and stand still. So there are never more than places, and each has a processor. Those that
+// are outside do not help: idle ones of the scheduler, those that wait for the system, and those in a call. Who comes back from a call meanwhile stands still like the
+// others if it still has its place. If not, it only sleeps, and is not counted as one that could help. Otherwise those who mark would keep looking for its help.
 #pragma once
 
 #include "twinkle_threads.h"

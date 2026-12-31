@@ -24,7 +24,7 @@ from check import HERE, RUNTIME, SHARE_SOON, BUILDS, builder, copy_of_runtime, j
 
 # The build with the thread sanitizer, which is not for build.sh.
 THREADS = 'threads'
-CASES = ['runs', 'outside', 'registers', 'reads', 'back', 'stack', 'turn', 'ends', 'marks']
+CASES = ['runs', 'outside', 'registers', 'reads', 'back', 'leaves', 'stack', 'turn', 'ends', 'marks', 'short']
 # Those that end with an error of the program.
 LAST = {'foreign': 'error: the program touched memory that it does not have', 'two_errors': 'error: the first error'}
 RANGE = {'TW_GC_EVERY': 'range', 'TW_GC_CHECK': '1', 'TW_HEAP_MB': '64'}
@@ -45,9 +45,11 @@ MISTAKES = [
     ('nobody says that the others go on', 'O2', 'runs', 'twinkle_threads.c',
      r'\n  while \(tw_asleep\) tw_wake_up\(tw_asleep\);', '', 'nobody told it that the others go on'),
     ('a thread that waits does not say that it is outside', 'O2', 'outside', 'twinkle_threads.c',
-     r'does\(me, TW_IS_OUTSIDE\);\n  unlock\(\);\n  return', 'unlock();\n  return', 'has not said that it is outside'),
+     r'__atomic_store_n\(&me->doing, TW_IS_OUTSIDE, __ATOMIC_SEQ_CST\);', '', 'has not said that it is outside'),
     ('a thread comes back from outside during a stop', 'O2', 'back', 'twinkle_threads.c',
-     r'while \(tw_stopper\) \{', 'while (false) {', 'nobody asked it to stand still'),
+     r'if \(TW_UNLIKELY\(somebody_stops_all\(\)\)\) stand_until_others_go_on\(me\);', '', 'a thread comes back from a call during a stop, and goes on'),
+    ('a call begins during a stop, and nobody hears of it', 'O2', 'leaves', 'twinkle_threads.c',
+     r'if \(TW_UNLIKELY\(somebody_stops_all\(\)\)\) tell_stopper\(\);', '', 'nobody told it that they do'),
     ('a stop is forgotten when a thread changes its stack', 'O2', 'stack', 'twinkle_threads.h',
      r'if \(TW_UNLIKELY\(__atomic_load_n\(&tw_stopper, __ATOMIC_SEQ_CST\) != 0\)\)', 'if (false)', 'nobody asked it to stand still'),
     ('a turn begins and forgets the stop', 'O2', 'turn', 'twinkle_turns.c',
@@ -58,9 +60,9 @@ MISTAKES = [
     ('a thread ends and leaves its room open', 'O2', 'ends', 'twinkle_threads.c',
      r'\n  tw_close_room\(me\);', '', 'found a mistake|found something that is no object'),
     ('only the stack of the thread that collects is searched', 'O2', 'runs', 'twinkle_heap.c',
-     r'\n    (\(t->doing == TW_IS_OUTSIDE \? add_words_outside : add_words\)\(t->place, )', r'\n    if (t == tw_stopper) \1', 'is lost'),
+     r'\n    (\(tw_is_outside\(t\) \? add_words_outside : add_words\)\(t->place, )', r'\n    if (t == tw_stopper) \1', 'is lost'),
     ('the stack of one that is outside is not searched', 'O2', 'outside', 'twinkle_heap.c',
-     r'\n    (\(t->doing == TW_IS_OUTSIDE \? add_words_outside : add_words\)\(t->place, )', r'\n    if (t->doing != TW_IS_OUTSIDE) \1', 'is lost'),
+     r'\n    (\(tw_is_outside\(t\) \? add_words_outside : add_words\)\(t->place, )', r'\n    if (!tw_is_outside(t)) \1', 'is lost'),
     ('the registers of the others are not searched', 'O2', 'registers', 'twinkle_heap.c',
      r'\n    add_words\(\(char \*\)t->registers,', '\n    if (t == tw_stopper) add_words((char *)t->registers,', 'is lost'),
     ('what a call reads outside is not looked at', 'O2', 'reads', 'twinkle_heap.c', r'\n    add_words\(\(char \*\)&t->reads[^\n]*', '', 'is lost'),

@@ -5,6 +5,10 @@
 // when it needs more room for objects, and stands still then. A thread that waits for the system, or runs in a C library, has said
 // that it is outside. It does not hold up a stop, and waits only if it comes back before the stop is over.
 //
+// **A short call takes no lock.** The thread writes `doing`, and then looks whether somebody stops all. Who stops all writes that first, and then looks at `doing`
+// of each. So at least one of the two sees the other, when a call begins and when it ends. It is a compare and swap at the end, since the watcher may
+// have given the place of the thread to another one meanwhile, and only one of the two can win. outside_model.py tries all orders.
+//
 // A thread that stands still or is outside has written down its registers, and where its stack ends. From there on the
 // collector searches it, whoever collects. It is done the same way for the thread that collects.
 #pragma once
@@ -26,7 +30,8 @@ struct tw_thread {
   struct tw_thread *next, *next_asleep; // of all, and of those that sleep
   bool sleeps;                          // until somebody wakes it up
   pthread_cond_t wakes_up;
-  enum { TW_RUNS, TW_STANDS, TW_IS_OUTSIDE } doing;
+  // With the lock, except that a thread goes outside and comes back without it. In a call only a compare and swap may change it. The last one is outside as well.
+  enum tw_doing { TW_RUNS, TW_STANDS, TW_IS_OUTSIDE, TW_HAS_LOST_PLACE } doing;
   struct tw_state *stack; // the one in use
   // Unless it runs: what the collector searches.
   char *place;
@@ -47,8 +52,7 @@ struct tw_thread {
   pthread_mutex_t bed;
   pthread_cond_t called_up;
   bool is_called;
-  // The task here is in a long call, and its thread may not go on with it afterwards before it has a place again (`tw_take_place`). For who has the lock
-  // of the scheduler, and others who set it have `tw_heap_lock` as well.
+  // Back from a call in which somebody took the place (`tw_take_place`), and may not run a task before there is another one. Only for the thread itself.
   bool lost_place;
   const char *long_call; // the function around the call that somebody has seen already (twinkle_turns.c), or null
   char *fault_stack; // for `tw_handle_faults`
@@ -65,6 +69,7 @@ struct tw_thread {
   bool has_tasks, has_output; // the lock of the scheduler, and that of the output
 #ifdef TW_CHECK_STOPS
   bool rests, was_woken; // idle, and what happened to it since. For who has its `bed`
+  bool looks;            // has just changed `doing` for a call, and not yet done what follows from that
 #endif
 };
 
@@ -80,6 +85,9 @@ extern struct tw_thread *tw_stopper;
 // in between, and can be for another one afterwards. Whoever faults may read it at any time, so it is never given back.
 void tw_thread_begins(struct tw_thread *thread);
 void tw_thread_ends(void);
+// Whether it stands still, and whether it is in a call or waits. Others may ask at any time.
+TW_INLINE bool tw_stands(const struct tw_thread *thread) { return __atomic_load_n(&thread->doing, __ATOMIC_SEQ_CST) == TW_STANDS; }
+TW_INLINE bool tw_is_outside(const struct tw_thread *thread) { return __atomic_load_n(&thread->doing, __ATOMIC_SEQ_CST) >= TW_IS_OUTSIDE; }
 // For a thread that is about to start another one, which gets this from it: no signal of the program comes to it. Gives back what to set
 // afterwards. A fault in the thread itself still ends the program. What happens to one that is held back is not defined, and macOS runs into it
 // for ever.
@@ -138,10 +146,10 @@ TW_INLINE void tw_outside_begin_with_in(const void *bytes, const char *function)
 // For those who have `tw_heap_lock`, and wait for something of a stop. It is free while the thread sleeps. Who wakes one that does not sleep does
 // nothing.
 extern struct tw_thread *tw_asleep; // all of them
-// How many of them stood still when they fell asleep. Who comes back from outside during a stop sleeps too, but is none of them, and never marks.
+// How many of them stand still, and could mark. Who comes back from a call without a place sleeps too, but is none of them.
 extern uint32_t tw_can_help;
 #ifdef TW_CHECK_STOPS
-extern uint64_t tw_slept_after_calls; // how often one did that
+extern uint64_t tw_slept_after_calls; // how often one came back from a call, and had to sleep
 #endif
 void tw_fall_asleep(struct tw_thread *me);
 void tw_wake_up(struct tw_thread *t);

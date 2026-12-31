@@ -28,7 +28,7 @@ NOTE = 'note: tasks are ready, but the program has 3 threads'
 LOOP, TURNS, THREADS, MARKING = 'twinkle_loop.c', 'twinkle_turns.c', 'twinkle_threads.c', 'twinkle_marking.c'
 # A name, the build, the case, the file, what is changed in it, and what the program has to say.
 MISTAKES = [
-    ('the place is not given on', '1 place, long at once', 'as_many', LOOP, r'\n  tw_tasks\.busy--;\n  tw_tasks\.away\+\+;', '\n  tw_tasks.away++;',
+    ('the place is not given on', '1 place, long at once', 'as_many', LOOP, r'\n    tw_tasks\.busy--;\n    tw_tasks\.away\+\+;', '\n    tw_tasks.away++;',
      'a task is ready, and all threads are in calls'),
     ('the watcher does not give the place on', '1 place, seen twice', 'as_many', TURNS, r'\n      tw_tasks\.busy--;\n      tw_tasks\.away\+\+;', '\n      tw_tasks.away++;',
      'a task is ready, and all threads are in calls'),
@@ -37,16 +37,14 @@ MISTAKES = [
      'more threads run tasks than there are places'),
     ('a thread comes back and forgets that it has no place', '1 place, long at once', 'many', LOOP, r'if \(TW_UNLIKELY\(ME->lost_place\)\) find_place\(\);', '',
      'has no place'),
-    ('a task goes on without a place after its call', '1 place, long at once', 'many', THREADS, r'\n    tw_come_back\(\);', '',
+    ('a task goes on without a place after its call', '1 place, long at once', 'many', THREADS, r'\n  tw_come_back\(\);', '',
      'a task runs, and its thread has no place'),
     ('the task is lost after its call', '1 place, long at once', 'alone', LOOP, r'(void tw_come_back\(void\) \{\n  tw_lock_tasks\(\);\n)  wake\(current\);', r'\1', 'deadlock'),
     ('the task is ready twice', '1 place, long at once', 'many', LOOP, r'(void tw_come_back\(void\) \{\n  tw_lock_tasks\(\);\n)', r'\1  wake(current);\n',
      'a task gets a turn before it has stopped'),
     ('nobody asks whether somebody is in a call at the end', '1 place, long at once', 'alone', LOOP, r'busy == 1 && !tw_tasks\.away', 'busy == 1', 'deadlock'),
-    ('one that comes back from a call helps to mark', '3 places, long at once', 'marks', MARKING, r'if \(t->doing == TW_STANDS\) return t;', 'if (t->lost_place) return t;',
+    ('one that comes back from a call helps to mark', '3 places, long at once', 'marks', MARKING, r'if \(tw_stands\(t\)\) return t;', 'if (t->doing == TW_HAS_LOST_PLACE) return t;',
      'a thread that has no place marks'),
-    ('one that comes back from a call does not wait for the others', '3 places, seen twice', 'marks', THREADS, r'while \(tw_stopper\) \{', 'while (tw_stopper && me->doing == TW_STANDS) {',
-     'error: internal: a thread '),
     ('threads are started without an end', 'at most 3 threads, long at once', 'limit', LOOP, r'tw_tasks\.worker_count < most_threads', 'true', 'there are more threads than there may be'),
 ]
 

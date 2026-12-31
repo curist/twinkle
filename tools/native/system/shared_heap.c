@@ -371,8 +371,8 @@ static void someone_comes_back(struct worker *w) {
     now(1);
     wait_for_step(3);
     tw_outside_end();
-    // Without the wait, this ends the program: nobody has asked.
-    new_bytes(1000, 9);
+    // There is no other stop.
+    if (__atomic_load_n(&tw_stopper, __ATOMIC_SEQ_CST)) wrong("a thread comes back from a call during a stop, and goes on");
     now(4);
     return;
   default:
@@ -383,6 +383,27 @@ static void someone_comes_back(struct worker *w) {
     while (!tw_threads_that_wait() && !is_done(4)) {}
     tw_check();
   }
+}
+
+// The first one waits until the second one stands still, and that one begins a call.
+static void someone_leaves(struct worker *w) {
+  if (!w->number) {
+    wait_outside_for_step(1);
+    collect();
+    now(2);
+    return;
+  }
+  tw_ref volatile mine = 0;
+  make_into(&mine);
+  now(1);
+  go_round_until_somebody_stops_all();
+  tw_outside_begin();
+  // Whoever gives back the lock looks whether somebody waits for ever.
+  pthread_mutex_lock(&tw_heap_lock);
+  tw_unlock_heap();
+  wait_for_step(2);
+  tw_outside_end();
+  look_at_it(mine);
 }
 
 // Somebody has asked, and then the thread goes on with another stack, which nobody has asked.
@@ -485,6 +506,29 @@ static void all_mark(struct worker *w) {
   now(1);
 }
 
+// Calls that take no time, one after the other, while the first thread collects all the time. So they begin and end at any moment of a stop. What each thread holds
+// has to stay, and none of them may go on during a collection.
+static void short_calls(struct worker *w) {
+  if (!w->number) {
+    wait_outside_for_step(1);
+    for (int i = 0; i < 300; i++) collect();
+    now(2);
+    return;
+  }
+  tw_ref volatile mine = 0;
+  static int there;
+  if (__atomic_add_fetch(&there, 1, __ATOMIC_ACQ_REL) == 3) now(1);
+  while (!is_done(2)) {
+    make_into(&mine);
+    for (int i = 0; i < 50; i++) {
+      tw_outside_begin();
+      tw_outside_end();
+      look_at_it(mine);
+    }
+    tw_check();
+  }
+}
+
 // A thread that a C library has started, whose stack is not like ours: where ours have a state there is no memory. It looks like an
 // overflow of one of ours to whoever only knows the two addresses.
 static void *touch_nothing(void *at) {
@@ -529,10 +573,12 @@ static const struct {
     {"registers", 2, someone_has_it_in_a_register},
     {"reads", 2, someone_reads_outside},
     {"back", 3, someone_comes_back},
+    {"leaves", 2, someone_leaves},
     {"stack", 2, someone_changes_the_stack},
     {"turn", 2, a_turn_begins},
     {"ends", 2, someone_ends},
     {"marks", 5, all_mark},
+    {"short", 4, short_calls},
     {"foreign", 1, a_foreign_thread_faults},
     {"two_errors", 2, two_end_the_program},
 };

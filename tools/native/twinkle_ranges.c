@@ -157,7 +157,7 @@ static struct range *range_for_new(void) {
 
 bool tw_holds_up(struct tw_thread *t, bool same_turn) {
   // Whoever is not in a call was asked to end the turn, and does.
-  bool waits = same_turn && t->range && t->range->line.first && __atomic_load_n(&t->doing, __ATOMIC_RELAXED) == TW_IS_OUTSIDE;
+  bool waits = same_turn && t->range && t->range->line.first && tw_is_outside(t);
   t->holds_up = waits ? t->holds_up + 1 : 0;
   return t->holds_up == TW_LONG_CALL;
 }

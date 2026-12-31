@@ -253,6 +253,7 @@ static void program(void) {
   }
   if (chosen < 0) wrong("no such case");
   snprintf(path, sizeof path, "/tmp/twinkle-long-calls-%d", (int)getpid());
+  unlink(path); // of one with the same number that was killed
   if (mkfifo(path, 0600)) wrong("no named pipe");
   for (int i = 0; i < cases[chosen].tasks; i++) start(i);
   for (int i = 0; i < task_count; i++) {

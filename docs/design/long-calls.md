@@ -159,13 +159,19 @@ Each one is useful alone, and has its tests first.
 
 **Step 1 is built.** `tools/native/long_call_check.py` has its tests and mistakes, and `wake_model.py` tries all orders of the steps for a few places, threads and tasks. What is different from above, or not said there:
 
-- `tw_thread.lost_place` says that a thread may not run tasks. The word `doing` keeps its lock until step 3.
+- `tw_thread.lost_place` says that a thread is back from a call and may not run tasks. Nobody else reads it. That the place was taken is in the word `doing`.
 - The watcher deletes the name of the function around the call when it has seen it. Each call writes it anew. So it knows the same call from the next one, and a call needs no number.
 - Whoever comes back always gives the task to the queue, also if a place is free. So there is one way back, not two.
 - If the system gives no more threads, that number is the limit from then on, with the same message as for 1000. A program that could run so far does not end because of a long call.
 - With `-DTW_TASK_SEED` no call is long yet. To choose some by chance needs an order for those that come back while others wait for a time, and that is not solved.
 
-**A short call costs no more:** about 285 instructions for one of C from Twinkle, 290 before. One more word is looked at, and a function call less makes up for it. `costs.txt` watches it.
+**Step 3 is built too,** before step 2, since it does not depend on it. The word is `doing`. When a call begins, the thread writes that it is outside. When it ends, it changes that back with a compare and swap, which fails if the
+watcher has taken the place. After both it looks whether somebody stops all. Only then is the lock needed. `outside_model.py` tries all orders of these steps for a few threads.
+
+- **What it costs:** beginning and ending a call takes 79 instructions and 4 ns, with the lock it was 245 instructions. A plain call in a program without tasks takes 27 in all. Of the 79, about 15 save registers, the
+  rest are two changes of the stack for functions, the word, and the looks. `costs.txt` watches a whole call of C from Twinkle.
+- **Whoever comes back during a collection** and still has its place stands still like the others, and helps to mark. Without a place it only sleeps. So never more threads mark than there are places.
+- **Nobody hears of a call that begins during a stop** unless the thread says so. It looks for that after it has written the word, and only then takes the lock.
 
 
 ### Is 10 to 20 ms soon enough?
