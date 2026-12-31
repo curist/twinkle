@@ -226,8 +226,14 @@ def main():
             _, error, code = outcome(natively([build(source, f'mistake_{n}_program', options, here)]), limit=20)
             # As above: the emulator has ended it, and it says nothing.
             if ROSETTA and (error, code) == (None, 128 + signal.SIGSEGV):
-                expect(f'another start of the stack: {name}', change_file(here, 'twinkle_processor.h', *OTHER_START), None)
-                _, error, code = outcome(natively([build(source, f'mistake_{n}_other', options, here)]), limit=20)
+                # Which starts are right depends on the frames of all functions on the way, so on any change in the runtime.
+                before, (_, there) = OTHER_START[0], OTHER_START
+                for start in (there, there.replace('40', '56'), there.replace('40', '72')):
+                    expect(f'another start of the stack: {name}', change_file(here, 'twinkle_processor.h', before, start), None)
+                    before = re.escape(start)
+                    _, error, code = outcome(natively([build(source, f'mistake_{n}_other', options, here)]), limit=20)
+                    if (error, code) != (None, 128 + signal.SIGSEGV):
+                        break
                 # C code has other frames, and another start does not help there. This is the emulator's way to say the same.
                 if (error, code) == (None, 128 + signal.SIGSEGV):
                     error = TOUCHES
