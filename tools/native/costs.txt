@@ -9,14 +9,14 @@
 6,046,320,610	instructions	the compiler checks itself
 40,423,170,226	instructions	the compiler builds itself for Wasm
 112,310,187	instructions	a million short calls of C
-11,893,870,425	instructions	the server, first check
-151,647,840	bytes	the server, in use after the first check
-806,547,099	instructions	the server, check after an edit
+12,820,870,880	instructions	the server, first check
+157,527,184	bytes	the server, in use after the first check
+843,655,602	instructions	the server, check after an edit
 418,861,648	instructions	the server, completion after a key
-152,490,224	bytes	the server, in use after edits
+158,287,120	bytes	the server, in use after edits
 55,211,623	instructions	the server, references
 313,103,264	instructions	the server, rename
-159,267,776	bytes	the server, in use after searches
+165,136,448	bytes	the server, in use after searches
 44,277,195	instructions	vector_updates set_owned
 295,928,463	instructions	vector_updates set_shared_once
 274,077,689	instructions	vector_updates set_keep_100
@@ -98,7 +98,7 @@
 270,338,853	instructions	parser all_steps
 280,342,286	instructions	tail_calls same_parameters
 107,837,494	instructions	tail_calls different_parameters
-359,257,290	instructions	tail_calls scanner_states
+341,133,528	instructions	tail_calls scanner_states
 804,188,020	instructions	tail_calls interpreter
 427,191,040	instructions	tail_calls function_in_record
 56,688,967	instructions	tail_calls continuations
