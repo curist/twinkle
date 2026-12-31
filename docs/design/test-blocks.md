@@ -31,12 +31,17 @@ is dropped, as in a function that is declared `Void`.
 starts as a new run of the program would: the values of all modules are made for it, so a `Cell` of a module is as new as if no other test had run.
 Natively that is a process for each test, on Wasm an instance of the module.
 
+**The code is compiled once.** All chosen tests and what they import become one program, and each test is a run of it. Nothing is
+compiled again for a test. A test should not pay for a cold start either, see "Starting a test".
+
+**In which order tests run is not said,** nor whether some run at the same time. A test may rely on neither. Natively `twk test` runs them on
+all processors. On Wasm it can run one after the other.
+
 The rest follows from that:
 
 * **A crash ends only its own test,** with its message and stack trace. That is so for every way to end: a trap, a stack or memory that is
   full, and `proc.exit`. A test that ends the program before its own end has failed.
-* **Tests run at the same time.** There is no switch to run some one after the other. The report has the order of the source, whichever
-  test ends first.
+* **The report has the order of the source,** whichever test ends first.
 * **What a test prints is known to be its own.**
 
 **`test` stays a name.** Only `test` with a string and a block behind it, at the top level, starts a test. Functions and variables
@@ -65,6 +70,11 @@ Both are known before anything is compiled. Files that are not chosen or importe
 left out are not compiled. All files of the project are searched, whether another one imports them or not. The last
 line always says how many tests ran and how many were left out. No test at all is an error.
 
+**Starting a test.** A program makes the values of its modules when it starts. With all suites of the compiler that takes about 20 ms
+natively, and a program with one line starts in 4 ms. So the test program makes them once, and then splits (`fork`) for each
+test. The new process sees all that is there without making or copying it, and what it changes is only its own. This has to happen before the program has
+other threads. To be measured: what a split costs, and how much memory is copied when a collection marks objects.
+
 **Imports for tests.** No syntax of its own. An import that only test blocks use is not loaded in a
 build without tests, and does not count as unused.
 
@@ -86,9 +96,6 @@ made while the program runs, for example one for each file in a folder.
 * An import can bring in a module that does something when it is loaded. Is it a surprise that this does not happen without
   tests?
 * Is what a test prints shown only if it fails?
-* The values of the modules are made again for each test. Started natively with all 235 suites of the compiler, this
-  takes about 20 ms, and 4 ms for a program with one line. A process could make them once and then split (`fork`) for each test, which shares
-  their memory. That has to happen before there are threads. Is it worth it, or are new processes enough?
 * What does a new instance cost on Wasm when the values of the modules are expensive? Only the instance itself is cheap, as the code is compiled
   once. Do instances run on several cores there, in workers?
 * Is there a function for a temporary folder that is gone after the test?
