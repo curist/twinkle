@@ -2,6 +2,7 @@ use @std.proc
 
 use .helpers.in_tasks.{in_tasks}
 use .helpers.own_folder
+use .suites.api_cell_suite
 use .suites.argparse_suite
 use .suites.backend_repr_suite
 use .suites.backend_verify_suite
@@ -10,6 +11,7 @@ use .suites.c_backend_suite
 use .suites.c_files_suite
 use .suites.call_table_suite
 use .suites.calling_c_suite
+use .suites.cell_update_suite
 use .suites.channel_suite
 use .suites.checker_suite
 use .suites.collector_suite
@@ -57,6 +59,7 @@ use .suites.modules_in_parts_suite
 use .suites.mutvec_region_suite
 use .suites.native_build_suite
 use .suites.native_trace_suite
+use .suites.never_updated_suite
 use .suites.occurrence_build_suite
 use .suites.occurrence_enrich_suite
 use .suites.occurrences_suite
@@ -106,6 +109,9 @@ suites := [
   argparse_suite.suite(),
   values_in_parts_suite.suite(),
   parallelism_suite.suite(),
+  api_cell_suite.suite(),
+  cell_update_suite.suite(),
+  never_updated_suite.suite(),
   shared_module_variables_suite.suite(),
   shared_by_tasks_suite.suite(),
   disk_suite.suite(),

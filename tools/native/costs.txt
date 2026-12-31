@@ -3,11 +3,11 @@
 2,263,293,217	instructions	first build of hello, twk alone
 3	files	then another program, files that clang compiles
 0	files	the same program again, files that clang compiles
-363,113,647	instructions	the same program again, twk alone
+348,603,291	instructions	the same program again, twk alone
 23,233,789,052	instructions	clang for the code of the benchmark parser
 16,709,582	instructions	hello
-5,447,674,050	instructions	the compiler checks itself
-38,184,970,378	instructions	the compiler builds itself for Wasm
+6,046,320,610	instructions	the compiler checks itself
+40,423,170,226	instructions	the compiler builds itself for Wasm
 112,310,187	instructions	a million short calls of C
 11,893,870,425	instructions	the server, first check
 151,647,840	bytes	the server, in use after the first check

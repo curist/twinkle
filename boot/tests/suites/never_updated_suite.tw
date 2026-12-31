@@ -2,7 +2,8 @@
 //! ownership of these away, and nobody has to. `tools/native/shared_check.py` looks at what tasks share, and must not take that
 //! for a mistake. So these types are only used here, and only made and read.
 
-use @std.testing.assert
+use @std.testing.assert as assert
+use @std.testing as runner
 
 type Pair = .{ name: String, size: Int }
 
@@ -38,23 +39,31 @@ fn counted(a: All) Int {
 
 kept := Cell.new(all())
 
-test "a task that captures them" {
-  a := all()
-  try assert.equal(Task.spawn(fn() { a.counted() }).await(), 7)
-}
-
-test "the result of a task" {
-  try assert.equal(Task.spawn(all).await().counted(), 7)
-}
-
-test "sent to a task" {
-  values: Channel<All> = Channel.new()
-  t := Task.spawn(fn() { values.recv().map(counted) })
-  _ := values.send(all())
-  try assert.equal(t.await(), .Some(7))
-}
-
-test "stored in a cell" {
-  kept.set(all())
-  try assert.equal(Task.spawn(fn() { kept.get().counted() }).await(), 7)
+pub fn suite() runner.Suite {
+  runner
+    .suite("shared values of types that nothing updates")
+    .test(
+      "a task that captures them",
+      fn() {
+        a := all()
+        assert.equal(Task.spawn(fn() { a.counted() }).await(), 7)
+      },
+    )
+    .test("the result of a task", fn() { assert.equal(Task.spawn(all).await().counted(), 7) })
+    .test(
+      "sent to a task",
+      fn() {
+        values: Channel<All> = Channel.new()
+        t := Task.spawn(fn() { values.recv().map(counted) })
+        _ := values.send(all())
+        assert.equal(t.await(), .Some(7))
+      },
+    )
+    .test(
+      "stored in a cell",
+      fn() {
+        kept.set(all())
+        assert.equal(Task.spawn(fn() { kept.get().counted() }).await(), 7)
+      },
+    )
 }
