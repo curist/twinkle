@@ -277,10 +277,10 @@ def main():
             report(f'twinkle.toml with {name}', None if good else f'{done.returncode} {done.stderr}')
 
         guide = projects_of_guide()
-        report('the guide has projects', None if len(guide) == 2 and all('' in files for files in guide) else str(guide))
-        for i, files in enumerate(guide):
-            prints = files.pop('')
-            for name, text in files.items():
+        report('the guide has projects', None if len(guide) == 2 and all('' in project for project in guide) else str(guide))
+        for i, project in enumerate(guide):
+            prints = project.pop('')
+            for name, text in project.items():
                 path = f'{folder}/guide_{i}/{name}'
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, 'w', encoding='utf-8') as f:

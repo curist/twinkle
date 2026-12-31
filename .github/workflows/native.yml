@@ -103,7 +103,7 @@ jobs:
       - name: Set up clang
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-18 libclang-rt-18-dev
+          sudo apt-get install -y clang-18 libclang-rt-18-dev libsqlite3-dev
           sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
 
       - name: Build the command line tool

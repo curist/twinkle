@@ -88,7 +88,7 @@ an error, but a server would wait forever. If this turns out to happen, a limit 
 ## What it needs from C
 
 Pointers, `out`, strings, `Buffer` for blobs and for text with a length, and a small C file for `SQLITE_TRANSIENT`, a cast that has no counterpart in Twinkle. A call that waits for the disk or
-for another program (`Busy` after 5 seconds) holds up only its own thread, as long as others are left.
+for another program (`Busy` after 5 seconds) holds up only tasks that want the same database.
 
 `[c]` names `sqlite3` of the system, or the one C file that SQLite is published as, for programs that shall run anywhere. That file is not kept in our repository, and
 the example was not tried with it yet. On Linux, the SQLite of the system needs `CC=clang`: with zig, a program has a C library of its own.

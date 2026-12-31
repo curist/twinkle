@@ -34,7 +34,6 @@ db := sqlite.open(":memory:").unwrap()
 _ := db.transaction(fn(tx) { db.script("select 1") })
 '''
 M, C = 'sqlite.tw', 'native/bind.c'
-TURN = r'(fn in_turn<T>\(.*\{\n)  _ := db\.turn\.recv\(\)\n((?:.*\n)*?)  _ := db\.turn\.send\(true\)\n'
 # A name, the file, what is there, what comes in its place, the test that notices it, and what it says.
 MISTAKES = [
     ('texts are not copied when they are bound', C, r'length, SQLITE_TRANSIENT, SQLITE_UTF8', 'length, SQLITE_STATIC, SQLITE_UTF8', 'several values at once', 'expected text'),
@@ -51,7 +50,9 @@ MISTAKES = [
     ('a database that did not open stays', M, r'(problem := connection\.problem\(code\)\n)    _ := connection\.close\(\)\n', r'\1', 'cannot be opened', 'expected 0, got'),
     ('buffers for reading are not freed', M, r'(b := buffer\.new\(length\)\n)      defer b\.free\(\)\n', r'\1', 'large values', 'were not freed'),
     ('buffers for binding are not freed', M, r'(b := buffer\.from_bytes\(bytes\)\n)  defer b\.free\(\)\n', r'\1', 'large values', 'were not freed'),
-    ('nobody waits for a turn', M, TURN, r'\1\2', 'tasks take turns', 'cannot start a transaction within a transaction'),
+    # Each call still has a turn, but not the transaction as a whole. Without any turns two tasks would be in SQLite at once, which can end in any way.
+    ('others have their turn in the middle of a transaction', M, r'(    tx := new_database\(.*\)\n)((?:.*\n)*?)    _ := tx\.turn\.send\(true\)\n',
+     r'\1    tx.turn = db.turn\n    _ := db.turn.send(true)\n\2', 'tasks take turns', 'cannot start a transaction within a transaction|rolled back|expected integer'),
     ('an error keeps the turn', M, r'  _ := db\.turn\.send\(true\)\n  case result \{', '  if result.is_ok() {\n    _ := db.turn.send(true)\n  }\n  case result {', 'what the tables do not allow',
      'deadlock'),
     ('an error in a transaction does not undo it', M, r'if !keep and', 'if false and', 'an error in a transaction', 'was rolled back|expected|cannot'),
