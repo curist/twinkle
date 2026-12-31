@@ -950,6 +950,13 @@ function makeHostImports(b, runtime) {
       throw new Error("proc.run needs a runtime where a program can wait (JSPI), and does not work in a library");
     },
     runs_wasm: () => 1,
+    // For the native `twk test`, whose programs split into a process for each test.
+    start_tests: () => {
+      throw new Error("only a native program can start native tests");
+    },
+    next_result: () => {
+      throw new Error("only a native program can start native tests");
+    },
     // For the native `twk run`.
     become_program: () => {
       throw new Error("only a native program can hand over to another one");

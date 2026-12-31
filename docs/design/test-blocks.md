@@ -128,6 +128,41 @@ reports that case, because a program could rely on such a statement.
 
 **Not now:** tests as examples in the documentation of a function, and tests on several cores on Wasm.
 
+## Native tests
+
+`twk test` of the native version builds the test program with the C compiler, through the store of all native builds, and starts it once. That process prepares
+the values of the modules, splits (`fork`) for each test, and waits. It is all in `tools/native/twinkle_tests.c`. Only programs that `twk test` builds use it.
+
+**What is prepared: all up to the first thing that reaches outside.** The program makes its values as always. Before the first call that asks or changes anything
+outside of its own memory, it stops and splits, at the latest when it asks for the number of the test. Each test goes on right there, in the middle of that call. So
+an effect happens once in each test, as on Wasm, and nothing has to be forbidden or found out by reading the program. A module that opens a file for a value only makes the tests
+dearer: what comes after that is done again by each of them. Outside are
+
+| | |
+| --- | --- |
+| Files, input, connections, other programs, calls of C | All that may wait goes through `tw_outside_begin`, which is where the program splits |
+| Printing | It would appear in no test, or in one |
+| The time and random numbers | Two tests would get the same ones |
+| Starting a task | It would be a thread, and a split takes only one along. So until then there is none: none for tasks, none that watches them, and marking only uses those that are there |
+| The end of the program, also with an error | Each test fails with it, as on Wasm |
+
+Arguments, variables of the environment, the current folder and the number of processors do not change while a program runs, and are no reason to split.
+
+**After the split** the test is a process with one thread, which has all of the memory. New for it are its output, an empty input, the stack for the handler of faults (macOS forgets it),
+the clock of `time.now`, and the random numbers that were fetched and not used. No lock is taken when the program splits, since nobody goes outside with one.
+
+**Output.** Each test gets one new file without a name for all that it prints, as other programs do that a program starts. So nobody has to read it in time, and a process that a test leaves behind can keep it
+open without anybody waiting. When an error ends the test, the place in the file is noted from which on it is the report. That note, and one that the test has reached its right end, are in a page of memory that the
+test shares with the process that waits. A test has only passed with that note: a library of C that calls `exit(0)` makes it fail.
+
+**Waiting.** The process that splits sleeps until a test has ended, somebody interrupts it, or `twk` is gone. It never looks at the clock. It sends each result to `twk` through a pipe, and `twk` puts
+them in the order of the source. In the last two cases it ends the tests that run, and `twk` says which these were.
+
+**Memory.** As many tests run at a time as the program may use processors. Together they may have what one program has: each gets the usual limit divided by their number. `TW_HEAP_MB` is for each of them.
+Marks are in tables beside the objects, so a collection copies those and not the objects.
+
+**Test programs,** such as those in `[test].entries`, are one test each. They print directly to the output of `twk`.
+
 ## Steps
 
 1. **Done.** The syntax, in the parser, formatter, checker, linter, editor and both grammars. Stage0 reads over it. Builds leave the blocks and their imports out

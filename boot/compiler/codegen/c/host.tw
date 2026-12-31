@@ -8,6 +8,7 @@ fn known(module: String) Vector<String> {
       "abi_2",
       "args",
       "become_program",
+      "chosen_test",
       "cwd",
       "end_after_try",
       "env",
@@ -30,6 +31,7 @@ fn known(module: String) Vector<String> {
       "net_read",
       "net_stop",
       "net_write",
+      "next_result",
       "now",
       "parse_float",
       "print",
@@ -48,6 +50,7 @@ fn known(module: String) Vector<String> {
       "run_wasm",
       "runs_wasm",
       "sleep",
+      "start_tests",
       "stderr_write_bytes",
       "stdin_eof",
       "stdin_read_chunk",
@@ -132,4 +135,52 @@ pub fn without(imp: ImportDef) String {
     return "no `@std.http.client` yet, because it has no TLS. Programs that run as Wasm have it"
   }
   "no host function `${imp.module}.${imp.name}`"
+}
+
+// Functions that neither change nor ask anything outside of the memory of a program, or ask for what is the same each time.
+type Harmless = .{ module: String, names: Vector<String>, why: String }
+
+fn all_but(module: String, others: Vector<String>, why: String) Harmless {
+  .{ module, names: known(module).filter(fn(name) { !others.contains(name) }), why }
+}
+
+/// All host functions that a program with tests can call before it splits, see `reaches_outside`.
+pub harmless := [
+  Harmless.{
+    module: "twinkle_runtime",
+    names: ["args", "cwd", "env", "runs_wasm"],
+    why: "the same as long as a program runs",
+  },
+  .{
+    module: "twinkle_runtime",
+    names: ["abi_2", "f64_to_string", "parse_float"],
+    why: "no more than a calculation",
+  },
+  .{
+    module: "twinkle_runtime",
+    names: ["is_terminal"],
+    why: "the runtime answers for tests already while it prepares them",
+  },
+  .{
+    module: "twinkle_runtime",
+    names: ["now"],
+    why: "counts from the start of the program, so what a value has measured before the split was true",
+  },
+  .{
+    module: "twinkle_runtime",
+    names: ["end_after_try", "error", "try_failed"],
+    why: "the end of a program splits by itself, and what comes before it stays in memory",
+  },
+  all_but("Math", ["random"], "no more than a calculation"),
+  all_but(
+    "task",
+    ["suspend_await", "suspend_try_await", "suspend_yield", "task_create"],
+    "without a task there is nobody to wait for, which is an error, and the rest is memory",
+  ),
+]
+
+/// Whether a call can have an effect that somebody else sees, or a result that is another one next time. A program for tests splits before
+/// the first such call, so that each test has the effect or result for itself. Every function that is not named above can, also each function of C.
+pub fn reaches_outside(imp: ImportDef) Bool {
+  !harmless.any(fn(h) { h.module == imp.module and h.names.contains(imp.name) })
 }

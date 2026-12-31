@@ -250,6 +250,7 @@ static bool hand_over(struct lookup *l) {
   pthread_mutex_lock(&lock);
   bool taken = true;
   if (threads < MOST_THREADS) {
+    __atomic_store_n(&tw_threads_were_started, true, __ATOMIC_RELAXED);
     // Signals are for the thread that runs the program.
     sigset_t before = tw_hold_back_signals();
     pthread_t thread;

@@ -433,7 +433,7 @@ fn test_writing() Result<Void, String> {
     .{
       name: "start values in C",
       run: fn() {
-        _ := main_lines(context, native, [])
+        _ := main_lines(context, native, .Once)
       },
     },
     .{

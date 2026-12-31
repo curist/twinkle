@@ -5,11 +5,11 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, watch, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { TWK, isNative } from "./tested_twk.mjs";
 
 // `twk test` with test blocks: each runs as if it were alone, however the others end, and the report says how it went.
 
 const here = dirname(fileURLToPath(import.meta.url));
-const TWK = [join(here, "node_main.mjs"), "test"];
 
 const project = mkdtempSync(join(tmpdir(), "twinkle-twk-blocks-"));
 after(() => rmSync(project, { recursive: true, force: true }));
@@ -26,7 +26,7 @@ function write(name, files) {
 const environment = (env) => ({ ...process.env, NO_COLOR: "1", TWK_TEST_FILTER: "", TWK_TEST_REPORT: "", ...env });
 
 function twkTest(cwd, args, env = {}) {
-  const { status, stdout, stderr, error } = spawnSync(process.execPath, [...TWK, ...args], { cwd, encoding: "utf8", env: environment(env) });
+  const { status, stdout, stderr, error } = spawnSync(TWK[0], [...TWK.slice(1), "test", ...args], { cwd, encoding: "utf8", env: environment(env) });
   if (error) throw error;
   return { code: status, stdout, stderr };
 }
@@ -40,7 +40,7 @@ const FAILURES = [
   ["nothing there", "`try` met `.None`", `test "nothing there"`],
   ["a trap", "index 0 out of bounds for length 0", `test "a trap"`],
   ["a full stack", "stack overflow", "deep"],
-  ["a full memory", "out of memory", null, "fills it"],
+  isNative ? ["a full memory", "out of memory: the program holds too much for 600 MB", "grow", "fills it"] : ["a full memory", "out of memory", null, "fills it"],
   ["exit 0", "proc.exit(0) ended the program before the end of the test", `test "exit 0"`],
   ["exit 3 in a task", "proc.exit(3) ended the program before the end of the test", "<closure>"],
   ["a deadlock", "task deadlock: remaining tasks are all blocked on channels/awaits", `test "a deadlock"`],
@@ -48,7 +48,7 @@ const FAILURES = [
 
 test("twk test: each way to fail ends only its own test", () => {
   // The compiler needs a part of this as well.
-  const { code, stdout, stderr } = twkTest(ends, [], { NODE_OPTIONS: "--max-old-space-size=1000" });
+  const { code, stdout, stderr } = twkTest(ends, [], { NODE_OPTIONS: "--max-old-space-size=1000", TW_HEAP_MB: "600" });
   assert.equal(stderr, "");
   assert.equal(code, 1);
   const [marks, report] = stdout.split("\n\nFailed tests:\nends.tw\n");
@@ -58,7 +58,7 @@ test("twk test: each way to fail ends only its own test", () => {
   assert.deepEqual(parts.map((part) => part.split("\n")[0]), FAILURES.map(([name]) => name));
   for (const [i, [, message, inside, printed]] of FAILURES.entries()) {
     const lines = parts[i].split("\n").map((line) => line.trim());
-    assert.equal(lines[1], `error: ${message}`);
+    assert.ok(lines[1] === `error: ${message}` || (isNative && lines[1].startsWith(`error: ${message} (`)), lines[1]);
     const trace = lines.filter((line) => line.startsWith("at "));
     if (inside === null) assert.deepEqual(trace, []);
     else assert.match(trace[0], new RegExp(`^at ${inside.replace(/[<>]/g, "\\$&")} \\(ends\\.tw:\\d+:\\d+\\)$`));
@@ -181,7 +181,7 @@ test("twk test: a test program that ends too early has failed, and says so", () 
 
 test("twk test: who interrupts it gets to know which test was running", async () => {
   const started = join(ends, "started");
-  const child = spawn(process.execPath, [...TWK, "--filter", "without an end"], { cwd: ends, env: environment({ STARTED: started }) });
+  const child = spawn(TWK[0], [...TWK.slice(1), "test", "--filter", "without an end"], { cwd: ends, env: environment({ STARTED: started }) });
   let stderr = "";
   child.stderr.on("data", (text) => stderr += text);
   const watcher = watch(ends, (_, file) => {

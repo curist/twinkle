@@ -17,7 +17,7 @@ use commands.common.{
 }
 use compiler.artifacts.{CompileError}
 use compiler.artifacts.{PipelineArtifacts}
-use compiler.codegen.c.module.{CFile}
+use compiler.codegen.c.module.{CFile, Starts}
 use compiler.native_collector.{collector_in_c}
 use compiler.pipeline
 use compiler.pipeline.{LinkedProgram}
@@ -348,7 +348,12 @@ fn build_to(
   lib_build: Bool,
   parsed: ParseResult,
 ) BuildResult {
-  linked := link(file, out, seen_diags, lib_build, parsed.has_flag("strip-debug"))
+  linked := link(
+    fn() { compile(file, out, lib_build) },
+    out,
+    seen_diags,
+    parsed.has_flag("strip-debug"),
+  )
   ok := case linked.buildable {
     .Some(b) => case out {
       .CFiles(folder) => b.write_c(folder),
@@ -366,14 +371,11 @@ fn build_to(
   .{ ok, seen_diags: linked.seen_diags }
 }
 
-fn link(
-  file: String,
-  out: Output,
-  seen_diags: Dict<String, Bool>,
-  lib_build: Bool,
-  strip_debug: Bool,
-) Linked {
-  case pipeline.link_compiled(fn() { compile(file, out, seen_diags, lib_build, strip_debug) }) {
+/// How a program is compiled.
+pub type Compiled = fn() Result<PipelineArtifacts, CompileError>
+
+fn link(compiled: Compiled, out: Output, seen_diags: Dict<String, Bool>, strip_debug: Bool) Linked {
+  case pipeline.link_compiled(fn() { checked(compiled, out, seen_diags, strip_debug) }) {
     .Ok(done) => .{
       buildable: .Some(.{ program: done._0, outside: done._1.outside }),
       seen_diags: done._1.seen_diags,
@@ -382,15 +384,8 @@ fn link(
   }
 }
 
-// The error is what was printed until then.
-fn compile(
-  file: String,
-  out: Output,
-  seen_diags: Dict<String, Bool>,
-  lib_build: Bool,
-  strip_debug: Bool,
-) Result<(PipelineArtifacts, Besides), Dict<String, Bool>> {
-  compiled := case out {
+fn compile(file: String, out: Output, lib_build: Bool) Result<PipelineArtifacts, CompileError> {
+  case out {
     .CFiles(_) => pipeline.compile_entry_path_native(file),
     .Program(_) => pipeline.compile_entry_path_native(file),
     .File(_) => if lib_build {
@@ -399,7 +394,14 @@ fn compile(
       pipeline.compile_entry_path(file)
     },
   }
-  artifacts := try compiled.map_err(fn(err) { print_compile_error(err, seen_diags) })
+}
+
+// The error is what was printed until then.
+fn checked(compiled: Compiled, out: Output, seen_diags: Dict<String, Bool>, strip_debug: Bool) Result<
+  (PipelineArtifacts, Besides),
+  Dict<String, Bool>,
+> {
+  artifacts := try compiled().map_err(fn(err) { print_compile_error(err, seen_diags) })
   artifacts.strip_debug = strip_debug
   seen_diags = print_new_warnings(artifacts.warnings, seen_diags)
   needed: Outside? = case out {
@@ -439,7 +441,8 @@ fn build_lib_bundles(
 ) BuildResult {
   bundle_root := context.bundle_dir(root, name)
   raw_path := path.join(bundle_root, "${name}.lib.wasm")
-  linked := link(file, .File(raw_path), seen_diags, true, strip_debug)
+  out := Output.File(raw_path)
+  linked := link(fn() { compile(file, out, true) }, out, seen_diags, strip_debug)
   seen_diags = linked.seen_diags
   program := case linked.buildable {
     .Some(b) => b.program,
@@ -657,11 +660,39 @@ fn c_of(program: LinkedProgram) Vector<CFile>? {
   }
 }
 
-/// The path of a native program that stays in the store, made from this file. None if it cannot be made, and then
-/// this has said why.
-pub fn kept_program(file: String, parsed: ParseResult) String? {
-  linked := link(file, .Program(.Kept), Dict.new(), false, parsed.has_flag("strip-debug"))
-  (try linked.buildable).build_native(.Kept, parsed)
+/// Makes a native program that stays in the store, and calls `start` with its path, which gives "" or why it does not start. False if
+/// there is no program that has started, and then this has said why.
+pub fn start_kept(compiled: Compiled, starts: Starts, parsed: ParseResult, start: fn(String) String) Bool {
+  // Another build can remove the program from the store before it starts. A program that has started does not need its
+  // file any more.
+  for _ in 0..most_BUILDS {
+    program := case kept_program(compiled, starts, parsed) {
+      .Some(program) => program,
+      .None => return false,
+    }
+    failure := start(program)
+    if failure == "" {
+      return true
+    }
+    if fs.exists(program) {
+      eprintln("error: cannot start ${program}: ${failure}")
+      return false
+    }
+  }
+  eprintln(
+    "error: other builds remove the program from the store before it can start (TWINKLE_STORE_MB sets another limit for the store)",
+  )
+  false
+}
+
+most_BUILDS := 5
+
+// The path of a native program that stays in the store. None if it cannot be made, and then this has said why.
+fn kept_program(compiled: Compiled, starts: Starts, parsed: ParseResult) String? {
+  linked := link(compiled, .Program(.Kept), Dict.new(), parsed.has_flag("strip-debug"))
+  b := try linked.buildable
+  b.program.starts = starts
+  b.build_native(.Kept, parsed)
 }
 
 fn build_native(b: Buildable, out: Out, parsed: ParseResult) String? {

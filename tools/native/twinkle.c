@@ -1,6 +1,7 @@
 // The part of the runtime that is the same for all programs: linear memory, errors, start and end. The
 // memory for objects is in twinkle_heap.c, and twinkle_scheduler.h says where stacks and tasks are.
 #include "twinkle_threads.h"
+#include "twinkle_tests.h"
 
 #include <sys/mman.h>
 #include <sys/random.h>
@@ -54,6 +55,7 @@ void tw_only_one_ends(void) {
 }
 
 _Noreturn void tw_exit(int code) {
+  tw_reaches_outside("the end");
   tw_only_one_ends();
   tw_check_ends();
   tw_flush_output();

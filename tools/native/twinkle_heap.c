@@ -16,6 +16,7 @@
 //   TW_TOUCH_MB=N        uses so much memory before the start, to measure without the time that the
 //                        system takes for memory that is used for the first time
 #include "twinkle_marking.h"
+#include "twinkle_tests.h"
 
 #ifndef TW_ALLOC_MALLOC
 
@@ -26,10 +27,10 @@ static size_t default_size(void) {
   uint64_t memory = tw_usable_memory();
   if (!memory) tw_trap("the system does not say how much memory it has: set TW_HEAP_MB");
 #ifdef TW_COLLECTOR
-  return memory / 2;
-#else
-  return memory;
+  memory /= 2;
 #endif
+  // All that run at the same time may have as much as one program.
+  return memory / tw_tests_at_once;
 }
 
 static void choose_size(void) {
@@ -49,10 +50,11 @@ static void choose_size(void) {
 static size_t in_use, wanted;
 
 _Noreturn void tw_out_of_memory(void) {
-  char message[240];
+  char message[300], why[80] = "";
+  if (tw_tests_at_once > 1 && !getenv("TW_HEAP_MB")) snprintf(why, sizeof why, ", its share while %u tests run at a time", tw_tests_at_once);
 #ifdef TW_COLLECTOR
-  snprintf(message, sizeof message, "out of memory: the program holds too much for %zu MB (TW_HEAP_MB sets another limit). "
-           "%.1f MB are in use, and an object of %zu bytes finds no room", heap_size >> 20, (double)in_use / 0x1p20, wanted);
+  snprintf(message, sizeof message, "out of memory: the program holds too much for %zu MB%s (TW_HEAP_MB sets another limit). "
+           "%.1f MB are in use, and an object of %zu bytes finds no room", heap_size >> 20, why, (double)in_use / 0x1p20, wanted);
 #else
   snprintf(message, sizeof message, "out of memory: the program used up %zu MB, and never frees any (TW_HEAP_MB sets another limit)",
            heap_size >> 20);

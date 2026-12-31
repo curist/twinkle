@@ -3,6 +3,7 @@
 use compiler.anf.{Switches}
 use compiler.codegen.c.body.{Body, Operand, empty_body, start_label}
 use compiler.codegen.c.expr.{CExpr, call, local_name, number}
+use compiler.codegen.c.host.{reaches_outside}
 use compiler.codegen.c.literals.{float64, int32, int64}
 use compiler.codegen.c.signatures.{Signature, Signatures}
 use compiler.codegen.c.values.{
@@ -476,7 +477,16 @@ pub fn params_of(ctx: Context, sym: String) Vector<ValType> {
 fn called(ctx: Context, b: Body, sym: String) CExpr {
   params := ctx.params_of(sym)
   sig := ctx.signatures.func_signature(sym)
-  call(ctx.name_of(sym), ctx.arguments(sig, params, b.expressions(params.len())))
+  name := ctx.name_of(sym)
+  name = case ctx.imports[sym] {
+    .Some(imp) => if reaches_outside(imp) {
+      "TW_OUTSIDE_CALL(${name})"
+    } else {
+      name
+    },
+    .None => name,
+  }
+  call(name, ctx.arguments(sig, params, b.expressions(params.len())))
 }
 
 fn direct_call(ctx: Context, b: Body, sym: String) Body {
@@ -803,10 +813,12 @@ fn instr(ctx: Context, instr: Instr, b: Body) Body {
     .I31GetU => ctx.stored(b, 1, call("tw_i31_get_u", [ctx.checked(b.peek(0))]), .I32),
     .RefCast(nullable, ht) => ctx.cast(b, nullable, ht),
     .RefTest(nullable, ht) => ctx.test(b, nullable, ht),
-    .RefFunc(sym) => b.push(.{
-      expr: .Cast("tw_func", .Name(ctx.name_of(sym))),
-      ty: .Ref(false, .Func),
-    }),
+    .RefFunc(sym) => if ctx.imports.has(sym) {
+      // Nobody would see that such a call reaches outside.
+      error("C backend: ${sym} of the host is used as a value")
+    } else {
+      b.push(.{ expr: .Cast("tw_func", .Name(ctx.name_of(sym))), ty: .Ref(false, .Func) })
+    },
     .AnyConvertExtern => ctx.unary(b, .Anyref, fn(x) { x }),
     .ExternConvertAny => ctx.unary(b, .Ref(true, .Extern), fn(x) { x }),
     // Objects
