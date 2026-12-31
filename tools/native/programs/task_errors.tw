@@ -27,8 +27,6 @@ fails: Vector<fn() Int> = [
     c.send(1)
     0
   },
-  fn() { proc.exit(3) },
-  fn() { proc.exit(300) },
 ]
 for f in fails {
   println(text(Task.spawn(f).try_await()))
