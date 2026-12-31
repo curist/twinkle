@@ -54,16 +54,26 @@ CASES = [
     ('a full disk for errors', 'message', (1, None, False)),
     ('a full disk for errors', 'fails', (1, None, False)),
 ]
+# The same for calls/prints, where a library of C prints without a word about errors. There is none of it on Wasm.
+PRINTS, IN_TASK = f'{HERE}/calls/prints/main.tw', f'{HERE}/calls/prints/task.tw'
+FOR_LIBRARY = [
+    *((place, case, QUIET) for place in list(PLACES)[:2] for case in ('ends', 'goes on', 'at once', 'waits', 'in a task')),
+    *(('a full disk', case, (1, 'cannot write the output', False)) for case in ('ends', 'goes on', 'at once', 'waits', 'in a task')),
+]
 # A name, a file, a pattern, its replacement, the case that has to notice it, and how that ends then.
 MISTAKES = [
-    ('what is left at the end is not looked at', 'twinkle_output.c', r'if \(!is_over && fflush\(stdout\)\) failed\(tw_errno\(\)\);', 'fflush(stdout);',
+    ('what is left at the end is not looked at', 'twinkle_output.c', r'if \(fflush\(stdout\)\) return tw_errno\(\);(?s:.*?)(EPIPE : EIO;)', 'fflush(stdout);\n  return 0;',
      ('a full disk', 'little'),
      (0, None, False)),
-    ('nobody notices a message that is not written', 'twinkle_output.c', r'if \(length && fwrite\(bytes, 1, length, stream\) != length\) failed\(tw_errno\(\)\);',
+    ('nobody notices a message that is not written', 'twinkle_output.c', r'if \(length && fwrite\(bytes, 1, length, stream\) != length\) return tw_errno\(\);',
      'if (length) fwrite(bytes, 1, length, stream);', ('nobody reads errors', 'message'),
      (0, None, True)),
-    ('nobody notices the end of a line that is not written', 'twinkle_output.c', r"if \(line && putc\('\\n', stream\) == EOF\) failed\(tw_errno\(\)\);",
+    ('nobody notices the end of a line that is not written', 'twinkle_output.c', r"if \(line && putc\('\\n', stream\) == EOF\) return tw_errno\(\);",
      'if (line) putc(10, stream);', ('nobody reads errors', 'empty line'),
+     (0, None, True)),
+    ('nobody looks at what a library printed', 'twinkle_output.c', r'if \(!ferror\(stdout\)\) return 0;', 'return 0;', ('nobody reads it', 'at once'),
+     (0, None, True)),
+    ('nobody thinks of what a library printed', 'twinkle_calls.h', r'#define TW_AFTER_C\(\) tw_others_print\(\)', '#define TW_AFTER_C() ((void)0)', ('nobody reads it', 'waits'),
      (0, None, True)),
     ('the signal ends the program', 'twinkle_output.c', r'\n  sigaction\(SIGPIPE, &action, 0\);', '', ('nobody reads it', 'little'),
      (141, None, False)),
@@ -71,7 +81,7 @@ MISTAKES = [
      (1, 'cannot write the output: Broken pipe', False)),
     ('a closed output is an error', 'twinkle_output.c', r'open\("/dev/null", O_RDWR\) != fd', 'false', ('no output', 'little'),
      (1, 'cannot write the output: Bad file descriptor', False)),
-    ('a program that waits keeps its output', 'twinkle_wait.c', r'\n  tw_flush_output\(\);', '', ('a full disk', 'waits'),
+    ('a program that waits keeps its output', 'twinkle_loop.c', r'tw_output_is_left\(\)', 'false', ('a full disk', 'waits'),
      (1, FULL, True)),
     # Then the output fails in the middle of the message, which is lost.
     ('an error comes before the output', 'twinkle_trace.c', r'\n  if \(!again && tw_program_runs\) tw_flush_output\(\);', '', ('a full disk', 'fails'),
@@ -135,7 +145,7 @@ def main():
 
     source = f'{HERE}/system/output.tw'
     with tempfile.TemporaryDirectory() as folder, full_disk(folder) as full:
-        def build(name, options, runtime=HERE):
+        def build(name, options, runtime=HERE, source=source):
             subprocess.run([f'{runtime}/build.sh', source, '-o', f'{folder}/{name}', *options], check=True, env={**os.environ, 'TWK': args.twk})
             return [f'{folder}/{name}']
 
@@ -162,6 +172,12 @@ def main():
                 if place == 'no output' and EMULATED:
                     continue
                 expect(f'{name} {place}, {case}', fits(outcome(place, case, program, True), want), want)
+            library = build(f'{name}_library', BUILDS[name], source=PRINTS)
+            printed = subprocess.run(natively([*library, 'in order']), capture_output=True, text=True).stdout
+            expect(f'{name} a library prints between lines of the program', printed, 'first\nsecond\nthird\n' + 20000 * 'fourth\n' + 'fifth\n')
+            in_task = build(f'{name}_task', BUILDS[name], source=IN_TASK)
+            for place, case, want in FOR_LIBRARY:
+                expect(f'{name} a library, {place}, {case}', fits(outcome(place, case, in_task if case == 'in a task' else library, True), want), want)
         printed = subprocess.run(natively([*program, 'child']), capture_output=True, text=True).stdout
         expect('programs that this one starts end with the signal', printed, '141 \n')
 
@@ -170,7 +186,7 @@ def main():
             got = fits(outcome(place, case, wasm, False), want)
             expect(f'on Wasm: {place}, {case}', got[0] if other else got, other[0] if other else want)
 
-        wants = {(place, case): want for place, case, want, *_ in CASES}
+        wants = {(place, case): want for place, case, want, *_ in [*CASES, *FOR_LIBRARY]}
         for i, (name, file, pattern, replacement, noticed, shows) in enumerate(MISTAKES):
             if noticed[0] == 'no output' and EMULATED:
                 continue
@@ -178,7 +194,8 @@ def main():
             if problem:
                 expect(name, problem, None)
                 continue
-            got = outcome(*noticed, build(f'mistake_{i}_program', ['-O0'], f'{folder}/mistake_{i}'), True)
+            program = build(f'mistake_{i}_program', ['-O0'], f'{folder}/mistake_{i}', PRINTS if noticed in [c[:2] for c in FOR_LIBRARY] else source)
+            got = outcome(*noticed, program, True)
             assert shows != wants[noticed]
             expect(f'noticed: {name}', fits(got, shows), shows)
     print(f'{failed} failed')

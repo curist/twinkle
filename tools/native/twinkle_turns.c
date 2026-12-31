@@ -1,8 +1,9 @@
 // See twinkle_turns.h.
-#include "twinkle_threads.h"
 #include "twinkle_turns.h"
+#include "twinkle_processors.h"
+#include "twinkle_scheduler.h"
+#include "twinkle_wait.h"
 
-#include <signal.h>
 #include <time.h>
 #undef errno
 #pragma GCC poison errno // tw_errno is the way to it
@@ -32,6 +33,8 @@ static uint64_t next_random(void) {
   return x ^ x >> 31;
 }
 
+uint32_t tw_most_threads(void) { return 1; }
+
 void tw_prepare_turns(void) {
   const char *seed = getenv("TW_TASK_SEED");
   if (!seed) return;
@@ -53,79 +56,76 @@ void tw_turn_begins(struct tw_state *stack) {
 
 void tw_turn_ends(void) {}
 void tw_watch_turns(void) {}
-void tw_forget_state(void) {}
-void tw_nobody_runs(bool so) {}
+void tw_somebody_runs(void) {}
 
 #else
 
 #define TURN 10000000 // nanoseconds
 
-// The state of the task that has the turn, or null, and how many turns there were.
-static struct tw_state *running;
-static uint64_t turns;
-// For `rests`. Whoever holds it can also be sure that `running` stays mapped.
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+// For `rests`, which is behind the lock of the scheduler, as is all that the thread here reads.
 static pthread_cond_t somebody_runs = PTHREAD_COND_INITIALIZER;
-static bool watches, rests;
+static bool rests;
+
+// Nobody asks the system for those who wait for it, because all threads have something to do.
+static bool forgets_outside(void) { return tw_outside && tw_outside->needs_somebody(); }
 
 static void *watch(void *unused) {
-  uint64_t seen = 0;
-  pthread_mutex_lock(&lock);
+  uint64_t looks_seen = 0;
+  pthread_mutex_lock(&tw_tasks.lock);
   for (;;) {
-    while (rests) pthread_cond_wait(&somebody_runs, &lock);
-    pthread_mutex_unlock(&lock);
+    // All threads are idle, or wait for the system.
+    if (!tw_tasks.busy || (tw_tasks.busy == 1 && tw_outside && tw_outside->is_asked())) {
+      rests = true;
+      while (rests) pthread_cond_wait(&somebody_runs, &tw_tasks.lock);
+    }
+    pthread_mutex_unlock(&tw_tasks.lock);
     nanosleep(&(struct timespec){.tv_nsec = TURN}, 0);
-    pthread_mutex_lock(&lock);
-    uint64_t now = __atomic_load_n(&turns, __ATOMIC_RELAXED);
-    struct tw_state *stack = __atomic_load_n(&running, __ATOMIC_RELAXED);
-    // If another turn has begun in between, that one is asked in vain and ends a little early, or the word is written
-    // where nobody looks before the next turn clears it.
-    if (stack && now == seen) __atomic_fetch_or(&stack->asked, TW_END_TURN, __ATOMIC_RELAXED);
-    seen = now;
+    pthread_mutex_lock(&tw_tasks.lock);
+    bool forgets = forgets_outside(), others_wait = tw_tasks.ready.first || forgets;
+    for (struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
+      uint64_t now = __atomic_load_n(&t->turns, __ATOMIC_RELAXED);
+      struct tw_state *stack = __atomic_load_n(&t->has_turn, __ATOMIC_ACQUIRE);
+      // If another turn has begun in between, that one is asked in vain and ends a little early, or the word is written
+      // where nobody looks before the next turn clears it.
+      if (stack && others_wait && now == t->turns_seen) __atomic_fetch_or(&stack->asked, TW_END_TURN, __ATOMIC_RELAXED);
+      t->turns_seen = now;
+    }
+    // Tasks that always wake each other have short turns, and would keep the others from time and input.
+    if (forgets && tw_outside->looks() == looks_seen) tw_outside_first = true;
+    if (tw_outside) looks_seen = tw_outside->looks();
   }
   return 0;
+}
+
+uint32_t tw_most_threads(void) {
+#ifdef TW_THREADS
+  return TW_THREADS;
+#else
+  return tw_usable_processors("");
+#endif
 }
 
 void tw_prepare_turns(void) {}
 uint32_t tw_any_of(uint32_t n) { return 0; }
 
 void tw_turn_begins(struct tw_state *stack) {
+  struct tw_thread *me = TW_STATE->room.thread;
   forget_end(stack);
-  __atomic_store_n(&running, stack, __ATOMIC_RELAXED);
-  __atomic_store_n(&turns, turns + 1, __ATOMIC_RELAXED);
+  __atomic_store_n(&me->has_turn, stack, __ATOMIC_RELEASE);
+  __atomic_store_n(&me->turns, me->turns + 1, __ATOMIC_RELAXED);
 }
-void tw_turn_ends(void) { __atomic_store_n(&running, (struct tw_state *)0, __ATOMIC_RELAXED); }
+void tw_turn_ends(void) { __atomic_store_n(&TW_STATE->room.thread->has_turn, (struct tw_state *)0, __ATOMIC_RELAXED); }
+
+void tw_somebody_runs(void) {
+  if (!rests) return;
+  rests = false;
+  pthread_cond_signal(&somebody_runs);
+}
 
 void tw_watch_turns(void) {
-  if (watches) return;
-  watches = true;
-  // Signals are for the thread that runs the program.
-  sigset_t all, before;
-  sigfillset(&all);
-  pthread_sigmask(SIG_SETMASK, &all, &before);
-  pthread_attr_t small;
-  pthread_attr_init(&small);
-  pthread_attr_setstacksize(&small, (size_t)256 << 10);
-  pthread_attr_setdetachstate(&small, PTHREAD_CREATE_DETACHED);
-  pthread_t thread;
-  if (pthread_create(&thread, &small, watch, 0)) tw_die("the system gives no thread that looks after the turns of tasks");
-  pthread_attr_destroy(&small);
-  pthread_sigmask(SIG_SETMASK, &before, 0);
-}
-
-void tw_forget_state(void) {
-  // `running` leads to another one by now. Who looked before that has the lock.
-  if (!watches) return;
-  pthread_mutex_lock(&lock);
-  pthread_mutex_unlock(&lock);
-}
-
-void tw_nobody_runs(bool so) {
-  if (!watches) return;
-  pthread_mutex_lock(&lock);
-  rests = so;
-  if (!so) pthread_cond_signal(&somebody_runs);
-  pthread_mutex_unlock(&lock);
+  static bool watches;
+  if (__atomic_load_n(&watches, __ATOMIC_RELAXED) || __atomic_exchange_n(&watches, true, __ATOMIC_RELAXED)) return;
+  if (!tw_start_thread(watch, 0, false)) tw_die("the system gives no thread that looks after the turns of tasks");
 }
 
 #endif

@@ -36,12 +36,11 @@ static uint64_t tw_limit_in_file(const char *path) {
   return found == 1 ? limit : UINT64_MAX;
 }
 
-// What a container or a service may use. Each process is in a group, in two forms: a line
-// `0::/group` with a file memory.max, or the older `7:memory:/group` with memory.limit_in_bytes. The
-// groups above can have a lower limit. In a container the path can be one that is only visible outside,
-// and then the files are at the top. No call tells this, and a system without such files has no such limit.
-// `root` is empty, except in tests.
-static uint64_t tw_group_limit(const char *root) {
+// What a container or a service may use. Each process is in a group, in two forms: a line `0::/group`, or the older `7:memory:/group`,
+// which has a folder for each kind of limit. The groups above can have a lower limit. In a container the path can be one that is only
+// visible outside, and then the files are at the top. No call tells this, and a system without such files has no such limit.
+// `limit_in` gives the limit of one group from the files in its folder, and UINT64_MAX is none. `root` is empty, except in tests.
+static uint64_t tw_least_in_groups(const char *root, const char *kind, uint64_t (*limit_in)(const char *folder, bool is_old)) {
   char line[4096], path[4200];
   snprintf(path, sizeof path, "%s/proc/self/cgroup", root);
   FILE *groups = fopen(path, "re");
@@ -54,20 +53,17 @@ static uint64_t tw_group_limit(const char *root) {
     if (!group) continue;
     *controllers++ = 0;
     *group++ = 0;
-    const char *folder, *name;
-    if (!*controllers) {
-      folder = "", name = "memory.max";
-    } else {
-      bool memory = false;
-      for (char *c = strtok(controllers, ","); c; c = strtok(0, ",")) memory |= !strcmp(c, "memory");
-      if (!memory) continue;
-      folder = "/memory", name = "memory.limit_in_bytes";
+    bool is_old = *controllers;
+    if (is_old) {
+      bool is_this = false;
+      for (char *c = strtok(controllers, ","); c; c = strtok(0, ",")) is_this |= !strcmp(c, kind);
+      if (!is_this) continue;
     }
     for (;;) {
       size_t end = strlen(group);
       while (end && group[end - 1] == '/') group[--end] = 0;
-      if (snprintf(path, sizeof path, "%s/sys/fs/cgroup%s%s/%s", root, folder, group, name) < (int)sizeof path) {
-        uint64_t limit = tw_limit_in_file(path);
+      if (snprintf(path, sizeof path, "%s/sys/fs/cgroup%s%s%s", root, is_old ? "/" : "", is_old ? kind : "", group) < (int)sizeof path) {
+        uint64_t limit = limit_in(path, is_old);
         if (limit < least) least = limit;
       }
       char *last = strrchr(group, '/');
@@ -78,6 +74,13 @@ static uint64_t tw_group_limit(const char *root) {
   fclose(groups);
   return least;
 }
+
+static uint64_t tw_memory_of_group(const char *folder, bool is_old) {
+  char path[4300];
+  snprintf(path, sizeof path, is_old ? "%s/memory.limit_in_bytes" : "%s/memory.max", folder);
+  return tw_limit_in_file(path);
+}
+static uint64_t tw_group_limit(const char *root) { return tw_least_in_groups(root, "memory", tw_memory_of_group); }
 
 // The memory that this process can use, in bytes. 0 if the system does not tell.
 static uint64_t tw_usable_memory(void) {

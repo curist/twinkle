@@ -16,8 +16,7 @@ They come from `createTaskScheduler` in `tools/js_runtime/runtime.mjs`. A progra
 - The top level is a task too. When it has ended the others run to their end.
 - An error at the top level ends the program at once. An error in a task goes to those that wait for it. If nobody ever does, it ends the program
   after all others are done, and of several the task that was started first counts.
-- `proc.exit` at the top level ends the program at once. In a task it is an error of the task, with a message such as `host.exit(1)`. If nobody waits for that task, the
-  program ends with this code after all others are done.
+- `proc.exit` ends the program at once, whichever task calls it. (When this was built, it was an error of the task that called it, which `try_await` caught.)
 - `try_await` gives the message of the error, without a trace.
 - If nothing can run and nothing from outside is awaited, the program ends with one of the two messages about a deadlock.
 - A closed channel gives what is still in it. Those that wait to send into it learn that it is closed.

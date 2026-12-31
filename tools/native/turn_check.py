@@ -33,7 +33,7 @@ KINDS = re.findall(r'^    "(\w+)" => work_', open(f'{HERE}/turns/works.tw').read
 SECONDS = str(2**33)
 # A name, the file of the runtime, the change, and the program, its arguments and seed that show it.
 MISTAKES = [
-    ('nobody looks for those who wait for the outside', 'twinkle_loop.c', r'if \(tw_pause && tw_pause\(\)\) return;', '',
+    ('nobody looks for those who wait for the outside', 'twinkle_loop.c', r'if \(tw_outside && tw_outside->pause\(\)\) return;', '',
      'outside', [LONGER], 'too late'),
     # The one that is lost can also be the top level. Then nothing is printed.
     ('a task is lost when another one is next', 'twinkle_loop.c', r'before->next = t->next;', 'before->next = t->next->next;',

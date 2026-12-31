@@ -46,7 +46,9 @@ pub fn cwd() String {
   twinkle_runtime.cwd()
 }
 
-/// Exit the current process with status code.
+/// End the whole program with this exit code, also when a task calls it. All that was printed before is written. Other
+/// tasks do not get to finish, whoever waits for this one gets no answer, and no `defer` runs. A task that only wants
+/// to end itself returns.
 pub fn exit(code: Int) Never {
   twinkle_runtime.exit(code)
 }

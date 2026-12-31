@@ -1707,7 +1707,7 @@ fn write_file(path: String, data: String) !IoError {
 * **Triggers:** normal completion, `return` (unwinds all enclosing blocks),
   `break`, `continue`, and `try`-propagated `Err`.
 * **Does not trigger on traps** (`error()`, OOB, division by zero) — no cleanup is
-  possible.
+  possible — and not when `proc.exit` ends the program, in whatever function or task.
 
 > **Implementation note:** `defer` desugars at the CFG level via edge insertion —
 > zero runtime overhead. See [docs/design/defer.md](design/defer.md).
@@ -2114,6 +2114,12 @@ signatures are in [docs/API.md](API.md).
   task's own control flow.
 * `Task.yield() Void` — yield control to the scheduler so another runnable task
   can make progress.
+
+`proc.exit(code)` is not a failure of a task. It ends the whole program with this exit code,
+whichever task calls it, and whether others wait for that task with `await`, with `try_await` or not
+at all. What was printed before the call is written. Other tasks do not get to finish, and no
+`defer` runs. If tasks on several threads call it at the same time, the first call counts. A task that
+only wants to end itself returns.
 
 Control switches between tasks only at these **task points** (`await`, `yield`), at
 channel operations (below) or at task-aware host operations (e.g. `time.sleep`, connections, stdin

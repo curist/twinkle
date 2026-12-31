@@ -342,8 +342,7 @@ stream. The server sets `Content-Length` for `Bytes` and `Empty`.
 * All requests share one thread. A handler that computes for a long time holds up all others.
 * `defer` does not run on a trap, so a handler that traps may leave a resource open.
 * A client that leaves is only noticed at the next read or write.
-* `proc.exit` in a handler does not end the server on Wasm: it is a trap to `try_await`, and
-  so a 500. The backends must agree on this.
+* `proc.exit` in a handler ends the server, as it ends every program. It is no trap that becomes a 500.
 
 ## Two backends
 

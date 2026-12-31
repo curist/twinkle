@@ -95,7 +95,17 @@ function isTerminal(fd) {
   return false;
 }
 
+// After a read the system is still asked for more input, which would keep this process from ending after the program.
+function stopStdin() {
+  // Node notices only a little later that a listener is gone.
+  setImmediate(() => {
+    const readers = process.stdin.listenerCount("readable") + process.stdin.listenerCount("data");
+    if (readers === 0) process.stdin.pause();
+  });
+}
+
 function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
+  runtime.stopsStdin ??= runtime.end.onEnd(stopStdin);
   const n = Number(maxBytes);
   const timeout = Number(timeoutMs);
   if (n <= 0) return Promise.resolve(Buffer.alloc(0));
@@ -107,11 +117,17 @@ function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
     const finish = (chunk) => {
       if (settled) return;
       settled = true;
+      stopWaiting();
+      isOver();
+      resolve(chunk);
+    };
+
+    const stopWaiting = () => {
       if (timer !== null) { clearTimeout(timer); timer = null; }
       process.stdin.removeListener("readable", onReadable);
       process.stdin.removeListener("end", onEnd);
-      resolve(chunk);
     };
+    let isOver = () => {};
 
     const tryRead = () => {
       // read() with no argument returns whatever is buffered (1..any bytes),
@@ -149,6 +165,7 @@ function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
     // More than once: another task that reads at the same time may have been faster.
     process.stdin.on("readable", onReadable);
     process.stdin.once("end", onEnd);
+    isOver = runtime.end.onEnd(stopWaiting);
   });
 }
 
@@ -158,20 +175,30 @@ function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
 
 const kindOf = (stat) => stat?.isFile() ? "f" : stat?.isDirectory() ? "d" : "o";
 
-async function runProcess(command, args, options) {
+async function runProcess(command, args, options, end) {
   // Only now, since hardly any program needs it, and loading it takes a while.
   const { spawn } = await import("node:child_process");
   return new Promise((resolve, reject) => {
+    if (end.reached) return;
     const child = spawn(command, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
     const stdout = [], stderr = [];
     child.stdout?.on("data", (chunk) => stdout.push(chunk));
     child.stderr?.on("data", (chunk) => stderr.push(chunk));
     child.on("error", reject);
-    child.on("close", (code, signal) => resolve({
-      code: signal ? 128 + constants.signals[signal] : code,
-      stdout: Buffer.concat(stdout),
-      stderr: Buffer.concat(stderr),
-    }));
+    // The other program goes on without this one, as after any other program that started it and ended.
+    const isOver = end.onEnd(() => {
+      child.unref();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    });
+    child.on("close", (code, signal) => {
+      isOver();
+      resolve({
+        code: signal ? 128 + constants.signals[signal] : code,
+        stdout: Buffer.concat(stdout),
+        stderr: Buffer.concat(stderr),
+      });
+    });
   });
 }
 

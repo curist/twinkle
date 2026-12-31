@@ -155,6 +155,9 @@ Passing explicit file paths always overrides project mode and operates only on
 those files, exactly as before. `twk test` also accepts `--filter <substr>` and
 `--verbose` (equivalent to the `TWK_TEST_FILTER` / `TWK_TEST_REPORT=verbose`
 environment variables). `TWK_TEST_REPORT=costs` lists the tests that took longest.
+A test program that ends with `proc.exit(0)` counts as failed, also if all went well, and `twk test` shows where the
+call is: such a call skips the tests that are left. When all tests are done, let the program run to its end instead, as
+`testing.run_all` does. Other codes end it as a failure. This is only about the test program itself, not about programs that it starts.
 
 To run a one-off without installing, invoke it through `npx` by naming the
 **package** (the bare bin name `twk` won't resolve to the scoped package):

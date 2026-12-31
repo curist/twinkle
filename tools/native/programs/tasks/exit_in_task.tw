@@ -1,9 +1,11 @@
-// Only the task ends. When all others are done it is the exit code.
+// All of the program ends, although nobody waits for the task that calls it, and another one still waits. More of this is in
+// system/exit.tw.
 use @std.proc
 
-Task.spawn(fn() { proc.exit(5) })
+nothing: Channel<Int> = Channel.new()
 Task.spawn(fn() {
-  Task.yield()
-  println("goes on")
+  _ := nothing.recv()
+  println("never")
 })
 println("end")
+Task.spawn(fn() { proc.exit(5) })
