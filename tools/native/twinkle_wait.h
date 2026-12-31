@@ -82,9 +82,10 @@ extern const struct tw_outside {
   bool (*needs_somebody)(void);
   // Whether a thread waits for the system now.
   bool (*is_asked)(void);
-  // Asks the system, and wakes one task if something has happened for it. Waits until then, unless a task is ready.
+  // Asks the system, and wakes one task if something has happened for it, or all of them (`TW_ALL_DUE_FIRST`). Waits until then, unless a
+  // task is ready.
   void (*look)(void);
-  // How often somebody did.
+  // How often somebody did when no task was ready. Only then nobody waits for the outside longer than for the others.
   uint64_t (*looks)(void);
   // For a turn that ends although the task could go on: gives it to whoever waits for the outside. False if nobody does, or if
   // another thread asks the system already. Otherwise it comes back without the lock when the task has its next turn.
@@ -94,8 +95,9 @@ extern const struct tw_outside {
   bool (*must_be_told)(bool all_work);
   void (*tell)(void);
 } *tw_outside;
-// Whether the outside comes before the tasks that are ready.
-extern bool tw_outside_first;
+// Whether the outside comes before the tasks that are ready, once. A yield lets one task from there go on, as in Wasm. If there was always
+// somebody ready for a while, all go on that are due by then. They get behind those that are ready, so neither side keeps the other one from its turns.
+extern enum tw_first { TW_READY_FIRST, TW_ONE_FIRST, TW_ALL_DUE_FIRST } tw_outside_first;
 
 struct task *tw_task_that_runs(void);
 bool tw_somebody_is_ready(void);

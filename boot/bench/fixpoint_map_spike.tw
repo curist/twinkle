@@ -22,7 +22,7 @@
 //! Each strategy applies the identical per-key join, so the printed guard must
 //! match across strategies (the correctness self-check).
 
-use @std.date
+use @std.time
 
 fn join2(a: Int, b: Int) Int {
   if a > b {
@@ -141,15 +141,15 @@ fn run(w: Int, total_ops: Int) Void {
   iters := total_ops / w
   println("── width=${w}  iters=${iters}  (~${total_ops} key-ops) ──")
 
-  t0 := date.now()
+  t0 := time.now()
   g1 := run_dict(w, iters)
-  t1 := date.now()
+  t1 := time.now()
   g2 := run_flat_clone(w, iters)
-  t2 := date.now()
+  t2 := time.now()
   g3 := run_flat_inplace(w, iters)
-  t3 := date.now()
+  t3 := time.now()
   g4 := run_flat_sparse(w, iters)
-  t4 := date.now()
+  t4 := time.now()
 
   d_ms := t1 - t0
   fc_ms := t2 - t1

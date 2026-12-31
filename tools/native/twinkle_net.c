@@ -12,7 +12,6 @@
 // has more would keep them from their turn otherwise, and it is so in JavaScript.
 //
 // The one thing that blocks is looking up the name of a host. Threads do that, which know only `struct lookup`.
-#define _GNU_SOURCE
 #include "twinkle_net.h"
 #include "twinkle_files.h"
 #include "twinkle_threads.h"
@@ -247,9 +246,7 @@ static bool hand_over(struct lookup *l) {
   bool taken = true;
   if (threads < MOST_THREADS) {
     // Signals are for the thread that runs the program.
-    sigset_t all, before;
-    sigfillset(&all);
-    pthread_sigmask(SIG_SETMASK, &all, &before);
+    sigset_t before = tw_hold_back_signals();
     pthread_t thread;
     pthread_attr_t detached;
     pthread_attr_init(&detached);

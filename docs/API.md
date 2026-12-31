@@ -87,7 +87,7 @@ Mutable reference cell for imperative state.
 | `Cell.new` | `fn<T>(v: T) Cell<T>` | Create a cell containing `v` |
 | `.get()` | `fn<T>(c: Cell<T>) T` | Read current value |
 | `.set(v)` | `fn<T>(c: Cell<T>, v: T) Void` | Overwrite value |
-| `.update(f)` | `fn<T>(c: Cell<T>, f: fn(T) T) T` | Replace the value by `f(value)` in one step, and return the new one: `id := next.update(fn(n) { n + 1 })`. If another task changes the cell meanwhile, `f` runs again, so it should only calculate. It is a runtime error if `f` changes `c` itself, also through another function |
+| `.update(f)` | `fn<T>(c: Cell<T>, f: fn(T) T) T` | Replace the value by `f(value)` in one step, and return the new one: `id := next.update(fn(n) { n + 1 })`. If another task changes the cell meanwhile, `f` runs again, so it should only calculate, and be short: where others change the cell all the time, a slow `f` can be too late again and again. It is a runtime error if `f` changes `c` itself, also through another function |
 
 ### `Task<T>`
 
@@ -261,7 +261,6 @@ traps with a source-mapped trace (headline + snippet + backtrace); see spec §6.
 | `Float.pow` | `fn(base: Float, exp: Float) Float` | Exponentiation (host `Math.pow`) |
 | `Float.sign` | `fn(x: Float) Float` | Floating-point sign: -1.0, 0.0, -0.0, 1.0, or NaN (host `Math.sign`) |
 | `Float.fround` | `fn(x: Float) Float` | Round to nearest 32-bit float value (host `Math.fround`) |
-| `String.from_char_code` | `fn(n: Int) Option<String>` | Single-char string from integer code (ASCII range) |
 | `String.from_byte` | `fn(b: Byte) Option<String>` | Single-char string from byte value (ASCII range) |
 | `String.from_code_point` | `fn(n: Int) Option<String>` | String from Unicode code point (full range) |
 
@@ -307,7 +306,6 @@ Strings are immutable, UTF-8 encoded, and GC-managed. String interpolation: `"he
 | `.get(i)` | `fn(s: String, i: Int) Option<Byte>` | Safe byte lookup at byte offset |
 | `.slice(start, end)` | `fn(s: String, start: Int, end: Int) String` | Substring by **byte offsets** `[start, end)`. Out-of-range indices are clamped to `[0, len]`. Traps if a clamped index falls mid-codepoint. Also written `s[start..end]` (the `Sliceable` contract) |
 | `.concat(other)` | `fn(s: String, other: String) String` | Concatenate two strings |
-| `.char_code_at(i)` | `fn(s: String, i: Int) Int` | Byte value at byte offset `i` (same as `Byte.to_int(s[i])`) |
 | `.utf8_bytes()` | `fn(s: String) Vector<Byte>` | Copy string bytes into a vector |
 | `String.from_utf8` | `fn(bytes: Vector<Byte>) Option<String>` | Validate UTF-8 and create string |
 | `String.from_byte` | `fn(b: Byte) Option<String>` | Create a one-character string from an ASCII byte; returns `None` for non-ASCII bytes |
@@ -339,7 +337,6 @@ Strings are immutable, UTF-8 encoded, and GC-managed. String interpolation: `"he
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `.substring(start, end)` | `fn(s: String, start: Int, end: Int) String` | Substring by **character indices** `[start, end)`. Safe for multi-byte UTF-8. Indices clamped to `[0, char_len]`. O(n) |
 | `.chars()` | `fn(s: String) Iterator<String>` | Iterate Unicode scalars (each as a 1–4 byte `String`) |
 | `.char_len()` | `fn(s: String) Int` | Number of Unicode scalars |
 | `.code_point_at(i)` | `fn(s: String, i: Int) Option<Int>` | Code point at **scalar index** `i` (O(n)) |
@@ -434,7 +431,6 @@ pub type Pop<T> = .{ value: T, rest: Queue<T> }
 | Function / Method | Signature | Description |
 |-------------------|-----------|-------------|
 | `queue.new()` | `fn<T>() Queue<T>` | Create an empty queue |
-| `queue.singleton(value)` | `fn<T>(value: T) Queue<T>` | Create a queue with one value |
 | `queue.from_vector(xs)` | `fn<T>(xs: Vector<T>) Queue<T>` | Build a queue preserving vector order |
 | `.to_vector()` | `fn<T>(q: Queue<T>) Vector<T>` | Materialize values from front to back |
 | `.len()` | `fn<T>(q: Queue<T>) Int` | Number of values |
@@ -481,7 +477,6 @@ pub type Pop<T> = .{ value: T, rest: Heap<T> }
 |-------------------|-----------|-------------|
 | `heap.new(cmp)` | `fn<T>(cmp: fn(T, T) Order) Heap<T>` | Empty heap ordered by `cmp` |
 | `heap.new_ord()` | `fn<T: Ord>() Heap<T>` | Empty min-heap using the `Ord` contract |
-| `heap.singleton(value, cmp)` | `fn<T>(value: T, cmp: fn(T, T) Order) Heap<T>` | Heap of one value |
 | `heap.from_vector(xs, cmp)` | `fn<T>(xs: Vector<T>, cmp: fn(T, T) Order) Heap<T>` | Build a heap from a vector |
 | `.to_vector()` | `fn<T>(h: Heap<T>) Vector<T>` | Drain into a vector in priority order |
 | `.len()` | `fn<T>(h: Heap<T>) Int` | Number of values |
@@ -604,7 +599,7 @@ fn single_number(nums: Vector<Int>) Int {
 
 Everything above (primitives, built-in types, I/O, type conversions, String/Vector/Dict methods, operators) is available as **prelude** — no import needed.
 
-Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.date`, `use @std.time`, `use @std.net`, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
+Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.time`, `use @std.timestamp`, `use @std.date`, `use @std.time_of_day`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
 
 ### `@std.crypto`
 
@@ -789,6 +784,8 @@ type DirEntry = .{ name: String, kind: EntryKind }
 type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
 ```
 
+`"${e}"` is a text for messages, such as "file not found".
+
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `read_bytes` | `fn(path: String) Vector<Byte>!FsError` | Read raw file bytes |
@@ -802,24 +799,44 @@ type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
 | `info` | `fn(path: String) FileInfo!FsError` | Kind, size in bytes, and the last change in seconds since 1970. For a link, those of its target |
 | `rename` | `fn(from: String, to: String) !FsError` | Give a file or directory another path on the same file system. A file that is there is replaced in one step |
 | `remove` | `fn(path: String) !FsError` | Remove a file or an empty directory. Of a link, only the link goes |
+| `remove_all` | `fn(path: String) !FsError` | Remove a file, or a directory with all that is in it. Of a link, only the link goes |
+| `make_temp_dir` | `fn() String!FsError` | Make a new, empty directory for temporary files, and give its path |
+| `make_temp_file` | `fn() String!FsError` | The same for a new, empty file |
 | `touch` | `fn(path: String) !FsError` | Set the time of the last change to now |
 | `exists` | `fn(path: String) Bool` | Check if path exists |
 
-### `@std.io`, `@std.io.stdin`, `@std.io.stdout`, `@std.io.stderr`
-
-Shared and stream-specific terminal I/O helpers. A task that reads stdin lets others go on. These functions remain I/O APIs rather than `Task` APIs.
-
-`@std.io`:
+**Temporary files** are in the folder that `TMPDIR` names, or in `/tmp` if it is not set or empty. The path is absolute,
+nobody else gets the same one, also at the same moment, and only the user can read what is there. A file is
+closed, so write to its path. If `TMPDIR` does not exist, that is `.NotFound`, and `.PermissionDenied` if the program may not
+write there. Nothing goes away by itself, so remove what you make:
 
 ```tw
-type Fd = { Stdin, Stdout, Stderr }
+use @std.fs
+
+fn count_words(text: String) Int!fs.FsError {
+  dir := try fs.make_temp_dir()
+  defer fs.remove_all(dir)
+  try fs.write_text("${dir}/words", text)
+  written := try fs.read_text("${dir}/words")
+  .Ok(written.split(" ").len())
+}
 ```
 
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `is_terminal` | `fn(fd: Fd) Bool` | True when the selected standard stream is attached to a terminal |
-| `write_bytes` | `fn(fd: Fd, bytes: Vector<Byte>) Void` | Write raw bytes to stdout or stderr (`Stdin` traps) |
-| `write_text` | `fn(fd: Fd, text: String) Void` | Write UTF-8 text to stdout or stderr (`Stdin` traps) |
+Nobody hears of a failure to remove it. A `defer` does not run after a trap or `proc.exit`.
+
+**`remove_all`** never follows a link, neither `path` itself nor one inside. A path that does not exist is `.NotFound`, as for `remove`.
+What cannot be removed stays, all else goes, and the error is about the first thing that stayed. If that is `path`
+itself, it is one of the usual errors. If it is something inside, it is `.Other` with a message that names it, such as
+`EACCES: permission denied, remove '/a/b/c'`. The path has to end with a name: an empty one, `/`, `.`, `..` and `a/..` are errors,
+and nothing happens.
+
+A native program also keeps to this if somebody puts a link into the folder while it goes, and it can remove folders that are deeper than a path
+may be long. On JavaScript neither is possible, so do not use it there on a folder in which others can write whom you do not trust.
+In a folder of `make_temp_dir` nobody else can.
+
+### `@std.io.stdin`, `@std.io.stdout`, `@std.io.stderr`
+
+The input and the two outputs of a program. A task that reads stdin lets others go on. These functions remain I/O APIs rather than `Task` APIs.
 
 `@std.io.stdin`:
 
@@ -865,6 +882,8 @@ type Finished = .{ exit_code: Int, stdout: String, stderr: String }
 type RunError = { NotFound, PermissionDenied, Other(String) }
 ```
 
+`"${e}"` is a text for messages, such as "there is no such program".
+
 No shell looks at the words. A name without `/` is looked up in `PATH`. `env` has variables beside those of this process or in place
 of them, and `folder` is another working directory. `NotFound` means that there is no such program or no such folder. If a signal ended the
 program, the exit code is 128 and its number. Bytes of the output that are not UTF-8 become U+FFFD.
@@ -887,27 +906,133 @@ for task in running {
 
 On Wasm this needs a host that can start programs and has JSPI, as Deno and Node do. In a browser, `run` gives an error.
 
-### `@std.date`
-
-Compatibility timing utilities. Prefer `@std.time.now()` for elapsed/runtime timing; `date` is reserved for calendar/date APIs over time.
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `now` | `fn() Float` | Current time as milliseconds since the time origin (`performance.now()` in Node/browser; ms since Unix epoch in the interpreter) |
-
 ### `@std.time`
 
-Runtime timing utilities.
+A stopwatch, and waiting. `now` is no date: two programs that ask at the same moment get different numbers. For the date there is `@std.timestamp`.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `now` | `fn() Float` | Monotonic-ish milliseconds since the runtime time origin |
-| `sleep` | `fn(ms: Int) Void` | Suspend for at least `ms` milliseconds under the async/JSPI runtime |
+| `now` | `fn() Float` | Milliseconds since about the start of the program. It never goes back, so the difference of two is how long something took |
+| `sleep` | `fn(ms: Int) Void` | Wait for at least `ms` milliseconds, while other tasks go on. Needs a runtime where a program can wait (JSPI), or a native program |
+
+### `@std.timestamp`
+
+`opaque Timestamp` is a moment, to the millisecond. It is the same everywhere on earth. Moments have `==`, `<` and the others, and `sort`.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `timestamp.now()` | `fn() Timestamp` | This moment, as the clock of the machine has it |
+| `timestamp.parse(text)` | `fn(text: String) Result<Timestamp, String>` | Takes RFC 3339: `2026-12-31T07:52:10Z`, with or without a fraction, and with an offset such as `+02:00` in place of the `Z` |
+| `.to_string()` | `fn(t: Timestamp) String` | `2026-12-31T07:52:10.123Z`, always in UTC and with three digits at the end |
+| `timestamp.from_unix_ms(ms)` | `fn(ms: Int) Result<Timestamp, String>` | So many milliseconds after the start of 1970 in UTC |
+| `.to_unix_ms()` | `fn(t: Timestamp) Int` | The same number, negative before 1970 |
+| `timestamp.from_utc(day, time)` | `fn(day: Date, time: TimeOfDay) Timestamp` | When a clock that shows UTC has this day and time |
+| `.utc_date()` | `fn(t: Timestamp) Date` | The day that it is in UTC |
+| `.utc_time()` | `fn(t: Timestamp) TimeOfDay` | What a clock that shows UTC has |
+| `.add_ms(n)` | `fn(t: Timestamp, n: Int) Timestamp` | So many milliseconds later, or earlier if `n` is negative |
+| `.ms_until(other)` | `fn(t: Timestamp, other: Timestamp) Int` | Milliseconds from this moment to the other, negative if that is earlier |
+| `timestamp.parse_http(text)` | `fn(text: String) Result<Timestamp, String>` | Takes the form of HTTP headers in RFC 9110, `Thu, 31 Dec 2026 07:52:10 GMT`, if the day of the week is right |
+| `.to_http()` | `fn(t: Timestamp) String` | Writes that form, without the fraction of the second |
+
+```tw
+use @std.timestamp
+
+created := timestamp.parse("2027-01-01T01:30:00+02:00").unwrap()
+println(created)                          // 2026-12-31T23:30:00.000Z
+println(created.utc_date())               // 2026-12-31
+println(created.to_http())                // Thu, 31 Dec 2026 23:30:00 GMT
+ends := created.add_ms(30 * 60 * 1000)
+println(timestamp.now() < ends)
+```
+
+These rules are for `@std.date` and `@std.time_of_day` too:
+
+- **The years go from 1 to 9999**, in the Gregorian calendar, also for the days before it was introduced. What makes a value gives an `Err` for anything outside. Arithmetic
+  that leaves these years traps, as division by zero does, and never wraps.
+- **There is no time zone.** What goes from a moment to a day or back has UTC in its name.
+- **There are no leap seconds.** The second `:60` is an `Err`.
+- **`parse` is strict**, and gives an `Err` for any text that it does not take. It never traps. What is below a millisecond is left out.
+- `to_string` writes texts that sort as the values do, and that `parse` takes.
+
+### `@std.date`
+
+`opaque Date` is a day of the calendar, without a time and without a zone. Days have `==`, `<` and the others, and `sort`. Today is
+`timestamp.now().utc_date()`.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `date.new(year, month, day)` | `fn(year: Int, month: Int, day: Int) Result<Date, String>` | `date.new(2026, 1, 31)` is the last day of January |
+| `date.parse(text)` | `fn(text: String) Result<Date, String>` | Takes `2026-01-31` |
+| `.to_string()` | `fn(d: Date) String` | `2026-01-31` |
+| `date.from_unix_days(days)` | `fn(days: Int) Result<Date, String>` | So many days after 1970-01-01, a short form to store days in |
+| `.to_unix_days()` | `fn(d: Date) Int` | The same number, negative before 1970 |
+| `.year()` / `.month()` / `.day()` | `fn(d: Date) Int` | The parts. Months go from 1 to 12 |
+| `.weekday()` | `fn(d: Date) Weekday` | The day of the week, see below |
+| `.day_of_year()` | `fn(d: Date) Int` | 1 is the first of January |
+| `.iso_week()` | `fn(d: Date) IsoWeek` | The week of ISO 8601, `.{ year: Int, week: Int }`. Its year is not always that of the day |
+| `.is_leap_year()` | `fn(d: Date) Bool` | Whether its year has a 29 February |
+| `.days_in_month()` | `fn(d: Date) Int` | From 28 to 31 |
+| `.first_of_month()` / `.last_of_month()` | `fn(d: Date) Date` | The ends of its month |
+| `.add_days(n)` | `fn(d: Date, n: Int) Date` | So many days later, or earlier if `n` is negative |
+| `.add_months(n)` | `fn(d: Date, n: Int) Date` | The same day of another month, or the last one if that month has no such day |
+| `.add_years(n)` | `fn(d: Date, n: Int) Date` | The same as twelve months for each year |
+| `.days_until(other)` | `fn(d: Date, other: Date) Int` | Days from this one to the other, negative if that is earlier |
+
+```tw
+use @std.date
+
+start := date.new(2026, 1, 31).unwrap()
+println("${start}, a ${start.weekday()}")        // 2026-01-31, a Saturday
+for n in 1..4 {
+  println(start.add_months(n))                   // 2026-02-28, 2026-03-31, 2026-04-30
+}
+case date.parse("2026-02-29") {
+  .Ok(day) => println(day),
+  .Err(reason) => println(reason),               // 2026-02 has 28 days, so there is no day 29
+}
+week := date.parse("2027-01-03").unwrap().iso_week()
+println("week ${week.week} of ${week.year}")     // week 53 of 2026
+```
+
+### `@std.date.weekday`
+
+`Weekday` is `{ Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }`. A program that only asks for one needs no import: `day.weekday() == .Sunday`.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `weekday.from_int(n)` | `fn(n: Int) Weekday?` | 1 is `.Monday`, and 7 is `.Sunday` |
+| `.to_int()` | `fn(w: Weekday) Int` | The number of ISO 8601, from 1 to 7 |
+| `.to_string()` | `fn(w: Weekday) String` | The English name, such as `Monday` |
+
+### `@std.time_of_day`
+
+`opaque TimeOfDay` is what a clock on the wall shows, from `00:00:00.000` to `23:59:59.999`. It has no day and no zone. Times have `==`, `<` and the others, and `sort`.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `time_of_day.new(hour, minute, second, millisecond)` | `fn(hour: Int, minute: Int, second: Int, millisecond: Int) Result<TimeOfDay, String>` | `time_of_day.new(7, 52, 0, 0)` |
+| `time_of_day.midnight()` | `fn() TimeOfDay` | The start of a day |
+| `time_of_day.parse(text)` | `fn(text: String) Result<TimeOfDay, String>` | Takes `07:52`, `07:52:10` and `07:52:10.123` |
+| `.to_string()` | `fn(t: TimeOfDay) String` | `07:52:10.123`, always with three digits at the end |
+| `time_of_day.from_ms(ms)` | `fn(ms: Int) Result<TimeOfDay, String>` | So many milliseconds after midnight |
+| `.to_ms()` | `fn(t: TimeOfDay) Int` | The same number |
+| `.hour()` / `.minute()` / `.second()` / `.millisecond()` | `fn(t: TimeOfDay) Int` | The parts |
+
+```tw
+use @std.date
+use @std.time_of_day
+use @std.timestamp
+
+day := date.new(2026, 12, 31).unwrap()
+opens := time_of_day.parse("07:30").unwrap()
+println(timestamp.from_utc(day, opens))           // 2026-12-31T07:30:00.000Z
+println(opens < timestamp.now().utc_time())
+```
 
 ### `@std.net`
 
 TCP connections, in programs that Node or Deno runs and in native ones. A call that has to wait lets other
-tasks go on, so a server has one task for each connection. [examples/web](../examples/web) has a small one.
+tasks go on, so a server has one task for each connection. For HTTP there is [`@std.http`](#stdhttp).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -933,6 +1058,317 @@ pub type NetError = { AddressInUse, PermissionDenied, Refused, Closed, Timeout, 
 - **Closing before everything was read** that the other side sent can take away what it has not received yet. That is so on every system.
 - In browsers and on engines without JSPI, `listen` and `connect` give `.Err(.Other(...))` with the reason.
 - The standalone `twk` lets every program that it runs use the network, as it does with files.
+
+### `@std.json`
+
+JSON values, from text and to text, and decoders that turn them into the types of a program.
+
+```tw
+use @std.json
+
+type User = .{ name: String, age: Int? }
+
+user: json.Decoder<User> = .{
+  decode: fn(value) {
+    .Ok(.{
+      name: try json.field("name", json.string()).decode(value),
+      age: try json.optional_field("age", json.int()).decode(value),
+    })
+  },
+}
+
+text := json.object([("name", .Str("Ada")), ("age", .Int(36))]).to_string()
+case json.parse(text).and_then(user.decode) {
+  .Ok(u) => println("${u.name}, ${u.age}"),
+  .Err(message) => println(message),             // for example: field 'age': expected int
+}
+```
+
+```tw
+pub type Json = { Null, Bool(Bool), Int(Int), Float(Float), Str(String), Array(Vector<Json>), Object(Dict<String, Json>) }
+pub type Decoder<A> = .{ decode: fn(Json) Result<A, String> }
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `json.parse(text)` | `fn(input: String) Result<Json, String>` | The value that a text stands for, or what is wrong and at which byte |
+| `.get(key)` | `fn(json: Json, key: String) Json?` | What an object has at this key, also if it is `null`. `.None` for a missing key, and for a value that is no object |
+| `.to_string()` | `fn(json: Json) String` | JSON in one line, without spaces. Infinite numbers and NaN become `null` |
+| `json.object(fields)` | `fn(fields: Vector<(String, Json)>) Json` | An object of its keys and values. Of equal keys, the last one counts |
+| `json.string()` | `fn() Decoder<String>` | Takes a string |
+| `json.int()` | `fn() Decoder<Int>` | Takes a number that is an `Int`. `1.0` and `1e3` are not |
+| `json.float()` | `fn() Decoder<Float>` | Takes any number |
+| `json.bool()` | `fn() Decoder<Bool>` | Takes `true` and `false` |
+| `json.raw()` | `fn() Decoder<Json>` | Takes any value, as it is |
+| `json.field(key, decoder)` | `fn<A>(key: String, da: Decoder<A>) Decoder<A>` | Takes an object, and decodes the value of a key that has to be there |
+| `json.optional_field(key, decoder)` | `fn<A>(key: String, da: Decoder<A>) Decoder<A?>` | The same, with `.None` for `null` or if the key is missing |
+| `json.index(i, decoder)` | `fn<A>(i: Int, da: Decoder<A>) Decoder<A>` | Takes an array, and decodes the item at this position |
+| `.list()` | `fn<A>(da: Decoder<A>) Decoder<Vector<A>>` | Takes an array, and decodes each item: `json.int().list()` |
+| `.dict()` | `fn<A>(da: Decoder<A>) Decoder<Dict<String, A>>` | Takes an object with any keys, and decodes each value |
+| `.nullable()` | `fn<A>(da: Decoder<A>) Decoder<A?>` | `.None` for `null` |
+| `.map(f)` | `fn<A, B>(da: Decoder<A>, f: fn(A) B) Decoder<B>` | Change the result |
+| `.and_then(f)` | `fn<A, B>(da: Decoder<A>, f: fn(A) Decoder<B>) Decoder<B>` | Choose with the result what decodes the same value again |
+| `json.one_of(decoders)` | `fn<A>(decoders: Vector<Decoder<A>>) Decoder<A>` | The first decoder that takes the value gives the result |
+| `json.succeed(value)` | `fn<A>(value: A) Decoder<A>` | This result for any value |
+| `json.fail(message)` | `fn<A>(message: String) Decoder<A>` | An error for any value, for rules of a program: `json.int().and_then(fn(n) { ... })` |
+
+It reads and writes what JavaScript does, with these differences:
+
+- A number that is written without a fraction and an exponent is an `Int`, exactly. One that does not fit is a `Float`, as all others.
+- Half of a surrogate pair, such as `"\ud834"`, is an error, since no `String` can hold it.
+- Objects keep the order of their keys, also of those that look like numbers.
+- Arrays and objects that are nested more than 512 levels deep are an error, because text from outside could use up the stack otherwise.
+
+`user.decode(value)` takes a value apart. It is the field of the decoder, so any function can be made a decoder, and one for a record is a function as `user` above. It stops at the first field that does not fit, and any decoder can be used inside of others:
+`json.field("users", user.list())`.
+
+### `@std.html`
+
+HTML as values. An element is a function, and so are a component and a layout. Attributes are methods.
+
+```tw
+use @std.html.{Html, a, li, text, ul}
+
+fn links(names: Vector<String>) Html {
+  ul(names.map(fn(name) { li([a([text(name)]).href("/users/${name}")]) })).class("list")
+}
+
+println(links(["ada", "<bob>"]).render())
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `html.text(s)` | `fn(s: String) Html` | A text, in which nothing is a tag |
+| `html.raw(s)` | `fn(s: String) Html` | HTML that is written as it is. This is the only way around escaping |
+| `html.fragment(children)` | `fn(children: Vector<Html>) Html` | Several pieces beside each other, without an element around them. `fragment([])` is nothing |
+| `html.element(name, children)` | `fn(name: String, children: Vector<Html>) Html` | An element without a function of its own, such as those of SVG. Traps if the name cannot be one |
+| `.attr(name, value)` | `fn(node: Html, name: String, value: String) Html` | Set an attribute. One that is there already gets the new value |
+| `.flag(name)` | `fn(node: Html, name: String) Html` | Set an attribute without a value, such as `checked` |
+| `.id(value)` / `.class(value)` / `.lang(value)` / `.href(value)` / `.rel(value)` / `.src(value)` / `.alt(value)` / `.name(value)` / `.value(value)` / `.placeholder(value)` / `.action(value)` / `.method(value)` / `.content(value)` | `fn(node: Html, value: String) Html` | The same as `.attr` with this name |
+| `.render()` | `fn(node: Html) String` | What a browser gets, for a part of a page |
+| `.render_document()` | `fn(page: Html) String` | The same after `<!DOCTYPE html>`, for a whole page |
+
+`opaque Html` has a function for every element of HTML that is in use, under its name: `div`, `h1`, `table`, and so on. They take their children as
+`Vector<Html>`. Those that cannot have any take nothing: `area`, `base`, `br`, `col`, `embed`, `hr`, `img`, `input`, `link`, `meta`, `source`, `track` and `wbr`.
+
+- Attributes that share their name with an element or a word of the language have no method: `.attr("title", "...")`, `.attr("type", "email")`, `.attr("for", "name")`.
+- Only elements have attributes. On a text or a fragment, `.attr` traps, and it does if the name cannot be one.
+- A link is escaped and not checked. One from outside can begin with `javascript:`.
+- What is in `script` and `style` is no text of HTML for a browser. Give it as `raw`, and never with input in it.
+
+### `@std.http`
+
+Requests and responses of HTTP, and a server. An app is a function from a request to a response, so a test calls it like this:
+
+```tw
+use @std.http
+use @std.http.{Handler}
+use @std.http.request
+use @std.http.router
+
+fn hello(name: String) Handler {
+  fn(_) { http.text("hello ${name}") }
+}
+
+app := router
+  .new()
+  .get("/", fn(_) { hello("you") })
+  .get("/hello/:name", fn(params) { hello(params.get("name").unwrap()) })
+  .handler()
+
+res := app(request.new(.Get, "/hello/Ada%20L"))
+println("${res.status}: ${res.body_text().unwrap()}")   // 200 OK: hello Ada L
+println(app(request.new(.Post, "/")).status)             // 405 Method Not Allowed
+```
+
+```tw fragment
+pub type Method = { Get, Head, Post, Put, Patch, Delete, Options, Other(String) }
+pub opaque type Headers
+pub type Request = .{ method: Method, path: String, query: String, headers: Headers, body: Vector<Byte> }
+pub type Body = { Empty, Bytes(Vector<Byte>), Stream(fn(Channel<Vector<Byte>>) Void) }
+pub type Response = .{ status: Status, headers: Headers, body: Body }
+pub type Handler = fn(Request) Response
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `http.text(body)` | `fn(body: String) Response` | 200 with a plain text |
+| `http.html(page)` | `fn(page: String) Response` | 200 with a page: `http.html(page.render_document())` |
+| `http.json(value)` | `fn(value: Json) Response` | 200 with a value as JSON |
+| `http.redirect(location)` | `fn(location: String) Response` | 303, after which the client asks for that address with `GET` |
+| `http.from_status(status)` | `fn(status: Status) Response` | A response with a status and no body, such as 204 |
+| `http.stream(content_type, produce)` | `fn(content_type: String, produce: fn(Channel<Vector<Byte>>) Void) Response` | 200 with a body that `produce` sends in pieces. It is done when it returns |
+
+**Serving.** `serve` is for a program that does nothing else, and `start` for all others and for tests.
+
+```tw fragment
+case http.serve(app, http.on_port(8080)) {
+  .Ok(_) => {},
+  .Err(e) => error("cannot serve: ${e}"),
+}
+```
+
+```tw fragment
+pub type Options = .{ host: String, port: Int, max_body: Int, max_connections: Int }
+pub type ServeError = { AddressInUse, PermissionDenied, Other(String) }
+pub opaque type Server
+pub type Shutdown = { AllDone, StillRunning(Int) }
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `http.on_port(port)` | `fn(port: Int) Options` | For programs on this machine only (127.0.0.1), a body of 1 MiB at most, and 1000 connections at the same time. 0 is any free port |
+| `http.serve(app, options)` | `fn(app: Handler, options: Options) Result<Void, ServeError>` | Serve clients until the program ends. It only returns if it cannot listen |
+| `http.start(app, options)` | `fn(app: Handler, options: Options) Result<Server, ServeError>` | Serve clients beside the rest of the program |
+| `.port()` | `fn(s: Server) Int` | The port that the server has |
+| `.stop()` | `fn(s: Server) Void` | Take no more clients. Silent connections and streams end at once, and a request that is worked on still gets its answer |
+| `.wait()` | `fn(s: Server) Shutdown` | Wait for the end after `stop`, at most about 10 seconds. `.StillRunning(n)` if so many handlers and streams run even then, because nothing can end them from outside |
+| `.to_string()` | `fn(e: ServeError) String` | A text for messages |
+
+- Every request gets a task of its own. If a handler traps, the client gets a plain 500, and the message goes to stderr.
+- The server decides about `Content-Length`, `Transfer-Encoding` and `Connection`, and leaves out what a handler says about them, except for `Connection: close`. A header that has a line break in it
+  is a 500 as well, because it could forge another one.
+- Every answer has the header `Date`, unless the handler set one.
+- `HEAD`, 204 and 304 get no body, and a stream is not even started for them.
+- A stream goes out piece by piece. When the client leaves, `send` gives `.Err(.Closed)`, but only at the next piece or the one after it. One that waits for something else should therefore send
+  something now and then.
+- There is no TLS and no HTTP/2. A proxy can do both.
+
+These are the limits. A program can only change those of `Options`, with `options.max_body = n`; `on_port` sets the values here.
+
+| What | Default | Beyond it |
+|------|---------|-----------|
+| Body of a request (`max_body`) | 1 MiB | 413 |
+| Connections at the same time (`max_connections`) | 1000 | New clients wait |
+| Request line and headers | 16 KiB | 431 |
+| Silence between two requests | 30 seconds | The connection is closed |
+| Time for a request to arrive | 20 seconds, and one more for each 1000 bytes that have come | 408 |
+| Time for a client to take an answer | 30 seconds for each 64 KiB | The connection is closed |
+| Handlers and streams after `stop` | 10 seconds | Their connections are closed, and `wait` returns |
+
+[examples/web](../examples/web) is a whole app with a page, a form, JSON and events.
+
+The types and their methods are in modules of their own. `@std.http` passes the types on, and methods work wherever a value is, so most programs do not
+import these.
+
+### `@std.http.request`
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `request.new(method, target)` | `fn(method: Method, target: String) Request` | A request without headers and body, for tests: `request.new(.Get, "/users?page=2")` |
+| `.with_header(name, value)` / `.add_header(name, value)` | `fn(req: Request, name: String, value: String) Request` | Replace every header of that name, or add one beside them |
+| `.with_body(bytes)` | `fn(req: Request, body: Vector<Byte>) Request` | Replace the body |
+| `.with_json(value)` | `fn(req: Request, value: Json) Request` | The body and the `Content-Type` of a client that sends JSON |
+| `.with_form(pairs)` | `fn(req: Request, pairs: Vector<(String, String)>) Request` | The same for a page that sends a form: `.with_form([("name", "Ada")])` |
+| `.segments()` | `fn(req: Request) Vector<String>?` | The path, split at `/` and then decoded. `/` is `[]`, and `/a/` is `["a", ""]`. `.None` if it cannot be decoded. A segment can be `..` or contain a `/` |
+| `.param(name)` | `fn(req: Request, name: String) String?` | The first value of this name in the query, decoded |
+| `.params()` | `fn(req: Request) Params?` | The whole query, decoded. `.None` if a part of it cannot be decoded |
+| `.body_text()` | `fn(req: Request) String?` | The body as text, `.None` if it is not UTF-8 |
+| `.form()` | `fn(req: Request) Params?` | The body as a form of a page. `.None` if it cannot be decoded |
+| `.body_json()` | `fn(req: Request) Result<Json, String>` | The body as JSON |
+
+`form` and `body_json` do not look at the header `Content-Type`.
+
+### `@std.http.response`
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `.with_status(status)` | `fn(res: Response, status: Status) Response` | Replace the status |
+| `.with_header(name, value)` | `fn(res: Response, name: String, value: String) Response` | Set a header, which replaces all of that name |
+| `.add_header(name, value)` | `fn(res: Response, name: String, value: String) Response` | Add a header, and keep others of that name |
+| `.body_text()` | `fn(res: Response) String?` | The body as text. `.None` for a stream, or if it is not UTF-8 |
+| `.body_json()` | `fn(res: Response) Result<Json, String>` | The body as JSON. `.Err` for a stream |
+
+### `@std.http.status`
+
+`Status` has a variant for every registered code, and `Other(Int)` for the rest: `.Ok`, `.NotFound`, `.ContentTooLarge`, `.InternalServerError`. Two are equal if their
+numbers are, so `Status.Other(404) == .NotFound`.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `status.from_int(n)` | `fn(n: Int) Status` | 404 is `.NotFound`, 799 is `.Other(799)`. A number that has a name is never in `Other` |
+| `.to_int()` | `fn(s: Status) Int` | `.NotFound` is 404 |
+| `.to_string()` | `fn(s: Status) String` | "404 Not Found", and only the number for a code without a name |
+| `.is_success()` | `fn(s: Status) Bool` | 200 to 299 |
+| `.is_redirect()` | `fn(s: Status) Bool` | 300 to 399 |
+| `.is_client_error()` | `fn(s: Status) Bool` | 400 to 499 |
+| `.is_server_error()` | `fn(s: Status) Bool` | 500 to 599 |
+
+### `@std.http.shutdown`
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `.to_string()` | `fn(s: Shutdown) String` | "all handlers and streams are done", or "2 handlers or streams still run" |
+
+### `@std.http.method`
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `method.from_string(name)` | `fn(name: String) Method` | "GET" is `.Get`. Upper and lower case differ, so "get" is `.Other("get")` |
+| `.to_string()` | `fn(m: Method) String` | `.Get` is "GET". Two methods are equal if these are |
+
+### `@std.http.headers`
+
+`opaque Headers` is a list of names with values. Names are compared without regard to case, and may occur several times. The order stays.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `headers.from(pairs)` | `fn(pairs: Vector<(String, String)>) Headers` | `headers.from([("Accept", "text/html")])` |
+| `.get(name)` | `fn(h: Headers, name: String) String?` | The first value of this name |
+| `.all(name)` | `fn(h: Headers, name: String) Vector<String>` | All of its values |
+| `.set(name, value)` | `fn(h: Headers, name: String, value: String) Headers` | Give the name this one value |
+| `.add(name, value)` | `fn(h: Headers, name: String, value: String) Headers` | Add one, and keep others of that name |
+| `.remove(name)` | `fn(h: Headers, name: String) Headers` | Without those of this name |
+| `.to_vector()` | `fn(h: Headers) Vector<(String, String)>` | Names and values as they were given |
+| `.to_string()` | `fn(h: Headers) String` | For logs: `Accept: text/html, Cookie: a` |
+
+### `@std.http.router`
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `router.new()` | `fn() Router` | Without any route |
+| `.get(path, make)` / `.post(path, make)` / `.put(path, make)` / `.patch(path, make)` / `.delete(path, make)` | `fn(r: Router, path: String, make: fn(Params) Handler) Router` | Add a route for this method. One for `GET` answers `HEAD` too |
+| `.route(method, path, make)` | `fn(r: Router, method: Method, path: String, make: fn(Params) Handler) Router` | The same for any method |
+| `.handler()` | `fn(r: Router) Handler` | The app. The first route that fits path and method answers. Otherwise the answer is 404, or 405 with `Allow` if the path has routes for other methods, or 400 if it cannot be decoded |
+
+- `/users/:id` fits `/users/7`, and neither `/users/` nor `/users/7/`. The parameter is decoded.
+- A route has a function from the parameters to a handler, so any middleware fits around the handler.
+- A path that cannot be right traps when the app is built: one without `/` at the start, or with a name that is missing or there twice.
+
+### `@std.http.params`
+
+`opaque Params` has names with their values, decoded: the open parts of a route, a query, or a form.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `.get(name)` | `fn(p: Params, name: String) String?` | The first value of this name |
+| `.all(name)` | `fn(p: Params, name: String) Vector<String>` | All of its values, for instance of checkboxes with one name |
+| `.to_vector()` | `fn(p: Params) Vector<(String, String)>` | Names and values in their order |
+| `.to_string()` | `fn(p: Params) String` | For logs: `id=7, tag=a` |
+| `params.from(pairs)` | `fn(pairs: Vector<(String, String)>) Params` | For tests: `params.from([("id", "7")])` |
+
+### `@std.http.parser`
+
+From the bytes of a connection to requests, without a connection. This is for servers. Other programs do not need it.
+
+```tw fragment
+pub type Limits = .{ head: Int, body: Int }
+pub type Incoming = .{ request: Request, stays_open: Bool, takes_chunks: Bool }
+pub type Step = { NeedsMore(Parser), SendContinue(Parser), Complete(Incoming, Parser), Refused(Status) }
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `parser.new(limits)` | `fn(limits: Limits) Parser` | The start of a connection. The limits are the most bytes of a head and of a body |
+| `.feed(bytes)` | `fn(p: Parser, bytes: Vector<Byte>) Parser` | Add what was read |
+| `.next()` | `fn(p: Parser) Step` | The next request, or what is missing for it. No bytes make it trap |
+| `.is_idle()` | `fn(p: Parser) Bool` | Whether nothing of a request is there |
+
+- `NeedsMore`: feed more, and ask again. `SendContinue`: the client waits for "100 Continue" before it sends the body. `Refused`: answer with this status, and close.
+- `opaque Parser` is a value, and looks at each byte once, however they are cut.
+- It takes HTTP/1.1 and 1.0, and refuses what could be read in more than one way: two lengths, a length and chunks, a space before a colon, line ends without `\r`, and any
+  `Transfer-Encoding` but `chunked`. Headers have to be UTF-8.
+- A head that is too large gets a 431, a body a 413 before it is read, and an unknown version a 505.
 
 ### `@std.view`
 
@@ -963,8 +1399,7 @@ materializer `to_vector` and the structural windowers `chunks` / `windows`
 | `.last()` | `fn<C: IndexRead<E>, E>(v: View<C>) Option<E>` | Last element, or `.None` if empty |
 | `.drop_first()` | `fn<C>(v: View<C>) View<C>` | Drop the first element (O(1), shares backing; total) |
 | `.drop_last()` | `fn<C>(v: View<C>) View<C>` | Drop the last element (O(1), shares backing; total) |
-| `.sub(a, b)` | `fn<C>(v: View<C>, a: Int, b: Int) View<C>` | Relative sub-window `[a, b)` (O(1), shares backing; total — endpoints clamp into `[0, len()]`, so out-of-range or reversed args yield a valid/empty window) |
-| `.slice(a, b)` | `fn<C>(v: View<C>, a: Int, b: Int) View<C>` | Alias for `.sub`; the `Sliceable` satisfier backing `v[a..b]` |
+| `.slice(a, b)` | `fn<C>(v: View<C>, a: Int, b: Int) View<C>` | Relative sub-window `[a, b)`, the same as `v[a..b]` (O(1), shares backing). Endpoints clamp into `[0, len()]`, so out-of-range or reversed ones give a smaller or an empty window |
 | `.to_vector()` | `fn<C: IndexRead<E>, E>(v: View<C>) Vector<E>` | Materialize the window into an owned `Vector` |
 | `.iter()` | `fn<C: IndexRead<E>, E>(v: View<C>) Iterator<E>` | Zero-copy iterator over the window, for lazy `iter()`-driven transformation chains |
 | `.fold(init, f)` | `fn<C: IndexRead<E>, E, B>(v: View<C>, init: B, f: fn(B, E) B) B` | Left-fold over the window |

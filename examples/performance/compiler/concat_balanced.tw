@@ -4,10 +4,10 @@
 // O(right operand) so a full level is O(n); post-RRB each concat is O(log n).
 //
 //   target/twk run examples/performance/compiler/concat_balanced.tw
-use @std.date
+use @std.time
 
 fn bench(n: Int) {
-  t0 := date.now()
+  t0 := time.now()
   chunks: Vector<Vector<Int>> = collect c in range(n / 8) {
     collect j in range(8) {
       c * 8 + j
@@ -31,7 +31,7 @@ fn bench(n: Int) {
     chunks = next
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${chunks[0].len()}")
 }
 

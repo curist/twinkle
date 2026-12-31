@@ -2,7 +2,7 @@
 //
 // A `View` is a backing plus a start/length window. It reaches elements through
 // the `IndexRead` access contract, so `at` is a direct read into the backing and
-// the window ops `drop_first` / `drop_last` / `sub` are O(1) — they only move the
+// the window ops `drop_first` / `drop_last` / `slice` are O(1) — they only move the
 // window and share the one backing. That makes two-ended and head/tail traversal
 // allocation-free, instead of the O(n^2) you get from repeated `slice`.
 use @std.view
@@ -56,7 +56,7 @@ full := view.from([10, 20, 30, 40, 50])
 show_window("full       ", full)
 show_window("drop_first ", full.drop_first())
 show_window("drop_last  ", full.drop_last())
-show_window("sub(1, 4)  ", full.sub(1, 4))
+show_window("slice(1, 4)", full.slice(1, 4))
 println("")
 println("== peeks and fold over a window ==")
 mid := full.drop_first().drop_last() // [20, 30, 40]
@@ -72,9 +72,5 @@ println("\"racecar\"        palindrome? ${is_palindrome("racecar")}") // windows
 // algorithm — `E` is recovered through the View's own backing bound.
 println("view of [9,8,9]  palindrome? ${is_palindrome(view.from([9, 8, 9]))}")
 println(
-  "sub(1,4) of [0,1,2,1,9]  palindrome? ${is_palindrome(
-    view
-      .from([0, 1, 2, 1, 9])
-      .sub(1, 4),
-  )}",
+  "slice(1,4) of [0,1,2,1,9]  palindrome? ${is_palindrome(view.from([0, 1, 2, 1, 9]).slice(1, 4))}",
 )

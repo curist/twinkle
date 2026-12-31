@@ -25,11 +25,6 @@ pub fn new_ord<T: Ord>() Heap<T> {
   new(fn(a: T, b: T) Order { a.compare(b) })
 }
 
-/// Heap of one value.
-pub fn singleton<T>(value: T, cmp: fn(T, T) Order) Heap<T> {
-  Heap.{ root: .Node(value, []), cmp, size: 1 }
-}
-
 /// Build a heap from a vector by inserting each element (O(n), since each
 /// pairing-heap insert is amortized O(1)).
 pub fn from_vector<T>(xs: Vector<T>, cmp: fn(T, T) Order) Heap<T> {

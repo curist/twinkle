@@ -61,7 +61,7 @@ NATIVE = [
                               ['build', 'cmd/main.tw', '--native', '--c-options', '-no-such-option']]),
 ]
 # In the repository itself, which none of them changes.
-LARGE = [['fmt', '--check'], ['ir', 'boot/lib/json.tw', '--opt']]
+LARGE = [['fmt', '--check'], ['ir', 'boot/stdlib/json.tw', '--opt']]
 # These need more memory than a container has.
 LARGEST = [['check'], ['lint'], ['lint', 'boot/tests/main.tw']]
 ASKED = ['hover', 'definition', 'typeDefinition', 'references', 'prepareRename', 'rename', 'documentHighlight', 'completion', 'signatureHelp']
@@ -79,11 +79,18 @@ def files_of(folder):
     return found
 
 
+def without_missing_names(said):
+    """What a command wrote, with one line for all names that LLVM's linker misses. It looks for them with several threads, lists
+    them in another order each time, and stops after some, so that two lists can even have different names."""
+    said, count = re.subn(rb'(?:^(?:ld\.lld|ld64\.lld): error: undefined .*\n(?:>>> .*\n)*\n*)+', b'the linker misses names\n', said, flags=re.M)
+    return re.sub(rb'^(?:ld\.lld|ld64\.lld): error: too many errors emitted.*\n', b'', said, flags=re.M) if count else said
+
+
 def run(command, folder, environment={}):
     p = subprocess.run(limited(command, LIMIT), cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, timeout=20 * LIMIT,
                        env={**os.environ, **environment})
     not_killed(p.returncode, command)
-    return {'prints': p.stdout, 'writes to stderr': p.stderr, 'ends with': p.returncode}
+    return {'prints': p.stdout, 'writes to stderr': without_missing_names(p.stderr), 'ends with': p.returncode}
 
 
 def differences(got, want):
@@ -309,6 +316,14 @@ def main():
 
         def large(line):
             return f'the compiler: {" ".join(line)}', differences(*(run([*command, *line], ROOT) for command in makers.values()))
+
+        if not args.names or 'missing names' in args.names:
+            one, other = (b'ld.lld: error: undefined symbol: %b\n>>> referenced by a.c:1\n>>>               a.o:(main)\n\n' % name for name in (b'f', b'g'))
+            more = b'ld.lld: error: too many errors emitted, stopping now\n'
+            lists = [b'before\n' + names + b'after\n' for names in (one + other, other + one, one + more)]
+            report('missing names in any order', [str(x) for x in map(without_missing_names, lists) if x != b'before\nthe linker misses names\nafter\n'])
+            other_error = b'ld.lld: error: unable to find library -lnone\n'
+            report('noticed: another error of the linker', [] if without_missing_names(other_error) == other_error else ['it is gone'])
 
         # A container has no compiler.
         there = not natively([])

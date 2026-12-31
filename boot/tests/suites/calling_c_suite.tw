@@ -1,11 +1,11 @@
 //! Blocks `extern "c"`: what may be declared, and what the rest of the program sees. Whether a declaration fits the
 //! header, and the calls themselves, are tested in tools/native/calls_check.py.
 
+use @std.json
 use @std.testing.assert
 use @std.testing as runner
 
 use compiler.parser
-use lib.json
 use tests.helpers.codegen_harness
 use tests.helpers.disk_project
 use tests.helpers.quick_fixes
@@ -188,11 +188,8 @@ fn ask(method: String, at: String) json.Json!String {
         method,
         params: .Some(
           json.object([
-            json.kv(
-              "textDocument",
-              json.object([json.kv("uri", .Str(quick_fixes.uri_of("main.tw")))]),
-            ),
-            json.kv("position", quick_fixes.position(lines.len() - 1, character)),
+            ("textDocument", json.object([("uri", .Str(quick_fixes.uri_of("main.tw")))])),
+            ("position", quick_fixes.position(lines.len() - 1, character)),
           ]),
         ),
       },
@@ -202,17 +199,17 @@ fn ask(method: String, at: String) json.Json!String {
 }
 
 fn test_hover() Void!String {
-  shown := try (try ask("textDocument/hover", "open(\"a\"")).decode(
-    json.field("contents", json.field("value", json.string())),
-  )
+  shown := try json
+    .field("contents", json.field("value", json.string()))
+    .decode(try ask("textDocument/hover", "open(\"a\""))
   try assert.equal(shown, "```twinkle\nfn open(path: String, flags: Int) (Int, Db?)\n```")
   .Ok
 }
 
 fn test_definition() Void!String {
   line := json.field("range", json.field("start", json.field("line", json.int())))
-  try assert.equal(try (try ask("textDocument/definition", "open(\"a\"")).decode(line), 2)
-  try assert.equal(try (try ask("textDocument/definition", "Db?) Bool")).decode(line), 1)
+  try assert.equal(try line.decode(try ask("textDocument/definition", "open(\"a\"")), 2)
+  try assert.equal(try line.decode(try ask("textDocument/definition", "Db?) Bool")), 1)
   .Ok
 }
 

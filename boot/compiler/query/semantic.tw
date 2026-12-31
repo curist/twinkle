@@ -359,7 +359,8 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
   }
 
   base := analyze.with_base_env(cur_cache)
-  resolved_out := runner.resolve(base.store, parsed, base.env)
+  numbered := runner.give_ids(base.store, parsed, base.env)
+  resolved_out := runner.resolve(numbered, parsed, base.env)
   cur_cache = resolved_out.store
   resolved := resolved_out.value
 

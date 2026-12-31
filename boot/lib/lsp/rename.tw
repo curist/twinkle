@@ -1,7 +1,8 @@
 //! LSP rendering for rename: builds a `WorkspaceEdit` from the edits of a rename.
 
+use @std.json
+
 use compiler.query.edit_check.{FileEdit}
-use lib.json
 use lib.lsp.range as lsp_range
 use lib.text.line_index
 
@@ -18,7 +19,7 @@ pub fn workspace_edit_response(edits: Vector<FileEdit>, index_for: fn(String) li
       .None => continue,
     }
     range := lsp_range.byte_range_to_lsp_range(idx, planned.span.start, planned.span.end)
-    edit := json.object([json.kv("range", range), json.kv("newText", .Str(planned.new_text))])
+    edit := json.object([("range", range), ("newText", .Str(planned.new_text))])
 
     existing := case by_uri[planned.uri] {
       .Some(es) => es,
@@ -31,8 +32,8 @@ pub fn workspace_edit_response(edits: Vector<FileEdit>, index_for: fn(String) li
   }
 
   change_pairs := collect uri in order {
-    json.kv(uri, json.array(by_uri[uri].unwrap_or([])))
+    (uri, json.Json.Array(by_uri[uri].unwrap_or([])))
   }
 
-  json.object([json.kv("changes", json.object(change_pairs))])
+  json.object([("changes", json.object(change_pairs))])
 }

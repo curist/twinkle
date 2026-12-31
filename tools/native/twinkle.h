@@ -15,6 +15,12 @@
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
 
+// All of C's library for all files, whatever they need. GNU's hides much of it otherwise, and musl and macOS do not, so
+// a file that forgets to ask would only fail with GNU's. This comes before the first header of the system.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 // The program that shows errors, boot/native_trace_renderer.tw, is a part of each program with traces, see
 // twinkle_trace.c. The compiler puts a prefix in front of its names. These here are the other ones that both
 // have. It never frees anything, and does without all that is for finding mistakes in a program. So its objects are

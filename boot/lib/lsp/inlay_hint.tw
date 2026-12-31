@@ -2,8 +2,9 @@
 //!
 //! Converts internal InlayHint results into LSP InlayHint[] JSON.
 
+use @std.json
+
 use compiler.query.inlay_hints as query_inlay_hints
-use lib.json
 use lib.text.line_index
 
 use .range.{position_to_json}
@@ -20,12 +21,12 @@ pub fn inlay_hint_response(index: line_index.LineIndex, hints: Vector<query_inla
   items := collect hint in hints {
     pos := index.byte_offset_to_position(hint.position, .Utf16)
     json.object([
-      json.kv("position", position_to_json(pos)),
-      json.kv("label", .Str(hint.label)),
-      json.kv("kind", .Int(hint_kind_to_int(hint.kind))),
-      json.kv("paddingLeft", .Bool(hint.kind == .TypeHint)),
-      json.kv("paddingRight", .Bool(hint.kind == .ParameterHint)),
+      ("position", position_to_json(pos)),
+      ("label", .Str(hint.label)),
+      ("kind", .Int(hint_kind_to_int(hint.kind))),
+      ("paddingLeft", .Bool(hint.kind == .TypeHint)),
+      ("paddingRight", .Bool(hint.kind == .ParameterHint)),
     ])
   }
-  json.array(items)
+  .Array(items)
 }

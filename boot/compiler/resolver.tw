@@ -642,6 +642,20 @@ pub fn register_type_entry(env: ResolvedEnv, entry: TypeEntry, preferred_name: S
   }
 }
 
+/// Adds a type of another module, or its definition if that was missing. A record inside of a variant is found by its name, such as
+/// `Shape.Rect`, and an own one must not become that of another `Shape`. So a name that is taken stays as it is.
+pub fn add_foreign_type(env: ResolvedEnv, entry: TypeEntry, name: String) ResolvedEnv {
+  before := env.type_index[name]
+  env = .register_type_entry(entry, name)
+
+  case before {
+    .Some(index) => env.type_index[name] = index,
+    .None => {},
+  }
+
+  env
+}
+
 pub fn bind_type(env: ResolvedEnv, name: String, tid: TypeId) ResolvedEnv {
   case env.find_type_entry_index(tid) {
     .Some(_) => {
@@ -789,9 +803,6 @@ pub fn has_function(env: ResolvedEnv, name: String) Bool {
 }
 
 pub type ResolveResult = .{ env: ResolvedEnv, diagnostics: Vector<diag.DiagKind> }
-
-/// The declarations of a module, and `ids` with the ids of its types.
-pub type DeclCollection = .{ result: ResolveResult, ids: TypeRegistry }
 
 fn all_exported_types(exports: ModuleExports) Vector<ExportedType> {
   exports.visible_types.concat(exports.support_types)
@@ -1109,6 +1120,47 @@ fn merge_exported_type(
 
 type ImportTypeRegistration = .{ env: ResolvedEnv, type_ids: Dict<Int, TypeId> }
 
+// `env` with the types of an interface that it does not have yet, each by the name that its own module gives it. Messages
+// show that name, whatever the importer calls the type.
+fn with_imported_types(env: ResolvedEnv, exports: ModuleExports) ResolvedEnv {
+  for exported in exports.all_exported_types() {
+    case exported.origin {
+      .Some(origin) => env = .with_unknown_type(exported.entry, exported.name, origin),
+      .None => {},
+    }
+  }
+
+  env
+}
+
+fn with_unknown_type(env: ResolvedEnv, entry: TypeEntry, name: String, origin: String) ResolvedEnv {
+  case env.find_type_entry_index(entry.id) {
+    .Some(i) => if env.types[i].def.is_some() {
+      return env
+    },
+    .None => {},
+  }
+
+  env.add_foreign_type(entry, name).set_type_origin(entry.id, origin)
+}
+
+/// The environments of modules that import each other, each with the types that any of them knows. Such a type can come with the result
+/// of a function that has none written down, and that is only found while they are checked.
+pub fn with_types_of_cycle(envs: Vector<ResolvedEnv>) Vector<ResolvedEnv> {
+  collect env in envs {
+    for other in envs {
+      for entry, i in other.types {
+        case other.type_origins[entry.id.id] {
+          .Some(origin) => env = .with_unknown_type(entry, other.type_names[i], origin),
+          .None => {},
+        }
+      }
+    }
+
+    env
+  }
+}
+
 fn register_imported_interface_types(
   env: ResolvedEnv,
   alias: String,
@@ -1116,6 +1168,7 @@ fn register_imported_interface_types(
   exports: ModuleExports,
   bind_visible_types: Bool,
 ) ImportTypeRegistration {
+  env = .with_imported_types(exports)
   type_ids := env.plan_export_type_ids(alias, exports)
   cur := env
 
@@ -1565,14 +1618,14 @@ pub fn has_top_level_statements(module: Module) Bool {
 }
 
 pub fn resolve(env: ResolvedEnv, module: Module) ResolveResult {
-  env.resolve_with_ids(module, type_registry.empty(0), "").result
+  ids := env.with_ids_of(module, env.with_ids_after(type_registry.empty(0)), "")
+  env.resolve_with_ids(module, ids, "")
 }
 
-/// Resolve the module at `path`. Its types keep the ids that they have in `ids`.
-pub fn resolve_with_ids(env: ResolvedEnv, module: Module, ids: TypeRegistry, path: String) DeclCollection {
+/// Resolve the module at `path`. `ids` has those of its types.
+pub fn resolve_with_ids(env: ResolvedEnv, module: Module, ids: TypeRegistry, path: String) ResolveResult {
   // Pass 1: collect declarations
-  collected := env.collect_declarations_from(module, ids, path)
-  p1 := collected.result
+  p1 := env.collect_declarations_from(module, ids, path)
 
   // Pass 2: resolve type references and function signatures
   p2 := p1.env.resolve_references(module, p1.diagnostics)
@@ -1582,7 +1635,7 @@ pub fn resolve_with_ids(env: ResolvedEnv, module: Module, ids: TypeRegistry, pat
     i
   }
   p3_diags := p2.env.detect_circular_aliases(all_types, p2.diagnostics)
-  .{ result: .{ env: p2.env, diagnostics: p3_diags }, ids: collected.ids }
+  .{ env: p2.env, diagnostics: p3_diags }
 }
 
 fn is_reserved_type_name(name: String) Bool {
@@ -1742,9 +1795,38 @@ fn unresolved_type_binding(env: ResolvedEnv, name: String) Bool {
   entry.def == .None
 }
 
-/// Collect the declarations of the module at `path`. A type that `ids` does not have yet gets the
-/// next id that neither `ids` nor `env` uses.
-pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegistry, path: String) DeclCollection {
+/// `ids`, which will not give an id to a new type that `env` has for another one.
+pub fn with_ids_after(env: ResolvedEnv, ids: TypeRegistry) TypeRegistry {
+  ids.next_id = .max(env.next_available_type_id())
+  ids
+}
+
+/// `ids` with an id for each type that the module at `path` declares, in the order of the declarations. A type that has one keeps
+/// it. `base` is what every module starts from.
+///
+/// This depends on the syntax tree alone. So all types of a program have their ids before the first module is resolved, and
+/// it does not matter in which order that happens.
+pub fn with_ids_of(base: ResolvedEnv, module: Module, ids: TypeRegistry, path: String) TypeRegistry {
+  for item in module.items {
+    names := case item {
+      .Type(decl) => [decl.name].concat(collect variant in decl.record_variants() {
+        decl.record_name(variant)
+      }),
+      .ExternType(decl) => [decl.name],
+      _ => continue,
+    }
+
+    // The others are errors, or have an id from the start.
+    if !is_reserved_type_name(names[0]) and !base.unresolved_type_binding(names[0]) {
+      ids = names.fold(ids, fn(all, name) { all.assign(path, name).registry })
+    }
+  }
+
+  ids
+}
+
+/// Collect the declarations of the module at `path`. `ids` has those of its types.
+pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegistry, path: String) ResolveResult {
   cur := env
   diags: Vector<diag.DiagKind> = []
   seen_types: Dict<String, Bool> = Dict.new()
@@ -1752,7 +1834,6 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
 
   // Types that the environment knew by their names, before this module was read.
   reserved: Vector<Int> = []
-  ids.next_id = .max(env.next_available_type_id())
 
   for item in module.items {
     case item {
@@ -1773,12 +1854,9 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
         diags = .append(duplicate_type(module, decl.name, decl.span))
       } else {
         seen_types[decl.name] = true
-        assigned := ids.assign(path, decl.name)
-        ids = assigned.registry
-        tid := assigned.id
         cur = .add_type(
           .{
-            id: tid,
+            id: ids.id_of(path, decl.name),
             arity: decl.type_params.len(),
             def: .None,
             span: decl.span,
@@ -1791,34 +1869,20 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
 
         // Pre-register synthesized record types for anonymous record variants.
         // Must happen after add_type so type_bindings is non-empty.
-        case decl.def {
-          .Sum(variants) => {
-            for variant in variants {
-              if variant.fields.len() == 1 {
-                case variant.fields[0].kind {
-                  .Record(_) => {
-                    display_name := "${decl.name}.${variant.name}"
-                    synthesized := ids.assign(path, display_name)
-                    ids = synthesized.registry
-                    cur = .register_type_entry(
-                      .{
-                        id: synthesized.id,
-                        arity: decl.type_params.len(),
-                        def: .None,
-                        span: variant.span,
-                        is_extern: false,
-                        c_pointer: .None,
-                        opaque_in: .None,
-                      },
-                      display_name,
-                    )
-                  },
-                  _ => {},
-                }
-              }
-            }
-          },
-          _ => {},
+        for variant in decl.record_variants() {
+          name := decl.record_name(variant)
+          cur = .register_type_entry(
+            .{
+              id: ids.id_of(path, name),
+              arity: decl.type_params.len(),
+              def: .None,
+              span: variant.span,
+              is_extern: false,
+              c_pointer: .None,
+              opaque_in: .None,
+            },
+            name,
+          )
         }
       },
       .Function(decl) => if seen_fns.has(decl.name) {
@@ -1858,12 +1922,9 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
         diags = .append(duplicate_type(module, decl.name, decl.span))
       } else {
         seen_types[decl.name] = true
-        assigned := ids.assign(path, decl.name)
-        ids = assigned.registry
-        tid := assigned.id
         cur = .add_type(
           .{
-            id: tid,
+            id: ids.id_of(path, decl.name),
             arity: 0,
             def: .None,
             span: decl.span,
@@ -1889,7 +1950,7 @@ pub fn collect_declarations_from(env: ResolvedEnv, module: Module, ids: TypeRegi
   cur.own_types = reserved.concat(collect i in env.types.len()..cur.types.len() {
     i
   })
-  .{ result: .{ env: cur, diagnostics: diags }, ids }
+  .{ env: cur, diagnostics: diags }
 }
 
 // ── Pass 2: Resolution ──────────────────────────────────────────────
@@ -2480,7 +2541,7 @@ fn resolve_type_def(env: ResolvedEnv, decl: TypeDecl) ResolveResult {
             }
             ResolvedField.{ name: field.name, ty }
           }
-          display_name := "${decl.name}.${variant.name}"
+          display_name := decl.record_name(variant)
           synth_tid := case env.type_index[display_name] {
             .Some(idx) => env.types[idx].id,
             .None => error("unreachable: synthesized type '${display_name}' not registered"),

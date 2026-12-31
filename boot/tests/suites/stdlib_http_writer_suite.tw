@@ -1,0 +1,216 @@
+//! `@std.http.writer`: what goes out for a response, and which responses cannot go out.
+
+use @std.http.headers
+use @std.http.parser.{Incoming}
+use @std.http.request
+use @std.http.writer
+use @std.http
+use @std.http.{Method, Response}
+use @std.testing.assert as assert
+use @std.testing as runner
+
+// The bytes with `|` for each line end, and what comes after them.
+fn sent(res: Response, method: Method, takes_chunks: Bool, stays_open: Bool) String {
+  incoming := Incoming.{ request: request.new(method, "/"), stays_open, takes_chunks }
+  case writer.message(res, incoming) {
+    .Ok(message) => {
+      text := String.from_utf8(message.bytes).unwrap().replace("\r\n", "|")
+      stream := case message.stream {
+        .Some(s) => if s.in_chunks {
+          " +chunks"
+        } else {
+          " +rest"
+        },
+        .None => "",
+      }
+      open := if message.stays_open {
+        " open"
+      } else {
+        ""
+      }
+      "${text}${stream}${open}"
+    },
+    .Err(why) => "cannot: ${why}",
+  }
+}
+
+fn got(res: Response) String {
+  sent(res, .Get, true, true)
+}
+
+fn plain(status: http.Status) Response {
+  .{ status, headers: headers.from([]), body: .Empty }
+}
+
+fn stream() Response {
+  http.stream("text/x", fn(_) {})
+}
+
+fn chunk(text: String) String {
+  String.from_utf8(writer.chunk(text.utf8_bytes())).unwrap()
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("@std.http.writer")
+    .test(
+      "a response with its length",
+      fn() {
+        try assert.equal(
+          got(http.text("hé")),
+          "HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 3||hé open",
+        )
+        try assert.equal(got(plain(.NotFound)), "HTTP/1.1 404 Not Found|Content-Length: 0|| open")
+        try assert.equal(
+          got(http.redirect("/a").add_header("Set-Cookie", "a").add_header("Set-Cookie", "b")),
+          "HTTP/1.1 303 See Other|Location: /a|Set-Cookie: a|Set-Cookie: b|Content-Length: 0|| open",
+        )
+
+        // The space after the number belongs there also if no name follows.
+        try assert.equal(got(plain(.Other(799))), "HTTP/1.1 799 |Content-Length: 0|| open")
+        try assert.equal(got(plain(.Other(404))), "HTTP/1.1 404 Not Found|Content-Length: 0|| open")
+        .Ok
+      },
+    )
+    .test(
+      "a stream goes out in chunks, or until the end for an old client",
+      fn() {
+        try assert.equal(
+          got(stream()),
+          "HTTP/1.1 200 OK|Content-Type: text/x|Transfer-Encoding: chunked|| +chunks open",
+        )
+        try assert.equal(
+          sent(stream(), .Get, false, true),
+          "HTTP/1.1 200 OK|Content-Type: text/x|Connection: close|| +rest",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "a client learns whether the connection stays open where it could think otherwise",
+      fn() {
+        res := plain(.Ok)
+        try assert.equal(
+          sent(res, .Get, true, false),
+          "HTTP/1.1 200 OK|Content-Length: 0|Connection: close||",
+        )
+        try assert.equal(
+          sent(res, .Get, false, true),
+          "HTTP/1.1 200 OK|Content-Length: 0|Connection: keep-alive|| open",
+        )
+        try assert.equal(
+          sent(res, .Get, false, false),
+          "HTTP/1.1 200 OK|Content-Length: 0|Connection: close||",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "HEAD has the headers of GET and no body",
+      fn() {
+        try assert.equal(
+          sent(http.text("hello"), .Head, true, true),
+          "HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 5|| open",
+        )
+        try assert.equal(
+          sent(stream(), .Head, true, true),
+          "HTTP/1.1 200 OK|Content-Type: text/x|Transfer-Encoding: chunked|| open",
+        )
+        try assert.equal(
+          sent(stream(), .Head, false, true),
+          "HTTP/1.1 200 OK|Content-Type: text/x|Connection: keep-alive|| open",
+        )
+
+        // A handler that made no body for it may not know the length, and none is better than a wrong one.
+        try assert.equal(sent(plain(.Ok), .Head, true, true), "HTTP/1.1 200 OK|| open")
+        .Ok
+      },
+    )
+    .test(
+      "statuses that never have a body",
+      fn() {
+        for res in [plain(.NoContent), http.text("x"), stream()] {
+          res = .with_status(.NoContent)
+          type_line := case res.headers.get("Content-Type") {
+            .Some(value) => "|Content-Type: ${value}",
+            .None => "",
+          }
+          try assert.equal(got(res), "HTTP/1.1 204 No Content${type_line}|| open")
+          try assert.equal(
+            got(res.with_status(.NotModified)),
+            "HTTP/1.1 304 Not Modified${type_line}|| open",
+          )
+        }
+        .Ok
+      },
+    )
+    .test(
+      "what belongs to the connection is up to the server",
+      fn() {
+        res := http
+          .text("abc")
+          .with_header("content-length", "7")
+          .add_header("Content-Length", "8")
+          .with_header("Transfer-Encoding", "gzip")
+          .with_header("Keep-Alive", "timeout=5")
+          .with_header("Connection", "upgrade")
+        try assert.equal(
+          got(res),
+          "HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 3||abc open",
+        )
+
+        // This one wish of a handler counts.
+        try assert.equal(
+          got(plain(.Ok).with_header("connection", "a, CLOSE")),
+          "HTTP/1.1 200 OK|Content-Length: 0|Connection: close||",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "a header that could be read as another one does not go out",
+      fn() {
+        for value in ["a\r\nX: b", "a\nb", "a\rb", "a\0b", "\x7f"] {
+          try assert.equal(
+            got(http.redirect(value)),
+            "cannot: the value of the header `Location` has a control character",
+          )
+        }
+        for name in ["", "a b", "a:", "a\r\nb", "é", " a", "a\n"] {
+          try assert.str_starts_with(
+            got(plain(.Ok).with_header(name, "x")),
+            "cannot: a header cannot have the name ",
+          )
+        }
+        try assert.equal(
+          got(plain(.Ok).with_header("X-!#$%&'*+.^_`|~9", "a\té: \"b\"")),
+          "HTTP/1.1 200 OK|X-!#$%&'*+.^_`|~9: a\té: \"b\"|Content-Length: 0|| open",
+        )
+        .Ok
+      },
+    )
+    .test(
+      "a status that is no answer does not go out",
+      fn() {
+        for n in [100, 101, 199, 0, -1, 99, 1000] {
+          try assert.equal(got(plain(.Other(n))), "cannot: ${n} is no status for an answer")
+        }
+        try assert.str_starts_with(got(plain(.Continue)), "cannot: 100 is")
+        try assert.str_starts_with(got(plain(.Other(200))), "HTTP/1.1 200 OK")
+        try assert.str_starts_with(got(plain(.Other(999))), "HTTP/1.1 999 ")
+        .Ok
+      },
+    )
+    .test(
+      "chunks",
+      fn() {
+        try assert.equal(chunk("abc"), "3\r\nabc\r\n")
+        try assert.equal(chunk("x".repeat(255)), "ff\r\n${"x".repeat(255)}\r\n")
+
+        // One without bytes would be the end of the body.
+        try assert.equal(chunk(""), "")
+        try assert.equal(String.from_utf8(writer.last_chunk()), .Some("0\r\n\r\n"))
+        .Ok
+      },
+    )
+}

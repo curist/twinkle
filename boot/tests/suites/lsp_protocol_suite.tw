@@ -1,7 +1,7 @@
+use @std.json
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use lib.json
 use lib.lsp.protocol
 
 pub fn suite() runner.Suite {
@@ -73,9 +73,9 @@ pub fn suite() runner.Suite {
       "make success response json",
       fn() {
         out := protocol.success_response(.IntId(7), .Str("ok"))
-        try assert.equal(try out.decode(json.field("jsonrpc", json.string())), "2.0")
-        try assert.equal(try out.decode(json.field("id", json.int())), 7)
-        try assert.equal(try out.decode(json.field("result", json.string())), "ok")
+        try assert.equal(try json.field("jsonrpc", json.string()).decode(out), "2.0")
+        try assert.equal(try json.field("id", json.int()).decode(out), 7)
+        try assert.equal(try json.field("result", json.string()).decode(out), "ok")
         .Ok
       },
     )
@@ -84,16 +84,16 @@ pub fn suite() runner.Suite {
       fn() {
         err := protocol.RpcError.{ code: -32601, message: "not found", data: .None }
         out := protocol.error_response(.NullId, err)
-        try assert.equal(try out.decode(json.field("jsonrpc", json.string())), "2.0")
+        try assert.equal(try json.field("jsonrpc", json.string()).decode(out), "2.0")
 
-        case try out.decode(json.field("id", json.raw())) {
+        case try json.field("id", json.raw()).decode(out) {
           .Null => {},
           _ => return .Err("expected null id"),
         }
 
-        error_obj := try out.decode(json.field("error", json.raw()))
-        try assert.equal(try error_obj.decode(json.field("code", json.int())), -32601)
-        try assert.equal(try error_obj.decode(json.field("message", json.string())), "not found")
+        error_obj := try json.field("error", json.raw()).decode(out)
+        try assert.equal(try json.field("code", json.int()).decode(error_obj), -32601)
+        try assert.equal(try json.field("message", json.string()).decode(error_obj), "not found")
         .Ok
       },
     )

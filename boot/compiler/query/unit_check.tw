@@ -1,0 +1,116 @@
+//! Checks a unit of a program, see `unit`.
+
+use @std.time
+
+use compiler.base_env.{add_internal_builtins}
+use compiler.query.analysis_diag.{type_name_snapshot, wrap_diags}
+use compiler.query.cycle_check.{check_cycle}
+use compiler.query.stage_runner.{new_typed}
+use compiler.query.unit.{MemberNames, Unit, UnitResult, reserved_name_diags, started}
+
+pub fn check_unit(unit: Unit) UnitResult {
+  t0 := time.now()
+  key := unit.key()
+  took := time.now() - t0
+  found := case key.and_then(fn(k) { unit.published_before(k) }) {
+    .Some(found) => found,
+    .None => if unit.is_cycle {
+      check_cycle(unit, key)
+    } else {
+      check_module(unit, key)
+    },
+  }
+
+  if unit.timed {
+    found.spent.timings.dep_hashes = took
+  }
+
+  found
+}
+
+fn check_module(unit: Unit, key: Int?) UnitResult {
+  done := started()
+  canonical := unit.members[0]
+  key := case key {
+    .Some(key) => key,
+    .None => {
+      // An import has errors. Nothing must be shown that depends on what it was before.
+      done.changes = [.Hide(canonical)]
+      return done.ends_with(.Rejected([]), [])
+    },
+  }
+  input := unit.discovered(canonical)
+  dep_plan := input.dep_plan
+  (env, now) := unit.build_import_env(done, dep_plan, canonical)
+  done = now
+  env.module_path = canonical
+
+  if dep_plan.is_internal {
+    env = add_internal_builtins(env)
+  }
+
+  unit.note(.Resolving, canonical)
+  reserved := reserved_name_diags(input.parsed, canonical, dep_plan.is_internal)
+
+  if reserved.len() > 0 {
+    done.changes = [.ForgetResolved(canonical)]
+    diags := wrap_diags(input.source, "resolve", reserved, type_name_snapshot(env))
+    return done.ends_with(.Rejected(diags), [])
+  }
+
+  runner := input.runner(canonical, key)
+  t_resolve := time.now()
+  resolved := runner
+    .resolved_before(unit.store)
+    .unwrap_or_else(fn() { runner.new_resolved(unit.store, input.parsed, env) })
+  done.changes = .append(.Resolved(runner, resolved))
+
+  if unit.timed {
+    done.spent.timings.resolve = time.now() - t_resolve
+  }
+
+  missing := unit.missing_imports(dep_plan)
+  names := MemberNames.{
+    path: canonical,
+    source: input.source,
+    env: resolved.env,
+    errors: missing.diags
+      .concat(unit.duplicate_imports(dep_plan, resolved.env))
+      .concat(missing.without_follow_ups(resolved.diagnostics)),
+    methods: resolved.env.own_methods(input.parsed.module).filter(fn(m) { m.imported }),
+    taken: [],
+  }
+
+  if names.errors.len() > 0 {
+    done.changes = .append(.ForgetTyped(canonical))
+    return done.ends_with(.Unresolved, [names])
+  }
+
+  t_check := time.now()
+  known := runner.typed_before(unit.store)
+  checked := known.unwrap_or_else(fn() { new_typed(input.parsed, resolved, unit.lint_mode) })
+  done.changes = .append(.Typed(runner, input.parsed, checked))
+
+  if unit.timed {
+    done.spent.timings.typecheck = time.now() - t_check
+
+    if known.is_none() {
+      done.spent = .with_check(checked.timing)
+    }
+  }
+
+  errors := if checked.diagnostics.len() > 0 {
+    checked.diagnostics
+  } else {
+    checked.follow_ups
+  }
+
+  if errors.len() > 0 {
+    done.changes = .append(.ForgetLowered(canonical))
+    errors = unit.with_private_members(dep_plan, errors)
+    diags := wrap_diags(input.source, "check", errors, type_name_snapshot(checked.env))
+    return done.ends_with(.IllTyped(diags), [names])
+  }
+
+  unit.publish_members(done, key, [names], [checked])
+}

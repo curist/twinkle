@@ -59,25 +59,60 @@ pub fn parse(runner: Runner, store: cache.Store, source: String, file_id: Int) S
   }
 }
 
+/// Gives ids to the types of a module that is resolved without others, in `base`.
+pub fn give_ids(
+  runner: Runner,
+  store: cache.Store,
+  module: cache.ParsedModule,
+  base: resolver.ResolvedEnv,
+) cache.Store {
+  ids := base.with_ids_after(store.type_registry)
+  store.type_registry = base.with_ids_of(module.module, ids, runner.path)
+  store
+}
+
 pub fn resolve(
   runner: Runner,
   store: cache.Store,
   module: cache.ParsedModule,
   env: resolver.ResolvedEnv,
 ) StageOut<resolver.ResolveResult> {
-  base_key := keys.resolve_key(runner.path, runner.source_hash, runner.deps_hash)
-  key := keys.with_context(base_key, runner.context_hash)
-  lookup := store.get_resolved(runner.path, key)
+  known := runner.resolved_before(store)
+  value := known.unwrap_or_else(fn() { runner.new_resolved(store, module, env) })
+  .{ store: runner.keep_resolved(store, value), value, cache_hit: known.is_some() }
+}
 
-  case lookup.value {
-    .Some(resolved) => .{ store: lookup.store, value: resolved, cache_hit: true },
-    .None => {
-      out := env.resolve_with_ids(module.module, lookup.store.type_registry, runner.path)
-      next := lookup.store.put_resolved(runner.path, key, out.result)
-      next.type_registry = out.ids
-      .{ store: next, value: out.result, cache_hit: false }
-    },
+/// What the names in the module meant before, if neither it nor what it imports has changed.
+pub fn resolved_before(runner: Runner, store: cache.Store) resolver.ResolveResult? {
+  store.get_resolved(runner.path, runner.resolve_key()).value
+}
+
+/// The store has ids for the types of the module.
+pub fn new_resolved(
+  runner: Runner,
+  store: cache.Store,
+  module: cache.ParsedModule,
+  env: resolver.ResolvedEnv,
+) resolver.ResolveResult {
+  env.resolve_with_ids(module.module, store.type_registry, runner.path)
+}
+
+/// Keeps `found`, and counts whether the store had it.
+pub fn keep_resolved(runner: Runner, store: cache.Store, found: resolver.ResolveResult) cache.Store {
+  lookup := store.get_resolved(runner.path, runner.resolve_key())
+
+  if lookup.value.is_some() {
+    lookup.store
+  } else {
+    lookup.store.put_resolved(runner.path, runner.resolve_key(), found)
   }
+}
+
+fn resolve_key(runner: Runner) Int {
+  keys.with_context(
+    keys.resolve_key(runner.path, runner.source_hash, runner.deps_hash),
+    runner.context_hash,
+  )
 }
 
 pub fn typecheck(
@@ -87,26 +122,41 @@ pub fn typecheck(
   resolved: resolver.ResolveResult,
   lint_mode: Bool,
 ) StageOut<checker.CheckResult> {
-  base_key := keys.typecheck_key(
-    runner.path,
-    runner.source_hash,
-    runner.deps_hash,
-    runner.is_internal,
-  )
-  key := keys.with_context(base_key, runner.context_hash)
-  lookup := store.get_typed(runner.path, key)
+  known := runner.typed_before(store)
+  value := known.unwrap_or_else(fn() { new_typed(module, resolved, lint_mode) })
+  .{ store: runner.keep_typed(store, module, value), value, cache_hit: known.is_some() }
+}
 
-  case lookup.value {
-    .Some(typed) => .{ store: lookup.store, value: typed, cache_hit: true },
-    .None => {
-      typed := body_needs.with_bodies(
-        module.module,
-        checker.check(module.module, resolved.env, lint_mode),
-      )
-      next := lookup.store.put_typed(runner.path, key, module, typed)
-      .{ store: next, value: typed, cache_hit: false }
-    },
+/// What the check of the module found before, if neither it nor what it imports has changed.
+pub fn typed_before(runner: Runner, store: cache.Store) checker.CheckResult? {
+  store.get_typed(runner.path, runner.typecheck_key()).value
+}
+
+pub fn new_typed(module: cache.ParsedModule, resolved: resolver.ResolveResult, lint_mode: Bool) checker.CheckResult {
+  body_needs.with_bodies(module.module, checker.check(module.module, resolved.env, lint_mode))
+}
+
+/// Keeps `found`, and counts whether the store had it.
+pub fn keep_typed(
+  runner: Runner,
+  store: cache.Store,
+  module: cache.ParsedModule,
+  found: checker.CheckResult,
+) cache.Store {
+  lookup := store.get_typed(runner.path, runner.typecheck_key())
+
+  if lookup.value.is_some() {
+    lookup.store
+  } else {
+    lookup.store.put_typed(runner.path, runner.typecheck_key(), module, found)
   }
+}
+
+fn typecheck_key(runner: Runner) Int {
+  keys.with_context(
+    keys.typecheck_key(runner.path, runner.source_hash, runner.deps_hash, runner.is_internal),
+    runner.context_hash,
+  )
 }
 
 /// The module as Core IR from before, if neither it nor what it imports has changed.

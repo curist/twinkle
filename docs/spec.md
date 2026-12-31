@@ -925,7 +925,10 @@ no ceremony. Without the exception, the same line would have to change when it i
 of a function or an arm, though the result type already says that no value is wanted. The price is
 that a forgotten result is not an error there. `twk lint` reports the ones that matter: a dropped
 `Result` or `Option` (`unused-must-use`), and a value that was computed without any effect
-(`unused-value`), in all of these places. If it is dropped on purpose, write `_ := f()`.
+(`unused-value`), in all of these places. If it is dropped on purpose, write `_ := f()`. Only the
+value of a `defer` is not reported by `unused-must-use`, since a `defer` cannot hand an error on to
+anybody: `defer fs.remove_all(dir)` is fine. In a deferred block, `if`, `case` or `cond` that is its last value,
+and its other statements are reported as elsewhere.
 
 ---
 
@@ -1281,8 +1284,9 @@ comparison: `"abc" < "abcd"` is `true`.
 
 **Character utilities:**
 
-* `String.char_code_at(s, i) Int` — byte value at byte offset `i` (alias for `Byte.to_int(s[i])`)
-* `String.from_char_code(n: Int) Option<String>` — ASCII code (0–127) → single-byte string; `None` otherwise
+* `s[i]` is the byte at the offset `i`, and `s[i].to_int()` its number
+* `String.from_byte(b: Byte) Option<String>` — an ASCII byte as a string; `None` for other bytes
+* `String.from_code_point(n: Int) Option<String>` — any Unicode code point as a string
 
 ---
 
@@ -1687,7 +1691,8 @@ if ready { handler = fn(n: Int) { n + 1 } }   // handler: fn(Int) Int
 ### `defer`
 
 `defer expr` schedules an expression to run when the **enclosing block** exits. It
-is a statement and produces no value; the deferred result is dropped (§7.10).
+is a statement and produces no value; the deferred result is dropped (§7.10). `twk lint` accepts
+that also for a `Result` or `Option`.
 
 ```tw fragment
 fn write_file(path: String, data: String) !IoError {
@@ -1791,7 +1796,9 @@ A cell can be shared between tasks (§15). `get` and `set` read and write the wh
 value. `update(f)` replaces the value by `f(value)` in one step, and returns the value
 that it stored. If another task changed the cell meanwhile, `f` is called again with
 the new value. **So `f` can run more than once**, and should only calculate: output,
-waiting, or a change to another cell or a buffer would happen again each time. A `get`
+waiting, or a change to another cell or a buffer would happen again each time. **Keep it
+short:** if others change the cell all the time, a function that takes long can be too late
+again and again. For long work let one task own the data and send it requests. A `get`
 followed by a `set` is two steps, and a change between them is lost. There is no step
 over two cells. What has to change together goes into one record in one cell.
 
@@ -2130,6 +2137,12 @@ What does not hold:
 * `Task.yield()` does not mean that all others have run when it returns, or that any
   of them has come to a certain place.
 * Which tasks run first, and how long, is not defined, and can differ each time.
+* A call into the system or of a C function that waits by itself, as opening or reading
+  a named pipe does, can hold up the others: on Wasm all of them, and in native programs
+  when as many tasks are in such calls as there are processors. If the call can only end
+  after another task has done something, the program can wait for ever, and this is not
+  reported as a deadlock. Time, standard input, connections and `proc.run` do not
+  count: there only the task waits.
 
 An error at the top level, or `proc.exit` there, ends the program at once, also in
 the middle of what other tasks do.

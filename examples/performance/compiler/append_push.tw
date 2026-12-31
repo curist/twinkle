@@ -4,17 +4,17 @@
 // the whole build is timed.
 //
 //   target/twk run examples/performance/compiler/append_push.tw
-use @std.date
+use @std.time
 
 fn bench(n: Int) {
-  t0 := date.now()
+  t0 := time.now()
   acc: Vector<Int> = []
 
   for i in range(n) {
     acc = .append(i)
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${acc[acc.len() - 1]}")
 }
 

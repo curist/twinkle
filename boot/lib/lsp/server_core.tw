@@ -3,15 +3,16 @@
 //! Transport code owns framing and I/O. This module owns protocol state and
 //! responses so server behavior can be tested without stdio.
 
-use @std.date
 use @std.fs
+use @std.json
 use @std.path
+use @std.time
 
 use compiler.fmt.formatter
 use compiler.imports
 use compiler.lexer
 use compiler.parser
-use compiler.query.analyze.{fixes_to_json}
+use compiler.query.analysis_diag.{fixes_to_json}
 use compiler.query.cache as query_cache
 use compiler.query.completion as query_completion
 use compiler.query.definition as query_definition
@@ -30,7 +31,6 @@ use compiler.query.semantic
 use compiler.query.semantic_tokens as query_semantic_tokens
 use compiler.query.signature_help as query_signature_help
 use compiler.query.workspace_symbols as query_workspace_symbols
-use lib.json
 use lib.lsp.client_capabilities
 use lib.lsp.client_capabilities.{ClientCapabilities}
 use lib.lsp.code_action as lsp_code_action
@@ -131,42 +131,39 @@ fn handle_request(state: State, req: protocol.Request) Step {
     "initialize" => {
       state.client = client_capabilities.from_initialize(req.params)
       result := json.object([
-        json.kv(
+        (
           "capabilities",
           json.object([
-            json.kv("positionEncoding", .Str("utf-16")),
-            json.kv(
+            ("positionEncoding", .Str("utf-16")),
+            (
               "textDocumentSync",
               json.object([
-                json.kv("openClose", .Bool(true)),
-                json.kv("change", .Int(2)),
-                json.kv("save", json.object([json.kv("includeText", .Bool(false))])),
+                ("openClose", .Bool(true)),
+                ("change", .Int(2)),
+                ("save", json.object([("includeText", .Bool(false))])),
               ]),
             ),
-            json.kv("hoverProvider", .Bool(true)),
-            json.kv("definitionProvider", .Bool(true)),
-            json.kv("typeDefinitionProvider", .Bool(true)),
-            json.kv("referencesProvider", .Bool(true)),
-            json.kv("renameProvider", json.object([json.kv("prepareProvider", .Bool(true))])),
-            json.kv("documentHighlightProvider", .Bool(true)),
-            json.kv("documentFormattingProvider", .Bool(true)),
-            json.kv(
-              "completionProvider",
-              json.object([json.kv("triggerCharacters", json.array([.Str(".")]))]),
-            ),
-            json.kv("codeActionProvider", state.client.code_action_provider()),
-            json.kv("documentSymbolProvider", .Bool(true)),
-            json.kv("workspaceSymbolProvider", .Bool(true)),
-            json.kv("inlayHintProvider", .Bool(true)),
-            json.kv("foldingRangeProvider", .Bool(true)),
-            json.kv("semanticTokensProvider", lsp_semantic_tokens.capability()),
-            json.kv(
+            ("hoverProvider", .Bool(true)),
+            ("definitionProvider", .Bool(true)),
+            ("typeDefinitionProvider", .Bool(true)),
+            ("referencesProvider", .Bool(true)),
+            ("renameProvider", json.object([("prepareProvider", .Bool(true))])),
+            ("documentHighlightProvider", .Bool(true)),
+            ("documentFormattingProvider", .Bool(true)),
+            ("completionProvider", json.object([("triggerCharacters", .Array([.Str(".")]))])),
+            ("codeActionProvider", state.client.code_action_provider()),
+            ("documentSymbolProvider", .Bool(true)),
+            ("workspaceSymbolProvider", .Bool(true)),
+            ("inlayHintProvider", .Bool(true)),
+            ("foldingRangeProvider", .Bool(true)),
+            ("semanticTokensProvider", lsp_semantic_tokens.capability()),
+            (
               "signatureHelpProvider",
-              json.object([json.kv("triggerCharacters", json.array([.Str("("), .Str(",")]))]),
+              json.object([("triggerCharacters", .Array([.Str("("), .Str(",")]))]),
             ),
           ]),
         ),
-        json.kv("serverInfo", json.object([json.kv("name", .Str("twinkle-lsp"))])),
+        ("serverInfo", json.object([("name", .Str("twinkle-lsp"))])),
       ])
       .{ state, outgoing: [req.id.success_response(result)] }
     },
@@ -806,7 +803,7 @@ fn handle_code_action(state: State, req: protocol.Request) Step {
     }
   }
 
-  .{ state, outgoing: [req.id.success_response(json.array(actions))] }
+  .{ state, outgoing: [req.id.success_response(.Array(actions))] }
 }
 
 // An action that was listed without its edit.
@@ -957,7 +954,7 @@ fn handle_document_symbol(state: State, req: protocol.Request) Step {
   }
   snap := case state.live_snapshot(doc, false) {
     .Some(s) => s,
-    .None => return state.no_snapshot_step(req, json.array([])),
+    .None => return state.no_snapshot_step(req, .Array([])),
   }
   state.query_cache = snap.cache
   symbols := query_document_symbols.document_symbols(snap)
@@ -980,7 +977,7 @@ fn handle_folding_range(state: State, req: protocol.Request) Step {
   }
   snap := case state.live_snapshot(doc, false) {
     .Some(s) => s,
-    .None => return state.no_snapshot_step(req, json.array([])),
+    .None => return state.no_snapshot_step(req, .Array([])),
   }
   state.query_cache = snap.cache
   ranges := query_folding_range.folding_ranges(snap)
@@ -1009,7 +1006,7 @@ fn handle_inlay_hint(state: State, req: protocol.Request) Step {
   }
   snap := case state.live_snapshot(doc, false) {
     .Some(s) => s,
-    .None => return state.no_snapshot_step(req, json.array([])),
+    .None => return state.no_snapshot_step(req, .Array([])),
   }
   state.query_cache = snap.cache
   hints := query_inlay_hints.inlay_hints(snap, range_start, range_end)
@@ -1024,19 +1021,19 @@ fn handle_semantic_tokens(state: State, req: protocol.Request) Step {
     .Ok(p) => p,
     .Err(_) => return .{
       state,
-      outgoing: [req.id.success_response(json.object([json.kv("data", json.array([]))]))],
+      outgoing: [req.id.success_response(json.object([("data", .Array([]))]))],
     },
   }
   doc := case state.documents.get(sem_params.text_document.uri) {
     .Some(d) => d,
     .None => return .{
       state,
-      outgoing: [req.id.success_response(json.object([json.kv("data", json.array([]))]))],
+      outgoing: [req.id.success_response(json.object([("data", .Array([]))]))],
     },
   }
   snap := case state.live_snapshot(doc, true) {
     .Some(s) => s,
-    .None => return state.no_snapshot_step(req, json.object([json.kv("data", json.array([]))])),
+    .None => return state.no_snapshot_step(req, json.object([("data", .Array([]))])),
   }
   state.query_cache = snap.cache
   tokens := query_semantic_tokens.semantic_tokens(snap)
@@ -1119,7 +1116,7 @@ fn handle_formatting(state: State, req: protocol.Request) Step {
 
   range := lsp_range.byte_range_to_lsp_range(doc.index, 0, doc.text.len())
   edit := lsp_code_action.text_edit(range, formatted)
-  .{ state, outgoing: [req.id.success_response(json.array([edit]))] }
+  .{ state, outgoing: [req.id.success_response(.Array([edit]))] }
 }
 
 fn position_offset(index: line_index.LineIndex, position: params.Position) Int? {
@@ -1135,7 +1132,7 @@ fn null_response_step(state: State, req: protocol.Request) Step {
 }
 
 fn empty_array_response_step(state: State, req: protocol.Request) Step {
-  .{ state, outgoing: [req.id.success_response(json.array([]))] }
+  .{ state, outgoing: [req.id.success_response(.Array([]))] }
 }
 
 // Analysis seed entry URIs for a project root. When `config.load` finds
@@ -1171,7 +1168,7 @@ fn project_root_for_document(file_path: String) String {
 }
 
 pub fn diagnostics_due(state: State) Bool {
-  state.diagnostics_pending and date.now() >= state.diagnostics_deadline_ms
+  state.diagnostics_pending and time.now() >= state.diagnostics_deadline_ms
 }
 
 pub fn publish_due_diagnostics(state: State) Step {
@@ -1188,7 +1185,7 @@ pub fn publish_due_diagnostics_with_progress(
   progress: ProgressSink?,
   is_outdated: fn() Bool,
 ) Step {
-  if !(state.diagnostics_pending and date.now() >= state.diagnostics_deadline_ms) {
+  if !(state.diagnostics_pending and time.now() >= state.diagnostics_deadline_ms) {
     return .{ state, outgoing: [] }
   }
 
@@ -1254,14 +1251,14 @@ fn mark_diagnostics_pending(state: State, tier: DiagTier, uri: String?) Step {
 
   case tier {
     .Parse => {
-      state.diagnostics_deadline_ms = date.now() + syntax_pause_ms
+      state.diagnostics_deadline_ms = time.now() + syntax_pause_ms
       case uri {
         .Some(u) => state.parse_dirty_uris[u] = true,
         .None => {},
       }
     },
-    .Edited => state.diagnostics_deadline_ms = date.now() + types_pause_ms,
-    .Full => state.diagnostics_deadline_ms = date.now(),
+    .Edited => state.diagnostics_deadline_ms = time.now() + types_pause_ms,
+    .Full => state.diagnostics_deadline_ms = time.now(),
   }
 
   .{ state, outgoing: [] }

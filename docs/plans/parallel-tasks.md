@@ -84,6 +84,8 @@ Built. How it works is in [the design](../design/parallel-tasks.md#5-scheduler),
   while it has the lock, or that uses something of the scheduler without it. `direct_check.py` makes each of these mistakes.
 - `parallel_check.py` runs real programs with one, three, eight and all threads, and with the thread sanitizer: calculations and channels, everything that waits outside, all ways to end, far more tasks than
   there is memory for, and random programs. The tests of the compiler run beside each other on all processors (`suite_check.py`).
+- `wake_model.py` tries all orders in which up to three threads can call each other, in a model of the loop and of waiting for the system. It found a thread that would have waited for ever: the last wait
+  ended while that thread made its pipe, without the lock. `wait_check.py` forces the same order on the real code. The model is a copy by hand, so it fails when the C functions change that it copies.
 - **One thread costs hardly more than before** where tasks calculate: a third of a percent more instructions in the benchmarks. A send or a receive has about 130 more, for taking and giving back the lock.
 - A short call of a C library costs about 245 more instructions in a program with tasks. [calling-c.md](../design/calling-c.md) has a proposal.
 - **Not measured yet:** the time. `tools/native/parallel_bench.py` does it, alone on the machine.

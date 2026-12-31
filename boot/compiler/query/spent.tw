@@ -1,0 +1,136 @@
+//! Where the time of an analysis goes, for `TWINKLE_TIMINGS`.
+
+use compiler.checker.{CheckTiming}
+
+pub type FrontendTimings = .{
+  load_source: Float,
+  parse: Float,
+  dep_hashes: Float,
+  import_merge: Float,
+  import_extend: Float,
+  import_lookup: Float,
+  import_module: Float,
+  import_selective: Float,
+  import_prelude: Float,
+  resolve: Float,
+  typecheck: Float,
+  check_setup: Float,
+  check_toplevel: Float,
+  check_bodies: Float,
+  check_finalize: Float,
+  publish: Float,
+}
+
+pub type ImportTiming = .{
+  ms: Float,
+  kind: String,
+  importer: String,
+  dependency: String,
+  export_entries: Int,
+}
+
+pub type FrontendCounts = .{
+  import_edges: Int,
+  import_module_edges: Int,
+  import_selective_edges: Int,
+  import_prelude_edges: Int,
+  import_export_entries: Int,
+  check_subst_size: Int,
+  check_type_map_entries: Int,
+}
+
+/// All of it: milliseconds, and how much there was to do.
+pub type Spent = .{
+  timings: FrontendTimings,
+  counts: FrontendCounts,
+  imports: Vector<ImportTiming>,
+}
+
+pub fn empty_timings() FrontendTimings {
+  .{
+    load_source: 0.0,
+    parse: 0.0,
+    dep_hashes: 0.0,
+    import_merge: 0.0,
+    import_extend: 0.0,
+    import_lookup: 0.0,
+    import_module: 0.0,
+    import_selective: 0.0,
+    import_prelude: 0.0,
+    resolve: 0.0,
+    typecheck: 0.0,
+    check_setup: 0.0,
+    check_toplevel: 0.0,
+    check_bodies: 0.0,
+    check_finalize: 0.0,
+    publish: 0.0,
+  }
+}
+
+pub fn empty_counts() FrontendCounts {
+  .{
+    import_edges: 0,
+    import_module_edges: 0,
+    import_selective_edges: 0,
+    import_prelude_edges: 0,
+    import_export_entries: 0,
+    check_subst_size: 0,
+    check_type_map_entries: 0,
+  }
+}
+
+pub fn nothing() Spent {
+  .{ timings: empty_timings(), counts: empty_counts(), imports: [] }
+}
+
+/// What a new check of a module took.
+pub fn with_check(spent: Spent, ct: CheckTiming) Spent {
+  t := spent.timings
+  t.check_setup = t.check_setup + ct.setup
+  t.check_toplevel = t.check_toplevel + ct.toplevel
+  t.check_bodies = t.check_bodies + ct.bodies
+  t.check_finalize = t.check_finalize + ct.finalize
+  c := spent.counts
+  c.check_subst_size = c.check_subst_size + ct.subst_size
+  c.check_type_map_entries = c.check_type_map_entries + ct.type_map_entries
+  spent.timings = t
+  spent.counts = c
+  spent
+}
+
+pub fn plus(a: Spent, b: Spent) Spent {
+  t := a.timings
+  u := b.timings
+  c := a.counts
+  d := b.counts
+  .{
+    timings: .{
+      load_source: t.load_source + u.load_source,
+      parse: t.parse + u.parse,
+      dep_hashes: t.dep_hashes + u.dep_hashes,
+      import_merge: t.import_merge + u.import_merge,
+      import_extend: t.import_extend + u.import_extend,
+      import_lookup: t.import_lookup + u.import_lookup,
+      import_module: t.import_module + u.import_module,
+      import_selective: t.import_selective + u.import_selective,
+      import_prelude: t.import_prelude + u.import_prelude,
+      resolve: t.resolve + u.resolve,
+      typecheck: t.typecheck + u.typecheck,
+      check_setup: t.check_setup + u.check_setup,
+      check_toplevel: t.check_toplevel + u.check_toplevel,
+      check_bodies: t.check_bodies + u.check_bodies,
+      check_finalize: t.check_finalize + u.check_finalize,
+      publish: t.publish + u.publish,
+    },
+    counts: .{
+      import_edges: c.import_edges + d.import_edges,
+      import_module_edges: c.import_module_edges + d.import_module_edges,
+      import_selective_edges: c.import_selective_edges + d.import_selective_edges,
+      import_prelude_edges: c.import_prelude_edges + d.import_prelude_edges,
+      import_export_entries: c.import_export_entries + d.import_export_entries,
+      check_subst_size: c.check_subst_size + d.check_subst_size,
+      check_type_map_entries: c.check_type_map_entries + d.check_type_map_entries,
+    },
+    imports: a.imports.concat(b.imports),
+  }
+}

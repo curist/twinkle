@@ -14,7 +14,7 @@ pub type Toolchain = .{
   /// For the files of the program: the same, and what somebody has chosen. The last ones win where they contradict
   /// each other.
   options: Vector<String>,
-  /// What clang calls the system that it compiles for.
+  /// The system that it compiles for: as somebody has named it, or else as clang calls it.
   system: String,
   /// Tells this compiler from every other one, also from a later one in the same place.
   identity: Vector<String>,
@@ -58,13 +58,15 @@ pub fn find(req: Request, folder: String) Result<Toolchain, String> {
     words: found.candidate.words,
     always: ["-std=gnu23"].concat(always),
     options: program_options(req),
-    system: "",
+    system: req.system,
     identity: found.identity,
   }
-  if req.system != "" {
+  if req.system == "" {
+    tools.system = (try output_of(tools.words.append("-dumpmachine"), folder)).trim()
+  } else {
+    // Not asked for: zig builds for `aarch64-linux-gnu.2.36`, but does not answer for a name with a version.
     tools.words = .concat(["-target", req.system])
   }
-  tools.system = (try output_of(tools.words.append("-dumpmachine"), folder)).trim()
 
   // On Linux the C library becomes a part of the program, which then runs on every distribution.
   if is_zig and req.system == "" and tools.system.contains("linux") {
@@ -157,15 +159,7 @@ fn output_of(words: Vector<String>, folder: String) Result<String, String> {
     } else {
       .Err("'${words.join(" ")}' ends with exit code ${done.exit_code}\n${done.stderr.trim()}")
     },
-    .Err(why) => .Err("'${words[0]}' cannot be started: ${why_not(why)}"),
-  }
-}
-
-pub fn why_not(why: proc.RunError) String {
-  case why {
-    .NotFound => "there is no such program",
-    .PermissionDenied => "permission denied",
-    .Other(message) => message,
+    .Err(why) => .Err("'${words[0]}' cannot be started: ${why}"),
   }
 }
 

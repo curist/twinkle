@@ -1,7 +1,6 @@
 // Where the stacks of tasks are and what is at their end, for task_check.py: a task finds its own `tw_state` from
 // its stack pointer, keeps what is in it while others run, and the room for objects goes from one to
 // the next. Ends with the first thing that is wrong, or prints `end`.
-#define _GNU_SOURCE // for MADV_HUGEPAGE
 #include "../twinkle_scheduler.h"
 #include <sys/mman.h>
 #include <unistd.h>

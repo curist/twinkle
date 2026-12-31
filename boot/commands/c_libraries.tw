@@ -8,7 +8,7 @@ use commands.common.{format_analysis_diags_with_env}
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.c_functions.{CFunction}
 use compiler.codegen.codegen
-use compiler.query.analyze.{AnalysisDiag, empty_type_names}
+use compiler.query.analysis_diag.{AnalysisDiag, empty_type_names}
 use lib.native.outside
 use lib.native.outside.{Outside}
 use lib.native.toolchain

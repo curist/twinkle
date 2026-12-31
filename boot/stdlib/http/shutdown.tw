@@ -1,0 +1,12 @@
+//! How a server ended.
+
+/// Nothing can end a handler or a stream from outside, so some can still run when the time for them is over. `StillRunning` has their number.
+pub type Shutdown = { AllDone, StillRunning(Int) }
+
+pub fn to_string(s: Shutdown) String {
+  case s {
+    .AllDone => "all handlers and streams are done",
+    .StillRunning(1) => "1 handler or stream still runs",
+    .StillRunning(n) => "${n} handlers or streams still run",
+  }
+}

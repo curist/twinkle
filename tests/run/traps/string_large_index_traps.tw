@@ -1,3 +1,4 @@
 // Expected trap: out of bounds
 
-println("${String.char_code_at("ab", 4294967297)}")
+s := "ab"
+println("${s[4294967297]}")

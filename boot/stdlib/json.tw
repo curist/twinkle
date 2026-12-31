@@ -1,9 +1,25 @@
-//! JSON value type, decoder combinators, parse, and stringify.
+//! JSON: values, from text and to text, and decoders that turn them into the types of a program.
 //!
-//! Decoder<A> is a thin record wrapper around fn(Json) Result<A, String>.
-//! Because it is transparent, users can write plain functions as decoders
-//! without any special wrapping — they just need to match the signature.
+//! ```tw
+//! use @std.json
+//!
+//! type User = .{ name: String, age: Int }
+//!
+//! user: json.Decoder<User> = .{
+//!   decode: fn(value) {
+//!     .Ok(.{
+//!       name: try json.field("name", json.string()).decode(value),
+//!       age: try json.field("age", json.int()).decode(value),
+//!     })
+//!   },
+//! }
+//! found := json.parse("[{\"name\": \"Ada\", \"age\": 36}]").and_then(user.list().decode)
+//! ```
+//!
+//! What JSON is, is taken literally (RFC 8259): no comments, no comma at the end, no line break in a string.
 
+/// Any value. An object keeps the order of its keys. `Int` is a number that is written without a fraction and an exponent, if it
+/// fits, and `Float` any other.
 pub type Json = {
   Null,
   Bool(Bool),
@@ -14,22 +30,25 @@ pub type Json = {
   Object(Dict<String, Json>),
 }
 
-pub type Decoder<A> = .{ run: fn(Json) Result<A, String> }
-
-pub type Field = .{ key: String, value: Json }
+/// Something that takes a value apart, and says in words what is wrong with one that does not fit.
+///
+/// Decoders are put together from smaller ones. The record is open, so any function can be one, as for the records of a program:
+/// `.{ decode: fn(value) { ... } }`.
+pub type Decoder<A> = .{ decode: fn(Json) Result<A, String> }
 
 fn make<A>(f: fn(Json) Result<A, String>) Decoder<A> {
-  .{ run: f }
+  .{ decode: f }
 }
 
 type ParseResult<A> = .{ value: A, next: Int }
 
-// ---------------------------------------------------------------------------
-// Parse
-// ---------------------------------------------------------------------------
+/// The value that a text stands for. An error names the place, counted in bytes from 0.
+///
+/// Of several equal keys in one object, the last one counts. Half of a surrogate pair (`"\ud834"`) is an error, since no `String` can hold it. So is
+/// text that is nested more than 512 levels deep.
 pub fn parse(input: String) Result<Json, String> {
   start := skip_ws(input, 0)
-  parsed := try parse_value(input, start)
+  parsed := try parse_value(input, start, 512)
   end := skip_ws(input, parsed.next)
 
   if end != input.len() {
@@ -37,11 +56,6 @@ pub fn parse(input: String) Result<Json, String> {
   } else {
     .Ok(parsed.value)
   }
-}
-
-pub fn parse_decode<A>(input: String, da: Decoder<A>) Result<A, String> {
-  value := try parse(input)
-  value.decode(da)
 }
 
 fn skip_ws(input: String, i: Int) Int {
@@ -54,7 +68,8 @@ fn skip_ws(input: String, i: Int) Int {
   j
 }
 
-fn parse_value(input: String, i: Int) Result<ParseResult<Json>, String> {
+// `room` is how many arrays and objects may still be inside each other here. Without a limit, a text from outside could use up the stack.
+fn parse_value(input: String, i: Int, room: Int) Result<ParseResult<Json>, String> {
   j := skip_ws(input, i)
 
   if j >= input.len() {
@@ -62,15 +77,15 @@ fn parse_value(input: String, i: Int) Result<ParseResult<Json>, String> {
   }
 
   case input[j] {
-    'n' => parse_null(input, j),
-    't' => parse_true(input, j),
-    'f' => parse_false(input, j),
+    'n' => parse_word(input, j, "null", .Null),
+    't' => parse_word(input, j, "true", .Bool(true)),
+    'f' => parse_word(input, j, "false", .Bool(false)),
     '"' => {
       s := try parse_json_string(input, j)
       .Ok(.{ value: Json.Str(s.value), next: s.next })
     },
-    '[' => parse_array(input, j),
-    '{' => parse_object(input, j),
+    '[' => parse_array(input, j, room),
+    '{' => parse_object(input, j, room),
     _ => if input[j] == '-' or input[j].is_digit() {
       parse_number(input, j)
     } else {
@@ -79,33 +94,15 @@ fn parse_value(input: String, i: Int) Result<ParseResult<Json>, String> {
   }
 }
 
-fn starts_with_at(input: String, i: Int, text: String) Bool {
-  end := i + text.len()
-  end <= input.len() and input.slice(i, end) == text
-}
-
-fn parse_null(input: String, i: Int) Result<ParseResult<Json>, String> {
-  if starts_with_at(input, i, "null") {
-    .Ok(.{ value: Json.Null, next: i + 4 })
-  } else {
-    .Err("expected null at ${i}")
+fn parse_word(input: String, i: Int, word: String, value: Json) Result<ParseResult<Json>, String> {
+  for byte, k in word {
+    // Not with `slice`, which cannot end inside a letter of several bytes.
+    if input.get(i + k) != .Some(byte) {
+      return .Err("expected ${word} at ${i}")
+    }
   }
-}
 
-fn parse_true(input: String, i: Int) Result<ParseResult<Json>, String> {
-  if starts_with_at(input, i, "true") {
-    .Ok(.{ value: Json.Bool(true), next: i + 4 })
-  } else {
-    .Err("expected true at ${i}")
-  }
-}
-
-fn parse_false(input: String, i: Int) Result<ParseResult<Json>, String> {
-  if starts_with_at(input, i, "false") {
-    .Ok(.{ value: Json.Bool(false), next: i + 5 })
-  } else {
-    .Err("expected false at ${i}")
-  }
+  .Ok(.{ value, next: i + word.len() })
 }
 
 fn parse_number(input: String, i: Int) Result<ParseResult<Json>, String> {
@@ -160,16 +157,18 @@ fn parse_number(input: String, i: Int) Result<ParseResult<Json>, String> {
 
   text := input.slice(i, j)
 
-  if has_float_part {
-    case Float.from_string(text) {
-      .Some(f) => .Ok(.{ value: Json.Float(f), next: j }),
-      .None => .Err("invalid float at ${i}"),
-    }
+  whole: Int? = if has_float_part {
+    .None
   } else {
-    case Int.from_string(text) {
-      .Some(n) => .Ok(.{ value: Json.Int(n), next: j }),
-      .None => .Err("invalid int at ${i}"),
-    }
+    Int.from_string(text)
+  }
+
+  case whole {
+    .Some(n) => .Ok(.{ value: Json.Int(n), next: j }),
+    .None => case Float.from_string(text) {
+      .Some(f) => .Ok(.{ value: Json.Float(f), next: j }),
+      .None => .Err("invalid number at ${i}"),
+    },
   }
 }
 
@@ -312,7 +311,11 @@ fn code_point_string(code: Int) String {
   }
 }
 
-fn parse_array(input: String, i: Int) Result<ParseResult<Json>, String> {
+fn parse_array(input: String, i: Int, room: Int) Result<ParseResult<Json>, String> {
+  if room == 0 {
+    return .Err("nested too deeply at ${i}")
+  }
+
   items: Vector<Json> = []
   j := skip_ws(input, i + 1)
 
@@ -321,7 +324,7 @@ fn parse_array(input: String, i: Int) Result<ParseResult<Json>, String> {
   }
 
   for true {
-    item := try parse_value(input, j)
+    item := try parse_value(input, j, room - 1)
     items = .append(item.value)
     j = skip_ws(input, item.next)
 
@@ -349,7 +352,11 @@ fn parse_array(input: String, i: Int) Result<ParseResult<Json>, String> {
   .Err("unreachable")
 }
 
-fn parse_object(input: String, i: Int) Result<ParseResult<Json>, String> {
+fn parse_object(input: String, i: Int, room: Int) Result<ParseResult<Json>, String> {
+  if room == 0 {
+    return .Err("nested too deeply at ${i}")
+  }
+
   obj: Dict<String, Json> = Dict.new()
   j := skip_ws(input, i + 1)
 
@@ -369,7 +376,7 @@ fn parse_object(input: String, i: Int) Result<ParseResult<Json>, String> {
       return .Err("expected ':' after object key at ${j}")
     }
 
-    value := try parse_value(input, j + 1)
+    value := try parse_value(input, j + 1, room - 1)
     obj[key.value] = value.value
     j = skip_ws(input, value.next)
 
@@ -397,36 +404,25 @@ fn parse_object(input: String, i: Int) Result<ParseResult<Json>, String> {
   .Err("unreachable")
 }
 
-// ---------------------------------------------------------------------------
-// Construction helpers
-// ---------------------------------------------------------------------------
-pub fn kv(key: String, value: Json) Field {
-  .{ key, value }
-}
-
-pub fn object(fields: Vector<Field>) Json {
+/// `json.object([("id", .Int(7)), ("tags", .Array([]))])`. Of several equal keys, the last one counts.
+pub fn object(fields: Vector<(String, Json)>) Json {
   obj: Dict<String, Json> = Dict.new()
 
-  for field in fields {
-    obj[field.key] = field.value
+  for (key, value) in fields {
+    obj[key] = value
   }
 
   .Object(obj)
 }
 
-pub fn array(items: Vector<Json>) Json {
-  .Array(items)
-}
-
-// ---------------------------------------------------------------------------
-// Primitives
-// ---------------------------------------------------------------------------
+/// Takes any value, as it is.
 pub fn raw() Decoder<Json> {
   make(fn(json: Json) Result<Json, String> {
     .Ok(json)
   })
 }
 
+/// Takes a string.
 pub fn string() Decoder<String> {
   make(fn(json: Json) Result<String, String> {
     case json {
@@ -436,6 +432,7 @@ pub fn string() Decoder<String> {
   })
 }
 
+/// Takes a number that is an `Int`. `1.0` and `1e3` are not: they were written as other numbers.
 pub fn int() Decoder<Int> {
   make(fn(json: Json) Result<Int, String> {
     case json {
@@ -445,6 +442,7 @@ pub fn int() Decoder<Int> {
   })
 }
 
+/// Takes `true` and `false`.
 pub fn bool() Decoder<Bool> {
   make(fn(json: Json) Result<Bool, String> {
     case json {
@@ -454,6 +452,7 @@ pub fn bool() Decoder<Bool> {
   })
 }
 
+/// Takes any number.
 pub fn float() Decoder<Float> {
   make(fn(json: Json) Result<Float, String> {
     case json {
@@ -464,79 +463,46 @@ pub fn float() Decoder<Float> {
   })
 }
 
-// Always succeed with a constant, ignoring the Json value.
+/// Gives `value`, whatever it is given.
 pub fn succeed<A>(value: A) Decoder<A> {
   make(fn(_: Json) {
     .Ok(value)
   })
 }
 
-// Always fail with a message.
+/// Refuses everything, with this message. Together with `and_then` it is for rules of a program.
 pub fn fail<A>(message: String) Decoder<A> {
   make(fn(_: Json) {
     .Err(message)
   })
 }
 
-// ---------------------------------------------------------------------------
-// Transform
-// ---------------------------------------------------------------------------
-pub fn map<A, B>(f: fn(A) B, da: Decoder<A>) Decoder<B> {
+/// Decodes, and changes the result.
+pub fn map<A, B>(da: Decoder<A>, f: fn(A) B) Decoder<B> {
   make(fn(json: Json) {
-    case da.run(json) {
+    case da.decode(json) {
       .Ok(a) => .Ok(f(a)),
       .Err(e) => .Err(e),
     }
   })
 }
 
-pub fn map2<A, B, C>(f: fn(A, B) C, da: Decoder<A>, db: Decoder<B>) Decoder<C> {
+/// Decodes, and chooses with the result what decodes the same value again.
+pub fn and_then<A, B>(da: Decoder<A>, f: fn(A) Decoder<B>) Decoder<B> {
   make(fn(json: Json) {
-    case da.run(json) {
+    case da.decode(json) {
       .Err(e) => .Err(e),
-      .Ok(a) => case db.run(json) {
-        .Err(e) => .Err(e),
-        .Ok(b) => .Ok(f(a, b)),
-      },
+      .Ok(a) => f(a).decode(json),
     }
   })
 }
 
-pub fn map3<A, B, C, D>(f: fn(A, B, C) D, da: Decoder<A>, db: Decoder<B>, dc: Decoder<C>) Decoder<D> {
-  make(fn(json: Json) {
-    case da.run(json) {
-      .Err(e) => .Err(e),
-      .Ok(a) => case db.run(json) {
-        .Err(e) => .Err(e),
-        .Ok(b) => case dc.run(json) {
-          .Err(e) => .Err(e),
-          .Ok(c) => .Ok(f(a, b, c)),
-        },
-      },
-    }
-  })
-}
-
-// Chain: decode a, then use the decoded value to pick the next decoder.
-// The second decoder still runs against the same original json.
-pub fn and_then<A, B>(f: fn(A) Decoder<B>, da: Decoder<A>) Decoder<B> {
-  make(fn(json: Json) {
-    case da.run(json) {
-      .Err(e) => .Err(e),
-      .Ok(a) => f(a).run(json),
-    }
-  })
-}
-
-// ---------------------------------------------------------------------------
-// Structure
-// ---------------------------------------------------------------------------
-// Decode a required object field.
+/// Takes an object, and decodes the value of this key. It has to be there.
 pub fn field<A>(key: String, da: Decoder<A>) Decoder<A> {
   make(fn(json: Json) {
     case json {
       .Object(obj) => case obj[key] {
-        .Some(value) => case da.run(value) {
+        .Some(value) => case da.decode(value) {
           .Ok(a) => .Ok(a),
           .Err(e) => .Err("field '${key}': ${e}"),
         },
@@ -547,14 +513,14 @@ pub fn field<A>(key: String, da: Decoder<A>) Decoder<A> {
   })
 }
 
-// Decode an optional field: missing or null both become None.
+/// The same for a key that may be missing. That and `null` give `.None`.
 pub fn optional_field<A>(key: String, da: Decoder<A>) Decoder<A?> {
   make(fn(json: Json) {
     case json {
       .Object(obj) => case obj[key] {
         .None => .Ok(.None),
         .Some(.Null) => .Ok(.None),
-        .Some(value) => case da.run(value) {
+        .Some(value) => case da.decode(value) {
           .Ok(a) => .Ok(.Some(a)),
           .Err(e) => .Err("field '${key}': ${e}"),
         },
@@ -564,7 +530,7 @@ pub fn optional_field<A>(key: String, da: Decoder<A>) Decoder<A?> {
   })
 }
 
-// Decode an array element by index.
+/// Takes an array, and decodes the item at this position.
 pub fn index<A>(i: Int, da: Decoder<A>) Decoder<A> {
   make(fn(json: Json) {
     case json {
@@ -573,7 +539,7 @@ pub fn index<A>(i: Int, da: Decoder<A>) Decoder<A> {
           return .Err("index ${i} out of bounds (length ${arr.len()})")
         }
 
-        case da.run(arr[i]) {
+        case da.decode(arr[i]) {
           .Ok(a) => .Ok(a),
           .Err(e) => .Err("index ${i}: ${e}"),
         }
@@ -583,12 +549,12 @@ pub fn index<A>(i: Int, da: Decoder<A>) Decoder<A> {
   })
 }
 
-// Decode an optional value: null becomes None.
+/// Gives `.None` for `null`, and decodes anything else.
 pub fn nullable<A>(da: Decoder<A>) Decoder<A?> {
   make(fn(json: Json) {
     case json {
       .Null => .Ok(.None),
-      _ => case da.run(json) {
+      _ => case da.decode(json) {
         .Ok(a) => .Ok(.Some(a)),
         .Err(e) => .Err(e),
       },
@@ -596,7 +562,7 @@ pub fn nullable<A>(da: Decoder<A>) Decoder<A?> {
   })
 }
 
-// Decode every element of a JSON array.
+/// Takes an array, and decodes each item.
 pub fn list<A>(da: Decoder<A>) Decoder<Vector<A>> {
   make(fn(json: Json) {
     case json {
@@ -604,7 +570,7 @@ pub fn list<A>(da: Decoder<A>) Decoder<Vector<A>> {
         out: Vector<A> = []
 
         for item, i in arr {
-          case da.run(item) {
+          case da.decode(item) {
             .Ok(a) => out = .append(a),
             .Err(e) => return .Err("index ${i}: ${e}"),
           }
@@ -617,7 +583,7 @@ pub fn list<A>(da: Decoder<A>) Decoder<Vector<A>> {
   })
 }
 
-// Decode every value of a JSON object, preserving the original keys.
+/// Takes an object with any keys, and decodes each value.
 pub fn dict<A>(da: Decoder<A>) Decoder<Dict<String, A>> {
   make(fn(json: Json) { json.decode_dict_values(da) })
 }
@@ -633,7 +599,7 @@ fn decode_dict_values<A>(json: Json, da: Decoder<A>) Result<Dict<String, A>, Str
           .None => Json.Null,
         }
 
-        case da.run(value) {
+        case da.decode(value) {
           .Ok(a) => out[key] = a,
           .Err(e) => return .Err("key '${key}': ${e}"),
         }
@@ -645,13 +611,13 @@ fn decode_dict_values<A>(json: Json, da: Decoder<A>) Result<Dict<String, A>, Str
   }
 }
 
-// Try each decoder in order; return first success.
+/// Tries the decoders in turn. The first that takes the value gives the result.
 pub fn one_of<A>(decoders: Vector<Decoder<A>>) Decoder<A> {
   make(fn(json: Json) {
     i := 0
 
     for i < decoders.len() {
-      case decoders[i].run(json) {
+      case decoders[i].decode(json) {
         .Ok(a) => return .Ok(a),
         .Err(_) => {},
       }
@@ -663,18 +629,17 @@ pub fn one_of<A>(decoders: Vector<Decoder<A>>) Decoder<A> {
   })
 }
 
-// ---------------------------------------------------------------------------
-// Run
-// ---------------------------------------------------------------------------
-pub fn decode<A>(json: Json, da: Decoder<A>) Result<A, String> {
-  da.run(json)
+/// What an object has at this key, also if it is `null`. `.None` if it has no such key, or if the value is no object.
+pub fn get(json: Json, key: String) Json? {
+  case json {
+    .Object(obj) => obj[key],
+    _ => .None,
+  }
 }
 
-// ---------------------------------------------------------------------------
-// Encode (stringify)
-// ---------------------------------------------------------------------------
-// to_string satisfies the Stringify contract, enabling Json values in
-// string interpolation ("value=${json}") and generic stringification.
+/// JSON in one line, without spaces. It also makes `"${value}"` work.
+///
+/// JSON has no infinite numbers and no NaN. They become `null`, as in JavaScript.
 pub fn to_string(json: Json) String {
   case json {
     .Null => "null",
@@ -684,7 +649,12 @@ pub fn to_string(json: Json) String {
       "false"
     },
     .Int(n) => n.to_string(),
-    .Float(f) => f.to_string(),
+    // As in JavaScript, since JSON has no word for them.
+    .Float(f) => if f.is_finite() {
+      f.to_string()
+    } else {
+      "null"
+    },
     .Str(s) => quote_string(s),
     .Array(arr) => {
       if arr.len() == 0 {
@@ -722,15 +692,7 @@ pub fn to_string(json: Json) String {
   }
 }
 
-// stringify is a conventional alias for to_string (mirrors JSON.stringify).
-pub fn stringify(json: Json) String {
-  json.to_string()
-}
-
 fn quote_string(s: String) String {
-  // Build the escaped content as bytes, then decode once at the end.
-  // Byte.to_string() returns a decimal integer, not a char, so we collect
-  // raw bytes and convert the whole buffer via String.from_utf8.
   buf: Vector<Byte> = []
 
   for b in s.utf8_bytes() {

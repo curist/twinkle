@@ -43,8 +43,6 @@ fn frame_at(offset: Int) Frame {
   }
 }
 
-// Stable `/tmp` root (not the session scratchpad) so the fixture works on
-// any machine/session, matching lsp_definition_suite.tw's precedent.
 source_root: String = own_folder.of("symbolicate")
 
 pub fn suite() runner.Suite {

@@ -1,108 +1,74 @@
-// The parts of the small server, and the server itself through a real socket. Runs on both backends:
+// The app, called as a function, and a few conversations with the server through a real socket. Runs on both backends:
 //
 //   cd examples/web && twk test
 //   tools/native/check.py examples/web/tests/main.tw
+use @std.http.request
+use @std.http
+use @std.http.{Handler, Request, Response}
+use @std.json
 use @std.net
-use @std.net.{Conn, NetError}
+use @std.net.{Conn}
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use app.{hello}
-use status
-use status.{Status}
-use tiny_http
-use tiny_http.{Parsed}
+use app
+use app.{Services}
+use users
+use users.{Users}
 
-// Nothing here takes that long. `unwrap` makes it an error.
-far := 600000
+// ── The app without a server ───────────────────────────────────────────
 
-fn get(path: String) String {
-  "GET ${path} HTTP/1.1\r\nHost: here\r\n\r\n"
+fn services(names: Vector<String>) Services {
+  .{ users: users.in_memory(names), admin_token: "secret", pause: fn(_) {} }
 }
 
-fn post(body: String) String {
-  "POST /echo HTTP/1.1\r\nHost: here\r\nContent-Length: ${body.len()}\r\n\r\n${body}"
+fn ask(s: Services, req: Request) Response {
+  app.new(s)(req)
 }
 
-fn show(parsed: Parsed) String {
-  case parsed {
-    .Done(req, used) => "${req.method} ${req.path} ${req.headers
-      .map(fn(h) {
-        "${h.name}=${h.value}"
-      })
-      .join(",")} ${String.from_utf8(req.body).unwrap()} (${used})",
-    .More => "more",
-    .Bad(status) => "bad ${status}",
-  }
+fn names(u: Users) Vector<String> {
+  u.all().map(fn(user) { user.name })
 }
 
-fn parsed(text: String) String {
-  show(tiny_http.parse(text.utf8_bytes()))
-}
-
-fn body_of(path: String) String {
-  res := hello(.{ method: "GET", path, headers: [], body: [] })
-  "${res.status} ${String.from_utf8(res.body).unwrap()}"
-}
-
-// ── Without a socket ───────────────────────────────────────────────────
-
-type Come = Vector<Byte>!NetError
-
-type Talk = .{ said: String, waits: Vector<Int> }
-
-fn bytes(text: String) Come {
-  .Ok(text.utf8_bytes())
-}
-
-// What the server says to a client from whom this comes, and how long it wanted to wait each time. It must not ask for more.
-fn talk(comes: Vector<Come>) Talk {
-  said: Cell<Vector<Byte>> = Cell.new([])
-  waits: Cell<Vector<Int>> = Cell.new([])
-  tiny_http.serve_connection(
-    .{
-      read: fn(timeout_ms) {
-        n := waits.get().len()
-        waits.update(fn(all) { all.append(timeout_ms) })
-        comes[n]
-      },
-      write: fn(more) {
-        said.update(fn(all) { all.concat(more) })
-        .Ok
-      },
-    },
-    hello,
-  )
-  .{ said: String.from_utf8(said.get()).unwrap(), waits: waits.get() }
+fn text_of(res: Response) String {
+  res.body_text().unwrap()
 }
 
 // ── Through a socket ───────────────────────────────────────────────────
 
+// Nothing here takes that long. `unwrap` makes it an error.
+far := 600000
+
 // Runs `work` with the port of a server, and ends the server afterwards.
-fn with_server(work: fn(Int) Result<Void, String>) Result<Void, String> {
-  listener := net.listen("127.0.0.1", 0).unwrap()
-  server := Task.spawn(fn() { tiny_http.serve(listener, hello) })
-  result := work(listener.port())
-  listener.stop()
-  server.await()
-  result
+fn with_server(handler: Handler, work: fn(Int) Result<Void, String>) Result<Void, String> {
+  options := http.on_port(0)
+  options.max_body = 1000
+  server := http.start(handler, options).unwrap()
+  result := work(server.port())
+  server.stop()
+  left := server.wait()
+  try result
+  assert.equal(left, .AllDone)
 }
 
 fn open(port: Int) Conn {
   net.connect("127.0.0.1", port, far).unwrap()
 }
 
-// All until this comes. Then the client closes, and the server need not wait for more.
-fn read_until(conn: Conn, end: String) String {
+fn say(conn: Conn, text: String) Void {
+  conn.write(text.utf8_bytes(), far).unwrap()
+}
+
+// Reads until this has come.
+fn read_to(conn: Conn, end: String) String {
   all := ""
-  for !all.ends_with(end) {
+  for !all.contains(end) {
     more := conn.read(1000, far).unwrap()
     if more.is_empty() {
-      break
+      error("no '${end}' in: ${all}")
     }
     all = .concat(String.from_utf8(more).unwrap())
   }
-  conn.close()
   all
 }
 
@@ -120,239 +86,286 @@ fn rest(conn: Conn) String {
   String.from_utf8(all).unwrap()
 }
 
-fn ask(port: Int, text: String) String {
-  conn := open(port)
-  conn.write(text.utf8_bytes(), far).unwrap()
-  rest(conn)
+fn get(path: String) String {
+  "GET ${path} HTTP/1.1\r\nHost: here\r\n\r\n"
 }
 
-fn closing(text: String) String {
-  text.replace("Host: here", "Connection: close")
+fn last(text: String) String {
+  text.replace("Host: here", "Host: here\r\nConnection: close")
+}
+
+// The app, in which the seconds pass by `ticks`, and which says when a stream has ended.
+fn watched(ticks: Channel<Bool>, ended: Channel<Bool>) Handler {
+  s := services([])
+  s.pause = fn(_) {
+    _ := ticks.recv()
+  }
+  handler := app.new(s)
+  fn(req) {
+    res := handler(req)
+    case res.body {
+      .Stream(produce) => res.body = .Stream(
+        fn(out) {
+          produce(out)
+          _ := ended.send(true)
+        },
+      ),
+      _ => {},
+    }
+    res
+  }
 }
 
 suite := runner
-  .suite("a small web server")
+  .suite("a small web app")
   .test(
-    "a request is a value",
+    "the page lists the users, whatever they are called",
     fn() {
-      try assert.equal(parsed(get("/a?b=c")), "GET /a?b=c Host=here  (35)")
-      try assert.equal(
-        parsed("${post("hello")}GET"),
-        "POST /echo Host=here,Content-Length=5 hello (59)",
-      )
+      page := ask(services(["Ada", "<b>Bob</b>"]), request.new(.Get, "/"))
+      try assert.equal(page.status, .Ok)
+      try assert.str_starts_with(text_of(page), "<!DOCTYPE html>\n<html")
+      try assert.str_contains(text_of(page), "<li>Ada</li><li>&lt;b&gt;Bob&lt;/b&gt;</li>")
       .Ok
     },
   )
   .test(
-    "every start of a request needs more, and the whole one no more",
+    "a user as JSON, or a 404",
     fn() {
-      bytes := post("a body\r\n\r\n").utf8_bytes()
-      for n in 0..bytes.len() {
-        try assert.equal(show(tiny_http.parse(bytes[0..n])), "more")
+      s := services(["Ada", "Bob"])
+      found := ask(s, request.new(.Get, "/api/users/2"))
+      try assert.equal(
+        found.body_json(),
+        .Ok(json.object([("id", .Int(2)), ("name", .Str("Bob"))])),
+      )
+      for path in ["/api/users/3", "/api/users/x"] {
+        res := ask(s, request.new(.Get, path))
+        try assert.equal(res.status, .NotFound)
+        try assert.equal(res.body_json(), .Ok(json.object([("error", .Str("no such user"))])))
       }
-      try assert.is_true(show(tiny_http.parse(bytes)).starts_with("POST"))
       .Ok
     },
   )
   .test(
-    "what could be read in two ways is refused",
+    "the form adds a user and shows the list again",
     fn() {
-      head := "GET / HTTP/1.1\r\n"
-      try assert.equal(
-        parsed("${head}Content-Length: 1\r\nContent-Length: 1\r\n\r\nab"),
-        "bad 400 Bad Request",
-      )
-      try assert.equal(
-        parsed("${head}Content-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"),
-        "bad 400 Bad Request",
-      )
-      try assert.equal(parsed("${head}Content-Length: +1\r\n\r\na"), "bad 400 Bad Request")
-      try assert.equal(parsed("${head}Content-Length: \r\n\r\na"), "bad 400 Bad Request")
-      try assert.equal(parsed("${head}Content-Length : 1\r\n\r\na"), "bad 400 Bad Request")
-      try assert.equal(parsed("${head}no colon\r\n\r\n"), "bad 400 Bad Request")
-      try assert.equal(parsed("${head}a: b\nc: d\r\n\r\n"), "bad 400 Bad Request")
-      try assert.equal(parsed("GET  / HTTP/1.1\r\n\r\n"), "bad 400 Bad Request")
-      try assert.equal(parsed("GET / HTTP/2\r\n\r\n"), "bad 505 HTTP Version Not Supported")
+      s := services(["Ada"])
+      res := ask(s, request.new(.Post, "/users").with_form([("name", " Grace Hopper ")]))
+      try assert.equal(res.status, .SeeOther)
+      try assert.equal(res.headers.get("Location"), .Some("/"))
+      try assert.equal(names(s.users), ["Ada", "Grace Hopper"])
       .Ok
     },
   )
   .test(
-    "limits",
+    "the form without a name comes back with a message",
     fn() {
-      try assert.equal(
-        parsed("GET /${"a".repeat(20000)}"),
-        "bad 431 Request Header Fields Too Large",
-      )
-      try assert.equal(
-        parsed("GET / HTTP/1.1\r\nContent-Length: 1048577\r\n\r\n"),
-        "bad 413 Content Too Large",
-      )
-      try assert.equal(parsed("GET / HTTP/1.1\r\nContent-Length: 1048576\r\n\r\n"), "more")
-      .Ok
-    },
-  )
-  .test(
-    "the app without a server",
-    fn() {
-      try assert.equal(body_of("/"), "200 OK Hello from Twinkle!\n")
-      try assert.equal(body_of("/hello/you"), "200 OK Hello you!\n")
-      try assert.equal(body_of("/nowhere"), "404 Not Found There is nothing at /nowhere.\n")
-      .Ok
-    },
-  )
-  .test(
-    "a status is a number with a name",
-    fn() {
-      for n in 100..1000 {
-        try assert.equal(status.from_int(n).to_int(), n)
-      }
-      try assert.equal(status.from_int(404), .NotFound)
-      try assert.is_true(Status.Other(404) == .NotFound)
-      try assert.is_false(Status.Other(404) == .Ok)
-      try assert.equal(
-        "${status.from_int(404)}, ${Status.Other(404)}",
-        "404 Not Found, 404 Not Found",
-      )
-      try assert.equal("${status.from_int(799)}", "799")
-      .Ok
-    },
-  )
-  .test(
-    "a request that stops in the middle gets an answer",
-    fn() {
-      for start in [
-        "G",
-        "GET / HTTP/1.1\r\n",
-        "POST /echo HTTP/1.1\r\nContent-Length: 5\r\n\r\nabcd",
+      s := services([])
+      for req in [
+        request.new(.Post, "/users").with_form([("name", "  ")]),
+        request.new(.Post, "/users").with_form([]),
+        request.new(.Post, "/users").with_body([0xff]),
       ] {
-        t := talk([bytes(start), .Err(.Timeout), .Ok([])])
-        try assert.is_true(t.said.starts_with("HTTP/1.1 408 Request Timeout\r\n"))
-        try assert.equal(t.waits, [10000, 10000, 500])
+        res := ask(s, req)
+        try assert.equal(res.status, .UnprocessableContent)
+        try assert.str_contains(text_of(res), "A user needs a name.")
+        try assert.str_contains(text_of(res), "<form")
       }
+      try assert.equal(names(s.users), [])
       .Ok
     },
   )
   .test(
-    "a client that goes in the middle, or says nothing, gets none",
+    "only an admin deletes users",
     fn() {
-      for end in [Come.Ok([]), .Err(.Closed)] {
-        try assert.equal(talk([bytes("GET / HT"), end]).said, "")
-        try assert.equal(talk([end]).said, "")
+      s := services(["Ada", "Bob"])
+      req := request.new(.Delete, "/api/users/1")
+      for wrong in [
+        req,
+        req.with_header("Authorization", "secret"),
+        req.with_header("Authorization", "Bearer other"),
+        req.with_header("Authorization", "Bearer "),
+      ] {
+        res := ask(s, wrong)
+        try assert.equal(res.status, .Unauthorized)
+        try assert.equal(res.headers.get("WWW-Authenticate"), .Some("Bearer"))
       }
-      assert.equal(talk([.Err(.Timeout)]).said, "")
-    },
-  )
-  .test(
-    "the connection stays open for the next request, for a while",
-    fn() {
-      t := talk([
-        bytes(get("/hello/a")),
-        bytes("GET /hello/b HT"),
-        bytes("TP/1.1\r\n\r\n"),
-        .Err(.Timeout),
-      ])
-      try assert.equal(t.said.count("Connection: keep-alive"), 2)
-      try assert.is_true(t.said.contains("Hello a!\n") and t.said.ends_with("Hello b!\n"))
-      assert.equal(t.waits, [10000, 10000, 10000, 10000])
-    },
-  )
-  .test(
-    "after a refusal it reads for a while, but not forever",
-    fn() {
-      refused := bytes("no request\r\n\r\n")
-      for end in [Come.Ok([]), .Err(.Timeout), .Err(.Closed)] {
-        t := talk([refused, bytes("more"), bytes("more"), end])
-        try assert.is_true(t.said.starts_with("HTTP/1.1 400 Bad Request\r\n"))
-        try assert.equal(t.said.count("HTTP/1.1"), 1)
-        try assert.equal(t.waits, [10000, 500, 500, 500])
-      }
-      endless := talk([refused].concat(Vector.make(64, bytes("more"))))
-      assert.equal(endless.waits.len(), 65)
-    },
-  )
-  .test(
-    "one answer through a socket",
-    fn() {
-      with_server(fn(port) { assert.equal(
-        ask(port, closing(get("/hello/you"))),
-        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 11\r\nConnection: close\r\n\r\nHello you!\n",
-      ) })
-    },
-  )
-  .test(
-    "a request that comes byte by byte",
-    fn() {
-      with_server(fn(port) {
-        conn := open(port)
-        for byte in closing(get("/")) {
-          conn.write([byte], far).unwrap()
-        }
-        assert.is_true(rest(conn).ends_with("\r\n\r\nHello from Twinkle!\n"))
-      })
-    },
-  )
-  .test(
-    "several requests in one piece get their answers in order",
-    fn() {
-      with_server(fn(port) {
-        all := ask(port, "${get("/hello/a")}${post("in between")}${closing(get("/hello/b"))}")
-        try assert.equal(all.count("HTTP/1.1 200 OK"), 3)
-        a := all.index_of("Hello a!").unwrap()
-        between := all.index_of("in between").unwrap()
-        b := all.index_of("Hello b!").unwrap()
-        assert.is_true(a < between and between < b)
-      })
-    },
-  )
-  .test(
-    "a client that says nothing does not hold up others",
-    fn() {
-      with_server(fn(port) {
-        silent := open(port)
-        half := open(port)
-        half.write("GET / HT".utf8_bytes(), far).unwrap()
-        clients := collect n in 0..20 {
-          Task.spawn(fn() {
-            ask(port, closing(get("/hello/${n}")))
-          })
-        }
-        for task, n in clients {
-          try assert.is_true(task.await().ends_with("Hello ${n}!\n"))
-        }
-        silent.close()
-        half.close()
-        .Ok
-      })
-    },
-  )
-  .test(
-    "an error in the app is a 500, and the connection goes on",
-    fn() {
-      with_server(fn(port) {
-        all := ask(port, "${get("/error")}${closing(get("/"))}")
-        try assert.is_true(all.starts_with("HTTP/1.1 500 Internal Server Error\r\n"))
-        try assert.is_false(all.contains("mistake"))
-        assert.is_true(all.ends_with("Hello from Twinkle!\n"))
-      })
-    },
-  )
-  .test(
-    "a body that is too large gets its answer although nobody reads the body",
-    fn() {
-      with_server(fn(port) {
-        conn := open(port)
-        conn
-          .write("POST /echo HTTP/1.1\r\nContent-Length: 2000000\r\n\r\n".utf8_bytes(), far)
-          .unwrap()
+      try assert.equal(names(s.users), ["Ada", "Bob"])
 
-        // The server may close before it has all.
-        _ := conn.write(Vector.make(2000000, 'x'), far)
-        said := read_until(conn, "413 Content Too Large\n")
-        assert.is_true(
-          said.starts_with("HTTP/1.1 413 Content Too Large\r\n")
-            and said.ends_with("\r\n\r\n413 Content Too Large\n"),
-        )
+      right := req.with_header("Authorization", "Bearer secret")
+      try assert.equal(ask(s, right).status, .NoContent)
+      try assert.equal(names(s.users), ["Bob"])
+      try assert.equal(ask(s, right).status, .NotFound)
+
+      // Nobody is an admin of an app without a token.
+      s.admin_token = ""
+      try assert.equal(ask(s, req.with_header("Authorization", "Bearer ")).status, .Unauthorized)
+      .Ok
+    },
+  )
+  .test(
+    "of all who delete a user at the same time, one hears that there was one",
+    fn() {
+      ids := 1..501
+      u := users.in_memory(collect id in ids {
+        "user ${id}"
       })
+      at_once := collect _ in 0..8 {
+        Task.spawn(fn() {
+          found := 0
+          for id in ids {
+            if u.remove(id) {
+              found = .inc()
+            }
+          }
+          found
+        })
+      }
+      found := at_once.map(fn(task) { task.await() })
+      assert.equal(found.fold(0, fn(a, b) { a + b }), 500)
+    },
+  )
+  .test(
+    "the seconds as events, until the client leaves",
+    fn() {
+      pauses: Cell<Vector<Int>> = Cell.new([])
+      s := services([])
+      s.pause = fn(ms) {
+        _ := pauses.update(fn(all) { all.append(ms) })
+      }
+      res := ask(s, request.new(.Get, "/seconds"))
+      try assert.equal(res.headers.get("Content-Type"), .Some("text/event-stream"))
+      out: Channel<Vector<Byte>> = Channel.new()
+      producer := case res.body {
+        .Stream(produce) => Task.spawn(fn() { produce(out) }),
+        _ => return .Err("no stream"),
+      }
+      for n in 0..3 {
+        try assert.equal(out.recv(), .Some("data: ${n}\n\n".utf8_bytes()))
+      }
+      out.close()
+      producer.await()
+      try assert.equal(pauses.get().unique(), [1000])
+      .Ok
+    },
+  )
+  .test(
+    "several requests on one connection, also in one piece",
+    fn() {
+      with_server(
+        app.new(services(["Ada"])),
+        fn(port) {
+          conn := open(port)
+          say(conn, get("/api/users/1"))
+          _ := read_to(conn, "\"Ada\"}")
+          say(
+            conn,
+            "POST /users HTTP/1.1\r\nHost: here\r\nContent-Length: 8\r\n\r\nname=Bob${last(
+              get("/api/users/2"),
+            )}",
+          )
+          both := rest(conn)
+          try assert.str_starts_with(both, "HTTP/1.1 303 See Other\r\n")
+          try assert.str_contains(both, "\"Bob\"}")
+          .Ok
+        },
+      )
+    },
+  )
+  .test(
+    "a slow request holds up nobody",
+    fn() {
+      begun: Channel<Bool> = Channel.new()
+      go_on: Channel<Bool> = Channel.new()
+      others := app.new(services([]))
+      handler: Handler = fn(req) {
+        if req.path == "/slow" {
+          _ := begun.send(true)
+          _ := go_on.recv()
+        }
+        others(req)
+      }
+      with_server(
+        handler,
+        fn(port) {
+          slow := open(port)
+          say(slow, last(get("/slow")))
+          _ := begun.recv()
+          fast := collect _ in 0..20 {
+            Task.spawn(fn() {
+              conn := open(port)
+              say(conn, last(get("/")))
+              rest(conn)
+            })
+          }
+          for task in fast {
+            try assert.str_starts_with(task.await(), "HTTP/1.1 200 OK\r\n")
+          }
+          go_on.close()
+          try assert.str_starts_with(rest(slow), "HTTP/1.1 404 Not Found\r\n")
+          .Ok
+        },
+      )
+    },
+  )
+  .test(
+    "a mistake in a handler is a 500, and a body that is too large a 413",
+    fn() {
+      with_server(
+        fn(_) { error("this one is part of a test") },
+        fn(port) {
+          conn := open(port)
+          say(conn, get("/"))
+          _ := read_to(conn, "500 Internal Server Error\r\n")
+          say(conn, "POST / HTTP/1.1\r\nHost: here\r\nContent-Length: 1001\r\n\r\n")
+          _ := read_to(conn, "HTTP/1.1 413 Content Too Large\r\n")
+          conn.close()
+          .Ok
+        },
+      )
+    },
+  )
+  .test(
+    "events end when their client leaves",
+    fn() {
+      ticks: Channel<Bool> = Channel.new()
+      ended: Channel<Bool> = Channel.bounded(1)
+      with_server(
+        watched(ticks, ended),
+        fn(port) {
+          conn := open(port)
+          say(conn, get("/seconds"))
+          _ := read_to(conn, "data: 0")
+          conn.close()
+
+          // The server notices it when it sends the next ones.
+          clock := Task.spawn(fn() {
+            for ticks.send(true).is_ok() {}
+          })
+          try assert.equal(ended.recv(), .Some(true))
+          ticks.close()
+          clock.await()
+          .Ok
+        },
+      )
+    },
+  )
+  .test(
+    "events end when the server stops",
+    fn() {
+      ticks: Channel<Bool> = Channel.new()
+      ended: Channel<Bool> = Channel.bounded(1)
+      server := http.start(watched(ticks, ended), http.on_port(0)).unwrap()
+      conn := open(server.port())
+      say(conn, get("/seconds"))
+      _ := read_to(conn, "data: 0")
+      server.stop()
+      ticks.close()
+      try assert.equal(server.wait(), .AllDone)
+      try assert.equal(ended.recv(), .Some(true))
+
+      // The client can tell that something is missing.
+      try assert.is_false(rest(conn).contains("\r\n0\r\n"))
+      .Ok
     },
   )
 

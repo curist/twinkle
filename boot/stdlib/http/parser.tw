@@ -1,0 +1,392 @@
+//! From the bytes of a connection to requests of HTTP/1.1 and 1.0. It knows of no connection: bytes go in, in any pieces, and requests
+//! come out.
+//!
+//! ```tw
+//! use @std.http.parser
+//!
+//! p := parser.new(.{ head: 16384, body: 1048576 }).feed("GET /there HTTP/1.1\r\nHost: here\r\n\r\n".utf8_bytes())
+//! case p.next() {
+//!   .Complete(incoming, rest) => println("${incoming.request.path}, and the next one: ${rest.is_idle()}"),
+//!   .NeedsMore(_) => println("read more, feed it, and ask again"),
+//!   .SendContinue(_) => println("answer with 100, and ask again"),
+//!   .Refused(status) => println("answer with ${status}, and close"),
+//! }
+//! ```
+//!
+//! It takes only what can be read in one way (RFC 9112). A proxy that reads the same bytes in another way could otherwise be made to let through a
+//! request that it did not see. So whatever is unclear is refused, and nothing after it is read.
+
+use .method
+use .request as request_mod
+use .request.{Request}
+use .status.{Status}
+use .tokens.{is_control, is_token}
+
+/// Most bytes of a request. `head` is for the first line and the headers with all line ends, and once more for what can be sent beside a body in
+/// chunks. `body` is for the body itself.
+pub type Limits = .{ head: Int, body: Int }
+
+/// What is known of a connection so far. It is a value: `feed` and `next` give a new one.
+pub opaque type Parser = .{
+  limits: Limits,
+  // What came and was not used yet.
+  bytes: Vector<Byte>,
+  // How many of these cannot be the end of the line that is looked for.
+  looked: Int,
+  state: State,
+}
+
+/// A request, and what its answer has to respect. `stays_open` is whether the client wants to send more requests. `takes_chunks` is false for HTTP/1.0,
+/// where a body without a known length ends with the connection.
+pub type Incoming = .{ request: Request, stays_open: Bool, takes_chunks: Bool }
+
+/// What to do next.
+///
+/// - `NeedsMore`: feed more bytes, and ask again.
+/// - `SendContinue`: the client waits for "100 Continue" before it sends the body. Then ask again.
+/// - `Complete`: a request with its whole body. The parser may have more of them already.
+/// - `Refused`: answer with this status and close the connection. What follows cannot be read.
+pub type Step = {
+  NeedsMore(Parser),
+  SendContinue(Parser),
+  Complete(Incoming, Parser),
+  Refused(Status),
+}
+
+// What comes next. The numbers are bytes that count for `limits.head`.
+type State = {
+  FirstLine(Int),
+  Headers(Incoming, Int),
+  Body(Incoming, Int),
+  ChunkSize(Incoming, Int),
+  Chunk(Incoming, Int, Int),
+  AfterBody(Incoming, Int),
+}
+
+// Whether there is something to do with the bytes that are there.
+type Move = { On(Parser), Stop(Step) }
+
+type Line = { Whole(String, Parser), Part(Parser), Wrong(Status) }
+
+type Number = { Fits(Int), TooLarge, NoNumber }
+
+// So many digits of a size are read, the first zeros too.
+most_DIGITS := 16
+
+// More than any memory, and still far from where `Int` ends.
+most_BYTES := 1 << 56
+
+/// The start of a connection.
+pub fn new(limits: Limits) Parser {
+  limits.head = .min(most_BYTES)
+  limits.body = .min(most_BYTES)
+  .{ limits, bytes: [], looked: 0, state: .FirstLine(0) }
+}
+
+/// Add what was read.
+pub fn feed(p: Parser, bytes: Vector<Byte>) Parser {
+  p.bytes = .concat(bytes)
+  p
+}
+
+/// Whether nothing of a request is there. A client that is silent then has not done anything wrong.
+pub fn is_idle(p: Parser) Bool {
+  case p.state {
+    .FirstLine(_) => p.bytes.is_empty(),
+    _ => false,
+  }
+}
+
+/// The next request, or what is missing for it. Every kind of bytes gives one of these.
+pub fn next(p: Parser) Step {
+  for true {
+    case p.advance() {
+      .On(further) => p = further,
+      .Stop(step) => return step,
+    }
+  }
+  error("unreachable")
+}
+
+fn advance(p: Parser) Move {
+  case p.state {
+    .FirstLine(used) => p.with_line(
+      p.limits.head - used,
+      fn(line, rest) { rest.take_first_line(line, used) },
+    ),
+    .Headers(so_far, used) => p.with_line(
+      p.limits.head - used,
+      fn(line, rest) { rest.take_header_line(line, so_far, used) },
+    ),
+    .Body(so_far, length) => p.with_bytes(
+      length,
+      fn(bytes, rest) { rest.complete(so_far.with_more(bytes)) },
+    ),
+    .ChunkSize(so_far, extra) => p.with_line(
+      p.limits.head - extra + most_DIGITS + 2,
+      fn(line, rest) { rest.take_chunk_size(line, so_far, extra) },
+    ),
+    .Chunk(so_far, extra, size) => p.with_bytes(
+      size + 2,
+      fn(bytes, rest) {
+        if bytes[size] != '\r' or bytes[size + 1] != '\n' {
+          return refused(.BadRequest)
+        }
+        rest.go_on_with(.ChunkSize(so_far.with_more(bytes[0..size]), extra))
+      },
+    ),
+    .AfterBody(so_far, extra) => p.with_line(
+      p.limits.head - extra,
+      fn(line, rest) {
+        cond {
+          line == "" => rest.complete(so_far),
+          header_of(line).is_none() => refused(.BadRequest),
+          _ => rest.go_on_with(.AfterBody(so_far, extra + line.len() + 2)),
+        }
+      },
+    ),
+  }
+}
+
+fn with_more(so_far: Incoming, bytes: Vector<Byte>) Incoming {
+  so_far.request.body = .concat(bytes)
+  so_far
+}
+
+fn go_on_with(p: Parser, state: State) Move {
+  p.state = state
+  .On(p)
+}
+
+fn refused(status: Status) Move {
+  .Stop(.Refused(status))
+}
+
+fn complete(p: Parser, incoming: Incoming) Move {
+  p.state = .FirstLine(0)
+  .Stop(.Complete(incoming, p))
+}
+
+// ── Lines and pieces ───────────────────────────────────────────────────
+
+fn with_line(p: Parser, most: Int, work: fn(String, Parser) Move) Move {
+  case p.next_line(most) {
+    .Whole(line, rest) => work(line, rest),
+    .Part(rest) => .Stop(.NeedsMore(rest)),
+    .Wrong(status) => refused(status),
+  }
+}
+
+fn with_bytes(p: Parser, n: Int, work: fn(Vector<Byte>, Parser) Move) Move {
+  if p.bytes.len() < n {
+    return .Stop(.NeedsMore(p))
+  }
+  taken := p.bytes[0..n]
+  p.bytes = .drop(n)
+  work(taken, p)
+}
+
+// The next line without its end, if there is one with at most so many bytes. It looks at each byte once, however they come, and finds
+// a mistake at the byte that makes it one.
+fn next_line(p: Parser, most: Int) Line {
+  for i in p.looked..p.bytes.len() {
+    if i >= most {
+      return .Wrong(.RequestHeaderFieldsTooLarge)
+    }
+    byte := p.bytes[i]
+    after_cr := i > 0 and p.bytes[i - 1] == '\r'
+    if after_cr != (byte == '\n') or is_control(byte) and byte != '\r' and byte != '\n' {
+      return .Wrong(.BadRequest)
+    }
+    if byte == '\n' {
+      text := String.from_utf8(p.bytes[0..i - 1])
+      p.bytes = .drop(i + 1)
+      p.looked = 0
+      return case text {
+        .Some(text) => .Whole(text, p),
+        .None => .Wrong(.BadRequest),
+      }
+    }
+  }
+  p.looked = p.bytes.len()
+  .Part(p)
+}
+
+// ── The head ───────────────────────────────────────────────────────────
+
+fn take_first_line(p: Parser, line: String, used: Int) Move {
+  // Some clients send an empty line after a body.
+  used = used + line.len() + 2
+  if line == "" {
+    return p.go_on_with(.FirstLine(used))
+  }
+
+  parts := line.split(" ")
+  if parts.len() != 3 or !is_token(parts[0]) {
+    return refused(.BadRequest)
+  }
+  takes_chunks := case parts[2] {
+    "HTTP/1.1" => true,
+    "HTTP/1.0" => false,
+    other => return refused(if is_version(other) {
+      .HttpVersionNotSupported
+    } else {
+      .BadRequest
+    }),
+  }
+  if !is_target(parts[1], parts[0]) {
+    return refused(.BadRequest)
+  }
+  request := request_mod.new(method.from_string(parts[0]), parts[1])
+  p.go_on_with(.Headers(.{ request, stays_open: takes_chunks, takes_chunks }, used))
+}
+
+fn is_version(s: String) Bool {
+  s.len() == 8 and s.starts_with("HTTP/") and s[5].is_digit() and s[6] == '.' and s[7].is_digit()
+}
+
+fn is_target(target: String, method: String) Bool {
+  if target == "*" {
+    return method == "OPTIONS"
+  }
+  target.starts_with("/") and target.utf8_bytes().all(fn(b) { b > 0x20 and b < 0x7f and b != '#' })
+}
+
+fn take_header_line(p: Parser, line: String, so_far: Incoming, used: Int) Move {
+  if line == "" {
+    return p.finish_head(so_far)
+  }
+  case header_of(line) {
+    .Some(h) => {
+      so_far.request.headers = .add(h._0, h._1)
+      p.go_on_with(.Headers(so_far, used + line.len() + 2))
+    },
+    .None => refused(.BadRequest),
+  }
+}
+
+fn header_of(line: String) (String, String)? {
+  colon := try line.index_of(":")
+  if !is_token(line[0..colon]) {
+    return .None
+  }
+  .Some((line[0..colon], line[colon + 1..line.len()].trim()))
+}
+
+fn finish_head(p: Parser, so_far: Incoming) Move {
+  given := so_far.request.headers
+  hosts := given.all("Host").len()
+  if hosts > 1 or hosts == 0 and so_far.takes_chunks {
+    return refused(.BadRequest)
+  }
+
+  wishes := words(given.all("Connection"))
+  so_far.stays_open = !wishes.contains("close")
+  and (so_far.takes_chunks or wishes.contains("keep-alive"))
+
+  body := case p.expect_body(so_far) {
+    .On(body) => body,
+    other => return other,
+  }
+
+  // HTTP/1.0 does not have this header.
+  expected := if so_far.takes_chunks {
+    words(given.all("Expect"))
+  } else {
+    []
+  }
+  if expected.any(fn(word) { word != "100-continue" }) {
+    return refused(.ExpectationFailed)
+  }
+  if expected.is_empty() or !body.bytes.is_empty() or body.has_no_body() {
+    .On(body)
+  } else {
+    .Stop(.SendContinue(body))
+  }
+}
+
+// Where the body ends, if that is clear.
+fn expect_body(p: Parser, so_far: Incoming) Move {
+  lengths := so_far.request.headers.all("Content-Length")
+  codings := so_far.request.headers.all("Transfer-Encoding")
+  cond {
+    lengths.is_empty() and codings.is_empty() => p.go_on_with(.Body(so_far, 0)),
+    codings.is_empty() and lengths.len() == 1 => case number(lengths[0], 10, p.limits.body) {
+      .Fits(length) => p.go_on_with(.Body(so_far, length)),
+      .TooLarge => refused(.ContentTooLarge),
+      .NoNumber => refused(.BadRequest),
+    },
+    lengths.is_empty()
+      and codings.len() == 1 and codings[0].to_ascii_lower() == "chunked" and so_far.takes_chunks => p.go_on_with(
+      .ChunkSize(so_far, 0),
+    ),
+    _ => refused(.BadRequest),
+  }
+}
+
+fn has_no_body(p: Parser) Bool {
+  case p.state {
+    .Body(_, 0) => true,
+    _ => false,
+  }
+}
+
+// Of a header that is a list, in lower case.
+fn words(values: Vector<String>) Vector<String> {
+  values.flat_map(fn(value) { value.split(",") }).map(fn(word) { word.trim().to_ascii_lower() })
+}
+
+// ── Chunks ─────────────────────────────────────────────────────────────
+
+fn take_chunk_size(p: Parser, line: String, so_far: Incoming, extra: Int) Move {
+  digits := case line.index_of(";") {
+    .Some(i) => line[0..i],
+    .None => line,
+  }
+  if digits.len() > most_DIGITS {
+    return refused(.BadRequest)
+  }
+  extra = extra + line.len() - digits.len()
+  if extra > p.limits.head {
+    return refused(.RequestHeaderFieldsTooLarge)
+  }
+  case number(digits, 16, p.limits.body - so_far.request.body.len()) {
+    .Fits(0) => p.go_on_with(.AfterBody(so_far, extra)),
+    .Fits(size) => p.go_on_with(.Chunk(so_far, extra, size)),
+    .TooLarge => refused(.ContentTooLarge),
+    .NoNumber => refused(.BadRequest),
+  }
+}
+
+// A number of nothing but digits.
+fn number(digits: String, base: Int, most: Int) Number {
+  if digits == "" {
+    return .NoNumber
+  }
+  n := 0
+  for byte in digits {
+    digit := digit_of(byte)
+    if digit >= base {
+      return .NoNumber
+    }
+
+    // Stays where it is once it is too large, so that it cannot wrap.
+    if n <= most {
+      n = n * base + digit
+    }
+  }
+  if n > most {
+    .TooLarge
+  } else {
+    .Fits(n)
+  }
+}
+
+fn digit_of(b: Byte) Int {
+  cond {
+    b.is_digit() => b - '0',
+    b >= 'a' and b <= 'f' => b - 'a' + 10,
+    b >= 'A' and b <= 'F' => b - 'A' + 10,
+    _ => 16,
+  }
+}

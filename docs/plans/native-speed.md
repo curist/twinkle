@@ -65,6 +65,56 @@ rows 3 and 4 would change. Removing repeated reads sounded as good, and brought 
 - [x] The compiler has such types for its ids. Building the same source takes it 2% fewer instructions.
 - [ ] `boot/collector` may not make objects, and could now have a type of its own for addresses.
 
+## Put aside without a measurement
+
+Some ideas from papers were put aside because of an argument, not a number. With the stacks of tasks that was a mistake: "ours cannot move" was true, and
+still a waiting task now takes less memory than in Go. So each of these gets a cheap experiment first, and is built or dropped by its result. After the
+scheduler for several threads and the lighter tasks, in this order:
+
+| | Idea | Why it was put aside | What speaks for it | The experiment |
+| --- | --- | --- | --- | --- |
+| [ ] | 1. Most collections look only at new objects (sticky marks), from [Immix](https://doi.org/10.1145/1375581.1375586), 2008. See [Collector](#collector) | "Later". Nothing against it | Collections take 0.8 of 3.5 s of a self-build, and they limit what several cores can bring | Count in a self-build: how many objects survive one, two and more collections, and how many writes into old objects would need a barrier |
+| [ ] | 2. References of 32 bits, as in [V8](https://v8.dev/blog/pointer-compression), 2020. See [Smaller objects](#smaller-objects) | An addition at each read, and no `Int` of 63 bits without a box beside it | V8's heap got up to 43% smaller. The first version was 35% slower, and nearly all of that was won back. It is the most direct way to less memory in the compiler | Count which part of the heap is references. Then a benchmark in C with both kinds of reads. The heap would end at 16 GB |
+| [ ] | 3. Records side by side in vectors, from [An automatic object inlining optimization](https://doi.org/10.1145/358438.349344), 2000. See [Fewer objects](#fewer-objects) | "Too much work" | Each element is an object of its own today. `nbody` and `bounce` are far behind Go | Write both programs by hand in C with such vectors, on our runtime. That is the upper limit |
+| [ ] | 4. Recursion whose result goes straight into a new object, as a loop. OCaml and Koka do it. See [Fewer objects](#fewer-objects) | "Rare" | Functions that build lists and trees need no deep stack | Count such functions in `boot/` and the examples, and write one by hand in C |
+
+Rightly put aside, because it was measured: exact reference counts (at most 4 to 7% of a self-build before their own cost), removing repeated reads (nothing), and
+one check of the room for several objects (two programs faster, `bounce` 20% slower, the compiler the same). The numbers are in
+[native-backend.md](../design/native-backend.md#optimizations-that-were-measured).
+
+## Less memory
+
+A build of the compiler to Wasm takes about 2.3 GB from the system, and a check 1.0 GB. After a collection at most 541 and 264 MB are still in use. So most of it is not data
+that the compiler needs, but objects waiting for the next collection, and gaps. OCaml compiles its own compiler with 200 MB, one file at a time.
+
+| | Question or idea | Source | First step |
+| --- | --- | --- | --- |
+| [ ] | 1. **Where is the rest?** With `TW_HEAP_MB=1400` the build ends with "out of memory", although no collection left more than 565 MB in use. Perhaps blocks with a few objects left in them, since objects never move | [Immix](https://doi.org/10.1145/1375581.1375586), 2008, moves objects out of such blocks | Count after each collection: bytes of objects, of lines and of blocks in use |
+| [ ] | 2. **What is kept too long?** A form of the program that no later step reads should not be alive | [Safe-for-space closure conversion](https://doi.org/10.1145/345099.345125), 2000: a closure must not keep what it does not use | Count what is alive by type after each step of the compiler |
+| [ ] | 3. References of 32 bits, see [above](#put-aside-without-a-measurement) | [Object-relative addressing](https://doi.org/10.1007/978-3-540-73589-2_5), 2007, and V8, 2020 | Which part of the heap is references |
+| [ ] | 4. Leaner dicts | [Optimizing hash-array mapped tries](https://doi.org/10.1145/2858965.2814312) (CHAMP), 2015: less memory than Scala and Clojure, and iteration 1.3 to 6.7 times as fast | Which part of the heap is dicts, and how full their nodes are |
+| [ ] | 5. Equal types and names only once in memory | [Type-safe modular hash-consing](https://doi.org/10.1145/1159876.1159880), 2006. Values never change, so sharing cannot be seen | How many equal types there are at the end of the checks |
+| [ ] | 6. Smaller forms of enums | [Bit-stealing made legal](https://doi.org/10.1145/3607858), 2023 | See [Smaller objects](#smaller-objects) |
+| [ ] | 7. Trees as one row of bytes, without references | [Compiling tree transforms to operate on packed representations](https://doi.org/10.4230/LIPIcs.ECOOP.2017.26), 2017 | A large change. Only if the others are not enough |
+
+Of these papers only the abstracts were read so far. In use already is the rule for the time of the next collection, from [Optimal heap limits](https://doi.org/10.1145/3563323), 2022.
+Its constant is a choice between time and memory (`balance` in `boot/collector/allowance.tw`). Collecting only new objects, [first in the list above](#put-aside-without-a-measurement),
+makes collections cheaper, so that they can be more frequent.
+
+## Asked for one at a time
+
+What the system or a lock gives is expensive to ask for and cheap to use, so it should come for many at once. Counted with `strace -c` on
+Linux with small programs, on one thread. Output, objects and random bytes already come in large pieces.
+
+| | What | Calls today | Instead |
+|---|---|---|---|
+| [x] | The stack of a waiting task | One for each of the first 1024, and a few for each group of 64 | Tasks share these stacks: [lighter-tasks.md](lighter-tasks.md) |
+| [ ] | Waiting for connections | One `poll` for each time that all tasks wait, and it gets **all** connections that somebody waits for. With 10,000 open ones, each request pays for 10,000. Measured on a busy Mac, one server that opens connections and lets them wait: 0.09 s of processor time for 200, 16 s for 4000, so 20 times the connections cost about 175 times as much | The system keeps the list: `epoll` on Linux, `kqueue` on macOS. Two ways in place of one of POSIX, so first measure with many connections |
+| [ ] | A read of a connection | Almost two `recvfrom` for each read: the first one mostly finds nothing. It saves a wait when something is there | Only try first if the last read filled its room. Measure whether it is worth it |
+| [ ] | Answers of the HTTP server | Not counted yet | One `write` for the head and a small body |
+| [ ] | Waking another thread, sending to a channel | Not counted yet, the scheduler has just been built | Count the locks for each message, then decide |
+| [ ] | Waking very many tasks at once | 50,000 that wait on one channel, on all processors of a busy Mac: about 10 µs of processor time each, Go 4 µs | Not taken apart yet. The guess: all threads want the one lock of the scheduler for each turn, and a turn is very short here; threads are called and rest again; and beyond the first 1024 a stack is copied back. First count with `TW_COUNT_TURNS` and with one thread. If it is the lock, a thread could take several ready tasks at once |
+
 ## Slower than it should be
 
 Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30.
@@ -160,7 +210,7 @@ thread takes about 0.25 and 0.2.
 | | What | Why | Size |
 | --- | --- | --- | --- |
 | [ ] | **Get stacks from the system in groups** | 50,000 tasks that all wait at the same time take 1.1 s, nearly all of it in the system, and 0.1 s in Go. Find out first which call costs that: reserving, the guard, or the first use of a page | S |
-| [ ] | **Less memory for a waiting task** | At least one page, 16 KB on macOS. Go needs 2.7 KB, since its stacks can move, and ours cannot | Unknown |
+| [ ] | **Less memory for a waiting task** | Being built on the branch `lighter-tasks`: what a waiting task uses of its stack is copied aside when another one needs the place. About 1.8 KB each instead of 33.5 KB on macOS with 50,000 tasks, Go 2.8 KB | M |
 | [ ] | **On V8: do not suspend when nobody has to wait** | Waiting for a task that has ended, sending to a channel with room, or receiving from one with a value goes through a suspending import each time. That gives up the stack for a few microtasks, although the answer is there (`createTaskScheduler` in `tools/js_runtime/runtime.mjs`). An ordinary import could answer first, and only a real wait would suspend. Measure first what each case costs: so far this is only read from the code. The order in which tasks run must stay the same | S |
 
 ## Several cores

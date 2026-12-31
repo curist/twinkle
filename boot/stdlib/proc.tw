@@ -77,6 +77,15 @@ pub type RunError = {
   Other(String),
 }
 
+/// A text for messages.
+pub fn to_string(e: RunError) String {
+  case e {
+    .NotFound => "there is no such program",
+    .PermissionDenied => "permission denied",
+    .Other(message) => message,
+  }
+}
+
 /// A command with the environment and working directory of this process.
 pub fn command(words: Vector<String>) Command {
   .{ words, folder: "", env: Dict.new() }

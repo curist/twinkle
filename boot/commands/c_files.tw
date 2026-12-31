@@ -3,7 +3,6 @@
 use @std.fs
 use @std.path
 
-use commands.common.{fs_error_message}
 use compiler.codegen.c.module.{CFile}
 use lib.module.core_lib
 use lib.native.command.{version_NAME}
@@ -27,7 +26,7 @@ pub fn write_c_files(files: Vector<CFile>, outside: Outside, folder: String, tra
   try fs
     .mkdirp(folder)
     .map_err(fn(err) {
-      "failed to create '${folder}': ${fs_error_message(err)}"
+      "failed to create '${folder}': ${err}"
     })
 
   names := files
@@ -52,7 +51,7 @@ pub fn write_c_files(files: Vector<CFile>, outside: Outside, folder: String, tra
     try fs
       .write_text(out, f.text)
       .map_err(fn(err) {
-        "failed to write '${out}': ${fs_error_message(err)}"
+        "failed to write '${out}': ${err}"
       })
   }
   .Ok

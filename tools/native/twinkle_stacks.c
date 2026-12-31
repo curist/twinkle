@@ -1,5 +1,4 @@
 // The stacks of tasks: where they come from, and what happens when one is full.
-#define _GNU_SOURCE // for the names of the registers in the context of a signal
 #include "twinkle_scheduler.h"
 #include "twinkle_turns.h"
 

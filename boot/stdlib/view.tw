@@ -84,26 +84,20 @@ pub fn drop_last<C>(v: View<C>) View<C> {
   v
 }
 
-/// Sub-window covering [a, b) relative to this view (O(1), shares the backing).
+/// Sub-window covering `[a, b)` relative to this view (O(1), shares the backing). `v[a..b]` does the same.
 ///
 /// Total by construction: the endpoints are clamped into `[0, v.count]`, so
 /// out-of-range arguments collapse to a valid (possibly empty) window rather
 /// than producing a negative count or an out-of-bounds start. This matches the
-/// forgiving `drop_first` / `drop_last` behavior. For example `v.sub(-5, 3)`
-/// becomes `v.sub(0, 3)`, `v.sub(2, 999)` becomes `v.sub(2, v.len())`, and a
-/// reversed range like `v.sub(8, 3)` becomes an empty window.
-pub fn sub<C>(v: View<C>, a: Int, b: Int) View<C> {
+/// forgiving `drop_first` / `drop_last` behavior. For example `v.slice(-5, 3)`
+/// becomes `v.slice(0, 3)`, `v.slice(2, 999)` becomes `v.slice(2, v.len())`, and a
+/// reversed range like `v.slice(8, 3)` becomes an empty window.
+pub fn slice<C>(v: View<C>, a: Int, b: Int) View<C> {
   start := a.clamp(0, v.count)
   end := b.clamp(start, v.count)
   v.start = v.start + start
   v.count = end - start
   v
-}
-
-/// Sub-window covering `[a, b)`, the `Sliceable` satisfier backing `v[a..b]`
-/// (O(1), shares the backing). Alias for `sub`; clamps endpoints the same way.
-pub fn slice<C>(v: View<C>, a: Int, b: Int) View<C> {
-  v.sub(a, b)
 }
 
 /// Materialize the window into an owned `Vector`, dropping the backing.
@@ -153,13 +147,13 @@ pub fn fold<C: IndexRead<E>, E, B>(v: View<C>, init: B, f: fn(B, E) B) B {
 /// Keep at most the first n elements (O(1), shares the backing). Negative counts
 /// clamp to zero and counts past the end clamp to the window length.
 pub fn take<C>(v: View<C>, n: Int) View<C> {
-  v.sub(0, n)
+  v.slice(0, n)
 }
 
 /// Skip the first n elements (O(1), shares the backing). Negative counts clamp
 /// to zero and counts past the end clamp to the window length.
 pub fn drop<C>(v: View<C>, n: Int) View<C> {
-  v.sub(n, v.count)
+  v.slice(n, v.count)
 }
 
 /// Keep the prefix whose elements satisfy pred (O(1) result, shares backing).
@@ -170,7 +164,7 @@ pub fn take_while<C: IndexRead<E>, E>(v: View<C>, pred: fn(E) Bool) View<C> {
     i = i + 1
   }
 
-  v.sub(0, i)
+  v.slice(0, i)
 }
 
 /// Drop the prefix whose elements satisfy pred (O(1) result, shares backing).
@@ -181,7 +175,7 @@ pub fn drop_while<C: IndexRead<E>, E>(v: View<C>, pred: fn(E) Bool) View<C> {
     i = i + 1
   }
 
-  v.sub(i, v.count)
+  v.slice(i, v.count)
 }
 
 /// Return the first Some value produced by f.
@@ -226,7 +220,7 @@ pub fn chunks<C>(v: View<C>, size: Int) Vector<View<C>> {
   i := 0
 
   for i < v.count {
-    out = .append(v.sub(i, i + size))
+    out = .append(v.slice(i, i + size))
     i = i + size
   }
 
@@ -243,7 +237,7 @@ pub fn windows<C>(v: View<C>, size: Int) Vector<View<C>> {
   i := 0
 
   for i + size <= v.count {
-    out = .append(v.sub(i, i + size))
+    out = .append(v.slice(i, i + size))
     i = i + 1
   }
 

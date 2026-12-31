@@ -8,7 +8,7 @@
 // Must print an elapsed well under 200 ms and exit 0 (NOT time out).
 //
 // Shape mirrors a `sort_by` comparator: 200k reads over a ~5000-element column.
-use @std.date
+use @std.time
 
 type Col = { IntCol(Vector<Int>) }
 
@@ -40,7 +40,7 @@ fn run(c: Col, n: Int, iters: Int) Int {
 n := 5000
 iters := 200000
 col := make_col(n)
-t0 := date.now()
+t0 := time.now()
 r := run(col, n, iters)
-elapsed := date.now() - t0
+elapsed := time.now() - t0
 println("capture-guard elapsed=${elapsed}ms checksum=${r}")

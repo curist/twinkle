@@ -4,13 +4,13 @@
 // cost RRB must not regress. Build is outside the timed region.
 //
 //   target/twk run examples/performance/compiler/set_regular.tw
-use @std.date
+use @std.time
 
 fn bench(n: Int) {
   v: Vector<Int> = collect i in range(n) {
     i
   }
-  t0 := date.now()
+  t0 := time.now()
   idx := 0
 
   for _ in range(n) {
@@ -18,7 +18,7 @@ fn bench(n: Int) {
     v[idx] = idx
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${v[0]}")
 }
 

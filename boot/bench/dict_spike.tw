@@ -26,7 +26,7 @@
 
 use @std.buffer
 use @std.buffer.{I64View}
-use @std.date
+use @std.time
 
 // Odd multiplier: `i * kmult + 1` is a bijection mod 2^64, giving n distinct,
 // well-spread, nonzero keys (0 is reserved as the empty-slot sentinel).
@@ -120,14 +120,14 @@ fn ht_get(keys: I64View, vals: I64View, cap: Int, k: Int) Int {
 
 // Owned dict indexed-update loop. On main this flips to boxed dict$set_in_place.
 fn bench_inplace(n: Int, k: Int) Void {
-  t0 := date.now()
+  t0 := time.now()
   m := Dict.new()
   i := 0
   for i < n {
     m[key_of(i)] = i
     i = i + 1
   }
-  t1 := date.now()
+  t1 := time.now()
 
   s := 1
   j := 0
@@ -136,7 +136,7 @@ fn bench_inplace(n: Int, k: Int) Void {
     m[key_of(s % n)] = j
     j = j + 1
   }
-  t2 := date.now()
+  t2 := time.now()
 
   guard := dget(m, key_of(0)) + dget(m, key_of(n - 1)) + dget(m, key_of(n / 2))
   build_ms := t1 - t0
@@ -147,14 +147,14 @@ fn bench_inplace(n: Int, k: Int) Void {
 // Same loop, aliasing `m` each iteration (read after the update) to defeat the
 // uniqueness proof, forcing a true persistent HAMT rebuild per op.
 fn bench_rebuild(n: Int, k: Int) Void {
-  t0 := date.now()
+  t0 := time.now()
   m := Dict.new()
   i := 0
   for i < n {
     m[key_of(i)] = i
     i = i + 1
   }
-  t1 := date.now()
+  t1 := time.now()
 
   s := 1
   j := 0
@@ -166,7 +166,7 @@ fn bench_rebuild(n: Int, k: Int) Void {
     sink = sink + dget(keep, key_of(0))
     j = j + 1
   }
-  t2 := date.now()
+  t2 := time.now()
 
   guard := dget(m, key_of(0)) + dget(m, key_of(n - 1)) + dget(m, key_of(n / 2)) + sink - sink
   build_ms := t1 - t0
@@ -177,7 +177,7 @@ fn bench_rebuild(n: Int, k: Int) Void {
 // Flat proxy: buffer-backed open addressing, then freeze into a persistent Dict.
 fn bench_flat(n: Int, k: Int) Void {
   cap := next_cap(n)
-  t0 := date.now()
+  t0 := time.now()
   kbuf := buffer.new(cap * 8)
   vbuf := buffer.new(cap * 8)
   obuf := buffer.new(n * 8)
@@ -196,7 +196,7 @@ fn bench_flat(n: Int, k: Int) Void {
     ol = ht_set(keys, vals, order, ol, cap, key_of(i), i)
     i = i + 1
   }
-  t1 := date.now()
+  t1 := time.now()
 
   s := 1
   j := 0
@@ -205,7 +205,7 @@ fn bench_flat(n: Int, k: Int) Void {
     ol = ht_set(keys, vals, order, ol, cap, key_of(s % n), j)
     j = j + 1
   }
-  t2 := date.now()
+  t2 := time.now()
 
   m := Dict.new()
   i = 0
@@ -214,7 +214,7 @@ fn bench_flat(n: Int, k: Int) Void {
     m[ordk] = ht_get(keys, vals, cap, ordk)
     i = i + 1
   }
-  t3 := date.now()
+  t3 := time.now()
 
   guard := dget(m, key_of(0)) + dget(m, key_of(n - 1)) + dget(m, key_of(n / 2))
   kbuf.free()
@@ -256,7 +256,7 @@ fn bench_boundary(n: Int) Void {
     i = i + 1
   }
 
-  tf0 := date.now()
+  tf0 := time.now()
   m := Dict.new()
   i = 0
   for i < ol {
@@ -264,10 +264,10 @@ fn bench_boundary(n: Int) Void {
     m[ordk] = ht_get(keys, vals, cap, ordk)
     i = i + 1
   }
-  tf1 := date.now()
+  tf1 := time.now()
   gf := dget(m, key_of(n / 2))
 
-  tc0 := date.now()
+  tc0 := time.now()
   kbuf2 := buffer.new(cap * 8)
   vbuf2 := buffer.new(cap * 8)
   obuf2 := buffer.new(n * 8)
@@ -285,7 +285,7 @@ fn bench_boundary(n: Int) Void {
     order2.set(p, order.at(p))
     p = p + 1
   }
-  tc1 := date.now()
+  tc1 := time.now()
   gc := ht_get(keys2, vals2, cap, key_of(n / 2))
 
   freeze_ms := tf1 - tf0

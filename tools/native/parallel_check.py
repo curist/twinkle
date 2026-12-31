@@ -7,10 +7,12 @@ same as with Wasm, which has one thread:
   each line is whole, those of one task are in order, and there is one error,
 - parallel/outside.tw, where many wait for files, programs, connections and time, and others make objects,
 - system/many_tasks.tw, with far more of them than there is memory for,
+- parallel/web.tw and examples/web, which are tests of the web server, several times,
 - random programs with tasks (tools/program_fuzz/turns.py).
 
 The builds are for tests: with -DTW_THREADS=N, also more than there are processors, and with -DTW_CHECK_STOPS. Such a program looks at
-its threads all the time, and ends with a message when somebody was forgotten, where another one would wait for ever. One build has the thread
+its threads all the time, and ends with a message when somebody was forgotten, where another one would wait for ever. One build knows who has
+each number of a file (system/numbers.h). One has the thread
 sanitizer. It finds what two threads do to the same memory without an order between them, also if it went well this time.
 
 Then mistakes in the runtime. Each of them has to be noticed for the right reason.
@@ -37,7 +39,7 @@ sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
 
 MEET = ['without room', 'little room', 'much room', 'tree', 'circle', 'cells', 'values', 'ends', 'closing', 'one for all', 'work']
-OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'connections', 'names', 'closed by others', 'everything']
+OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'connections', 'names', 'closed by others', 'closed while used', 'among short turns', 'everything']
 MANY = ['one by one', 'started at once', 'waiting at once', 'in groups', 'channels', 'values', 'results', 'results that nobody wants', 'open channels',
         'circles', 'failures', 'failures that nobody wants']
 # How each case of ends.tw ends: its code, the first line of what it writes for errors, a function in the trace, and what it prints
@@ -68,11 +70,16 @@ BUILDS = {
     # Nearly each turn moves a stack, and who waits is often in the line of a range (twinkle_ranges.c).
     'shared stacks': ['-O2', '-DTW_THREADS=8', '-DTW_RANGES=3', '-DTW_COUNT_TURNS', SMALL_STACKS, *LOOKS],
     'as many as a program has': ['-O2'],
+    'owners of numbers': ['-O2', '-DTW_THREADS=8', *LOOKS, f'-include{HERE}/system/numbers.h'],
 }
 # Which of them each program has. A random one is there for what nobody thought of, and needs little.
-HAS = {'meet': [*BUILDS, 'thread sanitizer'], 'outside': ['8 threads', 'shared stacks', 'as many as a program has', 'thread sanitizer'],
+HAS = {'meet': ['one thread', '3 threads', '8 threads', 'shared stacks', 'as many as a program has', 'thread sanitizer'],
+       'outside': ['8 threads', 'shared stacks', 'as many as a program has', 'owners of numbers', 'thread sanitizer'],
        'many': ['8 threads', 'shared stacks', 'thread sanitizer'],
+       'web': ['owners of numbers', 'as many as a program has', 'thread sanitizer'], 'example': ['8 threads', 'thread sanitizer'],
        'ends': ['8 threads', 'shared stacks', 'thread sanitizer'], 'random': ['3 threads', 'shared stacks', 'thread sanitizer']}
+# How often the tests of the web server run. One of them checks collections, and has no long strings.
+WEB_RUNS = 5
 # Not for build.sh. A stack of a task has more memory of the sanitizer beside it than a program can have for some thousand of them.
 SANITIZER = 'thread sanitizer'
 RACE = 'ThreadSanitizer: '
@@ -117,6 +124,15 @@ MISTAKES = [
      'something that is on its stack', ('twinkle_net.c', r'\n  free\(answer\);', '')),
     # Ending.
     ('others print while one ends the program', '8 threads', 'error', 'twinkle_output.c', r'(void tw_keep_output\(void\) \{\n)  flockfile\(stdout\);', r'\1', 'prints while another one ends the program'),
+    # A fault in a thread that runs nothing of the program. It must not wait there, or run into it for ever.
+    ('the thread that looks at turns touches what it does not have', '8 threads', 'two sleepers', 'twinkle_turns.c', r'\n  static uint64_t looks_seen;', r'\g<0>\n  *(volatile int *)8 = 1;',
+     'touched memory that it does not have'),
+    ('the thread that looks at turns touches what it does not have, and stacks are shared', 'shared stacks', 'two sleepers', 'twinkle_turns.c',
+     r'\n  static uint64_t looks_seen;', r'\g<0>\n  *(volatile int *)8 = 1;', 'touched memory that it does not have'),
+    ('a thread that looks up names touches what it does not have', '8 threads', 'names', 'twinkle_net.c', r'\nstatic void \*look_up_names\(void \*nothing\) \{', r'\g<0>\n  *(volatile int *)8 = 1;',
+     'touched memory that it does not have'),
+    # Numbers of files.
+    ('a pipe is closed twice', 'owners of numbers', 'names', 'twinkle_net.c', r'\n  close\(ends\[0\]\);\n\n', '\n  close(ends[0]);\n  close(ends[0]);\n\n', 'is closed, but nobody has it|is closed while another thread uses it'),
     ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock|a task gets a turn before it has stopped'),
 ]
 
@@ -203,9 +219,9 @@ def main():
             built = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'TWK': args.twk})
             return (None, built.stderr[:2000]) if built.returncode else (exe, None)
 
-        def run(command, environment={}):
+        def run(command, environment={}, on_wasm=False):
             # Without a limit of time: a program that waits for ever is a mistake in here, and the timeout says so.
-            got = subprocess.run(limited(natively(command), 300), capture_output=True, text=True, errors='replace', timeout=600,
+            got = subprocess.run(limited(command if on_wasm else natively(command), 300), capture_output=True, text=True, errors='replace', timeout=600,
                                  env={**os.environ, 'TW_HEAP_MB': '2000', 'NO_COLOR': '1', 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66', **environment})
             not_killed(got.returncode, command)
             # How many threads there were, from the build that counts them.
@@ -218,6 +234,9 @@ def main():
         to_c('outside', f'{HERE}/parallel/outside.tw')
         to_c('ends', f'{HERE}/parallel/ends.tw')
         to_c('many', f'{HERE}/system/many_tasks.tw')
+        web = {'web': f'{HERE}/parallel/web.tw', 'example': f'{ROOT}/examples/web/tests/main.tw'}
+        for name, source in web.items():
+            to_c(name, source)
         for k in range(args.programs):
             wanted = random_programs.generate(k)[0]
             with open(f'{folder}/random{k}.tw', 'w') as f:
@@ -238,6 +257,14 @@ def main():
         for a, (printed, error, code) in wants.items():
             if error or code or not printed:
                 report(f'Wasm {a}', f'{printed}{error}')
+
+        web_wants = {}
+        for name, source in web.items():
+            for how in [], ['little']:
+                # What they write about their own errors is a part of it.
+                printed, errors, code = web_wants[name, bool(how)] = run([args.twk, 'run', source, '--', *how], on_wasm=True)
+                if code or ' passed' not in printed:
+                    report(f'Wasm {name}', f'{printed}{errors}')
 
         made = [(p, how) for p in written for how in HAS[p.rstrip('0123456789')] if how in builds]
         exes = dict(zip(made, pool.map(lambda x: build(f'{x[1]} {x[0]}', x[0], x[1]), made)))
@@ -262,6 +289,10 @@ def main():
                         continue
                     for case in OUTSIDE:
                         runs.append((f'{how}{mode}, {case}', [exe, case, str(count), new_place()], environment, wants[case, count][0]))
+            elif program in web:
+                for n in range(WEB_RUNS):
+                    little = n == 1
+                    runs.append((f'{how}, {program}, {n}', [exe, *(['little'] if little else [])], often(101) if little else {}, web_wants[program, little]))
             elif program == 'ends':
                 for mode, environment in {'': {}, **({', often checked': often('range')} if how != SANITIZER else {})}.items():
                     for case in ENDS:
@@ -286,7 +317,8 @@ def main():
                 wrong = want(*got)
                 report(name, wrong and f'{wrong}\n{got[0][-300:]}\n{got[1]}')
                 continue
-            report(name, None if (got[0].strip(), *got[1:]) == (want.strip(), '', 0) else f'{got}, wanted {want}')
+            printed, *rest = want if isinstance(want, tuple) else (want, '', 0)
+            report(name, None if (got[0].strip(), *got[1:]) == (printed.strip(), *rest) else f'{got}, wanted {want}')
 
         def noticed(number, mistake):
             name, how, case, file, pattern, replacement, says, *second = mistake
