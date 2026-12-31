@@ -1,0 +1,24 @@
+// Through recursive calls.
+type Address = .{ at: Int }
+
+fn address(n: Int) Address {
+  .{ at: n }
+}
+
+fn number(a: Address) Int {
+  a.at
+}
+
+fn plus(a: Address, size: Int) Address {
+  address(number(a) + size)
+}
+
+fn walk(a: Address, left: Int) Address {
+  if left == 0 {
+    a
+  } else {
+    walk(plus(a, 8), left - 1)
+  }
+}
+
+println(number(walk(address(0), 10000)))

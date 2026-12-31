@@ -251,7 +251,7 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.equal(
           region_count(
-            "type Box = .{ v: Vector<Int> }\nfn f(n: Int) Box {\n  xs := collect i in range(n) { i }\n  xs[0] = 1\n  Box.{ v: xs }\n}\nprintln(f(5).v.len().to_string())\n",
+            "type Box = .{ v: Vector<Int>, n: Int }\nfn f(n: Int) Box {\n  xs := collect i in range(n) { i }\n  xs[0] = 1\n  Box.{ v: xs, n }\n}\nprintln(f(5).v.len().to_string())\n",
           ),
           0,
         )

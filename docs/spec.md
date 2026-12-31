@@ -190,6 +190,24 @@ p3: Point = .{ x, y: 99 } // mixed shorthand + explicit value
 
 Field access: `p.x`.
 
+A record with exactly one field costs nothing when the program runs: it is compiled to its field, in
+variables, calls, vectors, enums and closures alike. So a type of its own keeps apart what must not
+be mixed up, and is as fast as the plain value:
+
+```tw
+type Address = .{ at: Int }
+type Size = .{ bytes: Int }
+
+fn after(a: Address, s: Size) Address {
+  .{ at: a.at + s.bytes }
+}
+```
+
+The one exception is a record that contains itself, and would never end without an object in between:
+`type Tree = .{ children: Vector<Tree> }`. If the way back to it goes through an enum or a record with more
+fields, that is the object, and this rule holds: with `type Expr = .{ kind: Kind }` and
+`type Kind = { Number(Int), Negative(Expr) }`, an `Expr` is compiled to a `Kind`.
+
 ---
 
 ## 5. Enums & Pattern Matching

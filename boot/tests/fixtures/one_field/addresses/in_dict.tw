@@ -1,0 +1,26 @@
+// In a dict, and compared.
+type Address = .{ at: Int }
+
+fn address(n: Int) Address {
+  .{ at: n }
+}
+
+fn number(a: Address) Int {
+  a.at
+}
+
+fn plus(a: Address, size: Int) Address {
+  address(number(a) + size)
+}
+
+by_name: Dict<Int, Address> = Dict.new()
+for i in 0..1000 {
+  by_name[i] = address(i * 2)
+}
+same := 0
+for i, a in by_name {
+  if a == plus(address(i), i) {
+    same = .inc()
+  }
+}
+println(same)

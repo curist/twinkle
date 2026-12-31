@@ -2,7 +2,7 @@
 // passes the record and the callee reaches the vector through a field read.
 // Parameter thaw is scoped to a vector parameter, so this shape stays
 // persistent.
-type Bag = .{ items: Vector<Int> }
+type Bag = .{ items: Vector<Int>, name: String }
 
 fn bump(bag: Bag) Bag {
   n := bag.items.len()
@@ -18,7 +18,7 @@ pub fn run(size: Int) Int {
   items: Vector<Int> = collect i in 0..size {
     i
   }
-  bag := Bag.{ items }
+  bag := Bag.{ items, name: "numbers" }
   out := bag.bump()
   sum := 0
   k := 0

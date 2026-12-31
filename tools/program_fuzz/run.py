@@ -27,12 +27,12 @@ from check import limited
 GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'keys', 'tasks', 'turns',
               'vectors', 'vector_flows', 'large_vectors', 'vector_versions', 'index_writes', 'captures', 'function_values',
               'options', 'iterators', 'patterns', 'records',
-              'dicts', 'small_helpers', 'decided', 'dropped']
+              'dicts', 'small_helpers', 'decided', 'dropped', 'one_field']
 # Errors of the compiler itself, or of the engine, that no program should see.
 INTERNAL = re.compile(r"compiler bug|internal|CompileError|WebAssembly|illegal cast|null pointer|unreachable"
                       r"|unresolved|call stack|stack exhausted|verifier")
 # Warnings and runtime errors: a headline, lines that point into the source, and a trace.
-EXPECTED = re.compile(r'^(warning|error): .*\n?(( *-->| *\d* *\|| *=).*\n?)*(\n?(  (at |\(no ).*\n?)+)?', re.M)
+EXPECTED = re.compile(r'^(warning|error): .*\n?(( *-->| *\d* *\|| *=).*\n?)*(\n?(  (at |\(no |\.\.\. ).*\n?)+)?', re.M)
 PHASES = ('parse:', 'resolve:', 'import:', 'check:', 'lower:')
 
 

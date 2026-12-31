@@ -1,0 +1,22 @@
+// A field of another record.
+type Address = .{ at: Int }
+
+fn address(n: Int) Address {
+  .{ at: n }
+}
+
+fn number(a: Address) Int {
+  a.at
+}
+
+fn plus(a: Address, size: Int) Address {
+  address(number(a) + size)
+}
+
+type Block = .{ start: Address, size: Int }
+
+b := Block.{ start: address(0), size: 1 }
+for i in 0..10000 {
+  b.start = plus(b.start, i)
+}
+println("${number(b.start)} ${b.size}")
