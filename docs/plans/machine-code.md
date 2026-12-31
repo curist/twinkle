@@ -1,0 +1,66 @@
+# Machine code of our own: outline of a survey
+
+**Status: outline, not started.** It starts after the C backend is merged into `main`, and only when the author says so. Its result is a decision, not a backend.
+
+## What it is for
+
+The whole way from source to a running program would be ours: no clang, no zig, no library in another language. `twk` would run programs and tests natively on a
+machine without a C compiler ([`twk run`](../design/native-backend.md#twk-run) waits for this), and build in much less time. Most of the time of a complete native build is spent inside
+clang, on optimizing and on producing machine code. No change of our C can make that part fast.
+
+Our code will probably run slower than that of clang, above all because clang inlines the small functions of the runtime and cleans up after that. So clang stays for the fastest
+final program. That means two native backends, and the survey has to show that this is worth it.
+
+## What we have already
+
+| Layer | Today |
+| --- | --- |
+| Type checker, optimizer, strings, vectors, dicts, collector | In Twinkle |
+| Tasks, files, network, processes, traces | In C (`tools/native`) |
+| Machine code, program files | clang or zig |
+| Below that | libc |
+
+- The seam `LinkedModule` has few kinds of instructions, and the C backend shows what each has to do.
+- The collector finds references in registers and on stacks by itself. A code generator needs no maps of them.
+- Two backends exist to compare every result with.
+
+## Why SSA fits
+
+A function in ANF gives each `let` its value once, which is SSA. Only `assign` breaks it, where a name gets another value in a branch or loop. In SSA it becomes a parameter of the loop, or
+of what follows the branch.
+
+- There is no `goto`, so the nesting of `if`, `case` and loops says which value arrives where. The general algorithm for that is not needed.
+- Nobody can take the address of a variable, so each one can be in a register.
+- A field that was read keeps its value, also after a call of any function. `Cell`, `Buffer`, and what the runtime changes in place are the exceptions, and have to be known exactly.
+- In SSA, the registers a function needs are as many as there are values alive at the same time. What goes to the stack can be decided first, and giving out registers after that always works out.
+  Fixed registers of calls make this less simple.
+
+## Steps
+
+1. **SSA in our own form.** `assign` becomes parameters of loops and branches. This is of use without machine code: passes of the optimizer no longer have to ask whether a variable changes later, and equal
+   reads can be merged. Measure: is the optimizer simpler, are Wasm and C as fast as before, what does it cost to go back to variables for them?
+2. **A small trial for arm64 on macOS, straight into memory.** Only numbers, comparisons, calls, loops and tail calls. With a simple register allocator. Measure: time to compile for each function, and
+   speed against clang with `-O0` and `-O2`, and against V8.
+3. **Records and allocation in the trial.** Reading fields, making objects, calling the compiled runtime, and a collection with references in our registers. What do calls cost where clang
+   inlines a function of `twinkle.h`? Which of them do we have to write ourselves?
+4. **Look at Cranelift and MIR with the same functions,** so that the decision is not made without a comparison. What is known of them is in the design.
+5. **Write down what the rest would take:** x86-64, files for macOS (with their signature) and Linux, stack traces, `extern "c"`, stacks of tasks, turns of the scheduler.
+
+Then the author decides: go on, go on for `twk run` and tests only, or stop.
+
+## Settled so far
+
+- **libc stays.** On macOS, only its functions are guaranteed to go on working, not direct system calls.
+- **The runtime in C can stay.** `twk` would carry it compiled. Parts can move to Twinkle later, as the collector did.
+- **C libraries** in source form still need a C compiler. Installed ones only have to be linked.
+
+## Open
+
+- What matters more: `twk run` without a C compiler, or program files in less time? The first needs only code in memory, the second needs the files of step 5.
+- Is it one backend for development, or the only native one some day?
+- How do we test it: all programs of the native tests and the random programs, compared with C and Wasm?
+
+## What to read first
+
+To be looked up and checked before it is relied on: ANF and SSA as the same thing, building SSA without dominance frontiers, register allocation on SSA form, linear scan on SSA form, copying prepared
+pieces of machine code, and how Go, OCaml, Cranelift and MIR do it.

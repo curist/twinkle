@@ -1091,7 +1091,7 @@ declared or defined on both sides. `tools/native/agree_check.py` tests this with
 **To be decided.** The native `twk` has no `run` for now, and its `test` does not run Wasm either. Both end, before anything is compiled, with a message that says to build the program, or to use the
 version with Deno, which remains for running Wasm. The work of the native version is `build`, `check`, `fmt`, `lint`, `fix` and the language server.
 
-The author does not want `run` to go through zig or clang (December 31, 2026). First comes a survey of writing machine code ourselves, some time later. What is known so far:
+The author does not want `run` to go through zig or clang (December 31, 2026). First comes a survey of writing machine code ourselves, some time later, see its [outline](../plans/machine-code.md). What is known so far:
 
 | | Fits | Speaks against it |
 | --- | --- | --- |
