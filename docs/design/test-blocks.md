@@ -109,16 +109,24 @@ the code is compiled. Noting mistakes and going on needs a state that every `ass
 all names are known before anything is compiled. So the small way is one more function in `@std.testing.assert`, and nothing new in the language:
 
 ```tw fragment
+test "the length of a string" {
+  try assert.cases([("", 0), ("a", 1), ("bcd", 3)], String.len)
+}
+
 test "accesses in straight code" {
-  try assert.all(collect c in cases { (c.name, assert.equal(accesses(c.source), c.expected)) })
+  try assert.each(cases, fn(c) {
+    found := try accesses(c.source)
+    assert.equal(found, c.expected)
+  })
 }
 ```
 
-`all(results: Vector<(String, Result<Void, String>)>) Result<Void, String>` gets the name and the result of each case. `collect` has run all of them by then. If some fail, the
-error names each of them with what was wrong, for example `2 of 14 cases failed`, and then `swap: expected 4, got 3`. A `try` in the `collect` leaves the test at once, so
-several checks of one case belong into a function. What it does not do: `--filter` chooses the whole test and not a case, a crash ends the test with all its cases, and the report has the line
-of `all` and not that of the case. Cases that need one of these are tests of their own. A version that takes the cases, a function for the name and one for the check was
-built first. It needs two closures for what a loop says already.
+- `cases<A: Stringify, B: Eq + Stringify>(rows: Vector<(A, B)>, f: fn(A) B)` calls `f` with each input and compares. `B` can be an `Option` or a `Result`, so errors stand in the same table. Several arguments go in as a tuple.
+- `each<T: Stringify>(cases: Vector<T>, check: fn(T) Result<Void, String>)` is for all other checks. `try` in `check` only leaves that case.
+
+If some cases fail, the error names each of them with what was wrong, for example `2 of 14 cases failed`, and then `swap: expected 4, got 3`. The name of a case is its text, so a
+record says its name with a `to_string`. What they do not do: `--filter` chooses the whole test and not a case, a crash ends the test with all its cases, and the report has the line of
+`cases` or `each` and not that of the case. Cases that need one of these are tests of their own.
 
 **`assert.fail` where a value is expected** (author, December 31, 2026). A test has no result, so `return .Err("...")` is not possible in it, and
 `assert.fail` gave a `Result<Void, String>`. In `buf := case r { .Ok(b) => b, .Err(e) => try assert.fail(e) }` that was a type mismatch, and only `error(...)` was

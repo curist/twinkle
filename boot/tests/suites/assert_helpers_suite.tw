@@ -1,6 +1,12 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+type Port = .{ text: String, number: Int }
+
+fn to_string(p: Port) String {
+  "port ${p.text}"
+}
+
 fn parse_port(s: String) Result<Int, String> {
   if s == "8080" {
     .Ok(8080)
@@ -132,18 +138,30 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "all names every case that fails",
+      "cases compares what a function gives for each input",
       fn() {
-        small := fn(cases: Vector<(String, Int)>) {
-          assert.all(collect (name, n) in cases {
-            (name, assert.is_true(n < 10))
-          })
-        }
-        try small([("one", 1), ("two", 2)])
-        try small([])
+        try assert.cases([("a", 1), ("bcd", 3)], String.len)
+        try assert.cases([("8080", .Ok(8080)), ("x", .Err("invalid port: x"))], parse_port)
+        none: Vector<(String, Int)> = []
+        try assert.cases(none, String.len)
         assert.err_eq(
-          small([("ten", 10), ("one", 1), ("twenty", 20)]),
-          "2 of 3 cases failed\nten: expected true, got false\ntwenty: expected true, got false",
+          assert.cases([("a", 1), ("bcd", 2), ("xy", 4)], String.len),
+          "2 of 3 cases failed\nbcd: expected 2, got 3\nxy: expected 4, got 2",
+        )
+      },
+    )
+    .test(
+      "each names every case that fails, also after a try",
+      fn() {
+        check := fn(p: Port) {
+          try assert.is_true(p.number > 0)
+          assert.equal(p.text.len(), 4)
+        }
+        good := Port.{ text: "8080", number: 8080 }
+        try assert.each([good], check)
+        assert.err_eq(
+          assert.each([.{ text: "zero", number: 0 }, good, .{ text: "80", number: 80 }], check),
+          "2 of 3 cases failed\nport zero: expected true, got false\nport 80: expected 4, got 2",
         )
       },
     )

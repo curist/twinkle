@@ -18,11 +18,24 @@ pub fn fail<T>(msg: String) Result<T, String> {
   .Err(msg)
 }
 
-/// Pass when all results are `.Ok`. Each has the name of its case, and a case that fails does not hide the
-/// others: the message names every one of them. The results usually come from a `collect`:
-/// `try assert.all(collect (text, n) in cases { (text, assert.equal(parse(text), n)) })`.
-/// A `try` in the `collect` leaves the test at once, so several checks of a case belong into a function.
-pub fn all(results: Vector<(String, Result<Void, String>)>) Result<Void, String> {
+/// Pass when `f` gives the right output for each input:
+/// `try assert.cases([("a", 1), ("bcd", 3)], String.len)`. For any other check, see `each`.
+pub fn cases<A: Stringify, B: Eq + Stringify>(rows: Vector<(A, B)>, f: fn(A) B) Result<Void, String> {
+  all_pass(collect (given, expected) in rows {
+    ("${given}", equal(f(given), expected))
+  })
+}
+
+/// Pass when `check` does for each case. In a `check` with several assertions, `try` only leaves that case. A case
+/// is shown in the message as `"${case}"`, so a record can say its name with a `to_string`.
+pub fn each<T: Stringify>(cases: Vector<T>, check: fn(T) Result<Void, String>) Result<Void, String> {
+  all_pass(collect c in cases {
+    ("${c}", check(c))
+  })
+}
+
+// A case that fails does not hide the others: the message names every one of them.
+fn all_pass(results: Vector<(String, Result<Void, String>)>) Result<Void, String> {
   wrong := collect (name, result) in results {
     case result {
       .Ok => continue,
