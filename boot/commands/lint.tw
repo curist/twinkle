@@ -53,6 +53,9 @@ pub type LintResult = .{
 /// — and their reverse-dependency closure — are re-analyzed.
 type GatherOut = .{ result: LintResult, store: query_cache.Store }
 
+/// What a pass over several entries found. `texts` are those of the files with findings, by path: the places in the findings belong to them.
+type PassOut = .{ result: LintResult, texts: Dict<String, String>, store: query_cache.Store }
+
 /// The edits of the last fix in the `data.fixes[]` JSON of a diagnostic. An unused import that is
 /// one of several in its `use` has a fix for itself, and then one for all of them.
 fn parse_fix_edits(data: json.Json?) Vector<FixEdit> {
@@ -180,12 +183,11 @@ pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
 // sources (which are analyzed as dependencies but never rewritten). `store`
 // carries the analysis cache across entries (shared dependencies are analyzed
 // once) and is returned warmed so the `--fix` loop can reuse it across passes.
-fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) GatherOut {
-  // The pass before may have written the files.
-  store.disk = .next_round()
+fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) PassOut {
   seen_findings: Dict<String, Bool> = Dict.new()
   seen_diags: Dict<String, Bool> = Dict.new()
   findings: Vector<Finding> = []
+  texts: Dict<String, String> = Dict.new()
   diagnostics: Vector<AnalysisDiag> = []
   warnings: Vector<AnalysisDiag> = []
   meter := progress.make_count("Linting")
@@ -217,6 +219,14 @@ fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) Gat
         continue
       }
 
+      // Somebody can save the file between two entries. Then the places in the new text are for the next pass.
+      text := store.disk.files[f.path].map(fn(file) { file.text }).unwrap_or("")
+
+      if texts[f.path].unwrap_or(text) != text {
+        continue
+      }
+
+      texts[f.path] = text
       key := "${f.path}|${f.start}|${f.rule}|${f.message}"
 
       if !seen_findings.has(key) {
@@ -227,7 +237,7 @@ fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) Gat
   }
 
   meter.finish()
-  .{ result: .{ findings, diagnostics, warnings }, store }
+  .{ result: .{ findings, diagnostics, warnings }, texts, store }
 }
 
 // Single-shot gather with a fresh cache (report-only path and external callers).
@@ -469,8 +479,8 @@ fn print_summary(findings: Vector<Finding>, explain: Bool) {
   }
 }
 
-/// The places of the edits belong to the texts that were checked, which `store` has. A file with another text is left alone.
-pub fn apply_to_files(edits_by_file: Dict<String, Vector<FixEdit>>, store: query_cache.Store) Vector<
+/// The places of the edits belong to `texts`, those that were checked. A file with another text is left alone.
+pub fn apply_to_files(edits_by_file: Dict<String, Vector<FixEdit>>, texts: Dict<String, String>) Vector<
   FileResult,
 > {
   results: Vector<FileResult> = []
@@ -487,7 +497,7 @@ pub fn apply_to_files(edits_by_file: Dict<String, Vector<FixEdit>>, store: query
         continue
       },
     }
-    if store.disk.files[file_path].filter(fn(f) { f.text == source }).is_none() {
+    if texts[file_path] != .Some(source) {
       eprintln("warning: '${file_path}' is not as it was when it was checked, skipping")
       continue
     }
@@ -696,7 +706,7 @@ pub fn fix_files(targets: Vector<String>, flags: FixFlags) Fixed {
       break
     }
 
-    for r in apply_to_files(edits, store) {
+    for r in apply_to_files(edits, current.texts) {
       applied[r.path] = applied[r.path].unwrap_or(0) + r.count
     }
   }
