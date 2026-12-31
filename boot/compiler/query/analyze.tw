@@ -954,9 +954,7 @@ fn with_type_ids(state: AnalysisState, components: Vector<Vector<String>>, base:
 // Every module runs its top-level statements, and the functions of the entry modules count as used. A program with an error
 // has none of these. In a correct one, all modules have an interface.
 fn program_errors(state: AnalysisState, programs: Programs) Vector<AnalysisDiag> {
-  programs.entries = .filter(
-    fn(entry) { state.interfaces.has(entry) and !state.clashes.breaks(entry) },
-  )
+  programs.entries = .filter(fn(entry) { state.interfaces.has(entry) })
   failing := state.module_order.filter(fn(path) { state.interfaces[path]
     .map(fn(i) { i.top_level.len() > 0 })
     .unwrap_or(false) })

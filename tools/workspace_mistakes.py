@@ -54,8 +54,6 @@ MISTAKES = [
      'imports.fold(Dict.new(), fn(all, module) { joined(all, c.lost_for(module).keys()) })', 'Dict.new()'),
     ('each program tells of all modules with the method', CLASHES,
      '!told.has(entry) and !not_there.has(entry)', 'true or not_there.has(entry)'),
-    ('a program with a clash still has its other errors', ANALYZE,
-     'state.interfaces.has(entry) and !state.clashes.breaks(entry)', 'state.interfaces.has(entry)'),
     # Errors that depend on the program
     ('functions count in the first entry only', ANALYZE,
      'for entry in programs.entries {\n    used', 'for entry in programs.entries.slice(0, programs.entries.len().min(1)) {\n    used'),

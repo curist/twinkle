@@ -110,8 +110,3 @@ pub fn add(c: Clashes, members: Vector<String>, lost: Entries) Clashes {
 
   c
 }
-
-/// Whether the program that starts from `entry` has a clash.
-pub fn breaks(c: Clashes, entry: String) Bool {
-  c.lost_for(entry).has(entry)
-}
