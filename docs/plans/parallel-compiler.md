@@ -25,7 +25,8 @@ cores that it may use, and on Wasm all is done in one part. The reasons are in [
 | `parts.runs` | The results of the runs themselves |
 | `parts.after` | For things of which some need others: the result of each, which gets those of the things that it needs |
 
-There are more runs than tasks, since functions differ a lot in size: a task that is done takes the next run.
+There are many more runs than tasks, since functions differ a lot in size, and large ones are often beside each other: a task that is done takes the next run. A run is so many functions, not so many instructions. To cut by size
+would need the size for each kind of thing, and what is left to gain over the present number of runs is a few percent.
 
 `parts.after` has no waves. A task takes the first thing that can start, and waits if there is none. With one task there always is one, so nothing is started and nothing waits. To take the thing with the longest way to the
 end first would only save a few percent. A thing can only need those before it. So a cycle ends with a message, and not with tasks that wait for each other. The runs are given out by the same code, but `map` and the others keep
@@ -84,10 +85,12 @@ Which vectors a record leads to was kept while it was worked out, with nothing i
 | Bytes (`wasm`) | Indices of all names | Caches of indices. Places of the bodies | Done, each run writes a buffer |
 | Positions (`debug_lines`) | Files of the source | Origins in the order of first use. The functions of each file | Done |
 | WAT | | | Done |
-| C: signatures, circles of calls, checks | All signatures | Which functions are used as values | Finding is divided. Solving is not |
-| C: bodies, texts of the files | Names, signatures | What a body mentions | Done |
+| C: signatures, circles of calls, checks | All signatures | Which functions are used as values | Finding is divided. Solving is not, but it needs only numbers |
+| C: names, bodies, texts of the files, start values of globals | Names, signatures | What a body mentions | Done |
+| Texts of bytes in C: data and positions | | The place in the line, **from one line to the next** | Each line has a fixed number of bytes, so it can be written by itself |
+| Which function of C is in which file | Who mentions whom | Who is the only user | Reading what is mentioned is divided |
 
-Not divided: the sections of names and positions as bytes, indices, types, strings, and the file for the whole C program.
+Not divided: the section of positions as bytes, the order of types, tables of indices, the bytes of strings for Wasm, and the ids of types in C.
 
 ### Reading files, and modules to Core
 
@@ -209,6 +212,47 @@ A thing to know for 2 and 3: `ctx.synth(e)` finds only methods of the module tha
 
 ## What is left, by weight
 
+Counted by `tools/native/phase_count.py`, not timed: a native compiler builds `boot/`, and its clock gives the instructions that the process has retired. Each division is cut as for 8 tasks, and the
+runs are done one after the other. What 4 and 8 tasks would need is simulated from the count of each run. Work of the collector is counted apart. It leaves out what several cores cost by themselves:
+waiting for memory, locks and slower cores.
+
+The third and fourth column say how many times as fast the phase gets, and the last two how much of the longest chain it is with 8 tasks.
+
+| Phase | Not divided | 4 tasks | 8 tasks | Chain for Wasm | Chain for C |
+| --- | --- | --- | --- | --- | --- |
+| Reading, checking types, Core | Nearly nothing. The longest chain of modules is the limit | 3.4 | 4.8 | 26% | 17% |
+| Linking Core | Tables of names and methods. The branch `short-lives` leaves most of them out | 1.3 | 1.4 | 11% | 7% |
+| Versions of generic functions, ANF | | 2.6 | 3.7 | 3% | 2% |
+| Optimizing | | 3.7 | 6.2 | 12% | 9% |
+| Regions, closures, preparing | | 3.5 | 5.5 | 4% | 2% |
+| Ownership | Little, but a few functions are very large | 3.0 | 4.0 | 13% | 9% |
+| Verifying, planning types | Registering types | 3.2 | 4.8 | 6% | 4% |
+| Instructions | | 3.6 | 6.3 | 5% | 3% |
+| Linking | | 2.9 | 4.0 | 8% | 6% |
+| Check of the stack | | 3.2 | 4.7 | 1% | 0% |
+| Bytes of Wasm | A quarter: the order of types, positions, tables of indices | 2.3 | 2.8 | 10% | |
+| C | A tenth, in many small pieces: ids of types, the graph of calls, files, positions | 3.1 | 4.4 | | 33% |
+| **All without the collector** | | **3.0** | **4.3** (C 4.2) | | |
+| **All, with a collector that divides its work as well** | At best, since marking on several threads is not that good | **3.2** (C 3.1) | **4.6** | | |
+
+Before writing was divided further, it was 3.8 for Wasm and 3.4 for C with 8 tasks.
+
+Nothing large is undivided any more, except for the chain of modules, see above. What comes next has several small pieces, of which each is about a hundredth of the chain:
+
+1. **The compiled collector beside a program in C.** It is the same C for all programs, and is made again in each native build. The table does not have it, since `phase_count.py` puts it into the rest.
+2. **Ids of types, and the graph of calls in C.**
+3. **Positions:** they are found in tasks, but numbered again and written by one.
+
+## Steps
+
+1. Ids of types before checking. The compiler stays the same byte for byte
+2. Types that a unit starts with, and the check of methods, with tests that a module beside it changes nothing
+3. A unit as a function of its inputs, with one task
+4. `parts.after`, and the units in it. Tests: a program with a cycle, a module that everybody uses, two modules with errors, one that depends on one with errors, and two with the same method. The same with 1, 2 and 7 tasks,
+   backwards, and with random turns
+
+## What is left, by weight
+
 Counted, not timed: a native compiler builds `boot/`, and its clock gives the instructions that the process has retired. Each division is cut as for 8 tasks, and the
 runs are done one after the other. What 4 and 8 tasks would need is simulated from the count of each run. Work of the collector is counted apart. It leaves out what several cores cost by themselves:
 waiting for memory, locks and slower cores.
@@ -246,7 +290,7 @@ So in this order:
 - [x] 4. Checked modules to Core, linking them, and versions of generic functions
 - [x] 5. Check types, by module
 - [x] 5a. Types apart from the code, for a shorter longest chain
-- [ ] 5b. What is left, by weight
+- [x] 5b. What is left, by weight
 - [x] 6. The number of tasks from the library: `Task.parallelism()`
 
 ## Tests
