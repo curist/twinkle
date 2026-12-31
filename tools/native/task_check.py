@@ -48,7 +48,7 @@ SMALL_STACKS = ['-DTW_STACK_SIZE=1048576', IN_ORDER]
 TOUCHES = 'the program touched memory that it does not have'
 # A name, the program that shows it, options, the processor that it is for, its error, and the change. connection_check.py has
 # the mistakes that any program with tasks shows, and direct_check.py those that need no program.
-SWITCHING, STACKS, OVERFLOW = [('switching.c', ['-O2', '-DTW_NEVER_FREE']), ('stacks.c', ['-O2', '-DTW_NEVER_FREE']), ('overflows.tw', ['-O2', *SMALL_STACKS])]
+SWITCHING, STACKS, OVERFLOW = [('switching.c', ['-O2', '-DTW_NEVER_FREE']), ('stacks.c', ['-O2', '-DTW_NEVER_FREE', IN_ORDER]), ('overflows.tw', ['-O2', *SMALL_STACKS])]
 MISTAKES = [
     ('a switch forgets a register', *SWITCHING, 'aarch64', 'a switch does not keep x19 x20', 'twinkle_processor.h',
      r'"ldp x19, x20, \[sp\]\\n ', '"ldp x20, x19, [sp]\\\\n '),
