@@ -5,7 +5,7 @@
 ## What it is for
 
 The whole way from source to a running program would be ours: no clang, no zig, no library in another language. `twk` would run programs and tests natively on a
-machine without a C compiler ([`twk run`](../design/native-backend.md#twk-run) waits for this), and build in much less time. Most of the time of a complete native build is spent inside
+machine without a C compiler ([`twk run`](../design/native-backend.md#twk-run) and `twk test` need one until then), and build in much less time. Most of the time of a complete native build is spent inside
 clang, on optimizing and on producing machine code. No change of our C can make that part fast.
 
 Our code will probably run slower than that of clang, above all because clang inlines the small functions of the runtime and cleans up after that. So clang stays for the fastest
