@@ -429,6 +429,7 @@ pub fn emit_instr(instr: &Instr, indent: usize) -> String {
         Instr::F64Add => format!("{pad}f64.add"),
         Instr::F64Sub => format!("{pad}f64.sub"),
         Instr::F64Mul => format!("{pad}f64.mul"),
+        Instr::F64Max => format!("{pad}f64.max"),
         Instr::F64Div => format!("{pad}f64.div"),
         Instr::F64Neg => format!("{pad}f64.neg"),
         Instr::F64Eq => format!("{pad}f64.eq"),

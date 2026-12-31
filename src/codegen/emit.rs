@@ -4977,6 +4977,7 @@ fn emit_prelude_call(
         LoweringKind::FloatBits => emit_float_bits_intrinsic(args, ctx),
         LoweringKind::IntToFloat => emit_int_to_float_intrinsic(args, ctx),
         LoweringKind::FloatToInt => emit_float_to_int_intrinsic(args, ctx),
+        LoweringKind::FloatMax => emit_float_max_intrinsic(args, ctx),
         LoweringKind::IntCompare => emit_int_compare_intrinsic(args, bind_ty, ctx),
         LoweringKind::FloatCompare => emit_float_compare_intrinsic(args, bind_ty, ctx),
         LoweringKind::StringCompare => emit_string_compare_intrinsic(args, bind_ty, ctx),
@@ -7939,6 +7940,14 @@ fn emit_float_to_int_intrinsic(args: &[Atom], ctx: &mut EmitCtx<'_>) -> Vec<Inst
     // Float is f64, Int is i64 — truncate toward zero
     let mut instrs = emit_atom(&args[0], Some(&ValType::F64), ctx);
     instrs.push(Instr::I64TruncF64S);
+    instrs
+}
+
+fn emit_float_max_intrinsic(args: &[Atom], ctx: &mut EmitCtx<'_>) -> Vec<Instr> {
+    // Float.max(a: Float, b: Float) -> Float
+    let mut instrs = emit_atom(&args[0], Some(&ValType::F64), ctx);
+    instrs.extend(emit_atom(&args[1], Some(&ValType::F64), ctx));
+    instrs.push(Instr::F64Max);
     instrs
 }
 

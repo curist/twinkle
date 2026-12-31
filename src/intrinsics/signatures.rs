@@ -143,6 +143,15 @@ pub fn contract(func_id: FuncId) -> Option<IntrinsicContract> {
             ret: MonoType::Int,
             abi_result: Some(IntrinsicAbiResult::I64),
         }),
+        id if id == prelude_ids::FLOAT_MAX => Some(IntrinsicContract {
+            func_id,
+            twinkle_name: "Float.max",
+            dispatch: IntrinsicDispatch::Intrinsic,
+            type_params: vec![],
+            params: vec![MonoType::Float, MonoType::Float],
+            ret: MonoType::Float,
+            abi_result: None,
+        }),
         id if id == prelude_ids::INT_COMPARE => Some(IntrinsicContract {
             func_id,
             twinkle_name: "Int.compare",
