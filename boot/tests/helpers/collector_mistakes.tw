@@ -214,7 +214,7 @@ pub wrong_results: Vector<Mistake> = [
     "lines.tw",
     "starts_of_runs(free, behind)",
     "starts_of_runs(free, 0)",
-    "holes across words: ",
+    out_of_memory,
   ),
   in_shapes(
     "let a hole go on in the next block",
