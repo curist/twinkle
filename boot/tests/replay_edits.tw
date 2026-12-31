@@ -361,8 +361,8 @@ fn moved_by(old: String, new: String, span: Span) Int? {
   }
 
   cond {
-    span.end <= before => .Some(0),
-    span.start >= new.len() - after => .Some(new.len() - old.len()),
+    span.end() <= before => .Some(0),
+    span.start() >= new.len() - after => .Some(new.len() - old.len()),
     _ => .None,
   }
 }
@@ -374,22 +374,22 @@ fn compare_with_last(client: Client, last: LastCheck, root: String, uri: String,
   old := last.checked.parsed.source
   new := client.server.documents.get(uri).unwrap().text
   path := module_path(root, uri)
-  asked := client.hover_now(uri, token.span.start)
+  asked := client.hover_now(uri, token.span.start())
   now := asked.hover
   then := fn(offset: Int, shift: Int) Hover? {
     found := try last.hover_then(root, path, offset)
-    found.span = span.new(0, found.span.start + shift, found.span.end + shift)
+    found.span = span.new(0, found.span.start() + shift, found.span.end() + shift)
     .Some(found)
   }
   shown := fn(h: Hover?) String { h
     .map(fn(f) {
-      "${without_numbers(f.code)}${f.doc} at ${f.span.start} to ${f.span.end}"
+      "${without_numbers(f.code)}${f.doc} at ${f.span.start()} to ${f.span.end()}"
     })
     .unwrap_or("nothing") }
   problem: (String, String)? = case moved_by(old, new, token.span) {
     .Some(shift) => {
-      start := token.span.start - shift
-      same_name := names_in(old).any(fn(t) { t.span.start == start and t.text == token.text })
+      start := token.span.start() - shift
+      same_name := names_in(old).any(fn(t) { t.span.start() == start and t.text == token.text })
       wanted: Hover? = if same_name {
         // What it highlights must be unchanged too.
         then(start, shift).filter(fn(h) { moved_by(old, new, h.span) == .Some(shift) })
@@ -408,7 +408,9 @@ fn compare_with_last(client: Client, last: LastCheck, root: String, uri: String,
     .None => case now {
       .Some(h) => {
         same_name := names_in(old).filter(fn(t) { t.text == token.text })
-        known := same_name.any(fn(t) { shown(then(t.span.start, token.span.start - t.span.start))
+        known := same_name.any(fn(t) { shown(
+          then(t.span.start(), token.span.start() - t.span.start()),
+        )
           == shown(now) })
 
         if known {
@@ -548,7 +550,7 @@ for step, n in steps {
         case answer.problem {
           .Some((got, wanted)) => {
             println(
-              "step ${n} (${step.name}): hover on `${token.text}` at ${token.span.start} in ${uri
+              "step ${n} (${step.name}): hover on `${token.text}` at ${token.span.start()} in ${uri
                 .split("/")
                 .last()
                 .unwrap()}, which cannot be checked",
