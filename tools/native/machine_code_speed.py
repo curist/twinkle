@@ -9,14 +9,13 @@ Only on macOS with arm64.
 """
 import argparse
 import os
-import platform
 import re
 import subprocess
 import sys
 import tempfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.normpath(f'{HERE}/../..')
+from check import HERE, NOT_RUN, ROOT, no_machine_code
+
 sys.path.insert(0, f'{HERE}/machine_code')
 from loader import build_loader  # noqa: E402
 
@@ -47,9 +46,8 @@ def main():
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     p.add_argument('--keep', help='a folder for the files')
     args = p.parse_args()
-    if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
-        print('nothing to do: machine code is only made for macOS on arm64 so far')
-        return 0
+    if no_machine_code():
+        return NOT_RUN
     with tempfile.TemporaryDirectory() as temporary:
         folder = args.keep or temporary
         os.makedirs(folder, exist_ok=True)

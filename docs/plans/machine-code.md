@@ -281,6 +281,8 @@ The types are in `boot/compiler/codegen/native/`. A slice of the generator goes 
 
 `tools/native/machine_code_check.py` runs the code from memory and compares with Wasm and C. `tools/native_codegen_mistakes.py` puts mistakes into the generator, which the tests have to notice.
 
+All `machine_code_*` checks are parts of `make native-test` (`tools/native/run_all.py`), which says `NOT RUN` where there is no macOS on arm64. `make machine-code-mistakes` takes long and is run by hand. `make mistakes-test` looks whether all scripts with mistakes still find the texts that they change, since a formatter or a merge can take one away without notice.
+
 ### What the slice changed
 
 | Change | Why |

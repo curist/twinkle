@@ -14,14 +14,13 @@
 """
 import argparse
 import os
-import platform
 import re
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, SHARE_SOON, jobs, moving, outcome
+from check import HERE, NOT_RUN, ROOT, SHARE_SOON, jobs, moving, no_machine_code, outcome
 from machine_code_programs import build_make
 from turn_check import KINDS, LONG_ENOUGH, SECONDS, SHORT
 
@@ -79,9 +78,8 @@ def main():
     p.add_argument('--count', type=int, default=1000, help='how much the programs with threads do')
     p.add_argument('--mistakes', action='store_true')
     args = p.parse_args()
-    if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
-        print('nothing to do: machine code is only made for macOS on arm64 so far')
-        return 0
+    if no_machine_code():
+        return NOT_RUN
     failed = 0
 
     def expect(name, got, want):

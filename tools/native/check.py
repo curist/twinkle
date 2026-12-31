@@ -83,6 +83,14 @@ def native_twk(given, folder):
     return f'{folder}/twk'
 
 
+def no_machine_code():
+    """Whether this machine cannot run the machine code that the compiler makes, after saying so."""
+    here = (platform.system(), platform.machine()) == ('Darwin', 'arm64') and not os.environ.get('NATIVE_TARGET')
+    if not here:
+        print('NOT RUN: machine code is only made for macOS on arm64 so far')
+    return not here
+
+
 def jobs(most):
     """How many programs may run at a time, for a check that wants `most`."""
     return min(most, int(os.environ.get('JOBS', most)))

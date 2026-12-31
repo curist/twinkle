@@ -17,14 +17,13 @@ What the C backend itself needs to write C is counted as well. Only on macOS wit
 """
 import argparse
 import os
-import platform
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 
-from check import HERE, ROOT
+from check import HERE, NOT_RUN, ROOT, no_machine_code
 from cost_check import instructions
 
 STEPS = ['SSA', 'select', 'registers', 'bytes']
@@ -95,9 +94,8 @@ def main():
     p.add_argument('--only-growth', action='store_true', help='without clang and the functions of the compiler')
     p.add_argument('--keep', metavar='FOLDER', help='where the program and the C go, in place of a folder that is deleted')
     args = p.parse_args()
-    if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
-        print('nothing to do: it counts instructions of macOS on arm64')
-        return 0
+    if no_machine_code():
+        return NOT_RUN
     with tempfile.TemporaryDirectory() as temporary:
         folder = args.keep or temporary
         # Without collections, which fall into one step or another, and look through a deep stack for nested code.

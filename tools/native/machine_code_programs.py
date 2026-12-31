@@ -16,14 +16,13 @@ import argparse
 import collections
 import filecmp
 import os
-import platform
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 from benchmark_check import benchmarks, checksums, with_few_rounds
-from check import HERE, IN_ORDER, PROGRAMS, ROOT, WITH_FOLDER, difference, every, jobs, moving, often, outcome
+from check import HERE, IN_ORDER, NOT_RUN, PROGRAMS, ROOT, WITH_FOLDER, difference, every, jobs, moving, no_machine_code, often, outcome
 
 sys.path.insert(0, f'{HERE}/machine_code')
 from loader import build_loader  # noqa: E402
@@ -102,9 +101,8 @@ def main():
     p.add_argument('--tools', help='a folder for what runs programs, which is kept')
     p.add_argument('--jobs', type=int, default=jobs(os.cpu_count()))
     args = p.parse_args()
-    if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
-        print('nothing to do: machine code is only made for macOS on arm64 so far')
-        return 0
+    if no_machine_code():
+        return NOT_RUN
     if args.tools:
         os.makedirs(args.tools, exist_ok=True)
         build_tools(args.twk, args.tools)

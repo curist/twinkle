@@ -77,6 +77,14 @@ TOGETHER = {
     'sqlite': ([f'{HERE}/sqlite_check.py'], {}),
     'call_stack': ([f'{HERE}/call_stack_check.py'], {}),
     'costs': ([f'{HERE}/cost_check.py'], {}),
+    # Without C, only on macOS with arm64 so far.
+    'machine_code': ([f'{HERE}/machine_code_check.py'], {}),
+    'machine_code_mistakes': ([f'{HERE}/machine_code_check.py', '--mistakes'], {}),
+    'machine_code_programs': ([f'{HERE}/machine_code_programs.py'], {}),
+    'machine_code_tasks': ([f'{HERE}/machine_code_tasks.py'], {}),
+    'machine_code_tasks_mistakes': ([f'{HERE}/machine_code_tasks.py', '--mistakes'], {}),
+    'machine_code_traces': ([f'{HERE}/machine_code_traces.py'], {}),
+    'machine_code_cost': ([f'{HERE}/machine_code_cost.py', '--only-growth'], {}),
 }
 # On their own: they need much memory, and the first one prints times that should mean something.
 ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('SELF_BUILD_FLAGS', ''))], {}),

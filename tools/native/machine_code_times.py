@@ -14,7 +14,6 @@ The least of several runs counts. Only on macOS with arm64.
 """
 import argparse
 import os
-import platform
 import pty
 import re
 import shlex
@@ -24,7 +23,7 @@ import sys
 import time
 
 from benchmark_check import benchmarks
-from check import HERE, ROOT
+from check import HERE, NOT_RUN, ROOT, no_machine_code
 
 sys.path.insert(0, f'{HERE}/machine_code')
 from loader import build_loader  # noqa: E402
@@ -213,9 +212,8 @@ def main():
     p.add_argument('--runs', type=int, default=3)
     p.add_argument('--twk', default=os.path.abspath(os.environ.get('TWK', f'{ROOT}/target/twk')))
     args = p.parse_args()
-    if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
-        print('nothing to do: machine code is only made for macOS on arm64 so far')
-        return 0
+    if no_machine_code():
+        return NOT_RUN
     folder = os.path.abspath(args.folder)
     if args.build:
         build(folder, args.twk)

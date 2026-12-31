@@ -7,14 +7,13 @@ trace_check.py, which does the same for programs through C.
 The suite machine_code_traces has the mistakes in the tables. Only on macOS with arm64.
 """
 import os
-import platform
 import shlex
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import jobs
+from check import NOT_RUN, jobs, no_machine_code
 from machine_code_programs import build_tools
 from trace_check import CASES, OPTIONS, TWK, Check, DoesNotCompile, attempt
 
@@ -37,9 +36,8 @@ class MachineCode(Check):
 
 
 def main():
-    if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
-        print('nothing to do: machine code is only made for macOS on arm64 so far')
-        return 0
+    if no_machine_code():
+        return NOT_RUN
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:
         build_tools(TWK, folder)
         check = MachineCode(folder, [BUILD], pool)

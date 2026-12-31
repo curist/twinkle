@@ -20,7 +20,6 @@ The random functions are compared with Wasm by boot/tests/suites/machine_code_su
 """
 import argparse
 import os
-import platform
 import re
 import shutil
 import signal
@@ -29,8 +28,8 @@ import subprocess
 import sys
 import tempfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.normpath(f'{HERE}/../..')
+from check import HERE, NOT_RUN, ROOT, no_machine_code
+
 LIMIT = 100
 REGISTERS = ['all', 'few', 'lost_in_calls', 'kept_in_calls']
 COLLECTIONS = {
@@ -268,9 +267,8 @@ def main():
     p.add_argument('--no-c', action='store_true', help='compare with Wasm only')
     p.add_argument('--mistakes', action='store_true')
     args = p.parse_args()
-    if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
-        print('nothing to do: machine code is only made for macOS on arm64 so far')
-        return 0
+    if no_machine_code():
+        return NOT_RUN
 
     with tempfile.TemporaryDirectory() as folder:
         generate(args.twk, f'{ROOT}/boot', folder, args.seed, args.groups)
