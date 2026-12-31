@@ -154,7 +154,7 @@ takes one that has become ready. With one task the units are done in their order
 
 | What | Why it depends on order | Answer |
 | --- | --- | --- |
-| Ids of types (`type_registry`) | The resolver gives them out while it goes through the modules | **Before checking**, one walk over the syntax trees in the order of the units, with the types of a module as they are written, gives out all ids. That is the order of today, so they are the same numbers. The resolver then only looks them up. It also makes types for `extern` declarations, which the walk has to do in the same way |
+| Ids of types (`type_registry`) | The resolver gives them out while it goes through the modules | **Before checking**, one walk over the syntax trees in the order of the units, with the types of a module as they are written, gives out all ids. That is the order of today, so they are the same numbers. The resolver then only looks them up. It also gives an id to the record inside of a variant such as `Rect(.{ w: Int })`, which the walk has to do in the same way |
 | `shared_env`, where every module starts | It has the types of all modules before, not only of those that are imported | Each unit starts with the types of all that it leads to, in the order of the units. What else is there today must not be seen by any message. A test: the same with types that nobody imports |
 | Two modules with a method of the same name on a type of a third one (`duplicate_methods`) | Asks all modules before | The check moves to the place where the units are put together, in their order. All modules are finished there. Whoever imports the one with the error must not add messages of its own, as now |
 | `state.cache` and its counts | One store that is handed on | A unit gets the entries for its modules and gives back new ones. They are stored in the order of the units |
@@ -178,7 +178,7 @@ makes the rest of a unit's input explicit, which is what is missing for storing 
 
 Only for a module that has nothing open once its results and top-level statements are settled. Then a body only adds: types of expressions by id, method calls, messages, and numbers for type variables that no other body
 sees. Each body starts from the same state, and what it adds is put together in order. A module with something open has one run with all its bodies, so there is no second path. This is what would make the chain
-above shorter: without `checker.tw` the limit is about 8 instead of 4.9. It changes much of the checker, so it should wait until the first part has been measured.
+above shorter: if the work on `checker.tw` were divided evenly, the limit would be about 8 instead of 4.9. It changes much of the checker, so it should wait until the first part has been measured.
 
 ### Steps
 
