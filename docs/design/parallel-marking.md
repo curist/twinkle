@@ -40,7 +40,7 @@ The compiler's own build, with eight tasks on ten cores. The machine was busy wi
 | The whole build | 4.3 s | 3.8 s |
 
 The largest heap alone is marked 4 times as fast with 4 threads and nearly 8 times with 8, see the table [below](#two-threads-find-the-same-object). A whole build has less, since at some collections only three to five
-threads stand still, and because starting and stopping counts more with the smaller heaps. With one task the build needs about 1% fewer instructions than before.
+threads stand still. With one task the build needs about 1% fewer instructions than before.
 
 ## How it works
 
