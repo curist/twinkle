@@ -21,120 +21,158 @@ pub type Lifetimes = .{
   blocks: Vector<Stretch>,
 }
 
-// Wanted and fixed registers have places in the same table, the fixed ones first.
-fn place(r: Register) Int {
-  case r {
-    .Fixed(real) => real.index(),
-    .Wanted(n) => real_registers + n,
-  }
+/// What is known so far, going backwards. So the first range of a value is the last one in its vector.
+type Looking = .{
+  of: Vector<Lifetime>,
+  taken: Vector<Vector<Stretch>>,
+  // The values that are needed from here on, and some that are not any more: `live_in` has the block for those that are.
+  live: Vector<Int>,
+  live_in: Vector<Int>,
 }
 
 pub fn lifetimes<I>(f: Selected<I>, operands: fn(I) Operands) Lifetimes {
   blocks := positions(f)
   ends := loop_ends(f)
-
-  // Backwards, the last one is the first range.
-  all := Vector.make(real_registers + f.classes.len(), Lifetime.{ ranges: [], needs: [] })
-  at_start: Vector<Dict<Int, Bool>> = f.blocks.map(fn(_) { Dict.new() })
+  l := Looking.{
+    of: Vector.make(f.classes.len(), .{ ranges: [], needs: [] }),
+    taken: Vector.make(real_registers, []),
+    live: [],
+    live_in: Vector.make(f.classes.len(), -1),
+  }
+  at_start: Vector<Vector<Int>> = Vector.make(f.blocks.len(), [])
 
   for back in 0..f.blocks.len() {
     number := f.blocks.len() - 1 - back
     block := f.blocks[number]
     range := blocks[number]
-    live: Dict<Int, Bool> = Dict.new()
+    l.live = []
     for to in block.end.targets() {
-      for r in at_start[to.id].keys() {
-        live[r] = true
-      }
+      l = .needed_all(at_start[to.id], number)
     }
     case block.end {
-      .Goes(_, args) => {
-        for n in args {
-          live[place(.Wanted(n))] = true
-        }
-      },
+      .Goes(_, args) => l = .needed_all(args, number),
       .Splits(_, _) => {},
       .Leaves => {},
     }
-    for r in live.keys() {
-      all[r].ranges = add_before(all[r].ranges, range)
+    for n in l.live {
+      l.of[n].ranges = add_before(l.of[n].ranges, range)
     }
 
     for later in 0..block.code.len() {
       i := block.code.len() - 1 - later
       p := range.from + 2 * (i + 1)
       (step, _) := block.code[i]
-      used := case step {
-        .Run(instruction) => operands(instruction),
-        .Together(moves) => Operands.{
-          reads: moves.map(fn(m) { m.from }),
-          changes: [],
-          writes: moves.map(fn(m) { m.to }),
-          destroys: [],
+      case step {
+        .Run(instruction) => {
+          used := operands(instruction)
+          for real in used.destroys {
+            r := real.index()
+            l.taken[r] = add_before(l.taken[r], .{ from: p + 1, to: p + 2 })
+          }
+          for w in used.writes {
+            l = .written(w, number, p + 1, true)
+          }
+          for c in used.changes {
+            l = .read(c, number, .{ from: range.from, to: p + 2 }, .Some(p + 1))
+            l = .read(c, number, .{ from: range.from, to: p + 2 }, .Some(p))
+          }
+          for u in used.reads {
+            l = .read(u, number, .{ from: range.from, to: p + 1 }, .Some(p))
+          }
         },
-      }
-      needs_register := case step {
-        .Run(_) => true,
         // A move can also go to the stack, or come from there.
-        .Together(_) => false,
-      }
-      for real in used.destroys {
-        r := real.index()
-        all[r].ranges = add_before(all[r].ranges, .{ from: p + 1, to: p + 2 })
-      }
-      for w in used.writes {
-        r := place(w)
-        all[r].ranges = begin(all[r].ranges, p + 1, live.has(r))
-        if needs_register {
-          all[r].needs = .append(p + 1)
-        }
-        live = .remove(r)
-      }
-      for c in used.changes {
-        r := place(c)
-        all[r].ranges = add_before(all[r].ranges, .{ from: range.from, to: p + 2 })
-        all[r].needs = .append(p + 1).append(p)
-        live[r] = true
-      }
-      for u in used.reads {
-        r := place(u)
-        all[r].ranges = add_before(all[r].ranges, .{ from: range.from, to: p + 1 })
-        if needs_register {
-          all[r].needs = .append(p)
-        }
-        live[r] = true
+        .Together(moves) => {
+          for m in moves {
+            l = .written(m.to, number, p + 1, false)
+          }
+          for m in moves {
+            l = .read(m.from, number, .{ from: range.from, to: p + 1 }, .None)
+          }
+        },
       }
     }
 
     for n in block.params {
-      r := place(.Wanted(n))
-      all[r].ranges = begin(all[r].ranges, range.from, live.has(r))
-      live = .remove(r)
+      l = .written(.Wanted(n), number, range.from, false)
     }
+    from_before := l.live.filter(fn(n) { l.live_in[n] == number })
     case ends[number] {
       .Some(last) => {
         around := Stretch.{ from: range.from, to: blocks[last].to }
-        for r in live.keys() {
-          all[r].ranges = add_before(all[r].ranges, around)
+        for n in from_before {
+          l.of[n].ranges = add_before(l.of[n].ranges, around)
         }
       },
       .None => {},
     }
-    at_start[number] = live
-      .keys()
-      .filter(fn(r) { r >= real_registers })
-      .fold(Dict.new(), fn(d, r) { d.set(r, true) })
+    at_start[number] = from_before
   }
 
-  forwards := all.map(fn(l) { Lifetime.{
-    ranges: l.ranges.reverse(),
-    needs: l.needs.reverse().dedup(),
-  } })
-  .{
-    of: forwards.drop(real_registers),
-    taken: forwards.take(real_registers).map(fn(l) { l.ranges }),
-    blocks,
+  .{ of: l.of.map(forwards), taken: l.taken.map(fn(ranges) { ranges.reverse() }), blocks }
+}
+
+fn forwards(l: Lifetime) Lifetime {
+  if l.ranges.len() > 1 {
+    l.ranges = .reverse()
   }
+  if l.needs.len() > 1 {
+    l.needs = .reverse().dedup()
+  }
+  l
+}
+
+fn needed_all(l: Looking, values: Vector<Int>, block: Int) Looking {
+  for n in values {
+    l = .needed(n, block)
+  }
+  l
+}
+
+fn needed(l: Looking, n: Int, block: Int) Looking {
+  if l.live_in[n] != block {
+    l.live_in[n] = block
+    l.live = .append(n)
+  }
+  l
+}
+
+fn read(l: Looking, r: Register, block: Int, range: Stretch, need: Int?) Looking {
+  case r {
+    .Fixed(real) => l.taken[real.index()] = add_before(l.taken[real.index()], range),
+    .Wanted(n) => {
+      l.of[n].ranges = add_before(l.of[n].ranges, range)
+      case need {
+        .Some(p) => l.of[n].needs = .append(p),
+        .None => {},
+      }
+      l = .needed(n, block)
+    },
+  }
+  l
+}
+
+/// The register gets its value at `at`, so the range that was thought to begin earlier begins there.
+fn written(l: Looking, r: Register, block: Int, at: Int, needs_register: Bool) Looking {
+  case r {
+    .Fixed(real) => {
+      i := real.index()
+      ranges := l.taken[i]
+
+      // A range that reaches back to here is one that a read further on has begun.
+      is_read := ranges.len() > 0 and ranges[ranges.len() - 1].from < at
+      l.taken[i] = begin(ranges, at, is_read)
+    },
+    .Wanted(n) => {
+      l.of[n].ranges = begin(l.of[n].ranges, at, l.live_in[n] == block)
+      if needs_register {
+        l.of[n].needs = .append(at)
+      }
+
+      // Nobody before needs it.
+      l.live_in[n] = -1
+    },
+  }
+  l
 }
 
 fn positions<I>(f: Selected<I>) Vector<Stretch> {
@@ -148,18 +186,22 @@ fn positions<I>(f: Selected<I>) Vector<Stretch> {
 
 /// Adds a range that starts before all others and may reach over some of them. The first one is the last in the vector.
 fn add_before(ranges: Vector<Stretch>, new: Stretch) Vector<Stretch> {
-  for ranges.len() > 0 {
-    first := ranges[ranges.len() - 1]
-    if new.to < first.from {
-      break
-    }
-    new = .{ from: new.from.min(first.from), to: new.to.max(first.to) }
-    ranges = .slice(0, ranges.len() - 1)
+  if ranges.len() == 0 or new.to < ranges[ranges.len() - 1].from {
+    return ranges.append(new)
   }
-  ranges.append(new)
+
+  // Mostly it goes on where the first one begins, and there is nothing to take away.
+  first := ranges[ranges.len() - 1]
+  new = .{ from: new.from.min(first.from), to: new.to.max(first.to) }
+  for ranges.len() > 1 and ranges[ranges.len() - 2].from <= new.to {
+    ranges = .drop_last()
+    new.to = .max(ranges[ranges.len() - 1].to)
+  }
+  ranges[ranges.len() - 1] = new
+  ranges
 }
 
-/// The value is made at `at`, so the range that was thought to begin earlier begins there.
+/// `used` if the first range is one that a read behind `at` has begun.
 fn begin(ranges: Vector<Stretch>, at: Int, used: Bool) Vector<Stretch> {
   if used {
     ranges[ranges.len() - 1].from = at
@@ -224,6 +266,9 @@ pub fn first_where(n: Int, f: fn(Int) Bool) Int {
 
 /// The first range that ends behind `at`.
 fn first_behind(ranges: Vector<Stretch>, at: Int) Int {
+  if ranges.len() == 0 or ranges[0].to > at {
+    return 0
+  }
   first_where(ranges.len(), fn(i) { ranges[i].to > at })
 }
 

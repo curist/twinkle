@@ -277,7 +277,7 @@ fn test_registers_are_replaced_where_they_are_listed() Result<Void, String> {
       instruction.with_registers(real) == with_real,
       "${text}: another register comes out",
     )
-    listed := numbers(operands(instruction))
+    listed := numbers(instruction.operands())
     for n in 0..63 {
       changed := instruction.with_registers(fn(m) {
         if m == n {

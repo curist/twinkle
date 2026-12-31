@@ -40,9 +40,12 @@ MISTAKES = [
     ('both kinds of scratch are the same register', f'{NATIVE}/arm64/processor.tw', '(general(16), general(17))', '(general(16), general(16))'),
     # Registers
     ('a value is not saved when it is a parameter of a block', REGISTERS, 'd.saved(n, here.from)', '[]'),
-    ('a value goes to a register that is free only for a time', REGISTERS, 'free[i] >= part.life.end()', 'free[i] > part.life.start()'),
+    ('a value goes to a register that is free only for a time', REGISTERS, 'if until >= end {', 'if until > now {'),
     ('values are not moved on the way to the next block', REGISTERS, 'handed_over.concat(d.on_the_way(number, to.id))', 'handed_over'),
     ('a value that comes back a second time is not found', REGISTERS, 'stays[behind - 1].place', 'stays[(behind - 1).min(2)].place'),
+    ('a place on the stack is given away too early', REGISTERS, 'if end <= lives.of[value].start() {', 'if end > 0 {'),
+    ('a register that has a holder counts as free', REGISTERS, 'if other.life.end() > part.life.start() {', 'if other.life.end() < part.life.start() {'),
+    ('a label inside hides the one outside for good', SSA, '.Some(i) => b.labels[label] = i,', '.Some(_) => b.labels = .remove(label),'),
     ('values are not moved behind a branch', REGISTERS, 'd.moved(d.on_the_way(from, number))', '[]'),
     # arm64
     ('a call leaves a register alone that it destroys', INSTRUCTIONS, 'destroys: destroyed_by_calls', 'destroys: destroyed_by_calls.drop(8)'),

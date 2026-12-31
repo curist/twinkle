@@ -50,8 +50,6 @@ type Place = {
   Behind(Vector<Arrival>, ValType?),
 }
 
-type Target = .{ label: String, place: Place }
-
 /// The function while it is written. The last block is the one that steps are added to.
 type Making = .{
   kinds: Vector<Kind>,
@@ -62,7 +60,9 @@ type Making = .{
   // The operand stack of the innermost body.
   stack: Vector<Value>,
   // The blocks and loops around the instruction, the innermost one last.
-  targets: Vector<Target>,
+  targets: Vector<Place>,
+  // Where the innermost one with a label is in `targets`.
+  labels: Dict<String, Int>,
   // Whether control reaches this point. What follows a jump is never run, and not written.
   live: Bool,
   span: Span,
@@ -90,6 +90,7 @@ fn function(ctx: Context, f: FuncDef) Result<Function, String> {
     set: [],
     stack: [],
     targets: [],
+    labels: Dict.new(),
     live: true,
     span: span.unknown(),
     constants: Dict.new(),
@@ -395,14 +396,15 @@ fn block(ctx: Context, b: Making, label: String, ty: ValType?, body: Vector<Inst
 > {
   outer := b.stack
   set_before := b.set.len()
-  b.targets = .append(.{ label, place: .Behind([], ty) })
+  (within, outer_label) := b.enter(label, .Behind([], ty))
+  b = within
   (after, last) := try ctx.nested(b, body, ty, [])
   b = after
-  arrivals := case b.targets[b.targets.len() - 1].place {
+  arrivals := case b.targets[b.targets.len() - 1] {
     .Behind(jumps, _) => jumps.concat(last),
     .Again(_, _) => error("internal: a block became a loop"),
   }
-  b.targets = .slice(0, b.targets.len() - 1)
+  b = .exit(label, outer_label)
   .Ok(b.join(arrivals, ty, set_before).on_top_of(outer))
 }
 
@@ -422,10 +424,10 @@ fn loop(ctx: Context, b: Making, label: String, ty: ValType?, body: Vector<Instr
     params = .append(param)
   }
   b = .begin(params)
-  b.targets = .append(.{ label, place: .Again(start, set) })
+  (within, outer_label) := b.enter(label, .Again(start, set))
+  b = within
   (after, _) := try ctx.nested(b, body, ty, [])
-  b = after
-  b.targets = .slice(0, b.targets.len() - 1)
+  b = after.exit(label, outer_label)
 
   // Only the end of the body leads behind a loop.
   .Ok(b.on_top_of(outer))
@@ -442,22 +444,34 @@ fn set_locals(body: Vector<Instr>, found: Dict<Int, Bool>) Dict<Int, Bool> {
   found
 }
 
-fn jump(b: Making, label: String) Result<Making, String> {
-  for back in 0..b.targets.len() {
-    i := b.targets.len() - 1 - back
-    if b.targets[i].label == label {
-      return .Ok(
-        case b.targets[i].place {
-          .Again(start, set) => b.leave(.Go(.{ to: start, args: set.map(fn(l) { b.locals[l] }) })),
-          .Behind(arrivals, ty) => {
-            b.targets[i].place = .Behind(arrivals.append(b.arrival(ty.is_some())), ty)
-            b.leave(.Never)
-          },
-        },
-      )
-    }
+/// Inside of it, a label can hide the same one further out, which is given back for `exit`.
+fn enter(b: Making, label: String, place: Place) (Making, Int?) {
+  outer := b.labels[label]
+  b.labels[label] = b.targets.len()
+  b.targets = .append(place)
+  (b, outer)
+}
+
+fn exit(b: Making, label: String, outer: Int?) Making {
+  b.targets = .slice(0, b.targets.len() - 1)
+  case outer {
+    .Some(i) => b.labels[label] = i,
+    .None => b.labels = .remove(label),
   }
-  .Err("no label ${label} around a jump")
+  b
+}
+
+fn jump(b: Making, label: String) Result<Making, String> {
+  i := try b.labels[label].ok_or("no label ${label} around a jump")
+  .Ok(
+    case b.targets[i] {
+      .Again(start, set) => b.leave(.Go(.{ to: start, args: set.map(fn(l) { b.locals[l] }) })),
+      .Behind(arrivals, ty) => {
+        b.targets[i] = .Behind(arrivals.append(b.arrival(ty.is_some())), ty)
+        b.leave(.Never)
+      },
+    },
+  )
 }
 
 fn jump_if(b: Making, label: String) Result<Making, String> {

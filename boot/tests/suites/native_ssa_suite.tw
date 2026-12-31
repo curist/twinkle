@@ -151,6 +151,27 @@ fn test_a_value_that_does_not_change_is_no_parameter() Result<Void, String> {
 }
 
 // The operands below a block stay where they are, and its result comes on top.
+// The inner block hides the label of the outer one only up to its end.
+fn test_the_same_label_twice() Result<Void, String> {
+  add := fn(n: Int) Vector<Instr> {
+    [.LocalGet(1), .I64Const(n), .I64Add, .LocalSet(1)]
+  }
+  inner: Instr = .Block("out", .None, add(1).concat([.Br("out")]))
+  body: Vector<Instr> = [
+    .Block("out", .None, [inner, .LocalGet(0), .I32WrapI64, .BrIf("out")].concat(add(10))),
+    .LocalGet(1),
+  ]
+  program := numbers.program([try made(func([.I64], [.I64], body))])
+  for expected in [(0, 11), (1, 1)] {
+    (condition, result) := expected
+    case run_ssa.run(program, "f", [.I(condition)]) {
+      .Gives(results) => try assert.ok(results[0].same(.I(result)), "${condition}"),
+      .Trapped(_) => return .Err("a trap"),
+    }
+  }
+  .Ok
+}
+
 fn test_operands_around_a_block() Result<Void, String> {
   f := try made(
     func(
@@ -325,6 +346,7 @@ pub fn suite() runner.Suite {
       "a value that does not change is no parameter",
       test_a_value_that_does_not_change_is_no_parameter,
     )
+    .test("the same label twice", test_the_same_label_twice)
     .test("operands around a block", test_operands_around_a_block)
     .test("unsupported instructions are named", test_unsupported_instructions_are_named)
     .test("the check finds mistakes", test_mistakes_are_found)

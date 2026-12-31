@@ -1,10 +1,7 @@
 //! Whether a function keeps to what `ssa` says. For tests, and for finding out which step of the compiler has made a mistake.
 
 use compiler.codegen.native.make_ssa.{Signatures}
-use compiler.codegen.native.ssa.{
-  Address, Block, BlockId, Callee, End, Function, Kind, OneOperand, Op, Signature, Step, Value,
-  Width, targets, used, used_at_end,
-}
+use compiler.codegen.native.ssa.{Address, Block, BlockId, Callee, End, Function, Kind, OneOperand, Op, Signature, Step, Value, Width}
 
 /// The places where a value is made: a block, and the number of the step in it. Parameters are before all steps.
 type Made = .{ block: Int, step: Int }
@@ -53,7 +50,7 @@ fn check_ends(f: Function) Result<Void, String> {
   ways := Vector.make(f.blocks.len(), 0)
   bare := Vector.make(f.blocks.len(), false)
   for b, at in f.blocks {
-    for to in targets(b.end) {
+    for to in b.end.targets() {
       try need(
         to.id >= 0 and to.id < f.blocks.len(),
         "block ${at} leads to ${to.id}, which there is not",
@@ -88,7 +85,7 @@ fn blocks_before(f: Function) Result<Vector<Int>, String> {
     []
   })
   for b, at in f.blocks {
-    for to in targets(b.end) {
+    for to in b.end.targets() {
       if at < to.id {
         from[to.id] = .append(at)
       }
@@ -102,7 +99,7 @@ fn blocks_before(f: Function) Result<Vector<Int>, String> {
     }
   }
   for b, at in f.blocks {
-    for to in targets(b.end) {
+    for to in b.end.targets() {
       try need(
         to.id > at or passes(before, to.id, at),
         "block ${at} jumps back to block ${to.id}, and can be reached without it",
@@ -155,7 +152,7 @@ fn add_place(f: Function, made: Dict<Int, Made>, v: Value, at: Made) Result<Dict
 
 fn block(c: Checking, b: Block, at: Int) Result<Void, String> {
   for s, i in b.steps {
-    for v in used(s.op) {
+    for v in s.op.used() {
       try c.is_there(v, at, i)
     }
     try c
@@ -164,7 +161,7 @@ fn block(c: Checking, b: Block, at: Int) Result<Void, String> {
         "step ${i}: ${text}"
       })
   }
-  for v in used_at_end(b.end) {
+  for v in b.end.used_at_end() {
     try c.is_there(v, at, b.steps.len())
   }
   c.end(b.end)

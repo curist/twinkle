@@ -13,10 +13,7 @@ use @std.heap.{Heap}
 
 use compiler.codegen.native.lifetimes.{Lifetime, Lifetimes, first_common, first_where, lifetimes}
 use compiler.codegen.native.moves.{Place, Transfer, in_order}
-use compiler.codegen.native.processor.{
-  Allocated, AllocatedBlock, AllocatedStep, Move, Processor, Real, Register, Selected,
-  real_registers, targets,
-}
+use compiler.codegen.native.processor.{Allocated, AllocatedBlock, AllocatedStep, Move, Processor, Real, Register, Selected, real_registers}
 use lib.source.span
 use lib.source.span.{Span}
 
@@ -30,7 +27,7 @@ type Stay = .{ from: Int, place: Place }
 type Scan = .{
   // The parts that begin later, the next one first.
   waiting: Heap<Part>,
-  // Those that have a register, by its `index`. Without the ones that have ended.
+  // Those that have a register, by its `index`. Some of them have ended.
   holders: Vector<Vector<Part>>,
   // By value, in order.
   stays: Vector<Vector<Stay>>,
@@ -46,6 +43,11 @@ type Context<I> = .{
   lives: Lifetimes,
   // By value, in order.
   wishes: Vector<Vector<Wish>>,
+  // Those that can be given away.
+  general: Vector<Real>,
+  floating: Vector<Real>,
+  // By the `index` of a real register.
+  is_free: Vector<Bool>,
 }
 
 /// To be where a value is moved to or comes from, at a position.
@@ -55,7 +57,18 @@ never := 1 << 62
 
 pub fn allocate<I>(p: Processor<I>, f: Selected<I>) Allocated<I> {
   lives := lifetimes(f, p.operands)
-  ctx := Context.{ p, f, lives, wishes: wishes(f, lives) }
+  ctx := Context.{
+    p,
+    f,
+    lives,
+    wishes: wishes(f, lives),
+    general: p.free.filter(fn(r) { r.class == .General }),
+    floating: p.free.filter(fn(r) { r.class == .Floating }),
+    is_free: Vector.make(real_registers, false),
+  }
+  for r in p.free {
+    ctx.is_free[r.index()] = true
+  }
   scan := Scan.{
     waiting: heap.new(fn(a, b) {
       case a.life.start().compare(b.life.start()) {
@@ -84,6 +97,7 @@ pub fn allocate<I>(p: Processor<I>, f: Selected<I>) Allocated<I> {
       .None => break,
     }
   }
+  scan = .share_slots(ctx.lives)
   d := ctx.decided(scan)
   .{
     name: f.name,
@@ -92,6 +106,54 @@ pub fn allocate<I>(p: Processor<I>, f: Selected<I>) Allocated<I> {
     },
     slots: scan.slots,
   }
+}
+
+/// The scan gives each value a place of its own on the stack. Values that do not live at the same time can have the same one, which keeps the frame
+/// small. A value is in its place from where it is made to its end.
+fn share_slots(scan: Scan, lives: Lifetimes) Scan {
+  owners := (collect slot, value in scan.slot_of {
+    if slot.is_none() {
+      continue
+    }
+    value
+  }).sort_by(fn(a, b) { lives.of[a].start().compare(lives.of[b].start()) })
+
+  // The slots in use, by when they are free again.
+  ends: Heap<(Int, Int)> = heap.new(fn(a, b) { a.compare(b) })
+  slots := 0
+  number: Vector<Int> = Vector.make(scan.slots, 0)
+  for value in owners {
+    slot := slots
+    case ends.peek() {
+      .Some((end, other)) => if end <= lives.of[value].start() {
+        slot = other
+        ends = ends.pop().unwrap().rest
+      },
+      .None => {},
+    }
+    if slot == slots {
+      slots = .inc()
+    }
+    ends = .push((lives.of[value].end(), slot))
+    number[scan.slot_of[value].unwrap()] = slot
+  }
+  scan.slot_of = .map(
+    fn(slot) {
+      slot.map(fn(n) { number[n] })
+    },
+  )
+  scan.stays = .map(
+    fn(stays) {
+      stays.map(fn(s) {
+        case s.place {
+          .Slot(n) => .{ from: s.from, place: .Slot(number[n]) },
+          .In(_) => s,
+        }
+      })
+    },
+  )
+  scan.slots = slots
+  scan
 }
 
 // ── The scan ───────────────────────────────────────────────────────────
@@ -139,35 +201,26 @@ fn wishes<I>(f: Selected<I>, lives: Lifetimes) Vector<Vector<Wish>> {
 
 fn give_place<I>(ctx: Context<I>, scan: Scan, part: Part) Scan {
   now := part.life.start()
+  end := part.life.end()
   need := part.life.needs.first().unwrap_or(never)
-  class := ctx.f.classes[part.value]
-  real_ones := ctx.p.free.filter(fn(r) { r.class == class })
-  for r in real_ones {
-    scan.holders[r.index()] = .filter(fn(other) { other.life.end() > now })
-  }
 
-  // Until when each register is free.
-  free := real_ones.map(fn(r) {
-    until := ctx.taken_from(r, part)
-    for other in scan.holders[r.index()] {
-      until = .min(first_common(other.life.ranges, part.life.ranges).unwrap_or(never))
-    }
-    until
-  })
-  wished := ctx.wished(scan, part)
-  whole := fn(i: Int) { free[i] >= part.life.end() }
-  for w in wished {
-    case real_ones.position(fn(r) { r == w }) {
-      .Some(i) => if whole(i) {
-        return scan.hold(part, w)
-      },
-      .None => {},
+  // Mostly one of the first registers is free for as long as the value needs it, and nobody asks for the others.
+  for w in ctx.wished(scan, part) {
+    if ctx.is_free[w.index()] and ctx.free_until(scan, w, part) >= end {
+      return scan.hold(part, w)
     }
   }
-  for r, i in real_ones {
-    if whole(i) {
+  real_ones := case ctx.f.classes[part.value] {
+    .General => ctx.general,
+    .Floating => ctx.floating,
+  }
+  free: Vector<Int> = []
+  for r in real_ones {
+    until := ctx.free_until(scan, r, part)
+    if until >= end {
       return scan.hold(part, r)
     }
+    free = .append(until)
   }
   longest := latest(free)
   if longest >= 0 and free[longest] > need {
@@ -212,6 +265,17 @@ fn give_place<I>(ctx: Context<I>, scan: Scan, part: Part) Scan {
   scan.hold_until(part, r, ctx.taken_from(r, part))
 }
 
+/// Until when nobody else has or needs the register, from the start of the part on.
+fn free_until<I>(ctx: Context<I>, scan: Scan, r: Real, part: Part) Int {
+  until := ctx.taken_from(r, part)
+  for other in scan.holders[r.index()] {
+    if other.life.end() > part.life.start() {
+      until = .min(first_common(other.life.ranges, part.life.ranges).unwrap_or(never))
+    }
+  }
+  until
+}
+
 /// When instructions need the register for themselves.
 fn taken_from<I>(ctx: Context<I>, r: Real, part: Part) Int {
   first_common(ctx.lives.taken[r.index()], part.life.ranges).unwrap_or(never)
@@ -249,7 +313,8 @@ fn wished<I>(ctx: Context<I>, scan: Scan, part: Part) Vector<Real> {
 }
 
 fn hold(scan: Scan, part: Part, r: Real) Scan {
-  scan.holders[r.index()] = .append(part)
+  now := part.life.start()
+  scan.holders[r.index()] = .filter(fn(other) { other.life.end() > now }).append(part)
   scan.stay(part.value, part.life.start(), .In(r))
 }
 
@@ -289,6 +354,10 @@ fn without_register(scan: Scan, value: Int, at: Int, life: Lifetime) Scan {
 
 fn stay(scan: Scan, value: Int, from: Int, place: Place) Scan {
   stays := scan.stays[value]
+  if stays.len() == 0 or stays[stays.len() - 1].from < from {
+    scan.stays[value] = .append(.{ from, place })
+    return scan
+  }
   at := first_where(stays.len(), fn(i) { stays[i].from >= from })
   scan.stays[value] = stays
     .take(at)
@@ -340,7 +409,7 @@ fn decided<I>(ctx: Context<I>, scan: Scan) Decided<I> {
   for b, from in ctx.f.blocks {
     case b.end {
       .Splits(_, _) => {
-        for to in targets(b.end) {
+        for to in b.end.targets() {
           branched_from[to.id] = .Some(from)
         }
       },
@@ -353,6 +422,9 @@ fn decided<I>(ctx: Context<I>, scan: Scan) Decided<I> {
 
 fn place_at(scan: Scan, value: Int, position: Int) Place {
   stays := scan.stays[value]
+  if stays.len() == 1 and stays[0].from <= position {
+    return stays[0].place
+  }
   behind := first_where(stays.len(), fn(i) { stays[i].from > position })
   if behind == 0 {
     error("internal: value ${value} has no place at ${position}")
@@ -365,11 +437,10 @@ fn block<I>(d: Decided<I>, number: Int) AllocatedBlock<I> {
   here := d.ctx.lives.blocks[number]
   code: Vector<(AllocatedStep<I>, Span)> = []
   add := fn(code: Vector<(AllocatedStep<I>, Span)>, steps: Vector<AllocatedStep<I>>, at: Span) {
-    code.concat(
-      steps.map(fn(s) {
-        (s, at)
-      }),
-    )
+    for s in steps {
+      code = .append((s, at))
+    }
+    code
   }
 
   // Behind a branch, the values go to their new places here.
