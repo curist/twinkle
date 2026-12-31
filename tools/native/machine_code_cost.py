@@ -7,6 +7,7 @@ It counts retired instructions, which hardly depend on what else runs. Ours are 
 tools/native/machine_code/cost.tw. It stands for `twk` as a native program.
 
 - `real`: all functions of the compiler that the code generator can already make, with an empty one for each other function that they call. Most of them are small.
+- `longest`: the longest of these, where the register allocator has the most to do.
 - `random`: functions of boot/tests/helpers/random_numbers.tw, which are longer than most.
 - With a number: functions with much of one thing, from boot/tests/helpers/long_functions.tw, once 500 of it and once 2000. **No step may need much more
   than four times the work for the second one.** That is checked.
@@ -49,7 +50,10 @@ def build(folder, name, *options):
 def count(command):
     """What the program says: the numbers of each row, and what the C backend needs."""
     rows, c = {}, {}
-    for line in subprocess.run(command, check=True, capture_output=True, text=True, cwd=ROOT).stdout.splitlines():
+    for line in subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, cwd=ROOT).stdout.splitlines():
+        if line.startswith('made '):
+            print(f'{line} functions of the compiler')
+            continue
         name, *numbers = line.split(',')
         if name.startswith('C '):
             c[name[2:]] = int(numbers[0])
@@ -105,8 +109,8 @@ def main():
         if args.only_growth:
             return min(1, failed)
         print()
-        for kind in ('random', 'random_empty', 'real', 'real_empty'):
-            os.makedirs(f'{folder}/c/{kind}')
+        for kind in ('random', 'random_empty', 'real', 'real_empty', 'longest', 'longest_empty'):
+            os.makedirs(f'{folder}/c/{kind}', exist_ok=True)
         rows, c = count([build(folder, 'cost'), f'{folder}/c', f'{ROOT}/boot/main.tw'])
         print()
         for name in rows:

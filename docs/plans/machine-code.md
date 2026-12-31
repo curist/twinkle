@@ -146,16 +146,16 @@ So ours needs 1.0 to 1.8 times the cycles of `-O2`, and `-O0` needs 3 to 7 times
 
 | | Ours | Write C | clang `-O0` | clang `-O2` |
 | --- | --- | --- | --- | --- |
-| All functions of the compiler that we can make so far, mostly very short | 501 M | 389 M | 937 M | 1,275 M |
-| Long random functions, with many variables and very short blocks | 10,334 M | 1,512 M | 5,358 M | 5,424 M |
+| All functions of the compiler that we can make so far, about a third, now with records | 12,478 M | 5,240 M | 28,944 M | 37,349 M |
+| The 30 longest of these | 3,705 M | 920 M | 2,018 M | 3,697 M |
+| Long random functions, with many variables and very short blocks | 10,433 M | 1,486 M | 5,365 M | 5,462 M |
 
-- **Short functions: 2.6 times less than C and `-O0` together,** and 3.3 times less than C and `-O2`.
-- **Long random functions: 1.5 times more than C and clang together.** About three quarters of ours is the register allocator. These functions are harder than real ones: about 25 values live at the start of each block, and a block has four instructions. Real functions of that length have
-  objects, so stage 3 has to say how common this is.
+- **All of them: 2.7 times less than C and `-O0` together,** and 3.4 times less than C and `-O2`.
+- **The longest: 1.3 times more than C and `-O0` together,** and 1.2 times less than C and `-O2`. Two thirds of ours is the register allocator, as with the random functions, which are even harder: 1.5 times more. So the allocator comes before other work on speed.
 - **No step gets out of hand with the length any more.** Functions that are four times as long need at most about five times the work, and the script checks that.
 - What is left is spread evenly: a fifth to a quarter is collecting, and most of the rest reads and changes vectors. Known ways to less, none of them tried: sets of bits for what lives at the start of a block, and fewer and flatter records in `lifetimes.tw`.
 
-**So stage 2 passes for the code itself, and for making it only with short functions.** The question is open for long ones.
+**So making the code is cheap for a whole program, and too expensive for long functions.**
 
 The code of `fib` shows where simple steps are left for later: a jump over a jump, and a result that is copied to another register and back before the function ends.
 
