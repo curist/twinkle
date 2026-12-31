@@ -269,9 +269,6 @@ fn send(s: Serving, c: Connection, bytes: Vector<Byte>) Bool {
       return false
     }
     bytes = .drop(piece_size)
-
-    // A client that takes everything at once never makes this task wait. On Wasm no other task and no other client would have a turn.
-    Task.yield()
   }
   true
 }
