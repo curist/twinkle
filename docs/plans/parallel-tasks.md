@@ -98,6 +98,5 @@ Built. How it works is in [the design](../design/parallel-tasks.md#5-scheduler),
 | --- | --- |
 | Queues for each thread, stealing, a lock for each channel | Real programs spend a tenth of their time at the lock. `-DTW_COUNT_TURNS` counts how often it is taken and how long threads wait for it |
 | A lock of our own with one compare-and-swap when nobody else has it | Programs that send very small pieces |
-| Another thread takes over while one is in a long call of the system or of a C library | A program has more such calls at once than processors |
 | Several threads mark | Pauses, or the share of the time that all stand still, are what limits a program |
 | Search for tasks that nobody can wake | Wanted for servers. Step 1 makes it possible |

@@ -1,13 +1,13 @@
-
 // ── For cost_check.py, which adds this to a copy of twinkle_heap.c ──
 
-int64_t tw_measure_in_use(void) {
+// A function that a program calls cannot collect itself: it runs on another stack than the program. So it asks for a collection at the next allocation that needs
+// new room.
+void tw_ask_to_collect(void) {
   stats.most_used = 0;
-  size_t size = 64;
-  void *at;
-  // Null if another thread collected meanwhile.
-  while (!(at = collect_and_allocate(size))) {}
-  // Nobody wants this room, and what is left in it is no object.
-  TW_STATE->room.next = at;
+  options.every_range = true;
+}
+
+int64_t tw_in_use(void) {
+  if (stats.most_used) options.every_range = false;
   return (int64_t)stats.most_used;
 }

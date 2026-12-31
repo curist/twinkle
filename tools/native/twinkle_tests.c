@@ -4,6 +4,7 @@
 // of memory. So it uses nothing of the runtime that takes one, and ends with a message on its own if the system refuses something.
 #include "twinkle_tests.h"
 #include "twinkle_files.h"
+#include "twinkle_on_thread.h"
 #include "twinkle_processors.h"
 #include "twinkle_scheduler.h"
 
@@ -330,22 +331,23 @@ static void hand_on(int signal) {
 
 static int new_connection(int ends[2]) {
   int error = 0;
-  tw_outside_begin();
   tw_lock_new_files();
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) || fcntl(ends[0], F_SETFD, FD_CLOEXEC) || fcntl(ends[1], F_SETFD, FD_CLOEXEC)) error = tw_errno();
   tw_unlock_new_files();
-  tw_outside_end();
   return error;
 }
 
-int tw_start_tests(const char *program, char *const words[]) {
+struct starting {
+  const char *program;
+  char *const *words;
+  int error;
+};
+// All of it is one call, since the signals that wait are those of the thread, and the task can go on in another one after a call.
+static void start_tests(void *c) {
   extern char **environ;
+  struct starting *s = c;
   int ends[2];
-  if (tests.process) tw_die("internal: tests run already");
-  // Both write to the same place.
-  tw_flush_output();
-  int error = new_connection(ends);
-  if (error) return error;
+  if ((s->error = new_connection(ends))) return;
   posix_spawn_file_actions_t actions;
   posix_spawnattr_t attributes;
   posix_spawn_file_actions_init(&actions);
@@ -357,12 +359,10 @@ int tw_start_tests(const char *program, char *const words[]) {
   posix_spawnattr_setsigmask(&attributes, &before);
   posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK);
   pid_t process;
-  tw_outside_begin();
   tw_lock_new_files();
-  error = posix_spawn(&process, program, &actions, &attributes, words, environ);
+  s->error = posix_spawn(&process, s->program, &actions, &attributes, s->words, environ);
   tw_unlock_new_files();
-  tw_outside_end();
-  if (!error) {
+  if (!s->error) {
     tests.process = process;
     tests.connection = ends[0];
     struct sigaction action = {.sa_handler = hand_on, .sa_flags = SA_RESTART | SA_ONSTACK};
@@ -375,7 +375,16 @@ int tw_start_tests(const char *program, char *const words[]) {
   posix_spawnattr_destroy(&attributes);
   posix_spawn_file_actions_destroy(&actions);
   close(ends[1]);
-  return error;
+}
+
+int tw_start_tests(const char *program, char *const words[]) {
+  if (tests.process) tw_die("internal: tests run already");
+  tw_need_room();
+  // Both write to the same place.
+  tw_flush_output();
+  struct starting s = {.program = program, .words = words};
+  tw_call(start_tests, &s);
+  return s.error;
 }
 
 // All of it, or false if the other side is gone.
@@ -389,17 +398,23 @@ static bool read_all(void *to, size_t size) {
   return true;
 }
 
-static bool next_result(struct tw_result *result, char **texts, int *code) {
-  if (read_all(result, sizeof *result)) {
-    *texts = malloc(result->printed + result->report + 1);
-    if (!*texts) return false;
-    if (read_all(*texts, result->printed + result->report)) return true;
-    free(*texts);
+struct next {
+  struct tw_result result;
+  char *texts;
+  int code;
+  bool found;
+};
+static void next_result(void *c) {
+  struct next *n = c;
+  if (read_all(&n->result, sizeof n->result)) {
+    size_t size = n->result.printed + n->result.report;
+    if (!(n->texts = malloc(size + 1))) return;
+    if ((n->found = read_all(n->texts, size))) return;
+    free(n->texts);
   }
   int status;
   while (waitpid(tests.process, &status, 0) < 0 && tw_errno() == EINTR) {}
-  *code = WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
-  return false;
+  n->code = WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 }
 
 bool tw_next_result(struct tw_result *result, char **texts, int *code) {
@@ -408,14 +423,14 @@ bool tw_next_result(struct tw_result *result, char **texts, int *code) {
   // Who waits shows what it has printed.
   tw_flush_output();
   tw_need_room();
-  tw_outside_begin();
-  bool found = next_result(result, texts, code);
-  tw_outside_end();
-  if (!found) {
+  struct next n = {0};
+  tw_call(next_result, &n);
+  *result = n.result, *texts = n.texts, *code = n.code;
+  if (!n.found) {
     sigaction(SIGINT, &tests.on_interrupt, 0);
     sigaction(SIGTERM, &tests.on_end, 0);
     tests.process = 0;
     close(tests.connection);
   }
-  return found;
+  return n.found;
 }

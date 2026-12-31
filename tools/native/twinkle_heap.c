@@ -234,9 +234,10 @@ static __attribute__((noinline)) bool collect(bool (*goes_on)(void)) {
   tw_collector_begin(heap);
   if (options.check) check_before();
   for (struct tw_thread *t = tw_threads; t; t = t->next) {
-    add_words((char *)t->registers, (char *)(t->registers + TW_SAVED_REGISTERS));
     add_words((char *)&t->reads, (char *)(&t->reads + 1));
-    (t->doing == TW_IS_OUTSIDE ? add_words_outside : add_words)(t->place, (char *)t->stack);
+    // In a call they are on the stack of the task, and what is here is from an earlier stop.
+    if (!t->call.of) add_words((char *)t->registers, (char *)(t->registers + TW_SAVED_REGISTERS));
+    (tw_is_outside(t) ? add_words_outside : add_words)(t->place, (char *)t->stack);
   }
   each_place(add_place, no_place, add_words);
   if (!goes_on) tw_mark(heap);

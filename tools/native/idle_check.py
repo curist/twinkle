@@ -31,7 +31,7 @@ ssize_t test_read(int fd, void *to, size_t most);
 # The heap is small, so the steps and what makes it worth it are too.
 SMALL = ['-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS', '-DTW_IDLE_GROWTH=((size_t)512<<10)', '-DTW_LEAST_ALLOWANCE=((int64_t)4<<20)', *SMALL_STEPS]
 BUILDS = {'one thread': ['-O2', *SMALL, IN_ORDER], 'two threads': ['-O2', *SMALL, '-DTW_THREADS=2']}
-CASES = {'once': 'one thread', 'sleeping': 'one thread', 'stopping': 'one thread', 'time_comes': 'one thread', 'another_works': 'two threads'}
+CASES = {'once': 'one thread', 'sleeping': 'one thread', 'stopping': 'one thread', 'time_comes': 'one thread', 'another_works': 'two threads', 'in_a_call': 'two threads'}
 HEAP, WAIT, IDLE = 'twinkle_heap.c', 'twinkle_wait.c', 'twinkle_idle.c'
 
 # Name, case, file, pattern, what comes in its place, and what the case says.
@@ -55,6 +55,7 @@ MISTAKES = [
     ('it does not wait before', 'sleeping', WAIT, r'idle_after < ms\)', 'true)', 'it collects after a short time'),
     ('it waits as long again as at first', 'sleeping', WAIT, r'\n    ms = ms_until\(until\);', '', 'two sleeps of'),
     ('it collects although another thread works', 'another_works', WAIT, r'if \(!others_work && !tw_others_work\(\)\)', 'if (true)', 'it collects although another thread works'),
+    ('a long call is no work', 'in_a_call', 'twinkle_loop.c', r'return tw_tasks\.busy \+ tw_tasks\.away > 1;', 'return tw_tasks.busy > 1;', 'it collects although another thread works'),
     ('it does not matter that another thread has just worked', 'another_works', WAIT, r'!others_work && !tw_others_work\(\)', '!tw_others_work()', 'it waits 3 times'),
     ('it waits for ever while another thread works', 'another_works', IDLE, r'!others_work && ', '', 'it does not collect'),
 ]

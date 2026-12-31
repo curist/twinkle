@@ -785,9 +785,10 @@ void tw_check_ends(void);
 #else
 #define tw_check_ends() ((void)0)
 #endif
-// Whether this thread does it.
+// Who does it, or null, and whether this thread does.
 struct tw_thread;
-bool tw_ends_program(const struct tw_thread *thread);
+extern struct tw_thread *tw_ends;
+TW_INLINE bool tw_ends_program(const struct tw_thread *thread) { return thread && __atomic_load_n(&tw_ends, __ATOMIC_ACQUIRE) == thread; }
 
 // The error that ends the program. Only for the thread that ends it.
 extern struct tw_report {

@@ -38,6 +38,16 @@ MORE_RUNS = 20
 # Fewer rounds than to measure time, but enough that the noise is small beside the work.
 ROUNDS = {'warmup_rounds := 30': 'warmup_rounds := 0', 'measured_rounds := 20': 'measured_rounds := 14'}
 
+SHORT_CALLS = '''extern "c" stdlib from "stdlib.h" {
+  fn abs(n: CInt) Int
+}
+sum := Task.spawn(fn() Int { 0 }).await()
+for i in 0..1000000 {
+  sum = sum + stdlib.abs(0 - i)
+}
+println(sum)
+'''
+
 # Stands for `zig cc`, and counts for each file of C with functions of the program. What `time` counts does not include the processes that zig
 # starts. So zig says what they are, and each runs once more alone. It writes to the same places, and nobody needs these any more.
 COUNTING_COMPILER = f'''#!{sys.executable}
@@ -120,6 +130,12 @@ def measure(folder, limits):
     with open(f'{folder}/other.tw', 'w') as f:
         f.write('println([3, 1, 2].sort())\n')
 
+    os.makedirs(f'{folder}/with_c')
+    with open(f'{folder}/with_c/twinkle.toml', 'w') as f:
+        f.write('[c]\n')
+    with open(f'{folder}/with_c/short_calls.tw', 'w') as f:
+        f.write(SHORT_CALLS)
+
     # ── What a build costs, with a store of its own ──
     # And with the runtime that `twk` has in itself, as people use it.
     store = {'TWINKLE_STORE': f'{folder}/store', 'TWINKLE_C_RUNTIME': ''}
@@ -152,6 +168,9 @@ def measure(folder, limits):
 
     # ── Small programs, and the compiler ──
     yield 'hello', 'instructions', instructions([f'{folder}/hello'])[0]
+    build('short_calls', f'{folder}/with_c/short_calls.tw')
+    # Nearly all of it is what a program with tasks does around a call that may wait.
+    yield 'a million short calls of C', 'instructions', instructions([f'{folder}/short_calls'])[0]
     main = f'{ROOT}/boot/main.tw'
     yield 'the compiler checks itself', 'instructions', instructions([twk, 'check', main], runs=1)[0]
     yield 'the compiler builds itself for Wasm', 'instructions', instructions(

@@ -143,7 +143,7 @@ of the runtime, compared with a second review of the collector, and with [a sear
 **The collector itself.** `starts`, `marks`, `lines` and `blocks` belong to a place and are corrected in step 4. The numbers of owners in vectors and dicts go along with the bytes, and the old object is not used again, so there are never two. The stacks
 of the markers have to be empty before anything moves.
 
-"C may use the memory of our objects during a call" does not speak against moving: what C uses is on its stack or in a register, and stays.
+"C may use the memory of our objects during a call" does not speak against moving: a call runs on the stack of its thread, where nobody searches, but the one object whose bytes it reads is in `reads`, and stays. C libraries get copies.
 
 ### A search for forgotten places
 

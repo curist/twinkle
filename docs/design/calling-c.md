@@ -64,13 +64,11 @@ It also does not know the types that a function like `printf` wants behind its n
 
 No keyword. Each call of C in a program with tasks says that its thread is outside, so it does not hold up a collection, and other threads go on with the other tasks. A program without tasks does not do this.
 
-**Built**, but not cheap: a call takes about 245 more instructions in a program with tasks, for saving the registers and taking a lock twice. A program without tasks has 8 more, to remember that C may have printed something.
+**Built:** a call takes about 70 more instructions in a program with tasks than in one without. It runs on the stack of the thread, not on that of the task, and there is no lock. The generated C puts arguments and results in one struct for it.
 
-- **Proposal, not built:** no lock. The thread writes where its stack ends and that it is outside, and then looks whether somebody wants to collect. Whoever collects does it the other way round. Only if both happen at once, they need the lock. That is
-  about 30 instructions, as in Go, but the order of memory has to be shown right again.
-- **Next:** [Long calls](long-calls.md) is the design for both points here.
-- **Still open:** a thread that is in C for long counts as one of the threads that run tasks. If all of them are in long calls, the other tasks wait, **and for ever if one of these calls waits for them**. Go lets another thread take over then. With more than 1024 tasks a
-  single such call can hold up a task for ever too, see [Calls that wait for another task](../plans/lighter-tasks.md#calls-that-wait-for-another-task).
+- **While one is in C for long, another thread runs the other tasks.** So there can be more threads than processors, but never more tasks that run at once. After the call the task waits for its next turn. Nothing has to be marked, and a short call costs no more for it.
+- **A call may wait for any other task,** also for one that shares its range of addresses. [Long calls](long-calls.md) says how.
+- **C has a whole stack for itself,** however deep the task is. If that is not enough, the task fails with `stack overflow`.
 
 ## Errors
 
@@ -80,9 +78,9 @@ No keyword. Each call of C in a program with tasks says that its thread is outsi
 
 1. Numbers, pointers, strings, `from`, linking, errors from clang at the right place. **Built.**
 2. `out`, `Buffer`, C files of the project. **Built.**
-3. Long calls, together with several threads. **Built**, but for a thread that takes over when all are in C.
-4. Callbacks, structs, and bindings made from headers, when a program needs them. **A rule for callbacks:** a task that waits inside of one has frames of C on its stack, and the library may
-   have kept their addresses, or give them to another thread. So its range has to be kept for it alone until the callback has returned: it is not shared, and not copied aside (`twinkle_ranges.c`).
+3. Long calls, together with several threads. **Built.** More in [Long calls](long-calls.md).
+4. Callbacks, structs, and bindings made from headers, when a program needs them. **A rule for callbacks:** the frames of C are on the stack of the thread, and the library may
+   have kept their addresses. So a task that waits inside of a callback can be copied aside like any other, but its thread is kept until the callback has returned, and runs no other task meanwhile.
 
 ## Other languages
 
