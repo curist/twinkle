@@ -10,7 +10,8 @@ use compiler.codegen.native.arm64.instructions.{Handed, bytes_on_stack}
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.compile.{compile}
 use compiler.codegen.native.make_ssa.{Signatures}
-use compiler.codegen.native.place.{Data, no_data}
+use compiler.codegen.native.place.{Data, no_data, place}
+use compiler.codegen.native.processor.{Fixup, Piece}
 use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.wasm.{emit_linked_wasm}
@@ -127,6 +128,46 @@ fn import_of(name: String) ImportDef {
   .{ module: "host", name, as_sym: name, params: [], results: [] }
 }
 
+// Each address is written as the difference between the two places, in one byte.
+fn test_addresses_are_filled_in() Result<Void, String> {
+  byte := fn(n: Int) { Byte.from_int(n).unwrap() }
+  p := arm64
+  p.fill = fn(_, before, here, there) {
+    before[0] = byte(there - here & 0xFF)
+    .Ok(before)
+  }
+  piece := fn(symbol: String, words: Int, fixups: Vector<Fixup>) {
+    Piece.{ symbol, bytes: Vector.make(4 * words, byte(1)), fixups, lines: [] }
+  }
+  pieces := [
+    piece("a", 2, [.{ at: 4, kind: .CallTo, symbol: "b", plus: 0 }]),
+    piece(
+      "b",
+      3,
+      [
+        .{ at: 0, kind: .CallTo, symbol: "a", plus: 0 },
+        .{ at: 8, kind: .PageOf, symbol: "text", plus: 2 },
+      ],
+    ),
+  ]
+  placed := try place(p, pieces, .{ constants: [("text", [byte(7), byte(8)])], variables: [] })
+
+  // `b` starts at 8 and the text at 20. All other bytes stay as they were.
+  try assert.equal(
+    placed.bytes.map(fn(b) { b.to_int() }),
+    [1, 1, 1, 1, 4, 1, 1, 1, 248, 1, 1, 1, 1, 1, 1, 1, 6, 1, 1, 1, 7, 8],
+  )
+  nowhere := piece("a", 1, [.{ at: 0, kind: .CallTo, symbol: "c", plus: 0 }])
+  try assert.equal(
+    place(p, [nowhere], no_data).map(fn(_) { 0 }),
+    .Err("a uses c, which there is not"),
+  )
+  assert.equal(
+    place(p, [nowhere, nowhere], no_data).map(fn(_) { 0 }),
+    .Err("there are two functions a"),
+  )
+}
+
 // What a program needs and does not get has to be said, all of it at once.
 fn test_what_is_missing_is_named() Result<Void, String> {
   same := fn(p: LinkedModule) { p }
@@ -195,5 +236,6 @@ pub fn suite() runner.Suite {
     .test("random functions", test_random_functions)
     .test("long functions", test_long_functions)
     .test("arguments keep the stack pointer at 16", test_arguments_keep_the_stack_pointer_at_16)
+    .test("addresses are filled in", test_addresses_are_filled_in)
     .test("what is missing is named", test_what_is_missing_is_named)
 }

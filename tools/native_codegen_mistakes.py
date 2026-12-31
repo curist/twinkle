@@ -16,6 +16,7 @@ REFERENCES, OBJECTS = f'{NATIVE}/references.tw', f'{NATIVE}/objects.tw'
 SHARED = f'{NATIVE}/shared.tw'
 ARRAYS, CALLS = f'{NATIVE}/arrays.tw', f'{NATIVE}/calls.tw'
 MEMORY, PROGRAM = f'{NATIVE}/memory.tw', f'{NATIVE}/program.tw'
+PLACE = f'{NATIVE}/place.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
 
@@ -130,6 +131,8 @@ MISTAKES = [
     ('the upper part of a large frame is forgotten', ENCODE, 'change | 1 << 22 | high << 10', 'change | high << 10'),
     ('the function of a call is where an argument is', INSTRUCTIONS, 'address_of_call := general(8)', 'address_of_call := general(1)'),
     ('a call goes one word too far', ENCODE, 'words := (there - here) / 4', 'words := (there - here) / 4 + 1'),
+    ('a function is filled in as if it was the first one', PLACE, 'start + f.at, there', 'f.at, there'),
+    ('what is behind the functions counts from the first byte', PLACE, 'starts[symbol] = end + behind.len()', 'starts[symbol] = behind.len()'),
 ]
 
 if __name__ == '__main__':
