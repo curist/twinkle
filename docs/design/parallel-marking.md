@@ -80,6 +80,9 @@ The bits in the tables `marks` and `lines` are set with an atomic instruction (`
   | Look first, and write to a word of its own if nothing is new, without a jump | 294 | 163 | 83 | 47 | 42 |
 
   Without atomic instructions one thread took 257.
+
+  Looking first has a price for one thread in one case: many new objects that lie in order and do not fit in the cache. There an object takes some 3 ns more, about 1.7 times as long as in plain C
+  (`tools/native/collector_bench.py`, "small objects in order"). The heap of the compiler does not show it. How much an atomic instruction costs on x86-64 is not measured.
 - **No order is needed.** Threads only read objects, which nobody writes while all stand still. What moves from one marker to another goes through the lock.
 
 ## Alternatives
