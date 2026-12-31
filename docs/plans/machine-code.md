@@ -54,6 +54,7 @@ Measured on December 31, 2026, with the benchmarks of `examples/performance/nati
 
 - **A few simple passes give three quarters to four fifths of the speed.** Inlining is by far the most important one. It includes the small functions of `twinkle.h`, which our own code would have to write in place.
 - After inlining, simplifying arithmetic helps strings and parsers. The other two bring little alone. They see only C, which does not say that a field of a record never changes.
+- The compiler itself, which checks its own source, comes closer than the benchmarks: "simple" needs 1.18 times the instructions of `-O2`, all of these passes together 1.14 times.
 - A simpler register allocator (`-regalloc=basic`) costs 2 to 3 percent.
 - **This is an upper limit.** LLVM still chose the instructions in all rows but the first. The machine was busy, so differences of a few percent mean nothing.
 
