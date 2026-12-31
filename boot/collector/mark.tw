@@ -30,7 +30,7 @@ pub fn begin(h: Heap) {
 pub fn add_root(h: Heap, reference: Int) {
   marks := bits.origin(h, heap.marks(h))
   m := marker.of(h, 0)
-  marker.set_top(m, reach(reference, marks, marker.spare(m), marker.top(m)))
+  marker.set_top(m, reach(reference, marks, marker.top(m)))
 }
 
 /// Between `from` and `to` are words that may be references, as on the stack of the program. Any
@@ -66,14 +66,11 @@ pub fn end_trace(h: Heap) {
 /// Looks at `count` of the objects that the marker has, or at all if there are fewer, and also at those that they lead to. Returns how
 /// many it has then.
 ///
-/// Most of the time goes into waiting for memory, and into jumps that the processor guesses wrong. So
-/// an object from the stack waits in a queue while the processor fetches it, and whether a reference
-/// leads to something new is computed without a jump.
+/// Most of the time goes into waiting for memory. So an object from the stack waits in a queue while the processor fetches it.
 pub fn trace_some(h: Heap, m: Marker, count: Int) Int {
   types := heap.types(h)
   marks := bits.origin(h, heap.marks(h))
   lines_origin := lines.origin(h, heap.lines(h))
-  spare := marker.spare(m)
   first := marker.first(m)
   top := marker.top(m)
   queue := marker.queue(m)
@@ -105,7 +102,7 @@ pub fn trace_some(h: Heap, m: Marker, count: Int) Int {
         slot := at + object.header_size()
         end := slot + 8 * object.length(header)
         for slot < end {
-          top = reach(raw.load64(slot), marks, spare, top)
+          top = reach(raw.load64(slot), marks, top)
           slot = slot + 8
         }
       }
@@ -113,7 +110,7 @@ pub fn trace_some(h: Heap, m: Marker, count: Int) Int {
       offset := object.offsets(types, entry)
       end := offset + 4 * object.references(entry)
       for offset < end {
-        top = reach(raw.load64(at + raw.load32(offset)), marks, spare, top)
+        top = reach(raw.load64(at + raw.load32(offset)), marks, top)
         offset = offset + 4
       }
     }
@@ -123,9 +120,11 @@ pub fn trace_some(h: Heap, m: Marker, count: Int) Int {
   marker.waiting(m)
 }
 
-// Marks the object that `reference` leads to and puts it on the stack, unless it is marked
-// already. Returns the new top. The place above it is written in any case.
-fn reach(reference: Int, marks: Address, spare: Address, top: Address) Address {
+// Marks the object that `reference` leads to and puts it on the stack, unless there is none or it is marked already. Returns the new top.
+fn reach(reference: Int, marks: Address, top: Address) Address {
+  if !object.is_object(reference) or !bits.add(marks, reference) {
+    return top
+  }
   raw.store64(top, reference)
-  top + 8 * bits.add_if(marks, reference, object.leads_to_object(reference), spare)
+  top + 8
 }

@@ -23,7 +23,7 @@ fn word(m: Marker, n: Int) Address {
 
 // So many words are here, each with its own number below this. Behind them is the queue.
 fn words() Int {
-  6
+  5
 }
 
 /// The marker `n`. It is made when somebody asks for the first time.
@@ -36,9 +36,8 @@ pub fn of(h: Heap, n: Int) Marker {
   m = raw.reserve(8 * (words() + queue_length()))
 
   // Every object is on a stack at most once, and the smallest has 8 bytes, as an entry has. All
-  // objects are in blocks with memory. So there is always room, and nobody has to look. Marking also
-  // writes the place above the top.
-  bottom := raw.reserve(heap.most_memory(h) + 8)
+  // objects are in blocks with memory. So there is always room, and nobody has to look.
+  bottom := raw.reserve(heap.most_memory(h))
   raw.store64(word(m, 0), bottom)
   set_stack(m, bottom, bottom)
   raw.store64(place, m)
@@ -76,11 +75,6 @@ pub fn left(m: Marker) Int {
 pub fn set_queue(m: Marker, entered: Int, left: Int) {
   raw.store64(word(m, 3), entered)
   raw.store64(word(m, 4), left)
-}
-
-/// A word that is 0, for a write that should have no effect.
-pub fn spare(m: Marker) Address {
-  word(m, 5)
 }
 
 pub fn queue(m: Marker) Address {

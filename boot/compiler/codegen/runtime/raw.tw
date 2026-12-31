@@ -25,6 +25,7 @@ pub fn module() WasmModule {
     copy_fn(),
     clear_fn(),
     fill_fn(),
+    load_fn("load_bits", [.I64Load(0, 0)]),
     set_bits_fn(),
     count_ones_fn(),
     zeros_below_fn(),

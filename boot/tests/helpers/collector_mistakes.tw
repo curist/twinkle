@@ -100,15 +100,15 @@ pub wrong_results: Vector<Mistake> = [
   in_sequences(
     "take numbers for objects",
     "object.tw",
-    "is_not_null & (reference & 1 ^ 1)",
-    "is_not_null",
+    "reference != 0 and (reference & 1) == 0",
+    "reference != 0",
     foreign_memory,
   ),
   in_shapes(
     "take null for an object",
     "object.tw",
-    "is_not_null & (reference & 1 ^ 1)",
-    "reference & 1 ^ 1",
+    "reference != 0 and (reference & 1) == 0",
+    "(reference & 1) == 0",
     foreign_memory,
   ),
   // References
