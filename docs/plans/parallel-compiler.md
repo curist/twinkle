@@ -231,28 +231,27 @@ The third and fourth column say how many times as fast the phase gets, and the l
 
 | Phase | Not divided | 4 tasks | 8 tasks | Chain for Wasm | Chain for C |
 | --- | --- | --- | --- | --- | --- |
-| Reading, checking types, Core | Nearly nothing. The longest chain of modules is the limit | 3.4 | 4.8 | 26% | 17% |
-| Linking Core | Tables of names and methods. The branch `short-lives` leaves most of them out | 1.3 | 1.4 | 11% | 7% |
-| Versions of generic functions, ANF | | 2.6 | 3.7 | 3% | 2% |
-| Optimizing | | 3.7 | 6.2 | 12% | 9% |
-| Regions, closures, preparing | | 3.5 | 5.5 | 4% | 2% |
-| Ownership | Little, but a few functions are very large | 3.0 | 4.0 | 13% | 9% |
-| Verifying, planning types | Registering types | 3.2 | 4.8 | 6% | 4% |
-| Instructions | | 3.6 | 6.3 | 5% | 3% |
-| Linking | | 2.9 | 4.0 | 8% | 6% |
-| Check of the stack | | 3.2 | 4.7 | 1% | 0% |
-| Bytes of Wasm | A quarter: the order of types, positions, tables of indices | 2.3 | 2.8 | 10% | |
-| C | A tenth, in many small pieces: ids of types, the graph of calls, files, positions | 3.1 | 4.4 | | 33% |
-| **All without the collector** | | **3.0** | **4.3** (C 4.2) | | |
-| **All, with a collector that divides its work as well** | At best, since marking on several threads is not that good | **3.2** (C 3.1) | **4.6** | | |
+| Reading, checking types, Core | Nearly nothing. The longest chain of modules is the limit | 3.6 | 5.8 | 24% | 15% |
+| Linking Core | Half of it: tables of names and methods | 1.5 | 1.7 | 7% | 4% |
+| Versions of generic functions, ANF | | 2.6 | 3.5 | 3% | 2% |
+| Optimizing | | 3.7 | 6.1 | 13% | 9% |
+| Regions, closures, preparing | | 3.5 | 5.6 | 4% | 2% |
+| Ownership | Little, but a few functions are very large | 3.0 | 4.0 | 15% | 9% |
+| Verifying, planning types | Registering types | 3.2 | 4.7 | 6% | 4% |
+| Instructions | | 3.6 | 6.2 | 6% | 4% |
+| Linking | | 2.8 | 3.9 | 9% | 6% |
+| Check of the stack | | 3.1 | 4.4 | 1% | 0% |
+| Bytes of Wasm | A quarter: the order of types, positions, tables of indices | 2.3 | 2.8 | 11% | |
+| C | A tenth, in many small pieces: ids of types, the graph of calls, files, positions | 3.0 | 4.2 | | 35% |
+| **All without the collector** | | **3.1** (C 3.0) | **4.5** (C 4.3) | | |
+| **All, if the collector works alone** | | **2.4** | **3.1** (C 3.0) | | |
+| **All, with a collector that divides its work as well** | At best, since marking on several threads is not that good | **3.2** (C 3.1) | **4.8** (C 4.6) | | |
 
 Before writing was divided further, it was 3.8 for Wasm and 3.4 for C with 8 tasks.
 
-Nothing large is undivided any more, except for the chain of modules, see above. What comes next has several small pieces, of which each is about a hundredth of the chain:
-
-1. **The compiled collector beside a program in C.** It is the same C for all programs, and is made again in each native build. The table does not have it, since `phase_count.py` puts it into the rest.
-2. **Ids of types, and the graph of calls in C.**
-3. **Positions:** they are found in tasks, but numbered again and written by one.
+Dividing ends here. Nothing large is undivided any more, except for the chain of modules, see above. What is left are several small pieces, of which each is about a hundredth of the chain: tables of
+names when Core is linked, ids of types and the graph of calls in C, and positions, which are found in tasks, but numbered again and written by one. More comes from less work, and from
+[results that are used again](per-module-compilation.md).
 
 ## Steps
 

@@ -55,9 +55,11 @@ CHANGES = [
     ('boot/compiler/parts.tw', 'type Setting = ', 'use @std.time\n\ntype Setting = '),
     ('boot/compiler/parts.tw', '  s := setting.get()\n  users:',
      '  s := setting.get()\n  division_from := time.now()\n  log: Cell<Vector<String>> = Cell.new([])\n  users:'),
-    ('boot/compiler/parts.tw', '          work(thing)\n',
-     '          from := time.now()\n          work(thing)\n          to := time.now()\n'
-     '          log.update(fn(l) { l.append("${from},${to},${needs[thing].map(fn(x) { "${x}" }).join("/")}") })\n'),
+    ('boot/compiler/parts.tw', '    rest := work(thing)\n',
+     '    from := time.now()\n    rest := work(thing)\n    found := time.now()\n'),
+    ('boot/compiler/parts.tw', '    rest()\n',
+     '    rest()\n    to := time.now()\n'
+     '    log.update(fn(l) { l.append("${from},${found},${to},${needs[thing].map(fn(x) { "${x}" }).join("/")}") })\n'),
     ('boot/compiler/parts.tw', '  others: Vector<Task<Void>> = collect _ in 1..s.tasks.min(needs.len()) {\n    Task.spawn(do_some)\n  }\n', ''),
     ('boot/compiler/parts.tw', '  for other in others {\n    other.await()\n  }\n}',
      '  eprintln("[division] ${division_from} ${time.now()} ${log.get().join(" ")}")\n}'),
@@ -65,7 +67,8 @@ CHANGES = [
      '  eprintln("[time] ${label}: ${ms.to_string()}ms")\n  eprintln("[at] ${time.now()}")\n'),
 ]
 
-Run = namedtuple('Run', 'start end needs')
+# From `found` on, those that need it can start, while its task does the rest.
+Run = namedtuple('Run', 'start found end needs')
 Division = namedtuple('Division', 'start end runs')
 Phase = namedtuple('Phase', 'name count divisions')
 Row = namedtuple('Row', 'name count undivided with_4 with_8')
@@ -104,15 +107,20 @@ def with_tasks(runs, tasks):
         for other in set(run.needs):
             users[other].append(i)
     ready = [i for i, count in enumerate(missing) if not count]
-    now, at_work, idle = 0, [], tasks
-    while ready or at_work:
+    now, idle = 0, tasks
+    # What happens next: something is found, or a task has done its run.
+    ahead = []
+    while ready or ahead:
         while ready and idle:
             i = heapq.heappop(ready)
-            heapq.heappush(at_work, (now + runs[i].end - runs[i].start, i))
+            heapq.heappush(ahead, (now + runs[i].found - runs[i].start, False, i))
+            heapq.heappush(ahead, (now + runs[i].end - runs[i].start, True, i))
             idle -= 1
-        now, done = heapq.heappop(at_work)
-        idle += 1
-        for user in users[done]:
+        now, is_done, i = heapq.heappop(ahead)
+        if is_done:
+            idle += 1
+            continue
+        for user in users[i]:
             missing[user] -= 1
             if not missing[user]:
                 heapq.heappush(ready, user)
@@ -122,7 +130,7 @@ def with_tasks(runs, tasks):
 def read_division(line):
     _, start, end, *runs = line.split()
     parts = [run.split(',') for run in runs]
-    return Division(float(start), float(end), [Run(float(a), float(b), [int(n) for n in needs.split('/') if n]) for a, b, needs in parts])
+    return Division(float(start), float(end), [Run(float(a), float(b), float(c), [int(n) for n in needs.split('/') if n]) for a, b, c, needs in parts])
 
 
 def is_inside(inner, outer):
@@ -183,6 +191,9 @@ def main():
     p.add_argument('--kind', default='wasm,c')
     p.add_argument('--keep', help='an empty or new folder for the changed tree and what the compiler printed')
     args = p.parse_args()
+    # Two that need the first: they start when it has found what they need, not when it has done its rest.
+    chain = [Run(0, 1, 5, []), Run(0, 2, 2, [0]), Run(0, 2, 2, [0])]
+    assert [with_tasks(chain, n) for n in (1, 2, 3)] == [9, 5, 5]
     if sys.platform != 'darwin':
         sys.exit('only macOS tells a process how many instructions it has retired')
     with tempfile.TemporaryDirectory() as temporary:
