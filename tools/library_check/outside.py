@@ -60,6 +60,7 @@ check("@std.fs.touch", fs.info("data").map(fn(i) { i.modified }).unwrap_or(0) > 
 check("@std.fs.rename", fs.rename("old", "new").is_ok() and failed(fs.rename("old", "new")) == "not found")
 check("@std.fs.remove", fs.remove("useless").is_ok() and failed(fs.remove("useless")) == "not found")
 new_dir := fs.make_temp_dir().unwrap_or("")
+check("@std.fs.error_at", fs.error_at("x", .NotFound) == .{ kind: .NotFound, path: "x", new_path: .None })
 check("@std.fs.make_temp_dir", new_dir.starts_with("/") and fs.list_dir(new_dir).map(fn(all) { all.len() }).unwrap_or(1) == 0)
 check("@std.fs.make_temp_dir", fs.make_temp_dir().map(fn(other) { other != new_dir and fs.remove(other).is_ok() }).unwrap_or(false))
 new_file := fs.make_temp_file().unwrap_or("")
