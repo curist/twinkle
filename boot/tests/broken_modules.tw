@@ -104,6 +104,10 @@ first := check(overlay.empty(), cache.empty(), false)
 println(messages(first))
 store := first.state.cache
 paths := first.state.module_order.filter(fn(p) { fs.exists(p) and !p.ends_with("core_lib.tw") })
+if paths.len() == 0 {
+  println("no module without errors to change")
+  proc.exit(0)
+}
 for n in 0..programs {
   docs := overlay.empty()
   for _ in 0..1 + below(2) {

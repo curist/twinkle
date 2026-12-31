@@ -1134,10 +1134,11 @@ fn with_imported_types(env: ResolvedEnv, exports: ModuleExports) ResolvedEnv {
 }
 
 fn with_unknown_type(env: ResolvedEnv, entry: TypeEntry, name: String, origin: String) ResolvedEnv {
-  known := env.lookup_type_by_id(entry.id)
-
-  if known.is_some() and known.and_then(fn(entry) { entry.def }).is_some() {
-    return env
+  case env.find_type_entry_index(entry.id) {
+    .Some(i) => if env.types[i].def.is_some() {
+      return env
+    },
+    .None => {},
   }
 
   env.add_foreign_type(entry, name).set_type_origin(entry.id, origin)
