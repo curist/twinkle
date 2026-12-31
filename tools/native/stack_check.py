@@ -67,7 +67,10 @@ WITH_THE_COLLECTOR = [
 # The same for system/ranges.c. These say what is wrong.
 DRIVER = ['-O2', '-DTW_NEVER_FREE', '-DTW_THREADS=4', '-DTW_RANGES=2', '-DTW_LONG_CALL=5', *LOOKS]
 # In this one a call holds up a task that is ready, and the program has to say so.
-HELD_UP = 'note: a task has been ready for 10 s, but its stack shares addresses with that of another task, which is in a call of a C library or of the system. If that call waits for this task, both wait for ever.\n'
+HELD_UP = """note: a task is ready, but it has waited for about 10 s for another one, which has been in the same call since then, in `call_waits`.
+  Two tasks can be tied like this when more than 2 have started and not ended. The call may only be slow. But if it waits for
+  something that the other task does, neither will ever go on. Then let fewer tasks run at once, or use a call with a time limit.
+"""
 MOMENTS = ['out', 'in', 'fair', 'asks', 'both_wait', 'call', 'long_turn']
 MISTAKES_AT_MOMENTS = [
     ('two tasks run in the same range', r'\} else if \(r->in_use\) \{', '} else if (false) {', 'asks', 'a stack is copied aside while its task runs'),

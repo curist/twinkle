@@ -70,15 +70,17 @@ static bool rests;
 // Nobody asks the system for those who wait for it, because all threads have something to do.
 static bool forgets_outside(void) { return tw_outside && tw_outside->needs_somebody(); }
 
-// This can be a call that takes long, or one that never ends: it may wait for the task that waits for it. Nobody can tell which, and nothing helps in the second case. But whoever
-// looks at a program that does nothing should not have to guess.
-static void say_held_up(void) {
-  static const char text[] = "note: a task has been ready for 10 s, but its stack shares addresses with that of another task, which is in a call of a C library or of "
-                             "the system. If that call waits for this task, both wait for ever.\n";
+// Nobody can tell a call that takes long from one that waits for the task that waits for it, and nothing helps in the second case. But whoever looks at a
+// program that does nothing should not have to guess.
+static void say_held_up(const char *function, uint32_t ranges) {
   static bool said;
   if (said) return;
   said = true;
-  fwrite(text, 1, sizeof text - 1, stderr);
+  fprintf(stderr,
+          "note: a task is ready, but it has waited for about 10 s for another one, which has been in the same call since then, in `%s`.\n"
+          "  Two tasks can be tied like this when more than %u have started and not ended. The call may only be slow. But if it waits for\n"
+          "  something that the other task does, neither will ever go on. Then let fewer tasks run at once, or use a call with a time limit.\n",
+          function, ranges);
 }
 
 static void *watch(void *unused) {
@@ -93,7 +95,7 @@ static void *watch(void *unused) {
     pthread_mutex_unlock(&tw_tasks.lock);
     nanosleep(&(struct timespec){.tv_nsec = TURN}, 0);
     pthread_mutex_lock(&tw_tasks.lock);
-    bool held_up = false;
+    const char *held_up_in = 0;
     bool forgets = forgets_outside(), others_wait = tw_tasks.ready.first || tw_tasks.in_lines || forgets;
     for (struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
       uint64_t now = __atomic_load_n(&t->turns, __ATOMIC_RELAXED);
@@ -101,16 +103,17 @@ static void *watch(void *unused) {
       // If another turn has begun in between, that one is asked in vain and ends a little early, or the word is written
       // where nobody looks before the next turn clears it.
       if (stack && others_wait && now == t->turns_seen) __atomic_fetch_or(&stack->asked, TW_END_TURN, __ATOMIC_RELAXED);
-      held_up |= tw_holds_up(t, stack && now == t->turns_seen);
+      if (tw_holds_up(t, stack && now == t->turns_seen)) held_up_in = __atomic_load_n(&t->calls_from, __ATOMIC_RELAXED);
       t->turns_seen = now;
     }
     // Tasks that always wake each other have short turns, and would keep the others from time and input.
     if (forgets && tw_outside->looks() == looks_seen) tw_outside_first = true;
     if (tw_outside) looks_seen = tw_outside->looks();
-    if (held_up) {
+    if (held_up_in) {
+      uint32_t ranges = tw_tasks.range_count;
       // Not with the lock, since this can wait for the reader.
       pthread_mutex_unlock(&tw_tasks.lock);
-      say_held_up();
+      say_held_up(held_up_in, ranges);
       pthread_mutex_lock(&tw_tasks.lock);
     }
   }

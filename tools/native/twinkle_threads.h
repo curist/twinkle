@@ -29,6 +29,7 @@ struct tw_thread {
   uint64_t registers[TW_SAVED_REGISTERS];
   // What a call reads while the thread is outside, or null.
   const void *reads;
+  const char *calls_from; // the function around that call, for messages
 
   // Of the scheduler (twinkle_loop.c).
   struct tw_thread *next_worker; // of all that give turns. Only grows
@@ -101,16 +102,19 @@ TW_INLINE void tw_stand_still(void) {
 // Around a call that may wait, both in the same function. In between the thread touches no object. `errno` has to be read
 // before the second one.
 uint64_t tw_outside_from(uint64_t *registers, char *place);
-TW_INLINE void tw_outside_begin(void) {
+TW_INLINE void tw_outside_begin_in(const char *function) {
+  __atomic_store_n(&TW_STATE->room.thread->calls_from, function, __ATOMIC_RELAXED);
   tw_save_and_call(TW_STATE->room.thread->registers, tw_outside_from);
 }
+#define tw_outside_begin() tw_outside_begin_in(__func__)
 void tw_outside_end(void);
 // The same for a call that reads the bytes of an object. When they have been handed on, no register and no place on the stack that the collector
 // knows need lead to the object any more.
-TW_INLINE void tw_outside_begin_with(const void *bytes) {
+TW_INLINE void tw_outside_begin_with_in(const void *bytes, const char *function) {
   TW_STATE->room.thread->reads = bytes;
-  tw_outside_begin();
+  tw_outside_begin_in(function);
 }
+#define tw_outside_begin_with(bytes) tw_outside_begin_with_in(bytes, __func__)
 
 // ── The lock of the scheduler ─────────────────────────────────────────────────────────────
 

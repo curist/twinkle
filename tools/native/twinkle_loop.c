@@ -123,7 +123,7 @@ _Noreturn void tw_end_task(void) {
 
 static void start_task(void) {
 #ifdef TW_ASAN
-  __sanitizer_finish_switch_fiber(0, &ME->loop_stack, &ME->loop_stack_size);
+  __sanitizer_finish_switch_fiber(0, 0, 0);
 #endif
   if (current == &tw_tasks.top) {
     program();
@@ -370,6 +370,11 @@ static _Noreturn void give_turns(void) {
 
 // This thread gives turns from now on. It gets the lock.
 static void begin(struct tw_thread *me) {
+#ifdef TW_ASAN
+  // Not from the first switch, since a thread may only go on with tasks that others have started.
+  me->loop_stack = tw_start_of_stack(TW_STATE);
+  me->loop_stack_size = TW_STACK_SIZE;
+#endif
   pthread_mutex_init(&me->bed, 0);
   pthread_cond_init(&me->called_up, 0);
 #ifdef TW_TSAN

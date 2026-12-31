@@ -91,7 +91,7 @@ Mutable reference cell for imperative state.
 
 ### `Task<T>`
 
-A computation that can run beside others. Tasks may run at the same time on several cores, as in native programs, or take turns on one, as in Wasm. A program must not rely on either: another task may run between any two operations. Values cannot change, so all tasks can use them. What tasks share in a `Cell` they change with `.update(f)`. The rules are in [section 15 of the specification](spec.md#15-concurrency).
+A computation that can run beside others. Tasks may run at the same time on several cores, as in native programs, or take turns on one, as in Wasm. A program must not rely on either: another task may run between any two operations. Values cannot change, so all tasks can use them. What tasks share in a `Cell` they change with `.update(f)`. The rules are in [section 15 of the specification](spec.md#15-concurrency). A call of a C library or of the system that only ends when another task does something can hold up that task for ever. A native program with very many tasks prints a note when it looks like that, and goes on.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
