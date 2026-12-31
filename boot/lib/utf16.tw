@@ -5,7 +5,7 @@
 
 pub type CodePoint = .{ value: Int, byte_start: Int, byte_end: Int }
 
-pub fn code_unit_len(cp: Int) Int {
+fn code_unit_len(cp: Int) Int {
   if cp <= 0xFFFF {
     1
   } else {
@@ -118,4 +118,48 @@ fn decode_cp(s: String, pos: Int) Int {
       + (s[pos + 1].to_int() - 0x80) * 4096 + (s[pos + 2].to_int() - 0x80) * 64
       + (s[pos + 3].to_int() - 0x80),
   }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+test "code unit length follows scalar range" {
+  try assert.equal(code_unit_len(0x41), 1)
+  try assert.equal(code_unit_len(0xFFFF), 1)
+  try assert.equal(code_unit_len(0x10000), 2)
+  try assert.equal(code_unit_len(0x1D11E), 2)
+}
+
+test "code_points iterates scalars with byte ranges" {
+  cps := collect cp in code_points("a𝄞b") {
+    cp
+  }
+  try assert.equal(cps.len(), 3)
+  try assert.equal(cps[0].value, 0x61)
+  try assert.equal(cps[0].byte_start, 0)
+  try assert.equal(cps[0].byte_end, 1)
+  try assert.equal(cps[1].value, 0x1D11E)
+  try assert.equal(cps[1].byte_start, 1)
+  try assert.equal(cps[1].byte_end, 5)
+  try assert.equal(cps[2].value, 0x62)
+  try assert.equal(cps[2].byte_start, 5)
+  try assert.equal(cps[2].byte_end, 6)
+}
+
+test "byte offsets convert to utf16 code units" {
+  s := "a𝄞b"
+  try assert.equal(byte_offset_to_code_units(s, 0), 0)
+  try assert.equal(byte_offset_to_code_units(s, 1), 1)
+  try assert.equal(byte_offset_to_code_units(s, 5), 3)
+  try assert.equal(byte_offset_to_code_units(s, 6), 4)
+}
+
+test "utf16 code units convert to byte offsets" {
+  s := "a𝄞b"
+  try assert.equal(try code_units_to_byte_offset(s, 0).ok_or("missing offset"), 0)
+  try assert.equal(try code_units_to_byte_offset(s, 1).ok_or("missing offset"), 1)
+  try assert.is_none(code_units_to_byte_offset(s, 2))
+  try assert.equal(try code_units_to_byte_offset(s, 3).ok_or("missing offset"), 5)
+  try assert.equal(try code_units_to_byte_offset(s, 4).ok_or("missing offset"), 6)
+  try assert.is_none(code_units_to_byte_offset(s, 5))
 }

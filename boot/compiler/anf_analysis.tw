@@ -550,7 +550,7 @@ pub fn expr_always_diverges(expr: AnfExpr) Bool {
   }
 }
 
-pub fn op_always_diverges(op: AnfOp) Bool {
+fn op_always_diverges(op: AnfOp) Bool {
   case op {
     .AIf(_, then_e, else_e) => expr_always_diverges(then_e) and expr_always_diverges(else_e),
     .AMatch(_, arms) => {
@@ -597,4 +597,216 @@ pub fn op_atoms(op: AnfOp) Vector<Atom> {
     .AWrapAnyref(a, _) => [a],
     .AUnwrapAnyref(a, _) => [a],
   }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.anf.{AnfMatchArm}
+use compiler.core_ir.{VariantId}
+use compiler.mono_type.{TypeId}
+use lib.source.span
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn lid(id: Int) LocalId {
+  .{ id }
+}
+
+fn empty_set() Dict<Int, Bool> {
+  Dict.new()
+}
+
+fn set_of1(a: Int) Dict<Int, Bool> {
+  s: Dict<Int, Bool> = Dict.new()
+  s[a] = true
+  s
+}
+
+test "pattern: var" {
+  s: Dict<Int, Bool> = Dict.new()
+  s = collect_pattern_bindings(.Var(lid(1)), s)
+  try assert.is_true(set_has(s, 1))
+  try assert.equal(s.len(), 1)
+}
+
+test "pattern: nested variant" {
+  // Variant(_, _, [Var(1), Variant(_, _, [Var(3), Wildcard])])
+  pat: CorePattern = .Variant(
+    TypeId.{ id: 7 },
+    VariantId.{ id: 2 },
+    [.Var(lid(1)), .Variant(TypeId.{ id: 8 }, VariantId.{ id: 1 }, [.Var(lid(3)), .Wildcard])],
+  )
+  s := collect_pattern_bindings(pat, empty_set())
+  try assert.is_true(set_has(s, 1))
+  try assert.is_true(set_has(s, 3))
+  try assert.equal(s.len(), 2)
+}
+
+test "pattern: wildcard/lit" {
+  s := collect_pattern_bindings(.Wildcard, empty_set())
+  try assert.equal(s.len(), 0)
+  s = collect_pattern_bindings(.LitInt(42), empty_set())
+  try assert.equal(s.len(), 0)
+  s = collect_pattern_bindings(.LitBool(true), empty_set())
+  try assert.equal(s.len(), 0)
+}
+
+test "free: simple let" {
+  // Let(0, AInit(ALocal(5)), Atom(ALocal(0))) — 5 is free, 0 is declared
+  expr: AnfExpr = .Let(lid(0), .AInit(.ALocal(lid(5))), span.unknown(), .Atom(.ALocal(lid(0))))
+  free := collect_free_locals(expr, empty_set())
+  try assert.is_true(set_has(free, 5))
+  try assert.is_false(set_has(free, 0))
+  try assert.equal(free.len(), 1)
+}
+
+test "free: declared not free" {
+  // Let(1, ABinOp(Add, ALocal(0), ALitInt(5)), Atom(ALocal(1)))
+  // with 0 declared as seed — nothing should be free
+  expr: AnfExpr = .Let(
+    lid(1),
+    .ABinOp(.Add, .ALocal(lid(0)), .ALitInt(5), .Int),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  free := collect_free_locals(expr, set_of1(0))
+  try assert.equal(free.len(), 0)
+}
+
+test "free: if branches" {
+  // Let(4, AIf(ALocal(0), then=Atom(ALocal(1)), else=Atom(ALocal(2))), Atom(ALocal(4)))
+  // with 0 declared — 1, 2 are free
+  expr: AnfExpr = .Let(
+    lid(4),
+    .AIf(.ALocal(lid(0)), .Atom(.ALocal(lid(1))), .Atom(.ALocal(lid(2)))),
+    span.unknown(),
+    .Atom(.ALocal(lid(4))),
+  )
+  free := collect_free_locals(expr, set_of1(0))
+  try assert.is_true(set_has(free, 1))
+  try assert.is_true(set_has(free, 2))
+  try assert.equal(free.len(), 2)
+}
+
+test "free: match pattern declares" {
+  // Let(1, AMatch(ALocal(0), [Variant(_,_,[Var(2)]) => Atom(ALocal(2))]), Atom(ALocal(1)))
+  // 0 declared as seed, 2 is bound by pattern — nothing free
+  arm := AnfMatchArm.{
+    pattern: .Variant(TypeId.{ id: 5 }, VariantId.{ id: 0 }, [.Var(lid(2))]),
+    body: .Atom(.ALocal(lid(2))),
+  }
+  expr: AnfExpr = .Let(
+    lid(1),
+    .AMatch(.ALocal(lid(0)), [arm]),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  free := collect_free_locals(expr, set_of1(0))
+  try assert.equal(free.len(), 0)
+}
+
+test "free: assign target" {
+  // Let(0, AAssign(9, ALitInt(42)), Atom(ALitVoid)) — 9 is free
+  expr: AnfExpr = .Let(lid(0), .AAssign(lid(9), .ALitInt(42)), span.unknown(), .Atom(.ALitVoid))
+  free := collect_free_locals(expr, empty_set())
+  try assert.is_true(set_has(free, 9))
+  try assert.equal(free.len(), 1)
+}
+
+test "free: make_closure" {
+  // Let(8, AMakeClosure(99, [1, 2]), Atom(ALocal(8))) — 1 declared, 2 free
+  expr: AnfExpr = .Let(
+    lid(8),
+    .AMakeClosure(FuncId.{ id: 99 }, [lid(1), lid(2)]),
+    span.unknown(),
+    .Atom(.ALocal(lid(8))),
+  )
+  free := collect_free_locals(expr, set_of1(1))
+  try assert.is_true(set_has(free, 2))
+  try assert.is_false(set_has(free, 1))
+  try assert.equal(free.len(), 1)
+}
+
+test "free: return/break atoms" {
+  r: AnfExpr = .Return(.Some(.ALocal(lid(7))))
+  b: AnfExpr = .Break(.Some(.ALocal(lid(8))))
+  fr := collect_free_locals(r, empty_set())
+  fb := collect_free_locals(b, empty_set())
+  try assert.is_true(set_has(fr, 7))
+  try assert.is_true(set_has(fb, 8))
+}
+
+test "assigned: nested" {
+  // Let(0, AIf(true, Let(1,AAssign(8,...),Atom(1)), Let(2,ADefer(Let(3,AAssign(9,...),Atom(3))),Atom(2))), Atom(0))
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(
+      .ALitBool(true),
+      .Let(lid(1), .AAssign(lid(8), .ALitInt(10)), span.unknown(), .Atom(.ALocal(lid(1)))),
+      .Let(
+        lid(2),
+        .ADefer(
+          .Let(lid(3), .AAssign(lid(9), .ALitInt(20)), span.unknown(), .Atom(.ALocal(lid(3)))),
+        ),
+        span.unknown(),
+        .Atom(.ALocal(lid(2))),
+      ),
+    ),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  assigned := collect_assigned_locals(expr)
+  try assert.is_true(set_has(assigned, 8))
+  try assert.is_true(set_has(assigned, 9))
+  try assert.equal(assigned.len(), 2)
+}
+
+test "diverges: return" {
+  try assert.is_true(expr_always_diverges(.Return(.None)))
+}
+
+test "diverges: break" {
+  try assert.is_true(expr_always_diverges(.Break(.None)))
+}
+
+test "diverges: continue" {
+  try assert.is_true(expr_always_diverges(.Continue))
+}
+
+test "diverges: atom does not" {
+  try assert.is_false(expr_always_diverges(.Atom(.ALitVoid)))
+}
+
+test "diverges: if both branches" {
+  // Let(0, AIf(true, Return, Break), Atom(0)) — diverges because both branches do
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(.ALitBool(true), .Return(.None), .Break(.None)),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  try assert.is_true(expr_always_diverges(expr))
+}
+
+test "diverges: if one branch no" {
+  // Let(0, AIf(true, Return, Atom(1)), Atom(0)) — does NOT diverge
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(.ALitBool(true), .Return(.None), .Atom(.ALitVoid)),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  try assert.is_false(expr_always_diverges(expr))
+}
+
+test "diverges: let body" {
+  // Let(0, AInit(1), Return(None)) — diverges because body diverges
+  expr: AnfExpr = .Let(lid(0), .AInit(.ALitInt(1)), span.unknown(), .Return(.None))
+  try assert.is_true(expr_always_diverges(expr))
+}
+
+test "diverges: loop conservative" {
+  // Loop with Return body — conservatively NOT considered diverging at op level
+  expr: AnfExpr = .Let(lid(0), .ALoop(.Return(.None)), span.unknown(), .Atom(.ALitVoid))
+  try assert.is_false(expr_always_diverges(expr))
 }

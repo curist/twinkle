@@ -20,7 +20,7 @@ pub fn fingerprint_interface(path: String, exports: ModuleExports, acts_on_load:
   mix_flag(mix_word(fingerprint_exports(exports), keys.hash_text(path)), acts_on_load)
 }
 
-pub fn fingerprint_exports(exports: ModuleExports) Int {
+fn fingerprint_exports(exports: ModuleExports) Int {
   h := keys.hash_text("exports")
 
   // Hash visible types
@@ -272,4 +272,74 @@ fn mix_type_def(h: Int, def: ResolvedTypeDef) Int {
 
 fn mix_word(h: Int, word: Int) Int {
   keys.mix_word(h, word)
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.base_env
+use compiler.checker
+use compiler.parser
+
+fn exports_for(source: String) ModuleExports {
+  parsed := parser.parse(source, 0)
+  env := base_env.builtin_env()
+  resolved := env.resolve(parsed.value)
+  checked := checker.check(parsed.value, resolved.env, false)
+  checked.env.extract_exports_for_module(parsed.value, "test", checked.pub_values)
+}
+
+test "same source produces same fingerprint" {
+  src := "pub fn add(a: Int, b: Int) Int { a + b }"
+  fp1 := fingerprint_exports(exports_for(src))
+  fp2 := fingerprint_exports(exports_for(src))
+  try assert.equal(fp1, fp2)
+}
+
+test "body change does not change fingerprint" {
+  src1 := "pub fn add(a: Int, b: Int) Int { a + b }"
+  src2 := "pub fn add(a: Int, b: Int) Int { b + a }"
+  fp1 := fingerprint_exports(exports_for(src1))
+  fp2 := fingerprint_exports(exports_for(src2))
+  try assert.equal(fp1, fp2)
+}
+
+test "signature change produces different fingerprint" {
+  src1 := "pub fn add(a: Int, b: Int) Int { a + b }"
+  src2 := "pub fn add(a: Int, b: Int, c: Int) Int { a + b + c }"
+  fp1 := fingerprint_exports(exports_for(src1))
+  fp2 := fingerprint_exports(exports_for(src2))
+  try assert.is_true(fp1 != fp2)
+}
+
+test "return type change produces different fingerprint" {
+  src1 := "pub fn greet() String { \"hello\" }"
+  src2 := "pub fn greet() Int { 42 }"
+  fp1 := fingerprint_exports(exports_for(src1))
+  fp2 := fingerprint_exports(exports_for(src2))
+  try assert.is_true(fp1 != fp2)
+}
+
+test "adding a function changes fingerprint" {
+  src1 := "pub fn foo() Int { 1 }"
+  src2 := "pub fn foo() Int { 1 }\npub fn bar() Int { 2 }"
+  fp1 := fingerprint_exports(exports_for(src1))
+  fp2 := fingerprint_exports(exports_for(src2))
+  try assert.is_true(fp1 != fp2)
+}
+
+test "private function change does not change fingerprint" {
+  src1 := "fn helper() Int { 1 }\npub fn foo() Int { helper() }"
+  src2 := "fn helper() Int { 999 }\npub fn foo() Int { helper() }"
+  fp1 := fingerprint_exports(exports_for(src1))
+  fp2 := fingerprint_exports(exports_for(src2))
+  try assert.equal(fp1, fp2)
+}
+
+test "type definition change produces different fingerprint" {
+  src1 := "pub type Point = .{ x: Int, y: Int }"
+  src2 := "pub type Point = .{ x: Int, y: Int, z: Int }"
+  fp1 := fingerprint_exports(exports_for(src1))
+  fp2 := fingerprint_exports(exports_for(src2))
+  try assert.is_true(fp1 != fp2)
 }

@@ -667,7 +667,7 @@ pub fn val_type_of_mono(ty: MonoType, env: ResolvedEnv) ValType {
 // has a const default (i32/i64/f64 consts, null refs, ref.i31); a non-nullable
 // ref default needs ref.as_non_null, which is not constant and would trap at
 // instantiation.
-pub fn variant_payload_default_is_const(vt: ValType) Bool {
+fn variant_payload_default_is_const(vt: ValType) Bool {
   case vt {
     .Ref(false, _) => false,
     _ => true,
@@ -700,4 +700,542 @@ pub fn record_layouts(layout_cache: Dict<String, WasmLayout>) Vector<WasmRecordL
   }
 
   records.sort_by(fn(a, b) { compare_strings(a.sym, b.sym) })
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.resolver
+use compiler.resolver.{ResolvedField, TypeEntry}
+use lib.source.span
+use lib.source.span.{Span}
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn dummy_span() Span {
+  span.new(0, 0, 0)
+}
+
+fn env_with_record(name: String, type_id: Int, fields: Vector<ResolvedField>) ResolvedEnv {
+  entry := TypeEntry.{
+    id: .{ id: type_id },
+    arity: 0,
+    def: .Some(ResolvedTypeDef.Record(name, [], fields)),
+    span: dummy_span(),
+    is_extern: false,
+    c_pointer: .None,
+    opaque_in: .None,
+  }
+  resolver.empty_env().add_type(entry, name)
+}
+
+fn env_with_sum(name: String, type_id: Int, variants: Vector<ResolvedVariant>) ResolvedEnv {
+  entry := TypeEntry.{
+    id: .{ id: type_id },
+    arity: 0,
+    def: .Some(ResolvedTypeDef.Sum(name, [], variants)),
+    span: dummy_span(),
+    is_extern: false,
+    c_pointer: .None,
+    opaque_in: .None,
+  }
+  resolver.empty_env().add_type(entry, name)
+}
+
+fn env_with_alias(name: String, type_id: Int, type_params: Vector<String>, target: MonoType) ResolvedEnv {
+  entry := TypeEntry.{
+    id: .{ id: type_id },
+    arity: type_params.len(),
+    def: .Some(ResolvedTypeDef.Alias(name, plain_resolved_type_params(type_params), target)),
+    span: dummy_span(),
+    is_extern: false,
+    c_pointer: .None,
+    opaque_in: .None,
+  }
+  resolver.empty_env().add_type(entry, name)
+}
+
+fn assert_pvec_name(elem: ElemRepr, want: String) Result<Void, String> {
+  case pvec_wasm_type(elem) {
+    .Ref(_, .Named(name)) => assert.equal(name, want),
+    _ => .Err("expected a named ref"),
+  }
+}
+
+test "WasmValType variants" {
+  _a: WasmValType = .WI32
+  _b: WasmValType = .WI64
+  _c: WasmValType = .WF64
+  _d: WasmValType = .WAnyref
+}
+
+test "layout_of Int" {
+  env := resolver.empty_env()
+  l := layout_of(.Int, env)
+
+  case l {
+    .Scalar(.WI64) => {},
+    _ => try assert.fail("expected Scalar(WI64)"),
+  }
+}
+
+test "layout_of Float" {
+  env := resolver.empty_env()
+  l := layout_of(.Float, env)
+
+  case l {
+    .Scalar(.WF64) => {},
+    _ => try assert.fail("expected Scalar(WF64)"),
+  }
+}
+
+test "layout_of Bool" {
+  env := resolver.empty_env()
+  l := layout_of(.Bool, env)
+
+  case l {
+    .Scalar(.WI32) => {},
+    _ => try assert.fail("expected Scalar(WI32)"),
+  }
+}
+
+test "layout_of Byte" {
+  env := resolver.empty_env()
+  l := layout_of(.Byte, env)
+
+  case l {
+    .Scalar(.WI32) => {},
+    _ => try assert.fail("expected Scalar(WI32) for Byte"),
+  }
+}
+
+test "layout_of Void" {
+  env := resolver.empty_env()
+  l := layout_of(.Void, env)
+
+  case l {
+    .Scalar(.WAnyref) => {},
+    _ => try assert.fail("expected Scalar(WAnyref) for Void"),
+  }
+}
+
+test "layout_of String" {
+  env := resolver.empty_env()
+  l := layout_of(.String, env)
+
+  case l {
+    .Scalar(.WAnyref) => {},
+    _ => try assert.fail("expected Scalar(WAnyref) for String"),
+  }
+}
+
+test "layout_of Record" {
+  env := env_with_record(
+    "Point",
+    10,
+    [ResolvedField.{ name: "x", ty: .Int }, ResolvedField.{ name: "y", ty: .Int }],
+  )
+  l := layout_of(.Named(TypeId.{ id: 10 }, []), env)
+
+  case l {
+    .Record(rec) => {
+      try assert.equal(rec.type_id.id, 10)
+      try assert.equal(rec.fields.len(), 2)
+      try assert.equal(rec.fields[0].name, "x")
+      try assert.equal(rec.fields[1].name, "y")
+    },
+    _ => try assert.fail("expected Record layout"),
+  }
+}
+
+test "layout_of Sum" {
+  env := env_with_sum(
+    "Shape",
+    11,
+    [
+      ResolvedVariant.{ name: "Circle", fields: [.Float], tag: 0 },
+      ResolvedVariant.{ name: "Rect", fields: [.Float, .Float], tag: 1 },
+      ResolvedVariant.{ name: "Unit", fields: [], tag: 2 },
+    ],
+  )
+  l := layout_of(.Named(TypeId.{ id: 11 }, []), env)
+
+  case l {
+    .Sum(sum) => {
+      try assert.equal(sum.type_id.id, 11)
+      try assert.equal(sum.variants.len(), 3)
+      try assert.equal(sum.variants[0].name, "Circle")
+      try assert.equal(sum.variants[1].name, "Rect")
+      try assert.equal(sum.variants[2].name, "Unit")
+    },
+    _ => try assert.fail("expected Sum layout"),
+  }
+}
+
+test "layout_of Optional" {
+  env := resolver.empty_env()
+  l := layout_of(.Optional(.Int), env)
+
+  case l {
+    .Sum(sum) => {
+      try assert.equal(sum.variants.len(), 2)
+      try assert.equal(sum.variants[0].name, "None")
+      try assert.equal(sum.variants[1].name, "Some")
+    },
+    _ => try assert.fail("expected Sum layout for Optional"),
+  }
+}
+
+test "layout_of Result" {
+  env := resolver.empty_env()
+  l := layout_of(.Result(.Int, .String), env)
+
+  case l {
+    .Sum(sum) => {
+      try assert.equal(sum.variants.len(), 2)
+      try assert.equal(sum.variants[0].name, "Ok")
+      try assert.equal(sum.variants[1].name, "Err")
+    },
+    _ => try assert.fail("expected Sum layout for Result"),
+  }
+}
+
+test "layout_of Vector" {
+  env := resolver.empty_env()
+  l := layout_of(.Vector(.String), env)
+
+  case l {
+    .Vector_(_) => {},
+    _ => try assert.fail("expected Vector_ layout"),
+  }
+}
+
+test "layout_of Dict" {
+  env := resolver.empty_env()
+  l := layout_of(.Dict(.String, .Int), env)
+
+  case l {
+    .Dict_(kl, vl) => {
+      case kl {
+        .Scalar(.WAnyref) => {},
+        _ => try assert.fail("expected key Scalar(WAnyref)"),
+      }
+
+      case vl {
+        .Scalar(.WI64) => {},
+        _ => try assert.fail("expected val Scalar(WI64)"),
+      }
+    },
+    _ => try assert.fail("expected Dict_ layout"),
+  }
+}
+
+test "layout_of Closure" {
+  env := resolver.empty_env()
+  l := layout_of(.Function([.Int, .Int], .Int), env)
+
+  case l {
+    .Closure(c) => try assert.equal(c.param_types.len(), 2),
+    _ => try assert.fail("expected Closure layout"),
+  }
+}
+
+test "layout_of generic Alias substitutes args" {
+  env := env_with_alias("Wrapped", 20, ["T"], .Result(.Var("T"), .String))
+  l := layout_of(.Named(TypeId.{ id: 20 }, [.Int]), env)
+
+  case l {
+    .Sum(sum) => {
+      try assert.equal(sum.variants.len(), 2)
+      ok_payload := sum.variants[0].payload_types
+      try assert.equal(ok_payload.len(), 1)
+
+      case ok_payload[0] {
+        .I64 => {},
+        _ => try assert.fail("expected generic alias payload to substitute Int -> I64"),
+      }
+    },
+    _ => try assert.fail("expected alias to resolve to Result sum layout"),
+  }
+}
+
+test "layout_of Closure handles Never return" {
+  env := resolver.empty_env()
+  l := layout_of(.Function([.Int], .Never), env)
+
+  case l {
+    .Closure(c) => if c.result_types.len() == 0 {} else {
+      try assert.fail("expected closure with Never return to have no result type")
+    },
+    _ => try assert.fail("expected Closure layout"),
+  }
+}
+
+test "val_type_of Scalar I64" {
+  vt := val_type_of(.Scalar(.WI64))
+
+  case vt {
+    .I64 => {},
+    _ => try assert.fail("expected I64"),
+  }
+}
+
+test "val_type_of Scalar I32" {
+  vt := val_type_of(.Scalar(.WI32))
+
+  case vt {
+    .I32 => {},
+    _ => try assert.fail("expected I32"),
+  }
+}
+
+test "val_type_of Scalar F64" {
+  vt := val_type_of(.Scalar(.WF64))
+
+  case vt {
+    .F64 => {},
+    _ => try assert.fail("expected F64"),
+  }
+}
+
+test "val_type_of Scalar Anyref" {
+  vt := val_type_of(.Scalar(.WAnyref))
+
+  case vt {
+    .Anyref => {},
+    _ => try assert.fail("expected Anyref"),
+  }
+}
+
+test "val_type_of Record" {
+  rec := WasmRecordLayout.{ type_id: .{ id: 10 }, sym: "$Point", fields: [] }
+  vt := val_type_of(.Record(rec))
+
+  case vt {
+    .Ref(nullable, ht) => {
+      try assert.equal(nullable, true)
+
+      case ht {
+        .Named(s) => try assert.equal(s, "$Point"),
+        _ => try assert.fail("expected Named"),
+      }
+    },
+    _ => try assert.fail("expected Ref"),
+  }
+}
+
+test "val_type_of Vector" {
+  vt := val_type_of(.Vector_(.Scalar(.WI64)))
+
+  case vt {
+    .Ref(nullable, ht) => {
+      try assert.equal(nullable, true)
+
+      case ht {
+        .Named(s) => try assert.equal(s, "rt_types__PVec"),
+        _ => try assert.fail("expected Named rt_types__PVec"),
+      }
+    },
+    _ => try assert.fail("expected Ref"),
+  }
+}
+
+test "val_type_of Dict" {
+  vt := val_type_of(.Dict_(.Scalar(.WAnyref), .Scalar(.WI64)))
+
+  case vt {
+    .Ref(nullable, ht) => {
+      try assert.equal(nullable, true)
+
+      case ht {
+        .Named(s) => try assert.equal(s, "rt_types__PDict"),
+        _ => try assert.fail("expected Named rt_types__PDict"),
+      }
+    },
+    _ => try assert.fail("expected Ref"),
+  }
+}
+
+test "val_type_of_mono Int" {
+  env := resolver.empty_env()
+  vt := val_type_of_mono(.Int, env)
+
+  case vt {
+    .I64 => {},
+    _ => try assert.fail("expected I64"),
+  }
+}
+
+test "val_type_of_mono Bool" {
+  env := resolver.empty_env()
+  vt := val_type_of_mono(.Bool, env)
+
+  case vt {
+    .I32 => {},
+    _ => try assert.fail("expected I32"),
+  }
+}
+
+test "val_type_of_mono Anyref marker" {
+  env := resolver.empty_env()
+  vt := val_type_of_mono(.Anyref_, env)
+
+  case vt {
+    .Anyref => {},
+    _ => try assert.fail("expected Anyref"),
+  }
+}
+
+test "mono_to_key primitives" {
+  try assert.equal(mono_to_key(.Int), "i64")
+  try assert.equal(mono_to_key(.Float), "f64")
+  try assert.equal(mono_to_key(.Bool), "i32")
+  try assert.equal(mono_to_key(.Byte), "i32b")
+  try assert.equal(mono_to_key(.String), "str")
+  try assert.equal(mono_to_key(.Void), "void")
+}
+
+test "mono_to_key Named" {
+  k := mono_to_key(.Named(TypeId.{ id: 3 }, [.Int, .Bool]))
+  try assert.equal(k, "t3_i64_i32")
+}
+
+test "mono_to_key Vector" {
+  k := mono_to_key(.Vector(.Int))
+  try assert.equal(k, "vec_i64")
+}
+
+test "mono_to_key Dict" {
+  k := mono_to_key(.Dict(.String, .Int))
+  try assert.equal(k, "dict_str_i64")
+}
+
+test "mono_to_key Function" {
+  k := mono_to_key(.Function([.Int, .Float], .Bool))
+  try assert.equal(k, "fn2_i64_f64_i32")
+}
+
+test "mono_to_key Optional" {
+  k := mono_to_key(.Optional(.Int))
+  try assert.equal(k, "opt_i64")
+}
+
+test "mono_to_key Result" {
+  k := mono_to_key(.Result(.Int, .String))
+  try assert.equal(k, "res_i64_str")
+}
+
+test "mono_to_key stable" {
+  // Same type must produce same key
+  a := mono_to_key(.Vector(.Named(TypeId.{ id: 5 }, [.Int])))
+  b := mono_to_key(.Vector(.Named(TypeId.{ id: 5 }, [.Int])))
+  try assert.equal(a, b)
+}
+
+// ── Struct symbols ──────────────────────────────────────────────────
+// A type may be named like the symbol of another one.
+test "struct symbols of lookalike names" {
+  inner: MonoType = .Named(TypeId.{ id: 26 }, [])
+  env := env_with_record("Option_opt", 26, [])
+  option := val_type_of_mono(.Optional(inner), env)
+  payload := val_type_of_mono(inner, env)
+  try assert.is_false(option == payload)
+}
+
+test "pvec_wasm_type per family" {
+  try assert_pvec_name(.I64, "rt_types__PVecI64")
+  try assert_pvec_name(.I32, "rt_types__PVecBool")
+  try assert_pvec_name(.F64, "rt_types__PVecF64")
+  try assert_pvec_name(.Byte, "rt_types__PVecByte")
+}
+
+test "layout_of record Vector<Int> field is PVecI64" {
+  fields := [ResolvedField.{ name: "col", ty: .Vector(.Int) }]
+  base := env_with_record("Col", 30, fields)
+  l := layout_of(.Named(TypeId.{ id: 30 }, []), base)
+
+  case l {
+    .Record(r) => {
+      vt := r.fields[0].val_type
+
+      case vt {
+        .Ref(_, ht) => case ht {
+          .Named(n) => try assert.equal(n, "rt_types__PVecI64"),
+          _ => try assert.fail("expected Named heap type"),
+        },
+        _ => try assert.fail("expected Ref val_type"),
+      }
+    },
+    _ => try assert.fail("expected Record layout"),
+  }
+}
+
+test "layout_of record Vector<String> field is boxed" {
+  fields := [ResolvedField.{ name: "col", ty: .Vector(.String) }]
+  base := env_with_record("Col", 31, fields)
+  l := layout_of(.Named(TypeId.{ id: 31 }, []), base)
+
+  case l {
+    .Record(r) => {
+      vt := r.fields[0].val_type
+
+      case vt {
+        .Ref(nullable, ht) => {
+          try assert.equal(nullable, true)
+
+          case ht {
+            .Named(n) => try assert.equal(n, "rt_types__PVec"),
+            _ => try assert.fail("expected Named rt_types__PVec"),
+          }
+        },
+        _ => try assert.fail("expected Ref val_type"),
+      }
+    },
+    _ => try assert.fail("expected Record layout"),
+  }
+}
+
+test "layout_of sum Vector<Int> payload is PVecI64" {
+  variants := [ResolvedVariant.{ name: "Wrap", fields: [.Vector(.Int)], tag: 0 }]
+  base := env_with_sum("Wrap", 32, variants)
+  l := layout_of(.Named(TypeId.{ id: 32 }, []), base)
+
+  case l {
+    .Sum(sum) => {
+      vt := sum.variants[0].payload_types[0]
+
+      case vt {
+        .Ref(_, ht) => case ht {
+          .Named(n) => try assert.equal(n, "rt_types__PVecI64"),
+          _ => try assert.fail("expected Named heap type"),
+        },
+        _ => try assert.fail("expected Ref val_type for typed payload"),
+      }
+    },
+    _ => try assert.fail("expected Sum layout"),
+  }
+}
+
+test "layout_of sum Vector<String> payload is boxed" {
+  variants := [ResolvedVariant.{ name: "Wrap", fields: [.Vector(.String)], tag: 0 }]
+  base := env_with_sum("Wrap", 33, variants)
+  l := layout_of(.Named(TypeId.{ id: 33 }, []), base)
+
+  case l {
+    .Sum(sum) => {
+      vt := sum.variants[0].payload_types[0]
+
+      case vt {
+        .Ref(nullable, ht) => {
+          try assert.equal(nullable, true)
+
+          case ht {
+            .Named(n) => try assert.equal(n, "rt_types__PVec"),
+            _ => try assert.fail("expected Named rt_types__PVec"),
+          }
+        },
+        _ => try assert.fail("expected Ref val_type"),
+      }
+    },
+    _ => try assert.fail("expected Sum layout"),
+  }
 }

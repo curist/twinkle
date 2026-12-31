@@ -184,3 +184,156 @@ fn branch_simplify_op(op: AnfOp, types: Dict<Int, MonoType>) OpSimpResult {
     _ => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
   }
 }
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn lid(id: Int) LocalId {
+  .{ id }
+}
+
+test "branch: true selects then" {
+  // Let(0, AIf(true, Atom(ALitInt(1)), Atom(ALitInt(2))), Atom(ALocal(0)))
+  // → Let(0, AInit(ALitInt(1)), Atom(ALocal(0)))
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(.ALitBool(true), .Atom(.ALitInt(1)), .Atom(.ALitInt(2))),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  r := branch_simplify(expr, Dict.new())
+  try assert.is_true(r.changed)
+
+  case r.expr {
+    .Let(_, .AInit(.ALitInt(n)), _, _) => try assert.equal(n, 1),
+    _ => try assert.fail("expected simplified to AInit(1)"),
+  }
+}
+
+test "branch: false selects else" {
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(.ALitBool(false), .Atom(.ALitInt(1)), .Atom(.ALitInt(2))),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  r := branch_simplify(expr, Dict.new())
+  try assert.is_true(r.changed)
+
+  case r.expr {
+    .Let(_, .AInit(.ALitInt(n)), _, _) => try assert.equal(n, 2),
+    _ => try assert.fail("expected simplified to AInit(2)"),
+  }
+}
+
+test "branch: false with diverging then" {
+  // Let(0, AIf(false, Return(None), Atom(42)), Atom(ALocal(0)))
+  // false → select else = Atom(42) → Let(0, AInit(42), Atom(ALocal(0)))
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(.ALitBool(false), .Return(.None), .Atom(.ALitInt(42))),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  r := branch_simplify(expr, Dict.new())
+  try assert.is_true(r.changed)
+
+  case r.expr {
+    .Let(_, .AInit(.ALitInt(n)), _, _) => try assert.equal(n, 42),
+    _ => try assert.fail("expected Let(0, AInit(42), ...)"),
+  }
+}
+
+test "branch: true diverging drops body" {
+  // Let(0, AIf(true, Return(Some(99)), Atom(42)), Atom(ALocal(0)))
+  // true → select then = Return(Some(99)) → continuation is unreachable
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(.ALitBool(true), .Return(.Some(.ALitInt(99))), .Atom(.ALitInt(42))),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  r := branch_simplify(expr, Dict.new())
+  try assert.is_true(r.changed)
+
+  case r.expr {
+    .Return(.Some(.ALitInt(n))) => try assert.equal(n, 99),
+    _ => try assert.fail("expected Return(99)"),
+  }
+}
+
+// The result of the `AIf` is `Void`, so the value of the branch must not be stored in it.
+test "branch: discarded value" {
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(.ALitBool(true), .Atom(.ALocal(lid(1))), .Atom(.ALitVoid)),
+    span.unknown(),
+    .Atom(.ALitVoid),
+  )
+  types: Dict<Int, MonoType> = Dict.new()
+  types[0] = .Void
+  types[1] = .Int
+
+  case branch_simplify(expr, types).expr {
+    .Let(_, .AInit(.ALitVoid), _, _) => {},
+    _ => try assert.fail("expected Let(0, AInit(void), ...)"),
+  }
+}
+
+// The branch traps, so its local never holds a value for the continuation to use.
+test "branch: trap drops continuation" {
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(
+      .ALitBool(true),
+      .Let(lid(1), .ACall(.AGlobalFunc(.{ id: 3 }), []), span.unknown(), .Atom(.ALocal(lid(1)))),
+      .Atom(.ALitInt(0)),
+    ),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  types: Dict<Int, MonoType> = Dict.new()
+  types[0] = .Int
+  types[1] = .Never
+
+  case branch_simplify(expr, types).expr {
+    .Let(called, .ACall(_, _), _, .Atom(.ALocal(last))) => try assert.is_true(called == last),
+    _ => try assert.fail("expected the call and nothing after it"),
+  }
+}
+
+test "branch: non-literal unchanged" {
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(.ALocal(lid(1)), .Atom(.ALitInt(1)), .Atom(.ALitInt(2))),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  r := branch_simplify(expr, Dict.new())
+  try assert.is_false(r.changed)
+}
+
+test "branch: nested let in branch" {
+  // Let(0, AIf(true, Let(1, AInit(10), Atom(ALocal(1))), Atom(0)), Atom(ALocal(0)))
+  // → splice Let(1, AInit(10), Atom(ALocal(1))) into continuation
+  // → Let(1, AInit(10), Let(0, AInit(ALocal(1)), Atom(ALocal(0))))
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(
+      .ALitBool(true),
+      .Let(lid(1), .AInit(.ALitInt(10)), span.unknown(), .Atom(.ALocal(lid(1)))),
+      .Atom(.ALitInt(0)),
+    ),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  r := branch_simplify(expr, Dict.new())
+  try assert.is_true(r.changed)
+
+  // Should start with Let(1, ...)
+  case r.expr {
+    .Let(local, _, _, _) => try assert.equal(local.id, 1),
+    _ => try assert.fail("expected Let(1, ...)"),
+  }
+}

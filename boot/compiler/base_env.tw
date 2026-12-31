@@ -227,7 +227,7 @@ fn builtin_tuple_type_entries(start_id: Int) Vector<TypeEntry> {
 /// `is_reserved_type_name`.
 pub type ReservedStdlibType = .{ name: String, arity: Int, origin: String }
 
-pub fn reserved_stdlib_types() Vector<ReservedStdlibType> {
+fn reserved_stdlib_types() Vector<ReservedStdlibType> {
   [.{ name: "View", arity: 1, origin: "@std.view::View" }]
 }
 
@@ -489,4 +489,277 @@ pub fn add_internal_builtins(env: ResolvedEnv) ResolvedEnv {
     .add_function(
       builtin_sig("__buf_store_bytes", [], ["bytes", "ptr"], [.Vector(.Byte), .Int], .Some(.Void)),
     )
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.resolver.{
+  is_builtin_type_name, lookup_function, lookup_function_origin, lookup_method,
+  lookup_registered_function,
+}
+
+//! Guardrail tests: lock the current behaviour of builtin_env() so that any
+//! unintended regression is caught immediately.
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+fn require_sig(name: String) Result<FunctionSig, String> {
+  case lookup_function(builtin_env(), name) {
+    .Some(sig) => .Ok(sig),
+    .None => .Err("builtin_env() missing function: ${name}"),
+  }
+}
+
+fn require_registered_sig(name: String) Result<FunctionSig, String> {
+  case lookup_registered_function(builtin_env(), name) {
+    .Some(sig) => .Ok(sig),
+    .None => .Err("builtin_env() missing registered function: ${name}"),
+  }
+}
+
+fn require_method(type_name: String, method_name: String) Result<String, String> {
+  case lookup_method(builtin_env(), type_name, method_name) {
+    .Some(fn_name) => .Ok(fn_name),
+    .None => .Err("builtin_env() missing method ${type_name}.${method_name}"),
+  }
+}
+
+test "builtin and reserved type ids stay synchronized with stage0" {
+  env := builtin_env()
+  send_error := try env.lookup_type("SendError").ok_or("missing SendError builtin")
+  view := try env.lookup_type("View").ok_or("missing View reservation")
+  tuple2 := try env.lookup_type("Tuple2").ok_or("missing Tuple2 builtin")
+  tuple3 := try env.lookup_type("Tuple3").ok_or("missing Tuple3 builtin")
+  tuple4 := try env.lookup_type("Tuple4").ok_or("missing Tuple4 builtin")
+
+  try assert.equal(send_error.id.id, 11)
+  try assert.equal(view.id.id, 12)
+  try assert.equal(tuple2.id.id, 13)
+  try assert.equal(tuple3.id.id, 14)
+  try assert.equal(tuple4.id.id, 15)
+}
+
+test "every type of the builtin environment is known as builtin" {
+  for name in builtin_env().type_names {
+    if is_builtin_type_name(name) != reserved_stdlib_type_origin(name).is_none() {
+      try assert.fail("${name} is exported by the modules that use it")
+    }
+  }
+}
+
+test "builtin_env has string$len" {
+  sig := try require_registered_sig("string$len")
+  try assert.equal(sig.params.len(), 1)
+  try assert.equal(sig.type_params.len(), 0)
+}
+
+test "builtin_env has string$concat with two params" {
+  sig := try require_registered_sig("string$concat")
+  try assert.equal(sig.params.len(), 2)
+}
+
+test "builtin_env has string$get returning Option<Byte>" {
+  sig := try require_registered_sig("string$get")
+  try assert.equal(sig.params.len(), 2)
+  inner := try sig.ret.ok_or("expected Some")
+
+  case inner {
+    .Optional(.Byte) => {},
+    _ => try assert.fail("expected Optional(Byte)"),
+  }
+}
+
+test "builtin_env has vector$append with type param T" {
+  sig := try require_registered_sig("vector$append")
+  try assert.equal(sig.type_params.len(), 1)
+  try assert.equal(sig.type_params[0].name, "T")
+  try assert.equal(sig.params.len(), 2)
+}
+
+test "builtin_env has vector$get returning Option<T>" {
+  sig := try require_registered_sig("vector$get")
+  try assert.equal(sig.type_params.len(), 1)
+  inner := try sig.ret.ok_or("expected Some")
+
+  case inner {
+    .Optional(.Var(_)) => {},
+    _ => try assert.fail("expected Optional(Var(_))"),
+  }
+}
+
+test "builtin_env has vector$map" {
+  sig := try require_registered_sig("vector$map")
+  try assert.equal(sig.type_params.len(), 2)
+  try assert.equal(sig.params.len(), 2)
+}
+
+test "builtin_env has dict$new with two type params" {
+  sig := try require_registered_sig("dict$new")
+  try assert.equal(sig.type_params.len(), 2)
+}
+
+test "builtin_env has dict$set" {
+  _ := try require_registered_sig("dict$set")
+}
+
+test "builtin_env has range_from" {
+  sig := try require_sig("range_from")
+  try assert.equal(sig.params.len(), 2)
+  try assert.equal(sig.type_params.len(), 0)
+}
+
+test "builtin_env has range" {
+  sig := try require_sig("range")
+  try assert.equal(sig.params.len(), 1)
+}
+
+test "builtin_env has range_step with three params" {
+  sig := try require_sig("range_step")
+  try assert.equal(sig.params.len(), 3)
+}
+
+test "builtin_env has cell$new" {
+  sig := try require_registered_sig("cell$new")
+  try assert.equal(sig.type_params.len(), 1)
+}
+
+test "builtin_env has cell$set" {
+  sig := try require_registered_sig("cell$set")
+  try assert.equal(sig.params.len(), 2)
+}
+
+test "builtin_env has iterator$unfold" {
+  sig := try require_registered_sig("iterator$unfold")
+  try assert.equal(sig.type_params.len(), 2)
+}
+
+test "builtin_env records canonical origin for prelude-backed functions" {
+  case lookup_function_origin(builtin_env(), "vector$map") {
+    .Some(origin) => {
+      try assert.str_contains(origin.module_path, "prelude/vector.tw")
+      try assert.equal(origin.func_name, "map")
+    },
+    .None => try assert.fail("expected builtin_env to record origin for vector$map"),
+  }
+}
+
+test "builtin_env has iterator$map" {
+  sig := try require_registered_sig("iterator$map")
+  try assert.equal(sig.type_params.len(), 2)
+  try assert.equal(sig.params.len(), 2)
+}
+
+test "builtin_env has option$map" {
+  sig := try require_registered_sig("option$map")
+  try assert.equal(sig.type_params.len(), 2)
+  try assert.equal(sig.params.len(), 2)
+}
+
+test "builtin_env has result$map" {
+  sig := try require_registered_sig("result$map")
+  try assert.equal(sig.type_params.len(), 3)
+  try assert.equal(sig.params.len(), 2)
+}
+
+test "builtin_env has byte$to_int" {
+  sig := try require_registered_sig("byte$to_int")
+  try assert.equal(sig.params.len(), 1)
+}
+
+test "builtin_env has byte$from_int returning Option<Byte>" {
+  sig := try require_registered_sig("byte$from_int")
+  inner := try sig.ret.ok_or("expected Some")
+
+  case inner {
+    .Optional(.Byte) => {},
+    _ => try assert.fail("expected Optional(Byte)"),
+  }
+}
+
+test "builtin_env has int$to_string" {
+  _ := try require_registered_sig("int$to_string")
+}
+
+test "builtin_env has float$to_string" {
+  _ := try require_registered_sig("float$to_string")
+}
+
+test "builtin_env hides internal implementation names from free namespace" {
+  try assert.is_none(lookup_function(builtin_env(), "bool$to_string"))
+  try assert.is_none(lookup_function(builtin_env(), "int$to_string"))
+  try assert.is_none(lookup_function(builtin_env(), "string$len"))
+  try assert.is_none(lookup_function(builtin_env(), "dict$new"))
+  try assert.is_none(lookup_function(builtin_env(), "string$substring"))
+  try assert.is_none(lookup_function(builtin_env(), "vector$builder_new"))
+  try assert.is_none(lookup_function(builtin_env(), "host_read_file"))
+}
+
+test "String.len resolves to string$len" {
+  fn_name := try require_method("String", "len")
+  try assert.equal(fn_name, "string$len")
+}
+
+test "String.get resolves to string$get" {
+  fn_name := try require_method("String", "get")
+  try assert.equal(fn_name, "string$get")
+}
+
+test "String.concat resolves to string$concat" {
+  fn_name := try require_method("String", "concat")
+  try assert.equal(fn_name, "string$concat")
+}
+
+test "Vector.len resolves to vector$len" {
+  fn_name := try require_method("Vector", "len")
+  try assert.equal(fn_name, "vector$len")
+}
+
+test "Vector.append resolves to vector$append" {
+  fn_name := try require_method("Vector", "append")
+  try assert.equal(fn_name, "vector$append")
+}
+
+test "Vector.map resolves to vector$map" {
+  fn_name := try require_method("Vector", "map")
+  try assert.equal(fn_name, "vector$map")
+}
+
+test "Dict.get resolves to dict$get" {
+  fn_name := try require_method("Dict", "get")
+  try assert.equal(fn_name, "dict$get")
+}
+
+test "Cell.set resolves to cell$set" {
+  fn_name := try require_method("Cell", "set")
+  try assert.equal(fn_name, "cell$set")
+}
+
+test "Int.to_string resolves to int$to_string" {
+  fn_name := try require_method("Int", "to_string")
+  try assert.equal(fn_name, "int$to_string")
+}
+
+test "Byte.to_int resolves to byte$to_int" {
+  fn_name := try require_method("Byte", "to_int")
+  try assert.equal(fn_name, "byte$to_int")
+}
+
+test "Iterator.unfold resolves to iterator$unfold" {
+  fn_name := try require_method("Iterator", "unfold")
+  try assert.equal(fn_name, "iterator$unfold")
+}
+
+test "Iterator.map resolves to iterator$map" {
+  fn_name := try require_method("Iterator", "map")
+  try assert.equal(fn_name, "iterator$map")
+}
+
+test "Option.map resolves to option$map" {
+  fn_name := try require_method("Option", "map")
+  try assert.equal(fn_name, "option$map")
+}
+
+test "Result.map resolves to result$map" {
+  fn_name := try require_method("Result", "map")
+  try assert.equal(fn_name, "result$map")
 }

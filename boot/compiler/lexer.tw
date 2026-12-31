@@ -1068,3 +1068,92 @@ pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageRe
 
   .{ value: result, diagnostics: lexed.diagnostics }
 }
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+fn assert_char_diag(src: String, expected: String) Result<Void, String> {
+  result := lex(src, 0)
+
+  if result.diagnostics.len() == 0 {
+    return .Err("expected diagnostic for ${src}")
+  }
+
+  message := result.diagnostics[0].message()
+  assert.str_contains(message, expected)
+}
+
+fn classify(code: Int) String {
+  case code {
+    '0' => "digit",
+    '7' => "digit",
+    _ => "other",
+  }
+}
+
+test "ASCII code points" {
+  try assert.equal('A', 65)
+  try assert.equal('a', 97)
+  try assert.equal('0', 48)
+  try assert.equal(' ', 32)
+  try assert.equal('~', 126)
+}
+
+test "defaults to Int and joins Int arithmetic" {
+  x := 'A'
+  try assert.equal(x + 1, 66)
+  try assert.equal('z' - 'a', 25)
+}
+
+test "flexes to Byte in check position" {
+  b: Byte = 'A'
+  try assert.equal(b.to_int(), 65)
+  bytes: Vector<Byte> = ['a', 'b', 'c']
+  try assert.equal(bytes[1].to_int(), 98)
+}
+
+test "simple escapes" {
+  try assert.equal('\n', 10)
+  try assert.equal('\t', 9)
+  try assert.equal('\r', 13)
+  try assert.equal('\\', 92)
+  try assert.equal('\'', 39)
+  try assert.equal('\"', 34)
+  try assert.equal('\0', 0)
+  try assert.equal('\e', 27)
+}
+
+test "hex and unicode escapes" {
+  try assert.equal('\x41', 65)
+  try assert.equal('\x7e', 126)
+  try assert.equal('\u{41}', 65)
+  try assert.equal('\u{1F600}', 128512)
+}
+
+test "compares against a byte drawn from a string" {
+  s := "A1 "
+  try assert.is_true(s[0] == 'A')
+  try assert.is_true(s[1] >= '0' and s[1] <= '9')
+  try assert.is_true(s[2] == ' ')
+}
+
+test "usable as a case pattern" {
+  try assert.equal(classify('7'), "digit")
+  try assert.equal(classify('q'), "other")
+}
+
+test "rejects malformed escapes with clear diagnostics" {
+  try assert_char_diag("'\\q'", "unknown character escape")
+  try assert_char_diag("'\\xG0'", "hex character escape must use two hex digits")
+  try assert_char_diag("'\\x1'", "hex character escape must use two hex digits")
+  try assert_char_diag("'\\u{}'", "needs at least one hex digit")
+  try assert_char_diag("'\\u{12xz}'", "contains a non-hex digit")
+  try assert_char_diag("'\\u{D800}'", "cannot be a surrogate")
+  try assert_char_diag("'\\u{110000}'", "outside the valid Unicode range")
+}
+
+test "rejects empty, multi-character, and bare non-ASCII literals clearly" {
+  try assert_char_diag("''", "empty character literal")
+  try assert_char_diag("'ab'", "exactly one ASCII character")
+  try assert_char_diag("'é'", "use a Unicode escape")
+}
