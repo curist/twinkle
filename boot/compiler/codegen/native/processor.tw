@@ -1,0 +1,59 @@
+//! What the shared part has to know of a processor. `I` is the type of its instructions, which only the
+//! processor looks into.
+//!
+//! The order is: `select` chooses instructions with any number of registers, the allocator (shared) decides which of
+//! them are real, and `encode` writes the bytes.
+
+use compiler.codegen.native.ssa.{BlockId, Function}
+use lib.source.span.{Span}
+
+pub type Class = { General, Floating }
+
+pub type Real = .{ class: Class, number: Int }
+
+// Before the allocator has run, most registers are only numbered.
+pub type Register = { Wanted(Int), Fixed(Real) }
+
+// What an instruction does to registers, which is all that the allocator needs. `destroys` is for calls.
+pub type Operands = .{ reads: Vector<Register>, writes: Vector<Register>, destroys: Vector<Real> }
+
+// The moves of a jump happen at the same time: none of them sees what another one has written.
+pub type Move = .{ from: Register, to: Register }
+
+pub type Edge = .{ to: BlockId, moves: Vector<Move> }
+
+pub type SelectedBlock<I> = .{ code: Vector<(I, Span)>, edges: Vector<Edge> }
+
+// `classes` has an entry for each wanted register, by its number.
+pub type Selected<I> = .{ name: String, classes: Vector<Class>, blocks: Vector<SelectedBlock<I>> }
+
+// All registers are real, the moves of jumps are instructions, and `slots` are the places on the stack.
+pub type Allocated<I> = .{ name: String, blocks: Vector<Vector<(I, Span)>>, slots: Int }
+
+pub type FixupKind = { CallTo, PageOf, OffsetInPage, Absolute }
+
+// A place in the bytes that needs an address which is not known yet.
+pub type Fixup = .{ at: Int, kind: FixupKind, symbol: String, plus: Int }
+
+// A finished function. It knows nothing of others but their names, so that all can be made at the same time. `lines` are places in
+// `bytes` and what they were made from, for stack traces.
+pub type Piece = .{
+  symbol: String,
+  bytes: Vector<Byte>,
+  fixups: Vector<Fixup>,
+  lines: Vector<(Int, Span)>,
+}
+
+pub type Processor<I> = .{
+  // The registers that may be given away, the ones that survive a call last.
+  free: Vector<Real>,
+  survives_call: fn(Real) Bool,
+  select: fn(Function) Selected<I>,
+  operands: fn(I) Operands,
+  // The same instruction with other registers.
+  with_registers: fn(I, fn(Register) Register) I,
+  move: fn(Move, Class) I,
+  save: fn(Register, Int) I,
+  load: fn(Int, Register) I,
+  encode: fn(Allocated<I>) Piece,
+}

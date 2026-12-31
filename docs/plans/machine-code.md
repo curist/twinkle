@@ -84,7 +84,12 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
   - **One code generator.** Only the last step differs: put the pieces and addresses into memory, or into a file. The native tests run both ways, so that they cannot drift apart.
   - **The program needs a process of its own** (proposal), since the collector and the scheduler of the compiler are already at work in theirs. `twk` splits at the start, before it has threads. One half compiles and hands over the code, then it ends and its memory is free. The other
     half waits, and becomes the program. It is the process that was started, so terminal, signals and exit code are right without anybody in between.
-  - **To find out in stage 2:** what macOS asks for before memory can be executed (`MAP_JIT`), also in a signed release, and what the start costs.
+  - **macOS allows it, and it starts much faster than a file** (trial of 2026-12-31, `tools/native/trials/code_in_memory.c`, macOS 27 on arm64, a busy machine):
+    - Memory with `MAP_JIT` works in a plain program, on several threads, and in the process that waited while the other half made the code.
+    - A release with Apple's hardened runtime needs the entitlement `com.apple.security.cs.allow-jit`. Without it `mmap` refuses. With it all works, signed on this machine. A notarized release was not tried.
+    - Writing first and `mprotect` afterwards works only without the hardened runtime, so it is no way for us.
+    - 1 MB of code was in place after less than 0.5 ms. Starting a new program file took 220 ms the first time and 8 ms the second, and signing it with `codesign` 38 ms.
+    - Linux was not tried.
   - **To find out in stage 3:** the runtime inside of `twk` is compiled for the types of the compiler. It has to take the tables of another program.
   - **To find out in stage 5:** installed C libraries through `dlopen`, and stack traces and debuggers without a file. `twk test` can go the same way.
 - **The bigger half is not the machine code** but stages 5 and 6: files, signatures, traces and a second processor.
@@ -121,6 +126,20 @@ Processor and system are two questions, and most of the code should know neither
 - A target is a value with a processor and a system, and each place that differs is a `case` over all of them. So a new one is a compile error wherever something is missing.
 
 A code generator for one function only reads what all share: layouts, signatures, addresses of the runtime. So functions can be compiled on all cores without locks, and one short step at the end puts them together.
+
+## Contracts (draft)
+
+The types are in `boot/compiler/codegen/native/`. Nothing uses them yet, and they may change with the first functions that go all the way through.
+
+    LinkedModule -> ssa.Function -> Selected<I> -> Allocated<I> -> Piece -> memory or file
+                    shared          processor      shared          processor  system
+
+- **It begins at `LinkedModule`,** as C does. Collector, vectors, dicts and strings are in there with the program, so a single way compiles all of them. What an object looks like and which fields never change is known there.
+- **It makes its own SSA** from the variables and nested blocks of `LinkedModule`. So the trials do not wait for SSA in the optimizer (stage 1), which stays worthwhile for all backends.
+- **A processor is a record of functions** (`processor.tw`) with a type of its own for instructions. The register allocator only asks what an instruction reads, writes and destroys, so there is one for all processors.
+- **A finished function is a `Piece`:** bytes, the places that need an address, and the lines. It knows others only by name, so all cores can work at the same time, and only the last step knows whether it goes into memory or a file.
+
+What the types do not say yet: how a value stays alive across a call where a task can be stopped, how the state of the runtime gets its fixed register, calls of C on each system, and more than one result.
 
 ## The first version
 

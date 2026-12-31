@@ -1,0 +1,8 @@
+//! Where a program runs. Whatever depends on it is a `case` over these, so that a new one is a compile error
+//! wherever something is missing.
+
+pub type Cpu = { Arm64, X64 }
+
+pub type System = { MacOs, Linux }
+
+pub type Target = .{ cpu: Cpu, system: System }

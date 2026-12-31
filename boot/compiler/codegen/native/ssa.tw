@@ -1,0 +1,88 @@
+//! What the native code generator works on: a function in SSA form, for any processor.
+//!
+//! Each value is made once, by a step or as a parameter of a block. Where control flow meets, a jump hands
+//! the values over, so nothing else has to say which one arrives. The entry is the first block, and its
+//! parameters are those of the function.
+
+use lib.source.span.{Span}
+
+pub type Value = .{ id: Int }
+
+pub type BlockId = .{ id: Int }
+
+// What a register has to hold. The collector finds references without a map, so that `Reference` only says that the
+// value is an address of an object.
+pub type Kind = { Int32, Int64, Float64, Reference }
+
+pub type Arithmetic = {
+  Add,
+  Sub,
+  Mul,
+  DivSigned,
+  RemSigned,
+  And,
+  Or,
+  Xor,
+  ShiftLeft,
+  ShiftRight,
+  ShiftRightUnsigned,
+}
+
+pub type FloatArithmetic = { AddFloat, SubFloat, MulFloat, DivFloat, MinFloat, MaxFloat }
+
+pub type Comparison = {
+  Equal,
+  NotEqual,
+  Less,
+  LessEqual,
+  Greater,
+  GreaterEqual,
+  LessUnsigned,
+  GreaterEqualUnsigned,
+}
+
+// How much of memory is read or written.
+pub type Width = { Byte1, Bytes4, Bytes8, Float8 }
+
+// `Never` is what makes a second read of the same field unnecessary, and lets a value be read again instead of being saved.
+pub type Changes = { Never, Sometimes }
+
+pub type Address = .{ base: Value, index: Value?, scale: Int, offset: Int }
+
+pub type Callee = { Known(String), Closure(Value), OfC(String) }
+
+pub type Op = {
+  ConstInt(Int),
+  ConstFloat(Float),
+  AddressOf(String),
+  Calculate(Arithmetic, Value, Value),
+  CalculateFloat(FloatArithmetic, Value, Value),
+  Compare(Comparison, Value, Value),
+  Read(Address, Width, Changes),
+  Write(Address, Width, Value),
+  Call(Callee, Vector<Value>),
+}
+
+pub type Step = .{ results: Vector<Value>, op: Op, span: Span }
+
+pub type Jump = .{ to: BlockId, args: Vector<Value> }
+
+pub type End = {
+  Go(Jump),
+  Branch(Value, Jump, Jump),
+  Choose(Value, Vector<Jump>, Jump),
+  Return(Vector<Value>),
+  TailCall(Callee, Vector<Value>),
+  // Behind a call that never comes back.
+  Never,
+}
+
+pub type Block = .{ params: Vector<Value>, steps: Vector<Step>, end: End }
+
+// `kinds` has an entry for each value, by its id.
+pub type Function = .{
+  name: String,
+  kinds: Vector<Kind>,
+  results: Vector<Kind>,
+  blocks: Vector<Block>,
+}
