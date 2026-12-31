@@ -10,9 +10,10 @@
 use compiler.anf.{Switches}
 use compiler.ast.{CName}
 use compiler.c_functions.{CFunction, CParam, CPointer, CValue, key, results}
-use compiler.codegen.c.declarations.{declare, head, types_of_headers}
+use compiler.codegen.c.declarations.{declare, head}
 use compiler.codegen.c.instructions.{Context}
 use compiler.codegen.c.names.{identifier}
+use compiler.codegen.c.type_ids.{types_of_headers}
 use compiler.codegen.c.uses.{no_uses}
 use compiler.codegen.c.values.{result_type}
 use compiler.codegen.linker.{LinkedModule}

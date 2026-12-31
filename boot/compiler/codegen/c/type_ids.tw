@@ -8,10 +8,21 @@
 //! that of functions all over the program. So a type gets its id from its name, and only if two
 //! want the same place, one of them moves. A type with subtypes gets more ids than it needs, so that a
 //! new subtype moves nothing outside of it.
+//!
+//! Only `types_of_headers` always have the same ids, the first ones.
 
 use compiler.codegen.type_order.{compute_type_order, type_def_name}
 use compiler.codegen.wasm_ir.{FieldDef, HeapType, TypeDef, ValType, enum_tag_field}
 use lib.query.keys.{hash_text}
+
+/// Types that `twinkle_host.h` and `twinkle_text.h` need before them. What is compiled from these without a program works with all programs, since each
+/// of these types has its place in this list as its id.
+pub types_of_headers := [
+  "rt_types__String",
+  "rt_types__Array",
+  "rt_types__ArrayByte",
+  "rt_types__Variant",
+]
 
 pub type TypeIds = .{
   // One name for all types that are the same.
@@ -83,9 +94,20 @@ pub fn type_ids(types: Vector<TypeDef>) TypeIds {
     syms.map(fn(sym) { names.get(sym).unwrap() }).sort().map(fn(name) { ids.same_of(name) })
   }
 
+  for name, i in types_of_headers {
+    if ids.same.has(name) {
+      same := ids.same_of(name)
+      if ids.first.has(same) or ids.parent.has(same) or children.has(same) {
+        error("type_ids: ${name} is no type of its own")
+      }
+      ids.first[same] = i
+      ids.last[same] = i
+    }
+  }
+
   roots := collect td in distinct {
     name := type_def_name(td)
-    if !is_object(td) or ids.parent.has(name) {
+    if !is_object(td) or ids.parent.has(name) or ids.first.has(name) {
       continue
     }
     name
@@ -97,8 +119,8 @@ pub fn type_ids(types: Vector<TypeDef>) TypeIds {
   }
   family := Family.{ names, below }
   top := sorted(roots)
-  ids.count = Int.max(64, family.room(top, 0))
-  ids.placed(family, top, 0, ids.count, 0)
+  ids.count = Int.max(64, family.room(top, types_of_headers.len()))
+  ids.placed(family, top, 0, ids.count, types_of_headers.len())
 }
 
 // What decides the places: the name by which a type is known, and its subtypes in order.
@@ -127,7 +149,7 @@ fn room(family: Family, types: Vector<String>, others: Int) Int {
 }
 
 // `ids` with a place for each of `types`, and for their subtypes, in the `room` ids from `start` on.
-// The first `others` of these are not free: a type above has the first one.
+// The first `others` of these are not free: a type above has the first one, or `types_of_headers` have them.
 //
 // All sizes are powers of two, a place is a multiple of the size, and the largest come first. So what is
 // free is never cut into pieces that are too small, and everything fits.

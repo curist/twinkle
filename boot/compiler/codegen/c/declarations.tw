@@ -6,6 +6,7 @@ use compiler.codegen.c.host.{has_c_version}
 use compiler.codegen.c.instructions.{Context, data_symbol, global_symbol}
 use compiler.codegen.c.names.{identifier}
 use compiler.codegen.c.signatures.{places}
+use compiler.codegen.c.type_ids.{types_of_headers}
 use compiler.codegen.c.uses.{Uses}
 use compiler.codegen.c.values.{
   Types, convention, field_name, parameter_types, result_type, type_of_letter,
@@ -14,14 +15,6 @@ use compiler.codegen.c.versions.{header_of, is_in_c, place_in_state}
 use compiler.codegen.emit.c_functions.{c_module}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{ImportDef, TypeDef}
-
-// Types that `twinkle_host.h` and `twinkle_text.h` need before them.
-pub types_of_headers := [
-  "rt_types__String",
-  "rt_types__Array",
-  "rt_types__ArrayByte",
-  "rt_types__Variant",
-]
 
 /// The lines for `uses`. The file writes those for the functions in `declared` itself. All that comes behind these
 /// lines is between `TW_KEEP_CALLS_APART` and its end, which the file has to write.

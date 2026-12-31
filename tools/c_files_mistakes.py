@@ -25,6 +25,8 @@ MISTAKES = [
     ('a family has exactly the ids that it needs', IDS,
      '.Some(subtypes) => family.room(subtypes, 1),', '.Some(subtypes) => 1 + subtypes.len(),'),
     ('a subtype gets the id of the type above', IDS, 'start + at, size, 1)', 'start + at, size, 0)'),
+    ('types of the headers have ids like all others', IDS, 'if ids.same.has(name) {', 'if false {'),
+    ('another type can have the id of one of the headers', IDS, 'ids.placed(family, top, 0, ids.count, types_of_headers.len())', 'ids.placed(family, top, 0, ids.count, 0)'),
     # Which functions are in a file
     ('files are cut by their size alone', FILES, 'lines >= least_LINES and chosen < n', 'lines >= least_LINES'),
     ('functions are in the order in which they come', FILES, 'names := functions.keys().sort()', 'names := functions.keys()'),

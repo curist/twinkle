@@ -10,12 +10,13 @@ use compiler.codegen.c.instructions.{reading, writing}
 use compiler.codegen.c.literals.{float64, int32, int64, string_line, string_lines}
 use compiler.codegen.c.module.{CFile, default_options, emit_c}
 use compiler.codegen.c.names.{c_name}
-use compiler.codegen.c.type_ids.{type_ids}
+use compiler.codegen.c.type_ids.{is_object, type_ids, types_of_headers}
 use compiler.codegen.c.values.{types_of}
 use compiler.codegen.c.versions.{is_in_c, place_in_state, versions_in_c}
 use compiler.codegen.codegen
 use compiler.codegen.linker.{LinkedModule, link, linked_symbol}
 use compiler.codegen.runtime.core as rt_core
+use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FieldDef, FieldWrites, FuncDef, ImportDef, Instr, TypeDef, ValType}
 use compiler.native_collector.{collector_in_c}
 use lib.source.span
@@ -412,6 +413,46 @@ fn test_type_ids() Result<Void, String> {
     try assert.is_true(ids.is_subtype(sub, "E") and !ids.is_subtype(sub, "F"))
   }
   .Ok
+}
+
+// C code that was compiled without the program makes objects of these types, so their ids must not depend on it.
+fn test_types_of_the_headers_have_fixed_ids() Result<Void, String> {
+  runtime := programs.link(try programs.compile_source("println(1)")).types
+  chars := FieldDef.{ name: .None, writes: .BeforeShared, ty: .I8 }
+  program: Vector<TypeDef> = [
+    point("A", .Never),
+    // The same structure as one of them, so a cast between the two has to pass.
+    .Array("Bytes", chars),
+    .EnumBase("E", ["E1", "E2"]),
+    .Struct("E1", [], .Some("E"), true),
+    .Struct("E2", [], .Some("E"), true),
+  ]
+  many := collect i in 0..100 {
+    TypeDef.Struct(
+      "T${i}",
+      Vector.make(i, FieldDef.{ name: .None, writes: .Never, ty: .I64 }),
+      .None,
+      true,
+    )
+  }
+  for types in [runtime, program.concat(runtime), runtime.concat(program).concat(many)] {
+    ids := type_ids(types)
+    for name, i in types_of_headers {
+      try assert.equal("${name} ${ids.first_id(name)} ${ids.last_id(name)}", "${name} ${i} ${i}")
+    }
+    for td in types {
+      name := type_def_name(td)
+      fixed := types_of_headers.any(fn(other) { ids.same_of(other) == ids.same_of(name) })
+      if is_object(td) and !fixed {
+        try assert.ok(ids.first_id(name) >= types_of_headers.len(), "${name} has a fixed id")
+      }
+    }
+  }
+  ids := type_ids(program.concat(runtime))
+  try assert.equal(ids.first_id("Bytes"), ids.first_id("rt_types__ArrayByte"))
+
+  // Without them, their ids are free, and nobody else has them.
+  assert.is_true(type_ids(program).first_id("A") >= types_of_headers.len())
 }
 
 // `e` in each place of each case that has expressions in it.
@@ -883,6 +924,7 @@ pub fn suite() runner.Suite {
     .test("calls of function values", test_calls_of_function_values)
     .test("several results", test_several_results)
     .test("ids of types", test_type_ids)
+    .test("types of the headers have fixed ids", test_types_of_the_headers_have_fixed_ids)
     .test("what an expression reads", test_what_an_expression_reads)
     .test("operands are stored in time", test_operands_are_stored_in_time)
     .test("parentheses", test_parentheses)
