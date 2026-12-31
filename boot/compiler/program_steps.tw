@@ -1,0 +1,151 @@
+//! From the lowered modules of a program to its optimized form, one step after the other.
+//!
+//! The program changes its form four times, and each form is as large as the program. A step gets the form before it and gives
+//! the next one, so each form has a type of its own, with all that the steps after it may read: what is not in there cannot be kept.
+//!
+//! **Whoever calls a step keeps what goes in until that function ends.** Neither backend forgets a variable earlier for certain. So
+//! `compile` does not call one step after the other. The form that a step needs is made in a call inside of a function that ends with
+//! that step, down to the first one, whose modules come from a function too. `compile_forms` is for who wants to see the forms.
+
+use @std.proc
+use @std.time
+
+use compiler.anf.{AnfModule}
+use compiler.artifacts.{DebugFile, Forms, PipelineArtifacts, Target}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.core_ir.{CompiledModule, CoreModule}
+use compiler.core_linker
+use compiler.lower_anf
+use compiler.monomorphize as specialization
+use compiler.nesting
+use compiler.one_field.{OneFieldRecords}
+use compiler.opt.dce_funcs
+use compiler.opt.module_vars.{hold_module_variables, starts_tasks}
+use compiler.opt.pipeline.{optimize_module, optimize_with_records}
+use compiler.query.analysis_diag.{AnalysisDiag}
+use compiler.resolver.{ResolvedEnv}
+
+/// What does not depend on the form.
+pub type About = .{
+  // All types of the program, with what the program has for them.
+  env: ResolvedEnv,
+  one_field: OneFieldRecords,
+  builtins: BuiltinRegistry,
+  target: Target,
+  warnings: Vector<AnalysisDiag>,
+  project_root: String,
+  debug_files: Vector<DebugFile>,
+}
+
+/// Each module by itself. There is at least one.
+pub type Separate = .{ modules: Vector<CompiledModule>, entry: String, about: About }
+
+/// With numbers for functions and variables that are for the whole program.
+pub type Linked = .{ core: CoreModule, about: About }
+
+/// Each function for one choice of types.
+pub type Specialized = .{ mono: CoreModule, about: About }
+
+/// Records with one field are gone.
+pub type InAnf = .{ anf: AnfModule, about: About }
+
+/// The program of the modules that `modules` gives.
+pub fn compile<E>(modules: fn() Result<Separate, E>) Result<PipelineArtifacts, E> {
+  .Ok((try in_anf(modules)).optimize())
+}
+
+fn in_anf<E>(modules: fn() Result<Separate, E>) Result<InAnf, E> {
+  .Ok((try specialized(modules)).lower())
+}
+
+fn specialized<E>(modules: fn() Result<Separate, E>) Result<Specialized, E> {
+  .Ok((try linked(modules)).specialize())
+}
+
+fn linked<E>(modules: fn() Result<Separate, E>) Result<Linked, E> {
+  .Ok((try modules()).link())
+}
+
+/// Like `compile`, with all forms on the way.
+pub fn compile_forms(modules: Separate) Forms {
+  linked := modules.link()
+  specialized := linked.specialize()
+  in_anf := specialized.lower()
+  .{ core: linked.core, mono: specialized.mono, anf: in_anf.anf, artifacts: in_anf.optimize() }
+}
+
+fn link(p: Separate) Linked {
+  about := p.about
+  core := timed(
+    "core_link",
+    fn() { core_linker.link(p.modules, p.entry, about.env, about.builtins.next_id) },
+  )
+  .{ core, about }
+}
+
+fn specialize(p: Linked) Specialized {
+  about := p.about
+  mono := timed(
+    "monomorphize",
+    fn() { specialization.monomorphize(p.core, about.builtins, about.one_field) },
+  )
+  .{ mono, about }
+}
+
+fn lower(p: Specialized) InAnf {
+  about := p.about
+  anf := timed("lower_anf", fn() { about.one_field.replace(lower_anf.lower_module(p.mono)) })
+  nesting.verify(anf)
+
+  // From here on, no type has a record with one field in it.
+  about.env = about.one_field.without_records(about.env)
+  .{ anf, about }
+}
+
+fn optimize(p: InAnf) PipelineArtifacts {
+  about := p.about
+  opt := timed(
+    "optimize",
+    fn() {
+      held := hold_module_variables(about.with_switches(p.anf), about.builtins)
+      dce_funcs.sweep_dead_functions(
+        optimize_with_records(optimize_module(held), about.env, about.builtins),
+      )
+    },
+  )
+
+  // The code that starts tasks can be gone now.
+  opt = about.with_switches(opt)
+  .{
+    env: about.env,
+    builtins: about.builtins,
+    opt,
+    warnings: about.warnings,
+    project_root: about.project_root,
+    debug_files: about.debug_files,
+    strip_debug: false,
+  }
+}
+
+fn with_switches(about: About, anf: AnfModule) AnfModule {
+  anf.switches = case about.target {
+    .Wasm => .AtWaits,
+    .WasmLibrary => .AtWaits,
+    // Without a task there is only the one that runs the top level.
+    .Native => if starts_tasks(anf, about.builtins) {
+      .Anywhere
+    } else {
+      .AtWaits
+    },
+  }
+  anf
+}
+
+fn timed<T>(name: String, step: fn() T) T {
+  t0 := time.now()
+  made := step()
+  if proc.env("TWINKLE_TIMINGS").is_some() {
+    eprintln("[time] ${name}: ${time.now() - t0}ms")
+  }
+  made
+}

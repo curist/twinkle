@@ -97,7 +97,7 @@ pub fn type_ids(types: Vector<TypeDef>) TypeIds {
   }
   family := Family.{ names, below }
   top := sorted(roots)
-  ids.count = 64.max(family.room(top, 0))
+  ids.count = Int.max(64, family.room(top, 0))
   ids.placed(family, top, 0, ids.count, 0)
 }
 

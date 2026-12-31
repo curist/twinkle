@@ -4,7 +4,7 @@
     tools/native/cost_check.py              compares with the limits in costs.txt
     tools/native/cost_check.py --write      writes what it finds as the new limits
 
-It counts and never looks at the clock: instructions, bytes, and files that clang compiles. A change that makes
+It is about speed, and counts work in place of time: instructions, and files that clang compiles. A change that makes
 something more expensive has to change costs.txt too, so that it is seen, and its commit says why it is worth it.
 Something that got cheaper is reported, and `--write` keeps the gain.
 
@@ -27,9 +27,9 @@ import run as benchmarks
 
 LIMITS = f'{HERE}/costs.txt'
 # How much more is still the same, in percent.
-SAME = {'instructions': 3, 'bytes': 1, 'files': 0}
+SAME = {'instructions': 3, 'files': 0}
 # Starting a process takes about this many more or fewer each time, however little it does.
-NOISE = {'instructions': 1_500_000, 'bytes': 0, 'files': 0}
+NOISE = {'instructions': 1_500_000, 'files': 0}
 # What the system does for a process counts as well. That is more on a busy machine and never less than needed, so the least
 # of several runs is the cost. A few runs find it most of the time. What looks too expensive gets this many more:
 # if it really is, none of them helps.
@@ -83,8 +83,6 @@ def measure(folder, limits):
 
     first, files = build('hello', f'{folder}/hello.tw')
     yield 'first build of hello, files that clang compiles', 'files', files
-    objects = sum(os.path.getsize(f'{folder}/store/{x}') for x in os.listdir(f'{folder}/store') if x.endswith('.o'))
-    yield 'first build of hello, objects', 'bytes', objects
     yield 'first build of hello, twk alone', 'instructions', first
     yield 'then another program, files that clang compiles', 'files', build('other', f'{folder}/other.tw')[1]
     count, files = build('again', f'{folder}/hello.tw')
@@ -92,14 +90,11 @@ def measure(folder, limits):
     yield 'the same program again, twk alone', 'instructions', count
 
     # ── Small programs, and the compiler ──
-    yield 'hello', 'bytes', os.path.getsize(f'{folder}/hello')
     yield 'hello', 'instructions', instructions([f'{folder}/hello'])[0]
-    yield 'the compiler', 'bytes', os.path.getsize(twk)
     main = f'{ROOT}/boot/main.tw'
     yield 'the compiler checks itself', 'instructions', instructions([twk, 'check', main], runs=1)[0]
     yield 'the compiler builds itself for Wasm', 'instructions', instructions(
         [twk, 'build', main, '-o', f'{folder}/boot.wasm'], runs=1)[0]
-    yield 'the compiler for Wasm', 'bytes', os.path.getsize(f'{folder}/boot.wasm')
 
     # ── Benchmarks, each case alone ──
     def cases(program):

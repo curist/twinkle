@@ -41,6 +41,9 @@ static void check_others_stand(void) {
 void tw_check_asked(void) {
   if (tw_stopper && !(__atomic_load_n(&TW_STATE->asked, __ATOMIC_RELAXED) & TW_STAND_STILL)) tw_wrong("a thread goes on, because nobody asked it to stand still");
 }
+void tw_check_not_on_stack(const void *at) {
+  if ((uintptr_t)at - ((uintptr_t)TW_STATE & -TW_SPAN) < TW_SPAN) tw_wrong("a task waits, and others need something that is on its stack");
+}
 int tw_threads_that_wait(void) {
   pthread_mutex_lock(&tw_heap_lock);
   int count = 0;
@@ -91,11 +94,14 @@ void tw_check_free(void) {
 }
 #endif
 
+// With the lock. The watcher looks without it, and what it sees can be over a moment later.
+static void now_does(struct tw_thread *t, int what) { __atomic_store_n(&t->doing, what, __ATOMIC_RELAXED); }
+
 // This thread does not run any more.
 static void does(struct tw_thread *me, int what) {
   tw_check_asked();
   tw_check_free();
-  me->doing = what;
+  now_does(me, what);
   if (tw_stopper && !somebody_runs()) tw_wake_up(tw_stopper);
 }
 
@@ -109,17 +115,25 @@ static void wait_until_others_go_on(struct tw_thread *me) {
 #endif
     tw_fall_asleep(me);
   }
-  me->doing = TW_RUNS;
+  now_does(me, TW_RUNS);
   // Whoever asks has the lock, and nobody does now.
   __atomic_fetch_and(&me->stack->asked, ~TW_STAND_STILL, __ATOMIC_RELAXED);
 }
 
 // ── Threads ───────────────────────────────────────────────────────────────────────────────
 
+sigset_t tw_hold_back_signals(void) {
+  static const int faults[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGABRT, SIGSYS};
+  sigset_t held_back, before;
+  sigfillset(&held_back);
+  for (size_t i = 0; i < sizeof faults / sizeof *faults; i++) sigdelset(&held_back, faults[i]);
+  pthread_sigmask(SIG_SETMASK, &held_back, &before);
+  return before;
+}
+
 bool tw_start_thread(void *(*f)(void *), void *data, bool signals) {
-  sigset_t all, before;
-  sigfillset(&all);
-  if (!signals) pthread_sigmask(SIG_SETMASK, &all, &before);
+  sigset_t before;
+  if (!signals) before = tw_hold_back_signals();
   pthread_attr_t small;
   pthread_attr_init(&small);
   pthread_attr_setstacksize(&small, (size_t)256 << 10);
@@ -157,11 +171,6 @@ void tw_thread_ends(void) {
   unlock();
 }
 
-void tw_forget_stack(void) {
-  lock();
-  unlock();
-}
-
 // ── Stops ─────────────────────────────────────────────────────────────────────────────────
 
 uint64_t tw_stop_from(uint64_t *registers, char *place) {
@@ -176,7 +185,7 @@ uint64_t tw_stop_from(uint64_t *registers, char *place) {
     return false;
   }
   __atomic_store_n(&tw_stopper, me, __ATOMIC_SEQ_CST);
-  me->doing = TW_STANDS;
+  now_does(me, TW_STANDS);
   for (struct tw_thread *t = tw_threads; t; t = t->next) {
     if (t != me) __atomic_fetch_or(&__atomic_load_n(&t->stack, __ATOMIC_SEQ_CST)->asked, TW_STAND_STILL, __ATOMIC_RELAXED);
   }
@@ -189,7 +198,7 @@ uint64_t tw_stop_from(uint64_t *registers, char *place) {
 
 void tw_go_on(void) {
   check_others_stand();
-  tw_stopper->doing = TW_RUNS;
+  now_does(tw_stopper, TW_RUNS);
   __atomic_store_n(&tw_stopper, (struct tw_thread *)0, __ATOMIC_SEQ_CST);
   while (tw_asleep) tw_wake_up(tw_asleep);
   unlock();

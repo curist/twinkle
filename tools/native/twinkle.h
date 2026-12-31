@@ -266,11 +266,8 @@ struct tw_state {
   // The check at which the turn ends. First, since the code that shows errors is compiled without this and finds all others from the end.
   uint64_t checks_left;
 #endif
-  // Random bytes from the system that nobody has got yet. What is before them must not move the rest.
-  _Alignas(16) char random[256];
-  uint32_t random_left;
-  // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw.
-  int32_t was_replace, dict_order_index, dict_removed_index;
+  // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw. What is before them must not move the rest.
+  _Alignas(16) int32_t was_replace, dict_order_index, dict_removed_index;
   // The cells that the task is updating, see boot/compiler/codegen/emit/cell_update.tw. The collector finds them on the stack.
   tw_ref cells_in_update;
   // Between the two calls that read a file into the linear memory.

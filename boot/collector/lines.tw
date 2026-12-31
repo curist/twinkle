@@ -124,16 +124,24 @@ pub fn used_in_block(h: Heap, block: Address) Int {
 // ── Holes ──────────────────────────────────────────────────────────────
 
 /// Where the first hole from `at` on starts, or `end`, the end of the block. It has room for
-/// `heap.least_hole()` bytes in lines of the same word. A shorter piece stays empty, and so does the
-/// short beginning of a hole that goes on in the next word.
+/// `heap.least_hole()` bytes. A shorter piece stays empty.
 pub fn next_hole(h: Heap, at: Address, end: Address) Address {
   origin := origin(h, heap.lines(h))
   place := place_of(at)
   for at < end {
-    free := starts_of_runs(~raw.load64(word_of(origin, at)) >> place << place)
+    word := word_of(origin, at)
     at = at & -reach_of_word()
-    if free != 0 {
-      return at + raw.zeros_below(free) * heap.line_size()
+    free := ~raw.load64(word) >> place << place
+
+    // A hole can begin in the last lines of this word and go on in the next one, unless the block ends here.
+    behind := if at + reach_of_word() < end {
+      ~raw.load64(word + 8)
+    } else {
+      0
+    }
+    starts := starts_of_runs(free, behind)
+    if starts != 0 {
+      return at + raw.zeros_below(starts) * heap.line_size()
     }
     at = at + reach_of_word()
     place = 0
@@ -141,11 +149,13 @@ pub fn next_hole(h: Heap, at: Address, end: Address) Address {
   end
 }
 
-// The bits that are the first of as many ones as a hole has lines at least.
-fn starts_of_runs(bits: Int) Int {
+// The bits of a word that are the first of as many ones as a hole has lines at least. `behind` is the next word.
+fn starts_of_runs(bits: Int, behind: Int) Int {
   length := 1
   for length < heap.least_hole() / heap.line_size() {
-    bits = bits & bits >> length & (1 << 64 - length) - 1
+    moved := bits >> length & (1 << 64 - length) - 1 | behind << 64 - length
+    bits = bits & moved
+    behind = behind & behind >> length
     length = 2 * length
   }
   bits

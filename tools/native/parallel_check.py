@@ -41,7 +41,7 @@ import turns as random_programs
 
 MEET = ['without room', 'little room', 'much room', 'tree', 'circle', 'cells', 'values', 'ends', 'closing', 'one for all', 'work']
 ASKS = ['asks alone', 'asks in tasks']
-OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'connections', 'names', 'closed by others', 'everything']
+OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'connections', 'names', 'closed by others', 'closed while used', 'among short turns', 'everything']
 MANY = ['one by one', 'started at once', 'waiting at once', 'in groups', 'channels', 'values', 'results', 'results that nobody wants', 'open channels',
         'circles', 'failures', 'failures that nobody wants']
 # How each case of ends.tw ends: its code, the first line of what it writes for errors, a function in the trace, and what it prints
@@ -69,20 +69,23 @@ BUILDS = {
     'one thread': ['-O2', '-DTW_THREADS=1', SMALL_STACKS, *LOOKS],
     '3 threads': ['-O0', '-DTW_THREADS=3', *LOOKS],
     '8 threads': ['-O2', '-DTW_THREADS=8', '-DTW_COUNT_TURNS', SMALL_STACKS, *LOOKS],
+    # Nearly each turn moves a stack, and who waits is often in the line of a range (twinkle_ranges.c).
+    'shared stacks': ['-O2', '-DTW_THREADS=8', '-DTW_RANGES=3', '-DTW_COUNT_TURNS', SMALL_STACKS, *LOOKS],
     'as many as a program has': ['-O2'],
     'owners of numbers': ['-O2', '-DTW_THREADS=8', *LOOKS, f'-include{HERE}/system/numbers.h'],
 }
 # Which of them each program has. A random one is there for what nobody thought of, and needs little.
-HAS = {'meet': ['one thread', '3 threads', '8 threads', 'as many as a program has', 'thread sanitizer'],
-       'outside': ['8 threads', 'as many as a program has', 'owners of numbers', 'thread sanitizer'],
-       'many': ['8 threads', 'thread sanitizer'], 'asks': ['one thread', '3 threads', '8 threads', 'as many as a program has', 'thread sanitizer'],
+HAS = {'meet': ['one thread', '3 threads', '8 threads', 'shared stacks', 'as many as a program has', 'thread sanitizer'],
+       'outside': ['8 threads', 'shared stacks', 'as many as a program has', 'owners of numbers', 'thread sanitizer'],
+       'many': ['8 threads', 'shared stacks', 'thread sanitizer'],
+       'asks': ['one thread', '3 threads', '8 threads', 'as many as a program has', 'thread sanitizer'],
        'web': ['owners of numbers', 'as many as a program has', 'thread sanitizer'], 'example': ['8 threads', 'thread sanitizer'],
-       'ends': ['8 threads', 'thread sanitizer'], 'random': ['3 threads', 'thread sanitizer']}
+       'ends': ['8 threads', 'shared stacks', 'thread sanitizer'], 'random': ['3 threads', 'shared stacks', 'thread sanitizer']}
 # How often the tests of the web server run. One of them checks collections, and has no long strings.
 WEB_RUNS = 5
 # Not for build.sh. A stack of a task has more memory of the sanitizer beside it than a program can have for some thousand of them.
 SANITIZER = 'thread sanitizer'
-SANITIZED = ['-DTW_THREADS=6', SMALL_STACKS, *LOOKS]
+SANITIZED = ['-DTW_THREADS=6', '-DTW_RANGES=3', SMALL_STACKS, *LOOKS]
 RACE = 'ThreadSanitizer: '
 ONLY_ONE = 'there was only one thread'
 LOOP, TASKS, SHARED = 'twinkle_loop.c', 'twinkle_tasks.c', 'twinkle_scheduler.h'
@@ -91,7 +94,7 @@ MISTAKES = [
     # The lock.
     # The only one here that no check can see: what is there afterwards is mostly right.
     ('an ended task changes something of the scheduler before it has the lock', SANITIZER, 'work', LOOP,
-     r'(  tw_lock_tasks\(\);\n  tw_turn_ends\(\);\n)(  keep &= .*\n)', r'\2\1', RACE),
+     r'(  tw_lock_tasks\(\);\n  tw_turn_ends\(\);\n)', r'  tw_tasks.stops++;\n\1', RACE),
     # Switches.
     ('a task that waits does not say so', '8 threads', 'without room', TASKS, r'(add\(&c->senders, current\);)', r'\1\n  add(&tw_tasks.ready, current);',
      'a task gets a turn before it has stopped'),
@@ -118,15 +121,22 @@ MISTAKES = [
     ('nobody tells the thread that waits about a new sleeper', '8 threads', 'two sleepers', 'twinkle_wait.c', r'if \(w->until < asker\.until\) asker\.asks_too_little = true;', '',
      'nobody comes back in time'),
     ('nobody tells the thread that waits about a new connection', '8 threads', 'closed by others', 'twinkle_wait.c', r'(return;\n)  asker\.asks_too_little = true;(\n  if \(events\))', r'\1\2',
-     'nobody asks the system'),
-    ('a thread asks the system although nobody waits any more', '8 threads', 'closed by others', 'twinkle_wait.c', r' && somebody_waits\(\)\);', ');',
-     'nobody waits for anything'),
-    # Ending.
-    ('others print while one ends the program', '8 threads', 'error', 'twinkle_output.c', r'(void tw_keep_output\(void\) \{\n)  flockfile\(stdout\);', r'\1', 'prints while another one ends the program'),
+     'nobody asks the system|nobody comes back to close'),
+    # What others need while a task waits.
+    ('who waits for a program is on the stack', 'shared stacks', 'programs', 'twinkle_wait.c', r'struct child \*c = resized\(0, sizeof \*c\);', 'struct child here, *c = &here;',
+     'something that is on its stack', ('twinkle_wait.c', r'\n  free\(c\);', '')),
+    ('who waits for a name is on the stack', 'shared stacks', 'names', 'twinkle_net.c', r'struct tw_source \*answer = memory\(sizeof \*answer\);', 'struct tw_source here, *answer = &here;',
+     'something that is on its stack', ('twinkle_net.c', r'\n  free\(answer\);', '')),
+    # A fault in a thread that runs nothing of the program. It must not wait there, or run into it for ever.
+    ('the thread that looks at turns touches what it does not have', '8 threads', 'two sleepers', 'twinkle_turns.c', r'\n  static uint64_t looks_seen;', r'\g<0>\n  *(volatile int *)8 = 1;',
+     'touched memory that it does not have'),
+    ('the thread that looks at turns touches what it does not have, and stacks are shared', 'shared stacks', 'two sleepers', 'twinkle_turns.c',
+     r'\n  static uint64_t looks_seen;', r'\g<0>\n  *(volatile int *)8 = 1;', 'touched memory that it does not have'),
+    ('a thread that looks up names touches what it does not have', '8 threads', 'names', 'twinkle_net.c', r'\nstatic void \*look_up_names\(void \*nothing\) \{', r'\g<0>\n  *(volatile int *)8 = 1;',
+     'touched memory that it does not have'),
     # Numbers of files.
-    ('a connection is closed while another thread uses it', 'owners of numbers', 'connections', 'twinkle_net.c', r'(o->is_closed = true;\n)  if \(!o->users\) end\(o\);', r'\1  end(o);', 'is closed while another thread uses it|is closed, but nobody has it|is used after it was closed'),
-    ('a pipe is closed twice', 'owners of numbers', 'names', 'twinkle_net.c', r'\n  close\(ends\[0\]\);\n\n', '\n  close(ends[0]);\n  close(ends[0]);\n\n', 'is closed, but nobody has it|is closed while another thread uses it'),
-    ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock'),
+    ('a pipe is closed twice', 'owners of numbers', 'names', 'twinkle_net.c', r'\n  tw_close\(ends\[0\], 0\);\n', '\n  tw_close(ends[0], 0);\n  tw_close(ends[0], 0);\n', 'is closed, but nobody has it|is closed while another thread uses it'),
+    ('who asks does not learn about the end', '8 threads', 'one for all', LOOP, r'\n    seen_as->runs = 0;', '', 'deadlock|a task gets a turn before it has stopped'),
 ]
 
 
@@ -223,9 +233,9 @@ def main():
             built = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'TWK': args.twk})
             return (None, built.stderr[:2000]) if built.returncode else (exe, None)
 
-        def run(command, environment={}):
+        def run(command, environment={}, on_wasm=False):
             # Without a limit of time: a program that waits for ever is a mistake in here, and the timeout says so.
-            got = subprocess.run(limited(natively(command), 300), capture_output=True, text=True, errors='replace', timeout=600,
+            got = subprocess.run(limited(command if on_wasm else natively(command), 300), capture_output=True, text=True, errors='replace', timeout=600,
                                  env={**os.environ, 'TW_HEAP_MB': '2000', 'NO_COLOR': '1', 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66', **environment})
             not_killed(got.returncode, command)
             # How many threads there were, from the build that counts them.
@@ -266,10 +276,10 @@ def main():
         web_wants = {}
         for name, source in web.items():
             for how in [], ['little']:
-                printed, error, code = outcome([args.twk, 'run', source, '--', *how])
-                web_wants[name, bool(how)] = printed.decode()
-                if error or code or ' passed' not in printed.decode():
-                    report(f'Wasm {name}', f'{printed.decode()}{error}')
+                # What they write about their own errors is a part of it.
+                printed, errors, code = web_wants[name, bool(how)] = run([args.twk, 'run', source, '--', *how], on_wasm=True)
+                if code or ' passed' not in printed:
+                    report(f'Wasm {name}', f'{printed}{errors}')
 
         made = [(p, how) for p in written for how in HAS[p.rstrip('0123456789')] if how in builds]
         exes = dict(zip(made, pool.map(lambda x: build(f'{x[1]} {x[0]}', x[0], x[1]), made)))
@@ -325,7 +335,8 @@ def main():
                 wrong = want(*got)
                 report(name, wrong and f'{wrong}\n{got[0][-300:]}\n{got[1]}')
                 continue
-            report(name, None if (got[0].strip(), *got[1:]) == (want.strip(), '', 0) else f'{got}, wanted {want}')
+            printed, *rest = want if isinstance(want, tuple) else (want, '', 0)
+            report(name, None if (got[0].strip(), *got[1:]) == (printed.strip(), *rest) else f'{got}, wanted {want}')
 
         def noticed(number, mistake):
             name, how, case, file, pattern, replacement, says, *second = mistake

@@ -136,7 +136,8 @@ def main():
             with open(f'{folder}/random{k}.tw', 'w') as f:
                 f.write(wanted.files['main'])
             to_c(f'{folder}/random{k}.tw', f'random{k}')
-            build(f'random{k}', f'random{k}', ['-O1', '-DTW_DEBUG', '-DTW_TASK_SEED'])
+            # Every other one with a single range, so that nearly each turn moves a stack.
+            build(f'random{k}', f'random{k}', ['-O1', '-DTW_DEBUG', '-DTW_TASK_SEED', *(['-DTW_RANGES=1'] if k % 2 else [])])
             wrong = []
             for seed in range(args.seeds):
                 got = said(f'random{k}', seed=seed, **(often(997) if seed % 4 == 0 else {}))

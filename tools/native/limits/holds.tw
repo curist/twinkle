@@ -52,6 +52,35 @@ fn scattered() Int {
   sum + held.len()
 }
 
+// Fills nearly all memory, but only one short list for each few kilobytes stays alive. The others are in frames that are gone
+// afterwards, so that no old address of them is left.
+fn one_of_many(n: Int, held: Vector<List>) Vector<List> {
+  if n == 0 {
+    return held
+  }
+  dies := list(200)
+  held = one_of_many(n - 1, held.append(list(1)))
+  if length(dies) != 200 {
+    error("a list has another length")
+  }
+  held
+}
+
+// What is alive then is less than 1 MB, but there is some of it in every block. Each of the strings after that needs three blocks in
+// a row, and all of them together a third of the memory.
+fn gaps() Int {
+  held := one_of_many(8000, [])
+  text := "0123456789abcdef"
+  for _ in 0..12 {
+    text = "${text}${text}"
+  }
+  texts := collect i in 0..200 {
+    "${text}${i}"
+  }
+  held.map(length).fold(0, fn(a, b) { a + b })
+    + texts.map(fn(t) { t.len() }).fold(0, fn(a, b) { a + b })
+}
+
 case proc.args()[1] {
   // More and more small objects.
   "small" => println(length(list(1 << 40))),
@@ -92,6 +121,7 @@ case proc.args()[1] {
     }
     println(held.map(length).fold(0, fn(a, b) { a + b }))
   },
+  "gaps" => println(gaps()),
   "scattered" => println(scattered()),
   // The same, and then what Linux says about the memory of the program.
   "scattered, with its memory" => {

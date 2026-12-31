@@ -93,20 +93,20 @@ int32_t tw_memory_grow(int32_t pages) {
 
 void tw_random_bytes(void *to, size_t size) {
   // From the system in larger pieces, because each call of it takes long.
-  struct tw_state *state = TW_STATE;
+  struct tw_thread *me = TW_STATE->room.thread;
   tw_need_room();
-  if (size > sizeof state->random) tw_die("internal: too many random bytes at once");
-  if (state->random_left < size) {
+  if (size > sizeof me->random) tw_die("internal: too many random bytes at once");
+  if (me->random_left < size) {
 #ifdef TW_COUNTING
     // Any numbers that are the same each time. The hashes of dicts use them, and with that their trees.
-    for (size_t i = 0; i < sizeof state->random; i++) state->random[i] = (char)(i * 167 + 13 + i / 7);
+    for (size_t i = 0; i < sizeof me->random; i++) me->random[i] = (char)(i * 167 + 13 + i / 7);
 #else
-    if (getentropy(state->random, sizeof state->random)) tw_trap("the system has no random numbers");
+    if (getentropy(me->random, sizeof me->random)) tw_trap("the system has no random numbers");
 #endif
-    state->random_left = sizeof state->random;
+    me->random_left = sizeof me->random;
   }
-  state->random_left -= (uint32_t)size;
-  char *at = state->random + state->random_left;
+  me->random_left -= (uint32_t)size;
+  char *at = me->random + me->random_left;
   memcpy(to, at, size);
   memset(at, 0, size);
 }

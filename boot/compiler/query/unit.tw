@@ -14,6 +14,7 @@ use compiler.imports.{DependencyPlan}
 use compiler.lint
 use compiler.lint_finding.{LintFinding}
 use compiler.lost_updates.{lost_updates}
+use compiler.lower_core.{LowerResult}
 use compiler.mono_type.{MonoType}
 use compiler.own_cell_changes.{own_cell_changes}
 use compiler.query.analysis_diag.{AnalysisDiag}
@@ -60,6 +61,7 @@ pub type StoreChange = {
   Resolved(Runner, ResolveResult),
   Typed(Runner, cache.ParsedModule, CheckResult),
   Publish(String, Published),
+  Lowered(Runner, LowerResult),
   // The module is still as it was when it was published with this key.
   StillPublished(String, Int),
   Hide(String),
@@ -109,7 +111,7 @@ pub type RewriteHit = .{ path: String, rewrite: rewrites_mod.Rewrite }
 pub type LintHit = .{ path: String, finding: LintFinding }
 
 /// What `twk lint` reports of a module beside its diagnostics.
-type LintResult = .{ rewrites: Vector<RewriteHit>, lints: Vector<LintHit> }
+pub type LintResult = .{ rewrites: Vector<RewriteHit>, lints: Vector<LintHit> }
 
 /// What was done for a unit so far.
 pub type Progress = .{ changes: Vector<StoreChange>, spent: Spent }
@@ -127,6 +129,7 @@ pub fn apply(change: StoreChange, store: cache.Store) cache.Store {
     .Resolved(runner, found) => runner.keep_resolved(store, found),
     .Typed(runner, parsed, found) => runner.keep_typed(store, parsed, found),
     .Publish(path, published) => store.put_published(path, published),
+    .Lowered(runner, lowered) => runner.keep_lowered(store, lowered),
     .StillPublished(path, key) => store.get_published(path, key).store,
     .Hide(path) => store.hide(path),
     .ForgetResolved(path) => store.clear_resolved_and_later(path),
@@ -135,13 +138,13 @@ pub fn apply(change: StoreChange, store: cache.Store) cache.Store {
   }
 }
 
-/// What to do for a unit whose names are wrong after all, because of another module.
-pub fn changes_if_unresolved(unit: Unit, found: UnitResult) Vector<StoreChange> {
+/// Which of `changes` to make for a unit whose names are wrong after all, because of another module.
+pub fn changes_if_unresolved(unit: Unit, changes: Vector<StoreChange>) Vector<StoreChange> {
   if unit.is_cycle {
     return unit.members.map(fn(m) { StoreChange.ForgetResolved(m) })
   }
 
-  found.changes
+  changes
     .filter(fn(c) {
       case c {
         .Resolved(_, _) => true,

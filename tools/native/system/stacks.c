@@ -1,7 +1,7 @@
 // Where the stacks of tasks are and what is at their end, for task_check.py: a task finds its own `tw_state` from
 // its stack pointer, keeps what is in it while others run, and the room for objects goes from one to
 // the next. Ends with the first thing that is wrong, or prints `end`.
-#include "../twinkle.h"
+#include "../twinkle_scheduler.h"
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -125,6 +125,9 @@ static void dumps(void) {
   // This one is made like all others, some of which have gone back to the system by now.
   uintptr_t range = (uintptr_t)(TW_STATE + 1) & -TW_SPAN;
   not_in_dumps("a stack is written when the program crashes", range, range + TW_SPAN);
+  // Far less than what is kept is in use here.
+  tw_empty_stack(TW_STATE);
+  not_in_dumps("a stack that was emptied is written when the program crashes", range, range + TW_SPAN);
   munmap(reserved, size);
 }
 
