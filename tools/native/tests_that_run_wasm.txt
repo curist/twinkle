@@ -1,114 +1,114 @@
 # Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.
-enums in containers::tasks and channels
-enum layout::programs whose types have the same ids
-nested closure captures::scalars at two and three levels
-nested closure captures::reference values at two and three levels
-nested closure captures::type-parameter values
-nested closure captures::captures used, reordered and shadowed by the middle closure
-nested closure captures::loop, pattern, tuple and block locals
-nested closure captures::closures stored in records, vectors and other closures
-nested closure captures::callbacks inside callbacks
-nested closure captures::collect, for, case and try in the inner closure
-nested closure captures::closures sharing one built vector
-nested closure captures::function values that build and return vectors
-nested closure captures::pattern locals of captured, global and tuple scrutinees
-nested closure captures::captured values stay frozen when the outer name is updated
-nested closure captures::type parameters that only a capture mentions
-nested closure captures::capture-only type parameters at depth
-nested closure captures::captures tell specializations apart
-nested closure captures::bounds used inside closures
-nested closure captures::generic containers in closures
-nested closure captures::generic closures as callbacks
-nested closure captures::closures in recursive generic functions
-control flow::nothing after a break or return runs
-a cell in its own update::a change of the cell is an error
-a cell in its own update::everything else is allowed
-check_command::a warning of the parser
-check_command::a warning of the parser in an imported module
-dict_secrets::dicts behave the same with all secrets
-dict_secrets::a program cannot find out the hash of a key
-dict_secrets::chosen numbers cost no more than others
-dict_secrets::chosen short texts cost no more than others
-dict_secrets::keys with one hash stay apart
-dict_secrets::keys spread as if their places were random
-dict_secrets::texts of all lengths have hashes of their own
-dict_secrets::versions of a dict do not change each other
-dict_secrets::chosen texts cost no more than others
-stdlib buffer::truncate does not make a region longer
+boot/tests/programs/enum_containers.tw: tasks and channels
+boot/tests/programs/enum_layout.tw: programs whose types have the same ids
+boot/tests/programs/nested_closure_capture.tw: scalars at two and three levels
+boot/tests/programs/nested_closure_capture.tw: reference values at two and three levels
+boot/tests/programs/nested_closure_capture.tw: type-parameter values
+boot/tests/programs/nested_closure_capture.tw: captures used, reordered and shadowed by the middle closure
+boot/tests/programs/nested_closure_capture.tw: loop, pattern, tuple and block locals
+boot/tests/programs/nested_closure_capture.tw: closures stored in records, vectors and other closures
+boot/tests/programs/nested_closure_capture.tw: callbacks inside callbacks
+boot/tests/programs/nested_closure_capture.tw: collect, for, case and try in the inner closure
+boot/tests/programs/nested_closure_capture.tw: closures sharing one built vector
+boot/tests/programs/nested_closure_capture.tw: function values that build and return vectors
+boot/tests/programs/nested_closure_capture.tw: pattern locals of captured, global and tuple scrutinees
+boot/tests/programs/nested_closure_capture.tw: captured values stay frozen when the outer name is updated
+boot/tests/programs/nested_closure_capture.tw: type parameters that only a capture mentions
+boot/tests/programs/nested_closure_capture.tw: capture-only type parameters at depth
+boot/tests/programs/nested_closure_capture.tw: captures tell specializations apart
+boot/tests/programs/nested_closure_capture.tw: bounds used inside closures
+boot/tests/programs/nested_closure_capture.tw: generic containers in closures
+boot/tests/programs/nested_closure_capture.tw: generic closures as callbacks
+boot/tests/programs/nested_closure_capture.tw: closures in recursive generic functions
+boot/tests/programs/semantic_control_flow.tw: nothing after a break or return runs
+boot/tests/programs/own_cell.tw: a change of the cell is an error
+boot/tests/programs/own_cell.tw: everything else is allowed
+boot/tests/programs/check_command.tw: a warning of the parser
+boot/tests/programs/check_command.tw: a warning of the parser in an imported module
+boot/tests/programs/dict_secrets.tw: dicts behave the same with all secrets
+boot/tests/programs/dict_secrets.tw: a program cannot find out the hash of a key
+boot/tests/programs/dict_secrets.tw: chosen numbers cost no more than others
+boot/tests/programs/dict_secrets.tw: chosen short texts cost no more than others
+boot/tests/programs/dict_secrets.tw: keys with one hash stay apart
+boot/tests/programs/dict_secrets.tw: keys spread as if their places were random
+boot/tests/programs/dict_secrets.tw: texts of all lengths have hashes of their own
+boot/tests/programs/dict_secrets.tw: versions of a dict do not change each other
+boot/tests/programs/dict_secrets.tw: chosen texts cost no more than others
+boot/tests/library/buffer.tw: truncate does not make a region longer
 parser::a record literal does not replace what stands before it on the line
-expressions that never complete::return in every place
-expressions that never complete::break in every place
-expressions that never complete::continue in every place
-expressions that never complete::a call that never returns in every place
-expressions that never complete::constant conditions
-expressions that never complete::operands
-expressions that never complete::types that no value determines
-expressions that never complete::loops
-expressions that never complete::functions that never return, as values
-expressions that never complete::functions used before they are checked
-expressions that never complete::top-level variables
-expressions that never complete::assigned parts of a value that never arrives
-Never as a type::a function that never completes
-Never as a type::written type arguments
-Never as a type::inferred type arguments
-Never as a type::a variable bound again
-Never as a type::other holders bound again
-Never as a type::a type does not depend on the place
-Never as a type::a result that never returns
-Never as a type::a chain of functions that never return
-Never as a type::imported values that never return
-Never as a type::a top-level value known late
-Never as a type::a name hidden by another variable
-Never as a type::a loop condition that never completes
-Never as a type::a variable used at two types
-short_forms::any element of a vector literal gives the type
-short_forms::the type can be given for a part inside
-short_forms::any branch gives the type
-short_forms::operands and arguments give each other's type
-short_forms::the results of a function give each other's type
-short_forms::a part that never completes gives no type
-short_forms::evaluation order
-short_forms::the body of a generic function gives its result type
-short_forms::a caller does not give a generic function its result type
-short_forms::statements in an arm use the types of other arms
-contract methods::derived equality
-contract methods::own equality
-contract methods::own equality of a part
-contract methods::own equality of an enum without payloads
-contract methods::own equality of a generic type
-contract methods::cells
-contract methods::channels, tasks and iterators
-contract methods::values with shared parts
-contract methods::the same reference
-contract methods::values unequal to themselves in every place
-contract methods::the same long string
-contract methods::deep values of large types
-contract methods::an enum with very many variants
-contract methods::every part of a large value
-contract methods::functions named like builtins
-contract methods::another method called eq
-contract methods::equality of a recursive type with a literal
-contract methods::a method that needs itself for its elements
-contract methods::Stringify and Ord
-contract methods::access contracts
-contract methods::an interpolated element
-syntax of access contracts on types of the program::loops
-syntax of access contracts on types of the program::collect
-syntax of access contracts on types of the program::a type with both contracts
-syntax of access contracts on types of the program::leaving a loop and rebinding the collection
-syntax of access contracts on types of the program::reads
-syntax of access contracts on types of the program::writes
-syntax of access contracts on types of the program::nested writes
-syntax of access contracts on types of the program::writes on a type without `append`
-syntax of access contracts on types of the program::types of elements
-syntax of access contracts on types of the program::methods with inferred results
-syntax of access contracts on types of the program::types of the library
-syntax of access contracts on types of the program::traps
-syntax of access contracts on types of the program::private methods and types of other modules
-generic indexed assignment::IndexWrite alone
-generic indexed assignment::IndexRead and IndexWrite
-generic indexed assignment::nested targets
-generic indexed assignment::variables in the target
+boot/tests/programs/never_completes.tw: return in every place
+boot/tests/programs/never_completes.tw: break in every place
+boot/tests/programs/never_completes.tw: continue in every place
+boot/tests/programs/never_completes.tw: a call that never returns in every place
+boot/tests/programs/never_completes.tw: constant conditions
+boot/tests/programs/never_completes.tw: operands
+boot/tests/programs/never_completes.tw: types that no value determines
+boot/tests/programs/never_completes.tw: loops
+boot/tests/programs/never_completes.tw: functions that never return, as values
+boot/tests/programs/never_completes.tw: functions used before they are checked
+boot/tests/programs/never_completes.tw: top-level variables
+boot/tests/programs/never_completes.tw: assigned parts of a value that never arrives
+boot/tests/programs/never_types.tw: a function that never completes
+boot/tests/programs/never_types.tw: written type arguments
+boot/tests/programs/never_types.tw: inferred type arguments
+boot/tests/programs/never_types.tw: a variable bound again
+boot/tests/programs/never_types.tw: other holders bound again
+boot/tests/programs/never_types.tw: a type does not depend on the place
+boot/tests/programs/never_types.tw: a result that never returns
+boot/tests/programs/never_types.tw: a chain of functions that never return
+boot/tests/programs/never_types.tw: imported values that never return
+boot/tests/programs/never_types.tw: a top-level value known late
+boot/tests/programs/never_types.tw: a name hidden by another variable
+boot/tests/programs/never_types.tw: a loop condition that never completes
+boot/tests/programs/never_types.tw: a variable used at two types
+boot/tests/programs/short_forms.tw: any element of a vector literal gives the type
+boot/tests/programs/short_forms.tw: the type can be given for a part inside
+boot/tests/programs/short_forms.tw: any branch gives the type
+boot/tests/programs/short_forms.tw: operands and arguments give each other's type
+boot/tests/programs/short_forms.tw: the results of a function give each other's type
+boot/tests/programs/short_forms.tw: a part that never completes gives no type
+boot/tests/programs/short_forms.tw: evaluation order
+boot/tests/programs/short_forms.tw: the body of a generic function gives its result type
+boot/tests/programs/short_forms.tw: a caller does not give a generic function its result type
+boot/tests/programs/short_forms.tw: statements in an arm use the types of other arms
+boot/tests/programs/contract_method.tw: derived equality
+boot/tests/programs/contract_method.tw: own equality
+boot/tests/programs/contract_method.tw: own equality of a part
+boot/tests/programs/contract_method.tw: own equality of an enum without payloads
+boot/tests/programs/contract_method.tw: own equality of a generic type
+boot/tests/programs/contract_method.tw: cells
+boot/tests/programs/contract_method.tw: channels, tasks and iterators
+boot/tests/programs/contract_method.tw: values with shared parts
+boot/tests/programs/contract_method.tw: the same reference
+boot/tests/programs/contract_method.tw: values unequal to themselves in every place
+boot/tests/programs/contract_method.tw: the same long string
+boot/tests/programs/contract_method.tw: deep values of large types
+boot/tests/programs/contract_method.tw: an enum with very many variants
+boot/tests/programs/contract_method.tw: every part of a large value
+boot/tests/programs/contract_method.tw: functions named like builtins
+boot/tests/programs/contract_method.tw: another method called eq
+boot/tests/programs/contract_method.tw: equality of a recursive type with a literal
+boot/tests/programs/contract_method.tw: a method that needs itself for its elements
+boot/tests/programs/contract_method.tw: Stringify and Ord
+boot/tests/programs/contract_method.tw: access contracts
+boot/tests/programs/contract_method.tw: an interpolated element
+boot/tests/programs/contract_syntax.tw: loops
+boot/tests/programs/contract_syntax.tw: collect
+boot/tests/programs/contract_syntax.tw: a type with both contracts
+boot/tests/programs/contract_syntax.tw: leaving a loop and rebinding the collection
+boot/tests/programs/contract_syntax.tw: reads
+boot/tests/programs/contract_syntax.tw: writes
+boot/tests/programs/contract_syntax.tw: nested writes
+boot/tests/programs/contract_syntax.tw: writes on a type without `append`
+boot/tests/programs/contract_syntax.tw: types of elements
+boot/tests/programs/contract_syntax.tw: methods with inferred results
+boot/tests/programs/contract_syntax.tw: types of the library
+boot/tests/programs/contract_syntax.tw: traps
+boot/tests/programs/contract_syntax.tw: private methods and types of other modules
+boot/tests/programs/index_write.tw: IndexWrite alone
+boot/tests/programs/index_write.tw: IndexRead and IndexWrite
+boot/tests/programs/index_write.tw: nested targets
+boot/tests/programs/index_write.tw: variables in the target
 fixture output::access_runs/values.tw
 fixture output::cfg/mutvec_call/arraylit_seed.tw
 fixture output::cfg/mutvec_call/caller_alias.tw
@@ -250,311 +250,311 @@ fixture output::records/inside_another_in_loop.tw
 fixture output::records/decided_branches.tw
 fixture output::helpers/with_records.tw
 fixture output::records/through_calls.tw
-functions as values::arguments of builtins
-functions as values::tasks and channels
-functions as values::literals
-functions as values::chosen by a branch
-functions as values::top-level variables and captures
-functions as values::generic functions
-functions as values::builtins and externs
-functions as values::the function from a tag to a variant
-functions as values::a variant is no function, and the error says what to write
-functions as values::bound methods
-functions as values::functions that never return
-functions as values::arguments stay unchanged
-functions as values::unlike function types
-return of a call::without a result
-return of a call::with a result
-return of a call::new vectors
-return of a call::functions that never return
-return of a call::in branches
-return of a call::in loops
-return of a call::small helpers in loops
-return of a call::function values
-return of a call::function values in top-level variables
-return of a call::generic functions
-return of a call::self calls
-return of a call::defer, try and builtin functions
-return through a function value::last statement
-return through a function value::last expression without return
-return through a function value::bound and then returned
-return through a function value::inside the last if
-return through a function value::inside the last case
-return through a function value::inside the last cond
-return through a function value::inside a loop
-return through a function value::inside a nested closure
-return through a function value::after a defer
-return through a function value::generic functions
-return through a function value::builtin function values
-return through a function value::vectors built on another path
-return through a function value::bound branches without calls
-return through a function value::deep mutual recursion
-return through a function value::void operands keep their effects
-return through a function value::operands that never complete
-dce_funcs::drops the body of a closure that nothing creates
-dce_funcs::keeps the functions of a file without statements
-codegen integration (M11)::tuple pattern: flat irrefutable bind
-codegen integration (M11)::tuple pattern: nested variant-holding-tuple
-codegen integration (M11)::tuple pattern: refutable positions with fallthrough
-codegen integration (M11)::tuple pattern: nested sub-tuple
-codegen integration (M11)::tuple pattern: module-global scrutinee
-codegen integration (M11)::tuple pattern: module-global nested scrutinee
-codegen integration (M11)::tuple pattern: byte field rebound re-match
-codegen integration (M11)::projection move: sibling read in successor
-codegen integration (M11)::projection move: bound intermediate rebinds a fresh record
-codegen integration (M11)::projection move: rebound shell reads the fresh record
-codegen integration (M11)::match: module-global sum scrutinee
-codegen integration (M11)::let-pattern: flat destructure
-codegen integration (M11)::let-pattern: nested with wildcard
-codegen integration (M11)::let-pattern: single evaluation
-codegen integration (M11)::let-pattern: module global
-codegen integration (M11)::let-pattern: all-wildcard binder
-codegen integration (M11)::for: element-pattern destructure
-codegen integration (M11)::for: element-pattern destructure with index
-codegen integration (M11)::collect: element-pattern destructure
-codegen integration (M11)::byte literal: Vector.make fill
-codegen integration (M11)::byte literal: nested Vector.make
-codegen integration (M11)::byte literal: append and index write
-codegen integration (M11)::byte literal: collect body
-codegen integration (M11)::byte literal: Cell contents
-codegen integration (M11)::byte literal: dict key and value
-codegen integration (M11)::byte literal: closure argument
-codegen integration (M11)::byte literal: user-defined generics
-codegen integration (M11)::byte literal: function and case results
-codegen integration (M11)::types named like struct symbols
+boot/tests/programs/function_value.tw: arguments of builtins
+boot/tests/programs/function_value.tw: tasks and channels
+boot/tests/programs/function_value.tw: literals
+boot/tests/programs/function_value.tw: chosen by a branch
+boot/tests/programs/function_value.tw: top-level variables and captures
+boot/tests/programs/function_value.tw: generic functions
+boot/tests/programs/function_value.tw: builtins and externs
+boot/tests/programs/function_value.tw: the function from a tag to a variant
+boot/tests/programs/function_value.tw: a variant is no function, and the error says what to write
+boot/tests/programs/function_value.tw: bound methods
+boot/tests/programs/function_value.tw: functions that never return
+boot/tests/programs/function_value.tw: arguments stay unchanged
+boot/tests/programs/function_value.tw: unlike function types
+boot/tests/programs/return_call.tw: without a result
+boot/tests/programs/return_call.tw: with a result
+boot/tests/programs/return_call.tw: new vectors
+boot/tests/programs/return_call.tw: functions that never return
+boot/tests/programs/return_call.tw: in branches
+boot/tests/programs/return_call.tw: in loops
+boot/tests/programs/return_call.tw: small helpers in loops
+boot/tests/programs/return_call.tw: function values
+boot/tests/programs/return_call.tw: function values in top-level variables
+boot/tests/programs/return_call.tw: generic functions
+boot/tests/programs/return_call.tw: self calls
+boot/tests/programs/return_call.tw: defer, try and builtin functions
+boot/tests/programs/return_through_function_value.tw: last statement
+boot/tests/programs/return_through_function_value.tw: last expression without return
+boot/tests/programs/return_through_function_value.tw: bound and then returned
+boot/tests/programs/return_through_function_value.tw: inside the last if
+boot/tests/programs/return_through_function_value.tw: inside the last case
+boot/tests/programs/return_through_function_value.tw: inside the last cond
+boot/tests/programs/return_through_function_value.tw: inside a loop
+boot/tests/programs/return_through_function_value.tw: inside a nested closure
+boot/tests/programs/return_through_function_value.tw: after a defer
+boot/tests/programs/return_through_function_value.tw: generic functions
+boot/tests/programs/return_through_function_value.tw: builtin function values
+boot/tests/programs/return_through_function_value.tw: vectors built on another path
+boot/tests/programs/return_through_function_value.tw: bound branches without calls
+boot/tests/programs/return_through_function_value.tw: deep mutual recursion
+boot/tests/programs/return_through_function_value.tw: void operands keep their effects
+boot/tests/programs/return_through_function_value.tw: operands that never complete
+boot/tests/programs/dce_funcs.tw: drops the body of a closure that nothing creates
+boot/tests/programs/dce_funcs.tw: keeps the functions of a file without statements
+boot/tests/programs/codegen_integration.tw: tuple pattern: flat irrefutable bind
+boot/tests/programs/codegen_integration.tw: tuple pattern: nested variant-holding-tuple
+boot/tests/programs/codegen_integration.tw: tuple pattern: refutable positions with fallthrough
+boot/tests/programs/codegen_integration.tw: tuple pattern: nested sub-tuple
+boot/tests/programs/codegen_integration.tw: tuple pattern: module-global scrutinee
+boot/tests/programs/codegen_integration.tw: tuple pattern: module-global nested scrutinee
+boot/tests/programs/codegen_integration.tw: tuple pattern: byte field rebound re-match
+boot/tests/programs/codegen_integration.tw: projection move: sibling read in successor
+boot/tests/programs/codegen_integration.tw: projection move: bound intermediate rebinds a fresh record
+boot/tests/programs/codegen_integration.tw: projection move: rebound shell reads the fresh record
+boot/tests/programs/codegen_integration.tw: match: module-global sum scrutinee
+boot/tests/programs/codegen_integration.tw: let-pattern: flat destructure
+boot/tests/programs/codegen_integration.tw: let-pattern: nested with wildcard
+boot/tests/programs/codegen_integration.tw: let-pattern: single evaluation
+boot/tests/programs/codegen_integration.tw: let-pattern: module global
+boot/tests/programs/codegen_integration.tw: let-pattern: all-wildcard binder
+boot/tests/programs/codegen_integration.tw: for: element-pattern destructure
+boot/tests/programs/codegen_integration.tw: for: element-pattern destructure with index
+boot/tests/programs/codegen_integration.tw: collect: element-pattern destructure
+boot/tests/programs/codegen_integration.tw: byte literal: Vector.make fill
+boot/tests/programs/codegen_integration.tw: byte literal: nested Vector.make
+boot/tests/programs/codegen_integration.tw: byte literal: append and index write
+boot/tests/programs/codegen_integration.tw: byte literal: collect body
+boot/tests/programs/codegen_integration.tw: byte literal: Cell contents
+boot/tests/programs/codegen_integration.tw: byte literal: dict key and value
+boot/tests/programs/codegen_integration.tw: byte literal: closure argument
+boot/tests/programs/codegen_integration.tw: byte literal: user-defined generics
+boot/tests/programs/codegen_integration.tw: byte literal: function and case results
+boot/tests/programs/codegen_integration.tw: types named like struct symbols
 fmt::a multiline return in an arm keeps its string
-fmt same program::keeps the text of a multiline string
-helper_alias::a field shared by a helper is not updated in place
-helper_alias::a parameter shared twice is not returned as uniquely owned
-helper_alias::facts about a replaced or copied field do not survive the call
-helper_alias::a helper that shares nothing leaves the caller's update correct
-value_alias::a value assigned to a second name is not updated in place through either
-value_alias::a value that is read some rounds of a loop later is not updated in place
-value_alias::a branch result that still has another name is not updated in place
-value_alias::neither version of a persistently updated value is updated in place
-value_alias::a helper returning its parameter or a shared value does not return ownership
-value_alias::a builder started from a value in use does not make its result exclusive
-value_alias::no version of a vector shows an update made to another version
-value_alias::how a vector is stored never shows, whatever its length and element type
-value_alias::a vector that grows and shrinks shows neither old elements nor another version's
-value_alias::a collected vector has the elements of its loop, however the loop ends
-value_alias::a collected vector of any type of element can be changed, cut and joined
-value_alias::a vector that only loops append to is still not changed for its other names
-value_alias::a string that grows in a loop has its parts in order, and no other string changes
-value_alias::loops at the top level change variables that others read
-value_alias::only so many variables of the module become locals
-value_alias::loops at the top level change variables that are read through another module
-value_alias::loops at the top level change variables that tasks read
-value_alias::a vector that grew ends after its last element
-value_alias::a vector kept in another value keeps its content and its versions
-value_alias::bytes survive the way into strings, files and digests and back
-value_alias::a value whose earlier name is dead is updated correctly
-vector versions::elements that are null references
-vector versions::who shares an array, and what it keeps
-vector versions::an owner grows and shrinks in place
-vector representation agreement::a vector rebound to a boxed result
-vector representation agreement::an updated copy leaves the original alone
-vector representation agreement::reads and bulk operations on an updated copy
-vector representation agreement::record fields and variant payloads
-vector representation agreement::nested closures
-vector representation agreement::arguments, returns, branches and loops
-vector representation agreement::tuple patterns at every depth
-lint fixes::a record prefix is redundant where the type is known
-lint fixes::an import that the program does not need is unused
-lint fixes::a fix drops an import whose module only declares things
-lint fixes::an own `println` may need a string
-lint fixes::a function of another module reads better as a method
-lint fixes::a fix of a call can leave an import that is not needed
-lint fixes::a fix after characters that are not ASCII
-lint fixes::a call in parentheses keeps them
-lint fixes::a copied record can have values in parentheses
+boot/tests/programs/fmt_same_program.tw: keeps the text of a multiline string
+boot/tests/programs/helper_alias.tw: a field shared by a helper is not updated in place
+boot/tests/programs/helper_alias.tw: a parameter shared twice is not returned as uniquely owned
+boot/tests/programs/helper_alias.tw: facts about a replaced or copied field do not survive the call
+boot/tests/programs/helper_alias.tw: a helper that shares nothing leaves the caller's update correct
+boot/tests/programs/value_alias.tw: a value assigned to a second name is not updated in place through either
+boot/tests/programs/value_alias.tw: a value that is read some rounds of a loop later is not updated in place
+boot/tests/programs/value_alias.tw: a branch result that still has another name is not updated in place
+boot/tests/programs/value_alias.tw: neither version of a persistently updated value is updated in place
+boot/tests/programs/value_alias.tw: a helper returning its parameter or a shared value does not return ownership
+boot/tests/programs/value_alias.tw: a builder started from a value in use does not make its result exclusive
+boot/tests/programs/value_alias.tw: no version of a vector shows an update made to another version
+boot/tests/programs/value_alias.tw: how a vector is stored never shows, whatever its length and element type
+boot/tests/programs/value_alias.tw: a vector that grows and shrinks shows neither old elements nor another version's
+boot/tests/programs/value_alias.tw: a collected vector has the elements of its loop, however the loop ends
+boot/tests/programs/value_alias.tw: a collected vector of any type of element can be changed, cut and joined
+boot/tests/programs/value_alias.tw: a vector that only loops append to is still not changed for its other names
+boot/tests/programs/value_alias.tw: a string that grows in a loop has its parts in order, and no other string changes
+boot/tests/programs/value_alias.tw: loops at the top level change variables that others read
+boot/tests/programs/value_alias.tw: only so many variables of the module become locals
+boot/tests/programs/value_alias.tw: loops at the top level change variables that are read through another module
+boot/tests/programs/value_alias.tw: loops at the top level change variables that tasks read
+boot/tests/programs/value_alias.tw: a vector that grew ends after its last element
+boot/tests/programs/value_alias.tw: a vector kept in another value keeps its content and its versions
+boot/tests/programs/value_alias.tw: bytes survive the way into strings, files and digests and back
+boot/tests/programs/value_alias.tw: a value whose earlier name is dead is updated correctly
+boot/tests/programs/vector_versions.tw: elements that are null references
+boot/tests/programs/vector_versions.tw: who shares an array, and what it keeps
+boot/tests/programs/vector_versions.tw: an owner grows and shrinks in place
+boot/tests/programs/vector_repr_agreement.tw: a vector rebound to a boxed result
+boot/tests/programs/vector_repr_agreement.tw: an updated copy leaves the original alone
+boot/tests/programs/vector_repr_agreement.tw: reads and bulk operations on an updated copy
+boot/tests/programs/vector_repr_agreement.tw: record fields and variant payloads
+boot/tests/programs/vector_repr_agreement.tw: nested closures
+boot/tests/programs/vector_repr_agreement.tw: arguments, returns, branches and loops
+boot/tests/programs/vector_repr_agreement.tw: tuple patterns at every depth
+boot/tests/programs/lint_fix.tw: a record prefix is redundant where the type is known
+boot/tests/programs/lint_fix.tw: an import that the program does not need is unused
+boot/tests/programs/lint_fix.tw: a fix drops an import whose module only declares things
+boot/tests/programs/lint_fix.tw: an own `println` may need a string
+boot/tests/programs/lint_fix.tw: a function of another module reads better as a method
+boot/tests/programs/lint_fix.tw: a fix of a call can leave an import that is not needed
+boot/tests/programs/lint_fix.tw: a fix after characters that are not ASCII
+boot/tests/programs/lint_fix.tw: a call in parentheses keeps them
+boot/tests/programs/lint_fix.tw: a copied record can have values in parentheses
 record parameters::a recursion makes no record to pass it
 record parameters::a record that exists is passed as it is
 record parameters::a record that is needed is made once, by the caller
 record parameters::a large function has one version
 record parameters::versions that call each other do not fill the stack
-record results::a result that is only read is not made
-record results::a result that is needed is made once, by the caller
-record results::a record that exists is returned as it is
-record results::a call as the last step does not fill the stack
-records in variables::a record that nothing needs whole is not made
-records in variables::only the ways that need a record make it
-records in variables::a loop makes no record for its next round
-records in variables::a record that is needed whole is made once
-access runs::reads of Int after an if that reads another field
-access runs::reads of Int after a case that reads another field
-access runs::reads of Int after a loop that reads another field
-access runs::reads of Int after nested bodies that reads another field
-access runs::deferred reads of Int
-access runs::reads of Float after an if that reads another field
-access runs::reads of Float after a case that reads another field
-access runs::reads of Float after a loop that reads another field
-access runs::reads of Float after nested bodies that reads another field
-access runs::deferred reads of Float
-multi-module compilation::a builtin type is the same type in every module
-multi-module compilation::modules that use each other share the builtin types
-multi-module compilation::only an imported module uses tasks
-multi-module compilation::a bound names an element type that the body does not use
-rebinding_rules::target without a variable
-rebinding_rules::valid rebinding
-rebinding_rules::tuple rebinding
-receiver shorthand::the method can stand on the next line
-defer in bare blocks::a block used as a statement
-defer in bare blocks::a block used as a value
-defer in bare blocks::return and try out of a block
-defer in bare blocks::blocks in and around loops
-defer in bare blocks::blocks inside branches, closures and defers
-defer in bare blocks::captured, shadowed and rebound variables
-defer in bare blocks::top-level blocks
-defer closures::captured parameters, locals and generics
-defer closures::rebinding after the defer
-defer closures::return, try, break and continue
-defer closures::own bindings at several exits
-defer closures::recursion and top-level blocks
-defer closures::defer inside a deferred block
-defer closures::closures nested in the deferred closure
-defer closures::closures shared by specializations
-defer closures::collections updated after the defer
-top-level captures::straight-line rebinding
-top-level captures::index update
-top-level captures::field update
-top-level captures::dict update
-top-level captures::nested update
-top-level captures::rebinding inside if
-top-level captures::rebinding inside case
-top-level captures::rebinding inside for
-top-level captures::rebinding inside a bare block
-top-level captures::a block-local copy keeps its value
-top-level captures::closures passed to functions and stored
-top-level captures::several closures over one variable
-top-level captures::nested closures
-top-level captures::closures created in loops
-top-level captures::named functions read the current value
-top-level captures::a closure that replaces itself calls the old one
-top-level captures::cells stay shared
-top-level captures::updates do not leak through sharing
-top-level captures::captured types
-top-level captures::imported variables
-top-level captures::defer keeps values from its statement
-top-level captures::closures created by a defer
-top-level captures::a defer that binds the name of its capture
-top-level captures::defers in top-level blocks
-top-level captures::tasks that outlive an update
-top-level captures::a long block after a closure
-top-level variables read by functions::assignment
-top-level variables read by functions::new binding of the same type
-top-level variables read by functions::rebinding in blocks and loops
-top-level variables read by functions::vectors
-top-level variables read by functions::records, dicts and strings
-top-level variables read by functions::functions called through others
-top-level variables read by functions::top-level closures still capture
-top-level variables read by functions::function values
-top-level variables read by functions::destructured names
-top-level variables read by functions::a name reused at another type
-top-level variables read by functions::an annotated last binding
-top-level variables read by functions::reads before the first binding
-top-level variables read by functions::a diverging assignment
-top-level variables read by functions::a task reads the current value
-top-level variables read by functions::imported modules
-top-level variables read by functions::an imported name reused at another type
-open_results::each use has its own type
-open_results::any part of a result can be open
-open_results::functions as values
-open_results::a part that nothing depends on
-open_results::functions that never return
-open_results::top-level values
-open_results::types that take many rounds
-open_results::type parameters with unusual names
-open_operators::the values are right
-open_operators::the result of a function
-open_operators::bitwise operators in a statement
-open_operators::a short form as the other operand
-alias_constructors::an alias from another module
-alias_constructors::an alias from an import cycle
-alias_constructors::an alias of the module itself
-alias_constructors::a type of its own with the same name
-cyclic_aliases::an alias stands for any type
-cyclic_aliases::a chain of aliases
-cyclic_aliases::methods
-cyclic_results::valid uses
-cyclic_results::a longer cycle
-cyclic_results::methods arrive with a type
-cyclic_results::contracts arrive with a type
-cyclic_results::types from values and with one name
-cyclic_results::any order of imports
-cyclic_results::own names first
-module_names::own function hides an import
-module_names::own function hides an import for other modules of a cycle
-module_names::an import hides the prelude
-module_names::an import hides a function that the compiler builds
-module_names::two names of one module as one
-module_names::a binding hides a module
-module_names::exported names can be imported
-module_names::an imported value with the name of a module
-module_names::two imports of a name
-module_names::two modules of a name
-module_names::a method next to a type of the same name
-module_names::private methods that stay usable
-module_names::a static function of an alias
-top_level_statements::a function can tell a type
-top_level_statements::a statement can tell a type
-top_level_statements::a function uses a later value
-top_level_statements::a function whose result is known
-top_level_statements::a name that is bound twice
-long programs::statements in a function
-long programs::calls at top level
-long programs::interpolations at top level
-long programs::tasks at top level
-long programs::rebinding a captured global
-long programs::equality of an enum with many variants
-order of type parameters::a chain of bounds
-order of type parameters::a call from a function with the same bounds
-order of type parameters::indexed assignment
-order of type parameters::iteration
-order of type parameters::a type with its own method
-operand order::call arguments
-operand order::callee
-operand order::operators
-operand order::method receivers
-operand order::record, tuple, vector and variant literals
-operand order::string interpolation
-operand order::index bases, ranges and conditions
-operand order::updates in a later operand
-operand order::update statements
-operand order::nesting and control flow
-operand order::parameters
-operand order::numbers across a suspension
-operand order::vectors across a suspension
-operand order::suspension in top-level code
-nested update targets::vectors of vectors
-nested update targets::an index that changes
-nested update targets::fields
-nested update targets::dict keys
-nested update targets::receiver shorthand
-nested update targets::rebinding in an index
-nested update targets::rebinding a record root in an index
-nested update targets::index variables across a suspension
-nested update targets::top-level targets across a suspension
-nested update targets::nested statements and sharing
-byte literals::an element of a vector literal
-byte literals::a branch of if, case and cond
-byte literals::nested in vectors, tuples, records and short forms
-byte literals::the results of a function and of a closure
-byte literals::a closure parameter without a type
-byte literals::a closure parameter that is an Int
-byte literals::a key of a Dict and an element of a Set
-byte literals::a literal without a Byte is an Int
-byte literals::a literal as the key of a Dict
-number rules::overflow, division and remainders
-number rules::divisions that trap
-number rules::gather traps on an index out of range
-number rules::slice traps on bounds out of range
-loop_exit::a string grown beside the exit is seen by the rest of the round
-loop_exit::a vector grown beside the exit is seen by the rest of the round
-loop_exit::a vector of references grown beside the exit is seen by the rest of the round
-param thaw runtime execution::a read out of bounds stops the program
-param thaw runtime execution::a write out of bounds stops the program
-extern option::`.None` and `.Some` in every place
+boot/tests/programs/record_results.tw: a result that is only read is not made
+boot/tests/programs/record_results.tw: a result that is needed is made once, by the caller
+boot/tests/programs/record_results.tw: a record that exists is returned as it is
+boot/tests/programs/record_results.tw: a call as the last step does not fill the stack
+boot/tests/programs/records_in_variables.tw: a record that nothing needs whole is not made
+boot/tests/programs/records_in_variables.tw: only the ways that need a record make it
+boot/tests/programs/records_in_variables.tw: a loop makes no record for its next round
+boot/tests/programs/records_in_variables.tw: a record that is needed whole is made once
+boot/tests/compiler/access_runs.tw: reads of Int after an if that reads another field
+boot/tests/compiler/access_runs.tw: reads of Int after a case that reads another field
+boot/tests/compiler/access_runs.tw: reads of Int after a loop that reads another field
+boot/tests/compiler/access_runs.tw: reads of Int after nested bodies that reads another field
+boot/tests/compiler/access_runs.tw: deferred reads of Int
+boot/tests/compiler/access_runs.tw: reads of Float after an if that reads another field
+boot/tests/compiler/access_runs.tw: reads of Float after a case that reads another field
+boot/tests/compiler/access_runs.tw: reads of Float after a loop that reads another field
+boot/tests/compiler/access_runs.tw: reads of Float after nested bodies that reads another field
+boot/tests/compiler/access_runs.tw: deferred reads of Float
+boot/tests/programs/multi_module.tw: a builtin type is the same type in every module
+boot/tests/programs/multi_module.tw: modules that use each other share the builtin types
+boot/tests/programs/multi_module.tw: only an imported module uses tasks
+boot/tests/programs/multi_module.tw: a bound names an element type that the body does not use
+boot/tests/programs/rebinding_rules.tw: target without a variable
+boot/tests/programs/rebinding_rules.tw: valid rebinding
+boot/tests/programs/rebinding_rules.tw: tuple rebinding
+boot/tests/programs/receiver_shorthand.tw: the method can stand on the next line
+boot/tests/programs/defer_block.tw: a block used as a statement
+boot/tests/programs/defer_block.tw: a block used as a value
+boot/tests/programs/defer_block.tw: return and try out of a block
+boot/tests/programs/defer_block.tw: blocks in and around loops
+boot/tests/programs/defer_block.tw: blocks inside branches, closures and defers
+boot/tests/programs/defer_block.tw: captured, shadowed and rebound variables
+boot/tests/programs/defer_block.tw: top-level blocks
+boot/tests/programs/defer_closure.tw: captured parameters, locals and generics
+boot/tests/programs/defer_closure.tw: rebinding after the defer
+boot/tests/programs/defer_closure.tw: return, try, break and continue
+boot/tests/programs/defer_closure.tw: own bindings at several exits
+boot/tests/programs/defer_closure.tw: recursion and top-level blocks
+boot/tests/programs/defer_closure.tw: defer inside a deferred block
+boot/tests/programs/defer_closure.tw: closures nested in the deferred closure
+boot/tests/programs/defer_closure.tw: closures shared by specializations
+boot/tests/programs/defer_closure.tw: collections updated after the defer
+boot/tests/programs/top_level_capture.tw: straight-line rebinding
+boot/tests/programs/top_level_capture.tw: index update
+boot/tests/programs/top_level_capture.tw: field update
+boot/tests/programs/top_level_capture.tw: dict update
+boot/tests/programs/top_level_capture.tw: nested update
+boot/tests/programs/top_level_capture.tw: rebinding inside if
+boot/tests/programs/top_level_capture.tw: rebinding inside case
+boot/tests/programs/top_level_capture.tw: rebinding inside for
+boot/tests/programs/top_level_capture.tw: rebinding inside a bare block
+boot/tests/programs/top_level_capture.tw: a block-local copy keeps its value
+boot/tests/programs/top_level_capture.tw: closures passed to functions and stored
+boot/tests/programs/top_level_capture.tw: several closures over one variable
+boot/tests/programs/top_level_capture.tw: nested closures
+boot/tests/programs/top_level_capture.tw: closures created in loops
+boot/tests/programs/top_level_capture.tw: named functions read the current value
+boot/tests/programs/top_level_capture.tw: a closure that replaces itself calls the old one
+boot/tests/programs/top_level_capture.tw: cells stay shared
+boot/tests/programs/top_level_capture.tw: updates do not leak through sharing
+boot/tests/programs/top_level_capture.tw: captured types
+boot/tests/programs/top_level_capture.tw: imported variables
+boot/tests/programs/top_level_capture.tw: defer keeps values from its statement
+boot/tests/programs/top_level_capture.tw: closures created by a defer
+boot/tests/programs/top_level_capture.tw: a defer that binds the name of its capture
+boot/tests/programs/top_level_capture.tw: defers in top-level blocks
+boot/tests/programs/top_level_capture.tw: tasks that outlive an update
+boot/tests/programs/top_level_capture.tw: a long block after a closure
+boot/tests/programs/top_level_function_reads.tw: assignment
+boot/tests/programs/top_level_function_reads.tw: new binding of the same type
+boot/tests/programs/top_level_function_reads.tw: rebinding in blocks and loops
+boot/tests/programs/top_level_function_reads.tw: vectors
+boot/tests/programs/top_level_function_reads.tw: records, dicts and strings
+boot/tests/programs/top_level_function_reads.tw: functions called through others
+boot/tests/programs/top_level_function_reads.tw: top-level closures still capture
+boot/tests/programs/top_level_function_reads.tw: function values
+boot/tests/programs/top_level_function_reads.tw: destructured names
+boot/tests/programs/top_level_function_reads.tw: a name reused at another type
+boot/tests/programs/top_level_function_reads.tw: an annotated last binding
+boot/tests/programs/top_level_function_reads.tw: reads before the first binding
+boot/tests/programs/top_level_function_reads.tw: a diverging assignment
+boot/tests/programs/top_level_function_reads.tw: a task reads the current value
+boot/tests/programs/top_level_function_reads.tw: imported modules
+boot/tests/programs/top_level_function_reads.tw: an imported name reused at another type
+boot/tests/programs/open_results.tw: each use has its own type
+boot/tests/programs/open_results.tw: any part of a result can be open
+boot/tests/programs/open_results.tw: functions as values
+boot/tests/programs/open_results.tw: a part that nothing depends on
+boot/tests/programs/open_results.tw: functions that never return
+boot/tests/programs/open_results.tw: top-level values
+boot/tests/programs/open_results.tw: types that take many rounds
+boot/tests/programs/open_results.tw: type parameters with unusual names
+boot/tests/programs/open_operators.tw: the values are right
+boot/tests/programs/open_operators.tw: the result of a function
+boot/tests/programs/open_operators.tw: bitwise operators in a statement
+boot/tests/programs/open_operators.tw: a short form as the other operand
+boot/tests/programs/alias_constructors.tw: an alias from another module
+boot/tests/programs/alias_constructors.tw: an alias from an import cycle
+boot/tests/programs/alias_constructors.tw: an alias of the module itself
+boot/tests/programs/alias_constructors.tw: a type of its own with the same name
+boot/tests/programs/cyclic_alias.tw: an alias stands for any type
+boot/tests/programs/cyclic_alias.tw: a chain of aliases
+boot/tests/programs/cyclic_alias.tw: methods
+boot/tests/programs/cyclic_results.tw: valid uses
+boot/tests/programs/cyclic_results.tw: a longer cycle
+boot/tests/programs/cyclic_results.tw: methods arrive with a type
+boot/tests/programs/cyclic_results.tw: contracts arrive with a type
+boot/tests/programs/cyclic_results.tw: types from values and with one name
+boot/tests/programs/cyclic_results.tw: any order of imports
+boot/tests/programs/cyclic_results.tw: own names first
+boot/tests/programs/module_names.tw: own function hides an import
+boot/tests/programs/module_names.tw: own function hides an import for other modules of a cycle
+boot/tests/programs/module_names.tw: an import hides the prelude
+boot/tests/programs/module_names.tw: an import hides a function that the compiler builds
+boot/tests/programs/module_names.tw: two names of one module as one
+boot/tests/programs/module_names.tw: a binding hides a module
+boot/tests/programs/module_names.tw: exported names can be imported
+boot/tests/programs/module_names.tw: an imported value with the name of a module
+boot/tests/programs/module_names.tw: two imports of a name
+boot/tests/programs/module_names.tw: two modules of a name
+boot/tests/programs/module_names.tw: a method next to a type of the same name
+boot/tests/programs/module_names.tw: private methods that stay usable
+boot/tests/programs/module_names.tw: a static function of an alias
+boot/tests/programs/top_level_statements.tw: a function can tell a type
+boot/tests/programs/top_level_statements.tw: a statement can tell a type
+boot/tests/programs/top_level_statements.tw: a function uses a later value
+boot/tests/programs/top_level_statements.tw: a function whose result is known
+boot/tests/programs/top_level_statements.tw: a name that is bound twice
+boot/tests/programs/long_programs.tw: statements in a function
+boot/tests/programs/long_programs.tw: calls at top level
+boot/tests/programs/long_programs.tw: interpolations at top level
+boot/tests/programs/long_programs.tw: tasks at top level
+boot/tests/programs/long_programs.tw: rebinding a captured global
+boot/tests/programs/long_programs.tw: equality of an enum with many variants
+boot/tests/programs/type_param_order.tw: a chain of bounds
+boot/tests/programs/type_param_order.tw: a call from a function with the same bounds
+boot/tests/programs/type_param_order.tw: indexed assignment
+boot/tests/programs/type_param_order.tw: iteration
+boot/tests/programs/type_param_order.tw: a type with its own method
+boot/tests/programs/operand_order.tw: call arguments
+boot/tests/programs/operand_order.tw: callee
+boot/tests/programs/operand_order.tw: operators
+boot/tests/programs/operand_order.tw: method receivers
+boot/tests/programs/operand_order.tw: record, tuple, vector and variant literals
+boot/tests/programs/operand_order.tw: string interpolation
+boot/tests/programs/operand_order.tw: index bases, ranges and conditions
+boot/tests/programs/operand_order.tw: updates in a later operand
+boot/tests/programs/operand_order.tw: update statements
+boot/tests/programs/operand_order.tw: nesting and control flow
+boot/tests/programs/operand_order.tw: parameters
+boot/tests/programs/operand_order.tw: numbers across a suspension
+boot/tests/programs/operand_order.tw: vectors across a suspension
+boot/tests/programs/operand_order.tw: suspension in top-level code
+boot/tests/programs/nested_update.tw: vectors of vectors
+boot/tests/programs/nested_update.tw: an index that changes
+boot/tests/programs/nested_update.tw: fields
+boot/tests/programs/nested_update.tw: dict keys
+boot/tests/programs/nested_update.tw: receiver shorthand
+boot/tests/programs/nested_update.tw: rebinding in an index
+boot/tests/programs/nested_update.tw: rebinding a record root in an index
+boot/tests/programs/nested_update.tw: index variables across a suspension
+boot/tests/programs/nested_update.tw: top-level targets across a suspension
+boot/tests/programs/nested_update.tw: nested statements and sharing
+boot/tests/library/byte_literal.tw: an element of a vector literal
+boot/tests/library/byte_literal.tw: a branch of if, case and cond
+boot/tests/library/byte_literal.tw: nested in vectors, tuples, records and short forms
+boot/tests/library/byte_literal.tw: the results of a function and of a closure
+boot/tests/library/byte_literal.tw: a closure parameter without a type
+boot/tests/library/byte_literal.tw: a closure parameter that is an Int
+boot/tests/library/byte_literal.tw: a key of a Dict and an element of a Set
+boot/tests/library/byte_literal.tw: a literal without a Byte is an Int
+boot/tests/library/byte_literal.tw: a literal as the key of a Dict
+boot/tests/programs/number_rules.tw: overflow, division and remainders
+boot/tests/programs/number_rules.tw: divisions that trap
+boot/tests/programs/number_rules.tw: gather traps on an index out of range
+boot/tests/programs/number_rules.tw: slice traps on bounds out of range
+boot/tests/programs/loop_exit.tw: a string grown beside the exit is seen by the rest of the round
+boot/tests/programs/loop_exit.tw: a vector grown beside the exit is seen by the rest of the round
+boot/tests/programs/loop_exit.tw: a vector of references grown beside the exit is seen by the rest of the round
+boot/tests/programs/param_thaw_runtime.tw: a read out of bounds stops the program
+boot/tests/programs/param_thaw_runtime.tw: a write out of bounds stops the program
+boot/tests/programs/extern_option.tw: `.None` and `.Some` in every place
 opaque types::everything that reveals nothing works outside
 opaque types::a set is opaque
 opaque types::`opaque` stays a name
@@ -566,14 +566,14 @@ collector::the memory that a program needs has a limit
 collector::a program that holds too much ends
 collector::mistakes in the collector are noticed
 collector::empty blocks give their memory to others
-value discarding::values of every layout, once and in order
-value discarding::tasks
-value discarding::tail calls
-void payload::the program that stage0 runs too prints what is expected
-void payload::a payload starts on the line of its variant
-void payload::goes through tasks and channels
-lines and statements::the program that stage0 runs too prints what is expected
-lines and statements::it prints the same after formatting
+boot/tests/programs/value_discarding.tw: values of every layout, once and in order
+boot/tests/programs/value_discarding.tw: tasks
+boot/tests/programs/value_discarding.tw: tail calls
+boot/tests/programs/void_payload.tw: the program that stage0 runs too prints what is expected
+boot/tests/programs/void_payload.tw: a payload starts on the line of its variant
+boot/tests/programs/void_payload.tw: goes through tasks and channels
+boot/tests/programs/lines_and_statements.tw: the program that stage0 runs too prints what is expected
+boot/tests/programs/lines_and_statements.tw: it prints the same after formatting
 fixture output::one_field/own_rules.tw
 fixture output::one_field/self_containing.tw
 fixture output::one_field/values.tw

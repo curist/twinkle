@@ -11,10 +11,11 @@ make a record that was not made before, or let a recursion fill the stack.
 import sys
 
 sys.dont_write_bytecode = True
-from records_in_variables_mistakes import PASS as WALK, main
+import compiler_mistakes
+from records_in_variables_mistakes import PASS as WALK
 
 VERSIONS = 'compiler/opt/record_parameters.tw'
-SUITES = ['record_parameters_suite', 'records_in_variables_suite', 'fixture_output_suite']
+SUITES = ['record_parameters', 'tests/programs/records_in_variables.tw', 'fixture_output']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
@@ -76,4 +77,4 @@ MISTAKES = [
 ]
 
 if __name__ == '__main__':
-    sys.exit(main(__doc__, MISTAKES, SUITES))
+    sys.exit(compiler_mistakes.main(__doc__, SUITES, MISTAKES))

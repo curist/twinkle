@@ -9,7 +9,17 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['parts', 'parts_turns', 'parts_output', 'files_in_parts', 'modules_in_parts', 'module_environment', 'debug_lines', 'native_trace', 'c_backend']
+SUITES = [
+    'parts',
+    'parts_turns',
+    'parts_output',
+    'files_in_parts',
+    'modules_in_parts',
+    'tests/programs/module_environment.tw',
+    'debug_lines',
+    'native_trace',
+    'c_backend',
+]
 PARTS = 'compiler/parts.tw'
 OWNERSHIP = 'compiler/backend/runtime_ownership.tw'
 POSITIONS = 'compiler/codegen/debug_lines.tw'

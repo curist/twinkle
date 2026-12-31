@@ -16,7 +16,7 @@ CHECKER = 'compiler/checker.tw'
 COVERAGE = 'compiler/case_coverage.tw'
 FMT = 'compiler/fmt/printer.tw'
 
-SUITES = ['void_payload', 'function_value', 'fmt_same_program']
+SUITES = ['tests/programs/void_payload.tw', 'tests/programs/function_value.tw', 'tests/programs/fmt_same_program.tw']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [

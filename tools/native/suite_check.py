@@ -8,7 +8,8 @@ has to stop at exactly that. So no other test can be left out without anybody no
 list that does not have to. --write writes the list anew, for a look at what changed.
 
 Once on one thread and once on all processors, where many tests run at the same time. And both again where each collection
-fills the memory that it freed and checks all objects (tools/native/twinkle_heap.c).
+fills the memory that it freed and checks all objects (tools/native/twinkle_heap.c). `twk test` decides itself how many blocks run at the same time,
+so they run once without and once with that check.
 
 Files, programs and connections are open beside each other here as nowhere else, so these programs know who has each number of a file
 (system/numbers.h). They also write down why connections broke, which a failure then shows.
@@ -33,6 +34,8 @@ LIST = f'{HERE}/tests_that_run_wasm.txt'
 HEAD = '# Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.\n'
 BUILDS = {'one thread': [IN_ORDER, *included('numbers.h')], 'all processors': included('numbers.h')}
 CONNECTS = re.compile(r'\b(?:net\.(?:listen|connect)|http\.start)\(')
+# Without and with a check of all objects in each collection.
+CHECKED = {'': {}, ', each collection checked': {'TW_GC_CHECK': '1'}}
 DOES_NOT = 'a native program does not run Wasm'
 
 
@@ -47,7 +50,7 @@ def files_with_blocks(folder):
 
 
 def blocks_that_failed(twk, environment):
-    """The name of each test block that failed, `FILE: NAME`, with the first line of its report."""
+    """How many test blocks there are, and the name of each that failed, `FILE: NAME`, with the first line of its report."""
     done = subprocess.run(limited([twk, 'test', '--verbose', *files_with_blocks(f'{ROOT}/boot')], 1200), capture_output=True, text=True, errors='replace', cwd=ROOT,
                           stdin=subprocess.DEVNULL, env={**environment, 'NO_COLOR': '1'})
     not_killed(done.returncode)
@@ -119,7 +122,11 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         environment = {**clean, 'TWK': args.twk}
         # `twk test` needs a C compiler, and there is none in the containers for another system.
-        blocks = None if os.environ.get('NATIVE_TARGET') else blocks_that_failed(native_twk(os.environ.get('TWK_BUILDS'), folder), clean)
+        # Its program stays in the store, so the second time only runs the tests.
+        blocks = {}
+        if not os.environ.get('NATIVE_TARGET'):
+            native = native_twk(os.environ.get('TWK_BUILDS'), folder)
+            blocks = {f' in blocks{checked}': blocks_that_failed(native, {**clean, **more}) for checked, more in CHECKED.items()}
         subprocess.run([builder(args.twk), 'build', f'{ROOT}/boot/tests/main.tw', '--c-files', f'{folder}/c'], check=True, cwd=ROOT,
                        stdout=subprocess.DEVNULL, env=environment)
         for name, options in BUILDS.items():
@@ -135,7 +142,7 @@ def main():
             return done, read(broken) if os.path.exists(broken) else ''
 
         # The tests make billions of objects, so there are thousands of collections without asking for more.
-        modes = {f' on {name}{checked}': (name, environment) for checked, environment in (('', {}), (', each collection checked', {'TW_GC_CHECK': '1'}))
+        modes = {f' on {name}{checked}': (name, environment) for checked, environment in CHECKED.items()
                  for name in BUILDS}
         # Two at a time, one of which has a single thread.
         with ThreadPoolExecutor(2) as pool:
@@ -150,7 +157,7 @@ def main():
                 print(f'FAILED not all failures are found in what the tests print{mode}')
                 failed += 1
             if args.write:
-                names = [name for name, message in [*failures, *blocks[1]] if message.removeprefix('trap: ') == DOES_NOT]
+                names = [name for name, message in [*failures, *(found for _, failed_blocks in list(blocks.values())[:1] for found in failed_blocks)] if message.removeprefix('trap: ') == DOES_NOT]
                 with open(LIST, 'w', encoding='utf-8') as f:
                     f.write(HEAD + ''.join(f'{name}\n' for name in names))
                 args.write = False
@@ -158,8 +165,8 @@ def main():
             if problems and broken:
                 print(f'Connections that broke meanwhile, also those that a test breaks:\n{broken}', end='')
             failed += problems
-        if blocks:
-            failed += judge(' in blocks', *blocks, [name for name in listed() if is_block(name)])
+        for mode, found in blocks.items():
+            failed += judge(mode, *found, [name for name in listed() if is_block(name)])
     return 1 if failed else 0
 
 

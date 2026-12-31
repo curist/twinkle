@@ -3,8 +3,8 @@
 
     python3 tools/dates_mistakes.py [--compiler TWK] [--jobs N] [NAME ...]
 
-Each mistake is one change in a copy of these modules. The suites and the models of tools/library_check then use the copy, and each of the two has to
-notice it by itself. The texts of errors are an exception, which only the suites know. Without a mistake, both have to pass.
+Each mistake is one change in a copy of these modules. The tests and the models of tools/library_check then use the copy, and each of the two has to
+notice it by itself. The texts of errors are an exception, which only the tests know. Without a mistake, both have to pass.
 """
 import argparse
 import os
@@ -24,7 +24,7 @@ import run
 
 DATE, TIME, MOMENT, DIGITS, DAYS = 'date.tw', 'time_of_day.tw', 'timestamp.tw', 'date/digits.tw', 'date/weekday.tw'
 FILES = [DATE, TIME, MOMENT, DIGITS, DAYS]
-SUITES = ['stdlib_date_suite', 'stdlib_time_of_day_suite', 'stdlib_timestamp_suite']
+TESTS = [DATE, TIME, MOMENT]
 OUR_MODULES = re.compile(r'^use @std\.(date|time_of_day|timestamp)\b', re.M)
 ONLY_TEXT = object()
 
@@ -110,16 +110,15 @@ def of_the_copy(text):
 
 
 def write_project(folder):
-    """The modules, the suites and the program of the models, as a project in `folder`."""
+    """The modules, the tests and the program of the models, as a project in `folder`."""
     for name in FILES:
         os.makedirs(os.path.dirname(f'{folder}/{name}'), exist_ok=True)
         shutil.copy(f'{ROOT}/boot/stdlib/{name}', f'{folder}/{name}')
     open(f'{folder}/twinkle.toml', 'w').close()
-    for suite in SUITES:
-        with open(f'{ROOT}/boot/tests/suites/{suite}.tw', encoding='utf-8') as f, open(f'{folder}/{suite}.tw', 'w', encoding='utf-8') as out:
+    os.mkdir(f'{folder}/tests')
+    for name in TESTS:
+        with open(f'{ROOT}/boot/tests/library/{name}', encoding='utf-8') as f, open(f'{folder}/tests/{name}', 'w', encoding='utf-8') as out:
             out.write(of_the_copy(f.read()))
-    with open(f'{folder}/suites.tw', 'w') as f:
-        f.write('use @std.testing as runner\n' + ''.join(f'use {s}\n' for s in SUITES) + f'runner.run_all([{", ".join(f"{s}.suite()" for s in SUITES)}])\n')
 
 
 def model_cases(cases):
@@ -138,7 +137,7 @@ def main():
     wanted = {(str(n), str(i)): want for n, _, cases in entries for i, (_, want) in enumerate(cases)}
 
     def outcome(mistake):
-        """What the suites and the models say: 'passes', 'notices', or why they do not run."""
+        """What the tests and the models say: 'passes', 'notices', or why they do not run."""
         with tempfile.TemporaryDirectory() as folder:
             write_project(folder)
             with open(f'{folder}/models.tw', 'w', encoding='utf-8') as f:
@@ -152,14 +151,12 @@ def main():
                 with open(f'{folder}/{file}', 'w', encoding='utf-8') as f:
                     f.write(source.replace(text, instead))
 
-            def started(name):
-                return subprocess.run([args.compiler, 'run', f'{folder}/{name}.tw'], capture_output=True, text=True, errors='replace', timeout=600,
+            def started(*command):
+                return subprocess.run([args.compiler, *command], capture_output=True, text=True, errors='replace', timeout=600,
                                       env={**os.environ, 'NO_COLOR': '1'})
-            suites, compared = started('suites'), started('models')
-            total = re.search(r'^Ran \d+ tests: \d+ passed(, \d+ failed)?', suites.stdout, re.M)
-            # A failure outside of a task ends the run with its message and its place, which nobody overlooks.
-            stopped = suites.stderr.startswith('error: ') and '\n  at <script> ' in suites.stderr
-            first = 'notices' if stopped or total and total[1] else 'passes' if total else 'does not run: ' + (suites.stderr or suites.stdout)[-600:]
+            tests, compared = started('test', f'{folder}/tests'), started('run', f'{folder}/models.tw')
+            total = re.search(r'^Ran \d+ tests: \d+ passed(, \d+ failed)?', tests.stdout, re.M)
+            first = 'does not run: ' + (tests.stderr or tests.stdout)[-600:] if not total else 'notices' if total[1] else 'passes'
             got = {tuple(parts[:2]): parts[2] for line in compared.stdout.split('\n') if len(parts := line.split(' ', 2)) == 3}
             second = 'does not run: ' + compared.stderr[-600:] if compared.returncode or not got else 'passes' if got == wanted else 'notices'
             return [first, second]
@@ -169,10 +166,10 @@ def main():
     if outcome(None) != ['passes', 'passes']:
         sys.exit(f'without a mistake: {outcome(None)}')
     with ThreadPoolExecutor(args.jobs) as pool:
-        for mistake, (suites, compared) in zip(chosen, pool.map(outcome, chosen)):
-            right = suites == 'notices' and (compared == 'notices' or mistake[4:] == (ONLY_TEXT,) and compared == 'passes')
+        for mistake, (tests, compared) in zip(chosen, pool.map(outcome, chosen)):
+            right = tests == 'notices' and (compared == 'notices' or mistake[4:] == (ONLY_TEXT,) and compared == 'passes')
             failed += not right
-            print(f'{"ok" if right else "FAILED":7}{mistake[0]}' + ('' if right else f'\n  suites: {suites}\n  models: {compared}'), flush=True)
+            print(f'{"ok" if right else "FAILED":7}{mistake[0]}' + ('' if right else f'\n  tests: {tests}\n  models: {compared}'), flush=True)
     print(f'{len(chosen)} mistakes, {failed} not noticed as they should be')
     sys.exit(bool(failed))
 

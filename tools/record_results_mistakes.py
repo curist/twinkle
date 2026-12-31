@@ -18,14 +18,15 @@ version of a function takes a parameter by fields if it returns it.
 import sys
 
 sys.dont_write_bytecode = True
-from records_in_variables_mistakes import PASS, FACTS, main
+import compiler_mistakes
+from records_in_variables_mistakes import PASS, FACTS
 
 RESULTS = 'compiler/opt/record_results.tw'
 EMIT = 'compiler/codegen/emit/records.tw'
 LAYOUT = 'compiler/codegen/wasm_layout.tw'
 VERIFIER = 'compiler/backend/verify_slots.tw'
 
-SUITES = ['record_results_suite', 'backend_verify_suite', 'fixture_output_suite']
+SUITES = ['tests/programs/record_results.tw', 'backend_verify', 'fixture_output']
 
 # The look at a function finds that every record it returns is new.
 BLIND = (RESULTS, 'k.fits = k.fits and !k.held.whole.has(i)', 'k.fits = k.fits',
@@ -92,4 +93,4 @@ MISTAKES = [
 HARMLESS = [('the look takes every record for a new one', *BLIND)]
 
 if __name__ == '__main__':
-    sys.exit(main(__doc__, MISTAKES, SUITES, HARMLESS))
+    sys.exit(compiler_mistakes.main(__doc__, SUITES, MISTAKES, HARMLESS))

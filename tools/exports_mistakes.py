@@ -16,7 +16,16 @@ FINGERPRINT = 'compiler/query/fingerprint.tw'
 CYCLE = 'compiler/query/cycle_check.tw'
 UNIT = 'compiler/query/unit.tw'
 
-SUITES = ['exports', 'module_names', 'module_environment', 'query_diagnostics', 'cyclic_results', 'opaque_types', 'lsp_completion', 'modules_in_parts']
+SUITES = [
+    'exports',
+    'tests/programs/module_names.tw',
+    'tests/programs/module_environment.tw',
+    'query_diagnostics',
+    'tests/programs/cyclic_results.tw',
+    'opaque_types',
+    'lsp_completion',
+    'modules_in_parts',
+]
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
