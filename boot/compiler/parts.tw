@@ -95,6 +95,7 @@ fn do_runs(count: Int, work: fn(Int, Int) fn() Void) {
     fn(run) {
       finish := work(run * count / runs, (run + 1) * count / runs)
       done.update(fn(all) { all.set(run, finish).unwrap() })
+      fn() {}
     },
   )
   for finish in done.get() {
@@ -105,16 +106,43 @@ fn do_runs(count: Int, work: fn(Int, Int) fn() Void) {
 /// `f` of as many things as `needs` has entries. It gets the number of the thing, and the results of those that it needs, as `needs`
 /// has them. These have to be before it. A thing can start once they are finished, and with one task all are done in their order.
 pub fn after<R>(needs: Vector<Vector<Int>>, f: fn(Int, Vector<R>) R) Vector<R> {
+  after_with_rest(
+    needs,
+    fn(thing, found) {
+      (
+        f(thing, found),
+        fn() {
+          {}
+        },
+      )
+    },
+  ).map(fn(both) { both._0 })
+}
+
+/// Like `after`, for work of which others only need the first part. `f` gives the result of that, and the rest as a function. The
+/// task that called `f` calls it at once, but those that need the thing no longer wait. What the rest needs and nobody else does is
+/// only in that function, so it goes when the rest is done: no more things are in between than there are tasks.
+pub fn after_with_rest<R, S>(needs: Vector<Vector<Int>>, f: fn(Int, Vector<R>) (R, fn() S)) Vector<
+  (R, S),
+> {
   results: Cell<Vector<R?>> = Cell.new(Vector.make(needs.len(), .None))
+  rests: Cell<Vector<S?>> = Cell.new(Vector.make(needs.len(), .None))
   do_all(
     needs,
     fn(thing) {
       found := results.get()
-      result := f(thing, needs[thing].map(fn(other) { found[other].unwrap() }))
+      (result, rest) := f(thing, needs[thing].map(fn(other) { found[other].unwrap() }))
       results.update(fn(all) { all.set(thing, .Some(result)).unwrap() })
+      fn() {
+        done := rest()
+        rests.update(fn(all) { all.set(thing, .Some(done)).unwrap() })
+      }
     },
   )
-  results.get().map(fn(result) { result.unwrap() })
+  others := rests.get()
+  collect result, i in results.get() {
+    (result.unwrap(), others[i].unwrap())
+  }
 }
 
 /// What is wrong if a thing needs one that is not before it.
@@ -168,18 +196,19 @@ fn finish(p: Progress, users: Vector<Int>) Progress {
     p.ready = .sort_by(fn(a, b) { a.compare(b) })
   }
 
-  // The task that has finished it takes something as well.
+  // The task that has finished it still has the rest to do, so it takes none of them.
   p.to_wake = if p.unfinished == 0 {
     p.waiting
   } else {
-    p.waiting.min(p.ready.len() - 1).max(0)
+    p.waiting.min(p.ready.len())
   }
   p.waiting = p.waiting - p.to_wake
   p
 }
 
-// Calls `work` for each thing, after those that it needs. This does not depend on types either.
-fn do_all(needs: Vector<Vector<Int>>, work: fn(Int) Void) {
+// Calls `work` for each thing, after those that it needs, and then what that returns, for which nobody waits. This does not
+// depend on types either.
+fn do_all(needs: Vector<Vector<Int>>, work: fn(Int) fn() Void) {
   case misplaced(needs) {
     .Some(fault) => error("internal: ${fault}"),
     .None => {},
@@ -211,17 +240,21 @@ fn do_all(needs: Vector<Vector<Int>>, work: fn(Int) Void) {
   } else {
     .None
   }
+
+  // The rest of a thing ends with this function, and what it kept too.
+  do_one := fn(thing: Int) {
+    s.before_run(thing)
+    rest := work(thing)
+    for _ in 0..progress.update(fn(p) { p.finish(users[thing]) }).to_wake {
+      _ := wake.unwrap().send({})
+    }
+    rest()
+  }
   do_some := fn() {
     for true {
       now := progress.update(take)
       case now.taken {
-        .Some(thing) => {
-          s.before_run(thing)
-          work(thing)
-          for _ in 0..progress.update(fn(p) { p.finish(users[thing]) }).to_wake {
-            _ := wake.unwrap().send({})
-          }
-        },
+        .Some(thing) => do_one(thing),
         .None => {
           if now.unfinished == 0 {
             break

@@ -187,7 +187,7 @@ pub fn analyze_module(id: identity.SourceIdentity, base: ResolvedEnv, state: Ana
 /// What becomes of all that the check of a unit found. The environment of a module has all that it imports, so those of a
 /// whole program are larger than anything else about it. The analysis itself forgets them, and keeps only what other modules see.
 pub type Keeping<T> = .{
-  // Called as soon as the unit is checked. The unit may have errors.
+  // Called as soon as the unit is checked, while others already check those that import it. The unit may have errors.
   keep: fn(Unit, UnitResult) T,
   // What to put into the store of it.
   changes: fn(T) Vector<StoreChange>,
@@ -425,6 +425,11 @@ fn self_edge(edges: Dict<String, Vector<String>>, node: String) Bool {
 /// A unit, what the rest of the program needs of its check, and what whoever asked for the analysis keeps of it.
 type CheckedUnit<T> = .{ unit: Unit, found: Found, kept: T }
 
+/// What others need of the check of a unit.
+type SeenUnit = .{ unit: Unit, found: Found }
+
+type Kept<T> = .{ value: T, ms: Float }
+
 // A `UnitResult` without what only the unit itself needs.
 type Found = .{
   outcome: FoundOutcome,
@@ -454,15 +459,30 @@ type FinishedModule = .{
   env: ResolvedEnv?,
 }
 
-fn check_and_keep<T>(keeping: Keeping<T>, unit: Unit, entry: String) CheckedUnit<T> {
+/// The check of a unit, and what is to be done for whoever asked for the analysis, which no other unit needs.
+fn check_first<T>(keeping: Keeping<T>, unit: Unit, entry: String) (SeenUnit, fn() Kept<T>) {
   result := check_unit(unit)
+  (.{ unit, found: found_in(result, entry) }, fn() { keeping.kept_of(unit, result) })
+}
+
+fn kept_of<T>(keeping: Keeping<T>, unit: Unit, result: UnitResult) Kept<T> {
   t0 := time.now()
   keep := keeping.keep
-  kept := keep(unit, result)
-  if unit.timed {
-    result.spent.timings.lower = time.now() - t0
+  value := keep(unit, result)
+  .{ value, ms: time.now() - t0 }
+}
+
+fn with_kept<T>(seen: SeenUnit, kept: Kept<T>) CheckedUnit<T> {
+  found := seen.found
+  if seen.unit.timed {
+    found.spent.timings.lower = kept.ms
   }
-  .{ unit, found: found_in(result, entry), kept }
+  .{ unit: seen.unit, found, kept: kept.value }
+}
+
+fn check_and_keep<T>(keeping: Keeping<T>, unit: Unit, entry: String) CheckedUnit<T> {
+  (seen, rest) := keeping.check_first(unit, entry)
+  seen.with_kept(rest())
 }
 
 fn found_in(result: UnitResult, entry: String) Found {
@@ -534,18 +554,25 @@ fn check_units<T>(
 
     needed.remove(i).keys()
   }
-  parts.after(
+  checked := parts.after_with_rest(
     needs,
-    fn(i, imported) {
+    fn(i: Int, imported: Vector<SeenUnit?>) (SeenUnit?, fn() Kept<T>?) {
+      nothing := fn() Kept<T>? { .None }
+
       if state.is_outdated() {
-        return .None
+        return (.None, nothing)
       }
 
       members := units[i]
       interfaces: Dict<String, ModuleInterface> = Dict.new()
 
-      for checked in imported {
-        case (try checked).found.outcome {
+      for found in imported {
+        seen := case found {
+          .Some(seen) => seen,
+          .None => return (.None, nothing),
+        }
+
+        case seen.found.outcome {
           .Correct(finished) => {
             for m in finished {
               interfaces[m.interface.path] = m.interface
@@ -567,9 +594,21 @@ fn check_units<T>(
         timed: state.timed,
         note: fn(stage, canonical) { state.note_progress(stage, canonical) },
       }
-      .Some(keeping.check_and_keep(unit, entry))
+      (seen, rest) := keeping.check_first(unit, entry)
+      (
+        .Some(seen),
+        fn() Kept<T>? {
+          .Some(rest())
+        },
+      )
     },
   )
+  collect (seen, kept) in checked {
+    case (seen, kept) {
+      (.Some(seen), .Some(kept)) => .Some(seen.with_kept(kept)),
+      _ => .None,
+    }
+  }
 }
 
 /// Adds what the check of a unit found to the program. All units before it are there.

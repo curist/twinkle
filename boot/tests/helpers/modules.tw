@@ -1,7 +1,7 @@
 //! Programs of several small modules, analysed from their sources.
 
 use compiler.query.analyze
-use compiler.query.analyze.{AnalysisState, ModuleResult}
+use compiler.query.analyze.{AnalysisState, Keeping, ModuleResult}
 use compiler.query.cache.{Store}
 use compiler.query.diag_render
 use lib.source.identity
@@ -44,6 +44,19 @@ pub fn analyzed_until(
 /// Checks `main` as `twk check` does.
 pub fn check_only(files: Vector<(String, String)>) ModuleResult {
   analyze.check_module(main, programs.base_env, state_of(programs.prelude, files))
+}
+
+/// What `keeping` keeps of the units that `main` consists of. `checked` tells which modules are checked.
+pub fn kept_of<T>(files: Vector<(String, String)>, checked: fn(String) Void, keeping: Keeping<T>) Vector<
+  T,
+> {
+  state := state_of(programs.prelude, files).with_progress(fn(ev) {
+    case ev.stage {
+      .Resolving => checked(ev.module),
+      _ => {},
+    }
+  })
+  analyze.analyze_and_keep(main, programs.base_env, state, keeping).kept
 }
 
 main := identity.from_path("${folder}/main.tw")

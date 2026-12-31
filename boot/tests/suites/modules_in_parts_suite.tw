@@ -6,7 +6,9 @@ use @std.testing as runner
 
 use compiler.query.analyze.{ModuleResult}
 use tests.helpers.in_parts.{backwards, in_parts}
-use tests.helpers.modules.{analyzed, analyzed_after, analyzed_until, check_only, folder, messages}
+use tests.helpers.modules.{
+  analyzed, analyzed_after, analyzed_until, check_only, folder, kept_of, messages,
+}
 use tests.helpers.programs
 
 type Program = .{ name: String, files: Vector<(String, String)>, found: Vector<String> }
@@ -277,6 +279,42 @@ fn test_check_keeps_nothing() Result<Void, String> {
   .Ok
 }
 
+// A build lowers what was checked. Here, that waits for the check of a module which imports it, so with a task that did both
+// before others can go on, the run would stop with a deadlock.
+fn test_nobody_waits_for_what_is_kept() Result<Void, String> {
+  files := [("main", "use low\nprintln(low.one)\n"), ("low", "pub one := 1\n")]
+  for tasks in [2, 7] {
+    started: Channel<Void> = Channel.bounded(1)
+    kept := in_parts(
+      tasks,
+      fn() {
+        kept_of(
+          files,
+          fn(name) {
+            if path.stem(name) == "main" {
+              _ := started.send({})
+            }
+          },
+          .{
+            keep: fn(unit, _) {
+              name := path.stem(unit.members[0])
+              if name == "low" {
+                _ := started.recv()
+              }
+              name
+            },
+            changes: fn(_) {
+              []
+            },
+          },
+        )
+      },
+    )
+    try assert.equal(kept.filter(fn(name) { name == "low" or name == "main" }), ["low", "main"])
+  }
+  .Ok
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("modules in parts")
@@ -284,4 +322,5 @@ pub fn suite() runner.Suite {
     .test("an outdated check ends", test_outdated)
     .test("the messages", test_messages)
     .test("a check keeps nothing of a module", test_check_keeps_nothing)
+    .test("nobody waits for what is kept of a module", test_nobody_waits_for_what_is_kept)
 }
