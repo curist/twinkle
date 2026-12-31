@@ -30,6 +30,18 @@ So only marking is shared. All the rest stays with the thread that collects.
 There are no long chains. From the roots, no object is more than 384 steps away, and less than 0.1% are in steps with fewer than 64 objects. The threads hand over
 work a few hundred times in 14 million objects. So how that is done hardly matters, and the simplest way is good enough.
 
+## What it brought
+
+The compiler's own build, with eight tasks on ten cores. The machine was busy with other work, so these are the best of four runs, and rough:
+
+| | One thread marks | All that stand still |
+| --- | --- | --- |
+| All 12 collections | 1.7 s | 0.7 s |
+| The whole build | 4.3 s | 3.8 s |
+
+The largest heap alone is marked 4 times as fast with 4 threads and nearly 8 times with 8, see the table [below](#two-threads-find-the-same-object). A whole build has less, since at some collections only three to five
+threads stand still, and because starting and stopping counts more with the smaller heaps. With one task the build needs about 1% fewer instructions than before.
+
 ## How it works
 
 **One marker for each thread that marks** (`boot/collector/marker.tw`): a stack of objects whose references nobody has followed yet, and a short queue of those that the processor is
