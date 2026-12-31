@@ -1,5 +1,5 @@
-use @std.date
 use @std.proc
+use @std.time
 
 /// One thing to measure. `run` gets `size`, does the work and returns a checksum that depends on all of it.
 /// `ops` is how many operations that is, so that the time can be given for one operation.
@@ -14,7 +14,7 @@ measured_rounds := 20
 /// Give back `n` in a way that no compiler can look through, or it could do the work while compiling.
 /// The clock would have to be past the year 2286 for another result.
 pub fn hidden(n: Int) Int {
-  if date.now() > 10000000000000.0 {
+  if time.now() > 10000000000000.0 {
     return n + 1
   }
   n
@@ -66,9 +66,9 @@ fn run_one(b: Benchmark) {
   times: Vector<Float> = []
   for round in 1..warmup_rounds + measured_rounds {
     size := hidden(b.size)
-    start := date.now()
+    start := time.now()
     result := b.run(size)
-    elapsed := date.now() - start
+    elapsed := time.now() - start
     if result != checksum {
       error("${b.name}: checksum ${result} in round ${round}, ${checksum} before")
     }

@@ -3,7 +3,7 @@
 //!
 //! Each row is `form length<TAB>ms<TAB>checksum`, one row per repetition.
 
-use @std.date
+use @std.time
 
 fn append_only(n: Int) Int {
   xs: Vector<Int> = []
@@ -234,12 +234,12 @@ fn grown_shared_once(n: Int) Int {
 fn time(label: String, n: Int, f: fn(Int) Int) Void {
   rounds := 200000 / n
   for _ in 0..5 {
-    start := date.now()
+    start := time.now()
     x := 0
     for _ in 0..rounds {
       x = f(n)
     }
-    println("${label} ${n}\t${date.now() - start}\t${x}")
+    println("${label} ${n}\t${time.now() - start}\t${x}")
   }
 }
 

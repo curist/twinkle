@@ -23,7 +23,7 @@
 //! (record_alloc - record_shared) measures. If ALLOC dominates, the achievable win
 //! on the realistic `record_alloc` workload is small regardless of the trie savings.
 
-use @std.date
+use @std.time
 
 type Item = .{ a: Int, b: Int }
 
@@ -90,13 +90,13 @@ fn run(n: Int, k: Int) Void {
   wi := int_mutvec(1024, 1024)
   warm_guard := wa[0].a + ws[0].a + wi[0]
 
-  t0 := date.now()
+  t0 := time.now()
   ra := record_alloc(n, k)
-  t1 := date.now()
+  t1 := time.now()
   rs := record_shared(n, k)
-  t2 := date.now()
+  t2 := time.now()
   ii := int_mutvec(n, k)
-  t3 := date.now()
+  t3 := time.now()
 
   guard := ra[0].b + rs[0].a + ii[0] + warm_guard - warm_guard
   println("n=${n}  k=${k}")

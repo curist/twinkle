@@ -1,8 +1,10 @@
 """Functions that reach outside the program: files, standard streams, arguments, time. Python prepares the
 surroundings, and afterwards looks at what the program left there."""
 import os
+import re
 import subprocess
 import tempfile
+import time
 
 from check import LIMIT, limited, not_killed
 
@@ -12,15 +14,15 @@ TEXT = 'é 日本\n👍 \0end'
 
 PROGRAM = r'''
 use @std.buffer
-use @std.date
 use @std.fs
-use @std.io
 use @std.io.stdin
 use @std.io.stdout
 use @std.io.stderr
+use @std.http
 use @std.net
 use @std.proc
 use @std.time
+use @std.timestamp
 
 fn check(key: String, ok: Bool) { println("${key} ${ok}") }
 fn failed<T>(r: Result<T, fs.FsError>) String {
@@ -76,14 +78,12 @@ check("@std.proc.args", proc.args().drop_first() == ["one", "", "--two", "\u{e9}
 check("@std.proc.env", proc.env("LIBRARY_CHECK") == Option.Some("a=\u{e9}") and proc.env("LIBRARY_CHECK_NOT").is_none())
 check("@std.proc.cwd", proc.cwd().ends_with("work"))
 t0 := time.now()
-d0 := date.now()
 time.sleep(30)
 passed := time.now() - t0
 // A busy machine may take longer, but it must not be too short.
 check("@std.time.sleep", passed >= 29.0)
 check("@std.time.now", time.now() >= t0)
-check("@std.date.now", date.now() - d0 >= 29.0)
-check("@std.io.is_terminal", !io.is_terminal(.Stdin) and !io.is_terminal(.Stdout))
+println("now ${timestamp.now().to_unix_ms()}")
 check("@std.io.stdin.is_terminal", !stdin.is_terminal())
 check("@std.io.stdout.is_terminal", !stdout.is_terminal())
 check("@std.io.stderr.is_terminal", !stderr.is_terminal())
@@ -106,6 +106,25 @@ check("@std.net.read", came == data)
 l.stop()
 check("@std.net.accept", l.accept().is_none())
 check("@std.net.stop", net.connect("127.0.0.1", l.port(), 600000).is_err())
+options := http.on_port(0)
+check("@std.http.http.on_port", options == http.Options.{ host: "127.0.0.1", port: 0, max_body: 1048576, max_connections: 1000 })
+server := http.start(fn(req) { http.text("at ${req.path}") }, options).unwrap()
+client := net.connect("127.0.0.1", server.port(), 600000).unwrap()
+check("@std.http.port", client.write("GET /a HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n".utf8_bytes(), 600000).is_ok())
+answer: Vector<Byte> = []
+for true {
+  more := client.read(100, 600000).unwrap()
+  if more.len() == 0 { break }
+  answer = .concat(more)
+}
+client.close()
+check("@std.http.http.start", String.from_utf8(answer).unwrap().ends_with("at /a"))
+in_use := http.serve(fn(_) { http.text("") }, http.on_port(server.port()))
+check("@std.http.http.serve", in_use == .Err(http.ServeError.AddressInUse))
+check("@std.http.to_string", "${http.ServeError.AddressInUse}" == "the address is in use")
+server.stop()
+check("@std.http.wait", server.wait() == .AllDone)
+check("@std.http.stop", net.connect("127.0.0.1", server.port(), 600000).is_err())
 got: Vector<Byte> = stdin.read_timeout(5, 600000)
 check("@std.io.stdin.read_timeout", got.len() > 0 and got.len() <= 5)
 small := true
@@ -121,14 +140,11 @@ print("Io.print ${1}")
 println("")
 stdout.write_text("[${text}]")
 stdout.write_bytes([104, 105].map(fn(n) { Byte.from_int(n).unwrap() }))
-io.write_text(.Stdout, "[${text}]")
-io.write_bytes(.Stdout, "ho".utf8_bytes())
 println("|")
 eprint(1.5)
 eprintln([1, 2])
 stderr.write_text("\u{e9}")
 stderr.write_bytes("a".utf8_bytes())
-io.write_text(.Stderr, "b")
 proc.exit(7)
 '''
 
@@ -153,19 +169,23 @@ def check(compiler):
             not_killed(p.returncode, command)
             return p
 
+        before = time.time_ns() // 10**6
         p = run('p.tw', '--', 'one', '', '--two', 'é 3', input=DATA)
+        after = time.time_ns() // 10**6
         out = p.stdout.decode(errors='replace')
         seen = [line.rsplit(' ', 1) for line in out.split('\n') if line.startswith('@std')]
         yield from ((key, value == 'true') for key, value in seen)
         if '@std.io.stdin.eof' not in [key for key, _ in seen]:
             raise SystemExit('the program for files and streams stopped early:\n' + out + p.stderr.decode(errors='replace'))
+        now = re.search(r'^now (\d+)$', out, re.M)
+        yield '@std.timestamp.timestamp.now', before <= int(now[1]) <= after
         yield 'I/O.print', 'Io.print 1\n' in out
         yield 'I/O.println', 'Io.print 1\n' in out
         rest = out.split('Io.print 1\n')[-1]
-        for name in ('stdout.write_text', 'stdout.write_bytes', 'write_text', 'write_bytes'):
-            yield f'@std.io.{name}', rest == f'[{TEXT}]hi[{TEXT}]ho|\n'
+        for name in ('stdout.write_text', 'stdout.write_bytes'):
+            yield f'@std.io.{name}', rest == f'[{TEXT}]hi|\n'
         for name in ('I/O.eprint', 'I/O.eprintln', '@std.io.stderr.write_text', '@std.io.stderr.write_bytes'):
-            yield name, p.stderr.decode() == '1.5[1, 2]\néab'
+            yield name, p.stderr.decode() == '1.5[1, 2]\néa'
         yield '@std.proc.exit', p.returncode == 7
         for name, want in [('out_text', TEXT.encode()), ('out_bytes', DATA), ('out_buffer', DATA)]:
             with open(f'{work}/{name}', 'rb') as f:

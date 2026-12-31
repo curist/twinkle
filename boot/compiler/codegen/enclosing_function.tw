@@ -59,6 +59,7 @@ fn in_expr(w: Walk, expr: Expr) Walk {
   case expr.kind {
     .Closure(_, _, body) => {
       around := w.name
+
       // At its very first byte, the function around it makes it.
       w.found = .append(.{ at: expr.span.start + 1, name: "<closure>" })
       w.name = "<closure>"

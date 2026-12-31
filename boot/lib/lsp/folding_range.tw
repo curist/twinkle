@@ -3,8 +3,9 @@
 //! Converts internal FoldingRange list into an LSP FoldingRange JSON array.
 //! Only emits ranges that span more than one line.
 
+use @std.json
+
 use compiler.query.folding_range as query
-use lib.json
 use lib.text.line_index
 
 pub fn folding_range_response(results: Vector<query.FoldingRange>, index: line_index.LineIndex) json.Json {
@@ -31,19 +32,19 @@ pub fn folding_range_response(results: Vector<query.FoldingRange>, index: line_i
       continue
     }
 
-    fields: Vector<json.Field> = [
-      json.kv("startLine", .Int(start_pos.line)),
-      json.kv("endLine", .Int(end_line)),
+    fields: Vector<(String, json.Json)> = [
+      ("startLine", .Int(start_pos.line)),
+      ("endLine", .Int(end_line)),
     ]
 
     case result.kind {
-      .Imports => fields = .append(json.kv("kind", .Str("imports"))),
-      .Comment => fields = .append(json.kv("kind", .Str("comment"))),
+      .Imports => fields = .append(("kind", .Str("imports"))),
+      .Comment => fields = .append(("kind", .Str("comment"))),
       .Region => {},
     }
 
     items = .append(json.object(fields))
   }
 
-  json.array(items)
+  .Array(items)
 }

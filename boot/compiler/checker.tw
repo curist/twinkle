@@ -3,7 +3,7 @@
 //! Consumes ResolvedEnv + Module AST, produces TypeMap + diagnostics.
 //! InferCtx is threaded functionally through every call; updates use COW field mutation.
 
-use @std.date
+use @std.time
 
 use lib.source.diagnostics.{DiagKind, error_with_help, has_errors}
 use lib.source.rewrite
@@ -2977,7 +2977,7 @@ fn synth_call(
           bounds_r := check_instantiated_bounds(sig, inst.type_args, s, call_r.ctx, call_r.diags)
           out_ctx := bounds_r.ctx
             .note_use(callee.id, sig, inst.type_args)
-            .maybe_inherent_rewrite(call_span, name, name, inst.params, args)
+            .maybe_inherent_rewrite(call_span, sig, name, inst.params, args)
           .{ ty: call_r.ty, ctx: out_ctx, diags: bounds_r.diags }
         },
         .None => synth_call_general(callee, args, call_id, s, clean_ctx, diags, call_expected),
@@ -3139,26 +3139,34 @@ fn method_owner_name(base_ty: MonoType, env: ResolvedEnv) String? {
   }
 }
 
-/// Rewrite R1: if `ctx.lint_mode` and the free-function call could be written in
-/// receiver-method form resolving to the *same* function, record a rewrite.
+/// Rewrite R1: if `ctx.lint_mode` and the call of a function of another module could be
+/// written in receiver-method form resolving to the *same* function, record a rewrite.
+/// A method needs no import and no name of a module, which is no gain within a module.
 /// `params`/`args` are the resolved call's parameters and argument expressions;
 /// `call_span` covers the whole call, without parentheses around it. Fails
-/// closed — no rewrite unless the inherent form provably maps to `fn_name` and
+/// closed — no rewrite unless the inherent form provably maps to `sig` and
 /// the receiver is postfix-atomic.
 fn maybe_inherent_rewrite(
   ctx: InferCtx,
   call_span: Span,
-  method: String,
-  fn_name: String,
+  sig: FunctionSig,
+  called_as: String,
   params: Vector<MonoType>,
   args: Vector<Expr>,
 ) InferCtx {
   if !ctx.lint_mode or args.len() < 1 or params.len() < 1 {
     return ctx
   }
+  method := case name_elsewhere(ctx.env, sig, called_as) {
+    .Some(n) => n,
+    .None => return ctx,
+  }
+  if makes_a_value(method) {
+    return ctx
+  }
 
   resolves := case resolve_method_func_name(params[0], method, ctx.env) {
-    .Some(n) => n == fn_name,
+    .Some(n) => n == sig.name,
     .None => false,
   }
 
@@ -3195,6 +3203,26 @@ fn maybe_inherent_rewrite(
   })
   ctx.rewrites = .append(rw)
   ctx
+}
+
+// The name of a function in its own module without that of an extern block, if it is another module than this. An import can give it another
+// name here.
+fn name_elsewhere(env: ResolvedEnv, sig: FunctionSig, called_as: String) String? {
+  name := case env.lookup_function_origin(sig.name) {
+    .Some(origin) => origin.func_name,
+    // Functions of this module have no origin, and neither have builtins, which are always called with their type: `String.len(s)`.
+    .None => if sig.extern_module.is_some() or !called_as.contains(".") {
+      return .None
+    } else {
+      called_as
+    },
+  }
+  name.split(".").last()
+}
+
+// Whether a function of this name makes a new value out of its argument, which then is no receiver: `parser.new(limits)`.
+fn makes_a_value(name: String) Bool {
+  name == "new" or name == "from" or name.starts_with("from_")
 }
 
 /// Lint L2: flag a statement-position expression whose value is a `Result` or
@@ -3522,7 +3550,7 @@ fn try_synth_module_qualified_call(
   bounds_r := check_instantiated_bounds(sig, inst.type_args, callee_span, call_r.ctx, call_r.diags)
   out_ctx := bounds_r.ctx
     .note_use(callee_id, sig, inst.type_args)
-    .maybe_inherent_rewrite(call_span, method_name, fn_name, inst.params, args)
+    .maybe_inherent_rewrite(call_span, sig, "${type_name}.${method_name}", inst.params, args)
   .Some(.{ ty: call_r.ty, ctx: out_ctx, diags: bounds_r.diags })
 }
 
@@ -10154,10 +10182,10 @@ fn open_type_in(d: DiagKind) (Span, MonoType)? {
 /// A statement needs the types that it uses by then, from the statements before it. The bodies
 /// decide what is still open after the last one.
 pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
-  // Pass-boundary timestamps. Always sampled — six date.now() calls per module is
+  // Pass-boundary timestamps. Always sampled — six time.now() calls per module is
   // negligible — and folded into CheckTiming below; the frontend driver only reads
   // it on cache misses when TWINKLE_TIMINGS is set.
-  t0 := date.now()
+  t0 := time.now()
   ctx := empty_ctx(env, collect_module_aliases(module), lint_mode)
 
   // Give every unannotated function a fresh meta-var return type. Its
@@ -10210,11 +10238,11 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     )
   }
 
-  t_setup := date.now()
+  t_setup := time.now()
 
   top_level := check_top_level(module, ctx)
   ctx = top_level.ctx
-  t_toplevel := date.now()
+  t_toplevel := time.now()
 
   // The statements are checked with every constraint that is in `ctx`, so their errors stand.
   // A body can need a type that only a later body tells. The bodies are then checked again,
@@ -10251,7 +10279,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   }
 
   ctx = bodies.ctx
-  t_bodies := date.now()
+  t_bodies := time.now()
 
   // An operator in a function can be what tells the type.
   told := if top_level.unknown.len() > 0 {
@@ -10422,7 +10450,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     }
   }
 
-  t_end := date.now()
+  t_end := time.now()
 
   // Without open types at top level, each of these errors has its own reason.
   if settled.diags.len() > 0 or unknown.len() > 0 {

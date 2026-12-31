@@ -146,7 +146,7 @@ fn strip_ansi(s: String) String {
     } else if c == 27 {
       in_escape = true
     } else {
-      case String.from_char_code(c) {
+      case String.from_byte(ch) {
         .Some(x) => out = .concat(x),
         .None => {},
       }

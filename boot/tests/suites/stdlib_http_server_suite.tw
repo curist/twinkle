@@ -1,0 +1,472 @@
+//! `@std.http.server`: which clients it takes, and how it stops. The test hands over the clients, and says how much time there is.
+
+use @std.http.connection.{Connection, Limits}
+use @std.http.server
+use @std.http.server.{Host, Server}
+use @std.http
+use @std.http.{Handler, Shutdown}
+use @std.net
+use @std.net.{Conn, NetError}
+use @std.testing.assert as assert
+use @std.testing as runner
+use @std.timestamp
+
+request := "GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n"
+
+fn limits(connections: Int) Limits {
+  .{
+    head: 500,
+    body: 500,
+    connections,
+    idle_ms: 5000,
+    request_ms: 1000,
+    write_ms: 700,
+    refused_ms: 300,
+    refused_bytes: 1000,
+    stop_ms: 9000,
+  }
+}
+
+type World = .{
+  coming: Channel<Connection>,
+  // How long the server can sleep. Whoever wants more waits until the end of the test.
+  time_left: Cell<Int>,
+  end: Channel<Bool>,
+  logged: Cell<Vector<String>>,
+}
+
+fn world(time: Int) World {
+  .{ coming: Channel.new(), time_left: Cell.new(time), end: Channel.new(), logged: Cell.new([]) }
+}
+
+fn host(w: World) Host {
+  .{
+    accept: fn() { w.coming.recv() },
+    stop: fn() { w.coming.close() },
+    now: fn() { 0.0 },
+    date: fn() { "today" },
+    sleep: fn(ms) {
+      if w.time_left.update(fn(t) { t - ms }) < 0 {
+        _ := w.end.recv()
+      }
+    },
+    log: fn(line) {
+      _ := w.logged.update(fn(all) { all.append(line) })
+    },
+  }
+}
+
+// A client that asks once, does `before` first, and tells what it got.
+fn asking(before: fn() Void, answers: Channel<String>) Connection {
+  got: Cell<String> = Cell.new("")
+  .{
+    read: fn(_, _) {
+      before()
+      .Ok(request.utf8_bytes())
+    },
+    write: fn(bytes, _) {
+      _ := got.update(fn(all) { all.concat(String.from_utf8(bytes).unwrap()) })
+      .Ok
+    },
+    close: fn() {
+      _ := answers.send(got.get())
+    },
+  }
+}
+
+// One that never asks, and says when the server waits for it.
+fn silent_client(reads: Channel<Bool>) Connection {
+  closed: Channel<Bool> = Channel.new()
+  .{
+    read: fn(_, _) {
+      _ := reads.send(true)
+      _ := closed.recv()
+      .Err(NetError.Closed)
+    },
+    write: fn(_, _) { .Ok },
+    close: fn() { closed.close() },
+  }
+}
+
+// Nothing here takes that long.
+far := 600000
+
+// Runs `work` with the port of a server.
+fn with_server(app: Handler, work: fn(Int) Result<Void, String>) Result<Void, String> {
+  s := http.start(app, http.on_port(0)).unwrap()
+  result := work(s.port())
+  s.stop()
+  left := s.wait()
+  try result
+  assert.equal(left, .AllDone)
+}
+
+fn open(port: Int) Conn {
+  net.connect("127.0.0.1", port, far).unwrap()
+}
+
+fn say(c: Conn, text: String) Void {
+  c.write(text.utf8_bytes(), far).unwrap()
+}
+
+// Reads until all of this has come, and gives everything.
+fn read_to(c: Conn, end: String) String {
+  all := ""
+  for !all.ends_with(end) {
+    more := c.read(65536, far).unwrap()
+    if more.is_empty() {
+      error("the end came after: ${all}")
+    }
+    all = .concat(String.from_utf8(more).unwrap())
+  }
+  all
+}
+
+fn body_of(answer: String) String {
+  answer.split("\r\n\r\n").last().unwrap()
+}
+
+fn hello(_: http.Request) http.Response {
+  http.text("hello")
+}
+
+fn left_after_stop(w: World, s: Server) Shutdown {
+  s.stop()
+  left := s.wait()
+  w.end.close()
+  left
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("@std.http.server")
+    .test(
+      "clients do not wait for each other",
+      fn() {
+        w := world(0)
+        s := server.start_on(hello, w.host(), limits(10))
+        answers: Channel<String> = Channel.bounded(9)
+        second: Channel<Bool> = Channel.new()
+
+        // The first one asks only after the second one has.
+        _ := w.coming.send(
+          asking(
+            fn() {
+              _ := second.recv()
+            },
+            answers,
+          ),
+        )
+        _ := w.coming.send(asking(fn() { second.close() }, answers))
+        try assert.equal(body_of(answers.recv().unwrap()), "hello")
+        try assert.equal(body_of(answers.recv().unwrap()), "hello")
+        try assert.equal(left_after_stop(w, s), .AllDone)
+        .Ok
+      },
+    )
+    .test(
+      "no more clients than the limit, and the next one when one has gone",
+      fn() {
+        w := world(0)
+        open := Cell.new(0)
+        most := Cell.new(0)
+        answers: Channel<String> = Channel.bounded(99)
+        h := w.host()
+        h.accept = fn() {
+          case w.coming.recv() {
+            .Some(c) => {
+              n := open.update(fn(n) { n + 1 })
+              _ := most.update(fn(m) { m.max(n) })
+              closes := Cell.new(0)
+              c.close = fn() {
+                // A second time does nothing, as in `@std.net`.
+                if closes.update(fn(n) { n + 1 }) == 1 {
+                  _ := open.update(fn(n) { n - 1 })
+                }
+              }
+              .Some(c)
+            },
+            .None => .None,
+          }
+        }
+        s := server.start_on(hello, h, limits(3))
+
+        // The clients of a group ask when all of the group are there. Each group is as large as the limit.
+        for _ in 0..4 {
+          there: Channel<Bool> = Channel.new()
+          all: Channel<Bool> = Channel.new()
+          for _ in 0..3 {
+            before := fn() {
+              _ := there.send(true)
+              _ := all.recv()
+            }
+            _ := w.coming.send(asking(before, answers))
+          }
+          for _ in 0..3 {
+            _ := there.recv()
+          }
+          all.close()
+        }
+        try assert.equal(left_after_stop(w, s), .AllDone)
+        try assert.equal(open.get(), 0)
+        try assert.equal(most.get(), 3)
+        .Ok
+      },
+    )
+    .test(
+      "a server that stops waits for a request that it works on",
+      fn() {
+        w := world(0)
+        begun: Channel<Bool> = Channel.new()
+        go_on: Channel<Bool> = Channel.new()
+        app: Handler = fn(_) {
+          _ := begun.send(true)
+          _ := go_on.recv()
+          http.text("done")
+        }
+        s := server.start_on(app, w.host(), limits(10))
+        answers: Channel<String> = Channel.bounded(9)
+        _ := w.coming.send(asking(fn() {}, answers))
+        _ := begun.recv()
+        s.stop()
+        try assert.is_true(w.coming.send(asking(fn() {}, answers)).is_err())
+        go_on.close()
+        try assert.equal(left_after_stop(w, s), .AllDone)
+        try assert.equal(body_of(answers.recv().unwrap()), "done")
+        .Ok
+      },
+    )
+    .test(
+      "a server that is full can stop",
+      fn() {
+        w := world(0)
+        s := server.start_on(hello, w.host(), limits(1))
+        reads: Channel<Bool> = Channel.new()
+        silent := silent_client(reads)
+        _ := w.coming.send(silent)
+        _ := reads.recv()
+        try assert.equal(left_after_stop(w, s), .AllDone)
+        .Ok
+      },
+    )
+    .test(
+      "a server that stops does not wait for a client that takes a stream slowly",
+      fn() {
+        w := world(0)
+        writes: Channel<Bool> = Channel.new()
+        closed: Channel<Bool> = Channel.new()
+        slow := asking(fn() {}, Channel.bounded(9))
+        slow.write = fn(bytes, _) {
+          if String.from_utf8(bytes).unwrap().starts_with("HTTP/") {
+            return .Ok
+          }
+          _ := writes.send(true)
+          _ := closed.recv()
+          .Err(NetError.Closed)
+        }
+        slow.close = fn() { closed.close() }
+        endless: Handler = fn(_) {
+          http.stream(
+            "t/x",
+            fn(out) {
+              for out.send(['a']).is_ok() {}
+            },
+          )
+        }
+        s := server.start_on(endless, w.host(), limits(10))
+        _ := w.coming.send(slow)
+        _ := writes.recv()
+        try assert.equal(left_after_stop(w, s), .AllDone)
+        .Ok
+      },
+    )
+    .test(
+      "when the time is over, connections end, and the server says how much of the app still runs",
+      fn() {
+        w := world(1000000)
+        writes: Channel<Bool> = Channel.new()
+        closed: Channel<Bool> = Channel.new()
+        slow := asking(fn() {}, Channel.bounded(9))
+        slow.write = fn(_, _) {
+          _ := writes.send(true)
+          _ := closed.recv()
+          .Err(NetError.Closed)
+        }
+        slow.close = fn() { closed.close() }
+        s := server.start_on(hello, w.host(), limits(10))
+        _ := w.coming.send(slow)
+        _ := writes.recv()
+        try assert.equal(left_after_stop(w, s), .AllDone)
+        _ := closed.recv()
+
+        // Nothing can end a handler from outside.
+        w = world(1000000)
+        begun: Channel<Bool> = Channel.new()
+        go_on: Channel<Bool> = Channel.new()
+        app: Handler = fn(_) {
+          _ := begun.send(true)
+          _ := go_on.recv()
+          http.from_status(.Ok)
+        }
+        s = server.start_on(app, w.host(), limits(10))
+        _ := w.coming.send(asking(fn() {}, Channel.bounded(9)))
+        _ := begun.recv()
+        try assert.equal(left_after_stop(w, s), .StillRunning(1))
+        go_on.close()
+        .Ok
+      },
+    )
+    .test(
+      "a server that has ended does not keep the program running until the time to stop is over",
+      fn() {
+        w := world(0)
+        sleeps := Cell.new(0)
+        sleeps_now: Channel<Bool> = Channel.new()
+        wake: Channel<Bool> = Channel.new()
+        h := w.host()
+        h.sleep = fn(_) {
+          _ := sleeps.update(fn(n) { n + 1 })
+          _ := sleeps_now.send(true)
+          _ := wake.recv()
+        }
+        begun: Channel<Bool> = Channel.new()
+        go_on: Channel<Bool> = Channel.new()
+        app: Handler = fn(_) {
+          _ := begun.send(true)
+          _ := go_on.recv()
+          http.from_status(.Ok)
+        }
+        s := server.start_on(app, h, limits(10))
+        _ := w.coming.send(asking(fn() {}, Channel.bounded(9)))
+        _ := begun.recv()
+        s.stop()
+
+        // The server has to look at the time while the handler works, and not after that.
+        _ := sleeps_now.recv()
+        go_on.close()
+        try assert.equal(s.wait(), .AllDone)
+        sleeps_now.close()
+        wake.close()
+
+        // Each sleep ends at once now, so the task that sleeps goes on to its end when it has its turn.
+        Task.yield()
+        assert.equal(sleeps.get(), 1)
+      },
+    )
+    .test(
+      "how a server ended is a text for messages",
+      fn() {
+        try assert.equal(Shutdown.AllDone.to_string(), "all handlers and streams are done")
+        try assert.equal(Shutdown.StillRunning(1).to_string(), "1 handler or stream still runs")
+        assert.equal("${Shutdown.StillRunning(2)}", "2 handlers or streams still run")
+      },
+    )
+    .test(
+      "a server whose listener fails ends as one that stops",
+      fn() {
+        w := world(0)
+        s := server.start_on(hello, w.host(), limits(10))
+        reads: Channel<Bool> = Channel.new()
+        _ := w.coming.send(silent_client(reads))
+        _ := reads.recv()
+        w.coming.close()
+        try assert.equal(s.wait(), .AllDone)
+        w.end.close()
+        .Ok
+      },
+    )
+    .test(
+      "a client that keeps its connection, through a socket",
+      fn() {
+        app: Handler = fn(req) {
+          if req.path == "/mistake" {
+            error("this one is part of a test")
+          }
+          http.text("${req.path} ${req.body_text().unwrap()}.")
+        }
+        with_server(
+          app,
+          fn(port) {
+            c := open(port)
+            say(c, "GET /a HTTP/1.1\r\nHost: h\r\n\r\n")
+            answer := read_to(c, "/a .")
+            try assert.str_starts_with(answer, "HTTP/1.1 200 OK\r\n")
+
+            // The server has the real clock here, so all that a test can know is the form.
+            try assert.is_ok(timestamp.parse_http(answer.split("\r\nDate: ")[1].split("\r\n")[0]))
+            say(c, "POST /b HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhe")
+            say(c, "llo")
+            _ := read_to(c, "/b hello.")
+            say(c, "GET /c HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
+            _ := read_to(c, "/c .")
+            try assert.equal(c.read(1, far), .Ok([]))
+            c.close()
+            .Ok
+          },
+        )
+      },
+    )
+    .test(
+      "a stream reaches the client piece by piece, and ends when the client leaves",
+      fn() {
+        go_on: Channel<Bool> = Channel.new()
+        ended: Channel<Bool> = Channel.bounded(1)
+        app: Handler = fn(_) {
+          http.stream(
+            "text/plain",
+            fn(out) {
+              _ := out.send("first".utf8_bytes())
+
+              // Until the client has read it.
+              _ := go_on.recv()
+              for out.send(Vector.make(1000, 'x')).is_ok() {}
+              _ := ended.send(true)
+            },
+          )
+        }
+        with_server(
+          app,
+          fn(port) {
+            c := open(port)
+            say(c, "GET / HTTP/1.1\r\nHost: h\r\n\r\n")
+            _ := read_to(c, "5\r\nfirst\r\n")
+            go_on.close()
+            _ := read_to(c, "x\r\n")
+            c.close()
+            assert.equal(ended.recv(), .Some(true))
+          },
+        )
+      },
+    )
+    .test(
+      "a server stops with clients that say nothing",
+      fn() {
+        s := http.start(hello, http.on_port(0)).unwrap()
+        c := open(s.port())
+        say(c, "GET / HTTP/1.1\r\nHost: h\r\n\r\n")
+        _ := read_to(c, "hello")
+        s.stop()
+        try assert.equal(s.wait(), .AllDone)
+        c.close()
+        try assert.is_err(net.connect("127.0.0.1", s.port(), far))
+        .Ok
+      },
+    )
+    .test(
+      "a server that cannot listen says why",
+      fn() {
+        with_server(
+          hello,
+          fn(port) {
+            case http.serve(hello, http.on_port(port)) {
+              .Ok(_) => .Err("two servers on one port"),
+              .Err(e) => {
+                try assert.equal(e, .AddressInUse)
+                assert.equal("${e}", "the address is in use")
+              },
+            }
+          },
+        )
+      },
+    )
+}

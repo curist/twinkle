@@ -21,7 +21,7 @@
 //! Dict: build = W inserts, fork = M persistent sets (structural sharing), read =
 //! hash+traverse. Guards match array-vs-dict per phase (correctness self-check).
 
-use @std.date
+use @std.time
 
 // Sparse, ascending keys so the array read genuinely binary-searches (not index).
 fn key_of(i: Int) Int {
@@ -185,29 +185,29 @@ fn ms(a: Float, b: Float) Float {
 }
 
 fn run_build(w: Int, iters: Int) Void {
-  t0 := date.now()
+  t0 := time.now()
   g1 := build_dict(w, iters)
-  t1 := date.now()
+  t1 := time.now()
   g2 := build_array(w, iters)
-  t2 := date.now()
+  t2 := time.now()
   println("  BUILD  dict=${ms(t0, t1)}ms  array=${ms(t1, t2)}ms  (g ${g1}/${g2})")
 }
 
 fn run_read(w: Int, iters: Int) Void {
-  t0 := date.now()
+  t0 := time.now()
   g1 := read_dict(w, iters)
-  t1 := date.now()
+  t1 := time.now()
   g2 := read_array(w, iters)
-  t2 := date.now()
+  t2 := time.now()
   println("  READ   dict=${ms(t0, t1)}ms  array=${ms(t1, t2)}ms  (g ${g1}/${g2})")
 }
 
 fn run_merge(w: Int, m: Int, iters: Int) Void {
-  t0 := date.now()
+  t0 := time.now()
   g1 := merge_dict(w, m, iters)
-  t1 := date.now()
+  t1 := time.now()
   g2 := merge_array(w, m, iters)
-  t2 := date.now()
+  t2 := time.now()
   ratio := m * 100 / w
   println(
     "  MERGE  M=${m} (M/W=${ratio}%)  dict=${ms(t0, t1)}ms  array=${ms(t1, t2)}ms  (g ${g1}/${g2})",

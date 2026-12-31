@@ -73,7 +73,8 @@ uses, are read on request, and parsed if they have the name.
   `Shape.Circle`, or only the latter if the file can name the type.
 * An import of the same module is extended. Otherwise a line goes where the formatter keeps it.
 * `use .sibling` or the full path: as the file does it, otherwise as most of the project does.
-* The order: modules that the file imports, then by how many import them, then the same folder.
+* The order: modules that the file imports, then the project before the library, then by how many import them, then the same
+  folder.
 
 Not offered: functions of `extern` blocks, private names, names that the file has already, targets of an
 assignment, and internal modules of the library.

@@ -1,7 +1,7 @@
+use @std.json
 use @std.testing.assert
 use @std.testing as runner
 
-use lib.json
 use lib.lsp.server_core
 use tests.helpers.disk_project
 use tests.helpers.quick_fixes
@@ -209,7 +209,7 @@ fn test_only_for_the_checked_text() Void!String {
 fn test_range_and_kinds() Void!String {
   text := "type T = { A, B }\nfn f(t: T) Int { case t { .A => 1 } }\nx := 1\n"
   state := quick_fixes.server_with([("main.tw", text)])
-  count := fn(line: Int, character: Int, context: Vector<json.Field>) {
+  count := fn(line: Int, character: Int, context: Vector<(String, json.Json)>) {
     at := quick_fixes.position(line, character)
     quick_fixes
       .request(state, quick_fixes.uri_of("main.tw"), at, at, context)
@@ -218,7 +218,7 @@ fn test_range_and_kinds() Void!String {
   try assert.equal(try count(1, 20, []), 1)
   try assert.equal(try count(2, 0, []), 0)
   only := fn(kinds: Vector<String>) {
-    count(1, 20, [json.kv("only", json.array(kinds.map(fn(k) { json.Json.Str(k) })))])
+    count(1, 20, [("only", .Array(kinds.map(fn(k) { json.Json.Str(k) })))])
   }
   try assert.equal(try only(["quickfix"]), 1)
   try assert.equal(try only([""]), 1)
@@ -228,19 +228,23 @@ fn test_range_and_kinds() Void!String {
 
   // An editor can ask for what is on the line of the cursor, with a range beside it.
   range := json.object([
-    json.kv("start", quick_fixes.position(1, 17)),
-    json.kv("end", quick_fixes.position(1, 35)),
+    ("start", quick_fixes.position(1, 17)),
+    ("end", quick_fixes.position(1, 35)),
   ])
-  named := json.object([json.kv("range", range), json.kv("message", .Str("non-exhaustive match"))])
-  try assert.equal(try count(1, 2, [json.kv("diagnostics", json.array([]))]), 0)
-  assert.equal(try count(1, 2, [json.kv("diagnostics", json.array([named]))]), 1)
+  named := json.object([("range", range), ("message", .Str("non-exhaustive match"))])
+  try assert.equal(try count(1, 2, [("diagnostics", .Array([]))]), 0)
+  assert.equal(try count(1, 2, [("diagnostics", .Array([named]))]), 1)
 }
 
 fn test_unused_import() Void!String {
-  library := ("shapes.tw", "${shapes}pub fn area(s: Shape) Int { 1 }\n")
+  library := ("shapes.tw", "${shapes}pub fn area_of(s: Shape) Int { 1 }\n")
 
   for (main, at, expected) in [
-    ("use shapes.{Shape, area}\nx := area(.Dot)\n", "Shape", "use shapes.{area}\nx := area(.Dot)\n"),
+    (
+      "use shapes.{Shape, area_of}\nx := area_of(.Dot)\n",
+      "Shape",
+      "use shapes.{area_of}\nx := area_of(.Dot)\n",
+    ),
     (
       "use @std.path\nuse shapes\nx := path.join(\"a\", \"b\")\n",
       "use shapes",
@@ -268,18 +272,18 @@ fn test_unused_import() Void!String {
 fn test_one_of_several_unused_imports() Void!String {
   library := (
     "shapes.tw",
-    "${shapes}pub fn area(s: Shape) Int { 1 }\npub fn size(s: Shape) Int { 2 }\n",
+    "${shapes}pub fn area_of(s: Shape) Int { 1 }\npub fn size(s: Shape) Int { 2 }\n",
   )
 
   for (names, at, one, all) in [
-    ("Shape, area, size", "area", "use shapes.{Shape, size}\n", "use shapes.{size}\n"),
+    ("Shape, area_of, size", "area_of", "use shapes.{Shape, size}\n", "use shapes.{size}\n"),
     (
-      "Shape as S, area as a, size",
+      "Shape as S, area_of as a, size",
       "Shape",
-      "use shapes.{area as a, size}\n",
+      "use shapes.{area_of as a, size}\n",
       "use shapes.{size}\n",
     ),
-    ("Shape, area", "area", "use shapes.{Shape}\n", ""),
+    ("Shape, area_of", "area_of", "use shapes.{Shape}\n", ""),
   ] {
     rest := if names.contains("size") {
       "x := size(.Dot)\n"
@@ -312,7 +316,7 @@ fn test_no_fix() Void!String {
 }
 
 // ── Imports ─────────────────────────────────────────────────────────
-library := "${shapes}pub type Point = .{ x: Int, y: Int }\n\npub type Pair<T> = .{ a: T, b: T }\n\npub fn area(s: Shape) Float {\n  1.0\n}\n\npub limit := 3\n\nfn hidden() Int {\n  1\n}\n\ntype Inner = .{ x: Int }\n"
+library := "${shapes}pub type Point = .{ x: Int, y: Int }\n\npub type Pair<T> = .{ a: T, b: T }\n\npub fn area_of(s: Shape) Float {\n  1.0\n}\n\npub limit := 3\n\nfn hidden() Int {\n  1\n}\n\ntype Inner = .{ x: Int }\n"
 
 fn titles(found: Vector<Offered>) Vector<String> {
   found.map(fn(a) { a.title })
@@ -353,7 +357,12 @@ fn imported(text: String, at: String) Offered!String {
 
 fn test_what_can_be_imported() Void!String {
   for (text, at, title, import) in [
-    ("x := area(.Dot)\n", "area", "import `area` from `lib.shapes`", "use lib.shapes.{area}"),
+    (
+      "x := area_of(.Dot)\n",
+      "area_of",
+      "import `area_of` from `lib.shapes`",
+      "use lib.shapes.{area_of}",
+    ),
     (
       "x := [1].map(fn(n) { n + limit })\n",
       "limit",
@@ -386,16 +395,16 @@ fn test_what_can_be_imported() Void!String {
       "import `Shape` from `lib.shapes`",
       "use lib.shapes.{Shape}",
     ),
-    ("x := shapes.area(.Dot)\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
+    ("x := shapes.area_of(.Dot)\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
     ("x := shapes.Shape.Dot\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
     ("fn f(s: shapes.Shape) {}\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
     ("x := shapes.Point.{ x: 1, y: 2 }\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
     ("x := path.join(\"a\", \"b\")\n", "path", "import `@std.path`", "use @std.path"),
     (
-      "x := \"🙂\${area(.Dot)}\"\n",
-      "area",
-      "import `area` from `lib.shapes`",
-      "use lib.shapes.{area}",
+      "x := \"🙂\${area_of(.Dot)}\"\n",
+      "area_of",
+      "import `area_of` from `lib.shapes`",
+      "use lib.shapes.{area_of}",
     ),
   ] {
     action := try imported(text, at)
@@ -483,43 +492,43 @@ fn test_not_offered() Void!String {
 }
 
 fn test_place() Void!String {
-  code := "\nx := area(.Dot)\n"
+  code := "\nx := area_of(.Dot)\n"
 
   // Among other imports, which make the file use what they import.
   for (before, after) in [
-    ("//! About this file.\n", "//! About this file.\n\nuse lib.shapes.{area}\n"),
+    ("//! About this file.\n", "//! About this file.\n\nuse lib.shapes.{area_of}\n"),
     (
       "//! About this file.\n\n/// About `f`.\nfn f() {}\n",
-      "//! About this file.\n\nuse lib.shapes.{area}\n\n/// About `f`.\nfn f() {}\n",
+      "//! About this file.\n\nuse lib.shapes.{area_of}\n\n/// About `f`.\nfn f() {}\n",
     ),
-    ("/// About `f`.\nfn f() {}\n", "use lib.shapes.{area}\n\n/// About `f`.\nfn f() {}\n"),
+    ("/// About `f`.\nfn f() {}\n", "use lib.shapes.{area_of}\n\n/// About `f`.\nfn f() {}\n"),
     (
       "use @std.path // note\n\np := path.stem(\"a\")\n",
-      "use @std.path // note\n\nuse lib.shapes.{area}\n\np := path.stem(\"a\")\n",
+      "use @std.path // note\n\nuse lib.shapes.{area_of}\n\np := path.stem(\"a\")\n",
     ),
     (
       "use lib.a\nuse lib.z\n\np := a.v + z.v\n",
-      "use lib.a\nuse lib.shapes.{area}\nuse lib.z\n\np := a.v + z.v\n",
+      "use lib.a\nuse lib.shapes.{area_of}\nuse lib.z\n\np := a.v + z.v\n",
     ),
     (
       "use @std.path\n\nuse .other\n\np := path.stem(other.t)\n",
-      "use @std.path\n\nuse lib.shapes.{area}\n\nuse .other\n\np := path.stem(other.t)\n",
+      "use @std.path\n\nuse lib.shapes.{area_of}\n\nuse .other\n\np := path.stem(other.t)\n",
     ),
-    ("use .other\n\np := other.t\n", "use lib.shapes.{area}\n\nuse .other\n\np := other.t\n"),
-    ("use lib.z\n\np := z.v\n", "use lib.shapes.{area}\nuse lib.z\n\np := z.v\n"),
+    ("use .other\n\np := other.t\n", "use lib.shapes.{area_of}\n\nuse .other\n\np := other.t\n"),
+    ("use lib.z\n\np := z.v\n", "use lib.shapes.{area_of}\nuse lib.z\n\np := z.v\n"),
     // The same module.
-    ("use lib.shapes.{limit}\n\np := limit\n", "use lib.shapes.{area, limit}\n\np := limit\n"),
+    ("use lib.shapes.{limit}\n\np := limit\n", "use lib.shapes.{area_of, limit}\n\np := limit\n"),
     (
       "use lib.shapes\n\np := shapes.limit\n",
-      "use lib.shapes\nuse lib.shapes.{area}\n\np := shapes.limit\n",
+      "use lib.shapes\nuse lib.shapes.{area_of}\n\np := shapes.limit\n",
     ),
     (
       "use lib.shapes.{\n  limit, // note\n}\n\np := limit\n",
-      "use lib.shapes.{\n  limit, area, // note\n}\n\np := limit\n",
+      "use lib.shapes.{\n  limit, area_of, // note\n}\n\np := limit\n",
     ),
     (
       "use lib.shapes.{limit}\nuse .other\n\np := limit + other.t.len()\n",
-      "use lib.shapes.{area, limit}\nuse .other\n\np := limit + other.t.len()\n",
+      "use lib.shapes.{area_of, limit}\nuse .other\n\np := limit + other.t.len()\n",
     ),
   ] {
     for newline in ["\n", "\r\n"] {
@@ -532,7 +541,7 @@ fn test_place() Void!String {
           ("lib/z.tw", "pub v := 1\n"),
           ("other.tw", "pub t := \"a\"\n"),
         ],
-        "area(.Dot)",
+        "area_of(.Dot)",
       )
       expected := "${after}${code}"
       try assert.equal((try only(found)).text, expected.split("\n").join(newline))
@@ -578,10 +587,10 @@ fn in_project(files: Vector<(String, String)>) Vector<(String, String)>!String {
 // `use .sibling`, or the path from the root, as other files have it.
 fn test_path_style() Void!String {
   for (style, expected) in [
-    ("use .b\nx := b.v\n", "use .shapes.{area}\n"),
-    ("use lib.b\nx := b.v\n", "use lib.shapes.{area}\n"),
+    ("use .b\nx := b.v\n", "use .shapes.{area_of}\n"),
+    ("use lib.b\nx := b.v\n", "use lib.shapes.{area_of}\n"),
   ] {
-    text := "fn f() Float { area(.Dot) }\n"
+    text := "fn f() Float { area_of(.Dot) }\n"
     files := [
       ("lib/main.tw", text),
       ("lib/shapes.tw", library),
@@ -589,7 +598,7 @@ fn test_path_style() Void!String {
       ("lib/b.tw", "pub v := 1\n"),
     ]
     try assert.str_contains(
-      (try only(try imports_at(try in_project(files), "area"))).text,
+      (try only(try imports_at(try in_project(files), "area_of"))).text,
       expected,
     )
 
@@ -597,7 +606,7 @@ fn test_path_style() Void!String {
     files[2] = ("lib/a.tw", "use lib.b\nx := b.v\n")
     files[0] = ("lib/main.tw", "${style}${text}")
     try assert.str_contains(
-      (try only(try imports_at(try in_project(files), "area"))).text,
+      (try only(try imports_at(try in_project(files), "area_of"))).text,
       expected,
     )
   }
@@ -623,6 +632,15 @@ fn test_order() Void!String {
       "import `stem` from `app.near`",
       "import `stem` from `@std.path`",
     ],
+  )
+
+  // A module of the project comes before the library, however many files use that.
+  for i in 0..5 {
+    files = .append(("u${i}.tw", "use @std.path\nx := path.stem(\"\")\n"))
+  }
+  try assert.equal(
+    titles(try imports_at(try in_project(files), "stem")).last(),
+    .Some("import `stem` from `@std.path`"),
   )
 
   // The list stays short.

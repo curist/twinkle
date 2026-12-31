@@ -1,7 +1,7 @@
 //! Updates of dicts and records in the forms programs use, to show what deciding them in
 //! place at compile time is worth. Prints the fastest of several runs and a checksum.
 
-use @std.date
+use @std.time
 
 type Env = .{ names: Dict<Int, Int>, depth: Int }
 
@@ -249,9 +249,9 @@ fn time(name: String, f: fn() Int) Void {
   sum := 0
 
   for _ in 0..12 {
-    t := date.now()
+    t := time.now()
     sum = f()
-    took := date.now() - t
+    took := time.now() - t
 
     if took < best {
       best = took

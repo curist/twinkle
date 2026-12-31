@@ -39,9 +39,9 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "singleton holds one value",
+      "one value",
       fn() {
-        h := heap.singleton(42, min_int)
+        h := heap.new(min_int).push(42)
         try assert.equal(h.len(), 1)
         try assert.is_false(h.is_empty())
         try assert.equal(some_int(h.peek(), -1), 42)

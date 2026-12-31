@@ -8,7 +8,7 @@
 //! Each row is `form<TAB>ms<TAB>checksum`, one row per repetition. Compare rows of the
 //! same form across compiler settings, and the forms with each other within one setting.
 
-use @std.date
+use @std.time
 
 type G = .{ cells: Vector<Int>, w: Int }
 
@@ -176,9 +176,9 @@ fn read_heavy(n: Int, r: Int) Int {
 
 fn time(label: String, f: fn() Int) {
   for _ in 0..6 {
-    start := date.now()
+    start := time.now()
     x := f()
-    println("${label}\t${date.now() - start}\t${x}")
+    println("${label}\t${time.now() - start}\t${x}")
   }
 }
 
