@@ -1,7 +1,7 @@
 use @std.proc
-use @std.testing as runner
 
 use .helpers.in_tasks.{in_tasks}
+use .helpers.own_folder
 use .suites.access_runs_suite
 use .suites.alias_constructors_suite
 use .suites.alias_reexport_suite
@@ -522,7 +522,7 @@ suites := [
   native_build_suite.suite(),
 ]
 
-runner.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
+own_folder.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
   suites.map(fn(s) { in_tasks(s) })
 } else {
   suites
