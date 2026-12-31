@@ -2,7 +2,6 @@ use @std.proc
 
 use .helpers.in_tasks.{in_tasks}
 use .helpers.own_folder
-use .suites.access_runs_suite
 use .suites.argparse_suite
 use .suites.backend_repr_suite
 use .suites.backend_verify_suite
@@ -154,7 +153,6 @@ suites := [
   stdlib_http_client_suite.suite(),
   stdlib_http_connection_suite.suite(),
   record_parameters_suite.suite(),
-  access_runs_suite.suite(),
   lsp_protocol_suite.suite(),
   lsp_framing_suite.suite(),
   lsp_params_suite.suite(),

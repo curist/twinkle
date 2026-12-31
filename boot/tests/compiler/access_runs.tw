@@ -1,8 +1,7 @@
 //! Which accesses to vectors in straight code share one check. What such code prints, and where it
 //! stops, is tested by the program in `fixtures/access_runs`.
 
-use @std.testing.assert as assert
-use @std.testing as runner
+use @std.testing.assert
 
 use compiler.always_copy.{always_copies}
 use tests.helpers.codegen_harness
@@ -227,38 +226,47 @@ fn assert_deferred_reads(elem: String) Result<Void, String> {
   assert_results(elem, code.replace("Elem", elem))
 }
 
-pub fn suite() runner.Suite {
-  s := runner.suite("access runs")
-  for c in covered_cases() {
-    s = .test(c.name, fn() { assert_covered(c.src, c.accesses, c.accesses) })
-  }
-  for elem in ["Int", "Float"] {
-    for c in codes_between() {
-      s = .test(
-        "reads of ${elem} after ${c.name} that reads another field",
-        fn() { assert_reads_after(elem, c) },
-      )
-    }
-    s = .test("deferred reads of ${elem}", fn() { assert_deferred_reads(elem) })
-  }
-  s
-    .test(
-      "a vector that is kept elsewhere is written with a check",
-      fn() {
-        kept := "kept: Cell<Vector<Vector<Int>>> = Cell.new([])"
-        assert_covered(
-          of_vector("${kept}  a := v[i]  b := v[j]  keep(kept, v)  v[i] = a + b"),
-          2,
-          3,
-        )
-      },
-    )
-    .test(
-      "a new vector has no part in the run of the old one",
-      fn() { assert_covered(of_vector("v[i] = 1  v = .append(2)  v[j] = 3"), 0, 2) },
-    )
-    .test(
-      "single accesses to several vectors stay as they are",
-      fn() { assert_covered(of_vector("w := [i, j, 1, 2]  v[i] = w[j]"), 0, 2) },
-    )
+fn named(name: String, result: Result<Void, String>) Result<Void, String> {
+  result.map_err(fn(why) {
+    "${name}: ${why}"
+  })
+}
+
+test "accesses that share one check" {
+  try assert.all(collect c in covered_cases() {
+    named(c.name, assert_covered(c.src, c.accesses, c.accesses))
+  })
+}
+
+test "reads of Int after code that reads another field" {
+  try assert.all(collect c in codes_between() {
+    named(c.name, assert_reads_after("Int", c))
+  })
+}
+
+test "reads of Float after code that reads another field" {
+  try assert.all(collect c in codes_between() {
+    named(c.name, assert_reads_after("Float", c))
+  })
+}
+
+test "deferred reads of Int" {
+  try assert_deferred_reads("Int")
+}
+
+test "deferred reads of Float" {
+  try assert_deferred_reads("Float")
+}
+
+test "a vector that is kept elsewhere is written with a check" {
+  kept := "kept: Cell<Vector<Vector<Int>>> = Cell.new([])"
+  try assert_covered(of_vector("${kept}  a := v[i]  b := v[j]  keep(kept, v)  v[i] = a + b"), 2, 3)
+}
+
+test "a new vector has no part in the run of the old one" {
+  try assert_covered(of_vector("v[i] = 1  v = .append(2)  v[j] = 3"), 0, 2)
+}
+
+test "single accesses to several vectors stay as they are" {
+  try assert_covered(of_vector("w := [i, j, 1, 2]  v[i] = w[j]"), 0, 2)
 }

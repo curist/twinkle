@@ -56,7 +56,7 @@ test "a zero byte" {
     ("rename to", fs.rename("c", zero)),
   ] {
     kind := case result {
-      .Ok(_) => error("no error of ${name}"),
+      .Ok(_) => try assert.fail("no error of ${name}"),
       .Err(e) => e.kind,
     }
     try assert.ok(kind == .Other("a path cannot contain a zero byte"), name)

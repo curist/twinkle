@@ -417,12 +417,12 @@ test "a client that waits is told to go on, once" {
   p := parser.new(limits).feed(head.utf8_bytes())
   p = case p.next() {
     .SendContinue(rest) => rest,
-    _ => error("nobody says that the client can go on"),
+    _ => try assert.fail("nobody says that the client can go on"),
   }
   try assert.is_false(p.is_idle())
   p = case p.next() {
     .NeedsMore(rest) => rest,
-    _ => error("said twice, or finished without a body"),
+    _ => try assert.fail("said twice, or finished without a body"),
   }
   case p.feed("ab".utf8_bytes()).next() {
     .Complete(incoming, rest) => {

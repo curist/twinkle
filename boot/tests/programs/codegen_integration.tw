@@ -313,7 +313,7 @@ test "phase 3 large string index fixture compiles through boot codegen" {
 test "phase 4 record field access compiles through boot codegen" {
   dollar: String = case String.from_code_point(36) {
     .Some(d) => d,
-    .None => error("failed to create dollar sign"),
+    .None => try assert.fail("failed to create dollar sign"),
   }
   src: String = "type Pair = .{ x: Int, y: Int }\nfn main() Void { pairs := [Pair.{ x: 41, y: 1 }]\np := pairs[0]\nprintln(\""
     .concat(dollar)

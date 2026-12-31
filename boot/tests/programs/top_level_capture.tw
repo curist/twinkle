@@ -397,7 +397,7 @@ test "imported variables" {
     "boot/tests/fixtures/multi/top_level_capture_main.tw",
   ) {
     .Ok(a) => a,
-    .Err(err) => error(format_compile_error(err)),
+    .Err(err) => try assert.fail(format_compile_error(err)),
   }
   try assert.equal(proc.run_wasm(programs.emit_wasm(artifacts), ["test"], ""), 0)
 }

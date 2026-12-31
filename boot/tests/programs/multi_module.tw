@@ -653,7 +653,7 @@ test "linked core remaps cross-module TypeIds for contract receiver methods" {
   dir := fixtures_dir()
   forms := case module_compiler.compile_entry_forms("${dir}/contract_fallback_main.tw") {
     .Ok(value) => value,
-    .Err(err) => error(
+    .Err(err) => try assert.fail(
       "expected contract fallback fixture to compile, got: ${format_compile_error(err)}",
     ),
   }
@@ -681,13 +681,13 @@ test "method table maps Box.to_string by receiver TypeId after linking" {
   dir := fixtures_dir()
   forms := case module_compiler.compile_entry_forms("${dir}/contract_generic_fallback_main.tw") {
     .Ok(value) => value,
-    .Err(err) => error("expected fixture to compile, got: ${format_compile_error(err)}"),
+    .Err(err) => try assert.fail("expected fixture to compile, got: ${format_compile_error(err)}"),
   }
 
   // Find the Box type's TypeId in the linked environment.
   box_tid := case forms.core.type_env.lookup_registered_type("Box") {
     .Some(entry) => entry.id,
-    .None => error("Box type not found in linked env"),
+    .None => try assert.fail("Box type not found in linked env"),
   }
   key := "t${box_tid.id}::to_string"
 
@@ -744,7 +744,7 @@ test "no ContractCall survives monomorphization" {
   dir := fixtures_dir()
   forms := case pipeline.compile_entry_path_forms("${dir}/contract_generic_fallback_main.tw") {
     .Ok(a) => a,
-    .Err(err) => error("compile failed: ${format_compile_error(err)}"),
+    .Err(err) => try assert.fail("compile failed: ${format_compile_error(err)}"),
   }
 
   // After monomorphization, no ContractCall should remain in any function body.
@@ -761,13 +761,13 @@ test "monomorphized show(Box<Int>) calls exact Box.to_string FuncId" {
   dir := fixtures_dir()
   forms := case pipeline.compile_entry_path_forms("${dir}/contract_generic_fallback_main.tw") {
     .Ok(a) => a,
-    .Err(err) => error("compile failed: ${format_compile_error(err)}"),
+    .Err(err) => try assert.fail("compile failed: ${format_compile_error(err)}"),
   }
 
   // Find the Box.to_string FuncId from the method table.
   box_tid := case forms.mono.type_env.lookup_registered_type("Box") {
     .Some(entry) => entry.id,
-    .None => error("Box type not found in linked env"),
+    .None => try assert.fail("Box type not found in linked env"),
   }
   key := "t${box_tid.id}::to_string"
 
@@ -786,7 +786,7 @@ test "monomorphized show(Box<Int>) calls exact Box.to_string FuncId" {
 
   func := case show_func {
     .Some(f) => f,
-    .None => error("no specialized show<..> function found in mono IR"),
+    .None => try assert.fail("no specialized show<..> function found in mono IR"),
   }
 
   // The specialized show function should call the Box.to_string specialization.
@@ -826,7 +826,7 @@ test "cross-module pub record value + perturbing constants type-resolve through 
   // collision broke.
   artifacts := case pipeline.compile_entry_path("${dir}/module_global_main.tw") {
     .Ok(a) => a,
-    .Err(err) => error("compile failed: ${format_compile_error(err)}"),
+    .Err(err) => try assert.fail("compile failed: ${format_compile_error(err)}"),
   }
   wat := pipeline.link(artifacts).emit_wat()
 
