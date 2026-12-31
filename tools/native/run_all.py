@@ -27,6 +27,8 @@ from check import HERE, IN_ORDER, ROOT, jobs, often
 # The longest first, so that none of them is left alone at the end. The same random programs each time,
 # and limits of processor time, so that the outcome does not depend on luck or on what else is running.
 # `make fuzz` and the nightly tests are there for new programs.
+# Seconds after the line before. Only shown, nothing depends on it.
+LATE = 5
 TOGETHER = {
     'programs': ([f'{HERE}/check.py'], {}),
     'library': ([f'{HERE}/library_check.py', *shlex.split(os.environ.get('LIBRARY_CHECK_FLAGS', '--cases 15 --seed 1')),
@@ -68,10 +70,16 @@ ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('S
 
 
 def run(command, environment):
-    start = time.time()
-    p = subprocess.run([sys.executable, *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                       errors='replace', cwd=ROOT, env={**os.environ, **environment})
-    return p.returncode, p.stdout, time.time() - start
+    """The code, the output and the seconds of a part. A line that came late says so: that is where the time went."""
+    start = last = time.time()
+    lines = []
+    with subprocess.Popen([sys.executable, *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          errors='replace', cwd=ROOT, env={**os.environ, **environment}) as p:
+        for line in p.stdout:
+            now = time.time()
+            lines.append(line.rstrip('\n') + (f'  [{now - last:.0f} s]' if now - last >= LATE else ''))
+            last = now
+    return p.returncode, '\n'.join(lines), time.time() - start
 
 
 def show_on_github(times, total):
@@ -91,15 +99,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('parts', nargs='*', metavar='PART', help=f'default: all of {" ".join(parts)}')
     p.add_argument('--jobs', type=int, default=jobs(3), help='parts at a time. Each uses several cores')
-    p.add_argument('--share', metavar='K/N', default='1/1', help='only each Nth part, from the Kth one: N machines do them all')
     args = p.parse_args()
-    share, shares = map(int, args.share.split('/'))
-    if not 1 <= share <= shares:
-        p.error(f'no share {args.share}')
     for name in args.parts:
         if name not in parts:
             p.error(f'no part {name}')
-    chosen = (args.parts or list(parts))[share - 1::shares]
+    chosen = args.parts or list(parts)
     failed, times, start = [], [], time.time()
 
     def report(name, result):
