@@ -12,6 +12,15 @@ clang, on optimizing and on producing machine code. No change of our C can make 
 Our code will probably run slower than that of clang, above all because clang inlines the small functions of the runtime and cleans up after that. So clang stays for the fastest
 final program. That means two native backends, and the survey has to show that this is worth it.
 
+**What counts, in this order** (the author, 2026-12-31):
+
+1. **`twk run` without a C compiler,** from memory. With that the work has reached its goal.
+2. As a bonus: fast code.
+3. As a bonus: a program file on disk.
+
+Everything else is an [extended goal](#later-code-that-is-added-to-a-running-program), and nothing in the contracts prepares for it now. We work as with the C backend: first it has to work and be correct, and then it gets faster step by step, each
+measured. No stage works on speed before its results are right.
+
 ## What we have already
 
 | Layer | Today |
@@ -94,6 +103,20 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
   - **To find out in stage 3:** the runtime inside of `twk` is compiled for the types of the compiler. It has to take the tables of another program.
   - **To find out in stage 5:** installed C libraries through `dlopen`, and stack traces and debuggers without a file. `twk test` can go the same way.
 - **The bigger half is not the machine code** but stages 5 and 6: files, signatures, traces and a second processor.
+
+## First numbers
+
+From December 31, 2026, on a busy machine: the slice of stage 2 without any work on speed, against the C backend with clang's `-O2`. Each program is one function that is called once.
+
+| | Cycles, ours | Cycles, clang | Instructions, ours | Instructions, clang |
+| --- | --- | --- | --- | --- |
+| `fib(40)`: calls | 1,484 M | 949 M | 5,988 M | 3,665 M |
+| `primes`: loops and division | 22,667 M | 15,233 M | 89,286 M | 42,264 M |
+
+So ours needs about 1.5 times the cycles, which is 60 to 70% of clang's speed, as guessed. These are two programs on numbers only and prove little about programs with objects. A loop that adds squares is left out, because clang replaces it
+by a formula. Not measured yet: how long our code takes to make, and clang with `-O0`. Stage 2 is not complete without them.
+
+The code of `fib` shows where simple steps are left for later: a jump over a jump, and a result that is copied to another register and back before the function ends.
 
 ## Settled so far
 
@@ -208,6 +231,10 @@ compiler and takes too long to do while somebody waits.
 - **Hot reload:** a function changes while the program runs, as long as the types stay the same. Open: what happens to calls that are still running, and to closures that exist already.
 - **Compiling a function when it is first called,** through a stub that puts the address in place. Only if the trials show that generating code takes a noticeable part of the start.
 - **Two levels:** quick code first, better code in the background for what runs often. After stage 7, if at all.
+- **Writing a program file from a running session,** for example what was defined in a REPL. The pieces are the same as for `twk build`.
+- **Values in the file:** tables that are computed while building, and are there when the program starts.
+- **A running program that is paused, saved, and goes on later or elsewhere.** The stack would have to be readable: which values are alive at each call, and where. The register allocator knows that, but nothing keeps it today, because the
+  collector looks through the whole stack. Open files, connections and C libraries cannot be saved.
 
 Optimizing by watching the program, as V8 does, would give little: types are known before the start, and generic functions have a version for each type. What is left is which calls are worth inlining.
 
