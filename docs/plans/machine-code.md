@@ -75,6 +75,9 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
 | 8 | **Does clang stay?** For the fastest programs, for C libraries in source form, or not at all | S | One native backend or two | |
 
 - **Stage 1 pays for itself.** It is worth doing even if nothing follows.
+- **Stage 1 does not begin at zero.** Until December 2026 there was a control-flow graph beside ANF, for the ownership analysis. It already gave parameters to the blocks where branches and loops meet, for the values that need it. See `boot/compiler/cfg.tw` before
+  commit `cecd6327`, and [its design](sound-uniqueness/analysis/cfg-ownership-ir.md). No code was generated from it.
+- **SSA can stay in the tree of ANF** (proposal). Wasm wants nested blocks, and without `goto` the nesting says where values meet. A flat list of blocks with jumps is only made for machine code, at the end.
 - **The C backend is the reference.** For every program there is a second result to compare with, down to the message of a trap. The C backend had only Wasm for that.
 - **One way for `run`, `test` and `build`** (proposal): all make a program file, as they do through clang. Then a program that crashes does not take `twk` with it, the store works as today, and nothing has to be written twice. Code in memory is only for the trials, which need no file
   format. To be measured in stage 5: what writing, signing and starting a file costs.
