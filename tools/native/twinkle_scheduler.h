@@ -42,6 +42,7 @@ struct task {
   struct tw_state *stack; // the state at its end, or null
   void *place; // where it stopped, null while it runs
   char *copy;  // of its stack from there on, while another one is in its range. Or null
+  void *results; // of a call that went on without it, until it goes on itself. Or null
   bool was_stopped; // could have gone on when its last turn ended
   void *sanitizer, *fiber; // for the one of addresses, and the one of threads
   // The function until the task starts, then what it sends, or what it waited for, and its result in the end.
@@ -70,7 +71,7 @@ struct range {
   struct tw_state *stack;
   struct task *in;       // whose stack is there, or null
   uint32_t tasks;        // that started there and have not ended
-  bool in_use;           // by a thread, which may change `in` without the lock
+  struct tw_thread *user; // may change `in` without the lock. Null if no thread uses it
   struct tw_queue line;  // of those that are ready, but somebody else uses it
   struct range *older, *newer; // of those that nobody uses
 };
@@ -209,23 +210,28 @@ void tw_handle_faults(void);
 bool tw_take_range(struct task *t);
 // After that, without the lock: its stack is where it belongs. That of a new task is still to be made.
 void tw_move_in(struct task *t);
-// The turn is over. With the lock.
-void tw_leave_range(struct range *r, bool ended);
-// For the watcher (twinkle_turns.c), in each round. True once, if others have waited for this thread's range during a call of so many rounds, about 10 s.
-// With the lock. The watcher has no state at the end of its stack, so nothing that looks for one may be called here.
-#ifndef TW_LONG_CALL
-#define TW_LONG_CALL 1000
-#endif
-bool tw_holds_up(struct tw_thread *t, bool same_turn);
+// The turn of a thread is over, or its task is out of the call. With the lock.
+void tw_leave_range(struct tw_thread *user, bool ended);
 #ifdef TW_CHECK_STOPS
 // For system/ranges.c: called when a stack is about to be copied aside, or back.
 extern void (*tw_while_copying)(bool aside);
 #endif
-// Shows the collector the stack of a task that waits, wherever it is.
+#ifdef TW_LONG_CALLS
+// For tests: at once, although nobody needs the range.
+void tw_put_aside(struct task *t);
+#endif
+// Shows the collector the stack of a task that waits or is in a call, wherever it is.
 void tw_look_at_stack(const struct task *t, void (*words)(char *from, char *to));
+
+// twinkle_on_thread.c. The task of the call that the thread is in waits from now on, and what belongs to the thread is with its loop.
+void tw_leave_call(struct tw_thread *t);
+// twinkle_trace.c. The same as `tw_trace_calls` behind those that are there, for a stack that is `moved` from where it belongs.
+void tw_trace_more_calls(struct tw_trace *trace, const void *frame, const struct tw_state *stack, ptrdiff_t moved);
 
 // twinkle_loop.c. The task that runs has ended.
 _Noreturn void tw_end_task(void);
+// If the thread is in a call of a task, that task loses its place and its range, and others can have them. The call goes on. False if it is in none. With the lock.
+bool tw_take_out_of_call(struct tw_thread *t);
 
 // twinkle_tasks.c
 void tw_make_failure(struct task *t);

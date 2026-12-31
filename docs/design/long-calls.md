@@ -1,12 +1,12 @@
 # Long calls
 
-**Status:** agreed. [Step 1](#steps) is built: another thread takes over. Calls still run on the stack of their task and keep its range. It belongs to [Tasks on several threads](parallel-tasks.md) and [Calling C](calling-c.md), and comes after shared stacks ([lighter-tasks.md](../plans/lighter-tasks.md)).
+**Status:** steps 1 to 3 of the [steps](#steps) are built: another thread takes over, and calls run on the stack of the thread. Threads that rest do not end yet. It belongs to [Tasks on several threads](parallel-tasks.md) and [Calling C](calling-c.md), and comes after shared stacks ([lighter-tasks.md](../plans/lighter-tasks.md)).
 
 **A call** here is one into the system or a C library that may wait: files, output, starting a program, functions of C. Waiting for channels, tasks, time, input and connections is none: there the task leaves its thread already.
 
 ## The problem
 
-While a call lasts, it keeps two things that others may need:
+This is how it was. While a call lasted, it kept two things that others may need:
 
 1. **A thread.** If all are in calls, nobody runs the other tasks. If one of these calls waits for such a task, the program hangs. One processor and one call are enough: one task reads a named pipe, another one would write to it.
 2. **A range of addresses.** With more than 1024 tasks, two can have the same one. The call has its data there, so the other task cannot run, even if processors are free.
@@ -50,14 +50,13 @@ A collection takes nothing away, see [below](#the-collector).
 ### What the call gets
 
 ```c
-struct { const char *path; char **bytes; size_t length; int error; } *c = tw_call_room(sizeof *c);  // on the stack of the thread
-c->path = name;
-tw_call(read_file, c);   // runs `read_file(c)` there
+struct reading { const char *path; char **bytes; size_t length; int error; } r = {.path = name};
+tw_call(read_file, &r);   // runs `read_file` with a copy of `r` on the stack of the thread, and copies it back
 ```
 
 - **Arguments and results are in one struct, on the stack of the thread.** The function that is called sees only this struct. `errno` belongs in it, read by the function itself.
 - `out` parameters of C point into it.
-- If the task was taken, `tw_call` copies the struct into memory from `malloc` before the task becomes ready, and back when it goes on, into the room of the thread that it has then. By that time the call has ended, so nobody uses the old addresses. `tw_call` therefore gives the struct back, maybe at another place.
+- If the task was taken, `tw_call` copies the struct into memory from `malloc` before the task becomes ready, and from there back to where it came from when the task goes on.
 - The address of any other variable may not go into a call. **A test build notices it:** it takes each task away at once and fills its stack with a pattern, as today with stacks that are copied.
 - The loop itself also makes calls, for example to write output before it rests. It is on its own stack already and has no task, so it calls directly.
 
@@ -83,14 +82,14 @@ A program without tasks calls directly, as today.
 
 Nearly all calls are short, so this decides whether the design is right.
 
-| | Today | Then, **estimated** |
-| --- | --- | --- |
-| Call of C in a program with tasks | about 245 instructions more than a plain call: registers, and one lock twice | 60 to 80: registers, two changes of the stack, two changes of the word, the struct |
-| The same without tasks | 8 | 8 |
-| Files, starting programs | the same 245, beside thousands in the system | the same as for C |
-| Output | only when the buffer is full or has to be shown | the same |
+| | With the lock, before step 1 | Calls on the stack of the task | On the stack of the thread |
+| --- | --- | --- | --- |
+| To begin and end a call that does nothing | 245 instructions | 79, about 4 ns | 83, about 5 ns |
+| A whole call of C from Twinkle, in a program with tasks | | 102 | 96, about 4.7 ns |
+| The same without tasks | 27 | 27 | 27 |
 
-So short calls should get cheaper, not dearer, because the lock goes. This is an estimate from counting, and the first thing to measure (step 3). On arm64, `BL` through a pointer and the two atomic operations are not free either: time counts, not only instructions.
+A whole call got cheaper although its stack is switched: the function in between passes one address instead of all arguments, and there is no look any more whether the stack of the task has enough room. Measured on arm64, with a busy Mac.
+Files, starting programs and output pay the same, beside thousands of instructions in the system. `costs.txt` watches a whole call of C from Twinkle.
 
 ## The collector
 
@@ -140,7 +139,7 @@ Wasm has one thread and no such calls, and stays as it is.
 
 ## What remains of the note
 
-The note about a task that is held up goes: a call keeps neither place nor range. Two cases are left:
+The note about a task that is held up is gone: a call keeps neither place nor range. Two cases are left:
 
 - The limit of threads, with a message of its own.
 - Tasks tied to a thread, if they ever come. Then two that wait for each other's thread are a mistake of the program.
@@ -168,10 +167,21 @@ Each one is useful alone, and has its tests first.
 **Step 3 is built too,** before step 2, since it does not depend on it. The word is `doing`. When a call begins, the thread writes that it is outside. When it ends, it changes that back with a compare and swap, which fails if the
 watcher has taken the place. After both it looks whether somebody stops all. Only then is the lock needed. `outside_model.py` tries all orders of these steps for a few threads.
 
-- **What it costs:** beginning and ending a call takes 79 instructions and 4 ns, with the lock it was 245 instructions. A plain call in a program without tasks takes 27 in all. Of the 79, about 15 save registers, the
-  rest are two changes of the stack for functions, the word, and the looks. `costs.txt` watches a whole call of C from Twinkle.
+- **What it costs** is in [What a short call costs](#what-a-short-call-costs).
 - **Whoever comes back during a collection** and still has its place stands still like the others, and helps to mark. Without a place it only sleeps. So never more threads mark than there are places.
 - **Nobody hears of a call that begins during a stop** unless the thread says so. It looks for that after it has written the word, and only then takes the lock.
+
+**Step 2 is built,** in `twinkle_on_thread.c`. `long_call_check.py` and `stack_check.py` have the cases of the scheduler, and `call_stack_check.py` those of C from Twinkle: an overflow, a fault, an end of the program and long texts, with the stack of the task in its place and
+aside. What is different from above, or not said there:
+
+- **A short call moves nothing but the stack.** The room for new objects, and the note which stack the thread uses, stay those of the task. Only whoever takes the task out of the call changes them, with the lock of the heap. Doing it at each call took half as much time again.
+- **The caller keeps its struct.** `tw_call` copies it to the thread and back, so no code has to use another address after the call.
+- **A task that needs the range takes it at once** if nobody waited for it before. If others were in its line already, it is behind them, and the watcher takes the range for the first one, after 20 ms at the latest.
+- **An overflow in C** happens on the stack of the thread. The handler of faults sees that a call runs there, and the *task* fails with `stack overflow`, as when C ran on its own stack. What C held at that moment, such as a lock, stays as it is. That was so before too.
+- **A trace** of an error inside a call has the calls of the thread first and those of the task behind them, also if the stack of the task is aside.
+- **C may use much of the stack of a thread once.** The thread gives that memory back when it has nothing to do.
+- **The thread sanitizer and the address sanitizer** are told of both changes of the stack, like for tasks.
+- **C that calls back into Twinkle does not exist yet,** so nothing can test it. The place for it is ready: the task would leave the call, and the thread would keep its frames of C.
 
 ### How soon a call is long
 
@@ -206,7 +216,7 @@ So the instructions stay the same within what differs from run to run, and there
 - **Hand each call to other threads,** as for name lookups. It would solve both, but each call needs two threads to wake, some 10 µs. Good for a lookup, far too much for a C function that takes 100 ns.
 - **Only mark calls that can take long.** Somebody has to know that, also for libraries of others, and a wrong mark is a hang that hardly ever shows.
 - **Start more threads from the beginning.** It makes the hang rarer, and more tasks at once than processors cost time.
-- **Copy the stack aside while a call runs on it.** C has its data there.
+- **Copy the stack of the task aside while a call runs on it.** C would have its data there. That is why calls run on the stack of the thread.
 
 ## Decided
 

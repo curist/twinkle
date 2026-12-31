@@ -1,0 +1,6 @@
+[project]
+name = "stack"
+entries = ["main.tw"]
+
+[c]
+files = ["native/deep.c"]

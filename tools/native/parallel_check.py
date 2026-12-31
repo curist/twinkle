@@ -120,10 +120,10 @@ MISTAKES = [
     # The number. A program that divides its work by it needs the one of the scheduler.
     ('asking gives another number than there are threads', '3 threads', 'asks alone', 'twinkle_turns.c', r'return tw_most_threads\(\);', 'return 1;', '1 tasks at once in place of 3'),
     # Outside. The program is outside.tw.
-    ('reading a file holds up all others', '8 threads', 'files', 'twinkle_host.h', r'TW_OUTSIDE\(tw_read_file\(path, bytes, length\)\)', 'tw_read_file(path, bytes, length)',
+    ('reading a file holds up all others', '8 threads', 'files', 'twinkle_host.h', r'tw_call\(tw_read_outside, &f\);', 'tw_read_outside(&f);',
      'has not said that it is outside'),
-    ('a program starts, and all others wait', '8 threads', 'programs', 'twinkle_process.c', r'  tw_outside_begin\(\);\n(  int error = start\(.*\n)  tw_outside_end\(\);',
-     r'\1', 'has not said that it is outside'),
+    ('a program starts, and all others wait', '8 threads', 'programs', 'twinkle_process.c', r'tw_call\(start_outside, &s\);',
+     'start_outside(&s);', 'has not said that it is outside'),
     ('a new pipe is made with the lock of the scheduler', '8 threads', 'sleepers', 'twinkle_wait.c', r'(asker\.was_told = true;\n)  tw_unlock_tasks\(\);', r'\1',
      'has the lock of the scheduler'),
     ('nobody tells the thread that waits about a new sleeper', '8 threads', 'two sleepers', 'twinkle_wait.c', r'if \(w->until < asker\.until\) asker\.asks_too_little = true;', '',

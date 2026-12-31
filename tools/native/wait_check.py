@@ -82,7 +82,7 @@ MISTAKES = [
     # Input.
     ('a repeated read gets its whole time again', 'stolen_input', WAIT, r'&input\.in, until, again', '&input.in, ms < 0 ? TW_NEVER : tw_in_ms(ms), again'),
     ('a repeated read goes behind the others', 'stolen_input', WAIT, r'&input\.in, until, again', '&input.in, until, false'),
-    ('input that another program took is the end', 'stolen_input', WAIT, r' && error != EAGAIN\) \{\n      // An error', ') {\n      // An error'),
+    ('input that another program took is the end', 'stolen_input', WAIT, r' && r\.error != EAGAIN\) \{\n      // An error', ') {\n      // An error'),
     # Other programs.
     ('of several programs that have ended only one is seen', 'programs', WAIT, r'(if \(side->answers\(w->what\)\)) go_on\(w\);',
      r'\1 { go_on(w); return; }'),
@@ -101,7 +101,7 @@ MISTAKES = [
     ('other programs get the sockets', 'several_connections', FILES, r'\n  if \(fd >= 0\) fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
     ('other programs get the pipe of a name', 'names', FILES, r'made && i < 2; i\+\+\) marked', 'made && i < 1; i++) marked'),
     ('a program can start before a socket is marked', 'several_connections', FILES,
-     r'(int fd = )marked\((socket\(.*?\)), error\);\n  tw_unlock_new_files\(\);', r'\1\2;\n  tw_unlock_new_files();\n  marked(fd, error);'),
+     r'(f->fd = )marked\((socket\(.*?\)), &f->error\);\n  tw_unlock_new_files\(\);', r'\1\2;\n  tw_unlock_new_files();\n  marked(f->fd, &f->error);'),
     ('a program starts while somebody makes a file', 'programs', 'twinkle_process.c', r'\n    tw_lock_new_files\(\);', ''),
     ('a slow name stops all tasks', 'names', NET, r'\n  numeric\.ai_flags \|= AI_NUMERICHOST;', ''),
     ('a name that nobody waits for any more stays in memory', 'name_comes_too_late', NET, r'\n      if \(!l->error\) freeaddrinfo\(l->found\);', ''),

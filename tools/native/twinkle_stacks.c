@@ -1,4 +1,5 @@
 // The stacks of tasks: where they come from, and what happens when one is full.
+#include "twinkle_on_thread.h"
 #include "twinkle_scheduler.h"
 #include "twinkle_turns.h"
 
@@ -65,7 +66,8 @@ struct tw_state *tw_new_stack(void) {
 __attribute__((no_sanitize("address")))
 #endif
 bool tw_was_deep(const struct tw_state *stack) {
-  const uint64_t *words = (const uint64_t *)((const char *)(stack + 1) - TW_KEPT_DEPTH);
+  // The last ones that `tw_empty_stack` gives back, or it would be done again for each task from then on.
+  const uint64_t *words = (const uint64_t *)((const char *)(stack + 1) - TW_KEPT_DEPTH) - 64;
   uint64_t any = 0;
   for (int i = 0; i < 64; i++) any |= words[i];
   return any;
@@ -151,7 +153,13 @@ WITHOUT_SANITIZER static void on_fault_in_program(const struct tw_thread *thread
     continue_with(context, TW_EMPTY_STACK(stack), tw_report_plainly);
     return;
   }
-  if (at >= range && at < (uintptr_t)tw_start_of_stack(stack) && stack->task) {
+  bool ran_out = at >= range && at < (uintptr_t)tw_start_of_stack(stack);
+  if (ran_out && thread->call.of && (uintptr_t)thread->loop - range < TW_SPAN) {
+    // In a call (twinkle_on_thread.c), so what ran out is the stack of the thread. Its task has a trace of its own.
+    continue_with(context, TW_EMPTY_STACK((uintptr_t)thread->loop & -(uintptr_t)16), tw_call_overflowed);
+    return;
+  }
+  if (ran_out && stack->task) {
     // An overflow is an error of the task like any other, but this handler can do very little. It has to return:
     // macOS takes whoever leaves in another way to be still in the handler, and ends the program at the
     // next overflow. The stack is empty from now on, since nothing on it runs any more.

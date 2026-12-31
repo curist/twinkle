@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""All orders in which calls begin and end while others stop the threads and take places away: a model of `tw_thread.doing` in twinkle_threads.c.
+"""All orders in which calls begin and end while others stop the threads and take places away: a model of `tw_thread.doing` in twinkle_threads.c and .h.
 
-A short call takes no lock. Three sides use the word: the thread of the call, whoever stops all others for a collection, and the watcher, which gives the place
-of the thread to another one (docs/design/long-calls.md). Each read and each write of the word and of `tw_stopper` is a step here, and what somebody does with
+A short call takes no lock. Three sides use the word: the thread of the call, whoever stops all others for a collection, and whoever takes the task out of the call, which is
+the watcher or a thread that needs the range (docs/design/long-calls.md). Each read and each write of the word and of `tw_stopper` is a step here, and what somebody does with
 `tw_heap_lock` that nobody else can see is a part of the step before. All of them are sequentially consistent in C, so there are no other orders. In each state:
 
   - while a collection runs, no thread runs, and what the collector reads of each thread is there
-  - of the thread and the watcher only one gets the place
+  - of the thread and whoever takes the task out of the call only one gets the place
   - somebody can go on, until all have done what they want
 
 Some threads make calls, one of which collects now and then as well. The mistakes have to be found too. As in wake_model.py this is a copy by hand, which knows the text of
@@ -21,9 +21,10 @@ from collections import namedtuple
 
 from wake_model import has_changed
 
-COPIED = {'twinkle_threads.c': ['static bool somebody_runs', 'static void does', 'static void stand_until_others_go_on', 'uint64_t tw_stop_from', 'void tw_go_on', 'uint64_t tw_outside_from', 'void tw_outside_end',
-                                'bool tw_take_place']}
-KNOWN = 'f17c1dbbe0367b03'
+COPIED = {'twinkle_threads.c': ['static bool somebody_runs', 'static void does', 'static void stand_until_others_go_on', 'uint64_t tw_stop_from', 'void tw_go_on', 'void tw_tell_stopper', 'void tw_stand_after_call',
+                                'void tw_is_back_without_place', 'bool tw_take_place'],
+          'twinkle_threads.h': ['TW_INLINE void tw_goes_outside', 'TW_INLINE bool tw_is_back']}
+KNOWN = '48fad1fe7dd3fe80'
 MISTAKES = {
     'a thread looks at the stop before it says that it runs': 'a thread runs during a collection',
     'a thread does not look at the stop when it comes back': 'a thread runs during a collection',
@@ -90,7 +91,7 @@ class Model:
                 if s.stopper is not None and free:
                     yield self.wake_stopper(go('stands', doing='s', written=True), i)
 
-            # tw_outside_from
+            # tw_goes_outside
             elif x.at in ('says outside', 'looked, says outside'):
                 yield go('in a call' if x.at[0] == 'l' else 'writes late' if self.mistake == WRITES_LATE else 'left', doing='o')
             elif x.at == 'writes late':
@@ -101,7 +102,7 @@ class Model:
                 elif free:
                     yield self.wake_stopper(go('in a call'), i)
 
-            # tw_outside_end
+            # tw_is_back
             elif x.at == 'in a call':
                 if self.mistake == BACK_LOOKS_FIRST:
                     yield go('says that it runs' if s.stopper is None else 'comes back during a stop, first')

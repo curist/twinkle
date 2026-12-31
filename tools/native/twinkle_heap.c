@@ -208,8 +208,9 @@ static __attribute__((noinline)) void collect(void) {
   if (options.check) check_before();
   for (uint32_t i = 0; i < tw_global_count; i++) tw_collector_add_root(heap, (int64_t)*tw_globals[i]);
   for (struct tw_thread *t = tw_threads; t; t = t->next) {
-    add_words((char *)t->registers, (char *)(t->registers + TW_SAVED_REGISTERS));
     add_words((char *)&t->reads, (char *)(&t->reads + 1));
+    // In a call they are on the stack of the task, and what is here is from an earlier stop.
+    if (!t->call.of) add_words((char *)t->registers, (char *)(t->registers + TW_SAVED_REGISTERS));
     (tw_is_outside(t) ? add_words_outside : add_words)(t->place, (char *)t->stack);
   }
   tw_each_task_root(add_reference, add_words);

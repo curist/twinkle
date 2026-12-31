@@ -39,6 +39,8 @@ void tw_only_one_ends(void) {
   tw_meet_at_end();
   if (__atomic_compare_exchange_n(&tw_ends, &nobody, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
     tw_check_first(true);
+    // It may have any lock, and there are no collections and no turns any more. So its calls are ordinary ones from now on (twinkle_on_thread.h).
+    me->loop = 0;
     tw_keep_output();
     return;
   }
@@ -76,6 +78,7 @@ _Noreturn void tw_die(const char *message) { tw_die_with(message, strlen(message
 _Noreturn void tw_die_with(const char *message, size_t length) {
   struct tw_trace trace;
   tw_trace_calls(&trace, __builtin_frame_address(0), TW_STATE);
+  tw_trace_task_of_call(&trace);
   tw_end_with(message, length, &trace);
 }
 

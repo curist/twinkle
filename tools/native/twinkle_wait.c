@@ -17,7 +17,7 @@
 #include "twinkle_wait.h"
 #include "twinkle_files.h"
 #include "twinkle_process.h"
-#include "twinkle_threads.h"
+#include "twinkle_on_thread.h"
 #include "twinkle_turns.h"
 
 #include <fcntl.h>
@@ -369,12 +369,16 @@ void tw_yield(void) {
 }
 
 // The system may let us wait here, if another process with the same input was faster.
-static ssize_t read_outside(int fd, char *bytes, size_t most, int *error) {
-  tw_outside_begin();
-  ssize_t n = read(fd, bytes, most);
-  *error = n < 0 ? tw_errno() : 0;
-  tw_outside_end();
-  return n;
+struct reading {
+  int fd, error;
+  char *bytes;
+  size_t most;
+  ssize_t n;
+};
+static void read_outside(void *c) {
+  struct reading *r = c;
+  r->n = read(r->fd, r->bytes, r->most);
+  r->error = r->n < 0 ? tw_errno() : 0;
 }
 // Another process can have the same input, and be faster. Then there is nothing to read, and this waits again until the same time.
 char *tw_read_input(int64_t most, int64_t ms, size_t *length) {
@@ -386,12 +390,12 @@ char *tw_read_input(int64_t most, int64_t ms, size_t *length) {
   for (bool again = false; tw_wait_for(&input, &input.in, until, again) == TW_READY; again = true) {
     tw_unlock_tasks();
     bytes = resized(0, (size_t)most);
-    int error;
-    ssize_t n = read_outside(input.fd, bytes, (size_t)most, &error);
+    struct reading r = {.fd = input.fd, .bytes = bytes, .most = (size_t)most};
+    tw_call(read_outside, &r);
     tw_lock_tasks();
-    if (error != EINTR && error != EAGAIN) {
+    if (r.error != EINTR && r.error != EAGAIN) {
       // An error is the end as well, or a program that reads until the end would never stop.
-      *length = n > 0 ? (size_t)n : 0;
+      *length = r.n > 0 ? (size_t)r.n : 0;
       tw_end_use(&input, &input.in);
       break;
     }

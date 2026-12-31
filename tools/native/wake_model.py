@@ -5,7 +5,7 @@ threads see only some of these orders.
 What happens while a thread has the lock of the scheduler is one step, since nobody else sees anything of it. What it does without the lock are single
 steps: calling an idle thread, starting one, writing into the pipe, waiting for the system, a call. The tasks do anything in any order: wake
 another one, wait for one or for the system, end the wait of another one, begin a call, end. The watcher takes the place of a thread in a call whenever somebody
-could use it. In each state:
+could use it, and a thread that needs the range of a task in a call does it at any time. In each state:
 
   - if a task is ready or waits for the system, and a thread could care for it, then somebody is on the way
   - the system is asked about everything that somebody waits for, or whoever asks is about to be told
@@ -32,11 +32,12 @@ from check import HERE
 
 # The functions that this copies, and the hash of their text without comments and spaces.
 COPIED = {
-    'twinkle_loop.c': ['TW_INLINE struct coming who_comes', 'static void call_who_comes', 'void tw_unlock_tasks', 'void tw_unlock_without_state', 'void tw_come_back', 'static void rest', 'static void be_idle', 'static void find_place', 'static _Noreturn void give_turns', 'static _Noreturn void other_loop'],
+    'twinkle_loop.c': ['TW_INLINE struct coming who_comes', 'static void call_who_comes', 'void tw_unlock_tasks', 'void tw_unlock_without_state', 'bool tw_take_out_of_call', 'static void rest', 'static void be_idle', 'static void find_place', 'static _Noreturn void give_turns', 'static _Noreturn void other_loop'],
+    'twinkle_on_thread.c': ['static __attribute__((noinline)) void give_to_queue', 'TW_INLINE bool back_to_task'],
     'twinkle_wait.c': ['static bool needs_somebody', 'static void make_alarm', 'static __attribute__((noinline)) int wait_for_system',
                        'static void ask_the_system', 'static void look_outside', 'bool tw_close', 'static void close_late', 'static bool must_be_told', 'static void tell'],
 }
-KNOWN = 'ce639be7f720ccb3'
+KNOWN = '1f3faecefc1b340a'
 # Places, threads and tasks.
 SIZES = [(2, 2, 4), (3, 3, 3), (1, 2, 3), (1, 3, 3), (2, 3, 3)]
 # The number of places, threads and tasks that show it, and what is found.
@@ -219,6 +220,10 @@ class Model:
                 if not s.threads[watcher].todo and ('r' in s.tasks or self.needs_somebody(s)):
                     taken = with_thread(s._replace(busy=s.busy - 1, away=s.away + 1), i, at='L')
                     yield taken if self.mistake == WATCHER_CALLS_NOBODY else self.unlock(taken, watcher)
+                # So does a thread whose next task needs the range of that one.
+                for other, y in enumerate(s.threads):
+                    if y.at == 'T' and not y.todo:
+                        yield self.unlock(with_thread(s._replace(busy=s.busy - 1, away=s.away + 1), i, at='L'), other)
             elif x.at == 'L':
                 yield from self.come_back(s, i, x.task)
 

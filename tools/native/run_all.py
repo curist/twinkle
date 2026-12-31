@@ -67,6 +67,7 @@ TOGETHER = {
     'direct': ([f'{HERE}/direct_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
     'calls': ([f'{HERE}/calls_check.py'], {}),
+    'call_stack': ([f'{HERE}/call_stack_check.py'], {}),
     'costs': ([f'{HERE}/cost_check.py'], {}),
 }
 # On their own: they need much memory, and the first one prints times that should mean something.

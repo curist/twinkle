@@ -1,5 +1,5 @@
 # What things may cost, see cost_check.py. A commit that raises a number says why.
-23	files	first build of hello, files that clang compiles
+24	files	first build of hello, files that clang compiles
 2,175,862,523	instructions	first build of hello, twk alone
 3	files	then another program, files that clang compiles
 0	files	the same program again, files that clang compiles

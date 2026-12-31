@@ -29,7 +29,7 @@ CPU_SECONDS = 60
 # collector's own functions, because these need them. system_check.py looks at the registers directly.
 MISTAKES = [
     ('registers are not searched', 'registers', 'twinkle_heap.c',
-     r'\n    add_words\(\(char \*\)t->registers, [^;]*;', '', 'O2', 'aarch64'),
+     r'\n    if \(!t->call\.of\) add_words\(\(char \*\)t->registers, [^;]*;', '', 'O2', 'aarch64'),
     ('the stack is not searched', 'registers', 'twinkle_heap.c',
      r'\n    \(tw_is_outside\(t\) \? add_words_outside : add_words\)\(t->place, \(char \*\)t->stack\);', ''),
     ('the stack is searched from the wrong end', 'collections', 'twinkle_heap.c',

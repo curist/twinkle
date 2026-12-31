@@ -174,7 +174,6 @@ static void start_task(void) {
 // The task has ended. Nobody has the lock at the start, and this thread at the end.
 static void finish(struct task *t) {
   struct tw_state *stack = t->stack;
-  struct range *range = t->range;
   bool was_deep = tw_was_deep(stack);
   t->stack = t->place = 0;
   t->range = 0;
@@ -182,7 +181,10 @@ static void finish(struct task *t) {
 #ifdef TW_TSAN
   WITHOUT_SIGNALS(__tsan_destroy_fiber(t->fiber));
 #endif
-  if (t->error) tw_make_failure(t);
+  if (t->error) {
+    free(t->results); // It may have run out of stack before it fetched them.
+    tw_make_failure(t);
+  }
   tw_lock_tasks();
   tw_turn_ends();
   if (t != &tw_tasks.top) {
@@ -206,7 +208,7 @@ static void finish(struct task *t) {
     tw_empty_stack(stack);
     tw_lock_tasks();
   }
-  tw_leave_range(range, true);
+  tw_leave_range(ME, true);
 }
 
 static void take_along(struct tw_state *from, struct tw_state *to) {
@@ -226,7 +228,7 @@ static void give_turn(struct task *t) {
   if (!starts && (t->state != READY || !t->place)) tw_wrong("a task gets a turn before it has stopped");
   if (ME->lost_place) tw_wrong("a thread gives a turn, and has no place");
 #endif
-  // Before this, since the one who has the range can be the only one who does anything, in a call.
+  // Before this, since the one who has the range can go into a call, and somebody has to look at that.
   tw_somebody_runs();
   if (!tw_take_range(t)) return;
   t->state = HAS_TURN;
@@ -257,6 +259,7 @@ static void give_turn(struct task *t) {
 #ifdef TW_ASAN
   __sanitizer_finish_switch_fiber(ME->loop_sanitizer, 0, 0);
 #endif
+  ME->loop = 0;
   if (t->state == ENDED) {
     take_along(t->stack, TW_STATE);
     finish(t);
@@ -266,10 +269,12 @@ static void give_turn(struct task *t) {
   __tsan_mutex_pre_lock(&tw_tasks.lock, 0);
   __tsan_mutex_post_lock(&tw_tasks.lock, 0, 0);
 #endif
+  t->stopped = ++tw_tasks.stops;
+  // Back from a call that went on without the task. Its range may have somebody else.
+  if (ME->lost_place) return;
   take_along(t->stack, TW_STATE);
   tw_turn_ends();
-  t->stopped = ++tw_tasks.stops;
-  tw_leave_range(t->range, false);
+  tw_leave_range(ME, false);
 }
 
 // ── For twinkle_wait.c ────────────────────────────────────────────────────────────────────
@@ -364,6 +369,8 @@ static void rest(void) {
   me->next_idle = tw_tasks.idle;
   tw_tasks.idle = me;
   tw_unlock_tasks();
+  // A call of C may have gone deep there (twinkle_on_thread.c).
+  if (tw_was_deep(TW_STATE)) tw_empty_stack(TW_STATE);
   tw_outside_begin();
   tw_check_outside();
   pthread_mutex_lock(&me->bed);
@@ -390,24 +397,16 @@ static void be_idle(void) {
 // ── Places ────────────────────────────────────────────────────────────────────────────────
 // A place is the right to run tasks. Every thread that is not idle has one, or is in a long call and has lost it: somebody looks after these (twinkle_turns.c),
 // and then another thread runs tasks in its place. So a call that waits for another task does not keep that one from its turn, and there can be
-// more threads than places. The task stays where it is until the call has ended, and then waits for its next turn like all others.
+// more threads than places. The call goes on without its task, which waits for its next turn when the call has ended (twinkle_on_thread.c).
 
-#ifdef TW_LONG_CALLS
-void tw_lose_place(void) {
-  tw_lock_tasks();
-  // The watcher can have been faster.
-  if (tw_take_place(ME)) {
-    tw_tasks.busy--;
-    tw_tasks.away++;
-  }
-  tw_unlock_tasks();
-}
-#endif
-
-void tw_come_back(void) {
-  tw_lock_tasks();
-  wake(current);
-  end_turn();
+bool tw_take_out_of_call(struct tw_thread *t) {
+  if (!tw_take_place(t)) return false;
+  tw_tasks.busy--;
+  tw_tasks.away++;
+  tw_leave_call(t);
+  __atomic_store_n(&t->has_turn, (struct tw_state *)0, __ATOMIC_RELAXED);
+  tw_leave_range(t, false);
+  return true;
 }
 
 // With the lock, for a thread that has come back and has left its task.

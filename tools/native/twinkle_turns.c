@@ -55,6 +55,9 @@ void tw_turn_begins(struct tw_state *stack) {
 }
 
 void tw_turn_ends(void) {}
+#ifdef TW_CHECK_STOPS
+bool tw_is_watcher(void) { return false; }
+#endif
 void tw_watch_turns(void) {}
 void tw_somebody_runs(void) {}
 
@@ -67,9 +70,6 @@ static bool rests;
 // Nobody asks the system for those who wait for it, because all threads have something to do.
 static bool forgets_outside(void) { return tw_outside && tw_outside->needs_somebody(); }
 
-// The function around a call that holds up a task, once that was seen.
-static const char *held_up_in;
-
 // There is no other word for a program that seems to do nothing because of this.
 static void say_too_many(uint32_t threads) {
   static bool said;
@@ -80,43 +80,36 @@ static void say_too_many(uint32_t threads) {
           "  The tasks wait until one of these calls ends.\n",
           threads);
 }
-// Nobody can tell a call that takes long from one that waits for the task that waits for it, and nothing helps in the second case. But whoever looks at a
-// program that does nothing should not have to guess.
-static void say_held_up(const char *function, uint32_t ranges) {
-  static bool said;
-  if (said) return;
-  said = true;
-  fprintf(stderr,
-          "note: a task is ready, but it has waited for about 10 s for another one, which has been in the same call since then, in `%s`.\n"
-          "  Two tasks can be tied like this when more than %u have started and not ended. The call may only be slow. But if it waits for\n"
-          "  something that the other task does, neither will ever go on. Then let fewer tasks run at once, or use a call with a time limit.\n",
-          function, ranges);
-}
+
+#ifdef TW_CHECK_STOPS
+static _Thread_local bool watches;
+static void now_watches(void) { watches = true; }
+__attribute__((noinline)) bool tw_is_watcher(void) { return watches; }
+#else
+#define now_watches() ((void)0)
+#endif
 
 static bool somebody_is_ready(void) { return tw_tasks.ready.first || forgets_outside(); }
 
-// Whether it is worth looking at calls again soon: a task could run, and has no place because of calls.
-static bool calls_hold_places(void) {
-  if (tw_tasks.busy < tw_most_threads() || !somebody_is_ready()) return false;
+// Whether somebody could go on if this thread, which has a turn, were out of the call.
+static bool is_in_the_way(const struct tw_thread *t, bool ready) { return ready || (t->range && t->range->line.first); }
+
+// Whether it is worth looking at calls again soon: a task could run, and has no place or no range because of calls.
+static bool calls_hold_up(void) {
+  bool ready = tw_tasks.busy == tw_most_threads() && somebody_is_ready();
   for (const struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
-    if (__atomic_load_n(&t->has_turn, __ATOMIC_RELAXED) && tw_is_outside(t)) return true;
+    if (is_in_the_way(t, ready) && __atomic_load_n(&t->has_turn, __ATOMIC_RELAXED) && tw_is_outside(t)) return true;
   }
   return false;
 }
 
-// Takes the place of each thread that is in the same call as at the last look, if a task is ready. Whether there was one.
+// Takes the task out of each call that was there at the last look too, if that helps somebody. Whether there was one.
 static bool look_at_calls(void) {
   bool ready = somebody_is_ready(), takes = false;
   for (struct tw_thread *t = tw_tasks.workers; t; t = t->next_worker) {
-    // Each call writes this. So if nothing is there, it is the one that was seen the last time.
-    const char *call = __atomic_exchange_n(&t->calls_from, (const char *)0, __ATOMIC_RELAXED);
-    if (call) {
-      t->long_call = call;
-    } else if (ready && __atomic_load_n(&t->has_turn, __ATOMIC_ACQUIRE) && tw_take_place(t)) {
-      tw_tasks.busy--;
-      tw_tasks.away++;
-      takes = true;
-    }
+    // Each call writes this anew.
+    bool same = __atomic_exchange_n(&t->call.was_seen, true, __ATOMIC_RELAXED);
+    if (same && is_in_the_way(t, ready) && __atomic_load_n(&t->has_turn, __ATOMIC_ACQUIRE)) takes |= tw_take_out_of_call(t);
   }
   return takes;
 }
@@ -131,7 +124,6 @@ static void end_long_turns(void) {
     // where nobody looks before the next turn clears it.
     bool same_turn = stack && now == t->turns_seen;
     if (same_turn && others_wait) __atomic_fetch_or(&stack->asked, TW_END_TURN, __ATOMIC_RELAXED);
-    if (tw_holds_up(t, same_turn)) held_up_in = t->long_call;
     t->turns_seen = now;
   }
   // Tasks that always wake each other have short turns, and would keep the others from time and input.
@@ -148,12 +140,13 @@ void tw_look_at_turns(void) {
 // program with many short calls costs little.
 uint64_t tw_next_pause(uint64_t pause, bool took_place) {
   if (took_place) return TW_SHORTEST_PAUSE;
-  if (pause == TW_TURN) return calls_hold_places() ? TW_SHORTEST_PAUSE : TW_TURN;
+  if (pause == TW_TURN) return calls_hold_up() ? TW_SHORTEST_PAUSE : TW_TURN;
   return pause * 2 < TW_TURN ? pause * 2 : TW_TURN;
 }
 
 static void *watch(void *unused) {
   uint64_t pause = TW_TURN, looked = 0;
+  now_watches();
   pthread_mutex_lock(&tw_tasks.lock);
   for (;;) {
     // All threads are idle, in calls that somebody has seen already, or wait for the system.
@@ -171,13 +164,11 @@ static void *watch(void *unused) {
       looked = now;
     }
     pause = tw_next_pause(pause, look_at_calls());
-    uint32_t ranges = tw_tasks.range_count, threads = tw_tasks.worker_count;
+    uint32_t threads = tw_tasks.worker_count;
     tw_unlock_without_state();
-    // Not with the lock, since this can wait for the reader. Only this thread changes the first one.
-    if (held_up_in) say_held_up(held_up_in, ranges);
-    held_up_in = 0;
     pthread_mutex_lock(&tw_tasks.lock);
     if (tw_tasks.too_many) {
+      // Not with the lock, since this can wait for the reader.
       pthread_mutex_unlock(&tw_tasks.lock);
       say_too_many(threads);
       pthread_mutex_lock(&tw_tasks.lock);
@@ -218,8 +209,8 @@ void tw_somebody_runs(void) {
 }
 
 void tw_watch_turns(void) {
-  static bool watches;
-  if (__atomic_load_n(&watches, __ATOMIC_RELAXED) || __atomic_exchange_n(&watches, true, __ATOMIC_RELAXED)) return;
+  static bool is_there;
+  if (__atomic_load_n(&is_there, __ATOMIC_RELAXED) || __atomic_exchange_n(&is_there, true, __ATOMIC_RELAXED)) return;
   if (!tw_start_thread(watch, 0, false)) tw_die("the system gives no thread that looks after the turns of tasks");
 }
 

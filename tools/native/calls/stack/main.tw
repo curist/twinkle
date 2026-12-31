@@ -1,0 +1,95 @@
+// What functions of C do on their stack, in a program with tasks. The argument says which case, and call_stack_check.py what it prints.
+use @std.proc
+
+extern "c" c from "native/deep.h" {
+  fn too_deep(n: Int) Int
+  fn deep(kilobytes: CInt) Int
+  fn touch_nothing() Int
+  fn end_program() Int
+  fn take_apart(
+    text: String,
+    at: Int,
+    out before: String,
+    out after: String,
+    out repeated: String,
+  ) Bool
+}
+
+// Its frame is between the task and the call, and has an object that nobody else knows.
+fn call_below(n: Int, call: fn() Int) Int {
+  held := ["${n}", "${n + 1}"]
+  found := if n > 0 {
+    call_below(n - 1, call)
+  } else {
+    call()
+  }
+  if held != ["${n}", "${n + 1}"] {
+    error("an object is lost")
+  }
+  found + 1
+}
+
+fn check_parts(n: Int) Bool {
+  text := "${n}, text"
+  parts := c.take_apart(text, 2)
+  (ok, before, after, repeated) := parts
+  ok
+    and "${before}${after}" == text and before.len() == 2 and repeated.len() == 1000 * text.len()
+    and repeated.starts_with("${text}${text}") and repeated.ends_with(text)
+}
+
+kind := proc.args()[1]
+println("before ${kind}")
+case kind {
+  "overflow in tasks" => {
+    // Again and again, on the stack of the same thread too. The others go on.
+    tasks := collect i in 0..12 {
+      Task.spawn(fn() Int {
+        call_below(3, fn() Int { c.too_deep(i) })
+      })
+    }
+    others := collect i in 0..12 {
+      Task.spawn(fn() Int {
+        call_below(i, fn() Int { c.deep(100) })
+      })
+    }
+    for t in tasks {
+      case t.try_await() {
+        .Ok(_) => println("no error"),
+        .Err(e) => println(e),
+      }
+    }
+    for t, i in others {
+      println(t.await() - i)
+    }
+  },
+  "overflow" => println(call_below(2, fn() Int { c.too_deep(0) })),
+  "overflow in a task" => println(
+    Task
+      .spawn(fn() Int {
+        call_below(2, fn() Int { c.too_deep(0) })
+      })
+      .await(),
+  ),
+  "fault" => println(call_below(2, fn() Int { c.touch_nothing() })),
+  "end" => println(
+    Task
+      .spawn(fn() Int {
+        call_below(2, fn() Int { c.end_program() })
+      })
+      .await(),
+  ),
+  "parts" => {
+    tasks := collect i in 0..10 {
+      Task.spawn(fn() Bool {
+        (collect _ in 0..30 {
+          check_parts(i)
+        }).all(fn(ok) { ok })
+      })
+    }
+    for t in tasks {
+      println(t.await())
+    }
+  },
+  _ => error("no such case"),
+}
