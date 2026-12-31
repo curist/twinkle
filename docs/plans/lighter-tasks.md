@@ -28,6 +28,8 @@ Go moves a stack instead, and has to know every pointer for that, which clang do
 3. of the eight that were left longest ago, the one with the least to copy,
 4. if threads use all there are, one more. That needs more threads than ranges, so it happens in tests only.
 
+Ranges come from the system in groups of 64, or one at a time where a limit leaves too few addresses for that.
+
 So a new task never waits for a range. Nothing is copied before 1024 tasks exist at once, or if the same task goes on again.
 
 **When the range of a ready task is in use,** the task goes to the end of the line of that range, and its thread takes the next ready one. The running task is asked to end its turn at its next check. If it was itself ended that way it is not asked
