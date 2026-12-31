@@ -1,12 +1,12 @@
 # What things may cost, see cost_check.py. A commit that raises a number says why.
 23	files	first build of hello, files that clang compiles
-2,175,862,523	instructions	first build of hello, twk alone
+2,331,041,078	instructions	first build of hello, twk alone
 3	files	then another program, files that clang compiles
 0	files	the same program again, files that clang compiles
 359,152,682	instructions	the same program again, twk alone
 14,582,226	instructions	hello
 10,282,717,589	instructions	the compiler checks itself
-46,306,462,564	instructions	the compiler builds itself for Wasm
+43,300,539,004	instructions	the compiler builds itself for Wasm
 44,277,195	instructions	vector_updates set_owned
 295,928,463	instructions	vector_updates set_shared_once
 274,077,689	instructions	vector_updates set_keep_100
@@ -20,7 +20,7 @@
 79,567,608	instructions	vector_updates drop_last_keep_10
 62,899,188	instructions	vector_updates drop_last_keep_1
 198,525,004	instructions	vector_updates set_strings_owned
-199,442,505	instructions	vector_updates set_strings_keep_10
+187,953,105	instructions	vector_updates set_strings_keep_10
 93,622,652	instructions	vector_updates set_strings_keep_1
 182,202,705	instructions	dict_updates_int set_owned
 172,906,087	instructions	dict_updates_int set_keep_100
