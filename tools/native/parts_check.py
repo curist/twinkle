@@ -9,7 +9,7 @@ well, which takes some minutes of processor time.
 
 tools/parts_mistakes.py checks that these suites notice mistakes.
 
-Needs about 100 s of processor time, more if the C is not compiled yet, and two minutes more with `--large`.
+Needs about 100 s of processor time, more if the C is not compiled yet. `--large` takes some minutes more, most of it to compile the C.
 """
 import argparse
 import os
