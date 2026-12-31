@@ -977,7 +977,7 @@ and ordering functions by use come for nothing except build time.
 - **Functions of C:** the libraries and files in the section `[c]` of `twinkle.toml` become a part of the program, see [Calling C](calling-c.md).
 
 Clang runs in a folder that only this build knows, and gets relative paths. So nobody can change a file between its hash and its compilation, and no place gets into the program.
-Several compilers run at once (`TWINKLE_JOBS`, 8 without it), one for each task of `twk`. `proc.run` lets other tasks go on, on V8 as well as natively.
+Several compilers run at once (`TWINKLE_JOBS`, without it one for each processor and at least 8), one for each task of `twk`. `proc.run` lets other tasks go on, on V8 as well as natively.
 
 `tools/native/build.sh` calls this command with the runtime from its own folder, a store in `target/native-store`, and short options such as `--check`.
 
@@ -1183,6 +1183,8 @@ does no more work. The other ways that were looked at are in [the plan](../plans
 2. Clang writes assembly, with the line of each instruction and all functions that were put into each other on the way there. `twk` puts a label behind each call and
    adds a table of them (`boot/compiler/codegen/c/call_table.tw`, read by `boot/lib/debug/native_calls.tw`). That works on the text, so there is no reader for object files or
    debug data, and nothing that differs between systems but how a section is called. A clang that does not write these calls is refused. A table is named after its file.
+   The assembly then becomes an object as a part of a C file that has only one line, `.include`: clang reads that itself, and starts one more process
+   for a file of assembly. The objects are the same.
 3. The program that shows the error is linked in, made from `boot/native_trace_renderer.tw`. `twk` has the sources of it in itself, like those of the collector, and writes the C once
    (`boot/compiler/native_renderer.tw`): the store keeps it under a hash of the compiler, which `tools/generate_core_lib.py` takes. It is compiled without the options of the program, so all programs share its objects. It uses the modules that write the text for Wasm. It is a whole program of its own: the compiler puts a prefix in front of its names, and `twinkle.h` renames the few that are the same in all programs (`TW_RENDERER`).
 
