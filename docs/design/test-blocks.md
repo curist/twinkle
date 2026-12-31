@@ -58,17 +58,22 @@ same for all: files, ports, other programs.
 
 ## How it works
 
-**Which tests run.** The words after `twk test` choose files, and `--filter` chooses tests by name:
+**Which tests run.** Words after `twk test` are paths of files or folders. Choosing by a part of a name needs a flag, `--file` for files and
+`--filter` for tests:
 
 ```
-twk test                       all tests
-twk test parser                only files whose path matches, and what they import
-twk test parser --filter span  only the tests in them whose name matches
+twk test                             all tests of the project
+twk test boot/lib/parser.tw          only those in this file
+twk test boot/lib                    only those in this folder
+twk test --file parser               only files whose path contains the text
+twk test --file parser --filter span only the tests in them whose name contains the text
 ```
 
-Both are known before anything is compiled. Files that are not chosen or imported are not even checked, and tests that are
+All of it is known before anything is compiled. Files that are not chosen or imported are not even checked, and tests that are
 left out are not compiled. All files of the project are searched, whether another one imports them or not. The last
-line always says how many tests ran and how many were left out. No test at all is an error.
+line always says how many tests ran and how many were left out. No test at all is an error, and so is a path that is not there.
+
+A path to a file without blocks runs that file as a test program, as before. A file cannot be both, see "Files that are programs".
 
 **Starting a test.** A program makes the values of its modules when it starts. With all suites of the compiler that takes about 20 ms
 natively, and a program with one line starts in 4 ms. So the test program makes them once, and then splits (`fork`) for each
