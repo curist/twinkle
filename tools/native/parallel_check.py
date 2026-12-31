@@ -87,7 +87,9 @@ HAS = {'meet': ['one thread', '3 threads', '8 threads', 'shared stacks', 'as man
 WEB_RUNS = 5
 # Not for build.sh. A stack of a task has more memory of the sanitizer beside it than a program can have for some thousand of them.
 SANITIZER = 'thread sanitizer'
-SANITIZED = ['-DTW_THREADS=6', '-DTW_RANGES=3', '-DTW_LONG_CALLS', SMALL_STACKS, *LOOKS]
+# system/fiber_signals.c looks at each change of a fiber whether a signal could come during it.
+CHANGES_A_FIBER = ['create_fiber', 'destroy_fiber', 'switch_to_fiber']
+SANITIZED = [*(f'-D__tsan_{f}=twt_{f}' for f in CHANGES_A_FIBER), '-DTW_THREADS=6', '-DTW_RANGES=3', '-DTW_LONG_CALLS', SMALL_STACKS, *LOOKS]
 RACE = 'ThreadSanitizer: '
 ONLY_ONE = 'there was only one thread'
 LOOP, TASKS, SHARED = 'twinkle_loop.c', 'twinkle_tasks.c', 'twinkle_scheduler.h'
@@ -95,6 +97,8 @@ LOOP, TASKS, SHARED = 'twinkle_loop.c', 'twinkle_tasks.c', 'twinkle_scheduler.h'
 MISTAKES = [
     # The lock.
     # The only one here that no check can see: what is there afterwards is mostly right.
+    ('a signal can come while the sanitizer changes a fiber', SANITIZER, 'work', SHARED, r'sigset_t before_ = tw_hold_back_signals\(\);',
+     'sigset_t before_; pthread_sigmask(SIG_SETMASK, 0, &before_);', 'a signal can come while the sanitizer changes a fiber'),
     ('an ended task changes something of the scheduler before it has the lock', SANITIZER, 'work', LOOP,
      r'(  tw_lock_tasks\(\);\n  tw_turn_ends\(\);\n)', r'  tw_tasks.stops++;\n\1', RACE),
     # Switches.
@@ -231,7 +235,7 @@ def main():
                 command = ['clang', '-std=gnu23', '-O1', '-g', '-w', '-fsanitize=thread', '-ffp-contract=off', '-fno-strict-aliasing',
                            '-fsigned-char', *SANITIZED, f'-I{here}',
                            *(f'{here}/c/{f}' for f in written[program] if f.endswith('.c')), *(f'{here}/{f}' for f in RUNTIME if f.endswith('.c')),
-                           '-lm', '-o', exe]
+                           f'{HERE}/system/fiber_signals.c', '-lm', '-o', exe]
             built = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'TWK': args.twk})
             return (None, built.stderr[:2000]) if built.returncode else (exe, None)
 

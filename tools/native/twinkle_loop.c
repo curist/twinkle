@@ -180,7 +180,7 @@ static void finish(struct task *t) {
   t->range = 0;
   stack->task = 0;
 #ifdef TW_TSAN
-  __tsan_destroy_fiber(t->fiber);
+  WITHOUT_SIGNALS(__tsan_destroy_fiber(t->fiber));
 #endif
   if (t->error) tw_make_failure(t);
   tw_lock_tasks();
@@ -239,7 +239,7 @@ static void give_turn(struct task *t) {
     memset(t->stack, 0, offsetof(struct tw_state, asked));
     t->stack->task = t;
 #ifdef TW_TSAN
-    t->fiber = __tsan_create_fiber(0);
+    WITHOUT_SIGNALS(t->fiber = __tsan_create_fiber(0));
 #endif
     t->place = tw_new_place((char *)t->stack, start_task);
   }
@@ -251,7 +251,7 @@ static void give_turn(struct task *t) {
   __sanitizer_start_switch_fiber(&ME->loop_sanitizer, tw_start_of_stack(t->stack), TW_STACK_SIZE);
 #endif
 #ifdef TW_TSAN
-  __tsan_switch_to_fiber(t->fiber, 0);
+  WITHOUT_SIGNALS(__tsan_switch_to_fiber(t->fiber, 0));
 #endif
   tw_switch(&ME->loop, place);
 #ifdef TW_ASAN

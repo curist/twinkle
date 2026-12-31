@@ -154,6 +154,17 @@ static void forget(struct task *t) {
 
 // Lets the loop go on, which gets the lock. Comes back without it when the task gets another turn, maybe in another thread. A task that has
 // ended does not have the lock here, and does not come back.
+#ifdef TW_TSAN
+// Around everything that changes what the sanitizer knows about the fiber of this thread. A signal in the middle of that finds neither the old one nor the
+// new one. Then the sanitizer fails a check of its own, and waits for itself for ever. So signals wait.
+#define WITHOUT_SIGNALS(call)                                                                  \
+  do {                                                                                         \
+    sigset_t before_ = tw_hold_back_signals();                                                 \
+    call;                                                                                      \
+    pthread_sigmask(SIG_SETMASK, &before_, 0);                                                 \
+  } while (0)
+#endif
+
 static void end_turn(void) {
   struct task *me = current;
 #ifdef TW_CHECK_STOPS
@@ -168,7 +179,7 @@ static void end_turn(void) {
     __tsan_mutex_pre_unlock(&tw_tasks.lock, 0);
     __tsan_mutex_post_unlock(&tw_tasks.lock, 0);
   }
-  __tsan_switch_to_fiber(TW_STATE->room.thread->loop_fiber, 0);
+  WITHOUT_SIGNALS(__tsan_switch_to_fiber(TW_STATE->room.thread->loop_fiber, 0));
 #endif
   tw_switch(&me->place, TW_STATE->room.thread->loop);
 #ifdef TW_ASAN
