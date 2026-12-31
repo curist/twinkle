@@ -35,19 +35,18 @@ MISTAKES = [
      '    .Loop(_, _, _) => true,\n    .ArrayCopy', '    .Loop(_, _, _) => false,\n    .ArrayCopy'),
     # Circles
     ('a circle of several functions has no check', CHECKS,
-     '  for left.len() > 0 {', '  for left.len() < 0 {'),
+     '    if rest.nodes.len() == 0 {', '    if rest.nodes.len() >= 0 {'),
     ('each function of a circle has a check', CHECKS,
-     'next = .concat(circle.nodes.filter(fn(n) { n != node }))',
-     'for n in circle.nodes {\n            chosen[n] = true\n          }'),
+     'left[other] = other != node', 'chosen[other] = true'),
     ('nobody knows what a function value leads to', GRAPH,
-     '  g.nodes = .concat(there.keys())\n', ''),
+     'is_value[node] = true', 'is_value[node] = false'),
     ('the check is also on the way that ends', CHECKS,
      '    go.check_on_the_way(body)\n  }\n}', '    begin_with_check(body)\n  }\n}'),
     # What has none
     ('the runtime has checks', CHECKS,
      '  sym.starts_with(from_source)\n', '  true\n'),
     ('a program without tasks has checks', MODULE,
-     '    } else {\n      linked\n    },', '    } else {\n      with_checks(types, linked)\n    },'),
+     '    } else {\n      linked\n    },', '    } else {\n      with_checks(linked, calls)\n    },'),
 ]
 
 if __name__ == '__main__':
