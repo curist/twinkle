@@ -3,4 +3,5 @@
 pub extern "c" c from "native/prints.h" {
   fn print_lines(text: String, count: CInt)
   fn print_at_once(text: String, count: CInt)
+  fn leave()
 }

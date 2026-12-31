@@ -32,5 +32,11 @@ case args[1] {
     println("another line")
     _ := fs.write_text(args[2], "")
   },
+  // Shows what was kept back until then, since that is lost.
+  "leaves" => {
+    print("no end of line, ")
+    c.print_lines("a line", 1)
+    c.leave()
+  },
   _ => error("no such case"),
 }

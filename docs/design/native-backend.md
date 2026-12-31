@@ -581,6 +581,11 @@ Details that need care:
 `extern` blocks that name JavaScript objects (`console`, `canvas`) are an error at compile time for the native
 target.
 
+### When output is written
+
+A terminal gets each piece of output at once, as on Wasm, also a line that is not complete. Otherwise a program that calculates for long would look dead. Files
+and pipes get it when there is enough of it, when the program waits or prints an error, and at its end, since each write to the system costs much more than a copy.
+
 ### Output that cannot be written
 
 All that a program prints goes through `tools/native/twinkle_output.c`, and so does every error of the system with it:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What happens when a program cannot write what it prints (tools/native/twinkle_output.c): nobody reads it any more, the disk is
-full, or there is no output at all. Natively and with `twk run`, which has to end the same way.
+full, or there is no output at all. And a terminal shows it at once. Natively and with `twk run`, which has to end the same way.
 
     tools/native/output_check.py
 
@@ -59,6 +59,15 @@ PRINTS, IN_TASK = f'{HERE}/calls/prints/main.tw', f'{HERE}/calls/prints/task.tw'
 FOR_LIBRARY = [
     *((place, case, QUIET) for place in list(PLACES)[:2] for case in ('ends', 'goes on', 'at once', 'waits', 'in a task', 'waits in a task')),
     *(('a full disk', case, (1, 'cannot write the output', False)) for case in ('ends', 'goes on', 'at once', 'waits', 'in a task', 'waits in a task')),
+]
+# Shows what a program prints to a terminal, on macOS and on Linux. The terminal ends lines in its own way, and the tool adds lines about itself.
+TERMINAL = ('d=$(mktemp -d); if [ "$(uname)" = Darwin ]; then script -q "$d/all" "$1" "$2" > "$d/shown"; else script -qec "'"'$1' '$2'"'" "$d/all" > "$d/shown"; fi; '
+            'cat "$d/shown"; rm -rf "$d"')
+AT_ONCE = 'no end of line, a line\n'
+# Mistakes in what a terminal gets, and what it gets then.
+LATE = [
+    ('a terminal gets its output late', 'twinkle_output.c', r'in_terminal = isatty\(1\)', 'in_terminal = false', ''),
+    ('a terminal gets what a library prints late', 'twinkle_output.c', r'in_terminal \? _IOLBF : _IOFBF', '_IOFBF', 'no end of line, '),
 ]
 # A name, a file, a pattern, its replacement, the case that has to notice it, and how that ends then.
 MISTAKES = [
@@ -168,6 +177,11 @@ def main():
             """`got`, or `want` if the only difference is what else the message of the error says."""
             return want if got[0] == want[0] and got[2] == want[2] and want[1] and want[1] in (got[1] or '') else got
 
+        def in_terminal(program):
+            run = subprocess.run(natively(limited(['sh', '-c', TERMINAL, 'sh', *program, 'leaves'], LIMIT)), capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            # At its start the terminal can show how it writes the end of the input.
+            return run.stdout.replace('\r', '').replace('^D\b\b', '') + run.stderr
+
         for name in 'O0', 'O2':
             program = build(name, BUILDS[name])
             for place, case, want, *_ in CASES:
@@ -177,6 +191,9 @@ def main():
             library = build(f'{name}_library', BUILDS[name], source=PRINTS)
             printed = subprocess.run(natively([*library, 'in order']), capture_output=True, text=True).stdout
             expect(f'{name} a library prints between lines of the program', printed, 'first\nsecond\nthird\n' + 20000 * 'fourth\n' + 'fifth\n')
+            expect(f'{name} a terminal shows all at once', in_terminal(library), AT_ONCE)
+            kept = subprocess.run(natively([*library, 'leaves']), capture_output=True, text=True).stdout
+            expect(f'{name} a pipe gets it later', kept, '')
             in_task = build(f'{name}_task', BUILDS[name], source=IN_TASK)
             for place, case, want in FOR_LIBRARY:
                 expect(f'{name} a library, {place}, {case}', fits(outcome(place, case, in_task if case.endswith('in a task') else library, True), want), want)
@@ -187,6 +204,10 @@ def main():
         for place, case, want, *other in CASES:
             got = fits(outcome(place, case, wasm, False), want)
             expect(f'on Wasm: {place}, {case}', got[0] if other else got, other[0] if other else want)
+
+        for i, (name, file, pattern, replacement, shows) in enumerate(LATE):
+            problem = copy_of_runtime(f'{folder}/late_{i}', file, pattern, replacement)
+            expect(f'noticed: {name}', problem or in_terminal(build(f'late_{i}_program', ['-O0'], f'{folder}/late_{i}', PRINTS)), shows)
 
         wants = {(place, case): want for place, case, want, *_ in [*CASES, *FOR_LIBRARY]}
         for i, (name, file, pattern, replacement, noticed, shows) in enumerate(MISTAKES):

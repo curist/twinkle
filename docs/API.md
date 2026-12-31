@@ -246,6 +246,9 @@ Because these functions are generic over `Stringify`, pass values directly:
 `twk lint --fix-redundant-print-stringify` rewrites them when the whole argument
 is only stringification.
 
+Native programs collect what they print to a file or a pipe, and write it when there is enough of it, when
+they wait, and at their end. A terminal shows it at once. To draw a whole screen, build the text first and print it once.
+
 Under `twk run`, an out-of-bounds access, division by zero, or `error(msg)`
 traps with a source-mapped trace (headline + snippet + backtrace); see spec §6.
 

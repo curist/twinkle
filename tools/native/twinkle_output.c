@@ -8,6 +8,8 @@
 // Wasm does the same. But output is collected here, so an error can come later than the line that it is about: when there is
 // enough, when the program waits or prints an error, or at its end. So nobody knows whose it is, and a task cannot catch it.
 //
+// A person who looks at a terminal sees all of it at once, also a line that is not complete yet.
+//
 // **Several threads.** What one call prints stays in one piece, with the end of its line, and in order with what others write to
 // the other stream. The lock for that is the one that the C library has for `stdout`, so that a library which prints as well fits in. The system may let us
 // wait for whoever reads the output, so what goes to the system is written while the thread is outside. As is waiting for the lock.
@@ -22,6 +24,8 @@
 // Some libraries use a few bytes of it for themselves.
 #define USED_ROOM (ROOM - 64)
 static bool is_over;
+// Whether somebody looks at it, so that nothing is collected.
+static bool in_terminal;
 // How much was printed since `stdout` was empty. At least what is in there, unless a C library prints too.
 static size_t printed;
 
@@ -56,7 +60,9 @@ void tw_start_output(void) {
 
   // Not every system makes a buffer of the size that it is asked for.
   static char output[ROOM];
-  setvbuf(stdout, output, _IOFBF, sizeof output);
+  in_terminal = isatty(1);
+  // What a library prints does not go through here. It shows its lines at once, as in a program in C.
+  setvbuf(stdout, output, in_terminal ? _IOLBF : _IOFBF, sizeof output);
 }
 
 // Whether a C library ran since then, which may have printed to `stdout` as well. Nobody can ask how much.
@@ -135,6 +141,7 @@ static void write_outside(void *c) {
     if (!fits(length + line) || others_printed) error = empty();
     if (!error && fits(length + line)) {
       error = put_in_room(bytes, length, line);
+      if (!error && in_terminal) error = empty();
     } else if (!error) {
       error = put(stdout, bytes, length, line);
       if (!error) error = empty();
@@ -164,7 +171,7 @@ void tw_flush_output(void) {
 void tw_write(FILE *stream, const char *bytes, size_t length, bool line) {
   tw_need_room();
   // What fits goes nowhere yet, and nobody waits for it.
-  if (stream == stdout && !__atomic_load_n(&others_printed, __ATOMIC_RELAXED) && !ftrylockfile(stdout)) {
+  if (stream == stdout && !in_terminal && !__atomic_load_n(&others_printed, __ATOMIC_RELAXED) && !ftrylockfile(stdout)) {
     TW_STATE->room.thread->has_output = true;
     check_may_print();
     int error = 0;
