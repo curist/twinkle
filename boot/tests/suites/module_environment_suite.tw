@@ -7,6 +7,7 @@ use compiler.base_env.{builtin_env}
 use compiler.query.analyze
 use compiler.query.analyze.{ModuleResult}
 use compiler.query.cache
+use compiler.query.cache.{Store}
 use compiler.query.diag_render
 use compiler.resolver.{ResolvedEnv}
 use lib.source.identity
@@ -17,6 +18,11 @@ use lib.source.report
 folder := "/tmp/module_environment"
 
 fn analyzed(files: Vector<(String, String)>) ModuleResult {
+  analyzed_after(cache.empty(), files, fn(_) {})
+}
+
+// Goes on with what an earlier analysis has stored, and tells which modules are checked.
+fn analyzed_after(store: Store, files: Vector<(String, String)>, checked: fn(String) Void) ModuleResult {
   documents := collect file in files {
     overlay.OverlayDocument.{
       identity: identity.from_path("${folder}/${file._0}.tw"),
@@ -25,7 +31,13 @@ fn analyzed(files: Vector<(String, String)>) ModuleResult {
     }
   }
   base := builtin_env()
-  state := analyze.new_state(base, cache.empty(), overlay.from_documents(documents), folder)
+  state := analyze
+    .new_state(base, store, overlay.from_documents(documents), folder)
+    .with_progress(fn(ev) {
+      if ev.stage == .Resolving {
+        checked(ev.module)
+      }
+    })
   analyze.analyze_module(identity.from_path("${folder}/main.tw"), base, state)
 }
 
@@ -123,6 +135,30 @@ fn test_records_of_variants_in_a_cycle() Result<Void, String> {
   assert.equal(messages(analyzed([("main", main), ("a", a), ("b", b)])), [])
 }
 
+// Whether another module has the same method is no matter of the module, so its check can be kept.
+fn test_methods_on_types_of_others() Result<Void, String> {
+  main := ("main", "use c\nuse a\nuse b\nprintln(a.one(c.make()) + b.two())\n")
+  c := ("c", "pub type C = .{ n: Int }\npub fn make() C { .{ n: 1 } }\n")
+  a := ("a", "use c\npub type C = c.C\npub fn one(x: C) Int { x.n }\n")
+  before := analyzed([main, c, a, ("b", "pub fn two() Int { 2 }\n")])
+  try assert.equal(messages(before), [])
+  checked: Cell<Vector<String>> = Cell.new([])
+  after := analyzed_after(
+    before.state.cache,
+    [
+      main,
+      c,
+      a,
+      ("b", "use c\npub type C = c.C\npub fn two() Int { 2 }\npub fn one(x: C) Int { x.n }\n"),
+    ],
+    fn(name) {
+      checked.update(fn(all) { all.append(name) })
+    },
+  )
+  try assert.equal(checked.get(), ["b.tw"])
+  assert.equal(messages(after), ["duplicate method: `one on C`: module `a` defines it too"])
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("module environment")
@@ -130,4 +166,8 @@ pub fn suite() runner.Suite {
     .test("names of types in messages", test_names_in_messages)
     .test("a type of a module that is not imported", test_not_imported)
     .test("records of variants in a cycle", test_records_of_variants_in_a_cycle)
+    .test(
+      "a module with a method on a type of another one is not checked again",
+      test_methods_on_types_of_others,
+    )
 }
