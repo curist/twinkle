@@ -149,7 +149,7 @@ for (const entry of ["gone", "gone.tw"]) {
 }
 
 for (const [args, message] of [
-  [["src/nothing.tw"], "src/nothing.tw: file not found"],
+  [["src/nothing.tw"], "src/nothing.tw: no such file or directory"],
   [["src/plain.tw"], "src/plain.tw has no tests, and no statements that could test something"],
   [["--filter", "nobody", "src/a.tw"], "no test is chosen"],
   [["--file", "nobody"], "no test is chosen"],

@@ -112,7 +112,7 @@ Typed channel for passing values between tasks. Send and receive are task points
 | `.recv()` | `fn<T>(ch: Channel<T>) T?` | Receive the next value, or `.None` once the channel is closed and drained |
 | `.close()` | `fn<T>(ch: Channel<T>) Void` | Close the channel; closing an already-closed channel is a no-op |
 
-`SendError` has one variant, `.Closed`. Because values are immutable, the
+`SendError` has one variant, `.Closed`, whose text is `the channel is closed`. Because values are immutable, the
 caller retains the attempted value after a failed send. `.Err(.Closed)`
 guarantees that value was not delivered; `.Ok` records a completed send but
 does not guarantee that a receiver remains alive afterward.
@@ -693,7 +693,7 @@ input.
 
 | Type / Function | Signature | Description |
 |-----------------|-----------|-------------|
-| `RegexError` | `.{ pos: Int, message: String }` | Compile error; `pos` is a scalar offset in the pattern |
+| `RegexError` | `.{ pos: Int, message: String }` | Compile error; `pos` is a scalar offset in the pattern. `"${e}"` gives the text that `must` traps with |
 | `CompileOptions` | `.{ ignore_case: Bool, multiline: Bool, dotall: Bool }` | Global flags; also expressible inline (`(?i)`/`(?m)`/`(?s)`) |
 | `Match` | `.{ start: Int, end: Int, groups: Vector<String?>, group_names: ... }` | Successful match with pre-materialized capture text |
 | `regexp.compile(pattern)` | `fn(pattern: String) Result<Regexp, RegexError>` | Compile a pattern (all flags off) |
@@ -780,10 +780,11 @@ Path manipulation (string-based, no I/O).
 ### `@std.fs`
 
 File system operations. Functions return `Result` types with `FsError`; a failure
-without a case of its own is `.Other` with the message of the system.
+without a case of its own is `.Other` with the message of the system. The text of an error does not name the path, so
+a message says it: `text := try fs.read_text(path).map_err(fn(e) { "${path}: ${e}" })`.
 
 ```tw
-type FsError = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
+type FsError = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }   // "${e}" gives a text such as `no such file or directory`
 type EntryKind = { File, Dir, Other }
 type DirEntry = .{ name: String, kind: EntryKind }
 type FileInfo = .{ kind: EntryKind, size: Int, modified: Int }
@@ -862,7 +863,7 @@ Process and environment.
 ```tw
 type Command = .{ words: Vector<String>, folder: String, env: Dict<String, String> }
 type Finished = .{ exit_code: Int, stdout: String, stderr: String }
-type RunError = { NotFound, PermissionDenied, Other(String) }
+type RunError = { NotFound, PermissionDenied, Other(String) }   // "${e}" gives a text for messages
 ```
 
 `exit` ends all of the program. Everything printed before is written. Other tasks do not get to finish, whoever waits for the task that called it

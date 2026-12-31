@@ -8,7 +8,7 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['test_blocks', 'top_level_try', 'lsp_test_blocks', 'demangle', 'lint_command']
+SUITES = ['test_blocks', 'top_level_try', 'stdlib_errors', 'lsp_test_blocks', 'demangle', 'lint_command']
 BLOCKS = 'compiler/test_blocks.tw'
 
 MISTAKES = [
@@ -42,6 +42,8 @@ MISTAKES = [
      'if ctx.boundary.kind == .Defer {', 'if false {'),
     ('a closure does not return the error', 'compiler/lower_core/closures.tw',
      'ctx.is_outside = false', 'ctx.is_outside = saved_is_outside'),
+    ('an error of the library has no text', 'compiler/signatures.tw',
+     '"send_error" => .Some("SendError"),\n', ''),
     ('a function that only a test uses is not checked for its types', 'compiler/body_needs.tw',
      'nothing_found(decl.name, decl.test.is_some())', 'nothing_found(decl.name, false)'),
     ('a statement in a module behind the import is not found', 'compiler/query/test_imports.tw',

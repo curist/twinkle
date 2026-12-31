@@ -30,6 +30,7 @@ from. `E` is a **domain enum** when callers distinguish causes, or `String` when
 human-readable reason is enough.
 
 * Typed-error domains: `@std.fs` (`FsError`), `@std.regexp` compile (`RegexError`).
+* Each of these types provides `Stringify`, with a text for messages, so that `try` can show it in the statements of a program.
 * Codecs with a diagnosable reason: `crypto.hex_decode`, `crypto.base64_decode`
   (`Result<_, String>`).
 

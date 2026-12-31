@@ -1,0 +1,111 @@
+//! Every error that a function of the library returns has a text, for a `try` in the statements of a module and for messages.
+
+use @std.fs
+use @std.proc
+use @std.regexp
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.ast.{FunctionDecl}
+use compiler.parser
+use tests.helpers.programs
+
+// The type of the error that a function returns, as it is written.
+fn error_type(f: FunctionDecl, source: String) String? {
+  ty := case (try f.return_type).kind {
+    .Result(_, err) => err,
+    .Applied(path, args) => if path.segments == ["Result"] {
+      args[1]
+    } else {
+      return .None
+    },
+    _ => return .None,
+  }
+  .Some(source.slice(ty.span.start, ty.span.end))
+}
+
+// The types of errors in the functions that a program can call, each with its module.
+fn error_types() Vector<String>!String {
+  found: Set<String> = Set.new()
+
+  for entry in try fs.list_dir("boot/stdlib").map_err(fs.to_string) {
+    if entry.kind == .Dir {
+      continue
+    }
+    source := try fs.read_text("boot/stdlib/${entry.name}").map_err(fs.to_string)
+    module := entry.name.slice(0, entry.name.len() - 3)
+
+    for item in parser.parse(source, 0).value.items {
+      case item {
+        .Function(f) => case error_type(f, source) {
+          .Some(name) => if f.is_pub
+            and name != "String" and f.type_params.all(fn(p) { p.name != name }) {
+            found = .insert("${module}.${name}")
+          },
+          .None => {},
+        },
+        _ => {},
+      }
+    }
+  }
+
+  .Ok(found.to_vector().sort_by(String.compare))
+}
+
+fn test_all_have_a_text() Void!String {
+  found := try error_types()
+
+  // One in each way to write it.
+  try assert.equal(
+    ["fs.FsError", "regexp.RegexError"].filter(fn(name) { !found.contains(name) }),
+    [],
+  )
+
+  for name in found.append("SendError") {
+    module := name.split(".")[0]
+    use_it := if module == name {
+      ""
+    } else {
+      "use @std.${module}\n"
+    }
+    _ := try programs.compile_source("${use_it}fn text(e: ${name}) String { \"\${e}\" }\n")
+  }
+
+  .Ok
+}
+
+fn test_texts() Void!String {
+  try assert.equal(fs.read_text("boot/no such file").map(fn(_) { "" }), .Err(fs.FsError.NotFound))
+
+  for (e, text) in [
+    (fs.FsError.NotFound, "no such file or directory"),
+    (fs.FsError.PermissionDenied, "permission denied"),
+    (fs.FsError.InvalidUtf8, "not valid UTF-8"),
+    (fs.FsError.Other("the disk is full"), "the disk is full"),
+  ] {
+    try assert.equal("${e}", text)
+  }
+
+  for (e, text) in [
+    (proc.RunError.NotFound, "no such program or folder"),
+    (proc.RunError.PermissionDenied, "permission denied"),
+    (proc.RunError.Other("no program to run"), "no program to run"),
+  ] {
+    try assert.equal("${e}", text)
+  }
+
+  try assert.equal("${SendError.Closed}", "the channel is closed")
+  try assert.equal([SendError.Closed].to_string(), "[the channel is closed]")
+
+  case regexp.compile("a(") {
+    .Ok(_) => .Err("the pattern is wrong"),
+    .Err(e) => assert.equal("${e}", "regexp:1: unbalanced ("),
+  }
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("errors of the library")
+    .test("all have a text", test_all_have_a_text)
+    .test("the texts", test_texts)
+}

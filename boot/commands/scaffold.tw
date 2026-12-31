@@ -4,7 +4,6 @@ use @std.fs
 use @std.path
 use @std.proc
 
-use commands.common.{fs_error_message}
 use lib.argparse.app.{ParseResult}
 use lib.argparse.style
 use lib.project.scaffold
@@ -61,14 +60,14 @@ fn write_plan(plan: Scaffold) {
   for dir in plan.dirs {
     case fs.mkdirp(dir) {
       .Ok(_) => {},
-      .Err(err) => fail("failed to create '${dir}': ${fs_error_message(err)}"),
+      .Err(err) => fail("failed to create '${dir}': ${err}"),
     }
   }
 
   for file in plan.files {
     case fs.write_text(file.path, file.content) {
       .Ok(_) => {},
-      .Err(err) => fail("failed to write '${file.path}': ${fs_error_message(err)}"),
+      .Err(err) => fail("failed to write '${file.path}': ${err}"),
     }
   }
 }

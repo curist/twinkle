@@ -3,7 +3,6 @@
 use @std.fs
 use @std.path
 
-use commands.common.{fs_error_message}
 use compiler.test_blocks
 use compiler.test_blocks.{Chosen}
 use lib.module.loader
@@ -117,7 +116,7 @@ fn files_for(wanted: Wanted, root: String, cwd: String) Vector<Candidate>!String
       } else {
         files = .append(.{ file: place, is_found: false })
       },
-      .Err(err) => return .Err("${given}: ${fs_error_message(err)}"),
+      .Err(err) => return .Err("${given}: ${err}"),
     }
   }
 
@@ -129,7 +128,7 @@ fn found_in(folder: String) Vector<Candidate>!String {
     .files_in(folder)
     .map(as_found)
     .map_err(fn(err) {
-      "${folder}: ${fs_error_message(err)}"
+      "${folder}: ${err}"
     })
 }
 
@@ -170,6 +169,6 @@ fn read(one: Candidate, cwd: String) String!String {
   fs
     .read_text(one.file)
     .map_err(fn(err) {
-      "${shown(one.file, cwd)}: ${fs_error_message(err)}"
+      "${shown(one.file, cwd)}: ${err}"
     })
 }

@@ -220,6 +220,7 @@ use .suites.stack_parse_suite
 use .suites.stale_results_suite
 use .suites.stdlib_buffer_suite
 use .suites.stdlib_crypto_suite
+use .suites.stdlib_errors_suite
 use .suites.stdlib_heap_suite
 use .suites.stdlib_host_suite
 use .suites.stdlib_math_suite
@@ -310,6 +311,7 @@ suites := [
   growing_types_suite.suite(),
   dict_builder_shapes_suite.suite(),
   api_range_iterator_suite.suite(),
+  stdlib_errors_suite.suite(),
   stdlib_heap_suite.suite(),
   stdlib_path_suite.suite(),
   stdlib_queue_suite.suite(),
