@@ -123,6 +123,29 @@ fn path_of(store: Store, key: String) String {
   path.join(store.folder, "${key}.o")
 }
 
+/// Where a program is kept, if it is there.
+pub fn program_path(store: Store, key: String) String {
+  path.join(store.folder, "${key}${end_of_PROGRAMS}")
+}
+
+/// Whether a finished program is kept. It counts as used now. Another build can still remove it, if that has looked
+/// before.
+pub fn has_program(store: Store, key: String) Bool {
+  fs.touch(store.program_path(key)).is_ok()
+}
+
+/// Keeps the program at `from`, a file in the folder of this build. It moves, so it is complete from the first moment on,
+/// and one that runs under the same name goes on.
+pub fn put_program(store: Store, key: String, from: String) Result<String, String> {
+  to := store.program_path(key)
+  case fs.rename(from, to) {
+    .Ok(_) => .Ok(to),
+    .Err(err) => .Err("cannot keep the program: ${err}"),
+  }
+}
+
+end_of_PROGRAMS := ".program"
+
 fn copy(from: String, to: String) Result<Void, fs.FsError> {
   content := try fs.read_buffer(from)
   written := fs.write_buffer(to, content)
@@ -152,7 +175,7 @@ pub fn clean(store: Store, folder: String) {
     file := path.join(store.folder, entry.name)
     case fs.info(file) {
       .Ok(info) => cond {
-        entry.name.ends_with(".o") => kept = .append(
+        entry.name.ends_with(".o") or entry.name.ends_with(end_of_PROGRAMS) => kept = .append(
           .{ file, size: info.size, modified: info.modified },
         ),
         entry.name.starts_with("building.") and now - info.modified > seconds_in_DAY => {

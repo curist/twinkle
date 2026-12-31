@@ -113,6 +113,22 @@ static int start(char *const words[], const char *folder, char *const env[], int
   posix_spawn_file_actions_destroy(&actions);
   return error;
 }
+
+// Handlers of signals do not come along, and neither do files, which are all marked. No task runs on a thread that holds
+// back signals.
+int tw_become_program(const char *path, char *const words[]) {
+  tw_need_room();
+  tw_flush_output();
+  tw_outside_begin();
+  // No other thread starts a program meanwhile, or has just made a file without a mark.
+  tw_lock_new_files();
+  execv(path, words);
+  int error = tw_errno();
+  tw_unlock_new_files();
+  tw_outside_end();
+  return error;
+}
+
 int tw_start_process(char *const words[], const char *folder, char *const env[], int out, int err, pid_t *process) {
   tw_need_room();
   tw_outside_begin();

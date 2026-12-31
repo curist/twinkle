@@ -82,7 +82,9 @@ pub fn can_be_wasm(artifacts: PipelineArtifacts) Bool {
       diag.error_with_help(
         c.span,
         "the program uses `${c.name}`, a function of C, which only a native program can call",
-        ["`twk build FILE --native` makes one. `run`, `test` and other builds make Wasm"],
+        [
+          "`twk build FILE --native` makes one. Other builds make Wasm, and so do `run` and `test` with Deno or Node",
+        ],
       )
     },
   )

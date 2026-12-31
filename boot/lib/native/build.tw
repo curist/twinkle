@@ -31,6 +31,8 @@ pub type Report = .{
   compiled: Vector<String>,
   /// Warnings of the C compiler.
   messages: String,
+  /// The path of the finished program.
+  program: String,
 }
 
 // What happens to a file. It is also the folder that the file is in.
@@ -87,8 +89,11 @@ variables_of_COMPILERS := [
 least_JOBS := 8
 
 pub fn build(req: Request) Result<Report, String> {
-  if fs.list_dir(req.out).is_ok() {
-    return .Err("'${req.out}' is a folder, so the program needs another name (-o)")
+  case req.out {
+    .Path(out) => if fs.list_dir(out).is_ok() {
+      return .Err("'${out}' is a folder, so the program needs another name (-o)")
+    },
+    .Kept => {},
   }
   jobs := try store.number_in(req, "TWINKLE_JOBS", least_JOBS.max(Task.parallelism()))
   files := try runtime.files(req)
@@ -189,15 +194,48 @@ fn build_with(b: Build, req: Request, files: Vector<Source>, headers: Vector<Sou
   // By name, so that a change moves nothing else in the program.
   units = .sort_by(fn(x, y) { x.name.compare(y.name) })
 
+  key := b.program_key(req, units)
+  if req.out == .Kept and is_all_known(req) and b.kept.has_program(key) {
+    return .Ok(
+      .{ files: units.len(), compiled: [], messages: "", program: b.kept.program_path(key) },
+    )
+  }
+
   missing := units.filter(fn(u) { !b.kept.take(u.key, b.in_folder(object_of(u.name))) })
   messages := try b.compile_all(try b.written(missing))
   if missing.len() > 0 {
     b.kept.clean(b.folder)
   }
   messages = .concat(try b.link(req, units))
+  program := case req.out {
+    .Path(out) => out,
+    .Kept => {
+      b.kept.clean(b.folder)
+      try b.kept.put_program(key, b.in_folder(linked_program))
+    },
+  }
 
-  .Ok(.{ files: units.len(), compiled: missing.map(fn(u) { u.shown_name() }), messages })
+  .Ok(.{ files: units.len(), compiled: missing.map(fn(u) { u.shown_name() }), messages, program })
 }
+
+// All that goes into the program, but for libraries, whose files only the linker knows.
+fn program_key(b: Build, req: Request, units: Vector<Unit>) String {
+  store.key(
+    ["program", b.common, store.key(b.tools.options), store.key(b.last_words(req))].concat(
+      units.map(fn(u) {
+        store.key([u.name, u.key])
+      }),
+    ),
+  )
+}
+
+// Another version of a library can come at any time, so a program with one is linked each time.
+fn is_all_known(req: Request) Bool {
+  req.link_options.is_empty()
+}
+
+// The name in the folder until it goes into the store.
+linked_program := "program"
 
 // These are other ones only for another `twk`, so the store has them as well: a list with the hash of each, and each text
 // under its hash. As long as there are objects, a build reads the list and no text.
@@ -569,22 +607,24 @@ fn add_calls(b: Build, u: Unit, assembly: String) Result<Void, String> {
   b.write(assembly, with_table)
 }
 
-fn link(b: Build, req: Request, units: Vector<Unit>) Result<String, String> {
-  out := toolchain.absolute(req.out)
-
+// What the linker gets after the objects. A library can need functions from those after it.
+fn last_words(b: Build, req: Request) Vector<String> {
   // On macOS a program has the names of these files, which are different each time. This leaves them out.
   names := if b.tools.is_for_macos() and !b.debugger {
     ["-Wl,-S"]
   } else {
     []
   }
-  words := units
-    .map(fn(u) { object_of(u.name) })
-    .concat(["-o", out])
-    // A library can need functions from those after it.
-    .concat(req.link_options)
-    .concat(["-lm", "-lpthread"])
-    .concat(names)
+  req.link_options.concat(["-lm", "-lpthread"]).concat(names)
+}
+
+fn link(b: Build, req: Request, units: Vector<Unit>) Result<String, String> {
+  out := case req.out {
+    .Path(out) => toolchain.absolute(out),
+    .Kept => b.in_folder(linked_program),
+  }
+
+  words := units.map(fn(u) { object_of(u.name) }).concat(["-o", out]).concat(b.last_words(req))
   done := try b.run_compiler(b.tools.options, words)
   if done.exit_code != 0 {
     return .Err("the program cannot be linked:\n${done.stderr}")
