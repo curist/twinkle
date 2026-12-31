@@ -310,43 +310,6 @@ fn collect_free_op(op: AnfOp, declared: Dict<Int, Bool>, free: Dict<Int, Bool>) 
   }
 }
 
-// ── collect_bound_locals ────────────────────────────────────────────
-pub fn collect_bound_locals(expr: AnfExpr) Dict<Int, Bool> {
-  collect_bound_expr(expr, Dict.new())
-}
-
-fn collect_bound_expr(expr: AnfExpr, out: Dict<Int, Bool>) Dict<Int, Bool> {
-  case expr {
-    .Let(local, op, _, body) => {
-      result := set_add(out, local.id)
-      result = collect_bound_op(op, result)
-      collect_bound_expr(body, result)
-    },
-    _ => out,
-  }
-}
-
-fn collect_bound_op(op: AnfOp, out: Dict<Int, Bool>) Dict<Int, Bool> {
-  case op {
-    .AIf(_, then_e, else_e) => {
-      result := collect_bound_expr(then_e, out)
-      collect_bound_expr(else_e, result)
-    },
-    .AMatch(_, arms) => {
-      result := out
-
-      for arm in arms {
-        result = collect_bound_expr(arm.body, result)
-      }
-
-      result
-    },
-    .ALoop(body) => collect_bound_expr(body, out),
-    .ADefer(body) => collect_bound_expr(body, out),
-    _ => out,
-  }
-}
-
 // ── closure_sites ──────────────────────────────────────────────────
 /// Where a function body creates a closure, and the locals it captures there.
 pub type ClosureSite = .{ func_id: FuncId, free_vars: Vector<LocalId> }

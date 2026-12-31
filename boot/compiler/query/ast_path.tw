@@ -60,17 +60,6 @@ pub fn find_path(module: Module, offset: Int) AstPath {
   .{ nodes: [] }
 }
 
-/// Return the deepest node in the path, or .None if the path is empty.
-pub fn deepest(path: AstPath) NodeRef? {
-  n := path.nodes.len()
-
-  if n == 0 {
-    return .None
-  }
-
-  .Some(path.nodes[n - 1])
-}
-
 /// Return the parent of the deepest node, or .None if the path has fewer than two nodes.
 pub fn parent(path: AstPath) NodeRef? {
   n := path.nodes.len()
@@ -80,22 +69,6 @@ pub fn parent(path: AstPath) NodeRef? {
   }
 
   .Some(path.nodes[n - 2])
-}
-
-/// Return the innermost enclosing function declaration in the path.
-pub fn enclosing_fn(path: AstPath) FunctionDecl? {
-  i := path.nodes.len() - 1
-
-  for i >= 0 {
-    case path.nodes[i] {
-      .FnDecl(decl) => return .Some(decl),
-      _ => {},
-    }
-
-    i = .dec()
-  }
-
-  .None
 }
 
 // ── Block / statement / expression traversal ─────────────────────────

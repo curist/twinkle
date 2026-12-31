@@ -28,19 +28,6 @@ pub fn code_points(s: String) Iterator<CodePoint> {
   )
 }
 
-pub fn count_code_units(s: String) Int {
-  count := 0
-  pos := 0
-
-  for pos < s.len() {
-    cp := decode_cp(s, pos)
-    count = count + code_unit_len(cp)
-    pos = pos + utf8_len_at(s, pos)
-  }
-
-  count
-}
-
 /// Convert a UTF-8 byte offset to a UTF-16 code-unit offset.
 /// If byte_offset falls inside a multi-byte code point, returns the code-unit
 /// offset at the start of that code point.

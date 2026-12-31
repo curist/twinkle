@@ -7,7 +7,7 @@ use compiler.core_ir.{FuncId, LocalId, VariantId}
 use compiler.mono_type.{TypeId}
 use compiler.opt.copy_prop.{copy_propagate, subst_atom}
 use compiler.opt.dead_let.{dead_let_elim}
-use compiler.opt.use_count.{count_uses, count_uses_excluding_free_vars, is_pure}
+use compiler.opt.use_count.{count_uses, count_uses_and_free_var_flags, is_pure}
 use lib.source.span
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -68,7 +68,7 @@ fn test_count_uses_closure_free_vars() Result<Void, String> {
   .Ok
 }
 
-fn test_count_uses_excluding_free_vars() Result<Void, String> {
+fn test_count_uses_without_free_vars() Result<Void, String> {
   // Let(1, AInit(ALitInt(10)), Let(0, AMakeClosure(99, [1]), Atom(ALocal(0))))
   // local 1 used only as free var — excluding_free_vars count should be 0
   expr: AnfExpr = .Let(
@@ -77,13 +77,13 @@ fn test_count_uses_excluding_free_vars() Result<Void, String> {
     span.unknown(),
     .Let(lid(0), .AMakeClosure(fid(99), [lid(1)]), span.unknown(), .Atom(.ALocal(lid(0)))),
   )
-  uses := count_uses_excluding_free_vars(expr)
+  uses := count_uses_and_free_var_flags(expr).uses
   try assert.equal(uses_for(uses, 1), 0)
   try assert.equal(uses_for(uses, 0), 1)
   .Ok
 }
 
-fn test_count_uses_excluding_free_vars_nested_control_flow() Result<Void, String> {
+fn test_count_uses_without_free_vars_nested_control_flow() Result<Void, String> {
   expr: AnfExpr = .Let(
     lid(1),
     .AInit(.ALitInt(10)),
@@ -106,7 +106,7 @@ fn test_count_uses_excluding_free_vars_nested_control_flow() Result<Void, String
       .Atom(.ALitVoid),
     ),
   )
-  uses := count_uses_excluding_free_vars(expr)
+  uses := count_uses_and_free_var_flags(expr).uses
   try assert.equal(uses_for(uses, 1), 0)
   .Ok
 }
@@ -683,10 +683,10 @@ pub fn suite() runner.Suite {
   s = .test("uses: binder not counted", test_count_uses_let_binder_not_counted)
   s = .test("uses: assign target not counted", test_count_uses_assign_target_not_counted)
   s = .test("uses: closure free vars", test_count_uses_closure_free_vars)
-  s = .test("uses: excluding free vars", test_count_uses_excluding_free_vars)
+  s = .test("uses: excluding free vars", test_count_uses_without_free_vars)
   s = .test(
     "uses: excluding free vars in nested control flow",
-    test_count_uses_excluding_free_vars_nested_control_flow,
+    test_count_uses_without_free_vars_nested_control_flow,
   )
   s = .test(
     "uses: closure free var inside match arm",

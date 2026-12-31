@@ -6,10 +6,8 @@
 //!
 //! Reference: src/module/planner.rs
 
-use @std.fs
 use @std.path
 
-use lib.module.core_lib
 use lib.module.loader
 use lib.source.diagnostics as diag
 use lib.source.span
@@ -44,18 +42,6 @@ pub type CanonicalRoots = .{ prelude_root: String, stdlib_root: String, collecto
 /// Returns dependencies in source order (explicit imports first),
 /// then auto-injected prelude modules (sorted, deduplicated).
 /// Internal modules (stdlib/prelude) skip prelude injection.
-pub fn plan_dependencies(module: Module, file_path: String, project_root: String) Result<
-  DependencyPlan,
-  ImportError,
-> {
-  plan_dependencies_with_exists(
-    module,
-    file_path,
-    project_root,
-    fn(path_str: String) Bool { core_lib.exists(path_str) or fs.exists(path_str) },
-  )
-}
-
 pub fn plan_dependencies_with_exists(
   module: Module,
   file_path: String,
