@@ -35,6 +35,28 @@ of what follows the branch.
 - In SSA, the registers a function needs are as many as there are values alive at the same time. What goes to the stack can be decided first, and giving out registers after that always works out.
   Fixed registers of calls make this less simple.
 
+## How much of LLVM matters
+
+Measured on December 31, 2026, with the benchmarks of `examples/performance/native`: LLVM 22 gets our C, but may run only some of its passes. The runtime and the collector have `-O2` in each case, since
+`twk` would carry them compiled. All results are the same. Time of an operation, with `-O2` as 1, average of all cases:
+
+| Passes | Time | Strings | Parser |
+| --- | --- | --- | --- |
+| None | about 14 | 12.5 | 10.9 |
+| Variables in registers | 3.6 | 4.2 | 3.6 |
+| That, equal values merged, unused ones and branches removed, but nothing inlined | 3.3 | 3.9 | 3.5 |
+| **The same with inlining: "simple"** | **1.32** | 1.70 | 1.71 |
+| Simple, and arithmetic made simpler (`instcombine`) | 1.28 | 1.48 | 1.37 |
+| Simple, and no value read twice (`gvn`) | 1.33 | 1.70 | 1.69 |
+| Simple, and work moved out of loops (`licm`) | 1.32 | 1.68 | 1.66 |
+| All of these together | 1.24 | 1.40 | 1.36 |
+| `-O2` | 1 | 1 | 1 |
+
+- **A few simple passes give three quarters to four fifths of the speed.** Inlining is by far the most important one. It includes the small functions of `twinkle.h`, which our own code would have to write in place.
+- After inlining, simplifying arithmetic helps strings and parsers. The other two bring little alone. They see only C, which does not say that a field of a record never changes.
+- A simpler register allocator (`-regalloc=basic`) costs 2 to 3 percent.
+- **This is an upper limit.** LLVM still chose the instructions in all rows but the first. The machine was busy, so differences of a few percent mean nothing.
+
 ## Steps
 
 1. **SSA in our own form.** `assign` becomes parameters of loops and branches. This is of use without machine code: passes of the optimizer no longer have to ask whether a variable changes later, and equal
