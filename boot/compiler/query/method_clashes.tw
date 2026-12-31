@@ -6,7 +6,6 @@
 //! Of programs that are analyzed together, one can have both modules and another only one of them. A clash counts for the
 //! programs that have both.
 
-use compiler.mono_type.{TypeId}
 use compiler.query.interface.{ModuleInterface}
 use compiler.query.programs.{Programs}
 use compiler.resolver.{OwnMethod}
@@ -27,10 +26,12 @@ pub fn clashes(
   interfaces: Dict<String, ModuleInterface>,
 ) Clashes {
   c := Clashes.{ errors: Dict.new(), lost: Dict.new() }
+  known := holders(methods, interfaces)
 
   for module, own in methods {
     for method in own {
-      others := with_method(methods, interfaces, method.tid, method.name)
+      others := known[method.tid.id].unwrap()[method.name]
+        .unwrap()
         .filter(fn(other) { other != module and !programs.is_only_later(other, module) })
         .filter(fn(other) { programs.entries_with([module, other]).len() > 0 })
 
@@ -51,27 +52,42 @@ pub fn clashes(
   c.with_importers(programs)
 }
 
-fn with_method(
-  methods: Dict<String, Vector<OwnMethod>>,
-  interfaces: Dict<String, ModuleInterface>,
-  tid: TypeId,
-  name: String,
-) Vector<String> {
-  found: Dict<String, Bool> = Dict.new()
+/// By the number of a type and the name of a method, the modules that have it.
+type Holders = Dict<Int, Dict<String, Vector<String>>>
+
+// Only for what is in `methods`: whoever has another method shares it with nobody.
+fn holders(methods: Dict<String, Vector<OwnMethod>>, interfaces: Dict<String, ModuleInterface>) Holders {
+  found: Holders = Dict.new()
 
   for module, own in methods {
-    if own.any(fn(m) { m.tid == tid and m.name == name }) {
-      found[module] = true
+    for m in own {
+      by_name := found[m.tid.id].unwrap_or(Dict.new())
+      by_name[m.name] = .unwrap_or([]).append(module)
+      found[m.tid.id] = by_name
     }
   }
 
   for module, interface in interfaces {
-    if interface.exports.methods[tid.id].unwrap_or([]).any(fn(m) { m.method_name == name }) {
-      found[module] = true
+    for id, entries in interface.exports.methods {
+      by_name := case found[id] {
+        .Some(by_name) => by_name,
+        .None => continue,
+      }
+
+      for entry in entries {
+        case by_name[entry.method_name] {
+          .Some(known) => if !known.contains(module) {
+            by_name[entry.method_name] = known.append(module)
+          },
+          .None => {},
+        }
+      }
+
+      found[id] = by_name
     }
   }
 
-  found.keys()
+  found
 }
 
 fn with_importers(c: Clashes, programs: Programs) Clashes {

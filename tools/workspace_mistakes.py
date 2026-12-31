@@ -67,7 +67,7 @@ MISTAKES = [
     ('a module with another error does not count', ANALYZE,
      'if names.methods.len() > 0 {', 'if names.methods.len() > 0 and case found.outcome { .Wrong(_) => false, _ => true } {'),
     ('the method next to a type does not count', CLASHES,
-     'any(fn(m) { m.method_name == name })', 'any(fn(m) { m.method_name == "" })'),
+     'if !known.contains(module) {', 'if false {'),
     # Errors that depend on the program
     ('functions count in the first entry only', ANALYZE,
      'for entry in programs.entries {\n    used', 'for entry in programs.entries.slice(0, programs.entries.len().min(1)) {\n    used'),
