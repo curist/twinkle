@@ -190,6 +190,24 @@ p3: Point = .{ x, y: 99 } // mixed shorthand + explicit value
 
 Field access: `p.x`.
 
+A record with exactly one field costs nothing when the program runs: it is compiled to its field, in
+variables, calls, vectors, enums and closures alike. So a type of its own keeps apart what must not
+be mixed up, and is as fast as the plain value:
+
+```tw
+type Address = .{ at: Int }
+type Size = .{ bytes: Int }
+
+fn after(a: Address, s: Size) Address {
+  .{ at: a.at + s.bytes }
+}
+```
+
+The one exception is a record that contains itself, and would never end without an object in between:
+`type Tree = .{ children: Vector<Tree> }`. If the way back to it goes through an enum or a record with more
+fields, that is the object, and this rule holds: with `type Expr = .{ kind: Kind }` and
+`type Kind = { Number(Int), Negative(Expr) }`, an `Expr` is compiled to a `Kind`.
+
 ---
 
 ## 5. Enums & Pattern Matching
@@ -1770,6 +1788,20 @@ change update-sugar semantics — `x.y = v`, `arr[i] = v`, and `m[k] = v` still
 rebuild-and-rebind. `update` returns the value that it stored. The operations
 (`Cell.new`/`get`/`set`/`update`) are in
 [docs/API.md](API.md).
+
+The function that `update` calls must not change the same cell, with `set` or with
+another `update`. That is a runtime error, also if the change is in a function that
+it calls, or in the update of another cell. Otherwise one of the two changes would
+be lost. The function may read the cell, which still has the old value, and may
+change other cells.
+
+```tw
+total := Cell.new(1)
+total.update(fn(n) {
+  total.set(5)      // runtime error: the function changes the cell that it is called for
+  n + 1
+})
+```
 
 ### 13.7 Tuples
 

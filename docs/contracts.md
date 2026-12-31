@@ -145,18 +145,21 @@ Values with an identity:
 
 The same reference on both sides:
 
-- A record, enum, tuple, `Vector` or `Dict` value compared with the same reference is equal,
-  and its parts are not compared. This also holds if a part has its own `eq`, which is then
-  not called. So `v == v` takes no time for a large `v`, and parts that two values share are
-  not walked.
+- An enum, tuple, `Vector` or `Dict` value, or a record with two fields or more, compared with
+  the same reference is equal, and its parts are not compared. This also holds if a part has its
+  own `eq`, which is then not called. So `v == v` takes no time for a large `v`, and parts that
+  two values share are not walked.
 - An `Option`, `Result` or `UnfoldStep` is always compared by what it holds, also with itself.
-  If that is a record or a vector, for example, the rule above applies to it.
+  If that is a tuple or a vector, for example, the rule above applies to it.
+- A record with one field has no reference of its own, since it is compiled to its field
+  ([spec.md](spec.md) §4). It is compared by that, also with itself.
 - A type's own `eq` is always called when two values of that type are compared, also when
   both sides are the same reference: if it returns false for `a` and `a`, `a == a` is false.
 - The difference shows only if some part is not equal to itself: a NaN, or a value whose own
   `eq` says so. `nan == nan` is false. With `v := [nan]`, `v == v` and `[v] == [v]` are true,
   but `[nan] == [nan]` is false, because these are two vectors. With `o: Float? = .Some(nan)`,
-  `o == o` is false, but `[o]` is one vector: with `w := [o]`, `w == w` is true. To find a NaN,
+  `o == o` is false, but `[o]` is one vector: with `w := [o]`, `w == w` is true. With
+  `type Weight = .{ kg: Float }` and `x := Weight.{ kg: nan }`, `x == x` is false. To find a NaN,
   use `Float.is_nan`.
 - The order in which parts are compared is not specified, and comparing stops at the first
   difference. An own `eq` should have no side effects, since it may not be called.

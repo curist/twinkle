@@ -19,6 +19,7 @@ use .equality.{
 }
 use .internal_error.{unexpected_program_message}
 use .mono_type.{MonoType, TypeId, stored_type, type_key}
+use .one_field.{OneFieldRecords}
 use .resolver.{FunctionSig, ResolvedEnv, lookup_registered_function}
 use .symbol_names.{applied}
 use .type_util.{builtin_container_elem, contains_var, match_type_against}
@@ -265,6 +266,7 @@ type MonoCtx = .{
   // Nominal types that the runtime does not compare. See `types_with_generated_eq`.
   generated_eq: Dict<Int, Bool>,
   identity_types: Vector<TypeId>,
+  one_field: OneFieldRecords,
 }
 
 // The name of a function without a body.
@@ -838,6 +840,27 @@ fn contract_op(ctx: MonoCtx, contract: BuiltinContract, method_name: String, ty:
   }
 }
 
+// A comparison of two records that are their field, as a comparison of the fields. A record of such a
+// type has no reference of its own, so it is never equal because both sides are the same one.
+fn compared_by_field(ctx: MonoCtx, compare: CoreExpr) CoreExpr? {
+  case compare.kind {
+    .ContractCall(.Eq, method_name, left, args) => {
+      ty := try ctx.one_field.declared_field(left.ty)
+
+      if ctx.eq_method_id(left.ty).is_some() {
+        return .None
+      }
+
+      field := fn(record: CoreExpr) CoreExpr {
+        .{ kind: .RecordGet(record, .{ id: 0 }), ty, span: record.span }
+      }
+      compare.kind = .ContractCall(.Eq, method_name, field(left), args.map(field))
+      .Some(compare)
+    },
+    _ => .None,
+  }
+}
+
 fn has_identity(ctx: MonoCtx, ty: MonoType) Bool {
   case ty {
     .Named(tid, _) => ctx.identity_types.contains(tid),
@@ -974,6 +997,11 @@ fn collect_instantiations(expr: CoreExpr, ctx: MonoCtx, queue: InstQueue) InstQu
       ),
     },
     .ContractCall(contract, method_name, receiver, args) => {
+      case ctx.compared_by_field(expr) {
+        .Some(fields) => return collect_instantiations(fields, ctx, queue),
+        .None => {},
+      }
+
       case ctx.contract_op(contract, method_name, receiver.ty) {
         .Function(fid) => if ctx.type_params.has(fid.id) {
           case ctx.func_map[fid.id] {
@@ -1424,6 +1452,11 @@ fn rewrite_calls_kind(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: Mon
       }
     },
     .ContractCall(contract, method_name, receiver, args) => {
+      case ctx.compared_by_field(parent) {
+        .Some(fields) => return rewrite_calls_kind(fields, spec_map, ctx),
+        .None => {},
+      }
+
       new_receiver := rewrite_calls(receiver, spec_map, ctx)
       new_args: Vector<CoreExpr> = []
 
@@ -1658,7 +1691,7 @@ fn rewrite_if_spine(parent: CoreExpr, spec_map: Dict<String, FuncId>, ctx: MonoC
 }
 
 // ── Main entry point ─────────────────────────────────────────────
-pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry) CoreModule {
+pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry, one_field: OneFieldRecords) CoreModule {
   func_map: Dict<Int, FunctionDef> = Dict.new()
 
   for func in module.functions {
@@ -1679,6 +1712,7 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry) CoreModule {
     method_table: module.method_table,
     generated_eq: types_with_generated_eq(module.type_env, module.method_table),
     identity_types: builtin_refs.identity_type_ids(module.type_env),
+    one_field,
   }
 
   // Seed: collect instantiations from non-generic functions.

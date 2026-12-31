@@ -176,8 +176,7 @@ fn test_eq_own_generic() Result<Void, String> {
   )
 }
 
-// Two references are equal if they are the same one, whatever they refer to. `Holds` and
-// `HoldsId` compile to the same Wasm types as cells of an Int and of an Id.
+// Two references are equal if they are the same one, whatever they refer to.
 reference_types: String =
   \\type Holds = .{ n: Int }
   \\type HoldsId = .{ id: Id }
@@ -289,22 +288,24 @@ fn test_eq_shared_parts() Result<Void, String> {
 }
 
 // A type's own `eq` decides also for the same reference on both sides. A container is
-// equal to itself without a look at its parts. An option or result is compared by what it holds.
+// equal to itself without a look at its parts. An option, a result or a record with one field
+// is compared by what it holds.
 fn test_eq_same_reference() Result<Void, String> {
   assert_checks_pass(
     eq_header.concat(
       \\type Never_ = .{ n: Int }
       \\fn eq(a: Never_, b: Never_) Bool { false }
       \\type Both_ = { One(Never_), Two }
-      \\type Row = .{ of: Never_ }
+      \\type Row = .{ of: Never_, n: Int }
+      \\type Only = .{ of: Never_ }
       \\a := Never_.{ n: 1 }
       \\expect(!(a == a) and a != a and !op(a, a) and !call(a, a) and !value(a, a), 1)
-      \\expect(!([a] == [a]) and !(Row.{ of: a } == .{ of: a }) and !((a, 1) == (a, 1)), 2)
+      \\expect(!([a] == [a]) and !(Row.{ of: a, n: 1 } == .{ of: a, n: 1 }) and !((a, 1) == (a, 1)), 2)
       \\fn self<T: Eq>(x: T, n: Int) Void { expect(x == x and !(x != x) and x.eq(x), n) }
       \\some: Never_? = .Some(a)
       \\bad: Result<Int, Never_> = .Err(a)
       \\self([a], 3)
-      \\self(Row.{ of: a }, 4)
+      \\self(Row.{ of: a, n: 1 }, 4)
       \\self((a, 1), 5)
       \\self(Both_.One(a), 6)
       \\expect(some != some and !op(some, some) and !call(some, some) and !value(some, some), 7)
@@ -313,6 +314,9 @@ fn test_eq_same_reference() Result<Void, String> {
       \\d[1] = a
       \\self(d, 9)
       \\expect(Both_.One(a) != .One(a) and Both_.Two == .Two, 10)
+      \\only := Only.{ of: a }
+      \\expect(only != only and !op(only, only) and !call(only, only) and !value(only, only), 14)
+      \\self([only], 15)
       \\nan := 0.0 / 0.0
       \\f: Float? = .Some(nan)
       \\self([nan], 11)

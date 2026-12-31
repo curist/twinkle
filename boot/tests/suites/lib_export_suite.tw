@@ -93,6 +93,10 @@ fn lib_type_eq(p: LibType, want: LibType) Bool {
       },
       _ => false,
     },
+    .OneField(f) => case want {
+      .OneField(wf) => f.name == wf.name and lib_type_eq(f.ty, wf.ty),
+      _ => false,
+    },
   }
 }
 
@@ -324,6 +328,74 @@ pub fn suite() runner.Suite {
           "{\"kind\":\"rec\",\"name\":\"Pt\",\"id\":\"Pt$t30\",\"fields\":[[\"x\",\"int\"]]}",
         )
         .Ok
+      },
+    )
+    .test(
+      "a record with one field keeps its shape for the host",
+      fn() {
+        src :=
+          \\pub type Address = .{ at: Int }
+          \\pub type Block = .{ start: Address, size: Int }
+          \\pub type Many = .{ all: Vector<Address> }
+          \\pub fn first(m: Many) Address { m.all[0] }
+          \\pub fn block(a: Address) Block { .{ start: a, size: 1 } }
+          \\
+
+        artifacts := try pipeline.compile_source_lib(src)
+        address := LibType.OneField(.{ name: "at", ty: .Int })
+        first := try find_export(artifacts.anf.lib_exports, "first").ok_or("missing")
+        try assert.is_true(
+          lib_type_eq(first.params[0], .OneField(.{ name: "all", ty: .Vec(address) })),
+        )
+        try assert.is_true(lib_type_eq(first.ret, address))
+        try assert.equal(
+          codegen.export_type_json(first.params[0]),
+          "{\"kind\":\"field\",\"name\":\"all\",\"of\":{\"kind\":\"vec\",\"elem\":{\"kind\":\"field\",\"name\":\"at\",\"of\":\"int\"}}}",
+        )
+        wat := codegen.codegen(artifacts.opt, artifacts.env, artifacts.builtins)
+        try assert.is_false(wat.contains("Address"))
+
+        // The runtime of the host has to know such records.
+        try assert.str_contains(wat, "\"one_field_records\"")
+        block := try find_export(artifacts.anf.lib_exports, "block").ok_or("missing")
+        assert.is_true(
+          lib_type_eq(
+            block.ret,
+            .Rec("Block", "", [.{ name: "start", ty: address }, .{ name: "size", ty: .Int }]),
+          ),
+        )
+      },
+    )
+    .test(
+      "a fn with a record that contains itself is skipped with a warning",
+      fn() {
+        src :=
+          \\pub type Tree = .{ children: Vector<Tree> }
+          \\pub type Node = .{ value: Int, all: Vector<Node> }
+          \\pub fn tree() Tree { .{ children: [] } }
+          \\pub fn node() Node { .{ value: 1, all: [] } }
+          \\pub fn one() Int { 1 }
+          \\
+
+        artifacts := try pipeline.compile_source_lib(src)
+        try assert.equal(artifacts.anf.lib_exports.len(), 1)
+        try assert.str_contains(warning_text(artifacts.warnings), "`tree`")
+        assert.str_contains(warning_text(artifacts.warnings), "`node`")
+      },
+    )
+    .test(
+      "a fn with a function in a record of more fields is skipped with a warning",
+      fn() {
+        src :=
+          \\pub type Step = .{ go: fn(Int) Int }
+          \\pub type Beside = .{ step: Step, n: Int }
+          \\pub fn step() Step { .{ go: fn(x: Int) { x } } }
+          \\pub fn beside() Beside { .{ step: step(), n: 1 } }
+          \\
+
+        artifacts := try pipeline.compile_source_lib(src)
+        try assert.equal(artifacts.anf.lib_exports.len(), 1)
+        assert.str_contains(warning_text(artifacts.warnings), "`beside`")
       },
     )
     .test(

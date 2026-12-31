@@ -198,6 +198,42 @@ test("null and undefined of an optional extern type are .None", async () => {
   assert.equal(seen[2], node);
 });
 
+test("dicts, vectors and channels give a value of the host as an option", async () => {
+  const seen = [];
+  const source = `extern host {
+  type Item
+  fn make(n: Int) Item
+  fn show(item: Item) Void
+}
+fn show(item: Item?) Void {
+  case item {
+    .Some(i) => host.show(i),
+    .None => println("none"),
+  }
+}
+d: Dict<String, Item> = Dict.new()
+d["a"] = host.make(1)
+show(d["a"])
+show(d["b"])
+v := [host.make(2)]
+show(v.get(0))
+show(v.get(1))
+c: Channel<Item> = Channel.bounded(1)
+c.send(host.make(3)) {}
+c.close()
+show(c.recv())
+show(c.recv())
+`;
+  let out = "";
+  const code = await runSource(source, {
+    imports: { host: { make: (n) => ({ n: Number(n) }), show: (item) => { seen.push(item.n); } } },
+    stdout: { write: (text) => { out += text; } },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(seen, [1, 2, 3]);
+  assert.equal(out, "none\nnone\nnone\n");
+});
+
 test("the host cannot return null or undefined for an extern type that is not optional", async () => {
   const src = [
     "extern host {",

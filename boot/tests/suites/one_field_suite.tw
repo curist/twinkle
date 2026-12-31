@@ -1,0 +1,218 @@
+//! A record with one field is its field in the compiled program. What programs with such records
+//! print is in `fixtures/one_field`; here is what they are compiled to.
+
+use @std.fs
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.mono_type.{MonoType}
+use compiler.one_field.{one_field_records}
+use lib.module.loader
+use tests.helpers.codegen_harness
+use tests.helpers.edited_project.{Files, build, build_after}
+use tests.helpers.programs
+
+folder := "${loader.find_project_root("boot")}/tests/fixtures/one_field"
+
+// The same program with a number in place of the record. Only its first lines know which it is.
+fn with_number(record: String) String {
+  record
+    .replace("type Address = .{ at: Int }", "type Address = Int")
+    .replace("  .{ at: n }\n", "  n\n")
+    .replace("  a.at\n", "  a\n")
+}
+
+fn is_like_a_number(name: String) Result<Void, String> {
+  record := try fs.read_text("${folder}/addresses/${name}").map_err(fn(_) { "cannot read it" })
+  number := with_number(record)
+  try assert.is_false(number.contains(".at"))
+  try assert.is_false(number.contains("at:"))
+
+  // The names of functions still have the type of the source.
+  wat := (try codegen_harness.codegen_src(record)).replace("${programs.module}::Address", "Int")
+  assert.is_true(wat == try codegen_harness.codegen_src(number))
+}
+
+// The type that values of the type called `name` have in the compiled program.
+fn compiled_as(name: String, types: String) Result<String, String> {
+  done := try programs.compile_source("${types}\nprintln(1)\n")
+  env := done.mono.type_env
+
+  for entry in env.types {
+    case entry.def {
+      .Some(.Record(n, _, _)) => if n == name {
+        return .Ok(shown(one_field_records(env).of(.Named(entry.id, [])), name))
+      },
+      _ => {},
+    }
+  }
+
+  .Err("no type ${name}")
+}
+
+fn shown(ty: MonoType, name: String) String {
+  case ty {
+    .Int => "Int",
+    .Void => "Void",
+    .Vector(inner) => "[${shown(inner, name)}]",
+    .Optional(inner) => "${shown(inner, name)}?",
+    .Function(params, ret) => "(${params.map(fn(p) { shown(p, name) }).join(" ")}) ${shown(
+      ret,
+      name,
+    )}",
+    .Named(_, _) => "a type",
+    _ => "another",
+  }
+}
+
+fn check_types(types: String, wanted: Vector<(String, String)>) Result<Void, String> {
+  for (name, form) in wanted {
+    try assert.equal("${name}: ${try compiled_as(name, types)}", "${name}: ${form}")
+  }
+  .Ok
+}
+
+fn test_replaced() Result<Void, String> {
+  check_types(
+    \\type A = .{ x: Int }
+    \\type B = .{ a: A }
+    \\type C = .{ all: Vector<B?> }
+    \\type D = .{ f: fn(A, B) C }
+    \\type E = .{ v: Void }
+    \\type F = .{ g: G<A> }
+    \\type G<T> = .{ of: Vector<T> }
+    \\type H = .{ n: Number }
+    \\type Number = Int
+    \\type I = .{ i: G<Phantom<I>> }
+    \\type Phantom<T> = .{ x: Int }
+    \\type Two = .{ a: A, b: Int }
+    ,
+    [
+      ("A", "Int"),
+      ("B", "Int"),
+      ("C", "[Int?]"),
+      ("D", "(Int Int) [Int?]"),
+      ("E", "Void"),
+      ("F", "[Int]"),
+      ("H", "Int"),
+      ("I", "[Int]"),
+      ("Two", "a type"),
+    ],
+  )
+}
+
+fn test_stays_a_record() Result<Void, String> {
+  check_types(
+    \\type Tree = .{ children: Vector<Tree> }
+    \\type Forest = .{ trees: Vector<Tree> }
+    \\type Up = .{ down: Down? }
+    \\type Down = .{ ups: Vector<Up> }
+    \\type Again = .{ step: fn(Again) Int }
+    \\type Own = .{ boxed: Box<Own> }
+    \\type Box<T> = .{ all: Vector<T> }
+    \\type Pair<T> = .{ a: T, b: Int }
+    \\type Paired = .{ of: Pair<Paired?> }
+    ,
+    [
+      ("Tree", "a type"),
+      ("Forest", "[a type]"),
+      ("Up", "a type"),
+      ("Down", "a type"),
+      ("Again", "a type"),
+      ("Own", "a type"),
+      ("Paired", "a type"),
+    ],
+  )
+}
+
+// An enum or a record with more fields is a place where the replacing ends.
+fn test_ends_at_other_types() Result<Void, String> {
+  source :=
+    \\type Expr = .{ kind: Kind }
+    \\type Kind = { Number(Int), Negative(Expr) }
+    \\type Link = .{ next: Node? }
+    \\type Node = .{ value: Int, link: Link }
+    \\
+
+  try check_types(source, [("Expr", "a type"), ("Link", "a type?"), ("Node", "a type")])
+  wat := try codegen_harness.codegen_src(
+    "${source}e := Expr.{ kind: .Negative(.{ kind: .Number(1) }) }\nl := Link.{ next: .Some(.{ value: 1, link: .{ next: .None } }) }\nprintln(\"\${e == e} \${l == l}\")\n",
+  )
+  try assert.str_contains(wat, "(type $user__$${programs.module}::Kind ")
+  try assert.str_contains(wat, "(type $user__$${programs.module}::Node ")
+  try assert.is_false(wat.contains("(type $user__$${programs.module}::Expr "))
+  assert.is_false(wat.contains("(type $user__$${programs.module}::Link "))
+}
+
+fn test_names_stay() Result<Void, String> {
+  wat := try codegen_harness.codegen_src(
+    \\type Address = .{ at: Int }
+    \\fn to_string(a: Address) String { if a.at < 0 { error("below") } "at".concat(a.at.to_string()) }
+    \\fn kept<T>(x: T, f: fn(T) T) Vector<T> { if [x].len() == 3 { kept(x, f) } else { [f(x)] } }
+    \\println(Address.{ at: 1 }.to_string())
+    \\println(kept(Address.{ at: 1 }, fn(a) { a }).len() + kept(1, fn(n) { n }).len())
+    \\
+    ,
+  )
+  module := programs.module
+
+  for name in ["to_string", "kept<Int>", "kept<${module}::Address>"] {
+    try assert.str_contains(wat, "(func $user__$${module}::${name} ")
+  }
+  .Ok
+}
+
+fn test_two_modules() Result<Void, String> {
+  assert.equal(try codegen_harness.run_path_exit_code("${folder}/apart/main.tw"), 0)
+}
+
+// A build that has the module of the type from before the edit in its store gives the same output as a new one.
+fn test_after_an_edit() Result<Void, String> {
+  main :=
+    \\use address
+    \\a := address.new(1)
+    \\println([a, address.next(a)].map(fn(x) { x.at }).len())
+    \\
+
+  with := fn(more: String, value: String) Files {
+    [
+      ("main.tw", main),
+      (
+        "address.tw",
+        "pub type Address = .{ at: Int${more} }\npub fn new(n: Int) Address { .{ at: n${value} } }\npub fn next(a: Address) Address { a }\n",
+      ),
+    ]
+  }
+  known := try build(with("", ""))
+
+  for (more, value) in [
+    (", size: Int", ", size: 1"),
+    (", other: Address?", ", other: .None"),
+    ("", ""),
+  ] {
+    files := with(more, value)
+    after := try build_after(known.store, files)
+    try assert.is_true(after.wat == (try build(files)).wat)
+    known = after
+  }
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  s := runner
+    .suite("records with one field")
+    .test("are their field", test_replaced)
+    .test("stay a record if they contain themselves", test_stays_a_record)
+    .test("other types end the replacing", test_ends_at_other_types)
+    .test("functions keep their names", test_names_stay)
+    .test("an edit gives a type another field", test_after_an_edit)
+    .test("two modules have types and methods with the same names", test_two_modules)
+
+  programs := fs.list_dir("${folder}/addresses").unwrap_or([])
+  s = .test("there are programs with addresses", fn() { assert.is_true(programs.len() > 0) })
+
+  for file in programs {
+    s = .test("addresses are like numbers: ${file.name}", fn() { is_like_a_number(file.name) })
+  }
+  s
+}

@@ -12,6 +12,7 @@ import random
 from case import Program, Ran, Rejected
 
 ANY = ('any',)
+SIMPLE = ['Bool', 'Bool', 'Int', 'String', 'Byte', 'Float', 'Void']
 
 
 def name(t):
@@ -42,11 +43,12 @@ class Gen:
                 self.enums[enum].append((f'V{n}{i}', payloads))
             self.enums[enum + '?'] = generic
 
-    def type(self, depth, inside=None, generic=False):
+    def type(self, depth, inside=None, generic=False, simple=SIMPLE):
+        """A type, which at its outside can be one of `simple`."""
         r = self.r
-        way = r.random()
+        way = r.random() if simple else r.uniform(.35, 1)
         if depth == 0 or way < .35:
-            return r.choice(['Bool', 'Bool', 'Int', 'String', 'Byte', 'Float', 'Void'] + ['T'] * 3 * generic)
+            return r.choice(simple + ['T'] * 3 * generic)
         if way < .5: return ('Option', self.type(depth - 1, inside, generic))
         if way < .6: return ('Result', self.type(depth - 1, inside, generic), self.type(depth - 1, inside, generic))
         if way < .75: return ('Tuple', *(self.type(depth - 1, inside, generic) for _ in range(r.randint(2, 3))))
@@ -144,8 +146,7 @@ class Gen:
 
     def case(self, n, wrong):
         r = self.r
-        t = self.type(2)
-        while isinstance(t, str) and t != 'Bool': t = self.type(3)
+        t = 'Bool' if r.random() < .1 else self.type(r.choice([2, 2, 3]), simple=[])
         arms = [ANY]
         for _ in range(r.randint(1, 8)):
             i = r.randrange(len(arms))
@@ -203,8 +204,7 @@ def generate(seed):
         if (wrong := g.case(9, True)):
             programs.append(Program({'main': g.header() + wrong[0]}, Rejected()))
     # A payload that is not `Void` has to be there.
-    t = g.type(1)
-    while t == 'Void': t = g.type(1)
+    t = g.type(1, simple=SIMPLE[:-1])
     for kind, tag in (f'Option<{name(t)}>', 'Some'), (f'Result<{name(t)}, Void>', 'Ok'):
         value = f'fn f() {kind} {{ .{tag} }}\n'
         pattern = f'fn f(x: {kind}) Int {{ case x {{ .{tag} => 1, _ => 2 }} }}\n'

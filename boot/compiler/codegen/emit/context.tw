@@ -127,8 +127,8 @@ pub type EmitCtx = .{
   builtins: BuiltinRegistry,
   env: ResolvedEnv,
   backend: BackendContext,
-  // Whether the program has tasks or channels, and `Cell.update`. See `emit/cell_update.tw`.
-  updates_beside_tasks: Bool,
+  // Whether the program calls `Cell.update`. See `emit/cell_update.tw`.
+  updates_cells: Bool,
   local_map: Dict<Int, LocalEntry>,
   // The variables held in parts, by the local of their object.
   split_locals: Dict<Int, SplitLocals>,

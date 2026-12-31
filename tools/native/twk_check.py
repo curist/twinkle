@@ -6,7 +6,7 @@ code, and the files that it writes.
 
 Each command runs in a copy of tools/native/commands, at the same path for both, so that messages with paths have to be equal as well.
 Without names, all of them run. The language server gets the same messages from both, about each position in some
-files. The order of its answers may differ, since both check in the background, but nothing in them.
+files, and each time a file is checked before the next question about it.
 
 What cannot be the same is not here: `run` and `test`, which end with a message natively. That is checked too.
 """
@@ -18,9 +18,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, jobs, natively, not_killed
+from check import HERE, LIMIT, ROOT, jobs, limited, natively, not_killed
 
 FILES = ['cmd/main.tw', 'cmd/other.tw', 'shapes.tw', 'ugly.tw', 'wrong.tw', 'broken.tw', 'circle_a.tw', 'none.tw']
 FIXES = re.findall(r'"(fix-[a-z-]+)"', open(f'{ROOT}/boot/main.tw', encoding='utf-8').read())
@@ -79,8 +80,9 @@ def files_of(folder):
 
 
 def run(command, folder, environment={}):
-    p = subprocess.run(command, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, timeout=3000, env={**os.environ, **environment})
-    not_killed(p.returncode)
+    p = subprocess.run(limited(command, LIMIT), cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, timeout=20 * LIMIT,
+                       env={**os.environ, **environment})
+    not_killed(p.returncode, command)
     return {'prints': p.stdout, 'writes to stderr': p.stderr, 'ends with': p.returncode}
 
 
@@ -104,7 +106,8 @@ def differences(got, want):
 
 
 def messages(folder):
-    """What an editor would send. After each `None` it waits for diagnostics."""
+    """What an editor would send. After each `None` it waits until the file is checked: each change is saved, so its check
+    begins at once."""
     def uri(name):
         return f'file://{folder}/{name}'
 
@@ -118,14 +121,20 @@ def messages(folder):
     def tell(method, **params):
         return {'jsonrpc': '2.0', 'method': method, 'params': params}
 
-    yield ask('initialize', processId=None, rootUri=f'file://{folder}', capabilities={'textDocument': {'rename': {'prepareSupport': True}}})
+    def checked():
+        # When the second one is answered, the server is done with all before the first one, and a check has begun.
+        yield ask('textDocument/unknown')
+        yield ask('textDocument/unknown')
+        yield None
+
+    yield ask('initialize', processId=None, rootUri=f'file://{folder}', capabilities={'textDocument': {'rename': {'prepareSupport': True}}, 'window': {'workDoneProgress': True}})
     yield tell('initialized')
     for name in ('shapes.tw', 'ugly.tw', 'cmd/main.tw', 'wrong.tw', 'broken.tw'):
         with open(f'{folder}/{name}', encoding='utf-8') as f:
             text = f.read()
         document = {'uri': uri(name)}
         yield tell('textDocument/didOpen', textDocument={**document, 'languageId': 'twinkle', 'version': 1, 'text': text})
-        yield None
+        yield from checked()
         end = {'line': text.count('\n'), 'character': 0}
         whole = {'start': {'line': 0, 'character': 0}, 'end': end}
         for method in ABOUT_FILE:
@@ -137,10 +146,12 @@ def messages(folder):
                     yield ask(f'textDocument/{method}', textDocument=document, position={'line': line, 'character': character},
                               context={'includeDeclaration': True}, newName='renamed')
         yield tell('textDocument/didChange', textDocument={**document, 'version': 2}, contentChanges=[{'text': f'{text}\nüber := 1 +\n'}])
-        yield None
+        yield tell('textDocument/didSave', textDocument=document)
+        yield from checked()
         yield ask('textDocument/documentSymbol', textDocument=document)
         yield tell('textDocument/didChange', textDocument={**document, 'version': 3}, contentChanges=[{'text': text}])
-        yield None
+        yield tell('textDocument/didSave', textDocument=document)
+        yield from checked()
     yield ask('workspace/symbol', query='a')
     yield ask('textDocument/unknown')
     yield ask('shutdown')
@@ -148,9 +159,27 @@ def messages(folder):
 
 
 def talk(command, folder):
-    """The answers by the number of the question, and the last diagnostics of each file."""
-    p = subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    answers, diagnostics, asked = {}, {}, {}
+    """The answers by the number of the question, and all diagnostics in their order."""
+    # Another file for errors, so that the server never waits until somebody reads them.
+    with tempfile.TemporaryFile() as errors:
+        p = subprocess.Popen(limited(command, LIMIT), cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors)
+        # Only for a server that waits for something itself. What it forgets shows below, and at once.
+        timer = threading.Timer(20 * LIMIT, p.kill)
+        timer.start()
+        try:
+            return conversation(p, command, folder, errors)
+        finally:
+            timer.cancel()
+            p.kill()
+            p.wait()
+
+
+def conversation(p, command, folder, errors):
+    answers, diagnostics, asked, checks = {}, [], {}, []
+
+    def said_on_stderr():
+        errors.seek(0)
+        return errors.read()
 
     def read():
         length = None
@@ -159,24 +188,32 @@ def talk(command, folder):
             if name.lower() == b'content-length':
                 length = int(value)
         if length is None:
-            raise RuntimeError(f'the server ends: {p.stderr.read().decode()[-2000:]}')
+            not_killed(p.wait(), command)
+            raise RuntimeError(f'the server ends: {said_on_stderr().decode()[-2000:]}')
         message = json.loads(p.stdout.read(length))
+        params = message.get('params', {})
         if message.get('method') == 'textDocument/publishDiagnostics':
-            diagnostics[message['params']['uri']] = message['params']['diagnostics']
-            return message['params'].get('version'), message['params']['uri']
+            diagnostics.append(params)
+        elif message.get('method') == '$/progress' and params['value']['kind'] in ('begin', 'end'):
+            checks.append(params['value']['kind'])
         if 'id' in message and 'method' not in message:
             answers[message['id']] = {k: v for k, v in message.items() if k in ('result', 'error')}
-        return None
 
-    opened = None
+    changed, before = None, 0
     for message in messages(folder):
         if message is None:
-            # Each check in the background says something about the file, also if there is nothing wrong.
-            while (said := read()) is None or said[1] != opened:
-                pass
+            if checks[before:before + 1] != ['begin']:
+                raise RuntimeError(f'the server does not check {changed}')
+            while checks[-1] != 'end':
+                read()
+            # Also if there is nothing wrong with the file.
+            if changed not in [(d['uri'], d.get('version')) for d in diagnostics]:
+                raise RuntimeError(f'the server has checked, but says nothing about {changed}, only {diagnostics[-1:]}')
+            before = len(checks)
             continue
-        if message['method'].startswith('textDocument/did'):
-            opened = message['params']['textDocument']['uri']
+        if message['method'] in ('textDocument/didOpen', 'textDocument/didChange'):
+            document = message['params']['textDocument']
+            changed = document['uri'], document['version']
         text = json.dumps(message, ensure_ascii=False).encode()
         p.stdin.write(b'Content-Length: %d\r\n\r\n' % len(text) + text)
         p.stdin.flush()
@@ -186,10 +223,43 @@ def talk(command, folder):
                 read()
     p.stdin.close()
     p.stdout.read()
-    err = p.stderr.read()
+    not_killed(p.wait(), command)
     return {**{f'answer to {asked[k]}, {k}': json.dumps(v, sort_keys=True).encode() for k, v in answers.items()},
-            **{f'diagnostics of {k}': json.dumps(v, sort_keys=True).encode() for k, v in diagnostics.items()},
-            'writes to stderr': err, 'ends with': p.wait()}
+            **{f'diagnostics {i}': json.dumps(d, sort_keys=True).encode() for i, d in enumerate(diagnostics)},
+            'writes to stderr': said_on_stderr(), 'ends with': p.returncode}
+
+
+# A server with a mistake, for what `conversation` says about it.
+WRONG_SERVER = """import json, sys
+mistake, version = sys.argv[1], {}
+def say(**message):
+    text = json.dumps(message).encode()
+    sys.stdout.buffer.write(b'Content-Length: %d\\r\\n\\r\\n' % len(text) + text)
+    sys.stdout.buffer.flush()
+def progress(kind):
+    say(method='$/progress', params={'token': 1, 'value': {'kind': kind}})
+while line := sys.stdin.buffer.readline():
+    sys.stdin.buffer.readline()
+    message = json.loads(sys.stdin.buffer.read(int(line.split()[1])))
+    if 'id' in message:
+        say(id=message['id'], result=None)
+    document = message['params'].get('textDocument', {})
+    if 'version' in document:
+        version[document['uri']] = document['version']
+    if message['method'] in ('textDocument/didOpen', 'textDocument/didSave'):
+        if mistake == 'ends':
+            sys.exit('something is wrong')
+        now = version[document['uri']]
+        if mistake == 'no check' and now == 3:
+            continue
+        progress('begin')
+        if mistake != 'nothing about it' or now != 2:
+            say(method='textDocument/publishDiagnostics', params={
+                'uri': document['uri'], 'version': 1 if mistake == 'an old text' else now, 'diagnostics': []})
+        progress('end')
+"""
+WRONG_SERVERS = [('no check', 'the server does not check .*, 3\\)'), ('nothing about it', 'says nothing about .*, 2\\)'),
+                 ('an old text', 'says nothing about .*, 2\\)'), ('ends', 'the server ends: something is wrong')]
 
 
 def main():
@@ -250,6 +320,12 @@ def main():
             report(*result.result())
         if not args.names or 'lsp' in args.names:
             report('language server', differences(*in_copy('lsp', lambda command, place: talk([*command, 'lsp'], place))))
+            for mistake, says in WRONG_SERVERS:
+                try:
+                    noticed = str(talk([sys.executable, '-c', WRONG_SERVER, mistake], f'{HERE}/commands'))
+                except RuntimeError as error:
+                    noticed = str(error)
+                report(f'noticed: a language server with a mistake: {mistake}', [] if re.search(says, noticed) else [noticed[:600]])
         if there and (not args.names or 'itself' in args.names):
             # Both with the runtime that is inside them.
             made = []

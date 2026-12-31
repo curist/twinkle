@@ -19,7 +19,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, jobs, natively, outcome
+from check import HERE, LIMIT, ROOT, jobs, limited, natively, not_killed, outcome
 
 FOLDER = f'{HERE}/allocations'
 LIMITS = f'{FOLDER}/limits.txt'
@@ -35,14 +35,19 @@ def count(name, args, folder):
         return f'cannot be built\n{p.stderr[:3000]}'
     counts = []
     for rounds in (ROUNDS, 2 * ROUNDS):
-        want = outcome([args.twk, 'run', source, '--', str(rounds)])
-        got = outcome(natively([exe, str(rounds)]))
-        if got != want or want[2] != 0:
-            return f'natively {got}, with twk run {want}'
-        p = subprocess.run(natively([exe, str(rounds)]), capture_output=True, text=True)
-        found = re.search(r'^allocations: (\d+)', p.stderr, re.M)
+        want, error, code = outcome([args.twk, 'run', source, '--', str(rounds)])
+        if code:
+            return f'with twk run {error}, exit code {code}'
+        # What it prints and the number are of the same run.
+        command = natively([exe, str(rounds)])
+        p = subprocess.run(limited(command, LIMIT), capture_output=True, stdin=subprocess.DEVNULL, timeout=20 * LIMIT)
+        not_killed(p.returncode, command)
+        said = p.stderr.decode(errors='replace')
+        if (p.stdout, p.returncode) != (want, 0):
+            return f'natively {p.stdout}, exit code {p.returncode}, {said[:600]}, with twk run {want}'
+        found = re.search(r'^allocations: (\d+)', said, re.M)
         if not found:
-            return 'prints no number of allocations'
+            return f'prints no number of allocations: {said[:600]}'
         counts.append(int(found[1]))
     return counts[1] - counts[0]
 

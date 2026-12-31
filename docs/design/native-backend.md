@@ -96,8 +96,8 @@ records are updated in place one day, their fields are no longer stable in this 
 be used again, but a read may not be moved behind the update.
 
 **A record can be told from its copy today,** as [contracts.md](../contracts.md) describes. `==` first asks whether both sides are the same object, and only then compares the fields. For a
-record that holds a NaN, `p == p` is true and `p == copy` is false. The same goes for a part whose own `eq` does not make it equal to itself. `Option` and `Result`
-are always compared by content for this reason, see [values-in-parts.md](values-in-parts.md). Records that are taken apart, copied or stored in line
+record that holds a NaN, `p == p` is true and `p == copy` is false. The same goes for a part whose own `eq` does not make it equal to itself. `Option`, `Result`
+and records with one field are always compared by content for this reason, see [values-in-parts.md](values-in-parts.md). Records that are taken apart, copied or stored in line
 must either follow that rule too, or be left alone where the difference would show, as `opt/record_vars.tw` does.
 
 ## Where C is generated from
@@ -1219,7 +1219,7 @@ address sanitizer needs the clang of the system that the program runs on, so its
 
 Rosetta, which emulates x86-64 on a Mac, also in containers, ends a program with an error of its own when the stack runs out between two pushes at the start of a function. A
 few lines of C show it, and whether it happens depends only on where the stack starts. So a program for x86-64 can crash there instead of saying `stack overflow`, and
-`task_check.py` tries two starts. CI has real processors.
+`task_check.py` tries another start if a program ends exactly like that. No start is right for all programs. CI has real processors.
 
 [Wastrel](https://codeberg.org/andywingo/wastrel) compiles Wasm with garbage collection to C as well, and uses Whippet. It needs Linux, and GCC for tail calls, so it is nothing to build on, but
 a good comparison: the same `.wasm`, with our host functions added, in a container.

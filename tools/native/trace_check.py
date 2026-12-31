@@ -15,9 +15,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, IN_ORDER, ROOT, builder, copy_of_runtime, jobs, limited, natively, not_killed, often, read_c
+from check import BUILDS, HERE, IN_ORDER, LIMIT, ROOT, builder, copy_of_runtime, jobs, limited, natively, not_killed, often, read_c
 
 TWK = os.environ.get('TWK', f'{ROOT}/target/twk')
 TRACES = f'{HERE}/traces'
@@ -92,8 +93,8 @@ MISTAKES = [
 def shown(command, colors=False, environment={}, feed=None):
     """What the program prints, all of what it writes for errors, and its exit code."""
     environment = {'TW_HEAP_MB': '2000', **os.environ, 'NO_COLOR': '' if colors else '1', **environment}
-    p = subprocess.run(limited(command, 120), capture_output=True, stdin=subprocess.DEVNULL, env=environment, timeout=2400)
-    not_killed(p.returncode)
+    p = subprocess.run(limited(command, LIMIT), capture_output=True, stdin=subprocess.DEVNULL, env=environment, timeout=20 * LIMIT)
+    not_killed(p.returncode, command)
     return p.stdout.decode(errors='replace'), p.stderr.decode(errors='replace'), p.returncode
 
 
@@ -128,7 +129,10 @@ class DoesNotCompile(Exception):
 class Check:
     def __init__(self, folder, builds, pool):
         self.folder, self.builds, self.pool = folder, builds, pool
-        self.wasm = {}
+        self.wasm, self.one_asks = {}, threading.Lock()
+        with open(f'{folder}/several.tw', 'w') as f:
+            f.write(SEVERAL_FILES)
+        shutil.copy(f'{TRACES}/twinkle.toml', folder)
 
     def native(self, source, name, options, script=f'{HERE}/build.sh', environment={}):
         exe = f'{self.folder}/{re.sub(chr(92) + "W", "_", source)}_{name}'
@@ -138,11 +142,20 @@ class Check:
             raise DoesNotCompile(f'{source} {name} does not compile\n{p.stderr[:3000]}')
         return exe
 
-    def wanted(self, program, case, colors=False):
-        key = program, case, colors
-        if key not in self.wasm:
-            self.wasm[key] = shown([TWK, 'run', f'{TRACES}/{program}', '--', case], colors)
-        return self.wasm[key]
+    def on_wasm(self, source, root, cases):
+        """What `twk run` shows for each of the cases, but with the program compiled only once."""
+        with self.one_asks:
+            if source not in self.wasm:
+                wasm = f'{self.folder}/{re.sub(chr(92) + "W", "_", source)}.wasm'
+                subprocess.run([builder(TWK), 'build', source, '-o', wasm], check=True, stdout=subprocess.DEVNULL)
+                out, err, code = shown([TWK, 'run', f'{TRACES}/cases.tw', '--', wasm, root, *cases])
+                outs, errs = out.split('\0'), err.split('\0')
+                assert code == 0 and len(outs) == 2 * len(cases) + 1 and len(errs) == len(cases) + 1, (source, out, err)
+                self.wasm[source] = {case: (outs[2 * i], errs[i], int(outs[2 * i + 1])) for i, case in enumerate(cases)}
+            return self.wasm[source]
+
+    def wanted(self, program, case):
+        return self.on_wasm(f'{TRACES}/{program}', TRACES, CASES[program])[case]
 
     def compared(self, program, build):
         """The differences of all cases of a program, with and without many collections."""
@@ -161,24 +174,19 @@ class Check:
             return problems
         case = CASES[program][0]
         problems += differences(f'{program} {case}, {build}, with colors', shown(natively([exe, case]), True),
-                                self.wanted(program, case, True))
+                                shown([TWK, 'run', f'{TRACES}/{program}', '--', case], True))
         return problems
 
     def several_files(self, build):
         """A copy of a function shows the same line as the function."""
-        folder = f'{self.folder}/several_{build}'
-        os.makedirs(folder)
-        with open(f'{folder}/several.tw', 'w') as f:
-            f.write(SEVERAL_FILES)
-        shutil.copy(f'{TRACES}/twinkle.toml', folder)
-        subprocess.run([builder(TWK), 'build', f'{folder}/several.tw', '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
-        copies = [f for f, text in read_c(f'{folder}/c').items() if re.search(r'^#line 1 "twinkle/.*\nTW_COPY .*__invert', text, re.M)]
-        exe = self.native(f'{folder}/c', build, OPTIONS[build])
+        source, c = f'{self.folder}/several.tw', f'{self.folder}/several_{build}'
+        subprocess.run([builder(TWK), 'build', source, '--c-files', c], check=True, stdout=subprocess.DEVNULL)
+        copies = [f for f, text in read_c(c).items() if re.search(r'^#line 1 "twinkle/.*\nTW_COPY .*__invert', text, re.M)]
+        exe = self.native(c, build, OPTIONS[build])
         problems = [] if len(copies) > 1 else [f'several files, {build}: copies of the function are only in {copies}']
-        for case in range(0, MANY, MANY // 8):
-            want = shown([TWK, 'run', f'{folder}/several.tw', '--', str(case)])
+        for case, want in self.on_wasm(source, self.folder, [str(case) for case in range(0, MANY, MANY // 8)]).items():
             assert 'at invert (several.tw:5:3)' in want[1], want
-            problems += differences(f'several files {case}, {build}', shown(natively([exe, str(case)])), want)
+            problems += differences(f'several files {case}, {build}', shown(natively([exe, case])), want)
         return problems
 
     def without_source(self, build):

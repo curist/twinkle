@@ -132,7 +132,8 @@ is only handed on or stored:
 
 ## Why other types stay whole
 
-**Records and tuples.** Most of them are stored soon after they are made. If all small ones travel as
+**Records and tuples.** A record with one field is that field, always (`compiler/one_field.tw`). The
+others are objects. Most of them are stored soon after they are made. If all small ones travel as
 their fields, the compiler gains nothing, and programs lose where a record is only handed on, see
 [Not built: small records travel as their fields](../plans/runtime-uniqueness.md#not-built-small-records-travel-as-their-fields).
 They have as many parts as they have fields, too. Only new ones are returned by their fields, see

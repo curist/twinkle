@@ -694,7 +694,7 @@ def dict_of(changes):
 
 def Entries(key):
     ks, vs = Vec(key), Ints
-    return Type(f'Dict<{key.name}, Int>', None, None, lambda x: f'{{ d := {x}\n "${{{ks.show("d.keys()")}}}${{{vs.show("d.values()")}}}${{d.len()}}" }}',
+    return Type(f'Dict<{key.name}, Int>', None, None, None, lambda x: f'{{ d := {x}\n "${{{ks.show("d.keys()")}}}${{{vs.show("d.values()")}}}${{d.len()}}" }}',
                 lambda d: ks.printed(list(d)) + vs.printed(list(d.values())) + str(len(d)))
 
 

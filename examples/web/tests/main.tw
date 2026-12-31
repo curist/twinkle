@@ -3,7 +3,7 @@
 //   cd examples/web && twk test
 //   tools/native/check.py examples/web/tests/main.tw
 use @std.net
-use @std.net.{Conn}
+use @std.net.{Conn, NetError}
 use @std.testing.assert as assert
 use @std.testing as runner
 
@@ -13,6 +13,7 @@ use status.{Status}
 use tiny_http
 use tiny_http.{Parsed}
 
+// Nothing here takes that long. `unwrap` makes it an error.
 far := 600000
 
 fn get(path: String) String {
@@ -44,6 +45,37 @@ fn body_of(path: String) String {
   "${res.status} ${String.from_utf8(res.body).unwrap()}"
 }
 
+// ── Without a socket ───────────────────────────────────────────────────
+
+type Come = Vector<Byte>!NetError
+
+type Talk = .{ said: String, waits: Vector<Int> }
+
+fn bytes(text: String) Come {
+  .Ok(text.utf8_bytes())
+}
+
+// What the server says to a client from whom this comes, and how long it wanted to wait each time. It must not ask for more.
+fn talk(comes: Vector<Come>) Talk {
+  said: Cell<Vector<Byte>> = Cell.new([])
+  waits: Cell<Vector<Int>> = Cell.new([])
+  tiny_http.serve_connection(
+    .{
+      read: fn(timeout_ms) {
+        n := waits.get().len()
+        waits.update(fn(all) { all.append(timeout_ms) })
+        comes[n]
+      },
+      write: fn(more) {
+        said.update(fn(all) { all.concat(more) })
+        .Ok
+      },
+    },
+    hello,
+  )
+  .{ said: String.from_utf8(said.get()).unwrap(), waits: waits.get() }
+}
+
 // ── Through a socket ───────────────────────────────────────────────────
 
 // Runs `work` with the port of a server, and ends the server afterwards.
@@ -58,6 +90,20 @@ fn with_server(work: fn(Int) Result<Void, String>) Result<Void, String> {
 
 fn open(port: Int) Conn {
   net.connect("127.0.0.1", port, far).unwrap()
+}
+
+// All until this comes. Then the client closes, and the server need not wait for more.
+fn read_until(conn: Conn, end: String) String {
+  all := ""
+  for !all.ends_with(end) {
+    more := conn.read(1000, far).unwrap()
+    if more.is_empty() {
+      break
+    }
+    all = .concat(String.from_utf8(more).unwrap())
+  }
+  conn.close()
+  all
 }
 
 // All until the server closes.
@@ -172,6 +218,59 @@ suite := runner
     },
   )
   .test(
+    "a request that stops in the middle gets an answer",
+    fn() {
+      for start in [
+        "G",
+        "GET / HTTP/1.1\r\n",
+        "POST /echo HTTP/1.1\r\nContent-Length: 5\r\n\r\nabcd",
+      ] {
+        t := talk([bytes(start), .Err(.Timeout), .Ok([])])
+        try assert.is_true(t.said.starts_with("HTTP/1.1 408 Request Timeout\r\n"))
+        try assert.equal(t.waits, [10000, 10000, 500])
+      }
+      .Ok
+    },
+  )
+  .test(
+    "a client that goes in the middle, or says nothing, gets none",
+    fn() {
+      for end in [Come.Ok([]), .Err(.Closed)] {
+        try assert.equal(talk([bytes("GET / HT"), end]).said, "")
+        try assert.equal(talk([end]).said, "")
+      }
+      assert.equal(talk([.Err(.Timeout)]).said, "")
+    },
+  )
+  .test(
+    "the connection stays open for the next request, for a while",
+    fn() {
+      t := talk([
+        bytes(get("/hello/a")),
+        bytes("GET /hello/b HT"),
+        bytes("TP/1.1\r\n\r\n"),
+        .Err(.Timeout),
+      ])
+      try assert.equal(t.said.count("Connection: keep-alive"), 2)
+      try assert.is_true(t.said.contains("Hello a!\n") and t.said.ends_with("Hello b!\n"))
+      assert.equal(t.waits, [10000, 10000, 10000, 10000])
+    },
+  )
+  .test(
+    "after a refusal it reads for a while, but not forever",
+    fn() {
+      refused := bytes("no request\r\n\r\n")
+      for end in [Come.Ok([]), .Err(.Timeout), .Err(.Closed)] {
+        t := talk([refused, bytes("more"), bytes("more"), end])
+        try assert.is_true(t.said.starts_with("HTTP/1.1 400 Bad Request\r\n"))
+        try assert.equal(t.said.count("HTTP/1.1"), 1)
+        try assert.equal(t.waits, [10000, 500, 500, 500])
+      }
+      endless := talk([refused].concat(Vector.make(64, bytes("more"))))
+      assert.equal(endless.waits.len(), 65)
+    },
+  )
+  .test(
     "one answer through a socket",
     fn() {
       with_server(fn(port) { assert.equal(
@@ -248,7 +347,11 @@ suite := runner
 
         // The server may close before it has all.
         _ := conn.write(Vector.make(2000000, 'x'), far)
-        assert.is_true(rest(conn).starts_with("HTTP/1.1 413 Content Too Large\r\n"))
+        said := read_until(conn, "413 Content Too Large\n")
+        assert.is_true(
+          said.starts_with("HTTP/1.1 413 Content Too Large\r\n")
+            and said.ends_with("\r\n\r\n413 Content Too Large\n"),
+        )
       })
     },
   )

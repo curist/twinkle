@@ -50,10 +50,10 @@ fn check_form(src: String, elem: MonoType) Result<Void, String> {
 
 // A vector built by `collect`.
 positive_source :=
-  \\type Box = .{ xs: Vector<Int> }
+  \\type Box = .{ xs: Vector<Int>, n: Int }
   \\fn make(n: Int) Int {
   \\  ys := collect i in range(n) { i * 2 }
-  \\  b := Box.{ xs: ys }
+  \\  b := Box.{ xs: ys, n: 1 }
   \\  zs := b.xs
   \\  zs[0] + zs.len()
   \\}
@@ -62,10 +62,10 @@ positive_source :=
 
 // A field copied through another local.
 field_read_copy_source :=
-  \\type Box = .{ xs: Vector<Int> }
+  \\type Box = .{ xs: Vector<Int>, n: Int }
   \\fn make(n: Int) Int {
   \\  ys := collect i in range(n) { i * 2 }
-  \\  b := Box.{ xs: ys }
+  \\  b := Box.{ xs: ys, n: 1 }
   \\  zs := b.xs
   \\  ws := zs
   \\  ws[0] + ws.len()
@@ -75,9 +75,9 @@ field_read_copy_source :=
 
 // A parameter stored into a field.
 boxed_source :=
-  \\type Box = .{ xs: Vector<Int> }
+  \\type Box = .{ xs: Vector<Int>, n: Int }
   \\fn wrap(ys: Vector<Int>) Int {
-  \\  b := Box.{ xs: ys }
+  \\  b := Box.{ xs: ys, n: 1 }
   \\  zs := b.xs
   \\  zs[0] + zs.len()
   \\}
@@ -86,10 +86,10 @@ boxed_source :=
 
 // A field given to an operation that makes a new vector.
 bad_consumer_source :=
-  \\type Box = .{ xs: Vector<Int> }
+  \\type Box = .{ xs: Vector<Int>, n: Int }
   \\fn use_box(n: Int) Vector<Int> {
   \\  ys := collect i in range(n) { i * 2 }
-  \\  b := Box.{ xs: ys }
+  \\  b := Box.{ xs: ys, n: 1 }
   \\  zs := b.xs
   \\  zs.concat([0])
   \\}
@@ -150,9 +150,9 @@ two_typed_fields_source :=
 
 // The result of a call stored into a field.
 bool_call_result_field_source :=
-  \\type BoolCol = .{ mask: Vector<Bool> }
+  \\type BoolCol = .{ mask: Vector<Bool>, n: Int }
   \\fn no_nulls(n: Int) Vector<Bool> { Vector.make(n, false) }
-  \\fn mk(n: Int) BoolCol { BoolCol.{ mask: no_nulls(n) } }
+  \\fn mk(n: Int) BoolCol { BoolCol.{ mask: no_nulls(n), n } }
   \\fn read(c: BoolCol, n: Int) Int {
   \\  s := 0
   \\  for i in range(n) { if c.mask[i] { s = s + 1 } }
@@ -163,11 +163,11 @@ bool_call_result_field_source :=
 
 // A field picked from by index and stored back.
 bool_field_gather_result_source :=
-  \\type BoolCol = .{ mask: Vector<Bool> }
+  \\type BoolCol = .{ mask: Vector<Bool>, n: Int }
   \\fn no_nulls(n: Int) Vector<Bool> { Vector.make(n, false) }
-  \\fn mk(n: Int) BoolCol { BoolCol.{ mask: no_nulls(n) } }
+  \\fn mk(n: Int) BoolCol { BoolCol.{ mask: no_nulls(n), n } }
   \\fn gather_col(c: BoolCol, idx: Vector<Int>) BoolCol {
-  \\  BoolCol.{ mask: c.mask.gather(idx) }
+  \\  BoolCol.{ mask: c.mask.gather(idx), n: c.n }
   \\}
   \\fn read(c: BoolCol, n: Int) Int {
   \\  s := 0

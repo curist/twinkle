@@ -1,0 +1,21 @@
+// The inner update is far away from the outer one: behind a function, and with updates of other cells in between.
+names := Cell.new(["a"])
+count := Cell.new(0)
+size := Cell.new(0.5)
+
+fn note(name: String) Void {
+  names.update(fn(all) { all.append(name) })
+}
+
+note("b")
+names.update(fn(all) {
+  count.update(fn(n) {
+    size.update(fn(x) {
+      note("c")
+      x * 2.0
+    })
+    n + 1
+  })
+  all
+})
+println("not reached")

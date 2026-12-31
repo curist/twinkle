@@ -1,7 +1,6 @@
 // A task that works for long while the top level waits for its turn: does it get one before the work is done?
 //
-//   works KIND ROUNDS         works once, and says which came first
-//   works KIND ROUNDS again   works until the end of the program
+//   works KIND ROUNDS
 //
 // tools/native/turn_check.py runs each kind. What a kind does is in functions whose names start with `work_`.
 use @std.proc
@@ -229,7 +228,6 @@ fn work_start_value(n: Int) Int {
 args := proc.args()
 kind := args[1]
 rounds := Int.from_string(args[2]).unwrap()
-again := args.len() > 3
 
 // Of loops that end with a value. The top level makes it, so that the task does nothing else.
 with_values := ["vector", "index", "write", "strings", "bytes", "dict", "fold"]
@@ -280,13 +278,6 @@ fn work() Int {
 done := Cell.new(false)
 result := Cell.new(0)
 _ := Task.spawn(fn() {
-  if again {
-    for true {
-      found := work()
-      _ := result.update(fn(old) { old ^ found })
-    }
-  }
-
   // Nothing between these two may give a turn to others.
   result.set(work())
   done.set(true)

@@ -1,0 +1,17 @@
+pub type Id = .{ no: Int }
+
+pub fn new(no: Int) Id {
+  .{ no }
+}
+
+pub fn next(id: Id) Id {
+  .{ no: id.no + 1 }
+}
+
+pub fn to_string(id: Id) String {
+  "first ${id.no}"
+}
+
+pub fn eq(a: Id, b: Id) Bool {
+  true
+}

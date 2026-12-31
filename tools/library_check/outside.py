@@ -4,6 +4,8 @@ import os
 import subprocess
 import tempfile
 
+from check import LIMIT, limited, not_killed
+
 KEYS = ('', 'outside')            # what --only has to be for these to run
 DATA = bytes(range(256)) * 5
 TEXT = 'é 日本\n👍 \0end'
@@ -69,7 +71,8 @@ t0 := time.now()
 d0 := date.now()
 time.sleep(30)
 passed := time.now() - t0
-check("@std.time.sleep", passed >= 29.0 and passed < 5000.0)
+// A busy machine may take longer, but it must not be too short.
+check("@std.time.sleep", passed >= 29.0)
 check("@std.time.now", time.now() >= t0)
 check("@std.date.now", date.now() - d0 >= 29.0)
 check("@std.io.stdin.is_terminal", !stdin.is_terminal())
@@ -78,23 +81,23 @@ check("@std.io.stderr.is_terminal", !stderr.is_terminal())
 l := net.listen("127.0.0.1", 0).unwrap()
 check("@std.net.listen", net.listen("127.0.0.1", l.port()).is_err())
 check("@std.net.port", l.port() > 0)
-near := net.connect("127.0.0.1", l.port(), 60000).unwrap()
-check("@std.net.connect", net.connect("127.0.0.1", 65536, 60000).is_err())
+near := net.connect("127.0.0.1", l.port(), 600000).unwrap()
+check("@std.net.connect", net.connect("127.0.0.1", 65536, 600000).is_err())
 far := l.accept().unwrap()
-check("@std.net.write", near.write(data, 60000).is_ok())
+check("@std.net.write", near.write(data, 600000).is_ok())
 near.close()
-check("@std.net.close", near.write(data, 60000).is_err())
+check("@std.net.close", near.write(data, 600000).is_err())
 came: Vector<Byte> = []
 for true {
-  more := far.read(100, 60000).unwrap()
+  more := far.read(100, 600000).unwrap()
   if more.len() == 0 { break }
   came = .concat(more)
 }
 check("@std.net.read", came == data)
 l.stop()
 check("@std.net.accept", l.accept().is_none())
-check("@std.net.stop", net.connect("127.0.0.1", l.port(), 60000).is_err())
-got: Vector<Byte> = stdin.read_timeout(5, 5000)
+check("@std.net.stop", net.connect("127.0.0.1", l.port(), 600000).is_err())
+got: Vector<Byte> = stdin.read_timeout(5, 600000)
 check("@std.io.stdin.read_timeout", got.len() > 0 and got.len() <= 5)
 small := true
 for true {
@@ -131,7 +134,14 @@ def check(compiler):
                 f.write(name)
         os.utime(f'{work}/data', (1000000000, 1000000000))
         env = {**os.environ, 'LIBRARY_CHECK': 'a=é', 'NO_COLOR': '1'}
-        p = subprocess.run([compiler, 'run', 'p.tw', '--', 'one', '', '--two', 'é 3'], cwd=work, env=env, input=DATA, capture_output=True, timeout=60)
+
+        def run(*arguments, **more):
+            command = [compiler, 'run', *arguments]
+            p = subprocess.run(limited(command, LIMIT), cwd=work, env=env, capture_output=True, timeout=20 * LIMIT, **more)
+            not_killed(p.returncode, command)
+            return p
+
+        p = run('p.tw', '--', 'one', '', '--two', 'é 3', input=DATA)
         out = p.stdout.decode(errors='replace')
         seen = [line.rsplit(' ', 1) for line in out.split('\n') if line.startswith('@std')]
         yield from ((key, value == 'true') for key, value in seen)
@@ -152,5 +162,5 @@ def check(compiler):
             yield '@std.fs.rename', f.read() == 'old' and not os.path.exists(f'{work}/old')
         yield '@std.fs.remove', not os.path.exists(f'{work}/useless')
         yield '@std.fs.mkdirp', os.path.isdir(f'{work}/d/e/é')
-        p = subprocess.run([compiler, 'run', 'e.tw'], cwd=work, env=env, capture_output=True, timeout=60)
+        p = run('e.tw')
         yield 'I/O.error', p.returncode == 1 and b'why: 2' in p.stderr

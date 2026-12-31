@@ -10,7 +10,7 @@ gpub: Cell<Vector<Int>> = Cell.new([0])
 // not corrupt what the callee kept. A read-only callee returning an Int would be
 // vacuous — the Int is computed before the rebind and could never go red.
 fn keep_in_box(v: Vector<Int>) Box {
-  .{ items: v }
+  .{ items: v, n: 1 }
 }
 
 // Helper for the closure-capture guard.
@@ -49,7 +49,7 @@ fn chain(ok: Bool) Result<Int, String> {
 }
 
 // Aggregate + call-boundary guard shape.
-type Box = .{ items: Vector<Int> }
+type Box = .{ items: Vector<Int>, n: Int }
 
 pub fn suite() runner.Suite {
   runner
@@ -83,7 +83,7 @@ pub fn suite() runner.Suite {
       "value stored in a record keeps its pre-update version",
       fn() {
         xs: Vector<Int> = [7, 7]
-        b := Box.{ items: xs }
+        b := Box.{ items: xs, n: 1 }
         xs[0] = 9
         try assert.equal(b.items[0], 7)
         try assert.equal(xs[0], 9)
