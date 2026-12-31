@@ -217,9 +217,9 @@ waiting for memory, locks and slower cores.
 | Linking Core | 3% | 2% | 1.1 | 1.1 | Nearly all of it: tables of names |
 | Versions of generic functions, ANF | 2% | 2% | 2.7 | 3.7 | |
 | Optimizing | 18% | 12% | 3.7 | 5.7 | |
-| Regions, closures, preparing | 5% | 3% | 3.3 | 5.2 | |
+| Regions, closures, preparing | 5% | 3% | 3.4 | 5.2 | |
 | Ownership | 12% | 8% | 2.8 | 3.6 | Little, but a few functions are very large |
-| Verifying, planning types | 6% | 4% | 3.1 | 4.4 | Registering types |
+| Verifying, planning types | 6% | 4% | 3.1 | 4.5 | Registering types |
 | Instructions | 7% | 5% | 3.6 | 5.8 | |
 | Linking | 7% | 5% | 2.8 | 3.9 | |
 | Check of the stack | 1% | 0% | 3.0 | 4.3 | |
