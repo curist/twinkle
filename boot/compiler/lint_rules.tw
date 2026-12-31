@@ -213,6 +213,9 @@ pub fn describe(rule: String) RuleInfo? {
           \\receiver form reads better: `x.f(...)`. Auto-fixable with
           \\`twk lint --fix-inherent-calls`.
           \\
+          \\Functions named `new`, `from` or `from_...` make a value out of their argument
+          \\and are left alone.
+          \\
           \\    // Avoid            // Prefer
           \\    Vector.map(xs, f)   xs.map(f)
         ,

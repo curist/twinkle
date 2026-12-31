@@ -3230,7 +3230,7 @@ fn maybe_inherent_rewrite(
   params: Vector<MonoType>,
   args: Vector<Expr>,
 ) InferCtx {
-  if !ctx.lint_mode or args.len() < 1 or params.len() < 1 {
+  if !ctx.lint_mode or args.len() < 1 or params.len() < 1 or makes_a_value(method) {
     return ctx
   }
 
@@ -3272,6 +3272,11 @@ fn maybe_inherent_rewrite(
   })
   ctx.rewrites = .append(rw)
   ctx
+}
+
+// Whether a function of this name makes a new value out of its argument, which then is no receiver: `parser.new(limits)`.
+fn makes_a_value(name: String) Bool {
+  name == "new" or name == "from" or name.starts_with("from_")
 }
 
 /// Lint L2: flag a statement-position expression whose value is a `Result` or
