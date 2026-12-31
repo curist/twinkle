@@ -14,6 +14,7 @@ use compiler.lexer
 use compiler.parser
 use compiler.query.analysis_diag.{fixes_to_json}
 use compiler.query.cache as query_cache
+use compiler.query.check_again
 use compiler.query.completion as query_completion
 use compiler.query.definition as query_definition
 use compiler.query.diagnostics as query_diagnostics
@@ -115,6 +116,8 @@ pub fn initial_state() State {
 }
 
 pub fn handle_message(state: State, message: protocol.Message) Step {
+  state.query_cache.disk = .next_round()
+
   case message {
     .Request(req) => state.handle_request(req),
     .Notification(note) => state.handle_notification(note),
@@ -441,6 +444,7 @@ fn handle_hover(state: State, req: protocol.Request) Step {
     .None => return state.null_response_step(req),
   }
   snap := state.workspace_snapshot_lite(doc)
+  snap.cache = check_again.with_last_check(snap.cache, snap.canonical_path)
   state.query_cache = snap.cache
 
   case query_hover.hover(snap, offset, doc.text) {
@@ -594,7 +598,10 @@ fn warm_rename_workspace(state: State, doc: document_store.Document) RenameWarm 
   }
   root := project_root_for_document(doc.identity.path)
 
-  for seed_uri in analysis_entry_uris(root, open_docs) {
+  (seeded, seeds) := state.analysis_entry_uris(root, open_docs)
+  state = seeded
+
+  for seed_uri in seeds {
     ws := semantic.snapshot_workspace(
       state.query_cache,
       .{ entry_uri: seed_uri, project_root: root, open_documents: overlay_docs },
@@ -649,7 +656,8 @@ fn handle_rename(state: State, req: protocol.Request) Step {
   }
 
   input := state.workspace_input(doc)
-  entries := analysis_entry_uris(input.project_root, state.documents.documents())
+  (seeded, entries) := state.analysis_entry_uris(input.project_root, state.documents.documents())
+  state = seeded
 
   // Most renames are locals/type parameters/module aliases. Those are confined
   // to this document, so answer them from the same lightweight snapshot as
@@ -834,7 +842,8 @@ fn request_failed_step(state: State, req: protocol.Request, message: String) Ste
 
 fn move_origin(state: State, doc: document_store.Document) lsp_move_type.Origin {
   input := state.workspace_input(doc)
-  entries := analysis_entry_uris(input.project_root, state.documents.documents())
+  (seeded, entries) := state.analysis_entry_uris(input.project_root, state.documents.documents())
+  state = seeded
   roots := imports.make_canonical_roots(input.project_root)
   .{
     uri: doc.uri,
@@ -1139,21 +1148,26 @@ fn empty_array_response_step(state: State, req: protocol.Request) Step {
 // Analysis seed entry URIs for a project root. When `config.load` finds
 // `[project]`/`[test]` entries, those become the roots so the whole configured
 // project is analyzed; otherwise we fall back to the open documents.
-fn analysis_entry_uris(root: String, docs: Vector<document_store.Document>) Vector<String> {
-  paths := case config.load(root).and_then(fn(cfg) { test_files.of_entries(cfg.entries(), root) }) {
-    .Ok(found) => found,
+fn analysis_entry_uris(state: State, root: String, docs: Vector<document_store.Document>) (
+  State,
+  Vector<String>,
+) {
+  known := state.query_cache.disk
+  paths := case config
+    .load(root)
+    .and_then(fn(cfg) { test_files.of_entries(cfg.entries(), root, known) }) {
+    .Ok(found) => {
+      state.query_cache.disk = found.disk
+      found.files
+    },
     .Err(_) => [],
   }
 
   if paths.len() == 0 {
-    return collect doc in docs {
-      doc.uri
-    }
+    return (state, docs.map(fn(doc) { doc.uri }))
   }
 
-  collect entry_path in paths {
-    identity.from_path(entry_path).uri
-  }
+  (state, paths.map(fn(entry_path) { identity.from_path(entry_path).uri }))
 }
 
 fn project_root_for_document(file_path: String) String {
@@ -1190,6 +1204,7 @@ pub fn publish_due_diagnostics_with_progress(
   }
 
   state.diagnostics_pending = false
+  state.query_cache.disk = .next_round()
 
   case state.diagnostics_tier {
     .Parse => state.publish_parse_diagnostics(),
@@ -1218,6 +1233,7 @@ fn publish_parse_diagnostics(state: State) Step {
     result := query_diagnostics.analyze_parse(
       state.query_cache,
       .{ uri: doc.uri, text: doc.text, version: doc.version },
+      project_root_for_document(doc.identity.path),
     )
     state.query_cache = result.cache
 
@@ -1363,7 +1379,8 @@ fn publish_workspace_diagnostics(state: State, progress: ProgressSink?, is_outda
 
       at
     }
-    seeds := analysis_entry_uris(root, docs)
+    (seeded, seeds) := state.analysis_entry_uris(root, docs)
+    state = seeded
     done := seeds.fold(Analyzing.{ state, found, modules }, analyze_from)
 
     // An open doc without errors may be outside of what the seeds import, so analyze it as an
@@ -1399,6 +1416,8 @@ fn publish_workspace_diagnostics(state: State, progress: ProgressSink?, is_outda
       // costs time, but a last check does not come back while its file has errors.
       if is_outdated() {
         state.query_cache.checked = checked
+      } else {
+        state.query_cache.disk = .keep_asked()
       }
     },
     .None => {},

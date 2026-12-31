@@ -3,7 +3,6 @@ use @std.testing as runner
 
 use lib.source.diagnostics as diag
 use lib.source.identity
-use lib.source.overlay
 use lib.source.registry
 use lib.source.span
 
@@ -322,25 +321,6 @@ pub fn suite() runner.Suite {
       fn() {
         uri := identity.path_to_file_uri("/tmp/a b#c.tw")
         try assert.equal(uri, "file:///tmp/a%20b%23c.tw")
-        .Ok
-      },
-    )
-    .test(
-      "source overlay prefers open document text",
-      fn() {
-        id := identity.from_path("boot/tests/fixtures/multi/type_flow_source.tw")
-        ov := overlay.from_documents([
-          overlay.OverlayDocument.{ identity: id, text: "open text", version: .Some(7) },
-        ])
-        source := try ov.lookup(id)
-        try assert.equal(source.text, "open text")
-        try assert.is_true(source.from_overlay)
-
-        case source.version {
-          .Some(v) => try assert.equal(v, 7),
-          .None => return assert.fail("expected overlay version"),
-        }
-
         .Ok
       },
     )

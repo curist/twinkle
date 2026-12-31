@@ -1,0 +1,329 @@
+//! The language server keeps little of the modules that are not open. Nobody may notice that: a file that is opened later shows
+//! the same as one that was open all the time, also while there are errors in what it imports.
+
+use @std.fs
+use @std.path
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use tests.helpers.editor
+use tests.helpers.editor.{Client, marks}
+
+config := "[project]\nname = \"closed\"\nentries = [\"main.tw\"]\n"
+
+shape := "/// A place.\npub type Point = .{ x: Int }\n/// Makes one.\npub fn make() Point { .{ x: 1 } }\npub size := 1\n"
+
+user := "use shape\nuse shape.{§Point§}\n/// Twice.\npub fn §twice§(§p§: §Point§) Int { 2 * §p§.§x§ }\npub n := §twice§(§shape§.§make§()) + §shape§.§size§\n"
+
+// Two modules that import each other.
+left := "use right\npub type §Left§ = .{ n: Int }\npub fn §down§(n: Int) Int { if §n§ < 1 { 0 } else { §right§.§back§(n - 1) } }\n"
+
+right := "use left\npub fn §back§(§n§: Int) Int { §left§.§down§(n) }\n"
+
+main := "use left\nuse shape\nuse user\nx := user.n + shape.make().x + left.down(1)\n"
+
+type Files = Vector<(String, String)>
+
+files: Files = [
+  ("twinkle.toml", config),
+  ("shape.tw", shape),
+  ("user.tw", user),
+  ("left.tw", left),
+  ("right.tw", right),
+  ("main.tw", main),
+]
+
+fn text(marked: String) String {
+  marked.replace("§", "")
+}
+
+fn text_of(name: String) String {
+  text(files.find(fn(f) { f._0 == name }).unwrap()._1)
+}
+
+fn write(folder: String, files: Files) {
+  for (name, marked) in files {
+    place := "${folder}/${name}"
+    fs.mkdirp(path.dirname(place)).ok().unwrap()
+    fs.write_text(place, text(marked)).ok().unwrap()
+  }
+}
+
+fn in_new_folder(test: fn(String) Void!String) Void!String {
+  folder := fs.make_temp_dir().ok().unwrap()
+  defer fs.remove_all(folder).ok().unwrap()
+  test(folder)
+}
+
+requests := [
+  "textDocument/hover",
+  "textDocument/completion",
+  "textDocument/definition",
+  "textDocument/typeDefinition",
+  "textDocument/references",
+  "textDocument/prepareRename",
+  "textDocument/rename",
+  "textDocument/documentHighlight",
+  "textDocument/signatureHelp",
+  "textDocument/documentSymbol",
+  "textDocument/inlayHint",
+  "textDocument/semanticTokens/full",
+]
+
+/// Whether both show the same at each mark. Each request goes to the server as it is here, so that none finds what another one left.
+fn same_answers(found: Client, expected: Client, name: String, marked: String) Void!String {
+  same_answers_to(requests, found, expected, name, marked)
+}
+
+fn same_answers_to(
+  methods: Vector<String>,
+  found: Client,
+  expected: Client,
+  name: String,
+  marked: String,
+) Void!String {
+  for method in methods {
+    for (offset, part) in marks(marked) {
+      a := found.ask(method, name, offset).result
+      b := expected.ask(method, name, offset).result
+
+      if a != b {
+        return .Err("${method} at `${part}` in ${name}: expected ${b}, got ${a}")
+      }
+    }
+  }
+
+  .Ok
+}
+
+fn canonical(c: Client, name: String) String {
+  c.server.query_cache.docs
+    .keys()
+    .find(fn(m) {
+      m.ends_with("/${name}")
+    })
+    .unwrap()
+}
+
+fn has_types(c: Client, name: String) Bool {
+  c.server.query_cache.latest_typed(canonical(c, name)).is_some()
+}
+
+fn test_what_is_kept(folder: String) Void!String {
+  write(folder, files)
+  c := editor.in_folder(folder).open("shape.tw", shape).pause()
+
+  for (name, wanted) in [
+    ("shape.tw", true),
+    ("main.tw", true),
+    ("user.tw", false),
+    ("left.tw", false),
+    ("right.tw", false),
+  ] {
+    try assert.ok(has_types(c, name) == wanted, "${name}, with shape.tw open")
+  }
+
+  // The one file of a cycle needs the others.
+  c = .open("left.tw", text(left)).close("shape.tw").pause()
+  try assert.ok(has_types(c, "left.tw") and has_types(c, "right.tw"), "both of the cycle")
+  assert.ok(!has_types(c, "shape.tw"), "shape.tw, which is closed")
+}
+
+/// Texts of `shape.tw`: errors of each kind, in it and in what uses it, and changes without any.
+changes := [
+  "${shape}wrong: Int = \"\"\n",
+  "${shape}wrong := (\n",
+  "use missing\n${shape}",
+  "/// A place.\npub type Point = .{ x: Int }\npub size := 1\n",
+  "/// A place.\ntype Point = .{ x: Int }\n/// Makes one.\npub fn make() Point { .{ x: 1 } }\npub size := 1\n",
+  "pub type Point = .{ x: String }\npub fn make() Point { .{ x: \"\" } }\npub size := 1\n",
+  "pub type Point = .{ x: Int, y: Int }\npub fn make() Point { .{ x: 1, y: 2 } }\npub size := 1\n",
+  shape,
+]
+
+fn test_opened_later(folder: String) Void!String {
+  write(folder, files)
+
+  for name in ["user.tw", "right.tw"] {
+    marked := files.find(fn(f) { f._0 == name }).unwrap()._1
+
+    for first in changes {
+      for second in ["", shape] {
+        always := editor
+          .in_folder(folder)
+          .open("shape.tw", shape)
+          .open(name, text(marked))
+          .pause()
+          .change("shape.tw", first)
+          .pause()
+        later := editor
+          .in_folder(folder)
+          .open("shape.tw", shape)
+          .pause()
+          .change("shape.tw", first)
+          .pause()
+
+        if second != "" {
+          always = .change("shape.tw", second).pause()
+          later = .change("shape.tw", second).pause()
+        }
+
+        later = .open(name, text(marked))
+        always = .change(name, text(marked))
+        what := "after `${first}` and `${second}`"
+        try same_answers(later, always, name, marked).map_err(fn(e) {
+          "${what}, at once: ${e}"
+        })
+        later = .pause()
+        always = .pause()
+        try same_answers(later, always, name, marked).map_err(fn(e) {
+          "${what}: ${e}"
+        })
+
+        // An error in the file itself, straight after it was opened.
+        broken := "${marked}bad := (\n"
+        later = .change(name, text(broken))
+        always = .change(name, text(broken))
+        try same_answers(later, always, name, broken).map_err(fn(e) {
+          "${what}, broken: ${e}"
+        })
+      }
+    }
+  }
+
+  .Ok
+}
+
+// What a file shows cannot depend on whether it was closed for a while.
+fn test_closed_for_a_while(folder: String) Void!String {
+  write(folder, files)
+
+  // Whether a name can be renamed is answered without the other files, if they have errors and the file was never checked with them.
+  methods := requests.filter(fn(m) { m != "textDocument/prepareRename" })
+  always := editor.in_folder(folder).open("shape.tw", shape).open("user.tw", text(user)).pause()
+
+  for change in changes {
+    c := always
+      .close("user.tw")
+      .pause()
+      .change("shape.tw", change)
+      .pause()
+      .open("user.tw", text(user))
+      .pause()
+    expected := always.change("shape.tw", change).pause()
+    try same_answers_to(methods, c, expected, "user.tw", user).map_err(fn(e) {
+      "after `${change}`: ${e}"
+    })
+  }
+
+  .Ok
+}
+
+// Another program can change a file that nobody has open.
+fn test_changed_on_disk(folder: String) Void!String {
+  write(folder, files)
+  c := editor.in_folder(folder).open("shape.tw", shape).pause()
+  changed := "${user}pub fn §more§() Int { §n§ }\n"
+  write(folder, [("user.tw", changed)])
+  c = .change("shape.tw", "${shape}\n").pause().open("user.tw", text(changed)).pause()
+  fresh := editor
+    .in_folder(folder)
+    .open("shape.tw", "${shape}\n")
+    .open("user.tw", text(changed))
+    .pause()
+  same_answers(c, fresh, "user.tw", changed)
+}
+
+// Searches go through files that are not open.
+fn test_searches(folder: String) Void!String {
+  write(folder, files)
+  marked := "/// A place.\npub type §Point§ = .{ §x§: Int }\n/// Makes one.\npub fn §make§() Point { .{ x: 1 } }\npub §size§ := 1\n"
+  few := editor.in_folder(folder).open("shape.tw", shape).pause()
+  all := few
+
+  for name in ["user.tw", "left.tw", "right.tw", "main.tw"] {
+    all = .open(name, text_of(name))
+  }
+
+  try same_answers(few, all.pause(), "shape.tw", marked)
+  places := few.ask("textDocument/references", "shape.tw", marks(marked)[0]._0).result.to_string()
+  try assert.str_contains(places, "user.tw")
+
+  // With an error in the import, only what the other file says itself is known.
+  for change in changes {
+    broken := few.change("shape.tw", change).pause()
+    expected := all.change("shape.tw", change).pause()
+    places := collect (offset, part) in marks(marked) {
+      (change.index_of(part).unwrap_or(offset.min(change.len())), part)
+    }
+
+    for (offset, part) in places {
+      for method in ["textDocument/references", "textDocument/rename"] {
+        a := broken.ask(method, "shape.tw", offset).result
+        b := expected.ask(method, "shape.tw", offset).result
+        try assert.ok(a == b, "${method} at `${part}` after `${change}`: expected ${b}, got ${a}")
+      }
+    }
+  }
+
+  .Ok
+}
+
+// What a search needs of the closed files is there, so it leaves nothing more behind.
+fn test_searches_keep_nothing(folder: String) Void!String {
+  write(folder, files)
+  c := editor.in_folder(folder).open("shape.tw", shape).pause()
+  at := shape.index_of("size").unwrap()
+
+  for method in ["textDocument/references", "textDocument/rename", "textDocument/definition"] {
+    c = c.ask(method, "shape.tw", at).client
+    index := c.server.query_cache.latest_occurrences(canonical(c, "user.tw"))
+    try assert.ok(index.is_none() and !has_types(c, "user.tw"), method)
+  }
+
+  .Ok
+}
+
+fn test_two_projects(folder: String) Void!String {
+  one := collect (name, marked) in files {
+    ("one/${name}", marked)
+  }
+  two := collect (name, marked) in files {
+    ("two/${name}", marked)
+  }
+  write(folder, one.concat(two))
+  c := editor.in_folder(folder).open("one/shape.tw", shape).open("two/shape.tw", shape).pause()
+  try assert.is_false(has_types(c, "one/user.tw") or has_types(c, "two/user.tw"))
+  c = .change("one/shape.tw", changes[0]).pause()
+  later := c.open("one/user.tw", text(user)).open("two/user.tw", text(user)).pause()
+  always := editor
+    .in_folder(folder)
+    .open("one/shape.tw", shape)
+    .open("two/shape.tw", shape)
+    .open("one/user.tw", text(user))
+    .open("two/user.tw", text(user))
+    .pause()
+    .change("one/shape.tw", changes[0])
+    .pause()
+  try same_answers(later, always, "one/user.tw", user)
+  try same_answers(later, always, "two/user.tw", user)
+
+  // Nothing of the other project goes when one is closed.
+  c = .close("one/shape.tw").pause()
+  assert.is_true(has_types(c, "two/shape.tw"))
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("lsp closed files")
+    .test("what is kept of files", fn() { in_new_folder(test_what_is_kept) })
+    .test("a file that is opened later", fn() { in_new_folder(test_opened_later) })
+    .test("a file that is closed for a while", fn() { in_new_folder(test_closed_for_a_while) })
+    .test("a closed file that changes on disk", fn() { in_new_folder(test_changed_on_disk) })
+    .test("searches in closed files", fn() { in_new_folder(test_searches) })
+    .test(
+      "a search keeps nothing of closed files",
+      fn() { in_new_folder(test_searches_keep_nothing) },
+    )
+    .test("two projects", fn() { in_new_folder(test_two_projects) })
+}

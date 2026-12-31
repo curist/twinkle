@@ -15,6 +15,7 @@ use compiler.query.cache as query_cache
 use lib.module.loader
 use lib.project.config
 use lib.project.test_files
+use lib.source.disk
 use lib.source.identity
 use lib.source.overlay
 
@@ -109,8 +110,8 @@ fn reject_conflicts(entries: Vector<EntryTarget>) Result<Void, String> {
 /// The files of all configured entries: project entries, test entries, and those for libraries. This is
 /// the maintenance-command set (`fmt`, `lint`) per the project model. A folder in `[test]` gives the files with tests in it.
 pub fn all_entries(ctx: ProjectContext) Vector<EntryTarget>!String {
-  tests := try test_files.of_entries(ctx.config.test_entries, ctx.root)
-  shown := tests.map(fn(file) { file.strip_prefix("${ctx.root}/").unwrap_or(file) })
+  tests := try test_files.of_entries(ctx.config.test_entries, ctx.root, disk.empty())
+  shown := tests.files.map(fn(file) { file.strip_prefix("${ctx.root}/").unwrap_or(file) })
   .Ok(ctx.project_entries.concat(build_entries(ctx.root, shown)).concat(ctx.lib_entries))
 }
 

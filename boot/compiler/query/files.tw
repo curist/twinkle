@@ -5,7 +5,6 @@
 //! here, but from the finished files, see `analyze.discover_closure`. Ids of files are given out between the parts that
 //! are divided, in the order of the waves.
 
-use @std.fs
 use @std.time
 
 use compiler.ast.{UseDecl}
@@ -18,9 +17,9 @@ use compiler.query.progress
 use compiler.query.stage_runner
 use compiler.test_blocks
 use compiler.test_blocks.{Tests}
-use lib.module.core_lib
 use lib.query.keys
 use lib.source.diagnostics as diag
+use lib.source.disk
 use lib.source.identity
 use lib.source.overlay
 use lib.source.span
@@ -67,7 +66,8 @@ pub type Times = .{ load: Float, parse: Float }
 /// The files by canonical path. Some are missing if the search ended because it was outdated.
 pub type Files = .{ store: cache.Store, by_path: Dict<String, FileRead>, times: Times }
 
-type Loaded = .{ path: String, source: overlay.SourceText, source_hash: Int }
+// `on_disk` is what the store has to keep, unless the file is open.
+type Loaded = .{ path: String, source: overlay.SourceText, source_hash: Int, on_disk: disk.File? }
 
 // A text with the id of its file, and with its syntax tree if that is known from before.
 type Numbered = .{ file: Loaded, file_id: Int, known: cache.ParsedModule? }
@@ -81,7 +81,7 @@ pub fn read_from(reader: Reader, entry: String, store: cache.Store) Files {
 
   for wave.len() > 0 {
     t0 := time.now()
-    loaded := parts.map(wave, fn(path) { reader.load(path) })
+    loaded := parts.map(wave, fn(path) { reader.load(files.store.disk, path) })
     files.times.load = files.times.load + (time.now() - t0)
     numbered: Vector<Numbered> = []
 
@@ -98,13 +98,14 @@ pub fn read_from(reader: Reader, entry: String, store: cache.Store) Files {
         },
         .Err(reason) => {
           files.store = .clear_module(wave[i])
+          files.store.disk = .forget(wave[i])
           files.by_path[wave[i]] = .Unreadable(reason)
         },
       }
     }
 
     t1 := time.now()
-    parsed := parts.map(numbered, fn(one) { reader.parse(one) })
+    parsed := parts.map(numbered, fn(one) { reader.parse(files.store.disk, one) })
     files.times.parse = files.times.parse + (time.now() - t1)
     wave = []
     asked: Dict<String, Bool> = Dict.new()
@@ -140,21 +141,76 @@ pub fn read_from(reader: Reader, entry: String, store: cache.Store) Files {
   files
 }
 
-fn load(reader: Reader, path: String) Result<Loaded, String>? {
+/// The syntax tree of a text that is a file of the program, and the store that has it.
+pub fn parse_one(store: cache.Store, path: String, text: String) Result<
+  (cache.Store, cache.ParsedModule),
+  String,
+> {
+  source := overlay.SourceText.{
+    identity: identity.from_path(path),
+    text,
+    version: .None,
+    from_overlay: true,
+  }
+  file := Loaded.{ path, source, source_hash: keys.hash_text(text), on_disk: .None }
+  (store, one) := try file.number(store)
+
+  case one.known {
+    .Some(parsed) => .Ok((store, parsed)),
+    .None => {
+      parsed := stage_runner.parse_text(text, one.file_id)
+      .Ok((file.parse_runner().keep_parsed(store, parsed), parsed))
+    },
+  }
+}
+
+fn load(reader: Reader, files: disk.Disk, path: String) Result<Loaded, String>? {
   if reader.is_outdated() {
     return .None
   }
 
   reader.note(.Loading, path)
-  .Some(
-    reader.overlay
-      .lookup(identity.from_path(path))
-      .map(fn(source) { Loaded.{ path, source, source_hash: keys.hash_text(source.text) } }),
-  )
+  .Some(reader.find(files, path))
+}
+
+// The text of an open file is that of the editor.
+fn find(reader: Reader, files: disk.Disk, path: String) Loaded!String {
+  id := identity.from_path(path)
+
+  case reader.overlay.documents[id.path] {
+    .Some(doc) => .Ok(
+      .{
+        path,
+        source: .{
+          identity: doc.identity,
+          text: doc.text,
+          version: doc.version,
+          from_overlay: true,
+        },
+        source_hash: keys.hash_text(doc.text),
+        on_disk: .None,
+      },
+    ),
+    .None => files
+      .read(id.path)
+      .map(fn(file) {
+        Loaded.{
+          path,
+          source: .{ identity: id, text: file.text, version: .None, from_overlay: false },
+          source_hash: file.hash,
+          on_disk: .Some(file),
+        }
+      }),
+  }
 }
 
 // A file keeps its id as long as the store does, so that positions in different files stay different.
 fn number(file: Loaded, store: cache.Store) Result<(cache.Store, Numbered), String> {
+  case file.on_disk {
+    .Some(found) => store.disk = .keep(file.source.identity.path, found),
+    .None => {},
+  }
+
   id := try store.note_source_hash(file.path, file.source_hash).file_id_for(file.path)
   known := file
     .parse_runner()
@@ -166,7 +222,7 @@ fn parse_runner(file: Loaded) stage_runner.Runner {
   stage_runner.new(file.path, file.source_hash, 0, 0, false)
 }
 
-fn parse(reader: Reader, one: Numbered) Parsed? {
+fn parse(reader: Reader, files: disk.Disk, one: Numbered) Parsed? {
   if reader.is_outdated() {
     return .None
   }
@@ -179,9 +235,9 @@ fn parse(reader: Reader, one: Numbered) Parsed? {
   } else {
     reader.note(.PlanningImports, one.file.path)
 
-    (chosen, source_hash) := reader.choose_tests(one.file, parsed)
+    (chosen, source_hash) := reader.choose_tests(files, one.file, parsed)
 
-    case reader.plan(one.file.path, chosen) {
+    case reader.plan(files, one.file.path, chosen) {
       .Ok(dep_plan) => .Read(.{ source, source_hash, parsed: chosen, dep_plan }),
       .Err(err) => .Unplanned(source, parsed, err),
     }
@@ -190,8 +246,11 @@ fn parse(reader: Reader, one: Numbered) Parsed? {
 }
 
 // The module without the tests that the program does not contain.
-fn choose_tests(reader: Reader, file: Loaded, parsed: cache.ParsedModule) (cache.ParsedModule, Int) {
-  namespaces := fn(decl: UseDecl) { reader.extern_blocks(decl, file.path) }
+fn choose_tests(reader: Reader, files: disk.Disk, file: Loaded, parsed: cache.ParsedModule) (
+  cache.ParsedModule,
+  Int,
+) {
+  namespaces := fn(decl: UseDecl) { reader.extern_blocks(files, decl, file.path) }
 
   case test_blocks.with_tests(parsed.module, file.path, reader.tests, namespaces) {
     .Some(module) => {
@@ -203,12 +262,12 @@ fn choose_tests(reader: Reader, file: Loaded, parsed: cache.ParsedModule) (cache
 }
 
 // The names of the public extern blocks in the module that `decl` in `file` imports.
-fn extern_blocks(reader: Reader, decl: UseDecl, file: String) Vector<String> {
+fn extern_blocks(reader: Reader, files: disk.Disk, decl: UseDecl, file: String) Vector<String> {
   path := imports.module_of_use(decl, file, reader.project_root)
 
   // Nearly no module has one, so most need not be parsed here.
-  text := case reader.overlay.lookup(identity.from_path(path)) {
-    .Ok(source) => source.text,
+  text := case reader.find(files, path) {
+    .Ok(found) => found.source.text,
     .Err(_) => return [],
   }
 
@@ -228,8 +287,8 @@ fn extern_blocks(reader: Reader, decl: UseDecl, file: String) Vector<String> {
   }
 }
 
-fn plan(reader: Reader, path: String, parsed: cache.ParsedModule) DependencyPlan!ImportError {
-  plan := try reader.plan_of(path, parsed)
+fn plan(reader: Reader, files: disk.Disk, path: String, parsed: cache.ParsedModule) DependencyPlan!ImportError {
+  plan := try reader.plan_of(files, path, parsed)
 
   case reader.tests {
     .Chosen(chosen) => if path == test_blocks.entry_path {
@@ -254,14 +313,14 @@ fn only_loaded(path: String) PlannedDep {
   }
 }
 
-fn plan_of(reader: Reader, path: String, parsed: cache.ParsedModule) DependencyPlan!ImportError {
+fn plan_of(reader: Reader, files: disk.Disk, path: String, parsed: cache.ParsedModule) DependencyPlan!ImportError {
   imports.plan_dependencies_with_exists(
     parsed.module,
     path,
     reader.project_root,
     fn(path_str: String) Bool {
       file := identity.from_path(imports.canonical_module_path(path_str, reader.roots)).path
-      reader.overlay.documents.has(file) or core_lib.exists(file) or fs.exists(file)
+      reader.overlay.documents.has(file) or files.exists(file)
     },
   )
 }
