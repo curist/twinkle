@@ -11,9 +11,16 @@
 //   -DTW_DEBUG         each access checks that the object has the type that the code expects
 //   -DTW_TASK_SEED     a turn never ends because of the time, and TW_TASK_SEED in the environment makes the order of
 //                      tasks random, see twinkle_turns.h
-//   -DTW_TASK_CHECK    looks at each value that another task can get, see twinkle_task_check.h
+//   -DTW_TASK_CHECK    looks at each value that another task can get, see twinkle_task_check.h. The C has to be written
+//                      with TWINKLE_TASK_CHECK=1 in the environment
 // What can be chosen when the program runs is in twinkle_heap.c.
 #pragma once
+
+// All of C's library for all files, whatever they need. GNU's hides much of it otherwise, and musl and macOS do not, so
+// a file that forgets to ask would only fail with GNU's. This comes before the first header of the system.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 // The program that shows errors, boot/native_trace_renderer.tw, is a part of each program with traces, see
 // twinkle_trace.c. The compiler puts a prefix in front of its names. These here are the other ones that both
@@ -259,11 +266,8 @@ struct tw_state {
   // The check at which the turn ends. First, since the code that shows errors is compiled without this and finds all others from the end.
   uint64_t checks_left;
 #endif
-  // Random bytes from the system that nobody has got yet. What is before them must not move the rest.
-  _Alignas(16) char random[256];
-  uint32_t random_left;
-  // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw.
-  int32_t was_replace, dict_order_index, dict_removed_index;
+  // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw. What is before them must not move the rest.
+  _Alignas(16) int32_t was_replace, dict_order_index, dict_removed_index;
   // The cells that the task is updating, see boot/compiler/codegen/emit/cell_update.tw. The collector finds them on the stack.
   tw_ref cells_in_update;
   // Between the two calls that read a file into the linear memory.
@@ -599,6 +603,7 @@ void tw_collector_fill_dead(int64_t heap);
 void tw_start_heap(void);
 void tw_end_heap(void);
 char *tw_reserve(size_t size);
+void tw_leave_out_of_dumps(void *at, size_t size);
 
 // Runs `program`. `call` calls a function of a task, and is null if there are no tasks.
 _Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
@@ -711,6 +716,8 @@ tw_ref tw_task_create(tw_ref function);
 tw_ref tw_task_await(tw_ref task);
 tw_ref tw_task_try_await(tw_ref task);
 void tw_yield(void);
+// How many of them can run at once. A program without tasks can ask, and stays one.
+int64_t rt_task__parallelism(void);
 void tw_sleep(int64_t ms);
 // What there is to read, at most `most` bytes, as soon as there is something. No bytes are the end, and null means that
 // nothing came in time. A negative time is no limit. Freed by the caller.

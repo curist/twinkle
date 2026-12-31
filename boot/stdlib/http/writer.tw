@@ -97,8 +97,8 @@ fn stream_of(body: Body, in_chunks: Bool) Stream? {
   }
 }
 
-// A line end in a value would begin another header, or another response, and input often ends up in a value.
-fn check_header(name: String, value: String) Void!String {
+/// A line end in a value would begin another header, or another response, and input often ends up in a value.
+pub fn check_header(name: String, value: String) Void!String {
   if !is_token(name) {
     return .Err("a header cannot have the name '${name}'")
   }

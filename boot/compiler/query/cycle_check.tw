@@ -7,6 +7,7 @@
 //! 4. check the types, first those of results that no module has written down
 
 use compiler.base_env.{add_internal_builtins}
+use compiler.check_result.{CheckResult}
 use compiler.checker
 use compiler.imports.{DependencyPlan}
 use compiler.query.analysis_diag.{AnalysisDiag, synthetic_diag, type_name_snapshot, wrap_diags}
@@ -552,7 +553,7 @@ pub fn check_cycle(unit: Unit, key: Int?) UnitResult {
   // is clean. Group resolution is atomic: a failed member must not leave sibling
   // exports, interfaces, module_order entries, or typed artifacts behind.
   all_diags: Vector<AnalysisDiag> = []
-  checked: Vector<checker.CheckResult> = []
+  checked: Vector<CheckResult> = []
   group_ok := true
   check_envs := collect mc in step_c {
     // Upgrade sibling types to their fully-resolved definitions so a value of a

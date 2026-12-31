@@ -148,13 +148,27 @@ stderr.write_bytes("a".utf8_bytes())
 proc.exit(7)
 '''
 
+# Native programs have no client yet, so this is one of its own.
+CLIENT = r'''
+use @std.http
+use @std.http.client
+server := http.start(fn(req) { http.text("at ${req.path}") }, http.on_port(0)).unwrap()
+there := "http://127.0.0.1:${server.port()}/a"
+res := client.get(there).with_timeout(600000).send().unwrap()
+println("@std.http.client.send ${res.status == .Ok and res.body_text() == .Some("at /a")}")
+reply := client.get(there).with_timeout(600000).open().unwrap()
+println("@std.http.client.open ${reply.status == .Ok and reply.read() == .Ok("at /a".utf8_bytes())}")
+reply.close()
+server.stop()
+'''
 
-def check(compiler):
+
+def check(compiler, has_client=True):
     """Yields (function, whether it did what it should)."""
     with tempfile.TemporaryDirectory() as root:
         work = f'{root}/work'
         os.makedirs(f'{work}/café/sub')
-        for name, data in [('data', DATA), ('café/text', TEXT.encode()), ('p.tw', PROGRAM.encode()), ('e.tw', b'error("why: ${1 + 1}")')]:
+        for name, data in [('data', DATA), ('café/text', TEXT.encode()), ('p.tw', PROGRAM.encode()), ('c.tw', CLIENT.encode()), ('e.tw', b'error("why: ${1 + 1}")')]:
             with open(f'{work}/{name}', 'wb') as f:
                 f.write(data)
         for name in 'old', 'new', 'useless':
@@ -194,5 +208,8 @@ def check(compiler):
             yield '@std.fs.rename', f.read() == 'old' and not os.path.exists(f'{work}/old')
         yield '@std.fs.remove', not os.path.exists(f'{work}/useless')
         yield '@std.fs.mkdirp', os.path.isdir(f'{work}/d/e/é')
+        p = run('c.tw')
+        for name in ('@std.http.client.send', '@std.http.client.open'):
+            yield name, f'{name} true\n' in p.stdout.decode() if has_client else b'the C backend has no `@std.http.client` yet' in p.stderr
         p = run('e.tw')
         yield 'I/O.error', p.returncode == 1 and b'why: 2' in p.stderr

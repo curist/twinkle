@@ -93,27 +93,40 @@ int32_t tw_memory_grow(int32_t pages) {
 
 void tw_random_bytes(void *to, size_t size) {
   // From the system in larger pieces, because each call of it takes long.
-  struct tw_state *state = TW_STATE;
+  struct tw_thread *me = TW_STATE->room.thread;
   tw_need_room();
-  if (size > sizeof state->random) tw_die("internal: too many random bytes at once");
-  if (state->random_left < size) {
+  if (size > sizeof me->random) tw_die("internal: too many random bytes at once");
+  if (me->random_left < size) {
 #ifdef TW_COUNTING
     // Any numbers that are the same each time. The hashes of dicts use them, and with that their trees.
-    for (size_t i = 0; i < sizeof state->random; i++) state->random[i] = (char)(i * 167 + 13 + i / 7);
+    for (size_t i = 0; i < sizeof me->random; i++) me->random[i] = (char)(i * 167 + 13 + i / 7);
 #else
-    if (getentropy(state->random, sizeof state->random)) tw_trap("the system has no random numbers");
+    if (getentropy(me->random, sizeof me->random)) tw_trap("the system has no random numbers");
 #endif
-    state->random_left = sizeof state->random;
+    me->random_left = sizeof me->random;
   }
-  state->random_left -= (uint32_t)size;
-  char *at = state->random + state->random_left;
+  me->random_left -= (uint32_t)size;
+  char *at = me->random + me->random_left;
   memcpy(to, at, size);
   memset(at, 0, size);
 }
 
+// When a program crashes, Linux can write its memory for a debugger, and Ubuntu does so unless it is told not to. All that is
+// only reserved counts as zeros there, a second or more for each GB, and a program has many. What is mapped anew has to be left
+// out anew.
+void tw_leave_out_of_dumps(void *at, size_t size) {
+#ifdef MADV_DONTDUMP
+  madvise(at, size, MADV_DONTDUMP);
+#else
+  (void)at, (void)size;
+#endif
+}
+
 char *tw_reserve(size_t size) {
   void *p = mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
-  return p == MAP_FAILED ? 0 : p;
+  if (p == MAP_FAILED) return 0;
+  tw_leave_out_of_dumps(p, size);
+  return p;
 }
 
 int64_t twinkle_raw__reserve(int64_t n) {
@@ -138,6 +151,7 @@ void twinkle_raw__give_back(int64_t at, int64_t size) {
            MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED) {
     tw_die("the system does not take memory back");
   }
+  tw_leave_out_of_dumps((void *)first, (size_t)(last - first));
 }
 
 _Noreturn void twinkle_raw__stop(int64_t reason) {

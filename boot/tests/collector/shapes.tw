@@ -121,6 +121,45 @@ fn test_holes() Result<World, String> {
   w.collect_with([])
 }
 
+// Of six objects one or two are alive, so holes with the least length and longer ones begin everywhere in the words of the table. All
+// of them are found, but for those that are too short because a block ends.
+fn test_holes_across_words() Result<World, String> {
+  size := 4 * heap.block_size()
+  w := try world(size, 1 << 20, 15).make_many(types.pair, 0, size / 32)
+  w.old_words = false
+  keep := collect at in w.roots {
+    if (at - heap.start(w.heap)) / 32 % 6 != 1 {
+      continue
+    }
+    at
+  }
+  w = try w.collect_with(keep)
+  alive := w.objects.len()
+  collections := w.collections
+
+  // An address behind an object also keeps the next one, so this looks at what is alive and not at `keep`.
+  (count, length) := (0, 0)
+  for i in 0..size / 32 {
+    at := heap.start(w.heap) + 32 * i
+    length = if w.objects.has(at) {
+      0
+    } else {
+      length + 1
+    }
+    ends := w.objects.has(at + 32) or at + 32 == heap.end_of_block(at)
+    if ends {
+      if 32 * length >= heap.least_hole() {
+        count = count + length
+      }
+      length = 0
+    }
+  }
+  w = try w.make_many(types.pair, 0, count)
+  try assert.equal(w.collections, collections)
+  try assert.equal(w.objects.len(), alive + count)
+  w.collect_with([])
+}
+
 // Between the objects that are alive there is room for some small objects, but not for all.
 fn test_short_holes() Result<World, String> {
   size := 2 * heap.block_size()
@@ -436,6 +475,7 @@ pub fn test() Result<String, String> {
     ("full", test_full),
     ("borders", test_borders),
     ("holes", test_holes),
+    ("holes across words", test_holes_across_words),
     ("short holes", test_short_holes),
     ("long holes", test_long_holes),
     ("scattered objects", test_scattered),

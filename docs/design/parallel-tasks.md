@@ -122,6 +122,10 @@ the programs for tasks in `tools/native/programs`, and in one written to break t
 sending, results of tasks, cells), there was none. A walk from the module variables found many, as expected. With `retire` made to do nothing, the same walk
 found them everywhere, so it does look. The walk is now a permanent check, `TW_TASK_CHECK` in `twinkle_task_check.h`, see [Tests](#10-tests).
 
+A vector or a dict of a type that nothing in the program ever updates keeps its owner, as nobody will ever look at it. The walk cannot tell that from a mistake, since a dict does not know its
+type at run time. Taking the ownership away from these too would make it right everywhere, but it made the compiler do about 2% more work for nothing. So the compiler does it only if
+`TWINKLE_TASK_CHECK=1` is in the environment, and C that was written without that refuses to be compiled with the check.
+
 **Ownership that names its task**, worked out as asked:
 
 - *What it would save* is the walk, and there is none.
@@ -151,8 +155,13 @@ On arm64 another thread can see a pointer before what it points to. The rule: **
 new pointer. It is not enough for reading *two* fields of one header that is changing. That is why `root` is read with acquire on the slow way, and `shift` not at all.
 
 C promises less than the processor here. Clang could in theory break such a dependency, and reads of a field that another thread writes are a race by the rules of C. So these few fields get
-a macro: an ordinary load, and a relaxed atomic one when built for the thread sanitizer. Always relaxed atomics would be cleaner, but clang does not take
-them out of loops. What must hold everywhere: each value that a field ever has is a right answer.
+a macro: an ordinary load, and a relaxed atomic one when built for the thread sanitizer. What must hold everywhere: each value that a field ever has is a right answer, also if it is read twice.
+
+**These are read without a lock while another thread may write them:** `root`, `tail` and `own` of vectors, `root`, `own` and `updates` of dicts, the table of short strings that are made when they are first needed, module variables that
+change or are made late, and the size of the memory for buffers. Cells are read and written with atomic operations.
+
+**Relaxed atomics everywhere** would follow the rules of C, and what the sanitizer tests would be what users run. They are not free, since clang does not take them out of loops and does not join two of them. Counted in programs with
+tasks: 0.3% more instructions over all benchmarks, 3 to 6% for appending to vectors whose old versions are kept, 4% for `to_hex`, and 6% less for appending to an owned vector. Not done yet.
 
 ## Cells
 
@@ -261,20 +270,23 @@ before and after waiting. Answer:
 
 What is in it: free room for objects, the word for the check, the number of the thread, second results of dict functions. The handler of faults finds it from the stack pointer that was interrupted.
 
-**Built** as `tw_state` in `twinkle.h`. Only the free room is copied at a switch. Second results, random bytes and the open file belong to the task, so they stay where they are. The loop
-has such a stack too, since it makes objects.
+**Built** as `tw_state` in `twinkle.h`. Only the free room is copied at a switch. Second results and the open file belong to the task, so they stay with its stack, also when that is copied aside. Random
+bytes in reserve belong to the thread (`tw_thread`). The loop has such a stack too, since it makes objects.
 
 | Question | Answer |
 | --- | --- |
 | A task is woken before it has left its stack | It goes to the loop *with* the lock. The loop releases it when all registers are saved |
 | Threads | The first spawn starts one, further ones when something is ready and nobody idle, up to the limit. They are never ended. Each has its own small stack for signals |
 | Idle threads | Wait on a condition variable. One of them asks the system about time, input, connections and programs for all, and a pipe wakes it |
+| A connection is closed while a thread waits for the system | That thread may still ask about its number. On macOS `close` then does not come back before the other thread has stopped asking, and on Linux the number could be that of another connection meanwhile. So it is told, closes the number when it has come back, and wakes the task that closes. Nothing that can wait is called with the lock |
 | End of a turn | A **watcher** thread looks every 10 ms whether something has waited so long while all are busy, and sets the word of whoever runs longest. Like `sysmon` in Go. It sleeps when nothing waits |
+| Long calls | A call into C or the system keeps its thread, and the stack of its task. [Long calls](long-calls.md) is the design for another thread to take over |
+| Time and connections while somebody is always ready | A thread asks the system when nobody is ready. If that did not happen for a whole round of the watcher, everything goes on that is due by then, at once and behind the tasks that are ready. So sleepers do not wait until tasks with short turns are done with each other, and those do not wait longer than for one such look. A yield lets only one go on, as on Wasm |
 | Deadlock | With the lock: nobody runs, is ready, sleeps, reads or is outside. The same two messages. The trace is the one of the task that stopped last among those that still wait |
 | Error at the top level, `proc.exit` | Ends the program at once, also in the middle of other tasks. The first thread that wants to end the program does, and nobody else prints from then on. The others are not stopped |
 | Error in a task | If nobody asked, it is reported at the end, and the first *started* counts |
 | End | When the top level has ended, the others run to their end |
-| Stacks | Kept ones are behind the lock |
+| Stacks | Who has which range is behind the lock. Copies are made without it, by the thread that uses the range (`twinkle_ranges.c`) |
 | Order | Woken tasks go to the end of the queue. No `runnext`, until measured |
 | Objects | Whoever has the lock makes none, and passes no check: who waits for the lock counts as running, so a stop would never come. The failure of a task is made before the lock is taken |
 | Files, programs, C libraries | The thread is "outside" during the call, so it does not hold up a collection. It still counts as one of the threads that run tasks: if all of them are in long calls, other tasks wait, and Go would start one more |
@@ -284,6 +296,19 @@ has such a stack too, since it makes objects.
 
 **Tests** can build a program with `-DTW_THREADS=N`. No program that `twk` makes otherwise has this. One thread takes turns in the same order as Wasm, and a build with
 `-DTW_TASK_SEED` never ends a turn by time. So tests that compare the order with Wasm stay as they are. All of them also run with all processors, where only what does not depend on the order is compared.
+
+### Known limits
+
+- **Long calls.** While all threads are in calls into the system or of C functions, no other task runs. If one of these calls can only end after another task has done something, the program waits for ever. With one processor two tasks at both ends
+  of a named pipe are enough. This is no deadlock for the runtime, since the threads are busy. Go gives the processor to another thread when a call takes long. For this the watcher would have to start one more thread, and `worker_count`
+  would have to leave out those that are outside.
+- **`Cell.update` with a long function** can lose again and again against short ones. One of them always gets on, but that need not be this one.
+- **Trees of tasks run level by level,** since a new task goes to the end of the queue. If each task starts two and awaits them, all tasks of a level have a stack at the same time: 4096 with 12 levels, where depth first would need
+  some for each thread. A queue for each thread that takes the newest first would change this, and also the order that programs see.
+- **A look at the outside while others are ready** happens with the lock, and `poll` gets all questions each time. With thousands of connections the others wait for that. `kqueue` and `epoll` would not need it.
+
+**For `select` and timeouts on channels:** a task is in one queue at most, and is linked there itself (`task.next`, `tw_wait`). Whoever waits for several things needs a record for each, as in Go, with what it waits for and who was first.
+Then the others have to be taken out of the middle of their queues. The same records would say what a task waits for, which the search for tasks that nobody can wake needs too.
 
 ### Checks
 

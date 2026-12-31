@@ -118,7 +118,7 @@ pub fn suite() runner.Suite {
       "selects primitive pub fn with its param/return kinds",
       fn() {
         artifacts := try pipeline.compile_source_lib(eligible_src)
-        add := try find_export(artifacts.anf.lib_exports, "add").ok_or("add not exported")
+        add := try find_export(artifacts.opt.lib_exports, "add").ok_or("add not exported")
         try assert.equal(is_function_target(add), true)
         try assert.equal(add.wasm_name, "add")
         try assert.equal(add.params.len(), 2)
@@ -132,7 +132,7 @@ pub fn suite() runner.Suite {
       "Bool return is carried through",
       fn() {
         artifacts := try pipeline.compile_source_lib(eligible_src)
-        f := try find_export(artifacts.anf.lib_exports, "is_positive").ok_or("missing")
+        f := try find_export(artifacts.opt.lib_exports, "is_positive").ok_or("missing")
         try assert.equal(lib_type_eq(f.ret, .Bool), true)
         .Ok
       },
@@ -141,7 +141,7 @@ pub fn suite() runner.Suite {
       "primitive pub value global is exported as a getter",
       fn() {
         artifacts := try pipeline.compile_source_lib(eligible_src)
-        pi := try find_export(artifacts.anf.lib_exports, "pi").ok_or("pi not exported")
+        pi := try find_export(artifacts.opt.lib_exports, "pi").ok_or("pi not exported")
         try assert.equal(is_function_target(pi), false)
         try assert.equal(pi.wasm_name, "__get_pi")
         try assert.equal(pi.params.len(), 0)
@@ -154,7 +154,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "${eligible_src}\npub fn greet(name: String) String {\n  name\n}\n"
         artifacts := try pipeline.compile_source_lib(src)
-        greet := try find_export(artifacts.anf.lib_exports, "greet").ok_or("greet not exported")
+        greet := try find_export(artifacts.opt.lib_exports, "greet").ok_or("greet not exported")
         try assert.equal(is_function_target(greet), true)
         try assert.equal(greet.params.len(), 1)
         try assert.equal(lib_type_eq(greet.params[0], .Str), true)
@@ -168,7 +168,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "${eligible_src}\npub greeting: String = \"hi\"\n"
         artifacts := try pipeline.compile_source_lib(src)
-        g := try find_export(artifacts.anf.lib_exports, "greeting").ok_or("greeting not exported")
+        g := try find_export(artifacts.opt.lib_exports, "greeting").ok_or("greeting not exported")
         try assert.equal(is_function_target(g), false)
         try assert.equal(g.wasm_name, "__get_greeting")
         try assert.equal(g.params.len(), 0)
@@ -181,7 +181,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "${eligible_src}\npub fn each(name: String, f: fn(String) Void) Void {\n  f(name)\n}\n"
         artifacts := try pipeline.compile_source_lib(src)
-        e := try find_export(artifacts.anf.lib_exports, "each").ok_or("each not exported")
+        e := try find_export(artifacts.opt.lib_exports, "each").ok_or("each not exported")
         try assert.equal(e.params.len(), 2)
         try assert.equal(lib_type_eq(e.params[0], .Str), true)
         try assert.equal(lib_type_eq(e.params[1], .Fn([.Str], .Void)), true)
@@ -193,7 +193,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "${eligible_src}\npub fn pick(n: Int, p: fn(Int) Bool) Bool {\n  p(n)\n}\n"
         artifacts := try pipeline.compile_source_lib(src)
-        e := try find_export(artifacts.anf.lib_exports, "pick").ok_or("pick not exported")
+        e := try find_export(artifacts.opt.lib_exports, "pick").ok_or("pick not exported")
         try assert.equal(lib_type_eq(e.params[1], .Fn([.Int], .Bool)), true)
         .Ok
       },
@@ -203,7 +203,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "pub type Pt = .{ x: Int, y: Int }\n\npub fn f(xs: Vector<Int>, m: Dict<String, Int>, p: Pt) Pt {\n  p\n}\n"
         artifacts := try pipeline.compile_source_lib(src)
-        e := try find_export(artifacts.anf.lib_exports, "f").ok_or("f missing")
+        e := try find_export(artifacts.opt.lib_exports, "f").ok_or("f missing")
         try assert.equal(lib_type_eq(e.params[0], .Vec(.Int)), true)
         try assert.equal(lib_type_eq(e.params[1], .Dct(.Str, .Int)), true)
         want_pt := LibType.Rec(
@@ -221,7 +221,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "pub fn size(bytes: Vector<Byte>) Int {\n  bytes.len()\n}\n"
         artifacts := try pipeline.compile_source_lib(src)
-        e := try find_export(artifacts.anf.lib_exports, "size").ok_or("size missing")
+        e := try find_export(artifacts.opt.lib_exports, "size").ok_or("size missing")
         try assert.equal(lib_type_eq(e.params[0], .Vec(.Byte)), true)
         try assert.equal(warning_text(artifacts.warnings).contains("size"), false)
         .Ok
@@ -232,7 +232,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "${eligible_src}\npub fn go(f: fn(Vector<Int>) Void) Void {\n  {}\n}\n"
         artifacts := try pipeline.compile_source_lib(src)
-        try assert.equal(find_export(artifacts.anf.lib_exports, "go").is_some(), false)
+        try assert.equal(find_export(artifacts.opt.lib_exports, "go").is_some(), false)
         try assert.str_contains(warning_text(artifacts.warnings), "`go`")
         .Ok
       },
@@ -242,7 +242,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "${eligible_src}\npub fn identity<T>(x: T) T {\n  x\n}\n"
         artifacts := try pipeline.compile_source_lib(src)
-        try assert.equal(find_export(artifacts.anf.lib_exports, "identity").is_some(), false)
+        try assert.equal(find_export(artifacts.opt.lib_exports, "identity").is_some(), false)
         try assert.str_contains(warning_text(artifacts.warnings), "`identity`")
         .Ok
       },
@@ -257,7 +257,7 @@ pub fn suite() runner.Suite {
           \\
 
         artifacts := try pipeline.compile_source_lib(src)
-        try assert.equal(artifacts.anf.lib_exports.len(), 0)
+        try assert.equal(artifacts.opt.lib_exports.len(), 0)
         try assert.str_contains(warning_text(artifacts.warnings), "`made`")
         try assert.str_contains(warning_text(artifacts.warnings), "`width`")
         .Ok
@@ -268,7 +268,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "${eligible_src}\nfn secret() Int {\n  42\n}\n"
         artifacts := try pipeline.compile_source_lib(src)
-        try assert.equal(find_export(artifacts.anf.lib_exports, "secret").is_some(), false)
+        try assert.equal(find_export(artifacts.opt.lib_exports, "secret").is_some(), false)
         try assert.equal(warning_text(artifacts.warnings).contains("secret"), false)
         .Ok
       },
@@ -343,7 +343,7 @@ pub fn suite() runner.Suite {
 
         artifacts := try pipeline.compile_source_lib(src)
         address := LibType.OneField(.{ name: "at", ty: .Int })
-        first := try find_export(artifacts.anf.lib_exports, "first").ok_or("missing")
+        first := try find_export(artifacts.opt.lib_exports, "first").ok_or("missing")
         try assert.is_true(
           lib_type_eq(first.params[0], .OneField(.{ name: "all", ty: .Vec(address) })),
         )
@@ -357,7 +357,7 @@ pub fn suite() runner.Suite {
 
         // The runtime of the host has to know such records.
         try assert.str_contains(wat, "\"one_field_records\"")
-        block := try find_export(artifacts.anf.lib_exports, "block").ok_or("missing")
+        block := try find_export(artifacts.opt.lib_exports, "block").ok_or("missing")
         assert.is_true(
           lib_type_eq(
             block.ret,
@@ -378,7 +378,7 @@ pub fn suite() runner.Suite {
           \\
 
         artifacts := try pipeline.compile_source_lib(src)
-        try assert.equal(artifacts.anf.lib_exports.len(), 1)
+        try assert.equal(artifacts.opt.lib_exports.len(), 1)
         try assert.str_contains(warning_text(artifacts.warnings), "`tree`")
         assert.str_contains(warning_text(artifacts.warnings), "`node`")
       },
@@ -394,7 +394,7 @@ pub fn suite() runner.Suite {
           \\
 
         artifacts := try pipeline.compile_source_lib(src)
-        try assert.equal(artifacts.anf.lib_exports.len(), 1)
+        try assert.equal(artifacts.opt.lib_exports.len(), 1)
         assert.str_contains(warning_text(artifacts.warnings), "`beside`")
       },
     )
@@ -402,7 +402,7 @@ pub fn suite() runner.Suite {
       "a non-lib compile selects no exports even with pub members",
       fn() {
         artifacts := try pipeline.compile_source(eligible_src)
-        try assert.equal(artifacts.anf.lib_exports.len(), 0)
+        try assert.equal(artifacts.opt.lib_exports.len(), 0)
         .Ok
       },
     )

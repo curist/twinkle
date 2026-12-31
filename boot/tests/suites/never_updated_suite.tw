@@ -1,0 +1,69 @@
+//! Vectors and dicts of types that no code of this program ever updates, in the hands of another task. Nobody takes the
+//! ownership of these away, and nobody has to. `tools/native/shared_check.py` looks at what tasks share, and must not take that
+//! for a mistake. So these types are only used here, and only made and read.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+type Pair = .{ name: String, size: Int }
+
+type Number = .{ value: Int }
+
+type Ratio = .{ value: Float }
+
+type All = .{
+  pairs: Vector<Pair>,
+  numbers: Vector<Number>,
+  ratios: Vector<Ratio>,
+  empty: Dict<String, Pair>,
+  nested: Vector<Dict<Int, Number>>,
+}
+
+fn all() All {
+  .{
+    pairs: collect i in 0..3 {
+      Pair.{ name: "${i}", size: i }
+    },
+    numbers: collect i in 0..3 {
+      Number.{ value: i }
+    },
+    ratios: Vector.make(3, Ratio.{ value: 0.5 }),
+    empty: Dict.new(),
+    nested: [Dict.new(), Dict.new()],
+  }
+}
+
+fn counted(a: All) Int {
+  a.pairs[2].size + a.numbers[2].value + a.ratios.len() + a.empty.len() + a.nested[1].len()
+}
+
+kept := Cell.new(all())
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("shared values of types that nothing updates")
+    .test(
+      "a task that captures them",
+      fn() {
+        a := all()
+        assert.equal(Task.spawn(fn() { a.counted() }).await(), 7)
+      },
+    )
+    .test("the result of a task", fn() { assert.equal(Task.spawn(all).await().counted(), 7) })
+    .test(
+      "sent to a task",
+      fn() {
+        values: Channel<All> = Channel.new()
+        t := Task.spawn(fn() { values.recv().map(counted) })
+        _ := values.send(all())
+        assert.equal(t.await(), .Some(7))
+      },
+    )
+    .test(
+      "stored in a cell",
+      fn() {
+        kept.set(all())
+        assert.equal(Task.spawn(fn() { kept.get().counted() }).await(), 7)
+      },
+    )
+}

@@ -134,6 +134,62 @@ fn all_of(work: fn(Int) Int) Int {
   sum
 }
 
+// Closes connections while one task writes and another one reads there, again and again. Their numbers go to new connections at once, so each
+// `k` looks whether all that it gets is its own.
+fn close_while_used(k: Int) Int {
+  own := "abcdefghijkl".utf8_bytes()[k]
+  piece := Vector.make(500, own)
+  look := fn(bytes: Vector<Byte>) {
+    if bytes.any(fn(b) { b != own }) {
+      error("bytes of another connection")
+    }
+  }
+  for _ in 0..5 * count {
+    l := must(net.listen("127.0.0.1", 0))
+    a := must(net.connect("127.0.0.1", l.port(), 60000))
+    b := must(l.accept().ok_or("nobody"))
+    l.stop()
+    enough: Channel<Void> = Channel.bounded(1)
+    writer := Task.spawn(fn() {
+      for a.write(piece, 60000).is_ok() {}
+    })
+    reader := Task.spawn(fn() {
+      for true {
+        case a.read(1000, 60000) {
+          .Ok(bytes) => look(bytes),
+          .Err(_) => break,
+        }
+      }
+    })
+    other := Task.spawn(fn() {
+      seen := 0
+      for true {
+        case b.read(700, 60000) {
+          .Ok(bytes) => {
+            if bytes.is_empty() {
+              break
+            }
+            look(bytes)
+            seen = seen + 1
+            if seen == 20 {
+              _ := enough.send({})
+            }
+            _ := b.write([own], 60000)
+          },
+          .Err(_) => break,
+        }
+      }
+      b.close()
+    })
+    _ := enough.recv()
+    a.close()
+    writer.await()
+    reader.await()
+    other.await()
+  }
+  5 * count
+}
+
 fn with_server(name: String) Int {
   l := must(net.listen("127.0.0.1", 0))
   server := Task.spawn(fn() {
@@ -182,6 +238,47 @@ case args[1] {
   },
   "connections" => println(with_server("127.0.0.1")),
   "names" => println(with_server("localhost")),
+  "closed while used" => println(all_of(close_while_used)),
+  // More tasks hand each other the turn than there are threads, so somebody is always ready. Those who sleep or wait for a connection have to
+  // go on all the same, or this does not end.
+  "among short turns" => {
+    stop := Cell.new(false)
+    players := collect _ in 0..10 {
+      there: Channel<Int> = Channel.new()
+      back: Channel<Int> = Channel.new()
+      _ := Task.spawn(fn() {
+        for x in there {
+          must(back.send(x + 1))
+        }
+      })
+      Task.spawn(fn() {
+        n := 0
+        for !stop.get() {
+          must(there.send(n))
+          if must(back.recv().ok_or("closed")) != n + 1 {
+            error("another one's number")
+          }
+          n = n + 1
+        }
+        there.close()
+      })
+    }
+    sleepers := collect _ in 0..50 {
+      Task.spawn(fn() {
+        time.sleep(1)
+        1
+      })
+    }
+    sum := with_server("127.0.0.1")
+    for t in sleepers {
+      sum = sum + t.await()
+    }
+    stop.set(true)
+    for t in players {
+      t.await()
+    }
+    println(sum)
+  },
   // Two wait for the system, and the second one begins while a thread asks for the first. Then both waits end because of somebody else.
   // Nobody waits for anything any more, and the program has to end.
   "closed by others" => {

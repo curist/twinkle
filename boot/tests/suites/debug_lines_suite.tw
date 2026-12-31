@@ -4,16 +4,22 @@ use @std.testing as runner
 use compiler.artifacts.{DebugFile}
 use compiler.codegen.debug_lines
 use compiler.codegen.debug_lines.{Located, RawLine}
+use compiler.codegen.enclosing_function
+use compiler.codegen.enclosing_function.{Part}
 use compiler.parser
 use lib.debug.section.{LineEntry}
 use lib.source.span
 use lib.source.span.{Span}
 use tests.helpers.in_parts.{backwards, in_parts}
 
+fn functions_in(source: String) Vector<Part> {
+  enclosing_function.parts(parser.parse(source, 2).value)
+}
+
 // `lines` in the function `name`.
 fn located(source: String, name: String, lines: Vector<RawLine>) Located {
   debug_lines.locate(
-    [.{ file_id: 2, path: "main.tw", source, tree: .Some(parser.parse(source, 2).value) }],
+    [.{ file_id: 2, path: "main.tw", source, functions: functions_in(source) }],
     [.{ name: "user__$${name}", lines }],
   )
 }
@@ -79,9 +85,9 @@ fn test_functions() Result<Void, String> {
 // Functions far apart have origins in common, and each new one gets the next number.
 fn test_functions_of_a_program() Result<Void, String> {
   source := "fn pick(n: Int) Int { 1 / n }\nfn outer(n: Int) Int { n + pick(n) }\nvalue := outer(3)\n"
-  tree := parser.parse(source, 2).value
+  functions := functions_in(source)
   files := collect id in 2..5 {
-    DebugFile.{ file_id: id, path: "f${id}.tw", source, tree: .Some(tree) }
+    DebugFile.{ file_id: id, path: "f${id}.tw", source, functions }
   }
   code := collect i in 0..60 {
     from := span.new(2 + i * i % 3, 1 / (i + 1), 5)

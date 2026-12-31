@@ -42,6 +42,7 @@ use .suites.calling_c_suite
 use .suites.case_coverage_suite
 use .suites.cell_numbers_suite
 use .suites.cell_update_suite
+use .suites.never_updated_suite
 use .suites.channel_suite
 use .suites.char_literal_suite
 use .suites.check_command_suite
@@ -168,6 +169,7 @@ use .suites.opt_defer_elim_suite
 use .suites.opt_pipeline_suite
 use .suites.own_cell_changes_suite
 use .suites.own_cell_suite
+use .suites.parallelism_suite
 use .suites.param_thaw_runtime_suite
 use .suites.parser_suite
 use .suites.parts_output_suite
@@ -224,6 +226,7 @@ use .suites.stdlib_date_suite
 use .suites.stdlib_heap_suite
 use .suites.stdlib_host_suite
 use .suites.stdlib_html_suite
+use .suites.stdlib_http_client_suite
 use .suites.stdlib_http_connection_suite
 use .suites.stdlib_http_parser_suite
 use .suites.stdlib_http_router_suite
@@ -297,8 +300,10 @@ suites := [
   api_option_result_suite.suite(),
   api_cell_suite.suite(),
   cell_update_suite.suite(),
+  never_updated_suite.suite(),
   own_cell_suite.suite(),
   own_cell_changes_suite.suite(),
+  parallelism_suite.suite(),
   cell_numbers_suite.suite(),
   shared_module_variables_suite.suite(),
   shared_by_tasks_suite.suite(),
@@ -450,6 +455,7 @@ suites := [
   stdlib_http_suite.suite(),
   stdlib_http_status_suite.suite(),
   stdlib_http_router_suite.suite(),
+  stdlib_http_client_suite.suite(),
   stdlib_http_connection_suite.suite(),
   stdlib_http_parser_suite.suite(),
   stdlib_http_server_suite.suite(),

@@ -10,8 +10,7 @@ use @std.fs
 use @std.path
 use @std.proc
 
-use commands.c_libraries.{can_be_wasm}
-use commands.common.{format_compile_error, print_warnings}
+use commands.linked.{linked_for_wasm}
 use commands.wasm_only.{exit_unless_wasm_runs}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
@@ -91,18 +90,13 @@ fn resolve_test_entries(root: String, cfg: config.Config) Vector<String> {
 // Compile and run one test entry. Returns true when the program exits 0.
 // `reporting_args` are forwarded to the test program (e.g. `--filter`).
 fn run_test_entry(file: String, reporting_args: Vector<String>) Bool {
-  artifacts := case pipeline.compile_entry_path(file) {
-    .Ok(result) => result,
-    .Err(err) => {
-      eprintln(format_compile_error(err))
-      return false
-    },
+  case write(file) {
+    .Some(wasm) => proc.run_wasm(wasm, [file].concat(reporting_args), "") == 0,
+    .None => false,
   }
+}
 
-  print_warnings(artifacts.warnings)
-  if !can_be_wasm(artifacts) {
-    return false
-  }
-  wasm_bytes := pipeline.emit_wasm(artifacts)
-  proc.run_wasm(wasm_bytes, [file].concat(reporting_args), "") == 0
+// While the tests run, the compiler keeps nothing else of them.
+fn write(file: String) Vector<Byte>? {
+  .Some(pipeline.emit_wasm(try linked_for_wasm(file)))
 }

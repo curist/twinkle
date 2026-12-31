@@ -18,13 +18,14 @@ use .ast.{
 }
 use .builtin_refs
 use .case_coverage.{CoverageCtx}
+use .check_result.{CheckResult, IterableLoweringInfo, IterableLoweringKind, MethodCallInfo}
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractType}
 use .dict_keys.{has_unsupported_key, key_errors, written_errors}
 use .equality.{is_eq_signature}
 use .graph_scc.{strongly_connected}
-use .lint.{LintFinding}
+use .lint_finding.{LintFinding}
 use .mono_type.{MonoType, TypeId, type_key}
-use .needs.{Body, FunctionUse}
+use .needs.{FunctionUse}
 use .resolver.{
   FunctionSig, ResolvedEnv, ResolvedField, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant,
   inferred_type_param, is_inferred_type_param, is_tuple_type_name, module_display_name,
@@ -189,89 +190,11 @@ pub type ValueBounds = .{
   scope: Vector<ResolvedTypeParam>,
 }
 
-pub type MethodCallInfo = .{
-  func_name: String,
-  has_receiver: Bool,
-  contract: BuiltinContract?,
-  method_name: String,
-}
-
-// How a `for`/`collect` iterable should be lowered. The checker already knows
-// the iteration mode after type-checking, so it records that decision once here
-// (keyed by the iterable expression id) instead of leaving lowering to re-derive
-// it from the receiver's `Var(_)` shape and the `method_calls` side channel.
-pub type IterableLoweringKind = {
-  ConcreteIndexed,
-  Dict,
-  Range,
-  Iterator,
-  IndexReadContract,
-  IntoIteratorContract,
-}
-
-/// `index_ty` is the type of the second variable of a loop, if it has one.
-pub type IterableLoweringInfo = .{
-  elem_ty: MonoType,
-  index_ty: MonoType,
-  kind: IterableLoweringKind,
-}
-
 type SynthOut = .{ ty: MonoType, ctx: InferCtx, diags: Vector<DiagKind> }
 
 type CheckOut = .{ ctx: InferCtx, diags: Vector<DiagKind> }
 
 type UnifyOut = .{ ctx: InferCtx, diags: Vector<DiagKind> }
-
-pub type CheckResult = .{
-  type_map: Dict<Int, MonoType>,
-  env: ResolvedEnv,
-  diagnostics: Vector<DiagKind>,
-  // Errors that count only if there is no other one in the module or, for an import cycle, in
-  // any module of it. That can be the reason for an unknown result type of an imported function
-  // or for a type that a `Dict` cannot hash.
-  follow_ups: Vector<DiagKind>,
-  method_calls: Dict<Int, MethodCallInfo>,
-  // How to turn an interpolated expression into a `String`, by its id. The expression can be
-  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
-  interpolations: Dict<Int, MethodCallInfo>,
-  uses: Dict<Int, FunctionUse>,
-  // Added by `body_needs`.
-  bodies: Vector<Body>,
-  pub_values: Dict<String, MonoType>,
-  // For each `:=` or annotated binding at top level, keyed by its value expression:
-  // the declared type of every name it binds, left to right. Two bindings of one name
-  // whose types are equal carry the identical `MonoType` here, however the source
-  // spells them, and so does an imported value the name takes over.
-  top_level_types: Dict<Int, Vector<MonoType>>,
-  iterable_lowering: Dict<Int, IterableLoweringInfo>,
-  // Expressions, by id, that yield a function which never returns, with its own type.
-  // The recorded type of the expression can promise a result instead.
-  never_returning: Dict<Int, MonoType>,
-  unreached_rebinds: Dict<Int, Bool>,
-  // The values, by id, that are evaluated and then dropped, although they are at the end of a
-  // branch, an arm, a block or a body.
-  dropped: Dict<Int, Bool>,
-  rewrites: Vector<Rewrite>,
-  lints: Vector<LintFinding>,
-  // For `twk lint` only: the expressions whose value is not used, some of them more than once.
-  unused_values: Vector<Expr>,
-  timing: CheckTiming,
-}
-
-/// Per-module typecheck sub-phase timing, populated by `check` and aggregated by
-/// the frontend driver on cache misses. Splits the checker's pass structure so a
-/// grown typecheck bucket can be attributed to top-level inference, function-body
-/// inference, or the whole-`type_map` finalize zonk sweep. `subst_size` and
-/// `type_map_entries` snapshot the substitution table and finalize workload as
-/// cheap proxies for substitution / normalization cost.
-pub type CheckTiming = .{
-  setup: Float,
-  toplevel: Float,
-  bodies: Float,
-  finalize: Float,
-  subst_size: Int,
-  type_map_entries: Int,
-}
 
 // ── Context helpers ─────────────────────────────────────────────────
 fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bool) InferCtx {
@@ -3219,6 +3142,7 @@ fn method_owner_name(base_ty: MonoType, env: ResolvedEnv) String? {
 /// Rewrite R1: if `ctx.lint_mode` and the call of a function of another module could be
 /// written in receiver-method form resolving to the *same* function, record a rewrite.
 /// A method needs no import and no name of a module, which is no gain within a module.
+/// Neither does it read better if no argument is more of a receiver than the others: `Int.max(0, n)`.
 /// `params`/`args` are the resolved call's parameters and argument expressions;
 /// `call_span` covers the whole call, without parentheses around it. Fails
 /// closed — no rewrite unless the inherent form provably maps to `sig` and
@@ -3238,7 +3162,7 @@ fn maybe_inherent_rewrite(
     .Some(n) => n,
     .None => return ctx,
   }
-  if makes_a_value(method) {
+  if makes_a_value(method) or has_equal_arguments(params) {
     return ctx
   }
 
@@ -3300,6 +3224,11 @@ fn name_elsewhere(env: ResolvedEnv, sig: FunctionSig, called_as: String) String?
 // Whether a function of this name makes a new value out of its argument, which then is no receiver: `parser.new(limits)`.
 fn makes_a_value(name: String) Bool {
   name == "new" or name == "from" or name.starts_with("from_")
+}
+
+// Whether a function takes several arguments that are all of one type.
+fn has_equal_arguments(params: Vector<MonoType>) Bool {
+  params.len() > 1 and params.all(fn(p) { p.mono_eq(params[0]) })
 }
 
 /// Lint L2: flag a statement-position expression whose value is a `Result` or

@@ -166,7 +166,7 @@ These mirror `print`/`println` but target stderr.
 
 | Module       | Purpose |
 |--------------|---------|
-| `@std.http`  | `@std.http.client`, see [web.md](web.md). The rest is there |
+| `@std.http.client` | The client for native programs, with TLS, see [web.md](web.md). It is there for Wasm |
 | `@std.time_zone` | The day and the time somewhere on earth, see [dates.md](dates.md). Moments, days and times of day are there |
 | `@std.math`  | `sqrt`, `floor`, `ceil`, `pow`, `abs`, trig |
 | `@std.test`  | Test runner primitives (`assert`, `assert_eq`, `describe`) |

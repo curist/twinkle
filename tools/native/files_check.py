@@ -255,8 +255,19 @@ def main():
         os.makedirs(f'{removing}.once')
         build('gone', gone, CC=removing)
         os.rmdir(f'{removing}.once')
-        # One file is missing. While clang compiles it, all others go.
-        os.remove(next(e.path for e in os.scandir(gone) if e.is_file()))
+        # The store has objects, and the C text of what the compiler itself is made of: a name and a size, then the text.
+        texts, compiled = [], []
+        for name in sorted(os.listdir(gone)):
+            with open(f'{gone}/{name}', 'rb') as f:
+                (texts if re.match(rb'[\w.]+ \d+\n', f.read(200)) else compiled).append(f'{gone}/{name}')
+        report('the store has objects and texts', '' if texts and compiled else f'{len(compiled)} and {len(texts)}')
+        for text in texts:
+            os.remove(text)
+        names, _, after = build('gone', gone, CC=removing)
+        report('a store without the texts', f'compiles {names}' if names else '' if after == good else 'other bytes')
+
+        # One object is missing. While clang compiles it, all others go.
+        os.remove(compiled[0])
         names, _, after = build('gone', gone, CC=removing)
         report('a store that somebody empties', f'compiles {names}' if len(names) != 1 else '' if after == good else 'other bytes')
 

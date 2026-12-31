@@ -3,8 +3,8 @@
 use @std.path
 
 use compiler.artifacts.{PipelineArtifacts}
-use compiler.builtins.{make_builtin_registry}
 use compiler.module_compiler
+use compiler.program_steps
 use compiler.query.analyze
 use compiler.query.cache
 use lib.source.identity
@@ -47,22 +47,13 @@ fn build_from(known: cache.Store, root: String, files: Files) Result<Build, Stri
   base := analyze.with_base_env(known)
   state := analyze.new_state(base.env, base.store, ov, root)
   entry := at(root, files[0]._0)
-  found := analyze.analyze_module(identity.from_path(entry), base.env, state)
-
-  if !found.ok {
-    return .Err("the files have errors")
-  }
-
-  done := try module_compiler.compile_analyzed_graph(
-    entry,
-    found.env,
-    found.state,
-    make_builtin_registry(),
-    .Wasm,
-    found.diagnostics,
-    .{ enabled: false, modules_start: 0.0 },
-  )
-  .Ok(.{ store: done.store, artifacts: done.artifacts, wat: programs.emit_wat(done.artifacts) })
+  lowered := try module_compiler
+    .lower_and_keep(identity.from_path(entry), state, .Wasm)
+    .map_err(fn(_) { "the files have errors" })
+  artifacts := try program_steps.compile(fn() {
+    .Ok(lowered.modules)
+  })
+  .Ok(.{ store: lowered.store, artifacts, wat: programs.emit_wat(artifacts) })
 }
 
 fn at(root: String, name: String) String {

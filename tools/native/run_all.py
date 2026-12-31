@@ -27,6 +27,8 @@ from check import HERE, IN_ORDER, ROOT, jobs, often
 # The longest first, so that none of them is left alone at the end. The same random programs each time,
 # and limits of processor time, so that the outcome does not depend on luck or on what else is running.
 # `make fuzz` and the nightly tests are there for new programs.
+# Seconds after the line before. Only shown, nothing depends on it.
+LATE = 5
 TOGETHER = {
     'programs': ([f'{HERE}/check.py'], {}),
     'library': ([f'{HERE}/library_check.py', *shlex.split(os.environ.get('LIBRARY_CHECK_FLAGS', '--cases 15 --seed 1')),
@@ -38,6 +40,7 @@ TOGETHER = {
     'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
     'tasks': ([f'{HERE}/task_check.py'], {}),
     'turns': ([f'{HERE}/turn_check.py'], {}),
+    'stacks': ([f'{HERE}/stack_check.py'], {}),
     'parallel': ([f'{HERE}/parallel_check.py'], {}),
     'shared': ([f'{HERE}/shared_check.py'], {}),
     'parts': ([f'{HERE}/parts_check.py', '--mistakes'], {}),
@@ -50,12 +53,14 @@ TOGETHER = {
     'traces': ([f'{HERE}/trace_check.py'], {}),
     'text': ([f'{HERE}/text_check.py'], {}),
     'agree': ([f'{HERE}/agree_check.py'], {}),
+    'systems': ([f'{HERE}/systems_check.py'], {}),
     'files': ([f'{HERE}/files_check.py'], {}),
     'system': ([f'{HERE}/system_check.py'], {}),
     'temporary': ([f'{HERE}/temporary_check.py'], {}),
     'output': ([f'{HERE}/output_check.py'], {}),
     'net': ([f'{HERE}/net_check.py'], {}),
     'waits': ([f'{HERE}/wait_check.py'], {}),
+    'wake_model': ([f'{HERE}/wake_model.py'], {}),
     'direct': ([f'{HERE}/direct_check.py'], {}),
     'limits': ([f'{HERE}/limit_check.py'], {}),
     'calls': ([f'{HERE}/calls_check.py'], {}),
@@ -68,10 +73,28 @@ ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('S
 
 
 def run(command, environment):
-    start = time.time()
-    p = subprocess.run([sys.executable, *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                       errors='replace', cwd=ROOT, env={**os.environ, **environment})
-    return p.returncode, p.stdout, time.time() - start
+    """The code, the output and the seconds of a part. A line that came late says so: that is where the time went."""
+    start = last = time.time()
+    lines = []
+    with subprocess.Popen([sys.executable, *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          errors='replace', cwd=ROOT, env={**os.environ, **environment}) as p:
+        for line in p.stdout:
+            now = time.time()
+            lines.append(line.rstrip('\n') + (f'  [{now - last:.0f} s]' if now - last >= LATE else ''))
+            last = now
+    return p.returncode, '\n'.join(lines), time.time() - start
+
+
+def show_on_github(times, total):
+    """A table on the page of the run, if this is one."""
+    page = os.environ.get('GITHUB_STEP_SUMMARY')
+    if not page:
+        return
+    with open(page, 'a', encoding='utf-8') as f:
+        print('| Part | Seconds | |\n| --- | ---: | --- |', file=f)
+        for seconds, name, code in sorted(times, reverse=True):
+            print(f'| {name} | {seconds:.0f} | {"**failed**" if code else "ok"} |', file=f)
+        print(f'| all, some at the same time | {total:.0f} | |\n', file=f)
 
 
 def main():
@@ -84,11 +107,12 @@ def main():
         if name not in parts:
             p.error(f'no part {name}')
     chosen = args.parts or list(parts)
-    failed, start = [], time.time()
+    failed, times, start = [], [], time.time()
 
     def report(name, result):
         code, output, seconds = result
         print(f'── {name}: {"ok" if code == 0 else "FAILED"}, {seconds:.0f} s\n{output.rstrip()}\n', flush=True)
+        times.append((seconds, name, code))
         if code:
             failed.append(name)
 
@@ -102,7 +126,8 @@ def main():
         subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/main.tw', '-o', native], check=True,
                        env={k: v for k, v in os.environ.items() if k != 'NATIVE_TARGET'})
         os.environ['TWK_BUILDS'] = native
-        print(f'the compiler as a native program: {time.time() - start:.0f} s\n', flush=True)
+        times.append((time.time() - start, 'the compiler as a native program', 0))
+        print(f'the compiler as a native program: {times[-1][0]:.0f} s\n', flush=True)
     with ThreadPoolExecutor(args.jobs) as pool:
         running = {pool.submit(run, *TOGETHER[name]): name for name in TOGETHER if name in chosen}
         for done in as_completed(running):
@@ -110,6 +135,7 @@ def main():
     for name in ALONE:
         if name in chosen:
             report(name, run(*ALONE[name]))
+    show_on_github(times, time.time() - start)
     print(f'{time.time() - start:.0f} s, ' + (f'FAILED: {" ".join(failed)}' if failed else 'all parts ok'))
     return 1 if failed else 0
 

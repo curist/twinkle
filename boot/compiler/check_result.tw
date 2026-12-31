@@ -1,0 +1,90 @@
+//! What the checker finds out about a module. It is apart from the checker, so that a module that only uses this does not
+//! have to be compiled after it.
+
+use lib.source.diagnostics.{DiagKind}
+use lib.source.rewrite.{Rewrite}
+
+use .ast.{Expr}
+use .contracts.{BuiltinContract}
+use .lint_finding.{LintFinding}
+use .mono_type.{MonoType}
+use .needs.{Body, FunctionUse}
+use .resolver.{ResolvedEnv}
+
+pub type MethodCallInfo = .{
+  func_name: String,
+  has_receiver: Bool,
+  contract: BuiltinContract?,
+  method_name: String,
+}
+
+// How a `for`/`collect` iterable should be lowered. The checker already knows
+// the iteration mode after type-checking, so it records that decision once here
+// (keyed by the iterable expression id) instead of leaving lowering to re-derive
+// it from the receiver's `Var(_)` shape and the `method_calls` side channel.
+pub type IterableLoweringKind = {
+  ConcreteIndexed,
+  Dict,
+  Range,
+  Iterator,
+  IndexReadContract,
+  IntoIteratorContract,
+}
+
+/// `index_ty` is the type of the second variable of a loop, if it has one.
+pub type IterableLoweringInfo = .{
+  elem_ty: MonoType,
+  index_ty: MonoType,
+  kind: IterableLoweringKind,
+}
+
+pub type CheckResult = .{
+  type_map: Dict<Int, MonoType>,
+  env: ResolvedEnv,
+  diagnostics: Vector<DiagKind>,
+  // Errors that count only if there is no other one in the module or, for an import cycle, in
+  // any module of it. That can be the reason for an unknown result type of an imported function
+  // or for a type that a `Dict` cannot hash.
+  follow_ups: Vector<DiagKind>,
+  method_calls: Dict<Int, MethodCallInfo>,
+  // How to turn an interpolated expression into a `String`, by its id. The expression can be
+  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
+  interpolations: Dict<Int, MethodCallInfo>,
+  uses: Dict<Int, FunctionUse>,
+  // Added by `body_needs`.
+  bodies: Vector<Body>,
+  pub_values: Dict<String, MonoType>,
+  // For each `:=` or annotated binding at top level, keyed by its value expression:
+  // the declared type of every name it binds, left to right. Two bindings of one name
+  // whose types are equal carry the identical `MonoType` here, however the source
+  // spells them, and so does an imported value the name takes over.
+  top_level_types: Dict<Int, Vector<MonoType>>,
+  iterable_lowering: Dict<Int, IterableLoweringInfo>,
+  // Expressions, by id, that yield a function which never returns, with its own type.
+  // The recorded type of the expression can promise a result instead.
+  never_returning: Dict<Int, MonoType>,
+  unreached_rebinds: Dict<Int, Bool>,
+  // The values, by id, that are evaluated and then dropped, although they are at the end of a
+  // branch, an arm, a block or a body.
+  dropped: Dict<Int, Bool>,
+  rewrites: Vector<Rewrite>,
+  lints: Vector<LintFinding>,
+  // For `twk lint` only: the expressions whose value is not used, some of them more than once.
+  unused_values: Vector<Expr>,
+  timing: CheckTiming,
+}
+
+/// Per-module typecheck sub-phase timing, populated by `check` and aggregated by
+/// the frontend driver on cache misses. Splits the checker's pass structure so a
+/// grown typecheck bucket can be attributed to top-level inference, function-body
+/// inference, or the whole-`type_map` finalize zonk sweep. `subst_size` and
+/// `type_map_entries` snapshot the substitution table and finalize workload as
+/// cheap proxies for substitution / normalization cost.
+pub type CheckTiming = .{
+  setup: Float,
+  toplevel: Float,
+  bodies: Float,
+  finalize: Float,
+  subst_size: Int,
+  type_map_entries: Int,
+}

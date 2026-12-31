@@ -74,21 +74,13 @@ fn with_later(all: Found, later: Found) Found {
 type Sources = .{
   files: Dict<Int, DebugFile>,
   reg: FileRegistry,
-  // The functions in each file, as soon as somebody asks for them. Tasks share them, since they depend on the file alone.
-  parts: Cell<Dict<Int, Vector<Part>>>,
   // Only what some entry refers to, so that a small program does not carry the names of the whole prelude.
   origins: Vector<Origin>,
   known: Dict<String, Int>,
 }
 
 fn sources(files: Vector<DebugFile>) Sources {
-  s := Sources.{
-    files: Dict.new(),
-    reg: registry.empty(),
-    parts: Cell.new(Dict.new()),
-    origins: [],
-    known: Dict.new(),
-  }
+  s := Sources.{ files: Dict.new(), reg: registry.empty(), origins: [], known: Dict.new() }
   for f in files {
     s.files[f.file_id] = f
     s.reg = .add_file_with_id(f.file_id, f.path, f.source)
@@ -153,15 +145,5 @@ fn origin_of(s: Sources, own: String?, at: Span) (Sources, Int) {
 }
 
 fn parts_of(s: Sources, file_id: Int) Vector<Part> {
-  case s.parts.get().get(file_id) {
-    .Some(known) => known,
-    .None => {
-      found := case s.files[file_id].and_then(fn(f) { f.tree }) {
-        .Some(tree) => enclosing_function.parts(tree),
-        .None => [],
-      }
-      s.parts.update(fn(parts) { parts.set(file_id, found) })
-      found
-    },
-  }
+  s.files[file_id].map(fn(f) { f.functions }).unwrap_or([])
 }
