@@ -1265,7 +1265,7 @@ fn test_dict_index_makes_no_option() Result<Void, String> {
 fn test_converted_extern_results_are_not_tail_calls() Result<Void, String> {
   for ty in ["Vector<Byte>", "Vector<String>", "Vector<Byte>!String", "String!String"] {
     wat := try codegen_harness.user_func_wat(
-      "extern host { fn read(p: String) ${ty} }\nfn load(p: String) ${ty} {\n  if p.len() > 9 { return load(\"\") }\n  return host.read(p)\n}\nload(\"a\")\n",
+      "extern host { fn read(p: String) ${ty} }\nfn load(p: String) ${ty} {\n  if p.len() > 9 { return load(\"\") }\n  return host.read(p)\n}\n_ := load(\"a\")\n",
       "load",
     )
     try assert.ok(
