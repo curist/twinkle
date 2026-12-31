@@ -48,10 +48,18 @@ pub type WorkspaceAnalysisResult = .{
   cache: cache.Store,
   diagnostics: Vector<Diagnostic>,
   diagnostics_by_uri: Vector<DiagnosticGroup>,
-  // The modules of the program, if all of them could be read and parsed.
+  // The modules of the programs, if all of them could be read and parsed.
   modules: Vector<String>?,
 }
 
+/// `entries` are the files that programs start from.
+pub type Workspace = .{
+  entries: Vector<String>,
+  project_root: String,
+  open_documents: Vector<DocumentInput>,
+}
+
+/// One file of a workspace.
 pub type WorkspaceInput = .{
   entry_uri: String,
   project_root: String,
@@ -117,35 +125,40 @@ pub fn analyze_parse(store: cache.Store, input: DocumentInput, project_root: Str
   }
 }
 
-pub fn analyze_workspace(store: cache.Store, input: WorkspaceInput) WorkspaceAnalysisResult {
-  analyze_workspace_with_progress(store, input, .None, fn() { false })
+/// The workspace that starts from the file alone.
+fn alone(input: WorkspaceInput) Workspace {
+  .{
+    entries: [input.entry_uri],
+    project_root: input.project_root,
+    open_documents: input.open_documents,
+  }
 }
 
-/// Progress-aware variant of `analyze_workspace`. When `progress` is `.Some`,
-/// each analyzed module emits coarse stage events through the sink. The plain
-/// `analyze_workspace` delegates here with `.None`.
+pub fn analyze_workspace(store: cache.Store, input: WorkspaceInput) WorkspaceAnalysisResult {
+  analyze_programs(store, input.alone(), .None, fn() { false })
+}
+
+/// The errors of all programs that start from the entries. Their modules are found once and checked once, so the number of
+/// entries makes hardly a difference. When `progress` is `.Some`, each module emits coarse stage events through the sink.
 ///
 /// When `is_outdated` turns true, the analysis ends early. Its diagnostics are then incomplete, but
 /// its cache lets the next analysis go on from there.
-pub fn analyze_workspace_with_progress(
+pub fn analyze_programs(
   store: cache.Store,
-  input: WorkspaceInput,
+  input: Workspace,
   progress: ProgressSink?,
   is_outdated: fn() Bool,
 ) WorkspaceAnalysisResult {
-  entry_id := case identity.from_file_uri(input.entry_uri) {
-    .Ok(id) => id,
-    .Err(err) => {
-      diags := [synthetic_diagnostic(input.entry_uri, .None, "source", err)]
+  nowhere: Vector<Diagnostic> = []
+  entries: Vector<identity.SourceIdentity> = []
 
-      return .{
-        cache: store,
-        diagnostics: diags,
-        diagnostics_by_uri: group_diagnostics(diags, input.open_documents),
-        modules: .None,
-      }
-    },
+  for uri in input.entries {
+    case identity.from_file_uri(uri) {
+      .Ok(id) => entries = .append(id),
+      .Err(err) => nowhere = .append(synthetic_diagnostic(uri, .None, "source", err)),
+    }
   }
+
   docs: Vector<overlay.OverlayDocument> = []
 
   for doc in input.open_documents {
@@ -168,15 +181,15 @@ pub fn analyze_workspace_with_progress(
     .Some(sink) => state_base.with_progress(sink),
     .None => state_base,
   }
-  result := analyze.analyze_module(entry_id, base.env, state)
+  result := analyze.analyze_modules(entries, base.env, state)
   diags := dedupe_diagnostics(
-    convert_analysis_diags(result.diagnostics.concat(result.program_errors)),
+    nowhere.concat(convert_analysis_diags(result.diagnostics.concat(result.program_errors))),
   )
   .{
     cache: result.state.cache,
     diagnostics: diags,
     diagnostics_by_uri: group_diagnostics(diags, input.open_documents),
-    modules: if result.state.is_discovered {
+    modules: if result.state.is_discovered and nowhere.len() == 0 {
       .Some(result.state.inputs.keys())
     } else {
       .None

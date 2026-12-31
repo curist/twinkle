@@ -165,6 +165,7 @@ use .suites.occurrence_build_suite
 use .suites.occurrence_enrich_suite
 use .suites.occurrences_suite
 use .suites.one_field_suite
+use .suites.one_workspace_suite
 use .suites.opaque_types_suite
 use .suites.open_operators_suite
 use .suites.open_results_suite
@@ -587,6 +588,7 @@ alone := [
   parts_output_suite.suite(),
   files_in_parts_suite.suite(),
   modules_in_parts_suite.suite(),
+  one_workspace_suite.suite(),
   debug_lines_suite.suite(),
 ]
 

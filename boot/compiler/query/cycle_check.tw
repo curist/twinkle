@@ -86,6 +86,7 @@ fn declared_interface(canonical: String, exports: ModuleExports, acts_on_load: B
     acts_on_load,
     failures: [],
     top_level: [],
+    in_entry: [],
     fingerprint: 0,
   }
 }

@@ -166,7 +166,7 @@ pub fn lower(entry: identity.SourceIdentity, state: analyze.AnalysisState, targe
   analyze.ModuleResult,
 > {
   l := compilation(entry, state, target)
-  a := analyze.analyze_and_keep(entry, state.base_env, state, l.lowering.keep_modules())
+  a := analyze.analyze_and_keep([entry], state.base_env, state, l.lowering.keep_modules())
   l.finish(a.result, a.kept.flat_map(fn(modules) { modules }))
 }
 
@@ -179,7 +179,7 @@ pub fn lower_and_keep(entry: identity.SourceIdentity, state: analyze.AnalysisSta
   analyze.ModuleResult,
 > {
   l := compilation(entry, state, target)
-  a := analyze.analyze_and_keep(entry, state.base_env, state, l.lowering.keep_all())
+  a := analyze.analyze_and_keep([entry], state.base_env, state, l.lowering.keep_all())
   modules := try l.finish(a.result, a.kept.flat_map(fn(unit) { unit.modules }))
   .Ok(.{ modules, store: a.result.state.cache })
 }

@@ -41,7 +41,7 @@ pub fn suite() runner.Suite {
         base_env := builtin_env()
         state := analyze.new_state(base_env, cache.empty(), overlay.empty(), project_root)
         entry_id := identity.from_path(canonical_entry)
-        d := analyze.discover_closure(entry_id, state)
+        d := analyze.discover_closure([entry_id], state)
 
         try assert.is_true(d.edges.has(canonical_entry))
         try assert.is_true(d.order.len() >= 2)

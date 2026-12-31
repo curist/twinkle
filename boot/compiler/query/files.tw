@@ -74,11 +74,11 @@ type Numbered = .{ file: Loaded, file_id: Int, known: cache.ParsedModule? }
 
 type Parsed = .{ file: Loaded, parsed: cache.ParsedModule, is_new: Bool, read: FileRead }
 
-/// Reads `entry` and all that it leads to. This begins a round of the disk, so whoever keeps the store sees what has changed since.
-pub fn read_from(reader: Reader, entry: String, store: cache.Store) Files {
+/// Reads `entries` and all that they lead to. This begins a round of the disk, so whoever keeps the store sees what has changed since.
+pub fn read_from(reader: Reader, entries: Vector<String>, store: cache.Store) Files {
   store.disk = .next_round()
   files := Files.{ store, by_path: Dict.new(), times: .{ load: 0.0, parse: 0.0 } }
-  wave := [entry]
+  wave := entries
 
   for wave.len() > 0 {
     t0 := time.now()

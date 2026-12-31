@@ -18,6 +18,8 @@ pub type ModuleInterface = .{
   failures: Vector<DiagKind>,
   // Those of the top-level statements, here or in the interfaces of other modules.
   top_level: Vector<Failure>,
+  // Those that count too if a program starts from the module.
+  in_entry: Vector<Failure>,
   fingerprint: Int,
 }
 

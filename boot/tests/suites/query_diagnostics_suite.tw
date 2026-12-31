@@ -545,10 +545,10 @@ pub fn suite() runner.Suite {
         entry := "file:///tmp/twinkle-query-main.tw"
         dep := "file:///tmp/dep.tw"
         events := Cell.new([])
-        result := diagnostics.analyze_workspace_with_progress(
+        result := diagnostics.analyze_programs(
           cache.empty(),
           .{
-            entry_uri: entry,
+            entries: [entry],
             project_root: "/tmp",
             open_documents: [
               doc(entry, "use dep\nx := dep.answer()\n", 1),

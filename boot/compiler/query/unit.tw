@@ -16,6 +16,7 @@ use compiler.lint_finding.{LintFinding}
 use compiler.lost_updates.{lost_updates}
 use compiler.lower_core.{LowerResult}
 use compiler.mono_type.{MonoType}
+use compiler.needs.{Failure}
 use compiler.own_cell_changes.{own_cell_changes}
 use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.cache
@@ -538,6 +539,7 @@ fn to_publish(
       acts_on_load,
       failures: settled.failures,
       top_level: settled.top_level,
+      in_entry: failures_as_entry(settled.env),
       fingerprint: fingerprint.of_interface(canonical, exports, below, acts_on_load),
     },
     own_types: own_types(settled.env),
@@ -557,6 +559,11 @@ fn to_publish(
       imports: unit.interfaces,
     },
   }
+}
+
+// The functions of an entry count as used.
+fn failures_as_entry(env: ResolvedEnv) Vector<Failure> {
+  env.functions.values().flat_map(signature_needs.failures_without_use)
 }
 
 fn closed(canonical: String, parsed: cache.ParsedModule, checked: CheckResult) cache.Body {

@@ -257,13 +257,15 @@ pub fn snapshot_workspace_opt(
 
   // Run full workspace analysis (resolves imports from disk/overlays).
   result := diagnostics.analyze_workspace(store, input)
-  cur_cache := result.cache
 
   // Find the canonical path for this entry so we can look up cached artifacts.
   canonical := imports.canonical_module_path(
     id.path,
     imports.make_canonical_roots(input.project_root),
   )
+
+  // The analysis keeps no results of a file that is not open.
+  cur_cache := check_again.with_results(result.cache, canonical)
 
   // Find diagnostics and version for this entry.
   version: Int? = .None

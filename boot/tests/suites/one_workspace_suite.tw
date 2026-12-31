@@ -1,0 +1,423 @@
+//! The programs of a workspace are analyzed together. That has to find what an analysis of each one finds, and what it costs must
+//! not depend on how many programs there are that have nothing to do with an edit.
+
+use @std.path
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.query.analyze.{ModuleResult}
+use compiler.query.cache.{Store}
+use compiler.query.progress.{AnalysisProgress, AnalysisStage}
+use tests.helpers.disk_project
+use tests.helpers.editor
+use tests.helpers.in_parts.{backwards, in_parts}
+use tests.helpers.modules.{analyzed_from, folder, messages}
+use tests.helpers.programs
+use tests.helpers.small_programs.{Program, examples, touched}
+
+counting :=
+  \\pub type R = .{ x: Int }
+  \\pub fn count<K>(ks: Vector<K>) Int { Set.from_vector(ks).len() }
+  \\pub fn wrong() Int { count([R.{ x: 1 }]) }
+  \\
+
+no_element := "`R` cannot be an element of a `Set`: `count` makes it one"
+
+shape := ("shape", "pub type Shape = .{ n: Int }\n")
+
+fn area(name: String) (String, String) {
+  (name, "use shape\npub type Shape = shape.Shape\npub fn area(s: Shape) Int { s.n }\n")
+}
+
+// For a member of a circle.
+fn same_area(body: String) String {
+  "use shape\npub type Shape = shape.Shape\npub fn area(s: Shape) Int { ${body} }\n"
+}
+
+circle := "Top-level initialization cycle: modules ${folder}/one.tw, ${folder}/two.tw form an import cycle and have top-level statements: "
+
+// Here it matters that there are several programs. All modules are entries but those whose names start with `lib`.
+several: Vector<Program> = [
+  .{
+    name: "a file with a wrong syntax stops only the programs that have it",
+    files: [
+      ("one", "use lib_wrong\nuse lib_typed\nuse lib_only_here\n"),
+      ("two", "use lib_typed\nn: Int = \"two\"\n"),
+      ("three", "n: Int = \"three\"\n"),
+      ("lib_wrong", "fn (\n"),
+      ("lib_typed", "pub fn f() Int { \"f\" }\n"),
+      ("lib_only_here", "pub fn g() Int { \"nobody looks\" }\n"),
+    ],
+    found: [
+      "expected function name after 'fn': ",
+      "type mismatch: expected Int, found String",
+      "type mismatch: expected Int, found String",
+    ],
+  },
+  .{
+    name: "a module that is not there",
+    files: [("one", "use nowhere\nuse two\n"), ("two", "n: Int = \"two\"\n")],
+    found: [
+      "Cannot resolve module 'nowhere': expected file '${folder}/nowhere.tw': ",
+      "type mismatch: expected Int, found String",
+    ],
+  },
+  .{
+    name: "programs with statements, and an error in a function that counts in one of them",
+    files: [
+      ("one", "use lib_count\nprintln(lib_count.wrong())\n"),
+      ("two", "use lib_count\nprintln(lib_count.count([1]))\n"),
+      ("lib_count", counting),
+    ],
+    found: [no_element],
+  },
+  .{
+    name: "a function that no program uses",
+    files: [("one", "use lib_count\nprintln(lib_count.count([1]))\n"), ("lib_count", counting)],
+    found: [],
+  },
+  .{
+    name: "a function of an entry that another one imports",
+    files: [("one", "use two\nprintln(two.n)\n"), ("two", counting.concat("pub n := 1\n"))],
+    found: [no_element],
+  },
+  .{
+    name: "statements that would fail, in a program with an error",
+    files: [
+      ("one", "use lib_acts\nn: Int = \"one\"\n"),
+      ("lib_acts", counting.concat("pub n := wrong()\n")),
+    ],
+    found: ["type mismatch: expected Int, found String"],
+  },
+  .{
+    name: "entries that import each other",
+    files: [
+      (
+        "one",
+        "use two\npub fn f(n: Int) Int { if n == 0 { 0 } else { two.g(n) } }\nprintln(f(2))\n",
+      ),
+      ("two", "use one\npub fn g(n: Int) Int { one.f(n - 1) }\nx: Int = \"two\"\n"),
+      ("three", "use one\nprintln(one.f(1))\n"),
+    ],
+    found: [circle, circle],
+  },
+  .{
+    name: "a method in two modules that import each other, each with a program that finds it first",
+    files: [
+      ("one", "use lib_x\n"),
+      ("two", "use lib_y\n"),
+      ("lib_x", "use lib_y\n${same_area("lib_y.g()")}pub fn f() Int { 1 }\n"),
+      ("lib_y", "use lib_x\n${same_area("lib_x.f()")}pub fn g() Int { 1 }\n"),
+      shape,
+    ],
+    found: ["duplicate method: `area on Shape`: module `lib_x` defines it too"],
+  },
+  .{
+    name: "a method that two programs have, each for itself",
+    files: [
+      ("one", "use lib_one\nprintln(lib_one.area(.{ n: 1 }))\n"),
+      ("two", "use lib_two\nprintln(lib_two.area(.{ n: 1 }))\n"),
+      area("lib_one"),
+      area("lib_two"),
+      shape,
+    ],
+    found: [],
+  },
+  .{
+    name: "a method that is there twice in one of the programs",
+    files: [
+      ("one", "use lib_one\nuse lib_two\nx: Int = \"not looked at\"\n"),
+      ("two", "use lib_uses\nprintln(lib_uses.n)\n"),
+      area("lib_one"),
+      area("lib_two"),
+      ("lib_uses", "use lib_two\nuse shape\npub n: String = lib_two.area(.{ n: 1 })\n"),
+      shape,
+    ],
+    found: [
+      "duplicate method: `area on Shape`: module `lib_one` defines it too",
+      "type mismatch: expected String, found Int",
+    ],
+  },
+  .{
+    name: "a method that is there twice, and statements that fail only where it is",
+    files: [
+      ("one", "use lib_one\nuse lib_two\nuse lib_count\nprintln(lib_count.wrong())\n"),
+      ("two", "use lib_two\nuse lib_count\n"),
+      area("lib_one"),
+      area("lib_two"),
+      ("lib_count", counting),
+      shape,
+    ],
+    found: ["duplicate method: `area on Shape`: module `lib_one` defines it too"],
+  },
+]
+
+fn entries_of(p: Program) Vector<String> {
+  p.files.map(fn(f) { f._0 }).filter(fn(name) { !name.starts_with("lib") })
+}
+
+// Each error with its place, once.
+fn errors_of(r: ModuleResult) Vector<String> {
+  texts := messages(r)
+  collect d, i in r.diagnostics.concat(r.program_errors) {
+    "${path.stem(d.identity.path)} ${d.stage} ${d.kind.span().start()}: ${texts[i]}"
+  }
+}
+
+fn in_order(errors: Vector<String>) Vector<String> {
+  errors.unique().sort()
+}
+
+fn silent(_: AnalysisProgress) {}
+
+fn found_from(store: Store, entries: Vector<String>, files: Vector<(String, String)>) Vector<String> {
+  errors_of(analyzed_from(store, entries, files, silent))
+}
+
+fn one_by_one(store: Store, entries: Vector<String>, files: Vector<(String, String)>) Vector<String> {
+  in_order(
+    entries.flat_map(fn(entry) {
+      found_from(store, [entry], files)
+    }),
+  )
+}
+
+// Which of two modules with the same method gets the error depends on the one that a program imports first. These examples import
+// them in the same order everywhere.
+fn test_same_errors() Result<Void, String> {
+  for p in examples.concat(several) {
+    entries := entries_of(p)
+    want := one_by_one(programs.prelude, entries, p.files)
+
+    for tasks in [1, 2, 10] {
+      together := fn() { found_from(programs.prelude, entries, p.files) }
+      found := in_parts(tasks, together)
+      try assert.ok(
+        in_order(found) == want,
+        "${p.name}, with ${tasks} tasks: ${found}, and one by one: ${want}",
+      )
+      try assert.equal(found.len(), found.unique().len())
+      try assert.equal(backwards(tasks, together), found)
+    }
+
+    // As after an edit.
+    known := analyzed_from(programs.prelude, entries, p.files, silent).state.cache
+
+    for (name, _) in p.files {
+      files := touched(p.files, name)
+      want := one_by_one(programs.prelude, entries, files)
+      try assert.equal(in_order(found_from(known, entries, files)), want)
+    }
+  }
+
+  .Ok
+}
+
+fn test_messages() Result<Void, String> {
+  for p in several {
+    r := analyzed_from(programs.prelude, entries_of(p), p.files, silent)
+    try assert.equal(messages(r), p.found)
+  }
+
+  .Ok
+}
+
+// `count` tests that share modules. Only the first two have to do with `util`.
+fn many_tests(count: Int, util: String) Vector<(String, String)> {
+  tests := collect i in 0..count {
+    (
+      "test${i}",
+      if i < 2 {
+        "use base\nuse util\nprintln(base.a.n + util.size)\n"
+      } else {
+        "use base\nprintln(base.a.n)\n"
+      },
+    )
+  }
+  tests.concat([
+    ("util", util),
+    ("base", "use deep\npub a := deep.D.{ n: 1 }\n"),
+    ("deep", "pub type D = .{ n: Int }\n"),
+  ])
+}
+
+// The modules of each step, in the order of their names.
+fn steps(work: fn(fn(AnalysisProgress) Void) Void, stage: AnalysisStage) Vector<String> {
+  seen: Cell<Vector<String>> = Cell.new([])
+  work(fn(ev) {
+    if ev.stage == stage {
+      seen.update(fn(all) { all.append(ev.module) })
+    }
+  })
+  seen.get().sort()
+}
+
+fn assert_once(work: fn(fn(AnalysisProgress) Void) Void) Result<Vector<String>, String> {
+  walked := steps(work, .AnalyzingDependencies)
+  try assert.ok(walked.len() > 0, "nothing was looked at")
+  try assert.equal(walked, walked.unique())
+  try assert.equal(steps(work, .Loading), walked)
+  .Ok(walked)
+}
+
+fn test_modules_looked_at_once() Result<Void, String> {
+  others: Vector<Int> = []
+
+  for count in [2, 30] {
+    entries := collect i in 0..count {
+      "test${i}"
+    }
+    before := many_tests(count, "pub size := 1\n")
+    after := many_tests(count, "pub size := 1\npub more := 2\n")
+    first := analyzed_from(programs.prelude, entries, before, silent)
+    try assert.equal(messages(first), [])
+
+    for (store, files, checked) in [
+      (
+        programs.prelude,
+        before,
+        before
+          .map(fn(f) {
+            "${f._0}.tw"
+          })
+          .sort(),
+      ),
+      (first.state.cache, after, ["test0.tw", "test1.tw", "util.tw"]),
+      (first.state.cache, before, []),
+    ] {
+      work := fn(note: fn(AnalysisProgress) Void) {
+        _ := analyzed_from(store, entries, files, note)
+      }
+      walked := try assert_once(work)
+      others = .append(walked.len() - count)
+      try assert.equal(steps(work, .Resolving), checked)
+    }
+  }
+
+  // An entry more is a module more, and nothing else.
+  try assert.equal(others.unique().len(), 1)
+  .Ok
+}
+
+// ── The language server ─────────────────────────────────────────────
+config :=
+  \\[project]
+  \\entries = ["main.tw"]
+  \\
+  \\[test]
+  \\entries = ["tests/"]
+  \\
+
+fn test_file(body: String) String {
+  "use base\n${body}\ntest \"it\" {\n  println(\"\${base.size}\")\n}\n"
+}
+
+fn project(count: Int) Result<String, String> {
+  tests := collect i in 0..count {
+    ("tests/t${i}.tw", test_file("n := ${i}"))
+  }
+  disk_project.write_files(
+    "one_workspace",
+    [
+      ("twinkle.toml", config),
+      ("main.tw", "use base\nprintln(\"\${base.size}\")\n"),
+      ("base.tw", "pub size := 1\n"),
+      ("outside.tw", "use base\nn: Int = base.size\n"),
+    ].concat(tests),
+  )
+}
+
+fn test_server_walks_once() Result<Void, String> {
+  walks: Vector<Int> = []
+  rounds: Vector<Int> = []
+
+  for count in [2, 12] {
+    root := try project(count)
+    c := editor
+      .in_folder(root)
+      .open("base.tw", "pub size := 1\n")
+      .open("outside.tw", "use base\nn: Int = base.size\n")
+      .pause()
+    before := c.server.query_cache.disk.round
+    c = .change("base.tw", "pub size := \"a\"\n")
+    c.server.diagnostics_deadline_ms = 0.0
+    c.server.diagnostics_tier = .Full
+    work := fn(note: fn(AnalysisProgress) Void) {
+      _ := c.server.publish_due_diagnostics_with_progress(.Some(note), fn() { false })
+    }
+    walked := try assert_once(work)
+    try assert.vec_contains(walked, "outside.tw")
+    walks = .append(walked.len() - count)
+    c = .pause()
+    rounds = .append(c.server.query_cache.disk.round - before)
+
+    // The error is in a file outside of all entries.
+    try assert.equal(
+      c.server.last_published
+        .values()
+        .map(fn(p) {
+          p.diagnostics.map(fn(d) { d.message })
+        }),
+      [[], ["type mismatch"]],
+    )
+  }
+
+  try assert.equal(walks[0], walks[1])
+  try assert.equal(rounds[0], rounds[1])
+  .Ok
+}
+
+// What the outdated check has found is of use for the next one.
+fn test_server_outdated() Result<Void, String> {
+  root := try project(5)
+  want := editor.in_folder(root).open("tests/t3.tw", test_file("n: Int = \"a\"")).pause()
+  c := editor.in_folder(root).open("tests/t3.tw", test_file("n: Int = \"a\""))
+  c.server.diagnostics_deadline_ms = 0.0
+  c.server.diagnostics_tier = .Full
+  started := Cell.new(0)
+  half := c.server.publish_due_diagnostics_with_progress(
+    .Some(
+      fn(ev) {
+        if ev.stage == .Resolving {
+          started.update(fn(n) { n + 1 })
+        }
+      },
+    ),
+    fn() { started.get() >= 2 },
+  )
+  try assert.ok(started.get() >= 2, "nothing was checked")
+  c.server = .take_over_checks(half.state)
+  checked: Cell<Vector<String>> = Cell.new([])
+  whole := c.server.publish_due_diagnostics_with_progress(
+    .Some(
+      fn(ev) {
+        if ev.stage == .Resolving {
+          checked.update(fn(all) { all.append(ev.module) })
+        }
+      },
+    ),
+    fn() { false },
+  )
+  shown := fn(server: editor.Client) {
+    server.server.last_published
+      .values()
+      .map(fn(p) {
+        p.diagnostics.map(fn(d) { d.message })
+      })
+  }
+  c.server = whole.state
+  try assert.equal(shown(c), shown(want))
+  try assert.equal(shown(c), [["type mismatch"]])
+  try assert.equal(checked.get().len() + started.get(), 7)
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("one workspace")
+    .test("the same errors as one by one", test_same_errors)
+    .test("the messages", test_messages)
+    .test("each module is looked at once", test_modules_looked_at_once)
+    .test("the server looks at each module once", test_server_walks_once)
+    .test("an outdated check of the server", test_server_outdated)
+}

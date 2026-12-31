@@ -27,7 +27,7 @@ pub fn state() AnalysisState {
 
 /// Finds the files of the program.
 pub fn discover(state: AnalysisState) Discovery {
-  analyze.discover_closure(identity.from_path("${files}/main.tw"), state)
+  analyze.discover_closure([identity.from_path("${files}/main.tw")], state)
 }
 
 // The files of the program, without the library.
