@@ -44,6 +44,13 @@ def changes(mistake):
     return [mistake[i:i + 3] for i in range(1, len(mistake), 3)]
 
 
+def not_once(mistakes):
+    """What cannot be changed, since the text is not in its file exactly once."""
+    counted = ((name, file, (ROOT / 'boot' / file).read_text().count(old))
+               for name, *places in mistakes for file, old, _ in changes((name, *places)))
+    return [f'{count} times in {file}, not once: {name}' for name, file, count in counted if count != 1]
+
+
 def run(compiler, tests, seconds=None, mistake=()):
     """Runs the tests in a copy of the compiler with a mistake. Returns the exit code, negative for a
     signal, and what they say, of the first kind of tests that fails. They get `seconds` of processor time."""
@@ -110,12 +117,7 @@ def main(doc, tests, mistakes, harmless=()):
     p.add_argument('--jobs', type=int, default=4, help='mistakes at a time (default: 4)')
     args = p.parse_args()
     compiler = args.compiler.resolve()
-    wrong = []
-    for mistake in (*mistakes, *harmless):
-        for file, old, _ in changes(mistake):
-            count = (ROOT / 'boot' / file).read_text().count(old)
-            if count != 1:
-                wrong.append(f'{count} times in {file}, not once: {mistake[0]}')
+    wrong = not_once([*mistakes, *harmless])
     if wrong:
         print('\n'.join(wrong))
         return 1

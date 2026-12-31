@@ -15,7 +15,7 @@ import compiler_mistakes
 ARRAYS = 'compiler/codegen/emit/arrays.tw'
 EMIT = 'compiler/codegen/emit.tw'
 
-TESTS = ['native_ssa', 'tests/language/number_rules.tw']
+SUITES = ['native_ssa', 'tests/programs/number_rules.tw']
 
 BELOW = 'index.concat(length).concat([.I64ExtendI32U, .I64LtU])'
 FITS = '[.I64Const(2147483648), .I64LtU, .If(.None, [], [.Unreachable])]'
@@ -33,4 +33,4 @@ MISTAKES = [
 ]
 
 if __name__ == '__main__':
-    sys.exit(compiler_mistakes.main(__doc__, TESTS, MISTAKES))
+    sys.exit(compiler_mistakes.main(__doc__, SUITES, MISTAKES))
