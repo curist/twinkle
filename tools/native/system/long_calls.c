@@ -31,7 +31,7 @@ static _Noreturn void wrong(const char *what) {
 
 static const char *name;
 static tw_ref *tasks; // on the stack of the top level, since the collector does not search what is static in C
-static int task_count, in_calls, running, went_on;
+static int task_count, calls_begun, in_calls, running, went_on;
 
 static tw_ref new_number(int64_t n) {
   tw_ref r = tw_allocate(sizeof(struct tw_bytes) + 8, TW_HEADER(TW_BYTES, 8));
@@ -53,8 +53,10 @@ static void run_ends(void) { ADD(running, -1); }
 
 // ── Calls ─────────────────────────────────────────────────────────────────────────────────
 
-// Every thread that could give turns is in a call here, and somebody is ready.
+// Every thread that could give turns is in a call here, and somebody is ready. A call is only long when it was there at both looks, so one that begins
+// meanwhile proves nothing. Whoever asks looks again then.
 static void look_for_others(void) {
+  int begun = GET(calls_begun);
 #ifndef TW_LONG_CALLS
   for (int i = 0; i < 2; i++) {
     tw_lock_tasks();
@@ -67,7 +69,7 @@ static void look_for_others(void) {
   for (struct tw_thread *t = tw_tasks.idle; t; t = t->next_idle) idle++;
   bool nobody = tw_tasks.ready.first && tw_tasks.worker_count <= idle + (uint32_t)GET(in_calls);
   pthread_mutex_unlock(&tw_tasks.lock);
-  if (nobody) wrong("a task is ready, and all threads are in calls");
+  if (nobody && GET(calls_begun) == begun) wrong("a task is ready, and all threads are in calls");
 }
 
 struct call {
@@ -76,6 +78,7 @@ struct call {
 };
 static void in_call(void *c) {
   struct call *call = c;
+  ADD(calls_begun, 1);
   ADD(in_calls, 1);
   call->what(call->me);
   call->result = call->me + 1;
