@@ -1,0 +1,102 @@
+//! Leaves out copies between wanted registers: whoever reads the copy reads the original.
+//!
+//! Both are written once, and the copy is only read where every way has come past it. So the original still has the same value there, also in
+//! a loop. Registers that an instruction changes are left alone, and so are fixed ones.
+
+use compiler.codegen.native.processor.{
+  Move, Operands, Register, Selected, SelectedEnd, SelectedStep,
+}
+use lib.source.span.{Span}
+
+/// `renamed` gives the same instruction with other registers.
+pub fn without_copies<I>(
+  s: Selected<I>,
+  operands: fn(I) Operands,
+  renamed: fn(I, fn(Register) Register) I,
+) Selected<I> {
+  changes := s.classes.map(fn(_) { false })
+  moves: Vector<(Int, Int)> = []
+  for b in s.blocks {
+    for item in b.code {
+      (step, _) := item
+      case step {
+        .Run(i) => {
+          for r in operands(i).changes {
+            case r {
+              .Wanted(n) => changes[n] = true,
+              .Fixed(_) => {},
+            }
+          }
+        },
+        .Together(all) => {
+          for m in all {
+            case (m.from, m.to) {
+              (.Wanted(from), .Wanted(to)) => moves = .append((from, to)),
+              _ => {},
+            }
+          }
+        },
+      }
+    }
+  }
+
+  // By the number of a copy, the original. The original can be a copy itself, of something that came before.
+  original := collect n in 0..s.classes.len() {
+    n
+  }
+  found := false
+  for move in moves {
+    (from, to) := move
+    if !changes[from] and !changes[to] and s.classes[from] == s.classes[to] {
+      original[to] = from
+      found = true
+    }
+  }
+  if !found {
+    return s
+  }
+  for n in 0..original.len() {
+    at := n
+    for original[at] != at {
+      at = original[at]
+    }
+    original[n] = at
+  }
+
+  of := fn(r: Register) Register {
+    case r {
+      .Wanted(n) => .Wanted(original[n]),
+      .Fixed(_) => r,
+    }
+  }
+  s.blocks = .map(
+    fn(b) {
+      code: Vector<(SelectedStep<I>, Span)> = []
+      for item in b.code {
+        (step, at) := item
+        case step {
+          .Run(i) => code = .append((.Run(renamed(i, of)), at)),
+          .Together(all) => {
+            left: Vector<Move> = []
+            for m in all {
+              move := Move.{ from: of(m.from), to: of(m.to) }
+              if move.from != move.to {
+                left = .append(move)
+              }
+            }
+            if left.len() > 0 {
+              code = .append((.Together(left), at))
+            }
+          },
+        }
+      }
+      b.code = code
+      b.end = case b.end {
+        .Goes(to, values) => SelectedEnd.Goes(to, values.map(fn(n) { original[n] })),
+        end => end,
+      }
+      b
+    },
+  )
+  s
+}

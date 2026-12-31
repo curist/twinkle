@@ -214,12 +214,16 @@ fn fixed(rs: Vector<Real>) Vector<Register> {
 }
 
 pub fn with_registers(i: Instruction, real: fn(Int) Real) Instruction {
-  r := fn(r: Register) Register {
+  i.renamed(fn(r) {
     case r {
       .Wanted(n) => .Fixed(real(n)),
       .Fixed(_) => r,
     }
-  }
+  })
+}
+
+/// The same instruction, with other registers in all places that `operands` lists.
+pub fn renamed(i: Instruction, r: fn(Register) Register) Instruction {
   case i {
     .Movz(size, d, n, shift) => .Movz(size, r(d), n, shift),
     .Movn(size, d, n, shift) => .Movn(size, r(d), n, shift),

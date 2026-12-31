@@ -5,8 +5,9 @@
 
 use compiler.codegen.native.arm64.instructions.{
   Access, Condition, Handed, Instruction, Size, Target, ThreeFloats, ThreeRegisters, TwoRegisters,
-  WithNumber, address_of_call, bytes_on_stack, convention, in_register, zero,
+  WithNumber, address_of_call, bytes_on_stack, convention, in_register, operands, renamed, zero,
 }
+use compiler.codegen.native.copies.{without_copies}
 use compiler.codegen.native.processor.{
   Class, Move, Real, Register, Selected, SelectedBlock, SelectedEnd, SelectedStep,
 }
@@ -63,7 +64,8 @@ pub fn select(f: Function) Result<Selected<Instruction>, String> {
     c = after
     blocks = .append(b)
   }
-  .Ok(.{ name: f.name, classes: c.classes, blocks: blocks.reverse() })
+  chosen: Selected<Instruction> = .{ name: f.name, classes: c.classes, blocks: blocks.reverse() }
+  .Ok(without_copies(chosen, operands, renamed))
 }
 
 fn class_of(kind: Kind) Class {
@@ -639,7 +641,7 @@ fn floats(op: FloatArithmetic) ThreeFloats {
 }
 
 fn convert(ctx: Context, c: Choosing, op: OneOperand, d: Value, a: Value) Choosing {
-  // A move, which mostly goes away.
+  // A copy, which goes away.
   unchanged := fn() {
     c.need([a]).together([.{ from: of(a), to: of(d) }])
   }

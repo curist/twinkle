@@ -16,6 +16,7 @@ REFERENCES, OBJECTS = f'{NATIVE}/references.tw', f'{NATIVE}/objects.tw'
 SHARED = f'{NATIVE}/shared.tw'
 ARRAYS, CALLS = f'{NATIVE}/arrays.tw', f'{NATIVE}/calls.tw'
 MEMORY, PROGRAM = f'{NATIVE}/memory.tw', f'{NATIVE}/program.tw'
+COPIES = f'{NATIVE}/copies.tw'
 KNOWN = f'{NATIVE}/known_branches.tw'
 PLACE, TRACES = f'{NATIVE}/place.tw', f'{NATIVE}/traces.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
@@ -118,6 +119,12 @@ MISTAKES = [
     ('a register that has a holder counts as free', REGISTERS, 'if other.life.end() > part.life.start() {', 'if other.life.end() < part.life.start() {'),
     ('a label inside hides the one outside for good', MAKING, '.Some(i) => b.labels[label] = i,', '.Some(_) => b.labels = .remove(label),'),
     ('values are not moved behind a branch', REGISTERS, 'd.moved(d.on_the_way(from, number))', '[]'),
+    # Copies
+    ('a copy of what changes is left out', COPIES, 'if !changes[from] and', 'if'),
+    ('a copy that changes is left out', COPIES, 'and !changes[to] and', 'and'),
+    ('who reads the copy of a copy reads the first copy', COPIES, 'for original[at] != at {', 'if original[at] != at {'),
+    ('a number is read from the register of a float', COPIES, 'and s.classes[from] == s.classes[to]', ''),
+    ('a copy that is gone is handed over', COPIES, 'values.map(fn(n) { original[n] })', 'values'),
     # Branches that are known
     ('a known condition leads to the wrong block', KNOWN, 'if n != 0 {', 'if n == 0 {'),
     ('a condition that something else needs is skipped', KNOWN, 'uses[f.blocks[at].params[0].id] != 1', 'false'),
