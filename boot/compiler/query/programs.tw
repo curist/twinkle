@@ -81,41 +81,77 @@ pub fn entries_with(p: Programs, modules: Vector<String>) Vector<String> {
   )
 }
 
-/// The orders in which programs find `members`, which are one unit: one for each member that some program finds first.
-pub fn orders_of(p: Programs, members: Vector<String>) Vector<Vector<String>> {
-  first: Dict<String, String> = Dict.new()
-  edges: Dict<String, Vector<String>> = Dict.new()
-
-  for m in members {
-    first[m] = m
-    edges[m] = p.edges[m].unwrap_or([]).filter(fn(dep) { members.contains(dep) })
-  }
+// What each module comes to first on its way through the graph, of the modules in `known`. Several programs may need it, so it is
+// found for all modules at once.
+fn first_of(p: Programs, known: Dict<String, String>, found_at: fn(String, String) String?) Dict<
+  String,
+  String,
+> {
+  first := known
 
   for unit in p.units {
     // In a circle, one member can have it from another that comes later.
     for _ in unit {
       for m in unit {
-        found := p.edges[m].unwrap_or([]).find(fn(dep) { first.has(dep) })
+        if first.has(m) {
+          continue
+        }
 
-        case found {
-          .Some(dep) => if !first.has(m) {
-            first[m] = first[dep].unwrap()
-          },
-          .None => {},
+        for dep in p.edges[m].unwrap_or([]) {
+          case found_at(m, dep).or_else(fn() { first[dep] }) {
+            .Some(found) => {
+              first[m] = found
+              break
+            },
+            .None => {},
+          }
         }
       }
     }
   }
 
-  starts := collect entry in p.entries {
+  first
+}
+
+fn from_entries(p: Programs, first: Dict<String, String>) Vector<String> {
+  found := collect entry in p.entries {
     case first[entry] {
-      .Some(start) => start,
+      .Some(module) => module,
       .None => continue,
     }
   }
-  starts
-    .unique()
-    .flat_map(fn(start) {
-      graph_scc.strongly_connected([start], edges)
-    })
+  found.unique()
+}
+
+/// The modules that import `module` before any other does, one for each program. An entry has none, so it is there itself.
+pub fn first_users(p: Programs, module: String) Vector<String> {
+  none: Dict<String, String> = Dict.new()
+  p.from_entries(
+    p.first_of(
+      none.set(module, module),
+      fn(user, dep) {
+        if dep == module {
+          .Some(user)
+        } else {
+          .None
+        }
+      },
+    ),
+  )
+}
+
+/// The orders in which programs find `members`, which are one unit: one for each member that some program finds first.
+pub fn orders_of(p: Programs, members: Vector<String>) Vector<Vector<String>> {
+  known: Dict<String, String> = Dict.new()
+  edges: Dict<String, Vector<String>> = Dict.new()
+
+  for m in members {
+    known[m] = m
+    edges[m] = p.edges[m].unwrap_or([]).filter(fn(dep) { members.contains(dep) })
+  }
+
+  starts := p.from_entries(p.first_of(known, fn(_, _) { .None }))
+  starts.flat_map(fn(start) {
+    graph_scc.strongly_connected([start], edges)
+  })
 }

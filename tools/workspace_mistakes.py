@@ -43,6 +43,8 @@ MISTAKES = [
      '}.without(disc.failed)', '}.without(if disc.failed.len() > 0 { canonicals.fold(disc.failed, fn(all, m) { all.set(m, true) }) } else { disc.failed })'),
     ('modules of stopped programs are checked', PROGRAMS,
      'p.units = .filter(fn(members) { kept.has(members[0]) })', 'p.units = .filter(fn(members) { !others.has(members[0]) })'),
+    ('one program tells of a file that cannot be read', ANALYZE,
+     'for user in programs.first_users(canonical) {', 'for user in programs.first_users(canonical).slice(0, 1) {'),
     # Methods of the same name
     ('programs do not matter for methods', CLASHES,
      'told := before\n', 'told := before\n    if others_with(interfaces, module, method.tid, method.name).len() > 0 and programs.entries.len() > 1 {\n      errors = .append(duplicate_method(method, module))\n    }\n'),

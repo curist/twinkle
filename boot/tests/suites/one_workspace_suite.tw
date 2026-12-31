@@ -5,9 +5,12 @@ use @std.path
 use @std.testing.assert
 use @std.testing as runner
 
+use compiler.query.analyze
 use compiler.query.analyze.{ModuleResult}
 use compiler.query.cache.{Store}
 use compiler.query.progress.{AnalysisProgress, AnalysisStage}
+use lib.source.identity
+use lib.source.overlay
 use tests.helpers.disk_project
 use tests.helpers.editor
 use tests.helpers.in_parts.{backwards, in_parts}
@@ -142,7 +145,7 @@ several: Vector<Program> = [
     name: "a method that is there twice, and statements that fail only where it is",
     files: [
       ("one", "use lib_one\nuse lib_two\nuse lib_count\nprintln(lib_count.wrong())\n"),
-      ("two", "use lib_two\nuse lib_count\n"),
+      ("two", "use lib_two\nuse lib_count\nprintln(lib_two.area(.{ n: lib_count.count([1]) }))\n"),
       area("lib_one"),
       area("lib_two"),
       ("lib_count", counting),
@@ -211,6 +214,36 @@ fn test_same_errors() Result<Void, String> {
   }
 
   .Ok
+}
+
+// An error for each program, at the first import there. The overlay of the other examples cannot have such a file.
+fn test_unreadable_file() Result<Void, String> {
+  root := try disk_project.write_files(
+    "unreadable",
+    [
+      ("nothing.tw/file", ""),
+      ("a.tw", "use b\nuse nothing\n"),
+      ("b.tw", "use nothing\n"),
+      ("c.tw", "use lib\nuse b\n"),
+      ("lib.tw", "use nothing\nx: Int = \"not looked at\"\n"),
+      ("d.tw", "x: Int = \"d\"\n"),
+    ],
+  )
+  found := fn(entries: Vector<String>) {
+    state := analyze.new_state(programs.base_env, programs.prelude, overlay.empty(), root)
+    ids := entries.map(fn(name) {
+      identity.from_path("${root}/${name}.tw")
+    })
+    collect d in analyze.analyze_modules(ids, programs.base_env, state).diagnostics {
+      "${path.stem(d.identity.path)} ${d.stage} ${d.kind.span().start()}"
+    }
+  }
+  try assert.equal(found(["a"]), ["b source 0"])
+  try assert.equal(found(["nothing"]), ["nothing source 0"])
+  assert.equal(
+    found(["a", "c", "nothing", "d"]),
+    ["b source 0", "lib source 0", "nothing source 0", "d check 9"],
+  )
 }
 
 fn test_messages() Result<Void, String> {
@@ -422,6 +455,7 @@ pub fn suite() runner.Suite {
     .suite("one workspace")
     .test("the same errors as one by one", test_same_errors)
     .test("the messages", test_messages)
+    .test("a file that cannot be read", test_unreadable_file)
     .test("each module is looked at once", test_modules_looked_at_once)
     .test("the server looks at each module once", test_server_walks_once)
     .test("an outdated check of the server", test_server_outdated)

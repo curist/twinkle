@@ -44,7 +44,6 @@ use lib.source.overlay
 use lib.source.pathclass
 use lib.source.report as report
 use lib.source.span
-use lib.source.span.{Span}
 
 pub type AnalysisState = .{
   cache: cache.Store,
@@ -351,22 +350,38 @@ fn discover_module(acc: DiscoveryAcc, read: Dict<String, FileRead>, canonical: S
   acc.state.note_progress(.AnalyzingDependencies, canonical)
 
   for dep in dependencies {
-    acc = .discover_module(read, dep.canonical_path).note_unreadable(
-      dep.canonical_path,
-      module_id,
-      dep.span,
-    )
+    acc = .discover_module(read, dep.canonical_path)
   }
 
   acc
 }
 
-// An error at `at` in `user`, if the module that is needed there cannot be read.
-fn note_unreadable(acc: DiscoveryAcc, canonical: String, user: identity.SourceIdentity, at: Span) DiscoveryAcc {
-  case acc.unreadable[canonical] {
-    .Some(reason) => acc.diagnostics = .append(synthetic_diag(user, .None, at, "source", reason)),
-    .None => {},
+// A file that cannot be read is an error where a program first needs it.
+fn with_unreadable(acc: DiscoveryAcc, entries: Vector<String>) DiscoveryAcc {
+  if acc.unreadable.len() == 0 {
+    return acc
   }
+
+  programs := Programs.{
+    entries,
+    units: graph_scc.strongly_connected(acc.order, acc.edges),
+    edges: acc.edges,
+  }
+
+  for canonical, reason in acc.unreadable {
+    for user in programs.first_users(canonical) {
+      at := acc.state.inputs[user]
+        .and_then(fn(input) {
+          input.dep_plan.dependencies.find(fn(dep) { dep.canonical_path == canonical })
+        })
+        .map(fn(dep) { dep.span })
+        .unwrap_or(span.new(0, 0, 0))
+      acc.diagnostics = .append(
+        synthetic_diag(identity.from_path(user), .None, at, "source", reason),
+      )
+    }
+  }
+
   acc
 }
 
@@ -399,12 +414,10 @@ pub fn discover_closure(entries: Vector<identity.SourceIdentity>, state: Analysi
   }
 
   for canonical in canonicals {
-    acc = .discover_module(files.by_path, canonical).note_unreadable(
-      canonical,
-      identity.from_path(canonical),
-      span.new(0, 0, 0),
-    )
+    acc = .discover_module(files.by_path, canonical)
   }
+
+  acc = .with_unreadable(canonicals)
 
   .{
     state: acc.state,

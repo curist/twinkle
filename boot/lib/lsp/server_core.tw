@@ -538,6 +538,14 @@ fn handle_references(state: State, req: protocol.Request) Step {
       entries := unknown.map(fn(d) { d.uri })
       state.query_cache = state.checked_programs(root, entries, .None, fn() { false }).cache
     }
+
+    // The places of names in an open file are kept for the next search.
+    for d in docs {
+      case state.workspace_snapshot_cached(d) {
+        .Some(found) => state.query_cache = found.cache,
+        .None => {},
+      }
+    }
   }
 
   snap := state.workspace_snapshot(doc)
