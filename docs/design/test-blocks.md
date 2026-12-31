@@ -27,23 +27,26 @@ file sees, also what is not `pub`.
 with `return`. A `try` that meets an error ends it, and it has failed with that error. The value of the last expression
 is dropped, as in a function that is declared `Void`.
 
-**A crash ends only its own test.** Each test runs as a task. A trap, such as an index out of bounds, fails this test with
-its message and stack trace, and the others go on. `proc.exit` still ends everything, and `twk test` reports that.
+**Each test runs on its own, and nothing is shared between two of them,** also not in one file. A test
+starts as a new run of the program would: the values of all modules are made for it, so a `Cell` of a module is as new as if no other test had run.
+Natively that is a process for each test, on Wasm an instance of the module.
 
-**Tests run at the same time,** also those of one file. Natively that is on all processors. On Wasm there is one, and another test
-gets its turn when one waits. There is no switch to run some one after the other: a test that needs that is a test to
-improve, see below. The report has the order of the source, whichever test ends first.
+The rest follows from that:
+
+* **A crash ends only its own test,** with its message and stack trace. That is so for every way to end: a trap, a stack or memory that is
+  full, and `proc.exit`. A test that ends the program before its own end has failed.
+* **Tests run at the same time.** There is no switch to run some one after the other. The report has the order of the source, whichever
+  test ends first.
+* **What a test prints is known to be its own.**
 
 **`test` stays a name.** Only `test` with a string and a block behind it, at the top level, starts a test. Functions and variables
 can still be called that.
 
 ## How to write a good test
 
-This belongs into the guide for users as well. A test can run beside any other, in any order, and alone:
+This belongs into the guide for users as well. No test can see the values of another one. What is outside of the program is still the
+same for all: files, ports, other programs.
 
-* **It makes what it needs.** No test relies on what another one did before.
-* **It shares nothing that changes.** A `Cell` of the module is the same one for all tests. Make one in the test. Immutable values can be
-  shared freely, which is most of what a test uses.
 * **It has its own files,** in a new temporary folder, and never a fixed path.
 * **It lets the system choose a port,** and asks which one it got.
 * **It does not wait for time to pass,** and has no opinion on how fast the machine is. It waits for what has to happen.
@@ -82,8 +85,12 @@ made while the program runs, for example one for each file in a folder.
 * The error of a `try` in a test: only a `String`, as in `@std.testing`, or all that can become one?
 * An import can bring in a module that does something when it is loaded. Is it a surprise that this does not happen without
   tests?
-* What a test prints would be mixed with that of others. Is it kept, and shown only if the test fails?
-* Can the linter notice a test that changes a `Cell` of the module?
+* Is what a test prints shown only if it fails?
+* The values of the modules are made again for each test. Started natively with all 235 suites of the compiler, this
+  takes about 20 ms, and 4 ms for a program with one line. A process could make them once and then split (`fork`) for each test, which shares
+  their memory. That has to happen before there are threads. Is it worth it, or are new processes enough?
+* What does a new instance cost on Wasm when the values of the modules are expensive? Only the instance itself is cheap, as the code is compiled
+  once. Do instances run on several cores there, in workers?
 * Is there a function for a temporary folder that is gone after the test?
 * May two tests in a file have the same name?
 * Can a test be an example in the documentation of a function, as in Zig, D and MoonBit?
