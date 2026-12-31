@@ -23,8 +23,13 @@ MISTAKES = [
     # Each part of the key
     ('the options are not in the key', BUILD, ' store.key(options),', ''),
     ('what a file in an option has in it is not in the key', BUILD, ' store.key(options.map(content_behind)),', ''),
-    ('the version of the compiler is not in the key', TOOLS, 'identity: [version, file]', 'identity: [file]'),
-    ('the file of the compiler is not in the key', TOOLS, 'identity: [version, file]', 'identity: [version]'),
+    ('the version of the compiler is not in the key', TOOLS, 'identity: [version, file_of(words[0])]', 'identity: [file_of(words[0])]'),
+    ('the file of the compiler is not in the key', TOOLS, 'identity: [version, file_of(words[0])]', 'identity: [version]'),
+    ('the version of zig is not in the key', TOOLS, 'identity: [try value("version"), ', 'identity: ['),
+    ('the zig behind the one that was started is not in the key', TOOLS, ', behind, file_of(behind)]', ']'),
+    ('an answer of zig that is missing is an empty one', TOOLS, """.ok_or(
+      "'${asked.join(" ")}' does not say its ${name}. Is this a zig that is too old? CC can name another compiler",
+    )""", '.or_else(fn() { .Some("") }).ok_or("")'),
     ('the path of the compiler is not in the key', BUILD, 'store.key(tools.words)', '""'),
     ('the machine is not in the key', BUILD, '      tools.system,\n', ''),
     ('variables are not in the key', BUILD, 'store.key(variables_of_COMPILERS.map(fn(name) { req.variable(name) }))', '""'),
