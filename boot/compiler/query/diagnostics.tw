@@ -10,9 +10,11 @@
 
 use @std.json.{Json}
 
+use compiler.imports
 use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.analyze
 use compiler.query.cache
+use compiler.query.files
 use compiler.query.progress.{ProgressSink}
 use compiler.query.stage_runner
 use lib.query.keys
@@ -96,17 +98,23 @@ pub fn analyze_document(store: cache.Store, input: DocumentInput) AnalysisResult
   .{ cache: cur_cache, diagnostics: parse_diags }
 }
 
-/// Parse-only single-document analysis. Unlike `analyze_document` this stops
-/// after parsing, so it never emits the false resolve/typecheck diagnostics that
-/// single-file analysis produces for any document with `use` imports. Used by the
-/// LSP edit tier, where only syntactic errors are reliably correct without the
-/// import closure.
-pub fn analyze_parse(store: cache.Store, input: DocumentInput) AnalysisResult {
-  source_hash := keys.hash_text(input.text)
-  runner := stage_runner.new(input.uri, source_hash, 0, 0, false)
-  parsed_out := stage_runner.parse(runner, store, input.text, 0)
-  parsed := parsed_out.value
-  .{ cache: parsed_out.store, diagnostics: input.convert_diagnostics("parse", parsed.diagnostics) }
+/// The errors of the syntax of an open file. It stops after parsing, so it never tells of names or types that only the imports
+/// explain. The tree goes into the store, where the analysis of the program finds it.
+pub fn analyze_parse(store: cache.Store, input: DocumentInput, project_root: String) AnalysisResult {
+  id := case identity.from_file_uri(input.uri) {
+    .Ok(found) => found,
+    .Err(_) => identity.from_path(input.uri),
+  }
+  canonical := imports.canonical_module_path(id.path, imports.make_canonical_roots(project_root))
+
+  case files.parse_one(store, canonical, input.text) {
+    .Ok((store, parsed)) => .{
+      cache: store,
+      diagnostics: input.convert_diagnostics("parse", parsed.diagnostics),
+    },
+    // The analysis of the program tells it.
+    .Err(_) => .{ cache: store, diagnostics: [] },
+  }
 }
 
 pub fn analyze_workspace(store: cache.Store, input: WorkspaceInput) WorkspaceAnalysisResult {

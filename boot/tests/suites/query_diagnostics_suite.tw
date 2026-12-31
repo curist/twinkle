@@ -470,7 +470,7 @@ pub fn suite() runner.Suite {
     .test(
       "analyze_parse reports parse diagnostics",
       fn() {
-        result := diagnostics.analyze_parse(cache.empty(), input("fn f( {"))
+        result := diagnostics.analyze_parse(cache.empty(), input("fn f( {"), "/tmp")
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].stage, "parse")
         try assert.equal(result.diagnostics[0].uri, "file:///main.tw")
@@ -479,10 +479,29 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "analyze_parse leaves the tree where the analysis of the program finds it",
+      fn() {
+        text := "x := 1\n"
+        parsed := diagnostics.analyze_parse(cache.empty(), input(text), "/tmp")
+        try assert.equal(parsed.cache.parsed.keys(), ["/main.tw"])
+        all := diagnostics.analyze_workspace(
+          parsed.cache,
+          .{ entry_uri: input(text).uri, project_root: "/tmp", open_documents: [input(text)] },
+        )
+        before := parsed.cache.parsed["/main.tw"].unwrap()
+        after := all.cache.parsed["/main.tw"].unwrap()
+        assert.equal(after.changed_at, before.changed_at)
+      },
+    )
+    .test(
       "analyze_parse ignores type errors (no false positives)",
       fn() {
         // analyze_document flags this as a "check" type mismatch; parse-only must not.
-        result := diagnostics.analyze_parse(cache.empty(), input("fn answer() String { 42 }"))
+        result := diagnostics.analyze_parse(
+          cache.empty(),
+          input("fn answer() String { 42 }"),
+          "/tmp",
+        )
         try assert.equal(result.diagnostics.len(), 0)
         .Ok
       },

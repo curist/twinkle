@@ -1219,6 +1219,7 @@ fn publish_parse_diagnostics(state: State) Step {
     result := query_diagnostics.analyze_parse(
       state.query_cache,
       .{ uri: doc.uri, text: doc.text, version: doc.version },
+      project_root_for_document(doc.identity.path),
     )
     state.query_cache = result.cache
 

@@ -140,6 +140,29 @@ pub fn read_from(reader: Reader, entry: String, store: cache.Store) Files {
   files
 }
 
+/// The syntax tree of a text that is a file of the program, and the store that has it.
+pub fn parse_one(store: cache.Store, path: String, text: String) Result<
+  (cache.Store, cache.ParsedModule),
+  String,
+> {
+  source := overlay.SourceText.{
+    identity: identity.from_path(path),
+    text,
+    version: .None,
+    from_overlay: true,
+  }
+  file := Loaded.{ path, source, source_hash: keys.hash_text(text) }
+  (store, one) := try file.number(store)
+
+  case one.known {
+    .Some(parsed) => .Ok((store, parsed)),
+    .None => {
+      parsed := stage_runner.parse_text(text, one.file_id)
+      .Ok((file.parse_runner().keep_parsed(store, parsed), parsed))
+    },
+  }
+}
+
 fn load(reader: Reader, path: String) Result<Loaded, String>? {
   if reader.is_outdated() {
     return .None
